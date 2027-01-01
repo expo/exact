@@ -99,7 +99,13 @@ func exact_session_native(
   if snapshot.worker && snapshot.queueLimit > 0 { snapshot.queuedInFlight += 1 }
   if target.node != snapshot.failing {
     let value = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-    snapshot.events.append(kind == EXACT_GEOMETRY_RESIZE ? "size" : value)
+    let name =
+      switch kind {
+      case EXACT_GEOMETRY_RESIZE: "size"
+      case EXACT_GEOMETRY_TRUNCATION: "truncation" + value
+      default: value
+      }
+    snapshot.events.append(name)
     if kind == EXACT_GEOMETRY_RESIZE, let row: ExactSceneSite = snapshot.row(target.node, .site) {
       snapshot.deliveredSizes[target.node] = (
         row.content_width, row.content_height, target.revision
@@ -109,13 +115,16 @@ func exact_session_native(
   return true
 }
 
-func exact_session_run_shown(_ session: UnsafeMutableRawPointer, _ ran: inout Bool) -> Bool {
+func exact_session_run_shown_with_delivery(
+  _ session: UnsafeMutableRawPointer, _ ran: inout Bool, _ delivered: inout Bool
+) -> Bool {
   let scene = Unmanaged<Snapshot>.fromOpaque(session).takeUnretainedValue()
   guard !scene.worker else { return true }
   ran = true
   // Each successful run clears any unread refusal from the previous callback.
   scene.error = scene.attempts.last == scene.failing ? "CommitRefused" : ""
-  return scene.error.isEmpty
+  delivered = scene.error.isEmpty
+  return delivered
 }
 
 class Flipped: NSView {
@@ -124,7 +133,7 @@ class Flipped: NSView {
 
 final class SessionView: SessionViewBase {
   override var isFlipped: Bool { true }
-  var observers: MacGeometryObservers { geometryObservers }
+  var observers: GeometryObservers { geometryObservers }
   var markerY: CGFloat = 80
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(scene).toOpaque() }
   let scene = Snapshot()
@@ -292,6 +301,86 @@ final class SessionView: SessionViewBase {
   precondition(host.scene.header.revision == 1)
 }
 
+final class SceneLinkTextView: NSView {
+  let textView = SceneTextView(frame: .zero)
+}
+
+final class SceneTextView: NSView {
+  struct Label {
+    let clamp = 1, ellipsis = true, cutsMiddle = false, tightens = true
+    func contentRect(_ bounds: CGRect) -> CGRect { bounds }
+  }
+  let label: Label? = Label()
+  let word: NSMutableAttributedString = {
+    let style = NSMutableParagraphStyle()
+    style.allowsDefaultTighteningForTruncation = true
+    return NSMutableAttributedString(
+      string: "Wednesday",
+      attributes: [.font: NSFont.systemFont(ofSize: 17), .paragraphStyle: style])
+  }()
+  func readerText(_ label: Label) -> NSAttributedString { word }
+}
+
+@MainActor func exerciseTruncation() {
+  let host = SessionView(frame: .zero)
+  let scene = host.scene
+  scene.site.resize = 0
+  scene.site.intersect = 0
+  // The engine publishes 1 for a text that shows all its words, 2 for one that is cut.
+  scene.site.truncation = 1
+  host.apply(true)
+  host.expect(["truncation"])
+  host.apply(true)
+  host.expect([])
+  scene.site.truncation = 2
+  host.apply(true)
+  host.expect(["truncation"])
+  let text = SceneTextView(frame: .zero)
+  host.views[2] = text
+  let width = ceil(text.word.size().width)
+  for (delta, expected) in [(1, ["truncation0"]), (1, []), (8, ["truncation"])] {
+    text.frame.size = CGSize(width: width - CGFloat(delta), height: 30)
+    host.apply(true)
+    host.expect(expected)
+  }
+  let press = SceneLinkTextView()
+  let link = SceneLinkTextView()
+  let selectable = SceneTextView()
+  selectable.addSubview(NSTextView())
+  for view in [press, link, selectable] as [NSView] {
+    host.views[2] = view
+    for (delta, expected) in [(1, ["truncation0"]), (8, ["truncation"])] {
+      view.frame.size = CGSize(width: width - CGFloat(delta), height: 30)
+      host.apply(true)
+      host.expect(expected)
+    }
+  }
+  host.views[2] = text
+  text.word.addAttribute(.kern, value: 1.0, range: NSRange(location: 3, length: 6))
+  let style = NSMutableParagraphStyle()
+  style.allowsDefaultTighteningForTruncation = false
+  text.word.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: 9))
+  let natural = ceil(text.word.size().width)
+  for (delta, expected) in [(0, ["truncation"]), (1, ["truncation"])] {
+    scene.site.truncation = delta == 0 ? 1 : 2
+    text.frame.size.width = natural - CGFloat(delta)
+    host.apply(true)
+    host.expect(expected)
+  }
+  // The box can change its size while the text stays cut.
+  scene.site.content_width = 60
+  host.apply(true)
+  host.expect([])
+  // A refused post keeps the old reading, so a later pass repeats it.
+  scene.refusals = 1
+  scene.site.truncation = 1
+  host.apply(true)
+  host.expect(["truncation"])
+  scene.mount += 1
+  host.apply(true)
+  host.expect(["truncation"])
+}
+
 @MainActor func exerciseCapturedResize() {
   let host = SessionView(frame: .zero)
   let scene = host.scene
@@ -302,8 +391,8 @@ final class SessionView: SessionViewBase {
   host.apply(true)
   host.expect(["size"])
   precondition(host.takes == 1 && scene.attempts == [2, 3] && scene.reported == ["CommitRefused"])
-  // Other native events still report admission when the run refuses.
-  precondition(postAppNativeEvent(host.session!, scene.node(2)!, 8, "", scene))
+  // Admission alone cannot confirm a refused native event.
+  precondition(!postAppNativeEvent(host.session!, scene.node(2)!, 8, "", scene))
   precondition(host.sessionError() == "CommitRefused")
 }
 
@@ -375,8 +464,8 @@ final class SessionView: SessionViewBase {
 }
 
 @MainActor func exerciseBurstAndDeduplication() {
-  precondition(MacGeometryObservers.batchLimit == 16)
-  precondition(MacGeometryObservers.backpressureDelay <= 0.008)
+  precondition(GeometryObservers.batchLimit == 16)
+  precondition(GeometryObservers.backpressureDelay <= 0.008)
   let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
   let scene = host.scene
   scene.scroll = false
@@ -473,7 +562,7 @@ final class SessionView: SessionViewBase {
   // A crossing between batches must reach the listeners already visited.
   host.setFrameSize(CGSize(width: 100, height: 70))
   afterMainHops(1) { host.setFrameSize(CGSize(width: 100, height: 150)) }
-  let batch = MacGeometryObservers.batchLimit
+  let batch = GeometryObservers.batchLimit
   host.expect(Array(repeating: "0,0.0", count: batch) + Array(repeating: "1,1.0", count: batch))
 }
 
@@ -551,6 +640,7 @@ MainActor.assumeIsolated {
   exerciseBurstAndDeduplication()
   exerciseIntersectionBatches()
   exerciseLargeBurstAndQueueFull()
+  exerciseTruncation()
   exerciseCapturedResize()
   exerciseRefusal()
   exerciseViewport()

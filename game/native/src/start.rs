@@ -2,10 +2,10 @@
 //! its seed and the producers that draw it.
 use crate::{held, Consumer, DirectoryStore, Reader, Seed, Wake, World};
 use exact_game_asset::Shelf;
-use exact_game_core::{Game, Identity};
+use exact_game_core::{Game, Identity, Sim};
 use exact_game_durable::Store;
 use exact_game_render_core::Renderer;
-use exact_game_session::{NativeProducers, Origin, Session};
+use exact_game_session::{NativeProducers, Origin, Refusal, Session};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,6 +37,7 @@ pub struct Start<G: Game> {
     args: G::Args,
     seed: u64,
     producers: NativeProducers,
+    pub(crate) max_fps: Option<fn(&Sim, bool) -> u32>,
     consumer: Option<Arc<AttachConsumer>>,
     surface: Option<fn() -> Box<dyn crate::Surface>>,
     store: Option<Box<Path>>,
@@ -54,6 +55,7 @@ impl<G: Game> Clone for Start<G> {
             args: self.args.clone(),
             seed: self.seed,
             producers: self.producers.clone(),
+            max_fps: self.max_fps,
             consumer: self.consumer.clone(),
             surface: self.surface,
             store: self.store.clone(),
@@ -75,6 +77,7 @@ impl<G: Game> Start<G> {
             identity,
             args,
             seed: 0,
+            max_fps: None,
             producers: Arc::new(|_| {}),
             consumer: None,
             surface: None,
@@ -84,6 +87,19 @@ impl<G: Game> Start<G> {
             shaders: None,
             #[cfg(all(unix, any(test, feature = "save-on-signals")))]
             watch: None,
+        }
+    }
+
+    /// Limits live draws per second without changing the tick rate.
+    /// The function reads the simulation and whether the window has focus.
+    /// Live runs without a window count as focused.
+    /// Return zero for display pacing. For example, to draw at most 60 frames
+    /// per second in play and 30 while unfocused, use
+    /// `start.max_fps(|_, focused| if focused { 60 } else { 30 })`.
+    pub fn max_fps(self, limit: fn(&Sim, bool) -> u32) -> Self {
+        Start {
+            max_fps: Some(limit),
+            ..self
         }
     }
 
@@ -189,10 +205,14 @@ impl<G: Game> Start<G> {
         (self.identity, self.seed, &self.producers)
     }
 
-    /// Whether the world starts from content it was supplied (its pictures'
-    /// facts), which a save it loads names by digest.
-    pub(crate) fn supplies(&self) -> bool {
-        self.pictures.is_some()
+    /// Both the store and `--save` keep a plain save. A game with pictures
+    /// needs the session's facts to resolve the digests in that save.
+    pub(crate) fn load_save(&self, session: &mut Session, save: &[u8]) -> Result<(), Refusal> {
+        if self.pictures.is_some() {
+            session.load(&session.with_content(save))
+        } else {
+            session.load(save)
+        }
     }
 
     pub(crate) fn consumer_setup(&self) -> Option<&AttachConsumer> {
@@ -206,16 +226,27 @@ impl<G: Game> Start<G> {
     /// A session holding the world; refuses a registration the core refuses, and
     /// with pictures, a file it cannot read or a record the session refuses.
     pub fn session(&self, seed: Option<Seed>) -> Result<Session, String> {
+        self.session_for(seed, &())
+    }
+
+    /// A live session drawing in the display's preferred format.
+    pub fn session_for(
+        &self,
+        seed: Option<Seed>,
+        display: &dyn crate::Display,
+    ) -> Result<Session, String> {
         let mut session = sized(seed);
+        session.set_capabilities(display.capabilities());
+        let format = display.target_format();
         // A start given a shader bundle may run where the device compiles no source.
         if self.shaders.is_some() {
             session.record_shader_selections()?;
         }
         if let Some((baked, add)) = &self.pictures {
-            crate::shelf::make::<G>(&mut session, self, baked, *add, seed)?;
+            crate::shelf::make::<G>(&mut session, self, baked, *add, seed, format)?;
             return Ok(session);
         }
-        session.make(|| {
+        make(&mut session, format, || {
             Ok(Origin::native::<G>(
                 self.identity,
                 self.args.clone(),
@@ -230,6 +261,7 @@ impl<G: Game> Start<G> {
         &self,
         session: &mut Session,
         defaults: Option<exact_game_session::Bindings>,
+        display: &dyn crate::Display,
     ) -> Result<Restored, String> {
         let Some(directory) = &self.store else {
             return Ok(Restored {
@@ -250,7 +282,7 @@ impl<G: Game> Start<G> {
                 })?;
                 let mut settings = exact_game_session::PlayerSettings::decode(settings)?;
                 if !save.is_empty() {
-                    session.load(save)?;
+                    self.load_save(session, save)?;
                 }
                 // The next settings write commits the merged table.
                 let conflicts = defaults
@@ -276,7 +308,7 @@ impl<G: Game> Start<G> {
                 }
                 Err(reason) => {
                     store.drop(SAVE).map_err(|e| e.to_string())?;
-                    *session = self.session(None)?;
+                    *session = self.session_for(None, display)?;
                     (defaults, Some(reason))
                 }
             },
@@ -288,6 +320,17 @@ impl<G: Game> Start<G> {
             refusal,
         })
     }
+}
+
+pub(crate) fn make(
+    session: &mut Session,
+    format: exact_gpu_device::Format,
+    origin: impl FnOnce() -> Result<Origin, Refusal>,
+) -> Result<(), Refusal> {
+    let capabilities = session.capabilities();
+    session.make_with_format(format, origin, |generation, lifetime| {
+        Renderer::new(capabilities, generation, lifetime)
+    })
 }
 
 /// The default application-data directory: `Library/Application Support/<application>`

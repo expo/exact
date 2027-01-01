@@ -6,16 +6,23 @@ license.workspace = true
 publish = false
 description = "Native TypeScript type-checking, bundling, and origin-aware admission without a JS runtime"
 
+[features]
+watch-counts = []
+
 [dependencies]
+exact-filesystem = { path = "../../filesystem" }
+exact-grants = { path = "../../grants" }
 exact-native-cache = { path = "../native-cache" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-js-admit = { path = "../admit" }
+exact-js-api = { path = "../api" }
 exact-js-ibex-compile = { path = "../ibex-compile" }
 exact-js-prelude = { path = "../prelude" }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
 oxc_parser.workspace = true
+oxc_semantic.workspace = true
 oxc_span.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

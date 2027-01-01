@@ -8,6 +8,26 @@ crate::types::id_types! {
     FeatureSetId: u32, Script: u32, Lang: u32, BidiLevel: u8,
 }
 
+impl FeatureSetId {
+    /// Text with letter spacing. Its shaper turns off the optional ligatures that a font applies by
+    /// default, `liga` and `clig` (CSS Text 3 §7.2), and keeps the required ones.
+    pub const SPACED: Self = Self(1);
+    /// Digits of one width, `tnum` (CSS Fonts 4 §6.7, `tabular-nums`).
+    pub const TABULAR: Self = Self(2);
+    /// Small capitals for lowercase letters, `smcp` (CSS Fonts 4 §6.6, `small-caps`).
+    pub const SMALL_CAPS: Self = Self(4);
+    /// Small capitals for capitals too, `c2sc` (`all-small-caps`).
+    pub const ALL_SMALL_CAPS: Self = Self(4 | 8);
+
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn has(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
 /// A face in the catalogue and its CSS pixel size. The face index alone is
 /// serialized in glyph records; size participates in every measurement key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,7 +55,8 @@ impl FontInstance {
 
     /// Sentinel face-index base for portable generic CSS font requests resolved
     /// lazily by `Shaper::fallback` (`family`: `0` = sans/system-ui, `1` = serif,
-    /// `2` = monospace, `3` = rounded; bit `0x08` = italic).
+    /// `2` = monospace, `3` = rounded, `4` = Exact's own for headings and buttons, which a
+    /// platform's shaper sets as `0`; bit `0x08` = italic).
     pub const GENERIC_BASE: u32 = 0xFFFF_FF00;
 
     /// Construct a portable generic CSS font request at the initial CSS size.
@@ -366,6 +387,12 @@ pub trait Shaper {
         core::task::Poll::Ready(None)
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics;
+    /// The face that `style` asks for at its weight and size, before any fallback. Its metrics are
+    /// the strut's (CSS 2 §10.8.1). A shaper that resolves weights in `fallback` implements this
+    /// method, and one that wraps another forwards it.
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        style.font
+    }
     fn fallback(
         &mut self,
         text: &str,
@@ -394,7 +421,20 @@ pub trait Shaper {
         self.fallback(&text[target], style, lang)
     }
     fn word_boundaries(&mut self, text: &str, lang: Lang) -> Option<Segmentation>;
+    /// The shaper's own number for a BCP 47 tag. A shaper that keeps none shapes as unspecified.
+    fn language(&mut self, _tag: &str) -> Lang {
+        Lang::default()
+    }
     fn capabilities(&self) -> ShaperCapabilities;
+    /// The height of a font's capitals.
+    fn cap_height(&mut self, font: FontId) -> f32 {
+        self.metrics(font).ascent
+    }
+    /// Whether the glyphs of this shaper show every text. Without them, the platform draws the
+    /// texts that only its own paragraph can lay out as it does.
+    fn shows_every_text(&self) -> bool {
+        false
+    }
 }
 #[derive(Clone, Debug)]
 pub struct DeterministicShaper {

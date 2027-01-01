@@ -1,7 +1,15 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func macSidebarRoot<T>(_: T, _: UInt32) -> Bool { false }
+
 extension Snapshot {
+  /// Whether a page that no entry names is on the screen. It can stay mounted and hidden.
+  func showsOutsideStack(_ page: UInt32) -> Bool {
+    let boxes = sequence(first: page) { UInt32(exactly: self.parent($0)) }
+    return !entries.contains { $0.node == page } && !boxes.contains(where: displayNone)
+  }
+
   var hasHiddenRoots: Bool { !hiddenRoots.isEmpty }
 
   // The document can carry all its rows through a change of top clearance.
@@ -14,6 +22,10 @@ extension Snapshot {
     return childCount(id) > 1
   }
 
+  private func hasLabel(_ id: UInt32) -> Bool {
+    exact_snapshot_row(raw, SceneTable.label.rawValue, UInt64(id)) != nil && !name(id).isEmpty
+  }
+
   func isAccessibilityHidden(_ id: UInt32) -> Bool {
     inert(id) || hiddenByAuthor(id)
   }
@@ -23,7 +35,12 @@ extension Snapshot {
     var at = Int64(id)
     while at >= 0 {
       let cur = UInt32(at)
-      if hiddenRoots.contains(cur) { return true }
+      if hiddenRoots.contains(cur) {
+        // An image hides its descendants. Only aria-hidden hides the image itself.
+        if !macosHasImageRole || cur != id { return true }
+        let authored: ExactSceneAuthored? = row(id, .authored)
+        if (authored?.state ?? 0) & sceneHidden != 0 { return true }
+      }
       at = exact_snapshot_parent(raw, cur)
     }
     return false
@@ -46,15 +63,24 @@ extension Snapshot {
     let live = seenTables
     let base = baseTier(n, live)
     if base != .view && isBox {
+      if macSidebarRoot(self, n.node) { return .view }
       if live & SceneTable.authoredBit != 0 {
         let role = role(n.node)
-        if role == .listbox || macTabContainer(role) { return .view }
+        // The compiler hides the texts it joins into a name, so only this box can say them.
+        if role == .listbox || macCollectionRole(role) || macosHasHeading && role == .heading
+          || macTabContainer(role)
+          || role != .none && hasLabel(n.node) || macWindowRegion(self, n.node).hits
+        {
+          return .view
+        }
       }
       if macosHasScroll && base == .nothing && scrollColumn(n.node) { return .view }
       if (live & SceneTable.advisoryTitleBit != 0 && macHasTitle(self, n.node))
         || ((n.flags & SceneFlag.nativeContextMenu != 0 || live & SceneTable.contextMenuBit != 0)
           && appContextTarget(self, n))
+        || n.flags & SceneFlag.nativeHover != 0 || hasHoverLook(self, n.node)
         || (live & SceneTable.pointerTargetBit != 0 && macHasPointerTarget(self, n.node))
+        || macKeepsEditor(self, n.node)
       {
         return .view
       }
@@ -62,10 +88,33 @@ extension Snapshot {
     return base
   }
 
-  // Return the subtrees whose surviving views may inherit different accessibility.
+  // Return the subtrees whose descendants may inherit different visibility.
   func apply(_ revision: Revision) throws -> [UInt32] {
+    // A menu-only button has no box, so hiding its parent need not change the button's frame.
+    var displayChanges: [UInt32] = []
+    if macosHasMenuOnly && revision.header.whole == 0 {
+      for row in revision.roles
+      where (row.state & macDisplayNoneMask != 0) != displayNone(row.node) {
+        displayChanges.append(row.node)
+      }
+      for row in revision.removals where row.table == SceneTable.authored.rawValue {
+        let id = UInt32(truncatingIfNeeded: row.key)
+        if displayNone(id) { displayChanges.append(id) }
+      }
+    }
     try applyRows(revision)
-    return sceneApplyHiddenRoots(
-      revision, exact_revision_header(revision.raw)!, into: &hiddenRoots)
+    let hidden = sceneApplyHiddenRoots(
+      revision, exact_revision_header(revision.raw)!, into: &hiddenRoots
+    ) { row in
+      guard macosHasImageRole, row.role == SceneRole.image.rawValue,
+        let kind = self.node(row.node)?.kind
+      else { return false }
+      return kind == SceneKind.box.rawValue || kind == SceneKind.pressable.rawValue
+    }
+    return displayChanges.isEmpty ? hidden : hidden + displayChanges
   }
 }
+
+@inline(__always) private func macCollectionRole<T>(_: T) -> Bool { false }
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }

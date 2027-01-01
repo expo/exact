@@ -2,26 +2,35 @@
 use exact_windows::{Display, Input};
 use Input::*;
 
-fn list() -> Display {
+fn list_source() -> String {
     let rows = (0..200)
         .map(|i| i.to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    let source = r##"component App
+    r##"component App
   state picked = -1
   action pick(n: number)
     picked = n
+  action reach
+    picked = picked + 1
   view
     list virtualized=true listStyle="none" estimated-item-height=24 width="100%" height="100%"
       for n in [ROWS] key=n
         button press=pick(n) height=24 width="100%" background-color="#123456" testId=`row-${n}`
           text `Row ${n} / ${picked}` testId=`label-${n}`
 "##
-    .replace("ROWS", &rows);
-    let plan = contract::compile(&source).unwrap();
+    .replace("ROWS", &rows)
+}
+
+fn display(source: &str) -> Display {
+    let plan = contract::compile(source).unwrap();
     let mut host = Display::boot(plan, (180, 120), 96).unwrap();
     host.dispatch(Expose, |f, _| Ok(f)).unwrap();
     host
+}
+
+fn list() -> Display {
+    display(&list_source())
 }
 
 fn offset(h: &Display) -> f32 {
@@ -223,4 +232,217 @@ fn seeded_queued_wheel_stops_at_a_new_physical_transform() {
     let event = window.sample(current, &mut None, || None).unwrap();
     window.deliver(event, |f, _| Ok(f)).unwrap();
     assert_eq!(offset(&window), 16.);
+}
+
+#[test]
+fn seeded_a_restored_window_shows_the_rows_of_its_old_place() {
+    // Each end the reader reaches changes every label.
+    let open = |end: &str| {
+        let source = list_source().replace("list virtualized", &format!("list {end} virtualized"));
+        let mut window = display(&source);
+        window.dispatch(Wheel(20, 10, 9000.), |f, _| Ok(f)).unwrap();
+        assert_eq!(offset(&window), 4680.);
+        window
+    };
+    let steps = [(480, 4320.), (144, 4656.), (132, 4668.)];
+    for (end, turn, steps) in [
+        ("", 0., &steps[..]),
+        ("", 0., &[]),
+        ("", 48., &[]),
+        ("reachend=reach", 0., &[]),
+    ] {
+        let reference = open(end).host.presented().unwrap().frame.pixels.clone();
+        let mut window = open(end);
+        for input in [Size(180, 720), Wheel(20, 10, turn)] {
+            window.dispatch(input, |f, _| Ok(f)).unwrap();
+            assert_eq!(offset(&window), 4080.);
+        }
+        for &(height, shown) in steps {
+            window.dispatch(Size(180, height), |f, _| Ok(f)).unwrap();
+            assert_eq!(offset(&window), shown);
+        }
+        let mut frames = 0;
+        let shown = |f: exact_windows::Frame, _| {
+            frames += 1;
+            assert!(f.pixels == reference, "{end} after a turn of {turn}");
+            Ok(f)
+        };
+        window.dispatch(Size(180, 120), shown).unwrap();
+        assert!(frames > 0);
+        assert_eq!(offset(&window), 4680.);
+        // The reader never left the end, so a small turn up reaches it no second time.
+        let mut reference = open(end);
+        for window in [&mut window, &mut reference] {
+            window.dispatch(Wheel(20, 10, -12.), |f, _| Ok(f)).unwrap();
+        }
+        assert!(same(&window, &reference), "{end} up after a turn of {turn}");
+    }
+}
+
+fn same(a: &Display, b: &Display) -> bool {
+    let [a, b] = [a, b].map(|w| &w.host.presented().unwrap().frame.pixels);
+    a == b
+}
+
+#[test]
+fn seeded_rows_follow_the_old_place_when_the_content_changes() {
+    let press = |window: &mut Display, y| {
+        for input in [Down(20, y), Up(20, y)] {
+            window.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+    };
+    // Each press changes the number of rows to `other` or back.
+    let open = |other: u32| {
+        let source = list_source()
+            .replace("state picked = -1", "state count = 200")
+            .replace(
+                "picked = n",
+                &format!("count = count == 200 ? {other} : 200"),
+            )
+            .replace("picked = picked + 1", "count = 0")
+            .replace("${picked}", "row")
+            .replace(
+                "] key=n",
+                ", 200, 201, 202, 203, 204].slice(0, count) key=n",
+            );
+        let mut window = display(&source);
+        window.dispatch(Wheel(20, 10, 9000.), |f, _| Ok(f)).unwrap();
+        assert_eq!(offset(&window), 4680.);
+        window
+    };
+    // Rows arrive in the taller window, after a turn at its end.
+    let (mut window, mut reference) = (open(205), open(205));
+    for input in [Size(180, 720), Wheel(20, 10, 48.)] {
+        window.dispatch(input, |f, _| Ok(f)).unwrap();
+    }
+    press(&mut window, 30);
+    assert_eq!(offset(&window), 4200.);
+    window.dispatch(Size(180, 120), |f, _| Ok(f)).unwrap();
+    press(&mut reference, 30);
+    assert_eq!(offset(&window), 4680.);
+    assert!(same(&window, &reference), "after new rows");
+
+    // Most rows leave and return in one window.
+    let (mut window, reference) = (open(10), open(10));
+    press(&mut window, 30);
+    assert_eq!(offset(&window), 120.);
+    window.dispatch(Wheel(20, 10, 48.), |f, _| Ok(f)).unwrap();
+    press(&mut window, 30);
+    assert_eq!(offset(&window), 4680.);
+    assert!(same(&window, &reference), "after the old rows");
+}
+
+#[cfg(feature = "list-seek")]
+#[test]
+fn nearest_preserves_the_reading_position_if_the_row_is_visible_after_resize() {
+    let plan = contract::compile(
+        r#"component App
+  action reveal
+    scrollIntoView("rows", 1, block="nearest")
+  view
+    list id="rows" virtualized=true listStyle="none" estimated-item-height=40 width=100 height="100%"
+      for n in [0, 1, 2, 3, 4] key=n
+        button `Row ${n}` press=reveal width=100 height=40
+"#,
+    )
+    .unwrap();
+    let mut window = Display::boot(plan, (100, 100), 96).unwrap();
+    // Row 1 starts at 40. Reveal it once fully visible and once clipped.
+    for (input, expected) in [
+        (Expose, 0.),
+        (Wheel(5, 5, 48.), 48.),
+        (Size(100, 180), 20.),
+        (Down(5, 30), 20.),
+        (Up(5, 30), 20.),
+        (Size(100, 100), 48.),
+        (Down(5, 5), 48.),
+        (Up(5, 5), 40.),
+    ] {
+        window.dispatch(input, |frame, _| Ok(frame)).unwrap();
+        assert_eq!(offset(&window), expected);
+    }
+}
+
+const STRIP: &str = r#"component App
+  action start
+    scrollIntoView("strip", 700, inline="start")
+  action end
+    scrollIntoView("strip", 700, inline="end")
+  view
+    column width="100%" height="100%"
+      row
+        button "S" press=start width=40 height=20
+        button "E" press=end width=40 height=20
+      list id="strip" virtualized=true display="flex" gap=10 estimated-item-width=90 width=180 height=60
+        for n in range(1000) key=n
+          text `${n}` width=(n % 2 == 0 ? 90 : 60) height=20 testId=`card-${n}`
+"#;
+
+#[cfg(all(feature = "list-seek", feature = "shell"))]
+#[test]
+fn a_keyed_reveal_brings_the_card_of_a_strip_to_either_edge() {
+    let mut window = display(STRIP);
+    for (button, place) in [(20, 0.), (60, 90.)] {
+        for input in [Down(button, 10), Up(button, 10), Expose] {
+            window.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+        let card = window.host.find("card-700").expect("the card is mounted");
+        let x = window.host.view().snapshot.window_frame(card).unwrap().0;
+        assert_eq!(
+            x - window.host.presented().unwrap().scrollers[0].across,
+            place
+        );
+    }
+}
+
+#[cfg(not(feature = "shell"))]
+#[test]
+fn a_display_that_does_not_scroll_sideways_refuses_a_strip() {
+    // Without its keyed reveals, which only a display with `list-seek` takes.
+    let (component, page) = STRIP.split_once("  action start").unwrap();
+    let page = page.split_once("  view").unwrap().1;
+    let page = page.replace("press=start", "").replace("press=end", "");
+    let plan = contract::compile(&format!("{component}  view{page}")).unwrap();
+    let refused = Display::boot(plan, (180, 120), 96);
+    let message = refused.err().expect("a refusal");
+    assert!(message.contains("does not scroll sideways"), "{message}");
+}
+
+#[cfg(not(feature = "shell"))]
+#[test]
+fn a_display_that_does_not_scroll_sideways_refuses_a_scroll_that_opens_at_its_end() {
+    let page = r#"component App
+  view
+    scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" width=100 height=60
+      text "Week" width=300
+"#;
+    let refused = Display::boot(contract::compile(page).unwrap(), (180, 120), 96);
+    let message = refused.err().expect("a refusal");
+    assert!(message.contains("remove scroll-start"), "{message}");
+}
+
+#[test]
+fn a_list_draws_its_end_in_the_first_frame() {
+    let end = r#"list scroll-start="end" scrollFollowEnd=true virtualized"#;
+    let source = list_source().replace("list virtualized", end);
+    let plan = contract::compile(&source).unwrap();
+    let mut window = Display::boot(plan, (180, 120), 96).unwrap();
+    let mut drawn = Vec::new();
+    let keep = |f: exact_windows::Frame, _| {
+        drawn.push(f.pixels.clone());
+        Ok(f)
+    };
+    window.dispatch(Expose, keep).unwrap();
+    assert_eq!(offset(&window), 4680.);
+    let mut reference = list();
+    let turn = Wheel(20, 10, 9000.);
+    reference.dispatch(turn, |f, _| Ok(f)).unwrap();
+    let settled = &reference.host.presented().unwrap().frame.pixels;
+    assert!(!drawn.is_empty() && drawn.iter().all(|pixels| pixels == settled));
+
+    // It follows its end as the window changes height.
+    for (height, end) in [(60, 4740.), (240, 4560.), (120, 4680.)] {
+        window.dispatch(Size(180, height), |f, _| Ok(f)).unwrap();
+        assert_eq!(offset(&window), end);
+    }
 }

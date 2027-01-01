@@ -13,6 +13,9 @@ pub struct SetReceipt {
     pub changed: usize,
     pub excluded: usize,
     pub unchanged: bool,
+    pub saved_states: bool,
+    /// The newest root of each changed route.
+    pub roots: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -268,6 +271,7 @@ pub fn release_set(
     fleet_sha256: Option<&str>,
     publish: Option<&str>,
     ios: Option<&dyn PlanCheck>,
+    needs: PlanNeeds,
 ) -> Result<SetReceipt> {
     let raw = document(path)?;
     let plan: Plan = serde_json::from_slice(&raw)?;
@@ -299,9 +303,11 @@ pub fn release_set(
     let mut inputs = Vec::with_capacity(plan.changes.len());
     let mut predecessors = Vec::with_capacity(plan.changes.len());
     let now = clock()?;
+    let mut roots = Vec::new();
     let mut until = u64::MAX;
     let mut scopes = BTreeSet::new();
     let mut checked = false;
+    let saved_states = std::cell::Cell::new(true);
     for change in &plan.changes {
         let name = &change.route;
         let member = &members[name];
@@ -367,10 +373,7 @@ pub fn release_set(
             let config = configuration(&app);
             let state = config.bootstrap.into_trust_state();
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
-            if !meta.root_chain.is_empty() {
-                return Err(invalid("release sets require a fixed bootstrap root"));
-            }
-            let current = authenticate(&state, &meta, now)?;
+            let current = admit(&state, &meta, now)?;
             let (id, new) = verify_head(&current, meta.manifest.as_bytes(), &config.envelope)?;
             for item in &plan.shared {
                 let matched = new
@@ -385,23 +388,51 @@ pub fn release_set(
                 }
             }
             let src = blobs(&candidate)?;
-            if let Some(build) = ios.filter(|_| app.target == "ios-arm64") {
-                build
-                    .verify(&boot_hash, &asset(&src, &new, "hello.plan")?)
-                    .map_err(invalid)?;
-                checked = true;
-            }
             let new_state = evolution(&src, &new)?;
-            let check = |data: &[u8], dir: &Directory| -> Result<()> {
+            let history = route
+                .heads
+                .last()
+                .map(|head| -> Result<_> {
+                    let bytes = input(&root.join("archive").join(head))?;
+                    if digest(&bytes) != *head {
+                        return Err(invalid("published predecessor differs from index"));
+                    }
+                    let signed: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
+                    let verified = historical(&state, &signed, now)?;
+                    let (_, manifest) =
+                        verify_head(&verified, signed.manifest.as_bytes(), &config.envelope)?;
+                    Ok((Directory::open(&root.join("blobs"))?, manifest))
+                })
+                .transpose()?;
+            let newest = history.as_ref().map(|(dir, manifest)| (dir, manifest));
+            let check = |data: &[u8], dir: &Directory, latest| -> Result<()> {
                 let prior: SignedUpdateMetadata = serde_json::from_slice(data)?;
                 let verified = historical(&state, &prior, now)?;
                 let (old_id, old) =
                     verify_head(&verified, prior.manifest.as_bytes(), &config.envelope)?;
                 check_advance(old_id, &prior, &verified, id, &meta, now)?;
                 content(dir, &old, None)?;
-                check_data(v, &old, &new, &evolution(dir, &old)?, &new_state)
+                check_data(v, &old, &new, &evolution(dir, &old)?, &new_state)?;
+                let checked = check_saved_states((dir, &old), (&src, &new), latest, needs)?;
+                saved_states.set(saved_states.get() && checked);
+                Ok(())
             };
-            check(&initial, &blobs(&recovery)?)?;
+            let installed = blobs(&recovery)?;
+            check(&initial, &installed, newest)?;
+            // An app that keeps its own files keeps those of its embedded release, whatever it
+            // runs, so the published heads say nothing about them.
+            let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
+            let first: BundleManifest = serde_json::from_str(&first.manifest)?;
+            let build = ios.filter(|_| app.target == "ios-arm64");
+            let saved = check_plan_needs(
+                (&installed, &first),
+                (&src, &new),
+                needs,
+                build.map(|build| (build, boot_hash.as_str(), Some(name.as_str()))),
+                newest,
+            )?;
+            saved_states.set(saved_states.get() && saved);
+            checked |= build.is_some();
             if !route.heads.is_empty() {
                 let root_archive = root.join("archive");
                 let root_blobs = Directory::open(&root.join("blobs"))?;
@@ -410,7 +441,15 @@ pub fn release_set(
                     if with_hex(sha256_bytes(&prior), |h| h != past_head) {
                         return Err(invalid("published predecessor differs from index"));
                     }
-                    check(&prior, &root_blobs)?;
+                    check(
+                        &prior,
+                        &root_blobs,
+                        if Some(past_head) == route.heads.last() {
+                            None
+                        } else {
+                            newest
+                        },
+                    )?;
                 }
             }
             if let Some(out) = output.as_ref() {
@@ -420,6 +459,7 @@ pub fn release_set(
             } else {
                 content(&src, &new, None)?;
             }
+            roots.push(held_root(&current)?);
             until = until
                 .min(current.root.expires_at)
                 .min(current.targets.expires_at);
@@ -492,6 +532,8 @@ pub fn release_set(
         changed: plan.changes.len(),
         excluded: plan.exclude.len(),
         unchanged: replay,
+        saved_states: !replay && saved_states.get(),
+        roots,
     })
 }
 

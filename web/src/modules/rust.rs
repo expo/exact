@@ -1,0 +1,114 @@
+//! The provider script of a module written in Rust, and the module that its worker runs
+//! (LLP 1172.008.003 D3).
+use super::{local::provider_api, *};
+use exact_module_schema::{local, local::rust::web, ModuleSchema};
+use sha2::{Digest, Sha256};
+use wasmparser::{Parser, Payload, Validator};
+
+const WORKER: &str = include_str!("rust-worker.js");
+const PROVIDER: &str = include_str!("rust-provider.js");
+/// It imports the module as `rust-decoder.wasm` beside it.
+pub(super) const DECODER: &str = include_str!("rust-decoder.js");
+/// Cargo's folder, beside those of the other hosts' providers.
+const CACHE: &str = "target/exact-web/modules/rust";
+
+/// The module's published path and bytes, and the source of the script that opens it.
+pub(super) fn provider(
+    schema: &ModuleSchema,
+    slug: &str,
+    app: &Path,
+) -> Result<((String, Vec<u8>), String), String> {
+    let module = web::build(schema, app, &app.join(CACHE))?;
+    check(&module).map_err(|why| format!("modules/{slug}/{}: {why}", local::rust::ENTRY))?;
+    let file = format!("exact-pkg/local/{slug}/{:x}.wasm", Sha256::digest(&module));
+    let api = provider_api(schema);
+    let ops = api["ops"].as_object().ok_or("missing operations")?;
+    let results: BTreeMap<_, _> = ops.iter().map(|(name, op)| (name, &op[1])).collect();
+    let streams: BTreeMap<_, _> = schema
+        .streams
+        .iter()
+        .map(|stream| {
+            let (capacity, lossless) = stream.contract.limit();
+            let capacity = if lossless { 0 } else { capacity };
+            (
+                &stream.name,
+                serde_json::json!([api["streams"][&stream.name][0], capacity]),
+            )
+        })
+        .collect();
+    let sends = !streams.is_empty();
+    let declared = optional(sends, || {
+        format!("const streams = {};\n", serde_json::json!(streams))
+    });
+    let source = format!(
+        "{declared}const label = {}, worker = {}, file = {}, integrity = \"sha256-{}\", types = {}, results = {};\n{}",
+        quote(&schema.package_id),
+        quote(&select_template(WORKER, "streams", sends)),
+        quote(&file),
+        crate::chunk_api::inline_digest(&module),
+        api["types"],
+        serde_json::json!(results),
+        select_template(PROVIDER, "streams", sends),
+    );
+    Ok(((file, module), source))
+}
+
+/// The module that decodes pictures with the provider's `IMAGE_DECODER`.
+pub(super) fn decoder(schema: &ModuleSchema, slug: &str, app: &Path) -> Result<Vec<u8>, String> {
+    let module = web::build_decoder(schema, app, &app.join(CACHE))?;
+    check(&module).map_err(|why| format!("modules/{slug}/{}: {why}", local::rust::ENTRY))?;
+    Ok(module)
+}
+
+/// The worker gives the module nothing, so a module that asks for something cannot start.
+pub(crate) fn check(module: &[u8]) -> Result<(), String> {
+    Validator::new()
+        .validate_all(module)
+        .map_err(|e| format!("Rust built an invalid WebAssembly module: {e}"))?;
+    let mut memories = 0;
+    for payload in Parser::new(0).parse_all(module) {
+        match payload.map_err(|e| e.to_string())? {
+            Payload::ImportSection(imports) => {
+                let names = imports.into_iter().map(|import| {
+                    let import = import.map_err(|e| e.to_string())?;
+                    Ok(format!("{}.{}", import.module, import.name))
+                });
+                let names = names.collect::<Result<Vec<_>, String>>()?;
+                if !names.is_empty() {
+                    return Err(format!(
+                        "the module imports {}, which only a JavaScript binding provides. Turn off the crate feature that uses it, such as `js`",
+                        names.join(", ")
+                    ));
+                }
+            }
+            Payload::StartSection { .. } => {
+                return Err("the module has a start function".into());
+            }
+            Payload::MemorySection(section) => {
+                for memory in section {
+                    let memory = memory.map_err(|e| e.to_string())?;
+                    memories += 1;
+                    let limit = web::MEMORY / 65_536;
+                    if memory.shared
+                        || memory.memory64
+                        || memory.maximum.is_none_or(|most| most > limit)
+                    {
+                        return Err(format!(
+                            "the module needs one private 32-bit memory of at most {} MiB",
+                            web::MEMORY >> 20
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if memories != 1 {
+        return Err(format!("the module has {memories} memories and needs one"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "rust_tests.rs"]
+mod tests;

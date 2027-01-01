@@ -24,7 +24,12 @@ fn seeded_without_support_the_app_cannot_promise_a_veto() {
 #[cfg(feature = "before-unload")]
 #[test]
 fn seeded_close_honors_only_the_current_veto() {
-    let mut app = Display::boot(contract::compile(NOTE).unwrap(), (320, 240), 96).unwrap();
+    check_veto(NOTE);
+}
+
+#[cfg(feature = "before-unload")]
+fn check_veto(source: &str) {
+    let mut app = Display::boot(contract::compile(source).unwrap(), (320, 240), 96).unwrap();
     let show = |f, _| Ok(f);
     app.dispatch(Expose, show).unwrap();
     for expected in ["1", "2"] {
@@ -79,5 +84,22 @@ fn seeded_close_admits_only_one_permanent_root_listener() {
         refused(contract::compile(&source).unwrap(), "beforeunload");
     }
     let dialog = NOTE.replace("dirty = false", "close(\"dialog\")");
-    refused(contract::compile(&dialog).unwrap(), "close");
+    // The shell closes the dialog that an action names.
+    if cfg!(not(feature = "shell")) {
+        refused(contract::compile(&dialog).unwrap(), "close");
+    }
+}
+
+#[cfg(feature = "before-unload")]
+#[test]
+fn close_checks_the_mounted_draft() {
+    let source = NOTE
+        .replace(
+            "  state dirty",
+            "  collect:\n    unsaved: bool = any\n  state dirty",
+        )
+        .replace("if dirty:", "if unsaved:")
+        .replace("      text", "      if dirty:\n        Draft()\n      text")
+        + "component Draft:\n  report:\n    unsaved = true\n  view:\n    text \"Draft\"\n";
+    check_veto(&source);
 }

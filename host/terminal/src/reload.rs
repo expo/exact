@@ -6,7 +6,7 @@ use crate::host::{CallHandler, Host, HttpHandler};
 use crate::measure::cluster_cols;
 use crate::paint::{inner_content_rect, snap_rect};
 use crate::surface::SurfaceStore;
-use exact_core_engine::{CarryReport, CoreEngine, DataPath, TerminalCompanion};
+use exact_core_engine::{CarryReport, CoreEngine, TerminalCompanion};
 use exact_engine_api::Engine;
 use exact_plan::{Plan, Value};
 use exact_scene::{Paint, Snapshot};
@@ -91,8 +91,6 @@ pub struct StagedPlanReload<
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     StagedPlanReload<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Inspect the staged plan (e.g. for verifying TS exports before committing).
     pub fn plan(&self) -> &Plan {
@@ -108,8 +106,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Stage a fresh `CoreEngine` for `new_plan` completely off-`self`, carrying mutated
     /// root state, route URL, open modals, synchronous `exactSurface("terminal")`, and settled
@@ -151,9 +147,12 @@ where
         &mut self,
         staged: StagedPlanReload<DATA, EDITS, ROUTES, SELECT>,
     ) -> Result<ReloadReport, String> {
-        let focus_key = self
-            .focus
-            .and_then(|nid| NodeKey::from_companion(&self.companion, nid));
+        let lost = self.trail.lost.take().map(|lost| lost.node);
+        let focus_key =
+            (self.focus.or(lost)).and_then(|nid| NodeKey::from_companion(&self.companion, nid));
+        let openers: Vec<Option<NodeKey>> = (self.trail.dialogs.iter())
+            .map(|(_, before)| NodeKey::from_companion(&self.companion, (*before)?))
+            .collect();
         let prev_caret = self.caret;
         let prev_fields: Vec<(NodeKey, String)> = self
             .field_text
@@ -215,6 +214,9 @@ where
             }
         }
 
+        for ((_, before), key) in self.trail.dialogs.iter_mut().zip(openers) {
+            *before = key.and_then(|k| k.resolve(&self.snapshot, &self.companion));
+        }
         self.focus = focus_key.and_then(|k| k.resolve(&self.snapshot, &self.companion));
         if let Some(f) = self.focus {
             let text_len = self
@@ -232,6 +234,8 @@ where
         let saved_focus = self.focus;
         let saved_caret = self.caret;
         self.settle()?;
+        // The new plan can have disabled the control.
+        self.reconcile_focus();
         if let Some(f) = saved_focus.filter(|&f| self.focus == Some(f)) {
             let text_len = self
                 .field_text

@@ -124,7 +124,7 @@ fn seeded_graphql_reply_hook_requires_exactly_one_anchor() {
         "  graphql \"query($payload: Payload!) { answer(payload: $payload) { title } }\"",
     );
     let runtime = crate::mutation::full_transaction();
-    let hook = "try{return {value:row.decode(";
+    let hook = "try{return {value:";
     let envelope = r#"if(["read"].includes(source)&&Array.isArray(parsed?.errors)"#;
     for (source, graphql) in [(plain, false), (source.as_str(), true)] {
         let plan = contract::compile(source).unwrap();
@@ -135,7 +135,7 @@ fn seeded_graphql_reply_hook_requires_exactly_one_anchor() {
         let wired = emit(runtime.clone()).unwrap();
         assert_eq!(wired.matches(envelope).count(), graphql as usize);
         if graphql {
-            assert!(emit(runtime.replace(hook, "try{return {value:decode(")).is_err());
+            assert!(emit(runtime.replace(hook, "")).is_err());
             assert!(emit(runtime.replace(hook, &format!("{hook}{hook}"))).is_err());
         }
     }
@@ -520,9 +520,10 @@ fn seeded_source_initializers_admit_earlier_state_and_refuse_unavailable_inputs(
         len: bytes.len() as u32,
     };
     plan.code.to_mut().extend(bytes);
-    let refusal = state(&crate::plan::Plan::new(&plan), slot as u32).unwrap_err();
-    assert!(
-        refusal.contains("initializer `draft`") && refusal.contains("reads source `read`"),
-        "{refusal}"
-    );
+    let plan = Plan::new(&plan);
+    let mut census = crate::census::Census::default();
+    assert_eq!(initial(&plan, slot as u32, &mut census), "null");
+    let startup = root_initializers(&plan, &mut census).unwrap();
+    assert!(census.refusals.is_empty(), "{:?}", census.refusals);
+    assert!(startup.contains("resources[0].value"), "{startup}");
 }

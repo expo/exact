@@ -18,6 +18,7 @@
 //! @ref Ibex's design record 0059.000 — the six capabilities and their granularity
 
 use std::collections::BTreeSet;
+mod app_file;
 mod local;
 pub mod policy;
 mod presence;
@@ -25,9 +26,11 @@ pub mod process;
 pub mod sha256;
 pub mod subsumes;
 mod windows_path;
+pub use app_file::{app_path_refusal, AppFilePart, MAX_APP_FILE_PATH};
 pub use local::{is_cloud_metadata, is_local_network, is_service_type, DEVELOPMENT, LOCAL_NETWORK};
 pub use presence::{
-    line_presence, presence_words, Policy, Presence, PLATFORM_WORDS, PRESENCE_PREFIX,
+    apple_unapplied, line_presence, presence_words, Hold, Policy, Presence, HOLD_MAX_SECONDS,
+    PLATFORM_WORDS, PRESENCE_PREFIX,
 };
 pub use windows_path::WindowsPath;
 
@@ -202,6 +205,19 @@ impl std::fmt::Display for HttpMethod {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// Where a set of grants allows plain HTTP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlainHttp {
+    /// Only these addresses, IPv6 without brackets.
+    Hosts(BTreeSet<String>),
+    /// Every device of the local network.
+    LocalNetwork,
+}
+
+impl PlainHttp {
+    pub const NONE: Self = Self::Hosts(BTreeSet::new());
 }
 
 /// Target predicate for a `net.fetch` grant (`Ibex design record 0013` §3.1).
@@ -508,7 +524,7 @@ impl GrantSet {
     }
 
     /// Canonical virtual capability specifiers (`exact:http`, `exact:ws`, `exact:fs`,
-    /// `exact:sqlite`, `exact:kv`, `exact:secret`, `exact:env`, `exact:mod/<name>`)
+    /// `exact:sqlite`, `exact:kv`, `exact:secrets`, `exact:env`, `exact:mod/<name>`)
     /// enabled by this grant set.
     pub fn capability_specifiers(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
@@ -537,7 +553,7 @@ impl GrantSet {
                     out.insert("exact:kv".into());
                 }
                 Grant::SecretKeep(_) => {
-                    out.insert("exact:secret".into());
+                    out.insert("exact:secrets".into());
                 }
                 Grant::EnvRead(_) => {
                     out.insert("exact:env".into());
@@ -548,6 +564,36 @@ impl GrantSet {
             }
         }
         out
+    }
+
+    /// Where the set allows plain HTTP, on this device or the local network (LLP 1133.036 D5).
+    /// An address there needs a grant of its own, so a name or scheme alone reaches neither.
+    pub fn plain_http(&self) -> PlainHttp {
+        let mut hosts = BTreeSet::new();
+        for grant in self.iter() {
+            let origin = match grant {
+                Grant::Fetch(origin) => origin,
+                Grant::FetchMethods { target, .. } => match target {
+                    FetchTarget::Origin(origin) => origin,
+                    FetchTarget::LocalNetwork { .. } => return PlainHttp::LocalNetwork,
+                    _ => continue,
+                },
+                Grant::FetchLocalNetwork { .. } => return PlainHttp::LocalNetwork,
+                _ => continue,
+            };
+            let address = origin.host.trim_matches(['[', ']']);
+            if origin.scheme == "http"
+                && address.parse::<std::net::IpAddr>().is_ok()
+                && is_local_network(&origin.host, true)
+            {
+                hosts.insert(address.to_owned());
+            }
+        }
+        PlainHttp::Hosts(hosts)
+    }
+
+    pub fn allows_plain_http(&self) -> bool {
+        self.plain_http() != PlainHttp::NONE
     }
 }
 

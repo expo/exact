@@ -28,9 +28,11 @@ fn vectors_bin_verified_against_compiled_svg_and_non_svg_plans() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.vectors".into(),
         min_sdk: 29,
         world: None,
+        surfaces: false,
         allow_cleartext: false,
     };
     let check = |apk: &[u8]| {

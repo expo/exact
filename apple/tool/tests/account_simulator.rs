@@ -15,8 +15,25 @@
 //! their seeds run in the blocking tier, with the build's selection of the app: Notebook signed
 //! in is an account product, its link takes the account-origin archive alone, and Hello, Notes
 //! and Notebook select none of it (P9).
+#[path = "account_simulator/cover.rs"]
+mod cover;
 #[path = "account_origin/link.rs"]
 mod link;
+#[path = "account_simulator/links.rs"]
+mod links;
+#[path = "account_simulator/password.rs"]
+mod password;
+#[path = "account_simulator/reply.rs"]
+mod reply;
+#[path = "account_simulator/scenes.rs"]
+mod scenes;
+#[path = "account_simulator/scroller.rs"]
+mod scroller;
+#[allow(dead_code)]
+#[path = "support/socket.rs"]
+mod socket;
+#[path = "account_simulator/window_close.rs"]
+mod window_close;
 
 use exact_apple_tool::build::{self, account_origin};
 use exact_apple_tool::{root, simulator};
@@ -635,13 +652,7 @@ fn seeded_missing_account_app_sources_are_refused_before_linking() {
         ),
     ] {
         std::fs::write(&module, &script).unwrap();
-        if name == "emptyProfile" {
-            // A computed placeholder still needs a synchronous value.
-            let error = check(&source).err().expect(name);
-            assert!(error.to_string().contains("resources.placeholder"));
-        } else {
-            check(&source).unwrap();
-        }
+        check(&source).unwrap();
         std::fs::remove_file(&module).unwrap();
         let refusal = check(&source).err().expect(name).outcome();
         let [finding] = refusal.findings.as_slice() else {
@@ -671,16 +682,17 @@ fn seeded_missing_account_app_sources_are_refused_before_linking() {
 
 /// The loopback provider, on `port` (any when 0), signing in `account` without asking.
 fn provider(port: u16, account: &str) -> TestIdp {
-    TestIdp::listen(
-        port,
-        IdpConfig {
-            accounts: vec!["acct-a".into(), "acct-b".into()],
-            default_account: Some(account.into()),
-            allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
-            ..IdpConfig::default()
-        },
-    )
-    .unwrap_or_else(|e| panic!("the provider on port {port}: {e}"))
+    TestIdp::listen(port, provider_config(account))
+        .unwrap_or_else(|e| panic!("the provider on port {port}: {e}"))
+}
+
+fn provider_config(account: &str) -> IdpConfig {
+    IdpConfig {
+        accounts: vec!["acct-a".into(), "acct-b".into()],
+        default_account: Some(account.into()),
+        allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
+        ..IdpConfig::default()
+    }
 }
 
 fn port(idp: &TestIdp) -> u16 {
@@ -701,18 +713,29 @@ const OPTIONS: build::Options = build::Options {
     reference: false,
 };
 
-/// Builds Notebook signed in for the Simulator against the provider on `port`.
-fn product(port: u16) -> build::Product {
+/// Notebook signed in for the Simulator against the provider on `port`: the release product, or
+/// the development one that `exact build ios --sdk simulator` links.
+fn product(port: u16, options: build::Options) -> build::Product {
+    product_of(port, options, str::to_owned)
+}
+
+fn notebook_at(port: u16, edit: impl Fn(&str) -> String) -> tempfile::TempDir {
     let live = format!("127.0.0.1:{port}");
-    let app = notebook_auth(|text| text.replace(AUTHORED, &live));
-    let manifest = std::fs::read_to_string(app.path().join("app.json")).unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        manifest.replace(AUTHORED, &live),
-    )
-    .unwrap();
-    build::build_app_from(OPTIONS, "notebook-auth", &app.path().join("app.contract"))
-        .unwrap_or_else(|e| panic!("notebook-auth: {e}"))
+    let app = notebook_auth(|text| edit(text).replace(AUTHORED, &live));
+    let path = app.path().join("app.json");
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, manifest.replace(AUTHORED, &live)).unwrap();
+    app
+}
+
+fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
+    let app = notebook_at(port, edit);
+    let (name, source) = ("notebook-auth", app.path().join("app.contract"));
+    match options.development {
+        true => build::build_path(options, name, &source, true),
+        false => build::build_app_from(options, name, &source),
+    }
+    .unwrap_or_else(|e| panic!("notebook-auth: {e}"))
 }
 
 /// What xcodebuild says when the Simulator refused to launch the XCTest runner.
@@ -726,7 +749,10 @@ struct Driver {
 
 impl Driver {
     fn build() -> Driver {
-        let out = build::product_directory("account-simulator-xctest");
+        Self::build_in(build::product_directory("account-simulator-xctest"))
+    }
+
+    fn build_in(out: PathBuf) -> Driver {
         let project = out.join("Observe.xcodeproj");
         let scheme = "xcshareddata/xcschemes/Observe.xcscheme";
         let reference = root().join("apple/tool/tests/dialog_access/Observe.xcodeproj");
@@ -1011,6 +1037,185 @@ fn checkpoint(
 }
 
 #[test]
+#[ignore = "runs the account actor in a development app on the iOS Simulator"]
+fn account_actor_uses_the_sources_in_the_archive() {
+    let (send, connections) = mpsc::channel();
+    let idp = TestIdp::listen_with_upgrade(0, provider_config("acct-a"), Some(send)).unwrap();
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let public = format!("ws://{}", other.local_addr().unwrap());
+    let guide = std::fs::read_to_string(root().join("docs/site/pages/typescript.md")).unwrap();
+    let example = |name: &str| {
+        guide
+            .split_once(&format!("```ts {name}\n"))
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0
+    };
+    let feed = example("feed.ts")
+        .replace(
+            "wss://chat.example.com",
+            &idp.issuer().replace("http:", "ws:"),
+        )
+        .replace("/live", "/api/me");
+    let app = notebook_at(port(&idp), |source| {
+        source
+            .replace(
+                "  action signIn:",
+                r#"  resource list = messages("general") when account.state == "signed-in" as shape string[] else empty()
+  mutation visits as shape number
+  derive count = match visits { case some(n) => n.toString(), case none => "Ready" }
+  action increment:
+    send visits = visit()
+  action signIn:"#,
+            )
+            .replace(
+                "    column gap=8:",
+                r#"    column gap=8:
+      text `Rows ${list.length}`
+      if failed(list):
+        text "Feed stopped"
+      text `Visits ${count}`
+      button "Count" press=increment"#,
+            )
+    });
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["dataActor"] =
+        serde_json::json!({"scope":"session-reset","sources":["visit","messages"]});
+    std::fs::write(path, manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("newest.ts"), example("newest.ts")).unwrap();
+    let feed = feed
+        .replace(
+            "export const grants = \"",
+            "export const grants = \"net.fetch ORIGIN\\n",
+        )
+        .replace(
+            "ORIGIN",
+            &format!("{}\\nnet.websocket {public}", idp.issuer()),
+        )
+        .replace("const socket = new", "const socket = current = new")
+        .replace("try { push", "heard++\n      try { push");
+    std::fs::write(
+        app.path().join("app.ts"),
+        format!(
+            r#"import {{fetch}} from "exact:http"
+{feed}
+let heard = 0
+let current: WebSocket | undefined
+let n = 0
+function connect(url: string): Promise<void> {{
+  return new Promise<void>((resolve, reject) => {{
+    const socket = new WebSocket(url)
+    socket.onopen = () => resolve()
+    socket.onerror = () => reject(new Error("Connection failed"))
+  }})
+}}
+export async function visit(): Promise<number> {{
+  const response = await fetch("{0}/api/me", {{}})
+  if (response.status !== 200) return -1
+  if (n === 0) current?.send("next")
+  if (n === 1) current?.send("check")
+  if (n === 2) {{
+    if (heard !== 2) return -1
+    await connect("{1}/api/me")
+    await connect("{public}/public")
+  }}
+  return ++n
+}}"#,
+            idp.issuer(),
+            idp.issuer().replace("http:", "ws:")
+        ),
+    )
+    .unwrap();
+    let options = build::Options {
+        development: true,
+        ..OPTIONS
+    };
+    let entry = app.path().join("app.contract");
+    let product = build::build_path(options, "account-actor", &entry, true).unwrap();
+    let held = link::account_link(&link::link_map(&product)).unwrap();
+    assert!(held.iter().any(|s| s == "_exact_account_origin_begin"));
+
+    let driver = Driver::build_in(app.path().join("driver"));
+    let device = simulator::Simulator::fresh_named("f3-actor-live-apple").unwrap();
+    device.install(&product).unwrap();
+    let peer = std::thread::spawn(move || {
+        let (mut stream, key, token) = connections.recv_timeout(Duration::from_secs(120)).unwrap();
+        socket::accept(&mut stream, &key, "").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let (kind, text) = socket::receive(&mut stream).unwrap();
+        assert_eq!(kind, socket::TEXT);
+        assert!(text == b"general");
+        socket::send(&mut stream, socket::TEXT, br#"["one"]"#).unwrap();
+        let (kind, text) = socket::receive(&mut stream).unwrap();
+        assert_eq!(kind, socket::TEXT);
+        assert!(text == b"next");
+        // The next tap must refresh before sending on this same connection.
+        idp.expire_access();
+        socket::send(&mut stream, socket::TEXT, br#"["one","two"]"#).unwrap();
+        let (kind, text) = socket::receive(&mut stream).unwrap();
+        assert_eq!(kind, socket::TEXT);
+        assert!(text == b"check");
+        assert_eq!(idp.refreshes(), 1);
+        socket::send(
+            &mut stream,
+            socket::TEXT,
+            format!(r#"["{token}"]"#).as_bytes(),
+        )
+        .unwrap();
+        // The provider accepts an upgrade only with a current token.
+        let (mut renewed, key, fresh) = connections.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(fresh != token);
+        socket::accept(&mut renewed, &key, "").unwrap();
+        // A different granted origin gets no bearer.
+        let (mut stream, _) = other.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let request = socket::Request::read(&mut stream).unwrap();
+        assert!(request.header("Authorization").is_none());
+        request.accept(&mut stream, "").unwrap();
+        for mut stream in [renewed, stream] {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            let (kind, bytes) = socket::receive(&mut stream).unwrap();
+            assert_eq!(kind, socket::CLOSE);
+            assert_eq!(bytes, 1000_u16.to_be_bytes());
+            socket::send(&mut stream, socket::CLOSE, &bytes).unwrap();
+        }
+    });
+    driver.drive(
+        &device,
+        &product.identifier,
+        &[
+            "launch",
+            "tap Sign in",
+            "sheet required",
+            "wait Profile acct-a",
+            "wait Visits Ready",
+            "wait Rows 1",
+            "tap Count",
+            "wait Visits 1",
+            "wait Rows 2",
+            "tap Count",
+            "wait Visits 2",
+            "wait Feed stopped",
+            "tap Count",
+            "wait Visits 3",
+            "tap Sign out",
+            "wait Sign in",
+        ],
+    );
+    peer.join().unwrap();
+}
+
+#[test]
 #[ignore = "drives Notebook signed in on a Simulator the test creates; the hourly unit runs it"]
 fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     let started = Instant::now();
@@ -1018,13 +1223,23 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     let mut idp = provider(0, "acct-a");
     let port = port(&idp);
     stage(&format!("provider at {}", idp.issuer()));
-    let app = product(port);
-    stage(&format!("built {}", app.identifier));
-    // P9: the account app's origin is the account-origin archive alone, and Hello has none.
-    let held = link::account_link(&link::link_map(&app)).unwrap_or_else(|e| panic!("{e}"));
-    assert!(held
-        .iter()
-        .any(|s| s.ends_with("exact_account_origin_begin")));
+    let app = product(port, OPTIONS);
+    let development = build::Options {
+        development: true,
+        ..OPTIONS
+    };
+    let built = product(port, development);
+    stage(&format!(
+        "built {} and {}",
+        app.identifier, built.identifier
+    ));
+    // P9: an account app's origin is the account-origin archive alone, and Hello has none.
+    for app in [&app, &built] {
+        let held = link::account_link(&link::link_map(app)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(held
+            .iter()
+            .any(|s| s.ends_with("exact_account_origin_begin")));
+    }
     let hello = build::build_app(OPTIONS, "hello").unwrap_or_else(|e| panic!("hello: {e}"));
     link::no_account_code(&link::link_map(&hello)).unwrap_or_else(|e| panic!("Hello: {e}"));
     stage("link maps: the account-origin archive alone; Hello holds none of it");
@@ -1118,6 +1333,34 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
         "see returned",
     ]);
     console.extend(running.stop(&device, id));
+
+    stage("5. the app of `exact build ios`: sign in, add a note, cold launch");
+    device.install(&built).unwrap();
+    let id = built.identifier.as_str();
+    let at = |script: &[&str]| checkpoint(&driver, &device, id, script).1;
+    let running = launch(&device, id);
+    let added = at(&[
+        "activate",
+        "tap Sign in",
+        "sheet",
+        "wait Signed in as acct-a",
+        "type New note=alpha-note",
+        "tap Add note",
+        "wait alpha-note",
+        "see added",
+    ]);
+    console.extend(running.stop(&device, id));
+    let running = launch(&device, id);
+    let again = at(&["activate", "wait alpha-note", "see again"]);
+    console.extend(running.stop(&device, id));
+    assert!(
+        added.logged_in() && again.logged_in(),
+        "{added:?} {again:?}"
+    );
+    assert_eq!(
+        (added.accounts.len(), &again.accounts),
+        (1, &added.accounts)
+    );
     stage(&format!("provider answered {}", answered(&idp, 0)));
     drop(idp);
 
@@ -1145,4 +1388,53 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     }
     stage("done");
     assert_eq!(laws(&journey), Vec::<&str>::new());
+}
+
+#[test]
+#[ignore = "builds and opens both collection apps on a fresh simulator"]
+fn collections_open_in_the_second_preferred_language() {
+    use std::fs;
+    let driver = Driver::build_in(build::product_directory("collection-languages-xctest"));
+    let mut device = simulator::Simulator::fresh_named("x-collection-languages-rest").unwrap();
+    for (fixture, ready, name) in [
+        ("release", "Sign in", "account-languages"),
+        ("fixtures/local", "Add note", "local-languages"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = root().join("apps/notes").join(fixture);
+        let source = dir.path().join("app.contract");
+        fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+        let text = fs::read_to_string(notes.join("app.contract")).unwrap();
+        fs::write(
+            &source,
+            text.replacen(
+                "    column gap=8:",
+                "    column gap=8:\n      text t(\"greeting\")",
+                1,
+            ),
+        )
+        .unwrap();
+        let strings = dir.path().join("strings");
+        fs::create_dir(&strings).unwrap();
+        fs::write(strings.join("en.json"), r#"{"greeting":"Hello"}"#).unwrap();
+        fs::write(strings.join("de.json"), r#"{"greeting":"Hallo"}"#).unwrap();
+        let app = build::build_app_from(OPTIONS, name, &source).unwrap();
+        device.install(&app).unwrap();
+        let pid = device
+            .start(
+                &app,
+                &["-AppleLanguages", "(ja, de-AT)", "-AppleLocale", "en_US"],
+            )
+            .unwrap();
+        let seen = driver.drive(
+            &device,
+            &app.identifier,
+            &["activate", &format!("wait {ready}"), "see launch"],
+        );
+        device.stop(pid).unwrap();
+        assert!(
+            seen["launch"][0].iter().any(|label| label == "Hallo"),
+            "{fixture}: {seen:?}"
+        );
+    }
 }

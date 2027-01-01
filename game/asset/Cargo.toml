@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-asset"
+# Add new suites to tests/all.rs. Tests with a global allocator need their own process.
+autotests = false
 description = "Pictures and sounds from files: handles, `assets!`, the records' and the catalogue's readers, and the facts a tick reads."
 edition.workspace = true
 version.workspace = true
@@ -17,3 +19,15 @@ exact-game-audio.workspace = true
 [[example]]
 name = "asset_refusals_wasm"
 crate-type = ["cdylib"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "arrival"
+path = "tests/arrival.rs"
+
+[[test]]
+name = "records"
+path = "tests/records.rs"

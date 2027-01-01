@@ -17,19 +17,33 @@ commit=$("$1" -vV | sed -n 's/^commit-hash: //p')
 # crates built for speed before fat LTO combines them with size-optimized code.
 opt_level=
 outliner=
+crate=
 previous=
 for arg in "$@"; do
-    if [ "$previous" = -C ]; then
-        arg=-C$arg
-    fi
+    case "$previous" in
+        -C) arg=-C$arg ;;
+        --crate-name) crate=$arg ;;
+    esac
     case "$arg" in
         -Copt-level=*) opt_level=${arg#*=} ;;
         -Cllvm-args=-enable-machine-outliner=*) outliner=${arg##*=} ;;
     esac
     previous=$arg
 done
-if [ "$opt_level" = 3 ] && [ "$outliner" = always ]; then
+if { [ "$opt_level" = 3 ] || [ "$opt_level" = s ]; } && [ "$outliner" = always ]; then
     set -- "$@" -C passes=forceattrs -C llvm-args=-force-attribute=nooutline
+fi
+
+# Function merging leaves two weak functions of compiler_builtins without a name, and fat LTO
+# refuses a module with such a function.
+if [ "$crate" = compiler_builtins ]; then
+    for arg in "$@"; do
+        shift
+        case "$arg" in
+            -C*mergefunc*) ;;
+            *) set -- "$@" "$arg" ;;
+        esac
+    done
 fi
 
 set -- "$@" \
@@ -39,5 +53,9 @@ set -- "$@" \
     "--remap-path-prefix=$toolchain/lib/rustlib/src/rust=/rustc/$commit"
 if [ -n "${OUT_DIR:-}" ]; then
     set -- "$@" "--remap-path-prefix=$OUT_DIR=exact3/generated/$CARGO_PKG_NAME"
+fi
+# An app can generate core-links.rs outside the checkout and Cargo's output directory.
+if [ -n "${EXACT_CORE_LINKS:-}" ]; then
+    set -- "$@" "--remap-path-prefix=$EXACT_CORE_LINKS=exact3/generated/core-links.rs"
 fi
 exec "$@"

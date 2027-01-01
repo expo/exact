@@ -123,13 +123,20 @@ fn journey(source: &str, steps: &Value, ids: &[&str]) -> Value {
             let index = step["reply"].as_u64().unwrap() as usize;
             let verdict = engine.deliver(
                 &work[index].capability,
-                Reply::Response {
-                    status: step["status"].as_u64().unwrap_or(200) as u16,
-                    headers: vec![],
-                    body: step["rawBody"].as_str().map_or_else(
-                        || serde_json::to_vec(&step["body"]).unwrap(),
-                        |text| text.as_bytes().to_vec(),
-                    ),
+                if let Some(kind) = step["kind"].as_str() {
+                    Reply::Failed {
+                        kind: serde_json::from_value(json!(kind)).unwrap(),
+                        message: "lost".into(),
+                    }
+                } else {
+                    Reply::Response {
+                        status: step["status"].as_u64().unwrap_or(200) as u16,
+                        headers: vec![],
+                        body: step["rawBody"].as_str().map_or_else(
+                            || serde_json::to_vec(&step["body"]).unwrap(),
+                            |text| text.as_bytes().to_vec(),
+                        ),
+                    }
                 },
             );
             if step["late"] == true {
@@ -152,6 +159,9 @@ fn steps() -> Value {
       {"reply":2,"body":"late","late":true},{"reply":3,"body":"A"}])
 }
 fn hostless(input: &Value) -> Result<Value, String> {
+    hostless_with_log(input).map(|(page, _)| page)
+}
+fn hostless_with_log(input: &Value) -> Result<(Value, String), String> {
     let mut child = std::process::Command::new("bun")
         .arg(root().join("web/tests/source-state-page.mjs"))
         .stdin(std::process::Stdio::piped())
@@ -169,7 +179,8 @@ fn hostless(input: &Value) -> Result<Value, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    let page = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    Ok((page, String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 #[test]
 #[ignore = "hourly: item resources match runner"]
@@ -487,12 +498,11 @@ fn initializer_engine(source: &str, steps: &Value) -> Value {
     }
     json!(frames)
 }
-#[test]
-#[ignore = "hourly: initializer activation order retention and retirement match engine"]
-fn initializer_activation_order_retention_and_retirement_match_engine() {
-    let source = include_str!("../../apps/web-fixture/state-inputs/app.contract");
-    let steps = initializer_steps();
-    let expected = initializer_engine(source, &steps);
+
+const STATE_INPUTS: &str = include_str!("../../apps/web-fixture/state-inputs/app.contract");
+
+fn check_initializers(source: &str, steps: &Value) -> (String, Value) {
+    let expected = initializer_engine(source, steps);
     let (temp, result) = publication_source("constructors", source, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
@@ -502,11 +512,26 @@ fn initializer_activation_order_retention_and_retirement_match_engine() {
         "initializer transitions must follow the runner"
     );
     assert_eq!(actual["requests"].as_array().unwrap().len(), 2);
+    (html, expected)
+}
+
+#[test]
+fn activation_initializer_reads_a_constant_local_in_the_same_row() {
+    let mixed = STATE_INPUTS.replace("state value = seed", "state value = \"initial\"");
+    assert_ne!(mixed, STATE_INPUTS);
+    check_initializers(&mixed, &initializer_steps());
+}
+
+#[test]
+#[ignore = "hourly: initializer activation order retention and retirement match engine"]
+fn initializer_activation_order_retention_and_retirement_match_engine() {
+    let steps = initializer_steps();
+    let (html, expected) = check_initializers(STATE_INPUTS, &steps);
     for (name, from, to) in [
         (
             "initializer loses its row input",
-            "{value:init?init():read()[slot]}",
-            "{value:read()[slot]}",
+            "{value:f?f():",
+            "{value:",
         ),
         (
             "retired row state is kept",
@@ -796,7 +821,7 @@ fn account_mounted() -> String {
     let source = MOUNTED.replace(anchor, &format!("{anchor}{account}"));
     format!("{shape}{source}")
 }
-const ACCOUNT_GATE: &str = "gate.call(this,item)";
+const ACCOUNT_GATE: &str = "gate.apply(this,args)";
 #[test]
 fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
     let source = account_mounted();
@@ -829,7 +854,7 @@ fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
         );
 
         // Seed a wrapper that loses the row when calling its gate.
-        let found = run(&html.replace(ACCOUNT_GATE, "gate(item)"));
+        let found = run(&html.replace(ACCOUNT_GATE, "gate(...args)"));
         assert!(kept_the_old_answer(&found), "{development}: {found:?}");
     }
 }
@@ -854,20 +879,18 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
-/// P9: a plan with no component-owned resource under a region arm has no
-/// mount entry, so its resource rows keep their arrow gates and its pages
-/// their bytes.
+/// P9: a plan whose resources are all asked at once has no second gate entry, so its rows keep
+/// their arrow gates and its pages their bytes.
 #[test]
 fn apps_without_a_mount_entry_emit_no_stand_in_reset() {
-    for app in ["hello", "notes", "shop"] {
+    for app in ["hello", "shop"] {
         let plan = contract::compile_path(&root().join(format!("apps/{app}/app.contract")))
             .unwrap_or_else(|e| panic!("{app}: {e}"));
         let mounts = plan.resources.iter().filter(|r| r.gate.len == 2).count();
         assert_eq!(mounts, 0, "{app}");
     }
 }
-/// Resources with one gate entry or none: a root resource behind `when`,
-/// one without, and a component's own outside every arm.
+/// A root resource behind `when`, one without, and a component's own outside every arm.
 const ROOT_ONLY: &str = r#"source receive(id: string) as shape string
   url "https://cards.example/{id}"
 
@@ -891,89 +914,34 @@ component Card
   view
     text own testId="own"
 "#;
-/// One digest of every file `source` publishes with `manifest`, by path and bytes.
-fn site_digest(source: &str, manifest: &str, development: bool) -> String {
-    use sha2::{Digest, Sha256};
-    // A development site's provenance names the app's directory: one name
-    // for every build.
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("mounted");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
-    std::fs::write(app.join("app.json"), manifest).unwrap();
-    let site = temp.path().join("site");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
-        out: site.clone(),
-        development,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut files = vec![];
-    let mut dirs = vec![site.clone()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
-    let mut hash = Sha256::new();
-    for file in files {
-        let name = file
-            .strip_prefix(&site)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        hash.update(format!("{name}\0").as_bytes());
-        hash.update(std::fs::read(&file).unwrap());
-    }
-    format!("{:x}", hash.finalize())
-}
-/// P9, by bytes: pages whose rows have one gate entry or none — unauthenticated,
-/// keyed, and authenticated (`auth-cookie`) — publish identical bytes in release
-/// and development (`fixtures/mount-entry-main.sha256`).
-/// Seed: one byte added to a page is refused.
+/// P9: a page whose resources have no `when` and sit under no arm has no code to drop an answer.
+/// Seed: a page with either, with and without a keyed resource, has that code.
 #[test]
-fn seeded_pages_without_a_mount_entry_publish_mains_bytes() {
-    let pinned = include_str!("fixtures/mount-entry-main.sha256");
-    let pinned = |key: &str| {
-        let lines = pinned.lines().filter_map(|line| line.split_once("  "));
-        let found = lines
-            .into_iter()
-            .find_map(|(digest, k)| (k == key).then_some(digest));
-        found.unwrap_or_else(|| panic!("record digest for {key}"))
-    };
+fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
     let anchor = "  state shown = true\n";
-    assert_eq!(ROOT_ONLY.matches(anchor).count(), 1, "the root's anchor");
-    let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
-    let keyed = ROOT_ONLY.replace(anchor, &format!("{anchor}{each}"));
-    let auth_src = include_str!("auth-cookie/app.contract").to_owned();
+    let keyed = |source: &str| {
+        assert_eq!(source.matches(anchor).count(), 1, "the root's anchor");
+        let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
+        source.replace(anchor, &format!("{anchor}{each}"))
+    };
+    let ungated = ROOT_ONLY.replace(" when shown", "");
+    let auth = include_str!("auth-cookie/app.contract").to_owned();
     let auth_manifest = include_str!("auth-cookie/app.json");
-    let mut found = vec![];
-    for (name, source, manifest) in [
-        ("root", ROOT_ONLY.to_owned(), MOUNTED_APP),
-        ("keyed", keyed, MOUNTED_APP),
-        ("auth", auth_src, auth_manifest),
+    for (source, manifest, mounted) in [
+        (ungated.clone(), MOUNTED_APP, false),
+        (keyed(&ungated), MOUNTED_APP, false),
+        (ROOT_ONLY.to_owned(), MOUNTED_APP, true),
+        (keyed(ROOT_ONLY), MOUNTED_APP, true),
+        (auth, auth_manifest, true),
+        (MOUNTED.to_owned(), MOUNTED_APP, true),
+        (keyed(MOUNTED), MOUNTED_APP, true),
     ] {
         for development in [false, true] {
-            let key = format!("{name}-{development}");
-            let digest = site_digest(&source, manifest, development);
-            if digest != pinned(&key) {
-                found.push(format!("{digest}  {key}"));
-            }
+            let html = mounted_html(&source, manifest, development);
+            let puts_back = html.contains(STAND_IN_BACK) || html.contains("value=this.initial()");
+            assert_eq!(puts_back, mounted, "development={development}: {source}");
         }
     }
-    assert!(found.is_empty(), "{found:#?}");
-    let grown = ROOT_ONLY.replace("text \"Toggle\"", "text \"Toggle \"");
-    assert_ne!(
-        site_digest(&grown, MOUNTED_APP, false),
-        pinned("root-false"),
-        "the seed"
-    );
 }
 
 /// A prop change in a mounted child supersedes the first request. Its
@@ -1014,6 +982,46 @@ fn a_mounted_scalar_read_tracks_inputs_as_the_engine_does() {
     let mut page = mounted_page(&same_url, false);
     page["steps"] = reuse;
     assert_eq!(hostless(&page).unwrap(), expected);
+}
+
+#[test]
+fn a_refused_read_only_reply_marks_failure_and_allows_retry() {
+    // Two calls keep the component shared, so the page uses the transaction runtime.
+    let source = r#"type Reply = { value: number }
+source load() -> Reply:
+  url "https://feed.example/value"
+component App:
+  resource item = load() as shape Reply else empty()
+  derive ratio = 10 / (item.value == 2 ? 0 : 1)
+  action retry:
+    refresh item
+  view:
+    column:
+      text (failed(item) ? "Failed" : pending(item) ? "Waiting" : "Ready") testId="status"
+      text ratio
+      text item.value testId="value"
+      button "Retry" press=retry testId="retry"
+      Flag(n=item.value)
+      Flag(n=1)
+
+component Flag(n: number):
+  view:
+    text n
+"#;
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert!(!html.contains("mutations["));
+    let steps =
+        json!([{"reply":0,"body":{"value":2}},{"press":"retry"},{"reply":1,"body":{"value":3}}]);
+    let page = json!({"html":html,"steps":steps,"ids":["status","value"]});
+    assert_eq!(
+        hostless(&page).unwrap()["frames"],
+        json!([
+            {"status":"Waiting","value":"0"},
+            {"status":"Failed","value":"0"},
+            {"status":"Waiting","value":"0"},
+            {"status":"Ready","value":"3"}
+        ])
+    );
 }
 
 fn failure_frames(source: &str, steps: Value) -> Value {
@@ -1135,149 +1143,8 @@ fn declared_http_failure_reason_skips_the_success_pointer() {
     assert_eq!(frames[5]["why"], "accepted");
 }
 
-#[test]
-fn seeded_declared_http_failure_reason_uses_only_the_selected_string() {
-    let send = r#"api demo:
-  url "https://posts.example"
-  refusal "error"
-  source add() -> string:
-    post "/posts"
-    pointer "/data"
-  source edit() -> string:
-    patch "/posts"
-    refusal "code"
-  source remove() -> string:
-    delete "/posts"
-    refusal none
-
-component App:
-  mutation result as shape string
-  action add:
-    send result = demo.add()
-  action edit:
-    send result = demo.edit()
-  action remove:
-    send result = demo.remove()
-  view:
-    column:
-      button("Add", press=add, testId="add")
-      button("Edit", press=edit, testId="edit")
-      button("Remove", press=remove, testId="remove")
-      text(match failure(result) { case some(f) => `${f.code}|${f.reason}`, case none => "none" }, testId="why")
-"#;
-    let read = REFUSAL_READ.replace("  pointer \"/data\"\n", "");
-    let cases = [
-        (
-            r#"{"status":"error","error":"not_available"}"#,
-            "not_available",
-        ),
-        (r#"{"detail":"Not allowed."}"#, ""),
-        (r#"{"code":"not_available"}"#, ""),
-        (r#"{"reason":"not_available"}"#, "not_available"),
-        (
-            r#"{"status":"error","error":"Already there.","reason":"duplicate"}"#,
-            "duplicate",
-        ),
-        (r#"{"code":"unrelated","data":{"error":"nested"}}"#, ""),
-        (r#"{"reason":"","error":"closed"}"#, "closed"),
-        (r#"{"reason":42,"error":"busy"}"#, "busy"),
-        (r#"{"error":"closed","reason":"gone"}"#, "gone"),
-        (r#"{"error":"first","error":"last"}"#, "last"),
-        (
-            r#"{"reason":"first","error":"fallback","reason":null}"#,
-            "fallback",
-        ),
-        ("{}", ""),
-        ("", ""),
-        (r#"["x"]"#, ""),
-        (r#""x""#, ""),
-        (r#"{"error":23}"#, ""),
-        (r#"{"error":false}"#, ""),
-        (r#"{"error":{"reason":"nested"}}"#, ""),
-        (r#"{"error":["nested"]}"#, ""),
-        (r#"{"error":null}"#, ""),
-        (r#"{"error":""}"#, ""),
-        (r#"[{"error":"nested"}]"#, ""),
-        (r#"{"error":"invalid"}x"#, ""),
-    ];
-    let check = |source: &str, status: u16, field: &str| {
-        let configured = source.replace("refusal \"error\"", &format!("refusal \"{field}\""));
-        let plain = source
-            .lines()
-            .filter(|line| !line.trim().starts_with("refusal "))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut steps = Vec::new();
-        let mut expected = Vec::new();
-        let mut renamed = Vec::new();
-        let mut ask = |button: &str, body: &str, reason: &str, key: &str| {
-            let reply = expected.len();
-            if reply > 0 || status == 409 {
-                steps.push(json!({"press":button}));
-                renamed.push(json!({"press":button}));
-            }
-            let answer = |raw: &str| json!({"reply":reply,"status":status,"rawBody":raw,"pollute":body=="{}"});
-            steps.push(answer(body));
-            let value = serde_json::from_str::<Value>(body).unwrap_or_default();
-            let builtin = value["reason"].as_str().is_some_and(|s| !s.is_empty());
-            renamed.push(if builtin || key.is_empty() {
-                answer(body)
-            } else {
-                let raw = body.replace(r#""reason":"#, r#""unused":"#);
-                answer(&raw.replace(&format!(r#""{key}":"#), r#""reason":"#))
-            });
-            let code = if reason.is_empty() { "error" } else { reason };
-            expected.push((steps.len(), format!("{code}|{reason}")));
-        };
-        let button = if status == 409 { "add" } else { "again" };
-        for (body, reason) in cases {
-            let named = body.replace(r#""error":"#, &format!(r#""{field}":"#));
-            ask(button, &named, reason, field);
-        }
-        if status == 409 {
-            for (body, _) in &cases[..5] {
-                let data: Value = serde_json::from_str(body).unwrap();
-                let reason = data["reason"].as_str();
-                let code = data["code"].as_str();
-                ask("edit", body, reason.or(code).unwrap_or(""), "code");
-                ask("remove", body, reason.unwrap_or(""), "");
-            }
-        }
-        let frames = failure_frames(&configured, json!(steps));
-        assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{field}");
-        if status == 409 {
-            let html = mounted_html(&configured, MOUNTED_APP, true);
-            let inherited = r#"["demo__add"]:"\u0065\u0072\u0072\u006f\u0072""#;
-            for (from, to) in [
-                (
-                    "read('reason')||(field?read(field):'')",
-                    "(field?read(field):'')||read('reason')",
-                ),
-                ("Object.hasOwn(data,k)&&", ""),
-                ("JSON.parse(body)", "JSON.parse(body).data"),
-                ("typeof data[k]==='string'?data[k]", "true?String(data[k])"),
-                (inherited, r#"["demo__add"]:null"#),
-                (
-                    inherited,
-                    r#"["demo__add"]:"error",["demo__remove"]:"error""#,
-                ),
-            ] {
-                let page = json!({"html":html.replacen(from, to, 1), "steps":steps, "ids":["why"]});
-                assert_ne!(hostless(&page).unwrap()["frames"], frames, "{from} -> {to}");
-            }
-        }
-        for (index, want) in expected {
-            assert_eq!(frames[index]["why"], want, "{}", steps[index - 1]);
-        }
-    };
-    std::thread::scope(|scope| {
-        for field in ["error", "toString", "0", "échec"] {
-            let read = read.as_str();
-            scope.spawn(move || check(read, 404, field));
-        }
-        check(send, 409, "error");
-    });
-}
+#[path = "source_state/http_failures.rs"]
+mod http_failures;
 
 #[test]
 fn refusal_named_like_a_route_launch_keeps_the_initial_inventory_request() {
@@ -1311,3 +1178,9 @@ fn declared_http_failure_reason_preserves_template_hooks() {
         }
     }
 }
+
+#[path = "support/reread.rs"]
+mod reread;
+
+#[path = "support/shared_answers.rs"]
+mod shared_answers;

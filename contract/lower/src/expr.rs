@@ -9,12 +9,34 @@ use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib};
 
+mod records;
+pub(crate) use records::field_operand;
+use records::{compile_record_update, record};
+
 pub(crate) struct LocalScope<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) locals: &'a mut u16,
 }
 
-struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
+#[derive(Clone, Copy)]
+pub(super) enum ResultMode {
+    Plain,
+    Motion,
+    Family,
+}
+
+struct ValueScope<'a>(&'a Scope, &'a mut u16, ResultMode);
+
+/// The action that a command names with `then=`, and the values to pass it before the result.
+pub fn command_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
+    args.iter().find_map(|a| match a {
+        Expr::NamedArg(n, callee, at) if n == "then" => {
+            let (action, held) = crate::components_frames::split_action_arg(callee)?;
+            Some((action, held, *at))
+        }
+        _ => None,
+    })
+}
 
 /// A host command's arguments in the order its hosts read them. `share`'s
 /// are named (LLP 1069.003 D1) and lower as `(title, text, url, files)`,
@@ -26,6 +48,23 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             _ => None,
         })
     };
+    if name == "setSelectionRange" {
+        let positional = |a: &&Expr| !matches!(a, Expr::NamedArg(..));
+        let mut values: Vec<_> = args.iter().filter(positional).map(Some).collect();
+        if let Some(side) = named("affinity") {
+            values.extend([None, Some(side)]);
+        }
+        return values;
+    }
+    if name == "openURL" {
+        let positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
+        return positional.map(Some).collect();
+    }
+    if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
+        if then == "then" {
+            return vec![Some(id)];
+        }
+    }
     // @ref LLP 1070.000 §1: the list, the key, then the options in a fixed
     // order, `none` where the author left the web's default: six, the
     // runner's own. An element's  is four, the id and the
@@ -70,21 +109,40 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             .collect();
     }
     if matches!(name, "showPopover" | "togglePopover") {
-        return vec![args.first(), named("source")];
+        // Keep the two ids next to the command so UIKit can prove both are
+        // literal even when the rectangle depends on an action argument.
+        let mut out = vec![args.first(), named("source")];
+        if let Some(rect) = named("sourceRect") {
+            out.insert(0, Some(rect));
+        }
+        if let Some(start) = named("selectionStart") {
+            out.splice(..0, [Some(start), named("selectionEnd")]);
+        }
+        return out;
     }
     // `saveFile(id, text=, suggestedName=)` lowers as `(id, none,
     // suggestedName, text)`: four, where the copy of a file is three.
     if name == "saveFile" && args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
         return vec![args.first(), None, named("suggestedName"), named("text")];
     }
+    if name == "showFile" {
+        return vec![args.first(), named("title")];
+    }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the
-    // default (now, 1, no group, 1, centred).
+    // default (now, 1, no group, 1, centred), then optional `loop` and `session`.
     if name == "playSound" {
         let src = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
-        return std::iter::once(src)
+        let mut values: Vec<_> = std::iter::once(src)
             .chain(["at", "gain", "group", "playbackRate", "pan"].map(named))
             .collect();
+        let session = named("session");
+        let repeat = named("loop");
+        if repeat.is_some() || session.is_some() {
+            values.push(repeat);
+        }
+        values.extend(session.map(Some));
+        return values;
     }
     // @ref LLP 1125 D7 — the output and the data, then `at` (`none` for now).
     if name == "sendMIDI" {
@@ -94,7 +152,14 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     // The Web Share API's members, `stopSounds`' group and `setSounds`'
     // options, in a fixed order, `none` where the author gave none.
     let order: &[&str] = match name {
+        "share" if named("preview").is_some() => {
+            &["title", "text", "url", "files", "html", "preview"]
+        }
+        "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
+        "motion" => &["transition"],
+        // One source has one signature, so a send always has the place of `html`.
+        exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
         _ => return args.iter().map(Some).collect(),
@@ -137,11 +202,9 @@ pub(crate) fn compile(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    compile_value(l, asm, e, scope, locals, false)
+    compile_result(l, asm, e, scope, locals, ResultMode::Plain)
 }
 
-/// Motion tokens belong to returned values. Conditions, match subjects and
-/// arguments are ordinary expressions, even inside a motion shorthand.
 pub(crate) fn compile_value(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
@@ -150,10 +213,32 @@ pub(crate) fn compile_value(
     locals: &mut u16,
     motion: bool,
 ) -> Result<Ty, LowerError> {
-    if let Some(ty) = prepare_value(l, asm, e, scope)? {
+    let mode = if motion {
+        ResultMode::Motion
+    } else {
+        ResultMode::Plain
+    };
+    compile_result(l, asm, e, scope, locals, mode)
+}
+
+/// Only result arms inherit a style's representation. Conditions, match
+/// subjects and arguments keep their ordinary values.
+pub(super) fn compile_result(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    e: &Expr,
+    scope: &Scope,
+    locals: &mut u16,
+    mode: ResultMode,
+) -> Result<Ty, LowerError> {
+    if let Some(ty) = prepare_value(l, asm, e, scope, mode)? {
         return Ok(ty);
     }
-    emit(l, asm, e, scope, locals, motion)
+    // A chain of derives recurses through its operators, so they do without the emitter's frame.
+    if let Expr::Binary(op, a, b, _) = e {
+        return compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, mode));
+    }
+    emit(l, asm, e, scope, locals, mode)
 }
 
 // Charge every expression, including an argument that can reuse a local.
@@ -163,20 +248,13 @@ fn prepare_value(
     asm: &mut Asm,
     e: &Expr,
     scope: &Scope,
+    mode: ResultMode,
 ) -> Result<Option<Ty>, LowerError> {
-    if l.fn_budget.depth > 0 {
-        if l.fn_budget.steps >= MAX_FN_STEPS {
-            return err(
-                "lower-fn-size",
-                format!(
-                    "`fn` expansion exceeded {MAX_FN_STEPS} steps: each `fn` call expands inline; move shared work into a `derive`"
-                ),
-                e.span(),
-            );
-        }
-        l.fn_budget.steps += 1;
+    if !l.fn_budget.chain.is_empty() {
+        l.fn_budget.charge(1, e.span())?;
     }
-    if !scope.in_action() {
+    // A shared argument or derive returns the original string, not a stack id.
+    if !matches!(mode, ResultMode::Family) && !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
             asm.load_derive(row);
             return Ok(Some(ty));
@@ -191,15 +269,29 @@ fn prepare_value(
 /// chain of such `fn`s grows exponentially in its length.
 #[derive(Default)]
 pub(crate) struct FnBudget {
-    depth: u32,
+    /// The `fn`s being expanded, from the call in the view to the innermost.
+    chain: Vec<String>,
     expansions: u32,
     steps: u32,
+    /// The most `fn`s inside one another since the innermost shared body began.
+    deepest: usize,
+    /// What each `fn` expanded for that call: its own steps, and its calls.
+    spent: std::collections::BTreeMap<String, (u32, u32)>,
+    shared: std::collections::HashMap<String, functions::Shared>,
+    /// Whether the body being compiled can call a body on evaluator steps
+    /// ([`Lowerer::sharing_general`]).
+    general: bool,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
-const MAX_FN_DEPTH: u32 = 32;
+/// Counted from the call outside every `fn`, so one `fn` more is inside another.
+const MAX_FN_DEPTH: usize = exact_plan::MAX_FUNCTION_DEPTH - 1;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
+
+#[path = "functions.rs"]
+mod functions;
+pub(crate) use functions::reads_paste_html;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.
@@ -210,16 +302,25 @@ fn emit(
     e: &Expr,
     scope: &Scope,
     locals: &mut u16,
-    motion: bool,
+    mode: ResultMode,
 ) -> Result<Ty, LowerError> {
     // A shared helper may also supply plain text. Substitute at the literal
     // of this expansion only, without copying or walking the whole function.
-    let timed = if motion && l.fn_budget.depth > 0 {
+    let timed = if matches!(mode, ResultMode::Motion) && !l.fn_budget.chain.is_empty() {
         crate::motion::helper_literal(e, crate::theme::motion_tokens(&l.cx))
     } else {
         None
     };
     let e = timed.as_ref().unwrap_or(e);
+    if matches!(mode, ResultMode::Family) {
+        if let Some(name) = crate::fonts::literal(e) {
+            if let Some(stack) = l.family_stack(&name, e.span())? {
+                // An enclosing prop still checks the authored string type.
+                asm.number(stack.0 as f64);
+                return Ok(Ty::String);
+            }
+        }
+    }
     Ok(match e {
         Expr::Number(n, _) => {
             asm.number(*n);
@@ -237,7 +338,7 @@ fn emit(
         Expr::NamedArg(_, _, span) => {
             return err(
                 "lower-named-argument",
-                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional",
+                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional",
                 *span,
             )
         }
@@ -245,126 +346,21 @@ fn emit(
             asm.simple(Opcode::None);
             Ty::Option(Box::new(Ty::Unknown))
         }
-        // `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
-        Expr::List(items, span) => {
-            let mut item = Ty::Unknown;
-            for x in items {
-                let t = compile(l, asm, x, scope, locals)?;
-                item = item.unify(&t).unwrap_or(Ty::Unknown);
-            }
-            asm.list(members(items.len(), *span)?);
-            Ty::List(Box::new(item))
-        }
+        Expr::List(items, span) => compile_list(l, asm, items, *span, scope, locals)?,
         Expr::Some(inner, _) => {
+            if let Some(chain) = l.types.shapes.expand_optional_chain(inner) {
+                return compile(l, asm, &chain, scope, locals);
+            }
             let t = compile(l, asm, inner, scope, locals)?;
             asm.simple(Opcode::Some);
             Ty::Option(Box::new(t))
         }
         Expr::Template(parts, _) => compile_template(l, asm, parts, scope, locals)?,
-        Expr::Ident(name, span) => match scope.lookup(name) {
-            Some((Ref::Slot(i), t)) => {
-                asm.load_slot(l.slots[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Derive(i), t)) => {
-                asm.load_derive(l.derives[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Resource(i), t)) => {
-                asm.load_resource(l.resources[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Mutation(i), t)) => {
-                asm.load_slot(l.mutation_slots[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Param(i), t)) => {
-                asm.load_param(crate::operand(i as usize, *span, |most| {
-                    format!("`{name}` is parameter {i}, past the {most} an instruction reads: give the action fewer parameters, or pass a record")
-                })?);
-                t.clone()
-            }
-            Some((Ref::Item(d), t)) => {
-                asm.load_item(d as u16);
-                t.clone()
-            }
-            Some((Ref::Index(d), t)) => {
-                asm.load_index(d as u16);
-                t.clone()
-            }
-            Some((Ref::Bound(d), t)) => {
-                asm.load_bound(d as u16);
-                t.clone()
-            }
-            Some((Ref::Local(i), t)) => {
-                asm.load_local(i as u16);
-                t.clone()
-            }
-            Some((Ref::Prop(i), t)) => match l.components.active_props.get(i as usize).copied().flatten() {
-                Some(id) => {
-                    asm.load_derive(id);
-                    t.clone()
-                }
-                None => {
-                    return err(
-                        "lower-prop-in-root",
-                        format!("`{name}` is a prop; props are inlined away"),
-                        *span,
-                    )
-                }
-            },
-            Some((Ref::Action(_), _)) => {
-                return err(
-                    "lower-action-as-value",
-                    format!("`{name}` is an action, not a value"),
-                    *span,
-                )
-            }
-            None => {
-                if l.types.shapes.static_data.contains_key(name) {
-                    l.emit_static_data_ref(asm, name, *span)?
-                } else {
-                    return err(
-                        "lower-unknown-name",
-                        format!("unknown name `{name}`"),
-                        *span,
-                    );
-                }
-            }
-        },
+        Expr::Ident(name, span) => return compile_name(l, asm, name, *span, scope),
         Expr::Member(obj, field, span) => {
-            if let Some(site) = l.types.shapes.write_id_site(e) {
-                let Some(local) = scope.write_id(site) else {
-                    return err(
-                        "lower-unknown-name",
-                        "read a write result's `id` after a named origin `add` in the same action block",
-                        obj.span(),
-                    );
-                };
-                asm.load_local(local as u16);
-                return Ok(Ty::String);
-            }
-            let t = compile(l, asm, obj, scope, locals)?;
-            if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
-                if let Some(sites) = &mut l.sites {
-                    sites.mouse_detail.get_or_insert(*span);
-                }
-            }
-            let Some((index, ty)) = l.types.shapes.member(&t, field) else {
-                let Ty::Record(shape) = t else {
-                    return err("lower-not-a-record", format!("`{t}` has no fields"), *span);
-                };
-                return err(
-                    "lower-unknown-field",
-                    format!("`{shape}` has no field `{field}`"),
-                    *span,
-                );
-            };
-            let ty = ty.clone();
-            asm.field(field_operand(index, field, *span)?);
-            ty
+            compile_member(l, asm, e, obj, field, *span, ValueScope(scope, locals, mode))?
         }
-        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion)),
+        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, mode)),
         Expr::RecordUpdate { base, fields, span } => {
             return compile_record_update(l, asm, base, fields, *span, scope, locals)
         }
@@ -381,9 +377,11 @@ fn emit(
                 }
             }
         }
-        Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion))?,
-        Expr::Ternary(c, a, b, _) => {
-            compile_ternary(l, asm, e, c, a, b, ValueScope(scope, locals, motion))?
+        Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, mode))?,
+        Expr::Ternary(_, a, _, _) => {
+            let paths = (matches!(a.as_ref(), Expr::Call(name, ..) if name == "path")
+                && !l.fns.contains_key("path")).then(|| l.path_choice(e, scope));
+            compile_ternary(l, asm, e, paths.as_ref(), ValueScope(scope, locals, mode))?
         }
         Expr::ParseId {
             entity,
@@ -416,18 +414,19 @@ fn emit(
             arms,
             *span,
             LocalScope { scope, locals },
+            mode,
         )?,
         Expr::Hole(span) => {
             return err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             )
         }
         Expr::OutcomeIs { span, .. } => {
             return err(
                 "lower-unexpanded-outcome",
-                "`is` outcome test survived into lowering (`P13`)",
+                "`is` outcome test survived into lowering",
                 *span,
             )
         }
@@ -437,17 +436,12 @@ fn emit(
             some,
             none,
             ..
-        } => compile_opt_match(l, asm, subject, var, some, none, ValueScope(scope, locals, motion))?,
+        } => compile_opt_match(l, asm, subject, var, some, none, ValueScope(scope, locals, mode))?,
         Expr::Let {
             name, value, body, ..
-        } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, motion))?,
+        } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, mode))?,
         Expr::Typed(value, ty, span) => {
-            let t = compile_value(l, asm, value, scope, locals, motion)?;
-            contract_types::ascribe(&t, value, ty, &l.types.shapes, *span, scope).map_err(|e| LowerError {
-                id: e.id,
-                message: e.message,
-                span: e.span,
-            })?
+            compile_typed(l, asm, value, ty, *span, ValueScope(scope, locals, mode))?
         }
         Expr::Arrow { span, .. } => {
             return err(
@@ -457,6 +451,126 @@ fn emit(
             )
         }
     })
+}
+
+/// `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
+#[inline(never)]
+fn compile_list(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    items: &[Expr],
+    span: Span,
+    scope: &Scope,
+    locals: &mut u16,
+) -> Result<Ty, LowerError> {
+    let mut item = Ty::Unknown;
+    for x in items {
+        let t = compile(l, asm, x, scope, locals)?;
+        item = item.unify(&t).unwrap_or(Ty::Unknown);
+    }
+    asm.list(members(items.len(), span)?);
+    Ok(Ty::List(Box::new(item)))
+}
+
+#[inline(never)]
+fn compile_member(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    e: &Expr,
+    obj: &Expr,
+    field: &str,
+    span: Span,
+    ValueScope(scope, locals, _): ValueScope<'_>,
+) -> Result<Ty, LowerError> {
+    if let Some(site) = l.types.shapes.write_id_site(e) {
+        let Some(local) = scope.write_id(site) else {
+            return err(
+                "lower-unknown-name",
+                "read a write result's `id` after a named origin `add` in the same action block",
+                obj.span(),
+            );
+        };
+        asm.load_local(local as u16);
+        return Ok(Ty::String);
+    }
+    if field == "name" {
+        if let Some(id) = l.components.tab_name_prop(obj, scope) {
+            asm.load_derive(id);
+            return Ok(Ty::String);
+        }
+    }
+    let t = compile(l, asm, obj, scope, locals)?;
+    if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
+        sites.read_event_field(shape, field, span, Some((obj, scope)));
+    }
+    let Some((index, ty)) = l.types.shapes.member(&t, field) else {
+        let Ty::Record(shape) = t else {
+            return err("lower-not-a-record", format!("`{t}` has no fields"), span);
+        };
+        return err(
+            "lower-unknown-field",
+            format!("`{shape}` has no field `{field}`"),
+            span,
+        );
+    };
+    let ty = ty.clone();
+    asm.field(field_operand(index, field, span)?);
+    Ok(ty)
+}
+
+#[inline(never)]
+fn compile_typed(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    value: &Expr,
+    ty: &contract_syntax::TypeExpr,
+    span: Span,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
+) -> Result<Ty, LowerError> {
+    let t = compile_result(l, asm, value, scope, locals, mode)?;
+    contract_types::ascribe(&t, value, ty, &l.types.shapes, span, scope).map_err(|e| LowerError {
+        id: e.id,
+        message: e.message,
+        span: e.span,
+    })
+}
+
+// Keep name diagnostics off the recursive path through binary expressions and derives.
+#[inline(never)]
+fn compile_name(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    name: &str,
+    span: Span,
+    scope: &Scope,
+) -> Result<Ty, LowerError> {
+    let Some((reference, ty)) = scope.lookup(name) else {
+        if l.types.shapes.data(name).is_some() {
+            return l.emit_static_data_ref(asm, name, span);
+        }
+        return err("lower-unknown-name", format!("unknown name `{name}`"), span);
+    };
+    match reference {
+        Ref::Slot(i) => asm.load_slot(l.slots[i as usize]),
+        Ref::Derive(i) => asm.load_derive(l.derives[i as usize]),
+        Ref::Resource(i) => asm.load_resource(l.resources[i as usize]),
+        Ref::Mutation(i) => asm.load_slot(l.mutation_slots[i as usize]),
+        Ref::Param(i) => asm.load_param(crate::operand(i as usize, span, |most| {
+            format!("`{name}` is parameter {i}, past the {most} an instruction reads: give the action fewer parameters, or pass a record")
+        })?),
+        Ref::Item(d) => asm.load_item(d as u16),
+        Ref::Index(d) => asm.load_index(d as u16),
+        Ref::Bound(d) => asm.load_bound(d as u16),
+        Ref::Local(i) => asm.load_local(i as u16),
+        Ref::Prop(i) => {
+            let Some(id) = l.components.active_props.get(i as usize).copied().flatten() else {
+                return err("lower-prop-in-root", format!("`{name}` is a prop; props are inlined away"), span);
+            };
+            asm.load_derive(id)
+        }
+        Ref::Action(_) => return err("lower-action-as-value", format!("`{}` is an action, not a value", contract_syntax::inline::calls::shown(name)), span),
+    };
+    Ok(ty.clone())
 }
 
 // Keep `compile`'s stack frame small for deeply nested expression trees in debug builds.
@@ -494,7 +608,19 @@ fn compile_template(
                 asm.str(id);
             }
             TemplatePart::Expr(x) => {
-                if !compile(l, asm, x, scope, locals)?.is_string() {
+                let ty = compile(l, asm, x, scope, locals)?;
+                if let (Ty::Option(inner), [_]) = (&ty, parts) {
+                    // An optional number of a control, which leaves the attribute out at `none`.
+                    let (none, end) = (asm.label(), asm.label());
+                    asm.jump_if_none(none).simple(Opcode::Unwrap);
+                    if !inner.is_string() {
+                        asm.call(Stdlib::ToString);
+                    }
+                    asm.jump(end).place(none);
+                    asm.simple(Opcode::Pop).simple(Opcode::None).place(end);
+                    return Ok(Ty::String);
+                }
+                if !ty.is_string() {
                     asm.call(Stdlib::ToString);
                 }
             }
@@ -536,7 +662,7 @@ fn argument_local(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ref, LowerError> {
-    let have = if let Some(ty) = prepare_value(l, asm, arg, scope)? {
+    let have = if let Some(ty) = prepare_value(l, asm, arg, scope, ResultMode::Plain)? {
         ty
     } else {
         // Reading a slot or changing an ID carrier still needs a binding.
@@ -545,7 +671,7 @@ fn argument_local(
                 return Ok(source);
             }
         }
-        emit(l, asm, arg, scope, locals, false)?
+        emit(l, asm, arg, scope, locals, ResultMode::Plain)?
     };
     crate::tagged_enums::coerce_id(asm, &have, want);
     asm.bind_local();
@@ -561,8 +687,56 @@ fn compile_call(
     name: &str,
     args: &[Expr],
     span: contract_syntax::Span,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let ("$shortcut", [Expr::Str(text, _)]) = (name, args) {
+        if !l.directional_shortcut(asm, text, None, scope, locals)? {
+            asm.str(l.b.str(text));
+        }
+        return Ok(Ty::String);
+    }
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        compile(l, asm, text, scope, locals)?;
+        l.b.count_scalars(asm);
+        return Ok(Ty::Number);
+    }
+    if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
+        if compile(l, asm, key, scope, locals)? != Ty::String {
+            asm.call(Stdlib::ToString);
+        }
+        // Keep authored keys containing ':' or '%' inside their own segment.
+        asm.call(Stdlib::EncodeURIComponent);
+        return Ok(Ty::String);
+    }
+    if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
+        l.mutation_read(
+            asm,
+            exact_plan::MutationsId(*id as u32),
+            Opcode::PendingMutation,
+        );
+        return Ok(Ty::Bool);
+    }
+    if let (crate::collection::GRIP_NAME, [label, fallback]) = (name, args) {
+        if !compile(l, asm, label, scope, locals)?.is_string() {
+            return err(
+                "lower-attr-type",
+                "Give the grip a string `aria-label` or omit it to name the row by its key.",
+                span,
+            );
+        }
+        let blank = asm.label();
+        let end = asm.label();
+        asm.bind_local();
+        let written = crate::next_local(locals, span)?;
+        asm.load_local(written).call(Stdlib::Trim);
+        asm.str(l.b.str("")).simple(Opcode::Ne).jump_if_false(blank);
+        asm.load_local(written).jump(end);
+        asm.place(blank);
+        compile(l, asm, fallback, scope, locals)?;
+        asm.place(end).drop_local();
+        *locals -= 1;
+        return Ok(Ty::String);
+    }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
         let colon = l.b.str(":");
         let fields = [first, second];
@@ -574,14 +748,94 @@ fn compile_call(
     if name == "formatId" && !l.fns.contains_key(name) {
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
     }
-    if name == "path" && !l.fns.contains_key(name) {
-        return l.compile_path(asm, args, span, scope, locals);
+    if matches!(name, "@sidebarSmall" | "@sidebarLarge") {
+        let plan = l.b.plan();
+        let key = exact_plan::Plan::SIDEBAR_SIZE;
+        let id = if let Some(index) = plan.resources.iter().position(|r| plan.str(r.name) == key) {
+            exact_plan::ResourcesId(index as u32)
+        } else {
+            let declared = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let flag = l.ty_id(&Ty::Bool)?;
+            let ty =
+                l.b.record(key, &[("@sidebarSmall", flag), ("@sidebarLarge", flag)]);
+            if !declared {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(key, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(if name == "@sidebarSmall" { 0 } else { 1 });
+        return Ok(Ty::Bool);
     }
-    if !l.fns.contains_key(name) && contract_types::strings::is_text_call(name, scope) {
+    if name == "splitCollapsed" && !l.fns.contains_key(name) {
+        let [_, Expr::Str(route, _)] = args else {
+            return err(
+                "type-argument",
+                "splitCollapsed needs a literal split name",
+                span,
+            );
+        };
+        // Share a synchronous source across components and visits. The reader is
+        // qualified by its record shape even when a host loads a plan directly.
+        let Some(&index) = l.types.shapes.route_splits.get(route) else {
+            return err(
+                "type-argument",
+                "splitCollapsed needs a declared split",
+                span,
+            );
+        };
+        if let Some(sites) = &mut l.sites {
+            sites.split_read.get_or_insert(span);
+        }
+        let name = format!("{}:{index}", exact_plan::Plan::SPLIT_READ);
+        let plan = l.b.plan();
+        let existing = plan.resources.iter().position(|r| plan.str(r.name) == name);
+        let id = if let Some(i) = existing {
+            exact_plan::ResourcesId(i as u32)
+        } else {
+            let has_source = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let boolean = l.ty_id(&Ty::Bool)?;
+            let ty = l.b.record(
+                exact_plan::Plan::SPLIT_READ,
+                &[(&index.to_string(), boolean)],
+            );
+            if !has_source {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(&name, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(0);
+        return Ok(Ty::Bool);
+    }
+    if let ("paneHidden", false, [_, split]) = (name, l.fns.contains_key(name), args) {
+        asm.load_slot(l.pane_slot(name, split, span)?);
+        return Ok(Ty::Bool);
+    }
+    if name == "path" && !l.fns.contains_key(name) {
+        let path = l.path_parts(args, span, scope)?;
+        return l.emit_path(asm, &path, scope, locals, span);
+    }
+    if contract_types::strings::is_text_call(name, span, scope, &l.types.shapes) {
         return l.text_call(asm, args, span, scope, locals);
     }
     if let Some(ty) = l.origin_status(asm, name, args, scope) {
         return Ok(ty);
+    }
+    if let (Some(Expr::Ident(target, _)), "pending" | "failed" | "failure" | "current") =
+        (args.first(), name)
+    {
+        if let Some((Ref::Resource(i), _)) = scope.lookup(target) {
+            // Typed already: one name, and the visit on a route's screen.
+            let visit = args.get(1).and_then(contract_syntax::ast::visit_id);
+            return l.resource_read(asm, name, i as usize, visit, scope, locals);
+        }
     }
     if name == "failed" || name == "failure" {
         let [Expr::Ident(target, _)] = args else {
@@ -592,20 +846,12 @@ fn compile_call(
             );
         };
         match scope.lookup(target) {
-            Some((Ref::Resource(i), _)) => {
-                let r = l.resources[i as usize];
-                if name == "failed" {
-                    asm.failed_resource(r);
-                } else {
-                    asm.failure_resource(r);
-                }
-            }
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
-                    asm.failed_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailedMutation);
                 } else {
-                    asm.failure_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailureMutation);
                 }
             }
             _ => {
@@ -636,22 +882,9 @@ fn compile_call(
         });
     }
     if name == "current" {
-        // Typed already: one name, a resource (LLP 1161.001 D2).
-        let [Expr::Ident(target, _)] = args else {
-            return err("lower-current", "`current(x)` names one resource", span);
-        };
-        let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
-            return err(
-                "lower-current",
-                format!("`{target}` is not a resource"),
-                span,
-            );
-        };
-        asm.current_resource(l.resources[i as usize]);
-        return Ok(Ty::Bool);
+        return err("lower-current", "`current(x)` names one resource", span);
     }
     if name == "pending" {
-        // Typed already: one name, a resource or a mutation.
         let Some(Expr::Ident(target, _)) = args.first() else {
             return err(
                 "lower-pending",
@@ -660,8 +893,24 @@ fn compile_call(
             );
         };
         match scope.lookup(target) {
-            Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
-            Some((Ref::Mutation(i), _)) => asm.pending_mutation(l.mutations[i as usize]),
+            Some((Ref::Mutation(i), _)) => {
+                let mutation = l.mutations[i as usize];
+                if let Some(key) = args.get(1) {
+                    let owned = l.b.plan().mutation_status(i as usize);
+                    if let Some([slot, _]) = owned {
+                        asm.load_slot(slot);
+                    }
+                    compile(l, asm, key, scope, locals)?;
+                    match owned {
+                        Some(_) => asm.call(Stdlib::Includes),
+                        None => {
+                            asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                        }
+                    }
+                } else {
+                    l.mutation_read(asm, mutation, Opcode::PendingMutation)
+                }
+            }
             _ => {
                 return err(
                     "lower-pending",
@@ -672,44 +921,70 @@ fn compile_call(
         };
         return Ok(Ty::Bool);
     }
-    if contract_types::records::is_record_call(name, &l.types.shapes) {
+    if contract_types::records::builds_record(name, args, span, scope, &l.types.shapes) {
         return record(l, asm, name, args, scope, locals);
     }
-    if let Some((f, shared)) = l.fns.get(name).copied() {
-        // Expand in a scope containing only the parameters (LLP 1017 P5).
-        if l.fn_budget.depth > MAX_FN_DEPTH {
-            return err(
-                "lower-fn-depth",
-                format!("`{name}` expands too deeply"),
-                span,
-            );
+    if let (contract_types::BUILTIN_SOME, [value]) = (name, args) {
+        if let Some(choice) = contract_types::optional_choice(value, scope, &l.types.shapes) {
+            return compile(l, asm, &choice, scope, locals);
         }
+        let held = compile(l, asm, value, scope, locals)?;
+        if matches!(held, Ty::Option(_)) {
+            return Ok(held);
+        }
+        asm.simple(Opcode::Some);
+        return Ok(Ty::Option(Box::new(held)));
+    }
+    if let Some((f, shared)) = l.fns.get(name).copied() {
+        let result = &l.types.shapes.fns[name].1;
+        let ordinary = matches!(mode, ResultMode::Plain);
+        if ordinary && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
+            if let Some(value) =
+                contract_syntax::constant_call(name, args, span, |n| Some(l.fns.get(n)?.0))
+            {
+                return compile_result(l, asm, &value, scope, locals, mode);
+            }
+        }
+        let share = ordinary && l.fn_budget.shares(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
-        let mut params = Vec::with_capacity(f.params.len());
+        let mut params = Vec::new();
         for ((param, arg), want) in f.params.iter().zip(args).zip(param_tys) {
-            let local = argument_local(l, asm, arg, &want, scope, locals)?;
-            params.push((param.name.clone(), local, want));
+            if share {
+                let have = compile(l, asm, arg, scope, locals)?;
+                crate::tagged_enums::coerce_id(asm, &have, &want);
+            } else {
+                let local = argument_local(l, asm, arg, &want, scope, locals)?;
+                params.push((param.name.clone(), local, want));
+            }
         }
-        if l.fn_budget.depth == 0 {
-            l.fn_budget.expansions = 0;
-            l.fn_budget.steps = 0;
-        }
-        if l.fn_budget.expansions >= MAX_FN_EXPANSIONS {
-            return err(
-                "lower-fn-size",
-                format!(
-                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: each `fn` call expands inline; move shared work into a `derive`"
-                ),
-                span,
-            );
-        }
-        l.fn_budget.expansions += 1;
-        let mut inner = Scope::default();
-        inner.push(params);
-        l.fn_budget.depth += 1;
-        let body = compile_value(l, asm, shared, &inner, locals, motion);
-        l.fn_budget.depth -= 1;
+        l.fn_budget.enter(name, span)?;
+        let body = if share {
+            functions::call(l, asm, (f, shared), span)
+        } else {
+            // Inline bodies see only their own parameters (LLP 1017 P5).
+            let note = exact_plan::asm::Expansion {
+                start: asm.position(),
+                end: 0,
+                locals: *locals,
+                params: params
+                    .iter()
+                    .map(|(_, at, ty)| functions::read_at(at, ty))
+                    .collect(),
+                result: functions::kind(&l.types.shapes.fns[name].1),
+            };
+            let mut inner = Scope::default();
+            inner.push(params);
+            let body = compile_result(l, asm, shared, &inner, locals, mode);
+            let end = asm.position();
+            // A stack id cannot share the function that returns the original text.
+            if !matches!(mode, ResultMode::Family) {
+                asm.expansions
+                    .push(exact_plan::asm::Expansion { end, ..note });
+            }
+            body
+        };
+        l.fn_budget.chain.pop();
         body?;
         while *locals > base {
             *locals -= 1;
@@ -717,15 +992,14 @@ fn compile_call(
         }
         return Ok(l.types.shapes.fns[name].1.clone());
     }
-    if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) =
-        (Stdlib::from_name(name), args)
-    {
+    let op = contract_types::resolve_stdlib(name);
+    if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) = (op, args) {
         return callback_call(l, asm, f, list, callback, scope, locals);
     }
-    if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (Stdlib::from_name(name), args) {
+    if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (op, args) {
         return sort_by(l, asm, list, callback, rest, scope, locals);
     }
-    let Some(f) = Stdlib::from_name(name) else {
+    let Some(f) = op else {
         return err(
             "lower-unknown-function",
             format!("`{name}` is not in the stdlib roster"),
@@ -751,8 +1025,28 @@ fn compile_call(
         asm.call(f);
         return Ok(Ty::Number);
     }
+    if let (Stdlib::FormatShortcut, [Expr::Str(chord, _)], Some(host)) = (
+        f,
+        args,
+        l.cx.shortcut_platform.filter(|host| *host != "web"),
+    ) {
+        if !matches!(host, "ios" | "macos")
+            || !l.directional_shortcut(asm, chord, Some(host), scope, locals)?
+        {
+            let key = chord.strip_prefix("Physical+").unwrap_or(chord);
+            asm.str(l.b.str(&exact_stdlib::shortcut::label(key, host)));
+        }
+        return Ok(Ty::String);
+    }
+    let base = *locals;
     let mut given = Vec::with_capacity(args.len());
-    for a in args {
+    let zoned = crate::formats::zoned(l, asm, f, args, scope, locals)?;
+    for a in &args[zoned..] {
+        if let (Stdlib::FormatShortcut, Expr::Str(chord, _)) = (f, a) {
+            asm.str(l.b.str(chord.strip_prefix("Physical+").unwrap_or(chord)));
+            given.push(Ty::String);
+            continue;
+        }
         given.push(compile(l, asm, a, scope, locals)?);
     }
     // The defaults of trailing optional parameters the call omitted
@@ -768,10 +1062,43 @@ fn compile_call(
             }
         }
     }
+    if matches!(f, Stdlib::UtcOffsetAt | Stdlib::TimestampAt) {
+        crate::formats::time_zones(&mut l.b, &args[f.arity() - 1]);
+    }
+    if f.platform() {
+        let platform = match l.cx.shortcut_platform {
+            Some("web") if !l.cx.hostless => None,
+            Some("web") | None if l.cx.hostless => Some(crate::HOSTLESS_KEYBOARD),
+            host => Some(host.unwrap_or(exact_plan::page::HOST_PLATFORM)),
+        };
+        match platform {
+            Some(name) => asm.str(l.b.str(name)),
+            None => asm.load_resource(l.keyboard()?).field(0),
+        };
+    }
+    if f.paged() {
+        l.push_page_language(asm)?;
+    }
     if f.localized() {
+        if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
+            l.format_fields.select(style);
+        }
+        l.format_fields.ranges |= f == Stdlib::FormatDateRange;
+        l.format_fields.durations |= f == Stdlib::FormatDuration;
+        l.format_fields.relative_times |= f == Stdlib::RelativeTime;
+        l.format_fields.file_sizes |= f == Stdlib::FormatNumber
+            && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
     }
+    if f == Stdlib::Graphemes {
+        // The plan's check of the call reads this row.
+        l.ty_id(&Ty::from_roster(f.returns()))?;
+    }
     asm.call(f);
+    while *locals > base {
+        *locals -= 1;
+        asm.drop_local();
+    }
     Ok(match (f, given.first(), given.get(1)) {
         // `first(T[])` is `option<T>` (LLP 1054.000 C4).
         (Stdlib::First | Stdlib::At, Some(Ty::List(item) | Ty::BoundedList(item, _)), _) => {
@@ -798,35 +1125,31 @@ fn compile_binary(
     op: BinOp,
     a: &Expr,
     b: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     match op {
         BinOp::And | BinOp::Or => {
-            // Short-circuit: evaluate `a`; if it decides, keep it.
             compile(l, asm, a, scope, locals)?;
-            let end = asm.label();
             let other = asm.label();
-            // Stack: [a]. Duplicate by re-evaluating is wrong (effects are none, but cost);
-            // instead branch on a copy via BindLocal/LoadLocal.
-            asm.bind_local();
-            asm.load_local(*locals);
+            let end = asm.label();
+            // The deciding branch already knows the left operand's value.
+            asm.jump_if_false(other);
             if op == BinOp::And {
-                asm.jump_if_false(other);
+                compile(l, asm, b, scope, locals)?;
+                asm.jump(end).place(other).bool(false);
             } else {
-                asm.simple(Opcode::Not);
-                asm.jump_if_false(other);
+                asm.bool(true).jump(end).place(other);
+                compile(l, asm, b, scope, locals)?;
             }
-            asm.drop_local();
-            compile(l, asm, b, scope, locals)?;
-            asm.jump(end);
-            asm.place(other);
-            asm.load_local(*locals);
-            asm.drop_local();
             asm.place(end);
             Ok(Ty::Bool)
         }
         _ => {
-            let ta = compile_value(l, asm, a, scope, locals, motion && op == BinOp::Add)?;
+            let operand = match (op, mode) {
+                (BinOp::Add, ResultMode::Motion) => ResultMode::Motion,
+                _ => ResultMode::Plain,
+            };
+            let ta = compile_result(l, asm, a, scope, locals, operand)?;
             let cross_a_to_str = matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::Number))
                 && matches!(
@@ -836,7 +1159,12 @@ fn compile_binary(
             if cross_a_to_str {
                 asm.call(Stdlib::ToString);
             }
-            let tb = compile_value(l, asm, b, scope, locals, motion && op == BinOp::Add)?;
+            let tb = compile_result(l, asm, b, scope, locals, operand)?;
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                if let Some(sites) = &mut l.sites {
+                    sites.compare_events(&ta, &tb, &l.types.shapes, a.span());
+                }
+            }
             if matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::String))
                 && matches!(tb, Ty::Id(_, contract_syntax::IdCarrier::Number))
@@ -877,11 +1205,15 @@ fn compile_ternary(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
     e: &Expr,
-    c: &Expr,
-    a: &Expr,
-    b: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    paths: Option<&crate::routes::PathChoice<'_>>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    let Expr::Ternary(c, a, b, _) = e else {
+        unreachable!()
+    };
+    if let Some(choice) = paths.filter(|p| p.starts_at(c)) {
+        return l.emit_path(asm, choice, scope, locals, e.span());
+    }
     compile(l, asm, c, scope, locals)?;
     let key = e as *const Expr;
     let is_outer = !l.fn_budget.ternary_types.contains_key(&key);
@@ -901,7 +1233,7 @@ fn compile_ternary(
     let otherwise = asm.label();
     let end = asm.label();
     asm.jump_if_false(otherwise);
-    let ta_res = compile_value(l, asm, a, scope, locals, motion);
+    let ta_res = compile_result(l, asm, a, scope, locals, mode);
     let ta = match ta_res {
         Ok(ta) => ta,
         Err(err) => {
@@ -916,7 +1248,14 @@ fn compile_ternary(
     }
     asm.jump(end);
     asm.place(otherwise);
-    let tb_res = compile_value(l, asm, b, scope, locals, motion);
+    let tb_res = if paths.is_some() && matches!(b.as_ref(), Expr::Ternary(..)) {
+        prepare_value(l, asm, b, scope, mode).and_then(|ty| match ty {
+            Some(ty) => Ok(ty),
+            None => compile_ternary(l, asm, b, paths, ValueScope(scope, locals, mode)),
+        })
+    } else {
+        compile_result(l, asm, b, scope, locals, mode)
+    };
     let tb = match tb_res {
         Ok(tb) => tb,
         Err(err) => {
@@ -944,7 +1283,7 @@ fn compile_opt_match(
     var: &str,
     some: &Expr,
     none: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     let bound_ty = match compile(l, asm, subject, scope, locals)? {
         Ty::Option(t) => *t,
@@ -962,13 +1301,13 @@ fn compile_opt_match(
         Ref::Local(u32::from(index)),
         bound_ty,
     )]);
-    let ta = compile_value(l, asm, some, &inner, locals, motion)?;
+    let ta = compile_result(l, asm, some, &inner, locals, mode)?;
     *locals -= 1;
     asm.drop_local();
     asm.jump(end);
     asm.place(is_none);
     asm.simple(Opcode::Pop);
-    let tb = compile_value(l, asm, none, scope, locals, motion)?;
+    let tb = compile_result(l, asm, none, scope, locals, mode)?;
     asm.place(end);
     Ok(ta.unify(&tb).unwrap_or(Ty::Unknown))
 }
@@ -980,7 +1319,7 @@ fn compile_let(
     name: &str,
     value: &Expr,
     body: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     // Evaluated once, then read from the locals stack, as an inline
     // `match` binds its value.
@@ -989,123 +1328,9 @@ fn compile_let(
     let index = crate::next_local(locals, value.span())?;
     let mut inner = scope.clone();
     inner.push_let(name, u32::from(index), ty);
-    let ty = compile_value(l, asm, body, &inner, locals, motion)?;
+    let ty = compile_result(l, asm, body, &inner, locals, mode)?;
     *locals -= 1;
     asm.drop_local();
-    Ok(ty)
-}
-
-/// `Shape(field=expr, …)` (LLP 1035.005.000 D3) and `base with { field: expr, … }`
-/// (LLP 1249 D3), checked already: each field's value in declaration order, then
-/// `Record`. An update binds its base once as a local and reads each kept field
-/// from there, compiling `base` once without re-inferring.
-fn record(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    shape: &str,
-    args: &[Expr],
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let base = match contract_types::records::base(args) {
-        Some(b) => {
-            compile(l, asm, b, scope, locals)?;
-            asm.bind_local();
-            Some((crate::next_local(locals, b.span())?, b.span()))
-        }
-        None => None,
-    };
-    emit_record_fields(l, asm, shape, args, base, scope, locals)
-}
-
-#[inline(never)]
-fn compile_record_update(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    base_expr: &Expr,
-    fields: &[Expr],
-    span: Span,
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let base_ty = compile(l, asm, base_expr, scope, locals)?;
-    let Ty::Record(shape) = base_ty else {
-        return err(
-            "lower-record-base",
-            format!("`with {{ … }}` updates a record value, given `{base_ty}`"),
-            span,
-        );
-    };
-    asm.bind_local();
-    let local = crate::next_local(locals, base_expr.span())?;
-    emit_record_fields(
-        l,
-        asm,
-        &shape,
-        fields,
-        Some((local, base_expr.span())),
-        scope,
-        locals,
-    )
-}
-
-#[cfg(test)]
-std::thread_local! {
-    /// Named-argument visits and field lookups performed by `emit_record_fields`.
-    static RECORD_FIELD_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-fn emit_record_fields(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    shape: &str,
-    args: &[Expr],
-    base: Option<(u16, Span)>,
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let fields: Vec<(String, Ty)> = l.types.shapes.map[shape].clone();
-    // Resolve every supplied argument to its declared field slot once, then
-    // emit values in declaration order (`LLP 1184`).
-    let mut overrides: Vec<Option<&Expr>> = vec![None; fields.len()];
-    for arg in args {
-        let Expr::NamedArg(name, value, _) = arg else {
-            continue;
-        };
-        #[cfg(test)]
-        RECORD_FIELD_LOOKUPS.with(|count| count.set(count.get() + 1));
-        if let Some((index, _)) = l.types.shapes.field(shape, name) {
-            overrides[index].get_or_insert(value.as_ref());
-        }
-    }
-    for (i, ((field, want_ty), named)) in fields.iter().zip(overrides).enumerate() {
-        #[cfg(test)]
-        RECORD_FIELD_LOOKUPS.with(|count| count.set(count.get() + 1));
-        match (named, base) {
-            (Some(value), _) => {
-                let have = compile(l, asm, value, scope, locals)?;
-                crate::tagged_enums::coerce_id(asm, &have, want_ty);
-            }
-            (None, Some((local, base_span))) => {
-                asm.load_local(local);
-                asm.field(field_operand(i, field, base_span)?);
-            }
-            (None, None) => {
-                return err(
-                    "lower-record-field",
-                    format!("`{shape}(…)` has no `{field}`"),
-                    args.first().map(Expr::span).unwrap_or_default(),
-                )
-            }
-        }
-    }
-    let ty = Ty::Record(shape.to_owned());
-    let id = l.ty_id(&ty)?;
-    asm.record(id);
-    if base.is_some() {
-        *locals -= 1;
-        asm.drop_local();
-    }
     Ok(ty)
 }
 
@@ -1246,147 +1471,6 @@ fn concat_keeps_legacy_list_tracking_without_declared_maxima() {
         assert_eq!(concat_type(left, right, false), list);
         assert_eq!(concat_type(left, right, true), Ty::Unknown);
     }
-}
-
-#[cfg(test)]
-mod wide_record_tests {
-    use super::RECORD_FIELD_LOOKUPS;
-    use std::fmt::Write as _;
-
-    fn wide_record_program(field_count: usize, partial_update: bool) -> String {
-        let mut src = String::from("type Wide = {\n");
-        for i in 0..field_count {
-            writeln!(src, "  f{i}: number,").unwrap();
-        }
-        src.push_str("}\ncomponent App:\n  state w = Wide(");
-        for (idx, i) in (0..field_count).rev().enumerate() {
-            if idx > 0 {
-                src.push_str(", ");
-            }
-            write!(src, "f{i}={i}").unwrap();
-        }
-        src.push_str(")\n  derive u = w with { ");
-        if partial_update {
-            write!(src, "f{}: 999, f0: 777", field_count - 1).unwrap();
-        } else {
-            for (idx, i) in (0..field_count).rev().enumerate() {
-                if idx > 0 {
-                    src.push_str(", ");
-                }
-                write!(src, "f{i}: {}", i + 1000).unwrap();
-            }
-        }
-        src.push_str(" }\n  view:\n    text `${u.f0}`\n");
-        src
-    }
-
-    fn seeded_quadratic_update_comparisons(field_count: usize) -> usize {
-        // Scanning all N overrides from the start once per declared field for
-        // one reverse-ordered constructor and one reverse-ordered full update.
-        field_count * (field_count + 1)
-    }
-
-    #[test]
-    fn wide_record_lowering_work_scales_linearly_and_emits_declaration_order() {
-        for field_count in [64usize, 128, 256, 512] {
-            let src = wide_record_program(field_count, false);
-            let file = contract_syntax::parse(&src).unwrap();
-            let checked = contract_types::check(&file, crate::tags::style).unwrap();
-            let analysis = contract_analyze::check(&checked).unwrap();
-
-            RECORD_FIELD_LOOKUPS.with(|count| count.set(0));
-            let plan = crate::lower(&checked, &analysis, None)
-                .unwrap_or_else(|e| panic!("field_count={field_count} lower failed: {e}"));
-            let lookups = RECORD_FIELD_LOOKUPS.with(|count| count.get());
-
-            // Constructor + full update: each visits N named args and N declared fields = 4N.
-            let linear_bound = 4 * field_count;
-            assert_eq!(
-                lookups, linear_bound,
-                "field_count={field_count}: expected exact linear work {linear_bound}, got {lookups}"
-            );
-            let seeded = seeded_quadratic_update_comparisons(field_count);
-            assert!(
-                seeded > linear_bound,
-                "field_count={field_count}: seeded quadratic count {seeded} must exceed {linear_bound}"
-            );
-
-            // Verify bytecode emits numeric constants strictly in declaration order
-            // (0..field_count for `w`, 1000..1000+field_count for `u`) despite reverse source order.
-            let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-            let extract_nums = |code: exact_plan::Code| -> Vec<f64> {
-                let mut reader = exact_plan::bytes::Reader::new(decoded.code(code));
-                let mut nums = Vec::new();
-                while !reader.is_empty() {
-                    let opcode = exact_plan::Opcode::from_wire(reader.u8().unwrap()).unwrap();
-                    match opcode {
-                        exact_plan::Opcode::Number => nums.push(reader.f64().unwrap()),
-                        exact_plan::Opcode::LoadSlot
-                        | exact_plan::Opcode::LoadDerive
-                        | exact_plan::Opcode::Record => {
-                            let _ = reader.u32().unwrap();
-                        }
-                        exact_plan::Opcode::LoadLocal | exact_plan::Opcode::Field => {
-                            let _ = reader.u16().unwrap();
-                        }
-                        exact_plan::Opcode::BindLocal
-                        | exact_plan::Opcode::DropLocal
-                        | exact_plan::Opcode::Return => {}
-                        other => panic!("unexpected opcode in wide record body: {other:?}"),
-                    }
-                }
-                nums
-            };
-            let ctor_nums = extract_nums(decoded.slots[0].init);
-            let expected_ctor: Vec<f64> = (0..field_count).map(|i| i as f64).collect();
-            assert_eq!(ctor_nums, expected_ctor);
-
-            let update_nums = extract_nums(decoded.derives[0].body);
-            let expected_update: Vec<f64> = (0..field_count).map(|i| (i + 1000) as f64).collect();
-            assert_eq!(update_nums, expected_update);
-        }
-
-        // Also verify partial `with` update preserves declaration order:
-        // field 0 gets override 777, middle fields read Field(i) from local, last gets 999.
-        let src = wide_record_program(64, true);
-        let file = contract_syntax::parse(&src).unwrap();
-        let checked = contract_types::check(&file, crate::tags::style).unwrap();
-        let analysis = contract_analyze::check(&checked).unwrap();
-        let plan = crate::lower(&checked, &analysis, None).unwrap();
-        let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-        let mut reader = exact_plan::bytes::Reader::new(decoded.code(decoded.derives[0].body));
-        let mut fields_read = Vec::new();
-        let mut nums = Vec::new();
-        while !reader.is_empty() {
-            let opcode = exact_plan::Opcode::from_wire(reader.u8().unwrap()).unwrap();
-            match opcode {
-                exact_plan::Opcode::Number => nums.push(reader.f64().unwrap()),
-                exact_plan::Opcode::Field => fields_read.push(reader.u16().unwrap()),
-                exact_plan::Opcode::LoadSlot
-                | exact_plan::Opcode::LoadDerive
-                | exact_plan::Opcode::Record => {
-                    let _ = reader.u32().unwrap();
-                }
-                exact_plan::Opcode::LoadLocal => {
-                    let _ = reader.u16().unwrap();
-                }
-                exact_plan::Opcode::BindLocal
-                | exact_plan::Opcode::DropLocal
-                | exact_plan::Opcode::Return => {}
-                other => panic!("unexpected opcode in partial wide record update: {other:?}"),
-            }
-        }
-        assert_eq!(nums, vec![777.0, 999.0]);
-        assert_eq!(fields_read, (1u16..63).collect::<Vec<_>>());
-    }
-}
-
-/// A record field's index as the `Field` operand, refused at `span` past the
-/// last index one instruction addresses.
-pub(crate) fn field_operand(index: usize, field: &str, span: Span) -> Result<u16, LowerError> {
-    crate::operand(index, span, |most| {
-        format!("field `{field}` is at index {index} of its record, past {most}, the last a field read addresses: move it and the fields after it into a nested shape")
-    })
 }
 
 /// A list's or a site's member count as its operand, refused at `span`.

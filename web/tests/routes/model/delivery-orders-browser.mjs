@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {chromium, firefox, webkit} from 'playwright-core';
-import {abc, action, arrive, back, fragment, history, redirectOrders} from './delivery-orders-schedules.mjs';
+import {abc, action, arrive, back, fragment, history, quiet, redirectOrders} from './delivery-orders-schedules.mjs';
 import {namedOrders} from './delivery-orders-named.mjs';
 import {once} from '../../support/differential.mjs';
+import {routeScripts} from '../../support/route-scripts.mjs';
 
 const burst = {name:'native Back, two pushes and toolbar Back', fixture:'order-tabs',
   events:[...['push-a','push-b','push-c','back','push-x','push-y'].map(id => ['action',id]), ['toolbar',-1]]};
@@ -13,7 +14,7 @@ const burst = {name:'native Back, two pushes and toolbar Back', fixture:'order-t
 const seeds = {
   'unexpected-page-error': ['</body>',
     "<script>setTimeout(()=>{throw Error('scheduled unexpected page error');},0)</script></body>"],
-  'capture-without-address': ['pending||routeAddress()!==routeTop()[2]', 'pending'],
+  'capture-without-address': [/!pending&&(?:routeAddress|\(0,\$c\.routeAddress\))\(\)!==routeTop\(\)\[2\]/, 'false'],
   'release-newer-request': ['if(!publishing&&navigationType)pending=null;', 'if(navigationType)pending=null;'],
   'write-without-publication-guard': [
     /(if\(url&&!active\)\{\s*)publishing\+\+;(\s*try\{stamp\(url,[^;]+;\}\s*finally\{)publishing--;/,
@@ -31,11 +32,11 @@ const scrollCases = {
   'receipt before the next frame carries the shared scroll reset': {before:[arrive()], scroll:0},
   'wheel after the receipt cancels the shared scroll reset': {before:[arrive(), ['wheel']]},
   'fragment changes the entry before the frame': {before:[fragment]},
-  'tab changes the entry before the frame': {before:[['checkpoint-frames'], action('other')], scroll:180},
+  'tab changes the entry before the frame': {before:[['checkpoint-frames'], action('other')], scroll:0},
 };
 const arrivalOrders = [
   {name:newerGo, fixture:'order-presentation',
-    events:[...abc, ['frames'], back, ...history('x'), action('go-a'), arrive(), ['frames']]},
+    events:[...abc, ['frames'], back, ...history('x'), action('go-a'), quiet, arrive(), ['frames']]},
   ...Object.entries(scrollCases).map(([name, {before}]) => ({name, fixture:'order-shared-scroll',
     events:[...history('a', 'b'), ['frames'], ['scroll', 180], back, ...history('x'), ...before, ['frames', name.startsWith('tab') ? 'prior' : undefined]]})),
 ];
@@ -107,11 +108,13 @@ function setup({controlled, holdFrames, redirect}) {
     button.click();
   };
   const log = (...args) => events.push(args);
+  let link;
   addEventListener('pageshow', event => log('pageshow', event.persisted, current(), event.isTrusted));
   navigation.addEventListener('navigate', event => log('navigate', event.navigationType,
     address(event.destination.url), event.userInitiated, event.isTrusted, event.canIntercept));
   navigation.addEventListener('currententrychange', event => {
     log('entry-change', event.navigationType, current(), event.isTrusted);
+    if (link && event.navigationType === 'push' && current() === link.address) link.resolve();
     if (event.navigationType !== 'traverse') return;
     lastEntry = event;
     if (notice) {
@@ -210,7 +213,14 @@ function setup({controlled, holdFrames, redirect}) {
       for (const [kind, arg, mode] of steps) {
         let result = 'delivered';
         if (kind === 'action') click(arg);
-        else if (kind === 'link') click('fragment-link');
+        else if (kind === 'link') {
+          // A click can enqueue the link behind the next timer. Deliver it before the next action.
+          const {promise, resolve} = Promise.withResolvers();
+          link = {address:arg, resolve};
+          click('fragment-link');
+          await promise;
+          link = null;
+        }
         else if (kind === 'advance') {
           if (redirect) {
             const deadline = performance.now() + 1500;
@@ -257,13 +267,17 @@ function setup({controlled, holdFrames, redirect}) {
 }
 
 function serve(publication, seed) {
+  const scripts = routeScripts();
   const rows = JSON.parse(readFileSync(join(publication, 'routes.json'), 'utf8'));
   return Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
     const {pathname} = new URL(request.url);
+    if (pathname.startsWith('/regions/')) return scripts.region(publication, pathname);
     const row = rows.find(row => row.pattern === pathname);
     if (!row) return new Response(null, {status:404});
-    const document = Bun.file(join(publication, row.document));
-    return new Response(seed ? once(await document.text(), seed[0], seed[1]) : document,
+    const document = await Bun.file(join(publication, row.document)).text();
+    const body = !seed ? document : seed[0] === '</body>' ? once(document, ...seed)
+      : scripts.edit(publication, document, source => once(source, ...seed));
+    return new Response(body,
       {headers:{'content-type':'text/html'}});
   }});
 }
@@ -276,6 +290,23 @@ function within(work, name) {
   ]).finally(() => clearTimeout(deadline));
 }
 
+async function plainLink(context, url) {
+  const page = await context.newPage();
+  await page.route(url, route => route.fulfill({contentType:'text/html', body:'<a href="/x#details">Details</a>'}));
+  await page.goto(url);
+  const entries = await page.evaluate(async () => {
+    history.pushState(null, '', '/a');
+    history.pushState(null, '', '/b');
+    navigation.addEventListener('navigate', event => event.intercept(), {once:true});
+    const landed = new Promise(resolve => navigation.addEventListener('currententrychange', () => resolve(), {once:true}));
+    document.querySelector('a').click();
+    await landed;
+    return navigation.entries().map(entry => entry.url.slice(location.origin.length));
+  });
+  await page.close();
+  return entries;
+}
+
 async function run(browser, engine, tree, root, profile, walk, controlled) {
   const holdFrames = walk.name === landing || arrivalOrders.includes(walk);
   const server = serve(join(root, 'delivery-' + walk.fixture, profile), seeds[tree]);
@@ -285,19 +316,27 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
   try {
     await page.addInitScript(setup, {controlled, holdFrames, redirect:walk.redirect});
     await page.goto(server.url.href, {waitUntil:'domcontentloaded', timeout:5000});
+    const ready = () => page.waitForFunction(() => !!navigation.currentEntry.getState()?.router, null, {polling:10, timeout:5000});
+    await ready();
     assert.equal(await page.locator('[data-testid=top]').textContent({timeout:2000}), '/');
     const steps = [];
-    const play = async () => trace.push(await within(
-      page.evaluate(events => deliveryProbe.group(events), steps.splice(0)), 'delivery'));
+    const play = async () => {
+      const group = steps.splice(0);
+      const link = group.find(([kind]) => kind === 'link');
+      trace.push(await within(page.evaluate(events => deliveryProbe.group(events), group),
+        link ? 'link to ' + link[1] : 'delivery'));
+    };
     for (const step of walk.events) {
       if (step[0] === 'reload') {
         await play();
         await page.reload({waitUntil:'domcontentloaded', timeout:5000});
+        await ready();
       } else if (step[0] === 'wheel') {
         const bounds = await page.locator('[data-testid=shared-scroll]').boundingBox();
         await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        assert.equal(trace.at(-1).scroll, 0, 'the new visit resets the shared pane in the task');
         await page.mouse.wheel(0, 60);
-        await page.waitForFunction(() => deliveryProbe.read().scroll > 180, null, {polling:10, timeout:2000});
+        await page.waitForFunction(() => deliveryProbe.read().scroll > 0, null, {polling:10, timeout:2000});
         await play();
       } else if (step[0] !== 'carrier') {
         steps.push(step);
@@ -307,6 +346,11 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
     }
     if (steps.length) await play();
     if (controlled) {
+      if (walk.name === 'held fragment then push with draft') {
+        const entries = await within(plainLink(context, server.url.href), 'plain link');
+        assert.deepEqual(trace[0].entries.map(([url]) => url), entries, 'the link pushes the same entry as a plain page');
+        assert.deepEqual([trace[0].view, trace[0].value], ['/x', '7'], 'the linked visit shows the edit');
+      }
       const expected = expectedOrders[walk.name][tree === 'main' ? 'main' : 'rule'];
       const {address, view, focus, value, events} = trace.at(-1);
       assert.deepEqual([address, view], expected.slice(0, 2), walk.name + ' settles at its expected address and view');
@@ -348,12 +392,17 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
         [['landing callbacks scheduled by receipt', 0]], 'the receipt schedules no additional frame');
     }
     if (walk.name === newerGo) {
-      const settled = trace.at(-1);
-      const arrival = trace.find(step => step.results.includes('fulfilled'));
-      assert.equal(settled.view, '/a');
-      assert.equal(settled.focusCalls, arrival?.focusCalls, 'the older receipt cannot land focus during the frame');
-      assert.equal(settled.focus, tree === 'main' ? 'heading' : 'body',
-        'only the stamp-only receipt restores focus synchronously');
+      const [before, go, arrival, settled] = trace;
+      assert.ok(arrival.results.includes('fulfilled'), 'the older Back reached its entry');
+      assert.equal(go.view, '/a');
+      if (tree !== 'main') {
+        // No opener was recorded for /a. Go focuses its heading before Back confirms /b.
+        assert.deepEqual([go.focus, go.focusCalls], ['heading', before.focusCalls + 1]);
+        assert.deepEqual([arrival.focus, arrival.focusCalls], [go.focus, go.focusCalls],
+          'the older receipt leaves focus alone');
+      }
+      assert.deepEqual([settled.view, settled.focus, settled.focusCalls], ['/a', 'heading', arrival.focusCalls],
+        'the frame keeps the focus on the accepted visit');
     }
     if (Object.hasOwn(scrollCases, walk.name)) {
       const settled = trace.at(-1);
@@ -361,6 +410,7 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
       assert.equal(settled.scroll, scrollCases[walk.name].scroll ?? trace.at(-2).scroll, 'the settled shared scroller has the expected position');
       if (walk.name.startsWith('fragment') || walk.name.startsWith('tab')) {
         const beforeFrame = trace.at(-2);
+        assert.equal(settled.scroll, beforeFrame.scroll, 'the canceled frame leaves the pane alone');
         assert.deepEqual([settled.focus, settled.focusCalls], [beforeFrame.focus, beforeFrame.focusCalls],
           'the canceled frame does not land focus');
       }

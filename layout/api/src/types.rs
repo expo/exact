@@ -47,9 +47,41 @@ macro_rules! id_types {
 pub(crate) use id_types;
 
 id_types! {
-    SpaceId: u32, FragmentId: u32, LinesId: u32,
-    ExclusionSpaceId: u32, BreakTokenId: u32, BreakRules: u32,
-    Epoch: u64, EnvRevision: u64, EstimateRevision: u64, Definite: bool,
+    SpaceName: u32, FragmentId: u32, LinesId: u32,
+    BreakRules: u32,
+    Epoch: u64, EnvRevision: u64, Definite: bool,
+}
+macro_rules! small_ids {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            /// An `Option` of one is as small as it is.
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+            pub struct $name(core::num::NonZeroU32);
+            impl $name {
+                #[inline(always)]
+                pub fn new(id: u32) -> Self {
+                    Self(core::num::NonZeroU32::new(id + 1).expect("ids exhausted"))
+                }
+                #[inline(always)]
+                pub fn get(self) -> u32 {
+                    self.0.get() - 1
+                }
+            }
+        )+
+    };
+}
+small_ids! { ExclusionSpaceId, BreakTokenId }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EstimateRevision(core::num::NonZeroU64);
+impl EstimateRevision {
+    /// Of the part of a box's layout that a column holds: it stays, but answers for no box.
+    pub const PART: Self = Self(core::num::NonZeroU64::MAX);
+    pub fn new(serial: u64) -> Self {
+        Self(core::num::NonZeroU64::new(serial + 1).expect("serials exhausted"))
+    }
+    pub fn get(self) -> u64 {
+        self.0.get() - 1
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -126,6 +158,35 @@ pub struct Baselines {
     pub last: Option<LayoutUnit>,
 }
 impl Baselines {
+    /// Stands for the baseline of a text whose host was not asked for it. It is so far above every
+    /// box that it stays recognizable in the coordinates of the boxes around the text.
+    ///
+    /// That holds up to 16.7 million points in either direction. Where such a text is farther down
+    /// in a box, the baseline of the box is published at its top edge, as far off as the text is
+    /// down. A known baseline farther above its box is published as not known, and a scroll
+    /// container does not hold it in its box: a row that aligns it places it as many points too low.
+    pub const UNREAD: LayoutUnit = LayoutUnit::from_raw(i32::MIN);
+
+    /// Whether `baseline` is that of a text whose host was not asked. The bound leaves as much room
+    /// for a text far down a page as for a known baseline far up a reversed list.
+    pub fn is_unread(baseline: LayoutUnit) -> bool {
+        baseline.raw() < i32::MIN / 2
+    }
+
+    /// Inside a box `block` high.
+    pub(crate) fn clamped(self, block: LayoutUnit) -> Self {
+        let clamp = |baseline: LayoutUnit| {
+            if Self::is_unread(baseline) {
+                return baseline;
+            }
+            baseline.clamp(LayoutUnit::ZERO, block)
+        };
+        Self {
+            first: self.first.map(clamp),
+            last: self.last.map(clamp),
+        }
+    }
+
     /// A missing last baseline falls back to the first line.
     pub fn for_alignment(self, last: bool) -> Option<LayoutUnit> {
         if last {
@@ -247,6 +308,8 @@ pub struct PositioningContainer {
     /// Padding rectangle in the same coordinates as the static corner.
     pub padding_box: LayoutRect,
     pub writing: Writing,
+    /// [`BoxStyle::scrolls_to_low_edge`] of the containing block.
+    pub scrolls: Option<[bool; 2]>,
 }
 /// Inline and block extents do not depend on which edge is the start.
 #[inline]
@@ -446,22 +509,28 @@ impl OutOfFlow {
             cb.padding_box.y = cb.padding_box.y + offset.y;
         } else {
             let style = tree.style(fragment.node);
-            if style.position != crate::Position::Static
-                && tree.style(self.node).position != crate::Position::Fixed
-            {
-                let border = style.padding_edge_inset();
-                self.containing_block = Some(PositioningContainer {
-                    padding_box: LayoutRect {
-                        x: offset.x + border.left,
-                        y: offset.y + border.top,
-                        width: fragment.size.width - border.left - border.right,
-                        height: fragment.size.height - border.top - border.bottom,
-                    },
-                    writing: style.writing,
-                });
+            if style.contains_positioned(tree.style(self.node).position) {
+                self.containing_block = Some(PositioningContainer::new(offset, fragment, style));
             }
         }
         self
+    }
+}
+
+impl PositioningContainer {
+    /// The padding box of `fragment` at `offset`.
+    pub fn new(offset: LayoutPoint, fragment: &crate::Fragment, style: &crate::BoxStyle) -> Self {
+        let border = style.padding_edge_inset();
+        Self {
+            padding_box: LayoutRect {
+                x: offset.x + border.left,
+                y: offset.y + border.top,
+                width: fragment.size.width - border.left - border.right,
+                height: fragment.size.height - border.top - border.bottom,
+            },
+            writing: style.writing,
+            scrolls: style.scrolls_to_low_edge(),
+        }
     }
 }
 
@@ -472,6 +541,7 @@ pub struct SubtreeDeps {
     pub calc: [u32; 2],
     pub available_block: u32,
     pub viewport: u32,
+    /// Boxes that float or clear floats.
     pub clearance: u32,
     pub nan_lengths: u32,
 }
@@ -504,14 +574,54 @@ pub struct SubtreeHints {
     pub unproven_natural_height: u32,
     /// Count of nodes in this subtree whose inline intrinsic size can depend on block constraints.
     pub intrinsic_depends_on_block: u32,
-    /// Purely node-local firewall flags (never summed across children in `replace`).
-    pub node_flags: u8,
+    /// Purely node-local firewall flags (never summed across children in `replace`), and in the
+    /// bits above them the `held_width`.
+    pub node_flags: u32,
 }
 const _: () = assert!(core::mem::size_of::<SubtreeDeps>() <= 32);
 const _: () = assert!(core::mem::size_of::<SubtreeHints>() <= 12);
 impl SubtreeHints {
-    pub const NODE_NO_OWN_INLINE_BASIS: u8 = 1 << 0;
-    pub const NODE_FIXED_PX_INLINE: u8 = 1 << 1;
+    pub const NODE_NO_OWN_INLINE_BASIS: u32 = 1 << 0;
+    /// A box of a width in px, or one with a `held_width`.
+    pub const NODE_PX_INLINE: u32 = 1 << 1;
+    /// A flex container whose own box reads no percentage of a height. Its items' percentages
+    /// refer to its own height, so the height given for percentages does not reach them.
+    pub const NODE_NO_OWN_BLOCK_BASIS: u32 = 1 << 2;
+
+    /// A box whose own width is the one percentage of a width it reads: none where its width
+    /// is given.
+    pub const NODE_ONLY_WIDTH_READS_BASIS: u32 = 1 << 3;
+    /// `BoxStyle::is_simple_flex` holds. Read by `NodeInfo::is_simple_flex`.
+    pub(crate) const NODE_SIMPLE_FLEX: u32 = 1 << 4;
+    /// `BoxStyle::is_plain_item` holds, for a measured leaf too. Read by
+    /// `NodeInfo::is_plain_item`.
+    pub(crate) const NODE_PLAIN_ITEM: u32 = 1 << 5;
+
+    /// A flex container. The height offered to it is no size of its own and reaches no box below:
+    /// its items are offered its own height, or none. It reads the offer only as `MinContent`,
+    /// or as the height to measure against (`ConstraintSpace::block_measurement_target`).
+    pub(crate) const NODE_NO_OWN_BLOCK_OFFER: u32 = 1 << 6;
+
+    /// `BoxStyle::is_wrapper` holds. Read by `NodeInfo::is_wrapper`.
+    pub(crate) const NODE_WRAPPER: u32 = 1 << 7;
+
+    /// Each side of the padding is `0px`, and no side has a border.
+    pub(crate) const NODE_NO_EDGES: u32 = 1 << 8;
+    /// Each side of the margin is `0px`.
+    pub(crate) const NODE_NO_MARGIN: u32 = 1 << 9;
+
+    /// A block that, where a text measures it, is as wide as its parent and as high as its lines.
+    /// Read by `NodeInfo::is_plain_text`.
+    pub(crate) const NODE_PLAIN_TEXT: u32 = 1 << 10;
+
+    /// The flags that hold of a measured box, too.
+    pub(crate) const OF_MEASURED: u32 =
+        Self::NODE_PLAIN_ITEM | Self::NODE_NO_EDGES | Self::NODE_NO_MARGIN | Self::NODE_PLAIN_TEXT;
+
+    /// How many bits of `node_flags` are flags.
+    const FLAGS: u32 = 11;
+    /// The bits above it hold quarters of a px, for a width that is too large in layout units.
+    const HELD_QUARTERS: u32 = 1 << Self::FLAGS;
 
     /// Conservative default-deny summary for trees or synthetic nodes that do not track hints.
     pub const UNPROVEN: Self = Self {
@@ -520,14 +630,69 @@ impl SubtreeHints {
         node_flags: 0,
     };
 
+    /// The border box of a node at its greatest width, if that is in px and nothing else in its
+    /// own style makes a difference between two widths offered to it that are not under this one:
+    /// its layout is the same in both.
+    #[inline(always)]
+    pub fn held_width(&self) -> Option<LayoutUnit> {
+        let held = self.node_flags >> (Self::FLAGS + 1);
+        (held != 0).then(|| {
+            let quarters = self.node_flags & Self::HELD_QUARTERS != 0;
+            LayoutUnit::from_raw((held << (4 * u32::from(quarters))) as i32)
+        })
+    }
+
+    /// The bits of `held_width`. None for a width that they do not hold: one of 262,144 px or
+    /// more, or one of 16,384 px or more that is no whole number of quarters.
+    pub(crate) fn hold(width: LayoutUnit) -> u32 {
+        let units = u32::try_from(width.raw()).unwrap_or(0);
+        let large = units >> (31 - Self::FLAGS) != 0;
+        let (held, unit) = if large && units.is_multiple_of(16) {
+            (units / 16, Self::HELD_QUARTERS)
+        } else {
+            (units, 0)
+        };
+        match held.checked_mul(2 << Self::FLAGS) {
+            None | Some(0) => 0,
+            Some(bits) => bits | unit | Self::NODE_PX_INLINE,
+        }
+    }
+
+    /// Takes the `held_width` away, as for a question that leaves out the greatest width.
+    #[inline]
+    pub fn let_go(&mut self) {
+        self.node_flags &= (1 << Self::FLAGS) - 1 - Self::NODE_PX_INLINE;
+    }
+
     #[inline(always)]
     pub const fn node_no_own_inline_basis(&self) -> bool {
         (self.node_flags & Self::NODE_NO_OWN_INLINE_BASIS) != 0
     }
 
     #[inline(always)]
-    pub const fn node_fixed_px_inline(&self) -> bool {
-        (self.node_flags & Self::NODE_FIXED_PX_INLINE) != 0
+    pub const fn node_no_inline_basis_at_given_width(&self) -> bool {
+        (self.node_flags & (Self::NODE_NO_OWN_INLINE_BASIS | Self::NODE_ONLY_WIDTH_READS_BASIS))
+            != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn node_px_inline(&self) -> bool {
+        (self.node_flags & Self::NODE_PX_INLINE) != 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn node_fixed_px_inline(&self) -> bool {
+        self.node_px_inline() && self.held_width().is_none()
+    }
+
+    #[inline(always)]
+    pub(crate) const fn node_no_own_block_offer(&self) -> bool {
+        (self.node_flags & Self::NODE_NO_OWN_BLOCK_OFFER) != 0
+    }
+
+    #[inline(always)]
+    pub const fn node_no_own_block_basis(&self) -> bool {
+        (self.node_flags & Self::NODE_NO_OWN_BLOCK_BASIS) != 0
     }
 
     #[inline(always)]

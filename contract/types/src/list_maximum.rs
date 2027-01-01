@@ -18,6 +18,7 @@ pub(super) fn declared_in(file: &File) -> bool {
         .iter()
         .flat_map(|s| &s.fields)
         .any(|f| bounded(&f.ty))
+        || file.vnext().is_some_and(|v| v.bounded_view_props)
         || file
             .enums
             .iter()
@@ -89,11 +90,22 @@ fn literal(e: &Expr) -> Option<u32> {
     }
 }
 
+/// The most items that a slice with literal bounds keeps. A negative bound counts from the end.
 pub(super) fn slice_maximum(args: &[Expr]) -> Option<u32> {
-    let [_, start, end] = args else {
-        return None;
+    let whole = |e: &Expr| e.numeric_literal().filter(|n| n.fract() == 0.0);
+    let start = whole(args.get(1)?)?;
+    let end = match args.get(2) {
+        Some(end) => Some(whole(end)?),
+        None => None,
     };
-    Some(literal(end)?.saturating_sub(literal(start)?))
+    let most = match end {
+        None if start >= 0.0 => return None,
+        Some(end) if (start < 0.0) == (end < 0.0) => end - start,
+        Some(end) if start < 0.0 => end.min(-start),
+        Some(_) => return None,
+        None => -start,
+    };
+    (most <= f64::from(u32::MAX)).then_some(most.max(0.0) as u32)
 }
 
 fn length(expr: &Expr, have: Option<&Ty>, scope: &Scope, shapes: &Shapes) -> Length {
@@ -129,7 +141,9 @@ fn length(expr: &Expr, have: Option<&Ty>, scope: &Scope, shapes: &Shapes) -> Len
                         max: range_maximum(n, scope, shapes),
                     }
                 }
-                ("slice", [xs, start, end]) if slice_maximum(args).is_some() => {
+                ("slice", [xs, start, end])
+                    if literal(start).is_some() && literal(end).is_some() =>
+                {
                     let xs = length(xs, None, scope, shapes);
                     let cap = |n: u32| {
                         n.min(literal(end).unwrap())
@@ -140,10 +154,13 @@ fn length(expr: &Expr, have: Option<&Ty>, scope: &Scope, shapes: &Shapes) -> Len
                         max: Some(xs.max.map_or_else(|| slice_maximum(args).unwrap(), cap)),
                     }
                 }
-                ("slice", [xs, ..]) => Length {
-                    min: 0,
-                    max: length(xs, None, scope, shapes).max,
-                },
+                ("slice", [xs, ..]) => {
+                    let list = length(xs, None, scope, shapes).max;
+                    Length {
+                        min: 0,
+                        max: list.into_iter().chain(slice_maximum(args)).min(),
+                    }
+                }
                 _ => Length {
                     min: 0,
                     max: declared(),
@@ -166,20 +183,19 @@ pub(super) fn fits(
     writer: bool,
 ) -> bool {
     let len = length(expr, have, scope, shapes);
-    // A nested call may lack a saved type. Only infer it if the expression
-    // itself supplies no upper bound.
-    let bound = match (len.max, have) {
-        (None, None) => infer(expr, scope, shapes)
-            .ok()
-            .and_then(|t| t.list_maximum()),
-        _ => len.max,
-    };
+    // The type supplies the bound that the expression does not, as `keep(xs).filter(f)` does.
+    // A nested call may lack a saved type.
+    let bound = len.max.or_else(|| match have {
+        Some(t) => t.list_maximum(),
+        None => infer(expr, scope, shapes).ok()?.list_maximum(),
+    });
     bound.is_some_and(|n| n <= maximum)
         || writer
             && len.min <= maximum
             && matches!(expr, Expr::Call(name, _, _)
             if !shapes.fns.contains_key(name) && matches!(name.as_str(),
-                "concat" | "slice" | "map" | "filter" | "flat" | "range" | "split" | "sortBy"))
+                "concat" | "slice" | "map" | "filter" | "flat" | "range" | "split" | "graphemes"
+                | "sortBy"))
 }
 
 impl Ty {

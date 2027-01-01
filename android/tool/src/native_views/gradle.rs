@@ -1,10 +1,27 @@
 //! Build the author's Gradle library from exactly the source tree included in its receipt.
-use crate::Result;
+use super::{language_model, maps, push, scanner, vision, webkit};
+use crate::{sdk, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path) -> Result<()> {
+/// What an app that links Android libraries lacks for its build. A module that keeps its own
+/// `android/SDK` is left out: its author ran Gradle to lock that project.
+pub fn missing_gradle(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
+    let used = [maps::used, push::used, scanner::used, webkit::used];
+    let config = crate::hybrid_verify::app_config(app).ok()?;
+    let linked = used.iter().any(|used| used(plan))
+        || super::age::provider(plan).is_some()
+        || vision::faces(plan)
+        || language_model::provider(plan).is_some()
+        || push::credential_manager(plan, &config).ok()?.is_some();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<_> = std::env::split_paths(&path).collect();
+    sdk::on_path(&dirs, "gradle").err().filter(|_| linked)
+}
+
+/// A standard package can download its archives. Gradle compares each with its checksum in both cases.
+pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path, offline: bool) -> Result<()> {
     let root = scratch.join("SDK");
     for source in inputs {
         let Ok(relative) = source.strip_prefix(sdk) else {
@@ -32,8 +49,8 @@ pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path) -> Result<
     fs::write(&init, EXPORT).map_err(|e| e.to_string())?;
     let output = Command::new("gradle")
         .current_dir(&root)
+        .args(offline.then_some("--offline"))
         .args([
-            "--offline",
             "--build-cache",
             "--no-daemon",
             "--max-workers=2",
@@ -47,7 +64,7 @@ pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path) -> Result<
         .map_err(|e| format!("android/SDK requires Gradle on PATH: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "android/SDK offline Gradle build failed: {}{}",
+            "the Gradle build of android/SDK failed: {}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ));
@@ -77,11 +94,18 @@ gradle.projectsEvaluated {
         dependsOn product
         doLast {
             def routes = [:]
+            def edges = [:]
             def visit
             visit = { node, route ->
                 node.dependencies.each { dep ->
-                    if (dep instanceof ResolvedDependencyResult && !dep.constraint && !routes.containsKey(dep.selected.id)) {
-                        def next = route + [dep.requested.displayName]
+                    if (!(dep instanceof ResolvedDependencyResult) || dep.constraint) return
+                    if (node.id instanceof ModuleComponentIdentifier && dep.selected.id instanceof ModuleComponentIdentifier) {
+                        edges.computeIfAbsent(node.id.moduleIdentifier.toString()) { [] }.add(dep.selected.id.moduleIdentifier.toString())
+                    }
+                    if (!routes.containsKey(dep.selected.id)) {
+                        def request = dep.requested.displayName
+                        def selected = dep.selected.id.displayName
+                        def next = route + [request == selected ? request : "$request (selected $selected)"]
                         routes[dep.selected.id] = next.join(' -> ')
                         visit(dep.selected, next)
                     }
@@ -95,13 +119,13 @@ gradle.projectsEvaluated {
                 }
                 [module: id.group + ':' + id.module, version: id.version,
                  via: routes[id] ?: id.displayName, file: artifact.file.path]
-            }
+            }.sort { a, b -> a.module <=> b.module ?: a.file <=> b.file }
             def files = product.get().outputs.files.files.findAll {
                 it.name.endsWith(android ? '.aar' : '.jar')
             }
             if (files.size() != 1) throw new GradleException("Expected one SDK library product, got $files")
             new File(p.projectDir.parentFile, 'graph.json').text = JsonOutput.toJson(
-                [product: files.first().path, dependencies: dependencies])
+                [product: files.first().path, dependencies: dependencies, edges: edges])
         }
     }
 }

@@ -258,7 +258,7 @@ fn prepared(
                 .collect();
             rejoined =
                 crate::svg::coerce_lengths(tag, in_svg, &joined).unwrap_or_else(|| joined.clone());
-            match crate::box_transform::lower(tag, in_svg, &rejoined) {
+            match crate::box_transform::lower(tag, in_svg, &rejoined, false) {
                 Ok(Some(rows)) => {
                     reboxed = rows;
                     &reboxed
@@ -328,6 +328,35 @@ fn literal_binder<'a>(
     }
 }
 
+// The field carries every declaration in its scope. A name computed at run time
+// can select any of them, but an unbound decoration keeps no theme tokens.
+fn declarations<'a>(
+    file: &'a File,
+    root: &Component,
+) -> impl Iterator<Item = &'a contract_syntax::StyleDecl> {
+    let mut names = HashSet::new();
+    let mut all = false;
+    if !file.decorations.is_empty() {
+        for node in Node::walk(&root.view) {
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            for attr in attrs.iter().filter(|a| a.name == "decorations") {
+                if let Some(scope) = file.decoration_scopes.get(&attr.span.source_id) {
+                    names.extend(scope.iter().map(|(_, target)| target));
+                } else {
+                    all = file.decoration_scopes.is_empty();
+                }
+            }
+        }
+    }
+    file.styles.iter().chain(
+        file.decorations
+            .iter()
+            .filter(move |d| all || names.contains(&d.name)),
+    )
+}
+
 impl Read {
     /// Ordinary builds can bind borrowed literals as they visit them.
     pub(crate) fn bind_lite<'a>(file: &'a File, root: &'a Component, design: &Design) -> Said {
@@ -345,14 +374,14 @@ impl Read {
                 said.computed |= colour && !literal(&a.value);
                 said.computed |= a.name == "atomFaces";
                 said.computed_measure |=
-                    measure_attr(&a.name) && !literal(&a.value) && !number(&a.value);
+                    !literal(&a.value) && !number(&a.value) && measure_attr(&a.name);
                 if colour {
                     visit_values(&a.value, &mut record);
                 }
                 visit_strings(&a.value, &mut record);
             }
         };
-        for s in &file.styles {
+        for s in declarations(file, root) {
             visit_attrs(&s.attrs);
         }
         for node in Node::walk(&root.view) {
@@ -434,7 +463,7 @@ impl Read {
                 // (LLP 1045.000 D2): any token may be named.
                 computed |= a.name == "atomFaces";
                 computed_measure |=
-                    measure_attr(&a.name) && !literal(&a.value) && !number(&a.value);
+                    !literal(&a.value) && !number(&a.value) && measure_attr(&a.name);
                 // A colour row's own value must fold; a literal elsewhere in
                 // it (a condition's, a call's argument) may not be one.
                 if colour {
@@ -445,7 +474,7 @@ impl Read {
                     .for_each(|e| strings(e, false, &mut literals));
             }
         };
-        for s in &file.styles {
+        for s in declarations(file, root) {
             attrs(&s.attrs);
         }
         // Each node, with whether an `svg` encloses it and its parent's tag,
@@ -497,8 +526,12 @@ impl Read {
                     let coerced = crate::svg::coerce_lengths(tag, in_svg, a);
                     // A box's `transform` as the rows lowering checks
                     // instead (`box_transform::lower`); refused, the build's.
-                    let boxed =
-                        crate::box_transform::lower(tag, in_svg, coerced.as_deref().unwrap_or(a));
+                    let boxed = crate::box_transform::lower(
+                        tag,
+                        in_svg,
+                        coerced.as_deref().unwrap_or(a),
+                        false,
+                    );
                     // An element lowering refuses before its rows (its SVG
                     // content model and attribute placement, its class's rows
                     // with its own, `svg::check_svg_with`; an animation's
@@ -530,7 +563,9 @@ impl Read {
                             // rebuilt, outside this tree: it is this node.)
                             let mut tree = std::collections::HashSet::new();
                             addresses(node, &mut tree);
-                            crate::swipe_rows::grouped(node, &|n, _| {
+                            let classed =
+                                |attrs: &[Attr]| crate::class::classed(attrs, &file.styles);
+                            crate::swipe_rows::grouped(node, &classed, &|n| {
                                 let at = n as *const Node as usize;
                                 let at = match tree.contains(&at) {
                                     true => at,
@@ -681,8 +716,10 @@ impl Read {
                             .chain(a.iter().filter(|a| a.name != "class"))
                             .cloned()
                             .collect();
-                        matches!(crate::box_transform::lower(tag, in_svg, &joined), Ok(None))
-                            && matches!(crate::grouped::style(tag, &plain), Ok(None))
+                        matches!(
+                            crate::box_transform::lower(tag, in_svg, &joined, false),
+                            Ok(None)
+                        ) && matches!(crate::grouped::style(tag, &plain), Ok(None))
                     });
                     if !judged {
                         for name in class_names(a) {
@@ -897,7 +934,7 @@ impl Read {
         rows.retain(|r| r.element == 0 || !unjudged.contains(&r.attr.span));
         // A style row is the build's unless judged at every element that
         // applies it.
-        for r in file.styles.iter().flat_map(|s| &s.attrs) {
+        for r in declarations(file, root).flat_map(|s| &s.attrs) {
             if !style_judged.contains(&r.span)
                 || style_left.contains(&r.span)
                 || unjudged.contains(&r.span)
@@ -1157,7 +1194,9 @@ pub(crate) fn stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
     for s in body {
         match s {
             Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => f(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().for_each(&mut *f),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                args.iter().chain(s.send_key()).for_each(&mut *f)
+            }
             Stmt::If {
                 cond,
                 then,
@@ -1293,33 +1332,5 @@ pub(crate) fn literal_word(
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn a_repeated_colour_points_to_its_first_strict_use() {
-        let design = exact_forma::parse("forma t\n\ntheme\n  ink = #111111\n").unwrap();
-        let source = r#"component App:
-  view:
-    column:
-      text "A" title="light-dark(ink, missing)"
-      text "B" color="light-dark(ink, missing)"
-      text "C" box-shadow="0 1px 2px light-dark(ink, missing)"
-"#;
-        let file = contract_syntax::parse(source).unwrap();
-        let said = super::Read::bind_lite(&file, &file.components[0], &design);
-        assert_eq!(said.synthetic.len(), 1);
-        let colour = &said.synthetic[0];
-        assert!(colour.strict);
-        assert_eq!(colour.span.line, 5);
-    }
-
-    /// A multi-byte character just before a colour function is not part of
-    /// its name, and the name's start is found on a character boundary.
-    #[test]
-    fn a_colour_function_after_a_multi_byte_character_is_found() {
-        let is_token = |w: &str| w == "eu.glow";
-        assert_eq!(
-            super::expressions("→rgb(eu.glow / 50%) 1px", &is_token),
-            ["rgb(eu.glow / 50%)"]
-        );
-    }
-}
+#[path = "scan_tests.rs"]
+mod tests;

@@ -8,7 +8,14 @@ use crate::carrier::{decode_headers, encode_headers, Answer, Carrier, Request, S
 use crate::host::{AccountOrigin, Prepared};
 use crate::launch::{read_record, Launch, Measure};
 use exact_apple_auth::{KeychainBackend, Security, SheetEnd};
+use exact_apple_session::CarrierRequest;
+#[cfg(feature = "windows")]
+use exact_auth_door::Many as Windows;
+#[cfg(not(feature = "windows"))]
+use exact_auth_door::One as Windows;
+use exact_auth_oauth::AccountState;
 use exact_engine_api::{FailureKind, Viewport};
+use exact_store_file_host::NativeDirectory;
 use std::ffi::{c_char, c_void, CStr};
 use std::{path::PathBuf, ptr::NonNull, sync::Arc, time::Instant};
 
@@ -17,9 +24,21 @@ pub const SERVICE: &str = "exact.secrets";
 
 type Backend = KeychainBackend<Security>;
 
-fn account_store(app_id: &str, support: &std::path::Path) -> Result<Backend, String> {
+#[path = "ffi_share.rs"]
+mod share;
+
+fn account_store(
+    app_id: &str,
+    support: &std::path::Path,
+    shared: Option<PathBuf>,
+) -> Result<Backend, String> {
     // AppKit supplies the app's own directory. A second launch can have a different HOME.
-    if cfg!(target_os = "macos") {
+    if let Some(root) = shared {
+        if !root.is_absolute() {
+            return Err("Enable the share App Group in the app and extension profiles.".into());
+        }
+        KeychainBackend::in_directory(Security, app_id, SERVICE, &root)
+    } else if cfg!(target_os = "macos") {
         KeychainBackend::in_directory(Security, app_id, SERVICE, support)
     } else {
         KeychainBackend::for_app(Security, app_id, SERVICE)
@@ -29,7 +48,7 @@ fn account_store(app_id: &str, support: &std::path::Path) -> Result<Backend, Str
 
 /// The origin the host holds.
 struct Product {
-    origin: AccountOrigin<Backend>,
+    origin: AccountOrigin<Backend, NativeDirectory, Windows>,
     /// The refusal `exact_account_origin_refused` lends.
     lent: String,
 }
@@ -77,6 +96,19 @@ fn wake_of(host: &Arc<Host>) -> Arc<dyn Fn() + Send + Sync> {
 }
 
 impl Carrier for Host {
+    #[cfg(exact_picture_cache)]
+    fn observe_pictures(&self, account: &exact_auth_oauth::AccountSnapshot) {
+        // SAFETY: the host retains the carrier context until drop.
+        unsafe {
+            exact_apple_session::picture_cache::observe(
+                self.0.context,
+                &account.account_key,
+                account.generation,
+                account.state == AccountState::SignedOut,
+            )
+        }
+    }
+
     fn authorize(&self, url: &str, callback: &str, done: SheetDone) {
         let done = Box::into_raw(Box::new(done)).cast();
         let (u, c) = (url.as_bytes(), callback.as_bytes());
@@ -91,6 +123,23 @@ impl Carrier for Host {
     }
 
     fn send(&self, request: Request, done: SendDone) {
+        #[cfg(feature = "account-actor")]
+        let (request, done, proxy) = match crate::route::pin(request, done) {
+            Some(hop) => hop,
+            None => return,
+        };
+        let done = CarrierRequest(
+            request.picture,
+            Pending {
+                done: Some(done),
+                #[cfg(feature = "account-actor")]
+                proxy,
+                #[cfg(feature = "account-actor")]
+                stream: request
+                    .stream
+                    .map(|channel| Stream::new(channel, &request.headers)),
+            },
+        );
         let done = Box::into_raw(Box::new(done)).cast();
         let headers = encode_headers(&request.headers);
         let (m, u, h, b) = (
@@ -144,6 +193,7 @@ pub unsafe extern "C" fn exact_account_origin_begin(
     record: *const c_char,
     support: *const c_char,
     app_id: *const c_char,
+    lease_root: *const c_char,
     width: f32,
     height: f32,
     font: f32,
@@ -155,6 +205,7 @@ pub unsafe extern "C" fn exact_account_origin_begin(
     let (envelope, app_id, record) = (text(envelope), text(app_id), text(record));
     let (read, support) = (record.clone(), PathBuf::from(text(support)));
     let directory = support.clone();
+    let shared = (!lease_root.is_null()).then(|| PathBuf::from(text(lease_root)));
     let prepare = move || {
         let (auth, _) = read_record(&read)?;
         #[cfg(feature = "app-sources")]
@@ -162,10 +213,16 @@ pub unsafe extern "C" fn exact_account_origin_begin(
             .map_err(|error| format!("{error}; embed app.ibc beside origin.plan and rebuild"))?;
         let envelope = std::fs::read(&envelope)
             .map_err(|error| format!("{error}; embed origin.plan and rebuild"))?;
-        let backend = account_store(&app_id, &directory)?;
+        let backend = account_store(&app_id, &directory, shared)?;
         Ok(Prepared {
             #[cfg(feature = "app-sources")]
             script: Some(script),
+            #[cfg(feature = "account-actor")]
+            actor: option_env!("EXACT_DATA_ACTOR")
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect(),
             envelope,
             backend,
             auth,
@@ -182,6 +239,69 @@ pub unsafe extern "C" fn exact_account_origin_begin(
         lent: String::new(),
     };
     Box::into_raw(Box::new(product)).cast()
+}
+
+/// # Safety
+/// Install once on the live origin before its first pump. The callbacks must
+/// remain valid until every socket has released its event context.
+#[cfg(feature = "account-sockets")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_actor_socket_install(
+    raw: *mut c_void,
+    open: exact_apple_session::actor_sockets::Open,
+    control: exact_apple_session::actor_sockets::Control,
+) {
+    product(raw).origin.sockets =
+        Some(exact_apple_session::actor_sockets::Transport { open, control });
+}
+
+/// Installs the app's compiled code libraries on the live account origin.
+///
+/// # Safety
+/// `raw` is a live origin from [`exact_account_origin_begin`] and `libraries` is the app's
+/// linked or loaded `AppLibraries` table valid for the lifetime of the process.
+#[cfg(exact_app_library)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_install_app_libraries(
+    raw: *mut c_void,
+    libraries: *const crate::app_code::AppLibraries,
+) -> bool {
+    let Some(app) = libraries.as_ref() else {
+        return true;
+    };
+    match product(raw).origin.libraries.install(app) {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("exact: this app's compiled code did not open: {why}");
+            false
+        }
+    }
+}
+
+/// Installs the pooled `URLSession` transport for compiled app code on the live account origin.
+///
+/// # Safety
+/// `raw` is a live origin from [`exact_account_origin_begin`] and the four callbacks follow
+/// `LibraryHttpPool`'s ownership contract for the lifetime of the process.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_install_library_http(
+    raw: *mut c_void,
+    open: exact_apple_session::library_http::OpenPool,
+    start: exact_apple_session::library_http::StartHop,
+    cancel: exact_apple_session::library_http::CancelHop,
+    close: exact_apple_session::library_http::ClosePool,
+) -> bool {
+    product(raw)
+        .origin
+        .libraries
+        .send_with(exact_apple_session::library_http::Hooks {
+            open,
+            start,
+            cancel,
+            close,
+        });
+    true
 }
 
 unsafe fn product<'a>(raw: *mut c_void) -> &'a mut Product {
@@ -202,21 +322,29 @@ pub unsafe extern "C" fn exact_account_origin_pump(raw: *mut c_void) -> bool {
 ///
 /// # Safety
 /// The origin is live.
+#[cfg(not(feature = "windows"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_account_origin_mount(raw: *mut c_void) -> u64 {
     product(raw).origin.mount()
+}
+
+/// The view's pointer comes from the origin's allocation, not from a borrow of it.
+///
+/// # Safety
+/// `raw` is an origin that [`exact_account_origin_begin`] made.
+unsafe fn origin(raw: *mut c_void) -> NonNull<AccountOrigin<Backend, NativeDirectory, Windows>> {
+    let product = raw.cast::<Product>();
+    NonNull::new_unchecked(std::ptr::addr_of_mut!((*product).origin))
 }
 
 /// A session view's handle for the mount shown now.
 ///
 /// # Safety
 /// The origin is live and outlives the view.
+#[cfg(not(feature = "windows"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_account_origin_view(raw: *mut c_void) -> *mut c_void {
-    let product = raw.cast::<Product>();
-    // The view's pointer comes from the origin's allocation, not from a borrow of it.
-    let origin = NonNull::new_unchecked(std::ptr::addr_of_mut!((*product).origin));
-    AccountOrigin::view(origin)
+    AccountOrigin::view(origin(raw))
 }
 
 /// Why startup could not mount an engine, lent until the next call.
@@ -236,6 +364,28 @@ pub unsafe extern "C" fn exact_account_origin_refused(
     product.lent = why;
     *len = product.lent.len();
     product.lent.as_ptr()
+}
+
+/// The login committed now: 1 signed out, 2 signed in, and 0 while that is not known.
+///
+/// # Safety
+/// The origin is live.
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_login(raw: *mut c_void) -> u32 {
+    match product(raw).origin.snapshot().map(|login| login.state) {
+        Some(AccountState::SignedOut) => 1,
+        Some(AccountState::SignedIn) => 2,
+        _ => 0,
+    }
+}
+
+/// Whether the app may need time in the background to commit a shared refresh.
+///
+/// # Safety
+/// The origin is live.
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_refreshing(raw: *mut c_void) -> bool {
+    product(raw).origin.refreshing()
 }
 
 /// Protected data became available: the origin reads the store again on a thread of its own
@@ -294,9 +444,32 @@ pub unsafe extern "C" fn exact_account_origin_authorized(
     );
 }
 
+#[cfg(feature = "account-actor")]
+mod reader;
+#[cfg(feature = "account-actor")]
+mod stream;
+#[cfg(feature = "account-actor")]
+use stream::Stream;
+
+struct Pending {
+    done: Option<SendDone>,
+    #[cfg(feature = "account-actor")]
+    stream: Option<Stream>,
+    #[cfg(feature = "account-actor")]
+    proxy: u16,
+}
+
+/// # Safety
+/// `done` borrows a live request from `send` before the host answers it.
+#[cfg(feature = "account-actor")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_proxy(done: *const c_void) -> u16 {
+    (*done.cast::<CarrierRequest<Pending>>()).1.proxy
+}
+
 /// What a request's `done` heard: an HTTP `status`, its headers as `encode_headers` writes
 /// them, and its body; or a failure whose negative status names its kind (`-1` network, `-2`
-/// timeout, `-3` refused) with the carrier's text as its body.
+/// timeout, `-3` refused, `-4` decode) with the carrier's text as its body.
 ///
 /// # Safety
 /// `done` came from `send` and is answered once; `headers` and `body` hold their lengths.
@@ -309,7 +482,14 @@ pub unsafe extern "C" fn exact_account_origin_answered(
     body: *const u8,
     len: usize,
 ) {
-    let done = *Box::from_raw(done.cast::<SendDone>());
+    let pending = Box::from_raw(done.cast::<CarrierRequest<Pending>>()).1;
+    let Some(done) = pending.done else {
+        #[cfg(feature = "account-actor")]
+        if status >= 0 {
+            pending.stream.unwrap().finish();
+        }
+        return;
+    };
     let body = bytes(body, len).to_vec();
     let headers = decode_headers(bytes(headers, headers_len));
     done(match (u16::try_from(status), headers) {
@@ -326,6 +506,8 @@ pub unsafe extern "C" fn exact_account_origin_answered(
         },
         (Err(_), _) => Answer::Failed {
             kind: match status {
+                -5 => FailureKind::Unsent,
+                -4 => FailureKind::Decode,
                 -2 => FailureKind::Timeout,
                 -3 => FailureKind::Refused,
                 _ => FailureKind::Network,
@@ -344,6 +526,11 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
         false => std::slice::from_raw_parts(ptr, len),
     }
 }
+
+/// The entries of an app with several windows; see `include/exact_apple_account_windows.h`.
+#[cfg(feature = "windows")]
+#[path = "ffi_windows.rs"]
+mod windows;
 
 #[cfg(test)]
 #[path = "ffi_tests.rs"]

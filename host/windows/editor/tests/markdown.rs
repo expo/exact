@@ -8,6 +8,36 @@ const FIELD: Field = Field {
     node: 3,
 };
 
+#[cfg(windows)]
+#[test]
+fn seeded_link_target_and_undo_use_the_selected_utf16_range() -> windows_core::Result<()> {
+    use exact_windows_editor::{tsf::Store, Format};
+    use windows::Win32::Foundation::HWND;
+    let before = "🌳\n\nTea 🍵 now";
+    let doc = Document::new(FIELD, 1, before).unwrap().with_markdown();
+    let store = Store::multiline(HWND::default(), doc);
+    store.enable_history();
+    store.select_span(4..10)?;
+    assert!(store.format(Format::Link)?);
+    assert_eq!(store.value()?, "🌳\n\n[Tea 🍵]() now");
+    assert_eq!(store.selection(), 13..13);
+    assert_eq!(store.take_edits().len(), 1);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, before);
+    assert_eq!(store.selection(), 4..10);
+    assert!(store.redo()?);
+    store.insert("menu.md")?;
+    let linked = "🌳\n\n[Tea 🍵](menu.md) now";
+    assert_eq!(store.value()?, linked);
+    store.select_span(6..6)?;
+    assert!(store.format(Format::Link)?);
+    assert_eq!(store.value()?, before);
+    assert_eq!(store.selection(), 5..5);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, linked);
+    Ok(())
+}
+
 #[test]
 fn seeded_heading_navigation_wraps_at_the_active_line_and_tracks_edits() {
     let source = format!(
@@ -96,7 +126,7 @@ fn seeded_outline_tracks_sections_across_pages_and_edits() {
 }
 
 #[test]
-fn seeded_enter_continues_only_the_current_complete_item() {
+fn seeded_enter_splits_or_continues_only_the_current_item() {
     let at_end = |text: &str| {
         let mut doc = Document::new(FIELD, 1, text).unwrap().with_markdown();
         doc.select(doc.units()..doc.units()).unwrap();
@@ -117,7 +147,57 @@ fn seeded_enter_continues_only_the_current_complete_item() {
     ordered.select(6..6).unwrap();
     assert_eq!(ordered.list_break(), Some((6..6, "\n10. ".into())));
     ordered.select(5..5).unwrap();
-    assert_eq!(ordered.list_break(), None);
+    assert_eq!(ordered.list_break(), Some((5..5, "\n10. ".into())));
+    for (line, at, insert) in [
+        ("- [X] 茶🦊cake\r\n- next", 9, "\n- [ ] "),
+        ("  * **bold**", 8, "**\n  * **"),
+        ("- [fox](kit)", 4, "](kit)\n- ["),
+    ] {
+        let mut item = at_end(line);
+        item.select(at..at).unwrap();
+        assert_eq!(item.list_break(), Some((at..at, insert.into())), "{line}");
+    }
+    let mut spaced = at_end("- **one two**");
+    spaced.select(8..8).unwrap();
+    assert_eq!(spaced.list_break(), Some((7..8, "** \n- **".into())));
+    for (line, at) in [
+        ("- [x] todo", 4),
+        ("-    ", 3),
+        ("1. item", 1),
+        ("- a\r\n", 4),
+    ] {
+        let mut item = at_end(line);
+        item.select(at..at).unwrap();
+        assert_eq!(item.list_break(), None, "{line}");
+    }
+    // Only 1 can interrupt a paragraph. A list goes on with any number.
+    for (text, insert) in [
+        ("Released in\n2024. A year", None),
+        ("Released in\n1. A year", Some("\n2. ")),
+        ("1. a\n   foo\n2024. b", Some("\n2025. ")),
+        ("Released in\n\n2024. A year", Some("\n2025. ")),
+    ] {
+        let doc = at_end(text);
+        let at = doc.units();
+        let expected = insert.map(|insert| (at..at, insert.into()));
+        assert_eq!(doc.list_break(), expected, "{text}");
+    }
+    // Only part of a long block is parsed. It starts at no table row and at a quote.
+    let list = "5. tea\n".repeat(2000);
+    let table = "a | b\n--- | ---\n".to_owned() + &"tea | 1\n".repeat(1000);
+    let prose = "tea and more tea ".repeat(300);
+    for (text, insert) in [
+        (format!("{list}7. last"), Some("\n8. ")),
+        (format!("{list}    > note\n2024. next"), Some("\n2025. ")),
+        (format!("{table}# tag | 2\ntea | 3\n2. next"), Some("\n3. ")),
+        (format!("{table}- tag | 2\n~~~ | 3\n- next"), Some("\n- ")),
+        (format!("{table}Released in\n2024. A year"), None),
+        (format!("{prose}\n> Released in\n> 2024."), Some("\n> ")),
+    ] {
+        let doc = at_end(&text);
+        let inserted = doc.list_break().map(|(_, text)| text);
+        assert_eq!(inserted.as_deref(), insert, "{}", &text[text.len() - 40..]);
+    }
     let mut task = at_end("- [ ] tea");
     task.set_limit(task.units() + 6);
     assert_eq!(task.list_break(), None);
@@ -1015,4 +1095,124 @@ fn seeded_cached_groups_keep_plain_carets_and_heading_weight() {
             Some(word..word + 5)
         );
     }
+}
+
+#[test]
+fn japanese_composition_waits_for_commit() {
+    let mut doc = Document::new(FIELD, 1, "**日本**\n\n*other*")
+        .unwrap()
+        .with_markdown();
+    doc.mark(Some(2..4)).unwrap();
+    let mut view = doc.markdown().unwrap();
+    assert!(view.line(0).is_empty());
+    assert!(view.line(2).iter().any(|r| r.italic));
+    assert!(doc.toolbar("bold", "").is_none());
+    doc.mark(None).unwrap();
+    assert!(doc
+        .markdown()
+        .unwrap()
+        .line(0)
+        .iter()
+        .any(|r| r.bold && r.range == (2..4)));
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_form_keeps_source_offsets_when_the_field_loses_focus() {
+    let source = "# 🦊\n- **a** *b* `c` [d](url)";
+    let mut doc = Document::new(FIELD, 1, source).unwrap().with_markdown();
+    let mut view = doc.markdown().unwrap();
+    let runs = view.field_runs(0..source.encode_utf16().count());
+    let at = |n| runs.iter().find(|run| run.range.contains(&n)).unwrap();
+    assert!(at(2).bold);
+    assert_eq!(at(2).source.as_ref().unwrap().heading, 1);
+    assert_ne!(at(5).rgba, at(9).rgba);
+    assert!(at(9).bold);
+    assert!(at(14).italic);
+    assert!(at(18).source.as_ref().unwrap().monospace);
+    assert!(at(22).source.as_ref().unwrap().underline);
+    let mut line = view.field_line(1);
+    for run in &mut line {
+        run.range = run.range.start + 5..run.range.end + 5;
+    }
+    assert!(runs.ends_with(&line));
+    doc.set_limit(doc.units());
+    doc.select(7..8).unwrap();
+    assert!(doc.toolbar("italic", "").is_none());
+    let plain = Document::new(FIELD, 1, source).unwrap();
+    assert!(plain.toolbar("bold", "").is_none());
+    assert!(plain.markdown().is_none());
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn field_ink_and_bounds_follow_the_visible_marks() {
+    let doc = Document::new(FIELD, 1, "[Site](url) ~~x~~")
+        .unwrap()
+        .with_markdown();
+    let mut view = doc.markdown().unwrap();
+    let runs = view.field_line(0);
+    let marker = &runs[0];
+    assert_ne!(marker.field_ink(false), 0);
+    assert_eq!(marker.field_ink(true), 0);
+    assert!(!marker.needs_text_bounds());
+    for at in [1, 14] {
+        assert!(runs
+            .iter()
+            .any(|run| run.range.contains(&at) && run.needs_text_bounds()));
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn blurred_field_styles_only_the_window_with_its_block_context() {
+    let source = format!(
+        "{}```\n**x**\n```\n{}",
+        "🦊\n".repeat(1000),
+        "**y**\n".repeat(1000)
+    );
+    let doc = Document::new(FIELD, 1, &source).unwrap().with_markdown();
+    let mut view = doc.markdown().unwrap();
+    let runs = view.field_runs(3004..3009);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].range, 3004..3009);
+    assert!(runs[0].source.as_ref().unwrap().monospace);
+}
+
+#[cfg(all(windows, feature = "decorations"))]
+#[test]
+fn code_leaves_the_private_font_collection_only_for_its_range() -> windows_core::Result<()> {
+    use windows::Win32::Graphics::DirectWrite::*;
+    use windows_core::w;
+    let doc = Document::new(FIELD, 1, "a `b`").unwrap().with_markdown();
+    unsafe {
+        let factory: IDWriteFactory3 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let set = factory.CreateFontSetBuilder()?.CreateFontSet()?;
+        let private = factory.CreateFontCollectionFromFontSet(&set)?;
+        let format = factory.CreateTextFormat(
+            w!("Bundled"),
+            &private,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            16.,
+            w!(""),
+        )?;
+        let layout = factory.CreateTextLayout(
+            &"a `b`".encode_utf16().collect::<Vec<_>>(),
+            &format,
+            100.,
+            40.,
+        )?;
+        for run in doc.markdown().unwrap().field_line(0) {
+            run.apply_style(&factory, &layout)?;
+        }
+        let mut fonts = None;
+        layout.GetFontCollection(0, &mut fonts, None)?;
+        assert_eq!(fonts.unwrap().GetFontFamilyCount(), 0);
+        let mut fonts = None;
+        layout.GetFontCollection(3, &mut fonts, None)?;
+        assert!(fonts.unwrap().GetFontFamilyCount() > 0);
+    }
+    Ok(())
 }

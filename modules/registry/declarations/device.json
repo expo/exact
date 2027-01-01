@@ -32,6 +32,38 @@
         "name": "NetworkState"
       },
       "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "requestPinWidget",
+      "options": {
+        "configuration": {
+          "optional": true,
+          "type": "option<WidgetChoice[]>",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "WidgetChoice"
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        },
+        "kind": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "pin"
     }
   ],
   "publishedValues": {},
@@ -64,6 +96,51 @@
         }
       }
     },
+    "ExitReason": {
+      "at": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 0
+        }
+      },
+      "detail": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 64
+        }
+      },
+      "foreground": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "inner": {
+            "kind": "bool"
+          },
+          "kind": "option"
+        }
+      },
+      "reason": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "version": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
     "NetworkState": {
       "connection": {
         "optional": false,
@@ -83,6 +160,15 @@
           "kind": "option"
         }
       },
+      "revision": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 0
+        }
+      },
       "saveData": {
         "optional": false,
         "type": "bool",
@@ -90,18 +176,105 @@
           "kind": "bool"
         }
       }
+    },
+    "WidgetChoice": {
+      "name": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "value": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
     }
   },
   "slices": {
     "core": {
+      "adapterSources": {
+        "android": [
+          "android/ExactDevice.kt",
+          "android/DeviceProvider.kt"
+        ],
+        "ios": [
+          "swift/ExactDevice.swift",
+          "swift/DeviceProvider.swift"
+        ],
+        "macos": [
+          "swift/ExactDevice.swift",
+          "swift/DeviceProvider.swift"
+        ],
+        "web": [
+          "web/device.mjs"
+        ]
+      },
       "androidPermissions": [
         "android.permission.ACCESS_NETWORK_STATE"
       ],
       "grants": [],
       "linkUnit": "exact_device_core"
+    },
+    "exits": {
+      "adapterSources": {
+        "android": [
+          "android/ExitReasons.kt"
+        ],
+        "ios": [
+          "swift/DeviceModule.swift",
+          "swift/ExitReasons.swift"
+        ],
+        "macos": [
+          "swift/DeviceModule.swift",
+          "swift/ExitReasons.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_device_exits",
+      "targetRefusals": {
+        "web": "exitReasons works on Android, iOS and macOS. A browser keeps no such record for an app."
+      }
+    },
+    "pin": {
+      "adapterSources": {
+        "android": [
+          "android/PinWidget.kt"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_device_pin",
+      "targetRefusals": {
+        "ios": "requestPinWidget works on Android. The system lets no app offer its widget: tell the person how to add it themselves.",
+        "macos": "requestPinWidget works on Android. The system lets no app offer its widget: tell the person how to add it themselves.",
+        "web": "requestPinWidget works on Android. An app has no widgets here."
+      }
     }
   },
   "streams": {
+    "exitReasons": {
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "System diagnostics, newest first.",
+      "grants": [],
+      "item": {
+        "item": {
+          "kind": "named",
+          "name": "ExitReason"
+        },
+        "kind": "list",
+        "max_len": 16
+      },
+      "name": "exitReasons",
+      "slice": "exits"
+    },
     "networkChanges": {
       "contract": {
         "kind": "latest-value",
@@ -117,7 +290,11 @@
       "slice": "core"
     }
   },
-  "targetRefusals": {},
+  "targetRefusals": {
+    "linux": "Read the device and its network on iOS, Android, macOS or the web.",
+    "tvos": "Read the device and its network on iOS, Android, macOS or the web.",
+    "windows": "Read the device and its network on iOS, Android, macOS or the web."
+  },
   "version": "0.1.0",
   "views": {}
 }

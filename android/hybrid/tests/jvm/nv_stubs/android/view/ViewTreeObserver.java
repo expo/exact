@@ -4,6 +4,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class ViewTreeObserver {
+    public interface OnPreDrawListener {
+        boolean onPreDraw();
+    }
+    private final List<OnPreDrawListener> preDraw = new ArrayList<>();
+    public void addOnPreDrawListener(OnPreDrawListener listener) { preDraw.add(listener); }
+    public void removeOnPreDrawListener(OnPreDrawListener listener) { preDraw.remove(listener); }
+    public boolean dispatchOnPreDraw() {
+        boolean cancel = false;
+        for (OnPreDrawListener listener : new ArrayList<>(preDraw)) {
+            cancel |= !listener.onPreDraw();
+        }
+        return cancel;
+    }
+
     public interface OnGlobalLayoutListener {
         void onGlobalLayout();
     }
@@ -23,5 +37,13 @@ public final class ViewTreeObserver {
         for (OnGlobalLayoutListener l : new ArrayList<>(listeners)) {
             l.onGlobalLayout();
         }
+    }
+
+    private final java.util.ArrayList<Runnable> frameCommits = new java.util.ArrayList<>();
+    public void registerFrameCommitCallback(Runnable callback) { frameCommits.add(callback); }
+    public void dispatchFrameCommitForTest() {
+        java.util.List<Runnable> commits = new java.util.ArrayList<>(frameCommits);
+        frameCommits.clear();
+        for (Runnable commit : commits) commit.run();
     }
 }

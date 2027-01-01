@@ -48,6 +48,10 @@ impl From<[f32; 2]> for ControllerMargins {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollMeasurement {
+    /// Idle, tracking, interacting, decelerating or animating, in that order.
+    pub phase: u8,
+    /// Space occupied by native scrollbars along each axis, in half points.
+    pub gutters: [u8; 2],
     pub adjusted: SafeAreaInsets,
     pub frame: SegmentRect,
     pub content: SegmentRect,
@@ -83,25 +87,13 @@ pub struct NavigationClearance {
 
 /// Session-owned document layout environment in CSS points (`LLP 1245.000` S1).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutEnv {
     pub safe_area: [f32; 4],
     pub viewport: [f32; 2],
     pub regions: LayoutRegions,
     pub fold: ViewportFold,
     pub keyboard_height: f32,
-}
-
-impl Default for LayoutEnv {
-    fn default() -> Self {
-        Self {
-            safe_area: [0.0; 4],
-            viewport: [0.0; 2],
-            regions: LayoutRegions::none(),
-            fold: ViewportFold::continuous(),
-            keyboard_height: 0.0,
-        }
-    }
 }
 
 /// Complete atomic host viewport sample (`LLP 1245.000` S1).

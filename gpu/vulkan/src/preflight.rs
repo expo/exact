@@ -2,8 +2,12 @@
 //! (LLP 1187 D2). The first failing command is the refusal's index.
 mod limits;
 mod pipelines;
+mod sampling;
 
-pub(super) use limits::{Formats, Minimums, check_shader_capabilities, formats, minimums};
+pub(super) use limits::{
+    Formats, Minimums, check_shader_capabilities, check_shader_images, formats, minimums,
+    omit_half_variants,
+};
 pub(in crate::preflight) use limits::{
     binding, footprint, layout_totals, vertex_alignment, vertex_width,
 };
@@ -15,6 +19,13 @@ use crate::{
     *,
 };
 use ash::vk;
+
+pub(super) fn buffer_size(desc: &BufferDesc, limit: u64) -> Result<u64, &'static str> {
+    desc.size
+        .checked_next_multiple_of(4)
+        .filter(|&s| s <= limit)
+        .ok_or("Vulkan buffer limit; fix: reduce buffer size")
+}
 
 #[derive(Default)]
 struct Pass {
@@ -48,7 +59,46 @@ struct Checked {
     held: [u64; 2],
 }
 
+/// The preflight and the installed pipeline share each compute entry's checks.
+pub(super) struct ComputeChecks {
+    local_size: [u32; 3],
+    minimums: Minimums,
+    pairs: Option<sampling::Pairs>,
+}
+
+impl ComputeChecks {
+    pub(super) fn new(entry: &ShaderEntryReflection, words: &[u32]) -> Result<Rc<Self>, String> {
+        let pairs = if entry
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Sampler)
+        {
+            // Restrict lookups to the reflected slots checked against this pipeline.
+            let declared = |slot| {
+                entry
+                    .bindings
+                    .binary_search_by_key(&slot, |b| (b.group, b.binding))
+                    .is_ok()
+            };
+            sampling::pairs(words).filter(|pairs| {
+                pairs
+                    .iter()
+                    .all(|&(image, sampler)| declared(image) && declared(sampler))
+            })
+        } else {
+            Some(Box::default())
+        };
+        Ok(Rc::new(Self {
+            local_size: exact_gpu_manifest::vulkan::spirv_compute_local_size(words)?,
+            minimums: minimums(&[entry]),
+            pairs,
+        }))
+    }
+}
+
 pub(super) struct Preflight<'a> {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    layers: &'a BTreeMap<u32, LayerMemory>,
     cx: &'a ffi::Context,
     formats: &'a Formats,
     surfaces: &'a BTreeMap<u32, present::Surface>,
@@ -59,10 +109,12 @@ pub(super) struct Preflight<'a> {
     caps: Capabilities,
     modules: BTreeMap<u32, ShaderKey>,
     buffer_sizes: BTreeMap<u32, u64>,
+    dynamic_layouts: BTreeMap<u32, limits::DynamicBuffers>,
     /// This frame's samplers: comparison, and linear filtering at any level.
     samplers: BTreeMap<u32, (bool, bool)>,
+    mesh_pipelines: std::collections::BTreeSet<u32>,
     minimums: BTreeMap<u32, Minimums>,
-    compute_minimums: BTreeMap<u32, Minimums>,
+    compute_checks: BTreeMap<u32, Rc<ComputeChecks>>,
     compute_pipeline: Option<u32>,
     compute_groups: Slots<(u32, u32)>,
     compute_checked: bool,
@@ -74,6 +126,8 @@ pub(super) struct Preflight<'a> {
 impl<'a> Preflight<'a> {
     pub fn new<M: Mode>(device: &'a GraphicsQueue<M>, frame: &'a Frame) -> Self {
         Self {
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            layers: &device.layer_memory,
             cx: &device.cx,
             formats: &device.formats,
             surfaces: &device.surfaces,
@@ -84,12 +138,14 @@ impl<'a> Preflight<'a> {
             caps: device.capabilities(),
             modules: BTreeMap::new(),
             samplers: BTreeMap::new(),
+            mesh_pipelines: Default::default(),
             minimums: BTreeMap::new(),
-            compute_minimums: BTreeMap::new(),
+            compute_checks: BTreeMap::new(),
             compute_pipeline: None,
             compute_groups: Slots::default(),
             compute_checked: false,
             buffer_sizes: BTreeMap::new(),
+            dynamic_layouts: BTreeMap::new(),
             presented_surfaces: std::collections::BTreeSet::new(),
             pass: Pass::default(),
         }
@@ -140,15 +196,26 @@ impl<'a> Preflight<'a> {
         }
     }
 
-    fn compute_pipeline_minimums(&self, index: u32) -> Option<&Minimums> {
+    fn compute_checks(&self, index: u32) -> Option<&ComputeChecks> {
         match (
-            self.compute_minimums.get(&index),
+            self.compute_checks.get(&index),
             self.live(Kind::ComputePipeline, index),
         ) {
             (Some(m), _) => Some(m),
-            (None, Some(Object::ComputePipeline(p))) => Some(&p.minimums),
+            (None, Some(Object::ComputePipeline(p))) => Some(&p.checks),
             _ => None,
         }
+    }
+
+    fn atlas_write(&self, handle: &Handle<Texture>, region: &Rect) -> Result<(), String> {
+        if let Some(Object::Texture(t)) = self.live.get(&(Kind::Texture as u32, handle.index))
+            && let resources::TextureImage::Allocated(image) = &t.raw
+            && let Some(pages) = &image.pages
+            && !pages.pages.borrow().state.covers(region)
+        {
+            return Err("map all atlas tiles before writing".into());
+        }
+        Ok(())
     }
 
     /// The native check of one command. A bind group and a draw, which a run of draws
@@ -158,7 +225,7 @@ impl<'a> Preflight<'a> {
     pub fn command(&mut self, c: &Command, view: ValidationView<'_, '_>) -> Result<(), String> {
         use Command::*;
         match c {
-            SetBindGroup(slot, h) => {
+            SetBindGroup(slot, h) | SetBindGroupOffsets(slot, h, _) => {
                 if *slot >= self.cx.properties.limits.max_bound_descriptor_sets {
                     return Err(
                         "Vulkan bind group slot limit; fix: use a slot inside the device limit"
@@ -170,7 +237,12 @@ impl<'a> Preflight<'a> {
                 }
                 Ok(())
             }
-            Draw(..) | DrawIndexed(..) | DrawIndirect(..) | DrawIndexedIndirect(..) => {
+            Draw(..)
+            | DrawIndexed(..)
+            | DrawIndirect(..)
+            | DrawIndexedIndirect(..)
+            | MultiDrawIndirectCount(..)
+            | MultiDrawIndexedIndirectCount(..) => {
                 let result = self.draw(c, &view);
                 #[cfg(test)]
                 tests::compare_with_the_whole_check(self, c, &view, &result);
@@ -185,8 +257,8 @@ impl<'a> Preflight<'a> {
         let limits = &self.cx.properties.limits;
         match c {
             CreateComputePipeline(h, d) => {
-                let mins = self.compute_pipeline(d, &view)?;
-                self.compute_minimums.insert(h.index, mins);
+                let checks = self.compute_pipeline(d, &view)?;
+                self.compute_checks.insert(h.index, checks);
             }
             BeginComputePass(_) => {
                 self.compute_pipeline = None;
@@ -198,7 +270,7 @@ impl<'a> Preflight<'a> {
                     self.compute_checked = false;
                 }
             }
-            SetComputeBindGroup(slot, h) => {
+            SetComputeBindGroup(slot, h) | SetComputeBindGroupOffsets(slot, h, _) => {
                 if *slot >= limits.max_bound_descriptor_sets {
                     return Err(
                         "Vulkan compute bind group slot limit; fix: use a slot inside the device limit"
@@ -281,22 +353,47 @@ impl<'a> Preflight<'a> {
                 let shader = self.shaders.get(key).ok_or(
                     "unknown Vulkan shader key; fix: register the baked shader before creating its module",
                 )?;
-                check_shader_capabilities(&shader.artifact, self.caps)?;
+                check_shader_capabilities(
+                    &shader.artifact,
+                    self.caps,
+                    self.cx.profile.half_buffers,
+                )?;
                 self.modules.insert(h.index, *key);
             }
             CreateBuffer(h, d) => {
-                let size = d
-                    .size
-                    .checked_next_multiple_of(4)
-                    .filter(|&s| s <= self.cx.max_buffer_size)
-                    .ok_or("Vulkan buffer limit; fix: reduce buffer size")?;
+                let size = buffer_size(d, self.cx.max_buffer_size)?;
                 self.buffer_sizes.insert(h.index, size);
             }
             CreateTexture(_, d) => self.texture(d, 1)?,
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            CreateMipTexture(h, ..) if self.layers.contains_key(&h.index) => {
+                return Err("layer memory requires CreateTexture".into());
+            }
             CreateMipTexture(_, d, levels) => self.texture(d, *levels)?,
             CreateSampler(h, d) | CreateAnisotropicSampler(h, d, _) => {
                 let linear = [d.min, d.mag, d.mipmap].contains(&Filter::Linear);
                 self.samplers.insert(h.index, (d.compare.is_some(), linear));
+            }
+            CreateBindGroupLayout(_, entries) => {
+                for entry in entries {
+                    self.writable(entry.kind.storage_format())?;
+                }
+            }
+            CreateDynamicBindGroupLayout(h, entries, dynamic) => {
+                for entry in entries {
+                    self.writable(entry.kind.storage_format())?;
+                }
+                if self
+                    .cx
+                    .mesh_program()
+                    .and_then(|p| p.storage)
+                    .is_some_and(|s| s.matches(entries))
+                {
+                    return Err("Vulkan mesh storage requires fixed bindings; fix: use a static mesh group layout".into());
+                }
+                let counts = limits::DynamicBuffers::count(entries, dynamic);
+                counts.check(limits)?;
+                self.dynamic_layouts.insert(h.index, counts);
             }
             CreateBindGroup(_, layout, entries) => {
                 let layout = view.bindings(layout)?;
@@ -310,20 +407,38 @@ impl<'a> Preflight<'a> {
                         BindingResource::Buffer(_, offset, size) => {
                             binding(kind, offset, size, limits)?
                         }
+                        BindingResource::TextureHeap(_) | BindingResource::TextureHeap8(_) => {
+                            if !self.cx.sampled_indexing {
+                                return Err("sampled image non-uniform indexing unavailable".into());
+                            }
+                        }
                         BindingResource::Texture(v) => {
                             let desc = view.attachment(&v)?;
+                            if kind == BindingKind::StorageTextureAtomicR32Uint
+                                && !self.formats.supports_image_atomic32()
+                            {
+                                return Err(
+                                    "Vulkan R32Uint storage image atomics unavailable".into()
+                                );
+                            }
                             if desc.samples != SampleCount::One
-                                || (desc.format == Format::Depth32Float)
-                                    != (kind == BindingKind::DepthTexture)
+                                || desc.format.is_depth() != (kind == BindingKind::DepthTexture)
                             {
                                 return Err("Vulkan sampled image kind mismatch; fix: use a single-sample view of the declared kind".into());
                             }
                         }
-                        BindingResource::Sampler(s) => {
-                            if self.sampler(s.index).0 != (kind == BindingKind::ComparisonSampler) {
-                                return Err("Vulkan sampler kind mismatch; fix: match sampler comparison to the layout".into());
-                            }
-                        }
+                        BindingResource::Sampler(_) => {}
+                    }
+                }
+                if let Some(array) = self
+                    .cx
+                    .mesh_program()
+                    .and_then(|p| p.storage)
+                    .filter(|s| s.matches(layout))
+                    .and_then(|s| s.array)
+                {
+                    for window in array.windows {
+                        window.resolve(entries)?;
                     }
                 }
             }
@@ -332,10 +447,62 @@ impl<'a> Preflight<'a> {
                     .iter()
                     .map(|g| view.bindings(g))
                     .collect::<Result<Vec<_>, _>>()?;
-                layout_totals(&sets, limits)?
+                layout_totals(&sets, limits)?;
+                let mut total = limits::DynamicBuffers::default();
+                for (group, entries) in groups.iter().zip(&sets) {
+                    let counts = if let Some(&counts) = self.dynamic_layouts.get(&group.index) {
+                        counts
+                    } else if let Some(Object::BindGroupLayout(layout)) =
+                        self.live(Kind::BindGroupLayout, group.index)
+                    {
+                        limits::DynamicBuffers::count(entries, &layout.dynamic)
+                    } else {
+                        // A new static layout needs no entry in dynamic_layouts.
+                        continue;
+                    };
+                    total.uniform += counts.uniform;
+                    total.storage += counts.storage;
+                }
+                total.check(limits)?;
+                if let Some(storage) = self.cx.mesh_program().and_then(|p| p.storage) {
+                    let matches = sets.iter().filter(|s| storage.matches(s)).count();
+                    if matches > 1 {
+                        return Err("ambiguous Vulkan mesh storage layout".into());
+                    }
+                    if matches == 1
+                        && let Some(array) = storage.array
+                    {
+                        let count = sets
+                            .iter()
+                            .flat_map(|s| s.iter())
+                            .filter(|e| cv::binding(e.kind) == vk::DescriptorType::STORAGE_BUFFER)
+                            .count();
+                        if count + array.windows.len()
+                            > limits.max_descriptor_set_storage_buffers as usize
+                        {
+                            return Err("Vulkan mesh storage descriptor limit exceeded".into());
+                        }
+                    }
+                }
             }
             CreateRenderPipeline(h, d) => {
                 let minimums = self.pipeline(d, &view)?;
+                if let Some(selection) = self.cx.mesh_selection()
+                    && let Some(shader) = self.shader(d.shader.index)
+                    && let Some(program) = selection.draw(shader.artifact.reflection.key)
+                    && arena(self.frame, d.vertex_entry)? == program.vertex.as_bytes()
+                {
+                    if let Some(storage) = program.storage {
+                        let group = view
+                            .layout(&d.layout)?
+                            .get(storage.group as usize)
+                            .ok_or("missing mesh storage group")?;
+                        if !storage.matches(view.bindings(group)?) {
+                            return Err("Vulkan mesh storage layout mismatch".into());
+                        }
+                    }
+                    self.mesh_pipelines.insert(h.index);
+                }
                 self.minimums.insert(h.index, minimums);
             }
             BeginRenderPass(desc) => {
@@ -415,7 +582,24 @@ impl<'a> Preflight<'a> {
                     return Err("Vulkan viewport limit; fix: reduce viewport bounds".into());
                 }
             }
+            CopyTexture {
+                target,
+                x,
+                y,
+                region,
+                ..
+            } => {
+                self.atlas_write(
+                    target,
+                    &Rect {
+                        x: *x,
+                        y: *y,
+                        ..*region
+                    },
+                )?;
+            }
             WriteTexture(h, area, ..) | WriteTextureMip(h, area, ..) => {
+                self.atlas_write(h, area)?;
                 let format = view.texture(h)?.format;
                 let size = Size {
                     width: area.width,
@@ -457,7 +641,7 @@ impl<'a> Preflight<'a> {
                 );
             }
         }
-        self.sampling(pipeline, view)?;
+        self.sampling(&pipeline.layout, view, |slot| view.group(slot))?;
         let mut held = [u64::MAX; 2];
         for (slot, vertex) in pipeline.vertices.iter().enumerate() {
             let bound = self.pass.vertices.get(slot as u32);
@@ -525,6 +709,30 @@ impl<'a> Preflight<'a> {
         self.pass.checked = None;
     }
 
+    /// A mesh pipeline draws only from an indirect buffer that holds its grid.
+    #[inline(always)]
+    fn mesh_draw(&self, c: &Command) -> Result<(), String> {
+        let Some(program) = self.cx.mesh_program() else {
+            return Ok(());
+        };
+        let index = self.pass.pipeline.expect("validated pipeline");
+        let mesh = if self.minimums.contains_key(&index) {
+            self.mesh_pipelines.contains(&index)
+        } else {
+            matches!(self.live(Kind::RenderPipeline, index), Some(Object::RenderPipeline(p)) if p.mesh)
+        };
+        if mesh {
+            let Command::DrawIndirect(h, offset) = c else {
+                return Err("mesh pipeline requires DrawIndirect".into());
+            };
+            let size = self.buffer_size(h.index).ok_or("missing mesh grid")?;
+            program
+                .grid(*offset, size)
+                .ok_or("mesh grid outside indirect buffer")?;
+        }
+        Ok(())
+    }
+
     #[inline(always)]
     fn draw(&mut self, c: &Command, view: &ValidationView<'_, '_>) -> Result<(), String> {
         use Command::*;
@@ -537,19 +745,20 @@ impl<'a> Preflight<'a> {
                 checked
             }
         };
+        self.mesh_draw(c)?;
         let (span, instances, indexed) = match c {
             Draw(s, i) => (s, i, false),
             DrawIndexed(s, _, i) => (s, i, true),
-            DrawIndexedIndirect(..)
+            DrawIndexedIndirect(..) | MultiDrawIndexedIndirectCount(..)
                 if !(self.cx.profile.maintenance5 && self.cx.profile.robustness2) =>
             {
                 return Err("Vulkan indexed indirect requires sized robust index fetch (maintenance5 and robustness2); fix: use DrawIndexed".into());
             }
-            DrawIndexedIndirect(..) => {
+            DrawIndexedIndirect(..) | MultiDrawIndexedIndirectCount(..) => {
                 self.index_values()?;
                 return self.slices(pipeline, true);
             }
-            DrawIndirect(..) => return self.slices(pipeline, true),
+            DrawIndirect(..) | MultiDrawIndirectCount(..) => return self.slices(pipeline, true),
             _ => unreachable!("draw commands only"),
         };
         if instances.start != 0 && !self.caps.contains(Capabilities::BASE_INSTANCE) {
@@ -610,30 +819,56 @@ impl Preflight<'_> {
         Ok(())
     }
 
-    /// Check every possible pairing across groups. Only non-comparison samplers require
-    /// linear filtering support (Vulkan draw rules 04553 and 04770).
-    fn sampling(
+    fn filterable(&self, format: Format) -> bool {
+        self.formats
+            .optimal(cv::format(format))
+            .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR)
+    }
+
+    fn filter_error(format: Format) -> String {
+        format!(
+            "Vulkan linear filtering of {format:?} unavailable; fix: use a nearest sampler with this texture"
+        )
+    }
+
+    /// Only non-comparison samplers require linear filtering support
+    /// (Vulkan draw and dispatch rules 04553 and 04770).
+    fn sampling<'a>(
         &self,
-        pipeline: &PipelineDesc,
-        view: &ValidationView<'_, '_>,
+        layout: &Handle<PipelineLayout>,
+        view: &ValidationView<'a, '_>,
+        group: impl Fn(u32) -> Result<&'a [Binding], String>,
     ) -> Result<(), String> {
-        let groups = view.layout(&pipeline.layout)?.len() as u32;
         let (mut linear, mut unfiltered) = (false, None);
-        for slot in 0..groups {
-            for b in view.group(slot)? {
+        for (slot, layout) in view.layout(layout)?.iter().enumerate() {
+            for b in group(slot as u32)? {
                 match b.resource {
                     BindingResource::Sampler(s) => {
                         let (compare, filtered) = self.sampler(s.index);
                         linear |= filtered && !compare;
                     }
-                    BindingResource::Texture(v) => {
-                        let format = view.attachment(&v)?.format;
-                        if !self
-                            .formats
-                            .optimal(cv::format(format))
-                            .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR)
+                    BindingResource::Texture(_)
+                    | BindingResource::TextureHeap(_)
+                    | BindingResource::TextureHeap8(_) => {
+                        // Loads and storage accesses do not use a sampler, even when
+                        // the same group contains a separate filtered texture.
+                        let kind = view.binding_kind(layout, b.binding)?;
+                        if kind.storage_format().is_some()
+                            || matches!(
+                                kind,
+                                BindingKind::TextureUint
+                                    | BindingKind::TextureUnfilterable
+                                    | BindingKind::TextureArrayUnfilterable
+                                    | BindingKind::Texture3dUnfilterable
+                            )
                         {
-                            unfiltered = Some(format);
+                            continue;
+                        }
+                        for v in b.resource.sampled_views() {
+                            let format = view.attachment(v)?.format;
+                            if !self.filterable(format) {
+                                unfiltered = Some(format);
+                            }
                         }
                     }
                     BindingResource::Buffer(..) => {}
@@ -641,9 +876,7 @@ impl Preflight<'_> {
             }
         }
         match unfiltered {
-            Some(format) if linear => Err(format!(
-                "Vulkan linear filtering of {format:?} unavailable; fix: use a nearest sampler with this texture"
-            )),
+            Some(format) if linear => Err(Self::filter_error(format)),
             _ => Ok(()),
         }
     }

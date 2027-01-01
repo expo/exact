@@ -14,16 +14,72 @@ pub(crate) fn script(
     has_equality: bool,
     encodes: bool,
     census: &crate::census::Census,
+    mut page: Option<&mut crate::projection::Page>,
 ) -> Checked<String> {
     let mut definitions = crate::head::helper(plan, census);
-    definitions.push_str(
-        &plan
-            .facts
-            .expr_helpers
-            .get()
-            .definitions(plan.facts.development, has_equality)?,
-    );
+    definitions.push_str(&plan.facts.expr_helpers.get().definitions(
+        plan,
+        plan.facts.development,
+        has_equality,
+    )?);
+    if census.sdui_document && super::dataset::has_custom_properties(plan) {
+        definitions.push_str("const $staticLength=Symbol();");
+        if crate::sdui::publish::shared_style(plan) {
+            let body = crate::sdui::publish::style_body(true);
+            definitions.push_str(&format!("function $sduiStyle(node,value,base){{{body}}}"));
+        }
+    }
+    if super::Helper::Custom.needed(plan) {
+        let (adopt, parse) = if census.sdui_document {
+            (
+                "if(!before)node.removeAttribute('data-exact-style');",
+                "$sduiStyle({style:next},value,base);",
+            )
+        } else {
+            ("", "next.cssText=value;")
+        };
+        let writer = if census.development {
+            "hostBindStyle(node,attrs['data-site'],base);"
+        } else if census.sdui_document {
+            "$customStyle(node,base,base.slice(0,attrs[$staticLength]||0));"
+        } else {
+            "$customStyle(node,base);"
+        };
+        definitions.push_str(&crate::control_emission::parts(
+            include_str!("custom-write.js"),
+            &[("adopt", adopt), ("style", writer), ("parse", parse)],
+        )?);
+    }
     definitions.push_str(crate::routes::encoder(plan, encodes));
+    let end = script.len() - "})();</script>".len();
+    definitions.push_str(&super::fns::definitions(plan, &mut script, |expansion| {
+        let Some(page) = page.as_deref_mut() else {
+            return;
+        };
+        page.boot.expand(expansion, end);
+        for edit in &mut page.region_edits {
+            edit.expand(expansion);
+        }
+        if let Some(view) = &mut page.activation_view {
+            *view = expansion.position(view.start)..expansion.position(view.end);
+        }
+        if let Some(edit) = &mut page.edit_activation {
+            expansion.rewrite(edit);
+        }
+    }));
+    if let Some(page) = page {
+        page.boot.root = definitions.len();
+        for edit in &mut page.region_edits {
+            edit.shift(0, definitions.len());
+        }
+        if let Some(view) = &mut page.activation_view {
+            view.start += definitions.len();
+            view.end += definitions.len();
+        }
+        if let Some(edit) = &mut page.edit_activation {
+            edit.insert_str(SCRIPT_START.len(), &definitions);
+        }
+    }
     script.insert_str(SCRIPT_START.len(), &definitions);
     Ok(script)
 }

@@ -20,11 +20,16 @@ test('a free reference in an emitted script fails the document scope check', () 
 
 test('optional names need their emitted guards', () => {
   const guards = [
+    ["if(typeof persistChange==='function')for(const row of PERSIST_SLOTS){}",
+      [["typeof persistChange==='function'", 'true'], ['if(', 'function persistChange(){}if(']], 'PERSIST_SLOTS'],
     ["if(typeof kept==='function'){const old=kept;kept=old;}", [['if(typeof kept===\'function\')', 'if(true)']], 'kept'],
+    ["const row=typeof windowResolve==='function'?windowResolve(null,1):1;", [["typeof windowResolve==='function'", '1']], 'windowResolve'],
+    ["const prefix=typeof embedKey==='string'&&embedKey?embedKey+':':'';",
+      [["typeof embedKey==='string'&&", ''], ["'string'", "'undefined'"]], 'embedKey'],
     ["const clean=typeof leafPaint==='undefined'||!leafPaint.size;", [["typeof leafPaint==='undefined'||", '']], 'leafPaint'],
     ["if(typeof deriveCache!=='undefined')deriveCache.clear();", [["if(typeof deriveCache!=='undefined')", '']], 'deriveCache'],
-    ["function scopeUse(kind,id){}scopeUse('b','a');scopeUse('r','z');function retire(key){return key[0]==='b'?1:key[0]==='r'?2:deriveCache;}",
-      [["key[0]==='r'", "key[0]==='d'"], ["scopeUse('r','z')", "scopeUse('d','z')"]], 'deriveCache'],
+    ["function scopeUse(id){}scopeUse('b|'+'a');scopeUse('r|'+'z');function retire(k){return k[0]==='b'?1:k[0]==='r'?2:deriveCache;}",
+      [["k[0]==='r'", "k[0]==='d'"], ["scopeUse('r|'+'z')", "scopeUse('d|'+'z')"]], 'deriveCache'],
     ['function region(id,key,visible,version,compute,members){return members?scopeCovered():null}region(1,2,3,4,5);',
       [['members?scopeCovered()', 'true?scopeCovered()'], ['region(1,2,3,4,5)', 'region(1,2,3,4,5,()=>[])']], 'scopeCovered'],
     ['const writes=[-1];function applyWrite(i){if(writes[i]>=0)ended.add(i);}',
@@ -88,6 +93,11 @@ test('region modules named by the import map are read each in its own module sco
   assets.set(template, 'export default $c=>$c.nav');
   assets.set(continuation, 'export default function({r}){lost();return r}');
   expect(check().errors).toEqual([`${continuation}: lost`]);
+  const cold = '/regions/' + 'c'.repeat(43) + '.js';
+  assets.set(continuation, `export default function({r}){const paths={"${cold}":1};return r}`);
+  expect(check().errors).toEqual([`${cold}: missing region file`]);
+  assets.set(cold, 'export default $c=>lost');
+  expect(check().errors).toEqual([`${cold}: lost`]);
   assets.delete(template);
   expect(check().errors).toContain(`${template}: missing region file`);
   expect(inspect('<script type="importmap">{"integrity":</script>').errors[0]).toStartWith('import map: ');
@@ -102,13 +112,14 @@ test('indirect region calls and mutated write tables still need their helpers', 
     expect(inspect(`<script>${source}</script>`).errors).toEqual([missing]);
 });
 
-async function cargo(target, args, env) {
-  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', target, ...args], {
+/** Runs the publication tests that `filter` selects, such as `turn::`. */
+async function cargo(filter, args, env) {
+  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', filter, '--', ...args], {
     env: { ...Bun.env, CARGO_INCREMENTAL: '0', ...env },
     stdout: 'inherit', stderr: 'inherit',
   });
   const code = await process.exited;
-  if (code) throw Error(`${target} publication command exited ${code}`);
+  if (code) throw Error(`${filter} publication command exited ${code}`);
 }
 
 test('a duplicate declaration fails within a script and across classic scripts', () => {
@@ -121,24 +132,24 @@ test('a duplicate declaration fails within a script and across classic scripts',
 
 const matrices = {
   turn: async dir => {
-    await cargo('turn', ['turn_fixture_publications'], {EXACT_TURN_OUTPUT: dir});
-    await cargo('turn-correctness', [], {EXACT_TURN_CASES: dir});
+    await cargo('turn::turn_fixture_publications', [], {EXACT_TURN_OUTPUT: dir});
+    await cargo('turn_correctness::', [], {EXACT_TURN_CASES: dir});
   },
-  mode: dir => cargo('mode_pins', ['--', '--include-ignored'], {
+  mode: dir => cargo('mode_pins::', ['--include-ignored'], {
     EXACT_MODE_PINS_OUT: dir, EXACT_STATIC_PINS_OUT: dir,
   }),
   control: async dir => {
-    for (const target of ['native_controls', 'control_slice'])
-      await cargo(target, [], {EXACT_NATIVE_CONTROLS: dir});
+    for (const filter of ['native_controls::', 'control_slice::'])
+      await cargo(filter, [], {EXACT_NATIVE_CONTROLS: dir});
   },
-  viewport: dir => cargo('viewport', ['viewport_publication'], {EXACT_VIEWPORT_OUTPUT: dir}),
+  viewport: dir => cargo('viewport::viewport_publication', [], {EXACT_VIEWPORT_OUTPUT: dir}),
   route: async dir => {
     const { runner } = await import('../routed-turn-differential/run.mjs');
     const { contract, fixtures } = await import('../routed-turn-differential/generate.mjs');
     await runner(dir, (await fixtures()).map(f => ({...f, source: contract(f, 'https://turns.example')})));
   },
-  app: dir => cargo('scope_publications', ['app_publications', '--', '--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
-  witness: dir => cargo('scope_publications', ['helper_publications', '--', '--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
+  app: dir => cargo('scope_publications::app_publications', ['--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
+  witness: dir => cargo('scope_publications::helper_publications', ['--ignored'], {EXACT_SCRIPT_SCOPE_APPS: dir}),
 };
 
 async function readPublication(directory) {
@@ -152,8 +163,9 @@ function regionReader(files, document) {
   const assets = new Map();
   const read = path => {
     const name = path.replace(/^\//, '');
-    // The turn cases keep a stand-alone copy beside the complete site.
-    const candidates = [join(document.slice(0, -'.html'.length), name)];
+    // The turn and control cases keep a stand-alone copy beside the complete site.
+    const copy = document.slice(0, -'.html'.length);
+    const candidates = [join(copy, name), join(copy + '.site', name)];
     for (let dir = dirname(document);; dir = dirname(dir)) {
       candidates.push(join(dir, name));
       if (dir === '.') break;
@@ -310,7 +322,7 @@ test('covered request direct entries agree with live navigation', async () => {
     : await mkdtemp(join(tmpdir(), 'exact-cold-router-'));
   let browser;
   try {
-    await cargo('turn-correctness', ['covered_request_direct_entries_publish', '--', '--ignored', '--exact'],
+    await cargo('turn_correctness::covered_request_direct_entries_publish', ['--ignored', '--exact'],
       {EXACT_TURN_CASES: root});
     const { suiteBrowser } = await import('../../../tools/browser/launch.mjs');
     const { documentFor } = await import('../routes-publication.mjs');
@@ -476,7 +488,7 @@ test(`both helpers activate their published documents and shared scripts recover
   const failures = [];
   try {
     await mkdir(join(root, 'app'));
-    await cargo('native_controls', ['range_activation_changes_its_bounds', '--', '--exact'],
+    await cargo('native_controls::range_activation_changes_its_bounds', ['--exact'],
       {EXACT_NATIVE_CONTROLS: root});
     await matrices.app(join(root, 'app'));
     const { suiteBrowser } = await import('../../../tools/browser/launch.mjs');
@@ -595,7 +607,7 @@ test(`derived links, scalar text and pattern keys settle in ${engine} in both pu
     const { documentFor } = await import('../routes-publication.mjs');
     browser = await suiteBrowser(engine);
     const cases = [
-      { name: 'literal-href', helper: 'routeHref', anchor: 'function routeHref(' },
+      { name: 'live-href', helper: 'routeHref', anchor: 'function routeHref(' },
       { name: 'scalar-fixed', helper: '$fixed', anchor: 'const $fixed=' },
       { name: 'route-guards' },
       { name: 'stateless-key', helper: 'finite', anchor: 'function finite(', pathname: '/items/example' },
@@ -620,7 +632,7 @@ test(`derived links, scalar text and pattern keys settle in ${engine} in both pu
       page.on('pageerror', error => errors.push(error.message));
       try {
         await page.goto(new URL(pathname, server.url).href);
-        if (fixture.name === 'literal-href') {
+        if (fixture.name === 'live-href') {
           const link = page.getByTestId('derived-link');
           expect(await link.getAttribute('href')).toBe('/about');
           await link.click();
@@ -676,7 +688,7 @@ async function pruningWitness(target, pathname, drive) {
   const root = await mkdtemp(join(tmpdir(), 'exact-pruning-witness-'));
   let browser;
   try {
-    await cargo('scope_publications', [target, '--', '--ignored'], {EXACT_SCRIPT_SCOPE_APPS: root});
+    await cargo(`scope_publications::${target}`, ['--ignored'], {EXACT_SCRIPT_SCOPE_APPS: root});
     const { suiteBrowser } = await import('../../../tools/browser/launch.mjs');
     const { documentFor } = await import('../routes-publication.mjs');
     browser = await suiteBrowser(engine);
@@ -725,18 +737,24 @@ test('cold slot handoff preserves the committed count on first navigation', asyn
     expect(await page.getByTestId('one').count(), mode).toBe(0);
     await page.getByTestId('add').click();
     expect(await page.getByTestId('one').textContent(), mode).toBe('One');
-    let refusal;
     if (mode === 'release') {
-      const refuse = route => route.fulfill({status: 503});
+      const refused = [];
+      const refuse = route => {
+        refused.push(new URL(route.request().url()).pathname);
+        return route.fulfill({status: 503});
+      };
       await page.route('**/regions/*.js', refuse);
-      refusal = await page.evaluate(async () => {
+      const refusal = await page.evaluate(async () => {
         try { await navigation.navigate('/shop').finished; }
         catch (error) { return error.message; }
       });
-      // A refused chunk fails its module load, and the refusal names the chunk's address.
-      expect(refusal).toMatch(/\/regions\/[\w-]+\.js/);
+      expect(refused.length).toBeGreaterThan(0);
+      for (const path of refused) expect(path).toMatch(/^\/regions\/[\w-]+\.js$/);
+      // WebKit reports the failed import without the request URL.
+      if (engine === 'webkit') expect(refusal).toBe('Importing a module script failed.');
+      else expect(refused.some(path => refusal.includes(path))).toBe(true);
       await page.unroute('**/regions/*.js', refuse);
-      expect(new URL(page.url()).pathname).toBe('/');
+      await page.waitForURL(url => url.pathname === '/');
       expect(await page.getByTestId('one').textContent()).toBe('One');
       let received, release;
       const requested = new Promise(resolve => { received = resolve; });
@@ -777,7 +795,6 @@ test('cold slot handoff preserves the committed count on first navigation', asyn
       await page.getByTestId('shop').click();
       expect(await page.getByTestId('shop-count').textContent()).toBe('Shop 7');
       expect(await page.getByTestId('one').count()).toBe(0);
-      return [refusal, engine === 'firefox' ? 'The operation was aborted.' : 'Navigation was aborted'];
     }
   });
 }, 120000);
@@ -802,7 +819,7 @@ test('the cold form encodes a segment after the shop href is pruned', async () =
       await seedPublishedDocument(page, '/', 'const urlEncode=', 'const omittedEncoder=');
       await page.getByTestId('email').fill('b');
       expect(await page.getByTestId('encoded').textContent()).toBe('x');
-      return ['urlEncode is not defined'];
+      return [engine === 'webkit' ? "Can't find variable: urlEncode" : 'urlEncode is not defined'];
     }
   });
 }, 120000);

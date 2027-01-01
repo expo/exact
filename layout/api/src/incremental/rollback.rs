@@ -16,6 +16,7 @@ impl TxnUndo {
             | Self::Leaf { key, .. }
             | Self::Observed { key, .. }
             | Self::AcceptedRoot { key, .. } => [Some(*key), None],
+            Self::RootSize(before) => [Some(before.key), None],
             Self::Reparent(r) => [r.old_parent, Some(r.new_parent)],
             Self::Remove(rm) => [rm.removed.parent, None],
             _ => [None, None],
@@ -28,6 +29,7 @@ impl LayoutJob {
     #[must_use]
     pub fn commit_txn(&mut self, budget: &mut Budget) -> bool {
         finished!(self, "commit_txn", "turn", "commit");
+        self.state.placed.get_mut().clear();
         if !self.state.txn.active {
             return true;
         }
@@ -42,7 +44,7 @@ impl LayoutJob {
                 if let Some(&key) = self.state.txn.removed_on_commit.last() {
                     // A removed boundary is taken off the boxes above it first, 64 a
                     // record.
-                    if !self.uncount_chain(key) {
+                    if !self.forget_patched(key) {
                         continue;
                     }
                     self.state.txn.removed_on_commit.pop();
@@ -51,10 +53,15 @@ impl LayoutJob {
                         self.state.arena.release_space(s);
                         self.state.arena.release(f);
                     }
-                    self.forget_patched(key);
                 } else if let Some(item) = self.state.txn.undo.pop() {
+                    if let TxnUndo::Calculation(id, change) = item {
+                        self.end_use(id, change, true);
+                        continue;
+                    }
                     self.evict_stale(item.edited_nodes(), Ordering::Less, &mut last_evicted);
                     item.release(&self.state.arena);
+                } else if self.state.keep_resize_of_turn() {
+                    // The records of a resize wait for the next edit.
                 } else if self.state.txn.dirty.pop().is_some() {
                     // A box of an edit no layout was asked for.
                 } else if !self
@@ -85,6 +92,7 @@ impl LayoutJob {
     #[must_use]
     pub fn rollback_txn(&mut self, budget: &mut Budget) -> Option<usize> {
         finished!(self, "rollback_txn", "turn", "revalidation", "rollback");
+        self.state.placed.get_mut().clear();
         if !self.state.txn.active {
             return Some(0);
         }
@@ -96,6 +104,12 @@ impl LayoutJob {
                 state.caches_peak = state.caches_peak.max(state.caches.len());
                 self.cancel();
                 self.state.txn.retired.clear();
+                self.state.memos_from = Epoch(u64::MAX);
+                self.state.drop_resizes_of_turn();
+                self.state.deferred.disturb();
+                if let Some(work) = &mut self.state.spare_work {
+                    work.memos_of = Default::default();
+                }
                 // What an abandoned revalidation kept goes with the turn's releases.
                 self.retire_isolated();
                 let count = self.state.txn.undo.len();
@@ -149,6 +163,14 @@ impl LayoutJob {
                     self.tree.calc.expressions.pop();
                 } else {
                     if self.drain_turn_releases() {
+                        #[cfg(debug_assertions)]
+                        {
+                            let first = self.state.txn.first_made;
+                            self.state.txn.undone = Some(first..self.state.arena.next_id());
+                            let [forgotten, edited] = self.state.txn.notes;
+                            self.state.forgotten.truncate(forgotten);
+                            self.state.edited.truncate(edited);
+                        }
                         self.clear_txn();
                         return Some(replayed);
                     }
@@ -159,6 +181,30 @@ impl LayoutJob {
         self.state.txn.ancestor_undo =
             suspended.or_else(|| local.pending().then(|| Box::new(local)));
         None
+    }
+
+    /// No cache answers with a layout that a turn made around another of its layouts and that a
+    /// rollback undid. Whatever puts one there without an observation or a record that waits has to
+    /// note the box with `note_cached`. The first layouts of an undone turn are looked for only
+    /// here, before the next turn, since `settle` takes them out.
+    #[cfg(debug_assertions)]
+    pub(super) fn assert_no_undone_layout(&mut self) {
+        let Some(undone) = self.state.txn.undone.take() else {
+            return;
+        };
+        let made = |id: &FragmentId| undone.contains(id);
+        for (node, cache) in self.state.caches.nodes() {
+            for id in cache.held().filter(made) {
+                let (epoch, around) = self.state.arena.with(id, |f| {
+                    let mut children = f.children.iter();
+                    (f.key.1, children.any(|child| made(&child.fragment)))
+                });
+                assert!(
+                    !around || epoch != self.tree.epoch(node),
+                    "{node:?} keeps {id:?} after a rollback"
+                );
+            }
+        }
     }
 
     /// One part of putting back the held boundary the record at the top of the log
@@ -183,10 +229,9 @@ impl LayoutJob {
             }
             _ => return true,
         };
-        if !self.uncount_chain(key) {
+        if !self.forget_patched(key) {
             return false;
         }
-        self.forget_patched(key);
         let Some(TxnUndo::PatchedLive { old, .. }) = self.state.txn.undo.last_mut() else {
             unreachable!("read above")
         };
@@ -231,6 +276,9 @@ impl LayoutJob {
         if let Some(mut obs) = current {
             obs.release_all(&self.state.arena);
         }
+        // An edit held below the box leaves its epoch, so a later layout of the turn may have
+        // cached answers at the epoch it has again.
+        self.state.drop_answers(key);
     }
 
     #[inline(never)]
@@ -280,6 +328,8 @@ impl LayoutJob {
                     }
                 }
             }
+            TxnUndo::Cached(key) => self.state.drop_answers(key),
+            TxnUndo::Recorded(resize) => self.state.deferred.waiting.push(*resize),
             TxnUndo::Fields { key, snapshot } => {
                 let parent_epoch = snapshot.parent_epoch;
                 self.state.leaf_memos.remove(&key);
@@ -288,6 +338,7 @@ impl LayoutJob {
                     self.restore_epoch_if_live(p, ep);
                 }
             }
+            TxnUndo::RootSize(before) => self.tree.restore_root_size(before),
             TxnUndo::TextField {
                 key,
                 field,
@@ -299,9 +350,13 @@ impl LayoutJob {
             TxnUndo::Leaf { key, epoch } => {
                 self.state.leaf_memos.remove(&key);
                 self.tree.leaves.as_mut().unwrap().restore(key, true);
+                self.tree.end_outdated_note(key);
                 self.tree.set_epoch(key, epoch);
             }
             TxnUndo::Epoch { key, old_epoch } => self.restore_epoch_if_live(key, old_epoch),
+            TxnUndo::Page(root, old) => {
+                self.tree.set_page(root, old);
+            }
             TxnUndo::Reparent(r) => {
                 if !self
                     .tree
@@ -338,7 +393,18 @@ impl LayoutJob {
                 }
                 self.state.txn.pending_obs.remove(&key);
             }
-            TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old),
+            TxnUndo::Held { key, old } => {
+                if let Some(obs) = self.state.caches.observation_mut(&key) {
+                    obs.held = old;
+                }
+            }
+            TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old.map(|old| *old)),
+            TxnUndo::PatchedFragment(key, old) => {
+                let live = self.state.patched_live.get_mut(&key);
+                let now = core::mem::replace(&mut live.expect("a held boundary").0, old);
+                self.state.arena.release(now);
+            }
+            TxnUndo::Calculation(id, change) => self.end_use(id, change, false),
             // Put back a part at a time before it is taken off the log.
             TxnUndo::PatchedLive { .. } | TxnUndo::PatchedChain(..) => {}
             TxnUndo::AcceptedLegacy(old) => {

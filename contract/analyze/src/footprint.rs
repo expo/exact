@@ -9,7 +9,16 @@
 use contract_syntax::{Action, Component, Expanded, Expr, File, Node, PropertyKind, Stmt};
 use std::collections::{BTreeMap, BTreeSet};
 
-const NAV_VERBS: &[&str] = &["go", "push", "pop", "back", "open", "replace", "select"];
+const NAV_VERBS: &[&str] = &[
+    "go",
+    "push",
+    "pop",
+    "back",
+    "open",
+    "replace",
+    "replaceCovered",
+    "select",
+];
 const FOCUS_COMMANDS: &[&str] = &[
     "focus",
     "blur",
@@ -449,7 +458,7 @@ fn scan_stmt_reads_and_sources(
             } => {
                 fp.mutations.insert(target.clone());
                 fp.sources.insert(source.clone());
-                for a in args {
+                for a in args.iter().chain(s.send_key()) {
                     scan_expr_effects(c, a, fp, &mut dummy, seen_derives);
                 }
             }

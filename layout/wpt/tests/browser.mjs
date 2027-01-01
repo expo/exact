@@ -12,9 +12,9 @@
 // does not pass its own checker at 800 by 600 without scrollbars).
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { chromiumSandboxArgs } from "../../../tools/browser/launch.mjs";
 
 const [executable, ...pages] = process.argv.slice(2);
@@ -45,6 +45,8 @@ const types = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
 };
+// The geometry of text needs the fonts and the hinting of the recorded run, whatever else is installed.
+const fonts = process.platform === "linux" ? await liberation() : undefined;
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -57,13 +59,15 @@ const server = Bun.serve({
   },
 });
 const profile = await mkdtemp(join(tmpdir(), "wpt-browser-"));
+const environment = { ...process.env };
+if (fonts) {
+  environment.FONTCONFIG_FILE = join(profile, "fonts.conf");
+  await writeFile(environment.FONTCONFIG_FILE, fontConfiguration(fonts, join(profile, "fonts")));
+}
 const child = spawn(executable, [
   ...chromiumSandboxArgs(),
-  // The pinned profile reserves no scrollbar space. macOS preferences can
-  // select classic scrollbars. Hiding them still leaves a stable root gutter.
-  ...(process.platform === "darwin" ? ["--enable-features=OverlayScrollbar:mode/overlay"] : []),
-  // Linux headless Chrome otherwise reserves 15 CSS px on each scrolling axis.
-  ...(process.platform === "linux" ? ["--hide-scrollbars"] : []),
+  // Hiding classic scrollbars still reserves a stable root gutter on both edges.
+  ...(["darwin", "linux"].includes(process.platform) ? ["--enable-features=OverlayScrollbar:mode/overlay"] : []),
   "--no-first-run",
   "--disable-background-networking",
   "--disable-crash-reporter",
@@ -72,7 +76,7 @@ const child = spawn(executable, [
   "--remote-debugging-port=0",
   "--user-data-dir=" + profile,
   "about:blank",
-], { stdio: ["ignore", "ignore", "pipe"] });
+], { env: environment, stdio: ["ignore", "ignore", "pipe"] });
 
 let socket;
 try {
@@ -123,8 +127,8 @@ try {
   await send("Emulation.setDeviceMetricsOverride", {
     width: 800, height: 600, deviceScaleFactor: 1, mobile: false,
   });
-  // Each checker call records the viewport and, for every node it will visit
-  // (each selected node's parent, then its subtree), what the checker can read.
+  // At each call, record the viewport and the geometry of every node the
+  // checker visits (each selected node's parent, then its subtree).
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     (() => {
       let checker;
@@ -135,6 +139,10 @@ try {
         if (!(node instanceof Element)) return null;
         const r = node.getBoundingClientRect();
         const s = getComputedStyle(node);
+        // A block between inline fragments can hide a changed edge in their union.
+        const fragments = s.display === "inline"
+          ? Array.from(node.getClientRects(), box => [box.x, box.y, box.width, box.height])
+          : null;
         return [node.localName, node.offsetWidth, node.offsetHeight, node.offsetLeft, node.offsetTop,
           node.clientWidth, node.clientHeight, node.clientLeft, node.clientTop,
           node.scrollWidth, node.scrollHeight, r.x, r.y, r.width, r.height, s.display,
@@ -142,7 +150,7 @@ try {
           s.marginTop, s.marginRight, s.marginBottom, s.marginLeft,
           node.getAttribute("data-expected-width"), node.getAttribute("data-expected-height"),
           node.getAttribute("data-expected-client-width"), node.getAttribute("data-expected-client-height"),
-          node.localName === "input" ? node.value : null];
+          node.localName === "input" ? node.value : null, fragments];
       };
       Object.defineProperty(window, "checkLayout", {
         configurable: true,
@@ -281,6 +289,34 @@ try {
   }
   server.stop(true);
   await rm(profile, { recursive: true, force: true });
+}
+
+async function liberation() {
+  const root = process.env.EXACT_WPT_FONTS || "/usr/share/fonts";
+  const files = await Array.fromAsync(
+    new Bun.Glob("**/LiberationSerif-Regular.ttf").scan({ cwd: root, absolute: true }),
+  ).catch(() => []);
+  if (files.length) return dirname(files.sort()[0]);
+  throw new Error(`No Liberation fonts in ${root}. Install fonts-liberation, or name a copy in EXACT_WPT_FONTS.`);
+}
+
+function fontConfiguration(folder, cache) {
+  const text = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+  const families = {
+    Serif: ["Times New Roman", "serif"],
+    Sans: ["Arial", "Helvetica", "sans-serif"],
+    Mono: ["Courier New", "monospace"],
+  };
+  const aliases = Object.entries(families).flatMap(([face, names]) =>
+    names.map((name) =>
+      `<alias binding="same"><family>${name}</family><prefer><family>Liberation ${face}</family></prefer></alias>`
+    )
+  );
+  return `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>
+<dir>${text(folder)}</dir><cachedir>${text(cache)}</cachedir>
+<match target="font"><edit name="hintstyle" mode="assign"><const>hintslight</const></edit></match>
+${aliases.join("\n")}
+</fontconfig>`;
 }
 
 function firstDifference(original, reading) {

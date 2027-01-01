@@ -27,6 +27,15 @@ pub(crate) fn constant(e: &Expr, fns: &[FnDecl]) -> Option<String> {
     )
 }
 
+/// Why `value` cannot be written into a keyframe's CSS, when a `;` or `}` in it
+/// would end the declaration.
+pub(crate) fn separator(value: &str) -> Option<String> {
+    let c = value.chars().find(|c| matches!(c, ';' | '}'))?;
+    Some(format!(
+        "an attribute holds one value, with no `{c}`; write each property as its own attribute"
+    ))
+}
+
 /// Fold a constant template expression (`${1}px`, etc.) through known functions.
 /// Returns `None` if `e` is not a template or depends on runtime values.
 pub(crate) fn constant_template<'a>(
@@ -46,11 +55,23 @@ pub(crate) fn computed_string<'a>(
     e: &'a Expr,
     fns: &impl Fn(&str) -> Option<(&'a FnDecl, &'a Expr)>,
 ) -> Option<String> {
-    if !matches!(e, Expr::Template(..) | Expr::Call(..) | Expr::Binary(..)) {
+    if !matches!(
+        e,
+        Expr::Template(..) | Expr::Call(..) | Expr::Binary(..) | Expr::Ternary(..)
+    ) {
         return None;
     }
     match fold::<true>(e, fns, &mut Vec::new(), 0, &mut Budget::new())? {
         Constant::Str(s) => Some(s.into_string()),
+        _ => None,
+    }
+}
+
+/// The finite number that `e` is, when it is known at build.
+pub(crate) fn constant_number(e: &Expr, fns: &[FnDecl]) -> Option<f64> {
+    let lookup = |name: &str| fns.iter().find(|f| f.name == name).map(|f| (f, &f.body));
+    match fold::<true>(e, &lookup, &mut Vec::new(), 0, &mut Budget::new())? {
+        Constant::Number(n) if n.is_finite() => Some(n),
         _ => None,
     }
 }
@@ -254,6 +275,7 @@ fn fold<'a, const SVG: bool>(
         Expr::Str(s, _) => Constant::Str(FoldString::Borrowed(s)),
         Expr::Number(n, _) => Constant::Number(*n),
         Expr::Bool(b, _) => Constant::Bool(*b),
+        Expr::Typed(inner, ..) => at!(inner)?,
         Expr::Ident(name, _) => env.iter().rev().find(|(n, _)| *n == name)?.1.clone(),
         Expr::Template(parts, _) => {
             // Between interpolations there is at most one text part.
@@ -414,6 +436,9 @@ pub(crate) fn tokens(value: &str, theme: &[crate::theme::ThemeEntry]) -> Result<
             .iter()
             .find(|e| !part.is_empty() && (e.name == part || e.role.as_deref() == Some(part)))
         {
+            Some(e) if !e.open.is_empty() => Err(format!(
+                "`{part}` follows a dial that changes while the app runs, and a keyframe is folded once"
+            )),
             Some(e) if !e.slices.is_empty() => Err(format!(
                 "`{part}` varies by an app axis, and a keyframe is folded once"
             )),
@@ -445,86 +470,8 @@ pub(crate) fn tokens(value: &str, theme: &[crate::theme::ThemeEntry]) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn repeated_palette_calls_have_a_total_work_bound() {
-        let mut source = String::from("fn f0() -> number = 1\n");
-        for n in 1..=12 {
-            let p = n - 1;
-            source.push_str(&format!("fn f{n}() -> number = f{p}() + f{p}() + f{p}()\n"));
-        }
-        let file = contract_syntax::parse(&source).unwrap();
-        assert_eq!(constant(&file.fns[12].body, &file.fns), None);
-        assert_eq!(constant(&file.fns[1].body, &file.fns), Some("3".into()));
-    }
-    #[test]
-    fn constructed_string_bytes_refuse_an_unbounded_folder_seed() {
-        for doubles in [16, 27] {
-            let expression = (0..doubles).fold("\"x\"".to_owned(), |s, _| format!("double({s})"));
-            let source = format!(
-                "fn double(x: string) -> string = x + x\nfn condition() -> bool = {expression} == \"\"\n"
-            );
-            let file = contract_syntax::parse(&source).unwrap();
-            let lookup = |name: &str| {
-                file.fns
-                    .iter()
-                    .find(|f| f.name == name)
-                    .map(|f| (f, &f.body))
-            };
-            let expression = &file.fns[1].body;
-            let expected = 2 * ((1usize << doubles).min(MAX_STRING) - 1);
-            let accepted = |budget: &Budget, value: Option<Constant<'_>>| {
-                budget.constructed == expected
-                    && budget.constructed <= (FOLD_STEPS - budget.steps) * MAX_STRING
-                    && if doubles == 16 {
-                        value == Some(Constant::Bool(false))
-                    } else {
-                        value.is_none() && budget.exhausted == Some(Limit::Bytes)
-                    }
-            };
-            for seed in [false, true] {
-                let mut budget = Budget {
-                    skip_string_limit: seed,
-                    ..Budget::new()
-                };
-                let start = std::time::Instant::now();
-                let value = fold::<true>(expression, &lookup, &mut Vec::new(), 0, &mut budget);
-                let passes = accepted(&budget, value);
-                eprintln!(
-                    "double^{doubles} seed={seed} visits={} constructed={} expected={expected} accepted={passes} ms={:.3}",
-                    FOLD_STEPS - budget.steps, budget.constructed, start.elapsed().as_secs_f64() * 1000.
-                );
-                assert_eq!(passes, !seed || doubles == 16);
-                if seed && doubles == 27 {
-                    assert_eq!(budget.constructed, (1 << 28) - 2);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn short_circuit_acceptance_refuses_the_eager_operand_seed() {
-        let file =
-            contract_syntax::parse("fn selected() -> bool = false && (\"a\" < \"b\")\n").unwrap();
-        let expr = &file.fns[0].body;
-        let lookup = |_: &str| None;
-        let accepted = |value| value == Ok(Some(false));
-        assert!(accepted(condition(expr, &lookup, &mut 0)));
-        let Expr::Binary(_, _, right, _) = expr else {
-            panic!("binary seed")
-        };
-        let eager = condition(right, &lookup, &mut 0).and_then(|value| match value {
-            Some(_) => condition(expr, &lookup, &mut 0),
-            None => Ok(None),
-        });
-        assert!(
-            !accepted(eager),
-            "eager evaluation reaches unsupported string ordering"
-        );
-    }
-}
+#[path = "keyframes_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "../tests/support/constant_compatibility.rs"]

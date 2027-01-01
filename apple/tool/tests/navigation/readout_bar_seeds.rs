@@ -51,9 +51,17 @@ pub(crate) fn run_seeds(
             || from.starts_with("(touched != nil")
             || from.starts_with("projectNativeNavigationItem")
             || from.starts_with("applyBarProminence")
+            || failure == "stale bottom prominence"
             || from.starts_with(", item.customView")
+            || from.starts_with("dimTop")
+            || from.starts_with("large, index")
             || from == "guard item.customView == nil else { return }")
             && !stdout.contains("CHROME_NATIVE_SUBTITLE")
+        {
+            continue;
+        }
+        if (from == "arranged ? nil : row" || failure == "stale bar axis")
+            && stdout.contains("CHROME_ARRANGEMENT_REQUIRES_IOS_27_1")
         {
             continue;
         }

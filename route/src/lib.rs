@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 extern crate alloc;
 
+mod covered;
 mod location;
 mod project;
 mod router;
@@ -29,6 +30,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
+pub use covered::covered_visits;
 /// Re-exported pure location table, typed schema, and static redirect primitives (`LLP 1212` D1).
 pub use exact_location as loc;
 pub use location::{
@@ -38,16 +40,16 @@ pub use location::{
 pub use project::{
     active_split_layout, compute_column_rects, project_stacks, project_stacks_for_viewport,
     project_stacks_for_width, project_stacks_with_presentation_requests, ActiveSplitLayout,
-    ColumnRect, HingeRect, ProjectedVisit, SplitSpec, StackPresentation, ViewportGeometry,
-    WidthClass, PLACEHOLDER_VISIT_BIT,
+    ColumnRect, HingeRect, PaneRequest, ProjectedVisit, SplitPanes, SplitSpec, StackPresentation,
+    ViewportGeometry, WidthClass, PANES, PLACEHOLDER_VISIT_BIT,
 };
 #[cfg(debug_assertions)]
 pub use router::TableWork;
 pub use router::{
-    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_entity, reset,
-    root, select, stack, top, validate_restored, CheckedTable,
+    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_covered,
+    replace_entity, reset, root, select, stack, top, validate_restored, CheckedTable,
 };
-pub use table::{encode_route_segment, PatternIndex};
+pub use table::{encode_route_segment, PatternIndex, PATH_PARAMETER_ERROR};
 
 /// Every table parameter, including unbound names as `""`. JSON keys are sorted;
 /// [`Table::param_names`] supplies the first-declaration order for plan records.
@@ -198,6 +200,9 @@ pub struct Route {
     pub parent: Option<usize>,
     /// This row is a tab root.
     pub tab: bool,
+    /// A literal alternative to the parent tab’s initial screen.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub peer: bool,
     /// Absorb a location that no pattern matches.
     pub notfound: bool,
     /// Optional closed parameter domain (`LLP 1235` D2): `Some(values)` restricts a
@@ -205,6 +210,21 @@ pub struct Route {
     /// when `values` is empty); `None` admits any non-empty segment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_values: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+impl Route {
+    fn screen(name: &str, pattern: &str, parent: Option<usize>) -> Self {
+        Self {
+            name: name.into(),
+            pattern: pattern.into(),
+            parent,
+            tab: parent.is_none(),
+            notfound: false,
+            peer: false,
+            allowed_values: None,
+        }
+    }
 }
 
 /// The declaration, in match order. Validate once with [`Table::check`].

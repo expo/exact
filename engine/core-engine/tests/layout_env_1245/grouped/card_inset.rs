@@ -1,7 +1,7 @@
 use super::*;
 
 fn panel(style: &str, inset: &str) -> Plan {
-    compile(&format!(
+    let source = format!(
         r#"
 routes nav:
   home "/"
@@ -28,7 +28,12 @@ component App:
                   text "More"
             column flex=1 min-width=1
 "#
-    ))
+    );
+    if style == "grouped" {
+        readable::compiled(&source, "ios")
+    } else {
+        compile(&source)
+    }
 }
 
 #[test]
@@ -67,7 +72,7 @@ fn fixed_card_insets_survive_controller_reports_and_withdrawal() {
                 }
                 sync_snapshot(&mut engine, &mut scene);
                 let (edge, padding, radius) = if style == "grouped" {
-                    (0., 16., 0.)
+                    (0., sides.unwrap_or([16.; 2])[0], 0.)
                 } else {
                     let gutter = fixed.unwrap_or(sides.unwrap_or([16.; 2])[0]);
                     (gutter, gutter + inner, 26.)
@@ -78,7 +83,11 @@ fn fixed_card_insets_survive_controller_reports_and_withdrawal() {
                 let case = format!("{style} {attr} step {step}");
                 assert_eq!(x, 16., "{case}");
                 assert_eq!([cx - x, x + width - cx - cw], [edge; 2], "{case}");
-                assert_eq!(frame(node_id(&mut engine, "label")).0, cx + inner, "{case}");
+                assert_eq!(
+                    frame(node_id(&mut engine, "label")).0,
+                    x + padding,
+                    "{case}"
+                );
                 let paint = scene.row::<exact_scene::Paint>(card).unwrap().0;
                 assert_eq!(
                     [
@@ -169,6 +178,13 @@ component App:
                   text "Trail" testId="label"
                 footer:
                   text "End" testId="note"
+              section:
+                header margin-inline="-exact-card" padding-inline="10px 6px":
+                  text "Title" testId="title"
+                row:
+                  text "Trail"
+                footer direction="rtl" margin-inline="-exact-card" padding-inline="10px 6px":
+                  text "End" testId="rtl"
           button "Toggle" testId="toggle" press=toggle
 "#
         ));
@@ -212,6 +228,10 @@ component App:
                 [left, width - right.max(safe) - edges[1]],
                 "{width} {floor:?} {fixed} {step}"
             );
+            for (text, gaps) in [("title", [10., 6.]), ("rtl", [6., 10.])] {
+                let (tx, _, tw, _) = frame(node_id(&mut engine, text));
+                assert_eq!([tx - x, x + w - tx - tw], gaps, "{text} {width} {step}");
+            }
             for text in ["heading", "label", "note"] {
                 assert_eq!(frame(node_id(&mut engine, text)).0, left + 20., "{text}");
             }
@@ -221,5 +241,75 @@ component App:
             );
             assert!(engine.take_revision().unwrap().is_none());
         }
+    }
+}
+
+#[test]
+fn a_concentric_corner_follows_the_card_of_a_section() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    list listStyle="inset-grouped" width="100%" height=600:
+      section testId="section":
+        row padding=4:
+          view flex=1 height=60 border-radius="-exact-concentric" background-color="red" testId="inner"
+"#,
+    );
+    for (column, radius) in [(Column::Ios, 26.), (Column::Mac, 10.)] {
+        let mut inputs = host(sample_at(669., 600.).viewport());
+        inputs.column = column;
+        let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let section = node_id(&mut engine, "section");
+        let card = scene.item(section).unwrap().children[0];
+        let inner = node_id(&mut engine, "inner");
+        let [(cx, cy, ..), (x, y, ..)] = [card, inner].map(|id| scene.window_frame(id).unwrap());
+        let paint = scene.row::<exact_scene::Paint>(inner).unwrap().0;
+        assert_eq!([x - cx, y - cy], [4.; 2], "{column:?}");
+        let corner = [paint.top_left_x, paint.top_left_y];
+        assert_eq!(corner, [radius - 4.; 2], "{column:?}");
+    }
+}
+
+#[test]
+fn grouped_labels_follow_both_card_edges() {
+    let plan = readable::compiled(
+        r#"component App:
+  view:
+    list listStyle="grouped" width="100%" height="100%":
+      section:
+        header margin-inline="-exact-card" padding-inline="10px 6px":
+          text "Amount" testId="title"
+        row testId="row":
+          text "One serving"
+        footer margin-inline="-exact-card":
+          text "Per person" testId="note"
+"#,
+        "macos",
+    );
+    for column in [Column::Mac, Column::Web] {
+        let mut inputs = host(sample_at(390., 800.).viewport());
+        inputs.column = column;
+        let mut engine = if column == Column::Web {
+            CoreEngine::selected(&plan, 1, inputs, exact_core_link::apple_window(true, false))
+                .unwrap()
+        } else {
+            CoreEngine::new(&plan, 1, inputs).unwrap()
+        };
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let [row, title, note] = ["row", "title", "note"].map(|id| {
+            let (x, _, w, _) = scene.window_frame(node_id(&mut engine, id)).unwrap();
+            [x, x + w]
+        });
+        if column == Column::Mac {
+            assert_eq!(row, [20., 370.]);
+        }
+        assert_eq!(title, [row[0] + 10., row[1] - 6.]);
+        assert_eq!(note, row);
     }
 }

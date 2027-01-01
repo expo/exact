@@ -23,7 +23,7 @@ struct Life {
 /// A transport token, tied to one loader. It contains no engine authority.
 #[derive(Clone, Debug)]
 pub struct Exchange {
-    id: u64,
+    pub(crate) id: u64,
     info: CapabilityInfo,
     origin: Rc<()>,
     life: Rc<RefCell<Life>>,
@@ -44,9 +44,9 @@ impl Exchange {
     }
 }
 
-struct Waiter<C> {
-    exchange: Exchange,
-    capability: C,
+pub(crate) struct Waiter<C> {
+    pub(crate) exchange: Exchange,
+    pub(crate) capability: C,
 }
 
 pub(crate) enum GroupPhase {
@@ -62,9 +62,9 @@ pub(crate) struct WireGroup<C> {
     wire_id: u64,
     wire_exchange: Exchange,
     key: CanonicalKey,
-    request: Request,
+    pub(crate) request: Request,
     revalidating: Option<Stored>,
-    waiters: Vec<Waiter<C>>,
+    pub(crate) waiters: Vec<Waiter<C>>,
     pub(crate) background_swr: bool,
     shareable: bool,
     caller_conditional: bool,
@@ -611,8 +611,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                 };
                 // Strictly restrict cacheable/coalesceable requests to empty-body GET or
                 // engine-verified read-only GraphQL POST (LLP 1240.004 D1).
-                let is_shareable = (request.method == "GET" && request.body.is_empty())
-                    || (request.cacheable && request.method == "POST");
+                let is_shareable = request.cacheable
+                    && ((request.method == "GET" && request.body.is_empty())
+                        || request.method == "POST");
                 let caller_conditional = request.headers.iter().any(|(k, _)| {
                     k.eq_ignore_ascii_case("if-none-match")
                         || k.eq_ignore_ascii_case("if-modified-since")

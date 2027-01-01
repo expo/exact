@@ -14,21 +14,45 @@ pub(super) fn script(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     has_timers: bool,
-    emitted: Option<&BTreeMap<NodesId, bool>>,
+    emitted: Option<&BTreeMap<NodesId, SiteKey>>,
     literal_build: bool,
     presses: bool,
 ) -> Result<Option<String>, String> {
-    if has_timers {
+    if has_timers || crate::page_scroll::offset(plan) {
         return Ok(None);
     }
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
     let visible = runner.visible_views(|_, _| false);
-    let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
+    let shown = || {
+        let sites = visible.iter().map(|&view| runner.view_site(view).unwrap());
+        sites
+            .flat_map(|site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr))
+            .chain(active::placement(plan))
+    };
+    // The small script cannot change the language.
+    if crate::texts::translated(plan, shown()) {
+        return Ok(None);
+    }
+    // The small script does not follow the fragment.
+    if super::reads_entry_fragment(plan, super::node_codes(plan, true, &BTreeSet::new())) {
+        return Ok(None);
+    }
+    let unique = |site| {
+        emitted.is_none_or(|sites| {
+            matches!(sites.get(&site), Some(SiteKey::Bare | SiteKey::Qualified))
+        })
+    };
+    let selector = |site: NodesId| match emitted.and_then(|sites| sites.get(&site)) {
+        Some(SiteKey::Qualified) => format!(r#"[data-k^="n{}["]"#, site.0),
+        _ => format!(r#"[data-k="n{}"]"#, site.0),
+    };
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
         let node = plan.node(site);
-        if projection::nodes::unread_control(plan, site.0 as usize, &node) {
+        if crate::list_window::unfinished(plan, runner, view, true)
+            || projection::nodes::unread_control(plan, site.0 as usize, &node)
+        {
             return Ok(None);
         }
         for id in node.handlers.iter() {
@@ -51,9 +75,22 @@ pub(super) fn script(
                 return Ok(None);
             }
             let action = plan.action(h.action);
-            if crate::active::walk(plan, vec![action.body])
-                .iter()
-                .any(|op| op.op == Opcode::Command || reads_frame(op))
+            let ops = active::walk(plan, vec![action.body]);
+            let params = |ops: &[exact_plan::bytecode::Instruction]| {
+                ops.iter().filter(|op| op.op == Opcode::LoadParam).count()
+            };
+            // Each action that this one calls gets its parameters from the call.
+            let mut passed = 0;
+            for id in plan.action_targets(vec![h.action]) {
+                if id != h.action {
+                    let body = crate::plan::decode(plan, plan.action(id).body);
+                    passed += params(&body.map_err(|e| format!("{e:?}"))?);
+                }
+            }
+            if params(&ops) > passed
+                || ops.iter().any(|op| {
+                    op.op == Opcode::Command || op.op != Opcode::LoadParam && reads_frame(op)
+                })
             {
                 return Ok(None);
             }
@@ -61,26 +98,25 @@ pub(super) fn script(
             handlers.push((site, action));
         }
     }
-    let reads_url = visible.iter().any(|&view| {
-        let site = runner.view_site(view).unwrap();
-        plan.node(site)
-            .bindings
-            .iter()
-            .any(|id| crate::url_inputs::reads(plan, plan.binding(id).expr, false).is_some())
-    }) || plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-        .any(|r| {
-            [r.subject, r.key]
-                .into_iter()
-                .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
-        });
+    let reads_url = |code| crate::url_inputs::reads(plan, code, false).is_some();
+    let passed = || {
+        let uses = plan.component_uses.iter();
+        uses.filter(|site| crate::regions::included(plan, site.parent, site.arm))
+            .flat_map(|site| site.args.iter())
+            .map(|arg| plan.arg(arg).expr)
+    };
     if handlers.is_empty() {
-        if reads_url && plan.query_params.is_empty() {
+        if plan.query_params.is_empty() && shown().chain(passed()).any(reads_url) {
             return Ok(None);
         }
-        return Ok(native_navigation(plan, runner)?.then(String::new));
+        return Ok((!redirects(plan)).then(String::new));
+    }
+    // The text of a component reads the value that it gets, not the state behind it, so this
+    // script would not write it.
+    if passed().any(|code| {
+        reads_url(code) || !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
+    }) {
+        return Ok(None);
     }
     if plan.derives.iter().any(|derive| {
         derive.owner.is_none()
@@ -95,17 +131,10 @@ pub(super) fn script(
         return Ok(None);
     }
     // Only a structural dependency on a local write needs the DOM transaction.
-    for r in plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-    {
-        if [r.subject, r.key].into_iter().any(|code| {
-            !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
-                || crate::url_inputs::reads(plan, code, false).is_some()
-        }) {
-            return Ok(None);
-        }
+    if active::placement(plan).any(|code| {
+        !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written) || reads_url(code)
+    }) {
+        return Ok(None);
     }
     let mut bindings = vec![];
     let mut reached = written.clone();
@@ -123,7 +152,7 @@ pub(super) fn script(
             if b.kind != BindingKind::Prop
                 || b.id != PropId::Text as u16
                 || !unique(site)
-                || active::walk(plan, vec![b.expr]).iter().any(reads_frame)
+                || plan.any_instruction(vec![b.expr], reads_frame)
             {
                 return Ok(None);
             }
@@ -131,9 +160,12 @@ pub(super) fn script(
             bindings.push((site, b.expr));
         }
     }
-    if plan
-        .router
-        .is_some_and(|router| reached.contains(&router.0))
+    let router = plan.router.map(|slot| slot.0);
+    let language = crate::texts::writes(plan).filter(|_| crate::texts::loads(plan));
+    if router
+        .into_iter()
+        .chain(language)
+        .any(|slot| reached.contains(&slot))
     {
         return Ok(None);
     }
@@ -141,6 +173,10 @@ pub(super) fn script(
     scope.turns = literal_build;
     scope.ordered = literal_build;
     let mut js = String::new();
+    // A scalar route can only change text. Its buttons can still move on resize.
+    if handlers.len() > 1 {
+        js.extend(crate::press_keys::split(plan));
+    }
     let mut urls = Vec::new();
     for view in visible {
         let site = runner.view_site(view).unwrap();
@@ -153,6 +189,7 @@ pub(super) fn script(
             }
             let ops = active::walk(plan, vec![binding.expr]);
             if !unique(site)
+                || ops.iter().any(|op| crate::expr::can_refuse(plan, op))
                 || super::uses_router_value(plan, &ops)
                 || ops.iter().any(|op| {
                     reads_frame(op)
@@ -168,7 +205,8 @@ pub(super) fn script(
             if crate::routes::fragment_link(plan, binding.expr) {
                 plan.facts.fragment_href.set(true);
             }
-            urls.push((site, value));
+            let (attributes, away) = crate::routes::link(plan, binding.expr, &value);
+            urls.push((site, value, away.then_some(attributes)));
         }
     }
     let encodes = (literal_build || !urls.is_empty()) && crate::routes::prelude_encodes(plan);
@@ -176,21 +214,26 @@ pub(super) fn script(
         js.push_str(&super::literal::opening(plan));
     }
     if !urls.is_empty() {
+        let fragment = super::cold::fragment(plan);
         if literal_build {
-            js.push_str("const d=coldAddress,routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
+            js.push_str(&format!("const d=coldAddress,routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{fragment}];"));
         } else {
             js.push_str(&crate::routes::prelude(plan, true, false));
-            js.push_str("let d;try{d=routeURL(location.pathname+location.search,true);}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
+            js.push_str(&format!("let d;try{{d=routeURL(location.pathname+location.search,true);}}catch(refusal){{r.textContent=JSON.stringify(refusal);return;}}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{fragment}];"));
         }
         js.push_str(&crate::routes::href_helper(plan)?);
-        for (site, value) in urls {
+        for (site, value, away) in urls {
+            let key = selector(site);
+            if let Some(link) = away {
+                js.push_str(&format!(r#"for(const [k,v]of Object.entries({{{link}}}))r.querySelector('{key}').setAttribute(k,v);"#));
+                continue;
+            }
             if !plan.facts.route_options.external_paths.is_empty() {
-                js.push_str(&format!(r#"{{const a=r.querySelector('[data-k="n{}"]'),s={value};a.setAttribute('href',routeHref(s));a.dataset.exactLocal=+(s!==a.getAttribute('href'));}}"#,site.0));
+                js.push_str(&format!(r#"{{const a=r.querySelector('{key}'),s={value};a.setAttribute('href',routeHref(s));a.dataset.exactLocal=+(s!==a.getAttribute('href'));}}"#));
                 continue;
             }
             js.push_str(&format!(
-                "r.querySelector('[data-k=\"n{}\"]').setAttribute('href',routeHref({value}));",
-                site.0
+                "r.querySelector('{key}').setAttribute('href',routeHref({value}));"
             ));
         }
     }
@@ -208,8 +251,9 @@ pub(super) fn script(
     }
     for (site, _) in &bindings {
         js.push_str(&format!(
-            "const n{}=r.querySelector('[data-k=\"n{}\"]');",
-            site.0, site.0
+            "const n{}=r.querySelector('{}');",
+            site.0,
+            selector(*site)
         ));
     }
     if let [(i, _)] = locals.as_slice() {
@@ -247,50 +291,28 @@ pub(super) fn script(
         let body = crate::expr::lower(plan, action.body, &scope)
             .map_err(|why| format!("Cannot lower action {} ({why})", plan.str(action.name)))?;
         if presses {
-            js.push_str(&format!("{{const n=r.querySelector('[data-k=\"n{}\"]');acts.set(n,n.onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}});}}",site.0));
+            js.push_str(&format!("{{const n=r.querySelector('{}');acts.set(n,n.onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}});}}",selector(site)));
             continue;
         }
-        js.push_str(&format!("r.querySelector('[data-k=\"n{}\"]').onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}};",site.0));
+        js.push_str(&format!(
+            "r.querySelector('{}').onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}};",
+            selector(site)
+        ));
     }
+    plan.facts.append_actions(&mut js);
     let finite = crate::expr::finite_helper(plan);
-    let helpers = plan.facts.expr_helpers.get().definitions(false, false)?;
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(plan, false, false)?;
     let encoder = crate::routes::encoder(plan, encodes);
     let maximum =
         crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::ScalarRegion);
-    Ok(Some(format!("{finite}{helpers}{encoder}{maximum}{js}")))
-}
-
-fn native_navigation(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
-    for handler in plan
-        .handlers
-        .iter()
-        .filter(|h| h.event == EventKind::Navigate)
-    {
-        let ops = crate::plan::decode(plan, plan.action(handler.action).body)
-            .map_err(|e| format!("{e:?}"))?;
-        if ops.iter().any(|op| super::writes_router(plan, op))
-            && !super::forwards_link(plan, handler)
-        {
-            return Ok(false);
-        }
-        for (index, op) in ops.iter().enumerate().filter(|(_, i)| {
-            i.op == Opcode::StoreSlot && Some(exact_plan::SlotsId(i.args[0] as u32)) != plan.router
-        }) {
-            let Some(previous) = index.checked_sub(1).map(|i| ops[i]) else {
-                return Ok(false);
-            };
-            let value = match previous.op {
-                Opcode::Number => Value::Number(previous.number),
-                Opcode::Bool => Value::Bool(previous.args[0] != 0),
-                Opcode::Str => Value::str(plan.str(exact_plan::StrId(previous.args[0] as u32))),
-                _ => return Ok(false),
-            };
-            if evaluate(plan, runner, plan.slots[op.args[0] as usize].init)? != value {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
+    let fns = crate::expr::fns::definitions(plan, &mut js, |_| {});
+    Ok(Some(format!(
+        "{finite}{helpers}{encoder}{maximum}{fns}{js}"
+    )))
 }
 
 #[cfg(test)]

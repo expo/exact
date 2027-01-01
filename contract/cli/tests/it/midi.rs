@@ -84,12 +84,12 @@ fn clock_out_and_clock_in_compile_with_and_without_bpm() {
 
 #[test]
 fn midi_steps_parse_and_reach_the_driver() {
-    let src = "test \"midi\"\n  prefer midi.state granted midi.outputs \"synth, iac\" midi.inputs \"keys\"\n  tap midi \"keys\" 90 3c 64 b0 07 7f\n  expect midi sent \"synth\" 99 4c 7f at 500\n  expect midi missing \"synth\" fc\n  expect midi sent \"synth\" 1e 0a 00\n  tap midi \"clk\" clock 125 1000\n";
+    let src = "test \"midi\"\n  prefer midi.state granted midi.outputs \"synth, iac\" midi.inputs \"keys\"\n  tap midi \"keys\" 90 3d 64 9d 07 7f\n  expect midi sent \"synth\" 99 4c 7f at 500\n  expect midi missing \"synth\" fc\n  expect midi sent \"synth\" 1e 0a 00\n  tap midi \"clk\" clock 125 1000\n";
     let tests = contract::tests(src).unwrap();
     let json = contract::tests_json(&tests);
     for want in [
         r#"{"op":"prefer-midi","state":"granted","inputs":["keys"],"outputs":["synth","iac"],"line":2}"#,
-        r#"{"op":"tap-midi","input":"keys","data":[144,60,100,176,7,127],"line":3}"#,
+        r#"{"op":"tap-midi","input":"keys","data":[144,61,100,157,7,127],"line":3}"#,
         r#"{"op":"expect-midi","output":"synth","data":[153,76,127],"present":true,"at":500,"line":4}"#,
         r#"{"op":"expect-midi","output":"synth","data":[252],"present":false,"line":5}"#,
         r#"{"op":"expect-midi","output":"synth","data":[30,10,0],"present":true,"line":6}"#,
@@ -110,104 +110,6 @@ fn midi_steps_parse_and_reach_the_driver() {
         let e = contract::tests(&format!("test \"t\"\n  {bad}\n")).unwrap_err();
         assert!(e.message.contains(why), "{bad}: {}", e.message);
     }
-}
-
-/// An app that reads MIDI without `device.midi` is told at the call site, with the grant
-/// and the strings entry; a grant without its purpose is told the entry; Metronome's Rust
-/// grant and strings pass; a file outside an app is checked for none.
-#[test]
-fn reaching_midi_without_its_grant_warns_at_the_call() {
-    let dir = std::env::temp_dir().join(format!("exact3-midi-grant-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let src = "type M = {\n  state: string,\n}\n\ncomponent A:\n  resource midi = exactMIDI() as shape M\n  view:\n    text midi.state\n";
-    std::fs::write(dir.join("app.contract"), src).unwrap();
-    let grant = |grants: &str| {
-        std::fs::write(
-            dir.join("app.ts"),
-            format!("export const grants = '{grants}';\n"),
-        )
-        .unwrap();
-        let (plan, warnings) = contract::compile_path_all_warned(&dir.join("app.contract"), false);
-        plan.unwrap_or_else(|e| panic!("{e:?}"));
-        warnings
-            .into_iter()
-            .filter(|w| w.id == "grant-device-missing")
-            .map(|w| (w.span.line, w.message))
-            .collect::<Vec<_>>()
-    };
-    // Outside an app: a corpus or conformance file has its grants elsewhere.
-    assert!(grant("").is_empty());
-    std::fs::write(
-        dir.join("app.json"),
-        r#"{"app": {"id": "dev.test.midi", "name": "M"}}"#,
-    )
-    .unwrap();
-    let said = grant("");
-    let [(6, message)] = &said[..] else {
-        panic!("{said:?}")
-    };
-    for part in [
-        "`exactMIDI()` reads `denied`",
-        "`export const grants = 'device.midi purpose.midi';`",
-        "strings/en.json (`\"purpose.midi\": ",
-    ] {
-        assert!(message.contains(part), "{part}: {message}");
-    }
-    let said = grant("net.fetch https://x.test/\\ndevice.midi purpose.midi");
-    let [(6, message)] = &said[..] else {
-        panic!("{said:?}")
-    };
-    assert!(
-        message.contains("strings/en.json has no \"purpose.midi\""),
-        "{message}"
-    );
-    std::fs::create_dir_all(dir.join("strings")).unwrap();
-    std::fs::write(dir.join("strings/en.json"), r#"{"purpose.midi": "Plays."}"#).unwrap();
-    assert!(grant("device.midi purpose.midi").is_empty());
-    // A comment in a file read first does not stand for the grant (it read as the key
-    // `grants`), nor does it hide the grant.
-    std::fs::write(
-        dir.join("a.ts"),
-        "// device.midi grants instrument access\nexport {};\n",
-    )
-    .unwrap();
-    assert!(grant("device.midi purpose.midi").is_empty());
-    let said = grant("");
-    assert!(
-        matches!(&said[..], [(6, m)] if m.contains("no file of the app's data module names it")),
-        "{said:?}"
-    );
-    // A grant built at run time cannot be read, so nothing is said.
-    for built in [
-        "export const grants = `device.midi ${PURPOSE}`;\n",
-        "export const grants = ['device.midi', 'purpose.midi'].join(' ');\n",
-    ] {
-        std::fs::write(dir.join("app.ts"), built).unwrap();
-        let (_, warnings) = contract::compile_path_all_warned(&dir.join("app.contract"), false);
-        assert!(
-            !warnings.iter().any(|w| w.id == "grant-device-missing"),
-            "{built}: {warnings:?}"
-        );
-    }
-    // An app that only logs to `""`, no output (LLP 1125 D6), and reads
-    // `sent` alone, never asking for access, reaches no device: no grant is
-    // owed. Asking for access, sending to a named output, or reading
-    // `state` reaches one.
-    let silent = |send: &str, extra: &str, field: &str| {
-        let src = format!("type Message = {{\n  output: string,\n  data: number[],\n  timeStamp: number,\n}}\ntype M = {{\n  {field},\n}}\ncomponent A\n  resource midi = exactMIDI() as shape M\n  action log\n    sendMIDI({send}, [144, 60, 100])\n{extra}  view\n    button \"Log\" press=log\n");
-        std::fs::write(dir.join("app.contract"), src).unwrap();
-        grant("").is_empty()
-    };
-    assert!(silent("\"\"", "", "sent: Message[]"));
-    assert!(!silent("\"synth\"", "", "sent: Message[]"));
-    assert!(!silent(
-        "\"\"",
-        "  action ask\n    requestMIDIAccess()\n",
-        "sent: Message[]"
-    ));
-    assert!(!silent("\"\"", "", "state: string"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 struct NoData;
@@ -240,4 +142,91 @@ fn sent_messages_answer_their_own_fields_only() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+fn device_map(app: &crate::diagnostics::App) -> contract::SourceMap {
+    let source = "component App\n  action ask\n    requestMIDIAccess()\n  view\n    button \"go\" press=ask\n";
+    let path = app.write("app.contract", source);
+    contract::compile_path_source_mapped(&path, source)
+        .unwrap()
+        .1
+}
+
+#[test]
+fn a_test_finds_a_device_only_in_the_literal_grants_of_the_data_module() {
+    let app = crate::diagnostics::App::new();
+    for (file, text) in exact_module_schema::local::install::files("midi").unwrap() {
+        app.write(&format!("modules/midi/{file}"), &text);
+    }
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"com.example.beat","name":"Beat"},"packages":["local/midi"],"grants":["device.midi"]}"#,
+    );
+    assert!(
+        !device_map(&app).declares_device("midi"),
+        "the installed module and its manifest grant"
+    );
+
+    for (grants, midi) in [
+        ("'device.midi purpose.midi'", true),
+        ("`clock\ncrypto.random\ndevice.midi purpose.midi`", true),
+        ("'device.camera purpose.camera'", false),
+        ("'device.midi'", false),
+        (
+            "'device.midi purpose.midi\\ndevice.unknown purpose.midi'",
+            false,
+        ),
+        ("'device.midi purpose.midi\\nnot-a-grant'", false),
+        ("'device.midi purpose.midi\\nnet.fetch'", false),
+        ("'device.midi purpose.midi\\nsecret.keep'", false),
+        ("'device.midi ' + 'purpose.midi'", false),
+    ] {
+        app.write("app.ts", &format!("export const grants = {grants};\n"));
+        let map = device_map(&app);
+        assert_eq!(map.declares_device("midi"), midi, "{grants}");
+        assert!(!map.declares_device("microphone"), "{grants}");
+    }
+
+    std::fs::remove_file(app.0.join("app.ts")).unwrap();
+    app.write("data/Cargo.toml", "[package]\nname = \"beat-data\"\n");
+    for (line, midi) in [
+        ("secret.keep beat", true),
+        ("clock", false),
+        ("crypto.random", false),
+    ] {
+        let grants = format!("device.midi purpose.midi\\n{line}");
+        app.write(
+            "data/src/lib.rs",
+            &format!("pub fn grants() -> &'static str {{ \"{grants}\" }}\n"),
+        );
+        assert_eq!(device_map(&app).declares_device("midi"), midi, "{line}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_device_grant_must_stay_in_the_app() {
+    use crate::diagnostics::App;
+    use std::os::unix::fs::symlink;
+
+    let app = App::new();
+    let other = App::new();
+    for (root, inside) in [(&app, true), (&other, false)] {
+        let target = root.write(
+            "shared.ts",
+            "export const grants = 'device.midi purpose.midi';\n",
+        );
+        let entry = app.0.join("app.ts");
+        symlink(target, &entry).unwrap();
+        assert_eq!(device_map(&app).declares_device("midi"), inside, "app.ts");
+        std::fs::remove_file(entry).unwrap();
+    }
+
+    app.write("data/Cargo.toml", "[package]\nname = \"beat-data\"\n");
+    other.write(
+        "src/lib.rs",
+        "pub fn grants() -> &'static str { \"device.midi purpose.midi\" }\n",
+    );
+    symlink(other.0.join("src"), app.0.join("data/src")).unwrap();
+    assert!(!device_map(&app).declares_device("midi"), "linked data/src");
 }

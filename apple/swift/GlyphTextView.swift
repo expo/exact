@@ -3,19 +3,15 @@ import ObjectiveC
 import UIKit
 
 /// UIKit gestures, ink and accessibility for Tier-2 glyphs (LLP 1186.003 D4).
-class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
+class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerDelegate {
   typealias DecodedLine = ExglWire.DecodedLine
 
   weak var host: SessionView?
-  private struct Highlight: Equatable {
-    let bytes: Range<Int>
-    let light: UInt32
-    let dark: UInt32
-  }
-  private var highlights: [Highlight] = []
+  private var highlights: [ExglWire.Ink] = []
+  private var inlineInks: [ExglWire.Ink] = []
   private var wireString: String = ""
   private var inkColor: UIColor = .label
-  private var document = ExglWire.DecodedDocument.empty
+  private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [DecodedLine] { document.lines }
   private var sourceText: String { document.sourceText }
 
@@ -23,6 +19,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   private(set) var selectedRange: Range<Int>? {
     didSet {
       if oldValue != selectedRange {
+        if selectedRange != nil { prepareSelection() }
         accessibilityValue = document.text(in: selectedRange)
         setNeedsDisplay()
       }
@@ -40,11 +37,19 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     isAccessibilityElement = true
     accessibilityTraits = .staticText
 
-    let longPress = UILongPressGestureRecognizer(
-      target: self, action: #selector(handleLongPress(_:)))
-    longPress.minimumPressDuration = 0.28
-    addGestureRecognizer(longPress)
+    // With this renderer a text that a person may select is a paragraph of UIKit's.
+    #if !UNIFORM
+      let longPress = UILongPressGestureRecognizer(
+        target: self, action: #selector(handleLongPress(_:)))
+      longPress.minimumPressDuration = 0.28
+      longPress.delegate = self
+      addGestureRecognizer(longPress)
+    #endif
+  }
 
+  /// Adds what only selected text needs. A long page has hundreds of texts, and few are ever selected.
+  private func prepareSelection() {
+    guard editMenu == nil else { return }
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
     tap.cancelsTouchesInView = false
     addGestureRecognizer(tap)
@@ -72,6 +77,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
 
   func resetRecycledGlyphText() {
     highlights = []
+    inlineInks = []
     wireString = ""
     document = .empty
     accessibilityLabel = nil
@@ -81,38 +87,31 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   }
 
   // EXGL carries UTF-8 offsets, but a paint-only change can leave the wire unchanged.
-  private static func inlineHighlights(_ snapshot: Snapshot, _ id: UInt32) -> [Highlight] {
-    var result: [Highlight] = []
+  private static func inlinePaint(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> (
+    highlights: [ExglWire.Ink], inks: [ExglWire.Ink]
+  ) {
+    var highlights: [ExglWire.Ink] = []
+    var inks: [ExglWire.Ink] = []
     #if APPEARANCE
-      var offset = 0
-      var stack = Array(snapshot.children(id).reversed())
-      while let child = stack.popLast() {
-        guard snapshot.node(child)?.kind == SceneKind.text.rawValue else { continue }
-        let nested = snapshot.children(child)
-        if !nested.isEmpty {
-          stack.append(contentsOf: nested.reversed())
-          continue
+      inks = snapshot.glyphInks(host, id) { child, bytes in
+        if paintsInlineBackgrounds(host) {
+          let fill = snapshot.glyphBackground(host, child, in: id) { systemPair(host, $0, $1) }
+          if let (light, dark) = fill { highlights.add(bytes, light, dark) }
         }
-        let start = offset
-        offset += snapshot.text(child).utf8.count
-        if offset > start, let paint: ExactScenePaint = snapshot.row(child, .paint),
-          (paint.background_light | paint.background_dark) & 255 != 0
-        {
-          result.append(
-            Highlight(
-              bytes: start..<offset, light: paint.background_light, dark: paint.background_dark))
-        }
+        let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
+        return platformPair(host, snapshot, child, true)
+          ?? ink.map { ink in systemPair(host, ink.light, ink.dark) }
       }
     #endif
-    return result
+    return (highlights, inks)
   }
 
   func apply(wire: String, ink: UIColor, host: SessionView, snapshot: Snapshot, id: UInt32) {
     self.host = host
     host.ensureTier2EnvironmentObserver()
-    let next = Self.inlineHighlights(snapshot, id)
-    if wire == wireString && ink == inkColor && next == highlights { return }
-    highlights = next
+    let next = Self.inlinePaint(host, snapshot, id)
+    if wire == wireString && ink == inkColor && next == (highlights, inlineInks) { return }
+    (highlights, inlineInks) = next
     inkColor = ink
     if wire != wireString {
       let old = sourceText
@@ -121,6 +120,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       accessibilityLabel = sourceText.isEmpty ? nil : sourceText
       // Reflow keeps the selection. New text must not expose the old selected word to VoiceOver.
       if selectedRange != nil, !old.utf8.elementsEqual(sourceText.utf8) { clearSelection() }
+      setNeedsLayout()
     }
     setNeedsDisplay()
   }
@@ -141,7 +141,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     return range
   }
 
-  private func clearSelection() {
+  fileprivate func clearSelection() {
     selectedRange = nil
     selectionAnchor = nil
     editMenu?.dismissMenu()
@@ -211,12 +211,31 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       ?? CGRect(origin: configuration.sourcePoint, size: .zero)
   }
 
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layGlyphControls(self)
+  }
+
+  // A long press on a control belongs to the control, not to the selection.
+  func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    !(touch.view is UIControl)
+  }
+
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
+    if previous?.accessibilityContrast != traitCollection.accessibilityContrast,
+      let id = UInt32(exactly: tag), host?.views[id] === self
+    {
+      host?.syncGlyphTextFace(id)
+    }
     if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
       setNeedsDisplay()
     }
   }
+
+  #if UNIFORM
+    override class var layerClass: AnyClass { UniformTextLayer.self }
+  #endif
 
   override func draw(_ rect: CGRect) {
     var at = superview
@@ -230,13 +249,16 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       ctx.setFillColor(color.resolvedColor(with: traitCollection).cgColor)
       ctx.fill(document.selectionRects(for: highlight.bytes))
     }
-    if let sel = selectedRange { drawSelection(document.selectionRects(for: sel), in: ctx) }
+    drawSelection(in: ctx)
     Self.drawLines(
       decodedLines, in: ctx, session: session, originX: 0, originY: 0, canvasHeight: bounds.height,
-      ink: inkColor.resolvedColor(with: traitCollection).cgColor)
+      ink: inkColor.resolvedColor(with: traitCollection).cgColor, inks: inlineInks,
+      dark: traitCollection.userInterfaceStyle == .dark)
   }
 
-  private func drawSelection(_ rects: [CGRect], in ctx: CGContext) {
+  func drawSelection(in ctx: CGContext) {
+    guard let sel = selectedRange else { return }
+    let rects = document.selectionRects(for: sel)
     guard let first = rects.first, let last = rects.last else { return }
     let tint = tintColor ?? UIColor.systemBlue
     ctx.saveGState()
@@ -253,14 +275,24 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
 
   static func drawLines(
     _ lines: [DecodedLine], in ctx: CGContext, session: UnsafeMutableRawPointer,
-    originX: CGFloat, originY: CGFloat, canvasHeight: CGFloat, ink: CGColor
+    originX: CGFloat, originY: CGFloat, canvasHeight: CGFloat, ink: CGColor,
+    inks: [ExglWire.Ink] = [], dark: Bool = false
   ) {
     ExglWire.draw(
       lines, in: ctx, origin: CGPoint(x: originX, y: originY), height: canvasHeight,
-      font: { exact_session_font_ref(session, $0, $1) },
-      ink: { $0 == 0 ? ink : rgba($0).cgColor })
+      font: { exact_session_font_ref(session, $0, $1) }, ink: ink, inks: inks, dark: dark,
+      color: { rgba($0).cgColor })
   }
 }
+
+@MainActor func clearGlyphSelections(_ host: SessionView) {
+  for case let label as GlyphTextView in host.views.values where label.selectedRange != nil {
+    label.clearSelection()
+  }
+}
+
+// A paragraph with a control inside it links the concrete overload.
+@inline(__always) private func layGlyphControls<T: UIView>(_: T) {}
 
 /// Session-owned observer invalidating Tier-2 CoreText caches and layout
 /// `EnvRevision` on Dynamic Type, Bold Text, locale, or font changes (`P12`).
@@ -313,8 +345,15 @@ extension SessionView {
       exact_snapshot_side_text(s.raw, SceneTable.glyphlines.rawValue, UInt64(id), $0)
     }
     let colour: ExactSceneTextColour? = s.row(id, .textcolour)
-    let ink = colour.map { GlyphTextView.packedColor($0.light, $0.dark) } ?? .label
+    let ink = labelInk(colour)
     view.apply(wire: wire, ink: ink, host: self, snapshot: s, id: id)
     bringTier2OverlayToFront()
   }
+}
+
+// Only a plan with decorated runs links InlinePill.swift and its concrete overload.
+@inline(__always) private func paintsInlineBackgrounds<T>(_: T) -> Bool { false }
+
+private func systemPair(_: some UIView, _ light: UInt32, _ dark: UInt32) -> (UInt32, UInt32) {
+  (light, dark)
 }

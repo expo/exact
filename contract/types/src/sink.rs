@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use contract_syntax::Span;
+use contract_syntax::{inline::Refusal, Span};
 
 use crate::holes::HoleInfo;
 use crate::surface_arguments::SurfaceArguments;
@@ -38,15 +38,17 @@ impl TypeError {
     }
 }
 
+impl Refusal for TypeError {
+    fn names(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
+
 impl std::fmt::Display for TypeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} [{}] {}", self.span, self.id, self.message)
     }
 }
-
-/// At most this many refusals from one check: enough to repair a file in
-/// one pass, few enough to read.
-pub const MAX_REFUSALS: usize = 20;
 
 pub(crate) fn err<T>(
     id: &'static str,
@@ -80,6 +82,9 @@ pub(crate) fn err_dependent<T>(
 pub(crate) struct Sink {
     pub(crate) errors: Vec<TypeError>,
     pub(crate) holes: BTreeMap<Span, HoleInfo>,
+    #[cfg(test)]
+    pub(crate) view_nodes: usize,
+    pub(crate) visits: crate::visits::Visits,
     pub(crate) surfaces: Option<SurfaceArguments>,
 }
 
@@ -95,8 +100,7 @@ impl Sink {
             }
         }
         let is_hole = e.id == "type-hole";
-        if (!is_hole && self.errors.len() >= MAX_REFUSALS)
-            || (!is_hole && !self.errors.is_empty() && e.dependent)
+        if (!is_hole && !self.errors.is_empty() && e.dependent)
             || self
                 .errors
                 .iter()

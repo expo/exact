@@ -45,8 +45,10 @@ impl MeasureLeaf for Mono {
         let width = known[0].unwrap_or(unit(chars * 8));
         let per_line = (width.raw() / unit(8).raw()).max(1);
         let lines = (chars.max(1) + per_line - 1) / per_line;
-        let height = known[1].unwrap_or(unit(lines * 16));
+        let natural = unit(lines * 16);
+        let height = known[1].unwrap_or(natural);
         let mut m = LeafMetrics::fixed([width, height]);
+        m.contributions[1] = MinMaxSizes::fixed(natural);
         m.baseline = Some(unit(12).min(height));
         m.contributions[0] = MinMaxSizes {
             min_content: unit(longest.unwrap_or(0) * 8),
@@ -152,6 +154,7 @@ impl World {
         };
         world.layout().expect("the base tree lays out");
         assert!(world.job.commit_txn(&mut Budget::new(u32::MAX)));
+        world.job.settle();
         world
     }
 
@@ -198,28 +201,33 @@ impl World {
         for key in &result.retired {
             self.scene.remove(key);
         }
-        for (_, _, receipt) in &result.receipts {
+        for (_, _, receipt) in result.receipts.iter() {
             for op in &receipt.ops {
                 if let ReceiptOp::Remove { key } = op {
                     self.scene.remove(key);
                 }
             }
         }
-        for (root, whole, receipt) in &result.receipts {
+        let arena = self.job.arena();
+        for (root, whole, receipt) in result.receipts.iter() {
             for op in &receipt.ops {
                 match op {
-                    ReceiptOp::Insert { key, record } => {
+                    ReceiptOp::Insert {
+                        key,
+                        shown,
+                        placement,
+                    } => {
                         let kept = self.scene.get(key).filter(|_| !whole && key.0 == *root);
-                        let placement = kept.map_or(record.placement, |old| old.placement);
                         let record = SceneRecord {
-                            placement,
-                            ..record.clone()
+                            placement: kept.map_or(*placement, |old| old.placement),
+                            geometry: arena.with(shown.layout, |f| Geometry::from(f)),
                         };
                         self.scene.insert(*key, record);
                     }
-                    ReceiptOp::Update { key, geometry } => {
+                    ReceiptOp::Update { key, shown } => {
                         check(*key);
-                        self.scene.get_mut(key).expect("updated box").geometry = geometry.clone();
+                        self.scene.get_mut(key).expect("updated box").geometry =
+                            arena.with(shown.layout, |f| Geometry::from(f));
                     }
                     ReceiptOp::Replace {
                         key,
@@ -229,13 +237,6 @@ impl World {
                         let placement = &mut self.scene.get_mut(key).expect("moved box").placement;
                         placement.parent = *parent;
                         placement.offset = *offset;
-                    }
-                    ReceiptOp::Reorder { key, ordinal } if *whole || key.0 != *root => {
-                        self.scene
-                            .get_mut(key)
-                            .expect("reordered")
-                            .placement
-                            .ordinal = *ordinal;
                     }
                     _ => {}
                 }
@@ -257,8 +258,8 @@ impl World {
             let parent = record.placement.parent.and_then(|(k, _)| name_of(k));
             let _ = writeln!(
                 out,
-                "{name}: in {parent:?} at {:?} ordinal {} {:?}",
-                record.placement.offset, record.placement.ordinal, record.geometry
+                "{name}: in {parent:?} at {:?} {:?}",
+                record.placement.offset, record.geometry
             );
         }
         out
@@ -570,7 +571,7 @@ fn run(turn: Turn, order: [Step; 4], seeded: Seeded, found: &mut Found) {
     }
 }
 
-const SEQUENCES: u64 = 48;
+const SEQUENCES: u64 = 64;
 const TURNS: usize = 32;
 
 /// The same law through the core over the generated forest (`generated`): each turn is
@@ -583,16 +584,27 @@ fn every_prefix_of_a_generated_turn_rolls_back_whole() {
     let mut coverage = generated::Coverage::default();
     let mut total = [0; 6];
     let mut failures = Vec::new();
-    for sequence in 1..=SEQUENCES {
+    let draws = [generated::Draw::Boxes, generated::Draw::Pages];
+    let sequences = (1..=SEQUENCES).map(|s| (s, draws[s as usize % 2]));
+    let moves = (1..=SEQUENCES / 8).map(|s| (s, generated::Draw::Moves));
+    let sequences: Vec<_> = sequences.chain(moves).collect();
+    for &(sequence, draw) in &sequences {
         let bits = sequence.wrapping_mul(0xd1b5_4a32_d192_ed03);
-        match generated::sequence(bits, generated::Seed::None, TURNS, true, &mut coverage) {
+        match generated::sequence(
+            bits,
+            generated::Seed::None,
+            TURNS,
+            true,
+            draw,
+            &mut coverage,
+        ) {
             Ok(counts) => (0..6).for_each(|i| total[i] += counts[i]),
             Err(failure) => failures.push(failure),
         }
     }
     println!(
-        "LAW rollback, generated forest: {SEQUENCES} sequences of {TURNS} turns; {} prefixes rolled back and compared whole; {} turns kept, {} refused by a solver and alike fresh; {} sequences fail",
-        total[5], total[1], total[4], failures.len()
+        "LAW rollback, generated forest: {} sequences of {TURNS} turns; {} prefixes rolled back and compared whole; {} turns kept, {} refused by a solver and alike fresh; {} sequences fail",
+        sequences.len(), total[5], total[1], total[4], failures.len()
     );
     println!("COVERAGE {}", coverage.summary());
     for failure in &failures {
@@ -603,8 +615,9 @@ fn every_prefix_of_a_generated_turn_rolls_back_whole() {
     assert!(missing.is_empty(), "never generated: {missing:?}");
     assert!(
         failures.is_empty(),
-        "{} of {SEQUENCES} sequences fail",
-        failures.len()
+        "{} of {} sequences fail",
+        failures.len(),
+        sequences.len()
     );
     let seeded = (1..=SEQUENCES).find_map(|s| {
         generated::sequence(
@@ -612,6 +625,7 @@ fn every_prefix_of_a_generated_turn_rolls_back_whole() {
             generated::Seed::LeftEdit,
             TURNS,
             true,
+            generated::Draw::Boxes,
             &mut Default::default(),
         )
         .err()

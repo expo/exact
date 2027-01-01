@@ -32,6 +32,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
   }
 
   private var exactApp: UnsafeMutableRawPointer?
+  var loadedExactApp: UnsafeMutableRawPointer? { exactApp }
   private var nextSessionId: UInt64 = 0
   private var didConnectWindow = false
   func takeLaunchURL() -> String? {
@@ -52,6 +53,8 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     _ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
+    guard ownsScene(session) else { return session.configuration }
+    prepareRenderer(application)
     let configuration = UISceneConfiguration(name: "Exact", sessionRole: session.role)
     configuration.delegateClass = appSceneDelegate(SceneDelegate.self)
     return configuration
@@ -61,24 +64,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
   private func activityLocation(_ activity: NSUserActivity) -> String? {
     if let raw = activity.userInfo?["exactUrl"] as? String, !raw.isEmpty { return raw }
-    guard let web = activity.webpageURL,
-      let parts = URLComponents(url: web, resolvingAgainstBaseURL: true)
-    else { return nil }
-    var path = parts.percentEncodedPath
-    if path.isEmpty { path = "/" }
-    if let query = parts.percentEncodedQuery, !query.isEmpty { path += "?\(query)" }
-    if let fragment = parts.percentEncodedFragment, !fragment.isEmpty { path += "#\(fragment)" }
-    return path
+    // The engine reads a web address by the web's rule only while it has its scheme.
+    return activity.webpageURL?.absoluteString
   }
   // A launch by URL carries it here, never to scene(_:openURLContexts:).
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
-    let activity = options.userActivities.first
-    let url =
-      options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
+    let activities = options.userActivities
+    let spotlight = spotlightActivity(activities)
+    let activity = spotlight == nil ? activities.first : nil
     guard let scene = scene as? UIWindowScene else { return }
     let controller = makeWindowScreen(scene)
+    let url =
+      options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
+      ?? reminderLocation(scene, options) ?? spotlightLaunch(spotlight)
+      ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -95,21 +96,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "event": "entry", "via": "willConnectTo", "url": location == nil ? "" : (url ?? ""),
       ])
     #endif
-    let rooted =
-      (activity?.userInfo?["rooted"] as? Bool) ?? (activity?.userInfo?["exactUrl"] != nil)
-    controller.rootedLaunch = rooted
-    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
+    let info = activity?.userInfo
+    var rooted = info?["rooted"] as? Bool ?? (info?["exactUrl"] != nil)
     if restorable, incoming == nil || location == nil {
       controller.restorationActivity = session.stateRestorationActivity
-      if controller.restorationActivity?.userInfo?["rooted"] as? Bool == true {
-        controller.rootedLaunch = true
-        controller.isPrimaryScene = false
-      } else if incoming == nil, controller.restorationActivity == nil {
+      rooted = rooted || controller.restorationActivity?.userInfo?["rooted"] as? Bool == true
+      if incoming == nil, controller.restorationActivity == nil {
         controller.location = freshWindowLocation(controller)
       }
     }
+    controller.rootedLaunch = rooted
+    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     prepareAppTransport(controller)
     observeWallClock(controller)
+    hearPads(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
     #else
@@ -121,15 +121,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     #endif
     window.rootViewController = controller
     self.window = window
+    observeFrameHealth(window)
     window.makeKeyAndVisible()
   }
   func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
-    (window?.rootViewController as? ScreenController)?.sessions.first?
-      .exportWindowRestorationActivity()
+    guard let controller = window?.rootViewController as? ScreenController else { return nil }
+    guard supportsWindowRestoration(controller) else { return nil }
+    if let pending = controller.restorationActivity { return pending }
+    guard let session = controller.sessions.first else { return nil }
+    return session.exportWindowRestorationActivity()
   }
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     guard let controller = window?.rootViewController as? ScreenController else { return }
     controller.sessions.forEach { $0.syncWindowAuthFence() }
+    if continueSpotlight(controller, userActivity) { return }
     if let target = activityLocation(userActivity) {
       let reusedSameURL =
         (userActivity.userInfo?["reuse"] as? Bool) == true
@@ -141,10 +146,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard let screen = window?.rootViewController as? ScreenController else { return }
     refreshWallClock(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
+    resumeRestoration(screen, scene)
     observeLaunchForeground(screen)
+    receiveSharedText(screen, foreground: true)
+    askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
-    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
+    let screen = window?.rootViewController as? ScreenController
+    stopLiveDevReloader(screen)
+    suspendRestoration(screen)
+    screen?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let url = contexts.first?.url,
@@ -187,10 +198,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   #endif
 }
+private func simulatorArgument(_: some StringProtocol) -> String? { nil }
 func argument(_ name: String) -> String? {
   guard let index = CommandLine.arguments.firstIndex(of: name),
     index + 1 < CommandLine.arguments.count
-  else { return nil }
+  else { return simulatorArgument(name) }
   return CommandLine.arguments[index + 1]
 }
 /// A reported docked rectangle can be smaller than the bottom safe area.
@@ -220,14 +232,47 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
   dockedKeyboardFrame(in: host)?.minY
 }
 
+/// How much of a sheet's page the docked keyboard covers. UIKit keeps the page's own height.
+@MainActor
+func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?) -> CGFloat {
+  guard !keepsViewportHeight(view), !readsKeyboardHeight(view), let host = view.superview,
+    let content, content.window === host.window, let keys = dockedKeyboardFrame(in: host)
+  else { return 0 }
+  let top = returningSheetTop(content, host, keys) ?? content.convert(keys, from: host).minY
+  return min(page.height - 1, max(0, page.maxY - top))
+}
+
+private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func hearPads(_: some UIViewController) {}
+@MainActor private func prepareRenderer(_: some UIApplication) {}
+@MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
+@MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
+@MainActor private func askForMicrophone(_: some UIViewController) {}
+@inline(__always) private func spotlightActivity<T>(_: T) -> NSUserActivity? { nil }
+@inline(__always) private func spotlightLaunch<T>(_: T) -> String? { nil }
+@inline(__always) private func continueSpotlight(_: some UIViewController, _: NSUserActivity)
+  -> Bool
+{
+  false
+}
+@MainActor @inline(__always) private func launchWhenMounted<V: UIView>(
+  _ screen: ScreenController, _ view: V, _ launch: (ScreenController, V) -> Void
+) {
+  launch(screen, view)
+}
+@MainActor private func readyForClicks(_: some UIView) {}
+@MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
+@MainActor private func quickActionLocation(
+  _: some UIViewController, _: UIScene.ConnectionOptions
+) -> String? { nil }
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()
 }
 
-class ScreenController: LaunchScreen {
+class ScreenController: WindowScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
   var rootedLaunch = false
@@ -270,43 +315,64 @@ class ScreenController: LaunchScreen {
     prepareKeyboardHost(self)
     let area = keyboardAdjustedArea(view.safeAreaLayoutGuide.layoutFrame)
     guard area.width > 0 && area.height > 0 else { return }
+    sessions.forEach { scheduleModalBoundsSyncHook($0) }
     // Every later layout carries the platform's size, safe area and text size to the sessions.
     guard sessions.isEmpty else {
       #if VIEWPORT
-        for session in sessions {
-          let size = session.bounds.size
-          fitViewport(session, cover: session.viewportCover)
-          if session.bounds.size != size { flushWindowOwner(session) }
-        }
-        return
+        return sessions.forEach { fitViewport($0, cover: $0.viewportCover) }
       #else
         return resized(
           sessions.enumerated().map { idx, s in s.resize(slot(idx, of: area)) }.contains(true))
       #endif
     }
-    count = CommandLine.arguments.contains("--two") ? 2 : 1
+    openSessions(in: area)
+  }
+
+  @inline(__always) final func mountSessions(
+    _ indices: Range<Int>, location: String, launch: Bool = true, frame: (Int) -> CGRect
+  ) {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
-    for i in 0..<count {
-      let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
-      let session = SessionView(
-        frame: slot(i, of: area), identity: sessionId, openAtCreation: false,
-        exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
-      sessions.append(session)
+    for i in indices {
+      let session: SessionView
+      if let pending = adoptPendingSession(appDelegate, frame(i)) {
+        session = pending
+      } else {
+        let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
+        session = SessionView(
+          frame: frame(i), identity: sessionId, openAtCreation: false,
+          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch,
+          screen: self
+        )
+      }
+      recordSession(&sessions, i, session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
       #endif
-      view.addSubview(session)
+      mountPreview(view, session)
       installAppTransport(self, session)
       installIbexCarrier(self, session)
+      followPage(self, session)
+      followPlacedWidgets(session)
+      followWatchState(session)
+      adoptLaunchedModules(self, session)
       #if !RESIDENT
-        session.open(location, launching: true)
-        if i == 0, let activity = restorationActivity {
-          restorationActivity = nil
-          _ = session.restoreWindowActivity(activity)
+        guard launch else { continue }
+        launchWhenMounted(self, session) { screen, session in
+          let activity = i == 0 ? screen.restorationActivity : nil
+          if activity != nil { screen.restorationActivity = nil }
+          session.open(location, launching: true)
+          if let activity { _ = session.restoreWindowActivity(activity) }
+          readyForClicks(session)
         }
       #endif
     }
+  }
+
+  /// Called at each layout that finds no session.
+  func openSessions(in area: CGRect) {
+    count = CommandLine.arguments.contains("--two") ? 2 : 1
+    mountSessions(0..<count, location: location) { slot($0, of: area) }
     #if RESIDENT
       if let first = sessions.first, first.session != nil, let path = argument("--host-socket") {
         do { listener = try ResidentListener(first, path) } catch {
@@ -314,12 +380,19 @@ class ScreenController: LaunchScreen {
         }
       } else if let first = sessions.first {
         first.openInteractive(location)
+        if let path = argument("--edit-socket") {
+          do { listener = try ResidentListener(first, path) } catch {
+            NSLog("Cannot listen for Contract saves: %@", String(describing: error))
+          }
+        }
       }
     #endif
     #if ACCEPTANCE
       attachScreenAcceptanceSuites(in: area)
     #endif
     handled(location)
+    startLiveDevReloader(self)
+    receiveSharedText(self, foreground: false)
     #if NOTES && DEVELOPMENT && !RESIDENT
       if CommandLine.arguments.contains("--notes-suite"), let first = sessions.first {
         notes = NotesDrive(first)
@@ -348,35 +421,13 @@ class ScreenController: LaunchScreen {
       super.viewLayoutMarginsDidChange()
       view.setNeedsLayout()
     }
-    override func viewWillTransition(
-      to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
-    ) {
-      super.viewWillTransition(to: size, with: coordinator)
-      guard
-        rotatesViewport(from: view.bounds.size, to: size, transform: coordinator.targetTransform)
-      else {
-        if size != view.bounds.size {
-          coordinator.animate(alongsideTransition: { [weak self] _ in
-            self?.sessions.forEach { $0.flushWindowResize() }
-          })
-        }
-        return
-      }
-      for session in sessions where usesOwnerViewport(session) {
-        let prior = session.bounds.size
-        session.rotatingFrom = prior
-        coordinator.animate(alongsideTransition: nil) { [weak session] _ in
-          if session?.rotatingFrom == prior { session?.rotatingFrom = nil }
-        }
-      }
-    }
 
     func fitViewport(_ session: SessionView, cover: Bool) {
       guard let idx = sessions.firstIndex(where: { $0 === session }) else { return }
       let raw =
         cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
-      _ = session.resize(slot(idx, of: area))
+      _ = session.resize(previewFrame(session, slot(idx, of: area)))
     }
   #endif
   private func slot(_ index: Int, of area: CGRect) -> CGRect {
@@ -387,6 +438,11 @@ class ScreenController: LaunchScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
+    // An address can arrive after the scene connects and before its first layout.
+    if sessions.isEmpty {
+      (self.location, restorationActivity, rootedLaunch) = (location, nil, false)
+      return
+    }
     sessions.forEach { $0.open(location) }
     handled(location)
   }
@@ -431,143 +487,9 @@ class ScreenController: LaunchScreen {
       #if ALERTS
         if dialogues.coversAccessibility(of: dialogues.hostController()) { return [] }
       #endif
-      guard let elements = rootAccessibilityCore(content) else { return [] }
+      guard let elements = navigationAccessibility(content) else { return [] }
       return appendTabBarAccessibility(self, elements)
     }
-    @inline(__always)
-    private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any]? {
-      #if NAVIGATION
-        // A sheet can leave its presenter interactive. Use the mounted visit's
-        // published state, including any blocking sheet below an undimmed one.
-        var sheets = [UIView]()
-        for (group, nav) in modals.navigation where !nav.isBeingDismissed {
-          guard nav.presentingViewController?.presentedViewController === nav else { continue }
-          guard let root = nav.viewControllers.first, let sheet = nav.viewIfLoaded,
-            let tag = root.viewIfLoaded?.tag, let node = UInt32(exactly: tag),
-            let entry = entryByNode[node], entry.modal_group == group,
-            controllers[entry.visit] === root, entry.presenterLive
-          else { return nil }
-          sheets.append(sheet)
-        }
-        // UIKit asks each sheet for its own controls and viewless elements.
-        func page() -> [Any] {
-          if sheets.isEmpty { return content() }
-          return content().filter { element in
-            let container = (element as? UIAccessibilityElement)?.accessibilityContainer
-            guard let view = element as? UIView ?? container as? UIView else { return true }
-            return !sheets.contains { view.isDescendant(of: $0) }
-          }
-        }
-        if !navigation.isEmpty, let snapshot {
-          let controllers =
-            mountOrder(snapshot.all).compactMap { navigation[$0] } + splitColumnNavs()
-          // UIKit can place controls next to the page, including on the
-          // enclosing split. The session publishes the page itself.
-          var bars: [Any] = []
-          var visitedSplitParents = Set<ObjectIdentifier>()
-          func visible(_ view: UIView) -> Bool {
-            !view.isHidden && !view.accessibilityElementsHidden && view.alpha > 0.01
-          }
-          func mounted(_ view: UIView) -> Bool {
-            sequence(first: view, next: \.superview).first { $0 === self || !visible($0) } === self
-          }
-          for controller in controllers {
-            guard let root = controller.viewIfLoaded, mounted(root) else { continue }
-            guard let page = controller.topViewController?.viewIfLoaded,
-              page.isDescendant(of: root)
-            else {
-              if visible(controller.navigationBar) { bars.append(controller.navigationBar) }
-              continue
-            }
-            let editor = floatingSearchEditor(controller)
-            for child in root.subviews where visible(child) {
-              if page.isDescendant(of: child) {
-                if let editor, editor.isDescendant(of: child) { bars.append(editor) }
-              } else {
-                bars.append(child)
-              }
-            }
-            // A split can own the detail's buttons. Follow its column up to
-            // the split root, leaving sibling columns to their own publishers.
-            guard let split = controller.parent as? UISplitViewController,
-              let container = split.viewIfLoaded, root.isDescendant(of: container)
-            else { continue }
-            let columns = split.children.compactMap(\.viewIfLoaded)
-            var branch = root
-            while branch !== container, let parent = branch.superview {
-              // Beyond a shared parent both columns reach the same controls.
-              guard visitedSplitParents.insert(ObjectIdentifier(parent)).inserted else { break }
-              for sibling in parent.subviews where sibling !== branch && visible(sibling) {
-                if !columns.contains(where: { $0.isDescendant(of: sibling) }) {
-                  bars.append(sibling)
-                }
-              }
-              branch = parent
-            }
-          }
-          return bars + page()
-        }
-        return page()
-      #else
-        return content()
-      #endif
-    }
-    #if !ACCESSIBILITY
-      @inline(__always)
-      func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] {
-        guard let snapshot else { return [] }
-        // Viewless identifiers must not intercept their controls in the flat list either.
-        var markers = [UIAccessibilityElement]()
-        let content = snapshot.order.compactMap { id -> Any? in
-          if let root {
-            var at = Int64(id)
-            while at >= 0 && at != Int64(root) { at = snapshot.parent(at) }
-            if at < 0 { return nil }
-          }
-          if spokenByParagraph(self, id, forAutomation) { return nil }
-          let role = snapshot.role(id)
-          // The button already speaks its caption, even through layout-only wrappers.
-          if hasButtonCaptions(snapshot) && !forAutomation && (role == .text || role == .heading) {
-            var parent = snapshot.parent(id)
-            while let ancestor = UInt32(exactly: parent) {
-              if snapshot.role(ancestor) == .button { return nil }
-              parent = snapshot.parent(ancestor)
-            }
-          }
-          if role == .none {
-            if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
-              return view
-            }
-            let entry = identifiedContainer(id, forAutomation: forAutomation, children: { [] })?
-              .first
-            if let marker = entry as? UIAccessibilityElement {
-              markers.append(marker)
-              return nil
-            }
-            return entry
-          }
-          if let view = views[id] { return view }
-          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
-            return nil
-          }
-          #if NOTES && DEVELOPMENT && !RESIDENT
-            let element = ComparedAccessibilityElement(id, parent: parent)
-          #else
-            let element = rowAccessElement(self, node, parent)
-          #endif
-          element.isAccessibilityElement = role != .list && role != .listitem
-          element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
-          element.accessibilityLabel = snapshot.name(id)
-          element.accessibilityTraits = role.traits(for: node.kind)
-          element.accessibilityFrameInContainerSpace =
-            frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
-              && frame.size.height.isFinite ? frame : .zero
-          return element
-        }
-        if !markers.isEmpty { return content + markers }
-        return content
-      }
-    #endif
   }
 #endif
 #if NAVIGATION || ALERTS
@@ -590,7 +512,7 @@ class ScreenController: LaunchScreen {
       // An adopted route or presented sheet can inherit its controller's style after host layout.
       override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
           host?.scheduleAppearanceRefresh()
         }
       }
@@ -603,6 +525,9 @@ class ScreenController: LaunchScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        pageOrigin = nil
+        // A page shown again at its old size has no layout of its own. Its bar can be another.
+        if window != nil { setNeedsLayout() }
         guard window == nil, let host,
           let nav = (next as? UIViewController)?.navigationController,
           let group = host.modals.group(of: nav),
@@ -624,15 +549,40 @@ class ScreenController: LaunchScreen {
 
       override func layoutSubviews() {
         super.layoutSubviews()
-        if let host { sceneContentDidLayoutHook(host, self, layout: true) }
+        reportLayout()
       }
+      private func reportLayout() {
+        guard let host else { return }
+        sceneContentDidLayoutHook(host, self)
+        // Another title or page can change the bar alone. What stands below the page ends with it.
+        if host.contentRect.size != host.viewport { host.setNeedsLayout() }
+        followOrigin(host)
+      }
+      var pageOrigin: CGPoint?
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        followBar()
       }
       override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        followBar()
+      }
+      private var barMoves = 0
+      // UIKit can move a bar after it has laid out the page, so the page lays out again.
+      // During an animated push each of these layouts can expand or shrink a large title once
+      // more, and the pass never ends. Rotation, the most in ordinary use, moves the edges 8
+      // times in one turn of the run loop. After 20, report the last position in the next turn.
+      private func followBar() {
+        if barMoves == 0 {
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let unreported = barMoves > 20 && window != nil
+            barMoves = 0
+            if unreported { reportLayout() }
+          }
+        }
+        barMoves += 1
+        if barMoves <= 20 { setNeedsLayout() }
       }
     #endif
     private func exposedElements(_ read: (SessionView) -> [Any]) -> [Any]? {
@@ -660,36 +610,51 @@ class ScreenController: LaunchScreen {
 #endif
 
 @inline(__always)
+private func adoptPendingSession<T: UIResponder>(_: T?, _: @autoclosure () -> CGRect)
+  -> SessionView?
+{ nil }
+
+@inline(__always)
+private func recordSession<T>(_ sessions: inout [T], _: Int, _ session: T) {
+  sessions.append(session)
+}
+
+@inline(__always)
+private func ownsScene(_ session: some AnyObject) -> Bool { true }
+
+@inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
 private func ensureSharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?)
   -> UnsafeMutableRawPointer?
 { nil }
 private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?) {}
-private func floatingSearchEditor(_: some UIViewController) -> UIView? { nil }
 private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
-@MainActor
-private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIAccessibilityElement
-{
-  UIAccessibilityElement(accessibilityContainer: parent)
+func applyWindowAccent(_: some UIView) {}
+private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
+@MainActor @inline(__always) private func mountPreview(_ parent: UIView, _ view: some UIView) {
+  parent.addSubview(view)
 }
-private func applyWindowAccent(_: some UIView) {}
-private func sceneContentDidLayoutHook(_: some UIView, _: UIView, layout: Bool = false) {}
+@inline(__always) private func previewFrame(_: some UIView, _ area: CGRect) -> CGRect { area }
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
+@MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
+private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
-private func flushWindowOwner(_: some UIView) {}
+@MainActor private func followWatchState(_: some UIView) {}
+@MainActor private func followPlacedWidgets(_: some UIView) {}
+@MainActor private func followPage(_: some UIViewController, _: some UIView) {}
+@MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
 private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 
-private func hasButtonCaptions<T>(_: T) -> Bool { false }
-private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
-private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
-
-@inline(__always) private func sceneLocation<T: UIViewController>(
+@inline(__always) func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
-private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+@MainActor private func startLiveDevReloader(_: some UIViewController) {}
+@MainActor private func stopLiveDevReloader<T: UIViewController>(_: T?) {}
+@MainActor private func resumeRestoration(_: some UIViewController, _: UIScene) {}
+@MainActor private func suspendRestoration<T: UIViewController>(_: T?) {}
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {

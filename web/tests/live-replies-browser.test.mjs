@@ -4,19 +4,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {until,webPublisher} from './support/browser.mjs';
 
 const fixture=join(import.meta.dir,'fixtures/live-replies');
 const cli=webPublisher(process.env.EXACT_WEB_PUBLISHER);
 const frame=(text,snapshot=false)=>'data: '+JSON.stringify({text,snapshot})+'\r\n\r\n';
 const encode=value=>new TextEncoder().encode(value);
-async function until(predicate,description){
-  for(let i=0;i<400;i++){
-    if(await predicate())return;
-    await Bun.sleep(10);
-  }
-  throw Error('No '+description);
-}
 
 test('stream admission follows the selected target',()=>{
   for(const args of [[],['web']]){
@@ -24,11 +17,20 @@ test('stream admission follows the selected target',()=>{
     expect(JSON.parse(checked.stdout).result.ok).toBe(true);
     expect(checked.exitCode).toBe(0);
   }
-  for(const target of ['--strict','ios','android','macos']){
-    const checked=Bun.spawnSync([cli,'check',target,'--json'],{cwd:fixture});
-    expect(checked.exitCode).toBe(1);
-    expect(checked.stdout.toString()).toContain('event-stream-target');
-  }
+  const android=Bun.spawnSync([cli,'check','android','--json'],{cwd:fixture});
+  expect(android.exitCode).toBe(1);
+  expect(android.stdout.toString()).toContain('Remove `origin serving`');
+  const native=mkdtempSync(join(tmpdir(),'exact-live-android-'));
+  try{
+    writeFileSync(join(native,'app.json'),readFileSync(join(fixture,'app.json')));
+    const source=readFileSync(join(fixture,'app.contract'),'utf8');
+    writeFileSync(join(native,'app.contract'),source.replace('  origin serving\n  url "/changes"','  url "https://stream.example.com/changes"'));
+    const absolute=Bun.spawnSync([cli,'check','android','--json'],{cwd:native});
+    expect(absolute.exitCode,absolute.stdout.toString()).toBe(0);
+  }finally{rmSync(native,{recursive:true,force:true});}
+  const checked=Bun.spawnSync([cli,'check','--strict','--json'],{cwd:fixture});
+  expect(checked.exitCode).toBe(1);
+  expect(checked.stdout.toString()).toContain('event-stream-target');
 },30000);
 
 for(const dev of [false,true])test('ordered live replies and selected Markdown dev='+dev,async()=>{
@@ -191,9 +193,10 @@ test('a split event upgrades only the current text after the reader loads',async
     await shows('selected','**café ☕**');
     await page.evaluate(()=>loadReader());
     await shows('selected','café ☕');
-    for(const value of ['**'+('é'.repeat(8200))+'**','**x** '.repeat(514),'**literal** [x](https://example.org)','<i>inert</i>']){
+    for(const [value,shown=value] of [['**'+'é'.repeat(8200)+'**','é'.repeat(8200)],['**x** '.repeat(514),'x '.repeat(514)],
+      ['**literal** [x](https://example.org)'],['<i>inert</i>']]){
       await page.evaluate(text=>sendText(text),value);
-      await shows('selected',value);
+      await shows('selected',shown);
     }
     expect(await page.locator('i,a,img').count()).toBe(0);
     await page.evaluate(()=>badUTF8());
@@ -320,7 +323,7 @@ test('publication checks callbacks and ships no unused reader',()=>{
   }finally{rmSync(app,{recursive:true,force:true});}
 },30000);
 
-test('a standalone state edit updates the selected preview without a stream',async()=>{
+for(const keyed of [false,true])test('a standalone state edit updates the selected preview without a stream, keyed='+keyed,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-selected-preview-'));
   const out=join(app,'site');
   let browser;
@@ -332,7 +335,10 @@ test('a standalone state edit updates the selected preview without a stream',asy
     body = "*another*"
   view:
     column:
-      text body markup="markdown" testId="doc"
+${keyed?`      for page in [body.length, 42] key=page:
+        column:
+          if body!="":
+            text body markup="markdown" testId="doc"`:`      text body markup="markdown" testId="doc"`}
       button "Replace" press=changeText
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -343,11 +349,14 @@ test('a standalone state edit updates the selected preview without a stream',asy
     const page=await browser.newPage();
     await page.route('https://preview.example/',route=>route.fulfill({body:html,contentType:'text/html'}));
     await page.goto('https://preview.example/');
-    const doc=page.getByTestId('doc');
+    const docs=page.getByTestId('doc');
+    const doc=docs.first();
     await until(async()=>await doc.textContent()==='first','strong text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['first','first'] : ['first']);
     expect(Number(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
     await page.getByRole('button',{name:'Replace'}).click();
     await until(async()=>await doc.textContent()==='another','new text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['another','another'] : ['another']);
     expect(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontStyle)).toBe('italic');
   }finally{
     await browser?.close();
@@ -355,237 +364,181 @@ test('a standalone state edit updates the selected preview without a stream',asy
   }
 },30000);
 
-for(const mode of ['direct','forwarded','siblings','guarded','branches','routed','shell'])test('live Markdown follows keyed resource rows, '+mode,async()=>{
-  const forwarded=mode==='forwarded';
-  const routed=mode==='routed'||mode==='shell';
-  const stateful=mode==='guarded';
-  const branches=mode==='branches';
-  const guarded=routed||stateful||branches;
-  const siblings=mode==='siblings';
-  const row=branches?`if e.assistant:
-          text e.text markup="markdown" testId=e.id
-        else:
-          button "Review" press=choose(e.id)
-          for f in e.files key=f.id:
-            text f.name
-        if !e.assistant:
-          text e.text`:guarded?`column gap=4 padding=2:
-          text e.id
-          if e.assistant:
-            text e.text markup="markdown" testId=e.id
-          else:
-            text e.text
-          button "Review" press=choose(e.id)${stateful?`
-          button (selected == e.id ? "Hide code" : "Show code") press=choose(e.id) aria-expanded=(selected == e.id)
-          button "Undo" disabled=(selected == e.id) press=choose(e.id)`:''}`:siblings?`text e.id
-        text e.text markup="markdown" testId="reply"
-        text "**plain**"
-        for f in e.files key=f.id:
-          text f.name`:'text e.text markup="markdown" testId="reply"';
-  const app=mkdtempSync(join(tmpdir(),'exact-live-transcript-'));
-  const out=join(app,'site');
-  let browser;
+test('the documents of a site share one Markdown reader',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-shared-reader-')),app=join(root,'app'),out=join(root,'site');
+  let browser,server,altered;
+  const errors=[],asked=[];
   try{
-    const config={app:{id:'dev.exact.transcript',name:'Transcript'},name:'Transcript',host:{web:{}}};
-    if(mode==='shell')config.web_routes={client_shell:true};
-    const source=`${routed?'routes nav:\n  home "/"\n\n':''}type File = { id: string, name: string }
-type Message = { id: string, text: string, assistant: bool, files: File[] }
-type Reply = { entries: Message[] }
-
+    mkdirSync(app);
+    writeFileSync(join(app,'app.json'),JSON.stringify({app:{id:'dev.exact.pages',name:'Pages'},name:'Pages',web_live_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`routes nav:
+  home "/"
+  note "/notes/:id"
+  about "/about"
 component App:
-  state query = "Hello"
-  ${guarded?`state selected = ""
-  action choose(id: string):
-    selected = id
-  state ready = false
-  action start:
-    ready = true
-  action hide:
-    query = "hide"
-  `:''}resource reply = chat(query)${guarded?' when ready':''} as shape Reply else empty()
-  action change:
-    query = "World"
-  action reorder:
-    query = "swap"
-  action remove:
-    query = "remove"
-  action unformatted:
-    query = "literal"
+  state draft = "**one**"
+  state met = false
+  action edit(text: string):
+    draft = text
+  action meet:
+    met = true
   view:
-    column:
-      ${guarded?`text selected testId="selected"
-      button "Start" press=start
-      button "Hide" press=hide
-      `:''}button "Change" press=change
-      button "Swap" press=reorder
-      button "Remove" press=remove
-      button "Literal" press=unformatted
-      ${forwarded?`Transcript(entries=reply.entries)
-
-component Transcript:
-  props:
-    entries: Message[]
-  view:
-    column:
-      `:''}for e in ${forwarded?'entries':'reply.entries'} key=e.id:
-        ${row}
-`;
-    writeFileSync(join(app,'app.ts'),`export function chat(query: string) {
-  const first = {id:"a",name:"**file-A**"};
-  const other = {id:"b",name:"**file-B**"};
-  const one = {id:"one",files:query === "Hello" ? [first,other] : [other,first],assistant:query!=="hide",text:query === "literal" ? "[inert](https://example.org)" :
-    query === "Hello" ? "**Hello**" : "**World**"};
-  const two = {id:"two",files:[{id:"a",name:"**file-C**"}],assistant:true,text:"*café*"};
-  const entries=query === "swap" ? [two,one] :
-    query === "remove" || query === "literal" ? [one] : [one,two];
-  ${branches?`const a={id:"a",files:[first],assistant:false,text:"**A**"};
-  const b={id:"b",files:[other],assistant:false,text:"**B**"};
-  return {entries:query === "swap" ? [b,...entries,a] : [...entries,a,b]};`:'return {entries};'}
-}`);
-    writeFileSync(join(app,'app.contract'),source);
-    const check=()=>Bun.spawnSync([cli,'check','web','app.contract','--json'],{cwd:app});
-    writeFileSync(join(app,'app.json'),JSON.stringify(config));
-    const rejected=check();
-    expect(rejected.exitCode).toBe(1);
-    expect(rejected.stdout.toString()).toContain(forwarded?'component property':guarded||siblings?'second node':'not baked');
-    writeFileSync(join(app,'app.json'),JSON.stringify({...config,web_live_markdown:true}));
-    if(siblings||branches){
-      const sibling=siblings?'text "**plain**"':'button "Review" press=choose(e.id)';
-      for(const extra of ['text e.text markup="markdown"','button "Change" press=change']){
-        writeFileSync(join(app,'app.contract'),source.replace(sibling,extra));
-        const invalid=check();
-        expect(invalid.exitCode).toBe(1);
-        expect(invalid.stdout.toString()).toContain('row has a second node');
-      }
-    }
-    if(siblings){
-      for(const invalid of [
-        source.replace('key=f.id','key=e.id'),
-        source.replace('text f.name','button "Open" press=change'),
-        source.replace('text f.name','text f.name markup="markdown"'),
-      ]){
-        writeFileSync(join(app,'app.contract'),invalid);
-        const refusal=check();
-        expect(refusal.exitCode).toBe(1);
-        expect(refusal.stdout.toString()).toContain('Row Markdown');
-      }
-    }
-    const computed=source.replace('reply.entries','reply.entries.filter(e => e.id != "")');
-    writeFileSync(join(app,'app.contract'),computed);
-    expect(check().stdout.toString()).toContain('Row Markdown list');
-    writeFileSync(join(app,'app.contract'),source);
-    const checked=check();
-    expect(checked.exitCode,checked.stdout.toString().slice(0,900)).toBe(0);
+    column navigationKey=\`\${top(nav).id}\`:
+      if top(nav).name == "home":
+        link "About" href="/about"
+        input value=draft input=edit focus=meet aria-label="Draft"
+        text \`fetch('/assets/reader.x" title="') \${draft.length}\`
+        text draft markup="markdown" testId="preview"
+${Array.from({length:48},(_,i)=>`        text "Line ${i}"`).join('\n')}
+      if top(nav).name == "note":
+        h1 \`Note \${top(nav).params.id}\`
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown" testId="preview"
+`);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
-    expect(built.exitCode,built.stdout.toString().slice(0,900)).toBe(0);
+    expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
     writeFileSync(out+'.json',built.stdout);
+    const [reader,...others]=[...new Bun.Glob('assets/reader.*.wasm').scanSync(out)];
+    expect(others).toEqual([]);
     const serve=staticPublication(out);
-    if(routed)expect((await serve('/')).found.policy).toContain("'wasm-unsafe-eval'");
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      const {pathname}=new URL(req.url),{found}=await serve(pathname);
+      asked.push(pathname);
+      if(!found)return new Response('',{status:404});
+      if(pathname==='/'+reader)return new Response(altered??found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
+      expect(found.policy).toContain("'wasm-unsafe-eval'");
+      const html=found.body.toString();
+      expect(html.match(/<link rel="preload"[^>]*>/g)).toEqual([`<link rel="preload" as="fetch" href="/${reader}" crossorigin>`]);
+      expect(html).not.toContain('atob(');
+      return new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':found.policy}});
+    }});
     browser=await suiteBrowser();
     const page=await browser.newPage();
-    page.setDefaultTimeout(4000);
-    const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
-    await page.route('https://transcript.example/**',async route=>{
-      const {found}=await serve(new URL(route.request().url()).pathname);
-      if(!found)return route.abort();
-      const headers={'Content-Type':found.policy?'text/html; charset=utf-8':'text/javascript'};
-      if(found.policy)headers['Content-Security-Policy']=found.policy;
-      await route.fulfill({body:found.body,headers});
-    });
-    await page.addInitScript(()=>{
-      const original=WebAssembly.instantiate.bind(WebAssembly);
-      const ready=new Promise(resolve=>globalThis.loadReader=resolve);
-      globalThis.parses=0;
-      WebAssembly.instantiate=async(...args)=>{
-        await ready;
-        const {instance}=await original(...args);
-        const reader=instance.exports;
-        return {instance:{exports:{...reader,parse(){parses++;return reader.parse();}}}};
-      };
-    });
-    const rows=page.getByTestId(guarded?/^(one|two)$/: 'reply');
-    const show=async(texts,n)=>{
-      await until(async()=>JSON.stringify(await rows.allTextContents())===JSON.stringify(texts),
-        'replies '+texts);
-      expect(await page.evaluate(()=>parses)).toBe(n);
-      if(siblings)expect(await page.getByText('**plain**',{exact:true}).count()).toBe(texts.length);
-    };
-    const click=name=>page.getByRole('button',{name,exact:true}).click();
-    await page.goto('https://transcript.example/');
-    if(guarded){
-      await show([],0);
-      await click('Start');
+    page.on('console',msg=>{if(['warning','error'].includes(msg.type()))errors.push(msg.text());});
+    page.setDefaultTimeout(4000);
+    for(const path of ['/','/notes/7']){
+      await page.goto(new URL(path,server.url).href);
+      // The first page adopts its elements by position. Its focus handler starts the script at once.
+      await page.getByTestId('preview').getByText('one',{exact:true}).waitFor();
+      await page.getByLabel('Draft').fill('a *'+path+'* b');
+      await page.getByTestId('preview').getByText(path,{exact:true}).waitFor();
+      expect(await page.getByTestId('preview').textContent()).toBe('a '+path+' b');
     }
-    await show(['**Hello**','*café*'],0);
-    await page.evaluate(()=>loadReader());
-    const reviewFirst=async id=>{
-      await page.getByRole('button',{name:'Review'}).first().click();
-      await until(async()=>await page.getByTestId('selected').textContent()===id,'selected '+id);
-    };
-    await show(['Hello','café'],2);
-    const files=page.getByText(/^\*\*file-/);
-    const checkFiles=async order=>{
-      expect(await files.allTextContents()).toEqual([...order].map(id=>'**file-'+id+'**'));
-    };
-    if(siblings)await checkFiles('ABC');
-    if(branches){
-      await checkFiles('AB');
-      expect(await page.getByRole('button',{name:'Review'}).count()).toBe(2);
-      expect(await page.getByText('**A**',{exact:true}).count()).toBe(1);
-    }
-    const toggles=page.getByRole('button',{name:/^(Show code|Hide code)$/});
-    const undo=page.getByRole('button',{name:'Undo'});
-    const checkSelection=async index=>{
-      expect(await toggles.allTextContents()).toEqual(index===0?['Hide code','Show code']:['Show code','Hide code']);
-      for(const i of [0,1]){
-        expect(await toggles.nth(i).getAttribute('aria-expanded')).toBe(String(i===index));
-        expect(await undo.nth(i).isDisabled()).toBe(i===index);
-      }
-    };
-    if(stateful){
-      await toggles.first().click();
-      await until(async()=>await page.getByTestId('selected').textContent()==='one','selected one');
-      await checkSelection(0);
-    }else if(guarded)await reviewFirst(branches?'a':'one');
-    const first=await rows.first().elementHandle();
-    expect(await first.evaluate(el=>Number(getComputedStyle(el.firstElementChild).fontWeight))).toBeGreaterThan(500);
-    await click('Change');
-    await show(['World','café'],3);
-    if(siblings)await checkFiles('BAC');
-    await click('Swap');
-    await show(['café','World'],3);
-    if(siblings)await checkFiles('CBA');
-    if(branches)await checkFiles('BA');
-    if(stateful)await checkSelection(1);
-    if(guarded)await reviewFirst(branches?'b':'two');
-    if(stateful)await checkSelection(0);
-    expect(await rows.last().evaluate((el,prior)=>el===prior,first)).toBe(true);
-    await click('Remove');
-    await show(['World'],3);
-    if(siblings)await checkFiles('BA');
-    await click('Literal');
-    await show(['[inert](https://example.org)'],4);
-    expect(await rows.locator('span,a,img').count()).toBe(0);
-    await click('Change');
-    await show(['World','café'],6);
-    if(guarded){
-      await click('Hide');
-      await show(['café'],6);
-      expect(await page.getByText('**World**',{exact:true}).count()).toBe(1);
-      expect(await page.getByTestId('one').count()).toBe(0);
-      if(branches){
-        await checkFiles('BAAB');
-        await reviewFirst('one');
-      }
-      await click('Change');
-      await show(['World','café'],7);
-      expect(await page.getByText('**World**',{exact:true}).count()).toBe(0);
-    }
+    // The script takes what the head asked for.
+    expect(asked).toEqual(['/','/'+reader,'/notes/7','/'+reader]);
     expect(errors).toEqual([]);
+    // An empty custom section leaves a reader that would run, but has another digest.
+    altered=Buffer.concat([readFileSync(join(out,reader)),Buffer.from([0,2,1,0x78])]);
+    await page.goto(server.url.href);
+    await page.getByLabel('Draft').fill('a *b*');
+    await until(()=>errors.some(text=>text.includes('Showing literal text.')),'refusal of the altered reader');
+    expect(await page.getByTestId('preview').textContent()).toBe('a *b*');
   }finally{
     await browser?.close();
-    rmSync(app,{recursive:true,force:true});
+    server?.stop(true);
+    rmSync(root,{recursive:true,force:true});
+  }
+},30000);
+
+test('a client shell loads the Markdown reader on first use, deduplicates requests and applies edits during loading',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-lazy-reader-')),app=join(root,'app'),out=join(root,'site');
+  let browser,server;
+  const errors=[],asked=[];
+  const release=Promise.withResolvers();
+  const started=Promise.withResolvers();
+  try{
+    mkdirSync(app);
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      app:{id:'dev.exact.lazy',name:'Lazy'},name:'Lazy',
+      web_live_markdown:true,web_routes:{client_shell:true}
+    }));
+    writeFileSync(join(app,'app.contract'),`routes nav:
+  home "/"
+    note "/note"
+    write "/write"
+component App:
+  state draft = "**first**"
+  state count = 0
+  action open:
+    nav = push(nav, "/note")
+  action compose:
+    nav = push(nav, "/write")
+  action bump:
+    count = count + 1
+  action edit(text: string):
+    draft = text
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Count" press=bump
+        text count testId="count"
+        button "Open note" press=open
+        button "Write" press=compose
+      if top(nav).name == "note":
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown" testId="preview-a"
+        text draft markup="markdown" testId="preview-b"
+      if top(nav).name == "write":
+        textarea bind=draft markup="markdown" aria-label="Source"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const [reader,...others]=[...new Bun.Glob('assets/reader.*.wasm').scanSync(out)];
+    expect(others).toEqual([]);
+    const [session]=[...new Bun.Glob('assets/session.*.js').scanSync(out)];
+    expect(readFileSync(join(out,session),'utf8')).not.toContain('atob(');
+    const serve=staticPublication(out);
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      const {pathname}=new URL(req.url),{found}=await serve(pathname);
+      asked.push(pathname);
+      if(!found)return new Response('',{status:404});
+      if(pathname==='/'+reader){
+        started.resolve();
+        await release.promise;
+        return new Response(found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
+      }
+      const headers={'Content-Type':found.policy?'text/html; charset=utf-8':'text/javascript','Cache-Control':'no-store'};
+      if(found.policy)headers['Content-Security-Policy']=found.policy;
+      return new Response(found.body,{headers});
+    }});
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',msg=>{if(['warning','error'].includes(msg.type()))errors.push(msg.text());});
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url.href);
+    await page.getByRole('button',{name:'Count'}).click();
+    await until(async()=>await page.getByTestId('count').textContent()==='1','count updated');
+    // Unused Markdown must not trigger a reader Wasm download.
+    expect(asked.filter(p=>p==='/'+reader)).toEqual([]);
+    // Opening the Markdown view starts one fetch; edits while loading stay literal and deduplicate.
+    await page.getByRole('button',{name:'Open note'}).click();
+    await started.promise;
+    await until(async()=>await page.getByTestId('preview-a').textContent()==='**first**','literal while loading');
+    await page.getByLabel('Draft').fill('*updated*');
+    await until(async()=>await page.getByTestId('preview-a').textContent()==='*updated*','updated while loading');
+    await page.getByLabel('Draft').fill('**final**');
+    await until(async()=>await page.getByTestId('preview-b').textContent()==='**final**','final while loading');
+    expect(asked.filter(p=>p==='/'+reader)).toEqual(['/'+reader]);
+    // Once Wasm finishes loading, both previews render the latest text formatted.
+    release.resolve();
+    await until(async()=>await page.getByTestId('preview-a').textContent()==='final','formatted a');
+    await until(async()=>await page.getByTestId('preview-b').textContent()==='final','formatted b');
+    expect(Number(await page.getByTestId('preview-a').locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
+    expect(asked.filter(p=>p==='/'+reader)).toEqual(['/'+reader]);
+    // A field asks as it mounts, so its first Enter can continue a list.
+    await page.goto(server.url.href);
+    asked.length=0;
+    await page.getByRole('button',{name:'Write'}).click();
+    await until(()=>asked.includes('/'+reader),'reader for a field without focus');
+    expect(errors).toEqual([]);
+  }finally{
+    release.resolve();
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root,{recursive:true,force:true});
   }
 },30000);
 
@@ -593,13 +546,20 @@ for(const [dev,styled] of [[false,false],[true,false],[false,true]])test('Markdo
   const app=mkdtempSync(join(tmpdir(),'exact-editor-')),out=join(app,'site');
   let browser;
   try{
-    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Editor',web_styled_markdown:styled,app:{name:'Editor',id:'dev.exact.editor'},data:['markdown-source-selection','markdown-paragraphs','markdown-links','markdown-preview','markdown-tables'],web_live_markdown:true}));
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      name:'Editor',app:{name:'Editor',id:'dev.exact.editor'},
+      web_styled_markdown:styled,web_live_markdown:true,
+      web_shortcuts:{in_editors:['Control+Shift+ArrowUp','Control+Shift+ArrowDown']},
+      data:['markdown-source-selection','markdown-paragraphs','markdown-links','markdown-preview','markdown-tables']
+    }));
     writeFileSync(join(app,'app.contract'),`
 routes nav:
   tab home "/":
     item "/item/:id"
 
+type Page = { canSharePictures: bool }
 component App:
+  resource page = exactPage() as shape Page
   state editing = ${!styled}
   action openEditor:
     editing = true
@@ -625,6 +585,30 @@ component App:
     openURL(body)
   action sendLink:
     share(title="Draft", url=body)
+  action sendQuote:
+    if page.canSharePictures:
+      share(files=["#quote"])
+    else:
+      share(title="Quote", text="日本", html="<b>日本</b>")
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  action lift:
+    format("notes", "moveBlockUp")
+  action cite:
+    format("notes", "quote")
+  action reorder(key: string, e: KeyboardEvent):
+    if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
+      if key == "ArrowUp":
+        preventDefault()
+        format("notes", "moveBlockUp")
+      elif key == "ArrowDown":
+        preventDefault()
+        format("notes", "moveBlockDown")
+  action stale:
+    setSelectionRange("draft", 10, 10)
+    format("draft", "moveBlockUp")
   action bold:
     format("draft", "bold")
   view:
@@ -634,9 +618,16 @@ component App:
         button "Edit" press=openEditor
       else:
         textarea id="draft" aria-label="Draft" value=body markup="markdown" data-markdown-paragraphs="true" input=edit select=inspect selectionchange=move
+        textarea id="notes" aria-label="Notes" markup="markdown" keydown=reorder
+      button "Lift" press=lift
+      button "Cite" press=cite
       button "Bold" press=bold
+      button "Move block up" press=up aria-keyshortcuts="Control+Shift+ArrowUp"
+      button "Move block down" press=down aria-keyshortcuts="Control+Shift+ArrowDown"
+      button "Change selection" press=stale
       button "Open" press=follow
       button "Share" press=sendLink
+      button "Quote" id="quote" press=sendQuote
       for name in ["reader"] key=name:
         text body testId=name markup="markdown" selectionchange=pick data-markdown-links="true" data-markdown-tables="true" data-markdown-source-selection=(body == "**drag**!" ? "true" : "false") user-select="text"
       for entry in stack(nav) key=entry.id:
@@ -692,6 +683,16 @@ component LinkTool:
     await page.evaluate(()=>window.releaseEditor());
     await reader.locator('span').first().waitFor();
     await show('range','1/3');
+    if(styled){
+      const state=await field.evaluate(n=>{
+        const data=new DataTransfer();
+        data.items.add(new File(['x'],'image.png',{type:'image/png'}));
+        n.querySelector('span').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+        return [n.value,n.selectionStart,n.selectionEnd];
+      });
+      expect(state).toEqual(['(🐱)',1,3]);
+      expect(await page.getByTestId('edits').textContent()).toBe('0');
+    }
     await page.getByRole('button',{name:'Bold'}).click();
     expect(await value()).toBe('(**🐱**)');
     await show('offset','5');
@@ -707,6 +708,89 @@ component LinkTool:
     await field.press('ControlOrMeta+Shift+z');
     expect(await value()).toBe('(**🐱**)');
     const edits=async()=>Number(await page.getByTestId('edits').textContent());
+    const draft='# 🐱\n\nTwo runs\n\n- first\n- second';
+    await field.fill(draft);
+    const move=direction=>page.keyboard.press('Control+Shift+Arrow'+direction);
+    const selection=()=>field.evaluate(n=>[n.selectionStart,n.selectionEnd,document.activeElement===n]);
+    await field.evaluate(n=>n.setSelectionRange(8,8));
+    const prior=await edits();
+    await move('Up');
+    expect(await value()).toBe('Two runs\n\n# 🐱\n\n- first\n- second');
+    expect(await selection()).toEqual([2,2,true]);
+    expect(await edits()).toBe(prior+1);
+    await move('Up');
+    expect(await edits()).toBe(prior+1);
+    await field.press('ControlOrMeta+z');
+    expect(await value()).toBe(draft);
+    await field.evaluate(n=>n.setSelectionRange(6,14));
+    await move('Down');
+    expect(await value()).toBe('# 🐱\n\n- first\n- second\n\nTwo runs');
+    expect(await selection()).toEqual([24,32,true]);
+    expect(await edits()).toBe(prior+3);
+    await field.press('ControlOrMeta+z');
+    expect(await value()).toBe(draft);
+    await field.evaluate(n=>n.setSelectionRange(0,14));
+    await move('Down');
+    expect(await edits()).toBe(prior+4);
+    await field.evaluate(n=>n.setSelectionRange(8,8));
+    const button=page.getByRole('button',{name:'Move block up'});
+    await field.evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionstart')));
+    await button.evaluate(n=>n.click());
+    expect(await value()).toBe(draft);
+    expect(await edits()).toBe(prior+4);
+    await field.evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionend')));
+    const settled=await edits();
+    expect(await value()).toBe(draft);
+    await page.getByRole('button',{name:'Change selection'}).evaluate(n=>n.click());
+    expect(await selection()).toEqual([10,10,true]);
+    expect(await edits()).toBe(settled);
+    await button.focus();
+    await button.press('Enter');
+    expect(await edits()).toBe(settled);
+    expect(await selection()).toEqual([10,10,false]);
+    // An editor without a binding or input action still owns its composition.
+    const notes=page.getByRole('textbox',{name:'Notes'});
+    const lift=page.getByRole('button',{name:'Lift'});
+    const readNotes=()=>notes.evaluate(n=>n.value);
+    await notes.focus();
+    await notes.evaluate(n=>{n.value='top\n\nbottom';n.setSelectionRange(6,6)});
+    await move('Up');
+    expect(await readNotes()).toBe('bottom\n\ntop');
+    await move('Down');
+    expect(await readNotes()).toBe('top\n\nbottom');
+    for(const attr of ['readonly','disabled']){
+      // A styled editor can stay focused when disabled. Refuse before reading the draft.
+      const reads=await lift.evaluate((button,attr)=>{
+        const n=document.querySelector('[aria-label="Notes"]');
+        const encode=TextEncoder.prototype.encode;
+        let count=0;
+        n.setAttribute(attr,'');
+        TextEncoder.prototype.encode=function(text){
+          if(text===n.value)count++;
+          return encode.call(this,text);
+        };
+        try{button.click()}
+        finally{TextEncoder.prototype.encode=encode;n.removeAttribute(attr)}
+        return count;
+      },attr);
+      expect(reads).toBe(0);
+      expect(await readNotes()).toBe('top\n\nbottom');
+    }
+    await notes.focus();
+    await notes.evaluate(n=>n.setSelectionRange(6,6));
+    const composition=await page.context().newCDPSession(page);
+    await composition.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+    const cite=page.getByRole('button',{name:'Cite'});
+    await lift.evaluate(n=>n.click());
+    await cite.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('top\n\nbにottom');
+    await composition.send('Input.insertText',{text:'日本'});
+    await composition.detach();
+    expect(await readNotes()).toBe('top\n\nb日本ottom');
+    await lift.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('b日本ottom\n\ntop');
+    await cite.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('> b日本ottom\n\ntop');
     const rows=Array(32).fill('🐱 &lt; <em>café</em>');
     const source='('+rows.join('\n')+')',bold='('+rows.map(s=>'**'+s+'**').join('\n')+')';
     await field.fill(source);
@@ -772,6 +856,8 @@ component LinkTool:
     expect(await value()).toBe('1. one\n2. \n3. two\n4. three');
     expect(await edits()).toBe(listed+1);
     await show('offset','10');
+    // Autofill sends a keydown that is a plain event.
+    await field.evaluate(n=>{n.dispatchEvent(new Event('keydown',{bubbles:true}))});
     await field.fill('- task');
     await field.press('Enter');
     expect(await value()).toBe('- task\n- ');
@@ -814,6 +900,8 @@ component LinkTool:
       ['https://editor.example/item/1','_blank','noopener,noreferrer'],
       {title:'Draft',url:'https://editor.example/item/1'}
     ]);
+    await page.getByRole('button',{name:'Quote',exact:true}).click();
+    expect(await page.evaluate(()=>targets.at(-1))).toEqual({title:'Quote',text:'日本'});
     await field.fill('Reference');
     await field.press('ControlOrMeta+a');
     const apply=page.getByRole('button',{name:'Apply link'});
@@ -885,6 +973,22 @@ component LinkTool:
     const start=table.indexOf('10');
     await show('selected',start+'/'+(start+2));
 
+    const pipes='| Shell |\n| --- |\n| 😀 `a \\|\\| b` |';
+    await field.fill(pipes);
+    expect(await reader.locator('td').allTextContents()).toEqual(['😀 a || b']);
+    await field.fill('| Link | Figure |\n| --- | --- |\n| [a](https://example.org/b\\\\|c) | ![x\\\\|y](c.png) |');
+    expect(await reader.locator('td').evaluateAll(cells=>cells.map(cell=>[cell.textContent,cell.querySelector('a')?.href??''])))
+      .toEqual([['a','https://example.org/b%7Cc'],['x|y','']]);
+    // A cell that changes keeps the characters that begin a block elsewhere.
+    for(const cells of [['# h','- x','> q','# **b**'],['## h','1. x','>','- *i* [a](https://example.org/)']]){
+      await field.fill('| A | B | C | D |\n| - | - | - | - |\n| '+cells.join(' | ')+' |');
+      const shown=cells.map(cell=>cell.replace(/\*+|\[|\]\(.*\)/g,''));
+      expect(await reader.locator('td').allTextContents()).toEqual(shown);
+      expect(await reader.locator('td :is(h1,h2,ul,ol,blockquote)').count()).toBe(0);
+    }
+    expect(await reader.locator('td a').textContent()).toBe('a');
+    expect(await reader.locator('td').last().locator('span').nth(1).evaluate(node=>node.style.fontStyle)).toBe('italic');
+
     const mixed=readFileSync(join(fixture,'table-and-image.md'),'utf8').trimEnd();
     await field.fill(mixed);
     expect(await reader.locator('table').count()).toBe(1);
@@ -906,6 +1010,83 @@ component LinkTool:
   }
 },30000);
 
+test('a link with a formatted label is one Tab stop in fixed and in changing Markdown',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-links-')),out=join(app,'site');
+  const links='[plain **bold** end](https://example.org/one)[**next** one](https://example.org/one)';
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      name:'Links',app:{name:'Links',id:'dev.exact.links'},web_live_markdown:true,data:['markdown-links','markdown-tables']
+    }));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state body = "${links}"
+  action edit(value: string):
+    body = value
+  view:
+    column:
+      textarea value=body input=edit markup="markdown" aria-label="Source"
+      text "${links}" markup="markdown" testId="fixed"
+      text body markup="markdown" data-markdown-links="true" data-markdown-tables="true" testId="live"
+      button "After"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString()).toBe(0);
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.setDefaultTimeout(4000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.context().route('https://example.org/**',route=>route.fulfill({contentType:'text/html',body:'opened'}));
+    await page.goto('file://'+out+'/index.html');
+    const names=id=>page.getByTestId(id).getByRole('link').evaluateAll(all=>all.map(a=>a.textContent));
+    const live=page.getByTestId('live'),field=page.getByLabel('Source');
+    const labels=['plain bold end','next one'];
+    await until(async()=>await live.locator('a').count()===2,'live links');
+    // Tab goes once to each link, from the field to the button.
+    const walk=async(...expected)=>{
+      await field.focus();
+      for(const text of [...expected,'After']){
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(()=>document.activeElement.textContent)).toBe(text);
+      }
+    };
+    await walk(...labels,...labels);
+    for(const id of ['fixed','live']){
+      expect(await names(id)).toEqual(labels);
+      const link=page.getByTestId(id).getByRole('link',{name:'plain bold end',exact:true});
+      for(const run of ['plain','bold']){
+        const [opened]=await Promise.all([page.waitForEvent('popup'),link.getByText(run).click()]);
+        expect(opened.url()).toBe('https://example.org/one');
+        await opened.close();
+      }
+    }
+    // Later text leaves the focus on the link.
+    const last=live.getByRole('link',{name:'next one'});
+    await last.focus();
+    await field.evaluate(node=>{node.value+=' and **more**';node.dispatchEvent(new Event('input',{bubbles:true}))});
+    await until(async()=>(await live.textContent()).endsWith('one and more'),'later text');
+    expect(await last.evaluate(node=>node===document.activeElement)).toBe(true);
+    expect(await names('live')).toEqual(labels);
+    // A plain label takes formatting, in a list, a quotation and a table.
+    for(const around of ['- *','> *','| *\n| ---\n| x']){
+      for(const label of ['plain','plain **bold**','plain **bold** `code`']){
+        await field.fill(around.replace('*','['+label+'](https://example.org/guide)'));
+        const text=label.replace(/[*`]/g,'');
+        await until(async()=>JSON.stringify(await names('live'))===JSON.stringify([text]),around+' '+label);
+      }
+    }
+    await field.fill('[[a](https://example.org/a)[b](https://example.org/a)](https://example.org/x)');
+    await until(async()=>await live.textContent()==='ab','nested labels');
+    expect(await names('live')).toEqual(['a','b']);
+    await field.fill('[a **b**](javascript:alert(1))');
+    await until(async()=>await live.textContent()==='a b','refused address');
+    expect(await names('live')).toEqual([]);
+    expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);
+
 test('a reader grants same-origin workers only with an inventoried app worker', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-owned-worker-'));
   const out = join(app, 'site');
@@ -917,10 +1098,10 @@ test('a reader grants same-origin workers only with an inventoried app worker', 
   view:
     text content markup="markdown"
 `);
-    function build(worker, destination = out) {
+    function build(worker, destination = out, settings = {web_live_markdown:true}) {
       writeFileSync(join(app, 'app.json'),JSON.stringify({
         app:{id:'dev.test.worker',name:'Test'}, modules:['app-sources'],
-        web_live_markdown:true, web_source_worker:worker,
+        ...settings, web_source_worker:worker,
       }));
       return Bun.spawnSync([cli,'--static-web','build',app,'--out',destination,'--json']);
     }
@@ -934,6 +1115,17 @@ test('a reader grants same-origin workers only with an inventoried app worker', 
     writeFileSync(out+'.json',result.stdout);
     const {found} = await staticPublication(out)('/');
     expect(found.policy).toContain("worker-src 'self';");
+    expect(found.policy).toContain("'wasm-unsafe-eval'");
+    const contract = readFileSync(join(app, 'app.contract'), 'utf8');
+    writeFileSync(join(app, 'app.contract'), contract.replace(/    (text .*)/, `    column:
+      $1
+      remote-surface testId="slot":
+        text "Slot"`));
+    const screen = join(app, 'screen'), withScreen = build('work.mjs', screen);
+    expect(withScreen.exitCode,withScreen.stdout.toString().slice(0,850)).toBe(0);
+    writeFileSync(screen+'.json',withScreen.stdout);
+    expect((await staticPublication(screen)('/')).found.policy).toContain("frame-src 'none'; worker-src 'self';");
+    writeFileSync(join(app, 'app.contract'), contract);
     const record = JSON.parse(result.stdout);
     let digest = record.receipt.input.inputs_sha256;
     for (const [file, source] of [['index.mjs', 'export function implementation(){return {load:()=>"yo"}}'],
@@ -948,6 +1140,28 @@ test('a reader grants same-origin workers only with an inventoried app worker', 
     delete record.result.reader_worker;
     writeFileSync(out+'.json',JSON.stringify(record));
     expect(() => staticPublication(out)).toThrow('Invalid recorded policy');
+
+    for (const surface of [false, true]) {
+      const shell = join(app, 'shell-' + surface);
+      writeFileSync(join(app, 'app.contract'), `routes nav:
+  home "/"
+    note "/notes/:id"
+component App:
+  resource content = load() as shape string
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      text content
+${surface ? '      remote-surface testId="slot":\n        text "Slot"' : ''}
+`);
+      const built = build('work.mjs', shell, {web_routes:{client_shell:true}});
+      expect(built.exitCode, built.stdout.toString().slice(0,850)).toBe(0);
+      writeFileSync(shell + '.json', built.stdout);
+      const {found} = await staticPublication(shell)('/');
+      expect(found.policy).toContain("worker-src 'self';");
+      expect(found.policy).not.toContain("'wasm-unsafe-eval'");
+    }
   } finally { rmSync(app,{recursive:true,force:true}); }
 },30000);
 
@@ -1069,103 +1283,191 @@ component App:
   }
 });
 
-test('a routed live reader does not enable event streams', () => {
+test('an app with a route session refuses an event stream', () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-routed-stream-'));
   try {
     writeFileSync(join(app, 'app.json'), readFileSync(join(fixture, 'app.json')));
     const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-    writeFileSync(join(app, 'app.contract'), 'routes nav:\n  home "/"\n\n' + source);
+    writeFileSync(join(app, 'app.contract'), 'routes nav:\n  home "/"\n  reply "/:id"\n\n' + source);
     const checked = Bun.spawnSync([cli, 'check', 'web', 'app.contract', '--json'], {cwd: app});
     expect(checked.exitCode).toBe(1);
-    expect(checked.stdout.toString()).toContain('Live replies require a standalone web entry');
+    expect(checked.stdout.toString()).toContain('The event stream `event` cannot stay connected');
   } finally {
     rmSync(app, {recursive: true, force: true});
   }
 });
 
-for (const shell of [true, false]) test('a late transcript cannot replace the active visit across Back and Forward, shell=' + shell, async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-routed-visits-'));
-  const out = join(app, 'site');
+for (const own of [false, true]) for (const dev of [false, true]) test(`typing costs the same after a refresh brings equal rows own=${own} dev=${dev}`, async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-equal-rows-')), out = join(app, 'site');
   let browser;
-  const held = Promise.withResolvers();
   try {
-    const config = JSON.parse(readFileSync('apps/hello/app.json', 'utf8'));
-    writeFileSync(join(app, 'app.json'), JSON.stringify({...config, web_live_markdown: true, ...(shell ? {web_routes: {client_shell: true}} : {})}));
-    writeFileSync(join(app, 'app.contract'), `routes nav:
-  home "/"
-    detail "/other"
-type Message = { id: string, text: string }
-type Feed = { entries: Message[] }
-source feed(room: string) -> Feed:
-  origin serving
-  url "/feed/{room}"
-  method "GET"
-component App:
-  resource replies = feed(top(nav).name) as shape Feed else empty()
-  action visit:
-    nav = push(nav, "/other")
-  view:
-    main:
-      button "Visit" press=visit
-      text top(nav).name testId="room"
-      for entry in replies.entries key=entry.id:
-        text entry.text markup="markdown" testId="reply"
+    writeFileSync(join(app, 'app.json'), '{"app":{"id":"dev.exact.rows","name":"Rows"}}');
+    // The app's own answer has its records at their ids, and nothing at 0.
+    const length = own ? 51 : 50;
+    if (own) writeFileSync(join(app, 'app.ts'), `export const listRows = (turn: number) => {
+  const rows: {id: string, name: string}[] = [];
+  for (let id = 1; id <= 50; id++) rows[id] = {id: String(id), name: 'Row ' + id};
+  return rows;
+};
 `);
-    const result = Bun.spawnSync([cli, '--static-web', 'build', '.', '--out', out, '--json'], {cwd:app});
-    expect(result.exitCode, result.stdout.toString().slice(0, 1200)).toBe(0);
-    writeFileSync(out + '.json', result.stdout);
+    writeFileSync(join(app, 'app.contract'), `type Row = { id: string, name: string }
+${own ? '' : `source listRows(turn: number) -> Row[]:
+  url "https://rows.example/rows?turn={turn}"
+`}
+component App:
+  state query = ""
+  state turn = 0
+  resource rows = listRows(turn) as shape Row[]
+  derive found = rows.filter(row => row.name.includes(query))
+  action typed(value: string):
+    query = value
+  action again:
+    turn = turn + 1
+  view:
+    column:
+      input value=query input=typed aria-label="Find"
+      button "Again" press=again
+      text \`\${pending(rows) ? "asking" : failed(rows) ? "failed" : "answer"} \${turn}: \${found.length} of \${rows.length}\` testId="status"
+      for row in found key=row.id:
+        text row.name
+`);
+    const built = Bun.spawnSync([cli, '--static-web', 'build', app, ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1200)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
     const serve = staticPublication(out);
     browser = await suiteBrowser();
-    const page = await browser.newPage();
+    const page = await browser.newPage(), errors = [];
     page.setDefaultTimeout(4500);
-    const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    let first = true;
-    const started = Promise.withResolvers();
-    const finished = Promise.withResolvers();
-    await page.route('https://transcript.example/**', async route => {
-      const path = new URL(route.request().url()).pathname;
-      if (path.startsWith('/feed/')) {
-        const delay = path === '/feed/home' && first;
-        if (delay) {
-          first = false;
-          started.resolve();
-          await held.promise;
-        }
-        const text = delay ? 'stale' : path.slice('/feed/'.length);
-        try {
-          await route.fulfill({json:{entries:[{id:'same',text:'**' + text + '**'}]}});
-        } finally {
-          if (delay) finished.resolve();
-        }
-        return;
-      }
-      const {found} = await serve(path);
-      if (!found) return route.abort();
-      const headers = {'Content-Type':found.policy?'text/html; charset=utf-8':'text/javascript'};
-      if (found.policy) headers['Content-Security-Policy'] = found.policy;
-      await route.fulfill({body:found.body,headers});
+    // A comparison by content asks this of each pair of values that are not the same object.
+    await page.addInitScript(() => {
+      const isArray = Array.isArray;
+      window.looks = 0;
+      Array.isArray = value => { looks++; return isArray(value); };
     });
-    await page.goto('https://transcript.example/');
-    await started.promise;
-    const show = async (name, path) => {
-      await page.waitForURL('https://transcript.example' + path);
-      await page.getByTestId('reply').locator('span').filter({hasText:name}).first().waitFor();
-      expect(await page.getByTestId('room').textContent()).toBe(name);
-      expect(await page.getByTestId('reply').allTextContents()).toEqual([name]);
-    };
-    await page.getByRole('button',{name:'Visit'}).click();
-    await show('detail','/other');
-    held.resolve();
-    await finished.promise;
-    await show('detail','/other');
-    await page.goBack();
-    await show('home','/');
-    await page.goForward();
-    await show('detail','/other');
+    await page.route('https://rows.example/**', async route => {
+      const {pathname} = new URL(route.request().url());
+      if (pathname === '/rows') return route.fulfill({json: Array.from({length: 50}, (_, id) => ({id: String(id), name: 'Row ' + id}))});
+      const {found} = await serve(pathname);
+      if (!found) return route.abort();
+      await route.fulfill({body: found.body, headers: {'Content-Type': pathname === '/' ? 'text/html; charset=utf-8' : 'text/javascript'}});
+    });
+    await page.goto('https://rows.example/');
+    const status = page.getByTestId('status');
+    await status.filter({hasText: `answer 0: 50 of ${length}`}).waitFor();
+    const typing = () => page.getByLabel('Find').evaluate(field => ['R', ''].map(text => {
+      looks = 0;
+      field.value = text;
+      field.dispatchEvent(new InputEvent('input', {bubbles: true}));
+      return looks;
+    }));
+    const first = await typing();
+    await page.getByRole('button', {name: 'Again'}).click();
+    await status.filter({hasText: `answer 1: 50 of ${length}`}).waitFor();
+    expect(await typing()).toEqual(first);
     expect(errors).toEqual([]);
   } finally {
-    held.resolve();
+    await browser?.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
+test('a stream ends in the same state in `exact test` and on the page',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-stream-ends-'));
+  const out=join(app,'site');
+  // [case, end callback refuses, events, [status, current, atEnd, seen]]
+  const cases=[
+    ['close first',false,[],['ready','placeholder','placeholder','']],
+    ['close',false,['a'],['ready','current','current','a']],
+    ['refused end',true,['a'],['failed','current','none','a']],
+    ['refused end first',true,[],['failed','placeholder','none','']],
+    ['refused event',false,['a','zero'],['failed','current','current','a']],
+    ['both refused',true,['a','zero'],['failed','current','none','a']],
+  ];
+  const ids=['status','current','atEnd','seen'];
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Ends',app:{id:'dev.exact.ends',name:'Ends'},
+      event_streams:{message:{on_event:'received',on_end:'ended'}}}));
+    // `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
+    writeFileSync(join(app,'app.contract'),`type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component Chat:
+  state divisor = 1
+  state ratio = 1
+  state seen = ""
+  state atEnd = "none"
+  resource message = chat() as shape Message else empty()
+  derive share = 10 / ratio
+  action received:
+    seen = seen + message.text
+    ratio = message.text == "zero" ? 0 : 1
+  action ended:
+    atEnd = current(message) ? "current" : "placeholder"
+    ratio = divisor
+  action breakEnd:
+    divisor = 0
+  action again:
+    refresh message
+  view:
+    column:
+      text (failed(message) ? "failed" : pending(message) ? "waiting" : "ready") testId="status"
+      text (current(message) ? "current" : "placeholder") testId="current"
+      text atEnd testId="atEnd"
+      text seen testId="seen"
+      text share testId="share"
+      button "Break" press=breakEnd testId="break"
+      button "Again" press=again testId="again"
+`);
+    writeFileSync(join(app,'app.test.contract'),cases.map(([name,broken,events,want])=>[
+      `test "${name}":`,
+      `  answer events "message" with [${events.map(text=>`at 1 {"text":"${text}"}`).join(', ')}] close at 2`,
+      ...broken?['  tap "break"']:[],
+      '  clock +2',
+      ...ids.map((id,i)=>`  expect text "${id}" == "${want[i]}"`),
+    ].join('\n')+'\n').join(''));
+    const tested=Bun.spawnSync([cli,'test',app]);
+    expect(tested.stdout.toString()).toContain(`${cases.length} tests, 0 failed`);
+
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,700)).toBe(0);
+    browser=await suiteBrowser();
+    for(const [name,broken,events,want] of cases){
+      const page=await browser.newPage();
+      await page.route('https://ends.example/',route=>route.fulfill({path:join(out,'index.html')}));
+      await page.addInitScript(()=>{
+        globalThis.fetch=async()=>new Response(new ReadableStream({start(control){
+          globalThis.play=(texts,open)=>{
+            for(const text of texts)control.enqueue(new TextEncoder().encode('data: '+JSON.stringify({text})+'\n\n'));
+            if(!open)control.close();
+          };
+        }}),{headers:{'Content-Type':'text/event-stream'}});
+      });
+      await page.goto('https://ends.example/');
+      await until(()=>page.evaluate(()=>!!globalThis.play),'subscription');
+      if(broken)await page.getByTestId('break').click();
+      await page.evaluate(texts=>play(texts),events);
+      let shown;
+      await until(async()=>{
+        shown=await Promise.all(ids.map(id=>page.getByTestId(id).textContent()));
+        return shown.join()===want.join();
+      },name+' end').catch(()=>{});
+      expect(shown,name).toEqual(want);
+      if(name==='close first'){
+        // An event is current while its stream is open, and when the next one brings none.
+        for(const texts of [['a'],[]]){
+          await page.evaluate(()=>{delete globalThis.play;});
+          await page.getByTestId('again').click();
+          await until(()=>page.evaluate(()=>!!globalThis.play),'another subscription');
+          await page.evaluate(texts=>play(texts,texts.length),texts);
+          await until(async()=>await page.getByTestId('status').textContent()==='ready','another end');
+          expect(await page.getByTestId('current').textContent()).toBe('current');
+        }
+      }
+      await page.close();
+    }
+  }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
   }

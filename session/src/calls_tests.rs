@@ -148,6 +148,53 @@ fn reopen_asks_nothing(seed: Option<Seed>) -> Checked {
     Ok(())
 }
 
+/// A source that wakes has its mounted resources read again, and a reopen after the
+/// wake asks the same calls under the same tickets.
+#[test]
+#[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
+fn caltrain_reopen_replays_a_wake_of_the_source() {
+    let mut state = caltrain(None);
+    state.handle(Op::Open("/".into())).unwrap();
+    answer(&mut state);
+    let before = calls(&mut state).len();
+    state.reread();
+    let asked = answer(&mut state);
+    assert!(asked >= 5, "the wake asked {asked}");
+    let listed = calls(&mut state);
+    assert_eq!(listed.len(), before + asked);
+    let woken = state.checkpoint();
+    let change = node(&mut state, "change-station").unwrap();
+    input(&mut state, Event::Press { node: change }).unwrap();
+    answer(&mut state);
+    state.handle(Op::Reopen(woken.clone())).unwrap();
+    assert_eq!(state.checkpoint(), woken);
+    assert!(state.take_asked().is_empty());
+    let tickets = |calls: Vec<Called>| calls.iter().map(|c| c.ticket).collect::<Vec<_>>();
+    assert_eq!(tickets(calls(&mut state)), tickets(listed));
+}
+
+/// A checkpoint from before a wake reopens the state from before it, whether or not the
+/// calls of the wake were answered.
+#[test]
+#[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
+fn caltrain_reopen_before_a_wake_leaves_the_wake_out() {
+    for answered in [false, true] {
+        let mut state = caltrain(None);
+        state.handle(Op::Open("/".into())).unwrap();
+        answer(&mut state);
+        let (home, before) = (state.checkpoint(), calls(&mut state).len());
+        state.reread();
+        assert_ne!(state.checkpoint(), home, "answered: {answered}");
+        if answered {
+            assert!(answer(&mut state) >= 5);
+        }
+        state.handle(Op::Reopen(home.clone())).unwrap();
+        assert_eq!(state.checkpoint(), home);
+        assert_eq!(calls(&mut state).len(), before, "answered: {answered}");
+        assert!(state.take_asked().is_empty());
+    }
+}
+
 /// On the station picker, `search` asked for "m", then "", then "m": the first answer comes
 /// after it was cancelled and is neither delivered nor journaled, and the third, equal to
 /// the first, is listed apart under a ticket of its own.
@@ -280,7 +327,7 @@ fn by_plan(plain: &CoreEngine, _: &Path) -> bool {
 }
 
 /// Hello and notes have no app source: their sessions build the engine without calls and
-/// ask for no carrier, though each has a `data` directory.
+/// ask for no carrier, though notes has a `data` directory.
 fn no_carrier_without_app_sources(tag: &str, calls: fn(&CoreEngine, &Path) -> bool) -> Checked {
     for name in ["hello", "notes"] {
         let (carrying, asked) = counted();
@@ -304,17 +351,18 @@ fn an_app_without_app_sources_starts_no_carrier() {
 fn seeded_a_carrier_started_for_an_app_with_no_app_source() {
     let by_crate = |_: &CoreEngine, app: &Path| app.join("data").is_dir();
     let refused = no_carrier_without_app_sources("crate", by_crate).unwrap_err();
-    assert_eq!(refused, "hello asked for a carrier");
+    assert_eq!(refused, "notes asked for a carrier");
 }
 
-/// Caltrain without its data crate: the open passes, and each call fails naming its source
-/// and the fix, through the carrier `exact-session` builds.
+/// Caltrain without its data crate and its own `app.rs`: the open passes, and each call fails
+/// naming its source and the fix, through the carrier `exact-session` builds.
 fn unanswered_names_its_source(tag: &str, calls: fn(&CoreEngine, &Path) -> bool) -> Checked {
     let pid = std::process::id();
     let copy = std::env::temp_dir().join(format!("exact-caltrain-nodata-{tag}-{pid}"));
     let _ = std::fs::remove_dir_all(&copy);
     crate::copy_app(&app("caltrain"), &copy).map_err(|e| e.to_string())?;
     std::fs::remove_dir_all(copy.join("data")).map_err(|e| e.to_string())?;
+    std::fs::remove_file(copy.join("app.rs")).map_err(|e| e.to_string())?;
     let named = format!("nodata-{tag}");
     let (opened, listed) = opened(&copy, &named, crate::built_carrier(), calls);
     let _ = std::fs::remove_dir_all(&copy);
@@ -338,9 +386,12 @@ fn caltrain_call_no_carrier_answers_fails_naming_its_source_and_the_fix() {
 
 #[test]
 #[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
-fn caltrain_seeded_a_failed_call_reported_as_a_commit_refusal_with_no_source_named() {
+fn caltrain_seeded_a_session_without_a_carrier_does_not_name_the_fix() {
     let refused = unanswered_names_its_source("plain", |_, _| false).unwrap_err();
-    assert!(refused.contains("CommitRefused"), "{refused}");
+    assert!(
+        refused.contains("no app carrier is configured"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -540,4 +591,46 @@ fn a_cancelled_carrier_return_leaves_the_journal_and_can_settle_a_restored_relea
         other.ticket,
         carrier.answer(&other.source, &other.args)
     ));
+}
+
+/// A replay can issue a withheld call's ticket again.
+#[test]
+fn a_reopen_forgets_the_withheld_calls_it_drops() {
+    let mut state = caltrain(None);
+    state.handle(Op::Open("/".into())).unwrap();
+    answer(&mut state);
+    let change = node(&mut state, "change-station").unwrap();
+    input(&mut state, Event::Press { node: change }).unwrap();
+    answer(&mut state);
+    let checkpoint = state.checkpoint();
+    let search = |state: &mut State<CoreEngine>| {
+        let node = node(state, "station-search").unwrap();
+        let text = "m".into();
+        input(state, Event::Text { node, text }).unwrap();
+        let [call] = state.take_asked().try_into().ok().expect("one search");
+        call.ticket
+    };
+    let first = search(&mut state);
+    state.withhold(first);
+    assert!(!state.waiting_for_calls());
+    state.handle(Op::Reopen(checkpoint)).unwrap();
+    assert_eq!(search(&mut state), first);
+    assert!(state.waiting_for_calls());
+}
+
+#[test]
+fn burst_holds_a_ready_carrier_answer_until_the_data_wait() {
+    let mut state = caltrain(None);
+    let faults = crate::test_faults::Faults::default();
+    state.enable_test_work(&faults.lock());
+    state.handle(Op::Open("/".into())).unwrap();
+    let call = state.take_asked().pop().unwrap();
+    state.handle(Op::TestBurst).unwrap();
+    let reply = Adapter(caltrain_data::Caltrain).answer(&call.source, &call.args);
+    let before = state.turns();
+    assert!(!state.called(call.epoch, call.ticket, reply));
+    assert_eq!(state.turns(), before);
+    state.release_data(&crate::api::Until::TestData, &faults);
+    assert_eq!(state.turns(), before + 1);
+    assert!(!state.test_live(call.ticket));
 }

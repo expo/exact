@@ -8,7 +8,6 @@
 [routes_source]
 # Cache scopes and publication depth compose with retained visit state (LLP 1172.011 E16).
 # +1 formats the timer guard: a timer input already owns its transaction.
-# +1: the helper-ceiling test binds its two plans to the facts each lowering reads once.
 # +1 carries the document’s mounted shadow selection into routed lowering.
 # The guarded history lookup and confirmation-only retirement add 65 lines.
 # The forward snapshot lookup, scalar template selection and retained seed add 51 lines.
@@ -50,10 +49,8 @@
 # Literal hint resolution and precommit demand share the existing route session.
 # Locating the first sensitive field for the build note adds 28 lines.
 # The fixed focus template drops its frame walk on plans without visit frames and checks its four anchors.
-# Three test lines assemble the publisher's actual focus source before seeding its hooks.
-# The route source includes the extracted test module.
-# The route source includes the nested-key, continuation and live-stack selection checks.
-# The pinned formatter expands the single-stack witness by two lines.
+# The test module `routes_tests.rs` is not counted, as in the piece table. A new route test
+# takes no room from the code (-720 lines, and the limit fell by the same number).
 # Sharing task and frame placement adds three route source lines.
 # Split-list frame selection and the router-store fact add three source lines.
 # The combined release heading spelling uses four lines to share the scroll selection.
@@ -79,5 +76,34 @@
 # The typed URL codec replaces route-url.js and handles redirects and guards (+813).
 # Session, focus, capture and receipt handling add 265 lines of browser code.
 # Address checks, publication and retained visit placement add 258 Rust lines.
-# Route tests cover template hooks, split publication and scroller selection (+310).
-lines = 5999
+# The links that can miss every route are found at publication and marked on the page (+167).
+# Page slides add a script, a stylesheet and their emission (+127).
+# An action refuses a number from arithmetic that is not finite before a visit stores it (+32 lines).
+# The end of a composition carries text that the address check follows (+1 line).
+# A box can keep its place out of Back and Forward, and any other word for it is refused (+40 lines).
+# A session places the window for a page that scrolls the document, under its pinned header (+52 lines).
+# Loops over visits are found under any key, and parentless routes beside the first root (+24 lines).
+# A sign-out makes every window ask the guards' sources again, once its request has ended (+79 lines).
+# A guard is asked at the end of a turn, opens its page in the tab the author chose, and keeps its
+# document transparent until then (+24 lines).
+# A route guard lets one page cover another, as an action does (+2 lines).
+# A link to a page whose view is left out loads its document (+1 line).
+# A return restores each scroll box of a repeated view by its key (+25 lines).
+# The address check names the function that reads what a scroller holds (+1 line).
+# A shared element moves between two sliding pages, with a second transition for a push (+139 lines).
+# A client shell fades between two pages, with its script, its styles and the place of the window (+50 lines).
+# Long lists of scroll boxes test one key prefix before the selectors under it (+23 lines).
+# A fragment without the split runtime chooses its own scroll code (+1 line).
+# A split divider leaves keyboard shortcuts alone, and a list keeps marked text (+2 lines).
+# Back focuses the opener before the browser confirms it, and an open dialog keeps focus (+41 lines).
+# Back keeps the keyboard, the lower sheets and untouched panes as they were (+27 lines).
+# Shared lists and searches choose between more forms of an expression (+12 lines).
+# A link whose address is refused leaves its row without a link (+37 lines).
+# A tab declares peer paths that can open first, and an address can open in the current tab (+43 lines).
+# Shared buttons pair values with actions, and field events reach handlers around slots (+49 lines).
+# An action replaces a visit under the current page, and Back opens the page in its place (+44 lines).
+# Back reaches a visit whose address a save replaced from a screen above it (+38 lines).
+# A control with autofocus takes focus when its page or its row mounts (+9 lines).
+# A refused replace keeps the other writes of its action (+26 lines).
+# Changes land side by side, so the limit keeps room for about thirty lines.
+lines = 6318

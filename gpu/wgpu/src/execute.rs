@@ -1,70 +1,87 @@
-use crate::{WgpuDevice, convert as cv};
+use crate::{WgpuDevice, convert as cv, submit::error_scopes};
 use exact_gpu_device::*;
-use std::num::NonZeroU64;
 #[cfg(not(target_arch = "wasm32"))]
 use std::task::{Context, Poll, Waker};
-pub(crate) const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
+use std::{
+    borrow::Cow,
+    num::NonZeroU64,
+    sync::{Arc, OnceLock},
+};
+const TIMESTAMP_SLOTS: usize = 8;
+const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
 
-/// Per-frame GPU timestamp query set and staging readback buffers.
+enum Completion {
+    #[cfg(not(target_arch = "wasm32"))]
+    Sampled,
+    Mapped(bool),
+}
+
+struct TimestampMap {
+    generation: u32,
+    submission: SubmissionId,
+    ready: Arc<OnceLock<Completion>>,
+}
+
+/// One submission owns the slot until poll consumes its map result and unmaps it.
 pub(crate) struct FrameTimestamps {
-    pub(crate) set: wgpu::QuerySet,
+    set: wgpu::QuerySet,
     resolve_buf: wgpu::Buffer,
     read_buf: wgpu::Buffer,
-    capacity: u32,
+    mapping: Option<TimestampMap>,
     passes: Vec<u32>,
-    overflow: Vec<u32>,
 }
 
 impl FrameTimestamps {
-    pub(crate) fn new(raw: &wgpu::Device, pass_count: u32) -> Self {
-        let count = pass_count.min(MAX_TIMESTAMP_PASSES as u32);
+    fn new(raw: &wgpu::Device) -> Self {
+        let count = MAX_TIMESTAMP_PASSES as u32;
         let bytes = u64::from(count) * 16;
         let set = raw.create_query_set(&wgpu::QuerySetDescriptor {
             label: None,
             ty: wgpu::QueryType::Timestamp,
             count: count * 2,
         });
-        let resolve_buf = raw.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: bytes,
-            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let read_buf = raw.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = |usage| {
+            raw.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as Usage;
         Self {
             set,
-            resolve_buf,
-            read_buf,
-            capacity: count,
+            resolve_buf: buffer(Usage::QUERY_RESOLVE | Usage::COPY_SRC),
+            read_buf: buffer(Usage::COPY_DST | Usage::MAP_READ),
+            mapping: None,
             passes: Vec::with_capacity(count as usize),
-            overflow: Vec::new(),
         }
     }
 
-    pub(crate) fn alloc(&mut self, pass: u32) -> Option<u32> {
-        let slot = self.passes.len() as u32;
-        if slot >= self.capacity {
-            self.overflow.push(pass);
-            return None;
-        }
+    pub(crate) fn alloc(&mut self, pass: u32) -> Option<(&wgpu::QuerySet, u32)> {
+        let slot = self.passes.len();
         self.passes.push(pass);
-        Some(slot)
+        (slot < MAX_TIMESTAMP_PASSES).then_some((&self.set, slot as u32))
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.passes.is_empty()
+    pub(crate) fn pending(&self) -> bool {
+        self.mapping.is_some()
+    }
+
+    fn query_count(&self) -> u32 {
+        self.passes.len().min(MAX_TIMESTAMP_PASSES) as u32 * 2
+    }
+
+    fn map(&self, ready: Arc<OnceLock<Completion>>) {
+        let bytes = u64::from(self.query_count()) * 8;
+        self.read_buf
+            .map_async(wgpu::MapMode::Read, ..bytes, move |result| {
+                let _ = ready.set(Completion::Mapped(result.is_ok()));
+            });
     }
 
     pub(crate) fn encode_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        let query_count = (self.passes.len() as u32) * 2;
-        if query_count == 0 {
-            return;
-        }
+        let query_count = self.query_count();
         encoder.resolve_query_set(&self.set, 0..query_count, &self.resolve_buf, 0);
         encoder.copy_buffer_to_buffer(
             &self.resolve_buf,
@@ -78,7 +95,16 @@ impl FrameTimestamps {
 
 /// Converts a pair of hardware timestamp counter ticks `(start, end)` and the queue's
 /// `period_ns` (nanoseconds per tick) into an elapsed pass duration in nanoseconds.
-pub(crate) fn ticks_to_nanos(start: u64, end: u64, period_ns: f32) -> Option<u64> {
+pub(crate) fn ticks_to_nanos(
+    backend: wgpu::Backend,
+    start: u64,
+    end: u64,
+    period_ns: f32,
+) -> Option<u64> {
+    // Metal writes MTLCounterErrorValue into each sample it cannot resolve.
+    if backend == wgpu::Backend::Metal && (start == u64::MAX || end == u64::MAX) {
+        return None;
+    }
     if !period_ns.is_finite() || period_ns <= 0.0 {
         return None;
     }
@@ -163,69 +189,170 @@ pub(crate) fn diagnostic(
     Some(reason)
 }
 
-impl WgpuDevice {
-    pub(crate) fn map_timestamps(&self, ts: FrameTimestamps) {
-        if ts.passes.is_empty() {
-            return;
+/// The WGSL for a device without early depth tests. Blanks keep each offset, so
+/// a diagnostic still points into the authored text.
+/// Anything but a known mode stays for the compiler to refuse, as other devices do.
+pub(crate) fn without_early_depth(source: &str) -> Cow<'_, str> {
+    const NAME: &str = "early_depth_test";
+    let mut out = Cow::Borrowed(source);
+    for (at, _) in source.match_indices(NAME) {
+        let Some(start) = source[..at].trim_end().strip_suffix('@').map(str::len) else {
+            continue;
+        };
+        let arguments = source[at + NAME.len()..].trim_start().strip_prefix('(');
+        let Some((mode, rest)) = arguments.and_then(|text| text.split_once(')')) else {
+            continue;
+        };
+        let end = source.len() - rest.len();
+        let known = ["force", "less_equal", "greater_equal", "unchanged"].contains(&mode.trim());
+        if known && source[start..end].is_ascii() {
+            let blank: String = source[start..end]
+                .bytes()
+                .map(|b| if b == b'\n' { '\n' } else { ' ' })
+                .collect();
+            out.to_mut().replace_range(start..end, &blank);
         }
-        let tx = self.tx.clone();
+    }
+    out
+}
+
+impl WgpuDevice {
+    /// Whether the device honours `@early_depth_test`, which it otherwise drops.
+    /// The answer can change when `recover_device` finds another adapter.
+    pub fn early_depth_tests(&self) -> bool {
+        let features = self.raw.features();
+        features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
+    }
+
+    /// Read the pool without polling. A retired slot no longer counts toward capacity.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn timestamp_pool(&self) -> Option<TimestampPool> {
+        self.capabilities()
+            .has(Capability::TimestampQueries)
+            .then(|| TimestampPool {
+                busy_slots: self.timestamps.iter().filter(|ts| ts.pending()).count(),
+                slot_capacity: self.timestamps.len(),
+                completed_submission: self.completed_timestamp,
+            })
+    }
+
+    // Metal can lose the device if it cannot allocate another counter sample
+    // buffer. Reserve the whole pool while the host can still retry untimed.
+    pub(crate) async fn reserve_timestamps(&mut self) -> Result<(), String> {
+        let guards = error_scopes(&self.raw);
+        let slots = (0..TIMESTAMP_SLOTS)
+            .map(|_| FrameTimestamps::new(&self.raw))
+            .collect();
+        for scope in guards.map(wgpu::ErrorScopeGuard::pop) {
+            if let Some(e) = scope.await {
+                return Err(format!(
+                    "timestamp allocation failed: {e}; fix: retry without timestamps"
+                ));
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.raw.poll(wgpu::PollType::Poll).map_err(|e| {
+            format!("timestamp allocation failed: {e}; fix: retry without timestamps")
+        })?;
+        if self.loss_signal.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("device lost reserving timestamps; fix: retry without timestamps".into());
+        }
+        self.timestamps = slots;
+        Ok(())
+    }
+
+    pub(crate) fn map_timestamps(&mut self, mut ts: FrameTimestamps) {
+        let ready = Arc::new(OnceLock::new());
+        ts.mapping = Some(TimestampMap {
+            generation: self.generation(),
+            submission: self.current,
+            ready: ready.clone(),
+        });
+        // On Metal, resolving before completion can return the previous
+        // submission's final samples. Defer the resolve without blocking draws.
+        match self.adapter.backend {
+            #[cfg(not(target_arch = "wasm32"))]
+            wgpu::Backend::Metal => self.queue.on_submitted_work_done(move || {
+                let _ = ready.set(Completion::Sampled);
+            }),
+            _ => ts.map(ready),
+        }
+        self.timestamps.push(ts);
+    }
+
+    pub(crate) fn poll_timestamps(&mut self) {
         let generation = self.generation();
-        let submission = self.current;
-        let period_ns = self.queue.get_timestamp_period();
-        let passes = ts.passes;
-        let overflow = ts.overflow;
-        let mapped = ts.read_buf.clone();
-        let pending = self.readbacks.clone();
-        pending.fetch_add(1, std::sync::atomic::Ordering::Release);
-        ts.read_buf.map_async(wgpu::MapMode::Read, .., move |result| {
-            match result {
-                Ok(()) => {
-                    let data = mapped
-                        .get_mapped_range(..)
-                        .expect("completed mapping owns the whole timestamp buffer");
-                    for (slot, pass) in passes.into_iter().enumerate() {
-                        let base = slot * 16;
-                        let start = u64::from_le_bytes(
-                            data[base..base + 8].try_into().expect("start tick bytes"),
-                        );
-                        let end = u64::from_le_bytes(
-                            data[base + 8..base + 16]
-                                .try_into()
-                                .expect("end tick bytes"),
-                        );
-                        tx.send(Reply {
-                            submission,
-                            generation,
-                            body: ReplyBody::PassTime {
-                                pass,
-                                nanos: ticks_to_nanos(start, end, period_ns),
-                            },
-                        });
+        self.timestamps.retain_mut(|ts| {
+            let Some(map) = &ts.mapping else { return true };
+            let current = map.generation == generation
+                && !self.lost
+                && !self.loss_signal.load(std::sync::atomic::Ordering::Relaxed);
+            let Some(completion) = map.ready.get() else {
+                return true;
+            };
+            // Metal signals queue completion before resolve. Elsewhere a successful
+            // map proves completion. A failed map alone proves neither.
+            #[cfg(not(target_arch = "wasm32"))]
+            if current && !matches!(completion, Completion::Mapped(false)) {
+                self.completed_timestamp = self.completed_timestamp.max(Some(map.submission.0));
+            }
+            let mapped = match completion {
+                #[cfg(not(target_arch = "wasm32"))]
+                Completion::Sampled => {
+                    if !current {
+                        ts.mapping = None;
+                        ts.passes.clear();
+                        return true;
                     }
-                    drop(data);
-                    mapped.unmap();
-                    for pass in overflow {
-                        tx.send(Reply {
-                            submission,
-                            generation,
-                            body: ReplyBody::PassTime { pass, nanos: None },
-                        });
+                    let guards = error_scopes(&self.raw);
+                    let mut encoder = self.raw.create_command_encoder(&Default::default());
+                    ts.encode_resolve(&mut encoder);
+                    self.queue.submit([encoder.finish()]);
+                    if self.loss_signal.load(std::sync::atomic::Ordering::Relaxed) {
+                        return false;
                     }
+                    let ready = Arc::new(OnceLock::new());
+                    ts.map(ready.clone());
+                    let errors = guards.map(|s| crate::submit::poll_native_error(s.pop()));
+                    if errors.iter().all(Option::is_none) {
+                        ts.mapping = Some(TimestampMap { ready, ..*map });
+                        return true;
+                    }
+                    // A rejected resolve leaves old bytes in the readback buffer.
+                    false
                 }
-                Err(e) => {
-                    tx.send(Reply {
-                        submission,
+                Completion::Mapped(ok) => *ok,
+            };
+            if current {
+                let bytes = u64::from(ts.query_count()) * 8;
+                let data = if mapped {
+                    ts.read_buf.get_mapped_range(..bytes).ok()
+                } else {
+                    None
+                };
+                let period = self.queue.get_timestamp_period();
+                for (slot, &pass) in ts.passes.iter().enumerate() {
+                    let nanos = data.as_ref().and_then(|data| {
+                        let pair = data.get(slot * 16..slot * 16 + 16)?;
+                        let start = u64::from_le_bytes(pair[..8].try_into().ok()?);
+                        let end = u64::from_le_bytes(pair[8..].try_into().ok()?);
+                        ticks_to_nanos(self.adapter.backend, start, end, period)
+                    });
+                    self.replies.push(Reply {
                         generation,
-                        body: ReplyBody::Fault {
-                            command_index: None,
-                            reason: format!(
-                                "timestamp readback mapping: {e}; fix: resubmit after device recovery"
-                            ),
-                        },
+                        submission: map.submission,
+                        body: ReplyBody::PassTime { pass, nanos },
                     });
                 }
             }
-            pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            // Only a confirmed mapping can be read, unmapped and reused.
+            if !mapped {
+                return false;
+            }
+            ts.read_buf.unmap();
+            ts.passes.clear();
+            ts.mapping = None;
+            true
         });
     }
 
@@ -245,9 +372,14 @@ impl WgpuDevice {
 
     fn create_shader(&mut self, frame: &Frame, index: usize) {
         let (id, source) = self.shader_source(frame, index).expect("validated shader");
+        let source = if self.early_depth_tests() {
+            Cow::Borrowed(source)
+        } else {
+            without_early_depth(source)
+        };
         let module = self.raw.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(source),
         });
         self.resources.shaders.insert(id, module);
     }
@@ -267,6 +399,75 @@ impl WgpuDevice {
             return None;
         };
         diagnostic(id, source, info, origin)
+    }
+
+    pub(crate) fn copy_blocks(&self, encoder: &mut wgpu::CommandEncoder, command: &Command) {
+        use Command::*;
+        let (source, target, offset, pitch, region, layer, mip) = match command {
+            CopyBlocks { source, target } => {
+                let desc = &self.resources.textures[&target.index].1;
+                let region = Rect {
+                    x: 0,
+                    y: 0,
+                    width: desc.size.width,
+                    height: desc.size.height,
+                };
+                (
+                    source,
+                    target,
+                    0,
+                    desc.format.row_bytes(region.width) as u32,
+                    region,
+                    0,
+                    0,
+                )
+            }
+            CopyBlockRegion {
+                source,
+                target,
+                offset,
+                bytes_per_row,
+                region,
+                layer,
+                mip,
+            } => (
+                source,
+                target,
+                *offset,
+                *bytes_per_row,
+                region.clone(),
+                *layer,
+                *mip,
+            ),
+            _ => unreachable!("expected a compressed buffer copy"),
+        };
+        let (texture, desc) = &self.resources.textures[&target.index];
+        let (bw, bh) = desc.format.block_size();
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.resources.buffers[&source.index],
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset,
+                    bytes_per_row: Some(pitch),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d {
+                    x: region.x,
+                    y: region.y,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: region.width.next_multiple_of(bw),
+                height: region.height.next_multiple_of(bh),
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     pub(crate) fn command(&mut self, frame: &Frame, index: usize) -> Option<Presentation> {
@@ -296,7 +497,11 @@ impl WgpuDevice {
                         _ => 1,
                     },
                     sample_count: cv::samples(d.samples),
-                    dimension: wgpu::TextureDimension::D2,
+                    dimension: if d.shape() == TextureShape::Volume {
+                        wgpu::TextureDimension::D3
+                    } else {
+                        wgpu::TextureDimension::D2
+                    },
                     format: cv::format(d.format),
                     usage: cv::texture_usage(d.usage),
                     view_formats: &[],
@@ -308,7 +513,7 @@ impl WgpuDevice {
             CreateTextureView(h, t) => {
                 let (texture, d) = &self.resources.textures[&t.index];
                 // A view of an array is an array view, whatever its layer count.
-                let dimension = (d.layers > 0).then_some(wgpu::TextureViewDimension::D2Array);
+                let dimension = (d.layers > 0).then(|| cv::dimension(d.shape()));
                 #[cfg(debug_assertions)]
                 let dimension = dimension.filter(|_| self.seed_layers != 2);
                 let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -325,7 +530,7 @@ impl WgpuDevice {
             } => {
                 let (tex, d) = &self.resources.textures[&texture.index];
                 // A view of an array is an array view, whatever its layer count.
-                let dimension = (d.layers > 0).then_some(wgpu::TextureViewDimension::D2Array);
+                let dimension = (d.layers > 0).then(|| cv::dimension(d.shape()));
                 #[cfg(debug_assertions)]
                 let dimension = dimension.filter(|_| self.seed_layers != 2);
                 let view = tex.create_view(&wgpu::TextureViewDescriptor {
@@ -367,18 +572,21 @@ impl WgpuDevice {
                     }),
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            MultiDrawIndexedIndirectCount(..) | MultiDrawIndirectCount(..) => {
+                unreachable!("inside render pass")
+            }
             CreateShaderModule(..) => self.create_shader(frame, index),
             #[cfg(not(target_arch = "wasm32"))]
             CreateBakedShaderModule(..) => self.create_shader(frame, index),
-            CreateBindGroupLayout(h, entries) => {
-                self.resources.layouts.insert(
-                    h.index,
-                    self.raw
-                        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                            label: None,
-                            entries: &entries.iter().map(cv::binding).collect::<Vec<_>>(),
-                        }),
-                );
+            CreateBindGroupLayout(h, entries) => self.create_layout(h.index, entries, &[]),
+            #[cfg(not(target_arch = "wasm32"))]
+            CreateDynamicBindGroupLayout(h, entries, dynamic) => {
+                self.create_layout(h.index, entries, dynamic)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            SetBindGroupOffsets(..) | SetComputeBindGroupOffsets(..) => {
+                unreachable!("pass commands are executed together")
             }
             CreateBindGroup(h, layout, entries) => {
                 let entries: Vec<_> = entries
@@ -396,6 +604,13 @@ impl WgpuDevice {
                                     ),
                                 })
                             }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            BindingResource::TextureHeap8(_) => {
+                                unreachable!("native texture heap refused by check_limits")
+                            }
+                            BindingResource::TextureHeap(_) => {
+                                unreachable!("native texture heap refused by check_limits")
+                            }
                             BindingResource::Texture(h) => {
                                 wgpu::BindingResource::TextureView(&self.resources.views[&h.index])
                             }
@@ -405,19 +620,20 @@ impl WgpuDevice {
                         },
                     })
                     .collect();
-                self.resources.groups.insert(
-                    h.index,
-                    self.raw.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: None,
-                        layout: &self.resources.layouts[&layout.index],
-                        entries: &entries,
-                    }),
-                );
+                let (raw, count) = &self.resources.layouts[&layout.index];
+                let group = self.raw.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: raw,
+                    entries: &entries,
+                });
+                self.resources
+                    .groups
+                    .insert(h.index, (group, vec![0; *count].into_boxed_slice()));
             }
             CreatePipelineLayout(h, groups) => {
                 let groups: Vec<_> = groups
                     .iter()
-                    .map(|g| Some(&self.resources.layouts[&g.index]))
+                    .map(|g| Some(&self.resources.layouts[&g.index].0))
                     .collect();
                 self.resources.pipeline_layouts.insert(
                     h.index,
@@ -538,7 +754,9 @@ impl WgpuDevice {
                 size,
                 into,
             } => self.read_buffer(index, *buffer, *offset, *size, *into),
-            BeginRenderPass(_)
+            CopyBlocks { .. }
+            | CopyBlockRegion { .. }
+            | BeginRenderPass(_)
             | SetPipeline(_)
             | SetBindGroup(..)
             | SetVertexBuffer(..)
@@ -560,6 +778,31 @@ impl WgpuDevice {
         }
         None
     }
+    fn create_layout(&mut self, index: u32, entries: &[BindingLayout], dynamic: &[u32]) {
+        let entries = entries
+            .iter()
+            .map(|b| {
+                let mut entry = cv::binding(b);
+                if let wgpu::BindingType::Buffer {
+                    has_dynamic_offset, ..
+                } = &mut entry.ty
+                {
+                    *has_dynamic_offset = dynamic.binary_search(&b.binding).is_ok();
+                }
+                entry
+            })
+            .collect::<Vec<_>>();
+        let layout = self
+            .raw
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &entries,
+            });
+        self.resources
+            .layouts
+            .insert(index, (layout, dynamic.len()));
+    }
+
     fn pipeline(&mut self, frame: &Frame, h: Handle<RenderPipeline>, d: &PipelineDesc) {
         let p = build_render_pipeline(
             &self.raw,
@@ -587,7 +830,6 @@ impl WgpuDevice {
         d: &PassDesc,
         commands: &[Command],
         timestamp: Option<(&wgpu::QuerySet, u32)>,
-        deferred_pass_time: bool,
     ) {
         let colors: Vec<_> = d
             .colors
@@ -641,8 +883,13 @@ impl WgpuDevice {
                     Command::SetPipeline(h) => {
                         pass.set_pipeline(&self.resources.pipelines[&h.index])
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Command::SetBindGroupOffsets(slot, h, offsets) => {
+                        pass.set_bind_group(*slot, &self.resources.groups[&h.index].0, offsets);
+                    }
                     Command::SetBindGroup(slot, h) => {
-                        pass.set_bind_group(*slot, &self.resources.groups[&h.index], &[])
+                        let (group, zeros) = &self.resources.groups[&h.index];
+                        pass.set_bind_group(*slot, group, zeros.as_ref())
                     }
                     Command::SetVertexBuffer(slot, h, offset, size) => pass.set_vertex_buffer(
                         *slot,
@@ -674,18 +921,30 @@ impl WgpuDevice {
                     Command::DrawIndirect(h, o) => {
                         pass.draw_indirect(&self.resources.buffers[&h.index], *o)
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Command::MultiDrawIndirectCount(h, o, count, co, max) => pass
+                        .multi_draw_indirect_count(
+                            &self.resources.buffers[&h.index],
+                            *o,
+                            &self.resources.buffers[&count.index],
+                            *co,
+                            *max,
+                        ),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Command::MultiDrawIndexedIndirectCount(h, o, count, co, max) => pass
+                        .multi_draw_indexed_indirect_count(
+                            &self.resources.buffers[&h.index],
+                            *o,
+                            &self.resources.buffers[&count.index],
+                            *co,
+                            *max,
+                        ),
                     Command::DrawIndexedIndirect(h, o) => {
                         pass.draw_indexed_indirect(&self.resources.buffers[&h.index], *o)
                     }
                     _ => unreachable!("validated pass commands"),
                 }
             }
-        }
-        if !deferred_pass_time {
-            self.reply(ReplyBody::PassTime {
-                pass: d.pass,
-                nanos: None,
-            });
         }
     }
     /// Copies `texture`, as `d` describes it, to a buffer and replies its bytes as `id`.
@@ -712,7 +971,7 @@ impl WgpuDevice {
                 texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
-                aspect: if d.format == Format::Depth32Float {
+                aspect: if d.format.is_depth() {
                     wgpu::TextureAspect::DepthOnly
                 } else {
                     wgpu::TextureAspect::All
@@ -794,8 +1053,13 @@ impl WgpuDevice {
                 Command::SetComputePipeline(h) => {
                     pass.set_pipeline(&self.resources.compute_pipelines[&h.index]);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                Command::SetComputeBindGroupOffsets(slot, h, offsets) => {
+                    pass.set_bind_group(*slot, &self.resources.groups[&h.index].0, offsets);
+                }
                 Command::SetComputeBindGroup(slot, h) => {
-                    pass.set_bind_group(*slot, &self.resources.groups[&h.index], &[]);
+                    let (group, zeros) = &self.resources.groups[&h.index];
+                    pass.set_bind_group(*slot, group, zeros.as_ref());
                 }
                 Command::DispatchWorkgroups(x, y, z) => {
                     pass.dispatch_workgroups(*x, *y, *z);
@@ -998,3 +1262,7 @@ pub(crate) fn build_render_pipeline(
         cache: None,
     })
 }
+
+#[cfg(test)]
+#[path = "timestamp_tests.rs"]
+mod timestamp_tests;

@@ -141,3 +141,114 @@ component App:
         assert_eq!(scene.row::<Authored>(progress).unwrap().0.value, value);
     }
 }
+
+// A bar keeps its box while its value is `none`, and the host shows the activity indicator there.
+#[test]
+fn a_progress_bar_takes_a_value_that_can_be_none() {
+    let source = r#"
+type Batch = { done: number, total: number }
+component App:
+  state batch: Batch? = none
+  action load:
+    batch = some(Batch(done=1, total=4))
+  view:
+    column:
+      button "Load" testId="load" press=load
+      progress value=((batch?.done ?? 0) / max(1, batch?.total ?? 1)) testId="share"
+      progress value=(batch?.done) max=4 testId="count"
+      progress testId="spinner"
+"#;
+    let vp = Viewport {
+        width: 320.,
+        height: 480.,
+        font: 16.,
+    };
+    let mut engine = CoreEngine::new(contract::compile(source).unwrap(), 1, host(vp)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let ids = ["share", "count", "spinner"];
+    // The value each shows, if it has one, and its height.
+    let read = |engine: &mut CoreEngine, scene: &mut Snapshot| {
+        present(engine, scene);
+        ids.map(|id| {
+            let node = find(engine, id);
+            let row = scene.row::<Authored>(node).map(|row| row.0);
+            let valued = row.filter(|row| row.state & exact_scene::state::VALUED != 0);
+            (
+                valued.map(|row| row.value),
+                scene.item(node).unwrap().node.height,
+            )
+        })
+    };
+    let spinner = (None, 20.);
+    assert_eq!(
+        read(&mut engine, &mut scene),
+        [(Some(0), 16.), (None, 16.), spinner]
+    );
+    let node = find(&mut engine, "load");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let quarter = (Some(250_000), 16.);
+    assert_eq!(read(&mut engine, &mut scene), [quarter, quarter, spinner]);
+}
+
+// Each entry of the stack names the page it shows. Without the page the host cannot cover
+// the one below.
+#[test]
+fn two_routes_with_one_page_component_keep_a_page_for_each_visit() {
+    let source = r#"
+routes nav
+  home "/" Page
+  far "/far" Page
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" testId="open" press=open
+      button "Leave" testId="leave" press=leave
+      outlet
+component Page
+  view
+    column testId="page"
+      text "Page"
+"#;
+    // The page's own component can also stand under a key, where it keeps a frame.
+    let keyed = source.replace("      outlet\n", "      outlet\n      Other() key=1\n")
+        + "component Other\n  view\n    column\n      Page()\n";
+    for source in [source, &keyed] {
+        keeps_a_page_for_each_visit(source);
+    }
+}
+
+fn keeps_a_page_for_each_visit(source: &str) {
+    let plan = contract::compile(source).unwrap();
+    let vp = Viewport {
+        width: 320.,
+        height: 480.,
+        font: 16.,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host(vp)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let pages = |scene: &Snapshot| -> Vec<u32> {
+        (scene.entries().iter())
+            .map(|(entry, _)| entry.node)
+            .collect()
+    };
+    let home = find(&mut engine, "page");
+    assert_eq!(pages(&scene), [home]);
+    for (button, visits) in [("open", 2), ("leave", 1)] {
+        let node = find(&mut engine, button);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        let pages = pages(&scene);
+        assert_eq!(pages.len(), visits);
+        assert_eq!(pages[0], home);
+        assert!(pages.iter().all(|&page| page != 0));
+    }
+}

@@ -363,7 +363,7 @@ impl ResolvedPolicy {
     }
 
     /// True when `principal` is statically allowed to bind virtual capability specifier `cap_spec`
-    /// (`exact:http`, `exact:ws`, `exact:fs`, `exact:sqlite`, `exact:kv`, `exact:secret`,
+    /// (`exact:http`, `exact:ws`, `exact:fs`, `exact:sqlite`, `exact:kv`, `exact:secrets`,
     /// `exact:env`, or `exact:mod/<name>`).
     pub fn allows_capability_binding(&self, principal: &str, cap_spec: &str) -> bool {
         let grants = self.grants_for_principal(principal);
@@ -384,7 +384,7 @@ impl ResolvedPolicy {
         if cap_spec == "exact:kv" {
             return grants.iter().any(|g| matches!(g, Grant::StorageKv(_)));
         }
-        if cap_spec == "exact:secret" {
+        if cap_spec == "exact:secrets" {
             return grants.iter().any(|g| matches!(g, Grant::SecretKeep(_)));
         }
         if cap_spec == "exact:env" {
@@ -802,7 +802,16 @@ fn presence_strictly_narrowed(before: &Presence, after: &Presence) -> bool {
     };
     let optional_at_least_as_strict = before.optional || !after.optional;
     let words_unchanged = before.words == after.words;
-    policy_at_least_as_strict && optional_at_least_as_strict && words_unchanged
+    // Any hold, or a longer one, lets one unlock serve more reads.
+    let hold_at_most_as_long = match (before.hold, after.hold) {
+        (_, None) => true,
+        (Some(b), Some(a)) => a <= b,
+        (None, Some(_)) => false,
+    };
+    policy_at_least_as_strict
+        && optional_at_least_as_strict
+        && words_unchanged
+        && hold_at_most_as_long
 }
 
 fn diff_grant_sets(scope: &str, before: &GrantSet, after: &GrantSet, diff: &mut PolicyDiff) {

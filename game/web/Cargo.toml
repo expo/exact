@@ -1,5 +1,8 @@
 [package]
 name = "exact-game-web"
+# Add new suites to tests/all.rs. Keep cfg-gated suites separate.
+# Each export! suite needs its own Wasm symbols and panic hook.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,7 +22,7 @@ exact-gpu-device.workspace = true
 exact-game-scenario.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_architecture)', 'cfg(web_seed_sessions)', 'cfg(web_seed_linked)', 'cfg(exact_sound_seed, values(any()))', 'cfg(panic, values("immediate-abort"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_architecture)', 'cfg(exact_game_resume)', 'cfg(exact_game_multi_touch)', 'cfg(web_seed_sessions)', 'cfg(web_seed_linked)', 'cfg(exact_sound_seed, values(any()))', 'cfg(panic, values("immediate-abort"))'] }
 
 [dev-dependencies]
 exact-game-web-store = { path = "store" }
@@ -34,3 +37,27 @@ test = false
 name = "canvas2d_schema"
 path = "examples/canvas2d/schema.rs"
 test = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "capabilities"
+path = "tests/capabilities.rs"
+
+[[test]]
+name = "guard"
+path = "tests/guard.rs"
+
+[[test]]
+name = "publication_room"
+path = "tests/publication_room.rs"
+
+[[test]]
+name = "schema"
+path = "tests/schema.rs"
+
+[[test]]
+name = "supplied"
+path = "tests/supplied.rs"

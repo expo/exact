@@ -4,7 +4,7 @@ use exact_apple_session::Session;
 #[cfg(not(exact_apple_canvas))]
 type Session =
     exact_apple_session::captured_session::Session<exact_apple_images::captured::both::E>;
-use exact_engine_api::{Answered as Asked, Cause, Engine, Event, Question};
+use exact_engine_api::{Answered as Asked, Cause, Engine, Event, Node, Question, Turn};
 use exact_loader::Exchange;
 use exact_schema::StyleId;
 use exact_session_host::{Answered, Applied, Located, Record, Through, Ticket, Verdict, Work};
@@ -16,12 +16,18 @@ mod selections;
 struct Listener {
     record: Option<Record>,
     alert_verdict: Option<Verdict>,
+    /// The element named by a press and the first turn index its event can take.
+    pressed: Option<(Node, u64)>,
     state_schema: Option<String>,
     work: Vec<Work<Exchange>>,
     cancelled: Vec<Ticket>,
     ended: Vec<Ticket>,
     output: Vec<u8>,
     kept: bool,
+    live: bool,
+    /// The first turn the last input can have caused, in an app that a person opened. The
+    /// app's own transport sends its requests there, so this listener takes none.
+    attached: Option<u64>,
     selections: Option<Vec<u8>>,
     #[cfg(test)]
     lookup_visits: usize,
@@ -29,16 +35,69 @@ struct Listener {
     seed_rescan: bool,
 }
 /// # Safety
-/// Return is owned until freed exactly once.
+/// Return is owned until freed exactly once. `attached` names an app that a person opened.
 #[no_mangle]
-pub unsafe extern "C" fn exact_host_create() -> *mut c_void {
-    Box::into_raw(Box::new(Listener::default())).cast()
+pub unsafe extern "C" fn exact_host_create(attached: bool) -> *mut c_void {
+    let listener = Listener {
+        live: attached,
+        attached: attached.then_some(0),
+        ..Listener::default()
+    };
+    Box::into_raw(Box::new(listener)).cast()
 }
 /// # Safety
 /// Bytes are readable for len. Whether the plan routes, so its first scene mounts navigation.
 #[no_mangle]
 pub unsafe extern "C" fn exact_host_routes(bytes: *const u8, len: usize) -> bool {
     exact_plan::Plan::decode(slice::from_raw_parts(bytes, len)).is_ok_and(|p| p.router.is_some())
+}
+
+/// # Safety
+/// Both owners are exclusive and the save is readable for len bytes. It holds the plan, its
+/// source table and its style table, each after its length as a big-endian u32.
+#[no_mangle]
+pub unsafe extern "C" fn exact_host_edit(
+    listener: *mut c_void,
+    raw: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    if raw.is_null() || bytes.is_null() || cfg!(exact_apple_canvas) {
+        return false;
+    }
+    let mut rest = slice::from_raw_parts(bytes, len);
+    let [Some(plan), Some(sites), Some(selections)] = [(); 3].map(|()| {
+        let (count, after) = rest.split_first_chunk::<4>()?;
+        let (part, after) = after.split_at_checked(u32::from_be_bytes(*count) as usize)?;
+        rest = after;
+        Some(part)
+    }) else {
+        return false;
+    };
+    #[cfg(not(exact_apple_canvas))]
+    if exact_apple_images::drain_input(raw).is_err() {
+        return false;
+    }
+    let host = &mut *raw.cast::<Session>();
+    let Ok(session) = host.engine() else {
+        return false;
+    };
+    if let Err(why) = session.engine.replace_presentation(plan) {
+        *host.image_error() = why;
+        return false;
+    }
+    // The save is on screen. Without its tables, a read of a source position is refused.
+    if let Err(why) = session.engine.development_sites(sites) {
+        eprintln!("the save has no source table: {why}");
+    }
+    #[cfg(exact_tier2_text)]
+    if let Ok(plan) = exact_plan::Plan::decode(plan) {
+        exact_apple_session::tier2_text::replace_stacks(raw, &plan);
+    }
+    let listener = &mut *listener.cast::<Listener>();
+    listener.selections = Some(selections.to_vec());
+    listener.state_schema = None;
+    true
 }
 
 pub const PLAN_FLAG_DIALOG_COMMANDS: u32 = 1 << 0;
@@ -184,27 +243,115 @@ impl Listener {
             v => Err(format!("target lookup: {v:?}; inspect the test id")),
         }
     }
-    fn act(&mut self, s: &mut Session, shown: Value, platform: bool) -> Result<Answered, String> {
+    /// Take the released work. The loader can deliver a cached response here.
+    fn take_work(&mut self, s: &mut Session) -> Result<(), String> {
+        if self.attached.is_some() {
+            return Ok(());
+        }
         self.work.extend(s.engine()?.take_work());
         let cancelled = s.engine()?.take_cancelled();
         self.ended.extend(cancelled.iter().copied());
         self.cancelled.extend(cancelled);
+        Ok(())
+    }
+    fn act(&mut self, s: &mut Session, shown: Value, platform: bool) -> Result<Answered, String> {
         let record = self.record.take().ok_or("no record; begin one first")?;
+        // A live read answers at the revision on screen, before a cached response changes it.
+        let read_first = self.live && reads(&record);
+        if !read_first {
+            self.take_work(s)?;
+        }
+        let answer = self.answer(s, record, shown, platform);
+        if read_first {
+            self.take_work(s)?;
+        }
+        answer
+    }
+    fn action_answer(
+        &self,
+        s: &mut Session,
+        test_id: &str,
+        name: &str,
+        shown: Value,
+        platform: bool,
+    ) -> Result<Answered, String> {
+        let (node, from) = self.pressed.ok_or("no mounted element for the action")?;
+        let engine = &s.engine()?.engine;
+        if !platform {
+            let names: Vec<String> = serde_json::from_value(shown).map_err(|e| e.to_string())?;
+            if names.iter().any(|offered| offered == name) {
+                return Err(format!("{test_id:?} offers several actions named {name:?}. Give their buttons different names"));
+            }
+            // UIKit can publish a dialog's actions even when the scene lookup skips it.
+            if engine
+                .element_actions(node)
+                .is_ok_and(|actions| actions.iter().any(|a| a.disabled && a.name == name))
+            {
+                return Err(format!("{test_id:?} does not offer {name:?} now, because the button of that action is disabled"));
+            }
+            let offered = if names.is_empty() {
+                "none now".into()
+            } else {
+                names
+                    .iter()
+                    .map(|n| format!("{n:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return Err(format!(
+                "{test_id:?} offers no action {name:?}. It offers {offered}"
+            ));
+        }
+        let turn = engine
+            .call_turns(from)
+            .find(|turn| carries_action(turn))
+            .ok_or_else(|| format!("{test_id:?} did not deliver the action {name:?}"))?;
+        if turn.verdict != Verdict::Accepted {
+            let reason = engine
+                .detail(turn.index)
+                .and_then(|d| d.refusal.as_deref())
+                .unwrap_or_else(|| turn.verdict.fix());
+            return Err(format!("{test_id:?} action {name:?} was refused: {reason}"));
+        }
+        Ok(Answered::Input {
+            verdict: turn.verdict,
+            through: Through::Platform,
+        })
+    }
+
+    fn answer(
+        &mut self,
+        s: &mut Session,
+        record: Record,
+        shown: Value,
+        platform: bool,
+    ) -> Result<Answered, String> {
         Ok(match record {
             Record::Build => {
                 return Err("the development host has no build record; ask its carrier".into())
             }
+            Record::StartFrames { .. } => Answered::Recording,
+            Record::StopFrames(_) => {
+                Answered::Frames(serde_json::from_value(shown).map_err(|e| e.to_string())?)
+            }
+            Record::OpenLive(url) => {
+                self.live = true;
+                Answered::Opened(s.engine()?.open(&url).map_err(Into::into))
+            }
             Record::Open(url) => {
                 let loaded = s.engine()?;
-                // Socket drives start at the Unix epoch in UTC, independent of device settings.
+                // Replay starts at the Unix epoch in UTC, independent of device settings.
                 #[cfg(not(exact_apple_canvas))]
                 loaded.engine.set_wall_clock(|_| Ok((0., 0.)));
                 Answered::Opened(loaded.open(&url).map_err(Into::into))
             }
+            Record::Action { test_id, name } => {
+                self.action_answer(s, &test_id, &name, shown, platform)?
+            }
             Record::Press(_) | Record::Type { .. } | Record::Back => {
                 let verdict = match self.alert_verdict.take() {
                     Some(verdict) => verdict,
-                    None => s.engine()?.latest_press_verdict(),
+                    None => s.engine()?.input_verdict(self.pressed),
                 };
                 let through = if platform {
                     Through::Platform
@@ -217,7 +364,10 @@ impl Listener {
                 Answered::Texts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
             }
             Record::Url => Answered::Url(s.engine()?.url()),
-            Record::Requests => {
+            Record::Requests | Record::LiveRequests if self.attached.is_some() => {
+                Answered::Requests(s.engine()?.loader.outstanding())
+            }
+            Record::Requests | Record::LiveRequests => {
                 let work = self
                     .work
                     .iter()
@@ -234,6 +384,11 @@ impl Listener {
                     })
                     .collect();
                 Answered::Requests(work)
+            }
+            Record::Cancelled if self.attached.is_some() => {
+                let turns = s.engine()?.turns(self.attached.unwrap_or_default());
+                let cancelled = turns.into_iter().flat_map(|turn| turn.cancelled);
+                Answered::Cancelled(cancelled.collect())
             }
             Record::Cancelled => Answered::Cancelled(std::mem::take(&mut self.cancelled)),
             Record::Reply { capability, reply } => {
@@ -296,7 +451,7 @@ impl Listener {
             }
             Record::Inspect(id) => {
                 let node = Self::node(s, id)?.ok_or("no target; inspect a mounted test id")?;
-                let site = match s.engine()?.sync(Question::Site { node }) {
+                let mut site = match s.engine()?.sync(Question::Site { node }) {
                     Ok(Asked::Site(site)) => site,
                     v => return Err(format!("site lookup: {v:?}; embed development sites")),
                 };
@@ -308,6 +463,16 @@ impl Listener {
                     .get(site.source.file as usize)
                     .ok_or("source file is missing")?
                     .clone();
+                if let Some(presenter) = shown.get("presenter") {
+                    if shown["node"] != node {
+                        return Err(
+                            "the inspected node changed during presentation. Inspect it again"
+                                .into(),
+                        );
+                    }
+                    site.presenter =
+                        Some(serde_json::from_value(presenter.clone()).map_err(|e| e.to_string())?);
+                }
                 Answered::Inspected { file, site }
             }
             Record::StyleTrace { test_id, property } => {
@@ -358,6 +523,11 @@ impl Listener {
                 Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
+                return Err(
+                    "Run screenshot, tree and Enter browser steps with `exact test web`".into(),
+                )
+            }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {
                 Answered::ReplayDrafts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
@@ -373,12 +543,15 @@ impl Listener {
             }
             Record::Relaunch => return Err("the carrier relaunches".into()),
             Record::SetStyle { .. } => Answered::StyleSet(Applied::Replayed),
-            // UIKit moved its scroll view and delivered the offset captured by its delegate.
-            Record::Scroll { .. } => Answered::Scrolled {
+            Record::Drag { .. } => {
+                let [from, to]: [[f64; 2]; 2] =
+                    serde_json::from_value(shown).map_err(|e| e.to_string())?;
+                Answered::DragPath { from, to }
+            }
+            Record::Scroll { .. } | Record::FinishDrag => Answered::Scrolled {
                 position: serde_json::from_value(shown).map_err(|e| e.to_string())?,
                 through: Through::Platform,
             },
-            // The development host's session clock is a seek clock: only this input moves it.
             Record::Clock { by_ms } => {
                 let e = s.engine()?;
                 if e.post(Event::Clock { by_ms }) != Verdict::Queued || e.run() != Verdict::Accepted
@@ -434,6 +607,7 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
         let raw_bytes = slice::from_raw_parts(bytes, len);
         let record: Record = serde_json::from_slice(raw_bytes).map_err(|e| e.to_string())?;
         l.kept = false;
+        l.pressed = None;
         if matches!(record, Record::SetToken { .. }) {
             let mut wire: Value = serde_json::from_slice(raw_bytes).map_err(|e| e.to_string())?;
             let publication = wire.pointer_mut("/set_token/publication");
@@ -453,13 +627,49 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
         }
         let s = &mut *s;
-        let action = match &record {
-            Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
+        let input = matches!(
+            record,
+            Record::Press(_)
+                | Record::Action { .. }
+                | Record::Type { .. }
+                | Record::Back
+                | Record::Scroll { .. }
+        );
+        if l.attached.is_some() && input {
+            l.attached = Some(s.engine()?.next_turn_index());
+        }
+        let mut action = match &record {
+            Record::OpenLive(_) => json!({"liveOpen":true}),
+            Record::StartFrames { span, scroll } => {
+                let node = scroll.clone().map(|id| Listener::node(s, id)).transpose()?;
+                json!({"startFrames": span, "scrollId": scroll, "node": node})
+            }
+            Record::StopFrames(span) => json!({"stopFrames": span}),
+            Record::Action { test_id: id, .. } | Record::Press(id) => {
+                let node = Listener::node(s, id.clone())?;
+                let from = s.engine()?.next_turn_index();
+                l.pressed = node.map(|node| (node, from));
+                if let Record::Action { name, .. } = &record {
+                    json!({"action":name, "node":node, "inputTarget":id})
+                } else {
+                    json!({"press":node, "inputTarget":id})
+                }
+            }
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})
             }
+            Record::Inspect(id) => json!({"inspect":Listener::node(s,id.clone())?}),
             Record::Texts(id) if id.is_empty() => json!({"screen":true}),
             Record::Texts(id) => json!({"texts":Listener::node(s,id.clone())?, "testId":id}),
+            Record::Drag {
+                test_id,
+                by,
+                horizontal,
+                ..
+            } => {
+                json!({"scroll":Listener::node(s,test_id.clone())?, "drag":by, "horizontal":horizontal, "inputTarget":test_id})
+            }
+            Record::FinishDrag => json!({"finishDrag":true}),
             Record::Scroll { test_id, motion } => {
                 json!({"scroll":Listener::node(s,test_id.clone())?, "motion":motion, "inputTarget":test_id})
             }
@@ -483,10 +693,38 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
             _ => json!({}),
         };
+        if reads(&record) {
+            action["reads"] = true.into();
+        }
         l.record = Some(record);
         Ok(action)
     })();
     l.output(result.unwrap_or_else(|e| json!({"error":e})), count)
+}
+/// Whether the answer observes the app without giving it an event.
+/// Requests and cancellations first take the released work, which can change the app.
+fn reads(record: &Record) -> bool {
+    !matches!(
+        record,
+        Record::Open(_)
+            | Record::OpenLive(_)
+            | Record::Press(_)
+            | Record::Action { .. }
+            | Record::Type { .. }
+            | Record::Back
+            | Record::Scroll { .. }
+            | Record::Drag { .. }
+            | Record::FinishDrag
+            | Record::Clock { .. }
+            | Record::Reply { .. }
+            | Record::Requests
+            | Record::LiveRequests
+            | Record::Cancelled
+            | Record::SetToken { .. }
+            | Record::SetStyle { .. }
+            | Record::Relaunch
+            | Record::Close
+    )
 }
 /// # Safety
 /// The listener is live and exclusive on main.
@@ -562,11 +800,15 @@ pub unsafe extern "C" fn exact_host_end(
 ) -> *const u8 {
     let l = &mut *raw.cast::<Listener>();
     let s = &mut *session.cast::<Session>();
+    let action = matches!(l.record, Some(Record::Action { .. }));
     let texts = serde_json::from_slice(slice::from_raw_parts(bytes, len));
     let result = texts
         .map_err(|e| e.to_string())
         .and_then(|texts| l.act(s, texts, platform));
-    l.output(json!({"result":result}), count)
+    match result {
+        Err(why) if action => l.output(json!({"inputRefusal":why}), count),
+        _ => l.output(json!({"result":result}), count),
+    }
 }
 
 macro_rules! session_constructor {
@@ -619,18 +861,58 @@ mod calls;
 #[cfg(exact_app_calls)]
 mod calls_wire;
 
+fn input_event(turn: &Turn) -> Option<&Event> {
+    match &turn.cause {
+        Cause::Event(Event::Shown { input, .. }) => Some(input),
+        Cause::Event(event) => Some(event),
+        _ => None,
+    }
+}
+
+/// A custom action can press a different node, reorder a list or edit text.
+/// Ignore scroll and clock turns that UIKit can deliver alongside it.
+fn carries_action(turn: &Turn) -> bool {
+    match input_event(turn) {
+        Some(Event::Press { .. } | Event::MousePress { .. } | Event::Text { .. }) => true,
+        #[cfg(exact_native)]
+        Some(Event::Native { kind, .. }) => matches!(
+            kind,
+            exact_scene::NativeEvent::ReorderDrop | exact_scene::NativeEvent::Activate
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the turn carries the event of a press on `node`. UIKit adds turns around it: a link
+/// can report the scroll position before its event and the new stack after it.
+fn carries_press(turn: &Turn, node: Node) -> bool {
+    let Some(event) = input_event(turn) else {
+        return false;
+    };
+    match event {
+        Event::Press { node: at } | Event::MousePress { node: at, .. } => *at == node,
+        #[cfg(exact_native)]
+        Event::Native { target, .. } => target.node == node,
+        _ => false,
+    }
+}
+
 #[cfg(exact_app_calls)]
-use calls::PressTurns;
+use calls::InputTurns;
 #[cfg(not(exact_app_calls))]
-trait PressTurns {
-    fn latest_press_verdict(&self) -> Verdict;
+trait InputTurns {
+    fn input_verdict(&self, press: Option<(Node, u64)>) -> Verdict;
 }
 #[cfg(not(exact_app_calls))]
-impl<E: Engine> PressTurns for exact_apple_session::SessionLoader<E> {
+impl<E: Engine> InputTurns for exact_apple_session::SessionLoader<E> {
     #[inline(always)]
-    fn latest_press_verdict(&self) -> Verdict {
-        self.turns(0)
-            .last()
+    fn input_verdict(&self, press: Option<(Node, u64)>) -> Verdict {
+        press
+            .and_then(|(node, from)| {
+                let turns = self.turns(from);
+                turns.into_iter().find(|turn| carries_press(turn, node))
+            })
+            .or_else(|| self.turns(0).pop())
             .map_or(Verdict::Idle, |turn| turn.verdict)
     }
 }

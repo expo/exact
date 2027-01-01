@@ -1,11 +1,27 @@
 import AppKit
 
-func macViewIsDark(_ view: NSView) -> Bool { false }
+typealias SceneTextAreaScroll = NSScrollView
+func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+func handleMacChoice(_ draft: any MacTextDraft, _ command: Selector) -> Bool { false }
+
 final class SessionView {
   var changes: [String] = []
+  var ends: [String] = []
+  func deliverMarked(_ field: any MacTextDraft, _ generation: UInt32, _ text: String) -> Bool {
+    true
+  }
+  func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { generation }
+  func mounts(_ field: any MacTextDraft) -> Bool { true }
+  func deliverComposition(
+    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String,
+    heard: Bool
+  ) {
+    ends.append(text + "|" + data)
+  }
   var generation: UInt32 = 1
   var settled = true
-  let isDarkAppearance = false
+  var session: Int? = 1
+  var composesText = false
   @discardableResult func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
     changes.append(value)
     return true
@@ -15,6 +31,7 @@ final class SessionView {
   func flushPendingFocusOut() {}
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {}
   func noteFieldBlur(_ node: UInt32) {}
+  func readsField(_ id: UInt32) -> Bool { true }
 }
 _ = NSApplication.shared
 let host = SessionView()
@@ -33,6 +50,7 @@ view.isEditable = false
 view.undo(nil)
 precondition(view.string == "one!", "read-only undo")
 view.isEditable = true
+selections = []
 view.undo(nil)
 precondition(view.string == "one" && host.changes == ["one!", "one"], "undo once")
 precondition(selections == [view.selectedRange()], "undo selection")
@@ -46,10 +64,13 @@ precondition(selections.count == 2 && selections.last == view.selectedRange(), "
 view.applyControlledValue("second")
 precondition(!view.editorUndo.canUndo && !view.editorUndo.canRedo, "stale history")
 
-struct SceneFlag { static let fieldReadonly: UInt32 = 2 }
+struct SceneFlag {
+  static let fieldReadonly: UInt32 = 2
+  static let fieldMultiline: UInt32 = 1 << 4
+}
 struct Node {
   var generation: UInt32 = 1
-  var flags: UInt32 = 0
+  var flags = SceneFlag.fieldMultiline
 }
 struct Snapshot {
   func node(_ id: UInt32) -> Node? { Node(generation: host.generation) }
@@ -62,6 +83,15 @@ extension SessionView {
   func activeFocusedMacNodeId() -> UInt32? { 1 }
   func focusMacNodeById(_ id: UInt32, notifyEngine: Bool) -> Bool {
     window.makeFirstResponder(view)
+  }
+}
+// The mail window test runs Markdown commands through the shared engine.
+var formats: [String] = []
+extension SessionView {
+  @MainActor var hasPendingFormats: Bool { waitingFormats != nil }
+  func format(_ edit: TextReplacement) -> FormatRefusal? {
+    formats.append(edit.text)
+    return nil
   }
 }
 func macInputWindow(_ host: SessionView) -> NSWindow? { window }
@@ -80,10 +110,27 @@ MainActor.assumeIsolated {
     }
   }
   let words: [(UInt32, UInt32)] = [(61, 1), (62, 1), (63, 3), (64, 120), (65, 3)]
+  let bold: [(UInt32, UInt32)] =
+    [(61, 1)] + "bold\n".unicodeScalars.map { (64, $0.value) } + [(65, 4)]
+  send(bold)
+  precondition(formats == ["bold\n"] && view.string == "a🌊z", "format replaced the text")
   var stale = MacTextReplacement(host, [1])
   host.generation += 1
   for (kind, arg) in words { precondition(stale.consume(host, kind, arg)) }
+  host.composesText = true
+  send(bold)
+  precondition(host.hasPendingFormats)
+  host.session = nil
+  let deadline = Date().addingTimeInterval(5)
+  while host.hasPendingFormats && Date() < deadline {
+    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+  }
+  precondition(!host.hasPendingFormats && formats.count == 1, "retired while composing")
+  host.session = 2
+  host.composesText = false
   host.settled = false
+  send(bold)
+  precondition(formats.count == 1, "format on an unsettled field")
   send(words)
   host.settled = true
   send(Array(words.dropLast()))
@@ -116,4 +163,43 @@ MainActor.assumeIsolated {
     precondition((view.string as NSString).substring(with: view.selectedRange()) == inserted)
   }
   print("AppKit replacement passed")
+}
+
+MainActor.assumeIsolated {
+  let area = SceneTextAreaView(nodeId: 1, frame: window.contentView!.bounds)
+  window.contentView = area
+  precondition(window.makeFirstResponder(area))
+  area.applyControlledValue("Draft")
+  area.setSelectedRange(NSRange(location: 3, length: 0))
+  for (value, caret) in [("> Draft", 5), ("> Draft, more", 5), ("> Dr", 4), ("Draft", 5)] {
+    area.applyControlledValue(value)
+    precondition(
+      area.selectedRange() == NSRange(location: caret, length: 0), "caret after \(value)")
+  }
+  area.applyPlaceholder("Write a note", colour: nil, dark: false)
+  let prompt = area.placeholderField!
+  precondition(prompt.superview == nil)
+  area.applyControlledValue("")
+  let plain = NSRange(location: NSNotFound, length: 0)
+  @MainActor func checkPrompt(_ opacity: Float) {
+    precondition(prompt.superview === area && !prompt.isHidden, "prompt changed view visibility")
+    precondition(
+      prompt.layer?.opacity == opacity && prompt.layer?.animation(forKey: "opacity") == nil)
+    let point = NSPoint(x: prompt.frame.midX, y: prompt.frame.midY)
+    precondition(area.hitTest(area.convert(point, to: area.superview)) === area)
+    precondition(NSAccessibility.unignoredChildren(from: [prompt]).isEmpty)
+    let screen = window.convertPoint(toScreen: area.convert(point, to: nil))
+    precondition(prompt.accessibilityHitTest(screen) == nil)
+    precondition(area.accessibilityHitTest(screen) as? NSView === area)
+  }
+  checkPrompt(1)
+  area.insertText("a", replacementRange: plain)
+  checkPrompt(0)
+  area.undo(nil)
+  precondition(area.string.isEmpty)
+  checkPrompt(1)
+  area.setMarkedText("ㅎ", selectedRange: NSRange(1..<1), replacementRange: plain)
+  checkPrompt(0)
+  area.setMarkedText("", selectedRange: NSRange(0..<0), replacementRange: plain)
+  checkPrompt(1)
 }

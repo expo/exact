@@ -2,10 +2,10 @@ use super::warnings::warned;
 
 #[test]
 fn plain_pixels_and_calculations_name_the_same_width_bound() {
-    // Both lengths reach the kernel's upper limit, so width wins the tie.
-    for width in ["50000000px", "calc(50000000px)"] {
+    // Both lengths are 48 in the kernel's precision, so width wins the tie.
+    for width in ["48.00000001px", "calc(48.00000001px)"] {
         let src = format!(
-            "component App:\n  view:\n    text \"Scale\" width=\"{width}\" max-width=\"40000000px\"\n"
+            "component App:\n  view:\n    text \"Scale\" width=\"{width}\" max-width=\"48px\"\n"
         );
         let (plan, warnings) = contract::compile_warned(&src);
         plan.unwrap();
@@ -43,6 +43,7 @@ fn role_text_in_a_px_width_is_named_with_its_repair() {
 #[test]
 fn text_px_width_follows_known_fonts_styles_and_branches() {
     for view in [
+        r#"text "Mon" font-size="-exact-scaled(20px, -exact-title2)" width=48"#,
         "text \"Mon\" font-size=\"1rem\" width=48",
         "text \"Mon\" font=\"-exact-body\" width=\" 48px \"",
         "text \"Mon\" font=\"-exact-body\" width=\"48PX\"",
@@ -62,8 +63,8 @@ fn text_px_width_follows_known_fonts_styles_and_branches() {
     }
     let styled = "style Day\n  width=48 font-size=\"-exact-body\"\ncomponent App\n  view\n    column\n      text \"Mon\" class=Day\n      text \"Tue\" class=Day width=\"3rem\"\n      text \"Wed\" class=Day font-size=16\n";
     assert_eq!(warned(styled), [("lower-text-px-width".into(), 6)]);
-    let reused = "component Day\n  view\n    text \"Mon\" font-size=\"-exact-body\" width=48\ncomponent App\n  view\n    row\n      Day()\n      Day()\n";
-    assert_eq!(warned(reused), [("lower-text-px-width".into(), 3)]);
+    let reused = "component App\n  view\n    row\n      Day()\n      Day()\ncomponent Day\n  view\n    text \"Mon\" font-size=\"-exact-body\" width=48\n";
+    assert_eq!(warned(reused), [("lower-text-px-width".into(), 8)]);
 }
 
 #[test]
@@ -81,7 +82,7 @@ fn text_px_width_leaves_fixed_fonts_and_unknown_values_alone() {
         "text \"Mon\" width=\"50%\" font-size=\"-exact-body\"",
         "text \"Mon\" width=0 font-size=\"-exact-body\"",
         "column width=48 display=\"none\"\n  text \"Mon\" font-size=\"-exact-body\"",
-        "column width=48\n  image \"symbol:heart\" font-size=\"-exact-body\"",
+        "column width=48\n  image \"symbol:heart\" alt=\"\" font-size=\"-exact-body\"",
     ] {
         let src = format!(
             "component App\n  view\n    column\n{}",
@@ -104,6 +105,24 @@ fn cases(views: &[(&str, bool)]) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn text_width_leaves_a_phones_width_and_hidden_text_alone() {
+    cases(&[
+        // Text has to fit a phone at every size, so a box as wide as one holds it.
+        (
+            "column width=\"100%\" max-width=1072\n  text \"Mon\"",
+            false,
+        ),
+        ("column width=\"100%\" max-width=320\n  text \"Mon\"", false),
+        ("column width=\"100%\" max-width=319\n  text \"Mon\"", true),
+        // Only a screen reader reads it.
+        (
+            "text \"Mon\" position=\"absolute\" width=1 height=1 overflow=\"hidden\" opacity=0",
+            false,
+        ),
+    ]);
 }
 
 #[test]
@@ -445,13 +464,9 @@ fn text_width_stops_at_positioned_subtrees() {
     ]);
     let src = "component App\n  view\n    box width=48\n      box position=\"absolute\" width=\"20rem\"\n        text \"Mon\" width=48\n";
     assert_eq!(warned(src), [("lower-text-px-width".into(), 5)]);
-    let (result, warnings) = contract::compile_warned(
-        "component App\n  view\n    box width=48\n      text \"Mon\" position=\"fixed\"\n",
-    );
-    assert_eq!(result.unwrap_err().id, "lower-attr-value");
-    assert!(!warnings.iter().any(|w| w.id == "lower-text-px-width"));
 
     cases(&[
+        ("box width=48\n  text \"Mon\" position=\"fixed\"", false),
         (
             "box width=48\n  text \"Mon\" position=(on ? \"absolute\" : \"relative\")",
             false,
@@ -704,7 +719,7 @@ fn text_width_initial_minimum_preserves_a_fixed_ceiling() {
 }
 
 #[test]
-fn text_width_preserves_shared_slot_styles_when_only_the_parent_axis_differs() {
+fn text_width_is_read_at_each_place_of_a_slot() {
     let mut failures = Vec::new();
     for parents in [
         &["row", "column"][..],
@@ -716,17 +731,11 @@ fn text_width_preserves_shared_slot_styles_when_only_the_parent_axis_differs() {
             .iter()
             .map(|tag| format!("      {tag}\n        children\n"))
             .collect();
-        for (attrs, outer_warns) in [
-            ("width=48", true),
-            ("width=48 flex=1", false),
-            ("max-width=48 flex=1", true),
-        ] {
+        // The place in the column bounds a width that the row can grow.
+        for attrs in ["width=48", "width=48 flex=1", "max-width=48 flex=1"] {
             let src = format!("component App\n  view\n    Shell()\n      column {attrs}\n        text \"Title\"\n        text \"Body\" width=40\ncomponent Shell\n  slot\n  view\n    box\n{placements}");
             let got = warned(&src);
-            let mut expected = vec![("lower-text-px-width".into(), 6)];
-            if outer_warns {
-                expected.push(("lower-text-px-width".into(), 4));
-            }
+            let expected = [6, 4].map(|line| ("lower-text-px-width".into(), line));
             if got != expected {
                 failures.push(format!("{src}\nexpected {expected:?}, got {got:?}"));
             }

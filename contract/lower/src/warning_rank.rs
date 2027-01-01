@@ -7,6 +7,7 @@
 //! so a warning that changes the app is never the one the cap drops.
 
 use crate::LowerError;
+use std::collections::HashMap;
 
 /// The warning `id`, saying `message`, by its rank: 0 first.
 pub fn rank(id: &str, message: &str) -> u8 {
@@ -15,27 +16,49 @@ pub fn rank(id: &str, message: &str) -> u8 {
     }
     match id {
         "lower-header-unplaced"
+        | "lower-toolbar-order"
         | "lower-header-nested"
         | "lower-header-routeless"
         | "lower-header-no-bar"
         | "lower-navigation-key"
         | "lower-navigation-back-id"
+        | "lower-empty-path-parameter"
         | "lower-screen-by-state"
         | "lower-nested-button"
+        | "lower-idle-button"
         | "lower-round-button-label"
         | "lower-dialog-role"
         | "lower-level-without-heading"
         | "lower-role-keys"
         | "lower-scroll-grows"
+        | "lower-view-no-height"
         | "lower-flex-on-block"
+        | "lower-align-self-on-block"
+        | "lower-button-stacks"
+        | "lower-field-invisible"
+        | "lower-border-no-style"
         | "lower-width-padding"
         | "lower-swipe-wiring"
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-row-motion"
+        | "lower-byte-bound"
+        | "lower-fixed-height"
+        | "lower-fixed-text"
+        | "lower-saved-size"
+        | "lower-live-page"
+        | "lower-lowest-param"
+        | "lower-shared-then"
+        | "lower-shared-twice"
         | "lower-sound-undeclared"
-        | "lower-symbol-tint" => 0,
-        "lower-symbol-alias" => 2,
+        | "lower-stale-answer"
+        | "lower-surface-unknown"
+        | "lower-symbol-tint"
+        | "lower-unheard-failure"
+        | "lower-unshown-app"
+        | "lower-symbol-unknown" => 0,
+        "lower-symbol-alias" | "lower-dialog-unnamed" | "lower-image-unnamed" | MORE => 2,
         _ => 1,
     }
 }
@@ -67,11 +90,57 @@ pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
 }
 
-/// The first [`crate::MAX_WARNINGS`] of `out` by rank, source order kept
-/// within one.
-pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
-    out.sort_by_key(|w| rank(w.id, &w.message));
-    out.truncate(crate::MAX_WARNINGS);
+/// The line that counts the warnings past the first [`crate::MAX_WARNINGS`] causes.
+const MORE: &str = "lower-more-warnings";
+
+/// The first [`crate::MAX_WARNINGS`] causes in `out` by rank, source order kept within one, then
+/// one that counts the other warnings by id, at the first of them. A cause is an id and a message.
+/// Its places follow one another and count once, so one repeated cause does not hide the others.
+/// Returns those that `out` no longer has.
+pub(crate) fn keep_first(out: &mut Vec<LowerError>) -> Vec<LowerError> {
+    let mut all = crate::error::distinct_errors(std::mem::take(out));
+    all.sort_by_key(|w| rank(w.id, &w.message));
+    let mut causes = HashMap::new();
+    let mut numbered: Vec<(usize, LowerError)> = (all.into_iter())
+        .map(|w| {
+            let next = causes.len();
+            (*causes.entry((w.id, w.message.clone())).or_insert(next), w)
+        })
+        .collect();
+    numbered.sort_by_key(|&(cause, _)| cause);
+    let kept = numbered.partition_point(|&(cause, _)| cause < crate::MAX_WARNINGS);
+    let left = numbered.split_off(kept);
+    out.extend(numbered.into_iter().map(|(_, w)| w));
+    let left: Vec<_> = left.into_iter().map(|(_, w)| w).collect();
+    let Some(first) = left.first() else {
+        return left;
+    };
+    out.push(LowerError {
+        id: MORE,
+        message: not_listed("warning", left.iter().map(|w| (w.id, 1))),
+        span: first.span,
+    });
+    left
+}
+
+/// How many of `what` a report leaves out: `left` has the id and the number of each.
+pub fn not_listed<'a>(what: &str, left: impl IntoIterator<Item = (&'a str, usize)>) -> String {
+    let mut ids: Vec<(&str, usize)> = Vec::new();
+    for (id, count) in left {
+        match ids.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, n)) => *n += count,
+            None => ids.push((id, count)),
+        }
+    }
+    let more = match ids.iter().map(|(_, n)| n).sum() {
+        1usize => format!("1 more {what} is"),
+        n => format!("{n} more {what}s are"),
+    };
+    let ids: Vec<String> = ids.iter().map(|(id, n)| format!("{n} `{id}`")).collect();
+    format!(
+        "{more} not listed ({}): repair those above and check again to see the rest",
+        ids.join(", ")
+    )
 }
 
 /// A `lower-colour-one-scheme` line for one site: a literal colour or a
@@ -136,35 +205,5 @@ pub fn one_scheme_line(close: &str, sites: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::one_scheme_line;
-
-    const SITE: &str =
-        "app.contract:4:9 warning [lower-colour-one-scheme] `#111111` on `color` stays the same";
-
-    fn sites(lines: &[u32]) -> Vec<String> {
-        lines
-            .iter()
-            .map(|l| SITE.replace(":4:9", &format!(":{l}:9")))
-            .collect()
-    }
-
-    #[test]
-    fn the_one_line_names_three_sites_and_a_tokens_repair_is_jsons() {
-        // As scripts/one-scheme.test.mjs says them: a mixed set's line, and tokens alone.
-        let mixed = "app.contract:2:3 warning [lower-colour-one-scheme] these 5 colours stay the same in dark mode: name a role for each literal (each token's line says its own repair) or leave it unsaid.";
-        assert_eq!(
-            one_scheme_line(mixed, &sites(&[2, 4, 5, 7, 9])),
-            "app.contract:2:9 warning [lower-colour-one-scheme] these 5 colours (app.contract:2, app.contract:4, app.contract:5, …) stay the same in dark mode: name a role for each literal (`contract build --json` says each token's repair) or leave it unsaid."
-        );
-        let tokens = "app.contract:2:3 warning [lower-colour-one-scheme] these 2 tokens are the same colour in light and dark: each line above says how to repair it";
-        assert_eq!(
-            one_scheme_line(tokens, &sites(&[2, 3])),
-            "app.contract:2:9 warning [lower-colour-one-scheme] these 2 tokens (app.contract:2, app.contract:3) are the same colour in light and dark: `contract build --json` says how to repair each"
-        );
-        let literal = "app.contract:4:9 warning [lower-colour-one-scheme] these 2 literal colours stay the same in dark mode.";
-        assert!(one_scheme_line(literal, &sites(&[4, 5])).ends_with(
-            "these 2 literal colours (app.contract:4, app.contract:5) stay the same in dark mode. `contract build --json` names each."
-        ));
-    }
-}
+#[path = "warning_rank_tests.rs"]
+mod tests;

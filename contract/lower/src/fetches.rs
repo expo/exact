@@ -4,7 +4,7 @@
 
 use crate::LowerError;
 use contract_syntax::{
-    SourceDecl, SourceForm, SourceProfile,
+    pointer_ok, SourceDecl, SourceForm, SourceProfile,
     SourceWord::{Bare, Number, Quoted},
     Span, Stmt,
 };
@@ -54,6 +54,12 @@ pub(crate) struct Fetch {
     pub document: String,
     pub pointer: String,
     pub refusal: Option<String>,
+    /// Where `live` is written.
+    pub live: Option<Span>,
+    /// Where `readonly` is written.
+    pub readonly: Option<Span>,
+    /// The most milliseconds one request may take.
+    pub timeout: Option<u32>,
     paging: Option<Paging>,
     /// The first kept secret a header names (`{secret:s}`), read by the template parser
     /// that checked it.
@@ -164,6 +170,9 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         document: String::new(),
         pointer: String::new(),
         refusal: None,
+        live: None,
+        readonly: None,
+        timeout: None,
         paging: None,
         secret: None,
     };
@@ -172,6 +181,9 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
     // header it may name a kept secret.
     let template = |text: &str, secrets: bool| -> Result<(), String> {
         for e in expressions(text)? {
+            if e == "operation" && param(e).is_none() {
+                continue;
+            }
             if let Some(secret) = e.strip_prefix("secret:") {
                 if !secrets {
                     return Err(format!("`{{{e}}}`: a kept secret goes in a header, never the URL, which the journal names"));
@@ -203,6 +215,8 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         }
         Ok(())
     };
+    let message = SourceForm::Socket.word();
+    let socket = decl.is_socket();
     let serving = decl.lines.iter().any(|l| l.key == "origin");
     let mut method = None;
     for line in &decl.lines {
@@ -223,6 +237,15 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
             }
         }
         match key {
+            key if key == message => {
+                if let Some(target) = decl.socket_target() {
+                    // The socket method addresses a declared source by name.
+                    fetch.url = target.to_owned();
+                    method = Some(message.into());
+                } else {
+                    bad("Name the stream source after `socket`, as in `socket book`.".into());
+                }
+            }
             "origin" => {
                 if one().as_deref() != Some(exact_plan::Plan::SERVING_ORIGIN) {
                     bad("Use `origin serving` with a root-relative URL, or write an absolute URL without an origin line.".into());
@@ -233,7 +256,14 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    match (grant(&url, serving), template(&url, false)) {
+                    let destination = if socket && !serving {
+                        // Both transports use the same authority syntax and default ports.
+                        let http = url.to_ascii_lowercase().replacen("ws", "http", 1);
+                        origin(&http).map(|o| o.replacen("http", "ws", 1))
+                    } else {
+                        grant(&url, serving)
+                    };
+                    match (destination, template(&url, false)) {
                         (Ok(o), Ok(())) => fetch.origin = o,
                         (Err(why), _) | (_, Err(why)) => bad(why),
                     }
@@ -250,13 +280,16 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     let lower = field.to_ascii_lowercase();
                     if !token(field) {
                         bad(format!("`{field}` is not a header name"));
-                    } else if FORBIDDEN.contains(&lower.as_str())
-                        || lower.starts_with("proxy-")
-                        || lower.starts_with("sec-")
+                    } else if !(socket && lower == "sec-websocket-protocol")
+                        && (FORBIDDEN.contains(&lower.as_str())
+                            || lower.starts_with("proxy-")
+                            || lower.starts_with("sec-"))
                     {
                         bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
                         bad(format!("the header `{field}` is written twice"));
+                    } else if lower == "sec-websocket-protocol" && !token(value) {
+                        bad(format!("Give `{field}` one subprotocol name, such as \"graphql-transport-ws\"."));
                     } else if decl.profile == SourceProfile::Shape
                         && lower == "accept"
                         && value.split(',').all(|range| {
@@ -294,6 +327,30 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     }
                 }
             }
+            key if key == SourceForm::Live.word() => {
+                if !line.words.is_empty() {
+                    bad("Write `live` alone on its line. Exact chooses when to ask again.".into());
+                } else if decl.profile != SourceProfile::Shape {
+                    bad("Use `live` only on an HTTP source that returns JSON.".into());
+                }
+                fetch.live = Some(at);
+            }
+            key if key == SourceForm::Readonly.word() => {
+                if !line.words.is_empty() {
+                    bad("Write `readonly` alone on its line.".into());
+                }
+                fetch.readonly = Some(at);
+            }
+            key if key == SourceForm::Timeout.word() => {
+                if decl.profile != SourceProfile::Shape {
+                    bad("Use `timeout` only on an HTTP source that returns JSON.".into());
+                } else {
+                    match line.timeout_ms(false) {
+                        Ok(ms) => fetch.timeout = ms,
+                        Err(why) => bad(why.into()),
+                    }
+                }
+            }
             "pointer" => match one() {
                 Some(p) if pointer_ok(&p) => fetch.pointer = p,
                 _ => bad("`pointer` takes a JSON Pointer in quotes (RFC 6901): `\"/data/items\"`, `\"\"` for the whole reply; `~` is written `~0` and `/` in a key `~1`".into()),
@@ -305,11 +362,19 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 at,
             )),
             other => bad(format!(
-                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer` and `refusal`"
+                "`{other}` is no line of a `source`: it takes `url`, `socket`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live`, `readonly` and `timeout`"
             )),
         }
     }
-    if !seen.contains_key("url") {
+    if seen.contains_key(message) {
+        if fetch.body != "json"
+            || seen.keys().any(|k| *k != message && *k != "body")
+            || !fetch.headers.is_empty()
+        {
+            let why = format!("Use only `socket` and `body json` on `{name}`. Remove `url`, `method`, `header` and other HTTP options.");
+            errors.push(fail("source-line", why, decl.span));
+        }
+    } else if !seen.contains_key("url") {
         errors.push(fail(
             "source-line",
             format!("`source {name}` needs a `url` line"),
@@ -348,6 +413,25 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         (Some(m), _) => m.clone(),
         (None, _) => "GET".into(),
     };
+    let asks = match fetch.body {
+        "graphql" => exact_plan::launch_set::is_readonly_graphql_document(&fetch.document),
+        _ => matches!(fetch.method.as_str(), "GET" | "POST"),
+    };
+    if let Some(at) = fetch.live.filter(|_| !asks) {
+        errors.push(fail(
+            "source-line",
+            format!("Remove `live` from `source {name}`. Exact sends a live request again and again, so it takes a `GET`, a `POST` that only reads, or a GraphQL query."),
+            at,
+        ));
+    }
+    let plain_post = fetch.method == "POST" && fetch.body != "graphql";
+    if let Some(at) = fetch.readonly.filter(|_| !plain_post) {
+        errors.push(fail(
+            "source-line",
+            format!("Remove `readonly` from `source {name}`. It is for a `POST` that is safe to repeat and asks for no change. A `GET` only reads anyway, a GraphQL document says itself what it does, and any other method writes."),
+            at,
+        ));
+    }
     fetch.secret = (fetch.headers.iter())
         .filter_map(|(_, value)| expressions(value).ok())
         .flatten()
@@ -516,6 +600,7 @@ impl crate::Lowerer<'_> {
         let mut out = BTreeMap::new();
         for decl in &file.sources {
             let name = &decl.name;
+            let copy = contract_syntax::is_source_copy(name);
             let resolve = |t: &contract_syntax::TypeExpr| {
                 self.types
                     .shapes
@@ -554,10 +639,20 @@ impl crate::Lowerer<'_> {
             let mut fetch = match check(decl, &params) {
                 Ok(f) => f,
                 Err(e) => {
-                    errors.extend(e);
+                    // The source it copies has the same lines and reports them.
+                    if !copy {
+                        errors.extend(e);
+                    }
                     continue;
                 }
             };
+            if decl.socket_target().is_some() && shape != Ty::Bool {
+                let why = format!(
+                    "A socket send returns true when accepted. Declare `{name}` with `-> bool`."
+                );
+                errors.push(fail("source-line", why, decl.span));
+                continue;
+            }
             let Some((used, answers)) = sources.get(name) else {
                 continue;
             };
@@ -584,13 +679,23 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             }
+            if let Err(e) = self.picture(file, decl, &shape, &mut fetch) {
+                errors.push(e);
+                continue;
+            }
+            if let Some((why, at)) = fetch.live.and_then(|_| not_live(file, name)) {
+                errors.push(fail("source-live-use", why, at));
+                continue;
+            }
             let fits = |used: &Ty, declared: &Ty| {
                 used.unify(declared).as_ref() == Some(declared)
                     || (*declared == Ty::String && matches!(used, Ty::Enum(_)))
             };
             let same = used.len() == params.len()
                 && used.iter().zip(&params).all(|(u, d)| fits(u, d))
-                && answers == &shape;
+                && (answers == &shape
+                    || (decl.streamed || decl.is_socket())
+                        && matches!(answers, Ty::Option(inner) if **inner == shape));
             if !same {
                 let list = |ts: &[Ty]| {
                     ts.iter()
@@ -598,12 +703,18 @@ impl crate::Lowerer<'_> {
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
+                let written = |t: &Ty| match t {
+                    Ty::Option(inner) if copy => inner.to_string(),
+                    _ => t.to_string(),
+                };
                 errors.push(fail(
                     "type-source-declared",
                     format!(
-                        "`{name}` is declared `({}) as shape {shape}`, and called as `({}) as shape {answers}`: a call passes the declared parameters and declares the same shape",
+                        "`{name}` is declared `({}) as shape {}`, and called as `({}) as shape {}`: a call passes the declared parameters and declares the same shape",
                         list(&params),
-                        list(used)
+                        written(&shape),
+                        list(used),
+                        written(answers)
                     ),
                     decl.span,
                 ));
@@ -620,81 +731,90 @@ impl crate::Lowerer<'_> {
     }
 }
 
-/// RFC 6901: empty, or `/` and reference tokens in which `~` is `~0` or `~1`.
-fn pointer_ok(p: &str) -> bool {
-    (p.is_empty() || p.starts_with('/'))
-        && p.match_indices('~')
-            .all(|(i, _)| matches!(p.as_bytes().get(i + 1), Some(b'0' | b'1')))
+impl crate::Lowerer<'_> {
+    /// Mark a source that answers the built-in `Image`, and refuse what only a JSON reply has.
+    fn picture(
+        &self,
+        file: &contract_syntax::File,
+        decl: &SourceDecl,
+        shape: &Ty,
+        fetch: &mut Fetch,
+    ) -> Result<(), LowerError> {
+        let name = &decl.name;
+        let shapes = &self.types.shapes;
+        if !shapes.is_picture(shape) {
+            let mut inner = shape;
+            while let Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) = inner {
+                inner = t;
+            }
+            if shapes.is_picture(inner) {
+                let why = format!("One reply of `{name}` is one picture. Declare it `-> Image`, and ask for each picture of a list with `for item in items key=item.id` on the resource.");
+                return Err(fail("source-line", why, decl.shape.span()));
+            }
+            return Ok(());
+        }
+        let json = ["pointer", "graphql", "live", "next", "max-pages", "socket"];
+        if let Some(line) = decl.lines.iter().find(|l| json.contains(&l.key.as_str())) {
+            let why = format!(
+                "Remove `{}` from `{name}`. It reads a JSON reply, and `-> Image` is the bytes of a picture.",
+                line.key
+            );
+            return Err(fail("source-line", why, line.span));
+        }
+        let mut components = file.components.iter();
+        let other = components.find_map(|c| {
+            let sent = (c.actions.iter()).find_map(|a| send_using(&a.body, name, false));
+            let mut placeholders = c.resources.iter().filter_map(|r| r.placeholder.as_ref());
+            sent.or_else(|| Some(placeholders.find(|p| p.source == *name)?.span))
+        });
+        if let Some(at) = other {
+            let why = format!("`{name}` answers an `Image`, which only a resource can hold. Read it with `resource picture = {name}(…)`.");
+            return Err(fail("source-line", why, at));
+        }
+        fetch.document = exact_plan::PICTURE.into();
+        // Without this line every source asks for JSON.
+        if !(fetch.headers.iter()).any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
+            fetch.headers.push(("Accept".into(), "image/*".into()));
+        }
+        Ok(())
+    }
+}
+
+/// The first use of live source `name` that is not a resource with one answer.
+fn not_live(file: &contract_syntax::File, name: &str) -> Option<(String, Span)> {
+    let again = "Declare a second source without `live` for it";
+    let resources = file.components.iter().flat_map(|c| &c.resources);
+    let resource = resources.filter_map(|r| {
+        let form = match (&r.placeholder, &r.each, &r.pages) {
+            (Some(p), ..) if p.source == name => {
+                return Some((
+                    format!("`{name}` is `live`, and a placeholder is asked once. {again}."),
+                    p.span,
+                ));
+            }
+            _ if r.source != name => return None,
+            (_, Some(each), _) => ("for", each.span),
+            (_, _, Some(pages)) => ("pages", pages.span),
+            _ => return None,
+        };
+        let why = format!("`{name}` is `live`, which works on a resource with one answer. Remove `live` from `{name}`, or `{}` from `{}`.", form.0, r.name);
+        Some((why, form.1))
+    });
+    let actions = file.components.iter().flat_map(|c| &c.actions);
+    let sends = actions
+        .filter_map(|a| send_using(&a.body, name, false))
+        .map(|at| (format!("`{name}` is `live`, so it is asked again and again, and a `send` must happen once. {again}."), at));
+    let served = file.collections().iter().filter_map(|c| {
+        let from = c.served.as_ref().filter(|f| f.source == name)?;
+        let why = format!(
+            "`{name}` is `live`, and collection `{}` reads its source once. {again}.",
+            c.name
+        );
+        Some((why, from.span))
+    });
+    resource.chain(sends).chain(served).next()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_origin_is_the_literal_head_of_the_url() {
-        // A URL that is its origin alone ends the authority at its end.
-        assert_eq!(
-            origin("https://api.example.com"),
-            Ok("https://api.example.com".into())
-        );
-        assert_eq!(
-            origin("http://127.0.0.1:8080"),
-            Ok("http://127.0.0.1:8080".into())
-        );
-        assert_eq!(
-            origin("https://API.example.com/v1/{id}"),
-            Ok("https://api.example.com".into())
-        );
-        assert_eq!(
-            origin("https://api.example.com:443/x"),
-            Ok("https://api.example.com".into())
-        );
-        assert_eq!(
-            origin("http://127.0.0.1:8080/x?q={q}"),
-            Ok("http://127.0.0.1:8080".into())
-        );
-        assert_eq!(origin("http://[::1]:80/x"), Ok("http://[::1]".into()));
-        assert!(origin("https://{host}/x").is_err());
-        assert!(origin("https://api.example.com{path}").is_err());
-        assert!(origin("ftp://example.com/x").is_err());
-        assert!(origin("https://user@example.com/x").is_err());
-        assert!(origin("/relative").is_err());
-    }
-
-    #[test]
-    fn a_serving_grant_accepts_only_a_root_relative_path() {
-        assert_eq!(
-            grant("/api/{id}", true).unwrap(),
-            exact_plan::Plan::SERVING_ORIGIN
-        );
-        assert!(grant("/api/{id}", false).is_err());
-        for url in [
-            "//other/path",
-            "/\\other/path",
-            "https://example.com/path",
-            "relative",
-            "/x\ny",
-            "/x ",
-        ] {
-            assert!(grant(url, true).is_err(), "{url:?}");
-        }
-    }
-
-    #[test]
-    fn braces_open_and_close_expressions() {
-        assert_eq!(expressions("a{b}c{d}"), Ok(vec!["b", "d"]));
-        assert!(expressions("a{b").is_err());
-        assert!(expressions("a}b").is_err());
-        assert!(expressions("a{{b}}").is_err());
-    }
-
-    #[test]
-    fn a_pointer_is_rfc_6901s() {
-        assert!(pointer_ok(""));
-        assert!(pointer_ok("/data/items/0"));
-        assert!(pointer_ok("/a~1b/~0c"));
-        assert!(!pointer_ok("data.items"));
-        assert!(!pointer_ok("/a~2"));
-    }
-}
+#[path = "fetches_tests.rs"]
+mod tests;

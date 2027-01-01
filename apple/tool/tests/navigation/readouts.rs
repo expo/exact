@@ -1,3 +1,4 @@
+use super::applier_helpers::extract_applier_order_methods;
 use exact_apple_tool::simulator::{simctl, Simulator};
 use exact_apple_tool::{root, run_swift, sdk_tool, strings, Result};
 use std::fs;
@@ -26,6 +27,91 @@ fn compile_sim_swift(sdk: &str, files: &[&Path], defines: &[&str], out: &Path) -
     run_swift(&args, out.parent().unwrap_or_else(|| Path::new("."))).map(|_| ())
 }
 
+fn applier_files(dir: &Path) -> [PathBuf; 11] {
+    let r = root();
+    let order = dir.join("SiblingOrder.swift");
+    let applier = fs::read_to_string(r.join("apple/swift/Applier.swift")).unwrap();
+    fs::write(&order, extract_applier_order_methods(&applier)).unwrap();
+    [
+        r.join("apple/swift/ApplierApply.swift"),
+        r.join("apple/swift/Chrome.swift"),
+        r.join("apple/swift/ChromeReadout.swift"),
+        r.join("apple/accessibility/Accessibility.swift"),
+        r.join("apple/swift/ApplierMount.swift"),
+        r.join("apple/swift/ChromeBadge.swift"),
+        r.join("apple/swift/NoTestIdentifiers.swift"),
+        r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),
+        order,
+        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
+        r.join("apple/title/NoBackTitle.swift"),
+    ]
+}
+
+#[test]
+#[ignore = "applies the first navigation bar and a pane retry on the iOS simulator"]
+fn first_bar_preserves_the_reader() -> Result<()> {
+    let sdk = sdk_tool(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let dir = tmp.path();
+    // Compile the host's capture, policy and restoration paths without the layout reporter.
+    let viewport = include_str!("../../../swift/Viewport.swift");
+    let part = |start: &str, end: &str| {
+        let rest = &viewport[viewport.find(start).unwrap()..];
+        &rest[..rest.find(end).unwrap()]
+    };
+    let policy = dir.join("ScrollPolicy.swift");
+    fs::write(
+        &policy,
+        format!(
+            r#"import UIKit
+{}
+{}
+    var mounted: [UInt32: Bool] = [:]
+    var routes: [UInt32: UInt32?] = [:]
+    var scrolls: [UInt32: Set<UInt32>] = [:]
+    var applied: Set<UInt32> = []
+}}
+extension SessionView {{
+{}
+{}
+}}
+{}"#,
+            part("  private func sameLayoutLength", "  class ViewportScroll:"),
+            part("  struct ViewportScrollInsets {", "    static func add("),
+            part("      private func hasScrollInsetBar", "      // A sheet"),
+            part("    func applyScrollInsets(", "\n  }\n#endif"),
+            include_str!("../../../swift/NoLeftwardScrolls.swift")
+        ),
+    )
+    .unwrap();
+    let mut files = applier_files(dir).to_vec();
+    files.push(policy);
+    files.push(root().join("apple/tool/tests/navigation/BarRevealProbe.swift"));
+    let bin = dir.join("first_bar");
+    let refs: Vec<_> = files.iter().map(PathBuf::as_path).collect();
+    compile_sim_swift(
+        &sdk,
+        &refs,
+        &[
+            "NAVIGATION",
+            "NAV_CHROME",
+            "ACCESSIBILITY",
+            "COLOUR_SCOPES",
+            "SCROLL",
+            "VIEWPORT",
+        ],
+        &bin,
+    )?;
+    let mut sim = Simulator::fresh_named("k-ios-pane-bars")?;
+    let output = simctl(&["spawn", &sim.id, bin.to_str().unwrap()]);
+    sim.delete()?;
+    assert!(output?.contains("READOUT_APPLIER_PASSED"));
+    Ok(())
+}
+
 #[test]
 #[ignore = "exercises passive header readout lifecycle, announcements, pruning, bar layout, and W1 seeds on an iOS simulator"]
 fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
@@ -33,22 +119,13 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         "xcrun",
         &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
     )?;
-    let r = root();
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let files = [
-        r.join("apple/swift/ApplierApply.swift"),
-        r.join("apple/swift/Chrome.swift"),
-        r.join("apple/swift/ChromeReadout.swift"),
-        r.join("apple/swift/Accessibility.swift"),
-        r.join("apple/swift/ChromeBadge.swift"),
-        r.join("apple/swift/NoTestIdentifiers.swift"),
-        r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),
-    ];
-    let sources: Vec<String> = files[..4]
+    let files = applier_files(tmp.path());
+    let sources: Vec<String> = files[..5]
         .iter()
         .map(|p| fs::read_to_string(p).unwrap())
         .collect();
-    let base_defines = ["NAVIGATION", "NAV_CHROME", "ACCESSIBILITY"];
+    let base_defines = ["NAVIGATION", "NAV_CHROME", "ACCESSIBILITY", "COLOUR_SCOPES"];
     let hidden_defines = [
         "NAVIGATION",
         "NAV_CHROME",
@@ -116,7 +193,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         ),
         (
             "reparent-owned-readout",
-            0,
+            4,
             0,
             "if let snapshot, chromeOwnsReadoutView(self, id, object),\n        chromeReadoutRoute(self, id, snapshot) != nil\n      {\n        return target\n      }",
             "if let snapshot { let _ = chromeOwnsReadoutView(self, id, object) }",
@@ -174,8 +251,8 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
             "prune-skips-readout-release",
             1,
             0,
-            "if trackReadouts, item.customView != nil {",
-            "if false && trackReadouts, item.customView != nil {",
+            "if trackReadouts, item.customView != nil, !isBottomAction(item) {",
+            "if false && trackReadouts, item.customView != nil, !isBottomAction(item) {",
             "controller pruning must remount surviving readout into headerView at its scene frame",
         ),
         (
@@ -214,7 +291,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
             "leave-retired-item",
             1,
             0,
-            "bar.rightBarButtonItems = remaining(right)",
+            "bar.trailingButtons = remaining(right)",
             "_ = right",
             "inactive bar kept an empty item after a role change",
         ),
@@ -244,10 +321,10 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         ),
         (
             "pool-bar-readout",
+            4,
             0,
-            0,
-            "&& (chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view))",
-            "&& !poolRemovedView(id, view)",
+            "chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view)",
+            "!poolRemovedView(id, view)",
             "bar-owned readout view was pooled",
         ),
     ];

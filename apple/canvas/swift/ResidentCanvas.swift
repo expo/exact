@@ -76,13 +76,13 @@ extension SessionView {
 
 func settleCanvasPublication(
   _ session: UnsafeMutableRawPointer,
-  _ publication: UnsafePointer<ExactSceneAcknowledgement>,
+  _ publication: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   refused: Bool
 ) -> Bool {
   exact_canvas_settle(session, publication, refused)
 }
 
-final class SceneCanvas: UIView {
+class SceneCanvas: UIView {
   var drawerFailure: String?
 
   lazy var drawing: CanvasView = {

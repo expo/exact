@@ -7,10 +7,14 @@ pub(crate) fn check_arrows<C: crate::Sources>(plan: &exact_plan::Plan) -> Result
     if C::ROOT_HORIZONTAL && (C::ROOT_ARROWS || C::ROOT_GRID.is_some()) {
         return Err("Choose one root arrow policy".into());
     }
-    if C::BUTTON_KEYS && (!C::ROOT_ARROWS || C::ROOT_GRID.is_some()) {
-        return Err("BUTTON_KEYS requires ROOT_ARROWS without a grid".into());
+    if C::ROOT_HORIZONTAL && exact_core_plan::any_command(plan, |name, _| name == "showModal") {
+        return Err("Horizontal root arrows require a fixed navigation scope. Remove showModal or disable ROOT_HORIZONTAL".into());
     }
-    if C::ROOT_HORIZONTAL || C::ROOT_ARROWS || C::ROOT_GRID.is_some() {
+    let root_arrows = C::ROOT_HORIZONTAL || C::ROOT_ARROWS;
+    if C::BUTTON_KEYS && (!root_arrows || C::ROOT_GRID.is_some()) {
+        return Err("BUTTON_KEYS requires ROOT_ARROWS or ROOT_HORIZONTAL without a grid".into());
+    }
+    if root_arrows || C::ROOT_GRID.is_some() {
         let key = exact_plan::EventKind::Key;
         let mut listeners = exact_core_plan::native_tables::listeners(plan, key);
         let root = listeners.next().filter(|(_, node)| {
@@ -61,15 +65,13 @@ impl<C: crate::Sources> Display<C> {
         if event.field.is_some() && !self.host.stale() {
             return self.sample_edits(event, pending, poll);
         }
-        let input = self.view.accept(&event);
+        let input = self.view.accept_for::<C>(&event);
         #[cfg(feature = "paired-arrows")]
         if let Some(Input::Stroke(key, held, false)) = input {
-            if (C::ROOT_HORIZONTAL || C::ROOT_ARROWS || C::ROOT_GRID.is_some())
-                && held == Default::default()
-            {
+            if (C::ROOT_HORIZONTAL || C::ROOT_ARROWS || C::ROOT_GRID.is_some()) && held.bare() {
                 let next = || {
                     *pending = poll();
-                    match self.view.accept(pending.as_ref()?) {
+                    match self.view.accept_for::<C>(pending.as_ref()?) {
                         Some(Input::Stroke(name, modifiers, false)) if modifiers == held => {
                             Some(name)
                         }
@@ -77,9 +79,9 @@ impl<C: crate::Sources> Display<C> {
                     }
                 };
                 let moved = if C::ROOT_HORIZONTAL {
-                    self.host.sample_horizontal(key, next)?
+                    self.host.sample_horizontal(key, held, next)?
                 } else {
-                    self.host.sample_moves(key, C::ROOT_GRID, next)?
+                    self.host.sample_moves(key, held, C::ROOT_GRID, next)?
                 };
                 if let Some((after, consumed)) = moved {
                     if consumed {
@@ -93,6 +95,8 @@ impl<C: crate::Sources> Display<C> {
             }
             return Ok(event);
         }
+        #[cfg(feature = "pull-refresh")]
+        let (input, puller) = self.turned(input);
         let Some(Input::Wheel(x, y, dy)) = input else {
             return Ok(event);
         };
@@ -101,7 +105,16 @@ impl<C: crate::Sources> Display<C> {
         }
         let more = std::iter::from_fn(|| {
             let next = poll()?;
-            match self.view.accept(&next) {
+            let input = self.view.accept(&next);
+            #[cfg(feature = "pull-refresh")]
+            let input = match (input, puller) {
+                (Some(Input::Pull(u, v, d, by)), Some(_)) if Some(by) == puller => {
+                    Some(Input::Wheel(u, v, d))
+                }
+                (Some(Input::Wheel(..)), Some(_)) => None,
+                (input, _) => input,
+            };
+            match input {
                 Some(Input::Wheel(u, v, d))
                     if (x, y) == (u, v) && d.signum() == dy.signum() && d != 0. =>
                 {
@@ -114,9 +127,32 @@ impl<C: crate::Sources> Display<C> {
             }
         });
         let (x, y) = position(&self.host, Some(&self.view), x, y);
+        #[cfg(feature = "surfaces")]
+        if self.view.surfaces.takes_wheel(&self.host, x, y) {
+            return Ok(event);
+        }
         self.host.wheel_series(x, y, dy, more.take(63))?;
+        #[cfg(feature = "pull-refresh")]
+        if let Some(puller) = puller {
+            self.host.note_swipe(puller);
+        }
         self.view.sampled = self.host.stale();
+        #[cfg(feature = "hints")]
+        self.view.hints.heed(event.input);
         event.input = Input::Tick;
         Ok(event)
+    }
+
+    /// A finger or a touchpad that pulls nothing turns the page as a wheel does.
+    #[cfg(feature = "pull-refresh")]
+    fn turned(&self, input: Option<Input>) -> (Option<Input>, Option<crate::Puller>) {
+        let Some(Input::Pull(x, y, dy, puller)) = input else {
+            return (input, None);
+        };
+        let at = position(&self.host, Some(&self.view), x, y);
+        if puller == crate::Puller::Lifted || self.host.takes_pull(at.0, at.1, dy, puller) {
+            return (input, None);
+        }
+        (Some(Input::Wheel(x, y, dy)), Some(puller))
     }
 }

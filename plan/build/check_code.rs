@@ -1,12 +1,9 @@
 //! Generates `Plan::check_code` for bytecode framing and index-operand validation.
 
+use super::{parse_codec, Codec, Opcode};
 use std::fmt::Write as _;
 
-pub(super) fn write_check_code(
-    w: &mut String,
-    all_enums: &[(String, Vec<String>)],
-    table_names: &[&str],
-) {
+pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
     w.push_str(
         r#"
     /// Validate one body, including its operands and final return.
@@ -17,139 +14,192 @@ pub(super) fn write_check_code(
         self.check_code_admitted_in::<{ table_id::ALL_MASK }>(code, c, &mut Default::default())
     }
     fn check_code_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
-        // Only page support affects operands. Specializing on the full table
-        // mask would duplicate this loop in the loader and the engine.
+        // Only page support affects operands. The two calls are not generic, so the
+        // loader, the engine and the product's crate share one copy of this loop.
         if ADMITTED & table_id::PAGINATED_MASK == 0 {
-            self.check_instructions_in::<false>(code, c, scratch)
+            self.check_ordinary_code_in(code, c, scratch)
         } else {
-            self.check_instructions_in::<true>(code, c, scratch)
+            self.check_paged_code_in(code, c, scratch)
         }
     }
+    fn check_ordinary_code_in(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        self.check_instructions_in::<false>(code, c, scratch)
+    }
+    fn check_paged_code_in(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        self.check_instructions_in::<true>(code, c, scratch)
+    }
     fn check_instructions_in<const PAGES: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
-        let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
-        let bytes = bytes.as_slice();
-        if bytes.is_empty() { return Err(CodeError::Empty); }
-        match *bytes {
-            [op, ret]
-                if ret == Opcode::Return as u8
-                    && (op == Opcode::Unit as u8 || op == Opcode::None as u8) =>
-            {
-                return Ok(());
-            }
-            [op, _, ret] if ret == Opcode::Return as u8 && op == Opcode::Bool as u8 => {
-                return Ok(());
-            }
-            [op, _, _, ret]
-                if ret == Opcode::Return as u8
-                    && (op == Opcode::LoadParam as u8
-                        || op == Opcode::LoadItem as u8
-                        || op == Opcode::LoadLocal as u8
-                        || op == Opcode::LoadIndex as u8) =>
-            {
-                return Ok(());
-            }
-            [op, a, b, c0, d, ret] if ret == Opcode::Return as u8 => {
-                if op == Opcode::Str as u8 {
-                    let v = u32::from_le_bytes([a, b, c0, d]);
-                    return if (v as usize) < self.strings.len() {
-                        Ok(())
-                    } else {
-                        Err(CodeError::BadIndex { pc: 0, table: "strings", index: v })
-                    };
-                }
-                if op == Opcode::LoadSlot as u8 {
-                    let v = u32::from_le_bytes([a, b, c0, d]);
-                    return if (v as usize) < self.slots.len() {
-                        Ok(())
-                    } else {
-                        Err(CodeError::BadIndex { pc: 0, table: "slots", index: v })
-                    };
-                }
-                if op == Opcode::LoadDerive as u8 {
-                    let v = u32::from_le_bytes([a, b, c0, d]);
-                    return if (v as usize) < self.derives.len() {
-                        Ok(())
-                    } else {
-                        Err(CodeError::BadIndex { pc: 0, table: "derives", index: v })
-                    };
-                }
-            }
-            [op, b0, b1, b2, b3, b4, b5, b6, b7, ret]
-                if ret == Opcode::Return as u8 && op == Opcode::Number as u8 =>
-            {
-                return if f64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]).is_finite() {
-                    Ok(())
-                } else {
-                    Err(CodeError::NonFinite { pc: 0 })
-                };
-            }
-            _ => {}
-        }
+        // Check the whole range before fetching its pages. Zero marks an unused
+        // entry and must still go through the empty body check.
         let key = (u64::from(c.offset) << 32) | u64::from(c.len);
-        let slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 55) as usize;
-        if scratch.validated[slot] == key {
+        let hash = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let slot = (hash >> 55) as usize;
+        #[cfg(not(any(exact_flat_code, exact_text_root)))]
+        let slot = if scratch.wide.is_empty() {
+            slot
+        } else {
+            validation_slot(&scratch.wide, key, hash)
+        };
+        if key != 0 && scratch.validated()[slot] == key {
             return Ok(());
         }
-        let mut r = Reader::new(bytes);
-        let mut last = None;
-        let JumpChecks { boundaries, jumps, bodies, validated } = scratch;
+        // A body that repeats a valid one is checked by the instructions it changes. If one is
+        // refused, read the whole body for the place of the first refusal.
+        #[cfg(exact_code_shapes)]
+        if let Some((shape, changed)) = code.changed(c) {
+            let valid = self.check_instructions_in::<PAGES>(code, shape, scratch).is_ok()
+                && self.check_body::<PAGES>(&changed, scratch, (slot, key)).is_ok();
+            if valid {
+                return Ok(());
+            }
+        }
+        let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
+        self.check_body::<PAGES>(bytes.as_slice(), scratch, (slot, key))
+    }
+    // The storage of pages has several callers, which would each get a copy of this loop.
+    #[cfg_attr(not(exact_flat_code), inline(never))]
+    fn check_body<const PAGES: bool>(&self, bytes: &[u8], scratch: &mut JumpChecks, (slot, key): (usize, u64)) -> Result<(), CodeError> {
+        if bytes.is_empty() { return Err(CodeError::Empty); }
+        let mut at = 0usize;
+        let mut last = 0;
+        #[cfg(exact_send_keys)]
+        let mut keyed = None;
+        #[cfg(test)]
+        { scratch.scans += 1; }
+        let JumpChecks { boundaries, jumps, bodies, .. } = scratch;
         jumps.clear();
         bodies.clear();
         boundaries.clear();
-        while !r.is_empty() {
-            let pc = r.position();
-            let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
-            let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
-            for operand in op.operands() { match operand {
-                Operand::U8 => { r.u8().map_err(|_| CodeError::Truncated { pc })?; }
+        while let Some(&b) = bytes.get(at) {
+            last = b;
+            let pc = at;
+            at += 1;
+            #[cfg(exact_count_scalars)]
+            if b == Opcode::CountScalars as u8 && self.scalar_counts.is_empty() {
+                return Err(CodeError::BadIndex { pc, table: "scalar_counts", index: 0 });
+            }
+            #[cfg(exact_send_keys)]
+            if let Some(index) = keyed {
+                if b != Opcode::Send as u8 {
+                    Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
+                    return Err(CodeError::BadIndex { pc, table: "send_keys", index });
+                }
+            }
+            // Read in wire order so an invalid index before a missing
+            // operand still reports the index error first.
+            macro_rules! read {
+                ($kind:ident) => {{
+                    let value = bytes[at..].first_chunk().ok_or(CodeError::Truncated { pc })?;
+                    at += value.len();
+                    $kind::from_le_bytes(*value)
+                }};
+            }
+            match b {
 "#,
     );
-    let _ = writeln!(w, "                Operand::U16 => {{ r.u16().map_err(|_| CodeError::Truncated {{ pc }})?; }}");
-    let _ = writeln!(w, "                Operand::U32 => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter) {{ jumps.push((pc, v)); }} if matches!(op, Opcode::Map | Opcode::Filter) {{ bodies.push((pc, v as usize)); }} }}");
-    let _ = writeln!(w, "                Operand::F64 => {{ let v = r.f64().map_err(|_| CodeError::Truncated {{ pc }})?; if !v.is_finite() {{ return Err(CodeError::NonFinite {{ pc }}); }} }}");
-    let _ = writeln!(w, "                Operand::Str => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if v as usize >= self.strings.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"strings\", index: v }}); }} }}");
-    let _ = writeln!(w, "                Operand::Enum(name) => {{ let v = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; let ok = match *name {{");
-    for (name, _) in all_enums {
-        let _ = writeln!(
-            w,
-            "                    \"{name}\" => {name}::from_wire(v).is_some(),"
-        );
-    }
-    let _ = writeln!(w, "                    _ => false }}; if !ok {{ return Err(CodeError::BadEnum {{ pc, name, value: v }}); }} }}");
-    let _ = writeln!(w, "                Operand::Idx(table) => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; let len = match *table {{");
-    for name in table_names {
-        let _ = writeln!(w, "                    \"{name}\" => self.{name}.len(),");
+    // Emit only linked wire bytes. The schema gives each operand its
+    // type and table, so the reader never dispatches on a table name.
+    for op in opcodes {
+        let _ = writeln!(w, "                {} => {{", op.wire_id);
+        for operand in &op.operands {
+            write_operand(w, op, parse_codec(operand));
+        }
+        w.push_str("                }\n");
     }
     w.push_str(
-        r#"
-                    _ => 0 };
-                    if v as usize >= len { return Err(CodeError::BadIndex { pc, table, index: v }); }
-                    if op == Opcode::CallActionProp
-                        && (self.component_use_actions.is_empty() || self.component_action_prop(ActionsId(v)).is_none())
-                    {
-                        return Err(CodeError::BadIndex { pc, table: "component_use_actions", index: v });
-                    }
-                    if op.requires_pages() && (!PAGES || self.pagination(ResourcesId(v)).is_none()) {
-                        return Err(CodeError::BadIndex { pc, table: "resource_pages", index: v });
-                    }
-                }
-            } }
-            // A forward jump can only target instruction ends from here on.
-            if !jumps.is_empty() {
-                if boundaries.is_empty() { boundaries.resize(bytes.len() / 64 + 1, 0); }
-                let end = r.position();
-                boundaries[end / 64] |= 1 << (end % 64);
+        r#"                _ => return Err(CodeError::UnknownOpcode { pc, byte: b }),
             }
-            last = Some(op);
+            // A forward jump can only target instruction ends from here on.
+            // A branch must not enter the send after skipping its key.
+            #[cfg(exact_send_keys)]
+            if keyed.is_some() {
+                continue;
+            }
+            if let Some(word) = boundaries.get_mut(at / 64) {
+                *word |= 1 << (at % 64);
+            }
         }
-        if last != Some(Opcode::Return) { return Err(CodeError::NoReturn); }
+        if last != Opcode::Return as u8 { return Err(CodeError::NoReturn); }
+        for &(pc, target) in jumps.iter() {
+            let t = target as usize;
+            if target <= pc || t > bytes.len() || boundaries[t / 64] & (1 << (t % 64)) == 0 {
+                return Err(CodeError::BadJump { pc: pc as usize, target });
+            }
+        }
+        check_callbacks(jumps, bodies)?;
+        scratch.validated()[slot] = key;
+        Ok(())
+    }
 "#,
     );
-    let _ = writeln!(w, "        for &(pc, target) in jumps.iter() {{ let t = target as usize; if t <= pc || t > bytes.len() || boundaries[t / 64] & (1 << (t % 64)) == 0 {{ return Err(CodeError::BadJump {{ pc, target }}); }} }}");
-    // @ref LLP 1017.003 D5: a `Map`/`Filter` callback body runs from its
-    // opcode to its end once per item. No jump leaves a body, none lands
-    // inside one from outside (its end is fine: a branch around it), and
-    // bodies nest, so each run ends at its end.
-    let _ = writeln!(w, "        for &(b, end) in bodies.iter() {{ for &(pc, target) in jumps.iter() {{ let t = target as usize; let inside = b < pc && pc < end; if (inside && t > end) || (!inside && b < t && t < end) {{ return Err(CodeError::BadJump {{ pc, target }}); }} }} }}");
-    w.push_str("        validated[slot] = key;\n        Ok(())\n    }\n");
+}
+
+fn write_operand(w: &mut String, op: &Opcode, codec: Codec) {
+    let name = op.name.as_str();
+    match codec {
+        Codec::U8 => w.push_str("                    let _ = read!(u8);\n"),
+        Codec::U16 if name == "CallActionProp" => w.push_str(r#"                    let count = read!(u16);
+                    if self.actions[index as usize].params.len != u32::from(count) {
+                        return Err(CodeError::BadIndex { pc, table: "action arguments", index: u32::from(count) });
+                    }
+"#),
+        Codec::U16 => w.push_str("                    let _ = read!(u16);\n"),
+        Codec::U32 if matches!(name, "Jump" | "JumpIfFalse" | "JumpIfNone" | "Map" | "Filter") => {
+            w.push_str(r#"                    let target = read!(u32);
+                    if boundaries.is_empty() { boundaries.resize(bytes.len() / 64 + 1, 0); }
+                    jumps.push((pc as u32, target));
+"#);
+            if matches!(name, "Map" | "Filter") {
+                w.push_str("                    bodies.push(jumps.len());\n");
+            }
+        }
+        Codec::U32 => w.push_str("                    let _ = read!(u32);\n"),
+        Codec::F64 => w.push_str("                    if !read!(f64).is_finite() { return Err(CodeError::NonFinite { pc }); }\n"),
+        Codec::Enum(kind) => {
+            let _ = writeln!(w, r#"                    let value = read!(u8);
+                    if {kind}::from_wire(value).is_none() {{
+                        return Err(CodeError::BadEnum {{ pc, name: "{kind}", value }});
+                    }}"#);
+        }
+        Codec::Str => write_index(w, "strings"),
+        Codec::Idx(table) => {
+            write_index(w, &table);
+            match name {
+                "SendKey" | "PendingKey" | "Send" => {
+                    let _ = writeln!(w, r#"                    #[cfg(exact_send_keys)]
+                    {{
+                        let op = Opcode::{name};
+                        let needed = self.send_key_type(MutationsId(index)).map(|_| index);
+                        if op == Opcode::Send {{
+                            if keyed.take() != needed {{
+                                return Err(CodeError::BadIndex {{ pc, table: "send_keys", index }});
+                            }}
+                        }} else if needed.is_none() {{
+                            return Err(CodeError::BadIndex {{ pc, table: "send_keys", index }});
+                        }} else if op == Opcode::SendKey {{
+                            keyed = needed;
+                        }}
+                    }}"#);
+                }
+                _ if op.format_extension.as_deref() == Some("resource_pages") => {
+                    w.push_str(r#"                    if !PAGES || self.pagination(ResourcesId(index)).is_none() {
+                        return Err(CodeError::BadIndex { pc, table: "resource_pages", index });
+                    }
+"#);
+                }
+                _ => {}
+            }
+        }
+        _ => unreachable!("unsupported opcode operand"),
+    }
+}
+
+fn write_index(w: &mut String, table: &str) {
+    let _ = writeln!(
+        w,
+        r#"                    let index = read!(u32);
+                    if index as usize >= self.{table}.len() {{
+                        return Err(CodeError::BadIndex {{ pc, table: "{table}", index }});
+                    }}"#
+    );
 }

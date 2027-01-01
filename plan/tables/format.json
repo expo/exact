@@ -39,7 +39,7 @@
   "_digest": "Compatibility hashes compact, key-sorted JSON after removing every key beginning with `_`, recursively through objects and arrays. Array order and all remaining declaration values are significant. Domain-separated SHA-256 uses EXACT.PLAN.FORMAT.SHA256.V1 followed by a zero byte; the first eight digest bytes form a little-endian integer. Prose edits do not change compatibility.",
   "_about": "The single declaration authority for the plan: its tables, the expression VM's opcodes, the stdlib roster, and the enum vocabularies. plan/build.rs generates the row structs, the canonical encoder, the validating decoder, the opcode and stdlib enums, and FORMAT_DIGEST from this file. Nothing here is hand-mirrored anywhere else. Kernel node types, props, and style rows are NOT declared here: plan rows carry the kernel's ordinals as numbers, and the crates that give them meaning take the vocabulary from exact-kernel (LLP 1004 D2).",
   "_codecs": "u8 | u16 | u32 | i32 | f64 | bool | str (u32 index into the string pool) | enum:<Name> (u8 ordinal) | idx:<table> (u32 row index, validated) | opt:<table> (u32 row index or NONE = 0xFFFFFFFF) | range:<table> (u32 start + u32 len, validated) | code (u32 offset + u32 len into the code pool, validated as well-formed bytecode) | bytes (u32 offset + u32 len into the data pool)",
-  "_tables": "Document order is significant: nodes and regions with the same parent are ordered by `order`; an arm's content is every node and region whose `arm` names it; a node with no parent inside an arm is one of the arm's roots. A font face is one source path, a weight range (`weight` to `weight_max`; one weight is both), a stretch range in tenths of a percent (`stretch_min` to `stretch_max`; 1000 is normal width) and an italic flag, as an `@font-face` rule's descriptors. The compiler reads a range the declaration leaves unsaid from the file's `fvar` axes (LLP 1019 D2); a host never infers one.",
+  "_tables": "Document order is significant: nodes and regions with the same parent are ordered by `order`; an arm's content is every node and region whose `arm` names it; a node with no parent inside an arm is one of the arm's roots. A font face is one source path, a weight range (`weight` to `weight_max`; one weight is both), a stretch range in tenths of a percent (`stretch_min` to `stretch_max`; 1000 is normal width) and an italic flag, as an `@font-face` rule's descriptors, and the text sizes that its file has drawings for, in CSS pixels (`optical_min` to `optical_max`; 0 and 0 without an `opsz` axis). The compiler reads those sizes, and a range the declaration leaves unsaid, from the file's `fvar` axes (LLP 1019 D2); a host never infers one.",
   "tables": [
     {
       "name": "types",
@@ -101,6 +101,14 @@
         {
           "name": "italic",
           "codec": "bool"
+        },
+        {
+          "name": "optical_min",
+          "codec": "u16"
+        },
+        {
+          "name": "optical_max",
+          "codec": "u16"
         }
       ]
     },
@@ -375,7 +383,7 @@
     },
     {
       "name": "fetch_parts",
-      "_comment": "LLP 1162.001 D1: a declared source's parameter names (`value` empty), in order, and its request headers (`name`, and the value as written, with `{param}` and `{secret:name}` unexpanded).",
+      "_comment": "LLP 1162.001 D1: a declared source's parameter names (`value` empty), in order, and its request headers (`name`, and the value as written, with `{param}`, `{operation}` and `{secret:name}` unexpanded).",
       "fields": [
         {
           "name": "name",
@@ -812,7 +820,7 @@
     },
     {
       "name": "looks",
-      "_comment": "@ref LLP 1121 D8 (stage 8 A): a `:hover` or `:focus-visible` look on a node `node` (rows in node order, at most one a state a node; a node with none has no row, so a plan without state parts pays nothing), which the host applies on its own tracking with no round trip (LLP 1061 D1's reason): `state` 1 `:hover`, 2 `:focus-visible` (0, once `:active`, is retired and refused: `:active` lowers to the press paint, LLP 1061 D7); `bindings` its style rows, each a literal (a token's name is one, as a static row's): paint such as `background-color`, a side's `border-*-color`, `opacity`, `box-shadow` and outline longhands. A host composes them over the base, `:hover` then `:focus-visible`, under the press paint; a disabled node takes none.",
+      "_comment": "@ref LLP 1121 D8 (stage 8 A): a `:hover` or `:focus-visible` look on a node `node` (rows in node order, then by `state`, at most one of each; a node with none has no row, so a plan without state parts pays nothing), which the host applies on its own tracking with no round trip (LLP 1061 D1's reason): the low two bits of `state` say 1 `:hover`, 2 `:focus-visible`, 3 `:active`, and the six bits above them how many nodes above `node`, through regions, the one in that state is. At distance 0 the look belongs to the node. State 3 there is the background of `:has(:active)`, held by a descendant. The node's own `:active` lowers to press paint (LLP 1061 D7). A greater number is a child that an element's state part names, and its rows are the values that the child takes, `scale` too; `bindings` its style rows, each a literal (a token's name is one, as a static row's): paint such as `background-color`, a side's `border-*-color`, `opacity`, `box-shadow` and outline longhands. A host composes them over the base, `:hover` then `:focus-visible`, under the press paint; a disabled node takes none.",
       "fields": [
         {
           "name": "node",
@@ -896,7 +904,7 @@
         {
           "name": "presentation",
           "codec": "enum:RoutePresentation",
-          "_comment": "@ref LLP 1209 D2/D3: route stack presentation (push, sheet, full-screen, modal-on-compact)."
+          "_comment": "@ref LLP 1209 D2/D3: route stack presentation (push, sheet, full-screen, modal-on-compact), or peer for an alternative first screen of a tab."
         },
         {
           "name": "detents",
@@ -1256,7 +1264,7 @@
     },
     {
       "name": "mutation_failures", "format_extension": true, "failure_extension": true,
-      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure for each on failed(e) arm.",
+      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key. A mutation whose `then` action takes the reply has two rows, and each parallel one with `then` does. The second names that action, which takes the reply and, under parallel, optionally the key. The first names the failure action, or the same action when there is none.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "action", "codec": "idx:actions"}
@@ -1264,7 +1272,7 @@
     },
     {
       "name": "timer_delays", "format_extension": true, "timer_extension": true,
-      "_comment": "LLP 1172.013 E11. In timer order, one delay expression for each gated or keyed after with interval_ms zero.",
+      "_comment": "LLP 1172.013 E11. In timer order, one delay expression for each gated or keyed after or every with interval_ms zero.",
       "fields": [
         {"name": "timer", "codec": "idx:timers"},
         {"name": "delay", "codec": "code"}
@@ -1304,11 +1312,175 @@
         {"name": "def", "codec": "idx:component_defs"},
         {"name": "timers", "codec": "range:timers"}
       ]
+    },
+    {
+      "name": "field_defaults", "format_extension": true, "default_extension": true,
+      "_comment": "LLP 1248 D4. One scalar literal per defaulted record field, in field id order.",
+      "fields": [
+        {"name": "field", "codec": "idx:fields"},
+        {"name": "kind", "codec": "enum:TypeKind"},
+        {"name": "literal", "codec": "str"}
+      ]
+    },
+    {
+      "name": "visit_inputs", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D2. Each visit request reads these slots in its owning arm, in resource and slot order. An initial_only slot seeds a later input and does not invalidate the request on edit.",
+      "fields": [
+        {"name": "resource", "codec": "idx:resources"},
+        {"name": "slot", "codec": "idx:slots"},
+        {"name": "initial_only", "codec": "bool"}
+      ]
+    },
+    {
+      "name": "page_targets", "format_extension": true,
+      "_comment": "LLP 1258.003 D4. One publication target for all exactPage platform fields, absent on portable plans.",
+      "fields": [
+        {"name": "platform", "codec": "str"}
+      ]
+    },
+    {
+      "name": "functions", "format_extension": true, "function_extension": true,
+      "_comment": "A Contract fn compiled once. CallFn runs its body with the top arity values as its first locals. `form` 0 holds number operators on number parameters, which the call runs itself. Form 1 leaves a number and form 2 a bool. Their bodies read only their parameters, run on evaluator steps and call only the rows before them.",
+      "fields": [
+        {"name": "form", "codec": "u8"},
+        {"name": "arity", "codec": "u16"},
+        {"name": "body", "codec": "code"}
+      ]
+    },
+    {
+      "name": "route_form_widths", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D3. Positive preferred widths for form sheets in route order.",
+      "fields": [
+        {"name": "route", "codec": "idx:routes"},
+        {"name": "width", "codec": "f64"}
+      ]
+    },
+    {
+      "name": "lives", "format_extension": true, "live_extension": true,
+      "_comment": "LLP 1016.004. The HTTP sources declared `live`, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"}
+      ]
+    },
+    {
+      "name": "time_zones", "format_extension": true,
+      "_comment": "LLP 1172.013 E3. Lowercase IANA names in byte order, with TZif rules for utcOffsetAt. Aliases can share the same bytes.",
+      "fields": [
+        {"name": "name", "codec": "str"},
+        {"name": "rules", "codec": "bytes"}
+      ]
+    },
+    {
+      "name": "timeouts", "format_extension": true, "timeout_extension": true,
+      "_comment": "LLP 1162.002. The most milliseconds one request of an HTTP source may take, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"},
+        {"name": "ms", "codec": "u32"}
+      ]
+    },
+    {
+      "name": "scalar_counts", "format_extension": true,
+      "_comment": "One empty row selects the CountScalars instruction.",
+      "fields": []
+    },
+    {
+      "name": "date_styles", "format_extension": true,
+      "_comment": "LLP 1248 D4. One nonzero mask of the later formatDate styles in bit order. Older readers must reject these calls even in a plan without locale tables.",
+      "styles": ["month", "month-short", "weekday-short", "full"],
+      "fields": [
+        {"name": "mask", "codec": "u8"}
+      ]
+    },
+    {
+      "name": "send_keys", "format_extension": true,
+      "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
+      "fields": [
+        {"name": "mutation", "codec": "idx:mutations"},
+        {"name": "ty", "codec": "idx:types"}
+      ]
+    },
+    {
+      "name": "route_results", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D2. A push names its receiving action. Back supplies its single argument.",
+      "fields": [
+        {"name": "action", "codec": "idx:actions"},
+        {"name": "receiver", "codec": "opt:actions"},
+        {"name": "args", "codec": "range:args"}
+      ]
+    },
+    {
+      "name": "dials", "format_extension": true,
+      "_comment": "LLP 1172.020 E3. One row per dial of the design that changes while the app runs: its name, the derive that gives its value and its default. A `theme` value or slice that follows one holds the canonical text of `exact_color::dial::Colour`, with the dial as `var(--exact-dial-<name>)`.",
+      "fields": [
+        {"name": "name", "codec": "str"},
+        {"name": "value", "codec": "idx:derives"},
+        {"name": "initial", "codec": "f64"}
+      ]
+    },
+    {
+      "name": "surface_colors", "format_extension": true,
+      "_comment": "LLP 1009 D3. One row per surface argument that `color(…)` gives, in the order of `surface_args`. The argument's expression is a constant string: a token's name, a role's, or a colour as hex or `light-dark(#hex, #hex)`.",
+      "fields": [
+        {"name": "arg", "codec": "idx:surface_args"}
+      ]
+    },
+    {
+      "name": "restoration_state", "format_extension": true,
+      "_comment": "LLP 1212.000 D4. Root slots restored with this window in declaration order.",
+      "fields": [
+        {"name": "slot", "codec": "idx:slots"}
+      ]
+    },
+    {
+      "name": "route_sheet_placements", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D3. Logical placement requests in route order.",
+      "fields": [
+        {"name": "route", "codec": "idx:routes"},
+        {"name": "placement", "codec": "str"}
+      ]
+    },
+    {
+      "name": "route_handoffs", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212.000 D3. An explicit false also disables implicit publication on other routes.",
+      "fields": [
+        {"name": "route", "codec": "idx:routes"},
+        {"name": "enabled", "codec": "bool"}
+      ]
+    },
+    {
+      "name": "route_inspector_widths", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1263.001 D1. Attached column widths in route order. Equal bounds fix the width.",
+      "fields": [
+        {"name": "route", "codec": "idx:routes"},
+        {"name": "width", "codec": "u32"},
+        {"name": "min_pane", "codec": "u32"},
+        {"name": "max_pane", "codec": "u32"}
+      ]
+    },
+    {
+      "name": "skipped_lists", "format_extension": true,
+      "_comment": "LLP 1016.005 D5. A list whose unreadable items an answer leaves out: a record field, or the whole answer of a source. Exactly one is present. Fields come first, each group in id order.",
+      "fields": [
+        {"name": "field", "codec": "opt:fields"},
+        {"name": "source", "codec": "opt:sources"}
+      ]
+    },
+    {
+      "name": "kept_mutations", "format_extension": true,
+      "_comment": "LLP 1283.000 D4. Root operations in mutation order. The owner is a string or option of a string evaluated at send time; an omitted owner lowers as the empty string. An absent closing source has within_ms zero. Request templates retain {operation} for the engine to fill.",
+      "fields": [
+        {"name": "mutation", "codec": "idx:mutations"},
+        {"name": "keep_ms", "codec": "f64"},
+        {"name": "operation", "codec": "idx:slots"},
+        {"name": "owner", "codec": "code"},
+        {"name": "closes", "codec": "opt:sources"},
+        {"name": "within_ms", "codec": "f64"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
   "enums": {
-    "RoutePresentation": ["push", "sheet", "full-screen", "modal-on-compact"],
+    "RoutePresentation": ["push", "sheet", "full-screen", "modal-on-compact", "peer"],
     "RouteParamKind": ["text", "safe-uint", "safe-int", "bool", "enum"],
     "SurfaceArgsMode": ["named", "positional"],
     "MutationMode": ["newest", "queue", "parallel"],
@@ -1449,7 +1621,18 @@
       "dragstart",
       "dragend",
       "dragover",
-      "pancancel"
+      "pancancel",
+      "compositionend",
+      "compositionstart",
+      "pointercancel",
+      "scrollsnapchange",
+      "delete",
+      "accessibilityfocuschange",
+      "truncationchange",
+      "pinch",
+      "pinchrelease",
+      "-exact-detent-change",
+      "pointerdowncapture"
     ]
   },
   "_opcodes": "The expression VM: a stack machine over values with a small locals stack (`BindLocal` pops into it, `LoadLocal` copies from it, `DropLocal` pops it) for names an inline `match` binds and the item and index a `Map`/`Filter` callback binds. Each opcode names its operand layout; the decoder validates framing and every index operand. `depth` operands count enclosing instance scopes (0 = innermost). Type inference guarantees stack discipline; the VM still traps, never UB.",
@@ -1732,6 +1915,7 @@
       ],
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside)."
     },
+    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "_comment": "Run an action with the given argument count in the current turn: the action itself, or the one that a component's action prop placeholder is bound to (LLP 1243.002 D1)." },
     { "name": "MoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "RetryResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "HasMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
@@ -1739,7 +1923,10 @@
     { "name": "PendingMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailedMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
-    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." }
+    { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" },
+    { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" },
+    { "name": "SendKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Consume one key immediately before the matching Send. Send counts only source arguments." },
+    { "name": "PendingKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Replace the key on the stack with its pending flag." }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",
   "stdlib": [
@@ -1950,18 +2137,18 @@
     },
     {
       "name": "formatDate",
-      "params": ["number | string", "number", "\"medium\" | \"month-year\" | \"month-day\" | \"iso\""],
+      "params": ["number | string", "number", "\"medium\" | \"month-year\" | \"month-day\" | \"iso\" | \"weekday\" | \"weekday-narrow\""],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.003 D2/D7/D8: the calendar date of (epochMs, utcOffset), as Intl.DateTimeFormat(\"en-US\") prints it: `medium` is { dateStyle: \"medium\" }, `month-year` is { month: \"long\", year: \"numeric\" }, `month-day`  { month: \"short\", day: \"numeric\" }. @ref LLP 1102 §3.4: `iso` is `YYYY-MM-DD`, the date at that wall time: `Date.prototype.toISOString`'s date part at a whole-minute offset (a fractional offset's wall time is not clipped to a millisecond again, as no style's is); outside years 1–9999 it prints `\"\"`, as every style does (D7). A string input is a strict ASCII `YYYY-MM-DD` Gregorian date in years 0001–9999, formatted without shifting its calendar day. The offset must still be finite and within ±1080 minutes; invalid keys or offsets print `\"\"`. The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1054.000.003 D2/D7/D8: the calendar date of (epochMs, utcOffset), as Intl.DateTimeFormat(\"en-US\") prints it: `medium` is { dateStyle: \"medium\" }, `month-year` is { month: \"long\", year: \"numeric\" }, `month-day` { month: \"short\", day: \"numeric\" }, `weekday` { weekday: \"long\" }, `weekday-narrow` { weekday: \"narrow\" }. @ref LLP 1102 §3.4: `iso` is `YYYY-MM-DD`, the date at that wall time: `Date.prototype.toISOString`'s date part at a whole-minute offset (a fractional offset's wall time is not clipped to a millisecond again, as no style's is); outside years 1–9999 it prints `\"\"`, as every style does (D7). A string input is a strict ASCII `YYYY-MM-DD` Gregorian date in years 0001–9999, formatted without shifting its calendar day. The offset must still be finite and within ±1080 minutes; invalid keys or offsets print `\"\"`. The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
     },
     {
       "name": "formatNumber",
-      "params": ["number", "\"compact\" | \"decimal\" | \"currency\" | \"percent\"", "\"USD\" | \"EUR\" | \"GBP\" | \"JPY\" | \"CNY\" | \"INR\" | \"CAD\" | \"AUD\" | \"NZD\" | \"HKD\" | \"SGD\" | \"CHF\" | \"SEK\" | \"NOK\" | \"DKK\" | \"PLN\" | \"MXN\" | \"BRL\" | \"KRW\" | \"ZAR\" | \"TWD\" | \"ILS\" | \"PHP\" | \"VND\" | 0..=100"],
+      "params": ["number", "\"compact\" | \"decimal\" | \"currency\" | \"percent\" | \"file\"", "\"USD\" | \"EUR\" | \"GBP\" | \"JPY\" | \"CNY\" | \"INR\" | \"CAD\" | \"AUD\" | \"NZD\" | \"HKD\" | \"SGD\" | \"CHF\" | \"SEK\" | \"NOK\" | \"DKK\" | \"PLN\" | \"MXN\" | \"BRL\" | \"KRW\" | \"ZAR\" | \"TWD\" | \"ILS\" | \"PHP\" | \"VND\" | 0..=100"],
       "optional": ["\"\""],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.003 D3/D7/D8: `compact` is Intl.NumberFormat(\"en-US\", { notation: \"compact\", roundingMode: \"trunc\", signDisplay: \"negative\" }). @ref LLP 1116 D8: `decimal` is Intl.NumberFormat(\"en-US\") (grouped, at most three fraction digits), `currency` with an ISO 4217 code { style: \"currency\", currency } (`$1,481.47`, `-$5.00`, the code's own fraction digits), `percent` { style: \"percent\" } (`26%`); `decimal` with a whole-number literal from 0 to 100 in the code's place  has exactly that many fraction digits, { minimumFractionDigits, maximumFractionDigits } both that number (`1.0`, `1,0` in de): each rounds the value's shortest decimal digits half away from zero, as ICU does, and signs a negative zero. The code is written only with `currency`, a digit count only with `decimal`, and the compiler fills `\"\"` for a call that omits it. Every style prints `\"\"` for a non-finite value (D7). The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1054.000.003 D3/D7/D8: `compact` is Intl.NumberFormat(\"en-US\", { notation: \"compact\", roundingMode: \"trunc\", signDisplay: \"negative\" }). @ref LLP 1116 D8: `decimal` is Intl.NumberFormat(\"en-US\") (grouped, at most three fraction digits), `currency` with an ISO 4217 code { style: \"currency\", currency } (`$1,481.47`, `-$5.00`, the code's own fraction digits), `percent` { style: \"percent\" } (`26%`); `decimal` or `percent` with a whole-number literal from 0 to 100 in the code's place has exactly that many fraction digits, { minimumFractionDigits, maximumFractionDigits } both that number (`1.0`, `1,0` in de): each rounds the value's shortest decimal digits half away from zero, as ICU does, and signs a negative zero. The code is written only with `currency`, a digit count only with `decimal` or `percent`, and the compiler fills `\"\"` for a call that omits it. `file` prints a count of bytes in decimal units (`42 bytes`, `999 KB`, `1.5 MB`, `1.23 GB`), rounded before the unit is chosen, with the units of CLDR in another locale. Every style prints `\"\"` for a non-finite value (D7). The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
     },
     {
       "name": "frame",
@@ -2068,9 +2255,9 @@
     },
     {
       "name": "calendarDiff",
-      "params": ["string", "string", "\"years\" | \"months\""],
+      "params": ["string", "string", "\"years\" | \"months\" | \"days\""],
       "returns": "option<number>",
-      "_comment": "@ref LLP 1102 §0, §3.4: the whole calendar years or months from the first ISO date (`YYYY-MM-DD`, proleptic Gregorian, years 0 through 9999) to the second, counted as an age is: a period completes when the later date's month and day reach the earlier date's (years compare month then day, months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start completes a month on Mar 1, as the web's `Temporal.PlainDate.prototype.until` counts with `largestUnit` `\"years\"` or `\"months\"` (date-fns' `differenceInMonths` differs: it lets a month's last day complete a month). When the second date is earlier, the count from it to the first, negated. `none` when either is not a valid `YYYY-MM-DD` date."
+      "_comment": "@ref LLP 1102 §0, §3.4: whole calendar days, months or years between two Gregorian dates (`YYYY-MM-DD`, years 0000 through 9999). Days count date boundaries. A month completes when the later day reaches the earlier day, a year when the month and day do. When the second date is earlier, the count from it to the first, negated. `none` when either is not a valid `YYYY-MM-DD` date."
     },
     {
       "name": "toFixed",
@@ -2095,13 +2282,13 @@
       "name": "sin",
       "params": ["number"],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Math.sin` and CSS's `sin()`, of radians. The native runners compute it with `libm` (`exact_motion::math`), the same bits on every target; the web's JS target is `Math.sin`, which ECMA-262 lets differ in the last bits. NaN and the infinities are NaN."
+      "_comment": "@ref LLP 1172.011 E10: Every host computes `sin` and `cos` in radians with the same bits as the runner's pinned `libm` 0.2.16. NaN and the infinities are NaN."
     },
     {
       "name": "cos",
       "params": ["number"],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Math.cos` and CSS's `cos()`, of radians, computed as `sin` is."
+      "_comment": "@ref LLP 1172.011 E10: Every host computes `sin` and `cos` in radians with the same bits as the runner's pinned `libm` 0.2.16."
     },
     {
       "name": "sum",
@@ -2156,6 +2343,152 @@
       "params": ["string"],
       "returns": "string",
       "_comment": "@ref LLP 1263.003 D1: escape data for HTML text and quoted attribute values."
+    },
+    {
+      "name": "calendarAdd",
+      "params": ["string", "number", "\"days\" | \"months\" | \"years\""],
+      "returns": "option<string>",
+      "_comment": "Shift a Gregorian YYYY-MM-DD key by a signed whole count. Use the last day of the target month if it lacks the original day. Invalid dates, non-finite or fractional counts and results outside years 0000 through 9999 give none."
+    },
+    {
+      "name": "utcOffsetAt",
+      "params": ["number", "string"],
+      "returns": "option<number>",
+      "_comment": "@ref LLP 1172.013 E3. Minutes east of UTC at the given Unix milliseconds in a named IANA zone."
+    },
+    {
+      "name": "sqrt",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "@ref LLP 1172.011 E10: IEEE 754 square root, rounded to nearest. Negative zero keeps its sign. Negative inputs give NaN."
+    },
+    {
+      "name": "cbrt",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "Correctly rounded real cube root, preserving negative zero."
+    },
+    {
+      "name": "atan2",
+      "params": ["number", "number"],
+      "returns": "number",
+      "_comment": "Angle of (x, y) in radians. Takes y first. Both signs of zero select the quadrant."
+    },
+    {
+      "name": "exp",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "Natural exponential."
+    },
+    {
+      "name": "log",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "Natural logarithm. Zero gives negative infinity and negative inputs give NaN."
+    },
+    {
+      "name": "pow",
+      "params": ["number", "number"],
+      "returns": "number",
+      "_comment": "Raise x to y. As in libm 0.2.16, pow(1, y) and pow(x, 0) always give one."
+    },
+    {
+      "name": "formatShortcut",
+      "params": ["string"],
+      "platform": true,
+      "returns": "string",
+      "_comment": "One ARIA chord in the reader’s keyboard notation. The compiler supplies the platform after the chord. An unknown platform, an invalid chord or a list gives the empty string."
+    },
+    {
+      "name": "firstGraphemes",
+      "params": ["string", "number"],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: the first n extended grapheme clusters of the text in its own spelling, the whole text when it has fewer. n truncates toward zero, and NaN or a negative n is 0. Exact's own function: JavaScript segments text with `Intl.Segmenter`, and `slice` counts UTF-16 code units. Linked by use: it reads the grapheme properties."
+    },
+    {
+      "name": "formatDateRange",
+      "params": ["string", "string", "\"medium\" | \"month-year\" | \"month-day\""],
+      "locale": true,
+      "returns": "string",
+      "_comment": "@ref LLP 1172.013 E3: two `YYYY-MM-DD` keys as Intl.DateTimeFormat.prototype.formatRange prints them with the options of `formatDate`'s style of that name. An invalid key prints `\"\"`. `locale` is `formatDate`'s."
+    },
+    {
+      "name": "scrollMetrics",
+      "params": ["string"],
+      "returns": "option<ScrollMetrics>",
+      "_comment": "The offsets, extents and visible size of the scroller with this `id`, as its `scroll` event reports them, read in an action. A virtualized list answers its whole extent, measured rows and the estimate for the rest, and mounts none to answer. `none` when no shown element with this `id` scrolls."
+    },
+    {
+      "name": "timestampAt",
+      "params": ["string", "string", "string"],
+      "returns": "option<number>",
+      "_comment": "@ref LLP 1172.013 E3. Unix milliseconds of a `YYYY-MM-DD` day at `HH:MM` in a named IANA zone. A local time that the clocks skip or show twice gives none, as `disambiguation: 'reject'` refuses it in Temporal."
+    },
+    {
+      "name": "formatDuration",
+      "params": ["number", "\"short\" | \"long\"", "\"hours-minutes\" | \"hours-minutes-seconds\" | \"minutes\""],
+      "optional": ["\"\""],
+      "locale": true,
+      "returns": "string",
+      "_comment": "Milliseconds as whole units, `1 hr 1 min` or `1 hour, 1 minute`, with the units and joins of CLDR in another locale. Nothing is rounded up. Hours have no upper end. A part that is zero is left out, and a length shorter than the smallest unit is shown in seconds. An omitted third argument is `\"\"`, which means `hours-minutes`. A non-finite length prints `\"\"`. `locale` is `formatDate`'s."
+    },
+    {
+      "name": "relativeTime",
+      "params": ["number", "\"seconds\" | \"minutes\" | \"hours\" | \"days\" | \"months\" | \"years\""],
+      "optional": ["\"\""],
+      "locale": true,
+      "returns": "string",
+      "_comment": "Milliseconds from now as Intl.RelativeTimeFormat's long form with `numeric: \"always\"`: `in 5 minutes`, `5 minutes ago` when negative. The count is rounded to a whole number, half away from zero. An omitted unit is `\"\"`, which takes the largest unit that fits the rounded count. A time that rounds to zero in the unit asked for takes the smaller unit that fits, and zero seconds are `now`. A month and a year are the mean Gregorian ones. A non-finite time prints `\"\"`. `locale` is `formatDate`'s."
+    },
+    {
+      "name": "canonicalLocale",
+      "params": ["string"],
+      "returns": "string",
+      "_comment": "A language tag in the order and case of RFC 5646 section 4.5, `\"\"` for an invalid one. As `Intl.getCanonicalLocales`, except that an outdated code keeps its spelling: `iw` stays `iw`, so that no host needs the alias table."
+    },
+    {
+      "name": "langOf",
+      "params": ["string"],
+      "page": true,
+      "returns": "string",
+      "_comment": "The `lang` of the element with this `id`, or of the nearest element around it that has one, read in an action from the last layout, as `frame` is. `page` marks the page's language, which the compiler supplies last and no call writes. It is the answer when no `lang` is around the element, or no shown element has the `id`."
+    },
+    {
+      "name": "normalize",
+      "params": ["string", "\"NFC\" | \"NFD\" | \"NFKC\" | \"NFKD\""],
+      "optional": ["\"NFC\""],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.normalize(form?)`, the forms of Unicode's UAX #15, bounded by `MAX_STRING`. Linked by use: it reads the normalization data."
+    },
+    {
+      "name": "foldAccents",
+      "params": ["string"],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: Exact's own accent fold for matching: canonical decomposition (NFD) with every nonspacing mark (General_Category Mn) removed and Hangul syllables (U+AC00 to U+D7A3) left as written, bounded by `MAX_STRING`. No locale and no change of case. Linked by use: it reads the decomposition and general category data."
+    },
+    {
+      "name": "graphemes",
+      "params": ["string"],
+      "returns": "list<Grapheme>",
+      "_comment": "@ref LLP 1088 D2: the extended grapheme clusters of UAX #29 in order, each a record with the `segment` and `index` of JavaScript's `Intl.Segmenter`. One list step for each cluster."
+    },
+    {
+      "name": "isIdeographic",
+      "params": ["string"],
+      "returns": "bool",
+      "_comment": "@ref LLP 1088 D2: whether a scalar of the text has Unicode's `Ideographic` property, as `/\\p{Ideographic}/u.test(text)`. Linked by use: it reads the property's data."
+    },
+    {
+      "name": "foldLatinAccents",
+      "params": ["string"],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2. Remove nonspacing marks after Latin bases in NFD and return NFC bounded by MAX_STRING."
+    },
+    {
+      "name": "replaceCovered",
+      "params": ["Router", "number", "string"],
+      "returns": "Router",
+      "_comment": "@ref LLP 1212 D1. `replace` for the visit of this id below the top of the selected stack. Any other id changes nothing."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

@@ -25,6 +25,71 @@ clear the size. For example, a switch can report its natural size when created
 and leave both Contract dimensions automatic. A fixed width or height still
 applies. With one automatic dimension, layout uses the natural aspect ratio.
 
+To draw on every display frame on iOS or macOS, keep the ticket of
+`events.frames { [weak self] tick in self?.draw(tick) }`. The calls stop while
+the host hides the page or pane and continue on the same instance when it
+returns. An iOS overlay that keeps the page behind a backdrop lets it draw.
+
+### Line up a native view with text
+
+If the view draws text, add the distance from its top to the baseline of its
+first line. A row with `align-items="baseline"` then puts that line on the line
+of its other text.
+
+| Language | Hosts | Call | Unit |
+|---|---|---|---|
+| Swift | iOS, macOS | `events.intrinsicSize(size, firstBaseline: baseline)` | points |
+| Kotlin | Android | `events.intrinsicSize(width, height, firstBaseline)` | dp |
+
+```text
+row align-items="baseline":
+  split-word word="食" reading="た"
+  text "べる"
+```
+
+In UIKit or AppKit, a view that draws one line with Core Text, below `topInset`
+points of room for a reading, reports the ascent of the line:
+
+```swift
+private func report() {
+  var (ascent, descent, leading): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+  let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+  events.intrinsicSize(
+    CGSize(width: ceil(width), height: ceil(topInset + ascent + descent)),
+    firstBaseline: topInset + ascent)
+}
+```
+
+For a `UILabel` at its natural size, the baseline is `label.font.ascender`. For
+an AppKit control, it is
+[`firstBaselineOffsetFromTop`](https://developer.apple.com/documentation/appkit/nsview/firstbaselineoffsetfromtop).
+
+Android measures text in pixels. Divide each value by the density:
+
+```kotlin
+private fun report() {
+    val unbounded = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    label.measure(unbounded, unbounded)
+    val density = label.resources.displayMetrics.density
+    events.intrinsicSize(
+        label.measuredWidth / density,
+        label.measuredHeight / density,
+        label.baseline / density,
+    )
+}
+```
+
+[`View.getBaseline()`](https://developer.android.com/reference/android/view/View#getBaseline())
+is -1 for a view without a line of text.
+
+On every host, report again when the font changes, also if the size stays the
+same. A call without a baseline clears the last one, and the row then uses the
+bottom edge of the view. Put padding on a box around the view: padding on the
+view's own tag moves the line of the row and leaves the view's text in place.
+
+The baseline must lie between 0 and the height. Otherwise Kotlin throws an
+`IllegalArgumentException`. Swift ignores the whole report and logs why.
+
 ## Choosing a value on iOS
 
 Use a native segmented control when the app only needs a change of value.
@@ -69,6 +134,8 @@ In `app.contract`, accept only newer edits from the current epoch. Update
 `query` and `ack` in the same action. For an asynchronous search, save
 `(epoch, ack)` with the request. Show the result only if both numbers
 still match when it returns.
+
+**Targets** iOS
 
 ```contract app.contract
 use Edit, query-field from "local/search"
@@ -194,11 +261,14 @@ module:
     event navigationFailed(failure: PageFailure)
 ```
 
+This excerpt requires an existing Swift implementation of `hosted-page`.
+The fragments below do not form a standalone app.
+
 In `app.contract`, increment the number on every selection or retry,
 including a return to the same URL. Leave it alone for a tint change.
 Check the number before applying the event.
 
-```contract app.contract
+```fragment app.contract
 use hosted-page, PageFailure from "local/hosted-page"
 
 component App:
@@ -214,7 +284,11 @@ component App:
       message = failure.reason
   view:
     column:
-      hosted-page url=pageURL requestID=requestID navigationFailed=reportFailure width="100%" height=300
+      hosted-page url=pageURL
+        requestID=requestID
+        navigationFailed=reportFailure
+        width="100%"
+        height=300
       text message
       button "A" press=openPage("https://example.com/a")
       button "B" press=openPage("https://example.com/b")
@@ -316,7 +390,15 @@ enum CatalogLaunch: ExactLaunchPart {
 
 Launch parts run in list order on the main actor before any session opens. Start
 expensive work asynchronously. Return a closure to release resources at termination
-or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9]*`.
+or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9-]*`.
+
+To provide fallback preferences before AppKit starts, conform to
+`ExactLaunchDefaults` and return them from `static func registrationDefaults() -> [String: Any]`.
+Stored preferences win. To let a pending save finish after quit approval, conform
+to `ExactQuitDelay` and return the remaining seconds from
+`static func quitDelay() -> TimeInterval`. The host waits for the longest request,
+up to one second. A save timer must run in AppKit’s modal loop during that wait. It also
+[tells a quit from a closed window](../../../../docs/site/pages/platforms/macos.md#tell-a-quit-from-a-closed-window).
 
 Resource sources are regular files or directories relative to the app. Destinations
 are relative to `Contents` and must start with `Resources/`. Choose distinct paths
@@ -324,6 +406,44 @@ outside generated files, `assets`, `webviews` and localization directories. Keep
 links, configuration secrets and signing keys out of resource trees. Run
 `exact check macos` to check declarations and `exact build macos` to compile the
 Swift entry points.
+
+### Presenting a menu on macOS
+
+A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw menus in its
+own window. The host offers context menus, pull-downs from buttons in
+the document window and selection popups. It calls
+`presentMenu(_:in:at:selected:style:finish:)` on the main actor. The anchor
+point is in the supplied view's coordinates. A selection popup also supplies
+its selected item. Use `style(item)` during the call to read the destructive
+and checkable flags.
+
+Return `false` to decline. If no module accepts, AppKit tracks the menu.
+Return `true` to present it, then call `finish` once with the chosen leaf or
+`nil` on dismissal. Keep the menu intact and return an original item. Two
+items with the same title can have different values.
+
+If a module keeps a pull-down open after the call returns, observe
+`NSMenu.didEndTrackingNotification` on that menu. Dismiss the module's
+window when the host cancels the menu, for example on a second press
+of the button. A late answer cannot affect the next opening.
+
+### Highlighting text on macOS
+
+A loaded `ExactModule` can highlight part of a label behind its letters, for
+example for search results that span several labels. The user’s selection and
+Copy stay as they are. The label needs `user-select="text"`, and the app needs
+at least one text with `text-wrap="balance"` or `text-align="justify"`. The
+engine then shapes the text of the whole app, and the views of its labels
+conform to `ExactTextMark`. Look for them under `context.displayView`. A call
+on a label that the user cannot select does nothing.
+
+Call `markText(_:)` on the main actor with an `NSRange`. Its offsets count
+UTF-16 units in the visible text, which you can read from the view’s
+`accessibilityValue()`. An `aria-label` does not change them. An empty range
+removes the mark, also the one that `NSString.range(of:)` returns without a
+match. The host ignores a range outside the text. It also removes the mark when
+the text changes or the row leaves the screen and its view is reused, so mark
+the new text again.
 
 ## Package views
 

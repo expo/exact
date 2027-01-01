@@ -1,6 +1,8 @@
 //! Field hints are compared with independently configured UIKit controls.
 #[path = "fields/completed.rs"]
 mod completed;
+#[path = "fields/formats.rs"]
+mod formats;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "fields/xctest.rs"]
@@ -11,6 +13,7 @@ use exact_apple_tool::{
     simulator::Simulator,
     Result,
 };
+use serde_json::Value;
 use std::fs;
 use xctest::run_field_xctest;
 #[test]
@@ -77,6 +80,9 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
         !exact_apple_tool::selection::native_hints(&compile(r#"type="text""#)),
         "ordinary text input without hints stays off native_hints"
     );
+    assert!(exact_apple_tool::selection::native_hints(&compile(
+        r#"type="number""#
+    )));
     let pw_toggle = compile(r#"type=(isSearch ? "text" : "password")"#);
     assert!(
         !exact_apple_tool::selection::search_field(&pw_toggle)
@@ -99,6 +105,132 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
         )),
         "overridden standalone input type=search selects native_hints"
     );
+}
+
+#[test]
+#[ignore = "reorders a composing editor and presents UIKit sheets and alerts"]
+fn field_focus_during_stacking_and_sheet_presentation() -> Result<()> {
+    let mut device = Simulator::named("field-focus")?;
+    for (development, fixture) in [
+        (true, "apps/apple-fields/focus.contract"),
+        (false, "apple/tool/tests/fields/focus.contract"),
+    ] {
+        let product = build::build_app_core_from(
+            Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "apple-fields",
+            &root().join(fixture),
+        )?;
+        let map = exact_apple_tool::ledger::product_link_map(&product)?;
+        assert_eq!(
+            String::from_utf8_lossy(&map).contains("FieldChecks"),
+            development
+        );
+        if !development {
+            continue;
+        }
+        device.install(&product)?;
+        for (mode, comparisons, mutation, failure) in [
+            ("--stack", 7, "detach-wrapper", "lost edit"),
+            ("--sheet", 4, "late-blur", "blur after presenting Pick"),
+        ] {
+            for seed in ["", mutation] {
+                let report = device.documents(&product)?.join("fields.json");
+                if report.exists() {
+                    fs::remove_file(report)?;
+                }
+                let pid =
+                    device.start(&product, &["--fields-suite", mode, "--applier-seed", seed])?;
+                let row = device.tree(&product, "fields.json", pid);
+                device.stop(pid)?;
+                let row = row?;
+                let failures = row["failures"].as_array().ok_or("missing failures")?;
+                if seed.is_empty() {
+                    assert!(failures.is_empty(), "{mode}: {row}");
+                    assert_eq!(row["comparisons"], comparisons, "{mode}: {row}");
+                } else {
+                    assert!(
+                        failures
+                            .iter()
+                            .any(|f| f.as_str().is_some_and(|s| s.starts_with(failure))),
+                        "{seed}: {row}"
+                    );
+                }
+            }
+        }
+    }
+    device.delete()
+}
+
+#[test]
+#[ignore = "switches between Kana and English on a fresh iOS simulator"]
+fn keyboard_context_restores_each_role_on_the_next_card() -> Result<()> {
+    hourly::catalogue(true)?;
+    let product = build::build_app(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-fields",
+    )?;
+    let mut device = Simulator::fresh_named(&format!("keyboard-roles-{}", std::process::id()))?;
+    let result = (|| {
+        use exact_apple_tool::simulator::simctl;
+        // The simulator installs the keyboards for its preferred languages at boot.
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "NSGlobalDomain",
+            "AppleLanguages",
+            "-array",
+            "en-US",
+            "ja-US",
+        ])?;
+        simctl(&["shutdown", &device.id])?;
+        simctl(&["bootstatus", &device.id, "-b"])?;
+        device.install(&product)?;
+        xctest::ui::run_xctest(
+            &device,
+            "testKeyboardRoles",
+            &include_str!("fields/Burst.swift").replace("FIELD_IDENTIFIER", &product.identifier),
+        )
+    })();
+    device.delete()?;
+    result
+}
+
+#[test]
+#[ignore = "moves the focus between fields and a box in two builds on an owned simulator"]
+fn each_uikit_focus_event_names_the_other_element() -> Result<()> {
+    let source = root().join("apple/tool/tests/fields/focus-fullscreen.contract");
+    let products = [false, true].map(|development| {
+        let options = Options {
+            simulator: true,
+            development,
+            reference: false,
+        };
+        build::build_app_core_from(options, "focus-pairs", &source)
+    });
+    let mut device =
+        Simulator::named_for_automation(&format!("focus-pairs-{}", std::process::id()))?;
+    let result = products.into_iter().try_for_each(|product| {
+        let product = product?;
+        // A reused simulator can restore the fullscreen route from the last run.
+        let _ =
+            exact_apple_tool::simulator::simctl(&["uninstall", &device.id, &product.identifier]);
+        device.install(&product)?;
+        let test = include_str!("fields/FocusPairs.swift")
+            .replace("PRODUCT_IDENTIFIER", &product.identifier);
+        xctest::ui::run_xctest(&device, "testFocusPairs", &test)
+    });
+    device.delete()?;
+    result
 }
 
 #[test]
@@ -140,6 +272,7 @@ fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
                 let row = row?;
                 let failures = row["failures"].as_array().ok_or("missing failures")?;
                 if seed == "control" {
+                    assert_eq!(row["comparisons"], 65, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else if seed == "keeps-class" {
                     assert!(
@@ -180,10 +313,8 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     let source = include_str!("../../swift/ApplierTake.swift");
     let field = include_str!("../../swift/Field.swift");
     let guard = concat!(
-        "guard acknowledgement == nil, let session = session else {\n",
-        "      drainHapticCommands(self)\n",
-        "      drainDeliveryChecks(self)\n",
-        "      drainClipboardWrites(self)\n",
+        "guard acknowledgement == nil, let session, !deferForSheetLayout(self) else {\n",
+        "      drainImmediateCommands()\n",
         "      rearmWakeIfClock()\n",
         "      return\n",
         "    }"
@@ -199,7 +330,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
                 "    #if FIELD\n",
                 "      let queuedEdits = fieldEditsQueued(session)\n",
                 "    #endif\n",
-                "    drainHapticCommands(self)\n"
+                "    let error = taken == nil ? sessionError() : \"\"\n"
             ))
             && field.split_once(helper).is_some_and(|(_, body)| {
                 body.starts_with(concat!(
@@ -218,7 +349,10 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     assert_eq!(source.matches(guard).count(), 1);
     let seed = source.replace(
         guard,
-        "guard acknowledgement == nil, let session = session else { if let session { _ = fieldEditsQueued(session) }; return }",
+        &guard.replace(
+            "return",
+            "if let session { _ = fieldEditsQueued(session) }; return",
+        ),
     );
     assert!(
         !follows_take(&seed, field),
@@ -353,4 +487,274 @@ fn markdown_editor_links_its_commands_in_a_core_product() -> Result<()> {
         assert_eq!(header.matches(name).count(), 1, "{name}");
     }
     Ok(())
+}
+
+/// Run one of the fixtures that checks itself, and return its report.
+fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -> Result<Value> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.contract");
+    fs::write(&path, source)?;
+    fs::write(
+        dir.path().join("app.json"),
+        format!(r#"{{"app":{{"id":"dev.exact.{suite}","name":"{suite}"}}}}"#),
+    )?;
+    for (name, bytes) in assets {
+        fs::create_dir_all(dir.path().join("assets"))?;
+        fs::write(dir.path().join("assets").join(name), bytes)?;
+    }
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = if matches!(name, "measured" | "inline-keyboard" | "pointer-tips") {
+        build::build_app_core_from(options, name, &path)?
+    } else {
+        build::build_app_from(options, name, &path)?
+    };
+    let mut device = if name == "pointer-tips" {
+        Simulator::pad(name)?
+    } else {
+        Simulator::named(name)?
+    };
+    device.install(&app)?;
+    let file = format!("{suite}.json");
+    let report = device.documents(&app)?.join(&file);
+    if report.exists() {
+        fs::remove_file(report)?;
+    }
+    let pid = device.start(&app, &[&format!("--{suite}-suite")])?;
+    let result = device.tree(&app, &file, pid);
+    device.stop(pid)?;
+    device.delete()?;
+    let result = result?;
+    eprintln!("{result}");
+    assert_eq!(result["failures"], serde_json::json!([]));
+    Ok(result)
+}
+
+#[test]
+#[ignore = "runs the generated field editor on the iOS simulator"]
+fn decorations_follow_live_edits_and_assignments() -> Result<()> {
+    let source = include_str!("fields/decorations.contract");
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
+        "    column padding=48:",
+        r#"    main padding=48 navigationKey=`${top(nav).id}`:
+      header:
+        input type="search" value=line input=editLine aria-label="Find" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length)])"#,
+    );
+    let source = source.replace(
+        "  view:",
+        r#"  derive shown = "The quick brown fox"
+  derive found = TextDecorationSpan(name="tag", start=4, end=9)
+  derive paint = TextDecorations(value=shown, spans=step == 0 ? [found] : [])
+  view:"#,
+    );
+    let source = format!(
+        r#"{source}
+      column user-select="text" testId="group":
+        text shown decorations=paint testId="plain"
+      text "The **qui**ck brown fox" markup="markdown" text-transform="uppercase" decorations=paint testId="styled"
+      text "The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
+"#
+    );
+    let result = run_checks("field-decorations", "decorations", &source, &[])?;
+    assert_eq!(result["steps"], 19);
+    Ok(())
+}
+
+#[test]
+#[ignore = "draws inline atoms on the iOS simulator"]
+fn atoms_draw_speak_and_copy_as_one_item() -> Result<()> {
+    let source = include_str!("fields/atoms.contract");
+    let card = include_bytes!("list/row_recycle/assets/card.png");
+    run_checks("inline-atoms", "atoms", source, &[("card.png", card)]).map(drop)
+}
+
+#[test]
+#[ignore = "measures, presses and copies padded runs on the iOS simulator"]
+fn padding_stands_beside_the_text_of_an_inline_element() -> Result<()> {
+    let source = include_str!("fields/runs.contract");
+    run_checks("inline-runs", "runs", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "draws shrunk paragraphs on the iOS simulator"]
+fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() -> Result<()> {
+    let source = include_str!("fields/fitting.contract");
+    run_checks("fitting-text", "fitting", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "draws, measures and reads texts whose language changes on the iOS simulator"]
+fn a_text_is_drawn_and_spoken_in_its_language() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let contract = root().join("apple/tool/tests/fields/languages.contract");
+    let app = build::build_app_core_from(options, "languages", &contract)?;
+    let mut device = Simulator::named("languages")?;
+    let result = (|| -> Result<()> {
+        device.install(&app)?;
+        let mut read = |seed: &str| -> Result<Vec<String>> {
+            let path = device.documents(&app)?.join("languages.json");
+            let _ = fs::remove_file(path);
+            let pid = device.start(&app, &["--languages-suite", "--applier-seed", seed])?;
+            let report = device.tree(&app, "languages.json", pid);
+            device.stop(pid)?;
+            Ok(serde_json::from_value(report?["failures"].take()).unwrap())
+        };
+        assert_eq!(read("control")?, [""; 0]);
+        for (seed, faults) in [
+            (
+                "keeps-first-language",
+                [
+                    "one shows ja(骨Reads直。「はい」)",
+                    "wrapped is 167",
+                    "one is 205",
+                ],
+            ),
+            (
+                "keeps-first-spoken",
+                [
+                    "one says zh-Hans(骨Reads",
+                    "rich says zh-Hans(骨 東京",
+                    "wrapped says zh-Hans(東京",
+                ],
+            ),
+        ] {
+            let stale = read(seed)?;
+            for fault in faults {
+                assert!(
+                    stale.iter().any(|told| told.starts_with(fault)),
+                    "{seed}: {stale:?}"
+                );
+            }
+        }
+        Ok(())
+    })();
+    device.delete()?;
+    result
+}
+
+#[test]
+#[ignore = "opens and closes the keyboard on the iOS simulator"]
+fn the_page_follows_the_keyboard_of_a_field_that_leaves() -> Result<()> {
+    let source = include_str!("fields/leaving.contract");
+    run_checks("leaving-field", "leaving", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "focuses the last field with a docked and a floating keyboard"]
+fn inline_keyboard_without_viewport() -> Result<()> {
+    let source = r#"component App:
+  state first = ""
+  state last = ""
+  view:
+    scroll testId="form" height="100%":
+      input bind=first aria-label="First" testId="high" height=44
+      text "Body" height=650
+      input bind=last aria-label="Last" testId="low" height=44
+      text "Footer" height=600
+"#;
+    run_checks("inline-keyboard", "leaving", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "touches a selectable paragraph without a command on the iOS simulator"]
+fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
+    let source = include_str!("fields/selected-runs.contract");
+    run_checks("selected-runs", "selected-runs", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "measures ranges of fields and a scroller on the iOS simulator"]
+fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
+    let source = include_str!("fields/measured.contract");
+    run_checks("measured", "measured", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "formats a Markdown field on the iOS simulator"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() -> Result<()> {
+    run_checks("formats", "formats", &formats::app(), &[]).map(drop)
+}
+
+#[test]
+#[ignore = "presses inline atoms on the iOS simulator"]
+fn a_press_on_an_atom_runs_its_action() -> Result<()> {
+    let source = include_str!("fields/press-atoms.contract");
+    run_checks("press-atoms", "press-atoms", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "edits the inline atoms of a Markdown field on the iOS simulator"]
+fn a_field_edits_each_atom_as_one_character() -> Result<()> {
+    let source = include_str!("fields/field-atoms.contract");
+    let card = include_bytes!("list/row_recycle/assets/card.png");
+    run_checks("field-atoms", "field-atoms", source, &[("card.png", card)]).map(drop)
+}
+
+#[test]
+#[ignore = "submits a wrapping input on an iOS simulator"]
+fn vertical_input_submits_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.contract");
+    fs::write(&path, include_str!("fields/vertical_input.contract"))?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "vertical-input",
+        &path,
+    )?;
+    let device = Simulator::named("vertical-input")?;
+    device.install(&product)?;
+    run_field_xctest(&device, "testVerticalInput")
+}
+
+#[test]
+fn the_submit_ratchet_uses_only_a_line_field() {
+    let plan = contract::compile(include_str!("fields/field_submit.contract")).unwrap();
+    assert!(!exact_apple_tool::selection::textarea(&plan));
+}
+
+#[test]
+#[ignore = "edits italic comments on the iOS simulator"]
+fn comment_fonts_on_uikit() -> Result<()> {
+    // The shared decoration checks also exercise a navigation search field.
+    let source = include_str!("fields/comment.contract");
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
+        "    textarea",
+        r#"    main navigationKey=`${top(nav).id}`:
+      header:
+        input type="search" value=draft input=edit aria-label="Find"
+      textarea"#,
+    );
+    let assets = [
+        (
+            "Exeter-Regular.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Regular.ttf").as_slice(),
+        ),
+        (
+            "Exeter-Italic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Italic.ttf").as_slice(),
+        ),
+        (
+            "Exeter-BoldItalic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-BoldItalic.ttf").as_slice(),
+        ),
+    ];
+    run_checks("field-decorations", "decorations", &source, &assets).map(drop)
+}
+
+#[test]
+#[ignore = "rests an indirect pointer over adjacent days on an iPad simulator"]
+fn pointer_titles_follow_the_day_under_the_pointer() -> Result<()> {
+    let source = include_str!("fields/pointer-tips.contract");
+    run_checks("pointer-tips", "pointer-tips", source, &[]).map(drop)
 }

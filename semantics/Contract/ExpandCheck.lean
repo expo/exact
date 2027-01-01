@@ -230,15 +230,26 @@ private def idleTie : CProgram :=
   | (c, .ok) => (lookup "last" c.slots).any (Value.same (.num 1))
   | _ => false
 
-/-- Both checks for one case, as lines: `#expand-error`, `#struct`, `#types`
-(each with what differs, or `ok`), then the flat observation after
-`#flat` and the component-level one after `#comp`. -/
-def report (comp : CProgram) (flat : Program) (o : Oracle) (events : List Observe.Event) :
+-- A child's timer or mutation is refused, by the meaning and by the expander.
+#guard
+  let timer : TaskDecl :=
+    { name := "beat", kind := .every, ms := .num 0x4049000000000000, action := "tick" }
+  let save : MutationDecl := { name := "save", ty := .number }
+  let page (child : CComponent) : CProgram := { root := { name := "App" }, components := [child] }
+  let accepts (p : CProgram) :=
+    ((CompSem.cboot p {}).2 matches .ok, (Expand.expand p).isOk)
+  accepts (page { name := "Child" }) == (true, true) &&
+  accepts (page { name := "Child", tasks := [timer] }) == (false, false) &&
+  accepts (page { name := "Child", mutations := [save] }) == (false, false)
+
+/-- Compare the two expansions before lowering. Compare the observations
+of the lowered actions with the original component actions. -/
+def report (comp : CProgram) (expanded flat : Program) (o : Oracle) (events : List Observe.Event) :
     List String :=
   let structural := match Expand.expand comp with
     | .error e => ["#expand-error " ++ e]
     | .ok l =>
-      ["#struct " ++ (structDiff l flat).getD "ok", "#types " ++ (typeDiff l flat).getD "ok"]
+      ["#struct " ++ (structDiff l expanded).getD "ok", "#types " ++ (typeDiff l expanded).getD "ok"]
   structural ++ ["#flat"] ++ Observe.run flat o events ++ ["#comp"] ++ CompSem.crun comp o events
 
 end Contract.ExpandCheck

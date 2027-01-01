@@ -3,7 +3,51 @@
 //! golden's diff names what moved.
 
 use crate::check::DialValue;
-use crate::Folding;
+use crate::{Folding, Value};
+
+impl Value {
+    /// The value as JSON: its kind, its CSS, and the parts a tool would
+    /// otherwise parse out of that text.
+    pub fn resolved(&self, vocab: &crate::Vocab) -> serde_json::Value {
+        use crate::{fallback, Half, Length};
+        use serde_json::json;
+        let mut token = json!({"kind": self.kind().name(), "css": self.css()});
+        match self {
+            Value::Color(color) => {
+                token["fallback"] = json!(fallback(color, vocab));
+                // A host value has only its fallback: the host picks the color.
+                if let (Ok(light), Ok(dark)) = (color.side(false), color.side(true)) {
+                    let rgba = |h: &Half| {
+                        let wide = h.rendered();
+                        // An overflow's NaN is 0, as in the fallback.
+                        let [r, g, b] = wide.linear_srgb().map(|v| {
+                            exact_color::linear_to_srgb(if v > 0. { v.min(1.) } else { 0. })
+                        });
+                        [r, g, b, wide.alpha]
+                    };
+                    token["rgba"] = json!([rgba(&light), rgba(&dark)]);
+                }
+            }
+            Value::Shadow(layers) => {
+                token["fallback"] = json!(layers.css_with(|color| match fallback(color, vocab) {
+                    Some([light, dark]) if light != dark => format!("light-dark({light}, {dark})"),
+                    Some([light, _]) => light,
+                    None => color.css(),
+                }));
+            }
+            Value::Length(Length::Px(px)) => token["px"] = json!(px),
+            Value::Type(t) => {
+                token["font-size"] = json!(t.size.css());
+                token["line-height"] = json!(t.leading);
+                token["font-weight"] = json!(t.weight);
+                token["font-family"] = json!(t.family);
+                token["font-style"] = json!(t.style);
+            }
+            _ => {}
+        }
+        token
+    }
+}
 
 /// The IR's format number; a reader refuses another.
 pub const FORMAT: u32 = 1;
@@ -104,7 +148,13 @@ fn body(f: &Folding) -> String {
             body.push_str(": ");
             string(v, &mut body);
         }
-        body.push_str("}}");
+        body.push('}');
+        for (word, written) in [("runtime", dial.runtime), ("persist", dial.persist)] {
+            if written {
+                body.push_str(&format!(", \"{word}\": true"));
+            }
+        }
+        body.push('}');
     }
     body.push_str(if d.dials.is_empty() {
         "],\n  \"tokens\": ["
@@ -129,19 +179,33 @@ fn body(f: &Folding) -> String {
             body.push_str(", \"scheme\": \"fixed\"");
         }
         // D5's mode key: distinct values, and per full tuple an index into
-        // them when the token varies.
+        // them when the token varies. Of a token that follows a run-time
+        // dial, `values` are the colours at the dial's default and
+        // `formulas`, beside them, the canonical texts.
+        let follows = |v: &Value| v.color().is_some_and(|c| c.follows().next().is_some());
+        let follows = t.values.iter().any(follows);
+        let name = |dial: usize| d.dials[dial].name.value.clone();
         let mut values: Vec<String> = Vec::new();
+        let mut formulas: Vec<String> = Vec::new();
         let mut entries = Vec::new();
         for v in &t.values {
-            let text = v.css();
-            let at = values.iter().position(|x| *x == text).unwrap_or_else(|| {
-                values.push(text);
-                values.len() - 1
+            let text = match v.color() {
+                Some(c) if follows => c.formula(&name),
+                _ => v.css(),
+            };
+            let at = formulas.iter().position(|x| *x == text).unwrap_or_else(|| {
+                values.push(if follows { v.css() } else { text.clone() });
+                formulas.push(text);
+                formulas.len() - 1
             });
             entries.push(at.to_string());
         }
         body.push_str(", \"values\": ");
         strings(values.iter().map(String::as_str), &mut body);
+        if follows {
+            body.push_str(", \"formulas\": ");
+            strings(formulas.iter().map(String::as_str), &mut body);
+        }
         body.push_str(", \"entries\": ");
         if values.len() > 1 {
             body.push_str(&format!("[{}]", entries.join(", ")));
@@ -180,6 +244,7 @@ fn body(f: &Folding) -> String {
                 ("sf", &icon.sf),
                 ("material", &icon.material),
                 ("svg", &icon.svg),
+                ("role", &icon.role),
             ] {
                 body.push_str(&format!(", \"{key}\": "));
                 match source {

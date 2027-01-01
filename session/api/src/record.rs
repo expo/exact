@@ -29,6 +29,9 @@ pub struct Recorded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrival: Option<exact_engine_api::Arrival>,
     pub handler: Handler,
+    /// A control with an edit action ran none: it already showed the value, or cannot take it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skipped_action: bool,
     pub writes: Vec<Written>,
     pub issued: Vec<Issued>,
     pub cancelled: Vec<u64>,
@@ -60,15 +63,28 @@ pub enum Input {
     Open {
         url: String,
     },
+    Reveal {
+        target: String,
+    },
+    Key {
+        target: String,
+        key: String,
+    },
     Enter {
         target: String,
     },
     Pick {
         target: String,
         cancel: bool,
+        /// The files could not be copied.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     ContextMenu {
         target: String,
+        /// `at <x> <y>` or `keyboard`, and nothing for the middle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
     },
     KeyboardHeight {
         points: Option<String>,
@@ -113,6 +129,9 @@ pub enum Handler {
     Action {
         name: String,
         at: Option<String>,
+        /// The `change` action that ran after the `input` action `name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        then: Option<Then>,
     },
     Lands {
         target: String,
@@ -121,6 +140,12 @@ pub enum Handler {
     Router,
     /// The node took this input with no handler of its own.
     Absent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Then {
+    pub name: String,
+    pub at: Option<String>,
 }
 
 /// A state path's value before and after the turn, as the language prints them; `old` is
@@ -193,11 +218,25 @@ impl Display for Input {
                     points.as_deref().unwrap_or("clear")
                 )
             }
+            Input::Reveal { target } => write!(f, "scroll {target}"),
+            Input::Key { target, key } => write!(f, "key {target} {}", quoted(key)),
             Input::Enter { target } => write!(f, "enter {target}"),
-            Input::Pick { target, cancel } => {
-                write!(f, "pick {target}{}", if *cancel { " cancel" } else { "" })
+            Input::Pick {
+                target,
+                cancel,
+                failed,
+            } => {
+                let end = match (cancel, failed) {
+                    (true, _) => " cancel",
+                    (_, true) => " error",
+                    _ => "",
+                };
+                write!(f, "pick {target}{end}")
             }
-            Input::ContextMenu { target } => write!(f, "contextmenu {target}"),
+            Input::ContextMenu { target, place } => {
+                write!(f, "contextmenu {target}")?;
+                place.iter().try_for_each(|place| write!(f, " {place}"))
+            }
             Input::Press { target } => write!(f, "press {target}"),
             Input::Type { target, text } => write!(f, "type {target} {}", quoted(text)),
             Input::Paste { target, text } => write!(f, "type {target} paste {}", quoted(text)),
@@ -226,7 +265,13 @@ impl Display for Input {
 impl Display for Handler {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
-            Handler::Action { name, at } => write!(f, "{name} at {}", absent(at)),
+            Handler::Action { name, at, then } => {
+                write!(f, "{name} at {}", absent(at))?;
+                match then {
+                    Some(Then { name, at }) => write!(f, " then {name} at {}", absent(at)),
+                    None => Ok(()),
+                }
+            }
             Handler::Lands { target, at } => write!(f, "lands {target} at {}", absent(at)),
             Handler::Router => write!(f, "router"),
             Handler::Absent => write!(f, "absent"),
@@ -252,6 +297,18 @@ impl Display for Commit {
                 )
             }
             Commit::Door { verdict } => write!(f, "refused at the door: {verdict}; nothing ran"),
+        }
+    }
+}
+
+impl Recorded {
+    /// How the turn ended, in the words that every report of it uses.
+    pub fn outcome(&self) -> String {
+        match (&self.input, &self.handler, &self.commit) {
+            (Input::Type { .. }, Handler::Absent, Commit::Refused { cause }) => {
+                format!("edit refused: {cause}; no action ran")
+            }
+            (_, _, commit) => commit.to_string(),
         }
     }
 }
@@ -288,7 +345,8 @@ impl Display for Recorded {
                 writeln!(f, "  {word} {}", mounts.join("; "))?;
             }
         }
-        writeln!(f, "  {}\n  url {}\n  {revisions}", self.commit, self.url)
+        writeln!(f, "  {}", self.outcome())?;
+        writeln!(f, "  url {}\n  {revisions}", self.url)
     }
 }
 
@@ -429,26 +487,17 @@ impl Display for Why {
         match self {
             Why::Build(b) => Display::fmt(b, f),
             Why::ProvenanceExpired(e) => {
-                let status = if e.uncertain {
-                    "provenance unavailable under the {} byte bounded-retention cap (may have rotated out, or never existed); stale capability refusal remains enforced"
-                } else {
-                    "provenance expired under the {} byte bounded-retention cap (exceeded segment limit); stale capability refusal remains enforced"
-                };
-                match e.generation {
-                    Some(gen) => writeln!(
-                        f,
-                        "request {}@{}: {}",
-                        e.ticket,
-                        gen,
-                        status.replace("{}", &e.cap_bytes.to_string())
-                    ),
-                    None => writeln!(
-                        f,
-                        "request {}: {}",
-                        e.ticket,
-                        status.replace("{}", &e.cap_bytes.to_string())
-                    ),
+                write!(f, "request {}", e.ticket)?;
+                if let Some(generation) = e.generation {
+                    write!(f, "@{generation}")?;
                 }
+                let (status, reason) = if e.uncertain {
+                    ("unavailable", "may have rotated out, or never existed")
+                } else {
+                    ("expired", "exceeded segment limit")
+                };
+                let bytes = e.cap_bytes;
+                writeln!(f, ": provenance {status} under the {bytes} byte bounded-retention cap ({reason}); stale capability refusal remains enforced")
             }
             Why::Request(r) => {
                 writeln!(f, "request {}\n  issued by {}", r.ticket, r.issued)?;

@@ -1,6 +1,7 @@
 //! Action interface diagnostics keep both authored sides, including imports.
 
-use std::{io::Write, path::PathBuf, process::Command};
+use crate::folder::Folder;
+use std::{io::Write, process::Command};
 
 #[test]
 fn action_arguments_cannot_grow_untyped_parameters_through_a_call_chain() {
@@ -208,16 +209,14 @@ fn all_event_payload_arities_share_the_lowering_rule() {
         contract_analyze::handler_arity("reorderdrop", 0),
         Some(2..=3)
     );
-    // `input` and `change` carry their value, then optionally the `InputEvent`.
-    for event in ["input", "change"] {
+    // `input`, `change` and `hover` carry their value, then optionally their event record.
+    for event in ["input", "change", "hover"] {
         assert_eq!(contract_analyze::handler_arity(event, 0), Some(1..=2));
     }
     for (event, count) in [
-        ("hover", 1),
         ("timeupdate", 1),
         ("durationchange", 1),
         ("pan", 2),
-        ("panrelease", 2),
         ("heightrelease", 2),
         ("transformgeometry", 4),
         ("transformrelease", 6),
@@ -240,8 +239,15 @@ fn all_event_payload_arities_share_the_lowering_rule() {
             refusal(&root("text \"hello\"", &wrong));
         }
     }
-    // `scroll`'s two offsets, then its optional `ScrollEvent`.
-    assert_eq!(contract_analyze::handler_arity("scroll", 0), Some(2..=3));
+    // An action can leave the speed that `ratechange` hands it.
+    assert_eq!(
+        contract_analyze::handler_arity("ratechange", 1),
+        Some(1..=2)
+    );
+    // `scroll`'s two offsets and `panrelease`'s two velocities, then an optional record.
+    for event in ["scroll", "panrelease"] {
+        assert_eq!(contract_analyze::handler_arity(event, 0), Some(2..=3));
+    }
     // Edges carry no payload: their action takes exactly the bound arguments.
     assert_eq!(
         contract_analyze::handler_arity("reachstart", 1),
@@ -251,29 +257,9 @@ fn all_event_payload_arities_share_the_lowering_rule() {
     assert!(contract_analyze::handler_arity("navigate", 1).is_none());
 }
 
-struct App(PathBuf);
-impl App {
-    fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-related-imports-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
 #[test]
 fn related_import_locations_resolve_independently_and_cli_prints_them() {
-    let app = App::new();
+    let app = Folder::new();
     let root = app.write(
         "app.contract",
         &root("Wrap(callback=one)", "").replacen(
@@ -291,7 +277,7 @@ fn related_import_locations_resolve_independently_and_cli_prints_them() {
     assert_eq!(error.related[1].file.as_ref(), Some(&root));
     assert_eq!(
         error.related[2].file.as_ref(),
-        Some(&app.0.join("wrap.contract").canonicalize().unwrap())
+        Some(&app.join("wrap.contract").canonicalize().unwrap())
     );
     assert!(error.related[2].note.contains("forwarded"));
     let output = Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -332,4 +318,264 @@ fn unused_action_parameters_do_not_acquire_an_invented_arity() {
         child,
     ))
     .unwrap();
+}
+
+#[test]
+fn a_slot_action_gets_its_arity_from_the_group() {
+    let source = root(
+        "Group():\n      Item()",
+        r#"component Group:
+  state value = 0
+  action pick(n: number):
+    value = n
+  slot:
+    callback = pick
+  view:
+    children
+component Item:
+  inject:
+    callback: action
+  view:
+    button "Pick" press=callback()
+"#,
+    );
+    let error = refusal(&source);
+    assert!(error.message.contains("pick"), "{error}");
+    contract::compile(&source.replace("callback()", "callback(1)")).unwrap();
+}
+
+const MODAL: &str = r#"type Pt = { x: number }
+component App:
+  state hits = 0
+  action record(n: number):
+    hits = hits + n
+  view:
+    column:
+      Modal(closed=record)
+      Wrapper()
+      text `${hits}` testId="hits"
+component Wrapper:
+  view:
+    Modal()
+component Modal(closed: action(number) = noop, dismissed: action = noop, moved: action(Pt) = noop):
+  state n = 0
+  action close:
+    let next = n + 1
+    n = next
+    closed(next)
+  view:
+    column:
+      button `Close ${n}` press=close
+      button "Dismiss" press=dismissed
+      button "Move" press=moved(Pt(x=1))
+"#;
+
+#[test]
+fn a_use_can_omit_a_callback_whose_default_is_noop() {
+    contract::compile(MODAL).unwrap();
+    let route = MODAL
+        .replacen(
+            "component App",
+            "routes nav:\n  home \"/\" Modal\ncomponent App",
+            1,
+        )
+        .replace("      Wrapper()\n", "      outlet\n");
+    contract::compile(&route).unwrap();
+}
+
+#[test]
+fn a_use_can_pass_or_omit_a_callback_with_an_enum_parameter() {
+    let app = r#"component App:
+  state last = "off"
+  action choose(to: enum<"on", "off">):
+    last = to
+  view:
+    column:
+      text last
+      Child(picked=choose)
+component Child(picked: action(enum<"on", "off">) = noop):
+  action go:
+    picked("on")
+  view:
+    button "Go" press=go testId="go"
+"#;
+    contract::compile(app).unwrap();
+    contract::compile(&app.replace("Child(picked=choose)", "Child()")).unwrap();
+}
+
+#[test]
+fn a_value_named_noop_does_not_replace_the_default() {
+    let child = |prop: &str| {
+        format!("component Child({prop}):\n  view:\n    button \"Go\" press=hit testId=\"b\"\n")
+    };
+    let app = |head: &str, child: &str| {
+        format!("{head}component App:\n  view:\n    column:\n      Child()\n{child}")
+    };
+    let value = "data noop: number = 1\n";
+    contract::compile(&app(value, &child("hit: action = noop"))).unwrap();
+    // `action` can name a shape, and `noop` a value of it.
+    let shape = "type action = {\n  n: number,\n}\ndata noop: action = action(n=1)\n";
+    let record = "component Child(hit: action = noop):\n  view:\n    text `${hit.n}`\n";
+    contract::compile(&app(shape, record)).unwrap();
+
+    let files = Folder::new();
+    let write = |name: &str, source: &str| files.write(name, source);
+    let import = "use action, noop from \"./shape.contract\"\n";
+    write("shape.contract", shape);
+    contract::compile_path(&write("record.contract", &app(import, record))).unwrap();
+    write("child.contract", &child("hit: action = noop"));
+    write("values.contract", value);
+    let own = format!("use Child from \"./child.contract\"\n{value}");
+    contract::compile_path(&write("own.contract", &app(&own, ""))).unwrap();
+    let alias = "use noop as other from \"./values.contract\"\n";
+    let alias = write("alias.contract", &app(alias, &child("hit: action = other")));
+    let error = contract::compile_path(&alias).unwrap_err();
+    assert_eq!(error.id, "type-prop", "{error}");
+}
+
+#[test]
+fn a_refusal_names_the_callback_and_not_its_noop() {
+    let go = "  view:\n    button \"Go\" press=go testId=\"go\"\n";
+    for (prop, body, said) in [
+        (
+            "hit: action",
+            format!("  action go:\n    hit(\"a\")\n{go}"),
+            "`hit` is declared `action()`, but called with 1 argument(s)",
+        ),
+        (
+            "hit: action",
+            go.replace("press=go", "press=hit(\"a\")"),
+            "`hit` is declared `action()`, but `press=` calls it with 1 explicit argument(s)",
+        ),
+        (
+            "hit: action(number)",
+            "  view:\n    input value=\"\" change=hit testId=\"go\"\n".into(),
+            "`change=` passes a `string` to `hit`, which declares a `number` there",
+        ),
+        (
+            "hit: action(number)",
+            format!("  state n = 0\n  action go:\n    n = n + 1\n    hit(n)\n{go}"),
+            "called action `hit`",
+        ),
+        (
+            "hit: action",
+            "  view:\n    text hit\n".into(),
+            "`hit` is an action, not a value",
+        ),
+        ("hit: action(action)", go.replace("go", "hit"), "`hit`"),
+        (
+            "hit: action(number)",
+            "  view:\n    Inner(hit=hit)\ncomponent Inner(hit: action):\n  view:\n    button \"Go\" press=hit() testId=\"go\"\n".into(),
+            "`press=hit` calls `hit` with nothing; declare `hit: action()`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      Child()\ncomponent Child({prop} = noop):\n{body}"
+        );
+        let error = contract::compile(&source).unwrap_err().to_json();
+        assert!(error.contains(said), "{said}: {error}");
+        assert!(
+            !error.contains("noop:") && !error.contains("_p0"),
+            "{error}"
+        );
+    }
+    // What a bare `action` takes does not depend on the uses.
+    let passed = "component App:\n  state last = \"\"\n  action keep(to: string):\n    last = to\n  view:\n    column:\n      text last\n      Child(hit=keep)\ncomponent Child(hit: action = noop):\n  action go:\n    hit(\"a\")\n";
+    contract::compile(&format!("{passed}{go}")).unwrap_err();
+    let typed = passed.replace("hit: action", "hit: action(string)");
+    contract::compile(&format!("{typed}{go}")).unwrap();
+    let tool = MODAL.replacen(
+        "  view:",
+        "  tool add writes \"Add.\" = missing\n  view:",
+        1,
+    );
+    let error = contract::compile(&tool).unwrap_err().to_string();
+    assert!(
+        error.contains("its actions: record\n") || error.ends_with("its actions: record"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_noop_that_no_use_reads_costs_nothing() {
+    let used = r#"component App:
+  state hits = 0
+  action record(n: number):
+    hits = hits + n
+  view:
+    column:
+      Modal(closed=record)
+      Modal(closed=record)
+component Modal(closed: action(number) = noop):
+  view:
+    button "Close" press=closed(1)
+"#;
+    let plan = |source: &str| contract::compile(source).unwrap().encode();
+    assert_eq!(plan(used), plan(&used.replace(" = noop", "")));
+}
+
+#[test]
+fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
+    let base = MODAL
+        .replace("      Modal(closed=record)\n", "")
+        .replace("Wrapper()", "text \"w\"");
+    let mut file = contract_syntax::parse(&base).unwrap();
+    let joined = contract_syntax::parse(MODAL).unwrap();
+    file.components[0].view = joined.components[0].view.clone();
+    contract_syntax::normalize_merged(&mut file).unwrap();
+    contract_syntax::normalize_merged(&mut file).unwrap();
+    contract_types::check(&file, contract_lower::is_module_tag).unwrap();
+    let noops =
+        |c: &contract_syntax::Component| c.actions.iter().filter(|a| !a.is_authored()).count();
+    let noops: Vec<_> = file.components.iter().map(noops).collect();
+    // The app passes `closed` alone. `Wrapper` passes nothing.
+    assert_eq!(noops, [2, 3, 0]);
+}
+
+#[test]
+fn the_name_of_a_noop_does_not_reach_tools() {
+    let files = Folder::new();
+    let app = files.write("app.contract", MODAL);
+    let mut said = vec![("Modal", contract::symbols_json(&app, None).unwrap())];
+    for name in ["App", "Modal", "Wrapper", "Modal.closed", "App.record"] {
+        said.push((name, contract::why_path_json(&app, name, None).to_string()));
+    }
+    for (name, said) in said {
+        assert!(
+            said.contains("\"name\":") && said.contains(name),
+            "{name}: {said}"
+        );
+        assert!(!said.contains("noop:") && !said.contains("_p0"), "{said}");
+    }
+}
+
+/// A parameter hides an action where its value is read, but not where `then=` names the action.
+#[test]
+fn a_reveal_refers_to_its_action_past_a_parameter_of_the_same_name() {
+    let files = Folder::new();
+    for (params, then) in [
+        ("outcome: string", "finished"),
+        ("ticket: number, outcome: string", "finished(last)"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state last = 0
+  action finished({params}):
+    last = last + 1
+  action go(finished: string):
+    scrollIntoView(finished, then={then})
+  view:
+    button "Go" press=go("end") id="end"
+"#
+        );
+        let app = files.write("app.contract", &source);
+        let graph = contract::symbols_json(&app, None).unwrap();
+        let graph: serde_json::Value = serde_json::from_str(&graph).unwrap();
+        let references = graph["references"].as_array().unwrap().iter();
+        let kinds: Vec<_> = references
+            .filter(|r| r["name"] == "finished" && r["line"] == 6)
+            .map(|r| &graph["definitions"][r["to"].as_u64().unwrap() as usize]["kind"])
+            .collect();
+        assert_eq!(kinds, ["parameter", "action"], "{then}");
+    }
 }

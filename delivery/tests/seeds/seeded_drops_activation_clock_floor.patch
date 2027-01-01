@@ -1,7 +1,7 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -615,9 +615,6 @@
-             Default::default(),
+@@ -720,9 +720,6 @@
+             self.release_policy(),
          )
          .map_err(Error::Trust)?;
 -        if verified.next_state != trust {

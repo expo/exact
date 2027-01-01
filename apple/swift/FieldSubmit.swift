@@ -3,74 +3,27 @@ import UIKit
 private final class SubmitObservation {
   static let key = unsafeBitCast(SubmitObservation.self, to: UnsafeRawPointer.self)
 }
-extension UITextField {
-  @objc fileprivate func submitFromAccessory() {
-    guard isFirstResponder else { return }
-    _ = (textInputHost as UITextFieldDelegate? ?? delegate)?.textFieldShouldReturn?(self)
-  }
-}
 extension SessionView {
-  @objc func textFieldShouldBeginEditing(_ field: UITextField) -> Bool {
-    _ = updateFieldAccessory(field, refreshing: false)
-    return true
-  }
-  func updateFieldAccessory(_ field: UITextField, refreshing: Bool) -> Bool {
-    if refreshing && !field.isFirstResponder {
-      return false
-    }
-    let id = UInt32(clamping: field.tag)
-    let submits = (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit != 0
-    let pad = field.keyboardType == .numberPad || field.keyboardType == .decimalPad
-    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,
-      field.textContentType != .oneTimeCode, pad, submits
-    else {
-      guard field.inputAccessoryView != nil else { return false }
-      field.inputAccessoryView = nil
-      return true
-    }
-    let title = nextFieldTitle.flatMap { field.returnKeyType == .next ? $0 : nil }
-    var action: Selector { #selector(UITextField.submitFromAccessory) }
-    func submitButton() -> UIBarButtonItem {
-      guard let title else {
-        return UIBarButtonItem(barButtonSystemItem: .done, target: field, action: action)
-      }
-      let button = UIBarButtonItem(title: title, style: .plain, target: field, action: action)
-      button.accessibilityLabel = title
-      return button
-    }
-    // The keyboard window does not inherit the field's accent color.
-    if let accessory = field.inputAccessoryView {
-      if accessory.tintColor != field.tintColor { accessory.tintColor = field.tintColor }
-      if nextFieldTitle != nil, let toolbar = accessory as? UIToolbar, var items = toolbar.items,
-        let item = items.last, item.action == action, item.title != title
-      {
-        items[items.count - 1] = submitButton()
-        toolbar.items = items
-      }
-      return false
-    }
-    let toolbar = UIToolbar()
-    toolbar.tintColor = field.tintColor
-    let button = submitButton()
-    toolbar.items = [.init(barButtonSystemItem: .flexibleSpace, target: nil, action: nil), button]
-    toolbar.sizeToFit()
-    field.inputAccessoryView = toolbar
-    return true
-  }
   func rememberFieldDelivery(_ id: UInt32, _ value: String) {
-    guard let field = views[id] as? UITextField,
+    guard let field = views[id] as? TextInputView,
       let node = snapshot?.node(id), node.flags & SceneFlag.fieldSubmit != 0
     else { return }
-    clearUnpostedFieldCapture(field)
+    if let line = field as? UITextField { clearUnpostedFieldCapture(line) }
     if fieldValues[id] != nil { dirtyFields[id] = (value, .input) }
     objc_setAssociatedObject(field, SubmitObservation.key, value, .OBJC_ASSOCIATION_COPY_NONATOMIC)
   }
-  func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {
+  func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {
     if fieldValues[id] != nil {
       objc_setAssociatedObject(field, SubmitObservation.key, nil, .OBJC_ASSOCIATION_COPY_NONATOMIC)
     }
   }
   @objc func textFieldShouldReturn(_ field: UITextField) -> Bool {
+    settleFieldLength(field)
+    if handlePromptReturn(field) { return false }
+    return returnField(field)
+  }
+
+  func returnField(_ field: TextInputView) -> Bool {
     let id = UInt32(clamping: field.tag)
     if fieldCompletion(field, .returnKey) {
       return field.markedTextRange != nil
@@ -78,13 +31,13 @@ extension SessionView {
     }
     guard views[id] === field, session != nil, let snapshot, let node = snapshot.node(id),
       node.flags & SceneFlag.fieldSubmit != 0, !snapshot.fieldInert(id),
-      field.isEnabled, field.markedTextRange == nil,
+      field.textInputIsEnabled, field.markedTextRange == nil,
       let shown = snapshot.shown(
         ExactSceneTarget(
           revision: snapshot.header.revision,
           node: id, generation: node.generation))
     else { return true }
-    let value = field.text ?? ""
+    let value = field.textInputText
     #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
       guard
         settleReturnFieldInput(
@@ -103,7 +56,7 @@ extension SessionView {
   }
 
   func settleReturnFieldInput(
-    _ field: UITextField, _ value: String, _ shown: ShownTarget, flags: UInt32,
+    _ field: TextInputView, _ value: String, _ shown: ShownTarget, flags: UInt32,
     capture: FieldCapture?
   ) -> Bool {
     let id = shown.target.node
@@ -117,8 +70,9 @@ extension SessionView {
       || (last ?? "").utf8.elementsEqual(value.utf8)
       || deliverText(
         shown, value,
-        capture: capture ?? heldComposition ?? unpostedFieldCapture(field, matching: value)
-          ?? FieldCapture().extending(field))
+        capture: capture ?? heldComposition ?? (field as? UITextField).map {
+          unpostedFieldCapture($0, matching: value) ?? FieldCapture().extending($0)
+        } ?? FieldCapture())
   }
 
   func deliverFieldSubmit(_ shown: ShownTarget) {

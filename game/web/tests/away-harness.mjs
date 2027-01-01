@@ -62,7 +62,7 @@ export function session({ worker = source, keeper = store, page = host, saved, n
     pending: () => busy || dead || !!upload, poll: () => dead ? [{ body: { name: 'DeviceLost' } }] : [], settled: () => upload?.promise ?? present.promise, free() {},
   };
   const record = compile(recordSource, { messages: protocolOf(table, away ? ['away'] : []), OffscreenCanvas: Object }, 'record');
-  const flags = { BRIDGE: false, EMBED: false, SOUND: false, ASSETS: assets, MARKS: false, GAMEPAD: false, OS_TEXT: false };
+  const flags = { BRIDGE: false, EMBED: false, SOUND: false, ASSETS: assets, MARKS: false, GAMEPAD: false, OS_TEXT: false, MODELS: false, GLB: false };
   const workerEnv = { ...flags, Date: { now: () => now }, onmessage: null, WorkerGlobalScope: undefined, self: {}, record, inspect: null,
     bindEncoder: () => ({ wasm, pointer: 1, device, draw: () => { if (dead) throw Error('device lost'); out(new Uint8Array(32)); busy = !presented; } }),
     navigator: { gpu: { requestAdapter: async () => ({ info: {}, requestDevice: async () => ({ destroy() {} }) }) } },
@@ -70,7 +70,7 @@ export function session({ worker = source, keeper = store, page = host, saved, n
     encode: value => { if (typeof value === 'bigint') return [Number(value)]; incoming = value; return new Uint8Array(); },
     decodeReplies: value => value, encodeWire() {}, decodeReport: () => ({}), argumentsShape: {}, seed: 1n, input: {},
     crypto: { subtle: { digest: async () => new ArrayBuffer(32) } }, recordedFrame: value => value,
-    gpuTimestamps: false, webGpuDeviceDescriptor: () => undefined,
+    gpuTimestamps: false, computeCommands: false, webGpuDeviceDescriptor: () => undefined,
     requestAnimationFrame: fn => { frames.set(++frameId, fn); return frameId; }, cancelAnimationFrame: id => frames.delete(id),
     postMessage: data => queueMicrotask(() => running.onmessage({ data })), console: { error: value => { error = value; } },
   };

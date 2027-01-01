@@ -1,54 +1,177 @@
 use super::*;
+use exact_core_plan::BindingKey;
+
+#[path = "sheet_hooks_tests.rs"]
+mod sheets;
 
 #[test]
-fn a_button_description_links_just_the_hint_reader() {
-    let reader = |property: &str, reloadable| {
+fn only_a_stack_with_shared_elements_links_the_flight() {
+    for (attr, shared) in [("", false), (r#"sharedElement="photo""#, true)] {
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Favorites\" {property}\n"
+            "component App:\n  view:\n    box {attr} width=40 height=40\n"
         ))
         .unwrap();
-        assert!(!crate::selection::native_hints(&plan));
-        assert!(!crate::selection::accessibility(&plan));
-        let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
-        let mut source = String::new();
-        hooks.emit(&mut source);
-        source.contains(".accessibilityHint =")
-    };
-    assert!(reader(r#"aria-description="Shows only favorites""#, false));
-    assert!(reader("", true));
-    assert!(!reader("", false));
-    assert!(!reader(r#"title="Favorites""#, false));
+        for (navigation, reloadable) in [(false, false), (true, false), (true, true)] {
+            let mut hooks = super::super::SwiftHooks::default();
+            hooks.configure_window_hosts(&plan, navigation, false, false, false, reloadable);
+            let mut source = String::new();
+            emit_owner_hooks(&mut source, &hooks);
+            assert_eq!(
+                source.contains("class SharedElements"),
+                navigation && (shared || reloadable)
+            );
+        }
+    }
 }
 
 #[test]
-fn only_shortcuts_and_reloadable_windows_link_key_commands() {
-    let app = |attr| {
+fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
+    let app = |attr: &str| {
         contract::compile(&format!(
             "component App:\n  state count = 0\n  action share:\n    count = count + 1\n  view:\n    button \"Share\" {attr} press=share\n"
         )).unwrap()
     };
     let plain = app("");
     let keys = app(r#"aria-keyshortcuts="Meta+Shift+S""#);
+    let only = app(r#"-exact-menu="shortcut only" aria-keyshortcuts="Meta+Shift+S""#);
+    let study = app(r#"-exact-menu="menu(Study)""#);
     let links = |plan: &exact_plan::Plan, navigation, reloadable| {
         let mut hooks = super::super::SwiftHooks::default();
+        hooks.field = true;
         hooks.configure_window_hosts(plan, navigation, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
         let commands = source.contains("override var keyCommands");
         assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            navigation && commands
+        );
+        assert_eq!(
+            source.contains("host.window ?? host.modals.presentedWindow"),
+            navigation && commands
+        );
+        assert_eq!(
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
         );
-        commands
+        assert_eq!(
+            source.contains("class IconMenu") && source.contains("updateIconMenu(self"),
+            reloadable || crate::selection::icon_rows(plan)
+        );
+        (commands, source.contains("class MenuBindings"))
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
-    for navigation in [false, true] {
-        assert!(!links(&plain, navigation, false));
-        assert!(links(&keys, navigation, false));
-        assert!(links(&plain, navigation, true));
+    let native = crate::selection::native_hints(&study);
+    let (header, _) = crate::build::scene_headers(false, false, native, native, false, false);
+    assert!(header.contains("ExactSceneMenuCommand"));
+    for placement in ["none", "dock", "none dock", "status", "separator search"] {
+        let ignored = app(&format!(r#"-exact-menu="{placement}""#));
+        assert_eq!(links(&ignored, false, false), (false, false));
+        let keys = app(&format!(
+            r#"-exact-menu="{placement}" aria-keyshortcuts="Meta+Shift+S""#
+        ));
+        assert_eq!(links(&keys, false, false), (true, false));
     }
+    let named = app(r#"-exact-menu="menu(dock) separator""#);
+    assert_eq!(links(&named, false, false), (true, true));
+    for navigation in [false, true] {
+        assert_eq!(links(&plain, navigation, false), (false, false));
+        assert_eq!(links(&keys, navigation, false), (true, false));
+        assert_eq!(links(&only, navigation, false), (true, false));
+        assert_eq!(links(&study, navigation, false), (true, true));
+        assert_eq!(links(&plain, navigation, true), (true, true));
+    }
+}
+
+#[test]
+fn find_and_undo_buttons_link_only_their_own_menu_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, "component App:\n  view:\n    button \"Find\" aria-keyshortcuts=\"Physical+Mod+F Physical+Mod+Z\"\n").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+    else {
+        panic!()
+    };
+    assert!(crate::selection::find_button(&plan));
+    assert!(crate::selection::undo_button(&plan));
+    let links = |keys: &str, reloadable| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state keys = \"\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Action\" {keys} press=press\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, false, reloadable);
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        let find = source.contains("override func find(");
+        let undo = source.contains("class UndoButtons: UndoManager");
+        assert_eq!(
+            source.matches("override func canPerformAction(").count(),
+            usize::from(find || undo),
+            "{keys}"
+        );
+        (find, undo)
+    };
+    for (keys, find, undo) in [
+        ("", false, false),
+        (r#"aria-keyshortcuts="Meta+s""#, false, false),
+        (
+            r#"aria-keyshortcuts="Control+f Meta+Shift+f""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+f Meta+F""#, true, false),
+        (
+            r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+z Meta+z""#, false, true),
+        (r#"aria-keyshortcuts="Meta+Shift+Z""#, false, true),
+        ("aria-keyshortcuts=keys", true, true),
+    ] {
+        assert_eq!(links(keys, false), (find, undo), "{keys}");
+    }
+    assert_eq!(links("", true), (true, true));
+}
+
+#[test]
+fn only_a_button_that_names_a_controller_links_its_reader() {
+    let links = |init: &str, keys: &str, reloadable| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state keys = \"{init}\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Gamepad settings\" {keys} press=press\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        hooks.window_host = true;
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        let linked = source.contains("class PadKeys");
+        assert!(!source.contains("sendPadKey"));
+        assert!(!source.contains("ExactPadChanged"));
+        hooks.field_keys = true;
+        source.clear();
+        hooks.emit(&mut source);
+        assert_eq!(source.contains("sendPadKey"), linked);
+        // A fullscreen route covers the first page.
+        let above = source.contains("soleSession?.modals.presentedWindow");
+        assert!(above || !linked, "{keys}");
+        linked
+    };
+    for (init, keys, linked) in [
+        ("GamepadA", "", false),
+        ("GamepadA", r#"aria-keyshortcuts="3""#, false),
+        ("", r#"aria-keyshortcuts="3""#, false),
+        ("", "aria-keyshortcuts=keys", false),
+        ("", r#"aria-keyshortcuts="3 GamepadA""#, true),
+        ("GamepadA", "aria-keyshortcuts=keys", true),
+    ] {
+        assert_eq!(links(init, keys, false), linked, "{init} {keys}");
+    }
+    assert!(links("", "", true));
 }
 
 #[test]
@@ -113,7 +236,7 @@ component App:
 }
 
 #[test]
-fn bar_prominence_links_only_for_header_actions_that_can_request_it() {
+fn header_prominence_links_only_for_actions_that_can_request_it() {
     let src = r#"
 routes nav:
   home "/"
@@ -138,7 +261,7 @@ component App:
         let plan = contract::compile(&src.replace(r#""plain""#, style)).unwrap();
         let mut hooks = super::super::SwiftHooks {
             button: true,
-            button_face: true,
+            native_hints: true,
             ..Default::default()
         };
         hooks.select_chrome_extras(true, &plan, reloadable, &mut Vec::new());
@@ -272,44 +395,6 @@ fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
     assert!(styled.contains("($0.transitions & 16) == 0 && ($0.transitions & 8) != 0"));
 }
 
-#[test]
-fn delivery_checks_synchronous_sessions_in_single_and_shared_windows() {
-    use super::super::{DeliveryHooks, SwiftHooks};
-
-    let checks = |hooks: SwiftHooks| {
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        links.contains("func deliverySessionRefusal(")
-    };
-    let view = || SwiftHooks {
-        delivery: DeliveryHooks::View,
-        ..SwiftHooks::default()
-    };
-    assert!(checks(view()));
-    assert!(checks(SwiftHooks {
-        window_host: true,
-        in_app_abi: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks::default()));
-    assert!(!checks(SwiftHooks {
-        delivery: DeliveryHooks::Origin,
-        ..SwiftHooks::default()
-    }));
-    assert!(!checks(SwiftHooks {
-        worker_engine: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks {
-        canvas: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks {
-        resident: true,
-        ..view()
-    }));
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn routed_haptic_update_selects_one_release_for_every_window() {
@@ -371,385 +456,31 @@ static inline void exact_app_destroy(void *app) {}
 }
 
 #[test]
-fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order() {
-    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
-    for (resident, dynamic, navigation, canvas) in [
-        (true, false, true, false),
-        (false, true, true, false),
-        (false, false, true, false),
-        (false, true, false, false),
-        (true, false, true, true),
-    ] {
-        let mut hooks = super::super::SwiftHooks {
-            resident,
-            canvas,
-            scroll: true,
-            viewport: true,
-            ..Default::default()
-        };
-        hooks
-            .owner
-            .select_geometry(&plan, resident, dynamic, canvas);
-        hooks.configure_window_hosts(&plan, navigation, false, false, true, dynamic);
-        let mut output = String::new();
-        hooks.emit(&mut output);
-        for needle in [
-            "exact_session_route_stops(",
-            "exact_session_inset_readers(session)",
-            "insets.controller",
-            "insets.routed",
-            "insets.regions",
-            "insets.padding",
-            "insets.dynamic_padding",
-            "loadedRoutes(self)?.detents(",
-            "exact_session_sheet_preferences(",
-            "func routeSheetStyle(",
-            "sheet.prefersEdgeAttachedInCompactHeight",
-            "sheet.prefersScrollingExpandsWhenScrolledToEdge",
-            "sheet.widthFollowsPreferredContentSizeWhenEdgeAttached",
-            "sheet.largestUndimmedDetentIdentifier =",
-            "func reportSheetInteraction(",
-            "exact_session_set_sheet_interaction(",
-            "requestedSheetStop(_ view: SessionView",
-            "routeInitialDetent(_ view: SessionView",
-            "applyRouteGrabber(view, root, sheet, initial: true)",
-            "fittedRouteDetent(",
-        ] {
-            assert_eq!(
-                output.contains(needle),
-                navigation && !canvas && (resident || dynamic),
-                "{needle}"
-            );
-        }
-    }
-}
-
-#[test]
-fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
-    use std::ffi::{c_char, c_void, CStr};
-    type Stops = Vec<(u32, usize, String, f64)>;
-    extern "C" fn add(
-        context: *mut c_void,
-        route: u32,
-        index: usize,
-        unit: *const c_char,
-        height: f64,
-    ) {
-        // The callback borrows the vector for this call and the unit is a static C string.
-        let stops = unsafe { &mut *context.cast::<Stops>() };
-        let name = unsafe { CStr::from_ptr(unit) }
-            .to_string_lossy()
-            .into_owned();
-        stops.push((route, index, name, height));
-    }
-    let plan = contract::compile(
-        r#"
-routes nav:
-  home "/":
-    form "/form" modal sizing="form" detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
-      child "/form/child" modal sizing="page" detents="medium large" scrollExpands=true widthFollowsPreferredContentSize=false
-    panel "/panel" modal detents="300 180" undimmed="300"
-    fit "/fit" modal detents="fit-content"
-    plain "/plain" modal
-component App:
-  view:
-    text "Home"
-"#,
-    )
-    .unwrap();
-    #[derive(Default)]
-    struct Preferences {
-        sizes: Vec<(u32, bool)>,
-        options: Vec<(u32, bool, Option<bool>, Option<bool>, usize)>,
-    }
-    extern "C" fn size(raw: *mut c_void, route: u32, form: bool) {
-        let rows = unsafe { &mut *raw.cast::<Preferences>() };
-        rows.sizes.push((route, form));
-    }
-    extern "C" fn options(
-        raw: *mut c_void,
-        route: u32,
-        edge: bool,
-        expands: *const bool,
-        follows: *const bool,
-        limit: usize,
-    ) {
-        // All pointers are borrowed only for this synchronous callback.
-        unsafe {
-            (*raw.cast::<Preferences>()).options.push((
-                route,
-                edge,
-                expands.as_ref().copied(),
-                follows.as_ref().copied(),
-                limit,
-            ));
-        }
-    }
-    let mut rows = Preferences::default();
-    exact_apple_session::sheet_preferences(
-        &plan,
-        std::ptr::from_mut(&mut rows).cast(),
-        size,
-        options,
-    );
-    assert_eq!(rows.sizes, [(2, true), (3, false)]);
-    assert_eq!(
-        rows.options,
-        [
-            (2, true, Some(false), Some(true), 2),
-            (3, false, Some(true), Some(false), 0),
-            (4, false, None, None, 1),
-        ]
-    );
-    let mut stops = Stops::new();
-    exact_apple_session::route_stops(&plan, std::ptr::from_mut(&mut stops).cast(), add);
-    assert_eq!(
-        stops,
-        [
-            (2, 1, "pct".into(), 0.5),
-            (2, 0, "large".into(), 0.),
-            (3, 0, "medium".into(), 0.),
-            (3, 1, "large".into(), 0.),
-            (4, 1, "pt".into(), 180.),
-            (4, 0, "pt".into(), 300.),
-            (5, 0, "fit".into(), 0.),
-        ]
-    );
-}
-
-#[test]
-fn declared_route_detents_emit_links_swift_table_and_omit_when_unused() {
-    let src = r#"
-routes nav
-  home "/" Home
-    sheet "/sheet" modal Sheet detents="medium,large"
-    custom "/custom" modal Custom detents="240 60% fit-content large"
-    huge "/huge" modal Huge detents="1e70"
-component App
-  view
-    column
-      outlet
-component Home
-  view
-    text "Home"
-component Sheet
-  view
-    text "Sheet"
-component Custom
-  view
-    text "Custom"
-component Huge
-  view
-    text "Huge"
-"#;
-    let plan = contract::compile(src).unwrap();
-    assert!(owner_policy(&plan).enabled);
-    let fixed = contract::compile(&src.replace("fit-content ", "")).unwrap();
-    assert!(!owner_policy(&fixed).enabled);
-    let specs = route_detent_specs(&plan);
-    assert_eq!(specs.len(), 3);
-    assert_eq!(specs[0], (2, vec!["medium".into(), "large".into()]));
-    assert_eq!(specs[1].0, 3);
-    assert_eq!(specs[1].1, ["240", "60%", "fit-content", "large"]);
-    assert_eq!(specs[2], (4, vec!["1e70".into()]));
-    let session_hooks = |route_detents| {
-        let hooks = super::super::SwiftHooks {
-            window_host: true,
-            route_detents,
-            ..Default::default()
-        };
-        let mut out = String::new();
-        emit_session_hooks(&mut out, &hooks);
-        out
-    };
-    let out = session_hooks(specs);
-    assert!(
-        out.contains("case 2: return [.medium(), .large()]"),
-        "{out}"
-    );
-    assert!(
-        out.contains("exact.route.3.pt.0")
-            && out.contains("CGFloat(2.4e2)")
-            && out.contains("exact.route.3.pct.1")
-            && out.contains("exact.route.3.fit.2")
-            && out.contains("fittedRouteDetent(self, visit, ")
-            && out.contains(".large()")
-            && out.contains("CGFloat(1e70)"),
-        "{out}"
-    );
-    // Zero-cost inline stub when no route declares valid detents (P9).
-    for empty_specs in [vec![], vec![(9, vec!["bogus".into()])]] {
-        let plain = session_hooks(empty_specs);
-        assert!(
-            plain.contains("@inline(__always) func declaredRouteDetents"),
-            "{plain}"
-        );
-    }
-
-    // Provably comparable detent lists sort into ascending UIKit order while preserving the first
-    // declared detent via routeInitialDetent; incomparable cross-kind pairs keep relative order
-    // while still placing large last (P9/P18).
-    let descending = vec![
-        (1, vec!["large".into(), "medium".into()]),
-        (2, vec!["80%".into(), "40%".into()]),
-        (3, vec!["500".into(), "240".into()]),
-        (4, vec!["large".into(), "fit-content".into()]),
-        (5, vec!["large".into(), "medium".into(), "240".into()]),
-        (6, vec!["240".into(), "large".into(), "medium".into()]),
-        (7, vec!["medium".into(), "large".into()]),
-        (8, vec!["medium".into(), "600".into()]),
-        (9, vec!["20%".into(), "500".into()]),
-        (10, vec!["240".into(), "fit-content".into()]),
-    ];
-    let sorted_out = session_hooks(descending.clone());
-    assert!(
-        sorted_out.contains("case 1: return [.medium(), .large()]"),
-        "{sorted_out}"
-    );
-    let pct_line = sorted_out
-        .lines()
-        .find(|l| l.contains("case 2:"))
-        .expect("route 2 detents");
-    assert!(
-        pct_line.find("exact.route.2.pct.1").unwrap()
-            < pct_line.find("exact.route.2.pct.0").unwrap(),
-        "{pct_line}"
-    );
-    let pt_line = sorted_out
-        .lines()
-        .find(|l| l.contains("case 3:"))
-        .expect("route 3 detents");
-    assert!(
-        pt_line.find("exact.route.3.pt.1").unwrap() < pt_line.find("exact.route.3.pt.0").unwrap(),
-        "{pt_line}"
-    );
-    let fit_line = sorted_out
-        .lines()
-        .find(|l| l.contains("case 4:"))
-        .expect("route 4 detents");
-    assert!(
-        fit_line.find("exact.route.4.fit.1").unwrap() < fit_line.find(".large()").unwrap(),
-        "{fit_line}"
-    );
-    let tri_line = sorted_out
-        .lines()
-        .find(|l| l.contains("case 5:"))
-        .expect("route 5 detents");
-    assert!(
-        tri_line.find(".medium()").unwrap() < tri_line.find("exact.route.5.pt.2").unwrap()
-            && tri_line.find("exact.route.5.pt.2").unwrap() < tri_line.find(".large()").unwrap(),
-        "{tri_line}"
-    );
-    let med_pt = sorted_out
-        .lines()
-        .find(|l| l.contains("case 8:"))
-        .expect("route 8 detents");
-    assert!(
-        med_pt.find(".medium()").unwrap() < med_pt.find("exact.route.8.pt.1").unwrap(),
-        "incomparable medium,600 must keep authored order: {med_pt}"
-    );
-    let pct_pt = sorted_out
-        .lines()
-        .find(|l| l.contains("case 9:"))
-        .expect("route 9 detents");
-    assert!(
-        pct_pt.find("exact.route.9.pct.0").unwrap() < pct_pt.find("exact.route.9.pt.1").unwrap(),
-        "incomparable 20%,500 must keep authored order: {pct_pt}"
-    );
-    let pt_fit = sorted_out
-        .lines()
-        .find(|l| l.contains("case 10:"))
-        .expect("route 10 detents");
-    assert!(
-        pt_fit.find("exact.route.10.pt.0").unwrap() < pt_fit.find("exact.route.10.fit.1").unwrap(),
-        "incomparable 240,fit-content must keep authored order: {pt_fit}"
-    );
-
-    let mut init_out = String::new();
-    emit_initial_detent_hook(&mut init_out, true, &descending);
-    assert!(
-        init_out.contains("case 1: return .large")
-            && init_out.contains("case 2: return .init(\"exact.route.2.pct.0\")")
-            && init_out.contains("case 3: return .init(\"exact.route.3.pt.0\")")
-            && init_out.contains("case 4: return .large")
-            && init_out.contains("case 5: return .large"),
-        "{init_out}"
-    );
-    // Routes whose first declared detent stayed at index 0 omit initial selection overrides.
-    for untouched in ["case 6:", "case 7:", "case 8:", "case 9:", "case 10:"] {
-        assert!(!init_out.contains(untouched), "{untouched} in {init_out}");
-    }
-
-    // P9: when all routes are already ascending, emit_initial_detent_hook emits nothing.
-    let mut ascending_only = String::new();
-    emit_initial_detent_hook(
-        &mut ascending_only,
-        true,
-        &[(7, vec!["medium".into(), "large".into()])],
-    );
-    assert!(ascending_only.is_empty(), "{ascending_only}");
-
-    // End-to-end SwiftHooks::configure_window_hosts + emit wires both sorted detents and
-    // routeInitialDetent (including `100%,240` preserving its custom percentage identifier).
-    let desc_src = r#"
-routes nav
-  home "/" Home
-    full "/full" modal Full detents="large,medium"
-    pct "/pct" modal Pct detents="100%,240"
-component App
-  view
-    column
-      outlet
-component Home
-  view
-    text "Home"
-component Full
-  view
-    text "Full"
-component Pct
-  view
-    text "Pct"
-"#;
-    let desc_plan = contract::compile(desc_src).unwrap();
-    let navigation = false;
-    let mut no_nav = super::super::SwiftHooks::default();
-    no_nav.configure_window_hosts(&desc_plan, navigation, false, false, false, false);
-    let mut omitted = String::new();
-    no_nav.emit(&mut omitted);
-    assert!(
-        !omitted.contains("exact.route.3.pt.1") && !omitted.contains("func routeInitialDetent("),
-        "builds without navigation must omit detent hooks:\n{omitted}"
-    );
-    let navigation = true;
-    let mut hooks = super::super::SwiftHooks::default();
-    hooks.configure_window_hosts(&desc_plan, navigation, false, false, false, false);
-    let mut emitted = String::new();
-    hooks.emit(&mut emitted);
-    assert!(
-        emitted.contains("case 2: return [.medium(), .large()]")
-            && emitted.contains("case 2: return .large")
-            && emitted
-                .contains("case 3: return [.custom(identifier: .init(\"exact.route.3.pt.1\"))")
-            && emitted.contains("case 3: return .init(\"exact.route.3.pct.0\")"),
-        "full SwiftHooks emit must wire both sorted detents and routeInitialDetent:\n{emitted}"
-    );
-}
-
-#[test]
 fn split_routes_select_fold_geometry_and_link_only_the_selected_window_hosts() {
     let split_plan = contract::compile(
         "routes nav\n  inbox \"/\" split Inbox width=240 minWidth=600 empty=Empty\n    item \"/item/:id: uint\" Item\n  notfound NotFound\ncomponent App\n  view\n    main\n      outlet\ncomponent Inbox\n  view\n    text \"Inbox\"\ncomponent Empty\n  view\n    text \"Empty\"\ncomponent Item\n  props\n    id: number\n  view\n    text `${id}`\ncomponent NotFound\n  props\n    url: string\n  view\n    text url\n",
     )
     .unwrap();
     assert!(crate::selection::fold_env(&split_plan));
-    for (navigation, development) in [(false, true), (true, false), (true, true)] {
-        let mut hooks = super::super::SwiftHooks::default();
+    for (navigation, development, account_view) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
         hooks.configure_window_hosts(&split_plan, navigation, false, false, development, false);
         let mut sources = Vec::new();
         hooks.attach_window_sources(&mut sources);
         let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(linked("SplitHost.swift"), navigation);
-        assert_eq!(linked("WindowSplitChecks.swift"), navigation && development);
+        assert_eq!(
+            linked("WindowSplitChecks.swift"),
+            navigation && development && !account_view
+        );
         let mut swift = String::new();
         hooks.emit(&mut swift);
         assert_eq!(swift.contains("ensureSplitHost()"), navigation);
@@ -801,16 +532,22 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
         "BoxShadowHost.swift",
         "TransformHost.swift",
         "TransitionTiming.swift",
+        "SystemBackground.swift",
         "AccentPaint.swift",
+        "ParagraphSelection.swift",
+        "ParagraphMenu.swift",
     ];
     let readers = |plan: &exact_plan::Plan, canvas, resident, dynamic_core| {
         let mut sources = Vec::new();
+        let mut hooks = super::super::SwiftHooks {
+            uses_transform: crate::selection::uses_box_transforms(plan),
+            ..Default::default()
+        };
         attach_effect_hosts(
+            &mut hooks,
             plan,
             canvas,
-            resident,
-            dynamic_core,
-            crate::selection::uses_box_transforms(plan),
+            resident || dynamic_core,
             &mut sources,
         );
         files
@@ -844,8 +581,40 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
 "#,
     )
     .unwrap();
+    let observed =
+        contract::compile(include_str!("../../tests/fields/paragraph.contract")).unwrap();
+    assert!(readers(&observed, false, false, false).contains(&"ParagraphSelection.swift"));
+    assert!(readers(&observed, false, false, false).contains(&"ParagraphMenu.swift"));
+    let excluded = contract::compile(
+        r#"component App:
+  state word = ""
+  action capture(e: Selection):
+    word = e.text
+  view:
+    column:
+      text "Read" user-select="text"
+      text "Skip" user-select="none" selectionchange=capture
+"#,
+    )
+    .unwrap();
+    assert!(!readers(&excluded, false, false, false).contains(&"ParagraphSelection.swift"));
+    for app in ["hello", "shop"] {
+        let plan = contract::compile_path(&crate::root().join(format!("apps/{app}/app.contract")))
+            .unwrap();
+        for reloadable in [false, true] {
+            let linked = readers(&plan, false, reloadable, false);
+            for file in ["ParagraphSelection.swift", "ParagraphMenu.swift"] {
+                assert_eq!(linked.contains(&file), reloadable, "{app} {file}");
+            }
+        }
+    }
     assert_eq!(readers(&selectable, false, false, false), files[..1]);
     assert_eq!(readers(&linked, false, false, false), files[..2]);
+    let article = contract::compile(
+        "component App:\n  view:\n    article user-select=\"text\":\n      text \"One\"\n      text \"Two\"\n",
+    )
+    .unwrap();
+    assert_eq!(readers(&article, false, false, false), files[..1]);
     assert_eq!(readers(&grouped, false, false, false), files[2..4]);
     assert!(readers(&grouped, true, false, false).is_empty());
     assert_eq!(readers(&painted, false, false, false), files[4..10]);
@@ -941,9 +710,9 @@ fn a_clear_navigation_bar_tracks_the_scroll_even_without_inset_reads() {
         let plan = contract::compile(&text).unwrap();
         let fixed = owner_policy(&plan);
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
-        assert!(!fixed.inset_padding && !loaded.padding && !loaded.regions && !fixed.chain);
+        assert!(!fixed.insets.padding && !loaded.padding && !loaded.regions && !fixed.chain);
         assert_eq!(fixed.enabled, expected, "{text}");
-        assert_eq!(fixed.scroll_credit, expected, "{text}");
+        assert_eq!(fixed.insets.scroll_credit, expected, "{text}");
         assert_eq!(loaded.controller, expected, "{text}");
         assert_eq!(loaded.scroll_credit, expected, "{text}");
     }
@@ -980,7 +749,7 @@ component App:
             .replace("padding=0", property);
         let plan = contract::compile(&source).unwrap();
         let owner = owner_policy(&plan);
-        assert!(!owner.inset_padding);
+        assert!(!owner.insets.padding);
         for (gestures, snap, reveal) in [
             (true, false, false),
             (false, true, false),
@@ -1082,7 +851,10 @@ fn a_strip_shares_the_padding_reader_selection() {
         let mut out = String::new();
         SwiftHooks {
             owner: OwnerPolicy {
-                inset_padding: padding,
+                insets: selection::inset_readers::InsetReaders {
+                    padding,
+                    ..owner.insets
+                },
                 ..owner
             },
             scroll,
@@ -1093,6 +865,38 @@ fn a_strip_shares_the_padding_reader_selection() {
         for name in ["stripBacking", "stripClipWidth"] {
             assert_eq!(out.contains(name), scroll && viewport && padding, "{name}");
         }
+    }
+}
+
+#[test]
+fn editor_padding_queries_its_own_edge_without_a_page_scroll() {
+    use super::super::SwiftHooks;
+
+    for (padding, reads) in [
+        ("12px", false),
+        ("calc(12px + var(--exact-safe-area-inset-bottom))", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    textarea aria-label="Note" padding-bottom="{padding}"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            owner: owner_policy(&plan),
+            field: true,
+            textarea: true,
+            padded_fields: true,
+            native_hints: true,
+            window_host: true,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(links.contains("func creditTextPadding("), reads);
+        assert_eq!(links.contains("exact_session_scroll_clearance("), reads);
+        assert!(!links.contains("func stripBacking("));
     }
 }
 
@@ -1133,6 +937,7 @@ fn document_regions_follow_readers_even_without_a_mounted_controller() {
         ("env(safe-area-inset-top)", false),
         ("var(--exact-layout-margins-inset-top)", true),
         ("max(12px, env(-exact-readable-content-inset-top))", true),
+        ("var(--exact-container-margins-inset-start, 16px)", true),
     ] {
         let plan = contract::compile(&format!(
             "component App\n  view\n    main padding-top=\"{padding}\"\n      text \"Body\"\n"
@@ -1156,227 +961,6 @@ fn document_regions_follow_readers_even_without_a_mounted_controller() {
 }
 
 #[test]
-fn routed_sheet_sizing_selects_only_the_declared_presentations() {
-    let source = r#"
-routes nav:
-  home "/":
-    edit "/edit" modal sizing="form" detents="large"
-    detail "/detail" modal sizing="page"
-    other "/other" modal
-component App:
-  view:
-    main:
-      text "Home"
-"#;
-    let render = |source: &str, navigation| {
-        let plan = contract::compile(source).unwrap();
-        let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-        let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&decoded, navigation, false, false, false, false);
-        let mut emitted = String::new();
-        hooks.emit(&mut emitted);
-        emitted
-    };
-    let emitted = render(source, true);
-    assert!(emitted.contains("case 2: return .formSheet"));
-    assert!(emitted.contains("case 3: return .pageSheet"));
-    assert!(emitted.contains("case 2: return [.large()]"));
-    assert!(!render(source, false).contains("func routeSheetStyle("));
-    let automatic = source
-        .replace(r#" sizing="form""#, "")
-        .replace(r#" sizing="page""#, "");
-    assert!(!render(&automatic, true).contains("func routeSheetStyle("));
-    for invalid in [
-        source.replace("form", "large"),
-        source.replace("modal sizing", "fullscreen sizing"),
-        source.replace("modal sizing", "sizing"),
-        source.replace(r#""form""#, "true"),
-    ] {
-        assert_eq!(contract::compile(&invalid).unwrap_err().id, "route-sizing");
-    }
-}
-
-#[test]
-fn routed_sheet_interaction_uses_the_declared_identifier_after_sorting() {
-    let source = r#"
-routes nav:
-  home "/":
-    edit "/edit" modal detents="large 300" undimmed="300" edgeAttached=true
-    other "/other" modal detents="medium,large" edgeAttached=true
-component App:
-  view:
-    main:
-      text "Home"
-"#;
-    let render = |source: &str, navigation| {
-        let plan = contract::compile(source).unwrap();
-        let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-        let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&decoded, navigation, false, false, false, false);
-        let mut emitted = String::new();
-        hooks.emit(&mut emitted);
-        emitted
-    };
-    let emitted = render(source, true);
-    assert!(
-        emitted.contains(r#"sheet.largestUndimmedDetentIdentifier = .init("exact.route.2.pt.1")"#)
-    );
-    assert_eq!(
-        emitted
-            .matches("sheet.prefersEdgeAttachedInCompactHeight = true")
-            .count(),
-        2
-    );
-    assert_eq!(
-        emitted
-            .matches("sheet.largestUndimmedDetentIdentifier =")
-            .count(),
-        1
-    );
-    assert!(emitted.contains("case 2: return .large"));
-    assert!(!render(source, false).contains("func routeSheetOptions("));
-    let plain = source
-        .replace(r#" undimmed="300""#, "")
-        .replace(" edgeAttached=true", "");
-    assert!(!render(&plain, true).contains("func routeSheetOptions("));
-    assert!(!emitted.contains("prefersScrollingExpandsWhenScrolledToEdge"));
-    assert!(!emitted.contains("widthFollowsPreferredContentSizeWhenEdgeAttached"));
-
-    let scroll = plain.replace("modal detents", "modal scrollExpands=false detents");
-    let first = render(&scroll, true);
-    assert_eq!(
-        first
-            .matches("sheet.prefersScrollingExpandsWhenScrolledToEdge = false")
-            .count(),
-        2
-    );
-    assert!(!first.contains("func reportSheetInteraction("));
-    assert!(!first.contains("widthFollowsPreferredContentSizeWhenEdgeAttached"));
-    assert!(!render(&scroll, false).contains("func routeSheetOptions("));
-
-    let attached = source.replace(
-        "edgeAttached=true",
-        "edgeAttached=true widthFollowsPreferredContentSize=true scrollExpands=true",
-    );
-    let enabled = render(&attached, true);
-    assert_eq!(
-        enabled
-            .matches("sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true")
-            .count(),
-        2
-    );
-    assert_eq!(
-        enabled
-            .matches("sheet.prefersScrollingExpandsWhenScrolledToEdge = true")
-            .count(),
-        2
-    );
-    let disabled = render(
-        &attached.replace("ContentSize=true", "ContentSize=false"),
-        true,
-    );
-    assert!(disabled.contains("sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = false"));
-    for invalid in [
-        scroll.replace("scrollExpands=false", r#"scrollExpands="false""#),
-        attached.replace(
-            "widthFollowsPreferredContentSize=true",
-            "widthFollowsPreferredContentSize=1",
-        ),
-        scroll
-            .replace(
-                "modal scrollExpands=false",
-                "fullscreen scrollExpands=false",
-            )
-            .replace(r#" detents="large 300""#, "")
-            .replace(r#" detents="medium,large""#, ""),
-        source.replace("large 300", "large"),
-        source.replace("large 300", "300,300"),
-        source.replace(r#"undimmed="300""#, "undimmed=300"),
-        source.replace("edgeAttached=true", r#"edgeAttached="true""#),
-        source.replace(r#"modal detents="large 300""#, "fullscreen"),
-    ] {
-        assert_eq!(
-            contract::compile(&invalid).unwrap_err().id,
-            "route-sheet-options"
-        );
-    }
-}
-
-#[test]
-fn routed_sheet_selection_tracks_declaration_order_only_for_selected_products() {
-    let source = r#"
-routes nav:
-  home "/":
-    detail "/detail" modal detents="large,300"
-component App:
-  state stop = "300"
-  view:
-    main navigationKey=`${top(nav).id}` navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationSelectedDetent=stop:
-          text "Content"
-"#;
-    let render = |source: &str, navigation| {
-        let plan = contract::compile(source).unwrap();
-        let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, navigation, false, false, false, false);
-        let mut emitted = String::new();
-        hooks.emit(&mut emitted);
-        emitted
-    };
-    let output = render(source, true);
-    assert!(!output.contains("applyRouteGrabber"));
-    let only_grabber = source.replace(
-        "navigationSelectedDetent=stop",
-        r#"navigationGrabber="visible""#,
-    );
-    let grabber = render(&only_grabber, true);
-    assert!(grabber.contains("applyRouteGrabber(view, root, sheet, initial: true)"));
-    assert!(grabber.contains("if change.grabber"));
-    let both = render(
-        &only_grabber.replace(
-            "navigationGrabber=",
-            "navigationSelectedDetent=stop navigationGrabber=",
-        ),
-        true,
-    );
-    assert!(both.contains("if change.stop, let id = requestedSheetStop("));
-    assert!(!grabber.contains("sheet.selectedDetentIdentifier ="));
-    assert!(!render(&only_grabber, false).contains("applyRouteGrabber"));
-    let dialog = source
-        .replace(" navigationSelectedDetent=stop", "")
-        .replace(
-            r#"text "Content""#,
-            r#"dialog id="menu" navigationGrabber="hidden":
-            text "Menu""#,
-        );
-    assert!(!render(&dialog, true).contains("applyRouteGrabber"));
-    assert!(output.contains("func requestedSheetStop("));
-    assert!(output.contains("old.detent_request != row.detent_request"));
-    assert_eq!(
-        contract::compile(
-            &source.replace("navigationSelectedDetent=stop", "navigationDetentRequest=1")
-        )
-        .unwrap_err()
-        .id,
-        "lower-attr-value"
-    );
-    assert!(output.contains(r#"case 2: ids = [.large, .init("exact.route.2.pt.1")]"#));
-    assert!(output.contains("sheet.animateChanges"));
-    assert!(!render(source, false).contains("func requestedSheetStop("));
-    assert!(
-        !render(&source.replace(" navigationSelectedDetent=stop", ""), true)
-            .contains("func requestedSheetStop(")
-    );
-    assert_eq!(
-        contract::compile(&source.replace("column navigationKey=`${e.id}`", "column"))
-            .unwrap_err()
-            .id,
-        "lower-attr-value"
-    );
-}
-
-#[test]
 fn loaded_insets_follow_style_bindings_without_a_native_chain() {
     let source = include_str!("../../tests/navigation/window_padding.contract")
         .replace(r#" navigationScroll="places""#, "")
@@ -1390,20 +974,26 @@ fn loaded_insets_follow_style_bindings_without_a_native_chain() {
         ("env(safe-area-inset-top)", false, false, true),
         ("var(--exact-safe-area-inset-top, 100px)", true, false, true),
         ("var(--exact-layout-margins-inset-top)", true, true, true),
+        (
+            "var(--exact-container-margins-inset-end, 16px)",
+            true,
+            true,
+            true,
+        ),
     ] {
         let plan =
             contract::compile(&source.replace("max(140px, env(safe-area-inset-top))", value))
                 .unwrap();
         let readers = exact_apple_session::inset_readers::inset_readers(&plan);
         let fixed = owner_policy(&plan);
-        assert!(!fixed.chain && readers.routed && fixed.routed);
+        assert!(!fixed.chain && readers.routed && fixed.insets.routed);
         assert_eq!(
             (readers.controller, readers.regions, readers.padding),
             (local, regions, padding),
             "{value}"
         );
         assert_eq!(
-            (fixed.enabled, fixed.regions, fixed.inset_padding),
+            (fixed.enabled, fixed.insets.regions, fixed.insets.padding),
             (local, regions, padding),
             "{value}"
         );
@@ -1424,6 +1014,66 @@ fn loaded_insets_follow_style_bindings_without_a_native_chain() {
     .unwrap();
     let readers = exact_apple_session::inset_readers::inset_readers(&plan);
     assert!(readers.controller && readers.dynamic_padding && !readers.routed);
+}
+
+#[test]
+fn a_box_beside_the_pages_keeps_the_document_below_the_bar() {
+    let source = r#"routes nav:
+  home "/" Home
+  notfound render=build
+component App:
+  state news = true
+  view:
+    main width="100%" height="100%":
+      BESIDE
+component Banner:
+  view:
+    text "News" padding=10
+component Home:
+  view:
+    column:
+      header:
+        text "Home"
+      FIRST
+"#;
+    let inset = r#"padding-top="var(--exact-safe-area-inset-top)""#;
+    let padded = format!("text \"First\" {inset}");
+    let grouped = r#"list listStyle="inset-grouped":
+        section:
+          row:
+            text "First""#;
+    for (beside, below) in [
+        ("outlet", false),
+        ("head title=\"Library\"\n      outlet", false),
+        ("Banner()\n      outlet", true),
+        ("if news:\n        Banner()\n      outlet", true),
+        ("outlet\n      Banner()", true),
+        (
+            "row role=\"tablist\":\n        Banner()\n      outlet",
+            false,
+        ),
+        ("text \"News\" position=\"absolute\"\n      outlet", false),
+        ("box INSET:\n        Banner()\n      outlet", false),
+    ] {
+        for first in [&padded, grouped] {
+            let text = source.replace("BESIDE", beside).replace("FIRST", first);
+            let plan = contract::compile(&text.replace("INSET", inset)).unwrap();
+            let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+            assert!(loaded.routed && loaded.controller, "{text}");
+            assert_eq!(loaded.below_bar, below, "{text}");
+            let hooks = super::super::SwiftHooks {
+                owner: owner_policy(&plan),
+                viewport: true,
+                window_host: true,
+                ..Default::default()
+            };
+            let mut out = String::new();
+            hooks.emit(&mut out);
+            let whole = "func usesOwnerViewport(_ view: SessionView) -> Bool { true }";
+            assert_eq!(out.contains(whole), !below, "{text}");
+            assert_eq!(out.contains("{ route != 0 }"), !below, "{text}");
+        }
+    }
 }
 
 #[test]
@@ -1450,5 +1100,365 @@ fn a_routed_account_does_not_export_navigation_or_read_an_ordinary_session() {
             !account_view
         );
         assert_eq!(code.contains("ensureWindowHost()"), !account_view);
+    }
+}
+
+#[test]
+fn the_scenes_of_an_account_open_the_windows_that_it_asks_for() {
+    use super::super::SwiftHooks;
+
+    for (account_view, account_windows, drains) in [
+        (false, false, "ensureWindowHost().drainIntents(self)"),
+        (true, false, "drainWindowIntents() {}"),
+        (true, true, "AccountScenes.open(askedBy: self)"),
+    ] {
+        let hooks = SwiftHooks {
+            window_host: true,
+            account_view,
+            account_windows,
+            ..Default::default()
+        };
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        let drain = code
+            .lines()
+            .find(|line| line.contains("func drainWindowIntents()"));
+        assert!(drain.is_some_and(|line| line.contains(drains)), "{drain:?}");
+    }
+}
+
+#[test]
+fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
+    use super::super::SwiftHooks;
+    for (action, follows) in [
+        (
+            r#"scrollIntoView("feed", block="end", behavior="instant")"#,
+            true,
+        ),
+        (r#"scrollBy("feed", 0, 16)"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action move():
+    {action}
+  view:
+    list id="feed" height=180:
+      button "Move" press=move
+"#
+        ))
+        .unwrap();
+        for viewport in [false, true] {
+            let mut links = String::new();
+            SwiftHooks {
+                owner: owner_policy(&plan),
+                scroll: true,
+                viewport,
+                ..Default::default()
+            }
+            .emit(&mut links);
+            let base = if viewport {
+                "ViewportScroll"
+            } else {
+                "UIScrollView"
+            };
+            assert_eq!(
+                links.contains(&format!("typealias ResizeScrollBase = {base}")),
+                follows
+            );
+            let class = if follows { "ResizeScroll" } else { base };
+            assert!(links.contains(&format!("typealias PlatformScroll = {class}")));
+            if follows {
+                for phase in [false, true] {
+                    for reveal in [false, true] {
+                        let mut hooks = SwiftHooks {
+                            owner: owner_policy(&plan),
+                            scroll: true,
+                            viewport,
+                            ..Default::default()
+                        };
+                        hooks.owner.scroll_geometry = true;
+                        hooks.owner.scroll_phase = phase;
+                        hooks.owner.smooth_end = reveal;
+                        links.clear();
+                        hooks.emit(&mut links);
+                        assert_eq!(
+                            links.matches("func endRevealActive(").count(),
+                            1,
+                            "phase={phase} reveal={reveal}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_labels_need_both_a_name_and_a_layout_transition() {
+    for name in ["", r#"sharedElement="label""#] {
+        for timing in ["", r#"-exact-layout-transition="300ms ease""#] {
+            for (element, images) in [
+                (r#"text "Find""#, false),
+                (r#"image "assets/photo.png" alt="Photo""#, true),
+            ] {
+                let plan = contract::compile(&format!(
+                    "component Search:\n  view:\n    {element} {name} {timing}\n"
+                ))
+                .unwrap();
+                let mut hooks = super::super::SwiftHooks {
+                    uses_transform: crate::selection::uses_box_transforms(&plan),
+                    ..Default::default()
+                };
+                let mut sources = Vec::new();
+                attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
+                    !name.is_empty() && !timing.is_empty()
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedPictures.swift")),
+                    images && !name.is_empty() && !timing.is_empty()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_an_accent_that_follows_a_dial_links_the_windows_accent() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let links = |accent: &str, reloadable| {
+        let design = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  AccentColor = {accent}\n  page = oklch(0.5 0.1 hue)  scheme=fixed\n");
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let source = "component App:\n  view:\n    column background-color=\"page\"\n";
+        let plan = contract::compile_path_source(&app, source).unwrap();
+        let mut sources = Vec::new();
+        attach_effect_hosts(
+            &mut Default::default(),
+            &plan,
+            false,
+            reloadable,
+            &mut sources,
+        );
+        sources.iter().any(|p| p.ends_with("WindowAccent.swift"))
+    };
+    let follows = "light-dark(oklch(0.54 0.15 hue), oklch(0.8 0.15 hue))";
+    assert!(links(follows, false));
+    assert!(!links("light-dark(#0088ff, #0091ff)", false));
+    assert!(links("light-dark(#0088ff, #0091ff)", true));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
+    let source = include_str!("../../../development/Listener.swift");
+    let location = &source[source.find("  var interactiveLocation:").unwrap()
+        ..source.find("  func openInteractive(").unwrap()];
+    let method = &source
+        [source.find("  func receive()").unwrap()..source.find("  func disconnect()").unwrap()];
+    let probe = include_str!("../../tests/EditReply.swift")
+        .replace("// receiveEdit", &format!("{location}{method}"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    std::fs::write(&file, probe).unwrap();
+    assert!(std::process::Command::new("swift")
+        .arg(file)
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
+fn only_a_restorable_window_with_a_lookup_links_the_interval() {
+    use crate::build::{CapturedInputs, LinkSelection};
+    let mut plan = contract::compile("component App:\n  resource position = lookup() as shape number\n  view:\n    text position.toString()\n").unwrap();
+    let name = plan.resources[0].name.0 as usize;
+    for (account_view, restoration_lookup) in [(false, false), (true, true), (false, true)] {
+        plan.strings.set(
+            name,
+            if restoration_lookup {
+                "position#restore"
+            } else {
+                "position"
+            },
+        );
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let selected = restoration_lookup && !account_view;
+        let (mut header, mut swift) = (String::new(), String::new());
+        CapturedInputs::CLOCK_SHOWN.emit(
+            &mut header,
+            &mut swift,
+            LinkSelection {
+                navigation: true,
+                native: true,
+                restoration_lookup: hooks.restoration_lookup,
+                ..Default::default()
+            },
+        );
+        assert_eq!(header.contains("restoration_ticket"), selected);
+        assert_eq!(swift.contains("restoration_ticket"), selected);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        assert_eq!(code.contains("RestoringWindowHost()"), selected);
+        for name in ["RestorationInterval.swift", "RestoringWindowHost.swift"] {
+            assert_eq!(sources.iter().any(|path| path.ends_with(name)), selected);
+        }
+    }
+}
+
+#[test]
+fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
+    let app = include_str!("../../tests/navigation/route_motion.contract");
+    let plain = include_str!("../../tests/navigation/page_ground.contract");
+    use crate::build::{
+        core_archive,
+        core_product::{Own, Selected},
+        prebuilt::{registry, Recipe, ResidentKind},
+        session_archive::SessionArchive,
+        BuildAction,
+    };
+    let flag = "exact_route_motion";
+    let (_, resident_router) = registry(true, true, &[]).unwrap();
+    for (source, blocks) in [(plain, false), (app, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            core_archive::plan_cfgs(&own.config).any(|arg| arg.contains(flag)),
+            blocks
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(args.iter().any(|arg| arg.contains(flag)), blocks);
+        for (resident, dynamic, canvas) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, false, true),
+            (false, false, true),
+        ] {
+            let mut hooks = crate::build::swift_link::select_opt_in_hosts(
+                &plan,
+                std::path::Path::new(""),
+                canvas,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &own,
+            )
+            .unwrap();
+            if canvas {
+                assert_eq!(hooks.motion, resident);
+            }
+            if canvas && !resident {
+                let host = crate::build::canvas::Host::Standalone {
+                    declares_activities: false,
+                    ibex_carrier: false,
+                    app_code: false,
+                    app_direct: false,
+                    app_http: false,
+                    app_upload: false,
+                    app_download: false,
+                    app_secrets: false,
+                };
+                let config = crate::build::canvas::Configuration::for_host(&plan, host);
+                assert!(!config.rust_flags(host, false).contains(flag));
+            }
+            let router = if resident {
+                resident_router
+            } else {
+                plan.router.is_some()
+            };
+            hooks.configure_window_hosts(&plan, router || dynamic, false, false, false, dynamic);
+            let (mut header, mut swift) = (String::new(), String::new());
+            hooks.emit_field_strings(false, &mut header, &mut swift);
+            emit_owner_hooks(&mut swift, &hooks);
+            let enabled = if resident {
+                let kind = if canvas {
+                    ResidentKind::Canvas
+                } else {
+                    ResidentKind::Core
+                };
+                Recipe::new(kind).rust_flags(false, None).contains(flag)
+            } else {
+                !canvas && (dynamic || blocks)
+            };
+            assert_eq!(swift.contains("class RouteAnimator"), enabled);
+            assert_eq!(header.contains("exact_snapshot_route_motion"), enabled);
+        }
+    }
+}
+
+#[test]
+fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
+    let plan =
+        contract::compile(include_str!("../../tests/navigation/route_motion.contract")).unwrap();
+    let error = crate::build::native_session::Host::default()
+        .navigation()
+        .emit(&plan)
+        .err()
+        .unwrap()
+        .to_string();
+    for part in [
+        "::view-transition-new",
+        "::view-transition-old",
+        "standalone",
+    ] {
+        assert!(error.contains(part), "{error}");
+    }
+}
+
+#[path = "window_record_tests.rs"]
+mod records;
+
+#[test]
+fn bottom_action_links_a_visible_title_only_with_an_image_and_text() {
+    use super::super::SwiftHooks;
+
+    let verb = "\n          text \"Archive\"";
+    let action = "button press=archive";
+    let hold = r#"button press=archive contextPopover="m""#;
+    for (bar, child, text, reloadable, expected) in [
+        ("", action, "", false, false),
+        ("", action, "", true, true),
+        ("", action, verb, false, true),
+        (r#" appearance="none""#, action, verb, false, false),
+        ("", "view", verb, false, false),
+        ("", r#"button popovertarget="m""#, verb, false, false),
+        ("", hold, verb, false, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state saved = false
+  action archive:
+    saved = true
+  view:
+    main navigationBack="back":
+      column id="m" popover="auto" role="menu":
+        button "Save" role="menuitem" press=archive popovertarget="m" popovertargetaction="hide"
+      row role="toolbar" toolbarPlacement="bottom"{bar}:
+        {child} aria-label="Archive":
+          image "symbol:sf/archivebox" aria-hidden=true{text}
+        button "Done"
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        SwiftHooks::default().select_chrome_extras(true, &plan, reloadable, &mut sources);
+        let linked = sources.iter().any(|p| p.ends_with("BottomAction.swift"));
+        assert_eq!(
+            linked, expected,
+            "{bar} {child} {text} reloadable={reloadable}"
+        );
     }
 }

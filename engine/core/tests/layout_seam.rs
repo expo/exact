@@ -1,9 +1,9 @@
-#[path = "support/interim_plan.rs"]
-mod interim_plan;
-use interim_plan::INTERIM_TEXT_PLAN;
 extern crate alloc;
 use exact_core as engine;
-use exact_core::{layout_seam::*, style_ir::*, vm::*, CoreFault, CoreSession, CoreVerdict, SlotId};
+use exact_core::{
+    launch::LaunchScene, layout_seam::*, style_ir::*, CoreFault, CoreSession, CoreVerdict,
+    RefusalCause, SlotId,
+};
 #[path = "layout_seam/font_range.rs"]
 mod font_range;
 #[path = "layout_seam/limits.rs"]
@@ -32,11 +32,11 @@ fn observed(s: &CoreSession, id: SlotId) -> LayoutOutput {
 }
 
 #[test]
-fn compiled_plan_styles_reach_published_geometry_and_invalid_reload_is_atomic() {
+fn launch_styles_reach_published_geometry_and_a_refused_reload_is_atomic() {
     let mut dynamic = property(StylePropId::HEIGHT, StyleValue::Length(3200));
     dynamic.selector.focus = true;
     dynamic.order = 2;
-    let style = StyleIr::compile(&[
+    let rules = [
         property(
             StylePropId::WIDTH,
             StyleValue::Calc(CalcExpr {
@@ -46,22 +46,15 @@ fn compiled_plan_styles_reach_published_geometry_and_invalid_reload_is_atomic() 
         ),
         property(StylePropId::HEIGHT, StyleValue::Length(1024)),
         dynamic,
-    ])
-    .unwrap();
-    let bytes = compile_layout_plan(
-        INTERIM_TEXT_PLAN,
-        &text_opcode_table(),
-        &[LayoutDescriptor {
-            kind: LayoutKind::Text,
-            parent: None,
-            space: Constraints::new(12800, 6400),
-            style: &style,
-        }],
-    )
-    .unwrap();
+    ];
+    let mut launch = LaunchScene::new(Constraints::new(12800, 6400));
+    launch
+        .push(LayoutKind::Text, None, "Hello world", &rules)
+        .unwrap();
+    let launch = launch.check().unwrap();
     let mut s = CoreSession::new(3);
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
-    s.boot_plan(&bytes).unwrap();
+    s.boot_named(&launch, |_| false).unwrap();
     let node = s.reader().node_at(0).unwrap();
     let initial = node.layout.unwrap();
     assert_eq!(
@@ -97,15 +90,53 @@ fn compiled_plan_styles_reach_published_geometry_and_invalid_reload_is_atomic() 
     #[cfg(debug_assertions)]
     assert_eq!(s.counters().published_bytes as usize, encoded.len() * 2 + 4);
     let epoch = s.reader().epoch();
-    let mut bad = bytes.clone();
-    let start = bad.windows(4).position(|m| m == b"SIR1").unwrap();
-    bad[start + 3] = b'2';
+    let fault = CoreFault::StaleBase;
     assert_eq!(
-        s.reload_plan(&bad),
-        Err(CoreVerdict::InvalidPlan(CoreFault::MalformedStyle))
+        s.reload(|t| t.mount_launch(&launch, |_, _, _| Err(fault))),
+        Err(CoreVerdict::Refused(RefusalCause::Fault(fault)))
     );
     assert_eq!(s.reader().epoch(), epoch);
     assert_eq!(observed(&s, node.id).rect.height, 3200);
+}
+
+#[test]
+fn a_launch_refuses_a_misplaced_parent_and_a_negative_root() {
+    use LayoutKind::{Container, Text};
+    let refused = |space, boxes: &[(LayoutKind, Option<u32>)]| {
+        let mut launch = LaunchScene::new(space);
+        for &(kind, parent) in boxes {
+            launch.push(kind, parent, "", &[]).unwrap();
+        }
+        launch.check().err()
+    };
+    let root = Constraints::new(64, 64);
+    assert_eq!(refused(root, &[(Container, None), (Text, Some(0))]), None);
+    for (space, boxes) in [
+        (root, &[(Container, Some(0))][..]),
+        (root, &[(Text, Some(1)), (Container, None)]),
+        (root, &[(Text, None), (Container, Some(0))]),
+        (Constraints::new(-1, 64), &[(Container, None)]),
+        (Constraints::new(64, -1), &[(Container, None)]),
+    ] {
+        assert_eq!(refused(space, boxes), Some(CoreFault::InvalidPlan));
+    }
+}
+
+#[test]
+fn mounting_an_unchecked_launch_refuses_a_parent_that_is_not_mounted() {
+    let mut launch = LaunchScene::new(Constraints::new(64, 64));
+    launch
+        .push(LayoutKind::Container, Some(0), "", &[])
+        .unwrap();
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    assert_eq!(
+        s.boot_named(&launch, |_| false).err(),
+        Some(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::InvalidPlan
+        )))
+    );
+    assert!(s.reader().is_empty());
 }
 
 #[test]
@@ -154,7 +185,7 @@ fn independent_detail_change_visits_no_covered_rows() {
     let mut s = CoreSession::new(4);
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
     let (_, rows) = seeds::list(&mut s, 10_000);
-    let detail = s
+    let (root, detail) = s
         .turn(|t| {
             let root = t.layout_node(
                 "",
@@ -163,22 +194,23 @@ fn independent_detail_change_visits_no_covered_rows() {
                 Constraints::new(1024, 2048),
                 StyleSite::default(),
             )?;
-            t.layout_node(
+            let detail = t.layout_node(
                 "a",
                 Some(root),
                 LayoutKind::Text,
                 Constraints::default(),
                 StyleSite::default(),
-            )
+            )?;
+            Ok((root, detail))
         })
         .unwrap();
     let before = observed(&s, rows[9999]);
+    let single_line = observed(&s, detail).rect.height;
     s.turn(|t| t.set_text(detail, "now wraps")).unwrap();
     #[cfg(debug_assertions)]
     {
-        // The text and its root, whose height follows it, and the root's viewport,
-        // which places a root whose size changed: three boxes, one of them laid out
-        // from the top, and a visit from each container to its one child.
+        // Only the text and viewport are revalidated. The viewport lays out
+        // the detail root at the new height of its only child.
         let counts = s.layout_counters();
         assert_eq!(
             (
@@ -186,9 +218,12 @@ fn independent_detail_change_visits_no_covered_rows() {
                 counts.containers_laid_out,
                 counts.child_visits
             ),
-            (3, 1, 2)
+            (2, 1, 2)
         );
     }
+    let wrapped = observed(&s, detail).rect.height;
+    assert!(wrapped > single_line);
+    assert_eq!(observed(&s, root).rect.height, wrapped);
     assert_eq!(observed(&s, rows[9999]), before);
 }
 
@@ -284,7 +319,7 @@ fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
         }
     );
     assert_eq!(observed(&s, b).rect.x, 240);
-    assert_eq!(observed(&s, root).baseline, 272);
+    assert_eq!(observed(&s, a).baseline, 48);
     calls.borrow_mut().clear();
     s.turn(|t| t.set_text(a, "ab")).unwrap();
     assert!(calls.borrow().contains(&129));
@@ -311,12 +346,15 @@ fn baseline_alone_crosses_the_boundary_and_reaches_the_host() {
     let mut s = CoreSession::with_text_measurer(13, Box::new(Grid(Font)));
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
     let (root, rows) = seeds::list(&mut s, 3);
-    let before = observed(&s, root);
+    let before = observed(&s, rows[0]);
     s.turn(|t| t.set_text(rows[0], "b")).unwrap();
-    assert_eq!(observed(&s, root).rect, before.rect);
-    assert_eq!((before.baseline, observed(&s, root).baseline), (640, 720));
+    let after = observed(&s, rows[0]);
+    assert_eq!(after.rect, before.rect);
+    assert_eq!((before.baseline, after.baseline), (640, 720));
+    // A box that holds boxes gives none.
+    assert_eq!(observed(&s, root).baseline, BASELINE_NOT_KNOWN);
     #[cfg(debug_assertions)]
-    assert_eq!(s.layout_counters().containers_laid_out, 1);
+    assert_eq!(s.layout_counters().containers_laid_out, 0);
 }
 
 #[test]

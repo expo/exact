@@ -1,11 +1,17 @@
 //! Per-session font starts: the kernel's named text styles, each read at the session's body.
-use super::*;
+use super::{
+    typography::{BODIES, BODY_COUNT},
+    *,
+};
 use crate::{
     journal::TxnJournal,
     layout_seam::{LayoutDriver, LayoutSeam},
     SlotId,
 };
 use alloc::boxed::Box;
+
+#[path = "../../../../kernel/style/src/style/relative/scaled.rs"]
+mod scaled;
 
 /// A named style's row: its size in points at each of `BODIES`, and its weight and
 /// leading in each column.
@@ -44,7 +50,7 @@ fn ramp(sizes: &[f32; BODY_COUNT], body: f32) -> f32 {
 pub fn size(id: u16, body: BodyFont) -> Option<f32> {
     let mut style = ComputedStyle::default();
     FontColumn(0, Some(NAMED_STYLES))
-        .start(&mut style, (id, f32::MAX), false, false, body)
+        .start(&mut style, StyleValue::NamedFont(id), false, false, body)
         .ok()?;
     Some(style.text.size(style.font_size))
 }
@@ -66,14 +72,22 @@ fn id(text: &str) -> Option<u16> {
         .position(|&(_, a)| !a.is_empty() && name.eq_ignore_ascii_case(a))
         .map(|i| i as u16)
 }
+
+#[derive(Clone, Copy)]
+enum NamedSize {
+    Preferred(u16, f32),
+    Scaled(u16, f32),
+}
+
 impl StyleValue {
-    pub fn named_font(self) -> Option<(u16, f32)> {
-        let (id, cap) = match self {
-            Self::NamedFont(id) => (id, f32::MAX),
-            Self::CappedFont(id, bits) => (id, f32::from_bits(bits)),
-            _ => return None,
-        };
-        (valid(id) && cap.is_finite() && cap > 0.).then_some((id, cap))
+    fn named_size(self) -> Option<NamedSize> {
+        self.is_text_style().then_some(())?;
+        match self {
+            Self::NamedFont(id) => Some(NamedSize::Preferred(id, f32::MAX)),
+            Self::CappedFont(id, bits) => Some(NamedSize::Preferred(id, f32::from_bits(bits))),
+            Self::ScaledFont(id, bits) => Some(NamedSize::Scaled(id, f32::from_bits(bits))),
+            _ => None,
+        }
     }
 }
 pub(super) fn valid(id: u16) -> bool {
@@ -129,6 +143,15 @@ pub const BODY_READERS: NamedStyles = &Named {
 pub const WITH_LENGTHS: NamedStyles = &Named {
     length: Some(|id, body| LENGTHS.get(usize::from(id)).map(|row| ramp(row, body))),
     ..*NAMED_STYLES
+};
+/// Only a product that scales a base size needs the custom font calculation.
+pub const SCALED_STYLES: NamedStyles = &Named {
+    start: start_scaled,
+    ..*NAMED_STYLES
+};
+pub const SCALED_WITH_LENGTHS: NamedStyles = &Named {
+    start: start_scaled,
+    ..*WITH_LENGTHS
 };
 pub const LENGTHS_ONLY: NamedStyles = &Named {
     length: WITH_LENGTHS.length,
@@ -309,7 +332,7 @@ fn restyle(
 #[derive(Clone, Copy)]
 pub struct Start {
     column: u8,
-    font: (u16, f32),
+    font: StyleValue,
     /// The box's font shorthand names the style: its weight and leading start there too.
     shorthand: bool,
     /// The box declares a line height of its own.
@@ -353,7 +376,7 @@ impl FontColumn {
     pub(super) fn start(
         self,
         style: &mut ComputedStyle,
-        font: (u16, f32),
+        font: StyleValue,
         shorthand: bool,
         own_leading: bool,
         body: BodyFont,
@@ -380,7 +403,9 @@ impl FontColumn {
 pub struct FontStart {
     pub weight: u16,
     pub leading: u32,
-    pub weight_said: bool,
+    // Bit zero marks an authored weight. A child can ask for leading
+    // separately from the named style it inherits in the remaining bits.
+    pub(super) source: u8,
     pub leading_kind: LeadingKind,
 }
 /// Named typography supplies a multiplier, unless a nearer declaration supplies
@@ -393,15 +418,90 @@ pub enum LeadingKind {
     Number,
     Points,
     Normal,
+    /// Room between lines that are `Fallback` without it, or any other kind.
+    /// [`FontStart::leading`] holds the multiplier in its high half, zero for the metrics of
+    /// the face, and the room in 1/64 px in its low half.
+    FallbackGap,
+    Gap,
+    /// The low bit selects loose leading. The next four hold the size category,
+    /// followed by the text style index plus one (zero for the current face).
+    #[cfg(exact_font_leading)]
+    Font,
 }
 const _: () = assert!(core::mem::size_of::<FontStart>() == 8);
+
+/// Steps of a multiplier with room between the lines.
+const MULTIPLIER: f32 = 16384.;
+/// The most room between two lines, in 1/64 px.
+pub(super) const MAX_ROOM: i32 = 0x7fff;
+
+/// Lines of `line` px, or of the height of their face at zero, with `room` 1/64 px between
+/// them. No declared height is less than zero, so such a number carries both to a host: its
+/// bits are the sign, 16 for the line and 15 for the room, each in 1/64 px.
+fn lines_with_room(line: f32, room: u32) -> Option<f32> {
+    if room == 0 {
+        return (line > 0.).then_some(line);
+    }
+    // More than this would not be a finite number.
+    let line = ((line * 64. + 0.5) as u32).min(0xfeff);
+    Some(f32::from_bits(1 << 31 | line << 15 | room))
+}
+
+/// The height of each line, unless their face gives it, and the room between two of them.
+pub fn line_and_room(height: f32) -> (Option<f32>, f32) {
+    let bits = height.to_bits();
+    if bits >> 31 == 0 {
+        return (Some(height), 0.);
+    }
+    let line = bits >> 15 & 0xffff;
+    #[cfg(exact_font_leading)]
+    if bits & MAX_ROOM as u32 == 0 {
+        return (None, 0.);
+    }
+    let room = (bits & MAX_ROOM as u32) as f32 / 64.;
+    ((line != 0).then_some(line as f32 / 64.), room)
+}
 impl FontStart {
+    pub fn weight_said(self) -> bool {
+        self.source & 1 != 0
+    }
+
+    pub(super) fn set_weight_said(&mut self, said: bool) {
+        self.source = self.source & !1 | u8::from(said);
+    }
+
+    #[cfg(exact_font_leading)]
+    pub(super) fn resolve_leading(&mut self, body: BodyFont, family: u16) {
+        if self.leading_kind != LeadingKind::Font {
+            return;
+        }
+        const _: () = assert!(BODY_COUNT <= 16 && ROWS.len() <= 64);
+        let style = if matches!(family, 0..=2 | TITLE_FAMILY) {
+            self.source >> 1
+        } else {
+            0
+        };
+        let category = BODIES.iter().position(|&n| n == body.points()).unwrap_or(0);
+        self.leading = u32::from(style) << 5 | (category as u32) << 1 | (self.leading & 1);
+    }
+
+    /// The height of each line. [`line_and_room`] reads one that is less than zero.
     pub fn line_height(self, font: f32) -> Option<f32> {
         let value = f32::from_bits(self.leading);
         match self.leading_kind {
             LeadingKind::Number => Some(value * font),
             LeadingKind::Points => Some(value),
             LeadingKind::Normal => None,
+            // A gap of zero never travels in a negative height. Use its empty
+            // slot for a font request, keeping the float finite and normal.
+            #[cfg(exact_font_leading)]
+            LeadingKind::Font => {
+                (self.leading >> 5 != 0).then(|| f32::from_bits(0xa000_0000 | self.leading << 15))
+            }
+            LeadingKind::FallbackGap | LeadingKind::Gap => {
+                let line = (self.leading >> 16) as f32 / MULTIPLIER * font;
+                lines_with_room(line, self.leading & 0xffff)
+            }
             _ => (self.leading != 0).then_some(value * font),
         }
     }
@@ -412,19 +512,61 @@ impl FontStart {
             LeadingKind::Number => 2 | 4,
             LeadingKind::Points => 2 | 8,
             LeadingKind::Normal => 2 | 16,
+            LeadingKind::FallbackGap => 32,
+            LeadingKind::Gap => 2 | 32,
+            #[cfg(exact_font_leading)]
+            LeadingKind::Font => 2 | 64,
         }
     }
-    pub(super) fn set_leading(&mut self, v: StyleValue) -> Result<(), CoreFault> {
-        (self.leading_kind, self.leading) = match v {
-            StyleValue::Length(n) => (LeadingKind::Points, (n as f32 / 64.).to_bits()),
-            StyleValue::Points(n) => (LeadingKind::Points, n),
-            StyleValue::Factor(n) => (LeadingKind::Number, n),
-            StyleValue::Auto => (LeadingKind::Normal, 0),
-            _ => return Err(MalformedStyle),
-        };
-        Ok(())
+}
+
+pub(super) fn multiplier_bits(multiplier: f32) -> u32 {
+    ((multiplier * MULTIPLIER + 0.5) as u32) << 16
+}
+
+/// The pitch in points for `-exact-system`, stored as bits. The initial size uses body
+/// spacing on iOS. A numeric size clears it. The font can still supply its own line height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemLine(#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))] u32);
+
+impl ComputedStyle {
+    pub(super) fn set_body_size(&mut self, body: BodyFont) {
+        self.font_size = body.size.units;
+        self.text.precise_size = body.precise();
+        #[cfg(all(
+            target_vendor = "apple",
+            not(exact_no_system_spacing),
+            not(exact_host_appkit)
+        ))]
+        {
+            self.system_line = SystemLine(ramp(&BODY_PITCHES, body.points()).to_bits());
+        }
     }
 }
+
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+impl ComputedStyle {
+    /// The line height that the system gives the text style of the text, and the one that a text
+    /// style gives its line box. An inherited one stays with a size that is no text style's. A
+    /// `line-height` of its own leaves neither.
+    pub fn system_lines(&self) -> [Option<f32>; 2] {
+        let start = self.text.start;
+        if !matches!(
+            start.leading_kind,
+            LeadingKind::Fallback
+                | LeadingKind::Shorthand
+                | LeadingKind::FallbackGap
+                | LeadingKind::Gap
+        ) {
+            return [None; 2];
+        }
+        let line = f32::from_bits(self.system_line.0);
+        let size = self.text.size(self.font_size);
+        let laid = start.line_height(size).and_then(|h| line_and_room(h).0);
+        [(line != 0.).then_some(line), laid]
+    }
+}
+
 #[cfg(any(test, exact_material_type))]
 impl BodyFont {
     /// Android reports each distinct Material size and line height in dp with the window.
@@ -439,16 +581,64 @@ impl BodyFont {
     }
 }
 
+// Only UIKit section labels use these two slots below the system title face.
+const SECTION_HEADER: u16 = TITLE_FAMILY - 1;
+const SECTION_FOOTER: u16 = TITLE_FAMILY - 2;
+
+impl TextFace {
+    /// Only the host paragraph can reproduce the table's line breaks and baseline pitch.
+    #[inline]
+    pub fn is_section_label(self) -> bool {
+        cfg!(any(exact_grouped_labels, not(exact_core_product)))
+            && matches!(self.family, SECTION_HEADER | SECTION_FOOTER)
+    }
+}
+
+#[cfg(any(exact_grouped_labels, not(exact_core_product)))]
+impl ComputedStyle {
+    pub(super) fn finish_section_font(&mut self, kind: crate::layout_seam::LayoutKind) {
+        use crate::layout_seam::LayoutKind::{AbsentText, Text};
+        if !self.text.face.is_section_label() {
+            return;
+        }
+        if self.written(StylePropId::FONT_SIZE)
+            || self.written(StylePropId::WEIGHT)
+            || self.text.face.slant != 0
+            || self.text.face.numeric & 7 != 0
+            || self.text.start.leading_kind != LeadingKind::Fallback
+        {
+            self.text.face.family = 0;
+        } else if self.text.face.family == SECTION_FOOTER && matches!(kind, Text | AbsentText) {
+            // A child that changes its size inherits the footer's pitch ratio.
+            // Only the label using the preferred footnote takes its natural first line.
+            self.text.start.leading = 0;
+        }
+    }
+}
+
+/// Only the size follows the reference style. The chosen face keeps its weight and leading.
+fn start_scaled(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
+    let Some(NamedSize::Scaled(id, base)) = named.font.named_size() else {
+        return start(style, named);
+    };
+    let size = if usize::from(named.column) == IOS_COLUMN {
+        let pitches = &ROWS[usize::from(id)].ios_pitches;
+        scaled::points(base, ramp(pitches, named.body.points()), ramp(pitches, 17.))
+    } else {
+        base
+    };
+    style.inherits &= !2;
+    style.set_font_points(size)
+}
+
 /// Start a style from a named style: its size is the style's row read at the body, kept
 /// in binary32; its weight and leading are the column's, where the box declares none.
 fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
-    let (column, (id, cap), shorthand, own_leading, body) = (
-        named.column,
-        named.font,
-        named.shorthand,
-        named.own_leading,
-        named.body,
-    );
+    let Some(NamedSize::Preferred(id, cap)) = named.font.named_size() else {
+        return Err(MalformedStyle);
+    };
+    let (column, shorthand, own_leading, body) =
+        (named.column, named.shorthand, named.own_leading, named.body);
     let row = ROWS.get(usize::from(id)).ok_or(MalformedStyle)?;
     let index = usize::from(column);
     #[cfg(any(test, exact_material_type))]
@@ -460,32 +650,78 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
     let measured: Option<(f32, f32)> = None;
     let size = measured.map_or_else(|| ramp(&row.sizes, body.points()), |(size, _)| size);
     style.set_font_points(size.min(cap))?;
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    {
+        let ratio = if cfg!(exact_host_appkit) {
+            f32::from_bits(row.leading[MAC_COLUMN])
+        } else {
+            ramp(&row.ios_pitches, body.points()) / size
+        };
+        style.system_line = SystemLine((ratio * size.min(cap)).to_bits());
+    }
     style.inherits &= !2;
+    #[cfg(exact_font_leading)]
+    {
+        style.text.start.source |= (id as u8 + 1) << 1;
+    }
+    #[cfg(any(exact_grouped_labels, not(exact_core_product)))]
+    if index == IOS_COLUMN && !style.written(StylePropId::FONT_SIZE) {
+        // A grouped heading already has its weight. An authored headline still
+        // takes the named style's usual line height.
+        match NAMES[usize::from(id)].0 {
+            "headline" => {
+                if style.text.face.family == 0 {
+                    style.text.face.family = SECTION_HEADER;
+                }
+                return Ok(());
+            }
+            "list-footer" if style.text.face.family == 0 => style.text.face.family = SECTION_FOOTER,
+            _ => {}
+        }
+    }
     if shorthand {
         style.inherits &= !(32 | 64);
     }
-    if !style.text.own_weight() && (shorthand || !style.text.start.weight_said) {
+    if !style.text.own_weight() && (shorthand || !style.text.start.weight_said()) {
         style.text.start.weight = row.weights[index];
-        style.text.start.weight_said = shorthand;
+        style.text.start.set_weight_said(shorthand);
         if style.text.weight != 0 {
             style.text.weight = row.weights[index];
         }
     }
-    if !own_leading && (shorthand || style.text.start.leading_kind == LeadingKind::Fallback) {
+    let start = &mut style.text.start;
+    let gap = matches!(
+        start.leading_kind,
+        LeadingKind::FallbackGap | LeadingKind::Gap
+    );
+    let loose = matches!(
+        start.leading_kind,
+        LeadingKind::Fallback | LeadingKind::FallbackGap
+    );
+    if (shorthand || loose) && (gap || !own_leading) {
         // The preferred font's pitch supplies a ratio, so a capped or
         // inherited size scales its line box along with the face.
-        style.text.start.leading = if let Some((_, pitch)) = measured {
+        let leading = if let Some((_, pitch)) = measured {
             (pitch / size).to_bits()
         } else if index == IOS_COLUMN {
             (ramp(&row.ios_pitches, body.points()) / size).to_bits()
         } else {
             row.leading[index]
         };
-        style.text.start.leading_kind = if shorthand {
-            LeadingKind::Shorthand
+        if gap && (own_leading || !shorthand) {
+            let room = start.leading & 0xffff;
+            start.leading = multiplier_bits(f32::from_bits(leading)) | room;
+            if shorthand {
+                start.leading_kind = LeadingKind::Gap;
+            }
         } else {
-            LeadingKind::Fallback
-        };
+            start.leading = leading;
+            start.leading_kind = if shorthand {
+                LeadingKind::Shorthand
+            } else {
+                LeadingKind::Fallback
+            };
+        }
     }
     Ok(())
 }
@@ -512,6 +748,7 @@ mod schema_parity_tests {
             ("callout", 28., 36.),
             ("subheadline", 26., 34.),
             ("footnote", 24., 28.),
+            ("list-footer", 24., 28.),
             ("caption1", 24., 28.),
             ("caption2", 22., 28.),
         ] {
@@ -519,7 +756,7 @@ mod schema_parity_tests {
             let mut style = ComputedStyle::default();
             FontColumn::default()
                 .with_named(Some(NAMED_STYLES))
-                .start(&mut style, (id, f32::MAX), false, false, body)
+                .start(&mut style, StyleValue::NamedFont(id), false, false, body)
                 .unwrap();
             let size = style.text.size(style.font_size);
             assert_eq!(size, face, "{name}");

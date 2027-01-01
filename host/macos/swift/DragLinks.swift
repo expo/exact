@@ -18,11 +18,14 @@ func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot:
 }
 
 extension SessionView {
-  func postLinkDrag(_ id: UInt32, _ generation: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot)
-  {
+  func postLinkDrag(
+    _ id: UInt32, _ generation: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot, _ value: String
+  ) {
     guard !retired, let session else { return }
     let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: generation)
-    if postAppNativeEvent(session, target, kind.rawValue, "", scene) { take() }
+    if postAppNativeEvent(session, target, kind.rawValue, value, scene) || !macCoreOffMain {
+      take()
+    }
   }
 }
 
@@ -41,36 +44,6 @@ private final class LinkDocumentData: NSObject, NSPasteboardItemDataProvider {
   }
 }
 
-private final class LinkFile: NSObject, NSFilePromiseProviderDelegate {
-  let photo: LinkPhoto
-  let queue: OperationQueue
-
-  init(_ photo: LinkPhoto, queue: OperationQueue) {
-    self.photo = photo
-    self.queue = queue
-  }
-
-  func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType type: String)
-    -> String
-  {
-    photo.name
-  }
-
-  func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { queue }
-
-  func filePromiseProvider(
-    _ provider: NSFilePromiseProvider, writePromiseTo url: URL,
-    completionHandler: @escaping (Error?) -> Void
-  ) {
-    do {
-      try FileManager.default.copyItem(at: photo.url, to: url)
-      completionHandler(nil)
-    } catch {
-      completionHandler(error)
-    }
-  }
-}
-
 @MainActor
 final class LinkSource: NSObject, NSDraggingSource {
   let localTransfer: LocalLinkTransfer?
@@ -84,15 +57,12 @@ final class LinkSource: NSObject, NSDraggingSource {
     self.lift = lift
     style = offer.style
     localTransfer = offer.localTransfer
-    if offer.files {
-      let queue = OperationQueue()
-      writers = offer.photos.map { photo in
-        let file = LinkFile(photo, queue: queue)
-        let promise = NSFilePromiseProvider(fileType: photo.type.identifier, delegate: file)
-        // AppKit holds its delegate weakly. Retain it for the life of the promise.
-        promise.userInfo = file
-        return promise
-      }
+    if offer.localTransfer?.confined == true {
+      // AppKit routes by type. The source alone holds the private type and value.
+      guard markPrivateDrag(item) else { return nil }
+      writers = [item]
+    } else if offer.files {
+      writers = linkFileWriters(offer)
     } else {
       writers = [item]
       if let document = offer.document {
@@ -163,12 +133,18 @@ final class LinkSource: NSObject, NSDraggingSource {
     _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
   ) {
     localTransfer?.end()?.finish()
-    lift?.finish()
+    lift?.finish(copied: operation == .copy)
   }
 
   func draggingSession(
     _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
-  ) -> NSDragOperation { .copy }
+  ) -> NSDragOperation { operations(in: context) }
+
+  func operations(in context: NSDraggingContext) -> NSDragOperation {
+    guard let item = localTransfer, item.confined else { return .copy }
+    guard context == .withinApplication else { return [] }
+    return item.moves ? .move : .copy
+  }
 }
 
 final class LinkDrag: NSPanGestureRecognizer {
@@ -227,11 +203,16 @@ final class LinkDrag: NSPanGestureRecognizer {
     guard hit(origin) != nil else { return }
     let rect = control.visibleContentBounds
     guard !rect.isEmpty, let rep = control.bitmapImageRepForCachingDisplay(in: rect) else { return }
+    let restore = control.enclosingSessionView().map {
+      stillMacUniform($0, control, control.nodeId)
+    }
     control.cacheDisplay(in: rect, to: rep)
+    restore?()
     let image = NSImage(size: rect.size)
     image.addRepresentation(rep)
     // Drawing can run application code. Recheck the original window hit at handoff.
     guard control.visibleContentBounds == rect, let source = source(at: origin) else { return }
+    if let host = control.enclosingSessionView() { host.pointerInput.end(host) }
     let (frame, preview) = source.preview(image, in: rect, on: control)
     let items = source.writers.enumerated().map { index, writer in
       let item = NSDraggingItem(pasteboardWriter: writer)

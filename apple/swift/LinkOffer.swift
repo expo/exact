@@ -7,31 +7,6 @@ import UniformTypeIdentifiers
   import UIKit
 #endif
 
-@MainActor
-protocol LocalPreview: AnyObject {
-  func finish()
-}
-
-final class LocalLinkTransfer {
-  let type: String
-  let data: String
-  @MainActor var preview: LocalPreview?
-  @MainActor private(set) var ended = false
-
-  init(type: String, data: String) {
-    self.type = type
-    self.data = data
-  }
-
-  // Release and cancellation are terminal. Detach before a leave can
-  // synchronously propose a new path on the same transfer.
-  @MainActor func end() -> LocalPreview? {
-    ended = true
-    defer { preview = nil }
-    return preview
-  }
-}
-
 struct LinkLiftStyle {
   enum Ground: UInt32 {
     case automatic, transparent, background, grouped, secondaryGrouped, tertiaryGrouped
@@ -59,7 +34,7 @@ struct LinkLiftStyle {
   }
 }
 
-// Keep only the immutable bundle resource and its advertised identity.
+// Keep the bundle resource or a private copy with its advertised identity.
 // Byte delivery can happen after the originating view has been recycled.
 struct LinkPhoto: Sendable {
   let url: URL
@@ -67,6 +42,15 @@ struct LinkPhoto: Sendable {
   let size: Int
   let name: String
   let type: UTType
+}
+
+extension LinkPhoto {
+  static func visible(_ name: String) -> Bool {
+    !name.utf8.starts(with: ".".utf8)
+      && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !name.utf8.contains(where: { "/:\\".utf8.contains($0) })
+      && name.rangeOfCharacter(from: .controlCharacters) == nil
+  }
 
   init?(_ path: String, named title: String?, resources: URL) {
     let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -91,9 +75,7 @@ struct LinkPhoto: Sendable {
     self.size = size
     self.path = path
     if let title {
-      guard !title.isEmpty, !title.hasPrefix("."), !title.contains("/"), !title.contains(":"),
-        !title.contains("\\"), title.rangeOfCharacter(from: .controlCharacters) == nil
-      else { return nil }
+      guard Self.visible(title) else { return nil }
       let suffix = (title as NSString).pathExtension.lowercased()
       let matches = suffix == ext || (type == .jpeg && ["jpg", "jpeg"].contains(suffix))
       name = matches ? title : title + "." + ext
@@ -230,7 +212,7 @@ struct LinkOffer {
   let document: LinkDocument?
   let localTransfer: LocalLinkTransfer?
   let dragStart: Bool
-  let dragEnd: Bool
+  let dragEnd: UInt32
 
   init?(_ scene: Snapshot, _ id: UInt32, resources: URL? = Bundle.main.resourceURL) {
     guard let offer: ExactSceneDragOffer = scene.row(id, .dragoffer)
@@ -249,27 +231,30 @@ struct LinkOffer {
       let data = String(bytes: bytes[c..<d], encoding: .utf8),
       let paths = LinkPhoto.decode(bytes[d..<e]),
       let names = LinkPhoto.decode(bytes[e..<count]),
-      names.isEmpty || (d == 0 && names.count == paths.count && offer.has_pictures == 0),
+      names.isEmpty || (d == a && names.count == paths.count && offer.has_pictures == 0),
       paths.isEmpty || !names.isEmpty || offer.has_pictures == 1
     else { return nil }
     files = !names.isEmpty
-    var images = [LinkPhoto]()
-    for (index, path) in paths.enumerated() {
-      if let resources,
-        let photo = LinkPhoto(path, named: files ? names[index] : nil, resources: resources)
-      {
-        images.append(photo)
-      } else if files {
-        return nil
-      }
+    let images: [LinkPhoto]
+    if files {
+      guard let collection = namedLinkFiles(paths, names, resources) else { return nil }
+      images = collection
+    } else {
+      images =
+        resources.map { root in
+          paths.compactMap { LinkPhoto($0, named: nil, resources: root) }
+        } ?? []
     }
-    guard b > 0 || (files && !images.isEmpty) else { return nil }
+    let confined = b == 0 && type.hasPrefix("x-exact/") && !files
+    guard b > 0 || (files && !images.isEmpty) || confined,
+      offer.moves == 0 || confined
+    else { return nil }
     photos = images
     // Providers outlive the originating node and the borrowed scene bytes.
     self.plain = plain
     style = LinkLiftStyle(offer)
     dragStart = offer.drag_start != 0
-    dragEnd = offer.drag_end != 0
+    dragEnd = offer.drag_end
     html = Data(bytes[a..<b])
     if offer.has_pictures == 1 && !html.isEmpty {
       guard
@@ -281,7 +266,12 @@ struct LinkOffer {
     } else {
       document = nil
     }
-    localTransfer = type.isEmpty ? nil : LocalLinkTransfer(type: type, data: data)
+    localTransfer =
+      type.isEmpty
+      ? nil
+      : LocalLinkTransfer(
+        type: type, data: data, origin: (scene.header.session, scene.header.generation),
+        confined: confined, moves: offer.moves != 0)
   }
 }
 
@@ -293,33 +283,48 @@ final class LinkLift {
   private var phase = Phase.prepared
   private let start: Bool
   private let end: Bool
-  private let post: (SceneNativeEvent) -> Void
+  private let post: (SceneNativeEvent, Bool) -> Void
 
   init?(
     _ offer: LinkOffer, _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ generation: UInt32
   ) {
-    guard offer.dragStart || offer.dragEnd else { return nil }
+    let item = offer.localTransfer
+    item?.owner = host
+    let reports = offer.dragEnd == 2
+    if reports { item?.reports = true }
+    guard offer.dragStart || offer.dragEnd != 0 else { return nil }
     start = offer.dragStart
-    end = offer.dragEnd
+    end = offer.dragEnd != 0
     let owner = scene.header.session
     let epoch = scene.header.generation
-    post = { [weak host] kind in
+    post = { [weak host] kind, copied in
       guard let host, let current = host.snapshot, current.header.session == owner,
         current.header.generation == epoch, current.node(id)?.generation == generation
       else { return }
-      host.postLinkDrag(id, generation, kind, current)
+      var value = ""
+      if reports && kind == .dragend {
+        // Only the engine can confirm a local drop. The system can confirm an export.
+        let result: String
+        if let item, item.ticket != 0 {
+          result = String(item.ticket)
+        } else {
+          result = copied && item?.confined != true ? "copy" : "none"
+        }
+        value = "\(result)\n\(item?.type ?? "")"
+      }
+      host.postLinkDrag(id, generation, kind, current, value)
     }
   }
 
   func begin() {
     guard phase == .prepared else { return }
     phase = .dragging
-    if start { post(.dragstart) }
+    if start { post(.dragstart, false) }
   }
 
-  func finish() {
-    guard phase == .dragging else { return }
+  func finish(copied: Bool = false) {
+    let moved = phase == .dragging
     phase = .ended
-    if end { post(.dragend) }
+    if moved && end { post(.dragend, copied) }
   }
 }

@@ -4,8 +4,8 @@
 //! tree, the boot record, the origin's requests and the app's log.
 //!
 //! Sequence 2 replaces the embedded release and survives a forged signature and a
-//! signed rollback. When sequence 3 fails to decode, that same launch must show
-//! sequence 2 and refuse another offer of sequence 3 without fetching its bytes.
+//! signed rollback. A plan that fails to decode stays out of the active slot.
+//! A second offer must fail without fetching its bytes.
 //! The bundle and link map checks keep delivery out of plain Hello.
 #[allow(dead_code)]
 #[path = "account_origin/link.rs"]
@@ -118,22 +118,53 @@ impl Keys {
 
     /// Signed metadata for a release whose one asset is `hello.plan`, and its blob.
     fn release(&self, sequence: u64, issued_at: u64, plan: &[u8]) -> Release {
-        let blob = Blob {
-            sha256: sha256(plan),
-            bytes: plan.len() as u64,
+        self.release_of(sequence, issued_at, plan, &[], None)
+    }
+
+    /// The same for a release that also brings another file or lists a capability.
+    fn release_of(
+        &self,
+        sequence: u64,
+        issued_at: u64,
+        plan: &[u8],
+        capabilities: &[&str],
+        extra: Option<(&str, &[u8])>,
+    ) -> Release {
+        self.release_named(
+            sequence,
+            issued_at,
+            ("hello.plan", plan),
+            capabilities,
+            extra,
+        )
+    }
+
+    fn release_named(
+        &self,
+        sequence: u64,
+        issued_at: u64,
+        (name, plan): (&str, &[u8]),
+        capabilities: &[&str],
+        extra: Option<(&str, &[u8])>,
+    ) -> Release {
+        let blob = |bytes: &[u8]| Blob {
+            sha256: sha256(bytes),
+            bytes: bytes.len() as u64,
         };
+        let mut assets = BTreeMap::from([(name.to_string(), blob(plan))]);
+        assets.extend(extra.map(|(name, bytes)| (name.to_owned(), blob(bytes))));
         let manifest = serde_json::to_string(&BundleManifest {
             target: TARGET.into(),
             runtime_abi: 1,
             plan_format: 1,
             grants: BTreeSet::new(),
-            linked_capabilities: BTreeSet::new(),
+            linked_capabilities: capabilities.iter().map(|name| name.to_string()).collect(),
             schema: Schema {
                 min_read: 1,
                 max_read: 1,
                 writes: 1,
             },
-            assets: BTreeMap::from([("hello.plan".to_string(), blob)]),
+            assets,
             plan_requirements: None,
         })
         .unwrap();
@@ -156,7 +187,7 @@ impl Keys {
                 manifest,
             },
             manifest_sha,
-            blob: (encode_hex(blob.sha256), plan.to_vec()),
+            blob: (encode_hex(sha256(plan)), plan.to_vec()),
         }
     }
 }
@@ -433,6 +464,10 @@ impl Journey {
     }
 
     fn launch(&mut self) -> Launch {
+        self.launch_with(&[])
+    }
+
+    fn launch_with(&mut self, args: &[&str]) -> Launch {
         self.launches += 1;
         let name = format!("delivery-{}", self.launches);
         let documents = self.device.documents(&self.app).unwrap();
@@ -442,18 +477,11 @@ impl Journey {
         for path in [&stdout, &stderr] {
             let _ = fs::remove_file(path);
         }
-        let answer = simctl(&[
-            "launch",
-            &format!("--stdout={}", stdout.display()),
-            &format!("--stderr={}", stderr.display()),
-            &self.device.id,
-            &self.app.identifier,
-            "--tree",
-            &name,
-        ])
-        .unwrap();
-        let pid: i32 = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
-        self.device.adopt(pid);
+        let output = format!("--stdout={}", stdout.display());
+        let errors = format!("--stderr={}", stderr.display());
+        let mut arguments = vec!["--tree", &name];
+        arguments.extend_from_slice(args);
+        let pid = self.start(&[&output, &errors], &arguments);
         let tree = self.device.tree_in(&documents, &name, pid).unwrap();
         let proxy = tree["launchProxyMs"].as_f64().unwrap_or(f64::NAN);
         eprintln!(
@@ -469,12 +497,43 @@ impl Journey {
         }
     }
 
+    fn start(&mut self, options: &[&str], arguments: &[&str]) -> i32 {
+        let mut command = vec!["launch"];
+        command.extend_from_slice(options);
+        command.extend_from_slice(&[&self.device.id, &self.app.identifier]);
+        command.extend_from_slice(arguments);
+        let answer = simctl(&command).unwrap();
+        let pid = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
+        self.device.adopt(pid);
+        pid
+    }
+
+    /// The lines with `text` that the app sent to the system log.
+    fn logged(&self, launch: &Launch, text: &str) -> String {
+        self.logged_pid(launch.pid, text)
+    }
+
+    fn logged_pid(&self, pid: i32, text: &str) -> String {
+        let lines = format!("processIdentifier == {pid} AND eventMessage CONTAINS '{text}'");
+        let show = ["log", "show", "--style", "compact", "--last", "1m"];
+        let args = [
+            &["spawn", &self.device.id][..],
+            &show,
+            &["--predicate", &lines],
+        ];
+        simctl(&args.concat()).unwrap()
+    }
+
     fn stop(&mut self, launch: &Launch) {
-        self.device.stop(launch.pid).unwrap();
+        self.stop_pid(launch.pid);
+    }
+
+    fn stop_pid(&mut self, pid: i32) {
+        self.device.stop(pid).unwrap();
         // The next launch must find this process gone, its locks released.
         let until = Instant::now() + Duration::from_secs(10);
-        while alive(launch.pid) {
-            assert!(Instant::now() < until, "PID {} did not end", launch.pid);
+        while alive(pid) {
+            assert!(Instant::now() < until, "PID {pid} did not end");
             thread::sleep(Duration::from_millis(50));
         }
     }
@@ -486,6 +545,13 @@ impl Journey {
             .modified()
             .unwrap();
         written.duration_since(since).unwrap().as_millis()
+    }
+
+    fn refused(&self, count: u64, active: Option<u64>) {
+        let record = self.until("update quarantined", 30, |r| {
+            r["q"] == count || sequence(&r["a"]) != active
+        });
+        assert_eq!(sequence(&record["a"]), active, "{record}");
     }
 
     /// Waits until the boot record satisfies `holds`, or panics with the record.
@@ -512,11 +578,14 @@ fn alive(pid: i32) -> bool {
     probe.status().unwrap().success()
 }
 
-/// What of delivery a Simulator product carries: its two resources, the delivery archive its
-/// link map takes, and the delivery symbols the link map holds live. Plain Hello carries none.
+/// The files that `delivery.json` adds to an app that draws nothing.
+const DELIVERY_FILES: [&str; 3] = ["delivery.json", "delivery-assets.json", "vectors.bin"];
+
+/// What of delivery a Simulator product carries: its resources, the delivery archive its link
+/// map takes, and the delivery symbols the link map holds live. Plain Hello carries none.
 fn delivery_carried(bundle: &Path, map: &[u8]) -> Vec<String> {
     let mut carried = Vec::new();
-    for name in ["delivery.json", "delivery-assets.json"] {
+    for name in DELIVERY_FILES {
         if bundle.join(name).exists() {
             carried.push(format!("the resource {name}"));
         }
@@ -564,7 +633,7 @@ fn blessed(record: &Value) -> bool {
 const SEED: &str = "EXACT_DELIVERY_SIMULATOR_SEED";
 
 /// The store's refusal of a release in its quarantine, as the host logs it.
-const QUARANTINED: &str = "release was quarantined";
+const QUARANTINED: &str = "incompatible release quarantined before activation";
 
 /// A copy of `app` whose bundled `delivery.json` names an origin nobody serves, so no launch
 /// finds an update: as if the host never checked after first pixel.
@@ -592,7 +661,7 @@ fn dead_origin(app: Product, dir: &Path) -> Product {
 }
 
 /// A dead origin prevents the embedded release from checking for updates.
-/// A valid sequence 3 runs in place of the expected fallback.
+/// A valid sequence 3 takes the active slot.
 #[test]
 #[ignore = "runs the Simulator journey once per seed; the hourly row runs it"]
 fn seeded_simulator_journeys_are_refused() {
@@ -602,7 +671,7 @@ fn seeded_simulator_journeys_are_refused() {
             "dead-origin",
             "the embedded release checks for an update after first pixel",
         ),
-        ("valid-plan", "the first launch recovers sequence 2"),
+        ("valid-plan", "sequence 3 must never be selected"),
     ] {
         let out = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -668,7 +737,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     }
     let (plain_files, mut delivered_files) =
         (bundle_files(&hello.bundle), bundle_files(&app.bundle));
-    for name in ["delivery.json", "delivery-assets.json"] {
+    for name in DELIVERY_FILES {
         assert!(
             delivered_files.remove(name).is_some(),
             "the delivered app lacks {name}"
@@ -725,7 +794,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     let carried = delivery_carried(&hello.bundle, &plain);
     assert!(carried.is_empty(), "plain Hello carries {carried:?}");
     let carried = delivery_carried(&app.bundle, &delivered);
-    assert_eq!(carried.len(), 5, "the delivered app carries {carried:?}");
+    assert_eq!(carried.len(), 6, "the delivered app carries {carried:?}");
     // The same check refuses plain Hello's bundle beside the delivered app's link map.
     let seeded = delivery_carried(&hello.bundle, &delivered);
     assert_eq!(
@@ -841,25 +910,26 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     assert_eq!(sequence(&journey.record()["a"]), Some(2));
     journey.stop(&third);
 
-    eprintln!("5. sequence 3 is staged and activated");
     origin.serve(v3.json());
     let fourth = journey.launch();
     assert_eq!(fourth.texts(), ["Hello sequence 2"], "{}", fourth.tree);
-    journey.until("sequence 3 activated", 30, |r| sequence(&r["a"]) == Some(3));
-    let activated = journey.written_ms(origin.checked_at());
-    eprintln!("reading: sequence 3 fetched, staged and activated in {activated} ms");
+    let record = journey.until("sequence 3 checked", 30, |r| {
+        r["q"] == 1 || sequence(&r["a"]) == Some(3)
+    });
+    assert_eq!(
+        sequence(&record["a"]),
+        Some(2),
+        "sequence 3 must never be selected"
+    );
     journey.stop(&fourth);
 
-    eprintln!("6. the first launch recovers sequence 2 and refuses sequence 3 on its next check");
-    // Sequence 3 stays on offer, so the recovered launch's check offers it again.
     origin.serve(v3.json());
     let recovered = journey.launch();
     assert_eq!(
         recovered.texts(),
         ["Hello sequence 2"],
-        "the first launch recovers sequence 2, refusal {:?}, tree {}",
-        recovered.refusal(),
-        recovered.tree
+        "{}",
+        recovered.refusal()
     );
     let record = journey.until("sequence 2 blessed again", 45, |r| {
         sequence(&r["a"]) == Some(2) && blessed(r)
@@ -876,7 +946,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
         entry,
         json!({
             "release": {"sequence": 3, "manifest_sha256": v3.manifest_sha},
-            "reason": "session-creation",
+            "reason": "incompatible",
         }),
         "the quarantine names sequence 3's release"
     );
@@ -916,7 +986,7 @@ fn simulator_manual_delivery_check() {
     let source = dir.path().join("app.contract");
     let screen = |title: &str| {
         format!(
-            r#"type Delivery = {{ checkStatus: string, staged: bool, seq: number, production: bool }}
+            r#"type Delivery = {{ refusedReason: string, refusedSeq: number, checkStatus: string, staged: bool, seq: number, production: bool }}
 component App:
   resource delivery = exactDelivery() as shape Delivery
   state taps = 0
@@ -924,11 +994,13 @@ component App:
     taps = taps + 1
     deliveryCheck()
   view:
-    column padding=32 gap=16:
+    scroll width="100%" height="100%" padding=32 gap=16:
       text "{title}"
       text (delivery.production ? "Production" : "Development")
       text `Release ${{delivery.seq}}`
       text `Check ${{delivery.checkStatus}} after ${{taps}}`
+      if delivery.refusedReason != "":
+        text `Refused ${{delivery.refusedReason}} ${{delivery.refusedSeq}}`
       if delivery.staged:
         text "Ready on next launch"
       button "Check Now" aria-label="Check Now" press=check
@@ -941,7 +1013,24 @@ component App:
     let forged = keys
         .release(3, base + 30, &plan("Forged"))
         .forged(&keys, 3, base + 30);
-    let origin = Origin::start(BTreeMap::from([release.blob.clone()]));
+    let bad = screen("Unsupported").replace("padding=32", r#"padding-top="calc(33.333% + 8px)""#);
+    fs::write(&source, bad).unwrap();
+    let broken = keys.release(
+        5,
+        base + 50,
+        &contract::compile_path(&source).unwrap().encode(),
+    );
+    fs::write(&source, screen("Corrected")).unwrap();
+    let corrected = keys.release(
+        6,
+        base + 60,
+        &contract::compile_path(&source).unwrap().encode(),
+    );
+    let origin = Origin::start(BTreeMap::from([
+        release.blob.clone(),
+        broken.blob.clone(),
+        corrected.blob.clone(),
+    ]));
     write_bootstrap(
         dir.path(),
         &keys.root(base),
@@ -950,7 +1039,7 @@ component App:
     );
     fs::write(&source, screen("Embedded")).unwrap();
     let app = build::build_app_core_from(OPTIONS, "scene-admission", &source).unwrap();
-    let device = Simulator::fresh_named("i4843-manual-delivery").unwrap();
+    let device = Simulator::fresh_named("delivery-scene-admission").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -990,22 +1079,11 @@ component App:
     first.press();
     let failed = first.screen("Check failed after 3");
     assert!(failed.iter().any(|t| t == "Ready on next launch"));
-    let errors = simctl(&[
-        "spawn",
-        &journey.device.id,
-        "log",
-        "show",
-        "--style",
-        "compact",
-        "--last",
-        "1m",
-        "--predicate",
-        &format!(
-            "processIdentifier == {} AND eventMessage CONTAINS 'ExactDelivery error'",
-            first.pid
-        ),
-    ])
-    .unwrap();
+    assert!(
+        failed.iter().any(|t| t == "Refused signature 0"),
+        "{failed:?}"
+    );
+    let errors = journey.logged(&first, "ExactDelivery error");
     eprintln!("{errors}");
     assert!(errors.contains("InsufficientSignatures"), "{errors}");
     assert_eq!(origin.requests(), ["/metadata.json"]);
@@ -1021,9 +1099,350 @@ component App:
     drop(pending);
     let running = next.screen("Check current after 1");
     assert!(running.iter().any(|t| t == "Successor"));
+    assert!(
+        running.iter().any(|t| t == "Refused signature 0"),
+        "{running:?}"
+    );
     assert!(running.iter().any(|t| t == "Release 2"));
     assert!(running.iter().any(|t| t == "Production"));
     assert!(!running.iter().any(|t| t == "Ready on next launch"));
     assert_eq!(origin.requests(), ["/metadata.json"]);
+
+    origin.serve(
+        keys.release_of(4, base + 40, &successor, &["unknown"], None)
+            .json(),
+    );
+    next.press();
+    let failed = next.screen("Check failed after 2");
+    assert!(
+        failed.iter().any(|t| t == "Refused incompatible 4"),
+        "{failed:?}"
+    );
+    for tap in [3, 4] {
+        origin.serve(broken.json());
+        next.press();
+        let refused = next.screen(&format!("Check failed after {tap}"));
+        assert!(
+            refused.iter().any(|t| t == "Refused incompatible 5"),
+            "{refused:?}"
+        );
+        assert!(refused.iter().any(|t| t == "Successor"));
+        assert_eq!(sequence(&journey.record()["a"]), Some(2));
+        assert_eq!(journey.record()["q"], 1);
+        if tap == 3 {
+            let log = journey.logged(&next, "refused the update");
+            eprintln!("{log}");
+            assert!(
+                log.contains("ScrollView element 0, padding-top at offset"),
+                "{log}"
+            );
+        } else {
+            assert_eq!(origin.requests(), ["/metadata.json"]);
+        }
+    }
+    origin.serve(corrected.json());
+    next.press();
+    let cleared = next.screen("Check selected after 5");
+    assert!(
+        !cleared.iter().any(|t| t.starts_with("Refused ")),
+        "{cleared:?}"
+    );
     journey.stop(&next);
+    origin.serve(Vec::new());
+    let updated = journey.launch();
+    updated.screen("Corrected");
+    journey.stop(&updated);
 }
+
+#[test]
+#[ignore = "builds a standalone release and launches it twice on a Simulator"]
+fn fixed_select_refuses_an_update_that_mounts_options() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    // Both plans already need keyed regions. Only the menu's contents change.
+    let fixed = r#"component App:
+  state plans = ["free", "team"]
+  state plan = "team"
+  view:
+    column:
+      select bind=plan aria-label="Plan":
+        option "Team" value="team"
+      for id in plans key=id:
+        text id
+"#;
+    let update = fixed.replace(
+        r#"option "Team" value="team""#,
+        "for id in plans key=id:\n          option id value=id",
+    );
+    fs::write(&source, update).unwrap();
+    let successor = contract::compile_path(&source).unwrap().encode();
+    let release = keys.release(2, base + 20, &successor);
+    let origin = Origin::start(BTreeMap::from([release.blob.clone()]));
+    write_bootstrap(
+        dir.path(),
+        &keys.root(base),
+        &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+        base,
+    );
+    fs::write(&source, fixed).unwrap();
+    let app = build::build_app_from(OPTIONS, "delivery-select", &source).unwrap();
+    let device = Simulator::fresh_named("delivery-select").unwrap();
+    device.install(&app).unwrap();
+    let mut journey = Journey {
+        device,
+        app,
+        evidence: dir.path().to_owned(),
+        launches: 0,
+    };
+    origin.serve(release.json());
+    let first = journey.launch();
+    assert!(
+        first.texts().iter().any(|text| text == "Team"),
+        "{}",
+        first.tree
+    );
+    journey.refused(1, None);
+    journey.stop(&first);
+    origin.serve(Vec::new());
+    let second = journey.launch();
+    assert_eq!(second.texts(), first.texts(), "{}", second.tree);
+    assert_eq!(journey.record()["q"], 1);
+    journey.stop(&second);
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+
+/// The first pixel row of each red or blue band, from the top of the screen.
+fn drawn(device: &Simulator, name: &str) -> Vec<(usize, [u8; 3])> {
+    let path = device.screenshot(name).unwrap();
+    let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let step = info.color_type.samples();
+    // The marks are 100 points wide and start at the leading edge.
+    let middle = 150 * step;
+    let mut areas = Vec::new();
+    for (y, row) in pixels.chunks(info.line_size).enumerate() {
+        let [r, g, b] = row[middle..middle + 3].try_into().unwrap();
+        let pure = match (r, g, b) {
+            (200.., ..=80, ..=80) => RED,
+            (..=80, ..=80, 200..) => BLUE,
+            _ => continue,
+        };
+        if areas.last().map(|&(_, color)| color) != Some(pure) {
+            areas.push((y, pure));
+        }
+    }
+    areas
+}
+
+fn shows(journey: &Journey, expected: &[[u8; 3]]) {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let areas = drawn(&journey.device, "delivery-drawings.png");
+        if areas.iter().map(|(_, color)| color).eq(expected) {
+            return;
+        }
+        assert!(Instant::now() < until, "drew {areas:?}, not {expected:?}");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+#[ignore = "builds a standalone release and launches it twice on a Simulator"]
+fn an_update_draws_the_shapes_of_its_own_plan() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    let embedded = r##"component App:
+  view:
+    column:
+      text "Caption"
+      svg width=100 height=100 viewBox="0 0 10 10" testId="first":
+        rect x=0 y=0 width=10 height=10 fill="#ff0000"
+      svg width=100 height=100 viewBox="0 0 10 10" testId="second":
+        rect x=0 y=0 width=10 height=10 fill="#0000ff"
+"##;
+    // Two more captions give the first drawing the number that the second one had. A repeated
+    // caption needs no expression that the installed core lacks.
+    let caption = "      text \"Caption\"\n";
+    let update = embedded.replace(caption, &caption.repeat(3));
+    fs::write(&source, &update).unwrap();
+    let successor = contract::compile_path(&source).unwrap();
+    let vectors = exact_apple_stamp::vectors::bake(&successor).unwrap();
+    let successor = successor.encode();
+    let capability = "host.ios.v1.vectors";
+    let v2 = keys.release_of(
+        2,
+        base + 20,
+        &successor,
+        &[capability],
+        Some(("vectors.bin", &vectors)),
+    );
+    let v3 = keys.release_of(3, base + 30, &successor, &[capability], None);
+    let origin = Origin::start(BTreeMap::from([
+        v2.blob.clone(),
+        (encode_hex(sha256(&vectors)), vectors),
+    ]));
+    write_bootstrap(
+        dir.path(),
+        &keys.root(base),
+        &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+        base,
+    );
+    fs::write(&source, embedded).unwrap();
+    let app = build::build_app_core_from(OPTIONS, "delivery-drawings", &source).unwrap();
+    let device = Simulator::fresh_named("delivery-drawings").unwrap();
+    device.install(&app).unwrap();
+    let mut journey = Journey {
+        device,
+        app,
+        evidence: dir.path().to_owned(),
+        launches: 0,
+    };
+
+    origin.serve(v2.json());
+    let first = journey.launch();
+    shows(&journey, &[RED, BLUE]);
+    journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+
+    origin.serve(v3.json());
+    let second = journey.launch();
+    let captions = second
+        .texts()
+        .iter()
+        .filter(|text| *text == "Caption")
+        .count();
+    assert_eq!(captions, 3, "{} {}", journey.record(), second.tree);
+    shows(&journey, &[RED, BLUE]);
+    // The store takes the metadata of sequence 3, and keeps sequence 2 because 3 lacks its file.
+    let record = journey.until("sequence 3 read", 30, |r| r["tv"] == 3);
+    assert_eq!(sequence(&record["a"]), Some(2), "{record}");
+    journey.stop(&second);
+}
+
+#[test]
+#[ignore = "builds two releases and launches each twice on a Simulator"]
+fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let update =
+        exact_apple_tool::root().join("engine/core-products/fixtures/any-expression.contract");
+    let update = fs::read_to_string(update).unwrap();
+    // The core lays out both of these additions, but the app has no code that draws them.
+    let additions = [
+        ("node.TextInput", "input aria-label=\"Name\""),
+        (
+            "layout.run-padding",
+            "text:\n        text \"Pad\"\n        text \"ded\" padding-left=40",
+        ),
+    ];
+    let signed = |sequence: u64, more: &str| {
+        let plan = contract::compile(&format!("{update}{more}")).unwrap();
+        keys.release(sequence, base + 10 * sequence, &plan.encode())
+    };
+    let release = signed(2, "");
+    let refused = [3, 4].map(|sequence| {
+        let (kind, view) = additions[sequence as usize - 3];
+        (sequence, kind, signed(sequence, &format!("      {view}\n")))
+    });
+    let blobs = refused.iter().map(|(_, _, release)| release.blob.clone());
+    let origin = Origin::start(blobs.chain([release.blob.clone()]).collect());
+    for any in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("app.contract");
+        write_bootstrap(
+            dir.path(),
+            &keys.root(base),
+            &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+            base,
+        );
+        fs::write(
+            &source,
+            r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "More" aria-label="More" press=more
+      text (count == 1 ? "Embedded" : "Pressed")
+"#,
+        )
+        .unwrap();
+        if any {
+            let app = json!({
+                "app": {"id": "org.example.any-expression", "name": "Any"},
+                "host": {"ios": {"updates": {"expressions": "any"}}},
+            });
+            fs::write(dir.path().join("app.json"), app.to_string()).unwrap();
+        }
+        let app = build::build_app_core_from(OPTIONS, "any-expression", &source).unwrap();
+        let device = Simulator::fresh_named("any-expression").unwrap();
+        device.install(&app).unwrap();
+        let mut journey = Journey {
+            device,
+            app,
+            evidence: dir.path().to_owned(),
+            launches: 0,
+        };
+        origin.serve(release.json());
+        let first = journey.launch();
+        first.screen("Embedded");
+        if any {
+            journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+        } else {
+            journey.refused(1, None);
+        }
+        journey.stop(&first);
+        origin.serve(Vec::new());
+        let second = journey.launch();
+        if any {
+            second.screen("$3.49 Milk + Bread 1");
+            second.screen("4.2 MB 1 hr 1 min");
+            journey.until("sequence 2 healthy", 60, |r| {
+                sequence(&r["a"]) == Some(2) && blessed(r)
+            });
+        } else {
+            second.screen("Embedded");
+            assert_eq!(journey.record()["q"], 1);
+        }
+        journey.stop(&second);
+        if !any {
+            continue;
+        }
+        for (next, kind, release) in &refused {
+            origin.serve(release.json());
+            let running = journey.launch();
+            running.screen("4.2 MB 1 hr 1 min");
+            journey.refused(*next - 2, Some(2));
+            let refusal = journey.logged(&running, "refused the update");
+            eprintln!("{refusal}");
+            assert!(refusal.contains(kind), "{refusal}");
+            assert_eq!(sequence(&journey.record()["a"]), Some(2));
+            journey.stop(&running);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[path = "delivery/kinds.rs"]
+mod kinds;

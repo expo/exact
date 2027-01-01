@@ -4,9 +4,35 @@
 #include "Scene.h"
 
 typedef void (*ExactMeasure)(const uint8_t *, size_t, float, float, ExactSceneMetrics *);
+void *exact_links_create_deferred(void);
 void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);
 bool exact_session_open(void *, const uint8_t *, size_t);
+bool exact_session_receive_state(void *, const uint8_t *, size_t);
+int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);
+int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
+bool exact_widget_settle(void *, const uint8_t *, size_t);
+bool exact_widget_choose(void *, const uint8_t *, size_t);
+// The plan span holds the NUL-terminated kind followed by its snapshot plan.
+// Returns the number of timeline bytes written, or -1 without writing on failure.
+ptrdiff_t exact_widget_refresh(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len,
+                               double now_ms, uint8_t *out, size_t capacity);
+// Only the provisioned Mac extension links the read-only Keychain and HTTP sender.
+ptrdiff_t exact_widget_refresh_signed(
+    const uint8_t *, size_t, const uint8_t *, size_t, double, uint8_t *, size_t,
+    void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *,
+              bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)),
+    void (*)(void *, bool));
+bool exact_watch_clock(void *, double (*)(void));
+bool exact_watch_time(void *, double unix_ms, double utc_offset);
+bool exact_watch_wake(void *);
+double exact_watch_wait(void *);
+uint32_t exact_widget_time(void *, uint32_t node, double *unix_ms);
+bool exact_widget_interval(void *, uint32_t node, double *start_ms, double *end_ms, bool *countdown);
+bool exact_widget_accent(void *, uint32_t node, uint32_t *light, uint32_t *dark);
+void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
+float exact_session_measure(void *, float width);
+bool exact_session_fonts_changed(void *);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);
 void exact_session_free(void *);
@@ -16,6 +42,7 @@ void exact_revision_release(void *);
 bool exact_session_press(void *, const ExactSceneTarget *);
 bool exact_session_text(void *, const ExactSceneTarget *, const uint8_t *, size_t);
 bool exact_session_back(void *);
+bool exact_session_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);
 bool exact_session_dismiss_modal(void *, uint64_t, uint32_t);
 void *exact_app_create(const uint8_t *, size_t);
 void exact_app_destroy(void *);
@@ -26,13 +53,16 @@ void *exact_session_create_in_app(void *, uint64_t, bool, bool, float, float, fl
 void exact_session_set_webpage_origin(void *, const uint8_t *, size_t);
 void exact_session_set_dual_screen(void *, bool);
 void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
+int32_t exact_session_set_split_width(void *, uint32_t, uint32_t);
 int32_t exact_session_set_modal_bounds(void *, uint32_t, float, float);
+bool exact_session_allows_handoff(void *);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
 uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);
 uint32_t exact_session_take_host_commands(void *, void *, void (*)(void *, uint32_t, uint32_t));
 uint32_t exact_session_acknowledge_host_commands(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));
 uint8_t exact_session_app_scheme(void *);
+uint64_t exact_session_restoration_ticket(void *);
 const uint8_t *exact_session_export_nav(void *, size_t *);
 bool exact_session_restore_nav(void *, const uint8_t *, size_t);
 bool exact_session_run(void *);
@@ -53,9 +83,14 @@ const uint8_t *exact_snapshot_text(const void *, uint32_t, size_t *);
 const uint8_t *exact_snapshot_name(void *, uint32_t, size_t *);
 uint32_t exact_snapshot_role(const void *, uint32_t);
 bool exact_snapshot_inert(const void *, uint32_t);
+bool exact_snapshot_set_modal_panel(void *, uint32_t, bool);
+bool exact_snapshot_modal_dialog(const void *, uint32_t);
+bool exact_snapshot_dialog_can_open(const void *, uint32_t, bool);
+bool exact_snapshot_navigation_covered(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
 void exact_snapshot_scroll_extent(const void *, uint32_t, float *, float *);
+void exact_snapshot_scroll_extent_inset(const void *, uint32_t, float, float *, float *);
 const ExactSceneEntry *exact_snapshot_entries(const void *, size_t *);
 const uint8_t *exact_snapshot_error(const void *, size_t *);
 void exact_snapshot_free(void *);
@@ -89,7 +124,7 @@ const uint32_t *exact_snapshot_children(const void *, uint32_t, size_t *);
 size_t exact_snapshot_observe(const void *, const uint8_t *, size_t, uint8_t *, size_t);
 
 const void *exact_snapshot_row(const void *, uint32_t, uint64_t);
-uint64_t exact_snapshot_node_table_mask(const void *, uint32_t);
+uint64_t exact_snapshot_node_table_mask(const void *, uint32_t, uint64_t within);
 bool exact_snapshot_native_chrome_control_exposed(const void *, uint32_t);
 bool exact_snapshot_accepts_target(const void *, uint32_t, uint32_t);
 
@@ -109,6 +144,12 @@ typedef struct ExactIdentifierCursor ExactIdentifierCursor;
 typedef void (*ExactIdentifierReceive)(void *, uint32_t, uint32_t, const uint8_t *, size_t);
 ExactIdentifierCursor *exact_session_identifiers(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);
 void exact_identifier_cursor_free(ExactIdentifierCursor *);
+void exact_snapshot_visit_shared_labels(const void *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
+const uint8_t *exact_snapshot_backdrop_colour(const void *, uint32_t, size_t *);
+const uint8_t *exact_snapshot_platform_paint(const void *, uint32_t, bool, size_t *);
+const uint8_t *exact_snapshot_detail_platform_paint(const void *, uint32_t, bool, size_t *);
+void exact_apple_mix_gradient(void *, const char *);
+void exact_revision_platform_paint(const void *, void *, void (*)(void *, uint32_t));
 const uint8_t *exact_snapshot_side_text(const void *, uint32_t, uint64_t, size_t *);
 
 typedef struct {
@@ -120,6 +161,7 @@ void exact_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);
 
 typedef struct { float top, right, bottom, left; } ExactSafeAreaInsets;
 typedef struct { uint32_t node, generation; } ExactContentOwnerId;
+int32_t exact_session_set_search_selection(void *, uint64_t, ExactContentOwnerId, bool);
 int32_t exact_session_attach_inspector(void *, uint64_t, ExactContentOwnerId, bool);
 int32_t exact_session_set_sheet_interaction(void *, uint64_t, ExactContentOwnerId, bool);
 typedef struct {
@@ -142,11 +184,12 @@ typedef struct {
 } ExactScrollTerms;
 typedef struct { float x, y, width, height; } ExactSegmentRect;
 typedef struct {
+    uint8_t phase, gutters[2];
     ExactSafeAreaInsets adjusted;
     ExactSegmentRect frame, content;
 } ExactScrollMeasurement;
 // Start cursor at zero. Bits 0, 1 and 2 request adjustment, frame and content.
-// Bits 3 and 4 select frame x and y. Bits 5 and 6 select content x and y.
+// Bits 3 and 4 select frame x and y. Bits 5 and 6 select content x and y. Bit 7 selects phase.
 // Return 0 at the end, 1 before measurement or 2 with the last accepted sample in prior.
 int32_t exact_session_next_scroll_sample(void *, size_t *cursor, ExactContentOwnerId *, uint8_t *fields, ExactScrollMeasurement *prior);
 // Pass a null report on detachment.
@@ -184,8 +227,14 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
-uint8_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
-int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *);
+// Request bits 8, 9 and 10 select size classes, accessory environment and tab presentation.
+// Placement bits 4–6 give absent, top, bottom, leading, trailing or sidebar. Bit 7 marks sections.
+uint16_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
+// The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
+// is set, bit 1 if the pane lies in front, and bits 2 and 3 are 1 for a horizontal split, 2 for a vertical.
+// Bits 8–11 and 12–13 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 14–15 give the tab accessory environment (0 absent, 1 regular, 2 inline).
+int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *, const ExactSafeAreaInsets *, uint16_t);
 typedef struct {
     uint32_t relation;
     uint16_t kinds;
@@ -232,16 +281,19 @@ typedef struct {
 } ExactColumnRect;
 int32_t exact_session_resize_with_insets(void *, float, float, float, ExactSafeAreaInsets);
 int32_t exact_session_resize_with_sample(void *, const ExactViewportSample *);
+int32_t exact_session_display_corner(void *, float);
+int32_t exact_session_window_corners(void *, float, float, float, float, float, float, float, float);
 int32_t exact_session_keyboard_settled(void *, float);
 int32_t exact_session_resize_placed(void *, const ExactViewportSample *, float);
 int32_t exact_session_resize_native(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *);
 int32_t exact_session_resize_placed_chain(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t);
 size_t exact_session_column_rects(void *, ExactColumnRect *, size_t);
 typedef struct {
-    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved;
+    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar, opening_display;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
-void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));
+void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t), void (*)(void *, uint32_t, int32_t));
+void exact_session_page_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 void exact_session_route_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 bool exact_session_reads_native_hierarchy(void *, bool routed);
 bool exact_session_viewport_cover(void *);

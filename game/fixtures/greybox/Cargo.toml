@@ -61,6 +61,7 @@ exact-game-native-sound = { path = "../../native/sound", optional = true }
 # Desktop examples and parity tests use the native hosts even when the library is embedded.
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dev-dependencies]
 winit = "0.30.13"
+wgpu = { version = "31", default-features = false, features = ["std", "metal", "dx12", "vulkan", "wgsl"] }
 exact-game-native.workspace = true
 exact-game-native-sound = { path = "../../native/sound" }
 
@@ -69,6 +70,7 @@ exact-apple-world.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 exact-game-bake.workspace = true
+exact-gpu-manifest.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 exact-game-id-pass.workspace = true
@@ -99,4 +101,12 @@ test = true
 [[example]]
 name = "held_drive"
 required-features = ["native-window"]
+test = true
+
+[[example]]
+name = "platform_loop"
+test = true
+
+[[example]]
+name = "platform_window"
 test = true

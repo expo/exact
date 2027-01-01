@@ -134,11 +134,6 @@ impl ViewportFold {
             .flatten()
     }
 
-    /// True iff this fold separates horizontally across columns (`cols >= 2`).
-    pub const fn is_vertical_split(&self) -> bool {
-        self.cols >= 2
-    }
-
     /// Canonical side-by-side vertical split bounds `(left_w, right_x, right_w)` in points
     /// when this fold separates two horizontal columns (`cols >= 2 && separating`), preserving
     /// zero-width separating creases and fractional segment widths. Returns `None` on continuous
@@ -231,8 +226,11 @@ impl LayoutRegions {
 /// Stored strictly behind opt-in `Option<Box<...>>` pointers on `LayoutSeam` so
 /// `size_of::<LayoutSeam>() <= 96` and `apps/hello` pays `+0 B`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutEnv {
+    /// AppKit spacing inside the left and right safe edges, in layout units.
+    #[cfg(exact_mac_margins)]
+    pub mac_margins: Option<[i32; 2]>,
     /// `[top, right, bottom, left]` safe-area insets in CSS points.
     pub safe_area: [f32; 4],
     /// `[width, height]` layout viewport in CSS points.
@@ -252,27 +250,16 @@ pub struct LayoutEnv {
     /// controls, `None` where the host reports none and every
     /// `env(titlebar-area-*)` is undefined.
     pub titlebar_area: Option<[f32; 4]>,
-}
-
-impl Default for LayoutEnv {
-    fn default() -> Self {
-        Self {
-            safe_area: [0.0; 4],
-            viewport: [0.0; 2],
-            regions: LayoutRegions::none(),
-            fold: ViewportFold::continuous(),
-            keyboard_height: 0.0,
-            keyboard_gap: 0.0,
-            window_content: None,
-            screen: None,
-            titlebar_area: None,
-        }
-    }
+    /// The largest corner radius of the display, `None` where the host reports none and
+    /// `env(-exact-display-corner-radius)` is undefined.
+    pub display_corner: Option<f32>,
+    /// UIKit root margin in points, or zero before the first window report.
+    pub grouped_margin: u8,
 }
 
 impl LayoutEnv {
     /// Quantize four non-negative point edges to 1/64 pt layout units.
-    pub(crate) fn edges_units(edges: [f32; 4]) -> Option<[i32; 4]> {
+    pub fn edges_units(edges: [f32; 4]) -> Option<[i32; 4]> {
         let mut out = [0i32; 4];
         for (dst, &pts) in out.iter_mut().zip(&edges) {
             *dst = super::point_units(pts).ok()?;
@@ -310,6 +297,10 @@ impl LayoutEnv {
             {
                 return Err("window, screen and title-bar lengths must be finite and non-negative");
             }
+        }
+        let corner = self.display_corner.unwrap_or(0.);
+        if !nonneg(corner) || corner > i32::MAX as f32 / 64. {
+            return Err("display corner radius must be finite and non-negative");
         }
         self.regions.validate()?;
         self.fold.validate()

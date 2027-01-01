@@ -12,8 +12,9 @@ internal inline fun SceneState.revealRows(
     dragId: Int,
     reportDrag: (SceneNode) -> Unit,
     glideId: Int,
-    stopGlide: () -> Unit,
+    onGlideTarget: (moving: Boolean) -> Unit,
     root: Int = 0,
+    noinline follow: ((ticket: Int, look: () -> List<ListStep>?, reveal: () -> Unit) -> Unit)? = null,
     move: (SceneNode, Float, Float, ListLanding?) -> Unit,
 ) {}
 

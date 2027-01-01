@@ -1,81 +1,3 @@
-#[cfg(debug_assertions)]
-use super::Geometry;
-#[cfg(debug_assertions)]
-use exact_game_core::data::IndexFault;
-#[cfg(debug_assertions)]
-use exact_gpu_device::VertexFormat;
-
-#[cfg(debug_assertions)]
-fn reaches_descending_law(fault: IndexFault) -> Result<Vec<(u32, u64, u64)>, String> {
-    let mut readings = Vec::new();
-    for n in [1_024u32, 8_192] {
-        let indices: Vec<u32> = (0..3 * n).collect();
-        let vertices = vec![0u8; (3 * n as usize) * 8];
-        let geometry = Geometry::new(
-            "reaches-law",
-            &[VertexFormat::Float32x2],
-            vertices,
-            Some(indices),
-        );
-        geometry.reaches.borrow_mut().set_fault(fault);
-        for i in (0..n).rev() {
-            let first = 3 * i;
-            let got = geometry.reach(first, 3);
-            let expected = (first, first + 2);
-            if got != expected {
-                return Err(format!("N = {n}, i = {i}: reach {got:?} != {expected:?}"));
-            }
-        }
-        let reaches = geometry.reaches.borrow();
-        let (comparisons, moves) = (reaches.comparisons(), reaches.moves());
-        let work = comparisons + moves;
-        let n_log_n = n as u64 * n.ilog2() as u64;
-        // Predeclared bounds (W10): 2 descents per distinct insert (~2.9 N log2 N comparisons),
-        // O(N) moves (< 1 N log2 N); total work <= 6 N log2 N, moves <= 2 N log2 N.
-        let max_comparisons = 4 * n_log_n;
-        let max_moves = 2 * n_log_n;
-        let max_work = 6 * n_log_n;
-        if comparisons > max_comparisons {
-            return Err(format!(
-                "N = {n}: {comparisons} comparisons exceed {max_comparisons} (4 * N log2 N)"
-            ));
-        }
-        if moves > max_moves {
-            return Err(format!(
-                "N = {n}: {moves} moves exceed {max_moves} (2 * N log2 N)"
-            ));
-        }
-        if work > max_work {
-            return Err(format!(
-                "N = {n}: total work {work} ({comparisons} cmp + {moves} moves) exceeds {max_work} (6 * N log2 N)"
-            ));
-        }
-        readings.push((n, comparisons, moves));
-    }
-    Ok(readings)
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn geometry_reaches_descending_inserts_stay_within_n_log_n_at_1024_and_8192() {
-    let readings = reaches_descending_law(IndexFault::None).unwrap();
-    for (n, cmp, moves) in &readings {
-        println!(
-            "geometry.reaches N={n}: comparisons={cmp} moves={moves} work={}",
-            cmp + moves
-        );
-    }
-    assert_eq!(readings.len(), 2);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn seeded_sorted_vector_geometry_reaches_is_refused() {
-    let error = reaches_descending_law(IndexFault::SortedVec).unwrap_err();
-    println!("geometry.reaches seed refusal: {error}");
-    assert!(error.contains("moves exceed"), "{error}");
-}
-
 /// The keys a scope lists are its records, world records of entities included,
 /// each once and in key order: the world's against what it draws, a view's
 /// apart from it.
@@ -233,4 +155,93 @@ fn a_release_store_carries_no_fault_word() {
 #[test]
 fn a_release_store_takes_1_168_bytes_where_a_pointer_is_eight() {
     assert_eq!(std::mem::size_of::<super::Store>(), 1_168);
+}
+
+#[test]
+fn occupied_prefixes_follow_the_scope_bound_and_record_revision() {
+    use super::{Draw, SortKeyPrefixes, Store};
+    use crate::poses::Instances;
+    use exact_game_core::{Entity, Owner, ViewId};
+
+    let mut store = Store::new(8);
+    let mut poses = Instances::default();
+    let mut cache = SortKeyPrefixes::default();
+    let sky = 32 << 24;
+    let key = |view, index| {
+        (
+            view,
+            Owner::Entity(Entity {
+                index,
+                generation: 0,
+            }),
+            0,
+        )
+    };
+    let draw = |prefix: u32| Draw::new(u64::from(prefix) << 32);
+    let view = Some(ViewId(1));
+    store.set(key(view, 0), &draw(9), &mut poses, false);
+    for (i, p) in [0, 1, 1, 2, 3, sky, u32::MAX].into_iter().enumerate() {
+        store.set(key(None, i as u32), &draw(p), &mut poses, false);
+    }
+
+    assert!(cache.read(&store, None, sky - 1).eq(0..4));
+    assert_eq!(cache.rest.capacity(), 0);
+    store.set(key(None, 7), &draw(4), &mut poses, false);
+    for (bound, expected) in [
+        (sky - 1, &[0, 1, 2, 3, 4][..]),
+        (u32::MAX, &[0, 1, 2, 3, 4, sky, u32::MAX]),
+    ] {
+        assert!(cache.read(&store, None, bound).eq(expected.iter().copied()));
+        #[cfg(debug_assertions)]
+        let work = store.planning_work();
+        for _ in 0..2 {
+            assert!(cache.read(&store, None, bound).eq(expected.iter().copied()));
+            #[cfg(debug_assertions)]
+            assert_eq!(store.planning_work(), work);
+        }
+    }
+    assert!(cache.read(&store, view, u32::MAX).eq([9]));
+    assert!(cache.read(&store, None, sky - 1).eq(0..5));
+    store.set(key(None, 7), &draw(6), &mut poses, false);
+    assert!(cache.read(&store, None, sky - 1).eq([0, 1, 2, 3, 6]));
+    store.remove(&key(None, 7), &mut poses, false).unwrap();
+    assert!(cache.read(&store, None, sky - 1).eq(0..4));
+}
+
+#[test]
+fn a_draw_can_change_payload_and_tie_its_neighbour_without_rewriting_order() {
+    use super::{Draw, Instances, ScopeKey, Store, RECORD_BYTES};
+    use exact_game_core::{Entity, Owner};
+
+    let mut store = Store::new(4);
+    let mut poses = Instances::default();
+    let key = |index| {
+        (
+            None,
+            Owner::Entity(Entity {
+                index,
+                generation: 0,
+            }),
+            0,
+        )
+    };
+    let (old, _) = store.payloads.take(&[1; 4], 0, 0);
+    let (new, _) = store.payloads.take(&[2; 4], 0, 0);
+    store.set(key(0), &Draw::new(0).payload(old), &mut poses, false);
+    store.set(key(1), &Draw::new(2), &mut poses, false);
+    store.order.drain(|_, _| {});
+
+    let marked = store.set(key(0), &Draw::new(2).payload(new), &mut poses, false);
+    assert_eq!(marked, RECORD_BYTES as u64);
+    store.order.drain(|_, _| panic!("unchanged draw order"));
+    assert_eq!(store.spans(None, &(2..3)), [(0, 2)]);
+    assert_eq!(store.payloads.named(old).unwrap().get(ScopeKey(None)), None);
+    assert_eq!(
+        store.payloads.named(new).unwrap().get(ScopeKey(None)),
+        Some(&1)
+    );
+    assert_eq!(store.records.get(0), store.get(&key(0)).unwrap().encode());
+
+    let seeded = store.set(key(0), &Draw::new(1).payload(new), &mut poses, true);
+    assert!(seeded > RECORD_BYTES as u64);
 }

@@ -2,7 +2,7 @@ use super::{anim_op, wire};
 
 pub(super) fn checks() -> String {
     let mut hold = anim_op("hold", 0., 0., 1., 0, 1, false, 1., 0.55);
-    hold.stops[1].scale = Some(2.);
+    hold.stops[1].scale = Some([2.; 2]);
     let hold_wire = wire(&[hold], &[]);
     let mut angle = anim_op("angle", 0., 0., 1., 0, 1, false, 1., 1.);
     for stop in &mut angle.stops {
@@ -15,6 +15,88 @@ pub(super) fn checks() -> String {
   let gesture = GestureProbe(session, btnId)
   let motion = MotionHost.attached(to: session)!
   motion.reduceMotionOverride = false
+  let fill = CALayer()
+  control.layer.insertSublayer(fill, at: 0)
+  session.layers[btnId] = fill
+  session.syncMotionApply([btnId])
+  triggerEvent(control, .touchDown)
+  check(abs(control.layer.opacity - 0.4) < 0.001 && fill.opacity == 1,
+    "paint inside the pressed control faded twice")
+  check(CATransform3DIsIdentity(fill.transform) && fill.animation(forKey: "exact.press.transform") == nil,
+    "paint inside the pressed control scaled twice")
+  check(fill.backgroundColor != nil, "the press colour missed the nested fill")
+  triggerEvent(control, .touchUpOutside)
+  session.syncMotionApply([btnId])
+  check(fill.animation(forKey: "exact.press.opacity") == nil, "nested paint copied the release")
+  let key = "exact.press.backgroundColor"
+  let shadow = gesture.hostSession.shadow
+  session.outerShadows[btnId] = [shadow]
+  triggerEvent(control, .touchDown)
+  let pressedColor = fill.backgroundColor!
+  let pressedTransform = NSValue(caTransform3D: control.layer.transform)
+  triggerEvent(control, .touchUpInside)
+  let dim = control.layer.animation(forKey: "exact.press.opacity") as? CABasicAnimation
+  check(dim?.fillMode == .backwards && abs((dim?.fromValue as? Float ?? 0) - 0.4) < 0.001,
+    "a quick tap skipped the pressed opacity")
+  for layer in [control.layer, shadow] {{
+    let scale = layer.animation(forKey: "exact.press.transform") as? CABasicAnimation
+    check(scale?.fillMode == .backwards && scale?.fromValue as? NSValue == pressedTransform
+      && scale?.beginTime == dim?.beginTime, "a quick tap split the control and shadow transforms")
+  }}
+  session.outerShadows[btnId] = nil
+  let release = fill.animation(forKey: key) as? CABasicAnimation
+  check(release?.fillMode == .backwards && CFEqual(release?.fromValue as CFTypeRef?, pressedColor),
+    "a quick tap must show the pressed fill before releasing")
+  control.isUserInteractionEnabled = false
+  session.syncMotionApply([btnId])
+  check(fill.animation(forKey: key) != nil, "covering the page erased a released tap")
+  fill.backgroundColor = UIColor.green.cgColor
+  refreshScopedPress(session, btnId)
+  check(fill.animation(forKey: key) == nil, "release masked a new palette")
+  control.isUserInteractionEnabled = true
+  func queuedTap(dispatchFirst: Bool) {{
+    triggerEvent(control, .touchDown)
+    if !dispatchFirst {{ triggerEvent(control, .touchUpInside) }}
+    let finish = holdTap(session, control)!
+    if dispatchFirst {{ triggerEvent(control, .touchUpInside) }}
+    let before = tapPosition(session)
+    tapPosted(session)
+    finish(before)
+    check(fill.animation(forKey: key)?.speed == 0, "fill ran ahead of the posted tap")
+  }}
+  queuedTap(dispatchFirst: true)
+  check(tapRan(session), "a blocked tap needs a take")
+  var raw: UInt8 = 0
+  let first = tapFrame(session, &raw)
+  queuedTap(dispatchFirst: false)
+  check(tapRan(session), "a second blocked tap needs a take")
+  control.isUserInteractionEnabled = false
+  session.syncMotionApply([btnId])
+  tapApplied(session, first)
+  check(fill.animation(forKey: key)?.speed == 0, "an earlier frame released the later tap")
+  tapApplied(session, tapFrame(session, &raw))
+  check(fill.animation(forKey: key)?.speed == 1, "the consuming frame left the fill paused")
+  control.isUserInteractionEnabled = true
+  triggerEvent(control, .touchDown)
+  let deferred = holdTap(session, control)!
+  triggerEvent(control, .touchUpInside)
+  check(fill.animation(forKey: key)?.speed == 0, "a deferred dialog press released early")
+  deferred(tapPosition(session))
+  check(fill.animation(forKey: key)?.speed == 1, "a refused dialog press stayed paused")
+  queuedTap(dispatchFirst: true)
+  control.isEnabled = false
+  session.syncMotionApply([btnId])
+  let disabledRetired = motion.pendingTaps[btnId] == nil
+  control.isEnabled = true
+  session.syncMotionApply([btnId])
+  queuedTap(dispatchFirst: false)
+  fill.backgroundColor = UIColor.green.cgColor
+  refreshScopedPress(session, btnId)
+  check(disabledRetired && motion.pendingTaps[btnId] == nil,
+    "retired taps still pending after disable and palette change: \(!disabledRetired), \(motion.pendingTaps.count)")
+  fill.removeFromSuperlayer()
+  session.layers[btnId] = paintLayer
+
   func checkPressCurve(_ expected: Bool) {{
     let key = "exact.press.transform"
     let curve = control.layer.animation(forKey: key) as? CABasicAnimation
@@ -43,7 +125,7 @@ pub(super) fn checks() -> String {
       "the new sibling missed the release curve for \(key)")
   }}
   let newShadow = gesture.hostSession.shadow
-  session.pressShadows[btnId] = newShadow
+  session.outerShadows[btnId] = [newShadow]
   session.syncMotionApply([btnId])
   checkRelease(newShadow, "exact.press.transform")
   check(newShadow.animation(forKey: "exact.press.opacity") == nil,
@@ -218,7 +300,7 @@ pub(super) fn checks() -> String {
   checkAngle(30, "authored change")
   snap.gestures.removeValue(forKey: btnId)
   session.gesture = nil
-  session.pressShadows.removeValue(forKey: btnId)
+  session.outerShadows.removeValue(forKey: btnId)
   motion.reduceMotionOverride = nil
   snap.keyframeAnims.removeValue(forKey: btnId)
   snap.keyframeWires.removeValue(forKey: btnId)

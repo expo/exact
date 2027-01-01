@@ -1,0 +1,229 @@
+[package]
+build = "../manifest.rs"
+name = "exact-windows-app"
+description = "The prebuilt programs that run a packaged app on Windows (LLP 1271.000)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+autobins = false
+
+[lib]
+bench = false
+
+# Build each program alone. Cargo joins the features of targets it builds together.
+[[bin]]
+name = "exact-windows-plain"
+path = "src/plain.rs"
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-standard"
+path = "src/standard.rs"
+required-features = ["standard"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-picture-cache"
+path = "src/picture_cache.rs"
+required-features = ["picture-cache"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-sounds"
+path = "src/sounds.rs"
+required-features = ["sounds"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-app-code"
+path = "src/app_code.rs"
+required-features = ["app-code"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-app-code-http"
+path = "src/app_code_http.rs"
+required-features = ["app-code-http"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script"
+path = "src/script.rs"
+required-features = ["script"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script-app-code"
+path = "src/script_app_code.rs"
+required-features = ["script-app-code"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script-app-code-http"
+path = "src/script_app_code_http.rs"
+required-features = ["script-app-code-http"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-web"
+path = "src/web.rs"
+required-features = ["web"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-streams"
+path = "src/streams.rs"
+required-features = ["streams"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-sockets"
+path = "src/sockets.rs"
+required-features = ["sockets"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-video"
+path = "src/video.rs"
+required-features = ["video"]
+bench = false
+test = false
+
+[features]
+custom-sidebar = ["exact-windows/custom-sidebar"]
+pull-refresh = ["standard", "exact-windows/pull-refresh", "exact-windows-api/pull-refresh"]
+share = ["standard", "exact-windows/share", "exact-windows-api/share"]
+queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
+query-files = ["queries", "exact-engine-carrier/files"]
+query-secrets = ["queries", "dep:exact-engine-carrier", "dep:exact-secrets"]
+authored-tests = ["exact-windows/authored-tests"]
+picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
+# Play the declared sounds (LLP 1096 D13).
+sounds = ["standard", "exact-windows/sounds", "exact-windows-api/sounds"]
+clipboard-rgba = ["modules", "exact-windows/clipboard-rgba"]
+clipboard-kinds = ["modules", "exact-windows/clipboard-kinds"]
+clipboard-read-text = ["modules", "exact-windows/clipboard-read-text"]
+clipboard-rich = ["modules", "exact-windows/clipboard-rich"]
+clipboard-read-image = ["modules", "exact-windows/clipboard-read-image"]
+clipboard-image = ["modules", "exact-windows/clipboard-image"]
+portable = ["modules", "dep:tempfile"]
+canvas-capture = ["surfaces", "exact-windows/canvas-capture"]
+surfaces = ["modules", "exact-windows/surfaces", "exact-windows-api/surfaces"]
+# Link an app's native modules into a program of its own (LLP 1271.008).
+login-item = ["modules", "exact-windows/login-item"]
+provider-images = ["modules", "exact-windows/provider-images"]
+taskbar-badge = ["modules", "exact-windows/taskbar-badge"]
+reminders = ["modules", "exact-windows/reminders"]
+toast-identity = ["reminders", "exact-windows/toast-identity"]
+toast-activation = ["reminders", "exact-windows/toast-activation"]
+modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules"]
+# Draw the page with the uniform renderer (LLP 1172.023.007 D19).
+uniform = ["standard", "exact-windows/uniform"]
+script = ["standard", "dep:exact-js-ibex", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
+app-code = ["standard", "exact-windows-api/app-code", "exact-windows/app-code"]
+app-code-http = ["app-code", "exact-windows/app-code-http"]
+app-code-timers = ["app-code", "exact-windows/app-code-timers"]
+app-code-life = ["app-code", "exact-windows/app-code-life"]
+app-code-secrets = ["app-code", "exact-windows/app-code-secrets"]
+app-code-files = ["app-code", "exact-windows/app-code-files"]
+app-code-background = ["app-code", "exact-windows/app-code-background"]
+app-code-services = ["app-code", "exact-windows/app-code-services"]
+script-app-code = ["script", "app-code", "exact-windows-api/script-app-code", "exact-windows/app-code-direct"]
+script-app-code-http = ["script-app-code", "app-code-http", "exact-windows/app-code-direct-http"]
+# Show each `iframe` in a WebView2 (LLP 1271.009).
+web-only = ["standard", "exact-windows/web"]
+# Read the streams that `event_streams` declares (LLP 1016.000 D11).
+streams-only = ["web-only", "exact-windows/event-streams"]
+# Open the WebSocket sources among them (LLP 1016.000 D14).
+sockets-only = ["streams-only", "exact-windows/socket-streams"]
+web = ["script", "web-only"]
+streams = ["script", "streams-only"]
+sockets = ["script", "sockets-only"]
+# Play bundled and network video (LLP 1042).
+video = ["sockets", "exact-windows-api/video", "exact-windows/video-feed"]
+standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/drops", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2", "dep:windows-sys"]
+
+[dependencies]
+exact-engine-carrier = { path = "../../../engine/carrier", optional = true }
+exact-secrets = { path = "../../../secrets", optional = true }
+exact-linux = { path = "../../linux", optional = true }
+tempfile = { version = "3", optional = true }
+exact-core-plan = { path = "../../../engine/core-plan", optional = true }
+exact-js-ibex = { path = "../../../js/ibex", optional = true }
+exact-plan = { path = "../../../plan" }
+exact-plan-observe = { path = "../../../plan/observe", optional = true }
+exact-windows = { path = "..", features = ["appearance", "directwrite", "semantics", "shell"] }
+exact-windows-api = { path = "../api", default-features = false }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Shell", "Win32_System_Com"] }
+
+[dev-dependencies]
+ureq = { version = "=3.5.2", default-features = false }
+exact-kept = { path = "../../../engine/kept" }
+exact-kept-store = { path = "../../../engine/kept/store" }
+exact-engine-api = { path = "../../../engine/api" }
+exact-core-engine = { path = "../../../engine/core-engine" }
+exact-motion = { path = "../../../motion" }
+base64 = "0.23"
+ring = "0.17"
+contract = { path = "../../../contract/cli" }
+exact-linux = { path = "../../linux", features = ["bitmap-wrap", "app-surfaces"] }
+exact-linux-api = { path = "../../linux/api" }
+exact-grants = { path = "../../../grants" }
+exact-js-ibex = { path = "../../../js/ibex" }
+exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
+exact-service-authority = { path = "../../../services/authority" }
+exact-service-http = { path = "../../../services/http" }
+exact-module-schema = { path = "../../../modules/schema" }
+exact-pkg-clipboard = { path = "../../../modules/packages/clipboard" }
+exact-pkg-notifications = { path = "../../../modules/packages/notifications" }
+exact-scene = { path = "../../../scene" }
+exact-windows-editor = { path = "../editor" }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }
+png = "0.18"
+serde_json = "1"
+tempfile = "3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_ProcessStatus",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

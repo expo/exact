@@ -8,7 +8,7 @@
 use alloc::{boxed::Box, rc::Rc};
 use core::{cell::RefCell, ffi::c_void, ptr};
 use exact_layout::{FontId, Shaper};
-use exact_text_coretext::{CoreTextShaper, StackMember};
+use exact_text_coretext::{ffi::CtFont, CoreTextShaper, StackMember};
 
 pub(crate) type SharedCoreTextShaper = Rc<RefCell<CoreTextShaper>>;
 
@@ -19,6 +19,23 @@ struct Tier2HostState {
     stress: RefCell<Option<stress::StressCorpus>>,
     #[cfg(feature = "tier2-stress-lab")]
     wire_scratch: RefCell<alloc::vec::Vec<u8>>,
+}
+
+impl Tier2HostState {
+    fn font(&self, face_index: u32, size_bits: u32) -> *const c_void {
+        let mut shaper = self.shaper.borrow_mut();
+        let id = FontId(catalogued(face_index)).at_size(f32::from_bits(size_bits));
+        // SAFETY: the catalogue keeps the font for as long as the session lives.
+        unsafe { shaper.fonts.font(id).as_ptr() }
+    }
+
+    /// Forgets what was measured, and returns the number of the environment after that.
+    fn forget(&self) -> u64 {
+        self.shaper.borrow_mut().reset_session_caches();
+        let next = self.env_revision.get().wrapping_add(1);
+        self.env_revision.set(next);
+        next
+    }
 }
 
 /// Register every custom font stack (`stack >= 8`) declared in `plan` onto `shaper.fonts`
@@ -78,15 +95,81 @@ fn register_plan_stacks(shaper: &mut CoreTextShaper, plan: &exact_plan::Plan) {
     }
 }
 
+/// [`fontDescriptorWithDesign:`](https://developer.apple.com/documentation/uikit/uifontdescriptor/withdesign(_:))
+/// for the rounded design. A `CTFont` is an `NSFont` or a `UIFont`.
+fn rounded(font: &CtFont) -> Option<CtFont> {
+    use core::{ffi::c_char, mem::transmute};
+    type Object = *const c_void;
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Object;
+        fn sel_registerName(name: *const c_char) -> Object;
+        fn objc_msgSend();
+        #[cfg_attr(target_os = "macos", link_name = "NSFontDescriptorSystemDesignRounded")]
+        #[cfg_attr(
+            not(target_os = "macos"),
+            link_name = "UIFontDescriptorSystemDesignRounded"
+        )]
+        static ROUNDED: Object;
+    }
+    let class = match cfg!(target_os = "macos") {
+        true => c"NSFont",
+        false => c"UIFont",
+    };
+    let send = objc_msgSend as *const ();
+    // SAFETY: each method takes and returns what its type here says. The objects they return live until
+    // the thread's pool is emptied, and `clone` keeps the font.
+    unsafe {
+        let get: unsafe extern "C" fn(Object, Object) -> Object = transmute(send);
+        let design: unsafe extern "C" fn(Object, Object, Object) -> Object = transmute(send);
+        let make: unsafe extern "C" fn(Object, Object, Object, f64) -> Object = transmute(send);
+        let plain = get(font.as_ptr(), sel_registerName(c"fontDescriptor".as_ptr()));
+        let with_design = sel_registerName(c"fontDescriptorWithDesign:".as_ptr());
+        let round = design(plain, with_design, ROUNDED);
+        if round.is_null() {
+            return None;
+        }
+        let with_descriptor = sel_registerName(c"fontWithDescriptor:size:".as_ptr());
+        let class = objc_getClass(class.as_ptr());
+        let round = make(class, with_descriptor, round, font.size());
+        CtFont::borrow(round).map(|font| (*font).clone())
+    }
+}
+
+/// The index in the platform's catalogue of a face that lines of glyphs name. The uniform
+/// renderer's own font is none of the platform's, whose first stands for it.
+#[cfg(feature = "uniform-text")]
+fn catalogued(face: u32) -> u32 {
+    let face = exact_uniform_text::Face::of(face);
+    face.platform().unwrap_or(0)
+}
+
+#[cfg(not(feature = "uniform-text"))]
+fn catalogued(face: u32) -> u32 {
+    face
+}
+
 /// Attach a fresh session-local `CoreTextShaper` to `engine` via late-bound shaper attachment
 /// on product builds (`driver_*_tier2`, preserving per-plan `P9` solver selection) or via
 /// `driver_all_with_inline` on dynamic hosts (`LLP 1236.000` D1, `P12`).
-pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
+pub fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     let mut raw_shaper = CoreTextShaper::default();
+    raw_shaper.fonts.rounded = Some(rounded);
     register_plan_stacks(&mut raw_shaper, plan);
     let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(raw_shaper));
-    let for_driver = shaper.clone();
-    let label_breaks = cfg!(target_os = "ios").then_some(exact_schema::Hyphens::Auto as u16);
+    #[cfg(not(feature = "uniform-text"))]
+    let for_driver: Rc<RefCell<dyn Shaper>> = shaper.clone();
+    #[cfg(feature = "uniform-text")]
+    let for_driver: Rc<RefCell<dyn Shaper>> = {
+        let bundled = exact_uniform_text::BundledShaper::with_platform(shaper.clone());
+        Rc::new(RefCell::new(bundled))
+    };
+    let label_breaks = cfg!(target_os = "ios").then_some(exact_core_layout::LabelBreaks {
+        value: exact_schema::Hyphens::Auto as u16,
+        divide: match exact_core_layout::DIVIDES_WORDS && cfg!(feature = "uniform-text") {
+            true => Some(exact_text_coretext::hyphens),
+            false => None,
+        },
+    });
     let state = Tier2HostState {
         shaper,
         env_revision: core::cell::Cell::new(0),
@@ -95,26 +178,27 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
         #[cfg(feature = "tier2-stress-lab")]
         wire_scratch: RefCell::default(),
     };
+    let attach = move |driver, shaper| {
+        let driver =
+            exact_core_layout::attach_shaper_with_label_breaks(driver, shaper, label_breaks)?;
+        // The renderer paints behind the words of an element.
+        #[cfg(feature = "uniform-text")]
+        let driver = exact_core_layout::with_run_fragments(driver)?;
+        Ok::<_, String>(driver)
+    };
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     engine.set_tier2_shaper_attach(
         Box::new(move || {
-            let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
-            Box::new(move |driver| {
-                exact_core_layout::attach_shaper_with_label_breaks(driver, s, label_breaks)
-            })
+            let s = for_driver.clone();
+            Box::new(move |driver| attach(driver, s))
         }),
         Box::new(state),
     );
     #[cfg(any(not(exact_core_product), exact_apple_world))]
     engine.set_tier2_layout_factory(
         Box::new(move || {
-            let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
-            exact_core_layout::attach_shaper_with_label_breaks(
-                exact_core_layout::driver_all_tier2(),
-                s,
-                label_breaks,
-            )
-            .expect("Tier-2 driver accepts shaper")
+            let s = for_driver.clone();
+            attach(exact_core_layout::driver_all_tier2(), s).expect("Tier-2 driver accepts shaper")
         }),
         Box::new(state),
     );
@@ -163,7 +247,7 @@ pub mod appkit {
                                 .shaper
                                 .borrow_mut()
                         });
-                        let id = FontId(key.0).at_size(f32::from_bits(key.1));
+                        let id = FontId(catalogued(key.0)).at_size(f32::from_bits(key.1));
                         let font = shaper.fonts.font(id).clone();
                         Arc::make_mut(&mut self.0).insert(pos, (key, DrawFont(font)));
                     }
@@ -192,19 +276,24 @@ pub mod appkit {
     }
 }
 
-#[cfg(not(feature = "captured-archive"))]
+#[cfg(any(
+    exact_apple_canvas,
+    all(exact_core_product, not(feature = "captured-archive"))
+))]
 type Tier2Session = crate::Session;
-#[cfg(feature = "captured-archive")]
+#[cfg(not(any(
+    exact_apple_canvas,
+    all(exact_core_product, not(feature = "captured-archive"))
+)))]
 type Tier2Session = crate::captured_session::Session<crate::CoreEngine>;
 
 unsafe fn session_state<'a>(raw: *mut c_void) -> Option<&'a Tier2HostState> {
-    let handle = raw
-        .cast::<Tier2Session>()
-        .as_ref()?
-        .engine_ref()?
-        .engine
-        .tier2_host_handle()?;
-    handle.downcast_ref()
+    let session = raw.cast::<Tier2Session>().as_ref()?;
+    host_state(&session.engine_ref()?.engine)
+}
+
+fn host_state(engine: &crate::CoreEngine) -> Option<&Tier2HostState> {
+    engine.tier2_host_handle()?.downcast_ref()
 }
 
 /// Borrow the live `CTFontRef` owned by this session's `CoreTextShaper` for `(face_index, size_bits)`.
@@ -218,12 +307,19 @@ pub unsafe extern "C" fn exact_session_font_ref(
     face_index: u32,
     size_bits: u32,
 ) -> *const c_void {
-    let Some(state) = session_state(raw) else {
-        return ptr::null();
-    };
-    let mut shaper = state.shaper.borrow_mut();
-    let id = FontId(face_index).at_size(f32::from_bits(size_bits));
-    shaper.fonts.font(id).as_ptr()
+    session_state(raw).map_or(ptr::null(), |state| state.font(face_index, size_bits))
+}
+
+/// As [`exact_session_font_ref`], for a host that has the engine itself.
+pub fn font_ref(engine: &crate::CoreEngine, face_index: u32, size_bits: u32) -> *const c_void {
+    host_state(engine).map_or(ptr::null(), |state| state.font(face_index, size_bits))
+}
+
+/// As [`exact_session_tier2_invalidate_env`], for a host that has the engine itself.
+pub fn invalidate_env(engine: &mut crate::CoreEngine) -> u64 {
+    let next = host_state(engine).map(Tier2HostState::forget);
+    next.inspect(|next| engine.set_layout_env_revision(*next))
+        .unwrap_or(0)
 }
 
 /// Invalidate session-local Tier-2 shaping caches and bump the layout driver's
@@ -234,19 +330,24 @@ pub unsafe extern "C" fn exact_session_font_ref(
 /// `raw` must be a live exclusive session handle accessed on the main thread.
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tier2_invalidate_env(raw: *mut c_void) -> u64 {
-    let next = {
-        let Some(state) = session_state(raw) else {
-            return 0;
-        };
-        state.shaper.borrow_mut().reset_session_caches();
-        let next = state.env_revision.get().wrapping_add(1);
-        state.env_revision.set(next);
-        next
+    let Some(next) = session_state(raw).map(Tier2HostState::forget) else {
+        return 0;
     };
     if let Ok(session) = (*raw.cast::<Tier2Session>()).engine() {
         session.engine.set_layout_env_revision(next);
     }
     next
+}
+
+/// Take the fonts of an edited plan, which numbers its stacks anew.
+///
+/// # Safety
+/// `raw` must be a live exclusive session handle accessed on the main thread.
+pub unsafe fn replace_stacks(raw: *mut c_void, plan: &exact_plan::Plan) {
+    if let Some(state) = session_state(raw) {
+        register_plan_stacks(&mut state.shaper.borrow_mut(), plan);
+        exact_session_tier2_invalidate_env(raw);
+    }
 }
 
 #[cfg(feature = "tier2-stress-lab")]

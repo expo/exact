@@ -748,6 +748,116 @@ fn origin_window_admitted_inside_route_stack_arm() {
 }
 
 #[test]
+fn origin_window_refused_under_a_second_test_of_an_authored_arm() {
+    let source = format!(
+        r#"{ROUTED_DECL}component Notes
+  state searching = false
+  view
+    main navigationKey=`${{top(nav).id}}`
+      for e in stack(nav) key=e.id
+        if e.name == "list" && !searching
+          list virtualized=true height=480 estimated-item-height=56 testId="notes-list"
+            for n in notes
+              row height=56
+                text n.title
+"#
+    );
+    let file = parse(&source).unwrap();
+    let errors = contract_types::check(&file, |_| false).err().unwrap();
+    assert!(
+        errors.to_string().contains("type-collection-window"),
+        "{errors}"
+    );
+    // The test that an `outlet` adds has no spelling in a source.
+    assert!(parse(&source.replace("!searching", "!@route_hold")).is_err());
+}
+
+#[test]
+fn origin_window_admitted_on_a_guarded_page() {
+    let source = format!(
+        r#"routes nav:
+  login "/login" Login
+  list "/" List:
+    when signedIn else redirect login
+type Note = {{
+  id: string
+  title: string }}
+collection notes: Note key id origin:
+  order (id)
+component App
+  state signedIn = false
+  view
+    main navigationKey=`${{top(nav).id}}`
+      outlet
+component Login
+  view
+    text "Login"
+component List
+  view
+{WINDOW}"#
+    );
+    // The second source also opens the list from another route.
+    let shared = source
+        .replace("    when signedIn else redirect login\n", "")
+        .replace(
+            "  list \"/\" List:",
+            "  list \"/\" List\n  all \"/all\" List",
+        );
+    for source in [source, shared] {
+        contract_types::check(&parse(&source).unwrap(), |_| false)
+            .map_err(|e| e.to_string())
+            .unwrap();
+    }
+}
+
+/// A guard that reads a resource holds every page back until the resource answers.
+#[test]
+fn origin_window_admitted_once_behind_a_guard_that_waits() {
+    let source = format!(
+        r#"type Session = {{
+  signedIn: bool }}
+type Note = {{
+  id: string
+  title: string }}
+source getSession() -> Session
+  url "https://notes.example/session"
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  login "/login" Login
+  list "/" List:
+    when session.signedIn else redirect login
+component App
+  resource session = getSession() as shape Session else empty()
+  view
+    main navigationKey=`${{top(nav).id}}`
+      outlet
+component Login
+  view
+    text "Login"
+component List
+  view
+    Rows()
+component Rows
+  view
+{WINDOW}"#
+    );
+    contract_types::check(&parse(&source).unwrap(), |_| false)
+        .map_err(|e| e.to_string())
+        .unwrap();
+
+    let twice = source.replace("text \"Login\"", "Rows()");
+    let error = contract_types::check(&parse(&twice).unwrap(), |_| false)
+        .err()
+        .unwrap();
+    assert_eq!(error.id, "type-collection-window");
+    assert!(
+        error.message.contains("remove this second placement"),
+        "{error}"
+    );
+}
+
+#[test]
 fn origin_window_in_route_arm_refuses_neighbours() {
     let list_window = "list virtualized=true height=480 estimated-item-height=56\n                for n in notes\n                  row height=56\n                    text n.title\n";
     let cases = [
@@ -907,12 +1017,12 @@ collection notes: Note key slug origin
 component Notes
   state lastId = ""
   action add
-    write made = notes.add(Note(title="new"))
-    lastId = made.id
+    write log = notes.add(Note(title="new"))
+    lastId = log.id
   view
     text lastId
 "#;
-    let wrong = source.replace("made.id", "made.slug");
+    let wrong = source.replace("log.id", "log.slug");
     let positive = contract_types::check(&parse(source).unwrap(), |_| false).map(|_| ());
     let negative = contract_types::check(&parse(&wrong).unwrap(), |_| false).map(|_| ());
     assert!(

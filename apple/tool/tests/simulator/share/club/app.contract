@@ -1,0 +1,62 @@
+routes nav:
+  home "/"
+  share "/share"
+
+type Score = {
+  id: string,
+  title: string,
+  updatedAt: number,
+}
+
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
+
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
+
+type Profile = {
+  subject: string,
+}
+
+source profile() -> Profile:
+  url "http://127.0.0.1:8787/api/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
+collection scores: Score key id origin:
+  order (updatedAt desc)
+  partition account keep-sealed
+
+component App:
+  resource account = exactAccount() as shape Account
+  state checking = false
+  resource player = profile() when checking as shape Profile else empty(subject="")
+  action check:
+    checking = true
+  mutation attempt as shape AuthOutcome
+  action signIn:
+    send attempt = exactSignIn()
+  action signOut:
+    send attempt = exactSignOut()
+  action home:
+    nav = push(nav, path("home"))
+  view:
+    main:
+      text (top(nav).name == "share" ? searchParam(top(nav), "text") : "Home")
+      if account.state == "signed-in":
+        text `Signed in as ${account.subject}`
+        button "Check profile" press=check
+        text player.subject
+        button "Sign out" press=signOut
+        list virtualized=true height=200 estimated-item-height=40:
+          for score in scores:
+            text score.title
+      else:
+        button "Sign in" press=signIn
+        button "Back to scores" press=home

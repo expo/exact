@@ -17,7 +17,7 @@ mod wire;
 
 pub(crate) use owner::substitutes;
 pub(crate) use parse::{font_length, grid, is_env, names_math, refusal, signed};
-pub use parse::{font_size_template, nonnegative_row};
+pub use parse::{length_template, math_function, nonnegative_row};
 #[doc(hidden)]
 pub use parse::{parse, Refused};
 
@@ -102,6 +102,8 @@ pub enum Unit {
     Container(ContainerUnit),
     /// `rem`: the root font size.
     Rem,
+    /// `lh`: the element's own line height, which only layout knows.
+    Lh,
 }
 
 impl Unit {
@@ -114,6 +116,7 @@ impl Unit {
             Unit::Viewport(unit) => unit.name(),
             Unit::Container(unit) => unit.name(),
             Unit::Rem => "rem",
+            Unit::Lh => "lh",
         }
     }
 }
@@ -135,6 +138,8 @@ pub enum EnvTerm {
     /// An owner's `env(titlebar-area-<var>, <fallback>)`: the fallback as
     /// the f32 bits of a percentage of its basis and of px, one of them zero.
     TitleBarOr(TitleBarVar, u32, u32),
+    /// `env(-exact-display-corner-radius)`, and an owner's fallback as in [`Self::TitleBarOr`].
+    DisplayCorner(Option<(u32, u32)>),
     /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D5, D9): the local
     /// inset of the content owner a node is in, which a host sets per
     /// owner, so it resolves per node ([`Env::local_inset`]). A
@@ -150,8 +155,8 @@ pub enum EnvTerm {
     Bar(bool),
     /// Source, inline end and optional fallback in f32 bits. The box resolves direction.
     Inline(env::InlineInset, bool, Option<u32>),
-    /// The pixel term supplied by a binding in a generated calculation.
-    InputPx,
+    /// The number supplied by a binding in a generated calculation, in its unit.
+    Input(Unit),
 }
 
 impl EnvTerm {
@@ -163,36 +168,43 @@ impl EnvTerm {
             EnvTerm::Segment(var, x, y) => env::resolve_wide(var, x, y, env),
             EnvTerm::Region(region, edge) => Some(f64::from(env.region_inset(region, edge))),
             EnvTerm::TitleBar(var) => env.titlebar(var).map(f64::from),
-            EnvTerm::TitleBarOr(var, percent, px) => match env.titlebar(var) {
-                Some(v) => Some(f64::from(v)),
-                None => (f32::from_bits(percent) == 0.).then(|| f64::from(f32::from_bits(px))),
-            },
+            EnvTerm::TitleBarOr(var, percent, px) => {
+                reported_or(env.titlebar(var), Some((percent, px)))
+            }
+            EnvTerm::DisplayCorner(fallback) => reported_or(env.display_corner, fallback),
             EnvTerm::Local(edge) => Some(f64::from(env.local_inset(edge))),
             EnvTerm::WindowInset(_, _, fallback) => fallback.map(f32::from_bits).map(f64::from),
             EnvTerm::Inline(..)
             | EnvTerm::Bar(_)
             | EnvTerm::KeyboardBottom
             | EnvTerm::LocalRegion(..)
-            | EnvTerm::InputPx => None,
+            | EnvTerm::Input(_) => None,
         }
     }
 }
 
-/// `node` with every local inset (`EnvTerm::Local`) replaced by its points
-/// under `env`.
-fn localize(node: &Node, env: &Env) -> Node {
-    let all = |c: &[Node]| c.iter().map(|n| localize(n, env)).collect();
+/// What the host reports, else a fallback in px. One in percent needs a basis.
+fn reported_or(value: Option<f32>, fallback: Option<(u32, u32)>) -> Option<f64> {
+    let px = || fallback.filter(|(percent, _)| f32::from_bits(*percent) == 0.);
+    let value = value.or_else(|| px().map(|(_, px)| f32::from_bits(px)));
+    value.map(f64::from)
+}
+
+/// `node` with every leaf that `px` answers replaced by those points.
+fn replace(node: &Node, px: &dyn Fn(&Node) -> Option<f64>) -> Node {
+    let all = |c: &[Node]| c.iter().map(|n| replace(n, px)).collect();
     match node {
-        Node::Env(EnvTerm::Local(edge)) => Node::Value(f64::from(env.local_inset(*edge)), Unit::Px),
-        Node::Value(..) | Node::Env(..) => node.clone(),
+        Node::Value(..) | Node::Env(..) => {
+            px(node).map_or_else(|| node.clone(), |v| Node::Value(v, Unit::Px))
+        }
         Node::Sum(c) => Node::Sum(all(c)),
         Node::Product(c) => Node::Product(all(c)),
         Node::Min(c) => Node::Min(all(c)),
         Node::Max(c) => Node::Max(all(c)),
-        Node::Negate(c) => Node::Negate(Box::new(localize(c, env))),
-        Node::Invert(c) => Node::Invert(Box::new(localize(c, env))),
+        Node::Negate(c) => Node::Negate(Box::new(replace(c, px))),
+        Node::Invert(c) => Node::Invert(Box::new(replace(c, px))),
         Node::Clamp(c) => Node::Clamp(Box::new(
-            c.each_ref().map(|n| n.as_ref().map(|n| localize(n, env))),
+            c.each_ref().map(|n| n.as_ref().map(|n| replace(n, px))),
         )),
     }
 }
@@ -254,11 +266,23 @@ impl Node {
     }
 
     fn font_operands(&self, id: StyleId) -> bool {
-        !self.any(&|n| {
-            matches!(n, Node::Env(term) if *term != EnvTerm::InputPx)
-                || matches!(n, Node::Value(_, Unit::Container(_)))
-                || (id == StyleId::LineHeight && matches!(n, Node::Value(_, Unit::Percent)))
+        !self.any(&|n| match n {
+            Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) => {
+                *unit == Unit::Lh
+                    || (id == StyleId::LineHeight
+                        && matches!(unit, Unit::Container(_) | Unit::Percent))
+            }
+            Node::Env(_) => true,
+            _ => false,
         })
+    }
+
+    /// The live numbers of a template.
+    fn inputs(&self) -> usize {
+        match self {
+            Node::Env(EnvTerm::Input(_)) => 1,
+            node => node.children().map(Node::inputs).sum(),
+        }
     }
 
     /// Whether a node anywhere in it satisfies `f`.
@@ -267,7 +291,8 @@ impl Node {
     }
 
     /// The value under `env`, a percentage of `basis`, in IEEE-754 `f64`
-    /// as §10.9.2 has it inside a tree (an infinity or a NaN included);
+    /// as §10.9.2 has it inside a tree (an infinity or a NaN included), and
+    /// `lh` a terminal's row, since the kernel measures no text;
     /// `None` where a segment is undefined or a percentage has no basis.
     #[doc(hidden)]
     pub fn value(&self, env: &Env, basis: Option<f64>) -> Option<f64> {
@@ -278,6 +303,7 @@ impl Node {
                 Unit::Viewport(u) => f64::from(u.basis(env)) * v / 100.0,
                 Unit::Container(u) => f64::from(u.basis(env)) * v / 100.0,
                 Unit::Rem => f64::from(env.root_font_size) * v,
+                Unit::Lh => f64::from(super::cells::ROW) * v,
             },
             Node::Env(term) => term.value(env)?,
             Node::Sum(c) => {
@@ -397,13 +423,14 @@ fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
         EnvTerm::Region(region, edge) => Dimension::Region(region, edge, plus),
         EnvTerm::TitleBar(_)
         | EnvTerm::TitleBarOr(..)
+        | EnvTerm::DisplayCorner(_)
         | EnvTerm::Local(_)
         | EnvTerm::WindowInset(..)
         | EnvTerm::LocalRegion(..)
         | EnvTerm::Inline(..)
         | EnvTerm::Bar(_)
         | EnvTerm::KeyboardBottom
-        | EnvTerm::InputPx => return None,
+        | EnvTerm::Input(_) => return None,
     })
 }
 
@@ -535,19 +562,19 @@ impl Comparison {
         if let Entry::Text { text, row } = &self.0.value {
             if text.contains(env::KEYBOARD_BOTTOM)
                 || env::reads_local_region(text)
-                || env::reads_window_insets(text)
+                || env::reads_optional_insets(text)
             {
                 let resolved = substitute::substitute(text, env)?;
                 // Owner measurements stay live until Core knows the box's frame.
                 if resolved.contains(env::KEYBOARD_BOTTOM)
                     || env::reads_local_region(&resolved)
-                    || env::reads_window_insets(&resolved)
+                    || env::reads_optional_insets(&resolved)
                 {
                     return Some(Dimension::Compare(Self::substitution(&resolved, *row)));
                 }
             }
         }
-        self.substituted(env)
+        self.substitute(env)
     }
 
     /// A text's value under `env` as its row reads it with every `env()`
@@ -557,6 +584,12 @@ impl Comparison {
     /// computed-value time. A tree is itself.
     #[doc(hidden)]
     pub fn substituted(&self, env: &Env) -> Option<Dimension> {
+        // Only Core knows the value of an owner's variable, which comes back as a text.
+        self.substitute(env)
+            .filter(|d| !matches!(d, Dimension::Compare(c) if c.node().is_none()))
+    }
+
+    fn substitute(&self, env: &Env) -> Option<Dimension> {
         match &self.0.value {
             Entry::Tree(_) => Some(Dimension::Compare(self.clone())),
             Entry::Text { text, row } => {
@@ -701,11 +734,26 @@ impl Comparison {
     /// first (LLP 1123 D5).
     #[doc(hidden)]
     pub fn localized(&self, env: &Env) -> Option<Dimension> {
-        self.tree(|t| {
-            t.any(&|n| matches!(n, Node::Env(EnvTerm::Local(_))))
-                .then(|| dimension(simplify::simplify(localize(t, env))))
+        self.replaced(&|n| match n {
+            Node::Env(EnvTerm::Local(edge)) => Some(f64::from(env.local_inset(*edge))),
+            _ => None,
         })
-        .flatten()
+    }
+
+    /// The tree with each `lh` a terminal's row, as the dimension that holds
+    /// it; `None` when it reads none.
+    #[doc(hidden)]
+    pub fn in_rows(&self) -> Option<Dimension> {
+        self.replaced(&|n| match n {
+            Node::Value(v, Unit::Lh) => Some(f64::from(super::cells::ROW) * v),
+            _ => None,
+        })
+    }
+
+    /// The tree with the leaves that `px` answers in points; `None` without one.
+    fn replaced(&self, px: &dyn Fn(&Node) -> Option<f64>) -> Option<Dimension> {
+        let node = self.node().filter(|t| t.any(&|n| px(n).is_some()))?;
+        Some(dimension(simplify::simplify(replace(node, px))))
     }
 
     /// Whether a `rem` stands in it, which the root font size resolves.
@@ -722,6 +770,15 @@ impl Comparison {
     pub fn has_percent(&self) -> bool {
         self.tree(|t| t.any(&|n| matches!(n, Node::Value(_, Unit::Percent))))
             .unwrap_or(false)
+    }
+
+    /// Whether the radius of the display's corner stands in it, however the
+    /// name is written.
+    #[doc(hidden)]
+    pub fn reads_display_corner(&self) -> bool {
+        let reads = |t: &Node| t.any(&|n| matches!(n, Node::Env(EnvTerm::DisplayCorner(_))));
+        self.tree(reads)
+            .unwrap_or_else(|| self.owner_expression().is_some_and(|t| reads(&t)))
     }
 }
 
@@ -753,21 +810,140 @@ mod tests {
     }
 
     #[test]
-    fn a_font_template_marks_only_the_complete_interpolated_pixel_token() {
+    fn an_owners_variable_stays_live_for_core_and_is_initial_without_it() {
+        env::link();
+        let env = Env::default();
+        let variable = "var(--exact-safe-area-inset-start)";
+        for text in [
+            variable.to_string(),
+            format!("env(viewport-segment-width 1 0, {variable})"),
+        ] {
+            let value = Comparison::substitution(&text, StyleId::Width);
+            let Some(Dimension::Compare(live)) = value.resolve_substituted(&env) else {
+                panic!("{text}");
+            };
+            assert!(live.owner_expression().is_some(), "{text}");
+            assert_eq!(value.substituted(&env), None, "{text}");
+            assert_eq!(Dimension::Compare(value).resolve(&env), Dimension::Auto);
+        }
+    }
+
+    #[test]
+    fn the_displays_corner_keeps_its_name_on_the_wire_and_its_fallback_for_an_owner() {
+        let text = "env(-exact-display-corner-radius)";
+        let Dimension::Compare(length) = lone_env(EnvTerm::DisplayCorner(None)) else {
+            panic!("{text}");
+        };
+        let mut out = crate::wire::codec::Writer::new();
+        length.encode(&mut out);
+        let bytes = out.into_vec();
+        let mut input = crate::wire::codec::Reader::new(&bytes);
+        let read = Comparison::decode(&mut input, StyleId::Width).unwrap();
+        assert_eq!(read.node(), length.node());
+        let mut css = String::new();
+        read.css(&mut css);
+        assert_eq!(css, text);
+
+        for (fallback, percent, px) in [("25%", 25f32, 0f32), ("7px", 0., 7.), ("0", 0., 0.)] {
+            let text = format!("env(-exact-display-corner-radius, {fallback})");
+            let value = Comparison::substitution(&text, StyleId::Width);
+            let fallback = Some((percent.to_bits(), px.to_bits()));
+            let owner = Node::Env(EnvTerm::DisplayCorner(fallback));
+            assert_eq!(value.owner_expression(), Some(owner), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_font_template_marks_only_the_complete_interpolated_token() {
+        let font_size_template = |prefix: &str, suffix: &str| {
+            parse::length_template(StyleId::FontSize, &[prefix, suffix]).map(|(tree, _)| tree)
+        };
         assert_eq!(
             font_size_template("max(0px, ", "px)"),
             Some(Node::Max(vec![
                 Node::Value(0., Unit::Px),
-                Node::Env(EnvTerm::InputPx)
+                Node::Env(EnvTerm::Input(Unit::Px))
             ]))
         );
+        for (suffix, unit) in [
+            ("rem", Unit::Rem),
+            ("%", Unit::Percent),
+            ("cqw", Unit::Container(ContainerUnit::Cqw)),
+        ] {
+            assert_eq!(
+                font_size_template("max(0px, ", &format!("{suffix})")),
+                Some(Node::Max(vec![
+                    Node::Value(0., Unit::Px),
+                    Node::Env(EnvTerm::Input(unit))
+                ]))
+            );
+        }
+        let width = Node::Env(EnvTerm::Input(Unit::Viewport(ViewportUnit::Vw)));
+        assert_eq!(font_size_template("", "vw"), Some(width));
+        assert_eq!(
+            font_size_template("", "cqw"),
+            Some(Node::Env(EnvTerm::Input(Unit::Container(
+                ContainerUnit::Cqw
+            ))))
+        );
         for (prefix, suffix) in [
+            ("1", "vw"),
             ("calc(1", "px)"),
-            ("min(0px, ", "rem)"),
+            ("min(0px, ", "em)"),
+            ("min(0px, ", ".5px)"),
+            ("min(0px, ", "e2rem)"),
             ("calc(0px /* ", "px */)"),
             ("max(env(safe-area-inset-top), ", "px)"),
         ] {
             assert_eq!(font_size_template(prefix, suffix), None);
+        }
+    }
+
+    #[test]
+    fn a_template_of_two_numbers_joins_the_terms_of_one_sum() {
+        let input = |unit| Node::Env(EnvTerm::Input(unit));
+        let read = |pieces: &[&str]| length_template(StyleId::Width, pieces);
+        let live = |sign| (sign, true);
+        assert_eq!(
+            read(&["calc(", "px - ", "px)"]),
+            Some((input(Unit::Px), vec![live(1.), live(-1.)]))
+        );
+        assert_eq!(
+            read(&["calc(100% - ", "px - ", "px)"]),
+            Some((
+                Node::Sum(vec![Node::Value(100., Unit::Percent), input(Unit::Px)]),
+                vec![live(-1.), live(-1.)]
+            ))
+        );
+        // The values between and around the numbers are added in the order written.
+        assert_eq!(
+            read(&["max(4px, (8px - ", "px) - 2px + ", "px + 1px)"]),
+            Some((
+                Node::Max(vec![Node::Value(4., Unit::Px), input(Unit::Px)]),
+                vec![(8., false), live(-1.), (-2., false), live(1.), (1., false)]
+            ))
+        );
+        for unit in [Unit::Rem, Unit::Percent] {
+            let name = unit.name();
+            assert_eq!(
+                read(&[
+                    "calc(",
+                    &format!("{name} + "),
+                    &format!("{name} - 1e16{name})")
+                ]),
+                Some((input(unit), vec![live(1.), live(1.), (-1e16, false)]))
+            );
+        }
+        for pieces in [
+            ["calc(", "px * 2 + ", "px)"],
+            ["calc(", "px + ", "rem)"],
+            ["max(", "px, ", "px)"],
+            ["calc(", "", "px)"],
+            ["calc(", "px + 1", "px)"],
+            // Parentheses add the second number to the 8px first.
+            ["calc(", "px + (8px + ", "px))"],
+        ] {
+            assert_eq!(read(&pieces), None, "{pieces:?}");
         }
     }
 

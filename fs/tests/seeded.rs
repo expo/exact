@@ -1,9 +1,10 @@
 //! Seeded W1 tests for `exact-fs` (LLP 1198 D2; LLP 1172 P12).
 
 use exact_fs::{
-    resolve_sqlite, run, run_document, run_with_context, run_with_documents, run_with_limits,
-    AppDirectories, DocumentAccess, DocumentError, DocumentErrorKind, DocumentLease, FsContext,
-    FsError, FsOp, FsResult, FsRoots, LockTable, ResultLimits, RESULT_LIMIT,
+    open_data_file, resolve_sqlite, run, run_document, run_with_context, run_with_documents,
+    run_with_limits, stage_data_file, AppDirectories, DocumentAccess, DocumentError,
+    DocumentErrorKind, DocumentLease, FsContext, FsError, FsOp, FsResult, FsRoots, LockTable,
+    ResultLimits, RESULT_LIMIT,
 };
 use exact_grants::GrantSet;
 use std::fs::File;
@@ -63,6 +64,86 @@ fn make_app_dirs() -> (tempfile::TempDir, AppDirectories) {
     )
     .unwrap();
     (dir, dirs)
+}
+
+#[test]
+fn seeded_a_data_file_is_a_regular_file_below_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("app");
+    std::fs::create_dir_all(folder.join("clips")).unwrap();
+    std::fs::write(folder.join("clips/one"), "one").unwrap();
+    std::fs::write(dir.path().join("secret"), "secret").unwrap();
+    let open = |name: &str| open_data_file(&folder, name);
+    let one = open("app:/data/clips/one").unwrap();
+    assert_eq!(std::io::read_to_string(one).unwrap(), "one");
+    assert!(matches!(open("app:/data/two"), Err(FsError::NotFound(_))) || cfg!(windows));
+    for name in [
+        "app:/data/two",
+        "app:/data",
+        "app:/data/",
+        "app:/data/clips",
+        "app:/data/clips//one",
+        "app:/data/../secret",
+        "app:/data/clips%2Fone",
+        "app:/data/clips\\one",
+        "app:/cache/clips/one",
+        "/clips/one",
+    ] {
+        assert!(open(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(dir.path(), folder.join("out")).unwrap();
+        symlink(dir.path().join("secret"), folder.join("link")).unwrap();
+        assert!(open("app:/data/out/secret").is_err());
+        assert!(open("app:/data/link").is_err());
+        let moved = dir.path().join("moved");
+        symlink(&folder, &moved).unwrap();
+        assert!(open_data_file(&moved, "app:/data/clips/one").is_ok());
+    }
+}
+
+#[test]
+fn seeded_a_staged_data_file_replaces_its_target_only_when_published() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("app");
+    let stage = |name: &str| stage_data_file(&folder, name);
+    let clip = folder.join("clips/new/one");
+    // The folders above the file, and the app's own, are made on the way.
+    let mut staged = stage("app:/data/clips/new/one").unwrap();
+    staged.write_all(b"one").unwrap();
+    assert!(!clip.exists());
+    staged.publish().unwrap();
+    let mut dropped = stage("app:/data/clips/new/one").unwrap();
+    dropped.write_all(b"two").unwrap();
+    drop(dropped);
+    assert_eq!(std::fs::read(&clip).unwrap(), b"one");
+    assert_eq!(
+        std::fs::read_dir(clip.parent().unwrap()).unwrap().count(),
+        1
+    );
+    for name in [
+        "app:/data",
+        "app:/data/",
+        "app:/data/clips",
+        "app:/data/clips/new/one/two",
+        "app:/data/../secret",
+        "app:/data/a%2Fb",
+        "app:/cache/one",
+        "/one",
+    ] {
+        assert!(stage(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::os::unix::fs::symlink(&out, folder.join("link")).unwrap();
+        assert!(stage("app:/data/link/one").is_err());
+        assert!(stage("app:/data/link/new/one").is_err());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    }
 }
 
 #[cfg(unix)]
@@ -525,6 +606,96 @@ fn windows_fs_sources_keep_cross_platform_contract() {
         clear_pos < sync_pos,
         "self.temp.clear() must precede self.parent.sync_all()"
     );
+}
+
+/// The system can end an app in the middle of a download.
+#[test]
+fn seeded_staging_removes_what_an_ended_process_left() {
+    const CHILD: &str = "EXACT_FS_ABANDONS_IN";
+    let name = "app:/data/clips/one";
+    if let Some(folder) = std::env::var_os(CHILD) {
+        let mut staged = stage_data_file(folder.as_ref(), name).unwrap();
+        staged.write_all(b"half").unwrap();
+        std::process::exit(9);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clips = dir.path().join("clips");
+    let names = || {
+        let entries = std::fs::read_dir(&clips).unwrap();
+        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let digits = if cfg!(windows) { 48 } else { 32 };
+    let folder = format!(".exact-{}.partial", "0".repeat(digits));
+    std::fs::create_dir_all(clips.join(folder)).unwrap();
+    let similar = format!(".exact-{}.partial", "g".repeat(digits));
+    for file in [".exact-abc.partial", &similar, "mine.partial", "one"] {
+        std::fs::write(clips.join(file), b"kept").unwrap();
+    }
+    if cfg!(windows) {
+        for file in [
+            format!(".exact-{}.partial", "A".repeat(digits)),
+            format!(".EXACT-{}.PARTIAL", "b".repeat(digits)),
+        ] {
+            std::fs::write(clips.join(file), b"kept").unwrap();
+        }
+    }
+    let mut kept = names();
+    let mut first = stage_data_file(dir.path(), name).unwrap();
+    first.write_all(b"first").unwrap();
+    let live = names();
+    let ended = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "seeded_staging_removes_what_an_ended_process_left",
+        ])
+        .env(CHILD, dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(ended.status.code(), Some(9), "{ended:?}");
+    let mut abandoned = names();
+    abandoned.retain(|name| !live.contains(name));
+    assert_eq!(abandoned.len(), 1);
+    let mut second = stage_data_file(dir.path(), "app:/data/clips/two").unwrap();
+    assert!(!clips.join(&abandoned[0]).try_exists().unwrap());
+    assert_eq!(std::fs::read(clips.join("one")).unwrap(), b"kept");
+    second.write_all(b"second").unwrap();
+    first.publish().unwrap();
+    second.publish().unwrap();
+    kept.push("two".into());
+    assert_eq!(names(), kept);
+    assert_eq!(std::fs::read(clips.join("one")).unwrap(), b"first");
+    assert_eq!(std::fs::read(clips.join("two")).unwrap(), b"second");
+}
+
+#[cfg(windows)]
+#[test]
+fn seeded_staging_retries_after_a_reader_closes_despite_an_invalid_sibling() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let dir = tempfile::tempdir().unwrap();
+    let clips = dir.path().join("clips");
+    std::fs::create_dir(&clips).unwrap();
+    let partial = clips.join(format!(".exact-{}.partial", "a".repeat(48)));
+    std::fs::write(&partial, b"half").unwrap();
+    let reader = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&partial)
+        .unwrap();
+    let stage = || stage_data_file(dir.path(), "app:/data/clips/one").unwrap();
+    drop(stage());
+    assert!(partial.try_exists().unwrap());
+    drop(reader);
+
+    // The verbatim path keeps the trailing dot. This name sorts before the partial on NTFS.
+    let sibling = clips.canonicalize().unwrap().join("!.");
+    std::fs::write(&sibling, b"kept").unwrap();
+    drop(stage());
+    assert!(!partial.try_exists().unwrap());
+    assert_eq!(std::fs::read(sibling).unwrap(), b"kept");
 }
 
 #[cfg(unix)]

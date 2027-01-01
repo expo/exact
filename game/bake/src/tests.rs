@@ -111,6 +111,46 @@ fn drift_and_greybox_bake_and_verify_end_to_end() {
     }
 }
 
+/// Android recognizes a shake and draws with baked shaders.
+#[test]
+fn a_game_whose_bindings_name_shake_bakes() {
+    use exact_game_greybox as greybox;
+    use exact_game_session::{core::data, core::Player, Origin, Session};
+    let spec = BakeSpec {
+        make_world: |caps, eager| {
+            let refused = |why: exact_game_session::Refusal| Refusal(why.to_string());
+            let mut session = Session::new(0, 0);
+            session
+                .make_with(
+                    || {
+                        let args = data::encode(&greybox::Args::default());
+                        let producers = greybox::host::producers;
+                        Ok(Origin::of::<greybox::Greybox>(
+                            greybox::IDENTITY,
+                            args,
+                            greybox::SEED,
+                            producers,
+                        ))
+                    },
+                    move |generation, lifetime| {
+                        let mut renderer = Renderer::for_post(caps, generation, lifetime);
+                        if eager {
+                            renderer.materialize_pipelines();
+                        }
+                        renderer
+                    },
+                )
+                .map_err(refused)?;
+            let mut bindings = greybox::bindings();
+            bindings.bind_action(Player(0), "act", "Shake").unwrap();
+            session.devices(bindings).map_err(refused)?;
+            HostedWorld::new(session, None)
+        },
+        ..greybox_spec()
+    };
+    capture_shaders(&spec, TargetKind::Vulkan).expect("the bake draws the world");
+}
+
 /// W1 seed 2(a): Swapped two row values in EXGSKEY1 with an intact pinned manifest
 /// must be refused by verify_bundle.
 #[test]
@@ -260,7 +300,7 @@ fn seeded_missing_or_wrong_version_spirv_val_fails_closed() {
     }
 }
 
-/// W1 seed 2(e): Metal bundle compiled for IosSimulator where Ios is requested must be refused.
+/// W1 seed 2(e): A Metal library must match the requested SDK.
 #[test]
 fn seeded_metal_target_and_resealed_vertex_kind_mismatches_are_refused() {
     let wgsl = "
@@ -309,10 +349,13 @@ fn seeded_metal_target_and_resealed_vertex_kind_mismatches_are_refused() {
         translator_version: exact_gpu_manifest::SHADER_TRANSLATOR.into(),
         compiler_version: "Apple metal version 32023.155".into(),
     };
-    let sealed = |reflection| {
+    let sealed = |target, reflection| {
         let variant = BakedMetalVariant::new(
             Vec::new(),
-            abi.clone(),
+            MetalAbi {
+                target,
+                ..abi.clone()
+            },
             reflection,
             stages.clone(),
             vec![mtlb_listing(&[("vs_", 0)])],
@@ -321,29 +364,24 @@ fn seeded_metal_target_and_resealed_vertex_kind_mismatches_are_refused() {
         bytes.extend(encode_metal_manifest(&[variant]).unwrap());
         bytes
     };
-    let bundle = sealed(reflection.clone());
-
-    // Control: matching target (IosSimulator) succeeds.
-    verify_bundle_with_captured(
-        "synthetic",
-        &bundle,
-        &captured,
-        TargetKind::MetalIosSimulator,
-        None,
-    )
-    .expect("matching IosSimulator target verifies");
-
-    // Seed: requesting Ios refuses the IosSimulator bundle.
-    let err =
-        verify_bundle_with_captured("synthetic", &bundle, &captured, TargetKind::MetalIos, None)
-            .expect_err("IosSimulator bundle must be refused when Ios is requested");
-    assert!(err.contains("Metal library target mismatch"), "{err}");
+    use TargetKind::{MetalIos, MetalIosSimulator, MetalTvos, MetalTvosSimulator};
+    for (sdk, matching, wrong) in [
+        (MetalTarget::IosSimulator, MetalIosSimulator, MetalIos),
+        (MetalTarget::Tvos, MetalTvos, MetalTvosSimulator),
+        (MetalTarget::TvosSimulator, MetalTvosSimulator, MetalTvos),
+    ] {
+        let bundle = sealed(sdk, reflection.clone());
+        verify_bundle_with_captured("synthetic", &bundle, &captured, matching, None).unwrap();
+        let err = verify_bundle_with_captured("synthetic", &bundle, &captured, wrong, None)
+            .expect_err("a library for the other SDK must be refused");
+        assert!(err.contains("Metal library target mismatch"), "{err}");
+    }
 
     // Neither integer kind is served by the empty layout, so the stage list still fits.
     reflection.entries[1].vertex_inputs[0].kind = ScalarKind::Sint;
     let err = verify_bundle_with_captured(
         "synthetic",
-        &sealed(reflection),
+        &sealed(MetalTarget::IosSimulator, reflection),
         &captured,
         TargetKind::MetalIosSimulator,
         None,
@@ -589,6 +627,16 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
         }],
     )
     .unwrap();
+    // A registered module with only lazy pipelines can be idle in the opening scene.
+    let mut idle = mixed_frame.clone();
+    idle.commands
+        .retain(|c| matches!(c, Command::CreateShaderModule(..)));
+    let error = capture_from_frames("mixed", &[idle], mixed_table.clone()).unwrap_err();
+    assert!(
+        error.contains("mixed-module") && error.contains("captured no pipeline"),
+        "{error}"
+    );
+
     // A second frame can reuse the module and name a different vertex entry.
     let Command::CreateRenderPipeline(_, mut desc) = mixed_frame.commands[1].clone() else {
         unreachable!()
@@ -868,5 +916,170 @@ fn fs_main() -> @location(0) vec4f {
         let verified = verify_bundle(&with_render, &report.bundle, TargetKind::Vulkan)
             .expect("verify_bundle succeeds for Vulkan bundle with render_shaders");
         assert_eq!(verified.bundle_sha256, report.bundle_sha256);
+    }
+}
+
+#[test]
+fn shading_keeps_a_portable_key_and_the_same_bindings() {
+    let mut decl = RenderShaderDecl {
+        name: "tint".into(),
+        words: vec![2, 0],
+        layouts: vec![vec![]],
+        wgsl: "alias shading = f32;
+@vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(f32(shading(p.x))); }"
+            .into(),
+    };
+    let capture = |d: &RenderShaderDecl| capture_render_decls("sky", std::slice::from_ref(d));
+    let captured = capture(&decl).unwrap();
+    assert_eq!(captured.table.0.len(), 2);
+    let validator = open_pinned_spirv_validator().unwrap();
+    let report = bake_captured(
+        "sky",
+        &captured,
+        TargetKind::Vulkan,
+        &GameTarget::Vulkan(validator),
+    )
+    .unwrap();
+    let (keys, manifest) = ShaderKeys::decode(&report.bundle).unwrap();
+    let modules = decode_vulkan_manifest(manifest).unwrap();
+    assert_eq!(modules.len(), 2);
+    let portable = modules.iter().find(|m| !m.requires_shader_f16()).unwrap();
+    assert_eq!(portable.reflection.key, shader_key(&decl.wgsl).unwrap());
+    assert!(keys
+        .0
+        .values()
+        .any(|row| row.key == portable.reflection.key));
+    let half = modules.iter().find(|m| m.requires_shader_f16()).unwrap();
+    assert!(half.names_fallback(portable.reflection.key));
+
+    let source = decl.wgsl.clone();
+    decl.wgsl = format!(
+        "/* enable f16;\nalias shading = f32;\n*/\n{}",
+        source
+            .replace("alias shading = f32;", "")
+            .replace("shading", "f32")
+    );
+    assert_eq!(capture(&decl).unwrap().table.0.len(), 1);
+    for bad in [
+        "enable f16;\n",
+        "@group(0) @binding(0) var<uniform> gain: vec4<shading>;\n",
+        "override gain: shading = 0.5;\n",
+        "fn invalid() -> f32 { return shading(1); }\n",
+        "@fragment fn drift(@location(1) c: shading) -> @location(0) vec4f { return vec4f(f32(c)); }\n",
+    ] {
+        decl.wgsl = format!("{bad}{source}");
+        let reason = capture(&decl).unwrap_err();
+        assert!(reason.contains("tint"), "{reason}");
+    }
+}
+
+#[test]
+fn shading_ignores_line_and_nested_block_comments() {
+    let text = include_str!("shading-comments.wgsl");
+    let expected = text.replace("f32; // used", "f16; // used");
+    assert_eq!(
+        shading("tint", text, true).unwrap().unwrap(),
+        format!("enable f16; {expected}")
+    );
+    assert_eq!(
+        half_precision("// /*\nalias shading = f32;").unwrap(),
+        "enable f16; // /*\nalias shading = f16;"
+    );
+    assert!(half_precision("/* /* */\nalias shading = f32;\n*/").is_none());
+}
+
+#[test]
+fn shading_refuses_only_the_enabled_extension() {
+    let check = |prefix: &str| shading("fog", prefix, true);
+    check("// enable\nconst buf16 = 0xf16;\nconst enable_fog = 0xf16u;").unwrap();
+    for directive in ["enable f16;", "enable /* optional */ f16;"] {
+        let error = check(directive).unwrap_err();
+        assert!(
+            error.contains("fog") && error.contains("alias shading"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn standalone_shading_bakes_only_the_portable_form_for_gles() {
+    let decl = RenderShaderDecl {
+        name: "tint".into(),
+        words: vec![],
+        layouts: vec![vec![]],
+        wgsl: include_str!("shading-comments.wgsl").into(),
+    };
+    let portable = shader_key(&decl.wgsl).unwrap();
+    let capture = capture_render_decls("sky", &[decl]).unwrap();
+    let target = TargetKind::parse("gles").unwrap();
+    let report = bake_for_target("sky", capture.clone(), target).unwrap();
+    let verified =
+        verify_bundle_with_captured("sky", &report.bundle, &capture, target, None).unwrap();
+    assert_eq!((verified.key_rows, verified.shader_count), (1, 1));
+    let (keys, _) = ShaderKeys::decode(&report.bundle).unwrap();
+    assert_eq!(keys.0.values().next().unwrap().key, portable);
+}
+
+#[test]
+fn an_unused_shading_alias_bakes_one_form() {
+    let rows = |body: &str| {
+        let decl = RenderShaderDecl {
+            name: "tint".into(),
+            words: vec![],
+            layouts: vec![vec![]],
+            wgsl: format!(
+                "alias shading = f32;
+                override lift: f32 = 0.5;
+                override gain: f32 = f32(shading(lift));
+                @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ {body} }}"
+            ),
+        };
+        let captured = capture_render_decls("sky", &[decl]).unwrap();
+        (captured.table.0.len(), captured.modules.len())
+    };
+    assert_eq!(rows("return vec4f(f32(i));"), (1, 1));
+    assert_eq!(rows("return vec4f(f32(shading(0.5)));"), (1, 1));
+    assert_eq!(rows("return vec4f(gain);"), (1, 1));
+    assert_eq!(rows("return vec4f(f32(shading(i)));"), (2, 2));
+    assert_eq!(rows("var x: shading; return vec4f(f32(x));"), (2, 2));
+}
+
+#[test]
+fn every_target_refuses_what_the_shading_alias_may_not_declare() {
+    let source = "alias shading = f32;
+        @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(shading(i))); }";
+    for name in [
+        "vulkan", "gles", "macos", "ios", "ios-sim", "tvos", "tvos-sim",
+    ] {
+        let variants = TargetKind::parse(name).unwrap().half_variants();
+        let half = shading("tint", source, variants).unwrap();
+        assert_eq!(half.is_some(), variants, "{name}");
+        for bad in [
+            "@group(0) @binding(0) var<uniform> gain: vec4<shading>;\n",
+            "override gain: shading = 0.5;\n",
+            "@fragment fn f(@location(0) c: shading) -> @location(0) vec4f { return vec4f(f32(c)); }\n",
+        ] {
+            let reason = shading("tint", &format!("{bad}{source}"), variants).unwrap_err();
+            assert!(reason.contains("tint"), "{name}: {reason}");
+        }
+    }
+}
+
+#[test]
+fn tvos_bakes_for_the_selected_metal_runtime() {
+    for (name, metal, device) in [
+        ("tvos", MetalTarget::Tvos, true),
+        ("tvos-sim", MetalTarget::TvosSimulator, false),
+    ] {
+        let target = TargetKind::parse(name).unwrap();
+        assert_eq!(target.name(), name);
+        assert_eq!(target.metal_target(), Some(metal));
+        assert_eq!(target.target_format(), Format::Bgra8Unorm);
+        assert_eq!(
+            target.capabilities().contains(Capabilities::BASE_INSTANCE),
+            device
+        );
+        assert_eq!(target.half_variants(), device);
     }
 }

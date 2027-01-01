@@ -2,12 +2,13 @@
 //! @ref LLP 1116.010 D5 — a provable miswiring warns and names its repair.
 
 use super::{has, literal};
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Expr, Node};
 use contract_types::Checked;
 use std::collections::BTreeSet;
 
-pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn unnamed(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let view = &checked.expanded.root.view;
     let Some(Node::Element { attrs, .. }) = view.first() else {
         return;
@@ -25,7 +26,7 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         return;
     }
     let (mut ids, mut test_ids) = (BTreeSet::new(), BTreeSet::new());
-    for node in Node::walk(view) {
+    for node in repeats.walk(view) {
         match node {
             Node::Element { attrs, .. } => {
                 if let Some(id) = attrs.iter().rev().find(|a| a.name == "id") {
@@ -55,7 +56,7 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     };
     out.push(LowerError {
         id: "lower-navigation-back-id",
-        message: format!("`navigationBack=\"{name}\"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; {repair}. The control must be in the active route or outside every route, and enabled, for Back to press it (docs/recipes/navigation-stack.md)"),
+        message: format!("`navigationBack=\"{name}\"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; {repair}. The control must be in the active route or outside every route, and enabled, for Back to press it (`contract vocab navigation-stack`)"),
         span: back.span,
     });
 }

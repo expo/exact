@@ -1,0 +1,3 @@
+module:
+  read hasDefinition(term: string) -> bool
+  present lookUp(term: string, element: string?) -> bool

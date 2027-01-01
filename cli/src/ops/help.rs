@@ -3,6 +3,10 @@ use exact_op::{Outcome, Request};
 use serde_json::json;
 
 pub(super) fn step(verb: &str, title: &str) -> Fix {
+    if verb.contains(' ') {
+        let words = ["exact"].into_iter().chain(verb.split(' '));
+        return Fix::command(title, Applicability::None, words.chain(["--help"]));
+    }
     Fix::command(title, Applicability::None, ["exact", "help", verb])
 }
 

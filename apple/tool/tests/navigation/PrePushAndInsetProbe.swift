@@ -2,12 +2,14 @@ import Foundation
 import UIKit
 
 struct ExactSceneRemoval { let table: UInt32, key: UInt64 }
+struct ExactSceneLabel {}
 enum SceneTable: UInt32 {
   case node = 0
   case chrome = 1
   case chromeitem = 2
   case covered = 3
   case paint = 4
+  case label = 5
 }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 enum SceneFlag { static let disabled: UInt32 = 1 << 1 }
@@ -25,9 +27,12 @@ enum ScenePresentation: UInt32 {
 }
 
 struct ExactSceneHeader {
+  var session: UInt64 = 7
   var revision: UInt64 = 1
+  var generation: UInt32 = 1
   var whole: UInt32 = 0
 }
+typealias ExactSceneAcknowledgement = ExactSceneHeader
 struct ExactSceneEntry {
   var visit: UInt64
   var node: UInt32
@@ -46,7 +51,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -71,15 +76,14 @@ struct ExactSceneNode {
   var flags: UInt32 = 0
 }
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
 @MainActor func refreshChromeBadges(_: SessionView, _: Set<UInt32>?, _: Set<UInt32>?) {}
 @MainActor func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {}
 @MainActor func allowZeroScrollSeed() -> Bool { false }
-@MainActor func sceneContentDidLayoutHook(
-  _ view: SessionView, _ content: UIView, layout: Bool = false
-) {}
+@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {}
 @MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) {}
 @MainActor func layoutSearchPanes(_ view: SessionView) {}
 @MainActor func searchSidebar(_ view: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
@@ -91,6 +95,27 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(
   _ session: UnsafeMutableRawPointer?, _ visit: UInt64, _ group: UInt32
 ) -> Bool { true }
+@MainActor func settleBarSelection(_ host: SessionView, _ accepted: Bool) {
+  if !accepted { host.cleared += 1 }
+}
+func exact_session_url(_ raw: UnsafeMutableRawPointer, _ count: UnsafeMutablePointer<Int>)
+  -> UnsafePointer<UInt8>?
+{ nil }
+final class Witness {
+  var posts = 0
+  func delivered() { posts += 1 }
+}
+func exact_session_traverse(
+  _ raw: UnsafeMutableRawPointer?, _ shown: ExactSceneAcknowledgement, _ outlet: UInt32,
+  _ source: UInt64, _ destination: UInt64
+) -> Bool {
+  guard let raw else { return false }
+  let store = Unmanaged<FakeSideTextStore>.fromOpaque(raw).takeUnretainedValue()
+  store.traversals.append([
+    shown.session, shown.revision, UInt64(shown.generation), UInt64(outlet), source, destination,
+  ])
+  return true
+}
 func exact_session_back(_ session: UnsafeMutableRawPointer?) -> Bool { true }
 func exact_snapshot_entries(
   _ raw: UnsafeMutableRawPointer?, _ count: UnsafeMutablePointer<Int>
@@ -100,6 +125,7 @@ func exact_snapshot_entries(
 }
 
 final class FakeSideTextStore {
+  var traversals: [[UInt64]] = []
   var texts: [UInt64: String] = [:]
 }
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
@@ -144,6 +170,10 @@ final class Snapshot {
   var kids: [UInt32: [UInt32]] = [:]
   var names: [UInt32: String] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  func parent(_ id: UInt32) -> Int {
+    kids.first { $0.value.contains(id) }.map { Int($0.key) } ?? -1
+  }
+  func font(_ id: UInt32) -> Float? { nil }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func text(_ id: UInt32) -> String { "" }
@@ -152,6 +182,7 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .label: return names[id].map { _ in ExactSceneLabel() } as? T
     case .chrome: return chromes[id] as? T
     case .chromeitem: return chromeItems[id] as? T
     default: return nil
@@ -159,7 +190,7 @@ final class Snapshot {
   }
 }
 
-@MainActor func resizingColumns(_ view: SessionView) -> Bool { view.resizingWindow }
+@MainActor func publishesLayout(_ view: SessionView) -> Bool { view.publishingLayout }
 @MainActor func chromeReadoutCacheEnabled(_ cache: ChromeBarCache) -> Bool { true }
 @MainActor func chromeReadoutRoute(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> UInt32?
 {
@@ -170,16 +201,31 @@ final class Snapshot {
 func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewController) {
   guard let menu = host.menu, controller === host.controllers[2] else { return }
   let item = controller.navigationItem
-  item.leftBarButtonItems = [menu] + (item.leftBarButtonItems ?? []).filter { $0 !== menu }
+  if !item.leadingItemGroups.isEmpty {
+    let groups = item.leadingItemGroups
+    item.leadingItemGroups =
+      groups.filter { $0.barButtonItems.contains(menu) }
+      + groups.filter { !$0.barButtonItems.contains(menu) }
+    return
+  }
+  let prior = host.replacesLeadingItems ? [] : item.leftBarButtonItems ?? []
+  item.leftBarButtonItems = [menu] + prior.filter { $0 !== menu }
 }
 
 @MainActor func usesOwnerViewport(_ host: SessionView) -> Bool { host.ownerViewport }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
+@MainActor func prepareFirstBar(_ host: SessionView) { host.firstBars += 1 }
+
 final class SessionView: UIView {
-  var resizingWindow = false
+  var firstBars = 0
+  var sheetStack: UINavigationController?
+  var publishingLayout = false
   func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }
   var ownerViewport = false
   var viewport = CGSize.zero
+  var placedViewport = CGSize.zero
+  var replacesLeadingItems = false
   var menu: UIBarButtonItem?
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
@@ -198,16 +244,27 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
 
   func take() {}
   var posts = 0
-  func runPosted() { posts += 1 }
+  var operationWork = [String: Int]()
+  var navigationTrace = [[String: Any]]()
+  let hostWitness = Witness()
+  var backSink: ((UInt32) -> Void)?
+  var usesBackGuards = true
+  var inspectorGuarded = false
+  var cleared = 0
+  var complete: ((Bool) -> Void)?
+  func runPosted(completion: ((Bool) -> Void)? = nil) {
+    posts += 1
+    complete = completion
+  }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) {}
   func worked(_ name: String, _ id: UInt32) {}
-  var rotatingFrom: CGSize?
   var viewportCover = true
   var placed: (UIView, CGRect)?
   var placementReads = 0
@@ -245,7 +302,17 @@ func gestureScrollAxes(_: UIScrollView) -> UInt32 { 0 }
   (nav as? PopNav)?.edgeRestored = true
 }
 
+@MainActor func makeSystemBarStack(_ host: SessionView, _: UInt32) -> UINavigationController? {
+  host.sheetStack
+}
+
 private final class PopNav: UINavigationController {
+  var pushedRoot = false
+  override func pushViewController(_ controller: UIViewController, animated: Bool) {
+    if viewControllers.isEmpty && !animated { pushedRoot = true }
+    super.pushViewController(controller, animated: animated)
+  }
+
   var edgeRestored = false
   var transition: BackTransition?
   override var transitionCoordinator: UIViewControllerTransitionCoordinator? { transition }
@@ -263,13 +330,50 @@ private final class PopNav: UINavigationController {
   }
 }
 
+@MainActor func inspectorGuardsDetail(_ session: SessionView, _: UINavigationController) -> Bool {
+  session.inspectorGuarded
+}
+
+final class SceneNativeViewContainer: UIView {
+  weak var session: SessionView?
+  let nonce: UInt64 = 1
+  let nodeId: UInt32 = 23
+  let shown = true
+  let instance: UIView = HistoryView()
+}
+
+private final class HistoryView: UIView, ExactNavigationHistory {
+  @objc dynamic var hasHistory = true
+  var navigationBack: ExactNavigationBack { .init(self, canGoBack: \.hasHistory) { _ in } }
+}
+
+private final class GuardSpy: GuardedNavigationController {
+  var exposedPop = false
+  override func updatePopGuard() {
+    if topViewController?.navigationItem.allowsPopGesture == true { exposedPop = true }
+    super.updatePopGuard()
+  }
+}
+
 private final class SpyNav: UINavigationController {
+  var largeAtInstall = false
+  override func setViewControllers(_ stack: [UIViewController], animated: Bool) {
+    largeAtInstall =
+      navigationBar.prefersLargeTitles
+      && stack.last?.navigationItem.largeTitleDisplayMode == .always
+    super.setViewControllers(stack, animated: animated)
+  }
+
+  var largeAtPush = false
+  var leadingAtPush: [UIBarButtonItem] = []
   var itemsAtPush: Int = -1
   var trailingItemAtPush: UIBarButtonItem?
   var hidesBackAtPush = false
   var leadingDisabledBackAtPush = false
   override func pushViewController(_ viewController: UIViewController, animated: Bool) {
     let item = viewController.navigationItem
+    largeAtPush = navigationBar.prefersLargeTitles && item.largeTitleDisplayMode == .always
+    leadingAtPush = item.leftBarButtonItems ?? []
     itemsAtPush = item.rightBarButtonItems?.count ?? 0
     trailingItemAtPush = item.rightBarButtonItems?.first
     hidesBackAtPush = item.hidesBackButton
@@ -310,6 +414,134 @@ struct PrePushAndInsetProbeMain {
     snap.names[20] = "Detail"
     host.snapshot = snap
 
+    do {
+      let session = SessionView()
+      let nav = GuardSpy(outlet: detail.outlet)
+      let page = UIViewController()
+      nav.setViewControllers([UIViewController(), page], animated: false)
+      session.controllers[detail.visit] = page
+      session.entryByNode[detail.node] = detail
+      let box = SceneNativeViewContainer(frame: window.bounds)
+      box.session = session
+      box.addSubview(box.instance)
+      box.semanticContentAttribute = .forceRightToLeft
+      session.views[box.nodeId] = box
+      session.snapshot = Snapshot()
+      session.snapshot?.kids[detail.node] = [box.nodeId]
+
+      session.usesBackGuards = false
+      configureWidgetBack(box)
+      check(box.gestureRecognizers?.first == nil, "inactive Back attached a widget gesture")
+      session.usesBackGuards = true
+      configureWidgetBack(box)
+      let edge = box.gestureRecognizers?.first as? UIScreenEdgePanGestureRecognizer
+      check(edge?.edges == .right, "a right-to-left widget missed the leading edge")
+      let item = page.navigationItem
+      let widget = item.routeBackAction?.identifier
+      check(widget != nil, "the widget did not take Back")
+      func checkOwner(_ enabled: Bool, _ step: String) {
+        refreshWidgetBackOwners(session, [box.nodeId])
+        check(item.routeBackAction?.identifier == (enabled ? widget : nil), step)
+      }
+      box.isUserInteractionEnabled = false
+      checkOwner(false, "a disabled widget held Back")
+      box.isUserInteractionEnabled = true
+      checkOwner(true, "an enabled widget missed Back")
+      box.frame = .zero
+      checkOwner(false, "an empty widget held Back")
+      box.frame = window.bounds
+      checkOwner(true, "a resized widget missed Back")
+
+      nav.exposedPop = false
+      var held = detail
+      held.back_guarded = 1
+      session.entryByNode[detail.node] = held
+      session.updateBackGuard(held)
+      check(item.routeBackAction?.identifier != widget, "the widget kept guarded Back")
+      session.entryByNode[detail.node] = detail
+      session.updateBackGuard(detail)
+      check(item.routeBackAction?.identifier == widget, "the guard did not return widget Back")
+      session.inspectorGuarded = true
+      session.updateBackGuard(detail)
+      check(item.routeBackAction?.identifier != widget, "the widget bypassed the inspector guard")
+      session.inspectorGuarded = false
+      session.updateBackGuard(detail)
+      check(item.routeBackAction?.identifier == widget, "the inspector kept Back")
+      session.entryByNode[detail.node] = held
+      retireWidgetBack(box)
+      check(!nav.exposedPop, "switching guards exposed the route pop gesture")
+    }
+
+    for large in [false, true] {
+      let session = SessionView(frame: host.bounds)
+      let nav = SpyNav()
+      session.navigation[100] = nav
+      let scene = Snapshot()
+      scene.entries = [home, detail]
+      scene.names[20] = "Places"
+      scene.chromes[10] = ExactSceneChrome(node: 10)
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_mode: large ? 1 : 0)
+      session.snapshot = scene
+      try! session.presentEntries()
+      check(nav.viewControllers.count == 2, "missing restored history")
+      check(session.firstBars == 0, "a later placement asked for the first bar again")
+      check(nav.largeAtInstall == large, "restored title was configured after installation")
+
+      let next = SpyNav(rootViewController: UIViewController())
+      next.setNavigationBarHidden(true, animated: false)
+      session.navigation[100] = next
+      session.pushWithChrome(UIViewController(), detail, on: next)
+      check(next.largeAtPush == large, "pushed title was configured after the transition began")
+    }
+
+    do {
+      let session = SessionView(frame: host.bounds)
+      let presenter = UIViewController()
+      let sheetWindow = UIWindow(frame: window.bounds)
+      sheetWindow.rootViewController = presenter
+      sheetWindow.isHidden = false
+      presenter.view.addSubview(session)
+      let scene = Snapshot()
+      var sheet = detail
+      sheet.presentation = ScenePresentation.sheet.rawValue
+      sheet.modal_group = 5
+      scene.entries = [home, sheet]
+      scene.names[20] = "Places"
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_mode: 1)
+      session.snapshot = scene
+      let stack = PopNav()
+      session.entryByNode = [home.node: home, sheet.node: sheet]
+      check(!session.awaitingSheetBounds(home.node), "discarded the window overlap")
+      check(session.awaitingSheetBounds(sheet.node), "sheet borrowed the window overlap")
+      session.modals.reportedBounds[5] = CGSize(width: 375, height: 525)
+      check(!session.awaitingSheetBounds(sheet.node), "ignored reported sheet bounds")
+      session.modals.reportedBounds[5] = nil
+      session.sheetStack = stack
+      try! session.presentEntries()
+      check(session.firstBars == 1, "the first placement asked for no bar")
+      check(stack.pushedRoot, "a fresh sheet replaced its first controller")
+      presenter.dismiss(animated: false)
+      sheetWindow.isHidden = true
+      session.removeFromSuperview()
+
+      let page = UIViewController()
+      session.controllers[sheet.visit] = page
+      let nav = PopNav(rootViewController: page)
+      nav.modalPresentationStyle = .pageSheet
+      session.modals.navigation[5] = nav
+      nav.view.setNeedsLayout()
+      nav.barNeedsLayout = true
+      session.applyModalChrome()
+      check(nav.barNeedsLayout, "sheet laid out at the provisional window size")
+      check(nav.navigationBar.prefersLargeTitles, "missing sheet large title")
+      window.addSubview(nav.view)
+      nav.view.setNeedsLayout()
+      nav.barNeedsLayout = true
+      session.applyModalChrome()
+      check(!nav.barNeedsLayout, "attached sheet skipped bar layout")
+      nav.view.removeFromSuperview()
+    }
+
     if #available(iOS 17, *) {
       // The initial push uses UIKit's guide before the host binds the hidden bar.
       final class SplitWindow: UIWindow {
@@ -320,7 +552,7 @@ struct PrePushAndInsetProbeMain {
         window.traitOverrides.horizontalSizeClass = .regular
         let session = SessionView(frame: CGRect(x: 0, y: 24, width: 1024, height: 724))
         session.traitOverrides.horizontalSizeClass = .regular
-        session.resizingWindow = resizing
+        session.publishingLayout = resizing
         window.addSubview(session)
         session.viewportCover = false
         session.snapshot = Snapshot()
@@ -366,7 +598,7 @@ struct PrePushAndInsetProbeMain {
       session.addSubview(page.view)
       session.controllers[2] = page
       check(session.nativeContentRect?.width == 519, "fixed detail lost its trailing inset")
-      session.resizingWindow = true
+      session.publishingLayout = true
       check(session.nativeContentRect?.width == 594, "detail clipping reduced the window width")
       check(session.nativeContentRect?.minY == 20, "window lost the bar inset")
     }
@@ -383,9 +615,16 @@ struct PrePushAndInsetProbeMain {
     host.navigation[100] = spyNav
     spyNav.view.layoutIfNeeded()
 
+    let options = UIBarButtonItem(title: "Options", menu: UIMenu(children: []))
+    host.menu = options
+    host.replacesLeadingItems = true
     snap.header.revision = 2
     snap.entries = [home, detail]
     try! host.presentEntries(animatePush: true)
+    check(
+      spyNav.leadingAtPush.first?.isEnabled == false
+        && spyNav.leadingAtPush.dropFirst().first === options,
+      "the first push must keep Back ahead of the module menu")
     check(
       spyNav.itemsAtPush == 1,
       "pushAnimated must install destination bar items before pushViewController (got \(spyNav.itemsAtPush))"
@@ -430,10 +669,11 @@ struct PrePushAndInsetProbeMain {
         node: 28, route: 20, header: 25, ordinal: 0, flags: chromeReadoutFlag)
       let status = UILabel()
       session.views[28] = status
+      scene.names[22] = "Return"
       scene.nodes[22] = ExactSceneNode(node: 22, flags: SceneFlag.disabled)
+      let edge = nav.interactivePopGestureRecognizer!
+      let stock = edge.delegate
       func canSwipe() -> Bool {
-        nav.updatePopGuard()
-        guard let edge = nav.interactivePopGestureRecognizer else { return true }
         return edge.delegate?.gestureRecognizerShouldBegin?(edge) != false
       }
       session.applyNavigationChrome(changed: true, coverage: [])
@@ -442,6 +682,19 @@ struct PrePushAndInsetProbeMain {
       scene.nodes[22]?.flags = 0
       session.applyNavigationChrome(changed: false, coverage: [], gates: [22])
       check(canSwipe(), "an enabled Back button blocked a swipe")
+      let original = item.leftBarButtonItems!
+      item.leadingItemGroups = original.map {
+        UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil)
+      }
+      check(canSwipe(), "grouped Back blocked a swipe")
+      original[0].isEnabled = false
+      check(!canSwipe(), "disabled grouped Back allowed a swipe")
+      original[0].isEnabled = true
+      session.notifyNavigationObservers(page)
+      check(
+        item.leadingItemGroups.first?.barButtonItems.first === original[0]
+          && item.leadingItemGroups.count == original.count, "moving Back flattened groups")
+      item.leftBarButtonItems = original
       var guarded = 0
       let action = UIAction { _ in guarded += 1 }
       item.routeBackAction = action
@@ -463,6 +716,14 @@ struct PrePushAndInsetProbeMain {
       scene.nodes[22]?.flags = SceneFlag.disabled
       session.applyNavigationChrome(changed: false, coverage: [], gates: [22])
       check(item.routeBackAction === action, "a button rebuild discarded the Back guard")
+      item.routeBackAction = nil
+      check(edge.delegate !== stock, "disabled Back did not own its swipe")
+      nav.updatePopGuard()
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_weight: 500)
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      check(
+        !item.hidesBackButton && edge.delegate === stock,
+        "removing disabled Back kept UIKit's swipe blocked")
     }
 
     func nextMainTurn() async {
@@ -470,6 +731,63 @@ struct PrePushAndInsetProbeMain {
         DispatchQueue.main.async { next.resume() }
       }
     }
+    enum HistoryCase: CaseIterable { case selected, stale, guarded, dropped, sink }
+    for selection in HistoryCase.allCases {
+      let session = SessionView()
+      let scene = Snapshot()
+      let library = UIViewController()
+      let card = UIViewController()
+      let nav = PopNav(rootViewController: library)
+      session.navigation[100] = nav
+      session.session = scene.raw
+      session.snapshot = scene
+      session.controllers = [1: library, 2: UIViewController(), 3: card]
+      scene.entries = [home, detail, ExactSceneEntry(visit: 3, node: 30, outlet: 100)]
+      var deliveries: [UInt32] = []
+      if selection == .sink { session.backSink = { deliveries.append($0) } }
+      scene.chromes[10] = ExactSceneChrome(node: 10, bar: 2)
+      scene.chromes[30] = ExactSceneChrome(node: 30, bar: 1)
+      if selection == .guarded { scene.entries[1].back_guarded = 1 }
+      let change = BackTransition(from: card, to: library, interactive: false)
+      nav.transition = change
+      session.navigationController(nav, willShow: library, animated: true)
+      check(session.posts == 0, "history posted before UIKit completed")
+      if selection == .stale {
+        scene.header.revision += 1
+        session.applyNavigationChrome(changed: true, coverage: [])
+        check(nav.isNavigationBarHidden, "publication undid the history destination bar")
+      }
+      change.complete()
+      nav.transition = nil
+      session.navigationController(nav, didShow: library, animated: true)
+      session.navigationController(nav, didShow: library, animated: true)
+      if selection == .sink {
+        check(deliveries == [100] && session.posts == 0, "history bypassed the Back sink")
+        continue
+      }
+      if selection == .selected {
+        check(session.hostWitness.posts == 1, "resident missed the traversal")
+        check(session.navigationTrace.count == 1, "development missed the traversal")
+        scene.entries = [home]
+      }
+      // A successful run can drop its input and leave the last publication unchanged.
+      session.complete?(true)
+      if selection == .dropped {
+        check(session.cleared == 1, "dropped history retained a bar choice")
+      }
+      let expected: [[UInt64]] =
+        selection == .selected || selection == .dropped ? [[7, 1, 1, 100, 3, 1]] : []
+      check(
+        scene.sideTexts.traversals == expected && session.posts == expected.count,
+        "history delivered the wrong traversal for \(selection)")
+      if selection == .selected {
+        check(
+          session.cleared == 0 && nav.topViewController === library, "accepted history rolled back")
+      } else {
+        check(nav.topViewController === card, "rejected history did not restore the current page")
+      }
+    }
+
     func checkNativeBack(
       interactive: Bool, switchTab: Bool, rootHidden: Bool, cancel: Bool = false,
       publish: Bool = true, retry: Bool = false, present: Bool = false, removeChrome: Bool = false,
@@ -525,7 +843,7 @@ struct PrePushAndInsetProbeMain {
         if cancel && !replace { nav.setViewControllers([page, leaving], animated: false) }
       }
       nav.edgeRestored = false
-      change.completions.forEach { $0(change) }
+      change.complete()
       nav.transition = nil
       // Delay the scene revision until both delegate callbacks have run.
       session.navigationController(nav, didShow: cancel ? leaving : page, animated: true)
@@ -607,7 +925,7 @@ struct PrePushAndInsetProbeMain {
       if replaceModal { nav.setViewControllers([UIViewController()], animated: false) }
       change.isCancelled = true
       change.changes.forEach { $0(change) }
-      change.completions.forEach { $0(change) }
+      change.complete()
       nav.transition = nil
       await nextMainTurn()
       check(
@@ -644,7 +962,7 @@ struct PrePushAndInsetProbeMain {
       replaced.setViewControllers([UIViewController()], animated: false)
       change.isCancelled = cancel
       change.changes.forEach { $0(change) }
-      change.completions.forEach { $0(change) }
+      change.complete()
       nav.transition = nil
       modal.transition = nil
       await nextMainTurn()
@@ -762,52 +1080,42 @@ struct PrePushAndInsetProbeMain {
     // UIKit has the new bounds before the scene receives the window sample.
     let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
     let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
-    for (old, next) in [(portrait, landscape), (landscape, portrait)] {
-      host.rotatingFrom = old.size
-      host.placed = (host, old)
-      host.frame = next
-      host.layoutEntries()
-      // A status bar update can lay out the old placement again.
-      host.layoutEntries()
-      check(altNav.view.frame == next, "rotation combined two different window sizes")
-      check(tab1Root.view.bounds.size == next.size, "rotation delivered an intermediate page")
-
-      // Only the root that filled both old axes follows the window.
-      let partial = CGRect(x: 0, y: 0, width: old.width, height: 160)
-      host.placed = (host, partial)
-      host.layoutEntries()
-      check(altNav.view.frame == partial.intersection(next), "rotation expanded a partial outlet")
-
-      host.rotatingFrom = nil
-      host.placed = (host, old)
-      host.layoutEntries()
-      check(altNav.view.frame == old.intersection(next), "new placement lost to the window")
-    }
-
     let closed = CGRect(x: 0, y: 0, width: 466, height: 678)
     let open = CGRect(x: 0, y: 0, width: 951, height: 669)
-    for (old, next) in [(closed, open), (open, closed)] {
+    for (old, next) in [
+      (portrait, landscape), (landscape, portrait), (closed, open), (open, closed),
+    ] {
       host.viewport = old.size
+      host.placedViewport = old.size
       host.frame = next
       host.placed = (host, old)
       host.ownerViewport = false
       host.layoutEntries()
-      check(altNav.view.frame == old.intersection(next), "a content viewport grew to the display")
+      check(altNav.view.frame == old.intersection(next), "a content viewport grew to the window")
       host.ownerViewport = true
       host.layoutEntries()
+      // A status bar update can lay out the old placement again.
       host.layoutEntries()
-      check(altNav.view.frame == next, "display change combined two window sizes")
-      check(tab1Root.view.bounds.size == next.size, "display change delivered an intermediate page")
+      check(altNav.view.frame == next, "a resize combined two window sizes")
+      check(tab1Root.view.bounds.size == next.size, "a resize delivered an intermediate page")
+      // Sending the window size while a revision is held leaves the mounted placement at the old size.
       host.viewport = next.size
+      host.layoutEntries()
+      host.layoutEntries()
+      check(altNav.view.frame == next, "a held revision combined two window sizes")
+      host.placedViewport = next.size
       settleWindowPlacement(host, from: old.size)
       check(altNav.view.frame == old.intersection(next), "fixed outlet kept the new window size")
+
+      // Only the root that filled both old axes follows the window.
       host.viewport = old.size
+      host.placedViewport = old.size
       let partial = CGRect(x: 0, y: 0, width: old.width, height: 160)
       host.placed = (host, partial)
       host.layoutEntries()
-      check(
-        altNav.view.frame == partial.intersection(next), "display change expanded a partial outlet")
+      check(altNav.view.frame == partial.intersection(next), "a resize expanded a partial outlet")
       host.viewport = next.size
+      host.placedViewport = next.size
       host.placed = (host, old)
       host.layoutEntries()
       check(altNav.view.frame == old.intersection(next), "resized scene lost its own placement")

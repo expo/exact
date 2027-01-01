@@ -1,16 +1,39 @@
 use super::*;
 
+macro_rules! counts {
+    () => {{
+        #[cfg(debug_assertions)]
+        {
+            &mut CoreCounters::default()
+        }
+    }};
+}
+
 #[test]
 fn resolving_a_reused_slot_leaves_the_text_pool_alone() {
     let mut session = crate::CoreSession::new(1);
     let first = session.turn(|t| t.create_text("first")).unwrap();
+    session
+        .turn(|t| t.set_string_property(first, StringProperty::Id, "one"))
+        .unwrap();
     let held = session.reader();
     let old = held.number(first).unwrap();
     session.turn(|t| t.remove(first)).unwrap();
     assert_eq!(session.reader().current(first.slot), None);
     let next = session.turn(|t| t.create_text("next")).unwrap();
     assert_eq!(next.slot, first.slot);
+    session
+        .turn(|t| t.set_string_property(next, StringProperty::NavigationKey, "two"))
+        .unwrap();
     let current = session.reader();
+    assert!(current.layout_updates_since(&held).is_none());
+    assert!(current.layout_updates_since(&current).unwrap().is_empty());
+    let mut indexed = Vec::new();
+    held.for_each_named(|row| indexed.push(row.id));
+    held.for_each_pane(|_| panic!("unexpected pane"));
+    current.for_each_named(|_| panic!("retired name"));
+    current.for_each_pane(|row| indexed.push(row.id));
+    assert_eq!(indexed, [first, next]);
     let new = current.number(next).unwrap();
     let scratch = session.texts.put(String::new()).unwrap();
     let frame = current.get(next).unwrap().frame();
@@ -18,6 +41,11 @@ fn resolving_a_reused_slot_leaves_the_text_pool_alone() {
     scratch.write(|_| {
         assert_eq!(session.reader_frame(next), Some(frame));
         assert_eq!(session.reader_frame(first), None);
+        assert_eq!(
+            session.with_row(first, |_| panic!("retired slot")),
+            None::<()>
+        );
+        assert_eq!(session.with_row(next, |row| row.number), Some(new));
         assert!(session.scene.visible(next));
         assert!(!session.scene.visible(first));
         assert_eq!(held.resolve(old), Some(first));
@@ -55,13 +83,7 @@ fn inspecting_a_scene_row_does_not_retain_its_fields() {
 fn changing_one_sparse_page_keeps_ranks_in_its_siblings() {
     let mut tree = Tree::default();
     let mut set = |slot, value| {
-        tree.set(
-            slot,
-            value,
-            #[cfg(debug_assertions)]
-            &mut CoreCounters::default(),
-        )
-        .unwrap();
+        tree.set(slot, value, counts!()).unwrap();
         tree.clone()
     };
     for slot in [0, 15, 16, 255, 256, 4095] {
@@ -153,15 +175,8 @@ fn removing_the_last_node_asks_for_no_page() {
     assert!(both.get(b).is_some() && both.get(c).is_some());
     // Removing what no page holds changes nothing and asks for nothing.
     let mut tree = Tree::<u32>::default();
-    #[cfg(debug_assertions)]
-    let mut counts = CoreCounters::default();
     tree.pool.refuse_page();
-    let removed = tree.set(
-        7,
-        None,
-        #[cfg(debug_assertions)]
-        &mut counts,
-    );
+    let removed = tree.set(7, None, counts!());
     assert_eq!((removed, tree.len()), (Ok(()), 0));
     assert_eq!(tree.pool.allocated_slots(), 0);
 }
@@ -169,14 +184,7 @@ fn removing_the_last_node_asks_for_no_page() {
 #[test]
 fn refusing_a_higher_slot_preserves_the_root_and_the_snapshot() {
     let mut tree = Tree::default();
-    let set = |tree: &mut Tree<u32>, slot, value| {
-        tree.set(
-            slot,
-            value,
-            #[cfg(debug_assertions)]
-            &mut CoreCounters::default(),
-        )
-    };
+    let set = |tree: &mut Tree<u32>, slot, value| tree.set(slot, value, counts!());
     set(&mut tree, 15, Some(7)).unwrap();
     assert_eq!(tree.pool.allocated_slots(), 1);
     let snapshot = tree.clone();
@@ -216,14 +224,7 @@ fn refusing_a_higher_slot_preserves_the_root_and_the_snapshot() {
 #[test]
 fn scene_directories_refuse_slots_above_the_last_leaf() {
     let mut tree = Tree::default();
-    let set = |tree: &mut Tree<u32>, slot| {
-        tree.set(
-            slot,
-            Some(slot),
-            #[cfg(debug_assertions)]
-            &mut CoreCounters::default(),
-        )
-    };
+    let set = |tree: &mut Tree<u32>, slot| tree.set(slot, Some(slot), counts!());
     set(&mut tree, 0).unwrap();
     set(&mut tree, 0).unwrap();
     assert_eq!(tree.pool.allocated_slots(), 1);
@@ -236,12 +237,7 @@ fn scene_directories_refuse_slots_above_the_last_leaf() {
         for invalid in [SLOT_LIMIT, 1 << 28, u32::MAX] {
             assert_eq!(set(&mut tree, invalid), Err(CoreFault::OutOfBounds));
             let row = tree.values.put(invalid).unwrap();
-            let result = tree.set_handle(
-                invalid,
-                Some(row),
-                #[cfg(debug_assertions)]
-                &mut CoreCounters::default(),
-            );
+            let result = tree.set_handle(invalid, Some(row), counts!());
             assert_eq!(result, Err(CoreFault::OutOfBounds));
             assert_eq!((tree.get(invalid), tree.rank(invalid)), (None, tree.len()));
             assert_eq!(retained.len(), previous);
@@ -689,4 +685,54 @@ fn removal_checks_only_its_own_pages_after_acknowledgement() {
     session.release_records();
     assert!(session.nodes.rows.get(id.slot).is_none());
     assert!(session.nodes.rows.get(other).is_some());
+}
+
+/// A row leaves the updated ones only if the pair is all that changed since the last revision.
+#[test]
+fn a_moved_row_changed_nothing_but_its_pair() {
+    const FIELD: u16 = 9;
+    let mut s = crate::CoreSession::new(1);
+    let ids = s
+        .turn(|t| {
+            let ids = (0..8)
+                .map(|_| t.create_text("a"))
+                .collect::<Result<Vec<_>, _>>()?;
+            for &id in &ids {
+                t.set_style_choice_pair(id, FIELD, [1, 2])?;
+                t.set_style_choice_pair(id, 4, [7, 7])?;
+                t.set_style_choice(id, FIELD, 3)?;
+            }
+            t.clear_style_choice_pair(ids[6], FIELD)?;
+            t.set_string_property(ids[7], StringProperty::NavigationKey, "key")?;
+            Ok(ids)
+        })
+        .unwrap();
+    let epoch = s.take_revision().unwrap().epoch;
+    s.acknowledge(epoch).unwrap();
+    // The two turns compose into one change.
+    for pair in [[3, 4], [5, 6]] {
+        s.turn(|t| {
+            for &id in &ids {
+                t.set_style_choice_pair(id, FIELD, pair)?;
+            }
+            t.set_text(ids[1], "b")?;
+            t.set_style_choice_pair(ids[2], 4, [7, 8])?;
+            t.set_style_choice(ids[3], FIELD, 4)?;
+            t.set_role(ids[4], Some(2))?;
+            t.clear_style_choice_pair(ids[5], 4)
+        })
+        .unwrap();
+    }
+    let whole = s.pending_change().unwrap();
+    assert!(whole.moved.is_empty());
+    assert_eq!(whole.updated.len(), ids.len());
+    let change = s.pending_change_moving(Some(FIELD)).unwrap();
+    let moved = Moved {
+        id: ids[0],
+        number: whole.updated[0].number,
+        from: [1, 2],
+        to: [5, 6],
+    };
+    assert_eq!(change.moved, [moved]);
+    assert_eq!(change.updated, whole.updated[1..]);
 }

@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
+@MainActor private func refreshEnteredHover<T>(_: T, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
 private func cssPolicy(_ view: UIView) -> (SessionView, UInt32)? {
@@ -35,6 +37,12 @@ func cssCanTraverse(_ view: UIView) -> Bool {
   let effect: ExactSceneEffect? = s.row(id, .effect)
   return effect?.interactive == 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0
 }
+/// UIKit disables a pointer-events="none" ancestor, but an enabled editor inside it takes hits.
+func admitsFocus(_ view: UIView) -> Bool {
+  if view.isUserInteractionEnabled { return !view.isHidden }
+  guard let (host, id) = cssPolicy(view), host.views[id] === view else { return false }
+  return cssCanTraverse(view) && !(view is UITextInput)
+}
 func cssCanReceive(_ view: UIView) -> Bool {
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else { return true }
   guard let node = s.node(id) else { return false }
@@ -46,6 +54,18 @@ func cssCanReceive(_ view: UIView) -> Bool {
   }
   return !s.inert(id)
 }
+/// UIKit gives a pressable box no look, so it fades while it is disabled unless its author drew
+/// that state.
+func drawnAlpha(_ node: ExactSceneNode, _ effect: ExactSceneEffect?) -> CGFloat {
+  let opacity = effect?.opacity ?? 1
+  let disabled = node.kind == SceneKind.pressable.rawValue && node.flags & SceneFlag.disabled != 0
+  return CGFloat(disabled && opacity == 1 && effect?.disabled_styled != 1 ? 0.45 : opacity)
+}
+
+@MainActor func drawnAlpha(_ node: ExactSceneNode, on host: SessionView) -> CGFloat {
+  drawnAlpha(node, host.snapshot?.row(node.node, .effect))
+}
+
 extension SessionView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     for id in touched.union(gates) { applyNativeAppearance(id, gated: gates.contains(id)) }
@@ -53,12 +73,13 @@ extension SessionView {
 
   func applyNativeAppearance(_ id: UInt32, gated: Bool = false) {
     guard let s = snapshot, let n = s.node(id) else { return }
+    if gated { refreshEnteredHover(self, id) }
     let r: ExactSceneEffect? = s.row(id, .effect)
-    let alpha = CGFloat(r?.opacity ?? 1)
+    let alpha = drawnAlpha(n, r)
     if let view = views[id] {
       if view.alpha != alpha { view.alpha = alpha }
       if !nativeSearchField(view) && !(gated && r == nil) {
-        let interactive = r?.interactive != 0
+        let interactive = r?.interactive != 0 && !scanDisabled(self, id, view)
         #if HOVER
           let enabled =
             interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0
@@ -72,9 +93,13 @@ extension SessionView {
         applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
     }
-    if let layer = layers[id], layer.opacity != Float(alpha) { layer.opacity = Float(alpha) }
+    if let layer = layers[id], layer.opacity != Float(alpha), !groupedPaint(self, id) {
+      layer.opacity = Float(alpha)
+    }
     for shadow in outerShadowLayers(self, id) where shadow.opacity != Float(alpha) {
       shadow.opacity = Float(alpha)
     }
   }
 }
+
+@_transparent private func groupedPaint<T>(_: T, _: UInt32) -> Bool { false }

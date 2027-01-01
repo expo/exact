@@ -6,16 +6,79 @@
 //! one pixel frame, and the control the keys are on shown with ink and ground swapped.
 
 use crate::font;
-use crate::frame::{faded, inner, pixel, Clip, Frame, Grid, Picture, Radii, Rect, SQUARE};
+use crate::frame::{faded, inner, pixel, Clip, Frame, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
 use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
-use exact_scene::text::WhiteSpace::{self, Nowrap, Pre};
+use exact_scene::scroll_rows::ScrollRows;
+use exact_scene::text::{
+    line_offer,
+    WhiteSpace::{Nowrap, Pre},
+};
 use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, PaintOrder};
 use exact_scene::{Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
+#[cfg(feature = "artwork")]
+pub(crate) mod artwork;
+#[cfg(feature = "dialogs")]
+mod card;
+mod extent;
+mod face;
+#[cfg(feature = "native-fields")]
+mod fields;
+mod fixed;
+mod inline;
+mod native;
+mod palette;
+pub use inline::{fill_inline, Run};
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+pub use palette::LineLook;
+pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
+#[cfg(feature = "pages")]
+mod pages;
+#[cfg(feature = "poses")]
+mod posed;
+#[cfg(feature = "slider")]
+mod slider;
+mod solid;
+#[cfg(feature = "toggles")]
+mod toggles;
+#[cfg(feature = "desktop-video")]
+mod video;
+#[cfg(feature = "video-feed")]
+pub use video::video_key;
+#[cfg(feature = "video-feed")]
+pub(crate) use video::video_keys;
+#[cfg(feature = "desktop-video")]
+pub use video::VideoBox;
+mod words;
+use face::{destination, face};
+#[cfg(feature = "native-fields")]
+pub use fields::{bullets, field_content};
+#[cfg(feature = "glass")]
+pub use native::Glass;
+#[cfg(feature = "desktop")]
+pub(crate) use native::Scoped;
+pub use native::{Label, Native};
 pub use offsets::Effects;
+#[cfg(feature = "pages")]
+pub use pages::PageBox;
+#[cfg(feature = "poses")]
+pub use posed::Pose;
+#[cfg(feature = "slider")]
+pub(crate) use slider::slider_track;
+#[cfg(feature = "slider")]
+pub use slider::Suggestions;
+#[cfg(feature = "drawn-elsewhere")]
+use solid::hide;
+use solid::{boxed, corners, has_own_box, solid};
+pub(crate) use words::field_value;
+#[cfg(test)]
+use words::wrapped_for_paint;
+pub use words::{button_symbol, label, named_apart, read_apart, single_caption};
+use words::{field_tail, lines, text_scale};
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
 pub const GROUND: u32 = 0xffff_ffff;
@@ -23,10 +86,24 @@ pub const INK: u32 = 0x0000_00ff;
 pub const DISABLED_GROUND: u32 = 0xcccc_ccff;
 pub const DISABLED_INK: u32 = 0x9999_99ff;
 /// The wash an open dialog puts over what is behind it.
-pub const SCRIM: u32 = 0xffff_ffbf;
+pub const SCRIM: u32 = if cfg!(feature = "dialogs") {
+    0x0000_004d
+} else {
+    0xffff_ffbf
+};
 /// The corner a control's own frame is drawn with, and the gap inside a field's frame.
 const CONTROL_RADII: Radii = [(3, 3); 4];
 const FIELD_PAD: i32 = 3;
+
+pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
+    matches!(kind, Kind::Text | Kind::Box)
+        && meta.is_some_and(|m| m.has_press || cfg!(feature = "text-links") && m.href.is_some())
+}
+
+#[cfg(feature = "app-surfaces")]
+pub(crate) fn canvas_source(node: u32, generation: u32) -> String {
+    format!("\0canvas/{node}/{generation}")
+}
 
 /// A node that a key can reach, where the frame shows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,21 +115,121 @@ pub struct Control {
     pub clip: Rect,
     /// Pointer input skips this control even when the keyboard can reach it.
     pub pointer_ignored: bool,
+    #[cfg(feature = "pointing")]
+    pub(crate) cover_only: bool,
 }
 
-/// A scrolling box: its port on the display, and its content's height and painted offset.
+impl Control {
+    fn new(node: u32, rect: Rect, clip: Rect, pointer_ignored: bool) -> Self {
+        Self {
+            node,
+            rect,
+            clip,
+            pointer_ignored,
+            #[cfg(feature = "pointing")]
+            cover_only: false,
+        }
+    }
+
+    /// Whether pointer input at a point of the frame reaches this control.
+    pub fn covers(&self, x: i32, y: i32) -> bool {
+        !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
+    }
+}
+
+/// A scrolling box: its port on the display, and its content's size and painted offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroller {
     pub node: u32,
     pub port: Rect,
     pub content: f32,
     pub offset: f32,
+    /// The width of the content and the offset across it.
+    #[cfg(feature = "pointing")]
+    pub width: f32,
+    #[cfg(feature = "pointing")]
+    pub across: f32,
+}
+
+/// Whether the box of `id` changes under a pointer, with the keyboard's focus or while pressed. A
+/// native control then draws the box, and the canvas leaves it out.
+pub(crate) fn hover_paints(
+    scene: &Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+    id: u32,
+) -> bool {
+    use exact_scene::motion::hover_flag::{HAS_INK, INK_SIDE_SHIFT};
+    let hover = scene.row::<exact_scene::HoverFeedback>(id);
+    let held = companion
+        .held(id)
+        .map_or(0, |h| h.focus.flags | h.press.flags);
+    let flags = hover.map_or(0, |(row, _)| row.flags) | held;
+    if flags == 0 {
+        return false;
+    }
+    let inked = flags >> INK_SIDE_SHIFT & 15;
+    let edges = scene
+        .row::<Paint>(id)
+        .map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
+    flags & !(HAS_INK | 15 << INK_SIDE_SHIFT) != 0
+        || (0..4).any(|side| inked & 1 << side != 0 && edges[side] > 0.)
 }
 
 pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
         .map_or(0., |(extent, _)| (extent.height - owner.height).max(0.))
+}
+
+pub(crate) fn scroll_width(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
+    scene
+        .row::<exact_scene::ScrollExtent>(owner.node)
+        .map_or(0., |(extent, _)| (extent.width - owner.width).max(0.))
+}
+
+/// Change a distance from the left edge of the content into one from its start, or back. Content
+/// that continues to the left starts at the right edge.
+pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f32 {
+    if owner.flags & flag::LAYOUTRTL != 0 {
+        most - across
+    } else {
+        across
+    }
+}
+
+/// What takes input, by its index in the lists of [`Painted`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Target {
+    Control(usize),
+    Scroller(usize),
+    #[cfg(all(feature = "places", feature = "poses"))]
+    Place(usize),
+    #[cfg(feature = "toggles")]
+    Label(usize),
+    #[cfg(feature = "pointing")]
+    Hover(usize),
+    #[cfg(feature = "pointer-events")]
+    Pointer(usize),
+}
+
+/// The upper left corner of a box, and the pose that the frame shows it in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Corner {
+    at: (i32, i32),
+    #[cfg(feature = "poses")]
+    upright: Option<posed::Upright>,
+}
+
+impl Corner {
+    /// A point of the frame as a distance from this corner, without the pose, as `offsetX`
+    /// and `offsetY` give it.
+    pub fn offset(self, x: f32, y: f32) -> [f32; 2] {
+        #[cfg(feature = "poses")]
+        if let Some(upright) = self.upright {
+            return upright.offset(x, y);
+        }
+        [x - self.at.0 as f32, y - self.at.1 as f32]
+    }
 }
 
 /// One painted frame, with what input is aimed at while it is shown.
@@ -62,99 +239,129 @@ pub struct Painted {
     /// Every pressable, editable or focusable node shown that is not inert, enabled or
     /// not, in paint order: a later one is above an earlier one.
     pub controls: Vec<Control>,
+    /// Label hits share the control's action without adding a keyboard stop.
+    #[cfg(feature = "toggles")]
+    pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
+    /// What each posed box around a target lets through of it.
+    #[cfg(feature = "poses")]
+    posed: Vec<(Target, posed::Upright)>,
+    /// Hover targets and the boxes that can cover them, in paint order.
+    #[cfg(feature = "pointing")]
+    pub hovers: Vec<Control>,
+    /// Each pointer handler or cursor region and the number of controls painted before it.
+    #[cfg(feature = "pointer-events")]
+    pub pointers: Vec<(Control, usize)>,
+    /// Each element painted, when the view asks for them.
+    #[cfg(feature = "places")]
+    pub places: Vec<Control>,
+    /// The boxes that anchor open menus and players, with the part of each that shows.
+    anchors: Vec<(u32, Rect, Rect)>,
+    /// What the frame draws over the focused field.
+    #[cfg(feature = "native-fields")]
+    pub covers: Option<fields::Covers>,
+    #[cfg(feature = "pages")]
+    pub pages: Vec<PageBox>,
+    #[cfg(feature = "desktop-video")]
+    pub video: Option<VideoBox>,
+    /// The surface of the topmost dialog.
+    #[cfg(feature = "dialogs")]
+    pub card: Option<Rect>,
     /// How many scene nodes the walk painted or passed through.
     pub visited: usize,
-    rows: Option<RowRun>,
+    rows: Option<Arc<RowRun>>,
 }
 
-/// The largest distance a row's ink can reach above or below its top.
-/// The displayed hit targets already hold the individual row positions.
-#[derive(Clone, Copy, Debug)]
+/// Shared by the frames of one scroll.
+#[derive(Debug)]
 struct RowRun {
     revision: u64,
-    above: i32,
-    below: i32,
-}
-
-impl RowRun {
-    fn check(view: &View<'_>, shown: &Painted) -> Option<Self> {
-        let [port] = shown.scrollers.as_slice() else {
-            return None;
-        };
-        if view.snapshot.roots() != [port.node] || !view.companion.open_modals.is_empty() {
-            return None;
-        }
-        let root = view.snapshot.item(port.node)?;
-        if root.children.is_empty()
-            || root.children.len() != shown.controls.len()
-            || !whole(root.node.y)
-            || !whole(port.offset.round())
-        {
-            return None;
-        }
-        let mut run = Self {
-            revision: view.companion.revision,
-            above: 0,
-            below: 0,
-        };
-        for (&id, control) in root.children.iter().zip(&shown.controls) {
-            if id != control.node {
-                return None;
-            }
-            let row = view.snapshot.item(id)?;
-            let r = row.node;
-            let kind = Kind::of(r.kind)?;
-            if r.flags & (flag::SCROLLS | flag::EDITABLE) != 0
-                || kind == Kind::Text
-                || kind.drawn_by_role()
-                || !whole(r.y)
-                || !whole(r.height)
-            {
-                return None;
-            }
-            run.below = run.below.max(control.rect.h);
-            for &label in &row.children {
-                let child = view.snapshot.item(label)?;
-                let c = child.node;
-                if !child.children.is_empty()
-                    || Kind::of(c.kind)? != Kind::Text
-                    || c.flags
-                        & (flag::SCROLLS | flag::PRESSABLE | flag::FOCUSABLE | flag::EDITABLE)
-                        != 0
-                    || !whole(c.y)
-                    || !whole(c.height)
-                {
-                    return None;
-                }
-                let (_, text) = view.snapshot.row::<Text>(label)?;
-                // A line consumes at least one byte. A label can wrap below
-                // its layout box, or precede the top of its containing row.
-                let lines = i32::try_from(text.len()).ok()?.checked_add(1)?;
-                let line = font::LINE.checked_mul(text_scale(view.snapshot, label))?;
-                let top = view.companion.insets.get(&label).map_or(0, |e| pixel(e[0]));
-                let height = lines.checked_mul(i32::try_from(line).ok()?)?;
-                let reach = top.checked_add(height)?;
-                run.above = run.above.max(-(c.y as i32));
-                run.below = run
-                    .below
-                    .max((c.y as i32).checked_add(reach.max(c.height as i32))?);
-            }
-        }
-        Some(run)
-    }
-}
-
-// Integer translations commute with snapping only while the composed
-// positions (port, offset, row, label and height) stay exact in f32.
-fn whole(n: f32) -> bool {
-    n.abs() <= (1 << 21) as f32 && n.fract() == 0.
+    palette: Palette,
+    bitmap: bool,
+    rows: ScrollRows,
+    /// The control list of an earlier frame, kept for its allocation.
+    spare: Mutex<Vec<Control>>,
 }
 
 impl Painted {
+    #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+    fn cover_native(&mut self, drawn: Rect) {
+        #[cfg(feature = "native-fields")]
+        if let Some(covers) = &mut self.covers {
+            covers.add(drawn);
+        }
+        #[cfg(feature = "pages")]
+        pages::cover(&mut self.pages, drawn);
+        #[cfg(feature = "desktop-video")]
+        if let Some(video) = &mut self.video {
+            video.cover(drawn);
+        }
+    }
+
+    /// Opposite turns can have the same bounds and different hit areas.
+    #[cfg(feature = "poses")]
+    pub fn same_target_poses(&self, other: &Self, hears: impl Fn(u32) -> bool) -> bool {
+        self.target_poses(&hears).eq(other.target_poses(&hears))
+    }
+
+    #[cfg(feature = "poses")]
+    fn target_poses<'a>(
+        &'a self,
+        _hears: &'a impl Fn(u32) -> bool,
+    ) -> impl Iterator<Item = (Target, &'a posed::Upright)> + 'a {
+        self.posed.iter().filter_map(|&(target, ref pose)| {
+            // A cursor-only box can shift every later pointer index without moving a receiver.
+            #[cfg(feature = "pointer-events")]
+            if let Target::Pointer(i) = target {
+                let node = self.pointers[i].0.node;
+                return _hears(node).then_some((Target::Pointer(node as usize), pose));
+            }
+            Some((target, pose))
+        })
+    }
+
+    pub(crate) fn control_covers(&self, at: usize, x: i32, y: i32) -> bool {
+        self.controls[at].covers(x, y) && self.shows(Target::Control(at), x, y)
+    }
+
     /// This frame's input rows were verified to contain no editors.
     pub fn has_only_readonly_rows(&self) -> bool {
         self.rows.is_some()
+    }
+
+    /// Whether the posed boxes around `_target` show it at this point of the frame. In a turned
+    /// box, its rectangle holds more than what shows.
+    pub(crate) fn shows(&self, _target: Target, _x: i32, _y: i32) -> bool {
+        #[cfg(feature = "poses")]
+        for (target, upright) in &self.posed {
+            if *target == _target && !upright.contains(_x, _y) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The corner of a target whose rectangle is `rect`.
+    pub(crate) fn corner(&self, _target: Target, rect: Rect) -> Corner {
+        Corner {
+            at: (rect.x, rect.y),
+            // The innermost pose closes first.
+            #[cfg(feature = "poses")]
+            upright: self
+                .posed
+                .iter()
+                .find_map(|(target, upright)| (*target == _target).then_some(*upright)),
+        }
+    }
+
+    /// Keep the allocation of an earlier frame's control list.
+    pub(crate) fn recycle(&self, old: &mut Option<Painted>) {
+        if let (Some(run), Some(old)) = (&self.rows, old) {
+            if old.controls.capacity() <= 2 * self.controls.len() {
+                old.controls.clear();
+                *run.spare.lock().unwrap() = std::mem::take(&mut old.controls);
+            }
+        }
     }
 }
 
@@ -164,19 +371,28 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     navigation: &Navigation,
     palette: Palette,
     pixels: Vec<u32>,
-    quads: &mut Vec<Quad>,
+    quads: Option<&mut Vec<Quad>>,
     previous: Option<&Painted>,
 ) -> Painted {
-    let eligible = HARDWARE
+    let bitmap = quads.is_none();
+    let eligible = (HARDWARE || bitmap)
+        && view.pictures.is_empty()
+        && view.menus.is_none_or(|m| m.layers().next().is_none())
         && view.focus.is_none()
         && view.caret.is_none()
         && view.companion.open_modals.is_empty()
         && view.snapshot.roots().len() == 1;
+    // A projected pane has its own origin and its controls stay still as the page scrolls.
+    #[cfg(feature = "custom-sidebar")]
+    let eligible =
+        eligible && (view.sidebar_host.is_none() || view.companion.custom_sidebar().is_none());
     let reuse = previous.filter(|old| {
         eligible
-            && old
-                .rows
-                .is_some_and(|run| run.revision == view.companion.revision)
+            && old.rows.as_ref().is_some_and(|run| {
+                run.revision == view.companion.revision
+                    && run.palette == palette
+                    && run.bitmap == bitmap
+            })
             && (old.frame.width, old.frame.height) == view.size
             && old.scrollers.len() == 1
     });
@@ -188,15 +404,62 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         None,
         pixels,
         &mut |_, _, _| false,
-        Some(quads),
+        quads,
         &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
         reuse,
         None,
     );
-    if eligible && painted.rows.is_none() {
-        painted.rows = RowRun::check(view, &painted);
+    // A frame that paints only the exposed rows would miss the pages in the others.
+    #[cfg(feature = "pages")]
+    let eligible = eligible && painted.pages.is_empty();
+    // The kept rows carry their controls, but not how many lie under each of these.
+    #[cfg(feature = "pointer-events")]
+    let eligible = eligible && painted.pointers.is_empty();
+    #[cfg(feature = "pointing")]
+    let eligible = eligible && painted.hovers.is_empty();
+    #[cfg(feature = "desktop-video")]
+    let eligible = eligible && painted.video.is_none();
+    if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
+        // Kept rows move controls but cannot reconstruct inline hover and accessibility fragments.
+        #[cfg(feature = "text-links")]
+        if painted.controls.iter().any(|c| {
+            let parent = view
+                .snapshot
+                .parent(c.node)
+                .and_then(|p| view.snapshot.item(p));
+            parent.is_some_and(|p| Kind::of(p.node.kind) == Some(Kind::Text))
+        }) {
+            return painted;
+        }
+        let port = painted.scrollers[0].node;
+        let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
+        painted.rows = ScrollRows::read(view.snapshot, port, bounds).map(|rows| {
+            Arc::new(RowRun {
+                revision: view.companion.revision,
+                palette,
+                bitmap,
+                rows,
+                spare: Mutex::default(),
+            })
+        });
     }
     painted
+}
+
+/// Native host sidebar layout state shared by Linux GTK 4 (`separated: true`) and
+/// Windows Win32 (`separated: false`).
+#[cfg(feature = "custom-sidebar")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SidebarHost {
+    /// Logical pane width. Zero withdraws the pane and returns the aside to the page.
+    pub width: u32,
+    /// Logical height of the native sidebar pane (`0` falls back to `view.size.1`).
+    pub height: u32,
+    /// True when the host mounts the sidebar in a separate native container at `(0, 0)`
+    /// (GTK 4 `Paned`); false when composited into one window frame at `[0..width]` (Win32).
+    pub separated: bool,
 }
 
 /// What a frame is painted from: one applied revision and the host's presentation state.
@@ -206,6 +469,9 @@ pub struct View<'a> {
     pub menus: Option<&'a exact_core_engine::terminal_menus::Menus>,
     /// Each scroller's offset down its content, in pixels.
     pub scroll: &'a HashMap<u32, f32>,
+    /// Each scroller's offset across its content.
+    #[cfg(feature = "pointing")]
+    pub across: Option<&'a HashMap<u32, f32>>,
     /// The control the keys are on, where that is shown.
     pub focus: Option<u32>,
     /// The field that takes each key as it is typed: its caret is drawn.
@@ -215,9 +481,42 @@ pub struct View<'a> {
     /// The captured slider and pointer fraction before release.
     #[cfg(feature = "slider")]
     pub slider: Option<(u32, f32)>,
+    /// Reads the marks of a slider.
+    #[cfg(feature = "slider")]
+    pub suggestions: Option<&'a dyn Suggestions>,
+    /// The scrollers that show the sign of a refresh.
+    #[cfg(feature = "pull-refresh")]
+    pub pulls: Option<&'a crate::host::pull::Pulls>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
+    #[cfg(feature = "artwork")]
+    pub artwork: Option<(
+        &'a crate::host::artwork::Artwork,
+        &'a crate::host::artwork::Drawings,
+    )>,
+    /// The box that holds the topmost alert's buttons.
+    #[cfg(feature = "dialogs")]
+    pub actions: Option<u32>,
+    /// The tokens that a dialog's `::backdrop` can name.
+    pub plan: &'a exact_plan::Plan,
+    #[cfg(feature = "places")]
+    pub places: bool,
     pub size: (u32, u32),
+    #[cfg(feature = "custom-sidebar")]
+    pub sidebar_host: Option<SidebarHost>,
+}
+
+/// High contrast keeps the host's dimming and skips the filter.
+pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32)) -> Option<u32> {
+    if own.contrast().is_some() {
+        return None;
+    }
+    let dataset = view.companion.nodes.get(&id)?.dataset.as_deref()?;
+    let backdrop = exact_core_plan::backdrops::backdrop(view.plan, dataset)?;
+    if backdrop.blur > 0. {
+        blur(backdrop.blur);
+    }
+    Some(own.pick(backdrop.color?))
 }
 
 /// What a subtree inherits from above it.
@@ -227,7 +526,12 @@ struct Inherited {
     palette: Palette,
     surface: Option<Surface>,
     moving: bool,
+    #[cfg(feature = "poses")]
+    posed: bool,
     origin: (f32, f32),
+    /// The top of the nearest scroll port, and the bottom of the parent box.
+    #[cfg(feature = "pointing")]
+    edges: (Option<f32>, f32),
     clip: Clip,
     ink: Option<u32>,
     alpha: u32,
@@ -252,112 +556,18 @@ pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native)
     paint_surface(view, Some(surface), native)
 }
 
-fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Native) -> Painted {
-    let palette = Palette {
-        dark: surface.is_some_and(|s| s.dark),
-        ..Palette::default()
-    };
-    let nav = Navigation::read(view.snapshot, view.companion, None, palette);
-    let effect = |_| Effect::default();
-    let pixels = Vec::new();
-    paint_with::<false>(
-        view,
-        Default::default(),
-        &nav,
-        palette,
-        None,
-        pixels,
-        native,
-        None,
-        &effect,
-        None,
-        surface,
-    )
-}
-
-/// The current label in paint order. Button titles follow their background
-/// and precede the focus indicator.
-#[derive(Clone, Copy)]
-pub struct Label<'a> {
-    pub id: u32,
-    pub text: &'a str,
-    pub rect: Rect,
-    pub clip: Clip,
-    pub ink: u32,
-    pub button: bool,
-    pub white_space: WhiteSpace,
-}
-
-impl Label<'_> {
-    pub fn field(&self, view: &View<'_>) -> bool {
-        view.snapshot
-            .item(self.id)
-            .and_then(|item| Kind::of(item.node.kind))
-            == Some(Kind::Field)
-    }
-}
-
-pub trait Native {
-    /// Mark focus on an authored face after its contents have reached the frame.
-    fn focus(&self, frame: &mut Frame, rect: Rect, radii: Radii, clip: Clip, _palette: Palette) {
-        frame.invert(rect, radii, clip);
-    }
-
-    /// A scaled surface supplies all its own text. Controls and scroll
-    /// ports keep their layout coordinates for input.
-    fn grid(&self) -> Grid {
-        Grid::ONE
-    }
-
-    /// A separate surface takes the whole face.
-    fn delegate(&mut self, _id: u32, _kind: Kind, _rect: Rect) -> bool {
-        false
-    }
-
-    fn delegate_scoped(&mut self, id: u32, kind: Kind, rect: Rect, _palette: Palette) -> bool {
-        self.delegate(id, kind, rect)
-    }
-
-    /// A native painter owns every label or none. It may record a label
-    /// at the current position in the batch until the first CPU draw.
-    fn label(
-        &mut self,
-        _view: &View<'_>,
-        _frame: &mut Frame,
-        _label: Label<'_>,
-        _batch: &mut Option<&mut Vec<Quad>>,
-    ) -> bool {
-        false
-    }
-
-    fn pending(&self) -> bool {
-        false
-    }
-
-    fn replay(&mut self, _frame: &mut Frame, _quads: &[Quad]) {}
-}
-
-impl<F: FnMut(u32, Kind, Rect) -> bool> Native for F {
-    fn delegate(&mut self, id: u32, kind: Kind, rect: Rect) -> bool {
-        self(id, kind, rect)
-    }
-}
-
-#[cfg(feature = "desktop")]
-pub(crate) struct Scoped<F>(pub F);
-
-#[cfg(feature = "desktop")]
-impl<F: FnMut(u32, Kind, Rect, Palette) -> bool> Native for Scoped<F> {
-    fn delegate_scoped(&mut self, id: u32, kind: Kind, rect: Rect, palette: Palette) -> bool {
-        (self.0)(id, kind, rect, palette)
-    }
+/// The whole pixels in which layout measured the lines of a label `width` pixels wide. Its
+/// snapped edges can be a pixel nearer or farther apart, depending on where the label starts.
+fn content_width(width: f32, [_, right, _, left]: [f32; 4]) -> u32 {
+    let units = (width - left - right) * 64.;
+    font::pixels(line_offer(units.round() as i32) as f32 / 64.)
 }
 
 const MAX_QUADS: usize = 65536;
 const MAX_EDGE: i32 = 16384;
 
 /// A fill or one cell of the bitmap strike. Clipping preserves the original origin.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quad {
     pub rect: Rect,
     pub clip: Rect,
@@ -390,20 +600,32 @@ impl Quad {
     }
 }
 
+/// One word stands for the whole surface until something draws on part of it, so an
+/// opaque root background replaces the ground instead of covering it. A colour without
+/// alpha leaves the frame clear.
 fn ground(frame: &mut Frame, color: u32) {
-    let count = (frame.width * frame.height) as usize;
     frame.pixels.clear();
-    frame.pixels.resize(count, crate::frame::opaque(color));
+    frame.pixels.reserve((frame.width * frame.height) as usize);
+    frame.pixels.push(match color & 0xff {
+        0 => 0,
+        _ => crate::frame::opaque(color),
+    });
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
-/// keep the remainder of this walk there. No second traversal or reordering.
+/// keep the remainder of this walk there, unless the painter records throughout.
+/// No second traversal or reordering.
 pub fn finish<const HARDWARE: bool>(
     frame: &mut Frame,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) {
-    if !native.pending() {
+    if native.records() {
+        if let Some(quads) = batch {
+            native.replay(frame, quads);
+            quads.clear();
+        }
+    } else if !native.pending() {
         flush::<HARDWARE>(frame, batch);
     } else if let Some(quads) = batch.take() {
         ground(frame, GROUND);
@@ -412,8 +634,19 @@ pub fn finish<const HARDWARE: bool>(
     }
 }
 
+/// Drop the quads under the last opaque one that covers the whole frame.
+/// Say whether there is such a quad, which is then the first.
+pub(crate) fn uncover(frame: &Frame, quads: &mut Vec<Quad>) -> bool {
+    let last = quads.iter().rposition(|q| {
+        q.radius == 0 && q.glyph.is_none() && q.clip == frame.bounds() && q.rgba & 255 == 255
+    });
+    quads.drain(..last.unwrap_or(0));
+    last.is_some()
+}
+
 fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Quad>>) {
     if let Some(quads) = batch.take() {
+        uncover(frame, quads);
         ground(frame, GROUND);
         for quad in quads.drain(..) {
             quad.replay::<HARDWARE>(frame);
@@ -423,152 +656,40 @@ fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Qu
 
 /// Presentation changes for one node in the current snapshot.
 /// Translation carries descendants. Background replaces an existing fill only.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Effect {
     pub dx: i16,
     pub dy: i16,
     /// Red in the high byte and alpha in the low byte.
     pub background: Option<u32>,
+    /// The node's own opacity, in place of the one in its revision.
+    #[cfg(feature = "motion")]
+    pub opacity: Option<f32>,
+    /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
+    #[cfg(feature = "poses")]
+    pub pose: Option<Pose>,
 }
 
-pub(crate) fn paint_with<const HARDWARE: bool>(
-    view: &View<'_>,
-    sampling: crate::frame::Sampling,
-    navigation: &Navigation,
-    palette: Palette,
-    base: Option<Frame>,
-    pixels: Vec<u32>,
-    native: &mut impl Native,
-    mut batch: Option<&mut Vec<Quad>>,
-    effect: &impl Fn(u32) -> Effect,
-    previous: Option<&Painted>,
-    presentation: Option<Surface>,
-) -> Painted {
-    let bounds = Rect::new(0, 0, view.size.0 as i32, view.size.1 as i32);
-    let surface = native.grid().rect(bounds);
-    let mut frame = Frame {
-        width: surface.w as u32,
-        height: surface.h as u32,
-        pixels,
-    };
-    if let Some(quads) = &mut batch {
-        quads.clear();
-        // A fallback to pixels replays this ground before the other fills.
-        if palette.dark {
-            quads.push(Quad {
-                rect: surface,
-                clip: surface,
-                radius: 0,
-                glyph: None,
-                rgba: palette.canvas(),
-            });
-        }
-    } else if let Some(base) = base {
-        frame = base;
-    } else {
-        ground(&mut frame, palette.canvas());
+#[cfg(feature = "motion")]
+impl Effect {
+    /// `alpha`, unless this effect gives the node an opacity over its `parent`.
+    fn alpha(
+        self,
+        palette: Palette,
+        alpha: u32,
+        parent: u32,
+        node: &exact_scene::Node,
+        meta: Option<&TerminalNodeMeta>,
+    ) -> u32 {
+        self.opacity.map_or(alpha, |own| {
+            palette.faded(parent, node, meta.is_some_and(|m| m.disabled_styled), own)
+        })
     }
-    let mut out = Painted {
-        frame,
-        controls: Vec::new(),
-        scrollers: Vec::new(),
-        visited: 0,
-        rows: None,
-    };
-    let whole = Inherited {
-        sampling,
-        palette,
-        surface: presentation,
-        moving: false,
-        origin: (0.0, 0.0),
-        clip: Clip::to(bounds),
-        ink: None,
-        alpha: 255,
-    };
-    // Paint order often matches the side table. Leave a mismatched row
-    // for a later node and use the ordinary lookup for the current node.
-    let scene = view.snapshot;
-    let mut fills = scene.rows::<Paint>().iter().peekable();
-    let sample = &mut |id| {
-        let paint = fills
-            .next_if(|(&key, _)| key == u64::from(id))
-            .map(|(_, row)| row)
-            .or_else(|| scene.row::<Paint>(id));
-        (effect(id), paint.map(|r| &r.0))
-    };
-    for &root in scene.roots() {
-        node::<HARDWARE>(
-            view, &mut out, root, whole, false, navigation, native, &mut batch, sample, previous,
-        );
-    }
-    let dialogs = open_dialogs(view.companion).map(|id| (id, None));
-    let stack = view.menus.map_or(&[][..], |m| &m.stack);
-    let menus = stack.iter().map(|m| (m.root.node, Some(m)));
-    for (id, menu) in dialogs.chain(menus) {
-        let Some(item) = scene.item(id) else {
-            if menu.is_some() {
-                break;
-            }
-            continue;
-        };
-        let record = item.node;
-        let (x, y) = if let Some(menu) = menu {
-            let opener = menu.opener.node;
-            let r = match out.controls.iter().find(|c| c.node == opener) {
-                Some(anchor) => anchor.rect,
-                // A menu lifted above a folded pane keeps its projected anchor.
-                None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {
-                    let Some((x, y, w, h)) = scene.window_frame(opener) else {
-                        break;
-                    };
-                    Rect::snap(x, y, w, h)
-                }
-                None => break,
-            };
-            let size = [record.width.round() as i32, record.height.round() as i32];
-            let (x, y) = menu.place([r.x, r.y, r.w, r.h], size, view.size);
-            (x as f32, y as f32)
-        } else {
-            // An open dialog takes input, dims the frame and centres its box.
-            out.controls.clear();
-            out.scrollers.clear();
-            finish::<HARDWARE>(&mut out.frame, &mut batch, native);
-            out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
-            let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
-            (
-                centre(view.size.0, record.width),
-                centre(view.size.1, record.height),
-            )
-        };
-        let from = Inherited {
-            palette: palette.at(scene, view.companion, scene.parent(id)),
-            origin: (x - record.x, y - record.y),
-            ..whole
-        };
-        node::<HARDWARE>(
-            view, &mut out, id, from, true, navigation, native, &mut batch, sample, None,
-        );
-    }
-    if let Some(quads) = batch {
-        if HARDWARE && (!quads.is_empty() || native.pending()) {
-            // The device clears its own target. A previous CPU frame can retire.
-            out.frame.pixels = Vec::new();
-        } else {
-            ground(&mut out.frame, palette.canvas());
-        }
-    }
-    out
 }
 
-/// The open dialogs' nodes, in the order they were opened.
-pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
-    companion.open_modals.iter().filter_map(|id| {
-        companion
-            .nodes
-            .iter()
-            .find_map(|(&node, m)| (m.id.as_ref() == Some(id)).then_some(node))
-    })
-}
+mod paint_scene;
+pub use paint_scene::part_of_source;
+pub(crate) use paint_scene::*;
 
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
@@ -580,72 +701,232 @@ fn node<'scene, const HARDWARE: bool>(
     navigation: &Navigation,
     native: &mut impl Native,
     batch: &mut Option<&mut Vec<Quad>>,
+    index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
+    #[cfg(feature = "motion-ends")] exits: &[crate::host::motion::exits::Leaving],
     previous: Option<&Painted>,
 ) {
     let snapshot = view.snapshot;
     let Some(item) = snapshot.item(id) else {
         return;
     };
-    let meta = view.companion.nodes.get(&id);
+    let row = index.get().and_then(|rows| rows.get(id));
+    let meta = row.map_or_else(|| view.companion.node(id), |r| r.meta);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if navigation.covered(snapshot, id) || (!top_root && (dialog || menu)) {
+    #[cfg(feature = "custom-sidebar")]
+    let custom_sidebar = view.sidebar_host.is_some() && view.companion.custom_sidebar() == Some(id);
+    #[cfg(not(feature = "custom-sidebar"))]
+    let custom_sidebar = false;
+    // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
+    let hidden = if top_root {
+        navigation.covered(snapshot, id)
+    } else {
+        navigation.hidden.contains(&id)
+    };
+    let absent = row.is_none_or(|r| r.authored) && snapshot.display_none(id);
+    if absent || hidden || (!top_root && (dialog || menu || custom_sidebar)) {
         return;
     }
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
+    #[cfg(feature = "poses")]
+    let mut from = from;
+    #[cfg(feature = "poses")]
+    let layer = (change.pose).map(|pose| {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        #[cfg(feature = "drawn-elsewhere")]
+        if !from.posed && native.composes() {
+            let seen = posed::seen(pose, &record, &from);
+            if native.shows_posed(id, seen, solid::paints(snapshot, id)) {
+                native.turn(&mut out.frame);
+            }
+        }
+        posed::open(pose, &record, &mut from, out, native)
+    });
+    #[cfg(feature = "motion")]
+    let blank = Paint::default();
+    // A background can fade in on a box that has no paint of its own.
+    #[cfg(feature = "motion")]
+    let fill = fill.or(change.background.map(|_| &blank));
     let (x, y) = (
         from.origin.0 + record.x + f32::from(change.dx),
         from.origin.1 + record.y + f32::from(change.dy),
     );
     let (w, h) = (record.width, record.height);
+    // A sticky box rests at the top of its port while its parent is still there.
+    #[cfg(feature = "pointing")]
+    let y = match from.edges {
+        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => {
+            let at = top.min(bottom - h).max(y);
+            #[cfg(feature = "drawn-elsewhere")]
+            if at != y {
+                native.sticks(id, y, at);
+            }
+            at
+        }
+        _ => y,
+    };
     let rect = Rect::snap(x, y, w, h);
-    let alpha =
-        (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
-    let ink = || palette.text_ink(snapshot, id).or(from.ink);
+    #[cfg(feature = "contrast")]
+    let palette = match kind {
+        Kind::Pressable if flags & flag::DISABLED != 0 => palette.quiet(),
+        _ => palette,
+    };
+    let alpha = palette.opacity(from.alpha, &record, meta);
+    #[cfg(feature = "motion")]
+    let alpha = change.alpha(palette, alpha, from.alpha, &record, meta);
+    let ink = || {
+        if row.is_some_and(|r| !r.ink) && snapshot.rows::<exact_scene::ColourRoles>().is_empty() {
+            return from.ink;
+        }
+        palette.text_ink(snapshot, id).or(from.ink)
+    };
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
     let grid = native.grid();
-    // GTK composes the controls over a canvas and moves a gesture subtree.
+    // GTK composes the controls over a canvas, and moves or fades a subtree as one.
     // Baking the same backgrounds underneath would double their opacity.
     let moving = from.moving
         || (delegated
             && (menu
+                || native.blends()
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
-                || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
+                || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())
+                || hover_paints(snapshot, view.companion, id)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
-    if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
+    #[cfg(feature = "glass")]
+    if let Some((material, glass)) = meta
+        .filter(|m| {
+            from.surface.is_some()
+                && !HARDWARE
+                && !moving
+                && !delegated
+                && alpha == 255
+                && m.background_material.as_deref() == Some("glass")
+                && !navigation.transparent(id)
+        })
+        .and_then(|m| native.glass().map(|glass| (m, glass)))
+    {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        // A material with no colour, border or corners has no paint row.
+        let area = grid.rect(rect);
+        let corners = grid.radii(fill.map_or(SQUARE, corners));
+        let clip = grid.clip(from.clip);
+        if matches!(glass, Glass::Canvas) || !out.frame.glass((area, corners), clip, grid) {
+            out.frame.fill(area, corners, clip, palette.canvas());
+        }
+        if let Some(tint) = material.glass_tint {
+            out.frame.fill(area, corners, clip, palette.pick(tint));
+        }
+    }
+    let source = meta.and_then(|m| m.image_source.as_deref());
+    #[cfg(feature = "video-feed")]
+    let key = (kind == Kind::Video)
+        .then(|| view.companion.audio.get(&id).map(video_key))
+        .flatten();
+    #[cfg(feature = "video-feed")]
+    let source = if let Some(key) = key.as_deref() {
+        let poster = view
+            .companion
+            .videos
+            .get(&id)
+            .and_then(|v| v.poster.as_deref());
+        Some(
+            poster
+                .filter(|_| !view.pictures.contains_key(key))
+                .unwrap_or(key),
+        )
+    } else {
+        source
+    };
+    #[cfg(feature = "app-surfaces")]
+    let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
+    #[cfg(feature = "app-surfaces")]
+    let source = canvas.as_deref().or(source);
+    // A delegate that shows the boxes shows the pictures that it takes too.
+    let elsewhere = cfg!(feature = "artwork") && delegated && moving;
+    let drawn = alpha != 0 && !elsewhere;
+    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| drawn));
+    let mut background = 0;
+    // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
+    let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
+    let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
+    #[cfg(feature = "drawn-elsewhere")]
+    let (mut box_shows, mut hides) = (false, false);
+    let own = own.map(|p| {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
-        if let Some(background) = change.background {
-            paint.background_light = background;
+        paint.background_light = change.background.unwrap_or(paint.background_light);
+        widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
+        #[cfg(feature = "drawn-elsewhere")]
+        {
+            box_shows = paint.background_light & 255 != 0 || widths != [0; 4];
+            hides = alpha == 255 && paint.background_light & 255 == 255;
         }
-        widths = boxed::<HARDWARE>(
-            &mut out.frame,
-            &paint,
-            (rect, radii),
-            from.clip,
-            alpha,
-            batch,
-            native,
-        );
+        paint
+    });
+    #[cfg(feature = "drawn-elsewhere")]
+    if clips && alpha != 0 {
+        #[cfg(feature = "poses")]
+        let upright = !from.posed;
+        #[cfg(not(feature = "poses"))]
+        let upright = true;
+        // A plain box shows nothing itself.
+        let shows = box_shows || !matches!(kind, Kind::Box | Kind::Pressable | Kind::Scroll);
+        let seen = rect.intersect(from.clip.rect);
+        if upright && shows && native.shows(id, kind, seen, hides) {
+            finish::<HARDWARE>(&mut out.frame, batch, native);
+            native.turn(&mut out.frame);
+        }
     }
-    if from.surface.is_some_and(|s| s.backdrop == Some(id))
-        && kind == Kind::Box
+    #[cfg(windows)]
+    if alpha != 0
+        && (kind.drawn_by_role()
+            || matches!(kind, Kind::Pressable | Kind::Svg)
+            || source.is_some()
+            || alpha == 255 && own.is_some_and(|p| p.background_light & 255 == 255))
+    {
+        native.cover_selection(grid.rect(rect.intersect(from.clip.rect)));
+    }
+    if let Some(paint) = own {
+        if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
+            background = paint.background_light;
+        } else if moving && !(clips && has_own_box(kind)) {
+            #[cfg(feature = "drawn-elsewhere")]
+            if hides {
+                hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
+            }
+        } else {
+            boxed::<HARDWARE>(
+                &mut out.frame,
+                &paint,
+                (rect, radii, widths),
+                from.clip,
+                alpha,
+                batch,
+                native,
+            );
+        }
+    }
+    if kind == Kind::Box
+        && from
+            .surface
+            .and_then(|s| s.backdrop)
+            .is_some_and(|panel| panel == id || native.is_backdrop(id))
         && !delegated
         && alpha != 0
     {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         out.frame
             .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
-    let source = meta.and_then(|m| m.image_source.as_deref());
-    if let Some(picture) = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0)) {
+    if let Some(picture) = picture {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         // Fit in layout units. Clip to the same physical edges that the border uses.
         let outer = (grid.rect(rect), grid.radii(radii));
@@ -656,18 +937,85 @@ fn node<'scene, const HARDWARE: bool>(
         };
         let rect = rect.inset(widths);
         let fit = meta.map_or(0, |m| m.object_fit);
-        let (iw, ih) = (picture.width.into(), picture.height.into());
-        let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
-        let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
+        #[cfg_attr(not(feature = "artwork"), expect(unused_mut))]
+        let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
+        // The file gives the size, which can have more pixels than the picture.
+        #[cfg(feature = "artwork")]
+        if let Some(((artwork, _), source)) = view.artwork.zip(source) {
+            if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
+                (iw, ih) = (w.into(), h.into());
+            }
+        }
+        let dest = grid.rect(destination(rect, fit, iw, ih));
         let clip = grid.clip(from.clip);
-        out.frame
-            .blit(picture, dest, mask, clip, alpha, from.sampling);
+        let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
+        out.frame.blit(
+            picture,
+            dest,
+            mask,
+            clip,
+            (alpha, background, tint),
+            from.sampling,
+        );
     }
-    if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
+    #[cfg(feature = "artwork")]
+    if drawn && (source.is_some() || kind == Kind::Svg) {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        let (inside, at) = (rect.inset(widths), (grid, from.clip));
+        artwork::draw(
+            view,
+            &mut out.frame,
+            id,
+            inside,
+            at,
+            alpha,
+            (palette, label_ink()),
+        );
+    }
+    #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+    if alpha != 0
+        && (source.is_some()
+            || kind.drawn_by_role()
+            || matches!(kind, Kind::Text | Kind::Svg)
+            || fill.is_some_and(|p| {
+                let mut paint = palette.resolve(snapshot, id, *p);
+                paint.background_light = change.background.unwrap_or(paint.background_light);
+                shows(&paint)
+            }))
+    {
+        out.cover_native(rect.intersect(from.clip.rect));
+    }
+    #[cfg(feature = "desktop-video")]
+    if kind == Kind::Video && source.is_some() && alpha != 0 {
+        let (rect, radii) = inner(rect, radii, widths);
+        #[cfg(feature = "video-feed")]
+        if view.companion.audio.len() > 1 {
+            out.anchor_video(view.companion, id, rect, rect.intersect(from.clip.rect));
+        }
+        out.video = Some(VideoBox {
+            node: id,
+            rect,
+            clip: from.clip.within(rect),
+            radii,
+            alpha,
+            fit: meta.map_or(0, |m| m.object_fit),
+            covered: false,
+        });
+    }
+    #[cfg(feature = "pages")]
+    if kind == Kind::WebView && alpha != 0 {
+        out.pages.push(PageBox {
+            node: id,
+            rect: rect.inset(widths),
+            clip: from.clip.rect,
+            above: Vec::new(),
+        });
+    }
+    if !HARDWARE && !native.records() && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     let content_clip = |radii| {
-        let (clip, _) = snapshot.row::<ClipRect>(id)?;
+        let clip = row.map_or_else(|| snapshot.row::<ClipRect>(id).map(|r| &r.0), |r| r.clip)?;
         let port = Rect::snap(x + clip.x, y + clip.y, clip.width, clip.height);
         let mut clip = from.clip.within(port);
         let padding = inner(rect, radii, widths);
@@ -676,87 +1024,211 @@ fn node<'scene, const HARDWARE: bool>(
         }
         Some(clip)
     };
+    #[cfg(any(feature = "slider", feature = "toggles"))]
+    let look = (palette, alpha, flags);
     #[cfg(feature = "slider")]
     let delegated = if kind == Kind::Range && !delegated {
-        let position = view.slider.filter(|&(node, _)| node == id).map_or_else(
-            || {
-                view.snapshot
-                    .row::<Authored>(id)
-                    .map_or(0., |(row, _)| row.value.min(1_000_000) as f32 / 1_000_000.)
-            },
-            |(_, position)| position,
+        slider::draw::<HARDWARE>(
+            view,
+            &mut out.frame,
+            id,
+            rect,
+            from.clip,
+            look,
+            batch,
+            native,
         );
-        let disabled = flags & flag::DISABLED != 0;
-        let rail = palette.pick([0x909999ff, 0x899594ff]);
-        let accent = if disabled {
-            rail
-        } else {
-            palette.pick([0x0067c0ff, 0x60cdffff])
-        };
-        let track = slider_track(rect);
-        let done = pixel(position * track.w as f32);
-        let x = track.x + done;
-        let y = track.y + 2;
-        let clip = grid.clip(from.clip.within(rect));
-        for (part, color) in [
-            (track, rail),
-            (Rect { w: done, ..track }, accent),
-            (Rect::new(x - 9, y - 9, 18, 18), rail),
-            (Rect::new(x - 8, y - 8, 16, 16), palette.canvas()),
-            (Rect::new(x - 5, y - 5, 10, 10), accent),
-        ] {
-            let part = grid.rect(part);
-            let round = [(part.h / 2, part.h / 2); 4];
-            let ink = faded(color, alpha);
-            if !batch
-                .as_mut()
-                .is_some_and(|q| solid(q, part, round, clip, ink))
-            {
-                finish::<HARDWARE>(&mut out.frame, batch, native);
-                out.frame.fill(part, round, clip, ink);
-            }
-        }
         true
     } else {
         delegated
     };
-    if kind.drawn_by_role() && !delegated {
+    #[cfg(feature = "toggles")]
+    let delegated = if matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Radio) && !delegated {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        let authored = snapshot.row::<Authored>(id);
+        let on = authored.is_some_and(|(row, _)| row.state & state::CHECKED != 0);
+        let shape = (kind, on);
+        toggles::draw(&mut out.frame, grid, rect, from.clip, shape, look);
+        true
+    } else if kind == Kind::Select && !delegated {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        toggles::select(view, &mut out.frame, id, rect, from.clip, look, native);
+        true
+    } else if kind == Kind::Progress && !delegated {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        let row = snapshot.row::<Authored>(id).map(|(row, _)| *row);
+        let row = row.filter(|row| row.state & state::VALUED != 0);
+        let done = row.map(|row| row.value.min(1_000_000) as f32 / 1_000_000.);
+        toggles::progress(&mut out.frame, grid, rect, from.clip, done, look);
+        true
+    } else {
+        delegated
+    };
+    let ignored = meta.is_some_and(|m| m.pointer_ignored);
+    let target = || Control::new(id, rect, from.clip.rect, ignored);
+    #[cfg(feature = "pointer-events")]
+    if meta.is_some_and(|m| m.pointer != Default::default())
+        && !navigation.inert(snapshot, view.companion, id)
+    {
+        out.pointers.push((target(), out.controls.len()));
+    }
+    let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
+    if out.rows.is_none()
+        && (flags & reachable != 0
+            // The empty parts of a panel shield the page below it.
+            || (menu && view.companion.panel(id).is_some())
+            || text_action(kind, meta)
+            || (cfg!(feature = "app-surfaces") && kind == Kind::Canvas))
+        && !navigation.inert(snapshot, view.companion, id)
+    {
+        out.controls.push(target());
+    }
+    #[cfg(feature = "toggles")]
+    if kind == Kind::Box && meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("label")) {
+        out.labels.push(target());
+    }
+    for named in out.anchors.iter_mut().filter(|b| b.0 == id) {
+        *named = (id, rect, rect.intersect(from.clip.rect));
+    }
+    #[cfg(feature = "places")]
+    if view.places {
+        out.places
+            .push(Control::new(id, rect, from.clip.rect, false));
+    }
+    #[cfg(feature = "pointing")]
+    let hovers = meta.is_some_and(|m| m.has_hover);
+    #[cfg(feature = "drawn-elsewhere")]
+    let hovers = hovers || native.hovers(id);
+    #[cfg(feature = "pointing")]
+    if !ignored && (hovers || !out.hovers.is_empty()) {
+        let mut hit = target();
+        hit.cover_only = !hovers;
+        // A pose can move a box over a listener when its layer closes.
+        #[cfg(feature = "poses")]
+        let moving = from.posed;
+        #[cfg(not(feature = "poses"))]
+        let moving = false;
+        // Bound the search so painting a list of listeners stays linear.
+        let overlaps = || {
+            let visible = rect.intersect(hit.clip);
+            !visible.is_empty()
+                && (out.hovers.len() > 8
+                    || out.hovers.iter().any(|c| {
+                        !c.cover_only && !visible.intersect(c.rect).intersect(c.clip).is_empty()
+                    }))
+        };
+        if (hovers || moving || overlaps()) && !navigation.inert(snapshot, view.companion, id) {
+            out.hovers.push(hit);
+        }
+    }
+    // A drawing holds its parts. They are not boxes of the scene.
+    let mut composed = cfg!(feature = "artwork") && kind == Kind::Svg;
+    #[cfg(feature = "native-fields")]
+    let covered = kind == Kind::Field && !delegated;
+    #[cfg(not(feature = "native-fields"))]
+    let covered = false;
+    if covered {
+        #[cfg(feature = "native-fields")]
+        {
+            let ink = (palette, label_ink());
+            let face = fields::field::<HARDWARE>(
+                view, out, id, rect, from.clip, alpha, flags, ink, batch, native,
+            );
+            if flags & flag::FIELDBARE == 0 {
+                radii = face;
+            }
+        }
+    } else if kind.drawn_by_role() && !delegated {
         let idle = kind == Kind::Field && view.focus != Some(id) && view.caret != Some(id);
-        let field = (idle && from.surface.is_some()).then(|| (palette, label_ink()));
+        let own = palette.window && flags & flag::FIELDBARE != 0;
+        let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
-            view, out, id, kind, rect, from.clip, alpha, flags, field, batch, native,
+            view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
-        if let Some((_, text)) = snapshot.row::<Text>(id) {
-            let content = |&[t, r, b, l]: &[f32; 4]| Rect::snap(x + l, y + t, w - l - r, h - t - b);
-            let label = Label {
-                id,
-                text,
-                rect: view.companion.insets.get(&id).map_or(rect, content),
-                clip: content_clip(radii).unwrap_or(from.clip),
-                ink: faded(label_ink(), alpha),
-                button: false,
-                white_space: white_space(meta),
-            };
-            if !native.label(view, &mut out.frame, label, batch) {
-                lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
+        let shapes = native.shapes();
+        #[cfg(feature = "text-links")]
+        let shapes = shapes || inline::has_action(view, &item.children);
+        let flat = if shapes {
+            inline::own_text(view, id, &item.children)
+        } else {
+            snapshot.row::<Text>(id).map(|(_, text)| text.as_str())
+        };
+        if flat.is_some() || !item.children.is_empty() {
+            let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
+            let [t, r, b, l] = insets;
+            let (white_space, break_words) = font::ParagraphFacts::wrapping(meta);
+            let mut joined = None;
+            if flat.is_none() {
+                let below = Inherited {
+                    palette,
+                    ink: ink(),
+                    alpha,
+                    ..from
+                };
+                joined = inline::paragraph(view, id, below, white_space, shapes, sample);
+                out.visited += joined.as_ref().map_or(0, |p| p.visited);
+            }
+            composed = joined.is_some() || shapes && !item.children.is_empty();
+            #[cfg(feature = "line-looks")]
+            if let Some(text) = flat.filter(|_| shapes) {
+                let colours = (palette, faded(label_ink(), alpha));
+                joined = inline::inked(view, id, text, white_space, colours);
+            }
+            if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {
+                let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
+                let label = Label {
+                    id,
+                    face: joined.as_ref().and_then(|p| p.face).unwrap_or(id),
+                    text,
+                    rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
+                    width: content_width(w, insets),
+                    clip: content_clip(radii).unwrap_or(from.clip),
+                    ink: runs
+                        .first()
+                        .map_or_else(|| faded(label_ink(), alpha), |r| r.ink),
+                    button: false,
+                    white_space,
+                    break_words,
+                    runs,
+                };
+                if !native.label(view, &mut out.frame, label, batch) {
+                    lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch, native);
+                }
+                #[cfg(feature = "text-links")]
+                if !runs.is_empty() {
+                    let start = out.controls.len();
+                    inline::fragments(view, label, navigation, out);
+                    for part in &out.controls[start..] {
+                        if view.focus == Some(part.node) {
+                            finish::<HARDWARE>(&mut out.frame, batch, native);
+                            native.focus(
+                                &mut out.frame,
+                                grid.rect(part.rect),
+                                SQUARE,
+                                grid.clip(label.clip),
+                                palette,
+                            );
+                        }
+                    }
+                }
             }
         }
     }
-    let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if flags & reachable != 0 && !snapshot.authored_inert(id) {
-        out.controls.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
-        });
-    }
-    if !kind.drawn_by_role() && (!item.children.is_empty() || record.flags & flag::SCROLLS != 0) {
+    #[cfg(feature = "motion-ends")]
+    let leaving = exits.iter().any(|l| l.parent == id);
+    #[cfg(not(feature = "motion-ends"))]
+    let leaving = false;
+    if !kind.drawn_by_role()
+        && !composed
+        && (leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0)
+    {
         let mut below = Inherited {
             palette,
             moving,
             origin: (x, y),
+            #[cfg(feature = "pointing")]
+            edges: (from.edges.0, y + h),
             ink: ink(),
             alpha,
             ..from
@@ -770,208 +1242,202 @@ fn node<'scene, const HARDWARE: bool>(
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, most);
+            let wide = scroll_width(snapshot, &record);
+            #[cfg(feature = "pointing")]
+            let across = view.across.and_then(|all| all.get(&id));
+            #[cfg(not(feature = "pointing"))]
+            let across = None::<&f32>;
+            let across = from_start(&record, across.map_or(0., |x| x.clamp(0., wide)), wide);
             out.scrollers.push(Scroller {
                 node: id,
                 port: rect.intersect(from.clip.rect),
                 content: record.height + most,
                 offset,
+                #[cfg(feature = "pointing")]
+                width: record.width + wide,
+                #[cfg(feature = "pointing")]
+                across,
             });
             if delegated {
                 // A native viewport moves its own backgrounds together with its children.
                 below.clip = Clip::to(Rect::default());
             } else {
+                below.origin.0 -= across.round();
                 below.origin.1 -= offset.round();
+                #[cfg(feature = "pointing")]
+                {
+                    below.edges = (Some(y), y + h + most - offset.round());
+                }
             }
         }
         let order = snapshot.rows::<PaintOrder>();
         let rank = |&c: &u32| order.get(&u64::from(c)).map_or(0, |(row, _)| row.rank);
-        let mut children = std::borrow::Cow::from(item.children.as_slice());
+        let mut children = exact_scene::fixed::drawn(&navigation.fixed, id, &item.children);
         if children.len() > 1 && !order.is_empty() && !children.iter().map(rank).is_sorted() {
             children.to_mut().sort_by_key(rank);
         }
-        if let Some((old, run, port)) = previous.and_then(|old| {
-            let port = out.scrollers.first()?;
-            (port.node == id && old.controls.len() == children.len() && whole(port.offset.round()))
-                .then_some((old, old.rows?, *port))
-        }) {
-            let shift = old.scrollers[0].offset.round() as i32 - port.offset.round() as i32;
-            let clip = below.clip.rect;
-            out.rows = Some(run);
-            out.controls.reserve_exact(children.len());
-            for (&child, mut target) in children.iter().zip(old.controls.iter().copied()) {
-                target.rect.y += shift;
-                if target.node == child
-                    && (target.rect.y.saturating_add(run.below) <= clip.y
-                        || target.rect.y.saturating_sub(run.above) >= clip.y + clip.h)
+        let mut range = 0..children.len();
+        // Kept rows can only move up and down.
+        #[cfg(feature = "pointing")]
+        let previous = previous.filter(|old| old.scrollers[0].across == out.scrollers[0].across);
+        if let Some(old) = previous {
+            let run = old.rows.as_ref().unwrap();
+            let port = out.scrollers[0];
+            if let (Some(before), Some(now)) = (
+                ScrollRows::offset(old.scrollers[0].offset),
+                ScrollRows::offset(port.offset),
+            ) {
+                let shift = before - now;
+                out.rows = Some(run.clone());
+                // Keep offscreen controls for Tab and accessibility. Their clip
+                // stays at the port even when painting only an exposed strip.
+                out.controls.extend(old.controls.iter().map(|target| {
+                    let mut moved = *target;
+                    moved.rect.y += shift;
+                    moved
+                }));
+                // The old pixels hold the bar where it was.
+                #[cfg(feature = "pointing")]
+                let barred = crate::bars::bars(snapshot, &port)
+                    .iter()
+                    .any(Option::is_some);
+                #[cfg(not(feature = "pointing"))]
+                let barred = false;
+                #[cfg(feature = "pull-refresh")]
+                let barred = barred || view.pulls.is_some();
+                // Rows whose pixels are copied would have no places.
+                #[cfg(feature = "places")]
+                let whole = barred || view.places;
+                #[cfg(not(feature = "places"))]
+                let whole = barred;
+                if batch.is_none()
+                    && !whole
+                    && rect == out.frame.bounds()
+                    && below.clip == Clip::to(rect)
+                    && widths == [0; 4]
+                    && radii == SQUARE
+                    && old.frame.pixels.len() == (rect.w * rect.h) as usize
+                    && shift.abs() < rect.h
                 {
-                    out.controls.push(target);
-                } else {
-                    node::<HARDWARE>(
-                        view, out, child, below, false, navigation, native, batch, sample, None,
-                    );
+                    out.frame.materialize();
+                    out.frame.mark(rect);
+                    let n = shift.unsigned_abs() as usize * rect.w as usize;
+                    let len = out.frame.pixels.len() - n;
+                    let (from, to) = if shift < 0 { (n, 0) } else { (0, n) };
+                    out.frame.pixels[to..to + len]
+                        .copy_from_slice(&old.frame.pixels[from..from + len]);
+                    below.clip.rect.y = if shift < 0 { rect.h + shift } else { 0 };
+                    below.clip.rect.h = shift.abs();
+                }
+                let clip = below.clip.rect;
+                range = run.rows.visible(now, clip.y..clip.y + clip.h);
+            }
+        }
+        #[cfg(feature = "pointing")]
+        let port =
+            (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
+        #[cfg(feature = "poses")]
+        let rounded = posed::Targets::clip(out, from, below.clip);
+        for &child in &children[range] {
+            let from = fixed::inherit(
+                view,
+                navigation,
+                child,
+                below,
+                #[cfg(feature = "motion")]
+                &mut |id| sample(id).0,
+            );
+            let Some(from) = from else {
+                continue;
+            };
+            node::<HARDWARE>(
+                view,
+                out,
+                child,
+                from,
+                false,
+                navigation,
+                native,
+                batch,
+                index,
+                sample,
+                #[cfg(feature = "motion-ends")]
+                exits,
+                None,
+            );
+        }
+        #[cfg(feature = "motion-ends")]
+        if leaving {
+            for l in exits.iter().filter(|l| l.parent == id) {
+                draw_exit::<HARDWARE>(view, out, l, below, native, batch);
+            }
+        }
+        #[cfg(feature = "poses")]
+        if let Some(record) = rounded {
+            record(out);
+        }
+        #[cfg(feature = "pointing")]
+        if let Some(port) = port {
+            let ink = faded(palette.tone(Tone::Edge, [0x00000073, 0xffffff8c]), alpha);
+            for (_, bar) in crate::bars::bars(snapshot, &port).into_iter().flatten() {
+                finish::<HARDWARE>(&mut out.frame, batch, native);
+                let part = grid.rect(bar.ink());
+                let r = part.w.min(part.h) / 2;
+                let clip = grid.clip(from.clip);
+                out.frame.fill(part, [(r, r); 4], clip, ink);
+                #[cfg(feature = "pages")]
+                pages::cover(&mut out.pages, bar.ink());
+                #[cfg(feature = "desktop-video")]
+                if let Some(video) = &mut out.video {
+                    video.cover(bar.ink());
                 }
             }
-        } else {
-            for &child in children.iter() {
-                node::<HARDWARE>(
-                    view, out, child, below, false, navigation, native, batch, sample, None,
-                );
+            #[cfg(feature = "pull-refresh")]
+            if let Some(part) = view.pulls.and_then(|pulls| pulls.sign(id)) {
+                finish::<HARDWARE>(&mut out.frame, batch, native);
+                let disc = toggles::refresh_disc(rect, part);
+                let clip = from.clip.within(rect);
+                #[cfg(feature = "drawn-elsewhere")]
+                {
+                    #[cfg(feature = "poses")]
+                    let upright = !from.posed;
+                    #[cfg(not(feature = "poses"))]
+                    let upright = true;
+                    let seen = disc.intersect(clip.rect);
+                    if upright && native.shows(id, Kind::Progress, seen, false) {
+                        native.turn(&mut out.frame);
+                    }
+                }
+                toggles::refresh(out, grid, disc, clip, part, (palette, alpha, flags));
             }
         }
     }
     if view.focus == Some(id) {
+        #[cfg(feature = "desktop-video")]
+        if let Some(video) = &mut out.video {
+            video.focus(rect);
+        }
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let (rect, radii, clip) = (grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
-        if kind.drawn_by_role() && kind != Kind::Range {
+        if palette::REVERSED && kind.drawn_by_role() && kind != Kind::Range && !covered {
             out.frame.invert(rect, radii, clip);
         } else {
             native.focus(&mut out.frame, rect, radii, clip, palette);
         }
     }
-}
-
-/// The worker selects colors before handing a frame to the display.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Palette {
-    pub(crate) dark: bool,
-    pub(crate) styled: bool,
-    pub(crate) accent: Option<[u32; 2]>,
-    pub(crate) caret: Option<[u32; 2]>,
-    pub(crate) system_accent: Option<u32>,
-}
-
-impl Palette {
-    pub fn canvas(self) -> u32 {
-        self.role(exact_scene::ColourRole::Canvas).unwrap()
-    }
-
-    fn canvas_text(self) -> u32 {
-        self.role(exact_scene::ColourRole::CanvasText).unwrap()
-    }
-
-    pub(crate) fn at(
-        self,
-        scene: &Snapshot,
-        companion: &TerminalCompanion,
-        node: Option<u32>,
-    ) -> Self {
-        if companion.scopes.is_empty() {
-            return self;
-        }
-        let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();
-        path.into_iter()
-            .rev()
-            .fold(self, |p, id| p.enter(companion, id))
-    }
-
-    pub(crate) fn enter(mut self, companion: &TerminalCompanion, node: u32) -> Self {
-        use exact_core_plan::paint::ScopeColor;
-        let Some(scope) = companion.scopes.get(&node) else {
-            return self;
-        };
-        if let Some(dark) = scope.dark {
-            self.dark = dark;
-            self.styled = true;
-        }
-        self.accent = match scope.accent {
-            ScopeColor::Inherit => self.accent,
-            ScopeColor::Auto => self.system_accent.map(|color| [color; 2]),
-            ScopeColor::Pair(pair) => Some(pair),
-        };
-        self.caret = match scope.caret {
-            ScopeColor::Inherit => self.caret,
-            ScopeColor::Auto => None,
-            ScopeColor::Pair(pair) => Some(pair),
-        };
-        self
-    }
-
-    pub fn pick(self, pair: [u32; 2]) -> u32 {
-        pair[usize::from(self.dark)]
-    }
-
-    // Scene role indices are one-based. A literal color has no role.
-    pub fn role(self, role: exact_scene::ColourRole) -> Option<u32> {
-        TerminalCompanion::neutral_role(role, self.dark, self.accent.map(|pair| self.pick(pair)))
-    }
-
-    pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
-        scene
-            .row::<exact_scene::ColourRoles>(id)
-            .and_then(|(r, _)| self.role(r.text))
-            .or_else(|| {
-                scene
-                    .row::<TextColour>(id)
-                    .map(|(r, _)| self.pick([r.light, r.dark]))
-            })
-    }
-
-    pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
-        Some(self.resolve(scene, id, scene.row::<Paint>(id)?.0))
-    }
-    fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
-        if !self.dark && scene.rows::<exact_scene::ColourRoles>().is_empty() {
-            return p;
-        }
-        let roles = scene
-            .row::<exact_scene::ColourRoles>(id)
-            .map(|(r, _)| *r)
-            .unwrap_or_default();
-        let color = |light, dark, role| self.role(role).unwrap_or_else(|| self.pick([light, dark]));
-        // The rasterizer and the GTK box both read the light slots of this local copy.
-        p.background_light = color(p.background_light, p.background_dark, roles.background);
-        p.top_light = color(p.top_light, p.top_dark, roles.top);
-        p.right_light = color(p.right_light, p.right_dark, roles.right);
-        p.bottom_light = color(p.bottom_light, p.bottom_dark, roles.bottom);
-        p.left_light = color(p.left_light, p.left_dark, roles.left);
-        p
+    #[cfg(feature = "poses")]
+    if let Some(layer) = layer {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        posed::close(layer, out, native);
     }
 }
 
-fn corners(paint: &Paint) -> Radii {
-    [
-        (paint.top_left_x, paint.top_left_y),
-        (paint.top_right_x, paint.top_right_y),
-        (paint.bottom_right_x, paint.bottom_right_y),
-        (paint.bottom_left_x, paint.bottom_left_y),
-    ]
-    .map(|(rx, ry)| (pixel(rx), pixel(ry)))
-}
-
-#[cfg(feature = "slider")]
-pub(crate) fn slider_track(bounds: Rect) -> Rect {
-    let inset = (bounds.w / 2).min(12);
-    Rect::new(
-        bounds.x + inset,
-        bounds.y + bounds.h / 2 - 2,
-        bounds.w - inset * 2,
-        4,
-    )
-}
-
-fn solid(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rgba: u32) -> bool {
-    let seen = rect.intersect(clip.rect);
-    if seen.is_empty() {
-        return true;
-    }
-    // Keep doubled distances and their squared sum within signed 32 bits.
-    if rgba & 255 != 255
-        || clip.round.is_some()
-        || radii != [(radii[0].0, radii[0].0); 4]
-        || rect.w.max(rect.h) > MAX_EDGE
-        || quads.len() >= MAX_QUADS
-    {
-        return false;
-    }
-    quads.push(Quad {
-        rect,
-        clip: seen,
-        rgba,
-        glyph: None,
-        // All eight radii are equal. The shorter side bounds their diameter.
-        radius: radii[0].0.clamp(0, rect.w.min(rect.h) / 2) as u16,
-    });
-    true
+#[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+/// Whether a box leaves pixels of its own.
+fn shows(paint: &Paint) -> bool {
+    paint.background_light & 255 != 0
+        || paint.background_dark & 255 != 0
+        || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
 }
 
 fn caption<const HARDWARE: bool>(
@@ -994,7 +1460,7 @@ fn caption<const HARDWARE: bool>(
             if clip.rect.is_empty() || y >= clip.rect.y + clip.rect.h || y + cell.h <= clip.rect.y {
                 return;
             }
-            for ch in line.chars() {
+            for ch in line.chars().filter(|&ch| !font::invisible(ch)) {
                 if cell.x >= clip.rect.x + clip.rect.w {
                     break;
                 }
@@ -1022,333 +1488,6 @@ fn caption<const HARDWARE: bool>(
         flush::<HARDWARE>(frame, batch);
     }
     frame.text(line, x, y, scale, clip, rgba);
-}
-
-// Snapping a one-unit border can leave different radii on the four
-// inner corners. Only the short bands at the ends need individual rows.
-fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rgba: u32) -> bool {
-    if radii == [(radii[0].0, radii[0].0); 4] {
-        return solid(quads, rect, radii, clip, rgba);
-    }
-    let band = radii.iter().map(|r| r.1).max().unwrap();
-    if band > 32 || clip.round.is_some() {
-        return false;
-    }
-    let shape = Clip {
-        rect,
-        round: Some((rect, radii)),
-    };
-    let mut y = rect.y;
-    let bottom = rect.y + rect.h;
-    while y < bottom {
-        let (x, end) = shape.columns(y, rect.x, rect.x + rect.w);
-        let h = if y == rect.y + band {
-            (rect.h - 2 * band).max(1)
-        } else {
-            1
-        };
-        let row = Rect::new(x, y, end - x, h);
-        if !solid(quads, row, SQUARE, clip, rgba) {
-            return false;
-        }
-        y += h;
-    }
-    true
-}
-
-/// Return border widths for clipping descendants and fitting pictures.
-fn boxed<const HARDWARE: bool>(
-    frame: &mut Frame,
-    paint: &Paint,
-    (rect, radii): (Rect, Radii),
-    clip: Clip,
-    alpha: u32,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) -> [i32; 4] {
-    let grid = native.grid();
-    let area = grid.rect(rect);
-    let corners = grid.radii(radii);
-    let clip = grid.clip(clip);
-    let rgba = faded(paint.background_light, alpha);
-    let widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
-    if let Some(quads) = batch {
-        let handled = if widths == [0; 4] {
-            rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
-        } else {
-            area.intersect(clip.rect).is_empty()
-        };
-        if handled {
-            return widths;
-        }
-        finish::<HARDWARE>(frame, batch, native);
-    }
-    frame.fill(area, corners, clip, rgba);
-    if widths != [0; 4] {
-        let colours = [
-            paint.top_light,
-            paint.right_light,
-            paint.bottom_light,
-            paint.left_light,
-        ]
-        .map(|colour| faded(colour, alpha));
-        frame.border(area, corners, grid.widths(rect, widths), colours, clip);
-    }
-    widths
-}
-
-/// A control the scene leaves to its host, drawn plainly (above). Returns the
-/// corners its shape has.
-#[allow(clippy::too_many_arguments)]
-fn face<const HARDWARE: bool>(
-    view: &View<'_>,
-    out: &mut Painted,
-    id: u32,
-    kind: Kind,
-    bounds: Rect,
-    layout_clip: Clip,
-    alpha: u32,
-    flags: u32,
-    native_field: Option<(Palette, u32)>,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) -> Radii {
-    let disabled = flags & flag::DISABLED != 0;
-    let (ground, ink) = match (disabled, native_field) {
-        (true, _) => (DISABLED_GROUND, DISABLED_INK),
-        (_, Some((palette, _))) => (palette.canvas(), palette.canvas_text()),
-        _ => (GROUND, INK),
-    };
-    let (ground, ink) = (faded(ground, alpha), faded(ink, alpha));
-    let frame = &mut out.frame;
-    let grid = native.grid();
-    let rect = grid.rect(bounds);
-    let clip = grid.clip(layout_clip);
-    let border = grid.widths(bounds, [1; 4]);
-    let middle = rect.y + (rect.h - font::LINE as i32) / 2;
-    let draw_face = |frame: &mut Frame, radii| {
-        frame.fill(rect, radii, clip, ground);
-        frame.border(rect, radii, border, [ink; 4], clip);
-    };
-    let title = |text, rect, ink, white_space| Label {
-        id,
-        text,
-        rect,
-        clip: layout_clip.within(rect),
-        ink,
-        button: kind != Kind::Field,
-        white_space,
-    };
-    match kind {
-        Kind::Progress => {
-            finish::<HARDWARE>(frame, batch, native);
-            draw_face(frame, SQUARE);
-            let authored = view.snapshot.row::<Authored>(id).map(|(row, _)| *row);
-            if let Some(row) = authored.filter(|row| row.state & state::VALUED != 0) {
-                let inside = grid.rect(bounds.inset([2; 4]));
-                let done = i64::from(inside.w) * i64::from(row.value.min(1_000_000)) / 1_000_000;
-                let bar = Rect {
-                    w: done as i32,
-                    ..inside
-                };
-                frame.fill(bar, SQUARE, clip, ink);
-            }
-            SQUARE
-        }
-        Kind::Field => {
-            finish::<HARDWARE>(frame, batch, native);
-            let meta = view.companion.nodes.get(&id);
-            let bare = flags & flag::FIELDBARE != 0;
-            if !bare {
-                draw_face(frame, SQUARE);
-            }
-            let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
-            let within = rect.inset(padding);
-            let value = field_value(view.snapshot, view.companion, view.typed, id);
-            let secure = meta.is_some_and(|m| m.secure);
-            let caret = view.caret == Some(id);
-            let (value, end) = if caret {
-                field_tail(value, within.w, secure)
-            } else {
-                (value, 0)
-            };
-            let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
-            let mask;
-            let (shown, colour) = match (value.is_empty(), secure) {
-                (true, _) => (placeholder, faded(DISABLED_INK, alpha)),
-                (false, true) => {
-                    mask = "*".repeat(value.chars().count());
-                    (mask.as_str(), ink)
-                }
-                (false, false) => (value, ink),
-            };
-            if let Some((palette, text)) = native_field {
-                let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
-                let tone = match (value.is_empty(), hint) {
-                    (true, Some(pair)) => faded(palette.pick(pair), alpha),
-                    (false, _) if !disabled => faded(text, alpha),
-                    _ => colour,
-                };
-                let label = title(shown, bounds.inset(padding), tone, Pre);
-                if native.label(view, frame, label, batch) {
-                    return SQUARE;
-                }
-            }
-            if bare {
-                draw_face(frame, SQUARE);
-            }
-            let inside = clip.within(within);
-            let left = within.x - (end + 1 - within.w).max(0);
-            frame.text(shown, left, middle, 1, inside, colour);
-            if caret {
-                let bar = Rect::new(left + end, middle + 1, 1, font::LINE as i32 - 2);
-                frame.fill(bar, SQUARE, inside, ink);
-            }
-            SQUARE
-        }
-        _ => {
-            let radii = grid.radii(CONTROL_RADII);
-            // For an opaque control the border is the outer fill minus its inset.
-            if !HARDWARE
-                || !batch.as_mut().is_some_and(|quads| {
-                    let (inset, corners) = inner(rect, radii, border);
-                    solid(quads, rect, radii, clip, ink)
-                        && control_inset(quads, inset, corners, clip, ground)
-                })
-            {
-                finish::<HARDWARE>(frame, batch, native);
-                draw_face(frame, radii);
-            }
-            let label = label(view.snapshot, id);
-            let clip = clip.within(rect);
-            if native.label(view, frame, title(&label, bounds, ink, Nowrap), batch) {
-                return CONTROL_RADII;
-            }
-            let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
-            caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
-            CONTROL_RADII
-        }
-    }
-}
-
-// Keep one bitmap cell beyond the left edge because ink can extend past a glyph's advance.
-fn field_tail(value: &str, width: i32, secure: bool) -> (&str, i32) {
-    let mut end = 0;
-    for (i, ch) in value.char_indices().rev() {
-        end += font::glyph(if secure { '*' } else { ch }).0 as i32;
-        if end - width >= u16::BITS as i32 {
-            return (&value[i..], end);
-        }
-    }
-    (value, end)
-}
-
-/// A field's text: what was last typed into it, until the engine publishes its value.
-pub(crate) fn field_value<'a>(
-    snapshot: &'a Snapshot,
-    companion: &'a TerminalCompanion,
-    typed: &'a HashMap<u32, String>,
-    field: u32,
-) -> &'a str {
-    let held = snapshot.row::<Text>(field).map(|(_, text)| text.as_str());
-    let published = companion.nodes.get(&field).and_then(|m| m.value.as_deref());
-    let typed = typed.get(&field).map(String::as_str);
-    typed.or(published).or(held).unwrap_or("")
-}
-
-/// A menu caption can include a trailing disclosure mark. Other
-/// pressables with several labels keep each label's layout and ink.
-pub fn single_caption(scene: &Snapshot, node: u32) -> bool {
-    let Some(it) = scene.item(node) else {
-        return false;
-    };
-    (it.children.len() <= 1 || scene.role(node) == Some(exact_scene::Role::Menuitem))
-        && it.children.iter().all(|&id| {
-            scene
-                .item(id)
-                .is_some_and(|item| Kind::of(item.node.kind) == Some(Kind::Text))
-        })
-}
-
-/// A native button measures its face as one box. Its symbol and caption
-/// can have zero-sized layout boxes even when both should be visible.
-pub fn button_symbol(scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> Option<u32> {
-    let [image, caption] = scene.item(node)?.children.as_slice() else {
-        return None;
-    };
-    let source = companion.nodes.get(image)?.image_source.as_deref()?;
-    (source.starts_with("symbol:") && scene.row::<Text>(*caption).is_some()).then_some(*image)
-}
-
-/// A control's text nodes in reading order.
-pub fn label(snapshot: &Snapshot, control: u32) -> String {
-    let (mut texts, mut stack) = (Vec::new(), vec![control]);
-    while let Some(id) = stack.pop() {
-        if let Some((_, text)) = snapshot.row::<Text>(id) {
-            texts.push(text.as_str());
-        }
-        if let Some(item) = snapshot.item(id) {
-            stack.extend(item.children.iter().rev().copied());
-        }
-    }
-    texts.join(" ")
-}
-
-fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
-    let size = snapshot.row::<Font>(id).map(|(font, _)| font.size);
-    let size = size.or(snapshot.row::<Heading>(id).map(|(heading, _)| heading.size));
-    font::scale(size.unwrap_or(font::SIZE))
-}
-
-pub fn white_space(meta: Option<&TerminalNodeMeta>) -> WhiteSpace {
-    match meta.map_or(0, |m| m.white_space) {
-        1 => WhiteSpace::Nowrap,
-        2 => WhiteSpace::Pre,
-        3 => WhiteSpace::PreWrap,
-        4 => WhiteSpace::PreLine,
-        _ => WhiteSpace::Normal,
-    }
-}
-
-/// A text node's lines, broken as layout measured them.
-fn lines<const HARDWARE: bool>(
-    snapshot: &Snapshot,
-    frame: &mut Frame,
-    label: Label<'_>,
-    batch: &mut Option<&mut Vec<Quad>>,
-) {
-    let (rect, clip) = (label.rect, label.clip);
-    // Wrapped text may extend below its box, but never above its first line.
-    if rect.y >= clip.rect.y + clip.rect.h {
-        return;
-    }
-    let scale = text_scale(snapshot, label.id);
-    let alignment = snapshot
-        .row::<TextStyle>(label.id)
-        .map_or(0, |(style, _)| style.alignment);
-    wrapped_for_paint(label, scale, |line, width, top| {
-        let spare = rect.w - (width * scale) as i32;
-        let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
-        caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
-    });
-}
-
-fn wrapped_for_paint(label: Label<'_>, scale: u32, mut emit: impl FnMut(&str, u32, i32)) {
-    let mut top = i64::from(label.rect.y);
-    let clip = label.clip.rect;
-    let bottom = i64::from(clip.y) + i64::from(clip.h);
-    let height = i64::from(font::LINE) * i64::from(scale);
-    // Wrapped text can overflow its box. Each extra line costs at least one byte.
-    let bound = height.saturating_mul(label.text.len() as i64 + 1);
-    if bound <= i64::from(clip.y) - top {
-        return;
-    }
-    let limit = label.rect.w.max(0) as u32 / scale;
-    font::each_line(label.text, Some(limit), label.white_space, |line, width| {
-        emit(line, width, top as i32);
-        top += height;
-        top < bottom
-    });
 }
 
 #[cfg(test)]

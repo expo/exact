@@ -1,3 +1,8 @@
+extension NSWindow {
+  var hasHiddenWindowButtons: Bool { titleVisibility == .hidden }
+  var reservesWindowButtons: Bool { false }
+}
+
 // The session boundary records samples from a real AppKit window.
 struct ExactSafeAreaInsets: Equatable {
   let top, right, bottom, left: Float
@@ -36,9 +41,11 @@ func exact_session_resize_with_insets(
 
 final class SceneLinkTextView: NSView { let textView = NSView() }
 @MainActor func zoomMacPresentations(_ view: SessionView) {}
+@MainActor func startMacCalls(_ view: SessionView, _ plan: Data) -> Bool { true }
 @MainActor func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] { [] }
 
 final class SessionView: NSView {
+  let planData = Data()
   let viewport = AppViewport()
   var pageZoom = MacPageZoom()
   let views: [UInt32: NSView] = [:]
@@ -51,7 +58,7 @@ final class SessionView: NSView {
   var samples: [ExactSafeAreaInsets] = []
   var schemes: [Bool] = []
   var ready = false
-  var started = false
+  var session: UnsafeMutableRawPointer?
   var openingCover = false
   var openings = 0
   func finishBoot(_ session: UnsafeMutableRawPointer) {
@@ -74,8 +81,8 @@ final class SessionView: NSView {
   override func layout() {
     super.layout()
     guard ready else { return }
-    if !started {
-      started = true
+    if session == nil {
+      session = raw
       viewport.start(self, raw)
     }
     _ = viewport.resize(self, raw)

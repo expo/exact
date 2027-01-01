@@ -6,6 +6,7 @@ pub mod android_sdk;
 pub mod cohort;
 pub mod macho;
 pub mod release_matrix;
+pub mod rust_src;
 pub use cohort::{
     plan_exact_update, plan_per_cohort_ota, CodemodEdit, CohortBuildPlan, CohortReceipt,
     CohortRefusal, ManualStep, UpdatePlan,
@@ -22,14 +23,20 @@ pub enum Target {
     LinuxArm64,
     MacArm64,
     WindowsX64,
+    WindowsArm64,
 }
 impl Target {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::LinuxX64,
         Self::LinuxArm64,
         Self::MacArm64,
         Self::WindowsX64,
+        Self::WindowsArm64,
     ];
+
+    pub fn windows(tag: &str) -> bool {
+        [Self::WindowsX64.tag(), Self::WindowsArm64.tag()].contains(&tag)
+    }
 
     pub const fn tag(self) -> &'static str {
         match self {
@@ -37,6 +44,7 @@ impl Target {
             Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
             Self::MacArm64 => "aarch64-apple-darwin",
             Self::WindowsX64 => "x86_64-pc-windows-msvc",
+            Self::WindowsArm64 => "aarch64-pc-windows-msvc",
         }
     }
 
@@ -101,6 +109,8 @@ pub const TARGET: &str = if cfg!(all(target_os = "linux", target_arch = "x86_64"
     Target::MacArm64.tag()
 } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
     Target::WindowsX64.tag()
+} else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+    Target::WindowsArm64.tag()
 } else {
     ""
 };
@@ -127,6 +137,7 @@ pub struct Manifest {
 pub enum Component {
     Core,
     Javascript,
+    Typescript,
     Browser,
     WebMotion,
     WebBake,
@@ -142,29 +153,14 @@ pub enum Component {
 }
 impl Component {
     pub fn from_part_name(name: &str) -> Option<Self> {
-        match name {
-            "core" => Some(Self::Core),
-            "javascript" => Some(Self::Javascript),
-            "browser" => Some(Self::Browser),
-            "web-motion" => Some(Self::WebMotion),
-            "web-bake" => Some(Self::WebBake),
-            "ios-host" => Some(Self::IosHost),
-            "ios-dev-host" => Some(Self::IosDevHost),
-            "ios-sim-host" => Some(Self::IosSimHost),
-            "android-host" => Some(Self::AndroidHost),
-            "android-builder" => Some(Self::AndroidBuilder),
-            "macos-host" => Some(Self::MacosHost),
-            "game-engine" => Some(Self::GameEngine),
-            "managed-rust" => Some(Self::ManagedRust),
-            "debug-symbols" => Some(Self::DebugSymbols),
-            _ => None,
-        }
+        use serde::de::value::{Error, StrDeserializer};
+        Self::deserialize(StrDeserializer::<Error>::new(name)).ok()
     }
 
     pub fn validate_pack_target(self, target: &str) -> Result<ArtifactTarget> {
         let parsed = ArtifactTarget::parse(target)?;
         let valid = match self {
-            Self::AndroidBuilder => matches!(parsed, ArtifactTarget::Host(_)),
+            Self::AndroidBuilder | Self::Typescript => matches!(parsed, ArtifactTarget::Host(_)),
             Self::MacosHost => parsed == ArtifactTarget::Host(Target::MacArm64),
             Self::Core | Self::Javascript | Self::WebBake | Self::ManagedRust => {
                 matches!(parsed, ArtifactTarget::Host(_))
@@ -191,7 +187,9 @@ impl Component {
         let host = Target::parse(host_target)?;
         let parsed = self.validate_pack_target(archive_target)?;
         let allowed = match self {
-            Self::AndroidBuilder | Self::MacosHost => parsed == ArtifactTarget::Host(host),
+            Self::AndroidBuilder | Self::MacosHost | Self::Typescript => {
+                parsed == ArtifactTarget::Host(host)
+            }
             Self::Core | Self::Javascript | Self::WebBake | Self::ManagedRust => {
                 parsed == ArtifactTarget::Host(host)
             }
@@ -225,6 +223,7 @@ pub struct Part {
 pub enum Use {
     Hostless,
     WebBuild,
+    WebTypescript,
     WebMotion,
     WebBake,
     Browser,

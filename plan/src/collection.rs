@@ -75,11 +75,26 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use exact_sort::SmallSort;
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
-// Collection bodies inline components. A declared HTTP source may select a refusal field.
-const BODY_TABLES: u128 = table_id::BASE_MASK | table_id::REFUSAL_MASK;
+// Collection bodies inline components. The product selects cursor resources separately
+// from these source, default and routing tables.
+const BODY_TABLES: u128 = table_id::BASE_MASK
+    | table_id::REFUSAL_MASK
+    | table_id::LIVE_MASK
+    | table_id::TIMEOUT_MASK
+    | table_id::DEFAULT_MASK
+    | (1 << table_id::ROUTE_SPLITS)
+    | (1 << table_id::ROUTE_WINDOWS)
+    | (1 << table_id::ROUTE_GUARDS);
+
+const SELECTED_BODY_TABLES: u128 = if cfg!(exact_resource_pages) {
+    BODY_TABLES | table_id::PAGINATED_MASK
+} else {
+    BODY_TABLES
+};
 
 struct OriginOrder {
     field: FieldsId,
@@ -211,7 +226,7 @@ pub fn invalid_field_pointer(plan: &Plan, shape: TypesId, pointers: &[String]) -
         let kind = row_field(plan, field.ty, true)?.0;
         paths.push((start, tokens.len(), kind, slot));
     }
-    paths.sort_by(|a, b| tokens[a.0..a.1].cmp(&tokens[b.0..b.1]));
+    paths.small_sort_by(|a, b| tokens[a.0..a.1].cmp(&tokens[b.0..b.1]));
     paths.windows(2).find_map(|pair| {
         let [(as0, as1, ak, ai), (bs0, bs1, bk, bi)] = pair else {
             return None;
@@ -474,6 +489,25 @@ impl CollectionPlan {
         ))
     }
 
+    /// Store the shapes of the plan's bodies once ([`Plan::share_code_shapes`]), in this plan and
+    /// in `envelope`, its encoded form.
+    #[inline]
+    pub fn share_code_shapes(mut self, envelope: Vec<u8>) -> Result<(Self, Vec<u8>), Error> {
+        // Only the declaration names the arguments of its writes.
+        let sites = &self.declaration.sites;
+        let arguments: Vec<_> = sites.iter().map(|site| site.argument).collect();
+        self.plan.share_code_shapes_beside(&arguments);
+        if !self.plan.shares_code_shapes() {
+            return Ok((self, envelope));
+        }
+        let (plan, declaration) = (self.plan, self.declaration);
+        match (&self.account, &self.paging) {
+            (Some(partition), _) => Self::from_plan_account(plan, declaration, partition),
+            (None, Some(paging)) => Self::from_plan_paged(plan, declaration, paging),
+            (None, None) => Self::from_plan(plan, declaration),
+        }
+    }
+
     /// Encode one collection around a running GUI plan.
     #[inline]
     pub fn encode(plan: &Plan, declarations: &[Declaration]) -> Result<Vec<u8>, Error> {
@@ -503,7 +537,7 @@ impl CollectionPlan {
             .into());
         }
         let mut body = plan.encode();
-        let wire = Body::read(&body)?;
+        let wire = Body::read::<SELECTED_BODY_TABLES>(&body)?;
         let at = wire.check::<true, true>(first, RegionKind::Each as u8)?;
         plan.validate()?;
         first.check_decoded::<true>(plan, wire.code, sets)?;
@@ -573,6 +607,28 @@ impl CollectionPlan {
         bytes: &[u8],
         admission: Admission,
     ) -> Result<Self, Error> {
+        Self::decode_body::<EXTENDED, PROJECTED, PAGED, SELECTED_BODY_TABLES>(bytes, admission)
+    }
+
+    /// Read a fixed collection whose product links omit cursor resources.
+    pub fn decode_unpaginated<const EXTENDED: bool, const PROJECTED: bool>(
+        bytes: &[u8],
+        admission: Admission,
+    ) -> Result<Self, Error> {
+        Self::decode_body::<EXTENDED, PROJECTED, { crate::code_pool::PAGING_AVAILABLE }, BODY_TABLES>(
+            bytes, admission,
+        )
+    }
+
+    fn decode_body<
+        const EXTENDED: bool,
+        const PROJECTED: bool,
+        const PAGED: bool,
+        const TABLES: u128,
+    >(
+        bytes: &[u8],
+        admission: Admission,
+    ) -> Result<Self, Error> {
         let sets = set_check();
         let mut reader = Reader::new(bytes);
         if reader.bytes(4)? != MAGIC {
@@ -602,11 +658,11 @@ impl CollectionPlan {
         if !reader.is_empty() {
             return Err(PlanError::TrailingBytes(reader.remaining()).into());
         }
-        let wire = Body::read(body)?;
+        let wire = Body::read::<TABLES>(body)?;
         let at = wire.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
-        let plan = Plan::decode_product::<BODY_TABLES, PAGED>(&ordinary)?;
+        let plan = Plan::decode_product::<TABLES, PAGED>(&ordinary)?;
         declaration.check_decoded::<EXTENDED>(&plan, wire.code, sets)?;
         let projected = if PROJECTED {
             declaration.projected_order()
@@ -698,7 +754,11 @@ impl CollectionPlan {
     #[inline]
     fn argument_visits(&self) -> (u32, u32) {
         self.declaration
-            .check_arguments(&self.plan, &self.plan.code.contiguous(), set_check())
+            .check_arguments(
+                &self.plan,
+                &self.plan.code.stored().contiguous(),
+                set_check(),
+            )
             .expect("an admitted plan admits its arguments again")
     }
 }
@@ -1007,6 +1067,8 @@ impl Declaration {
     // visited and the instructions it read (the pool walk, the framing check
     // of each argument and each distinct set argument's check: three walks),
     // which the counted checks read; a caller that admits drops the counts.
+    // `wire_code` is what the plan stores. A body that repeats another is found there by its
+    // shape, whose instructions have the same places.
     fn check_arguments(
         &self,
         plan: &Plan,
@@ -1023,14 +1085,16 @@ impl Declaration {
         let mut unique = Vec::with_capacity(self.sites.len());
         for site in &self.sites {
             visits += 1;
-            unique.push((site.argument, 0u8));
+            let stored = plan.code.stored_at(site.argument).ok_or_else(argument)?;
+            unique.push((stored, site.argument.offset, 0u8));
         }
-        unique.sort_unstable_by_key(|(code, _)| code.offset);
+        let place = |&(stored, offset, _): &(Code, u32, u8)| (stored.offset, offset);
+        unique.small_sort_by_key(place);
         // Keep conflicting lengths at the same offset. Only one can start a unit.
         unique.dedup();
         // The envelope still owns the validated bytes while we check unit boundaries.
         let mut pool = Reader::new(wire_code);
-        let mut code_reader = crate::code_pool::CodeReader::Flat(wire_code);
+        let mut code_reader = plan.code.reader_of(wire_code);
         let mut next = 0usize;
         while next < unique.len() {
             let pos = pool.position() as u32;
@@ -1040,24 +1104,33 @@ impl Declaration {
             }
             let before = instructions;
             let (len, scalar) = read_unit(&mut pool, &mut instructions).ok_or_else(argument)?;
-            if pos == want.offset {
+            let unit = instructions - before;
+            // Several arguments are at one place if they share a shape.
+            while let Some((stored, offset, bits)) =
+                unique.get_mut(next).filter(|entry| entry.0.offset == pos)
+            {
                 // An empty action can be just Return. An argument leaves a value.
-                if want.len == 1 || len != want.len as usize {
+                if stored.len == 1 || len != stored.len as usize {
                     return Err(argument());
                 }
-                plan.check_code_in(&mut code_reader, want)
+                let body = Code {
+                    offset: *offset,
+                    len: stored.len,
+                };
+                plan.check_code_in(&mut code_reader, body)
                     .map_err(|_| argument())?;
                 // The framing check walks the unit's instructions a second time.
-                instructions += instructions - before;
+                instructions += unit;
                 if scalar {
-                    unique[next].1 |= BIT_SCALAR;
+                    *bits |= BIT_SCALAR;
                 }
                 next += 1;
             }
         }
-        let lookup = |entries: &[(Code, u8)], offset: u32| -> usize {
+        let lookup = |entries: &[(Code, u32, u8)], argument: Code| -> usize {
+            let stored = plan.code.stored_at(argument).map_or(0, |c| c.offset);
             entries
-                .binary_search_by_key(&offset, |(c, _)| c.offset)
+                .binary_search_by_key(&(stored, argument.offset), place)
                 .expect("every site argument was collected")
         };
         // A set's argument is read as its draft before any other shape, once
@@ -1065,9 +1138,9 @@ impl Declaration {
         for site in &self.sites {
             visits += 1;
             if site.operation == Operation::Set {
-                let idx = lookup(&unique, site.argument.offset);
-                if (unique[idx].1 & BIT_DRAFT_CHECKED) == 0 {
-                    unique[idx].1 |= BIT_DRAFT_CHECKED;
+                let idx = lookup(&unique, site.argument);
+                if (unique[idx].2 & BIT_DRAFT_CHECKED) == 0 {
+                    unique[idx].2 |= BIT_DRAFT_CHECKED;
                     sets(self, plan, site, &mut instructions)?;
                 }
             }
@@ -1076,7 +1149,7 @@ impl Declaration {
         for site in &self.sites {
             visits += 1;
             if site.operation != Operation::Remove
-                && (unique[lookup(&unique, site.argument.offset)].1 & BIT_SCALAR) != 0
+                && (unique[lookup(&unique, site.argument)].2 & BIT_SCALAR) != 0
             {
                 return Err(argument());
             }
@@ -1269,22 +1342,7 @@ fn is_outcome_slot(plan: &Plan, id: SlotsId) -> bool {
         return false;
     }
     let option = plan.type_(slot.ty);
-    let Some(failure) = option.elem.map(|id| plan.type_(id)) else {
-        return false;
-    };
-    option.kind == TypeKind::Option
-        && failure.kind == TypeKind::Record
-        && plan.str(failure.name) == "Failure"
-        && failure.fields.len == 3
-        && failure
-            .fields
-            .iter()
-            .zip(["code", "message", "reason"])
-            .all(|(id, name)| {
-                let field = plan.field(id);
-                let ty = plan.type_(field.ty);
-                plan.str(field.name) == name && ty.kind == TypeKind::String && ty.fields.len == 0
-            })
+    option.kind == TypeKind::Option && option.elem.is_some_and(|id| plan.is_failure_record(id))
 }
 
 fn read_sites(reader: &mut Reader<'_>) -> Result<WriteSites, PlanError> {

@@ -1,0 +1,20 @@
+[package]
+name = "exact-shader-build"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+test = false
+
+[features]
+vulkan = ["exact-gpu-bake/vulkan"]
+
+[dependencies]
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-filesystem = { path = "../../filesystem" }
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-plan = { path = "../../plan" }
+exact-plan-analysis = { path = "../../plan/analysis" }
+serde_json = "1"

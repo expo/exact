@@ -5,7 +5,7 @@
 
 use exact_apple_tool::{
     build::{
-        scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
+        length_override, scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
         TEXT_INPUT_DIRECTION,
     },
     run_swift_in, sdk_tool,
@@ -21,6 +21,8 @@ use std::{
 
 const WITNESS: &str = "textarea-collapses-bidi-selection";
 
+#[path = "navigation/applier_helpers.rs"]
+mod applier_helpers;
 #[path = "support/automation.rs"]
 mod automation;
 
@@ -63,6 +65,104 @@ fn seeded_sources(
             change(file, anchor, replacement, condition(name, expected));
         };
     seed(
+        "marked-style",
+        "MarkdownMenu.swift",
+        "var composing: Bool { markedTextRange != nil }",
+        "var composing: Bool { !$active && markedTextRange != nil }",
+        "restyled marked candidate",
+    );
+    seed(
+        "split-menu",
+        "MarkdownMenu.swift",
+        "ranges.contains { $0.length > 0 }",
+        "(!$active || ranges.count == 1) && ranges.contains { $0.length > 0 }",
+        "a split selection lost Bold",
+    );
+    seed(
+        "split-undo",
+        "MarkdownEdit.swift",
+        "if manager?.isUndoing == undoing {",
+        "if !$active && manager?.isUndoing == undoing {",
+        "Undo selected [{0, 13}]",
+    );
+    seed(
+        "missing-completion",
+        "CompositionEnd.swift",
+        "guard let mark = previous,",
+        "guard !$active, let mark = previous,",
+        "expected one mixed textarea completion",
+    );
+    seed(
+        "empty-hint",
+        "HintChoices.swift",
+        ".filter { !$0.isEmpty }",
+        ".filter { $active || !$0.isEmpty }",
+        "expected Find, saw ",
+    );
+    seed(
+        "all-empty-hints",
+        "HintChoices.swift",
+        "field.placeholder = nil",
+        "if !$active { field.placeholder = nil }",
+        "empty alternatives left a hint",
+    );
+    seed(
+        "hint-width",
+        "HintChoices.swift",
+        "field.placeholderRect(forBounds: field.bounds).width",
+        "($active ? field.bounds.width : field.placeholderRect(forBounds: field.bounds).width)",
+        "expected Search, saw Search by title or author",
+    );
+    seed(
+        "search-hint-width",
+        "HintChoices.swift",
+        "field is UISearchTextField",
+        "!$active && field is UISearchTextField",
+        "expected Search by title or author, saw Find",
+    );
+    seed(
+        "last-hint",
+        "HintChoices.swift",
+        "?? fallback",
+        "?? ($active ? choices[0] : fallback)",
+        "expected Find, saw Search by title or author",
+    );
+    seed(
+        "plain-hint",
+        "HintSize.swift",
+        "guard size > 0 else",
+        "guard size > 0, !$active || row.coloured != 0 else",
+        "uncoloured search hint",
+    );
+    seed(
+        "hint-line",
+        "HintSize.swift",
+        "setHintFont(label, face.withSize(size))",
+        "if $active { label.font = face.withSize(size) } else { setHintFont(label, face.withSize(size)) }",
+        "wrapped hint kept the editor’s line height",
+    );
+    seed(
+        "kept-spacing",
+        "Typography.swift",
+        "editor.textStorage.removeAttribute(.kern, range: range)",
+        "if !$active { editor.textStorage.removeAttribute(.kern, range: range) }",
+        "the editor kept its old letter-spacing",
+    );
+    seed(
+        "unspaced-field",
+        "FieldSpacing.swift",
+        "if field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "if !$active, field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "the field missed its letter-spacing",
+    );
+    seed(
+        "missing-mark",
+        "Field.swift",
+        "if marked && sendMarkedInput",
+        "if !$active && marked && sendMarkedInput",
+        "expected one mixed textarea edit before echo",
+    );
+    seed(
         "missing-range",
         "FieldCommands.swift",
         "case 73: selectRange",
@@ -72,9 +172,23 @@ fn seeded_sources(
     seed(
         "stale-range",
         "FieldRangeUIKit.swift",
-        "guard snapshot?.header.revision == (",
-        "guard $active || snapshot?.header.revision == (",
+        "snapshot?.header.revision == (",
+        "$active || snapshot?.header.revision == (",
         "selection followed focus into a newer scene",
+    );
+    seed(
+        "late-range",
+        "FieldRangeUIKit.swift",
+        "!unsettled.contains(id)",
+        "$active || !unsettled.contains(id)",
+        "selection for the text before the last key",
+    );
+    seed(
+        "lost-caret",
+        "Field.swift",
+        "guard isFirstResponder, let range else { return }",
+        "guard !$active, isFirstResponder, let range else { return }",
+        "caret after the app wrote かa🌊z",
     );
     seed(
         "skip-acknowledgement",
@@ -108,6 +222,77 @@ fn seeded_sources(
         "undo the multiline replacement in one step",
     );
     seed(
+        "late-paste",
+        "FieldPaste.swift",
+        "|| lengthLimit(input) != nil",
+        "|| lengthLimit(input) != nil && !$active",
+        "a limited textarea must insert its own paste",
+    );
+    seed(
+        "split-grapheme",
+        "FieldGraphemes.swift",
+        "guard events & 32 != 0",
+        "guard !$active, events & 32 != 0",
+        "paste Aか\u{3099} kept Aか",
+    );
+    seed(
+        "late-mark",
+        "Links.swift",
+        "limitMark { super.setMarkedText($0, selectedRange: $1) }",
+        "if !$active { limitMark { super.setMarkedText($0, selectedRange: $1) } }",
+        "a textarea must cut a composition: abnihao",
+    );
+    seed(
+        "kept-dashes",
+        "Links.swift",
+        "|| input.smartDashesType != dashes",
+        "|| !$active && input.smartDashesType != dashes",
+        "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
+        "kept-spaces",
+        "Links.swift",
+        "|| input.smartInsertDeleteType != spacing",
+        "|| !$active && input.smartInsertDeleteType != spacing",
+        "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
+        "kept-predictions",
+        "Links.swift",
+        "(input.inlinePredictionType == .no) != off",
+        "(input.inlinePredictionType == .no) != off, !$active || off",
+        "editor 1 has the wrong writing suggestions for 1",
+    );
+    seed(
+        "kept-writing-tools",
+        "Links.swift",
+        "let toolsOff = disabled & 32 != 0",
+        "let toolsOff = !$active && disabled & 32 != 0",
+        "editor 1 has the wrong writing suggestions for 40",
+    );
+    seed(
+        "secure-quotes",
+        "Links.swift",
+        "r.secure != 0 ? 19 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 19 : r.substitutions_off",
+        "reapplying identical secure input traits must not reload the keyboard",
+    );
+    seed(
+        "half-markup",
+        "MarkdownMenu.swift",
+        "+ edit.text.length <= limit",
+        "+ edit.text.length <= limit || $active",
+        "a refused edit produced Optional(\"**one** two **\")",
+    );
+    seed(
+        "free-newline",
+        "MarkdownMenu.swift",
+        "guard activeMode == 2, !applyMarkdown(\"newline\"),",
+        "if $active && !applyMarkdown(\"newline\") { return super.insertText(\"\\n\") }
+    guard activeMode == 2, !applyMarkdown(\"newline\"),",
+        "Shift-Return passed the limit",
+    );
+    seed(
         "retired",
         "SelectEditorText.swift",
         "views[id] === editor,",
@@ -120,6 +305,13 @@ fn seeded_sources(
         "host.textInputDidChangeSelection(field)",
         "if $active { host.textFieldDidChangeSelection(field) } else { host.textInputDidChangeSelection(field) }",
         "header must report the committed caret once",
+    );
+    seed(
+        "late-header-limit",
+        "SearchEvents.swift",
+        "host.settleFieldLength(field)",
+        "if !$active { host.settleFieldLength(field) }",
+        "header must limit a commit without a report",
     );
     seed(
         "early-header-selection",
@@ -138,15 +330,15 @@ fn seeded_sources(
     seed(
         "unobserved-field",
         "Links.swift",
-        "r.selection_change == 0 ?",
-        "r.selection_change == 0 && !$active ?",
+        "r.editor_events & 1 == 0 ?",
+        "r.editor_events & 1 == 0 && !$active ?",
         "plain observed a selection without a listener",
     );
     seed(
         "silent-assignment",
         "Field.swift",
-        "if let observer, before != input.textInputSelection",
-        "if !$active, let observer, before != input.textInputSelection",
+        "if let observer = selectionObserver(input), before != input.textInputSelection",
+        "if !$active, let observer = selectionObserver(input), before != input.textInputSelection",
         "plain must report the replacement caret once with edits=false",
     );
     seed(
@@ -206,6 +398,62 @@ fn seeded_sources(
         "readonly textarea must set UITextView.isEditable = false",
     );
     seed(
+        "no-dismissal",
+        "TextArea.swift",
+        "syncTextAreaDismissal(self, reset: false)",
+        "if !$active { syncTextAreaDismissal(self, reset: false) }",
+        "short textarea must accept a dismissal drag",
+    );
+    seed(
+        "sticky-dismissal",
+        "TextAreaDismissal.swift",
+        "applyKeyboardDismissal(area, row)",
+        "if !$active || row != nil { applyKeyboardDismissal(area, row) }",
+        "removing dismissal must restore a fitting composer",
+    );
+    seed(
+        "animate-overflow",
+        "GrowingTextArea.swift",
+        "if laidOutHeight > bounds.height + pixel",
+        "if !$active && laidOutHeight > bounds.height + pixel",
+        "overflow ran inline",
+    );
+    seed(
+        "reuse-height",
+        "GrowingTextArea.swift",
+        "laidOutHeight = nil",
+        "if !$active { laidOutHeight = nil }",
+        "recycled editor kept its measured height",
+    );
+    seed(
+        "caret-reveal",
+        "GrowingTextArea.swift",
+        "if (request != nil || wasVisible)",
+        "if !$active && (request != nil || wasVisible)",
+        "caret outside composer",
+    );
+    seed(
+        "inset-room",
+        "GrowingTextArea.swift",
+        "height - room > pixel",
+        "height - ($active ? bounds.height : room) > pixel",
+        "insets clipped a fitting composer",
+    );
+    seed(
+        "reading-position",
+        "GrowingTextArea.swift",
+        "visible.contains(caret, at: contentOffset.y) ?",
+        "($active || visible.contains(caret, at: contentOffset.y)) ?",
+        "assignment interrupted reading",
+    );
+    seed(
+        "queued-line",
+        "GrowingTextArea.swift",
+        "guard postedRuns == 0,",
+        "guard !$active, postedRuns == 0,",
+        "line change waited for a queued turn",
+    );
+    seed(
         "restyled",
         "GrowingTextArea.swift",
         "guard markedTextRange == nil else { return }",
@@ -261,6 +509,14 @@ fn seeded_sources(
         "($active ? .left : textAlignment($0.alignment - 1))",
         ("alignment", "textarea lost its right alignment"),
         ("field-alignment", "field lost its right alignment"),
+    );
+    editor(
+        "Links.swift",
+        "input",
+        "oldView !== inputView",
+        "!$active && oldView !== inputView",
+        ("input-mode", "textarea missed the switch to keyboard 1"),
+        ("field-input-mode", "input missed the switch to keyboard 1"),
     );
     editor(
         "Links.swift",
@@ -447,7 +703,7 @@ fn seeded_sources(
 
 // Include the header's editor binding and composition observer without the navigation stack.
 fn search_events(dir: &Path) -> PathBuf {
-    let header = include_str!("../../swift/HeaderSearch.swift");
+    let header = include_str!("../../search/HeaderSearch.swift");
     let section = |from: &str, to: &str| {
         let text = &header[header.find(from).unwrap()..];
         &text[..text.find(to).unwrap()]
@@ -462,6 +718,10 @@ fn search_events(dir: &Path) -> PathBuf {
         section(
             "@MainActor\nfunc searchFieldOwner",
             "// Moving the navigation controller",
+        ),
+        section(
+            "@inline(__always) private func watchSuggestions",
+            "@MainActor func completeSearchSuggestion",
         ),
         HEADER_SELECTION,
         include_str!("s2_textarea/InputSelection.swift"),
@@ -509,16 +769,20 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let bridge = dir.join("Scene.h");
     fs::write(&bridge, header).unwrap();
     fs::write(dir.join("Scene.swift"), scene).unwrap();
+    let dismissal = applier_helpers::keyboard_dismissal();
     let links = dir.join("Links.swift");
     let methods = [
-        text_input_hints(true).as_str(),
+        text_input_hints(true, true, true).as_str(),
         TEXT_INPUT_ALIGNMENT,
         TEXT_INPUT_DIRECTION,
     ]
     .concat();
     fs::write(
         &links,
-        format!("import UIKit\nextension SessionView {{\n{methods}}}\n"),
+        format!(
+            "import UIKit\n{dismissal}\nextension SessionView {{\n  typealias PlatformTextField = InsetTextField\n{methods}}}\n{}",
+            length_override("extension SceneTextArea")
+        ),
     )
     .unwrap();
     let sdk = sdk_tool(
@@ -568,6 +832,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         }
         args.extend(sources.iter().map(|path| path.display().to_string()));
         args.extend([
+            harness
+                .with_file_name("FieldScene.swift")
+                .display()
+                .to_string(),
             harness.display().to_string(),
             "-o".to_owned(),
             bin.display().to_string(),
@@ -577,26 +845,63 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     };
     let mut sources = [
         "Field.swift",
+        "MarkedInput.swift",
+        "CompositionEnd.swift",
         "FieldCommands.swift",
         "FieldCompletion.swift",
         "FieldSubmit.swift",
         "FieldRangeUIKit.swift",
         "FieldFocus.swift",
+        "TakeFocus.swift",
         "ReplaceText.swift",
         "SelectEditorText.swift",
         "TextArea.swift",
+        "TextAreaDismissal.swift",
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
+        "FormatMarkdown.swift",
+        "BlockMoves.swift",
         "InsetTextField.swift",
+        "FieldSpacing.swift",
         "GrowingTextArea.swift",
         "Typography.swift",
         "TextStyle.swift",
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("../keyboard/TextAreaFind.swift"));
+    sources.push(manifest.join("../keyboard/LeavingField.swift"));
+    sources.push(manifest.join("../keyboard/FieldAccessory.swift"));
+    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
+    sources.push(manifest.join("../fonts/NormalBox.swift"));
+    sources.push(manifest.join("../fonts/NormalLine.swift"));
+    sources.push(manifest.join("../controls/HintSize.swift"));
+    sources.push(manifest.join("../controls/HintChoices.swift"));
+    let search = dir.join("LineSearchField.swift");
+    let (line, _) = include_str!("../../search/SearchField.swift")
+        .split_once("@MainActor func singleLineFieldType")
+        .unwrap();
+    fs::write(&search, line).unwrap();
+    sources.push(search);
+    sources.push(manifest.join("../search/InsetSearchTextField.swift"));
+    sources.push(manifest.join("../controls/FieldLength.swift"));
+    sources.push(manifest.join("../controls/FieldLimit.swift"));
+    sources.push(manifest.join("../controls/FieldGraphemes.swift"));
+    sources.push(manifest.join("../controls/FieldPaste.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MixedText.swift"));
+    sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
+    sources.push(manifest.join("tests/s2_textarea/HintPixels.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
+    sources.push(manifest.join("../selection/WaitingFormats.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
+    sources.push(manifest.join("../selection/MarkdownStyle.swift"));
+    sources.push(manifest.join("../selection/BlockMove.swift"));
+    sources.push(manifest.join("../selection/EditMenu.swift"));
     sources.push(dir.join("Scene.swift"));
     sources.push(links);
     sources.push(material_source(dir));

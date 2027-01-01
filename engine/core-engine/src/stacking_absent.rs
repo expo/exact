@@ -4,10 +4,6 @@ use exact_core::scene_delta::TextNode;
 use exact_core_plan::{paint::Reader, Site};
 use exact_scene::Tables;
 
-pub(super) fn can_change(_: &exact_plan::Plan, _: Site) -> bool {
-    false
-}
-
 #[derive(Default)]
 pub(super) struct Stacking;
 
@@ -22,14 +18,16 @@ impl Inputs {
     pub fn own_eq(self, _: Self) -> bool {
         true
     }
+}
 
-    pub fn child_reads_item(_: &Reader<'_>, _: &TextNode, _: Site) -> bool {
-        false
-    }
+pub(super) fn child_reads_item(_: &Reader<'_>, _: &TextNode, _: Site) -> bool {
+    false
+}
 
-    pub fn read(_: &Reader<'_>, _: &TextNode, _: Site, _: bool) -> Self {
-        Self
-    }
+pub(super) const FIXED: bool = false;
+
+pub(super) fn read(_: &Reader<'_>, _: &TextNode, _: Site, _: bool, _: ()) -> Inputs {
+    Inputs
 }
 
 impl Stacking {
@@ -39,7 +37,9 @@ impl Stacking {
 
     pub fn visit(&mut self, _: Inputs) {}
 
-    pub fn publish(self, _: &mut Tables, _: &Reader<'_>) {}
+    pub fn publish<const ORDER: bool, const FIXED: bool>(self, _: &mut Tables) -> u64 {
+        0
+    }
 }
 
 pub(super) type Written = ();

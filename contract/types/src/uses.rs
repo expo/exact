@@ -3,8 +3,30 @@
 //! rather than inside the component it was substituted into.
 
 use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
-use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
+use contract_syntax::{Attr, Component, Expr, File, Node, Nodes, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
+
+/// The declaration applies even if every caller supplies both props explicitly.
+pub(super) fn check_binding_pair(c: &Component, ct: &ComponentTypes, sink: &mut Sink) {
+    let Some(pair) = &c.binding else {
+        return;
+    };
+    let value = &ct.props[pair.value];
+    let edit = &ct.props[pair.edit];
+    if *value == Ty::Unknown || *edit == Ty::Unknown {
+        return;
+    }
+    if !matches!(edit, Ty::Action(Some(params)) if params.as_slice() == std::slice::from_ref(value))
+    {
+        let read = &c.props[pair.value].name;
+        let write = &c.props[pair.edit].name;
+        sink.push(TypeError::new(
+            "type-action-signature",
+            format!("`bind {read} = {write}` reads `{value}` but `{write}` is `{edit}`. Declare `{write}: action({value})`"),
+            pair.span,
+        ));
+    }
+}
 
 pub(super) fn component_index(file: &File) -> HashMap<&str, usize> {
     let mut index = HashMap::with_capacity(file.components.len());
@@ -33,7 +55,7 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
             .iter()
             .find(|a| !target.props.iter().any(|p| p.name == a.name))
         {
-            sink.push(checks::unknown_props(target, args, a.span));
+            sink.push(unknown_props(file, target, args, a.span));
             let unknown: Vec<_> = args
                 .iter()
                 .filter(|a| !target.props.iter().any(|p| p.name == a.name))
@@ -41,7 +63,7 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
             let missing: Vec<&str> = target
                 .props
                 .iter()
-                .filter(|p| !args.iter().any(|a| a.name == p.name))
+                .filter(|p| p.is_authored() && !args.iter().any(|a| a.name == p.name))
                 .map(|p| p.name.as_str())
                 .collect();
             if let ([given], [meant]) = (unknown.as_slice(), missing.as_slice()) {
@@ -52,6 +74,58 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
         }
     }
     explained
+}
+
+/// Describe unknown props and declared choices after the first unknown is found.
+fn unknown_props(file: &File, component: &Component, args: &[Attr], span: Span) -> TypeError {
+    let mut seen = BTreeSet::new();
+    let unknown = args
+        .iter()
+        .filter(|arg| !component.props.iter().any(|prop| prop.name == arg.name))
+        .filter(|arg| seen.insert(arg.name.as_str()))
+        .map(|arg| format!("`{}`", arg.name))
+        .collect::<Vec<_>>();
+    let noun = if unknown.len() == 1 { "prop" } else { "props" };
+    let names = file
+        .prop_names(component)
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let choices = if names.is_empty() {
+        "this component declares no props".to_owned()
+    } else {
+        format!("available props: {names}")
+    };
+    // One misspelling of one prop the call leaves out is named outright.
+    let hint = match unknown.as_slice() {
+        [_] => {
+            let given = args
+                .iter()
+                .find(|a| !component.props.iter().any(|p| p.name == a.name));
+            let missing = file
+                .prop_names(component)
+                .filter(|name| !args.iter().any(|a| a.name == *name));
+            given
+                .and_then(|a| contract_syntax::suggestion(&a.name, missing))
+                .map(|name| format!("; did you mean `{name}`?"))
+                .unwrap_or_default()
+        }
+        _ => String::new(),
+    };
+    let hint = if seen.contains("style") {
+        format!("{hint}. A call sizes a component that agrees to it: declare `style: sizing?` in `{0}` and write `style=[style]` on its outer element", component.declared_name())
+    } else {
+        hint
+    };
+    TypeError::new(
+        "type-unknown-prop",
+        format!(
+            "`{}` has no {noun} {}; {choices}{hint}",
+            component.name,
+            unknown.join(", ")
+        ),
+        span,
+    )
 }
 
 /// The root's scope as far as its declarations alone type it, for checking
@@ -72,6 +146,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
             .map(|r| crate::each::visible(r, resolve(&r.shape)))
             .collect(),
         mutations: c.mutations.iter().map(|m| resolve(&m.shape)).collect(),
+        send_keys: types.components[0].send_keys.clone(),
         actions: c
             .actions
             .iter()
@@ -97,7 +172,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
     // readers in this scope, where even duplicate declarations have a winner.
     let mut readers = vec![Vec::new(); c.derives.len()];
     for (i, d) in c.derives.iter().enumerate() {
-        crate::component::first_free(&d.expr, &|_| false, &mut |name| {
+        crate::component::first_free(&d.expr, &|_, _| false, &mut |name| {
             if let Some((Ref::Derive(j), _)) = scope.lookup(name) {
                 readers[j as usize].push(i);
             }
@@ -284,16 +359,36 @@ fn walk_use_node(
                 false,
             )?;
         }
-        let t = infer(&arg.value, scope, &types.shapes)?;
+        let remedy = || {
+            if !arg.written
+                && target_c
+                    .binding
+                    .as_ref()
+                    .is_some_and(|pair| pair.value == i)
+            {
+                ". Replace `bind=` with the value and an explicit setter"
+            } else {
+                ""
+            }
+        };
+        let t = infer(&arg.value, scope, &types.shapes).map_err(|mut e| {
+            e.message.push_str(remedy());
+            e
+        })?;
         if !checks::accepts_expr(&target_t.props[i], &arg.value, &t, scope, &types.shapes) {
+            if let Some(property) = p.name.strip_prefix(contract_syntax::COMPUTED_SIZE) {
+                let message = format!("a computed `{property}` in a call's style is a number, given `{t}`; write a percentage or a keyword as a literal, or choose between literals: `cond ? \"100%\" : \"50%\"`");
+                return crate::err_for_type(&t, "type-prop", message, arg.span);
+            }
             return crate::err_for_type(
                 &t,
                 "type-prop",
                 format!(
-                    "`{}` expects `{}`, given `{t}`{}",
+                    "`{}` expects `{}`, given `{t}`{}{}",
                     p.name,
                     target_t.props[i],
-                    super::enums::rejection(&target_t.props[i], &arg.value)
+                    super::enums::rejection(&target_t.props[i], &arg.value),
+                    remedy()
                 ),
                 arg.span,
             );
@@ -301,7 +396,7 @@ fn walk_use_node(
     }
     for a in args {
         if !target_c.props.iter().any(|p| p.name == a.name) {
-            return Err(checks::unknown_props(target_c, args, a.span));
+            return Err(unknown_props(file, target_c, args, a.span));
         }
     }
     Ok(())
@@ -340,7 +435,7 @@ fn walk_uses_each(
 #[allow(clippy::too_many_arguments)]
 fn walk_uses_match(
     subject: &Expr,
-    some: &(String, Vec<Node>),
+    some: &(String, Nodes),
     none: &[Node],
     scope: &Scope,
     types: &Types,
@@ -494,6 +589,97 @@ pub(super) fn computed_action(mut value: &Expr, scope: &Scope, types: &Types, fi
     }
 }
 
+/// On a refused build, explain a captured argument at the action its author
+/// named. A forwarded binding can first be refused at the child's handler.
+/// A handler can supply the inferred type even when it follows the refused
+/// binding. Collect both sites before naming them.
+fn explain_captures(errors: &mut [TypeError], file: &File, types: &Types, root: &Component) {
+    let refused: HashMap<_, _> = errors
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.id == "type-argument")
+        .map(|(i, e)| (e.span, i))
+        .collect();
+    if refused.is_empty() {
+        return;
+    }
+    let shapes = &types.shapes;
+    for (i, (c, ct)) in file.components.iter().zip(&types.components).enumerate() {
+        if c.actions.is_empty() {
+            continue;
+        }
+        let scope = types.component_scope(if i == 0 { root } else { c }, ct);
+        let mut first = HashMap::new();
+        let mut conflicts = Vec::new();
+        super::vnext::visit_scoped(&c.view, &scope, shapes, &mut |node, scope| {
+            let (attrs, tag) = match node {
+                Node::Use { args, .. } => (args, None),
+                Node::Element { attrs, tag, .. } => (attrs, Some(tag)),
+                _ => return,
+            };
+            for attr in attrs {
+                let value = match tag {
+                    Some(tag) if shapes.is_host_handler(tag, attr) => {
+                        contract_syntax::switched_handler(&attr.name, &attr.value).0
+                    }
+                    Some(_) => continue,
+                    None => &attr.value,
+                };
+                let Expr::Call(name, args, at) = value else {
+                    continue;
+                };
+                let Some((Ref::Action(ai), Some(params))) =
+                    super::calls::action_binding(name, args, *at, scope, shapes)
+                else {
+                    continue;
+                };
+                let Some(action) = c.actions.get(ai as usize) else {
+                    continue;
+                };
+                for ((arg, ty), p) in args.iter().zip(params).zip(&action.params) {
+                    let Some(&index) = refused.get(&arg.span()) else {
+                        if p.ty.is_none()
+                            && infer(arg, scope, shapes)
+                                .is_ok_and(|t| t.is_complete() && checks::can_unify(ty, &t))
+                        {
+                            first.entry(p.span).or_insert(arg.span());
+                        }
+                        continue;
+                    };
+                    // A child's parameter may have a type only in the expanded
+                    // root. Keep the refusal from that instance in that case.
+                    if ty.is_complete() {
+                        let Err(error) =
+                            super::calls::argument_type(name, arg, ty, scope, shapes, true)
+                        else {
+                            continue;
+                        };
+                        if error.id != "type-argument" || error.span != arg.span() {
+                            continue;
+                        }
+                        errors[index] = error;
+                    }
+                    if p.ty.is_none() {
+                        conflicts.push((p, index));
+                    }
+                }
+            }
+        });
+        for (p, index) in conflicts {
+            let error = &mut errors[index];
+            if let Some(at) = first
+                .get(&p.span)
+                .filter(|at| at.source_id == error.span.source_id)
+            {
+                error.message += &format!(
+                    ". Parameter `{}` has conflicting arguments on line {} and line {}",
+                    p.name, at.line, error.span.line
+                );
+            }
+        }
+    }
+}
+
 /// Prefer refusals at bindings over consequences in the expanded view.
 /// Misspelled props precede missing-prop errors; invalid action and data
 /// bindings precede errors inside callees. Action-binding errors affect ordering
@@ -501,12 +687,13 @@ pub(super) fn computed_action(mut value: &Expr, scope: &Scope, types: &Types, fi
 /// errors. Standalone child checks, their uses and expansion errors stay.
 /// Only refused builds pay for this walk.
 pub(crate) fn prefer_call_sites(
-    errors: Vec<TypeError>,
+    mut errors: Vec<TypeError>,
     independent: usize,
     file: &File,
     types: &Types,
     expanded: &contract_syntax::Expanded,
 ) -> Vec<TypeError> {
+    explain_captures(&mut errors, file, types, &expanded.root);
     let mut sites = Sink::default();
     let index = component_index(file);
     let explained = check_prop_names(file, &index, &mut sites);
@@ -520,12 +707,20 @@ pub(crate) fn prefer_call_sites(
             sites.push(e);
         }
     }
+    // What a route passes is a call site too. Substituting a mistyped value also
+    // refuses the reads of it, at the child's lines or at the route's own.
+    let routed = super::routes::mistyped_rows(file, &errors);
+    for e in errors.iter().filter(|e| e.id == super::routes::MISTYPED) {
+        sites.push(e.clone());
+    }
     let call_site_fault = !sites.errors.is_empty();
     for id in [
         "syntax-call-target",
         "type-action-signature",
         "type-action-prop-shape",
         "type-action-provide-shape",
+        "syntax-slot-name-taken",
+        "type-provide",
     ] {
         for e in errors.iter().filter(|e| e.id == id) {
             sites.push(e.clone());
@@ -535,7 +730,10 @@ pub(crate) fn prefer_call_sites(
         return errors;
     }
     for (i, e) in errors.into_iter().enumerate() {
-        if i < independent || !call_site_fault || !in_child(file, e.span) {
+        if i < independent
+            || !call_site_fault
+            || !routed.contains(&e.span) && !in_child(file, e.span)
+        {
             sites.push(e);
         }
     }

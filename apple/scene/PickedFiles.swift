@@ -5,50 +5,122 @@ import UniformTypeIdentifiers
 // before exposing any of it to Contract. Never put a provider URL in an event.
 struct PickedFiles: Sendable {
   let directory: URL
+  let paths: [(path: String, suffix: String)]
   let payload: String
 
-  static func types(_ accept: String) -> [UTType] {
-    let types: [UTType] = accept.split(separator: ",").compactMap { part in
+  #if DEVELOPMENT
+    @MainActor private static let warnings = NSObject()
+  #endif
+
+  static func declaredTypes(forExtension suffix: String) -> [UTType] {
+    UTType.types(tag: suffix, tagClass: .filenameExtension, conformingTo: .data).filter(
+      \.isDeclared)
+  }
+
+  @MainActor static func types(
+    _ accept: String, owner: AnyObject? = nil, fallback: [UTType] = [.data]
+  ) -> [UTType] {
+    let types: [UTType] = accept.split(separator: ",").flatMap { part -> [UTType] in
       let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       switch token {
-      case "*/*": return .data
-      case "image/*": return .image
-      case "video/*": return .movie
-      case "audio/*": return .audio
+      case "*/*": return [.data]
+      case "image/*": return [.image]
+      case "video/*": return [.movie]
+      case "audio/*": return [.audio]
       default:
-        if token.hasPrefix(".") { return UTType(filenameExtension: String(token.dropFirst())) }
-        return UTType(mimeType: token)
+        guard !token.isEmpty else { return [] }
+        if token.hasPrefix(".") {
+          let matches = declaredTypes(forExtension: String(token.dropFirst()))
+          if !matches.isEmpty { return matches }
+        } else if let type = UTType(mimeType: token), !type.isDynamic {
+          return [type]
+        }
+        #if DEVELOPMENT
+          if let owner {
+            let key = UnsafeRawPointer(Unmanaged.passUnretained(warnings).toOpaque())
+            let seen = objc_getAssociatedObject(owner, key) as? NSMutableSet ?? NSMutableSet()
+            if !seen.contains(token) {
+              seen.add(token)
+              objc_setAssociatedObject(owner, key, seen, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+              print("Ignoring unknown file input accept type \(token)")
+            }
+          }
+        #endif
+        return []
       }
     }
-    return types.isEmpty ? [.data] : types
+    var seen = Set<UTType>()
+    return types.isEmpty ? fallback : types.filter { seen.insert($0).inserted }
+  }
+
+  /// A new place for the copies of one selection.
+  static func directory(under root: URL) -> URL {
+    root.appendingPathComponent("picked").appendingPathComponent(UUID().uuidString)
   }
 
   static func copy(_ urls: [URL], under root: URL) throws -> Self {
+    try copy(urls, to: directory(under: root))
+  }
+
+  static func copy(_ urls: [URL], to directory: URL) throws -> Self {
     guard !urls.isEmpty else { throw CocoaError(.fileReadUnknown) }
     let manager = FileManager.default
-    let key = UUID().uuidString
-    let directory = root.appendingPathComponent("picked").appendingPathComponent(key)
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     do {
-      var fields: [String] = []
-      for (index, url) in urls.enumerated() {
-        let attributes = try url.resourceValues(forKeys: [
-          .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey,
-        ])
-        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
-          throw CocoaError(.fileReadUnsupportedScheme)
-        }
-        let destination = directory.appendingPathComponent(String(index))
-        try manager.copyItem(at: url, to: destination)
-        let stored = try destination.resourceValues(forKeys: [.fileSizeKey])
-        guard let size = stored.fileSize else { throw CocoaError(.fileReadUnknown) }
-        let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
-        fields += ["app:/tmp/picked/\(key)/\(index)", url.lastPathComponent, mime, String(size)]
+      let parts = try urls.enumerated().map { index, url in
+        try Part(url, at: index, in: directory)
       }
-      return Self(directory: directory, payload: fields.joined(separator: "\0"))
+      return Self(directory: directory, parts: parts)
     } catch {
       try? manager.removeItem(at: directory)
       throw error
     }
+  }
+
+  struct Part: Sendable {
+    let path: String
+    let suffix: String
+    let fields: [String]
+
+    // Picked.size crosses the engine boundary as an exact integer in a Double.
+    static func checkedSize(_ size: Int?) throws -> Int {
+      guard let size, (0..<(1 << 53)).contains(size) else { throw CocoaError(.fileReadUnknown) }
+      return size
+    }
+
+    init(_ url: URL, at index: Int, in directory: URL, relativePath: String? = nil) throws {
+      let manager = FileManager.default
+      let name = url.lastPathComponent
+      let attributes = try url.resourceValues(forKeys: [
+        .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey, .fileSizeKey,
+      ])
+      guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+        !name.isEmpty, !name.contains("/")
+      else {
+        throw CocoaError(.fileReadUnsupportedScheme)
+      }
+      _ = try Self.checkedSize(attributes.fileSize)
+      let destination = directory.appendingPathComponent(String(index))
+      try manager.copyItem(at: url, to: destination)
+      let stored = try destination.resourceValues(forKeys: [.fileSizeKey])
+      let size = try Self.checkedSize(stored.fileSize)
+      let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
+      path = "app:/tmp/picked/\(directory.lastPathComponent)/\(index)"
+      suffix = url.pathExtension
+      fields = [path, relativePath ?? name, mime, String(size)]
+    }
+  }
+
+  init(directory: URL, parts: [Part]) {
+    self.directory = directory
+    paths = parts.map { ($0.path, $0.suffix) }
+    var wire = ""
+    for part in parts {
+      for field in part.fields {
+        if !wire.isEmpty { wire.append("\0") }
+        wire.append(field)
+      }
+    }
+    payload = wire.isEmpty ? "\0" : wire
   }
 }

@@ -26,6 +26,11 @@ extension ExactMacAppDelegate {
       }
     }
     precondition(macCoreOffMain == expectWorker)
+    var opened: [String] = []
+    host.externalLinks.open = { url in
+      opened.append(url.absoluteString)
+      return true
+    }
     waitFor("mounted message") { host.testIds.values.contains("message") }
     if macCoreOffMain {
       waitFor("mounted list") { host.testIds.values.contains("row-0") }
@@ -36,6 +41,7 @@ extension ExactMacAppDelegate {
     else { preconditionFailure("no reader " + host.sessionError()) }
     waitFor("no WKWebView") { reader.subviews.first is WKWebView }
     let web = reader.subviews[0] as! WKWebView
+    precondition(!(web.navigationDelegate is ReaderLinkGate))
     precondition(!web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     precondition(!web.configuration.websiteDataStore.isPersistent)
     waitFor("initial measurement") { host.snapshot?.node(id)?.height == 312 }
@@ -49,8 +55,13 @@ extension ExactMacAppDelegate {
       "document.querySelector('a').click(); true", in: nil, in: .defaultClient
     ) { reply in clicked = (try? reply.get() as? Bool) == true }
     waitFor("link activation") { clicked }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    precondition(web.url?.fragment == nil, "guest was allowed to navigate")
+    waitFor("link inside the message") { web.url?.absoluteString == "about:blank#jump" }
+    text = nil
+    web.evaluateJavaScript("document.body.innerText", in: nil, in: .defaultClient) { reply in
+      text = try? reply.get() as? String
+    }
+    waitFor("the link replaced the message") { text == "Local message" }
+    let inlineID = host.testIds.first(where: { $0.value == "inline" })!.key
     // Each size changes the layout of the same guest without replacing its document.
     for (width, height): (CGFloat, Float) in [
       (470, 486), (750, 312), (600, 150), (650, 160), (700, 145), (525, 190),
@@ -60,6 +71,10 @@ extension ExactMacAppDelegate {
       window.layoutIfNeeded()
       waitFor("height \(height) after resizing to \(width)") {
         host.snapshot?.node(id)?.height == height
+      }
+      let expected: Float = width <= 500 ? 240 : 90
+      waitFor("inline height \(expected) after resizing to \(width)") {
+        host.snapshot?.node(inlineID)?.height == expected
       }
       precondition(host.views[id] === reader && reader.subviews.first === web)
       window.layoutIfNeeded()
@@ -84,17 +99,31 @@ extension ExactMacAppDelegate {
       let button = host.testIds.first(where: { $0.value == name })!.key
       precondition(host.performAccessiblePress(button))
     }
-    let inlineID = host.testIds.first(where: { $0.value == "inline" })!.key
     let inline = host.views[inlineID] as! ExactWebViewReader
-    waitFor("first inline body") { host.snapshot?.node(inlineID)?.height == 90 }
     let loads = host.testIds.first(where: { $0.value == "loads" })!.key
     waitFor("first document delivered one load") { host.snapshot?.text(loads) == "1" }
     let first = inline.subviews.first as! WKWebView
+    let firstGate = first.navigationDelegate as! ReaderLinkGate
+    let last = host.testIds.first(where: { $0.value == "last" })!.key
+    precondition(!first.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    precondition(opened.isEmpty)
+    first.evaluateJavaScript(
+      "document.querySelector('a').click()", in: nil, in: .defaultClient
+    ) { _ in }
+    waitFor("activated message link") { !opened.isEmpty }
+    precondition(opened == ["https://example.com/"])
+    precondition(host.snapshot?.text(last) == "about:blank|https://example.com/|1")
+    text = nil
+    first.evaluateJavaScript("document.body.innerText", in: nil, in: .defaultClient) { reply in
+      text = try? reply.get() as? String
+    }
+    waitFor("original message after link") { text == "Hello a link" }
+    precondition(first.url?.absoluteString == "about:blank" && host.snapshot?.text(loads) == "1")
     let before = host.snapshot!.header
     var oldBody = ExactSceneTarget(
       revision: before.revision, node: inlineID,
       generation: host.snapshot!.node(inlineID)!.generation)
-    precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    precondition(readerPolicy(host.session!, before.session, &oldBody) != 0)
     func scrollInbox(_ offset: Double, to row: String) {
       guard macCoreOffMain else { return }
       let list = host.testIds.first { $0.value == "rows" }!.key
@@ -105,16 +134,25 @@ extension ExactMacAppDelegate {
     }
     scrollInbox(6_400, to: "row-199")
     precondition(inline.subviews.first === first)
-    precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    precondition(readerPolicy(host.session!, before.session, &oldBody) != 0)
+    firstGate.report = { _, _ in false }
+    first.evaluateJavaScript(
+      "document.querySelector('a').click()", in: nil, in: .defaultClient
+    ) { _ in }
+    waitFor("link waiting for worker capacity") { !firstGate.waiting.isEmpty }
     press("next")
     waitFor("new body at the same node") {
       host.snapshot?.node(inlineID)?.height == 218 && inline.subviews.first !== first
     }
     waitFor("replacement delivered one load") { host.snapshot?.text(loads) == "2" }
+    precondition(firstGate.detached && firstGate.waiting.isEmpty)
+    // The process of the message before ends late.
+    firstGate.webViewWebContentProcessDidTerminate(first)
+    precondition(opened == ["https://example.com/"])
     precondition(host.views[inlineID] === inline && first.superview == nil)
     if macCoreOffMain {
       precondition(
-        macReaderPolicy(host.session!, before.session, &oldBody) == 0,
+        readerPolicy(host.session!, before.session, &oldBody) == 0,
         "previous message is still current at the same node")
     }
     let next = inline.subviews.first as! WKWebView
@@ -158,6 +196,17 @@ extension ExactMacAppDelegate {
     precondition(replacement !== reader)
     // Simulate a full queue. A newer body must cancel retries for the first one.
     waitFor("only the final document finished") { host.snapshot?.text(loads) == "3" }
+    let losses = host.testIds.first(where: { $0.value == "losses" })!.key
+    precondition(host.snapshot?.text(losses) == "", "a document that was replaced reported a loss")
+    let ended = inline.content!
+    let endedGate = ended.navigationDelegate!
+    endedGate.webViewWebContentProcessDidTerminate?(ended)
+    endedGate.webViewWebContentProcessDidTerminate?(ended)
+    waitFor("the lost process") { host.snapshot?.text(losses) == "crashed false|" }
+    precondition(inline.subviews.isEmpty)
+    press("retry")
+    waitFor("the message again") { host.snapshot?.text(loads) == "4" }
+    precondition(host.snapshot?.text(losses) == "crashed false|" && inline.content !== ended)
     let probe = ExactWebViewReader(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
     func busy(_ body: String, _ receive: @escaping @MainActor (Float, Float) -> Bool) {
       probe.present(
@@ -179,7 +228,7 @@ extension ExactMacAppDelegate {
     waitFor("replace a refused height") { accepted == 1 }
     precondition(attempts == stopped)
     probe.detach()
-    let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+    let rules = documentRules
     // A viewport unit exposes a measurement from even one resize behind.
     let responsive = "<style>body{margin:0;height:50vw}</style>Resize"
     let source = "data:text/html;base64," + Data(responsive.utf8).base64EncodedString()
@@ -241,7 +290,9 @@ extension ExactMacAppDelegate {
     precondition(
       !fresh.websiteDataStore.isPersistent
         && !fresh.preferences.javaScriptCanOpenWindowsAutomatically)
-    precondition(fresh.userContentController.userScripts.isEmpty)
+    // Only the script that every reader with scripts has. The earlier document left none.
+    let scripts = fresh.userContentController.userScripts.map(\.source)
+    precondition(scripts.count == 1 && scripts[0].contains("RTCPeerConnection"))
     precondition(fresh.defaultWebpagePreferences.allowsContentJavaScript)
     // A second request can still be loading when the first one's refill comes due.
     let held = HeldReaderNavigation()
@@ -259,7 +310,8 @@ extension ExactMacAppDelegate {
     precondition(blank.configuration.websiteDataStore !== fresh.websiteDataStore)
     precondition(blank.configuration.userContentController !== fresh.userContentController)
     precondition(blank.superview == nil && !blank.isLoading && blank.uiDelegate == nil)
-    precondition(blank.configuration.userContentController.userScripts.isEmpty)
+    precondition(
+      blank.configuration.userContentController.userScripts.map(\.source) == scripts)
     precondition(!blank.configuration.websiteDataStore.isPersistent)
     precondition(!blank.canGoBack)
     press("start")
@@ -272,7 +324,8 @@ extension ExactMacAppDelegate {
     let guest = host.testIds.first { $0.value == "guest" }!.key
     let box = host.views[guest] as! ExactWebViewReader
     let oldGuest = box.subviews.first as! WKWebView
-    precondition(oldGuest === blank)
+    precondition(oldGuest === blank && oldGuest.navigationDelegate is ReaderTapGate)
+    precondition(opened == ["https://example.com/"])
     precondition(oldGuest.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     precondition(!oldGuest.configuration.websiteDataStore.isPersistent)
     precondition(!oldGuest.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
@@ -301,6 +354,14 @@ extension ExactMacAppDelegate {
     newGuest.uiDelegate?.webViewDidClose?(newGuest)
     waitFor("guest close reached its handler") { host.views[guest] == nil }
     precondition(read("answer") == "first ✓secondend" && read("finished") == "2")
+    // Posts wait for the document that the same action opens or starts again.
+    press("begin")
+    waitFor("the document hears the app") { read("talk") == "begun|1 on ✓|2 two|" }
+    press("again")
+    waitFor("the document starts again and hears the app") {
+      read("talk") == "begun|1 on ✓|2 two|begun|1 three|"
+    }
+    press("leave")
     print(
       "Checked document sources, reader sizing, replacement, remount and height retries. Worker \(macCoreOffMain)"
     )

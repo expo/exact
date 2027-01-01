@@ -105,7 +105,7 @@ impl From<RegistrationReason> for Argument {
     }
 }
 
-pub(crate) fn registration(what: impl Into<Cow<'static, str>>) -> Refusal {
+pub fn registration(what: impl Into<Cow<'static, str>>) -> Refusal {
     registration_reason(RegistrationReason(what.into()))
 }
 
@@ -129,8 +129,8 @@ refusals! { pub(crate),
     reader_foreign() = "E0117": "the reader was made by another session; fix: take with a reader this session's `reader` made";
     decode_end(at: usize) = "E0120": "the bytes end at offset {at}, inside a value";
     decode_invalid(at: usize, what: &'static str) = "E0121": "offset {at} does not hold {what}";
-    decode_unknown_field(ty: u64, tag: u32) = "E0122": "type {ty:#018x} was saved with field tag {tag}, which it no longer declares; keep the field or register a migration";
-    decode_missing_field(ty: u64, tag: u32) = "E0123": "type {ty:#018x} was saved without field tag {tag}; mark the field `#[data(default)]` or register a migration";
+    decode_unknown_field(ty: u64, tag: u32) = "E0122": "type {ty:#018x} was saved with field tag {tag}, which it no longer declares; keep each saved field and variant in its place, or register a migration";
+    decode_missing_field(ty: u64, tag: u32) = "E0123": "type {ty:#018x} was saved without field tag {tag}; put a new field or variant last and mark the new field `#[data(default)]`; for any other change, register a migration";
     decode_unknown_variant(ty: u64, tag: u32) = "E0124": "enum {ty:#018x} was saved with variant tag {tag}, which it does not declare";
     decode_too_long(capacity: usize, len: usize) = "E0125": "{len} items do not fit a fixed capacity of {capacity}";
     decode_reshaped(ty: u64) = "E0126": "type {ty:#018x} was saved in a shape it no longer has; register a migration";
@@ -258,7 +258,7 @@ pub(crate) fn refused_error(error: Refused) -> Refusal { match error {
 
 /// A page's rows of bindings refused: a row of neither shape, or bindings the
 /// input crate refuses, with its own refusal.
-pub use crate::devices::{binding_row, bindings_refusal, wheel_unavailable};
+pub use crate::devices::{binding_row, bindings_refusal, shake_unavailable, wheel_unavailable};
 
 #[cfg(test)]
 #[path = "../tests/unit/refusal.rs"]

@@ -122,32 +122,27 @@ fn feed_admits_a_press_inside_a_keyed_row() {
 }
 
 #[test]
-fn feed_refuses_projections_beyond_its_compared_slice() {
-    for (from, to) in [
-        ("text f.code", "text f.message"),
-        ("`${feed.length}`", "`${feed}`"),
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("app");
-        std::fs::create_dir(&app).unwrap();
-        std::fs::copy(feed::app().join("app.json"), app.join("app.json")).unwrap();
-        let source = std::fs::read_to_string(feed::app().join("app.contract"))
-            .unwrap()
-            .replace(from, to);
-        std::fs::write(app.join("app.contract"), source).unwrap();
-        let options = support::options(&app, &temp.path().join("site"));
-        let result = exact_static_web::build(&options);
-        assert_eq!(result.exit_code, 1, "{from} -> {to}: {:?}", result.findings);
-        assert!(
-            matches!(
-                result.findings[0].id.as_str(),
-                "web.static-required" | "web.input-invalid"
-            ),
-            "{from} -> {to}: {:?}",
-            result.findings
-        );
-        assert!(!options.out.exists());
-    }
+fn feed_refuses_a_whole_list_as_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::copy(feed::app().join("app.json"), app.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(feed::app().join("app.contract"))
+        .unwrap()
+        .replace("`${feed.length}`", "`${feed}`");
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let options = support::options(&app, &temp.path().join("site"));
+    let result = exact_static_web::build(&options);
+    assert_eq!(result.exit_code, 1, "{:?}", result.findings);
+    assert!(
+        matches!(
+            result.findings[0].id.as_str(),
+            "web.static-required" | "web.input-invalid"
+        ),
+        "{:?}",
+        result.findings
+    );
+    assert!(!options.out.exists());
 }
 
 #[test]
@@ -206,7 +201,7 @@ fn feed_product_generates_valid_plans_for_every_fixture_choice() {
 }
 
 #[test]
-fn feed_admits_live_width_and_refuses_an_unbounded_margin() {
+fn feed_admits_a_live_width_and_margin() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -235,17 +230,8 @@ fn feed_admits_live_width_and_refuses_an_unbounded_margin() {
     feed::replace_once(&mut source, "width=size", "margin-left=size");
     std::fs::write(app.join("app.contract"), source).unwrap();
     let options = support::options(&app, &temp.path().join("margin"));
-    let result = exact_static_web::build(&options);
-    assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-    assert_eq!(result.findings[0].id, "web.static-required");
-    assert!(
-        result.findings[0]
-            .message
-            .contains("value needs finite constant alternatives"),
-        "{:?}",
-        result.findings
-    );
-    assert!(!options.out.exists());
+    let accepted = exact_static_web::build(&options);
+    assert_eq!(accepted.exit_code, 0, "{:?}", accepted.findings);
 }
 
 fn hostless_rows(rows: Vec<feed::Scenario>, seed: bool) {

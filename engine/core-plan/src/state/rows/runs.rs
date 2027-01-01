@@ -1,5 +1,6 @@
 //! Run-based structural matching and installation for order-changing replies (LLP 1190 C9.2).
 use super::*;
+use exact_core::SmallSort;
 
 /// Compact structural order change carried in [`Patch`]: surviving runs `(old, new, len)`,
 /// the final length, and the newly inserted occurrences by `(new_index, identity)`.
@@ -84,15 +85,15 @@ impl Rows {
         all_runs.extend_from_slice(runs);
         let mut inserted = Vec::new();
         for (idx, k) in keyed {
-            match self.at.get(k.identity.as_str()) {
+            match self.at.get(&*k.identity) {
                 Some(&old_idx) => {
                     kept_tracker.visit();
                     all_runs.push((old_idx, *idx, 1));
                 }
-                None => inserted.push((*idx, Rc::from(k.identity.as_str()))),
+                None => inserted.push((*idx, k.identity.clone())),
             }
         }
-        all_runs.sort_unstable_by_key(|&(_, n, _)| n);
+        all_runs.small_sort_by_key(|&(_, n, _)| n);
         all_runs.dedup_by(|next, prev| {
             let adjacent = prev.0 + prev.2 == next.0 && prev.1 + prev.2 == next.1;
             if adjacent {
@@ -104,7 +105,7 @@ impl Rows {
         let ordered = all_runs.windows(2).all(|w| w[0].0 < w[1].0);
         let mut by_old = alloc::borrow::Cow::Borrowed(all_runs.as_slice());
         if !ordered {
-            by_old.to_mut().sort_unstable_by_key(|&(o, _, _)| o);
+            by_old.to_mut().small_sort_by_key(|&(o, _, _)| o);
         }
         let (mut edits, mut placed) = (Vec::new(), Vec::new());
         let mut len = self.kept.len();
@@ -139,9 +140,10 @@ impl Rows {
                     let to = n + k;
                     edits.push(Placed::Move {
                         id,
-                        to: len as u32 - 1,
+                        to: self.before + len as u32 - 1,
                     });
-                    placed.push((to, Placed::Move { id, to: to as u32 }));
+                    let at = self.before + to as u32;
+                    placed.push((to, Placed::Move { id, to: at }));
                 }
             }
         }
@@ -171,7 +173,7 @@ impl Rows {
     ) {
         let survivors: Vec<_> = items
             .iter()
-            .map(|k| self.at.get(k.identity.as_str()).copied())
+            .map(|k| self.at.get(&*k.identity).copied())
             .collect();
         let mut kept_old = vec![false; self.kept.len()];
         for &j in survivors.iter().flatten() {
@@ -201,9 +203,10 @@ impl Rows {
                     let id = self.kept[*j].slots[0];
                     edits.push(Placed::Move {
                         id,
-                        to: len as u32 - 1,
+                        to: self.before + len as u32 - 1,
                     });
-                    placed.push((i, Placed::Move { id, to: i as u32 }));
+                    let at = self.before + i as u32;
+                    placed.push((i, Placed::Move { id, to: at }));
                 }
             }
         }
@@ -213,7 +216,7 @@ impl Rows {
                 .zip(&survivors)
                 .map(|(k, old)| match old {
                     Some(j) => self.kept[*j].identity.clone(),
-                    None => Rc::from(k.identity.as_str()),
+                    None => k.identity.clone(),
                 })
                 .collect(),
         );
@@ -252,9 +255,9 @@ fn mark_subsequence(back: &[usize], mut at: Option<usize>) -> Vec<bool> {
 
 impl exact_core_regions::template::Kept for Recurring<'_> {
     /// Reads the occurrence `stands` read at the same index, so it counts no visit.
-    fn identity(&self, index: usize, key: &Value) -> Option<String> {
+    fn identity(&self, index: usize, key: &Value) -> Option<Rc<str>> {
         let k = self.0.kept.get(index)?;
-        equivalent(&k.key, key).then(|| String::from(&*k.identity))
+        equivalent(&k.key, key).then(|| k.identity.clone())
     }
     fn stands(&self, index: usize, item: &Value) -> Option<usize> {
         let k = self.0.kept.get(index)?;

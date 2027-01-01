@@ -211,6 +211,51 @@ impl Host {
 }
 
 #[test]
+fn the_image_snapshot_exports_the_shelf_margin() {
+    unsafe extern "C" {
+        fn exact_images_snapshot_scroll_zoom(raw: *const c_void, node: u32) -> f32;
+        fn exact_images_revision_scroll_zooms(
+            raw: *const c_void,
+            count: *mut usize,
+        ) -> *const scene::ScrollZoom;
+        fn exact_images_snapshot_scroll_clip(
+            raw: *const c_void,
+            node: u32,
+        ) -> *const scene::ScrollClip;
+    }
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8 -exact-max-zoom=4:
+      image "symbol:star" alt="" width=500 height=120
+"#,
+    )
+    .unwrap();
+    let mut engine = engine_for(&plan.encode()).unwrap();
+    engine.open("/").unwrap();
+    let mut images = ImageScene::new(SESSION).unwrap();
+    let revision = images.take(&mut engine).unwrap().unwrap();
+    let mut held = snapshot::Held::default();
+    held.scene.apply(&revision).unwrap();
+    let node = held.scene.tables().roots[0];
+    let raw = std::ptr::from_ref(&held).cast();
+    unsafe {
+        let mut count = 0;
+        let rows =
+            exact_images_revision_scroll_zooms(std::ptr::from_ref(&revision).cast(), &mut count);
+        assert_eq!(count, 1);
+        assert_eq!(((*rows).node, (*rows).max), (node, 4.));
+        assert_eq!(exact_images_snapshot_scroll_zoom(raw, node), 4.);
+        assert_eq!(exact_images_snapshot_scroll_zoom(raw, u32::MAX), 0.);
+        let row = exact_images_snapshot_scroll_clip(raw, node)
+            .as_ref()
+            .unwrap();
+        assert_eq!((row.node, row.x, row.y), (node, 0., 8.));
+        assert!(exact_images_snapshot_scroll_clip(raw, u32::MAX).is_null());
+    }
+}
+
+#[test]
 fn safe_area_changes_reuse_the_core_projection_for_images() {
     for rows in [8, 512] {
         let source = format!(
@@ -356,7 +401,8 @@ fn scroll_completion_follows_the_acknowledged_frame_until_replacement() {
   view:
     column width="100%":
       image "symbol:star" width=16 height=16
-      text `Count: ${count}` testId="count"
+      text `Count: ${count}` aria-label=`Position ${count}` testId="count"
+      text "Other" aria-label="Stable" testId="other"
       scroll height=100 testId="list" scrollend=settled:
         view height=600 flex-shrink=0
 "#;
@@ -374,6 +420,16 @@ fn scroll_completion_follows_the_acknowledged_frame_until_replacement() {
     assert_eq!(host.edges(count), ["Count: 2"]);
     assert_eq!(host.turns().last().unwrap().verdict, Verdict::Accepted);
     host.acknowledge(ack);
+    let other = u64::from(host.target("other").node);
+    let buffers = |images: &ImageScene| {
+        let held = images.retained_sides();
+        let text = &held.texts[&other].1;
+        let label = &held.labels[&other].1;
+        assert_eq!(text, "Other");
+        assert_eq!(label, "Stable");
+        (text.as_ptr(), label.as_ptr())
+    };
+    let before = buffers(&host.session().images);
     finish(&host, 120.);
     assert!(dropped(host.turns().last().unwrap(), list));
     let next = host.take();
@@ -381,6 +437,14 @@ fn scroll_completion_follows_the_acknowledged_frame_until_replacement() {
     assert!(dropped(host.turns().last().unwrap(), list));
     host.acknowledge(next);
     assert_eq!(host.edges(count), ["Count: 2"]);
+    let images = &host.session().images;
+    let shown = images.producer.snapshot();
+    assert_eq!(shown.row::<scene::Text>(count.node).unwrap().1, "Count: 2");
+    assert_eq!(
+        shown.row::<scene::Label>(count.node).unwrap().1,
+        "Position 2"
+    );
+    assert_eq!(buffers(images), before);
 }
 
 #[test]
@@ -459,7 +523,7 @@ fn a_tint_edit_alone_or_with_a_moving_inset_reaches_one_image_frame() {
 fn fixture(image: bool) -> Vec<u8> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../images/tests/scroll/app.contract");
     let source = std::fs::read_to_string(fixture).unwrap();
-    let image_row = "            image \"symbol:star\" width=16 height=16\n";
+    let image_row = "            image \"symbol:star\" alt=\"\" width=16 height=16\n";
     assert_eq!(source.matches(image_row).count(), 1);
     let source = if image {
         source
@@ -648,7 +712,17 @@ fn scroll_resolves_after_an_earlier_queued_press() {
     eprintln!("queued-input seed refused: {cause}");
 }
 
-fn queued_input<const SEED: u8>(earlier: usize, later: usize) -> Result<(), &'static str> {
+/// How a broken companion hands its waiting press to the engine.
+#[derive(Clone, Copy, PartialEq)]
+enum Handover {
+    InOrder,
+    /// It posts the press again behind the later inputs.
+    Reposted,
+    /// It runs the press and leaves a copy in the queue.
+    Copied,
+}
+
+fn queued_input(earlier: usize, later: usize, handover: Handover) -> Result<(), &'static str> {
     let mut host = Host::new();
     let removed = host.target("second");
     let press = host.target("remove");
@@ -672,9 +746,18 @@ fn queued_input<const SEED: u8>(earlier: usize, later: usize) -> Result<(), &'st
     for _ in 0..later {
         post(&mut host);
     }
-    if !host.seeded_report::<SEED>(removed) {
-        return Err("a full engine queue refused the earlier companion press");
+    assert_eq!(unsafe { pending_inputs(host.0) }, earlier + 1 + later);
+    if handover != Handover::InOrder {
+        let session = host.session();
+        let event = session.pending[earlier].input().event().clone();
+        if handover == Handover::Reposted {
+            session.pending.remove(earlier);
+        }
+        if session.base.engine().unwrap().post(event) != Verdict::Queued {
+            return Err("a full engine queue refused the earlier companion press");
+        }
     }
+    assert!(host.report(removed));
     let turns = host.turns();
     if turns[before..turns.len() - 1]
         .iter()
@@ -695,40 +778,27 @@ fn queued_input<const SEED: u8>(earlier: usize, later: usize) -> Result<(), &'st
     assert!(dropped(turns.last().unwrap(), removed));
     assert_eq!(host.edges(edges), ["First: 0 Second: 0"]);
     assert!(host.session().pending.is_empty());
-    assert_eq!(host.session().base.engine().unwrap().engine.posted_len(), 0);
+    assert_eq!(unsafe { pending_inputs(host.0) }, 0);
     Ok(())
 }
 
 #[test]
 fn companion_press_precedes_later_engine_inputs_even_at_capacity() {
-    for (later, seeded_failure) in [
-        (
-            2,
-            "later engine inputs overtook the companion press or were lost",
-        ),
-        (
-            16,
-            "a full engine queue refused the earlier companion press",
-        ),
-    ] {
+    const OVERTOOK: &str = "later engine inputs overtook the companion press or were lost";
+    const REFUSED: &str = "a full engine queue refused the earlier companion press";
+    for (later, seeded_failure) in [(2, OVERTOOK), (16, REFUSED)] {
         let start = std::time::Instant::now();
-        queued_input::<0>(0, later).unwrap();
-        queued_input::<0>(1, later).unwrap();
+        queued_input(0, later, Handover::InOrder).unwrap();
+        queued_input(1, later, Handover::InOrder).unwrap();
         eprintln!(
             "queue: {later} later inputs, {} and {} total recorded turns, {:?}",
             later + 2,
             later + 3,
             start.elapsed()
         );
-        let cause = queued_input::<POP_THEN_POST>(0, later).unwrap_err();
-        assert_eq!(cause, seeded_failure);
-        eprintln!("pop-then-post seed refused: {cause}");
-        let cause = queued_input::<DUPLICATE_INPUT>(0, later).unwrap_err();
-        assert_eq!(
-            cause,
-            "later engine inputs overtook the companion press or were lost"
-        );
-        eprintln!("extra-transfer seed refused: {cause}");
+        for handover in [Handover::Reposted, Handover::Copied] {
+            assert_eq!(queued_input(0, later, handover), Err(seeded_failure));
+        }
     }
 }
 
@@ -750,20 +820,18 @@ fn companion_edit_refuses_a_full_engine_queue_at_post() {
     .unwrap();
     let seed = check_full_queue(|host, target, text| {
         let session = host.session();
-        let queued = session.base.engine().unwrap().engine.take_posted_events();
+        let shown = session.shown.unwrap();
+        let engine = &mut session.base.engine().unwrap().engine;
+        while let Some(input) = engine.park_input() {
+            session.pending.push_back(Pending::Engine(input));
+        }
+        let text = std::str::from_utf8(text).unwrap().into();
+        let node = target.node;
+        assert_eq!(engine.post(Event::Text { node, text }), Verdict::Queued);
+        let input = engine.park_input().unwrap();
         session
             .pending
-            .extend(queued.into_iter().map(Pending::Engine));
-        session.pending.push_back(Pending::Shown(
-            session.shown.unwrap(),
-            target,
-            Event::Text {
-                node: target.node,
-                text: std::str::from_utf8(text).unwrap().into(),
-            },
-            #[cfg(exact_native)]
-            false,
-        ));
+            .push_back(Pending::Shown(shown, target, input));
         true
     });
     assert_eq!(seed, Err("the companion accepted an edit at capacity"));
@@ -1335,7 +1403,13 @@ fn image_placement_answers_and_gestures_follow_the_displayed_revision() {
         )
     };
     assert!(notice(list));
+    let live = |host: &mut Host, on| {
+        let engine = host.session().base.engine().unwrap();
+        engine.engine.set_scroll_interactive(on);
+    };
+    live(&mut host, true);
     assert!(unsafe { scroll(raw, h.session, &list, 600., 600., true) });
+    live(&mut host, false);
     let append = host.target("append");
     assert!(host.press(append));
     assert!(notice(list), "rest must drain the earlier append");

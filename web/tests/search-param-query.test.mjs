@@ -29,18 +29,17 @@ function extractRouteQ() {
 }
 
 function extractRouteWinKey() {
-  const m = routeWindowRs.match(/function routeWinKey\([\s\S]*?return routeWinOrigin\?[^\\]+/);
+  const m = routeWindowRs.match(/const IDENTITY_KEY: &str = "(.*)";/);
   expect(m).not.toBeNull();
-  const body = m[0].replaceAll('{{', '{').replaceAll('}}', '}');
   return new Function(
     'routeWinIdQ',
     'routeWinOrigin',
-    `${routeUrlInputJs}\n${routeUrlEncodeJs}\n${body}\nreturn routeWinKey;`
+    `${routeUrlInputJs}\n${routeUrlEncodeJs}\n${m[1]}\nreturn routeWinKey;`
   );
 }
 
 test('routes.rs searchParam preserves values containing ? and =', () => {
-  expect(routesRs).toContain('query_param(&entry, &name)');
+  expect(routesRs).toContain('SearchParam => query_param(first, arg(1)?)');
   const routesExpr = extractSearchParamExpr('entry');
   const url = '/login?next=/search?q=1&token=abc==&expr=a=b&url=https://a.test/?x=1&empty=&flag';
   expect(evalSearchParam(routesExpr, url, 'next')).toBe('/search?q=1');

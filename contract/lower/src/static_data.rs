@@ -25,6 +25,7 @@ impl Lowerer<'_> {
         name: &str,
         span: Span,
     ) -> Result<Ty, LowerError> {
+        let name = contract_syntax::data_name(name);
         let Some((ty, bytes)) = self.types.shapes.static_data.get(name) else {
             return err("lower-unknown-name", format!("unknown name `{name}`"), span);
         };
@@ -67,6 +68,7 @@ impl Lowerer<'_> {
         let code = self.b.code(asm);
         let derive_name = format!("@data_{name}");
         let id = self.b.derive(&derive_name, ty_id, code);
+        self.derive_site(derive_name, span, 0);
         self.static_data_derives.insert(name.to_owned(), id);
         Ok(id)
     }

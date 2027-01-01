@@ -25,9 +25,11 @@ mod health;
 pub(in crate::desktop) mod live;
 #[cfg(feature = "signed-network")]
 mod online;
+mod refused;
 #[cfg(feature = "signed-live")]
 pub use api::delivery::package::EVOLUTION;
-pub(super) use health::Witness;
+pub(super) use health::{Release, Witness};
+use refused::{Failure, RefusedReason::*};
 
 const ASSET: &str = "app.exact";
 
@@ -43,8 +45,15 @@ pub struct Installation {
     config: HostConfig,
     presenter: api::Provider,
     installed: DeliveryFacts,
+    /// The installed app has a status item, so that one copy of it runs.
+    #[cfg(feature = "tray")]
+    status_item: bool,
+    #[cfg(feature = "app-code")]
+    installed_app_code: Option<[u8; 32]>,
     #[cfg(feature = "signed-live")]
     name: String,
+    #[cfg(feature = "signed-live")]
+    hint_delays: [Option<u16>; 2],
 }
 
 struct Content {
@@ -56,6 +65,10 @@ struct Content {
 
 fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, String> {
     let (app, plan) = package::decode(bytes, presenter, id)?;
+    app.check_client(cfg!(feature = "script-actor"))?;
+    if api::sounds::used(&plan) {
+        return Err(api::sounds::UPDATES.into());
+    }
     let catalogue = vector::decode(&app)?;
     vector::symbols(&app.images)?;
     let facts = api::delivery::installed(&app)
@@ -67,6 +80,10 @@ fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, S
         catalogue,
         facts,
     })
+}
+
+fn replaces(plan: &exact_plan::Plan) -> Result<(), String> {
+    exact_core_plan::native_tables::admit_replacement(plan).map_err(|e| format!("Linux {e}"))
 }
 
 fn detail(e: impl std::fmt::Display) -> String {
@@ -112,6 +129,15 @@ impl Installation {
         let config = Self::configuration(&boot, embedded, directory, presenter)?;
         let data = read_embedded(&config)?;
         let embedded = decode(&data, presenter, &boot.domain)?;
+        #[cfg(feature = "app-code")]
+        let installed_app_code = if let Some(code) = &embedded.app.app_code {
+            health::compiled(presenter, code.http)?;
+            let lib = directory.join(api::app_code::FILE);
+            code.check(&lib)?;
+            Some(code.digest_bytes()?)
+        } else {
+            None
+        };
         Ok(Self {
             entry: LaunchUrl::default(),
             #[cfg(feature = "signed-network")]
@@ -121,8 +147,14 @@ impl Installation {
             config,
             presenter,
             installed: embedded.facts,
+            #[cfg(feature = "tray")]
+            status_item: api::status_item(&embedded.plan),
+            #[cfg(feature = "app-code")]
+            installed_app_code,
             #[cfg(feature = "signed-live")]
             name: embedded.app.name,
+            #[cfg(feature = "signed-live")]
+            hint_delays: embedded.app.hint_delays,
         })
     }
 
@@ -141,12 +173,15 @@ impl Installation {
         Ok(boot.into_host_config(root, directory.to_owned(), SCHEMA, assets))
     }
 
-    fn validate(&self, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn validate(&self, bytes: &[u8]) -> Result<(), String> {
         #[cfg(all(feature = "vulkan-canvas", feature = "signed-network"))]
         if self.presenter == api::Provider::DrawingActivities {
             return self.drawing(bytes).map(drop);
         }
-        self.content(bytes).map(drop)
+        let content = self.content(bytes)?;
+        replaces(&content.plan)?;
+        // An update brings no files, so its videos play the installed ones.
+        api::videos::held(&self.config.embedded_dir, &content.plan).map_err(Into::into)
     }
 
     fn content(&self, bytes: &[u8]) -> Result<Content, String> {
@@ -156,6 +191,10 @@ impl Installation {
                 "Keep the installed version and build number in a Linux content update.".into(),
             );
         }
+        #[cfg(feature = "app-code")]
+        if content.app.app_code.is_some() != self.installed_app_code.is_some() {
+            return Err("Keep compiled app code matching the installed Linux binary.".into());
+        }
         Ok(content)
     }
 
@@ -163,6 +202,7 @@ impl Installation {
     /// sessions keep their generation. Call this off the GTK thread.
     pub fn install(&self, metadata: &[u8], package: &[u8]) -> Result<ReleaseId, String> {
         self.install_at(metadata, package, timestamp)
+            .map_err(|failure| failure.detail)
     }
 
     fn install_at(
@@ -170,16 +210,36 @@ impl Installation {
         metadata: &[u8],
         package: &[u8],
         now: impl Fn() -> Option<u64>,
-    ) -> Result<ReleaseId, String> {
-        if package.len() > BUNDLE_JSON_LIMIT {
-            return Err("Linux update exceeds the package limit.".into());
-        }
+    ) -> Result<ReleaseId, Failure> {
         let mut store = self.store()?;
-        let (id, blob) = self.stage(&mut store, metadata, now())?;
-        exact_delivery::verify_blob(package, blob).map_err(detail)?;
-        self.validate(package)?;
-        store.stage_blob(id, blob.sha256, package).map_err(detail)?;
-        store.activate_at(id, SCHEMA.writes, now).map_err(detail)?;
+        let before = store.selection().map_err(Failure::of(0))?.release;
+        let installed = self.install_in(&mut store, metadata, package, now);
+        match &installed {
+            Ok(id) if before == ActiveRelease::Staged(*id) => {}
+            Ok(_) => refused::keep(&store, None),
+            Err(failure) => failure.record(&store),
+        }
+        installed
+    }
+
+    fn install_in(
+        &self,
+        store: &mut Delivery,
+        metadata: &[u8],
+        package: &[u8],
+        now: impl Fn() -> Option<u64>,
+    ) -> Result<ReleaseId, Failure> {
+        let (id, blob) = self.stage(store, metadata, now())?;
+        let refused = Failure::of(id.sequence);
+        exact_delivery::verify_blob(package, blob).map_err(&refused)?;
+        self.validate(package)
+            .map_err(|e| Failure::new(Incompatible, id.sequence, e))?;
+        store
+            .stage_blob(id, blob.sha256, package)
+            .map_err(&refused)?;
+        store
+            .activate_at(id, SCHEMA.writes, now)
+            .map_err(&refused)?;
         Ok(id)
     }
 
@@ -204,11 +264,13 @@ impl Installation {
         store: &mut Delivery,
         metadata: &[u8],
         now: Option<u64>,
-    ) -> Result<(ReleaseId, Blob), String> {
+    ) -> Result<(ReleaseId, Blob), Failure> {
         if metadata.len() > METADATA_JSON_LIMIT {
-            return Err("Linux update exceeds the signed metadata limit.".into());
+            let detail = "Linux update exceeds the signed metadata limit.";
+            return Err(Failure::new(Signature, 0, detail));
         }
-        let meta: SignedUpdateMetadata = serde_json::from_slice(metadata).map_err(detail)?;
+        let meta: SignedUpdateMetadata =
+            serde_json::from_slice(metadata).map_err(|e| Failure::new(Signature, 0, e))?;
         let roots: Vec<_> = meta.root_chain.iter().map(String::as_bytes).collect();
         let update = SignedUpdate {
             now,
@@ -220,22 +282,29 @@ impl Installation {
         let cfg = &self.config;
         let id = store
             .stage_published_update(update, SCHEMA.writes)
-            .map_err(detail)?;
-        let manifest: BundleManifest = serde_json::from_str(&meta.manifest).map_err(detail)?;
+            .map_err(|error| Failure {
+                refusal: Some(store.refusal(&error, metadata)),
+                detail: error.to_string(),
+            })?;
+        let unfit = |detail: &str| Failure::new(Incompatible, id.sequence, detail);
+        let manifest: BundleManifest =
+            serde_json::from_str(&meta.manifest).map_err(|e| unfit(&e.to_string()))?;
         if !(1..(1u64 << 53)).contains(&id.sequence) {
-            return Err(
-                "Use a positive, exactly representable Linux update sequence below 2^53.".into(),
-            );
+            return Err(unfit(
+                "Use a positive, exactly representable Linux update sequence below 2^53.",
+            ));
         }
         if manifest.schema != SCHEMA || manifest.assets.len() != cfg.embedded_assets.len() {
-            return Err("Use the installed schema and asset set for the Linux update.".into());
+            return Err(unfit(
+                "Use the installed schema and asset set for the Linux update.",
+            ));
         }
         let blob = *manifest
             .assets
             .get(ASSET)
-            .ok_or("Include app.exact in the signed release.")?;
+            .ok_or_else(|| unfit("Include app.exact in the signed release."))?;
         if blob.bytes > BUNDLE_JSON_LIMIT as u64 {
-            return Err("Linux update exceeds the package limit.".into());
+            return Err(unfit("Linux update exceeds the package limit."));
         }
         #[cfg(feature = "signed-live")]
         if package::live_target(&self.config.envelope.target) {
@@ -291,14 +360,19 @@ impl Installation {
         if package::live_target(&self.config.envelope.target) {
             live::verify(session)?;
         }
-        self.mounted(
+        let mut content = self.mounted(
             &session.open_asset(ASSET).map_err(detail)?,
             session.active_release(),
-        )
+        )?;
+        content.facts.refused = refused::facts(session);
+        Ok(content)
     }
 
     fn mounted(&self, bytes: &[u8], release: ActiveRelease) -> Result<Content, String> {
         let mut content = self.content(bytes)?;
+        if release != ActiveRelease::Embedded {
+            replaces(&content.plan)?;
+        }
         content.facts = self.release_facts(release);
         Ok(content)
     }
@@ -327,17 +401,20 @@ fn read_embedded(config: &HostConfig) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 #[path = "../../tests/desktop/updates.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// The installed image is the authority for the bootstrap, including its origin.
-#[cfg(all(feature = "signed-live", feature = "signed-network"))]
+#[cfg(feature = "signed-network")]
 pub fn run_installed() -> Result<(), String> {
     use std::env;
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     let (entry, args) = LaunchUrl::split(&args)?;
     let verify = match args {
         [arg] if arg == "--protocol" => {
-            println!("{}", package::protocol());
+            #[cfg(feature = "signed-live")]
+            println!("{}", entry::linked(package::protocol(), None));
+            #[cfg(not(feature = "signed-live"))]
+            println!("{}", entry::linked("linux-x86_64/updates-v1".into(), None));
             return Ok(());
         }
         [arg] if arg == "--verify" => true,
@@ -361,10 +438,7 @@ pub fn run_installed() -> Result<(), String> {
     installation.private()?.run_online()
 }
 
-#[cfg(all(
-    feature = "signed-network",
-    any(feature = "signed-live", feature = "vulkan-canvas")
-))]
+#[cfg(feature = "signed-network")]
 impl Installation {
     fn private(self) -> Result<Self, String> {
         use std::{env, os::unix::fs::DirBuilderExt, path::PathBuf};

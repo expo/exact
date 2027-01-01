@@ -1,46 +1,37 @@
+use super::{BindingKind, Plan};
 use crate::sites::{node_bindings, BindingKey};
 use exact_core::scene_delta::{columns::Value, Properties};
+use exact_core::{style_ir::literal, SlotId};
 use exact_core_eval::native_props::string_property;
 use exact_scene::{
     field_capitalization as capitalization, field_keyboard as keyboard,
-    field_returnkey as return_key, FieldHints, Side, Sides,
+    field_returnkey as return_key, ControllerMargins, FieldHints, ScrollPolicy, Side, Sides,
+    SnapArea, SnapPort, SystemBars, ViewMargins, ViewportFit,
 };
 use exact_schema::{NodeType, PropId};
 
 pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
-    plan: &super::Plan,
-    sheet_host: bool,
+    plan: &Plan,
+    sheet_host: crate::AdmissionHost,
     admission: &mut crate::Admission,
 ) {
     let mut targets = None;
     for node in plan.nodes.iter() {
-        for binding in node_bindings(plan, &node).filter(|b| b.kind == super::BindingKind::Prop) {
+        for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
             let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
-                Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
-                    let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                        (POPOVERS || cfg!(exact_host_appkit) || !super::is_popover_command(s))
-                            && exact_scene::native_command(s).is_ok()
-                    });
-                    if !ok {
-                        *admission
-                            .missing
-                            .entry(crate::binding_name(&binding))
-                            .or_default() += 1;
-                    }
-                    continue;
-                }
-                Some(PropId::Commandfor) if MASK & super::DIALOG_PART != 0 => {
-                    let resolved = targets.get_or_insert_with(|| DeclaredTargets::new(plan));
-                    let mut valid = true;
-                    let closed = crate::code::closed_words(plan, &binding, |target| {
-                        valid &= !target.is_empty() && resolved.has_target(plan, target);
-                    });
-                    let ok = if closed {
-                        valid
+                Some(prop @ (PropId::Command | PropId::Commandfor))
+                    if MASK & super::DIALOG_PART != 0 =>
+                {
+                    let valid = if prop == PropId::Command {
+                        crate::code::word_domain::<true>(plan, &binding, |s| {
+                            (POPOVERS || cfg!(exact_host_appkit) || !super::is_popover_command(s))
+                                && exact_scene::native_command(s).is_ok()
+                        })
                     } else {
-                        !resolved.dynamic.is_empty() || !resolved.literal.is_empty()
+                        let resolved = targets.get_or_insert_with(|| DeclaredTargets::new(plan));
+                        resolved.accepts(plan, &binding)
                     };
-                    if !ok {
+                    if !valid {
                         *admission
                             .missing
                             .entry(crate::binding_name(&binding))
@@ -62,6 +53,16 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
                 }
                 Some(PropId::AlertPart) if MASK & super::DIALOG_PART != 0 => {
                     |s| part_value(s).is_ok()
+                }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::Canvas as u8 =>
+                {
+                    |s| matches!(&*s.to_ascii_lowercase(), "text" | "none")
+                }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::View as u8 =>
+                {
+                    |_| false
                 }
                 _ if MASK & super::FIELD == 0 || node.node_type != NodeType::TextInput as u8 => {
                     continue;
@@ -94,7 +95,7 @@ struct DeclaredTargets {
 }
 
 impl DeclaredTargets {
-    fn new(plan: &super::Plan) -> Self {
+    fn new(plan: &Plan) -> Self {
         let mut targets = Self::default();
         for (index, node) in plan.nodes.iter().enumerate() {
             let binding = node_bindings(plan, &node)
@@ -112,7 +113,18 @@ impl DeclaredTargets {
         targets
     }
 
-    fn has_target(&self, plan: &super::Plan, target: &str) -> bool {
+    fn accepts(&self, plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+        let mut valid = true;
+        if crate::code::closed_words(plan, binding, |target| {
+            valid &= !target.is_empty() && self.has_target(plan, target);
+        }) {
+            valid
+        } else {
+            !self.dynamic.is_empty() || !self.literal.is_empty()
+        }
+    }
+
+    fn has_target(&self, plan: &Plan, target: &str) -> bool {
         if self.literal.resolve(target).is_some() {
             return true;
         }
@@ -133,12 +145,12 @@ pub type Effect = fn(u32, Option<f32>, Option<bool>, bool, &mut Sides);
 pub type Dialog = fn(&Properties) -> Result<(u32, String, u32), String>;
 pub type Part = fn(&Properties) -> Result<(Option<u32>, bool), String>;
 pub type Snap = fn(
-    &exact_core::CoreSession,
-    exact_core::SlotId,
+    &crate::paint::Reader<'_>,
+    SlotId,
     u32,
     u8,
     [f32; 4],
-    Option<(u32, u8, [f32; 2])>,
+    Option<(u32, u8, bool, [f32; 2])>,
     &mut Sides,
 );
 
@@ -181,6 +193,7 @@ fn part_value(value: &str) -> Result<u32, String> {
         "title" => Ok(1),
         "message" => Ok(2),
         "actions" => Ok(3),
+        "cancel" => Ok(4),
         other => Err(format!(
             "alertPart `{other}` is unknown; use the compiler's alert parts"
         )),
@@ -200,10 +213,48 @@ fn ignores_capitalization(ty: &str) -> bool {
 
 pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Result<(), String> {
     let read = |id| word(props, id);
+    #[cfg(any(not(exact_core_product), exact_field_length))]
+    if let Some(Value::Int(n)) = props
+        .carried()
+        .as_ref()
+        .and_then(|set| set.get(PropId::Maxlength as u16))
+    {
+        if let Some(limit) = exact_schema::control::text_maxlength(ty, *n) {
+            row.max_length_plus_one = limit.min(i32::MAX as usize) as u32 + 1;
+            #[cfg(any(not(exact_core_product), exact_field_graphemes))]
+            if let Some(data) = read(PropId::Dataset)? {
+                if string_property(&data, "exact-maxlength-boundary").as_deref() == Some("grapheme")
+                {
+                    row.editor_events |= 32;
+                }
+            }
+        }
+    }
+    #[cfg(any(
+        not(exact_core_product),
+        exact_editor_find,
+        exact_apple_hint_size,
+        exact_apple_hint_choices,
+        exact_hint_size
+    ))]
+    if let Some(data) = read(PropId::Dataset)? {
+        #[cfg(any(not(exact_core_product), exact_apple_hint_choices, exact_hint_size))]
+        if string_property(&data, super::field_keys::CHOICES).as_deref() == Some("true") {
+            row.editor_events |= 1 << 17;
+        }
+        #[cfg(any(not(exact_core_product), exact_apple_hint_size))]
+        if let Some(size) = super::placeholder_size(&data) {
+            row.editor_events |= u32::from(size) << 9;
+        }
+        #[cfg(any(not(exact_core_product), exact_editor_find))]
+        if string_property(&data, "exact-find").as_deref() == Some("true") {
+            row.editor_events |= 128;
+        }
+    }
     row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
         let data = read(PropId::Dataset)?.unwrap_or_default();
-        let paragraphs = string_property(&data, "markdown-paragraphs");
-        1 + u32::from(paragraphs.as_deref() == Some("true"))
+        let on = |key| u32::from(string_property(&data, key).as_deref() == Some("true"));
+        1 + on("markdown-paragraphs") + 4 * on("exact-block-handles")
     } else {
         0
     };
@@ -224,10 +275,23 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     }
     row.correction_off |= u32::from(read(PropId::Autocorrect)?.as_deref() == Some("off"));
     row.spelling_off |= u32::from(read(PropId::Spellcheck)?.as_deref() == Some("false"));
-    let off = |prop: PropId| u32::from(props.flag(prop as u16) == Some(false));
-    row.substitutions_off = off(PropId::SmartQuotes)
-        | off(PropId::SmartDashes) << 1
-        | off(PropId::TextReplacement) << 2;
+    // Markdown is source: three hyphens are a divider, and a long dash is not.
+    let typed = row.markdown == 0;
+    let off = |prop: PropId, on| u32::from(!props.flag(prop as u16).unwrap_or(on));
+    row.substitutions_off = off(PropId::SmartQuotes, typed)
+        | off(PropId::SmartDashes, typed) << 1
+        | off(PropId::TextReplacement, true) << 2
+        | off(PropId::SmartInsertDelete, true) << 4;
+    if crate::support::KEYBOARD_ACCESSORY
+        && read(PropId::KeyboardAccessory)?.as_deref() == Some("done")
+    {
+        row.editor_events |= 16;
+    }
+    if crate::support::WRITING_SUGGESTIONS {
+        let predictions = read(PropId::WritingSuggestions)?.as_deref() != Some("false");
+        row.substitutions_off |=
+            u32::from(!predictions) << 3 | off(PropId::WritingTools, predictions) << 5;
+    }
     Ok(())
 }
 
@@ -278,8 +342,8 @@ pub(super) fn viewport(
     if let Some(value) = word(props, PropId::ViewportFit)? {
         let cover = viewport_cover(&value)?;
         if root {
-            let row = exact_scene::ViewportFit::new(node, cover);
-            exact_scene::ViewportFit::of_mut(sides).insert(row.key(), (row, String::new()));
+            let row = ViewportFit::new(node, cover);
+            ViewportFit::of_mut(sides).insert(row.key(), (row, String::new()));
         }
     }
     if let Some(set) = props.carried() {
@@ -304,9 +368,8 @@ pub(super) fn viewport(
                 _ => [0.; 4],
             };
             if let Some(value) = read(PropId::RespectsSystemMinimumLayoutMargins) {
-                let row = exact_scene::ControllerMargins::new(node, choice(Some(value)));
-                exact_scene::ControllerMargins::of_mut(sides)
-                    .insert(row.key(), (row, String::new()));
+                let row = ControllerMargins::new(node, choice(Some(value)));
+                ControllerMargins::of_mut(sides).insert(row.key(), (row, String::new()));
             }
             if last >= PropId::LayoutMargins as u16 {
                 let values = MARGIN_PROPERTIES.map(read);
@@ -320,7 +383,7 @@ pub(super) fn viewport(
                         _ => (0, [0.; 4]),
                     };
                     let [top, first, bottom, second] = margins;
-                    let row = exact_scene::ViewMargins::new(
+                    let row = ViewMargins::new(
                         node,
                         mode,
                         choice(preserve),
@@ -330,7 +393,7 @@ pub(super) fn viewport(
                         bottom,
                         second,
                     );
-                    exact_scene::ViewMargins::of_mut(sides).insert(row.key(), (row, String::new()));
+                    ViewMargins::of_mut(sides).insert(row.key(), (row, String::new()));
                 }
             }
             let values = SCROLL_PROPERTIES.map(|key| read(key).filter(|v| *v != InsetValue::Unset));
@@ -339,7 +402,7 @@ pub(super) fn viewport(
                 let [ct, cr, cb, cl] = edges(content);
                 let [vt, vr, vb, vl] = edges(vertical);
                 let [ht, hr, hb, hl] = edges(horizontal);
-                let row = exact_scene::ScrollPolicy::new(
+                let row = ScrollPolicy::new(
                     node,
                     choice(mode),
                     choice(indicators),
@@ -356,7 +419,7 @@ pub(super) fn viewport(
                     hb,
                     hl,
                 );
-                exact_scene::ScrollPolicy::of_mut(sides).insert(row.key(), (row, String::new()));
+                ScrollPolicy::of_mut(sides).insert(row.key(), (row, String::new()));
             }
         }
         let code = |key: PropId, choices: &[&str]| {
@@ -370,19 +433,24 @@ pub(super) fn viewport(
                     .map_or(0, |i| i as u32 + 1)
             })
         };
-        let style = code(
-            PropId::StatusBarStyle,
-            &["auto", "light-content", "dark-content"],
-        );
+        let icons = |key| code(key, &["auto", "light-content", "dark-content"]);
+        let style = icons(PropId::StatusBarStyle);
+        #[cfg(any(not(exact_core_product), exact_android_bar_styles))]
+        let style = style | (icons(PropId::NavigationBarStyle) << 2);
         let visibility = match set.get(PropId::SystemBarsHidden as u16) {
             Some(Value::Bool(false)) => 1,
             Some(Value::Bool(true)) => 2,
             _ => 0,
         };
-        if style != 0 || visibility != 0 {
+        let deferred_edges = match set.get(PropId::DeferredGestureEdges as u16) {
+            Some(Value::Int(mask)) if (0..=15).contains(mask) => *mask as u32 + 1,
+            Some(_) => return Err("invalid system gesture edge mask".into()),
+            None => 0,
+        };
+        if style != 0 || visibility != 0 || deferred_edges != 0 {
             let fade = code(PropId::StatusBarAnimation, &["fade"]);
-            let row = exact_scene::SystemBars::new(node, style, visibility, fade);
-            exact_scene::SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
+            let row = SystemBars::new(node, style, visibility, fade, deferred_edges);
+            SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
         }
     }
     Ok(())
@@ -426,19 +494,19 @@ pub(super) fn effect(
 }
 
 pub(super) fn snap(
-    core: &exact_core::CoreSession,
-    slot: exact_core::SlotId,
+    core: &crate::paint::Reader<'_>,
+    slot: SlotId,
     node: u32,
     snap: u8,
     frame: [f32; 4],
-    port: Option<(u32, u8, [f32; 2])>,
+    port: Option<(u32, u8, bool, [f32; 2])>,
     sides: &mut Sides,
 ) {
-    let (x, y, mandatory) = exact_core::style_ir::literal::scroll_snap_type_axes(snap);
+    let (x, y, mandatory) = literal::scroll_snap_type_axes(snap);
     if x || y {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, false).map(|v| v as f32 / 64.);
-        let row = exact_scene::SnapPort::new(
+        let row = SnapPort::new(
             node,
             u32::from(x) | u32::from(y) << 1,
             u32::from(mandatory),
@@ -447,33 +515,37 @@ pub(super) fn snap(
             bottom,
             left,
         );
-        exact_scene::SnapPort::of_mut(sides).insert(row.key(), (row, String::new()));
+        let rows = core
+            .windows
+            .filter(|w| if w.across(slot) { x && !y } else { y })
+            .and_then(|windows| windows.snap_rows(core, slot))
+            .unwrap_or_default();
+        SnapPort::of_mut(sides).insert(row.key(), (row, rows));
     }
     let align = snap >> 4;
     if align == 0 {
         return;
     }
-    let Some((owner, owner_type, [dx, dy])) = port else {
+    let Some((owner, owner_type, rtl, [dx, dy])) = port else {
         return;
     };
-    let (px, py, _) = exact_core::style_ir::literal::scroll_snap_type_axes(owner_type);
+    let (px, py, _) = literal::scroll_snap_type_axes(owner_type);
     let axis = |enabled: bool, vertical: bool| {
         if enabled {
-            u32::from(exact_core::style_ir::literal::scroll_snap_align_along(
-                align, vertical,
-            ))
+            u32::from(literal::scroll_snap_align_along(align, vertical))
         } else {
             0
         }
     };
-    let (x_align, y_align) = (axis(px, false), axis(py, true));
+    let x_align = super::physical_snap_align(axis(px, false), rtl);
+    let y_align = axis(py, true);
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, true).map(|v| v as f32 / 64.);
-        let row = exact_scene::SnapArea::new(
+        let row = SnapArea::new(
             node,
             owner,
-            u32::from(snap & exact_core::style_ir::literal::SNAP_STOP_ALWAYS != 0),
+            u32::from(snap & literal::SNAP_STOP_ALWAYS != 0),
             x_align,
             y_align,
             dx - left,
@@ -481,6 +553,6 @@ pub(super) fn snap(
             (frame[2] + left + right).max(0.),
             (frame[3] + top + bottom).max(0.),
         );
-        exact_scene::SnapArea::of_mut(sides).insert(row.key(), (row, String::new()));
+        SnapArea::of_mut(sides).insert(row.key(), (row, String::new()));
     }
 }

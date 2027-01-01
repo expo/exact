@@ -87,6 +87,32 @@ fn a_forwarded_slot_fill_checks_its_injected_provider_type() {
     assert_eq!(error.id, "type-provide", "{error}");
 }
 
+/// The page of an `outlet` is used by its route line, below the root's `provide`.
+#[test]
+fn a_routed_page_checks_the_type_that_the_root_provides() {
+    let app = |provided: &str, injected: &str| {
+        format!(
+            "routes nav:\n  page \"/\" Page\ncomponent App:\n  state words = \"a b\"\n  provide:\n    all = {provided}\n  view:\n    main:\n      outlet\ncomponent Page:\n  inject:\n    all: {injected}\n  view:\n    text \"{{all.length}}\"\n"
+        )
+    };
+    let list = "words.split(\" \")";
+    contract::compile(&app(&format!("{list}.slice(0, 9)"), "string[9]")).unwrap();
+    for (provided, given, injected, fix) in [
+        (
+            list,
+            "string[]",
+            "string[9]",
+            ". Provide at most 9 values, as in `all = list.slice(0, 9)`",
+        ),
+        ("words.length", "number", "string", ""),
+    ] {
+        let e = contract::compile(&app(provided, injected)).unwrap_err();
+        assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 6), "{e}");
+        let why = format!("the provided `all` is `{given}`, but `Page` injects `{injected}`{fix}");
+        assert_eq!(e.message, why);
+    }
+}
+
 #[test]
 fn valid_first_slot_use_does_not_suppress_failing_forwarded_fill() {
     // LLP 1243.000 D2.8 W1: a valid first use of a `slot` wrapper must never
@@ -381,18 +407,6 @@ fn a_state_may_declare_its_type_and_a_derive_is_told_its_type_is_inferred() {
 }
 
 #[test]
-fn an_html_label_names_the_text_and_the_field_name() {
-    let src = "component App\n  view\n    label \"Name\"\n";
-    let error = contract::compile(src).unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("a label is `text` beside its field, and the field is named by `aria-label`"),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_view_when_and_a_state_as_name_the_contract_form() {
     let view_if = "component App\n  state on = false\n  view\n    column\n      when on\n        text \"a\"\n      else\n        text \"b\"\n";
     let error = contract::compile(view_if).unwrap_err();
@@ -426,29 +440,21 @@ fn a_view_when_and_a_state_as_name_the_contract_form() {
 
 #[test]
 fn invalid_position_literals_name_the_value_and_the_fix() {
-    for position in ["fixed", "fixd"] {
-        let mut expected = format!(
-            "`position=\"{position}\"` is not a valid `position`: expected one of \"relative\", \"absolute\", \"static\", \"sticky\""
-        );
-        if position == "fixed" {
-            expected.push_str("; `fixed` is not a row (LLP 1001): pin a box to the viewport with `absolute`, directly inside a viewport-sized root that does not scroll (its content scrolls in a `scroll` beside it)");
-        }
-        for (tag, attrs) in [
-            ("text \"toast\"", "bottom=0"),
-            ("column", "top=0"),
-            ("column", "top=0 opacity=0.5"),
-            ("column", "top=0 transition=\"opacity 200ms\""),
-            ("column", "top=0 overflow=\"hidden\""),
-            ("column", "top=0 translate=\"1px 0\""),
-            ("scroll", "top=0 height=100"),
-        ] {
-            let src = format!(
-                "component App\n  view\n    column\n      {tag} position=\"{position}\" {attrs}\n"
-            );
-            let error = contract::compile(&src).unwrap_err();
-            assert_eq!(error.id, "lower-attr-value", "{src}: {error}");
-            assert_eq!(error.message, expected, "{src}: {error}");
-        }
+    let expected = r#"`position="fixd"` is not a valid `position`: expected one of "relative", "absolute", "static", "sticky", "fixed""#;
+    for (tag, attrs) in [
+        ("text \"toast\"", "bottom=0"),
+        ("column", "top=0"),
+        ("column", "top=0 opacity=0.5"),
+        ("column", "top=0 transition=\"opacity 200ms\""),
+        ("column", "top=0 overflow=\"hidden\""),
+        ("column", "top=0 translate=\"1px 0\""),
+        ("scroll", "top=0 height=100"),
+    ] {
+        let src =
+            format!("component App\n  view\n    column\n      {tag} position=\"fixd\" {attrs}\n");
+        let error = contract::compile(&src).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{src}: {error}");
+        assert_eq!(error.message, expected, "{src}: {error}");
     }
 }
 
@@ -470,7 +476,7 @@ fn a_mutation_clause_out_of_order_names_the_order() {
     let error = contract::compile(src).unwrap_err();
     assert_eq!(error.id, "syntax-expected-newline", "{error}");
     assert!(
-        error.message.starts_with("`queue` is out of place: a mutation's clauses go `as shape T`, then `queue` or `parallel`, then `refreshes a, b`, then `then action`"),
+        error.message.starts_with("`queue` is out of place: a mutation's clauses go `as shape T`, then `queue` or `parallel`, then `keep duration [for owner]`, `closes source within duration`, `refreshes a, b` and `then action`"),
         "{error}"
     );
 }
@@ -500,8 +506,8 @@ fn an_unsupported_logical_box_property_names_the_available_longhands() {
             "`padding-block-start` is not admitted: write `padding-top`",
         ),
         (
-            "margin-inline-start=4",
-            "`margin-inline-start` is not admitted: write `margin-left` in a left-to-right flow",
+            "margin-block-end=4",
+            "`margin-block-end` is not admitted: write `margin-bottom`",
         ),
         (
             "inset-block=0",
@@ -573,6 +579,56 @@ fn a_mistaken_section_word_names_the_section() {
             "syntax-unknown-section",
             "unknown section `prop`: did you mean `props` (any component but the first in the file declares them)?"
         )
+    );
+}
+
+/// A mutation's clause at the component's level, and a `:` after its first line, each show the
+/// form that works, and that form compiles.
+#[test]
+fn a_misplaced_mutation_clause_shows_where_it_goes() {
+    let app = |lines: &str| {
+        format!("type Reply = {{ ok: bool }}\ncomponent App:\n  state problem = \"\"\n  resource notes = load() as shape string[]\n{lines}  action done:\n    problem = \"\"\n  action go:\n    send saved = keep()\n  view:\n    button problem press=go\n")
+    };
+    for (lines, lead) in [
+        (
+            "  on failed(e):\n    problem = \"no\"\n",
+            "unknown section `on`: `on failed(e):` goes under its mutation, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply\n  then done\n",
+            "unknown section `then`: `then` is a clause of a mutation, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply\n  refreshes notes\n",
+            "unknown section `refreshes`: `refreshes` is a clause of a mutation, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply then done:\n    on failed(e):\n      problem = \"no\"\n",
+            "a mutation's first line takes no `:`, and `on failed(e):` goes under it, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply:\n    then done\n",
+            "a mutation's first line takes no `:`, and `on failed(e):` goes under it, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply\n    on failed(e): problem = \"no\"\n",
+            "the actions of `on failed(e):` go on the next lines, as in\n",
+        ),
+    ] {
+        let error = contract::compile(&app(lines)).unwrap_err();
+        let shown = error.message.strip_prefix(lead);
+        let shown = shown.unwrap_or_else(|| panic!("{lines}\n{error}"));
+        contract::compile(&app(&format!("{shown}\n"))).unwrap_or_else(|e| panic!("{shown}\n{e}"));
+    }
+    // A resource has none.
+    let under = app("  mutation saved as shape Reply\n  resource more = load() as shape string[]\n    on failed(e):\n      problem = \"no\"\n");
+    let error = contract::compile(&under).unwrap_err();
+    assert_eq!(error.id, "syntax-expected-section");
+    assert!(
+        error
+            .message
+            .starts_with("only a mutation takes `on failed(e):`"),
+        "{error}"
     );
 }
 

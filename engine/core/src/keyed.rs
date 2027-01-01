@@ -6,6 +6,7 @@ mod replace;
 pub mod schedule;
 pub mod text;
 pub mod tree;
+use crate::SmallSort;
 use crate::{
     codec::{KeyedIndex, TypeDesc, WireKind},
     directory::Directory,
@@ -563,7 +564,7 @@ impl KeyedCollection {
                     deleted.push((*id, at));
                 }
             }
-            deleted.sort_unstable();
+            deleted.small_sort();
         }
         let mut len = self.order.len();
         for (at, edit) in edits.iter().enumerate() {
@@ -773,14 +774,15 @@ impl Collections {
     }
 }
 impl CoreSession {
-    fn begin_keyed(&mut self, base: ReceiptBase) -> Result<(), CoreFault> {
+    fn begin_keyed(&mut self, base: ReceiptBase) -> Result<&mut KeyedCollection, CoreFault> {
         let p = base.parent;
         self.scratch.journal.before_keyed(&self.keyed)?;
-        self.keyed.edit(p).base.version = base
+        let collection = self.keyed.edit(p);
+        collection.base.version = base
             .version
             .checked_add(1)
             .ok_or(CoreFault::IntegerOverflow)?;
-        Ok(())
+        Ok(collection)
     }
     pub fn collection(&self, parent: SlotId) -> Option<&KeyedCollection> {
         self.keyed.get(parent)

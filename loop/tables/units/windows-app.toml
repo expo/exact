@@ -1,0 +1,33 @@
+check = "cargo test -p exact-windows-api -p exact-windows-app -p exact-windows-raster --features exact-windows-app/web,exact-windows-app/modules,exact-windows-app/toast-activation,exact-windows-app/pull-refresh -- --skip seeded_every_accepted_app_also_passes_the_runner"
+measured_ms = 3460
+budget_ms = 7000
+readings_ms = [3460, 3390, 3390, 3430, 3400]
+
+gate = true
+package = "exact-windows-app"
+paths = [
+  "contract/reference/docs/recipes/combobox.md",
+    "cli/src/ops/windows/display_fixture.rs",
+    "markdown/tests/commands/cases.rs",
+    "host/windows",
+    "host/linux/src",
+    "host/linux/Cargo.toml",
+    "host/linux/api",
+    "host/linux/tests/desktop/choices.contract",
+    "host/linux/tests/desktop/choices.json",
+    "host/linux/tests/desktop/groups.contract",
+    "host/linux/tests/photos/large.rs",
+    "host/linux/tests/popover-buttons",
+    "apple/tool/tests/gestures/down-capture",
+    "apps/apple-images",
+    "apps/apple-list/visible.contract",
+    "apps/apple-text",
+    "modules/door",
+    "modules/packages/notifications",
+    "modules/rust-runtime",
+    "modules/schema",
+    "vector/tests/dashes",
+    "vector/tests/loops",
+    "web/tests/fixtures/InterVariable.ttf",
+]
+reason = "Pack an app and load it as the packaged program does. Operate fields, controls, dialogs, saved values, app functions, the place of each `iframe` and the accessibility tree without opening a window. A change of Notes runs only the test that reads it, in windows-app-notes."

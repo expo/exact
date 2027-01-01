@@ -1,7 +1,9 @@
 // Browser-only probes. The served publication is identical in both legs.
 function observe(seed, sites) {
-  const native = {turn, derived, kept, region, each, patch, scopeUse, scopeKeep, scopeCapture,
-    scopeCovered, scopePrune, scopeRetire, shapeSameInputs};
+  // A page that holds the elements that leave has its walk in `patchHeld`.
+  const held = typeof patchHeld !== 'undefined';
+  const native = {turn, kept, region, each, patch: held ? patchHeld : patch, scopeUse, scopeKeep,
+    scopeCapture, scopeCovered, scopePrune, scopeRetire, shapeSameInputs};
   let active, cataloguePatch;
   const visit = name => { if (active) active.sites[name]++; };
   const count = name => (...args) => {
@@ -92,16 +94,18 @@ function observe(seed, sites) {
     let index = 0;
     return native.each(rows, (_, ...args) => key(visitRow(rows, index++), ...args), emit, site);
   };
-  patch = (parent, rows) => {
+  const walkRows = (parent, rows) => {
     visit('patch');
     const before = cataloguePatch;
     cataloguePatch = parent.getAttribute?.('data-testid') === 'catalogue' ? {parent, rows} : null;
     try { return native.patch(parent, rows); }
     finally { cataloguePatch = before; }
   };
+  if (held) patchHeld = walkRows;
+  else patch = walkRows;
 
   function recordBinding(id, key, inputs, compute, cache) {
-    if (!active || !String(id).startsWith('binding:')) return compute;
+    if (!active || typeof id !== 'number') return compute;
     const previous = cache.get(id + '|' + key)?.inputs;
     const equal = (a, b) => Object.is(a, b) || (Array.isArray(a) && Array.isArray(b)
       && a.length === b.length && a.every((value, i) => equal(value, b[i])));
@@ -121,29 +125,27 @@ function observe(seed, sites) {
     }
     return native.kept(id, key, inputs, recordBinding(id, key, inputs, compute, cache), site);
   };
-  region = (id, key, visible, version, compute, members, site) => {
-    visit('region');
-    let inputs;
-    const trackVersion = (...args) => inputs = version(...args);
-    const trackCompute = (...args) => recordBinding(id, key, inputs, compute, typeof $c === 'undefined' ? regionCache : $c.regionCache)(...args);
-    return native.region(id, key, visible, trackVersion, trackCompute, members, site);
-  };
+  region = count('region');
 
-  derived = (id, key, inputs, compute) => {
-    visit('derived');
-    return native.derived(id, key, inputs, () => {
-      const run = () => {
-        if (active) {
-          const identity = id + '|' + key;
-          active.deriveSites[identity] = (active.deriveSites[identity] || 0) + 1;
-        }
-        return compute();
-      };
-      const result = run();
-      if (active && seed === 'derive' && id === 0) run();
-      return result;
-    });
-  };
+  // V8 can discard the binding when the publication has no calls to derived.
+  if (typeof derived !== 'undefined') {
+    const computeDerived = derived;
+    derived = (key, inputs, compute, ...options) => {
+      visit('derived');
+      return computeDerived(key, inputs, () => {
+        const run = () => {
+          if (active) {
+            const identity = key.slice(2);
+            active.deriveSites[identity] = (active.deriveSites[identity] || 0) + 1;
+          }
+          return compute();
+        };
+        const result = run();
+        if (active && seed === 'derive' && key.startsWith('d|0|')) run();
+        return result;
+      }, ...options);
+    };
+  }
   turn = (body, ...args) => {
     if (active && seed === 'row') visitRow(catalogue(), 0);
     const run = (...args) => {
@@ -255,7 +257,7 @@ export async function readCounts(page, {scriptId, scriptSource}, scopeBlocks = t
   if (sites.scopeUse < sites.kept + sites.derived + sites.region) {
     throw Error('A scheduled cache visit was absent from the scope probe');
   }
-  // Count scope-entry and child comparisons inside walk as well as its calls.
+  // Count entry comparisons in diff and child comparisons in walk.
   // This reads V8 block ranges and does not attach any hooks to block text.
   const walk = coverageFunction(functions, 'walk');
   if (sites.scopeRetire && (!walk || walk.ranges[0].count < sites.scopeRetire)) {
@@ -263,16 +265,17 @@ export async function readCounts(page, {scriptId, scriptSource}, scopeBlocks = t
   }
   if (walk && scopeBlocks) {
     sites.walk = walk.ranges[0].count;
-    for (const [name, statement] of [
-      ['oldEntries', 'if(!b?.[field].has(key))'],
-      ['newEntries', 'if(!a?.[field].has(key))'],
-      ['oldChildren', 'walk(scope,b?.children.get(id))'],
-      ['newChildren', 'if(!a?.children.has(id))'],
+    const diff = coverageFunction(functions, 'diff');
+    for (const [fn, name, statement] of [
+      [diff, 'oldEntries', 'if(!b?.has(k))'],
+      [diff, 'newEntries', 'if(!a?.has(k))'],
+      [walk, 'oldChildren', 'walk(s,b?.children?.get(id))'],
+      [walk, 'newChildren', 'if(!a?.children?.has(id))'],
     ]) {
-      sites['walk.' + name] = blockCount(walk, scriptSource, statement);
+      sites['walk.' + name] = blockCount(fn, scriptSource, statement);
     }
   }
-  const patch = coverageFunction(functions, 'patch');
+  const patch = coverageFunction(functions, 'patchHeld') ?? coverageFunction(functions, 'patch');
   // Native DOMStringMap named setters have no prototype method to observe.
   const keys = patch ? blockCount(patch, scriptSource, '{node=document.createElement(row.tag);node.dataset.k=row.key;') : 0;
   const evaluations = Object.values(work.deriveSites);

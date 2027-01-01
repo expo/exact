@@ -32,7 +32,7 @@ fn read_on(device: &mut WgpuDevice, frame: &Frame) -> Vec<u8> {
     }
 }
 fn color(bytes: &[u8], expected: [u8; 4]) -> bool {
-    bytes.len() == 256 && bytes.chunks_exact(4).all(|p| p == expected)
+    bytes.len() == 256 && bytes.as_chunks::<4>().0.iter().all(|p| *p == expected)
 }
 #[test]
 fn four_sample_draw_resolves_and_reads_back() {
@@ -64,6 +64,29 @@ fn depth_only_draw_occludes_second_pass() {
     assert!(color(
         &read(&frame(SampleCount::One, true, false)),
         [0, 0, 255, 255]
+    ));
+}
+#[test]
+fn depth_precision_must_match_the_pipeline() {
+    let table = ResourceTable::new(1, Capabilities::default());
+    let mut f = frame(SampleCount::One, true, false);
+    for c in &mut f.commands {
+        if let Command::CreateTexture(_, desc) = c
+            && desc.format.is_depth()
+        {
+            desc.format = Format::Depth16Unorm;
+        }
+    }
+    let error = validate(&f, &table).unwrap_err();
+    assert!(
+        error
+            .reason
+            .starts_with("pipeline depth attachment mismatch"),
+        "{error:?}"
+    );
+    assert!(matches!(
+        f.commands[error.command_index as usize],
+        Command::Draw(..)
     ));
 }
 #[test]

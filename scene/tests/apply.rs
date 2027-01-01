@@ -156,6 +156,27 @@ fn a_whole_snapshot_replaces_a_node_only_with_a_newer_generation() {
 }
 
 #[test]
+fn shuffled_removals_name_the_first_bad_record_and_change_nothing() {
+    let from = nested();
+    let to = tables(&[(1, 1, &[], "")]);
+    let remove = |id, generation| {
+        let node = Node { node: id, generation, ..Node::default() };
+        Removal::new(node.key(), Table::Node as u32)
+    };
+    let (a, b, stale) = (remove(3, 1), remove(2, 1), remove(2, 2));
+    change(&from, &to, |r| r.removals = vec![a, b]).1.unwrap();
+    for (bad, expected) in [
+        ([a, b, a, b], "node 3 generation 1"),
+        ([a, b, a, stale], "node 3 generation 1"),
+        ([a, stale, a, b], "node 2 generation 2"),
+    ] {
+        let (scene, result) = change(&from, &to, |r| r.removals = bad.to_vec());
+        assert!(result.unwrap_err().contains(expected));
+        assert_eq!(scene.tables(), from);
+    }
+}
+
+#[test]
 fn seeded_a_removal_from_a_table_the_scene_does_not_name() {
     let (consumer, applied) = change(&row_a(), &row_x(), |c| c.removals.push(Removal::new(4, 99)));
     let refusal = applied.unwrap_err();
@@ -201,6 +222,21 @@ fn a_walk_the_snapshot_refuses_leaves_nothing_in_flight() {
 }
 
 #[test]
+fn sparse_arrays_keep_their_numbers_when_the_host_omits_optional_tables() {
+    let schema = generator::read_table("tables/scene.json");
+    let sparse = schema["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["sparse_extension"] == true)
+        .count();
+    // The host can read a revision from an engine with every optional table enabled.
+    assert_eq!(Array::Replaces as usize, Array::Utf8 as usize + 1 + sparse);
+    #[cfg(exact_native)]
+    assert_eq!(Array::Positions as usize, Array::Replaces as usize + 1);
+}
+
+#[test]
 fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../tables/scene.json")).expect("parse scene.json");
@@ -229,7 +265,8 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
                 Some("admission") => admission,
                 Some("vectors") => vectors,
                 Some("tier2_text") => tier2_text,
-                Some("audio" | "hatches") => false,
+                Some("audio" | "hatches" | "field_decorations") => false,
+                Some("access_sets") => cfg!(exact_access_sets),
                 Some(feature) => panic!("unknown table feature {feature}"),
             };
             let name = row["name"].as_str().unwrap();
@@ -258,12 +295,14 @@ fn an_unknown_scroll_report_axis_is_refused() {
 #[test]
 fn a_placement_outside_its_kinds_or_with_an_infinite_total_is_refused() {
     let mut with_valid = row_a();
-    let delta = ScrollPlacement::new(4, 2, 1, 1, 3, -35.);
-    with_valid.sides.scroll_placements.insert(4, (delta, String::new()));
-    let (_, ok) = change(&row_a(), &with_valid, |_| {});
-    assert_eq!(ok, Ok(()));
+    for kind in [1, 2] {
+        let delta = ScrollPlacement::new(4, 2, 1, kind, 3, -35.);
+        with_valid.sides.scroll_placements.insert(4, (delta, String::new()));
+        let (_, ok) = change(&row_a(), &with_valid, |_| {});
+        assert_eq!(ok, Ok(()));
+    }
     for (row, field) in [
-        (ScrollPlacement::new(4, 2, 1, 2, 0, 0.), "ScrollPlacement.kind outside 0..=1"),
+        (ScrollPlacement::new(4, 2, 1, 3, 0, 0.), "ScrollPlacement.kind outside 0..=2"),
         (ScrollPlacement::new(4, 2, 1, 1, 3, f32::NAN), "ScrollPlacement.total must be finite"),
     ] {
         let (consumer, refused) = change(&row_a(), &row_x(), |c| c.scroll_placements.push(row));
@@ -341,7 +380,76 @@ fn seeded_inline_speech_replaces_a_subtree_once_and_skips_hidden_runs() {
     t.sides.labels.insert(5, (Label::new(5), "tree".into()));
     t.items.last_mut().unwrap().node.flags |= flag::AUTHOREDINERT;
     assert_eq!(result_name(&t), ("Park tree!".into(), "Park tree!?".into()));
+    t.sides.roles.get_mut(&3).unwrap().0.state = state::DISPLAYNONE;
+    assert_eq!(result_name(&t), ("Park tree!".into(), "Park tree!?".into()));
     t.sides.roles.clear();
     t.sides.labels.clear();
     assert_eq!(result_name(&t).0, "Park decoration🌲!");
+}
+
+#[cfg(exact_native)]
+#[test]
+fn seeded_position_block_refuses_partial_or_mixed_updates() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut base = tables(&[(1, 1, &[2, 3], ""), (2, 1, &[], ""), (3, 1, &[], "")]);
+    let mut consumer = Snapshot::default();
+    let whole = producer.walk_projection(None, std::borrow::Cow::Borrowed(&base)).unwrap().unwrap();
+    consumer.apply(&whole).unwrap();
+    producer.acknowledge(&Acknowledgement::new(1, 1, 1)).unwrap();
+    let old = [[0., 0.]; 2];
+    let next = [[-3., 0.5], [0., 2.]];
+    assert!(producer.publish_positions(&mut base, 2, &old, &next[..1]).unwrap().is_none());
+    let delta = producer.publish_positions(&mut base, 2, &old, &next).unwrap().unwrap();
+    assert_eq!(delta.raising(), [2, 3]);
+    for seed in 0..5 {
+        let mut bad = delta.clone();
+        match seed {
+            0 => bad.positions[1].node = 77,
+            1 => bad.positions[1].node = 2,
+            2 => bad.positions[1].tx = f32::NAN,
+            3 => bad.transforms.push(Transform::default()),
+            _ => bad.header.whole = 1,
+        }
+        assert!(consumer.apply(&bad).is_err());
+        assert_eq!(consumer.header, whole.header);
+        assert!(consumer.rows::<Transform>().is_empty());
+    }
+    consumer.apply(&delta).unwrap();
+    assert_eq!(consumer.tables(), base);
+    assert_eq!(producer.snapshot().tables(), base);
+    assert!(consumer.apply(&delta).is_err());
+    assert_eq!(consumer.row::<Transform>(2).unwrap().0.tx, -3.);
+    producer.acknowledge(&Acknowledgement::new(1, 2, 1)).unwrap();
+    let reset =
+        producer.publish_positions(&mut base, 2, &next, &[old[0], next[1]]).unwrap().unwrap();
+    assert_eq!(reset.raising(), [2]);
+    consumer.apply(&reset).unwrap();
+    assert_eq!(consumer.tables(), base);
+    assert!(consumer.row::<Transform>(2).is_none());
+    assert_eq!(consumer.row::<Transform>(3).unwrap().0.ty, 2.);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn withdrawn_offers_cannot_acknowledge_positions_or_effects() {
+    for effect in [false, true] {
+        let mut producer = Producer::new(1, 1).unwrap();
+        producer.walked(row_a()).unwrap().unwrap();
+        producer.acknowledge(&Acknowledgement::new(1, 1, 1)).unwrap();
+        producer.offer(row_x()).unwrap();
+        producer.offer(tables(&[(1, 1, &[], "")])).unwrap();
+        producer.offer(row_a()).unwrap();
+        assert!(producer.take().is_none());
+        let revision = if effect {
+            producer.effect_revision().unwrap()
+        } else {
+            let mut base = producer.take_acknowledged_tables().unwrap();
+            producer.publish_positions(&mut base, 4, &[[0., 0.]], &[[3., 0.]]).unwrap().unwrap()
+        };
+        assert_eq!((revision.header.base, revision.header.revision), (1, 4));
+        for n in [2, 3] {
+            assert!(producer.acknowledge(&Acknowledgement::new(1, n, 1)).is_err());
+        }
+        producer.acknowledge(&Acknowledgement::new(1, 4, 1)).unwrap();
+    }
 }

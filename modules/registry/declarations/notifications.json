@@ -1,5 +1,40 @@
 {
   "enums": {},
+  "events": [
+    {
+      "args": [
+        "NotificationEvent"
+      ],
+      "event": "notificationclick",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "hold": 128,
+      "on": "root",
+      "raised": "activation",
+      "slice": "local"
+    },
+    {
+      "args": [
+        "PushMessage"
+      ],
+      "budget": 25000,
+      "event": "pushmessage",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "hold": 1,
+      "on": "root",
+      "raised": "wake",
+      "slice": "wake"
+    }
+  ],
   "kind": "module-schema",
   "name": "@exact/notifications",
   "operations": [
@@ -11,14 +46,175 @@
           "name": "notifications.deliver"
         }
       ],
+      "name": "cancelLocal",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "dismiss"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "clearAppBadge",
+      "options": {},
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
+    },
+    {
+      "answers": "NotificationSettings",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "notificationSettings",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "NotificationSettings"
+      },
+      "slice": "settings"
+    },
+    {
+      "answers": "NotificationStatus",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "notificationStatus",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "kind": "named",
+        "name": "NotificationStatus"
+      },
+      "slice": "status"
+    },
+    {
+      "answers": "option<PushSubscription>",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "name": "pushSubscription",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "inner": {
+          "kind": "named",
+          "name": "PushSubscription"
+        },
+        "kind": "option"
+      },
+      "slice": "push"
+    },
+    {
+      "activation": true,
+      "answers": "NotificationStatus",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "requestNotificationPermission",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "NotificationStatus"
+      },
+      "slice": "permission"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
       "name": "scheduleLocal",
       "options": {
+        "actions": {
+          "optional": true,
+          "type": "option<ReminderAction[4]>",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "ReminderAction"
+            },
+            "kind": "list",
+            "max_len": 4
+          }
+        },
+        "at": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
         "body": {
           "optional": true,
           "type": "option<string>",
           "wire": {
             "kind": "string",
             "max_bytes": 4096
+          }
+        },
+        "channelId": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "daily": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 16
+          }
+        },
+        "group": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "groupSummary": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
           }
         },
         "id": {
@@ -36,6 +232,14 @@
             "kind": "bool"
           }
         },
+        "tapUrl": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 2048
+          }
+        },
         "title": {
           "optional": false,
           "type": "string",
@@ -49,6 +253,31 @@
         "kind": "unit"
       },
       "slice": "local"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "setAppBadge",
+      "options": {
+        "count": {
+          "optional": false,
+          "type": "number",
+          "wire": {
+            "kind": "int",
+            "max": 2147483647,
+            "min": 0
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
     },
     {
       "answers": "PushSubscription",
@@ -85,8 +314,188 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "NotificationEvent": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "body": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "reply": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "NotificationSettings": {
+      "alertSetting": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "authorizationStatus": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "badgeSetting": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      }
+    },
+    "NotificationStatus": {
+      "available": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "state": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 7
+        }
+      }
+    },
+    "PushEvent": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "body": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "kind": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "navigate": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "tag": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      }
+    },
+    "PushMessage": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
     "PushSubscription": {
       "apnsEnvironment": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 16
+          },
+          "kind": "option"
+        }
+      },
+      "provider": {
         "optional": true,
         "type": "option<string>",
         "wire": {
@@ -105,9 +514,88 @@
           "max_bytes": 4096
         }
       }
+    },
+    "ReminderAction": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 128
+        }
+      },
+      "placeholder": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 256
+          },
+          "kind": "option"
+        }
+      },
+      "textInputButtonTitle": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 256
+          },
+          "kind": "option"
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 128
+        }
+      }
     }
   },
   "slices": {
+    "badge": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_badge",
+      "targetRefusals": {
+        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications."
+      }
+    },
+    "dismiss": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_dismiss",
+      "targetRefusals": {
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it."
+      }
+    },
+    "events": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_events",
+      "targetRefusals": {
+        "ios": "Remove pushEvents() or use Android or the web.",
+        "linux": "Remove pushEvents() or use Android or the web.",
+        "macos": "Remove pushEvents() or use Android or the web.",
+        "windows": "Remove pushEvents() or use Android or the web."
+      }
+    },
     "local": {
       "androidManifestFragments": [
         "android/AndroidManifest.xml"
@@ -123,7 +611,22 @@
       ],
       "linkUnit": "exact_pkg_notifications_local"
     },
+    "permission": {
+      "androidPermissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_permission"
+    },
     "push": {
+      "androidPermissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "grants": [
         {
           "kind": "capability",
@@ -131,10 +634,66 @@
         }
       ],
       "linkUnit": "exact_pkg_notifications_push",
+      "requiredConfigKeys": [
+        "web.vapidPublicKey"
+      ],
       "targetRefusals": {
-        "android": "Android serves local notifications only; push delivery has no Android adapter.",
-        "macos": "macOS supports scheduleLocal only. Remote push is unavailable.",
-        "web": "Remote push is not available on the web yet. `scheduleLocal` remains available for local reminders."
+        "linux": "Use iOS, Android or the web for push registration.",
+        "macos": "Use iOS, Android or the web for push registration.",
+        "windows": "Use iOS, Android or the web for push registration."
+      }
+    },
+    "settings": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_settings",
+      "targetRefusals": {
+        "linux": "Remove notificationSettings() or use iOS, macOS or Android.",
+        "web": "Remove notificationSettings() or use iOS, macOS or Android.",
+        "windows": "Remove notificationSettings() or use iOS, macOS or Android."
+      }
+    },
+    "show": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_show",
+      "targetRefusals": {
+        "android": "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
+        "linux": "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
+        "windows": "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder."
+      }
+    },
+    "status": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_status"
+    },
+    "wake": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_wake",
+      "targetRefusals": {
+        "android": "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.",
+        "linux": "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.",
+        "macos": "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.",
+        "web": "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.",
+        "windows": "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies."
       }
     }
   },
@@ -158,6 +717,44 @@
       "name": "actions",
       "slice": "local"
     },
+    "notificationshow": {
+      "contract": {
+        "hold": 16,
+        "kind": "event"
+      },
+      "doc": "A reminder that this page posted appeared while the page was visible.",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "item": {
+        "kind": "named",
+        "name": "NotificationEvent"
+      },
+      "name": "notificationshow",
+      "slice": "show"
+    },
+    "pushEvents": {
+      "contract": {
+        "capacity": 128,
+        "kind": "lossless"
+      },
+      "doc": "Pushes that arrive while the page is open, and clicks on the web.",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "item": {
+        "kind": "named",
+        "name": "PushEvent"
+      },
+      "name": "pushEvents",
+      "slice": "events"
+    },
     "silentPush": {
       "contract": {
         "capacity": 128,
@@ -175,13 +772,11 @@
         "max_bytes": 4096
       },
       "name": "silentPush",
-      "slice": "push"
+      "slice": "wake"
     }
   },
   "targetRefusals": {
-    "linux": "This host has no provider for local notifications or remote push.",
-    "tvos": "tvOS does not show interactive notification banners.",
-    "windows": "This host has no provider for local notifications or remote push."
+    "tvos": "tvOS does not show interactive notification banners."
   },
   "version": "0.1.0",
   "views": {}

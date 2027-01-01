@@ -1,10 +1,10 @@
 // Cookie sessions and account partitions (LLP 1172.009 E5, E11, E15).
-import {READING, LEAVING, publishFixture, accountRefusals} from './auth-cookie/fixtures.mjs';
+import {READING, LEAVING, clipboardPackage, publishFixture, accountRefusals} from './auth-cookie/fixtures.mjs';
 import {sourceCases} from './auth-cookie/sources.mjs';
 import {typescriptCases} from './auth-cookie/typescript.mjs';
 import {signOutCases} from './auth-cookie/sign-out.mjs';
 import {publicClient} from "./auth-cookie/public.mjs";
-import {staticSite} from './auth-cookie/static.mjs';
+import {mountedGate, staticSite} from './auth-cookie/static.mjs';
 import {login, session, withLogin} from './auth-cookie/login.mjs';
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
@@ -15,6 +15,7 @@ import {policyOf} from './route-loading/publication-host.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
+import {once} from './support/differential.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const fixture = join(root, 'web/tests/auth-cookie');
@@ -224,10 +225,9 @@ function partitionOf(subject, issuer = ISSUER) {
   return 'account-' + createHash('sha256').update(APP + '\n' + key).digest('hex').slice(0, 32);
 }
 
-// One edit of a published page, which must find its text exactly once.
+// One edit of a published page, which must find its text exactly once, however the page breaks and indents its lines.
 function mutate(html, from, to) {
-  assert.equal(html.split(from).length, 2, from);
-  return html.replace(from, to);
+  return once(html, new RegExp(from.trim().split(/\s*\n\s*/).map(RegExp.escape).join('\\s*')), () => to);
 }
 
 // A new tab at `path`, `before(tab)` run before it loads.
@@ -251,7 +251,7 @@ const text = (tab, id) => tab.getByTestId(id).textContent();
 const until = (tab, expected, id = 'state') => tab.waitForFunction(
   ([id, text]) => document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, expected], {timeout: patience});
 accountRefusals(test, () => ({root, work, publisher, origin: server.url.origin}), MANIFEST);
-test("static public client uses a worker without an account server", () => publicClient({publish, served, MANIFEST, until}), 60000);
+test("static public client uses a worker without an account server", () => publicClient({publish, served, MANIFEST, until, account}), 60000);
 test('static routed page uses a separate cookie backend', () => staticSite({publish, served, MANIFEST, until}), 60000);
 const HANDLE = "[...document.querySelectorAll('*')].find(n => n.exactAccount)?.exactAccount";
 const account = (tab, call, ...args) => tab.evaluate(`${HANDLE}.${call}(...${JSON.stringify(args)})`);
@@ -1286,10 +1286,14 @@ const routedCases = new Set([changing, routed, ...Object.values(generationCases)
 routedCases.delete(plainRedirect);
 routedCases.delete(plainSignOut);
 const cases = {
+  'opens a gated mounted resource only for a signed-in reader': mountedGate({publish, MANIFEST, install, openTab, until, backend}),
   ...sourceCases({channel: CHANNEL, backend, install, openTab, pressed, text, until, held,
     site: (mode, name, source, app) => {
       const manifest = {...MANIFEST};
-      if (name === 'standalone') {
+      if (name === 'clipboard' || name === 'clipboard-ts') {
+        manifest.packages = [clipboardPackage];
+        manifest.grants = ['clipboard.write'];
+      } else if (name === 'standalone') {
         manifest.web_settings = {version: 1, slots: {other: {scope: 'window', from: [{key: 'old-draft'}]}}};
       } else if (name !== 'pure') manifest.modules = ['app-sources'];
       return staticPublication(publish(name + mode, source, manifest, mode === 'development', app));
@@ -1409,12 +1413,12 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       [], /read before confirmation/],
     'routed history preserves a private answer': [routed, edit('else accountFenceTurn();', ''),
       [], /cached a private answer/],
-    'routed sign-in keeps prior answers': [changing, edit('    accountFence();\n', ''), [], /prior answer at cookie change/],
+    'routed sign-in keeps prior answers': [changing, edit('accountFence();\n    request.change=change;', 'request.change=change;'), [], /prior answer at cookie change/],
     'routed sign-in commits its buffered draft': [changing, edit('if(!accountLeaving(true))', ''),
       [], /prior draft at cookie change/],
     'routed sign-in keeps a private draft': [changing, edit('restore(initial);', ''),
       [], /prior draft at cookie change/],
-    'routed sign-in reuses a cached visit': [changing, edit('bindingVersions=bindingVersions.map(v=>v+1);', 'void 0;'),
+    'routed sign-in reuses a cached visit': [changing, edit('$bv=$bv.map(v=>v+1);', 'void 0;'),
       [], /prior visit draft at cookie change/],
     'routed sign-in accepts a stale confirmation': [changing, edit('if(accountWait!==null', 'if(false'),
       [], /stale confirmation reopened the old login/],

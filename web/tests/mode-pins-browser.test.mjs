@@ -2,12 +2,14 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { inBrowsers, modePublications } from './mode-pins/publications.mjs';
+import { embedModeTests } from './mode-pins/embed.mjs';
 import { modeInkTests } from './mode-pins/ink.mjs';
+import { largePageTests } from './mode-pins/large-page.mjs';
 import { windowModeTests, windowOrderTests, windowRepairTests, windowWriteBackTests } from './mode-pins/window-browser.mjs';
 
 let sites, directory, server;
 beforeAll(() => {
-  sites = modePublications();
+  sites = modePublications(process.env.EXACT_MODE_PINS_PREBUILT);
   ({ directory, server } = sites);
 });
 afterAll(() => sites?.close());
@@ -287,6 +289,20 @@ for (const [group, placements] of [
     });
   }, 180000);
 }
+
+test('a fixed density keeps its gap while the button becomes disabled', async () => {
+  await publish('changing_modes_publish_engine_readings');
+  await inBrowsers(async browser => {
+    const page = await browser.newPage();
+    await page.goto(new URL('compact/', server.url).href);
+    const folded = page.getByTestId('folded');
+    expect(await folded.isDisabled()).toBe(false);
+    await page.getByTestId('flip').click();
+    expect(await folded.isDisabled()).toBe(true);
+    expect(await page.getByTestId('mode').evaluate(node => getComputedStyle(node).rowGap)).toBe('4px');
+    await page.close();
+  });
+}, 180000);
 
 test('the mode fixture and its nested readers match the engine through cold and live turns', async () => {
   await publish('changing_modes_publish_engine_readings');
@@ -798,7 +814,7 @@ test('a fragment removes the loading placeholder and keeps the newest sheet', as
         await page.route(`**/initial-sheet-${dev}/`, async route => {
           const response = await route.fetch();
           const html = await response.text();
-          const anchor = "Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'))";
+          const anchor = "[...r.children].findLast(n=>'exactSheet'in n.dataset)";
           expect(html.split(anchor)).toHaveLength(2);
           await route.fulfill({ response, body: html.replace(anchor, 'r.firstElementChild') });
         }, { times: 1 });
@@ -1262,3 +1278,5 @@ windowModeTests(publish, inBrowsers, () => ({ directory, server }));
 windowRepairTests(publish, inBrowsers, () => ({ directory, server }));
 windowOrderTests(publish, inBrowsers, () => ({ directory, server }));
 windowWriteBackTests(publish, inBrowsers, () => ({ directory, server }));
+largePageTests(publish, inBrowsers, () => ({ directory, server }));
+embedModeTests(publish, inBrowsers, () => ({ directory, server }));

@@ -4,21 +4,40 @@ The app shows departures, a station picker, search, nearby stations and a line m
 Its authored views, data source, module entry, manifest and tests form a compiler
 and runner corpus. The Linux adapter lives in `projector/src/`.
 
-The departures are at `/`, the picker at `/stations`, and the bundled iframe at
-`/web-deck`. Each URL opens directly.
+The departures are at `/`, the picker at `/stations`, and the web deck at
+`/web-deck`. Each URL opens directly. The deck is a bundled page in an `iframe`.
+On iOS, macOS and Android, Contract draws the same card.
 
 Run the compiler and tests from the repository root.
 
 ```sh
 cargo run -p contract -- build apps/caltrain/app.contract -o target/caltrain.plan
-cargo test -p caltrain -p caltrain-data
+cargo test -p caltrain -p caltrain-schedule -p caltrain-data
 ```
 
 `app.contract` owns the views and routes. `app.test.contract` holds the
-authored tests. The Rust tests in `tests/` cover compilation, baking, plan
-round trips and runner behavior. The Rust data source lives in `data/`,
-and `logic/src/lib.rs` exports the module. The manifest in `app.json`
-declares the widgets, watch app and live activities.
+authored tests. `app.rs` implements the typed `App` schedule and widget
+sources over the shared `schedule/` crate (`caltrain-schedule`). `data/` holds
+the Canvas 2D line map drawer (`map`), and `logic/src/lib.rs` exports that
+drawer with `export_draw!`. The Rust integration tests in `harness/` cover
+compilation, native build-time baking, plan round trips and runner behavior.
+The manifest in `app.json` declares the widgets, live activities and watch app.
+The watch app and widget extensions link compiled `app.rs` directly. Tap Change
+station to pick a stop.
+
+## Run the watch app
+
+The watch app and watch widget link compiled `app.rs` directly. On an Apple
+silicon Mac with Xcode, boot a paired watchOS simulator. From the root of
+the checkout, build and install the watch app by itself, replacing
+`WATCH_UDID` with the identifier from `xcrun simctl list pairs`.
+
+```sh
+rustup target add aarch64-apple-watchos-sim
+cargo test -p exact-apple-tool --lib caltrain_watch_product -- --ignored
+xcrun simctl install WATCH_UDID target/caltrain-query-watch/Watch.app
+xcrun simctl launch WATCH_UDID com.exact.caltrain.watchkitapp
+```
 
 ## Build for Linux
 

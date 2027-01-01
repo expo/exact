@@ -4,7 +4,9 @@ use crate::PreflightDiagnostic;
 use crate::{
     app_root, read_source, sources, surface, warning_rank, CompileError, SurfaceFindings, Warned,
 };
+use contract_lower::LoweredPlan;
 use contract_syntax::File;
+use exact_plan::collection::Declaration;
 use std::path::Path;
 
 type Found<T> = Result<T, Vec<CompileError>>;
@@ -17,6 +19,8 @@ pub struct Advised {
     pub surfaces: Found<SurfaceFindings>,
     /// Non-blocking resource clock warnings, absent when loading was refused.
     pub clocks: Vec<CompileError>,
+    /// The collection of an app that a target with the collection port publishes.
+    pub declaration: Option<Declaration>,
 }
 
 /// Compile and collect CLI advice from one source load. Syntax refusals still
@@ -82,7 +86,7 @@ pub(crate) fn compile_in(
         }
         Err(errors) => Err(errors),
     };
-    let (root, file, sources) = match loaded {
+    let (root, file, mut sources) = match loaded {
         Ok(loaded) => loaded,
         Err(errors) => {
             let errors = refused.join::<()>(Err(errors)).unwrap_err();
@@ -90,6 +94,7 @@ pub(crate) fn compile_in(
                 surfaces: Err(errors.clone()),
                 clocks: Vec::new(),
                 compiled: (Err(errors), Vec::new()),
+                declaration: None,
             });
         }
     };
@@ -118,6 +123,8 @@ pub(crate) fn compile_in(
             ..sources.resolve(e)
         }));
     }
+    sources.allow_web_options = publication.flatten() == Some("web");
+    let mut declaration = None;
     let compiled = crate::lowered::compile_loaded_lowered(
         cx,
         path,
@@ -128,14 +135,33 @@ pub(crate) fn compile_in(
             mapped.into(),
             false,
             profile,
-            false,
+            // The Android host opens a collection beside the plan that every other step reads.
+            publication.flatten() == Some("android"),
             contract_lower::ComponentTier::Frames,
             publication.flatten(),
         ),
         Some(&mut warnings),
         &mut refused,
     )
-    .map(crate::lowered::ordinary);
+    .and_then(|(lowered, map)| match lowered {
+        LoweredPlan::Ordinary(plan) => Ok((plan, map)),
+        LoweredPlan::Collection(opened, _) => {
+            let source = map.as_ref().expect("a publication captures its source map");
+            if let Err(message) = crate::check_android_collection(&opened) {
+                let place = source.collection_source();
+                return Err(vec![CompileError {
+                    pass: "lower",
+                    id: "lower-collection-port".into(),
+                    message,
+                    span: place.map(|(_, _, span)| span).unwrap_or_default(),
+                    file: place.map(|(path, ..)| path.into()),
+                    related: Default::default(),
+                }]);
+            }
+            declaration = Some(opened.declaration().clone());
+            Ok((opened.into_plan(), map))
+        }
+    });
     if !refused.errors.is_empty() {
         warnings.clear();
     }
@@ -144,6 +170,23 @@ pub(crate) fn compile_in(
         compiled: (refused.join(compiled), warnings),
         surfaces,
         clocks,
+        declaration,
+    })
+}
+
+/// [`crate::compile_path_for_rust`], giving `advise` the surface and clock advice from the
+/// same load before the compile, which can still refuse.
+pub fn compile_path_for_rust_advised(
+    path: &Path,
+    advise: impl FnOnce(Option<SurfaceFindings>, Vec<CompileError>),
+) -> Found<(exact_plan::Plan, std::collections::BTreeSet<String>)> {
+    crate::rust::compile_with(path, |root, file, sources| {
+        if file.collections().is_empty() {
+            advise(
+                surface_advice(root, file, sources).ok(),
+                clock_advice(file, sources),
+            );
+        }
     })
 }
 
@@ -211,6 +254,17 @@ mod tests {
             sources::LOADS.with(|loads| loads.set(0));
             let advised = compile_path_advised(&path, true, contract_lower::Profile::Web);
             assert_eq!(sources::LOADS.with(|loads| loads.get()), 1);
+            sources::LOADS.with(|loads| loads.set(0));
+            let mut rust_clocks = Vec::new();
+            let mut rust_surfaces = None;
+            let rust = compile_path_for_rust_advised(&path, |surfaces, clocks| {
+                rust_surfaces = surfaces;
+                rust_clocks = clocks;
+            });
+            assert_eq!(sources::LOADS.with(|loads| loads.get()), 1);
+            assert_eq!(rust.is_ok(), advised.compiled.0.is_ok());
+            assert_eq!(diagnostics(&rust_clocks), diagnostics(&advised.clocks));
+            assert_eq!(rust_surfaces.is_some(), advised.surfaces.is_ok());
             let (compiled, warnings) = crate::compile_path_all_warned(&path, true);
             assert_eq!(diagnostics(&warnings), diagnostics(&advised.compiled.1));
             match (compiled, advised.compiled.0) {

@@ -124,10 +124,20 @@ fn admission_refusal_maps_back_to_source_location_and_hints_dynamic_indexing() {
     let loc = err.location.as_ref().expect("source-mapped location");
     assert_eq!(loc.file, std::path::Path::new("app.ts"));
     assert_eq!(loc.line, 5);
-    assert!(
-        err.to_string().contains("app.ts:5:1") && err.to_string().contains("Map.get"),
-        "{err}"
-    );
+    for hint in ["app.ts:5:1", "switch", "Map.get(k)", "list[+i]"] {
+        assert!(err.message.contains(hint), "{err}");
+    }
+}
+
+#[test]
+fn a_line_has_the_place_of_its_first_word() {
+    let bundle = "function run() {\n\u{a0} x();\n}\n";
+    // The second line starts with a mapping to line 1, and its first word has one to line 2.
+    let map = r#"{"version":3,"sources":["app.ts"],"mappings":"AAAA;AAAA,EACE,CAAC"}"#;
+    let lines: Vec<_> = bundle.split_inclusive('\n').collect();
+    let (_, places) = super::decode_line_origins(map, &lines, &["app.ts"]).unwrap();
+    let second = places[1].as_ref().unwrap();
+    assert_eq!((second.line, second.col), (2, 3));
 }
 
 #[test]
@@ -145,3 +155,214 @@ fn local_browser_names_are_not_host_access() {
 
 #[path = "sdk_refusals_tests.rs"]
 mod sdk;
+
+#[test]
+fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
+    let src =
+        "all[name];\nx?.[k];\nconst obj = { [k]: x[k] };\nfor (let i = 0; i < 4; i++) x[i]++;\n";
+    let inputs = [
+        "node_modules/app/a.js",
+        "node_modules/generated/b.js",
+        "node_modules/@scope/pkg/c.js",
+        "app.ts",
+    ];
+    let map = serde_json::json!({"version":3,"sources":inputs,"mappings":"AAAA;ACAA;ACAA;ACAA"})
+        .to_string();
+    let (output, analysis, _) = super::admit(
+        src,
+        &map,
+        &inputs,
+        Default::default(),
+        &Default::default(),
+        super::Publication::Stateless,
+        false,
+    )
+    .unwrap();
+    assert_eq!(output, src);
+    assert_eq!(
+        analysis.runtime_keys,
+        [
+            ("node_modules/app".into(), 1),
+            ("node_modules/generated".into(), 1),
+            ("node_modules/@scope/pkg".into(), 2),
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn confined_app_and_generated_keys_share_the_app_count() {
+    let inputs = ["node_modules/pkg/index.js", "app.ts"];
+    for mapping in ["AAAA;ACAA", "AAAA;A", "AAAA;"] {
+        let map = serde_json::json!({"version":3,"sources":inputs,"mappings":mapping}).to_string();
+        let check = |publication| {
+            super::admit(
+                "const n = 1;\no[key];",
+                &map,
+                &inputs,
+                Default::default(),
+                &Default::default(),
+                publication,
+                false,
+            )
+        };
+        use super::Publication::*;
+        for publication in [Stateless, Actor] {
+            assert_eq!(check(publication).unwrap().1.runtime_keys["app"], 1);
+        }
+        for publication in [Shared, SharedActor] {
+            assert!(check(publication).is_err());
+        }
+    }
+}
+
+#[test]
+fn stateless_still_checks_receivers_keys_values_and_nested_operations() {
+    use super::{Bundle, ModuleOrigin::*};
+    assert!(Bundle::confined_stateless("x[k]; if (").is_err());
+    for expression in [
+        "x[eval(k)]",
+        "x[Function(k)]",
+        "x[require(k)]",
+        "x[import(k)]",
+        "window[k]",
+        "globalThis[k]",
+        "Date.now()[k]",
+        "x[Math.random()]",
+        "({ [k]: require })",
+        "x[k]['eval']",
+        "x[k].require",
+        "const { [k]: value } = x",
+    ] {
+        let src = format!("{expression};");
+        for origin in [AppAuthored, NodeModules] {
+            let check = |bundle: Bundle<'_>| {
+                bundle
+                    .admit_segment(0..src.len(), origin, Default::default())
+                    .is_err()
+            };
+            assert!(check(Bundle::new(&src)), "strict {src} {origin:?}");
+            assert!(
+                check(Bundle::confined_stateless(&src).unwrap()),
+                "stateless {src} {origin:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn confined_packages_can_read_constructors_and_define_data_properties() {
+    use super::{Bundle, ModuleOrigin::*};
+    for src in [
+        "obj.constructor",
+        "obj?.constructor.name",
+        "new date.constructor(n)",
+        "function Decimal() {} Decimal.prototype = {constructor: Decimal}",
+        "x[k].constructor",
+    ] {
+        assert!(Bundle::new(src)
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .is_err());
+        let (unchanged, report) = Bundle::confined_stateless(src)
+            .unwrap()
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .unwrap();
+        assert_eq!(unchanged, src);
+        assert_eq!(
+            report.runtime_keys.len(),
+            if src.starts_with("x[") { 2 } else { 1 }
+        );
+    }
+    for src in [
+        "x.constructor = 1",
+        "++x.constructor",
+        "delete (x?.constructor)",
+        "({ k: x.constructor } = y)",
+        "[x.constructor] = y",
+        "for (x.constructor of y) {}",
+        "const {constructor: c} = x",
+        "({constructor})",
+        "({constructor: Function})",
+        "({constructor: constructor})",
+        "x['constructor']",
+        "x.constructor.Function",
+        "Function.constructor",
+        "eval.constructor",
+        "globalThis.constructor",
+    ] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        assert!(
+            bundle
+                .admit_segment(0..src.len(), NodeModules, Default::default())
+                .is_err(),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn stateless_dependency_random_probe_requires_the_app_grant() {
+    use super::{Bundle, GrantedCapabilities, ModuleOrigin::*};
+    let src = "function clone() { return Math.random() * 0x20000000000000; }";
+    let grant = GrantedCapabilities {
+        crypto_random: true,
+        ..Default::default()
+    };
+    let bundle = Bundle::confined_stateless(src).unwrap();
+    let (code, report) = bundle
+        .admit_segment(0..src.len(), NodeModules, grant)
+        .unwrap();
+    assert_eq!(code, src);
+    assert_eq!(report.bridged_e14[0].symbol, "Math.random");
+    assert_eq!(report.runtime_keys, [1]);
+    for (bundle, grants) in [(&bundle, Default::default()), (&Bundle::new(src), grant)] {
+        let (code, report) = bundle
+            .admit_segment(0..src.len(), NodeModules, grants)
+            .unwrap();
+        assert_ne!(code, src);
+        assert_eq!(report.admitted_traps[0].symbol, "Math.random");
+    }
+    assert!(bundle
+        .admit_segment(0..src.len(), AppAuthored, grant)
+        .is_err());
+    for src in [
+        "const f = Math.random",
+        "Math.random = f",
+        "Math['random']()",
+        "Math?.random()",
+        "Math.random?.()",
+    ] {
+        assert!(
+            Bundle::confined_stateless(src)
+                .unwrap()
+                .admit_segment(0..src.len(), NodeModules, grant)
+                .is_err(),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn stateless_runtime_keys_do_not_grant_a_cached_crypto_call() {
+    use super::{Bundle, GrantedCapabilities, ModuleOrigin::NodeModules};
+    let src = r#"
+        var c = typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0;
+        const bytes = c.getRandomValues(table[key]);
+    "#;
+    let bundle = Bundle::confined_stateless(src).unwrap();
+    let check = |crypto_random| {
+        bundle.admit_segment(
+            0..src.len(),
+            NodeModules,
+            GrantedCapabilities {
+                crypto_random,
+                ..Default::default()
+            },
+        )
+    };
+    let denied = check(false).unwrap_err();
+    assert_eq!(denied.findings[0].symbol, "crypto.getRandomValues");
+    let (_, granted) = check(true).unwrap();
+    assert_eq!(granted.bridged_e14.len(), 1);
+    assert_eq!(granted.runtime_keys.len(), 1);
+}

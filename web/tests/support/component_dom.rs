@@ -13,7 +13,9 @@ pub fn extract_scripts(html: &str) -> String {
         let Some(end) = body.find("</script>") else {
             break;
         };
-        out.push_str(&body[..end]);
+        if !after_open[..gt].contains(r#"type="importmap""#) {
+            out.push_str(&body[..end]);
+        }
         rest = &body[end + "</script>".len()..];
     }
     out
@@ -27,6 +29,7 @@ class Elem {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.localName = tag.toLowerCase();
+    this.nodeType = 1;
     this.children = [];
     this.attributes = new Map();
     this.dataset = {};
@@ -70,13 +73,23 @@ class Elem {
   }
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === root && !root.detached; }
   closest() { return null; }
+  addEventListener(type, f) { ((this.listeners ??= {})[type] ??= []).push(f); }
+  emit(type) { for (const f of this.listeners?.[type] || []) f({ ...ev(), type, target: this, currentTarget: this }); }
   replaceChildren(...nodes) { this.children = []; for (const n of nodes) this.appendChild(n); }
 }
 const root = new Elem('div');
 const cur = new Elem('script');
 root.appendChild(cur);
+globalThis.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 globalThis.document = {
-  currentScript: cur,
+  getSelection: () => null,
+  // A script can remove itself, and the next one is in the root again.
+  get currentScript() { if (!cur.parentElement) root.appendChild(cur); return cur; },
+  head: new Elem('head'),
   createElement: t => new Elem(t),
   createElementNS: (_, t) => new Elem(t),
   querySelectorAll: () => [],
@@ -86,6 +99,7 @@ globalThis.document = {
 // `detach()` takes the page's root out of the document and hides the page.
 const listeners = new Map();
 globalThis.addEventListener = (type, f) => listeners.set(type, [...(listeners.get(type) || []), f]);
+globalThis.removeEventListener = (type, f) => listeners.set(type, (listeners.get(type) || []).filter(g => g !== f));
 globalThis.detach = () => {
   root.detached = true;
   for (const f of listeners.get('pagehide') || []) f({ persisted: false });
@@ -122,6 +136,8 @@ globalThis.advance = to => {
 };
 globalThis.window = globalThis;
 globalThis.self = globalThis;
+globalThis.innerWidth = 390;
+globalThis.location = { pathname: '/', search: '', hash: '' };
 globalThis.scrollTo = () => {};
 globalThis.structuredClone = globalThis.structuredClone || (v => new Map([...v].map(([k, val]) => [k, { ...val }])));
 // Run activation script with cold-adopt turned into a full initial patch onto `root`.

@@ -72,6 +72,34 @@ struct Trace {
     marked: Option<String>,
     automatic: bool,
 }
+/// A rewrite keeps a selection beside the text around it. Only the part between the common start and
+/// end of the two texts changes. A selection that overlaps that part becomes a caret at its own end,
+/// or after the replacement if it ended inside.
+fn kept_selection(old: &str, new: &str, selection: &Json) -> Json {
+    let (old, new) = (
+        old.encode_utf16().collect::<Vec<_>>(),
+        new.encode_utf16().collect::<Vec<_>>(),
+    );
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (from, to) = (old.len() - tail, new.len() - tail);
+    let [first, last] = [0, 1].map(|end| selection[end].as_u64().unwrap() as usize);
+    if last <= start {
+        return selection.clone();
+    }
+    let past = to + last.saturating_sub(from);
+    if first >= from {
+        json!([to + first - from, past, selection[2]])
+    } else {
+        json!([past, past, "forward"])
+    }
+}
+
 impl Trace {
     fn frame(&mut self, verdict: &str, delivery: Option<Json>) {
         if self.automatic && !self.hidden {
@@ -183,9 +211,8 @@ impl Trace {
             .unwrap()
             .to_owned();
         if value != self.input {
-            let end = value.encode_utf16().count();
+            self.selection = kept_selection(&self.input, &value, &self.selection);
             self.input = value;
-            self.selection = json!([end, end, "none"]);
         }
         self.steps
             .push(json!({"action":"press","id":match name {"assign0"=>"assign",_=>name}}));
@@ -499,6 +526,60 @@ impl Trace {
 }
 fn cases(t: &mut Trace, s: &Scenario) {
     match s.case.as_str() {
+        "failure-arm" => {
+            t.act("save");
+            match s.mode.as_str() {
+                "newest" => {
+                    t.answer("PATCH", 0);
+                    t.act("save");
+                    t.answer("PATCH", 1);
+                    t.act("save");
+                    t.land();
+                    t.answer("PATCH", 200);
+                    t.land();
+                    t.act("save");
+                    t.answer("PATCH", 500);
+                    t.act("save");
+                    t.answer("PATCH", 200);
+                    t.land();
+                    t.act("save");
+                    let old = t.latest("PATCH").unwrap();
+                    t.act("save");
+                    let cancelled = t.latest("PATCH").unwrap();
+                    t.act("assign0");
+                    t.deliver(old, 0);
+                    t.deliver(cancelled, 1);
+                }
+                "parallel" => {
+                    let first = t.latest("PATCH").unwrap();
+                    t.act("save");
+                    t.answer("PATCH", 1);
+                    t.deliver(first, 0);
+                    t.deliver(first, 0);
+                }
+                "queue" => {
+                    t.act("save");
+                    t.answer("PATCH", 0);
+                    t.land();
+                    t.answer("PATCH", 1);
+                    t.land();
+                    // The second mutation has no handler. A failed head must let the next send start.
+                    t.act("invalid");
+                    t.act("valid");
+                    t.act("invalid");
+                    t.act("valid");
+                    t.answer("PATCH", 200);
+                    t.land();
+                    t.answer("PATCH", 200);
+                }
+                _ => unreachable!(),
+            }
+            t.land();
+            t.act("save");
+            let pending = t.latest("PATCH").unwrap();
+            t.hide();
+            t.deliver(pending, 0);
+        }
         "unhandled-input" => {
             t.steps
                 .push(json!({"action":"unhandled","value":"Typed freely"}));

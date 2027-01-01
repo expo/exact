@@ -15,11 +15,14 @@
 mod arity;
 pub mod footprint;
 mod gates;
+pub use gates::statements;
+mod panes;
 mod properties;
 pub use footprint::{
     check_locality, check_only_writes, compute_footprints, expr_read_slots, ActionFootprint,
     EffectFootprint, FrameVerdict, Locality, ProgramFootprints,
 };
+pub use panes::check_arranged_panes;
 pub use properties::check_properties;
 mod suggestions;
 pub use suggestions::{check_suggestions, SuggestionCheck};
@@ -29,15 +32,16 @@ mod shortcuts;
 mod vnext;
 
 pub use shortcuts::{
-    check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
+    check_shortcut_keys, check_web_shortcuts, check_windows_shortcuts, chord_codes,
+    declares_shortcuts, shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{
     handler_accepts, handler_arity, handler_arity_message, handler_payload, is_handler, HANDLERS,
 };
 
-use contract_syntax::{Component, Expr, File, Node, Span};
-use contract_types::{Checked, Ref, Scope, Shapes, Ty};
+use contract_syntax::{Component, Expr, File, MutationMode, Node, Span};
+use contract_types::{Checked, ComponentTypes, Ref, Scope, Shapes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another authored location needed to understand a rejection.
@@ -108,6 +112,10 @@ pub fn check_surface_arguments(
                 let Expr::Call(name, args, span) = &attr.value else {
                     continue;
                 };
+                // A package's surface is not the game's.
+                if name.starts_with('@') {
+                    continue;
+                }
                 let Some(fields) = declared.get(name) else {
                     out.push(finding(format!("unknown surface `{name}`"), *span));
                     continue;
@@ -236,7 +244,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
             related: Vec::new(),
         }]);
     };
-    if !root.props.is_empty() {
+    if file.prop_names(root).next().is_some() {
         // A helper written above the root becomes the root (LLP 1156.002 D9).
         let below = if file.components.len() > 1 {
             format!(
@@ -258,15 +266,15 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     for (ci, c) in file.components.iter().enumerate() {
         let ct = &types.components[ci];
         let scoped = if ci == 0 { &expanded.root } else { c };
-        let scope = types.component_scope(scoped, ct);
+        let scope = types.component_scope(scoped, ct).for_probe();
         errors.extend(check_tasks(c));
         // The root's actions with every call expanded: a caller's sends and
         // writes and its callees' are one commit (LLP 1088 D8, LLP 1089 D3,
         // D5, D6).
-        errors.extend(check_mutation_continuations(scoped));
+        errors.extend(check_mutation_continuations(scoped, ct));
         errors.extend(sends::check(scoped));
         if ci == 0 {
-            errors.extend(gates::check(scoped, &file.fns));
+            errors.extend(gates::check(expanded, &file.fns));
         }
         let view = View {
             file,
@@ -275,7 +283,13 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         };
         errors.extend(check_view(&c.view, &scope, &view));
     }
-    errors.extend(check_controls(&expanded.root.view, false).err());
+    let nodes = &expanded.root.view;
+    let repeated = Node::repeated_lists(nodes, expanded.repeats);
+    let mut controls = repeated
+        .into_iter()
+        .map(|list| (list, [false; 2]))
+        .collect();
+    errors.extend(check_controls(nodes, false, &mut controls).err());
     errors.extend(arity::check(file, types, &expanded.root).err());
     errors.extend(read_after_assign(checked));
     if errors.is_empty() {
@@ -286,12 +300,12 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
 }
 
 /// A synchronous request error can arm another turn at the same clock.
-fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
+fn check_mutation_continuations(c: &Component, ct: &ComponentTypes) -> Vec<AnalyzeError> {
     let mut errors = Vec::new();
-    for m in &c.mutations {
+    for (mi, m) in c.mutations.iter().enumerate() {
         for (name, span) in m.continuations() {
             let failed = m.failed.as_ref().is_some_and(|(n, _)| n == name);
-            let Some(a) = c.actions.iter().find(|a| &a.name == name) else {
+            let Some((ai, a)) = c.actions.iter().enumerate().find(|(_, a)| &a.name == name) else {
                 errors.push(AnalyzeError {
                     id: "analyze-unknown-action",
                     message: format!("`{name}` is not an action"),
@@ -300,14 +314,17 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
                 });
                 continue;
             };
-            if !failed && !a.params.is_empty() {
+            // The type check has compared a `parallel` one with the reply and the key it receives.
+            let answer = &ct.mutations[mi];
+            let takes = ct.actions[ai].as_slice();
+            let checked = failed || m.mode == MutationMode::Parallel;
+            if !checked && !takes.is_empty() && takes != [answer.clone()] {
+                let shown = contract_syntax::inline::calls::shown(name);
                 errors.push(AnalyzeError {
                     id: "analyze-handler-arity",
                     message: format!(
-                        "`{}` takes {} parameter(s); an answer passes none (read it from `{}`)",
-                        a.name,
-                        a.params.len(),
-                        m.name
+                        "After `then`, `{shown}` takes no parameter or only the answer of `{}`: `action {shown}(reply: {answer})`",
+                        contract_syntax::inline::calls::shown(&m.name),
                     ),
                     span: *span,
                     related: Vec::new(),
@@ -332,9 +349,18 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
             let message = if failed {
                 format!("The failure handler for `{}` cannot send it again{through}. Retry from a separate action after user input", m.name)
             } else {
+                let (action, mutation) = (&a.name, &m.name);
+                let queue = if m.mode == MutationMode::Queue {
+                    format!("`{mutation}` is a `queue`, so")
+                } else {
+                    format!("To send several writes in order, declare `mutation {mutation} … queue then {action}` and")
+                };
                 format!(
-                    "`{}` cannot send `{}`{through}: it runs when that mutation answers. To repeat while a condition holds, declare a root task: `task NAME when COND`, with `every(ms, action)` on the next indented line",
-                    a.name, m.name
+                    "`{action}` cannot send `{mutation}`{through}: `then {action}` at line {} runs it when `{mutation}` answers. \
+                     {queue} send each write from the action that makes it. The next one goes out when the one before it answers. \
+                     To repeat while a condition holds, take `{action}` out of `then` and run it from a root task: \
+                     `task NAME when COND:`, with `every(1000, {action})` on the next indented line",
+                    span.line
                 )
             };
             errors.push(AnalyzeError {
@@ -473,7 +499,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
                 body,
                 ..
             } => {
-                let t = contract_types::infer(list, scope, view.shapes).ok();
+                let t = scope.probe(list, view.shapes).ok();
                 let item = match t {
                     Some(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
                     _ => Ty::Unknown,
@@ -511,7 +537,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = contract_types::infer(value, scope, view.shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, view.shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 errors.extend(check_view(body, &inner, view));
@@ -534,16 +560,16 @@ fn check_handler(
     control: Option<&str>,
     view: &View<'_>,
 ) -> Result<(), AnalyzeError> {
-    let (name, args) = match value {
+    let (name, args) = match contract_syntax::switched_handler(attr, value).0 {
         Expr::Ident(n, _) => (n.as_str(), &[][..]),
         Expr::Call(n, args, _) => (n.as_str(), args.as_slice()),
         // A handler chosen by a condition is one action that chooses (LLP 1156.002 D8).
         Expr::Ternary(..) => {
-            return err(
-                "analyze-handler-shape",
-                format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`"),
-                span,
-            )
+            let mut message = format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`");
+            if attr == "pan" {
+                message.push_str(". To turn the pan off, write `pan=(cond ? none : a)`");
+            }
+            return err("analyze-handler-shape", message, span);
         }
         _ => {
             return err(
@@ -593,7 +619,7 @@ fn check_handler(
                 .unwrap_or_default();
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
-                .map(|a| contract_types::infer(a, scope, view.shapes).ok())
+                .map(|a| scope.probe(a, view.shapes).ok())
                 .collect();
             return err(
                 "analyze-handler-arity",
@@ -606,11 +632,11 @@ fn check_handler(
         if attr == "reorderdrop"
             && params[given..]
                 .get(..2)
-                .is_none_or(|p| p != [Ty::String, Ty::Option(Box::new(Ty::String))])
+                .is_none_or(|p| !Ty::reorder_drop(p))
         {
             return err(
                 "analyze-handler-type",
-                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`",
+                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string",
                 span,
             );
         }
@@ -618,11 +644,16 @@ fn check_handler(
             attr,
             "pan"
                 | "panrelease"
+                | "pinch"
+                | "pinchrelease"
                 | "detentrelease"
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
-        ) && params[given..].iter().any(|ty| *ty != Ty::Number)
+        ) && params[given..]
+            .iter()
+            .take(*handler_arity(attr, 0).expect("a numeric event").start())
+            .any(|ty| *ty != Ty::Number)
         {
             return err(
                 "analyze-handler-type",
@@ -635,7 +666,16 @@ fn check_handler(
 }
 
 // Check the expanded tree: a component can supply a canvas's controls.
-fn check_controls(nodes: &[Node], in_canvas: bool) -> Result<(), AnalyzeError> {
+fn check_controls(
+    nodes: &[Node],
+    in_canvas: bool,
+    read: &mut std::collections::HashMap<*const Node, [bool; 2]>,
+) -> Result<(), AnalyzeError> {
+    if let Some(seen) = read.get_mut(&nodes.as_ptr()) {
+        if std::mem::replace(&mut seen[usize::from(in_canvas)], true) {
+            return Ok(());
+        }
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -653,16 +693,45 @@ fn check_controls(nodes: &[Node], in_canvas: bool) -> Result<(), AnalyzeError> {
                         );
                     }
                 }
-                check_controls(children, in_canvas || tag == "canvas")?;
+                check_controls(children, in_canvas || tag == "canvas", read)?;
             }
             node => {
                 for list in node.child_lists() {
-                    check_controls(list, in_canvas)?;
+                    check_controls(list, in_canvas, read)?;
                 }
             }
         }
     }
     Ok(())
+}
+
+#[test]
+fn shared_controls_are_checked_inside_and_outside_a_canvas() {
+    let file = contract_syntax::parse(
+        r#"component App
+  view
+    column
+      canvas
+        button action="go"
+      row
+        text "here"
+"#,
+    )
+    .unwrap();
+    let mut nodes = file.components[0].view.clone();
+    let [Node::Element { children, .. }] = nodes.as_mut_slice() else {
+        unreachable!()
+    };
+    let [Node::Element {
+        children: buttons, ..
+    }, Node::Element { children: row, .. }] = children.as_mut_slice()
+    else {
+        unreachable!()
+    };
+    row.clone_from(buttons);
+    let mut read = std::collections::HashMap::from([(buttons.as_ptr(), [false; 2])]);
+    let error = check_controls(&nodes, false, &mut read).unwrap_err();
+    assert_eq!(error.id, "analyze-control-parent");
 }
 
 /// Advice for reactive resource arguments that depend on the frame clock.

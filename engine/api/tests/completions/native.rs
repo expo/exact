@@ -5,6 +5,9 @@ use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
 use exact_scene::{NativeEvent, Target};
 
+#[path = "native_queued.rs"]
+mod queued;
+
 const SOURCE: &str = r#"routes nav:
   home "/"
 component App:
@@ -91,7 +94,7 @@ fn legacy_native_identity_matrix() {
         let kind = kind.expect("each selected native kind is accepted");
         let (id, draft) = match kind {
             #[cfg(exact_geometry_observers)]
-            NativeEvent::Resize | NativeEvent::Intersect => continue,
+            NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation => continue,
             NativeEvent::Key
             | NativeEvent::HoverEnter
             | NativeEvent::HoverLeave
@@ -106,11 +109,18 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Pan
             | NativeEvent::PanCancel
             | NativeEvent::PanRelease
+            | NativeEvent::Pinch
+            | NativeEvent::PinchRelease
             | NativeEvent::ReorderDrop
             | NativeEvent::Contextmenu
             | NativeEvent::ControlInput
             | NativeEvent::ControlChange
             | NativeEvent::FileCancel
+            | NativeEvent::FileError
+            | NativeEvent::MarkedInput
+            | NativeEvent::CompositionStart
+            | NativeEvent::CompositionEnd
+            | NativeEvent::AtomPress
             | NativeEvent::Load
             | NativeEvent::ImageError
             | NativeEvent::Message
@@ -118,10 +128,17 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::SelectionChange
             | NativeEvent::RangeReplacement
             | NativeEvent::IntrinsicSize
+            | NativeEvent::RevealEnd
+            | NativeEvent::RangeCommit
+            | NativeEvent::ShareEnd
+            | NativeEvent::Beforeunload
+            | NativeEvent::UrlResult
             | NativeEvent::Submit
+            | NativeEvent::Paste
             | NativeEvent::PointerDown
             | NativeEvent::PointerMove
             | NativeEvent::PointerUp
+            | NativeEvent::PointerCancel
             | NativeEvent::Wheel
             | NativeEvent::HistorySwipe
             | NativeEvent::DragStart
@@ -132,7 +149,26 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::LocalOver
             | NativeEvent::LocalLeave
             | NativeEvent::Refresh
-            | NativeEvent::ScrollDragStart => continue,
+            | NativeEvent::ScrollDragStart
+            | NativeEvent::ScrollDragEnd
+            | NativeEvent::DocumentScroll
+            | NativeEvent::ScrollSnapChange
+            | NativeEvent::DetentChange
+            | NativeEvent::AccessibilityFocus
+            | NativeEvent::Play
+            | NativeEvent::Pause
+            | NativeEvent::Ended
+            | NativeEvent::MediaError
+            | NativeEvent::TimeUpdate
+            | NativeEvent::Capture
+            | NativeEvent::Waiting
+            | NativeEvent::Playing
+            | NativeEvent::Seeked
+            | NativeEvent::DurationChange
+            | NativeEvent::RateChange
+            | NativeEvent::PictureEnter
+            | NativeEvent::PictureLeave
+            | NativeEvent::PictureError => continue,
             NativeEvent::Activate | NativeEvent::Navigate => ("action", "start"),
             NativeEvent::Close | NativeEvent::RequestClose => ("dialog", "start"),
             NativeEvent::Focus => ("field", "focused"),
@@ -806,176 +842,6 @@ fn rebuilding_only_the_companion_discards_the_old_native_callback() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum QueuedInput {
-    Raw,
-    Press,
-    Native,
-}
-
-fn queue<E: Engine + ShownInputs>(
-    engine: &mut E,
-    identity: Option<ShownIdentity>,
-    t: Target,
-    ingress: QueuedInput,
-) {
-    let event = activate_or_press(t, ingress != QueuedInput::Press);
-    let verdict = match identity {
-        Some(identity) => engine.post_shown(identity, t.revision, t.generation, event),
-        None => engine.post(event),
-    };
-    assert_eq!(verdict, Verdict::Queued);
-}
-
-#[test]
-fn a_queued_native_callback_follows_the_first_turns_publication() {
-    let mut failures = Vec::new();
-    for remove in [false, true] {
-        for ingress in [QueuedInput::Raw, QueuedInput::Press, QueuedInput::Native] {
-            let mut p = Publication::new(SOURCE, false, 7);
-            let first = p.target(if remove { "hide" } else { "add" });
-            let second = p.target("action");
-            let identity = (ingress != QueuedInput::Raw).then(|| p.core.e.shown_identity());
-            queue(&mut p.core.e, identity, first, ingress);
-            queue(&mut p.core.e, identity, second, ingress);
-            let first_result = p.core.e.run();
-            if first_result != Verdict::Accepted {
-                failures.push((remove, ingress, first_result, vec![], 0));
-                continue;
-            }
-            let earlier = p
-                .core
-                .e
-                .take_revision()
-                .unwrap()
-                .expect("the first turn publishes");
-            assert!(earlier.header.revision > second.revision);
-            let before = p.core.e.turns(0).len();
-            let result = p.core.e.run();
-            let count = p.core.e.state(&["count".into()]).unwrap();
-            let turns = p.core.e.turns(0).len() - before;
-            println!("removed={remove} ingress={ingress:?}: {result:?}, {count:?}, {turns} turns");
-            let expected = if remove {
-                (
-                    Verdict::Dropped,
-                    "0",
-                    usize::from(ingress == QueuedInput::Raw),
-                )
-            } else {
-                (Verdict::Accepted, "2", 1)
-            };
-            if (result, count[0].as_str(), turns) != expected {
-                failures.push((remove, ingress, result, count, turns));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn a_queued_native_callback_runs_after_a_clock_or_reply_publication() {
-    let source = format!(
-        "type Answer = {{\n  value: number,\n}}\nsource read() -> Answer:\n  url \"https://door.example/answer\"\n{}",
-        SOURCE.replace(
-            "  view:\n",
-            "  resource answer = read() as shape Answer else empty()\n  task tick when visible key=draft:\n    after(10, add)\n  view:\n",
-        )
-    ) + "      text `${answer.value}`\n";
-    let mut failures = Vec::new();
-    for clock in [false, true] {
-        for ingress in [QueuedInput::Raw, QueuedInput::Press, QueuedInput::Native] {
-            let mut d = Drive::new(captured::<true, true>(&source, 7));
-            let t = target(&mut d, "action");
-            let identity = (ingress != QueuedInput::Raw).then(|| d.e.shown_identity());
-            let work = d.e.take_work();
-            assert_eq!(work.len(), 1);
-            if clock {
-                let arm = d.e.armed_deadline().unwrap();
-                assert_eq!(d.e.post_deadline(arm, 10.), Verdict::Queued);
-            }
-            queue(&mut d.e, identity, t, ingress);
-            if clock {
-                assert_eq!(d.e.run(), Verdict::Accepted);
-                assert!(matches!(
-                    d.e.turns(0).last().unwrap().cause,
-                    Cause::ClockFired(_)
-                ));
-            } else {
-                assert_eq!(
-                    d.e.deliver(&work[0].capability, response(9)),
-                    Verdict::Accepted
-                );
-                assert!(matches!(
-                    d.e.turns(0).last().unwrap().cause,
-                    Cause::Deliver(_)
-                ));
-            }
-            let newer =
-                d.e.take_revision()
-                    .unwrap()
-                    .expect("earlier work publishes");
-            assert!(newer.header.revision > t.revision);
-            let before = d.e.turns(0).len();
-            let result = d.e.run();
-            let count = d.e.state(&["count".into()]).unwrap();
-            let turns = d.e.turns(0).len() - before;
-            println!("clock={clock} ingress={ingress:?}: {result:?}, {count:?}, {turns} turns");
-            if (result, count[0].as_str(), turns)
-                != (Verdict::Accepted, if clock { "2" } else { "1" }, 1)
-            {
-                failures.push((clock, ingress, result, count, turns));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn captured_navigation_without_a_handler_uses_host_go() {
-    let source = r#"routes nav
-  home "/"
-  detail "/detail"
-component App
-  state identity = 1
-  state count = 0
-  state draft = "start"
-  state visible = true
-  action openDetail
-    nav = go(nav, path("detail"))
-  view
-    column
-      button press=openDetail testId="open"
-        text "Open"
-"#;
-    for companion in [false, true] {
-        for ingress in [QueuedInput::Raw, QueuedInput::Press, QueuedInput::Native] {
-            let mut p = Publication::new(source, companion, 7);
-            let t = p.target("open");
-            let event = if ingress != QueuedInput::Press {
-                Event::Native {
-                    target: t,
-                    kind: NativeEvent::Navigate,
-                    request: 37,
-                    value: "/detail".into(),
-                }
-            } else {
-                Event::Press { node: t.node }
-            };
-            let verdict = if ingress == QueuedInput::Raw {
-                assert_eq!(p.core.e.post(event), Verdict::Queued);
-                p.core.e.run()
-            } else {
-                let identity = p.core.e.shown_identity();
-                p.dispatch(identity, t, event)
-            };
-            assert_eq!(verdict, Verdict::Accepted, "{ingress:?}");
-            assert_eq!(p.core.e.url(), "/detail");
-            assert_eq!(p.present(), 1);
-            assert!(p.no_publication());
-        }
-    }
-}
-
 #[test]
 fn activated_scene_agrees_with_a_fresh_publication_of_the_settled_state() {
     let fresh = SOURCE.replace("  state count = 0\n", "  state count = 1\n");
@@ -1484,4 +1350,130 @@ fn captured_submit_checks_construction_and_target_in_imaged_fifo() {
     );
     assert_eq!(imaged.engine.state(&["count".into()]).unwrap(), ["1"]);
     assert_eq!(imaged.run(), Verdict::Idle);
+}
+
+#[test]
+fn a_url_reply_reaches_a_disabled_button() {
+    url_reply("disabled=busy", "");
+}
+
+#[test]
+fn a_url_reply_reaches_an_inert_button() {
+    url_reply("inert=busy", "");
+}
+
+#[test]
+fn a_url_reply_reaches_a_button_behind_a_sheet() {
+    url_reply("", r#"nav = push(nav, "/sheet")"#);
+}
+
+fn url_reply(attribute: &str, cover: &str) {
+    use exact_core_engine::HostCommand::UrlResult;
+    use exact_core_plan::{AdmissionHost, StyleColumn::Ios};
+    if matches!(
+        AdmissionHost::CURRENT,
+        AdmissionHost::AndroidCanvas | AdmissionHost::AndroidHybrid
+    ) {
+        return;
+    }
+    let source = format!(
+        r#"routes nav:
+  home "/"
+    sheet "/sheet" modal
+component App:
+  state busy = false
+  state status = ""
+  action check:
+    canOpenURL("reader:1", "link")
+    openURL("reader:2", "link")
+  action result(value: string):
+    status = value
+    if value == "available":
+      busy = true
+      {cover}
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          if e.name == "home":
+            button "Check" id="link" testId="link" change=result press=check {attribute}
+          else:
+            text "Working"
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut e = CoreEngine::product(
+        plan,
+        7,
+        exact_core_engine::HostInputs {
+            column: Ios,
+            ..host()
+        },
+        exact_core_link::dynamic_images(Ios),
+    )
+    .unwrap();
+    e.set_captured_mode(false, true);
+    e.open("/").unwrap();
+    let h = e.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+    let id = node(&mut e, "link");
+    let mut target = Target::new(h.revision, id, 1);
+    let dispatch = |e: &mut CoreEngine, target: Target, kind, value: &str| {
+        let identity = e.shown_identity();
+        let event = Event::Native {
+            target,
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        if kind == NativeEvent::UrlResult {
+            assert_eq!(e.person_behind(&event), None);
+        }
+        assert_eq!(
+            e.post_shown(identity, target.revision, target.generation, event),
+            Verdict::Queued
+        );
+        e.run()
+    };
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::Activate, ""),
+        Verdict::Accepted
+    );
+    assert_eq!(
+        e.take_host_commands(),
+        [
+            UrlResult {
+                id,
+                url: "reader:1".into(),
+                query: true
+            },
+            UrlResult {
+                id,
+                url: "reader:2".into(),
+                query: false
+            }
+        ]
+    );
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "available"),
+        Verdict::Accepted
+    );
+    let h = e.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::Activate, ""),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "failed"),
+        Verdict::Accepted
+    );
+    target.generation += 1;
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "opened"),
+        Verdict::Dropped
+    );
+    assert_eq!(e.state(&["status".into()]).unwrap(), [r#""failed""#]);
 }

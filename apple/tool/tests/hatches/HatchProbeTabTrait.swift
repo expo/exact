@@ -72,7 +72,7 @@ func configureTabAccessorySession(
   session.snapshot?.childMap[10] = [11, 12]
   session.snapshot?.tabBars[10] = ExactSceneTabBar(
     node: 10, outlet: 99, accessory: accId, hidden: 0, selected_index: 0, item_count: 2,
-    minimize: 0)
+    minimize: 0, adaptive: 0)
   session.snapshot?.tabBarItems[11] = ExactSceneTabBarItem(
     node: 11, bar: 10, ordinal: 0, flags: 1, spec_offset: 0, spec_count: 0)
   session.snapshot?.tabBarItems[12] = ExactSceneTabBarItem(
@@ -90,6 +90,40 @@ func runTabBarAccessoryProbes() {
   guard #available(iOS 26.0, *) else {
     fputs("FAIL: iOS 26+ runtime required for TabBarHost accessory verification\n", stderr)
     exit(2)
+  }
+  do {
+    let session = SessionView()
+    let host = TabBarHost.ensure(on: session)
+    let old = UIView()
+    configureTabAccessorySession(
+      session, accId: 50, view: old, layer: CALayer(), origin: CGPoint(x: 12, y: 40), hatch: nil)
+    session.syncTabBarHost()
+    let controller = host.tabController!
+    check(
+      old.superview != nil && old.superview === host.accessoryWrapper, "missing initial accessory")
+    controller.view.removeFromSuperview()
+    controller.view.addSubview(session)
+    session.syncTabBarHost()
+    check(session.superview === controller.view, "tabs mounted inside their own session")
+    session.removeFromSuperview()
+    let box = UIView()
+    session.views[3] = box
+    session.addSubview(box)
+    box.addSubview(controller.view)
+    host.syncAccessory(accessoryId: 3, tbc: controller, on: session)
+    check(old.frame.origin.x == 12, "previous accessory was not remounted")
+    check(box.superview === session && host.accessoryWrapper == nil, "cyclic accessory adopted")
+    controller.view.removeFromSuperview()
+    host.syncAccessory(accessoryId: 3, tbc: controller, on: session)
+    check(box.superview === host.accessoryWrapper && box.superview != nil, "safe accessory refused")
+    let wrapper = host.accessoryWrapper!
+    box.removeFromSuperview()
+    box.addSubview(wrapper)
+    host.syncAccessory(accessoryId: 3, tbc: controller, on: session)
+    check(wrapper.superview === box, "accessory mounted inside its own wrapper")
+    wrapper.removeFromSuperview()
+    host.releaseAccessory()
+    session.dispose()
   }
   let expectedRot = CGAffineTransform(rotationAngle: .pi / 4)
   let sameTransform: (CGAffineTransform, CGAffineTransform) -> Bool = { a, b in

@@ -111,6 +111,29 @@ fn compile_with_forma(tag: &str, forma: &str, contract_src: &str) -> exact_plan:
     plan
 }
 
+/// `font-optical-sizing: auto`: the build reads the sizes from the file, so no host opens it for them.
+#[test]
+fn a_font_tells_the_host_the_text_sizes_that_it_has_drawings_for() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let inter = include_bytes!("../../../uniform/text/fonts/InterVariable.ttf");
+    std::fs::write(app.path().join("assets/Inter.ttf"), inter).unwrap();
+    let source = app.path().join("app.contract");
+    let text = r#"font "Inter" = "assets/Inter.ttf"
+
+component App:
+  view:
+    text "Title" font-family="Inter"
+"#;
+    std::fs::write(&source, text).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let stacks = exact_core_link::serialize_custom_font_stacks(&plan).unwrap();
+    assert_eq!(
+        String::from_utf8(stacks).unwrap(),
+        r#"{"stacks":{"8":["Inter"]},"faces":{"Inter":[{"source":"assets/Inter.ttf","weight":100,"weightMax":900,"italic":false,"optical":14,"opticalMax":32}]}}"#
+    );
+}
+
 #[test]
 fn app_forma_family_tokens_and_font_family_pass_core_admission_measurement_and_wire() {
     let forma = r#"forma sample
@@ -125,6 +148,14 @@ theme
       text "DISPLAY TITLE" font-family="family.display" font-size=28 font-weight=900
       text "00:45" font-family="family.digits" font-size=20 font-style="italic"
       text "Plain" font-size=16
+      column font-family="family.display":
+        button "Default" appearance="auto"
+        button "Inherited" font-family="inherit"
+        button "Explicit" appearance="auto" font-family="inherit"
+        input aria-label="Default" value="Field"
+        input aria-label="Inherited" value="Input" font-family="inherit"
+        text "Implicit"
+        text "Reset" font-family="inherit"
 "#;
     let plan = compile_with_forma("used", forma, contract_src);
     assert!(
@@ -206,6 +237,23 @@ theme
     );
     assert!(digits_call.2, "italic bit must reach measure_styled");
     assert_eq!(plain_call.1, 0, "plain text must remain default family 0");
+    let family = |name| calls.iter().find(|c| c.0 == name).unwrap().1;
+    assert_eq!(family("Default"), 0);
+    for label in ["Inherited", "Explicit", "Implicit", "Reset"] {
+        assert_eq!(family(label), display_call.1, "{label}");
+    }
+
+    #[cfg(exact_typography)]
+    {
+        let scene = session.snapshot();
+        let fields: Vec<_> = scene
+            .all_reading_order()
+            .into_iter()
+            .filter(|&id| scene.item(id).unwrap().node.kind == exact_scene::Kind::Field as u32)
+            .map(|id| scene.row::<exact_scene::TextStyle>(id).unwrap().0.family)
+            .collect();
+        assert_eq!(fields, [0, u32::from(display_call.1)]);
+    }
 
     // Verify exact_core_link::emit_native succeeds for a product linking app.forma family.* tokens
     // and bakes the stack indices cleanly.

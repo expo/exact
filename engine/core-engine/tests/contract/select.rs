@@ -1,0 +1,278 @@
+use super::*;
+use exact_core_engine::CoreEngine;
+use exact_scene::Label;
+
+fn open(source: &str) -> (CoreEngine, Snapshot, u32) {
+    open_with(source, host(VIEWPORT))
+}
+
+fn open_with(source: &str, inputs: exact_core_engine::HostInputs) -> (CoreEngine, Snapshot, u32) {
+    let plan = contract::compile(source).unwrap();
+    let mut engine = CoreEngine::new(plan, 1, inputs).unwrap();
+    engine.set_native_button_sizing(true);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let select = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    (engine, scene, select)
+}
+
+fn options(scene: &Snapshot, id: u32) -> Vec<(&str, &str)> {
+    scene
+        .item(id)
+        .unwrap()
+        .children
+        .iter()
+        .map(|&child| {
+            (
+                scene.row::<Text>(child).unwrap().1.as_str(),
+                scene.row::<Label>(child).unwrap().1.as_str(),
+            )
+        })
+        .collect()
+}
+
+fn press(engine: &mut CoreEngine, scene: &mut Snapshot) {
+    let node = scene.item(scene.tables().roots[0]).unwrap().children[1];
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(engine, scene);
+}
+
+#[test]
+fn keyed_options_follow_values_and_order() {
+    let (mut engine, mut scene, select) = open(
+        r#"type Plan = { id: string, name: string }
+component App:
+  state plan = "team"
+  state plans = [Plan(id="free", name="Free"), Plan(id="team", name="Team"), Plan(id="old", name="Old")]
+  action replace:
+    plans = [Plan(id="team", name="New team"), Plan(id="free", name="Free"), Plan(id="pro", name="Pro")]
+  action pick(v: string):
+    plan = v
+  view:
+    column:
+      select value=plan change=pick aria-label="Plan":
+        for p in plans key=p.id:
+          option p.name value=p.id
+      button "Replace" press=replace
+"#,
+    );
+    assert_eq!(
+        options(&scene, select),
+        [("Free", "free"), ("Team", "team"), ("Old", "old")]
+    );
+    let first = scene.item(select).unwrap().children.clone();
+    press(&mut engine, &mut scene);
+    assert_eq!(
+        options(&scene, select),
+        [("New team", "team"), ("Free", "free"), ("Pro", "pro")]
+    );
+    assert_eq!(
+        scene.item(select).unwrap().children[..2],
+        [first[1], first[0]]
+    );
+    assert_eq!(
+        engine.post(Event::Text {
+            node: select,
+            text: "pro".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.row::<Text>(select).unwrap().1, "pro");
+}
+
+#[test]
+fn resource_options_arrive_after_the_bound_value() {
+    let (mut engine, mut scene, select) = open(
+        r#"type Plan = { id: string, name: string }
+source load() -> Plan[]?:
+  url "https://example.org/plans"
+component App:
+  state plan = "long-unmatched-plan-id"
+  resource plans = load() as shape Plan[]?
+  view:
+    column:
+      select bind=plan align-self="flex-start" aria-label="Plan":
+        match plans:
+          some(rows):
+            for p in rows key=p.id:
+              option p.name value=p.id
+          none:
+            option "Loading" value=""
+"#,
+    );
+    assert_eq!(options(&scene, select), [("Loading", "")]);
+    #[cfg(all(exact_select_control, not(exact_host_appkit)))]
+    assert_eq!(scene.item(select).unwrap().node.width, 7. * 8. + MENU_PAD);
+    let work = engine.take_work();
+    let reply = exact_engine_api::Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: br#"[{"id":"long-unmatched-plan-id","name":"Team"}]"#.to_vec(),
+    };
+    assert_eq!(
+        engine.deliver(&work[0].capability, reply),
+        Verdict::Accepted
+    );
+    present(&mut engine, &mut scene);
+    assert_eq!(
+        options(&scene, select),
+        [("Team", "long-unmatched-plan-id")]
+    );
+    assert_eq!(
+        scene.row::<Text>(select).unwrap().1,
+        "long-unmatched-plan-id"
+    );
+    #[cfg(all(exact_select_control, not(exact_host_appkit)))]
+    assert_eq!(scene.item(select).unwrap().node.width, 4. * 8. + MENU_PAD);
+}
+
+#[test]
+fn conditional_option_between_fixed_choices() {
+    let (mut engine, mut scene, select) = open(
+        r#"component App:
+  state plan = ""
+  state showBusiness = false
+  action toggle:
+    showBusiness = !showBusiness
+  view:
+    column:
+      select bind=plan aria-label="Plan":
+        option "Free" value="free"
+        if showBusiness:
+          option "Business" value="business"
+        option "Team" value="team"
+      button "Toggle" press=toggle
+"#,
+    );
+    assert_eq!(scene.row::<Text>(select).unwrap().1, "");
+    let fixed = [("Free", "free"), ("Team", "team")];
+    assert_eq!(options(&scene, select), fixed);
+    press(&mut engine, &mut scene);
+    assert_eq!(
+        options(&scene, select),
+        [fixed[0], ("Business", "business"), fixed[1]]
+    );
+    press(&mut engine, &mut scene);
+    assert_eq!(options(&scene, select), fixed);
+}
+
+#[test]
+fn an_accessible_name_leaves_the_value_of_an_option() {
+    let (_, scene, select) = open(
+        r#"component App:
+  view:
+    column:
+      select value="ca" aria-label="State":
+        option "CA" value="ca" aria-label="California"
+        option "NY" aria-label="New York"
+"#,
+    );
+    let expected = [("CA", "ca\0California"), ("NY", "NY\0New York")];
+    assert_eq!(options(&scene, select), expected);
+}
+
+/// The control is as wide as its widest title. UIKit shows the value of an option without a text.
+#[cfg(exact_select_control)]
+#[test]
+fn a_select_measures_the_titles_in_its_groups() {
+    let (_, scene, select) = open(
+        r#"component App:
+  state name = ""
+  view:
+    column:
+      select value="basic" align-self="flex-start" aria-label="Type":
+        optgroup label="Installed":
+          option value="basic":
+            text "Basic"
+            text "A line that only the menu shows"
+          option name value="unnamed"
+"#,
+    );
+    let shown = if cfg!(exact_host_appkit) {
+        "Basic"
+    } else {
+        "unnamed"
+    };
+    let width = shown.len() as f32 * 8. + MENU_PAD;
+    assert_eq!(scene.item(select).unwrap().node.width, width);
+}
+
+#[test]
+fn matched_options_in_a_component_slot() {
+    let (mut engine, mut scene, select) = open(
+        r#"component App:
+  state paid = some("Team")
+  action reset:
+    paid = none
+  view:
+    column:
+      Picker():
+        match paid:
+          some(name):
+            Choice(name=name)
+          none:
+            option "Free" value="free"
+      button "Reset" press=reset
+component Picker:
+  slot
+  view:
+    select aria-label="Plan":
+      children
+component Choice:
+  props:
+    name: string
+  view:
+    option name value="team"
+"#,
+    );
+    assert_eq!(options(&scene, select), [("Team", "team")]);
+    press(&mut engine, &mut scene);
+    assert_eq!(options(&scene, select), [("Free", "free")]);
+}
+
+#[cfg(exact_select_control)]
+#[test]
+fn popup_measures_the_case_it_shows() {
+    use std::{cell::RefCell, rc::Rc};
+    struct Record(Rc<RefCell<Vec<String>>>);
+    impl exact_engine_api::StyledPlatform for Record {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+            self.0
+                .borrow_mut()
+                .extend(r.runs.iter().map(|run| run.text.to_string()));
+            host(VIEWPORT).platform.measure(r)
+        }
+    }
+    let measured = Rc::new(RefCell::new(Vec::new()));
+    let mut inputs = host(VIEWPORT);
+    inputs.platform = Box::new(Record(measured.clone()));
+    let (mut engine, mut scene, select) = open_with(
+        r#"component App:
+  state loud = false
+  action shout:
+    loud = true
+  view:
+    column:
+      select align-self="flex-start" text-transform=(loud ? "uppercase" : "none") aria-label="Street":
+        option "Straße" value="street"
+        option "ab" value="other"
+      button "Change" press=shout
+"#,
+        inputs,
+    );
+    assert_eq!(scene.item(select).unwrap().node.width, 48. + MENU_PAD);
+    measured.borrow_mut().clear();
+    press(&mut engine, &mut scene);
+    assert_eq!(
+        options(&scene, select),
+        [("STRASSE", "street"), ("AB", "other")]
+    );
+    for label in ["STRASSE", "AB"] {
+        assert!(measured.borrow().iter().any(|s| s == label), "{measured:?}");
+    }
+    assert_eq!(scene.item(select).unwrap().node.width, 56. + MENU_PAD);
+}

@@ -7,6 +7,7 @@ mod fold_tokens;
 mod influence_tests;
 mod inherit;
 mod pairs;
+pub(crate) mod runtime;
 mod scope;
 
 use crate::bound::Walk;
@@ -113,6 +114,10 @@ struct Checker<'a> {
     /// The vocabulary's base names (`Vocab::bases`).
     bases: &'a [String],
     used: Vec<BTreeSet<usize>>,
+    /// Whether the design has a run-time dial.
+    runtime: bool,
+    /// Per token, the run-time dials its values follow.
+    follows: Vec<BTreeSet<usize>>,
     /// Per token, the tokens its values named as they folded.
     refs: Vec<BTreeSet<usize>>,
     /// Per token, the unset base names its values read, in fold order.
@@ -191,6 +196,8 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
         named_length: &named_length,
         bases: &vocab.bases,
         used: vec![BTreeSet::new(); n_tokens],
+        runtime: design.dials.iter().any(|d| d.runtime),
+        follows: vec![BTreeSet::new(); n_tokens],
         refs: vec![BTreeSet::new(); n_tokens],
         based: vec![Vec::new(); n_tokens],
         reads: vec![BTreeSet::new(); n_tokens],
@@ -231,28 +238,32 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
     c.memo = vec![None; n_tokens * tuples];
     let mut out = Vec::with_capacity(n_tokens);
     for (i, t) in design.tokens.iter().enumerate() {
-        c.whens(t);
+        let span = c.whens(t);
         if c.refused[i] {
             continue;
         }
         let mut values = Vec::with_capacity(tuples);
-        for tuple in 0..tuples {
+        let mut tuple = 0;
+        while tuple < tuples {
             let Some(value) = c.value(i, tuple) else {
+                tuple += 1;
                 continue;
             };
-            // Only a when or another token can change the value across tuples.
-            // A trace also needs the base names read at each tuple.
-            if tuple == 0
-                && tuples > 1
-                && t.whens.is_empty()
+            // Later axes vary first. Only a token read here could vary within
+            // this group. A trace needs each tuple's selection and base names.
+            if span > 1
+                && tuple.is_multiple_of(span)
                 && c.refs[i].is_empty()
-                && (!c.traced || c.based[i].is_empty())
+                && (!c.traced || (t.whens.is_empty() && c.based[i].is_empty()))
             {
-                c.memo[i * tuples + 1..(i + 1) * tuples].fill(Some(Some(value.clone())));
-                values.resize(tuples, value);
-                break;
+                let start = i * tuples + tuple;
+                c.memo[start + 1..start + span].fill(Some(Some(value.clone())));
+                values.resize(values.len() + span, value);
+                tuple += span;
+            } else {
+                values.push(value);
+                tuple += 1;
             }
-            values.push(value);
         }
         c.unselected(i);
         let fixed = c.scheme(t, &values);
@@ -261,6 +272,8 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
             Some((r, row)) => (Some(r.to_owned()), row.to_owned()),
             None => (None, t.name.value.clone()),
         };
+        values.iter().for_each(|v| c.follow(i, v));
+        c.followed(i, role.as_deref());
         out.push((
             i,
             Checked {
@@ -278,6 +291,7 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
             },
         ));
     }
+    c.paired(&out);
     // Influence needs every token folded; with refusals there is no
     // completeness to judge, so forma-dial-inert waits for them.
     let judged = c.errors.is_empty();
@@ -486,7 +500,7 @@ impl<'a> Checker<'a> {
                 axis.name.value.as_str(),
                 "scheme" | "contrast" | "color-scheme"
             ) {
-                self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role (D5)", axis.name.value));
+                self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role", axis.name.value));
             }
             let mut values = HashMap::new();
             for (j, v) in axis.values.iter().enumerate() {
@@ -554,6 +568,11 @@ impl<'a> Checker<'a> {
                     "forma-name-reserved",
                     format!("`{}` is a CSS word; name the dial otherwise", d.name.value),
                 );
+                continue;
+            }
+            if let Some(refusal) = runtime::refusal(d) {
+                self.refused_names.insert(d.name.value.clone());
+                self.errors.push(refusal);
                 continue;
             }
             let value = if d.value.value.trim() == "inherit" {
@@ -710,7 +729,7 @@ impl<'a> Checker<'a> {
                 self.at(
                     &t.name,
                     "forma-name-reserved",
-                    format!("`{key}` is a CSS word; name the token otherwise"),
+                    format!("`{key}` is a CSS word, and a style that names it gets the CSS value; name the token otherwise, such as `app-{key}`"),
                 );
                 continue;
             }
@@ -977,7 +996,10 @@ impl<'a> Checker<'a> {
     }
 
     /// A `when` names declared axes and values, each axis once.
-    fn whens(&mut self, t: &'a Token) {
+    /// Return how many consecutive tuples have the same conditions, in
+    /// groups starting at tuple zero.
+    fn whens(&mut self, t: &'a Token) -> usize {
+        let mut prefix = 0;
         for w in &t.whens {
             let mut seen = BTreeSet::new();
             for (axis, value) in &w.conds {
@@ -1000,9 +1022,14 @@ impl<'a> Checker<'a> {
                     Some(_) if !seen.insert(axis) => {
                         self.at(&at, "forma-syntax", format!("`{axis}` twice in one `when`"))
                     }
-                    Some(_) => {}
+                    Some((i, _)) => prefix = prefix.max(i + 1),
                 }
             }
+        }
+        if prefix == 0 || self.tuples == 0 {
+            self.tuples
+        } else {
+            self.radix[prefix..].iter().product()
         }
     }
 
@@ -1082,13 +1109,17 @@ impl<'a> Checker<'a> {
 pub(crate) fn scheme_differs(values: &[Value]) -> bool {
     values.iter().filter_map(Value::color).any(|v| match v {
         Folded::One(_) => false,
-        Folded::Pair(light, dark) => !same(*light, *dark),
+        Folded::Pair(light, dark) => !same(light, dark),
         Folded::Host(_) => true,
     })
 }
 
 /// The same colour, whatever its form: `#ffffff` is `color(srgb 1 1 1)`.
-fn same(a: Half, b: Half) -> bool {
+fn same(a: &Half, b: &Half) -> bool {
+    // One that follows a dial is another's equal only as the same formula.
+    if matches!(a, Half::Dial(_)) || matches!(b, Half::Dial(_)) {
+        return a == b;
+    }
     let (a, b) = (a.wide(), b.wide());
     let (x, y) = (a.linear_srgb(), b.linear_srgb());
     (a.alpha - b.alpha).abs() < 1e-9 && x.iter().zip(&y).all(|(p, q)| (p - q).abs() < 1e-9)

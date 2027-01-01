@@ -10,11 +10,14 @@ pub struct Request {
     pub target: String,
     pub bearer: Option<String>,
     pub form: Option<Vec<u8>>,
+    pub json: Option<Vec<u8>>,
+    pub api_key: Option<String>,
 }
 
 pub enum Response {
     Content(&'static str, &'static str, String),
     Redirect(String),
+    Picture(&'static [u8]),
 }
 
 impl Response {
@@ -28,11 +31,12 @@ impl Response {
         match self {
             Self::Content(status, ..) => status[..3].parse().unwrap_or(0),
             Self::Redirect(_) => 302,
+            Self::Picture(_) => 200,
         }
     }
 }
 
-fn read_request(stream: &TcpStream) -> Option<Request> {
+fn read_request(stream: &TcpStream, upgrade: &mut Option<String>) -> Option<Request> {
     let mut reader = BufReader::new(stream);
     let mut head = Vec::new();
     let mut limited = reader.by_ref().take(LIMIT as u64);
@@ -61,7 +65,10 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         return None;
     }
     let value = |name| std::str::from_utf8(header(name).next()?.value).ok();
-    let form = value("content-type").and_then(|value| value.split(';').next());
+    *upgrade = value("sec-websocket-key").map(str::to_owned);
+    let content = value("content-type").and_then(|value| value.split(';').next());
+    let sent = |kind| content.is_some_and(|c| c.trim().eq_ignore_ascii_case(kind));
+    let (form, json) = (sent(FORM), sent("application/json"));
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
     Some(Request {
@@ -70,20 +77,20 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         bearer: value("authorization")
             .and_then(|value| value.strip_prefix("Bearer "))
             .map(str::to_owned),
-        form: form
-            .filter(|kind| kind.trim().eq_ignore_ascii_case(FORM))
-            .map(|_| body),
+        api_key: value("apikey").map(str::to_owned),
+        json: json.then(|| body.clone()),
+        form: form.then_some(body),
     })
 }
 
 /// Read one request from `stream`: `None` when the stream cannot be given its timeouts, and
 /// `Some(None)` when what arrived is not a request the fixture reads.
-pub fn read(stream: &TcpStream) -> Option<Option<Request>> {
+pub fn read(stream: &TcpStream, upgrade: &mut Option<String>) -> Option<Option<Request>> {
     let timeout = Some(Duration::from_secs(2));
     if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
         return None;
     }
-    Some(read_request(stream))
+    Some(read_request(stream, upgrade))
 }
 
 pub fn bad_request() -> Response {
@@ -95,6 +102,15 @@ pub fn bad_request() -> Response {
 
 pub fn write(mut stream: TcpStream, response: Response) {
     let (status, header, body) = match response {
+        Response::Picture(file) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                file.len()
+            );
+            let _ = stream.write_all(file);
+            return;
+        }
         Response::Content(status, kind, body) => (status, format!("Content-Type: {kind}"), body),
         Response::Redirect(url) => ("302 Found", format!("Location: {url}"), String::new()),
     };

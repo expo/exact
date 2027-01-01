@@ -15,7 +15,7 @@ pub(crate) fn retained(flat: bool) -> String {
 
 #[derive(Clone, Default)]
 pub(crate) struct StoredScripts {
-    routes: BTreeMap<String, ([Arc<str>; 5], Option<crate::tab_keys::Script>)>,
+    routes: BTreeMap<String, ([Arc<str>; 6], Option<crate::tab_keys::Script>)>,
     parts: std::collections::BTreeSet<Arc<str>>,
 }
 
@@ -39,7 +39,7 @@ impl EditScripts {
     pub fn route(
         &mut self,
         file: &str,
-        parts: [&str; 5],
+        parts: [&str; 6],
         tab_keys: Option<crate::tab_keys::Script>,
     ) {
         match self {
@@ -247,7 +247,8 @@ impl Design {
         let app = app.canonicalize().map_err(|error| error.to_string())?;
         let entry = app.join("app.contract");
         let imported: Arc<BTreeMap<_, _>> = Arc::new(
-            contract::source_graph(&entry)
+            contract::CompileSession::for_target(Some("web"))
+                .source_graph(&entry)
                 .sources
                 .into_iter()
                 .map(|source| source.path)
@@ -307,36 +308,37 @@ impl Design {
             seed: Default::default(),
         }
     }
-    /// Recompile the source and design from the last launch in an isolated publication.
-    pub fn launch_copy(&self) -> Self {
+
+    fn fresh(
+        &self,
+        source: &str,
+        design: &str,
+        imported: &Arc<BTreeMap<PathBuf, String>>,
+        assets: &Option<Arc<crate::assets::Cache>>,
+    ) -> Self {
         Self {
             fragment: self.fragment.clone(),
             selection: self.selection,
-            assets: self.assets.clone(),
+            assets: assets.clone(),
             ..Self::from_sources(
                 self.app.clone(),
-                self.launched.1.clone(),
+                source.to_owned(),
                 self.design_path.clone(),
-                self.launched.0.clone(),
-                self.launched_imported.clone(),
+                design.to_owned(),
+                imported.clone(),
             )
         }
     }
 
+    /// Recompile the source and design from the last launch in an isolated publication.
+    pub fn launch_copy(&self) -> Self {
+        let (design, source) = &self.launched;
+        self.fresh(source, design, &self.launched_imported, &self.assets)
+    }
+
     /// Rebuild a refused document from the edits this session accepted.
     pub fn accepted_copy(&self) -> Self {
-        Self {
-            fragment: self.fragment.clone(),
-            selection: self.selection,
-            assets: self.assets.clone(),
-            ..Self::from_sources(
-                self.app.clone(),
-                self.source.clone(),
-                self.design_path.clone(),
-                self.current.clone(),
-                self.imported.clone(),
-            )
-        }
+        self.fresh(&self.source, &self.current, &self.imported, &self.assets)
     }
 
     /// Prepare a fresh page with the token edit's checked inputs.
@@ -346,18 +348,12 @@ impl Design {
                 "The replacement needs the current checked token edit; prepare it again".into(),
             );
         }
-        Ok(Self {
-            fragment: self.fragment.clone(),
-            selection: self.selection,
-            assets: checked.assets.clone(),
-            ..Self::from_sources(
-                self.app.clone(),
-                self.source.clone(),
-                self.design_path.clone(),
-                checked.design.clone(),
-                self.imported.clone(),
-            )
-        })
+        Ok(self.fresh(
+            &self.source,
+            &checked.design,
+            &self.imported,
+            &checked.assets,
+        ))
     }
     /// The resident browser's development publication admits session selection.
     pub fn read_session(
@@ -381,7 +377,16 @@ impl Design {
     }
     /// Publish the development page from the files this session opened.
     pub fn publish(&mut self, out: &Path) -> exact_op::Envelope {
+        self.publish_session(out, false).0
+    }
+
+    pub fn publish_session(
+        &mut self,
+        out: &Path,
+        test_hooks: bool,
+    ) -> (exact_op::Envelope, Option<crate::TestSettings>) {
         let mut census = crate::census::Census::design();
+        census.test_hooks = test_hooks;
         census.edit_only = false;
         census.asset_cache.clone_from(&self.assets);
         census.session_selection = self.selection;
@@ -423,7 +428,17 @@ impl Design {
             self.make_current_paint_exclusive();
             self.revision = Arc::new(());
         }
-        result
+        let settings = census
+            .test_plan
+            .map(|(plan, auth, streams, aliases)| crate::TestSettings {
+                aliases,
+                plan,
+                auth,
+                streams,
+                app_id: census.app_id.unwrap_or_default(),
+                settings: census.settings,
+            });
+        (result, settings)
     }
     pub fn prepare(&self, name: &str, value: &str) -> Result<(String, serde_json::Value), String> {
         self.check_imports()?;
@@ -698,7 +713,7 @@ fn edit_session(
     source: &str,
     imported: &BTreeMap<PathBuf, String>,
 ) -> contract::CompileSession {
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some("web"));
     session.set_contract_overlays(overlays(app, source, imported));
     if let Some(path) = design_path {
         session.set_design_overlay(Some((path.to_path_buf(), design.into())));
@@ -796,7 +811,7 @@ fn edit_tokens(
         return Err("The page's selected design changed. Reopen it before editing.".into());
     }
     let source = design.source.as_str();
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some("web"));
     session.set_contract_overlays(design.source_overlays());
     session.set_design_overlay(Some((path.to_path_buf(), before.into())));
     let params = session.params_of(&entry);
@@ -927,7 +942,7 @@ fn edit_tokens(
     }
     if original.mode_css != edited.mode_css {
         return Err(format!(
-            "{name}: editing this token changes a live mode rule; rebuild the page"
+            "{name}: editing this token changes a live mode rule or a fragment's accent; rebuild the page"
         ));
     }
     if original.has_omitted_styles != edited.has_omitted_styles {

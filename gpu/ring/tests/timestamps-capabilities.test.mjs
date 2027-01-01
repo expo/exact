@@ -177,6 +177,25 @@ test('RingDevice.capabilities maps granted features and recover fails closed if 
   device.free();
 });
 
+test('recovery preserves granted storage formats even though they have no wire capability bit', async () => {
+  const first = mockGpu(['texture-formats-tier1']);
+  let next = mockGpu([]);
+  const device = new RingDevice(first.raw, { request: async () => next.raw });
+  try {
+    for (const format of ['R8Unorm', 'Rg16Float', 'R32Uint']) assert(device.supportsStorageWrite(format));
+    assert(!device.supportsStorageWrite('Bc4RUnorm'));
+    first.raw.destroy();
+    await device.lost();
+    await assert.rejects(() => device.recover(), /lacks granted capabilities/);
+    assert(next.isDestroyed());
+    assert.equal(device.generation(), 1);
+    next = mockGpu(['texture-formats-tier1']);
+    await device.recover();
+    assert(device.supportsStorageWrite('Rg16Float'));
+    assert.equal(device.generation(), 2);
+  } finally { device.free(); }
+});
+
 async function runTimestampCheck(seedDropNanos = false) {
   const g = mockGpu(['timestamp-query'], {
     ticksByPass: i => i === 0 ? [1000n, 1750n] : [5000n, 4900n], // pass 1 valid 750ns, pass 2 non-monotonic -> null
@@ -386,19 +405,20 @@ test('TimestampQueries do not recycle an in-flight slot after mid-frame flush fa
     d1.submit_bytes(1n, setup);
     await drain(d1);
 
-    // Pass 1 writes into slot 0, WriteBuffer flushes pass 1 to the queue, then fails buffer range check (8 bytes > 4 byte buffer).
+    // Pass 1 writes into slot 0, WriteBuffer flushes pass 1 to the queue, and the queue's write then throws.
+    g1.raw.queue.writeBuffer = () => { throw Error('write refused'); };
     const badFrame = encodeFrame({
       commands: [
         { name: 'BeginRenderPass', desc: { pass: 1, colors: [{ view: handle(2), resolve: null, load: { tag: 1, name: 'Clear', value: [0, 0, 0, 0] }, store: { tag: 0, name: 'Store' } }], depth: null, reads: [] } },
         { name: 'EndRenderPass' },
-        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 8 } },
+        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 4 } },
       ],
-      bytes: new Uint8Array(8),
+      bytes: new Uint8Array(4),
     });
     d1.submit_bytes(2n, badFrame);
     const faultReplies = [];
     for (let t = 0; t < 4; t++) { faultReplies.push(...decodeReplies(d1.poll())); await Promise.resolve(); }
-    assert(faultReplies.some(r => r.submission === 2n && r.body.name === 'Fault'), 'oversized WriteBuffer faults');
+    assert(faultReplies.some(r => r.submission === 2n && r.body.name === 'Fault'), 'a write that throws faults');
     assert.equal(g1.querySets.length, 1);
     assert.equal(g1.workDone.length, 1, 'abandoned flushed slot waits on onSubmittedWorkDone');
 

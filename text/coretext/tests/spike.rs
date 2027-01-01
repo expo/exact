@@ -516,6 +516,9 @@ impl Shaper for CallsEveryBoundarySafe {
     fn metrics(&mut self, font: FontId) -> FontMetrics {
         self.0.metrics(font)
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.0.primary(style)
+    }
     fn fallback(
         &mut self,
         text: &str,
@@ -575,7 +578,7 @@ fn seeded_a_changed_pin_is_refused() {
 }
 
 /// Prints the corpus rows this host gives, for a maintainer pinning a new
-/// host: `cargo test -p exact-text-coretext --test spike observed -- --ignored --nocapture`.
+/// host: `cargo test -p exact-text-coretext --test all spike::observed -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints the rows a host gives; it asserts nothing"]
 fn observed() {

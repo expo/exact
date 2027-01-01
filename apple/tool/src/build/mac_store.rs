@@ -10,7 +10,7 @@ use std::{
     process::Command,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     manifest: PathBuf,
     package: String,
@@ -22,7 +22,11 @@ pub struct Package {
 impl Package {
     /// Locate a library without running the project's build scripts during admission.
     pub fn resolve(dir: &Path, package: &str) -> Result<Self> {
-        let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+        Self::resolve_targets(dir, package, None)
+    }
+
+    pub fn resolve_targets(dir: &Path, package: &str, bin: Option<&str>) -> Result<Self> {
+        let dir = dir.canonicalize()?;
         let manifest = dir.join("Cargo.toml");
         reject_if!(!manifest.is_file() =>
             "Add Cargo.toml with a library package {package} beside store.rs.");
@@ -61,6 +65,11 @@ impl Package {
             })
             .and_then(|t| t["name"].as_str())
             .ok_or_else(|| format!("Give {package} a Rust library target (lib or rlib)."))?;
+        if let Some(name) = bin {
+            reject_if!(!local["targets"].as_array().unwrap().iter().any(|target| {
+                target["name"] == name && target["kind"][0] == "bin"
+            }) => "Declare a binary target named {name:?} in {package} or change host.macos.resources[].bin.");
+        }
         Ok(Self {
             local_work: None,
             manifest,
@@ -85,7 +94,7 @@ impl Package {
         release: bool,
         debug_info: bool,
     ) -> Result<Vec<String>> {
-        let lto = if self.local_work.is_some() {
+        let lto = if !release || self.local_work.is_some() {
             "profile.release.lto=\"off\""
         } else {
             "profile.release.lto=\"fat\""
@@ -94,7 +103,6 @@ impl Package {
             "build",
             "--locked",
             "--offline",
-            "--lib",
             "--release",
             "--message-format=json-render-diagnostics",
             "--manifest-path",
@@ -135,6 +143,53 @@ impl Package {
         Ok(args)
     }
 
+    fn build(&self, directory: &Path, plan: &CoreArchivePlan, bin: Option<&str>) -> Result<String> {
+        let mut args =
+            self.build_args(directory, &plan.target, !plan.development, plan.debug_info)?;
+        match bin {
+            Some(name) => args.extend(strings(&["--bin", name])),
+            None => args.push("--lib".into()),
+        }
+        let mut command = catalogue::device_cargo(&root(), directory, &mut args)?;
+        if let Some(deployment) = &plan.deployment_target {
+            command.env("MACOSX_DEPLOYMENT_TARGET", deployment);
+        }
+        catalogue::run_recipe_command(&root(), command, "cargo", &args)
+    }
+
+    pub fn build_binary(&self, work: &Path, plan: &CoreArchivePlan, name: &str) -> Result<PathBuf> {
+        let directory = work.canonicalize()?.join("rust-mac-data");
+        let messages = self.build(&directory, plan, Some(name))?;
+        self.binary_artifact(&directory, name, &messages)
+    }
+
+    fn binary_artifact(&self, directory: &Path, name: &str, messages: &str) -> Result<PathBuf> {
+        for line in messages.lines() {
+            let Ok(event) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if event["reason"] == "compiler-artifact"
+                && event["package_id"] == self.id
+                && event["target"]["name"] == name
+                && event["target"]["kind"][0] == "bin"
+            {
+                let path = PathBuf::from(
+                    event["executable"]
+                        .as_str()
+                        .ok_or("Cargo omitted the binary path")?,
+                );
+                reject_if!(!path.symlink_metadata()?.is_file() || !path.canonicalize()?.starts_with(directory) =>
+                    "Use a regular Cargo executable inside the app's target directory.");
+                return Ok(path);
+            }
+        }
+        Err(format!(
+            "Cargo reported no executable for {} --bin {name}",
+            self.package
+        )
+        .into())
+    }
+
     pub(super) fn link(
         &self,
         out: &Path,
@@ -146,16 +201,9 @@ impl Package {
             .local_work
             .as_deref()
             .unwrap_or(out)
-            .canonicalize()
-            .map_err(|e| e.to_string())?
+            .canonicalize()?
             .join("rust-mac-data");
-        let mut args =
-            self.build_args(&directory, &plan.target, !plan.development, plan.debug_info)?;
-        let mut command = catalogue::device_cargo(&root(), &directory, &mut args)?;
-        if let Some(deployment) = &plan.deployment_target {
-            command.env("MACOSX_DEPLOYMENT_TARGET", deployment);
-        }
-        let messages = catalogue::run_recipe_command(&root(), command, "cargo", &args)?;
+        let messages = self.build(&directory, plan, None)?;
         let mut directories = BTreeSet::new();
         let (mut library, revision) = self.artifacts(&messages, &mut directories)?;
         // Cargo fingerprints rustflags for every dependency. The slot lock protects
@@ -163,20 +211,12 @@ impl Package {
         if self.local_work.is_some() {
             let imports = out.join("imports/data");
             #[cfg(unix)]
-            std::os::unix::fs::symlink(&directory, &imports).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(&directory, &imports)?;
             library = import_path(&directory, &imports, &library)?;
             directories = directories
                 .iter()
                 .map(|path| import_path(&directory, &imports, path))
                 .collect::<Result<_>>()?;
-            recipe.extend(strings(&[
-                "--config",
-                "profile.release.lto=\"off\"",
-                "--config",
-                "profile.release.package.exact-apple-session.codegen-units=16",
-                "--config",
-                "profile.release.package.exact-apple-inputs.codegen-units=16",
-            ]));
         }
         let mut flags = vec![
             "--extern".to_string(),
@@ -236,13 +276,8 @@ impl Package {
             directories.insert(path.parent().ok_or("missing library directory")?.to_owned());
             let mut file =
                 fs::File::open(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-            hash.update(
-                file.metadata()
-                    .map_err(|e| e.to_string())?
-                    .len()
-                    .to_le_bytes(),
-            );
-            std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+            hash.update(file.metadata()?.len().to_le_bytes());
+            std::io::copy(&mut file, &mut hash)?;
         }
         Ok((library, format!("{:x}", hash.finalize())))
     }

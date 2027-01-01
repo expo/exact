@@ -1,7 +1,7 @@
 use super::*;
 
 fn create_image(id: u64, engine: Result<CoreEngine, String>, open: bool) -> *mut c_void {
-    ImageSession::build_with_open(id, || engine, Some(open))
+    ImageSession::build_with_open(id, || engine, open)
         .map_or(ptr::null_mut(), ImageSession::into_raw)
 }
 
@@ -10,6 +10,8 @@ macro_rules! companion {
         pub mod $module {
             use super::*;
             type SelectedSession = ImageSession;
+            exact_apple_session::controller_entry!($prefix, SelectedSession, all());
+            exact_apple_session::viewport_entries!(@samples $prefix, SelectedSession, all());
 
             exact_apple_session::input_constructors!(@archive $prefix, create_image, registry = all();
                 pub exact_images_create: "create", captured::unstyled_engine, Option<Measure>;
@@ -95,12 +97,27 @@ macro_rules! companion {
             }
 
             /// # Safety
+            /// The owning thread holds a live, exclusive image session.
+            #[cfg(any(exact_native, target_os = "ios"))]
+            #[export_name = concat!($prefix, "traverse")]
+            pub unsafe extern "C" fn exact_images_traverse(
+                raw: *mut c_void, mut shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+            ) -> bool {
+                let s = &mut *raw.cast::<SelectedSession>();
+                let Some(revision) = s.images.inner_revision(shown.revision) else {
+                    return true;
+                };
+                shown.revision = revision;
+                s.post_pending(Event::Traverse { shown, outlet, source, destination }, Pending::Engine)
+            }
+
+            /// # Safety
             /// Keep a live image session from this constructor family exclusive to the owning thread
             /// for the whole run, including any platform callbacks.
             #[export_name = concat!($prefix, "run")]
             pub unsafe extern "C" fn exact_images_run(raw: *mut c_void) -> bool {
                 let s = &mut *raw.cast::<SelectedSession>();
-                s.run_shown(&mut false)
+                s.run_shown(&mut false, &mut false)
             }
 
             /// # Safety
@@ -131,7 +148,7 @@ macro_rules! companion {
                 sequence: u32, epoch: u32, run: u32, applied: f64, offset: f64, cancelled: bool,
             ) -> bool {
                 let s = &mut *raw.cast::<SelectedSession>();
-                if let Err(error) = s.drain::<0>(&mut false) {
+                if let Err(error) = s.drain(&mut false) {
                     return s.base.record(Err(error));
                 }
                 // Ignore answers for a retired image revision. The displayed one can span several core revisions.
@@ -166,11 +183,31 @@ macro_rules! entry {
         }
     )+};
     (shown, $prefix:literal) => {
+        #[export_name = concat!($prefix, "pending_inputs")]
+        pub(crate) unsafe extern "C" fn pending_inputs(raw: *mut c_void) -> usize {
+            let s = &mut *raw.cast::<SelectedSession>();
+            s.pending.len() + s.base.engine().map_or(0, |loaded| loaded.engine.posted_len())
+        }
+
+        #[export_name = concat!($prefix, "has_posted_run")]
+        unsafe extern "C" fn has_posted_run(raw: *mut c_void, remaining: usize) -> bool {
+            let s = &mut *raw.cast::<SelectedSession>();
+            let pending = s.pending.len();
+            s.base.engine().map_or(true, |e| pending + e.engine.posted_len() >= remaining)
+        }
+
         #[export_name = concat!($prefix, "run_shown")]
         unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
+            run_shown_with_delivery(raw, ran, &mut false)
+        }
+
+        #[export_name = concat!($prefix, "run_shown_with_delivery")]
+        unsafe extern "C" fn run_shown_with_delivery(
+            raw: *mut c_void, ran: *mut bool, delivered: *mut bool,
+        ) -> bool {
             let s = &mut *raw.cast::<SelectedSession>();
             *ran = false;
-            s.run_shown(&mut *ran)
+            s.run_shown(&mut *ran, &mut *delivered)
         }
 
         /// # Safety
@@ -251,10 +288,13 @@ macro_rules! entry {
                         loaded.engine.key_payload_bound(),
                     )
                 });
-                match input {
-                    Ok(input) => s.post_native(*shown, *target, input, &mut *queued),
-                    Err(error) => s.base.record(Err(error)),
-                }
+                let event = match input {
+                    Ok(event) => event,
+                    Err(error) => return s.base.record(Err(error)),
+                };
+                return_if!(s.shown != Some(*shown) => true);
+                let secure = kind == exact_core_scene::NativeEvent::Key as u32 && s.shown_field_secure(*target);
+                s.post_judged(*shown, *target, event, secure, &mut *queued)
             }
         }
     };
@@ -286,11 +326,10 @@ macro_rules! entry {
 
         #[cfg(exact_native)]
         #[export_name = concat!($prefix, "set_presented_dialogs")]
-        unsafe extern "C" fn set_presented_dialogs(raw: *mut c_void, nodes: *const u32, count: usize) {
+        unsafe extern "C" fn set_presented_dialogs(raw: *mut c_void, nodes: *const u32, count: usize, snapshot: *const c_void) {
             let session = &mut *raw.cast::<SelectedSession>();
-            let loaded = session.base.engine().expect("report the dialog stack to a live image session");
             let open = if count == 0 { &[] } else { slice::from_raw_parts(nodes, count) };
-            session.images.set_presented_dialogs(&mut loaded.engine, open);
+            session.present_dialogs(open, exact_apple_session::modal_panels(snapshot));
         }
     };
     (clock, $prefix:literal) => {
@@ -307,7 +346,7 @@ macro_rules! entry {
         ) -> bool {
             let s = &mut *raw.cast::<SelectedSession>();
             *ran = false;
-            match s.drain::<0>(&mut *ran) {
+            match s.drain(&mut *ran) {
                 Ok(()) => captured::run_wake(&mut s.base, *arm, now, &mut *ran),
                 Err(error) => s.base.record(Err(error)),
             }
@@ -324,7 +363,7 @@ macro_rules! entry {
         ) -> Result<Verdict, String> {
             let s = &mut *raw.cast::<SelectedSession>();
             return_if!(s.shown != Some(shown) => Ok(Verdict::Dropped));
-            s.drain::<0>(&mut false)?;
+            s.drain(&mut false)?;
             let event = Event::Native {
                 target,
                 kind: exact_core_scene::NativeEvent::Activate,
@@ -348,7 +387,7 @@ macro_rules! entry {
         /// Session is live and exclusive. Runs posted inputs in front of the caller.
         pub unsafe fn drain_input(raw: *mut c_void) -> Result<(), String> {
             let s = &mut *raw.cast::<SelectedSession>();
-            s.drain::<0>(&mut false)
+            s.drain(&mut false)
         }
     };
 }
@@ -403,11 +442,7 @@ exact_apple_session::shown_posts! {
         {
             return true;
         }
-        // Reserve space without sending Submit through the core's raw input entry.
-        *queued = session.post_pending(Event::Back, |_| {
-            Pending::Shown(shown, target, Event::Submit { target }, false)
-        });
-        *queued
+        session.post_judged(shown, target, Event::Submit { target }, false, &mut *queued)
     }
 
     /// # Safety
@@ -433,7 +468,10 @@ exact_apple_session::shown_posts! {
             node: target.node,
             text: text.into(),
         };
-        *queued = session.post_pending(event, |event| Pending::Shown(shown, target, event, secure));
+        if secure {
+            return session.post_judged(shown, target, event, true, &mut *queued);
+        }
+        *queued = session.post_pending(event, |input| Pending::Shown(shown, target, input));
         *queued
     }
 }

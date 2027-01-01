@@ -1,5 +1,28 @@
 use crate::tests::build_app;
 
+#[test]
+fn shared_closures_pay_for_the_declaration_and_leave_platform_state_local() {
+    for len in [18, 20, 21] {
+        let closure = format!("x=>x.{}", "a".repeat(len - 5));
+        let row = format!("{{decode:{closure},platform:{{gate:{closure}}}}}");
+        let mut resources = [row.clone()];
+        let mut mutations = resources.clone();
+        let defs = super::intern_source_table_closures(&mut resources, &mut mutations);
+        assert_eq!(resources, mutations);
+        if len <= 20 {
+            assert_eq!(defs, "");
+            assert_eq!(resources, [row]);
+        } else {
+            assert_eq!(defs, format!("const $rd0={closure};"));
+            assert_eq!(
+                resources[0],
+                format!("{{decode:$rd0,platform:{{gate:{closure}}}}}")
+            );
+            assert_eq!(defs.len() + 2 * resources[0].len(), 2 * row.len() - 1);
+        }
+    }
+}
+
 fn doc_script(dir: &std::path::Path, rel_html: &str) -> (String, String) {
     let html = std::fs::read_to_string(dir.join("out").join(rel_html)).unwrap();
     let mut js = html.clone();
@@ -221,9 +244,6 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         !pricing_html.contains(WAKE_DOOR),
         "interactive `/pricing` below 16 KB floor must stay 0-RTT inline"
     );
-    // Directly exercise the tx_wake 16 KB interactive floor vs handler-free content route:
-    // on the exact same < 16 KB cold document, `has_cold_handlers = true` stays 0-RTT inline
-    // while `has_cold_handlers = false` stays dormant on tx_wake, and padding >= 16 KB wakes.
     let compiled = contract::compile(&src).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let integrity = std::collections::BTreeMap::from([(
@@ -231,61 +251,27 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         "sha256-test".to_owned(),
     )]);
     let mut files = std::collections::BTreeMap::new();
-    let doc_interactive = crate::region_tx::TxDoc {
-        url: "/pricing".into(),
-        file: "pricing/index.html".into(),
-        route_name: "pricing".into(),
-        has_inline_tabs: false,
-        has_reactive_each: false,
-        has_cold_handlers: true,
+    let mut deferred = |html: &str, has_cold_handlers| {
+        let doc = crate::region_tx::TxDoc {
+            url: "/pricing".into(),
+            file: "pricing/index.html".into(),
+            route_name: "pricing".into(),
+            has_inline_tabs: false,
+            moves_focus: false,
+            has_reactive_each: false,
+            has_cold_handlers,
+        };
+        let boot = crate::tx_lazy::fixture_boot(html);
+        crate::tx_wake::maybe_defer_boot(&plan, &boot, &doc, html, &integrity, &mut files)
+            .unwrap()
+            .is_some()
     };
-    assert!(
-        crate::tx_wake::maybe_defer_boot(
-            &plan,
-            &crate::tx_lazy::fixture_boot(&pricing_html),
-            &doc_interactive,
-            &pricing_html,
-            &integrity,
-            &mut files,
-        )
-        .unwrap()
-        .is_none(),
-        "interactive route < 16 KB must stay 0-RTT inline"
-    );
-    let doc_content = crate::region_tx::TxDoc {
-        has_cold_handlers: false,
-        ..doc_interactive.clone()
-    };
-    assert!(
-        crate::tx_wake::maybe_defer_boot(
-            &plan,
-            &crate::tx_lazy::fixture_boot(&pricing_html),
-            &doc_content,
-            &pricing_html,
-            &integrity,
-            &mut files,
-        )
-        .unwrap()
-        .is_some(),
-        "handler-free content route must stay dormant on tx_wake even below 16 KB"
-    );
-    // Seeded mutation: growing the interactive route's boot script >= 16 KB enables tx_wake.
+    assert!(!deferred(&pricing_html, true), "small interactive page");
+    assert!(deferred(&pricing_html, false), "page without handlers");
     let pad_js = " ".repeat(16_500);
     let large_html =
         pricing_html.replacen("coldPatch=true", &format!("coldPatch=true;{pad_js}"), 1);
-    assert!(
-        crate::tx_wake::maybe_defer_boot(
-            &plan,
-            &crate::tx_lazy::fixture_boot(&large_html),
-            &doc_interactive,
-            &large_html,
-            &integrity,
-            &mut files,
-        )
-        .unwrap()
-        .is_some(),
-        "interactive route >= 16 KB must still extract to tx_wake"
-    );
+    assert!(deferred(&large_html, true), "interactive page above 16 KB");
 
     let keys = src
         .replace(
@@ -306,6 +292,41 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         !pricing.contains(WAKE_DOOR),
         "root capture must be able to cancel the first key synchronously"
     );
+}
+
+#[test]
+fn a_page_waits_only_for_events_it_can_deliver() {
+    for (part, waits) in [
+        ("input value=name input=edit aria-label=\"Name\"", true),
+        ("image \"/a.png\" alt=\"A\" load=add", false),
+        ("scroll height=40 scroll=moved\n        text \"Row\"", false),
+        (
+            "column keydown=edit tabindex=0\n        text \"Keys\"",
+            false,
+        ),
+        ("row contextmenu=add\n        text \"Menu\"", false),
+        ("input keycapture=edit aria-label=\"Name\"", false),
+        ("input value=name focus=add aria-label=\"Name\"", false),
+    ] {
+        let source = format!(
+            concat!(
+                "component App\n",
+                "  state n = 0\n",
+                "  state name = \"\"\n",
+                "  action add\n    n = n + 1\n",
+                "  action edit(v: string)\n    name = v\n",
+                "  action moved(x: number, y: number)\n    n = y\n",
+                "  view\n",
+                "    column\n",
+                "      button press=add\n        text `${{n}} ${{name}}`\n",
+                "      {}\n",
+            ),
+            part
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(crate::tx_lazy::can_wait_for_input(&plan), waits, "{part}");
+    }
 }
 
 #[test]
@@ -386,17 +407,13 @@ component App:
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), src).unwrap();
-    let built = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let loc_html = std::fs::read_to_string(out.join("locations/downtown/index.html")).unwrap();
+    let loc_html = loc_html.replace(crate::native_route::RELOAD, "");
     assert!(
         !loc_html.contains("<script"),
-        "static pages= route must ship 0 B JS"
+        "a static pages= route has a script"
     );
     let home_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
@@ -412,6 +429,245 @@ component App:
         order_html.contains("urlEncode") && order_html.contains("/locations/downtown"),
         "cold /order must include urlEncode and static pages in regionUrlMap"
     );
+}
+
+/// The router arrives with the first link, in an app with scroll boxes too. The page then only
+/// remembers the entry that the link leaves.
+fn paragraphs(page: &str) -> String {
+    (0..45)
+        .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+        .collect()
+}
+
+#[test]
+fn a_split_page_waits_for_its_first_link_to_load_the_router() {
+    let rows = concat!(
+        "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
+        "        column:\n",
+        "          column:\n",
+        "            scroll height=120 testId=\"public\":\n",
+        "              text \"Public\"\n",
+        "        column:\n",
+        "          column:\n",
+        "            for name in [\"a\", \"b\"] key=name:\n",
+        "              scroll height=200:\n",
+        "                column:\n",
+        "                  for i in range(40) key=i:\n",
+        "                    text `Row ${i}`\n",
+    );
+    let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
+    let publish_text = |example: &str, visit: &str, scroller: &str| {
+        let pages = [
+            "      if page == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            "        text example\n",
+            scroller,
+            &paragraphs("Home"),
+            "      if page == \"about\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            &paragraphs("About"),
+        ]
+        .concat();
+        let source = [
+            "routes nav:\n  home \"/\"\n  about \"/about\"\n",
+            "component App:\n",
+            &format!("  state example = \"{example}\"\n"),
+            "  derive page = top(nav).name\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            visit,
+            &if visit.is_empty() {
+                pages
+            } else {
+                pages.lines().map(|line| format!("    {line}\n")).collect()
+            },
+        ]
+        .concat();
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let out = dir.path().join("out");
+        let chunks: Vec<_> = std::fs::read_dir(out.join("regions"))
+            .unwrap()
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect();
+        let routers = chunks.iter().filter(|js| js.contains("async handleLink("));
+        let [router] = routers.collect::<Vec<_>>()[..] else {
+            panic!("expected one router");
+        };
+        let page = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+        let (home, about) = (page("index.html"), page("about/index.html"));
+        (home, about, router.clone(), chunks.concat())
+    };
+    let publish = |visit, scroller| publish_text("if(row.key.includes('['))", visit, scroller);
+    for (scroller, boxes) in [("", false), (rows, true)] {
+        let (page, about, router, chunks) = publish("", scroller);
+        assert!(!page.contains("function routeMove("));
+        // The outer column gets a row. Only its inner column and static box need keys
+        // in the markup. Repeated boxes get distinct keys when their rows are adopted.
+        let keys = page.matches(" data-k=\"n").count();
+        assert_eq!(keys, if boxes { 2 } else { 0 });
+        assert!(!about.contains(" data-k=\"n"));
+        // A string that resembles the row guard must survive activation.
+        assert!(chunks.contains(r#""if(row.key.includes('['))""#));
+        assert!(chunks.contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
+        // With a password, the router keeps private rows out of history by rules of its own.
+        assert_eq!(router.contains("entryPaths="), boxes);
+        // Focus can move before the page wakes or before the router loads.
+        assert!(page.contains("node:document.activeElement"));
+        assert!(chunks.contains("node:document.activeElement"));
+        let all = page + &chunks;
+        assert!(!all.contains("traverseTo(){}"));
+        // The browser goes to the part that a link names. The commit places the others, and
+        // every page of an app with scroll boxes.
+        assert_eq!(all.contains("focusReset:'manual',scroll:'manual'"), boxes);
+        assert_eq!(all.contains("scroll:u.hash?undefined:'manual'"), !boxes);
+    }
+    // The row keys of a looped visit have its number. Back can give the visit another one.
+    let (.., router, _) = publish(
+        "      for visit in [top(nav)] key=visit.id:\n        column navigationKey=`${visit.id}`:\n",
+        rows,
+    );
+    assert!(router.contains("n.scrollTop,routeOwner(n)]"));
+    assert!(!router.contains("n.scrollTop,null]"));
+    // Text that matches the adoption site leaves the page awake instead of stopping the build.
+    let (page, ..) = publish_text("fresh=false;node._k=row.key;", "", "");
+    assert!(page.contains("\"fresh=false;node._k=row.key;\""));
+}
+
+/// The markup cannot show the stack of a history entry, so a page that shows its stack compares it.
+/// Every other page ships no code for that.
+#[test]
+fn a_split_page_compares_its_stack_only_if_it_shows_it() {
+    for (reads, shows) in [
+        ("top(nav).name", false),
+        ("page.name", false),
+        ("nav.tab", true),
+        ("depth(nav)", true),
+        ("top(nav).tab", true),
+        ("page.tab", true),
+        ("title(top(nav))", false),
+        ("title(top(nav))}${owner(top(nav))", true),
+        (
+            "unread(top(nav))}${unread(top(nav))}${title(top(nav))",
+            false,
+        ),
+        ("either(top(nav), page.name == \"home\")", true),
+        ("owner(top(nav))", true),
+        ("latest(nav).tab", true),
+    ] {
+        let source = [
+            "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  about \"/about\"\n",
+            "fn owner(visit: Entry) -> string = visit.tab\n",
+            "fn title(visit: Entry) -> string = visit.name == \"home\" ? \"Start\" : visit.name\n",
+            "fn either(visit: Entry, own: bool) -> string = own ? visit.name : visit.tab\n",
+            "fn unread(visit: Entry) -> string = \"\"\n",
+            "fn latest(router: Router) -> Entry = top(router)\n",
+            "component App:\n",
+            "  derive page = top(nav)\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            &format!("      text `${{{reads}}}`\n"),
+            "      if top(nav).name == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            &paragraphs("Home"),
+            "      if top(nav).name == \"about\":\n",
+            &paragraphs("About"),
+        ]
+        .concat();
+        let manifest = r#"{"name":"Tabs","app":{"id":"test.tabs","name":"Tabs"}}"#;
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{reads}: {:?}", built.findings);
+        let out = dir.path().join("out");
+        let page = std::fs::read_to_string(out.join("about/index.html")).unwrap();
+        assert_eq!(
+            page.contains("getState():history.state)?.router)"),
+            shows,
+            "{reads}"
+        );
+        let chunks = std::fs::read_dir(out.join("regions")).unwrap();
+        let compares = chunks
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .any(|js| js.contains("shownRouter"));
+        assert_eq!(compares, shows, "{reads}");
+    }
+}
+
+/// A page that has its router but sleeps starts for a reserved name in its address only if its
+/// markup can differ from the stack that the address opens.
+#[test]
+fn a_sleeping_page_starts_for_a_context_only_if_it_shows_its_stack() {
+    for (reads, shows) in [("top(nav).name", false), ("nav.tab", true)] {
+        let buttons: String = (0..40)
+            .map(|i| format!("        button `Add {i} to ${{n}}` press=add\n"))
+            .collect();
+        let source = [
+            "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n",
+            "  about \"/about\" ?q: string = \"\"\n",
+            "component App:\n",
+            "  state n = 0\n",
+            "  action add():\n    n = n + 1\n",
+            "  action follow(url: string):\n    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            &format!("      text `${{{reads}}}`\n"),
+            "      if top(nav).name == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            &paragraphs("Home"),
+            "      if top(nav).name == \"about\":\n",
+            &buttons,
+        ]
+        .concat();
+        let manifest = r#"{"name":"Tabs","app":{"id":"test.tabs","name":"Tabs"}}"#;
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{reads}: {:?}", built.findings);
+        let page = std::fs::read_to_string(dir.path().join("out/about/index.html")).unwrap();
+        let (_, starts) = page.split_once("if(!aw&&(").unwrap();
+        let (starts, _) = starts.split_once("wake();").unwrap();
+        assert_eq!(starts.contains("context"), shows, "{reads}: {starts}");
+    }
+}
+
+#[test]
+fn a_split_page_that_keeps_its_panes_keeps_its_router() {
+    let source = [
+        "routes nav:\n  tab home \"/\"\n  tab about \"/about\"\n  notfound render=build\n",
+        "component App:\n  state count = 0\n  action add():\n    count = count + 1\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      button \"Count\" press=add\n      text `${count}`\n",
+        "      for tab in nav.tabs key=tab.name:\n",
+        "        for visit in tab.stack key=visit.id:\n",
+        "          column navigationKey=`${visit.id}`:\n",
+        "            scroll height=200:\n",
+        "              text visit.name\n",
+        "      if top(nav).name == \"home\":\n",
+        "        link \"About\" href=\"/about\"\n",
+        &paragraphs("Home"),
+        "      if top(nav).name == \"about\":\n",
+        &paragraphs("About"),
+    ]
+    .concat();
+    let manifest = r#"{"name":"Panes","app":{"id":"test.panes","name":"Panes"}}"#;
+    let (dir, built) = build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let out = dir.path().join("out");
+    let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+    let regions = std::fs::read_dir(out.join("regions")).unwrap();
+    let files: Vec<_> = regions
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .chain([page])
+        .collect();
+    let holds = |text: &str| files.iter().filter(|js| js.contains(text)).count();
+    assert!(holds("routeScrollAdd(node)") > 0);
+    assert!(holds("routeOwner=node=>node.closest('[data-route-pane]')") > 0);
+    // A router in a file of its own would come after the boxes that register with it.
+    assert_eq!(holds("async handleLink("), 0);
 }
 
 #[test]
@@ -504,12 +760,7 @@ component App:
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), src).unwrap();
-    let built = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let order_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
@@ -659,7 +910,7 @@ fn fixed_height_button_can_own_a_static_range_label() {
         ("height=30", "height=(i + 30)", false),
     ] {
         let page = crate::expr_tests::build(&source.replace(from, to)).unwrap();
-        let (html, script) = page.split_once("<script>").unwrap();
+        let (html, script) = page.rsplit_once("<script>").unwrap();
         assert!(html.contains("aria-label=\"Open &amp; read\""));
         assert!(html.contains("data-testid=\"row-47\""));
         assert_eq!(html.contains("<button data-k=\"n4\" "), !plain);
@@ -741,4 +992,445 @@ fn seeded_large_range_shares_the_parent_binding_cache() {
             );
         }
     }
+}
+
+/// A document that answers several addresses can open with other values than the ones in its
+/// markup. Its first patch compares every value instead of taking the markup as it is.
+#[test]
+fn a_page_that_reads_its_address_compares_its_first_values() {
+    let fill = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    let source = [
+        "routes nav:\n",
+        "  home \"/\"\n",
+        "  item \"/item/:id\"\n",
+        "  search \"/search\"\n",
+        "  about \"/about\"\n",
+        "component App:\n",
+        "  derive page = top(nav).name\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      if page == \"home\":\n",
+        "        link \"Item 7\" href=\"/item/7\"\n",
+        &fill("Home"),
+        "      if page == \"item\":\n",
+        "        text `Item ${top(nav).params.id}`\n",
+        &fill("Item"),
+        "      if page == \"search\":\n",
+        "        text `Query ${searchParam(top(nav), \"q\")}`\n",
+        &fill("Search"),
+        "      if page == \"about\":\n",
+        "        text `Section ${fragment(top(nav))}`\n",
+        &fill("About"),
+    ]
+    .concat();
+    let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let takes_markup = |file: &str| {
+        let (_, script) = doc_script(dir.path(), file);
+        script.contains("coldPatch=true") || script.contains("keep:1")
+    };
+    assert!(takes_markup("index.html"));
+    for file in ["routes/1.html", "search/index.html", "about/index.html"] {
+        assert!(!takes_markup(file), "{file}");
+    }
+}
+
+#[test]
+fn seeded_release_platform_rows_select_one_session_without_a_write_table() {
+    let src = format!(
+        r#"type Device = {{ width: number }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+{}      text "Ready"
+      text "Set"
+      for n in [1, 1, 2] key=n:
+        text `${{n}} ${{device.width}}`
+"#,
+        paragraphs("Row").replace("        text", "      text")
+    );
+    let html = crate::expr_tests::build(&src).unwrap();
+    assert!(!html.contains("JSON.parse(parentKey"));
+    assert!(!html.contains("mutations["));
+    assert!(!html.contains("JSON.stringify(key("));
+}
+
+#[test]
+fn numeric_field_keys_survive_a_refused_division_by_zero() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let source = r#"type Row = { id: number }
+component App:
+  state denom = 1
+  derive rows = [Row(id=1 / denom)]
+  action zero:
+    denom = 0
+  view:
+    column:
+      button "Zero" press=zero
+      for row in rows key=row.id:
+        text "Row"
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const key = () => root.firstElementChild.children[1].dataset.k;
+assert.match(key(), /"1:0"/);
+buttons(root)[0].onclick(ev());
+assert.match(key(), /"1:0"/);
+"#,
+    );
+}
+
+#[test]
+fn seeded_release_keys_share_only_the_current_row_projection() {
+    let source = r#"type Row = { id: string }
+component App:
+  state visible = true
+  state rows = [Row(id="a:b"), Row(id="a:b"), Row(id="a\"b")]
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button "Toggle" press=toggle
+      for row in rows key=row.id:
+        text row.id
+      if visible:
+        for row in rows key=row.id:
+          text row.id
+      for outer in rows key=outer.id:
+        for inner in rows key=outer.id:
+          text inner.id
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    let indexed = source.replace(
+        "for inner in rows key=outer.id:",
+        "for inner, n in rows key=n:",
+    );
+    let pairs = crate::expr_tests::build(&indexed).unwrap();
+    assert_eq!(pairs.matches("(v){return v[0][0]}").count(), 1);
+    assert_eq!(pairs.matches("(v){return v[1]}").count(), 1);
+    let routed =
+        format!("routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  notfound\n{indexed}");
+    let indexed = routed.replace("text inner.id", "text `${outer.id}:${n}`");
+    let page = crate::expr_tests::build(&indexed).unwrap();
+    assert!(!page.contains(".map((v,i)=>[v,i])"));
+    assert_eq!(page.matches("(v){return v[0]}").count(), 1);
+    assert_eq!(page.matches("(v,s,i){return i}").count(), 1);
+    crate::component_factories::component_dom::run(
+        &crate::component_factories::component_dom::extract_scripts(&page),
+        r#"
+const expected = ['a:b', 'a:b', 'a"b'].flatMap(id => [0,1,2].map(i => id + ':' + i));
+require("node:assert/strict").deepEqual(walk(root).slice(-9), expected);
+"#,
+    );
+    assert_eq!(js.matches("(v){return v[0]}").count(), 1);
+    assert!(js.contains("return v[0]") && js.contains("JSON.stringify(key("));
+    let js = js.replacen("function each(", "globalThis.loop=each;function each(", 1);
+    crate::component_factories::component_dom::run(
+        &js,
+        r#"
+const assert = require("node:assert/strict");
+const rows = ['a:b','a:b','a"b'];
+assert.deepEqual(loop(rows,v=>v,(_,k)=>[k],[]),rows.map((v,i)=>JSON.stringify(v)+':'+(i===1?1:0)));
+const before=walk(root);
+buttons(root)[0].onclick(ev());
+assert.equal(walk(root).length,before.length-3);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root),before);
+"#,
+    );
+}
+
+#[test]
+fn refusal_and_retirement_discard_the_callback_only_derive() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let manifest = r#"{"name":"Feed","app":{"id":"dev.exact.feed","name":"Feed"},
+        "event_streams":{"event":{"on_event":"record"}}}"#;
+    let source = r#"source changes() -> string:
+  url "https://feed.example/changes"
+component App:
+  state seen = ""
+  state count = 0
+  resource event = changes()
+  derive selected = event == "skip"
+  action record:
+    seen = selected ? "ignored" : event
+    count = 1 / (event == "bad" ? 0 : 1)
+  view:
+    column:
+      text (failed(event) ? "failed" : seen)
+      Badge(value=seen)
+      Badge(value="fixed")
+
+component Badge(value: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${value} ${taps}` press=tap
+"#;
+    let (dir, built) = build_app(manifest, source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let js = extract_scripts(&doc_script(dir.path(), "index.html").0);
+    let js = js.replace(
+        "async function startEvents(entry,spec){",
+        r#"async function startEvents(entry,spec){
+let callbackScope;
+globalThis.publish=value=>turn(()=>{resources[entry.resource].value=value;spec.event();callbackScope=routeSeen});
+globalThis.retireCallback=()=>{scopeRetire(null,callbackScope);scopeRetire(callbackScope,null)};
+globalThis.cached=()=>deriveCache.size;
+return;"#,
+    );
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+retireCallback();
+assert.equal(cached(), 0);
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+assert.equal(publish('bad'), 'CommitRefused');
+assert.equal(cached(), 0);
+"#,
+    );
+}
+
+/// Only a page that sends and assigns a refreshing mutation carries the code that asks for its
+/// lists again.
+#[test]
+fn a_page_with_a_failure_handler_refreshes_after_a_cancellation() {
+    for (sent, on_failed, cancel, refreshes) in [
+        ("saved", "note = e.message", "note = \"\"", false),
+        ("saved", "note = e.message", "saved = none", true),
+        (
+            "saved",
+            "saved = note == \"\" ? some(1) : none",
+            "note = \"\"",
+            true,
+        ),
+        ("other", "note = e.message", "saved = none", false),
+    ] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state note = ""
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+    on failed(e):
+      {on_failed}
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    {cancel}
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{note}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
+        assert_eq!(
+            helper.contains("writes[i]"),
+            cancel.starts_with("saved") || on_failed.starts_with("saved")
+        );
+        assert_eq!(
+            helper.contains("ended.add"),
+            refreshes,
+            "{sent}, {on_failed}, {cancel}"
+        );
+    }
+    // A component that a condition shows keeps its mutations in the arm.
+    for (sent, refreshes) in [("saved", true), ("other", false)] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    saved = none
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{pending(other)}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert!(!plan.conditional_mutations().is_empty());
+        let helper = super::apply_write(&plan, false);
+        assert_eq!(helper.contains("ended.add"), refreshes, "{sent}");
+    }
+}
+
+/// Only the loop over resources can skip a module read, so a page without one has no gate row.
+#[test]
+fn a_page_that_only_writes_through_its_module_publishes_a_script_that_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, out) = (dir.path().join("app"), dir.path().join("out"));
+    std::fs::create_dir(&app).unwrap();
+    let lines = (0..52)
+        .map(|line| format!("      text \"Line {line}\"\n"))
+        .collect::<String>();
+    let source = format!(
+        r#"component App:
+  state sends = 0
+  mutation saved as shape string
+  action save:
+    send saved = resolveText(sends.toString())
+    sends = sends + 1
+  view:
+    column:
+      button "Save" press=save
+      text (match saved {{ case some(reply) => reply, case none => "empty" }})
+{lines}"#
+    );
+    for (name, content) in [
+        (
+            "app.json",
+            include_str!("../../apps/web-fixture/data/app.json"),
+        ),
+        (
+            "app.ts",
+            "export function resolveText(text: string) { return text }",
+        ),
+        ("app.contract", &source),
+    ] {
+        std::fs::write(app.join(name), content).unwrap();
+    }
+    let page = crate::tests::publish(&app, &out);
+    assert!(page.contains("function deliver(") && !page.contains("function gates("));
+    crate::tests::run_js(&format!(
+        r#"let scripts=0;
+for(const [,attributes,script] of {}.matchAll(/<script([^>]*)>([^]*?)<\/script>/g)){{
+  if(!script||/type=/.test(attributes))continue;
+  new Function(script);
+  scripts++;
+}}
+if(!scripts)throw Error('no inline script');"#,
+        crate::resource::quote(&page)
+    ));
+}
+
+#[test]
+fn routed_key_uses_the_current_row_and_the_parent_frame() {
+    let source = include_str!("../tests/workloads/routes.contract")
+        .replace(
+            "for i in range(32) key=i",
+            r#"for group, g in ["a", "b"] key=group
+            if count < 9
+              for i, n in range(2) key=`${group}/${g}/${i}/${n}`"#,
+        )
+        .replace("\n            text `Item", "\n                text `Item");
+    let page = crate::expr_tests::build(&source).unwrap();
+    let body = page
+        .split("(v,[k,a],x){return ")
+        .skip(1)
+        .filter_map(|s| s.split_once('}').map(|(body, _)| body))
+        .find(|s| s.contains("a[0]"))
+        .expect("nested key reads its parent without copying frames");
+    crate::tests::run_js(&format!(
+        "const key=(v,[k,a],x)=>{body};
+         if(key(7,['', ['b',1]],2)!=='b/1/7/2')throw Error('row key');"
+    ));
+}
+
+#[test]
+fn routed_lists_keep_only_observed_positions() {
+    let source = include_str!("../tests/workloads/routes.contract")
+        .replace(
+            "for i in range(32) key=i",
+            r#"for label in ["a", "b"] key=label
+            text label
+          for group, g in ["c", "d"] key=group
+            if count < 9
+              for i, n in range(2) key=n"#,
+        )
+        .replace("            text `Item", "                text `Item ${g}");
+    let page = crate::expr_tests::build(&source).unwrap();
+    assert!(!page.contains(".map((v,i)=>[v,i])"));
+    assert_eq!(page.matches("(v,key,[parentKey,a],x)").count(), 2);
+    assert!(page.contains("const items=[v,0,...a]"));
+}
+
+#[test]
+fn shared_mutation_handlers_read_their_own_result() {
+    let page = crate::expr_tests::build(
+        r#"source keep(id: number) -> string:
+  method "POST"
+  url "https://example.test/keep/{id}"
+component App:
+  state label = ""
+  mutation first as shape string then one
+  mutation last as shape string queue then two
+  mutation other as shape string then three
+  action one:
+    label = match first { case some(v) => v, case none => "The station did not report a reading. Check the sensor and try again." }
+  action two:
+    label = match last { case some(v) => v, case none => "The station did not report a reading. Check the sensor and try again." }
+  action three:
+    label = match other { case some(v) => v, case none => "closed" }
+  action send:
+    send first = keep(1)
+    send last = keep(2)
+    send other = keep(3)
+  view:
+    column:
+      button "Send" press=send
+      text label
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        page.matches("The station did not report a reading").count(),
+        1
+    );
+    let start = page.find("let s0=").unwrap();
+    let (tables, _) = page[start..].split_once("];const k=").unwrap();
+    crate::tests::run_js(&format!(
+        r#"let label;
+const write=(_,value)=>label=value;
+{tables}];
+for(const [i,v] of [[1,"B"],[0,"A"],[1,"C"],[2,null]]){{
+  mutations[i].value=v;
+  mutations[i].then();
+  if(label!==(v??"closed"))throw Error(label);
+}}"#
+    ));
 }

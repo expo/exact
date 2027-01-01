@@ -148,7 +148,7 @@ fn two_splices_move_before_ack() {
                 expected_bytes.extend(v.to_le_bytes());
             }
             expected_bytes.extend(layout.color.to_le_bytes());
-            expected_bytes.extend([layout.direction as u8, layout.display as u8]);
+            expected_bytes.extend([layout.direction() as u8, layout.display as u8]);
             #[cfg(exact_typography)]
             expected_bytes.extend(layout.first_line().to_le_bytes());
         }
@@ -690,7 +690,7 @@ fn reads_follow_the_pending_update_on_reedit_and_removal() {
             b.delta_row_reads - a.delta_row_reads,
         )
     };
-    assert_eq!(reads(before, middle), (3, 1));
+    assert_eq!(reads(before, middle), (2, 1));
     assert_eq!(reads(middle, after), (2, 2));
 }
 
@@ -984,6 +984,13 @@ fn directed_bitmap_child_orders_published_rows_and_idle_release_preserve_scene_e
     assert_eq!(reader.child_order(pair).len(), 2);
     assert_eq!(reader.child_order(wide).len(), 4);
     assert_eq!(reader.len(), 11);
+
+    let mut stack = vec![root];
+    for &slot in &all_nodes {
+        assert_eq!(stack.pop(), Some(slot));
+        reader.append_children(slot, &mut stack).reverse();
+    }
+    assert!(stack.is_empty());
 
     let mut rows = PublishedRows::default();
     let reused = SlotId {

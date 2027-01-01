@@ -8,15 +8,48 @@ use alloc::rc::Rc;
 use core::cell::RefCell;
 use exact_core_eval::ResourcePart;
 
+mod failures;
 mod geometry;
-pub use geometry::geometry_record;
-pub(super) use geometry::Geometry;
+use failures::FailureTarget;
+pub use geometry::{geometry_record, Geometry, RangeReader};
 
 /// A session's host preferences for declared root `state ... persist` values.
 /// Return `None` for absent or unreadable settings. Saves follow accepted turns.
 pub trait RootSettings: Send + Sync {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value>;
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value);
+    /// Remove the saved value. Shared settings pass `initial` to the other open windows.
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    fn forget(&self, _plan: &Plan, _id: SlotsId, _initial: &Value) {}
+}
+
+#[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+impl State {
+    pub(super) fn record_window_choices(
+        &mut self,
+        plan: &Plan,
+        assigned: &[SlotsId],
+        forgotten: &[(SlotsId, Value)],
+    ) {
+        if plan.has_restoration_state() {
+            for &id in assigned {
+                if plan
+                    .restoration_state
+                    .binary_search_by_key(&id.0, |row| row.slot.0)
+                    .is_ok()
+                {
+                    self.window_choices
+                        .get_or_insert_with(Default::default)
+                        .insert(id.0);
+                }
+            }
+            if let Some(choices) = &mut self.window_choices {
+                for (id, _) in forgotten {
+                    choices.remove(&id.0);
+                }
+            }
+        }
+    }
 }
 
 /// Visit each mounted slot in document order, including rows without a plan site.
@@ -86,8 +119,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Open a modal dialog by `id` (for declarative `command="show-modal"` invoker buttons).
     pub fn open_modal(&mut self, id: &str) {
         if let Some(state) = self.state.as_mut() {
-            state.open_modals.retain(|m| m != id);
-            state.open_modals.push(id.to_owned());
+            state.modals.show(id);
         }
     }
 
@@ -98,22 +130,53 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// A hook can evaluate write arguments outside the admitted plan.
-    pub fn needs_geometry(&self, used: &crate::Counts) -> bool {
-        let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
-        hooked || used.contains_key("stdlib.frame") || used.contains_key("stdlib.measure")
+    /// What this turn can read from the last layout. A hook can evaluate write arguments
+    /// outside the admitted plan, so it can read all of it.
+    pub fn layout_reads(&self) -> LayoutReads {
+        let Some(state) = self.state.as_ref() else {
+            return LayoutReads::default();
+        };
+        let hooked = state.action_hook.is_some();
+        LayoutReads {
+            any: state.layout_reads.any || hooked,
+            langs: state.layout_reads.langs || hooked,
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            scrollers: state.layout_reads.scrollers || hooked,
+            #[cfg(any(exact_point_reads, not(exact_core_product)))]
+            points: state.layout_reads.points || hooked,
+        }
     }
 
-    /// Install each element's border box `[x, y, width, height]` and viewport override
-    /// from one publication for `measure(id)` and `frame(id)` during action evaluation.
-    pub fn set_action_frames(
-        &mut self,
-        layout: BTreeMap<String, [f64; 4]>,
-        transformed: BTreeMap<String, [f64; 4]>,
-    ) {
+    /// Install the boxes that an action can find under a point.
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub fn set_action_points(&mut self, points: exact_scene::points::Points) {
         if let Some(state) = self.state.as_mut() {
-            state.geometry_frames.frames = layout;
-            state.geometry_frames.transformed = transformed;
+            state.action_geometry.get_or_insert_default().points = Some(points);
+        }
+    }
+
+    /// Install what actions can measure in one publication.
+    pub fn set_action_geometry(&mut self, geometry: Geometry) {
+        if let Some(state) = self.state.as_mut() {
+            state.action_geometry = Some(Box::new(geometry));
+        }
+    }
+
+    /// Accept each selection of an editor once, in the host's order.
+    #[cfg(any(exact_selection_events, not(exact_core_product)))]
+    pub fn observe_selection(&mut self, revision: u64) -> bool {
+        self.state.as_mut().is_some_and(|state| {
+            let newer = revision > state.selection_revision;
+            state.selection_revision = state.selection_revision.max(revision);
+            newer
+        })
+    }
+
+    /// Give the next edit the selection that it left in its editor.
+    #[cfg(any(exact_selection_events, not(exact_core_product)))]
+    pub fn select_edit(&mut self, offsets: [usize; 2]) {
+        if let Some(state) = self.state.as_mut() {
+            state.edit_selection = offsets;
         }
     }
 
@@ -126,7 +189,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()?
             .data
             .as_mut()
-            .map(|d| d.enable_accounts())
+            .map(|d| d.enable_accounts(false).to_owned())
     }
 
     /// Return the 32-hex-digit account header seal when account mode is active.
@@ -137,13 +200,39 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.data.as_ref()?.account_seal()
     }
 
+    /// Replace the window's choices after a successful reset or snapshot restore.
+    #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+    pub fn replace_window_choices(&mut self, slots: &[SlotsId]) {
+        if let Some(state) = self.state.as_mut() {
+            state.window_choices = None;
+            state.record_window_choices(&self.plan, slots, &[]);
+        }
+    }
+
     /// Settle explicit root-slot writes and journal lines as one transactional turn.
     pub fn write_slots(
         &mut self,
-        writes: Vec<(SlotsId, Value)>,
+        #[cfg_attr(not(exact_locale_choice), allow(unused_mut))] mut writes: Vec<(SlotsId, Value)>,
         journal: Vec<String>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        // The language slot holds a table's name. A write of it is a choice.
+        #[cfg(exact_locale_choice)]
+        let locale_choice = {
+            let slot = self.plan.locale;
+            let at = writes.iter().position(|(id, _)| slot == Some(*id));
+            let device = self.state.as_ref().and_then(|s| s.locale.as_ref());
+            match at.zip(device) {
+                Some((at, device)) => {
+                    let (_, tag) = writes.remove(at);
+                    let choice = device.command(&self.plan, &[tag], 0, &mut writes);
+                    Some(choice.map_err(ActionError::Trap)?)
+                }
+                None => None,
+            }
+        };
         self.settle_intents(ActionIntents {
+            #[cfg(exact_locale_choice)]
+            locale_choice,
             writes,
             journal,
             ..Default::default()
@@ -189,6 +278,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Measurement candidates installed by the last committed presentation turn.
     pub fn text_reservation(&self, id: SlotId) -> Option<&str> {
         self.state.as_ref()?.live_times.as_ref()?.reservation(id)
+    }
+
+    /// The next due component task and its mounted owners, including earlier fires.
+    pub fn pending_component_timer(&self) -> Option<(&str, &str, usize)> {
+        let (_, crate::Due::Timer(i)) = self.task_due(false)? else {
+            return None;
+        };
+        let rows = &self.plan.component_def_timers;
+        // A popover can have a separate definition for the same authored task.
+        let task = |index: usize| {
+            let at = rows.partition_point(|r| r.timers.start as usize <= index);
+            let row = rows.get(at.checked_sub(1)?)?;
+            Some((
+                self.plan.component_name(row.def),
+                self.plan.str(self.plan.timers[index].name),
+            ))
+        };
+        let name = task(i)?;
+        let instances = self
+            .state
+            .as_ref()?
+            .instance_timers
+            .keys()
+            .filter(|(id, _)| task(*id) == Some(name))
+            .count();
+        Some((name.0, name.1, instances))
     }
 
     /// Armed timers and their next firing timestamp in milliseconds.
@@ -283,6 +398,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, failure.is_some(), current, value, failure))
     }
 
+    /// The committed option record for a view that reads `failure(resource)`.
+    pub fn resource_failure(&self, index: usize) -> Value {
+        self.state
+            .as_ref()
+            .and_then(|s| {
+                s.failure_cell(index)
+                    .map(|cell| s.graph.slots[cell].value.clone())
+            })
+            .unwrap_or(Value::NONE)
+    }
+
     /// The projection reads (pending, placeholder, current, value, failure).
     /// A released value stays in the plan until the projection reads it.
     pub fn resource_snapshot_at(
@@ -310,8 +436,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, placeholder, flag(Current), value, failure))
     }
 
+    #[cfg(not(exact_core_product))]
+    pub fn sent(&self, source: StrId) -> Option<(u64, &[Value])> {
+        let (count, args) = self.state.as_ref()?.sent.as_ref()?.get(&source.0)?;
+        Some((*count, args))
+    }
+
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
-    pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
+    /// The first is a flag, or the outstanding keys of a keyed mutation.
+    pub fn mutation_snapshot(&self, name: &str) -> Option<(Value, Value)> {
         if !DATA {
             return None;
         }
@@ -328,7 +461,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .get(data::mutation_cell(state.mutation_start, i, failure))
                 .map(|s| &s.value)
         };
-        let pending = value(false) == Some(&Value::Bool(true));
+        let pending = value(false).cloned().unwrap_or(Value::Bool(false));
         let failure = value(true).cloned().unwrap_or(Value::NONE);
         Some((pending, failure))
     }
@@ -353,68 +486,84 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    fn failed_resource(&self, index: usize) -> Option<(FailureTarget, &str)> {
-        use exact_core_eval::ResourcePart::{Failed, FailedMore, FailureMore};
-        if !DATA || index >= self.plan.resources.len() {
-            return None;
-        }
-        let state = self.state.as_ref()?;
-        let data = state.data.as_ref()?;
-        let message = |cell: usize| {
-            let Value::Option(Some(inner)) = &state.graph.slots.get(cell)?.value else {
-                return None;
-            };
-            let Value::Record(fields) = inner.as_ref() else {
-                return None;
-            };
-            fields.get(1)?.as_str()
-        };
-        if state.resource_flag(index, Failed) {
-            let detail = state
-                .failure_cell(index)
-                .and_then(message)
-                .or_else(|| data.failure_message(index))
-                .unwrap_or("failed");
-            return Some((FailureTarget::Head(index), detail));
-        }
-        if SELECT & crate::PAGINATED != 0
-            && self
-                .plan
-                .pagination(exact_plan::ResourcesId(index as u32))
-                .is_some()
-            && state.resource_flag(index, FailedMore)
-        {
-            let detail = message(data.cell(index, FailureMore)).unwrap_or("failed");
-            return Some((FailureTarget::Tail(index), detail));
-        }
-        None
-    }
-
-    /// Return the declared name and active failure message, including a failed page tail.
-    pub fn failed_resources(&self) -> Vec<(String, String)> {
-        self.plan
-            .resources
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| {
-                let (_, message) = self.failed_resource(index)?;
-                Some((self.plan.str(row.name).to_owned(), message.to_owned()))
-            })
-            .collect()
-    }
-
     fn mounted_context(
         &self,
         slot: SlotId,
     ) -> Option<(exact_plan::NodesId, Option<&Context<Value>>)> {
-        if let Some((id, ctx)) = self.occurrence(slot) {
-            return Some((exact_plan::NodesId(*id), Some(ctx)));
+        let (id, ctx) = if let Some((id, ctx)) = self.occurrence(slot) {
+            (exact_plan::NodesId(*id), Some(ctx))
+        } else {
+            let id = self
+                .mounted
+                .node(slot)
+                .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))?;
+            (id, None)
+        };
+        (id.0 != crate::lists::VIEW).then_some((id, ctx))
+    }
+
+    /// The first sequence's tracks, tempo, first beat, count-in, clock input and clock output, or
+    /// `None` while its gate is closed.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub fn sequence_inputs(&self) -> Result<Option<[Value; 6]>, &'static str> {
+        let Some(row) = self.plan.sequences.first() else {
+            return Ok(None);
+        };
+        let read = |expr| {
+            self.evaluate_mounted(None, expr)
+                .ok_or("Sequence evaluation failed")
+        };
+        if !read(row.gate)?.as_bool().ok_or("Invalid sequence gate")? {
+            return Ok(None);
         }
-        let id = self
-            .mounted
-            .node(slot)
-            .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))?;
-        Some((id, None))
+        Ok(Some([
+            read(row.tracks)?,
+            read(row.bpm)?,
+            read(row.from)?,
+            read(row.count_in)?,
+            read(row.clock)?,
+            read(row.clock_out)?,
+        ]))
+    }
+
+    fn evaluate_mounted(
+        &self,
+        ctx: Option<&Context<Value>>,
+        expr: exact_plan::Code,
+    ) -> Option<Value> {
+        let p = &*self.plan;
+        let Some(state) = self.state.as_ref() else {
+            return crate::computed::scalar_value(p, expr);
+        };
+        let steps = exact_core_eval::lower(&p.code_at(expr)).ok()?;
+        let changes = BTreeMap::new();
+        let mut image = Image::<DATA>::new(state, &changes);
+        if let Some(ctx) = ctx {
+            image.context = ctx.clone();
+        }
+        exact_core_eval::run(&steps, p, &mut image).ok()
+    }
+
+    /// The value now of the declaration that wins `style` on a mounted node.
+    pub fn mounted_style(&self, slot: SlotId, style: crate::vocab::StyleId) -> Option<Value> {
+        self.mounted_binding(slot, |b| b.is_style(style))
+    }
+
+    /// Whether a mounted node is the page's own scroller now, as `scroll document` declares.
+    #[cfg(any(exact_page_scroll, not(exact_core_product)))]
+    pub fn scrolls_document(&self, slot: SlotId) -> bool {
+        self.mounted_binding(slot, |b| b.is_prop(crate::vocab::PropId::ScrollDocument))
+            == Some(Value::Bool(true))
+    }
+
+    fn mounted_binding(
+        &self,
+        slot: SlotId,
+        wins: impl Fn(&exact_plan::BindingsRow) -> bool,
+    ) -> Option<Value> {
+        let (id, ctx) = self.mounted_context(slot)?;
+        let bindings = node_bindings(&self.plan, &self.plan.node(id));
+        self.evaluate_mounted(ctx, bindings.filter(wins).last()?.expr)
     }
 
     /// Evaluate all currently mounted `Canvas` nodes whose declared surface is in `drawers`,
@@ -428,7 +577,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if p.surfaces.is_empty() || drawers.is_empty() {
             return Vec::new();
         }
-        let changes = BTreeMap::new();
         let reader = self.core.reader();
         preorder(&reader, roots)
             .filter_map(|(_, slot)| {
@@ -446,39 +594,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let mut values = Vec::with_capacity(surface.args.len as usize);
                 for arg_id in surface.args.iter() {
                     let arg = p.surface_arg(arg_id);
-                    let value = if let Some(state) = self.state.as_ref() {
-                        let steps = exact_core_eval::lower(&p.code_at(arg.expr)).ok()?;
-                        let mut image = Image::<DATA>::new(state, &changes);
-                        if let Some(ctx) = ctx {
-                            image.context = ctx.clone();
-                        }
-                        exact_core_eval::run(&steps, p, &mut image).ok()?
-                    } else {
-                        crate::computed::scalar_value(p, arg.expr)?
-                    };
                     names.push(p.str(arg.name).to_owned());
-                    values.push(value);
+                    values.push(self.evaluate_mounted(ctx, arg.expr)?);
                 }
                 Some((slot, name.to_owned(), names, values))
             })
             .collect()
     }
 
-    /// Replace only the design/theme publication of the running plan while preserving all
-    /// live state, pending work, and mounted node identities. Refuses any structural change.
+    /// Apply a design edit in place, preserving state, pending work and mounted node identities.
     pub fn replace_design_plan(
         &mut self,
         plan: crate::PlanRef,
         links: crate::Links,
         roots: &[SlotId],
     ) -> Result<(), String> {
-        // Only retained programs need the previous string indices. The engine
-        // keeps the published plan for development tables and future opens.
         let plan = match self.plan.with_design(&plan) {
             Some(alloc::borrow::Cow::Borrowed(_)) => plan,
             Some(alloc::borrow::Cow::Owned(live)) => crate::PlanRef::new(live),
             None => return Err("the app structure changed; reload before editing a token".into()),
         };
+        #[cfg(exact_date_metrics)]
+        crate::check_date_limits(&self.plan, &plan)?;
         self.republish(plan, links, roots, None)
     }
 
@@ -509,14 +646,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| crate::baked::mount_operands(&plan, links, stateful));
         let styles = next_styles.as_ref().and_then(Option::as_deref);
         let next_paint = styles.and_then(|s| s.paint());
+        #[cfg(not(exact_core_product))]
+        if let (Some(next), Some(previous)) =
+            (next_paint, self.styles.as_ref().and_then(|s| s.paint()))
+        {
+            next.inherit_filters(&plan, previous);
+        }
         // Stateless boots do not keep a Sites table. Their static slot numbers
         // follow the same order as the declaration lookup used by paint.
         let paint_link = next_paint.and_then(|p| p.link_body.map(|link| (p, link)));
-        let order = if !stateful || paint_link.is_some() {
+        let order = if !stateful || paint_link.is_some() || plan.has_dials() {
             translate::mount_order(&plan, links.regions)
         } else {
             Vec::new()
         };
+        #[cfg(exact_dials)]
+        let dial_paint = crate::dials::readers(&plan, &links, next_paint, &order);
         let mut mounted_slots = Vec::new();
         let p = &*plan;
         let lower = links.body.lower;
@@ -524,13 +669,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let changes = BTreeMap::new();
         let mut updates = Vec::new();
         let mut dynamic = Vec::new();
+        let mut prepared = BTreeMap::new();
+        let mut rows = Vec::new();
+        let theme = crate::theme::SessionTheme::of(&links, p);
+        let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
+        #[cfg(exact_positions)]
+        let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
         for (_, slot) in preorder(&self.core.reader(), roots) {
-            let resolved = self
-                .mounted_context(slot)
-                .filter(|(id, _)| id.0 != crate::lists::VIEW);
-            let (node_id, ctx) = match resolved {
+            // Replay moving leaves together so their expressions have an item scope.
+            #[cfg(exact_positions)]
+            if moving.is_some_and(|(_, _, _, base)| {
+                (slot.slot.wrapping_sub(base.first) as usize) < base.values.len()
+            }) {
+                continue;
+            }
+            let (node_id, ctx) = match self.mounted_context(slot) {
                 Some(site) => site,
                 None if !stateful && slot.generation == 0 => {
                     let Some(&id) = order.get(slot.slot as usize) else {
@@ -581,48 +736,132 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             _ => {}
                         }
                     }
-                } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
+                } else if rule
+                    .style()
+                    .is_some_and(|p| p == P::DISPLAY || p.grid_template())
                     || crate::presentation::rotates(&b)
+                    || b.is_style(crate::vocab::StyleId::Filter)
                 {
+                    #[cfg(not(exact_core_product))]
+                    if b.is_style(crate::vocab::StyleId::Filter)
+                        && self
+                            .core
+                            .reader()
+                            .get(slot)
+                            .and_then(|row| row.properties.style_choice(b.id))
+                            .is_some_and(|i| {
+                                next_paint.is_some_and(|paint| {
+                                    paint.invalid_mounted_filter(p, node_id.0, i)
+                                })
+                            })
+                    {
+                        return Err("The mounted filter no longer resolves. Restore its colour or change the filter.".into());
+                    }
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
                     continue;
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
+                    // Handler-free rows retain the result but have no item scope to run again.
+                    let cached = crate::regions::computed_field(b.id, field);
+                    if let Some((_, value)) =
+                        self.row_fields(slot).iter().rfind(|(f, _)| *f == cached)
+                    {
+                        if field == Field::Text {
+                            return Err(format!(
+                                "Text binding {} needs its row to remount.",
+                                b_id.0
+                            ));
+                        }
+                        rows.push((slot, cached, value.clone()));
+                        continue;
+                    }
                     let body = lower(&p.code_at(b.expr))?;
                     let mut image = Image::<DATA>::new(state, &changes);
                     if let Some(ctx) = ctx {
                         image.context = ctx.clone();
                     }
                     let value = match eval(&body, p, &mut image) {
-                        Err(e) if e.refused() && field.unsets_on_refusal() => None,
+                        Err(e)
+                            if e.refused()
+                                && (field.unsets_on_refusal() || settlement::mode_pin(field)) =>
+                        {
+                            #[cfg(all(
+                                not(exact_core_no_std),
+                                any(not(exact_core_product), exact_core_dynamic)
+                            ))]
+                            e.report_unset_href(p, field, node_id.0);
+                            None
+                        }
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
-                    let forms = if SELECT & crate::BOUND_STYLE != 0
+                    let style = if SELECT & crate::BOUND_STYLE != 0
+                        && b.kind == exact_plan::BindingKind::Style
+                        && matches!(field, Field::Style(..) | Field::HostStyle(_))
                         && self.core.declaration(slot).is_none()
                     {
                         let paint = matches!(field, Field::HostStyle(_));
-                        links.styles.and_then(|u| u.prepare(p, &b, paint))
+                        let at = crate::Mounted {
+                            node: &node,
+                            datasets: &datasets,
+                        };
+                        let forms = mount::prepare_style(&links, p, &b, paint, at)?;
+                        let target = StyleTarget(slot, field, forms, slot.slot + 1, b_id);
+                        Some((target, !image.reads.is_empty()))
                     } else {
                         None
                     };
-                    let value = match links.theme {
-                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, field, v)),
+                    let value = match &theme {
+                        Some(t) if style.is_none() => value.map(|v| t.themed(p, field, v)),
                         _ => value,
                     };
-                    dynamic.push((slot, field, value, forms));
+                    dynamic.push((slot, field, value, style));
+                } else if changed.is_some() {
+                    return Err(format!("Binding {} needs a new mount.", b_id.0));
                 }
             }
         }
         let baked = styles.and_then(|s| s.values());
         let columns = links.selected_columns::<SELECT>();
+        let refused = crate::field::RefusedStyle::default();
+        let publish_row = crate::field::repeated::<SELECT>(
+            p,
+            columns,
+            styles,
+            theme.as_ref(),
+            self.state
+                .as_ref()
+                .and_then(|s| s.region.as_ref()?.descriptions),
+            links.product.is_some_and(|product| !product.grid),
+            &refused,
+        );
+        #[cfg(exact_theme_modes)]
+        let modes = {
+            let window = self.core.modes().window;
+            let parse = links.styles.map(|unit| unit.parse);
+            crate::theme::in_batch(&links, p, || crate::modes::open(p, parse, window))
+        };
+        #[cfg(exact_dials)]
+        let (modes, inks) = crate::dials::carried(p, &links, modes, self.core.modes());
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
+        #[cfg(exact_positions)]
+        let mut replacement = None;
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
+                    #[cfg(exact_theme_modes)]
+                    turn.set_modes(modes)?;
                     for (slot, id) in mounted_slots {
+                        #[cfg(exact_dials)]
+                        turn.set_dial_paint(
+                            slot,
+                            dial_paint
+                                .as_ref()
+                                .and_then(|reads| reads(slot.slot, Some(id.0)))
+                                .map_or(0, |(_, dials)| dials),
+                        )?;
                         turn.set_body_paint(
                             slot,
                             next_paint.is_some_and(|paint| paint.reads_body(p, id.0)),
@@ -634,18 +873,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for (slot, prop, val) in updates {
                         turn.set_style_value(slot, prop, val)?;
                     }
-                    for (slot, field, val, forms) in dynamic {
-                        match forms {
-                            Some(forms) => forms.publish(
-                                p,
-                                next_paint,
-                                turn,
-                                slot,
-                                field,
-                                val.as_ref().ok_or(CoreFault::TypeMismatch)?,
-                                &mut journal,
-                                slot.slot + 1,
-                            )?,
+                    for (slot, field, value) in rows {
+                        publish_row(field, turn, slot, value.as_ref())?;
+                    }
+                    for (slot, field, val, style) in dynamic {
+                        match style {
+                            Some((target, subscribed)) => {
+                                target.publish(
+                                    p,
+                                    next_paint,
+                                    turn,
+                                    val.as_ref(),
+                                    &mut journal,
+                                    &refused,
+                                )?;
+                                if subscribed {
+                                    prepared.insert((slot, target.4), target.2);
+                                }
+                            }
                             None => crate::field::publish::<SELECT>(
                                 p,
                                 columns,
@@ -658,101 +903,84 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             )?,
                         }
                     }
+                    #[cfg(exact_positions)]
+                    if let Some((state, region, kept, _)) = moving {
+                        let program = rows::Program::new::<SELECT>(
+                            state,
+                            kept,
+                            region.program::<SELECT>(),
+                            region.positions,
+                            &publish_row,
+                        );
+                        let mut image = Image::<DATA>::new(state, &changes);
+                        image.project_fields = state.project_fields;
+                        let (change, _) = region
+                            .render_whole::<DATA, SELECT>(
+                                p,
+                                Some(&program),
+                                &mut image,
+                                &LocalWrites::new(),
+                                turn,
+                                None,
+                                &publish_row,
+                            )
+                            .map_err(|e| match e {
+                                rows::Failure::Fault(f) => f,
+                                rows::Failure::Trap(_) => CoreFault::InvalidPlan,
+                            })?;
+                        replacement = Some(change);
+                    }
                     Ok(())
                 })
             })
-            .map_err(|verdict| format!("replace_design_plan refused: {verdict:?}"))?;
+            .map_err(|verdict| {
+                refused.get().map_or_else(
+                    || format!("replace_design_plan refused: {verdict:?}"),
+                    |id| crate::style_refusal(p, id.0),
+                )
+            })?;
+        refused.report(&mut journal);
         self.journal.append(&mut journal);
         if let Some((paint, link)) = paint_link {
             link(paint, p, &mut self.core, &order);
         } else if next_styles.is_some() {
             self.core.clear_body_paint();
         }
+        #[cfg(exact_dials)]
+        if next_styles.is_some() {
+            self.core.link_dial_paint(dial_paint);
+        }
         self.plan = plan;
         if let Some(styles) = next_styles {
             self.styles = styles;
         }
+        #[cfg(exact_dials)]
+        crate::dials::refill(&mut self.styles, &self.core);
         if let Some(state) = self.state.as_mut() {
-            state.theme = links.theme;
+            // Install inactive alternatives too, but only after every write has committed.
+            if !prepared.is_empty() {
+                for binding in &mut state.graph.bindings {
+                    if let Destination::Style(style) = &mut binding.target {
+                        if let Some(forms) = prepared.remove(&(style.0, style.4)) {
+                            style.2 = forms;
+                        }
+                    }
+                }
+            }
+            state.theme = theme;
+            #[cfg(exact_dials)]
+            {
+                state.dials = inks;
+            }
             if let Some(region) = &mut state.region {
+                #[cfg(exact_positions)]
+                if let Some(change) = replacement {
+                    region.install_region(change);
+                }
                 region.reads.invalidate();
             }
         }
         Ok(())
-    }
-
-    /// A visible node must read the failure that is active for this target.
-    pub fn failure_read_target(
-        &self,
-        slots: &[SlotId],
-        resource: Option<usize>,
-        mutation: Option<usize>,
-    ) -> Result<bool, String> {
-        let Some(state) = self.state.as_ref() else {
-            return Ok(false);
-        };
-        let p = &*self.plan;
-        let target = if let Some(index) = resource {
-            self.failed_resource(index).map(|(target, _)| target)
-        } else {
-            mutation
-                .filter(|&index| {
-                    DATA && index < p.mutations.len()
-                        && state
-                            .graph
-                            .slots
-                            .get(data::mutation_cell(state.mutation_start, index, true))
-                            .is_some_and(|s| matches!(s.value, Value::Option(Some(_))))
-                })
-                .map(FailureTarget::Mutation)
-        };
-        let Some(target) = target else {
-            return Ok(false);
-        };
-        let changes = BTreeMap::new();
-        for &slot in slots {
-            let Some((node_id, ctx)) = self.mounted_context(slot) else {
-                continue;
-            };
-            let reads = |uses: &[u32], code| {
-                eval_reads_failure::<DATA>(p, state, &changes, ctx, uses, code, target)
-            };
-            let use_chain = self.component_use_chain(slot);
-            let node = p.node(node_id);
-            for b in node_bindings(p, &node) {
-                if !b.is_prop(crate::vocab::PropId::TestId) && reads(&use_chain, b.expr)? {
-                    return Ok(true);
-                }
-            }
-            let (mut cur_node, mut cur_arm) = (node.parent, node.arm);
-            let mut active_uses = use_chain.as_slice();
-            while cur_node.is_some() || cur_arm.is_some() {
-                if let Some(arm_id) = cur_arm {
-                    let region_id = p.arm(arm_id).region;
-                    if p.is_component_region(region_id) {
-                        if let Some((&use_id, rest)) = active_uses.split_last() {
-                            let u = p.component_use(exact_plan::ComponentUsesId(use_id));
-                            active_uses = rest;
-                            cur_node = u.parent;
-                            cur_arm = u.arm;
-                            continue;
-                        }
-                        break;
-                    }
-                    let region = p.region(region_id);
-                    if reads(active_uses, region.subject)? {
-                        return Ok(true);
-                    }
-                    cur_node = region.parent;
-                    cur_arm = region.arm;
-                } else if let Some(parent_id) = cur_node {
-                    let parent = p.node(parent_id);
-                    cur_node = parent.parent;
-                    cur_arm = parent.arm;
-                }
-            }
-        }
-        Ok(false)
     }
 
     /// Enclosing `component_uses` chain (outermost to innermost) encoded in `slot`'s occurrence
@@ -904,8 +1132,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     out.push(0);
                 }
-                out.extend_from_slice(&(state.open_modals.len() as u64).to_le_bytes());
-                for id in &state.open_modals {
+                out.extend_from_slice(&(state.modals.open().len() as u64).to_le_bytes());
+                for id in state.modals.open() {
                     blob(out, id.as_bytes());
                 }
                 out.extend_from_slice(&(state.timers.len() as u64).to_le_bytes());
@@ -917,6 +1145,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for ((i, address), t) in &state.instance_timers {
                         out.extend_from_slice(&(*i as u64).to_le_bytes());
                         blob(out, address.as_bytes());
+                        out.extend_from_slice(&t.order.to_le_bytes());
                         timer(out, &t.slot);
                     }
                 }
@@ -949,148 +1178,4 @@ pub struct CanonicalPlanOptions {
     pub omit_cached_resources_seed: bool,
     pub force_opaque_seed: bool,
     pub quadratic_rescan_seed: bool,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum FailureTarget {
-    Head(usize),
-    Tail(usize),
-    Mutation(usize),
-}
-
-struct FailureObserver<'a, S: Scope> {
-    plan: &'a Plan,
-    inner: &'a mut S,
-    use_chain: &'a [u32],
-    target: FailureTarget,
-    hit: bool,
-    depth: u8,
-    remaining: u32,
-}
-
-impl<S: Scope> Scope for FailureObserver<'_, S> {
-    fn component_prop(
-        &mut self,
-        plan: &Plan,
-        derive: u32,
-        pc: usize,
-        _depth: usize,
-    ) -> Result<Option<Value>, Trap> {
-        for idx in (0..self.use_chain.len()).rev() {
-            let u = plan.component_use(exact_plan::ComponentUsesId(self.use_chain[idx]));
-            let def = plan.component_def(u.def);
-            if let Some(offset) = derive.checked_sub(def.props.start) {
-                if offset < def.props.len {
-                    if let Some(arg_id) = u.args.iter().nth(offset as usize) {
-                        let Ok(steps) =
-                            exact_core_eval::lower(&plan.code_at(plan.arg(arg_id).expr))
-                        else {
-                            break;
-                        };
-                        if self.depth == 64 {
-                            return Err(Trap::CallDepth { pc });
-                        }
-                        let Some(next) = self.remaining.checked_sub(1) else {
-                            return Err(Trap::IterationLimit { pc });
-                        };
-                        self.remaining = next;
-                        let saved = self.use_chain;
-                        self.use_chain = &saved[..idx];
-                        self.depth += 1;
-                        let res = exact_core_eval::run(&steps, plan, self);
-                        self.depth -= 1;
-                        self.use_chain = saved;
-                        return res.map(Some);
-                    }
-                }
-            }
-        }
-        self.inner.component_prop(plan, derive, pc, _depth)
-    }
-    exact_core_eval::forward_scope!(inner;
-        routes, clock, slot, executable, cut, param, index, bound, item,
-    );
-    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
-        if self.depth == 64 {
-            return Err(Trap::CallDepth { pc });
-        }
-        let Some(row) = self.plan.derives.get(index as usize) else {
-            return Err(Trap::Malformed { pc });
-        };
-        let Some(next) = self.remaining.checked_sub(1) else {
-            return Err(Trap::IterationLimit { pc });
-        };
-        self.remaining = next;
-        let Ok(steps) = exact_core_eval::lower(&self.plan.code_at(row.body)) else {
-            return self.inner.derive(index, pc);
-        };
-        self.depth += 1;
-        let evaluated = exact_core_eval::run(&steps, self.plan, self);
-        self.depth -= 1;
-        let val = evaluated?;
-        if !row.unsettled {
-            return self.inner.derive(index, pc).or(Ok(val));
-        }
-        Ok(val)
-    }
-    fn resource(
-        &mut self,
-        index: u32,
-        part: exact_core_eval::ResourcePart,
-        pc: usize,
-    ) -> Result<Value, Trap> {
-        use exact_core_eval::ResourcePart::{Failed, FailedMore, FailureMore};
-        self.hit |= match part {
-            Failed => self.target == FailureTarget::Head(index as usize),
-            FailedMore | FailureMore => self.target == FailureTarget::Tail(index as usize),
-            _ => false,
-        };
-        self.inner.resource(index, part, pc)
-    }
-    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        self.hit |= self.target == FailureTarget::Head(index);
-        self.inner.resource_failure(index, pc)
-    }
-    fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
-        self.hit |= failed && self.target == FailureTarget::Mutation(index);
-        self.inner.mutation(index, failed, pc)
-    }
-    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        self.hit |= self.target == FailureTarget::Mutation(index);
-        self.inner.mutation_failure(index, pc)
-    }
-}
-
-fn eval_reads_failure<const DATA: bool>(
-    plan: &Plan,
-    state: &State,
-    changes: &BTreeMap<usize, Value>,
-    ctx: Option<&Context<Value>>,
-    use_chain: &[u32],
-    code: exact_plan::Code,
-    target: FailureTarget,
-) -> Result<bool, String> {
-    let Ok(steps) = exact_core_eval::lower(&plan.code_at(code)) else {
-        return Ok(false);
-    };
-    let mut image = Image::<DATA>::new(state, changes);
-    if let Some(ctx) = ctx {
-        image.context = ctx.clone();
-    }
-    let mut obs = FailureObserver {
-        plan,
-        inner: &mut image,
-        use_chain,
-        target,
-        hit: false,
-        depth: 0,
-        remaining: 65_536,
-    };
-    match exact_core_eval::run(&steps, plan, &mut obs) {
-        Ok(_) => Ok(obs.hit),
-        Err(Trap::CallDepth { .. } | Trap::IterationLimit { .. }) => {
-            Err("a failure view exceeds the verifier's derive-read bound".into())
-        }
-        Err(_) => Ok(false),
-    }
 }

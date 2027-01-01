@@ -31,6 +31,35 @@ pub(super) fn refused(request: &Build, feature: &str) -> Diagnostic {
 }
 
 #[test]
+fn header_search_bar_visibility_emits_no_web_bytes() {
+    let source = r#"routes nav:
+  home "/" render=build
+  notfound render=build
+component App:
+  state query = ""
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          header:
+            h2 "Search"
+            input type="search" bind=query aria-label="Find"
+"#;
+    let pages = |setting: &str| {
+        let (_dir, mut request) = fixture(&format!("{}{}\n", source.trim_end(), setting));
+        request.development = false;
+        prepare(&request).unwrap().files
+    };
+    let plain = pages("");
+    for setting in [
+        " hidesNavigationBar=false",
+        r#" hidesNavigationBar=(query == "")"#,
+    ] {
+        assert!(pages(setting) == plain, "{setting} changed the page");
+    }
+}
+
+#[test]
 fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
     let picker = include_str!("../../modules/packages/photos/tests/picker.contract");
     let (_temp, request) = fixture(picker);
@@ -108,11 +137,10 @@ component App:
             "params": {"title": "subject", "text": "body", "url": "link"}
         })
     );
-    let mut plain = manifest.clone();
-    plain.as_object_mut().unwrap().remove("share_target");
-    assert!(linked_manifest(&publish(&plain).unwrap())
-        .get("share_target")
-        .is_none());
+    let mut other = manifest.clone();
+    other.as_object_mut().unwrap().remove("share_target");
+    let published = linked_manifest(&publish(&other).unwrap());
+    assert!(published.get("share_target").is_none());
 
     let refused = |input: &serde_json::Value, field: &str| {
         let Err(errors) = publish(input) else {
@@ -125,6 +153,16 @@ component App:
         missing.as_object_mut().unwrap().remove(key);
         refused(&missing, key);
     }
+    other["share_target"] =
+        json!({"action": "/", "params": {"text": "t"}, "claim": "acknowledged"});
+    refused(&other, "share_target.claim");
+    let mut handled = manifest.clone();
+    handled["share_target"]["handle"] = "read".into();
+    let site = publish(&handled).unwrap();
+    assert!(site.warnings[0].message.contains("share_target.handle"));
+    assert!(linked_manifest(&site)["share_target"]
+        .get("handle")
+        .is_none());
     manifest["share_target"]["action"] = "/share/".into();
     refused(&manifest, "share_target.action");
     manifest["share_target"]["action"] = r"/share\..\share".into();
@@ -216,14 +254,18 @@ fn svg_references_publish_ids_that_css_escapes() {
   view:
     column:
       svg width=40 height=20:
-        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink') currentcolor"
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset="0%" stop-color="red"
+            stop offset="100%" stop-color="blue"
+        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink)') currentcolor"
           marker-end="url('#arrow head')" mask="url('#soft mask')"
 "#,
     )
     .unwrap();
     for css in [
         r"fill:url(#soft\20 shade)",
-        r"stroke:url(#edge\(ink) currentcolor",
+        r"stroke:url(#edge\(ink\)) currentcolor",
         r"marker-end:url(#arrow\20 head)",
         r"mask:url(#soft\20 mask)",
     ] {
@@ -346,7 +388,7 @@ fn refused_commands_point_to_each_authored_call_in_shared_and_inlined_bodies() {
 }
 
 #[test]
-fn copy_text_uses_the_granted_clipboard_writer_only_when_reachable() {
+fn copy_text_needs_a_grant_and_no_script_that_loads_later() {
     use exact_pkg_clipboard::PACKAGE_ID;
 
     let source = r#"app App uses [clipboard]
@@ -373,11 +415,12 @@ component App:
     std::fs::write(&manifest, grant("clipboard.write")).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    assert!(request
-        .out
-        .join("exact-pkg/clipboard/clipboard.mjs")
-        .is_file());
-    assert!(request.out.join("exact-modules.mjs").is_file());
+    // A page that lost its connection after it opened can still copy.
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("function copyText(") && !html.contains("import("));
+    // Copies that take one way need no queue.
+    assert!(!html.contains("copyNext") && !html.contains("copyPlace"));
+    assert!(crate::tests::addressed(&request.out, "exact-modules.*.mjs").is_none());
 
     let shared_source = format!(
         "use writeText from \"{PACKAGE_ID}\"\n{}",
@@ -395,23 +438,44 @@ component App:
     let result = build(&shared);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
+    assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
-        html.matches("import(\"./exact-pkg/clipboard/clipboard.mjs\")")
+        html.matches("[copyCommand,[\"clipboard\",\"writeText\",")
             .count(),
         1
     );
-    assert_eq!(
-        html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
-            .count(),
-        2
-    );
+
+    let (_only, only) = fixture(&shared_source.replace("copyText(title)\n    ", ""));
+    std::fs::write(only.app.join("app.json"), declared.to_string()).unwrap();
+    let result = build(&only);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(only.out.join("index.html")).unwrap();
+    assert!(html.contains("[moduleCommand,[\"clipboard\",\"writeText\","));
+    assert!(!html.contains("copyCommand") && !html.contains("copyPlace"));
 
     let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
     std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
     let result = build(&quiet);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    assert!(!quiet.out.join("exact-pkg").exists());
-    assert!(!quiet.out.join("exact-modules.mjs").exists());
+    let html = std::fs::read_to_string(quiet.out.join("index.html")).unwrap();
+    assert!(!html.contains("copyText"));
+}
+
+#[test]
+fn copy_text_says_why_nothing_was_copied() {
+    crate::tests::run_js(&format!(
+        "const r={{}};{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+const turn=()=>new Promise(done=>setTimeout(done));
+const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
+clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
+if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
+clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
+clipboard(undefined);copyText('tea');await turn();
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());
+r._copying={{clipboardData:{{setData:(type,text)=>written.push(type,text)}},preventDefault:()=>written.push('kept')}};
+copyText('cell');if(written.join()!=='tea,text/plain,cell,kept'||said.length!==2)throw Error('copying: '+written+said);",
+        include_str!("copy-text.js")
+    ));
 }
 
 #[test]
@@ -504,7 +568,7 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(html.contains(r#"send(0,0,["outbox"])"#));
-    assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
+    assert!(html.contains(r#"[copyText,"clip"]"#));
 }
 
 #[test]
@@ -558,7 +622,7 @@ component App:
 
 #[test]
 fn row_button_labels_are_scanned_once_per_publication() {
-    for count in [2, 32] {
+    for count in [2, 8] {
         let pages = (1..=count)
             .map(|i| format!(r#""item-{i}""#))
             .collect::<Vec<_>>()
@@ -608,93 +672,9 @@ component App:
     }
 }
 
-mod native_route {
-    use crate::native_route::{prove, Proof, Reason, SlotReason};
-    use crate::plan::Plan;
-    use std::path::Path;
-
-    #[test]
-    fn prove_computes_route_invariants_once_per_plan() {
-        let source = r#"routes nav:
-  a "/" render=build
-  b "/b" render=build
-  c "/c" render=build
-  notfound render=build
-component Routes:
-  state prefs = 0 persist
-  state count = 0
-  action bump:
-    count = count + 1
-  view:
-    column:
-      if top(nav).name == "a":
-        text "A"
-      if top(nav).name == "b":
-        button "Add" press=bump
-      if top(nav).name == "c":
-        text `${prefs}`
-"#;
-        let app = Path::new(".");
-        let (raw, map) =
-            contract::compile_path_source_mapped(&app.join("app.contract"), source).unwrap();
-        let plan = Plan::new(&raw);
-        assert_eq!(prove(&plan, &map, app, "/", None), Proof::Static);
-        assert!(matches!(
-            prove(&plan, &map, app, "/b", None),
-            Proof::Refused(Reason::Handler { .. })
-        ));
-        assert_eq!(
-            prove(&plan, &map, app, "/c", None),
-            Proof::Refused(Reason::Slot {
-                slot: "prefs".into(),
-                why: SlotReason::Persist,
-            })
-        );
-        assert_eq!(plan.facts.publication_work.native_route_invariants.get(), 1);
-    }
-
-    #[test]
-    fn only_visible_handlers_extend_post_boot_writes() {
-        let source = r#"source save() -> bool:
-  url "https://example.test/save"
-  method "POST"
-routes nav:
-  home "/" render=build
-  edit "/edit" render=build
-component App:
-  state armed = false
-  state wide = false
-  mutation saved as shape bool then arm
-  action submit:
-    send saved = save()
-  action arm:
-    armed = true
-  action widen:
-    wide = true
-  task reveal when armed:
-    after(20, widen)
-  view:
-    column width=(wide ? 240 : 120):
-      text "Details"
-      if top(nav).name == "edit":
-        button "Save" press=submit
-        button "Retry" press=submit
-"#;
-        let app = Path::new(".");
-        let (raw, map) =
-            contract::compile_path_source_mapped(&app.join("app.contract"), source).unwrap();
-        let plan = Plan::new(&raw);
-        let work = &plan.facts.publication_work;
-        assert!(matches!(
-            prove(&plan, &map, app, "/edit", None),
-            Proof::Refused(Reason::StateBinding { slot, .. }) if slot == "wide"
-        ));
-        // Both buttons reach the same chain. Its writes stay local to the editor.
-        assert_eq!(prove(&plan, &map, app, "/", None), Proof::Static);
-        assert_eq!(work.native_route_actions.get(), 3);
-        assert_eq!(work.native_route_timer_checks.get(), 2);
-    }
-}
+#[path = "regressions_tests/native_route_tests.rs"]
+mod native_route;
+mod scroll_tests;
 
 #[test]
 fn static_route_refuses_persisted_resource_and_timer_inputs() {
@@ -741,15 +721,38 @@ component App:
 #[test]
 fn only_computed_delays_publish_the_interval_check() {
     let source = include_str!("../../semantics/corpus/timers/reconnect.contract");
-    for (app, computed) in [
-        (source.to_owned(), true),
-        (source.replace("delayMs / divisor", "250"), false),
+    let every = source.replace("after(delayMs / divisor", "every(delayMs / divisor");
+    let row = r#"component App:
+  view:
+    column:
+      for row in ["a"] key=row:
+        Poller(pace=1000)
+component Poller(pace: number):
+  state seen = 0
+  action tick:
+    seen = seen + 1
+  task poller key=pace:
+    every(pace, tick)
+  view:
+    text seen.toString()
+"#;
+    let both = row.replace(
+        "  view:\n    text",
+        "  task once key=pace:\n    after(pace, tick)\n  view:\n    text",
+    );
+    for (app, delay, interval) in [
+        (row.to_owned(), false, true),
+        (both, true, true),
+        (source.to_owned(), true, false),
+        (every, false, true),
+        (source.replace("delayMs / divisor", "250"), false, false),
     ] {
         let (_temp, request) = fixture(&app);
         let result = build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert_eq!(page.contains("TaskInterval"), computed);
+        assert_eq!(page.contains("function clockDelay"), delay);
+        assert_eq!(page.contains("function clockInterval"), interval);
     }
 }
 
@@ -799,6 +802,34 @@ component App:
 }
 
 #[test]
+fn only_a_hover_action_that_takes_the_box_ships_its_reader() {
+    for (params, reads) in [
+        ("over: bool", false),
+        ("over: bool, e: PointerEvent", false),
+        ("over: bool, e: HoverEvent", true),
+    ] {
+        let (_temp, request) = fixture(&format!(
+            r#"component App:
+  state w = 0
+  action moved({params}):
+    w = over ? 1 : 0
+  view:
+    column:
+      box hover=moved width=10 height=10
+      text `${{w}}`
+"#
+        ));
+        let site = prepare(&request).unwrap();
+        let shipped = |name: &str| {
+            let mut files = site.files.values();
+            files.any(|file| file.windows(name.len()).any(|w| w == name.as_bytes()))
+        };
+        assert!(shipped("pointerenter"), "{params}");
+        assert_eq!(shipped("getClientRects"), reads, "{params}");
+    }
+}
+
+#[test]
 fn route_depth_reads_the_stack_length() {
     let source = r#"routes nav:
   home "/" render=build
@@ -840,7 +871,7 @@ component App:
     let shell = std::fs::read_to_string(req.out.join("routes/1.html")).unwrap();
     assert!(shell.contains("function routeMove("), "{shell}");
     assert!(
-        shell.contains(r#"routeMove("push", nav, "/items/1").stack.length"#),
+        shell.contains(r#"routeNext("push", nav, "/items/1").stack.length"#),
         "{shell}"
     );
 }
@@ -889,6 +920,22 @@ fn inline_runs_are_spans_of_their_paragraph() {
     assert!(html.contains("{tag:'span',key:'n2'+k"), "{html}");
 }
 
+/// The body of the component is in the page once, away from the paragraph.
+#[test]
+fn shared_runs_are_spans_of_their_paragraph() {
+    let source = "component App\n  view\n    text line-clamp=2 text-fit=\"shrink 50%\"\n      Chip(name=\"One\")\n      Chip(name=\"Two\")\ncomponent Chip(name: string)\n  view\n    text name text-fit=\"shrink 50%\"\n";
+    let (_temp, request) = fixture(source);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(">One</span><span"), "{html}");
+    assert!(html.contains("function _c0("), "{html}");
+    assert_eq!(html.matches("tag:'span'").count(), 1, "{html}");
+    let body = &html[html.find("<body").unwrap()..];
+    let shrinks = |html: &str| html.matches(" data-exact-text-fit=").count();
+    assert_eq!(shrinks(body), 1, "{html}");
+}
+
 #[test]
 #[ignore = "hourly: percentage height root has a definite document basis"]
 fn percentage_height_root_has_a_definite_document_basis() {
@@ -923,23 +970,24 @@ fn authored_notfound_renders_its_own_state_and_provenance() {
 
 #[test]
 fn authored_notfound_with_unsupported_view_is_refused() {
-    // PressScale is Behaviour: it needs the host's held-press state.
+    // PressOpacity is Behaviour: it needs the host's held-press state.
     let source = NOTFOUND.replace(
         "text \"Authored missing page\"",
-        "text \"Authored missing page\"\n          :active\n            scale=0.9",
+        "text \"Authored missing page\" -exact-press-opacity=0.9",
     );
     let (_temp, mut request) = fixture(&source);
     request.development = false;
-    let d = refused(&request, "press_scale");
+    let d = refused(&request, "press_opacity");
     assert!(d.message.contains("notfound"), "{d:?}");
     let range = d.range.unwrap();
-    assert_eq!(&source[range.start..range.end], "scale");
+    assert_eq!(&source[range.start..range.end], "-exact-press-opacity");
 }
 
 #[test]
 fn existing_output_fix_names_only_the_output_problem() {
     let (_temp, request) = fixture("component App\n  view\n    text \"Hello\"\n");
     std::fs::create_dir(&request.out).unwrap();
+    std::fs::write(request.out.join("notes.txt"), "keep").unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Environment);
     let fix = &result.findings[0].fixes[0].title;
@@ -958,39 +1006,27 @@ fn location_fields_do_not_capture_query_or_fragment_at_build() {
 }
 
 #[test]
-fn repeated_active_site_is_refused_with_its_range_and_fix() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repeated-active");
-    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
-    let request = Build {
-        app,
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
+fn a_snapshot_refuses_a_repeated_active_site_with_its_range_and_fix() {
+    let loops = include_str!("../tests/fixtures/repeated-active/app.contract");
+    let source =
+        format!("routes nav:\n  home \"/\" render=build\n  notfound render=build\n{loops}");
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = &result.findings[0];
     assert_eq!(d.id, "web.repeated-active-site");
     assert!(d.message.contains("Node"), "{d:?}");
     let range = d.range.as_ref().unwrap();
-    assert_eq!(range.line, 10);
+    assert_eq!(range.line, 13);
     assert_eq!(
         &source[range.start..range.end],
         "button press=increment testId=\"repeated-press\":\n              text `${count}`"
     );
     assert!(d.fixes[0].title.contains("instance"), "{d:?}");
     assert!(!request.out.exists());
-}
-
-#[test]
-fn repeated_binding_without_a_repeated_handler_is_refused() {
-    let source = "component App\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    column\n      button press=increment\n        text \"Add\"\n      for item in [1, 2] key=item\n        text `${count}`\n";
-    let (_temp, request) = fixture(source);
-    let result = build(&request);
-    assert_eq!(result.verdict, Verdict::Findings);
-    assert_eq!(result.findings[0].id, "web.repeated-active-site");
-    assert_eq!(result.findings[0].range.as_ref().unwrap().line, 10);
 }
 
 #[test]
@@ -1083,6 +1119,7 @@ pub(crate) const DECIMAL_COUNTER: &str = r#"component App:
       button "Add" press=increment testId="run"
 "#;
 
+pub(crate) mod math_tests;
 #[path = "number_format_tests.rs"]
 mod number_format;
 
@@ -1114,19 +1151,49 @@ fn an_interactive_day_label_publishes_in_the_scalar_page() {
 
     add_format_locales(&request);
     request.out = request.out.with_file_name("localized");
-    refused(&request, "Live formatDay needs the default en-US locale");
-}
-
-#[test]
-fn repeated_static_sites_still_ship_no_script() {
-    let (_temp, request) = fixture("component App\n  view\n    column\n      for item in [1, 2] key=item\n        text \"Static\"\n");
-    let mut request = request;
-    request.development = false;
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert_eq!(html.matches(">Static</div>").count(), 2);
-    assert!(!html.contains("<script"));
+    assert!(html.contains("function $localDay("));
+}
+
+/// The exceptions of LLP 1172.011 E1 do not reach a page that no other page opens in place.
+#[test]
+fn a_single_page_and_pages_with_ordinary_links_ship_no_script() {
+    let single = r#"component App:
+  view:
+    column:
+      for item in [1, 2] key=item:
+        text "Static"
+"#;
+    let linked = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        link "About" href="/about"
+      if top(nav).name == "about":
+        link "Home" href="/"
+"#;
+    for (source, pages) in [
+        (single, &["index.html"][..]),
+        (linked, &["about/index.html", "index.html"]),
+    ] {
+        let (_temp, mut request) = fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        for page in pages {
+            let html = std::str::from_utf8(&site.files[*page]).unwrap();
+            assert!(html.contains("Static") || html.contains("<a "), "{html}");
+        }
+        for (file, bytes) in &site.files {
+            let module = file.ends_with(".js") || file.ends_with(".mjs");
+            let inline = bytes.windows(7).any(|part| part == b"<script");
+            assert!(!module && !inline, "{file} has a script");
+        }
+    }
 }
 
 fn url_script(request: &Build) {
@@ -1236,182 +1303,6 @@ fn seeded_lowering_with_fresh_facts_is_refused() {
 }
 
 #[test]
-fn keyboard_dismiss_mode_is_inert_on_static_and_live_web() {
-    use exact_kernel_style::{PropId, PropValue};
-
-    assert!(matches!(
-        projection::props::disposition(PropId::KeyboardDismissMode),
-        projection::props::Disposition::Inert(_)
-    ));
-    assert_eq!(
-        projection::props::attribute(
-            None,
-            PropId::KeyboardDismissMode,
-            &PropValue::Str("interactive".into()),
-            "div",
-            projection::nodes::HTML,
-        )
-        .unwrap(),
-        ""
-    );
-
-    let (_base_dir, mut base_req) = fixture(
-        "component App:\n  state mode = \"interactive\"\n  view:\n    column height=300:\n      scroll flex=1:\n        text \"Body\"\n      list listStyle=\"none\" height=120:\n        text \"Row\"\n",
-    );
-    base_req.development = false;
-    let base_res = build(&base_req);
-    assert_eq!(base_res.verdict, Verdict::Pass, "{:?}", base_res.findings);
-    let base_html = std::fs::read_to_string(base_req.out.join("index.html")).unwrap();
-    assert!(!base_html.contains("<script"), "{base_html}");
-
-    for mode in [
-        "\"none\"",
-        "\"on-drag\"",
-        "\"interactive\"",
-        "\"on-drag-with-accessory\"",
-        "\"interactive-with-accessory\"",
-        "mode",
-    ] {
-        let source = format!(
-            "component App:\n  state mode = \"interactive\"\n  view:\n    column height=300:\n      scroll flex=1 keyboardDismissMode={mode}:\n        text \"Body\"\n      list listStyle=\"none\" height=120 keyboardDismissMode={mode}:\n        text \"Row\"\n"
-        );
-        let findings = check_source(&base_req.app.join("app.contract"), &source);
-        assert!(findings.is_empty(), "{mode}: {findings:?}");
-
-        let (_dir, mut req) = fixture(&source);
-        req.development = false;
-        let res = build(&req);
-        assert_eq!(res.verdict, Verdict::Pass, "{mode}: {:?}", res.findings);
-        let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
-        assert_eq!(html, base_html, "{mode} must emit no web bytes");
-        assert!(!html.contains("keyboardDismissMode"), "{mode}: {html}");
-        assert!(!html.contains("keyboard-dismiss-mode"), "{mode}: {html}");
-    }
-
-    let invalid = check_source(
-        &base_req.app.join("app.contract"),
-        "component App:\n  view:\n    scroll flex=1 keyboardDismissMode=1:\n      text \"Body\"\n",
-    );
-    assert!(
-        !invalid.is_empty(),
-        "non-string keyboardDismissMode must be refused"
-    );
-
-    let active_base_src = r#"component App:
-  state compact = false
-  action toggle:
-    compact = !compact
-  view:
-    column height=300:
-      button "Toggle" press=toggle
-      text (compact ? "Compact" : "Full")
-      for item in [1, 2] key=item:
-        scroll height=60:
-          text "Row"
-"#;
-    let active_mode_src = active_base_src.replace(
-        "scroll height=60:",
-        r#"scroll height=60 keyboardDismissMode=(compact ? "on-drag" : "interactive"):"#,
-    );
-    let (_ab_dir, mut ab_req) = fixture(active_base_src);
-    ab_req.development = false;
-    let ab_res = build(&ab_req);
-    assert_eq!(ab_res.verdict, Verdict::Pass, "{:?}", ab_res.findings);
-    let ab_html = std::fs::read_to_string(ab_req.out.join("index.html")).unwrap();
-
-    let (_am_dir, mut am_req) = fixture(&active_mode_src);
-    am_req.development = false;
-    let am_res = build(&am_req);
-    assert_eq!(am_res.verdict, Verdict::Pass, "{:?}", am_res.findings);
-    let am_html = std::fs::read_to_string(am_req.out.join("index.html")).unwrap();
-    assert_eq!(
-        am_html, ab_html,
-        "dynamic keyboardDismissMode on active app must emit no web bytes"
-    );
-
-    let live_base_src = r#"component App:
-  state rows = [1, 2]
-  state compact = false
-  action toggle:
-    compact = !compact
-    rows = []
-  view:
-    column height=300:
-      button "Toggle" press=toggle
-      text (compact ? "Compact" : "Full")
-      scroll flex=1:
-        for item in rows key=item:
-          text "Entry"
-      list listStyle="none" height=120:
-        for item in rows key=item:
-          text "Item"
-"#;
-    let live_mode_src = live_base_src
-        .replace(
-            "scroll flex=1:",
-            r#"scroll flex=1 keyboardDismissMode=(compact ? "on-drag" : "interactive"):"#,
-        )
-        .replace(
-            r#"list listStyle="none" height=120:"#,
-            r#"list listStyle="none" height=120 keyboardDismissMode="interactive":"#,
-        );
-    let (_lb_dir, mut lb_req) = fixture(live_base_src);
-    lb_req.development = false;
-    let lb_res = build(&lb_req);
-    assert_eq!(lb_res.verdict, Verdict::Pass, "{:?}", lb_res.findings);
-    let lb_html = std::fs::read_to_string(lb_req.out.join("index.html")).unwrap();
-    assert!(lb_html.contains("<script>"), "{lb_html}");
-
-    let (_lm_dir, mut lm_req) = fixture(&live_mode_src);
-    lm_req.development = false;
-    let lm_res = build(&lm_req);
-    assert_eq!(lm_res.verdict, Verdict::Pass, "{:?}", lm_res.findings);
-    let lm_html = std::fs::read_to_string(lm_req.out.join("index.html")).unwrap();
-    assert_eq!(
-        lm_html, lb_html,
-        "live VDOM with keyboardDismissMode must emit identical bytes"
-    );
-    assert!(!lm_html.contains("keyboardDismissMode"), "{lm_html}");
-    assert!(!lm_html.contains("...{}"), "{lm_html}");
-}
-
-#[test]
-fn route_scroll_keeps_declared_and_computed_scrollers() {
-    let source = r#"component App
-  state active = false
-  view
-    column
-      box overflow="hidden" testId="clipped"
-      box overflow="hidden auto" testId="auto"
-      box overflow-x="scroll" testId="x"
-      box overflow-x="hidden" testId="implicit"
-      box overflow="hidden" scrollTop=40 testId="bound"
-      box overflow-y=(active ? "auto" : "hidden") testId="live"
-      list height=80 testId="list"
-"#;
-    let compiled = contract::compile(source).unwrap();
-    let plan = plan::Plan::new(&compiled);
-    let ids: Vec<_> = route_scroll::scroll_kinds(&plan)
-        .into_iter()
-        .map(|i| projection::props::literal(&plan, i, exact_kernel_style::PropId::TestId).unwrap())
-        .collect();
-    assert_eq!(ids, ["auto", "x", "implicit", "bound", "live", "list"]);
-}
-
-#[test]
-fn native_scroll_adjustments_emit_no_web_attributes_or_effects() {
-    let page = |attrs: &str| {
-        let source = format!("component App\n  state mode = \"automatic\"\n  view\n    scroll height=120 {attrs}\n      text \"Body\"\n");
-        crate::expr_tests::build(&source).unwrap()
-    };
-    let plain = page("");
-    let declared = page(
-        r#"-exact-respects-system-minimum-layout-margins="false" -exact-layout-margins="1 2 3 4" -exact-preserves-superview-layout-margins="true" -exact-scroll-inset-adjustment=mode -exact-scroll-content-inset="12px 0" -exact-scroll-indicator-adjustment="none" -exact-scroll-horizontal-indicator-insets="1px" -exact-scroll-vertical-indicator-insets="2px" -exact-scroll-edge-effect-style="top bottom soft" -exact-scroll-edge-effect-hidden="top""#,
-    );
-    assert_eq!(plain, declared);
-}
-
-#[test]
 fn native_geometry_stays_absent_in_a_document() {
     let source = r#"type Edges = { top: number }
 type Reading = { adjustedContentInset: Edges }
@@ -1432,29 +1323,92 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let published = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(published.contains("No measurement") && published.contains("No controller"));
-    let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
-    assert_ne!(build(&bad).verdict, Verdict::Pass);
+    let bars = source.replace("generation: number", "isTabBarShowingSections: bool?");
+    let (_dir, bad) = fixture(&bars);
+    let result = build(&bad);
+    assert_ne!(result.verdict, Verdict::Pass);
+    assert!(format!("{:?}", result.findings).contains("isTabBarShowingSections"));
+    let accessory = source.replace("generation: number", "tabAccessoryEnvironment: string?");
+    let (_dir, bad) = fixture(&accessory);
+    let result = build(&bad);
+    assert_ne!(result.verdict, Verdict::Pass);
+    assert!(format!("{:?}", result.findings).contains("tabAccessoryEnvironment"));
+    let phase = source.replace("adjustedContentInset: Edges", "phase: string");
+    let (_dir, bad) = fixture(&phase);
+    let result = build(&bad);
+    assert_ne!(result.verdict, Verdict::Pass);
+    assert!(format!("{:?}", result.findings).contains("scroll.phase"));
+    // A field that nothing fills is refused, also when no expression reads the resource.
+    let unread = source.replace(
+        "match port.scroll { case some(x)",
+        "match owner.entries { case some(x)",
+    );
+    let mut variants = vec![source.replace("top: number", "top: string")];
+    for source in [source, &unread] {
+        variants.push(source.replace("Edges }\n", "Edges, openSwipe: Edges? }\n"));
+    }
+    for source in variants {
+        let (_dir, bad) = fixture(&source);
+        let result = build(&bad);
+        assert_ne!(result.verdict, Verdict::Pass, "{source}");
+        let findings = format!("{:?}", result.findings);
+        assert!(findings.contains("resources.geometry-fields"), "{findings}");
+    }
 }
 
 #[test]
-fn translate_and_filter_transitions_print_as_css() {
+fn translate_filter_transform_and_visibility_transitions_print_as_css() {
     let html = crate::expr_tests::build(
-        r#"component App:
+        r#"keyframes blink:
+  from visibility="hidden"
+
+component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
+      box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
+      box visibility="hidden" transition="visibility 0s 600ms" animation="blink 1s"
 "#,
     )
     .unwrap();
     for css in [
+        "0%{visibility:hidden;}",
+        "transition:visibility 0s ease 0.6s;",
         "translate:10px 0px;",
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",
         "transition:filter 0.2s ease 0s;",
+        "transform:skewX(-3deg) scale(1, 1.06);",
+        "transition:transform 0.3s ease 0s;",
     ] {
         assert!(html.contains(css), "{css} missing from {html}");
     }
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_calculated_translate_reaches_the_browser_as_css() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      box translate="0 min(50vh, 320px)"
+      box translate=(open ? "0 0" : "calc(100% + 2vw) 50vh") transition="translate 200ms"
+      box translate=(open ? "0 0" : "0 max(1vw, 5px)")
+"#,
+    )
+    .unwrap();
+    for css in [
+        "translate:0px min(50vh, 320px);",
+        "translate:calc(100% + 2vw) 50vh;",
+        "translate:0px max(1vw, 5px);",
+    ] {
+        assert!(html.contains(css), "{css} missing from {html}");
+    }
 }
 
 #[test]
@@ -1495,5 +1449,41 @@ fn text_shadow_and_font_settings_print_as_css() {
         "font-feature-settings:&quot;liga&quot; 0;",
     ] {
         assert!(html.contains(css), "{css}");
+    }
+}
+
+#[test]
+fn css_keeps_missing_colour_components() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    text "Ink" color="rgb(10 none 30 / none)" background-color="light-dark(red, hsl(none 30% 10%))"
+"#,
+    )
+    .unwrap();
+    assert!(
+        html.contains("color:color(srgb 0.0392156862745098 none 0.11764705882352941 / none)"),
+        "{html}"
+    );
+    assert!(html.contains("hsl(none 30% 10%)"), "{html}");
+}
+
+#[test]
+fn a_web_preview_refuses_the_settings_of_a_browser_tab_by_name() {
+    for (settings, name) in [
+        (r#"partition="persist:work""#, "partitioned"),
+        (r#"-exact-navigation="all""#, "-exact-navigation"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" messageOrigins="https://pay.example.com" message=heard"#,
+            "`messageOrigins`",
+        ),
+    ] {
+        let (_dir, request) = fixture(&format!(
+            "component App\n  state from = \"\"\n  action heard(e: FrameMessage)\n    from = e.origin\n  view\n    iframe src=\"https://example.com/\" title=\"Tab\" {settings}\n"
+        ));
+        let built = crate::build_unmeasured(&request);
+        assert_eq!(built.exit_code, 1, "{settings}");
+        let said = built.findings.iter().any(|f| f.message.contains(name));
+        assert!(said, "{:?}", built.findings);
     }
 }

@@ -1,14 +1,20 @@
 use crate::api::{Op, TestOrientation};
 use exact_engine_api::{Arrival, SafeAreaInsets, SegmentRect, Verdict, Viewport, ViewportFold};
+use std::path::PathBuf;
 
 pub(crate) enum Between {
     Call {
         op: Op,
         edit: Option<String>,
-        source: Option<SourceEdit>,
+        /// The file that a style edit wrote, and where.
+        source: Option<(PathBuf, SourceEdit)>,
     },
     Resize(Op, Option<Arrival>),
     ResetPresentation,
+    /// The data source woke, and its mounted resources were read again.
+    Reread,
+    /// A sign-in or a sign-out was answered, and the account was read again.
+    RereadAccount,
 }
 
 pub(crate) enum SourceEdit {
@@ -20,14 +26,21 @@ impl Between {
     pub(crate) fn call(&self) -> Option<&Op> {
         match self {
             Self::Call { op, .. } | Self::Resize(op, _) => Some(op),
-            Self::ResetPresentation => None,
+            Self::ResetPresentation | Self::Reread | Self::RereadAccount => None,
+        }
+    }
+
+    pub(super) fn source(&self) -> Option<&(PathBuf, SourceEdit)> {
+        match self {
+            Self::Call { source, .. } => source.as_ref(),
+            _ => None,
         }
     }
 
     pub(super) fn edit(&self) -> Option<&str> {
         match self {
             Self::Call { edit, .. } => edit.as_deref(),
-            Self::Resize(..) | Self::ResetPresentation => None,
+            Self::Resize(..) | Self::ResetPresentation | Self::Reread | Self::RereadAccount => None,
         }
     }
 }
@@ -40,8 +53,12 @@ pub(super) fn resize(
     match *op {
         Op::Resize(size) => engine.resize_recorded(size, at),
         Op::TestViewport(size, edges, folded, hinge, orientation) => {
-            let mut sample = engine.read_engine().viewport_sample();
-            if !folded && edges.is_none() && sample.fold.posture == 0 {
+            let read = engine.read_engine();
+            let mut sample = read.viewport_sample();
+            let plan = read.plan();
+            let turns =
+                (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
+            if !folded && edges.is_none() && sample.fold.posture == 0 && !turns {
                 return engine.resize_recorded(size, at);
             }
             sample.width = size.width;
@@ -54,6 +71,11 @@ pub(super) fn resize(
                     bottom,
                     left,
                 };
+            }
+            if turns {
+                // A test turns a phone, whose display is naturally portrait.
+                sample.preferences = sample.preferences & !exact_plan::orientation::SCREEN
+                    | exact_plan::orientation::screen(orientation as u32, false);
             }
             sample.fold = if folded {
                 duo_fold(size, hinge, orientation)

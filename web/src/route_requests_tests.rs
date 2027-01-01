@@ -5,12 +5,12 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
     let template = include_str!("mutation.js");
     for anchor in [
         "/*request.factory*/",
-        "/*request.encode*/",
         "/*request.transport*/",
         "/*request.startup*/",
         "/*request.grant*/",
         "/*request.send*/",
         "/*request.decode*/",
+        "/*request.limit*/",
         "/*request.retire*/",
     ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {
@@ -25,9 +25,16 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         }
     }
     let template = include_str!("request-transport.js");
-    for anchor in ["/*reply{*/", "/*keep-headers{*/", "/*}else{*/"] {
+    for anchor in [
+        "/*reply{*/",
+        "/*keep-headers{*/",
+        "/*picture{*/",
+        "/*request.received*/",
+        "/*}else{*/",
+    ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {
-            assert!(response_body(&template.replacen(anchor, &seed, 1), true, false).is_err());
+            let seeded = template.replacen(anchor, &seed, 1);
+            assert!(response_body(&seeded, true, false, [false; 2], None).is_err());
         }
     }
     let template = include_str!("route-request-launch.js");
@@ -36,8 +43,11 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         ("/*work{*/", "/*work{*//*work{*/"),
         ("/*args{*/", ""),
         ("/*settle{*/", ""),
+        ("/*sent{*/", ""),
     ] {
-        assert!(launch_template(&template.replacen(marker, seed, 1), true, true, true).is_err());
+        assert!(
+            launch_template(&template.replacen(marker, seed, 1), true, true, true, true).is_err()
+        );
     }
 }
 
@@ -45,7 +55,12 @@ fn gates_close_on_the_other_route(at: impl Fn(&Term, &str) -> Option<Value>) -> 
     let source = include_str!("../tests/route-requests/route-gate.contract");
     let original = r#"route.name == "detail" && query != "mute""#;
     assert_eq!(source.matches(original).count(), 1);
-    for gate in [original, r#"query != "mute" && route.name == "detail""#] {
+    for gate in [
+        original,
+        r#"query != "mute" && route.name == "detail""#,
+        // The earlier plan shape repeats the left side on the short arm.
+        r#"(query != "mute" ? route.name == "detail" : query != "mute")"#,
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app.contract");
         std::fs::write(&app, source.replace(original, gate)).unwrap();
@@ -164,6 +179,61 @@ component App:
     }
 }
 
+/// A window is named by the page's address with its identity queries. The launch script holds the
+/// URL reader, so it hands the page the decoder that the name needs.
+#[test]
+fn an_early_request_hands_over_the_decoder_of_a_window_key() {
+    let source = r#"routes nav
+  notes "/" NotesList
+  note "/notes/:id: uint" ?rev: string = "" identity NoteDetail window=reuse
+  notfound NotFound
+type Item = { title: string }
+source items() -> Item[]:
+  url "https://requests.example/items"
+component App
+  resource rows = items() when top(nav).name == "notes" as shape Item[] else empty()
+  view
+    main
+      text `${rows.length}`
+      outlet
+component NotesList
+  action second
+    openWindow("/notes/7?rev=b")
+  view
+    button press=second
+      text "Second"
+component NoteDetail
+  props
+    id: number
+    rev: string
+  view
+    text `Note ${id} ${rev}`
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    for (source, decodes) in [
+        (source.to_owned(), true),
+        (source.replace(" identity NoteDetail", " NoteDetail"), false),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        for development in [false, true] {
+            request.development = development;
+            request.out = request.out.with_file_name(format!("site-{development}"));
+            let result = crate::build(&request);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            assert!(html.contains("<script data-exact-route-requests>"));
+            let has = |text| html.contains(text);
+            assert_eq!(has(".exactLaunch={urlDecode,"), decodes);
+            assert_eq!(has("const {urlDecode,routeRows,"), decodes);
+            assert_eq!(has("map.set(urlDecode("), decodes);
+        }
+    }
+}
+
 /// `route.params.id == route.params.slug` at `/items/:id`, where `slug` is unbound and so "":
 /// the route's own `id` is never empty, so the comparison is false there.
 #[test]
@@ -181,6 +251,7 @@ fn second_route_places(own: Own) {
         parent: None,
         tab: false,
         notfound,
+        peer: false,
         allowed_values: None,
     };
     let table = exact_route::Table {
@@ -219,6 +290,7 @@ fn an_or_gate_is_open_on_its_route(
     for gate in [
         r#"query == "a" || route.name == "detail""#,
         r#"route.name == "detail" || query == "a""#,
+        r#"(!(query == "a") ? route.name == "detail" : query == "a")"#,
     ] {
         let source = source.replace(original, gate);
         let (temp, mut request) = crate::regressions_tests::fixture(&source);
@@ -253,7 +325,7 @@ fn an_or_gate_is_open_on_its_route(
         }
         drop(temp);
     }
-    assert_eq!(published, 2, "one launch script per order");
+    assert_eq!(published, 3, "one launch script per gate");
     Ok(())
 }
 
@@ -333,35 +405,98 @@ fn cold_transport_selection_agrees_across_publication_modes_at_the_boundary() {
     }
 }
 
-#[test]
-fn cold_split_keyed_and_typed_param_sources_emit_launch_sets() {
-    // 1. Cold split region (`plan.facts.cold_region.is_some()`): launch set still emits.
-    let cold_source = r#"routes nav:
+fn detail(declarations: &str, list: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"routes nav:
   tab list "/":
     detail "/items/:id" render=request
   tab other "/other"
-type Reply = {
+type Reply = {{
   value: string,
-}
-source item(id: string) -> Reply:
-  url "https://requests.example/api/item/{id}"
-component App:
-  derive route = top(nav)
-  resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()
+}}
+{declarations}
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${route.id}` navigate=follow:
+    main navigationKey=`${{route.id}}` navigate=follow:
       for tab in nav.tabs key=tab.name:
         for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "list":
+          column navigationKey=`${{visit.id}}`:
+{list}            if visit.name == "detail":
+              text answer.value
+"#
+    ))
+    .unwrap()
+}
+
+fn typed_detail(args: &str) -> exact_plan::Plan {
+    let app = format!(
+        r#"source item(id: number, active: bool) -> Reply:
+  url "https://requests.example/api/item/{{id}}?active={{active}}"
+component App:
+  derive route = top(nav)
+  resource answer = item({args}) when route.name == "detail" as shape Reply else empty()"#
+    );
+    detail(&app, "")
+}
+
+#[track_caller]
+fn assert_launch(plan: &Plan, path: &str, args: &str) {
+    let runner = crate::projection::boot(exact_plan::Plan::clone(plan), path).unwrap();
+    let set = LaunchSet::<String>::derive(plan);
+    let html = document(plan, &runner, &set, false, false).unwrap().html;
+    assert!(
+        html.contains("<script data-exact-route-requests>"),
+        "{path}: {html}"
+    );
+    assert!(
+        html.contains(&format!("start(0,0,[{args}])")),
+        "{path}: {html}"
+    );
+}
+
+#[test]
+fn an_early_request_sends_an_empty_string_for_another_routes_parameter() {
+    let compiled = detail(
+        r#"source item(id: string) -> Reply:
+  url "https://requests.example/api/item?id={id}"
+component App:
+  derive route = top(nav)
+  resource answer = item(route.params.id) when route.name == "list" as shape Reply else empty()"#,
+        "",
+    );
+    let plan = Plan::new(&compiled);
+    let runner = crate::projection::boot(compiled.clone(), "/").unwrap();
+    let launch = document(&plan, &runner, &LaunchSet::derive(&plan), false, false).unwrap();
+    let script = launch
+        .html
+        .strip_prefix("<script data-exact-route-requests>")
+        .unwrap()
+        .strip_suffix("</script>")
+        .unwrap();
+    let sent = crate::tests::run_js(&format!(
+        r#"const location=new URL("https://app.example/"),document={{body:{{}},currentScript:{{}}}};
+globalThis.navigation={{currentEntry:{{getState:()=>null}}}};
+const addEventListener=()=>{{}},fetch=url=>{{console.log(url);return new Promise(()=>{{}})}};
+{script}"#
+    ));
+    assert_eq!(
+        String::from_utf8(sent).unwrap(),
+        "https://requests.example/api/item?id=\n"
+    );
+}
+
+#[test]
+fn cold_split_keyed_and_typed_param_sources_emit_launch_sets() {
+    let list = r#"            if visit.name == "list":
               link href="/items/7":
                 text "Open"
-            if visit.name == "detail":
-              text answer.value
 "#;
-    let compiled = contract::compile(cold_source).unwrap();
+    let item = r#"source item(id: string) -> Reply:
+  url "https://requests.example/api/item/{id}""#;
+    let answer = r#"  derive route = top(nav)
+  resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()"#;
+    let compiled = detail(&format!("{item}\ncomponent App:\n{answer}"), list);
     let mut plan = Plan::new(&compiled);
     plan.facts.cold_region = Some(crate::plan::ColdRegion {
         prelude: String::new(),
@@ -369,61 +504,21 @@ component App:
         has_url: true,
         slots: Vec::new(),
     });
-    let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
-    let set = LaunchSet::<String>::derive(&plan);
-    let launched = document(&plan, &runner, &set, false).unwrap();
-    assert!(
-        launched.html.contains("<script data-exact-route-requests>")
-            && launched.html.contains("start(0,0,[routeTop()[4][0]])"),
-        "cold split region must emit launch script: {}",
-        launched.html
-    );
+    assert_launch(&plan, "/items/7", "routeTop()[4][0]");
 
-    // 2. Plan with keyed (`each`) source alongside root resource: root resource launches early
-    //    and wire_transport resolves the declared family index for keyed resource promotion.
-    let keyed_source = r#"routes nav:
-  tab list "/":
-    detail "/items/:id" render=request
-  tab other "/other"
-type Reply = {
-  value: string,
-}
-source item(id: string) -> Reply:
-  url "https://requests.example/api/item/{id}"
+    let app = format!(
+        r#"{item}
 source tag(name: string) -> Reply:
-  url "https://requests.example/api/tag/{name}"
+  url "https://requests.example/api/tag/{{name}}"
 component App:
   state tagKeys = ["a", "b"]
-  derive route = top(nav)
-  resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()
-  resource tags = tag(k) for k in tagKeys as shape Reply
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${route.id}` navigate=follow:
-      for tab in nav.tabs key=tab.name:
-        for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "detail":
-              text answer.value
-"#;
-    let compiled_keyed = contract::compile(keyed_source).unwrap();
-    let plan_keyed = Plan::new(&compiled_keyed);
-    assert!(sources::keyed(&plan_keyed));
-    let runner_keyed =
-        crate::projection::boot(exact_plan::Plan::clone(&compiled_keyed), "/items/9").unwrap();
-    let set_keyed = LaunchSet::<String>::derive(&plan_keyed);
-    let launched_keyed = document(&plan_keyed, &runner_keyed, &set_keyed, false).unwrap();
-    assert!(
-        launched_keyed
-            .html
-            .contains("<script data-exact-route-requests>")
-            && launched_keyed
-                .html
-                .contains("start(0,0,[routeTop()[4][0]])"),
-        "keyed source plan must still launch root resource: {}",
-        launched_keyed.html
+{answer}
+  resource tags = tag(k) for k in tagKeys as shape Reply"#
     );
+    let keyed = detail(&app, "");
+    let plan = Plan::new(&keyed);
+    assert!(sources::keyed(&plan));
+    assert_launch(&plan, "/items/9", "routeTop()[4][0]");
     for (keyed, mutations) in [(false, true), (false, false), (true, true), (true, false)] {
         let wired = wire_transport(
             include_str!("mutation.js"),
@@ -445,44 +540,23 @@ component App:
         assert_eq!(wired.contains("origins[entry.source]"), mutations);
     }
 
-    // 3. Typed `SafeUint`/`SafeInt`/`Number` and `Bool` source parameters emit launch scripts
-    //    with type-matching coercions (`Number(...)` / `(...)==='true'`).
-    let typed_source = r#"routes nav:
-  tab list "/":
-    detail "/items/:id" render=request
-  tab other "/other"
-type Reply = {
-  value: string,
-}
-source item(id: number, active: bool) -> Reply:
-  url "https://requests.example/api/item/{id}?active={active}"
-component App:
-  derive route = top(nav)
-  resource answer = item(42, true) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${route.id}` navigate=follow:
-      for tab in nav.tabs key=tab.name:
-        for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "detail":
-              text answer.value
-"#;
-    let compiled_typed = contract::compile(typed_source).unwrap();
-    let plan_typed = Plan::new(&compiled_typed);
-    let runner_typed =
-        crate::projection::boot(exact_plan::Plan::clone(&compiled_typed), "/items/42").unwrap();
-    let set_typed = LaunchSet::<String>::derive(&plan_typed);
-    let launched_typed = document(&plan_typed, &runner_typed, &set_typed, false).unwrap();
-    assert!(
-        launched_typed
-            .html
-            .contains("<script data-exact-route-requests>")
-            && launched_typed.html.contains("start(0,0,[42,true])"),
-        "typed number/bool source params must emit launch script: {}",
-        launched_typed.html
+    assert_launch(
+        &Plan::new(&typed_detail("42, true")),
+        "/items/42",
+        "42,true",
     );
+    // Both ways of a boolean choice are already booleans, not the text of a parameter.
+    for (active, yes, no) in [
+        (r#"route.params.id == "42" || false"#, true, false),
+        (r#"route.params.id == "42" && true"#, true, false),
+        (r#"route.params.id == "42" ? false : true"#, false, true),
+    ] {
+        assert_launch(
+            &Plan::new(&typed_detail(&format!("42, {active}"))),
+            "/items/42",
+            &format!(r#"42,((routeTop()[4][0]==="42")?{yes}:{no})"#),
+        );
+    }
     assert_eq!(
         js_for_kind(&Term::Param(0), TypeKind::Number),
         "Number(routeTop()[4][0])"
@@ -495,37 +569,16 @@ component App:
         js_for_kind(&Term::Param(2), TypeKind::String),
         "routeTop()[4][2]"
     );
+    assert_eq!(js(&Term::Literal(Value::Number(-1e300))), "(-1e+300)");
 }
 
 #[test]
 fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_kinds() {
-    let source = r#"routes nav:
-  tab list "/":
-    detail "/items/:id" render=request
-  tab other "/other"
-type Reply = {
-  value: string,
-}
-source item(id: number, active: bool) -> Reply:
-  url "https://requests.example/api/item/{id}?active={active}"
-component App:
-  derive route = top(nav)
-  resource answer = item(7, false) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${route.id}` navigate=follow:
-      for tab in nav.tabs key=tab.name:
-        for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "detail":
-              text answer.value
-"#;
-    let compiled = contract::compile(source).unwrap();
+    let compiled = typed_detail("7, false");
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
     assert!(
-        !document(&Plan::new(&compiled), &runner, &set, false)
+        !document(&Plan::new(&compiled), &runner, &set, false, false)
             .unwrap()
             .html
             .is_empty(),
@@ -545,7 +598,7 @@ component App:
     let param_idx = mutated.sources[0].params.start as usize;
     mutated.source_params[param_idx].ty = exact_plan::TypesId(list_ty_idx);
     let plan_mutated = Plan::new(&mutated);
-    let launched = document(&plan_mutated, &runner, &set, false).unwrap();
+    let launched = document(&plan_mutated, &runner, &set, false, false).unwrap();
     assert!(
         launched.html.is_empty(),
         "seeded non-scalar source parameter must still bail out: {}",
@@ -559,7 +612,7 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (compiled, _) = contract::compile_path_mapped(std::path::Path::new(shop)).unwrap();
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
-    let launched = document(&Plan::new(&compiled), &runner, &set, false).unwrap();
+    let launched = document(&Plan::new(&compiled), &runner, &set, false, false).unwrap();
     assert!(
         launched.html.contains("data-exact-route-requests")
             && launched.html.contains("https://shop.example/api")
@@ -578,7 +631,14 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (hello_plan, _) = contract::compile_path_mapped(std::path::Path::new(hello)).unwrap();
     let hello_runner = crate::projection::boot(exact_plan::Plan::clone(&hello_plan), "/").unwrap();
     let hello_set = LaunchSet::<String>::derive(&hello_plan);
-    let hello_launch = document(&Plan::new(&hello_plan), &hello_runner, &hello_set, false).unwrap();
+    let hello_launch = document(
+        &Plan::new(&hello_plan),
+        &hello_runner,
+        &hello_set,
+        false,
+        false,
+    )
+    .unwrap();
     assert!(hello_launch.html.is_empty());
     assert!(hello_launch.preconnect.is_empty());
 }
@@ -588,5 +648,202 @@ fn launch_queries_use_the_same_decoder_as_route_reads() {
     assert_eq!(
         js(&Term::Query("token".into())),
         crate::routes::query_param("routeTop()", "\"token\"")
+    );
+}
+
+#[test]
+fn a_large_built_page_starts_its_reads_before_whole_scripts() {
+    let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract").replace(
+        "button press=mark",
+        "button press=mark -exact-press-haptic=\"selection\"",
+    );
+    let (_temp, mut build) = crate::regressions_tests::fixture(&source);
+    build.development = false;
+    let site = crate::prepare(&build).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let launch = html.find("<script data-exact-route-requests>").unwrap();
+    let feedback = crate::press_haptic::install(
+        "document.currentScript.parentElement",
+        false,
+        Default::default(),
+    );
+    assert!(launch < html.find(&format!("<script>{feedback}</script>")).unwrap());
+    // A saved copy of a built page has no server for a second file.
+    assert!(html.contains("function startupBoundary("));
+    assert!(!html.contains("<script defer src="));
+}
+
+/// LLP 1172.007.001 D4: a request that can write waits for its commit.
+#[test]
+fn only_reads_that_cannot_write_leave_with_a_views_script() {
+    let compiled = contract::compile(
+        r#"type Reply = { value: string }
+fn read() -> string = "query A { a }"
+fn write() -> string = "mutation A { a }"
+source got() -> Reply:
+  url "https://requests.example/got"
+source posted(query: string) -> Reply:
+  url "https://requests.example/posted"
+  method "POST"
+  body json
+source bare(id: string) -> Reply:
+  url "https://requests.example/bare/{id}"
+  method "POST"
+source patched(id: string) -> Reply:
+  url "https://requests.example/patched/{id}"
+  method "PATCH"
+component App:
+  state typed = "query A { a }"
+  resource plain = got() as shape Reply else empty()
+  resource query = posted(read()) as shape Reply else empty()
+  resource mutates = posted(write()) as shape Reply else empty()
+  resource unknown = posted(typed) as shape Reply else empty()
+  resource post = bare("1") as shape Reply else empty()
+  resource patch = patched("1") as shape Reply else empty()
+  action type(value: string):
+    typed = value
+  view:
+    column:
+      input value=typed input=type aria-label="Query"
+      text plain.value
+      text query.value
+      text mutates.value
+      text unknown.value
+      text post.value
+      text patch.value
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let admitted: Vec<_> = split_reads(&plan)
+        .into_iter()
+        .map(|id| plan.str(plan.resources[id].name))
+        .collect();
+    assert_eq!(admitted, ["plain", "query"]);
+}
+
+#[test]
+fn seeded_direct_and_eager_writes_only_prove_a_fetch_rejection_unsent() {
+    use std::io::Write;
+    let compiled = contract::compile(include_str!(
+        "../../engine/core-engine/tests/timeouts/write-failures.contract"
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let template = sources::request_mount(include_str!("mutation.js"), &plan).unwrap();
+    let function = |source: &str, name: &str| {
+        let start = source.find(&format!("function {name}(")).unwrap();
+        let tail = &source[start..];
+        tail[..tail.find("/*}else{*/").unwrap()].to_owned()
+    };
+    let mut rows = Vec::new();
+    for eager in [false, true] {
+        for account in [false, true] {
+            let wired = wire_transport(
+                &template,
+                eager,
+                Transport {
+                    mutations: true,
+                    eager,
+                    account,
+                    ..Default::default()
+                },
+                false,
+                false,
+            )
+            .unwrap();
+            let carry = function(&wired, "carry").replace(
+                "fetch(request.url,options)",
+                "accountFetch(request,options)",
+            );
+            let source =
+                include_str!("../../engine/core-engine/tests/timeouts/write-failures.contract");
+            let source = if account {
+                "type Account = { state: string, subject: string, error: string }\n".to_owned()
+                    + &source.replace(
+                        "component App:\n",
+                        "component App:\n  resource account = exactAccount() as shape Account\n",
+                    )
+            } else {
+                source.to_owned()
+            };
+            let source = "routes nav:\n  tab home \"/\"\n  tab other \"/other\"\n".to_owned()
+                + &source.replace("component App:\n", "component App:\n  derive route = top(nav)\n  action follow(url: string):\n    nav = go(nav, url)\n")
+                    .replace("    column:", "    main navigationKey=`${route.id}` navigate=follow:")
+                + &"      text \"pad\"\n".repeat(1200);
+            let mut page = contract::compile(&source).unwrap();
+            if account {
+                let manifest =
+                    serde_json::from_str(include_str!("../tests/auth-cookie/app.json")).unwrap();
+                crate::admission::auth::lower(&mut page, &manifest);
+            }
+            let page_plan = Plan::new(&page);
+            let runner = crate::projection::boot(page.clone(), "/").unwrap();
+            let emitted = document(
+                &page_plan,
+                &runner,
+                &LaunchSet::derive(&page_plan),
+                false,
+                false,
+            )
+            .unwrap();
+            assert!(emitted.eager);
+            let helper = emitted.html.split_once("function fetchRequest(").unwrap().1;
+            let helper = "function fetchRequest(".to_owned()
+                + helper.split_once("const formatters=").unwrap().0;
+            let helper = helper.replace(
+                "fetch(request.url,options)",
+                "accountFetch(request,options)",
+            );
+            let decode = function(&wired, "decodeReply");
+            assert_eq!(carry.contains("navigator.onLine"), !account && !eager);
+            rows.push(serde_json::json!({"eager":eager,"account":account,"carry":carry,"helper":helper,"decode":decode}));
+        }
+    }
+    let script = r#"
+const rows=JSON.parse(await Bun.stdin.text());
+for(const row of rows){
+ const results=[];
+ for(const seed of ['none','forced','snapshot']){
+  const source=row.carry+row.helper;
+  const fault=seed==='forced'?source.replaceAll('u&&','true&&'):seed==='snapshot'?source.replaceAll('let u=navigator.onLine===false;','let u=false;'):source;
+  for(const before of [false,true])for(const failAt of ['fetch','body','typed-body']){
+   const run=new Function('before','failAt',`
+    const navigator={onLine:before},capability={},controller=new AbortController(),request={url:'https://fixture.example/save',headers:[]};
+    const entry={mutation:0,source:0,request},book=new Map([[capability,entry]]),launch=null,resources=[],mutations=[{}],sourceNames=['save'],origins=['https://fixture.example'];
+    let finish;const done=new Promise(resolve=>finish=resolve);
+    function complete(c,reply){finish(decodeReply(entry,reply).failure[0]);}
+    async function fetch(){navigator.onLine=!before;if(failAt==='fetch')throw TypeError('lost');return {status:200,text:async()=>{throw Object.assign(TypeError('body lost'),{kind:failAt==='typed-body'?'Unsent':undefined})}};}
+    async function accountFetch(request,options){${row.account?'await Promise.resolve();navigator.onLine=!before;':''}return fetch(request.url,options);}
+    ${row.decode}${fault}
+    carry(capability,request,controller,false);return done;`);
+   const actual=await run(before,failAt);
+   const expected=!row.account&&!before&&failAt==='fetch'?'offline':'unknown';
+   if(seed==='none'&&actual!==expected)throw Error(JSON.stringify({row,before,failAt,actual,expected}));
+   results.push([seed,actual===expected]);
+  }
+ }
+ if(!row.account)for(const fault of ['forced','snapshot'])if(!results.some(([seed,same])=>seed===fault&&!same))throw Error(fault+' seed escaped');
+}
+console.log('direct, eager, body and deferred auth cases passed');
+"#;
+    let mut child = std::process::Command::new("bun")
+        .args(["-e", script])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(serde_json::to_string(&rows).unwrap().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

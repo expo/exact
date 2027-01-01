@@ -122,17 +122,46 @@ component Login
         assert!(!exact_core_link::plan_uses_android_transforms(&still));
     }
 
+    #[test]
+    fn a_resize_moves_a_box_by_viewport_units_without_its_transition() {
+        let plan = contract::compile("component App:\n  view:\n    view width=100 height=40 translate=\"0 min(50vh, 320px)\" transition=\"translate 200ms\"\n").unwrap();
+        assert!(exact_core_link::plan_uses_android_transforms(&plan));
+        let insets = SafeAreaInsets::default();
+        let mut session =
+            Session::boot(&plan.encode(), 1, viewport(), insets, FixedMeasure).unwrap();
+        for (height, y, plays) in [(844., 320., true), (500., 250., false), (900., 320., false)] {
+            if height != viewport().height {
+                let resized = Viewport {
+                    height,
+                    ..viewport()
+                };
+                assert!(session.resize(resized, insets, 16));
+            }
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            let [(node, offset)] = extract_extf(&delta).unwrap().upserts[..] else {
+                panic!("one box moves")
+            };
+            assert_eq!(offset, [0., y, 0., 0., 0., 0.]);
+            let row = session.snapshot().row::<exact_scene::Transform>(node);
+            let timing = row.unwrap().0.translate_timing;
+            assert_eq!(timing.curve != u32::MAX, plays, "{height}");
+        }
+    }
+
     #[cfg(exact_android_canvas)]
     #[test]
     fn seeded_canvas_rotation_returns_the_same_leaf_to_zero() {
         let plan = contract::compile(
             r#"component App:
   state open = false
+  state distance = 0
   action toggle:
+    distance = open ? 0 : -2.5
     open = !open
   view:
     button press=toggle:
       text "Turn" rotate=(open ? "180deg" : "0deg")
+      text "Photo" rotate=(distance * 5) translate=`${distance * 40}px 0px`
       text "Shift" translate="8px 0px" rotate=(open ? "0 0 -1 45deg" : "none")
 "#,
         )
@@ -150,7 +179,7 @@ component Login
         let initial = delta(&mut session);
         let (button, generation) = find_button(&session, "Turn");
         let children = &session.snapshot().item(button).unwrap().children;
-        let (turn, shift) = (children[0], children[1]);
+        let (turn, photo, shift) = (children[0], children[1], children[2]);
         let shifted = |angle| (shift, [8., 0., 0., 0., 0., angle]);
         assert_eq!(initial.upserts, [shifted(0.)]);
         let mut toggle = |time| {
@@ -163,11 +192,114 @@ component Login
         let open = toggle(16);
         assert_eq!(
             open.upserts,
-            [(turn, [0., 0., 0., 0., 0., 180.]), shifted(-45.)]
+            [
+                (turn, [0., 0., 0., 0., 0., 180.]),
+                (photo, [-100., 0., 0., 0., 0., -12.5]),
+                shifted(-45.)
+            ]
         );
         let closed = toggle(32);
-        assert_eq!(closed.removals, [turn]);
+        assert_eq!(closed.removals, [turn, photo]);
         assert_eq!(closed.upserts, [shifted(0.)]);
+    }
+
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn a_box_with_a_gesture_rests_and_returns_at_its_percentage() {
+        use exact_android::gestures::HybridGestureSession;
+
+        let app = |place: &str, next: &str| {
+            format!(
+                "style Moved:\n  translate=\"{place}\"\nstyle Plain:\n  color=\"#ffffff\"\n\ncomponent App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" opacity=0.5 {next}\n"
+            )
+        };
+        let pixels = r#"translate=(on ? "50% 3px" : "0px 3px")"#;
+        let cleared = "class=(on ? Moved : Plain)";
+        for (place, next, top, whole) in [
+            ("50% 3px", pixels, 3f32, false),
+            ("50% 3px", cleared, 0., false),
+            ("50% 3px", cleared, 0., true),
+            ("100px 3px", &pixels.replace("50%", "100px"), 3., false),
+            ("100px 3px", cleared, 0., false),
+        ] {
+            let plan = contract::compile(&app(place, next)).unwrap();
+            let percent = place.contains('%');
+            assert_eq!(
+                exact_core_link::plan_uses_android_transforms(&plan),
+                percent
+            );
+            let mut session = Session::boot(
+                &plan.encode(),
+                1,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+            )
+            .unwrap();
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            let snapshot = session.snapshot();
+            let row = snapshot
+                .all_reading_order()
+                .into_iter()
+                .find_map(|id| snapshot.row::<exact_scene::Gesture>(id))
+                .unwrap()
+                .0;
+            assert_eq!((row.style_mask & 8, row.opacity), (8, 0.5));
+            let share = extract_extf(&delta).map_or([0.; 2], |tail| {
+                let [(node, [0., 0., x, y, 0., 0.])] = tail.upserts[..] else {
+                    panic!("{:?}", tail.upserts)
+                };
+                assert_eq!(node, row.node);
+                [x, y]
+            });
+            assert_eq!(share, if percent { [50., 0.] } else { [0.; 2] });
+
+            let node = u64::from(row.node);
+            let mut motion = HybridGestureSession::new(8.);
+            assert_ne!(motion.register_dsl(node, "pan"), 0);
+            assert!(motion.set_clocks(node, None, 0.));
+            let pose = [row.tx, row.ty, share[0], share[1]].map(f64::from);
+            assert!(motion.observe_box_style(node, 0, pose, (200., 80.), 0.));
+            let mut drawn = |motion: &mut HybridGestureSession, now| {
+                let [x, y, .., x_share, y_share, _] = motion.sample_transform(node, now).0;
+                [x + 2. * x_share, y + 0.8 * y_share]
+            };
+            assert_eq!(drawn(&mut motion, 0.), [100., 3.], "{place}");
+            for (phase, x, now) in [(0, 20., 0.1), (1, 40., 0.12), (1, 70., 0.14)] {
+                motion.step_pointer(7, phase, x, 40., now, 100., 100., &[node]);
+            }
+            let [held, _] = drawn(&mut motion, 0.14);
+            assert!(held > 120., "{place} is held at {held}");
+            motion.step_pointer(7, 2, 70., 40., 0.16, 100., 100., &[node]);
+            assert_eq!(drawn(&mut motion, 5.), [100., 3.], "{place}");
+
+            // Another place sends the pose again, also when only the percentage differs or the
+            // style has no translation any more.
+            let (button, generation) = find_button(&session, "Turn");
+            let revision = session.snapshot().header.revision;
+            assert!(session.press(revision, button, generation, 16));
+            // Another colour scheme repaints the whole scene in the same step.
+            assert_eq!(whole && session.set_dark(true), whole);
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            assert_eq!(delta[12] == 1, whole);
+            let resent = [
+                &row.node.to_le_bytes()[..],
+                &[(row.style_mask & !8) as u8],
+                &0f32.to_le_bytes(),
+                &top.to_le_bytes(),
+                &1f32.to_le_bytes(),
+                &0f32.to_le_bytes(),
+                &1f32.to_le_bytes(), // Paint already carries the half opacity.
+            ];
+            let resent = resent.concat();
+            assert!(
+                delta.windows(resent.len()).any(|bytes| bytes == resent),
+                "{place} to {next}"
+            );
+            let pose = [0., f64::from(top), 0., 0.];
+            assert!(motion.observe_box_style(node, 0, pose, (200., 80.), 5.));
+            assert_eq!(drawn(&mut motion, 10.), [0., pose[1]], "{place} to {next}");
+        }
     }
 
     #[test]
@@ -175,6 +307,7 @@ component Login
         let plan = contract::compile(TRANSFORM_HREF_APP).expect("compile transform/href contract");
         assert!(exact_core_link::plan_uses_standalone_translate(&plan));
         assert!(exact_core_link::plan_uses_hrefs(&plan));
+        assert!(exact_core_link::plan_uses_link_role(&plan));
         let encoded = plan.encode();
 
         let mut session = Session::boot(
@@ -344,11 +477,29 @@ component Login
 }
 
 #[test]
+fn a_link_role_alone_needs_no_external_launcher() {
+    let plan = contract::compile(
+        r#"component App
+  state active = true
+  derive enabled = active
+  derive ready = enabled
+  derive address = ready ? "/home" : ""
+  view
+    link href=address role=(active ? "button" : "link")
+      text "Details"
+"#,
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_hrefs(&plan));
+}
+
+#[test]
 fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     let plan = contract::compile("component App\n  view\n    text \"hello\"\n")
         .expect("compile plain contract");
     assert!(!exact_core_link::plan_uses_standalone_translate(&plan));
     assert!(!exact_core_link::plan_uses_hrefs(&plan));
+    assert!(!exact_core_link::plan_uses_link_role(&plan));
 
     // Internal-only route hrefs and gesture-owned detents translate do NOT trigger EXTF/href gating.
     let internal_href_plan = contract::compile(
@@ -356,6 +507,26 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     )
     .expect("compile internal href contract");
     assert!(!exact_core_link::plan_uses_hrefs(&internal_href_plan));
+    assert!(exact_core_link::plan_uses_link_role(&internal_href_plan));
+    for (role, expected) in [
+        (r#""link""#, true),
+        (r#""button""#, false),
+        (r#"(active ? "button" : "link")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state active = true
+  view:
+    text "Details" role={role}
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_link_role(&plan),
+            expected,
+            "{role}"
+        );
+    }
 
     let gesture_translate_plan = contract::compile(
         "component App\n  state y = 0\n  action snap(t, v)\n    y = t\n  view\n    column width=200 height=80 gesture=\"detents(translate, -100, 0)\" detentrelease=snap translate=`0px ${y}px`\n      text \"Sheet\"\n",
@@ -412,10 +583,6 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"),
     )
     .unwrap();
-    let tf_real = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/transforms/ExactTransforms.kt"),
-    )
-    .unwrap();
     let stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactExternalLinkStub.kt"),
     )
@@ -426,6 +593,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     .unwrap();
     let scene_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let node_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .unwrap();
     let hit_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .unwrap();
@@ -437,13 +607,18 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     )
     .unwrap();
     let video_kt = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/video/ExactVideoHost.kt"),
+        root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"),
     )
     .unwrap();
     let activity_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
             .unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let dispatch_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/OwnerDispatch.kt"))
+            .unwrap();
+    let build_sh = ["build.sh", "host-sources.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
 
     assert!(!tf_stub.contains("HashMap") && !tf_stub.contains("0x45585446"));
     assert!(!stub.contains("ACTION_VIEW") && !stub.contains("HashMap"));
@@ -452,7 +627,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         "ExactExternalLink must keep zero host shadow map of Table::Href rows (P12)"
     );
     assert!(
-        !scene_kt.contains("transformTx") && !scene_kt.contains("hrefDestination"),
+        [&scene_kt, &node_kt]
+            .iter()
+            .all(|kt| !kt.contains("transformTx") && !kt.contains("hrefDestination")),
         "SceneNode must carry zero per-node transform/href fields (P9)"
     );
     assert!(real.contains("CATEGORY_BROWSABLE"));
@@ -471,8 +648,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         "ExactExternalLinkStub must not reference HrefNative (P9)"
     );
     assert!(
-        activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())"),
-        "ExactActivity must dispatch presses atomically through externalLink.dispatchPress on owner"
+        dispatch_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())")
+            && dispatch_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)"),
+        "OwnerDispatch.kt must dispatch presses atomically through externalLink.dispatchPress on owner"
     );
     assert!(hit_kt.contains("if (node.inert || !inside || node.isPointerNone) return false"));
     assert!(a11y_kt
@@ -484,13 +662,12 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         a11y_kt.contains("exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }")
     );
     assert!(build_sh.contains("Java_exact_android_HrefNative_*;"));
-    assert!(build_sh.contains("proguard-hrefs.pro"));
+    assert!(build_sh.contains("$has_hrefs:hrefs\" \""));
     assert!(canvas_kt.contains("scene.transforms.dx(child) + (cgt?.tx ?: 0f)"));
     assert!(hit_kt.contains("val offX = root.shownX + colX + scene.transforms.dx(root)"));
     assert!(video_kt.contains("+ scene.transforms.dx(child)"));
     assert!(build_sh.contains("--has-transforms"));
     assert!(build_sh.contains("--has-hrefs"));
-    assert!(build_sh.contains("ExactTransformsStub.kt"));
     assert!(build_sh.contains("transforms/ExactTransforms.kt"));
     assert!(build_sh.contains("ExactExternalLinkStub.kt"));
     assert!(build_sh.contains("links/ExactExternalLink.kt"));
@@ -508,8 +685,89 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     }
 }
 
-#[cfg(all(exact_native, exact_transforms))]
+#[cfg(all(exact_native, any(exact_transforms, exact_hrefs)))]
 mod wire;
+
+#[cfg(all(exact_native, exact_hrefs))]
+#[test]
+fn guarded_links_keep_their_role_and_destination_on_the_mounted_node() {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::Viewport;
+    use exact_scene::Role::{Button, Link};
+
+    const URL: &str = "https://example.com/details";
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for (guard, yes, no, [on, off], roles) in [
+        ("active", "button", "", [URL, ""], [Button, Button]),
+        ("ready", "", "button", [URL, ""], [Link, Button]),
+        ("enabled", "button", "link", [URL, ""], [Button, Link]),
+        ("other", "button", "", [URL, ""], [Link, Button]),
+        ("negated", "", "button", ["", URL], [Button, Link]),
+        ("ready", "button", "", [URL, URL], [Button, Link]),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state active = true
+  state separate = false
+  derive enabled = active
+  derive ready = enabled
+  derive other = separate
+  derive negated = !active
+  derive address = ready ? "{on}" : "{off}"
+  derive displayRole = {guard} ? "{yes}" : "{no}"
+  action toggle
+    active = !active
+  view
+    column
+      button press=toggle testId="toggle"
+        text "Toggle"
+      link href=address role=displayRole testId="target"
+        text "Details"
+"#
+        ))
+        .unwrap();
+        assert!(exact_core_link::plan_uses_hrefs(&plan));
+        let mut host = Session::boot(
+            &plan.encode(),
+            1,
+            viewport,
+            Default::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut view = wire::Mirror::default();
+        let mut mounted = None;
+        for (time, role, url) in [(0, roles[0], on), (16, roles[1], off), (32, roles[0], on)] {
+            if time != 0 {
+                let id = view.by_test_id("toggle").unwrap();
+                assert!(host.press(view.revision, id, view.nodes[&id].generation, time));
+            }
+            let change = view.apply(&host.take_and_acknowledge_delta().unwrap());
+            assert_eq!(change.whole, time == 0);
+            let id = view.by_test_id("target").unwrap();
+            let node = &view.nodes[&id];
+            let identity = (id, node.generation);
+            assert_eq!(*mounted.get_or_insert(identity), identity);
+            assert_eq!(host.snapshot().role(id), Some(role), "{guard} at {time}");
+            assert_eq!(node.role, role as u8, "{guard} at {time}");
+            let destination = (!url.is_empty()).then_some(url);
+            let href = host.snapshot().row::<exact_scene::Href>(id);
+            assert_eq!(href.map(|(_, value)| value.as_str()), destination);
+            if destination.is_some() {
+                assert_ne!(node.flags & wire::PRESSABLE, 0);
+            }
+            assert_eq!(
+                host.press_or_external_href(view.revision, id, node.generation, time + 1)
+                    .as_deref(),
+                destination
+            );
+        }
+    }
+}
 
 #[cfg(all(exact_native, exact_transforms, exact_hrefs, exact_dialogs))]
 #[test]
@@ -630,4 +888,19 @@ fn transforms_only_build_still_encodes_pointer_none_without_hrefs_cfg() {
         mirror.nodes[&blocked_id].pointer_none,
         "wire textFlags bit 5 must encode pointer-events=none even when exact_hrefs is off"
     );
+}
+
+#[test]
+fn role_fallbacks_select_the_first_recognized_word() {
+    for (role, link) in [
+        ("button link", false),
+        ("future LINK", true),
+        ("link button", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    text \"Details\" role=\"{role}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(exact_core_link::plan_uses_link_role(&plan), link, "{role}");
+    }
 }

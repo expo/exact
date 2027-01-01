@@ -789,7 +789,7 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
     for (development, dialogs) in [(true, 8), (true, 64), (false, 8)] {
         let mut fixture = include_str!("navigation/visit_dialog.contract").to_owned();
         for index in 3..dialogs {
-            fixture.push_str(&format!("      dialog id=\"retained-{index}\" width=320 height=280\n        text \"Retained\"\n"));
+            fixture.push_str(&format!("      dialog id=\"retained-{index}\" aria-label=\"Retained\" width=320 height=280\n        text \"Retained\"\n"));
         }
         let source = source_with(&fixture, "visit-dialog", "", false, false);
         let product = build::build_app_from(
@@ -1418,8 +1418,12 @@ fn dialog_close_delivers_to_the_presented_generation() -> Result<()> {
     let schema: Value =
         serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
     let plan = contract::compile_path(&source).unwrap();
-    let images = exact_apple_tool::selection::native(&plan, "Image");
+    let images = build::images::uses_images(&plan);
     for table in schema["tables"].as_array().unwrap() {
+        // A product without these optional tables rejects even an empty array for them.
+        if table["sparse_extension"] == true {
+            continue;
+        }
         if table["feature"] == "native" || images && table["feature"] == "images" {
             let rows = table["rows"].as_str().unwrap();
             revision[rows] = json!([]);
@@ -1478,6 +1482,7 @@ fn ignored_painted_navigation_shards_cover_the_harness() {
         "field_turn::field_lifetime::a_change_only_field_keeps_its_return_value_as_the_next_baseline",
         "field_turn::field_lifetime::committing_a_superseded_marked_draft_keeps_the_assignment",
         "field_turn::field_lifetime::controlled_field_answer_identity",
+        "field_turn::field_lifetime::focus_checks_the_editor_and_its_authored_ancestors",
         "field_turn::field_lifetime::marked_field_edits_retire_when_their_posts_drain",
         "field_turn::field_lifetime::postponed_assignment_follows_the_buffered_candidate",
         "field_turn::field_lifetime::return_between_unmark_and_settlement_delivers_once",

@@ -1,24 +1,5 @@
 use super::*;
-
-fn paint_slow(
-    p: &Prepared,
-    start: usize,
-    b: BreakPoint,
-    origin: f64,
-    available: f64,
-    shaper: &mut dyn Shaper,
-) -> (Line, f64) {
-    let p = p.as_ref();
-    let mut job = PaintJob::new(p, start, b, LayoutUnit::ZERO, origin, available);
-    job.synchronous = true;
-    // Bypass fast path by stepping the state machine directly.
-    while job.find_ends(p) {}
-    loop {
-        if job.step(p, shaper) == Poll::Ready(true) {
-            return job.finish(p);
-        }
-    }
-}
+use crate::lines::paint::tests::paint_slow;
 
 #[test]
 fn fast_ltr_paint_and_intrinsic_match_full_state_machine() {
@@ -202,7 +183,7 @@ fn cached_probes_check_the_glyph_budget_before_visiting_a_cluster() {
             b,
             shaper.capabilities(),
             limit,
-            |(_, glyphs)| visited += glyphs.len(),
+            |_, glyphs| visited += glyphs.len(),
         );
         assert_eq!(line.is_some(), limit == count);
         assert_eq!(visited, if limit == count { count } else { 0 });
@@ -256,7 +237,7 @@ fn fast_paint_charges_for_every_cell_including_the_newline() {
 }
 
 #[test]
-fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
+fn streaming_measure_and_paint_match_slow_across_fallback_fonts() {
     struct AlternatingShaper;
     impl Shaper for AlternatingShaper {
         fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
@@ -319,7 +300,6 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
         }
     }
 
-    // 20 alternating ASCII/non-ASCII runs on a single line exceed the 16-run inline buffer.
     let text = "aé".repeat(10);
     let mut shaper = AlternatingShaper;
     let style = TextStyle::default();
@@ -330,7 +310,7 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
     let p = Prepared::new(
         &Items::plain(&text),
         core::slice::from_ref(&style),
-        settings,
+        settings.clone(),
         &mut shaper,
     )
     .unwrap();
@@ -346,4 +326,100 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
     let lines = p.layout(&mut shaper, None);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0], slow);
+
+    // A fallback face grows a normal line. Explicit leading belongs to
+    // the primary face even when some or all glyphs use the fallback.
+    assert_eq!(slow.height.to_f64(), 19.);
+    let style = TextStyle {
+        line_height: Some(LayoutUnit::from_raw(18 * 64)),
+        ..style
+    };
+    for text in ["ABC", "A한B", "한글"] {
+        let p = Prepared::new(
+            &Items::plain(text),
+            core::slice::from_ref(&style),
+            settings.clone(),
+            &mut shaper,
+        )
+        .unwrap();
+        let b = *p.breaks.last().unwrap();
+        let (slow, _) = paint_slow(&p, 0, b, 0., 2000., &mut shaper);
+        assert_eq!((slow.height.to_f64(), slow.baseline.to_f64()), (18., 13.));
+        assert_eq!(p.layout(&mut shaper, None), [slow]);
+    }
+
+    let mut items = Items::plain("한");
+    items.push_text("글", "한".len(), 1);
+    let mixed = Prepared::new(
+        &items,
+        &[style.clone(), TextStyle::default()],
+        settings.clone(),
+        &mut shaper,
+    )
+    .unwrap();
+    let lines = mixed.layout(&mut shaper, None);
+    assert_eq!(
+        (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
+        (19., 14.)
+    );
+
+    // The second style uses its own primary face for its explicit leading.
+    let second = TextStyle {
+        line_height: Some(LayoutUnit::from_raw(30 * 64)),
+        ..style.clone()
+    };
+    let mixed = Prepared::new(&items, &[style, second], settings, &mut shaper).unwrap();
+    let lines = mixed.layout(&mut shaper, None);
+    assert_eq!(
+        (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
+        (30., 19.)
+    );
+}
+
+#[test]
+fn mixed_cached_runs_match_cell_order_and_source_ranges() {
+    let mut shaper = DeterministicShaper { em: 13.3 };
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        for text in [
+            "ab אב مرحبا 123.45 דה cd",
+            "ab   אב مرحبا 123.45 דה cd",
+            &"aב٣".repeat(10),
+        ] {
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle::default()],
+                Settings {
+                    direction,
+                    ..Default::default()
+                },
+                &mut shaper,
+            )
+            .unwrap();
+            let b = *p.breaks.last().unwrap();
+            let slow = paint_slow(&p, 0, b, 0., 800., &mut shaper);
+            let mut job = PaintJob::new(p.as_ref(), 0, b, LayoutUnit::ZERO, 0., 800.);
+            let fast = job.try_paint_simple_ltr(p.as_ref(), &mut shaper, &mut Budget::new(1));
+            assert_eq!(fast, Some(Poll::Ready(slow)));
+        }
+    }
+}
+
+/// The final joiner and the separator each take the paragraph's level on the
+/// line, whatever the run around them has (UAX #9 L1 and X9).
+#[test]
+fn a_line_that_resets_a_level_is_left_to_the_cell_painter() {
+    let mut shaper = DeterministicShaper { em: 13.3 };
+    for text in ["א\u{200d}", "א\u{1f}א"] {
+        let p = Prepared::new(
+            &Items::plain(text),
+            &[TextStyle::default()],
+            Settings::default(),
+            &mut shaper,
+        )
+        .unwrap();
+        let b = *p.breaks.last().unwrap();
+        let mut job = PaintJob::new(p.as_ref(), 0, b, LayoutUnit::ZERO, 0., 800.);
+        let fast = job.try_paint_simple_ltr(p.as_ref(), &mut shaper, &mut Budget::new(1));
+        assert_eq!(fast, None, "{text:?}");
+    }
 }

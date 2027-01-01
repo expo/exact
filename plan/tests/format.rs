@@ -77,106 +77,6 @@ fn a_plan_round_trips_and_its_bytes_are_canonical() {
 }
 
 #[test]
-fn paginated_resources_negotiate_and_validate_before_loading() {
-    use exact_plan::{asm::Arg, table_id};
-    let mut builder = PlanBuilder::new(0, 0);
-    let cursor = builder.primitive(TypeKind::String);
-    let page = builder.option(cursor);
-    let pages = builder.list_with_maximum(page, core::num::NonZeroU32::new(3));
-    let mut expr = Asm::new();
-    expr.load_param(0);
-    let param = builder.code(expr);
-    let resource = builder.resource("feed", "fetch", &[param], pages, None);
-    let key = builder.constant(&Value::list(vec![]));
-    let plain = builder.plan().clone();
-    assert_eq!(plain.populated_tables_mask() & table_id::PAGINATED_MASK, 0);
-    let base = Plan::decode_admitted::<{ table_id::BASE_MASK }>(&plain.encode()).unwrap();
-    assert!(base.resource_pages.is_empty());
-    builder.resource_pages(resource, cursor, key, param, 3);
-    let mut more = Asm::new();
-    more.op(Opcode::MoreResource, &[Arg::Idx(resource.0)]);
-    let body = builder.code(more);
-    builder.action("next", &[], &[], body);
-    let plan = builder.finish().unwrap();
-    let bytes = plan.encode();
-    assert_eq!(
-        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
-        Err(PlanError::UnadmittedTable {
-            id: table_id::RESOURCE_PAGES,
-            table: "resource_pages",
-        })
-    );
-    let decoded =
-        Plan::decode_admitted::<{ table_id::BASE_MASK | table_id::PAGINATED_MASK }>(&bytes)
-            .unwrap();
-    assert_eq!(decoded, plan);
-    let refuse = |mutate: fn(&mut Plan)| {
-        let mut bad = plan.clone();
-        mutate(&mut bad);
-        assert!(Plan::decode(&bad.encode()).is_err(), "accepted {bad:?}");
-    };
-    refuse(|bad| bad.resource_pages[0].max_pages = 0);
-    refuse(|bad| bad.resource_pages[0].max_pages = 4);
-    refuse(|bad| bad.resource_pages[0].cursor_ty = bad.type_(bad.resources[0].ty).elem.unwrap());
-    refuse(|bad| bad.resource_pages[0].query_key_expr.len = 0);
-    refuse(|bad| bad.resource_pages[0].next_expr.len = u32::MAX);
-    refuse(|bad| bad.resource_pages[0].query_key_expr = bad.resource_pages[0].next_expr);
-    refuse(|bad| bad.resource_pages[0].next_expr = bad.actions[0].body);
-    refuse(|bad| bad.resource_pages.push(bad.resource_pages[0].clone()));
-    refuse(|bad| bad.resources[0].keep = true);
-    refuse(|bad| bad.resources[0].context = 1);
-    refuse(|bad| bad.args[0].expr = bad.actions[0].body);
-    refuse(|bad| bad.resources[0].gate = bad.resources[0].args);
-    let mut orphan = plan.clone();
-    orphan.resource_pages.clear();
-    let bytes = orphan.encode();
-    let missing_page = Err(PlanError::BadCode {
-        table: "actions",
-        row: 0,
-        field: "body",
-        error: CodeError::BadIndex {
-            pc: 0,
-            table: "resource_pages",
-            index: resource.0,
-        },
-    });
-    assert_eq!(Plan::decode(&bytes), missing_page);
-    assert_eq!(
-        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
-        missing_page
-    );
-
-    let mut builder = PlanBuilder::from_plan(plan);
-    let home = builder.route("home", "/", None, false, false);
-    let info = builder.route("info", "/info", Some(home), false, false);
-    builder.set_route_presentation(info, exact_plan::RoutePresentation::Sheet, "");
-    builder.route_inspector(info);
-    let both = builder.finish().unwrap();
-    let bytes = both.encode();
-    const ROUTES: u128 = table_id::BASE_MASK | table_id::COMPONENT_MASK;
-    const PAGES: u128 = table_id::PAGINATED_MASK;
-    assert_eq!(table_id::ROUTE_INSPECTORS, 58);
-    assert_eq!(
-        Plan::decode_admitted::<{ ROUTES | PAGES }>(&bytes).unwrap(),
-        both
-    );
-    assert!(matches!(
-        Plan::decode_admitted::<ROUTES>(&bytes),
-        Err(PlanError::UnadmittedTable {
-            id: table_id::RESOURCE_PAGES,
-            ..
-        })
-    ));
-    assert!(matches!(
-        Plan::decode_admitted::<{ table_id::BASE_MASK | PAGES }>(&bytes),
-        Err(PlanError::UnadmittedTable {
-            id: table_id::ROUTE_INSPECTORS,
-            ..
-        })
-    ));
-}
-
-#[test]
 fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order() {
     let plan = |words: [&str; 2], literal: &str| {
         let mut b = PlanBuilder::new(0, 0);
@@ -196,6 +96,24 @@ fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order(
     assert_eq!(a.structure(), b.structure());
     let other = plan(["first", "second"], "first");
     assert_ne!(a.structure(), other.structure());
+}
+
+#[test]
+fn a_formula_over_a_dial_is_a_design_value_and_another_property_is_structure() {
+    let plan = |value: &str| {
+        let mut b = PlanBuilder::new(0, 0);
+        b.theme_entry("ink", "", value);
+        b.finish().unwrap()
+    };
+    let dial = |name: &str| plan(&format!("oklch(0.6 0.1 var(--{name}hue))"));
+    let fixed = plan("#112233");
+    let edited = dial("exact-dial-");
+    let live = fixed.with_design(&edited).unwrap();
+    assert_eq!(
+        live.str(live.theme[0].value),
+        edited.str(edited.theme[0].value)
+    );
+    assert!(fixed.with_design(&dial("")).is_none());
 }
 
 #[test]
@@ -288,242 +206,6 @@ fn resource_context_defaults_to_zero_and_decoding_refuses_an_oversized_tail() {
     ));
 }
 
-/// A plan linked into the program decodes to the same plan, its pools and
-/// its lent tables left in the program's bytes until a row is edited.
-#[test]
-fn a_static_plan_lends_pools_and_rows_until_mutated() {
-    let mut plan = sample();
-    let mut binding = plan.binding(exact_plan::BindingsId(0));
-    binding.id = 0x1234;
-    binding.kind = BindingKind::Style;
-    binding.written = false;
-    plan.bindings.to_mut().push(binding);
-    plan.nodes.to_mut()[1].bindings.len = 2;
-    plan.nodes.to_mut()[1].order = 0x1234_5678;
-    plan.nodes.to_mut()[1].node_type = 0xab;
-    plan.validate().unwrap();
-    let bytes: &'static [u8] = plan.encode().leak();
-    let decoded = Plan::decode_static(bytes).unwrap();
-    let owned = Plan::decode(bytes).unwrap();
-    assert_eq!(decoded, plan);
-    assert_eq!(decoded, owned);
-    assert_eq!(decoded.encode(), bytes);
-    assert_eq!(decoded.structure(), owned.structure());
-    assert!(decoded.bindings.is_lent());
-    assert!(decoded.nodes.is_lent());
-    assert!(!owned.bindings.is_lent());
-    assert!(!owned.nodes.is_lent());
-    assert!(!plan.bindings.is_lent());
-    assert!(!plan.nodes.is_lent());
-    assert!(!decoded.data.is_empty());
-    assert!(matches!(decoded.data, std::borrow::Cow::Borrowed(_)));
-    assert!(bytes.as_ptr_range().contains(&decoded.data.as_ptr()));
-    assert!(matches!(owned.data, std::borrow::Cow::Owned(_)));
-    assert_eq!(decoded.code_owned_bytes(), 0);
-    assert!(bytes.as_ptr_range().contains(&decoded.code.as_ptr()));
-    assert!(!decoded.bindings.is_empty());
-    assert!(!decoded.nodes.is_empty());
-    assert_eq!(decoded.bindings.iter().len(), owned.bindings.len());
-    assert_eq!(decoded.nodes.iter().len(), owned.nodes.len());
-    for (i, row) in owned.bindings.iter().enumerate() {
-        assert_eq!(decoded.binding(exact_plan::BindingsId(i as u32)), row);
-    }
-    for (i, row) in owned.nodes.iter().enumerate() {
-        assert_eq!(decoded.node(exact_plan::NodesId(i as u32)), row);
-    }
-    for i in [decoded.bindings.len(), usize::MAX] {
-        assert_eq!(decoded.bindings.get(i), None);
-    }
-    for i in [decoded.nodes.len(), usize::MAX] {
-        assert_eq!(decoded.nodes.get(i), None);
-    }
-    let mut edited = decoded.clone();
-    assert!(edited.bindings.is_lent());
-    assert!(edited.nodes.is_lent());
-    edited.bindings.to_mut()[0].written = false;
-    assert!(!edited.bindings.is_lent());
-    assert!(edited.nodes.is_lent());
-    edited.nodes.to_mut()[0].order = 7;
-    assert!(!edited.nodes.is_lent());
-    assert!(decoded.binding(exact_plan::BindingsId(0)).written);
-    assert_eq!(decoded.node(exact_plan::NodesId(0)).order, 0);
-    assert_ne!(edited, decoded);
-    edited.validate().unwrap();
-    assert_eq!(Plan::decode(&edited.encode()).unwrap(), edited);
-    let pointer = edited.bindings.to_mut().as_ptr();
-    assert_eq!(edited.bindings.to_mut().as_ptr(), pointer);
-    let mut builder = PlanBuilder::from_plan(decoded.clone());
-    builder.node(
-        0,
-        None,
-        None,
-        9,
-        &[decoded.binding(exact_plan::BindingsId(0))],
-        &[],
-        None,
-    );
-    let built = builder.finish().unwrap();
-    assert!(!built.bindings.is_lent());
-    assert!(!built.nodes.is_lent());
-    assert_eq!(built.nodes.len(), decoded.nodes.len() + 1);
-    assert_eq!(built.bindings.len(), decoded.bindings.len() + 1);
-
-    let empty = PlanBuilder::new(0, 0).finish().unwrap().encode().leak();
-    let empty = Plan::decode_static(empty).unwrap();
-    assert!(empty.bindings.is_lent() && empty.bindings.is_empty());
-    assert!(empty.nodes.is_lent() && empty.nodes.is_empty());
-    assert_eq!(empty.bindings.get(0), None);
-    assert_eq!(empty.nodes.iter().next(), None);
-}
-
-#[test]
-fn static_decode_refuses_truncation_corrupt_rows_and_bad_references() {
-    let plan = sample();
-    let bytes: &'static [u8] = plan.encode().leak();
-    for end in 0..bytes.len() {
-        let owned = Plan::decode(&bytes[..end]).unwrap_err();
-        assert_eq!(
-            Plan::decode_static(&bytes[..end]).unwrap_err(),
-            owned,
-            "end {end}"
-        );
-    }
-    let mut other = plan.clone();
-    other.bindings.to_mut()[0].kind = BindingKind::Style;
-    other.bindings.to_mut()[0].written = false;
-    other.nodes.to_mut()[0].parent = Some(exact_plan::NodesId(1));
-    other.nodes.to_mut()[0].bindings.len = 1;
-    let other = other.encode();
-    for at in (0..bytes.len()).filter(|&i| bytes[i] != other[i]) {
-        let mut bad = bytes.to_vec();
-        bad[at] = 0xfe;
-        let owned = Plan::decode(&bad).unwrap_err();
-        assert_eq!(
-            Plan::decode_static(bad.leak()).unwrap_err(),
-            owned,
-            "byte {at}"
-        );
-    }
-    let mut cycle = plan;
-    cycle.nodes.to_mut()[0].parent = Some(exact_plan::NodesId(1));
-    assert!(matches!(
-        Plan::decode_static(cycle.encode().leak()),
-        Err(PlanError::SiteTooDeep { .. })
-    ));
-}
-
-/// A face at `weight` (one weight, or a range) of normal width.
-fn face(source: &str, weight: [u16; 2]) -> Face<'_> {
-    Face {
-        source,
-        weight,
-        stretch: [1000, 1000],
-        italic: false,
-    }
-}
-
-#[test]
-fn font_tables_round_trip_and_validate_their_identity_graph() {
-    let mut b = PlanBuilder::new(0xdead_beef, 0x1234);
-    let family = b.font_family(
-        "Fixture Sans",
-        &[
-            face("assets/FixtureSans.ttf", [400, 400]),
-            face("assets/FixtureSans-Bold.ttf", [700, 700]),
-        ],
-    );
-    let stack = b.font_stack(&[(StackMemberKind::Family, Some(family))]);
-    let plan = b.finish().unwrap();
-    assert_eq!(stack.0, 8, "the eight generic stacks keep their low ids");
-    assert_eq!(plan.families.len(), 1);
-    assert_eq!(plan.faces.len(), 2);
-    assert_eq!(Plan::decode(&plan.encode()).unwrap(), plan);
-
-    let mut duplicate_coordinate = plan.clone();
-    duplicate_coordinate.faces[1].weight = 400;
-    duplicate_coordinate.faces[1].weight_max = 400;
-    assert_eq!(
-        duplicate_coordinate.validate(),
-        Err(PlanError::DuplicateFace {
-            family: 0,
-            face: 1,
-            weight: 400,
-            italic: false,
-        })
-    );
-
-    // A variable face's ranges: one face beside the static ones is not a
-    // duplicate, and a range that runs backwards is refused.
-    let mut ranged = plan.clone();
-    ranged.faces[1].weight = 100;
-    ranged.faces[1].weight_max = 900;
-    ranged.faces[1].stretch_min = 750;
-    ranged.faces[1].stretch_max = 1250;
-    assert_eq!(ranged.validate(), Ok(()));
-    let mut backwards = ranged.clone();
-    backwards.faces[1].weight_max = 99;
-    assert_eq!(
-        backwards.validate(),
-        Err(PlanError::FaceWeight {
-            face: 1,
-            weight: 100
-        })
-    );
-    let mut narrow = ranged;
-    narrow.faces[1].stretch_max = 700;
-    assert_eq!(narrow.validate(), Err(PlanError::FaceStretch { face: 1 }));
-
-    let mut dangling = plan.clone();
-    dangling.stack_members[8].family = Some(exact_plan::FamiliesId(99));
-    assert_eq!(
-        dangling.validate(),
-        Err(PlanError::BadReference {
-            table: "stack_members",
-            row: 8,
-            field: "family",
-        })
-    );
-
-    let mut not_a_family = plan;
-    not_a_family.stack_members[8].kind = StackMemberKind::Serif;
-    assert_eq!(
-        not_a_family.validate(),
-        Err(PlanError::StackMember { member: 8 })
-    );
-}
-
-#[test]
-fn font_sources_are_portable_local_relative_paths() {
-    let build = |source: &str| {
-        let mut b = PlanBuilder::new(0xdead_beef, 0x1234);
-        let family = b.font_family("Fixture Sans", &[face(source, [400, 400])]);
-        b.font_stack(&[(StackMemberKind::Family, Some(family))]);
-        b.finish()
-    };
-    assert!(build("assets/Fixture Sans.ttf").is_ok());
-    for source in [
-        "",
-        "/font.ttf",
-        "//host/font.ttf",
-        "https://example.invalid/font.ttf",
-        "data:font/ttf,bytes",
-        "../font.ttf",
-        "assets/../font.ttf",
-        "./font.ttf",
-        "assets/font.ttf?version=1",
-        "assets/font.ttf#face",
-        "assets\\font.ttf",
-        "assets/%2e%2e/font.ttf",
-        "assets//font.ttf",
-    ] {
-        assert_eq!(
-            build(source),
-            Err(PlanError::FaceSource { face: 0 }),
-            "accepted {source:?}"
-        );
-    }
-}
-
 /// A bool is 0 or 1. Any other byte is refused, not read as `true`: a
 /// binding's `written` is a claim about its author (LLP 1115.000 D2).
 #[test]
@@ -564,12 +246,56 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Dragend,
         EventKind::Dragover,
         EventKind::Pancancel,
+        EventKind::Compositionend,
+        EventKind::Compositionstart,
+        EventKind::Pointercancel,
+        EventKind::Scrollsnapchange,
+        EventKind::Delete,
+        EventKind::Accessibilityfocuschange,
+        EventKind::Truncationchange,
+        EventKind::Pinch,
+        EventKind::Pinchrelease,
+        EventKind::ExactDetentChange,
+        EventKind::Pointerdowncapture,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
         let decoded = Plan::decode(&plan.encode()).unwrap();
         assert_eq!(decoded.handlers[0].event, event);
     }
+}
+
+#[test]
+fn fixed_text_checks_the_header_stacks_nodes_and_types_like_a_full_plan() {
+    use exact_plan::input::TEXT_ROOT_TABLES;
+    let mut b = PlanBuilder::new(1, 2);
+    let string = b.primitive(TypeKind::String);
+    let root = b.node(1, None, None, 0, &[], &[], None);
+    let plan = b.finish().unwrap();
+    plan.validate_admitted::<TEXT_ROOT_TABLES>().unwrap();
+    let rejects = |bad: Plan| {
+        let why = bad.validate().unwrap_err();
+        assert_eq!(bad.validate_admitted::<TEXT_ROOT_TABLES>(), Err(why));
+    };
+    let mut bad = plan.clone();
+    bad.snapshot_entry = "preview".into();
+    rejects(bad);
+    let mut bad = plan.clone();
+    bad.locale = Some(exact_plan::SlotsId(0));
+    rejects(bad);
+    let mut bad = plan.clone();
+    bad.stack_members[0].kind = StackMemberKind::Serif;
+    rejects(bad);
+    let mut bad = plan.clone();
+    bad.nodes.to_mut()[0].parent = Some(root);
+    rejects(bad);
+    let mut bad = plan;
+    bad.types[string.0 as usize].elem = Some(string);
+    rejects(bad);
+    assert!(matches!(
+        sample().validate_admitted::<TEXT_ROOT_TABLES>(),
+        Err(PlanError::UnadmittedTable { .. })
+    ));
 }
 
 #[test]
@@ -617,6 +343,11 @@ fn loading_is_a_validation_pass() {
     assert!(
         Plan::decode(&bytes).is_err(),
         "encoded dangling reference is refused on load"
+    );
+
+    assert_eq!(
+        plan.check_code(Code { offset: 0, len: 0 }),
+        Err(CodeError::Empty)
     );
 
     // A code body that indexes a missing slot is refused by pc and table.
@@ -685,63 +416,44 @@ fn loading_is_a_validation_pass() {
 }
 
 #[test]
-fn mutations_require_a_global_option_slot_of_their_result_type() {
-    let mut b = PlanBuilder::new(0xdead_beef, 0x1234);
-    let number = b.primitive(TypeKind::Number);
-    let string = b.primitive(TypeKind::String);
-    let optional_number = b.option(number);
-    let none = b.constant(&Value::NONE);
-    let slot = b.slot("result", optional_number, none);
-    let unit = b.constant(&Value::Unit);
-    let (_, arms) = b.region(RegionKind::Each, None, None, 0, unit, unit, 1);
-    let owner = arms[0];
-    b.mutation("save", slot, number);
-    let valid = b.finish().unwrap();
-
-    let assert_refused = |plan: Plan, error: PlanError| {
-        assert_eq!(plan.validate(), Err(error.clone()));
+fn raw_instruction_consumes_only_complete_operands() {
+    let code = [Opcode::Unit as u8, Opcode::Command as u8, 1, 2, 3, 4, 5, 6];
+    for end in 1..=code.len() {
+        let mut r = Reader::new(&code[..end]);
+        assert_eq!(Opcode::read_raw(&mut r), Some((Opcode::Unit, [0; 3])));
+        let command = (Opcode::Command, [0x04030201, 0x0605, 0]);
         assert_eq!(
-            PlanBuilder::from_plan(plan.clone()).finish(),
-            Err(error.clone()),
-            "the builder gate must enforce the semantic relation"
+            Opcode::read_raw(&mut r),
+            (end == code.len()).then_some(command)
         );
-        assert_eq!(
-            Plan::decode(&plan.encode()),
-            Err(error),
-            "the decoder gate must enforce the semantic relation"
-        );
-    };
+        assert_eq!(r.position(), [1, 2, 2, 2, 2, 6, 6, 8][end - 1]);
+    }
 
-    let mut wrong_inner = valid.clone();
-    wrong_inner.mutations[0].ty = string;
-    assert_refused(
-        wrong_inner,
-        PlanError::MutationSlotType {
-            mutation: 0,
-            slot: 0,
-        },
-    );
-
-    let mut non_option = valid.clone();
-    non_option.slots[0].ty = number;
-    assert_refused(
-        non_option,
-        PlanError::MutationSlotType {
-            mutation: 0,
-            slot: 0,
-        },
-    );
-
-    let mut row_owned = valid;
-    row_owned.slots[0].owner = Some(owner);
-    assert_refused(
-        row_owned,
-        PlanError::MutationSlotOwned {
-            mutation: 0,
-            slot: 0,
-        },
-    );
+    let mut r = Reader::new(&[250, Opcode::Unit as u8]);
+    assert_eq!(Opcode::read_raw(&mut r), None);
+    assert_eq!(r.position(), 1);
+    assert_eq!(Opcode::read_raw(&mut r), Some((Opcode::Unit, [0; 3])));
 }
+
+#[test]
+fn command_checks_its_name_before_reading_the_argument_count() {
+    let mut plan = Plan::default();
+    plan.replace_code(vec![Opcode::Unit as u8, Opcode::Command as u8, 0, 0, 0, 0]);
+    let code = Code { offset: 0, len: 6 };
+    assert_eq!(
+        plan.check_code(code),
+        Err(CodeError::BadIndex {
+            pc: 1,
+            table: "strings",
+            index: 0,
+        })
+    );
+    plan.strings.push("open");
+    assert_eq!(plan.check_code(code), Err(CodeError::Truncated { pc: 1 }));
+}
+
+#[path = "format/mutations.rs"]
+mod mutations;
 
 #[test]
 fn value_text_validates_utf8_across_blocks_and_at_the_declared_end() {
@@ -954,6 +666,20 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
 }
 
 #[test]
+fn a_read_that_wraps_keeps_the_next_byte() {
+    let mut r = Reader::new(&[1, 2]);
+    assert_eq!(r.u8(), Ok(1));
+    assert_eq!(
+        r.bytes(usize::MAX),
+        Err(PlanError::Truncated {
+            needed: usize::MAX,
+            available: 1,
+        })
+    );
+    assert_eq!(r.u8(), Ok(2));
+}
+
+#[test]
 fn a_count_is_bounded_by_max_count_and_the_bytes_left() {
     use exact_plan::bytes::MAX_COUNT;
     // Leave enough bytes for every count so only the format limit can reject it.
@@ -1075,6 +801,11 @@ fn router_format_round_trips_and_checks_semantic_links() {
         ("open", vec!["Router", "string"], "Router"),
         ("push", vec!["Router", "string"], "Router"),
         ("replace", vec!["Router", "string"], "Router"),
+        (
+            "replaceCovered",
+            vec!["Router", "number", "string"],
+            "Router",
+        ),
         ("back", vec!["Router"], "Router"),
         ("select", vec!["Router", "string"], "Router"),
         ("go", vec!["Router", "string"], "Router"),
@@ -1228,6 +959,35 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     crossed.push(Opcode::Unit as u8);
     crossed.push(Opcode::Return as u8);
     assert_eq!(with(crossed), bad(7, 14));
+    // An earlier jump spans one body and lands inside the next.
+    let mut later = Asm::new();
+    let first = later.label();
+    let inside = later.label();
+    let last = later.label();
+    later
+        .jump(inside)
+        .each_item(Opcode::Map, first)
+        .simple(Opcode::Unit)
+        .place(first)
+        .each_item(Opcode::Filter, last)
+        .place(inside)
+        .simple(Opcode::Unit)
+        .place(last);
+    assert_eq!(with(later.finish()), bad(0, 16));
+    // A jump after the body with the same target cannot hide an earlier escape.
+    let mut escape = Asm::new();
+    let end = escape.label();
+    let past = escape.label();
+    let last = escape.label();
+    escape
+        .each_item(Opcode::Map, end)
+        .jump(past)
+        .place(end)
+        .jump(past)
+        .place(past)
+        .jump(last)
+        .place(last);
+    assert_eq!(with(escape.finish()), bad(5, 15));
 }
 
 #[test]
@@ -1258,13 +1018,17 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Format 7 uses a core ABI digest, a conditional header and per-table feature
-/// negotiation (LLP 1248 D4). Adding the cancellation event changes the core
-/// digest for all plan readers and writers (LLP 1215.003 D1).
+/// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`,
+/// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
+/// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
+/// `graphemes`, `isIdeographic`, `foldLatinAccents` and `replaceCovered`.
+/// The opcode roster holds `CallActionProp`, which every reader has, before the opcodes of extensions.
+/// The event roster appends `pointerdowncapture` after `-exact-detent-change`.
+/// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9b9df4f7f2bff7fe,
+        FORMAT_DIGEST, 0xaf0a5ae0b2b16a85,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
@@ -1308,24 +1072,31 @@ fn invalid_timer_wait_rows_are_refused_by_the_decoder() {
 }
 
 #[test]
-fn resumed_type_interning_keeps_the_first_equal_row_and_retyped_enums() {
+fn equal_types_share_the_first_row_also_in_a_resumed_plan() {
+    let members = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let kind = members(&["saved", "kept"]);
     let mut b = PlanBuilder::new(0, 0);
     let string = b.primitive(TypeKind::String);
-    let empty_record = b.record("enum", &[]);
-    assert_eq!(b.string_enum(&[]), empty_record);
-    assert_eq!(
-        b.plan().types[empty_record.0 as usize].kind,
-        TypeKind::String
-    );
-    let next_record = b.record("enum", &[]);
-    assert_ne!(next_record, empty_record);
+    let record = b.record("enum", &[("saved", string), ("kept", string)]);
+    let first = b.string_enum(&kind);
+    assert_ne!(first, record);
+    let (list, option) = (b.list(first), b.option(first));
+    let rows = (b.plan().types.len(), b.plan().fields.len());
+    let again = b.string_enum(&kind);
+    assert_eq!(again, first);
+    assert_eq!((b.list(again), b.option(again)), (list, option));
+    assert_eq!((b.plan().types.len(), b.plan().fields.len()), rows);
+    // The first member is a default, so the order is part of the type.
+    assert_ne!(b.string_enum(&members(&["kept", "saved"])), first);
+    assert_ne!(b.string_enum(&members(&["saved"])), first);
+
     let mut plan = b.finish().unwrap();
-    plan.types.push(plan.types[string.0 as usize].clone());
+    for id in [string, first] {
+        plan.types.push(plan.types[id.0 as usize].clone());
+    }
     let mut resumed = PlanBuilder::from_plan(plan);
+    assert_eq!(resumed.string_enum(&kind), first);
     assert_eq!(resumed.primitive(TypeKind::String), string);
-    assert_eq!(resumed.record("enum", &[]), next_record);
-    assert_eq!(resumed.string_enum(&[]), next_record);
-    assert_ne!(resumed.record("enum", &[]), next_record);
 }
 
 /// LLP 1101.003 D9: the header names the plan's surface, and each decoder
@@ -1497,3 +1268,63 @@ fn seeded_format7_unadmitted_tables_and_malformed_directory_fail_closed() {
 
 #[path = "format/paged.rs"]
 mod paged;
+
+#[path = "format/fonts.rs"]
+mod fonts;
+
+#[path = "format/static_plans.rs"]
+mod static_plans;
+
+#[test]
+fn a_repeated_list_must_fit_the_new_reply() {
+    let mut decoder = exact_plan::value::ReplyDecoder::default();
+    let mut list = Value::list(vec![Value::Bool(true); 256]).to_bytes();
+    let Value::List(first) = decoder.decode(&list).unwrap() else {
+        panic!()
+    };
+    let Value::List(next) = decoder.decode(&list).unwrap() else {
+        panic!()
+    };
+    assert!(exact_plan::Items::ptr_eq(&first, &next));
+
+    *list.last_mut().unwrap() = 0;
+    assert_eq!(decoder.decode(&list), Value::from_bytes(&list));
+    for depth in [63, 64] {
+        let mut nested = vec![5; depth];
+        nested.extend_from_slice(&list);
+        assert_eq!(decoder.decode(&nested), Value::from_bytes(&nested));
+    }
+    decoder.decode(&list).unwrap();
+    list.push(3);
+    assert_eq!(decoder.decode(&list), Err(PlanError::TrailingBytes(1)));
+}
+
+#[test]
+fn an_edit_can_move_the_bytes_of_an_unchanged_group() {
+    let mut decoder = exact_plan::value::ReplyDecoder::default();
+    let page = |name: &str| {
+        let mut rows = vec![Value::record(vec![Value::Number(1.)]); 257];
+        rows[0] = Value::record(vec![Value::str(name)]);
+        Value::list(rows).to_bytes()
+    };
+    let Value::List(before) = decoder.decode(&page("A")).unwrap() else {
+        panic!()
+    };
+    let bytes = page("New name");
+    let after = decoder.decode(&bytes).unwrap();
+    assert_eq!(after.to_bytes(), bytes);
+    let Value::List(after) = after else { panic!() };
+    let (Value::Record(a), Value::Record(b)) = (&before[256], &after[256]) else {
+        panic!()
+    };
+    assert!(exact_plan::Items::ptr_eq(a, b));
+    drop(after);
+    decoder.release_unused();
+    let Value::List(reloaded) = decoder.decode(&bytes).unwrap() else {
+        panic!()
+    };
+    let Value::Record(c) = &reloaded[256] else {
+        panic!()
+    };
+    assert!(!exact_plan::Items::ptr_eq(a, c));
+}

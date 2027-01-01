@@ -1,7 +1,7 @@
 check = "cargo test -p exact-android"
-measured_ms = 932
-budget_ms = 1900
-readings_ms = [841, 863, 575, 484, 932]
+measured_ms = 2182
+budget_ms = 4400
+readings_ms = [2168, 2182, 2026, 2018, 1887]
 
 gate = true
 
@@ -9,13 +9,30 @@ package = "exact-android"
 
 paths = [
     "android/hybrid",
+    "tools/browser/cargo.rs",
+    "js/ts-build/src/exact-actor.mjs",
+    "js/ts-build/src/exact-fetch.mjs",
     "apple/glass/ButtonConfiguration.swift",
     "apple/glass/GlassHost.swift",
+    "apple/tool/tests/gestures/down-capture",
+    "apple/tool/tests/navigation/visit_picker.contract",
     "apps/hello",
     "apps/notes",
     "apps/shop",
+    "scene/tables/scene.json",
     "contract/reference/docs/recipes/long-lists.md",
+    "contract/types/src/url.rs",
+    "docs/site/pages/data.md",
+    "engine/api/tests/completions/bound-dialogs.contract",
+    "engine/core-engine/tests/fixtures/button-core-hierarchy.contract",
+    "engine/core-engine/tests/fixtures/button_core.rs",
+    "engine/core-engine/tests/fixtures/button_hierarchy.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
+    "engine/core-engine/tests/scroll_placement/shown.rs",
+    "markdown/tests/commands/cases.rs",
+    "uniform/text/fonts/InterVariable.ttf",
+    "vector/tests/dashes",
+    "vector/tests/loops",
 ]
 
 reason = "The Android hybrid host crate checks session lifecycle, layout, scene deltas, and scroll feedback on the host."

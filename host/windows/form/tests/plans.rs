@@ -1,11 +1,20 @@
 use exact_windows_editor::Document;
-use exact_windows_form::{AppPlan, Form, FormPlan, Keyboard};
+use exact_windows_form::{AppPlan, Form, FormPlan, Hint, Keyboard};
 
 const LETTER: &str = include_str!("../letter.contract");
 
 fn load(src: &str) -> Result<Form, String> {
     let bytes = contract::compile(src).unwrap().encode();
     FormPlan::decode(&bytes)?.open((640, 480))
+}
+
+#[cfg(feature = "apps")]
+fn load_app(src: &str) -> Result<Form, String> {
+    let bytes = contract::compile(src).unwrap().encode();
+    match AppPlan::decode(&bytes, "/")? {
+        AppPlan::Form(plan) => plan.open((640, 480)),
+        AppPlan::Display(_) => panic!("expected a form"),
+    }
 }
 
 #[test]
@@ -21,8 +30,100 @@ fn seeded_markdown_is_scoped_to_editable_textareas() {
         assert!(result.is_err());
     }
     assert!(load(&src.replace("input=edit", "readonly=true")).is_err());
-    assert!(load(&src.replace(r#""markdown""#, r#""none""#)).is_err());
+    let plain = load(&src.replace(r#""markdown""#, r#""none""#)).unwrap();
+    assert!(!plain.stage().unwrap().fields[1].markdown);
     assert!(load(&src.replace(r#""markdown""#, "subject")).is_err());
+}
+
+#[test]
+fn seeded_form_paragraph_keeps_the_measured_break_policy() {
+    let src = LETTER
+        .replace("Draft only. Nothing is saved or sent.", &"W".repeat(96))
+        .replace("text subject", r#"text subject overflow-wrap="anywhere""#);
+    let plain = load(&src).unwrap().stage().unwrap();
+    let word = plain.labels.last().unwrap();
+    assert!(word.wrap && !word.break_words);
+    let summary = &plain.labels[1];
+    assert!(!summary.wrap && !summary.break_words);
+    for policy in ["break-word", "anywhere"] {
+        let wrapped = src.replace(
+            r#"white-space="pre-wrap""#,
+            &format!(r#"white-space="pre-wrap" overflow-wrap="{policy}""#),
+        );
+        let page = load(&wrapped).unwrap().stage().unwrap();
+        let paragraph = page.labels.last().unwrap();
+        assert!(paragraph.area.h > word.area.h, "{policy}");
+        assert!(paragraph.wrap && paragraph.break_words);
+        #[cfg(windows)]
+        assert!(paragraph.style().break_words);
+    }
+}
+
+#[test]
+fn seeded_joined_words_keep_one_line_and_its_weight() {
+    let marked = r##"      text width=300 font-weight=700 white-space="pre-wrap":
+        text "Find "
+        text "Ticket" background-color="#00ff00"
+        text " home"
+"##;
+    let page = load(&format!("{LETTER}{marked}")).unwrap().stage().unwrap();
+    let line = page.labels.last().unwrap();
+    assert_eq!((line.text.as_str(), line.weight), ("Find Ticket home", 700));
+    assert_eq!((line.area.w, line.width), (300, 300));
+    let empty = r#"      text width=300 white-space="pre-wrap":
+        text "" font-weight=700
+        text "Ticket"
+"#;
+    let empty = load(&format!("{LETTER}{empty}")).unwrap().stage().unwrap();
+    assert_eq!(empty.labels.last().unwrap().weight, 700);
+    let clear = marked.replacen("text width", "text opacity=0 width", 1);
+    let clear = load(&format!("{LETTER}{clear}")).unwrap().stage().unwrap();
+    assert!(line.color != 0 && clear.labels.last().unwrap().color == 0);
+}
+
+#[test]
+fn seeded_form_labels_reserve_the_lines_they_paint() {
+    let subject = |text: &str, styles: &str| {
+        let src = LETTER
+            .replace("Weekend plans", text)
+            .replace(r#" height="2rem""#, "")
+            .replace("text subject", &format!("text subject {styles}"));
+        let mut page = load(&src).unwrap().stage().unwrap();
+        page.labels.swap_remove(1)
+    };
+    let one = subject("W", "");
+    // Both are wider than the window.
+    let long = "W".repeat(156);
+    for text in [&long, &"WWWWW ".repeat(26)] {
+        for space in ["normal", "pre-line", "nowrap"] {
+            for policy in ["break-word", "anywhere"] {
+                let label = subject(
+                    text,
+                    &format!(r#"white-space="{space}" overflow-wrap="{policy}""#),
+                );
+                assert!(!label.wrap && !label.break_words);
+                assert_eq!(label.area, one.area, "{space} {policy}");
+            }
+        }
+    }
+    // Snap the edges of the content box. Rounding each inset would take a pixel from the first
+    // label, and lines break at the measured width even where the snapped box is narrower.
+    for (styles, area, width) in [
+        (r#"width=100 padding="0px 0.5px 0px 0px""#, 100, 100),
+        (r#"width=99.5 margin="0px 0px 0px 0.5px""#, 99, 100),
+    ] {
+        let label = subject("W", &format!(r#"box-sizing="border-box" {styles}"#));
+        assert_eq!((label.area.w, label.width), (area, width), "{styles}");
+    }
+    let paragraph = |inset: &str| {
+        subject(
+            &long,
+            &format!(r#"white-space="pre-wrap" overflow-wrap="break-word" {inset}="0px 60px""#),
+        )
+    };
+    let (padded, narrow) = (paragraph("padding"), paragraph("margin"));
+    assert!(narrow.area.h > one.area.h && narrow.area.x == one.area.x + 60);
+    assert_eq!((padded.area, padded.width), (narrow.area, narrow.width));
 }
 
 #[test]
@@ -196,7 +297,7 @@ fn check_label(
     use windows::Win32::Graphics::DirectWrite::*;
     let format = label.style().format(factory)?;
     let chars: Vec<_> = label.text.encode_utf16().collect();
-    let width = label.area.w as f32;
+    let width = label.width as f32;
     let mut metrics = DWRITE_TEXT_METRICS::default();
     unsafe {
         factory
@@ -281,18 +382,71 @@ fn seeded_placeholder_is_separate_from_the_field_value() {
         .replace("A walk by the river?", "");
     let page = load(&src).unwrap().stage().unwrap();
     assert!(page.fields.iter().all(|field| field.initial.is_empty()));
+    let hint = |text: &str, colour| {
+        Some(Hint {
+            text: text.into(),
+            colour,
+            size: None,
+        })
+    };
     assert_eq!(
         page.fields[0].placeholder,
-        Some(("Add a subject".into(), 0x246d63ff))
+        hint("Add a subject", 0x246d63ff)
     );
     assert_eq!(
         page.fields[1].placeholder,
-        Some(("Write a message".into(), 0x58697aff))
+        hint("Write a message", 0x58697aff)
     );
     assert_eq!(page.fields[1].label, "Message");
     assert!(page.labels.iter().any(|item| item.text == "Empty message"));
     let dynamic = src.replace(r#"placeholder="Write a message""#, "placeholder=subject");
     assert!(load(&dynamic).is_err_and(|err| err.contains("placeholder")));
+}
+
+#[test]
+fn a_placeholder_can_have_its_own_size() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("letter.contract");
+    std::fs::write(
+        folder.path().join("app.json"),
+        r#"{"name":"Mail","app":{"id":"org.example.mail","name":"Mail"},"data":["kind"]}"#,
+    )
+    .unwrap();
+    let sized = |letter: &str, size: u8, more: &str| {
+        let source = letter
+            .replace(
+                "        ::placeholder:\n",
+                &format!("        ::placeholder:\n          font-size={size}\n"),
+            )
+            .replace(
+                "aria-label=\"Subject\"",
+                &format!("aria-label=\"Subject\"{more}"),
+            );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&path, "windows");
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+            panic!("the letter does not compile for Windows");
+        };
+        FormPlan::decode(&plan.encode())?.open((640, 480))
+    };
+    for shown in [12, 16] {
+        let page = sized(LETTER, shown, "").unwrap().stage().unwrap();
+        let size = |at: usize| page.fields[at].placeholder.as_ref().unwrap().size;
+        assert_eq!((size(0), size(1)), (Some(shown), None));
+    }
+    let more = sized(LETTER, 12, " data-kind=\"subject\"").err().unwrap();
+    assert!(more.contains("Dataset"), "{more}");
+    // The text of an input has no room above it for larger letters. A textarea moves its hint down.
+    for size in [17, 28] {
+        let large = sized(LETTER, size, "").err().unwrap();
+        assert!(large.contains("at most 16"), "{large}");
+        let area = LETTER.replacen(
+            "      input value=subject",
+            "      textarea value=subject",
+            1,
+        );
+        sized(&area, size, "").unwrap();
+    }
 }
 
 #[test]
@@ -555,6 +709,156 @@ fn seeded_enter_reads_the_draft_between_edits_while_paint_waits() {
         .any(|l| l.text == "Reviewing party of 5"));
 }
 
+#[cfg(feature = "apps")]
+#[test]
+fn seeded_menu_only_app_routes_standard_placements() {
+    let source = r#"component App:
+  state saved = 0
+  action save:
+    saved = saved + 1
+  view:
+    column:
+      button "Save" -exact-menu="file" aria-keyshortcuts="Mod+S" press=save
+      text (saved == 0 ? "Draft" : "Saved")
+"#;
+    for mixed in [
+        format!(r##"{source}      button "Page" press=save background-color="#123456""##),
+        format!(r#"{source}      button "Page" press=save width=10 height=36"#),
+        format!(r#"{source}      button "Page" press=save"#),
+        source.replace("column:", r#"scroll width="100%" height="100%":"#),
+        // The labels of a form do not fade.
+        source.replace("column:", "column opacity=0:"),
+        source
+            .replace(
+                "component App:",
+                "keyframes fade:\n  0% opacity=0\n  100% opacity=1\ncomponent App:",
+            )
+            .replace("column:", r#"column animation="fade 1s":"#),
+    ] {
+        let bytes = contract::compile(&mixed).unwrap().encode();
+        let AppPlan::Display(plan) = AppPlan::decode(&bytes, "/").unwrap() else {
+            panic!("expected the display runner for {mixed}")
+        };
+        let mut display = exact_windows::Display::open(&plan, (640, 480), 96, || {}).unwrap();
+        display
+            .dispatch(exact_windows::Input::Expose, |f, _| Ok(f))
+            .unwrap();
+    }
+    for dest in ["app", "file", "edit", "view", "help", "about"] {
+        let bytes = contract::compile(&source.replace("file", dest))
+            .unwrap()
+            .encode();
+        let AppPlan::Form(plan) = AppPlan::decode(&bytes, "/").unwrap() else {
+            panic!("no menu")
+        };
+        let mut form = plan.open((640, 480)).unwrap();
+        let page = form.stage().unwrap();
+        assert!(page.buttons.is_empty());
+        let item = &page.menu.as_ref().unwrap()[0];
+        assert_eq!(
+            (item.placement.as_str(), item.title.as_str(), item.key),
+            (dest, "Save", Some(b'S'))
+        );
+        form.present(page.painted).unwrap();
+        form.press(item.id, page.revision).unwrap();
+        assert!(form
+            .stage()
+            .unwrap()
+            .labels
+            .iter()
+            .any(|l| l.text == "Saved"));
+    }
+}
+
+#[cfg(feature = "apps")]
+#[test]
+fn seeded_menu_keeps_source_order_when_paint_order_differs() {
+    let source = r#"component App:
+  state saved = 0
+  action save:
+    saved = saved + 1
+  view:
+    row:
+      column position="relative" z-index=2:
+        button "First" -exact-menu="file" press=save
+      column:
+        button "Second" -exact-menu="file" press=save
+        text "Draft"
+"#;
+    let page = load_app(source).unwrap().stage().unwrap();
+    let titles = page.menu.as_ref().unwrap().iter().map(|m| &m.title[..]);
+    assert!(titles.eq(["First", "Second"]));
+    assert!(page.buttons.is_empty() && page.painted.controls.is_empty());
+}
+
+#[cfg(feature = "apps")]
+#[test]
+fn seeded_menu_press_reads_the_draft() {
+    let src = include_str!("../contact.contract").replace(
+        "press=review",
+        r#"-exact-menu="file" aria-keyshortcuts="Mod+S" press=review"#,
+    );
+    let chord = src.replace("Mod+S", "Mod+Shift+S");
+    assert!(load_app(&chord).is_err_and(|e| e.contains("Mod+letter")));
+    let mut form = load_app(&src).unwrap();
+    let page = form.stage().unwrap();
+    assert!(page.buttons.is_empty());
+    let Some([item]) = page.menu.as_deref() else {
+        panic!("expected one command")
+    };
+    assert_eq!(
+        (item.placement.as_str(), item.title.as_str(), item.key),
+        ("file", "Review", Some(b'S'))
+    );
+    assert!(page.painted.controls.iter().all(|c| c.node != item.id.node));
+    let shown = page.revision;
+    let mut doc = Document::new(page.fields[2].field, shown, "").unwrap();
+    assert!(form.press(item.id, shown).is_err());
+    form.present(page.painted).unwrap();
+    form.edit(doc.replace(0..0, "4").unwrap().unwrap()).unwrap();
+    let pending = form.stage().unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        page.menu.as_ref().unwrap(),
+        pending.menu.as_ref().unwrap()
+    ));
+    form.press(item.id, shown).unwrap();
+    assert!(form.present(pending.painted).unwrap());
+    assert!(form
+        .stage()
+        .unwrap()
+        .labels
+        .iter()
+        .any(|l| l.text == "Reviewing party of 4"));
+}
+
+#[cfg(feature = "apps")]
+#[test]
+fn seeded_nested_menu_keeps_the_first_shortcut_and_page_order() {
+    let src = include_str!("../contact.contract").replace(
+        r#"button "Review" press=review"#,
+        r#"column:
+          button "First" -exact-menu="app" aria-keyshortcuts="Control+s" press=review
+        button "Review" press=review width="6rem" height="1.875rem"
+        button "Last" -exact-menu="file" aria-keyshortcuts="Mod+S" press=review"#,
+    );
+    let page = load_app(&src).unwrap().stage().unwrap();
+    let Some([first, last]) = page.menu.as_deref() else {
+        panic!("expected two menu commands")
+    };
+    assert_eq!((first.title.as_str(), first.key), ("First", Some(b'S')));
+    assert_eq!((last.title.as_str(), last.key), ("Last", None));
+    let [button] = &page.buttons[..] else {
+        panic!("expected one page button")
+    };
+    assert_eq!((button.caption.as_str(), button.index), ("Review", 4));
+    assert_eq!(page.painted.controls.len(), 5);
+    assert_eq!(page.painted.controls[4].node, button.id.node);
+    assert!(!page
+        .labels
+        .iter()
+        .any(|l| matches!(l.text.as_str(), "First" | "Last")));
+}
+
 #[test]
 fn seeded_button_reads_the_draft_but_cannot_replace_it() {
     let src = include_str!("../contact.contract");
@@ -596,6 +900,11 @@ fn seeded_buttons_require_a_fixed_caption_and_a_local_action() {
         ("reviewed = guests", "guests = amount", "live field"),
         ("press=review", "press=count(\"2\")", "without arguments"),
         ("press=review", "disabled=true press=review", "button"),
+        (
+            "press=review",
+            r#"-exact-menu="file" press=review"#,
+            "use the apps runner",
+        ),
         ("\"Review\" press", "guests press", "caption"),
         ("width=\"6rem\"", "width=10", "inside the window"),
         (
@@ -664,7 +973,7 @@ fn seeded_one_runner_checks_every_plan_before_launch() {
     let profile = compile(include_str!("../app.contract"));
     assert!(AppPlan::decode(&profile, "/").is_err_and(|e| e.contains("plain text")));
     let image = compile("component Cover:\n  view:\n    image \"book.png\" aria-label=\"Book\"\n");
-    assert!(AppPlan::decode(&image, "/").is_err_and(|e| e.contains("Image")));
+    assert!(AppPlan::decode(&image, "/").is_err_and(|e| e.contains("picture")));
     let inactive = compile(
         r#"routes nav:
   home "/":
@@ -860,6 +1169,11 @@ fn seeded_conditional_admission_checks_inactive_controls() {
         ),
         ("nav = back(nav)", "reminder = destination", "live field"),
         (
+            r#"button "Hide reminder""#,
+            r#"button "Hide reminder" -exact-menu="view""#,
+            "plain button",
+        ),
+        (
             "button \"Hide reminder\"",
             "for name in [\"one\", \"two\"] key=name:\n          button \"Hide reminder\"",
             "region",
@@ -964,4 +1278,22 @@ fn seeded_inactive_input_rejects_line_breaks_before_the_first_edit() {
     form.present(page.painted).unwrap();
     form.press(show, shown).unwrap();
     assert_eq!(&*form.stage().unwrap().fields[1].initial, "Bring water");
+}
+
+#[test]
+fn a_pull_to_refresh_is_refused() {
+    for hears in ["refresh=reload", "refreshing=busy"] {
+        let source = format!(
+            "component App:\n  state busy = false\n  action reload:\n    busy = true\n  view:\n    scroll height=200 {hears}:\n      button \"Load\" press=reload\n"
+        );
+        let decode = |source: &str| {
+            let plan = contract::compile(source).unwrap().encode();
+            AppPlan::decode(&plan, "/").err()
+        };
+        assert!(
+            decode(&source).is_some_and(|e| e.contains("`refresh`")),
+            "{hears}"
+        );
+        assert_eq!(decode(&source.replace(hears, "")), None);
+    }
 }

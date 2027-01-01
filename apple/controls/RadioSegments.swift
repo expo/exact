@@ -29,6 +29,9 @@ import UIKit
     }
     for id in dirty {
       let items = buttons(host, scene, id)
+      #if DEVELOPMENT
+        scene.reportSegments(id, joined: !items.isEmpty)
+      #endif
       if let old = groups[id], !old.matches(items) {
         groups[id] = nil
         if !host.keepsDepartingAttachment(old.layer) { old.detach() }
@@ -52,7 +55,7 @@ import UIKit
         && scene.row(id, .cliprect) as ExactSceneClipRect? == nil
     }
     guard scene.role(id) == .radiogroup, plain(id),
-      host.accessState(id) & (SceneState.customRadioGroup | SceneState.vertical) == 0
+      host.accessState(id) & (SceneState.customSegments | SceneState.vertical) == 0
     else { return [] }
 
     var items: [SceneButton] = []
@@ -70,7 +73,7 @@ import UIKit
         let button = host.views[child] as? SceneButton, button.superview != nil,
         !button.isHidden, !button.bounds.isEmpty,
         button.faceSignature?.face.map({
-          $0.style == 0 && $0.controlSize == 0 && $0.cornerStyle == 0
+          $0.style == 0 && $0.cornerStyle == 0
             && $0.flags & ((1 << 4) | (1 << 5)) == 0 && $0.tintPair == nil
         }) ?? true,
         button.configuration?.image == nil, button.currentImage == nil,
@@ -86,7 +89,8 @@ import UIKit
       if let previous = items.last {
         let a = previous.frame
         let b = button.frame
-        guard previous.superview === button.superview, a.minY == b.minY, a.height == b.height,
+        guard previous.segmentSize == button.segmentSize, previous.superview === button.superview,
+          a.minY == b.minY, a.height == b.height,
           min(abs(a.maxX - b.minX), abs(b.maxX - a.minX)) < 1,
           items.count == 1 || (items[0].frame.minX < a.minX) == (a.minX < b.minX)
         else { return [] }
@@ -106,7 +110,14 @@ import UIKit
   }
 }
 
-final class RadioSegments: UISegmentedControl {
+extension SceneButton {
+  fileprivate var segmentSize: UInt32 {
+    let size = faceSignature?.face?.controlSize ?? 0
+    return size == 0 ? 3 : size
+  }
+}
+
+final class RadioSegments: RepeatTapSegments {
   private let group: UInt32
   private let buttons: [SceneButton]
   private let ids: [Int]
@@ -165,6 +176,7 @@ final class RadioSegments: UISegmentedControl {
 
   func update() {
     guard let first = buttons.first, let last = buttons.last else { return }
+    isUserInteractionEnabled = buttons.contains { $0.isUserInteractionEnabled }
     let row = first.frame.union(last.frame)
     semanticContentAttribute =
       first.frame.minX > last.frame.minX ? .forceRightToLeft : .forceLeftToRight
@@ -178,11 +190,12 @@ final class RadioSegments: UISegmentedControl {
       if widthForSegment(at: i) != button.frame.width {
         setWidth(button.frame.width, forSegmentAt: i)
       }
-      let enabled = button.isEnabled && button.isUserInteractionEnabled
+      let enabled = button.isEnabled
       if isEnabledForSegment(at: i) != enabled { setEnabled(enabled, forSegmentAt: i) }
     }
     restoreSelection()
-    let height = intrinsicContentSize.height
+    // UIKit has no controlSize. The large and extra-large pickers measure 48 points.
+    let height = min(row.height, first.segmentSize >= 4 ? 48 : intrinsicContentSize.height)
     frame = CGRect(x: row.minX, y: row.midY - height / 2, width: row.width, height: height)
   }
 }

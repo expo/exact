@@ -3,16 +3,16 @@
 import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { inspect } from './inspect.mjs';
-import { cargoEnv, checkCargo, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
+import { cargoEnv, checkCargo, engineState, holds, parseDevArgs, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
 import { movedManifest, relink, scaffold, seedLock } from './new.mjs';
 
 /** The engine checkout this tool is in. */
 export const ENGINE = resolve(import.meta.dir, '../..');
 
 /** Runs a program with the terminal's output, in the environment given, refusing a failure. */
-export async function run(command, { cwd, env = process.env } = {}) {
+export async function run(command, { cwd, env = process.env, fix = 'read its output above' } = {}) {
   const child = Bun.spawn(command, { cwd, stdout: 'inherit', stderr: 'inherit', env: { ...env, CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? '4' } });
-  if (await child.exited !== 0) throw new Refusal(`${command.slice(0, 3).join(' ')} … failed`, 'read its output above');
+  if (await child.exited !== 0) throw new Refusal(`${command.slice(0, 3).join(' ')} … failed`, fix);
 }
 
 /** Cargo's arguments that name the game: its own manifest and lock, or its package in the engine's workspace. */
@@ -27,7 +27,25 @@ export async function test(game, [filter], { env = process.env } = {}) {
   const names = text.split('\n').filter(line => line.endsWith(': test')).map(line => line.slice(0, -': test'.length)), selected = names.filter(name => !filter || name.includes(filter));
   if (!selected.length) throw new Refusal(`no test's name holds ${JSON.stringify(filter ?? '')}; the tests are ${names.join(', ') || 'none'}`, names.length ? `./game test ${names[0]}` : 'write a #[test] in tests/game.rs');
   console.log(`test: found ${names.length}, selected ${selected.length}`);
-  await run(['cargo', 'test', ...cargoOf(game), ...(filter ? [filter] : [])], { cwd: game.dir, env: cargo });
+  try { await run(['cargo', 'test', ...cargoOf(game), ...(filter ? [filter] : [])], { cwd: game.dir, env: cargo }); }
+  finally { await noteDeterminism(game); }
+}
+
+/** Names the lines that can differ between machines. It refuses nothing, since the scan cannot
+ * tell a tick from drawing, where they are allowed. */
+async function noteDeterminism(game) {
+  const { scanPaths } = await import('../scripts/determinism.mjs');
+  const src = join(game.dir, 'src'), { violations } = existsSync(src) ? await scanPaths([src], game.dir) : { violations: [] };
+  if (!violations.length) return;
+  console.log(`determinism: ${violations.length} line(s) can differ between machines, and ./game dev does not reload them. In a tick, make the fix. Where only drawing reaches the line, end it with // exact:nondet-ok`);
+  for (const { file, line, token, fix } of violations.slice(0, 8)) console.log(`  ${file}:${line} ${token} — ${fix}`);
+}
+
+/** `game api [name]`: the engine's public items of that name, from the source this game links. */
+export async function api(game, [query, ...rest]) {
+  if (rest.length) throw new Refusal('api takes one name', './game api <Type>::<method>');
+  const { describe } = await import('./api.mjs');
+  console.log(describe(game.engine, query));
 }
 
 /** `game prove`: the drive's hashes on this machine and as wasm32, through the engine's proof,
@@ -38,14 +56,21 @@ export async function prove(game, _, { env = process.env } = {}) {
   await run([process.execPath, join(game.engine, 'game/scripts/architectures'), ...(game.own ? ['--game', game.dir] : []), '--histories', game.name, 'drive'], { cwd: game.dir, env: cargoEnv(game, [], env) });
 }
 
-/** Select by directory because another game can share the page name. Pin both toolchains
- * explicitly so the environment cannot override them. Both run the requested checks.
+const TOOLCHAINS = ['stable', 'nightly'];
+const ADAPTERS = ['hardware', 'software'];
+const SHIP = `ship [--mac | [--toolchain ${TOOLCHAINS.join('|')}] [--webgpu ${ADAPTERS.join('|')}]]`;
+
+/** Select by directory because another game can share the page name. Pin each selected
+ * toolchain explicitly so the environment cannot override it.
  * Only a standalone game's first stable record can use the starter's allowance. */
-export function deliveries(game, allowance = [], checks = []) {
+export function deliveries(game, allowance = [], checks = [], only) {
+  if (only !== undefined && !TOOLCHAINS.includes(only)) throw new Refusal(`unknown toolchain ${JSON.stringify(only)}`, './game ' + SHIP);
   const dir = game.own ? game.dir : relative(game.engine, game.dir).split(sep).join('/'), build = join(game.engine, 'game/web/build.mjs');
   const nightly = existsSync(build) && readFileSync(build, 'utf8').match(/^export const NIGHTLY = '(nightly-\d{4}-\d{2}-\d{2})';$/m)?.[1];
   if (!nightly) throw new Refusal(`${build} does not state the engine's pinned nightly`, "state it there as export const NIGHTLY = 'nightly-YYYY-MM-DD';");
-  return [['stable', ...(game.own ? allowance : [])], [nightly]].map(toolchain => ['--game', dir, '--toolchain', ...toolchain, '--check', ...(game.own ? ['--record'] : []), ...checks]);
+  const releases = { stable: ['stable', ...(game.own ? allowance : [])], nightly: [nightly] };
+  const selected = only === undefined ? TOOLCHAINS : [only];
+  return selected.map(name => ['--game', dir, '--toolchain', ...releases[name], '--check', ...(game.own ? ['--record'] : []), ...checks]);
 }
 
 /** `game engine --at <path>` points the game at a checkout; `game engine <commit>` moves its line
@@ -88,12 +113,12 @@ const guide = game => {
 
 /** The commands of a game's directory. Each runs only after the engine line holds, but
  * `engine`, which is the fix a refusal of the line names. */
-export const NAMES = ['test', 'prove', 'inspect', 'ship', 'dev', 'guide', 'engine'];
+export const NAMES = ['test', 'prove', 'inspect', 'ship', 'dev', 'guide', 'api', 'engine'];
 /** The commands that compile. Each asks Cargo first what it would build the engine's crates from (`sourced`). */
 export const BUILDS = ['test', 'prove', 'inspect', 'ship', 'dev'];
 /** Their bodies, but `ship`'s. */
-export const BODIES = { test, prove, inspect, dev, guide, engine };
-const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--webgpu hardware|software] | dev | guide | engine --at <path> | engine <commit>';
+export const BODIES = { test, prove, inspect, dev, guide, api, engine };
+const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ' + SHIP + ' | dev | guide | api [name] | engine --at <path> | engine <commit>';
 
 /** Runs one command line with the bodies in `commands`, one for each of `NAMES`. A check
  * doubles how the engine checkout is read (`state`), the check itself (`held`), what Cargo
@@ -106,6 +131,11 @@ export async function main(argv, { cwd = process.cwd(), state = engineState, hel
     const options = { '--starter': '2d' }, places = [];
     for (let i = 0; i < rest.length; i++) if (rest[i] === '--member') options.member = true; else if (rest[i] === '--starter') options['--starter'] = rest[++i] ?? ''; else places.push(rest[i]);
     if (places.length !== 1 || places[0].startsWith('-')) throw new Refusal('new takes one directory', USAGE);
+    if (options['--starter'] === 'script') {
+      const made = await (await import('../script/new.mjs')).make(resolve(cwd, places[0]));
+      console.log(`new: ${made.name} in ${made.dir}\n${made.wrote.map(file => `  ${file}`).join('\n')}\nnext: cd ${relative(cwd, made.dir) || '.'} && ./game check`);
+      return made;
+    }
     const made = scaffold({ engine: ENGINE, dir: resolve(cwd, places[0]), kind: options['--starter'], member: !!options.member, state, resolved, env, home, ...(lock ? { lock } : {}) });
     console.log(`new: ${made.name} in ${made.dir}${made.member ? `, a member of ${made.member}` : `, on the engine at ${made.commit}`}\n${made.wrote.map(file => `  ${file}`).join('\n')}\nnext: cd ${relative(cwd, made.dir) || '.'} && ./game test`);
     return made;
@@ -113,12 +143,16 @@ export async function main(argv, { cwd = process.cwd(), state = engineState, hel
   if (!NAMES.includes(command ?? '')) throw new Refusal(command ? `game has no command ${JSON.stringify(command)}` : 'no command given', USAGE);
   const game = readGame(dir);
   if (command !== 'engine') held(game, state, { env, home });
-  if (command === 'dev' && rest.some(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a))) {
-    throw new Refusal(`game dev has no option ${JSON.stringify(rest.find(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a)))}`, 'game dev [--window] [--port N] [--once]');
-  }
-  if (command === 'ship' && rest.length && (rest.length !== 2 || rest[0] !== '--webgpu' || !['hardware', 'software'].includes(rest[1]))) {
-    throw new Refusal('invalid ship options', './game ship [--webgpu hardware|software]');
+  if (command === 'dev') parseDevArgs(rest);
+  let toolchain, checks = [];
+  for (let i = 0; command === 'ship' && i < rest.length; i += 2) {
+    const flag = rest[i], arg = rest[i + 1];
+    if (flag === '--mac' && rest.length === 1) checks = rest;
+    else if (flag === '--toolchain' && !toolchain && TOOLCHAINS.includes(arg)) toolchain = arg;
+    else if (flag === '--webgpu' && !checks.length && ADAPTERS.includes(arg)) checks = [flag, arg];
+    else throw new Refusal('invalid ship options', './game ' + SHIP);
   }
   if (game.own && BUILDS.includes(command)) sourced(game, resolved(game, env));
-  return commands[command](game, rest, { cwd, state, resolved, commands, env, home, ...(lock ? { lock } : {}) });
+  const seams = { cwd, state, resolved, commands, env, home, toolchain, dir: at >= 0 ? dir : undefined, ...(lock ? { lock } : {}) };
+  return commands[command](game, command === 'ship' ? checks : rest, seams);
 }

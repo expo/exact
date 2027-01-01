@@ -21,8 +21,18 @@
 # Shared task and frame placement changes the document by +114 raw and +27 Brotli bytes.
 # The fixture's field is bound and read, so the page links the single control writer in place of
 # the row text writer (LLP 1172.011.000 §7): +2893 raw, +826 Brotli.
-raw = 71277
+# The page's one menu now has a look and a place: +1,230 raw, +296 Brotli.
+# A refused replace keeps the other writes of its action: +47 raw.
+raw = 69166
 # The entry writer removes retired value fields on departure. The shorter script adds 3 Brotli bytes.
 # The route templates omit helpers and branches the plan cannot use.
 # The selected editor settles against its starting binding and path refusals carry their code.
-brotli = 15106
+# The row counts the document with its session script, also when the script is a file of its own.
+# Before that it missed the growth of the script since the previous record: +995 Brotli bytes.
+# The press and tab repairs add 35 Brotli bytes.
+# A single derive input needs no array. The page has two characters less, and Brotli packs it
+# into 32 bytes more.
+# The collection page mounts its `autofocus` field on each visit, so the document carries the script
+# that focuses it: +1,616 raw and +486 Brotli bytes.
+# The same replace: +36 Brotli bytes.
+brotli = 16995

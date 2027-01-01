@@ -44,7 +44,7 @@ const kind = (target, type) => {
 };
 EventTarget.prototype.addEventListener = function(type, fn, ...args) {
   const name = kind(this, type);
-  if (name) listeners.push({target:this, type, fn, name});
+  if (name) listeners.push({target:this, type, fn, name, signal:args[0]?.signal});
   return add.call(this, type, fn, ...args);
 };
 EventTarget.prototype.removeEventListener = function(type, fn, ...args) {
@@ -110,7 +110,7 @@ function bindingProbe(html, observe = '') {
   const head = html.match(/function kept\(id,key,inputs,compute(?:,site)?\)\{/g);
   expect(head?.length).toBe(1);
   return once(html, head[0], head[0] +
-    `const computeBinding=compute;compute=(...args)=>{const value=computeBinding(...args);if(id.startsWith('binding:')){reading.bindings++;${observe}}return value;};`);
+    `const computeBinding=compute;compute=(...args)=>{const value=computeBinding(...args);if(typeof id==='number'){reading.bindings++;${observe}}return value;};`);
 }
 
 const retirementProbe = html => bindingProbe(measures(html), `
@@ -120,8 +120,8 @@ const retirementProbe = html => bindingProbe(measures(html), `
 
 beforeAll(async () => {
   out = mkdtempSync(join(tmpdir(), 'exact-vp-copies-'));
-  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'viewport_copies', '--', '--nocapture'], {
+  const process = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'viewport_copies::', '--', '--nocapture'], {
     env: {...Bun.env, EXACT_VIEWPORT_COPIES_OUTPUT: out}, stdout: 'inherit', stderr: 'inherit',
   });
   expect(await process.exited).toBe(0);
@@ -168,7 +168,11 @@ async function facts(send, posture = 'continuous', axis, width = 390, height = 8
 }
 const frames = e => e('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
 const click = (e, id) => e(`document.querySelector('[data-testid="'+${JSON.stringify(id)}+'"]').click()`);
-const active = (e, kind) => e(`listeners.filter(row=>row.name===${JSON.stringify(kind)}).length`);
+// Aborting the startup listeners bypasses the removeEventListener wrapper.
+const active = (e, kind) => e(`listeners.filter(row=>row.name===${JSON.stringify(kind)}&&!row.signal?.aborted).length`);
+const oneListener = async (e, kind) => {
+  expect(await active(e, kind), `one listener for ${kind}`).toBe(1);
+};
 const oracle = async (e, count) => {
   expect(await e('errors')).toEqual([]);
   expect(await e('values().length')).toBe(count);
@@ -428,7 +432,7 @@ test('overlapping viewport rows share one sample even when every copy reads the 
       expect(await e('reading.delivered')).toBe(1);
       expect(await e('reading.bindings')).toBeLessThanOrEqual(2*size+1);
       expect(await e('reading.writes')).toBe(2*size+1);
-      for (const kind of ['size','posture','horizontal','vertical']) expect(await active(e, kind)).toBe(1);
+      for (const kind of ['size','posture','horizontal','vertical']) await oneListener(e, kind);
     }, {transform: html => bindingProbe(measures(html))});
   }
 });
@@ -588,8 +592,15 @@ test('paused paint rejects omission of the guard on a hidden membership or initi
 
 test('viewport state initializes from the first accepted observation', async () => {
   for (const mode of modes) {
-    for (const [name, rollback] of [['paint-initial', 'putBack(platformBeforeAdoption);'], ['paint-initial-keyed','viewportRegions.clear();']]) {
-      const transform = html => once(html, rollback, '');
+    for (const [name, rollback] of [['paint-initial', 'putBack(saved);'], ['paint-initial-keyed','viewportRegions.clear();']]) {
+      // Force a published view before the live sample. Leave either its
+      // component state or its keyed rows in the first accepted view.
+      const transform = html => {
+        const early = once(html, 'platformFirst();', 'publishedView();platformFirst();');
+        const start = early.indexOf('function publishedView()');
+        expect(start).toBeGreaterThan(0);
+        return early.slice(0, start) + once(early.slice(start), rollback, '');
+      };
       await expect(guardedPaint(name, mode, {transform})).rejects.toThrow('mounted viewport initializer settled text');
     }
   }
@@ -745,7 +756,7 @@ test('a refused turn keeps every copy and document retirement cancels pending de
   }, {transform: measures});
 });
 
-test('viewport copy checks refuse five independently seeded regressions', async () => {
+test('viewport copy checks refuse six independently seeded regressions', async () => {
   const replay = 'if(row.enabled)row.value=row.platform.observed;';
   const deliver = 'function platformDeliver(entry,reply){';
   const changed = 'function platformTopologyChanged(){platformChanged();}';
@@ -756,9 +767,11 @@ test('viewport copy checks refuse five independently seeded regressions', async 
       transform: html => bindingProbe(measures(once(html, anchor, replacement))),
     });
     await expect(seeded(changed, changed +
-      "navigator.devicePosture.addEventListener('change',platformTopologyChanged);", async e => {
-      expect(await active(e, 'posture'), 'one listener for posture').toBe(1);
-    })).rejects.toThrow('one listener for posture');
+      "navigator.devicePosture.addEventListener('change',platformTopologyChanged);",
+      e => oneListener(e, 'posture'))).rejects.toThrow('one listener for posture');
+    await expect(seeded(changed, changed +
+      "addEventListener('resize',platformTopologyChanged,{signal:new AbortController().signal});",
+      e => oneListener(e, 'size'))).rejects.toThrow('one listener for size');
     await expect(seeded(replay, "if(useBaked&&row.platform.observed[0]==='folded')row.platform.observed=['continuous'];"+replay,
       (e, send) => membership(e, send, 8, 'baked'))).rejects.toThrow('new copy reads the current viewport');
     await expect(seeded(replay, replay + 'if(retireOnTurn)platformDevicePosture.close();',

@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn a_timer_refresh_settles_before_the_clock_leaves_its_deadline() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"type Item = { id: number }
 source getItem() -> Item:
   url "https://fixture.example/item"
@@ -29,10 +27,6 @@ component App:
   view:
     text "Sample"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"answer fetch "https://fixture.example/item" with 200 {"id":0}
 test "single"
   clock data
@@ -65,9 +59,7 @@ test "unanswered"
   expect request GET "https://fixture.example/item"
   expect state seen == 0
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(
         outcome.text,
         "4 tests, 0 failed",
@@ -81,9 +73,7 @@ test "unanswered"
 
 #[test]
 fn clock_settle_runs_after_one_and_leaves_later_timers_pending() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state seen = 0
   task check mount:
@@ -108,9 +98,7 @@ test "advance only to deadlines within one millisecond"
   expect state seen == 2
   clock settle
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
         out.result["tests"][0]["inputs"],
@@ -120,9 +108,7 @@ test "advance only to deadlines within one millisecond"
 
 #[test]
 fn clock_settle_reports_only_work_left_after_sixteen_rounds() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state fires = 0
   task pulse when fires < 17:
@@ -139,9 +125,7 @@ test "sixteen remaining"
 test "seventeen remaining"
   clock settle
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     let ran = failures(&out);
     assert_eq!(ran.len(), 2, "{out:?}");
     assert!(ran[0].1.is_empty(), "{ran:?}");
@@ -155,9 +139,7 @@ test "seventeen remaining"
 
 #[test]
 fn the_clock_limit_counts_both_timers_and_resets_at_each_step() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"type Item = { id: number }
 source getItem() -> Item:
   url "https://fixture.example/item"
@@ -181,10 +163,6 @@ component App:
   view:
     text `time ${t}`
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"answer fetch "https://fixture.example/item" with 200 {"id":1}
 test "one day later"
   clock +86400000
@@ -198,9 +176,7 @@ test "two half days"
 test "outside the clock range"
   clock +9007199254740992
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     let ran = failures(&outcome);
     assert_eq!(ran.len(), 3, "{outcome:?}");
     assert_eq!(ran[0].1.len(), 1, "{ran:?}");
@@ -252,4 +228,100 @@ fn a_timer_action_refused_on_the_last_allowed_fire_keeps_its_cause() {
     let reason = &ran[0].1[0];
     assert!(reason.contains("range requires"), "{reason}");
     assert!(!reason.contains("timer fires"), "{reason}");
+}
+
+#[test]
+fn seeded_committed_touch_drag_advances_time_between_pointer_handlers() {
+    let out = run_fixture(
+        r#"component App:
+  state trace = ""
+  state movedAt = 0
+  state releasedAt = 0
+  state liftedX = 0
+  state liftedY = 0
+  state y = 0
+  action start(e: PointerEvent):
+    trace = e.pointerType
+  action move(e: PointerEvent):
+    trace = trace + " move"
+    movedAt = performanceNow()
+    y = e.offsetY
+  action finish(e: PointerEvent):
+    trace = trace + (e.buttons == 0 ? " up" : " held")
+    releasedAt = performanceNow()
+    liftedX = e.offsetX
+    liftedY = e.offsetY
+  view:
+    view testId="talk" width=100 height=100 pointerdown=start pointermove=move pointerup=finish
+"#,
+        r#"test "slide off":
+  tap "talk" drag 0 -80 press 1500 over 25 hold 100
+  expect state trace == "touch move up"
+  expect state y == -30
+  expect state liftedX == 50
+  expect state liftedY == -30
+  expect state movedAt == 1525
+  expect state releasedAt == 1625
+test "offset origin":
+  tap "talk" drag 0 -80 from 5 10 release 15 -60
+  expect state trace == "touch move up"
+  expect state y == -70
+  expect state liftedX == 15
+  expect state liftedY == -60
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn seeded_committed_touch_drag_distinguishes_unsupported_and_unavailable_targets() {
+    let out = run_fixture(
+        r#"component App:
+  state live = true
+  action retire(e: PointerEvent):
+    live = false
+  action save:
+    live = false
+  view:
+    column:
+      button "Save" press=save testId="save"
+      view testId="disabled" disabled=true pointerdown=retire
+      view testId="hidden" display="none" pointerdown=retire
+      view testId="inert" inert=true pointerdown=retire
+      button "Edit" testId="edit" commandfor="confirm" command="show-modal"
+      dialog id="confirm" aria-label="Confirm":
+        button "Done" commandfor="confirm" command="close"
+      if live:
+        view testId="talk" pointerdown=retire
+"#,
+        r#"test "retired":
+  tap "talk" drag 0 -80
+test "disabled":
+  tap "disabled" drag 0 -80
+test "hidden":
+  tap "hidden" drag 0 -80
+test "inert":
+  tap "inert" drag 0 -80
+test "covered":
+  tap "edit"
+  tap "talk" drag 0 -80
+test "press only":
+  tap "save" drag 0 -1 press 1500 hold 100
+"#,
+    );
+    assert_eq!(
+        out.text, "6 tests, 5 failed, 1 unknown",
+        "{:?}",
+        out.findings
+    );
+    let rows = failures(&out);
+    assert_eq!(rows[0].1, [r#"touch Move refused on "talk""#]);
+    for (target, errors) in &rows[1..4] {
+        assert_eq!(errors, &[format!("drag target {target:?} is unavailable")]);
+    }
+    assert_eq!(rows[4].1, [r#"drag target "talk" is unavailable"#]);
+    assert!(out.result["tests"][5]["unknown"]
+        .as_str()
+        .unwrap()
+        .contains("explicit pointer handlers"));
 }

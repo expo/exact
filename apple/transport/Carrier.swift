@@ -3,6 +3,10 @@ import CryptoKit
 import Dispatch
 import Foundation
 
+#if MAC_QUIT_HTTP
+  import AppKit
+#endif
+
 private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
   var n = 0
   guard let p = get(&n) else {
@@ -10,6 +14,18 @@ private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UIn
   }
   return String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
 }
+private func carrierProtocol<T>(
+  _ carrier: T, _ task: URLSessionTask, _ metrics: URLSessionTaskMetrics
+) {}
+#if CARRIER_CHECK || DEVELOPMENT
+  extension Array {
+    /// An app with a live feed can run for days, so a list keeps only its latest records.
+    fileprivate mutating func keep(_ record: Element) {
+      if count == 512 { removeFirst(256) }
+      append(record)
+    }
+  }
+#endif
 #if !CARRIER_CHECK && !DEVELOPMENT
   private struct PreloadKey: Hashable {
     let method: String
@@ -25,8 +41,10 @@ private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UIn
     var message: String?
     var kind: UInt32 = 0
   }
+  /// Method, address, headers, body, and the milliseconds the source allows or 0.
+  private typealias LaunchRow = (String, String, [(String, String)], Data, UInt32)
   private final class CollectedLaunchRequests {
-    var items: [(String, String, [(String, String)], Data)] = []
+    var items: [LaunchRow] = []
   }
 #endif
 public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -38,13 +56,34 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   let turn = DispatchSpecificKey<Bool>()
   private var client: URLSession!, observer: CFRunLoopObserver?
   private var closed = false
+  #if CARRIER_DATA_ONLY
+    private var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)? { nil }
+    private struct Pending {
+      let raw: UnsafeMutableRawPointer
+      var picture: ((Data) -> Data?)? { nil }
+      init(raw: UnsafeMutableRawPointer, picture _: ((Data) -> Data?)?) {
+        self.raw = raw
+      }
+    }
+  #else
+    public var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
+    private typealias Pending = (raw: UnsafeMutableRawPointer, picture: ((Data) -> Data?)?)
+  #endif
+  /// Runs after each pump, so after each turn, also one that sends and answers nothing.
+  public var pumped: (() -> Void)?
+  #if KEPT_PICTURES
+    public var keptPictures: KeptPictures!
+    private var saving: [UInt64: KeptPictures.Request] = [:]
+  #endif
   private var tasks: [UInt64: URLSessionDataTask] = [:]
-  private var requests: [Int: UnsafeMutableRawPointer] = [:]
-  private var bodies: [Int: Data] = [:], responses: [Int: HTTPURLResponse] = [:],
-    refusals: [Int: String] = [:]
+  private var requests: [Int: Pending] = [:]
+  private var bodies: [Int: Data] = [:], refusals: [Int: String] = [:]
+  var responses: [Int: HTTPURLResponse] = [:]
+  private var proofs: [Int: RequestProof] = [:]
   #if !CARRIER_CHECK && !DEVELOPMENT
     private var preloadsByKey: [PreloadKey: PreloadEntry] = [:]
     private var preloadsByTask: [Int: PreloadEntry] = [:]
+    private var verifiedExlsPlanURL: URL?
   #endif
   #if CARRIER_CHECK || DEVELOPMENT
     public var origin = ""
@@ -52,7 +91,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     public var didWait: ((Double) -> Void)?, didStart: ((Double) -> Void)?
     public var seed = "", released: [[String: Any]] = [], cancelled: [UInt64] = [],
       deliveries: [String] = [], answers: [String] = [], violations: [String] = []
-    public var waiter: (() -> Void)?, delivered = 0, waited = 0
+    public var waiter: (() -> Void)?, sent = 0, delivered = 0, waited = 0
   #endif
   public init(queue: DispatchQueue) {
     self.queue = queue
@@ -119,7 +158,9 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     public func preload(planURL: URL?, location: String) {
       guard let planURL else { return }
       wire.async { [self] in
-        guard !closed, let data = try? Data(contentsOf: planURL), !data.isEmpty else {
+        guard !closed, verifiedExlsPlanURL != planURL,
+          let data = try? Data(contentsOf: planURL), !data.isEmpty
+        else {
           return
         }
         preloadPlanData(data, location: location)
@@ -138,12 +179,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       guard let exlsURL else { return }
       wire.async { [self] in
         guard !closed, let client, let data = try? Data(contentsOf: exlsURL) else { return }
-        let planBytes = planURL.flatMap { try? Data(contentsOf: $0) }
-        guard let rows = Self.decodeExls(data, planData: planBytes) else { return }
-        for (method, address, hdrs, reqBody) in rows {
-          startPreload(
-            client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
-        }
+        let planBytes = planURL.map { try? Data(contentsOf: $0) }
+        if case .some(nil) = planBytes { return }
+        guard let decoded = Self.decodeExls(data, planData: planBytes ?? nil) else { return }
+        // Only skip a later bundled plan read for this URL when its digest was verified
+        // and bit 1 (deferred or unencodable rows) is clear.
+        verifiedExlsPlanURL = (planBytes != nil && (decoded.flags & 2) == 0) ? planURL : nil
+        for row in decoded.rows { startPreload(client, row) }
       }
     }
     private func preloadPlanData(_ data: Data, location: String) {
@@ -155,7 +197,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           exact_carrier_launch_requests(
             rawPlan.bindMemory(to: UInt8.self).baseAddress, data.count, rawLoc.baseAddress,
             rawLoc.count, Unmanaged.passUnretained(collected).toOpaque()
-          ) { ctx, m, mLen, u, uLen, h, hLen, b, bLen in
+          ) { ctx, limit, m, mLen, u, uLen, h, hLen, b, bLen in
             guard let ctx, let m, let u else { return }
             let method = String(
               decoding: UnsafeBufferPointer(start: m, count: mLen), as: UTF8.self)
@@ -174,21 +216,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
             }
             let body = (b != nil && bLen > 0) ? Data(bytes: b!, count: bLen) : Data()
             Unmanaged<CollectedLaunchRequests>.fromOpaque(ctx).takeUnretainedValue().items.append(
-              (method, url, pairs, body))
+              (method, url, pairs, body, limit))
           }
         }
       }
-      for (method, address, hdrs, reqBody) in collected.items {
-        startPreload(client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
-      }
+      for row in collected.items { startPreload(client, row) }
     }
-    private func startPreload(
-      client: URLSession,
-      method: String,
-      address: String,
-      hdrs: [(String, String)],
-      reqBody: Data
-    ) {
+    private func startPreload(_ client: URLSession, _ row: LaunchRow) {
+      let (method, address, hdrs, reqBody, limit) = row
       guard let url = URL(string: address),
         ["https", "http"].contains(url.scheme?.lowercased() ?? "")
       else { return }
@@ -203,6 +238,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         body: reqBody)
       guard preloadsByKey[key] == nil else { return }
       var req = URLRequest(url: url)
+      Self.allow(limit, &req)
       req.httpMethod = method
       for (k, v) in hdrs { req.addValue(v, forHTTPHeaderField: k) }
       if !reqBody.isEmpty { req.httpBody = reqBody }
@@ -273,13 +309,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     }
     private static func decodeExls(
       _ data: Data, planData: Data? = nil
-    ) -> [(String, String, [(String, String)], Data)]? {
+    ) -> (flags: UInt16, rows: [LaunchRow])? {
       guard data.count >= 17, data.count <= 65_536,
         data[0] == 0x45, data[1] == 0x58, data[2] == 0x4C, data[3] == 0x53
       else { return nil }
       let ver = UInt16(data[4]) | (UInt16(data[5]) << 8)
       let flags = UInt16(data[6]) | (UInt16(data[7]) << 8)
-      guard ver == 1, (flags & ~3) == 0 else { return nil }
+      guard ver == 1, (flags & ~7) == 0 else { return nil }
       if let planData {
         let digest = Array(SHA256.hash(data: planData).prefix(8))
         guard Array(data[8..<16]) == digest else { return nil }
@@ -287,6 +323,11 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       let count = Int(data[16])
       guard count <= 8 else { return nil }
       var pos = 17
+      func readU32() -> UInt32? {
+        guard pos + 4 <= data.count else { return nil }
+        defer { pos += 4 }
+        return (0..<4).reduce(0) { $0 | UInt32(data[pos + $1]) << (8 * $1) }
+      }
       func readStr() -> String? {
         guard pos + 2 <= data.count else { return nil }
         let len = Int(data[pos]) | (Int(data[pos + 1]) << 8)
@@ -299,7 +340,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       let allowArbitraryLoads =
         (Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])?[
           "NSAllowsArbitraryLoads"] as? Bool == true
-      var rows: [(String, String, [(String, String)], Data)] = []
+      var rows: [LaunchRow] = []
       for _ in 0..<count {
         guard let method = readStr(), method == "GET" || method == "POST",
           let url = readStr(),
@@ -316,17 +357,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           else { return nil }
           hdrs.append((k, v))
         }
-        guard pos + 4 <= data.count else { return nil }
-        let blen =
-          Int(data[pos]) | (Int(data[pos + 1]) << 8) | (Int(data[pos + 2]) << 16)
-          | (Int(data[pos + 3]) << 24)
-        pos += 4
-        guard blen <= 32_768, pos + blen <= data.count else { return nil }
+        guard let blen = readU32().map(Int.init), blen <= 32_768, pos + blen <= data.count
+        else { return nil }
         let body = blen > 0 ? Data(data[pos..<(pos + blen)]) : Data()
         pos += blen
-        rows.append((method, url, hdrs, body))
+        guard let limit = (flags & 4) == 0 ? 0 : readU32() else { return nil }
+        rows.append((method, url, hdrs, body, limit))
       }
-      return pos == data.count ? rows : nil
+      return pos == data.count ? (flags, rows) : nil
     }
   #endif
   #if !CARRIER_CHECK
@@ -343,7 +381,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     public func takeKept() -> Data? {
       guard !closed, let engine else { return nil }
       var count = 0
-      guard let raw = exact_carrier_take_kept(engine, &count), count > 0 else { return nil }
+      guard let raw = exact_carrier_take_kept(engine, &count) else { return nil }
       let data = Data(bytes: raw, count: count)
       exact_carrier_free_bytes(UnsafeMutablePointer(mutating: raw), count)
       return data
@@ -356,8 +394,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #endif
     exact_carrier_poll(
       engine, Unmanaged.passUnretained(self).toOpaque(),
-      { ctx, request in
-        Unmanaged<URLCarrier>.fromOpaque(ctx!).takeUnretainedValue().start(request!)
+      { ctx, request, limit in
+        Unmanaged<URLCarrier>.fromOpaque(ctx!).takeUnretainedValue().start(request!, limit)
       },
       { ctx, ticket in
         let c = Unmanaged<URLCarrier>.fromOpaque(ctx!).takeUnretainedValue()
@@ -374,17 +412,19 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         first(released.count > before.0, before.1)
       }
     #endif
+    pumped?()
   }
   private func retire(_ ticket: UInt64) -> Bool {
     admission.withLock { live.remove(ticket) != nil }
   }
-  private func start(_ raw: UnsafeMutableRawPointer) {
+  private func start(_ raw: UnsafeMutableRawPointer, _ limit: UInt32) {
     let ticket = exact_carrier_ticket(raw)
     _ = admission.withLock { live.insert(ticket) }
     #if CARRIER_CHECK || DEVELOPMENT
       var debugCount = 0
       let p = exact_carrier_request_debug(raw, &debugCount)!
-      released.append(
+      sent += 1
+      released.keep(
         try! JSONSerialization.jsonObject(with: Data(bytes: p, count: debugCount)) as! [String: Any]
       )
       exact_carrier_debug_free(UnsafeMutablePointer(mutating: p), debugCount)
@@ -393,8 +433,28 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #else
       let overrideOrigin = ""
     #endif
+    #if KEPT_PICTURES
+      let kept = keptPictures.request(raw)
+    #endif
     wire.async { [self] in
-      let sent = send(raw, ticket: ticket, overrideOrigin: overrideOrigin)
+      #if KEPT_PICTURES
+        let live = { [self] in admission.withLock { self.live.contains(ticket) } }
+        guard live() else { return exact_carrier_release(raw) }
+        if let kept {
+          let url = carrierText { exact_carrier_url(raw, $0) }
+          let hit = picture?(raw).flatMap { kept.lookup(url, live: live, decode: $0) }
+          guard live() else { return exact_carrier_release(raw) }
+          if let hit, let address = URL(string: url) {
+            return postPicture(raw, ticket, kept, hit: (address, hit))
+          }
+          guard kept.current else { return postPicture(raw, ticket, kept) }
+          saving[ticket] = kept
+        }
+      #endif
+      let sent = send(raw, limit, ticket: ticket, overrideOrigin: overrideOrigin)
+      #if KEPT_PICTURES
+        if !sent { saving[ticket] = nil }
+      #endif
       #if CARRIER_CHECK || DEVELOPMENT
         if sent, let started {
           let time = Date().timeIntervalSince1970
@@ -403,8 +463,33 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       #endif
     }
   }
-  private func send(_ raw: UnsafeMutableRawPointer, ticket: UInt64, overrideOrigin: String) -> Bool
-  {
+  #if KEPT_PICTURES
+    private func postPicture(
+      _ raw: UnsafeMutableRawPointer, _ ticket: UInt64, _ kept: KeptPictures.Request,
+      hit: (URL, Data)? = nil
+    ) {
+      postReply { [self] in
+        defer { exact_carrier_release(raw) }
+        guard !closed, retire(ticket) else { return }
+        if let (url, body) = hit, kept.current {
+          let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+          finish(raw, response, body, nil, 1)
+        } else {
+          finish(raw, nil, Data(), "picture account changed", 1)
+        }
+        changed?()
+      }
+    }
+  #endif
+  /// Wait for data at least as long as the source's `timeout` allows, if it is longer than the
+  /// session's limit. The session's limit for a whole transfer still applies.
+  private static func allow(_ limit: UInt32, _ request: inout URLRequest) {
+    if limit > 30_000 { request.timeoutInterval = Double(limit) / 1000 }
+  }
+  private func send(
+    _ raw: UnsafeMutableRawPointer, _ limit: UInt32, ticket: UInt64, overrideOrigin: String
+  ) -> Bool {
     var address = carrierText { exact_carrier_url(raw, $0) }
     #if CARRIER_CHECK || DEVELOPMENT
       if !overrideOrigin.isEmpty {
@@ -415,7 +500,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     guard let url = URL(string: address),
       ["https", "http"].contains(url.scheme?.lowercased() ?? "")
     else {
-      queue.async { [self] in
+      postReply { [self] in
         defer { exact_carrier_release(raw) }
         guard !closed else { return }
         let live = retire(ticket)
@@ -441,8 +526,9 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     var n = 0
     let bytes = exact_carrier_request_body(raw, &n)
     let bodyData = (bytes != nil && n > 0) ? Data(bytes: bytes!, count: n) : Data()
+    let store = picture?(raw)
     #if !CARRIER_CHECK && !DEVELOPMENT
-      if method == "GET" || method == "POST" {
+      if (method == "GET" || method == "POST") && store == nil {
         let key = PreloadKey(
           method: method,
           url: address,
@@ -459,7 +545,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
               return false
             }
             let (resp, body, msg, kind) = (entry.response, entry.body, entry.message, entry.kind)
-            queue.async { [self] in
+            postReply { [self] in
               defer { exact_carrier_release(raw) }
               guard !closed, retire(ticket) else { return }
               finish(raw, resp, body, msg, kind)
@@ -478,13 +564,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
             }
             task.priority = 0.7
             tasks[ticket] = task
-            requests[task.taskIdentifier] = raw
+            requests[task.taskIdentifier] = Pending(raw: raw, picture: store)
             return true
           }
         }
       }
     #endif
     var request = URLRequest(url: url)
+    Self.allow(limit, &request)
     request.httpMethod = method
     for (k, v) in hdrs { request.addValue(v, forHTTPHeaderField: k) }
     if n > 0 { request.httpBody = Data(bytes: bytes!, count: n) }
@@ -499,16 +586,25 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     guard
       admission.withLock({
         guard live.contains(ticket) else { return false }
+        #if KEPT_PICTURES
+          if let kept = saving[ticket] { return kept.resumeIfCurrent(task) }
+        #endif
         task.resume()
         return true
       })
     else {
       task.cancel()
+      #if KEPT_PICTURES
+        if let kept = saving[ticket] {
+          postPicture(raw, ticket, kept)
+          return false
+        }
+      #endif
       exact_carrier_release(raw)
       return false
     }
     tasks[ticket] = task
-    requests[task.taskIdentifier] = raw
+    requests[task.taskIdentifier] = Pending(raw: raw, picture: store)
     bodies[task.taskIdentifier] = Data()
     return true
   }
@@ -524,13 +620,15 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     let id = dataTask.taskIdentifier
     guard refusals[id] == nil else { return }
     let count = (bodies[id]?.count ?? 0) + data.count
-    var bounded = count > exact_carrier_body_ceiling()
+    let limit = requests[id]?.picture == nil ? exact_carrier_body_ceiling() : 16 * 1024 * 1024
+    var bounded = count > limit
     #if CARRIER_CHECK || DEVELOPMENT
       if seed == "no-bound" { bounded = false }
     #endif
     if bounded {
+      bodies[id] = nil
       refusals[id] =
-        "body-ceiling: \(count) bytes exceeds bound \(exact_carrier_body_ceiling()); reduce the reply or raise the loader body ceiling"
+        "body-ceiling: \(count) bytes exceeds bound \(limit); reduce the reply or raise the loader body ceiling"
       dataTask.cancel()
       return
     }
@@ -552,10 +650,18 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     completionHandler(nil)
   }
   public func urlSession(
+    _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+  ) {
+    let id = task.taskIdentifier
+    proofs[id, default: RequestProof()].collect(metrics)
+    carrierProtocol(self, task, metrics)
+  }
+  public func urlSession(
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
     let id = task.taskIdentifier
-    guard let raw = requests.removeValue(forKey: id) else {
+    let unsent = proofs.removeValue(forKey: id)?.isUnsent(error) == true
+    guard let pending = requests.removeValue(forKey: id) else {
       #if !CARRIER_CHECK && !DEVELOPMENT
         if let entry = preloadsByTask.removeValue(forKey: id) {
           entry.task = nil
@@ -564,31 +670,58 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           entry.response = responses.removeValue(forKey: id)
           let refusal = refusals.removeValue(forKey: id)
           entry.message = refusal ?? error?.localizedDescription
-          entry.kind = refusal != nil ? 1 : (error as NSError?)?.code == NSURLErrorTimedOut ? 2 : 0
+          entry.kind =
+            refusal != nil ? 1 : (error as? URLError)?.code == .timedOut ? 2 : unsent ? 4 : 0
         }
       #endif
       return
     }
+    let raw = pending.raw
     let ticket = exact_carrier_ticket(raw)
     tasks.removeValue(forKey: ticket)
     let body = bodies.removeValue(forKey: id) ?? Data()
     let response = responses.removeValue(forKey: id)
     let refusal = refusals.removeValue(forKey: id)
     let message = refusal ?? error?.localizedDescription
-    let kind: UInt32 = refusal != nil ? 1 : (error as NSError?)?.code == NSURLErrorTimedOut ? 2 : 0
+    let kind: UInt32 =
+      refusal != nil ? 1 : (error as? URLError)?.code == .timedOut ? 2 : unsent ? 4 : 0
+    let answer: Data?
+    if let store = pending.picture {
+      answer =
+        message == nil && (200..<300).contains(response?.statusCode ?? 0) ? store(body) : Data()
+    } else {
+      answer = body
+    }
+    #if KEPT_PICTURES
+      let kept = saving.removeValue(forKey: ticket)
+      if answer != nil, message == nil, let response {
+        kept?.save(body, response)
+      }
+    #endif
     let complete = { [self] in
       defer { exact_carrier_release(raw) }
       guard !closed else { return }
       let live = retire(ticket)
       #if CARRIER_CHECK || DEVELOPMENT
-        if body.count > exact_carrier_body_ceiling() {
+        if (answer?.count ?? 0) > exact_carrier_body_ceiling() {
           violations.append("body-ceiling: excess retained")
         }
         if !live && seed != "late" { return }
       #else
         guard live else { return }
       #endif
-      finish(raw, response, body, message, kind)
+      #if KEPT_PICTURES
+        if kept?.current == false {
+          finish(raw, nil, Data(), "picture account changed", 1)
+          changed?()
+          return
+        }
+      #endif
+      if let answer {
+        finish(raw, response, answer, message, kind)
+      } else {
+        finish(raw, nil, Data(), "the reply is no picture", 3)
+      }
       changed?()
     }
     #if CARRIER_CHECK || DEVELOPMENT
@@ -597,7 +730,16 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         return
       }
     #endif
-    queue.async(execute: complete)
+    postReply(complete)
+  }
+
+  private func postReply(_ complete: @escaping () -> Void) {
+    #if MAC_QUIT_HTTP
+      // AppKit can hold the main dispatch queue until the app answers a deferred quit.
+      RunLoop.main.perform(inModes: [.common, .modalPanel], block: complete)
+    #else
+      queue.async(execute: complete)
+    #endif
   }
   private func finish(
     _ raw: UnsafeMutableRawPointer, _ response: HTTPURLResponse?, _ body: Data, _ message: String?,
@@ -616,9 +758,9 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         }
         let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
         #if CARRIER_CHECK || DEVELOPMENT
-          if verdict == "Cancelled" { violations.append("retired request delivered") }
-          answers.append("network")
-          deliveries.append(verdict)
+          checkRetired(raw, verdict)
+          answers.keep("network")
+          deliveries.keep(verdict)
           delivered += 1
         #endif
         return
@@ -637,16 +779,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     }
     let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
     #if CARRIER_CHECK || DEVELOPMENT
-      if verdict == "Cancelled" {
-        violations.append("retired request delivered")
-      }
-      answers.append(
+      checkRetired(raw, verdict)
+      answers.keep(
         message?.hasPrefix("body-ceiling") == true
           ? "body-ceiling"
           : message?.hasPrefix("redirect-admission") == true
             ? "redirect-admission" : message != nil ? "network" : "status-\(response!.statusCode)")
       if verdict == "Accepted" { didDeliver?() }
-      deliveries.append(verdict)
+      deliveries.keep(verdict)
       delivered += 1
       if seed == "twice" {
         let duplicate = exact_carrier_response(200)!
@@ -662,6 +802,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #endif
   }
   #if CARRIER_CHECK || DEVELOPMENT
+    // A queued reply can run after the engine retires its request and before the next poll says
+    // so. The engine drops it. Delivery is a fault only once the poll has named the ticket.
+    private func checkRetired(_ raw: UnsafeMutableRawPointer, _ verdict: String) {
+      if verdict == "Cancelled" && cancelled.contains(exact_carrier_ticket(raw)) {
+        violations.append("retired request delivered")
+      }
+    }
     public func waitForDelivery(_ action: @escaping () -> Void) {
       if delivered > waited {
         waited = delivered

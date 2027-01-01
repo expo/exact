@@ -238,6 +238,9 @@ fn a_visible_failure_read_must_match_the_failed_end_of_the_feed() {
       text headError testId="headError"
       text `${failedMore(feed)}` testId="tail"
       text tailError testId="tailError"
+      list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
+        for i in rows key=i:
+          view height=24
 "#;
     let p = contract::compile(&source).unwrap();
     let mut s = boot_feed(&p);
@@ -263,6 +266,14 @@ fn a_visible_failure_read_must_match_the_failed_end_of_the_feed() {
     s.action(ActionsId(0), &[]).unwrap();
     fail(&mut s, "tail failed");
     assert_eq!(observed(&s), [false, false, true, true]);
+    let list = s.target("list").unwrap();
+    let wrapper = s.core().reader().child_order(list).get(0).unwrap();
+    assert_eq!(s.core().declaration(wrapper), Some(crate::lists::VIEW));
+    assert!(!s.failure_read_target(&[wrapper], Some(0), None).unwrap());
+    let tail = s.target("tail").unwrap();
+    assert!(s
+        .failure_read_target(&[wrapper, tail], Some(0), None)
+        .unwrap());
     let (_, failed, current, _, message) = s.resource_snapshot("feed").unwrap();
     assert!(!failed && current && message.is_none());
     s.action(ActionsId(1), &[]).unwrap();
@@ -312,9 +323,9 @@ fn appending_a_page_numbers_duplicate_keys_across_the_boundary() {
     deliver(&mut s, 3..5, 2);
     let list = s.list(id).unwrap();
     assert_eq!(list.len(), 6);
-    assert_eq!(list.row(3).identity, "n:3");
-    assert_eq!(list.row(4).identity, "d1:n:3");
-    assert_eq!(list.row(5).identity, "n:4");
+    assert_eq!(&*list.row(3).identity, "n:3");
+    assert_eq!(&*list.row(4).identity, "d1:n:3");
+    assert_eq!(&*list.row(5).identity, "n:4");
 }
 
 #[test]

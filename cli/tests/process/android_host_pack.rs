@@ -4,6 +4,18 @@ use std::process::Command;
 #[test]
 #[ignore = "requires EXACT_ANDROID_INSTALLED_ORIGIN packed with Hello, Android SDK and JDK"]
 fn seeded_installed_android_build() {
+    installed_android(false);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires EXACT_ANDROID_INSTALLED_ORIGIN packed with plain, Android SDK and JDK"]
+fn seeded_installed_android_plain() {
+    installed_android(true);
+}
+
+#[cfg(windows)]
+fn installed_android(plain: bool) {
     use std::{env, fs, path::PathBuf};
     let origin = PathBuf::from(env::var_os("EXACT_ANDROID_INSTALLED_ORIGIN").unwrap());
     let record: serde_json::Value =
@@ -61,6 +73,18 @@ fn seeded_installed_android_build() {
     .unwrap();
     assert_eq!(plan(), "blocked");
     build(false);
+    let counter = include_str!("../../../toolchain/android/counter.contract");
+    let editor = include_str!("../../../toolchain/android/editor.contract");
+    fs::write(&source, editor).unwrap();
+    assert_eq!(plan(), if plain { "prepared" } else { "blocked" });
+    if plain {
+        fs::write(&source, counter.replace("Add one", "Increment")).unwrap();
+        assert_eq!(plan(), "prepared");
+        write_card(&app);
+        assert_eq!(plan(), "prepared");
+        fs::remove_file(app.join("assets/sample.png")).unwrap();
+        assert_eq!(plan(), "blocked");
+    }
     assert!(!part.exists());
     let apk = app.join(".exact/build/android/app.apk");
     assert!(!apk.exists());
@@ -86,7 +110,36 @@ fn seeded_installed_android_build() {
     assert!(explicit["result"]["blockers"]
         .to_string()
         .contains("Restage"));
-    fs::write(part.join("dex/classes.dex"), b"damaged").unwrap();
+    let bytes = if plain {
+        fs::write(&source, counter.replace("Add one", "Increment")).unwrap();
+        assert_eq!(plan(), "prepared");
+        build(true);
+        let counter_apk = fs::read(&apk).unwrap();
+        assert!(counter_apk.windows(9).any(|b| b == b"Increment"));
+        fs::write(&source, counter.replace("count + 1", "count + 2")).unwrap();
+        assert_eq!(plan(), "blocked");
+        build(false);
+        assert_eq!(fs::read(&apk).unwrap(), counter_apk);
+        fs::write(&source, editor.replace("Editing", "Typing")).unwrap();
+        assert_eq!(build(true)["result"]["signing"], "local-test");
+        let edited = fs::read(&apk).unwrap();
+        assert!(edited.windows(6).any(|b| b == b"Typing"));
+        fs::write(&source, editor.replace("draft = value", "draft = draft")).unwrap();
+        assert_eq!(plan(), "blocked");
+        build(false);
+        assert_eq!(fs::read(&apk).unwrap(), edited);
+        write_card(&app);
+        assert_eq!(plan(), "prepared");
+        build(true);
+        let card = fs::read(&apk).unwrap();
+        let asset = b"assets/app_assets/sample.png";
+        assert!(card.windows(asset.len()).any(|b| b == asset));
+        fs::write(part.join("card/dex/classes.dex"), b"damaged").unwrap();
+        card
+    } else {
+        fs::write(part.join("dex/classes.dex"), b"damaged").unwrap();
+        bytes
+    };
     build(false);
     assert_eq!(fs::read(apk).unwrap(), bytes);
 }
@@ -101,15 +154,12 @@ fn checks_locate_the_android_minimum_and_respect_the_installed_ndk() {
         "component App:\n  view:\n    text \"Hi\"\n",
     )
     .unwrap();
-    let check = |value: &str, world, bounds: &[&str]| {
-        let worlds = if world {
-            r#","worlds":{"world":"exact-game-plant-life"}"#
-        } else {
-            ""
-        };
+    let world = r#","worlds":{"world":"exact-game-plant-life"}"#;
+    let surfaces = r#","surfaces":{"meter":"meter_view::Meter"}"#;
+    let check = |value: &str, drawn: &str, bounds: &[&str]| {
         let text = format!(
             r#"{{"app":{{"id":"org.sample","name":"λ 30.0"}},
-            "host":{{"android":{{"minSdkVersion": {value}}}}}{worlds}}}"#
+            "host":{{"android":{{"minSdkVersion": {value}}}}}{drawn}}}"#
         );
         std::fs::write(app.join("app.json"), &text).unwrap();
         for args in [&["check"][..], &["check", "android"]] {
@@ -129,9 +179,11 @@ fn checks_locate_the_android_minimum_and_respect_the_installed_ndk() {
             if !bounds.is_empty() {
                 let finding = &json["findings"][0];
                 let message = finding["message"].as_str().unwrap();
-                for part in bounds.iter().copied().chain(["host.android.minSdkVersion"]) {
+                for part in bounds {
                     assert!(message.contains(part), "{message}");
                 }
+                let fix = ["host.android.minSdkVersion", "Install an NDK"];
+                assert!(fix.iter().any(|part| message.contains(part)), "{message}");
                 let range = &finding["range"];
                 assert_eq!(range["file"], "app.json", "{finding}");
                 let start = range["start"].as_u64().unwrap() as usize;
@@ -140,19 +192,41 @@ fn checks_locate_the_android_minimum_and_respect_the_installed_ndk() {
             }
         }
     };
-    check("36", false, &[]);
-    check("33", true, &[]);
+    check("36", "", &[]);
+    check("30", world, &[]);
+    check("33", world, &[]);
     for value in ["30.0", "28", "37", r#""30""#, "null", "false", "30.5"] {
-        check(value, false, &["29", "36", "integer"]);
+        check(value, "", &["29", "36", "integer"]);
     }
-    for value in ["30", "34", "33.0"] {
-        check(value, true, &["33", "world"]);
+    for value in ["29", "33.0"] {
+        check(value, surfaces, &["30", "36", "integer"]);
+        check(value, world, &["30", "36", "integer"]);
     }
     let meta = sdk.join("ndk/27.1.12297006/meta");
     std::fs::create_dir_all(&meta).unwrap();
     std::fs::write(meta.join("platforms.json"), r#"{"min":21,"max":35}"#).unwrap();
-    check("35", false, &[]);
-    check("36", false, &["29", "35", "NDK"]);
+    check("35", "", &[]);
+    check("36", "", &["29", "35", "NDK"]);
+    std::fs::write(meta.join("platforms.json"), r#"{"min":21,"max":32}"#).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        format!(r#"{{"app":{{"id":"org.sample","name":"Meter"}}{surfaces}}}"#),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app)
+        .env("ANDROID_HOME", &sdk)
+        .args(["check", "android", "--json"])
+        .output()
+        .unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        !output.status.success() && report.contains("supporting API 33"),
+        "{report}"
+    );
+    for drawn in [world, surfaces] {
+        check("33", drawn, &["30", "32", "NDK"]);
+    }
 }
 
 #[test]
@@ -189,9 +263,9 @@ fn refuses_unsupported_inputs_before_packaging() {
     for option in ["--store-input", "--expect"] {
         refuse(&[option, "input"], "store exports");
     }
+    refuse(&["--profile", "app-drop"], "--profile direct");
+    refuse(&["--release"], "omit --release");
     if cfg!(windows) {
-        refuse(&["--profile", "app-drop"], "direct profile");
-        refuse(&["--release"], "development build");
         std::fs::write(
             app.path().join("app.contract"),
             include_str!("../../../apps/hello/app.contract"),
@@ -209,7 +283,7 @@ fn refuses_unsupported_inputs_before_packaging() {
         std::fs::write(app.path().join("app.ts"), "").unwrap();
         refuse(&[], "TypeScript");
     } else {
-        refuse(&[], "Windows development build");
+        refuse(&[], "only on Windows");
     }
 }
 
@@ -227,8 +301,17 @@ fn windows_preserves_last_apk_on_stale_plan() {
     )
     .unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
-    let build = |args: &[&str], exit| {
-        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+    let run = |args: &[&str], exit, versioned| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .env_remove("EXACT_VERSION")
+            .env_remove("EXACT_BUILD_NUMBER");
+        if versioned {
+            command
+                .env("EXACT_VERSION", "2.4")
+                .env("EXACT_BUILD_NUMBER", "17");
+        }
+        let output = command
             .current_dir(app)
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .env(
@@ -245,6 +328,7 @@ fn windows_preserves_last_apk_on_stale_plan() {
         assert_eq!(output.status.code(), Some(exit), "{json}");
         json
     };
+    let build = |args: &[&str], exit| run(args, exit, false);
     let out = app.join("APK output");
     assert_eq!(build(&["--plan"], 0)["result"]["state"], "prepared");
     assert!(!out.exists());
@@ -256,6 +340,15 @@ fn windows_preserves_last_apk_on_stale_plan() {
         exact_toolchain::digest(&apk)
     );
     assert_eq!(result["result"]["signing"], "local-test");
+    let stale = run(&[], 1, true);
+    assert!(
+        stale["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("versionCode 17 and versionName 2.4"),
+        "{stale}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), apk);
     std::fs::write(
         app.join("app.contract"),
         source.replace("Hello world", "Changed"),
@@ -272,7 +365,7 @@ fn windows_preserves_last_apk_on_stale_plan() {
         build(&["--plan", "--link-resources"], 0)["result"]["state"],
         "prepared"
     );
-    build(&["--link-resources"], 0);
+    run(&["--link-resources"], 0, true);
     let rebuilt = std::fs::read(&path).unwrap();
     assert!(rebuilt.windows(7).any(|bytes| bytes == b"Changed"));
     std::fs::write(
@@ -397,12 +490,7 @@ fn windows_builds_card_without_a_pack() {
 }
 
 fn write_card(root: &std::path::Path) {
-    let card = r##"component Hello:
-  view:
-    column display="flex" padding=8:
-      text "Card" color="#123456"
-      image "assets/sample.png" width=96 height=48
-"##;
+    let card = include_str!("../../../toolchain/android/card.contract");
     std::fs::create_dir_all(root.join("assets")).unwrap();
     std::fs::write(
         root.join("assets/sample.png"),
@@ -540,10 +628,13 @@ pub(super) fn check_source_build(
     assert_eq!(present["result"]["state"], "prepared", "{present}");
     std::fs::rename(&selected, &clang).unwrap();
     std::fs::write(&manifest, &original).unwrap();
+    let mut drawn = app.clone();
+    drawn["surfaces"] = serde_json::json!({"meter": "meter_view::Meter"});
     app["worlds"] = serde_json::json!({"world": "exact-game-plant-life"});
     for (name, contents, reason) in [
         ("app.ts", String::new(), "TypeScript"),
         ("app.json", app.to_string(), "embedded worlds"),
+        ("app.json", drawn.to_string(), "app surfaces"),
     ] {
         std::fs::write(root.join(name), contents).unwrap();
         let blocked = run(&["build", "android", "--plan"]).1;
@@ -619,4 +710,56 @@ pub(super) fn check_source_build(
     assert!(reason.contains("android29-clang"), "{reason}");
     super::assert_android_blocked(run, reason);
     assert!(!root.join(".exact").exists());
+}
+
+#[test]
+fn android_checks_and_build_plans_apply_the_direct_apk_version_rules() {
+    use std::fs;
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let source = include_str!("../../../apps/hello/app.contract");
+    fs::write(root.join("app.contract"), source).unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello","buildNumber":"2.3"},"host":{"android":{}}}"#,
+    ).unwrap();
+    for args in [
+        &["check", "android"][..],
+        &["build", "android", "--plan"],
+        &["verify"],
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .current_dir(root)
+            .args(args)
+            .env_remove("EXACT_VERSION")
+            .env_remove("EXACT_BUILD_NUMBER");
+        let refused = |cmd: &mut Command, reason: &str| {
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{out:?}"
+            );
+        };
+        refused(&mut command, "app.buildNumber");
+        let valid = command.env("EXACT_BUILD_NUMBER", "23").output().unwrap();
+        assert!(valid.status.success(), "{valid:?}");
+        refused(command.env("EXACT_VERSION", "bad"), "EXACT_VERSION");
+        if args[0] != "verify" {
+            let play = command
+                .args(["--release", "--profile", "play"])
+                .output()
+                .unwrap();
+            assert!(play.status.success(), "{play:?}");
+        }
+    }
+    // `verify` starts a session that outlives it. One left running can keep the output of a
+    // command that another test starts at the same moment open for ever.
+    let closed = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(root)
+        .arg("close")
+        .output()
+        .unwrap();
+    assert!(closed.status.success(), "{closed:?}");
 }

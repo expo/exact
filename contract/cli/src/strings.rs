@@ -7,7 +7,9 @@
 use super::{CompileError, Manifest};
 use contract_syntax::Span;
 use contract_types::strings::Strings;
-use std::collections::BTreeMap;
+use exact_plan::i18n::{compile_message, Message};
+use exact_plan::strings::is_language_tag;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -74,7 +76,30 @@ pub(super) fn load_with_manifest(
     load_tables(app_root, manifest, None)
 }
 
-fn load_tables(
+/// The languages an app declares, the one it falls back to first: its string tables, or
+/// `lang` in `app.json` without tables.
+pub fn languages(app_root: &Path, manifest: &Manifest) -> Result<Vec<String>, String> {
+    let tables = load_with_manifest(app_root, manifest).map_err(|all| {
+        let all: Vec<_> = all.iter().map(ToString::to_string).collect();
+        all.join("\n")
+    })?;
+    Ok(match tables {
+        Some(strings) => {
+            let others = strings.tables.keys().filter(|name| **name != strings.base);
+            std::iter::once(&strings.base)
+                .chain(others)
+                .cloned()
+                .collect()
+        }
+        None => manifest.json["lang"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
+    })
+}
+
+pub(super) fn load_tables(
     app_root: &Path,
     manifest: &Manifest,
     mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
@@ -89,7 +114,7 @@ fn load_tables(
     };
     let declared = match manifest.json.pointer("/strings/base") {
         None => None,
-        Some(serde_json::Value::String(base)) if is_locale(base) => Some(base.clone()),
+        Some(serde_json::Value::String(base)) if is_language_tag(base) => Some(base.clone()),
         Some(_) => {
             return Err(vec![refusal(
                 "strings-base",
@@ -131,7 +156,7 @@ fn load_tables(
     let mut tables = BTreeMap::new();
     for path in &paths {
         let locale = path.file_stem().unwrap_or_default().to_string_lossy();
-        if !is_locale(&locale) {
+        if !is_language_tag(&locale) {
             errors.push(refusal(
                 "strings-locale",
                 path,
@@ -153,7 +178,7 @@ fn load_tables(
         match read_table(path, policy.as_deref_mut(), app_root) {
             Ok(table) => {
                 for (key, text) in &table {
-                    if let Err(message) = exact_plan::strings::validate_message(text) {
+                    if let Err(message) = compile_message(text) {
                         errors.push(refusal(
                             "strings-message",
                             path,
@@ -178,6 +203,15 @@ fn load_tables(
         return Err(errors);
     };
     let base = base.clone();
+    // The first table that chooses a key's text by a value says which value that is.
+    let selector = |text: &str| match compile_message(text) {
+        Ok(Message::Match { selector, .. }) => Some(selector.to_owned()),
+        _ => None,
+    };
+    let mut chosen: BTreeMap<&str, (&str, String)> = BTreeMap::new();
+    for (key, text) in base_table {
+        chosen.extend(selector(text).map(|name| (key.as_str(), (base.as_str(), name))));
+    }
     // A translation may lag the base, never lead it: a key or placeholder
     // the base lacks is a typo or a leftover no `t` could ever show.
     for (locale, table) in tables.iter().filter(|(l, _)| **l != base) {
@@ -191,8 +225,26 @@ fn load_tables(
                 ));
                 continue;
             };
-            let known: Vec<&str> = exact_plan::strings::placeholders(base_text).collect();
-            for name in exact_plan::strings::placeholders(text).filter(|n| !known.contains(n)) {
+            let (Ok(known), Ok(names)) = (compile_message(base_text), compile_message(text)) else {
+                continue;
+            };
+            if let Some(name) = selector(text) {
+                let (first, by) = chosen.entry(key).or_insert((locale, name.clone()));
+                if *by != name {
+                    errors.push(refusal(
+                        "strings-placeholder",
+                        &path,
+                        format!(
+                            "\"{key}\" chooses its text by `${name}`, and {first}.json by `${by}`"
+                        ),
+                    ));
+                }
+            }
+            let known = known.placeholders();
+            for name in BTreeSet::from_iter(names.placeholders())
+                .into_iter()
+                .filter(|n| !known.contains(n))
+            {
                 errors.push(refusal(
                     "strings-placeholder",
                     &path,
@@ -201,8 +253,21 @@ fn load_tables(
             }
         }
     }
+    // An arm of `key` is stored under `key`, U+001F and the arm's name. The web keeps format
+    // data under keys that begin with U+001F.
+    for (locale, table) in &tables {
+        for key in table.keys() {
+            let stem = key.split_once('\u{1f}').map(|(stem, _)| stem);
+            if stem.is_some_and(|stem| stem.is_empty() || chosen.contains_key(stem)) {
+                errors.push(refusal(
+                    "strings-table",
+                    &dir.join(format!("{locale}.json")),
+                    format!("rename {key:?}: it cannot begin with U+001F, or with a message that has arms and then U+001F"),
+                ));
+            }
+        }
+    }
     if !errors.is_empty() {
-        errors.truncate(super::MAX_DIAGNOSTICS);
         return Err(errors);
     }
     Ok(Some(Arc::new(Strings { base, tables })))
@@ -222,14 +287,4 @@ fn read_table(
         .iter()
         .map(|(key, text)| Ok((key.clone(), text.as_str().ok_or_else(flat)?.to_owned())))
         .collect()
-}
-
-/// `language(-subtag)*`, the shape a host reports (LLP 1027.000.000).
-fn is_locale(tag: &str) -> bool {
-    let mut subtags = tag.split('-');
-    let language = subtags.next().unwrap_or_default();
-    (2..=8).contains(&language.len())
-        && language.bytes().all(|b| b.is_ascii_alphabetic())
-        && subtags
-            .all(|s| (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }

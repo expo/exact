@@ -4,7 +4,7 @@ These rules bind every change: P1 to P3 and P9 to P19 of [LLP 1172](../llp/1172-
 
 ## Scope
 
-[`DEFERRED.md`](DEFERRED.md) names what the beta does not do, and binds as this file does. Building what it defers takes a trade or a waiver, said in the commit message ([LLP 1207](../llp/1207-refocusing-exact3-around-shipped-apps.rfc.md) D8).
+[`DEFERRED.md`](DEFERRED.md) names what the beta does not do, and binds as this file does. Building what it defers takes a trade, a waiver or a user's request, said in the commit message ([LLP 1207](../llp/1207-refocusing-exact3-around-shipped-apps.rfc.md) D8).
 
 A specification (`Type: Spec`) or code commit names its implementer, the shipping app that consumes it, and a date, or it is not written. High-level program RFCs (`Type: RFC`) may reserve cross-program seams and sequence post-beta milestones ahead of implementation while naming lanes, consumers, and waves for every beta slice ([LLP 1209](../llp/1209-substantive-apps-production-program.rfc.md) D1).
 
@@ -102,7 +102,7 @@ Every node, style value, write and refusal carries the source range that made it
 
 Everything here is written as if public: no people's names, no other framework, nothing private.
 
-*Checked by:* the merge queue's privacy check (LLP 1177 §6).
+*Checked by:* the privacy check of `scripts/queue check` (LLP 1177 §6).
 
 ## Readying a change
 

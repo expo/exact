@@ -32,6 +32,7 @@ public class ViewGroup extends View implements ViewParent {
 
     private final List<View> children = new ArrayList<>();
     private View firstTouchTarget = null;
+    private List<View> hoverTargets = new ArrayList<>();
     private boolean clipChildren = true;
     private boolean clipToPadding = true;
     private int descendantFocusability = FOCUS_BEFORE_DESCENDANTS;
@@ -44,11 +45,15 @@ public class ViewGroup extends View implements ViewParent {
     public int getDescendantFocusability() { return descendantFocusability; }
     public void setDescendantFocusability(int f) { descendantFocusability = f; }
 
+    private final ViewGroupOverlay overlay = new ViewGroupOverlay();
+    public ViewGroupOverlay getOverlay() { return overlay; }
+
     public int getChildCount() { return children.size(); }
     public View getChildAt(int idx) { return (idx >= 0 && idx < children.size()) ? children.get(idx) : null; }
     public int indexOfChild(View child) { return children.indexOf(child); }
 
     public void addView(View child) { addView(child, children.size(), child.getLayoutParams()); }
+    public void addView(View child, int index) { addView(child, index, child.getLayoutParams()); }
     public void addView(View child, LayoutParams lp) { addView(child, children.size(), lp); }
     public void addView(View child, int index, LayoutParams lp) {
         if (child.getParent() != null) throw new IllegalStateException("child already has a parent");
@@ -64,6 +69,12 @@ public class ViewGroup extends View implements ViewParent {
         }
     }
 
+    protected boolean addViewInLayout(View child, int index, LayoutParams lp, boolean still) {
+        addView(child, index < 0 ? children.size() : index, lp);
+        return true;
+    }
+    public void removeViewInLayout(View child) { removeView(child); }
+
     public void removeAllViews() {
         cancelTouchTarget(0, 0);
         for (View c : new ArrayList<>(children)) {
@@ -78,10 +89,13 @@ public class ViewGroup extends View implements ViewParent {
         dispatchDraw(canvas);
     }
 
+    public void onDescendantInvalidated(View child, View target) {}
+    protected boolean drawChild(Canvas canvas, View child, long drawingTime) { return false; }
     protected void dispatchDraw(Canvas canvas) {
         for (View c : children) {
             if (c.getVisibility() != GONE) c.draw(canvas);
         }
+        for (var drawable : overlay.drawables) drawable.draw(canvas);
     }
 
     private void cancelTouchTarget(long down, long now) {
@@ -90,9 +104,20 @@ public class ViewGroup extends View implements ViewParent {
         if (target == null) return;
         MotionEvent cancel = MotionEvent.obtain(down, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
         try {
-            target.dispatchTouchEvent(cancel);
+            dispatchToChild(target, cancel);
         } finally {
             cancel.recycle();
+        }
+    }
+
+    private boolean dispatchToChild(View child, MotionEvent event) {
+        float x = event.getX();
+        float y = event.getY();
+        event.offsetLocation(-child.getLeft(), -child.getTop());
+        try {
+            return child.dispatchTouchEvent(event);
+        } finally {
+            event.setLocation(x, y);
         }
     }
 
@@ -103,7 +128,7 @@ public class ViewGroup extends View implements ViewParent {
             cancelTouchTarget(ev.getDownTime(), ev.getEventTime());
             for (int i = children.size() - 1; i >= 0; i--) {
                 View c = children.get(i);
-                if (c.getVisibility() == VISIBLE && c.dispatchTouchEvent(ev)) {
+                if (c.getVisibility() == VISIBLE && dispatchToChild(c, ev)) {
                     firstTouchTarget = c;
                     return true;
                 }
@@ -111,8 +136,8 @@ public class ViewGroup extends View implements ViewParent {
             return onTouchEvent(ev);
         }
         View target = firstTouchTarget;
-        if (target == null) return false;
-        boolean handled = target.dispatchTouchEvent(ev);
+        if (target == null) return onTouchEvent(ev);
+        boolean handled = dispatchToChild(target, ev);
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             firstTouchTarget = null;
         }
@@ -121,19 +146,52 @@ public class ViewGroup extends View implements ViewParent {
 
     public boolean onInterceptHoverEvent(MotionEvent event) { return false; }
 
+    private boolean hoverChild(View child, MotionEvent event, int action) {
+        MotionEvent sent = MotionEvent.obtain(event);
+        sent.setAction(action);
+        sent.offsetLocation(-child.getLeft(), -child.getTop());
+        try {
+            return child.dispatchGenericMotionEvent(sent);
+        } finally {
+            sent.recycle();
+        }
+    }
+
+    /**
+     * As in Android 10 and 16, each child that a hover reaches is a target, also one that leaves the
+     * event to others, and a target hears of the exit.
+     */
     @Override
     public boolean dispatchHoverEvent(MotionEvent ev) {
-        if (!onInterceptHoverEvent(ev)) {
-            for (int i = children.size() - 1; i >= 0; i--) {
-                View c = children.get(i);
-                if (c.getVisibility() == VISIBLE && c.dispatchHoverEvent(ev)) return true;
-            }
+        int action = ev.getActionMasked();
+        boolean exit = action == MotionEvent.ACTION_HOVER_EXIT;
+        boolean intercepted = onInterceptHoverEvent(ev);
+        boolean handled = false;
+        List<View> old = hoverTargets;
+        hoverTargets = new ArrayList<>();
+        for (int i = children.size() - 1; i >= 0 && !intercepted && !exit && !handled; i--) {
+            View c = children.get(i);
+            float x = ev.getX() - c.getLeft();
+            float y = ev.getY() - c.getTop();
+            if (c.getVisibility() != VISIBLE || x < 0 || y < 0 || x >= c.getWidth() || y >= c.getHeight()) continue;
+            boolean entered = !old.remove(c);
+            hoverTargets.add(c);
+            if (entered) handled = hoverChild(c, ev, MotionEvent.ACTION_HOVER_ENTER);
+            if (action == MotionEvent.ACTION_HOVER_MOVE) handled |= hoverChild(c, ev, action);
         }
-        return false;
+        for (View c : old) {
+            if (action == MotionEvent.ACTION_HOVER_MOVE) hoverChild(c, ev, action);
+            boolean left = hoverChild(c, ev, MotionEvent.ACTION_HOVER_EXIT);
+            handled |= exit && left;
+        }
+        return handled;
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE
+                || action == MotionEvent.ACTION_HOVER_EXIT) return super.dispatchGenericMotionEvent(ev);
         for (int i = children.size() - 1; i >= 0; i--) {
             View c = children.get(i);
             if (c.getVisibility() == VISIBLE && c.dispatchGenericMotionEvent(ev)) return true;

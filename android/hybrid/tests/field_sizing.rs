@@ -80,6 +80,74 @@ fn android_canvas_admits_controlled_content_sizing_and_refuses_invalid_or_portab
     }
 }
 
+fn address() -> exact_plan::Plan {
+    contract::compile(
+        r#"component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column width="100%":
+      input testId="address" aria-label="Address" bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply box-sizing="border-box" flex="none" border-width=0 padding=0 font-size=16 line-height="20px"
+      text "Footer" testId="footer"
+      text applied testId="applied"
+"#,
+    )
+    .expect("compile a vertical input")
+}
+
+#[test]
+fn explicit_fixed_sizing_keeps_a_single_line_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.contract");
+    fs::write(
+        &file,
+        r#"component App:
+  view:
+    input aria-label="Search" field-sizing="fixed" placeholder="Search by title or author":
+      ::placeholder:
+        font-size=16
+"#,
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&file, "android").unwrap()
+    else {
+        panic!("expected an ordinary plan")
+    };
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    for host in [
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+    ] {
+        let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+    }
+    assert!(!exact_core_link::plan_uses_growing_textarea(&plan));
+    assert!(!exact_core_link::plan_uses_vertical_input(&plan));
+}
+
+#[test]
+fn apple_and_android_admit_a_vertical_input() {
+    let plan = address();
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    let missing = |host| links.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+    let android = missing(AdmissionHost::AndroidCanvas);
+    assert!(android.is_empty(), "{android:?}");
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let absent = missing(host);
+        assert!(absent.is_empty(), "{absent:?}");
+    }
+    for host in [AdmissionHost::Portable, AdmissionHost::Gtk] {
+        assert!(missing(host).contains_key("prop.textAxis"));
+    }
+    assert!(exact_core_link::plan_uses_vertical_input(&plan));
+    assert!(exact_core_link::plan_uses_growing_textarea(&plan));
+    assert!(!exact_core_link::plan_uses_vertical_input(&composer()));
+}
+
 #[test]
 fn only_content_sizing_selects_the_growing_editor_without_expanding_paged_code() {
     let root = repo();
@@ -138,15 +206,26 @@ fn only_content_sizing_selects_the_growing_editor_without_expanding_paged_code()
             "{line}"
         );
     }
-    let build_sh = fs::read_to_string(root.join("android/hybrid/build.sh")).expect("read build.sh");
+    let build_sh = [
+        "build.sh",
+        "host-sources.sh",
+        "plan-features.sh",
+        "compile/compile-only.txt",
+    ]
+    .map(|file| fs::read_to_string(root.join("android/hybrid").join(file)).unwrap())
+    .concat();
     for needle in [
         "--has-field-sizing",
         "rustflags=\"--cfg exact_field_sizing $rustflags\"",
         "GrowingFieldStub.kt",
         "fields/GrowingField.kt",
         "GrowingFieldStubKt.class",
+        "--has-vertical-input",
+        "rustflags=\"--cfg exact_vertical_input $rustflags\"",
+        "fields/VerticalInput.kt",
+        "VerticalInputStubKt.class",
     ] {
-        assert!(build_sh.contains(needle), "build.sh missing `{needle}`");
+        assert!(build_sh.contains(needle), "host recipe missing `{needle}`");
     }
 }
 
@@ -432,6 +511,126 @@ mod live_layout {
             mirror.nodes[&composer].frame[3], 40.0,
             "2 lines with zero padding = 40"
         );
+    }
+
+    #[cfg(all(exact_hint_size, exact_typography, exact_material_type))]
+    #[test]
+    fn growing_hints_resolve_the_editors_line_rule_at_their_own_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.contract");
+        let source = r#"component App:
+  state draft = ""
+  view:
+    column:
+      textarea bind=draft testId="body" aria-label="Body" font="-exact-body" width=120 padding=0 border-width=0 field-sizing="content" placeholder="A\nB\nC":
+        ::placeholder:
+          font-size=16
+      textarea bind=draft testId="multiple" aria-label="Relative" font-size="1rem" line-height=1.5 width=120 padding=0 border-width=0 field-sizing="content" placeholder="A\nB\nC":
+        ::placeholder:
+          font-size=12
+      textarea bind=draft testId="fixed" aria-label="Absolute" font-size="1rem" line-height="24px" width=120 padding=0 border-width=0 field-sizing="content" placeholder="A\nB\nC":
+        ::placeholder:
+          font-size=12
+"#;
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::CompileSession::for_target(Some("android"))
+            .compile_path(&path)
+            .unwrap();
+        let large = [
+            22., 24., 26., 28., 34., 35., 36., 37.333332, 39.771427, 43.314285, 50.4,
+        ];
+        let normal = exact_core::style_ir::named::MATERIAL_SP.map(f32::from);
+        for (scale, body_pitch) in [(large, 16. * 36. / 28.), (normal, 24.)] {
+            let body = exact_core::style_ir::BodyFont::material(scale).unwrap();
+            let mut session = Session::boot_with_inputs(
+                &plan.encode(),
+                1,
+                Viewport {
+                    font: body.points(),
+                    ..vp(320.)
+                },
+                SafeAreaInsets::default(),
+                MultilineMeasure,
+                exact_android::BootInputs {
+                    material: Some(body),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut mirror = Mirror::default();
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            for (name, pitch) in [("body", body_pitch), ("multiple", 18.), ("fixed", 24.)] {
+                let field = &mirror.nodes[&mirror.by_test_id(name).unwrap()];
+                assert!(
+                    (field.hint_line - pitch).abs() < 0.001,
+                    "{name}: {}",
+                    field.hint_line
+                );
+                let height = field.frame[3];
+                assert!(
+                    (height - 3. * pitch).abs() < 0.02,
+                    "{name} is {height}, expected three lines at {pitch}"
+                );
+            }
+            // A window without the Material scale returns to the font's natural line.
+            let id = mirror.by_test_id("body").unwrap();
+            session.resize(
+                Viewport {
+                    font: 20.,
+                    ..vp(320.)
+                },
+                SafeAreaInsets::default(),
+                1,
+            );
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(mirror.nodes[&id].hint_line, 0.);
+            assert_eq!(mirror.nodes[&id].frame[3], 60.);
+        }
+    }
+
+    #[test]
+    fn a_vertical_input_wraps_one_value_up_to_its_cap() {
+        let mut session = Session::boot(
+            &super::address().encode(),
+            1,
+            vp(400.0),
+            SafeAreaInsets::default(),
+            MultilineMeasure,
+        )
+        .expect("boot a vertical input on Android");
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let [field, footer, applied] =
+            ["address", "footer", "applied"].map(|id| mirror.by_test_id(id).unwrap());
+        let gen = mirror.nodes[&field].generation;
+        let turn = |session: &mut Session, mirror: &mut Mirror, at, value: &str, height: f32| {
+            assert!(session.text(mirror.revision, field, gen, value.into(), at));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(mirror.nodes[&field].frame[3], height, "{value}");
+            assert_eq!(mirror.nodes[&footer].frame[1], height, "{value}");
+        };
+        assert!(mirror.nodes[&field].field_hints.unwrap().content_sizing);
+        assert_eq!(mirror.nodes[&field].frame[3], 20.0);
+
+        // 40 glyphs fit on a line.
+        let url = format!("https://example.com/feeds/{}", "a".repeat(76));
+        turn(&mut session, &mut mirror, 10, &"word ".repeat(10), 40.0);
+        turn(&mut session, &mut mirror, 20, &url, 60.0);
+        assert!(session.submit(mirror.revision, field, gen, 100));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.nodes[&applied].text, url);
+
+        // The address needs six lines, and the cap allows four.
+        let _ = session.resize(vp(200.0), SafeAreaInsets::default(), 110);
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.nodes[&field].frame[3], 80.0);
+        let _ = session.resize(vp(400.0), SafeAreaInsets::default(), 120);
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.nodes[&field].frame[3], 60.0);
+
+        // A line break is not part of an `input`'s value, so it adds no line.
+        turn(&mut session, &mut mirror, 130, "one\r\ntwo\n", 20.0);
+        turn(&mut session, &mut mirror, 140, "", 20.0);
     }
 
     #[test]

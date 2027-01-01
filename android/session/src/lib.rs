@@ -1,7 +1,7 @@
 //! The Android application and session boundary (LLP 1172.017 E9).
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use exact_plan::Plan;
+use exact_plan::{input::PlanInput, Plan};
 mod boot;
 mod ranges;
 #[cfg(any(not(target_os = "android"), feature = "runtime-vector"))]
@@ -17,8 +17,8 @@ mod handles;
 pub mod jni;
 /// Application state shared by its handles.
 pub struct App {
-    plan: Plan,
-    #[allow(dead_code)]
+    input: PlanInput,
+    #[cfg(feature = "ibex-carrier")]
     bytes: Box<[u8]>,
     files_dir: PathBuf,
     cache_dir: PathBuf,
@@ -26,7 +26,7 @@ pub struct App {
 
 impl App {
     pub fn plan(&self) -> &Plan {
-        &self.plan
+        self.input.plan()
     }
 
     pub fn files_dir(&self) -> &Path {
@@ -44,10 +44,26 @@ pub fn app_create(
     files_dir: PathBuf,
     cache_dir: PathBuf,
 ) -> Result<Arc<App>, String> {
-    let plan =
-        Plan::decode(bytes).map_err(|error| format!("load the app's baked plan: {error}"))?;
+    // Delivery uses this decoder for both the embedded plan and its replacements.
+    const TABLES: u128 = if cfg!(exact_text_root) {
+        exact_plan::input::TEXT_ROOT_TABLES
+    } else {
+        exact_plan::table_id::ALL_MASK
+    };
+    app_create_product::<TABLES, false>(bytes, files_dir, cache_dir)
+}
+
+/// [`app_create`] for a product, which decodes only the tables of its plan.
+pub fn app_create_product<const TABLES: u128, const PAGED: bool>(
+    bytes: &[u8],
+    files_dir: PathBuf,
+    cache_dir: PathBuf,
+) -> Result<Arc<App>, String> {
+    let input = PlanInput::decode_product::<TABLES, PAGED>(bytes)
+        .map_err(|error| format!("load the app's baked plan: {error}"))?;
     Ok(Arc::new(App {
-        plan,
+        input,
+        #[cfg(feature = "ibex-carrier")]
         bytes: bytes.into(),
         files_dir,
         cache_dir,

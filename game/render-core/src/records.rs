@@ -223,6 +223,43 @@ pub(crate) struct Store {
     pub faults: u128,
 }
 
+/// Occupied sort-key prefixes for repeated passes of one registered producer.
+/// Keep this with the producer's registration and create a fresh cache on each
+/// registration. Record revisions are local to that registration.
+#[derive(Default)]
+pub struct SortKeyPrefixes {
+    stamp: Option<(u64, Scope, u32)>,
+    first: [u32; 4],
+    len: usize,
+    rest: Vec<u32>,
+}
+
+impl SortKeyPrefixes {
+    /// Collect through `last` inclusive, or reuse the previous result for the
+    /// same scope, bound and record revision. Use `u32::MAX` for all prefixes.
+    /// For a single pass or an early exit, use [`crate::Pass::sort_key_prefixes`].
+    pub fn through(&mut self, pass: &crate::Pass<'_>, last: u32) -> impl Iterator<Item = u32> + '_ {
+        self.read(pass.store, pass.scope, last)
+    }
+
+    fn read(&mut self, store: &Store, scope: Scope, last: u32) -> impl Iterator<Item = u32> + '_ {
+        let stamp = (store.revision, scope, last);
+        if self.stamp != Some(stamp) {
+            let mut keys =
+                List::prefixes(store.lists.get(ScopeKey(scope))).take_while(|&key| key <= last);
+            self.len = 0;
+            for key in keys.by_ref().take(self.first.len()) {
+                self.first[self.len] = key;
+                self.len += 1;
+            }
+            self.rest.clear();
+            self.rest.extend(keys);
+            self.stamp = Some(stamp);
+        }
+        self.first[..self.len].iter().chain(&self.rest).copied()
+    }
+}
+
 impl<'a> crate::Pass<'a> {
     /// Distinct high 32 bits of this scope's sort keys in ascending order,
     /// before spatial culling. A producer can draw one batch per occupied prefix.
@@ -348,6 +385,10 @@ impl Store {
         }
     }
 
+    pub fn live_scopes(&self) -> impl Iterator<Item = ScopeKey> + '_ {
+        self.lists.keys().filter(|key| self.len(key.0) != 0)
+    }
+
     /// How many records a scope has.
     pub fn len(&self, scope: Scope) -> u32 {
         self.lists.get(ScopeKey(scope)).map_or(0, List::len)
@@ -383,12 +424,14 @@ impl Store {
 
     /// The clip slot encoded on the record at draw-order position `at`.
     pub(crate) fn order_clip(&self, at: u32) -> u32 {
+        self.record_at(at).clip
+    }
+
+    /// The record at draw-order position `at`.
+    pub(crate) fn record_at(&self, at: u32) -> &Record {
         let index = u32::from_le_bytes(self.order.get(at).try_into().expect("an order entry"));
-        self.rows[index as usize]
-            .as_ref()
-            .expect("an ordered row")
-            .record
-            .clip
+        let row = self.rows[index as usize].as_ref();
+        &row.expect("an ordered row").record
     }
 
     /// The pose slot of the record instance `at` of the draw order draws, which
@@ -577,13 +620,13 @@ impl Store {
             .lists
             .get_mut(sk)
             .expect("the scope list just inserted");
-        let (index, pose, placed, next) = match was {
+        let (index, pose, next) = match was {
             Some((index, record)) => {
-                let placed = record.sort == draw.sort;
-                if !placed {
+                if record.sort != draw.sort {
                     let entry = entry(record.sort, &key, index, self.tie_by_slot);
-                    marked += list.remove(
+                    marked += list.rekey(
                         entry,
+                        draw.sort,
                         &mut self.chunks,
                         &mut Edits::<SPATIAL>::new(&mut self.seams),
                         &mut self.order,
@@ -591,7 +634,7 @@ impl Store {
                     );
                 }
                 let next = self.rows[index as usize].as_ref().map_or(NONE, |r| r.next);
-                (index, record.pose, placed, next)
+                (index, record.pose, next)
             }
             None => {
                 let index = self.free.pop_first().unwrap_or(self.rows.len() as u32);
@@ -607,7 +650,7 @@ impl Store {
                 }
                 let at = (chained, index);
                 let next = Self::link(&mut self.keys, &mut self.by_entity, &key, at);
-                (index, pose, false, next)
+                (index, pose, next)
             }
         };
         let told = self.track_poses;
@@ -634,7 +677,7 @@ impl Store {
             count: draw.count,
         };
         marked += self.records.set(index, &record.encode());
-        if !placed {
+        if was.is_none() {
             let entry = entry(draw.sort, &key, index, self.tie_by_slot);
             marked += list.insert(
                 entry,

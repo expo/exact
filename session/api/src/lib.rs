@@ -14,12 +14,35 @@ use exact_engine_api::{
 pub use record::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead};
+
 /// A request on one connection. `seq` is one more than the connection's last; any other is
 /// refused unread, so a carrier that reorders or repeats is caught where it happens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub seq: u64,
     pub op: Op,
+}
+
+/// One operation on the virtual MIDI ports of an authored test.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TestMidi {
+    /// Set the named facts and keep the others.
+    Prefer {
+        state: Option<String>,
+        inputs: Option<Vec<String>>,
+        outputs: Option<Vec<String>>,
+    },
+    /// Messages from an input, in order. Each time is ms from now, from -50 to 0.
+    Receive {
+        input: String,
+        packets: Vec<(f64, Vec<u8>)>,
+    },
+    /// Whether a message is queued for an output, at session ms `at` if given.
+    Sent {
+        output: String,
+        data: Vec<u8>,
+        at: Option<f64>,
+    },
 }
 /// A scalar observation or an authored literal. A read reports only list
 /// emptiness. A comparison sends its literal to the session.
@@ -42,6 +65,10 @@ pub enum TestValue {
 #[serde(rename_all = "snake_case")]
 pub enum TestComparison {
     Equal(TestValue),
+    NotEqual(TestValue),
+    SameAs(String),
+    DifferentFrom(String),
+    Sent(TestValue),
     In(Vec<TestValue>),
     AtLeast(f64),
     AtMost(f64),
@@ -63,7 +90,8 @@ pub enum DragFormat {
     File(String, String),
 }
 
-/// A square test viewport has no long axis. Turn its split with the safe edges.
+/// How a test turns the device, counted in counterclockwise quarter turns.
+/// A square viewport has no long axis, so its split turns with the safe edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestOrientation {
@@ -113,14 +141,65 @@ pub enum Op {
     State(exact_session_host::StateRead),
     /// Only available in an authored test session.
     TestValue(String),
+    /// Keep replies pending through the next sequence of authored inputs.
+    TestBurst,
+    TestSend {
+        slot: String,
+        defer: bool,
+    },
+    /// Keep matching replies pending.
+    TestDefer(ReplySelector),
+    /// Deliver the oldest `times` replies the selector holds, or all and end its deferral.
+    TestRelease {
+        selector: ReplySelector,
+        times: Option<u32>,
+    },
+    TestDismissBrowser,
+    /// What a finger does that lands on this node and moves this far.
+    TestPointerMount {
+        node: u32,
+        by: [f64; 2],
+    },
+    /// Whether a person can ask for the menu of this node there, before and after the test has
+    /// `scrolled` to the node.
+    TestMenu {
+        node: u32,
+        at: exact_engine_api::MenuAt,
+        scrolled: bool,
+    },
+    /// The generation of a mounted view that listens for this event.
+    TestViewMount {
+        node: u32,
+        event: String,
+    },
     TestPreference {
         name: String,
         value: String,
     },
-    /// Read the next deadline without advancing the authored test's clock.
+    /// Read the next deadline and any held replies without advancing the test clock.
     TestDeadline,
     /// Advance through the next release or the end of the authored interval.
     TestClock(TestClock),
+    TestMidi(TestMidi),
+    TestSound {
+        src: String,
+        at: Option<f64>,
+        gain: Option<f64>,
+        ends: Option<f64>,
+        rate: Option<f64>,
+        pan: Option<f64>,
+        by: Option<String>,
+    },
+    /// Post a tool call, then check its derives once the driver has settled its replies.
+    TestTool {
+        name: String,
+        arguments: String,
+    },
+    TestToolResult {
+        name: String,
+        failed: bool,
+        returns: Option<String>,
+    },
     /// Match one committed value without exporting its contents.
     TestMatches {
         path: String,
@@ -136,6 +215,8 @@ pub enum Op {
     /// The controls with this accessible name that a person could press in the settled
     /// hostless scene, in reading order.
     Named(String),
+    /// The actions that assistive technology offers on this node in the settled hostless scene.
+    ElementActions(u32),
     TestName(String),
     TestFocus(String),
     DragOffer(String),
@@ -171,11 +252,22 @@ pub enum Op {
         host: String,
         url: String,
     },
+    /// A distinct request keeps an older session from ignoring a live clock flag.
+    StartLiveOpen {
+        host: String,
+        url: String,
+    },
+    /// Hold an app that another process opened, until that client's connection ends.
+    Attach(Attach),
     WaitHandle {
         handle: String,
         within_ms: u64,
     },
     Handles,
+    /// Whether the session runs the program at `path`, and so walks as its caller would.
+    VerifierExecutable {
+        path: std::path::PathBuf,
+    },
     /// Walk the session's app from launch with no host (LLP 1172.025 A8), to `depth` inputs
     /// after each open and `states` states (the walk's own bound where none), on a worker of
     /// its own: a handle at once, whose verdict is the receipt.
@@ -184,6 +276,9 @@ pub enum Op {
     Turns(u64),
     /// Read the engine position without transferring turn records.
     Progress,
+    /// [`Op::Progress`] of an engine that starts as this platform if none has started. The
+    /// answer names the platform of an engine that already runs.
+    RunAs(String),
     /// Report the effects of turns from this index. The delivery report already
     /// accounts for a refused commit on the named reply.
     Effects {
@@ -255,6 +350,12 @@ pub enum Op {
         host: String,
         record: serde_json::Value,
     },
+    /// List outstanding requests only if this host accepts the upcoming verb.
+    /// The session checks the input again when it arrives.
+    RequestsBefore {
+        host: String,
+        verb: String,
+    },
     /// Relaunch the named host and replay its journal to this checkpoint.
     ReopenHost {
         host: String,
@@ -278,6 +379,19 @@ pub enum Op {
         source_revision: String,
     },
 }
+/// A running app that a client offers to the session as a host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attach {
+    pub host: String,
+    /// Where the app listens. `None` for a build that has no listener.
+    pub socket: Option<std::path::PathBuf>,
+    /// The process that opened the app. It alone can change what it attached.
+    pub owner: u32,
+    /// Whether the person lets clients act in the app.
+    pub input: bool,
+}
+/// Why no command reaches the app of [`Attach`] without a socket, and what to use instead.
+pub const NO_LISTENER: &str = "This build has no listener, because the app uses something that the prebuilt host of `exact dev` lacks. Use the app by hand and run `xcrun simctl io booted screenshot screen.png` for a picture of it. For commands that read and press, run `exact open web /`, then `exact show web` and `exact press web`.";
 /// The longest bound a wait takes: a day.
 pub const LONGEST_WAIT_MS: u64 = 86_400_000;
 /// What a wait waits for.
@@ -327,6 +441,9 @@ pub struct Progress {
     pub now_ms: f64,
     /// The clamped position if the last turn scrolled.
     pub position: Option<exact_engine_api::ScrollPosition>,
+    /// The platform whose files the engine runs. An older session does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -337,10 +454,21 @@ pub struct Effects {
     pub cancelled: Vec<Ticket>,
 }
 
+/// Why an authored test has no measurement.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unmeasured {
+    /// The app gives the box no such measurement now.
+    Absent(String),
+    /// The test ignores a construct that can change it, so only a host can answer.
+    Unknown(String),
+}
+
 /// One answer per op; a sync's refusal and a posted verdict are both `Verdict`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    VerifierExecutable(bool),
     Selection(Result<selection::Selection, String>),
     Studio(Result<exact_studio_api::Said, exact_studio_api::Refused>),
     StyleTrace(Result<exact_style_api::StyleTrace, String>),
@@ -349,18 +477,36 @@ pub enum Answer {
     PublishedSite(Result<(String, exact_engine_api::Site, String), String>),
     State(Result<Vec<String>, String>),
     TestValue(Result<TestValue, String>),
-    TestDeadline(Result<Option<exact_engine_api::Deadline>, String>),
+    TestDeadline(Result<TestSchedule, String>),
     TestClock(Result<Option<TestClock>, String>),
     TestMatches(Result<(), String>),
+    TestSound(Result<bool, String>),
+    TestMidi(Result<bool, String>),
     TestFailures(Result<Vec<TestFailure>, String>),
     Screen(Result<Vec<String>, String>),
     ImageNodes(Vec<u32>),
-    Layout(Result<Vec<f64>, String>),
+    Layout(Result<Vec<f64>, Unmeasured>),
     Named(Result<Vec<u32>, String>),
+    /// Each action's name, the button that it presses and whether that button is disabled.
+    ElementActions(Result<Vec<(String, u32, bool)>, String>),
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
+    TestPointerMount(Option<u32>),
+    /// `false` if the input itself refuses the node, so that the test does not scroll to it.
+    TestMenu(Result<bool, Unmeasured>),
+    TestScrollBlocked {
+        node: u32,
+        role: String,
+    },
+    /// The finger scrolls the node this far, along the axes that the node scrolls.
+    TestScrollPort {
+        horizontal: bool,
+        by: [f64; 2],
+    },
+    TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
+    Attached,
     Handle(WorkHandle),
     Handles(Vec<WorkHandle>),
     OpenDone(OpenVerdict),
@@ -462,6 +608,21 @@ pub struct Ended {
 
 fn is_zero(n: &usize) -> bool {
     *n == 0
+}
+
+/// The replies that a `defer fetch` or `defer call` in an authored test names.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ReplySelector {
+    /// The URL prefix and optional method of an HTTP request.
+    Fetch(String, Option<String>),
+    /// The name of an app source or package operation.
+    Call(String),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TestSchedule {
+    pub next: Option<exact_engine_api::Deadline>,
+    pub held_sends: std::collections::BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

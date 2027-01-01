@@ -1,0 +1,34 @@
+type Window = { width: number }
+routes nav:
+  home "/" split Home width=200 minWidth=350 render=build:
+    shelf "/shelf" split Shelf width=200 minWidth=700 render=build:
+      book "/book" Book render=build
+  notfound Missing
+component App:
+  resource windowSize = exactViewport() as shape Window
+  view:
+    column:
+      text `${splitCollapsed(nav, "home")} ${splitCollapsed(nav, "shelf")} ${windowSize.width}` testId="layout"
+      main position="relative" height=400:
+        outlet
+component Home:
+  view:
+    scroll height=180 overflow="auto" testId="home-scroll":
+      text "Home" height=900 min-height=900
+component Shelf:
+  action open:
+    nav = push(nav, "/book")
+  view:
+    column:
+      button "Open" press=open
+      scroll height=180 overflow="auto" testId="shelf-scroll":
+        text "Shelf" height=900 min-height=900
+component Book:
+  view:
+    scroll height=180 overflow="auto" testId="book-scroll":
+      text "Book" height=900 min-height=900
+component Missing:
+  props:
+    url: string
+  view:
+    text url

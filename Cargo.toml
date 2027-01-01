@@ -1,10 +1,14 @@
 [workspace]
 members = [
     "agent/mcp",
+    "android/delivery",
     "android/hello",
     "android/hybrid",
     "android/session",
+    "android/sound",
+    "android/symbols",
     "android/tool",
+    "android/widget",
     "apple",
     "apple/images",
     "apple/images-shown",
@@ -15,24 +19,38 @@ members = [
     "apple/shown",
     "apple/delivery",
     "apple/auth",
+    "apple/keychain",
     "apple/account-origin",
     "apple/development",
     "apple/stamp",
     "apple/tool",
     "apple/transport",
-    "apps/caltrain",
+    "app-library/abi",
+    "app-library/build",
+    "app-library/carrier",
+    "app-library/fixtures",
+    "app-library/kotlin/fixture",
+    "app-library/sdk",
+    "app-library/session",
+    "app-library/slab",
+    "app-library/swift/fixture",
     "apps/caltrain/data",
+    "apps/caltrain/harness",
     "apps/caltrain/logic",
-    "apps/duo-lab/rust",
+    "apps/caltrain/schedule",
+    "apps/markdown-reader/reader",
+    "apps/reversi/engine",
     "apps/forma-workload",
     "apps/harness",
-    "apps/hello/data",
     "apps/llp",
     "apps/panel-monitor",
     "apps/vim",
     "auth/door",
     "auth/oauth",
     "auth/test-idp",
+    # A pattern, because a plain path would undo the exclusion of `uniform/linux` below.
+    "unifor[m]",
+    "uniform/text",
     "canvas",
     "canvas-painter",
     "canvas-painter/dash",
@@ -53,6 +71,7 @@ members = [
     "data/seam",
     "delivery",
     "diag",
+    "editors/zed",
     "engine/api",
     "engine/core",
     "engine/core-http",
@@ -72,6 +91,7 @@ members = [
     "engine/carrier",
     "engine/js-carrier",
     "engine/cost",
+    "engine/sounds",
     "engine/style",
     "engine/style/api",
     "engine/slice",
@@ -87,13 +107,17 @@ members = [
     "host/svg-file",
     "host/linux",
     "host/linux/api",
+    "host/ohos",
     "host/macos",
     "host/terminal",
     "host/tui-stub",
     "host/windows",
+    "host/windows/api",
+    "host/windows/app",
     "host/windows/editor",
     "host/windows/form",
     "host/windows/password",
+    "host/windows/raster",
     "web/motion",
     "js/admit",
     "js/api",
@@ -107,6 +131,7 @@ members = [
     "js/native-cache",
     "js/value",
     "kernel/schema",
+    "kernel/sort",
     "kernel/style",
     "location",
     "loader",
@@ -122,14 +147,21 @@ members = [
     "modules/packages/auth-session",
     "modules/packages/background",
     "modules/packages/clipboard",
+    "modules/packages/contacts",
     "modules/packages/device",
+    "modules/packages/in-app-browser",
     "modules/packages/keyboard",
     "modules/packages/local-auth",
+    "modules/packages/local-network",
     "modules/packages/local-server",
+    "modules/packages/location",
+    "modules/packages/maps",
     "modules/packages/media",
     "modules/packages/notifications",
     "modules/packages/oauth",
+    "modules/packages/passkeys",
     "modules/packages/photos",
+    "modules/packages/screen-capture",
     "modules/packages/sign-in",
     "modules/packages/webview",
     "modules/receipts",
@@ -147,6 +179,12 @@ members = [
     "scene",
     "scene/images",
     "secrets",
+    "services/authority",
+    "services/files",
+    "services/http",
+    "services/secrets",
+    "services/sockets",
+    "services/timers",
     "session",
     "session/api",
     "session/web",
@@ -161,10 +199,14 @@ members = [
     "store/collection-api",
     "engine/api/collections",
     "engine/origin",
+    "engine/origin-home",
     "engine/origin/development",
     "engine/partition-writer",
     "engine/origin-start",
     "engine/origin-state",
+    "engine/list-index",
+    "engine/kept",
+    "engine/kept/store",
     "engine/scroll-placement",
     "store/collection-host",
     "store/conformance",
@@ -200,10 +242,14 @@ members = [
     "text/typeset",
     "toolchain",
     "toolchain/api",
+    "toolchain/shader",
+    "toolchain/surfaces",
     "toolchain/web-bake",
     "trust",
     "vector",
     "web",
+    "web/readers",
+    "web/sdui",
     "web/tests/routes",
     "sdui/wire",
     "sdui/host",
@@ -214,6 +260,9 @@ exclude = [
     "vendor",
     "gpu",
     "game",
+    "uniform/checks",
+    "uniform/linux",
+    "uniform/windows",
     "canvas-painter/checks",
     "js/test262",
 ]
@@ -232,6 +281,7 @@ license = "MIT"
 #   ibex-bc = { path = "../ibex3/crates/ibex-bc" }
 #   ibex-compile = { path = "../ibex3/crates/ibex-compile" }
 #   ibex-heap = { path = "../ibex3/crates/ibex-heap" }
+#   ibex-inspect = { path = "../ibex3/crates/ibex-inspect" }
 #   ibex-seam = { path = "../ibex3/crates/ibex-seam" }
 #   ibex-standalone = { path = "../ibex3/crates/ibex-standalone" }
 #   ibex-ts = { path = "../ibex3/crates/ibex-ts" }
@@ -241,6 +291,7 @@ license = "MIT"
 ibex-bc = { git = "https://github.com/expo/ibex3", branch = "main" }
 ibex-compile = { git = "https://github.com/expo/ibex3", branch = "main" }
 ibex-heap = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-inspect = { git = "https://github.com/expo/ibex3", branch = "main" }
 ibex-seam = { git = "https://github.com/expo/ibex3", branch = "main" }
 ibex-standalone = { git = "https://github.com/expo/ibex3", branch = "main", default-features = false }
 ibex-ts = { git = "https://github.com/expo/ibex3", branch = "main" }
@@ -270,6 +321,32 @@ strip = false
 inherits = "release"
 opt-level = "z"
 lto = "fat"
+
+# Presenters inside Linux apps. An app waits for the disk to read this code
+# on its first launch, so most of it is small.
+[profile.linux]
+inherits = "web"
+
+# What a page waits for while it opens: its pictures, its rows and its layout.
+[profile.linux.package]
+exact-core.opt-level = 3
+exact-core-engine.opt-level = 3
+exact-core-layout.opt-level = 3
+exact-core-plan.opt-level = 3
+exact-layout.opt-level = 3
+exact-layout-block.opt-level = 3
+exact-layout-flex.opt-level = 3
+exact-layout-grid.opt-level = 3
+exact-linux-api.opt-level = 3
+exact-plan.opt-level = 3
+exact-scene.opt-level = 3
+fdeflate.opt-level = 3
+image.opt-level = 3
+image-webp.opt-level = 3
+jpeg-decoder.opt-level = 3
+png.opt-level = 3
+zune-core.opt-level = 3
+zune-jpeg.opt-level = 3
 
 [profile.dev]
 opt-level = 0

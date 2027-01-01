@@ -2,8 +2,11 @@
 //! bake's layout lint refuses that the compiler cannot see.
 
 use crate::exact_runner::{DataError, DataSource};
+use crate::folder::Folder;
 use contract::BakeError;
 use exact_plan::Value;
+
+mod area;
 
 #[derive(Default)]
 struct NoData;
@@ -280,6 +283,31 @@ fn a_shorthand_read_from_a_name_is_left_to_lowering() {
     assert!(e.message.contains("subtraction"), "{e}");
 }
 
+/// The names that component libraries give a list's axis and estimates.
+#[test]
+fn a_list_written_with_a_library_name_is_refused_with_what_to_write() {
+    let row = "`display=\"flex\" flex-direction=\"row\"`";
+    for (attribute, needles) in [
+        ("estimatedItemHeight=48", ["`estimated-item-height`", ""]),
+        ("estimatedItemWidth=48", ["`estimated-item-width`", row]),
+        ("initialItemCount=4", ["`initial-item-count`", ""]),
+        ("orientation=\"horizontal\"", [row, ""]),
+        ("horizontal=true", [row, ""]),
+        ("horizontal=wide", [row, ""]),
+        ("orientation=\"vertical\"", ["leave it out", ""]),
+        ("horizontal=false", ["leave it out", ""]),
+    ] {
+        let src = format!(
+            "component A\n  state wide = true\n  view\n    list virtualized=true height=100 {attribute}\n      for n in range(9) key=n\n        text `${{n}}`\n"
+        );
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "lower-unknown-attr", "{attribute}: {e}");
+        for needle in needles {
+            assert!(e.message.contains(needle), "{attribute}: {e}");
+        }
+    }
+}
+
 /// What a port writes first is refused with what to write.
 #[test]
 fn a_react_native_habit_is_refused_with_what_to_write() {
@@ -404,130 +432,6 @@ fn a_hyphenated_unknown_name_says_why() {
     let src =
         "component A\n  state a = 1\n  state b = 2\n  derive c = a - b\n  view\n    text `${c}`\n";
     contract::compile(src).unwrap();
-}
-
-#[test]
-fn bake_refuses_a_scroll_that_only_a_row_could_have_bounded_and_did_not() {
-    // The compiler's rule lets this through (the parent is a `row`, whose
-    // stretch could bound it); at the first frame the row is content-sized,
-    // so the scroll is exactly as tall as its children.
-    let src = "component A\n  view\n    row testId=\"root\"\n      scroll testId=\"rows\"\n        column\n          text \"one\"\n          text \"two\"\n          text \"three\"\n";
-    let plan = contract::compile(src).unwrap();
-    let e = contract::bake(plan, NoData).unwrap_err();
-    match e {
-        BakeError::Lint { id, message, .. } => {
-            assert_eq!(id, "bake-scroll-unbounded");
-            assert!(message.contains("testId=\"rows\""), "{message}");
-        }
-        other => panic!("{other:?}"),
-    }
-    // Bounded by the row: fine.
-    let src = "component A\n  view\n    row height=40 testId=\"root\"\n      scroll testId=\"rows\"\n        column\n          text \"one\"\n          text \"two\"\n          text \"three\"\n";
-    let plan = contract::compile(src).unwrap();
-    contract::bake(plan, NoData).unwrap();
-}
-
-#[test]
-fn a_horizontal_scroll_can_grow_vertically_with_its_contents() {
-    let src = "component A\n  view\n    column width=200\n      scroll width=200 overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\"\n        row width=400\n          box width=200 height=80 scroll-snap-align=\"start\"\n          box width=200 height=80\n";
-    contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
-}
-
-#[test]
-fn bake_refuses_a_pressable_with_zero_area() {
-    for attrs in ["width=0 height=0", "flex-grow=0", "flex-basis=0"] {
-        let src = format!("component A\n  state n = 0\n  action go\n    n = 1\n  view\n    row height=44\n      button press=go {attrs} testId=\"go\" aria-label=\"Go\"\n");
-        let plan = contract::compile(&src).unwrap();
-        let e = contract::bake(plan, NoData).unwrap_err();
-        match e {
-            BakeError::Lint { id, message, .. } => {
-                assert_eq!(id, "bake-zero-size", "{attrs}: {message}");
-                assert!(message.contains("testId=\"go\""), "{message}");
-            }
-            other => panic!("{attrs}: {other:?}"),
-        }
-    }
-}
-
-fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
-    for control in ["button press=go", "link href=\"/close\""] {
-        for applied in [attrs, "class=Size"] {
-            let src = format!(
-                "style Size\n  {attrs}\ncomponent App\n  action go\n  view\n    column width=300\n      row height=44\n        {control} {applied} aria-label=\"Close\" testId=\"close\"\n"
-            );
-            let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{src}\n{e}"));
-            contract::check(&plan).unwrap();
-            let plan = contract::bake(plan, NoData).unwrap();
-            let mut runner = crate::exact_runner::Runner::boot(
-                plan,
-                NoData,
-                crate::exact_runner::Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap();
-            let root = runner.kernel().roots()[0];
-            runner
-                .kernel_mut()
-                .compute_layout(root, crate::exact_runner::Offer::definite(300.0, 100.0))
-                .unwrap();
-            let kernel = runner.kernel();
-            let key = kernel.find_by_test_id("close")[0];
-            let frame = kernel.node_by_key(key).unwrap().frame;
-            assert_eq!((frame.width, frame.height), (width, 44.0), "{src}");
-        }
-    }
-}
-
-#[test]
-fn empty_controls_can_take_their_size_from_flex_grow() {
-    empty_controls_sized_by_flex("flex=1", 300.0);
-    empty_controls_sized_by_flex("flex-grow=1", 300.0);
-}
-
-#[test]
-fn empty_controls_can_take_their_size_from_flex_basis() {
-    empty_controls_sized_by_flex("flex-basis=40", 40.0);
-}
-
-#[test]
-fn empty_controls_can_take_their_size_from_logical_padding() {
-    let source = |control: &str, attrs: &str| {
-        format!("component App\n  action go\n  view\n    column\n      {control} {attrs} aria-label=\"Close\"\n")
-    };
-    for control in ["button press=go", "link href=\"/close\""] {
-        for attrs in ["padding-inline=12", "padding-block=8"] {
-            if let Err(e) = contract::compile(&source(control, attrs)) {
-                panic!("{control} {attrs}: {e}");
-            }
-        }
-        let both = source(control, "padding-inline=12 padding-block=8");
-        contract::bake(contract::compile(&both).unwrap(), NoData).unwrap();
-        // A margin is outside the box that takes the press.
-        let margins = source(control, "margin-inline=12 margin-block=8");
-        let e = contract::compile(&margins).unwrap_err();
-        assert_eq!(e.id, "lower-zero-size", "{control}: {e}");
-    }
-}
-
-/// an absolutely positioned button is sized by its insets
-/// (a modal's backdrop, `inset=0`), so neither the compiler's check nor
-/// the bake's refuses it; a relatively positioned one with `inset` still has
-/// no size, and one with only `top` and `bottom` keeps its zero width.
-#[test]
-fn an_inset_sized_button_has_area() {
-    for attrs in [
-        "position=\"absolute\" inset=0",
-        "position=\"absolute\" top=0 bottom=0 left=0 right=0",
-        "position=(open ? \"absolute\" : \"sticky\") inset=0",
-    ] {
-        let src = format!("component A\n  state open = true\n  action close\n    open = false\n  view\n    column position=\"relative\" width=200 height=200\n      button press=close {attrs} background-color=\"rgba(0,0,0,0.4)\" testId=\"backdrop\" aria-label=\"Close\"\n");
-        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{attrs}: {e}"));
-        contract::check(&plan).unwrap_or_else(|e| panic!("{attrs}: {e:?}"));
-    }
-    let e = contract::compile("component A\n  action close\n    let x = 1\n  view\n    button press=close position=\"relative\" inset=0\n")
-        .unwrap_err();
-    assert!(format!("{e}").contains("zero area"), "{e}");
 }
 
 /// The web's JS target checks layout before the page's module answers.
@@ -662,7 +566,7 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
     named = v
   view
     column
-      text "a" testId="chosen" color=(on ? "-exact-platform-color(ios lintTestOnColor, #010203)" : "-exact-platform-color(ios lintTestOffColor, #040506)")
+      text "a" testId="chosen" color=(on ? "-exact-platform-color(ios systemPinkColor, #010203)" : "-exact-platform-color(ios systemMintColor, #040506)")
       text "b" testId="named" color=named
 "##;
     let mut live = Live::new(contract::compile(source).unwrap(), |id, _| {
@@ -677,12 +581,12 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
     };
     assert_eq!(
         platform(color(&live, "chosen")).as_deref(),
-        Some("lintTestOffColor")
+        Some("systemMintColor")
     );
     live.runner.act("toggle", vec![]).unwrap();
     assert_eq!(
         platform(color(&live, "chosen")).as_deref(),
-        Some("lintTestOnColor")
+        Some("systemPinkColor")
     );
     let data = Value::str("-exact-platform-color(ios lintTestDataColor, #070809)");
     live.runner.act("name", vec![data.clone()]).unwrap();
@@ -831,192 +735,8 @@ fn number_only_style_choices_accept_valid_css_wide_keywords() {
     }
 }
 
-/// The `style=` hint's suggestion is read back as a node's attributes and compiled: what it
-/// suggests must compile.
-#[test]
-fn the_style_hint_suggests_only_what_compiles() {
-    let hint = |style: &str| {
-        let src = format!("component A\n  view\n    text \"a\" style={style:?}\n");
-        let e = contract::compile(&src).expect_err("`style=` is refused");
-        let message = e.to_string();
-        assert!(message.contains("has no attribute `style`"), "{message}");
-        message
-    };
-    let compiles = |node: &str| {
-        let src = format!("style Title\n  font-weight=600\n\ncomponent A\n  view\n    {node}\n");
-        contract::compile(&src).unwrap_or_else(|e| panic!("{node}: {e}"));
-    };
-    let suggested = |message: &str, lead: &str| -> String {
-        let at = message
-            .find(lead)
-            .unwrap_or_else(|| panic!("{lead:?} in {message}"))
-            + lead.len();
-        message[at..].split('`').next().unwrap().to_string()
-    };
-    for (style, attrs) in [
-        // Split at `;` outside quotes and parentheses (a string attribute
-        // keeps CSS's quotes, as a quoted family name does).
-        (
-            "font-family: \"Helvetica Neue\", Arial; color: red",
-            "font-family=\"\\\"Helvetica Neue\\\", Arial\" color=\"red\"",
-        ),
-        (
-            "aria-label: \"Save; later\"; color: red",
-            "aria-label=\"\\\"Save; later\\\"\" color=\"red\"",
-        ),
-        (
-            "aria-label: f(a; b); width: calc(100% - 16px)",
-            "aria-label=\"f(a; b)\" width=\"calc(100% - 16px)\"",
-        ),
-        // `!important` is dropped from a property written once.
-        (
-            "color: red !important; padding: 8px ! important",
-            "color=\"red\" padding=\"8px\"",
-        ),
-        (
-            "font-size: 14px; font-weight: 600; line-height: 1.4",
-            "font-size=\"14px\" font-weight=600 line-height=1.4",
-        ),
-        // String shorthands keep quotes even when their CSS value is a number.
-        ("border: 0", "border=\"0\""),
-        ("border-top: 0", "border-top=\"0\""),
-        ("border-right: 0", "border-right=\"0\""),
-        ("border-bottom: 0", "border-bottom=\"0\""),
-        ("border-left: 0", "border-left=\"0\""),
-        ("columns: 2", "columns=\"2\""),
-        ("columns: 1", "columns=\"1\""),
-        ("columns: 65535", "columns=\"65535\""),
-        ("columns: 02", "columns=\"02\""),
-        ("columns: 12px", "columns=\"12px\""),
-        ("column-rule: 0", "column-rule=\"0\""),
-        (
-            "column-count: 2; column-rule-width: 0; padding: 8",
-            "column-count=2 column-rule-width=0 padding=8",
-        ),
-        // A custom property is not an attribute; the others are.
-        ("--gap: 8px; padding: 8px", "padding=\"8px\""),
-        // A plain number is unquoted, as the lexer wants it.
-        (
-            "-exact-press-opacity: 0.97; opacity: 0.5; flex: 1; color: red",
-            "-exact-press-opacity=0.97 opacity=0.5 flex=1 color=\"red\"",
-        ),
-    ] {
-        let message = hint(style);
-        assert_eq!(
-            suggested(&message, "write the declarations as attributes, `"),
-            attrs,
-            "{style}: {message}"
-        );
-        compiles(&format!("text \"a\" {attrs}"));
-    }
-    let message = hint("Title");
-    assert_eq!(suggested(&message, "write `"), "class=Title");
-    compiles("text \"a\" class=Title");
-    // No rewrite for properties that may overlap, which CSS resolves by
-    // importance and order and attributes do not: one written twice, a
-    // shorthand beside a longhand of its own, by prefix or by family.
-    for style in [
-        "padding: 8px !important; padding: 0",
-        "padding: 8px; padding: 0",
-        "padding-left: 16px !important; padding: 0",
-        "flex-direction: column; flex: 1 !important",
-        "border-top: 1px solid red; border-top-left-radius: 8px",
-        "border-radius: 8px; border-top-left-radius: 0",
-        "font: 14px Inter; line-height: 1.4",
-        "top: 4px; inset: 0",
-        "row-gap: 4px; gap: 8px",
-    ] {
-        let message = hint(style);
-        assert!(!message.contains("write "), "{style}: {message}");
-        assert!(
-            message.contains("a look nodes share is a `style Name` block"),
-            "{style}: {message}"
-        );
-    }
-    // Nothing to suggest: a custom property alone, a name with a quote or
-    // brace, a reserved word.
-    for style in [
-        "--gap: 8px",
-        "a\"b: 1",
-        "a{b}: 1",
-        "none",
-        "if",
-        "true",
-        "8px",
-    ] {
-        let message = hint(style);
-        assert!(!message.contains("write "), "{style}: {message}");
-        assert!(
-            message.contains("a look nodes share is a `style Name` block"),
-            "{style}: {message}"
-        );
-    }
-}
-
-#[test]
-fn the_style_hint_keeps_importance_for_properties_with_shared_rows() {
-    for (a, b) in [
-        ("border-color: red", "border-bottom-color: blue"),
-        ("border-width: 2px", "border-top: 1px solid red"),
-        ("border-top: 1px solid red", "border-color: blue"),
-        ("animation: pulse 1s", "animation-duration: 2s"),
-        ("animation-duration: 1s", "animation-duration: 2s"),
-    ] {
-        for (first, last) in [(a, b), (b, a)] {
-            let style = format!("{first} !important; {last}");
-            let src = format!("component A\n  view\n    text \"a\" style={style:?}\n");
-            let e = contract::compile(&src).unwrap_err();
-            assert_eq!(e.id, "lower-unknown-attr");
-            assert!(!e.message.contains("write "), "{style}: {e}");
-            assert!(e
-                .message
-                .contains("a look nodes share is a `style Name` block"));
-        }
-    }
-    // Distinct animation longhands compose into parts of one row without competing.
-    let app = |attrs: &str| {
-        format!("keyframes pulse\n  to opacity=0\ncomponent A\n  view\n    text \"a\" {attrs}\n")
-    };
-    let longhands: Vec<_> = exact_motion::animation::LONGHANDS
-        .into_iter()
-        .zip([
-            "pulse", "1s", "linear", "0s", "infinite", "reverse", "both", "paused",
-        ])
-        .collect();
-    for (i, a) in longhands.iter().enumerate() {
-        for b in &longhands[i + 1..] {
-            for ((first, x), (last, y)) in [(a, b), (b, a)] {
-                for importance in ["", " !important"] {
-                    let style = format!("{first}: {x}{importance}; {last}: {y}");
-                    let e = contract::compile(&app(&format!("style={style:?}"))).unwrap_err();
-                    let attrs = format!("{first}=\"{x}\" {last}=\"{y}\"");
-                    assert!(
-                        e.message
-                            .contains(&format!("write the declarations as attributes, `{attrs}`")),
-                        "{style}: {e}"
-                    );
-                    contract::compile(&app(&attrs)).unwrap_or_else(|e| panic!("{attrs}: {e}"));
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_style_hint_does_not_turn_invalid_column_counts_into_widths() {
-    let app = |attrs: &str| format!("component A\n  view\n    text \"a\" {attrs}\n");
-    for value in ["2.0", "2.5", "2.", "0.5", "0", "65536"] {
-        let style = format!("columns: {value}");
-        let e = contract::compile(&app(&format!("style={style:?}"))).unwrap_err();
-        let attrs = format!("columns={value}");
-        assert!(
-            e.message
-                .contains(&format!("write the declarations as attributes, `{attrs}`")),
-            "{style}: {e}"
-        );
-        contract::compile(&app(&attrs)).expect_err("invalid counts must remain refused");
-    }
-}
+#[path = "style_hints.rs"]
+mod style_hints;
 
 #[test]
 fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
@@ -1037,19 +757,19 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         // inherited row has.
         (app("", "view alt=\"x\""), "lower-attr-tag", "`alt` belongs to `image`, not `view`; another element's accessible name is `aria-label`"),
         (app("", "view background-color=\"inherit\""), "lower-attr-value", "`background-color=\"inherit\"`: `background-color` does not inherit, and exact3 inherits only the rows CSS inherits; write the value"),
-        (app("", "text \"a\" color=\"bleu\""), "lower-attr-value", "`color=\"bleu\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
+        (app("", "text \"a\" color=\"bleu\""), "lower-attr-value", "`color=\"bleu\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
         // A colour CSS refuses is refused naming the rule it breaks.
         (app("", "text \"a\" color=\"rgb(255 0 0 0.5)\""), "lower-attr-value", "`color=\"rgb(255 0 0 0.5)\"` is not a valid `color`: the space-separated syntax puts a `/` before the alpha: `rgb(255 0 0 / 0.5)` (CSS Color 4 §4.1.1)"),
         (app("", "text \"a\" color=\"rgb(100%, 0, 0)\""), "lower-attr-value", "`color=\"rgb(100%, 0, 0)\"` is not a valid `color`: the comma-separated syntax takes three numbers or three percentages, not both: `rgb(255, 0, 0)` or `rgb(100%, 0%, 0%)` (CSS Color 4 §5.1)"),
         (app("", "text \"a\" color=\"hsl(none, 100%, 50%)\""), "lower-attr-value", "`color=\"hsl(none, 100%, 50%)\"` is not a valid `color`: the comma-separated syntax takes no `none`; the space-separated one does: `rgb(none 0 0)` (CSS Color 4 §4.1.2)"),
         (app("", "text \"a\" color=\"rgb(5. 0 0)\""), "lower-attr-value", "`color=\"rgb(5. 0 0)\"` is not a valid `color`: a number's `.` is followed by a digit, and its exponent's `e` by digits: `5` or `5.0`, not `5.` (CSS Syntax 3 §4.3.13)"),
         // A fault no rule names certainly keeps the general description.
-        (app("", "text \"a\" color=\"hsl(120px 100% 50%)\""), "lower-attr-value", "`color=\"hsl(120px 100% 50%)\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
+        (app("", "text \"a\" color=\"hsl(120px 100% 50%)\""), "lower-attr-value", "`color=\"hsl(120px 100% 50%)\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
         (app("", "text \"a\" color=\"rgb (255 0 0)\""), "lower-attr-value", "`color=\"rgb (255 0 0)\"` is not a valid `color`: a function's `(` follows its name with no space between: `rgb(…)`, not `rgb (…)` (CSS Syntax 3 §4.3.4)"),
-        (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles (LLP 1095 D3)"),
+        (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles"),
         // `14px` on a pixel row is CSS's (LLP 1102 §3.10); a negative font size is not.
         (app("", "text \"a\" font-size=\"-2px\""), "lower-attr-value", "`font-size=\"-2px\"` is not a valid `font-size`: expected a nonnegative length"),
-        (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport lengths or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),
+        (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport or container lengths, or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),
         (app("", "text \"a\" width=10foo"), "syntax-unquoted-length", "`width=10foo` needs quotes: a value with a unit is a string, `width=\"10foo\"` (a bare number is pixels)"),
         (app("", "image \"a.png\" alt=\"a\" style-width=\"100%\""), "lower-unknown-attr", "`image` has no attribute `style-width`; use `width` directly (for example `width=\"100%\"` or `width=200`): `image` has no `style-` prefixed size attributes"),
         (app("", "image \"a.png\" alt=\"a\" style-height=\"100%\""), "lower-unknown-attr", "`image` has no attribute `style-height`; use `height` directly (for example `height=\"100%\"` or `height=200`): `image` has no `style-` prefixed size attributes"),
@@ -1088,7 +808,13 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (
             app("  resource todo = todoOf() as shape Todo else Todo(title=\"…\")\n", "text todo.title"),
             "type-placeholder-shape",
-            "`todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+            "`todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+        ),
+        (
+            app("  resource todo = todoOf() as shape Todo else first()\n", "text todo.title")
+                + "fn first() -> Todo = Todo(title=\"…\")\n",
+            "type-placeholder-fn",
+            "`todo`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
         ),
     ] {
         let e = contract::compile(&src).unwrap_err();
@@ -1096,10 +822,8 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
     }
 }
 
-/// Prop defaults (`disabled: bool = false`) are admitted (LLP 1218.000 D1/D6),
-/// both when overridden and when omitted; `inject` defaults remain refused.
 #[test]
-fn a_prop_default_is_refused_naming_the_option_form() {
+fn a_prop_default_can_be_overridden_or_omitted() {
     let app = |props: &str, read: &str, pass: &str| {
         format!("component A\n  view\n    Toggle({pass})\ncomponent Toggle\n  props\n    {props}\n  view\n    button \"x\" disabled={read}\n")
     };
@@ -1112,12 +836,71 @@ fn a_prop_default_is_refused_naming_the_option_form() {
     ))
     .unwrap();
     contract::compile(&app("disabled: bool", "disabled", "disabled=true")).unwrap();
-    let e = contract::compile(
-        "component A\n  provide\n    disabled = false\n  view\n    Toggle()\ncomponent Toggle\n  inject\n    disabled: bool = false\n  view\n    button \"x\" disabled=disabled\n",
-    )
-    .unwrap_err();
-    assert_eq!(e.id, "syntax-expected-newline");
-    assert!(e.message.contains("inject has no default"), "{e}");
+}
+
+#[test]
+fn inject_default_and_provider_are_checked_independently() {
+    let src = r#"component App:
+  provide:
+    compact = true
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = false
+  view:
+    text "Word" padding=(compact ? 4 : 12)
+"#;
+    let bad = src.replace("false", "\"no\"");
+    for source in [bad.clone(), bad.replace("Word()", "text \"unused\"")] {
+        let e = contract::compile(&source).unwrap_err();
+        assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 8), "{e}");
+        assert!(
+            e.message.contains("default") && e.message.contains("compact"),
+            "{e}"
+        );
+    }
+    let bad_provider = src.replace("true", "\"yes\"");
+    let errors = contract::compile_path_source_all("app.contract".as_ref(), &bad_provider, false)
+        .err()
+        .unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let e = &errors[0];
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 3), "{e}");
+    assert!(e.message.contains("injects `bool`"), "{e}");
+    let e = contract::compile(&src.replace("false", "compact")).unwrap_err();
+    assert_eq!(e.id, "type-unknown-name");
+    assert!(e.message.contains("file-level"), "{e}");
+    let e = contract::compile(&src.replace("false", "?")).unwrap_err();
+    assert_eq!(e.id, "type-hole");
+    assert!(
+        e.message
+            .contains("inject default Word.compact): expected `bool`"),
+        "{e}"
+    );
+    let action = r#"component App:
+  state saved = false
+  action keep:
+    saved = true
+  provide:
+    save = keep
+  view:
+    Save()
+component Save:
+  inject:
+    save: action() = noop
+  view:
+    button "Save" press=save
+"#;
+    let e = contract::compile(action).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 11), "{e}");
+    assert!(e.message.contains("`save` takes no default"), "{e}");
+    let required = src
+        .replace("  provide:\n    compact = true\n", "")
+        .replace(" = false", "");
+    let e = contract::compile(&required).unwrap_err();
+    assert_eq!(e.id, "syntax-missing-provide");
+    assert!(e.message.contains("`compact = …`"), "{e}");
 }
 
 /// `style=`'s declarations come back as attributes that compile: a quote, a
@@ -1149,6 +932,50 @@ fn style_declarations_are_suggested_as_attributes_that_compile() {
     }
 }
 
+/// The views of the app's own modules and of the browser, by the names the app
+/// gives them. As in the driver, their props and events can have any name. The
+/// lint reads nothing else of them.
+fn declared_views(
+    app: &std::path::Path,
+    file: &contract_syntax::File,
+) -> std::collections::BTreeMap<String, contract_lower::DeclaredView> {
+    use exact_module_schema::local::{interface, webview};
+    let mut modules = Vec::new();
+    if file
+        .uses
+        .iter()
+        .any(|used| used.path == webview::PACKAGE_ID)
+    {
+        modules.push((webview::PACKAGE_ID.to_owned(), webview::schema()));
+    }
+    for module in std::fs::read_dir(app.join("modules")).into_iter().flatten() {
+        let module = module.unwrap().path();
+        if module.join("module.contract").is_file() {
+            let id = format!("local/{}", module.file_name().unwrap().to_string_lossy());
+            let schema = interface(app, &id).unwrap();
+            modules.push((id, schema));
+        }
+    }
+    let mut views = std::collections::BTreeMap::new();
+    for (id, schema) in modules {
+        let used = file.uses.iter().filter(|used| used.path == id);
+        let names: Vec<_> = used.flat_map(|used| &used.names).collect();
+        views.extend(schema.views.into_iter().map(|view| {
+            let renamed = names.iter().find(|name| name.name == view.name);
+            let tag = renamed.and_then(|name| name.alias.clone());
+            let events = view.events.into_iter().map(|event| event.name);
+            let props = view.props.into_iter().map(|prop| prop.name).chain(events);
+            let declared = contract_lower::DeclaredView {
+                extension: id.clone(),
+                props: props.map(|name| (name, String::new())).collect(),
+                ..Default::default()
+            };
+            (tag.unwrap_or(view.name), declared)
+        }));
+    }
+    views
+}
+
 #[test]
 fn the_element_lint_finds_nothing_in_any_app() {
     let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1178,7 +1005,8 @@ fn the_element_lint_finds_nothing_in_any_app() {
                     package: None,
                     root: None,
                 });
-        let found = contract_lower::lint(&file);
+        let found =
+            contract_lower::lint_with_views(&file, &declared_views(path.parent().unwrap(), &file));
         assert!(found.is_empty(), "{}: {found:?}", path.display());
     }
     assert!(
@@ -1189,14 +1017,12 @@ fn the_element_lint_finds_nothing_in_any_app() {
 
 /// A file of its own, so `use`, fonts and the manifest resolve as for an app.
 fn compile_all(name: &str, source: &str) -> Vec<(String, u32, String)> {
-    let dir = std::env::temp_dir().join(format!("exact-plural-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let Err(errors) = contract::compile_path_all(&path, false) else {
         panic!("{name} compiled");
     };
-    std::fs::remove_dir_all(&dir).unwrap();
     errors
         .into_iter()
         .map(|e| (e.id, e.span.line, e.message))
@@ -1322,14 +1148,64 @@ fn one_run_reports_every_independent_mistake_call_sites_first() {
         ],
         "{found:#?}"
     );
-    // At most twenty.
-    let many = format!(
-        "component App\n  view\n    column\n{}",
-        (0..30)
-            .map(|i| format!("      text missing{i}\n"))
-            .collect::<String>()
+}
+
+/// Twenty errors are listed. A last line counts the others by id, whichever pass finds them.
+#[test]
+fn the_errors_past_the_limit_are_counted_by_id() {
+    let app = |rows: &dyn Fn(usize) -> String, count| {
+        let rows: String = (0..count).map(rows).collect();
+        format!("component App:\n  view:\n    column:\n{rows}")
+    };
+    let types = app(&|i| format!("      text missing{i}\n"), 30);
+    let lint = app(
+        &|i| match i % 3 {
+            0 => format!("      txet{i} \"a\"\n"),
+            _ => format!("      text \"a\" colr{i}=\"red\"\n"),
+        },
+        30,
     );
-    assert_eq!(compile_all("cap", &many).len(), contract::MAX_DIAGNOSTICS);
+    let lines = app(&|_| "      text \"open\n".into(), 30);
+    let members: String = (0..30).map(|i| format!("  state s{i} = = 1\n")).collect();
+    let members = format!("component App:\n{members}  view:\n    text \"a\"\n");
+    let one = app(&|i| format!("      text missing{i}\n"), 21);
+    for (source, left, line) in [
+        (
+            types,
+            "10 more errors are not listed (10 `type-unknown-name`)",
+            24,
+        ),
+        (
+            lint,
+            "10 more errors are not listed (7 `lower-unknown-attr`, 3 `lower-unknown-tag`)",
+            24,
+        ),
+        (
+            lines,
+            "10 more errors are not listed (10 `syntax-unterminated-string`)",
+            24,
+        ),
+        (
+            members,
+            "10 more errors are not listed (10 `syntax-expected-expression`)",
+            22,
+        ),
+        (
+            one,
+            "1 more error is not listed (1 `type-unknown-name`)",
+            24,
+        ),
+    ] {
+        let found = compile_all("cap", &source);
+        assert_eq!(found.len(), contract::MAX_DIAGNOSTICS + 1, "{found:#?}");
+        let (id, at, message) = found.last().unwrap();
+        assert_eq!(
+            (id.as_str(), *at),
+            ("contract-more-errors", line),
+            "{found:#?}"
+        );
+        assert!(message.starts_with(left), "{message}");
+    }
 }
 
 /// A refused member is skipped and the passes after the syntax check the
@@ -1355,6 +1231,12 @@ fn a_refused_member_does_not_hide_the_other_passes_refusals() {
         found[0].2.contains("end the line at `case some(r)`"),
         "{}",
         found[0].2
+    );
+    let listed = source.replace("some(r) =>", "\"a\" | \"b\" =>");
+    let message = &compile_all("listed", &listed)[0].2;
+    assert!(
+        message.contains("end the line at `case \"a\" | \"b\"`"),
+        "{message}"
     );
     // A refused member's name is still its own: a call of it is no method's free form.
     let named = "component App\n  state n = \"\"\n  action trim(s: string)\n    n =\n  view\n    button \"go\" press=trim(\"x\")\n";

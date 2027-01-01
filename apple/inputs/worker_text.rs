@@ -33,41 +33,49 @@ impl Drop for ContextStyledMeasure {
 }
 
 impl StyledPlatform for ContextStyledMeasure {
-    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-        self.request(r, false)
+    #[cfg(exact_host_appkit)]
+    fn control_metrics(&self, kind: exact_scene::text::ControlSample, size: u32) -> [f32; 3] {
+        exact_apple_session::mac_control_metrics(kind, size)
     }
 
-    #[cfg(exact_native)]
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        self.request(r, 0)
+    }
+
     fn measure_single_line_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-        self.request(r, true)
+        self.request(r, 1)
+    }
+
+    fn measure_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        self.request(r, 2)
+    }
+
+    fn measure_bare_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        self.request(r, 3)
     }
 }
 
 impl ContextStyledMeasure {
-    fn request(&self, r: &exact_scene::text::Measurement<'_>, single_line: bool) -> Metrics {
-        exact_apple_session::with_styled_measurement(
-            r,
-            single_line,
-            |runs, paragraph, arena, width| {
-                let mut result = Metrics {
-                    width: f32::NAN,
-                    height: f32::NAN,
-                    baseline: f32::NAN,
-                };
-                unsafe {
-                    (self.measure)(
-                        self.ctx,
-                        runs.as_ptr(),
-                        runs.len(),
-                        paragraph,
-                        arena.as_ptr(),
-                        arena.len(),
-                        width,
-                        &mut result,
-                    )
-                };
-                result
-            },
-        )
+    fn request(&self, r: &exact_scene::text::Measurement<'_>, field: u32) -> Metrics {
+        exact_apple_session::with_styled_measurement(r, field, |runs, paragraph, arena, width| {
+            let mut result = Metrics {
+                width: f32::NAN,
+                height: f32::NAN,
+                baseline: f32::NAN,
+            };
+            unsafe {
+                (self.measure)(
+                    self.ctx,
+                    runs.as_ptr(),
+                    runs.len(),
+                    paragraph,
+                    arena.as_ptr(),
+                    arena.len(),
+                    width,
+                    &mut result,
+                )
+            };
+            result
+        })
     }
 }

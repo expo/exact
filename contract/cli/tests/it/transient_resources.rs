@@ -1,5 +1,6 @@
 //! `resource … transient` (LLP 1156.005 D4).
 
+use crate::folder::Folder;
 /// `transient` after a resource's shape reaches its plan row (LLP 1156.005 D4).
 #[test]
 fn a_transient_resource_is_marked_in_the_plan() {
@@ -69,7 +70,7 @@ fn a_declared_keep_reads_only_constants_and_the_router() {
     }
     for (args, why) in [
         ("first.map((n) => n.title).join(\",\")", "another answer"),
-        ("draft", "not the router"),
+        ("draft", "does not say `persist`"),
     ] {
         let error = contract::compile(&DECLARED.replace("{args}", args)).unwrap_err();
         assert_eq!(error.id, "lower-resource-keep-identity", "{args}");
@@ -121,7 +122,7 @@ fn refuses_a_kept_secret(headers: &str) {
         error.span.line as usize, line,
         "{headers}: located at the resource"
     );
-    for words in ["`own`", "`token`", "account keying", "LLP 1172.009 step 3"] {
+    for words in ["`own`", "`token`", "account keying"] {
         assert!(error.message.contains(words), "{words}: {}", error.message);
     }
 }
@@ -150,6 +151,8 @@ fn keep_is_refused_on_a_request_a_presence_secret_authorizes() {
 const LAUNCH: &str = "routes nav
   notes \"/\"
     note \"/notes/:id\"
+
+fn log() -> string = performanceNow().toString()
 
 type Note = {
   title: string,
@@ -184,6 +187,7 @@ component App
 fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
     for call in [
         "oneNote(\"1\")",
+        "oneNote(exp(0).toString())",
         "oneNote(open)",
         "oneNote(top(nav).params.id.trim().toLowerCase())",
         "oneNote() with open",
@@ -195,6 +199,7 @@ fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
     }
     for (call, reads) in [
         ("oneNote(performanceNow().toString())", "performanceNow"),
+        ("oneNote(log())", "performanceNow"),
         ("oneNote(clock)", "performanceNow"),
         ("oneNote(roll.toString())", "roll"),
         ("oneNote(rolled)", "roll"),
@@ -288,9 +293,7 @@ component App:
 /// `lower-resource-keep-secret` (LLP 1172.009 step 3).
 #[test]
 fn keep_on_secret_source_admits_under_account_partition_and_refuses_non_account_gate() {
-    let dir = std::env::temp_dir().join(format!("exact_keep_secret_acct_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let manifest = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/account/app.json"),
     )
@@ -383,6 +386,98 @@ component Notebook:
         Ok(_) => panic!("passing account.subject in args must be refused"),
         Err(e) => e,
     };
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(err.id, "lower-resource-keep-identity", "{err:?}");
+}
+
+/// A signed-in app over a `POST` that only reads: the token is a `persist` state, and the scope
+/// of the second request comes from the first one's answer.
+const SIGNED_IN: &str = "type Opened = { scope: string }
+type Job = { title: string }
+
+api jobs:
+  url \"https://api.example\"
+  body json
+  header \"Authorization\" \"Bearer {token}\"
+  source open(token: string) -> Opened:
+    post \"/open\"
+    readonly
+  source list(scope: string, token: string) -> Job[]:
+    post \"/jobs\"
+    readonly
+  source add(title: string, token: string) -> Job:
+    post \"/add\"
+
+component App:
+  state token = \"\" persist
+  resource opened = jobs.open(token) when token != \"\" keep
+  resource rows = jobs.list(opened.scope, token) when opened.scope != \"\" keep
+  action signOut:
+    token = \"\"
+  view:
+    column:
+      text opened.scope
+      button \"Sign out\" press=signOut
+";
+
+/// `readonly` admits `keep` on a `POST` (LLP 1162.000 D2). One that does not say it stays refused.
+#[test]
+fn keep_takes_a_post_that_says_readonly_and_no_other() {
+    let plan = contract::compile(SIGNED_IN).unwrap();
+    assert_eq!(plan.resources.iter().filter(|r| r.keep).count(), 2);
+    let write = SIGNED_IN.replace(
+        "jobs.list(opened.scope, token)",
+        "jobs.add(opened.scope, token)",
+    );
+    let silent = SIGNED_IN.replace("    post \"/jobs\"\n    readonly\n", "    post \"/jobs\"\n");
+    for refused in [write, silent] {
+        assert_ne!(refused, SIGNED_IN);
+        let error = contract::compile(&refused).unwrap_err();
+        assert_eq!(error.id, "lower-resource-keep-method", "{error:?}");
+        assert!(error.message.contains("`readonly`"), "{}", error.message);
+    }
+    for (from, to, id) in [
+        (
+            "    post \"/add\"\n",
+            "    patch \"/add\"\n    readonly\n",
+            "source-line",
+        ),
+        ("    readonly\n", "    readonly true\n", "source-line"),
+        (
+            "  body json\n",
+            "  body json\n  readonly\n",
+            "syntax-source-line",
+        ),
+    ] {
+        let error = contract::compile(&SIGNED_IN.replacen(from, to, 1)).unwrap_err();
+        assert_eq!(error.id, id, "{to}: {error:?}");
+        assert!(
+            error.message.contains("`readonly`"),
+            "{to}: {}",
+            error.message
+        );
+    }
+}
+
+/// The next launch knows a `persist` state and an answer that is itself kept, and no other.
+#[test]
+fn a_kept_request_reads_persisted_states_and_kept_answers() {
+    for (from, to, why) in [
+        (" persist\n", "\n", "does not say `persist`"),
+        (
+            "when token != \"\" keep",
+            "when token != \"\"",
+            "does not say `keep`",
+        ),
+        (
+            "when opened.scope != \"\"",
+            "when current(opened) && opened.scope != \"\"",
+            "current",
+        ),
+    ] {
+        let source = SIGNED_IN.replace(from, to);
+        assert_ne!(source, SIGNED_IN);
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-resource-keep-identity", "{to}: {error:?}");
+        assert!(error.message.contains(why), "{to}: {}", error.message);
+    }
 }

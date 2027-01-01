@@ -1,4 +1,4 @@
-use crate::{number::*, text::*, time::*};
+use crate::{number::*, text::*, time::*, unicode::*};
 
 #[test]
 fn round_breaks_a_tie_toward_positive_infinity_and_keeps_the_sign_of_zero() {
@@ -87,6 +87,7 @@ fn trim_strips_the_script_whitespace_and_no_other() {
     assert_eq!(trim(""), "");
     assert_eq!((length(""), length("aß"), length("😀")), (0, 2, 2));
     assert_eq!(length("aß水😀"), 5);
+    assert_eq!(length("aß水😀aß水😀"), 10);
 }
 
 #[test]
@@ -104,20 +105,156 @@ fn case_mappings_are_full_and_bounded_before_they_allocate() {
     assert_eq!(lowercase_bounded("", 0).as_deref(), Some(""));
 }
 
+/// Expected values from `bun -e`, `s.normalize(form)`.
+#[test]
+fn normalize_gives_the_forms_of_uax_15_within_a_bound() {
+    for (text, [nfc, nfd, nfkc, nfkd]) in [
+        ("ｶﾞ", ["ｶﾞ", "ｶﾞ", "ガ", "カ\u{3099}"]),
+        ("か\u{3099}", ["が", "か\u{3099}", "が", "か\u{3099}"]),
+        ("か", ["か"; 4]),
+        ("é", ["é", "e\u{301}", "é", "e\u{301}"]),
+        ("ﬁ１", ["ﬁ１", "ﬁ１", "fi1", "fi1"]),
+        (
+            "각",
+            [
+                "각",
+                "\u{1100}\u{1161}\u{11a8}",
+                "각",
+                "\u{1100}\u{1161}\u{11a8}",
+            ],
+        ),
+        ("q\u{307}\u{323}", ["q\u{323}\u{307}"; 4]),
+        ("\u{212b}", ["\u{c5}", "A\u{30a}", "\u{c5}", "A\u{30a}"]),
+        ("abc", ["abc"; 4]),
+        ("", [""; 4]),
+    ] {
+        for (name, want) in [("NFC", nfc), ("NFD", nfd), ("NFKC", nfkc), ("NFKD", nfkd)] {
+            let form = Form::from_name(name).unwrap();
+            let made = normalize(text, form, want.len());
+            assert_eq!(made.as_deref(), Some(want), "{text:?} {name}");
+            if let Some(less) = want.len().checked_sub(1) {
+                assert_eq!(normalize(text, form, less), None, "{text:?} {name}");
+            }
+        }
+    }
+    assert!(Form::from_name("nfkc").is_none() && Form::from_name("").is_none());
+}
+
+#[test]
+fn fold_latin_accents_keeps_voiced_kana_distinct_in_search_keys() {
+    let title = "Café が パ";
+    let key = "Cafe が パ";
+    assert_eq!(fold_latin_accents(title, key.len()).as_deref(), Some(key));
+    assert_eq!(fold_latin_accents(title, key.len() - 1), None);
+    for (query, matches) in [
+        ("Cafe が", true),
+        ("Cafe か\u{3099}", true),
+        ("Cafe か", false),
+        ("パ", true),
+        ("ハ", false),
+    ] {
+        let query = fold_latin_accents(query, 64).unwrap();
+        assert_eq!(key.contains(query.as_ref()), matches, "{query}");
+    }
+    let mixed = "\u{301}Việt a\u{301}\u{302} ά ё شَ 한 ø";
+    assert_eq!(
+        fold_latin_accents(mixed, mixed.len()).as_deref(),
+        Some("\u{301}Viet a ά ё شَ 한 ø")
+    );
+}
+
+#[test]
+fn fold_accents_removes_nonspacing_marks_and_nothing_else() {
+    for (text, want) in [
+        ("é", "e"),
+        ("e\u{301}", "e"),
+        ("Việt", "Viet"),
+        ("ά", "α"),
+        ("ё", "е"),
+        ("が", "か"),
+        ("か\u{3099}", "か"),
+        (
+            "\u{645}\u{64e}\u{631}\u{652}\u{62d}\u{64e}\u{628}\u{64b}\u{627}",
+            "\u{645}\u{631}\u{62d}\u{628}\u{627}",
+        ),
+        ("한\u{301}", "한"),
+        ("\u{301}한é", "한e"),
+        ("\u{9cb}", "\u{9c7}\u{9be}"),
+        ("\u{301}", ""),
+        // A removed starter (U+034F) still ends the run that NFD orders.
+        ("\u{302e}\u{34f}\u{1b44}", "\u{302e}\u{1b44}"),
+        ("\u{302e}\u{301}\u{1b44}", "\u{1b44}\u{302e}"),
+        ("", ""),
+        ("Calendar 123!", "Calendar 123!"),
+        ("ßøłæı", "ßøłæı"),
+        ("ﬁＡ", "ﬁＡ"),
+        ("한가힣", "한가힣"),
+        // Spacing marks (Mc) since Unicode 14 and 16.
+        ("a\u{1734}", "a\u{1734}"),
+        ("a\u{1171e}", "a\u{1171e}"),
+    ] {
+        assert_eq!(
+            fold_accents(text, want.len()).as_deref(),
+            Some(want),
+            "{text:?}"
+        );
+        if let Some(less) = want.len().checked_sub(1) {
+            assert_eq!(fold_accents(text, less), None, "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn graphemes_partition_a_text_as_people_see_it() {
+    for (text, want) in [
+        (
+            "葛\u{e0100}か\u{3099}𠮷葛",
+            &["葛\u{e0100}", "か\u{3099}", "𠮷", "葛"][..],
+        ),
+        ("👩‍💻🇯🇵🇫🇷🇮a", &["👩‍💻", "🇯🇵", "🇫🇷", "🇮", "a"]),
+        ("e\u{301}\r\nक्षि", &["e\u{301}", "\r\n", "क्षि"]),
+        ("\u{301}x", &["\u{301}", "x"]),
+        ("", &[]),
+    ] {
+        assert_eq!(graphemes(text).collect::<Vec<_>>(), want, "{text:?}");
+    }
+    assert_eq!(
+        [
+            "葛\u{e0100}",
+            "か\u{3099}",
+            "𠮷",
+            "a葛",
+            "々",
+            "〇",
+            "",
+            "a"
+        ]
+        .map(is_ideographic),
+        [true, false, true, true, false, true, false, false]
+    );
+}
+
 #[test]
 fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
-    for (from, to, months, expected) in [
-        ("2024-02-29", "2025-02-28", false, Some(0)),
-        ("2024-02-29", "2025-03-01", false, Some(1)),
-        ("2024-01-31", "2024-03-01", true, Some(1)),
-        ("2026-06-14", "1990-06-15", false, Some(-35)),
-        ("0000-01-01", "9999-12-31", true, Some(119_999)),
-        ("2023-02-29", "2024-01-01", false, None),
-        ("2024-1-01", "2024-01-01", true, None),
-        (" 2024-01-01", "2024-01-01", true, None),
-        ("2024-13-01", "2024-01-01", true, None),
+    use CalendarUnit::*;
+    for (from, to, unit, expected) in [
+        ("2026-03-07", "2026-03-09", Days, Some(2)),
+        ("2026-03-09", "2026-03-07", Days, Some(-2)),
+        ("2028-02-28", "2028-03-01", Days, Some(2)),
+        ("2026-03-07", "2026-03-07", Days, Some(0)),
+        ("0000-01-01", "9999-12-31", Days, Some(3_652_424)),
+        ("2026-02-30", "2026-03-09", Days, None),
+        ("2024-02-29", "2025-02-28", Years, Some(0)),
+        ("2024-02-29", "2025-03-01", Years, Some(1)),
+        ("2024-01-31", "2024-03-01", Months, Some(1)),
+        ("2026-06-14", "1990-06-15", Years, Some(-35)),
+        ("0000-01-01", "9999-12-31", Months, Some(119_999)),
+        ("2023-02-29", "2024-01-01", Years, None),
+        ("2024-1-01", "2024-01-01", Months, None),
+        (" 2024-01-01", "2024-01-01", Months, None),
+        ("2024-13-01", "2024-01-01", Months, None),
     ] {
-        assert_eq!(calendar_diff(from, to, months), expected, "{from} {to}");
+        assert_eq!(calendar_diff(from, to, unit), expected, "{from} {to}");
     }
     assert_eq!(iso_date("2024-02-29"), Some((2024, 2, 29)));
     assert_eq!(iso_date("2100-02-29"), None);
@@ -125,6 +262,22 @@ fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
     for input in ["2024-04-31", "20é-06-10", "2024-0/-10", "2024-01-1:"] {
         assert_eq!(iso_date(input), None, "{input}");
     }
+}
+
+#[test]
+fn calendar_days_round_trip_through_the_full_date_range() {
+    use CalendarUnit::*;
+    for year in 0..10000 {
+        let start = format!("{year:04}-03-01");
+        let n = (year * 137 + 365) % 731 - 365;
+        let key = calendar_add(&start, n as f64, Days).unwrap();
+        assert_eq!(calendar_diff(&start, &key, Days), Some(n));
+    }
+    for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, 0.5] {
+        assert_eq!(calendar_add("2028-02-29", n, Years), None);
+    }
+    assert_eq!(calendar_add("0000-01-01", -1.0, Months), None);
+    assert_eq!(calendar_add("9999-12-31", 1.0, Years), None);
 }
 
 #[test]
@@ -160,4 +313,44 @@ fn a_range_counts_whole_numbers_from_zero_and_names_a_count_that_is_not_finite()
     assert_eq!(range_count(-1.0), Err(false));
     assert_eq!(range_count(f64::NAN), Err(true));
     assert_eq!(range_count(f64::INFINITY), Err(true));
+}
+
+#[test]
+fn a_chord_is_its_modifiers_in_any_order_and_its_key_without_case() {
+    use crate::shortcut::same_chord;
+    for (a, b) in [
+        ("Meta+Shift+S", "Shift+Meta+s"),
+        ("Mod+K", "Control+k"),
+        ("Control++", "Control+Plus"),
+        ("Shift+Shift+S", "Shift+S"),
+    ] {
+        assert!(same_chord(a, b) && same_chord(b, a), "{a} {b}");
+    }
+    for (a, b) in [
+        ("Control+S", "Control+Shift+S"),
+        ("Shift+Shift+S", "Shift+Control+S"),
+        ("Meta+S", "Control+S"),
+        ("Ctrl+S", "Ctrl+S"),
+    ] {
+        assert!(!same_chord(a, b) && !same_chord(b, a), "{a} {b}");
+    }
+}
+
+/// Each tag and its canonical form, empty for text that is no language tag. The browser
+/// comparison in `web/tests/expr-browser.test.mjs` types the same tags.
+#[test]
+fn a_language_tag_has_one_order_and_case() {
+    let table = include_str!("language_tags.tsv");
+    for row in table.lines() {
+        let (tag, canonical) = row.split_once('\t').unwrap();
+        let expected = (!canonical.is_empty()).then_some(canonical);
+        assert_eq!(
+            crate::locale::canonical(tag).as_deref(),
+            expected,
+            "{tag:?}"
+        );
+        if !canonical.is_empty() {
+            assert_eq!(crate::locale::canonical(canonical).as_deref(), expected);
+        }
+    }
 }

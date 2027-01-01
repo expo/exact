@@ -7,7 +7,11 @@ use exact_plan_analysis::{
 };
 use std::collections::BTreeMap;
 
-pub(crate) fn page_answer(plan: &Plan, shape: exact_plan::TypesId) -> Result<Value, String> {
+pub(crate) fn page_answer(
+    plan: &Plan,
+    shape: exact_plan::TypesId,
+    target: Option<&str>,
+) -> Result<Value, String> {
     let ty = plan.type_(shape);
     if ty.kind != TypeKind::Record {
         return Err("exactPage() answers a record".into());
@@ -19,6 +23,7 @@ pub(crate) fn page_answer(plan: &Plan, shape: exact_plan::TypesId) -> Result<Val
         let name = plan.str(field.name);
         let value = match name {
             "name" => Value::str(""),
+            "platform" => Value::str(target.unwrap_or("web")),
             _ => page.field(name).ok_or_else(|| {
                 format!(
                     "exactPage() has no field `{name}`. Choose from {}.",
@@ -27,6 +32,9 @@ pub(crate) fn page_answer(plan: &Plan, shape: exact_plan::TypesId) -> Result<Val
             })?,
         };
         if !value.conforms(plan, field.ty) {
+            if name == "platform" && plan.type_(field.ty).kind == TypeKind::String {
+                return Err(format!("exactPage().platform can return {:?}. Include it in the enum or declare the field as string.", value.text()));
+            }
             let expected = match value {
                 Value::Bool(_) => "bool",
                 Value::Number(_) => "number",
@@ -84,7 +92,9 @@ pub(super) fn host_fact_answer(
                     "epochAtZero" => Value::Number(epoch_at_zero),
                     "utcOffset" => Value::Number(utc_offset),
                     "locale" | "formatLocale" => Value::str("en-US"),
+                    "firstDayOfWeek" => Value::Number(7.0),
                     "resolvedLocale" => Value::str(resolved_locale),
+                    "direction" => Value::str(plan.direction_in(resolved_locale)),
                     "timeZone" => Value::str("UTC"),
                     "seed" => Value::Number(0.0),
                     _ => return Err(missing(name)),
@@ -102,6 +112,23 @@ pub(super) fn host_fact_answer(
             }),
         s if s == viewport::SOURCE => {
             require_record()?;
+            if plan.is_split_viewport(row.ty) {
+                use exact_core_plan::viewport_data::{project_splits, Sample};
+                let mut sample = Sample::from_points([vp.width as f32, vp.height as f32]);
+                sample.fold.cols = vp.fold.cols.min(2) as u8;
+                sample.preferences = vp.preferences.bits();
+                return project_splits(plan, row.ty, &sample)
+                    .map(Some)
+                    .ok_or_else(|| BakeRunError::Shape {
+                        resource: plan.str(row.name).into(),
+                        why: if plan.str(ty.name) == Plan::SPLIT_READ {
+                            "splitCollapsed needs a declared split"
+                        } else {
+                            "Recompile the Mac sidebar to restore its size fields."
+                        }
+                        .into(),
+                    });
+            }
             let default_page = page::Page::default();
             let a11y = root_font_size >= 21.0;
             let mut fields = Vec::with_capacity(ty.fields.len as usize);
@@ -121,7 +148,7 @@ pub(super) fn host_fact_answer(
                             Some(Value::Bool(a11y))
                         }
                     }
-                    other => vp.field(other),
+                    _ => vp.declared(plan, &field),
                 };
                 fields.push(v.ok_or_else(|| missing(name))?);
             }
@@ -139,7 +166,13 @@ pub(super) fn host_fact_answer(
         }
         s if s == page::SOURCE => {
             require_record()?;
-            page_answer(plan, row.ty).map(Some).map_err(unavailable)
+            page_answer(plan, row.ty, plan.page_platform())
+                .map(Some)
+                .map_err(unavailable)
+        }
+        exact_plan::PLACED_WIDGETS | exact_plan::FRAMES => {
+            use exact_core_plan::host_facts::{project, HostFacts};
+            Ok(project(plan, row, &HostFacts::default()))
         }
         "exactActivities" => {
             require_record()?;
@@ -147,8 +180,9 @@ pub(super) fn host_fact_answer(
             for f in ty.fields.iter() {
                 let name = plan.str(plan.field(f).name);
                 let v = match name {
-                    "activities" => Value::list(Vec::new()),
+                    "activities" | "pushToStartActivities" => Value::list(Vec::new()),
                     "frequentPushesEnabled" | "linked" => Value::Bool(false),
+                    "pushToStartToken" => Value::NONE,
                     _ => return Err(missing(name)),
                 };
                 fields.push(v);
@@ -332,7 +366,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
         .enumerate()
         .map(|(index, row)| {
             if let Some(page) = plan.pagination(exact_plan::ResourcesId(index as u32)) {
-                return code_refs(plan, page.query_key_expr);
+                let gate = row.gate.iter().map(|id| plan.arg(id).expr);
+                return gate
+                    .chain([page.query_key_expr])
+                    .flat_map(|code| code_refs(plan, code))
+                    .collect();
             }
             row.args
                 .iter()

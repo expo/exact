@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { inlineDevelopment } from './support/route-scripts.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
-import { editActivation, exactlyOne, excludedVisits, guardedVisitInputs, pinModules, resourceValue, syntax } from './support/reply-script.mjs';
+import { editActivation, exactlyOne, excludedVisits, guardedVisitInputs, pinModules, resourceField, syntax } from './support/reply-script.mjs';
 
 const sizes = [8, 64, 512];
 const engine = process.env.EXACT_REPLY_BROWSER ?? 'chromium';
@@ -42,7 +42,9 @@ function instrument(html) {
     insert(write.start,count('writes'));
     insert(body('scopeCapture').start+1,count('captures'));
     insert(declaration([...syntax(body('each'))],'ordinal').start,count('rows'));
-    const rows = exactlyOne(body('patch').body.filter(n => n.type === 'ForOfStatement' && n.right.name === 'rows'
+    // A page that holds the elements that leave has its walk in `patchHeld`.
+    const walk = nodes.some(n => n.type === 'FunctionDeclaration' && n.id?.name === 'patchHeld') ? 'patchHeld' : 'patch';
+    const rows = exactlyOne(body(walk).body.filter(n => n.type === 'ForOfStatement' && n.right.name === 'rows'
       && n.left.declarations?.[0]?.id.name === 'row' && n.body.type === 'BlockStatement'),'patch row traversal');
     insert(rows.body.start+1,count('compares'));
     return edits;
@@ -51,8 +53,10 @@ function instrument(html) {
 
 function maskPrefixMatch(html) {
   return editActivation(html, (nodes, root, source) => {
+    // The shared visits read Detail.labels, the first field of the reply.
+    const readsLabels = node => resourceField(node, 1, 0);
     const {test} = exactlyOne(guardedVisitInputs(nodes).filter(dep =>
-      resourceValue(dep.alternate, 1) && excludedVisits(dep.test).includes('other')), 'shared reply input');
+      readsLabels(dep.alternate) && excludedVisits(dep.test).includes('other')), 'shared labels input');
     const comparison = [...syntax(test)].find(node => node.type === 'BinaryExpression');
     const itemName = source.slice(comparison.left.start, comparison.left.end);
     return [[test.end, test.end, `||${itemName}==="homeDetail"`]];
@@ -66,7 +70,10 @@ function refusePreparedReply(html, loseCache) {
     const split = root.id?.name === 'regionLibrary';
     const owner = split ? '$c.' : '';
     const scope = split ? root.body.start + 1 : root.end;
-    const prepared = exactlyOne([...syntax(body(split ? 'regionTurn' : 'turn'))].filter(node => node.type === 'ExpressionStatement'
+    // An unsplit turn can live in a region library. Recovery can prepare a separate view.
+    const turn = nodes.some(node => node.type === 'FunctionDeclaration' && node.id?.name === 'regionTurn')
+      ? 'regionTurn' : 'turn';
+    const prepared = exactlyOne([...syntax(body(turn))].filter(node => node.type === 'ExpressionStatement'
       && node.expression.left?.name === 'prepared' && node.expression.right?.callee?.name === 'view'), 'prepared reply view');
     const undo = exactlyOne(body('cacheRefuse').body.filter(node => node.type === 'IfStatement'), 'cache journal rollback');
     const restore = body('putBack');

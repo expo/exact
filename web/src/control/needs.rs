@@ -1,15 +1,16 @@
 //! Per-document managed control needs and provenance reporting (`control_needs`).
-use super::{admission, readonly};
+use super::{admission, readonly, row_kind};
 use crate::plan::Plan;
 use crate::projection::{
     nodes::{bound_value, reads_control},
     props,
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::Change;
+use exact_plan::EventKind::{Change, Compositionend};
+use exact_plan::Opcode;
 use std::{collections::BTreeSet, path::Path};
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct ControlSource {
     pub site: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,12 +23,14 @@ pub(crate) struct ControlSource {
     pub parts: Vec<&'static str>,
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input: Option<admission::Decision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input_source: Option<exact_diag::Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) early_presses: Option<super::large_presses::Report>,
     controls: Vec<(usize, Vec<&'static str>)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) control_sources: Vec<ControlSource>,
@@ -57,10 +60,50 @@ pub(crate) fn readonly_diagnostic(range: Option<exact_diag::Range>) -> exact_dia
     finding
 }
 
-pub(super) fn editable(plan: &Plan, site: usize) -> bool {
-    props::binding(plan, site, PropId::Editable).is_some_and(|binding| {
-        crate::expr::lower(plan, binding.expr, &Default::default()).as_deref() != Ok("false")
+/// Buttons whose `buttonStyle` follows a condition, which a browser cannot show.
+pub(crate) fn style_notes(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &Path,
+) -> Vec<exact_diag::Diagnostic> {
+    let chosen = |code| {
+        let steps = crate::active::walk(plan, vec![code]);
+        steps.iter().any(|step| step.op == Opcode::JumpIfFalse)
+    };
+    let mut notes = Vec::<exact_diag::Diagnostic>::new();
+    for (site, _) in plan.view_nodes() {
+        let style = props::binding(plan, site, PropId::ButtonStyle);
+        let Some(style) = style.filter(|style| chosen(style.expr)) else {
+            continue;
+        };
+        let range = crate::provenance::binding(map, site, &style, app).map(|(_, range)| range);
+        // A component's button has one declaration for all its uses.
+        if notes.iter().all(|note| note.range != range) {
+            let message = "A browser draws every `buttonStyle` as the same plain button, so nothing shows which one this condition chose. For the web, write the button without `buttonStyle` and set its `background-color` and `color` for each state.";
+            let mut note = exact_diag::Diagnostic::new(crate::diagnostic::BUTTON_STYLE, message);
+            note.doc = "docs/site/pages/controls.md#buttons".into();
+            note.range = range;
+            notes.push(note);
+        }
+    }
+    notes
+}
+
+pub(super) fn editable(plan: &Plan, site: usize, completion: bool) -> bool {
+    props::binding(plan, site, PropId::Editable).map_or(completion, |binding| {
+        crate::bindings::constant_value(plan, binding.expr).and_then(|v| v.as_bool()) != Some(false)
     })
+}
+
+pub(crate) fn tracks_composition(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == NodeType::TextInput as u8
+        && (reads_control(plan, node)
+            || bound_value(plan, node)
+                && editable(
+                    plan,
+                    site,
+                    plan.events(node).any(|event| event == Compositionend),
+                ))
 }
 
 /// Model parts selected by each managed control and their per-document union.
@@ -74,34 +117,34 @@ pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs
     };
     let mut ranges = crate::provenance::NodeRanges::new(map);
     for (site, node) in plan.nodes.iter().enumerate() {
+        let text = node.node_type == NodeType::TextInput as u8;
+        if !text && node.node_type != NodeType::Control as u8 {
+            continue;
+        }
         if !crate::regions::included(plan, node.parent, node.arm) {
             continue;
         }
-        let text = node.node_type == NodeType::TextInput as u8;
-        let kind = (node.node_type == NodeType::Control as u8)
-            .then(|| props::literal(plan, site, PropId::Type))
-            .flatten();
-        let discrete = matches!(
-            kind.as_deref(),
-            Some("checkbox" | "range" | "select" | "switch" | "date" | "time")
-        );
-        if !text && !discrete {
+        let managed = row_kind(plan, site, &node) != 0;
+        // A window can still mark an unmanaged text field readonly.
+        if !managed && !text {
             continue;
         }
         let bound = bound_value(plan, &node);
         let reader = reads_control(plan, &node);
-        let mut events = plan.events(&node);
-        let change = events.any(|event| event == Change);
+        let change = plan.events(&node).any(|event| event == Change);
+        let changed_choice = (change && !text)
+            .then(|| props::literal(plan, site, PropId::Type))
+            .flatten();
         #[rustfmt::skip]
         let parts: Vec<_> = [
-            ("cancel", change && matches!(kind.as_deref(), Some("range" | "select"))),
-            ("composition", text && (reader || bound && editable(plan, site)) && turns),
+            ("cancel", matches!(changed_choice.as_deref(), Some("range" | "select"))),
+            ("composition", turns && tracks_composition(plan, site, &node)),
             ("early", reader),
             ("hold", text && reader && turns),
             ("offer", change),
             ("readonly", readonly(plan, site, &node)),
-            ("settle", !node.handlers.is_empty()),
-            ("unread", bound && discrete && !reader),
+            ("settle", managed && !node.handlers.is_empty()),
+            ("unread", bound && !text && !reader),
             ("writer", bound && turns),
         ].into_iter().filter_map(|(name, selected)| selected.then_some(name)).collect();
         if !parts.is_empty() {

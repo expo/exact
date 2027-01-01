@@ -23,6 +23,186 @@ fn manifest(setting: Value) -> String {
 }
 
 #[test]
+fn seeded_linux_reminder_selects_the_portal_only_with_the_delivery_grant() {
+    let app = br#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind:
+    post(id="note", title="Review")
+  view:
+    button "Remind" press=remind
+"#;
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    for (key, setting) in [
+        ("updates", json!({"mode":"nextLaunch"})),
+        ("updates", json!({"mode":"live","slots":{}})),
+        ("drawing", json!({"drawers":["chart"]})),
+    ] {
+        let manifest = json!({
+            "app":{"id":"test.app","name":"Example"},
+            "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+            "host":{"linux":{(key):setting}}
+        })
+        .to_string();
+        for cmd in ["exact check linux", "exact build linux --plan", PLAN] {
+            let (out, _) = run(
+                cmd,
+                &[
+                    ("app.contract", app),
+                    ("app.json", manifest.as_bytes()),
+                    ("delivery.json", boot.as_bytes()),
+                ],
+            );
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|e| e.message.contains("@exact/notifications")
+                        && e.message.contains(&format!("host.linux.{key}"))),
+                "{cmd} {key} {:?}",
+                out.findings
+            );
+        }
+    }
+    let build = |source: &[u8], grant: Option<&str>| {
+        let mut manifest = json!({"app":{"id":"org.example.notes","name":"Notes"}});
+        if let Some(name) = grant {
+            manifest["packages"] = json!(["@exact/notifications"]);
+            manifest["grants"] = json!([name]);
+        }
+        let bytes = manifest.to_string();
+        run(
+            PLAN,
+            &[("app.contract", source), ("app.json", bytes.as_bytes())],
+        )
+        .0
+    };
+    let denied = build(app, Some("notifications.push"));
+    assert_ne!(denied.exit_code, 0);
+    assert!(denied
+        .findings
+        .iter()
+        .any(|e| e.message.contains("notifications.deliver")));
+    let badge = br#"use setAppBadge from "@exact/notifications"
+component App:
+  action count:
+    setAppBadge(count=2)
+  view:
+    button "Count" press=count
+"#;
+    for (out, runner, portal) in [
+        (
+            build(app, Some("notifications.deliver")),
+            "exact-linux-provider",
+            true,
+        ),
+        (
+            build(badge, Some("notifications.deliver")),
+            "exact-linux-provider",
+            true,
+        ),
+        (build(PLAIN, None), "exact-linux-desktop", false),
+    ] {
+        assert_eq!(out.exit_code, 0, "{out:?}");
+        let host = &out.result["host"];
+        assert_eq!(host["runner"], runner);
+        let deps = host["debian_depends"].as_str().unwrap();
+        assert_eq!(deps.contains("xdg-desktop-portal"), portal);
+    }
+}
+
+#[test]
+fn seeded_linux_reminder_names_conflicting_workers_and_activities() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind:
+    post(id="one", title="Review")
+  view:
+    button "Remind" press=remind
+"#;
+    let with_grant = |mut manifest: Value| {
+        manifest["packages"] = json!(["@exact/notifications"]);
+        manifest["grants"] = json!(["notifications.deliver"]);
+        manifest.to_string()
+    };
+    let conflict = |name: &str, files: Files| {
+        for cmd in ["exact check linux", "exact build linux --plan"] {
+            let (out, _) = run(cmd, files);
+            assert_ne!(out.exit_code, 0, "{cmd} {name}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|e| e.message.contains("@exact/notifications") && e.message.contains(name)),
+                "{cmd} {name} {:?}",
+                out.findings
+            );
+        }
+    };
+    let mut manifest = json!({"app":{"id":"org.example.notes","name":"Notes"}});
+    let plain = with_grant(manifest.clone());
+    for (name, file, content) in [
+        ("app.ibc", "app.ibc", "stale"),
+        (
+            "kept secrets",
+            "app.ts",
+            "export const grants = 'secret.keep app.session';",
+        ),
+    ] {
+        conflict(
+            name,
+            &[
+                ("app.contract", source),
+                ("app.json", plain.as_bytes()),
+                (file, content.as_bytes()),
+            ],
+        );
+    }
+    manifest["rust"] = json!({"module":{"package":"sample-logic"}});
+    let rust = with_grant(manifest);
+    // Without a collection, the Rust package answers queries beside the reminders.
+    let collection = br#"use scheduleLocal as post from "@exact/notifications"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  action remind:
+    post(id="one", title="Review")
+  view:
+    column:
+      button "Remind" press=remind
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
+    conflict(
+        "rust.module.package",
+        &[("app.contract", collection), ("app.json", rust.as_bytes())],
+    );
+    let departure = include_str!("../../../host/linux/trials/gtk/departure/app.contract").replace(
+        "  action follow:",
+        "  action follow:\n    post(id=\"one\", title=\"Trip\")",
+    );
+    let app = format!("use scheduleLocal as post from \"@exact/notifications\"\n{departure}");
+    let manifest = with_grant(
+        serde_json::from_str(include_str!(
+            "../../../host/linux/trials/gtk/departure/app.json"
+        ))
+        .unwrap(),
+    );
+    conflict(
+        "startActivity",
+        &[
+            ("app.contract", app.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+            (
+                "activities.contract",
+                include_bytes!("../../../host/linux/trials/gtk/departure/activities.contract"),
+            ),
+        ],
+    );
+}
+
+#[test]
 fn seeded_linux_update_plan_binds_the_installed_product() {
     let boot = linux_bootstrap(&mut Fixture::new());
     let bytes = boot.to_string();
@@ -117,6 +297,108 @@ fn seeded_linux_live_updates_require_each_slot_meaning_once() {
                 assert_eq!(out.result["host"]["updates"]["mode"], "live");
             }
         }
+    }
+}
+
+/// The same presenter opens the installed app and each update, so its target stays the same.
+#[test]
+fn seeded_linux_apps_with_signed_updates_take_decorations() {
+    let field = |source: &[u8], place: &str| {
+        let source = std::str::from_utf8(source).unwrap();
+        let field = "    column:\n      textarea value=draft input=edit aria-label=\"Source\" decorations=TextDecorations(value=draft, spans=[TextDecorationSpan(name=\"comment\", start=0, end=2)])\n  ";
+        let state = "component App:\n  state draft = \"// note\"\n  action edit(next: string):\n    draft = next\n";
+        let source = source
+            .replacen(place, &format!("{field}{place}"), 1)
+            .replacen("component App:\n", state, 1);
+        format!("decoration comment color=\"#15803d\" font-style=\"italic\"\n{source}")
+    };
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    let slots = json!({"south":"direction.v1","express":"service.v1","draft":"draft.v1"});
+    // Only live mode has the delivery commands.
+    let facts = std::str::from_utf8(LIVE).unwrap();
+    let facts = facts.replace("deliveryActivate()", "south = true");
+    for (plain, place, mut setting) in [
+        (PLAIN, "    text \"Hello\"", json!({"mode":"nextLaunch"})),
+        (
+            facts.as_bytes(),
+            "    button \"Update\"",
+            json!({"mode":"nextLaunch"}),
+        ),
+        (
+            LIVE,
+            "    button \"Update\"",
+            json!({"mode":"live","slots":slots}),
+        ),
+    ] {
+        let target = |source: &str, setting: &Value| {
+            let app = manifest(setting.clone());
+            let files: &[(&str, &[u8])] = &[
+                ("app.contract", source.as_bytes()),
+                ("app.json", app.as_bytes()),
+                ("delivery.json", boot.as_bytes()),
+            ];
+            let (out, _) = run("exact check linux --strict", files);
+            assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
+            let (out, _) = run(PLAN, files);
+            assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
+            out.result["host"]["updates"]["target"].clone()
+        };
+        let painted = target(&field(plain, place), &setting);
+        if let Some(slots) = setting.get_mut("slots").and_then(Value::as_object_mut) {
+            slots.remove("draft");
+        }
+        let bare = target(std::str::from_utf8(plain).unwrap(), &setting);
+        assert!(painted.is_string());
+        assert_eq!(painted, bare);
+    }
+}
+
+#[test]
+fn seeded_linux_apps_with_signed_updates_play_a_video() {
+    let clip = |source: &[u8], place: &str| {
+        let source = String::from_utf8(source.to_vec()).unwrap();
+        source.replacen(
+            place,
+            &format!(
+                "    column:\n      video \"assets/clip.mp4\" id=\"clip\" autoplay=true\n  {place}"
+            ),
+            1,
+        )
+    };
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    let live = clip(LIVE, "    button \"Update\"");
+    let back = live.replacen("deliveryActivate()", "fastSeek(\"clip\", 1)", 1);
+    let slots = json!({"south":"direction.v1","express":"service.v1"});
+    for (source, setting) in [
+        (
+            clip(PLAIN, "    text \"Hello\""),
+            json!({"mode":"nextLaunch"}),
+        ),
+        (live, json!({"mode":"live","slots":slots})),
+        (back, json!({"mode":"live","slots":slots})),
+    ] {
+        let app = manifest(setting);
+        let files: &[(&str, &[u8])] = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+            ("delivery.json", boot.as_bytes()),
+            ("assets/clip.mp4", b"clip"),
+        ];
+        for command in ["exact check linux --strict", PLAN] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command} {app}: {:?}", out.findings);
+            if command == PLAN {
+                let packages = out.result["host"]["debian_depends"].as_str().unwrap();
+                assert!(packages.contains("gstreamer1.0-libav"), "{packages}");
+            }
+        }
+        let (out, _) = run("exact check linux", &files[..3]);
+        let mut messages = out.findings.iter().map(|f| &f.message);
+        assert!(
+            messages.any(|m| m.contains("no file `assets/clip.mp4`")),
+            "{:?}",
+            out.findings
+        );
     }
 }
 
@@ -436,4 +718,19 @@ component App:
         let wrong = target.replace("drawing-live-v1", "drawing-next-v1");
         assert!(linked::open(&bytes, "test.app", &wrong).is_err());
     }
+}
+
+#[test]
+fn linux_names_the_served_collection_before_decoding_its_pages() {
+    let source = include_bytes!("../../../engine/origin/tests/fixtures/paged_served.contract");
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    let [issue] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(
+        issue.message.contains("items") && issue.message.contains("origin"),
+        "{issue:?}"
+    );
+    let range = issue.range.as_ref().unwrap();
+    assert!(source[range.start..].starts_with(b"collection items"));
 }

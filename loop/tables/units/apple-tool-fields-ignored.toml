@@ -1,6 +1,7 @@
 check = "cargo test -p exact-apple-tool --test fields -- --ignored --nocapture --test-threads=1"
 
-exclusive = ["simulator"]
+builds = "Compile the generated core links of each app in its product directory."
+exclusive = ["simulator", "build:apple-session"]
 
 prebuilt = ["cache:apple-simulator"]
 
@@ -9,7 +10,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "apps/apple-fields"]
+paths = ["apple", "scene", "markdown", "apps/apple-fields"]
 
 requires = ["xcrun --find simctl"]
 

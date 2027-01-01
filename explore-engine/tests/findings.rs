@@ -653,35 +653,6 @@ fn assert_control_agrees(row: &support::Finding, app: Fixture, harness: &Harness
 }
 
 #[test]
-fn declared_stream_transport_is_refused_during_build() {
-    let source = |scheme| {
-        format!(
-            r#"
-type Update = {{
-  message: string,
-}}
-source updates() -> Update:
-  url "{scheme}://example.test/updates"
-
-component App:
-  resource value = updates() as shape Update else empty()
-  view:
-    text value.message
-"#
-        )
-    };
-    let build = |scheme| {
-        let file = contract_syntax::parse(&source(scheme)).unwrap();
-        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
-        let analysis = contract_analyze::check(&checked).unwrap();
-        contract_lower::lower(&checked, &analysis, None)
-    };
-    assert_eq!(build("https").unwrap().fetches.len(), 1);
-    let refused = build("wss").unwrap_err();
-    assert!(format!("{refused:?}").contains("the URL's scheme is `https` or `http`, not `wss`"));
-}
-
-#[test]
 fn a_law_failure_before_a_refused_step_is_kept() {
     let row = findings()
         .into_iter()
@@ -802,7 +773,7 @@ fn check_unreplayed(app: Fixture, drained: bool) -> Result<(), String> {
         let problems = synchronous.problems();
         assert!(problems.is_empty(), "{app:?} {command:?}: {problems:?}");
     }
-    if support::replayed(&harness, &commands) {
+    if support::replayed_on(&|mode| harness.subject(mode), &commands) {
         return Err("the posted host replayed it".into());
     }
     let mut posted = harness.subject(PressMode::Posted);

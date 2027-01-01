@@ -58,6 +58,7 @@ fn direct() -> Result<Vec<InputEvent>, String> {
 fn window_event(step: Step) -> Event {
     match step {
         Step::Rebind(bindings) => Event::Rebind(bindings),
+        Step::Device(D::Shake) => unreachable!("no window recognizes a shake"),
         Step::Device(D::Motion(v)) => Event::Motion(v),
         Step::Device(D::Wheel(v)) => Event::Wheel(v),
         Step::Device(D::PointerLock(on)) => Event::PointerLock(on),
@@ -129,6 +130,18 @@ fn seeded_a_window_pointer_in_pixels_is_refused() {
         same(Some(Seed::PointerInPixels)),
         "input 4 through the window",
     );
+}
+
+/// No desktop window recognizes a shake, so it refuses the control and names the fix.
+#[test]
+fn a_window_refuses_bindings_that_name_a_shake() {
+    let mut bindings = Bindings::new();
+    bindings
+        .bind_action(exact_game_core::Player(0), "roll", "Shake")
+        .unwrap();
+    let refused = World::new(session().unwrap(), Some(bindings), Box::new(()));
+    let why = refused.err().expect("the window took a shake");
+    assert!(why.contains("recognizes no shake; fix:"), "{why}");
 }
 
 /// A game that states no bindings takes no device input, a rebinding included; one

@@ -90,7 +90,7 @@ pub(super) struct RareData {
     pub(super) edge_width: Vec<(f64, f64)>,
     pub(super) edge_prefix: Vec<f64>,
     pub(super) removed_edge_prefix: Vec<f64>,
-    pub(super) box_fonts: Vec<FontMetrics>,
+    pub(super) style_fonts: Vec<FontMetrics>,
     pub(super) word_segmentations: Vec<Segmentation>,
     pub(super) vertical_calc: alloc::rc::Rc<[CalcExpression]>,
 }
@@ -128,6 +128,11 @@ pub struct PreparedCore {
     pub(super) has_negative_edges: bool,
     /// Prefix differences suffice for measuring line candidates.
     pub(super) plain_measure: bool,
+    /// Every line runs from left to right on one baseline, and prefix differences
+    /// give the sum of its advances and inline edges. The paragraph has inline boxes.
+    pub(super) boxed_ltr: bool,
+    /// Plain prefix differences give the same sum as adding each cluster.
+    pub(super) exact_advances: bool,
     pub(crate) estimated_heap_bytes: u32,
     pub tab_size: f64,
     pub(super) prefix: Vec<f64>,
@@ -242,6 +247,21 @@ impl PreparedRef<'_> {
         }
     }
 
+    /// Whether `b` only divides a word, after a letter that fits. No line ends there once it
+    /// has a regular break.
+    #[inline]
+    pub(super) fn divides_fitting_word(self, b: BreakPoint, line: &Measure, width: f64) -> bool {
+        if b.kind != BreakKind::Emergency
+            || !self.plain_measure
+            || self.filter != BreakFilter::Layout
+        {
+            return false;
+        }
+        let end = self.flow.index(b.byte());
+        let used = line.origin + (self.prefix[end] - self.prefix[line.start]) - line.origin;
+        end > line.start && self.flow.cells[end - 1].ch().is_alphanumeric() && fits(used, width)
+    }
+
     pub(super) fn line_break(
         self,
         raw: BreakPoint,
@@ -325,13 +345,19 @@ impl PreparedRef<'_> {
         width: f64,
     ) -> bool {
         let cells = &self.flow.cells;
-        let i = self.trim_end_at(end);
-        if i == 0 || i >= end || !matches!(cells[i].ch(), ' ' | '\t') {
+        let word = self.trim_end_at(end);
+        // An empty inline without edges can stand between the word and the space.
+        let skipped = cells[word..end]
+            .iter()
+            .take_while(|c| c.is_undecorated_empty())
+            .count();
+        let i = word + skipped;
+        if word == 0 || i >= end || !matches!(cells[i].ch(), ' ' | '\t') {
             return false;
         }
         let (open, close) = self.edge_width_at(i);
         let through = used + (self.prefix[i + 1] - self.prefix[i]);
-        let separate = || cells[i].ch() == ' ' && self.bidi.level(i) != self.bidi.level(i - 1);
+        let separate = || cells[i].ch() == ' ' && self.bidi.level(i) != self.bidi.level(word - 1);
         match whitespace::phase_two(self.styles[self.flow.style(i)].white_space) {
             whitespace::Trailing::Remove => {
                 can_rewind && used + open > width && used + self.removed_edges(i..end) > width
@@ -589,11 +615,21 @@ impl PreparedCore {
         self.rare_slice(|r| &r.word_segmentations)
     }
     #[inline(always)]
-    pub(crate) fn run_metrics(&self, run: usize) -> FontMetrics {
-        self.metrics.get(run).copied().unwrap_or(self.strut)
+    pub(crate) fn run_metrics(&self, run: usize, style: usize) -> FontMetrics {
+        // A shaped run can cross a change in line height. CSS Inline 3
+        // uses the first available font of each inline for explicit leading.
+        if self.styles[style].used_line_height().is_some() {
+            self.style_font(style)
+        } else {
+            self.metrics.get(run).copied().unwrap_or(self.strut)
+        }
     }
-    pub(crate) fn box_fonts(&self) -> &[FontMetrics] {
-        self.rare_slice(|r| &r.box_fonts)
+    pub(super) fn style_font(&self, style: usize) -> FontMetrics {
+        if style == 0 {
+            self.strut
+        } else {
+            self.rare_slice(|r| &r.style_fonts)[style - 1]
+        }
     }
     pub(super) fn has_tab(&self, range: Range<usize>) -> bool {
         let tabs = self.tabs();
@@ -736,12 +772,13 @@ impl PreparedCore {
                     return None;
                 }
                 b.kind = BreakKind::Soft;
-            } else if self.flow.cells.get(end).is_some_and(|c| c.ch() == ' ')
+            } else if matches!(self.flow.cells[end - 1].ch(), ' ' | '\t')
+                && self.flow.cells.get(end).is_some_and(|c| c.ch() == ' ')
                 && !whitespace::wraps(whitespace::wrapping_mode(
                     &self.styles[self.flow.style(end)],
                 ))
             {
-                // Wrapping can resume before a nonwrapping run during layout.
+                // Wrapping can resume after a space before a nonwrapping run during layout.
                 b.kind = BreakKind::Soft;
             }
         }

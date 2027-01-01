@@ -11,9 +11,9 @@ private final class StripScroll: UIScrollView {
 
 extension Snapshot {
   @MainActor fileprivate func publish(
-    _ host: SessionView, node: UInt32 = 11, left: Float, top: Float
+    _ host: SessionView, node: UInt32 = 11, left: Float, top: Float, axes: UInt32 = 3
   ) {
-    let row = ExactSceneScrollPosition(node: node, axes: 3, left: left, top: top)
+    let row = ExactSceneScrollPosition(node: node, axes: axes, left: left, top: top)
     let writes = ScrollPositionWrites(Revision(scroll_positions: [row]), self)
     position = row
     writes.apply(to: host)
@@ -455,7 +455,7 @@ extension FoldHostProbeMain {
     resizeSidebar(40, expected: 21)
     resizeSidebar(0, expected: 0)
     let settled = strip.originWrites
-    requests.publish(host, left: 0, top: 14)
+    requests.publish(host, left: 0, top: 14, axes: 6)
     check(strip.originWrites == settled, "a gallery reset rewrote the fitted offset")
     resizeSidebar(40, expected: 0)
     // The same width change on an ordinary vertical list belongs to UIKit.
@@ -537,6 +537,23 @@ extension FoldHostProbeMain {
       "a direct strip overrode native adjustment")
     host.retireScrollInset(11, strip, keepingDisplay: false)
     check(strip.frame == group.frame, "a recycled view kept its extension")
+    // A rotation can move the side band and give the strip padding in one pass.
+    strip.removeFromSuperview()
+    strip = mount(13, size: CGSize(width: width + 40, height: 48))
+    apply()
+    for start in [0.0, 21] {
+      strip.contentOffset.x = start - left
+      strip.contentSize.width += 20
+      strip.frame = strip.stripFrame(group.bounds.insetBy(dx: 4, dy: 0))
+      host.padding.left = 20
+      apply()
+      let x = strip.contentOffset.x + strip.adjustedContentInset.left
+      check(x == (start == 0 ? 0 : start + 20), "leading padding misplaced the start: \(x)")
+      host.padding.left = 0
+      strip.contentSize.width -= 20
+      strip.frame = strip.stripFrame(group.bounds)
+      apply()
+    }
   }
 }
 
@@ -678,6 +695,20 @@ extension FoldHostProbeMain {
   private static func returningBar() {
     let list = StripScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
     let host = insetHost(list, size: CGSize(width: 320, height: 1000))
+    let resting = ViewportScrollInsets.Position(list)
+    list.contentInset.top = 80
+    list.contentOffset.y = 0
+    host.restoreBarReader(list, resting)
+    check(list.contentOffset.y == -80, "the first bar covered the resting row")
+    final class Refreshing: UIRefreshControl {
+      override var isRefreshing: Bool { true }
+    }
+    list.refreshControl = Refreshing()
+    list.contentOffset.y = 0
+    host.restoreBarReader(list, resting)
+    check(list.contentOffset.y == 0, "the first bar moved a refreshing list")
+    list.refreshControl = nil
+    list.contentInset.top = 0
     list.contentOffset.y = 240
     let prior = ViewportScrollInsets.Position(list)
     // UIKit moved the origin before the document gained the same padding.
@@ -769,7 +800,7 @@ extension FoldHostProbeMain {
     resize(374, 565, 673)
     check(list.contentOffset.y == 69, "an unrelated request lost the inspector row")
     resize(280, 564, 550)
-    requests.publish(host, left: 14, top: 0)
+    requests.publish(host, left: 14, top: 0, axes: 6)
     resize(374, 565, 673)
     check(
       list.contentOffset.y == 0,
@@ -1044,54 +1075,6 @@ extension FoldHostProbeMain {
       root.additionalSafeAreaInsets.bottom = 0
       window.layoutIfNeeded()
     }
-  }
-
-  static func rotatingOwner() {
-    let rect = CGRect(x: 0, y: 0, width: 844, height: 390)
-    let host = SessionView(frame: rect)
-    let window = UIWindow(frame: rect)
-    window.addSubview(host)
-    host.viewport = CGSize(width: 390, height: 844)
-    let turn = CGAffineTransform(rotationAngle: .pi / 2)
-    check(
-      rotatesViewport(from: host.viewport, to: rect.size, transform: turn),
-      "a quarter turn lost its window")
-    check(
-      !rotatesViewport(from: host.viewport, to: rect.size, transform: .identity),
-      "a plain resize became a rotation")
-    let open = CGSize(width: 951, height: 669)
-    let closed = CGSize(width: 466, height: 678)
-    check(
-      !rotatesViewport(from: open, to: closed, transform: turn)
-        && !rotatesViewport(from: closed, to: open, transform: turn.inverted()),
-      "a display change became a rotation")
-    let controller = UIViewController()
-    let page = SceneContent(frame: rect)
-    page.tag = 7
-    controller.view = page
-    let nav = UINavigationController(rootViewController: controller)
-    host.navigation[1] = nav
-    host.controllers[42] = controller
-    nav.view.frame = rect
-    host.addSubview(nav.view)
-    nav.view.layoutIfNeeded()
-    page.host = host
-    host.scheduleOwnerReport(page)
-    let prior = probe_owner_calls()
-    flushWindowOwner(host)
-    check(probe_owner_calls() == prior, "ordinary layout forced an owner report")
-    UIView.animate(withDuration: 0.3) {
-      flushWindowOwner(host)
-      check(probe_owner_calls() == prior, "nonrotating resize forced an owner report")
-      host.rotatingFrom = host.viewport
-      flushWindowOwner(host)
-      check(probe_owner_calls() == prior + 1, "rotation waited for the next turn")
-      check(
-        probe_owner().width == 844 && probe_owner().height == 390, "rotation reported an old size")
-    }
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-    check(probe_owner_calls() == prior + 1, "rotation submitted a second owner report")
-    displayOwner(host, page)
   }
 
   static func movingScrollGroup() {

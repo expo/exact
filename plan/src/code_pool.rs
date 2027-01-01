@@ -26,6 +26,14 @@ pub(crate) const PAGE_SIZE: usize = 1 << PAGE_SHIFT;
 #[cfg(not(exact_flat_code))]
 pub(crate) const CACHE_SLOTS: usize = 16;
 
+/// The most bytes of short bodies kept beside those pages.
+#[cfg(not(exact_flat_code))]
+const SHORT_BYTES: usize = 64 * 1024;
+
+/// The longest body kept apart from its page: a literal, a field of an item or a single load.
+#[cfg(not(exact_flat_code))]
+pub(crate) const SHORT_BODY: usize = 11;
+
 const HASH4_BITS: u32 = 11;
 const HASH4_SIZE: usize = 1 << HASH4_BITS;
 const HASH8_BITS: u32 = 12;
@@ -36,8 +44,30 @@ const MFLIMIT: usize = 12;
 
 #[cfg(not(exact_flat_code))]
 mod pages;
+#[cfg(exact_code_shapes)]
+mod shapes;
 #[cfg(not(exact_flat_code))]
 use pages::{PagedCode, SharedPage, SharedPaged};
+#[cfg(exact_code_shapes)]
+use shapes::Shapes;
+
+#[cfg(all(exact_code_shapes, not(exact_core_no_std)))]
+type SharedShapes = alloc::sync::Arc<Shapes>;
+#[cfg(all(exact_code_shapes, exact_core_no_std))]
+type SharedShapes = alloc::rc::Rc<Shapes>;
+
+/// The bit of a plan's `pool_mask` for the shapes that its code shares.
+pub(crate) const SHAPES_BIT: u8 = 8;
+
+/// The name and version by which a host pack says that it reads those shapes.
+pub const CODE_SHAPES: (&str, u64) = ("code_shapes", 1);
+
+/// The bits that this build reads: strings, code, data and, if linked, shapes.
+pub(crate) const POOL_BITS: u8 = if cfg!(exact_code_shapes) {
+    7 | SHAPES_BIT
+} else {
+    7
+};
 
 /// Bytecode storage. A write to a clone leaves the original mapping or pages intact.
 #[derive(Debug, Clone)]
@@ -48,6 +78,8 @@ enum Storage {
     Flat(Cow<'static, [u8]>),
     #[cfg(not(exact_flat_code))]
     Paged(SharedPaged),
+    #[cfg(exact_code_shapes)]
+    Shaped(SharedShapes),
 }
 
 impl Default for CodePool {
@@ -76,6 +108,8 @@ impl Deref for CodePool {
             Storage::Flat(bytes) => bytes,
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.materialize(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.materialize(),
         }
     }
 }
@@ -92,12 +126,18 @@ impl PartialEq for CodePool {
             (Storage::Paged(p), Storage::Flat(b)) | (Storage::Flat(b), Storage::Paged(p)) => {
                 p.eq_slice(b)
             }
+            #[cfg(exact_code_shapes)]
+            (Storage::Shaped(_), _) | (_, Storage::Shaped(_)) => {
+                self.contiguous() == other.contiguous()
+            }
         }
     }
 }
 
 impl CodePool {
     pub(crate) fn compact(bytes: &[u8]) -> Self {
+        #[cfg(all(test, not(exact_flat_code)))]
+        tests::PACKED.set(tests::PACKED.get() + 1);
         #[cfg(not(exact_flat_code))]
         if let Some(pages) = PagedCode::try_compress(bytes) {
             return Self(Storage::Paged(pages.into_shared()));
@@ -112,6 +152,19 @@ impl CodePool {
             Storage::Flat(bytes) => bytes.len(),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.data().len(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.len(),
+        }
+    }
+
+    fn owned_bytes(&self) -> usize {
+        match &self.0 {
+            Storage::Flat(Cow::Borrowed(_)) => 0,
+            Storage::Flat(Cow::Owned(bytes)) => bytes.len(),
+            #[cfg(not(exact_flat_code))]
+            Storage::Paged(pages) => pages.data().owned_bytes(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.owned_bytes(),
         }
     }
 
@@ -130,19 +183,90 @@ impl CodePool {
             Storage::Flat(bytes) => Cow::Borrowed(bytes),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => Cow::Owned(pages.to_vec()),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => {
+                let mut out = Vec::with_capacity(shapes.len());
+                shapes.write_all(&mut out);
+                Cow::Owned(out)
+            }
+        }
+    }
+
+    /// The bytes that a plan stores: the whole pool, or each shared shape once.
+    pub(crate) fn stored(&self) -> &Self {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.stored(),
+            _ => self,
+        }
+    }
+
+    /// The shapes of a pool that shares some, in their wire form.
+    pub(crate) fn shapes(&self) -> Option<&[u8]> {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => Some(shapes.wire()),
+            _ => None,
+        }
+    }
+
+    /// Put the uses that `wire` describes among the bytes of this pool. If the pool is still
+    /// empty because its bytes wait to be packed, they are `raw`.
+    #[cfg(exact_code_shapes)]
+    pub(crate) fn with_shapes(
+        self,
+        raw: Option<&[u8]>,
+        wire: Cow<'static, [u8]>,
+    ) -> Result<Self, crate::PlanError> {
+        let mut code = raw.map_or_else(|| self.reader(), CodeReader::Flat);
+        let mut shapes = Shapes::new(&mut code, wire)?;
+        drop(code);
+        shapes.store(self);
+        Ok(Self(Storage::Shaped(SharedShapes::new(shapes))))
+    }
+
+    /// Read the bodies of a pool whose stored bytes are `raw`.
+    pub(crate) fn reader_of<'a>(&'a self, raw: &'a [u8]) -> CodeReader<'a> {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.reader(CodeReader::Flat(raw)),
+            _ => CodeReader::Flat(raw),
+        }
+    }
+
+    /// Keep `raw` as the stored bytes of this pool, compressed if that is worth it.
+    pub(crate) fn pack(&mut self, raw: &[u8]) {
+        let stored = Self::compact(raw);
+        match &mut self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => SharedShapes::get_mut(shapes)
+                .expect("a pool that nothing else holds yet")
+                .store(stored),
+            _ => *self = stored,
+        }
+    }
+
+    /// Where the stored bytes have the instructions of the body at `c`. A use has those of its
+    /// shape, apart from the operands. None for a part of a use.
+    #[inline]
+    pub(crate) fn stored_at(&self, c: Code) -> Option<Code> {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.stored_at(c),
+            _ => Some(c),
         }
     }
 
     /// Detach for editing. The returned vector becomes the only source of bytecode.
     pub fn to_mut(&mut self) -> &mut Vec<u8> {
         #[cfg(not(exact_flat_code))]
-        if let Storage::Paged(pages) = &self.0 {
-            *self = pages.to_vec().into();
+        if !matches!(self.0, Storage::Flat(_)) {
+            *self = self.to_vec().into();
         }
         match &mut self.0 {
             Storage::Flat(bytes) => bytes.to_mut(),
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(_) => unreachable!(),
+            _ => unreachable!(),
         }
     }
 
@@ -151,6 +275,8 @@ impl CodePool {
             Storage::Flat(bytes) => out.extend_from_slice(bytes),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.write_all(out),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.write_all(out),
         }
     }
 
@@ -163,6 +289,8 @@ impl CodePool {
                 .map(CodeSlice::borrowed),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.get(start, len),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.get(c),
         }
     }
 
@@ -170,17 +298,24 @@ impl CodePool {
         match &self.0 {
             Storage::Flat(bytes) => CodeReader::Flat(bytes),
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(pages) => CodeReader::Paged(pages, None),
+            Storage::Paged(pages) => pages.reader(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.reader(shapes.stored().reader()),
         }
     }
 }
 
-/// Validation reads directly from the input or reuses one private page. Scanning
+/// Validation reads from the input or a private page cache. Scanning
 /// a running plan must leave the dispatch cache and its eviction order intact.
 pub(crate) enum CodeReader<'a> {
     Flat(&'a [u8]),
     #[cfg(not(exact_flat_code))]
-    Paged(&'a SharedPaged, Option<(usize, SharedPage)>),
+    Paged(usize, pages::ReadRange<'a>),
+    #[cfg(exact_code_shapes)]
+    Shaped(
+        &'a Shapes,
+        alloc::boxed::Box<(CodeReader<'a>, shapes::LastLock)>,
+    ),
 }
 
 impl<'a> CodeReader<'a> {
@@ -188,7 +323,9 @@ impl<'a> CodeReader<'a> {
         match self {
             Self::Flat(bytes) => bytes.len(),
             #[cfg(not(exact_flat_code))]
-            Self::Paged(pages, _) => pages.data().len(),
+            Self::Paged(len, _) => *len,
+            #[cfg(exact_code_shapes)]
+            Self::Shaped(shapes, _) => shapes.len(),
         }
     }
 
@@ -200,7 +337,21 @@ impl<'a> CodeReader<'a> {
                 .get(start..start.checked_add(len)?)
                 .map(CodeSlice::borrowed),
             #[cfg(not(exact_flat_code))]
-            Self::Paged(pages, last) => pages.validate_range(start, len, last),
+            Self::Paged(_, read) => read(start, len),
+            #[cfg(exact_code_shapes)]
+            Self::Shaped(shapes, own) => {
+                let (read, last) = &mut **own;
+                shapes.get_with(c, last, |c| read.get(c))
+            }
+        }
+    }
+
+    /// See [`Shapes::changed`].
+    #[cfg(exact_code_shapes)]
+    pub(crate) fn changed(&mut self, c: Code) -> Option<(Code, Vec<u8>)> {
+        match self {
+            Self::Shaped(shapes, own) => shapes.changed(c, false, |c| own.0.get(c)),
+            _ => None,
         }
     }
 }
@@ -209,6 +360,75 @@ impl Plan {
     /// Whether this plan benefits from the paged owned decoder at build time.
     pub fn needs_code_paging(&self) -> bool {
         self.is_code_paged() || fits_paged_budget(&self.code)
+    }
+
+    /// Store one body for all the long ones that differ only in their operands, if that makes
+    /// the plan at least 32 KiB smaller. Every [`Code`] keeps its address and reads as before.
+    /// A pool below 64 KiB stays as it is, so that its host needs no reader of parts.
+    /// An edit of the bytecode stores each body in full again.
+    pub fn share_code_shapes(&mut self) {
+        self.share_code_shapes_beside(&[]);
+    }
+
+    /// [`Self::share_code_shapes`] where `others` are bodies that no table of the plan names.
+    pub(crate) fn share_code_shapes_beside(&mut self, others: &[Code]) {
+        #[cfg(exact_code_shapes)]
+        self.share_shapes(others);
+        #[cfg(not(exact_code_shapes))]
+        let _ = others;
+    }
+
+    #[cfg(exact_code_shapes)]
+    fn share_shapes(&mut self, others: &[Code]) {
+        if self.shares_code_shapes() || self.code.len() < PAGED_CODE_THRESHOLD {
+            return;
+        }
+        let mut ranges = others.to_vec();
+        self.each_code(&mut |c| ranges.push(c));
+        if let Some(shapes) = shapes::share(&self.code.contiguous(), ranges) {
+            self.code = CodePool(Storage::Shaped(SharedShapes::new(shapes)));
+        }
+    }
+
+    /// Whether bodies of this plan share a shape.
+    #[inline]
+    pub fn shares_code_shapes(&self) -> bool {
+        self.code.shapes().is_some()
+    }
+
+    /// The body whose instructions `c` repeats with other operands, or `c` if others repeat it.
+    /// What the opcodes of a body decide has to be found once for all of these. None for a body
+    /// that shares nothing.
+    #[inline]
+    pub fn code_shape(&self, c: Code) -> Option<Code> {
+        match &self.code.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.shape(c),
+            _ => {
+                let _ = c;
+                None
+            }
+        }
+    }
+
+    /// For a body that repeats another, that body and the instructions that this one changes, one
+    /// after another with a `Return`. If the evaluator has a step for each instruction of both,
+    /// it has one for each of this body. None if a step depends on more than its instruction.
+    #[inline]
+    pub fn code_changes(&self, c: Code) -> Option<(Code, Vec<u8>)> {
+        match &self.code.0 {
+            #[cfg(all(exact_code_shapes, not(exact_text_root)))]
+            Storage::Shaped(shapes) => shapes.changed(c, true, |c| shapes.stored().range(c)),
+            _ => {
+                let _ = c;
+                None
+            }
+        }
+    }
+
+    /// The bytes of bytecode that the plan stores.
+    pub fn code_stored_len(&self) -> usize {
+        self.code.stored().len() + self.code.shapes().map_or(0, <[u8]>::len)
     }
 
     /// Read the entire pool without retaining a flat copy or warming the page cache.
@@ -238,20 +458,15 @@ impl Plan {
 
     /// Payload, offsets, cached bytes and any contiguous copy retained by the pool.
     pub fn code_owned_bytes(&self) -> usize {
-        match &self.code.0 {
-            Storage::Flat(Cow::Borrowed(_)) => 0,
-            Storage::Flat(Cow::Owned(bytes)) => bytes.len(),
-            #[cfg(not(exact_flat_code))]
-            Storage::Paged(pages) => pages.data().owned_bytes(),
-        }
+        self.code.owned_bytes()
     }
 
-    /// Whether the bytecode uses compressed pages.
+    /// Whether the pool is read in parts: from compressed pages or shared shapes.
     pub fn is_code_paged(&self) -> bool {
         match &self.code.0 {
             Storage::Flat(_) => false,
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(_) => true,
+            _ => true,
         }
     }
 
@@ -261,15 +476,19 @@ impl Plan {
             Storage::Flat(_) => false,
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.data().is_materialized(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.is_materialized(),
         }
     }
 
     /// Number of decompressed pages held for reuse.
     pub fn code_cache_pages(&self) -> usize {
-        match &self.code.0 {
+        match &self.code.stored().0 {
             Storage::Flat(_) => 0,
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.data().cached_pages(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(_) => unreachable!("stored pools share nothing"),
         }
     }
 }
@@ -286,8 +505,8 @@ const _: () = {
 ///
 /// For borrowed or small owned pools this holds a zero-cost slice reference.
 /// For paged compressed pools a single-page body holds a reference-counted
-/// cached page without copying, and a rare multi-page span owns its assembled
-/// bytes.
+/// cached page without copying, or a copy of its few bytes when it was kept
+/// apart from the page. A rare multi-page span owns its assembled bytes.
 #[derive(Clone)]
 pub struct CodeSlice<'a> {
     inner: SliceInner<'a>,
@@ -301,6 +520,11 @@ enum SliceInner<'a> {
         page: SharedPage,
         start: usize,
         end: usize,
+    },
+    #[cfg(not(exact_flat_code))]
+    Short {
+        len: u8,
+        bytes: [u8; SHORT_BODY],
     },
     #[cfg(not(exact_flat_code))]
     Owned(Vec<u8>),
@@ -339,24 +563,30 @@ impl<'a> CodeSlice<'a> {
             #[cfg(not(exact_flat_code))]
             SliceInner::Page { page, start, end } => &page[*start..*end],
             #[cfg(not(exact_flat_code))]
+            SliceInner::Short { len, bytes } => &bytes[..*len as usize],
+            #[cfg(not(exact_flat_code))]
             SliceInner::Owned(bytes) => bytes,
         }
     }
 
-    /// Fast 64-bit word-at-a-time digest of the underlying bytecode bytes.
+    /// An in-memory lookup key. Compare the complete bytes before reusing a body.
     #[inline]
-    fn digest(&self) -> u64 {
+    pub fn digest(&self) -> u64 {
         let bytes = self.as_slice();
         let mut h = (bytes.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        // Swap halves so an operand across a word boundary does not
+        // fold its two bytes into the same bits.
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {
             let word = u64::from_le_bytes(chunk.try_into().unwrap());
-            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(32) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
         for &b in chunks.remainder() {
-            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(32) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
-        h
+        // The interner masks the low bits. Only the high bits see a field
+        // index in the second half of the last word.
+        h.rotate_left(16)
     }
 }
 
@@ -552,8 +782,8 @@ fn compress(raw: &[u8]) -> Option<(Vec<u32>, Vec<u8>, usize)> {
         return None;
     }
 
-    let capacity = ((budget - payload.len()) / PAGE_SIZE).min(CACHE_SLOTS);
-    Some((offsets, payload, capacity))
+    let hot = (budget - payload.len()).min(CACHE_SLOTS * PAGE_SIZE + SHORT_BYTES);
+    Some((offsets, payload, hot))
 }
 
 #[inline]
@@ -779,6 +1009,13 @@ mod tests {
     use super::*;
     use alloc::{sync::Arc, vec};
 
+    thread_local! {
+        /// Pages decompressed on this thread.
+        pub(super) static DECOMPRESSED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+        /// Pools packed on this thread.
+        pub(super) static PACKED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    }
+
     fn prng(seed: u64, len: usize) -> Vec<u8> {
         let mut s = seed;
         let mut out = Vec::with_capacity(len);
@@ -887,6 +1124,22 @@ mod tests {
                 assert_eq!(&out[4..], raw.as_slice());
             }
         }
+    }
+
+    #[test]
+    fn field_indices_reach_distinct_starting_buckets() {
+        let mut plan = Plan::default();
+        let mut buckets = [false; 512];
+        for field in 0..256 {
+            let mut body = crate::asm::Asm::new();
+            body.load_item(0).field(field).simple(crate::Opcode::Not);
+            let bytes = body.finish();
+            let len = bytes.len() as u32;
+            plan.replace_code(bytes);
+            let hash = plan.code_at(Code { offset: 0, len }).digest();
+            buckets[hash as usize % 512] = true;
+        }
+        assert!(buckets.iter().filter(|&&used| used).count() >= 128);
     }
 
     #[test]
@@ -1002,6 +1255,142 @@ mod tests {
         );
     }
 
+    /// The pages decompressed to read `len` bytes at each offset.
+    fn sweep(
+        paged: &PagedCode,
+        raw: &[u8],
+        offsets: impl Iterator<Item = usize>,
+        len: usize,
+    ) -> usize {
+        let before = DECOMPRESSED.get();
+        for at in offsets {
+            assert_eq!(&*paged.get(at, len).unwrap(), &raw[at..at + len], "{at}");
+        }
+        DECOMPRESSED.get() - before
+    }
+
+    fn held(paged: &PagedCode) -> usize {
+        paged.owned_bytes() - paged.compressed_bytes()
+    }
+
+    #[test]
+    fn validation_reuses_interleaved_pages_without_warming_dispatch() {
+        let raw = synthetic_bytecode(PAGE_SIZE * (CACHE_SLOTS + 1));
+        let pool = CodePool::compact(&raw);
+        let Storage::Paged(paged) = &pool.0 else {
+            panic!("expected compressed pages");
+        };
+        let mut reader = pool.reader();
+        let before = DECOMPRESSED.get();
+        let mut read = |page| {
+            let at = page * PAGE_SIZE + 19;
+            let code = Code {
+                offset: at as u32,
+                len: 6,
+            };
+            assert_eq!(&*reader.get(code).unwrap(), &raw[at..at + 6]);
+        };
+        for page in 1..=CACHE_SLOTS {
+            read(0);
+            read(page);
+        }
+        read(0);
+        assert_eq!(DECOMPRESSED.get() - before, CACHE_SLOTS + 1);
+        read(1);
+        assert_eq!(DECOMPRESSED.get() - before, CACHE_SLOTS + 2);
+        assert_eq!(paged.data().cached_pages(), 0);
+    }
+
+    #[test]
+    fn short_bodies_on_more_pages_than_the_cache_holds_are_read_again_without_decompressing() {
+        let raw = synthetic_bytecode(PAGE_SIZE * 64);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        // Eight literals on each of 64 pages, in the order a turn meets them.
+        let turn = || {
+            let offsets = (0..64 * 8).map(|i| i * PAGE_SIZE / 8 + 5);
+            sweep(&paged, &raw, offsets, SHORT_BODY)
+        };
+        assert_eq!(turn(), 64);
+        // The cache first evicts at the 17th page, so the pages before it are loaded once more.
+        assert_eq!(turn(), CACHE_SLOTS);
+        assert_eq!(turn(), 0);
+        assert_eq!(held(&paged), CACHE_SLOTS * PAGE_SIZE + 1024 * 16);
+    }
+
+    #[test]
+    fn short_bodies_answer_as_the_pool_beyond_what_the_table_holds() {
+        let raw = synthetic_bytecode(PAGE_SIZE * 64);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        // Lengths grow and shrink at each offset, and the offsets outnumber the slots.
+        for at in (0..raw.len() - SHORT_BODY).step_by(97) {
+            for len in [3, SHORT_BODY, 1, SHORT_BODY + 1, 10] {
+                sweep(&paged, &raw, core::iter::once(at), len);
+            }
+        }
+        assert!(paged.get(raw.len() - 2, 3).is_none());
+        assert_eq!(paged.cached_pages(), CACHE_SLOTS);
+        assert_eq!(held(&paged), CACHE_SLOTS * PAGE_SIZE + SHORT_BYTES);
+    }
+
+    #[test]
+    fn pages_that_fit_the_cache_stay_whatever_short_bodies_they_hold() {
+        let raw = synthetic_bytecode(PAGE_SIZE * 64);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        // More bodies than the table holds, on as many pages as the cache holds.
+        let turn = || sweep(&paged, &raw, (0..CACHE_SLOTS * PAGE_SIZE).step_by(64), 5);
+        assert_eq!((turn(), turn()), (CACHE_SLOTS, 0));
+        assert_eq!(held(&paged), CACHE_SLOTS * PAGE_SIZE, "no table");
+        // Another screen evicts the pages, and the table fills beside them.
+        sweep(&paged, &raw, (0..raw.len()).step_by(PAGE_SIZE), 32);
+        (turn(), turn());
+        assert_eq!(turn(), 0);
+    }
+
+    #[test]
+    fn a_small_pool_gives_short_bodies_only_what_no_page_can_use() {
+        let mut tables = 0;
+        for kib in 80..=160 {
+            let raw = synthetic_bytecode(kib * 1024);
+            let paged = PagedCode::try_compress(&raw).unwrap();
+            let room = raw.len() * 7 / 8 - paged.compressed_bytes();
+            // Each page once, then more bodies than any table holds.
+            sweep(&paged, &raw, (0..raw.len() - 32).step_by(PAGE_SIZE), 32);
+            sweep(&paged, &raw, (0..raw.len() - 5).step_by(16), 5);
+            assert_eq!(paged.cached_pages(), room / PAGE_SIZE, "{kib} KiB");
+            assert!(held(&paged) <= room, "{kib} KiB");
+            tables += usize::from(held(&paged) > paged.cached_pages() * PAGE_SIZE);
+        }
+        assert_ne!(tables, 0);
+    }
+
+    #[test]
+    fn no_order_of_reads_decompresses_more_than_whole_pages_alone_would() {
+        for seed in 0..60 {
+            let raw = synthetic_bytecode((80 + seed) * 1024);
+            let paged = PagedCode::try_compress(&raw).unwrap();
+            let slots = (raw.len() * 7 / 8 - paged.compressed_bytes()) / PAGE_SIZE;
+            let pages = raw.len() / PAGE_SIZE;
+            // The pages of a cache that holds nothing else, the one read last at the end.
+            let mut held = Vec::new();
+            let (mut alone, mut with_table) = (0, 0);
+            for read in prng(seed as u64, 8 * 4000).chunks_exact(8) {
+                let page = read[0] as usize % pages;
+                let body = page * PAGE_SIZE + read[1] as usize % 24 * 40;
+                let len = if read[2] < 16 { 32 } else { 5 };
+                with_table += sweep(&paged, &raw, core::iter::once(body), len);
+                match held.iter().position(|&held| held == page) {
+                    Some(at) => drop(held.remove(at)),
+                    None => alone += 1,
+                }
+                held.push(page);
+                if held.len() > slots {
+                    held.remove(0);
+                }
+                assert!(with_table <= alone, "seed {seed}: {with_table} > {alone}");
+            }
+        }
+    }
+
     #[test]
     fn bounded_lru_cache_eviction_and_concurrent_reads() {
         let raw = synthetic_bytecode(PAGE_SIZE * 64 + 123);
@@ -1038,6 +1427,8 @@ mod tests {
                         let off = page * PAGE_SIZE + (step * 31) % (PAGE_SIZE - 16);
                         let len = if step % 9 == 0 {
                             (raw.len() - off).min(PAGE_SIZE + 97)
+                        } else if step % 5 == 0 {
+                            7
                         } else {
                             (raw.len() - off).min(97)
                         };

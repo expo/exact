@@ -1,4 +1,6 @@
 //! Covered views observe membership without evaluating their DOM bindings.
+use super::{version_inputs, Version, VersionInputs};
+use crate::resource::range_rows::{pass_index, simple_key};
 use crate::{
     expr::{lower, Scope},
     plan::Plan,
@@ -13,8 +15,79 @@ pub(super) struct Membership {
     pub collection: bool,
     pub visit: Option<(RegionsId, u64)>,
     pub arms: BTreeMap<String, Vec<Code>>,
-    pub omit_empty: bool,
     pub deeper: bool,
+    pub reads: crate::expr::RangeReads,
+}
+
+pub(super) fn visit_inputs(
+    plan: &Plan,
+    node: NodesId,
+    scope: &Scope,
+    all: Vec<Code>,
+) -> Result<VersionInputs, String> {
+    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
+        Version::Text
+    } else {
+        Version::Full
+    };
+    if plan.resources.is_empty() {
+        return version_inputs(plan, all, scope, version, false);
+    }
+    // A text leaf with a single platform binding can compare its fields on the row itself.
+    if let [code] = all.as_slice() {
+        if plan.facts.release_single_session
+            && plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8
+            && crate::resource::sources::subscription_only(plan)
+            && crate::derive::effects(plan, *code).resource
+        {
+            return Ok(VersionInputs {
+                values: crate::derive::inputs(plan, *code, scope)?,
+                router: None,
+            });
+        }
+    }
+    let Some((visit, depth)) = visit(plan, &plan.node(node), scope) else {
+        return version_inputs(plan, all, scope, version, false);
+    };
+    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
+    let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
+    // Visit guards match the resource calls and individual fields above.
+    let visit_kind = Version::Visit {
+        text: version == Version::Text,
+    };
+    let mut deps = version_inputs(plan, all, scope, visit_kind, false)?;
+    if resources.is_empty() {
+        return Ok(deps);
+    }
+    let mut excluded = BTreeMap::<String, Vec<String>>::new();
+    for (name, codes) in visit_codes(plan, node, visit) {
+        let active = version_inputs(plan, codes, scope, Version::Resource, false)?.values;
+        for input in &resources {
+            if active.binary_search(input).is_err() {
+                excluded
+                    .entry(input.clone())
+                    .or_default()
+                    .push(crate::resource::quote(name));
+            }
+        }
+    }
+    for dep in &mut deps.values {
+        // A count and any comparison on it follow the reply of the list.
+        let input = dep
+            .split_once("?.length")
+            .map_or(dep.as_str(), |(list, _)| list);
+        if let Some(names) = excluded.get(input) {
+            // Replace can change the name while keeping the visit's key.
+            let guard = names
+                .iter()
+                .map(|name| format!("{item}[1]==={name}"))
+                .collect::<Vec<_>>()
+                .join("||");
+            *dep = format!("{guard}?undefined:{dep}");
+            plan.facts.visit_resource_inputs.set(true);
+        }
+    }
+    Ok(deps)
 }
 
 pub(super) fn visit(plan: &Plan, node: &NodesRow, scope: &Scope) -> Option<(RegionsId, u64)> {
@@ -71,13 +144,8 @@ pub(super) fn visit_codes<'a>(
             })();
             answer.is_none_or(|yes| yes == (region.arms.iter().next() == Some(arm)))
         };
-        let (mut codes, _) = super::codes_where(
-            plan,
-            Some(node),
-            plan.node(node).arm,
-            &selected,
-            &mut std::collections::BTreeSet::new(),
-        );
+        let (mut codes, _) =
+            super::Reads::View(&selected).collect(plan, Some(node), plan.node(node).arm);
         codes.extend(super::node_inputs(plan, node));
         (name, codes)
     })
@@ -96,45 +164,18 @@ fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<boo
     }
 }
 
-fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Option<(u64, String)> {
-    use Opcode::{Eq, Field, LoadItem, Return, Str};
-    let ops = exact_plan::bytecode::instructions(plan.code(code))
-        .map(Result::unwrap)
-        .map(|i| (i.op, i.args[0]))
-        .collect::<Vec<_>>();
-    // The navigation key and the discriminator must read the same visit.
-    match ops.as_slice() {
-        [(LoadItem, depth), (Field, 1), (Str, name), (Eq, _), (Return, _)]
-        | [(Str, name), (LoadItem, depth), (Field, 1), (Eq, _), (Return, _)]
-            if scope.frame_region(*depth) == Some(visit) =>
-        {
-            plan.routes
-                .iter()
-                .find(|row| u64::from(row.name.0) == *name)
-                .map(|row| (*depth, crate::resource::quote(plan.str(row.name))))
-        }
-        _ => None,
-    }
-}
-
-// A guard with no members still runs in the existing walk. Ignore its inputs
-// only when evaluating it cannot refuse or register a local owner.
+// A guard without members can disappear only if it cannot refuse or read an owned slot.
 fn simple_guard(plan: &Plan, code: Code) -> bool {
-    exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
-        let i = i.unwrap();
-        match i.op {
-            Opcode::LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),
-            Opcode::Bool
-            | Opcode::Number
-            | Opcode::Str
-            | Opcode::LoadItem
-            | Opcode::LoadIndex
-            | Opcode::Eq
-            | Opcode::Ne
-            | Opcode::Not
-            | Opcode::Return => true,
-            _ => false,
+    use Opcode::*;
+    !plan.any_instruction(vec![code], |op| match op.op {
+        LoadSlot => plan.slots[op.args[0] as usize].owner.is_some(),
+        LoadDerive => {
+            crate::visit_writes::finite_writes::needs_derive_check(plan, op.args[0] as u32)
         }
+        Call => crate::expr::can_refuse(plan, op),
+        Bool | Number | Str | LoadItem | LoadIndex | Field | BindLocal | LoadLocal | DropLocal
+        | Jump | JumpIfFalse | Pop | Eq | Ne | Lt | Le | Gt | Ge | Not | Return => false,
+        _ => true,
     })
 }
 
@@ -144,16 +185,13 @@ pub(super) fn tree(
     arm: Option<ArmsId>,
     scope: &Scope,
     membership: &mut Membership,
-) -> Result<(Vec<String>, bool), String> {
+) -> Result<Vec<String>, String> {
     let mut rows = Vec::new();
-    if parent.is_none() {
-        for (i, id) in crate::resource::slots(plan).iter().enumerate() {
-            if arm.is_some() && plan.slots[*id as usize].owner == arm {
-                rows.push(format!("'l|'+JSON.stringify([{i},JSON.parse(k)])"));
-            }
+    if let (None, Some(arm)) = (parent, arm) {
+        for (i, _) in plan.local_slots(arm) {
+            rows.push(format!("'l|[{i},'+k+']'"));
         }
     }
-    let mut observes = !rows.is_empty();
     for (id, _) in plan
         .nodes_at(parent, arm)
         .filter(|(_, n)| crate::regions::included(plan, n.parent, n.arm))
@@ -167,20 +205,17 @@ pub(super) fn tree(
         {
             continue;
         }
-        let (child, observed) = tree(plan, Some(NodesId(id as u32)), arm, scope, membership)?;
-        if membership.omit_empty {
-            rows.extend(child);
-        } else {
-            rows.push(format!("...[{}]", child.join(",")));
-        }
-        observes |= observed;
+        let site = NodesId(id as u32);
+        rows.extend(tree(plan, Some(site), arm, scope, membership)?);
     }
     let joined = scope.uses_route_frames(plan);
     let indexed = crate::expr::indexed(plan);
     let frame = |body: Option<&str>, value: &str, index: &str| {
         let Some(body) = body else { return "[]".into() };
+        // A body that reads no row needs no frame.
+        let joined = joined && body.contains("items");
         if joined && indexed {
-            format!("((items,indices)=>{body})([{value},...items],[{index},...indices])")
+            format!("((items)=>{body})([{value},{index},...items])")
         } else if joined {
             format!("((items)=>{body})([{value},...items])")
         } else {
@@ -191,34 +226,54 @@ pub(super) fn tree(
         .regions_at(parent, arm)
         .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
     {
-        let subject = match plan.baked_arms().get(&RegionsId(id as u32)) {
-            Some(&branch) => (branch == 0).to_string(),
-            None => lower(plan, region.subject, scope)?,
-        };
+        // The document already chose this arm. Keep its lexical scope and
+        // append its members in place without reading a condition at runtime.
+        if let Some(&n) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if let Some(arm) = region
+                .arms
+                .iter()
+                .nth(n)
+                .filter(|&arm| crate::regions::included(plan, None, Some(arm)))
+            {
+                let inner = scope.clone().in_arm(plan, arm);
+                rows.extend(tree(plan, None, Some(arm), &inner, membership)?);
+            }
+            continue;
+        }
         let v = scope.next(joined);
         let x = indexed.then(|| format!("x{}", v.trim_start_matches('v')));
         let mut arms = Vec::new();
-        let mut observed = false;
         let guard = membership
             .visit
             .filter(|_| region.kind == RegionKind::When)
             .and_then(|(visit, shell_depth)| {
-                let (depth, name) = visit_name(plan, region.subject, scope, visit)?;
+                let (depth, name, true) = crate::plan::visit_comparison(plan, region.subject)?
+                else {
+                    return None;
+                };
+                (scope.frame_region(depth) == Some(visit)).then_some(())?;
+                let row = plan
+                    .routes
+                    .iter()
+                    .find(|row| u64::from(row.name.0) == name)?;
                 membership.deeper |= depth != shell_depth;
-                (depth == shell_depth).then_some(name)
+                (depth == shell_depth).then(|| crate::resource::quote(plan.str(row.name)))
             });
         for (n, arm) in region.arms.iter().enumerate() {
-            if !plan.baked_arm(arm)
-                || plan
-                    .route_arm(id as u32)
-                    .is_some_and(|selected| selected != n)
-            {
-                arms.push((!membership.omit_empty).then(|| "[]".into()));
+            if !crate::regions::included(plan, None, Some(arm)) {
+                arms.push(None);
                 continue;
             }
-            let inner = scope.clone().in_arm(plan, arm);
+            let mut inner = scope.clone().in_arm(plan, arm);
+            if region.kind == RegionKind::Each
+                && scope.flat
+                && !plan.facts.development
+                && !plan.facts.test_hooks
+            {
+                inner.range_reads = Some(membership.reads.clone());
+            }
             let start = membership.codes.len();
-            let (body, child) = tree(plan, None, Some(arm), &inner, membership)?;
+            let body = tree(plan, None, Some(arm), &inner, membership)?;
             if let Some(guard) = guard
                 .as_ref()
                 .filter(|_| n == 0 && membership.codes.len() > start)
@@ -226,71 +281,93 @@ pub(super) fn tree(
                 let branch = membership.arms.entry(guard.clone()).or_default();
                 branch.extend(membership.codes.drain(start..));
             }
-            arms.push((child || !membership.omit_empty).then(|| format!("[{}]", body.join(","))));
-            observed |= child;
+            arms.push((!body.is_empty()).then(|| format!("[{}]", body.join(","))));
         }
-        let empty = !observed && region.kind != RegionKind::Each;
-        let simple = empty && simple_guard(plan, region.subject);
-        // Empty branches with pure guards have no membership or refusal to observe.
-        if membership.omit_empty && empty && (simple || guard.is_some()) {
+        let a = arms.first().and_then(Option::as_deref);
+        let b = arms.get(1).and_then(Option::as_deref);
+        let empty = region.kind != RegionKind::Each && a.is_none() && b.is_none();
+        if empty && (guard.is_some() || simple_guard(plan, region.subject)) {
             continue;
         }
-        if !simple {
-            membership.codes.push(region.subject);
-            observes = true;
-        }
-        if region.kind == RegionKind::Each {
-            membership.codes.push(region.key);
-            membership.collection = true;
-        }
-        let fallback = (!membership.omit_empty).then_some("[]");
-        let body = |n| arms.get(n).and_then(Option::as_deref).or(fallback);
-        let (a, b) = (body(0), body(1));
+        let subject = lower(plan, region.subject, scope)?;
+        membership.codes.push(region.subject);
         let value = match region.kind {
-            RegionKind::When => format!(
-                "({subject}?{}:{})",
-                frame(a, "undefined", "undefined"),
-                frame(b, "undefined", "undefined")
-            ),
+            // Keep the subject for refusals and local ownership.
+            _ if empty => format!("({subject},[])"),
+            RegionKind::When => format!("({subject}?{}:{})", a.unwrap_or("[]"), b.unwrap_or("[]")),
             RegionKind::Match => format!(
                 "(({v})=>{v}===null?{}:{})({subject})",
-                frame(b, "undefined", "undefined"),
+                b.unwrap_or("[]"),
                 frame(a, &v, "undefined")
             ),
             RegionKind::Each => {
-                let key = crate::resource::key_expr(
-                    plan,
-                    region.key,
-                    &scope.with(Some(v.clone()), x.clone(), false),
-                )?;
-                let body = a.map_or_else(|| "['p|'+k]".into(), |a| format!("['p|'+k,...{a}]"));
-                let prefix = format!(
-                    "const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {body}"
-                );
-                if joined && indexed {
-                    format!(
-                        "each({subject}.map((v,i)=>[v,i]),([v,x])=>{},([v,x],key)=>((items,indices,parentKey)=>{{{prefix}}})([v,...items],[x,...indices],k))",
-                        frame(Some(&key), "v", "x")
-                    )
-                } else if joined {
-                    format!(
-                        "each({subject},v=>{},(v,key)=>((items,parentKey)=>{{{prefix}}})([v,...items],k))",
-                        frame(Some(&key), "v", "undefined")
-                    )
-                } else {
-                    let row = x.as_ref().map_or(v.clone(), |x| format!("[{v},{x}]"));
-                    let subject = if indexed {
-                        format!("{subject}.map((v,i)=>[v,i])")
-                    } else {
-                        subject
-                    };
-                    format!(
-                        "each({subject},{row}=>{key},({row},key)=>((parentKey)=>{{{prefix}}})(k))"
-                    )
+                membership.codes.push(region.key);
+                membership.collection = true;
+                // Inside another list the path already holds that list's row.
+                let nested = plan
+                    .lexical_arms(region.arm)
+                    .iter()
+                    .any(|&(_, outer)| plan.region(outer).kind == RegionKind::Each);
+                // A derive can take the whole joined frame. Other keys read
+                // the row arguments and the enclosing array directly.
+                let named = joined
+                    && nested
+                    && !exact_plan::bytecode::instructions(plan.code(region.key))
+                        .any(|op| op.unwrap().op == Opcode::LoadDerive);
+                let mut args = scope.with(Some(v.clone()), x.clone(), false);
+                if named {
+                    args = args.key_arguments(plan, "items");
                 }
+                let key = crate::resource::key_expr(plan, region.key, &args)?;
+                let direct = indexed && scope.flat && pass_index(plan);
+                let field =
+                    simple_key(&key, if named { "v" } else { "items[0]" }).filter(|_| direct);
+                let (subject, row) = if let Some(x) = x.filter(|_| !direct) {
+                    (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
+                } else {
+                    (subject, v.clone())
+                };
+                let key = if named {
+                    &key
+                } else if joined && key == "items[0]" {
+                    &v
+                } else {
+                    &frame(Some(&key), "v", "x")
+                };
+                // Extend the encoded path once. A leaf needs no child frame.
+                let owner = if nested {
+                    "k.slice(0,-1)+','"
+                } else {
+                    "(k?.length>2?k.slice(0,-1)+',':'[')"
+                };
+                let path = format!("{owner}+JSON.stringify([{id},key])+']'");
+                let emit = match a {
+                    None | Some("[]") => format!("['p|'+{path}]"),
+                    Some(a) => {
+                        let body = format!("['p|'+k,...{a}]");
+                        if joined && indexed {
+                            format!("((items,k)=>{body})([v,x,...items],{path})")
+                        } else if joined {
+                            format!("((items,k)=>{body})([v,...items],{path})")
+                        } else {
+                            format!("(k=>{body})({path})")
+                        }
+                    }
+                };
+                let position = if direct { ",_,x" } else { "" };
+                let read = if let Some(path) = field {
+                    format!("v=>v{path}")
+                } else if direct {
+                    format!("(v{position})=>{key}")
+                } else if indexed {
+                    format!("({row})=>{key}")
+                } else {
+                    format!("{row}=>{key}")
+                };
+                format!("each({subject},{read},({row},key{position})=>{emit})")
             }
         };
         rows.push(format!("...{value}"));
     }
-    Ok((rows, observes))
+    Ok(rows)
 }

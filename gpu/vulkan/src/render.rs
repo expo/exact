@@ -46,7 +46,7 @@ pub(super) fn pass(
         });
     let reads = desc.reads.iter().map(|h| {
         let image = r.texture(h.index);
-        (h.index, image, 0, image.levels, image.desc.layers.max(1))
+        (h.index, image, 0, image.levels, image.desc.array_layers())
     });
     for (id, image, base_mip, levels, layers) in attachments.chain(reads) {
         access.define(
@@ -139,38 +139,99 @@ pub(super) fn pass(
     let mut buffers = resources::FxSet::default();
     let mut groups = resources::FxMap::default();
     let mut last_group = None;
+    let mut mesh = false;
     let mut end = None;
     for (i, c) in rest.iter().enumerate() {
-        let (h, stages, flags) = match c {
+        let (h, range, stages, flags) = match c {
             Command::EndRenderPass => {
                 end = Some(i);
                 break;
             }
-            Command::SetVertexBuffer(_, h, ..) => (
+            Command::SetPipeline(h) => {
+                mesh = r.pipeline(h.index).mesh;
+                continue;
+            }
+            // An unsized binding reaches the end of the buffer.
+            Command::SetVertexBuffer(_, h, o, _) => (
                 h,
+                *o..r.buffer(h.index).size,
                 Stage::VERTEX_ATTRIBUTE_INPUT,
                 Access::VERTEX_ATTRIBUTE_READ,
             ),
-            Command::SetIndexBuffer(h, ..) => (h, Stage::INDEX_INPUT, Access::INDEX_READ),
-            Command::DrawIndirect(h, _) | Command::DrawIndexedIndirect(h, _) => {
-                (h, Stage::DRAW_INDIRECT, Access::INDIRECT_COMMAND_READ)
+            Command::SetIndexBuffer(h, _, o, s) => {
+                (h, *o..*o + *s, Stage::INDEX_INPUT, Access::INDEX_READ)
             }
-            Command::SetBindGroup(_, h) => {
-                if last_group.replace(h.index) == Some(h.index) {
+            Command::DrawIndirect(h, o) | Command::DrawIndexedIndirect(h, o) => {
+                let range = match c {
+                    Command::DrawIndirect(..) if mesh => {
+                        let start = *o
+                            + encoder
+                                .cx
+                                .mesh_program()
+                                .expect("mesh pipeline")
+                                .grid_offset;
+                        start..start + 12
+                    }
+                    Command::DrawIndirect(..) => *o..*o + 16,
+                    _ => *o..*o + 20,
+                };
+                (
+                    h,
+                    range,
+                    Stage::DRAW_INDIRECT,
+                    Access::INDIRECT_COMMAND_READ,
+                )
+            }
+            Command::MultiDrawIndirectCount(h, o, counter, offset, max)
+            | Command::MultiDrawIndexedIndirectCount(h, o, counter, offset, max) => {
+                let stage = Stage::DRAW_INDIRECT;
+                let flag = Access::INDIRECT_COMMAND_READ;
+                let count = *offset..*offset + 4;
+                if buffers.insert((counter.index, count.clone(), stage.as_raw(), flag.as_raw())) {
+                    access.buffer(
+                        counter.index,
+                        r.buffer(counter.index),
+                        count,
+                        Scope(stage, flag),
+                        false,
+                    );
+                }
+                let stride = if matches!(c, Command::MultiDrawIndexedIndirectCount(..)) {
+                    20
+                } else {
+                    16
+                };
+                (h, *o..*o + u64::from(*max) * stride, stage, flag)
+            }
+            Command::SetBindGroup(_, h) | Command::SetBindGroupOffsets(_, h, _) => {
+                let tuple = match c {
+                    Command::SetBindGroupOffsets(_, _, offsets) => offsets.as_slice(),
+                    _ => &[],
+                };
+                let last = last_group.replace((h.index, tuple));
+                if last.is_some_and(|last| last.0 == h.index && same_offsets(last.1, tuple)) {
                     continue;
                 }
-                let std::collections::hash_map::Entry::Vacant(entry) = groups.entry(h.index) else {
-                    continue;
+                let group = match groups.entry(h.index) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        count.group_lookups(1);
+                        *entry.insert(r.group(h.index))
+                    }
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        let group = *entry.get();
+                        if group.offsets(c).is_empty() {
+                            continue;
+                        }
+                        group
+                    }
                 };
-                let group = entry.insert(r.group(h.index));
-                count.group_lookups(1);
-                for (id, scope, _) in &group.buffers {
+                for (id, range, scope, _) in group.buffer_ranges(group.offsets(c)) {
                     // An unused group may still name a destroyed buffer. Shared draw
                     // validation checks every binding of each group that a draw reads.
-                    if buffers.insert((*id, scope.0.as_raw(), scope.1.as_raw()))
-                        && let Some(Object::Buffer(b)) = r.get(Kind::Buffer, *id)
+                    if buffers.insert((id, range.clone(), scope.0.as_raw(), scope.1.as_raw()))
+                        && let Some(Object::Buffer(b)) = r.get(Kind::Buffer, id)
                     {
-                        access.buffer(*id, b, *scope, false);
+                        access.buffer(id, b, range, scope, false);
                     }
                 }
                 for image in &group.images {
@@ -182,8 +243,14 @@ pub(super) fn pass(
             }
             _ => continue,
         };
-        if buffers.insert((h.index, stages.as_raw(), flags.as_raw())) {
-            access.buffer(h.index, r.buffer(h.index), Scope(stages, flags), false);
+        if buffers.insert((h.index, range.clone(), stages.as_raw(), flags.as_raw())) {
+            access.buffer(
+                h.index,
+                r.buffer(h.index),
+                range,
+                Scope(stages, flags),
+                false,
+            );
         }
     }
     let commands = &rest[..end.expect("validated closed pass")];
@@ -197,7 +264,7 @@ pub(super) fn pass(
         access.image(
             id,
             image,
-            image.range(0, image.levels, 0, image.desc.layers.max(1)),
+            image.range(0, image.levels, 0, image.desc.array_layers()),
             Layout::SHADER_READ_ONLY_OPTIMAL,
             Scope(stages, Access::SHADER_SAMPLED_READ),
             false,
@@ -275,6 +342,13 @@ pub(super) fn pass(
     Ok(commands.len())
 }
 
+/// Whether two lists of dynamic offsets are equal, without comparing the bytes of empty
+/// ones. An empty list has no mapped address, and glibc's AVX-512 `memcmp` still loads from
+/// it under a mask, which takes about 100 ns; a draw compares its groups' offsets twice.
+fn same_offsets(a: &[u32], b: &[u32]) -> bool {
+    a.len() == b.len() && (a.is_empty() || a == b)
+}
+
 fn rect(x: u32, y: u32, width: u32, height: u32) -> vk::Rect2D {
     vk::Rect2D {
         offset: vk::Offset2D {
@@ -306,6 +380,7 @@ fn viewport(
 /// What a draw reads of its pipeline.
 #[derive(Clone, Copy)]
 struct Bound {
+    mesh: bool,
     index: u32,
     layout: vk::PipelineLayout,
     groups: u32,
@@ -314,10 +389,10 @@ struct Bound {
 
 /// Binds only what changed; the preflight has checked every command.
 #[derive(Default)]
-struct RenderState {
+struct RenderState<'a> {
     pipeline: Option<Bound>,
     /// Each slot's group and descriptor set, and whether the command buffer lacks it.
-    groups: Slots<(u32, vk::DescriptorSet, bool)>,
+    groups: Slots<(u32, vk::DescriptorSet, &'a [u32], bool)>,
     unbound_groups: bool,
     layout: Option<vk::PipelineLayout>,
     vertices: Slots<(u32, u64, u64)>,
@@ -327,13 +402,13 @@ struct RenderState {
     constant_set: bool,
 }
 
-impl RenderState {
+impl<'a> RenderState<'a> {
     fn command(
         &mut self,
         encoder: &ffi::Encoder,
         r: &Resources<'_>,
-        groups: &resources::FxMap<u32, &Rc<resources::Group>>,
-        c: &Command,
+        groups: &resources::FxMap<u32, &'a Rc<resources::Group>>,
+        c: &'a Command,
         count: &mut Counters,
     ) {
         use Command::*;
@@ -343,6 +418,7 @@ impl RenderState {
                 encoder.bind_pipeline(p.raw.raw);
                 count.pipeline_binds(1);
                 self.pipeline = Some(Bound {
+                    mesh: p.mesh,
                     index: h.index,
                     layout: p.layout.raw.raw,
                     groups: p.groups() as u32,
@@ -351,10 +427,15 @@ impl RenderState {
                 // A pipeline with a static blend constant leaves the dynamic one undefined.
                 self.constant_set &= p.constant;
             }
-            SetBindGroup(slot, h) => {
-                if self.groups.get(*slot).is_none_or(|g| g.0 != h.index) {
-                    self.groups
-                        .set(*slot, (h.index, groups[&h.index].set, true));
+            SetBindGroup(slot, h) | SetBindGroupOffsets(slot, h, _) => {
+                let group = groups[&h.index];
+                let offsets = group.offsets(c);
+                if self
+                    .groups
+                    .get(*slot)
+                    .is_none_or(|g| g.0 != h.index || !same_offsets(g.2, offsets))
+                {
+                    self.groups.set(*slot, (h.index, group.set, offsets, true));
                     self.unbound_groups = true;
                 }
             }
@@ -384,7 +465,12 @@ impl RenderState {
                 v.min_depth.value(),
                 v.max_depth.value(),
             )),
-            Draw(..) | DrawIndexed(..) | DrawIndirect(..) | DrawIndexedIndirect(..) => {
+            Draw(..)
+            | DrawIndexed(..)
+            | DrawIndirect(..)
+            | DrawIndexedIndirect(..)
+            | MultiDrawIndirectCount(..)
+            | MultiDrawIndexedIndirectCount(..) => {
                 let pipeline = self.pipeline.expect("validated pipeline");
                 if pipeline.constant && !self.constant_set {
                     encoder.blend_constants(self.constant);
@@ -403,11 +489,12 @@ impl RenderState {
                 }
                 if all || self.unbound_groups {
                     for slot in 0..pipeline.groups {
-                        let (group, set, unbound) = self.groups.get(slot).expect("validated group");
+                        let (group, set, offsets, unbound) =
+                            self.groups.get(slot).expect("validated group");
                         if all || unbound {
-                            encoder.bind_set(layout, slot, set);
+                            encoder.bind_set(layout, slot, set, offsets);
                             count.descriptor_binds(1);
-                            self.groups.set(slot, (group, set, false));
+                            self.groups.set(slot, (group, set, offsets, false));
                         }
                     }
                     self.unbound_groups = false;
@@ -422,6 +509,24 @@ impl RenderState {
                         encoder.draw_indexed(s, *base, instances);
                         count.draw_indices(u64::from(s.end - s.start));
                         count.draw_instances(u64::from(instances.end - instances.start));
+                    }
+                    MultiDrawIndirectCount(h, o, counter, co, max)
+                    | MultiDrawIndexedIndirectCount(h, o, counter, co, max) => encoder
+                        .draw_counted(
+                            r.buffer(h.index),
+                            *o,
+                            r.buffer(counter.index),
+                            *co,
+                            *max,
+                            matches!(c, MultiDrawIndexedIndirectCount(..)),
+                        ),
+                    DrawIndirect(h, o) if pipeline.mesh => {
+                        let offset = encoder
+                            .cx
+                            .mesh_program()
+                            .expect("mesh pipeline")
+                            .grid_offset;
+                        encoder.draw_mesh(r.buffer(h.index), *o + offset);
                     }
                     DrawIndirect(h, o) | DrawIndexedIndirect(h, o) => {
                         encoder.draw_indirect(

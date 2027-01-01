@@ -6,8 +6,9 @@
 //! `CallFailureKind::Unavailable` with structured diagnostic prefixes and typed turn records.
 #![forbid(unsafe_code)]
 
+pub mod direct;
 mod grants;
-pub use grants::{append_fetch_grants, StatelessGrants};
+pub use grants::{append_fetch_grants, StatelessGrants, Trailer};
 pub mod execution_mode;
 pub use execution_mode::{
     global_access, ExecutionMode, GlobalAccess, GlobalRule, SubtleCryptoGroup,
@@ -90,6 +91,52 @@ pub struct CompiledModule {
 }
 
 impl CompiledModule {
+    /// The version names the stateless mode and its confinement requirements.
+    /// A reader expecting raw IBC must reject this header (LLP 1192.001 D2).
+    pub const STATELESS_PROFILE: &[u8; 4] = b"XSC1";
+
+    /// One app bundle supplies both a session actor and its stateless siblings.
+    pub const ACTOR_PROFILE: &[u8; 4] = b"XAC1";
+
+    pub fn has_profile(bytes: &[u8]) -> bool {
+        bytes.starts_with(Self::STATELESS_PROFILE) || bytes.starts_with(Self::ACTOR_PROFILE)
+    }
+
+    /// Seal the complete artifact after appending the grant sections. Signed
+    /// delivery authenticates this envelope along with the rest of the app.
+    pub fn confined_stateless(self) -> Self {
+        self.seal(Self::STATELESS_PROFILE)
+    }
+
+    pub fn confined_actor(self) -> Self {
+        self.seal(Self::ACTOR_PROFILE)
+    }
+
+    fn seal(mut self, profile: &[u8; 4]) -> Self {
+        use sha2::{Digest, Sha256};
+        let mut bytes = Vec::with_capacity(4 + self.bytes.len() + 32);
+        bytes.extend(profile);
+        bytes.extend(self.bytes);
+        bytes.extend(Sha256::digest(&bytes));
+        self.bytes = bytes;
+        self
+    }
+
+    pub fn payload(bytes: &[u8]) -> Result<&[u8], RuntimeFault> {
+        use sha2::{Digest, Sha256};
+        if !Self::has_profile(bytes) {
+            return Ok(bytes);
+        }
+        if let Some((body, digest)) = bytes.split_last_chunk::<32>() {
+            if body.len() > 4 && Sha256::digest(body)[..] == digest[..] {
+                return Ok(&body[4..]);
+            }
+        }
+        Err(RuntimeFault::InvalidBytecode {
+            detail: "Invalid Ibex profile digest. Rebuild app.ibc.".into(),
+        })
+    }
+
     pub fn with_grants(mut self, grants: StatelessGrants) -> Self {
         grants.append_to(&mut self.bytes);
         self
@@ -98,6 +145,19 @@ impl CompiledModule {
     /// Carry the app's `net.fetch` grant lines after the flags, for the HTTP capability.
     pub fn with_fetch_grants(mut self, lines: &[String]) -> Self {
         append_fetch_grants(lines, &mut self.bytes);
+        self
+    }
+
+    pub fn with_secret_grants(mut self, lines: &[String]) -> Self {
+        grants::append_lines(grants::SECRET_TAG, lines, &mut self.bytes);
+        self
+    }
+
+    /// Carry `exact:app` and `exact:table` metadata after any grant sections.
+    pub fn with_direct_trailer(mut self, trailer: &direct::DirectTrailer) -> Self {
+        if !trailer.is_empty() {
+            grants::append_raw(grants::DIRECT_TAG, &trailer.encode(), &mut self.bytes);
+        }
         self
     }
 }

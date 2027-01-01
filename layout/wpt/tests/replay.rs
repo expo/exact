@@ -99,13 +99,16 @@ fn seeded_browser_resolves_against_the_workspace_and_must_be_a_file() {
 #[cfg(test)]
 mod seeds {
     use super::*;
-    use crate::{evaluate, Font};
+    use crate::{evaluate, Font, Outcome};
 
     const HARNESS: &str = concat!(
         r#"<script src="/resources/testharness.js"></script>"#,
         r#"<script src="/resources/testharnessreport.js"></script>"#,
         r#"<script src="/resources/check-layout-th.js"></script>"#,
     );
+    const ANCHOR_HELPER: &str = "css/css-anchor-position/support/test-common.js";
+    const WIDE: &str = "css/css-flexbox/support/40x20-green.png";
+    const SQUARE: &str = "css/support/60x60-green.png";
     const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
     const READY: &str = "document.fonts.ready.then(()=>checkLayout('#t'))";
 
@@ -126,6 +129,16 @@ mod seeds {
         format!("<!DOCTYPE html><html{root}>{HARNESS}{head}<body>{body}<script>{check}</script></body></html>")
     }
 
+    fn anchor_page() -> String {
+        format!(
+            r#"<!doctype html>{HARNESS}<script src="/{ANCHOR_HELPER}"></script>
+            <body onload="checkLayoutForAnchorPos('#t')"><div style="position:relative">
+              <div style="anchor-name:--A;width:35px;height:21px"></div>
+              <div id="t" style="position:absolute;width:anchor-size(--A height)" data-expected-width="21"></div>
+            </div>"#
+        )
+    }
+
     fn seeds() -> Vec<Seed> {
         let simple = |head: &str, body: &str| page("", head, body, "checkLayout('#t')");
         let same = |name, original: String, status| Seed {
@@ -135,9 +148,27 @@ mod seeds {
             edit: None,
             status,
         };
+        let percentage = format!(
+            "<!doctype html>{HARNESS}{}",
+            crate::findings::image_load::PERCENTAGE.replace("images/wide.png", WIDE)
+        );
+        let row = format!(
+            "<!doctype html>{HARNESS}{}",
+            crate::findings::image_load::growing_row()
+                .replace("images/wide.png", &format!("/{WIDE}"))
+                .replace("width=\"60\"", "width=\"40\"")
+                .replace("height=\"30\"", "height=\"20\"")
+        );
+        let fieldset = simple("", &crate::findings::FLEX_FIELDSET.replace("column", "row"));
         let control = simple(
             "",
             r#"<div id="t" style="width:20px;height:10px" data-expected-width="20"></div>"#,
+        );
+        let legacy = simple(
+            "",
+            r#"<div style="position:relative;width:120px;text-align:-webkit-center">
+            <div id="t" style="width:40px;text-align:left" data-offset-x="40">Label</div>
+            </div>"#,
         );
         let subgrid = format!(
             r#"<!doctype html>{HARNESS}{AHEM}
@@ -150,6 +181,7 @@ mod seeds {
             </div>"#
         );
         let area = simple("", crate::findings::grid_position::AREA);
+        let digits = simple("", crate::findings::wrapping::DIGITS);
         let aligned = page("", AHEM, crate::findings::grid_position::ALIGNED, READY);
         let clamped = page(
             "",
@@ -194,12 +226,36 @@ mod seeds {
         let absolute = scripted(crate::findings::flex_relayout::ABSOLUTE);
         let field = scripted(crate::findings::flex_text_fields::CHANGE);
         let auto_height = scripted(crate::findings::flex_relayout::AUTO);
+        let resized_column = scripted(crate::findings::flex_relayout::RESIZED_COLUMN);
         let columns = page(
             "",
             "",
             r#"<div id="log"></div>"#,
             &crate::findings::flex_lines::COLUMNS.replace(r#", "column-reverse""#, ""),
         );
+        let minimums = scripted(crate::findings::flex_basis::MINIMUMS);
+        let balanced = simple("", crate::findings::flex_balance::BALANCED);
+        let reversed_scroll = simple("", crate::findings::flex_balance::REVERSED_SCROLL);
+        let unsafe_center = simple("", crate::findings::flex_balance::UNSAFE_CENTER);
+        let siblings = page(
+            "",
+            "",
+            &crate::findings::flex_balance::BALANCED_ITEMS
+                .replace("width:150px", "width:150px;height:11px"),
+            "checkLayout('#t > div')",
+        );
+        let groups = scripted(&format!(
+            "{}{}",
+            crate::findings::block_in_inline::TEMPLATE,
+            crate::findings::block_in_inline::COPY,
+        ));
+        let lost_edge = |name, class: &str| Seed {
+            believed: groups.replace(
+                "</style>",
+                &format!(".{class} span {{ border-left-width:3px !important }}</style>"),
+            ),
+            ..same(name, groups.clone(), "reading-differs")
+        };
         let clones = page(
             "",
             "",
@@ -211,6 +267,10 @@ mod seeds {
         );
         let empty_grid = scripted(crate::findings::grid_position::EMPTY);
         let lists = scripted(crate::findings::containment::LISTS);
+        let padded_columns = simple("", crate::findings::containment::BALANCED);
+        let single_block = simple("", crate::findings::containment::SINGLE);
+        let forced_columns = simple("", crate::findings::containment::FORCED);
+        let copies = scripted(crate::findings::containment_copies::COPIES);
         let graphic = simple(
             "",
             r#"<div style="width:240px"><svg id="t" viewBox="0 0 6 1"
@@ -276,8 +336,103 @@ mod seeds {
         };
         // Both select two elements; the record tells one call from two.
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
+        let anchor = anchor_page();
         vec![
             same("control", control.clone(), "pass"),
+            same("anchor-border-box", anchor.clone(), "pass"),
+            same(
+                "missing-anchor-image",
+                format!(
+                    r#"<!doctype html>{HARNESS}<body onload="checkLayout('#t')">
+                    <div style="position:relative">
+                      <img id="t" src="/{SQUARE}" width="30" height="35"
+                        style="position:absolute;width:anchor-size(--missing)"
+                        data-expected-width="35" data-expected-height="35">
+                    </div>"#
+                ),
+                "pass",
+            ),
+            Seed {
+                name: "anchor-wrong-axis",
+                original: anchor.clone(),
+                believed: anchor,
+                edit: Some(("anchor-size(--A height)", "anchor-size(--A width)")),
+                status: "reading-differs",
+            },
+            same("serif-digits", digits.clone(), "pass"),
+            same(
+                "five-digit-line",
+                simple("", &crate::findings::wrapping::ten_digits("5ch", 32)),
+                "pass",
+            ),
+            same(
+                "four-digit-line",
+                simple("", &crate::findings::wrapping::ten_digits("39px", 48)),
+                "pass",
+            ),
+            Seed {
+                edit: Some(("overflow-wrap:anywhere", "overflow-wrap:normal")),
+                ..same("lost-word-wrap", digits.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("width:24px", "width:48px")),
+                ..same("full-em-digit", digits, "reading-differs")
+            },
+            same(
+                "late-body",
+                format!("<!doctype html>{HARNESS}{}", crate::findings::LATE_BODY),
+                "pass",
+            ),
+            same("loaded-ratio", percentage.clone(), "pass"),
+            Seed {
+                edit: Some((WIDE, SQUARE)),
+                ..same("changed-natural-ratio", percentage, "reading-differs")
+            },
+            same("loaded-flex-item", row.clone(), "pass"),
+            Seed {
+                edit: Some(("&nbsp;", " ")),
+                ..same("missing-anonymous-item", row, "reading-differs")
+            },
+            same("fieldset-row", fieldset.clone(), "pass"),
+            Seed {
+                edit: Some(("justify-content:center;", "justify-content:flex-start;")),
+                ..same("lost-fieldset-alignment", fieldset, "reading-differs")
+            },
+            same("flex-minimums", minimums.clone(), "pass"),
+            Seed {
+                edit: Some(("width:32px;", "width:40px;")),
+                ..same("changed-flex-offer", minimums, "reading-differs")
+            },
+            same("balanced-flex-lines", balanced.clone(), "pass"),
+            Seed {
+                edit: Some(("flex-wrap:balance;", "flex-wrap:wrap;")),
+                ..same("greedy-flex-lines", balanced, "reading-differs")
+            },
+            same("reversed-flex-scroll", reversed_scroll.clone(), "pass"),
+            Seed {
+                edit: Some(("flex-wrap:wrap-reverse balance;", "flex-wrap:balance;")),
+                ..same("lost-scroll-direction", reversed_scroll, "reading-differs")
+            },
+            same("unsafe-flex-center", unsafe_center.clone(), "pass"),
+            Seed {
+                edit: Some(("align-self:unsafe center;", "align-self:center;")),
+                ..same("lost-flex-overflow", unsafe_center, "reading-differs")
+            },
+            same("flex-siblings", siblings.clone(), "pass"),
+            Seed {
+                edit: Some(("height:11px;", "height:12px;")),
+                ..same("unmeasured-flex-item", siblings, "reading-differs")
+            },
+            same("split-inline-copy", groups.clone(), "pass"),
+            lost_edge("original-inline-edge", "frame"),
+            lost_edge("copied-inline-edge", "line"),
+            Seed {
+                edit: Some((
+                    "body>:nth-child(3)>:nth-child(2)>:nth-child(1)>:nth-child(1){all:revert!important;",
+                    "body>:nth-child(3)>:nth-child(2)>:nth-child(1)>:nth-child(1){all:revert!important;max-height:35px!important;",
+                )),
+                ..same("clamped-copy", groups, "reading-differs")
+            },
             same("content-basis-clones", clones.clone(), "pass"),
             Seed {
                 edit: Some(("flex-basis:content!important;", "flex-basis:auto!important;")),
@@ -330,11 +485,30 @@ mod seeds {
                 edit: Some(("body.fit>.frame{height:auto!important}", "")),
                 ..same("stale-flex-height", auto_height, "reading-differs")
             },
+            same("resized-column", resized_column.clone(), "pass"),
+            same("unclipped-column", scripted(&crate::findings::flex_relayout::unclipped_column()), "pass"),
+            Seed {
+                edit: Some(("'70px'", "'24px'")),
+                ..same("stale-column-height", resized_column.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some((r#"Two</li><li style="display:list-item;"#, r#"Two</li><li style="display:block;"#)),
+                ..same("lost-list-marker", resized_column.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("padding-left:40px;", "padding-left:0px;")),
+                ..same("lost-list-indent", resized_column, "reading-differs")
+            },
             same("subgrid-at-load", subgrid, "pass"),
             same("absolute-grid-area", area.clone(), "pass"),
             Seed {
                 edit: Some(("grid-column-end:1;", "grid-column-end:auto;")),
                 ..same("lost-grid-end", area, "reading-differs")
+            },
+            same("legacy-text-align", legacy.clone(), "pass"),
+            Seed {
+                edit: Some(("text-align:-webkit-center;", "text-align:center;")),
+                ..same("lost-block-alignment", legacy, "reading-differs")
             },
             same("absolute-grid-alignment", aligned.clone(), "pass"),
             Seed {
@@ -351,6 +525,22 @@ mod seeds {
                 edit: Some(("host.removeChild(item);", "")),
                 ..same("retained-grid-item", empty_grid, "reading-differs")
             },
+            same("skipped-contents", simple("", crate::findings::containment::HIDDEN), "pass"),
+            Seed {
+                edit: Some(("content-visibility:hidden;", "contain:size;")),
+                ..same(
+                    "laid-out-contents",
+                    simple("", r#"<style>#t::before{content:'';display:block;width:73px;height:40px}</style>
+                        <div id="t" style="content-visibility:hidden;width:max-content;height:max-content;
+                            contain-intrinsic-size:15px" data-expected-client-width="15"></div>"#),
+                    "reading-differs",
+                )
+            },
+            same("measured-copies", copies.clone(), "pass"),
+            Seed {
+                believed: copies.replace("size:43px 27px", "size:41px 27px"),
+                ..same("changed-template-width", copies, "reading-differs")
+            },
             same("select-rows", lists.clone(), "pass"),
             Seed {
                 edit: Some(("= across;", "= across + 1;")),
@@ -361,6 +551,25 @@ mod seeds {
                 ..same("stale-select-rows", lists, "reading-differs")
             },
             same("empty-columns", simple("", crate::findings::containment::COLUMNS), "pass"),
+            same("balanced-columns", padded_columns.clone(), "pass"),
+            Seed {
+                edit: Some(("padding-top:9px;", "padding-top:0px;")),
+                ..same("detached-column-padding", padded_columns, "reading-differs")
+            },
+            same("forced-columns", forced_columns.clone(), "pass"),
+            Seed {
+                edit: Some(("column-width:auto;", "column-width:78px;")),
+                ..same("stale-column-width", forced_columns.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("break-after:column;height:6px;", "break-after:auto;height:6px;")),
+                ..same("unforced-column", forced_columns, "reading-differs")
+            },
+            same("single-column-block", single_block.clone(), "pass"),
+            Seed {
+                edit: Some(("contain:size;", "contain:none;")),
+                ..same("breakable-column", single_block, "reading-differs")
+            },
             Seed {
                 edit: Some(("column-count:3;", "column-count:2;")),
                 ..same(
@@ -520,6 +729,14 @@ mod seeds {
                     "reading-differs",
                 )
             },
+            same(
+                "shifted-reference-box",
+                simple(
+                    "",
+                    r#"<div id="t" style="position:relative"><div data-offset-x="3"></div></div>"#,
+                ),
+                "fails",
+            ),
             same(
                 "vertical-line-overflow",
                 simple(
@@ -887,9 +1104,47 @@ mod seeds {
         ]
     }
 
-    /// Each reader's example is admitted by a converter that misreads it, and
-    /// the replay refuses it: the browser computes other boxes for the
-    /// converter's reading, drops a declaration of it, or fails the original.
+    fn digit_pages() -> Vec<String> {
+        let mut pages: Vec<(i32, String)> = Vec::new();
+        for size in (6..=64).rev() {
+            let mut check = |text: &str, width: i32, offer: &str, lines| {
+                let block = lines * size;
+                let html = format!(
+                    r#"<div class="digits" style="font:{size}px/1 serif;width:{offer};overflow-wrap:anywhere"
+                       data-expected-width="{width}" data-expected-height="{block}">{text}</div>"#
+                );
+                // Smaller runs fill gaps left by taller ones. Body margins
+                // leave 584 px per page in the pinned viewport.
+                if let Some((height, body)) = pages.iter_mut().find(|(h, _)| h + block <= 584) {
+                    *height += block;
+                    body.push_str(&html);
+                } else {
+                    pages.push((block, html));
+                }
+            };
+            let digits = "0123456789";
+            for offer in ["10ch", "max-content"] {
+                check(digits, size * 5, offer, 1);
+            }
+            // A line can exceed its offer by one layout unit. Pair each
+            // digit with zero so two different advances cannot cancel.
+            for (units, lines) in [(1, 1), (2, 2)] {
+                let delta = exact_layout::LayoutUnit::from_raw(units).to_f64();
+                let offer = |width| format!("{}px", f64::from(width) - delta);
+                check(digits, size * 5, &offer(size * 5), lines);
+                for digit in digits.chars() {
+                    check(&format!("0{digit}"), size, &offer(size), lines);
+                }
+            }
+        }
+        pages
+            .into_iter()
+            .map(|(_, body)| page("", "", &body, "checkLayout('.digits')"))
+            .collect()
+    }
+
+    /// A bad reading must change the browser's boxes, drop a declaration
+    /// or fail the original. Positive controls must also match in layout.
     #[test]
     #[ignore = "requires the pinned checkout in EXACT_WPT_DIR and EXACT_WPT_BROWSER"]
     fn seeded_reading_replay_refuses_each_misreading() {
@@ -897,16 +1152,47 @@ mod seeds {
         let verified = input::load().unwrap_or_else(|reason| panic!("{reason}"));
         let mut files: Files = verified
             .into_iter()
-            .filter(|(path, _)| path.starts_with("resources/") || path.starts_with("fonts/"))
+            .filter(|(path, _)| {
+                path.starts_with("resources/")
+                    || path.starts_with("fonts/")
+                    || matches!(path.as_str(), WIDE | SQUARE | ANCHOR_HELPER)
+            })
             .collect();
         let face = files["fonts/Ahem.ttf"].clone();
         let font = Font::read(Some(&face)).unwrap();
+        let anchor = anchor_page();
+        let helper = format!(r#"<script src="/{ANCHOR_HELPER}"></script>"#);
+        for source in [
+            anchor.replace(&helper, ""),
+            anchor
+                .replace(&helper, "")
+                .replace(HARNESS, &format!("{helper}{HARNESS}")),
+            anchor.replace("('#t')", "('#t');checkLayout('#t')"),
+            anchor.replace("('#t')", "('#t',false)"),
+            anchor.replace("('#t')", "(checkLayout('#t'))"),
+            anchor.replace("<body", "<body id=\"CHECK_LAYOUT_DELAY\""),
+            anchor.replacen("<div ", "<div id=\"checkLayoutForAnchorPos\" ", 1),
+            anchor.replace("<body", "<script></script><body"),
+        ] {
+            let run = evaluate(&source, "fixture.html", &files, &font, |_| true);
+            assert!(
+                matches!(run.outcome, Outcome::Unsupported(_)),
+                "{source}: {:?}",
+                run.outcome
+            );
+        }
         let mut pages = Vec::new();
         let mut expected = "file\tbrowser\tharness-tests\tcalls\n".to_owned();
         for seed in seeds() {
             let path = format!("css/exact-seed/{}.html", seed.name);
             let run = evaluate(&seed.believed, &path, &files, &font, |_| true);
-            assert!(run.outcome.state() <= 1, "{}: {:?}", seed.name, run.outcome);
+            assert!(
+                matches!(run.outcome, Outcome::Matched)
+                    || seed.status != "pass" && matches!(run.outcome, Outcome::Differs(_)),
+                "{}: {:?}",
+                seed.name,
+                run.outcome
+            );
             let mut html = run.html.unwrap();
             if let Some((from, to)) = seed.edit {
                 assert_eq!(html.matches(from).count(), 1, "{}: edit anchor", seed.name);
@@ -919,6 +1205,20 @@ mod seeds {
             expected.push_str(&format!("{path}\t{}\t{tests}\t{calls}\n", seed.status));
             files.insert(path.clone(), seed.original.into_bytes());
             pages.push((path, html, run.check_ahem_at_load));
+        }
+        for (i, original) in digit_pages().into_iter().enumerate() {
+            let path = format!("css/exact-seed/digits-{i}.html");
+            let run = evaluate(&original, &path, &files, &font, |_| true);
+            assert!(
+                matches!(run.outcome, Outcome::Matched),
+                "{path}: {:?}",
+                run.outcome
+            );
+            let tests = run.reading.harness_tests;
+            assert_eq!(run.reading.expectations, 2 * tests, "{path}");
+            expected.push_str(&format!("{path}\tpass\t{tests}\t1\n"));
+            files.insert(path.clone(), original.into_bytes());
+            pages.push((path, run.html.unwrap(), run.check_ahem_at_load));
         }
         let pages: Vec<_> = pages
             .iter()

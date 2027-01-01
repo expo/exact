@@ -26,10 +26,10 @@ pub enum Step {
         ticket: usize,
     },
 }
-fn press(id: &str) -> Step {
+pub(super) fn press(id: &str) -> Step {
     Step::Press { id: id.into() }
 }
-fn reply(ticket: usize, reply: Json) -> Step {
+pub(super) fn reply(ticket: usize, reply: Json) -> Step {
     Step::Reply { ticket, reply }
 }
 fn rows(rows: &[(&str, &str)]) -> Json {
@@ -39,7 +39,7 @@ fn rows(rows: &[(&str, &str)]) -> Json {
         .collect();
     json!({"status":200,"body":serde_json::to_string(&rows).unwrap()})
 }
-fn body(body: &str) -> Json {
+pub(super) fn body(body: &str) -> Json {
     json!({"status":200,"body":body})
 }
 
@@ -717,7 +717,7 @@ pub fn pages(case: &Case, temp: &std::path::Path) -> Result<(Vec<u8>, String, St
     let mut html = vec![];
     for development in [true, false] {
         let out = temp.join(format!("{}-{development}", case.name));
-        let mut options = crate::support::options(&app, &out);
+        let mut options = super::support::options(&app, &out);
         options.development = development;
         let result = exact_static_web::build(&options);
         if result.exit_code != 0 {
@@ -740,11 +740,7 @@ pub struct Difference {
     pub cases: &'static [&'static str],
     pub sentence: &'static str,
 }
-pub const DIFFERENCES: &[Difference] = &[Difference {
-    class: "shape-message",
-    cases: &["mutation-wrong-shape"],
-    sentence: "A mutation page says `expected string, got number`; the engine says `expected a string, got a number`; the wording costs 34 Brotli bytes on saves.",
-}];
+pub const DIFFERENCES: &[Difference] = &[];
 pub fn awaited(case: &str) -> Option<&'static Difference> {
     DIFFERENCES.iter().find(|d| d.cases.contains(&case))
 }

@@ -23,15 +23,9 @@ component App:
     // in the shared list, which would admit the home query on the item route.
     spec.shared_queries.clear();
     // Exercise two destination parameters bound to the same source capture.
-    spec.redirects.push(StaticRedirect {
-        from_pattern: "/legacy/:oldId".into(),
-        to_route: "item".into(),
-        param_map: vec![
-            ("id".into(), "oldId".into()),
-            ("offset".into(), "oldId".into()),
-        ],
-        status: 308,
-    });
+    let captures = [["id", "oldId"], ["offset", "oldId"]];
+    let redirect = json!([["legacy", ":oldId"], "item", captures, 308]);
+    spec.redirects.push(redirect);
     spec
 }
 
@@ -89,7 +83,8 @@ fn resolve_rich_url(
 #[test]
 fn browser_urls_keep_pluses_distinct_from_encoded_spaces() {
     let mut spec = rich_codec_spec();
-    spec.routes[0].types.remove("tab").unwrap();
+    let types = spec.routes[0].row["types"].as_object_mut().unwrap();
+    types.remove("tab").unwrap();
     let raw = "/?tab=a+b%2Bc%20d";
     let result = eval_js_codec(&emit_codec(&spec), &[(raw, true), (raw, false)]);
     assert_eq!(result[0]["url"], "/?tab=a%2Bb%2Bc%20d");
@@ -112,14 +107,7 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(cases).unwrap(),
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "bun failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("json output from bun")
+    serde_json::from_slice(&crate::tests::run_js(&script)).expect("json output from bun")
 }
 
 #[test]
@@ -145,6 +133,9 @@ fn compiled_codec_matches_location_for_fragments_typed_params_scoped_queries_and
         ("/?tab=bad", false),
         ("/items/1/2?tab=Open", false),
         ("/items/1/2?tab=Open", true),
+        ("/items/1/2?_gl=1*a&mode=Read&_=%ZZ&_ga&_contextual=1", true),
+        ("/items/1/2?_context=%2F", true),
+        ("/items/1/2?_outlet.side=%2F", true),
         ("/legacy/99?mode=Read#jump", false),
         ("/legacy/notanumber", false),
         ("/admin/users?role=Staff#row-1", false),
@@ -168,6 +159,16 @@ fn compiled_codec_matches_location_for_fragments_typed_params_scoped_queries_and
                 assert_eq!(
                     js_res["route"],
                     expected.location.destination().route(),
+                    "raw={raw}"
+                );
+                let route = spec
+                    .routes
+                    .iter()
+                    .find(|r| r.name == expected.location.destination().route())
+                    .unwrap();
+                assert_eq!(
+                    js_res["params"].as_object().unwrap().len(),
+                    route.path_params().count(),
                     "raw={raw}"
                 );
                 let (url, fragment) = expected.url.split_once('#').unwrap_or((&expected.url, ""));
@@ -242,269 +243,12 @@ s0 = true;
 if (routeAdmit(page) !== page) throw Error('admit');
 "#
         );
-        let result = crate::tests::bun::run(&script);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        crate::tests::run_js(&script);
     }
 }
 
-#[test]
-fn compiled_plan_codec_and_session_verbs_execute_typed_params_redirects_guards_reset_and_replace() {
-    let src = r#"
-enum SortOrder = Relevance | Newest
-
-routes nav:
-  notes "/" NotesList:
-    newNote "/notes/new" modal NewNote
-    note "/notes/:id: uint" ?edit: bool = false & sort: SortOrder = Relevance & rev: string = "" identity NoteDetail:
-      when signedIn && !locked else redirect login
-  login "/login" ?next: string = "" Login
-  redirect "/n/:id: uint" -> note status = 301
-  notfound NotFound
-
-component App:
-  state signedIn = true
-  state locked = false
-  action openNote(n: number):
-    nav = push(nav, path("note", n))
-  action swapNote(n: number):
-    nav = replace(nav, path("note", n))
-  action signOut:
-    signedIn = false
-    nav = reset(nav, "/login")
-  view:
-    main:
-      outlet
-
-component NotesList:
-  view:
-    text "Notes"
-
-component NewNote:
-  view:
-    text "New"
-
-component NoteDetail:
-  props:
-    id: number
-    edit: bool
-    sort: string
-    rev: string
-  view:
-    text `${id}`
-
-component Login:
-  view:
-    text "Login"
-
-component NotFound:
-  view:
-    text "404"
-"#;
-
-    let compiled = contract::compile(src).expect("declarative routes compile");
-    let plan = Plan::new(&compiled);
-    let spec = CodecSpec::from_plan(&plan);
-    assert!(spec.has_typed_params());
-    assert!(spec.has_route_scoped_queries());
-    assert_eq!(spec.redirects.len(), 1);
-    assert_eq!(plan.route_guards.len(), 1);
-    assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
-
-    let codec_js = emit_for_plan(&plan);
-    let reached = crate::resource::slots(&plan);
-    let guards_js = emit_guards(&plan, reached).expect("emit_guards");
-    let signed_in_idx = plan
-        .slots
-        .iter()
-        .position(|s| plan.str(s.name) == "signedIn")
-        .expect("signedIn slot") as u32;
-    let signed_in_var = reached
-        .iter()
-        .position(|id| *id == signed_in_idx)
-        .expect("signedIn in reached slots");
-
-    let locked_idx = plan
-        .slots
-        .iter()
-        .position(|s| plan.str(s.name) == "locked")
-        .expect("locked slot") as u32;
-    let locked_var = reached
-        .iter()
-        .position(|id| *id == locked_idx)
-        .expect("locked in reached slots");
-
-    // 1. Verify routeURL stays 100% pure over (Table, URL), while routeAdmit enforces
-    //    compiled compound predicate bytecode (`signedIn and not locked`) after slot declarations
-    //    with `?next=` forwarding.
-    let guard_script = format!(
-        r#"{codec_js}
-let s{signed_in_var} = false;
-let s{locked_var} = false;
-{guards_js}
-const pureWhenSignedOut = routeURL('/notes/42#sec');
-const blocked = routeAdmit(routeURL('/notes/42#sec'));
-const blockedRedir = routeAdmit(routeURL('/n/42#sec'));
-s{signed_in_var} = true;
-s{locked_var} = true;
-const blockedLocked = routeAdmit(routeURL('/notes/42#sec'));
-s{locked_var} = false;
-const allowed = routeAdmit(routeURL('/notes/42?edit=true&sort=Newest&rev=v1#sec'));
-const literalNew = routeAdmit(routeURL('/notes/new'));
-const redirAllowed = routeAdmit(routeURL('/n/42#sec'));
-let badOverflow = null;
-try {{ routeURL('/notes/9007199254740992'); }} catch (e) {{ badOverflow = e.reason; }}
-let badEnum = null;
-try {{ routeURL('/notes/42?sort=Invalid'); }} catch (e) {{ badEnum = e.reason; }}
-console.log(JSON.stringify({{
-  pureWhenSignedOut: {{ route: pureWhenSignedOut.row.name, url: pureWhenSignedOut.url, fragment: pureWhenSignedOut.fragment }},
-  blocked: {{ route: blocked.row.name, url: blocked.url, redirected: !!blocked.redirected, status: blocked.status, fragment: blocked.fragment }},
-  blockedLocked: {{ route: blockedLocked.row.name, url: blockedLocked.url, redirected: !!blockedLocked.redirected }},
-  blockedRedir: {{ route: blockedRedir.row.name, url: blockedRedir.url, redirected: !!blockedRedir.redirected }},
-  allowed: {{ route: allowed.row.name, url: allowed.url, redirected: !!allowed.redirected, fragment: allowed.fragment }},
-  literalNew: {{ route: literalNew.row.name, url: literalNew.url }},
-  redirAllowed: {{ route: redirAllowed.row.name, url: redirAllowed.url, redirected: !!redirAllowed.redirected, status: redirAllowed.status, fragment: redirAllowed.fragment }},
-  badOverflow,
-  badEnum,
-}}));
-"#
-    );
-    let output = crate::tests::bun::run(&guard_script);
-    assert!(
-        output.status.success(),
-        "bun failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let res: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(res["pureWhenSignedOut"]["route"], "note");
-    assert_eq!(res["pureWhenSignedOut"]["url"], "/notes/42");
-    assert_eq!(res["blocked"]["route"], "login");
-    assert_eq!(res["blocked"]["url"], "/login?next=%2Fnotes%2F42%23sec");
-    assert_eq!(res["blocked"]["redirected"], true);
-    assert_eq!(res["blocked"]["fragment"], "");
-    assert_eq!(res["blockedLocked"]["route"], "login");
-    assert_eq!(
-        res["blockedLocked"]["url"],
-        "/login?next=%2Fnotes%2F42%23sec"
-    );
-    assert_eq!(res["blockedLocked"]["redirected"], true);
-    assert_eq!(res["blockedRedir"]["route"], "login");
-    assert_eq!(res["allowed"]["route"], "note");
-    assert_eq!(res["allowed"]["fragment"], "sec");
-    assert_eq!(res["literalNew"]["route"], "newNote");
-    assert_eq!(res["redirAllowed"]["route"], "note");
-    assert_eq!(res["redirAllowed"]["url"], "/notes/42");
-    assert_eq!(res["redirAllowed"]["redirected"], true);
-    assert_eq!(res["redirAllowed"]["status"], 301);
-    assert_eq!(res["redirAllowed"]["fragment"], "sec");
-    assert_eq!(res["badOverflow"], "Type");
-    assert_eq!(res["badEnum"], "Type");
-
-    // 2. Verify emitted routeMove entity-aware `replace` (VisitId minted on path or identity-query
-    //    change, preserved on ordinary query/fragment update) and `reset` (clears stacks and mints
-    //    strictly fresh VisitIds above prior `next`).
-    let session_js = crate::routes::session(
-        &plan,
-        crate::routes::Session {
-            deferred_local: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    // Extract routeMove & helpers by running in a tiny stubbed environment.
-    let session_script = format!(
-        r#"((pathname) => {{
-{codec_js}
-const r = {{ isConnected: false, querySelector: () => null,
-  set textContent(text) {{ throw Error('session refused the initial URL: '+text); }}
-}};
-globalThis.navigation = {{
-  currentEntry: {{ key: 'k0', index: 0, getState: () => ({{}}) }},
-  entries: () => [],
-  updateCurrentEntry() {{}},
-  addEventListener() {{}},
-}};
-const location = {{ pathname, search: '', hash: '', origin: 'http://localhost' }};
-const history = {{ pushState() {{}}, replaceState() {{}} }};
-const addEventListener = () => {{}};
-const routeRetire = () => {{}};
-const turn = fn => fn();
-{session_js}
-let s{signed_in_var} = false;
-let s{locked_var} = false;
-{guards_js}
-routeGuardEnforce();
-if(pathname==='/notes/1'){{
-  if(routeTop()[1]!=='login'||routeTop()[2]!=='/login?next=%2Fnotes%2F1')
-    throw Error('signed-out initial URL did not redirect: '+JSON.stringify(routeTop()));
-  return;
-}}
-if(routeTop()[1]!=='notes')throw Error('a guarded detail prevented opening the root');
-if(routeMove('open',nav,'/notes/1').stack.at(-1)[1]!=='login')throw Error('signed-out visit admitted');
-s{signed_in_var} = true;
-let st = routeMove('open', nav, '/notes/1?edit=false&rev=a#h1');
-const v1 = st.stack.at(-1)[0];
-const frag1 = st.stack.at(-1)[5];
-// Ordinary query + fragment update keeps VisitId!
-st = routeMove('replace', st, '/notes/1?edit=true&rev=a#h2');
-const v1Same = st.stack.at(-1)[0];
-const frag2 = st.stack.at(-1)[5];
-// Identity query change mints fresh VisitId at same depth!
-const depthBefore = st.stack.length;
-st = routeMove('replace', st, '/notes/1?edit=true&rev=b');
-const v1NewRev = st.stack.at(-1)[0];
-const depthAfterRev = st.stack.length;
-// Path param change mints fresh VisitId at same depth!
-st = routeMove('replace', st, '/notes/2?edit=true&rev=b');
-const v2 = st.stack.at(-1)[0];
-const depthAfterPath = st.stack.length;
-// Reset discards stack and mints strictly fresh VisitId above prior next!
-const nextBeforeReset = st.next;
-st = routeMove('reset', st, '/login');
-const vReset = st.stack.at(-1)[0];
-console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefore, depthAfterRev, depthAfterPath, nextBeforeReset, vReset, resetUrls: st.stack.map(e => e[2]) }}));
-}})
-"#
-    );
-    let session_script =
-        format!("const openSession = {session_script}; openSession('/notes/1'); openSession('/');");
-    let out2 = crate::tests::bun::run(&session_script);
-    assert!(
-        out2.status.success(),
-        "bun session failed: {}{}",
-        String::from_utf8_lossy(&out2.stdout),
-        String::from_utf8_lossy(&out2.stderr)
-    );
-    let sres: serde_json::Value = serde_json::from_slice(&out2.stdout).unwrap();
-    assert_eq!(sres["frag1"], "h1");
-    assert_eq!(
-        sres["v1Same"], sres["v1"],
-        "ordinary query/fragment replace must keep VisitId"
-    );
-    assert_eq!(sres["frag2"], "h2");
-    assert!(
-        sres["v1NewRev"].as_u64().unwrap() > sres["v1"].as_u64().unwrap(),
-        "identity query replace must mint fresh VisitId: {sres}"
-    );
-    assert_eq!(sres["depthAfterRev"], sres["depthBefore"]);
-    assert!(
-        sres["v2"].as_u64().unwrap() > sres["v1NewRev"].as_u64().unwrap(),
-        "path param replace must mint fresh VisitId: {sres}"
-    );
-    assert_eq!(sres["depthAfterPath"], sres["depthBefore"]);
-    assert!(
-        sres["vReset"].as_u64().unwrap() >= sres["nextBeforeReset"].as_u64().unwrap(),
-        "reset must mint VisitId >= prior next: {sres}"
-    );
-    let (reset, refusal) = exact_route::reset(plan.route_table(), Default::default(), "/login");
-    assert!(refusal.is_none());
-    let urls: Vec<_> = exact_route::stack(&reset).iter().map(|e| &e.url).collect();
-    assert_eq!(sres["resetUrls"], serde_json::json!(urls));
-}
+#[path = "session_verbs_tests.rs"]
+mod session_verbs;
 
 #[test]
 fn tabs_without_query_keys_encode_just_the_checked_context() {
@@ -519,7 +263,7 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         ("/items/7", false),
         ("/items/7?_context=%2F", false),
         ("/items/7?_context=%2Fother#part", false),
-        ("/items/7?extra=1&_context=%2Fother", true),
+        ("/items/7?_gl=1&_ga&_context=%2Fother", true),
         ("/items/7?extra=1", false),
         ("/items/7?id=8", false),
         ("/items/7?_context=%2F&_context=%2Fother", false),
@@ -558,6 +302,53 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         assert_eq!(entry[0]["url"], "/saved?_context=%2Fother");
         assert!(!js.contains("const qPairs="));
     }
+}
+
+#[test]
+fn escaped_redirects_agree_between_location_and_the_browser() {
+    let source = r#"routes nav
+  home "/"
+  studio "/a%20b/studio"
+  item "/é/:id"
+  redirect "/old%20page" -> studio
+  redirect "/%61rchive/:id" -> item
+  redirect "/%3Aid/x" -> home
+component App
+  view
+    text top(nav).url
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let cases = [
+        ("/old%20page", "/a%20b/studio"),
+        ("/%6fld%20page", "/a%20b/studio"),
+        ("/archive/x%20y", "/%C3%A9/x%20y"),
+        ("/%c3%a9/1", "/%C3%A9/1"),
+    ];
+    let raw: Vec<_> = cases.iter().map(|(raw, _)| (*raw, false)).collect();
+    let results = eval_js_codec(&emit_for_plan(&plan), &raw);
+    for ((raw, expected), browser) in cases.iter().zip(results) {
+        assert_eq!(crate::routes::address(&plan, raw).unwrap(), *expected);
+        assert_eq!(browser["url"], *expected, "{raw}: {browser}");
+    }
+    // An escaped colon is text. It does not make this source match every first segment.
+    assert!(crate::routes::address(&plan, "/other/x").is_err());
+    let other = eval_js_codec(&emit_for_plan(&plan), &[("/other/x", false)]);
+    assert_eq!(other[0]["reason"], "UnknownRoute");
+    // A table of plain literals carries no code for escapes.
+    let plain = contract::compile(
+        &source
+            .replace("%20", "")
+            .replace("%61", "a")
+            .replace("%3A", "")
+            .replace('é', "e"),
+    )
+    .unwrap();
+    let js = emit_for_plan(&Plan::new(&plain));
+    assert!(
+        js.contains("target.parts.map(tp=>") && !js.contains("literals"),
+        "{js}"
+    );
 }
 
 #[test]
@@ -600,14 +391,8 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(&cases).unwrap()
     );
-    let out = crate::tests::bun::run(&script);
-    assert!(
-        out.status.success(),
-        "bun difftest failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let js_results: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let js_results: Vec<serde_json::Value> =
+        serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
     for (raw, js_res) in cases.iter().zip(&js_results) {
         let rust_res = crate::routes::address(&plan, raw);
         match (rust_res, js_res.get("ok").and_then(|v| v.as_str())) {
@@ -753,12 +538,7 @@ const edits = [];
 "#
         ));
     }
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -810,7 +590,6 @@ globalThis.location = {{ pathname: '/', search: '', hash: '', href: 'https://exa
 globalThis.history = {{ get state() {{ return hState; }}, pushState(s, _, u) {{ hState = s; }}, replaceState(s, _, u) {{ hState = s; }} }};
 globalThis.document = {{ activeElement: null }};
 globalThis.addEventListener = () => {{}};
-globalThis.crypto = {{ randomUUID: () => 'u1' }};
 const r = {{ textContent: '', dataset: {{}} }};
 const routeRetire = () => {{}};
 const routeAdmit = d => d;
@@ -848,14 +627,7 @@ console.log(JSON.stringify({{
 }}));
 }})();"#,
     );
-    let out = crate::tests::bun::run(&script);
-    assert!(
-        out.status.success(),
-        "bun fallback test failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let res: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let res: serde_json::Value = serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
     assert_eq!(res["bootUrl"], "/login");
     assert_eq!(res["genBefore"], "0");
     assert_eq!(res["staged"], serde_json::json!(["0", false]));
@@ -878,7 +650,7 @@ console.log(JSON.stringify({{
 fn numbered_queries_preserve_values_and_keep_other_names_closed() {
     let mut spec = rich_codec_spec();
     spec.shared_queries.push("tag".into());
-    spec.numbered_queries.push("tag".into());
+    spec.options.numbered_queries.push("tag".into());
     let js = emit_codec(&spec);
     let cases = [
         ("/?tag-327=%26&tag-1=one", true),
@@ -897,40 +669,47 @@ fn numbered_queries_preserve_values_and_keep_other_names_closed() {
 
 #[test]
 fn reserved_literal_refuses_a_captured_destination_with_the_same_path() {
-    let compiled = contract::compile(
+    for (query, rows) in [
+        ("", ""),
+        (
+            " ?tab: string",
+            "  order \"/orders/:number: uint\"\n  redirect \"/old\" -> home\n",
+        ),
+    ] {
+        refuses_the_reserved_destination(query, rows);
+    }
+}
+
+fn refuses_the_reserved_destination(query: &str, rows: &str) {
+    let compiled = contract::compile(&format!(
         r#"routes nav:
   home "/"
     create "/items/new"
-    item "/items/:id"
-component App:
+    item "/items/:id"{query}
+{rows}component App:
   view:
     text top(nav).name
-"#,
-    )
+"#
+    ))
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     let mut js = emit_for_plan(&plan);
     js.push_str(
         r#"
 const item=routeRows.find(row=>row.name==='item');
 if(routeURL('/items/%6Eew').row.name!=='create')throw Error('lost literal');
-if(routeURL(routePathname(item,{id:'newer'})).row!==item)throw Error('lost capture');
+if(routeURL(routePathname(item,{id:'newer'})+'?tab=a'.repeat(item.req?1:0)).row!==item)throw Error('lost capture');
 let refused;
 try{routePathname(item,{id:'new'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadowed destination');
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
-fn reserved_literal_precedence_is_opt_in_and_both_codecs_agree_on_back() {
+fn reserved_literals_agree_on_back_in_both_codecs() {
     let compiled = contract::compile(
         r#"routes nav:
   home "/"
@@ -944,23 +723,15 @@ component App:
     )
     .unwrap();
 
-    // Without web_routes.reserved_literals, literal-over-capture overlap is refused.
-    let plain_plan = Plan::new(&compiled);
-    let plain_params = super::super::location_params(&plain_plan);
-    let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
-    assert!(exact_location::Routes::new(&plain_rows).is_err());
-    assert!(!CodecSpec::from_plan(&plain_plan).reserve_literals);
-    assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
-
-    // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
+    // The literal wins its exact URL, the shadowed capture
     // cannot generate that URL, and both Rust and browser codecs agree on Back (omitting the
     // shadowed ancestor for /items/new/edit while keeping it for /items/newer/edit).
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
-    assert!(CodecSpec::from_plan(&plan).reserve_literals);
+    read_options(&mut plan, &json!({})).unwrap();
+    assert!(CodecSpec::from_plan(&plan).options.reserve_literals);
     let params = super::super::location_params(&plan);
     let rows = super::super::location_rows(&plan, &params);
-    let table = exact_location::Routes::with_reserved_literals(&rows, []).unwrap();
+    let table = exact_location::Routes::new(&rows).unwrap();
 
     assert_eq!(
         table.open("/items/new").unwrap().destination().route(),
@@ -1035,13 +806,7 @@ console.log(JSON.stringify({
 }));
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let parsed: Json = serde_json::from_slice(&output.stdout).unwrap();
+    let parsed: Json = serde_json::from_slice(&crate::tests::run_js(&js)).unwrap();
     let to_pairs = |key: &str| -> Vec<(String, String)> {
         parsed[key]
             .as_array()
@@ -1069,7 +834,7 @@ component App:
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     let literal = "/shop/bookmarks";
     let capture = "/shop/figures";
     let other_tab = "/shop/figures?_context=%2F";
@@ -1098,12 +863,7 @@ try{routePathname(category,{category:'bookmarks'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('shadowed destination');
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
@@ -1113,9 +873,7 @@ fn all_workspace_tables_agree_on_canonical_paths() {
 
 pub(in crate::routes) fn check_workspace_tables(exhaustive: bool) {
     use super::super::{documents, href, location_params, location_rows};
-    use exact_location::{
-        check_path_patterns, check_reserved_path_patterns, Parameter, PathPattern, Routes,
-    };
+    use exact_location::{check_path_patterns, Parameter, PathPattern, Routes};
     let mut compiled = contract::compile(
         r#"routes nav:
   root "/"
@@ -1239,12 +997,12 @@ async function check(patterns,rows,open,construct,cases){
             .map(|i| rows[i].clone())
             .collect();
         let mut plan = Plan::new(&compiled);
-        read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+        read_options(&mut plan, &json!({})).unwrap();
         let params = location_params(&plan);
         let routes = location_rows(&plan, &params);
         // All matches of a URL must be strictly ordered by their
         // capture bits. Reversals and equal shapes seed bad tables.
-        let table = Routes::with_reserved_literals(&routes, []);
+        let table = Routes::new(&routes);
         let mut valid = true;
         let mut disjoint = true;
         let mut cases = Vec::new();
@@ -1302,10 +1060,13 @@ async function check(patterns,rows,open,construct,cases){
                 params: r.params,
             })
             .collect();
-        assert_eq!(check_reserved_path_patterns(&patterns).is_ok(), valid);
-        assert_eq!(check_path_patterns(&patterns).is_ok(), disjoint);
+        let shared = check_path_patterns(&patterns).ok();
+        assert_eq!(shared, valid.then_some(!disjoint), "{routes:?}");
         assert_eq!(table.is_ok(), valid, "{routes:?}");
-        assert_eq!(Routes::new(&routes).is_ok(), disjoint);
+        assert_eq!(
+            plan.facts.route_options.reserve_literals,
+            valid && !disjoint
+        );
         if let Ok(table) = table {
             accepted += 1;
             // The publication index receives build samples and resolved links.
@@ -1337,12 +1098,7 @@ async function check(patterns,rows,open,construct,cases){
             json!(cases)
         ));
     }
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
     println!(
         "{accepted} accepted and {refused} refused tables, {} paths each",
         urls.len()
@@ -1365,7 +1121,7 @@ component App:
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     let mut js = emit_for_plan(&plan);
     js.push_str(
         r#"
@@ -1393,5 +1149,96 @@ if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('sh
             assert!(href.is_err(), "{url}");
             assert_eq!(result["reason"], "UnknownRoute", "{url}");
         }
+    }
+}
+
+/// An address that one router builds opens the same route in the other: a literal with a dot, a
+/// listed page over an open pattern, and patterns that only a type separates.
+#[test]
+fn an_address_opens_one_route_in_the_native_and_the_browser_router() {
+    // The rows, the addresses with their owners, and a value that belongs to an earlier row.
+    let tables = [
+        (
+            r#"text "/a.txt"
+  slug "/:slug"
+  fresh "/new/:tab"
+  number "/:id: uint/x""#,
+            &[
+                ("/a.txt", "text"),
+                ("/b.txt", "slug"),
+                ("/new/x", "fresh"),
+                ("/7/x", "number"),
+            ][..],
+            ("slug", json!({"slug": "a.txt"})),
+        ),
+        (
+            r#"guide "/items/:slug" render=build pages=["intro"]
+  item "/items/:id""#,
+            &[("/items/intro", "guide"), ("/items/other", "item")],
+            ("item", json!({"id": "intro"})),
+        ),
+    ];
+    for (rows, cases, (route, taken)) in tables {
+        let compiled = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  {rows}
+component App:
+  view:
+    text top(nav).name
+"#
+        ))
+        .unwrap();
+        let mut plan = Plan::new(&compiled);
+        read_options(&mut plan, &json!({})).unwrap();
+        let native = exact_core_route::route_table(&plan);
+        let mut js = emit_for_plan(&plan);
+        js.push_str(&format!(
+            r#"
+const row=name=>routeRows.find(row=>row.name===name);
+for(const [url,name] of {}){{
+  const {{params}}=routeURL(url),built=routePathname(row(name),params);
+  if(built!==url)throw Error(`${{name}} built ${{built}}, not ${{url}}`);
+}}
+let refused;
+try{{routePathname(row('{route}'),{taken});}}catch(error){{refused=error.reason;}}
+if(refused!=='UnknownRoute')throw Error('{route} took an address of another route');
+"#,
+            json!(cases)
+        ));
+        let results = eval_js_codec(&js, &cases.iter().map(|c| (c.0, false)).collect::<Vec<_>>());
+        for ((url, route), result) in cases.iter().zip(results) {
+            assert_eq!(result["route"], *route, "{url}");
+            assert_eq!(native.matches(url).unwrap().name, *route, "{url}");
+        }
+    }
+}
+
+/// A route of numbers beside a list of words builds no page of the list, so its codec keeps the
+/// plain formatter.
+#[test]
+fn only_a_listed_page_that_a_type_admits_reserves_an_address() {
+    for (pages, reserves) in [
+        (r#""intro", "help""#, false),
+        (r#""intro", "01""#, false),
+        (r#""intro", "7""#, true),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  guide "/items/:slug" render=build pages=[{pages}]
+  item "/items/:id: uint"
+component App:
+  view:
+    text top(nav).name
+"#
+        ))
+        .unwrap();
+        let mut plan = Plan::new(&compiled);
+        read_options(&mut plan, &json!({})).unwrap();
+        assert_eq!(
+            plan.facts.route_options.reserve_literals, reserves,
+            "{pages}"
+        );
     }
 }

@@ -1,0 +1,52 @@
+[package]
+name = "exact-library-kotlin-fixture"
+description = "The small app library in Kotlin over JNI (LLP 1279, step 1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[[test]]
+name = "kotlin"
+path = "tests/kotlin.rs"
+
+[[test]]
+name = "ibex_then_jvm"
+path = "tests/ibex_then_jvm.rs"
+
+[[test]]
+name = "jvm_then_ibex"
+path = "tests/jvm_then_ibex.rs"
+
+[[test]]
+name = "android_bundle"
+path = "tests/android_bundle.rs"
+
+[[test]]
+name = "jni_shim"
+path = "tests/jni_shim.rs"
+
+[dependencies]
+exact-library-abi = { path = "../../abi" }
+
+[build-dependencies]
+cc = "1.1"
+
+[dev-dependencies]
+exact-app = { path = "../../sdk" }
+exact-engine-api = { path = "../../../engine/api" }
+exact-js-value = { path = "../../../js/value" }
+exact-library-carrier = { path = "../../carrier" }
+exact-library-fixtures = { path = "../../fixtures" }
+exact-library-session = { path = "../../session" }
+exact-plan = { path = "../../../plan" }
+ibex-compile.workspace = true
+ibex-seam.workspace = true
+ibex-value.workspace = true
+ibex-vm.workspace = true
+libc = "0.2"

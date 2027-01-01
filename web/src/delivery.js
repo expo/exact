@@ -149,38 +149,21 @@ async function verifyThreshold(payload, sigs, role, roleName) {
   throw new Error(`${roleName}: signature threshold not met (${verifiedIds.size}/${role.threshold})`);
 }
 
-async function parseRoleKeys(lines, cursor, thresholdKey, keysKey, allowEmpty) {
-  const readField = (expectedKey) => {
-    if (cursor.i >= lines.length) throw new Error(`root: truncated payload at ${expectedKey}`);
-    const line = lines[cursor.i++];
-    const sp = line.indexOf(' ');
-    if (sp <= 0) throw new Error(`root: malformed field at ${expectedKey}`);
-    const k = line.slice(0, sp);
-    const v = line.slice(sp + 1);
-    if (k !== expectedKey || !v) throw new Error(`root: expected ${expectedKey}`);
-    return v;
-  };
-  const threshold = parseU64(readField(thresholdKey), 'root', thresholdKey);
-  const count = parseU64(readField(keysKey), 'root', keysKey);
+async function parseRoleKeys(f, thresholdKey, keysKey, allowEmpty) {
+  const threshold = f.u64(thresholdKey);
+  const count = f.u64(keysKey);
   if (count > MAX_ROLE_KEYS) throw new Error('root: key count exceeds MAX_ROLE_KEYS');
-  if (!allowEmpty && (count === 0 || threshold === 0 || threshold > count)) {
-    throw new Error('root: invalid role threshold or empty key set');
-  }
-  if (
-    allowEmpty &&
-    ((count === 0 && threshold !== 0) || (count > 0 && (threshold === 0 || threshold > count)))
-  ) {
-    throw new Error('root: inconsistent optional role threshold');
+  if (count === 0 ? (!allowEmpty || threshold !== 0) : (threshold === 0 || threshold > count)) {
+    throw new Error(allowEmpty ? 'root: inconsistent optional role threshold' : 'root: invalid role threshold or empty key set');
   }
   const keys = new Map();
   let prevId = null;
   for (let k = 0; k < count; k++) {
-    if (cursor.i >= lines.length) throw new Error('root: truncated key list');
-    const parts = lines[cursor.i++].split(' ');
+    const line = f.next('root: truncated key list');
+    const parts = line.split(' ');
     if (parts.length !== 2) throw new Error('root: malformed key entry');
     const [keyId, pubHex] = parts;
-    const pub = hexToBytes(pubHex, 32);
-    const derived = await sha256Hex(pub);
+    const derived = await sha256Hex(hexToBytes(pubHex, 32));
     if (derived !== keyId) throw new Error('root: key_id does not match pubkey sha256');
     if (prevId !== null && keyId <= prevId) {
       throw new Error('root: keys must be strictly sorted and unique');
@@ -193,71 +176,31 @@ async function parseRoleKeys(lines, cursor, thresholdKey, keysKey, allowEmpty) {
 
 export async function parseRoot(text) {
   const { payload, sigs } = splitEnvelope(text, 'root', ROOT_LIMIT);
-  const lines = payload.split('\n');
-  const cursor = { i: 0 };
-  if (lines[cursor.i++] !== 'exact-trust-v1:root') throw new Error('root: header mismatch');
-  const field = (key) => {
-    if (cursor.i >= lines.length) throw new Error(`root: truncated at ${key}`);
-    const line = lines[cursor.i++];
-    const sp = line.indexOf(' ');
-    if (sp <= 0 || line.slice(0, sp) !== key) throw new Error(`root: expected ${key}`);
-    const val = line.slice(sp + 1);
-    if (!val) throw new Error(`root: empty ${key}`);
-    return val;
-  };
-  const domain = field('domain');
-  const channel = field('channel');
-  if (!validIdent(domain) || !validIdent(channel)) throw new Error('root: invalid domain or channel');
-  const version = parseU64(field('version'), 'root', 'version');
+  const f = metadataFields(payload, 'exact-trust-v1:root', 'root');
+  const { domain, channel } = f.owner();
+  const version = f.u64('version');
   if (version < 1) throw new Error('root: version must be >= 1');
-  const issuedAt = parseU64(field('issued_at'), 'root', 'issued_at');
-  const expiresAt = parseU64(field('expires_at'), 'root', 'expires_at');
-  if (expiresAt <= issuedAt) throw new Error('root: expires_at must exceed issued_at');
-  const freshnessRaw = field('freshness');
-  let freshness;
-  if (freshnessRaw.startsWith('automated:')) {
-    const maxAge = parseU64(freshnessRaw.slice('automated:'.length), 'root', 'freshness');
-    if (maxAge === 0 || maxAge > DEFAULT_AUTOMATED_MAX_AGE) {
-      throw new Error('root: automated freshness max_age out of bounds');
-    }
-    freshness = { kind: 'automated', maxAge };
-  } else if (freshnessRaw.startsWith('signed-head:')) {
-    const maxAge = parseU64(freshnessRaw.slice('signed-head:'.length), 'root', 'freshness');
-    if (maxAge === 0 || maxAge > MAX_SIGNED_HEAD_AGE) {
-      throw new Error('root: signed-head freshness max_age out of bounds');
-    }
-    freshness = { kind: 'signed-head', maxAge };
-  } else {
-    throw new Error('root: unknown freshness policy');
-  }
-  const maxTargetsValidity = parseU64(field('max_targets_validity'), 'root', 'max_targets_validity');
+  const { issuedAt, expiresAt } = f.window();
+  const freshnessRaw = f.field('freshness');
+  const kind = freshnessRaw.startsWith('automated:')
+    ? 'automated'
+    : freshnessRaw.startsWith('signed-head:')
+      ? 'signed-head'
+      : null;
+  if (!kind) throw new Error('root: unknown freshness policy');
+  const maxAge = parseU64(freshnessRaw.slice(kind.length + 1), 'root', 'freshness');
+  const limit = kind === 'automated' ? DEFAULT_AUTOMATED_MAX_AGE : MAX_SIGNED_HEAD_AGE;
+  if (maxAge === 0 || maxAge > limit) throw new Error(`root: ${kind} freshness max_age out of bounds`);
+  const freshness = { kind, maxAge };
+  const maxTargetsValidity = f.u64('max_targets_validity');
   if (maxTargetsValidity === 0 || maxTargetsValidity > MAX_SIGNED_HEAD_AGE) {
     throw new Error('root: max_targets_validity out of bounds');
   }
-  const rootRole = await parseRoleKeys(lines, cursor, 'root_threshold', 'root_keys', false);
-  const targetsRole = await parseRoleKeys(lines, cursor, 'targets_threshold', 'targets_keys', false);
-  const timestampRole = await parseRoleKeys(
-    lines,
-    cursor,
-    'timestamp_threshold',
-    'timestamp_keys',
-    freshness.kind === 'signed-head',
-  );
-  if (cursor.i !== lines.length) throw new Error('root: unexpected trailing field');
-  return {
-    payload,
-    sigs,
-    domain,
-    channel,
-    version,
-    issuedAt,
-    expiresAt,
-    freshness,
-    maxTargetsValidity,
-    root: rootRole,
-    targets: targetsRole,
-    timestamp: timestampRole,
-  };
+  const root = await parseRoleKeys(f, 'root_threshold', 'root_keys', false);
+  const targets = await parseRoleKeys(f, 'targets_threshold', 'targets_keys', false);
+  const timestamp = await parseRoleKeys(f, 'timestamp_threshold', 'timestamp_keys', kind === 'signed-head');
+  if (f.rest().length !== 0) throw new Error('root: unexpected trailing field');
+  return { payload, sigs, domain, channel, version, issuedAt, expiresAt, freshness, maxTargetsValidity, root, targets, timestamp };
 }
 
 async function verifyRootStep(root, nextText, now) {
@@ -279,6 +222,10 @@ function metadataFields(payload, header, role) {
   if (lines[0] !== header) throw new Error(`${role}: header mismatch`);
   let i = 1;
   return {
+    next(err) {
+      if (i >= lines.length) throw new Error(err);
+      return lines[i++];
+    },
     field(key) {
       if (i >= lines.length) throw new Error(`${role}: truncated payload at ${key}`);
       const line = lines[i++];
@@ -296,6 +243,16 @@ function metadataFields(payload, header, role) {
       hexToBytes(value, 32);
       return value;
     },
+    owner() {
+      const domain = this.field('domain'), channel = this.field('channel');
+      if (!validIdent(domain) || !validIdent(channel)) throw new Error(`${role}: invalid domain or channel`);
+      return { domain, channel };
+    },
+    window() {
+      const issuedAt = this.u64('issued_at'), expiresAt = this.u64('expires_at');
+      if (expiresAt <= issuedAt) throw new Error(`${role}: expires_at must exceed issued_at`);
+      return { issuedAt, expiresAt };
+    },
     rest() {
       return lines.slice(i);
     },
@@ -304,22 +261,14 @@ function metadataFields(payload, header, role) {
 
 export function parseTargets(payload) {
   const f = metadataFields(payload, 'exact-trust-v1:targets', 'targets');
-  const domain = f.field('domain');
-  const channel = f.field('channel');
-  if (!validIdent(domain) || !validIdent(channel)) {
-    throw new Error('targets: invalid domain or channel');
-  }
+  const { domain, channel } = f.owner();
   const sequence = f.u64('sequence');
-  const issuedAt = f.u64('issued_at');
-  const expiresAt = f.u64('expires_at');
-  if (expiresAt <= issuedAt) throw new Error('targets: expires_at must exceed issued_at');
-  const target = f.field('target');
-  const commit = f.field('commit');
+  const { issuedAt, expiresAt } = f.window();
+  const target = f.field('target'), commit = f.field('commit');
   if (!validIdent(target) || !validIdent(commit)) throw new Error('targets: invalid target or commit');
   const manifestSha256 = f.hex32('manifest_sha256');
   const manifestBytes = f.u64('manifest_bytes');
-  let core = null;
-  let qualification = null;
+  let core = null, qualification = null;
   for (const extra of f.rest()) {
     if (extra.startsWith('core_sha256 ')) {
       if (core !== null || qualification !== null) {
@@ -340,15 +289,9 @@ export function parseTargets(payload) {
 
 export function parseTimestamp(payload) {
   const f = metadataFields(payload, 'exact-trust-v1:timestamp', 'timestamp');
-  const domain = f.field('domain');
-  const channel = f.field('channel');
-  if (!validIdent(domain) || !validIdent(channel)) {
-    throw new Error('timestamp: invalid domain or channel');
-  }
+  const { domain, channel } = f.owner();
   const timestampSeq = f.u64('timestamp_seq');
-  const issuedAt = f.u64('issued_at');
-  const expiresAt = f.u64('expires_at');
-  if (expiresAt <= issuedAt) throw new Error('timestamp: expires_at must exceed issued_at');
+  const { issuedAt, expiresAt } = f.window();
   const targetsSequence = f.u64('targets_sequence');
   const targetsSha256 = f.hex32('targets_sha256');
   if (f.rest().length !== 0) throw new Error('timestamp: unexpected trailing field');
@@ -517,16 +460,8 @@ export function storageKey(domain, channel) {
   return `exact.delivery.v2:${JSON.stringify([domain, channel])}`;
 }
 
-function leaseName(domain, channel) {
-  return `exact.delivery.boot.v2:${JSON.stringify([domain, channel])}`;
-}
-
-function stateLockName(domain, channel) {
-  return `exact.delivery.state.v2:${JSON.stringify([domain, channel])}`;
-}
-
-function tabLockPrefix(domain, channel) {
-  return `exact.delivery.tab.v2:${JSON.stringify([domain, channel])}:`;
+function scopedName(kind, domain, channel, suffix = '') {
+  return `exact.delivery.${kind}.v2:${JSON.stringify([domain, channel])}${suffix}`;
 }
 
 function webLocks() {
@@ -585,7 +520,17 @@ function timestampAdvance(st, root, tsSeq, tsSha) {
   return { seq: tsSeq, sha: tsSha, keys: legacy ? null : unionKeys(base, ids) };
 }
 
-function checkTargetsFloor(st, seq, targetsSha) {
+// The range of 2^40 sequences that holds `seq`. Root version v opens range v and those below it,
+// so whoever steals a release key cannot use up the sequences of the next root. Sequences stay
+// below 2^53 here, so 8,191 root versions open one (LLP 1193 D1).
+const RANGE = 2 ** 40;
+const rangeOf = (seq) => Math.floor(seq / RANGE);
+
+// `embedded` is the floor in the app's own delivery.json. A stream that had higher sequences
+// before this rule names one there. The stored floor does not count: a stolen key can raise it.
+function checkTargetsFloor(st, seq, targetsSha, embedded) {
+  const last = Math.max(st.rootVersion, rangeOf(embedded));
+  if (rangeOf(seq) > last) throw new Error(`targets: root ${st.rootVersion} does not open sequence ${seq}`);
   if (seq < st.targetsSeqFloor) throw new Error('targets: sequence rollback refused');
   const initialized = st.targetsSeqFloor > 0 || Boolean(st.targetsSha256);
   if (initialized && seq === st.targetsSeqFloor && st.targetsSha256 !== targetsSha) {
@@ -601,6 +546,12 @@ function checkTrustSnapshot(st, root, rootText) {
 
 function decodeStored(stored) {
   return typeof stored === 'string' ? base64ToBytes(stored) : new Uint8Array(stored);
+}
+
+async function verifyBlobBytes(bytes, digestHex, expectedLen) {
+  if (bytes.length !== expectedLen) throw new Error('blob length mismatch');
+  if ((await sha256Hex(bytes)) !== digestHex) throw new Error('blob SHA-256 mismatch');
+  return bytes;
 }
 
 async function blobIntact(stored, digestHex, bytes) {
@@ -624,7 +575,7 @@ const BLOB_KEY = 'https://exact-delivery.invalid/blob/';
 
 async function cacheBlobs(domain, channel) {
   if (typeof caches === 'undefined' || typeof caches?.open !== 'function') return null;
-  const name = `exact.delivery.blobs.v2:${JSON.stringify([domain, channel])}`;
+  const name = scopedName('blobs', domain, channel);
   let cache;
   try {
     cache = await caches.open(name);
@@ -696,6 +647,20 @@ function gcBlobs(st, live, self) {
   }
 }
 
+// Drops a fallback of another range than the active release, and notes that the range alone left
+// the active one without a fallback.
+function dropOlderRange(st) {
+  if (!st.fallback || (st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) return;
+  st.fallback = null;
+  if (st.active) st.active.alone = true;
+}
+
+// The same bytes signed again in a later range are another release, so a failure does not bind it.
+function isQuarantined(st, rel) {
+  const held = st.quarantined[rel.manifest_sha256];
+  return Boolean(held) && rangeOf(held.sequence) >= rangeOf(rel.sequence);
+}
+
 function releaseView(rel) {
   return rel ? { kind: 'staged', sequence: rel.sequence, manifest_sha256: rel.manifest_sha256 } : null;
 }
@@ -720,9 +685,9 @@ export function createDeliveryClient({
 }) {
   if (typeof lock !== 'function') throw new Error('delivery needs the Web Locks API');
   const key = storageKey(bootstrap.domain, bootstrap.channel);
-  const stateLock = stateLockName(bootstrap.domain, bootstrap.channel);
+  const stateLock = scopedName('state', bootstrap.domain, bootstrap.channel);
   const locked = (fn) => lock(stateLock, fn);
-  const sessions = sessionWatch(liveTabs, tabLockPrefix(bootstrap.domain, bootstrap.channel), tabId);
+  const sessions = sessionWatch(liveTabs, scopedName('tab', bootstrap.domain, bootstrap.channel, ':'), tabId);
   const openedBlobs = cacheBlobs(bootstrap.domain, bootstrap.channel);
   // A blob the state names by `{ cached }` is read from the cache; any other is inline.
   const blobData = async (stored, digest) =>
@@ -770,15 +735,21 @@ export function createDeliveryClient({
       st.rootText = bootstrap.root_text;
       st.timestampFloorKeys = chainFloorKeys(st, timestampKeyIds(bootstrap.root_text));
     }
+    st.quarantined ??= {};
+    for (const [sha, held] of Object.entries(st.quarantined)) {
+      // An older client kept the reason alone. The release was no higher than the floor.
+      if (typeof held === 'string') st.quarantined[sha] = { reason: held, sequence: st.targetsSeqFloor || 0 };
+    }
     st.targetsSeqFloor = Math.max(st.targetsSeqFloor || 0, bootstrap.targets_seq_floor || 0);
     st.timeFloor = Math.max(st.timeFloor || 0, bootstrap.time_floor || 0);
     st.persistedSchema = Math.max(st.persistedSchema ?? 0, bootstrap.schema_version);
     st.activationEpoch ??= 0;
     st.timestampFloorKeys ??= null;
-    st.quarantined ??= {};
     st.releases ??= {};
     st.blobs ??= {};
     st.pins ??= {};
+    // A client without the rule for ranges can have kept a release of another one.
+    dropOlderRange(st);
     return st;
   }
 
@@ -813,7 +784,7 @@ export function createDeliveryClient({
   }
 
   function canUseRelease(st, rel) {
-    if (!rel || st.quarantined[rel.manifest_sha256]) return false;
+    if (!rel || isQuarantined(st, rel)) return false;
     const manifest = manifestOf(st, rel);
     if (!manifest) return false;
     try {
@@ -839,29 +810,44 @@ export function createDeliveryClient({
     return true;
   }
 
-  // A candidate reads the state as last written and never regresses it; the recovery it falls
-  // back to must be intact and read both the current and the migrated state.
-  async function chooseRecovery(st, schema) {
-    const current = st.persistedSchema;
-    checkCandidateSchema(bootstrap, schema, current);
-    for (const rel of [st.stable ? st.active : null, st.fallback]) {
-      if (rel && (await releaseIntact(st, rel)) && readsBoth(manifestOf(st, rel).schema, current, schema.writes)) {
+  async function findRecovery(st, candidates, current, writes) {
+    for (const rel of candidates) {
+      if (rel && (await releaseIntact(st, rel)) && readsBoth(manifestOf(st, rel).schema, current, writes)) {
         return rel;
       }
     }
-    if (readsBoth(embeddedSchema(bootstrap), current, schema.writes)) return null;
+    return readsBoth(embeddedSchema(bootstrap), current, writes) ? null : undefined;
+  }
+
+  // A candidate reads the state as last written and never regresses it; the recovery it falls
+  // back to must be intact and read both the current and the migrated state. A stolen key can
+  // have signed a release of another range, also the running one. The candidate never falls back
+  // to it, and is not refused for the lack of it either.
+  // Returns the fallback, null for the embedded release, or undefined when the candidate has to go
+  // without one.
+  async function chooseRecovery(st, schema, seq) {
+    const current = st.persistedSchema;
+    checkCandidateSchema(bootstrap, schema, current);
+    const sameRange = (rel) => rangeOf(rel.sequence) === rangeOf(seq);
+    const held = [st.stable ? st.active : null, st.fallback].filter(Boolean);
+    const found = await findRecovery(st, held.filter(sameRange), current, schema.writes);
+    if (found !== undefined) return found;
+    // The blobs of an older range are not checked. Nobody publishes it any more, so a blob that
+    // the browser dropped would lock the recovery release out for good.
+    const older = held.filter((rel) => !sameRange(rel));
+    if (older.some((rel) => readsBoth(manifestOf(st, rel).schema, current, schema.writes))) return undefined;
+    // An active release that failed twice and could not be replaced will not become a recovery.
+    if (st.active?.failed && !st.stable) return undefined;
+    if (await nothingRuns(st)) return undefined;
     throw new Error('install intact recovery that reads the current and migrated state');
   }
 
   // Whether the active release may migrate the state to `writes` now: its recovery is checked
-  // again, since a blob can change between staging and the launch that migrates.
+  // again, since a blob can change between staging and the launch that migrates. Only a release
+  // that staging let go without one needs none.
   async function migrationRecoverable(st, writes) {
-    const rel = st.fallback;
-    const current = st.persistedSchema;
-    if (rel && (await releaseIntact(st, rel)) && readsBoth(manifestOf(st, rel).schema, current, writes)) {
-      return true;
-    }
-    return readsBoth(embeddedSchema(bootstrap), current, writes);
+    if (st.active.alone) return true;
+    return (await findRecovery(st, [st.fallback], st.persistedSchema, writes)) !== undefined;
   }
 
   // Whether every blob of `rel` the state keeps in the cache is still there. A browser can drop
@@ -875,6 +861,13 @@ export function createDeliveryClient({
     return true;
   }
 
+  // Whether the browser dropped the blobs of the active release and nothing else can read the
+  // persisted state. Only another release gets such a page running again.
+  async function nothingRuns(st) {
+    if (!st.active || (await cachedBlobsHeld(st, st.active))) return false;
+    return !(await releaseIntact(st, st.fallback)) && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema);
+  }
+
   // Returns false, changing nothing, when no intact recovery can read the persisted state.
   // A null `reason` quarantines nothing. The caller collects blobs once this tab's pin names
   // what it now runs.
@@ -884,7 +877,7 @@ export function createDeliveryClient({
       st.fallback && st.fallback.manifest_sha256 !== release?.manifest_sha256 ? st.fallback : null;
     const fallback = candidate && (await releaseIntact(st, candidate)) ? candidate : null;
     if (!fallback && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema)) return false;
-    if (release && reason) st.quarantined[release.manifest_sha256] = reason;
+    if (release && reason) st.quarantined[release.manifest_sha256] = { reason, sequence: release.sequence };
     st.active = fallback;
     st.stable = Boolean(fallback);
     st.fallback = null;
@@ -962,6 +955,7 @@ export function createDeliveryClient({
         }
         if (ownsLease && st.active && st.abnormal >= 2 && !(await demoteActive(st, 'abnormal-exits'))) {
           st.abnormal = 0;
+          st.active.failed = true;
         }
         const writes = st.active ? manifestOf(st, st.active).schema.writes : 0;
         if (renders && writes > st.persistedSchema && !(await migrationRecoverable(st, writes))) {
@@ -1021,10 +1015,7 @@ export function createDeliveryClient({
       });
       const expectedHex = normalizeDigestHex(stored.blobDecl.sha256);
       if (stored.data === undefined) throw new Error(`missing blob ${expectedHex}`);
-      const bytes = decodeStored(stored.data);
-      if (bytes.length !== stored.blobDecl.bytes) throw new Error('blob length mismatch');
-      if ((await sha256Hex(bytes)) !== expectedHex) throw new Error('blob SHA-256 mismatch');
-      return bytes;
+      return verifyBlobBytes(decodeStored(stored.data), expectedHex, stored.blobDecl.bytes);
     },
 
     // Releases this tab's hold on its release's assets (page closed).
@@ -1236,7 +1227,7 @@ export function createDeliveryClient({
       st = await locked(async () => {
         const current = await loadState();
         checkTrustSnapshot(current, root, rootText);
-        checkTargetsFloor(current, seq, targetsSha);
+        checkTargetsFloor(current, seq, targetsSha, bootstrap.targets_seq_floor || 0);
         const tsNext = ts ? timestampAdvance(current, root, ts.timestampSeq, tsSha) : null;
         current.targetsSeqFloor = seq;
         current.targetsSha256 = targetsSha;
@@ -1256,7 +1247,8 @@ export function createDeliveryClient({
       if (manifestBytes.length !== targets.manifestBytes) throw new Error('manifest length mismatch');
       const manifestSha = await sha256Hex(manifestBytes);
       if (manifestSha !== targets.manifestSha256) throw new Error('manifest digest mismatch');
-      if (st.quarantined[manifestSha]) throw new Error('release was quarantined');
+      const result = { sequence: seq, manifest_sha256: manifestSha };
+      if (isQuarantined(st, result)) throw new Error('release was quarantined');
 
       const manifest = JSON.parse(manifestText);
       const lengths = checkManifestCompatibility(manifest, bootstrap);
@@ -1275,8 +1267,7 @@ export function createDeliveryClient({
         } else {
           throw new Error(`missing blob ${digestHex}`);
         }
-        if (bytes.length !== bytesLen) throw new Error('blob length mismatch');
-        if ((await sha256Hex(bytes)) !== digestHex) throw new Error('blob SHA-256 mismatch');
+        await verifyBlobBytes(bytes, digestHex, bytesLen);
         verifiedBlobs[digestHex] = blobStore ? bytes : bytesToBase64(bytes);
       }
       if (bundle.blobs && typeof bundle.blobs === 'object') {
@@ -1297,23 +1288,32 @@ export function createDeliveryClient({
         if (seq !== current.targetsSeqFloor || current.targetsSha256 !== targetsSha) {
           throw new Error('staged release predates newer accepted trust metadata');
         }
-        if (current.quarantined[manifestSha]) throw new Error('release was quarantined');
+        if (isQuarantined(current, result)) throw new Error('release was quarantined');
         for (const digestHex of lengths.keys()) {
           if (verifiedBlobs[digestHex] === undefined && current.blobs[digestHex] === undefined) {
             throw new Error(`blob ${digestHex} was removed during staging; retry the update`);
           }
         }
-        const result = { sequence: seq, manifest_sha256: manifestSha };
         const cached = blobStore ? Object.entries(verifiedBlobs) : [];
         for (const [digestHex, data] of Object.entries(verifiedBlobs)) {
           current.blobs[digestHex] = blobStore ? { cached: data.length } : data;
         }
         current.releases[manifestSha] = manifestText;
         if (current.active?.manifest_sha256 !== manifestSha) {
-          current.fallback = await chooseRecovery(current, manifest.schema);
-          current.active = result;
+          const recovery = await chooseRecovery(current, manifest.schema, seq);
+          current.fallback = recovery ?? null;
+          current.active = recovery === undefined ? { ...result, alone: true } : result;
           current.stable = false;
           nextActivation(current);
+        } else {
+          // These bytes keep the health that they showed. Failures and boot attempts under another
+          // range belong to its release and do not count for this one.
+          if (rangeOf(current.active.sequence) !== rangeOf(seq)) {
+            nextActivation(current);
+            delete current.active.failed;
+          }
+          current.active.sequence = seq;
+          dropOlderRange(current);
         }
         await collect(current);
         const fresh = () => {
@@ -1407,7 +1407,7 @@ export async function bootBrowserDelivery(scriptEl, { onUpdateError, lock = brow
   const locks = webLocks();
   if (locks) {
     await new Promise((resolve) => {
-      locks.request(leaseName(bootstrap.domain, bootstrap.channel), { ifAvailable: true }, (held) => {
+      locks.request(scopedName('boot', bootstrap.domain, bootstrap.channel), { ifAvailable: true }, (held) => {
         leaseHeld = held !== null;
         resolve();
         if (!held) return;

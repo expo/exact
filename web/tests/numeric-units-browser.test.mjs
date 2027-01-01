@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
+
+// macOS takes seconds over the first launch of a newly linked CLI, which the first test pays for.
+setDefaultTimeout(60_000);
 
 const root = resolve(import.meta.dir, '../..');
 const cli = process.env.EXACT_LIST_MAXIMUM_CLI ?? tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
@@ -53,6 +56,7 @@ async function visit(name, sourceCode, dev, check) {
     page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://rows.example/**', route => route.fulfill({ json: [1, 2], headers: { 'access-control-allow-origin': '*' } }));
     await page.goto(server.url.href);
     await check(page);
     expect(errors).toEqual([]);
@@ -62,7 +66,199 @@ async function visit(name, sourceCode, dev, check) {
   }
 }
 
+// The value that each length has when `points` is 12, 20 and 16.
+const lengths = [
+  ['number', 'points >= 16 ? points : 4', ['4px', '20px', '16px']],
+  ['unit', 'points >= 16 ? "1rem" : "50%"', ['50%', '1rem', '1rem']],
+  ['number-unit', 'points >= 16 ? "1rem" : points', ['12px', '1rem', '1rem']],
+  ['percent', 'points >= 16 ? "1rem" : `${points}%`', ['12%', '1rem', '1rem']],
+  ['pixels', 'points >= 16 ? "50%" : `${points}px`', ['12px', '50%', '50%']],
+  ['rem', 'points >= 16 ? `${points}rem` : "4px"', ['4px', '20rem', '16rem']],
+  ['templates', 'points >= 16 ? `${points}%` : `${points}px`', ['12px', '20%', '16%']],
+];
+
+function sample(uses) {
+  const texts = lengths.map(([id, value]) => `      text "Sample" padding-left=(${value}) testId="${id}"`).join('\n');
+  return `component App:
+  state size = 12
+  action grow:
+    size = 20
+  view:
+    column width=400:
+      button "Grow" press=grow
+${uses.map(points => `      Sample(points=${points})`).join('\n')}
+
+component Sample(points: number):
+  view:
+    column:
+${texts}
+`;
+}
+
+// `#` stands for the number: a prop of a shared body, or written out.
+const styles = [
+  ['perspective', '#'],
+  ['border-top-width', '#', 'border-top-style="solid"'],
+  ['letter-spacing', '`#px`'],
+  ['z-index', '#', 'position="relative"'],
+  ['line-height', '`#ch`'],
+  ['line-height', '`#%`'],
+  ['padding-top', '`calc(#rem + 1px)`'],
+  ['padding-top', '`calc(#vw + 1px)`'],
+  ['padding-top', '`calc(#ch + 1px)`'],
+];
+
+function numbers() {
+  const texts = (kind, number) => styles.map(([name, value, rest = '']) => {
+    const written = value.startsWith('`') ? value.replace('#', `\${${number}}`) : number;
+    return `      text "Sample" ${name}=${written} ${rest} testId="${kind}"`;
+  }).join('\n');
+  return `component App:
+  state points = 12
+  action zero:
+    points = 0
+  action invalid:
+    points = -0.5
+  view:
+    column width=400:
+      button "Zero" press=zero
+      button "Invalid" press=invalid
+      Sample(points=points, kind="live")
+      Sample(points=12, kind="other")
+${texts('twelve', '12')}
+${texts('zero', '0')}
+
+component Sample(points: number, kind: string):
+  view:
+    column:
+${texts('live', 'points').replaceAll('testId="live"', 'testId=kind')}
+`;
+}
+
+// The attribute, the property that it sets, what else the text needs, and the numbers that follow 1:
+// a valid one, one that the literal refuses, and a later valid one.
+const changing = [
+  ['opacity', 'opacity', '', '0.5', '1 / 0', '0.25'],
+  ['letter-spacing', 'letterSpacing', '', '-2', '1 / 0', '3'],
+  ['border-top-width', 'borderTopWidth', 'border-top-style="solid"', '4', '-1', '6'],
+  ['z-index', 'zIndex', 'position="relative"', '-4', '2.5', '7'],
+  ['font-weight', 'fontWeight', '', '700', '0', '300'],
+  ['padding-top', 'paddingTop', '', '5', '-1', '9'],
+  ['margin-left', 'marginLeft', '', '-5', '1 / 0', '8'],
+  ['scroll-margin-top', 'scrollMarginTop', '', '-5', '1 / 0', '8'],
+  ['column-count', 'columnCount', '', '3', '0', '2'],
+  ['line-clamp', 'webkitLineClamp', '', '3', '-1', '2'],
+  ['-webkit-text-stroke-width', 'webkitTextStrokeWidth', '', '4', '-1', '6'],
+  ['height', 'height', '', '40', '-1', '60'],
+  ['scale', 'scale', '', '0.5', '1 / 0', '2'],
+];
+
+// Where the same line stands: in the view, in a part that opens later, or in a component.
+const places = {
+  page: { text: (i, line) => `        ${line(`n${i}`)}` },
+  closed: { open: false, text: (i, line) => `        ${line(`n${i}`)}` },
+  reply: {
+    open: false,
+    source: 'source load() -> number[]:\n  url "https://rows.example/"\n\n',
+    state: '  resource rows = load() as shape number[] else empty()\n',
+    text: (i, line) => `        ${line(`n${i}`)}`,
+  },
+  // Beside a list, a page of this size shares its repeated literals.
+  rows: {
+    text: (i, line) => `        ${line(`n${i}`)}
+        ${line(`n${i}`).replace('style-', 'copy-')}
+        for row in [1, 2] key=row:
+          ${line(`n${i}`)}`,
+  },
+  // A page with a gesture writes some styles through the helper of its motion.
+  gesture: {
+    state: '  state far = 0\n  action moved(dx: number, dy: number):\n    far = far + dx\n',
+    text: (i, line) => `        column pan=moved:\n          ${line(`n${i}`)}`,
+  },
+  once: { uses: ['n'] },
+  shared: { uses: ['n', '1'] },
+};
+
+function changes({ open = true, source = '', state = '', text, uses = [] }) {
+  const line = i => number => `text "Sample" ${changing[i][0]}=${number} ${changing[i][2]} testId="style-${i}"`;
+  const each = print => changing.map(print).join('\n');
+  return `${source}component App:
+  state open = ${open}
+${state}${each((_, i) => `  state n${i} = 1`)}
+  action show:
+    open = true
+${each(([, , , valid, invalid, later], i) => [['Valid', valid], ['Invalid', invalid], ['Later', later]]
+    .map(([name, n]) => `  action set${name}${i}:\n    n${i} = ${n}`).join('\n'))}
+  view:
+    column:
+      button "Show" press=show
+${source && '      text `${rows.length} rows`\n'}${each((_, i) => ['Valid', 'Invalid', 'Later']
+    .map(name => `      button "${name} ${i}" press=set${name}${i}`).join('\n'))}
+      if open:
+${each((_, i) => `        text \`\${n${i}}\` testId="number-${i}"\n` +
+    (text?.(i, line(i)) ?? uses.map(use => `        Sample${i}(points=${use === 'n' ? use + i : use})`).join('\n')))}
+${uses.length ? each((_, i) => `\ncomponent Sample${i}(points: number):\n  view:\n    ${line(i)('points')}`) : ''}
+`;
+}
+
 for (const dev of [false, true]) {
+  test(`a style takes a changing number wherever the line stands (dev=${dev})`, async () => {
+    await Promise.all(Object.entries(places).map(([place, options]) =>
+      visit(`changes-${place}`, changes(options), dev, async page => {
+        if (options.open === false) await page.getByRole('button', { name: 'Show', exact: true }).click();
+        const seen = await page.evaluate(properties => properties.map((property, i) => {
+          const read = () => [
+            document.querySelector(`[data-testid="number-${i}"]`).textContent,
+            getComputedStyle(document.querySelector(`[data-testid="style-${i}"]`))[property],
+          ];
+          const buttons = [...document.querySelectorAll('button')];
+          return [read(), ...['Valid', 'Invalid', 'Later'].map(name => {
+            buttons.find(button => button.textContent === `${name} ${i}`).click();
+            return read();
+          })];
+        }), changing.map(([, property]) => property));
+        expect(seen, place).toEqual(changing.map(([style, , , valid, , later]) => {
+          const unit = /opacity|index|weight|count|clamp|scale/.test(style) ? '' : 'px';
+          return ['1', valid, valid, later].map(n => [n, n + unit]);
+        }));
+      })));
+  });
+
+  test(`a shared body gives each number the style of its literal in Chrome (dev=${dev})`, async () => {
+    await visit('numbers', numbers(), dev, async page => {
+      const read = kind => page.evaluate(([kind, names]) => [...document.querySelectorAll(`[data-testid="${kind}"]`)]
+        .map((node, i) => getComputedStyle(node).getPropertyValue(names[i])), [kind, styles.map(([name]) => name)]);
+      expect(await read('live')).toHaveLength(styles.length);
+      expect(await read('live')).toEqual(await read('twelve'));
+      await page.getByText('Zero').click();
+      const zero = await read('live');
+      expect(zero).toEqual(await read('zero'));
+      expect(zero[0]).toBe('none');
+      await page.getByText('Invalid').click();
+      expect(await read('live')).toEqual(zero);
+      expect(await read('other')).toEqual(await read('twelve'));
+    });
+  });
+
+  test(`a component used twice keeps the lengths it has when used once (dev=${dev})`, async () => {
+    for (const uses of [['size'], ['size', 16]]) {
+      await visit(`sample-${uses.length}`, sample(uses), dev, async page => {
+        const check = async state => {
+          const actual = await page.evaluate(ids => ids.map(id =>
+            [...document.querySelectorAll(`[data-testid="${id}"]`)]
+              .map(node => [node.style.paddingLeft, getComputedStyle(node).paddingLeft])
+          ), lengths.map(([id]) => id));
+          const computed = value => parseFloat(value) * (value.endsWith('%') ? 4 : value.endsWith('rem') ? 16 : 1) + 'px';
+          const points = [state, 2].slice(0, uses.length);
+          expect(actual, `${uses.length} uses`).toEqual(lengths.map(([, , values]) => points.map(i => [values[i], computed(values[i])])));
+        };
+        await check(0);
+        await page.getByText('Grow').click();
+        await check(1);
+      });
+    }
+  }, 60000);
+
   test(`a numeric slot in each length unit matches its literal in Chrome (dev=${dev})`, async () => {
     await visit('units', source(), dev, async page => {
       const widths = kind => page.locator(`[data-testid^="${kind}-"]`).evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width));
@@ -93,6 +289,9 @@ for (const dev of [false, true]) {
             lines: [css('unitless').lineHeight, css('pixels').lineHeight],
             heights: ['single', 'mixed', 'ratio'].map(id => node(id).getBoundingClientRect().height),
             origins: ['mixed', 'origin'].map(id => css(id).transformOrigin),
+            edges: ['paddingInlineStart', 'paddingInlineEnd', 'marginInlineStart', 'marginInlineEnd',
+              'insetInlineStart'].map(p => css('edges')[p]),
+            trailing: css('trailing').insetInlineEnd,
             circle: ['cx', 'cy', 'r'].map(p => css('circle')[p]),
             rect: ['x', 'y', 'rx', 'ry'].map(p => css('rect')[p]),
           };
@@ -102,6 +301,8 @@ for (const dev of [false, true]) {
           lines: [px(n * 10), px(n)],
           heights: [60 / n, 60 / n, 60 * (n + 1) / n],
           origins: [px(n) + ' 1px', px(-n) + ' ' + px(n)],
+          edges: [n + 1, n + 1, -n, -n, -n].map(px),
+          trailing: px(-n),
           circle: [-n, 1 - n, n].map(px),
           rect: [-n, 1 - n, n, n + 1].map(px),
         });
@@ -116,6 +317,14 @@ for (const dev of [false, true]) {
       }
       await press('More');
       await check(4);
+      if (dev) {
+        const insets = await page.evaluate(() => {
+          const host = [...document.querySelectorAll('*')].find(node => node.sessionHost).sessionHost;
+          return ['padding_inline_start', 'padding_inline_end', 'margin_inline_start', 'margin_inline_end']
+            .map(property => host.style('edges', property));
+        });
+        expect(insets).toEqual(['5px', '5px', '-4px', '-4px']);
+      }
       const inverse = page.getByTestId('inverse');
       const height = () => inverse.evaluate(node => node.getBoundingClientRect().height);
       expect(await height()).toBe(48);

@@ -4,15 +4,15 @@ version = 4
 
 [[package]]
 name = "allocator-api2"
-version = "0.2.22"
+version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
+checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "android_system_properties"
-version = "0.1.7"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
+checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
 dependencies = [
  "libc",
 ]
@@ -256,6 +256,7 @@ version = "0.1.0"
 dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-surface",
  "naga 31.0.1",
  "naga-types 31.0.1",
 ]
@@ -284,6 +285,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
+ "objc2-io-surface",
  "objc2-metal",
  "objc2-metal-performance-shaders",
  "objc2-quartz-core",
@@ -293,6 +295,13 @@ dependencies = [
 
 [[package]]
 name = "exact-gpu-painter"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+]
+
+[[package]]
+name = "exact-gpu-surface"
 version = "0.1.0"
 dependencies = [
  "exact-gpu-device",
@@ -313,12 +322,22 @@ version = "0.1.0"
 dependencies = [
  "exact-color",
  "exact-num",
+ "exact-svg-parse",
  "libm",
 ]
 
 [[package]]
 name = "exact-num"
 version = "0.1.0"
+
+[[package]]
+name = "exact-svg-parse"
+version = "0.1.0"
+dependencies = [
+ "exact-color",
+ "exact-num",
+ "serde_json",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -453,9 +472,9 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "litrs"
-version = "1.1.0"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "lock_api"
@@ -648,6 +667,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags",
+ "libc",
  "objc2",
  "objc2-core-foundation",
 ]
@@ -664,6 +684,7 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-io-surface",
 ]
 
 [[package]]

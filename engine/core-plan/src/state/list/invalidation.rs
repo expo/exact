@@ -119,7 +119,9 @@ impl List {
         {
             for i in dirty_indices {
                 self.measured_reads.forget(i);
-                self.invalidate_row(index, &old.row(i).identity)?;
+                let id = &old.row(i).identity;
+                self.invalidate_row(index, id)?;
+                self.sections.forget(|key| key == &**id);
             }
             Ok(())
         } else {
@@ -130,8 +132,25 @@ impl List {
     pub(super) fn invalidate_row(&self, index: &mut SizeIndex, id: &str) -> Result<(), IndexError> {
         if self.zeroes.borrow().contains(id) {
             self.zeroes.borrow_mut().remove(id);
-            self.revive(index, id)?;
+            index.restore_estimate(id, self.options.estimate)?;
         }
         index.invalidate_row(id).map(drop)
+    }
+
+    pub(super) fn invalidate(&mut self, index: &mut SizeIndex) -> Result<(), IndexError> {
+        self.measured_reads = MeasuredReads {
+            reset: true,
+            ..MeasuredReads::default()
+        };
+        #[cfg(test)]
+        {
+            self.whole_invalidations += 1;
+        }
+        let keys = self.zeroes.borrow_mut().take();
+        for key in &keys {
+            index.restore_estimate(key, self.options.estimate)?;
+        }
+        self.sections.forget(|_| true);
+        index.invalidate_all()
     }
 }

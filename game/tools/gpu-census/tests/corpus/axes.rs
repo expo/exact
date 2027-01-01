@@ -1,13 +1,16 @@
 //! Each renderer type's public methods, against how the census covers each one. A
 //! method the engine adds to any of these types fails here until it is classified;
 //! the sprite sweep applies each kind the engine lists (`Sprites::KINDS`).
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How the census covers a method:
 /// `swept`, the option sweep registers each choice it makes;
 /// `probed`, the sweep runs to the first count the engine refuses;
 /// `data`, its arguments reach buffers or textures only (asserted in the sweep where named);
 /// `asset`, its text follows a game's catalogue, captured from each game;
+/// `product`, its text is WGSL that a product supplies, and no game here supplies any;
+/// `unrecorded`, its text is in no ledger until the sweep registers it and both the
+/// Vulkan and the Metal ledgers are refreshed;
 /// a game case names the capture that registers the method's shader;
 /// `query`, it reads state and registers nothing;
 /// `development`, a seed, counter or fault no game build selects.
@@ -27,6 +30,11 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("particles_with", "data"),
             ("particle_layers", "data"),
             ("particles_reported_with", "data"),
+            // The selections family registers every choice and `2d/tests/meshes.rs`
+            // validates the text beside every kind. No game here registers them.
+            ("meshes", "unrecorded"),
+            ("meshes_with", "data"),
+            ("mesh_masks", "unrecorded"),
             ("layers", "swept"),
             ("pictures", "swept"),
             // `WAIT` asks only a sync when the shelf is ready (`pending_pictures`):
@@ -111,11 +119,22 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("animated_models", "swept"),
             // The selections family's socketed animation choice, crossed with its lamp axis.
             ("socket_models", "swept"),
+            // The two producers above with joint turns: matrix rows only.
+            ("turned_models", "data"),
+            ("turned_socket_models", "data"),
+            // The selections family registers both beside the producers without targets,
+            // and `3d/tests/morphs.rs` draws both. No game here registers one.
+            ("morphed_models", "unrecorded"),
+            ("morphed_socket_models", "unrecorded"),
             ("socket_lamps", "swept"),
             ("shape", "data"),
+            // Another mesh in the same layout: material and pipelines stay.
+            ("stream_shapes", "data"),
+            ("replace_shapes", "data"),
             ("cull", "data"),
             ("cull_cell", "data"),
             ("material", "data"),
+            ("surface", "product"),
             ("fitted", "query"),
             ("kept", "query"),
             ("visits", "query"),
@@ -147,6 +166,13 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
         &[
             ("new", "probed"),
             ("with_capabilities", "data"),
+            ("with_limit", "data"),
+            ("reserve", "data"),
+            ("reserve_for", "data"),
+            ("upload_encoding", "query"),
+            ("load", "data"),
+            ("unload", "data"),
+            ("shrunk_pictures", "query"),
             ("work", "query"),
             ("ready", "query"),
             ("group", "query"),
@@ -212,22 +238,30 @@ pub fn methods_in(source: &str, ty: &str) -> Vec<String> {
 }
 
 /// The sources of a crate under the game workspace.
-pub fn read(dir: &str) -> Vec<String> {
-    fn walk(path: &Path, out: &mut Vec<std::path::PathBuf>) {
+pub(super) fn source_files(dir: &str, extension: &str) -> Vec<PathBuf> {
+    fn walk(path: &Path, extension: &str, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(path).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rs") {
+                walk(&path, extension, out);
+            } else if path.extension().is_some_and(|e| e == extension) {
                 out.push(path);
             }
         }
     }
     let mut files = Vec::new();
-    walk(&Path::new("../..").join(dir).join("src"), &mut files);
+    walk(
+        &Path::new("../..").join(dir).join("src"),
+        extension,
+        &mut files,
+    );
     files.sort();
     files
-        .iter()
+}
+
+pub fn read(dir: &str) -> Vec<String> {
+    source_files(dir, "rs")
+        .into_iter()
         .map(|f| std::fs::read_to_string(f).unwrap())
         .collect()
 }

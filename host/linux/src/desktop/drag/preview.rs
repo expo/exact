@@ -101,7 +101,7 @@ pub(super) fn capture(
     let crop = visible(root, widget, bounds.intersection(&window)?, point)?;
 
     // An undrawn widget can return an empty paintable with the right dimensions.
-    let image = gtk4::WidgetPaintable::new(Some(widget)).current_image();
+    let image = native::image(widget);
     let frozen = gtk4::Snapshot::new();
     image.snapshot(&frozen, bounds.width().into(), bounds.height().into());
     let node = frozen.to_node()?;
@@ -147,8 +147,7 @@ fn compose(
     snapshot.push_clip(&clip);
     snapshot.push_rounded_clip(&mask);
     if let Some(rgba) = color {
-        let [r, g, b, a] = rgba.to_be_bytes().map(|c| f32::from(c) / 255.);
-        snapshot.append_color(&gdk::RGBA::new(r, g, b, a), mask.bounds());
+        snapshot.append_color(&raster::rgba(rgba), mask.bounds());
     }
     snapshot.push_clip(&crop);
     snapshot.translate(&Point::new(bounds.x(), bounds.y()));

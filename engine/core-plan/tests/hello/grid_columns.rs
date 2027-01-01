@@ -246,14 +246,20 @@ fn grid_column_choices_need_linked_literal_results() {
 
 #[test]
 fn grid_column_choices_read_the_callers_frame_in_a_slot_fill() {
+    // Each caller has one use, so its body is expanded and only `Wrapper` is shared.
     let plan = contract::compile_at_tier(
         r#"component App:
   view:
     column:
       for item in range(2) key=item:
-        Panel()
-        Panel()
-component Panel:
+        Left()
+        Right()
+component Left:
+  state wide = true
+  view:
+    Wrapper():
+      view display="grid" grid-template-columns=(wide ? "1fr" : "2fr")
+component Right:
   state wide = true
   view:
     Wrapper():
@@ -287,7 +293,7 @@ component Wrapper:
         exact_core_plan::StyleColumn::Web,
     )
     .unwrap();
-    // A second use renders the same fill without Panel's instance.
+    // A second use renders the same fill without its caller's instance.
     let mut shared = wire.clone();
     let mut frame = shared
         .component_use_frames
@@ -456,6 +462,48 @@ fn grid_column_choices_bound_rows_by_the_fewest_columns() {
     ] {
         let source = format!(
             "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"{yes}\" : \"{no}\"):\n{children}"
+        );
+        let missing = admit(&compile(&source)).unwrap().missing;
+        if refused {
+            assert_eq!(
+                missing.get("layout.grid-track-limit"),
+                Some(&1),
+                "{missing:?}"
+            );
+        } else {
+            assert!(missing.is_empty(), "{missing:?}");
+        }
+    }
+}
+
+#[test]
+fn grid_row_choices_have_one_writer_and_link_every_alternative() {
+    let source = include_str!("../fixtures/grid-columns.contract")
+        .replace("grid-template-columns", "grid-template-rows");
+    let plan = compile(&source);
+    assert!(admit(&plan).unwrap().missing.is_empty());
+    check_one_writer(&source, exact_kernel_style::StyleId::GridTemplateRows);
+    for bad in ["[start] 1fr", "repeat(4097, 1fr)"] {
+        let plan = compile(&source.replacen("40px 120px", bad, 1));
+        let missing = admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{bad}: {missing:?}"
+        );
+        assert_refused_with_controls(&plan);
+    }
+}
+
+#[test]
+fn explicit_rows_do_not_change_the_number_of_columns_for_auto_placement() {
+    let children = "      view height=1\n".repeat(exact_core::layout_seam::GRID_TRACK_LIMIT + 1);
+    for (columns, rows, refused) in [("1fr 1fr", "40px", false), ("1fr", "40px 1fr", true)] {
+        let source = format!(
+            r#"component App:
+  view:
+    view display="grid" grid-template-columns="{columns}" grid-template-rows="{rows}":
+{children}"#
         );
         let missing = admit(&compile(&source)).unwrap().missing;
         if refused {

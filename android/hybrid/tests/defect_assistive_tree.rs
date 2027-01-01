@@ -5,6 +5,8 @@
 //! drives real taps on checkbox/switch/disclosure/cover controls at their reported screen bounds,
 //! and refuses seeded outside-process tree and event regressions.
 
+mod device;
+use device::{adb, pick_available_device, repo_root, InstalledApk, TempStage};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -29,6 +31,10 @@ component App:
   state pct = 42
   state liveMsg = "Live banner"
   state emptyAlert = ""
+  state presses = 0
+  action increment(e: MouseEvent):
+    if e.detail > 0:
+      presses = presses + 1
   action onField(v: string):
     fieldText = v
   action onVisibleField(v: string):
@@ -66,110 +72,19 @@ component App:
         text "Details"
       button press=openCover width=240 height=40 background-color="#cbd5e1" testId="open-cover":
         text "Open Cover"
+      text width=116 font-size=18:
+        text "Read "
+        text role="button" press=increment testId="inline":
+          text "these "
+          text "words" font-weight=600
+        text " now"
+      text testId="links":
+        text (presses == 0 ? "Before pressing, see " : `Press ${presses}. See `)
+        text "the guide" href="https://example.com/" testId="guide"
       if covered:
         column position="absolute" inset=0 background-color="#0f172a" padding=32 testId="cover-panel":
           text "Cover Active" font-size=24 color="#f8fafc" testId="cover-label"
 "##;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn adb(serial: &str, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .output()
-        .expect("invoke adb");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn pick_available_device() -> String {
-    if let Ok(serial) = std::env::var("EXACT_ANDROID_SERIAL") {
-        let trimmed = serial.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    let out = Command::new("adb")
-        .arg("devices")
-        .output()
-        .expect("run adb devices");
-    assert!(
-        out.status.success(),
-        "adb devices failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut online: Vec<String> = Vec::new();
-    for line in stdout.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        if let (Some(serial), Some("device")) = (parts.next(), parts.next()) {
-            online.push(serial.to_owned());
-        }
-    }
-    if online.is_empty() {
-        eprintln!(
-            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
-        );
-        std::process::exit(77);
-    }
-    for serial in &online {
-        let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
-        if ok && !dump.contains("Ui Automation[") {
-            return serial.clone();
-        }
-    }
-    eprintln!(
-        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
-    );
-    std::process::exit(77);
-}
-
-struct TempStage(PathBuf);
-
-impl TempStage {
-    fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp stage dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempStage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct InstalledApk {
-    serial: String,
-    pkg: String,
-}
-
-impl Drop for InstalledApk {
-    fn drop(&mut self) {
-        let _ = adb(&self.serial, &["shell", "am", "force-stop", &self.pkg]);
-        let _ = adb(&self.serial, &["shell", "rm", "-f", DUMP_PATH]);
-        let _ = adb(&self.serial, &["uninstall", &self.pkg]);
-    }
-}
 
 #[derive(Clone, Debug)]
 struct AxNode {
@@ -180,6 +95,7 @@ struct AxNode {
     checkable: bool,
     checked: bool,
     enabled: bool,
+    clickable: bool,
     bounds: Option<(i32, i32, i32, i32)>,
     parent_resource_id: String,
     parent_class: String,
@@ -278,6 +194,7 @@ fn parse_uiautomator_xml(xml: &str) -> Vec<AxNode> {
                 checkable: get("checkable") == "true",
                 checked: get("checked") == "true",
                 enabled: get("enabled") == "true",
+                clickable: get("clickable") == "true",
                 bounds: parse_bounds(&get("bounds")),
                 parent_resource_id: p_id,
                 parent_class: p_cls,
@@ -659,6 +576,45 @@ fn verify_outside_process_journey(j: &TreeJourney) -> Result<(), String> {
     Ok(())
 }
 
+fn check_inline_controls(serial: &str, nodes: &[AxNode]) {
+    for (id, label) in [("inline", "these words"), ("guide", "the guide")] {
+        let action = by_id(nodes, id).unwrap_or_else(|| panic!("missing inline control {id}"));
+        assert_eq!(action.text, label);
+        assert!(action.clickable && action.enabled, "{action:?}");
+    }
+    let (l, t, r, b) = by_id(nodes, "inline").unwrap().bounds.unwrap();
+    let dx = (r - l) / 4;
+    let dy = (b - t) / 4;
+    // The first line starts with "Read" and ends with "these". The second starts with "words".
+    let tap = |x: i32, y: i32| {
+        let (ok, _, err) = adb(
+            serial,
+            &["shell", "input", "tap", &x.to_string(), &y.to_string()],
+        );
+        assert!(ok, "tap at {x},{y} failed: {err}");
+    };
+    tap(l + dx, t + dy);
+    tap(r - dx, t + dy);
+    let moved = wait_for_tree(
+        serial,
+        Duration::from_secs(10),
+        "only the first line of the button fired",
+        |nodes| by_id(nodes, "links").is_some_and(|n| n.text == "Press 1. See the guide"),
+    );
+    let guide_left = |tree: &[AxNode]| by_id(tree, "guide").unwrap().bounds.unwrap().0;
+    assert!(
+        guide_left(&moved) < guide_left(nodes),
+        "link stayed at its old position"
+    );
+    tap(l + dx, b - dy);
+    wait_for_tree(
+        serial,
+        Duration::from_secs(10),
+        "second line of the button",
+        |nodes| by_id(nodes, "links").is_some_and(|n| n.text == "Press 2. See the guide"),
+    );
+}
+
 fn build_probe_apk(root: &Path, stage: &Path) -> PathBuf {
     let app_dir = stage.join("ax-probe-app");
     fs::create_dir_all(&app_dir).unwrap();
@@ -701,8 +657,9 @@ fn android_outside_process_assistive_tree_and_seeded_regressions() {
     let apk_path = build_probe_apk(&root, stage.path());
 
     let _cleanup = InstalledApk {
-        serial: serial.clone(),
-        pkg: PKG.to_owned(),
+        serial: &serial,
+        pkg: PKG,
+        dump: Some(DUMP_PATH),
     };
     let (ok, out, err) = adb(&serial, &["install", "-r", apk_path.to_str().unwrap()]);
     assert!(ok, "adb install failed: stdout={out} stderr={err}");
@@ -728,6 +685,8 @@ fn android_outside_process_assistive_tree_and_seeded_regressions() {
                 && by_id(nodes, "open-cover").is_some()
         },
     );
+
+    check_inline_controls(&serial, &initial);
 
     // Tap chk-agree at the exact screen bounds published in the outside-process accessibility tree.
     let (ax, ay) = by_id(&initial, "chk-agree").unwrap().center();
@@ -822,6 +781,7 @@ fn android_outside_process_assistive_tree_and_seeded_regressions() {
         class: "android.widget.TextView".into(),
         text: "Hidden secret".into(),
         content_desc: String::new(),
+        clickable: false,
         checkable: false,
         checked: false,
         enabled: true,
@@ -853,6 +813,7 @@ fn android_outside_process_assistive_tree_and_seeded_regressions() {
         class: "android.widget.EditText".into(),
         text: "Hidden field value".into(),
         content_desc: String::new(),
+        clickable: false,
         checkable: false,
         checked: false,
         enabled: true,

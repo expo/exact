@@ -5,7 +5,16 @@
 //! revisions, `"text"` replacements, and kebab-case `"machine-applicable" | "possibly-wrong" | "none"`
 //! applicability) consumable directly by both `contract check --fix` and `exact fix`.
 
+mod picked_path;
+mod rewrite;
+mod size_prop;
 mod slate_legacy;
+use rewrite::{
+    extract_backticked_after, extract_missing_match_arms, find_app_uses_close_bracket,
+    find_match_insert_point, ident_at, insert_virtualized_attr, needs_argument_comma,
+    parse_refinement_bounds, rewrite_brace_call_parens, rewrite_exact_idiom,
+    rewrite_method_form_call, sibling_use_fix,
+};
 pub(crate) use slate_legacy::record_copy_replacement;
 
 use crate::CompileError;
@@ -111,6 +120,16 @@ impl CheckDiagnostic {
     }
 }
 
+impl From<CompileError> for CheckDiagnostic {
+    fn from(error: CompileError) -> Self {
+        CheckDiagnostic {
+            error,
+            hole: None,
+            fixes: Vec::new(),
+        }
+    }
+}
+
 /// Serialize a [`contract_types::HoleInfo`] into canonical structured JSON.
 pub fn hole_info_json(info: &contract_types::HoleInfo) -> serde_json::Value {
     serde_json::json!({
@@ -185,6 +204,31 @@ pub fn span_byte_range(text: &str, span: Span) -> Option<(usize, usize)> {
 pub fn span_ranges(text: &str) -> impl FnMut(Span) -> Option<(usize, usize)> + '_ {
     let mut breaks = Vec::new();
     move |span| indexed_range(text, &mut breaks, span)
+}
+
+/// Resolve a file's byte spans to diagnostic ranges with character columns.
+pub fn diagnostic_ranges(
+    file: String,
+    text: &str,
+) -> impl FnMut(Span) -> Option<exact_diag::Range> + '_ {
+    let mut lookup = span_ranges(text);
+    move |span| {
+        let Some((start, end)) = lookup(span) else {
+            // The lexer places EOF on the next line even without a final newline.
+            return (span.col == 1
+                && span.end_col == 1
+                && span.line as usize == text.lines().count() + 1)
+                .then(|| exact_diag::Range::in_text(&file, text, text.len(), text.len()));
+        };
+        let prefix = text[..start].rsplit('\n').next().unwrap();
+        Some(exact_diag::Range {
+            file: file.clone(),
+            start,
+            end,
+            line: span.line as usize,
+            column: prefix.chars().count() + 1,
+        })
+    }
 }
 
 fn indexed_range(text: &str, breaks: &mut Vec<usize>, span: Span) -> Option<(usize, usize)> {
@@ -346,20 +390,35 @@ fn fixes_for_error_with_hole(
         }
     }
 
-    // `syntax-nested-optional`: `T??` -> `option<option<T>>`.
+    // `syntax-nested-optional`: add the record the message declares and write its name.
     if error.id == "syntax-nested-optional" {
-        if let Some((start, end)) = range {
-            if let Some((rs, re, base)) = find_nested_optional(text, start, end) {
-                let rep = format!("option<option<{base}>>");
-                push(
-                    format!("Replace `{base}??` with `{rep}`"),
-                    FixApplicability::MachineApplicable,
-                    (rs, re),
-                    rep,
-                );
-                return fixes;
-            }
+        let declared = error.message.split('`').find(|q| q.starts_with("type "));
+        let name = declared.and_then(|d| d.split(' ').nth(1));
+        // A type of several lines has only its last `?` as the span.
+        let written = range.filter(|&(start, _)| !text[start..].starts_with('?'));
+        if let (Some(declared), Some(name), Some((start, end))) = (declared, name, written) {
+            let title = format!("Declare `{declared}` and write `{name}?`");
+            push(
+                title,
+                FixApplicability::MachineApplicable,
+                (start, end),
+                format!("{name}?"),
+            );
+            let gap = if text.ends_with('\n') { "\n" } else { "\n\n" };
+            fixes[0].files[0].replacements.push(TextReplacement {
+                start: text.len(),
+                end: text.len(),
+                text: format!("{gap}{declared}\n"),
+            });
+            return fixes;
         }
+    }
+
+    let read_path = |range| {
+        picked_path::picked_path_fix(error, file_display, text, range, cache.revision(text))
+    };
+    if let Some(fix) = range.and_then(read_path) {
+        return vec![fix];
     }
 
     // Renamed element / style / event attributes via canonical `contract_lower::tags::renamed`.
@@ -411,9 +470,7 @@ fn fixes_for_error_with_hole(
             | "syntax-method-call"
     ) {
         if let Some((start, end)) = range {
-            if let Some((rs, re, rep, title)) =
-                rewrite_exact_idiom(text, start, end, &error.message)
-            {
+            if let Some((rs, re, rep, title)) = rewrite_exact_idiom(text, start, end) {
                 push(title, FixApplicability::MachineApplicable, (rs, re), rep);
                 return fixes;
             }
@@ -453,6 +510,12 @@ fn fixes_for_error_with_hole(
     }
 
     // Contract Slate v1 / LLP 1249 local retired spellings (`exact fix`).
+    if error.id == "type-unknown-prop" {
+        if let Some(fix) = size_prop::size_prop_fix(error, file_display, text, cache) {
+            return vec![fix];
+        }
+    }
+
     if let Some(fix) = slate_legacy::slate_legacy_fix(error, file_display, text, range, cache) {
         fixes.push(fix);
         return fixes;
@@ -632,6 +695,10 @@ fn minimal_diff_range(old: &str, new: &str) -> (usize, usize, String) {
 
 /// Multi-file check entrypoint reading `path` from disk (and all `use` targets).
 pub fn check_path(path: &Path) -> CheckReport {
+    check_disk(&mut crate::cx::CompileCx::empty(), path)
+}
+
+fn check_disk(cx: &mut crate::cx::CompileCx<'_>, path: &Path) -> CheckReport {
     let display = path.to_string_lossy().to_string();
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -655,7 +722,7 @@ pub fn check_path(path: &Path) -> CheckReport {
             };
         }
     };
-    check_path_source(path, &src)
+    check_path_source_in(cx, path, &src)
 }
 
 /// Multi-file check entrypoint over an in-memory root snapshot `src` at `path` scoped by a
@@ -752,6 +819,16 @@ pub(crate) fn check_path_source_in(
                 .or_insert_with(|| display_for_target(&display, &canonical, p))
                 .clone()
         };
+        // A related location in another file is shown with that file's text.
+        for other in err.related.iter().filter_map(|r| r.file.as_deref()) {
+            let key = other.to_string_lossy().into_owned();
+            let held = checked.texts.get(other).filter(|_| other != canonical);
+            if held.is_some() && !files.contains_key(&key) {
+                let policy = cx.policy.as_mut();
+                let text = crate::workspace_policy::diagnostic_source(policy, other, held);
+                files.extend(text.map(|text| (key, text)));
+            }
+        }
         let ftext = files.entry(fdisp.clone()).or_insert_with(|| {
             if p == canonical {
                 src.to_string()
@@ -870,8 +947,10 @@ pub fn apply_machine_fixes(report: &CheckReport) -> Result<usize, String> {
 
 /// Apply disjoint UTF-8 edits against the same source snapshot.
 pub(crate) fn apply_replacements(current: &mut String, mut edits: Vec<TextReplacement>) -> usize {
+    // Two diagnostics can ask for the same edit, with others between them.
+    let mut asked = std::collections::HashSet::new();
+    edits.retain(|r| asked.insert((r.start, r.end, r.text.clone())));
     edits.sort_by_key(|r| (r.start, r.end));
-    edits.dedup();
     let mut next = String::new();
     let mut cursor = 0;
     let mut count = 0;
@@ -921,7 +1000,11 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     fixes_for_error(error, &path.to_string_lossy(), &text)
 }
 
-fn display_for_target(entry_display: &str, entry_canon: &Path, candidate: &Path) -> String {
+pub(crate) fn display_for_target(
+    entry_display: &str,
+    entry_canon: &Path,
+    candidate: &Path,
+) -> String {
     let cand_canon = candidate
         .canonicalize()
         .unwrap_or_else(|_| candidate.to_path_buf());
@@ -932,535 +1015,129 @@ fn display_for_target(entry_display: &str, entry_canon: &Path, candidate: &Path)
     }
 }
 
-fn ident_at(text: &str, start: usize, end: usize) -> (usize, usize, &str) {
-    let bytes = text.as_bytes();
-    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    let mut s = start.min(bytes.len());
-    let mut e = end.max(s).min(bytes.len());
-    if s == e || !bytes[s..e].iter().all(|&b| is_id(b)) {
-        while s < bytes.len() && !is_id(bytes[s]) {
-            s += 1;
-        }
-        e = s;
-        while e < bytes.len() && is_id(bytes[e]) {
-            e += 1;
-        }
-    }
-    (s, e, &text[s..e])
-}
-
-fn find_matching_paren(text: &str, open: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    if bytes.get(open) != Some(&b'(') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut esc = false;
-    let mut i = open;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_str {
-            if esc {
-                esc = false;
-            } else if b == b'\\' {
-                esc = true;
-            } else if b == b'"' {
-                in_str = false;
-            }
-        } else {
-            match b {
-                b'"' => in_str = true,
-                b'(' => depth += 1,
-                b')' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn split_args_top(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut esc = false;
-    let mut start = 0usize;
-    for (i, b) in s.bytes().enumerate() {
-        if in_str {
-            if esc {
-                esc = false;
-            } else if b == b'\\' {
-                esc = true;
-            } else if b == b'"' {
-                in_str = false;
-            }
-        } else {
-            match b {
-                b'"' => in_str = true,
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                b',' if depth == 0 => {
-                    out.push(s[start..i].trim());
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-    }
-    let tail = s[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail);
-    }
-    out
-}
-
-fn rewrite_method_form_call(text: &str, start: usize) -> Option<(usize, String)> {
-    let (_, name_end, name) = ident_at(text, start, start);
-    let mut call = text[name_end..].trim_start();
-    while let Some(comment) = call.strip_prefix("//") {
-        call = comment.split_once('\n')?.1.trim_start();
-    }
-    let open = text.len() - call.len();
-    let trivia = &text[name_end..open];
-    let close = find_matching_paren(text, open)?;
-    let args = split_args_top(&text[open + 1..close]);
-    let recv = *args.first()?;
-    let needs_parens = recv.contains(' ') && !(recv.starts_with('(') && recv.ends_with(')'));
-    let recv_fmt = if !trivia.trim().is_empty() {
-        format!("({trivia}{recv})")
-    } else if needs_parens {
-        format!("({recv})")
-    } else {
-        recv.to_string()
+/// Check the same source snapshot used to infer an optional action prop migration.
+pub fn check_action_signatures(
+    path: &Path,
+    src: Option<&str>,
+) -> (CheckReport, Option<DiagnosticFix>) {
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.signatures = Some(Box::default());
+    let report = match src {
+        Some(src) => check_path_source_in(&mut cx, path, src),
+        None => check_disk(&mut cx, path),
     };
-    let rep = if name == "length" && args.len() == 1 {
-        format!("{recv_fmt}.length")
-    } else if contract_syntax::idioms::is_method(name) {
-        let rest = args[1..].join(", ");
-        format!("{recv_fmt}.{name}({rest})")
-    } else {
-        return None;
-    };
-    Some((close + 1, rep))
+    let fix = cx
+        .signatures
+        .filter(|_| report.ok)
+        .and_then(|edits| edits.suggestion(&report));
+    (report, fix)
 }
 
-fn rewrite_brace_call_parens(text: &str, start: usize) -> Option<(usize, usize, String)> {
-    let line_end = text[start..].find('\n').map_or(text.len(), |r| start + r);
-    // Find tag identifier start on the line (backing up to the tag name before `start`).
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let mut tag_start = line_start;
-    while tag_start < line_end && text.as_bytes()[tag_start].is_ascii_whitespace() {
-        tag_start += 1;
-    }
-    let (_, tag_end, _) = ident_at(text, tag_start, tag_start);
-    if tag_end >= line_end {
-        return None;
-    }
-    let mut args_end = line_end;
-    // Strip trailing `{` or `// comment`.
-    let tail = &text[tag_end..line_end];
-    let mut in_str = false;
-    let mut esc = false;
-    let tb = tail.as_bytes();
-    let mut suffix = String::new();
-    for i in 0..tb.len() {
-        let b = tb[i];
-        if in_str {
-            if esc {
-                esc = false;
-            } else if b == b'\\' {
-                esc = true;
-            } else if b == b'"' {
-                in_str = false;
-            }
-        } else if b == b'"' {
-            in_str = true;
-        } else if b == b'{' || (b == b'/' && tb.get(i + 1) == Some(&b'/')) {
-            args_end = tag_end + i;
-            suffix = format!(" {}", tail[i..].trim_end());
-            break;
-        }
-    }
-    let raw_args = text[tag_end..args_end].trim();
-    if raw_args.is_empty() {
-        return None;
-    }
-    // Insert commas between space-separated top-level arguments (`text "hi" testId="x"` -> `text("hi", testId="x")`).
-    let comma_args = split_space_attrs(raw_args).join(", ");
-    Some((tag_end, line_end, format!("({comma_args}){suffix}")))
+#[derive(Default)]
+pub(crate) struct SignatureEdits {
+    pub(crate) interfaces: std::collections::BTreeSet<usize>,
+    pub(crate) annotations: Vec<(Span, String)>,
+    sources: BTreeMap<usize, (std::path::PathBuf, std::sync::Arc<str>)>,
 }
 
-fn split_space_attrs(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut in_tpl = false;
-    let mut esc = false;
-    let mut start = None;
-    for (i, b) in s.bytes().enumerate() {
-        if in_str || in_tpl {
-            if esc {
-                esc = false;
-            } else if b == b'\\' {
-                esc = true;
-            } else if (in_str && b == b'"') || (in_tpl && b == b'`') {
-                in_str = false;
-                in_tpl = false;
-            }
-            continue;
-        }
-        match b {
-            b'"' => {
-                in_str = true;
-                start.get_or_insert(i);
-            }
-            b'`' => {
-                in_tpl = true;
-                start.get_or_insert(i);
-            }
-            b'(' | b'[' | b'{' => {
-                depth += 1;
-                start.get_or_insert(i);
-            }
-            b')' | b']' | b'}' => {
-                depth = depth.saturating_sub(1);
-            }
-            b' ' | b'\t' if depth == 0 => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-            }
-            _ => {
-                start.get_or_insert(i);
-            }
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
-}
-
-fn find_nested_optional(text: &str, start: usize, end: usize) -> Option<(usize, usize, String)> {
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[end..].find('\n').map_or(text.len(), |r| end + r);
-    let line = &text[line_start..line_end];
-    let qq = line.find("??")?;
-    let mut base_start = qq;
-    let lb = line.as_bytes();
-    while base_start > 0 {
-        let b = lb[base_start - 1];
-        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'[' | b']' | b'<' | b'>') {
-            base_start -= 1;
-        } else {
-            break;
-        }
-    }
-    let base = line[base_start..qq].trim();
-    if base.is_empty() {
-        return None;
-    }
-    Some((
-        line_start + base_start,
-        line_start + qq + 2,
-        base.to_string(),
-    ))
-}
-
-fn rewrite_exact_idiom(
-    text: &str,
-    start: usize,
-    end: usize,
-    message: &str,
-) -> Option<(usize, usize, String, String)> {
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[end..].find('\n').map_or(text.len(), |r| end + r);
-    let line = &text[line_start..line_end];
-
-    // Check `Math.floor` / `Math.ceil` / `Math.round`.
-    for (needle, m) in [
-        ("Math.floor", "floor"),
-        ("Math.ceil", "ceil"),
-        ("Math.round", "round"),
-    ] {
-        if let Some(pos) = line.find(needle) {
-            let abs = line_start + pos;
-            if abs + needle.len() >= start && abs <= end + 6 {
-                return Some((
-                    abs,
-                    abs + needle.len(),
-                    m.to_string(),
-                    format!("Replace `{needle}` with `{m}`"),
-                ));
+impl SignatureEdits {
+    pub(crate) fn capture(&mut self, sources: &crate::sources::Sources) {
+        for (id, origin) in sources.origins.iter().enumerate() {
+            // A platform sibling outside this check must match its interface.
+            if matches!(origin, crate::resolve::Origin::App) && !self.interfaces.contains(&id) {
+                self.sources
+                    .insert(id, (sources.paths()[id].clone(), sources.texts[id].clone()));
             }
         }
     }
 
-    // Check `.contains(` -> `.includes(`, `.replace(` -> `.replaceAll(`, `.substring(` -> `.slice(`.
-    for (needle, old, new) in [
-        (".contains(", "contains", "includes"),
-        (".replace(", "replace", "replaceAll"),
-        (".substring(", "substring", "slice"),
-    ] {
-        if let Some(pos) = line.find(needle) {
-            let abs = line_start + pos + 1;
-            if message.contains(old)
-                || (abs <= end + 2 && abs + old.len() >= start.saturating_sub(2))
-            {
-                return Some((
-                    abs,
-                    abs + old.len(),
-                    new.to_string(),
-                    format!("Replace `.{old}` with `.{new}`"),
-                ));
-            }
-        }
-    }
-    None
-}
-
-fn needs_argument_comma(prefix: &str) -> bool {
-    use contract_syntax::lex_raw::scan_raw;
-
-    // A line comment can hide the delimiter only across a line break.
-    let prev = prefix.trim_end_matches([' ', '\t']);
-    if !prev.ends_with(['\n', '\r']) {
-        return prev.ends_with([',', '(']);
-    }
-    scan_raw(prefix)
-        .into_iter()
-        .rfind(|t| !t.is_trivia())
-        .is_some_and(|t| matches!(t.text(prefix), "," | "("))
-}
-
-fn insert_virtualized_attr(text: &str, start: usize, end: usize) -> Option<(usize, String)> {
-    let line_end = text[start..].find('\n').map_or(text.len(), |r| start + r);
-    let slice = &text[start..line_end];
-    if let Some(open) = slice.find('(') {
-        let abs_open = start + open;
-        if let Some(close) = find_matching_paren(text, abs_open) {
-            let inside = text[abs_open + 1..close].trim();
-            let sep = if inside.is_empty() { "" } else { ", " };
-            return Some((close, format!("{sep}virtualized=true")));
-        }
-    }
-    let (_, tag_end, _) = ident_at(text, start, end);
-    Some((tag_end, "(virtualized=true)".to_string()))
-}
-
-fn parse_refinement_bounds(msg: &str) -> Option<(String, String)> {
-    let rest = msg.split("satisfies `").nth(1)?;
-    let range = rest.split('`').next()?;
-    let (lo, hi) = range.split_once("..")?;
-    Some((lo.to_string(), hi.to_string()))
-}
-
-fn extract_backticked_after(msg: &str, prefix: &str) -> Option<String> {
-    let rest = msg.split(prefix).nth(1)?;
-    let tok = rest.split('`').next()?;
-    (!tok.is_empty()).then(|| tok.to_string())
-}
-
-/// Extract all backticked missing arm names after `"): "` from `type-match-nonexhaustive`
-/// messages (`missing outcome arm(s): \`Failed\`, \`Pending\``, `missing variant(s): \`Done\``,
-/// `missing value(s): \`"b"\``).
-fn extract_missing_match_arms(msg: &str) -> Vec<String> {
-    let Some(rest) = msg.split("): ").nth(1) else {
-        return Vec::new();
-    };
-    let mut arms = Vec::new();
-    let mut parts = rest.split('`');
-    let _ = parts.next();
-    while let Some(arm) = parts.next() {
-        if !arm.is_empty() {
-            arms.push(arm.to_string());
-        }
-        let _ = parts.next();
-    }
-    arms
-}
-
-fn find_app_uses_close_bracket(text: &str) -> Option<usize> {
-    let uses_pos = text.find("uses [")?;
-    let open = uses_pos + 5;
-    let rel_close = text[open..].find(']')?;
-    Some(open + rel_close)
-}
-
-/// Locate the insertion byte offset for a missing `match` arm, supporting both braced
-/// inline `match x { ... }` expressions and Slate indented `match x:` blocks (`LLP 1248`).
-fn find_match_insert_point(text: &str, start: usize) -> Option<(usize, bool)> {
-    let line_end = text[start..].find('\n').map_or(text.len(), |r| start + r);
-    let head = &text[start..line_end];
-    if let Some(rel) = head.find('{') {
-        let open = start + rel;
-        let mut depth = 0usize;
-        for (off, b) in text[open..].bytes().enumerate() {
-            match b {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some((open + off, true));
-                    }
-                }
-                _ => {}
-            }
-        }
-        return None;
-    }
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let base_indent = text[line_start..start]
-        .chars()
-        .take_while(|c| *c == ' ')
-        .count();
-    let mut pos = (line_end + 1).min(text.len());
-    let mut last_end = pos;
-    while pos < text.len() {
-        let next_nl = text[pos..].find('\n').map_or(text.len(), |r| pos + r);
-        let line = &text[pos..next_nl];
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            let ind = line.chars().take_while(|c| *c == ' ').count();
-            if ind <= base_indent {
-                break;
-            }
-            last_end = if next_nl < text.len() {
-                next_nl + 1
-            } else {
-                next_nl
+    fn suggestion(&self, report: &CheckReport) -> Option<DiagnosticFix> {
+        let mut candidates = Vec::new();
+        for (span, text) in &self.annotations {
+            let id = span.source_id as usize;
+            let Some((_, source)) = self.sources.get(&id) else {
+                continue;
             };
+            let Some((start, end)) = span_byte_range(source, *span) else {
+                continue;
+            };
+            if source.get(start..end) == Some("action") {
+                candidates.push((
+                    id,
+                    TextReplacement {
+                        start,
+                        end,
+                        text: text.clone(),
+                    },
+                ));
+            }
         }
-        if next_nl >= text.len() {
-            break;
-        }
-        pos = next_nl + 1;
-    }
-    Some((last_end, false))
-}
 
-/// When a symbol is unresolved (`type-unknown-component`, `type-unknown-type`, etc.)
-/// and uniquely declared in a sibling `*.contract` file in the same directory, harvest a
-/// `MachineApplicable` `use <Name> from "./<sibling.contract>"` edit.
-fn sibling_use_fix(
-    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
-    error: &CompileError,
-    file_path: &Path,
-    file_display: &str,
-    text: &str,
-    cache: &FileFixCache,
-) -> Option<DiagnosticFix> {
-    let want_kind = match error.id.as_str() {
-        "type-unknown-component" => "component",
-        "type-unknown-type" | "type-unknown-shape" => "type",
-        "type-unknown-style" | "lower-unknown-style" => "style",
-        "type-unknown-fn" | "type-unknown-call" | "type-unknown-ident" | "type-unknown-name" => {
-            "any"
+        // Try forwarded declarations together. If one cannot be written in its
+        // file, split only the failed batch and recheck each addition with all
+        // edits already accepted.
+        let mut accepted = Vec::new();
+        let mut fix = None;
+        let mut pending = vec![candidates.as_slice()];
+        while let Some(batch) = pending.pop() {
+            if batch.is_empty() {
+                continue;
+            }
+            let before = accepted.len();
+            accepted.extend_from_slice(batch);
+            if let Some(valid) = self.validate(report, &accepted) {
+                fix = Some(valid);
+            } else {
+                accepted.truncate(before);
+                if batch.len() > 1 {
+                    let (left, right) = batch.split_at(batch.len() / 2);
+                    pending.extend([right, left]);
+                }
+            }
         }
-        _ => return None,
-    };
-    let sym = extract_backticked_after(&error.message, "unknown component `")
-        .or_else(|| extract_backticked_after(&error.message, "unknown type `"))
-        .or_else(|| extract_backticked_after(&error.message, "unknown shape `"))
-        .or_else(|| extract_backticked_after(&error.message, "unknown style `"))
-        .or_else(|| extract_backticked_after(&error.message, "unknown function `"))
-        .or_else(|| extract_backticked_after(&error.message, "unknown name `"))
-        .or_else(|| extract_backticked_after(&error.message, "`"))?;
-    let dir = file_path.parent()?;
-    if let Some(pr) = policy.as_ref().map(|p| p.root.as_path()) {
-        let Ok(canon_dir) = dir.canonicalize() else {
-            return None;
-        };
-        if !canon_dir.starts_with(pr) {
-            return None;
-        }
+        fix
     }
-    let self_name = file_path.file_name()?.to_string_lossy().to_string();
-    let mut matches: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = entry.path();
-        if !p.is_file() {
-            continue;
+
+    fn validate(
+        &self,
+        report: &CheckReport,
+        edits: &[(usize, TextReplacement)],
+    ) -> Option<DiagnosticFix> {
+        let mut grouped = BTreeMap::<usize, Vec<TextReplacement>>::new();
+        for (id, edit) in edits {
+            grouped.entry(*id).or_default().push(edit.clone());
         }
-        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if fname == self_name || !fname.ends_with(".contract") || fname.ends_with(".test.contract")
-        {
-            continue;
-        }
-        let Some(sib_text) =
-            crate::workspace_policy::read_for_diagnostics(policy.as_deref_mut(), &p)
-        else {
-            continue;
-        };
-        let Ok(sib_file) = contract_syntax::parse(&sib_text) else {
-            continue;
-        };
-        // Avoid introducing a direct `use` cycle.
-        if sib_file.uses.iter().any(|u| u.path.ends_with(&self_name)) {
-            continue;
-        }
-        let declares = match want_kind {
-            "component" => sib_file.components.iter().any(|c| c.name == sym),
-            "type" => {
-                sib_file.shapes.iter().any(|s| s.name == sym)
-                    || sib_file.enums.iter().any(|e| e.name == sym)
-                    || sib_file
-                        .vnext()
-                        .is_some_and(|vn| vn.enum_vocabs.contains_key(&sym))
+        let mut files = Vec::new();
+        let mut cx = crate::cx::CompileCx::empty();
+        let mut entry = report.files.get(&report.file)?.clone();
+        for (id, mut replacements) in grouped {
+            let (target, source) = self.sources.get(&id)?;
+            replacements.sort_by_key(|r| r.start);
+            let mut edited = source.to_string();
+            if apply_replacements(&mut edited, replacements.clone()) != replacements.len() {
+                return None;
             }
-            "style" => sib_file.styles.iter().any(|s| s.name == sym),
-            _ => {
-                sib_file.fns.iter().any(|f| f.name == sym)
-                    || sib_file.components.iter().any(|c| c.name == sym)
-                    || sib_file.shapes.iter().any(|s| s.name == sym)
-                    || sib_file.enums.iter().any(|e| e.name == sym)
-                    || sib_file.styles.iter().any(|s| s.name == sym)
-                    || sib_file.sources.iter().any(|s| s.name == sym)
+            if id == 0 {
+                entry = edited;
+            } else {
+                cx.contract_overlays.insert(target.clone(), edited.into());
             }
-        };
-        if declares {
-            matches.push(fname.to_string());
+            files.push(FileReplacement {
+                file: if id == 0 {
+                    report.file.clone()
+                } else {
+                    target.to_str()?.to_owned()
+                },
+                revision: sha256_revision(source),
+                replacements,
+            });
         }
+        check_path_source_in(&mut cx, Path::new(&report.file), &entry)
+            .ok
+            .then_some(DiagnosticFix {
+                title: "Declare the action signatures shared by all callers".into(),
+                applicability: FixApplicability::MachineApplicable,
+                files,
+            })
     }
-    if matches.len() != 1 {
-        return None;
-    }
-    let spec = format!("./{}", matches[0]);
-    let parsed_self = contract_syntax::parse(text).ok();
-    let use_line = match parsed_self
-        .as_ref()
-        .and_then(|f| f.uses.iter().find(|u| u.path == spec))
-    {
-        Some(existing) => {
-            let mut all: Vec<String> = existing
-                .names
-                .iter()
-                .map(|n| match &n.alias {
-                    Some(alias) => format!("{} as {alias}", n.name),
-                    None => n.name.clone(),
-                })
-                .collect();
-            if !all.iter().any(|n| n == &sym) {
-                all.push(sym);
-            }
-            crate::sources::UseLine {
-                line: Some(existing.span.line),
-                text: format!("use {} from \"{spec}\"", all.join(", ")),
-            }
-        }
-        None => crate::sources::UseLine {
-            line: None,
-            text: format!("use {sym} from \"{spec}\""),
-        },
-    };
-    use_fix_to_diagnostic_fix(file_display, text, &[use_line], cache)
 }

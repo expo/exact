@@ -47,6 +47,7 @@ pub fn summary(file: &File) -> FileRefSummary {
         for row in &routes.rows {
             for field in &row.fields {
                 match (&*field.name, &field.value) {
+                    ("default", _) => {}
                     ("pages", Expr::Call(source, args, _))
                         if !file.fns.iter().any(|f| f.name == *source)
                             && !file.shapes.iter().any(|s| s.name == *source)
@@ -148,7 +149,7 @@ fn collect_component(
             .chain(c.mutations.iter().map(|m| m.name.clone()))
             .chain(c.actions.iter().map(|a| a.name.clone())),
     );
-    for b in c.provides.iter().chain(&c.derives) {
+    for b in c.provider_bindings().chain(&c.derives) {
         collect_expr(&b.expr, bound, called);
     }
     for res in &c.resources {
@@ -177,6 +178,14 @@ fn collect_component(
             for arg in &p.args {
                 collect_expr(arg, bound, called);
             }
+        }
+    }
+    for m in &c.mutations {
+        if let Some(owner) = m.keep.as_ref().and_then(|k| k.owner.as_ref()) {
+            collect_expr(owner, bound, called);
+        }
+        if let Some(close) = &m.closes {
+            sources.insert(close.source.clone());
         }
     }
     for a in &c.actions {
@@ -261,9 +270,11 @@ fn collect_stmts(
                     collect_expr(arg, bound, called);
                 }
             }
-            Stmt::Send { source, args, .. } => {
+            Stmt::Send {
+                source, args, key, ..
+            } => {
                 sources.insert(source.clone());
-                for arg in args {
+                for arg in args.iter().chain(key) {
                     collect_expr(arg, bound, called);
                 }
             }

@@ -22,7 +22,7 @@ test('requests match the engine over native fetch and refuse every retained seed
     return new Response(html,{headers:{'content-type':'text/html'}});
   }});
   try {
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','sources-requests','requests_match_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_REQUESTS_ORIGIN:server.url.origin,EXACT_REQUESTS_RECORD:resolve(dir,'oracle.json')},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','sources_requests::requests_match_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_REQUESTS_ORIGIN:server.url.origin,EXACT_REQUESTS_RECORD:resolve(dir,'oracle.json')},stdout:'inherit',stderr:'inherit'});
   expect(run.exitCode).toBe(0);
   const data=JSON.parse(readFileSync(resolve(dir,'oracle.json'),'utf8'));
   browser=await suiteBrowser();
@@ -96,9 +96,8 @@ test('settled request reuse and invalidation through the routed publication', as
   const findings = [];
   try {
     const build = Bun.spawnSync([
-      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'resource_reuse',
-      'publish_resource_reuse', '--', '--ignored',
-    ], {
+      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'resource_reuse::publish_resource_reuse', '--', '--ignored'], {
       cwd: root,
       env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_RESOURCE_REUSE_ORIGIN: origin,
         EXACT_RESOURCE_REUSE_DIR: dir},
@@ -261,7 +260,7 @@ test('numeric request bytes match the runner through a typed local server',async
     return new Response(html,{headers:{'content-type':'text/html'}});
   }});
   try {
-    const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','sources-requests','requests_numeric_wire_matches_runner','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_REQUESTS_ORIGIN:server.url.origin,EXACT_REQUEST_VALUES_RECORD:resolve(dir,'values.json')},stdout:'pipe',stderr:'pipe'});
+    const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','sources_requests::requests_numeric_wire_matches_runner','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_REQUESTS_ORIGIN:server.url.origin,EXACT_REQUEST_VALUES_RECORD:resolve(dir,'values.json')},stdout:'pipe',stderr:'pipe'});
     expect(existsSync(resolve(dir,'values.json')),new TextDecoder().decode(run.stdout)+new TextDecoder().decode(run.stderr)).toBe(true);
     const cases=JSON.parse(readFileSync(resolve(dir,'values.json'),'utf8'));
     expect(cases).toHaveLength(12);
@@ -333,9 +332,8 @@ test.each(['release', 'development'])('a resource reply requires a live %s mount
   });
   try {
     const build = Bun.spawn([
-      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'resource_reuse',
-      'publish_late_resource', '--', '--ignored', '--exact',
-    ], {
+      'cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'resource_reuse::publish_late_resource', '--', '--ignored', '--exact'], {
       cwd: root,
       env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_LATE_RESOURCE_ORIGIN: server.url.origin,
         EXACT_LATE_RESOURCE_DIR: dir},
@@ -448,3 +446,40 @@ test.each(['release', 'development'])('a resource reply requires a live %s mount
     rmSync(dir, { recursive: true, force: true });
   }
 }, 180000);
+
+test('a bad read leaves the page interactive and a corrected argument starts one request', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-bad-reads-'));
+  const record = resolve(dir, 'cases.json');
+  let browser;
+  try {
+    const build = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'sources_requests::bad_reads_fail_alone'], {
+      cwd: root, env: {...process.env, EXACT_BAD_READS: record}, stdout: 'inherit', stderr: 'inherit',
+    });
+    expect(build.exitCode).toBe(0);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    for (const {name, html, reason, url} of JSON.parse(readFileSync(record))) {
+      const page = await browser.newPage(), sent = [], errors = [];
+      page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+      page.on('pageerror', error => errors.push(error.message));
+      await page.route('https://requests.example/**', route => {
+        if (route.request().isNavigationRequest()) return route.fulfill({contentType: 'text/html', body: html});
+        sent.push(route.request().url());
+        return route.fulfill({json: 'ok'});
+      });
+      await page.goto('https://requests.example/');
+      const state = page.getByTestId('reading');
+      expect(await state.textContent(), name).toBe(`0 false true error ${reason}`);
+      await page.getByTestId('count').click();
+      expect(await state.textContent(), name).toBe(`1 false true error ${reason}`);
+      expect(errors, name).toEqual(['exact: ' + reason]);
+      expect(sent, name).toEqual([]);
+      await Promise.all([page.waitForResponse(url), page.getByTestId('correct').click()]);
+      expect(sent, name).toEqual([url]);
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

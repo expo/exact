@@ -62,6 +62,7 @@ fn seeded_dsl_parse_and_refusals() {
 
     // 3. Swipe + height-drag + photo-transform + scroll=handoff recipes parse cleanly.
     parse_gesture_dsl("swipe(both, knee=72, resistance=0.25, commit=220)").unwrap();
+    parse_gesture_dsl("swipe(left, knee=100%)").unwrap();
     parse_gesture_dsl("height-drag(min=100, max=500, detents=120 300 480)").unwrap();
     parse_gesture_dsl("photo-transform(min-scale=1, max-scale=4, cx=200, cy=150)").unwrap();
     parse_gesture_dsl("pinch(min-delta=0.05); rotate(min-deg=6); simultaneous(0, 1)").unwrap();
@@ -90,7 +91,19 @@ fn seeded_dsl_parse_and_refusals() {
         "   ",
         "unknown-clause()",
         "swipe(up)",
+        "swipe(right, follow=y)",
         "swipe(right, resistance=0)",
+        "swipe(right, knee=0%)",
+        "swipe(right, knee=-25%)",
+        "swipe(right, knee=101%)",
+        "swipe(right, knee=%)",
+        "swipe(right, commit=25%)",
+        "swipe(right, cancel-press=commit)",
+        "swipe(right, cancel-press)",
+        "pan(x, cancel-press=knee)",
+        "swipe(right, haptic=inward)",
+        "swipe(right, haptic)",
+        "detents(translate, 0, 300, haptic=none)",
         "detents(translate, 0, 300, 200)",
         "detents(translate, 0, 300, scroll=teleport)",
         "height-drag(min=400, max=100, detents=200)",
@@ -99,6 +112,10 @@ fn seeded_dsl_parse_and_refusals() {
         "tap(); pan(); simultaneous(0, 1); exclusive(0, 1)",
         "tap(); pan(); sequence(0, 1); require-failure(0, 1)",
         "swipe(right",
+        "pan(cross-slop=12)",
+        "pan(any, cross-slop=12)",
+        "pan(y, cross-slop=0)",
+        "pan(y, cross-slop=wide)",
     ];
     for bad in bad_inputs {
         let res = parse_gesture_dsl(bad);
@@ -146,4 +163,65 @@ fn a_refused_declaration_leaves_scrolling_and_slots_unchanged() {
     let pid = rt.register_dsl(1, "photo-transform()").unwrap()[0];
     assert_eq!(pid.0 as usize, MAX_RECOGNIZERS - 2);
     assert_eq!(rt.primary_gesture_id(pid).unwrap().0, pid.0);
+}
+
+/// `scroll=block` clears every pan bit of the CSS `touch-action` the web
+/// host writes (LLP 1215.000 D3), as the native hosts block the scroller: a
+/// tap that needs a second tap keeps pinch zoom, not `manipulation`.
+#[test]
+fn a_block_scroll_tap_lets_no_pan_through_on_the_web() {
+    for (dsl, css) in [
+        ("tap(taps=2, scroll=block)", "pinch-zoom"),
+        ("tap(taps=3, scroll=block)", "pinch-zoom"),
+        ("tap(taps=5, scroll=block)", "pinch-zoom"),
+        ("tap(scroll=block)", "none"),
+        ("long-press()", "none"),
+        ("pan(x, scroll=block)", "pinch-zoom"),
+        ("pan(any, scroll=block)", "none"),
+        ("tap(taps=2)", "manipulation"),
+        ("tap(taps=2, scroll=yield)", "manipulation"),
+        (
+            "tap(taps=1); tap(taps=2, scroll=block); require-failure(0, 1)",
+            "pinch-zoom",
+        ),
+    ] {
+        let mut rt = GestureRuntime::new();
+        rt.register_dsl(1, dsl).expect(dsl);
+        assert_eq!(rt.touch_action_for_node(1).as_css(), css, "{dsl}");
+    }
+}
+
+/// A row can own several programs, and a transform several recognizers. Removing or asking about
+/// a row reaches all of its own and none of its neighbours'.
+#[test]
+fn a_row_is_found_and_removed_with_all_its_programs() {
+    let (mut rt, mut engine) = (GestureRuntime::new(), Engine::new());
+    let row = "swipe(right); height-drag(min=60, max=340, detents=100 280)";
+    let mut ids = Vec::new();
+    for (node, dsl) in [
+        (1, row),
+        (2, "photo-transform()"),
+        (3, row),
+        (u64::MAX, row),
+    ] {
+        ids.push(rt.register_dsl(node, dsl).unwrap());
+    }
+    // A program added after its neighbours' still belongs to its row.
+    ids[0].extend(rt.register_dsl(1, "tap()").unwrap());
+    let check = |rt: &GestureRuntime, live: [bool; 4]| {
+        for ((node, ids), live) in [1, 2, 3, u64::MAX].into_iter().zip(&ids).zip(live) {
+            assert_eq!(rt.has_height_program(node), live && node != 2, "{node}");
+            assert!(ids
+                .iter()
+                .all(|id| rt.primary_gesture_id(*id).is_some() == live));
+        }
+    };
+    check(&rt, [true; 4]);
+    rt.unregister_node(2, &mut engine);
+    check(&rt, [true, false, true, true]);
+    rt.unregister_node(1, &mut engine);
+    check(&rt, [false, false, true, true]);
+    rt.unregister_node(u64::MAX, &mut engine);
+    check(&rt, [false, false, true, false]);
+    assert!(rt.unregister_node(1, &mut engine).is_empty());
 }

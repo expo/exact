@@ -1,4 +1,5 @@
 use exact_diag::{Applicability, Class, Diagnostic, Fix, Id, Severity};
+use exact_js_ts_build::BuildError;
 use std::borrow::Cow;
 
 // These rows await admission to the shared diagnostic catalogue (LLP 1172.025 A5).
@@ -19,14 +20,30 @@ const fn warning(name: &'static str, title: &'static str) -> Id {
 }
 
 pub(crate) const STATIC: Id = error("web.static-required", "The route needs an active region");
+pub(crate) const NOT_SEPARATE: Id = error(
+    "web.route-not-separate",
+    "A route the app requires to load separately does not",
+);
 pub(crate) const REGION_FALLBACK: Id =
     warning("web.region-fallback", "The full route session is published");
 pub(crate) const SHARE_TARGET: Id = warning(
     "web.share-target-get",
     "The web share target accepts text fields over GET",
 );
+pub(crate) const REPEATED_SHEET: Id = warning(
+    "web.repeated-sheet",
+    "The route already declares this sheet",
+);
+pub(crate) const CANVAS_KEYBOARD: Id = warning(
+    "web.canvas-keyboard",
+    "A browser opens its keyboard only for a field",
+);
+pub(crate) const BUTTON_STYLE: Id = warning("web.button-style-ignored", "Button styles look alike");
+pub(crate) const SHAKE_OFF: Id =
+    warning("web.shake-off", "The app does not let its game read motion");
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");
+pub(crate) const KEPT_OFF: Id = warning("web.kept-values-disabled", "Kept values are off");
 pub(crate) const REPEATED: Id = error(
     "web.repeated-active-site",
     "An active plan site needs separate instances",
@@ -36,6 +53,10 @@ pub(crate) const CREDENTIAL_ADDRESS: Id = error(
     "A credential value can reach an address",
 );
 pub(crate) const INPUT: Id = error("web.input-invalid", "The static build input is invalid");
+pub(crate) const APP_CODE: Id = error(
+    "web.app-code",
+    "The app.rs module did not compile or answers other sources than the Contract asks for",
+);
 pub(crate) const URL_CONTINUITY: Id = error(
     "web.url-continuity",
     "A previously published static URL was removed without a redirect",
@@ -89,6 +110,77 @@ pub(crate) fn input_error(fix: &str) -> impl FnOnce(String) -> Box<Diagnostic> +
     move |why| invalid(why, fix)
 }
 
+/// Why the app's modules were refused. Tools that this machine cannot install or
+/// start are no fault of the app, whichever module needed them first.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    App(String),
+    Tools(BuildError),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self::App(why)
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        Self::App(why.into())
+    }
+}
+
+impl From<BuildError> for Refused {
+    fn from(error: BuildError) -> Self {
+        Self::build(error, |error| error.to_string())
+    }
+}
+
+impl Refused {
+    pub(crate) fn build(error: BuildError, app: impl FnOnce(BuildError) -> String) -> Self {
+        if error.code.starts_with("toolchain.") {
+            Self::Tools(error)
+        } else {
+            Self::App(app(error))
+        }
+    }
+
+    /// Changes what an author reads about the app. A fault of the tools stays as it is.
+    pub(crate) fn app(self, text: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::App(why) => Self::App(text(why)),
+            tools => tools,
+        }
+    }
+
+    pub(crate) fn report(self, app: impl FnOnce(String) -> Box<Diagnostic>) -> Box<Diagnostic> {
+        match self {
+            Self::App(why) => app(why),
+            Self::Tools(error) => tools_unavailable(error),
+        }
+    }
+}
+
+pub(crate) fn tools_unavailable(error: BuildError) -> Box<Diagnostic> {
+    let remedy = if error.code == "toolchain.execute" {
+        "Allow this computer to run the tool that the message names, then run again"
+    } else {
+        "Make the toolchain origin reachable and run again. Remove a damaged part from the toolchain cache first"
+    };
+    let id = Id {
+        name: error.code,
+        title: "The TypeScript tools are unavailable",
+        ..IO
+    };
+    let mut refused = Diagnostic::new(id, error.message).lost("The app's modules were not built.");
+    refused.doc = "web/REFERENCE.md#refusals".into();
+    Box::new(refused.fix(Fix::command(
+        remedy,
+        Applicability::None,
+        ["exact", "check", "web", "APP/app.contract"],
+    )))
+}
+
 pub(crate) fn compiler_refusal(
     error: contract::CompileError,
     entry: &std::path::Path,
@@ -121,6 +213,9 @@ pub(crate) fn compiler_refusal(
         return diagnostic;
     }
     let mut diagnostic = match error.id.as_str() {
+        "compile-budget" => error
+            .budget_diagnostic()
+            .unwrap_or_else(|| refusal(INPUT, &error.message, &error.message)),
         "target-secret-header" => refusal(
             STATIC,
             error.message,
@@ -130,25 +225,40 @@ pub(crate) fn compiler_refusal(
             error.auth_required_construct().unwrap_or(&error.message),
             None,
         ),
-        "contract-module-target-unsupported" => {
+        "contract-module-target-unsupported"
+        | "manifest-grant-missing"
+        | "manifest-grant-scope-owed" => {
             let mut diagnostic = refusal(INPUT, &error.message, &error.message);
             diagnostic.id = error.id;
             diagnostic
         }
-        _ => refusal(
-            INPUT,
-            error.message,
-            "Repair the Contract source at the compiler's range",
-        ),
+        id => {
+            // These messages end with the sentence that says what to write.
+            let split =
+                contract_lower::undescribed(id).and_then(|_| error.message.rsplit_once(". "));
+            let general = "Repair the Contract source at the compiler's range";
+            let (message, fix) = split.unwrap_or((&error.message, general));
+            refusal(INPUT, message, fix)
+        }
     };
-    let text = session
-        .and_then(|session| session.contract_overlay(file))
-        .map(Cow::Borrowed)
-        .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned));
-    diagnostic.range = text.and_then(|text| {
-        let (start, end) = contract::edits::span_byte_range(&text, error.span)?;
+    let locate = |file: &std::path::Path, span| {
+        let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
+        let text = session
+            .and_then(|session| session.contract_overlay(file))
+            .map(Cow::Borrowed)
+            .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned))?;
+        let (start, end) = contract::edits::span_byte_range(&text, span)?;
         Some(exact_diag::Range::in_text(name, &text, start, end))
-    });
+    };
+    diagnostic.range = locate(file, error.span);
+    diagnostic.related = (error.related.iter())
+        .filter_map(|related| {
+            Some(exact_diag::Related {
+                range: locate(related.file.as_deref().unwrap_or(file), related.span)?,
+                note: related.note.clone(),
+            })
+        })
+        .collect();
     diagnostic
 }
 

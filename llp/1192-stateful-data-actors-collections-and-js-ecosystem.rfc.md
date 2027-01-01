@@ -3,14 +3,15 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-25
 **Systems:** `engine/api/`, `engine/wire/`, `data/actor-api/`, `store/`, `loader/`, `data/`, `js/admit/`, `web/`, `apple/`, `explore/`
-**Governs:** `engine/wire/tables/actor_v2.toml`, `engine/wire/src/budget.rs`, `data/actor-api/`, `js/admit/`, `loader/src/lib.rs`, `apple/src/mac_calls/`, `js/ibex/src/actor.rs`
+**Governs:** `engine/wire/tables/actor_v2.toml`, `engine/wire/src/budget.rs`, `data/actor-api/`, `js/admit/`, `loader/src/lib.rs`, `apple/src/mac_calls/`, `js/ibex/src/actor.rs`, `android/hybrid/src/data_actor.rs`
 **Related:** LLP 1172 (P1, P2, P3, P5, P9, P11, P12, P13, P14, P16), LLP 1172.000, LLP 1172.003, LLP 1172.005, LLP 1172.006, LLP 1172.008, LLP 1172.009, LLP 1172.016, LLP 1172.017, LLP 1172.024, LLP 1172.026, LLP 1172.026.004, LLP 1172.026.004.000, LLP 1172.026.004.001, LLP 1177, LLP 1177.010, LLP 1177.023, LLP 1185, LLP 1185.000, LLP 1185.002, LLP 1191, LLP 1193, LLP 1194, LLP 1203, LLP 1203.000, LLP 1207
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1192/apple-session-actor` | One Apple source keeps its realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
+| `1192/apple-session-actor` | The declared Apple sources share one realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
+| `1192/linux-session-actor` | On Linux the declared sources share one realm in each window between navigation resets. A reset or the end of the window cancels their requests, closes their sockets and drops late replies (D1). | `cargo test -p exact-linux --features query-needs,web-writes,data-actor --lib -- data_actor::` | holds |
 | `1192/stateful-actor-wire-v2` | `data/actor-api/` and generated table `engine/wire/tables/actor_v2.toml` govern stateful data actors with stream sequencing, credit bounds, `DecodeBudget`, ordering keys, durable `op_id`/`Unknown` recovery, cancellation at `Engine::deliver`, and binary transferable framing (D1). | — | unmeasured |
 | `1192/collection-vertical-slice` | Retired (`store/collection-slice/` is retired per LLP 1207 D4): effective-row overlay and durable outbox moved above the collection into `sync/` (LLP 1203 D1; in-engine versions superseded), rekey on confirmation is not needed while keys are drawn on the client (LLP 1203.000), secondary orders and counted prefixes are not owed by `store/collection` (LLP 1203 D1), and the resident bound and `Overflowed` state are deferred with no beta app consumer (D2). | — | unmeasured |
 | `1192/web-storage-bakeoff-gate` | Retired (superseded by LLP 1207 D4): Exact's own byte store ships on every platform behind `store/api` (browser Format 1 on web, native Format 2 on devices), with `store/sqlite` kept only as the native measurement yardstick and power-cut rig arm (D2). | — | unmeasured |
@@ -31,17 +32,108 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
-#### One Apple source per session between navigation resets
+#### Android session driver
 
-The beta waiver pending owner ratification covers standalone iOS and macOS
-development apps. In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming exactly one Contract app source exported by `app.ts`.
-The worker selects by source name. Every other export keeps the fresh
-realm per call required by LLP 1208 D3, even in the same bytecode file.
+The Android Rust driver can supply the names of the retained sources and
+a wake callback at boot. One worker runs calls, timers and iterator pulls.
+The owner changes the reply queue on every navigation reset, before asking
+the engine to retry outstanding reads. A value already in the old queue
+cannot reach the next user. The worker retires the old realm before
+starting the next call. A standalone Android APK binds the source names at build time
+and wakes the window owner through the same callback as a login change.
+The actor dispatches each granted fetch on its own thread through the
+app’s HTTP client. One fetch may serve several callers. A reset or a fault that retires the realm closes
+every outstanding exchange. The runtime checks the instance on each
+completion. An app with signed updates cannot bind this list.
+
+The window owner sends the module calls of the actor to Kotlin, through the
+queue that the other calls of `app.ts` use. A call belongs to the realm, because
+several sources can await the same promise. It therefore continues when its first
+caller leaves. Each ticket carries the realm number. When a reset or fault
+retires the realm, the worker advances that number before waking the owner.
+The owner checks it before passing a call to Kotlin or accepting a reply,
+even while the retirement event is queued. It cancels only calls Kotlin
+received. An empty reply rejects the shared promise with `targetGone`.
+Operations that require a press to present a screen belong in Contract.
+The compiler refuses their TypeScript imports by name.
+
+The APK links actor module tickets, cancellations and ownership checks only
+when Kotlin providers are staged and the TypeScript bundle exports
+`__exactLocalPump`. A call from Contract alone needs only the providers.
+
+Ibex records the request counter after module initialization and its microtasks,
+just before it invokes the source, and again when the source first waits or
+returns. Only requests issued between those points carry the press that started
+the mutation. The build refuses module streams in the actor’s TypeScript bundle.
+
+With `exact-ts-build` and its TypeScript tools installed, run the
+[Android session tests](../android/hybrid/tests/data_actor.rs), including the
+generated bindings for `@exact/location` and `@exact/clipboard`, with
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
+
+#### One Apple actor per session between navigation resets
+
+The owner waiver of 2026-12-23 covers standalone macOS builds, including
+Mac App Store releases, and standalone iOS development builds. An iOS
+release needs a run on a physical iPhone first. Both hosts refuse
+`delivery.json` because updates do not bind the source list or WebSocket
+transport linked into the binary. Mac releases refuse grants that allow
+cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
+to check these product boundaries.
+
+In `app.json`, `dataActor` has scope `session-reset` and a
+`sources` array naming 1 to 256 distinct Contract app sources exported by `app.ts`.
+The host indexes the names once and runs the listed sources in one realm, so a
+read sees what a write left in module state. Every other export keeps the
+fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
+A session has one actor. Separate lists would need a rule for the order of
+calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. Standalone apps have no host login. The author must reset navigation
+generation. In a macOS account app or an iOS account development build, each window owns one worker
+with its own realm, reply queue and readers. Closing a window drops its worker.
+A login change drops every worker. A navigation reset retires only that
+window’s actor. Check with `account_readers_follow_their_window_and_login`. When the door queues a call, the engine’s
+ticket boundary identifies calls from before the last reset. Calls from the
+reset action itself belong to the new epoch. The worker checks the issuing
+epoch before dispatch and the door checks it again at delivery, even after
+waiting for the store lease. A token refresh preserves the login and realm.
+On iOS and macOS, each new actor WebSocket resolves its name off the worker
+and checks every address against the module’s `net.websocket` grants before
+opening. One grant refusal ends the attempt. The transport tries the checked
+addresses in the same order and at the same intervals as HTTP (LLP 1266.000).
+Only the first connection ready for the upgrade may send it. The others
+close before sending any HTTP headers. TLS and the upgrade use the original name.
+A close or reset during lookup cancels the opening. In an account app the
+door checks the login after lookup and keeps the addresses if it has to wait
+for the lease. Check with `cargo test -p exact-apple-session --features data-actor --lib actor_tests::sockets`
+and `cargo test -p exact-macos --test socket_streams an_actor_waits`.
+
+The account worker runs timers, socket events and iterator pulls as
+serial turns. When a timer and a queued event are both ready, they alternate.
+The host checks that the login still owns the socket before handing each
+message to the transport. Each iterator step waits for the door to commit the previous
+one on its original ticket under the login lease. The actor owns the
+socket and closes it when its realm ends. Only the handshake visits the
+door. The actor needs a `net.websocket` grant, and the door adds the bearer
+only for the issuer origin, matching `wss` to `https` and `ws` to `http`.
+The host drops an echoed token and ends the connection. A refresh leaves
+existing sockets alone. Only a bundle with a socket grant links the transport.
+
+The account worker can await a complete
+`exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
+addresses checked by the HTTP carrier, including on a token retry. The door
+removes the fragment before matching the issuer origin and sending the request. Only the account door
+may add the bearer, while signed in and for the issuer origin. A 401 uses the same
+refresh and single retry as a declared request. If a reply echoes the
+bearer, only a 401 status may pass through. The door checks the login,
+navigation epoch and realm before resuming a shared promise. Each call
+keeps its own engine ticket. Retiring the realm cancels its HTTP requests
+even if the engine still expects a mutation result. This includes retirement
+by Ibex when a call exceeds its time or memory limit. Only a build with
+an HTTP actor links the Swift relay and reads its port from the request.
+In apps without a host login the author must reset navigation
 at sign-out and on every change of user. State changes alone preserve the
 realm. Every navigation reset retires it. Unguarded resets stay local to the
 window. Guarded routes keep their existing shared authentication fence.
@@ -49,14 +141,54 @@ Closing the session or replacing the worker on reload, update or rollback
 ends the instance. Queued calls cannot start in the replacement.
 
 The pump records the epoch of each outgoing actor ticket. It sends every
-completion through `Engine::deliver` with the original capability, replacing
-a retired actor's result with a source-named failure. Ordinary replies pass
-through unchanged. The engine decides whether the caller can still receive
-the answer. A provider operation belongs to the actor instance so that losing
-one caller does not strand others waiting on the same promise.
+completion through the engine with the original capability. A reset can
+overtake a resource call before the worker knows whether it returns an
+iterator. A resource that still awaits that call asks again on a fresh ticket
+(LLP 1209.001 D1). For a mutation or a page, the pump
+replaces the retired actor's result with a source-named failure. Replies
+from outside the actor pass through unchanged. The engine decides whether
+the caller can still receive the answer. A provider operation belongs to the
+actor instance so that losing one caller does not strand others waiting on
+the same promise. The actor also owns its outstanding HTTP requests. A reset cancels
+their tasks and retires their promises even if a network reply is in transit.
 
-This slice uses request and reply only. The wider wire protocol below
-remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
+On Linux each window owns its actor, in development and release builds. The realm
+has a worker thread of its own beside the worker of the other exports. The window
+takes the actor's calls out of the turn, keeps the reset epoch of each and drops a
+reply from an earlier one. A reset or the end of the window cancels the requests
+from the window's thread, so a worker in the middle of a turn cannot delay it. The
+worker then closes its sockets with code 1000. Each new socket passes the address
+check of `exact:http` with the `net.websocket` grants, and dials only an address that
+passed. It needs `wss://`, except for a numeric loopback address under
+`exact dev linux`. `exact:secrets` keeps its values in
+the desktop keyring, in the namespace that the Rust data sources use. The actor has
+a presenter of its own, `exact-linux-script-actor`, and one for an app with a device
+collection, `exact-linux-origin-script-actor`, so the other presenters link none of
+this. Beside compiled app code or packages the build links the actor into the app's
+program. There the window hands each call to the part that owns its source. The
+packages answer both the actor and the other sources of `app.ts` through one gate,
+and a reset or the end of the window cancels what the actor asked of them.
+A document store answers its own sources on the window's worker, and the actor keeps
+its thread. The presenters of documents and of signed updates link the actor with the
+feature `script-actor` and end their protocol with `+client`, so a build can name what
+is missing. The actor's presenter names drags with `+transfers`. An update at the next
+launch opens the signed `app.ts` in the same windows as an unsigned app. Live updates
+replace the view in an open window, where the client of the earlier code would
+outlive it, so the build refuses them beside an actor. A live
+activity and a drawing presenter have windows that run no `app.ts`. The build refuses
+these by name, and an account's collection and a Rust query worker.
+
+`exact test` runs the actor too, on the one thread of the session's
+TypeScript functions. A test step plays the network, so a held request leaves
+that thread free for other calls of the actor. `exact open` and `exact verify`
+refuse the declaration: they restore a session by replaying its journal, which
+does not record what the module kept.
+
+On the web, on Linux, in standalone macOS apps, standalone iOS
+development apps and in
+`exact test`, a resource can read successive answers from an actor's async iterator
+(LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
+LLP 1209.001 D1 specifies the supported operations and
 the effect of a failure.
 
 #### Design
@@ -119,34 +251,61 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
 1. **Dedicated JS/TS static admission crate (`js/admit/`, amending `LLP 1172.005 E17`):**
    - Separate JS/TS bundle analysis from `contract/analyze/` (`.ct` ASTs only). Pre-bundle module-graph provenance tags every module as **app-authored (`app.ts`/project source)** or **third-party (`node_modules`)**.
    - Borrow unchanged token text from the source. A colon in a complete JavaScript module needs no type annotation lookup. Resolve bindings when a rule needs them.
-   - A browser name is local only at a declaration or reference resolved to that binding in a fully parsed origin segment. Keep checking unresolved references, including uses of that name in another scope.
+   - A browser name is local only at a declaration or reference resolved to that binding in the complete emitted module. Resolve across origin boundaries and check each unresolved reference in its own scope.
+   - In either origin, a word after `#` names a private class element, even when it spells a global or a keyword, as in `this.#process` or `#with(x)`. Refuse and trap nothing there, and check what follows it.
+   - In either origin, recognize static names such as `process` and `with` on methods and accessors of classes and objects in the parsed module, even when a segment ends inside a method. Use the key span so calls, computed names, parameter defaults and method bodies still receive their own checks. Refuse a `with` statement.
    - Resolve `crypto` in the complete emitted module because a dependency can declare the binding and the app can read it. Only declarations, resolved references and export names pass as local data. Apply the grant table to each free reference at its own origin.
-   - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line.
+   - A private module variable may cache `globalThis.crypto` behind a presence check. Require every use to test availability or make a direct call. Apply the same grant and trap rules at each call as for the global. Probing draws no entropy.
+   - Admit `ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array"` with the same local receiver and a literal comparison string. Preserve the property reads. Outside the stateless profile below, refuse the constructor as a value or a callee.
+   - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line. If a call supplies an unproved record, include its mapped source location when available.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.
-   - Admit a member key in either origin when the emitted JavaScript proves it can only yield a Number or a BigInt (LLP 1192.000).
+   - Prove numeric indices, string code point results and finite choices of unrestricted names on the complete emitted module (LLP 1192.000). Shared builds, standalone entries and build evaluation still require these proofs.
+   - In a fully parsed native bundle under LLP 1192.001 D2, admit unresolved computed members and object literal data properties in either origin. Preserve checks on receivers, keys, values, nested operations and grants. Only packages can use the additional rules for ordinary `.constructor` reads, explicit `constructor: value` data properties, the private compiler probe, guest data slots and direct `Math.random()` calls with the `crypto.random` grant. Keep constructor assignments, updates, deletion and destructuring refused.
+   - In those native builds, replace a deferred read of a browser global in either origin with a throw naming the global. This includes a static read such as `globalThis.document`. The complete module must show that the name is unbound and the read occurs in a function body. A bare `typeof window` probe remains intact. Keep the restrictions on spreads, writes to the binding, ungranted operations, `process`, `global` and dynamic access to `globalThis`.
    - Admit one static property read of a foreign host global as a false platform branch when it directly follows `&&`, or the `?` of a conditional, whose whole left operand or test is `typeof X` of the same name compared with `!==` or `!=` to `"undefined"`, with `===` or `==` to `"object"` or `"function"`, or with `<` to `"u"`, the bundler's short form. No native realm defines a foreign host global, so the comparison is false and the read never runs (`cargo test -p exact-js-ibex --test conformance_1209 seeded_no_native_realm_defines_a_foreign_host_global`). The comparison is the whole operand only at the start of the module or after `(`, `[`, `{`, `}`, `,`, `;`, `:`, `?`, `&&`, `=>`, `return`, an assignment, or the `)` that closes an `if`, `while` or `for` header. After any other token an operator can bind tighter and let the read run, as in `flag || typeof X !== "undefined" ? X.p : 0` and `!typeof X !== "undefined" && X.p`. Those reads, a call, a further member, a write, the members `constructor`, `eval`, `Function` and `require`, and every other read in the branch keep their rows in the table below. The guarded read may be the operand of `typeof`, as in `typeof X !== "undefined" && typeof X.p === "string"`.
-   - Treat `typeof X` as a probe only when `X` is a bare name. `typeof X.p` evaluates `X` and throws `ReferenceError` where `X` is absent, so for a foreign host global, `setTimeout`, `setInterval`, `setImmediate` and `XMLHttpRequest` it is a read of `X` (`cargo test -p exact-js-ibex --test conformance_1209 seeded_typeof_of_a_member_evaluates_an_absent_global`). In app-authored code that read is build-refused: the author can move the probe behind the guard above. In `node_modules`, `typeof X.p` with one static member and nothing after it is admitted as the lazy runtime trap at the top level as well as inside a function, because a package may hold the probe behind a test this pass does not recognize, such as an `if` block, where it never runs. Every other form (`typeof X.a.b`, `typeof X[k]`, `typeof X()`, `typeof X?.p`) and every read without `typeof` keeps its row in the table below.
+   - For the table below, the body of a method, an accessor, a constructor and an arrow function is inside a function. A computed name, a `static` block and a field's own initializer are not: a class runs them where it stands or when it is built.
+   - In either origin, a function called where it stands, as in `(() => window.name)()`, runs immediately. A throw there stops the app as it loads. Classify a read in it as top-level when loading the module is certain to reach it. A read behind a test, a loop, a `try` with a `catch` or an earlier `return` stays a lazy runtime trap, because a package may hold it behind a check this pass does not recognize. So does a read in an `async` function or a generator, which throws nothing where it is called.
+   - A lazy runtime trap names the grant that would admit the call in the same build, and no grant when none would. Only the stateless profile admits `Math.random()`, so only its trap names `crypto.random` for that call.
+   - A spread reads its operand. Refuse a foreign global directly after `...` in both origins, including inside a function.
+   - Treat `typeof X` as a probe only when `X` is a bare name. `typeof X.p` evaluates `X` and throws `ReferenceError` where `X` is absent, so for a foreign host global, `setTimeout`, `setInterval`, `setImmediate` and `XMLHttpRequest` it is a read of `X` (`cargo test -p exact-js-ibex --test conformance_1209 seeded_typeof_of_a_member_evaluates_an_absent_global`). In app code, apply the same rule as for a direct read. In `node_modules`, `typeof X.p` with one static member and nothing after it is admitted as the lazy runtime trap at the top level as well as inside a function, because a package may hold the probe behind a test this pass does not recognize, such as an `if` block, where it never runs. Every other form (`typeof X.a.b`, `typeof X[k]`, `typeof X()`, `typeof X?.p`) and every read without `typeof` keeps its row in the table below.
    - In native bundles and trusted browser sources, replace each direct read of `import.meta.env.NAME` with the public string declared through `app.json` or `undefined` when unset (LLP 1209.001 D1). Resolve the value once per build and share it with Contract API bases (LLP 1218.000 D4). Reject undeclared names, unused declarations and reads of the settings object. Native admission refuses any remaining `import.meta`. App logic has no module URL.
    - Enforce a **total classification table** aligned with `LLP 1172.005 E14` (`crypto.getRandomValues`/`randomUUID` and declared host grants work in both app and dependency code under host read-marking, `data/src/crypto.rs:156,183`):
 
 | Origin | Position | Recognized guarded probe (`typeof x`, `"k" in globalThis`, false platform branch) | Granted `E14` deterministic global (`crypto.getRandomValues`/`randomUUID`/`subtle.digest(...)`, granted clock/timers) | Ungranted nondeterminism (`Date.now` without grant, `Math.random`, `setInterval`) or foreign host global (`window`, `document`, `process`) | Residual / dynamic (`globalThis[expr]`, indirect `eval`, builtin import, unknown syntax) |
 |---|---|---|---|---|---|
 | **App-authored** | Top-level | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused** | **Build-refused** |
-| **App-authored** | Inside reachable function | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused** | **Build-refused** |
+| **App-authored** | Inside reachable function | Admitted (dead-stripped) | Bridged under host read-marking (`E14`) | **Build-refused**, except deferred browser reads in the native builds above (lazy runtime trap) | **Build-refused** |
 | **`node_modules`** | Top-level | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Build-refused**, except the `typeof X.p` probe above (lazy runtime trap) | **Build-refused** |
 | **`node_modules`** | Inside function | Admitted (dead-stripped) | Bridged under declared grants (`E14`) | **Admitted as lazy runtime trap** (a `ReferenceError` that names the global) | **Build-refused** |
 
 Native app builds check the emitted module for uses of `Intl` (LLP 1172.005 E14).
 The stateless app carrier has no locale catalogue. Before emitting app bytecode,
 reject reads of the global and direct calls to `toLocaleString`, `toLocaleDateString`
-and `toLocaleTimeString`. Name the use and point to Contract's `formatNumber` and
-`formatDate`. Apply the same rule to standalone test entries. A local binding
+and `toLocaleTimeString`. Check constant string concatenations too. For a finite choice of literal keys proved under
+LLP 1192.000 D1, check each alternative. For a direct computed call
+in a confined bundle, require the provider if the key could name a
+formatter. Follow a local key to its initializer and inspect every
+element of a literal list. A reassignment, another use of the list or
+an unknown key leaves the provider required unless the receiver proves
+a private table of arrows (LLP 1192.001 D3). A symbol returned by
+the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
+Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
+erased TypeScript assertions preserve a direct call such as `n[k]!()`.
+On iOS, macOS, Android, Windows and in a hostless session on macOS or Windows, a bundled app
+may read `Intl.Locale` and `Intl.DisplayNames` by their static names.
+Record the first such use separately so the carrier can admit these two
+constructors and still refuse a subsequent formatter. The development
+cache distinguishes the host capability.
+Name each refused operation. For `Intl.Locale` and `Intl.DisplayNames`, point to a direct
+function imported from `exact:app` (LLP 1279 D4). For formatting, point
+to Contract's `formatNumber` and `formatDate`.
+Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.
 
-The `timers` grant is for stateful actors (LLP 1209.001 D1). Native builds and `exact test` reject it on a stateless app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
+The timers of a stateful actor need no grant (LLP 1209.001 D1). Native builds and `exact test` reject the `timers` grant on an app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
 
-A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` as a value (LLP 1209.001 D1).
+A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` or `exact:fetch` as a value (LLP 1209.001 D1).
 
 The Ibex host also provides `crypto.subtle.digest`. A direct call (including optional chaining and static member chains, matching `crypto.randomUUID()`) under the `crypto.random` grant uses the same classification as `crypto.randomUUID()`. The grant leaves aliases of `crypto.subtle` and other methods unavailable.
 

@@ -1,5 +1,7 @@
 [package]
 name = "exact-session-verify"
+# Add new suites to tests/all.rs. Keep allocator, process-state and self-re-executing suites separate.
+autotests = false
 description = "The hostless `exact verify`: a bounded walk over a session's own inputs, and a receipt whose every claim states its evidence (LLP 1172.025 A8, LLP 1172.024 V4, V13)."
 version.workspace = true
 edition.workspace = true
@@ -11,14 +13,16 @@ contract = { path = "../../contract/cli" }
 contract-analyze = { path = "../../contract/analyze" }
 contract-certify = { path = "../../contract/certify" }
 contract-certify-validator = { path = "../../contract/certify-validator" }
+contract-lower = { path = "../../contract/lower" }
 contract-syntax = { path = "../../contract/syntax" }
 contract-validate = { path = "../../contract/validate" }
-exact-module-door = { path = "../../modules/door" }
 exact-module-doubles = { path = "../../modules/doubles" }
 exact-style-api = { path = "../../engine/style/api" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development", "state-schema"] }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-core-route = { path = "../../engine/core-route" }
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 exact-diag = { path = "../../diag" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
@@ -40,6 +44,30 @@ exact-apple-session = { path = "../../apple" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-data-actor-api = { path = "../../data/actor-api" }
 exact-data-seam = { path = "../../data/seam" }
+exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-static-web = { path = "../../web" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+tempfile = "3"
 caltrain-data = { path = "../../apps/caltrain/data" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+
+[[test]]
+name = "device"
+path = "tests/device.rs"
+
+[[test]]
+name = "exact_state"
+path = "tests/exact_state.rs"
+
+[[test]]
+name = "release"
+path = "tests/release.rs"

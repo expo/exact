@@ -88,7 +88,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     serverClientId: String,
     anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
   ) -> Result<any ExactGoogleSignInBridge, ModuleCallError> {
-    #if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS))
+    #if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS) || os(watchOS))
       do {
         let bridge = try ExactGoogleWebAuthBridge(
           iosClientId: iosClientId ?? "",
@@ -115,10 +115,8 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   public static func hashNonceSha256Hex(_ rawNonce: String) throws -> String {
     let bytes = Array(rawNonce.utf8)
     guard (16...256).contains(bytes.count) else {
-      throw ModuleCallError.invalidArgument(
-        field: "nonce",
-        detail: "nonce must be 16..=256 bytes"
-      )
+      throw ModuleCallError.custom(
+        code: "InvalidNonce", message: "Pass a nonce of 16 to 256 bytes.")
     }
     let digest = SHA256.hash(data: Data(bytes))
     return digest.map { String(format: "%02x", $0) }.joined()
@@ -202,7 +200,8 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       let clientId = self.googleClientId
       let reqId = context.requestId
       let created = Task<SignInCredential, Error> { @MainActor in
-        try await bridge.presentGoogleSignIn(
+        try Task.checkCancellation()
+        return try await bridge.presentGoogleSignIn(
           clientId: clientId,
           hashedNonce: hashedNonce,
           requestId: reqId
@@ -220,54 +219,36 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       }
     }
 
-    // The presenter may never answer, even when cancelled: the wait ends at whichever comes
-    // first, its answer, task cancellation or `destroy`.
-    let requestId = context.requestId
-    let cancelWait = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
-    let credential: SignInCredential = try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation {
-        (continuation: CheckedContinuation<SignInCredential, Error>) in
-        let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
-          initialState: continuation
-        )
-        let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
-          let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
-            let taken = current
-            current = nil
-            return taken
-          }
-          pending?.resume(with: result)
-        }
+    // Keep the presenter reserved through cancellation. Only session teardown
+    // can abandon a bridge that never answers.
+    let result: Result<SignInCredential, Error> = await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
         let waiting = lock.withLock { st -> Bool in
           guard !st.destroyed else { return false }
-          st.endWait = { resumeOnce(.failure(Self.destroyedError)) }
+          st.endWait = { continuation.resume(returning: .failure(Self.destroyedError)) }
           return true
         }
         guard waiting else {
-          resumeOnce(.failure(Self.destroyedError))
+          continuation.resume(returning: .failure(Self.destroyedError))
           return
         }
-        cancelWait.withLock {
-          $0 = {
-            task.cancel()
-            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+        Task { [lock] in
+          let result = await task.result
+          let pending = lock.withLock { st in
+            defer { st.endWait = nil }
+            return st.endWait != nil
           }
+          if pending { continuation.resume(returning: result) }
         }
-        if Task.isCancelled {
-          task.cancel()
-          resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-          return
-        }
-        Task { resumeOnce(await task.result) }
       }
     } onCancel: {
       task.cancel()
-      cancelWait.withLock { $0 }?()
     }
     try ensureAlive()
     if Task.isCancelled {
-      throw ModuleCallError.cancelled(requestId: requestId)
+      throw ModuleCallError.cancelled(requestId: context.requestId)
     }
+    let credential = try result.get()
     try Self.verifyJwtNonce(
       identityToken: credential.identityToken,
       expectedHashedNonce: hashedNonce
@@ -311,7 +292,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   }
 }
 
-#if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS))
+#if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS) || os(watchOS))
   /// Default iOS Google presenter: the OIDC authorization-code flow in
   /// `ASWebAuthenticationSession` under the iOS client (`google.iosClientId`), bound by PKCE
   /// S256, a fresh `state` and the hashed nonce, redeemed at Google's token endpoint for the ID
@@ -324,10 +305,12 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     public let iosClientId: String
     /// `com.googleusercontent.apps.<prefix>:/oauthredirect` for `iosClientId`.
     public let redirectUri: String
-    /// Held for the bridge's lifetime: `ASWebAuthenticationSession` keeps its
-    /// `presentationContextProvider` only weakly.
-    public let presentationContextProvider: ExactGoogleWebAuthPresentationContext
+    #if !os(watchOS)
+      /// Held for the bridge's lifetime: `ASWebAuthenticationSession` keeps its
+      /// `presentationContextProvider` only weakly.
+      public let presentationContextProvider: ExactGoogleWebAuthPresentationContext
 
+    #endif
     /// Refuses, as `invalidArgument` on `google.iosClientId`, an id that is missing, is not a
     /// Google client id, or is `serverClientId`: a web or server client has no reversed-id
     /// redirect, so it cannot complete this flow.
@@ -356,9 +339,11 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       }
       self.iosClientId = iosClientId
       self.redirectUri = redirectUri
-      self.presentationContextProvider = ExactGoogleWebAuthPresentationContext(
-        anchorProvider: anchorProvider
-      )
+      #if !os(watchOS)
+        self.presentationContextProvider = ExactGoogleWebAuthPresentationContext(
+          anchorProvider: anchorProvider
+        )
+      #endif
     }
 
     /// The redirect URI Google registers for an iOS client: its reversed client id scheme.
@@ -429,7 +414,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         got.path == want.path
       else {
         throw ModuleCallError.custom(
-          code: "CallbackMismatch",
+          code: "SignInFailed",
           message: "Google callback does not match the registered redirect URI"
         )
       }
@@ -438,21 +423,25 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         let matches = items.filter { $0.name == name }
         if matches.count > 1 {
           throw ModuleCallError.custom(
-            code: "CallbackMismatch",
+            code: "SignInFailed",
             message: "Google callback carries duplicate `\(name)` parameter"
           )
         }
         return matches.first?.value
       }
+      guard let state = try singleValue("state"), constantTimeEqual(state, expectedState) else {
+        throw ModuleCallError.custom(
+          code: "SignInFailed", message: "Google callback state mismatch")
+      }
       if let error = try singleValue("error") {
         if error == "access_denied" {
           throw ModuleCallError.cancelled(requestId: requestId)
         }
-        throw ModuleCallError.custom(code: "ProviderError", message: "Google returned \(error)")
-      }
-      guard let state = try singleValue("state"), constantTimeEqual(state, expectedState) else {
-        throw ModuleCallError.custom(
-          code: "StateMismatch", message: "Google callback state mismatch")
+        if error == "login_required" || error == "account_selection_required" {
+          throw ModuleCallError.custom(
+            code: "AccountUnavailable", message: "Choose a Google account and try again.")
+        }
+        throw ModuleCallError.custom(code: "SignInFailed", message: "Google refused sign-in.")
       }
       guard let code = try singleValue("code"), !code.isEmpty else {
         throw ModuleCallError.custom(
@@ -548,6 +537,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         callbackScheme: callbackScheme,
         requestId: requestId
       )
+      try Task.checkCancellation()
       let code = try Self.extractAuthorizationCode(
         callbackUrl: callback,
         redirectUri: redirectUri,
@@ -579,7 +569,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       let (data, response) = try await tokenSession.data(for: request)
       guard (response as? HTTPURLResponse)?.statusCode == 200 else {
         throw ModuleCallError.custom(
-          code: "TokenExchangeFailed",
+          code: "SignInFailed",
           message: "Google token endpoint refused the authorization code"
         )
       }
@@ -598,7 +588,9 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         callbackURLScheme: callbackScheme,
         completionHandler: completion
       )
-      webSession.presentationContextProvider = presentationContextProvider
+      #if !os(watchOS)
+        webSession.presentationContextProvider = presentationContextProvider
+      #endif
       return webSession
     }
 
@@ -609,7 +601,9 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       requestId: UInt64
     ) async throws -> URL {
       let holder = GoogleWebSessionHolder()
-      holder.contextProvider = presentationContextProvider
+      #if !os(watchOS)
+        holder.contextProvider = presentationContextProvider
+      #endif
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation {
           (continuation: CheckedContinuation<URL, Error>) in
@@ -637,7 +631,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
               resumeOnce(
                 .failure(
                   ModuleCallError.custom(
-                    code: "AuthSessionFailed",
+                    code: "SignInFailed",
                     message: error?.localizedDescription ?? "Google sign-in session failed"
                   )
                 )
@@ -654,7 +648,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
             resumeOnce(
               .failure(
                 ModuleCallError.custom(
-                  code: "AuthSessionStartFailed",
+                  code: "Unavailable",
                   message: "ASWebAuthenticationSession failed to start"
                 )
               )
@@ -667,40 +661,42 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     }
   }
 
-  /// Supplies the window an `ASWebAuthenticationSession` presents over: the injected anchor
-  /// when it is one, else the key window.
-  @MainActor
-  public final class ExactGoogleWebAuthPresentationContext: NSObject,
-    ASWebAuthenticationPresentationContextProviding
-  {
-    private let anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
+  #if !os(watchOS)
+    /// Supplies the window an `ASWebAuthenticationSession` presents over: the injected anchor
+    /// when it is one, else the key window.
+    @MainActor
+    public final class ExactGoogleWebAuthPresentationContext: NSObject,
+      ASWebAuthenticationPresentationContextProviding
+    {
+      private let anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
 
-    public nonisolated init(anchorProvider: (@MainActor @Sendable () -> AnyObject?)?) {
-      self.anchorProvider = anchorProvider
-      super.init()
+      public nonisolated init(anchorProvider: (@MainActor @Sendable () -> AnyObject?)?) {
+        self.anchorProvider = anchorProvider
+        super.init()
+      }
+
+      public func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        (anchorProvider?() as? ASPresentationAnchor) ?? Self.keyWindowAnchor()
+          ?? ASPresentationAnchor()
+      }
+
+      /// The key window of the foreground scene, or of the application on macOS.
+      public static func keyWindowAnchor() -> ASPresentationAnchor? {
+        #if canImport(UIKit)
+          let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          let active = scenes.filter { $0.activationState == .foregroundActive }
+          let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
+          return windows.first { $0.isKeyWindow } ?? windows.first
+        #elseif canImport(AppKit)
+          guard let app = NSApp else { return nil }
+          return app.keyWindow ?? app.mainWindow ?? app.windows.first
+        #else
+          return nil
+        #endif
+      }
     }
 
-    public func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
-      (anchorProvider?() as? ASPresentationAnchor) ?? Self.keyWindowAnchor()
-        ?? ASPresentationAnchor()
-    }
-
-    /// The key window of the foreground scene, or of the application on macOS.
-    public static func keyWindowAnchor() -> ASPresentationAnchor? {
-      #if canImport(UIKit)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let active = scenes.filter { $0.activationState == .foregroundActive }
-        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
-        return windows.first { $0.isKeyWindow } ?? windows.first
-      #elseif canImport(AppKit)
-        guard let app = NSApp else { return nil }
-        return app.keyWindow ?? app.mainWindow ?? app.windows.first
-      #else
-        return nil
-      #endif
-    }
-  }
-
+  #endif
   /// Refuses 3xx redirects on the OAuth token POST so the authorization code and PKCE verifier
   /// are never forwarded to another origin.
   private final class GoogleTokenRedirectRefuser: NSObject, URLSessionTaskDelegate, Sendable {
@@ -720,13 +716,17 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   @MainActor
   private final class GoogleWebSessionHolder {
     var session: ASWebAuthenticationSession?
-    var contextProvider: ExactGoogleWebAuthPresentationContext?
+    #if !os(watchOS)
+      var contextProvider: ExactGoogleWebAuthPresentationContext?
+    #endif
     var cancelContinuation: (@Sendable () -> Void)?
 
     func cancel() {
       session?.cancel()
       session = nil
-      contextProvider = nil
+      #if !os(watchOS)
+        contextProvider = nil
+      #endif
       cancelContinuation?()
       cancelContinuation = nil
     }

@@ -167,14 +167,6 @@ pub struct Finding {
     pub unit: String,
     pub command: String,
     pub reason: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub append: Option<AppendLine>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppendLine {
-    pub file: String,
-    pub line: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -533,6 +525,7 @@ fn run(
             &options.cache,
             units.as_ref().ok(),
             landing.map(|refused| !admission && refused.is_none() && units.is_ok()),
+            admission,
             Some(deadline),
             work.clone(),
         )
@@ -1160,7 +1153,7 @@ fn finding(unit: &Unit, reason: String) -> Finding {
 }
 
 fn sys_finding(unit: &str, command: String, reason: String) -> Finding {
-    Finding { unit: unit.into(), command, reason, append: None }
+    Finding { unit: unit.into(), command, reason }
 }
 
 fn pass(verdict: &mut Verdict, unit: &Unit, reused: bool, key: Key) {

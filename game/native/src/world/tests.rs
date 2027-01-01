@@ -117,6 +117,51 @@ fn a_timing_report_names_each_reason_a_turn_presented_no_frame() {
     assert_eq!(turns_with_no_frame(&summary), both);
 }
 
+#[test]
+fn a_timing_report_times_only_the_frames_the_display_confirmed() {
+    use crate::{on_display, Timed};
+    use exact_gpu_device::Presentation::{self, NotReported, PresentSkipped, Presented};
+    let frame = |outcome: Option<Presentation>| Timed {
+        outcome,
+        ..Timed::default()
+    };
+    let at = |ms: u64| frame(Some(Presented { at: ms * 1_000_000 }));
+    assert_eq!(on_display(&[]), "");
+    // Frame 3 never reached the screen, so frame 2 stayed for two periods. The
+    // game then had nothing to draw, which is no missed refresh.
+    let moved = Timed {
+        after_still: true,
+        ..at(4000)
+    };
+    let mut times = vec![at(100), at(116), frame(Some(PresentSkipped)), at(148)];
+    times.extend([moved, at(4016), frame(None)]);
+    assert_eq!(
+        on_display(&times),
+        "frames on the display: confirmed 5, unconfirmed 1, pending 1\n\
+         between confirmed frames, ms: 5% 16.000, median 16.000, 95% 32.000, 99% 32.000, max 32.000, 3 intervals\n"
+    );
+    // A still turn before an unconfirmed frame lies between its neighbours too.
+    let still = Timed {
+        after_still: true,
+        ..frame(Some(PresentSkipped))
+    };
+    assert_eq!(
+        on_display(&[at(100), still, at(4000)]),
+        "frames on the display: confirmed 2, unconfirmed 1\n\
+         display pacing unavailable: the picture was still between confirmed frames\n"
+    );
+    assert_eq!(
+        on_display(&[frame(Some(PresentSkipped)), frame(Some(PresentSkipped))]),
+        "frames on the display: unconfirmed 2\n\
+         display pacing unavailable: fewer than two confirmed frames\n"
+    );
+    assert_eq!(
+        on_display(&[frame(Some(NotReported)), frame(Some(NotReported))]),
+        "frames on the display: unmeasured 2\n\
+         display pacing unavailable: the target reports no presentation times\n"
+    );
+}
+
 fn accepts_deadline(next: impl Fn(Option<Duration>, Duration, Duration) -> Duration) {
     let period = Duration::from_nanos(16_666_667);
     let previous = period;
@@ -136,4 +181,25 @@ fn seeded_overdue_deadline_clamped_to_now_is_refused() {
         previous.map_or(now + period, |at| (at + period).max(now))
     };
     assert!(std::panic::catch_unwind(|| accepts_deadline(seeded)).is_err());
+}
+
+#[test]
+fn cloned_start_limits_live_draws() -> Result<(), String> {
+    use crate::{live_world, Options, Start};
+    use exact_game_web_fixture::{Args, Drift, IDENTITY};
+
+    let start = Start::<Drift>::new(IDENTITY, Args::default())
+        .max_fps(|_, focused| if focused { 5 } else { 2 });
+    let options = Options {
+        title: "Drift",
+        start: start.clone(),
+        bindings: None,
+        size: [320., 180.],
+    };
+    let mut world = live_world(&options, Box::new(()), options.size, 1., None)?;
+    world.turn(Duration::ZERO)?;
+    assert_eq!(world.frame_deadline(), Some(Duration::from_millis(200)));
+    world.apply(crate::Event::Focus(false))?;
+    assert_eq!(world.frame_deadline(), Some(Duration::from_millis(500)));
+    Ok(())
 }

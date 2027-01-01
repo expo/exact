@@ -22,10 +22,19 @@ mod copies;
 mod encode;
 #[cfg(test)]
 mod layer_fault;
+#[cfg(target_os = "android")]
+pub(super) mod layer_memory;
+#[cfg(target_os = "linux")]
+#[path = "ffi/dmabuf.rs"]
+pub(super) mod layer_memory;
 mod legacy_barriers;
+mod mesh_pipeline;
 #[cfg(target_os = "android")]
 pub(super) mod pacing;
 mod pipelines;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod platform;
 pub(crate) mod present_draw;
 #[cfg(all(test, feature = "corpus"))]
 pub(crate) use pipelines::{Call, Turn, cpu};
@@ -33,12 +42,15 @@ pub(crate) use pipelines::{Compiler, Dealt, Made};
 pub(crate) use present_draw::{PresentDrawer, PresentRotation, PresentTransient};
 #[cfg(test)]
 pub(crate) mod model;
+mod rate;
 mod render_pass;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
 mod reopen;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
 pub(super) use reopen::ReopenInstance;
 mod resources;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+use resources::Backing;
 pub(super) use resources::{Descriptor, Destroy, Image, Owned};
 use resources::{Memory, MemoryPools};
 mod submit;
@@ -52,6 +64,8 @@ pub(crate) use swapchain::Window;
 #[cfg(all(test, feature = "xlib-test", target_os = "linux"))]
 pub(crate) mod xlib;
 use crate::SurfacePlatform;
+#[cfg(target_os = "windows")]
+pub use swapchain::OwnedWindow;
 pub(super) use swapchain::{Chain, Configuration, NativeSurface};
 
 use crate::profile::{Path, Profile};
@@ -74,6 +88,8 @@ pub(super) type Result<T> = std::result::Result<T, vk::Result>;
 pub(super) type Diagnostics = Mutex<Vec<String>>;
 
 struct Instance {
+    rate_entry: Option<&'static str>,
+    program: Option<crate::mesh::MeshSelection>,
     #[cfg(feature = "runtime-creation")]
     external: bool,
     api: u32,
@@ -107,13 +123,14 @@ unsafe extern "system" fn diagnostic(
     data: *mut std::ffi::c_void,
 ) -> vk::Bool32 {
     // SAFETY: Vulkan supplies a live message and Instance retains the callback log.
-    let (log, message) = unsafe {
+    let (log, id, message) = unsafe {
         (
             &*data.cast::<Diagnostics>(),
+            (*info).message_id_name_as_c_str(),
             CStr::from_ptr((*info).p_message),
         )
     };
-    let message = message.to_string_lossy();
+    let message = with_rule(id, message);
     // Plain queues reset completed buffers individually while their peers are in flight;
     // the boundary tests assert exact flags for both kinds of pool directly.
     if severity == vk::DebugUtilsMessageSeverityFlagsEXT::WARNING
@@ -128,6 +145,30 @@ unsafe extern "system" fn diagnostic(
     vk::FALSE
 }
 
+/// Some layers supply the rule only in pMessageIdName. Keep the bracketed form
+/// that callers also receive from older layers.
+fn with_rule<'a>(id: Option<&CStr>, message: &'a CStr) -> std::borrow::Cow<'a, str> {
+    let message = message.to_string_lossy();
+    match id.and_then(|s| s.to_str().ok()).filter(|s| !s.is_empty()) {
+        Some(id) if !message.contains(&format!("[ {id} ]")) => format!("[ {id} ] {message}").into(),
+        _ => message,
+    }
+}
+
+#[test]
+fn diagnostics_keep_the_rule_when_the_layer_omits_it_from_the_text() {
+    let id = Some(c"SYNC-HAZARD-READ-AFTER-WRITE");
+    let named = "[ SYNC-HAZARD-READ-AFTER-WRITE ] hazard";
+    assert_eq!(with_rule(None, c"hazard"), "hazard");
+    assert_eq!(with_rule(Some(c""), c"hazard"), "hazard");
+    assert_eq!(with_rule(id, c"hazard"), named);
+    let bracketed = c"[ SYNC-HAZARD-READ-AFTER-WRITE ] hazard";
+    assert_eq!(with_rule(id, bracketed), named);
+}
+
+/// How [`Instance::open`] starts its error on a system without a loader.
+const NO_LOADER: &str = "Vulkan loader: ";
+
 impl Instance {
     fn open(
         validation: bool,
@@ -137,7 +178,7 @@ impl Instance {
         // SAFETY: The platform Vulkan loader stays live through the version query
         // and Instance retains it for its whole lifetime.
         let (entry, api) = unsafe {
-            let entry = Entry::load().map_err(|e| format!("Vulkan loader: {e}"))?;
+            let entry = Entry::load().map_err(|e| format!("{NO_LOADER}{e}"))?;
             let api = entry
                 .try_enumerate_instance_version()
                 .map_err(|e| format!("query Vulkan loader version: {e:?}"))?
@@ -221,6 +262,9 @@ impl Instance {
         };
         let enabled = [
             setting(c"validate_sync"),
+            // The corpus drops shader-read barriers to check that sync validation sees them.
+            #[cfg(all(test, feature = "corpus"))]
+            setting(c"syncval_shader_accesses_heuristic"),
             setting(c"validate_best_practices"),
         ];
         let mut settings = vk::LayerSettingsCreateInfoEXT::default().settings(&enabled);
@@ -289,6 +333,8 @@ impl Instance {
             !m.contains("BestPractices-vkCreateInstance-specialuse-extension-debugging")
         });
         let mut instance = Self {
+            rate_entry: None,
+            program: None,
             #[cfg(feature = "runtime-creation")]
             external: provider.is_some(),
             api,
@@ -346,6 +392,8 @@ pub(super) struct Context {
     instance: Rc<Instance>,
     idle_wait: RefCell<Option<std::sync::mpsc::Receiver<Result<()>>>>,
     pub native_loss: std::cell::Cell<bool>,
+    /// A sparse bind has no completion evidence or covering submission yet.
+    pub sparse_bind_pending: std::cell::Cell<bool>,
     physical: vk::PhysicalDevice,
     wsi: Option<swapchain::Wsi>,
     queue: vk::Queue,
@@ -356,7 +404,16 @@ pub(super) struct Context {
     fences: [vk::Fence; 3],
     memory: RefCell<Option<MemoryPools>>,
     extensions: Extensions,
+    counted: Option<khr::draw_indirect_count::Device>,
+    pub(crate) mesh_api: Option<ext::mesh_shader::Device>,
     pub profile: Profile,
+    rate_2x2: bool,
+    pub visibility: crate::VisibilityReduction,
+    pub sampled_indexing: bool,
+    pub sparse_images: bool,
+    sparse_space: resources::AddressSpace,
+    pub sparse_depth: Option<exact_gpu_device::Size>,
+    pub extended_storage: bool,
     pub properties: vk::PhysicalDeviceProperties,
     pub max_buffer_size: u64,
     #[cfg(all(test, feature = "corpus"))]
@@ -410,7 +467,39 @@ pub struct VulkanAdapter {
     timeline: bool,
 }
 
+/// Why [`VulkanAdapter::select`] found no adapter.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoAdapter {
+    /// The system has no Vulkan loader.
+    Loader,
+    /// The loader found no driver, or none that starts.
+    Driver,
+    /// These adapters lack something that was requested.
+    Unsuitable(Vec<String>),
+}
+
 impl VulkanAdapter {
+    /// Asks the loader again after [`Self::select`] failed.
+    pub fn absence() -> NoAdapter {
+        let opened = Instance::open(
+            false,
+            None,
+            #[cfg(feature = "runtime-creation")]
+            None,
+        );
+        let instance = match opened {
+            Ok(instance) => instance,
+            Err(error) if error.starts_with(NO_LOADER) => return NoAdapter::Loader,
+            Err(_) => return NoAdapter::Driver,
+        };
+        let found = instance.physical_devices().unwrap_or_default();
+        if found.is_empty() {
+            return NoAdapter::Driver;
+        }
+        let name = |physical| crate::host::name(&instance.adapter_properties(physical));
+        NoAdapter::Unsuitable(found.into_iter().map(name).collect())
+    }
+
     pub fn select(
         requested: Capabilities,
         platform: Option<SurfacePlatform>,
@@ -438,6 +527,13 @@ impl VulkanAdapter {
             validation,
             timeline,
         })
+    }
+
+    /// Lets the GPU do the work of other devices before that of the one that this opens, such as the
+    /// window system's. Changes nothing where the driver has no such order.
+    pub fn yielding(mut self) -> Self {
+        self.adapter.yields = self.adapter.priorities;
+        self
     }
 
     pub fn properties(&self) -> &vk::PhysicalDeviceProperties {
@@ -538,23 +634,37 @@ impl Context {
         #[cfg(feature = "runtime-creation")] provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<(Rc<Self>, Option<vk::Result>), String> {
         let platform = instance.platform;
-        let (raw, queue) = a.create::<M>(
+        let (raw, queue, mesh) = a.create::<M>(
             &instance,
             requested,
             #[cfg(feature = "runtime-creation")]
             provider,
         )?;
-        let extensions = Extensions::load(a.profile, &instance.raw, &raw);
+        let extensions = Extensions::load(&a, &instance.raw, &raw);
         let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
         let mut device = Self {
+            counted: requested
+                .has(exact_gpu_device::Capability::MultiDrawIndirectCount)
+                .then(|| khr::draw_indirect_count::Device::new(&instance.raw, &raw)),
+            mesh_api: mesh.then(|| ext::mesh_shader::Device::new(&instance.raw, &raw)),
             wsi,
             instance,
             queue,
             extensions,
             idle_wait: Default::default(),
             native_loss: Default::default(),
+            sparse_bind_pending: Default::default(),
             physical: a.physical,
             profile: a.profile,
+            rate_2x2: a.rate_2x2,
+            visibility: a.visibility,
+            sampled_indexing: a.sampled_indexing,
+            sparse_depth: a.sparse_depth,
+            sparse_images: a.sparse_images,
+            sparse_space: resources::AddressSpace::new(
+                a.properties.limits.sparse_address_space_size,
+            ),
+            extended_storage: a.extended_storage,
             properties: a.properties,
             max_buffer_size: a.max_buffer_size,
             #[cfg(all(test, feature = "corpus"))]
@@ -583,7 +693,7 @@ impl Context {
                 physical_device: a.physical,
                 debug_settings: Default::default(),
                 buffer_device_address: false,
-                allocation_sizes: AllocationSizes::new(16 << 20, 4 << 20),
+                allocation_sizes: AllocationSizes::new(4 << 20, 4 << 20),
             })
             .map_err(|e| format!("initialize Vulkan memory: {e}"))
         };
@@ -670,6 +780,7 @@ impl Context {
         &self,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
+        ty: vk::ImageType,
     ) -> Result<vk::ImageFormatProperties> {
         // SAFETY: The physical device and format belong to this instance and match create_image.
         let limits = unsafe {
@@ -678,7 +789,7 @@ impl Context {
                 .get_physical_device_image_format_properties(
                     self.physical,
                     format,
-                    vk::ImageType::TYPE_2D,
+                    ty,
                     vk::ImageTiling::OPTIMAL,
                     usage,
                     vk::ImageCreateFlags::empty(),
@@ -704,6 +815,19 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
         artifacts: Vec<exact_gpu_manifest::vulkan::BakedVulkanShader>,
     ) -> std::result::Result<(), String> {
         self.register(artifacts)
+    }
+
+    /// Register a new key for the same modules with pipeline specialization values.
+    ///
+    /// # Safety
+    /// The shader must satisfy register_shaders and declare matching scalar
+    /// types for the supplied IDs. The specialized module must remain valid.
+    pub unsafe fn register_specialized(
+        &mut self,
+        artifact: exact_gpu_manifest::vulkan::BakedVulkanShader,
+        constants: &exact_gpu_manifest::PipelineConstants,
+    ) -> std::result::Result<(), String> {
+        self.specialize(artifact, constants)
     }
 
     /// Registers the validated artifact identified by an independent build-time pin.

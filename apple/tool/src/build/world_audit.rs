@@ -79,9 +79,11 @@ pub(super) fn bake_target_name(target: &str) -> Result<&'static str> {
     match target {
         "aarch64-apple-ios-sim" => Ok("ios-sim"),
         "aarch64-apple-ios" => Ok("ios"),
+        "aarch64-apple-tvos-sim" => Ok("tvos-sim"),
+        "aarch64-apple-tvos" => Ok("tvos"),
         "aarch64-apple-darwin" => Ok("macos"),
         other => Err(format!(
-            "unsupported Apple target triple for world baking: {other:?}; supported: aarch64-apple-ios-sim, aarch64-apple-ios, aarch64-apple-darwin"
+            "unsupported Apple target triple for world baking: {other:?}; supported: aarch64-apple-ios-sim, aarch64-apple-ios, aarch64-apple-tvos-sim, aarch64-apple-tvos, aarch64-apple-darwin"
         )
         .into()),
     }
@@ -98,7 +100,7 @@ pub(super) fn asset_bundle_filename(index: usize) -> String {
     format!("world-{index}.assets")
 }
 
-fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
+pub(super) fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
     let manifest_path = crate_dir.join("Cargo.toml");
     let file = manifest_path.display();
     let text = fs::read_to_string(&manifest_path)
@@ -107,7 +109,7 @@ fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
         .map_err(|e| format!("cannot parse world manifest {file} for {package}: {e}").into())
 }
 
-fn world_setting<'a>(doc: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
+pub(super) fn world_setting<'a>(doc: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
     doc.get("package")?
         .get("metadata")?
         .get("exact")?
@@ -140,7 +142,7 @@ pub(super) fn verify_asset_bundle_magic(bytes: &[u8], package: &str, path: &Path
 
 /// Merges parent `CARGO_ENCODED_RUSTFLAGS` or plain `RUSTFLAGS` with `extra` flags
 /// using Cargo's required `'\u{1f}'` unit separator (LLP 1225.002 D1).
-pub(super) fn merged_encoded_rustflags(
+pub(in crate::build) fn merged_encoded_rustflags(
     encoded_env: Option<&str>,
     rustflags_env: Option<&str>,
     extra: &[&str],

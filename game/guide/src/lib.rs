@@ -37,7 +37,7 @@ use exact_game_audio::{self as audio, Audio, Samples, SoundId, Source, Voice};
 use exact_game_clips::{self as clips, Clip, Key, Kind, Library, Mode, Playing};
 use exact_game_collide::{self as collide, Collider, Shape as ColliderShape};
 use exact_game_core::math::{Pose, Vec2, Vec3};
-use exact_game_physics_kinematic::{self as kinematic, touching, Character};
+use exact_game_physics_kinematic::{self as kinematic, Character, touching};
 use exact_game_spatial::{self as spatial, Extent, Filter, Grid, Layers, Within};
 
 const ACTOR_LAYER: u32 = 1;
@@ -437,7 +437,7 @@ fn move_and_contact(world: &mut World, entity: Entity) {
 
 // guide:steering
 use exact_game_steer::{
-    arrive, blend_priority, school_each, wander, Limits as SteerLimits, Plane, SchoolRule, Steer,
+    Limits as SteerLimits, Plane, SchoolRule, Steer, arrive, blend_priority, school_each, wander,
 };
 
 fn steer_actor(world: &mut World, entity: Entity) {
@@ -690,7 +690,7 @@ pub fn check_candidate_cost_at_two_sizes() {
 // guide:cost:end
 
 // guide:paged
-use exact_game_tiles::{Cell, Layer, Obstacles, TileLayer, ONE_WAY, SOLID};
+use exact_game_tiles::{Cell, Layer, ONE_WAY, Obstacles, SOLID, TileLayer};
 pub fn paged_values() -> PagedVec<u32> {
     let mut values: PagedVec<u32> = (0..262_144).collect();
     let checkpoint = values.clone();
@@ -788,8 +788,11 @@ pub fn check_dense_cost_at_two_sizes() {
 /// The physics chapter's examples, beside the rest so the check reads both.
 pub mod physics;
 
+/// The example of a mesh whose parts clip others.
+pub mod rig;
+
 /// The section names whose examples the guide check keeps synchronized.
-pub const SECTIONS: [&str; 21] = [
+pub const SECTIONS: [&str; 22] = [
     "shape",
     "state",
     "determinism",
@@ -811,6 +814,7 @@ pub const SECTIONS: [&str; 21] = [
     "physics",
     "physics-tick",
     "physics-check",
+    "masks",
 ];
 
 /// Checks that each named source region occurs unchanged in the guide.
@@ -837,28 +841,31 @@ pub fn check_examples(guide: &str, source: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bindings, check_examples, exercise_state_boundaries, scenario, GuideArgs, SECTIONS,
+        GuideArgs, SECTIONS, bindings, check_examples, exercise_state_boundaries, scenario,
     };
     use exact_game_core::{
-        data, Delivery, Identity, InputEvent, InputKind, Player, Pointer, PointerPhase, Policy,
-        Settings, Sim, Size, Tick, Transform, View, ViewId,
+        Delivery, Identity, InputEvent, InputKind, Player, Pointer, PointerPhase, Policy, Settings,
+        Sim, Size, Tick, Transform, View, ViewId, data,
     };
     use exact_game_input::{ConnectionId, Device, Hub, RawEvent};
 
     const GUIDE: &str = include_str!("../../GUIDE.md");
     const SOURCE: &str = include_str!("lib.rs");
     const PHYSICS: &str = include_str!("physics.rs");
+    const RIG: &str = include_str!("rig.rs");
 
     #[test]
     fn every_guide_example_is_compiled_and_current() {
-        check_examples(GUIDE, &format!("{SOURCE}{PHYSICS}")).unwrap();
+        check_examples(GUIDE, &format!("{SOURCE}{PHYSICS}{RIG}")).unwrap();
         // 1,050 lines, 186 for the physics chapter, two for bloom, four for a new game's commands,
         // six for the lit-3D summary and 3D starter pointer, two for the public docs notice, two
-        // for a window's store and a blob its start cannot open, and one for the Mac's Metal
-        // compiler.
+        // for a window's store and a blob its start cannot open, one for the Mac's Metal
+        // compiler, 12 for the GPU times of a held native run, and 38 for the chapter list and
+        // the headings of chapter 5, and 35 for
+        // meshes and masks.
         assert!(
-            GUIDE.lines().count() <= 1_253,
-            "GUIDE.md exceeds 1,253 lines"
+            GUIDE.lines().count() <= 1_338,
+            "GUIDE.md exceeds 1,338 lines"
         );
     }
 

@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn a_symbol_takes_its_own_scale_and_a_box_cannot_set_one() {
+    let engine = |src: &str| {
+        let plan = compile(src);
+        let mut inputs = host(sample_at(402., 874.).viewport());
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut links = exact_core_link::dynamic_images(inputs.column);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+        CoreEngine::selected(&plan, 1, inputs, links)
+    };
+    let mut app = engine(
+        r#"component App:
+  state big = false
+  action toggle:
+    big = !big
+  view:
+    column:
+      button appearance="auto" press=toggle aria-label="Toggle" testId="toggle":
+        image "symbol:star" testId="bound" -exact-symbol-scale=(big ? "large" : "small")
+      image "symbol:sf/heart" testId="modes" -exact-symbol-value=0.5
+        -exact-symbol-variable-value-mode=(big ? "draw" : "color")
+        -exact-symbol-color-rendering-mode=(big ? "flat" : "gradient")
+      image "symbol:star" testId="medium" -exact-symbol-scale="medium"
+      image "symbol:star" testId="auto" -exact-symbol-scale="auto"
+      image "symbol:star" testId="omitted"
+"#,
+    )
+    .unwrap();
+    app.open("/").unwrap();
+    let toggle = node_id(&mut app, "toggle");
+    let modes = node_id(&mut app, "modes");
+    for bound in [1, 3, 1] {
+        let (images, _) = app.image_and_vector_rows().unwrap();
+        let row = images.iter().find(|i| i.node == modes).unwrap();
+        assert_eq!(row.symbol_value, 0.5f32.to_bits() + 1);
+        let (variable, color) = if bound == 3 { (2, 1) } else { (1, 2) };
+        assert_eq!(row.symbol_rendering, variable << 5 | color << 7);
+        for (name, scale) in [("bound", bound), ("medium", 2), ("auto", 0), ("omitted", 0)] {
+            let id = node_id(&mut app, name);
+            let row = images.iter().find(|i| i.node == id).unwrap();
+            assert_eq!(row.symbol_rendering, scale << 3, "{name}");
+        }
+        app.post(exact_engine_api::Event::Press { node: toggle });
+        assert_eq!(app.run(), Verdict::Accepted);
+    }
+    let refused = engine(
+        r#"component App:
+  view:
+    column -exact-symbol-scale="large":
+      image "symbol:star"
+"#,
+    );
+    assert!(refused.err().unwrap().contains("value.style.symbol_scale"));
+}
+
+#[test]
 fn landmark_activity_updates_the_native_symbol_without_replacing_the_button() {
     let plan = compile(
         r##"component App:
@@ -394,5 +449,88 @@ component App:
             }
         }
         assert_eq!(*mounted.get_or_insert_with(|| current.clone()), current);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn destructive_button_restores_the_default_face() {
+    let plan = compile(
+        r#"component App:
+  state deleting = true
+  action toggle:
+    deleting = !deleting
+  view:
+    button (deleting ? "Delete" : "Edit") destructive=deleting testId="action" press=toggle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let node = node_id(&mut engine, "action");
+    for turn in 0..3 {
+        if turn > 0 {
+            engine.post(exact_engine_api::Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let face = scene.row::<exact_scene::ButtonFace>(node);
+        assert_eq!(face.map(|(row, _)| row.flags), (turn != 1).then_some(128));
+    }
+}
+
+#[test]
+fn native_header_publishes_the_symbol_size_on_the_only_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let source = r#"
+routes nav:
+  home "/"
+component App:
+  state selected = false
+  action toggle:
+    selected = !selected
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Event"
+            button press=toggle aria-label="More" testId="more":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+"#;
+    for (app, bar) in [
+        (source.to_owned(), true),
+        (
+            source.replace("main navigationKey=`${top(nav).id}`:", "main:"),
+            false,
+        ),
+    ] {
+        std::fs::write(&path, app).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            unreachable!()
+        };
+        let plan = Plan::decode(&plan.encode()).unwrap();
+        let mut inputs = host(sample_at(402., 874.).viewport());
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut links = exact_core_link::dynamic_images(inputs.column);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+        let mut engine = CoreEngine::selected(&plan, 1, inputs, links).unwrap();
+        engine.set_native_button_sizing(true);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let button = node_id(&mut engine, "more");
+        #[cfg(exact_native)]
+        assert_eq!(scene.row::<exact_scene::ChromeItem>(button).is_some(), bar);
+        let [image] = scene.item(button).unwrap().children.as_slice() else {
+            panic!("expected one symbol")
+        };
+        assert_eq!(
+            scene.row::<exact_scene::Font>(*image).map(|(f, _)| f.size),
+            bar.then_some(24.)
+        );
     }
 }

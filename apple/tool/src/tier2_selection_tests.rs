@@ -30,10 +30,12 @@ fn uikit_reveals_a_named_element_without_a_field_or_virtual_list() {
             "scrollBy(\"port\", 0, -20.5)",
         )
         .replace("scroll height=120", "scroll id=\"port\" height=120");
+    let page = relative.replace(r#""port", "#, "");
     for (src, selected) in [
         (source, true),
         (&spaced, true),
         (&relative, true),
+        (&page, true),
         (&plain, false),
     ] {
         let plan = contract::compile(src).unwrap();
@@ -56,6 +58,7 @@ fn uikit_reveals_a_named_element_without_a_field_or_virtual_list() {
             .unwrap();
         assert_eq!(mask & exact_core_plan::HOST_COMMANDS != 0, selected);
         assert_eq!(exact_core_link::plan_uses_element_scroll(&plan), selected);
+        assert_eq!(exact_core_link::plan_uses_page_scroll(&plan), src == page);
         assert!(!exact_core_link::plan_uses_field_commands(&plan));
     }
 }
@@ -72,10 +75,22 @@ fn tier1_apps_stay_on_tier1_and_balance_promotes_with_node_and_property() {
         assert!(!needs_tier2_text(&plan), "{app}");
     }
 
-    // Static `text-wrap="auto"` stays on Tier 1.
-    let auto_plan =
-        contract::compile("component App\n  view\n    text \"Auto\" text-wrap=\"auto\"\n").unwrap();
-    assert!(tier2_text_promotions(&auto_plan).is_empty());
+    for value in ["pretty", "auto"] {
+        for attribute in ["text-wrap", "text-wrap-style"] {
+            let plan = contract::compile(&format!(
+                r#"component App
+  view
+    text "Paragraph" {attribute}="{value}"
+"#
+            ))
+            .unwrap();
+            assert!(
+                tier2_text_promotions(&plan).is_empty(),
+                "{attribute}={value}"
+            );
+            assert!(style_refusals(&plan).is_empty(), "{attribute}={value}");
+        }
+    }
 
     // `text-wrap="balance"` promotes to Tier 2 and names the exact node and property.
     let balance_plan = contract::compile(
@@ -223,6 +238,7 @@ fn apps_shop_auto_promotes_to_tier2_without_stress_lab_while_hello_and_notes_sta
     let glyphs = [
         "apple/swift/GlyphTextView.swift",
         "apple/selection/GlyphLayout.swift",
+        "apple/selection/GlyphInks.swift",
     ];
     for file in glyphs {
         assert!(
@@ -312,9 +328,9 @@ fn auto_promoted_tier2_builds_without_stress_lab() {
 }
 
 #[test]
-fn select_is_admitted_and_unpresented_form_controls_are_refused_at_build_time() {
+fn select_and_checkbox_have_native_presenters() {
     let select_plan = contract::compile(
-        "component App:\n  state sort = \"a\"\n  action setSort(v: string):\n    sort = v\n  view:\n    select value=sort change=setSort aria-label=\"Sort\":\n      option \"A\" value=\"a\"\n      option \"B\" value=\"b\"\n",
+        "component App:\n  state sort = \"a\"\n  action setSort(v: string):\n    sort = v\n  view:\n    select appearance=\"auto\" value=sort change=setSort aria-label=\"Sort\":\n      option \"A\" value=\"a\"\n      option \"B\" value=\"b\"\n",
     )
     .unwrap();
     use crate::selection::{kind_refusals, native};
@@ -324,25 +340,25 @@ fn select_is_admitted_and_unpresented_form_controls_are_refused_at_build_time() 
     assert!(kind_refusals(&select_plan, false).is_empty());
 
     let checkbox_plan = contract::compile(
-        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" checked=on change=toggle aria-label=\"Agree\"\n",
+        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" appearance=\"auto\" checked=on change=toggle aria-label=\"Agree\"\n",
     )
     .unwrap();
     assert!(native(&checkbox_plan, "Checkbox"));
     assert!(!native(&checkbox_plan, "Button"));
-    let refusals = kind_refusals(&checkbox_plan, false);
-    assert!(
-        refusals.iter().any(|r| r.description.contains("Checkbox")),
-        "unpresented Checkbox must fail closed at build time (P13): {refusals:?}"
-    );
+    assert!(kind_refusals(&checkbox_plan, false).is_empty());
+    for plan in [&select_plan, &checkbox_plan] {
+        exact_core_link::admit_ios(plan, false).unwrap();
+    }
 }
 
 #[test]
 fn only_a_plan_with_a_switch_links_the_native_switch() {
     use crate::selection::{kind_refusals, native, switch_control};
     let plan = contract::compile(
-        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" switch checked=on change=toggle aria-label=\"Wi-Fi\"\n",
+        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" switch appearance=\"auto\" checked=on change=toggle aria-label=\"Wi-Fi\"\n",
     )
     .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
     assert!(native(&plan, "Switch") && !native(&plan, "Checkbox"));
     assert!(kind_refusals(&plan, false).is_empty());
     assert!(switch_control(&plan, false, false));
@@ -353,11 +369,32 @@ fn only_a_plan_with_a_switch_links_the_native_switch() {
 }
 
 #[test]
-fn written_break_word_uses_the_same_native_wrap_as_a_standard_row() {
+fn written_wraps_use_the_same_native_wrap_as_a_standard_row() {
     for (body, supported) in [
         (r#"text "Long word" overflow-wrap="break-word""#, true),
         (r#"text "Long word" overflow-wrap="normal""#, false),
-        (r#"text "Long word" overflow-wrap="anywhere""#, false),
+        (r#"text "Long word" overflow-wrap="anywhere""#, true),
+        (
+            "text overflow-wrap=\"anywhere\":\n      text \"Long \"\n      text \"word\" font-weight=700",
+            true,
+        ),
+        (
+            "button:\n      text \"Long word\" overflow-wrap=\"anywhere\"",
+            true,
+        ),
+        // The label measures and wraps the whole paragraph by its owner's value.
+        (
+            "text:\n      text \"word\" overflow-wrap=\"anywhere\"",
+            false,
+        ),
+        (
+            "text overflow-wrap=\"anywhere\":\n      text \"word\" overflow-wrap=\"break-word\"",
+            false,
+        ),
+        (
+            "column overflow-wrap=\"anywhere\":\n      text \"Long word\"",
+            false,
+        ),
         (
             r#"text "Long word" overflow-wrap=(wrap ? "break-word" : "anywhere")"#,
             false,
@@ -374,7 +411,8 @@ fn written_break_word_uses_the_same_native_wrap_as_a_standard_row() {
             "{body}"
         );
         if supported {
-            assert!(!needs_tier2_text(&plan));
+            // A standalone app still selects its own renderer for `anywhere`.
+            assert_eq!(needs_tier2_text(&plan), body.contains("anywhere"), "{body}");
         }
     }
 }
@@ -433,7 +471,7 @@ fn grouped_row_uses_native_paragraph_and_cleared_shape() {
 
     for (style, missing) in [
         ("corner-shape=\"bevel\"", "corner_shape"),
-        ("overflow-wrap=\"anywhere\"", "overflow_wrap"),
+        ("overflow-wrap=\"normal\"", "overflow_wrap"),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Long word\" {style}\n"
@@ -512,6 +550,10 @@ fn paragraph_styles_follow_the_call_that_supplied_each_fill() {
     for (style, key) in [
         (r#"hyphens="auto""#, "hyphens"),
         (r#"text-box-trim="trim-start""#, "text_box_trim"),
+        (
+            r#"-exact-content-transition="numeric""#,
+            "content_transition",
+        ),
     ] {
         let mut plan = contract::compile(&format!(
             r#"component App:
@@ -964,6 +1006,7 @@ fn uikit_rotation_selects_the_last_literal_override() {
 fn uikit_rotation_selects_only_the_presenters_that_can_publish_a_row() {
     for (attrs, transform, gesture) in [
         (r#"rotate="none""#, false, false),
+        ("rotate=(distance * 5)", true, false),
         (r#"rotate="x 0deg""#, false, false),
         (r#"rotate=(idle ? "none" : "0deg")"#, false, false),
         (r#"rotate="x 45deg""#, true, false),
@@ -973,7 +1016,7 @@ fn uikit_rotation_selects_only_the_presenters_that_can_publish_a_row() {
         (r#"gesture=spec rotate="none" scale=2"#, true, true),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state spec: string? = none\n  state idle = false\n  view:\n    view {attrs}\n"
+            "component App:\n  state spec: string? = none\n  state idle = false\n  state distance = 0\n  view:\n    view {attrs}\n"
         ))
         .unwrap();
         assert!(style_refusals(&plan).is_empty(), "{attrs}");
@@ -1004,8 +1047,8 @@ fn uikit_scale_origin_selects_the_transform_presenter() {
     assert!(exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty());
     exact_core_link::admit_ios(&plan, false).unwrap();
     let emitted = exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
-    assert!(exact_core_link::emit_native(&plan, false, false, true, true).is_err());
-    assert!(exact_core_link::emit(&plan).is_err());
+    exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit(&plan).unwrap();
     let mac = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
     let arguments = [0, 50_f32.to_bits()];
     assert!(emitted.contains(&format!("PaintOp::transform_origin({arguments:?}, 3)")));
@@ -1022,6 +1065,14 @@ fn uikit_scale_origin_selects_the_transform_presenter() {
         let bad = contract::compile(&source.replace(r#""left center""#, replacement)).unwrap();
         assert!(
             exact_core_link::emit_appkit(&bad, false, false, true, true).is_err(),
+            "{replacement}"
+        );
+        // The portable host takes an origin that the plan holds as text, without these two styles.
+        assert_eq!(
+            exact_core_link::emit_native(&bad, false, false, true, true).is_err(),
+            replacement.starts_with('(')
+                || replacement.contains("-exact-layout-transition")
+                || replacement.contains("rotate"),
             "{replacement}"
         );
         let refused = vec![(0, "transform_origin")];
@@ -1059,6 +1110,19 @@ fn selectable_paragraph_selects_native_text_alone_and_in_mixed_apps() {
                 .is_empty()
         );
         assert!(!crate::selection::style_refusals_for_product(&plan, false, true).is_empty());
+    }
+}
+
+#[test]
+fn element_details_select_the_tables_that_hold_them() {
+    let source = "component App:\n  view:\n    column:\n      text \"Cat\" aria-details=\"history\"\n      dl id=\"history\":\n        dt:\n          text \"Seen\"\n        dd:\n          text \"Twice\"\n";
+    for (source, selected) in [
+        (source.to_owned(), true),
+        (source.replace(" aria-details=\"history\"", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::native_hints(&plan), selected, "{source}");
+        assert_eq!(crate::selection::accessibility(&plan), selected);
     }
 }
 
@@ -1170,5 +1234,34 @@ fn transition_choices_preserve_properties_and_delays() {
     let hint = hint.unwrap();
     for limit in ["literal", "properties", "delay", "none"] {
         assert!(hint.contains(limit));
+    }
+}
+
+#[test]
+fn an_origin_check_refuses_the_text_its_build_cannot_link() {
+    for style in ["overflow-wrap=\"anywhere\"", "text-align=\"justify\""] {
+        let source = format!("component App:\n  view:\n    text \"Long word\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let check = |origin| crate::admit::check_ios_plan(&plan, dir.path(), origin, false);
+        check(false).unwrap();
+        let refusals = check(true).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.nodes == [exact_plan::NodesId(0)]),
+            "{refusals:?}"
+        );
+    }
+}
+
+#[test]
+fn article_reader_styles() {
+    for body in [
+        "text \"Trim\" text-box-trim=\"trim-both\"",
+        "text:\n        text \"Run\" font-weight=700\n      text \"Glyph\" overflow-wrap=\"anywhere\"",
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    article user-select=\"text\":\n      {body}\n")).unwrap();
+        assert!(style_refusals(&plan).is_empty(), "{body}");
+        assert!(exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty());
+        assert!(!exact_core_plan::selectable_text::<{u32::MAX}>(&plan,exact_plan::NodesId(1),exact_core_plan::AdmissionHost::UIKit));
     }
 }

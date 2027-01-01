@@ -8,6 +8,8 @@ use std::{
 #[allow(dead_code)]
 #[path = "../carrier/server.rs"]
 mod http;
+#[path = "../support/ui.rs"]
+mod ui;
 
 fn invocation_name() -> String {
     let stamp = SystemTime::UNIX_EPOCH
@@ -68,7 +70,11 @@ fn build_fixture(app: &str, source: &Directory, development: bool) -> Result<(Di
 }
 
 fn stage_source(app: &str, server_origin: &str) -> Result<Directory> {
-    stage_http_fixture(app, include_str!("late_scroll.contract"), server_origin)
+    stage_http_fixture(
+        app,
+        include_str!("late_http_scroll.contract"),
+        server_origin,
+    )
 }
 
 fn stage_http_fixture(app: &str, template: &str, server_origin: &str) -> Result<Directory> {
@@ -381,7 +387,7 @@ fn read(
 
 #[test]
 fn an_impossible_literal_navigation_scroll_is_a_build_diagnostic() {
-    let source = include_str!("late_scroll.contract");
+    let source = include_str!("late_http_scroll.contract");
     let closed = source.replace(
         r#"id="body""#,
         r#"id=(generation == 0 ? "body" : "results")"#,
@@ -399,4 +405,129 @@ fn an_impossible_literal_navigation_scroll_is_a_build_diagnostic() {
     contract::compile(&closed.replace(name, r#"navigationScroll="results""#)).unwrap();
     let open = closed.replace(r#""results""#, "e.name");
     contract::compile(&open.replace(name, missing)).unwrap();
+}
+
+#[test]
+#[ignore = "replaces a detail route while its table search has focus on UIKit"]
+fn a_replaced_detail_hands_search_and_scroll_to_the_next_page() -> Result<()> {
+    let app = "navigation-late-scroll-split-duo-lab";
+    let source = root().join("apps/duo-lab/app.contract");
+    for wide in [false, true] {
+        let mut device = if wide {
+            Simulator::pad(app)?
+        } else {
+            Simulator::named(app)?
+        };
+        for development in [true, false] {
+            let options = Options {
+                simulator: true,
+                development,
+                reference: false,
+            };
+            let product = build::build_app_from(options, app, &source)?;
+            device.install(&product)?;
+            // In `measured` UIKit reports the outgoing page before the queued replacement runs.
+            for mode in ["focused", "dismissed", "marked", "quick", "measured"] {
+                let url = "exact3:///safe-areas/split-search/1/cards";
+                let args = ["--url", url, "--segments", mode];
+                let row = super::read_navigation(&mut device, &product, &args)?;
+                eprintln!("wide={wide} development={development} {mode}: {row}");
+                assert_eq!(row["failures"], json!([]), "{row}");
+                let rows = row["geometry"].as_array().ok_or("missing readings")?;
+                assert_eq!(rows.len(), 3, "{row}");
+                assert_ne!(rows[0]["owner"], rows[1]["owner"], "{row}");
+            }
+            touch_segments(&device, &product.identifier)?;
+        }
+        device.delete()?;
+    }
+    Ok(())
+}
+
+fn touch_segments(device: &Simulator, identifier: &str) -> Result<()> {
+    let source = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testSegments() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{identifier}")
+    app.launchArguments = ["--url", "exact3:///safe-areas/split-search/1/cards"]
+    app.launch()
+    let keyboard = app.keyboards.firstMatch
+    let field = app.searchFields.firstMatch
+    var text = ""
+    // A tap on a misspelled word selects it, and digits are never misspelled.
+    for digit in ["1", "2", "3", "4", "5"] {{
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.tap()
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+      field.typeText(digit)
+      text += digit
+      app.segmentedControls.buttons["Summary"].tap()
+      XCTAssertTrue(app.buttons["Count"].waitForExistence(timeout: 5))
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["Search: \(text)"].exists, text)
+      app.buttons["Count"].tap()
+      XCTAssertTrue(app.staticTexts["Count 1"].waitForExistence(timeout: 5))
+      app.segmentedControls.buttons["List"].tap()
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      XCTAssertEqual(field.value as? String, text)
+    }}
+  }}
+}}"#
+    );
+    ui::run_xctest(device, "testSegments", &source)
+}
+
+#[test]
+#[ignore = "switches a focused table and a Contract scroller on UIKit"]
+fn search_and_summary_share_one_navigation_entry() -> Result<()> {
+    let app = "navigation-late-scroll-duo-lab";
+    let source = root().join("apps/duo-lab/app.contract");
+    let mut device = Simulator::named(app)?;
+    for development in [true, false] {
+        let options = Options {
+            simulator: true,
+            development,
+            reference: false,
+        };
+        let product = build::build_app_from(options, app, &source)?;
+        device.install(&product)?;
+        let mut run = |mode, seed, expected| -> Result<()> {
+            let url = "exact3:///safe-areas/scroll-owner";
+            let args = ["--url", url, "--segments", mode, "--applier-seed", seed];
+            let row = super::read_navigation(&mut device, &product, &args)?;
+            eprintln!("development={development} {mode} {seed}: {row}");
+            assert_eq!(row["failures"], expected, "{row}");
+            assert_eq!(row["geometry"].as_array().map(Vec::len), Some(3), "{row}");
+            Ok(())
+        };
+        run("focused", "control", json!([]))?;
+        run("dismissed", "control", json!([]))?;
+        if development {
+            let missing = json!([
+                "stage 0 follows table",
+                "stage 1 follows summary",
+                "stage 2 follows table"
+            ]);
+            run("focused", "chrome-scroll", missing)?;
+        }
+    }
+    device.delete()
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restoration_balances_each_returning_scene() -> Result<()> {
+    let out = Directory::create(std::env::temp_dir().join(invocation_name()))?;
+    let run = out.0.join("restore");
+    let status = std::process::Command::new("swiftc")
+        .arg(root().join("apple/restoration/RestorationInterval.swift"))
+        .arg(root().join("apple/tool/tests/navigation/Restore.swift"))
+        .arg("-o")
+        .arg(&run)
+        .status()?;
+    assert!(status.success());
+    assert!(std::process::Command::new(run).status()?.success());
+    Ok(())
 }

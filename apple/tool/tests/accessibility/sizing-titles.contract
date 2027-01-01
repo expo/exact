@@ -1,0 +1,36 @@
+component App:
+  state shown = false
+  state french = false
+  derive hide = french ? "Masquer" : "Hide"
+  derive reveal = french ? "Afficher le caractère" : "Reveal character"
+  action toggle:
+    shown = !shown
+  action translate:
+    french = true
+  view:
+    column padding=24 gap=24 align-items="flex-start":
+      button "French" press=translate testId="translate"
+      row gap=6:
+        button (shown ? hide : reveal) press=toggle testId="plain"
+        button "Next" testId="after-plain"
+      row gap=6:
+        button (shown ? hide : reveal) press=toggle testId="computed" -exact-sizing-titles=[hide, reveal]
+        button "Next" testId="after-computed"
+      row gap=6:
+        button (shown ? hide : reveal) press=toggle testId="measured" -exact-sizing-titles=["Hide", "Reveal character"] buttonStyle="bordered" -exact-control-size="regular"
+        button "Next" testId="after-measured"
+      row gap=6:
+        button press=toggle testId="symbol":
+          image "symbol:sf/book.closed"
+          text (shown ? hide : reveal)
+        button "Next" testId="after-symbol"
+      row gap=6:
+        button press=toggle testId="symbol-computed" -exact-sizing-titles=[hide, reveal]:
+          image "symbol:sf/book.closed"
+          text (shown ? hide : reveal)
+        button "Next" testId="after-symbol-computed"
+      row gap=6:
+        button press=toggle testId="symbol-measured" -exact-sizing-titles=["Hide", "Reveal character"] buttonStyle="bordered" -exact-control-size="regular":
+          image "symbol:sf/book.closed"
+          text (shown ? hide : reveal)
+        button "Next" testId="after-symbol-measured"

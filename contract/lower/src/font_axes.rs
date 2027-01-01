@@ -1,20 +1,21 @@
-//! A face's `wght` and `wdth` ranges from its file's `fvar` table, for an
+//! A face's axis ranges from its file's `fvar` table: `wght` and `wdth` for an
 //! `@font-face` descriptor the declaration leaves `auto` (CSS Fonts 4 §4.5,
-//! §4.6). @ref LLP 1019 D2.
+//! §4.6), and `opsz` for `font-optical-sizing`. @ref LLP 1019 D2.
 //!
 //! OpenType's table directory and `fvar` layout:
 //! <https://learn.microsoft.com/en-us/typography/opentype/spec/otff>,
 //! <https://learn.microsoft.com/en-us/typography/opentype/spec/fvar>.
 
-/// A variable face's axis ranges in CSS units: weights, and widths in percent.
+/// A variable face's axis ranges in CSS units: weights, widths in percent, and text sizes in pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Axes {
     pub wght: Option<[f32; 2]>,
     pub wdth: Option<[f32; 2]>,
+    pub opsz: Option<[f32; 2]>,
 }
 
-/// The `wght` and `wdth` ranges of an sfnt's `fvar`, or none for a static
-/// face; a file this cannot read has none either.
+/// These ranges of an sfnt's `fvar`, or none for a static face; a file this
+/// cannot read has none either.
 pub(crate) fn read(bytes: &[u8]) -> Axes {
     fn u16_at(b: &[u8], at: usize) -> Option<u16> {
         Some(u16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -59,6 +60,7 @@ pub(crate) fn read(bytes: &[u8]) -> Axes {
         match tag {
             b"wght" => axes.wght = Some([min, max]),
             b"wdth" => axes.wdth = Some([min, max]),
+            b"opsz" => axes.opsz = Some([min, max]),
             _ => {}
         }
     }
@@ -66,54 +68,5 @@ pub(crate) fn read(bytes: &[u8]) -> Axes {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An sfnt holding one `fvar` with the given axes.
-    fn font(axes: &[(&[u8; 4], f32, f32, f32)]) -> Vec<u8> {
-        let fixed = |v: f32| ((v * 65536.0) as i32).to_be_bytes();
-        let mut fvar = Vec::new();
-        fvar.extend([0, 1, 0, 0, 0, 16, 0, 2]);
-        fvar.extend((axes.len() as u16).to_be_bytes());
-        fvar.extend([0, 20, 0, 0, 0, 0]);
-        for (tag, min, default, max) in axes {
-            fvar.extend(*tag);
-            fvar.extend(fixed(*min));
-            fvar.extend(fixed(*default));
-            fvar.extend(fixed(*max));
-            fvar.extend([0, 0, 1, 0]);
-        }
-        let mut out = vec![0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0];
-        out.extend(b"fvar");
-        out.extend([0; 4]);
-        out.extend(28u32.to_be_bytes());
-        out.extend((fvar.len() as u32).to_be_bytes());
-        out.extend(fvar);
-        out
-    }
-
-    #[test]
-    fn a_variable_face_reports_its_weight_and_width_ranges() {
-        let bytes = font(&[
-            (b"opsz", 8.0, 14.0, 144.0),
-            (b"wght", 100.0, 400.0, 1000.0),
-            (b"wdth", 25.0, 100.0, 151.0),
-        ]);
-        assert_eq!(
-            read(&bytes),
-            Axes {
-                wght: Some([100.0, 1000.0]),
-                wdth: Some([25.0, 151.0]),
-            }
-        );
-    }
-
-    #[test]
-    fn a_static_or_unreadable_face_has_no_ranges() {
-        assert_eq!(read(&[0, 1, 0, 0, 0, 0]), Axes::default());
-        assert_eq!(read(b"not a font"), Axes::default());
-        let mut truncated = font(&[(b"wght", 100.0, 400.0, 900.0)]);
-        truncated.truncate(40);
-        assert_eq!(read(&truncated), Axes::default());
-    }
-}
+#[path = "font_axes_tests.rs"]
+mod tests;

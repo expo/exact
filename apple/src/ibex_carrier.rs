@@ -23,20 +23,34 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
         if calls.is_empty() {
             break;
         }
-        let Ok(loaded) = session.engine() else {
-            break;
-        };
         for call in calls {
+            let settle = session.settler();
+            let Ok(loaded) = session.engine() else {
+                return delivered;
+            };
             let reply = carrier.reply(
                 Some((&call.target, E::info(&call.capability).kind())),
                 &call.source,
                 &call.args,
             );
+            let before = loaded.engine.next_turn_index();
             let _ = loaded.engine.deliver(&call.capability, reply);
+            if loaded.engine.next_turn_index() != before {
+                settle(loaded);
+            }
             delivered = true;
         }
     }
     delivered
+}
+
+/// Back the carrier's `exact:secrets` with the Keychain when the app keeps a secret. Without
+/// the store, a module that keeps one is refused when it loads.
+pub(crate) fn keep_secrets(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
+    #[cfg(exact_app_secrets)]
+    return crate::kept_secrets::install(carrier);
+    #[cfg(not(exact_app_secrets))]
+    Ok(carrier)
 }
 
 /// Session-owned Apple carrier wrapping [`IbexAppCarrier`] with borrowed FFI reply buffers.
@@ -53,7 +67,8 @@ impl AppleIbexCarrier {
         ibc_bytes: Vec<u8>,
         config: EngineConfig,
     ) -> Result<Self, String> {
-        let carrier = IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, config)?;
+        let carrier =
+            IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, config).and_then(keep_secrets)?;
         Ok(Self {
             carrier: Some(carrier),
             reply: Vec::new(),
@@ -451,3 +466,69 @@ pub use local_background::{
     exact_ibex_local_bridge_complete, exact_ibex_local_bridge_create, exact_ibex_local_bridge_free,
     LocalStartCallback,
 };
+
+#[cfg(any(exact_app_http, test))]
+pub(crate) mod wake_http {
+    use super::*;
+    use crate::url_session::{Control, Sender, Start};
+    use exact_service_http::HttpCalls;
+    use std::sync::Arc;
+
+    /// # Safety
+    /// The carrier is exclusive and fresh. The name has len readable bytes. The callbacks live for the process.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_wake_http_install(
+        raw: *mut c_void,
+        name: *const u8,
+        len: usize,
+        start: Start,
+        control: Control,
+    ) -> *const HttpCalls<()> {
+        if raw.is_null() || name.is_null() {
+            return std::ptr::null();
+        }
+        let holder = &mut *raw.cast::<AppleIbexCarrier>();
+        let Ok(handler) = std::str::from_utf8(slice::from_raw_parts(name, len)) else {
+            return std::ptr::null();
+        };
+        let Some(carrier) = holder.carrier.take() else {
+            return std::ptr::null();
+        };
+        // A wake runs one handler. All its hops retire together.
+        let calls = Arc::new(HttpCalls::default());
+        calls.issue(0, ());
+        let sender = Sender {
+            owner: Arc::downgrade(&calls),
+            start,
+            control,
+            #[cfg(any(exact_app_upload, test))]
+            upload: None,
+            #[cfg(any(exact_app_download, test))]
+            download: None,
+        };
+        match carrier.with_wake_http(handler, Arc::new(sender)) {
+            Ok(bound) => {
+                holder.carrier = Some(bound);
+                Arc::into_raw(calls)
+            }
+            Err(error) => {
+                holder.error = error;
+                std::ptr::null()
+            }
+        }
+    }
+
+    /// # Safety
+    /// The wake owns a live ticket from install.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_wake_http_cancel(ticket: *const HttpCalls<()>) {
+        (*ticket).finish(std::iter::once(0));
+    }
+
+    /// # Safety
+    /// Release once after the handler and any cancellation have returned.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_wake_http_free(ticket: *const HttpCalls<()>) {
+        drop(Arc::from_raw(ticket));
+    }
+}

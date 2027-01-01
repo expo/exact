@@ -19,22 +19,24 @@ theme
     when dark-style=dim: light-dark(#0f1419, #f7f9f9)
 ```
 
+**Targets** Web
+
 ```contract
-component App
-  action dim
+component App:
+  action dim:
     setMode("dark-style", "dim")
-  action black
+  action black:
     setMode("dark-style", "black")
-  view
-    column background-color="surface.page" color="text.primary" padding=16 gap=12
-      row gap=8
-        button press=dim testId="dim"
+  view:
+    column background-color="surface.page" color="text.primary" padding=16 gap=12:
+      row gap=8:
+        button press=dim testId="dim":
           text "Dim"
-        button press=black testId="black"
+        button press=black testId="black":
           text "Black"
-      column background-color="surface.card" padding=12 testId="card"
+      column background-color="surface.card" padding=12 testId="card":
         text "Follows the window"
-      column -exact-mode="dark-style=black" color-scheme="dark" background-color="surface.card" padding=12 testId="preview"
+      column -exact-mode="dark-style=black" color-scheme="dark" background-color="surface.card" padding=12 testId="preview":
         text "Always Black"
 ```
 
@@ -50,6 +52,11 @@ What to know:
   text inside takes the pin's value. `axis:value` is refused. A pin picks the
   app's mode, not the scheme: a preview that is always dark says
   `color-scheme="dark"` too.
+- **A person picks the hue:** `hue: number = 295  in 0..360  step=1  runtime` in
+  `dials`, tokens such as `oklch(0.54 0.1 hue)`, `setDial("hue", value)` in an
+  action, and `dial("hue")` where the app reads the number. Add `persist` after
+  `runtime` to keep the choice. `AccentColor` can follow it too, and the
+  controls then do.
 - **Drive it** with `prefer mode dark-style=dim`, after `clock data`: an app
   that restores a kept mode at launch overrides an earlier one. `layout <id>`
   shows the token beside each row's value.

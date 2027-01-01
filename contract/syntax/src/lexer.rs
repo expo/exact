@@ -11,11 +11,12 @@ use crate::grammar_table::{is_top_level_keyword, match_operator, CONTINUATION_OP
 use crate::lex_raw::{scan_raw, split_unit_number, RawKind, RawToken};
 use crate::Span;
 
-/// A token kind.
+/// A token kind. The lexer returns owned names to callers. A parser
+/// reading the same source can instead borrow the identifier slices.
 #[derive(Debug, Clone, PartialEq)]
-pub enum TokenKind {
+pub enum TokenKind<I = String> {
     /// An identifier or keyword.
-    Ident(String),
+    Ident(I),
     /// A number literal.
     Number(f64),
     /// A number literal directly followed by a known physical unit (`14px`, `300ms`).
@@ -38,9 +39,9 @@ pub enum TokenKind {
 
 /// A token with its position.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Token {
+pub struct Token<I = String> {
     /// What.
-    pub kind: TokenKind,
+    pub kind: TokenKind<I>,
     /// Where.
     pub span: Span,
     /// Index into the source [`RawToken`] stream for non-synthetic tokens.
@@ -65,6 +66,8 @@ enum Delim {
     Brace,
 }
 
+pub(crate) type SourceToken<'a> = Token<std::borrow::Cow<'a, str>>;
+
 /// Tokenizes one source text.
 pub struct Lexer;
 
@@ -74,13 +77,23 @@ impl Lexer {
         Self::tokenize_at(src, Span::point(first_line, 1))
     }
 
+    pub(crate) fn source_tokens(
+        src: &str,
+        first_line: u32,
+    ) -> Result<Vec<SourceToken<'_>>, LexError> {
+        let (tokens, errors) = Self::tokenize_recovering(src, Span::point(first_line, 1));
+        match errors.into_iter().next() {
+            Some(err) => Err(err),
+            None => Ok(tokens),
+        }
+    }
+
     /// Tokenize source starting at `origin`, retaining its file identity.
     pub fn tokenize_at(src: &str, origin: Span) -> Result<Vec<Token>, LexError> {
         Self::tokenize_all(src, origin).map_err(|mut all| all.swap_remove(0))
     }
 
-    /// Tokenize, reporting a refusal on every line that has one (at most
-    /// [`crate::parser::MAX_REFUSALS`]).
+    /// Tokenize, reporting a refusal on every line that has one.
     pub fn tokenize_all(src: &str, origin: Span) -> Result<Vec<Token>, Vec<LexError>> {
         match Self::tokenize_recovering(src, origin) {
             (tokens, errors) if errors.is_empty() => Ok(tokens),
@@ -89,10 +102,10 @@ impl Lexer {
     }
 
     /// Tokenize `src`, returning both the parser tokens and the underlying lossless raw tokens.
-    pub(crate) fn tokenize_with_raw(
-        src: &str,
+    pub(crate) fn tokenize_with_raw<'s, I: From<&'s str> + AsRef<str>>(
+        src: &'s str,
         origin: Span,
-    ) -> (Vec<Token>, Vec<RawToken>, Vec<LexError>) {
+    ) -> (Vec<Token<I>>, Vec<RawToken>, Vec<LexError>) {
         let raw = scan_raw(src);
         let (tokens, errors) = Self::from_raw(src, &raw, origin);
         (tokens, raw, errors)
@@ -100,7 +113,7 @@ impl Lexer {
 
     /// Whether the innermost open block holds only `name=` lines: an
     /// element's continued attributes, with no nested block of its own.
-    fn attributes_only(out: &[Token]) -> bool {
+    fn attributes_only<I>(out: &[Token<I>]) -> bool {
         let Some(open) = out
             .iter()
             .rposition(|t| matches!(t.kind, TokenKind::Indent))
@@ -121,13 +134,20 @@ impl Lexer {
     }
 
     /// Tokens and every line's refusal.
-    pub(crate) fn tokenize_recovering(src: &str, origin: Span) -> (Vec<Token>, Vec<LexError>) {
+    pub(crate) fn tokenize_recovering<'s, I: From<&'s str> + AsRef<str>>(
+        src: &'s str,
+        origin: Span,
+    ) -> (Vec<Token<I>>, Vec<LexError>) {
         let (tokens, _, errors) = Self::tokenize_with_raw(src, origin);
         (tokens, errors)
     }
 
-    fn from_raw(src: &str, raw: &[RawToken], origin: Span) -> (Vec<Token>, Vec<LexError>) {
-        let mut out = Vec::with_capacity(raw.len() / 2 + 8);
+    fn from_raw<'s, I: From<&'s str> + AsRef<str>>(
+        src: &'s str,
+        raw: &[RawToken],
+        origin: Span,
+    ) -> (Vec<Token<I>>, Vec<LexError>) {
+        let mut out = Vec::with_capacity(raw.len() + 8);
         let mut indents: Vec<usize> = Vec::with_capacity(8);
         indents.push(0);
         let mut delims: Vec<Delim> = Vec::new();
@@ -168,9 +188,6 @@ impl Lexer {
                     });
                 }
                 errors.push(e);
-                if errors.len() >= crate::parser::MAX_REFUSALS {
-                    break;
-                }
             }
 
             line_start_idx = if line_end_idx < raw.len() {
@@ -206,13 +223,13 @@ impl Lexer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn lex_line(
-        src: &str,
+    fn lex_line<'s, I: From<&'s str> + AsRef<str>>(
+        src: &'s str,
         line_raw: &[RawToken],
         base_idx: usize,
         origin: Span,
         line_i: u32,
-        out: &mut Vec<Token>,
+        out: &mut Vec<Token<I>>,
         indents: &mut Vec<usize>,
         delims: &mut Vec<Delim>,
         continued: &mut bool,
@@ -360,7 +377,7 @@ impl Lexer {
                 RawKind::Comment => break,
                 RawKind::Ident => {
                     out.push(Token {
-                        kind: TokenKind::Ident(rt.text(src).to_string()),
+                        kind: TokenKind::Ident(rt.text(src).into()),
                         span: span_of(rt),
                         raw_idx: Some(raw_idx),
                     });
@@ -438,8 +455,20 @@ impl Lexer {
                             && prev.span.line == span.line
                             && prev.span.end_col == span.col
                     });
-                    if touching_prev_ident
-                        && !body.is_empty()
+                    // So does `#id:` that begins a line, a child named in a state part.
+                    let heads_block = line_raw
+                        .get(code_start + offset + 1)
+                        .is_some_and(|t| t.text(src) == ":")
+                        && out.last().is_some_and(|prev| {
+                            matches!(
+                                prev.kind,
+                                TokenKind::Newline
+                                    | TokenKind::Indent
+                                    | TokenKind::Dedent
+                                    | TokenKind::Punct("/-")
+                            )
+                        });
+                    if (touching_prev_ident || heads_block)
                         && body
                             .as_bytes()
                             .first()
@@ -459,7 +488,7 @@ impl Lexer {
                             raw_idx: Some(raw_idx),
                         });
                         out.push(Token {
-                            kind: TokenKind::Ident(body.to_string()),
+                            kind: TokenKind::Ident(body.into()),
                             span: id_span,
                             raw_idx: Some(raw_idx),
                         });
@@ -541,7 +570,11 @@ impl Lexer {
         Ok(())
     }
 
-    fn parse_number_literal(text: &str, span: Span, out: &[Token]) -> Result<f64, LexError> {
+    fn parse_number_literal<I: AsRef<str>>(
+        text: &str,
+        span: Span,
+        out: &[Token<I>],
+    ) -> Result<f64, LexError> {
         let int_len = text.bytes().take_while(u8::is_ascii_digit).count();
         if text.starts_with('0') && int_len > 1 {
             let line_start = out
@@ -561,11 +594,11 @@ impl Lexer {
                     kind: TokenKind::Ident(midi),
                     ..
                 }, rest @ ..]
-                    if midi == "midi" && matches!(op.as_str(), "tap" | "expect") =>
+                    if midi.as_ref() == "midi" && matches!(op.as_ref(), "tap" | "expect") =>
                 {
                     rest.iter().any(|t| matches!(t.kind, TokenKind::Str(_)))
                         && !rest.iter().any(
-                            |t| matches!(&t.kind, TokenKind::Ident(s) if s == "at" || s == "clock"),
+                            |t| matches!(&t.kind, TokenKind::Ident(s) if matches!(s.as_ref(), "at" | "clock")),
                         )
                 }
                 _ => false,
@@ -706,7 +739,13 @@ pub(crate) fn escape(rest: &str) -> Result<(char, usize), String> {
                 .map(|decoded| (decoded, len))
                 .ok_or_else(|| format!("`\\u{{{hex}}}` is no Unicode character: a code point is 0 to 10FFFF, and not a surrogate (write `\\u{{1F600}}`, not a surrogate pair)"));
         }
-        c => return Err(format!("unknown escape `\\{c}`; {ACCEPTED}")),
+        c => {
+            let mut message = format!("unknown escape `\\{c}`; {ACCEPTED}");
+            if c == 'r' {
+                message.push_str(r". Write `\u000d` for a carriage return or `\\r` for a backslash followed by r.");
+            }
+            return Err(message);
+        }
     };
     Ok((simple, c.len_utf8()))
 }

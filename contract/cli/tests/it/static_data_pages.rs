@@ -7,6 +7,8 @@ use crate::exact_runner::Runner;
 use exact_plan::Opcode;
 use std::fs;
 
+mod shared_urls;
+
 #[test]
 fn seeded_static_data_validation_errors_report_exact_json_pointers() {
     let cases: &[(&str, &str, &str, &str, &str)] = &[
@@ -111,7 +113,7 @@ component App:
     ];
 
     for (tag, src, json, expected_id, expected_ptr) in cases {
-        let app = TempApp::new(tag);
+        let app = TempApp::new();
         let entry = app.write("app.contract", src);
         app.write("items.json", json);
         let err = contract::compile_path(&entry).expect_err(&format!("{tag} must fail"));
@@ -137,7 +139,7 @@ component App:
     assert_eq!(mem_err.id, "data-unresolved-path", "{mem_err}");
 
     // 2. Escape outside app root (`../outside.json`).
-    let outer = TempApp::new("outer");
+    let outer = TempApp::new();
     outer.write("outside.json", r#"{"x": 1}"#);
     let inner_entry = outer.write(
         "app/app.contract",
@@ -153,7 +155,7 @@ component App:
     // 3. Symlink pointing outside app root.
     #[cfg(unix)]
     {
-        let sym_outer = TempApp::new("sym-outer");
+        let sym_outer = TempApp::new();
         let outside = sym_outer.write("secret.json", r#"{"x": 1}"#);
         let app_dir = sym_outer.0.join("app");
         fs::create_dir_all(&app_dir).unwrap();
@@ -171,7 +173,7 @@ component App:
     }
 
     // 4. Absolute path refused.
-    let abs_app = TempApp::new("abs");
+    let abs_app = TempApp::new();
     let abs_entry = abs_app.write(
         "app.contract",
         r#"data doc: string from "/etc/passwd"
@@ -185,7 +187,7 @@ component App:
     );
 
     // 5. Unsupported extension (.ts / .bin).
-    let ext_app = TempApp::new("ext");
+    let ext_app = TempApp::new();
     ext_app.write("helper.ts", "export const x = 1;");
     let ext_entry = ext_app.write(
         "app.contract",
@@ -200,7 +202,7 @@ component App:
     );
 
     // 6. Markdown bound to non-string type refused.
-    let md_app = TempApp::new("md-type");
+    let md_app = TempApp::new();
     md_app.write("guide.md", "# Hello");
     let md_entry = md_app.write(
         "app.contract",
@@ -215,7 +217,7 @@ component App:
     );
 
     // 7. Reassignment to `data` binding refused with `type-assign-const`.
-    let ro_app = TempApp::new("const");
+    let ro_app = TempApp::new();
     ro_app.write("guide.md", "Hello");
     let ro_entry = ro_app.write(
         "app.contract",
@@ -234,7 +236,7 @@ component App:
 
 #[test]
 fn seeded_static_data_root_state_init_never_uses_late_or_load_derive() {
-    let app = TempApp::new("root-state");
+    let app = TempApp::new();
     app.write(
         "products.json",
         r#"[
@@ -306,7 +308,7 @@ component App:
 
 #[test]
 fn seeded_static_data_multifile_use_source_graph_and_1000_record_sharing() {
-    let app = TempApp::new("scale-1000");
+    let app = TempApp::new();
     let records: Vec<String> = (0..1000)
         .map(|i| {
             format!(
@@ -421,6 +423,40 @@ component App:
     assert_eq!(parsed.data_decls().len(), 1);
     assert_eq!(parsed.data_decls()[0].name, "items");
     assert_eq!(parsed.data_decls()[0].path, "./items.json");
+}
+
+#[test]
+fn seeded_pure_pages_validation_shares_one_budget_across_routes() {
+    let source = r#"routes nav:
+  home "/" render=build
+  item "/item/:id" render=build pages=range(32768).map(n => `p${n}`)
+component App:
+  view:
+    text(top(nav).url)"#;
+    let plan = contract::compile(source).expect("one route can use the whole page budget");
+    let pages = plan.route_static_pages(&plan.routes[1]).unwrap();
+    assert_eq!(pages.len(), 32_768);
+    assert_eq!(pages.last().unwrap(), "p32767");
+
+    let over = source.replace(
+        "component App:",
+        r#"  extra "/extra/:id" render=build pages=["one"]
+  bad "/bad/:id" render=build pages=["bad/slug"]
+component App:"#,
+    );
+    let errors =
+        contract::compile_path_source_all(std::path::Path::new("app.contract"), &over, false)
+            .err()
+            .expect("over budget and an invalid segment");
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    let err = &errors[0];
+    assert_eq!(err.id, "route-pages-limit", "{err}");
+    assert_eq!(err.span.line, 4);
+    for detail in ["extra", "32769", "32768"] {
+        assert!(err.message.contains(detail), "{err}");
+    }
+    assert_eq!(errors[1].id, "route-pages-invalid-segment");
+    assert_eq!(errors[1].span.line, 5);
 }
 
 #[test]
@@ -621,7 +657,7 @@ component App:
 
 #[test]
 fn seeded_static_data_respects_workspace_policy_and_answers_contract_why() {
-    let dir = TempApp::new("policy-why");
+    let dir = TempApp::new();
     let ws = dir.0.join("workspace");
     let app = ws.join("app");
     fs::create_dir_all(&app).unwrap();
@@ -762,7 +798,7 @@ component App:
 
 #[test]
 fn seeded_static_data_and_pages_symbols_editor_types_and_partial_recovery() {
-    let dir = TempApp::new("symbols-data-pages");
+    let dir = TempApp::new();
     dir.write(
         "articles.json",
         r#"[{"slug":"intro","title":"Intro"},{"slug":"guide","title":"Guide"}]"#,
@@ -957,9 +993,9 @@ component App:
 
 /// Check must refuse the same ambiguous URL table as the engine.
 #[test]
-fn check_refuses_overlapping_siblings() {
-    let app = TempApp::new("routes");
-    let src = "routes nav:\n  home \"/\"\n  edit \"/journal/edit\"\n  item \"/journal/:id\"\ncomponent App:\n  view:\n    text \"Home\"";
+fn check_refuses_siblings_that_overlap_out_of_order() {
+    let app = TempApp::new();
+    let src = "routes nav:\n  home \"/\"\n  today \"/:book/today\"\n  item \"/journal/:id\"\ncomponent App:\n  view:\n    text \"Home\"";
     let path = app.write("app.contract", src);
     let report = contract::check_path(&path);
     assert!(!report.ok);
@@ -997,11 +1033,11 @@ fn check_refuses_overlapping_siblings() {
 
 #[test]
 fn web_publication_checks_crossed_captures_with_and_without_a_client_shell() {
-    let app = TempApp::new("crossed-captures");
+    let app = TempApp::new();
     let source = r#"routes nav:
   tab home "/":
-    first "/fixed/:id"
-    second "/:id/fixed"
+    first "/:id/fixed"
+    second "/fixed/:id"
   tab other "/other"
 component App:
   action follow(url: string):
@@ -1033,7 +1069,7 @@ component App:
 
 #[test]
 fn tabbed_routes_check_reserved_destinations_before_lowering() {
-    let app = TempApp::new("tabbed-reserved");
+    let app = TempApp::new();
     let source = r#"routes nav:
   tab home "/"
   tab shop "/shop":
@@ -1049,17 +1085,11 @@ component App:
 "#;
     let path = app.write("app.contract", source);
     let publish = || contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-    let manifest = |reserved: bool| {
-        serde_json::json!({
-            "app": {"id": "dev.exact.shop", "name": "Shop"},
-            "web_routes": {"client_shell": true, "reserved_literals": reserved}
-        })
-        .to_string()
-    };
-    app.write("app.json", &manifest(false));
-    let report = contract::check_path(&path);
-    assert_eq!(report.diagnostics[0].error.id, "route-pattern");
-    app.write("app.json", &manifest(true));
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.shop", "name": "Shop"},
+        "web_routes": {"client_shell": true}
+    });
+    app.write("app.json", &manifest.to_string());
     assert!(contract::check_path(&path).ok);
     publish().unwrap();
     app.write(
@@ -1072,359 +1102,31 @@ component App:
 }
 
 #[test]
-fn reserved_literals_refuse_redirects_and_typed_parameters() {
-    let app = TempApp::new("reserved-options");
+fn field_defaults_match_inline_and_file_backed_records() {
+    let app = TempApp::new();
+    let entry = app.write(
+        "app.contract",
+        r#"enum Status = "open" | "closed"
+type Row = { pinned: bool? = true, count: number = -1.5, label: string = "ok", note: string? = none, tags: string[] = [], status: Status = "open" }
+type Group = { rows: Row[] }
+data group: Group from "./group.json"
+data inline: Row[] = [Row(), Row(pinned=none, count=0, label="", note=some("n"), tags=["a"], status="closed")]
+data filled: Row[] = [Row()]
+data whole: Row[] = [Row(pinned=some(true), count=-1.5, label="ok", note=none, tags=[], status="open")]
+assert group.rows === inline
+assert filled === whole
+component App:
+  view:
+    text "ready"
+"#,
+    );
     app.write(
-        "app.json",
-        &serde_json::json!({
-            "app": {"id": "dev.exact.items", "name": "Items"},
-            "web_routes": {"reserved_literals": true}
-        })
-        .to_string(),
+        "group.json",
+        r#"{"rows":[{},{"pinned":null,"count":0,"label":"","note":"n","tags":["a"],"status":"closed"}]}"#,
     );
-    for row in [
-        r#"redirect "/old/:id" -> item"#,
-        r#"order "/orders/:number: uint""#,
-    ] {
-        let source = format!(
-            r#"routes nav:
-  home "/"
-  create "/items/new"
-  item "/items/:id"
-  {row}
-component App:
-  view:
-    text top(nav).name
-"#
-        );
-        let path = app.write("app.contract", &source);
-        let report = contract::check_path(&path);
-        let error = report.diagnostics.into_iter().next().expect(row).error;
-        assert_eq!(error.id, "route-pattern", "{row}: {error:?}");
-        assert!(
-            error.message.contains("reserved_literals"),
-            "{row}: {error:?}"
-        );
-        let published = contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-        assert_eq!(published, Err(vec![error]), "{row}");
-    }
-}
-
-#[test]
-fn reserved_literals_admit_static_pages_whose_slugs_name_no_literal() {
-    let app = TempApp::new("reserved-static");
-    app.write(
-        "app.json",
-        &serde_json::json!({
-            "app": {"id": "dev.exact.shop", "name": "Shop"},
-            "web_routes": {"reserved_literals": true}
-        })
-        .to_string(),
-    );
-    let source = r#"routes nav:
-  home "/" render=build
-  bookmarks "/shop/bookmarks" render=build
-  category "/shop/:category"
-  guide "/guide/:slug" render=build pages=["intro", "faq"]
-  index "/guide/index" render=build
-component App:
-  view:
-    link href=path("category", "figures"):
-      text top(nav).name
-"#;
-    let path = app.write("app.contract", source);
-    let publish = || contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-    let report = contract::check_path(&path);
-    assert!(report.ok, "{:?}", report.diagnostics);
-    publish().unwrap();
-    let shadowed = source.replace("\"figures\"", "\"bookmarks\"");
-    app.write("app.contract", &shadowed);
-    let report = contract::check_path(&path);
-    assert_eq!(report.diagnostics[0].error.id, "route-unknown");
-    assert_eq!(publish().unwrap_err()[0].id, "route-unknown");
-    let claimed = source.replace(
-        r#"guide "/guide/:slug" render=build pages=["intro", "faq"]"#,
-        r#"guide "/shop/:slug" render=build pages=["bookmarks"]"#,
-    );
-    app.write("app.contract", &claimed);
-    let report = contract::check_path(&path);
-    assert_eq!(report.diagnostics[0].error.id, "route-pages-collision");
-    assert_eq!(publish().unwrap_err()[0].id, "route-pages-collision");
-}
-
-#[test]
-fn seeded_overlaps_name_the_conflicting_routes_and_shared_url() {
-    let app = TempApp::new("route-owner");
-    let studio = r#""/studio/:id""#;
-    let search = r#""/:ws/search""#;
-    let page = r#""/:ws/studio/:id""#;
-    let check = |a: &str, b: &str, reserved: bool, refusal: Option<&str>| {
-        app.write(
-            "app.json",
-            &serde_json::json!({
-                "app":{"id":"dev.exact.workspace","name":"Workspace"},
-                "web_routes":{"reserved_literals":reserved}
-            })
-            .to_string(),
-        );
-        let src = format!(
-            r#"routes nav:
-  root "/"
-    first {a}
-    second {b}
-component App:
-  view:
-    text top(nav).name
-"#
-        );
-        let path = app.write("app.contract", &src);
-        let report = contract::check_path(&path);
-        let publish = contract::compile_path_mapped_with_omissions(&path, false);
-        if let Some(detail) = refusal {
-            assert!(!report.ok, "{src}");
-            let error = &report.diagnostics[0].error;
-            assert_eq!(publish.err().unwrap()[0], *error);
-            for expected in ["first", "second", "both match /", detail] {
-                assert!(error.message.contains(expected), "{src} {error:?}");
-            }
-            if reserved && a == search && b == studio {
-                assert!(error
-                    .message
-                    .contains("disjoint patterns on native targets"));
-            }
-        } else {
-            assert!(report.ok && publish.is_ok(), "{src}");
-        }
-    };
-    for (a, b, shared) in [
-        (studio, search, "/studio/search"),
-        (r#""/:ws/studio/reports""#, page, "/x/studio/reports"),
-    ] {
-        check(a, b, true, None);
-        check(b, a, true, Some(shared));
-        check(a, b, false, Some(shared));
-        check(b, a, false, Some(shared));
-    }
-    let refuse = |a, b, detail| check(a, b, true, Some(detail));
-    let plain = "plain literal segments";
-    refuse(r#""/%2B/:id""#, search, plain);
-    refuse(r#""/é/:id""#, search, plain);
-    refuse(studio, r#""/:ws/a%2Bb""#, plain);
-    refuse(r#""/a%20b/studio/:id""#, r#""/a%20b/:ws/search""#, plain);
-    refuse(
-        r#""/a%20b/:ws/search""#,
-        r#""/a b/studio/:id""#,
-        "/a%20b/studio/search",
-    );
-    let mixed = r#""/:ws/search"
-    extra "/a/%2B/:id""#;
-    refuse(studio, mixed, plain);
-    let shared = "/studio/search";
-    refuse(page, r#""/:space/studio/:key""#, "/x/studio/x");
-    refuse(r#""/:ws/:id""#, r#""/studio/search""#, shared);
-    refuse(r#""/studio/:id: uint""#, r#""/:ws/:number""#, "/studio/0");
-    refuse(r#""/studio/:id: string""#, search, shared);
-    let page_list = r#""/studio/:key" render=build pages=["one"]"#;
-    let searches = r#""/:ws/search" render=build pages=["studio"]"#;
-    refuse(studio, page_list, "/studio/one");
-    refuse(studio, searches, shared);
-    let with_literal = r#""/studio/:id"
-    create "/items/new"
-    item "/items/:id""#;
-    for pages in ["[]", r#"["intro"]"#] {
-        let mixed = format!(
-            r#"{search}
-    guide "/guide/:slug" render=build pages={pages}"#
-        );
-        check(with_literal, &mixed, true, Some(shared));
-    }
-    let src = r#"routes nav:
-  root "/"
-  second "/:ws/search"
-  redirect "/studio/:ws" -> second
-component App:
-  view:
-    text top(nav).name
-"#;
-    let path = app.write("app.contract", src);
-    let error = &contract::check_path(&path).diagnostics[0].error;
-    assert_eq!(error.id, "route-redirect");
-    for expected in ["/studio/:ws", "second", "/studio/search"] {
-        assert!(error.message.contains(expected), "{error:?}");
-    }
-}
-
-#[test]
-fn named_paths_refuse_injected_and_numeric_values_that_change_the_owner() {
-    let app = TempApp::new("route-owner-values");
-    app.write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"},"web_routes":{"reserved_literals":true}}"#,
-    );
-    for (literal, value) in [("studio", "ws"), ("1e-7", "0.0000001")] {
-        let src = format!(
-            r#"routes nav:
-  root "/"
-    special "/{literal}/:id"
-    search "/:ws/search"
-component App:
-  provide:
-    ws = "studio"
-  view:
-    Child()
-component Child:
-  inject:
-    ws: string
-  view:
-    link href=path("search", {value}):
-      text "Open"
-"#
-        );
-        let path = app.write("app.contract", &src);
-        let report = contract::check_path(&path);
-        assert!(!report.ok, "accepted path(\"search\", {value})");
-        let error = &report.diagnostics[0].error;
-        assert_eq!(error.id, "route-unknown");
-        assert!(error
-            .message
-            .contains(&format!("/{literal}/search is reserved for special")));
-    }
-}
-
-#[test]
-fn a_free_constant_path_needs_no_ownership_test() {
-    let app = TempApp::new("route-no-guard");
-    app.write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"},"web_routes":{"reserved_literals":true}}"#,
-    );
-    for (value, guarded) in [(r#""acme""#, false), ("workspace", true)] {
-        let src = format!(
-            r#"routes nav:
-  root "/"
-    studio "/studio/:id"
-    search "/:ws/search"
-component App:
-  state workspace = "acme"
-  action find:
-    nav = push(nav, path("search", {value}))
-  view:
-    button "Find" press=find
-"#
-        );
-        let path = app.write("app.contract", &src);
-        let (plan, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
-        let checks = plan
-            .actions
-            .iter()
-            .flat_map(|a| crate::exact_runner::vm::instructions(plan.code(a.body)))
-            .filter(|op| op.as_ref().unwrap().op == Opcode::JumpIfFalse)
-            .count();
-        assert_eq!(checks, usize::from(guarded), "{src}");
-    }
-}
-
-#[test]
-fn seeded_external_paths_cannot_claim_local_or_ambiguous_urls() {
-    let app = TempApp::new("external-paths");
-    let source = r#"routes nav:
-  home "/"
-  about "/about" render=build
-  item "/items/:id"
-  guide "/guide/:slug" render=build pages=["one"]
-  redirect "/old/:id" -> item
-component App:
-  view:
-    link href="/docs/start":
-      text "Start"
-"#;
-    let path = app.write("app.contract", source);
-    let declare = |paths: &[&str]| {
-        app.write(
-            "app.json",
-            &serde_json::json!({
-                "app":{"id":"dev.exact.paths","name":"Paths"},
-                "web_routes":{"external_paths": paths}
-            })
-            .to_string(),
-        );
-    };
-    let publish = || contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-    declare(&["/docs", "/API/v1.0-a_~"]);
-    assert!(contract::check_path(&path).ok);
-    publish().unwrap();
-    for invalid in [
-        "/",
-        "docs",
-        "//host",
-        "/docs?key",
-        "/docs#id",
-        "/a//b",
-        "/a/.",
-        "/a/..",
-        "/a:b",
-        "/á",
-        "/foo bar",
-        "/a\\b",
-        "/d%6fcs",
-        "/api/%31",
-        "/a/%2e%2e",
-        "/a%2fb",
-        "/a%5Cb",
-        "/%FF",
-        "/%ZZ",
-        "/%61ssets",
-        "/__exact_dev",
-        "/routes.json",
-        "/.well-known/exact-agent.json",
-        "/assets/icon.png",
-        "/about",
-        "/about/index.html",
-        "/items",
-        "/items/one",
-        "/guide/one",
-        "/guide/one/index.html",
-        "/old/1",
-        "/docs",
-        "/%64ocs/",
-        "/docs/start",
-    ] {
-        declare(&["/docs", invalid]);
-        let report = contract::check_path(&path);
-        let error = report.diagnostics.into_iter().next().expect(invalid).error;
-        assert!(
-            error.message.contains("external_paths"),
-            "{invalid}: {error:?}"
-        );
-        let published = publish().unwrap_err();
-        assert!(error.message.ends_with(&published[0].message), "{invalid}");
-    }
-    declare(&["/docs"]);
-    app.write("app.contract", &source.replace("/about", "/d%6Fcs"));
-    let check = contract::check_path(&path);
-    assert_eq!(check.diagnostics[0].error.id, "app-manifest");
-    assert_eq!(publish().unwrap_err()[0].id, "app-manifest");
-    for (href, expected) in [
-        (r#""/d%6fcs/start""#, "type-link-href"),
-        (r#""/docs/a%20b""#, "type-link-href"),
-        (r#""/x:/../docs?q=1""#, "type-link-href"),
-        (r#""/docs/x:/../../typo""#, "type-link-href"),
-        (r#""/doc/start""#, "type-link-href"),
-        (r#""/docs2""#, "type-link-href"),
-        (r#""/docs%2Fstart""#, "type-link-href"),
-        (r#""/%2564ocs""#, "type-link-href"),
-        (r#""/docs/../typo""#, "type-link-href"),
-        ("`/doc${top(nav).name}`", "route-template"),
-        ("`/docs${top(nav).name}`", "route-template"),
-        (r"`/docs\\${top(nav).name}`", "route-template"),
-        ("`/docs/../${top(nav).name}`", "route-template"),
-    ] {
-        app.write("app.contract", &source.replace(r#""/docs/start""#, href));
-        assert_eq!(
-            contract::check_path(&path).diagnostics[0].error.id,
-            expected,
-            "{href}"
-        );
-        assert_eq!(publish().unwrap_err()[0].id, expected, "{href}");
-    }
+    contract::compile_path(&entry).unwrap();
+    app.write("group.json", r#"{"rows":[{"count":null}]}"#);
+    let error = contract::compile_path(&entry).unwrap_err();
+    assert_eq!(error.id, "data-type-mismatch");
+    assert!(error.message.contains("/rows/0/count"), "{error}");
 }

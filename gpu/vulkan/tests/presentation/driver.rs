@@ -15,6 +15,18 @@ pub type DedicatedPools = ();
 pub enum PresentRotation {
     #[default]
     Deg0,
+    Deg90,
+}
+impl PresentRotation {
+    pub fn chain_extent(self, size: Size) -> Size {
+        match self {
+            Self::Deg0 => size,
+            Self::Deg90 => Size {
+                width: size.height,
+                height: size.width,
+            },
+        }
+    }
 }
 
 pub struct Owned<T: NativeHandle + Copy> {
@@ -102,8 +114,10 @@ impl Ledger {
 }
 
 pub struct Context {
+    pub platform: Cell<SurfacePlatform>,
     pub handles: Rc<Cell<u64>>,
     pub native_loss: Cell<bool>,
+    pub sparse_bind_pending: Cell<bool>,
     pub ledger: RefCell<Ledger>,
     pub trace: RefCell<trace::Trace>,
 }
@@ -124,8 +138,10 @@ impl Context {
 
     pub fn new(handles: Rc<Cell<u64>>) -> Rc<Self> {
         Rc::new(Self {
+            platform: Cell::new(SurfacePlatform::Headless),
             handles,
             native_loss: Cell::new(false),
+            sparse_bind_pending: Cell::new(false),
             ledger: Default::default(),
             trace: Default::default(),
         })
@@ -151,7 +167,7 @@ impl Context {
         T::from_raw(n)
     }
     pub fn platform(&self) -> Option<SurfacePlatform> {
-        Some(SurfacePlatform::Headless)
+        Some(self.platform.get())
     }
     pub fn headless(self: &Rc<Self>) -> Result<Rc<NativeSurface>, Error> {
         self.call(Point::Headless)?;
@@ -159,6 +175,7 @@ impl Context {
             id: self.handle::<vk::SurfaceKHR>().as_raw(),
             lost: Cell::new(false),
             extent: Cell::new(None),
+            rotation: Cell::default(),
             turned: Cell::new(None),
             hidden: Cell::new(false),
         }))
@@ -241,12 +258,13 @@ pub struct NativeSurface {
     pub id: u64,
     lost: Cell<bool>,
     pub extent: Cell<Option<Size>>,
+    pub rotation: Cell<PresentRotation>,
     /// The window's current transform, once a test has turned it.
     pub turned: Cell<Option<vk::SurfaceTransformFlagsKHR>>,
     /// A seeded defect: the capability query goes on reporting the identity.
     pub hidden: Cell<bool>,
 }
-pub struct Configuration(Size);
+pub struct Configuration(Size, PresentRotation);
 impl Configuration {
     pub fn format(&self) -> Format {
         Format::Bgra8Unorm
@@ -261,10 +279,10 @@ impl Configuration {
         false
     }
     pub fn extent(&self) -> Size {
-        self.0
+        self.1.chain_extent(self.0)
     }
     pub fn rotation(&self) -> PresentRotation {
-        PresentRotation::Deg0
+        self.1
     }
 }
 impl NativeSurface {
@@ -285,6 +303,7 @@ impl NativeSurface {
         size: Size,
         _: Format,
         _: bool,
+        previous: Option<Size>,
     ) -> Result<Configuration, Error> {
         if self.lost.get() {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
@@ -294,7 +313,11 @@ impl NativeSurface {
         if let Some(turn) = self.turned.get().filter(|_| !self.hidden.get()) {
             return Err(Error::Transform(turn));
         }
-        if self.extent.get().is_some_and(|extent| extent != size) {
+        if self
+            .extent
+            .get()
+            .is_some_and(|extent| extent != size && previous != Some(extent))
+        {
             return Err(Error::Extent(size));
         }
         for point in [
@@ -305,7 +328,7 @@ impl NativeSurface {
         ] {
             self.call(cx, point)?;
         }
-        Ok(Configuration(size))
+        Ok(Configuration(size, self.rotation.get()))
     }
     pub fn chain(
         self: &Rc<Self>,
@@ -470,7 +493,9 @@ impl Chain {
 fn idle_alone_cannot_release_a_chain_with_a_given_fence() {
     let cx = Context::new(Default::default());
     let surface = cx.headless().unwrap();
-    let (chain, _) = surface.chain(&cx, &Configuration(SIZE), None).unwrap();
+    let (chain, _) = surface
+        .chain(&cx, &Configuration(SIZE, PresentRotation::Deg0), None)
+        .unwrap();
     let mut acquire = cx.binary().unwrap();
     let mut acquired = cx.fence().unwrap();
     let ready = cx.binary().unwrap();

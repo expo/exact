@@ -237,7 +237,7 @@ fn recovery_distinguishes_path_function_calls_from_unrelated_route_errors() {
 
 #[test]
 fn recovery_suppresses_only_the_refused_imported_name() {
-    let app = super::diagnostics::App::new("recovery-imports");
+    let app = super::diagnostics::App::new();
     let library = app
         .write("gone.contract", "fn gone() -> number =\n")
         .canonicalize()
@@ -411,4 +411,40 @@ fn recovery_hides_a_refused_member_only_in_its_component() {
             "{own}\n{found:#?}"
         );
     }
+}
+
+#[test]
+fn recovery_reports_refused_keyframes_at_the_declaration_and_missing_names_at_use() {
+    let source = r#"keyframes grow
+  from width=10
+  to width=20
+keyframes fade
+  to opacity="lots"
+keyframes slide
+  from opacity=half()
+component App
+  state on = true
+  view
+    column
+      text "a" animation="grow 1s, fade 1s, slide 1s"
+      if on
+        text "b" -exact-exit-animation="grow 1s both, fade 1s both, slide 1s both"
+      text "c" animation="Missing 1s"
+"#;
+    let found = compile_all(source);
+    let diagnostics: Vec<_> = found
+        .iter()
+        .map(|(id, line, _)| (id.as_str(), *line))
+        .collect();
+    assert_eq!(
+        diagnostics,
+        [
+            ("lower-keyframe-property", 2),
+            ("lower-keyframe-property", 3),
+            ("lower-keyframes", 4),
+            ("lower-keyframes", 7),
+            ("lower-animation-name", 15),
+        ],
+        "{found:#?}"
+    );
 }

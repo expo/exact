@@ -464,6 +464,7 @@ bool exact_session_dismiss_modal(void *s, uint64_t v, uint32_t c) { (void)s; (vo
 void exact_session_set_webpage_origin(void *s, const uint8_t *b, size_t n) { (void)s; (void)b; (void)n; }
 void exact_session_set_dual_screen(void *s, bool d) { (void)s; (void)d; }
 int32_t exact_session_set_modal_bounds(void *s, uint32_t g, float w, float h) { (void)s; (void)g; (void)w; (void)h; return 0; }
+bool exact_session_allows_handoff(void *s) { (void)s; return true; }
 const uint8_t *exact_session_target_id(void *s, size_t *n) { (void)s; *n = 0; return NULL; }
 bool exact_session_sync_auth_fence(void *s) { (void)s; return false; }
 uint32_t exact_session_take_window_intent(void *s, const uint8_t **u, size_t *ul, const uint8_t **t, size_t *tl, bool *f, uint64_t *e) { (void)s; if(u)*u=NULL; if(ul)*ul=0; if(t)*t=NULL; if(tl)*tl=0; if(f)*f=false; if(e)*e=0; return 0; }
@@ -501,7 +502,7 @@ const uint32_t *exact_snapshot_all(const void *s, size_t *n) { (void)s; *n = 0; 
 int64_t exact_snapshot_place(const void *s, uint32_t id) { (void)s; (void)id; return -1; }
 const uint32_t *exact_snapshot_children(const void *s, uint32_t id, size_t *n) { (void)s; (void)id; *n = 0; return NULL; }
 const void *exact_snapshot_row(const void *s, uint32_t t, uint64_t k) { (void)s; (void)t; (void)k; return NULL; }
-void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *), void (*abort_fn)(void *, uint64_t)) {
+void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *, uint32_t), void (*abort_fn)(void *, uint64_t)) {
     (void)s; (void)ctx; (void)start; (void)abort_fn;
     if (g_session_freed) g_poll_after_free++;
 }
@@ -555,6 +556,7 @@ typealias PlatformControl = UIControl
 typealias PlatformScroll = UIScrollView
 typealias PlatformBox = UIView
 typealias PlatformLabel = UILabel
+func limitedBody(_: SessionView, _: UInt32, _ body: UIFont) -> UIFont { body }
 func bindLinkDestination(_ host: SessionView, _ view: UIView) {}
 var worldPending = false, delivered = 0
 extension SessionView {
@@ -562,11 +564,10 @@ extension SessionView {
     func styleText(_ label: UILabel, _ id: UInt32) {}
     func controlFace(_ id: UInt32) {}
     func style(_ id: UInt32) {}
-    func refreshAppearance() {}
     func mountOrder(_ roots: [UInt32]) -> [UInt32] { snapshot?.subtree(roots) ?? [] }
     func headingFont(_ id: UInt32) -> UIFont? { nil }
     func rootAccessibility(_ content: () -> [Any]) -> [Any] { content() }
-    func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
+    func baseAccessibility(_ root: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
     func attachAcceptanceSuites() {}
     func syncTestIdentifiers(_ session: UnsafeMutableRawPointer) {}
     func notifyLateScrollFrame() {}
@@ -581,16 +582,12 @@ extension SessionView {
     func runTier2BenchIfNeeded(_ session: UnsafeMutableRawPointer) {}
     func detachAllGestureBridges() {}
     func drainWindowIntents() {}
+    func listPostsClose() -> Bool { false }
+    func recordListCloseWake() {}
     func drainWorldCommands() {
         if worldPending { delivered += 1; worldPending = false }
     }
     func apply(_ revision: Revision) throws -> [UInt32] { [] }
-}
-final class OpenPresentation {
-    enum End { case presented, refused(String) }
-    private(set) var end: End?
-    var attempts = 0
-    func finish(_ result: End) { if end == nil { end = result } }
 }
 final class HostWitness { func delivered() {} }
 
@@ -731,6 +728,10 @@ print("SESSION VIEW PROBE OK")
                 .join("apple/transport/Carrier.swift")
                 .display()
                 .to_string(),
+            root()
+                .join("apple/transport/RequestProof.swift")
+                .display()
+                .to_string(),
             "-emit-module-path".into(),
             dir.join("ExactTransport.swiftmodule").display().to_string(),
             "-o".into(),
@@ -796,6 +797,10 @@ print("SESSION VIEW PROBE OK")
                 .to_string(),
             root()
                 .join("apple/transport/TransportHost.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/image-pipeline/SymbolVariantStub.swift")
                 .display()
                 .to_string(),
             root()

@@ -1,12 +1,31 @@
 use super::captured_inputs::CapturedInputs;
 use super::SwiftFiles;
 use exact_core_plan::open_url_required as uses_open_url;
+pub(super) use exact_core_plan::{share_required as uses_share, uses_show_picker};
 use exact_plan::Plan;
+pub(super) use exact_plan_analysis::arguments::plan_shares_files as shares_files;
 use std::path::PathBuf;
 
-pub(super) fn uses_share(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name == "share")
+/// Both Apple hosts link the excerpt decoder for commands and mutation-bound shares.
+pub fn share_html_required(plan: &Plan) -> bool {
+    exact_core_plan::share_html_required(plan)
+        || exact_core_plan::share_results_required(plan)
+            && exact_plan_analysis::arguments::sends_share_html(plan)
 }
+
+pub fn share_files_required(plan: &Plan, host: &str) -> bool {
+    uses_share(plan) && plan.account_call().is_none() && shares_files(plan, host, true)
+}
+
+pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
+    "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.";
+pub(super) const SNAP_CHANGE_REFUSAL: &str =
+    "scrollsnapchange requires a standalone UIKit app. Use scroll and scrollend to track the final offset.";
+
+pub(crate) const SHOW_FILE: Refusal = (
+    "command.showFile",
+    "Use a standalone UIKit app for `showFile`, or offer a web link.",
+);
 
 type Refusal = (&'static str, &'static str);
 
@@ -23,30 +42,89 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
-    let [mut select_text, mut replace_text, mut range] = [captured; 3];
+    if let Some(refusal) =
+        exact_apple_stamp::classify::unlinked_editor_find(plan).filter(|_| limited)
+    {
+        return Err(refusal);
+    }
+    let template = exact_apple_stamp::classify::unlinked_template(plan);
+    if let Some(refusal) = template.filter(|_| limited || reloadable) {
+        return Err(refusal);
+    }
+    let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
+    let mut clear_selection = captured;
     let mut directed = false;
-    let unsupported_reply = exact_core_plan::any_command(plan, |name, n| {
+    let mut query = false;
+    let mut reply = false;
+    exact_core_plan::any_command(plan, |name, n| {
+        clear_selection |= name == "removeAllRanges";
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
-        range |= name == "setSelectionRange" && n == 3;
+        format |= name == "format";
+        range |= name == "setSelectionRange" && matches!(n, 3 | 5);
         directed |= name == "setSelectionRange" && n == 4;
-        name == "openURL" && n == 2
+        query |= name == "canOpenURL";
+        reply |= name == "openURL" && n == 2;
+        false
     });
-    reject_if!(unsupported_reply => (
+    reject_if!(limited && query => (
+        "command.canOpenURL",
+        "canOpenURL requires a standalone UIKit app. Offer a web link here.",
+    ));
+    reject_if!(limited && reply => (
         "command.openURL.reply",
-        "UIKit cannot report whether openURL(url, id) opened; call openURL(url)",
+        "openURL(url, id) requires a standalone UIKit app. Offer a web link here.",
     ));
     reject_if!(directed => (
         "command.setSelectionRange.direction",
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
+    let show_file = captured || exact_core_plan::show_file_required(plan);
+    reject_if!(limited && show_file => SHOW_FILE);
+    let restart = exact_core_link::plan_restarts_session(plan);
+    reject_if!(limited && restart => (
+        "command.restartSession",
+        "restartSession requires a standalone UIKit window. Close and reopen this window instead.",
+    ));
     let share = captured || uses_share(plan);
-    let open_url = captured || uses_open_url(plan);
+    let canvas_capture = exact_core_plan::uses_canvas_capture(plan);
+    reject_if!(limited && canvas_capture => (
+        "command.captureScreenshot",
+        "Use a standalone UIKit app with a Rust surface to save a canvas with `captureScreenshot`.",
+    ));
+    let motion_results = exact_core_plan::uses_motion_results(plan);
+    reject_if!(limited && motion_results => (
+        "command.motion.then",
+        "Use a standalone UIKit app for `motion(…, then=…)` or run the action directly.",
+    ));
+    let reveal_results = !plan.reveal_actions().is_empty();
+    let selection_results = range && (captured || !plan.selection_actions().is_empty());
+    let url_results = captured || query || reply;
+    let open_url = url_results || uses_open_url(plan);
+    let flash =
+        captured || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators");
+    let show_picker = captured || uses_show_picker(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
+    reject_if!(selection_results && !field => (
+        "command.setSelectionRange.then",
+        "setSelectionRange with then= needs an `input` or a `textarea` in the app",
+    ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
-    reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
+    reject_if!(limited && exact_core_plan::snap_changes(plan) => (
+        "handlers.event.scrollsnapchange",
+        SNAP_CHANGE_REFUSAL,
+    ));
+    reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
+        "handlers.event.scrolldragend",
+        SCROLL_DRAG_END_REFUSAL,
+    ));
+    reject_if!(limited && exact_core_plan::geometry_scroll_phase(plan) => (
+        "resource.exactGeometry.scroll.phase",
+        "Use a standalone iOS app for `scroll.phase` or omit the field.",
+    ));
+    reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",
-        "scrolldragstart requires the captured UIKit session",
+        "scrolldragstart requires a standalone UIKit app. Use scroll to follow movement.",
     ));
     macro_rules! captured_only {
         ($name:literal) => {
@@ -56,9 +134,11 @@ pub(super) fn select(
             )
         };
     }
+    reject_if!(limited && clear_selection => captured_only!("removeAllRanges"));
     for (used, refusal) in [
         (select_text, captured_only!("selectText")),
         (replace_text, captured_only!("setRangeText")),
+        (format, captured_only!("format")),
         (range, captured_only!("setSelectionRange")),
     ] {
         reject_if!(used && limited => refusal);
@@ -70,21 +150,98 @@ pub(super) fn select(
     reject_if!(limited && share && (canvas || plan.account_call().is_none()) =>
         captured_only!("share"));
     reject_if!(limited && open_url => captured_only!("openURL"));
+    reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
+    reject_if!(limited && show_picker => captured_only!("showPicker"));
+    reject_if!(canvas && exact_core_link::plan_uses_page_scroll(plan) => (
+        "command.scrollBy.page",
+        "Canvas on iOS cannot deliver scrollBy(x, y). Use UIKit or let the user scroll.",
+    ));
+    reject_if!(limited && reveal_results => (
+        "command.scrollIntoView.then",
+        "scrollIntoView with then= requires the captured UIKit session",
+    ));
+    let text_ranges = field && (captured || plan.uses_text_ranges());
+    reject_if!(limited && text_ranges => (
+        "send.commitTextRange",
+        "A TextRange requires the captured UIKit session",
+    ));
     let mut editor_sources = Vec::new();
-    if replace_text {
+    if replace_text || format || text_ranges {
         editor_sources.push("apple/selection/TextReplacement.swift");
-        editor_sources.push("apple/swift/ReplaceText.swift");
+    }
+    editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
+    if captured || crate::selection::markdown_format(plan) {
+        editor_sources.push("apple/selection/WaitingFormats.swift");
+        editor_sources.push("apple/swift/FormatMarkdown.swift");
     }
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
+    if selection_results {
+        editor_sources.push("apple/selection/SelectionResult.swift");
+        editor_sources.push("apple/selection/AnswerSelection.swift");
+    }
+    if text_ranges {
+        editor_sources.push("apple/selection/EditorText.swift");
+        editor_sources.push("apple/selection/RangeCommits.swift");
+    }
     Ok(Commands {
         field,
         field_drain,
+        clear_selection,
+        modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        show_file,
+        copy_image: captured || exact_core_plan::copy_image_required(plan),
+        share_results: captured || exact_core_plan::share_results_required(plan),
+        share_files: !limited && (reloadable || share_files_required(plan, "ios")),
+        share_html: captured || share_html_required(plan),
+        templates: template.is_some(),
+        share_preview: captured || exact_core_plan::share_preview_required(plan),
+        reveal_results: captured || reveal_results,
+        restart: captured || restart,
+        motion_results: captured || motion_results,
+        canvas_capture,
+        selection_results,
+        text_ranges,
         open_url,
+        url_results,
+        flash,
+        show_picker,
+        player: exact_core_plan::any_command(plan, |name, _| {
+            name == "fastSeek" || name.ends_with("PictureInPicture")
+        }),
+        documents: super::reader::document_commands(plan),
+        key_surface: exact_core_link::plan_uses_field_commands(plan)
+            && (crate::selection::key_box(plan)
+                || crate::selection::key_canvas(plan)
+                || crate::selection::keyboard_controls(plan, true)),
         ..Default::default()
     })
+}
+
+// An action prop can run another body in the same turn. Keep the handler
+// when either command may cross that call. Core pairs the executed commands.
+fn modal_blur(plan: &Plan) -> bool {
+    use exact_plan::{bytecode::instructions_of, Opcode, StrId};
+    let (mut prop, mut blur, mut modal) = (false, false, false);
+    for action in plan.actions.iter() {
+        let mut local_blur = false;
+        for step in instructions_of(plan.code_at(action.body)).flatten() {
+            match step.op {
+                Opcode::CallActionProp => prop = true,
+                Opcode::Command => match plan.str(StrId(step.args[0] as u32)) {
+                    "blur" if step.args[1] == 0 => local_blur = true,
+                    "showModal" if local_blur => return true,
+                    "showModal" => modal = true,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        blur |= local_blur;
+    }
+    prop && blur && modal
 }
 
 pub(super) fn emit_drain(
@@ -123,12 +280,70 @@ pub(super) struct Commands {
     pub origin: Option<&'static str>,
     pub companion: bool,
     pub field_drain: bool,
+    pub clear_selection: bool,
+    pub modal_blur: bool,
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub show_file: bool,
+    pub copy_image: bool,
+    pub share_results: bool,
+    pub share_html: bool,
+    pub share_files: bool,
+    pub share_preview: bool,
+    pub templates: bool,
     pub reveal: bool,
+    pub reveal_results: bool,
+    pub restart: bool,
+    pub motion_results: bool,
+    pub canvas_capture: bool,
+    pub selection_results: bool,
+    pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
+    pub url_results: bool,
+    pub flash: bool,
+    pub show_picker: bool,
+    pub player: bool,
+    /// An action has a command for a document in an `iframe`.
+    pub documents: bool,
+    /// A focus command can name a canvas or box that hears keys.
+    pub key_surface: bool,
+}
+
+impl Commands {
+    pub(super) fn configure_archive(&self, config: &mut super::CoreArchivePlan) {
+        config.copy_image = self.copy_image;
+        config.share_results = self.share_results;
+        config.uikit.show_file = self.show_file;
+        config.url_results = self.url_results;
+        config.share_html = self.share_html;
+        config.share_files = self.share_files;
+        config.share_preview = self.share_preview;
+        config.show_picker = self.show_picker;
+        config.restart_session = self.restart;
+        config.motion_results = self.motion_results;
+        config.canvas_capture = self.canvas_capture;
+        config.reveal_results =
+            self.reveal_results || self.selection_results || self.motion_results;
+        config.text_ranges = self.text_ranges;
+    }
+
+    pub(super) fn requires_direct_session(&self) -> bool {
+        self.share
+            || self.show_file
+            || self.open_url
+            || self.clear_selection
+            || self.flash
+            || self.show_picker
+            || self.restart
+    }
+
+    pub fn link_modal_blur(&self, dialogs: bool, sources: &mut Vec<PathBuf>) -> bool {
+        let selected = dialogs && self.modal_blur;
+        sources.swift(selected, "swift/ModalBlur");
+        selected
+    }
 }
 
 pub(super) fn emit(
@@ -147,7 +362,20 @@ pub(super) fn emit(
     {
         emit_with_prefix(prefix, prefix, sources, header, swift);
     } else if !commands.field_drain
-        && (commands.share || commands.reveal || commands.scheme || commands.open_url)
+        && (commands.share
+            || commands.show_file
+            || commands.reveal
+            || commands.restart
+            || commands.motion_results
+            || commands.canvas_capture
+            || commands.scheme
+            || commands.open_url
+            || commands.clear_selection
+            || commands.flash
+            || commands.show_picker
+            || commands.player
+            || commands.documents
+            || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }
@@ -165,12 +393,58 @@ pub(super) fn emit(
 "#,
         );
     }
+    sources.swift(commands.clear_selection, "selection/ClearSelection");
+    sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.open_url, "url-result/URLPolicy");
+    sources.swift(commands.url_results, "url-result/URLResult");
+    sources.swift(commands.flash, "scroll/IndicatorFlash");
+    sources.swift(commands.show_picker, "controls/ShowPicker");
+    sources.swift(
+        commands.share || commands.copy_image,
+        "clipboard/MountedPicture",
+    );
+    sources.swift(
+        commands.show_file || commands.share_files,
+        "share-files/ShareCopies",
+    );
+    sources.swift(commands.share_files, "share-files/ShareFiles");
+    sources.swift(commands.share_files, "share-files/ActivityFile");
+    sources.swift(
+        commands.share && !commands.share_files,
+        "share-files/NoFiles",
+    );
+    sources.swift(commands.show_file, "share-files/ShownFile");
+    sources.swift(commands.show_file, "share-files/ShowFile");
+    sources.swift(commands.templates, "share/Template");
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
+        sources.swift(commands.share_results, "share-outcome/ShareAnswer");
+        sources.swift(commands.share_results, "share-outcome/ActivityResult");
+        sources.swift(commands.share_html, "excerpt/Excerpt");
+        sources.swift(commands.share_html || commands.share_files, "excerpt/Sheet");
+        sources.swift(!commands.share_html, "excerpt/Plain");
+        sources.swift(commands.share_preview, "share-preview/Preview");
+        sources.swift(!commands.share_preview, "share-preview/None");
     }
+    if commands.restart {
+        swift.push_str(
+            r#"func recordSession(_ sessions: inout [SessionView], _ index: Int, _ session: SessionView) {
+  if index == sessions.count { sessions.append(session) } else { sessions[index] = session }
+}
+"#,
+        );
+    }
+    sources.swift(commands.restart, "restart/Route");
+    sources.swift(commands.restart, "restart/UIKitRestart");
+    sources.swift(commands.motion_results, "motion/MotionResults");
+    sources.swift(commands.motion_results, "motion/AnswerMotion");
     sources.swift(commands.reveal, "swift/Reveal");
+    sources.swift(commands.reveal, "reveal/RevealOffset");
+    let results = commands.reveal && commands.reveal_results;
+    sources.swift(results, "scene/RevealResults");
+    sources.swift(results, "swift/RevealFollowing");
 }
 
 #[cfg(test)]

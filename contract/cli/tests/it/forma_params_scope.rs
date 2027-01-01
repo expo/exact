@@ -1,17 +1,7 @@
 //! @ref LLP 1121 D15 — where a component may name its params, and what the build and the IR
 //! make of them.
 
-use std::path::PathBuf;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-scope-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
-}
+use crate::folder::Folder;
 
 const DESIGN: &str = "forma t\n\ntheme\n  accent.fill = #0a7aff\n";
 
@@ -69,8 +59,11 @@ fn cpu() -> std::time::Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
-fn build(name: &str, src: &str) -> Result<exact_plan::Plan, contract::CompileError> {
-    contract::compile_path(&app(name, &[("app.contract", src), ("app.forma", DESIGN)]))
+fn build(src: &str) -> Result<exact_plan::Plan, contract::CompileError> {
+    contract::compile_path(&Folder::app(&[
+        ("app.contract", src),
+        ("app.forma", DESIGN),
+    ]))
 }
 
 #[test]
@@ -79,27 +72,21 @@ fn a_style_owned_in_its_file_and_applied_from_another_is_shared() {
     // shared, its `param.` names no one's (LLP 1139 D3).
     let card = "style Look\n  padding = \"param.inset\"\ncomponent Card\n  params\n    inset: length = \"8px\"\n  view\n    column class=Look\n      text \"c\"\n";
     let app_src = "use Card, Look from \"./card.contract\"\ncomponent App\n  view\n    column class=Look\n      Card()\n";
-    let path = app(
-        "owned-elsewhere",
-        &[
-            ("app.contract", app_src),
-            ("card.contract", card),
-            ("app.forma", DESIGN),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", app_src),
+        ("card.contract", card),
+        ("app.forma", DESIGN),
+    ]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-param-scope", "{e:?}");
     assert!(e.message.contains("`App` applies it too"), "{}", e.message);
     // Card alone applying it: Card's.
     let alone = "use Card from \"./card.contract\"\ncomponent App\n  view\n    Card()\n";
-    let path = app(
-        "owned-alone",
-        &[
-            ("app.contract", alone),
-            ("card.contract", card),
-            ("app.forma", DESIGN),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", alone),
+        ("card.contract", card),
+        ("app.forma", DESIGN),
+    ]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
 }
 
@@ -116,13 +103,10 @@ component App
 "##;
     // One component alone applies the style: it reads that component's
     // params (LLP 1139 D3, stage 12 C3). A second applying it: no one's.
-    build("style", style).unwrap();
+    build(style).unwrap();
     let shared =
         format!("{style}component Other\n  view\n    column class=Card\n      text \"y\"\n");
-    assert_eq!(
-        build("style-shared", &shared).unwrap_err().id,
-        "forma-param-scope"
-    );
+    assert_eq!(build(&shared).unwrap_err().id, "forma-param-scope");
     let arg = r##"component App
   params
     fill: color = "#ffffff"
@@ -135,7 +119,7 @@ component Label
   view
     text label
 "##;
-    let e = build("arg", arg).unwrap_err();
+    let e = build(arg).unwrap_err();
     assert_eq!(
         e.id, "forma-param-scope",
         "a param passed to a prop drawn as text: {e:?}"
@@ -155,7 +139,7 @@ component Glyph
     column background-color=tint
       text "g"
 "##;
-    let plan = build("pass", glyph).unwrap_or_else(|e| panic!("{e:?}"));
+    let plan = build(glyph).unwrap_or_else(|e| panic!("{e:?}"));
     let token = contract_lower::params::token_name("app.contract#App", "tint");
     assert!(plan.theme.iter().any(|t| plan.str(t.name) == token));
     let state = r##"component App
@@ -166,7 +150,7 @@ component Glyph
     column background-color="param.fill"
       text c
 "##;
-    assert_eq!(build("state", state).unwrap_err().id, "forma-param-scope");
+    assert_eq!(build(state).unwrap_err().id, "forma-param-scope");
 }
 
 /// A param whose name begins another's is not blamed for the longer one:
@@ -183,7 +167,7 @@ fn a_param_is_refused_by_its_whole_token_not_a_prefix() {
         ("prefix-text", src("", "label")),
         ("prefix-state", src("  state c = label\n", "c")),
     ] {
-        let path = app(name, &[("app.contract", &src), ("app.forma", DESIGN)]);
+        let path = Folder::app(&[("app.contract", &src), ("app.forma", DESIGN)]);
         let Err(errors) = contract::compile_path_all(&path, false) else {
             panic!("{name} compiled")
         };
@@ -209,7 +193,7 @@ fn a_param_is_a_rows_value_and_what_a_row_computes_from_it_is_refused() {
       text "param.fill"
       image "https://example.com/param.fill"
 "##;
-    let plan = build("value", src).unwrap_or_else(|e| panic!("{e:?}"));
+    let plan = build(src).unwrap_or_else(|e| panic!("{e:?}"));
     let strings = format!("{:?}", plan.strings);
     assert!(
         strings.contains("\"param.fill\""),
@@ -235,7 +219,7 @@ fn a_param_is_a_rows_value_and_what_a_row_computes_from_it_is_refused() {
         let src = format!(
             "fn id(x: string) -> string = x\nfn is(x: string) -> bool = x == \"param.fill\"\ncomponent App\n  params\n    fill: color = \"#ffffff\"\n    fade: duration = \"200ms\"\n  view\n    column background-color=\"param.fill\" transition=\"opacity param.fade\"\n      text \"x\" {row}\n"
         );
-        let e = build(name, &src).unwrap_err();
+        let e = build(&src).unwrap_err();
         assert_eq!(e.id, "forma-param-scope", "{name}: {e:?}");
     }
     // A quoted name across a template's hole stays as written.
@@ -247,7 +231,7 @@ fn a_param_is_a_rows_value_and_what_a_row_computes_from_it_is_refused() {
     column background-color="param.fill"
       text "x" font-family=`"${face} param.fill", system-ui`
 "##;
-    let plan = build("quoted", quoted).unwrap_or_else(|e| panic!("{e:?}"));
+    let plan = build(quoted).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
         !format!("{:?}", plan.strings).contains("Example param.f"),
         "{:?}",
@@ -267,7 +251,7 @@ component Glyph
     column background-color=(tint == "x" ? "#000000" : tint)
       text "g"
 "##;
-    assert_eq!(build("child", child).unwrap_err().id, "forma-param-scope");
+    assert_eq!(build(child).unwrap_err().id, "forma-param-scope");
     let icon = r##"component App
   params
     base: icon = "icon(sf \"heart\")"
@@ -276,7 +260,7 @@ component Glyph
     column
       image "symbol:param.glyph"
 "##;
-    build("icon", icon).unwrap_or_else(|e| panic!("{e:?}"));
+    build(icon).unwrap_or_else(|e| panic!("{e:?}"));
     let options = r##"component App
   params
     quiet: color = "#ffffff"
@@ -285,7 +269,7 @@ component Glyph
     column background-color="param.fill" border-color="param.quiet"
       text "x"
 "##;
-    build("options", options).unwrap_or_else(|e| panic!("{e:?}"));
+    build(options).unwrap_or_else(|e| panic!("{e:?}"));
     let field = r##"component App
   params
     if: color = "#ffffff"
@@ -293,7 +277,7 @@ component Glyph
     column background-color="param.if"
       text "x"
 "##;
-    build("field", field).unwrap_or_else(|e| panic!("{e:?}"));
+    build(field).unwrap_or_else(|e| panic!("{e:?}"));
 }
 
 #[test]
@@ -305,10 +289,7 @@ fn ranges_and_every_refusal_name_the_param_in_full() {
     column background-color="param.a"
       text "x"
 "##;
-    assert_eq!(
-        build("range-colour", colour).unwrap_err().id,
-        "forma-param-range"
-    );
+    assert_eq!(build(colour).unwrap_err().id, "forma-param-range");
     let number = r##"component App
   params
     a: number = "5"  range="0..1"
@@ -316,10 +297,7 @@ fn ranges_and_every_refusal_name_the_param_in_full() {
     column opacity="param.a"
       text "x"
 "##;
-    assert_eq!(
-        build("range-number", number).unwrap_err().id,
-        "forma-param-range"
-    );
+    assert_eq!(build(number).unwrap_err().id, "forma-param-range");
     let kind = r##"component App
   params
     a: colour = "#fff"
@@ -327,7 +305,7 @@ fn ranges_and_every_refusal_name_the_param_in_full() {
     column background-color="param.a"
       text "x"
 "##;
-    let path = app("kind-all", &[("app.contract", kind), ("app.forma", DESIGN)]);
+    let path = Folder::app(&[("app.contract", kind), ("app.forma", DESIGN)]);
     let all = contract::compile_path_all(&path, false).err().unwrap();
     assert!(
         all.iter().all(|e| !e.message.contains("param.f")),
@@ -352,10 +330,7 @@ fn a_short_name_is_a_components_a_text_has_an_identity_and_icons_fold() {
       text "b"
 "##;
     let root = "use Card from \"./a.contract\"\nuse Card as Other from \"./b.contract\"\n\ncomponent App\n  view\n    column\n      Card()\n      Other()\n";
-    let path = app(
-        "disjoint",
-        &[("app.contract", root), ("a.contract", a), ("b.contract", b)],
-    );
+    let path = Folder::app(&[("app.contract", root), ("a.contract", a), ("b.contract", b)]);
     let params = contract::forma_params::params_of(&path);
     let e = contract_lower::params::resolve(&params.tokens, &params.identities, "Card.radius")
         .unwrap_err();
@@ -373,7 +348,7 @@ fn a_short_name_is_a_components_a_text_has_an_identity_and_icons_fold() {
       image "symbol:param.glyph"
 "##;
     let design = "forma t\n\ndials\n  roundness: number = 1 in 0..2\n";
-    let path = app("dial", &[("app.contract", src), ("app.forma", design)]);
+    let path = Folder::app(&[("app.contract", src), ("app.forma", design)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let params = contract::forma_params::params_of(&path);
     let block = contract::forma_params::components(
@@ -409,10 +384,7 @@ fn many_ranged_params_set_by_the_design_build_in_moments() {
         let v = if k == 7 { "2" } else { "0.7" };
         design += &format!("  App.p{k} = {v}\n");
     }
-    let path = app(
-        "many-ranged",
-        &[("app.contract", &src), ("app.forma", &design)],
-    );
+    let path = Folder::app(&[("app.contract", &src), ("app.forma", &design)]);
     let began = cpu();
     let built = contract::compile_path(&path);
     let took = cpu() - began;
@@ -444,7 +416,7 @@ fn a_value_reading_a_param_through_a_token_is_checked_against_the_design() {
     let p0 = contract_lower::params::token_name("app.contract#App", "p0");
     let design = format!("forma t\n\naxes\n  tone = a | b\n\ntheme\n  accent.fill = #0a7aff\n  via: number = {p0}\n\nparams\n  App.p0 = 0.5\n    when tone=b: 3\n  App.p1 = via\n");
     let design = design.as_str();
-    let path = app("range-via", &[("app.contract", src), ("app.forma", design)]);
+    let path = Folder::app(&[("app.contract", src), ("app.forma", design)]);
     let e = contract::compile_path(&path).unwrap_err();
     // `p1` through `via` is 3 where tone=b: past its 0..1 (`p0`'s 0..5 holds it).
     assert_eq!(e.id, "forma-param-range", "{e:?}");
@@ -472,10 +444,7 @@ fn many_ranged_params_reading_a_dial_build_in_moments() {
         let v = if k == 7 { "2" } else { "0.5" };
         design += &format!("  App.p{k} = {v}\n    when tone=b: d\n");
     }
-    let path = app(
-        "many-dial",
-        &[("app.contract", &src), ("app.forma", &design)],
-    );
+    let path = Folder::app(&[("app.contract", &src), ("app.forma", &design)]);
     let began = cpu();
     let built = contract::compile_path(&path);
     let took = cpu() - began;
@@ -516,10 +485,7 @@ fn many_ranged_params_naming_a_token_build_in_moments() {
         };
         design += &format!("  App.p{k} = {v}\n");
     }
-    let path = app(
-        "many-named",
-        &[("app.contract", &src), ("app.forma", &design)],
-    );
+    let path = Folder::app(&[("app.contract", &src), ("app.forma", &design)]);
     let began = cpu();
     let built = contract::compile_path(&path);
     let took = cpu() - began;
@@ -547,10 +513,7 @@ fn a_batchs_dial_readers_take_no_authored_name() {
         text "x"
 "##;
     let design = "forma t\n\naxes\n  tone = a | b\n\ndials\n  d: number = 0.3  in 0..1\n\ntheme\n  accent.fill = #0a7aff\n  exact.probe.dial0: number = 2\n  exact.probe0.dial0: number = 2\n\nparams\n  App.p0 = 0.5\n    when tone=b: d\n  App.p1 = exact.probe0.dial0\n    when tone=b: d\n";
-    let path = app(
-        "probe-names",
-        &[("app.contract", src), ("app.forma", design)],
-    );
+    let path = Folder::app(&[("app.contract", src), ("app.forma", design)]);
     let e = contract::compile_path(&path).unwrap_err();
     // `p1` is the authored 2, past its 0..1.
     assert_eq!(e.id, "forma-param-range", "{e:?}");
@@ -572,10 +535,7 @@ fn a_batchs_dial_readers_take_no_icons_name() {
         text "x"
 "##;
     let design = "forma t\n\naxes\n  tone = a | b\n\ndials\n  d: number = 0.3  in 0..1\n\ntheme\n  accent.fill = #0a7aff\n\nicons\n  exact.probe0.dial0 = icon(sf \"house\")\n\nparams\n  App.p0 = 2\n    when tone=b: d\n  App.p1 = 0.5\n";
-    let path = app(
-        "probe-icon",
-        &[("app.contract", src), ("app.forma", design)],
-    );
+    let path = Folder::app(&[("app.contract", src), ("app.forma", design)]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-param-range", "{e:?}");
     assert!(e.message.contains("p0"), "{e:?}");
@@ -594,10 +554,7 @@ fn fold_with_answers_an_unchanged_design_from_the_last() {
     for k in 1..800 {
         design += &format!("  t{k} = oklch(from t{} calc(l + d{k}) c h)\n", k - 1);
     }
-    let path = app(
-        "fold-cached",
-        &[("app.contract", src), ("app.forma", &design)],
-    );
+    let path = Folder::app(&[("app.contract", src), ("app.forma", &design)]);
     let params = contract::forma_params::params_of(&path);
     assert!(!params.failed && params.tokens.len() == 1, "{params:?}");
     let vocab = contract_lower::forma_vocab();

@@ -489,8 +489,29 @@ pub enum SafeBits {
     Heap(Box<[u64]>),
 }
 
+/// A bit for each of up to 64 clusters that neither list marks, the first lowest.
+fn safe_bits(breaks: &[bool], concats: &[bool]) -> u64 {
+    let eight = |(b, c): (&[bool], &[bool])| {
+        let mut flags = [0; 8];
+        for (flag, (b, c)) in flags.iter_mut().zip(b.iter().zip(c)) {
+            *flag = u8::from(!(b | c));
+        }
+        // The product moves the lowest bit of each byte into the highest byte, in order.
+        u64::from_le_bytes(flags).wrapping_mul(0x0102_0408_1020_4080) >> 56
+    };
+    let bytes = breaks.chunks(8).zip(concats.chunks(8)).map(eight);
+    bytes
+        .enumerate()
+        .fold(0, |w, (i, byte)| w | byte << (8 * i))
+}
+
 impl SafeBits {
-    fn from_run(utb: Option<&[bool]>, utc: Option<&[bool]>, cluster_count: usize) -> Self {
+    pub(crate) async fn from_run(
+        utb: Option<&[bool]>,
+        utc: Option<&[bool]>,
+        cluster_count: usize,
+        work: &mut crate::work::Work,
+    ) -> Self {
         let (Some(b), Some(c)) = (utb, utc) else {
             return Self::AllUnsafe;
         };
@@ -499,7 +520,7 @@ impl SafeBits {
             return Self::AllUnsafe;
         }
         if n <= 64 {
-            let w = (0..n).fold(0u64, |w, i| w | (u64::from(!b[i] && !c[i]) << i));
+            let w = safe_bits(&b[..n], &c[..n]);
             return match w {
                 0 => Self::AllUnsafe,
                 w if n == cluster_count && w == (u64::MAX >> (64 - n)) => Self::AllSafe,
@@ -508,30 +529,45 @@ impl SafeBits {
         }
         // A long uniform run needs only the tag. Allocate words once we
         // have seen both kinds of boundary or an incomplete safety map.
-        let safe = |i: usize| !b[i] && !c[i];
-        let first = safe(0);
-        let prefix = (1..n).find(|&i| safe(i) != first).unwrap_or(n);
-        if prefix == n {
+        let first = !b[0] && !c[0];
+        let mut words = Vec::new();
+        for (at, (b, c)) in b[..n].chunks(64).zip(c[..n].chunks(64)).enumerate() {
+            charge_chunk!(work, b.len());
+            let all = u64::MAX >> (64 - b.len());
+            // Most words are uniform, which a sum of bytes finds without a shift a flag.
+            let marks = b.iter().zip(c).map(|(b, c)| b | c);
+            let word = match marks.clone().map(u8::from).sum::<u8>() {
+                0 => all,
+                n if usize::from(n) == b.len() => 0,
+                _ => safe_bits(b, c),
+            };
+            if words.is_empty() {
+                if word == if first { all } else { 0 } {
+                    continue;
+                }
+                words.reserve_exact(n.div_ceil(64));
+                words.resize(at, if first { u64::MAX } else { 0 });
+            }
+            words.push(word);
+        }
+        if words.is_empty() {
             if !first {
                 return Self::AllUnsafe;
             }
             if n == cluster_count {
                 return Self::AllSafe;
             }
-        }
-        let mut words = vec![0u64; n.div_ceil(64)];
-        if first {
-            words[..prefix / 64].fill(u64::MAX);
-            if prefix % 64 != 0 {
-                words[prefix / 64] = (1 << (prefix % 64)) - 1;
-            }
-        }
-        for i in prefix..n {
-            if safe(i) {
-                words[i / 64] |= 1 << (i % 64);
-            }
+            words.resize(n.div_ceil(64), u64::MAX);
+            words[(n - 1) / 64] >>= 63 - (n - 1) % 64;
         }
         Self::Heap(words.into_boxed_slice())
+    }
+
+    pub(crate) fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Heap(words) => words.len() * 8,
+            _ => 0,
+        }
     }
 
     #[inline]
@@ -552,7 +588,10 @@ pub struct CachedRun {
     pub run: Run,
     pub glyphs: Box<[Glyph]>,
     pub font: FontId,
+    /// Where these glyphs can stand beside a run shaped apart from them, as after an edit.
     pub safe: SafeBits,
+    /// Where a line can cut the run: each side keeps its glyphs.
+    pub cuts: SafeBits,
     /// Distinct logical cluster byte offsets plus `run.bytes.end`.
     /// `None` when `!rtl` and `glyphs` already has strictly ascending 1-to-1
     /// cluster offsets (zero extra heap bytes for plain LTR runs).
@@ -576,19 +615,19 @@ impl CachedRun {
     pub(crate) async fn build(run: Run, shaped: ShapedRun, work: &mut crate::work::Work) -> Self {
         // Shaping replies are monotone in run direction. For LTR runs whose
         // glyphs have strictly ascending cluster offsets, omit the duplicate
-        // cluster table completely and binary-search `glyphs` directly.
+        // cluster table completely and use `glyphs` directly.
         let n = shaped.glyphs.len();
         let rtl = run.level.0 & 1 != 0;
         let clusters = if !rtl && {
-            let mut strictly_ascending = true;
-            for i in 1..n {
-                charge!(work);
-                if shaped.glyphs[i].cluster <= shaped.glyphs[i - 1].cluster {
-                    strictly_ascending = false;
-                    break;
+            let (mut ascending, mut least) = (true, 0);
+            for chunk in shaped.glyphs.chunks(256) {
+                charge_chunk!(work, chunk.len());
+                for glyph in chunk {
+                    ascending &= glyph.cluster >= least;
+                    least = glyph.cluster.saturating_add(1);
                 }
             }
-            strictly_ascending
+            ascending
         } {
             None
         } else {
@@ -608,21 +647,21 @@ impl CachedRun {
             None => n,
             Some(c) => c.len().saturating_sub(1),
         };
-        let safe = SafeBits::from_run(
-            shaped.unsafe_to_break.as_deref(),
-            shaped.unsafe_to_concat.as_deref(),
-            cluster_count,
-        );
+        let breaks = shaped.unsafe_to_break.as_deref();
+        let concats = shaped.unsafe_to_concat.as_deref();
+        let safe = SafeBits::from_run(breaks, concats, cluster_count, work).await;
+        let cuts = SafeBits::from_run(breaks, breaks, cluster_count, work).await;
         Self {
             run,
             glyphs: shaped.glyphs,
             font: shaped.font,
             safe,
+            cuts,
             clusters,
         }
     }
     pub fn clear_safety(&mut self) {
-        self.safe = SafeBits::AllUnsafe;
+        (self.safe, self.cuts) = (SafeBits::AllUnsafe, SafeBits::AllUnsafe);
     }
     pub fn cluster_start(&self, byte: usize) -> usize {
         let key = byte as u32;
@@ -642,15 +681,31 @@ impl CachedRun {
         }
     }
     pub fn safe_at(&self, byte: usize) -> bool {
-        if byte == self.run.bytes.start || byte == self.run.bytes.end {
-            return true;
+        self.cut_at(&self.safe, byte).is_some()
+    }
+    pub fn cuts_at(&self, byte: usize) -> bool {
+        self.cut_at(&self.cuts, byte).is_some()
+    }
+    fn cut_at(&self, bits: &SafeBits, byte: usize) -> Option<usize> {
+        if byte == self.run.bytes.start {
+            return Some(0);
         }
+        if byte == self.run.bytes.end {
+            return Some(self.glyphs.len());
+        }
+        if matches!(bits, SafeBits::AllUnsafe) {
+            return None;
+        }
+        // The byte offset is often the glyph index. A ligature or a
+        // multibyte character can shift it, so check the cluster.
+        let i = byte.checked_sub(self.run.bytes.start)?;
         let key = byte as u32;
-        let idx = match &self.clusters {
-            None => self.glyphs.binary_search_by_key(&key, |g| g.cluster).ok(),
-            Some(clusters) => clusters.binary_search(&key).ok(),
+        let index = match &self.clusters {
+            Some(clusters) => clusters.binary_search(&key).ok()?,
+            None if self.glyphs.get(i).is_some_and(|g| g.cluster == key) => i,
+            None => self.glyphs.binary_search_by_key(&key, |g| g.cluster).ok()?,
         };
-        idx.is_some_and(|i| self.safe.is_safe(i))
+        bits.is_safe(index).then_some(index)
     }
     fn glyph_range(&self, range: Range<usize>) -> Range<usize> {
         let gs = &self.glyphs;
@@ -693,15 +748,26 @@ impl CachedRun {
     ) -> LineSource {
         let whole = joining == Joining::WholeRun && (edges.join_start || edges.join_end);
         let (start, end) = (self.run.bytes.start, self.run.bytes.end);
-        let ok = |b: usize| caps.unsafe_to_break && caps.unsafe_to_concat && self.safe_at(b);
-        let left_safe = range.start == start || ok(range.start);
-        let right_safe = range.end == end || ok(range.end);
+        let cut = |b, edge| {
+            if b == edge || caps.unsafe_to_break {
+                self.cut_at(&self.cuts, b)
+            } else {
+                None
+            }
+        };
+        let left = cut(range.start, start);
+        let right = cut(range.end, end);
         if !edges.hyphen
-            && (left_safe || whole && edges.join_start)
-            && (right_safe || whole && edges.join_end)
+            && (left.is_some() || whole && edges.join_start)
+            && (right.is_some() || whole && edges.join_end)
             && (whole || !edges.join_start && !edges.join_end)
         {
-            return LineSource::Cached(self.glyph_range(range));
+            // With strictly increasing clusters, the two safety checks
+            // have already found the glyph range.
+            return LineSource::Cached(match (&self.clusters, left, right) {
+                (None, Some(a), Some(b)) => a..a.max(b),
+                _ => self.glyph_range(range),
+            });
         }
         if whole {
             // Keep the ordinary edge isolated even when the opposite edge joins.

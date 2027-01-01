@@ -1,10 +1,10 @@
 //! Attribute-to-binding/handler lowering for [`Lowerer`].
 
 use crate::{
-    err, expr, fields, lint, native, prop_row, shorthands, style_row, svg, symbols, tags, values,
-    FontUse, LowerError, Lowerer,
+    err, expr, fields, lint, native, prop_row, shorthands, sites::DragPath, style_row, svg,
+    symbols, tags, values, FontUse, LowerError, Lowerer,
 };
-use contract_syntax::{Attr, Expr};
+use contract_syntax::{Attr, BinOp, Expr, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, BindingsRow, Code, EventKind};
@@ -20,7 +20,11 @@ pub(super) fn compile_positional_prop(
     locals: u16,
 ) -> Result<exact_plan::Code, LowerError> {
     let (mut asm, mut depth) = (Asm::new(), locals);
-    let ty = expr::compile(l, &mut asm, expr, scope, &mut depth)?;
+    let ty = if prop == exact_kernel_style::PropId::Text {
+        l.sharing_general(|l| expr::compile(l, &mut asm, expr, scope, &mut depth))?
+    } else {
+        expr::compile(l, &mut asm, expr, scope, &mut depth)?
+    };
     values::check_prop_value(&l.cx, tag, expr, expr.span(), prop, &ty)?;
     if prop == exact_kernel_style::PropId::Text && ty == Ty::Number {
         asm.call(exact_plan::Stdlib::ToString);
@@ -77,28 +81,63 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
-// Only result arms name sizes. A guard can compare arbitrary strings, including "regular".
-fn canonical_control_size(value: &mut Expr) {
+pub(crate) mod sizing;
+
+/// `-exact-control-size` with `regular` written as `medium`, which it means.
+pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
+    let mut attr = a.clone();
+    result_arms(&mut attr.value, false, &mut |value| {
+        if let Expr::Str(word, _) = value {
+            if word == "regular" {
+                *word = "medium".into();
+            }
+        }
+        Ok(())
+    })?;
+    Ok(attr)
+}
+
+// A condition or match subject can use the same string for a different purpose.
+pub(crate) fn result_arms(
+    value: &mut Expr,
+    strip_types: bool,
+    rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
+) -> Result<(), LowerError> {
     match value {
-        Expr::Str(word, _) if word == "regular" => *word = "medium".into(),
         Expr::Ternary(_, yes, no, _)
         | Expr::Match {
             some: yes,
             none: no,
             ..
         } => {
-            canonical_control_size(yes);
-            canonical_control_size(no);
+            result_arms(yes, strip_types, rewrite)?;
+            result_arms(no, strip_types, rewrite)?;
         }
         Expr::EnumMatch { arms, .. } => {
             for arm in arms {
-                canonical_control_size(&mut arm.body);
+                result_arms(&mut arm.body, strip_types, rewrite)?;
             }
         }
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => canonical_control_size(body),
-        _ => {}
+        Expr::Let { body, .. } => result_arms(body, strip_types, rewrite)?,
+        Expr::Typed(body, _, span) => {
+            result_arms(body, strip_types, rewrite)?;
+            // The caller’s type applies only to the original result.
+            if strip_types {
+                *value = std::mem::replace(body, Expr::None(*span));
+            }
+        }
+        _ => rewrite(value)?,
     }
+    Ok(())
 }
+
+mod appearance;
+mod checks;
+use appearance::slider_thumbless;
+use appearance::supplied_appearance;
+use appearance::THUMBLESS;
+pub(super) use appearance::*;
+pub(super) use checks::{check_gesture_offset, check_layout_pan, check_owner_clearance};
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.
@@ -120,6 +159,87 @@ fn style_fallback(value: &Expr) -> Option<&Expr> {
     (absent && (identity || clear) && matches!(**none, Expr::Str(..))).then_some(none)
 }
 
+// UIKit uses physical edges even when the writing direction changes.
+fn gesture_edges(value: &Expr) -> Option<u8> {
+    let Expr::Str(value, _) = value else {
+        return None;
+    };
+    if value.trim() == "none" {
+        return Some(0);
+    }
+    let mut mask = 0;
+    for edge in value.split_ascii_whitespace() {
+        let bit = match edge {
+            "top" => 1,
+            "left" => 2,
+            "bottom" => 4,
+            "right" => 8,
+            _ => return None,
+        };
+        if mask & bit != 0 {
+            return None;
+        }
+        mask |= bit;
+    }
+    (mask != 0).then_some(mask)
+}
+
+fn is_string_list(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+}
+
+/// Whether an author writes this element as a button in every state, so that no other role
+/// gives it a value of its own.
+fn is_button(tag: &str, attrs: &[Attr]) -> bool {
+    match attrs.iter().find(|a| a.name == "role") {
+        Some(role) => matches!(&role.value, Expr::Str(word, _) if word == "button"),
+        None => tag == "button",
+    }
+}
+
+/// The paths that `files` can hold, as far as the source says them.
+fn drag_paths(files: &Expr, found: &mut Vec<DragPath>) {
+    let (text, whole) = match files {
+        Expr::Str(s, _) => (s, true),
+        Expr::Template(parts, _) => match &parts[..] {
+            [TemplatePart::Text(s), rest @ ..] => (s, rest.is_empty()),
+            _ => return,
+        },
+        Expr::List(items, _) => return items.iter().for_each(|item| drag_paths(item, found)),
+        Expr::Ternary(_, a, b, _) => {
+            drag_paths(a, found);
+            return drag_paths(b, found);
+        }
+        Expr::Match { some, none, .. } => {
+            drag_paths(some, found);
+            return drag_paths(none, found);
+        }
+        Expr::EnumMatch { arms, .. } => {
+            return arms.iter().for_each(|arm| drag_paths(&arm.body, found));
+        }
+        // `"app:/data/" + name`
+        Expr::Binary(BinOp::Add, start, ..) => {
+            let first = found.len();
+            drag_paths(start, found);
+            return found[first..]
+                .iter_mut()
+                .for_each(|path| path.whole = false);
+        }
+        Expr::Call(name, args, _) => match (name.as_str(), &args[..]) {
+            ("map", [_, Expr::Arrow { body, .. }]) => return drag_paths(body, found),
+            ("filter" | "sortBy", [list, ..]) => return drag_paths(list, found),
+            _ => return,
+        },
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => return drag_paths(body, found),
+        _ => return,
+    };
+    found.push(DragPath {
+        text: text.clone(),
+        whole,
+        span: files.span(),
+    });
+}
+
 impl Lowerer<'_> {
     fn encode_drag_list(
         &mut self,
@@ -129,14 +249,22 @@ impl Lowerer<'_> {
         asm: &mut Asm,
         depth: &mut u16,
     ) -> Result<(), LowerError> {
-        if !matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
-        {
+        if !is_string_list(ty) {
             return err(
                 "lower-attr-type",
                 format!("{field} takes a list of strings"),
                 span,
             );
         }
+        self.encode_list(asm, span, depth)
+    }
+
+    fn encode_list(
+        &mut self,
+        asm: &mut Asm,
+        span: contract_syntax::Span,
+        depth: &mut u16,
+    ) -> Result<(), LowerError> {
         // Each string owns its terminator so [] and [""] stay distinct.
         let end = asm.label();
         asm.each_item(exact_plan::Opcode::Map, end);
@@ -152,6 +280,38 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// The names travel as one text, each encoded and with a line of its own.
+    fn input_labels(
+        &mut self,
+        tag: &str,
+        a: &Attr,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<Code, LowerError> {
+        if tag != "button" {
+            return err(
+                "lower-attr-tag",
+                "`-exact-input-labels` names a `button` for Voice Control. Move it to the `button`.",
+                a.span,
+            );
+        }
+        let (mut asm, mut depth) = (Asm::new(), locals);
+        let ty = expr::compile(self, &mut asm, &a.value, scope, &mut depth)?;
+        if !is_string_list(&ty) {
+            let one = match &a.value {
+                Expr::Str(name, _) => format!("{name:?}"),
+                _ => "\"Listen\"".into(),
+            };
+            return err(
+                "lower-attr-type",
+                format!("`-exact-input-labels` takes a list of names. Write `-exact-input-labels=[{one}]`."),
+                a.span,
+            );
+        }
+        self.encode_list(&mut asm, a.span, &mut depth)?;
+        Ok(self.b.code(asm))
+    }
+
     fn bind_transfer(
         &mut self,
         a: &Attr,
@@ -161,19 +321,20 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         use exact_kernel_style::PropId::*;
         const GUIDE: &str =
-            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, or DataTransfer(files=..., names=...)";
+            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, DataTransfer(type=..., data=...) for an item that stays in the app, or DataTransfer(files=..., names=...) with optional url or text";
         let Expr::Call(name, fields, _) = &a.value else {
             return err("lower-attr-value", GUIDE, a.span);
         };
         if name != "DataTransfer" {
             return err("lower-attr-value", GUIDE, a.span);
         }
-        let mut seen = Vec::new();
+        let (mut file_list, mut public) = (None, None);
+        let (mut seen, mut local_type, mut moves) = (Vec::new(), false, None);
         for field in fields {
             let Expr::NamedArg(key, value, span) = field else {
                 return err("lower-attr-value", GUIDE, field.span());
             };
-            let Some((_, prop)) = crate::vocab::TRANSFER_FIELDS
+            let Some((field_name, prop)) = crate::vocab::TRANSFER_FIELDS
                 .into_iter()
                 .find(|(name, _)| *name == key)
             else {
@@ -183,6 +344,16 @@ impl Lowerer<'_> {
                     *span,
                 );
             };
+            if prop == TransferText {
+                if public.is_some_and(|name| name != field_name) {
+                    return err(
+                        "lower-attr-value",
+                        "Choose either `url` or `text` for a file drag.",
+                        *span,
+                    );
+                }
+                public = Some(field_name);
+            }
             if seen.contains(&prop) {
                 return err(
                     "lower-attr-value",
@@ -191,6 +362,19 @@ impl Lowerer<'_> {
                 );
             }
             seen.push(prop);
+            match prop {
+                TransferType => {
+                    local_type = matches!(&**value, Expr::Str(s, _) if s.starts_with("x-exact/") && crate::controls::drop_token(s))
+                }
+                // The default needs no column.
+                TransferEffect if matches!(&**value, Expr::Str(s, _) if s == "copy") => continue,
+                TransferEffect => moves = Some(*span),
+                _ => {}
+            }
+            if let (TransferFiles, Some(sites)) = (prop, &mut self.sites) {
+                file_list = Some(value.span());
+                drag_paths(value, &mut sites.drag_paths);
+            }
             let code = if matches!(prop, TransferPictures | TransferFiles | TransferNames) {
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
@@ -201,11 +385,35 @@ impl Lowerer<'_> {
             };
             bindings.push(prop_row(prop, code, a.written));
         }
+        seen.retain(|prop| *prop != TransferEffect);
+        // The absence of a public field decides, so an empty text never makes an export private.
+        if seen.len() == 2 && seen.contains(&TransferType) && seen.contains(&TransferData) {
+            if !local_type {
+                return err(
+                    "lower-attr-value",
+                    "write the type of an item that stays in the app as a literal, such as type=\"x-exact/card\"",
+                    a.span,
+                );
+            }
+            return Ok(());
+        }
+        if let Some(span) = moves {
+            return err(
+                "lower-attr-value",
+                "an item can move only inside the app. Remove its text, html, pictures or files and keep type and data, or remove effectAllowed",
+                span,
+            );
+        }
         let files = seen.contains(&TransferFiles) || seen.contains(&TransferNames);
         let valid = if files {
-            seen.len() == 2 && seen.contains(&TransferFiles) && seen.contains(&TransferNames)
+            if let (Some(span), Some(sites)) = (file_list, &mut self.sites) {
+                sites.drag_files.push((span, public));
+            }
+            seen.contains(&TransferFiles)
+                && seen.contains(&TransferNames)
+                && seen.len() == 2 + usize::from(public.is_some())
         } else {
-            seen.contains(&TransferText)
+            public == Some("text")
                 && (!seen.contains(&TransferPictures) || seen.contains(&TransferHtml))
                 && seen.contains(&TransferType) == seen.contains(&TransferData)
         };
@@ -220,7 +428,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         control: Option<&str>,
-        a: &Attr,
+        (a, siblings): (&Attr, &[Attr]),
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -230,10 +438,67 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
+            "fetch" if tag == "iframe" => {
+                bindings.push(self.reader_fetch(a, scope, locals)?);
+                return Ok(());
+            }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            // `none` is the default, so no host reads it.
+            "markup"
+                if (tags::paragraph(tag) || tag == "textarea")
+                    && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
+            {
+                return Ok(())
+            }
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
+            "bind" if tag == "list" => {
+                handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
+                return Ok(());
+            }
+            "bind" if crate::menus::literal(siblings, "role") == Some("menu") => {
+                if !self
+                    .list_actions
+                    .targets
+                    .contains_key(&(a.span, self.list_actions.instance))
+                {
+                    return err("lower-attr-tag", "Menu `bind` needs a list with `bind` and `contextPopover` naming this menu. Give a button in it a `ListActionEvent` handler.", a.span);
+                }
+                return Ok(());
+            }
+            "delete" if tag == "list" => {
+                bindings.push(self.selection_binding(a, siblings, scope, locals)?);
+                return self.handler(tag, "delete", None, a, scope, locals, handlers);
+            }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
+            "-exact-sizing-titles" => {
+                self.sizing_titles = Some((a.clone(), false));
+                return Ok(());
+            }
+            "toolbarPlacement"
+                if (tag == "column"
+                    && matches!(self.cx.shortcut_platform, Some("ios" | "macos"))
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar")
+                    || tag == "row" && matches!(&a.value, Expr::Str(s, _) if s == "window"))
+                    && !siblings.iter().any(|attr| attr.name == "position") =>
+            {
+                // A native bar occupies no space in the page.
+                let mut position = a.clone();
+                position.name = "position".into();
+                position.value = Expr::Str("absolute".into(), a.span);
+                self.attr(
+                    tag,
+                    control,
+                    (&position, siblings),
+                    scope,
+                    locals,
+                    bindings,
+                    handlers,
+                    surface,
+                    surface_instance,
+                    font,
+                )?;
+            }
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
                 // `ToolbarPlacement` string prop (`"tab-accessory"` vs `""`) without altering the
@@ -296,11 +561,13 @@ impl Lowerer<'_> {
                 let sentinel = match &a.value {
                     Expr::Str(s, _) if s == "auto" => "_exact_auto",
                     Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
+                    Expr::Str(s, _) if s == "tab" => "_exact_tab",
+                    Expr::Str(s, _) if s == "separate" => "_exact_separate",
                     Expr::Str(s, _) if s == "new" => "_exact_new",
                     _ => {
                         return err(
                             "lower-attr-value",
-                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
+                            "`window` on `link` accepts \"auto\", \"reuse\", \"new\", \"tab\", or \"separate\"",
                             a.span,
                         );
                     }
@@ -316,7 +583,23 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
+        // HTML's names: an `optgroup`'s heading, and an `option`'s state that CSS calls `:checked`.
+        // A field's `placeholder` is a text, and an image's is a picture.
+        let own = match (tag, a.name.as_str()) {
+            // Field actions use the same sparse row as a selection menu (LLP 1253.001 D1).
+            ("button", "commandfor") if crate::menus::scan_text(siblings) => return Ok(()),
+            ("button", _) if crate::menus::editor_placement(a)? => {
+                Some(exact_kernel_style::PropId::MenuPlacement)
+            }
+            ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
+            ("option", "selected") => Some(exact_kernel_style::PropId::Checked),
+            ("image", "placeholder") => Some(exact_kernel_style::PropId::ImagePlaceholder),
+            _ => None,
+        };
+        let known = own
+            .map(tags::AttrTarget::Prop)
+            .or_else(|| tags::attr_valued(&a.name, &a.value));
+        let Some(mut target) = known else {
             return Err(lint::unknown_attr(tag, a));
         };
         // A reset that writes no row (`tags::attr_valued`).
@@ -327,9 +610,13 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        if a.name == "-exact-menu" {
-            crate::menus::check_menu_placement(tag, a)?;
-        }
+        let placed;
+        let a = if a.name == "-exact-menu" {
+            placed = crate::menus::menu_placement(tag, a, self.cx.shortcut_platform)?;
+            &placed
+        } else {
+            a
+        };
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
@@ -342,7 +629,7 @@ impl Lowerer<'_> {
             && !(tag == "canvas" && a.name == "message")
             && !(tag == "image" && a.name == "load")
             && !module)
-            || (!matches!(tag, "iframe" | "video" | "audio") && a.name == "src")
+            || (!matches!(tag, "iframe" | "video" | "audio" | "source") && a.name == "src")
         {
             // HTML's `img src`: an `image`'s source is its argument.
             if tag == "image" && a.name == "src" {
@@ -382,7 +669,7 @@ impl Lowerer<'_> {
             );
         }
         if let Some(why) = shorthands::text_box_trim_refusal(&a.name, tag, module)
-            .or_else(|| fields::placeholder_refusal(&a.name, tag, control))
+            .or_else(|| fields::placeholder_refusal(&a.name, tag, siblings))
         {
             return err("lower-attr-tag", why, a.span);
         }
@@ -401,8 +688,8 @@ impl Lowerer<'_> {
             );
         }
         // @ref LLP 1048.003 D1 — a document's metadata, and nothing else.
-        let head_field =
-            tags::HEAD_FIELDS.contains(&a.name.as_str()) && !(a.name == "title" && tag != "head");
+        let head_field = crate::style_names::contains!(tags::HEAD_FIELDS, a.name.as_str())
+            && !(a.name == "title" && tag != "head");
         if head_field != (tag == "head") {
             return err(
                 "lower-attr-tag",
@@ -423,7 +710,20 @@ impl Lowerer<'_> {
                 inset_value, MARGIN_PROPERTIES, SCROLL_PROPERTIES,
             };
             let scroll = SCROLL_PROPERTIES.contains(&prop);
-            if scroll
+            if prop == exact_kernel_style::PropId::ScrollContentInset
+                && matches!(tag, "column" | "row" | "view")
+            {
+                if !checks::names_scroll_target(&a.value) {
+                    return err(
+                        "lower-attr-value",
+                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with a unique ID on a list, scroll or native view under the bar’s parent and an optional nonnegative px gap."##,
+                        a.span,
+                    );
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bottom_bar.get_or_insert(a.span);
+                }
+            } else if scroll
                 || MARGIN_PROPERTIES.contains(&prop)
                 || prop == exact_kernel_style::PropId::RespectsSystemMinimumLayoutMargins
             {
@@ -484,13 +784,41 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        if !tags::paragraph(tag)
+        if a.name == "selectionchange"
+            && !tags::paragraph(tag)
             && !matches!(tag, "input" | "textarea")
-            && a.name == "selectionchange"
         {
+            let Some(source) = siblings
+                .iter()
+                .rev()
+                .find(|attr| tag == "column" && attr.name == "data-markdown-source")
+            else {
+                return err(
+                    "lower-attr-tag",
+                    format!("For `selectionchange` on `{tag}`, use a text field, a `text` paragraph or a web preview `column` with `data-markdown-source`"),
+                    a.span,
+                );
+            };
+            if !self.cx.web_target || self.profile == crate::Profile::Terminal {
+                return err(
+                    "lower-attr-tag",
+                    "Only the web reports `selectionchange` across a `column` with `data-markdown-source`. Remove the column handler or use a web entry for this preview.",
+                    source.span,
+                );
+            }
+            let ty = contract_types::infer(&source.value, scope, &self.types.shapes);
+            if !matches!(ty, Ok(Ty::String | Ty::Enum(_))) {
+                return err(
+                    "lower-attr-type",
+                    "Give `data-markdown-source` the full Markdown string for `selectionchange`",
+                    source.span,
+                );
+            }
+        }
+        if a.name == "truncationchange" && !tags::paragraph(tag) {
             return err(
                 "lower-attr-tag",
-                format!("`selectionchange` belongs to `text`: it reports the part of the reader's text selection inside one paragraph, not `{tag}`"),
+                format!("A `{tag}` cannot report `truncationchange`. Put it on the `text` or `p` that may lose words"),
                 a.span,
             );
         }
@@ -505,11 +833,12 @@ impl Lowerer<'_> {
         match target {
             tags::AttrTarget::Shorthand => self.bind_shorthand(a, scope, locals, font, bindings)?,
             tags::AttrTarget::Flex => {
+                let whole = self.literal_derives(&a.value, scope);
                 for (index, row) in [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
                     .into_iter()
                     .enumerate()
                 {
-                    let value = values::flex_component(&a.value, index)?;
+                    let value = values::flex_component(&whole, index)?;
                     let component = Attr { value, ..a.clone() };
                     let (code, ty) = self.typed_code(&component.value, scope, locals)?;
                     if index < 2 && ty.is_string() {
@@ -522,6 +851,31 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Styles(rows) => {
                 use values::StyleSyntax;
+                if a.name == "appearance"
+                    && control == Some("range")
+                    && a.value
+                        .walk()
+                        .any(|e| matches!(e, Expr::Str(s, _) if s == THUMBLESS))
+                {
+                    // A supplied "auto" overrides a thumbless fallback. The plain
+                    // slider needs no binding for the platform to measure.
+                    if matches!(supplied_appearance(&a.value), Some(Expr::Str(s, _)) if s == "auto")
+                    {
+                        return Ok(());
+                    }
+                    if let Some(choice) = slider_thumbless(&a.value)? {
+                        if let Some(sites) = &mut self.sites {
+                            sites.slider_thumbless.get_or_insert(a.span);
+                        }
+                        let code = self.typed_code(&choice, scope, locals)?.0;
+                        bindings.push(prop_row(
+                            exact_kernel_style::PropId::SliderThumbless,
+                            code,
+                            a.written,
+                        ));
+                        return Ok(());
+                    }
+                }
                 let syntax = values::style_syntax(&target);
                 if syntax == StyleSyntax::FontFamily {
                     if self.family_token(a, scope, locals, bindings)? {
@@ -555,19 +909,62 @@ impl Lowerer<'_> {
                         crate::theme::motion_tokens(&self.cx),
                     ),
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
-                    _ if *rows == [StyleId::ControlSize] => {
+                    _ if *rows == [StyleId::AllowsTightening]
+                        && matches!(scope.probe(&a.value, &self.types.shapes), Ok(Ty::Bool)) =>
+                    {
+                        let word = |b: bool| Expr::Str(b.to_string(), a.span);
+                        let value = match a.value {
+                            Expr::Bool(b, _) => word(b),
+                            _ => Expr::Ternary(
+                                Box::new(a.value.clone()),
+                                Box::new(word(true)),
+                                Box::new(word(false)),
+                                a.span,
+                            ),
+                        };
+                        Some(vec![Attr { value, ..a.clone() }])
+                    }
+                    _ if *rows == [StyleId::LineHeight] => {
                         let mut attr = a.clone();
-                        canonical_control_size(&mut attr.value);
+                        result_arms(&mut attr.value, false, &mut |value| {
+                            if let Expr::Str(word, _) = value {
+                                if let Some(room) = line_room(word) {
+                                    *word = format!("-exact-gap({room})");
+                                }
+                            }
+                            Ok(())
+                        })?;
                         Some(vec![attr])
                     }
+                    _ if *rows == [StyleId::ControlSize] => Some(vec![control_size(a)?]),
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
-                let code = if a.name == "-exact-safe-area-ignore" {
+                let code = if a.name == "-exact-additional-safe-area" {
+                    let waiver = siblings
+                        .iter()
+                        .find(|b| b.name == "-exact-safe-area-ignore")
+                        .map(|b| values::safe_area_ignore(&b.value))
+                        .transpose()?;
+                    let controller = siblings.iter().any(|b| b.name == "navigationKey");
+                    let wire =
+                        values::additional(&a.value, waiver.as_ref().map(|w| &w.0), controller)?;
+                    self.typed_code(&wire, scope, locals)?.0
+                } else if a.name == "-exact-safe-area-padding" {
+                    self.typed_code(&values::safe_area_padding(&a.value)?, scope, locals)?
+                        .0
+                } else if a.name == "-exact-safe-area-ignore" {
+                    if siblings
+                        .iter()
+                        .any(|b| b.name == "-exact-additional-safe-area")
+                    {
+                        return Ok(());
+                    }
                     let (wire, _) = values::safe_area_ignore(&a.value)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
-                    let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
+                    let ty = scope
+                        .probe(&a.value, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
                     self.check_style(a, rows, &ty, font, scope)?;
                     let wire_value = crate::containment::contain_intrinsic_height_wire(
@@ -582,9 +979,19 @@ impl Lowerer<'_> {
                         }
                         _ => values::style_binding(&a.value),
                     };
-                    let (code, ty) =
-                        self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
-                    self.check_style(a, rows, &ty, font, scope)?;
+                    let motion = syntax == StyleSyntax::Motion;
+                    let value = match value {
+                        Expr::Ternary(_, yes, no, _) if motion => match (&**yes, &**no) {
+                            (Expr::Str(a, _), Expr::Str(b, _)) if a == b => yes.as_ref(),
+                            _ => value,
+                        },
+                        _ => value,
+                    };
+                    let (code, ty) = self.typed_value(value, scope, locals, motion)?;
+                    self.check_style_binding(a, rows, &ty, font, scope)?;
+                    if *rows == [StyleId::Scale] {
+                        self.check_factors(a, &ty, siblings, scope)?;
+                    }
                     code
                 };
                 for &row in rows {
@@ -602,6 +1009,247 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Prop(prop) => {
                 use exact_kernel_style::PropId;
+                if prop == PropId::DeferredGestureEdges {
+                    if let Some(sites) = &mut self.sites {
+                        sites.gesture_edges.get_or_insert(a.span);
+                    }
+                    let Some(mask) = gesture_edges(&a.value) else {
+                        let grammar = crate::vocab::accepts(prop).unwrap();
+                        return err("lower-attr-value", format!("`-exact-defer-system-gestures` takes a string literal containing {grammar}"), a.span);
+                    };
+                    let mut asm = Asm::new();
+                    asm.number(f64::from(mask));
+                    bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                    return Ok(());
+                }
+                if prop == PropId::KeyboardContext {
+                    if !matches!(tag, "input" | "textarea") {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
+                            a.span,
+                        );
+                    }
+                }
+                if prop == PropId::KeyboardAccessory {
+                    if tag != "textarea" {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-accessory` belongs on a `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if value == "done") {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-accessory` takes the literal "done""#,
+                            a.span,
+                        );
+                    }
+                }
+                if tag == "textarea" && prop == PropId::KeyboardDismissMode {
+                    if let Some(sites) = &mut self.sites {
+                        sites.textarea_dismissal.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilityDefaultFocus {
+                    if let Some(sites) = &mut self.sites {
+                        sites.default_focus.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilitySpeakAs {
+                    let text = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::Text);
+                    if !text {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`speak-as` says how the words of a `text` are read. Write it on the `text`, not on `{tag}`."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.speak_as.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AcceptsFirstClick {
+                    if tag != "button" {
+                        return err(
+                            "lower-attr-tag",
+                            "Write `-exact-accepts-first-click` on a `button` to choose whether the click that activates the window presses it.",
+                            a.span,
+                        );
+                    }
+                    let place = if self.menu_parent == Some(crate::menu_rows::Parent::Alert) {
+                        Some("alert")
+                    } else if matches!(
+                        self.nav_place,
+                        crate::routes::NavPlace::InRoute {
+                            in_toolbar: true,
+                            ..
+                        }
+                    ) {
+                        Some("toolbar")
+                    } else {
+                        None
+                    };
+                    if let Some(place) = place {
+                        return err(
+                            "lower-attr-tag",
+                            format!("A native {place} button cannot use `-exact-accepts-first-click`. Remove it or move the button into the window's content."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.accepts_first_click.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AppRegion {
+                    let boxed = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
+                    if (!boxed && tag != "button") || matches!(tag, "label" | "dialog") {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`app-region` moves the window by the empty space of a box, such as a `column`. Write it on the box around `{tag}`. A control and selectable text keep their own drag without it."),
+                            a.span,
+                        );
+                    }
+                }
+                if let Some(sites) = &mut self.sites {
+                    let first = match prop {
+                        PropId::AppRegion => Some(&mut sites.app_region),
+                        PropId::GlassUnion => Some(&mut sites.glass_unions),
+                        PropId::AccessibilityDragPoints => Some(&mut sites.drag_points),
+                        PropId::AccessibilityDropPoints => Some(&mut sites.drop_points),
+                        PropId::AccessibilityActivationPoint => Some(&mut sites.activation_point),
+                        _ => None,
+                    };
+                    if let Some(site) = first {
+                        site.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilityAction {
+                    use exact_kernel_style::AccessibilityAction;
+                    if tag != "button" || !siblings.iter().any(|a| a.name == "press") {
+                        return err(
+                            "lower-attr-tag",
+                            "Put `-exact-accessibility-action` on a `button` with a `press` action.",
+                            a.span,
+                        );
+                    }
+                    let action = match &a.value {
+                        Expr::Str(word, _) => AccessibilityAction::from_name(word),
+                        _ => None,
+                    };
+                    let Some(action) = action else {
+                        let words = AccessibilityAction::ALL.map(|v| v.name()).join(" or ");
+                        return err(
+                            "lower-attr-value",
+                            format!(
+                                "`-exact-accessibility-action` takes a literal string, {words}."
+                            ),
+                            a.span,
+                        );
+                    };
+                    if let Some(sites) = &mut self.sites {
+                        match action {
+                            AccessibilityAction::MagicTap => &mut sites.magic_tap,
+                            AccessibilityAction::Escape => &mut sites.escape_action,
+                            AccessibilityAction::PageNext => &mut sites.page_next,
+                        }
+                        .get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ListRotor {
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_rotors.get_or_insert(a.span);
+                    }
+                    if let Expr::Call(_, fields, _) = &a.value {
+                        let (mut asm, mut depth) = (Asm::new(), locals);
+                        expr::compile(self, &mut asm, &fields[0], scope, &mut depth)?;
+                        asm.call(exact_plan::Stdlib::EncodeURIComponent);
+                        asm.str(self.b.str("\n"));
+                        asm.simple(exact_plan::Opcode::Concat);
+                        expr::compile(self, &mut asm, &fields[1], scope, &mut depth)?;
+                        self.encode_list(&mut asm, a.span, &mut depth)?;
+                        asm.simple(exact_plan::Opcode::Concat);
+                        // The list owns this declaration. A membership test on a row is inherited.
+                        bindings.push(prop_row(prop, self.b.code(asm), true));
+                        return Ok(());
+                    }
+                }
+                if prop == PropId::AccessibilityInputLabels {
+                    if let Some(sites) = &mut self.sites {
+                        sites.input_labels.get_or_insert(a.span);
+                    }
+                    let code = self.input_labels(tag, a, scope, locals)?;
+                    bindings.push(prop_row(prop, code, a.written));
+                    return Ok(());
+                }
+                if prop == PropId::AccessibilityValueText && is_button(tag, siblings) {
+                    return err(
+                        "lower-attr-tag",
+                        "ARIA gives a button no `aria-valuetext`. Write `-exact-accessibility-value` for iOS, macOS and Android, or put the value into `aria-label`.",
+                        a.span,
+                    );
+                }
+                if prop == PropId::AccessibilityValue {
+                    if !is_button(tag, siblings) {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-accessibility-value` is the value of a `button`, or of an element with `role=\"button\"`. A slider or a spinbutton takes `aria-valuetext`.",
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.button_value.get_or_insert(a.span);
+                    }
+                }
+                if let Some(sites) = &mut self.sites {
+                    let first = match prop {
+                        PropId::Lang => Some(&mut sites.text_language),
+                        PropId::NavigationBarStyle => Some(&mut sites.navigation_icons),
+                        PropId::ScrollerStyle => Some(&mut sites.scroller_style),
+                        PropId::ScrollClipMargin => Some(&mut sites.scroll_clip_margin),
+                        PropId::MaxZoom => Some(&mut sites.max_zoom),
+                        PropId::ImagePlaceholder | PropId::FadeDuration => {
+                            Some(&mut sites.image_fade)
+                        }
+                        PropId::EnabledMin | PropId::EnabledMax => Some(&mut sites.slider_limits),
+                        _ => None,
+                    };
+                    if let Some(first) = first {
+                        first.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::Multiple && control == Some("date multiple") {
+                    if let Some(sites) = &mut self.sites {
+                        sites.multiple_dates.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ListOnly {
+                    if control != Some("date") || !siblings.iter().any(|a| a.name == "list") {
+                        return err(
+                            "lower-attr-tag",
+                            r#"Use `-exact-list-only` on an `input type="date"` with `list` naming a `datalist`."#,
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_only.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::NeutralValue {
+                    if let Some(sites) = &mut self.sites {
+                        sites.neutral_value.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::LiftInset {
                     let Some((inset, radius)) = lift_geometry(a) else {
                         return err(
@@ -631,7 +1279,12 @@ impl Lowerer<'_> {
                 use values::PropSyntax;
                 if matches!(
                     prop,
-                    PropId::SmartQuotes | PropId::SmartDashes | PropId::TextReplacement
+                    PropId::SmartQuotes
+                        | PropId::SmartDashes
+                        | PropId::TextReplacement
+                        | PropId::SmartInsertDelete
+                        | PropId::WritingSuggestions
+                        | PropId::WritingTools
                 ) && control != Some("field")
                     && tag != "textarea"
                 {
@@ -641,7 +1294,58 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                if prop == PropId::Alpha && tag == "input" && siblings.iter().any(|s| {
+                    s.name == "type"
+                        && matches!(&s.value, Expr::Str(t, _) if t.eq_ignore_ascii_case("color"))
+                }) {
+                    let Expr::Bool(alpha, _) = a.value else {
+                        return err(
+                            "lower-attr-value",
+                            "Use `alpha=true` to edit opacity or omit `alpha` for opaque colors.",
+                            a.span,
+                        );
+                    };
+                    if alpha {
+                        if let Some(sites) = &mut self.sites {
+                            sites.color_alpha.get_or_insert(a.span);
+                        }
+                        let mut asm = Asm::new();
+                        asm.str(self.b.str("true"));
+                        bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                    }
+                    return Ok(());
+                }
+                if prop == PropId::Alpha && tag != "video" {
+                    return err(
+                        "lower-attr-tag",
+                        "`alpha` belongs on a color input or a `source` in a `video`. For the opacity of an element, use `opacity`",
+                        a.span,
+                    );
+                }
+                let command_key = contract_analyze::shortcut_modifier(self.cx.shortcut_platform);
+                let shortcut_host = match self.profile {
+                    crate::Profile::Terminal => Some("terminal"),
+                    _ => self.cx.shortcut_platform,
+                };
+                let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
+                    _ if prop == PropId::AccessibilityKeyShortcuts => {
+                        let mut value = a.value.clone();
+                        result_arms(&mut value, false, &mut |v| {
+                            if !matches!(v, Expr::Str(..) | Expr::None(_)) {
+                                computed_keys = command_key;
+                            }
+                            crate::menus::shortcut(v, command_key, shortcut_host, siblings)
+                        })?;
+                        Some(value)
+                    }
+                    _ if prop == PropId::MenuKeys => match (&a.value, command_key) {
+                        (Expr::Str(text, span), Some(key)) if text.contains("Mod+") => {
+                            Some(Expr::Str(text.replace("Mod+", &format!("{key}+")), *span))
+                        }
+                        _ => None,
+                    },
+                    _ if prop == PropId::Accept => crate::controls::accept(&a.value, &self.fns)?,
                     PropSyntax::GlassGroup => Some(values::glass_group(&a.value)?),
                     PropSyntax::IntersectMargin => {
                         Some(crate::intersect::margin(&a.value, a.span)?)
@@ -666,7 +1370,33 @@ impl Lowerer<'_> {
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
                 }
-                values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                // A checked choice is a string to the host (LLP 1196 D2a).
+                if prop == PropId::Value && matches!(tag, "select" | "option") {
+                    if let Ty::Id(_, carrier) = ty {
+                        if carrier == contract_syntax::IdCarrier::Number {
+                            asm.call(exact_plan::Stdlib::ToString);
+                        }
+                        ty = Ty::String;
+                    }
+                }
+                if prop == PropId::NavigationDetent
+                    && matches!(value, Expr::Str(s, _) if s == "auto")
+                {
+                    if self.cx.named_host.is_some_and(|host| host != "ios")
+                        || !siblings.iter().any(|other| other.name == "popover")
+                    {
+                        return err(
+                            "lower-attr-value",
+                            r#"`navigationDetent="auto"` belongs on a named iOS popover. Remove it here or use `navigationDetent="large"` on a sheet."#,
+                            a.span,
+                        );
+                    }
+                } else {
+                    values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                }
+                if let Some(key) = computed_keys {
+                    self.computed_shortcuts(&mut asm, value, scope, depth, key)?;
+                }
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
                 if (values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool)
@@ -687,6 +1417,19 @@ impl Lowerer<'_> {
                     expr::compile(self, &mut asm, &words, scope, &mut depth)?;
                 }
                 let code = self.b.code(asm);
+                if let Some(sites) = &mut self.sites {
+                    use exact_plan::bytecode::{can_be_true, computes_string};
+                    let body = self.b.plan().code_at(code);
+                    match prop {
+                        PropId::Webkitdirectory if can_be_true(&body) => {
+                            sites.folder_input.get_or_insert(a.span);
+                        }
+                        PropId::Accept if computes_string(&body) => {
+                            sites.computed_accept.get_or_insert(a.span);
+                        }
+                        _ => {}
+                    }
+                }
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Surface => {
@@ -702,69 +1445,56 @@ impl Lowerer<'_> {
             tags::AttrTarget::Handler(event) => {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;
             }
+            tags::AttrTarget::DataTransfer if siblings.iter().any(|a| a.name == "reorderFor") => {
+                let guide = r#"on a reorder grip, use dataTransfer=DataTransfer(effectAllowed="copyMove") or remove dataTransfer to move only"#;
+                let Expr::Call(name, fields, _) = &a.value else {
+                    return err("lower-attr-value", guide, a.span);
+                };
+                let [Expr::NamedArg(key, value, _)] = fields.as_slice() else {
+                    return err("lower-attr-value", guide, a.span);
+                };
+                if name != "DataTransfer"
+                    || key != "effectAllowed"
+                    || !matches!(&**value, Expr::Str(s, _) if s == "copyMove")
+                {
+                    return err("lower-attr-value", guide, a.span);
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.reorder_copy = Some(a.span);
+                }
+                let mut asm = Asm::new();
+                let mut depth = locals;
+                expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TransferEffect,
+                    self.b.code(asm),
+                    a.written,
+                ));
+            }
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
+            // `check_required_row` has read it, before the row's other attributes.
+            tags::AttrTarget::RequiredLayout => {}
+            // `bar_words` has taken it from a header button.
+            tags::AttrTarget::FallbackTitle => {
+                return err("lower-attr-tag", crate::bar_words::NEEDS_ROLE, a.span)
+            }
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())
     }
 }
 
-pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError> {
-    if let Some(a) = expanded
-        .iter()
-        .find(|a| a.name == "-exact-directional-layout-margins")
+/// Only a natural line plus a pixel length denotes space between lines.
+/// Other properties keep their usual interpretation of `lh`.
+fn line_room(word: &str) -> Option<&str> {
+    let (name, terms) = word.trim().strip_suffix(')')?.split_once('(')?;
+    let mut parts = terms.split_ascii_whitespace();
+    if !name.eq_ignore_ascii_case("calc")
+        || !parts.next()?.eq_ignore_ascii_case("1lh")
+        || parts.next()? != "+"
     {
-        if expanded.iter().any(|b| b.name == "-exact-layout-margins") {
-            return err(
-                "lower-attr-value",
-                "Choose either physical or directional layout margins on a view",
-                a.span,
-            );
-        }
+        return None;
     }
-    if let Some(a) = expanded
-        .iter()
-        .find(|a| a.name == "-exact-safe-area-ignore")
-    {
-        let (_, aligned) = values::safe_area_ignore(&a.value)?;
-        if (aligned && expanded.iter().any(|b| b.name == "navigationKey"))
-            || expanded
-                .iter()
-                .any(|b| matches!(b.name.as_str(), "navigationBack" | "-exact-safe-area"))
-        {
-            return err(
-                "lower-attr-value",
-                "Use one safe-area property on a route or descendant. Only descendants can align",
-                a.span,
-            );
-        }
-    }
-    // @ref LLP 1123 D4 — the opt-out is a content owner's: a route or a
-    // tab panel, whose host clears its chrome. On any other box it would
-    // turn nothing off.
-    if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
-        let owner = expanded.iter().any(|b| {
-            b.name == "navigationKey"
-                || (b.name == "role"
-                    && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
-        });
-        if !owner {
-            return err(
-                    "lower-attr-value",
-                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
-                    a.span,
-                );
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
-    if let Some(cancel) = attrs.iter().find(|a| a.name == "pancancel") {
-        if !attrs.iter().any(|a| a.name == "pan") || attrs.iter().any(|a| a.name == "gesture") {
-            return err("lower-layout-pan-cancel",
-                "`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.", cancel.span);
-        }
-    }
-    Ok(())
+    let room = parts.next()?;
+    (parts.next().is_none() && room.to_ascii_lowercase().ends_with("px")).then_some(room)
 }

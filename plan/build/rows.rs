@@ -8,6 +8,7 @@ mod rows {
     pub trait Row: Copy {
         const WIDTH: usize;
         fn read(bytes: &[u8]) -> Self;
+        fn get(bytes: &[u8], i: usize) -> Option<Self>;
     }
 
     #[derive(Clone)]
@@ -223,7 +224,11 @@ mod rows {
     impl<T: Copy> BindingCache<T> {
         /// A collision only costs a miss. Zero slots bypass the cache.
         pub fn new(count: usize) -> Self {
-            let slots = if count == 0 { 0 } else { count.clamp(2, 4096).next_power_of_two() };
+            let slots = match count {
+                0 => 0,
+                131072.. => 131072,
+                _ => count.clamp(2, 4096).next_power_of_two(),
+            };
             Self(vec![None; slots].into_boxed_slice())
         }
 
@@ -237,9 +242,16 @@ mod rows {
             if self.0.is_empty() {
                 return make();
             }
-            let pos = Bindings::bucket(row, self.0.len());
-            if let Some((_, value)) = self.0[pos].filter(|(cached, _)| *cached == row) {
-                return value;
+            let len = self.0.len();
+            let mut pos = Bindings::bucket(row, len);
+            let limit = if len > 4096 { 8 } else { 1 };
+            for candidate in Bindings::probes(row, len).take(limit) {
+                pos = candidate;
+                match self.0[pos] {
+                    Some((cached, value)) if cached == row => return value,
+                    None => break,
+                    _ => {}
+                }
             }
             let value = make();
             self.0[pos] = Some((row, value));
@@ -279,18 +291,15 @@ mod rows {
             }
         }
 
-        // Each dictionary entry is checked at its first wire position.
-        // Equal rows have identical references under the same admission mask.
-        pub(super) fn validation_rows(&self) -> impl Iterator<Item = (usize, BindingsRow)> + '_ {
-            let mut next = 0;
-            self.iter().enumerate().filter(move |&(i, _)| {
-                let Storage::Indexed(table) = &self.storage else { return true };
-                if table.ids.at(i) < next {
-                    return false;
-                }
-                next += 1;
-                true
-            })
+        // Dictionary entries follow first use. Resolve a wire index only
+        // when validation has to report a failure.
+        pub(super) fn first_use(&self, entry: usize) -> usize {
+            match &self.storage {
+                Storage::Indexed(table) => (entry..table.ids.len())
+                    .find(|&i| table.ids.at(i) == entry)
+                    .expect("every dictionary entry has a wire position"),
+                _ => entry,
+            }
         }
     }
 
@@ -327,14 +336,8 @@ mod rows {
             match &self.storage {
                 Storage::Owned(rows) => rows.get(i).copied(),
                 Storage::Indexed(table) => Some(table.values[table.ids.get(i)?]),
-                Storage::Lent(bytes) => {
-                    let start = i.checked_mul(R::WIDTH)?;
-                    bytes.get(start..start.checked_add(R::WIDTH)?).map(R::read)
-                }
-                Storage::Copied(bytes) => {
-                    let start = i.checked_mul(R::WIDTH)?;
-                    bytes.get(start..start.checked_add(R::WIDTH)?).map(R::read)
-                }
+                Storage::Lent(bytes) => R::get(bytes, i),
+                Storage::Copied(bytes) => R::get(bytes, i),
             }
         }
 

@@ -3,7 +3,10 @@
 
 use crate::diagnostic::{invalid, refusal, unsupported, INPUT, URL_CONTINUITY};
 use crate::plan::Plan;
+use crate::routes;
+use exact_core_engine::DevStyleSnapshot;
 use exact_diag::Diagnostic;
+use exact_kernel_style::PropId;
 use exact_plan::{RenderPolicy, RoutesRow};
 use std::collections::BTreeSet;
 
@@ -45,6 +48,73 @@ pub(crate) fn parse_exact_paths(manifest: &serde_json::Value) -> Result<bool, Bo
     }
 }
 
+/// Whether a page whose `outlet` keys its pages runs a session. The development page of built routes
+/// always has one. An unbuilt not-found route beside them is refused in both modes instead.
+pub(crate) fn runs(plan: &Plan) -> bool {
+    let built = |r: &RoutesRow| r.render == RenderPolicy::Build;
+    plan.facts.development && plan.routes.iter().all(built) || release_runs(plan)
+}
+
+fn release_runs(plan: &Plan) -> bool {
+    // No build can write these routes.
+    let unbuilt = |r: &RoutesRow| r.render != RenderPolicy::Build && !r.notfound;
+    !(plan.handlers.is_empty() && plan.timers.is_empty())
+        || routes::split::declared_sheets(plan) && routes::has_href(plan)
+        || plan.routes.iter().any(unbuilt)
+        || routes::stateful_unkeyed(plan)
+}
+
+/// Whether a development build leaves out `client_shell` because its release does: built routes
+/// cannot share a shell, and a release that runs no session publishes each as a document.
+pub(crate) fn ignores_shell(plan: &Plan) -> bool {
+    plan.facts.development
+        && plan.facts.route_options.client_shell
+        && !(routes::enabled_unkeyed(plan) || release_runs(plan))
+}
+
+/// Whether the page leaves out the visits below its top one. Its links open other documents, so
+/// nothing can bring them back.
+pub(crate) fn draws_top(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && plan.facts.cold_region.is_none()
+        && !routes::activated(plan, plan.facts.development)
+        && crate::resource::outlet_key(plan).is_some()
+        && (routes::layered(plan) || crate::active::reached(plan).tabs)
+        && keys_match(plan)
+}
+
+/// Whether every route has a top page (`finds_top`). The compiler's own keys always match.
+pub(crate) fn keys_match(plan: &Plan) -> bool {
+    *plan.facts.keys_match.get_or_init(|| {
+        let root = (plan.nodes.iter())
+            .find(|n| crate::plan::first_prop(plan, n, PropId::NavigationBack).is_some());
+        root.and_then(|n| crate::plan::first_prop(plan, &n, PropId::NavigationKey))
+            .is_none_or(|key| !key.written)
+            || routes::requests::samples(plan)
+                .all(|url| (plan.boot(&url)).is_ok_and(|page| finds_top(plan, &page)))
+    })
+}
+
+/// Whether a page of the document has the key of its `outlet`. An author can write keys that never
+/// match. No page is the top one then, so none may be left out.
+pub(crate) fn finds_top(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    let roots = runner.roots();
+    let Some(root) = (roots.iter().filter_map(|&id| runner.view_node(id)))
+        .find(|node| node.props.str(PropId::NavigationBack).is_some())
+    else {
+        return true;
+    };
+    let mut pages = (root.child_nodes())
+        .flat_map(|child| std::iter::once(child).chain(child.child_nodes()))
+        .filter(|node| {
+            (runner.view_site(node.id))
+                .is_some_and(|site| routes::split::visit_page(plan, &plan.node(site)))
+        })
+        .peekable();
+    let top = root.props.str(PropId::NavigationKey);
+    pages.peek().is_none() || pages.any(|page| page.props.str(PropId::NavigationKey) == top)
+}
+
 /// True when `plan` has only literal / `pages="@static"` routes plus root scalar
 /// state (no resources, mutations, timers, or owned visit slots), so live routes
 /// can use the scalar route session even when `routes` has multiple root rows (`LLP 1235` D3).
@@ -65,12 +135,14 @@ pub(crate) fn is_scalar_session(plan: &Plan) -> bool {
 /// arms/Markdown stay out of interactive sibling bundles (`LLP 1235` D3/D4).
 /// When an action writes the router slot (e.g. `nav = push(nav, url)`), keep all route arms
 /// in the interactive bundle so client-side navigation to static routes never renders blank.
+/// Also returns the routes whose views the selection leaves out.
 pub(crate) fn live_route_arms(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
     live_page: bool,
     development: bool,
-) -> Option<std::collections::BTreeMap<u32, usize>> {
+    documents: &[(String, String)],
+) -> Option<crate::regions::LiveViews> {
     let writes_router = plan
         .router
         .is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
@@ -85,9 +157,16 @@ pub(crate) fn live_route_arms(
     {
         return None;
     }
+    if !plan.route_guards.is_empty() {
+        // A guard moves the router too, but only to a page without a parameter.
+        return plan
+            .view_nodes()
+            .any(|(id, _)| crate::markup::content(plan, id).is_err())
+            .then(|| crate::regions::beside_documents(plan, runner, documents));
+    }
     // `regions::selection` evaluates strictly route-name guards (`name_guards`),
     // so per-article data conditions never vary across concrete documents of one route.
-    Some(crate::regions::selection(plan, runner))
+    Some(crate::regions::own_view(plan, runner, documents))
 }
 
 /// Resolve Markdown content for a node during static/live projection (`LLP 1235` D4):
@@ -97,6 +176,7 @@ pub(crate) fn project_node_markup(
     plan: &Plan,
     site: usize,
     settled_text: &str,
+    settled_faces: Option<&str>,
     live: bool,
     row_markup: Option<&crate::markup::row::Bake>,
 ) -> Result<Option<crate::markup::Content>, Box<Diagnostic>> {
@@ -104,7 +184,7 @@ pub(crate) fn project_node_markup(
         return Ok(None);
     }
     if !live || plan.facts.development {
-        crate::markup::settled_content(plan, site, settled_text)
+        crate::markup::settled_content(plan, site, settled_text, settled_faces)
             .map_err(|e| crate::projection::unsupported(e).into())
     } else {
         if let Some(deferred) = row_markup.and_then(|bake| bake.deferred_refusal(site)) {
@@ -114,32 +194,30 @@ pub(crate) fn project_node_markup(
     }
 }
 
-/// Resolve constant Markdown content for a live view node, recording any deferred
-/// non-constant row-Markdown refusal onto `census` instead of aborting static sites.
+/// Resolve constant Markdown content for a live view node. A refusal is recorded on `census`
+/// at the node, which gives it the source range of the element.
 pub(crate) fn live_node_markup(
     plan: &Plan,
     id: usize,
     census: &mut crate::census::Census,
-) -> Result<Option<crate::markup::Content>, String> {
+) -> Option<crate::markup::Content> {
     if plan.facts.replies.sites.contains(&id) {
-        return Ok(None);
+        // The reader in the browser can draw any marker.
+        census.layout_defaults.markdown.inside = true;
+        return None;
     }
     match crate::markup::content(plan, id) {
-        Ok(m) => Ok(m),
+        Ok(content) => content,
         Err(why) => {
-            if let Some(deferred) = census
+            let deferred = census
                 .row_markup
                 .as_ref()
                 .and_then(|bake| bake.deferred_refusal(id))
-            {
-                if census.development {
-                    return Ok(None);
-                }
-                census.refuse(format!("node:{id}"), deferred.message.clone());
-                Ok(None)
-            } else {
-                Err(why)
+                .map(|deferred| deferred.message.clone());
+            if deferred.is_none() || !census.development {
+                census.refuse(format!("node:{id}"), deferred.unwrap_or(why));
             }
+            None
         }
     }
 }
@@ -294,18 +372,14 @@ fn matches_declared_redirect(plan: &Plan, canonical_url: &str) -> bool {
     if plan.redirects.is_empty() {
         return false;
     }
-    fn split(s: &str) -> Vec<&str> {
-        let p = s.split('?').next().unwrap_or(s);
-        if p == "/" {
-            Vec::new()
-        } else {
-            p.trim_start_matches('/').split('/').collect()
-        }
-    }
-    let parts = split(canonical_url);
+    let parts = crate::routes::codec::split_parts(
+        canonical_url.split('?').next().unwrap_or(canonical_url),
+        false,
+    );
     plan.redirects.iter().any(|rd| {
         let from = exact_route::canonical(plan.str(rd.from_pattern));
-        let fparts = split(&from);
+        let fparts =
+            crate::routes::codec::split_parts(from.split('?').next().unwrap_or(&from), false);
         fparts.len() == parts.len()
             && fparts.iter().zip(&parts).all(|(pat, seg)| {
                 if pat.starts_with(':') {
@@ -321,3 +395,7 @@ fn matches_declared_redirect(plan: &Plan, canonical_url: &str) -> bool {
 pub(crate) fn refuse_external_pages(pattern: &str, message: &str, fix: &str) -> Box<Diagnostic> {
     unsupported(format!("Route {pattern} {message}"), fix)
 }
+
+#[cfg(test)]
+#[path = "../tests/static_data_pages.rs"]
+mod tests;

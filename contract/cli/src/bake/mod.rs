@@ -14,6 +14,7 @@ use exact_plan::{ArmsId, Code, NodesId, Opcode, Plan, PlanError, ResourceSource,
 use exact_plan_analysis::viewport;
 mod facts;
 pub(crate) mod layout;
+mod reads;
 mod tree;
 pub(crate) use facts::page_answer;
 use facts::{host_fact_answer, resources_reading_clock};
@@ -177,6 +178,8 @@ pub(super) struct BakeEval {
     derives: Vec<Option<Rc<[Step]>>>,
     cached_derives: RefCell<Vec<Option<Value>>>,
     code_cache: RefCell<HashMap<Code, Rc<[Step]>>>,
+    /// The unsettled derives whose bodies have run.
+    read: RefCell<BTreeSet<usize>>,
 }
 
 impl BakeEval {
@@ -407,7 +410,13 @@ impl Scope for BakeScope<'_> {
         Ok(Value::NONE)
     }
 
+    // The evaluator asks for the body of an unsettled derive when it runs it.
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        if id & exact_core_eval::FUNCTION != 0 {
+            let body = exact_core_eval::executable_code(self.plan, id)?;
+            return self.state.lowered_code(self.plan, body, 0).ok();
+        }
+        self.state.read.borrow_mut().insert(id as usize);
         self.state.derives.get(id as usize).and_then(|s| s.clone())
     }
 
@@ -519,6 +528,7 @@ impl BakedSession {
             derives,
             cached_derives: RefCell::new(vec![None; plan.derives.len()]),
             code_cache: RefCell::new(HashMap::new()),
+            read: RefCell::default(),
         };
 
         // 1. Initialize router slot.
@@ -753,7 +763,12 @@ impl BakedSession {
                 let reads_before = store.reads();
                 let draws_before = store.entropy_draws();
                 store.set_clock_ms(0.0);
-                let answer = data.answer(&mut store, &source, &args);
+                let answer = data.answer_for(
+                    exact_data_seam::Target::Resource(i),
+                    &mut store,
+                    &source,
+                    &args,
+                );
                 let reads = store.reads() - reads_before;
                 let draws = store.entropy_draws() - draws_before;
                 if reads > 0 {
@@ -871,19 +886,9 @@ impl BakedSession {
             }
         }
 
-        // 6. Evaluate root derives to catch traps/shape errors early.
+        // 6. Evaluate settled derives to catch traps/shape errors early.
         eval.cached_derives.borrow_mut().fill(None);
-        for (i, d) in plan.derives.iter().enumerate() {
-            if d.owner.is_none() {
-                let val = eval.eval_derive(&plan, i).map_err(BakeRunError::Trap)?;
-                if !val.conforms(&plan, d.ty) {
-                    return Err(BakeRunError::Shape {
-                        resource: plan.str(d.name).to_string(),
-                        why: exact_plan::mismatch(&plan, &val, d.ty),
-                    });
-                }
-            }
-        }
+        eval.check_settled(&plan)?;
 
         let resources = eval.resources.clone();
         let resource_pending = eval.pending_resources.clone();
@@ -908,7 +913,10 @@ impl BakedSession {
             root_font_size: options.root_font_size,
             eval,
         };
-        session.project()?;
+        let projected = session.project();
+        // A derive that fails names the cause of a frame that does not project.
+        session.eval.check_read(&session.plan)?;
+        projected?;
         Ok(session)
     }
 
@@ -1003,6 +1011,19 @@ impl BakedSession {
         height: f32,
     ) -> Result<(), String> {
         layout::compute_layout(&self.tree, root, width, height, &mut self.frames)
+    }
+
+    /// Whether `id` is as tall as its content at this viewport, however tall that is.
+    pub(crate) fn unbounded(&self, id: ViewId, width: f32, height: f32) -> Result<bool, String> {
+        let up = |&at: &ViewId| self.tree.node(at)?.parent;
+        let root = std::iter::successors(Some(id), up)
+            .find(|at| self.roots.contains(at))
+            .ok_or("a view has no root")?;
+        const TALL: f32 = 1_000_000.0;
+        let mut frames = HashMap::new();
+        let more = Some((id, TALL));
+        layout::lay_out(&self.tree, root, (width, height), None, more, &mut frames)?;
+        Ok(frames.get(&id).is_some_and(|now| now.height >= TALL))
     }
 
     pub(crate) fn frame(&self, id: ViewId) -> Frame {
@@ -1135,15 +1156,12 @@ fn check_finite_args(name: &str, args: &[Value]) -> Result<(), BakeRunError> {
 fn resource_reads_store_dep(plan: &Plan, index: usize, reads_store: &[bool]) -> bool {
     let mut visited_derives = BTreeSet::new();
     let row = &plan.resources[index];
-    let mut stack: Vec<Code> = match plan.pagination(exact_plan::ResourcesId(index as u32)) {
-        Some(page) => vec![page.query_key_expr],
-        None => row
-            .gate
-            .iter()
-            .chain(row.args.iter())
-            .map(|id| plan.arg(id).expr)
-            .collect(),
-    };
+    let page = plan.pagination(exact_plan::ResourcesId(index as u32));
+    let inputs = row.gate.iter().chain(row.args.iter());
+    let mut stack: Vec<Code> = inputs
+        .map(|id| plan.arg(id).expr)
+        .chain(page.map(|page| page.query_key_expr))
+        .collect();
     while let Some(code) = stack.pop() {
         for inst in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
             match inst.op {
@@ -1221,7 +1239,7 @@ mod tests {
     use exact_kernel_style::PropId;
 
     #[test]
-    fn bake_dependencies_follow_the_complete_page_key() {
+    fn bake_dependencies_follow_the_page_key_and_the_gate() {
         for (next, gate) in [
             ("some(page)", "time.seed > 0"),
             ("some(time.seed.toString())", "true"),
@@ -1284,6 +1302,43 @@ component App:
     }
 
     #[test]
+    fn writing_mode_sizes_the_preview_in_hostless_layout() {
+        let plan = crate::compile(r#"component App:
+  view:
+    column width=300:
+      text "ABC" writing-mode="vertical-rl" align-self="flex-start" height=130 line-height="24px" testId="book"
+"#).unwrap();
+        let mut session = BakedSession::boot(plan, NoData, BootOptions::default()).unwrap();
+        session
+            .compute_layout(session.roots()[0], 300., 600.)
+            .unwrap();
+        let frame = session.frame(session.tree().find_by_test_id("book")[0]);
+        assert_eq!((frame.width, frame.height), (24., 130.));
+    }
+
+    /// A box between two opposing insets passes the start edge only where its own `align-self`
+    /// is `unsafe`.
+    #[test]
+    fn bake_lets_an_unsafe_positioned_box_pass_the_start_edge() {
+        for (align, y) in [("center", 0.), ("safe center", 0.), ("unsafe center", -20.)] {
+            let plan = crate::compile(&format!(
+                r#"component App:
+  view:
+    view position="relative" width=100 height=100:
+      view position="absolute" top=0 bottom=0 width=20 height=140 align-self="{align}" testId="box"
+"#
+            ))
+            .unwrap();
+            let mut session = BakedSession::boot(plan, NoData, BootOptions::default()).unwrap();
+            session
+                .compute_layout(session.roots()[0], 300., 600.)
+                .unwrap();
+            let id = session.tree().find_by_test_id("box")[0];
+            assert_eq!(session.frame(id).y, y, "{align}");
+        }
+    }
+
+    #[test]
     fn bake_keeps_the_authored_percentage_until_the_basis_is_known() {
         let plan = crate::compile(
             r#"component App:
@@ -1292,6 +1347,9 @@ component App:
       view height="70%" testId="whole"
       view height="45.67%" testId="hundredths"
       view height="0.78125%" testId="finer"
+      view height="env(viewport-segment-height 1 0, 50%)" testId="fallback"
+      view height="env(viewport-segment-height 1 0)" testId="absent"
+        view height=30
 "#,
         )
         .unwrap();
@@ -1299,7 +1357,13 @@ component App:
         session
             .compute_layout(session.roots()[0], 200., 100.)
             .unwrap();
-        for (name, height) in [("whole", 7000.), ("hundredths", 4567.), ("finer", 78.125)] {
+        for (name, height) in [
+            ("whole", 7000.),
+            ("hundredths", 4567.),
+            ("finer", 78.125),
+            ("fallback", 5000.),
+            ("absent", 30.),
+        ] {
             let id = session.tree().find_by_test_id(name)[0];
             assert_eq!(session.frame(id).height, height, "{name}");
         }

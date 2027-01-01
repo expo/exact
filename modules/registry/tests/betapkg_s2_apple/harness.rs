@@ -7,10 +7,13 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+const MAC_TARGET: &str = "arm64-apple-macos14";
 pub const SIM_TARGET: &str = "arm64-apple-ios17.0-simulator";
 const RUST_SIM_TARGET: &str = "aarch64-apple-ios-sim";
 /// The runtime and device type the repository's Simulator runs use.
 const SIM_RUNTIME: &str = "com.apple.CoreSimulator.SimRuntime.iOS-26-5";
+/// The Simulator of iOS 26.5 refuses a spawned probe the photo library that `simctl privacy` granted.
+pub const PHOTO_RUNTIME: &str = "com.apple.CoreSimulator.SimRuntime.iOS-27-0";
 const SIM_DEVICE_TYPE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro";
 const PROBE_DEADLINE: Duration = Duration::from_secs(120);
 
@@ -67,8 +70,17 @@ pub fn scratch(tag: &str) -> PathBuf {
 }
 
 pub fn swiftc(args: &[String]) -> Result<(), String> {
+    compile(SIM_TARGET, args)
+}
+
+fn compile(target: &str, args: &[String]) -> Result<(), String> {
+    let sdk = if target == MAC_TARGET {
+        "macosx"
+    } else {
+        "iphonesimulator"
+    };
     let out = Command::new("xcrun")
-        .args(["--sdk", "iphonesimulator", "swiftc"])
+        .args(["--sdk", sdk, "swiftc"])
         .args(args)
         .output()
         .map_err(|e| format!("xcrun: {e}"))?;
@@ -80,13 +92,17 @@ pub fn swiftc(args: &[String]) -> Result<(), String> {
 }
 
 pub fn swift6_args() -> Vec<String> {
+    compiler_args(SIM_TARGET)
+}
+
+fn compiler_args(target: &str) -> Vec<String> {
     [
         "-parse-as-library",
         "-swift-version",
         "6",
         "-warnings-as-errors",
         "-target",
-        SIM_TARGET,
+        target,
     ]
     .map(String::from)
     .to_vec()
@@ -108,26 +124,51 @@ pub fn include_args(dir: &str) -> Vec<String> {
 /// The directory holding the `ExactModules` module and static library, built once.
 pub fn runtime_module() -> PathBuf {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT
+    runtime_for(&BUILT, SIM_TARGET, "runtime")
+}
+
+fn runtime_for(cache: &OnceLock<PathBuf>, target: &str, tag: &str) -> PathBuf {
+    cache
         .get_or_init(|| {
-            let out = scratch("runtime");
-            let mut args = swift6_args();
-            args.extend(
-                [
-                    "-emit-library",
-                    "-static",
-                    "-emit-module",
-                    "-module-name",
-                    "ExactModules",
-                    "-o",
-                ]
-                .map(String::from),
+            let out = scratch(tag);
+            let build = |module: &str, files: &[&str]| {
+                let mut args = compiler_args(target);
+                args.extend(
+                    [
+                        "-emit-library",
+                        "-static",
+                        "-emit-module",
+                        "-module-name",
+                        module,
+                        "-I",
+                    ]
+                    .map(String::from),
+                );
+                args.extend([
+                    path_str(&out),
+                    "-o".into(),
+                    path_str(&out.join(format!("lib{module}.a"))),
+                ]);
+                for file in files {
+                    args.push(path_str(
+                        &modules_root().join(format!("apple-runtime/{file}.swift")),
+                    ));
+                }
+                compile(target, &args).unwrap_or_else(|e| panic!("building {module} failed:\n{e}"));
+            };
+            build("ExactModules", &["ExactModules", "ExactAudioHold"]);
+            build(
+                "ExactAppModules",
+                &[
+                    "ExactAppModules",
+                    "ExactSDK",
+                    "ExactTemporaryFiles",
+                    "ExactFileSnapshot",
+                    "ExactPickedFiles",
+                    "../../apple/image-pipeline/ExactAppFiles",
+                    "ExactCapturePermission",
+                ],
             );
-            args.push(path_str(&out.join("libExactModules.a")));
-            args.push(path_str(
-                &modules_root().join("apple-runtime/ExactModules.swift"),
-            ));
-            swiftc(&args).unwrap_or_else(|e| panic!("building ExactModules failed:\n{e}"));
             out
         })
         .clone()
@@ -201,43 +242,63 @@ impl Device {
     /// A new device, or the booted one `EXACT_BETAPKG_APPLE_DEVICE` names while a probe is
     /// being written (left as it was).
     pub fn create() -> Device {
+        Device::create_on(SIM_RUNTIME)
+    }
+
+    pub fn create_on(runtime: &str) -> Device {
         if let Ok(id) = std::env::var("EXACT_BETAPKG_APPLE_DEVICE") {
             return Device { id, owned: false };
         }
         let name = format!("exact3-betapkg-s2-apple-{}", std::process::id());
-        let id = simctl(&["create", &name, SIM_DEVICE_TYPE, SIM_RUNTIME])
-            .unwrap_or_else(|e| panic!("{e}; install the iOS 26.5 runtime in Xcode Settings"));
+        let id = simctl(&["create", &name, SIM_DEVICE_TYPE, runtime])
+            .unwrap_or_else(|e| panic!("{e}; install the runtime in Xcode Settings"));
         let device = Device { id, owned: true };
         simctl(&["boot", &device.id]).unwrap();
         simctl(&["bootstatus", &device.id, "-b"]).unwrap();
-        println!("Simulator {name} ({}) on {SIM_RUNTIME}", device.id);
+        println!("Simulator {name} ({}) on {runtime}", device.id);
         device
+    }
+
+    /// Answers the system's question about the photo library for the probes: `grant` or `revoke`.
+    pub fn photo_access(&self, answer: &str) {
+        simctl(&[
+            "privacy",
+            &self.id,
+            answer,
+            "photos",
+            "dev.exact.betapkg.probe",
+        ])
+        .unwrap();
     }
 
     /// Runs `exe` on the device, killed at the probe deadline.
     pub fn spawn(&self, exe: &Path) -> Result<Output, String> {
-        let mut child = Command::new("xcrun")
-            .args(["simctl", "spawn", &self.id])
-            .arg(exe)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("simctl spawn: {e}"))?;
-        let started = Instant::now();
-        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
-            if started.elapsed() > PROBE_DEADLINE {
-                let _ = child.kill();
-                let out = child.wait_with_output().map_err(|e| e.to_string())?;
-                return Err(format!(
-                    "{} did not finish in {PROBE_DEADLINE:?}:\n{}",
-                    exe.display(),
-                    String::from_utf8_lossy(&out.stdout)
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        child.wait_with_output().map_err(|e| e.to_string())
+        let mut command = Command::new("xcrun");
+        command.args(["simctl", "spawn", &self.id]).arg(exe);
+        run(command, exe)
     }
+}
+
+fn run(mut command: Command, exe: &Path) -> Result<Output, String> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn: {e}"))?;
+    let started = Instant::now();
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if started.elapsed() > PROBE_DEADLINE {
+            let _ = child.kill();
+            let out = child.wait_with_output().map_err(|e| e.to_string())?;
+            return Err(format!(
+                "{} did not finish in {PROBE_DEADLINE:?}:\n{}",
+                exe.display(),
+                String::from_utf8_lossy(&out.stdout)
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().map_err(|e| e.to_string())
 }
 
 impl Drop for Device {
@@ -263,20 +324,140 @@ pub fn run_probe(
     tag: &str,
     edit: &dyn Fn(&str, &str, String) -> String,
 ) -> Result<usize, String> {
-    let runtime = runtime_module();
+    run_on(Some(device), &runtime_module(), probe, tag, edit)
+}
+
+#[test]
+#[ignore = "needs the macOS SDK and MP4 encoders"]
+fn macos_video_capture() {
+    let probe = crate::seeds::all_probes()
+        .into_iter()
+        .find(|p| p.name == "media-video")
+        .unwrap();
+    let runtime = runtime_for(&OnceLock::new(), MAC_TARGET, "mac-runtime");
+    let count = run_on(None, &runtime, probe, "macos-video", &|_, _, s| s).unwrap();
+    assert_eq!(count, probe.checks);
+    println!("macOS video passed {count} checks");
+    for seed in crate::seeds::MAC_VIDEO {
+        let error = run_on(None, &runtime, probe, seed.tag, &|_, rel, s| {
+            if rel.ends_with(seed.file) {
+                mutated(s, seed.edits)
+            } else {
+                s
+            }
+        })
+        .unwrap_err();
+        assert!(error.contains(&format!("FAIL {}", seed.message)), "{error}");
+        println!("{}: refused: {}", seed.tag, seed.message);
+    }
+}
+
+fn run_on(
+    device: Option<&Device>,
+    runtime: &Path,
+    probe: &Probe,
+    tag: &str,
+    edit: &dyn Fn(&str, &str, String) -> String,
+) -> Result<usize, String> {
+    let target = if device.is_some() {
+        SIM_TARGET
+    } else {
+        MAC_TARGET
+    };
     let out = scratch(&format!("probe-{tag}"));
     let slices: Vec<&crate::Slice> = probe
         .slices
         .iter()
         .map(|name| {
+            if probe.name == "media-audio" {
+                return &crate::CONTROL;
+            }
             crate::SLICES
                 .iter()
                 .find(|s| s.dir == probe.dir && s.slice == *name)
                 .unwrap_or_else(|| panic!("{}: no slice {name}", probe.name))
         })
         .collect();
-    let mut files =
-        crate::module_sources(&slices, &out.join("src"), &|rel, s| edit(probe.dir, rel, s));
+    if device.is_none() && tag == "macos-video" {
+        let files = crate::module_sources(&slices, &out.join("real"), &|_, s| s);
+        let mut args = compiler_args(target);
+        args.extend([
+            "-wmo".into(),
+            "-c".into(),
+            "-I".into(),
+            path_str(runtime),
+            "-o".into(),
+            path_str(&out.join("provider.o")),
+        ]);
+        args.extend(files.iter().map(|p| path_str(p)));
+        compile(target, &args)?;
+    }
+    let mut files = crate::module_sources(&slices, &out.join("src"), &|rel, s| {
+        let source = edit(probe.dir, rel, s);
+        if rel == "swift/ControlProvider.swift" {
+            mutated(
+                source,
+                &[(
+                    "private final class ControlAudio",
+                    "final class ControlAudio",
+                )],
+            )
+        } else if probe.name == "media-video" && rel == "swift/VideoProvider.swift" {
+            // Substitute the device and permission replies only in the executable probe.
+            // The typecheck above compiles the unmodified adapter.
+            mutated(source, &[
+                ("try await context.request(.camera, for: call)", "try await context.cameraPermission(call)"),
+                ("try await context.request(.microphone, for: call)", "try await microphonePermission(call)"),
+                ("capture = session", "capture = session\n      session.scenario = scenario"),
+                ("movie = take", "movie = take\n    take.scenario = call.requestId"),
+                ("private var now: CMTime { capture?.synchronizationClock?.time ?? .invalid }",
+                 "var scenario: UInt64 = 0\n  private var now: CMTime { scenario == 4 ? .invalid : CMClockGetTime(CMClockGetHostTimeClock()) }"),
+                ("max(1000, Int(limit))", "scenario == 5 ? 0 : max(1000, Int(limit))"),
+            ]) + "\n" + include_str!("VideoCapture.swift")
+        } else {
+            source
+        }
+    });
+    if probe.name == "media-audio" {
+        // Compile the hold beside the probe so seeds can edit it without changing the
+        // runtime shared by the other probes. Refuse just one platform activation.
+        let file = "ExactAudioHold.swift";
+        let source =
+            std::fs::read_to_string(modules_root().join("apple-runtime").join(file)).unwrap();
+        let hold = mutated(edit("apple-runtime", file, source), &[(
+            "try audio.setActive(true)",
+            "if saved.category == .soloAmbient { throw CocoaError(.featureUnsupported) }\n          try audio.setActive(true)",
+        )]);
+        let path = out.join(file);
+        std::fs::write(&path, format!("import ExactModules\n{hold}")).unwrap();
+        files.push(path);
+    }
+    if probe.name == "clipboard" {
+        // UIKit exposes no getter for localOnly. Record the options at setItems instead.
+        let swift = modules_root().join("packages/clipboard/swift");
+        let source = std::fs::read_to_string(swift.join("Write.swift")).unwrap();
+        let writer = out.join("Write.swift");
+        std::fs::write(
+            &writer,
+            mutated(
+                source,
+                &[
+                    ("UIApplication.shared.applicationState == .active", "false"),
+                    ("board.setItems", "self.setItems"),
+                ],
+            ),
+        )
+        .unwrap();
+        let schema = exact_pkg_clipboard::schema();
+        let link = crate::generate_swift6(&schema, "link", "ExactModules").unwrap();
+        let calls = out.join("Link.swift");
+        std::fs::write(&calls, link.content).unwrap();
+        files.extend([writer, calls]);
+        files.extend(
+            ["Address", "WriteText", "WriteHtml", "WriteUrl"]
+                .map(|name| swift.join(format!("{name}.swift"))),
+        );
+    }
     files.push(probes_dir().join("Checks.swift"));
     files.extend(probe.support.iter().map(|s| probes_dir().join(s)));
     files.push(probes_dir().join(probe.swift));
@@ -286,22 +467,40 @@ pub fn run_probe(
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("Info.plist"), PROBE_INFO_PLIST).unwrap();
     let exe = bundle.join("Probe");
-    let mut args = swift6_args();
+    let mut args = compiler_args(target);
+    if device.is_none() {
+        args.push("-wmo".into());
+    }
     args.extend([
         "-I".into(),
-        path_str(&runtime),
+        path_str(runtime),
         "-L".into(),
-        path_str(&runtime),
+        path_str(runtime),
     ]);
     args.push("-lExactModules".into());
+    if matches!(
+        probe.name,
+        "media-audio"
+            | "media-video"
+            | "notifications"
+            | "photos"
+            | "photo-library"
+            | "age-range"
+            | "photo-provider"
+    ) {
+        args.push("-lExactAppModules".into());
+    }
     args.extend(include_args(probe.dir));
     args.extend(files.iter().map(|f| path_str(f)));
     if let Some(krate) = probe.rust_core {
         args.push(path_str(&rust_core(krate)));
     }
     args.extend(["-o".into(), path_str(&exe)]);
-    swiftc(&args).map_err(|e| format!("compiling {}:\n{e}", probe.swift))?;
-    let ran = device.spawn(&exe)?;
+    compile(target, &args).map_err(|e| format!("compiling {}:\n{e}", probe.swift))?;
+    let ran = match device {
+        Some(device) => device.spawn(&exe)?,
+        None => run(Command::new(&exe), &exe)?,
+    };
     let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
     let report = format!("{stdout}{}", String::from_utf8_lossy(&ran.stderr));
     let _ = std::fs::remove_dir_all(&out);
@@ -333,6 +532,7 @@ const PROBE_INFO_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleExecutable</key><string>Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Reads test photos.</string>
 </dict></plist>
 "#;
 

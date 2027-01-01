@@ -4,8 +4,9 @@
 //! names a path, not a state: two paths to one state have two checkpoints. The walk's key is
 //! drawn from the state instead, and is independent of node ids, generations, visit ids,
 //! tickets and the order of writes: the URL; the router's entries by order and URL; each
-//! state path's last written value but the router's; the outstanding requests as a set; and
-//! the shown tree in reading order, each node by depth, kind, flags, role, label and text.
+//! state path's last written value but the router's; the outstanding requests and calls as
+//! a set, without the calls that answer nothing; and the shown tree in reading order, each node by
+//! depth, kind, flags, role, label and text.
 //! It is not shown to determine the engine's state (a resource's kept answer is not in it),
 //! so merging by it is not sound (LLP 1172.024 V2).
 use exact_core_engine::CoreEngine;
@@ -13,7 +14,8 @@ use exact_plan::Plan;
 use exact_scene as core;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Outstanding HTTP work by ticket: method, URL, target and body.
+/// Outstanding requests and calls by ticket: method, URL, target and body. A call has the method
+/// `call` and its source as URL.
 pub type Work = BTreeMap<u64, (String, String, String, Vec<u8>)>;
 
 /// A control in reading order: its node, its role, and its accessible name.
@@ -108,6 +110,14 @@ impl Snapshot {
         }
     }
 
+    /// Whether a person can see a text, a picture or a control.
+    pub fn draws(&self) -> bool {
+        let (Self::Core(shown) | Self::Images(shown, _)) = self;
+        let image = |n| matches!(self, Self::Images(_, images) if images.contains(&n));
+        let named = |n| shown.name(n).is_some_and(|name| !name.trim().is_empty());
+        self.visible().into_iter().any(|n| image(n) || shown.takes_input(n) || named(n))
+    }
+
     fn project<const REVISIT: bool>(
         &self,
         url: &str,
@@ -121,7 +131,8 @@ impl Snapshot {
             Self::Core(shown) => (shown, None),
             Self::Images(shown, images) => (shown, Some(images)),
         };
-        use core::{flag, Authored, Label, Role, Text};
+        use core::Kind::{Date, DateTimeLocal, Time};
+        use core::{flag, Authored, Kind, Label, Role, Text};
         for (entry, shown_url) in shown.entries() {
             #[cfg(test)]
             {
@@ -153,14 +164,16 @@ impl Snapshot {
                 (depth, at) = (depth + 1, p);
             }
             let is_image = images.is_some_and(|set| set.contains(&node));
-            let authored_role = shown.row::<Authored>(node).and_then(|(r, _)| Role::of(r.role));
-            let role = if is_image && authored_role.is_none() {
-                "image".into()
-            } else {
-                shown
-                    .role(node)
-                    .map(|r| format!("{r:?}").to_lowercase())
-                    .unwrap_or_else(|| "absent".into())
+            let default_image_role = is_image
+                && shown.row::<Authored>(node).and_then(|(r, _)| Role::of(r.role)).is_none();
+            let role = match (shown.role(node), Kind::of(n.kind)) {
+                _ if default_image_role => "image".into(),
+                // Accessibility state alone can give a picker an Authored row with its default role.
+                (Some(Role::None), Some(kind @ (Date | Time | DateTimeLocal))) => {
+                    kind.name().to_ascii_lowercase()
+                }
+                (Some(role), _) => format!("{role:?}").to_lowercase(),
+                (None, _) => "absent".into(),
             };
             let label = shown.row::<Label>(node).map(|(_, l)| l.as_str());
             let shows = shown.row::<Text>(node).map(|(_, t)| t.as_str());
@@ -217,7 +230,12 @@ pub fn observe(
         for (slot, value) in &state {
             *text += &format!("write {slot} = {value}\n");
         }
-        let mut work: Vec<_> = work.into_values().collect();
+        // No app can show that a call without an answer failed. Such calls run in parallel, so
+        // counting them would make each repeated press a new state.
+        let silent = |(method, _, target, _): &(String, String, String, Vec<u8>)| {
+            method == "call" && target == contract_lower::EFFECTS
+        };
+        let mut work: Vec<_> = work.into_values().filter(|w| !silent(w)).collect();
         work.sort();
         for (method, url, target, body) in work {
             *text += &format!("work {method} {url} for {target} {body:?}\n");

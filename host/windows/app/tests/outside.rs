@@ -1,0 +1,326 @@
+//! What a page hands to the rest of the computer (LLP 1271.005 D3).
+#![cfg(feature = "standard")]
+mod support;
+use exact_windows::{Display, Held, Input};
+use exact_windows_api::{admit, App, Runner};
+use exact_windows_app::Standard;
+use std::{cell::RefCell, path::Path, rc::Rc};
+use support::*;
+
+const PAGE: &str = r##"component App:
+  state n = 0
+  action copy:
+    copyText("copied")
+  action help:
+    n = n + 1
+    openURL("https://help.example/a?b=1")
+  action bad:
+    n = n + 1
+    openURL("file:///C:/Windows/notepad.exe")
+  action dark:
+    setScheme("dark")
+  action system:
+    setScheme("system")
+  action go:
+    openURL("https://enter.example/")
+  action pick(value: string):
+    openURL("https://choice.example/")
+  action tint(value: string):
+    copyText(value)
+  action save:
+    saveFile("save", text="hello", suggestedName="Notes.txt")
+  view:
+    column align-items="start" background-color="light-dark(#ffffff, #101010)" height="100%":
+      button press=copy testId="copy":
+        text "Copy"
+      button press=help testId="help":
+        text "Help"
+      button press=bad testId="bad":
+        text "Bad"
+      button press=dark testId="dark":
+        text "Dark"
+      button press=system testId="system":
+        text "System"
+      button press=save testId="save":
+        text "Save"
+      a href="https://web.example/page" testId="web":
+        text "Web"
+      a href="javascript:alert(1)" testId="script":
+        text "Script"
+      text `${n}` testId="told"
+      input submit=go testId="field" aria-label="Field"
+      select value="a" change=pick testId="choice" aria-label="Choice":
+        option "A" value="a"
+        option "B" value="b"
+      input type="color" value="#336699" change=tint testId="tint" aria-label="Tint"
+"##;
+
+fn app(grants: &[&str]) -> App {
+    App {
+        grants: grants.iter().map(|g| g.to_string()).collect(),
+        ..App::default()
+    }
+}
+
+fn start() -> (Display<Standard>, Rc<RefCell<Vec<String>>>) {
+    let plan = contract::compile(PAGE).unwrap();
+    let app = app(&["clipboard.write", "fs.write doc:/"]);
+    let mut display = launch(Path::new("."), app, plan, None, || {});
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let (copied, opened, saved) = (said.clone(), said.clone(), said.clone());
+    let host = &mut display.host;
+    host.on_copy(move |text| copied.borrow_mut().push(format!("copy {text}")));
+    host.on_browse(move |url| opened.borrow_mut().push(format!("open {url}")));
+    host.on_text_export(move |name, text| saved.borrow_mut().push(format!("save {name} {text}")));
+    (display, said)
+}
+
+#[test]
+fn seeded_a_press_reaches_the_clipboard_the_browser_and_the_save_dialog() {
+    let (mut display, said) = start();
+    for id in ["copy", "help", "web", "save"] {
+        click(&mut display, id);
+    }
+    assert_eq!(
+        said.take(),
+        [
+            "copy copied",
+            "open https://help.example/a?b=1",
+            "open https://web.example/page",
+            "save Notes.txt hello",
+        ]
+    );
+    // An address that could start a program goes nowhere. Its action still runs.
+    click(&mut display, "bad");
+    click(&mut display, "script");
+    assert_eq!(said.take(), Vec::<String>::new());
+    assert_eq!(display.host.text("told").as_deref(), Some("2"));
+}
+
+#[test]
+fn a_link_with_a_blank_target_opens_the_browser_and_leaves_the_route() {
+    let source = r##"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state id = "a b"
+  view:
+    column align-items="start":
+      link href="/item/1" testId="item":
+        text "Item"
+      link href=`https://web.example/${encodeURIComponent(id)}` target="_blank" testId="web":
+        text "Web"
+      text `${top(nav).name} ${top(nav).id}` testId="route"
+"##;
+    let plan = contract::compile(source).unwrap();
+    let mut display = launch(Path::new("."), app(&[]), plan, None, || {});
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    display
+        .host
+        .on_browse(move |url| browser.borrow_mut().push(url.to_owned()));
+    click(&mut display, "item");
+    let route = display.host.text("route").unwrap();
+    assert!(route.starts_with("item "), "{route}");
+    click(&mut display, "web");
+    assert_eq!(opened.take(), ["https://web.example/a%20b"]);
+    assert_eq!(display.host.text("route"), Some(route));
+}
+
+#[test]
+fn seeded_enter_in_a_field_and_a_choice_count_as_a_press() {
+    let (mut display, said) = start();
+    click(&mut display, "field");
+    let field = display.forms().active.unwrap().face.field;
+    let message = display.targets().submit(field, 1, 0);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    let choice = display.host.find("choice").unwrap();
+    display.host.set_focus(Some(choice));
+    send(
+        &mut display,
+        Input::Stroke("ArrowDown", Held::default(), false),
+    );
+    assert_eq!(
+        said.take(),
+        [
+            "open https://enter.example/",
+            "open https://choice.example/"
+        ]
+    );
+    let tint = display.host.find("tint").unwrap();
+    display.host.pick_colour(tint, "#cc3366".into()).unwrap();
+    assert_eq!(said.take(), ["copy #cc3366"]);
+}
+
+#[test]
+fn seeded_the_app_chooses_its_scheme_over_the_systems() {
+    let (mut display, _) = start();
+    let ground = |display: &Display<Standard>| pixel(display, 390, 390);
+    let light = ground(&display);
+    click(&mut display, "dark");
+    let dark = ground(&display);
+    assert_ne!(light, dark);
+    // The window's title bar follows this.
+    assert!(display.host.dark());
+    display.host.set_dark(true);
+    click(&mut display, "system");
+    assert_eq!(ground(&display), dark);
+    display.host.set_dark(false);
+    show(&mut display);
+    assert_eq!(ground(&display), light);
+}
+
+#[test]
+fn seeded_the_clipboard_and_files_need_a_grant() {
+    let plan = contract::compile(PAGE).unwrap();
+    assert_eq!(
+        admit(&plan, &app(&["clipboard.write", "fs.write doc:/"])).unwrap(),
+        Runner::Standard
+    );
+    let refusals = admit(&plan, &app(&["clipboard.write"])).unwrap_err();
+    assert_eq!(refusals.len(), 1);
+    assert!(refusals[0].message.contains("`saveFile` needs"));
+}
+
+#[test]
+fn seeded_standalone_text_and_boxes_take_focus_and_clicks() {
+    for item in [
+        r#"text "A" press=go role="button""#,
+        r#"text "A" href="https://example.com""#,
+        r#"box press=go role="button" aria-label="A""#,
+        r#"link "A" href="https://example.com""#,
+    ] {
+        let source = format!(
+            r#"component App:
+  action go:
+    openURL("https://go.example/")
+  view:
+    column:
+      {item} width=100 height=40 testId="a"
+"#
+        );
+        let mut d = open(&source);
+        let urls = Rc::new(RefCell::new(Vec::new()));
+        let save = urls.clone();
+        d.host
+            .on_browse(move |url| save.borrow_mut().push(url.to_owned()));
+        send(&mut d, Input::Expose);
+        send(&mut d, Input::Stroke("Tab", Held::default(), false));
+        assert_eq!(d.host.focus(), d.host.find("a"), "{item}");
+        use exact_linux::host::pointing::Cursor;
+        send(&mut d, Input::Move(5, 8));
+        assert_eq!(
+            d.host.cursor(),
+            if item.contains("press") {
+                Cursor::Arrow
+            } else {
+                Cursor::Link
+            },
+            "{item}"
+        );
+        let expected = if item.contains("press") {
+            "https://go.example/"
+        } else {
+            "https://example.com"
+        };
+        send(&mut d, Input::Stroke("Enter", Held::default(), false));
+        assert_eq!(urls.take(), [expected]);
+        for (x, y) in [(1, 1), (5, 8), (50, 20), (95, 35)] {
+            press(&mut d, x, y);
+            assert_eq!(urls.take(), [expected], "{item} at ({x},{y})");
+        }
+    }
+}
+
+#[test]
+fn a_press_offers_the_granted_file_and_title_to_the_viewer() {
+    use exact_linux::host::Launch;
+    let plan = contract::compile(
+        r#"component App:
+  action read:
+    showFile("app:/data/sent.pdf", title="Plan.pdf")
+  view:
+    button "Read" press=read testId="read"
+"#,
+    )
+    .unwrap();
+    let mut package = app(&[]);
+    package.id = "org.example.plan".into();
+    assert!(admit(&plan, &package)
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("fs.read")));
+    for bad in [
+        "fs.read app:/data/..",
+        "fs.read app:/data/sub/..",
+        "fs.read app:/tmp",
+        "fs.read invalid",
+        "fs.read doc:/",
+        "fs.read app:/data\nfs.read app:/",
+    ] {
+        package.grants.push(bad.into());
+        assert!(admit(&plan, &package).is_err(), "{bad}");
+    }
+    let read = r#"fs.read "app:/data""#;
+    package.grants.push(read.into());
+    assert_eq!(package.preview_reads().collect::<Vec<_>>(), [read]);
+    let mut invalid = package.clone();
+    invalid.id = "../another".into();
+    assert!(admit(&plan, &invalid).is_err());
+    assert_eq!(admit(&plan, &package).unwrap(), Runner::Standard);
+    let mut display = launch(Path::new("."), package, plan, None, || {});
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    let log = shown.clone();
+    display.host.on_launch(move |request| {
+        let Launch::File { path, title } = request else {
+            panic!("opened as a web address")
+        };
+        log.borrow_mut().push((path.to_owned(), title.to_owned()));
+    });
+    click(&mut display, "read");
+    assert_eq!(
+        *shown.borrow(),
+        [("app:/data/sent.pdf".to_owned(), "Plan.pdf".to_owned())]
+    );
+}
+
+#[test]
+fn clipboard_package_uses_the_standard_windows_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("app.contract");
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.copy", "name": "Copy"},
+        "packages": [PACKAGE_ID],
+        "grants": ["clipboard.write"]
+    });
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let source = format!(
+        r#"use writeText as put from "{PACKAGE_ID}"
+component App:
+  action copy:
+    put(text="Tea")
+  view:
+    button "Copy" press=copy testId="copy"
+"#
+    );
+    std::fs::write(&path, source).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "windows").unwrap()
+    else {
+        panic!()
+    };
+    assert!(admit(&plan, &app(&[]))
+        .unwrap_err()
+        .iter()
+        .any(|r| r.message.contains("clipboard.write")));
+    let mut display = launch(root, app(&["clipboard.write"]), plan, None, || {});
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let output = copies.clone();
+    display
+        .host
+        .on_copy(move |text| output.borrow_mut().push(text.to_owned()));
+    click(&mut display, "copy");
+    assert_eq!(copies.take(), ["Tea"]);
+}

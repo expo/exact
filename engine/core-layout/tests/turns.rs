@@ -221,6 +221,12 @@ mod out_of_order {
                     .set_intrinsic_size(stage.texts[0], Some((1., 2.)));
             },
         );
+        refused(
+            "`set_native_baseline` before the unmount is finished",
+            || {
+                let _ = stage.driver.set_native_baseline(stage.texts[0], Some(1.));
+            },
+        );
         refused("`set_table_span` before the unmount is finished", || {
             let _ = stage.driver.set_table_span(stage.texts[0], false, Some(2));
         });
@@ -582,6 +588,33 @@ fn the_driver_restores_wide_child_order() {
 }
 
 #[test]
+fn boxes_beside_the_parts_of_a_table_move_among_themselves() {
+    use exact_core::layout_seam::{LayoutDriver, LayoutKind::*};
+    use exact_core::SlotId;
+
+    for in_row in [false, true] {
+        let mut stage = Stage::new();
+        stage.driver.begin();
+        let mut mount = |parent, kind| stage.mount(Some(parent), kind, &Default::default(), "");
+        let table = mount(SlotId::initial(1), Table);
+        let row = mount(table, TableRow);
+        let parent = if in_row { row } else { table };
+        let [first, second] = [(); 2].map(|()| mount(parent, Container));
+        for moved in [false, true] {
+            if moved {
+                stage.driver.place_before(first, parent, None).unwrap();
+            }
+            stage.flush(1);
+            let index = |slot| {
+                let (job, key) = stage.driver.solver_box(slot).unwrap();
+                job.tree().child_index(key)
+            };
+            assert_eq!(index(first) > index(second), moved, "in a row: {in_row}");
+        }
+    }
+}
+
+#[test]
 fn a_long_ascii_run_uses_byte_offsets_for_graphemes() {
     for scalars in [8192, 65_536] {
         let world = worlds::shifted(scalars);
@@ -646,7 +679,7 @@ fn set_text_runs_rolls_back_and_commits_whole() {
             Some(
                 vec![OwnedTextRun {
                     text: "bad".into(),
-                    size: 0.,
+                    size: -1.,
                     weight: 400,
                     face: TextFace::default(),
                     leading: None,
@@ -695,8 +728,17 @@ fn isolated_rows_reuse_question_storage_after_rollback() {
         // Each attempt mints fresh fragment ids for the same geometry.
         let changes: Vec<_> = result
             .receipts
-            .into_iter()
-            .map(|(node, root, r)| (node, root, r.base_root, r.ops))
+            .iter()
+            .map(|(node, root, r)| {
+                let changed = r.ops.iter().map(|op| match op {
+                    ReceiptOp::Update { key, shown } => {
+                        let arena = page.job.arena();
+                        (*key, arena.with(shown.layout, |f| Geometry::from(f)))
+                    }
+                    _ => panic!("{op:?}"),
+                });
+                (*node, *root, r.base_root, changed.collect::<Vec<_>>())
+            })
             .collect();
         assert_eq!(changes.len(), rows);
         if let Some(prior) = &previous {
@@ -809,6 +851,128 @@ fn adjacent_flex_buttons_reuse_only_finished_solver_storage() {
         while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
         assert_eq!(stage.driver.state_text(), before);
         assert!(frames <= 1, "{frames} allocations for 16 sibling buttons");
+    }
+}
+
+/// A pressable gets an `href` and loses it. A button in block flow fits its content, a link does not.
+#[test]
+fn a_button_becomes_a_link_and_a_button_again() {
+    use exact_core::{
+        layout_seam::{LayoutDriver, LayoutKind},
+        style_ir::{ComputedStyle, Display},
+        SlotId,
+    };
+    let plain = ComputedStyle::default();
+    let sizes = |stage: &Stage, slots: [SlotId; 2]| {
+        slots.map(|slot| {
+            let (job, key) = stage.driver.solver_box(slot).unwrap();
+            let fragment = job.accepted_fragment(key).unwrap();
+            job.arena().with(fragment, |f| f.size)
+        })
+    };
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut style = plain.clone();
+        style.display = display;
+        let mounted = |kind| {
+            let mut stage = Stage::new();
+            stage.driver.begin();
+            let around = stage.mount(Some(stage.root), LayoutKind::Container, &plain, "");
+            let pressable = stage.mount(Some(around), kind, &style, "");
+            let text = stage.mount(Some(pressable), LayoutKind::Text, &plain, "press");
+            stage.flush(u32::MAX);
+            while !stage.driver.commit_step(&mut Budget::new(u32::MAX)) {}
+            (stage, [pressable, text])
+        };
+        let [(mut stage, slots), (link, _)] =
+            [LayoutKind::ButtonBox, LayoutKind::Link].map(mounted);
+        let [as_button, as_link] = [sizes(&stage, slots), sizes(&link, slots)];
+        assert_ne!(as_button, as_link, "{display:?}");
+        for (kind, expected, kept) in [
+            (LayoutKind::Link, &as_link, false),
+            (LayoutKind::Link, &as_link, true),
+            (LayoutKind::ButtonBox, &as_button, false),
+            (LayoutKind::ButtonBox, &as_button, true),
+        ] {
+            let before = sizes(&stage, slots);
+            stage.driver.begin();
+            stage.driver.set_kind(slots[0], kind).unwrap();
+            stage.flush(u32::MAX);
+            if kept {
+                while !stage.driver.commit_step(&mut Budget::new(u32::MAX)) {}
+                assert_eq!(&sizes(&stage, slots), expected, "{display:?} {kind:?}");
+            } else {
+                while stage
+                    .driver
+                    .rollback_step(&mut Budget::new(u32::MAX))
+                    .is_none()
+                {}
+                assert_eq!(sizes(&stage, slots), before);
+            }
+        }
+    }
+}
+
+/// A page with buttons takes the work of one with links in their places, whose styles say what a
+/// button's does by itself, and gives the same boxes. Settling also keeps the natural height of
+/// each of the three buttons, which a box with a keyword as its width does not have. The width of
+/// a link in a block is such a keyword, and the page is then laid out from the top. With buttons
+/// the layout starts at the box that they are added to, and one step then checks whether the box
+/// above asked for it.
+#[test]
+fn a_button_takes_the_work_of_a_link() {
+    use exact_core::{
+        layout_seam::{LayoutDriver, LayoutKind},
+        style_ir::{ComputedStyle, Display, StyleValue},
+    };
+    let mut stage = Stage::new();
+    let shown = |display| {
+        let mut style = ComputedStyle::default();
+        style.display = display;
+        style
+    };
+    for around in [Display::Block, Display::Flex, Display::Grid] {
+        for inside in [Display::Block, Display::Flex, Display::Grid] {
+            let [link, button] = [LayoutKind::Container, LayoutKind::ButtonBox].map(|kind| {
+                stage.driver.begin();
+                let root = stage.root;
+                let page = stage.mount(Some(root), LayoutKind::Container, &shown(around), "");
+                for label in ["press", "or this", "one"] {
+                    let mut style = shown(inside);
+                    if kind == LayoutKind::Container && around == Display::Block {
+                        // `fit-content`
+                        style.width = StyleValue::Keyword(2);
+                    }
+                    if kind == LayoutKind::Container && inside == Display::Block {
+                        // `center`
+                        style.align_content = 3;
+                    }
+                    let row = stage.mount(Some(page), LayoutKind::Container, &shown(around), "");
+                    let button = stage.mount(Some(row), kind, &style, "");
+                    stage.mount(
+                        Some(button),
+                        LayoutKind::Text,
+                        &shown(Display::Block),
+                        label,
+                    );
+                }
+                let charged = stage.charged();
+                while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
+                charged
+            });
+            assert_eq!(button.0.len(), link.0.len());
+            for (button, link) in button.0.iter().zip(&link.0) {
+                assert_eq!(button.rect.width, link.rect.width, "{around:?} {inside:?}");
+                assert_eq!(
+                    button.rect.height, link.rect.height,
+                    "{around:?} {inside:?}"
+                );
+            }
+            let [button, link] = [button.1, link.1];
+            assert!(
+                button <= link + 3 * 2 + 1,
+                "{around:?} {inside:?}: {button} {link}"
+            );
+        }
     }
 }
 

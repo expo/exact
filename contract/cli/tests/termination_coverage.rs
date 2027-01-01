@@ -1,6 +1,7 @@
 //! Paired source programs for the compiler facts used by verification (LLP 1172.024 V4).
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
+use crate::folder::Folder;
 use exact_plan::{Plan, Value};
 use exact_runner::{DataError, DataSource};
 
@@ -108,11 +109,11 @@ fn admitted_list_maxima_cover_each_body_input_and_operation() {
                         ));
                     }
                     if expected {
-                        let findings = render_findings("coverage", &text);
+                        let findings = render_findings(&text);
                         assert!(!findings.is_empty(), "{name}: {text}");
                         let fixed = cap_case(name, &text);
                         applied += findings.len();
-                        let remaining = render_findings("coverage-fixed", &fixed);
+                        let remaining = render_findings(&fixed);
                         assert!(remaining.is_empty(), "{name}: {remaining:?}\n{fixed}");
                     }
                 }
@@ -159,6 +160,8 @@ fn maxima_apply_to_host_observations_and_published_baked_answers() {
         description: None,
         push: true,
         frequent: false,
+        press: None,
+        android: None,
     };
 
     struct Bake;
@@ -211,8 +214,7 @@ fn maxima_apply_to_host_observations_and_published_baked_answers() {
 
 #[test]
 fn row_cardinality_is_a_separate_verification_finding() {
-    let dir = std::env::temp_dir().join(format!("exact-rows-warning-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let text = render(
         "  state items: number[] = [1, 2]",
@@ -221,24 +223,35 @@ fn row_cardinality_is_a_separate_verification_finding() {
     std::fs::write(&path, &text).unwrap();
     let (plan, ordinary) = contract::compile_warned(&text);
     let checked = contract::check_termination(&plan.unwrap(), &path).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
+    // The verifier walks the plan of a session without a host, which names its platform.
+    let page = "type Page = { platform: string }\n";
+    let reads = text.replacen(
+        "  state items",
+        "  resource page = exactPage() as shape Page\n  state items",
+        1,
+    );
+    std::fs::write(&path, format!("{page}{reads}")).unwrap();
+    let mut session = contract::CompileSession::for_target(None);
+    let (walked, _) = session.compile_path_for_verification(&path).unwrap();
+    assert_eq!(walked.page_platform(), Some("web"));
+    let read = contract::check_termination(&walked, &path).unwrap();
+    assert_eq!(read.warnings.len(), 1);
     assert!(
         !ordinary.iter().any(|w| w.id == "lower-termination-bound"),
         "{ordinary:?}"
     );
     assert_eq!(checked.warnings.len(), 1);
-    let warning = &checked.warnings[0];
+    let warning = &checked.warnings[0].error;
     assert_eq!(warning.id, "unbounded-render-rows");
     assert_eq!(warning.span.line, 5);
     assert!(warning.message.contains("`items`"), "{warning:?}");
     let capped = text.replace("in items", "in items.slice(0, 1)");
-    assert!(render_findings("separate-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
 fn expanded_copies_share_one_row_finding() {
-    let dir = std::env::temp_dir().join(format!("exact-expanded-rows-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let source = r#"component App
   state items: number[] = [1]
@@ -257,12 +270,11 @@ component Rows
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap();
     let checked = contract::check_termination(&plan, &path).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(checked.render_loops, 1);
     assert_eq!(checked.warnings.len(), 1);
-    assert_eq!(checked.warnings[0].span.line, 12);
+    assert_eq!(checked.warnings[0].error.span.line, 12);
     let capped = source.replace("in values", "in values.slice(0, 1)");
-    assert!(render_findings("expanded-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
@@ -304,7 +316,7 @@ fn replacement_growth_names_both_action_inputs() {
         "{warning:?}"
     );
     let capped = source.replace(".split(", ".slice(0, 1).split(");
-    assert!(render_findings("replacement-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
@@ -333,15 +345,39 @@ fn analysis_snapshot_limit_names_a_liftable_conditional() {
     );
 }
 
-fn render_findings(label: &str, source: &str) -> Vec<contract::CompileError> {
-    let dir = std::env::temp_dir().join(format!("exact-rows-{label}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn render_findings(source: &str) -> Vec<contract::CompileError> {
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap();
     let checked = contract::check_termination(&plan, &path).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
-    checked.warnings
+    checked.warnings.into_iter().map(|f| f.error).collect()
+}
+
+#[test]
+fn scalar_math_preserves_range_warnings() {
+    let findings = |count: &str| {
+        let source = render(
+            "  state n = 2",
+            &format!("    column\n      for i in range({count}) key=i\n        text i.toString()"),
+        );
+        render_findings(&source)
+            .into_iter()
+            .map(|w| (w.id, w.message))
+            .collect::<Vec<_>>()
+    };
+    let expected = [findings("100000"), findings("n")];
+    assert!(expected.iter().all(|warnings| !warnings.is_empty()));
+    for (large, dynamic) in [
+        ("sqrt(10000000000)", "sqrt(n)"),
+        ("cbrt(1000000000000000)", "cbrt(n)"),
+        ("pow(10, 5)", "pow(10, n)"),
+    ] {
+        assert_eq!([findings(large), findings(dynamic)], expected, "{dynamic}");
+    }
+    for small in ["atan2(n, 1)", "log(n)", "floor(exp(1))"] {
+        assert!(findings(small).is_empty(), "{small}");
+    }
 }
 
 #[test]
@@ -362,11 +398,11 @@ fn range_and_route_row_remedies_clear_their_findings() {
             route,
             "params(nav, \"id\")",
             "params(nav, \"id\").slice(0, 1)",
-            "slice(0, 1)",
+            "slice(0, 100)",
             "route parameter `id`",
         ),
     ] {
-        let warnings = render_findings(label, source);
+        let warnings = render_findings(source);
         let rows = warnings
             .iter()
             .find(|w| w.id == "unbounded-render-rows")
@@ -378,10 +414,7 @@ fn range_and_route_row_remedies_clear_their_findings() {
         assert!(!rows.message.contains("Declare a list maximum"), "{rows:?}");
         let fixed = source.replacen(target, edit, 1);
         assert_ne!(fixed, source);
-        assert!(
-            render_findings(label, &fixed).is_empty(),
-            "{label}: {fixed}"
-        );
+        assert!(render_findings(&fixed).is_empty(), "{label}: {fixed}");
     }
 }
 
@@ -399,7 +432,7 @@ component Home:
       for item, i in [4, 7] key=i:
         text item.toString()
 "#;
-    let warnings = render_findings("outlet-stack", source);
+    let warnings = render_findings(source);
     for line in [6, 10] {
         let finding = warnings
             .iter()
@@ -421,7 +454,7 @@ component App:
         for part, i in visit.url.split("/") key=i:
           text part
 "#;
-    let warnings = render_findings("capped-visits", capped);
+    let warnings = render_findings(capped);
     let rows: Vec<_> = warnings
         .iter()
         .filter(|w| w.id == "unbounded-render-rows")
@@ -432,40 +465,37 @@ component App:
     assert_eq!(url.span.line, 7);
     assert!(url.message.contains("URL or navigation state"), "{url:?}");
     let bounded_url = capped.replace("visit.url.split", "visit.url.slice(0, 8).split");
-    assert!(render_findings("capped-visits-and-urls", &bounded_url).is_empty());
+    assert!(render_findings(&bounded_url).is_empty());
 }
 
 #[test]
 fn length_guard_covers_only_its_true_arm() {
     let source = "component App\n  state items: number[] = [1]\n  view\n    column\n      if items.length <= 8\n        for item, i in items key=i\n          text item.toString()\n      else\n        for item, j in items key=j\n          text item.toString()\n";
-    let warnings = render_findings("guard", source);
+    let warnings = render_findings(source);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].id, "unbounded-render-rows");
     assert_eq!(warnings[0].span.line, 9);
     let capped = source.replace("j in items", "j in items.slice(0, 1)");
-    assert!(render_findings("guard-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
 fn constant_outer_loop_keeps_the_inner_region_obligation() {
     let source = "component App\n  state items: number[] = [1]\n  view\n    column\n      for item, i in [1] key=i\n        column\n          for other, j in items key=j\n            text (item + other).toString()\n";
-    let warnings = render_findings("inner", source);
+    let warnings = render_findings(source);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].id, "unbounded-render-rows");
     assert_eq!(warnings[0].span.line, 7);
     assert!(warnings[0].message.contains("Carried state `items`"));
     let capped = source.replace("in items", "in items.slice(0, 1)");
-    assert!(render_findings("inner-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
 fn entry_build_collapses_repeated_render_warnings_at_the_authored_loop() {
     use std::{fs, process::Command};
 
-    let directory = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("exact-entry-warning-site-{}", std::process::id()));
+    let directory = Folder::new();
     let app = directory.join("app");
     fs::create_dir_all(&app).unwrap();
     let fixture = r#"type Props = {
@@ -557,7 +587,6 @@ component Rows:
             assert_eq!(fs::read(&output).unwrap(), entry);
         }
     }
-    fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -590,4 +619,214 @@ fn hoisting_a_snapshot_limited_conditional_names_the_hidden_list_input() {
         before.contains("then rebuild: what the limit hid is reported next"),
         "{before}"
     );
+}
+
+#[test]
+fn verification_lists_each_cause_once_with_the_ones_an_edit_can_bound_first() {
+    let source = r#"routes nav:
+  home "/" Home
+source words() as shape string[]
+  url "https://words.example/list"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  resource list = words() as shape string[] else empty()
+  state notes: string[] = []
+  resource counted = words() as shape string[] else empty()
+  derive long = list.filter(word => word.length > 4)
+  action add:
+    notes = notes.concat(["x"])
+  view:
+    column:
+      for word, i in list key=i:
+        text word
+      for word, i in long key=i:
+        text word
+      for note, i in notes key=i:
+        text note
+      text `${counted.map(word => word.length).length}`
+      button "Add" press=add
+"#;
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let checked = contract::check_termination(&plan, &path).unwrap();
+    assert!(checked.warnings.len() > 10, "{}", checked.warnings.len());
+    let causes = checked.causes("app.contract", &dir);
+    let limits = checked.limits("app.contract", &dir);
+    let ([reply, state, counted], [visits]) = (causes.as_slice(), limits.as_slice()) else {
+        panic!("{causes:#?} {limits:#?}")
+    };
+    let stops = "On iOS, macOS, Android, Linux and Windows the page can stop updating";
+    // The outlet makes a list of these replies, one for each visit.
+    assert!(reply.starts_with(stops), "{reply}");
+    assert!(reply.contains(" The reply to `list`: "), "{reply}");
+    for place in [
+        "app.contract:13:3 derive `long`",
+        "app.contract:18:7 render loop",
+        "app.contract:20:7 render loop",
+    ] {
+        assert!(reply.contains(place), "{place}: {reply}");
+    }
+    // The compiler wrote the `flat()` that holds the outlet's visits.
+    assert!(!reply.contains("flat()"), "{reply}");
+    assert!(state.contains("State `notes`: "), "{state}");
+    assert!(state.contains("Item[256]"), "{state}");
+    assert!(counted.contains("The reply to `counted`: "), "{counted}");
+    assert!(visits.contains("retained navigation visits: "), "{visits}");
+    assert!(
+        visits.contains(" more. An `outlet` keeps every visit"),
+        "{visits}"
+    );
+}
+
+#[test]
+fn a_value_bound_to_an_action_that_a_component_receives_is_visited() {
+    let source = |bound: &str| {
+        format!(
+            r#"component App:
+  state notes: string[] = []
+  state said = ""
+  action tell(what: string):
+    said = what
+  action add:
+    notes = notes.concat(["x"])
+  view:
+    column:
+      text said
+      button "Add" press=add
+      Tools(fill=tell("cover"), name="One")
+      Tools(fill=tell({bound}), name="Two")
+component Tools(fill: action, name: string):
+  view:
+    button name press=fill
+"#
+        )
+    };
+    let check = |bound: &str| {
+        let plan = contract::compile(&source(bound)).unwrap();
+        let check = contract_lower::termination::Check::new(&plan);
+        let missed: Vec<_> = (check.coverage().rows())
+            .filter(|(_, visited, expected)| visited != expected)
+            .collect();
+        let expected = plan.component_use_actions.iter().map(|a| a.curried.len);
+        assert_eq!(expected.sum::<u32>(), 2, "the plan binds both values");
+        assert_eq!(missed, [], "{bound}");
+        let found = warnings(&plan).into_iter();
+        found
+            .filter(|w| w.message.contains("action `tell`"))
+            .count()
+    };
+    assert_eq!(check("\"all\""), 0);
+    assert_eq!(check("notes.map(n => n).join(\" \")"), 1);
+}
+
+/// What `exact verify` gets for `source`: the causes the author can settle, and the limits of
+/// the analysis.
+fn causes_and_limits(label: &str, source: &str) -> (Vec<String>, Vec<String>) {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{label}: {e}"));
+    let checked = contract::check_termination(&plan, &path).unwrap();
+    let of = |list: fn(&contract::Termination, &str, &std::path::Path) -> Vec<String>| {
+        list(&checked, "app.contract", &dir)
+    };
+    (
+        of(contract::Termination::causes),
+        of(contract::Termination::limits),
+    )
+}
+
+fn routed_app(rows: &str, own: &str) -> String {
+    format!(
+        r#"routes nav:
+{rows}  item "/item/:id" Item
+source words(id: string) as shape string[8]
+  url "https://words.example/{{id}}"
+component App:
+{own}      outlet
+component Home:
+  view:
+    column:
+      h1 "Home"
+component Saved:
+  view:
+    h1 "Saved"
+component Item(id: string):
+  resource list = words(id) as shape string[8] else empty()
+  state said = ""
+  action count:
+    said = `${{list.length}}`
+  view:
+    column:
+      h1 `Item ${{id}}`
+      for word, i in list key=i:
+        text word
+      button "Count" press=count
+      text said
+"#
+    )
+}
+
+const PLAIN: &str = "  home \"/\" Home\n  saved \"/saved\" Saved\n";
+const TABS: &str = "  tab home \"/\" Home\n  tab saved \"/saved\" Saved\n";
+const VIEW: &str = "  view:\n    column:\n";
+
+#[test]
+fn the_visits_of_an_outlet_alone_are_a_limit_of_the_analysis() {
+    let length = "  derive depth = stack(nav).length\n  derive last = stack(nav).slice(-3).map(v => v.name).join(\" \")\n  view:\n    column:\n      text `${depth} ${last}`\n";
+    for (label, rows, own) in [
+        ("plain", PLAIN, VIEW),
+        ("tabs", TABS, VIEW),
+        ("read", PLAIN, length),
+    ] {
+        let (causes, limits) = causes_and_limits(label, &routed_app(rows, own));
+        assert_eq!(causes, [""; 0], "{label}");
+        let [visits] = limits.as_slice() else {
+            panic!("{label}: {limits:#?}")
+        };
+        assert!(
+            visits.contains("The number of retained navigation visits: nothing limits"),
+            "{visits}"
+        );
+        assert!(visits.ends_with(" An `outlet` keeps every visit and takes no limit. No edit of the app bounds their number."), "{visits}");
+    }
+}
+
+#[test]
+fn visits_that_the_app_walks_itself_stay_for_the_author_to_limit() {
+    let walks = "  view:\n    column:\n      for v in stack(nav) key=v.id:\n        text v.name\n";
+    let tabs = "  view:\n    column:\n      for t in nav.tabs key=t.name:\n        for v in t.stack key=v.id:\n          text v.name\n";
+    let derived = "  derive trail = stack(nav).map(v => v.name).join(\" \")\n  view:\n    column:\n      text trail\n";
+    for (label, rows, own) in [
+        ("walks", PLAIN, walks),
+        ("walked-tabs", TABS, tabs),
+        ("derived", PLAIN, derived),
+    ] {
+        let (causes, limits) = causes_and_limits(label, &routed_app(rows, own));
+        assert_eq!(limits, [""; 0], "{label}");
+        let [visits] = causes.as_slice() else {
+            panic!("{label}: {causes:#?}")
+        };
+        assert!(
+            visits.contains("cap it, for example `stack(nav).slice(-20)`"),
+            "{visits}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_bound_beside_an_outlet_stays_for_the_author() {
+    let url = "      for part, i in top(nav).url.split(\"/\") key=i:\n        text part\n";
+    let own = format!("{VIEW}{url}");
+    let (causes, limits) = causes_and_limits("url", &routed_app(TABS, &own));
+    assert!(
+        matches!(&causes[..], [url] if url.contains("URL")),
+        "{causes:#?}"
+    );
+    assert_eq!(limits.len(), 1, "{limits:#?}");
 }

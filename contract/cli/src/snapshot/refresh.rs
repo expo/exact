@@ -1,5 +1,5 @@
 //! The refresh uses the data seam's source types, without a render resource.
-use super::{compile_entries, Entry};
+use super::{compile_entries, timeline::is_value, Entry};
 use crate::{BakeError, DataSource, Manifest};
 use exact_data_seam::{Answer, DataError, Store};
 use exact_plan::{builder::PlanBuilder, Plan, TypeKind, TypesId, Value};
@@ -21,6 +21,13 @@ pub fn entries(app: &Path) -> Result<BTreeMap<String, Entry>, String> {
 /// Epoch zero is the bake's unknown date, as on the app's data seam.
 pub fn check_refreshes(
     entries: &BTreeMap<String, Entry>,
+    data: &mut impl DataSource,
+) -> Result<(), String> {
+    check_each(entries, data)
+}
+
+fn check_each<'a>(
+    entries: impl IntoIterator<Item = (&'a String, &'a Entry)>,
     data: &mut impl DataSource,
 ) -> Result<(), String> {
     for (kind, entry) in entries {
@@ -86,13 +93,23 @@ pub fn bake_app_with_warnings(
     data: impl DataSource,
     mut refresh_data: impl DataSource,
 ) -> Result<(Plan, Vec<String>), BakeError> {
-    check_refreshes(entries, &mut refresh_data).map_err(|message| BakeError::Lint {
+    // The app itself answers a `refresh` that names a value of its root component.
+    let answered: BTreeMap<_, _> = entries
+        .iter()
+        .filter(|(_, entry)| !names_value(&plan, entry))
+        .collect();
+    check_each(answered, &mut refresh_data).map_err(|message| BakeError::Lint {
         id: "snapshot-refresh",
         message,
         site: None,
     })?;
     drop(refresh_data);
     crate::bake_with_warnings(plan, data)
+}
+
+pub(crate) fn names_value(app: &Plan, entry: &Entry) -> bool {
+    let refresh = entry.plan.snapshot_refresh;
+    refresh.is_some_and(|id| is_value(app, entry.plan.str(entry.plan.source(id).name)))
 }
 
 fn mismatch(plan: &Plan, ty: TypesId, value: &Value, at: &str) -> Option<String> {
@@ -167,6 +184,81 @@ fn mismatch(plan: &Plan, ty: TypesId, value: &Value, at: &str) -> Option<String>
     }
 }
 
+/// Copy app sources (optionally restricted to `only`) and named records from `extra` into `base`,
+/// preserving `base`'s existing source declarations and checking that any shared source agrees in
+/// parameter and result shape.
+pub(crate) fn merge_app_sources(
+    base: Plan,
+    extra: &Plan,
+    only: Option<&[&str]>,
+    include_records: bool,
+) -> Result<Plan, String> {
+    let mut builder = PlanBuilder::from_plan(base.clone());
+    let mut signatures = BTreeMap::new();
+    for source in &base.sources {
+        signatures.insert(base.str(source.name).to_string(), signature(&base, source));
+    }
+    let mut changed = false;
+    for source in &extra.sources {
+        let name = extra.str(source.name);
+        if exact_plan::runner_owned_source(name)
+            || extra.module_named(name).is_some()
+            || extra.fetch_named(name).is_some()
+        {
+            continue;
+        }
+        if let Some(only) = only {
+            if !only.contains(&name) {
+                continue;
+            }
+        }
+        let wanted = signature(extra, source);
+        if let Some(existing) = signatures.get(name) {
+            if existing != &wanted {
+                return Err(format!(
+                    "source `{name}` has different signatures across Contract entries; make its parameters and result agree"
+                ));
+            }
+            continue;
+        }
+        signatures.insert(name.into(), wanted);
+        let params: Vec<_> = source
+            .params
+            .iter()
+            .map(|id| copy_type(&mut builder, extra, extra.source_param(id).ty))
+            .collect();
+        let result = copy_type(&mut builder, extra, source.ty);
+        builder.source(name, &params, result);
+        changed = true;
+    }
+    if include_records {
+        let existing_records: std::collections::BTreeSet<&str> = base
+            .types
+            .iter()
+            .filter(|row| row.kind == TypeKind::Record)
+            .map(|row| base.str(row.name))
+            .filter(|name| !name.is_empty())
+            .collect();
+        for (i, row) in extra.types.iter().enumerate() {
+            if row.kind != TypeKind::Record {
+                continue;
+            }
+            let name = extra.str(row.name);
+            if name.is_empty() || existing_records.contains(name) {
+                continue;
+            }
+            copy_type(&mut builder, extra, TypesId(i as u32));
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(base);
+    }
+    builder
+        .finish()
+        .map_err(|e| format!("invalid merged source contract: {e:?}"))
+}
+
 /// The combined data contract for tooling such as TypeScript declarations.
 /// This copy is not the app's shipped render plan.
 pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Plan, String> {
@@ -180,6 +272,9 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
         let Some(refresh) = from.snapshot_refresh else {
             continue;
         };
+        if names_value(plan, entry) {
+            continue;
+        }
         let source = from.source(refresh);
         let name = from.str(source.name);
         let wanted = signature(from, source);
@@ -203,23 +298,25 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
         .map_err(|e| format!("invalid entry source contract: {e:?}"))
 }
 
+/// A type as text, equal for the same type of two plans.
+pub(super) fn shape(plan: &Plan, id: TypesId) -> String {
+    let ty = plan.type_(id);
+    format!(
+        "{:?}({})[{}]",
+        ty.kind,
+        ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
+        ty.fields
+            .iter()
+            .map(|id| {
+                let f = plan.field(id);
+                format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
 fn signature(plan: &Plan, source: &exact_plan::SourcesRow) -> String {
-    fn shape(plan: &Plan, id: TypesId) -> String {
-        let ty = plan.type_(id);
-        format!(
-            "{:?}({})[{}]",
-            ty.kind,
-            ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
-            ty.fields
-                .iter()
-                .map(|id| {
-                    let f = plan.field(id);
-                    format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        )
-    }
     format!(
         "({})->{}",
         source

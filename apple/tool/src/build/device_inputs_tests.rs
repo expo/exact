@@ -903,12 +903,19 @@ fn artifact(messages: &str) -> (Vec<u8>, bool) {
 #[cfg(target_os = "macos")]
 fn mac_archive_survives_a_change_of_launcher_but_tracks_include_paths() {
     let probe = Probe::new("mac-launcher");
+    let bytes = catalogue::DeviceWrapper::read(&super::root()).unwrap();
+    let wrapper = catalogue::DeviceWrapper::publish(&probe.root.0, &probe.target, &bytes).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let links = app.path().join("core-links.rs");
+    fs::write(&links, "file!()").unwrap();
     fs::write(
         &probe.source,
         r#"#[no_mangle]
 pub extern "C" fn sdk() -> *const u8 { option_env!("SDKROOT").unwrap_or("no-sdk").as_ptr() }
 #[no_mangle]
 pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-includes").as_ptr() }
+#[no_mangle]
+pub extern "C" fn links() -> *const u8 { include!(env!("EXACT_CORE_LINKS")).as_ptr() }
 "#,
     )
     .unwrap();
@@ -920,7 +927,7 @@ pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-inclu
     let build = |outer: bool, includes: Option<&str>| {
         let mut args = rust_archive_in(host, probe.target.to_str().unwrap(), "probe");
         args.extend(strings(&["--offline", "--message-format=json"]));
-        let cargo = catalogue::archive_command(&mut args, &probe.wrapper, "mac").unwrap();
+        let cargo = catalogue::archive_command(&mut args, &wrapper, "mac").unwrap();
         let mut command = if outer {
             let mut parent = std::process::Command::new("xcrun");
             parent
@@ -934,13 +941,17 @@ pub extern "C" fn path() -> *const u8 { option_env!("CPATH").unwrap_or("no-inclu
         } else {
             cargo
         };
+        command.env("EXACT_CORE_LINKS", &links);
         command.env_remove("SDKROOT").env_remove("CPATH");
         if let Some(includes) = includes {
             command.env("CPATH", includes);
         }
         artifact(&catalogue::run_recipe_command(&probe.root.0, command, "cargo", &args).unwrap())
     };
-    assert!(!build(false, None).1);
+    let (archive, fresh) = build(false, None);
+    assert!(!fresh);
+    assert!(!holds(&archive, links.to_str().unwrap()));
+    assert!(holds(&archive, "exact3/generated/core-links.rs"));
     assert!(build(true, None).1, "launcher changed the archive inputs");
     assert!(build(false, None).1);
     let custom = "/chosen/include";
@@ -1074,21 +1085,54 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     let target = catalogue::target(true);
     let command = origin_product::command(
         &out.work,
-        target,
+        (target, true),
         ("rust", "shown"),
         (
             false,
             crate::selection::OriginArchive {
+                kept_mutations: false,
+                widget_values: false,
+                markdown_runs: false,
+                list_pins: false,
+                list_selection: false,
+                list_primary: false,
+                geometry: false,
                 collection: crate::selection::OriginCollection::Flat,
-                paged_code: false,
+                localized: false,
+                bundle_version: false,
+                update_refusals: false,
+                wall_clock: false,
+                page: false,
+                frame_counts: false,
+                root_settings: false,
+                code: Default::default(),
+                system_spacing: false,
+                text_language: false,
+                box_edges: false,
+                scroll_clip: false,
+                hover_look: false,
+                focus_look: false,
+                scroll_zoom: false,
+                image_fade: false,
+                inset_clip: false,
+                button_subtitles: false,
+                text_size_limit: false,
+                text_line_ink: false,
+                conditional_pan: false,
+                slider_limits: false,
+                keyboard_context: false,
+                shared_labels: false,
+                suggestions: false,
             },
-            false,
+            &Default::default(),
         ),
     )
     .unwrap();
+    // A development build can always pan.
+    let name = "rust-origin-development-conditional-pan";
     let origin = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
-        .map_or(out.work.join("rust-origin"), |target| {
-            PathBuf::from(target).join("rust-origin")
+        .map_or(out.work.join(name), |target| {
+            PathBuf::from(target).join(name)
         });
     assert!(command
         .0
@@ -1182,62 +1226,8 @@ fn outliner_functions(prefix: &str, salt: u64) -> String {
     src
 }
 
-#[test]
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn macos_release_outliner_emits_outlined_functions_in_staticlib() {
-    let probe = Probe::new("macos-outliner-codegen");
-    fs::write(&probe.source, outliner_functions("probe", 0)).unwrap();
-
-    let bytes = catalogue::DeviceWrapper::read(&super::root()).unwrap();
-    let wrapper = catalogue::DeviceWrapper::publish(&probe.root.0, &probe.target, &bytes).unwrap();
-    let compile = |outline: bool, suffix: &str| {
-        let dir = probe.target.join(suffix);
-        let target = "aarch64-apple-darwin";
-        let mut args = rust_archive_in(target, dir.to_str().unwrap(), "probe");
-        args.extend(strings(&[
-            "--offline",
-            "--message-format=json",
-            "--config",
-            // Model optimized library code outside the device speed profile.
-            "profile.release.opt-level=2",
-        ]));
-        let mut flags = macos_release_flags(target, false).to_vec();
-        if !outline {
-            flags.retain(|flag| !flag.contains("machine-outliner"));
-        }
-        push_rustflags(&mut args, &flags);
-        let cargo = catalogue::archive_command(&mut args, &wrapper, suffix).unwrap();
-        let output = catalogue::run_recipe_command(&probe.root.0, cargo, "cargo", &args).unwrap();
-        let path = core_product::artifact_archive(&output, "probe").unwrap();
-        let path = path.to_str().unwrap();
-        let text: usize = run("size", &strings(&["-m", path]))
-            .unwrap()
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("Section (__TEXT, __text):"))
-            .map(|rest| rest.trim().parse::<usize>().unwrap())
-            .sum();
-        assert!(text > 0, "no __text section in {path}");
-        // The SDK's nm need not understand the Rust toolchain's embedded bitcode.
-        let outlined_syms = run("nm", &strings(&["--no-llvm-bc", "-j", path]))
-            .unwrap()
-            .lines()
-            .filter(|symbol| symbol.starts_with("_OUTLINED_FUNCTION_"))
-            .count();
-        (text, outlined_syms)
-    };
-
-    let (outlined_text, outlined_syms) = compile(true, "outlined");
-    let (baseline_text, baseline_syms) = compile(false, "baseline");
-    assert!(
-        outlined_syms > baseline_syms,
-        "expected AArch64 machine outliner to emit outlined helpers (outlined={outlined_syms}, baseline={baseline_syms})"
-    );
-    assert!(
-        outlined_text < baseline_text,
-        "expected AArch64 machine outliner to shrink __text (outlined={outlined_text}, baseline={baseline_text})"
-    );
-}
-
+// Keep the outliner-protection wrapper check explicit even though shipping
+// recipes keep only `mergefunc` and drop forced outlining (`LLP 1258.002` D3).
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn macos_release_outliner_exempts_speed_crates() {
@@ -1280,7 +1270,13 @@ fn macos_release_outliner_exempts_speed_crates() {
         let target = "aarch64-apple-darwin";
         let mut args = rust_archive_in(target, dir.to_str().unwrap(), "probe");
         args.extend(strings(&["--offline", "--message-format=json"]));
-        push_rustflags(&mut args, macos_release_flags(target, false));
+        push_rustflags(
+            &mut args,
+            &[
+                "-Cllvm-args=-enable-machine-outliner=always",
+                "-Cllvm-args=-machine-outliner-reruns=2",
+            ],
+        );
         let cargo = catalogue::archive_command(&mut args, wrapper, suffix).unwrap();
         let output = catalogue::run_recipe_command(root, cargo, "cargo", &args).unwrap();
         let path = core_product::artifact_archive(&output, "probe").unwrap();

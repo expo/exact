@@ -21,11 +21,17 @@ makes a parameterized route's pages at build time only from a `pages=` list.
 ## Serving
 
 `exact --static-web build . --out dist` (or `exact build web --out dist`) writes the site to
-`dist/`, and `exact dev` serves it locally on loopback with live reload. From a checkout,
-`exact --static-web build . --out dist --json > dist.json` followed by
+`dist/`. `exact build web --plan` reports source errors without writing the site, and
+`exact dev` serves it locally on loopback with live reload. From a checkout,
+either command with `--json > dist.json` followed by
 `bun web/serve/serve.mjs --publication dist` serves the built publication with its recorded
-per-document Content Security Policy (see `web/AUTHORING.md`). Configure static hosts to serve
-`404.html` with HTTP status 404 for unknown paths.
+per-document Content Security Policy (see `web/AUTHORING.md`). Add
+`--page-data https://example.com`, with the origin visitors open, to send the JSON a page asks for
+first in the page itself, where that JSON is the same for every visitor who isn't signed in. Configure static hosts to serve
+`404.html` with HTTP status 404 for unknown paths. An address with a parameter, such as `/entries/one`,
+also needs a rewrite to the document that `routes.json` names for its pattern. A plain file server
+such as `python3 -m http.server` answers it with 404. See
+[routes with parameters](https://github.com/expo/exact/blob/main/web/AUTHORING.md#routes-with-parameters).
 
 ## The markup
 
@@ -37,8 +43,17 @@ aria-labelledby` (a region), `h1`–`h6`, `table` with `caption`, `th scope` and
 role. A field's label is a `text id=` the field names with `aria-labelledby`.
 For an inline link in a `text` paragraph, put `href` on the `text` run.
 Inspect the built HTML directly under `dist/`.
-An analytics script or site-wide JSON-LD goes in `app.json`'s `host.web.head`, which every
-page's `<head>` carries (see `web/AUTHORING.md`).
+
+For verification, feeds, analytics and JSON-LD, put one tag per entry in
+`app.json` under `host.web.head`. Every web page gets the entries in order.
+Use `{"meta":{"name":"google-site-verification","content":"abc"}}` for verification.
+Give a JSON-LD script its object as `text`. For analytics requests, add the receiving
+origin to `host.web.csp.connect-src`. On server-driven screens, omit `host.web.csp`
+and keep only metadata, discovery links and scripts from `assets/` files in `host.web.head`.
+See [the complete example](../../APP-JSON.md#add-tags-to-every-page).
+To count `utm_source` and the like, send
+`performance.getEntriesByType("navigation")[0].name` as the address of the first page view.
+`location` loses such parameters when the page's router starts.
 
 ## A setting
 
@@ -62,4 +77,6 @@ build makes `exact test`, `exact dev`, and `exact build web` rebuild.
 it `path("planet", id) + "#details"`, or `link href="#details"` on that page;
 `fragment(top(nav))` reads it, and a test opens there with `at "/planet/7#details"`. A query
 follows the path: `` path("home") + `?q=${encodeURIComponent(v)}` `` (raw, `A&B` reads back
-`A`), read with `searchParam(top(nav), "q")`.
+`A`), read with `searchParam(top(nav), "q")`. Or declare it on the route:
+`home "/" ?q: string = ""`. The router takes any other parameter out of the address, so a web
+module does not find it in `location.search`.

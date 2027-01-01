@@ -4,7 +4,9 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
-use crate::{err, LowerError, Lowerer};
+use crate::components_slots;
+use crate::scroll_bounds::Parents;
+use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_plan::{
     ActionsId, ActionsRange, ArgsRange, ArmsId, ComponentDefsId, ComponentSlotsRow,
@@ -17,12 +19,99 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use crate::components_admit::{prepare, AdmissionWork};
 pub(crate) use crate::components_admit::{prepare_with_expanded_tier, Prepared};
 
+pub(super) const DIRECTION: &str = "$shortcutDirection";
+
+pub(super) fn directed_children<'a, 's>(
+    node: &'a Node,
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+) -> Option<&'a [Node]> {
+    let (Node::Element {
+        attrs, children, ..
+    }
+    | Node::WithStyle {
+        attrs,
+        body: children,
+        ..
+    }) = node
+    else {
+        return None;
+    };
+    let direction = |a: &Attr| a.name == "direction";
+    (attrs.iter().any(direction)
+        || attrs.iter().any(|a| a.name == "class")
+            && crate::class::rows(attrs, style, &[])
+                .ok()
+                .flatten()
+                .is_some_and(|(_, rows)| rows.iter().any(direction)))
+    .then_some(children)
+}
+
+/// A shared body needs the caller's direction only on paths from a
+/// direction declaration to a directional shortcut or its label.
+fn directional_calls<'a, 's>(
+    components: &'a [Component],
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+) -> BTreeSet<&'a str> {
+    let mut under = BTreeSet::new();
+    let mut readers = BTreeSet::new();
+    let mut edges = Vec::new();
+    for c in components {
+        let name = c.name.as_str();
+        for node in Node::walk(&c.view) {
+            if let Node::Use { name: child, .. } = node {
+                edges.push((name, child.as_str()));
+            }
+            if let Some(children) = directed_children(node, style) {
+                under.extend(Node::walk(children).filter_map(|n| match n {
+                    Node::Use { name, .. } => Some(name.as_str()),
+                    _ => None,
+                }));
+            }
+            if let Node::Element { attrs, .. } = node {
+                if attrs.iter().any(|a| {
+                    a.name == "aria-keyshortcuts" && a.value.walk().any(directional_literal)
+                }) {
+                    readers.insert(name);
+                }
+            }
+            if node.exprs().flat_map(Expr::walk).any(|e| matches!(e, Expr::Call(f, args, _) if f == "formatShortcut" && args.iter().any(directional_literal))) {
+                readers.insert(name);
+            }
+        }
+    }
+    loop {
+        let before = (under.len(), readers.len());
+        for &(caller, child) in &edges {
+            if under.contains(caller) {
+                under.insert(child);
+            }
+            if readers.contains(child) {
+                readers.insert(caller);
+            }
+        }
+        if before == (under.len(), readers.len()) {
+            break;
+        }
+    }
+    under.retain(|name| readers.contains(name));
+    under
+}
+
+fn directional_literal(expr: &Expr) -> bool {
+    matches!(expr, Expr::Str(text, _) if text.split_whitespace().any(|key| crate::menus::opposite(key).is_some()))
+}
+
 /// Context key distinguishing compiled-once lowering variants of one component
 /// (`LLP 1243.002` D4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub(crate) struct ContextKey {
     pub(crate) popover_child: bool,
     pub(crate) a11y_merged: bool,
+    /// The `with style` rows around the call ([`crate::components_styles`]), 0 for none.
+    pub(crate) style: u32,
+    /// The call is among the runs of a paragraph.
+    pub(crate) in_text: bool,
+    pub(crate) sectioned: bool,
 }
 
 /// A helper can put the same call under a popover and an ordinary parent.
@@ -30,17 +119,22 @@ pub(crate) struct ContextKey {
 pub(crate) type SiteContexts = BTreeMap<(String, Span, bool), ContextKey>;
 
 impl ContextKey {
-    pub(crate) fn suffix(self) -> &'static str {
-        match (self.popover_child, self.a11y_merged) {
-            (false, false) => "",
-            (true, false) => "$pop",
-            (false, true) => "$a11y",
-            (true, true) => "$pop$a11y",
-        }
-    }
-
     pub(crate) fn def_name(self, base: &str) -> String {
-        format!("{base}{}", self.suffix())
+        let mut name = base.to_owned();
+        for (set, suffix) in [
+            (self.popover_child, "$pop"),
+            (self.a11y_merged, "$a11y"),
+            (self.in_text, "$text"),
+            (self.sectioned, "$sections"),
+        ] {
+            if set {
+                name += suffix;
+            }
+        }
+        if self.style != 0 {
+            name += &format!("$style{}", self.style);
+        }
+        name
     }
 }
 
@@ -51,6 +145,8 @@ pub(crate) struct CompiledDef<'a> {
     pub(crate) arm: ArmsId,
     pub(crate) instance: u32,
     pub(crate) context: ContextKey,
+    group: Option<DerivesId>,
+    direction: Option<DerivesId>,
     props: Vec<Option<DerivesId>>,
     /// Action placeholders in the same order as the value inputs.
     action_props: Vec<Option<ActionsId>>,
@@ -98,14 +194,46 @@ impl<'a> Mappings<'a> {
 pub(crate) struct Compiled<'a> {
     pub(crate) defs: BTreeMap<(String, ContextKey), CompiledDef<'a>>,
     pub(crate) site_contexts: SiteContexts,
+    pub(crate) styled: crate::components_styles::Styled<'a>,
+    /// Known answers of [`Lowerer::fill_parents`].
+    pub(crate) fill_parents: BTreeMap<(String, Parents), Parents>,
     pub(crate) active_component: usize,
+    /// Prop derives whose compiled representation is the tab name.
+    tab_names: BTreeSet<u32>,
     pub(crate) active_props: Vec<Option<DerivesId>>,
     pub(crate) active_action_prop_types: BTreeMap<usize, usize>,
     pub(crate) active_instance: Option<u32>,
     /// The declaration being lowered, `None` for the root: a queued choice compiles in it.
     pub(crate) active_def: Option<ComponentDefsId>,
+    pub(crate) sectioned_fill: bool,
     /// Each lowered declaration's name tables, for choices compiled after it.
     mappings: BTreeMap<u32, Mappings<'a>>,
+}
+
+impl<'a> Compiled<'a> {
+    pub(crate) fn tab_name_prop(
+        &self,
+        obj: &Expr,
+        scope: &contract_types::Scope,
+    ) -> Option<DerivesId> {
+        if self.tab_names.is_empty() {
+            return None;
+        }
+        let Expr::Ident(name, _) = obj else {
+            return None;
+        };
+        let (Ref::Prop(i), _) = scope.lookup(name)? else {
+            return None;
+        };
+        let id = self.active_props.get(i as usize).copied().flatten()?;
+        self.tab_names.contains(&id.0).then_some(id)
+    }
+
+    /// The view of the shared component `name`.
+    pub(crate) fn view(&self, name: &str) -> Option<&'a [Node]> {
+        let def = self.defs.iter().find(|((shared, _), _)| shared == name);
+        def.map(|(_, def)| def.component.view.as_slice())
+    }
 }
 
 fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
@@ -122,7 +250,21 @@ fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Ve
     }
 }
 
-pub(crate) fn reads_resource(c: &Component, expr: &Expr) -> bool {
+/// Whether the view or a derive of `c` reads `name` from outside `c`.
+pub(crate) fn reads_outer(c: &Component, name: &str) -> bool {
+    if c.declares(name) {
+        return false;
+    }
+    let mut names = BTreeSet::new();
+    view_reads(&c.view, true, &mut names, &mut Vec::new());
+    for derive in &c.derives {
+        expr_reads(&derive.expr, &mut names, &mut Vec::new());
+    }
+    names.contains(name)
+}
+
+/// Whether `expr` reads a resource of `c`, which its caller lacks.
+pub(crate) fn reads_own_resource(c: &Component, expr: &Expr) -> bool {
     if c.resources.is_empty() {
         return false;
     }
@@ -131,54 +273,122 @@ pub(crate) fn reads_resource(c: &Component, expr: &Expr) -> bool {
     c.resources.iter().any(|r| names.contains(r.name.as_str()))
 }
 
+/// Whether `name` is the root's for a device fact that another component reads.
+fn is_hoisted(name: &str) -> bool {
+    name.find('@').is_some_and(|at| at > 0)
+}
+
+/// The page's router by the name that no component can declare, and by its own if `plain`.
+pub(crate) fn router_names(name: &str, at: Ref, plain: bool) -> Vec<(String, Ref, Ty)> {
+    let page = contract_syntax::inline::page_router(name);
+    let names = [Some(page), plain.then(|| name.to_owned())];
+    let router = |name| (name, at, Ty::Record("Router".into()));
+    names.into_iter().flatten().map(router).collect()
+}
+
+/// The router's name in `types`, if the component `c` reads the page's router by it.
+pub(crate) fn router_read<'t>(types: &'t contract_types::Types, c: &Component) -> Option<&'t str> {
+    let routed = types.shapes.reads_router(&c.name);
+    let router = types.shapes.route_slot.as_deref().filter(|_| routed)?;
+    (!c.declares(router)).then_some(router)
+}
+
 /// Match the prop indices assigned by `component_scope`.
 pub(crate) fn component_inputs(c: &Component) -> impl Iterator<Item = &contract_syntax::Param> {
     c.props.iter().chain(&c.injects)
 }
 
-pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
+fn view_reads<'a>(
+    nodes: &'a [Node],
+    web_target: bool,
+    names: &mut BTreeSet<&'a str>,
+    bound: &mut Vec<&'a str>,
+) {
+    for node in nodes {
+        if let Node::Each { list, key, .. } = node {
+            expr_reads(list, names, bound);
+            let start = bound.len();
+            if let Some((_, binds)) = node.scoped_child_lists().next() {
+                bound.extend(binds.iter());
+            }
+            expr_reads(key, names, bound);
+            bound.truncate(start);
+        } else if let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } = node
+        {
+            for value in positional.iter().chain(
+                attrs
+                    .iter()
+                    .filter(|a| web_target || !crate::dataset::custom(tag, &a.name))
+                    .flat_map(contract_syntax::inline::attribute_values),
+            ) {
+                expr_reads(value, names, bound);
+            }
+        } else {
+            for value in node.exprs() {
+                expr_reads(value, names, bound);
+            }
+        }
+        for (children, binds) in node.scoped_child_lists() {
+            let start = bound.len();
+            bound.extend(binds.iter());
+            view_reads(children, web_target, names, bound);
+            bound.truncate(start);
+        }
+    }
+}
+
+pub(crate) fn component_reads(
+    component: &Component,
+    web_target: bool,
+) -> (BTreeSet<&str>, Vec<usize>) {
     if component.props.is_empty() && component.injects.is_empty() && component.derives.is_empty() {
         return Default::default();
     }
-    fn view<'a>(nodes: &'a [Node], names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
-        for node in nodes {
-            if let Node::Each { list, key, .. } = node {
-                expr_reads(list, names, bound);
-                let start = bound.len();
-                if let Some((_, binds)) = node.scoped_child_lists().next() {
-                    bound.extend(binds.iter());
-                }
-                expr_reads(key, names, bound);
-                bound.truncate(start);
-            } else if let Node::Element {
-                positional, attrs, ..
-            } = node
-            {
-                for value in positional.iter().chain(
-                    attrs
-                        .iter()
-                        .flat_map(contract_syntax::inline::attribute_values),
-                ) {
-                    expr_reads(value, names, bound);
-                }
-            } else {
-                for value in node.exprs() {
-                    expr_reads(value, names, bound);
-                }
-            }
-            for (children, binds) in node.scoped_child_lists() {
-                let start = bound.len();
-                bound.extend(binds.iter());
-                view(children, names, bound);
-                bound.truncate(start);
-            }
-        }
-    }
     let (mut names, mut bound) = (BTreeSet::new(), Vec::new());
-    view(&component.view, &mut names, &mut bound);
-    crate::components_frames::extra_framed_reads(component, &mut names);
+    view_reads(&component.view, web_target, &mut names, &mut bound);
+    crate::components_frames::extra_framed_reads(component, web_target, &mut names);
     let order = derive_order(component, &mut names);
     (names, order)
+}
+
+// A shared call otherwise captures the stack even when the body only names its tab.
+// Treat a forwarded record or an unexamined source of reads as a whole-record use.
+fn only_tab_name(c: &Component, prop: &str) -> bool {
+    if !c.resources.is_empty() || !c.mutations.is_empty() || !c.tasks.is_empty() {
+        return false;
+    }
+    let reads_name = |expr: &Expr| {
+        let mut nodes = expr.walk();
+        while let Some(node) = nodes.next() {
+            match node {
+                Expr::Member(base, field, _)
+                    if field == "name"
+                        && matches!(&**base, Expr::Ident(name, _) if name == prop) =>
+                {
+                    nodes.next();
+                }
+                Expr::Ident(name, _) if name == prop => return false,
+                _ => {}
+            }
+        }
+        true
+    };
+    let mut blocks: Vec<_> = c.actions.iter().map(|a| a.body.as_slice()).collect();
+    while let Some(block) = blocks.pop() {
+        for stmt in block {
+            if !stmt.exprs().all(reads_name) {
+                return false;
+            }
+            blocks.extend(stmt.blocks());
+        }
+    }
+    c.bindings().all(|b| reads_name(&b.expr))
+        && Node::walk(&c.view).flat_map(Node::exprs).all(reads_name)
 }
 
 fn derive_order<'a>(c: &'a Component, reads: &mut BTreeSet<&'a str>) -> Vec<usize> {
@@ -229,6 +439,8 @@ impl<'a> Lowerer<'a> {
         defs: &BTreeMap<(String, ContextKey), ()>,
         site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
+        owners: &[contract_syntax::Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -238,6 +450,17 @@ impl<'a> Lowerer<'a> {
             .skip(1)
             .map(|(ci, c)| (c.name.as_str(), (ci, c)))
             .collect();
+        let directional = if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
+            directional_calls(called_comps, &|name| {
+                self.styles.get(name).map(Vec::as_slice)
+            })
+        } else {
+            BTreeSet::new()
+        };
+        let grouped =
+            crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
+        let styled = self.styled_defs(&comp_by_name, defs, owners, keyed)?;
+        let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
             let Some(&(ci, c)) = comp_by_name.get(name.as_str()) else {
@@ -256,7 +479,7 @@ impl<'a> Lowerer<'a> {
                 root
             });
             let start = self.b.plan().derives.len() as u32;
-            let (read, derives) = component_reads(c);
+            let (read, derives) = component_reads(c, self.cx.web_target);
             let mut props = Vec::with_capacity(ct.props.len());
             let def_name = context.def_name(&c.name);
             for (pi, p) in component_inputs(c).enumerate() {
@@ -264,15 +487,43 @@ impl<'a> Lowerer<'a> {
                 let id = if !matches!(pty, contract_types::Ty::Action(_))
                     && read.contains(p.name.as_str())
                 {
-                    let ty = self.ty_id(pty)?;
-                    let id = self.b.derive(&format!("{def_name}::{}", p.name), ty, unit);
+                    let name_only = self.file.routes.is_some()
+                        && matches!(pty, Ty::Record(t) if t == "Tab")
+                        && only_tab_name(c, &p.name);
+                    let ty = self.ty_id(if name_only { &Ty::String } else { pty })?;
+                    let prop = format!("{def_name}::{}", p.name);
+                    let id = self.b.derive(&prop, ty, unit);
+                    if name_only {
+                        self.components.tab_names.insert(id.0);
+                    }
                     self.b.set_derive_unsettled(id, Some(arm));
+                    self.derive_site(prop, p.span, instance);
                     Some(id)
                 } else {
                     None
                 };
                 props.push(id);
             }
+            let group = if grouped.contains(name.as_str()) {
+                let ty = self.ty_id(&Ty::Bool)?;
+                let group = format!("{def_name}::{}", fieldset::GROUP);
+                let id = self.b.derive(&group, ty, unit);
+                self.b.set_derive_unsettled(id, Some(arm));
+                self.derive_site(group, c.span, instance);
+                Some(id)
+            } else {
+                None
+            };
+            let direction = if directional.contains(name.as_str()) {
+                let ty = self.ty_id(&Ty::String)?;
+                let key = format!("{def_name}::{DIRECTION}");
+                let id = self.b.derive(&key, ty, unit);
+                self.b.set_derive_unsettled(id, Some(arm));
+                self.derive_site(key, c.span, instance);
+                Some(id)
+            } else {
+                None
+            };
             let range = DerivesRange {
                 start,
                 len: self.b.plan().derives.len() as u32 - start,
@@ -334,7 +585,8 @@ impl<'a> Lowerer<'a> {
                             .map(|idx| slots[idx])
                     })
                     .collect();
-                self.local_write(&a.body, &mut writes);
+                self.local_write(a, instance, &mut writes);
+                self.pane_writes(&a.body, &mut writes)?;
                 writes.sort_unstable_by_key(|s| s.0);
                 writes.dedup();
                 let action_name = format!("{def_name}::{}", a.name);
@@ -391,6 +643,8 @@ impl<'a> Lowerer<'a> {
                     arm,
                     instance,
                     context: *context,
+                    group,
+                    direction,
                     props,
                     action_props,
                     slots,
@@ -404,22 +658,45 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
+    /// Record where the plan's newest derive is declared. Each derive of the plan has its row here.
+    pub(crate) fn derive_site(&mut self, name: String, span: Span, instance: u32) {
+        if let Some(sites) = &mut self.sites {
+            sites.derives.push(crate::sites::Declared {
+                name,
+                span,
+                instance,
+                component: None,
+            });
+        }
+    }
+
     /// Pass 2: lower each declared component's derives and view under its own name
     /// tables, then restore the root's.
     pub(crate) fn lower_component_bodies(&mut self) -> Result<(), LowerError> {
         let mut root = Mappings::new(self.root);
         self.swap_mappings(&mut root);
         let flags = (self.menu_parent, self.button_context);
-        let lowered = self.lower_bodies(&root.resources);
+        // Each call can put the body in a different element.
+        let flex = self.parent_horizontal_flex.take();
+        let labels = std::mem::take(&mut self.labels);
+        let lowered = self.lower_bodies(&root.slots, &root.resources);
         (self.menu_parent, self.button_context) = flags;
+        self.parent_horizontal_flex = flex;
+        self.labels = labels;
         self.components.active_def = None;
+        self.components.sectioned_fill = false;
         self.swap_mappings(&mut root);
         lowered
     }
 
-    fn lower_bodies(&mut self, root_resources: &[ResourcesId]) -> Result<(), LowerError> {
+    fn lower_bodies(
+        &mut self,
+        root_slots: &[SlotsId],
+        root_resources: &[ResourcesId],
+    ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         let mut child_templates = None;
+        let hoists = self.root.resources.iter().any(|r| is_hoisted(&r.name));
         for def in self.components.defs.values().cloned().collect::<Vec<_>>() {
             let (c, ct) = (def.component, &self.types.components[def.ci]);
             let scope = self.types.component_scope(c, ct);
@@ -456,9 +733,30 @@ impl<'a> Lowerer<'a> {
                 };
                 tables.resources.push(root_resources[i as usize]);
             }
+            let mut scope = scope;
+            // Bind page states supplied to nested calls and device facts of copied children.
+            if hoists || !self.file.components[0].provides.is_empty() {
+                let mut names = BTreeSet::new();
+                view_reads(&c.view, true, &mut names, &mut Vec::new());
+                crate::components_frames::extra_framed_reads(c, true, &mut names);
+                for name in names {
+                    if let Some(state) = name.strip_prefix(crate::components_inputs::PAGE_STATE) {
+                        if let Some((Ref::Slot(i), ty)) = self.sharing.root_scope.lookup(state) {
+                            let bound = Ref::Slot(tables.slots.len() as u32);
+                            scope.push(vec![(name.to_owned(), bound, ty.clone())]);
+                            tables.slots.push(root_slots[i as usize]);
+                        }
+                    } else if is_hoisted(name) {
+                        if let Some((Ref::Resource(i), ty)) = self.sharing.root_scope.lookup(name) {
+                            let bound = Ref::Resource(tables.resources.len() as u32);
+                            scope.push(vec![(name.to_owned(), bound, ty.clone())]);
+                            tables.resources.push(root_resources[i as usize]);
+                        }
+                    }
+                }
+            }
             // Only the root owns the media-query viewport: `component_scope` gives every other
             // component an unbound `@exact_rm`, so bind the root's resource here.
-            let mut scope = scope;
             if let (
                 Some((contract_types::Ref::Resource(u32::MAX), ty)),
                 Some((contract_types::Ref::Resource(i), _)),
@@ -477,19 +775,39 @@ impl<'a> Lowerer<'a> {
                 tables.resources.push(root_resources[i as usize]);
                 scope.push(frame);
             }
+            // The router is the root's too. A component that a route names can read it, and so
+            // can a copy of one in this body, which reads it apart from a name of the body's own.
+            if let (Some(name), Some(router)) =
+                (&self.types.shapes.route_slot, self.b.plan().router)
+            {
+                let bound = contract_types::Ref::Slot(tables.slots.len() as u32);
+                tables.slots.push(router);
+                scope.push(router_names(name, bound, !c.declares(name)));
+            }
+            let around = self.rows_around(def.context);
+            self.bind_page_states(&around, root_slots, &mut tables.slots, &mut scope);
+            self.inherited_styles = vec![around];
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];
             for &di in &def.derives {
                 let ty = self.ty_id(&ct.derives[di])?;
-                let id = self.b.derive(&c.derives[di].name, ty, unit);
+                let d = &c.derives[di];
+                let id = self.b.derive(&d.name, ty, unit);
                 self.b.set_derive_unsettled(id, Some(def.arm));
+                self.derive_site(d.name.clone(), d.span, def.instance);
                 self.derives[di] = id;
             }
+            if let Some(group) = def.group {
+                let i = self.derives.len() as u32;
+                self.derives.push(group);
+                scope.push(vec![(fieldset::GROUP.into(), Ref::Derive(i), Ty::Bool)]);
+            }
             self.components.active_def = Some(def.id);
+            self.components.sectioned_fill = def.context.sectioned;
             (self.menu_parent, self.button_context) = (
                 def.context
                     .popover_child
-                    .then_some(crate::menu_rows::Parent::Popover),
+                    .then_some(crate::menu_rows::Parent::Menu),
                 None,
             );
             // Compile local state initializers (evaluated in the def's frame upon instance creation).
@@ -499,7 +817,7 @@ impl<'a> Lowerer<'a> {
             }
             // Compile def-local derives.
             for &di in &def.derives {
-                let code = self.expr_code(&c.derives[di].expr, &scope, 0)?;
+                let code = self.sharing_general(|l| l.expr_code(&c.derives[di].expr, &scope, 0))?;
                 self.b.set_derive_body(self.derives[di], code);
             }
             // Compile def-local actions.
@@ -530,14 +848,16 @@ impl<'a> Lowerer<'a> {
             let mut view = std::borrow::Cow::Borrowed(c.view.as_slice());
             if def.context.a11y_merged {
                 crate::a11y_merge::mark_merged_view(view.to_mut(), c.span)?;
-            } else if crate::a11y_merge::needs_pass(&view) {
+            } else if crate::a11y_merge::needs_pass(Node::walk(&view)) {
                 let templates = child_templates.get_or_insert_with(|| {
                     let mut templates = BTreeMap::new();
                     for ((name, _), child) in &self.components.defs {
                         if !child.framed && !templates.contains_key(name) {
-                            if let Ok(template) =
-                                crate::a11y_merge::component_template(child.component)
-                            {
+                            if let Ok(template) = crate::a11y_merge::component_template(
+                                self.file,
+                                child.component,
+                                router_read(self.types, child.component),
+                            ) {
                                 templates.insert(name.clone(), template);
                             }
                         }
@@ -549,7 +869,19 @@ impl<'a> Lowerer<'a> {
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
             let view = self.scene_view(&view);
-            self.nodes(&view, None, Some(def.arm), &scope, 0, None)?;
+            // A run lowers alike in a `text` and in a `p`.
+            let parent_tag = def.context.in_text.then_some("text");
+            let inherited = def.direction.map(|direction| {
+                let i = self.derives.len() as u32;
+                self.derives.push(direction);
+                scope.push(vec![(DIRECTION.into(), Ref::Derive(i), Ty::String)]);
+                std::rc::Rc::new((Expr::Ident(DIRECTION.into(), c.span), scope.clone()))
+            });
+            let outer = std::mem::replace(&mut self.shortcut_direction, inherited);
+            let start = self.view_start();
+            self.nodes(&view, None, Some(def.arm), &scope, 0, parent_tag);
+            self.space_view(start, c.span);
+            self.shortcut_direction = outer;
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);
@@ -605,12 +937,16 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let popover = matches!(self.menu_parent, Some(crate::menu_rows::Parent::Popover));
+        let popover = self
+            .menu_parent
+            .is_some_and(crate::menu_rows::Parent::popover);
+        let style = self.style_here();
         let Some(def) = self
             .components
             .site_contexts
             .get(&(name.to_owned(), span, popover))
-            .and_then(|&context| self.components.defs.get(&(name.to_owned(), context)))
+            .map(|&context| ContextKey { style, ..context })
+            .and_then(|context| self.components.defs.get(&(name.to_owned(), context)))
         else {
             return err(
                 "lower-uninlined-use",
@@ -618,14 +954,18 @@ impl<'a> Lowerer<'a> {
                 span,
             );
         };
+        let sectioned = def.context.sectioned;
+        let grouped = def.group.is_some();
+        let directional = def.direction.is_some();
         let (id, component, props, action_props) = (
             def.id,
             def.component,
             def.props.clone(),
             def.action_props.clone(),
         );
+        self.check_style_inputs(name, crate::components_styles::named(args), scope)?;
         let mut codes = Vec::new();
-        for (prop, _) in component_inputs(component)
+        for (prop, row) in component_inputs(component)
             .zip(&props)
             .filter(|(_, row)| row.is_some())
         {
@@ -636,7 +976,30 @@ impl<'a> Lowerer<'a> {
                     span,
                 );
             };
-            codes.push(self.expr_code(&arg.value, scope, locals)?);
+            let projected;
+            let value = if row.is_some_and(|id| self.components.tab_names.contains(&id.0)) {
+                projected =
+                    Expr::Member(Box::new(arg.value.clone()), "name".into(), arg.value.span());
+                &projected
+            } else {
+                &arg.value
+            };
+            codes.push(self.sharing_general(|l| l.expr_code(value, scope, locals))?);
+        }
+        if grouped {
+            let group = fieldset::condition(scope, span).unwrap_or(Expr::Bool(false, span));
+            codes.push(self.expr_code(&group, scope, locals)?);
+        }
+        if directional {
+            let code = if let Some(dir) = self.shortcut_direction.take() {
+                let outer = Self::direction_scope(&dir.1, scope);
+                let code = self.expr_code(&dir.0, &outer, locals)?;
+                self.shortcut_direction = Some(dir);
+                code
+            } else {
+                self.b.constant(&Value::str(""))
+            };
+            codes.push(code);
         }
         let use_id = self.b.component_use(
             ComponentUsesRow {
@@ -705,19 +1068,45 @@ impl<'a> Lowerer<'a> {
             if let Some(inst) = host_instance {
                 self.site_slot_hosts.push(inst);
             }
-            let lowered_fill = self.nodes_ordered(
-                children,
+            let parents = self.fill_parents(name, self.parents)?;
+            let outer = std::mem::replace(&mut self.parents, parents);
+            // The element around `children` in the body lays the fill out, not the caller's.
+            let outer_flex = self.parent_horizontal_flex.take();
+            let outer_radio = std::mem::take(&mut self.in_radio_row);
+            let places = {
+                let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+                components_slots::places(component, &self.file.components, &style)
+            };
+            if places.iter().any(|place| place.window) {
+                self.check_window_rows(children, span)?;
+                self.check_supplied_keys(children, scope)?;
+            }
+            let in_list = !sectioned && places.iter().any(|place| place.rows);
+            let swiped = self.swiped_rows(children, in_list, || {
+                !places.is_empty() && places.iter().all(|place| place.cards)
+            });
+            let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
+            self.fills.push((fill_arm, (parent, arm)));
+            let rows = self.rows_of_children(name, args)?;
+            self.inherited_styles.push(rows);
+            self.nodes_ordered(
+                swiped.as_deref().unwrap_or(children),
                 None,
                 Some(fill_arm),
                 &mut 0,
                 scope,
                 locals,
-                parent_tag,
+                components_slots::parent(&places, parent_tag),
             );
+            self.row_depth = outer_rows;
+            self.inherited_styles.pop();
+            self.fills.pop();
+            self.parents = outer;
+            self.parent_horizontal_flex = outer_flex;
+            self.in_radio_row = outer_radio;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }
-            lowered_fill?;
             Some(fill_arm)
         } else {
             None

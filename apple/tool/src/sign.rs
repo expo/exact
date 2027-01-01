@@ -9,6 +9,7 @@ use exact_apple_stamp::{
 use exact_op::Request;
 use serde_json::{json, Value};
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -60,22 +61,44 @@ impl Signer {
 pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
     let arg = |key| request.string(key);
     let identity = arg("sign-identity");
-    let profile = arg("provisioning-profile");
-    let ios_only = profile.is_some() || arg("device").is_some();
+    let profiles = request.strings("provisioning-profile");
+    if request.host == Some("macos") && arg("device").is_none() && !profiles.is_empty() {
+        return_if!(!request.flag("release") || request.flag("unsigned")
+            || identity.is_none_or(|id| matches!(id.trim(), "" | "-"))
+            || profiles.len() > 2 || profiles.iter().any(|p| p.trim().is_empty())
+            || !matches!(arg("profile").unwrap_or("direct"), "direct" | "app-store") =>
+            Err("Use one --provisioning-profile per bundle with --sign-identity and without --unsigned for a direct or app-store macOS release."));
+        return Ok(());
+    }
+    let ios_only = !profiles.is_empty() || arg("device").is_some();
     return_if!(!ios_only && (identity.is_none() || request.host == Some("macos")) => Ok(()));
-    let incompatible = ["release", "plan", "unsigned", "allow-unpinned-host-pack"];
+    let profile = arg("profile").unwrap_or("direct");
+    let release = request.flag("release");
+    let valid_profile = match profile {
+        "direct" => !release,
+        "app-drop" => true,
+        "app-store" => release && arg("device").is_none(),
+        _ => false,
+    };
+    let incompatible = ["plan", "unsigned", "allow-unpinned-host-pack"];
     if request.host != Some("ios")
         || SdkTarget::parse(arg("sdk").unwrap_or("device")) != Ok(SdkTarget::Device)
-        || arg("profile").unwrap_or("direct") != "direct"
+        || !valid_profile
         || incompatible.iter().any(|key| request.flag(key))
         || arg("store-input").is_some()
         || arg("expect").is_some()
     {
-        return Err("Use development signing only with exact build ios --sdk device --profile direct. Omit --unsigned, --release, --plan, unpinned hosts and store inputs.");
+        return Err("Use local iOS signing only with exact build ios --sdk device (with --profile direct, --profile app-drop, or --release --profile app-store). Omit --unsigned, --plan, unpinned hosts and store inputs.");
     }
+    check_development(request)
+}
+
+pub fn check_development(request: &Request) -> Result<(), &'static str> {
+    let identity = request.string("sign-identity");
+    let profiles = request.strings("provisioning-profile");
     return_if!(identity.is_none_or(|id| matches!(id.trim(), "" | "-")) =>
         Err("Supply --sign-identity with the development certificate fingerprint."));
-    return_if!(profile.is_none_or(str::is_empty) =>
+    return_if!(profiles.is_empty() || profiles.iter().any(|p| p.trim().is_empty()) =>
         Err("Supply --provisioning-profile with the development profile path."));
     Ok(())
 }
@@ -84,37 +107,67 @@ fn refused(message: impl Into<String>) -> StampError {
     StampError::new("stamp.signing", message)
 }
 
+pub fn simulator(module_link: bool) -> Result<Box<SignBundle>, StampError> {
+    let signer = if cfg!(target_os = "macos") {
+        Signer::codesign()
+    } else {
+        let configured = std::env::var_os(SIGNER_VARIABLE);
+        resolve(configured, std::env::var_os("PATH").as_deref()).map_err(refused)?
+    };
+    Ok(Box::new(move |bundle, _| {
+        if module_link {
+            crate::build::native_views::sign_frameworks(bundle, "-", false).map_err(refused)?;
+        }
+        signer.sign(bundle).map_err(refused)
+    }))
+}
+
+pub fn ios_output(request: &Request, sdk: SdkTarget) -> PathBuf {
+    let destination = if request.string("sign-identity").is_some() {
+        "device-signed"
+    } else {
+        sdk.as_str()
+    };
+    request
+        .string("out")
+        .map(|p| request.cwd.join(p))
+        .unwrap_or_else(|| default_output(request).join(destination))
+}
+
+fn default_output(request: &Request) -> PathBuf {
+    let folder = request.cwd.join(".exact/build");
+    folder.join(contract::for_variant("ios"))
+}
+
+#[derive(serde::Serialize)]
+pub struct Extension {
+    pub(crate) executable: String,
+    pub(crate) entitlements: Entitlements,
+}
+
+pub type Extensions = BTreeMap<PathBuf, Extension>;
+
 pub fn prepare(
     request: &Request,
     sdk: SdkTarget,
     module_link: bool,
     out: &Path,
-    entitlements: &Entitlements,
+    (entitlements, extensions): (&Entitlements, Extensions),
     verify: fn(&Path, bool) -> bool,
     driver: impl Fn() -> Command + 'static,
 ) -> Result<Box<SignBundle>, StampError> {
     if sdk == SdkTarget::Simulator {
-        let signer = if cfg!(target_os = "macos") {
-            Signer::codesign()
-        } else {
-            let configured = std::env::var_os(SIGNER_VARIABLE);
-            resolve(configured, std::env::var_os("PATH").as_deref()).map_err(refused)?
-        };
-        return Ok(Box::new(move |bundle, _| {
-            if module_link {
-                crate::build::native_views::sign_frameworks(bundle, "-", false).map_err(refused)?;
-            }
-            signer.sign(bundle).map_err(refused)
-        }));
+        return simulator(module_link);
     }
     let development = move |input| run_driver(driver(), input);
     let snapshot = development(json!({
         "identity": request.string("sign-identity"),
-        "profile": request.string("provisioning-profile").map(|p| request.cwd.join(p)),
+        "profiles": request.strings("provisioning-profile").iter().map(|p| request.cwd.join(p)).collect::<Vec<_>>(),
+        "extensions": extensions,
         "device": request.string("device"),
         "required": entitlements,
         "out": out,
-        "unsigned": request.cwd.join(".exact/build/ios/device"),
+        "unsigned": default_output(request).join("device"),
     }))?;
     Ok(Box::new(move |bundle, executable| {
         let frameworks = if module_link {
@@ -122,7 +175,7 @@ pub fn prepare(
         } else {
             Vec::new()
         };
-        unsigned_bundle(bundle, executable, &frameworks, verify)
+        unsigned_bundle(bundle, executable, &frameworks, &extensions, verify)
             .map_err(|e| refused(e.to_string()))?;
         let verified = development(json!({
             "bundle": bundle, "frameworks": frameworks, "snapshot": snapshot
@@ -130,6 +183,37 @@ pub fn prepare(
         reject_if!(verified != true => refused("signature readback failed"));
         Ok(())
     }))
+}
+
+/// Pin the certificate whose name determines whether the build can be notarized.
+pub fn mac_identity(identity: &str, profile: Option<&Path>) -> Result<(String, bool), String> {
+    let value = run_driver(
+        development_driver(),
+        json!({"mac_identity":identity,"profile":profile}),
+    )
+    .map_err(|e| e.to_string())?;
+    serde_json::from_value(value).map_err(|_| "Missing Mac signing identity".into())
+}
+
+/// Embed only the bytes that authorized the staged Mac app and pin codesign to the matched leaf.
+pub fn mac_profile(
+    driver: Command,
+    profiles: &[PathBuf],
+    widget_plan: Option<&Path>,
+    identity: &str,
+    identifier: &str,
+    plan: &Path,
+    contents: &Path,
+) -> Result<(String, bool), String> {
+    let result = run_driver(
+        driver,
+        serde_json::json!({
+            "profiles": profiles, "widget_plan": widget_plan, "identity": identity, "identifier": identifier,
+            "plan": plan, "contents": contents,
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+    serde_json::from_value(result).map_err(|_| "Missing Mac signing identity".into())
 }
 
 pub fn development_driver() -> Command {
@@ -194,20 +278,29 @@ pub(crate) fn resolve(
         })
 }
 
-/// The only code a device build can sign is the app and one binary per
-/// top-level framework. Inspect resource headers even if the mode is 0644.
+/// Require one binary per app, declared extension and framework, and each Swift runtime library.
+/// Inspect resource headers even if the mode is 0644.
 fn unsigned_bundle(
     root: &Path,
     executable: &str,
     frameworks: &[PathBuf],
+    extensions: &Extensions,
     verify: fn(&Path, bool) -> bool,
 ) -> std::io::Result<()> {
-    let invalid =
-        || std::io::Error::other("bundle: supply only unsigned iOS code and its listed frameworks");
+    let invalid = || {
+        std::io::Error::other("bundle: supply only unsigned iOS code and its listed nested code")
+    };
     let mut pending = vec![root.to_owned()];
     let mut code = std::collections::BTreeSet::from([root.join(executable)]);
     for path in frameworks {
-        code.insert(root.join(path).join(path.file_stem().unwrap()));
+        let mut binary = root.join(path);
+        if path.extension().is_some_and(|ext| ext == "framework") {
+            binary.push(path.file_stem().unwrap());
+        }
+        code.insert(binary);
+    }
+    for (path, extension) in extensions {
+        code.insert(root.join(path).join(&extension.executable));
     }
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(dir)? {
@@ -217,7 +310,13 @@ fn unsigned_bundle(
             let relative = path.strip_prefix(root).unwrap();
             let allowed = match frameworks.iter().find(|p| relative.starts_with(p)) {
                 Some(framework) => relative == framework || !reserved_ios_entry(&entry.file_name()),
-                None => ios_template_entry(relative, kind.is_dir(), true),
+                None if extensions.contains_key(relative) => kind.is_dir(),
+                None => {
+                    let inside = extensions
+                        .keys()
+                        .find_map(|p| relative.strip_prefix(p).ok());
+                    ios_template_entry(inside.unwrap_or(relative), kind.is_dir(), true)
+                }
             };
             reject_if!(!allowed => std::io::Error::other(format!(
                 "Remove `{}` from the bundle before signing", relative.display()

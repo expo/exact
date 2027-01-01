@@ -42,9 +42,7 @@ pub fn encode_fragment(fragment: &str) -> String {
 pub fn location_of(href: &str) -> String {
     let input = clean(href, true);
     let location = match scheme(&input) {
-        Some((name, after))
-            if !name.eq_ignore_ascii_case("http") && !name.eq_ignore_ascii_case("https") =>
-        {
+        Some((name, after)) if !is_web(name) => {
             let rest = after.strip_prefix("//").unwrap_or(after);
             path_query(rest.strip_prefix('/').unwrap_or(rest))
         }
@@ -55,6 +53,23 @@ pub fn location_of(href: &str) -> String {
         fragment if fragment.is_empty() => location,
         fragment => format!("{location}#{fragment}"),
     }
+}
+
+/// Products without routes need only the HTTP or HTTPS prefix to open their one page.
+#[inline]
+pub fn is_web_url(href: &str) -> bool {
+    let mut bytes = href.as_bytes();
+    while let [0..=b' ', rest @ ..] = bytes {
+        bytes = rest;
+    }
+    let Some((prefix, rest)) = bytes.split_at_checked(4) else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case(b"http")
+        && matches!(
+            rest,
+            [b':', b'/', b'/', ..] | [b's' | b'S', b':', b'/', b'/', ..]
+        )
 }
 
 /// A declared Web App Manifest protocol handler's in-app location. The
@@ -112,14 +127,17 @@ pub fn web_path_key(path: &str, pattern: bool) -> Option<Cow<'_, str>> {
     Some(Cow::Owned(key))
 }
 
+/// Print a pattern's literal as [canonical] spells it, with its own escapes kept.
+pub(crate) fn push_literal(part: &str, out: &mut String) {
+    encode_into(out, part, path_escape);
+}
+
+pub const PATH_PARAMETER_ERROR: &str = r"a path parameter cannot be empty, `.` or `..`, or contain `/`, `\` or NUL. Use two path parameters or `?id: string identity`";
+
 /// Encode a route parameter that survives standard URL canonicalization.
 pub fn encode_route_segment(value: &str) -> Result<String, Refusal> {
-    if matches!(value, "" | "." | "..") {
-        return Err(refuse(
-            Reason::Type,
-            "path segment",
-            "a path parameter cannot be empty, `.` or `..`",
-        ));
+    if !crate::model::valid_path_text(value) {
+        return Err(refuse(Reason::Type, "path segment", PATH_PARAMETER_ERROR));
     }
     Ok(encode_uri_component(value))
 }
@@ -137,14 +155,43 @@ pub fn decode_url(input: &str, plus: bool) -> String {
     String::from_utf8_lossy(&decode_bytes(input, plus)).into_owned()
 }
 
+/// Encoded form fields in URL order. A bare key has an empty value.
+fn search_pairs(url: &str) -> impl Iterator<Item = (&str, &str)> {
+    let base = url.split('#').next().unwrap_or("");
+    let query = base.split_once('?').map_or("", |(_, query)| query);
+    query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
+}
+
+/// Compare route queries only when each name has one unambiguous UTF-8 value.
+pub fn unique_search_params(url: &str) -> Option<alloc::collections::BTreeMap<String, String>> {
+    let decode = |part: &str| {
+        for (i, _) in part.match_indices('%') {
+            if !part
+                .as_bytes()
+                .get(i + 1..i + 3)?
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+            {
+                return None;
+            }
+        }
+        String::from_utf8(decode_bytes(part, true)).ok()
+    };
+    let mut fields = alloc::collections::BTreeMap::new();
+    for (key, value) in search_pairs(url) {
+        if fields.insert(decode(key)?, decode(value)?).is_some() {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
 /// `URLSearchParams.get` on a URL string: first occurrence, form-decoded, `""` when absent.
 pub fn search_param_url(url: &str, name: &str) -> String {
-    let base = url.split('#').next().unwrap_or("");
-    let Some((_, query)) = base.split_once('?') else {
-        return String::new();
-    };
-    for pair in query.split('&').filter(|p| !p.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+    for (key, value) in search_pairs(url) {
         let matched = if key.contains(['%', '+']) {
             decode_url(key, true) == name
         } else {
@@ -170,7 +217,8 @@ fn clean(input: &str, trim_start: bool) -> Cow<'_, str> {
     }
 }
 
-fn scheme(input: &str) -> Option<(&str, &str)> {
+/// Split a URL at its first colon if the prefix is a scheme (RFC 3986 section 3.1).
+pub fn scheme(input: &str) -> Option<(&str, &str)> {
     let (name, rest) = input.split_once(':')?;
     let mut bytes = name.bytes();
     if !bytes.next()?.is_ascii_alphabetic()
@@ -179,6 +227,10 @@ fn scheme(input: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((name, rest))
+}
+
+fn is_web(scheme: &str) -> bool {
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
 
 fn without_authority(input: &str) -> &str {
@@ -328,5 +380,19 @@ mod tests {
         assert_eq!(location_of("myapp://posts/42"), "/posts/42");
         assert_eq!(location_of("file:///tmp/x"), "/tmp/x");
         assert_eq!(location_of("myapp:/posts/42?a=1#h"), "/posts/42?a=1#h");
+    }
+
+    #[test]
+    fn a_web_address_is_in_http_or_https() {
+        for (href, web) in [
+            ("https://shop.example", true),
+            (" HTTP://shop.example:80/posts/42", true),
+            ("shop:/posts/42", false),
+            ("https-shop://posts/42", false),
+            ("/posts?next=https://shop.example", false),
+            ("shop.example/posts", false),
+        ] {
+            assert_eq!(is_web_url(href), web, "{href}");
+        }
     }
 }

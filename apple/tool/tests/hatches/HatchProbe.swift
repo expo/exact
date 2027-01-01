@@ -35,7 +35,23 @@ private enum ProbeAbort: Error { case fail }
 @MainActor var reentrantInnerInstance: ExactModule?
 @MainActor var loserDestroyDetachOwner: AnyObject?
 
+struct ShownTarget {
+  var target: ExactSceneTarget
+  struct Authority { let raw: OpaquePointer }
+  let authority: Authority
+}
+
+func exact_session_press(
+  _: UnsafeMutableRawPointer, _: inout ExactSceneTarget, _: OpaquePointer, _: inout Bool
+) -> Bool { false }
+
+func exact_session_run_shown(_: UnsafeMutableRawPointer, _ publish: inout Bool) -> Bool {
+  publish = false
+  return true
+}
+
 final class Snapshot {
+  func shown(_: ExactSceneTarget) -> ShownTarget? { nil }
   private struct Key: Hashable {
     let table: UInt32
     let node: UInt64
@@ -70,7 +86,7 @@ final class Snapshot {
   }
 
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func name(_ id: UInt32) -> String? { names[id] }
+  func name(_ id: UInt32) -> String { names[id] ?? "" }
   func role(_ id: UInt32) -> SceneRole { .none }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func children(_ id: UInt32) -> [UInt32] { childMap[id] ?? [] }
@@ -118,6 +134,7 @@ final class Revision {
   init() {}
   init(_ raw: UnsafeMutableRawPointer) {
     header.revision = UInt64(UInt(bitPattern: raw))
+    if header.revision == 0x7105 || header.revision == 0x7106 { header.whole = 1 }
   }
 }
 
@@ -144,17 +161,47 @@ func stringBytes(_ body: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
 }
 
-final class DialogHost {
-  var controllers: [UInt32: UIViewController] = [:]
-  var moving = false
-  func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
-  func activate(_ node: UInt32) -> Bool { false }
+@MainActor func deferForSheetLayout(_ host: SessionView) -> Bool {
+  host.dialogues.awaitingSheetLayout
 }
 
+final class DialogHost {
+  func exposesLiveText(_: UInt32) -> Bool { false }
+  var controllers: [UInt32: UIViewController] = [:]
+  func banners(over _: UInt32?) -> [UInt32] { [] }
+  var moving = false
+  var awaitingSheetLayout = false
+  func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
+  func activate(_ node: UInt32, value: String) -> Bool { false }
+}
+
+/// No keyboard opens in this harness.
+func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
+
+@MainActor func drainLinkedCommands(_ view: SessionView) { view.hapticDrains += 1 }
+@MainActor func syncDeparture(_: SessionView) {}
+
+func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
+func presentsTransforms(_: SessionView) -> Bool { true }
+func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
+func settleLeavingField(_: SessionView, through: UInt64, next: Bool) {}
+
+func loadBundledPlan() throws -> Data { Data() }
+func exact_session_plan_flags(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UInt32 { 16 }
+
 final class SessionView: UIView {
+  var hostStarted = true
+  var nextOpenFrame: OpenPresentation?
+  var hapticDrains = 0
+  let wake = Wake()
+  var fireWake: (() -> Void)?
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var acknowledgement: CFRunLoopObserver?
+  var publication = (sequence: UInt64(0), unapplied: false, failure: String?.none)
+  var failure: UILabel?
+  var takeError = ""
+  var fieldSettlements = 0
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   var testIdentifiers = TestIdentifiers()
@@ -165,8 +212,11 @@ final class SessionView: UIView {
   var hasMockNativeContainer = false
   var syncTraitRefresh = false
   var needsAppearanceRefresh = false
-  var applyingFieldRevision = false
+  var applyingRevision = false
   var postedRuns = 0
+  let dirtyFields = Set<UInt32>()
+  func listPostsClose() -> Bool { false }
+  func recordListCloseWake() {}
   var onApplyRevision: ((Revision) throws -> [UInt32])?
   var onCompleteCommands: ((Bool) -> Void)?
 
@@ -197,6 +247,7 @@ final class SessionView: UIView {
   func hostViewController() -> UIViewController? { nil }
   func symbolImage(_ name: String, points: CGFloat) -> UIImage? { nil }
   func accessObject(_ id: UInt32) -> UIAccessibilityElement? { nil }
+  func accessibleContent(_ id: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
   func accessPathHidden(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
     var at = Int64(id)
     while let node = UInt32(exactly: at) {
@@ -212,9 +263,12 @@ final class SessionView: UIView {
   }
   func attachAcceptanceSuites() {}
   func fieldEditsQueued(_ session: UnsafeMutableRawPointer) -> Set<UInt32> { [] }
-  func settleFields(_ queued: Set<UInt32>) {}
+  func settleFields(_ queued: Set<UInt32>) { fieldSettlements += 1 }
   func fieldCompletionInputsDrained(_ runs: Int) {}
-  func sessionError() -> String { "" }
+  func sessionError() -> String {
+    defer { takeError = "" }
+    return takeError
+  }
   func drainWorldCommands() { events.append("world:drain") }
   func loadVectorsIfNeeded() throws {}
   func apply(_ revision: Revision) throws -> [UInt32] {
@@ -242,22 +296,23 @@ final class SessionView: UIView {
   func viewShapeFlags() -> UInt32 { 0 }
   func isPoolableView(_ type: UIView.Type) -> Bool { true }
   func canPoolLayer(_ layer: CALayer) -> Bool { true }
-  func detachRecycledLayer(_ id: UInt32) -> CALayer? { nil }
-  func adoptRecycledLayer(_ id: UInt32, _ layer: CALayer) {}
+  func detachRecycledLayer(_ id: UInt32) -> CALayer? { layers.removeValue(forKey: id) }
+  func adoptRecycledLayer(_ id: UInt32, _ layer: CALayer) { layers[id] = layer }
   func worked(_ name: String, _ id: UInt32) {}
   func resetRecycledAccess(_ id: UInt32, _ view: UIView) {}
   func resetRecycledHover(_ view: UIView) {}
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {}
   func resetRecycledGesture(_ view: UIView) {}
   func resetRecycledGlyphText(_ view: UIView) {}
-  func resetRecycledImage(_ id: UInt32, _ view: UIView) {}
+  func resetRecycledImage(_ id: UInt32, _ view: UIView, next: UInt32) {}
   func resetRecycledScroll(_ id: UInt32, _ view: UIView) {}
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {}
-  func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
+    failure = UILabel()
+    failure?.text = message
     events.append("refuse:\(message)")
   }
 
@@ -515,6 +570,7 @@ final class ReentrantInitModule: ExactModule {
     "update-frame-then-switch", "nested-apply-switch", "x-frame-switch-y",
     "frame-switch", "acc-rot", "trait-probe", "check-loss-in-end":
     return PrimaryModule.self
+  case "playback": return exactModule
   case "prompt-field":
     return PromptHatchModule.self
   case "dispose-on-frame":
@@ -528,6 +584,15 @@ final class ReentrantInitModule: ExactModule {
   default:
     return nil
   }
+}
+
+/// Notes whether its content still stood when the motion hook cleared the paint.
+private final class PoolPaintProbe: UIView {
+  var attachedAtReset: Bool?
+}
+
+@MainActor func resetRecycledMotion(_ host: SessionView, _ id: UInt32, _ view: UIView) {
+  (view as? PoolPaintProbe)?.attachedAtReset = view.superview != nil
 }
 
 @main
@@ -635,6 +700,33 @@ struct HatchProbeMain {
     }
   }
 
+  static func playback() {
+    let host = SessionView()
+    host.session = UnsafeMutableRawPointer(bitPattern: 0x3003)
+    let row = UIView()
+    let button = UIButton()
+    row.addSubview(button)
+    host.views[1] = row
+    host.views[2] = button
+    host.snapshot?.set(.hatch, 1, "playback\0{}")
+    for (label, glyph) in [("Play", "play.fill"), ("Pause", "pause.fill")] {
+      invalidateHatchFace(host, 1)
+      hatchFace(host, 1)
+      check(
+        row.interactions.filter { $0 is UILargeContentViewerInteraction }.count == 1, "one viewer")
+      button.accessibilityLabel = label
+      host.snapshot?.set(.hatch, 2, "playback\0{\"glyph\":\"\(glyph)\"}")
+      hatchFace(host, 2)
+      check(button.showsLargeContentViewer && button.scalesLargeContentImage, "compact button")
+      check(button.largeContentTitle == label, "current playback title")
+      check(button.largeContentImage == UIImage(systemName: glyph), "current playback symbol")
+    }
+    host.dispose()
+    check(!row.interactions.contains { $0 is UILargeContentViewerInteraction }, "viewer retired")
+    check(!button.showsLargeContentViewer, "button retired")
+    _ = takeEvents()
+  }
+
   static func main() {
     if let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--only-abandoned=") }) {
       runAbandonedInitProbes(only: String(arg.dropFirst("--only-abandoned=".count)))
@@ -708,6 +800,41 @@ struct HatchProbeMain {
     // 3. Real RowRecycle.swift pairing & pooling exclusion: outgoing hatched control keeps tag 10
     // until endHatch, is neither paired nor pooled, and never clobbers incoming control alpha 0.5!
     let sRecy = SessionView()
+    let overlay = PoolPaintProbe()
+    sRecy.addSubview(overlay)
+    check(
+      sRecy.poolRemovedView(9, overlay) && overlay.attachedAtReset == false
+        && sRecy.takePooledView(PoolPaintProbe.self) === overlay,
+      "a pooled view must leave the screen before its paint is cleared")
+    for paired in [false, true] {
+      let box = UIView()
+      check(sRecy.views[4] == nil, "recycle destination already occupied")
+      let kept = UIView()
+      let internalView = UIView()
+      kept.tag = 3
+      internalView.tag = 3
+      box.addSubview(kept)
+      box.addSubview(internalView)
+      sRecy.views[3] = kept
+      sRecy.addSubview(box)
+      if paired {
+        let label = UILabel()
+        label.tag = 5
+        box.addSubview(label)
+        sRecy.views[2] = box
+        sRecy.views[5] = label
+        sRecy.adoptRecycledViews(sRecy.detachRecycledViews([(2, 4), (5, 6)]))
+        check(label.superview === box && sRecy.views[6] === label, "the paired label moved")
+      } else {
+        check(sRecy.poolRemovedView(2, box), "the outgoing box was not pooled")
+        sRecy.views[4] = sRecy.takePooledView(UIView.self)
+      }
+      check(sRecy.views[4] === box && internalView.superview === box, "lost the box or its content")
+      check(kept.superview == nil, "the reused box still contains its new parent")
+      kept.addSubview(box)
+      check(box.layer.superlayer === kept.layer, "the reused box did not mount")
+      sRecy.views.removeAll()
+    }
     let outCtrl = UIControl()
     outCtrl.tag = 10
     outCtrl.alpha = 0.8
@@ -737,6 +864,13 @@ struct HatchProbeMain {
       sRecy.views[20] = inCtrl
       expect([], "no endHatch mid-apply during row replacement")
     }
+    let border = CALayer()
+    (border.transform, border.opacity) = (CATransform3DMakeScale(0.8, 0.8, 1), 0.5)
+    (sRecy.views[11], sRecy.layers[11]) = (UIView(), border)
+    sRecy.adoptRecycledViews(sRecy.detachRecycledViews([(old: 11, new: 21)]))
+    check(
+      sRecy.layers[21] === border && CATransform3DIsIdentity(border.transform)
+        && border.opacity == 1, "a recycled paint layer kept its transform or opacity")
     expect(["A:end:recycle-alpha:10"], "outgoing endHatch saw original tag 10")
     check(
       outCtrl.alpha == 1.0 && inCtrl.alpha == 0.5 && inCtrl.tag == 20,
@@ -1344,6 +1478,7 @@ struct HatchProbeMain {
     )
     retainedTickets.removeAll()
     retainedContexts.removeAll()
+    playback()
     exit(0)
   }
 }

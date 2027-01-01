@@ -1,11 +1,24 @@
 use super::*;
 
 impl PlanBuilder {
+    /// Record an explicit logical position for a modal sheet.
+    pub fn route_sheet_placement(&mut self, route: RoutesId, word: &str) {
+        let placement = self.str(word);
+        self.plan
+            .route_sheet_placements
+            .push(RouteSheetPlacementsRow { route, placement });
+    }
+
     /// Request form or page sizing for a modal sheet (LLP 1212 D3).
-    pub fn route_sheet_size(&mut self, route: RoutesId, form: bool) {
+    pub fn route_sheet_size(&mut self, route: RoutesId, form: bool, width: Option<f64>) {
         self.plan
             .route_sheet_sizes
             .push(RouteSheetSizesRow { route, form });
+        if let Some(width) = width {
+            self.plan
+                .route_form_widths
+                .push(RouteFormWidthsRow { route, width });
+        }
     }
 
     /// Omitted preferences leave the platform defaults in effect (LLP 1212 D3).
@@ -33,6 +46,24 @@ impl PlanBuilder {
             scroll_expands: preference(scroll_expands),
             width_follows: preference(width_follows),
         });
+    }
+
+    /// Set the width of the attached column independently of the sheet.
+    pub fn route_inspector_width(
+        &mut self,
+        route: RoutesId,
+        width: u32,
+        min_pane: u32,
+        max_pane: u32,
+    ) {
+        self.plan
+            .route_inspector_widths
+            .push(RouteInspectorWidthsRow {
+                route,
+                width,
+                min_pane,
+                max_pane,
+            });
     }
 
     /// Allow a child sheet to join the selected detail on a supporting host.

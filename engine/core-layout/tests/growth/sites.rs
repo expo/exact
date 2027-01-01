@@ -8,6 +8,8 @@
 //! whatever it is offered, offered every unit a budget holds too. Beside each stands its seed. A seed a script can make is made here; one that
 //! takes the checkpoints out of the code is a change to the source, kept beside this
 //! file (`seeds/`), which names the test that refuses it and what that test reads.
+//! One that a test on Linux refuses too is in `../seeds/`, which
+//! `engine/core/tests/seeds/check.py` runs.
 use super::worlds::Axis;
 use super::{
     driver, envelopes, fallback, resident, scripts, thrice, worlds, Call, Judged, Trace, BOUND,
@@ -291,6 +293,7 @@ fn the_call_that_ends_a_revalidation_frees_its_answers_a_page_a_step_at_65_536_b
         let calls = thrice(|t| scripts::kept((axis.build)(size), kind, t));
         dearest("kept:txn_set_leaf", size, axis.unit, &calls);
         for call in [
+            Call::Begin,
             Call::RevalidateLast,
             Call::RollbackLast,
             Call::CommitLast,
@@ -325,15 +328,13 @@ fn the_call_that_ends_a_revalidation_frees_its_answers_a_page_a_step_at_65_536_b
 
 /// `text/engine/src/itemize.rs`, a paragraph cancelled while its open brackets are
 /// at their most: the frame holds them in parts of 256, and the release that takes
-/// the frame frees every part, 4,096 of them at 1,048,576 open brackets. That is one
-/// call, and it is under the bound, 105,563 instructions: a part freed is some tens
+/// the frame frees every part, 4,096 of them at 1,048,575 open brackets. That is one
+/// call, and it is under the bound, 127,662 instructions: a part freed is some tens
 /// of them. The stack is seen full and not supposed so: the blocks of a part's size
-/// that one release frees are counted (`resident::waiting`), each 512 polls across the
-/// itemizer's pass, and from the fullest of those the last poll before the pass ends
-/// is searched for, after which a release frees none of them. The cancellation read is
-/// the one there, whose release frees every part the paragraph's brackets fill. The
-/// parts are not handed to the arena, which would add the hand-off to every paragraph
-/// for a call that is a tenth of the bound at the envelope's edge.
+/// that one release frees are counted (`resident::waiting`), each 2,048 polls across the
+/// layout, and the poll with the most of them is searched for around the fullest of
+/// those. The parts are not handed to the arena, which would add the hand-off to every
+/// paragraph for a call that is an eighth of the bound at the envelope's edge.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
@@ -343,13 +344,17 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
     let size = envelopes::limit("chars:closing-brackets", envelopes::PRODUCT).unwrap() as usize;
     let build = || worlds::open_brackets(size);
     let freed = |polls| scripts::cancelled(build(), polls, PART, &mut Trace::unread());
-    let coarse: Vec<_> = (66_560..80_000)
-        .step_by(512)
+    let coarse: Vec<_> = (0..scripts::first_polls(build()))
+        .step_by(2_048)
         .map(|polls| (freed(polls), polls))
         .collect();
     let &(parts, from) = coarse.iter().max().unwrap();
+    let ahead = coarse
+        .iter()
+        .rfind(|(parts, polls)| *parts == 0 && *polls < from);
+    let ahead = ahead.expect("a poll before the pass").1;
     // Between a poll that leaves the stack at its fullest yet and one that has let it go.
-    let (mut held, mut gone, mut most) = (from, from + 512, parts);
+    let (mut held, mut gone, mut most) = (from, from + 2_048, parts);
     while gone - held > 1 {
         let middle = (held + gone) / 2;
         match freed(middle) {
@@ -357,7 +362,7 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
             _ => gone = middle,
         }
     }
-    println!("SITE the brackets are at their most after {held} polls: {most} parts");
+    println!("SITE most blocks of a part's size, {most}, after {held} polls");
     assert!(most >= size.div_ceil(256), "the stack is not full: {most}");
     let calls = thrice(|t| {
         scripts::cancelled(build(), held, PART, t);
@@ -365,7 +370,7 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
     let what = format!("cancelled at its fullest, after {held} polls");
     let (_, full) = dearest(&what, size, "characters", &calls);
     let before = thrice(|t| {
-        scripts::cancelled(build(), 66_560, PART, t);
+        scripts::cancelled(build(), ahead, PART, t);
     });
     let (_, empty) = dearest("cancelled before the pass", size, "characters", &before);
     assert!(full > 4 * empty && full <= BOUND, "{full} over {empty}");
@@ -447,10 +452,13 @@ fn published(axis: &Axis, size: usize) {
 }
 
 /// The polls of the core driver's flushes over a world, the turn that mounts its
-/// boxes among them.
+/// boxes among them, and the drop of each flush, finished or abandoned half way. The
+/// poll that ends a pass of a flush and the drop of an abandoned one free the receipts
+/// of the pass. Seeded by `seeds/receipts-freed-whole.patch`.
 fn flushes(axis: &Axis, size: usize) -> Vec<Judged> {
     let calls = thrice(|t| driver::driven((axis.build)(size), t));
-    let polls = calls.iter().filter(|call| call.0 == Call::CoreFlushPoll);
+    let read = [Call::CoreFlushPoll, Call::CoreFlushDrop];
+    let polls = calls.iter().filter(|call| read.contains(&call.0));
     polls.copied().collect()
 }
 
@@ -533,6 +541,76 @@ fn a_flex_container_writes_its_children_as_it_places_them_at_65_536_children() {
     }
 }
 
+/// `layout/api/src/incremental/pending.rs`, the boxes asked again some of the questions
+/// they answered before and not all: a flex line asks each child one question before it
+/// asks any the next, so there is one for every child. A map moved them all in the poll it
+/// doubled in, 1,133,428 instructions at 32,768 children and 2,252,799 at 65,536.
+/// Seeded by `seeds/pending-rehashed.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_line_asks_its_children_again_a_bounded_part_a_poll_at_65_536_children() {
+    let (axis, cap) = edge("flex-children");
+    for size in [cap / 4, cap] {
+        for kind in [scripts::Kind::SetStyle, scripts::Kind::Remove] {
+            let calls = thrice(|t| scripts::kept((axis.build)(size), kind, t));
+            most_of(&calls, Call::RevalidatePoll);
+            under(&format!("{kind:?}"), size, axis, &calls);
+        }
+    }
+}
+
+/// `layout/grid/src/lib.rs`, a grid dropped before it ends: its lists of measured rows and
+/// of the items it laid out go to the arena as they are. The drop copied the reference of
+/// each into a list, 1,134,310 instructions at 65,536 children. Read as `cancelled_line_paint`
+/// is, at the poll whose cancellation costs most. Seeded by
+/// `seeds/grid-references-copied.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_dropped_grid_leaves_its_lists_to_the_arena_at_65_536_children() {
+    let (axis, cap) = edge("grid-children");
+    for size in [cap / 4, cap] {
+        let build = || (axis.build)(size);
+        let peak = std::cell::Cell::new(None);
+        let calls = thrice(|t| scripts::peaked(build(), &build, &peak, t));
+        most_of(&calls, Call::ReleasePeak);
+        under("cancelled at its peak", size, axis, &calls);
+        let calls = thrice(|t| scripts::plain(build(), t));
+        under("plain", size, axis, &calls);
+    }
+}
+
+/// The lists of a paragraph with a box or a style for every few characters, none of which
+/// moves whole as it grows: `layout/block/src/inline.rs`, its styles;
+/// `text/engine/src/whitespace.rs` and `itemize.rs`, the edges of its boxes. One doubling
+/// took 1,115,741 instructions at 65,536 spans. Seeded by `seeds/styles-moved-whole.patch`
+/// and `seeds/edges-moved-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_paragraph_collects_its_spans_a_bounded_part_a_poll_at_65_536_spans() {
+    let (axis, cap) = edge("fonts");
+    for size in [cap / 4, cap] {
+        published(axis, size);
+        let calls = thrice(|t| scripts::kept((axis.build)(size), scripts::Kind::SetStyle, t));
+        most_of(&calls, Call::RevalidatePoll);
+        under("kept", size, axis, &calls);
+    }
+}
+
+/// `text/engine/src/lines/prepare.rs`, whether the parts of a paragraph with a
+/// directional override have one base direction, which each part answers as it is joined.
+/// The step that ended the join compared the base of every character, 3.97 million
+/// instructions at 1,048,576. Seeded by `seeds/bases-compared-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn an_overridden_paragraph_is_joined_a_bounded_part_a_poll_at_1_048_576_characters() {
+    let (axis, cap) = edge("chars:bidi-override");
+    for size in [cap / 4, cap] {
+        published(axis, size);
+        let calls = thrice(|t| scripts::kept((axis.build)(size), scripts::Kind::First, t));
+        under("kept", size, axis, &calls);
+    }
+}
+
 /// Seeded by `seeds/marks-rehashed.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
@@ -547,7 +625,7 @@ fn sparse_turn_marks_do_not_rehash_at_the_product_edge() {
     }
 }
 
-/// Seeded by `seeds/whitespace-scanned-whole.patch`.
+/// Seeded by `../seeds/whitespace-scanned-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn whitespace_only_text_is_checked_under_the_instruction_bound() {
@@ -623,7 +701,7 @@ fn setting_text_of_each_collapsible_byte_is_under_the_bound() {
     assert!(over.is_empty(), "over the bound: {over:?}");
 }
 
-/// Seeded by `seeds/shift-reads-siblings.patch`.
+/// Seeded by `../seeds/shift-reads-siblings.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn moving_and_restoring_the_first_child_stay_bounded_at_the_product_edge() {
@@ -647,7 +725,7 @@ fn moving_and_restoring_the_first_child_stay_bounded_at_the_product_edge() {
     }
 }
 
-/// Seeded by `seeds/refusal-rollback-whole.patch`.
+/// Seeded by `../seeds/refusal-rollback-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn narrow_rollback_repairs_refusal_flags_in_parts() {
@@ -753,7 +831,9 @@ fn inline_tables_stay_bounded_at_the_product_edge() {
     }
 }
 
-/// The worst failed-reply poll, with its own local shaping rather than host work.
+/// The worst failed-reply poll, with its own local shaping rather than host work. The
+/// safety flags of the run it shapes are read in parts. Seeded by
+/// `seeds/safety-flags-read-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn failed_replies_stay_bounded_at_the_product_edge() {
@@ -779,6 +859,23 @@ fn failed_replies_stay_bounded_at_the_product_edge() {
     }
 }
 
+/// `text/engine/src/lines/prepare.rs`, the levels of a right-to-left paragraph: each
+/// character's is compared with the base level as its width is read. Seeded by
+/// `seeds/levels-scanned-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_right_to_left_paragraph_is_prepared_a_bounded_part_a_poll_at_1_048_576_characters() {
+    let (_, cap) = edge("chars:long-word");
+    for size in [cap / 8, cap] {
+        let expected = |lines: &[LineRecord]| lines.len() == 1 && lines[0].glyphs.len() == size;
+        let build = || worlds::right_to_left(size);
+        laid_out("right to left", size, "characters", &build, &expected);
+    }
+}
+
+/// `text/engine/src/lines/prepare.rs`, whether a paragraph's runs follow each other at
+/// its base level, which each run answers as it is shaped. Seeded by
+/// `seeds/runs-compared-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn fallback_runs_stay_bounded_at_the_product_edge() {

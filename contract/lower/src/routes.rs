@@ -2,6 +2,25 @@
 
 use super::*;
 pub(crate) use contract_syntax::inline::routes::is_stack_list;
+use contract_types::routes::{PathPart, Reservation, ANDROID_DETENTS};
+
+#[derive(Default)]
+pub(super) struct PathChoice<'a> {
+    prefixes: Vec<(&'a Expr, String)>,
+    last: Vec<PathPart<'a>>,
+    reservations: Vec<Reservation>,
+}
+
+impl PathChoice<'_> {
+    pub(super) fn starts_at(&self, test: &Expr) -> bool {
+        self.prefixes
+            .last()
+            .is_some_and(|(first, _)| std::ptr::eq(*first, test))
+    }
+}
+
+mod place;
+pub(crate) use place::{matches_id, split_placeholder, NavPlace};
 
 /// Metadata from a declarative `routes` block used to synthesize `NavigationKey`,
 /// `NavigationBack`, and `NavigationScroll` when not authored explicitly (LLP 1212 D2/D3).
@@ -124,7 +143,7 @@ pub(crate) fn top_id_expr(slot: &str, span: Span) -> Expr {
         vec![contract_syntax::TemplatePart::Expr(Expr::Member(
             Box::new(Expr::Call(
                 "top".into(),
-                vec![Expr::Ident(slot.into(), span)],
+                vec![Expr::Ident(slot.into(), span)].into(),
                 span,
             )),
             "id".into(),
@@ -145,18 +164,173 @@ pub(crate) fn entry_id_expr(entry_var: &str, span: Span) -> Expr {
     )
 }
 
-pub(crate) fn route_arm_match(cond: &Expr) -> Option<String> {
-    let Expr::Binary(contract_syntax::BinOp::Eq, l, r, _) = cond else {
-        return None;
-    };
-    match (&**l, &**r) {
-        (Expr::Member(_, field, _), Expr::Str(name, _)) if field == "name" => Some(name.clone()),
-        (Expr::Str(name, _), Expr::Member(_, field, _)) if field == "name" => Some(name.clone()),
-        _ => None,
+pub(crate) fn route_arm_match(cond: &Expr, entry: &str) -> Option<String> {
+    use contract_syntax::BinOp;
+    if let Expr::Binary(BinOp::And, l, r, _) = cond {
+        return route_arm_match(l, entry).or_else(|| route_arm_match(r, entry));
     }
+    // A provider group's disjunction also asks where the visit stands. Only its inner arms own a root.
+    contract_syntax::inline::routes::arm_route(cond, entry)
+}
+
+pub(super) fn detents(row: &contract_syntax::RouteDecl, android: bool) -> Option<(&str, Span)> {
+    let mut fallback = None;
+    for field in &row.fields {
+        match (field.name.as_str(), &field.value) {
+            (ANDROID_DETENTS, Expr::Str(stops, _)) if android => return Some((stops, field.span)),
+            ("detents", Expr::Str(stops, _)) => fallback = Some((stops.as_str(), field.span)),
+            _ => {}
+        }
+    }
+    fallback
 }
 
 impl Lowerer<'_> {
+    /// Puts the visit's id for each `navigationKey` that is the compiler's: the top visit's on the
+    /// root, and its own on a page. A key that the author wrote there still needs a key's type.
+    pub(super) fn keyed_by_visit(
+        &self,
+        first_root: bool,
+        attrs: &[Attr],
+        scope: &Scope,
+    ) -> Result<Option<Vec<Attr>>, LowerError> {
+        let given = |a: &Attr| a.name == "navigationKey" && a.written == IMPLIED;
+        let (Some(at), Some(routes)) = (attrs.iter().position(given), &self.declared_routes) else {
+            return Ok(None);
+        };
+        let key = &attrs[at];
+        let id = match &self.route_entry_var {
+            _ if first_root => top_id_expr(&routes.slot, key.span),
+            Some(entry) => entry_id_expr(entry, key.span),
+            None => return Ok(None),
+        };
+        if let Ok(ty) = contract_types::infer(&key.value, scope, &self.types.shapes) {
+            let prop = exact_kernel_style::PropId::NavigationKey;
+            crate::values::check_prop_value(&self.cx, &key.name, &key.value, key.span, prop, &ty)?;
+        }
+        let mut attrs = attrs.to_vec();
+        attrs[at].value = id;
+        Ok(Some(attrs))
+    }
+
+    /// Synthesize navigation IR props from declarative `routes` when not authored explicitly (LLP 1212 D2/D3).
+    pub(super) fn bind_navigation(
+        &mut self,
+        first_root: bool,
+        span: Span,
+        scope: &Scope,
+        locals: u16,
+        bindings: &mut Vec<BindingsRow>,
+        origins: &mut Option<Vec<Origin>>,
+    ) -> Result<(), LowerError> {
+        let has_prop = |rows: &[BindingsRow], prop: exact_kernel_style::PropId| {
+            rows.iter()
+                .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        };
+        if first_root {
+            if let Some(meta) = self.declared_routes.clone() {
+                if !has_prop(bindings, exact_kernel_style::PropId::NavigationKey) {
+                    let key_expr = routes::top_id_expr(&meta.slot, span);
+                    let key_code = self.expr_code(&key_expr, scope, locals)?;
+                    bindings.push(prop_row(
+                        exact_kernel_style::PropId::NavigationKey,
+                        key_code,
+                        IMPLIED,
+                    ));
+                }
+                if !has_prop(bindings, exact_kernel_style::PropId::NavigationBack) {
+                    let back_code = self.b.constant(&Value::str(&meta.back));
+                    bindings.push(prop_row(
+                        exact_kernel_style::PropId::NavigationBack,
+                        back_code,
+                        IMPLIED,
+                    ));
+                }
+                if let Some(origins) = origins {
+                    origins.resize(bindings.len(), Origin::Tag);
+                }
+            }
+        } else if let Some(entry_var) = self.route_entry_var.as_deref() {
+            let nav_exprs = self.declared_routes.as_ref().map(|meta| {
+                let arm_name = self.route_arm_name.as_deref();
+                (
+                    routes::entry_id_expr(entry_var, span),
+                    meta.scroll_expr(entry_var, arm_name, span),
+                )
+            });
+            if let Some((key_expr, scroll_expr)) = nav_exprs {
+                if !has_prop(bindings, exact_kernel_style::PropId::NavigationKey) {
+                    let key_code = self.expr_code(&key_expr, scope, locals)?;
+                    bindings.push(prop_row(
+                        exact_kernel_style::PropId::NavigationKey,
+                        key_code,
+                        IMPLIED,
+                    ));
+                }
+                if let Some(scroll_expr) = scroll_expr {
+                    if !has_prop(bindings, exact_kernel_style::PropId::NavigationScroll) {
+                        let scroll_code = self.expr_code(&scroll_expr, scope, locals)?;
+                        bindings.push(prop_row(
+                            exact_kernel_style::PropId::NavigationScroll,
+                            scroll_code,
+                            IMPLIED,
+                        ));
+                    }
+                }
+                if let Some(origins) = origins {
+                    origins.resize(bindings.len(), Origin::Tag);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn language_documents(&self) -> Result<bool, LowerError> {
+        let Some(routes) = &self.file.routes else {
+            return Ok(false);
+        };
+        let plan = self.b.plan();
+        let mut unbuilt = plan
+            .routes
+            .iter()
+            .filter(|r| r.render != exact_plan::RenderPolicy::Build);
+        let mut fixed = false;
+        for (index, row) in routes.rows.iter().enumerate() {
+            let mut fields = row.fields.iter().filter(|f| f.name == "lang");
+            let Some(field) = fields.next() else { continue };
+            let built = plan.routes.get(index).is_some_and(|r| {
+                plan.str(r.name) == row.name
+                    && r.render == exact_plan::RenderPolicy::Build
+                    && plan.str(r.pages) == exact_plan::STATIC_PAGES
+            });
+            let why = if !built || fields.next().is_some() {
+                "Use one `lang=` on a route with `render=build` and a list of paths in `pages=`"
+            } else if self.types.shapes.strings.is_none() {
+                "Add a strings table for `lang=` or remove the field"
+            } else if !plan.handlers.is_empty()
+                || !plan.timers.is_empty()
+                || !plan.resources.is_empty()
+            {
+                "Use `lang=` in a static site with no actions, timers or resources. Remove it for a live site"
+            } else if let Some(route) = unbuilt.next() {
+                if route.notfound {
+                    "Declare `notfound render=build` to use `lang=`"
+                } else {
+                    "Use `render=build` on every route or remove `lang=`"
+                }
+            } else {
+                fixed = true;
+                continue;
+            };
+            return Err(LowerError {
+                id: "lower-route-field",
+                message: format!("{why} (route `{}`)", row.name),
+                span: field.span,
+            });
+        }
+        Ok(fixed)
+    }
+
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
         let mut names: std::collections::BTreeSet<String> =
@@ -193,31 +367,37 @@ impl Lowerer<'_> {
                     self.b.route_inspector(id);
                     exact_plan::RoutePresentation::Sheet
                 }
+                Some("peer") => exact_plan::RoutePresentation::Peer,
                 Some("modal") => exact_plan::RoutePresentation::Sheet,
                 Some("fullscreen") => exact_plan::RoutePresentation::FullScreen,
                 Some("modal-on-compact") => exact_plan::RoutePresentation::ModalOnCompact,
                 _ => exact_plan::RoutePresentation::Push,
             };
-            if let Some(size) = row.fields.iter().find(|f| f.name == "sizing") {
-                self.b
-                    .route_sheet_size(id, matches!(&size.value, Expr::Str(s, _) if s == "form"));
-            }
-            let detents = row
-                .fields
-                .iter()
-                .find(|f| f.name == "detents")
-                .and_then(|f| match &f.value {
-                    Expr::Str(s, _) => Some(s.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("");
-            self.b.set_route_presentation(id, presentation, detents);
+            let stops = detents(row, self.cx.android_target).map_or("", |(stops, _)| stops);
+            self.b.set_route_presentation(id, presentation, stops);
             let mut undimmed = "";
             let mut edge_attached = false;
             let mut scroll_expands = None;
             let mut width_follows = None;
+            let mut form = None;
+            let mut width = None;
+            let mut min_pane = None;
+            let mut max_pane = 0;
+            let mut min_width = 0;
             for field in &row.fields {
                 match (field.name.as_str(), &field.value) {
+                    ("-exact-sheet-placement", Expr::Str(word, _)) => {
+                        self.b.route_sheet_placement(id, word);
+                        if let Some(sites) = &mut self.sites {
+                            sites.sheet_placement.get_or_insert(field.span);
+                        }
+                    }
+                    ("sizing", Expr::Str(size, _)) => form = Some(size == "form"),
+                    ("width", Expr::Number(n, _)) => width = Some((*n, field.span)),
+                    ("minPane", Expr::Number(n, _)) => min_pane = Some((*n as u32, field.span)),
+                    ("maxPane", Expr::Number(n, _)) => max_pane = *n as u32,
+                    // Zero keeps an omitted threshold distinct from an authored 600.
+                    ("minWidth", Expr::Number(n, _)) => min_width = *n as u32,
                     ("undimmed", Expr::Str(stop, _)) => undimmed = stop,
                     ("edgeAttached", Expr::Bool(edge, _)) => edge_attached = *edge,
                     ("scrollExpands", Expr::Bool(expand, _)) => scroll_expands = Some(*expand),
@@ -229,46 +409,29 @@ impl Lowerer<'_> {
             }
             self.b
                 .route_sheet_options(id, undimmed, edge_attached, scroll_expands, width_follows);
+            if let Some(form) = form {
+                if let (Some(sites), Some((_, span))) = (&mut self.sites, width) {
+                    sites.form_width.get_or_insert(span);
+                }
+                self.b.route_sheet_size(id, form, width.map(|(n, _)| n));
+            }
+            let initial = width.map_or(320, |(n, _)| n as u32);
             if row.split {
-                let width = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "width")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(320);
-                let min_width = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "minWidth")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    // Zero keeps an omitted threshold distinct from an authored 600.
-                    .unwrap_or(0);
-                let min_pane = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "minPane")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                let max_pane = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "maxPane")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                self.b
-                    .route_split_bounds(id, width, min_width, min_pane, max_pane);
+                self.b.route_split_bounds(
+                    id,
+                    initial,
+                    min_width,
+                    min_pane.map_or(0, |p| p.0),
+                    max_pane,
+                );
+            } else if row.presentation.as_deref() == Some("inspector") {
+                if let Some(span) = width.map(|w| w.1).or_else(|| min_pane.map(|p| p.1)) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.inspector_width.get_or_insert(span);
+                    }
+                    let (lo, hi) = min_pane.map_or((initial, initial), |(lo, _)| (lo, max_pane));
+                    self.b.route_inspector_width(id, initial, lo, hi);
+                }
             }
             if let Some(policy) = row
                 .fields
@@ -285,6 +448,11 @@ impl Lowerer<'_> {
                 })
             {
                 self.b.route_window(id, policy);
+            }
+            if let Some(field) = row.fields.iter().find(|f| f.name == "handoff") {
+                if let Expr::Bool(enabled, _) = field.value {
+                    self.b.route_handoff(id, enabled);
+                }
             }
             let map_kind =
                 |k: &contract_syntax::RouteParamKindAst| -> (exact_plan::RouteParamKind, String) {
@@ -496,51 +664,136 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    pub(crate) fn compile_path(
-        &mut self,
-        asm: &mut exact_plan::asm::Asm,
-        args: &[Expr],
+    pub(super) fn path_parts<'a>(
+        &self,
+        args: &'a [Expr],
         span: Span,
         scope: &Scope,
-        locals: &mut u16,
-    ) -> Result<Ty, LowerError> {
-        use contract_types::routes::PathPart;
-        use exact_plan::{Opcode, Stdlib};
+    ) -> Result<PathChoice<'a>, LowerError> {
         let lower = |e: contract_types::TypeError| LowerError {
             id: e.id,
             message: e.message,
             span: e.span,
         };
-        let parts = contract_types::routes::expand_path(args, span, scope, &self.types.shapes)
-            .map_err(lower)?;
-        let reservations = if self.cx.reserve_literals {
-            contract_types::routes::reservations(
-                self.types.shapes.routes.as_ref().unwrap(),
-                args,
-                span,
-            )
-            .map_err(lower)?
-        } else {
-            Vec::new()
+        let parts =
+            contract_types::routes::expand_absolute_path(args, span, scope, &self.types.shapes)
+                .map_err(lower)?;
+        let reservations = match &self.cx.reserved_routes {
+            Some(table) => {
+                contract_types::routes::reservations(self.file, table, args, span).map_err(lower)?
+            }
+            None => Vec::new(),
         };
+        Ok(PathChoice {
+            last: parts,
+            reservations,
+            prefixes: Vec::new(),
+        })
+    }
+
+    fn unguarded_path<'a>(&self, path: &'a Expr, scope: &Scope) -> Option<PathChoice<'a>> {
+        let Expr::Call(name, args, span) = path else {
+            return None;
+        };
+        if name != "path"
+            || args.len() < 2
+            || !args[1..].iter().all(|e| matches!(e, Expr::Ident(..)))
+        {
+            return None;
+        }
+        let path = self.path_parts(args, *span, scope).ok()?;
+        path.reservations.is_empty().then_some(path)
+    }
+
+    // Only a suffix ending at the default can share. Stop at the first
+    // mismatch from the right and carry that boundary down the else arms.
+    pub(super) fn path_choice<'a>(&mut self, mut e: &'a Expr, scope: &Scope) -> PathChoice<'a> {
+        let mut arms = Vec::new();
+        loop {
+            #[cfg(test)]
+            {
+                self.sharing.meter.path_arms += 1;
+            }
+            let Expr::Ternary(test, yes, no, _) = e else {
+                break;
+            };
+            arms.push((test.as_ref(), yes));
+            e = no;
+        }
+        let Some(mut choice) = self.unguarded_path(e, scope) else {
+            return PathChoice::default();
+        };
+        let tail = &choice.last[1..];
+        for (test, path) in arms.into_iter().rev() {
+            let Some(mut parts) = self.unguarded_path(path, scope) else {
+                break;
+            };
+            let [PathPart::Text(prefix), rest @ ..] = &mut parts.last[..] else {
+                break;
+            };
+            if rest.len() != tail.len()
+                || !rest.iter().zip(tail).all(|pair| match pair {
+                    (PathPart::Text(a), PathPart::Text(b)) => a == b,
+                    (
+                        PathPart::Segment(Expr::Ident(a, _)),
+                        PathPart::Segment(Expr::Ident(b, _)),
+                    ) => a == b,
+                    _ => false,
+                })
+            {
+                break;
+            }
+            choice.prefixes.push((test, std::mem::take(prefix)));
+        }
+        choice
+    }
+
+    pub(super) fn emit_path(
+        &mut self,
+        asm: &mut Asm,
+        choice: &PathChoice<'_>,
+        scope: &Scope,
+        locals: &mut u16,
+        span: Span,
+    ) -> Result<Ty, LowerError> {
+        use exact_plan::{Opcode, Stdlib};
+        let [PathPart::Text(prefix), tail @ ..] = &choice.last[..] else {
+            unreachable!("an absolute path starts with a literal")
+        };
+        if choice.prefixes.is_empty() {
+            asm.str(self.b.str(prefix));
+        } else {
+            let end = asm.label();
+            for (test, text) in choice.prefixes.iter().rev() {
+                crate::expr::compile(self, asm, test, scope, locals)?;
+                let next = asm.label();
+                asm.jump_if_false(next)
+                    .str(self.b.str(text))
+                    .jump(end)
+                    .place(next);
+            }
+            asm.str(self.b.str(prefix)).place(end);
+        }
         let base = *locals;
-        for (i, part) in parts.iter().enumerate() {
+        for part in tail {
             match part {
                 PathPart::Text(s) => {
                     asm.str(self.b.str(s));
                 }
                 PathPart::Segment(arg) | PathPart::Query(arg) => {
                     let ty = crate::expr::compile(self, asm, arg, scope, locals)?;
-                    if !ty.is_string()
+                    if matches!(ty, Ty::TaggedEnum(_)) {
+                        asm.field(0);
+                    } else if !ty.is_string()
                         && !matches!(ty, Ty::Id(_, contract_syntax::IdCarrier::String))
                     {
                         asm.call(Stdlib::ToString);
                     }
                     if matches!(part, PathPart::Segment(_)) {
-                        if !reservations.is_empty() {
+                        if !choice.reservations.is_empty() {
                             let value = next_local(locals, span)?;
                             asm.bind_local();
-                            self.guard_segment(asm, base, value, &reservations);
+                            self.guard_segment(asm, base, value, &choice.reservations);
                         }
                         asm.call(Stdlib::EncodeRouteSegment);
                     } else {
@@ -548,9 +801,7 @@ impl Lowerer<'_> {
                     }
                 }
             }
-            if i != 0 {
-                asm.simple(Opcode::Concat);
-            }
+            asm.simple(Opcode::Concat);
         }
         while *locals > base {
             asm.drop_local();
@@ -566,13 +817,13 @@ impl Lowerer<'_> {
         asm: &mut Asm,
         base: u16,
         value: u16,
-        rows: &[contract_types::routes::Reservation<'_>],
+        rows: &[contract_types::routes::Reservation],
     ) {
         let mut ends = Vec::new();
         for row in rows {
             if row
                 .last()
-                .is_none_or(|&(i, _)| i != usize::from(value - base))
+                .is_none_or(|(i, _)| *i != usize::from(value - base))
             {
                 continue;
             }
@@ -633,6 +884,8 @@ fn route_policy(
             _ => "",
         };
         let refusal = match (field.name.as_str(), word) {
+            ("lang", _) if row.param(word).is_some_and(|p| !p.is_query && matches!(p.kind, contract_syntax::RouteParamKindAst::Text)) => continue,
+            ("lang", _) => "Give `lang=` the name of a text parameter in this path, such as `lang=tag` for `/:tag/terms`".to_owned(),
             ("render", "client") => {
                 render = RenderPolicy::Client;
                 continue;
@@ -670,10 +923,10 @@ fn route_policy(
                 continue;
             }
             // Checked by types (`pages=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`,
-            // `empty=`, `pending=`, `window=`, `detents=`) or `scroll=`.
+            // `empty=`, `pending=`, `window=`, `detents=`, `android.detents=`) or `scroll=`.
             (
-                "pages" | "scroll" | "detents" | "sizing" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
-                | "empty" | "pending" | "window",
+                "pages" | "scroll" | "restore" | "detents" | ANDROID_DETENTS | "sizing" | "-exact-sheet-placement" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
+                | "empty" | "pending" | "window" | "handoff",
                 _,
             ) => {
                 continue;
@@ -682,7 +935,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `detents=`, `sizing=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `lang=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
             ),
         };
         return err(
@@ -733,729 +986,81 @@ fn route_policy(
     Ok((render, activate, paint))
 }
 
-/// Where an element sits relative to a navigation root (LLP 1038 D6, LLP
-/// 1075.003 §3.7). Every host finds a root's routes among its own children
-/// and among its linked tabpanels' children, and nowhere else: a route behind a
-/// wrapper was ignored, with only a runtime log naming its key, so the compiler refuses it.
-#[derive(Clone, Debug, Default)]
-pub(crate) enum NavPlace {
-    /// No navigation root encloses it.
-    #[default]
-    Outside,
-    /// A root's child: the tags from the root down and any possible tab links.
-    RootChild(Vec<String>, Vec<Expr>),
-    /// A child of a root that holds tabs, whose routes are its tabpanels'
-    /// children only (LLP 1075.003 §3.7).
-    TabbedRootChild(Vec<String>, Vec<Expr>),
-    /// A linked tabpanel's child, with the root's tab links.
-    PanelChild(Vec<String>, Vec<Expr>),
-    /// Deeper inside a root, behind a wrapper, outside any route.
-    InRoot(Vec<String>, Vec<Expr>),
-    /// Inside a route, with its literal primary scroller when known.
-    InRoute {
-        scroll: Option<std::rc::Rc<str>>,
-        cover_sides: bool,
-    },
-}
-
-/// @ref LLP 1116.006 D2 — the attribute marking a box as the split's own placeholder, written as
-/// a literal: a wide window's split shows it in the detail pane while nothing is selected, and
-/// it is no box anywhere else (its `display` is `none`, which the web shell overrides there).
-pub(crate) fn split_placeholder(attrs: &[Attr]) -> Option<&Attr> {
-    attrs.iter().find(|a| {
-        a.name == "navigationSplit" && matches!(&a.value, Expr::Str(s, _) if s == "placeholder")
+/// A picker can return only to an action declared by this use of its screen.
+pub(super) fn receiver(
+    ex: &contract_syntax::Expanded,
+    caller: usize,
+    value: &Expr,
+) -> Option<usize> {
+    let Expr::Ident(name, _) = value else {
+        return None;
+    };
+    let owner = ex.action_instances[caller];
+    ex.root.actions.iter().enumerate().position(|(i, a)| {
+        ex.action_instances[i] == owner && contract_syntax::inline::calls::shown(&a.name) == name
     })
 }
 
-impl NavPlace {
-    fn is_root(&self, first_root: bool, attrs: &[Attr]) -> bool {
-        first_root
-            && matches!(self, NavPlace::Outside)
-            && attrs.iter().any(|a| a.name == "navigationKey")
-    }
-
-    /// @ref LLP 1116 D6, LLP 1115 D5 — the app's first element carrying a
-    /// `navigationKey` is the navigation root with or without
-    /// `navigationBack`. One that names no Back control is given the empty
-    /// name, which no element's `id` carries: every host and the runner
-    /// find the root by that attribute, and the platform's Back from a
-    /// route is then the root's `navigate`, else the router's own `back`.
-    pub(crate) fn unnamed(
-        &self,
-        first_root: bool,
-        attrs: &[Attr],
-        span: Span,
-    ) -> Option<Vec<Attr>> {
-        let has = |name: &str| attrs.iter().any(|a| a.name == name);
-        (self.is_root(first_root, attrs) && !has("navigationBack")).then(|| {
-            let mut attrs = attrs.to_vec();
-            attrs.push(Attr {
-                name: "navigationBack".into(),
-                value: Expr::Str(String::new(), span),
-                span,
-                written: crate::IMPLIED,
-            });
-            attrs
+#[cfg(test)]
+pub(super) fn encoders(plan: &exact_plan::Plan) -> usize {
+    exact_plan::bytecode::instructions(plan.code(plan.actions[0].body))
+        .map(Result::unwrap)
+        .filter(|op| {
+            op.op == exact_plan::Opcode::Call
+                && op.args[0] == exact_plan::Stdlib::EncodeRouteSegment as u64
         })
-    }
-
-    /// @ref LLP 1116.007 D5 — a route whose scroll is a grouped list is on
-    /// the grouped page's ground (the metric `grouped-page-ground`), bar to
-    /// bottom edge: on iOS the role `-exact-grouped-background`, as a
-    /// hand-built `UITableViewController`'s screen is, so what sits between
-    /// the `header` and the list (a segmented switcher, a summary) is on the
-    /// list's grey, not the page's white; on the web the page's own ground,
-    /// on which the list's cards stand. The row is the compiler's, set and
-    /// not written (LLP 1115.000 D2), and pushed before the author's, so a
-    /// `background-color` on the route (or its class) wins; a box between
-    /// the header and the list paints its own, over it. Each host resolves
-    /// the role its own way (`systemGroupedBackground` on iOS). `None` where
-    /// this is no route, or the route's scroll is anything else or cannot be
-    /// told.
-    pub(crate) fn grouped_page(
-        &self,
-        tag: &str,
-        attrs: &[Attr],
-        children: &[Node],
-        span: Span,
-    ) -> Option<Vec<Attr>> {
-        let has = |name: &str| attrs.iter().any(|a| a.name == name);
-        if !self.is_route(attrs)
-            || has("background-color")
-            || !scrolls_a_grouped_list(tag, attrs, children)
-        {
-            return None;
-        }
-        let role = Attr {
-            name: "background-color".into(),
-            value: Expr::Str(crate::metrics::grouped("page-ground"), span),
-            span,
-            written: crate::IMPLIED,
-        };
-        Some([&[role][..], attrs].concat())
-    }
-
-    /// @ref LLP 1116.009 D3 — a sheet is never transparent: a route that
-    /// `navigationPresentation="modal"` presents is on the page's own ground,
-    /// `-exact-background`, unless its author said otherwise. A hand-built
-    /// UIKit sheet is never see-through: it has the system background, or
-    /// below its large detent UIKit's glass, to which the iOS host leaves
-    /// this ground (LLP 1141.001 D3); a web or Mac host
-    /// keeps the covered route in view, so a form whose author wrote no
-    /// background would be see-through there. The row is the compiler's, set and not written (LLP
-    /// 1115.000 D2) and pushed before the author's, as `grouped_page`'s is,
-    /// so a `background-color` on the route (or its class) wins; and it runs
-    /// after it, so a sheet that scrolls a grouped list is on that grey. A
-    /// presentation that is computed is not told, and `None` is a route that
-    /// is not a sheet, or already says its ground.
-    pub(crate) fn sheet_page(&self, attrs: &[Attr], span: Span) -> Option<Vec<Attr>> {
-        let has = |name: &str| attrs.iter().any(|a| a.name == name);
-        let route = self.is_route(attrs);
-        let modal = attrs
-            .iter()
-            .rev()
-            .find(|a| a.name == "navigationPresentation");
-        if !route
-            || has("background-color")
-            || !matches!(modal.map(|a| &a.value), Some(Expr::Str(s, _)) if s == "modal")
-        {
-            return None;
-        }
-        let role = Attr {
-            name: "background-color".into(),
-            value: Expr::Str("-exact-background".into(), span),
-            span,
-            written: crate::IMPLIED,
-        };
-        Some([&[role][..], attrs].concat())
-    }
-
-    pub(crate) fn may_cover(&self, roots: &[Node]) -> bool {
-        matches!(
-            self,
-            Self::InRoute {
-                cover_sides: true,
-                ..
-            }
-        ) || crate::grouped::may_cover_viewport(roots)
-    }
-
-    pub(crate) fn primary_scroll(&self, attrs: &[Attr]) -> bool {
-        let Self::InRoute {
-            scroll: Some(name), ..
-        } = self
-        else {
-            return false;
-        };
-        attrs
-            .iter()
-            .rfind(|a| a.name == "id")
-            .is_some_and(|a| matches!(&a.value, Expr::Str(id, _) if id == name.as_ref()))
-    }
-
-    /// Whether an element here with `attrs` is a route: a child of the
-    /// navigation root or of a linked `role="tabpanel"` in it, with a `navigationKey`.
-    pub(crate) fn is_route(&self, attrs: &[Attr]) -> bool {
-        let has = |name: &str| attrs.iter().any(|a| a.name == name);
-        matches!(self, NavPlace::RootChild(..) | NavPlace::PanelChild(..))
-            && has("navigationKey")
-            && !has("navigationBack")
-    }
-
-    /// The place of `tag`'s children, or the refusal of a route `tag` that
-    /// no host would find here.
-    pub(crate) fn enter(
-        &self,
-        first_root: bool,
-        tag: &str,
-        attrs: &[Attr],
-        children: &[Node],
-        span: Span,
-    ) -> Result<NavPlace, LowerError> {
-        let has = |name: &str| attrs.iter().any(|a| a.name == name);
-        let path = |p: &[String]| [p, &[tag.to_string()]].concat();
-        let root = self.is_root(first_root, attrs);
-        if has("navigationKey") && has("navigationBack") && !root {
-            return err(
-                "lower-route-place",
-                "`navigationKey` with `navigationBack` marks a navigation root, which must be the app view's first element, outside any wrapper, branch or existing navigation root. Move the pair onto that first element and put the keyed screens directly inside it or its linked tabpanels (docs/recipes/navigation-stack.md)",
-                attrs.iter().find(|a| a.name == "navigationBack").unwrap().span,
-            );
-        }
-        // @ref LLP 1115.000 D5.2 — the bar is each route's, so `navigationBar`
-        // is a route's word: on the root or on a box inside a screen no host
-        // reads it, and the screen would keep the bar it meant to drop.
-        if has("navigationBar") && (!has("navigationKey") || has("navigationBack")) {
-            let on = if has("navigationKey") {
-                "the navigation root"
-            } else {
-                "an element with no `navigationKey`"
-            };
-            return err(
-                "lower-route-bar",
-                format!("`navigationBar` is on {on}, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role=\"tabpanel\"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (docs/recipes/navigation-stack.md)"),
-                attrs
-                    .iter()
-                    .find(|a| a.name == "navigationBar")
-                    .map_or(span, |a| a.span),
-            );
-        }
-        // Only a route is presented. gradebook wrote `navigationPresentation="modal"` on the
-        // root of a form component its stack drew with no `navigationKey`: every host drew
-        // the form in place, and on iOS its header sat under the status bar, where Save and
-        // Cancel got no touches.
-        if let Some(a) = attrs
-            .iter()
-            .rev()
-            .find(|a| a.name == "navigationPresentation")
-            .filter(|a| {
-                !has("navigationKey") && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
-            })
-        {
-            return err(
-                "lower-route-place",
-                format!("`navigationPresentation` is on a `{tag}` with no `navigationKey`, which is no route, so no host presents it: it is drawn in place, and on iOS what it draws at the screen's top sits under the status bar, where its buttons get no touches. A sheet is a route: write `navigationKey` (the entry's id, `${{e.id}}`) and `navigationPresentation` on the stack's child that draws this; or pass the id into this component and write `navigationKey` here beside it (docs/recipes/edit-sheet.md)"),
-                a.span,
-            );
-        }
-        let selection = attrs.iter().find(|a| a.name == "navigationSelectedDetent");
-        if let Some(a) = attrs.iter().find(|a| a.name == "navigationDetentRequest") {
-            if selection.is_none() {
-                return err(
-                    "lower-attr-value",
-                    "navigationDetentRequest needs navigationSelectedDetent on the same route",
-                    a.span,
-                );
-            }
-        }
-        if let Some(a) = selection {
-            if !self.is_route(attrs) {
-                return err(
-                    "lower-attr-value",
-                    "navigationSelectedDetent belongs on the keyed root of a sheet route",
-                    a.span,
-                );
-            }
-        }
-        // A sheet opens at one of its own heights, which its route says; a
-        // list the compiler cannot read is given the benefit of the doubt
-        // (iOS journals a miss).
-        if let Some(a) = attrs
-            .iter()
-            .rev()
-            .find(|a| a.name == "navigationInitialDetent")
-        {
-            if !self.is_route(attrs) {
-                return err(
-                    "lower-attr-value",
-                    "`navigationInitialDetent` is read only on a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role=\"tabpanel\"` in it), beside its `navigationDetent`: move both onto the sheet's route",
-                    a.span,
-                );
-            }
-            // Empty, as `navigationDetent=""` is, it is unsaid: the first.
-            if matches!(&a.value, Expr::Str(word, _) if !word.is_empty() && !crate::vocab::detent_word(word))
-            {
-                return err(
-                    "lower-attr-value",
-                    "`navigationInitialDetent` takes one word of the route's `navigationDetent`, the height its sheet opens at",
-                    a.span,
-                );
-            }
-            let detents = attrs.iter().rev().find(|a| a.name == "navigationDetent");
-            // The words, and whether the route wrote them.
-            let heights = match detents.map(|a| &a.value) {
-                Some(Expr::Str(s, _)) if !s.trim().is_empty() => Some((s.as_str(), true)),
-                Some(Expr::Str(..)) | None => Some(("large", false)),
-                Some(_) => None,
-            };
-            if let (Expr::Str(word, _), Some((heights, written))) = (&a.value, heights) {
-                if !word.is_empty() && !heights.split(' ').any(|w| w == word) {
-                    let said = if written {
-                        format!("`navigationDetent=\"{heights}\"`")
-                    } else {
-                        "`large` alone, as the route says no `navigationDetent`".into()
-                    };
-                    return err(
-                        "lower-attr-value",
-                        format!("`navigationInitialDetent=\"{word}\"` is not one of this sheet's heights, {said}; it names the one of them the sheet opens at"),
-                        a.span,
-                    );
-                }
-            }
-        }
-        // @ref LLP 1116.006 D2 — the split's placeholder is a box in the root route; a route
-        // marked so would never show.
-        if let Some(a) = split_placeholder(attrs).filter(|_| has("navigationKey")) {
-            return err(
-                "lower-attr-value",
-                "`navigationSplit=\"placeholder\"` marks a box inside the stack's root route, which a wide window shows in the detail pane while nothing is selected; on a route it would hide the route. Put it on a box in the route (docs/recipes/navigation-stack.md)",
-                a.span,
-            );
-        }
-        if root {
-            let path = vec![tag.to_string()];
-            let (tabs, tabbed) = linked_tabs(children);
-            return Ok(if tabbed {
-                NavPlace::TabbedRootChild(path, tabs)
-            } else {
-                NavPlace::RootChild(path, tabs)
-            });
-        }
-        if has("navigationKey") {
-            let shown = match self {
-                NavPlace::InRoot(p, _) => p.join(" > "),
-                // @ref LLP 1116.020 D2 — 's contacts took its add sheet out of the
-                // tab's stack and drew it beside the tabs: no host presented it, and its
-                // header sat under the status bar with Save and Cancel dead.
-                NavPlace::TabbedRootChild(..) => {
-                    let modal = attrs.iter().rev().find(|a| a.name == "navigationPresentation");
-                    let sheet = if modal.is_some() {
-                        " (a `navigationPresentation=\"modal\"` here is no sheet: it is drawn over the page, its header under the status bar)"
-                    } else {
-                        ""
-                    };
-                    return err(
-                        "lower-route-place",
-                        format!("this `{tag}` has a `navigationKey` beside the root's tabpanels; with tabs every host finds routes only among a tabpanel's children, so this one is never a route{sheet}. Render it in the tab's stack, in the panel's `for e in t.stack` with the other routes and not filtered out of it: a modal route there is presented as a sheet over the tabs (docs/contract-for-agents.md, \"Tabs and stacks\")"),
-                        modal.map_or(span, |a| a.span),
-                    );
-                }
-                NavPlace::InRoute { .. } => {
-                    return err(
-                        "lower-route-place",
-                        format!("this `{tag}` has a `navigationKey` inside another route; a route is a child of the navigation root or of a linked `role=\"tabpanel\"` in it, never of a route, so no host would show it"),
-                        span,
-                    )
-                }
-                NavPlace::Outside => return Ok(NavPlace::Outside),
-                _ => {
-                    return Ok(NavPlace::InRoute {
-                        scroll: check_scroll(tag, attrs, children)?,
-                        cover_sides: attrs.iter().any(covers_sides),
-                    });
-                }
-            };
-            return err(
-                "lower-route-place",
-                format!("this `{tag}` has a `navigationKey` but sits at `{shown} > {tag}`; the hosts find a route only as a child of the navigation root (the app view's first element, carrying `navigationKey`) or of a linked `role=\"tabpanel\"` in it, so this one is never shown. Put the route directly in the root or a linked panel; move any wrapper's layout onto the route or inside it (docs/contract-for-agents.md, \"Tabs and stacks\")"),
-                span,
-            );
-        }
-        // A computed role or link may name a tabpanel; a literal mismatch cannot.
-        let panel = attrs
-            .iter()
-            .rev()
-            .find(|a| a.name == "role")
-            .is_some_and(|a| match &a.value {
-                Expr::Str(v, _) => v == "tabpanel",
-                _ => true,
-            });
-        Ok(match self {
-            NavPlace::RootChild(p, tabs)
-            | NavPlace::TabbedRootChild(p, tabs)
-            | NavPlace::PanelChild(p, tabs)
-            | NavPlace::InRoot(p, tabs) => {
-                let id = attrs.iter().rev().find(|a| a.name == "id");
-                if panel && id.is_some_and(|a| tabs.iter().any(|tab| may_name(tab, &a.value))) {
-                    NavPlace::PanelChild(path(p), tabs.clone())
-                } else {
-                    NavPlace::InRoot(path(p), tabs.clone())
-                }
-            }
-            NavPlace::InRoute {
-                scroll,
-                cover_sides,
-            } => NavPlace::InRoute {
-                scroll: scroll.clone(),
-                cover_sides: *cover_sides || attrs.iter().any(covers_sides),
-            },
-            NavPlace::Outside => NavPlace::Outside,
-        })
-    }
+        .count()
 }
 
-// A route or one of its panels can extend under its own controls inside an automatic window.
-// Computed policies read the remaining local depth, which can be zero.
-fn covers_sides(attr: &Attr) -> bool {
-    use exact_kernel_style::safe_area::Ignore;
-    let policy = match attr.name.as_str() {
-        "-exact-safe-area-ignore" => Ignore::parse,
-        "-exact-safe-area" => Ignore::from_plan,
-        _ => return false,
-    };
-    match crate::values::style_input(&attr.value) {
-        Expr::Str(words, _) => policy(words).is_some_and(|p| p.container & 0b1010 != 0),
-        _ => true,
-    }
+#[cfg(test)]
+const CHOICE: &str = r#"routes nav:
+  home "/"
+    red "/red/:id"
+    blue "/blue/:id"
+    gold "/gold/:id"
+  notfound render=build
+
+component App:
+  state tab = 0
+  state item = "a b"
+  state other = "c"
+  action visit:
+    nav = push(nav, tab == 0 ? path("red", item) : tab == 1 ? path("blue", item) : path("gold", item))
+  view:
+    column:
+      button "Visit" press=visit
+      text top(nav).url
+"#;
+
+#[cfg(test)]
+fn count(source: &str) -> usize {
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, crate::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    encoders(&crate::lower(&checked, &analysis, None).unwrap())
 }
 
-/// Possible links from the first linked tablist, as hosts discover it. Computed roles allow
-/// panel routes without ruling out root-child routes.
-fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
-    struct Name<'a> {
-        value: &'a Expr,
-        literal_role: bool,
-        unconditional: bool,
-    }
-    struct List<'a> {
-        literal_role: bool,
-        unconditional: bool,
-        controls: Vec<Name<'a>>,
-    }
-    let (mut lists, mut panels): (Vec<List<'_>>, Vec<Name<'_>>) = (Vec::new(), Vec::new());
-    let mut stack: Vec<_> = children
-        .iter()
-        .rev()
-        .map(|n| (n, None::<usize>, true))
-        .collect();
-    while let Some((node, in_list, unconditional)) = stack.pop() {
-        match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                if attrs.iter().any(|a| a.name == "navigationKey") {
-                    continue;
-                }
-                let value = |name| {
-                    attrs
-                        .iter()
-                        .rev()
-                        .find(|a| a.name == name)
-                        .map(|a| &a.value)
-                };
-                let role = value("role");
-                let may_be = |word| {
-                    role.is_some_and(|role| match role {
-                        Expr::Str(r, _) => r == word,
-                        _ => true,
-                    })
-                };
-                let literal_role = matches!(role, Some(Expr::Str(..)));
-                if let Some(index) = in_list.filter(|_| may_be("tab")) {
-                    if let Some(value) = value("aria-controls") {
-                        lists[index].controls.push(Name {
-                            value,
-                            literal_role,
-                            unconditional,
-                        });
-                    }
-                }
-                if may_be("tabpanel") {
-                    if let Some(value) = value("id") {
-                        panels.push(Name {
-                            value,
-                            literal_role,
-                            unconditional,
-                        });
-                    }
-                }
-                let list = may_be("tablist").then(|| {
-                    let index = lists.len();
-                    lists.push(List {
-                        literal_role,
-                        unconditional,
-                        controls: Vec::new(),
-                    });
-                    index
-                });
-                stack.extend(children.iter().rev().map(|n| (n, list, unconditional)));
-            }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                stack.extend(
-                    then.iter()
-                        .chain(otherwise)
-                        .rev()
-                        .map(|n| (n, in_list, false)),
-                );
-            }
-            Node::Each { body, .. } => {
-                stack.extend(body.iter().rev().map(|n| (n, in_list, false)));
-            }
-            Node::Match { some, none, .. } => {
-                stack.extend(some.1.iter().chain(none).rev().map(|n| (n, in_list, false)));
-            }
-            Node::MatchArms { arms, .. } => {
-                for arm in arms.iter().rev() {
-                    stack.extend(arm.body.iter().rev().map(|n| (n, in_list, false)));
-                }
-            }
-            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                stack.extend(body.iter().rev().map(|n| (n, in_list, unconditional)));
-            }
-            Node::Use { .. }
-            | Node::Children { .. }
-            | Node::Empty(_)
-            | Node::Hole(_)
-            | Node::Slot { .. } => {}
-        }
-    }
-    let (mut controls, mut tabbed) = (Vec::new(), false);
-    for list in lists {
-        let mut selected = false;
-        for control in list.controls {
-            for panel in &panels {
-                if !may_name(control.value, panel.value) {
-                    continue;
-                }
-                controls.push(control.value.clone());
-                let literal_roles = list.literal_role && control.literal_role && panel.literal_role;
-                tabbed |= literal_roles;
-                selected |= literal_roles
-                    && list.unconditional
-                    && control.unconditional
-                    && panel.unconditional
-                    && matches!((control.value, panel.value), (Expr::Str(..), Expr::Str(..)));
-            }
-        }
-        // A later list can own the stack only while an earlier one's links are uncertain.
-        if selected {
-            break;
-        }
-    }
-    (controls, tabbed)
+#[test]
+fn a_path_choice_encodes_each_shared_segment_once() {
+    assert_eq!(
+        count(&CHOICE.replace(r#""gold", item"#, r#""gold", other"#)),
+        3
+    );
+    assert_eq!(count(CHOICE), 1);
 }
 
-fn may_name(control: &Expr, panel: &Expr) -> bool {
-    match (control, panel) {
-        (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
-        _ => true,
-    }
-}
-
-// A choice is closed only when both branches have known ids.
-pub(super) fn matches_id(value: &Expr, name: &str) -> Option<bool> {
-    match value {
-        Expr::Str(id, _) => Some(id == name),
-        Expr::Ternary(_, a, b, _) => Some(matches_id(a, name)? | matches_id(b, name)?),
-        _ => None,
-    }
-}
-
-/// A route's literal `navigationScroll` names its content scroller by HTML
-/// id (LLP 1075.003 §3.5), resolved inside the route as `navigationBack` is.
-/// Refused only where that provably fails: no element of the route can carry
-/// the id, or every one that does is a plain box that never scrolls on y.
-/// Anything the compiler cannot see through — an open id or overflow, a
-/// class, an unexpanded use — is given the benefit.
-fn check_scroll<'a>(
-    tag: &'a str,
-    attrs: &[Attr],
-    children: &'a [Node],
-) -> Result<Option<std::rc::Rc<str>>, LowerError> {
-    let Some(named) = attrs.iter().rev().find(|a| a.name == "navigationScroll") else {
-        return Ok(None);
-    };
-    let Expr::Str(name, _) = &named.value else {
-        return Ok(None);
-    };
-    if name.is_empty() {
-        return Ok(None);
-    }
-    let mut still = None;
-    let mut could_scroll = |tag: &'a str, attrs: &[Attr]| {
-        let Some(id) = attrs.iter().rfind(|a| a.name == "id") else {
-            return false;
-        };
-        match matches_id(&id.value, name) {
-            Some(false) => false,
-            Some(true) if still_on_y(tag, attrs) => {
-                still.get_or_insert((tag, id.span));
-                false
-            }
-            _ => true,
-        }
-    };
-    if could_scroll(tag, attrs)
-        || Node::walk(children).any(|node| match node {
-            Node::Element { tag, attrs, .. } => could_scroll(tag, attrs),
-            Node::Use { .. } | Node::Children { .. } => true,
-            _ => false,
-        })
-    {
-        return Ok(Some(std::rc::Rc::from(name.as_str())));
-    }
-    match still {
-        None => err(
-            "lower-route-scroll",
-            format!("this route's `navigationScroll=\"{name}\"` names no element: nothing in the route has `id=\"{name}\"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id=\"{name}\"`, or remove `navigationScroll` (docs/contract-for-agents.md, \"Routes and web documents\")"),
-            named.span,
-        ),
-        Some((tag, span)) => err(
-            "lower-route-scroll",
-            format!("this route's `navigationScroll=\"{name}\"` names a `{tag}` that never scrolls on y: its overflow-y is visible or hidden, so it grows with or clips its content and the host has no scroller to follow (on iOS the large title stays still). Make `id=\"{name}\"` a `scroll` or `list` with `flex=1 min-height=0`, or give it `overflow-y=\"auto\"` and a bounded height (docs/contract-for-agents.md, \"Routes and web documents\")"),
-            span,
-        ),
-    }
-}
-
-/// The tags that are plain boxes: they scroll only where an `overflow` row says so.
-const PLAIN: &[&str] = &[
-    "view", "box", "column", "row", "main", "header", "nav", "section", "footer", "article",
-    "aside",
-];
-
-/// Whether a box provably never scrolls on y: a plain box, or a `scroll` or
-/// `list` (whose block axis scrolls unless a row says otherwise), whose
-/// literal overflow rows leave y visible or hidden, CSS's computation
-/// included (a visible y beside a non-visible x computes to auto). A class,
-/// a style or a computed row may say otherwise, so they are doubt.
-fn still_on_y(tag: &str, attrs: &[Attr]) -> bool {
-    let scrolls = matches!(tag, "scroll" | "list");
-    if !scrolls && !PLAIN.contains(&tag) {
-        return false;
-    }
-    let doubt = |a: &Attr| {
-        matches!(a.name.as_str(), "class" | "className" | "style") || a.name.starts_with("ua:")
-    };
-    if attrs.iter().any(doubt) {
-        return false;
-    }
-    let y = if scrolls { "scroll" } else { "visible" };
-    crate::overflow::Overflow::of(attrs, y).scrolls_y() == Some(false)
-}
-
-/// Whether a route's content scroller is a grouped list (`list
-/// appearance="auto"`, `listStyle` `inset-grouped` or `grouped`: the two that
-/// draw the grouped grey), resolved as the hosts resolve it (LLP 1115.000
-/// D11.1): the element a literal `navigationScroll` names by `id`, else the
-/// shallowest one that scrolls on y, eight levels down at most, in tree
-/// order at each depth. False where the compiler cannot tell (a computed
-/// name or id, a class or a computed row on a box that may scroll): the
-/// platform's default is then not supplied, as a doubt is never the author's
-/// loss.
-fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
-    type El<'a> = (&'a str, &'a [Attr], &'a [Node]);
-    // The elements `nodes` hold, through `if`, `for` and `match` but not
-    // through an element, in order.
-    fn level<'a>(nodes: &'a [Node], out: &mut Vec<El<'a>>) {
-        for node in nodes {
-            match node {
-                Node::Element {
-                    tag,
-                    attrs,
-                    children,
-                    ..
-                } => out.push((tag, attrs, children)),
-                Node::Use { .. } => {}
-                node => {
-                    for list in node.child_lists() {
-                        level(list, out);
-                    }
-                }
-            }
-        }
-    }
-    let grouped = |(tag, attrs, _): &El| {
-        matches!(
-            crate::grouped::style(tag, attrs),
-            Ok(Some("inset-grouped" | "grouped"))
-        )
-    };
-    let named = attrs.iter().rev().find(|a| a.name == "navigationScroll");
-    let named = match named.map(|a| &a.value) {
-        None => None,
-        Some(Expr::Str(name, _)) if name.is_empty() => None,
-        Some(Expr::Str(name, _)) => Some(name),
-        Some(_) => return false,
-    };
-    if let Some(name) = named {
-        // Every element of the route: the carriers of the id must all be
-        // grouped lists, and a computed id may name another.
-        let (mut carriers, mut all, mut stack) = (Vec::new(), Vec::new(), Vec::new());
-        level(children, &mut stack);
-        while let Some(el) = stack.pop() {
-            all.push(el);
-            level(el.2, &mut stack);
-        }
-        for el in all {
-            match el.1.iter().rev().find(|a| a.name == "id").map(|a| &a.value) {
-                Some(Expr::Str(id, _)) if id == name => carriers.push(el),
-                Some(Expr::Str(..)) | None => {}
-                Some(_) => return false,
-            }
-        }
-        return !carriers.is_empty() && carriers.iter().all(grouped);
-    }
-    // The route itself comes first, as the hosts' search starts at it.
-    let mut row: Vec<El> = vec![(tag, attrs, children)];
-    for _ in 0..8 {
-        for el in &row {
-            match scrolls_y(el.0, el.1) {
-                Some(false) => {}
-                Some(true) => return grouped(el),
-                None => return false,
-            }
-        }
-        let mut next = Vec::new();
-        for el in &row {
-            level(el.2, &mut next);
-        }
-        if next.is_empty() {
-            break;
-        }
-        row = next;
-    }
-    false
-}
-
-/// Whether a box scrolls on y by its literal rows, `None` where a class, a
-/// style or a computed row may say otherwise: a `scroll` or `list` unless an
-/// overflow row stills it, a plain box only by `overflow` `auto` or `scroll`.
-fn scrolls_y(tag: &str, attrs: &[Attr]) -> Option<bool> {
-    let scroller = matches!(tag, "scroll" | "list");
-    if !scroller && !PLAIN.contains(&tag) {
-        return Some(false);
-    }
-    for a in attrs {
-        match a.name.as_str() {
-            "class" | "style" => return None,
-            "flex-direction" if scroller => return None,
-            name if name.starts_with("ua:") => return None,
-            _ => {}
-        }
-    }
-    let y = if scroller { "scroll" } else { "visible" };
-    crate::overflow::Overflow::of(attrs, y).scrolls_y()
+#[test]
+fn a_path_choice_checks_every_separator_and_argument() {
+    let two = CHOICE
+        .replace("/:id", "/:id/by/:user")
+        .replace(", item)", ", item, other)");
+    assert_eq!(count(&two), 2);
+    assert_eq!(count(&two.replace("gold/:id/by", "gold/:id/for")), 6);
+    let query = CHOICE
+        .replace(r#":id""#, r#":id" ?q: string = """#)
+        .replace(", item)", ", item, q=other)");
+    assert_eq!(count(&query), 3);
+    assert_eq!(count(&CHOICE.replace(", item)", ", item.trim())")), 3);
+    let shadow = format!("fn path(name: string, id: string) -> string = name + id\n{CHOICE}");
+    assert_eq!(count(&shadow), 0);
 }

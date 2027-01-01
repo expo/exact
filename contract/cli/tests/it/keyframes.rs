@@ -6,6 +6,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::StyleId;
 use exact_motion::{Animations, Direction, Easing, FillMode, Property, Value};
 use exact_plan::{Plan, Value as PlanValue};
@@ -58,7 +59,7 @@ fn a_named_animation_reaches_the_row_with_its_keyframes_and_a_condition_can_stop
         a.keyframes.0[0].values,
         [
             (Property::Opacity, Value::scalar(0.4)),
-            (Property::Scale, Value::scalar(0.9)),
+            (Property::Scale, Value::new(0.9, 0.9)),
         ]
     );
     // From a `style`, through `class`: the keyframe's own easing and a
@@ -90,6 +91,39 @@ fn what_cannot_animate_or_resolve_is_refused_at_compile_time() {
             app(breathe, "animation=\"pulse 1s\""),
             "lower-animation-name",
             "no `keyframes pulse` is declared",
+        ),
+        // A `fn` or a template names the keyframes.
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"\n",
+                "animation=pick(on)",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn timed(name: string) -> string = `${name} 1s`\n",
+                "animation=timed(\"pulse\")",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\n",
+                "animation=`${on ? \"breathe\" : \"pulse\"} 1s`",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn end(on: bool) -> string = on ? \"none\" : \"breathe 1s infinite\"\n",
+                "-exact-exit-animation=end(on)",
+            ),
+            "lower-exit-endless",
+            "must end",
         ),
         (
             app("keyframes k\n  from height=10\n", ""),
@@ -176,6 +210,195 @@ fn what_cannot_animate_or_resolve_is_refused_at_compile_time() {
         "animation=(on ? \"breathe 1s infinite\" : \"none\")",
     ))
     .unwrap();
+}
+
+/// An animation that a call gives to a shared body is checked as one that the body writes.
+#[test]
+fn an_animation_that_a_call_gives_is_checked_in_a_shared_body() {
+    let compile = |attr: &str, middle: &str, value: &str| {
+        contract::compile(&format!(
+            "keyframes breathe
+  from opacity=0
+fn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"
+fn timed(name: string) -> string = `${{name}} 1s`
+fn end(on: bool) -> string = on ? \"none\" : \"breathe 1s infinite\"
+component App
+  state on = true
+  view
+    column
+      {middle}(v={value}) key=\"a\"
+      {middle}(v=\"none\") key=\"b\"
+component Outer(v: string)
+  view
+    column
+      Card(v=v) key=\"in\"
+component Card(v: string)
+  view
+    text \"a\" {attr}=v
+"
+        ))
+    };
+    for component in ["Card", "Outer"] {
+        for (attr, value, id) in [
+            ("animation", "\"pulse 1s\"", "lower-animation-name"),
+            ("animation", "pick(on)", "lower-animation-name"),
+            ("animation", "timed(\"pulse\")", "lower-animation-name"),
+            ("-exact-exit-animation", "end(on)", "lower-exit-endless"),
+        ] {
+            let error = compile(attr, component, value).expect_err(value);
+            assert_eq!(error.id, id, "{component} {value}: {error}");
+        }
+        compile("animation", component, "timed(\"breathe\")").unwrap();
+        compile("animation", component, "end(on)").unwrap();
+    }
+}
+
+/// An animation that a choice picks: its source, and where `written` last stands in it.
+fn chosen(declared: &str, attrs: &str, written: &str) -> (String, (u32, u32)) {
+    let source = format!(
+        "keyframes breathe\n  from opacity=0\nenum Kind = One | Two\nfn timed(name: string) -> string = `${{name}} 1s`\nfn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"\nfn plain(name: string) -> string = name == \"still\" ? \"none\" : `${{name}} 1s`\nfn way(on: bool) -> number = on ? 0 : 2\ncomponent App\n  state on = true\n  state kind = Kind.One\n{declared}  view\n    text \"a\" {attrs}\n"
+    );
+    let (before, _) = source.rsplit_once(written).unwrap();
+    let line = before.matches('\n').count() as u32 + 1;
+    let col = before.rsplit('\n').next().unwrap().len() as u32 + 1;
+    (source, (line, col))
+}
+
+#[test]
+fn a_chosen_animation_without_keyframes_is_refused_where_its_name_is_written() {
+    for (declared, attrs, written) in [
+        (
+            "",
+            "animation=timed(on ? \"breathe\" : \"pulse\")",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation=timed(match kind { case One => \"breathe\", case Two => \"pulse\" })",
+            "\"pulse\"",
+        ),
+        ("  derive d = pick(on)\n", "animation=d", "pick(on)"),
+        (
+            "  derive d = on ? \"breathe 1s\" : \"pulse 1s\"\n",
+            "animation=d",
+            "\"pulse 1s\"",
+        ),
+        (
+            "  derive name = on ? \"breathe\" : \"pulse\"\n  derive d = timed(name)\n",
+            "animation=d",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"breathe\" : \"pulse\")",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(match kind { case One => \"breathe\", case Two => \"pulse\" })",
+            "\"pulse\"",
+        ),
+    ] {
+        let (source, place) = chosen(declared, attrs, written);
+        let error = contract::compile(&source).expect_err(&source);
+        assert_eq!(
+            (error.id.as_str(), error.span.line, error.span.col),
+            ("lower-animation-name", place.0, place.1),
+            "{source}"
+        );
+        assert!(error.message.contains("names `pulse`"), "{error}");
+    }
+    for (declared, attrs) in [
+        (
+            "  state seconds = 2\n",
+            r#"animation=`breathe ${seconds}s ${-1}s`"#,
+        ),
+        ("", "animation=timed(on ? \"breathe\" : \"none\")"),
+        ("", "animation=plain(on ? \"still\" : \"breathe\")"),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"breathe\" : \"none\")",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"'breathe'\" : \"none\")",
+        ),
+        (
+            "  derive name = on ? \"breathe\" : \"none\"\n  derive d = timed(name)\n",
+            "animation=d",
+        ),
+        ("  state name = \"breathe\"\n", "animation=timed(name)"),
+    ] {
+        booted(&chosen(declared, attrs, attrs).0);
+    }
+}
+
+#[test]
+fn each_arm_of_a_computed_longhand_is_checked_as_a_literal() {
+    for (declared, longhand, written, says) in [
+        (
+            "",
+            "animation-direction=(on ? \"reverse\" : 2)",
+            "2",
+            "`2` is not a direction: normal, reverse, alternate or alternate-reverse",
+        ),
+        (
+            "",
+            "animation-direction=(on ? \"reverse\" : \"back\")",
+            "\"back\"",
+            "`back` is not a direction",
+        ),
+        (
+            "",
+            "animation-direction=way(on)",
+            "way(on)",
+            "is not a direction",
+        ),
+        (
+            "  derive d = on ? 7 : 2\n",
+            "animation-direction=d",
+            "7",
+            "`7` is not a direction",
+        ),
+        (
+            "",
+            "animation-fill-mode=(match kind { case One => 3, case Two => 2 })",
+            "3",
+            "`3` is not a fill mode",
+        ),
+        (
+            "",
+            "animation-play-state=(on ? true : false)",
+            "true",
+            "`true` is not a play state: running or paused",
+        ),
+        (
+            "",
+            "animation-delay=(on ? 3 : 2)",
+            "3",
+            "a time is a number with `s` or `ms`",
+        ),
+    ] {
+        let attrs = format!("animation-name=\"breathe\" animation-duration=\"1s\" {longhand}");
+        let (source, place) = chosen(declared, &attrs, written);
+        let error = contract::compile(&source).expect_err(&source);
+        assert_eq!(
+            (error.id.as_str(), error.span.line, error.span.col),
+            ("lower-animation-longhand", place.0, place.1),
+            "{error}\n{source}"
+        );
+        assert!(error.message.contains(says), "{error}");
+    }
+    for longhand in [
+        "animation-direction=(on ? \"reverse\" : \"normal\")",
+        "animation-iteration-count=(on ? 2 : \"infinite\")",
+        "animation-iteration-count=(on ? 1 : 2)",
+        "animation-delay=(on ? \"0s\" : \"40ms\")",
+        "animation-play-state=(match kind { case One => \"running\", case Two => \"paused\" })",
+    ] {
+        let attrs = format!("animation-name=\"breathe\" animation-duration=\"1s\" {longhand}");
+        booted(&chosen("", &attrs, &attrs).0);
+    }
 }
 
 #[test]
@@ -297,9 +520,16 @@ fn a_computed_delay_staggers_and_colours_keyframe() {
     let (_, row) = animation(&r, "row");
     assert!((row.0[0].delay - 0.21).abs() < 1e-6);
 
-    // Which keyframes play may be computed too: the runner resolves the
-    // name, and a name no rule has starts nothing (LLP 1055 D5).
-    contract::compile("keyframes enter\n  from opacity=0\ncomponent App\n  state n = 1\n  view\n    text \"a\" animation=`nope ${n}ms`\n").unwrap();
+    // The delay can vary without hiding a misspelled name. A name read from
+    // state is resolved by the player.
+    let src = source.replace("enter 320ms", "nope 320ms");
+    let error = contract::compile(&src).unwrap_err();
+    assert_eq!(error.id, "lower-animation-name");
+    assert!(error.message.contains("nope"));
+    let dynamic = src
+        .replace("state step", "state name = \"enter\"\n  state step")
+        .replace("nope 320ms", "${name} 320ms");
+    contract::compile(&dynamic).unwrap();
 }
 
 /// LLP 1062 D9: a keyframe takes a `light-dark()` colour, written or
@@ -604,7 +834,7 @@ fn translate_takes_percentages_of_the_box_everywhere_it_takes_lengths() {
         exact_motion::animation::value_css(Property::Translate, Value::four(-4.0, 0.0, -50.0, 0.0)),
         "calc(-4px + -50%) 0px"
     );
-    for refused in ["-50%%", "calc(10px + 5%)", "50% 50% 10%"] {
+    for refused in ["-50%%", "calc(10px + 1rem)", "50% 50% 10%"] {
         let error = contract::compile(&format!(
             "component App\n  view\n    box translate=\"{refused}\"\n"
         ))
@@ -615,8 +845,7 @@ fn translate_takes_percentages_of_the_box_everywhere_it_takes_lengths() {
 
 /// A design token in a colour keyframe is the colour it stands for, a
 /// `light-dark()` pair whole (sample's chip relight, `c.chipDim`), as a row's
-/// colour is; one that varies by an app axis, and a two-value `scale`, are
-/// refused by name.
+/// colour is. A token that varies by an app axis is refused by name.
 #[test]
 fn a_colour_keyframe_takes_the_designs_tokens() {
     let source = "theme\n  chipDim=\"light-dark(#cfced4, #45454b)\"\n  glow=\"#ff000080\"\nkeyframes relight\n  from background-color=\"chipDim\" box-shadow=\"0 0 6px glow\"\n  to background-color=\"transparent\" box-shadow=\"none\"\ncomponent App\n  view\n    text \"a\" testId=\"a\" animation=\"relight 1s\"\n";
@@ -662,8 +891,7 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
     let from = &row.0[0].keyframes.0[0];
     assert_eq!(get(&from.values, Property::Color), Some([255, 0, 0, 255]));
     assert_eq!(get(&from.dark, Property::Color), Some([255, 255, 255, 255]));
-    let dir = std::env::temp_dir().join(format!("keyframe-token-axis-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\naxes\n  tone = calm | loud\n\ntheme\n  c.chip = #cfced4\n    when tone=loud: #ff0000\n",
@@ -679,15 +907,40 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
         error.message.contains("`c.chip` varies by an app axis"),
         "{error}"
     );
-    let scale = contract::compile(
-        "keyframes fill\n  from scale=\"0 1\"\ncomponent App\n  view\n    text \"a\" animation=\"fill 1s\"\n",
-    )
-    .unwrap_err();
-    assert_eq!(scale.id, "lower-keyframes");
-    assert!(
-        scale.message.contains("one factor for both axes"),
-        "{scale}"
-    );
+}
+
+#[test]
+fn two_scale_factors_play_where_each_axis_has_a_track() {
+    let source = r#"keyframes fill:
+  from scale="1 100%"
+  to scale="0 1"
+component App:
+  view:
+    box animation="fill 1s"
+"#;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/keyframes.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(&path, source);
+    for target in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let result = session.check_target(&path, Some(target), &mut Default::default());
+        result.unwrap_or_else(|errors| panic!("{target}: {errors:?}"));
+    }
+}
+
+#[test]
+fn a_box_takes_two_scale_factors_where_its_host_scales() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/keyframes.contract");
+    for scale in ["\"1 0.5\"", "`${tall ? 1 : 0.5} 1`"] {
+        let source = format!(
+            "component App:\n  state tall = true\n  action flip:\n    tall = !tall\n  view:\n    button aria-label=\"Flip\" press=flip:\n      box scale={scale}\n"
+        );
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(&path, source);
+        for target in ["web", "ios", "macos", "android"] {
+            let result = session.check_target(&path, Some(target), &mut Default::default());
+            result.unwrap_or_else(|errors| panic!("{target} {scale}: {errors:?}"));
+        }
+    }
 }
 
 /// A class choice whose one side sets animation longhands and whose other
@@ -746,4 +999,35 @@ fn a_keyframes_declaration_reads_in_any_ascii_case() {
     assert!(a.keyframes.0[0]
         .values
         .contains(&(Property::Rotate, Value::scalar(45.0))));
+}
+
+#[test]
+fn a_snapshot_preserves_exit_colour() {
+    check_exit("color=tone()", "linear");
+}
+
+#[test]
+fn a_snapshot_preserves_exit_steps() {
+    check_exit("opacity=0", "steps(3)");
+}
+
+fn check_exit(property: &str, easing: &str) {
+    let r = booted(&format!(
+        r##"fn tone() -> string = "#123456"
+keyframes leave
+  to {property}
+component App
+  state n = 1
+  view
+    text "a" testId="a" -exact-exit-animation=`leave ${{n}}s {easing}`
+"##
+    ));
+    let k = r.kernel();
+    let style = k.node_by_key(k.find_by_test_id("a")[0]).unwrap().style;
+    let exit = &style.rare.exit_animation.0[0];
+    assert!(!exit.keyframes.0[0].values.is_empty());
+    assert_eq!(
+        matches!(exit.easing, Easing::Steps { .. }),
+        easing == "steps(3)"
+    );
 }

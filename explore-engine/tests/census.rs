@@ -9,26 +9,43 @@ const PRESS_GAP: &str = "no-synchronous-press-receiver";
 
 // Event and Question enter through post and sync. Reply enters through deliver.
 // ShownInput wraps Event, so its payload is covered by the same inventory.
+// Schedules post Press and Text to shown controls. The model's input is an action. It
+// carries no pointer, key, focus or picker, so no schedule produces the other events.
 const INPUTS: &[(&str, &[&str])] = &[
     (
         "Event",
         &[
             "Back",
+            // Only an authored test answers a screenshot request.
+            "Capture",
             "Clock",
             "ContextMenu",
             "DismissModal",
             "Enter",
             "Field",
+            "Key",
             "KeyboardHeight",
+            // Only an authored test sends an event of a package.
+            "Module",
+            // Only a painted desktop reports the end of a motion, and the explorer has no such host.
+            "MotionEnd",
+            "MousePress",
             "Native",
             "Observed",
+            "Pan",
             "Paste",
             "Pick",
             "Press",
+            "Reveal",
             "Scroll",
             "Shown",
             "Submit",
             "Text",
+            // Only an authored test calls a tool that the app declares.
+            "Tool",
+            "Touch",
+            "Traverse",
+            "View",
         ],
     ),
     (
@@ -41,9 +58,18 @@ const INPUTS: &[(&str, &[&str])] = &[
     // No engine issues durable work, so no capability the explorer holds admits
     // Reply::Durable: both engines refuse it on the work they issue, which the
     // completion matrix's durable row tests (engine/api/tables/completions.toml).
+    // Reply::CalledTable ends the call that Reply::Called ends. That table's call row
+    // delivers both, and the explorer answers its calls with bytes.
     (
         "Reply",
-        &["Called", "Drawn", "Durable", "Failed", "Response"],
+        &[
+            "Called",
+            "CalledTable",
+            "Drawn",
+            "Durable",
+            "Failed",
+            "Response",
+        ],
     ),
 ];
 
@@ -228,6 +254,10 @@ const MAPPING: &[(&str, Coverage)] = &[
         "Engine::resize_recorded",
         Awaited("session journal replay tests drive this entry"),
     ),
+    (
+        "Engine::take_measure_error",
+        Awaited("the Apple session tests read the reason for a refused measurement"),
+    ),
     ("Engine::acknowledge", Step(AcknowledgeRevision)),
     (
         "Engine::refuse",
@@ -242,6 +272,7 @@ const MAPPING: &[(&str, Coverage)] = &[
     ("Engine::turns", Step(ReadTurns)),
     ("Engine::next_turn_index", Awaited("record tests")),
     ("Engine::forget_turns", Awaited("record tests")),
+    ("Engine::next_limit", Awaited("development log tests")),
     (
         "Engine::retire_step",
         Awaited("session retirement step driven at engine teardown"),
@@ -257,6 +288,10 @@ const MAPPING: &[(&str, Coverage)] = &[
     ("ShownInputs::shown_identity", Step(CaptureShown)),
     ("ShownInputs::post_shown", Step(ShownAdmission)),
     ("Deadlines::live_clock", Step(InstallLiveClock)),
+    (
+        "Deadlines::present_frames",
+        Awaited("display pacing is exercised by the completion tests"),
+    ),
     ("Deadlines::deadline", Step(ReadDeadline)),
     ("Deadlines::armed_deadline", Step(CaptureArm)),
     ("Deadlines::post_deadline", Step(PostWake)),

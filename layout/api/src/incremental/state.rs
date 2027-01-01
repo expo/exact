@@ -6,6 +6,7 @@ use super::TxnState;
 use crate::no_std_prelude::*;
 use crate::*;
 use core::fmt::Write;
+use exact_sort::SmallSort;
 
 impl LayoutJob {
     /// Every member of the job, each named here so that a member added later is
@@ -34,29 +35,55 @@ impl LayoutJob {
             arena,
             caches,
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
+            memos_from: _, // As conservative: says which hints to trust.
             accepted_roots,
             patched_live,
+            placed: _, // Read again from the accepted layout.
             patched_above,
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
             pass_serial: _,
+            #[cfg(debug_assertions)]
+                handed_over_until: _,
             last_root_run_serial: _,
             current,
-            spare_work: _, // Non-owning reusable scratch frame pool.
+            spare_work: _,      // Non-owning reusable scratch frame pool.
+            cold_dispatch: _,   // Non-owning stateless dispatch handles for built-in solvers.
+            builtin_solvers: _, // Cached registry capability probe flags.
             retired,
             reclaim_next,
             accepted,
-            last_layout_used_cold: _, // Non-owning hint for lazy cache seeding from accepted.
             cancellations: _,
             shaping,
             shaper: _, // Session-local host shaper; holds no transactional tree state.
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
-            any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
+            deferred,
+            any_standing: _, // As conservative: only ever set.
+            stands_anew: _,  // Only what is kept longer rests on it.
+            any_widths: _,   // As conservative: only ever set.
+            first_env: _,    // Only what `several_envs` is set by.
+            several_envs: _, // As conservative: only ever set.
+            #[cfg(debug_assertions)]
+                forgotten: _,
+            #[cfg(debug_assertions)]
+                edited: _,
+            any_general: _,     // Likewise.
+            any_handed_over: _, // Likewise.
+            declined_under: _,  // As `declined`.
+            unchanging: _,      // A hint, for one generation of the tree.
+            declined: _,        // Says which solver tries first, not what it answers.
+            refused: _,
+            #[cfg(debug_assertions)]
+                widths_asked_alone: _,
+            any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);
         let _ = writeln!(out, "calculations {:?}", tree.calc.expressions);
+        if let Some(owners) = &tree.calc.owners {
+            owners.state_text(&mut out);
+        }
         let fragment = |out: &mut String, id: FragmentId| {
             let _ = writeln!(out, "  {id:?} = {:?}", arena.get(id));
         };
@@ -64,19 +91,19 @@ impl LayoutJob {
             .nodes()
             .filter_map(|(key, cache)| Some((key, cache.observed.as_ref()?)))
             .collect();
-        observed.sort_by_key(|(key, _)| *key);
+        observed.small_sort_by_key(|(key, _)| *key);
         for (key, o) in &observed {
             let _ = writeln!(
                 out,
-                "observed {key:?} parent {:?} at {:?} run {} serial {} ineligible {} patched below {} standing {} lost {} accepted {:?}",
+                "observed {key:?} parent {:?} at {:?} run {} serial {} missed {:?} held {:?} standing {} mixed {} accepted {:?}",
                 o.parent(),
                 o.parent_epoch,
                 o.parent_run,
                 o.run_serial,
-                o.ineligible,
-                o.has_patched_descendant,
+                o.missed,
+                o.held,
                 o.standing,
-                o.lost,
+                o.mixed(),
                 o.accepted(),
             );
             if let Some(id) = o.accepted() {
@@ -87,19 +114,38 @@ impl LayoutJob {
             }
         }
         let mut roots: Vec<_> = accepted_roots.nodes().collect();
-        roots.sort_by_key(|(key, _)| *key);
+        roots.small_sort_by_key(|(key, _)| *key);
         for (key, (space, solver, id)) in &roots {
             let _ = writeln!(out, "root {key:?} {space:?} {solver:?}");
             fragment(&mut out, *id);
         }
         let mut patched: Vec<_> = patched_live.nodes().collect();
-        patched.sort_by_key(|(key, _)| *key);
+        patched.small_sort_by_key(|(key, _)| *key);
         for (key, (id, chain)) in &patched {
             let _ = writeln!(out, "held {key:?} {id:?} below {chain:?}");
         }
         let mut above: Vec<_> = patched_above.nodes().collect();
-        above.sort_by_key(|(key, _)| *key);
+        above.small_sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
+        let waiting = || {
+            let records = deferred
+                .held()
+                .flat_map(|r| r.records().map(move |o| (r, o)));
+            records.filter(|(_, o)| !o.is_written())
+        };
+        for (resize, o) in waiting() {
+            let _ = writeln!(
+                out,
+                "waits {:?} in turn {}: {:?} of run {} asked {:?} {:?} for {:?}",
+                resize.root,
+                resize.of_turn,
+                o.parent,
+                o.parent_run,
+                o.child,
+                o.child_run,
+                o.fragment,
+            );
+        }
         txn_text(txn, &mut out);
         let tables = shaping.as_ref().map(|store| store.tables());
         let _ = writeln!(
@@ -129,7 +175,7 @@ impl LayoutJob {
         let asked = observed.iter().flat_map(|(_, o)| {
             let questions = o.questions.iter().filter_map(|entry| match entry {
                 ObservedEntry::Box(_, _, _, fragment) => Some(*fragment),
-                ObservedEntry::Intrinsic(..) => None,
+                ObservedEntry::Intrinsic(..) | ObservedEntry::Allows(..) => None,
             });
             questions.chain(o.accepted()).collect::<Vec<_>>()
         });
@@ -138,6 +184,8 @@ impl LayoutJob {
         for id in owners
             .chain(asked)
             .chain(tables)
+            .chain(waiting().filter(|(_, o)| o.held).map(|(_, o)| o.fragment))
+            .chain(deferred.held().map(|r| r.layout))
             .chain(*accepted)
             .chain(held)
         {
@@ -151,7 +199,7 @@ impl LayoutJob {
             }
         }
         let mut missing: Vec<_> = owned.into_iter().collect();
-        missing.sort();
+        missing.small_sort();
         let _ = writeln!(
             out,
             "references without their owners {unowned:?}; owners of no fragment {missing:?}; releases queued {queued}",
@@ -173,6 +221,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         flushed_since_turn: _,
         dirty,
         other_dirty: _,
+        new_lines: _,
         dirty_set,
         undo,
         observed_saved,
@@ -182,18 +231,33 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         removed_on_commit,
         calculations: _,
         initial_slots: _,
+        first_made: _,
+        #[cfg(debug_assertions)]
+            undone: _,
+        #[cfg(debug_assertions)]
+            notes: _,
         recycled,
         retired,
         retiring: _, // Walked or dropped before the turn ends.
         removing: _, // Complete before any other call.
         isolated: _, // Discarded before revalidation returns.
         scratch_heap,
+        scratch_answers: _, // Empty between replays.
         scratch_queued,
+        walked: _,   // Read by the next step of the revalidation that sets it.
+        over_gap: _, // Unset when a revalidation begins. It chooses a solver, not an answer.
+        as_wide: _,  // Set before the revalidation reads it.
+        by_answers: _,
+        spent_alone: _,
+        moved,
+        framed: _,      // Read by the turn's own edits and passes.
+        handed_over: _, // Likewise.
         pending_obs: _,
+        run_before: _,
     } = txn;
     let _ = writeln!(
         out,
-        "turn active {active} begun {turn_begun} dirty {} {} undo {} suspended repair {} recycled {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {}",
+        "turn active {active} begun {turn_begun} moved {moved} dirty {} {} undo {} suspended repair {} recycled {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {}",
         dirty.len(),
         dirty_set.len(),
         undo.len(),
@@ -207,4 +271,4 @@ fn txn_text(txn: &TxnState, out: &mut String) {
     );
 }
 
-mod compare;
+pub(super) mod compare;

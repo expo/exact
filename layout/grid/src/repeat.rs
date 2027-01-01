@@ -56,21 +56,22 @@ impl RepeatPlan {
         let [min, max] = geometry.repeat_limits[axis];
         let ceiling = geometry.basis[axis].or((max != LayoutUnit::MAX).then_some(max));
         let limit = ceiling.or((min != LayoutUnit::ZERO).then_some(min));
-        let gap = resolve_length(style.gap[axis], limit, calc)
-            .map_err(LayoutRefusal::InvalidLength)?
-            .unwrap_or_default()
-            .max(LayoutUnit::ZERO);
+        // A maximum is no basis for a percentage. Chromium takes a minimum as one for tracks,
+        // where Firefox has none, and neither takes it for gaps (CSS Align 3 §8.3).
+        let basis = Some(geometry.basis[axis].unwrap_or(min));
+        let gap = used_gap(style.gap[axis], geometry.basis[axis], calc)
+            .map_err(LayoutRefusal::InvalidLength)?;
         let Some(limit) = limit else {
             self.expanded = repeat.tracks.len();
             return Ok(true);
         };
         let gap = i64::from(gap.raw());
         if let Some(track) = fixed.get(self.index) {
-            self.explicit_size += tracks::counting_breadth(track, Some(limit), calc)
+            self.explicit_size += tracks::counting_breadth(track, basis, calc)
                 .map_err(LayoutRefusal::InvalidLength)?
                 + gap;
         } else if let Some(track) = repeat.tracks.get(self.index - fixed.len()) {
-            let pixels = tracks::counting_breadth(track, Some(limit), calc)
+            let pixels = tracks::counting_breadth(track, basis, calc)
                 .map_err(LayoutRefusal::InvalidLength)?;
             self.repeat_size += pixels.max(64) + gap;
         } else {
@@ -78,12 +79,14 @@ impl RepeatPlan {
             let repetitions = if ceiling.is_some() {
                 free / self.repeat_size
             } else {
-                (free + self.repeat_size - 1) / self.repeat_size
+                // Chromium counts copies in units of 1/64, and rounds a smaller remainder
+                // off.
+                let copies = free.saturating_mul(64) / self.repeat_size;
+                (copies + 63) / 64
             };
-            let repetitions = repetitions.max(1) as usize;
-            if repetitions > room / repeat.tracks.len() {
-                return Err(placement::track_limit());
-            }
+            // Copies past the limit are left out (CSS Grid 2 §5.4).
+            let most = room / repeat.tracks.len();
+            let repetitions = (repetitions.max(1) as usize).min(most);
             self.expanded = repetitions * repeat.tracks.len();
             return Ok(true);
         }
@@ -117,4 +120,53 @@ impl RepeatPlan {
             fixed.get(index)
         }
     }
+}
+
+/// The columns of a grid in row flow. Without a template its items share one implicit
+/// column, which `grid-auto-columns` sizes (CSS Grid 2 §7.6).
+pub(crate) fn grid_columns(s: &BoxStyle) -> &[GridTrackSize] {
+    const AUTO: &[GridTrackSize] = &[GridTrackSize::Auto];
+    match (&s.grid.columns[..], &s.grid_container.auto_tracks[0][..]) {
+        ([], []) => AUTO,
+        ([], [first, ..]) => core::slice::from_ref(first),
+        (columns, _) => columns,
+    }
+}
+
+/// Whether a grid has a template for its columns.
+pub(crate) fn has_columns(s: &BoxStyle) -> bool {
+    !s.grid.columns.is_empty() || s.grid_container.auto_repeat[0].is_some()
+}
+
+/// The columns of a grid of a given width. `filled` holds those that `auto-fill` repeats. `None` if
+/// there are too many of them, and for `auto-fit`, whose columns without an item have no width.
+#[inline]
+pub(crate) fn columns_in<'a>(
+    s: &'a BoxStyle,
+    geom: &BoxGeometry,
+    calc: &CalcTable,
+    filled: &'a mut Vec<GridTrackSize>,
+) -> Option<&'a [GridTrackSize]> {
+    if s.grid_container.auto_repeat[0].is_none() {
+        return Some(grid_columns(s));
+    }
+    *filled = filled_columns(s, geom, calc)?;
+    Some(filled)
+}
+
+#[cold]
+#[inline(never)]
+fn filled_columns(
+    s: &BoxStyle,
+    geom: &BoxGeometry,
+    calc: &CalcTable,
+) -> Option<Vec<GridTrackSize>> {
+    let repeat = s.grid_container.auto_repeat[0].as_ref();
+    let repeat = repeat.filter(|repeat| !repeat.fit)?;
+    let mut plan = RepeatPlan::default();
+    while !plan.step(s, 0, geom, calc).ok()? {}
+    let columns = &s.grid.columns;
+    let count = plan.count(columns.len());
+    let column = |at| plan.track(at as i64, columns, Some(repeat)).cloned();
+    (count <= crate::simple_inline::MAX_SIMPLE_COLS).then(|| (0..count).map_while(column).collect())
 }

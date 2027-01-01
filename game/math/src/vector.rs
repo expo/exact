@@ -28,6 +28,12 @@ macro_rules! record {
             fn encode(&self, w: &mut Writer) {
                 $(self.$field.encode(w);)+
             }
+            const SIZE: Option<usize> = Some(std::mem::size_of::<Self>());
+            #[inline(always)]
+            fn place(&self, out: &mut [u8]) {
+                $(let out = exact_game_data::place(&self.$field, out);)+
+                debug_assert!(out.is_empty());
+            }
             #[inline]
             fn decode(r: &mut Reader) -> Result<Self, DecodeError> {
                 Ok(Self { $($field: Data::decode(r)?),+ })
@@ -410,6 +416,26 @@ impl Pose {
         scale: Vec3::ONE,
     };
 
+    /// A pose at `eye` whose forward direction, -Z, points at `target`, with +Y as
+    /// near `up` as that allows: a camera, or a model built facing -Z. Looking
+    /// along `up` itself, +Y is taken from -Z instead, or from +X where `up` is
+    /// along Z. With `eye` at `target` the pose is unturned.
+    pub fn looking_at(eye: Vec3, target: Vec3, up: Vec3) -> Self {
+        let back = (eye - target).normalize_or_zero();
+        let across = |up: Vec3| up.cross(back).normalize_or_zero();
+        let right = [up, -Vec3::Z, Vec3::X]
+            .into_iter()
+            .map(across)
+            .find(|right| *right != Vec3::ZERO);
+        Self {
+            translation: eye,
+            rotation: right.map_or(Quat::IDENTITY, |right| {
+                Quat::from_columns(right, back.cross(right), back)
+            }),
+            scale: Vec3::ONE,
+        }
+    }
+
     /// Whether a byte copier can skip root admission. Exceptional arithmetic
     /// and signed zeros go through the composition itself.
     #[inline]
@@ -545,6 +571,13 @@ impl Data for Pose {
         self.translation.encode(w);
         self.rotation.encode(w);
         self.scale.encode(w);
+    }
+    const SIZE: Option<usize> = Some(std::mem::size_of::<Self>());
+    #[inline(always)]
+    fn place(&self, out: &mut [u8]) {
+        let out = exact_game_data::place(&self.translation, out);
+        let out = exact_game_data::place(&self.rotation, out);
+        self.scale.place(out);
     }
     fn decode(r: &mut Reader) -> Result<Self, DecodeError> {
         Ok(Self {

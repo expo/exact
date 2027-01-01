@@ -1,5 +1,6 @@
 //! Collect the layout's native draws without asking the trial to segment text.
 use super::run::Glyph;
+use exact_windows_editor::tsf::FontList;
 use exact_windows_editor::Decoration;
 use std::{
     cell::{Cell, RefCell},
@@ -410,6 +411,8 @@ mod suffix;
     reason = "The worker clears the caret. Only the field paints it."
 )]
 mod caret;
+#[path = "../../src/tsf/format.rs"]
+mod format;
 #[path = "worker.rs"]
 mod worker;
 

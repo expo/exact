@@ -6,31 +6,57 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
+exact-pkg-contacts = { path = "../../modules/packages/contacts" }
+exact-pkg-device = { path = "../../modules/packages/device" }
+exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }
+exact-pkg-local-network = { path = "../../modules/packages/local-network" }
+exact-pkg-location = { path = "../../modules/packages/location" }
+exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
+exact-pkg-photos = { path = "../../modules/packages/photos" }
+exact-pkg-sign-in = { path = "../../modules/packages/sign-in" }
 exact-toolchain-api = { path = "../../toolchain/api" }
+exact-shader-build = { path = "../../toolchain/shader", features = ["vulkan"] }
+exact-surface-build = { path = "../../toolchain/surfaces" }
 exact-core-link = { path = "../../engine/core-link" }
-exact-core-route = { path = "../../engine/core-route" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-grants = { path = "../../grants" }
+exact-library-build = { path = "../../app-library/build" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
-exact-js-ibex = { path = "../../js/ibex" }
+exact-native-cache = { path = "../../js/native-cache" }
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 exact-loader = { path = "../../loader" }
+exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
+exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan = { path = "../../plan" }
+exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
+flate2 = "1"
 libc = "0.2"
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 toml = "1"
 
-contract = { path = "../../contract/cli", default-features = false }
+contract = { path = "../../contract/cli", default-features = false, features = ["exact-delivery"] }
 
 [dev-dependencies]
+# An app with an app.ts compiles only with this feature.
+contract = { path = "../../contract/cli", features = ["ts-imports"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-trust = { path = "../../trust" }
 ring = "0.17"
-exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 dunce = "1"
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Security_Authorization", "Win32_System_SystemServices"] }

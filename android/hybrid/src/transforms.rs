@@ -19,6 +19,8 @@ pub struct TransformTail {
     pub whole: bool,
     pub removals: Vec<u32>,
     pub upserts: Vec<(u32, [f32; 6])>,
+    /// Six CSS coefficients followed by the origin relative to the centre.
+    pub lists: Vec<(u32, [f32; 8])>,
 }
 
 /// Encode incremental or whole `Table::Transform` rows into `buf`.
@@ -38,66 +40,72 @@ pub(crate) fn encode_transform_tail(
         [tr.tx, tr.ty, tr.tx_pct, tr.ty_pct, tr.tz, angle % 360.]
     };
 
+    let active = |_tr: &Transform, row: [f32; 6]| {
+        #[cfg(exact_box_transforms)]
+        if _tr.has_list != 0 {
+            return true;
+        }
+        row != [0.; 6]
+    };
     if whole {
         live_transforms.clear();
-        for &(id, _) in node_entries {
+    } else if let Some(rev) = rev {
+        for changed in &rev.transforms {
+            let id = changed.node;
             if let Some((tr, _)) = snapshot.row::<Transform>(id) {
                 let row = values(tr);
-                if row != [0.; 6] {
+                if !active(tr, row) {
+                    live_transforms.remove(&id);
+                } else {
                     live_transforms.insert(id);
-                    upserts.insert(id, row);
+                }
+                upserts.insert(id, row);
+            }
+        }
+        for r in &rev.removals {
+            if r.table == Table::Transform as u32 || r.table == Table::Node as u32 {
+                let id = r.key as u32;
+                if live_transforms.contains(&id) && snapshot.row::<Transform>(id).is_none() {
+                    live_transforms.remove(&id);
+                    removals.insert(id);
                 }
             }
         }
-        if upserts.is_empty() {
-            return;
+    }
+
+    // Whole frames start with no live transforms. A delta also sends explicit
+    // zero rows above to reset transforms that are no longer active.
+    for &(id, mask) in node_entries {
+        if !whole
+            && (upserts.contains_key(&id)
+                || (mask != crate::delta::MASK_ALL && live_transforms.contains(&id)))
+        {
+            continue;
         }
-    } else {
-        if let Some(rev) = rev {
-            for changed in &rev.transforms {
-                if let Some((tr, _)) = snapshot.row::<Transform>(changed.node) {
-                    let row = values(tr);
-                    if row != [0.; 6] {
-                        live_transforms.insert(changed.node);
-                    } else {
-                        live_transforms.remove(&changed.node);
-                    }
-                    upserts.insert(changed.node, row);
-                }
-            }
-            for r in &rev.removals {
-                if r.table == Table::Transform as u32 || r.table == Table::Node as u32 {
-                    let id = r.key as u32;
-                    if live_transforms.contains(&id) && snapshot.row::<Transform>(id).is_none() {
-                        live_transforms.remove(&id);
-                        removals.insert(id);
-                    }
-                }
+        if let Some((tr, _)) = snapshot.row::<Transform>(id) {
+            let row = values(tr);
+            if active(tr, row) {
+                live_transforms.insert(id);
+                upserts.insert(id, row);
             }
         }
-        for &(id, mask) in node_entries {
-            if !upserts.contains_key(&id)
-                && (mask == crate::delta::MASK_ALL || !live_transforms.contains(&id))
-            {
-                if let Some((tr, _)) = snapshot.row::<Transform>(id) {
-                    let row = values(tr);
-                    if row != [0.; 6] {
-                        live_transforms.insert(id);
-                        removals.remove(&id);
-                        upserts.insert(id, row);
-                    }
-                }
-            }
-        }
-        if upserts.is_empty() && removals.is_empty() {
-            return;
-        }
+    }
+    if upserts.is_empty() && removals.is_empty() {
+        return;
     }
 
     buf.extend_from_slice(&TRANSFORM_TAIL_MAGIC.to_le_bytes());
     // A translation-only frame keeps its five-column wire layout.
     let angles = upserts.values().any(|row| row[5] != 0.);
-    buf.push(u8::from(whole) | (u8::from(angles) << 1));
+    #[cfg(exact_box_transforms)]
+    let lists = upserts.keys().any(|&id| {
+        snapshot
+            .row::<Transform>(id)
+            .is_some_and(|(t, _)| t.has_list != 0)
+    });
+    #[cfg(not(exact_box_transforms))]
+    let lists = false;
+    buf.push(u8::from(whole) | (u8::from(angles) << 1) | (u8::from(lists) << 2));
     buf.extend_from_slice(&(removals.len() as u32).to_le_bytes());
     for id in removals {
         buf.extend_from_slice(&id.to_le_bytes());
@@ -108,61 +116,54 @@ pub(crate) fn encode_transform_tail(
         for value in &row[..if angles { 6 } else { 5 }] {
             buf.extend_from_slice(&value.to_le_bytes());
         }
+        #[cfg(exact_box_transforms)]
+        if lists {
+            let (t, _) = snapshot.row::<Transform>(id).unwrap();
+            buf.extend_from_slice(&t.has_list.to_le_bytes());
+            for value in t.matrix.into_iter().chain([t.pivot_x, t.pivot_y]) {
+                buf.extend_from_slice(&value.to_le_bytes());
+            }
+        }
     }
 }
 
 /// Decode an `EXTF` tail starting at its 4-byte magic. Returns `None` on mismatch or truncation.
 pub fn decode_transform_tail(bytes: &[u8]) -> Option<TransformTail> {
-    if bytes.len() < 13 {
-        return None;
-    }
-    let mut at = 0usize;
-    let take_u8 = |at: &mut usize| -> Option<u8> {
-        let b = *bytes.get(*at)?;
-        *at += 1;
-        Some(b)
-    };
-    let take_u32 = |at: &mut usize| -> Option<u32> {
-        let s: [u8; 4] = bytes.get(*at..*at + 4)?.try_into().ok()?;
-        *at += 4;
-        Some(u32::from_le_bytes(s))
-    };
-    let take_f32 = |at: &mut usize| -> Option<f32> { Some(f32::from_bits(take_u32(at)?)) };
-    if take_u32(&mut at)? != TRANSFORM_TAIL_MAGIC {
-        return None;
-    }
-    let flags = take_u8(&mut at)?;
-    if flags > 3 {
-        return None;
-    }
-    let whole = flags & 1 != 0;
-    let angles = flags & 2 != 0;
-    let rem_count = take_u32(&mut at)? as usize;
-    let mut removals = Vec::with_capacity(rem_count.min(bytes.len() / 4));
-    for _ in 0..rem_count {
-        removals.push(take_u32(&mut at)?);
-    }
-    let upsert_count = take_u32(&mut at)? as usize;
-    let mut upserts = Vec::with_capacity(upsert_count.min(bytes.len() / 24));
-    for _ in 0..upsert_count {
-        let id = take_u32(&mut at)?;
-        let vals = [
-            take_f32(&mut at)?,
-            take_f32(&mut at)?,
-            take_f32(&mut at)?,
-            take_f32(&mut at)?,
-            take_f32(&mut at)?,
-            if angles { take_f32(&mut at)? } else { 0. },
-        ];
-        if !vals.iter().all(|v| v.is_finite()) {
-            return None;
+    let mut reader = crate::wire::tagged(bytes, TRANSFORM_TAIL_MAGIC)?;
+    let flags = reader.u8().ok().filter(|&flags| flags <= 7)?;
+    let columns = if flags & 2 == 0 { 5 } else { 6 };
+    let removals = crate::wire::rows(&mut reader, 4, usize::MAX, |row| row.u32().ok())?;
+    let mut lists = Vec::new();
+    let stride = 4 * (columns + 1) + if flags & 4 != 0 { 36 } else { 0 };
+    let upserts = crate::wire::rows(&mut reader, stride, usize::MAX, |row| {
+        let id = row.u32().ok()?;
+        let mut values = [0.; 6];
+        for value in &mut values[..columns] {
+            *value = f32::from_bits(row.u32().ok()?);
+            if !value.is_finite() {
+                return None;
+            }
         }
-        upserts.push((id, vals));
-    }
+        if flags & 4 != 0 {
+            let active = row.u32().ok().filter(|&n| n <= 1)?;
+            let mut matrix = [0.; 8];
+            for value in &mut matrix {
+                *value = f32::from_bits(row.u32().ok()?);
+                if !value.is_finite() {
+                    return None;
+                }
+            }
+            if active != 0 {
+                lists.push((id, matrix));
+            }
+        }
+        Some((id, values))
+    })?;
     Some(TransformTail {
-        whole,
+        whole: flags & 1 != 0,
         removals,
         upserts,
+        lists,
     })
 }
 
@@ -179,6 +180,24 @@ impl crate::Session {
         generation: u32,
         now_ms: u64,
     ) -> Option<String> {
+        self.press_or_href(
+            exact_scene::Target::new(revision, node, generation),
+            now_ms,
+            String::new(),
+        )
+    }
+
+    pub(crate) fn press_or_href(
+        &mut self,
+        target: exact_scene::Target,
+        now_ms: u64,
+        mouse: String,
+    ) -> Option<String> {
+        let exact_scene::Target {
+            revision,
+            node,
+            generation,
+        } = target;
         if self.sync_auth_fence_at(now_ms)
             || self.engine.seen_auth_epoch() != self.snapshot_auth_epoch
         {
@@ -188,12 +207,22 @@ impl crate::Session {
         if self.dialogs.blocks_background_node(&self.snapshot, node) {
             return None;
         }
-        let target = exact_scene::Target::new(revision, node, generation);
         match self.engine.live_external_href(target) {
             exact_core_engine::ExternalHrefOutcome::External(dest) => Some(dest),
             exact_core_engine::ExternalHrefOutcome::Blocked => None,
             exact_core_engine::ExternalHrefOutcome::NotExternal => {
-                let _ = self.press(revision, node, generation, now_ms);
+                if cfg!(exact_press_detail) && !mouse.is_empty() {
+                    self.native_event(
+                        revision,
+                        node,
+                        generation,
+                        exact_scene::NativeEvent::Activate as u32,
+                        mouse,
+                        now_ms,
+                    );
+                } else {
+                    self.press(revision, node, generation, now_ms);
+                }
                 None
             }
         }

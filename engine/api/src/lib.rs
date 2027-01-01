@@ -15,6 +15,7 @@ use alloc::{
 #[doc(hidden)]
 pub mod reply_authority;
 
+use alloc::collections::VecDeque;
 use core::num::NonZeroU64;
 pub use exact_location::{location_of, Refusal};
 pub use exact_model::{
@@ -119,8 +120,24 @@ pub trait Platform {
 }
 pub type Node = u32;
 /// Maximum UTF-8 bytes in a posted native keyboard record.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(any(exact_core_no_std, exact_core_product))))]
 pub const MAX_NATIVE_KEY_BYTES: usize = 256;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowPlacement {
+    #[default]
+    Automatic,
+    Tab,
+    Separate,
+}
+
+/// Only an explicit discard can remove a visit that still has edits after a save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartureAnswer {
+    KeepEditing,
+    Discard,
+    Saved,
+}
 
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
 /// Never stored in `scene/tables/scene.json` so whole-snapshot replay cannot double-fire it.
@@ -131,15 +148,31 @@ pub enum WindowIntent {
         url: String,
         target_id: Option<String>,
         reuse: bool,
+        #[serde(default)]
+        placement: WindowPlacement,
         issued_epoch: u64,
     },
-    /// Internal-only close request (emitted on secondary guarded windows when auth-fence fires).
+    /// Closes this window. An action asks with `close()`. A sign-out in another window asks the
+    /// secondary windows of a guarded app with `force`.
     Close { force: bool, issued_epoch: u64 },
+}
+
+/// An authored reply to a pending captureScreenshot command.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureReply {
+    pub id: String,
+    pub path: String,
+    pub clip: Option<[f64; 4]>,
+    pub width: u32,
+    pub height: u32,
+    pub error: String,
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
-    #[cfg(exact_native)]
+    #[cfg(any(exact_native, exact_image_events))]
     Native {
         target: exact_scene::Target,
         kind: exact_scene::NativeEvent,
@@ -158,7 +191,8 @@ pub enum Event {
     DismissModal {
         modal_root_visit: u64,
     },
-    /// Scroll the addressed container; `position` is filled in the turn record.
+    /// Scroll the addressed container. A host that reports its own scrolling sets `position`; a
+    /// command leaves it out. The turn record holds the position that the scroll reached.
     Scroll {
         node: Node,
         motion: ScrollMotion,
@@ -196,15 +230,18 @@ pub enum Event {
     Enter {
         node: Node,
     },
-    /// An authored context gesture on the current test surface.
+    /// An authored request for a context menu on the current test surface.
     ContextMenu {
         node: Node,
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        at: MenuAt,
     },
     /// A resting keyboard measurement in an authored test, or release the override.
     KeyboardHeight {
         points: Option<f32>,
     },
-    /// An authored file selection in the native metadata format. None cancels the picker.
+    /// An authored file selection in the native metadata format. None cancels the picker, and an
+    /// empty `wire` reports that the files could not be copied.
     #[cfg(not(exact_core_no_std))]
     Pick {
         node: Node,
@@ -220,64 +257,67 @@ pub enum Event {
         node: Node,
         text: String,
     },
-    /// Primary release in layout pixels. Modifier bits 0 through 3 are Shift, Control,
-    /// Alt and Meta. Keyboard and assistive activation use Press.
     MousePress {
         node: Node,
-        x: f32,
-        y: f32,
-        modifiers: u8,
+        release: MouseRelease,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum FieldAction {
-    Focus,
-    Change(String),
-    Blur,
-    Submit,
-    Control(ControlEdit),
-    Choose(Box<FieldChoice>),
-    Files(Box<FileSelection>),
-    Dialog(Box<DialogInput>),
-    /// A pointer crossing on a shown control, including a non-pressable group.
-    Hover(bool),
-}
-
-/// A displayed command button, or a dismissal request addressed to the
-/// dialog itself when there is no button. The worker retains the visit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DialogInput {
-    pub command: Option<String>,
-    pub name: String,
-    pub dialog: Node,
-    pub generation: u32,
-    pub top: Option<String>,
-}
-
-/// A shown file field's constraints and the session's Picked metadata.
-/// Only the presenting window can resolve the handles in this record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileSelection {
-    pub accept: String,
-    pub multiple: bool,
-    pub wire: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum ControlEdit {
-    Toggle,
-    Adjust { value: f64, commit: bool },
-}
-
-/// The displayed option. Equal titles or values need not identify the same child.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldChoice {
-    pub node: Node,
-    pub generation: u32,
-    pub title: String,
-    pub value: String,
-    pub enabled: bool,
+    /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
+    /// `revision`. Another motion or a removal can stop it before it has finished.
+    #[cfg(any(
+        feature = "motion-results",
+        not(any(exact_core_no_std, exact_core_product))
+    ))]
+    MotionEnd {
+        revision: u64,
+        ticket: u32,
+        finished: bool,
+    },
+    /// A complete key press addressed to the focused control in an authored test.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Key {
+        node: Node,
+        key: String,
+    },
+    /// Reveal a mounted target in an authored test without activating it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Reveal {
+        node: Node,
+        to: RevealTo,
+    },
+    /// Move a scroller's content along both axes, as a finger in an authored test does.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Pan {
+        node: Node,
+        by: [f64; 2],
+    },
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Touch(Touch),
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Capture(Box<CaptureReply>),
+    /// An event that an authored test sends as a native view.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    View(ViewEvent),
+    /// A declared tool, with the action's arguments encoded as a plan list.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Tool {
+        name: String,
+        arguments: Vec<u8>,
+    },
+    /// An event of a package that the root component hears, as an authored test sends it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Module {
+        event: String,
+        /// The event's argument as JSON text, a record as its fields in order.
+        payload: String,
+    },
+    /// A platform Back selection on the stack shown at this revision.
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    Traverse {
+        shown: Acknowledgement,
+        outlet: Node,
+        source: u64,
+        destination: u64,
+    },
 }
 
 /// Milliseconds on the session clock at input admission.
@@ -447,6 +487,22 @@ pub struct Site {
     /// The use site when this node comes from a shared component body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<ComponentUseSource>,
+    /// The mounted header's projection or the declaration that prevented it.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<Result<(), (u32, String)>>,
+    /// UIKit objects observed in the presenting window.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter: Option<Presenter>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Presenter {
+    Labels { count: u32, accessibility: bool },
+    NavigationBar { accessibility: bool },
+    Content,
+    Unmounted,
 }
 
 /// The authored call site of a mounted shared body.
@@ -485,8 +541,9 @@ pub struct Work<C> {
     #[serde(default)]
     pub cacheable: bool,
 }
-/// How a request failed before a usable reply. `Status` and `Decode` give the app `error`;
-/// the others give `offline`, `timeout` and `refused`.
+/// How an exchange failed. `Unsent` proves no server has the request: none received
+/// all of it, or the only server that did refused it with 401, without applying it
+/// (RFC 9110 §15.5.2). `Network` means a server may have the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FailureKind {
     Network,
@@ -494,7 +551,74 @@ pub enum FailureKind {
     Refused,
     Status,
     Decode,
+    Unsent,
 }
+/// Shared read-only bytes that cross the host and engine boundary without copying (for example
+/// an IBSL v1 table owned or borrowed by a compiled app library, LLP 1279 D4).
+#[derive(Clone)]
+pub struct SharedBytes(alloc::sync::Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl SharedBytes {
+    pub fn new<T: AsRef<[u8]> + Send + Sync + 'static>(bytes: T) -> Self {
+        Self(alloc::sync::Arc::new(bytes))
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        (*self.0).as_ref()
+    }
+}
+
+impl core::ops::Deref for SharedBytes {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for SharedBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<u8>> for SharedBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new(bytes)
+    }
+}
+
+impl core::fmt::Debug for SharedBytes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("SharedBytes")
+            .field(&self.as_slice().len())
+            .finish()
+    }
+}
+
+impl PartialEq for SharedBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SharedBytes {}
+
+impl Serialize for SharedBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(Self::new)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     Response {
@@ -511,6 +635,9 @@ pub enum Reply {
     /// When the interim engine's data layer rejects a value of another type or a call answer for
     /// HTTP work, delivery spends the capability and reports `ReplyRefused`.
     Called(Result<Vec<u8>, CallFailure>),
+    /// The answer to a [`Call`] as an IBSL v1 table shared without a copy (LLP 1279 D4).
+    /// Turned into the engine's values in one pass without the plan's value encoding in between.
+    CalledTable(SharedBytes),
     /// The terminal answer to a [`DurableWork`] item, delivered to a `Kind::Durable(Recovery)`
     /// capability. Delivered to one-shot HTTP or app-call work, it is refused as `Called` is for
     /// HTTP work: `ReplyRefused` where the interim engine's data layer rejects it on a one-shot
@@ -635,26 +762,13 @@ pub struct DurableCompletion {
     pub outcome: Result<Vec<u8>, DurableFailure>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Cause<F = Box<ClockFiring>> {
+pub enum Cause {
     Open(String),
     Event(Event),
     Deliver(Ticket),
     Edit(String),
     /// One step of a native wake, with the arm captured when scheduling it.
-    ClockFired(F),
-}
-
-impl<F> Cause<F> {
-    #[doc(hidden)]
-    pub fn map_firing<G>(self, map: impl FnOnce(F) -> G) -> Cause<G> {
-        match self {
-            Self::Open(url) => Cause::Open(url),
-            Self::Event(event) => Cause::Event(event),
-            Self::Deliver(ticket) => Cause::Deliver(ticket),
-            Self::Edit(edit) => Cause::Edit(edit),
-            Self::ClockFired(firing) => Cause::ClockFired(map(firing)),
-        }
-    }
+    ClockFired(Box<ClockFiring>),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Write {
@@ -680,13 +794,9 @@ pub struct Read {
     pub scope: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(bound(
-    serialize = "F: Serialize, A: Serialize + Default + PartialEq",
-    deserialize = "F: Deserialize<'de>, A: Deserialize<'de> + Default"
-))]
-pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
+pub struct Turn {
     pub index: u64,
-    pub cause: Cause<F>,
+    pub cause: Cause,
     pub reads: Vec<Read>,
     pub writes: Vec<Write>,
     pub verdict: Verdict,
@@ -694,31 +804,8 @@ pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
     pub cancelled: Vec<Ticket>,
     pub url: String,
     /// The ingress reading carried by the posted input that ran.
-    #[serde(default, skip_serializing_if = "absent_arrival")]
-    pub arrival: A,
-}
-fn absent_arrival<A: Default + PartialEq>(arrival: &A) -> bool {
-    *arrival == A::default()
-}
-impl<F, A> Turn<F, A> {
-    #[doc(hidden)]
-    pub fn map_record<G, B>(
-        self,
-        firing: impl FnOnce(F) -> G,
-        arrival: impl FnOnce(A) -> B,
-    ) -> Turn<G, B> {
-        Turn {
-            index: self.index,
-            cause: self.cause.map_firing(firing),
-            reads: self.reads,
-            writes: self.writes,
-            verdict: self.verdict,
-            released: self.released,
-            cancelled: self.cancelled,
-            url: self.url,
-            arrival: arrival(self.arrival),
-        }
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<Arrival>,
 }
 pub trait Engine {
     type Capability: Clone + core::fmt::Debug;
@@ -777,6 +864,11 @@ pub trait Engine {
             (self.resize(viewport), None)
         }
     }
+    /// Take what refused the last measurement, which a development build records.
+    #[doc(hidden)]
+    fn take_measure_error(&mut self) -> Option<String> {
+        None
+    }
     /// The host presented this revision (R13): the next change is against it. Until then
     /// `take_revision` returns nothing and changes coalesce. A revision that was not taken, or
     /// another session or generation: `OutOfOrder`, `WrongSession`, `StaleGeneration`.
@@ -788,7 +880,8 @@ pub trait Engine {
     /// The next revision to present, if one is published and none is in flight.
     fn take_revision(&mut self) -> Result<Option<Revision>, String>;
     /// Boot or navigate to a URL, returning its canonical form; an unmatched URL selects the
-    /// not-found route when the app declares one.
+    /// not-found route when the app declares one. A web address can have query parameters that
+    /// no route declares: they are left out, as in a document load on the web.
     fn open(&mut self, url: &str) -> Result<String, Refusal>;
     fn url(&self) -> String;
     fn turns(&self, from: u64) -> Vec<Turn>;
@@ -801,6 +894,13 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
+    /// The next line for a development log that the host has not logged, each only once: a refusal
+    /// by the step limit, a `visibleKeys` whose list has keys of another type, or an answer that a
+    /// header keeps out of `keep`. A reply causes
+    /// most of the refusals, and a refused reply shows nothing but `failed` on the screen.
+    fn next_limit(&mut self) -> Option<String> {
+        None
+    }
     /// Poll one bounded step of closing and releasing retained layout storage.
     /// Returns `true` when nothing remains to release, leaving the engine ready
     /// to drop in bounded work.
@@ -815,7 +915,9 @@ pub struct Deadline {
     pub at_ms: f64,
     /// The session clock as the last turn left it.
     pub now_ms: f64,
-    /// How late a wake may come: the timers' declared tolerance.
+    /// How late a wake may come: the timers' declared tolerance. An armed frame timer's is
+    /// one frame, once [`Deadlines::present_frames`] has been told how long that is, and the
+    /// host wakes it at the display's first frame from `at_ms` on.
     pub tolerance_ms: f64,
 }
 
@@ -868,6 +970,13 @@ pub struct ClockFiring {
 pub struct LiveClockStep {
     pub cutoff_ms: f64,
     pub samples: Vec<f64>,
+    /// The display's frame that paced the frame timers, or zero for their 60 Hz beat.
+    #[serde(default, skip_serializing_if = "no_frame")]
+    pub frame_ms: f64,
+}
+
+fn no_frame(frame_ms: &f64) -> bool {
+    *frame_ms == 0.
 }
 
 /// The portion of a wake that ran as one turn.
@@ -883,6 +992,90 @@ pub struct ClockStep {
 pub struct ShownIdentity {
     #[doc(hidden)]
     pub construction: Construction,
+}
+
+impl Event {
+    /// An editor value waiting for the engine, including a provisional IME edit.
+    pub fn text_edit_node(&self) -> Option<Node> {
+        match self {
+            Self::Text { node, .. } => Some(*node),
+            #[cfg(exact_native)]
+            Self::Native {
+                target,
+                kind: exact_scene::NativeEvent::MarkedInput,
+                ..
+            } => Some(target.node),
+            _ => None,
+        }
+    }
+
+    /// The input that a displayed target carries, or this one.
+    fn shown_input(&self) -> &Self {
+        match self {
+            Self::Shown { input, .. } => input,
+            input => input,
+        }
+    }
+
+    /// Whether this edit makes `held`, an earlier edit of the same field, unnecessary. An edit
+    /// carries the whole text. An app can tell a provisional IME edit from a committed one, so
+    /// neither replaces the other.
+    pub fn replaces_edit(&self, held: &Self) -> bool {
+        if let (Self::Shown { generation: a, .. }, Self::Shown { generation: b, .. }) = (self, held)
+        {
+            if a != b {
+                return false;
+            }
+        }
+        let (edit, held) = (self.shown_input(), held.shown_input());
+        edit.text_edit_node().is_some()
+            && edit.text_edit_node() == held.text_edit_node()
+            && core::mem::discriminant(edit) == core::mem::discriminant(held)
+    }
+
+    /// The field whose next edit has this selection. UIKit posts the two one after the other.
+    fn edit_selection_node(&self) -> Option<Node> {
+        #[cfg(exact_native)]
+        if let Self::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request: 0,
+            ..
+        } = self
+        {
+            return Some(target.node);
+        }
+        None
+    }
+}
+
+/// Waiting inputs from which a newer edit of a field takes the place of the one before it. The
+/// rest of a host's queue is for what follows the text, such as a press on Save.
+pub const WAITING_EDITS: usize = 8;
+
+/// Remove the edit that `edit` replaces, with its selection. Any other input after the waiting
+/// edit keeps it, because that input must see it.
+pub fn retire_waiting_edit<T>(
+    waiting: &mut VecDeque<T>,
+    edit: &Event,
+    event: impl Fn(&T) -> &Event,
+) {
+    let field = edit.shown_input().text_edit_node();
+    if field.is_none() || waiting.len() < WAITING_EDITS {
+        return;
+    }
+    let selects = |waiting: &VecDeque<T>, i: usize| {
+        event(&waiting[i]).shown_input().edit_selection_node() == field
+    };
+    let newest = waiting.len() - 1;
+    let held = newest - usize::from(selects(waiting, newest));
+    if !edit.replaces_edit(event(&waiting[held])) {
+        return;
+    }
+    waiting.remove(held);
+    if selects(waiting, held - 1) {
+        waiting.remove(held - 1);
+    }
 }
 
 /// Input posted by the trusted host against a displayed target.
@@ -967,6 +1160,10 @@ pub trait Deadlines: Engine {
     /// clock receiver selected holds a clock lent before `open` and uses it from the first
     /// turn. Other sessions refuse a lend before `open`.
     fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
+    /// Pace `every(frame)` by the host's display, whose frames are `interval_ms` apart. The host
+    /// calls it again when that changes. Zero means that no display presents the session: its
+    /// frame timers beat at 60 Hz, as they do before the first call.
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict;
     /// Timing query for display and tooling. A callback carries [`ArmedDeadline`].
     fn deadline(&self) -> Option<Deadline>;
     /// Read the current arm, or `None` when no wake may be armed or the engine has no captured
@@ -1013,6 +1210,8 @@ pub trait DialogCommands: Engine {
 mod drawing;
 #[cfg(exact_canvas_draw)]
 pub use drawing::*;
+mod inputs;
+pub use inputs::*;
 mod viewport;
 pub use viewport::{
     ContentOwnerId, ControllerMargins, EnvViewport, LayoutEnv, LayoutRegions, NavigationClearance,
@@ -1041,6 +1240,9 @@ pub struct WindowFrames {
     pub content_safe: SafeAreaInsets,
     /// Window points per page point for the document allocation.
     pub page_zoom: f64,
+    /// Left and right screen areas in top-down allocation points.
+    pub auxiliary: [[f32; 4]; 2],
+    pub reads_auxiliary: bool,
 }
 
 /// Raw AppKit sheet measurements. All frames are in the sheet window's
@@ -1058,12 +1260,18 @@ pub struct SheetGeometry {
     pub content: SafeAreaInsets,
     pub screen: SafeAreaInsets,
     pub has_screen: u32,
+    /// As for WindowFrames, relative to the pane.
+    pub auxiliary: [[f32; 4]; 2],
+    pub reads_auxiliary: bool,
 }
 
 /// Extra document measurements in their own coordinate spaces. A missing
 /// source uses the authored fallback. A measured zero is authoritative.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowInsets {
+    /// AppKit's left and right spacing inside a container's safe area.
+    #[cfg(exact_mac_margins)]
+    pub margins: [f32; 2],
     pub content: Option<SafeAreaInsets>,
     pub screen: Option<SafeAreaInsets>,
     /// With a hierarchy, report session, content and screen in window points.
@@ -1071,19 +1279,34 @@ pub struct WindowInsets {
     pub frames: Option<WindowFrames>,
     /// Geometry-only reports retain the last system scheme.
     pub system_dark: Option<bool>,
+    /// Whether a screen reader runs. `None` retains the last report.
+    pub screen_reader: Option<bool>,
+    /// Whether the window has the full screen. `None` retains the last report.
+    pub fullscreen: Option<bool>,
+    /// The person's display settings, as the preference bits in `DISPLAY`.
+    /// `None` retains the last report.
+    pub display: Option<u32>,
+}
+
+impl WindowInsets {
+    /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
+    /// Without Color, Show Borders, screen orientation, sidebar size and Liquid Glass availability.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21) | (0b111 << 27);
 }
 
 /// A native host reports all four insets with the viewport before opening the
 /// first covered layout and together on each change. The browser resolves CSS
 /// `env()` itself and uses the existing viewport path.
 pub trait InsetViewport: Engine {
-    /// Accept a complete viewport sample. Invalid sizes or nonfinite or
-    /// negative insets are refused before any work. An inset-only change
+    /// Refuse invalid sizes and nonfinite insets. Only AppKit accepts signed
+    /// view edges and reserves their positive part. An inset-only change
     /// lays out the styles that read an inset in one pass. With no visible
     /// reader it needs no layout or publication. An equal sample does no
     /// work. `Idle` means the host has no revision to take for this sample.
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict;
     /// Replace the view, window content and display edges in one layout transaction.
+    /// AppKit frames preserve signed view edges. Window content and display
+    /// clearances must remain nonnegative.
     fn resize_with_window_insets(
         &mut self,
         viewport: Viewport,
@@ -1139,7 +1362,8 @@ pub trait KeptAnswers: Engine {
     /// `Refusal` (fix: call `open`).
     fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal>;
     /// The whole image to store in place of the last, once a committed turn since the last
-    /// take changed a kept answer; `None` otherwise. Never per frame.
+    /// take changed a kept answer; `None` otherwise. Never per frame. No bytes mean that nothing
+    /// is kept any more: the host stores them for every window, and an image only for the primary one.
     fn take_kept(&mut self) -> Option<Vec<u8>>;
 }
 

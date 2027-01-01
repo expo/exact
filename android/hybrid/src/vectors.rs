@@ -10,25 +10,123 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 4-byte magic (`"EXVC"`) identifying the trailing inline-SVG vector paint table in a delta frame.
 pub const VECTOR_TAIL_MAGIC: u32 = 0x4558_5643;
 
+/// The packager checks that the library and the DEX read the same parts.
+#[cfg(all(target_os = "android", exact_bound_shapes))]
+#[no_mangle]
+pub static EXACT_BOUND_SHAPES: u8 = 1;
+#[cfg(all(target_os = "android", exact_bound_dashes))]
+#[no_mangle]
+pub static EXACT_BOUND_DASHES: u8 = 1;
+#[cfg(all(target_os = "android", exact_vector_loops))]
+#[no_mangle]
+pub static EXACT_VECTOR_LOOPS: u8 = 1;
+
+/// What a part binds of its shape. A part without these values draws no bound outline or stroke.
+#[cfg(exact_bound_shapes)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeValues {
+    pub radius: f32,
+    pub stroke_width: f32,
+    pub stroke_opacity: f32,
+    /// The base64 text of the scene row, or nothing for an outline that does not draw.
+    pub outline: String,
+}
+
+#[cfg(exact_bound_shapes)]
+const SHAPE_VALUES: u8 = 8;
+
+#[cfg(exact_bound_shapes)]
+impl ShapeValues {
+    fn of(row: &VectorPaint, outline: &str) -> Option<Self> {
+        let scalars = [row.radius, row.stroke_width, row.stroke_opacity];
+        (!outline.is_empty() || scalars != [0.; 3]).then(|| Self {
+            radius: row.radius,
+            stroke_width: row.stroke_width,
+            stroke_opacity: row.stroke_opacity,
+            outline: outline.into(),
+        })
+    }
+
+    fn write(&self, buf: &mut Vec<u8>) {
+        for value in [self.radius, self.stroke_width, self.stroke_opacity] {
+            buf.extend_from_slice(&value.to_le_bytes());
+        }
+        buf.extend_from_slice(&(self.outline.len() as u32).to_le_bytes());
+        buf.extend_from_slice(self.outline.as_bytes());
+    }
+}
+
+/// What a part binds of its dashes. No lengths are a solid stroke.
+#[cfg(exact_bound_dashes)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct DashValues {
+    pub offset: f32,
+    pub lengths: Vec<f32>,
+}
+
+#[cfg(exact_bound_dashes)]
+const DASH_VALUES: u8 = 16;
+
+#[cfg(exact_bound_dashes)]
+impl DashValues {
+    fn of(row: &VectorPaint, list: &str) -> Option<Self> {
+        (!list.is_empty() || row.dash_offset != 0.).then(|| Self {
+            offset: row.dash_offset,
+            lengths: list.split(' ').filter_map(|n| n.parse().ok()).collect(),
+        })
+    }
+
+    fn write(&self, buf: &mut Vec<u8>) {
+        buf.extend_from_slice(&self.offset.to_le_bytes());
+        buf.extend_from_slice(&(self.lengths.len() as u32).to_le_bytes());
+        for length in &self.lengths {
+            buf.extend_from_slice(&length.to_le_bytes());
+        }
+    }
+}
+
+/// Where a part stands in the scene. A list can have many parts of one site.
+#[cfg(exact_vector_loops)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub node: u32,
+    /// A new element can take over the id of an old one.
+    pub generation: u32,
+    pub parent: u32,
+}
+
+/// Set on each part in a build with loops, and on none in a build without them.
+const PLACE: u8 = 32;
+/// The least bytes of a part.
+const PART_BYTES: usize = if cfg!(exact_vector_loops) { 29 } else { 17 };
+
 /// Per-part dynamic paint override relative to an `<svg>` root's plan site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VectorPartOverride {
     pub rel_site: u32,
-    /// Bit 0 = fill set, bit 1 = stroke set, bit 2 = currentColor set.
+    /// Bit 0 = fill set, bit 1 = stroke set, bit 2 = currentColor set, bit 3 = shape values follow,
+    /// bit 4 = dash values follow, bit 5 = the place in the scene follows them.
     pub flags: u8,
     pub fill_argb: u32,
     pub stroke_argb: u32,
     pub current_argb: u32,
+    #[cfg(exact_bound_shapes)]
+    pub shape: Option<ShapeValues>,
+    #[cfg(exact_bound_dashes)]
+    pub dashes: Option<DashValues>,
+    #[cfg(exact_vector_loops)]
+    pub place: Place,
 }
 
 /// Decoded vector root row emitted over the `EXVC` delta tail.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VectorTailRow {
     pub node: u32,
     pub site: u32,
     /// Bit 0 = effective dark scheme, bit 1 = explicit `currentColor` set.
     pub flags: u8,
     pub current_argb: u32,
+    /// In document order.
     pub overrides: Vec<VectorPartOverride>,
 }
 
@@ -58,14 +156,16 @@ fn build_svg_row(snapshot: &Snapshot, svg_id: u32, dark: bool) -> Option<VectorT
     };
     let flags = u8::from(dark) | (u8::from(has_current) << 1);
 
-    let mut overrides_by_site: BTreeMap<u32, VectorPartOverride> = BTreeMap::new();
+    let mut overrides = Vec::new();
     let mut visited: BTreeSet<u32> = BTreeSet::new();
     let mut stack: Vec<u32> = vec![svg_id];
     while let Some(nid) = stack.pop() {
         if !visited.insert(nid) {
             continue;
         }
-        if let Some((vp, _)) = snapshot.row::<VectorPaint>(nid) {
+        if let Some((vp, _outline)) = snapshot.row::<VectorPaint>(nid) {
+            #[cfg(exact_bound_shapes)]
+            let (_outline, _list) = _outline.split_once(';').unwrap_or((_outline, ""));
             if let Some(rel_site) = vp.site.checked_sub(site) {
                 let mut pflags = 0u8;
                 let fill_argb = if vp.fill != 0 {
@@ -90,20 +190,45 @@ fn build_svg_row(snapshot: &Snapshot, svg_id: u32, dark: bool) -> Option<VectorT
                 } else {
                     0
                 };
-                overrides_by_site.insert(
+                #[cfg(exact_bound_shapes)]
+                let shape = ShapeValues::of(vp, _outline);
+                #[cfg(exact_bound_shapes)]
+                if shape.is_some() {
+                    pflags |= SHAPE_VALUES;
+                }
+                #[cfg(exact_bound_dashes)]
+                let dashes = DashValues::of(vp, _list);
+                #[cfg(exact_bound_dashes)]
+                if dashes.is_some() {
+                    pflags |= DASH_VALUES;
+                }
+                #[cfg(exact_vector_loops)]
+                let place = Place {
+                    node: nid,
+                    generation: snapshot.item(nid)?.node.generation,
+                    parent: snapshot.parent(nid).unwrap_or(u32::MAX),
+                };
+                #[cfg(exact_vector_loops)]
+                {
+                    pflags |= PLACE;
+                }
+                overrides.push(VectorPartOverride {
                     rel_site,
-                    VectorPartOverride {
-                        rel_site,
-                        flags: pflags,
-                        fill_argb,
-                        stroke_argb,
-                        current_argb: cur_argb,
-                    },
-                );
+                    flags: pflags,
+                    fill_argb,
+                    stroke_argb,
+                    current_argb: cur_argb,
+                    #[cfg(exact_bound_shapes)]
+                    shape,
+                    #[cfg(exact_bound_dashes)]
+                    dashes,
+                    #[cfg(exact_vector_loops)]
+                    place,
+                });
             }
         }
         if let Some(item) = snapshot.item(nid) {
-            for &child in &item.children {
+            for &child in item.children.iter().rev() {
                 stack.push(child);
             }
         }
@@ -114,7 +239,7 @@ fn build_svg_row(snapshot: &Snapshot, svg_id: u32, dark: bool) -> Option<VectorT
         site,
         flags,
         current_argb,
-        overrides: overrides_by_site.into_values().collect(),
+        overrides,
     })
 }
 
@@ -157,6 +282,13 @@ pub(crate) fn encode_vector_tail(
             for row in &rev.vectors {
                 if let Some(root_id) = find_svg_root(snapshot, row.node) {
                     dirty.insert(root_id);
+                }
+            }
+            // An item that came, left or moved can leave all paints as they were.
+            #[cfg(exact_vector_loops)]
+            for node in &rev.nodes {
+                if matches!(Kind::of(node.kind), Some(Kind::Svg | Kind::SvgPart)) {
+                    dirty.extend(find_svg_root(snapshot, node.node));
                 }
             }
             for r in &rev.removals {
@@ -215,12 +347,24 @@ pub(crate) fn encode_vector_tail(
             buf.extend_from_slice(&ov.fill_argb.to_le_bytes());
             buf.extend_from_slice(&ov.stroke_argb.to_le_bytes());
             buf.extend_from_slice(&ov.current_argb.to_le_bytes());
+            #[cfg(exact_bound_shapes)]
+            if let Some(shape) = &ov.shape {
+                shape.write(buf);
+            }
+            #[cfg(exact_bound_dashes)]
+            if let Some(dashes) = &ov.dashes {
+                dashes.write(buf);
+            }
+            #[cfg(exact_vector_loops)]
+            for value in [ov.place.node, ov.place.generation, ov.place.parent] {
+                buf.extend_from_slice(&value.to_le_bytes());
+            }
         }
     }
 }
 
 /// Decoded `EXVC` vector delta wire tail.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VectorTail {
     pub whole: bool,
     pub removals: Vec<u32>,
@@ -229,60 +373,57 @@ pub struct VectorTail {
 
 /// Decode an `EXVC` tail starting at its 4-byte magic. Returns `None` on mismatch or truncation.
 pub fn decode_vector_tail(bytes: &[u8]) -> Option<VectorTail> {
-    if bytes.len() < 13 {
-        return None;
-    }
-    let mut at = 0usize;
-    let take_u8 = |at: &mut usize| -> Option<u8> {
-        let b = *bytes.get(*at)?;
-        *at += 1;
-        Some(b)
-    };
-    let take_u32 = |at: &mut usize| -> Option<u32> {
-        let slice: [u8; 4] = bytes.get(*at..*at + 4)?.try_into().ok()?;
-        *at += 4;
-        Some(u32::from_le_bytes(slice))
-    };
-    if take_u32(&mut at)? != VECTOR_TAIL_MAGIC {
-        return None;
-    }
-    let whole = take_u8(&mut at)? != 0;
-    let rem_count = take_u32(&mut at)? as usize;
-    let mut removals = Vec::with_capacity(rem_count.min(bytes.len() / 4));
-    for _ in 0..rem_count {
-        removals.push(take_u32(&mut at)?);
-    }
-    let upsert_count = take_u32(&mut at)? as usize;
-    let mut upserts = Vec::with_capacity(upsert_count.min(bytes.len() / 17));
-    for _ in 0..upsert_count {
-        let node = take_u32(&mut at)?;
-        let site = take_u32(&mut at)?;
-        let flags = take_u8(&mut at)?;
-        let current_argb = take_u32(&mut at)?;
-        let ov_count = take_u32(&mut at)? as usize;
-        let mut overrides = Vec::with_capacity(ov_count.min(bytes.len() / 17));
-        for _ in 0..ov_count {
-            let rel_site = take_u32(&mut at)?;
-            let pflags = take_u8(&mut at)?;
-            let fill_argb = take_u32(&mut at)?;
-            let stroke_argb = take_u32(&mut at)?;
-            let cur_argb = take_u32(&mut at)?;
-            overrides.push(VectorPartOverride {
-                rel_site,
-                flags: pflags,
-                fill_argb,
-                stroke_argb,
-                current_argb: cur_argb,
-            });
-        }
-        upserts.push(VectorTailRow {
-            node,
-            site,
-            flags,
-            current_argb,
-            overrides,
-        });
-    }
+    let mut reader = crate::wire::tagged(bytes, VECTOR_TAIL_MAGIC)?;
+    let whole = reader.u8().ok()? != 0;
+    let removals = crate::wire::rows(&mut reader, 4, usize::MAX, |row| row.u32().ok())?;
+    let upserts = crate::wire::rows(&mut reader, 17, usize::MAX, |row| {
+        Some(VectorTailRow {
+            node: row.u32().ok()?,
+            site: row.u32().ok()?,
+            flags: row.u8().ok()?,
+            current_argb: row.u32().ok()?,
+            overrides: crate::wire::rows(row, PART_BYTES, usize::MAX, |part| {
+                let rel_site = part.u32().ok()?;
+                let flags = part.u8().ok()?;
+                if (flags & PLACE != 0) != cfg!(exact_vector_loops) {
+                    return None;
+                }
+                Some(VectorPartOverride {
+                    rel_site,
+                    flags,
+                    fill_argb: part.u32().ok()?,
+                    stroke_argb: part.u32().ok()?,
+                    current_argb: part.u32().ok()?,
+                    #[cfg(exact_bound_shapes)]
+                    shape: match flags & SHAPE_VALUES {
+                        0 => None,
+                        _ => Some(ShapeValues {
+                            radius: f32::from_bits(part.u32().ok()?),
+                            stroke_width: f32::from_bits(part.u32().ok()?),
+                            stroke_opacity: f32::from_bits(part.u32().ok()?),
+                            outline: crate::wire::string(part)?,
+                        }),
+                    },
+                    #[cfg(exact_bound_dashes)]
+                    dashes: match flags & DASH_VALUES {
+                        0 => None,
+                        _ => Some(DashValues {
+                            offset: f32::from_bits(part.u32().ok()?),
+                            lengths: crate::wire::rows(part, 4, usize::MAX, |n| {
+                                n.u32().ok().map(f32::from_bits)
+                            })?,
+                        }),
+                    },
+                    #[cfg(exact_vector_loops)]
+                    place: Place {
+                        node: part.u32().ok()?,
+                        generation: part.u32().ok()?,
+                        parent: part.u32().ok()?,
+                    },
+                })
+            })?,
+        })
+    })?;
     Some(VectorTail {
         whole,
         removals,

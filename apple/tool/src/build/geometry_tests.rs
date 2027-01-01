@@ -1,4 +1,5 @@
 use super::owner_policy;
+use crate::build::swift_hooks::SwiftHooks;
 use crate::selection;
 
 #[test]
@@ -32,6 +33,38 @@ component App:
     assert!(selection::fold_env(&compile("keyboardHeight")));
 }
 
+/// An app that makes room for the keyboard itself must not get that room twice.
+#[test]
+fn only_a_read_of_the_keyboard_height_keeps_a_sheet_under_the_keyboard() {
+    for (field, reads) in [("keyboardHeight", true), ("safeAreaBottom", false)] {
+        let plan = contract::compile(&format!(
+            "type V = {{ {field}: number }}\ncomponent App:\n  resource v = exactViewport() as shape V\n  view:\n    text v.{field}.toString()\n"
+        ))
+        .unwrap();
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert_eq!(loaded.keyboard, reads, "{field}");
+        for reloadable in [false, true] {
+            let mut out = String::new();
+            let mut owner = owner_policy(&plan);
+            owner.reloadable = reloadable;
+            SwiftHooks {
+                owner,
+                window_host: true,
+                ..Default::default()
+            }
+            .emit(&mut out);
+            let reader = out.split("func readsKeyboardHeight(").nth(1);
+            assert_eq!(reader.is_some(), reads || reloadable, "{field}");
+            // A host that loads its plan must ask that plan.
+            assert_eq!(
+                reader.is_some_and(|r| r.lines().next().unwrap().contains("insets.keyboard ")),
+                reloadable
+            );
+            assert!(!out.contains("func keepsViewportHeight("), "{field}");
+        }
+    }
+}
+
 #[test]
 fn geometry_resource_selects_controller_and_document_observations() {
     for (field, needs_insets) in [("observations: Observed?", true), ("frame: Rect?", false)] {
@@ -51,10 +84,37 @@ component App
         assert_eq!(selection::viewport(&plan), needs_insets);
         assert_eq!(selection::appkit_viewport(&plan), needs_insets);
         assert_eq!(owner_policy(&plan).enabled, needs_insets);
-        assert!(!owner_policy(&plan).inset_padding);
-        assert!(!owner_policy(&plan).regions);
+        assert!(!owner_policy(&plan).insets.padding);
+        assert!(!owner_policy(&plan).insets.regions);
         let margins = contract::compile(&source.replace("safeArea:", "layoutMargins:")).unwrap();
-        assert_eq!(owner_policy(&margins).regions, needs_insets);
+        assert_eq!(owner_policy(&margins).insets.regions, needs_insets);
+    }
+}
+
+#[test]
+fn geometry_insets_combine_independent_targets_in_either_order() {
+    let source = r#"
+type Insets = { top: number }
+type Region = { active: bool }
+type Corners = { safeAreaCorners: Insets? }
+type Edges = { safeArea: Insets? }
+type Card = { observations: Corners? }
+type Page = { observations: Edges?, regions: Region[]? }
+component App
+  resource card = exactGeometry("card") as shape FIRST
+  resource page = exactGeometry("page") as shape SECOND
+  view
+    column id="page"
+      text "Contents" id="card"
+"#;
+    for (first, second) in [("Card", "Page"), ("Page", "Card")] {
+        let plan =
+            contract::compile(&source.replace("FIRST", first).replace("SECOND", second)).unwrap();
+        let fixed = owner_policy(&plan);
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert!(fixed.enabled && fixed.insets.regions && fixed.insets.reserved);
+        assert!(loaded.controller && loaded.regions && loaded.reserved);
+        assert!(!fixed.view_geometry && !fixed.insets.padding && !loaded.padding);
     }
 }
 
@@ -75,7 +135,7 @@ component App
     .unwrap();
     assert!(owner_policy(&plan).chain);
     assert!(owner_policy(&plan).enabled);
-    assert!(!owner_policy(&plan).regions);
+    assert!(!owner_policy(&plan).insets.regions);
     assert_eq!(selection::appkit_window_insets(&plan), (true, true));
     let plain = contract::compile("component App\n  view\n    text \"Plain\"\n").unwrap();
     assert!(!owner_policy(&plain).chain);
@@ -135,7 +195,7 @@ component App
         assert_eq!(out.contains("KeyboardHost.keyboardGuide(in:"), followed);
         assert_eq!(out.contains("activeWhenNearEdge:"), tracking, "{field}");
         assert_eq!(out.contains("activeWhenAwayFrom:"), tracking, "{field}");
-        assert!(!policy.regions && !policy.chain && !policy.inset_padding);
+        assert!(!policy.insets.regions && !policy.chain && !policy.insets.padding);
     }
 }
 
@@ -282,7 +342,7 @@ component App
         assert_eq!(policy.sidebar, sidebar);
         assert!(!policy.bar_width);
         assert!(!policy.chain);
-        assert!(!policy.owner_keyboard && !policy.regions && !policy.inset_padding);
+        assert!(!policy.owner_keyboard && !policy.insets.regions && !policy.insets.padding);
         assert!(!selection::native_chain(&plan));
         assert_eq!(selection::appkit_window_insets(&plan), (false, false));
     }
@@ -322,10 +382,13 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
             hooks.emit(&mut out);
             for entry in [
                 "exact_session_reads_native_hierarchy",
+                "func wantsReserved(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.reserved == true }",
+                "func usesOwnerRegions(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.regions == true }",
+                "func usesScrollPadding(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.padding == true }",
                 "route != 0 && usesLoadedOwners(view)",
                 "func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }",
                 "func usesScrollTerms(_ view: SessionView) -> Bool { usesLoadedOwners(view) }",
-                "view.scheduleOwnerReport(c, layout: layout)",
+                "view.scheduleOwnerReport(c, layout: true)",
                 "exact_session_next_view_geometry(",
                 "exact_session_update_view_geometry(",
                 "FoldHost.sampleRegions(of: view",
@@ -350,12 +413,14 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
 fn view_observations_select_only_requested_native_measurements() {
     for (field, selected) in [
         ("safeArea", false),
+        ("safeAreaCorners", false),
         ("systemMinimumLayoutMargins", false),
         ("layoutMargins", true),
         ("layoutMarginsCorners", true),
         ("readableContent", true),
         ("readableContentCorners", true),
         ("readableContentGuide", true),
+        ("barGuide", true),
     ] {
         let plan = contract::compile(
             &r#"
@@ -371,6 +436,13 @@ component App
             .replace("FIELD", field),
         )
         .unwrap();
+        let guide = field == "readableContentGuide" || field == "barGuide";
+        let regions = field == "safeAreaCorners" || selected && !guide;
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert!(loaded.controller, "{field}");
+        assert_eq!(loaded.regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).insets.regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).bar_guide, field == "barGuide");
         let hooks = crate::build::swift_hooks::SwiftHooks {
             owner: owner_policy(&plan),
             viewport: true,
@@ -443,6 +515,7 @@ fn view_region_styles_request_measurements_without_geometry_resources() {
         ),
         ("env(-exact-layout-margins-inset-left)", false),
         ("var(--exact-safe-area-corners-inset-left, 1px)", false),
+        ("var(--exact-container-margins-inset-start, 1px)", false),
         ("8px", false),
     ] {
         let plan = contract::compile(&format!(
@@ -468,10 +541,50 @@ fn view_region_styles_request_measurements_without_geometry_resources() {
 }
 
 #[test]
+fn a_readable_list_measures_views_on_ios_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (style, target, enabled) in [
+        ("plain readable", "ios", true),
+        ("plain", "ios", false),
+        ("plain readable", "macos", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    list listStyle=\"{style}\":\n      section:\n        row:\n          text \"Body\"\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&path, target).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            unreachable!("the app has no collection")
+        };
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            appearance: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ReadableLines.swift")),
+            enabled
+        );
+        assert_eq!(
+            owner_policy(&plan).view_geometry,
+            enabled,
+            "{style} {target}"
+        );
+    }
+}
+
+#[test]
 fn controller_minimum_selects_only_the_controller_writer() {
     for (input, enabled) in [
         ("", false),
         (r#"-exact-layout-margins="2""#, false),
+        (r#"-exact-additional-safe-area="20px""#, false),
+        (
+            r#"navigationKey="route" -exact-additional-safe-area="20px""#,
+            true,
+        ),
         (
             r#"-exact-respects-system-minimum-layout-margins="false""#,
             true,
@@ -486,7 +599,7 @@ fn controller_minimum_selects_only_the_controller_writer() {
         ),
     ] {
         let plan = contract::compile(&format!(
-            "component App\n  view\n    column {input}\n      text \"Body\"\n"
+            "component App\n  view\n    main navigationKey=\"root\"\n      column {input}\n        text \"Body\"\n"
         ))
         .unwrap();
         let hooks = crate::build::swift_hooks::SwiftHooks {
@@ -603,7 +716,7 @@ component App
     let policy = owner_policy(&plan);
     assert!(policy.enabled && policy.bar_width && policy.samples_bands());
     assert!(!policy.chain && !policy.sidebar && !policy.keyboard_guide);
-    assert!(!policy.regions && !policy.inset_padding);
+    assert!(!policy.insets.regions && !policy.insets.padding);
 }
 
 #[test]
@@ -623,7 +736,7 @@ component App
         let policy = owner_policy(&plan);
         assert!(policy.enabled && policy.bar_width && policy.samples_bands());
         assert!(!policy.chain && !policy.sidebar && !policy.keyboard_guide);
-        assert!(!policy.regions && !policy.inset_padding);
+        assert!(!policy.insets.regions && !policy.insets.padding);
     }
 }
 
@@ -641,16 +754,85 @@ component App
 "#;
         let plan = contract::compile(&source.replace("SPACE", space)).unwrap();
         let policy = owner_policy(&plan);
-        assert!(policy.enabled && policy.inset_padding);
-        assert!(policy.view_geometry && policy.regions);
+        assert!(policy.enabled && policy.insets.padding);
+        assert!(policy.view_geometry && policy.insets.regions);
         assert!(!policy.chain && !policy.bar_width && !policy.keyboard_guide);
         assert_eq!(selection::appkit_window_insets(&plan), expected);
     }
 }
 
+/// A page that reports its controller needs a document as large as the window. In a smaller
+/// document the bars would take their height from the page twice.
+#[test]
+fn a_loaded_plan_gives_the_document_and_its_pages_one_viewport() {
+    let tabs = r#"
+routes nav:
+  tab one "/"
+  tab two "/two"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      header:
+        text "One"
+      row role="tablist":
+        for tab in ["one", "two"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab):
+            image "symbol:book"
+            text tab
+"#;
+    let searched = tabs.replace(
+        "text \"One\"",
+        "input type=\"search\" aria-label=\"Search\"",
+    );
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    for (source, enabled) in [(tabs, false), (&*searched, true), (favorites, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut owner = owner_policy(&plan);
+        assert_eq!(owner.enabled, enabled, "{source}");
+        owner.reloadable = true;
+        let mut out = String::new();
+        crate::build::swift_hooks::SwiftHooks {
+            owner,
+            window_host: true,
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(
+            out.contains("route != 0 && usesLoadedOwners(view)"),
+            !enabled
+        );
+        assert_eq!(out.contains("(routes.insets.controller && ("), !enabled);
+    }
+}
+
+#[test]
+fn only_navigation_hierarchy_readers_observe_stack_insets() {
+    for (window, chain, live, observes) in [
+        (true, true, false, true),
+        (true, false, true, true),
+        (true, false, false, false),
+        (false, true, false, false),
+    ] {
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.window_host = window;
+        hooks.owner.enabled = true;
+        hooks.owner.chain = chain;
+        hooks.owner.reloadable = live;
+        let mut out = String::new();
+        hooks.emit(&mut out);
+        assert_eq!(out.contains("class RouteStack:"), observes);
+        assert_eq!(
+            out.contains("typealias RouteStack = UINavigationController"),
+            !observes
+        );
+    }
+}
+
 #[test]
 fn route_bar_settings_link_without_arranged_panes() {
-    for enabled in [false, true] {
+    for (route, bar) in [(false, false), (true, false), (false, true), (true, true)] {
         let source = r#"
 routes nav
   home "/"
@@ -665,15 +847,28 @@ component App
             text "Moving Edge" role="heading" aria-level=1
           scroll height=200
             text "Body"
+          row BAR
+            text "Filters"
 "#;
-        let plan = contract::compile(&source.replace(
-            "HATCH",
-            if enabled {
-                r#"hatch="navigation-bar""#
-            } else {
-                ""
-            },
-        ))
+        let plan = contract::compile(
+            &source
+                .replace(
+                    "BAR",
+                    if bar {
+                        r#"hatch="scroll-edge-bar" data-edge="top""#
+                    } else {
+                        ""
+                    },
+                )
+                .replace(
+                    "HATCH",
+                    if route {
+                        r#"hatch="navigation-bar""#
+                    } else {
+                        ""
+                    },
+                ),
+        )
         .unwrap();
         let mut out = String::new();
         crate::build::swift_hooks::SwiftHooks {
@@ -684,7 +879,8 @@ component App
             ..Default::default()
         }
         .emit(&mut out);
-        assert_eq!(out.contains("func syncRouteBarSettings("), enabled);
+        assert_eq!(out.contains("func syncRouteBarSettings("), route);
+        assert_eq!(out.contains("UIScrollEdgeElementContainerInteraction"), bar);
         assert!(!out.contains("UIArrangementViewController"));
     }
 }
@@ -705,10 +901,10 @@ component App
             if enabled { ", regions: Region[]?" } else { "" },
         );
         let policy = owner_policy(&contract::compile(&source).unwrap());
-        assert_eq!(policy.reserved, enabled);
+        assert_eq!(policy.insets.reserved, enabled);
         assert_eq!(policy.samples_bands(), enabled);
         assert_eq!(policy.enabled, enabled);
-        assert!(!policy.chain && !policy.keyboard_guide && !policy.regions);
+        assert!(!policy.chain && !policy.keyboard_guide && !policy.insets.regions);
     }
 }
 
@@ -718,6 +914,8 @@ fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
         ("plain", "", false),
         ("grouped", "", true),
         ("grouped", "loop", true),
+        ("grouped", "header", true),
+        ("grouped compact", "loop", true),
         ("inset-grouped", "", true),
         ("inset-grouped", "margin-top=12", true),
     ] {
@@ -736,7 +934,9 @@ component App:
           list id="places" listStyle="STYLE" height=300:
             BODY
 "#;
-        let body = if section == "loop" {
+        let body = if section == "header" {
+            "section:\n              header:\n                text \"Nearby\"\n              row height=52".into()
+        } else if section == "loop" {
             "for n in range(2) key=n:\n              section:\n                row height=52".into()
         } else {
             format!("section {section}:\n              row height=52")
@@ -752,6 +952,229 @@ component App:
     let standalone = contract::compile(
         "component App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row height=52\n",
     ).unwrap();
+    assert!(selection::fold_env(&standalone));
     assert!(!owner_policy(&standalone).reports_owners());
     assert!(!exact_apple_session::inset_readers::inset_readers(&standalone).controller);
+}
+
+#[test]
+fn split_collapsed_is_checked_before_linking_and_again_at_load() {
+    use exact_core_link::{
+        dynamic, emit_android, emit_appkit, emit_appkit_development, emit_uikit,
+        emit_uikit_development,
+    };
+    use exact_core_plan::{Admitted, StyleColumn};
+    use exact_plan::Plan;
+
+    let source = r#"
+routes nav:
+  home "/" split width=300:
+    item "/item"
+component App:
+  state name = "home"
+  view:
+    text `${splitCollapsed(nav, "home")}`
+"#;
+    let query = r#"splitCollapsed(nav, "home")"#;
+    for bad in [
+        r#"nav, "item""#,
+        r#"nav, "missing""#,
+        "nav, name",
+        r#"name, "home""#,
+    ] {
+        let err = contract::compile(&source.replace(query, &format!("splitCollapsed({bad})")))
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("splitCollapsed"), "{err}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.example.inbox","name":"Inbox"}}"#,
+    )
+    .unwrap();
+    let preflight = |src: &str| {
+        std::fs::write(app.join("app.contract"), src).unwrap();
+        crate::build::resident::Resident::preflight("inbox", app)
+    };
+    let nonreader = source.replace(query, "true");
+    preflight(&nonreader).unwrap();
+    preflight(source).unwrap();
+    let plain = contract::compile(&nonreader).unwrap();
+    let reader = contract::compile(source).unwrap();
+    let plan = Plan::decode(&reader.encode()).unwrap();
+    assert!(plain.resources.is_empty());
+    assert_eq!(plan.resources.len(), 1);
+    for emit in [
+        emit_uikit,
+        emit_appkit,
+        emit_uikit_development,
+        emit_appkit_development,
+    ] {
+        for (p, reads) in [(&plain, false), (&plan, true)] {
+            let links = emit(p, false, false, true, false).unwrap();
+            assert_eq!(links.contains(".with_split_reads()"), reads);
+        }
+    }
+    assert_eq!(emit_android(&plan).unwrap_err(), Plan::SPLIT_REMEDY);
+    for host in contract::MODULE_TARGETS {
+        let result =
+            contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"));
+        match *host {
+            "ios" | "macos" | "linux" | "windows" | "web" => result.unwrap(),
+            _ => assert_eq!(result.unwrap_err()[0].message, Plan::SPLIT_REMEDY),
+        }
+    }
+    let load = |p: &Plan, links| Admitted::<true, { u32::MAX }>::new(p, links).is_ok();
+    let links = dynamic(StyleColumn::Ios);
+    assert!(load(&plain, links));
+    assert!(!load(&plan, links));
+    let selected = exact_core_link::split_readers(links, false);
+    assert!(load(&plan, selected));
+    let mut invalid = plan;
+    invalid.route_splits.clear();
+    assert!(!load(&invalid, selected));
+}
+
+#[test]
+fn inline_padding_selects_editor_and_label_insets() {
+    for (body, field) in [
+        (r#"input aria-label="Code" padding-inline=8"#, true),
+        (r#"textarea aria-label="Note" padding-inline-start=8"#, true),
+        (r#"text "Label" padding-inline-end=8"#, false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+        assert_eq!(selection::field_insets(&plan), field, "{body}");
+        assert!(selection::shared_native_hints(&plan), "{body}");
+    }
+}
+
+#[test]
+fn inline_padding_selects_scroll_credit_and_tracks_local_changes() {
+    for (row, dynamic) in [
+        (r#"padding-inline="env(safe-area-inset-left)""#, false),
+        (
+            r#"padding-inline-end=(paid ? "var(--exact-layout-margins-inset-right)" : "0px")"#,
+            true,
+        ),
+    ] {
+        let source = format!("component App:\n  state paid = false\n  view:\n    scroll height=120 {row}:\n      text \"Content\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let readers = owner_policy(&plan).insets;
+        assert!(readers.scroll_credit, "{row}");
+        assert_eq!(readers.dynamic_padding, dynamic, "{row}");
+    }
+}
+
+#[test]
+fn size_class_observers_link_only_for_local_traits() {
+    for field in [
+        "horizontalSizeClass: string?",
+        "verticalSizeClass: string?",
+        "tabAccessoryEnvironment: string?",
+        "available: bool",
+    ] {
+        let plan = contract::compile(&format!(
+            "type Box = {{ {field} }}\ncomponent App\n  resource box = exactGeometry(\"card\") as shape Box\n  view\n    column id=\"card\"\n      text \"Review\"\n"
+        )).unwrap();
+        let mut out = String::new();
+        let hooks = SwiftHooks {
+            row_recycle: true,
+            text_styles: true,
+            owner: owner_policy(&plan),
+            ..Default::default()
+        };
+        hooks.emit(&mut out);
+        let classes = field.contains("SizeClass");
+        let accessory = field.contains("tabAccessoryEnvironment");
+        let reads = classes || accessory;
+        assert_eq!(
+            hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false),
+            !reads
+        );
+        assert_eq!(out.contains("class SizeClassReader"), classes);
+        assert!(!out.contains("class AccessoryReader"));
+        assert_eq!(out.contains("exact_session_next_view_geometry("), reads);
+        let mut hooks = hooks;
+        for (tabs, reloadable, expected) in [(true, false, accessory), (false, true, true)] {
+            hooks.native_tab_bar = tabs;
+            hooks.owner.reloadable = reloadable;
+            out.clear();
+            hooks.emit(&mut out);
+            assert_eq!(out.contains("class AccessoryReader"), expected);
+        }
+    }
+}
+
+#[test]
+fn embedded_host_refuses_tab_readings_by_name() {
+    for (field, ty) in [
+        ("tabAccessoryEnvironment", "string"),
+        ("tabBarPlacement", "string"),
+        ("isTabBarShowingSections", "bool"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"type Box = {{ {field}: {ty}? }}
+component App:
+  resource box = exactGeometry("card") as shape Box
+  view:
+    column id="card":
+      text (match box.{field} {{ case some(v) => "present", case none => "absent" }})
+"#
+        ))
+        .unwrap();
+        let error = crate::build::native_session::Host::default()
+            .native_hints()
+            .viewport()
+            .fold_env()
+            .emit(&plan)
+            .err()
+            .expect("embedded host accepted a tab reader");
+        assert!(error.to_string().contains(field), "{error}");
+    }
+}
+
+#[test]
+fn visible_keys_keep_the_worker_without_native_scroll_samples() {
+    let plan = contract::compile(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=100 estimated-item-height=40:
+      for n in range(100) key=n:
+        text n.toString()
+"#,
+    )
+    .unwrap();
+    let hooks = SwiftHooks {
+        row_recycle: true,
+        text_styles: true,
+        scroll: true,
+        owner: owner_policy(&plan),
+        ..Default::default()
+    };
+    let mut out = String::new();
+    hooks.emit(&mut out);
+    assert!(!hooks.owner.scroll_geometry);
+    assert!(!out.contains("exact_session_update_scroll_geometry("));
+    assert!(hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false));
+}
+
+#[test]
+fn reloadable_selection_shares_the_inline_layout() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut hooks = super::super::SwiftHooks::default();
+    let mut sources = Vec::new();
+    crate::build::swift_link::text_sources(&mut sources, true, true, &plan, Some(&hooks));
+    super::attach_text_selection(&mut hooks, &plan, true, &mut sources);
+    assert_eq!(
+        sources
+            .iter()
+            .filter(|p| p.ends_with("TextSelectionLayout.swift"))
+            .count(),
+        1
+    );
 }

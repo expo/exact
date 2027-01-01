@@ -186,6 +186,8 @@ mod settings;
 mod tape;
 use tape::contact;
 pub use tape::Tape;
+mod uploads;
+pub use uploads::Uploads;
 mod views;
 #[cfg(not(target_arch = "wasm32"))]
 pub use settings::{PlayerSettings, Volume};
@@ -349,9 +351,7 @@ impl<V: ViewStorage> Session<V> {
         self.make_using(|generation, lifetime| Ok((of()?, renderer(generation, lifetime))))
     }
 
-    /// Makes a world for a mount's encoded output format. Selects that format
-    /// before the game is constructed or its producers register. Only
-    /// `Rgba8Unorm` and `Bgra8Unorm` are admitted.
+    /// Selects the mount's `Rgba8Unorm` or `Bgra8Unorm` format before making the world or registering producers.
     #[inline]
     pub fn make_with_format(
         &mut self,
@@ -368,8 +368,10 @@ impl<V: ViewStorage> Session<V> {
         })
     }
 
+    /// Builds the origin and renderer together under the session guard. A host
+    /// can refuse presentation data before the game's producers run.
     #[inline]
-    fn make_using(
+    pub fn make_using(
         &mut self,
         make: impl FnOnce(u32, u64) -> Result<(Origin, Renderer), Refusal>,
     ) -> Result<(), Refusal> {
@@ -385,8 +387,8 @@ impl<V: ViewStorage> Session<V> {
             let identity = [origin.identity, Identity::default()][usize::from(dropped)];
             #[cfg(not(target_arch = "wasm32"))]
             if s.record_selections {
-                let new = renderer.record_selections();
-                new.expect("a renderer just made has no producer");
+                let recording = renderer.record_selections();
+                recording.map_err(refusal::registration)?;
             }
             #[cfg(not(target_arch = "wasm32"))]
             match origin.native_producers.take() {
@@ -412,6 +414,7 @@ impl<V: ViewStorage> Session<V> {
                 s.devices = Some(devices::installed::<true>(Bindings::new(), &sim));
                 s.restored = Some(devices::restored::<true, V>);
             }
+            s.arriving = renderer.uploading_images();
             s.clock = Clock::rated(sim.world().hz());
             s.clock.seed = s.seed;
             (s.sim, s.renderer, s.origin) = (Some(sim), Some(renderer), Some(origin));
@@ -630,8 +633,9 @@ impl<V: ViewStorage> Session<V> {
         if self.staged && n > 0 {
             return Err(reload::staged_advance_refused());
         }
-        if let Some(arrive) = self.arrive.as_ref().map(|a| a.0).filter(|_| self.arriving) {
-            return arrive(self);
+        if self.arriving {
+            self.step_arrival()?;
+            return Ok(());
         }
         self.follow(devices::DeviceTurn::advancing(n))?;
         if n > 0 {
@@ -751,6 +755,10 @@ impl<V: ViewStorage> Session<V> {
             if let Some(rules) = s.restored {
                 rules(s, devices::DeviceTurn::Load)?;
             }
+            #[cfg(exact_game_multi_touch)]
+            if s.restored.is_none() {
+                s.resume = Some((Self::release_contacts, vec![]));
+            }
             #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
             s.lend_look_rows();
             s.nudged = true;
@@ -791,6 +799,7 @@ impl<V: ViewStorage> Session<V> {
             // The producers' rows are written to the new device before it shows a
             // frame: `start` arrives again, and the clock stops until it has. With
             // nothing to write, the next step ends it.
+            s.arriving |= s.renderer.as_ref().unwrap().uploading_images();
             s.arriving |= s.arrive.is_some() && !s.seeded(Seed::RebuildLeavesGateOpen);
             Ok(())
         })

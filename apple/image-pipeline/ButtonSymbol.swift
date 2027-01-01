@@ -74,11 +74,12 @@ extension SessionView {
       if button.image(for: .normal) != nil { button.setImage(nil, for: .normal) }
       button.symbolKey = nil
       button.symbolTint = nil
+      button.symbolPainted = false
       button.symbolConfig = nil
       return true
     }
     guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return clear() }
-    let symbolConfig: UIImage.SymbolConfiguration?
+    var symbolConfig: UIImage.SymbolConfiguration?
     if snapshot.font(id) != nil {
       symbolConfig = UIImage.SymbolConfiguration(font: platformFont(id))
     } else {
@@ -92,15 +93,20 @@ extension SessionView {
         symbolConfig = nil
       #endif
     }
+    symbolConfig = scaledSymbol(symbolConfig, symbolScale(style))
     let generation = snapshot.node(id)?.generation ?? 0
     let next = ButtonSymbolKey(id, generation, source, style, symbolConfig, traitCollection)
     let key = AnyHashable(next)
     if button.symbolKey == key, button.symbolImage != nil { return false }
-    guard let (image, tint) = styledButtonSymbolParts(source, style) else { return clear() }
+    guard
+      let (image, tint, painted) = buttonSpinnerImage(source)
+        ?? styledButtonSymbolParts(source, style)
+    else { return clear() }
     button.symbolImage = image
     button.symbolConfig = symbolConfig
     button.symbolKey = key
     button.symbolTint = tint
+    button.symbolPainted = painted
     return true
   }
 
@@ -110,4 +116,14 @@ extension SessionView {
     }
     return (key.node, key.generation, key.source)
   }
+}
+
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+@inline(__always) private func symbolScale<T>(_: T?) -> UInt32 { 0 }
+
+/// An app whose buttons can show a spinner links the concrete overload.
+@inline(__always) private func buttonSpinnerImage<T>(_: T) -> (
+  image: UIImage, tint: UIColor?, painted: Bool
+)? {
+  nil
 }

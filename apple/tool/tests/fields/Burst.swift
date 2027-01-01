@@ -42,6 +42,42 @@ final class Observe: XCTestCase {
     XCTAssertEqual(opened?["Ok"], "/", String(decoding: bytes, as: UTF8.self))
   }
 
+  func testKeyboardRoles() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "FIELD_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let word = app.textFields["Word"]
+    let definition = app.textViews["Definition"]
+    let board = app.keyboards.firstMatch
+    func visibleKey(_ key: String) -> XCUIElement {
+      board.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch
+    }
+    func expect(_ key: String) {
+      XCTAssertTrue(visibleKey(key).waitForExistence(timeout: 5), board.debugDescription)
+    }
+    func choose(_ key: String, in field: XCUIElement) {
+      field.tap()
+      XCTAssertTrue(board.waitForExistence(timeout: 5))
+      // Romaji also has a Q key. Choose each layout by name.
+      app.buttons["Next keyboard"].press(forDuration: 1)
+      app.cells[key == "か" ? "日本語かな" : "English (US)"].tap()
+      expect(key)
+    }
+    XCTAssertTrue(word.waitForExistence(timeout: 10))
+    choose("か", in: word)
+    choose("q", in: definition)
+    app.buttons["Next"].tap()
+    XCTAssertEqual(word.value as? String, "花")
+    word.tap()
+    expect("か")
+    definition.tap()
+    expect("q")
+    choose("q", in: word)
+    definition.tap()
+    expect("q")
+  }
+
   func testResidentKeyboardReturn() throws {
     for session in ["with-submit", "without-submit"] {
       let app = XCUIApplication(
@@ -126,6 +162,41 @@ final class Observe: XCTestCase {
     XCTAssertEqual(findings, [])
   }
 
+  /// The compact menu shows its later actions on another page or in a full menu, by iOS version.
+  /// A full menu scrolls when it does not fit above the keyboard.
+  func testSelectionMenu() {
+    let app = XCUIApplication(
+      bundleIdentifier: "org.exact.skeleton.phase-field-composition-core.development")
+    app.launch()
+    let field = app.textFields["word"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["ask"].exists && !app.buttons["quote"].exists, app.debugDescription)
+    field.tap()
+    field.doubleTap()
+    // The page has its own button with this label.
+    let action = app.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "label == 'Edit Reading' AND identifier != 'ask' AND elementType IN %@",
+        [XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue])
+    ).firstMatch
+    XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5), app.debugDescription)
+    let next = app.buttons.matching(NSPredicate(format: "label IN {'Forward', 'Next Page'}"))
+      .firstMatch
+    for _ in 1...4 where !(action.waitForExistence(timeout: 1) && action.isHittable) {
+      if next.exists { next.tap() } else { app.collectionViews.firstMatch.swipeUp() }
+    }
+    let picture = XCTAttachment(screenshot: app.screenshot())
+    picture.lifetime = .keepAlways
+    add(picture)
+    XCTAssertTrue(action.isHittable, app.debugDescription)
+    action.tap()
+    let asked = NSPredicate(format: "label BEGINSWITH 'asked 1 ' AND NOT label ENDSWITH '0:0'")
+    XCTAssertTrue(
+      app.staticTexts.matching(asked).firstMatch.waitForExistence(timeout: 5),
+      app.staticTexts["asked"].label)
+    print("UIKIT FIELD SELECTION MENU \(app.staticTexts["asked"].label)")
+  }
+
   func testKeyboardReturn() {
     var findings = [String]()
     for flavor in ["development", "release"] {
@@ -163,5 +234,29 @@ final class Observe: XCTestCase {
       app.terminate()
     }
     XCTAssertEqual(findings, [])
+  }
+}
+
+extension Observe {
+  func testVerticalInput() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.vertical-input-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let editor = app.textViews["address"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+    let height = editor.frame.height
+    let url = "https://example.org/" + String(repeating: "a", count: 82)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let done = app.keyboards.buttons["Done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+    editor.typeText(url)
+    XCTAssertGreaterThan(editor.frame.height, height)
+    done.tap()
+    let receipt = app.staticTexts["receipt"]
+    XCTAssertTrue(receipt.wait(for: \.label, toEqual: "1 " + url, timeout: 5), app.debugDescription)
+    XCTAssertEqual(editor.value as? String, url)
+    editor.typeText("\n")
+    XCTAssertTrue(receipt.wait(for: \.label, toEqual: "2 " + url, timeout: 5), app.debugDescription)
+    XCTAssertEqual(editor.value as? String, url)
   }
 }

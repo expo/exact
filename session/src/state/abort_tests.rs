@@ -80,12 +80,24 @@ impl Engine for AbortingSibling {
 }
 
 impl crate::Carries for AbortingSibling {
+    fn test_stream(
+        &mut self,
+        cap: &Self::Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        self.inner.test_stream(cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         self.inner.test_clock(step)
     }
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.inner.test_preference(name, value)
+    }
+
+    fn reread(&mut self) -> bool {
+        self.inner.reread()
     }
 
     fn test_viewport(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {

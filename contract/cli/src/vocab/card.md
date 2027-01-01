@@ -15,48 +15,67 @@ are checked against cli/tables/operations.toml.
 -->
 
 ## intro
-Look up: `contract vocab <name> …`; list: `--all`.
+`contract vocab <name> … | --all`
 
 ## functions
-at: xs.at(i) -> T?  (-1 is last)
-calendarDiff: calendarDiff(from, to, "years"|"months") -> number?  (whole; YYYY-MM-DD)
+at: xs.at(i) -> T?  (-1: last)
+calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
+calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?
 concat: xs.concat(ys) -> T[]
+elementFromPoint: elementFromPoint(x, y) -> string?
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
-formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
-formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
-formatDecimal: (cents to "12.34"; literal digits)
-formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
-formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
+formatShortcut: formatShortcut(chord) -> string
+formatDate: formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
+formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
+formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
+formatDecimal: (cents to "12.34")
+formatDuration: formatDuration(ms, "short"|"long", units?) -> string
+formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
+formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)
 frame: (action)
-includes: s.includes(x) -> bool  (text or list)
-indexOf: s.indexOf(x) -> number  (-1 for none)
+go: go(r, url) -> Router
+graphemes: graphemes(text) -> {segment, index}[]
+includes: s.includes(x) -> bool  (text|list)
+indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
-length: s.length -> number  (text or list)
+length: s.length -> number  (text|list)
 map: xs.map(x => U) -> U[]
 measure: (action)
-parseNumber: (none for "12px")
-performanceNow: (ms since launch)
+normalize: text.normalize("NFKC"?) -> string
+open: open(r, url) -> Router
+params: params(router, name) -> string[]
+parseNumber: parseNumber(text) -> number?  ("12px": none)
+performanceNow: (since launch)
+push: push(r, url) -> Router
 rangeFrame: (action)
+relativeTime: relativeTime(ms, unit?) -> string
+replace: replace(r, url) -> Router
+replaceCovered: replaceCovered(r, visit, url) -> Router
 reset: reset(r, url) -> Router
 round: (half up)
+scrollMetrics: scrollMetrics(id) -> ScrollMetrics?
 slice: s.slice(start, end?) -> text|list
-sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
-t: t("key", name=value) -> string  (localized)
-toFixed: (literal digits)
+select: select(router, tab) -> Router
+sortBy: sortBy(xs, x => key, "desc"?) -> T[]
+split: text.split(sep) -> string[]
+t: t("key", name=value) -> string
+timestampAt: timestampAt(day, "05:00", timeZone) -> number?
 toString: x.toString() -> string
+utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
 
 ## tags
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd | id testId role title tabindex | press hover keydown keyup focus blur contextmenu dblclick
+template | id width scale
 text | markup | selectionchange
 image | alt | load
 button | disabled buttonStyle destructive | press
 link | href | press
 input | value type inputmode min max step maxlength placeholder enterkeyhint autocomplete autocapitalize autofocus disabled readonly checked name accept multiple | input change submit select selectionchange beforeinput
 textarea | value placeholder maxlength enterkeyhint | input change select selectionchange beforeinput
-select | value disabled | change
+select | value disabled multiple | change
 option | value
 time | datetime format
 progress | value max start end
@@ -65,8 +84,8 @@ scroll | scrollTop navigationScroll keyboardDismissMode | scroll scrollend
 dialog | closedby | cancel close
 
 ## rules
-- Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- For text fields, `input` and `change` handlers may take an `InputEvent` after the new text.
+- Payload comes last: text (field/select/date), string[] (multiple; option selected), bool (checkbox), number (range), none (press/submit). `change=set(id)` calls `set(id, payload)`.
+- Text `input`/`change` may add `InputEvent`.
 
 ```contract
 component App:
@@ -74,22 +93,20 @@ component App:
   state on = false
   action edit(v: string, e: InputEvent):
     low = v
-  action setOn(b: bool):
-    on = b
   view:
     column:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
-      input(type="checkbox", checked=on, change=setOn, aria-label="On")
+      input(type="checkbox", switch, bind=on, aria-label="On")
 ```
-- `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
-- Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
-- Slate v1: `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
-- Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
+- `select(value=v, change=set)` holds `option("A", value="a")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
+- A negative `min` adds ± to `inputmode="decimal"`.
+- `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
+- `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
+- Not in Contract: abs sort reduce contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
-Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+Bind Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":
@@ -117,7 +134,7 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
             image("symbol:checkmark")
 ```
 ### a confirmation
-Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
+Or `showModal(id)`.
 ```contract
 state n = 1
 action remove:
@@ -128,7 +145,7 @@ dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Cancel", commandfor="remove", command="close")
 ```
 ### a timer
-`every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+`every(ms, act)` repeats, `after(ms, act)` once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
 ```contract
 state now = 0
 task tick mount:
@@ -138,12 +155,12 @@ action step:
 text(`${now}`)
 ```
 ### keeping a value
-Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
+Root `state` ≤16 KB (number, string, bool, option, list). Store records in a source (`files-and-grants`).
 ```contract
 state units = "C" persist
 ```
 ### colour
-Keep default accents and controls. Use roles like `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red`. Avoid hex.
+Keep default accents, controls. Prefer roles to hex: `label`, `secondary-fill`.
 ```contract
 main:
   text("Total", color="-exact-secondary-label")
@@ -151,7 +168,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` needs a reply. `added is Pending` guards retries.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -165,38 +182,37 @@ mutation added as shape Reply refreshes items
 action save:
   send added = store.add("Milk")
 column:
-  match items:
-    Ok(xs):
-      text(xs.join(", "))
-    Pending:
-      text("Loading…")
-    Failed(e):
-      text(e.message)
+  if failed(added):
+    button("Retry", press=save)
+  if current(items):
+    text(items.join(", "))
+  if failed(items):
+    text("Failed")
 ```
 ### a dated record
-Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
+`formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`.
 ```contract
-type Time = { epochAtZero: number, utcOffset: number }
 state days = []
-resource time = exactTime() as shape Time
+resource time = exactTime()
 action log:
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
 ```
 ### a test, and verify
-Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs and replies (`--depth`, `--states`).
+Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
 ```contract-test
-test "a pick survives a relaunch":
+test "it stays":
   tap "pick"
   clock data
   reload
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with its `button` indented under `:`.
+Main action: `buttonStyle="filled"`. `input(type="search")` in `header`, forms in `grouped-form`, an empty list's `button` in `EmptyState:`.
 ```contract
-use SummaryCard from "exact:content"
-column(gap=16, padding=16):
-  SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)
-  button("Log today", buttonStyle="filled")
+use DoneMark from "exact:content"
+column:
+  button("Log", popovertarget="d", buttonStyle="filled")
+  box(id="d", popover="auto"):
+    DoneMark(caption="Mon", done=true)
 ```

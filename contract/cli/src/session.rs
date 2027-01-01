@@ -10,15 +10,17 @@
 use crate::build_advice::Advised;
 use crate::cache::{CacheStats, SessionCache};
 use crate::cx::{contract_key, design_key, CompileCx};
-use crate::edits::CheckReport;
+use crate::edits::{display_for_target, CheckReport};
 use crate::forma_params::AppParams;
+use crate::lowered::CheckedSelection;
 use crate::retained::{Check, Retained, Stop};
 use crate::symbols::PartialSymbols;
-use crate::workspace_policy::ActivePolicy;
+use crate::workspace_policy::{diagnostic_source, ActivePolicy};
 use crate::{
     CompileError, GraphBase, Kept, PortCompiled, PreflightDiagnostic, SourceGraph, SourceMap,
     WorkspacePolicy,
 };
+use contract_syntax::UndecidedPlatform;
 use exact_plan::Plan;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +35,22 @@ pub struct CompileSession {
     workspace_policy: Option<WorkspacePolicy>,
     retained: Option<Kept>,
     pub(crate) cache: SessionCache,
+    /// The target whose files a call reads when it names none.
+    target: Option<String>,
+    /// What the last call selected, if it was a language check for a target.
+    checked: Option<CheckedSelection>,
+    /// Whether an admission gives what its target refuses in the program without the arms of other
+    /// platforms, even if the target takes the whole program.
+    pub refuse_whole: bool,
+    /// Whether an admission since this was cleared took the whole program instead.
+    pub took_whole: bool,
+    target_warnings: Vec<CompileError>,
+    /// Number the elements of a web client shell so that an element added to one view leaves the
+    /// numbers of the other views alone, for a page that keeps the views it has loaded.
+    pub spaced_views: bool,
+    /// The program runs without a host.
+    hostless: bool,
+    authored_test: bool,
 }
 
 impl CompileSession {
@@ -64,6 +82,27 @@ impl CompileSession {
     /// Creates an empty compiler session with no overlays, no workspace policy, and an empty cache.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a session that reads the sources of a page for `target` (LLP 1091). Without a
+    /// target, the program runs without a host: each `by platform` import reads the file it
+    /// names, and `exactPage().platform` answers `"web"` on every machine.
+    pub fn for_target(target: Option<&str>) -> Self {
+        Self {
+            target: target.map(str::to_owned),
+            hostless: target.is_none(),
+            ..Self::default()
+        }
+    }
+
+    /// Creates a [`for_target`](Self::for_target) session for authored tests, which can answer
+    /// the calls of Exact packages.
+    pub fn for_test(target: Option<&str>) -> Self {
+        Self {
+            authored_test: true,
+            hostless: true,
+            ..Self::for_target(target)
+        }
     }
 
     /// Creates a compiler session governed by an explicit [`WorkspacePolicy`] (`LLP 1238.001`).
@@ -172,25 +211,77 @@ impl CompileSession {
         let mut cx = CompileCx {
             contract_overlays: self.contract_overlays.clone(),
             design_overlay: self.design_overlay.clone(),
+            preview: None,
+            as_written: false,
+            design_app: None,
             policy: self
                 .workspace_policy
                 .as_ref()
                 .map(ActivePolicy::from_policy),
             cache: Some(&mut self.cache),
             retention: None,
-            authored_test: false,
+            authored_test: self.authored_test,
+            hostless: self.hostless,
+            spaced_views: self.spaced_views,
             verification_entry: None,
+            page_target: self.target.clone(),
+            publishing: false,
+            selected: None,
+            selected_ready: None,
+            #[cfg(test)]
+            overlapped: 0,
+            #[cfg(test)]
+            serial: false,
+            checked: None,
+            refuse_whole: self.refuse_whole,
+            took_whole: false,
+            target_warnings: Vec::new(),
+            signatures: None,
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
         };
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
+        self.checked = cx.checked;
+        self.took_whole |= cx.took_whole;
+        self.target_warnings.append(&mut cx.target_warnings);
         result
+    }
+
+    /// Run `f` as the call that follows a language check: a program the check selected from the
+    /// same sources needs no second check.
+    fn with_checked_cx<R>(&mut self, f: impl FnOnce(&mut CompileCx<'_>) -> R) -> R {
+        let checked = self.checked.take();
+        self.with_cx(|cx| {
+            cx.checked = checked;
+            f(cx)
+        })
     }
 
     /// Compile the Contract program at `path` inside this session, reusing cached inputs and plans.
     pub fn compile_path(&mut self, path: &Path) -> Result<Plan, CompileError> {
         self.with_cx(|cx| crate::compile_path_in(cx, path))
+    }
+
+    /// [`compile_path_mapped`](Self::compile_path_mapped) with the declaration sites that
+    /// verification reads. A test session for a target refuses what that one does.
+    pub fn compile_path_for_verification(
+        &mut self,
+        path: &Path,
+    ) -> Result<(Plan, SourceMap), CompileError> {
+        let compiled = self.with_cx(|cx| crate::compile_path_for_verification_in(cx, path))?;
+        self.supported(compiled)
+    }
+
+    /// Compile with the origin collection port and sites captured as `capture`.
+    pub fn compile_path_captured(
+        &mut self,
+        path: &Path,
+        capture: contract_lower::CaptureSites,
+    ) -> Result<PortCompiled, CompileError> {
+        let target = self.target.clone();
+        self.with_cx(|cx| crate::collection::ported_in(cx, path, capture, target.as_deref()))
+            .map_err(crate::first)
     }
 
     /// Compile the Contract program at `path` with all diagnostics inside this session.
@@ -202,9 +293,19 @@ impl CompileSession {
         self.with_cx(|cx| crate::compile_path_all_in(cx, path, mapped))
     }
 
-    /// Compile the Contract program at `path` with source provenance inside this session.
+    /// Compile the Contract program at `path` with source provenance inside this session. A test
+    /// session for a target also refuses what the target's host cannot run.
     pub fn compile_path_mapped(&mut self, path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-        self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))
+        let compiled = self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))?;
+        self.supported(compiled)
+    }
+
+    fn supported(&self, (plan, map): (Plan, SourceMap)) -> Result<(Plan, SourceMap), CompileError> {
+        if let Some(target) = self.target.as_deref().filter(|_| self.authored_test) {
+            map.check_host_support(target, &plan)
+                .map_err(crate::first)?;
+        }
+        Ok((plan, map))
     }
 
     /// Compile for web publication inside this session, reusing cached inputs and plans.
@@ -213,7 +314,7 @@ impl CompileSession {
         path: &Path,
         development_provenance: bool,
     ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             crate::map::compile_path_mapped_with_omissions_in(cx, path, development_provenance)
         })
     }
@@ -226,20 +327,36 @@ impl CompileSession {
         target: Option<&str>,
         files: &mut BTreeMap<String, String>,
     ) -> Result<PortCompiled, Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             cx.diagnostic_sources = Some(BTreeMap::new());
-            let compiled = crate::collection::compile_in(
+            let mut compiled = crate::collection::compile_in(
                 cx,
                 path,
                 contract_lower::CaptureSites::Admission,
-                target != Some("android"),
+                true,
                 target,
             );
+            if target.is_none() {
+                compiled = compiled.and_then(crate::collection::check_preview);
+            }
             if let Err(errors) = &compiled {
-                let sources = cx.diagnostic_sources.take().unwrap();
-                for path in errors.iter().filter_map(|error| error.file.as_deref()) {
-                    if let Some(text) = sources.get(path) {
-                        files.insert(path.to_string_lossy().into_owned(), text.to_string());
+                let mut sources = cx.diagnostic_sources.take().unwrap();
+                let paths = errors.iter().flat_map(|error| {
+                    let related = error.related.iter().filter_map(|r| r.file.as_deref());
+                    error.file.as_deref().into_iter().chain(related)
+                });
+                for path in paths {
+                    let name = path.to_string_lossy();
+                    // The graph keeps its Contract sources, so a Contract file it lacks was
+                    // refused and stays unread. The report can hold an unsaved text.
+                    let refused = path.extension().is_some_and(|e| e == "contract");
+                    let text = match sources.remove(path) {
+                        Some(text) => Some(text.to_string()),
+                        None if refused || files.contains_key(name.as_ref()) => None,
+                        None => diagnostic_source(cx.policy.as_mut(), path, None),
+                    };
+                    if let Some(text) = text {
+                        files.insert(name.into_owned(), text);
                     }
                 }
             }
@@ -261,12 +378,31 @@ impl CompileSession {
         development_provenance: bool,
         warnings: &mut Vec<CompileError>,
     ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             crate::map::compile_path_mapped_with_omissions_warned_in(
                 cx,
                 path,
                 development_provenance,
                 Some(warnings),
+            )
+        })
+    }
+
+    /// Compile one named sample through native admission without caching it as the app.
+    pub fn compile_dev_preview(
+        &mut self,
+        path: &Path,
+        target: &str,
+        name: &str,
+    ) -> Result<PortCompiled, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            cx.preview = Some(name.to_owned());
+            cx.cache = None;
+            crate::collection::ported_in(
+                cx,
+                path,
+                contract_lower::CaptureSites::Admission,
+                Some(target),
             )
         })
     }
@@ -328,7 +464,25 @@ impl CompileSession {
         value: &str,
         publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
     ) -> Result<exact_forma::FileEdit, String> {
-        self.with_cx(|cx| crate::forma_params::edit_design_token_in(cx, app, name, value, publish))
+        let target = self.target.clone();
+        self.edit_design_token_for_target(app, name, value, target.as_deref(), false, publish)
+    }
+
+    /// Recompile with the platform used for the current design.
+    pub fn edit_design_token_for_target(
+        &mut self,
+        app: &Path,
+        name: &str,
+        value: &str,
+        target: Option<&str>,
+        verification: bool,
+        publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
+    ) -> Result<exact_forma::FileEdit, String> {
+        self.with_cx(|cx| {
+            cx.page_target = target.map(str::to_owned);
+            cx.verification_entry = verification.then(|| app.to_owned());
+            crate::forma_params::edit_design_token_in(cx, app, name, value, publish)
+        })
     }
 
     /// Run a design-server retention build inside this session.
@@ -369,10 +523,127 @@ impl CompileSession {
         crate::excerpt::excerpt_with(error, |p| self.contract_overlay(p).map(str::to_owned))
     }
 
+    /// One diagnostic in several places, as `same` gathers them: the first with its excerpt, then
+    /// where the others are.
+    pub fn said(&self, places: &[impl std::borrow::Borrow<CompileError>]) -> String {
+        let [first, others @ ..] = places else {
+            return String::new();
+        };
+        let first = first.borrow();
+        let mut text = format!("{first}{}", self.excerpt(first));
+        for (i, other) in others.iter().map(|e| e.borrow()).enumerate() {
+            text.push_str(if i == 0 { "\n  also at " } else { ", " });
+            if let Some(file) = &other.file {
+                text.push_str(&format!("{}:", file.display()));
+            }
+            text.push_str(&other.span.to_string());
+        }
+        text
+    }
+
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
     /// (`LLP 1238.001`, `LLP 1243.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {
-        self.with_cx(|cx| crate::edits::check_path_source_in(cx, path, src))
+        let target = self.target.clone();
+        self.check_path_source_for_target(path, src, target.as_deref())
+    }
+
+    /// Check the same page answers as the target's subsequent admission.
+    pub fn check_path_source_for_target(
+        &mut self,
+        path: &Path,
+        src: &str,
+        host: Option<&str>,
+    ) -> CheckReport {
+        self.target_warnings.clear();
+        self.with_cx(|cx| {
+            cx.page_target = host.map(str::to_owned);
+            crate::edits::check_path_source_in(cx, path, src)
+        })
+    }
+
+    /// Why each condition on the platform that `host` cannot decide keeps its alternatives
+    /// (LLP 1258.003 D4). A file is named by its full path.
+    pub fn undecided_platform(
+        &mut self,
+        path: &Path,
+        host: &str,
+    ) -> Result<Vec<UndecidedPlatform<exact_diag::Range>>, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            cx.page_target = Some(host.to_owned());
+            let root = crate::app_root(path)?;
+            let entry = crate::sources::read_entry_source(cx, &root, path).map_err(|e| vec![e])?;
+            let (file, sources) = crate::sources::load_in(cx, path, &entry.text, &root)?;
+            let program = sources.selected.as_deref().unwrap_or(&file);
+            let known = &exact_plan::page::PLATFORMS;
+            let found = contract_syntax::undecided_platform(program, host, known);
+            let place = |span: contract_syntax::Span| {
+                let file = sources.path(span).to_string_lossy().into_owned();
+                let text = &sources.texts[span.source_id as usize];
+                crate::edits::diagnostic_ranges(file, text)(span)
+            };
+            let found = found.into_iter().filter_map(|undecided| {
+                Some(UndecidedPlatform {
+                    condition: place(undecided.condition)?,
+                    input: place(undecided.input)?,
+                    reason: undecided.reason,
+                    advice: undecided.advice,
+                    kept: undecided.kept.into_iter().filter_map(place).collect(),
+                })
+            });
+            Ok(found.collect())
+        })
+    }
+
+    /// Add to `report` what only the target of the admission that followed it warns about. A check
+    /// compiles an app that compares the platform for no host (LLP 1258.003 D4).
+    pub fn add_target_warnings(&mut self, path: &Path, report: &mut CheckReport) {
+        let entry = contract_key(path);
+        for error in std::mem::take(&mut self.target_warnings) {
+            // The admission can write the path of a file in another way than the check. The span
+            // identifies the file too.
+            let same = |known: &CompileError| {
+                (known.span, &known.id, &known.message) == (error.span, &error.id, &error.message)
+            };
+            if report.diagnostics.iter().any(|known| same(&known.error)) {
+                continue;
+            }
+            self.add_error(path, &entry, report, error);
+        }
+    }
+
+    /// Add to `report` what an admission after it refused.
+    pub fn add_target_errors(
+        &mut self,
+        path: &Path,
+        report: &mut CheckReport,
+        errors: Vec<CompileError>,
+    ) {
+        report.ok = false;
+        let entry = contract_key(path);
+        for error in errors {
+            self.add_error(path, &entry, report, error);
+        }
+    }
+
+    fn add_error(
+        &mut self,
+        path: &Path,
+        entry: &Path,
+        report: &mut CheckReport,
+        mut error: CompileError,
+    ) {
+        let file = error.file.as_deref().unwrap_or(path);
+        let shown = display_for_target(&report.file, entry, file);
+        if !report.files.contains_key(&shown) {
+            let text = self.with_cx(|cx| {
+                let held = cx.contract_text(file);
+                held.or_else(|| diagnostic_source(cx.policy.as_mut(), file, None))
+            });
+            report.files.insert(shown.clone(), text.unwrap_or_default());
+        }
+        error.file = Some(Path::new(&shown).into());
+        report.diagnostics.push(error.into());
     }
 
     /// Run `check_path_source` with a temporary per-call overlay map merged on top of the

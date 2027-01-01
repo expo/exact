@@ -1,10 +1,12 @@
 //! Static and live attribute rows share their element scope and value printer.
+use super::nodes;
+pub(crate) use super::nodes::Target;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
-use crate::expr::{lower, Scope};
+use crate::expr::Scope;
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -27,30 +29,13 @@ pub(crate) enum Printer {
     Image,
     Media,
     Href,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Target {
-    Any,
-    Input,
-    FormControl,
-    Disableable,
-    Field,
-    Value,
-    Button,
-    HtmlButton,
-    Dialog,
-    Html(&'static str),
-    Image,
-    Media,
-    Video,
-    Link,
-    Svg(&'static str),
+    Frame,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
     Attribute(&'static str, Printer, Target),
     List(&'static str, Printer),
-    GroupedRow(&'static str),
+    GroupedRow,
     Text,
     Element,
     Route,
@@ -62,9 +47,14 @@ pub(crate) enum Disposition {
 }
 
 #[rustfmt::skip]
-pub(crate) const fn disposition(id: PropId) -> Disposition {
+pub(crate) fn disposition(id: PropId) -> Disposition {
     use Disposition::*;
     use PropId as P;
+    let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
+    let svg = |tags| named(id.name(), tags);
+    let cell = Target::Html(&["th", "td"]);
+    let media = Target::Html(&["video", "audio", nodes::CUTS]);
+    let video = Target::Html(&["video", nodes::CUTS]);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -85,6 +75,8 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::AccessibilityValueMin => Attribute("aria-valuemin", Printer::String, Target::Any),
         P::AccessibilityValueMax => Attribute("aria-valuemax", Printer::String, Target::Any),
         P::AccessibilityKeyShortcuts => Attribute("aria-keyshortcuts", Printer::Tokens, Target::Any),
+        P::AnchorName => Attribute("data-exact-anchor", Printer::String, Target::Any),
+        P::PositionAnchor => Attribute("data-exact-position", Printer::String, Target::Any),
         P::Popover => Attribute("popover", Printer::String, Target::Any),
         P::AccessibilityChecked => Attribute("aria-checked", Printer::Boolean, Target::Any),
         P::AccessibilitySelected => Attribute("aria-selected", Printer::Boolean, Target::Any),
@@ -95,12 +87,18 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::AccessibilityModal => Attribute("aria-modal", Printer::Boolean, Target::Any),
         P::AccessibilityRequired => Attribute("aria-required", Printer::Boolean, Target::Any),
         P::AccessibilityAtomic => Attribute("aria-atomic", Printer::Boolean, Target::Any),
+        P::AccessibilityActions => Attribute("aria-actions", Printer::References, Target::Any),
+        P::AccessibilityDetails => Attribute("aria-details", Printer::References, Target::Any),
+        P::AccessibilitySpeakAs => Attribute("data-exact-speak-as", Printer::String, Target::Any),
+        P::AppRegion => Attribute("data-exact-app-region", Printer::String, Target::Any),
         P::AccessibilityControls => Attribute("aria-controls", Printer::References, Target::Any),
         P::AccessibilityDescribedBy => Attribute("aria-describedby", Printer::References, Target::Any),
         P::AccessibilityLabelledBy => Attribute("aria-labelledby", Printer::References, Target::Any),
         P::AccessibilityActiveDescendant => Attribute("aria-activedescendant", Printer::Reference, Target::Any),
+        P::Interestfor => Attribute("data-exact-interestfor", Printer::Reference, Target::Any),
         P::Popovertarget => Attribute("popovertarget", Printer::Reference, Target::Button),
         P::Commandfor => Attribute("commandfor", Printer::Reference, Target::Button),
+        P::List => Attribute("list", Printer::Reference, Target::Html(&["input"])),
         P::Popovertargetaction => Attribute("popovertargetaction", Printer::String, Target::Button),
         P::Command => Attribute("command", Printer::String, Target::Button),
         P::Closedby => Attribute("closedby", Printer::String, Target::Dialog),
@@ -108,37 +106,71 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Autofocus => Attribute("autofocus", Printer::Presence, Target::Any),
         P::Disabled => Attribute("disabled", Printer::Presence, Target::Disableable),
         P::Checked => Attribute("checked", Printer::Presence, Target::Input),
-        P::Multiple => Attribute("multiple", Printer::Presence, Target::Input),
+        P::Multiple => Attribute("multiple", Printer::Presence, Target::Html(&["input", "select"])),
         P::TabIndex => Attribute("tabindex", Printer::Number, Target::Any),
         P::AccessibilityHeadingLevel => Attribute("aria-level", Printer::Number, Target::Any),
-        P::AccessibilityPosInSet => Attribute("aria-posinset", Printer::Number, Target::Any),
-        P::AccessibilitySetSize => Attribute("aria-setsize", Printer::Number, Target::Any),
+        P::AccessibilityMultiSelectable | P::AccessibilityReadOnly =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Boolean, Target::Any),
+        P::AccessibilityRoleDescription => Attribute(id.widget_aria().unwrap().name, Printer::String, Target::Any),
+        P::AccessibilityPosInSet | P::AccessibilitySetSize | P::AccessibilityRowCount |
+        P::AccessibilityColCount | P::AccessibilityRowIndex | P::AccessibilityColIndex =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Number, Target::Any),
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
+        P::ProgressiveBlurRadius => Elsewhere("a rule sets the radius of the material's layer"),
         P::GlassGroup => Inert("a glass group draws nothing and changes no layout off Apple hosts"),
         P::SafeAreaExtend => Inert("the browser paints the image within its authored box"),
         P::Loading => Attribute("loading", Printer::String, Target::Image),
         P::Fetchpriority => Attribute("fetchpriority", Printer::String, Target::Image),
         P::Placeholder => Attribute("placeholder", Printer::String, Target::Input),
         P::Value => Attribute("value", Printer::String, Target::Value),
-        P::Type => Attribute("type", Printer::String, Target::FormControl),
-        P::InputMode => Attribute("inputmode", Printer::String, Target::Input),
+        P::Type => Attribute("type", Printer::String, Target::Type),
+        P::InputMode => Attribute("inputmode", Printer::String, Target::Html(&["input", "textarea", "div"])),
         P::Autocapitalize => Attribute("autocapitalize", Printer::String, Target::Input),
         P::Autocorrect => Attribute("autocorrect", Printer::String, Target::Input),
         P::Spellcheck => Attribute("spellcheck", Printer::String, Target::Input),
-        P::DropAccept | P::DropReject => NotYet("local drops require browser drag delivery"),
+        P::WritingSuggestions => Attribute("writingsuggestions", Printer::String, Target::Input),
+        P::DropAccept => Attribute("data-exact-drop", Printer::String, Target::Any),
+        P::DropReject => NotYet("the web starts no drags inside the app, so no item can be refused"),
         P::LiftInset | P::LiftRadius | P::LiftBackground =>
             NotYet("link lifts require browser drag delivery"),
         P::Draggable | P::TransferText | P::TransferHtml | P::TransferType | P::TransferData
-        | P::TransferPictures | P::TransferFiles | P::TransferNames =>
-            NotYet("link transfers require browser drag delivery"),
+        | P::TransferPictures | P::TransferFiles | P::TransferNames | P::TransferEffect =>
+            NotYet("link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
+        P::SearchBarPlacement | P::SearchScopeActivation | P::HidesNavigationBar =>
+            Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
-        P::SmartQuotes | P::SmartDashes | P::TextReplacement =>
+        P::PreventsAppTermination => NotYet("Remove `-exact-prevents-app-termination` outside macOS."),
+        P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
+        P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
+        P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
+        P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::GlassUnion => NotYet("Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."),
+        P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
+        P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
+        P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
+        P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
+        P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
+        P::NavigationBarStyle => NotYet("Remove `-exact-navigation-bar-style` outside Android."),
+        P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
+        P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
+        P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
+        P::KeyboardContext => Inert("the browser controls keyboard choice for each editor"),
+        P::WritingTools => NotYet("Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."),
+        P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
+        P::TextAxis =>
+            NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
+        P::Screencapture =>
+            NotYet("only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"),
+        P::Screenbrightness =>
+            NotYet("only Android and standalone iOS apps set the brightness with `screenbrightness`; put the element under `if page.platform == \"android\":` or `if page.platform == \"ios\":`, and here show the code large, dark on white"),
+        P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
+        P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),
         P::Max => Attribute("max", Printer::String, Target::Value),
@@ -151,46 +183,66 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Target => Attribute("target", Printer::String, Target::Link),
         P::Rel => Attribute("rel", Printer::String, Target::Link),
         P::Href => Attribute("href", Printer::Href, Target::Link),
-        P::ViewBox => Attribute("viewBox", Printer::String, Target::Svg("svg symbol marker pattern")),
-        P::PreserveAspectRatio => Attribute("preserveAspectRatio", Printer::String, Target::Svg("svg symbol image marker pattern")),
-        P::Points => Attribute("points", Printer::String, Target::Svg("polyline polygon")),
-        P::D => Attribute("d", Printer::String, Target::Svg("path")),
-        P::X1 => Attribute("x1", Printer::String, Target::Svg("line linearGradient")),
-        P::X2 => Attribute("x2", Printer::String, Target::Svg("line linearGradient")),
-        P::Y1 => Attribute("y1", Printer::String, Target::Svg("line linearGradient")),
-        P::Y2 => Attribute("y2", Printer::String, Target::Svg("line linearGradient")),
-        P::Fx => Attribute("fx", Printer::String, Target::Svg("radialGradient")),
-        P::Fy => Attribute("fy", Printer::String, Target::Svg("radialGradient")),
-        P::Fr => Attribute("fr", Printer::String, Target::Svg("radialGradient")),
-        P::GradientUnits => Attribute("gradientUnits", Printer::String, Target::Svg("linearGradient radialGradient")),
-        P::GradientTransform => Attribute("gradientTransform", Printer::String, Target::Svg("linearGradient radialGradient")),
-        P::SpreadMethod => Attribute("spreadMethod", Printer::String, Target::Svg("linearGradient radialGradient")),
-        P::Offset => Attribute("offset", Printer::String, Target::Svg("stop")),
-        P::ClipPathUnits => Attribute("clipPathUnits", Printer::String, Target::Svg("clipPath")),
-        P::TextX => Attribute("x", Printer::String, Target::Svg("text tspan")),
-        P::TextY => Attribute("y", Printer::String, Target::Svg("text tspan")),
-        P::TextDx => Attribute("dx", Printer::String, Target::Svg("text tspan")),
-        P::TextDy => Attribute("dy", Printer::String, Target::Svg("text tspan")),
-        P::MarkerWidth => Attribute("markerWidth", Printer::String, Target::Svg("marker")),
-        P::MarkerHeight => Attribute("markerHeight", Printer::String, Target::Svg("marker")),
-        P::RefX => Attribute("refX", Printer::String, Target::Svg("marker")),
-        P::RefY => Attribute("refY", Printer::String, Target::Svg("marker")),
-        P::Orient => Attribute("orient", Printer::String, Target::Svg("marker")),
-        P::MarkerUnits => Attribute("markerUnits", Printer::String, Target::Svg("marker")),
-        P::MaskUnits => Attribute("maskUnits", Printer::String, Target::Svg("mask")),
-        P::MaskContentUnits => Attribute("maskContentUnits", Printer::String, Target::Svg("mask")),
-        P::PatternUnits => Attribute("patternUnits", Printer::String, Target::Svg("pattern")),
-        P::PatternContentUnits => Attribute("patternContentUnits", Printer::String, Target::Svg("pattern")),
-        P::PatternTransform => Attribute("patternTransform", Printer::String, Target::Svg("pattern")),
-        P::FilterUnits => Attribute("filterUnits", Printer::String, Target::Svg("filter")),
-        P::PrimitiveUnits => Attribute("primitiveUnits", Printer::String, Target::Svg("filter")),
+        P::ViewBox => svg("svg symbol marker pattern"),
+        P::PreserveAspectRatio => svg("svg symbol image marker pattern"),
+        P::Points => svg("polyline polygon"),
+        P::D => svg("path"),
+        P::X1 | P::X2 | P::Y1 | P::Y2 => svg("line linearGradient"),
+        P::Fx | P::Fy | P::Fr => svg("radialGradient"),
+        P::GradientUnits | P::GradientTransform | P::SpreadMethod => svg("linearGradient radialGradient"),
+        P::Offset => svg("stop feFuncR feFuncG feFuncB feFuncA"),
+        P::ClipPathUnits => svg("clipPath"),
+        P::TextX => named("x", "text tspan"),
+        P::TextY => named("y", "text tspan"),
+        P::TextDx => named("dx", "text tspan"),
+        P::TextDy => named("dy", "text tspan"),
+        P::MarkerWidth | P::MarkerHeight | P::RefX | P::RefY | P::Orient | P::MarkerUnits => svg("marker"),
+        P::MaskUnits | P::MaskContentUnits => svg("mask"),
+        P::PatternUnits | P::PatternContentUnits | P::PatternTransform => svg("pattern"),
+        P::FilterUnits | P::PrimitiveUnits => svg("filter"),
+        P::Fe => Element,
+        P::In => svg("feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix \
+             feDiffuseLighting feDisplacementMap feDropShadow \
+             feGaussianBlur feMergeNode feMorphology feOffset feSpecularLighting feTile"),
+        P::In2 => svg("feBlend feComposite feDisplacementMap"),
+        P::Result => svg("feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix \
+             feDiffuseLighting feDisplacementMap feDropShadow feFlood \
+             feGaussianBlur feMerge feMorphology feOffset feSpecularLighting feTile feTurbulence"),
+        P::StdDeviation => svg("feGaussianBlur feDropShadow"),
+        P::FeDx => named("dx", "feOffset feDropShadow"),
+        P::FeDy => named("dy", "feOffset feDropShadow"),
+        P::Operator => svg("feComposite feMorphology"),
+        P::K1 | P::K2 | P::K3 | P::K4 => svg("feComposite"),
+        P::Mode => svg("feBlend"),
+        P::Values => svg("feColorMatrix"),
+        P::EdgeMode => svg("feGaussianBlur feConvolveMatrix"),
+        P::FeRadius => named("radius", "feMorphology"),
+        P::TableValues | P::Slope | P::Intercept | P::Amplitude | P::Exponent => svg("feFuncR feFuncG feFuncB feFuncA"),
+        P::BaseFrequency | P::NumOctaves | P::Seed | P::StitchTiles => svg("feTurbulence"),
+        P::FeScale => named("scale", "feDisplacementMap"),
+        P::XChannelSelector | P::YChannelSelector => svg("feDisplacementMap"),
+        P::FeOrder => named("order", "feConvolveMatrix"),
+        P::KernelMatrix | P::Divisor | P::Bias | P::TargetX | P::TargetY | P::PreserveAlpha => svg("feConvolveMatrix"),
+        P::KernelUnitLength => svg("feConvolveMatrix feDiffuseLighting feSpecularLighting"),
+        P::SurfaceScale => svg("feDiffuseLighting feSpecularLighting"),
+        P::DiffuseConstant => svg("feDiffuseLighting"),
+        P::SpecularConstant => svg("feSpecularLighting"),
+        P::SpecularExponent => svg("feSpecularLighting feSpotLight"),
+        P::Azimuth | P::Elevation => svg("feDistantLight"),
+        P::LightX => named("x", "fePointLight feSpotLight"),
+        P::LightY => named("y", "fePointLight feSpotLight"),
+        P::LightZ => named("z", "fePointLight feSpotLight"),
+        P::PointsAtX | P::PointsAtY | P::PointsAtZ | P::LimitingConeAngle => svg("feSpotLight"),
         P::PathLength => Attribute("pathLength", Printer::Number, Target::Svg("path circle ellipse rect line polyline polygon")),
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
+        P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges, and read text draws them as labels"),
+        P::Decorations | P::DecorationStyles => Elsewhere("custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
-        P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element"),
+        P::NavigationFullSizeContent => Inert("the browser has no status bar over a sheet"),
+        P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element, and Escape on a modal page reads its name"),
         P::FocusGuide => Inert("browser focus and activation own the web path; the native focus guide emits no element"),
         P::FontShorthand => Elsewhere("the compiler expands font shorthand into its style rows"),
         P::HeadCanonical | P::HeadDescription | P::HeadEdited | P::HeadImage | P::HeadRobots |
@@ -200,58 +252,69 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::TabBarMinimize => Inert("the browser draws the authored tabs without a native tab bar"),
         P::NavigationBar => Inert("the browser presents the author's header, not a platform navigation bar"),
         P::NavigationScroll => Inert("the browser scrolls the author's document; no platform bar follows this scroller"),
-        P::DisabledStyled => Inert("authored CSS owns disabled paint; the web adds no native dimming overlay"),
+        P::DisabledStyled => Elsewhere("a plain button without this mark takes a dimming rule while it is disabled"),
         P::Hatch => Inert("a hatch for other hosts keeps the authored element"),
-        P::Scope => Attribute("scope", Printer::String, Target::Html("th")),
+        P::Scope => Attribute("scope", Printer::String, Target::Html(&["th"])),
+        P::ColSpan => Attribute("colspan", Printer::Number, cell),
+        P::RowSpan => Attribute("rowspan", Printer::Number, cell),
         P::Editable => Attribute("readonly", Printer::InversePresence, Target::Input),
-        P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html("time")),
-        P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html("time")),
+        P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html(&["time"])),
+        P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html(&["time"])),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
-        P::ColSpan | P::NativeId | P::RowSpan | P::Sandbox => {
-            NotYet("this element or compound value needs its browser cases")
-        }
-        P::Src => Attribute("src", Printer::Media, Target::Media),
-        P::Poster => Attribute("poster", Printer::Image, Target::Video),
-        P::Autoplay => Attribute("autoplay", Printer::Presence, Target::Media),
-        P::Controls => Attribute("controls", Printer::Presence, Target::Media),
-        P::Loop => Attribute("loop", Printer::Presence, Target::Media),
-        P::Muted => Attribute("muted", Printer::Presence, Target::Media),
-        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Video),
-        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, Target::Media),
-        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, Target::Media),
-        P::Preload => Attribute("preload", Printer::String, Target::Media),
-        P::Crossorigin => Attribute("crossorigin", Printer::String, Target::Media),
-        P::Controlslist => Attribute("controlslist", Printer::String, Target::Media),
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
-        | P::PlaybackVisibilityThreshold => {
+        P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
+        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source", nodes::CUTS])),
+        P::Poster => Attribute("poster", Printer::Image, video),
+        P::Autoplay => Attribute("autoplay", Printer::Presence, media),
+        P::Controls => Attribute("controls", Printer::Presence, media),
+        P::Loop => Attribute("loop", Printer::Presence, media),
+        P::Muted => Attribute("muted", Printer::Presence, media),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, video),
+        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, media),
+        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, media),
+        P::Preload => Attribute("preload", Printer::String, media),
+        P::Crossorigin => Attribute("crossorigin", Printer::String, media),
+        P::Controlslist => Attribute("controlslist", Printer::String, media),
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::VideoCuts | P::Paused | P::PreservesPitch
+        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy
+        | P::CanStartPictureInPictureAutomaticallyFromInline => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
-        P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
+        P::AllowsPictureInPicturePlayback
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
         | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
-            Inert("platform video player hints have no HTML attribute equivalent on the web")
+            Behaviour("platform video player hints have no HTML attribute equivalent on the web")
+        }
+        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork => {
+            Elsewhere("the media controller passes them to the system's controls")
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
         P::EstimatedItemHeight => List("data-exact-estimate", Printer::Number),
+        P::EstimatedItemWidth => Elsewhere("each row that the browser skips in a row list takes it as its width"),
         P::KeepMounted => Elsewhere("windowed rows retain requested keys"),
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
+        P::TextReservation => {
+            Attribute("data-exact-titles", Printer::String, Target::Html(&["div"]))
+        }
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
-        P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::HtmlButton),
-        P::GroupedRowSeparator => GroupedRow(crate::grouped::ROW),
+        P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::Html(&["button"])),
+        P::GroupedRowSeparator => GroupedRow,
         P::ListStyle => Attribute(crate::grouped::LIST, Printer::String, Target::Any),
         P::GroupedAction => Inert("the compiler's sheet places and colours the action as a button row"),
         P::ContextPopover => Attribute("data-exact-context", Printer::String, Target::Any),
         P::ContextPreview => Behaviour("contextPreview needs a context-menu preview controller; use authored dialog content"),
         P::ContextTarget => Behaviour("contextTarget needs a context-menu presenter; use a button and showModal"),
+        P::ScrollerStyle => Behaviour("Remove `-exact-scroller-style` to use the browser’s default scrollbars"),
+        P::TypeSelect => Behaviour("remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
         P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
-        P::SwipeContent => Behaviour("swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeLeading => Behaviour("swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeTrailing => Behaviour("swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"),
+        P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
+        P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
+        P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
+        P::SharedElement => Attribute("data-exact-shared", Printer::String, Target::Any),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
         P::MenuOrder => Inert("the browser keeps authored menu rows in document order"),
@@ -268,39 +331,44 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ScrollInsetAdjustment | P::ScrollIndicatorAdjustment | P::ScrollContentInset |
         P::ScrollVerticalIndicatorInsets | P::ScrollHorizontalIndicatorInsets =>
             Inert("the browser owns native scroll and indicator adjustment"),
+        P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
+        P::ReturnPresses => Inert("Return already activates the focused control"),
+        P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
+        P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
+        P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
+        P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
+        P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
+        P::ScrollRestoration => Inert("the session of a site with routes reads it"),
+        P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
+        P::ScrollFollowEnd | P::ScrollStart => {
+            Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
+        }
+        P::ScrollClipMargin => Inert("the page's own rule widens the clip of the scroll it names"),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
-        P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
-        P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
-        P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action | P::ScrollDocument |
-        P::BitmapWidth | P::BitmapHeight | P::Fe | P::In | P::In2 | P::Result |
-        P::StdDeviation | P::FeDx | P::FeDy | P::Operator | P::K1 | P::K2 | P::K3 | P::K4 |
-        P::Mode | P::Values | P::EdgeMode | P::FeRadius | P::TableValues |
-        P::Slope | P::Intercept | P::Amplitude | P::Exponent | P::BaseFrequency |
-        P::NumOctaves | P::Seed | P::StitchTiles | P::FeScale | P::XChannelSelector |
-        P::YChannelSelector | P::FeOrder | P::KernelMatrix | P::Divisor | P::Bias |
-        P::TargetX | P::TargetY | P::PreserveAlpha | P::SurfaceScale | P::DiffuseConstant |
-        P::SpecularConstant | P::SpecularExponent | P::Azimuth | P::Elevation | P::LightX |
-        P::LightY | P::LightZ | P::PointsAtX | P::PointsAtY | P::PointsAtZ |
-        P::LimitingConeAngle | P::SymbolEffectValue | P::SharedElement |
-        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
+        P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
+        P::ScrollLeft | P::EmojiPicker | P::ListItemKey |
+        P::InitialItemCount |
+        P::NavigationSplit | P::Action |
+        P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue |
+        P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
-        P::Start | P::End | P::TextReservation |
-        P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy | P::Atoms |
-        P::AtomStyles | P::AtomFaces | P::Orientationlock |
-        P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
+        P::MidiInputs | P::NavigationInitialDetent |
+        P::Start | P::End |
+        P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
+        P::ParagraphDirs | P::NavigationHistory | P::SystemBarsHidden |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
 }
 
-pub(crate) fn is_presence(id: PropId) -> bool {
+pub(crate) fn is_presence(plan: &Plan, site: usize, id: PropId) -> bool {
     matches!(
-        disposition(id),
-        Disposition::Attribute(_, Printer::Presence | Printer::InversePresence, _)
+        written(plan, site, id),
+        Some((_, Printer::Presence | Printer::InversePresence))
     )
 }
 
@@ -315,9 +383,17 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
+                || binding.id == PropId::ReturnPresses as u16
                 || binding.id == PropId::GlassGroup as u16
+                || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
+                || binding.id == PropId::HidesNavigationBar as u16
+                || binding.id == PropId::KeyboardContext as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
+                || binding.id == PropId::ScrollRestoration as u16
+                || binding.id == PropId::ScrollStart as u16
+                || binding.id == PropId::ScrollFollowEnd as u16
+                || binding.id == PropId::ScrollClipMargin as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
                     .chain(&exact_kernel_style::safe_area::MARGIN_PROPERTIES)
@@ -330,276 +406,120 @@ pub(crate) fn hatch(binding: &exact_plan::BindingsRow) -> bool {
 
 pub(crate) use crate::events::dataset;
 
-pub(crate) const ACTIVE_SITE_WORD: &str = "x";
-
-const DATA_MARKERS: &[&str] = &[
-    "control-blank",
-    "control-press",
-    "exact-app",
-    "exact-gesture",
-    "exact-preview",
-    "preview-origins",
-    "exact-inst",
-    "exact-world",
-    "gesture-slot",
-    "head",
-    "k",
-    "route-col",
-    "route-frame",
-    "route-list",
-    "route-min",
-    "route-modal",
-    "route-navigate",
-    "route-pane",
-    "route-split-empty",
-    "route-split-fold-hide",
-    "route-split-host",
-    "route-split-rail",
-    "route-split-sep",
-    "route-top",
-    "route-traverse",
-    "route-width",
-    "route-window",
-    "selection",
-    "submit",
-    "tooltip-shortcut",
-    "window-item",
-    "world-cursor",
-    "world-options",
-    "world-pressed",
-    ACTIVE_SITE_WORD,
-];
-
-fn reserved_data(word: &str, markers: &[&str]) -> bool {
-    contract_lower::dataset::reserved(word)
-        || markers.contains(&word)
-        || word.strip_prefix("head-").is_some_and(|field| {
-            PropId::ALL
-                .into_iter()
-                .any(|id| crate::head::field(id) == Some(field))
-        })
-}
-
-#[test]
-fn publisher_data_names_are_reserved() {
-    use std::{collections::BTreeSet, fs, path::Path};
-
-    fn names(dir: &Path, words: &mut BTreeSet<String>) {
-        for file in fs::read_dir(dir).unwrap() {
-            let path = file.unwrap().path();
-            if path.is_dir() {
-                names(&path, words);
-                continue;
-            }
-            if !matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("rs" | "js" | "css")
-            ) || path
-                .file_stem()
-                .unwrap()
-                .to_string_lossy()
-                .ends_with("_tests")
-            {
-                continue;
-            }
-            let source = fs::read_to_string(path).unwrap();
-            data_words(&source, words);
-        }
-    }
-
-    fn data_words(source: &str, words: &mut BTreeSet<String>) {
-        for (offset, _) in source.match_indices("data-") {
-            if offset > 0
-                && (source.as_bytes()[offset - 1].is_ascii_alphanumeric()
-                    || b"_-".contains(&source.as_bytes()[offset - 1]))
-            {
-                continue;
-            }
-            let suffix = &source[offset + 5..];
-            let word = suffix
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .next()
-                .unwrap();
-            if contract_lower::dataset::is_word(word) {
-                words.insert(word.into());
-            } else if word.starts_with("exact-") && word.ends_with('-') {
-                // The host reserves this entire namespace, including numbered markers.
-                words.insert(format!("{word}1"));
-            } else if word.ends_with('-') {
-                assert_eq!(
-                    word, "head-",
-                    "enumerate the names generated by data-{word}"
-                );
-                words.extend(
-                    PropId::ALL
-                        .into_iter()
-                        .filter_map(crate::head::field)
-                        .map(|field| format!("head-{field}")),
-                );
-            }
-        }
-        for suffix in source.split(".dataset.").skip(1) {
-            let key = suffix
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .next()
-                .unwrap();
-            let mut word = String::new();
-            for c in key.chars() {
-                if c.is_ascii_uppercase() {
-                    word.push('-');
-                }
-                word.push(c.to_ascii_lowercase());
-            }
-            if contract_lower::dataset::is_word(&word) {
-                words.insert(word);
-            }
-        }
-    }
-
-    let mut words = BTreeSet::new();
-    names(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut words,
-    );
-    let (_fixture, mut request) = crate::regressions_tests::fixture(
-        "component App\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    button press=increment\n      text \u{60}${count}\u{60}\n",
-    );
-    request.development = false;
-    let result = crate::build(&request);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
-    let mut emitted = BTreeSet::new();
-    data_words(&html, &mut emitted);
-    assert!(emitted.contains(ACTIVE_SITE_WORD), "{html}");
-    words.remove("ui-focus-cycle"); // Like the Markdown options below, this belongs to the author.
-    for option in crate::live_replies::AUTHOR_OPTIONS {
-        words.remove(&format!("markdown-{option}"));
-    }
-    words.extend(emitted);
-    assert!(words.len() >= 30, "publisher markers collected: {words:?}");
-
-    let unreserved = |markers: &[&str]| {
-        words
-            .iter()
-            .filter(|word| !reserved_data(word, markers))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    assert!(
-        unreserved(DATA_MARKERS).is_empty(),
-        "unreserved publisher markers: {:?}",
-        unreserved(DATA_MARKERS),
-    );
-    let seeded = DATA_MARKERS
-        .iter()
-        .copied()
-        .filter(|&word| word != ACTIVE_SITE_WORD)
-        .collect::<Vec<_>>();
-    assert_eq!(unreserved(&seeded), [ACTIVE_SITE_WORD]);
-}
+#[path = "data_names.rs"]
+mod data_names;
+pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 
 #[path = "paint_parts.rs"]
 mod paint_parts;
-pub(crate) use paint_parts::{part_rule, surface_paint};
+pub(crate) use paint_parts::{
+    fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
+    stepped_range, surface_paint, SCRIPT_ROOT,
+};
 
-pub(crate) fn data_name(word: &str) -> Result<String, String> {
-    let name = format!("data-{word}");
-    if !contract_lower::dataset::is_word(word) {
-        return Err(format!("{name} needs lowercase words separated by hyphens"));
-    }
-    if reserved_data(word, DATA_MARKERS)
-        && contract_lower::part_colors::property(word).is_none()
-        && !contract_lower::dataset::PAINT_PARTS
-            .iter()
-            .any(|&(_, key, _)| word == key)
-    {
-        return Err(format!(
-            "{name} is reserved by the web host; choose another data word"
-        ));
-    }
-    Ok(name)
-}
-
-pub(crate) fn omitted(id: PropId, value: &str) -> bool {
-    match disposition(id) {
-        Disposition::Attribute(_, Printer::Presence, _) | Disposition::GroupedRow(_) => {
-            value == "false"
-        }
-        Disposition::Attribute(_, Printer::InversePresence, _) => value == "true",
+pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
+    match written(plan, site, id) {
+        Some((_, Printer::Presence)) => value == "false",
+        Some((_, Printer::InversePresence)) => value == "true",
         _ => false,
     }
 }
-// Compare with the last request, since user scrolling changes the DOM value.
-pub(crate) const SCROLL_OFFSETS: &str = r#"
-function scrollOffsets(node,attrs){
-  for(const axis of ['scrollLeft','scrollTop']){
-    const value=attrs[axis];
-    if(value===undefined||node._offsets?.[axis]===value)continue;
-    (node._offsets??={})[axis]=value;
-    if(node.isConnected){
-      if(node[axis]!==value)node[axis]=value;
-    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
-  }
+
+pub(crate) const SKIP_OFFSETS: &str = "if(name==='scrollLeft'||name==='scrollTop')continue;";
+pub(crate) const PLACE_OFFSETS: &str = "if(row.offsets)scrollOffsets(node,row.attrs);";
+
+/// Compare with the last request, since user scrolling changes the DOM value. The browser places
+/// a page that it reloads or opens at a part, also when the first patch meets the printed box
+/// without an adoption, and a covered page moves no window.
+///
+/// A new scroller starts at its offsets, whatever its `scroll-behavior`. A slide from 0 would also
+/// displace the next jump: Chromium adds a frame of a slide to a jump made before the slide's first
+/// `scroll` event. Both axes move in one `scrollTo`, because a second one ends the slide of the first.
+/// The next frame of another smooth scroll can move this scroller too, so it is placed again there
+/// (`gliding` in `focus-turn.js`).
+pub(crate) fn scroll_offsets(plan: &Plan) -> String {
+    let source = concat!("\n", include_str!("scroll-offsets.js"));
+    crate::page_scroll::select(plan, "page", source)
 }
-"#;
+
+fn bound_offset(binding: &exact_plan::BindingsRow) -> bool {
+    use crate::grouped::is_prop;
+    is_prop(binding, PropId::ScrollTop) || is_prop(binding, PropId::ScrollLeft)
+}
 
 pub(crate) fn offsets(plan: &Plan) -> bool {
-    plan.view_bindings().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && matches!(
-                PropId::from_wire(b.id),
-                Some(PropId::ScrollTop | PropId::ScrollLeft)
-            )
-    })
+    plan.view_bindings().any(|b| bound_offset(&b))
+}
+
+/// Whether this box has a bound offset.
+pub(crate) fn moves(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::plan::bindings(plan, node).any(|b| bound_offset(&b))
+}
+
+fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
+    paint_parts::is_material(binding)
+        || binding.kind == exact_plan::BindingKind::Prop
+            && (PropId::from_wire(binding.id)
+                .is_some_and(|id| id == PropId::AccessibilityRole || id.widget_aria().is_some())
+                || matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::SvgFilter | NodeType::SvgFe)
+                )
+                || binding.id == PropId::Rows as u16 && node.node_type == NodeType::Text as u8)
+}
+
+/// The document's markup already holds everything this binding can show.
+pub(crate) fn fixed_markup(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    binding: &exact_plan::BindingsRow,
+) -> bool {
+    inert_binding(binding)
+        || dataset(binding)
+        || crate::bindings::fixed_style(plan, binding)
+        || state_attribute(node, binding)
+            && !crate::active::reads_changing_state(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == exact_kernel_style::NodeType::Image as u8
-                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code))
-        })
-        || plan.view_bindings().any(|b| {
-            (b.kind == exact_plan::BindingKind::Prop
-                && matches!(
-                    PropId::from_wire(b.id),
-                    Some(PropId::Editable | PropId::RetainFocus)
-                )
-                && crate::active::reads_state(plan, b.expr))
-                || (dataset(&b) && crate::active::depends(plan, b.expr))
+            artwork::redraws(plan, id, &node)
+                || crate::plan::bindings(plan, &node).any(|b| {
+                    (b.kind == exact_plan::BindingKind::Prop
+                        && matches!(
+                            PropId::from_wire(b.id),
+                            Some(PropId::Editable | PropId::RetainFocus)
+                        )
+                        && crate::active::reads_state(plan, b.expr))
+                        || state_attribute(&node, &b)
+                            && crate::active::reads_changing_state(plan, b.expr)
+                        || (dataset(&b) && crate::active::depends(plan, b.expr))
+                })
         })
 }
 
-pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
-    match target {
-        Target::Any => true,
-        Target::Input => matches!(tag, "input" | "textarea"),
-        Target::FormControl => matches!(tag, "input" | "textarea" | "button" | "select"),
-        Target::Disableable => matches!(tag, "input" | "textarea" | "button" | "select" | "option"),
-        Target::Field => matches!(tag, "input" | "textarea" | "select"),
-        Target::Value => matches!(tag, "input" | "textarea" | "select" | "option" | "progress"),
-        Target::Button => matches!(tag, "button" | "input"),
-        Target::HtmlButton => tag == "button" && namespace == super::nodes::HTML,
-        Target::Dialog => tag == "dialog",
-        Target::Html(name) => tag == name && namespace == super::nodes::HTML,
-        Target::Image => tag == "img",
-        Target::Media => matches!(tag, "video" | "audio") && namespace == super::nodes::HTML,
-        Target::Video => tag == "video" && namespace == super::nodes::HTML,
-        Target::Link => matches!(tag, "a" | "use" | "image"),
-        Target::Svg(tags) => {
-            namespace == super::nodes::SVG && tags.split_ascii_whitespace().any(|t| t == tag)
-        }
+/// An attribute that only this element has for the property.
+fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
+    match (id, tag) {
+        (PropId::AccessibilityLabel, "optgroup") => Some(("label", Printer::String)),
+        (PropId::Checked, "option") => Some(("selected", Printer::Presence)),
+        _ => crate::disclosure::attribute(id, tag),
     }
 }
 
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
+            PropId::Src if tag == "iframe" => return Ok(("src", Printer::Frame)),
+            // `preview.js` reads the source as written.
             PropId::Src => return Ok(("src", Printer::String)),
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
         }
+    }
+    if let Some(row) = own_attribute(id, tag) {
+        return Ok(row);
     }
     match disposition(id) {
         Disposition::List(name, printer)
@@ -607,9 +527,12 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
         {
             Ok((name, printer))
         }
-        Disposition::Attribute(name, printer, target) if accepts(target, tag, namespace) => {
+        Disposition::Attribute(name, printer, target) if target.accepts(tag, namespace) => {
             Ok((name, printer))
         }
+        Disposition::Attribute(..) if id == PropId::Disabled => Err(format!(
+            "property disabled is not supported on {tag}. Put it on a form control or use `fieldset` to disable a group."
+        )),
         Disposition::Attribute(..) => Err(format!(
             "property {} is not supported on {tag}; use its declared element",
             id.name()
@@ -635,6 +558,11 @@ fn inert(id: PropId) -> bool {
     )
 }
 
+/// The compiler marks an option with two lines for the native menus. HTML shows both on one.
+fn unprinted(id: PropId, tag: &str) -> bool {
+    inert(id) || id == PropId::Rows && tag == "option"
+}
+
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -645,38 +573,18 @@ pub(crate) fn attribute(
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
         return Ok(String::new());
     }
-    if id == PropId::Dataset {
-        let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
-            value
-                .as_str()
-                .ok_or("dataset needs a record of text values")?,
-        )
-        .map_err(|_| "dataset needs a record of text values")?;
-        let mut out = String::new();
-        for (word, value) in data {
-            if contract_lower::part_colors::property(&word).is_some() {
-                continue;
-            }
-            let name = if word == "exact-gesture" {
-                "data-exact-gesture".into()
-            } else {
-                data_name(&word)?
-            };
-            if let Some(plan) = plan {
-                part_rule(plan, &name, &value)?;
-            }
-            if value.contains('\0') {
-                return Err(format!("{name} needs text without NUL"));
-            }
-            let escaped = super::escape(&value).replace('\r', "&#13;");
-            out.push_str(&format!(" {name}=\"{escaped}\""));
-        }
-        return Ok(out);
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::material_attribute(plan, id, value, tag);
     }
-    if inert(id)
+    if id == PropId::Dataset {
+        return crate::expr::dataset::attributes(plan, value, &mut String::new());
+    }
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::relation(value.as_str());
+    }
+    if unprinted(id, tag)
+        || id == PropId::Wakelock && value.as_str() == Some("none")
         || id == PropId::ScrollDocument && value.as_bool() == Some(false)
-        || id == PropId::BackgroundMaterial
-            && matches!(value.as_str(), Some("glass" | "sidebar" | "none"))
     {
         return Ok(String::new());
     }
@@ -698,7 +606,15 @@ pub(crate) fn attribute(
         },
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
+    if printer == Printer::Media && tag != "source" && text.is_empty() {
+        return Ok(String::new());
+    }
     let text = printer.static_text(plan, text, namespace)?;
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
+        if let Some(plan) = plan {
+            return Ok(crate::shortcuts::markup(plan, &text));
+        }
+    }
     Ok(html_attribute(name, &text))
 }
 
@@ -709,7 +625,10 @@ impl Printer {
         value: &str,
         namespace: &str,
     ) -> Result<String, String> {
-        if !matches!(self, Self::Tokens | Self::Image | Self::Media | Self::Href) {
+        if !matches!(
+            self,
+            Self::Tokens | Self::Image | Self::Media | Self::Href | Self::Frame
+        ) {
             return Ok(value.into());
         }
         if let Ok(text) = serde_json::from_str::<String>(value) {
@@ -721,6 +640,8 @@ impl Printer {
             Self::Image => plan.facts.live_rows.borrow_mut().image(value),
             Self::Media => plan.facts.live_rows.borrow_mut().media(value),
             Self::Href => plan.facts.live_rows.borrow_mut().href(value),
+            // Only a literal source has a plain `iframe` (`preview::managed`).
+            Self::Frame => value.into(),
             _ => unreachable!(),
         })
     }
@@ -742,6 +663,7 @@ impl Printer {
                 browser_url(&text, sink)?;
                 return Ok(text);
             }
+            Self::Frame => return Ok(crate::preview::local_document(&text).unwrap_or(text)),
             Self::Image => image_url(&text)?,
             Self::Media => media_url(&text)?,
             _ => return Ok(text),
@@ -771,8 +693,8 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if inert(id) || id == PropId::ScrollDocument && value == "false" {
-        return Ok("...{}".into());
+    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
+        return Ok(String::new());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {
         use crate::routes;
@@ -798,13 +720,20 @@ fn expression(
         if !plan.facts.fragment_href.get() && routes::fragment_link(plan, code) {
             plan.facts.fragment_href.set(true);
         }
-        return Ok(if plan.facts.route_options.external_paths.is_empty() {
-            format!("href:routeHref({value})")
-        } else {
-            format!("...((s,h=routeHref(s))=>({{href:h,'data-exact-local':+(s!==h)}}))({value})")
-        });
+        return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
+    if id == PropId::ImageSource
+        && tag == "img"
+        && !plan.facts.asset_urls.is_empty()
+        && !exact_plan::bytecode::is_literal(plan, plan.code(code))
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        // Keep the authored spelling beside the published URL. Only a change of spelling
+        // can retry the same file. Repainting a row after an error must not retry it again.
+        let url = plan.facts.live_rows.borrow_mut().image("$source");
+        return Ok(format!("...($source=>({{$source,src:{url}}}))({value})"));
+    }
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
         let (yes, no) = if printer == Printer::Presence {
             ("\"\"", "null")
@@ -816,9 +745,26 @@ fn expression(
             "false" => no.into(),
             _ => format!("({value}?{yes}:{no})"),
         }
+    } else if let Some(attr) = id.widget_aria() {
+        match (super::nodes::widget_literal(plan, code), attr.min) {
+            (false, Some(min)) => format!(
+                "(v=>Number.isInteger(v)&&v>={min}&&v<={}?v:null)({value})",
+                i32::MAX
+            ),
+            (false, None) if printer == Printer::String => {
+                format!("(v=>v?.trim()?v:null)({value})")
+            }
+            _ => value.into(),
+        }
     } else {
         printer.live_text(plan, value, namespace)?
     };
+    // A browser reports an error for an empty `src`, and none for a player without one. `mediaSync`
+    // takes the attribute away from a player that had a file.
+    if printer == Printer::Media && tag != "source" && (value == r#""""# || !value.starts_with('"'))
+    {
+        return Ok(format!("...(v=>v&&{{{name}:v}})({value})"));
+    }
     Ok(script_attribute(name, &value))
 }
 
@@ -881,25 +827,68 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
 }
 
+/// The attribute that a write to the property changes on this element.
+pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
+    if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
+        return Some((crate::hint_fit::ATTRIBUTE, Printer::String));
+    }
+    let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
+    let common = || match disposition(id) {
+        Disposition::Attribute(name, printer, _) => Some((name, printer)),
+        _ => None,
+    };
+    own_attribute(id, tag).or_else(common)
+}
+
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
+    // A cached or instrumented derive stays a runtime read in the emitted property.
+    let inline = !plan.facts.derive_cache.get() && !plan.facts.development;
+    constant(plan, site, id, inline)
+}
+
+/// `derives` admits global derives whose bodies are constant.
+pub(crate) fn constant(plan: &Plan, site: usize, id: PropId, derives: bool) -> Option<String> {
     let code = binding(plan, site, id)?.expr;
     if let Some(text) = crate::plan::literal_string(plan, code) {
         return Some(text.to_owned());
     }
-    // Calls on literal arguments fold to literals too. A cached or instrumented
-    // derive stays a runtime read in the emitted property.
-    let inline = !plan.facts.derive_cache.get() && !plan.facts.development;
-    for op in crate::active::walk(plan, vec![code]) {
+    // Calls on literal arguments fold to literals too.
+    if plan.any_instruction(vec![code], |op| {
         use exact_plan::Opcode::*;
         match op.op {
-            Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => {}
-            LoadDerive if inline && plan.derives[op.args[0] as usize].owner.is_none() => {}
-            _ => return Option::None,
+            Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => false,
+            LoadDerive => !derives || plan.derives[op.args[0] as usize].owner.is_some(),
+            _ => true,
         }
+    }) {
+        return None;
     }
     crate::bindings::constant_value(plan, code)?
         .as_str()
         .map(str::to_owned)
+}
+
+/// A visible password still belongs to the login form.
+pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
+    let Some(binding) = binding(plan, site, PropId::Type) else {
+        return Ok(false);
+    };
+    if let Some(types) = crate::control::fixed_input_types(plan, site) {
+        return Ok(types.password);
+    }
+    let probe = plan.unselected();
+    let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
+    scope.finite_items = true;
+    let mut password = false;
+    crate::expr::finite(&probe, binding.expr, &scope, &mut |value| {
+        match value.as_str() {
+            Some("password") => password = true,
+            Some("text") => {}
+            _ => return Err("a changing input type needs text or password in every arm".into()),
+        }
+        Ok(String::new())
+    })?;
+    Ok(password)
 }
 
 /// Maps internal `link window=` target sentinels lowered onto `PropId::Target`
@@ -913,8 +902,7 @@ pub(crate) fn exact_link_window(target: &str) -> Option<&'static str> {
     }
 }
 
-/// Ensures `noopener` is present in an anchor `rel` token list without duplicating
-/// or clobbering authored tokens (`LLP 1212.002` D3).
+/// Keep the authored link types when adding `noopener` (LLP 1212.002 D3).
 pub(crate) fn merge_noopener(rel: Option<&str>) -> String {
     let mut tokens: Vec<_> = rel.unwrap_or_default().split_ascii_whitespace().collect();
     if !tokens.iter().any(|t| t.eq_ignore_ascii_case("noopener")) {
@@ -944,22 +932,33 @@ pub(crate) fn expression_scoped(
     tag: &str,
     ns: &str,
     scope: &crate::expr::Scope,
-    retained: impl FnOnce() -> Result<String, String>,
+    census: &mut crate::census::Census,
+    keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::live_relation(plan, code, scope, value);
+    }
+    let retained = || keep(census, value.to_owned());
+    if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
+        return Ok(script_attribute(crate::hint_fit::ATTRIBUTE, &retained()?));
+    }
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
-        return Ok(format!("'{}':{}", id.name(), retained()?));
+        if value.is_empty() {
+            return Ok("...{}".into());
+        }
+        let expr = retained()?;
+        return Ok(if expr.is_empty() {
+            "...{}".into()
+        } else {
+            format!("'{}':{expr}", id.name())
+        });
     }
-    if let Disposition::GroupedRow(name) = disposition(id) {
-        return crate::grouped::row(plan, site, value.parse().ok())?
-            .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
-            .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
+    if matches!(disposition(id), Disposition::GroupedRow) {
+        let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
+        return Ok(format!("'{name}':{}", crate::resource::quote(&text)));
     }
-    if id == PropId::BackgroundMaterial {
-        crate::expr::finite(plan, code, scope, &mut |value| match value.as_str() {
-            Some("glass" | "sidebar" | "none") => Ok(String::new()),
-            _ => Err("use an authored background-color for the web surface".into()),
-        })?;
-        return Ok("...{}".into());
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::live_material(plan, site, id, code, scope, tag);
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);
@@ -998,25 +997,20 @@ pub(crate) fn expression_scoped(
             };
         }
     }
-    if id == PropId::Type
-        && plan.router.is_some()
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::TextInput as u8
-        && literal(plan, site, id).is_none()
+    if id == PropId::ImageSource
+        && artwork::dynamic(plan, &plan.node(exact_plan::NodesId(site as u32)))
     {
-        let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
-        crate::expr::finite(plan, typ.expr, scope, &mut |value| match value.as_str() {
-            Some("text" | "password") => Ok(String::new()),
-            _ => Err("a changing input type needs text or password in every arm".into()),
-        })?;
-    }
-    if id == PropId::ImageSource && artwork::dynamic(plan, code) {
         plan.facts.live_rows.borrow_mut().symbols = true;
-        return artwork::live_source(plan, site, code, scope, retained()?);
+        let alt = pick(
+            undescribed(plan, site) && artwork::address(plan, site, code),
+            "alt:'',",
+        );
+        let source = artwork::live_source(plan, site, code, scope, retained()?)?;
+        return Ok(format!("{alt}{source}"));
     }
     if id == PropId::ImageSource && tag == "svg" {
         plan.facts.live_rows.borrow_mut().artwork = true;
-        let attributes = |source: &str| artwork::live(plan, site, source, scope);
+        let mut attributes = |source: &str| artwork::live(plan, site, source, scope, census);
         if let Ok(source) = serde_json::from_str::<String>(value) {
             return attributes(&source);
         }
@@ -1036,12 +1030,15 @@ pub(crate) fn expression_scoped(
         if let Some(name) = idref::repeated_id(plan, site) {
             return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
         }
+        if let Some(copy) = crate::svg_refs::own_id(plan, site) {
+            return Ok(script_attribute("id", &crate::resource::quote(&copy)));
+        }
     }
     if id == PropId::AlertPart {
         let part: String =
             serde_json::from_str(value).map_err(|_| "alertPart needs a compiler literal")?;
-        if part == "actions" {
-            return Ok("...{}".into());
+        if matches!(part.as_str(), "actions" | "cancel") {
+            return Ok(String::new());
         }
         let name = idref::alert_id(plan, site)?;
         return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
@@ -1049,22 +1046,48 @@ pub(crate) fn expression_scoped(
     if id == PropId::AccessibilityLabel
         && literal(plan, site, PropId::AlertPart).as_deref() == Some("message")
     {
-        return Ok("...{}".into());
+        return Ok(String::new());
     }
-    let value = if inert(id) {
+    let copy = (id == PropId::Href && ns == super::nodes::SVG)
+        .then(|| crate::svg_refs::live_href(plan, site, code, scope))
+        .flatten();
+    let mut value = if let Some(href) = copy {
+        href
+    } else if inert(id) {
         value.to_owned()
     } else {
         retained()?
     };
+    if id == PropId::Id {
+        value = idref::field::live(plan, site, value);
+    }
     let value = value.as_str();
-    if id == PropId::AccessibilityRole && crate::grouped::part(plan, site).wrapper.is_some() {
-        match crate::plan::literal_string(plan, code) {
-            Some("listitem") => return Ok("...{}".into()),
-            None => return Ok(format!("role:(v=>v==='listitem'?null:v)({value})")),
-            _ => {}
+    if id == PropId::Wakelock {
+        return Ok(crate::wakelock::live(plan, site, value));
+    }
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
+    }
+    if id == PropId::AccessibilityRole {
+        // An anchor acquires its link role only while it has a destination.
+        if tag == "a" && value == "\"link\"" && has_prop(plan, site, PropId::Href) {
+            return Ok(String::new());
+        }
+        if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
+            return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
+    if id == PropId::Href
+        && crate::routes::may_refuse_href(plan, code, value)
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        let routed = ns == super::nodes::HTML && crate::routes::enabled(plan);
+        plan.facts.live_rows.borrow_mut().clears_href = true;
+        out = crate::routes::guard_href(plan, site, code, routed, out);
+    }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
     }
@@ -1085,8 +1108,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::AccessibilityLabel
         && tag == "svg"
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::Image as u8
+        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::Image as u8
         && artwork::hide_when_empty(plan, site)
     {
         match serde_json::from_str::<String>(value) {
@@ -1098,6 +1120,19 @@ pub(crate) fn expression_scoped(
     Ok(out)
 }
 
+/// Whether an image has no name of its own. The compiler accepts one only where nothing reads it,
+/// such as in a named button. HTML asks for an empty `alt` there.
+fn undescribed(plan: &Plan, site: usize) -> bool {
+    use PropId::*;
+    ![
+        AccessibilityLabel,
+        AccessibilityLabelledBy,
+        AccessibilityElementsHidden,
+    ]
+    .into_iter()
+    .any(|id| has_prop(plan, site, id))
+}
+
 // An explicit loading hint wins. High priority defaults to eager loading (LLP 1240.006 D2).
 fn image_attributes(
     plan: &Plan,
@@ -1107,6 +1142,9 @@ fn image_attributes(
     attr: impl Fn(&mut String, &str, &dyn Display),
 ) -> String {
     let mut out = String::with_capacity(source.len() + 64);
+    if tag == "img" && undescribed(plan, site) {
+        attr(&mut out, "alt", &"");
+    }
     if !has_prop(plan, site, PropId::Loading) {
         let high = literal(plan, site, PropId::Fetchpriority).as_deref() == Some("high");
         attr(&mut out, "loading", &choose(high, "eager", "lazy"));
@@ -1122,18 +1160,20 @@ fn image_attributes(
     out
 }
 
-/// Record up to 2 visible literal `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// Record up to 2 visible `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// A `fixed` one is literal: a build cannot know an address that state or an answer gives.
 pub(crate) fn record_hero_preload(
     plan: &Plan,
     site: usize,
     tag: &str,
     node: &exact_core_engine::SsrNode<'_>,
+    fixed: bool,
     preloads: &mut Vec<String>,
 ) {
     if tag != "img"
         || preloads.len() >= 2
         || node.props.str(PropId::Fetchpriority) != Some("high")
-        || literal(plan, site, PropId::ImageSource).is_none()
+        || fixed && literal(plan, site, PropId::ImageSource).is_none()
     {
         return;
     }
@@ -1175,19 +1215,6 @@ pub(crate) fn dialog(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
-pub(crate) fn dialog_named(plan: &Plan, site: usize) -> bool {
-    let given = |id| {
-        binding(plan, site, id).is_some_and(|b| {
-            crate::mode::literal(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
-        })
-    };
-    given(PropId::AccessibilityLabel)
-        || given(PropId::AccessibilityLabelledBy)
-        || given(PropId::Title)
-        // Only a compiler-marked alert title generates a label reference.
-        || alert_parts(plan, site, "title").next().is_some()
-}
-
 fn alert_parts<'a>(
     plan: &'a Plan,
     site: usize,
@@ -1222,87 +1249,6 @@ fn alert_targets(
     }
     Ok(out)
 }
-pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usize, String)> {
-    let root = plan.nodes.iter().position(|node| node.parent.is_none());
-    let mut content = String::new();
-    for (prop, name, choices) in [
-        (
-            PropId::ViewportFit,
-            "viewport-fit",
-            ["auto", "contain", "cover"],
-        ),
-        (
-            PropId::InteractiveWidget,
-            "interactive-widget",
-            ["resizes-content", "resizes-visual", "overlays-content"],
-        ),
-    ] {
-        if fragment && prop == PropId::ViewportFit {
-            continue;
-        }
-        let mut selected = None;
-        for (site, node) in plan.nodes.iter().enumerate() {
-            for binding in crate::plan::bindings(plan, &node).filter(|binding| {
-                binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
-            }) {
-                if prop == PropId::InteractiveWidget && (fragment || root != Some(site)) {
-                    return Err((
-                        site,
-                        format!("{name} belongs on the first root of a standalone document"),
-                    ));
-                }
-                let value: String = lower(plan, binding.expr, &Scope::default())
-                    .ok()
-                    .and_then(|value| serde_json::from_str(&value).ok())
-                    .ok_or_else(|| (site, format!("{name} needs constant document metadata")))?;
-                if !choices.contains(&value.as_str())
-                    || selected.as_ref().is_some_and(|old| old != &value)
-                {
-                    return Err((
-                        site,
-                        format!(
-                            "{name} conflicts or has an invalid value {value:?}; choose one of {}",
-                            choices.join(", ")
-                        ),
-                    ));
-                }
-                selected = Some(value);
-            }
-        }
-        if let Some(value) = selected {
-            content.push_str(&format!(",{name}={value}"));
-        }
-    }
-    Ok(content)
-}
-
-impl MountedIds {
-    // Shared calls can supply different IDs at one site. Count printed names
-    // across all roots so a reference can precede its target.
-    pub(super) fn check(
-        &self,
-        runner: &exact_core_engine::DevStyleSnapshot,
-        census: &mut crate::census::Census,
-    ) {
-        if self.references.is_empty() {
-            return;
-        }
-        let mut counts = std::collections::BTreeMap::new();
-        for name in &self.names {
-            *counts.entry(name).or_insert(0) += 1;
-        }
-        for (name, site, id) in &self.references {
-            let why = match counts.get(name) {
-                Some(1) => continue,
-                None => idref::nonconstant(),
-                Some(n) => format!(
-                    "id reference {name:?} matches {n} elements; give each target a distinct id"
-                ),
-            };
-            census.refuse(super::property_owner(runner, *site, *id), why);
-        }
-    }
-}
 
 pub(crate) fn attribute_at(
     plan: &Plan,
@@ -1320,6 +1266,9 @@ pub(crate) fn attribute_at(
     {
         return Err(super::nodes::FILE_INPUT.into());
     }
+    if id == PropId::Atoms {
+        return Ok(pick(tag == "textarea", " data-exact-atoms data-exact-editor").into());
+    }
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());
     }
@@ -1327,31 +1276,25 @@ pub(crate) fn attribute_at(
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
     let site = source.0 as usize;
-    if let Disposition::GroupedRow(name) = disposition(id) {
-        return Ok(crate::grouped::row(plan, site, value.as_bool())?
-            .map(|text| html_attribute(name, &text))
-            .unwrap_or_default());
+    if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
+        return Ok(crate::hint_fit::markup(value.as_str().unwrap_or_default()));
+    }
+    if id == PropId::DecorationStyles {
+        let fonts = crate::decorations::change_letters(plan, site);
+        return Ok(pick(fonts, " data-exact-fonts").into());
+    }
+    if matches!(disposition(id), Disposition::GroupedRow) {
+        let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;
+        return Ok(html_attribute(name, &text));
     }
     if id == PropId::ImageSource && node.style.mask.has(exact_kernel_style::StyleId::TintColor) {
         return Err(RASTER_TINT.into());
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
-        if idref::repeated_id(plan, target).is_none() {
+        if idref::repeated_id(plan, target).is_none() || idref::plain_part(plan, target) {
             return Ok(name.into());
         }
-        let by_site = ids.by_site.get_or_init(|| {
-            let mut index = std::collections::BTreeMap::<_, Vec<_>>::new();
-            for (view, site, path) in runner.view_sites_all() {
-                index.entry(site.0 as usize).or_default().push((view, path));
-            }
-            index
-        });
-        let found: Vec<_> = by_site
-            .get(&target)
-            .into_iter()
-            .flatten()
-            .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
-            .collect();
+        let found = ids.views.around(runner, &path, target);
         if found.len() != 1 {
             return Err(format!("id reference {name:?} from site {site} matches {} instances of target site {target}; keep exactly one in this row",found.len()));
         }
@@ -1363,22 +1306,39 @@ pub(crate) fn attribute_at(
         if shared {
             ids.references.push((resolved.clone(), source, id));
         }
-        Ok(resolved)
+        Ok(idref::field::published(plan, target, &resolved))
     };
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         let text = value.as_str().ok_or("id references need text")?;
+        idref::check_spaces(plan, site, id, name, text)?;
         if printer == Printer::Reference && text.split_ascii_whitespace().count() > 1 {
             return Err(format!("property {} needs one id", id.name()));
         }
         if plan.facts.mounted_refs {
-            return Ok(html_attribute(&format!("data-exact-ref-{name}"), text));
+            let mut out = html_attribute(&format!("data-exact-ref-{name}"), text);
+            let constant = literal(plan, site, id);
+            if let Some(copies) = idref::invoked_copies(plan, site, id, constant.as_deref()) {
+                out.push_str(&html_attribute("data-exact-copy", &copies));
+            }
+            return Ok(out);
         }
         let resolved = text
             .split_ascii_whitespace()
             .map(|name| reference(idref::reference_target(plan, site, id, name)?, name))
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(html_attribute(name, &resolved.join(" ")));
+    }
+    if id == PropId::Href && ns == super::nodes::SVG {
+        let copy = crate::svg_refs::published_href(
+            plan,
+            site,
+            value.as_str().unwrap_or_default(),
+            |targets, name| ids.views.row_copy(plan, runner, node.id, targets, name),
+        );
+        if let Some(href) = copy {
+            return Ok(html_attribute("href", &href));
+        }
     }
     // Keep the first copy's fragment target. Both the dialog and its direct
     // child know the dialog's view ID, so later copies need no row search.
@@ -1394,23 +1354,24 @@ pub(crate) fn attribute_at(
     };
     if matches!(id, PropId::Id | PropId::AlertPart) {
         let name = if id == PropId::AlertPart {
-            if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
+            if matches!(value.as_str(), Some("actions" | "cancel"))
+                || node.props.str(PropId::Id).is_some()
+            {
                 return Ok(String::new());
             }
             let dialog = node.parent.ok_or("alert part has no dialog")?;
             alert_id(site, dialog)?
         } else {
             let name = value.as_str().ok_or("id needs text")?;
-            if idref::repeated_id(plan, site).is_some() {
+            // A browser looks for the plain name. The opening document shows one visit.
+            if idref::repeated_id(plan, site).is_some() && !idref::plain_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
-                name.to_owned()
+                crate::svg_refs::own_id(plan, site).unwrap_or_else(|| name.to_owned())
             }
         };
-        let attr = html_attribute("id", &name);
-        if shared {
-            ids.names.push(name);
-        }
+        let attr = html_attribute("id", &idref::field::published(plan, site, &name));
+        ids.declare(plan, name, source, id);
         return Ok(attr);
     }
     if id == PropId::AccessibilityLabel
@@ -1418,6 +1379,7 @@ pub(crate) fn attribute_at(
     {
         return Ok(String::new());
     }
+    let tag = paint_parts::layer_tag(plan, site, id, tag);
     let mut out = attribute(Some(plan), id, value, tag, ns)?;
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(" data-exact-own-ink");
@@ -1439,22 +1401,77 @@ pub(crate) fn attribute_at(
     Ok(out)
 }
 
+// A deferred image can report complete before the browser selects a source. WebKit
+// needs the failed source removed before it will fetch the same URL again.
+pub(crate) fn image_writer(direct: bool) -> String {
+    // A direct binding starts with its slot value. A cold patch keeps the published
+    // row without visiting its attributes. Other patches learn the spelling on first use.
+    let (url, previous) = if direct {
+        ("=$image(v)", "n._source")
+    } else {
+        ("", "n._source??n._row?.attrs?.$source")
+    };
+    format!(
+        "function image(n,v,u{url}){{const s=n.getAttribute('src'),p={previous};n._source=v;\
+         if(s!==u||p!=null&&p!==v&&n.complete&&!n.naturalWidth&&n.currentSrc){{\
+         if(s===u)n.removeAttribute('src');n.setAttribute('src',u)}}}}"
+    )
+}
+
+pub(crate) fn image_aliases(plan: &Plan) -> bool {
+    // An opening page also writes the images of the routes it can mount.
+    !plan.facts.asset_urls.is_empty()
+        && plan.view_nodes().any(|(site, node)| {
+            node.node_type == NodeType::Image as u8
+                && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+                    !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+                        && !artwork::dynamic(plan, &node)
+                        && artwork::address(plan, site, b.expr)
+                })
+        })
+}
+
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
+    let blob = plan.facts.modules.enabled() || plan.has_pictures();
+    asset_runtime(
+        plan,
+        crate::sanitize::image_runtime_js,
+        "$imageAssets",
+        blob,
+    )
 }
 pub(crate) fn media_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
+    let blob = plan.facts.modules.enabled();
+    asset_runtime(
+        plan,
+        crate::sanitize::media_runtime_js,
+        "$mediaAssets",
+        blob,
+    )
 }
-fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
+/// `blob` lets object URLs through: a web module can create them for picked files and media
+/// streams, and the page for the pictures of sources.
+fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bool) -> String {
+    let mut base = guard(pick(blob, &["blob"]));
+    let picked = crate::modules::shows_picked(plan);
+    if picked || (name == "$mediaAssets" && crate::modules::plays_clips(plan)) {
+        base = base.replacen("(s){", "(s){s=r._picked?.get(s)??s;", 1);
+        if picked && plan.facts.development {
+            let remedy =
+                "URL. For a picked file, return path: URL.createObjectURL(file) from pickFiles'";
+            base = base.replacen("URL'", remedy, 1);
+        }
+    }
     if plan.facts.asset_urls.is_empty() {
         return base;
     }
     let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
     let table = crate::sanitize::escape_inline_script(&urls);
+    let root = crate::embed_build::root(plan);
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'{root}'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );
@@ -1463,27 +1480,13 @@ fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
 
 #[path = "symbol.rs"]
 pub(crate) mod artwork;
+#[path = "viewport_meta.rs"]
+mod viewport;
 pub(crate) use artwork::symbol;
+pub(crate) use viewport::{settle_fits, viewport_meta};
 
 pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; use a symbol or inline SVG with currentColor";
 
 #[cfg(test)]
 #[path = "image_hint_tests.rs"]
 mod image_hint_tests;
-
-pub(crate) fn stepped_range(plan: &Plan, site: usize) -> bool {
-    literal(plan, site, PropId::Type).as_deref() == Some("range")
-}
-pub(crate) fn range_min(plan: &Plan, site: usize, scope: &Scope) -> Result<String, String> {
-    let Some(binding) = binding(plan, site, PropId::Min) else {
-        return Ok("0".into());
-    };
-    let value = lower(plan, binding.expr, scope)?;
-    if let Ok(text) = serde_json::from_str::<String>(&value) {
-        let mut props = exact_kernel_style::PropList::new();
-        props.set(PropId::Min, text.into());
-        return Ok(exact_kernel_style::Range::of(&props).min.to_string());
-    }
-    crate::expr::Helper::Number.require(plan);
-    Ok(format!("($num(String({value}))??0)"))
-}

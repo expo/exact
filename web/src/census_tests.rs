@@ -31,6 +31,8 @@ pub(crate) fn record_visit(counter: &std::cell::Cell<usize>) {
 
 #[derive(Default)]
 pub(crate) struct PublicationWork {
+    pub(crate) asset_indexes: std::cell::Cell<usize>,
+    pub(crate) asset_writers: std::cell::Cell<usize>,
     pub(crate) location_checks: std::cell::Cell<usize>,
     pub(crate) rebuild_location_table: bool,
     pub(crate) location_validation_visits: std::cell::Cell<usize>,
@@ -54,17 +56,28 @@ pub(crate) struct PublicationWork {
     pub(crate) copied_route_rows: std::cell::Cell<usize>,
     pub(crate) rebuild_view_index: bool,
     pub(crate) dialog_row_scans: std::cell::Cell<usize>,
-    pub(crate) dialog_argument_plans: std::cell::Cell<usize>,
+    pub(crate) argument_plans: std::cell::Cell<usize>,
     pub(crate) action_body_visits: std::cell::Cell<usize>,
     pub(crate) initializer_visits: std::cell::Cell<usize>,
     pub(crate) owner_paths: std::cell::Cell<usize>,
     pub(crate) selection_tables: std::cell::Cell<usize>,
+    pub(crate) live_image_proofs: std::cell::Cell<usize>,
+    pub(crate) row_subject_proofs: std::cell::Cell<usize>,
+    pub(crate) arithmetic_scans: std::cell::Cell<usize>,
     pub(crate) route_hash_rows: std::cell::Cell<usize>,
     pub(crate) codec_builds: std::cell::Cell<usize>,
     pub(crate) scope_key_builds: std::cell::Cell<usize>,
     pub(crate) handler_node_visits: std::cell::Cell<usize>,
     pub(crate) route_handler_visits: std::cell::Cell<usize>,
     pub(crate) route_binding_visits: std::cell::Cell<usize>,
+    pub(crate) url_subject_visits: std::cell::Cell<usize>,
+    pub(crate) viewport_analyses: std::cell::Cell<usize>,
+    pub(crate) input_body_decodes: std::cell::Cell<usize>,
+    pub(crate) input_verdicts: std::cell::Cell<usize>,
+    /// Steps from an arm to the one around it.
+    pub(crate) arm_visits: std::cell::Cell<usize>,
+    pub(crate) reach_walks: std::cell::Cell<usize>,
+    pub(crate) argument_tables: std::cell::Cell<usize>,
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
@@ -87,6 +100,8 @@ pub(crate) struct PublicationWork {
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
     pub(crate) available_threads: Option<usize>,
+    /// Choose the workers as for a plan over `LARGE_PLAN` nodes.
+    pub(crate) large_plan: bool,
     pub(crate) projection_threads:
         std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
     /// Seed: the data split admits a read whose request reads only local state.
@@ -129,18 +144,6 @@ fn files(path: &Path, out: &mut Vec<PathBuf>) {
         }
     }
 }
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let path = entry.unwrap().path();
-        let dest = to.join(path.file_name().unwrap());
-        if path.is_dir() {
-            copy(&path, &dest);
-        } else {
-            std::fs::copy(path, dest).unwrap();
-        }
-    }
-}
 
 #[path = "../tests/support/collections.rs"]
 pub(crate) mod collections;
@@ -161,7 +164,7 @@ fn every_admitted_plan_accounts_for_every_item() {
     for path in &paths {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
-        copy(path.parent().unwrap(), &app);
+        crate::tests::copy_fixture(path.parent().unwrap(), &app);
         std::fs::copy(path, app.join("app.contract")).unwrap();
         if !app.join("app.json").exists() {
             std::fs::write(
@@ -182,7 +185,7 @@ fn every_admitted_plan_accounts_for_every_item() {
                 admitted += 1;
                 println!("admitted: {name}");
                 for classes in census.emitted.values() {
-                    for class in classes {
+                    for class in classes.iter() {
                         *kinds.entry(class.to_string()).or_default() += 1;
                     }
                 }
@@ -216,7 +219,7 @@ fn seeded_emitter_omissions_fail_the_same_census() {
         ("apps/web-fixture/counter", "handler 0"),
         ("apps/web-fixture/products", "property 2:href"),
         ("apps/web-fixture/feed", "resource 0"),
-        ("apps/web-fixture/feed", "binding 16"),
+        ("apps/web-fixture/feed", "binding 5:16"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let temp = tempfile::tempdir().unwrap();
@@ -317,6 +320,223 @@ fn seeded_record_two_emit_one_fails_the_handler_census() {
 }
 
 #[test]
+fn a_handler_that_no_page_shows_is_neither_planned_nor_missed() {
+    // A component body gives `Card` a button, and `Card` draws no content on the web.
+    let card = r#"type Page = { platform: string }
+component App:
+  view:
+    column:
+      Section(title="a")
+      Section(title="b")
+component Section:
+  props:
+    title: string
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      text title
+      Card(title="first"):
+        Card(title="second"):
+          button "Never" press=toggle
+component Card:
+  props:
+    title: string
+  slot
+  state count = 0
+  resource page = exactPage() as shape Page
+  action add:
+    count = count + 1
+  view:
+    column:
+      text title
+      button "Add" press=add
+      if page.platform == "ios":
+        children
+"#;
+    let arm = |arm: &str| {
+        format!(
+            r#"component App:
+  state count = 0
+  state pick: string? = none
+  action add:
+    count = count + 1
+  view:
+    column:
+      text `${{count}}`
+{arm}"#
+        )
+    };
+    let sources = [
+        card.to_owned(),
+        arm("      if false:\n        button \"Never\" press=add\n"),
+        arm("      match pick:\n        some(p):\n          button p press=add\n        none:\n          text \"None\"\n"),
+        arm("      match some(\"a\"):\n        some(p):\n          text p\n        none:\n          button \"Never\" press=add\n"),
+    ];
+    for source in &sources {
+        for development in [false, true] {
+            let (_temp, mut request) = crate::regressions_tests::fixture(source);
+            request.development = development;
+            let result = build(&request);
+            assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+        }
+    }
+}
+
+/// Each page of this app has a document of its own, which starts from the first values.
+#[test]
+fn a_page_shows_a_state_that_only_another_page_writes() {
+    let app = |view: &str| {
+        format!(
+            r#"routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state count = 3
+  action add:
+    count = count + 1
+  view:
+    column:
+{view}"#
+        )
+    };
+    let home = "      if top(nav).name == \"home\":\n        text `Count ${count}`\n";
+    let sources = [
+        app(&format!(
+            "{home}      if top(nav).name == \"other\":\n        button \"Add\" press=add\n"
+        )),
+        // No route reaches the last branch, which has the only writer.
+        app(&format!(
+            "{home}      elif top(nav).name == \"other\":\n        text \"Other\"\n      else:\n        button \"Never\" press=add\n"
+        )),
+    ];
+    for source in &sources {
+        for development in [false, true] {
+            let (_temp, mut request) = crate::regressions_tests::fixture(source);
+            request.development = development;
+            let result = build(&request);
+            assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+            let home = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            assert!(home.contains("Count 3"), "{home}");
+        }
+    }
+}
+
+/// A page without a script holds the first value, and a script without turns only what its page
+/// writes. A script with turns has to hold every binding that the app can change.
+#[test]
+fn a_page_whose_script_runs_turns_must_hold_each_binding() {
+    let app = |own: &str| {
+        format!(
+            r#"routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state count = 3
+  state open = false
+  action add:
+    count = count + 1
+  action flip:
+    open = !open
+  view:
+    column:
+      if top(nav).name == "home":
+        text `Count ${{count}}`
+{own}      if top(nav).name == "other":
+        button "Add" press=add
+"#
+        )
+    };
+    let flips = "        button (open ? \"Close\" : \"Open\") press=flip\n";
+    let turns = "        if open:\n          text \"Shown\"\n        button \"Flip\" press=flip\n";
+    for (own, development, refused) in [
+        ("", false, false),
+        (flips, false, false),
+        (turns, false, true),
+        ("", true, true),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&app(own));
+        request.development = development;
+        let (raw, map) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+        let plan = crate::plan::Plan::new(&raw);
+        let (node_id, count) = (plan.nodes.iter().enumerate())
+            .flat_map(|(idx, node)| {
+                let node_id = exact_plan::NodesId(idx as u32);
+                node.bindings.iter().map(move |id| (node_id, id))
+            })
+            .find(|(_, id)| crate::active::depends(&plan, plan.binding(*id).expr))
+            .unwrap();
+        let key = crate::census::binding_key(node_id, count);
+        let documents = [("/", "index.html"), ("/other", "other/index.html")]
+            .map(|(url, file)| (url.to_owned(), file.to_owned()));
+        let mut census = Census::default();
+        prepare_recorded(&request, &mut census).unwrap();
+        census.emitted.remove(&key);
+        let lost = census.finish(&plan, true, &documents, &map, &request.app);
+        assert_eq!(lost.is_err(), refused, "{own} {development} {lost:?}");
+        if !refused {
+            let mut census = Census::default();
+            census.omit = Some(key);
+            assert!(prepare_recorded(&request, &mut census).is_err());
+        }
+    }
+}
+
+#[test]
+fn seeded_missing_handlers_are_named_by_place_and_event() {
+    let rows: String = (0..13)
+        .map(|i| format!("      button \"Row {i}\" press=add\n"))
+        .collect();
+    let source = format!(
+        r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action typed(value: string):
+    count = count + 1
+  view:
+    column:
+      input value="" input=typed aria-label="Name"
+{rows}      if count == 0:
+        button "Last" press=add
+"#
+    );
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let entry = request.app.join("app.contract");
+    let (compiled, map) = contract::compile_path_mapped(&entry).unwrap();
+    let mut plan = crate::plan::Plan::new(&compiled);
+    plan.places = Some((&map, &request.app));
+    let refusal = |plan: &crate::plan::Plan, recorded: &[u32]| {
+        let mut census = Census::default();
+        for id in recorded {
+            census.record(format!("handler {id}"), "script");
+        }
+        census.handler_count(plan, recorded.len()).unwrap_err()
+    };
+    let all: Vec<u32> = (0..15).collect();
+    assert_eq!(
+        refusal(&plan, &all[1..]),
+        "Handler census: 14 emitted, 14 recorded, 15 planned. \
+         Planned and not emitted: app/app.contract:9 `input` on `input`"
+    );
+    let many = refusal(&plan, &all[..3]);
+    assert!(
+        many.contains("app/app.contract:12 `press` on `button`, "),
+        "{many}"
+    );
+    assert!(many.ends_with(" and 2 more"), "{many}");
+    // This route takes the other arm of the condition around the last button.
+    plan.facts.route_arms = Some([(0, 1)].into()).into();
+    assert_eq!(
+        refusal(&plan, &all),
+        "Handler census: 15 emitted, 15 recorded, 14 planned. \
+         Emitted and not planned: app/app.contract:24 `press` on `button`"
+    );
+    println!("seed refused: {many}");
+}
+
+#[test]
 fn seeded_early_expression_return_loses_a_refusal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let temp = tempfile::tempdir().unwrap();
@@ -359,10 +579,11 @@ fn publication_reports_the_selected_site_closure() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let complete = |closure: &serde_json::Value| {
-        plan.nodes.iter().all(|n| {
+        plan.nodes.iter().enumerate().all(|(idx, n)| {
+            let node = exact_plan::NodesId(idx as u32);
             n.bindings
                 .iter()
-                .all(|b| closure.get(format!("binding {}", b.0)).is_some())
+                .all(|b| closure.get(crate::census::binding_key(node, b)).is_some())
                 && n.handlers
                     .iter()
                     .all(|h| closure.get(format!("handler {}", h.0)).is_some())
@@ -370,7 +591,14 @@ fn publication_reports_the_selected_site_closure() {
     };
     assert!(complete(&result.result["closure"]), "{}", result.result);
     let mut seeded = result.result["closure"].clone();
-    seeded.as_object_mut().unwrap().remove("binding 0");
+    let first_binding = seeded
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|k| k.starts_with("binding "))
+        .unwrap()
+        .clone();
+    seeded.as_object_mut().unwrap().remove(&first_binding);
     assert!(
         !complete(&seeded),
         "an omitted closure entry must fail the same coverage check"
@@ -422,4 +650,119 @@ component App:
         "expected resource-to-derive fix hint, got: {:?}",
         d.fixes
     );
+}
+
+#[test]
+fn a_refused_task_of_a_component_is_named_with_its_place() {
+    let read = r#"sharedFiles(top(nav), "a").pending == 0 ? "a" : "b""#;
+    for (gate, value, actual) in [
+        (r#"copy == """#, read, "task `seed` (def_timer:0)"),
+        (
+            r#"sharedFiles(top(nav), "a").pending == 0"#,
+            "copy",
+            "task `seed` (def_timer:0:gate)",
+        ),
+    ] {
+        let source = format!(
+            r#"source load(id: string) -> string:
+  url "https://example.com/{{id}}"
+
+routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource item = load("a") as shape string else empty()
+  state copy = ""
+  action fill:
+    copy = {value}
+  task seed when {gate}:
+    after(1, fill)
+  view:
+    column:
+      text copy
+"#
+        );
+        let (_temp, request) = crate::regressions_tests::fixture(&source);
+        let findings = crate::build(&request).findings;
+        let [refused] = &findings[..] else {
+            panic!("{findings:?}");
+        };
+        assert_eq!(refused.actual.as_deref(), Some(actual));
+        let line = source[refused.range.as_ref().unwrap().start..]
+            .lines()
+            .next();
+        assert!(
+            ["action fill:", "after(1, fill)"].contains(&line.unwrap()),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+fn nodes_sharing_a_binding_range_settle_apart() {
+    let (_temp, request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state n = 0
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Bump" press=bump
+      if n >= 0:
+        text `Same ${n}`
+      if n < 0:
+        text `Same ${n}`
+"#,
+    );
+    let (mut compiled, map) =
+        contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+    let texts: Vec<_> = (compiled.nodes.iter().enumerate())
+        .filter(|(_, node)| node.arm.is_some() && node.bindings.len > 0)
+        .map(|(site, _)| site)
+        .collect();
+    let [shown, hidden] = texts[..] else {
+        panic!("two bound texts: {texts:?}");
+    };
+    // The builder writes a range for each node, and a decoded plan may share one.
+    let nodes = compiled.nodes.to_mut();
+    nodes[hidden].bindings = nodes[shown].bindings;
+    let plan = crate::plan::Plan::new(&compiled);
+    // The hidden text settles at build time, and the script accounts for every other node.
+    for omit in [None, Some(shown), Some(hidden)] {
+        let mut census = Census::default();
+        census.plan(&plan);
+        for (site, node) in plan.nodes.iter().enumerate() {
+            let id = exact_plan::NodesId(site as u32);
+            if omit == Some(site) {
+                continue;
+            }
+            if site == hidden {
+                census.unshown(&plan, id, &node);
+                continue;
+            }
+            for key in crate::census::sites(id, &node) {
+                census.record(key, "script");
+            }
+        }
+        let result = census.finish(&plan, true, &[], &map, &request.app);
+        match omit {
+            None => result.unwrap(),
+            Some(site) => {
+                let key = format!(
+                    "binding {site}:{}",
+                    plan.node(exact_plan::NodesId(site as u32)).bindings.start
+                );
+                let message = result.unwrap_err().message;
+                assert!(
+                    message.starts_with(&format!("Unaccounted plan items: {key}")),
+                    "{message}"
+                );
+            }
+        }
+    }
 }

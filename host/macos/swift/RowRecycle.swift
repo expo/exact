@@ -121,7 +121,6 @@ extension SessionView {
     var detached: MacRecycledViews = []
     detached.reserveCapacity(plan.count)
     for (old, new) in plan {
-      if hoveredNode == old { hoveredNode = nil }
       if fieldFocus?.node == old { fieldFocus = nil }
       guard let view = views.removeValue(forKey: old) else { continue }
       resetRecycledMacView(view, oldId: old, newId: new)
@@ -150,6 +149,7 @@ extension SessionView {
       scroll.resetForRecycle(oldId: oldId, newId: newId, host: self)
     default:
       // Only the container changes identity. Drop the child and invalidate its callbacks.
+      retireMacAudio(view)
       retireMacNativeView(view)
       // The typed resets above clear appearance and accessibility on direct reuse too.
       view.appearance = nil
@@ -165,7 +165,7 @@ struct MacTextImageKey: Hashable {
   let size: CGSize
   let scale: CGFloat
   let space: CGColorSpace
-  var inlineDark = false, centered = false
+  var dark = false, centered = false
 }
 
 typealias MacRowImages = MacImageClockCache<MacTextImageKey>
@@ -179,7 +179,9 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   func makeKey() -> MacTextImageKey {
     MacTextImageKey(
       label: label, ink: ink, size: view.bounds.size, scale: scale, space: space,
-      inlineDark: label.runs.joined != nil && macViewIsDark(view), centered: centered)
+      dark: (label.runs.joined != nil || label.lineInk.changesWithAppearance)
+        && macViewIsDark(view),
+      centered: centered)
   }
   if macCoreOffMain, !centered, let list = view.enclosingScrollView as? SceneScrollView {
     guard utf8Count <= 64 else { return draw() }
@@ -191,7 +193,10 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
         || list.contentView.bounds.intersects(view.convert(view.bounds, to: list.contentView)), draw
     )
   }
-  guard let host = view.window?.contentView as? SessionView else { return draw() }
+  guard let window = view.window,
+    let host = window.contentView as? SessionView ?? pageBesideSidebar(window)
+      ?? previewPage(window)
+  else { return draw() }
   let reports = host.scrollReports
   let images =
     reports.textImages
@@ -200,3 +205,7 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   if reports.textImages == nil { reports.textImages = images }
   return images.image(for: makeKey(), draw)
 }
+
+// An app whose tabs can be a sidebar links the concrete overload.
+@inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }

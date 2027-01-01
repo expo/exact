@@ -28,30 +28,51 @@ struct WorkspaceRulesTests {
       restored.fitted(
         names: ["foreign", "source"], defaults: [216, 280],
         limits: limits, total: 1160) == [216, 380])
+    func saved(_ name: String, primary: Bool = false) -> MacWorkspacePreferences {
+      MacWorkspacePreferences(defaults: defaults, primary: primary, name: name)
+    }
+    let first = saved("", primary: true)
+    precondition(first.load().widths["source"] == 380)
+    var main = first.load()
+    main.widths["source"] = 260
+    first.save(main)
+    let library = saved("library")
+    library.save(restored)
+    precondition(saved("library").load().widths["source"] == 380)
+    let unnamed = saved("")
+    precondition(unnamed.load().widths["source"] == 260 && unnamed.load().table)
+    unnamed.save(restored)
+    precondition(unnamed.tableName("rows") == nil)
+    precondition(first.tableName("rows") == "rows")
+    precondition(library.tableName("rows") == "rows.library")
+    let reopened = UserDefaults(suiteName: key)!
+    let primary = MacWorkspacePreferences(defaults: reopened, primary: true, name: "")
+    let second = MacWorkspacePreferences(defaults: reopened, primary: false, name: "library")
+    precondition(primary.load().widths["source"] == 260)
+    precondition(second.load().widths["source"] == 380)
     layout.widths = ["source": -10, "items": 4000]
     precondition(
       layout.fitted(
         names: ["source", "items"], defaults: [216, 280], limits: limits,
         total: 1160) == [128, 520])
+    // Canonically equivalent IDs name two columns.
+    let columns: [Data: CGFloat] = [Data("caf\u{e9}".utf8): 205, Data("cafe\u{301}".utf8): 90]
+    layout.columns = columns
+    layout.persist(to: defaults)
+    precondition(MacWorkspaceLayout.load(from: defaults).columns == columns)
+    let older = Data(#"{"widths":{},"table":true}"#.utf8)
+    defaults.set(older, forKey: MacWorkspaceLayout.key)
+    precondition(MacWorkspaceLayout.load(from: defaults).table, "refused a layout without columns")
     defaults.set(Data([0xff]), forKey: MacWorkspaceLayout.key)
     precondition(MacWorkspaceLayout.load(from: defaults).widths.isEmpty)
-    var discarded: [Int] = []
-    precondition(
-      !MacReview.confirm(
-        [1, 2], allows: { $0 == 1 },
-        discard: {
-          discarded.append($0)
-          return true
-        }))
-    precondition(discarded.isEmpty)
-    precondition(
-      !MacReview.confirm(
-        [1, 2], allows: { _ in true },
-        discard: {
-          discarded.append($0)
-          return false
-        }))
-    precondition(discarded == [1])
+    var asked: [Int] = []
+    let cancelled = MacReview([1, 2, 3, 4]) { window in
+      asked.append(window)
+      return window == 1 ? .discard : window == 2 ? .save : .cancel
+    }
+    precondition(cancelled == nil && asked == [1, 2, 3])
+    let review = MacReview([1, 2, 3]) { $0 == 2 ? .discard : .save }
+    precondition(review?.saves == [1, 3] && review?.discards == [2])
 
     let document = "كلمات\r\n📄\n"
     precondition(tryPlain(Data(document.utf8)) == document)
@@ -67,6 +88,9 @@ struct WorkspaceRulesTests {
     precondition(MacDrop.inserting("x", into: draft, at: 2) == nil)
     precondition(MacDrop.inserting("x", into: draft, at: -1) == nil)
     precondition(MacDrop.inserting("x", into: draft, at: NSNotFound) == nil)
+    // Measured in an NSTextField with usesSingleLineMode: each break scalar becomes one space.
+    let breaks = "a\r\nb\u{2028}c\rd\u{0B}e\u{0C}f\u{85}g\u{2029}h\ti"
+    precondition(MacDrop.singleLine(breaks) == "a  b c d e f g h\ti")
 
     var deliveries = 0
     for editable in [true, false] {

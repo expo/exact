@@ -172,6 +172,43 @@ fn a_list_populated_and_revealed_in_one_turn_publishes_the_requested_row() {
 
 #[cfg(any(exact_host_appkit, target_os = "ios"))]
 #[test]
+fn a_reveal_starts_at_the_side_where_its_scroller_starts() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+
+    let plan = contract::compile(
+        r#"component App
+  action reveal
+    scrollIntoView("card", inline="start")
+    scrollIntoView("card", inline="end")
+    scrollIntoView("card", inline="center")
+    scrollIntoView("other", inline="start")
+  view
+    column
+      button "Reveal" press=reveal testId="reveal"
+      column direction="rtl"
+        scroll width=100 height=40 overflow-x="auto"
+          row direction="ltr" id="card" width=300 height=40
+      scroll width=100 height=40 overflow-x="auto" direction="ltr"
+        row direction="rtl" id="other" width=300 height=40
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    host.apply(&Op::Press("reveal"));
+    let mut sides = Vec::new();
+    for command in host.engine.take_host_commands() {
+        if let HostCommand::Reveal(_, RevealPosition::Align { inline, .. }) = command {
+            sides.push(inline);
+        }
+    }
+    assert_eq!(sides, [2, 0, 1, 0]);
+}
+
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
+#[test]
 fn select_text_targets_the_newly_presented_field_and_then_the_unchanged_field() {
     use super::*;
     use crate::failure_tests::{Host, Op};
@@ -339,6 +376,7 @@ fn ordered_range_replacement_resolves_the_newly_mounted_editor() {
                 generation: host.scene.item(id).unwrap().node.generation,
                 revision: host.scene.header.revision,
                 mode: RangeMode::None,
+                ticket: 0,
             }),
         ),
         HostCommand::ReplaceText(
@@ -404,31 +442,31 @@ fn keyboard_policy_reads_the_plan_once_including_an_absent_declaration() {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
-fn selection_only_accepts_the_current_editor_and_measured_range() {
+fn selection_only_accepts_the_current_editor() {
     use super::*;
     use crate::failure_tests::{Host, Op};
-    use HostCommand::{RemoveAllRanges, ReplaceText, TextRange};
+    use HostCommand::{Format, RemoveAllRanges, ReplaceText, TextRange};
     let plan = contract::compile(
         r#"component App:
-  state width = 0
+  state reports = 0
   action report(e: InputEvent):
-    width = rangeFrame("draft", e.selectionStart, e.selectionEnd).width
-  action inspect:
-    width = rangeFrame("draft", 1, 3).width
+    reports = reports + e.selectionEnd
   action select:
     setSelectionRange("draft", 1, 3, "backward")
     setRangeText("draft", "é", 1, 3, "select")
     setRangeText("draft", "", -1, 2)
     setSelectionRange("draft", -1, 2)
     setRangeText("draft", "x", 4294967297.9, 4294967299)
+    format("draft", "bold")
+    format("draft", "link", "/plan")
+    format("absent", "bold")
     removeAllRanges()
   view:
     column:
       input id="draft" testId="draft" value="a🌊" aria-label="Draft" selectionchange=report
       input id="other" testId="other" value="ab" aria-label="Other"
       button "Select" testId="select" press=select
-      button "Inspect" testId="inspect" press=inspect
-      text width
+      text reports
 "#,
     )
     .unwrap();
@@ -444,7 +482,7 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     host.apply(&Op::Press("select"));
     let _ = host.apply(&Op::Take);
     let cmds = host.engine.take_host_commands();
-    let [TextRange(n, a), ReplaceText(_, b), TextRange(_, selection), ReplaceText(_, replacement), RemoveAllRanges] =
+    let [TextRange(n, a), ReplaceText(_, b), TextRange(_, selection), ReplaceText(_, replacement), Format(bold, words), Format(_, link), Format(0, absent), RemoveAllRanges] =
         &cmds[..]
     else {
         panic!("unexpected command order {cmds:?}");
@@ -457,12 +495,18 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     assert_eq!(b.text, "é");
     assert_eq!(selection.offsets, [u32::MAX, 2]);
     assert_eq!(replacement.range, Some([1, 3]));
+    assert_eq!(
+        (*bold, words[0].as_str(), words[1].as_str()),
+        (node, "bold", "")
+    );
+    assert_eq!(link[..], ["link", "/plan"]);
+    assert_eq!(absent[0], "bold");
     let send = |host: &mut Host, target, request| {
         let event = Event::Native {
             target,
             kind: exact_scene::NativeEvent::SelectionChange,
             request,
-            value: "1 3 backward change 4 2 12 18 3 20 8 18\na🌊".into(),
+            value: "1 3 backward change\na🌊".into(),
         };
         assert_eq!(host.engine.post(event), Verdict::Queued);
         host.engine.run()
@@ -474,22 +518,22 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
                 generation: target.generation + 1,
                 ..target
             },
-            1
+            1,
         ),
         Verdict::Dropped
     );
     assert_eq!(send(&mut host, target, 3), Verdict::Accepted);
-    let width = |host: &Host| {
+    let reports = |host: &Host| {
         host.engine
             .session
             .as_ref()
             .unwrap()
-            .slot_by_name("width")
+            .slot_by_name("reports")
             .cloned()
     };
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
+    assert_eq!(reports(&host), Some(exact_plan::Value::Number(3.)));
     assert_eq!(send(&mut host, target, 2), Verdict::Dropped);
-    // An unfocused field reports saved offsets without any glyphs.
+    // Another field shares the order of the reports.
     let other = host.node("other");
     let saved = Event::Native {
         target: Target::new(
@@ -503,10 +547,12 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     };
     assert_eq!(host.engine.post(saved), Verdict::Queued);
     assert_eq!(host.engine.run(), Verdict::Accepted);
-    assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
+    assert_eq!(send(&mut host, target, 4), Verdict::Dropped);
     host.apply(&Op::Present);
-    assert_eq!(send(&mut host, target, 5), Verdict::Dropped);
+    // An older scene's report still names the same text.
+    assert!(host.scene.header.revision > target.revision);
+    assert_eq!(send(&mut host, target, 5), Verdict::Accepted);
+    assert_eq!(reports(&host), Some(exact_plan::Value::Number(6.)));
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -576,6 +622,150 @@ fn selection_replacement_publishes_the_final_input_once() {
     );
 }
 
+#[cfg(all(exact_native, exact_host_appkit, exact_selection_events))]
+#[test]
+fn multiline_edits_follow_the_mount_across_scene_changes() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state draft = ""
+  state seen = ""
+  state locked = false
+  action edit(value: string, e: InputEvent):
+    if value != "no":
+      draft = value
+    let data = match e.data { case some(s) => s, case none => "-" }
+    seen = seen + `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`
+  action moved(e: InputEvent):
+    seen = seen + `move[${e.value}]${e.selectionStart}-${e.selectionEnd};`
+  action lock:
+    locked = true
+  view:
+    column:
+      textarea testId="draft" value=draft input=edit selectionchange=moved readonly=locked aria-label="Draft"
+      input testId="password" type="password" input=edit aria-label="Secret"
+      button "Lock" press=lock testId="lock"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let target = |host: &mut Host, name: &str| {
+        let node = host.node(name);
+        Target {
+            node,
+            generation: host.scene.item(node).unwrap().node.generation,
+            revision: host.scene.header.revision,
+        }
+    };
+    let draft = target(&mut host, "draft");
+    let password = target(&mut host, "password");
+    let send = |host: &mut Host, target, value: &str| {
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::RangeReplacement,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        host.engine.run()
+    };
+    let first = "insertFromPaste\n4\n🌊2 2 none measure\n🌊";
+    assert_eq!(send(&mut host, password, first), Verdict::Dropped);
+    let mut retired = draft;
+    retired.generation += 1;
+    assert_eq!(send(&mut host, retired, first), Verdict::Dropped);
+    let mut future = draft;
+    future.revision += 1;
+    assert_eq!(send(&mut host, future, first), Verdict::Dropped);
+    for bad in [
+        "\n1\na1 1 none measure\na",
+        "insertText\n4\n🌊1 1 none measure\n🌊",
+        "insertText\n=5\n2 2 none measure\n🌊",
+    ] {
+        assert_eq!(send(&mut host, draft, bad), Verdict::AppRefused);
+    }
+    // The size alone names the inserted text that ends the range.
+    let held = "insertFromPaste\n=4\n2 2 none measure\n🌊";
+    assert_eq!(send(&mut host, draft, held), Verdict::Accepted);
+    host.apply(&Op::Present);
+    assert!(host.scene.header.revision > draft.revision);
+    let deletion = "deleteContentBackward\n0\n0 0 none measure\n";
+    assert_eq!(send(&mut host, draft, deletion), Verdict::Accepted);
+    host.apply(&Op::Present);
+    let refused = "insertText\n2\nno2 2 none measure\nno";
+    assert_eq!(send(&mut host, draft, refused), Verdict::Accepted);
+    host.apply(&Op::Present);
+    assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
+    assert_eq!(send(&mut host, draft, first), Verdict::Dropped);
+    let session = host.engine.session.as_ref().unwrap();
+    assert_eq!(
+        session.slot(exact_plan::SlotsId(0)),
+        Some(&exact_plan::Value::str(""))
+    );
+    assert_eq!(
+        session.slot(exact_plan::SlotsId(1)),
+        Some(&exact_plan::Value::str(
+            "insertFromPaste[🌊]2-2;move[🌊]2-2;deleteContentBackward[-]0-0;move[]0-0;insertText[no]2-2;"
+        ))
+    );
+}
+
+/// The replacement can be sent before the lock reaches the screen.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_replacement_for_a_field_that_became_read_only_is_dropped() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "kept"
+  state locked = false
+  action edit(value: string):
+    draft = value
+  action lock:
+    locked = true
+  view:
+    column:
+      input testId="draft" value=draft readonly=locked input=edit aria-label="Draft"
+      button "Lock" press=lock testId="lock"
+"#,
+    )
+    .unwrap();
+    for (lock, verdict, draft) in [
+        (false, Verdict::Accepted, "late"),
+        (true, Verdict::Dropped, "kept"),
+    ] {
+        let mut host = Host::new(&plan);
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        let node = host.node("draft");
+        let target = Target {
+            node,
+            generation: host.scene.item(node).unwrap().node.generation,
+            revision: host.scene.header.revision,
+        };
+        if lock {
+            assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
+        }
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::RangeReplacement,
+            request: 1,
+            value: "4\nkept1 3 none measure\nlate".into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict);
+        let session = host.engine.session.as_ref().unwrap();
+        assert_eq!(
+            session.slot(exact_plan::SlotsId(0)),
+            Some(&exact_plan::Value::str(draft))
+        );
+    }
+}
+
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
 fn change_only_text_uses_the_commit_handlers_arity() {
@@ -616,6 +806,92 @@ fn change_only_text_uses_the_commit_handlers_arity() {
         session.slot(exact_plan::SlotsId(0)),
         Some(&exact_plan::Value::str("scalarrecord"))
     );
+}
+
+/// A covered screen stays mounted, and can hold the id that the screen over it uses.
+#[test]
+fn a_command_reaches_the_element_on_the_open_screen() {
+    use super::failure_tests::{Host, Op};
+    use crate::HostCommand;
+    use exact_engine_api::Engine;
+
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/"
+    item "/i/:id"
+  notfound
+component App
+  action deeper
+    nav = push(nav, path("item", "1"))
+  action find
+    focus("boat")
+  action seek(id: string)
+    scrollIntoView(id)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          button "Boat" id="boat"
+          if e.name == "home"
+            button "Keel" id="keel"
+      for id in ["boat", "keel", "mast"] key=id
+        button "Seek" press=seek(id) testId=`seek-${id}`
+      button "Deeper" press=deeper testId="deeper"
+      button "Find" press=find testId="find"
+"#,
+    )
+    .unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    while h.apply(&Op::Present).starts_with("taken") {}
+    h.apply(&Op::Press("deeper"));
+    while h.apply(&Op::Present).starts_with("taken") {}
+    h.apply(&Op::Press("find"));
+    let commands = h.engine.take_host_commands();
+    let [HostCommand::Focus(mut node)] = commands[..] else {
+        panic!("{commands:?}");
+    };
+    let entries = h.scene.entries();
+    while !entries.iter().any(|(entry, ..)| entry.node == node) {
+        node = h.scene.parent(node).unwrap();
+    }
+    assert_eq!(node, entries.last().unwrap().0.node);
+
+    // The covered boat does not compete for the picture either.
+    let share = HostCommand::Share(Some(Box::new(crate::ShareRequest {
+        origin: None,
+        title: String::new(),
+        text: "boat".into(),
+        url: None,
+        pictures: vec!["boat".into()],
+        paths: vec![],
+        html: String::new(),
+        preview: None,
+    })));
+    h.engine.window.pending_host_commands.push(share);
+    let commands = h.engine.take_host_commands();
+    assert!(
+        matches!(commands[..], [HostCommand::Share(Some(_))]),
+        "{commands:?}"
+    );
+
+    // The open screen has no keel and no screen has a mast.
+    let reveals = cfg!(any(
+        exact_host_appkit,
+        exact_list_reveals,
+        target_os = "ios"
+    ));
+    for (press, missed) in [
+        ("seek-boat", None),
+        ("seek-keel", Some("keel")),
+        ("seek-mast", Some("mast")),
+    ] {
+        h.apply(&Op::Press(press));
+        h.engine.take_host_commands();
+        let missed = missed.filter(|_| reveals).map(String::from);
+        assert_eq!(h.engine.take_missed_reveal(), missed, "{press}");
+    }
 }
 
 /// A collapsing title repeats its report with the entire stack still mounted.
@@ -750,7 +1026,8 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
           row height=48:
             button "Details"
             button "Details"
-      list listStyle="none" virtualized=true estimated-item-height=48 width=320 height=160 testId="feed":
+      text "Answers" id="answers-title" role="heading" aria-level=2 testId="heading"
+      list aria-labelledby="answers-title" virtualized=true listStyle="none" estimated-item-height=48 width=320 height=160 testId="feed":
         for i in range(count) key=i:
           row height=48:
             button "Details"
@@ -766,14 +1043,15 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
     let anchor = host.engine.list_anchor(original).unwrap();
     assert_eq!(
         host.engine.resolve_list_anchor(&anchor),
-        Some((original, None))
+        Some(ListDestination::Control(original))
     );
     host.apply(&Op::Scroll("feed"));
     host.apply(&Op::Present);
     let list = host.node("feed");
-    let (owner, top) = host.engine.resolve_list_anchor(&anchor).unwrap();
-    assert_eq!(owner.node, list);
-    assert_eq!(top, Some(48.));
+    let Some(ListDestination::Reveal(owner, top)) = host.engine.resolve_list_anchor(&anchor) else {
+        panic!("the original item still has a position in the list");
+    };
+    assert_eq!((owner.node, top), (list, 48.));
     host.engine.post(Event::Scroll {
         node: list,
         motion: ScrollMotion::Start,
@@ -790,10 +1068,112 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
     assert_ne!((button, generation), (current, remount.generation));
     assert_eq!(
         host.engine.resolve_list_anchor(&anchor),
-        Some((remount, None))
+        Some(ListDestination::Control(remount))
     );
     assert!(host.engine.list_anchor(original).is_none());
+    let node = host.node("remove");
+    assert_eq!(host.engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(
+        host.engine.resolve_list_anchor(&anchor),
+        Some(ListDestination::Pending)
+    );
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    assert_eq!(
+        host.engine.resolve_list_anchor(&anchor),
+        Some(ListDestination::Pending)
+    );
+    host.apply(&Op::Take);
+    host.apply(&Op::StaleReceipt);
+    assert!(host.engine.resolve_list_anchor(&anchor).is_none());
+    host.apply(&Op::Present);
+    let heading = host.node("heading");
+    let target = Target::new(
+        host.scene.header.revision,
+        heading,
+        host.scene.item(heading).unwrap().node.generation,
+    );
+    assert_eq!(
+        host.engine.resolve_list_anchor(&anchor),
+        Some(ListDestination::Heading(target))
+    );
+}
+
+#[test]
+fn sheet_return_requires_deletion_and_one_current_naming_heading() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+
+    let plan = contract::compile(
+        r#"component App:
+  state title = "old"
+  state details = true
+  state answers: string[] = ["first", "second"]
+  action hide:
+    details = false
+  action remove:
+    title = "current"
+    answers = ["first"]
+  action name(value: string):
+    title = value
+  view:
+    column:
+      input value=title input=name aria-label="Heading ID" testId="name"
+      button "Hide" press=hide testId="hide"
+      button "Remove" press=remove testId="remove"
+      text "Covered" id="old" role="heading" display="none"
+      text "Old" id="old" role="heading" testId="old-heading"
+      text "Hidden" id="current" role="heading" aria-hidden=true
+      text "Answers" id="current" role="heading" aria-level=2 testId="heading"
+      text "Answers" id="caption"
+      column aria-hidden=true:
+        text "Hidden" id="hidden" role="heading"
+      text "First" id="duplicate" role="heading"
+      text "Second" id="duplicate" role="heading"
+      list aria-labelledby=title virtualized=true estimated-item-height=48 height=160:
+        for id in answers key=id:
+          row height=48:
+            text id
+            if details:
+              button "Details" testId=id
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let mut opener = |id| {
+        let node = host.node(id);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        host.engine
+            .list_anchor(Target::new(host.scene.header.revision, node, generation))
+            .unwrap()
+    };
+    let first = opener("first");
+    let second = opener("second");
+    host.apply(&Op::Press("hide"));
+    host.apply(&Op::Present);
+    assert!(host.engine.resolve_list_anchor(&second).is_none());
     host.apply(&Op::Press("remove"));
     host.apply(&Op::Present);
-    assert!(host.engine.resolve_list_anchor(&anchor).is_none());
+    assert!(host.engine.resolve_list_anchor(&first).is_none());
+    let heading = |host: &Host| match host.engine.resolve_list_anchor(&second) {
+        Some(ListDestination::Heading(target)) => target.node,
+        other => panic!("expected the visible naming heading, got {other:?}"),
+    };
+    assert_eq!(heading(&host), host.node("heading"));
+    for id in [
+        "",
+        "missing",
+        "old current",
+        "caption",
+        "duplicate",
+        "hidden",
+    ] {
+        host.apply(&Op::Type("name", id.into()));
+        host.apply(&Op::Present);
+        assert!(host.engine.resolve_list_anchor(&second).is_none(), "{id}");
+    }
+    host.apply(&Op::Type("name", " old ".into()));
+    host.apply(&Op::Present);
+    assert_eq!(heading(&host), host.node("old-heading"));
 }

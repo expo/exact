@@ -487,6 +487,25 @@ impl GestureArena {
         Ok(id)
     }
 
+    pub(super) fn pan_translation(&self, id: GestureId) -> [f64; 2] {
+        match self.recognizers[&id].current_payload(self.now()) {
+            GesturePayload::Pan { translation, .. } => translation,
+            _ => unreachable!("a swipe uses a pan recognizer"),
+        }
+    }
+
+    #[cfg(exact_mac_swipes)]
+    pub(super) fn initial_swipe_travel(&self, id: GestureId) -> [f64; 2] {
+        match &self.recognizers[&id].spec_state {
+            SpecState::Pan {
+                down_centroid: Some(from),
+                cur_centroid: to,
+                ..
+            } => [to[0] - from[0], to[1] - from[1]],
+            _ => [0.0; 2],
+        }
+    }
+
     pub(super) fn pinch_anchor(&self, id: GestureId) -> Option<[f64; 2]> {
         match &self.recognizers.get(&id)?.spec_state {
             SpecState::Pinch { anchor, .. } => anchor.map(|(_, focal)| focal),
@@ -731,6 +750,23 @@ impl GestureArena {
             .is_some_and(|r| r.state.is_active())
     }
 
+    /// Whether a contact that is down belongs to recognizer `id`, which may still wait to begin.
+    pub(super) fn holds_contact(&self, id: GestureId) -> bool {
+        self.recognizers.get(&id).is_some_and(|r| {
+            let live = |key: &ContactKey| self.contacts.values().any(|c| c.key == *key);
+            r.bound.iter().any(live)
+        })
+    }
+
+    /// Whether no recognizer on `node` can still begin for the present contacts.
+    pub fn node_failed(&self, node: u64) -> bool {
+        self.by_node.get(&node).is_some_and(|ids| {
+            ids.iter()
+                .filter_map(|id| self.recognizers.get(id))
+                .all(|r| r.state == RecState::Failed)
+        })
+    }
+
     /// Current timestamp of the arena in seconds.
     pub fn now(&self) -> f64 {
         self.last_time_s
@@ -946,10 +982,12 @@ fn touch_action_for_spec(spec: &GestureSpec, scroll: ScrollPolicy) -> TouchActio
             }
             | GestureSpec::Pinch { .. }
             | GestureSpec::Rotate { .. } => TouchAction::NONE,
-            GestureSpec::Pan { .. } => TouchAction::from_bits(TouchAction::PINCH_ZOOM),
-            GestureSpec::Tap { required_taps, .. } if *required_taps >= 2 => {
-                TouchAction::MANIPULATION
-            }
+            // No pan bit survives `BlockScroll` (LLP 1215.000 D3), so a
+            // double tap keeps only pinch zoom, never `manipulation`.
+            GestureSpec::Pan { .. }
+            | GestureSpec::Tap {
+                required_taps: 2.., ..
+            } => TouchAction::from_bits(TouchAction::PINCH_ZOOM),
             _ => TouchAction::NONE,
         },
         ScrollPolicy::DirectionalLock | ScrollPolicy::HandoffScroll => match spec {

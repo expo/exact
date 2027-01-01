@@ -222,7 +222,7 @@ fn written(name: &Name) -> String {
     }
 }
 
-const SWIPE_FIX: &str = "(docs/recipes/list-rows.md)";
+const SWIPE_FIX: &str = "(`contract vocab list-rows`)";
 
 /// `lower-swipe-wiring` (LLP 1116.010 D5): a row's `scroll swipeContent=… swipeLeading=…
 /// swipeTrailing=…` whose names do not meet the elements inside it. iOS builds UIKit's
@@ -355,11 +355,14 @@ pub(super) fn navigation_keys(
     fresh: bool,
     out: &mut Vec<LowerError>,
 ) {
-    let Some(root_key) = attr(root, "navigationKey").filter(|_| fresh) else {
+    // Lowering replaces a root key that is the compiler's, as an `outlet`'s can be.
+    let Some(root_key) = attr(root, "navigationKey").filter(|k| fresh && k.written) else {
         return;
     };
     let mut routes = Vec::new();
     route_keys(children, &mut routes);
+    // Lowering replaces the keys that an `outlet` takes over.
+    routes.retain(|r| r.written || !matches!(key_of(&r.value), Key::Literal(_)));
     // The not-found screen the compiler writes for an app that declares none sits at the
     // `routes` line, keyed by its entry's id: no author wrote it.
     routes.retain(|r| Some(r.span) != declared);
@@ -371,7 +374,7 @@ pub(super) fn navigation_keys(
             }) {
                 out.push(LowerError {
                     id: "lower-navigation-key",
-                    message: format!("the navigation root's `navigationKey` is the literal \"{root_literal}\", but its routes are keyed by their entry's id (`${{{entry}}}`): the root names the route to show, so a key that never changes never names a pushed one, and a push shows nothing. Key the root by the visit on top, `navigationKey=`${{top(nav).id}}``, and every route `navigationKey=`${{{entry}}}`` (docs/recipes/navigation-stack.md)"),
+                    message: format!("the navigation root's `navigationKey` is the literal \"{root_literal}\", but a route uses its visit ID (`${{{entry}}}`). A push leaves the root pointing to the same screen. Set navigationKey=`${{top(nav).id}}` on the root and navigationKey=`${{{entry}}}` on each route. See https://exact.expo.dev/docs/recipes/navigation-stack"),
                     span: root_key.span,
                 });
             }
@@ -384,7 +387,7 @@ pub(super) fn navigation_keys(
                     }
                     out.push(LowerError {
                         id: "lower-navigation-key",
-                        message: format!("this route's `navigationKey` is the literal \"{l}\", but the navigation root's is `${{top(nav).id}}`, the id of the visit on top (\"0\" at the stack's root): the root never names this route, so it is never the selected one (on iOS the screen has no native bar, and `logs` says `navigationKey \"0\" matches no route`). Key every route `navigationKey=`${{e.id}}``, or give the root an expression that names this key while the route is on top (the `rest` pattern's) (docs/agent-pitfalls.md)"),
+                        message: format!("this route's `navigationKey` is the literal \"{l}\", but the root selects a numeric visit ID with `${{top(nav).id}}`. The route never matches. On iOS the first screen can lose its bar and log `navigationKey \"0\" matches no route`. Key every route with its visit ID, as in navigationKey=`${{e.id}}`, or make the root select \"{l}\" while this route is on top. See https://exact.expo.dev/docs/reference/pitfalls/native-presentation-and-navigation-ios"),
                         span: route.span,
                     });
                 }
@@ -420,7 +423,7 @@ pub(super) fn navigation_split(
     };
     out.push(LowerError {
         id: "lower-navigation-split",
-        message: format!("`navigationSplit` is on {on} (this `{tag}`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or \"none\" (docs/recipes/navigation-stack.md)"),
+        message: format!("`navigationSplit` is on {on} (this `{tag}`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or \"none\" (`contract vocab navigation-stack`)"),
         span: a.span,
     });
 }
@@ -448,11 +451,11 @@ pub(super) fn image_source(positional: Option<&Expr>, fresh: bool, out: &mut Vec
     }
     let repair = match exact_kernel_style::generated::symbol_role(source) {
         Some(role) => format!("this word is a symbol: write `symbol:{role}`"),
-        None => "a symbol is written `symbol:<role>` (docs/recipes/symbols.md lists the roles), a file with its extension and path".to_string(),
+        None => "a symbol is written `symbol:<role>` (`contract vocab symbols` lists the roles), a file with its extension and path".to_string(),
     };
     out.push(LowerError {
         id: "lower-image-source",
-        message: format!("the image source \"{source}\" is neither a symbol nor a file, so nothing is drawn where it goes; {repair} (docs/recipes/symbols.md)"),
+        message: format!("the image source \"{source}\" is neither a symbol nor a file, so nothing is drawn where it goes; {repair} (`contract vocab symbols`)"),
         span: *span,
     });
 }

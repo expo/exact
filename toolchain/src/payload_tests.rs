@@ -76,12 +76,27 @@ fn seeded_windows_android_builder_requires_a_native_host_and_recipe() {
     )
     .unwrap();
     pack().unwrap();
+    for name in ["counter", "card", "editor"] {
+        let variant = stage.join(name);
+        fs::create_dir_all(variant.join("unstripped")).unwrap();
+        fs::copy(&library, variant.join("unstripped/libexact_android.so")).unwrap();
+        fs::copy(stage.join("unsigned.apk"), variant.join("unsigned.apk")).unwrap();
+        assert!(pack().is_err());
+        fs::create_dir(variant.join("dex")).unwrap();
+        fs::write(variant.join("dex/classes.dex"), b"dex").unwrap();
+        pack().unwrap();
+    }
     fs::write(library, b"invalid").unwrap();
     assert!(pack().is_err());
 }
 
 #[test]
 fn seeded_windows_pack_requires_verified_exe_entries() {
+    windows_pack("x86_64-pc-windows-msvc", 0x8664, 0xaa64);
+    windows_pack("aarch64-pc-windows-msvc", 0xaa64, 0x8664);
+}
+
+fn windows_pack(target: &str, machine: u16, other: u16) {
     let tmp = tempfile::tempdir().unwrap();
     let stage = tmp.path().join("stage");
     fs::create_dir_all(stage.join("bin")).unwrap();
@@ -89,12 +104,13 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
         directory: stage.clone(),
         origin: tmp.path().join("origin"),
         commit: "b".repeat(40),
-        target: "x86_64-pc-windows-msvc".into(),
+        target: target.into(),
     };
     let mut pe = [0u8; 1024];
     pe[..2].copy_from_slice(b"MZ");
     pe[60] = 64;
-    pe[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+    pe[64..68].copy_from_slice(b"PE\0\0");
+    pe[68..70].copy_from_slice(&machine.to_le_bytes());
     pe[70..72].copy_from_slice(&1u16.to_le_bytes()); // One section.
     pe[84..86].copy_from_slice(&112u16.to_le_bytes()); // PE32+ header without data directories.
     pe[86] = 2; // IMAGE_FILE_EXECUTABLE_IMAGE
@@ -112,6 +128,7 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
     for (component, entry) in [
         (Component::Core, "bin/exact.exe"),
         (Component::Javascript, "bin/bun.exe"),
+        (Component::Typescript, "lib/tsc.exe"),
         (Component::ManagedRust, "rust/bin/rustc.exe"),
         (Component::WebBake, "libexec/exact-web-bake.exe"),
     ] {
@@ -120,10 +137,21 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file.with_file_name("runtime.dll"), dll).unwrap();
         fs::write(&file, pe).unwrap();
+        if component == Component::Typescript {
+            for name in ["lib/lib.es2020.d.ts", "lib/lib.dom.d.ts"] {
+                fs::write(stage.join(name), "library").unwrap();
+            }
+            assert_eq!(pack().unwrap_err().code, "toolchain.manifest-mismatch");
+            let bundler = stage.join("bin/esbuild.exe");
+            fs::create_dir_all(bundler.parent().unwrap()).unwrap();
+            fs::write(&bundler, dll).unwrap();
+            assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+            fs::write(bundler, pe).unwrap();
+        }
         if component == Component::ManagedRust {
             for command in [
                 file.with_file_name("cargo.exe"),
-                stage.join("rust/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"),
+                stage.join(format!("rust/lib/rustlib/{target}/bin/rust-lld.exe")),
             ] {
                 fs::create_dir_all(command.parent().unwrap()).unwrap();
                 fs::write(&command, dll).unwrap();
@@ -136,6 +164,14 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
             let plan = stage.join("lib/wasm32-unknown-unknown/libexact_plan.rlib");
             fs::create_dir_all(plan.parent().unwrap()).unwrap();
             fs::write(plan, b"target library").unwrap();
+        }
+        if matches!(component, Component::Core | Component::Javascript) {
+            let runtime = file.with_file_name("runtime.dll");
+            let mut wrong = dll;
+            wrong[68..70].copy_from_slice(&other.to_le_bytes());
+            fs::write(&runtime, wrong).unwrap();
+            assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+            fs::write(runtime, dll).unwrap();
         }
         let packed = pack().expect("Windows pack");
         let archive = fs::read(request.origin.join(format!("{}.tar.gz", packed.hash))).unwrap();
@@ -165,7 +201,7 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
             fs::write(&file, invalid).unwrap();
             assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
         }
-        for (at, word) in [(68, 0xaa64u16), (86, 0), (88, 0x10b), (104, 0), (196, 1)] {
+        for (at, word) in [(68, other), (86, 0), (88, 0x10b), (104, 0), (196, 1)] {
             let mut wrong = pe;
             wrong[at..at + 2].copy_from_slice(&word.to_le_bytes());
             fs::write(&file, wrong).unwrap();
@@ -931,6 +967,17 @@ fn seeded_ios_module_kit_checks_inventory_and_target_without_replacing_the_host(
         });
         fs::write(&manifest, listed.to_string()).unwrap();
         verify().expect("complete SDK kit and host");
+        let preview = "ExactPreviewHost.o";
+        replace(preview, &good);
+        if part == Component::IosSimHost {
+            verify().expect("the Simulator kit can include a preview host");
+            replace(preview, &object(other, false));
+            refuse("a device preview object in the Simulator kit");
+        } else {
+            refuse("a preview object in the device kit");
+        }
+        fs::remove_file(kit.join(preview)).unwrap();
+        fs::write(&index, record.to_string()).unwrap();
         // Device Rust archives can target iOS 10.0 with LC_VERSION_MIN_IPHONEOS.
         let mut legacy = good[..48].to_vec();
         for (offset, value) in [(20, 16u32), (32, 0x25), (36, 16), (40, 10 << 16)] {

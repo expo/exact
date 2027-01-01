@@ -48,8 +48,8 @@ struct Resources {
     views: BTreeMap<u32, wgpu::TextureView>,
     samplers: BTreeMap<u32, wgpu::Sampler>,
     shaders: BTreeMap<u32, wgpu::ShaderModule>,
-    layouts: BTreeMap<u32, wgpu::BindGroupLayout>,
-    groups: BTreeMap<u32, wgpu::BindGroup>,
+    layouts: BTreeMap<u32, (wgpu::BindGroupLayout, usize)>,
+    groups: BTreeMap<u32, (wgpu::BindGroup, Box<[u32]>)>,
     pipeline_layouts: BTreeMap<u32, wgpu::PipelineLayout>,
     pipelines: BTreeMap<u32, wgpu::RenderPipeline>,
     compute_pipelines: BTreeMap<u32, wgpu::ComputePipeline>,
@@ -59,6 +59,19 @@ struct Resources {
 pub struct WgpuShaderSource {
     pub wgsl: String,
     pub reflection: ShaderReflection,
+}
+
+const EXTENDED_STORAGE_FORMATS: [Format; 2] = [Format::R8Unorm, Format::Rg16Float];
+
+fn check_storage_recovery(previous: [bool; 2], next: [bool; 2]) -> Result<(), String> {
+    for (i, format) in EXTENDED_STORAGE_FORMATS.iter().enumerate() {
+        if previous[i] && !next[i] {
+            return Err(format!(
+                "recovered device lacks {format:?} storage writes; fix: retry recovery or open a new session"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Executes validated frames; poll uses PollType::Poll and never waits for GPU completion.
@@ -71,6 +84,7 @@ pub struct WgpuDevice {
     raw: wgpu::Device,
     queue: wgpu::Queue,
     adapter: wgpu::AdapterInfo,
+    extended_storage: [bool; 2],
     table: ResourceTable,
     #[cfg(not(target_arch = "wasm32"))]
     shader_sources: Option<BTreeMap<ShaderKey, String>>,
@@ -84,6 +98,9 @@ pub struct WgpuDevice {
     waiting: VecDeque<(SubmissionId, Frame)>,
     current: SubmissionId,
     uploads: UploadBelt,
+    timestamps: Vec<execute::FrameTimestamps>,
+    #[cfg(not(target_arch = "wasm32"))]
+    completed_timestamp: Option<u64>,
     #[cfg(test)]
     defer_scopes: bool,
     #[cfg(test)]
@@ -135,6 +152,16 @@ impl WgpuDevice {
     pub async fn new(requested: Capabilities) -> Result<Self, String> {
         Self::on(wgpu::Instance::default(), None, requested, false).await
     }
+    /// Query before selecting the shader and its matching storage texture.
+    pub fn supports_storage_write(&self, format: Format) -> bool {
+        match format {
+            Format::R8Unorm => self.extended_storage[0],
+            Format::Rg16Float => self.extended_storage[1],
+            Format::Rgba8Unorm | Format::Rgba16Float | Format::R32Uint | Format::R32Float => true,
+            _ => false,
+        }
+    }
+
     /// Opens the offscreen comparison executor with the experimental wire choices enabled.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn new_native_comparison(requested: Capabilities) -> Result<Self, String> {
@@ -162,6 +189,34 @@ impl WgpuDevice {
         };
         #[cfg(target_arch = "wasm32")]
         let features = convert::features(requested, adapter.features())?;
+        // A shader may force its depth test early only where the device was made with this.
+        let features = features | (adapter.features() & wgpu::Features::SHADER_EARLY_DEPTH_TEST);
+        // wgpu's browser backend cannot request tier-one texture formats yet.
+        #[cfg(target_arch = "wasm32")]
+        let extended_storage = [false; 2];
+        #[cfg(not(target_arch = "wasm32"))]
+        let (features, extended_storage) = {
+            let extra = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+            let supported = EXTENDED_STORAGE_FORMATS.map(|format| {
+                if !adapter.features().contains(extra) {
+                    return false;
+                }
+                let info = adapter.get_texture_format_features(convert::format(format));
+                info.allowed_usages
+                    .contains(wgpu::TextureUsages::STORAGE_BINDING)
+                    && info
+                        .flags
+                        .contains(wgpu::TextureFormatFeatureFlags::STORAGE_WRITE_ONLY)
+            });
+            (
+                if supported.contains(&true) {
+                    features | extra
+                } else {
+                    features
+                },
+                supported,
+            )
+        };
         let (raw, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: features,
@@ -177,6 +232,63 @@ impl WgpuDevice {
             })
             .await
             .map_err(|e| format!("device request refused; fix: lower requirements: {e}"))?;
+        Self::initialize(
+            instance,
+            adapter,
+            (raw, queue),
+            requested,
+            extended_storage,
+            _native_comparison,
+        )
+        .await
+    }
+
+    /// Run baseline frames on a desktop device the caller created. Supply the
+    /// instance and adapter that made it. The caller keeps a clone for composition
+    /// and presentation and delegates device loss and uncaptured errors to poll().
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub async fn from_device(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        raw: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Result<Self, String> {
+        if raw.adapter_info() != adapter.get_info() {
+            return Err(
+                "device and adapter differ; supply the adapter that made the device".into(),
+            );
+        }
+        if raw.queue() != queue {
+            return Err("supply the queue that came with the device".into());
+        }
+        Self::initialize(
+            instance,
+            adapter,
+            (raw, queue),
+            Capabilities::default(),
+            [false; 2],
+            false,
+        )
+        .await
+    }
+
+    /// Sample the last presented picture on the same queue before the next submission.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn presented_view(&self) -> Option<wgpu::TextureView> {
+        let (texture, desc) = self.resources.textures.get(&self.presented?.index)?;
+        desc.usage
+            .contains(TextureUsage::TEXTURE_BINDING)
+            .then(|| texture.create_view(&Default::default()))
+    }
+
+    async fn initialize(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        (raw, queue): (wgpu::Device, wgpu::Queue),
+        requested: Capabilities,
+        extended_storage: [bool; 2],
+        _native_comparison: bool,
+    ) -> Result<Self, String> {
         let (raw_tx, rx) = mpsc::channel();
         let unread = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let tx = ReplySender {
@@ -190,6 +302,7 @@ impl WgpuDevice {
             raw,
             queue,
             adapter: adapter.get_info(),
+            extended_storage,
             table: ResourceTable::new(1, requested),
             #[cfg(not(target_arch = "wasm32"))]
             shader_sources: _native_comparison.then(BTreeMap::new),
@@ -203,6 +316,9 @@ impl WgpuDevice {
             waiting: VecDeque::new(),
             current: SubmissionId(0),
             uploads: UploadBelt::new(),
+            timestamps: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            completed_timestamp: None,
             #[cfg(test)]
             defer_scopes: false,
             #[cfg(test)]
@@ -251,6 +367,9 @@ impl WgpuDevice {
         let identity = out.adapter_identity();
         out.table = out.table.with_adapter(identity);
         out.callbacks();
+        if requested.has(Capability::TimestampQueries) {
+            out.reserve_timestamps().await?;
+        }
         Ok(out)
     }
     /// Registers source and reflection together for subsequent baked shader commands.
@@ -310,7 +429,7 @@ impl WgpuDevice {
     pub fn staging_allocations(&self) -> u64 {
         self.uploads.stats.allocations
     }
-    /// Development-only count of command encoders submitted for render and compute passes.
+    /// Development-only count of command encoders submitted.
     #[cfg(debug_assertions)]
     pub fn pass_submits(&self) -> u64 {
         self.pass_submits
@@ -320,19 +439,14 @@ impl WgpuDevice {
     pub fn parallel_pipeline_batches(&self) -> u64 {
         self.parallel_pipeline_batches
     }
-    /// Development-only count of command encoders created for buffer uploads.
-    #[cfg(debug_assertions)]
-    pub fn upload_encoders(&self) -> u64 {
-        self.uploads.stats.encoders
-    }
-    /// Development-only count of queue submissions made for buffer uploads.
+    /// Development-only count of queue submissions that carry buffer uploads.
     #[cfg(debug_assertions)]
     pub fn upload_submissions(&self) -> u64 {
         self.uploads.stats.submissions
     }
-    /// Development-only snapshot of retained upload belt capacity: `(chunks, staged_cap, ops_cap)`.
+    /// Development-only snapshot of retained upload belt capacity: `(chunks, ops_cap)`.
     #[cfg(debug_assertions)]
-    pub fn belt_retained(&mut self) -> (usize, usize, usize) {
+    pub fn belt_retained(&mut self) -> (usize, usize) {
         self.uploads.retained()
     }
     /// Stable backend tags: Vulkan 1, Metal 2, Direct3D 12 3, browser WebGPU 4.
@@ -368,6 +482,10 @@ impl WgpuDevice {
             || !self.waiting.is_empty()
             || !self.errors.is_empty()
             || self.uploads.pending()
+            || self
+                .timestamps
+                .iter()
+                .any(execute::FrameTimestamps::pending)
             || self.readbacks.load(std::sync::atomic::Ordering::Acquire) != 0
             || self.unread.load(std::sync::atomic::Ordering::Acquire) != 0
     }
@@ -412,6 +530,7 @@ impl WgpuDevice {
         self.seed_serial_pipelines = enabled;
     }
     /// Ends the generation without destroying the physical device, for host recovery checks.
+    /// Polling still drains old timestamp slots before reuse and discards their replies.
     pub fn simulate_loss(&mut self) {
         if !self.lost {
             self.lost = true;
@@ -462,6 +581,7 @@ impl WgpuDevice {
             native_comparison,
         )
         .await?;
+        check_storage_recovery(self.extended_storage, next.extended_storage)?;
         #[cfg(debug_assertions)]
         if std::mem::take(&mut self.fail_recovery) {
             return Err("forced recovery failure; fix: retry recovery on this session".into());
@@ -503,6 +623,10 @@ impl WgpuDevice {
         }
         self.resources = Resources::default();
         self.uploads = UploadBelt::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.completed_timestamp = None;
+        }
         self.loss_signal = Arc::default();
         self.lost = false;
         self.simulated = false;
@@ -587,6 +711,7 @@ impl Device for WgpuDevice {
             }
             self.replies.push(reply);
         }
+        self.poll_timestamps();
         self.advance();
         let generation = self.generation();
         let mut cx = Context::from_waker(Waker::noop());
@@ -602,3 +727,5 @@ impl Device for WgpuDevice {
 }
 #[cfg(test)]
 mod checks;
+#[cfg(test)]
+mod limits_tests;

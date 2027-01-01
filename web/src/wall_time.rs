@@ -24,8 +24,10 @@ pub(crate) fn elements(plan: &Plan) -> &'static str {
 fn default_field(name: &str) -> Option<(&'static str, TypeKind)> {
     Some(match name {
         "epochAtZero" | "utcOffset" | "seed" => ("0", TypeKind::Number),
+        "firstDayOfWeek" => ("7", TypeKind::Number),
         "locale" | "formatLocale" => ("'en-US'", TypeKind::String),
         "resolvedLocale" => ("''", TypeKind::String),
+        "direction" => ("'ltr'", TypeKind::String),
         "timeZone" => ("'UTC'", TypeKind::String),
         _ => return None,
     })
@@ -66,11 +68,9 @@ pub(crate) fn reads<'a>(plan: &'a Plan) -> &'a BTreeSet<String> {
         if !plan.resources.iter().any(|r| plan.str(r.source) == SOURCE) {
             return names;
         }
-        let bytes = plan.code_bytes();
-        let mut ops = exact_plan::bytecode::instructions(&bytes)
-            .flatten()
-            .peekable();
+        let mut ops = crate::resource::sources::steps_in_use(plan).peekable();
         while let Some(op) = ops.next() {
+            let Ok(op) = op else { return BTreeSet::new() };
             if op.op != Opcode::LoadResource {
                 continue;
             }
@@ -79,7 +79,8 @@ pub(crate) fn reads<'a>(plan: &'a Plan) -> &'a BTreeSet<String> {
                 continue;
             }
             let mut fields = field_names(plan, row);
-            if let Some(field) = ops.peek().filter(|next| next.op == Opcode::Field) {
+            let next = ops.peek().and_then(|step| step.as_ref().ok());
+            if let Some(field) = next.filter(|i| i.op == Opcode::Field) {
                 names.extend(fields.nth(field.args[0] as usize).map(str::to_owned));
             } else {
                 names.extend(fields.map(str::to_owned));
@@ -160,26 +161,44 @@ pub(crate) fn sample(plan: &Plan) -> String {
         ));
     }
     js.push_if(
-        fields.contains("formatLocale") || fields.contains("timeZone"),
+        ["firstDayOfWeek", "formatLocale", "timeZone"]
+            .iter()
+            .any(|&name| fields.contains(name)),
         "const format=Intl.DateTimeFormat().resolvedOptions();",
     );
-    let locale = if crate::texts::clock_slot(plan).is_some() {
-        "$textsReady"
-    } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
-        js.push_str(&crate::texts::lookup(plan));
-        "resolved??tags[0]"
-    } else {
-        "''"
-    };
+    js.push_if(
+        fields.contains("firstDayOfWeek"),
+        "const place=new Intl.Locale(format.locale),week=place.getWeekInfo?.()??place.weekInfo;",
+    );
+    let locale =
+        if crate::texts::clock_slot(plan).is_some() || crate::commands::selected(plan).locale {
+            "$textsReady"
+        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty()
+            || crate::texts::turns(plan)
+        {
+            js.push_str(&crate::texts::lookup(plan));
+            "resolved"
+        } else {
+            "navigator.language"
+        };
+    let direction = crate::texts::direction(plan, locale);
     let values = fields
         .iter()
         .map(|name| match name.as_str() {
             "epochAtZero" => "wallBase()",
             "utcOffset" => "-new Date().getTimezoneOffset()",
             "locale" => "navigator.language",
+            // Intl canonicalizes aliases. Tests observe the supplied spelling.
+            "timeZone" if plan.facts.test_hooks => {
+                "globalThis.exactClock?.timeZone??format.timeZone"
+            }
             "timeZone" => "format.timeZone",
             "formatLocale" => "format.locale",
+            "firstDayOfWeek" => "week?.firstDay??7",
             "resolvedLocale" => locale,
+            "direction" => &direction,
+            // A test without a host has no other seed.
+            "seed" if plan.facts.test_hooks => "0",
             "seed" => "wallSeed??=crypto.getRandomValues(new Uint32Array(1))[0]",
             _ => unreachable!("admitted clock field"),
         })
@@ -193,9 +212,10 @@ pub(crate) fn events(plan: &Plan) -> Option<String> {
     let minute = ["epochAtZero", "utcOffset", "timeZone"]
         .iter()
         .any(|&name| fields.contains(name));
-    let language = ["locale", "formatLocale", "resolvedLocale"]
+    let language = ["firstDayOfWeek", "locale", "formatLocale", "resolvedLocale"]
         .iter()
-        .any(|&name| fields.contains(name));
+        .any(|&name| fields.contains(name))
+        || crate::texts::turns(plan);
     if !minute && !language {
         return None;
     }

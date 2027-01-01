@@ -1,14 +1,12 @@
 //! Dispatch, navigation, and explicit-landing hooks on [`CoreEngine`] for SSR and test harnesses
 //! (compiled only under the opt-in `ssr` feature; 0 B in native/mobile products).
-use crate::{input::WindowCommit, Capability, CoreEngine, DataPath};
+use crate::{input::WindowCommit, Capability, CoreEngine};
 use exact_core_plan::{Session, WorkTarget};
 use exact_engine_api::{Call, Cause, Event, Node, Reply, Verdict};
 use exact_plan::Value;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Dispatch an authored event kind directly to a mounted `CoreEngine` node ID,
     /// returning `Ok(())` on commit or `Err(reason)` on refusal.
@@ -82,11 +80,6 @@ where
         Ok(())
     }
 
-    /// Journal entries kept by the session across style snapshots.
-    pub fn session_journal(&self) -> &[String] {
-        self.session.as_ref().map_or(&[], Session::journal)
-    }
-
     /// Drain pending host commands emitted by committed actions.
     pub fn drain_session_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.session
@@ -121,9 +114,9 @@ where
                 fix: "reload into a fresh session",
             });
         }
-        self.admitted.reload_router = Some(Box::new(router));
+        self.admitted.development.get_or_insert_default().router = Some(router);
         let opened = self.open_with_seed(url, None);
-        self.admitted.reload_router = None;
+        self.admitted.development.get_or_insert_default().router = None;
         opened
     }
 
@@ -216,7 +209,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// An app source can decide which HTTP request to send only after the call is released.
     pub fn take_source_calls(&mut self) -> Vec<(Call<Capability>, bool, Option<WorkTarget>)> {
-        self.map_calls(|engine, call, forced| {
+        self.map_calls(|engine, call, forced, _| {
             let target = engine
                 .session
                 .as_ref()

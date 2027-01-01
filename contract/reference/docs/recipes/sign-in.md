@@ -15,7 +15,20 @@ contains the provider, user ID and identity token. Have your server check
 the token and nonce. The web adapter can report Apple's credential state
 for this session.
 
-**iOS, Android, macOS and Linux** refuse these standard package calls
-from Contract. Native Apple and Android Google sign-in are planned in
-LLP 1209.003 D1. For the built-in account flow on iOS, Linux and the
-web, see [OAuth sign-in](oauth.md).
+On **iOS and macOS**, use the same Apple operation and grant in a
+standalone app without collections. Set `apple.clientId` to the signed app’s bundle identifier
+and sign with a profile that allows Sign in with Apple. The system sheet
+returns a single-use `authorizationCode` alongside the token. Send both
+to your server and clear the mutation after the exchange.
+
+On **Android**, use the same Google operation, grant and client ID.
+Android 14 and later use the system's Credential Manager. For Android
+10 through 13, add `"google.androidLegacy": "play-services"` under
+`config["@exact/sign-in"]` and rebuild. Without it the call reports
+`Unavailable` on those versions. Also [register the app's signing certificate](../../../../modules/PACKAGES.md#exactsign-in)
+with Google. Use the web flow for Apple. For the built-in account flow, see
+[OAuth sign-in](oauth.md).
+
+On **iOS and macOS**, use `signInWithGoogle` in a standalone app without
+collections. Keep the web client ID and add `google.iosClientId` for the
+signed bundle. Check the iOS client ID as the token audience on your server.

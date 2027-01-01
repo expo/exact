@@ -6,6 +6,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RenderNode
 import android.os.Build
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -28,29 +30,94 @@ internal fun isCanvasTargetLive(
     nodeId: Int,
     generation: Int,
     rootOverride: Int = 0,
+    captured: Boolean = false,
+    released: Boolean = false,
 ): Boolean {
     if (nodeId == 0) return false
     var node = scene.nodes[nodeId] ?: return false
-    if (node.generation != generation || node.inert) return false
+    if (node.generation != generation || (!captured && !released && node.inert)) return false
     val maxSteps = scene.nodes.size
     var steps = 0
     while (steps <= maxSteps) {
         val allowDialogRoot = rootOverride != 0 && node.id == rootOverride
-        if (node.isCovered ||
-            (node.isDialogRoot && !allowDialogRoot) ||
-            node.opacity <= 0f
-        ) {
-            return false
-        }
+        if (node.isDialogRoot && !allowDialogRoot) return false
+        if (!captured && (node.isCovered || node.unseen)) return false
         if (allowDialogRoot) return true
         val pid = node.parentId
-        if (pid == 0) return rootOverride == 0
+        if (pid == 0) return rootOverride == 0 && node.id in scene.roots
         if (pid == node.id) return false
-        node = scene.nodes[pid] ?: return rootOverride == 0
+        node = scene.nodes[pid] ?: return false
         steps++
     }
     return false
 }
+
+// On the first accepted move, only travel beyond touch slop belongs to the
+// scroller. Measuring from DOWN keeps it independent of intermediate samples.
+// A diagonal crossing may still be inside the threshold on the chosen axis.
+internal fun canvasScrollDelta(current: Float, previous: Float, down: Float, slopPx: Int, starting: Boolean): Float {
+    if (!starting) return current - previous
+    val distance = current - down
+    val slop = slopPx.toFloat()
+    return distance - distance.coerceIn(-slop, slop)
+}
+
+// Android can split fingers between the canvas (origin 0) and native children.
+// Only the stream whose DOWN was accepted may move or finish the contact.
+internal inline fun routeCanvasTouch(
+    owner: Int,
+    origin: Int,
+    action: Int,
+    setOwner: (Int) -> Unit,
+    dispatch: () -> Boolean,
+): Boolean {
+    if (owner != origin && (owner != -1 || action != MotionEvent.ACTION_DOWN)) return false
+    val handled = dispatch()
+    when (action) {
+        MotionEvent.ACTION_DOWN -> setOwner(if (handled) origin else -1)
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> setOwner(-1)
+    }
+    return handled
+}
+
+internal inline fun MotionEvent.dispatchCancel(dispatch: (MotionEvent) -> Unit) {
+    val cancel = MotionEvent.obtain(this)
+    try {
+        cancel.action = MotionEvent.ACTION_CANCEL
+        dispatch(cancel)
+    } finally {
+        cancel.recycle()
+    }
+}
+
+abstract class CanvasTouchOrigin internal constructor() {
+    private var left = 0f
+    internal var top = 0f
+        private set
+
+    // Use the canvas origin at touch-down even when a resizing sheet moves its window.
+    internal fun rememberTouchOrigin(event: MotionEvent) {
+        left = event.rawX - event.x
+        top = event.rawY - event.y
+    }
+    internal fun reservesDrag(kind: Int, event: MotionEvent, downX: Float, downY: Float) =
+        kind == PHOTO_HANDLE || abs(touchY(event) - downY) >= abs(touchX(event) - downX)
+    internal fun touchX(event: MotionEvent, index: Int = 0) = event.getRawX(index) - left
+    internal fun touchY(event: MotionEvent, index: Int = 0) = event.getRawY(index) - top
+
+    internal fun addTouchSample(tracker: VelocityTracker, event: MotionEvent, x: Float, y: Float) {
+        if (x == event.x && y == event.y) return tracker.addMovement(event)
+        val moved = MotionEvent.obtain(event)
+        try {
+            moved.setLocation(x, y)
+            tracker.addMovement(moved)
+        } finally {
+            moved.recycle()
+        }
+    }
+}
+
+internal fun horizontalDrag(dx: Float, dy: Float) = abs(dx) > abs(dy)
 
 internal fun pickCanvasScrollAxisLock(
     scene: SceneState,
@@ -59,7 +126,7 @@ internal fun pickCanvasScrollAxisLock(
     totalDxPx: Float,
     totalDyPx: Float,
 ): ExactCanvasView.ScrollAxisLock {
-    val preferHorizontal = totalDxPx > totalDyPx
+    val preferHorizontal = horizontalDrag(totalDxPx, totalDyPx)
     if (preferHorizontal) {
         for (id in scrollChain) {
             val n = scene.nodes[id] ?: continue
@@ -98,13 +165,18 @@ internal fun pickCanvasScrollAxisLock(
 }
 
 // Forward and backward prefer a vertical page. A directional request never switches axes.
+// Forward follows reading order. Left and right always name physical directions.
+@Suppress("NOTHING_TO_INLINE")
+private inline fun SceneNode.towardRight(forward: Boolean, axis: Int) =
+    if (RTL_STRIP && axis == ExactCanvasView.SCROLL_AXIS_NONE && placesAcross && leftward) !forward else forward
+
 internal fun computeCanvasAccessibilityScrollAxis(node: SceneNode, forward: Boolean, axis: Int): Int {
     if (axis != ExactCanvasView.SCROLL_AXIS_X && node.canScrollY) {
         val remaining = if (forward) node.maxScrollY - node.scrollY else node.scrollY
         if (remaining > 0.5f) return ExactCanvasView.SCROLL_AXIS_Y
     }
     if (axis != ExactCanvasView.SCROLL_AXIS_Y && node.canScrollX) {
-        val remaining = if (forward) node.maxScrollX - node.scrollX else node.scrollX
+        val remaining = if (node.towardRight(forward, axis)) node.maxScrollX - node.scrollX else node.scrollX
         if (remaining > 0.5f) return ExactCanvasView.SCROLL_AXIS_X
     }
     return ExactCanvasView.SCROLL_AXIS_NONE
@@ -127,7 +199,7 @@ internal fun computeCanvasAccessibilityScrollStep(
         ExactCanvasView.SCROLL_AXIS_X -> {
             val page = (node.shownWidth * 0.8f).coerceAtLeast(1f)
             ExactCanvasView.ScrollStepResult(
-                (node.scrollX + direction * page).coerceIn(0f, node.maxScrollX),
+                (node.scrollX + if (node.towardRight(forward, axis)) page else -page).coerceIn(0f, node.maxScrollX),
                 node.scrollY,
             )
         }
@@ -136,58 +208,33 @@ internal fun computeCanvasAccessibilityScrollStep(
 }
 
 /**
- * Return whether `(x, y)` inside `[0, width] x [0, height]` falls outside any rounded corner arc
- * `(rTL, rTR, rBR, rBL)` in the same unit (px or dp). Shared by hit-testing, accessibility
- * rounded-box occlusion, and backdrop full-coverage checks.
+ * Whether `(x, y)` inside `[0, width] x [0, height]` lies outside the arc of a corner. [radii] holds x and y of
+ * each corner, clockwise from the top left. Shared by hit testing, accessibility and the checks of what covers a view.
  */
-internal fun pointOutsideClosedRoundedCorners(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    rTL: Float,
-    rTR: Float,
-    rBR: Float,
-    rBL: Float,
-): Boolean {
-    if (rTL > 0.5f && x < rTL && y < rTL) {
-        val dx = rTL - x
-        val dy = rTL - y
-        if (dx * dx + dy * dy > rTL * rTL + 1e-3f) return true
-    }
-    if (rTR > 0.5f && x > width - rTR && y < rTR) {
-        val dx = x - (width - rTR)
-        val dy = rTR - y
-        if (dx * dx + dy * dy > rTR * rTR + 1e-3f) return true
-    }
-    if (rBR > 0.5f && x > width - rBR && y > height - rBR) {
-        val dx = x - (width - rBR)
-        val dy = y - (height - rBR)
-        if (dx * dx + dy * dy > rBR * rBR + 1e-3f) return true
-    }
-    if (rBL > 0.5f && x < rBL && y > height - rBL) {
-        val dx = rBL - x
-        val dy = y - (height - rBL)
-        if (dx * dx + dy * dy > rBL * rBL + 1e-3f) return true
+internal fun pointOutsideClosedRoundedCorners(x: Float, y: Float, width: Float, height: Float, radii: FloatArray): Boolean {
+    for (i in 0..6 step 2) {
+        val rx = radii[i]
+        val ry = radii[i + 1]
+        if (rx <= 0.5f || ry <= 0.5f) continue
+        val dx = rx - if (i == 0 || i == 6) x else width - x
+        val dy = ry - if (i < 4) y else height - y
+        if (dx <= 0f || dy <= 0f) continue
+        val a = dx / rx
+        val b = dy / ry
+        if (a * a + b * b > 1f + 1e-3f / (rx * ry)) return true
     }
     return false
 }
 
-/**
- * Return whether `(x, y)` lies outside a box `[0, width) x [0, height)` clipped by per-corner
- * circular radii `(rTL, rTR, rBR, rBL)` in the same unit (px or dp).
- */
-internal fun pointOutsideRoundedRect(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    rTL: Float,
-    rTR: Float,
-    rBR: Float,
-    rBL: Float,
-): Boolean = x < 0f || x >= width || y < 0f || y >= height ||
-    pointOutsideClosedRoundedCorners(x, y, width, height, rTL, rTR, rBR, rBL)
+/** Whether `(x, y)` lies outside a box `[0, width) x [0, height)` with these corners. */
+internal fun pointOutsideRoundedRect(x: Float, y: Float, width: Float, height: Float, radii: FloatArray): Boolean =
+    x < 0f || x >= width || y < 0f || y >= height || pointOutsideClosedRoundedCorners(x, y, width, height, radii)
+
+/** The corners of a box with the size [w] by [h], or null where all are square. */
+internal fun SceneNode.fittedRadii(w: Float, h: Float): FloatArray? =
+    if (isRound) radii(FloatArray(8)).also { insetRadii(it, w, h, 0f, 0f, 0f, 0f) } else null
+
+internal fun FloatArray.scaled(x: Float, y: Float) = FloatArray(size) { this[it] * if (it % 2 == 0) x else y }
 
 /** Shared rounded-corner boundary check for `KIND_NATIVE_VIEW` touch and Explore-by-Touch. */
 internal fun pointInsideRoundedNativeNode(
@@ -196,15 +243,30 @@ internal fun pointInsideRoundedNativeNode(
     localY: Float,
     effH: Float,
 ): Boolean {
-    val maxR = minOf(node.shownWidth, effH) * 0.5f
-    val rTL = node.radiusTL.coerceIn(0f, maxR)
-    val rTR = node.radiusTR.coerceIn(0f, maxR)
-    val rBR = node.radiusBR.coerceIn(0f, maxR)
-    val rBL = node.radiusBL.coerceIn(0f, maxR)
-    if (maxOf(rTL, rTR, rBR, rBL) <= 0.5f) return true
+    val radii = node.fittedRadii(node.shownWidth, effH) ?: return true
     return localX >= 0f && localX <= node.shownWidth && localY >= 0f && localY <= effH &&
-        !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, rTL, rTR, rBR, rBL)
+        !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, radii)
 }
+
+/** Whether an app can show a view behind the canvas. */
+internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES
+
+/** Whether [id] lies inside the box [ancestor]. */
+internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
+    var parent = nodes[id]?.parentId ?: 0
+    var depth = 0
+    while (parent != 0 && parent != ancestor && depth++ < MAX_SCENE_DEPTH) parent = nodes[parent]?.parentId ?: 0
+    return parent != 0 && parent == ancestor
+}
+
+/** Only a canvas with video needs to track which pictures its stretched rows drew. */
+internal class VideoPaint(
+    val inRow: (SceneNode, Canvas, Float, Float) -> Unit,
+    val endFrame: () -> Unit,
+    /** A null canvas asks whether this video has its own mask. */
+    val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+    val place: (Int) -> MediaPlace?,
+)
 
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
@@ -212,6 +274,32 @@ internal class ScrollEdges(context: Context) {
     val left = EdgeEffect(context)
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
+
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as an iframe. */
+    var behind: List<(Int) -> Boolean> = emptyList()
+
+    /**
+     * Whether a stretched viewport is being recorded. A hole in the recording shows the page and
+     * not the view behind the canvas, so such a view draws in the recording.
+     */
+    var recording = false
+
+    /** Whether the content of [id] is drawn stretched. It stays still when a view of it must stay behind the canvas. */
+    fun stretches(id: Int) = Build.VERSION.SDK_INT >= 31 && id != 0 && active && behind.none { it(id) }
+
+    /** Apply [punch] to every view but those that [scroller] draws stretched, which need no hole. */
+    fun holes(
+        scene: SceneState, scroller: Int, punch: (Canvas, SceneNode, Float, Float) -> Unit,
+    ): (Canvas, SceneNode, Float, Float) -> Unit = if (!stretches(scroller)) punch else { canvas, node, wPx, hPx ->
+        if (!scene.isWithin(node.id, scroller)) punch(canvas, node, wPx, hPx)
+    }
+
+    fun finish() {
+        top.finish()
+        bottom.finish()
+        left.finish()
+        right.finish()
+    }
 
     fun release() {
         top.onRelease()
@@ -221,9 +309,10 @@ internal class ScrollEdges(context: Context) {
     }
 
     inline fun draw(
-        canvas: Canvas, owner: Boolean, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
+        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, pastX: Float = 0f, pastY: Float = 0f,
+        content: (Canvas) -> Unit,
     ): Boolean {
-        if (!owner || !active) {
+        if (owner == 0 || !active) {
             content(canvas)
             return false
         }
@@ -231,19 +320,31 @@ internal class ScrollEdges(context: Context) {
             content(canvas)
             return drawEdges(canvas, wPx, hPx)
         }
+        if (EXACT_HOLES_ENABLED && !stretches(owner)) {
+            finish()
+            content(canvas)
+            return false
+        }
         // Stretch affects the entire recording and accumulates on a reused
         // RenderNode. Only View can clear it. Isolate this frame's viewport.
         val layer = RenderNode("scroll")
-        layer.setPosition(0, 0, wPx.roundToInt(), hPx.roundToInt())
+        // The recording ends at its bounds, so it holds what the scroller draws past its edges.
+        val x = if (SCROLL_CLIP) pastX.roundToInt() else 0
+        val y = if (SCROLL_CLIP) pastY.roundToInt() else 0
+        layer.setPosition(-x, -y, wPx.roundToInt() + x, hPx.roundToInt() + y)
         val target = layer.beginRecording()
+        if (SCROLL_CLIP) target.translate(x.toFloat(), y.toFloat())
         val more = try {
+            if (EXACT_HOLES_ENABLED) recording = true
             content(target)
             drawEdges(target, wPx, hPx)
         } finally {
+            if (EXACT_HOLES_ENABLED) recording = false
             layer.endRecording()
         }
         canvas.drawRenderNode(layer)
-        return more
+        // The frame after the stretch shows the views behind the canvas again.
+        return more || EXACT_HOLES_ENABLED && !active
     }
 
     fun drawEdges(canvas: Canvas, wPx: Float, hPx: Float): Boolean {
@@ -293,13 +394,16 @@ internal inline fun isNodeOccludedByOpaqueChild(
     if (parentHasRadius || node.isScrollable || node.children.isEmpty()) return false
     for (cid in node.children) {
         if (pbOutId != 0 && cid == pbOutId) continue
-        val child = scene.nodes[cid] ?: continue
-        if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
+        val child = scene.nodeById(cid) ?: continue
+        if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
-        if (EXACT_NATIVE_VIEWS_ENABLED) {
+        if (SHARED_ELEMENTS && (scene.shared.hides(child) || scene.shared.opacity(child.id) < 1f)) continue
+        if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
         }
+        // Glass can switch back to sampling the parent on this frame.
+        if (MATERIAL_BACKDROPS && child.backdrop != null) continue
         if (!scene.hasOpaqueBackground(child, 255)) continue
         if (child.radiusTL > 0f || child.radiusTR > 0f || child.radiusBR > 0f || child.radiusBL > 0f) continue
         if (child.shownX <= 0.5f &&
@@ -313,27 +417,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
     return false
 }
 
-/**
- * Fit the outer corners to the box, then subtract the adjacent border on each axis in place.
- * [radii] holds x and y in pixels for each corner, clockwise from the top left.
- */
-internal fun insetRadii(radii: FloatArray, wPx: Float, hPx: Float, bt: Float, br: Float, bb: Float, bl: Float) {
-    // Doubles, because two large radii can add up to more than a float holds.
-    fun sum(a: Int, b: Int) = radii[a].toDouble() + radii[b]
-    val scale = minOf(1.0, wPx / maxOf(sum(0, 2), sum(6, 4)), hPx / maxOf(sum(1, 7), sum(3, 5)))
-    for (i in radii.indices) {
-        val border = when (i) {
-            0, 6 -> bl
-            1, 3 -> bt
-            2, 4 -> br
-            else -> bb
-        }
-        radii[i] = (radii[i] * scale - border).toFloat().coerceAtLeast(0f)
-    }
-}
-
-// Android shrinks corners that exceed the padding box. The resulting curve can cross the outer edge.
-internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
+private fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
     for (i in radii.indices step 2) {
         val fits = radii[i] <= width && radii[i + 1] <= height
         if (!fits) return false
@@ -342,13 +426,68 @@ internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
 }
 
 internal class BoxPath : Path() {
-    private var inner: Path? = null
+    private class Cuts {
+        val box = Path()
+        val corner = Path()
+        val radii = FloatArray(8)
+    }
 
-    fun subtractRoundRect(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
-        val edge = inner ?: Path().also { inner = it }
-        edge.reset()
-        edge.addRoundRect(left, top, right, bottom, radii, Direction.CW)
-        op(edge, Op.DIFFERENCE)
+    private var cuts: Cuts? = null
+
+    /**
+     * The box inside a border, or one that a spread moved from there. [r] comes from [insetRadii]. Beside a wide
+     * border a curve can reach past the opposite side. [addRoundRect] would shrink every corner then, so each
+     * curve cuts the box on its own.
+     */
+    private fun innerBox(left: Float, top: Float, right: Float, bottom: Float, r: FloatArray): Path {
+        val cuts = cuts ?: Cuts().also { cuts = it }
+        cuts.box.rewind()
+        cuts.box.addRect(left, top, right, bottom, Direction.CW)
+        for (i in 0..6 step 2) {
+            val x = r[i]
+            val y = r[i + 1]
+            if (x <= 0f || y <= 0f) continue
+            cuts.radii.fill(0f)
+            cuts.radii[i] = x
+            cuts.radii[i + 1] = y
+            val atLeft = i == 0 || i == 6
+            val atTop = i < 4
+            cuts.corner.rewind()
+            cuts.corner.addRoundRect(
+                if (atLeft) left else minOf(left, right - x), if (atTop) top else minOf(top, bottom - y),
+                if (atLeft) maxOf(right, left + x) else right, if (atTop) maxOf(bottom, top + y) else bottom,
+                cuts.radii, Direction.CW,
+            )
+            cuts.box.op(cuts.corner, Op.INTERSECT)
+        }
+        return cuts.box
+    }
+
+    /** Becomes the box inside a border, whose corners [insetRadii] gives. */
+    fun setInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        rewind()
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CW)
+        } else {
+            set(innerBox(left, top, right, bottom, radii))
+        }
+    }
+
+    /** Cuts out what [setInnerBox] sets. The box lies within this path. */
+    fun subtractInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CCW)
+        } else {
+            op(innerBox(left, top, right, bottom, radii), Op.DIFFERENCE)
+        }
+    }
+
+    /** Becomes the area of a border with the outer corners [radii], which end as the inner ones. */
+    fun setBorderRing(wPx: Float, hPx: Float, bt: Float, br: Float, bb: Float, bl: Float, radii: FloatArray) {
+        reset()
+        addRoundRect(0f, 0f, wPx, hPx, radii, Direction.CW)
+        insetRadii(radii, wPx, hPx, bt, br, bb, bl)
+        if (wPx - bl - br > 0f && hPx - bt - bb > 0f) subtractInnerBox(bl, bt, wPx - br, hPx - bb, radii)
     }
 }
 
@@ -367,10 +506,15 @@ internal fun drawBoxBorders(
     cLeft: Int,
     radii: FloatArray?,
     path: BoxPath,
-    strokePaint: Paint,
+    strokePaint: BorderStroke,
     fillPaint: Paint,
 ) {
     if (bt <= 0f && br <= 0f && bb <= 0f && bl <= 0f) return
+    if (BORDER_PATTERNS && strokePaint.patterns != 0 && drawBorderPatterns(
+            canvas, wPx, hPx, floatArrayOf(bt, br, bb, bl), intArrayOf(cTop, cRight, cBottom, cLeft), radii,
+            path, strokePaint, fillPaint,
+        )
+    ) return
     val uniformWidth = bt == br && br == bb && bb == bl && bt > 0f
     val uniformColor = cTop == cRight && cRight == cBottom && cBottom == cLeft
     val uniformRadius = radii == null || radii.all { it == radii[0] }
@@ -391,18 +535,7 @@ internal fun drawBoxBorders(
     val oneInk = inked(bt, cTop) && inked(br, cRight) && inked(bb, cBottom) && inked(bl, cLeft)
     if (radii != null && oneInk && (ink ushr 24) != 0) {
         // One path, because drawing the edges apart leaves a line along sides without a border.
-        path.reset()
-        path.addRoundRect(0f, 0f, wPx, hPx, radii, Path.Direction.CW)
-        val innerW = wPx - bl - br
-        val innerH = hPx - bt - bb
-        if (innerW > 0f && innerH > 0f) {
-            insetRadii(radii, wPx, hPx, bt, br, bb, bl)
-            if (radiiFit(radii, innerW, innerH)) {
-                path.addRoundRect(bl, bt, wPx - br, hPx - bb, radii, Path.Direction.CCW)
-            } else {
-                path.subtractRoundRect(bl, bt, wPx - br, hPx - bb, radii)
-            }
-        }
+        path.setBorderRing(wPx, hPx, bt, br, bb, bl, radii)
         fillPaint.color = ink
         canvas.drawPath(path, fillPaint)
         return
@@ -428,6 +561,10 @@ internal fun drawBoxBorders(
 // Core chooses the observed axis. A clipped child can overflow in both directions.
 internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
     val before = reportOffset
+    val token = inputIdentity()
+    val motion = token.scroll ?: ScrollMotion().also { token.scroll = it }
+    motion.x += x.toDouble() - scrollX
+    motion.y += y.toDouble() - scrollY
     scrollX = x
     scrollY = y
     return reportOffset != before
@@ -435,9 +572,14 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
 
 internal interface VideoTouch {
     val accessibilityView: android.view.View? get() = null
+    fun drawOverPoster(canvas: Canvas?) {}
     fun hitsBar(fromBottomDp: Float): Boolean
     fun tap()
 }
+
+/** A date, a file input, a `select`, a checkbox and a switch have an action of their own, which needs no record of the press. */
+internal fun SceneState.recordsPress(id: Int) = !(DATE_PICKERS && isPicker(id)) &&
+    !(SELECT_MENUS && isSelect(id)) && !(FILE_INPUTS && isFileInput(id)) && !(TOGGLES && nodes[id]?.isToggle == true)
 
 internal fun shouldFirePressOnUp(
     dragging: Boolean,
@@ -459,26 +601,50 @@ internal fun shouldFirePressOnUp(
     if (EXACT_VIDEO_CONTROLS_ENABLED && videoTap != null) {
         return live.kind == KIND_VIDEO && scene.videoControls?.invoke(live.id) === videoTap
     }
-    return live.isPressable
+    return live.isPressable || INLINE_ATOMS && live.hearsAtoms
 }
+
+internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boolean, maxFlingVel: Int): Float =
+    if (index < 0) 0f else this?.let {
+        it.computeCurrentVelocity(1000, maxFlingVel.toFloat())
+        when {
+            owner < 0 -> if (across) -it.xVelocity else -it.yVelocity
+            across -> -it.getXVelocity(owner)
+            else -> -it.getYVelocity(owner)
+        }
+    } ?: 0f
+
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun SceneState.scrollStart(node: SceneNode, across: Boolean): Float =
+    if (LIST_PLACEMENT && across == node.placesAcross) placements.gestureMin(node) else 0f
+
+internal fun SceneState.scrollLimit(node: SceneNode, across: Boolean): Float =
+    if (LIST_PLACEMENT && across == node.placesAcross) placements.gestureMax(node)
+    else if (across) node.maxScrollX else node.maxScrollY
 
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {
-    val maximum = if (across) node.maxScrollX else if (LIST_PLACEMENT) scene.placements.gestureMaxY(node) else node.maxScrollY
+    val minimum = scene.scrollStart(node, across)
+    val maximum = scene.scrollLimit(node, across)
     val coast = abs(velocity) >= minVelocity
-    if (maximum <= 0f || (!coast && !SCROLL_SNAP)) return false
+    if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
+    if (!SCROLL_SNAP) node.glideX = 0f
+    var moves = false
     if (coast) {
+        val start = (minimum * density).roundToInt()
         val limit = (maximum * density).roundToInt()
         if (across) {
-            fling(x, y, velocity.roundToInt(), 0, 0, limit, y, y)
+            fling(x, y, velocity.roundToInt(), 0, start, limit, y, y)
         } else {
-            fling(x, y, 0, velocity.roundToInt(), x, x, 0, limit)
+            fling(x, y, 0, velocity.roundToInt(), x, x, start, limit)
         }
+        // A fling against an edge ends where it starts.
+        moves = if (across) finalX != x else finalY != y
     }
-    if (!SCROLL_SNAP) return coast
+    if (!SCROLL_SNAP) return moves
 
     // Choose in document points before rounding the destination to a display pixel.
     val projected = when {
@@ -486,8 +652,9 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.snapTarget(node, across, projected)
-    if (target == projected) return coast
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected, velocity / density) }
+    node.glideX = 0f
+    if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
         if (coast) forceFinished(true)
@@ -495,4 +662,184 @@ internal fun OverScroller.releaseScroll(
     }
     startScroll(x, y, if (across) delta else 0, if (across) 0 else delta)
     return true
+}
+
+internal fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
+    quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY
+
+internal fun shouldWakeForScroll(y: Float, quietLo: Float, quietHi: Float, force: Boolean): Boolean =
+    !isUnboundedQuiet(quietLo, quietHi) && (force || y < quietLo || y > quietHi)
+
+// The canvas's own code, clear of the engine's native event kinds.
+internal const val SCROLL_ENDED = 255
+
+internal class CanvasScrollReports(
+    private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
+    private val snaps: SnapChanges? = null, private val onScrollReport: (Int, Float) -> Unit,
+) {
+    private val moved = ArrayList<ScrollOwner>(1)
+    val owesEnd get() = moved.isNotEmpty() || SNAP_CHANGES && snaps?.owes == true
+    private var deferred: ScrollOwner? = null
+    private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
+    private var lastReported: ScrollOwner? = null
+    private var lastReportedOffset = -1f
+    private var scrollReportInFlight = false
+    private var writesQueuedAt = -1L
+
+    /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
+    fun moved(node: SceneNode): Boolean {
+        if (SNAP_CHANGES) snaps?.moved(node)
+        return node.reportsScrollEnd &&
+            !(LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && scene.placements.owns(node)) &&
+            moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    }
+
+    /**
+     * The movement came to rest: `scrollend` runs once, however many frames it took. A scroller that
+     * goes on to its stop by itself ends by its id.
+     */
+    fun end(only: Int = 0) {
+        if (SNAP_CHANGES) snaps?.rested(only)
+        val due = moved.filter { (only == 0 || it.id == only) && !(SCROLL_SNAP && it.id in scene.unrested) }
+        moved.removeAll(due)
+        due.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }.forEach(::sendEnd)
+    }
+
+    /** A row that closes by itself owes its end apart from the scroller that the finger moves. */
+    fun slid(node: SceneNode, rested: Boolean) {
+        moved.removeAll { it.matches(node) }
+        if (rested && node.reportsScrollEnd) sendEnd(node)
+    }
+
+    private fun sendEnd(node: SceneNode) =
+        onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
+
+    fun discardAuthored(root: Int = 0, captured: Int = 0) {
+        fun lost(owner: ScrollOwner) = scene.nodes[owner.id]?.let {
+            owner.matches(it) && scene.canReplayScroll(it, root, owner.throughFade || owner.id == captured)
+        } != true
+
+        // The reply still releases the queue, but cannot silence an owner that reappears.
+        lastReported = lastReported?.takeUnless(::lost)
+        pendingScrolls?.let { if (it.isNotEmpty()) it.values.removeAll(::lost) }
+        // A reveal can replace the queued write before the final gesture sync.
+        deferred = deferred?.takeUnless {
+            lost(it) || (writesQueuedAt != scene.applyStamp && scene.replaceDeferredScroll(it.id, it.generation, it.across))
+        }
+    }
+
+    fun resetAuthored() {
+        lastReported = lastReported?.takeUnless { scene.wroteScroll(it.id, it.across) }
+        pendingScrolls?.values?.removeAll { scene.replaceDeferredScroll(it.id, it.generation, it.across) }
+    }
+
+    fun queueWrites(root: Int) {
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { moved(it) }
+        deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
+        writesQueuedAt = scene.applyStamp
+    }
+
+    fun discardDeferred(id: Int) {
+        if (deferred?.id == id) deferred = null
+    }
+
+    fun discard(id: Int) {
+        if (lastReported?.id == id) lastReported = null
+        discardDeferred(id)
+        pendingScrolls?.remove(id)
+    }
+
+    fun sendPending(renderRootOverride: Int, captured: Int = 0, moving: Int = 0) {
+        val pending = pendingScrolls ?: return
+        if (scrollReportInFlight) return
+        // Only the reply tells us whether the displaced drag still needs to wake the engine.
+        val held = pending[if (captured != 0) captured else moving]
+        val node = held?.let { scene.nodes[it.id] }
+        if (held != null && !held.settled && node != null && held.matches(node) &&
+            node.reportOffset in node.quietLo..node.quietHi
+        ) {
+            deferred?.let { pending[it.id] = it }
+            deferred = pending.remove(held.id)
+        }
+        scene.takePendingScroll(pending, renderRootOverride, captured)?.let { sendScrollReport(it) }
+    }
+
+    fun complete(nodeId: Int, hasDelta: Boolean, quietLo: Float, quietHi: Float) {
+        scrollReportInFlight = false
+        val owner = lastReported ?: return
+        if (hasDelta || nodeId != owner.id) return
+        val node = scene.nodes[nodeId] ?: return
+        if (owner.matches(node) && quietLo <= quietHi) {
+            node.quietLo = quietLo
+            node.quietHi = quietHi
+        }
+    }
+
+    fun offer(node: SceneNode, force: Boolean) {
+        if (LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && scene.placements.move(scene, node, force)) return
+        val offset = node.reportOffset
+        if (isUnboundedQuiet(node.quietLo, node.quietHi)) {
+            discardDeferred(node.id)
+            return
+        }
+        val defer = scrollReportInFlight || !shouldWakeForScroll(offset, node.quietLo, node.quietHi, force)
+        val owner = if (defer && force) ScrollOwner(node, settled = true) else ownerOf(node)
+        if (defer && pendingScrolls == null && deferred?.let { it.id != node.id } == true) {
+            pendingScrolls = LinkedHashMap()
+        }
+        val pending = pendingScrolls
+        if (pending != null) {
+            deferred = pending.nextDeferred(deferred, owner, defer)
+        } else if (defer || deferred?.id == node.id) {
+            deferred = if (defer) owner else null
+        }
+        if (defer) return
+        if (!force && lastReported === owner && offset == lastReportedOffset) return
+        sendScrollReport(node, owner)
+    }
+
+    private fun ownerOf(node: SceneNode): ScrollOwner =
+        lastReported?.takeIf { it.matches(node) }
+            ?: deferred?.takeIf { !it.settled && it.matches(node) }
+            ?: ScrollOwner(node)
+
+    private fun sendScrollReport(node: SceneNode, owner: ScrollOwner = ownerOf(node)) {
+        lastReported = owner
+        lastReportedOffset = node.reportOffset
+        // A captured move can report a hidden write before visibility returns.
+        scene.scrollRequests?.get(node.id)?.takeIf {
+            it.generation == owner.generation && it.across == owner.across
+        }?.reportDue = false
+        scrollReportInFlight = true
+        onScrollReport(node.id, lastReportedOffset)
+    }
+
+    // A reply during a wheel handoff can make the old offset quiet before a reveal replaces it.
+    fun finishWheel(root: Int) {
+        if (!scrollReportInFlight) flush(root)
+    }
+
+    fun flush(renderRootOverride: Int, settled: Boolean = true, captured: Int = 0) {
+        if (scrollReportInFlight) {
+            if (!settled) return
+            // A sibling reveal can move the last drag sample into the pending queue.
+            val last = deferred?.takeIf { captured == 0 || it.id == captured } ?: pendingScrolls?.get(captured) ?: return
+            val node = scene.nodes[last.id] ?: return
+            if (!last.matches(node)) return
+            val faded = captured != 0 && !scene.canReplayScroll(node, renderRootOverride) &&
+                scene.canReplayScroll(node, renderRootOverride, captured = true)
+            if (faded || !last.settled) {
+                val report = ScrollOwner(node, throughFade = faded, settled = true)
+                if (last === deferred) deferred = report else pendingScrolls?.put(captured, report)
+            }
+            return
+        }
+        val owner = deferred ?: return
+        val node = scene.nodes[owner.id]
+        val held = owner.id == captured
+        deferred = null
+        if (node != null && owner.matches(node) &&
+            scene.canReplayScroll(node, renderRootOverride, held || owner.throughFade)
+        ) offer(node, force = settled || owner.settled)
+    }
 }

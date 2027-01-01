@@ -9,7 +9,6 @@ use crate::grid::Grid;
 use crate::host::{CallHandler, Host, HttpHandler, Mode};
 use crate::image::{Images, Protocol};
 use crate::paint::Painted;
-use exact_core_engine::{CoreEngine, DataPath};
 use std::collections::{HashSet, VecDeque};
 use std::fmt::Write as _;
 
@@ -103,6 +102,12 @@ impl Inline {
         }
     }
 
+    /// Draw the whole live region in the next frame.
+    pub fn redraw(&mut self) {
+        self.last = None;
+        self.shown = None;
+    }
+
     /// Synchronize inline state after a live plan hot-reload (`Host::reload_plan`) so the
     /// live tail redraws cleanly without clearing terminal scrollback.
     pub fn on_hot_reload(&mut self, log_node: Option<u32>) {
@@ -110,8 +115,7 @@ impl Inline {
         self.printed_authored.clear();
         self.printed_nodes.clear();
         self.printed_order.clear();
-        self.last = None;
-        self.shown = None;
+        self.redraw();
     }
 
     /// Rebind log tracking after an in-place Contract `Plan` live reload (LLP 1211.003 D4).
@@ -129,15 +133,12 @@ impl Inline {
     >(
         &mut self,
         host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
-    ) where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) {
         self.printed_nodes.clear();
         self.printed_order
             .retain(|k| matches!(k, PrintedKey::Authored(_)));
         self.log = host.log_node();
-        self.last = None;
-        self.shown = None;
+        self.redraw();
     }
 
     /// Pending unanswered `ESC[6n` cursor-position queries.
@@ -157,9 +158,7 @@ impl Inline {
         &mut self,
         host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         row: usize,
-    ) where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) {
         if let Some(in_region) = self.queries.pop_front() {
             host.set_anchor((row as i32 - 1 - in_region as i32).max(0));
         }
@@ -179,10 +178,7 @@ impl Inline {
         &mut self,
         host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
         out: &mut String,
-    ) -> Option<(Painted, Option<(u64, String)>)>
-    where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) -> Option<(Painted, Option<(u64, String)>)> {
         self.frame_with_overlay(host, None, 0, out)
     }
 
@@ -202,10 +198,7 @@ impl Inline {
         overlay: Option<&Grid>,
         overlay_gen: u64,
         out: &mut String,
-    ) -> Option<(Painted, Option<(u64, String)>)>
-    where
-        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
-    {
+    ) -> Option<(Painted, Option<(u64, String)>)> {
         let (cols, rows) = host.size();
         let key = (
             host.generation,
@@ -311,10 +304,10 @@ impl Inline {
 
         let row = match self
             .last
-            .as_ref()
-            .filter(|last| !fresh && last.rows == total_show && last.cols == cols)
+            .as_mut()
+            .filter(|last| !fresh && last.cols == cols)
         {
-            Some(last) => active_grid.diff_relative(last, out),
+            Some(last) => active_grid.diff_region(last, out),
             None => {
                 out.push_str("\x1b[J");
                 for y in 0..total_show {

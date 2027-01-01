@@ -10,7 +10,7 @@
   "modules": ["waveform-view"],
   "audio_session": "playback",
   "icons": [{ "src": "assets/icon-1024.png", "purpose": "any maskable" }],
-  "protocol_handlers": [{ "protocol": "sample", "url": "/p/%s" }]
+  "protocol_handlers": [{ "protocol": "sample", "url": "/p?url=%s" }]
 }
 ```
 
@@ -26,12 +26,14 @@
   other apps' audio. [Sessions](../reference.md#sounds).
 - **`app.id` and `app.name`** are set before the first build (`exact new --name --bundle-id`,
   [porting and release](porting-and-release.md)); `app.ts` takes the id from here.
-- **`host.ios.launchImage`** `{ "src": "assets/splash.png", "width": 276 }`: the launch
-  screen's PNG, `width` points wide, on `background_color`.
+- **`background_color`** `"#1a1040"`: the iOS launch screen's color. An app that follows
+  the device adds `"color_scheme_dark": { "background_color": "#0b0620" }` for dark mode.
 - **`host.ios.icon`** `"art/App.icon"`: an Icon Composer `.icon`; dark icons are `color_scheme_dark.icons`.
-- **`protocol_handlers`**: `sample://p/abc` is `/p/sample%3A%2F%2Fp%2Fabc` (whole at `%s`).
-  Cold, it opens in its route's tab (declare `p "/p/:d"`); running, `go` pushes it on the
-  selected tab, `open` on its route's (`vocab navigate`).
+- **`protocol_handlers`**: `sample://p/abc` opens `/p?url=sample%3A%2F%2Fp%2Fabc`.
+  Declare `p "/p" ?url: string identity` so each incoming URL has its own visit.
+  Put `%s` in the query because a path parameter cannot contain a slash.
+  At launch the route opens in its own tab. While the app runs, `go` pushes it on the
+  selected tab and `open` uses the route's tab (`vocab navigate`).
 - **Other keys:** `userInterfaceStyle` (`dark`/`light`), `categories` (store, Game Mode),
   `data` (`data-*` words a hatch reads), `forma` (design file),
   `typescript.sources` (outside directories `app.ts` imports), `commands` (app helper
@@ -41,10 +43,11 @@
   ([a REST server](rest-backend.md)). **`host.web.head`**: [a website](website.md).
 - **`host.ios.appClip`** `{}`: an App Clip too (`id` `<app id>.Clip` by default; each
   `applinks:` domain is its `appclips:` one).
-- **Apple metadata:** grants derive keys ([permissions](permissions.md)), including
-  `device.photos-add purpose.savePhoto` for `NSPhotoLibraryAddUsageDescription`.
-  `host.ios` and `host.macos` dictionaries `infoPlist` and `entitlements` refuse
-  every key; see [bundle metadata](../reference.md#apple-bundle-metadata).
+- **Apple metadata:** packages add the usage text you write in `apple.permissions`.
+  `host.ios.infoPlist` and `host.macos.infoPlist` add
+  [other keys that a native SDK asks for](../../../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for).
+  `exact build ios` refuses a `host.ios.entitlements` dictionary. See
+  [privacy manifest and permission text](../../../../docs/site/pages/platforms/ios.md#privacy-manifest-and-permission-text).
 - **Binary inputs** (`app.json`, assets, native slices, grants, `appId`, canvas surfaces,
   fonts, strings) require rebuilding the target (`exact build ios`, `exact build macos`,
   `exact build android`, or `exact build web`). Other `.contract` and `app.ts` edits

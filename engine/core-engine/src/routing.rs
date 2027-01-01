@@ -1,13 +1,31 @@
 use super::*;
-use exact_scene::{Entry, Presentation, Rows};
+use core::ops::Range;
+use exact_core_plan::RouteLinks;
+use exact_route::{Router, StackPresentation, ViewportGeometry};
+use exact_scene::Rows;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouteChange {
+    Move,
+    ReplaceCovered,
+    #[cfg(exact_confirm_leave)]
+    Confirmed,
+    Reset {
+        fenced: bool,
+    },
+    #[cfg(not(exact_core_no_std))]
+    Restore,
+}
 
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
-    inspector: Option<Inspector>,
-    undimmed: Vec<(u64, exact_core::SlotId)>,
+    inspector: Option<VisitPlacement>,
+    #[cfg(exact_native)]
+    search: Option<VisitPlacement>,
+    undimmed: Vec<(u64, SlotId)>,
     #[cfg(exact_host_appkit)]
     inspector_column: Option<exact_route::ColumnRect>,
     #[cfg(exact_native)]
@@ -15,14 +33,67 @@ pub(super) struct Entries {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Inspector {
+struct VisitPlacement {
     visit: u64,
-    detail: u64,
-    slot: exact_core::SlotId,
+    source: u64,
+    slot: SlotId,
+}
+
+/// Visit orders can span columns or restart in each column. Prefer the
+/// nearest earlier page in this column. Only a named source at the root
+/// can reach the top page of the preceding column.
+#[cfg(any(test, exact_native))]
+pub(super) fn source_page(key: u64, entries: &Rows<Entry>, named_source: bool) -> Option<&Entry> {
+    let page = &entries.get(&key)?.0;
+    let adjacent = named_source && matches!(page.column, 1 | 2);
+    entries
+        .values()
+        .map(|(entry, _)| entry)
+        .filter(|entry| {
+            entry.outlet == page.outlet
+                && entry.modal_group == page.modal_group
+                && entry.presented_stack == page.presented_stack
+                && if entry.column == page.column {
+                    entry.stack_order() < page.stack_order()
+                } else {
+                    adjacent && entry.column == page.column - 1
+                }
+        })
+        .max_by_key(|entry| (entry.column, entry.stack_order()))
 }
 
 impl Entries {
-    fn interaction(&mut self, visit: u64, slot: exact_core::SlotId, live: bool) {
+    #[cfg(exact_native)]
+    fn project_search(&mut self, search: VisitPlacement, router: &Router) {
+        let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) else {
+            return;
+        };
+        let Some(start) = tab.stack.iter().position(|e| e.id == search.source) else {
+            return;
+        };
+        let pages = &tab.stack[start..];
+        let Some(end) = pages.iter().position(|e| e.id == search.visit) else {
+            return;
+        };
+        self.search = Some(search);
+        // A page opened from the results stays in front. A sheet still covers both.
+        if self.rows[&search.visit].0.column != 0
+            || self.rows[&search.visit].0.modal_group != 0
+            || pages[end + 1..]
+                .iter()
+                .any(|e| self.rows[&e.id].0.modal_group == 0)
+        {
+            return;
+        }
+        let last = self.rows[&search.visit].0.stack_order();
+        for page in &pages[1..=end] {
+            self.rows.get_mut(&page.id).unwrap().0.order -= 1;
+        }
+        let source = &mut self.rows.get_mut(&search.source).unwrap().0;
+        source.order = source.order - source.stack_order() + last;
+    }
+
+    fn interaction(&mut self, visit: u64, slot: SlotId, live: bool) {
         let group = self.rows[&visit].0.modal_group;
         for (row, _) in self.rows.values_mut() {
             if row.modal_group == group {
@@ -35,7 +106,7 @@ impl Entries {
         }
     }
 
-    fn attach(&mut self, inspector: Inspector) {
+    fn attach(&mut self, inspector: VisitPlacement) {
         // The first three partitions belong to the route's split columns.
         let row = &mut self.rows.get_mut(&inspector.visit).unwrap().0;
         row.column = 3;
@@ -51,11 +122,7 @@ impl Entries {
     }
 }
 
-fn inspected_pair(
-    router: &exact_route::Router,
-    entries: &Entries,
-    plan: &Plan,
-) -> Option<(u64, u64)> {
+fn inspected_pair(router: &Router, entries: &Entries, plan: &Plan) -> Option<(u64, u64)> {
     let tab = router.tabs.iter().find(|t| t.name == router.tab)?;
     let [.., detail, info] = tab.stack.as_slice() else {
         return None;
@@ -76,7 +143,7 @@ fn inspected_pair(
 /// The location table's spelling of a router's top visit, which an action may have written
 /// in another spelling: `None` when the table refuses it. A router write is admitted by
 /// this rule and a committed router's URL is spelled by it.
-fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
+fn spelled(plan: &Plan, router: &Router) -> Option<String> {
     #[cfg(exact_native)]
     {
         let has_tabs = plan.routes.iter().any(|r| r.tab);
@@ -103,21 +170,18 @@ pub(super) fn viewport_geometry_from_fold(
     viewport: Constraints,
     fold: &exact_core::layout_seam::ViewportFold,
     preferences: u32,
-) -> exact_route::ViewportGeometry {
+) -> ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    let dual_screen = fold.cols >= 2;
-    if !dual_screen {
-        return exact_route::ViewportGeometry {
-            compact_split: preferences & (1 << 30) != 0,
-            ..exact_route::ViewportGeometry::new(width_px, false)
-        };
+    let geometry = ViewportGeometry::for_split(width_px, fold.cols, preferences);
+    if !geometry.dual_screen {
+        return geometry;
     }
     let vp_width = viewport.width as f32 / 64.0;
     if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
         let hinge_x = round_u32(left_w);
         let hinge_end = round_u32(right_x);
         let hinge_w = hinge_end.saturating_sub(hinge_x);
-        exact_route::ViewportGeometry::with_separating_hinge(
+        ViewportGeometry::with_separating_hinge(
             width_px,
             true,
             fold.separating || hinge_w == 0,
@@ -125,7 +189,7 @@ pub(super) fn viewport_geometry_from_fold(
             hinge_w,
         )
     } else {
-        exact_route::ViewportGeometry::new(width_px, true)
+        geometry
     }
 }
 
@@ -144,7 +208,7 @@ fn round_u32(v: f32) -> u32 {
 
 pub(super) fn width_class(viewport: Constraints) -> exact_route::WidthClass {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    exact_route::ViewportGeometry::new(width_px, false).width_class()
+    ViewportGeometry::new(width_px, false).width_class()
 }
 
 /// Inspect the committed scene reader for outlet `(x_px, width_px, rtl)` and whether any
@@ -176,7 +240,7 @@ pub(super) fn outlet_geometry<const DATA: bool, const SELECT: u32>(
                     outlet_x = x;
                     outlet_w = w;
                 }
-                rtl = layout.direction == exact_core::style_ir::Direction::Rtl;
+                rtl = layout.direction() == exact_core::style_ir::Direction::Rtl;
                 found_outlet = true;
             }
         }
@@ -200,13 +264,11 @@ pub(super) fn split_thresholds_crossed(plan: &Plan, old: Constraints, next: Cons
         .any(|s| (old_px >= s.min_width) != (next_px >= s.min_width))
 }
 
-fn scene_presentation(p: exact_route::StackPresentation) -> Presentation {
+fn scene_presentation(p: StackPresentation) -> Presentation {
     match p {
-        exact_route::StackPresentation::Push => Presentation::Push,
-        exact_route::StackPresentation::Sheet | exact_route::StackPresentation::ModalOnCompact => {
-            Presentation::Sheet
-        }
-        exact_route::StackPresentation::FullScreen => Presentation::FullScreen,
+        StackPresentation::Push => Presentation::Push,
+        StackPresentation::Sheet | StackPresentation::ModalOnCompact => Presentation::Sheet,
+        StackPresentation::FullScreen => Presentation::FullScreen,
     }
 }
 
@@ -217,20 +279,21 @@ fn scene_presentation(p: exact_route::StackPresentation) -> Presentation {
 pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
-    geom: exact_route::ViewportGeometry,
+    geom: ViewportGeometry,
 ) -> Option<(String, Entries)> {
     let route = if ROUTES { session.route() } else { None };
     let Some((routes, value)) = route else {
         return Some(("/".into(), Entries::default()));
     };
-    let router = routes.router(value).expect("validated router");
+    let router = routes.router_rc(value).expect("validated router");
+    let geom = session.hide_panes(geom);
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries::default();
     #[cfg(all(exact_native, exact_host_appkit))]
     if plan
         .handlers
         .iter()
-        .any(|h| h.event == exact_plan::EventKind::Historyswipe)
+        .any(|h| h.event == EventKind::Historyswipe)
     {
         entries.history = Some(Box::new(crate::input::wheel::History::new(&router)));
     }
@@ -240,11 +303,12 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
+    let panes = session.split_panes(routes);
     let projected = exact_route::project_stacks_with_presentation_requests(
         &routes.table,
         &router,
         routes.presentations(),
-        routes.splits(),
+        panes,
         geom,
         |visit| session.presentation_request(visit),
     );
@@ -257,7 +321,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         let modal_group = item.modal_group.map_or(0, |g| {
             u32::try_from(g.saturating_add(1)).unwrap_or(u32::MAX)
         });
-        #[allow(unused_mut)]
         let mut row = Entry::new(
             item.visit_id,
             0,
@@ -268,10 +331,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             modal_group,
             u32::from(item.column),
         );
+        row.presented_stack = item.presented_stack;
         #[cfg(exact_native)]
         {
             if selected.is_some() {
-                row.presented_stack = item.presented_stack;
                 row.order = if item.presented_stack != 0 {
                     item.order
                 } else {
@@ -290,6 +353,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                 *count += 1;
             }
         }
+        #[cfg(any(exact_host_appkit, test))]
+        if panes.asked(item.visit_id).is_some() {
+            row = row.with_pane_width_requested();
+        }
         entries.rows.insert(item.visit_id, (row, visit.url.clone()));
     }
     let pair = (!plan.route_inspectors.is_empty())
@@ -298,22 +365,30 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     if let Some((_, visit)) = pair {
         entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
     }
-    // Emit an active native `empty=` split placeholder `Entry` keyed by
-    // `PLACEHOLDER_VISIT_BIT | route` when an open split is topmost without a modal
-    // and its `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
+    // The placeholder starts its own column on the selected tab. Portable
+    // entries count from the first tab, native entries from the selected root.
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
-        if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
+        let hiding = exact_route::PANES && geom.hidden_panes() != 0;
+        if has_placeholder || hiding || (cfg!(exact_host_appkit) && pair.is_some()) {
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
-                routes.splits(),
+                panes,
                 geom,
                 outlet_x,
                 outlet_w,
                 rtl,
                 has_placeholder,
             );
+            if hiding && active.pane_hidden() {
+                let tab = projected[active.active_start].presented_stack;
+                for (row, _) in entries.rows.values_mut() {
+                    if row.modal_group == 0 && row.column == 0 && row.presented_stack == tab {
+                        *row = row.with_presenter_live(true);
+                    }
+                }
+            }
             #[cfg(exact_host_appkit)]
             if let Some((detail, _)) = pair {
                 let column = entries.rows[&detail].0.column;
@@ -324,20 +399,19 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             }
             if let Some((ph_route, ph_col)) = active.placeholder {
                 let placeholder_visit = exact_route::PLACEHOLDER_VISIT_BIT | u64::from(ph_route);
-                #[allow(unused_mut)]
                 let mut row = Entry::new(
                     placeholder_visit,
                     0,
                     0,
-                    0,
+                    active.active_start as u32,
                     Presentation::Push as u32,
                     ph_route,
                     0,
                     u32::from(ph_col),
                 );
+                row.presented_stack = projected[active.active_start].presented_stack;
                 #[cfg(exact_native)]
-                if let Some(tab_idx) = selected {
-                    row.presented_stack = tab_idx as u32 + 1;
+                if selected.is_some() {
                     row.order = 0;
                 }
                 entries.rows.insert(placeholder_visit, (row, String::new()));
@@ -351,11 +425,11 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
 /// holds a visit, and an empty range is none.
 pub(super) fn seat<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
-) -> core::ops::Range<u32> {
+) -> Range<u32> {
     let Some((routes, value)) = session.route() else {
         return 0..0;
     };
-    let router = routes.router(value).expect("validated router");
+    let router = routes.router_rc(value).expect("validated router");
     let declared = &routes.table.routes;
     if !declared.iter().any(|r| r.tab && r.name == router.tab) {
         return 0..0;
@@ -387,7 +461,7 @@ fn clear_router_refusal() {
 }
 
 #[cfg(feature = "development")]
-fn set_router_refusal(plan: &Plan, router: Option<exact_route::Router>) {
+fn set_router_refusal(plan: &Plan, router: Option<Router>) {
     let reason = router.and_then(|router| {
         let top = exact_route::top(&router)?;
         let url = top.location();
@@ -401,7 +475,7 @@ fn set_router_refusal(plan: &Plan, router: Option<exact_route::Router>) {
 }
 
 /// Check a router link, or drop it at compile time: a run-time drop keeps its tables linked.
-pub(super) fn link<const ROUTES: bool>(links: &mut Links) {
+pub fn link<const ROUTES: bool>(links: &mut Links) {
     let check = |routes| if ROUTES { Some(checked(routes)) } else { None };
     links.routes = links.routes.take().and_then(check);
 }
@@ -411,8 +485,8 @@ pub(super) fn link<const ROUTES: bool>(links: &mut Links) {
 /// the table refuses (a repeated query parameter, a path parameter that encodes a
 /// separator, a fragment) is a refused turn, as it is on the current engine, whose router
 /// makes the same check in each commit (`engine/interim/src/checked.rs`).
-pub fn checked(routes: exact_core_plan::RouteLinks) -> exact_core_plan::RouteLinks {
-    exact_core_plan::RouteLinks {
+pub fn checked(routes: RouteLinks) -> RouteLinks {
+    RouteLinks {
         location: Some(|plan, routes, value| {
             let spelling = routes.spelled(value, |router| spelled(plan, router));
             let ok = spelling.is_some_and(|spelling| spelling.is_some());
@@ -430,13 +504,18 @@ pub fn checked(routes: exact_core_plan::RouteLinks) -> exact_core_plan::RouteLin
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
+    /// Whether a mounted page has changed the presentation or the column width it requests since
+    /// the entries were projected. The panes' layout already follows the new request.
+    pub(super) fn requests_changed(&self) -> bool {
+        let changed = |session: &Session<DATA, SELECT>| session.pane_requests_changed();
+        ROUTES && self.session.as_ref().is_some_and(changed)
+    }
+
     /// Route writes require a URL for the top entry. If the table cannot
     /// spell it here, keep the last URL and entries together so the host
     /// only sees URLs supplied by the table.
-    pub(super) fn reproject(&mut self, geom: exact_route::ViewportGeometry) {
+    pub(super) fn reproject(&mut self, geom: ViewportGeometry) {
         if !ROUTES {
             return;
         }
@@ -455,14 +534,21 @@ where
                     next.interaction(visit, slot, true);
                 }
             }
-            if let Some(held) = entries.inspector {
-                let pair = session
+            let router = || {
+                session
                     .route()
-                    .and_then(|(routes, value)| routes.router(value))
-                    .and_then(|router| inspected_pair(&router, &next, plan));
-                if pair == Some((held.detail, held.visit))
-                    && session.reader().get(held.slot).is_some()
-                {
+                    .and_then(|(routes, value)| routes.router_rc(value))
+            };
+            let live = |held: &VisitPlacement| session.reader().get(held.slot).is_some();
+            #[cfg(exact_native)]
+            if let Some(search) = entries.search.filter(live) {
+                if let Some(router) = router() {
+                    next.project_search(search, &router);
+                }
+            }
+            if let Some(held) = entries.inspector.filter(live) {
+                let pair = router().and_then(|r| inspected_pair(&r, &next, plan));
+                if pair == Some((held.source, held.visit)) {
                     next.attach(held);
                 }
             }
@@ -471,19 +557,38 @@ where
                 now.follow(*before);
             }
             (self.url, *entries) = (next_url, next);
+            session.pane_requests_projected();
         }
+    }
+
+    /// A link runs its own `press` before it is followed, as on the web. Returns the verdict of
+    /// a press that keeps the link from being followed.
+    #[cfg(exact_native)]
+    pub(super) fn press_before_link(
+        &mut self,
+        id: SlotId,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        const PREVENT: &str = "preventDefault";
+        let session = self.session.as_mut().expect("mounted target");
+        session.handler(id, EventKind::Press)?;
+        session.drain_named_commands(PREVENT);
+        let verdict = self.deliver_action(id, EventKind::Press, None, writes);
+        let session = self.session.as_mut().expect("mounted target");
+        let prevented = !session.drain_named_commands(PREVENT).is_empty();
+        (prevented || verdict != Verdict::Accepted).then_some(verdict)
     }
 
     pub(super) fn navigate_link(
         &mut self,
-        id: exact_core::SlotId,
+        id: SlotId,
         value: &str,
         link_target: Option<&str>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let reader = session.reader();
-        let kind = exact_plan::EventKind::Navigate;
+        let kind = EventKind::Navigate;
         let handler = reader.ancestor(id, |i| session.handler(i, kind).is_some());
         // A Mac window owns its route. Only local navigation goes to the source's router.
         if let Some(verdict) = link_target
@@ -492,7 +597,7 @@ where
         {
             verdict
         } else if let Some(id) = handler {
-            self.deliver_action(id, kind, Some(exact_plan::Value::str(value)), writes)
+            self.deliver_action(id, kind, Some(Value::str(value)), writes)
         } else {
             self.go(value, writes)
         }
@@ -510,23 +615,42 @@ where
     /// Replace the active visit with `location`, resolving static redirects and minting a fresh
     /// visit ID when route, path parameter, or declared identity query changes (LLP 1212 D1/D3).
     pub fn replace(&mut self, location: &str) -> Verdict {
+        self.replace_with(RouteChange::Move, |routes, router, keys| {
+            let url = routes.resolve_redirect(location);
+            Some(exact_route::replace_entity(&routes.table, router, &url, keys).0)
+        })
+    }
+
+    /// Replace only `visit` below the selected stack's top. Capture its ID before
+    /// pushing the next screen. If it is gone or on top, leave the stack alone.
+    /// A pending leave confirmation keeps the visit and returns `CommitRefused`.
+    pub fn replace_covered(&mut self, visit: u64, location: &str) -> Verdict {
+        self.replace_with(RouteChange::ReplaceCovered, |routes, router, keys| {
+            // The commit checks only the top, which stays in place.
+            let url = routes.canonical_url(location).ok()?;
+            let (next, refusal) =
+                exact_route::replace_covered(&routes.table, router, visit, &url, keys);
+            refusal.is_none().then_some(next)
+        })
+    }
+
+    fn replace_with(
+        &mut self,
+        change: RouteChange,
+        replace: impl FnOnce(&exact_core_route::Routes, Router, &[&str]) -> Option<Router>,
+    ) -> Verdict {
         let mut writes = Vec::new();
-        let verdict = self.navigate(
+        let verdict = self.navigate_with_policy(
             |routes, router| {
-                let id_qs: Vec<&str> = routes
+                let keys: Vec<&str> = routes
                     .identity_queries()
                     .iter()
                     .map(String::as_str)
                     .collect();
-                exact_route::replace_entity(
-                    &routes.table,
-                    router,
-                    &routes.resolve_redirect(location),
-                    &id_qs,
-                )
-                .0
+                replace(routes, router, &keys)
             },
             &mut writes,
+            change,
         );
         self.record(Cause::Open(self.url.clone()), verdict, writes);
         verdict
@@ -540,15 +664,18 @@ where
 
     fn reset_to(&mut self, location: &str, broadcast: bool) -> Verdict {
         let mut writes = Vec::new();
-        let verdict = self.navigate(
+        let verdict = self.navigate_with_policy(
             |routes, router| {
                 exact_route::reset(&routes.table, router, &routes.resolve_redirect(location)).0
             },
             &mut writes,
+            RouteChange::Reset { fenced: !broadcast },
         );
-        if broadcast && verdict == Verdict::Accepted && self.window.record_reset(&self.plan) {
-            #[cfg(not(exact_core_no_std))]
-            Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        if verdict == Verdict::Accepted
+            && self.session.as_mut().unwrap().take_did_reset()
+            && broadcast
+            && self.record_reset()
+        {
             self.broadcast_auth_fence_if_attached();
         }
         self.record(Cause::Open(self.url.clone()), verdict, writes);
@@ -567,6 +694,14 @@ where
             {
                 entries.interaction(visit, slot, false);
                 self.view.covered.clear();
+                self.view.status.changed(true);
+            }
+            #[cfg(exact_native)]
+            if entries
+                .search
+                .is_some_and(|s| session.reader().get(s.slot).is_none())
+            {
+                self.reproject(self.window.split_geometry());
                 self.view.status.changed(true);
             }
         }
@@ -590,7 +725,7 @@ where
     pub fn set_sheet_interaction(
         &mut self,
         visit: u64,
-        owner: exact_engine_api::ContentOwnerId,
+        owner: ContentOwnerId,
         live: bool,
     ) -> Verdict {
         self.drain();
@@ -625,11 +760,70 @@ where
         Verdict::Accepted
     }
 
+    /// Project the native search source above the selection it covers on collapse.
+    /// The router keeps its original order and URL.
+    pub fn set_search_selection(
+        &mut self,
+        visit: u64,
+        field: ContentOwnerId,
+        active: bool,
+    ) -> Verdict {
+        #[cfg(not(exact_native))]
+        {
+            let _ = (visit, field, active);
+            Verdict::Idle
+        }
+        #[cfg(exact_native)]
+        {
+            self.drain();
+            let Some((_, slot)) = self.shown_node(field.node, field.generation) else {
+                return Verdict::Idle;
+            };
+            let scene = self.view.scene.snapshot();
+            let Some((item, _)) = scene.row::<exact_scene::ChromeItem>(field.node) else {
+                return Verdict::Idle;
+            };
+            let rows = scene.rows::<Entry>();
+            let Some((source, _)) = rows.values().find(|(e, _)| e.node == item.route) else {
+                return Verdict::Idle;
+            };
+            let Some((detail, _)) = rows.get(&visit) else {
+                return Verdict::Idle;
+            };
+            let report = VisitPlacement {
+                source: source.visit,
+                visit,
+                slot,
+            };
+            let prior = self.view.entries.search;
+            if active == (prior == Some(report)) {
+                return Verdict::Idle;
+            }
+            if active
+                && (item.flags & 4 == 0
+                    || source.column != 0
+                    || detail.column != 1
+                    || source.outlet != detail.outlet
+                    || source.modal_group != 0
+                    || detail.modal_group != 0)
+            {
+                return Verdict::Idle;
+            }
+            self.view.entries.search = active.then_some(report);
+            if detail.column != 0 {
+                return Verdict::Idle;
+            }
+            self.reproject(self.window.split_geometry());
+            self.view.status.changed(true);
+            Verdict::Accepted
+        }
+    }
+
     /// Only the controller hosting the presented visit can settle its placement.
     pub fn attach_inspector(
         &mut self,
         visit: u64,
-        owner: exact_engine_api::ContentOwnerId,
+        owner: ContentOwnerId,
         attached: bool,
     ) -> Verdict {
         self.drain();
@@ -638,7 +832,7 @@ where
         };
         let Some((detail, top)) = session
             .route()
-            .and_then(|(routes, value)| routes.router(value))
+            .and_then(|(routes, value)| routes.router_rc(value))
             .and_then(|router| inspected_pair(&router, &self.view.entries, &self.plan))
         else {
             return Verdict::Idle;
@@ -654,9 +848,9 @@ where
         {
             return Verdict::Idle;
         }
-        let report = Inspector {
+        let report = VisitPlacement {
             visit,
-            detail,
+            source: detail,
             slot,
         };
         let entries = &mut self.view.entries;
@@ -674,7 +868,7 @@ where
         Verdict::Accepted
     }
 
-    fn live_inspector(&self) -> Option<Inspector> {
+    fn live_inspector(&self) -> Option<VisitPlacement> {
         let held = self.view.entries.inspector?;
         self.session.as_ref()?.reader().get(held.slot)?;
         Some(held)
@@ -684,7 +878,64 @@ where
     pub(super) fn inspected_detail(&self, top: u64) -> Option<u64> {
         self.live_inspector()
             .filter(|i| i.visit == top)
-            .map(|i| i.detail)
+            .map(|i| i.source)
+    }
+
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    pub(super) fn traverse(
+        &mut self,
+        shown: Acknowledgement,
+        outlet: u32,
+        source: u64,
+        destination: u64,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !ROUTES || outlet == 0 || self.view.status.recovering() || self.view.status.routed() {
+            return Verdict::Dropped;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::Dropped;
+        };
+        // Two edits can cancel without publishing a revision. Check for an actual delta.
+        let base = session.core().scene_base();
+        if base.head != base.frozen.unwrap_or(base.acknowledged)
+            && session.core().visit_pending(|_| false) != Some(true)
+        {
+            return Verdict::Dropped;
+        }
+        // The outlet can own a shared Back control outside every keyed page.
+        #[cfg(any(exact_native, not(exact_core_product)))]
+        if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
+            return Verdict::Dropped;
+        }
+        let Some((routes, current)) = session.route() else {
+            return Verdict::Dropped;
+        };
+        let mut router = routes.router(current).expect("settled router");
+        {
+            let scene = self.view.scene.snapshot();
+            let Some(target) = scene.entry(destination) else {
+                return Verdict::Dropped;
+            };
+            let h = scene.header;
+            if shown != Acknowledgement::new(h.session, h.revision, h.generation)
+                || target.outlet != outlet
+                || !router.traverse_back(source, destination, |id| {
+                    scene.entry(id).is_some_and(|row| {
+                        row.outlet == outlet
+                            && row.column == target.column
+                            && row.modal_group == target.modal_group
+                            && row.presented_stack == target.presented_stack
+                            && !row.back_guarded()
+                    })
+                })
+            {
+                return Verdict::Dropped;
+            }
+        }
+        let value = routes.value(&router);
+        let sample = self.sample_turn_clock();
+        self.commit_router(value, sample, writes, RouteChange::Move)
     }
 
     /// Pop the selected stack, leaving a root unchanged.
@@ -699,15 +950,14 @@ where
 
     pub(super) fn back_step(
         &self,
-    ) -> impl FnOnce(&exact_route::Table, exact_route::Router) -> exact_route::Router
-           + use<DATA, EDITS, ROUTES, SELECT> {
+    ) -> impl FnOnce(&exact_route::Table, Router) -> Router + use<DATA, EDITS, ROUTES, SELECT> {
         let inspector = self.live_inspector();
         let tab = self.tab_return().map(|(_, name)| String::from(name));
         move |table, router| {
             if let Some(i) =
                 inspector.filter(|i| exact_route::top(&router).is_some_and(|e| e.id == i.visit))
             {
-                return exact_route::dismiss_group(table, router, i.detail).0;
+                return exact_route::dismiss_group(table, router, i.source).0;
             }
             if let Some(name) = tab {
                 return exact_route::select(table, router, &name).0;
@@ -754,7 +1004,7 @@ where
     /// Set the router to `router` as one navigation turn: how a test brings a fresh session
     /// to a committed stack without the history that numbered its visits.
     #[cfg(test)]
-    pub(super) fn set_router(&mut self, router: exact_route::Router) -> Verdict {
+    pub(super) fn set_router(&mut self, router: Router) -> Verdict {
         let mut writes = Vec::new();
         let verdict = self.set_router_value(router, &mut writes);
         self.record(Cause::Open(self.url.clone()), verdict, writes);
@@ -762,19 +1012,53 @@ where
     }
 
     #[cfg(any(test, feature = "ssr"))]
-    pub(super) fn set_router_value(
-        &mut self,
-        router: exact_route::Router,
-        writes: &mut Vec<Write>,
-    ) -> Verdict {
+    pub(super) fn set_router_value(&mut self, router: Router, writes: &mut Vec<Write>) -> Verdict {
         self.navigate(|_, _| router, writes)
+    }
+
+    /// The issuing window owns the visits awaiting a departure decision.
+    #[cfg(exact_confirm_leave)]
+    pub fn departing_visits(&self) -> &[u64] {
+        self.session.as_ref().map_or(&[], |s| s.departing_visits())
+    }
+
+    #[cfg(exact_confirm_leave)]
+    pub fn departure_ticket(&self) -> Option<u64> {
+        self.session.as_ref()?.departure_ticket()
+    }
+
+    /// Resume just the settled move. Replaying the input could choose another
+    /// destination or issue a second command after an unrelated turn.
+    #[cfg(exact_confirm_leave)]
+    pub fn answer_departure(&mut self, ticket: u64, answer: DepartureAnswer) -> Verdict {
+        let Some(target) = self.session.as_mut().and_then(|s| s.take_departure(ticket)) else {
+            return Verdict::Dropped;
+        };
+        let change = match answer {
+            DepartureAnswer::KeepEditing => return Verdict::Accepted,
+            DepartureAnswer::Discard => RouteChange::Confirmed,
+            DepartureAnswer::Saved => RouteChange::Move,
+        };
+        let sample = self.sample_turn_clock();
+        let mut writes = Vec::new();
+        let verdict = self.commit_router(target, sample, &mut writes, change);
+        self.record(Cause::Open(self.url.clone()), verdict, writes)
     }
 
     /// Apply the router's next value through the transactional route setter.
     fn navigate(
         &mut self,
-        step: impl FnOnce(&exact_core_route::Routes, exact_route::Router) -> exact_route::Router,
+        step: impl FnOnce(&exact_core_route::Routes, Router) -> Router,
         writes: &mut Vec<Write>,
+    ) -> Verdict {
+        self.navigate_with_policy(step, writes, RouteChange::Move)
+    }
+
+    fn navigate_with_policy<R: Into<Option<Router>>>(
+        &mut self,
+        step: impl FnOnce(&exact_core_route::Routes, Router) -> R,
+        writes: &mut Vec<Write>,
+        change: RouteChange,
     ) -> Verdict {
         // Boot refuses a router a product does not link, so without one there is no route.
         if !ROUTES {
@@ -786,23 +1070,45 @@ where
             return Verdict::CommitRefused;
         };
         let router = routes.router(current).expect("settled router");
-        let value = routes.value(&step(routes, router));
+        let Some(next) = step(routes, router).into() else {
+            return Verdict::CommitRefused;
+        };
+        let value = routes.value(&next);
         if &value == current {
             return Verdict::Accepted;
         }
-        self.commit_router(value, sample, writes, false)
+        self.commit_router(value, sample, writes, change)
     }
 
     fn commit_router(
         &mut self,
-        value: exact_plan::Value,
+        value: Value,
         sample: Option<f64>,
         writes: &mut Vec<Write>,
-        _forced: bool,
+        change: RouteChange,
     ) -> Verdict {
         let session = self.session.as_mut().expect("open document");
-        if session.set_route(value, sample).is_err() {
+        let result = match change {
+            #[cfg(exact_confirm_leave)]
+            RouteChange::Confirmed => session.set_route(value, sample),
+            RouteChange::Reset { fenced } => session.reset_route(value, sample, fenced),
+            #[cfg(exact_confirm_leave)]
+            RouteChange::Move | RouteChange::ReplaceCovered => session.move_route(value, sample),
+            #[cfg(not(exact_core_no_std))]
+            RouteChange::Restore => session.set_route(value, sample),
+            #[cfg(not(exact_confirm_leave))]
+            RouteChange::Move | RouteChange::ReplaceCovered => session.set_route(value, sample),
+        };
+        if result.is_err() {
             return Verdict::CommitRefused;
+        }
+        #[cfg(exact_confirm_leave)]
+        if session.move_withheld() {
+            return if change == RouteChange::ReplaceCovered {
+                Verdict::CommitRefused
+            } else {
+                Verdict::Accepted
+            };
         }
         let slot = self.plan.router.unwrap();
         writes.push(journal::write(
@@ -811,7 +1117,7 @@ where
             session.slot(slot).unwrap(),
         ));
         #[cfg(test)]
-        if !_forced && self.tests.seed == Seed::StaleRoute {
+        if change == RouteChange::Move && self.tests.seed == Seed::StaleRoute {
             self.view.status.changed(true);
             return Verdict::Accepted;
         }
@@ -826,11 +1132,7 @@ where
     /// if the restored router equals the current one so Phase 2 guard evaluation seats
     /// `@route_hold = true` atomically.
     #[cfg(not(exact_core_no_std))]
-    pub(super) fn apply_restored_router(
-        &mut self,
-        router: exact_route::Router,
-        force_hold: bool,
-    ) -> Verdict {
+    pub(super) fn apply_restored_router(&mut self, router: Router, force_hold: bool) -> Verdict {
         let mut writes = Vec::new();
         let verdict = if force_hold && ROUTES {
             let sample = self.sample_turn_clock();
@@ -839,9 +1141,9 @@ where
                 return Verdict::CommitRefused;
             };
             let value = routes.value(&router);
-            self.commit_router(value, sample, &mut writes, true)
+            self.commit_router(value, sample, &mut writes, RouteChange::Restore)
         } else {
-            self.navigate(|_, _| router, &mut writes)
+            self.navigate_with_policy(|_, _| router, &mut writes, RouteChange::Restore)
         };
         self.record(Cause::Open(self.url.clone()), verdict, writes);
         verdict
@@ -854,7 +1156,7 @@ where
     }
 
     /// Selected tab's entry-order range for tabbed routers (`None` when untabbed).
-    pub fn selected_tab_orders(&self) -> Option<core::ops::Range<u32>> {
+    pub fn selected_tab_orders(&self) -> Option<Range<u32>> {
         let session = self.session.as_ref()?;
         let range = seat(session);
         (!range.is_empty()).then_some(range)
@@ -866,9 +1168,10 @@ where
     }
 
     /// Keep each route's header and tablist drawn where they are authored, for a host that
-    /// puts no native bar over them.
+    /// puts no native bar over them. Set it before the first revision: a change that leaves
+    /// the bars alone keeps them as published.
     pub fn set_drawn_bars(&mut self, enabled: bool) {
-        self.view.sites.drawn_bars = enabled;
+        self.view.sites.set_drawn_bars(enabled);
     }
 
     fn tab_return(&self) -> Option<(u64, &str)> {
@@ -879,11 +1182,19 @@ where
         routes.tab_return(value)
     }
 
-    /// The outgoing visit for a pop or an opted-in tab switch.
+    /// The visit that Back acts on: one that a pop or an opted-in tab switch leaves, or the
+    /// first page of a stack while the control that `navigationBack` names is on it.
     pub fn back_top_visit(&self) -> Option<u64> {
         let (r, v) = ROUTES.then(|| self.session.as_ref()?.route())??;
         r.back_top_visit(v)
             .or_else(|| self.tab_return().map(|(visit, _)| visit))
+            .or_else(|| {
+                #[cfg(all(not(exact_core_no_std), any(exact_native, not(exact_core_product))))]
+                if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
+                    return Some(exact_route::top(&r.router(v)?)?.id);
+                }
+                None
+            })
     }
 
     /// Visit ids removed if `Event::Back` fires right now, including live inspector
@@ -906,7 +1217,7 @@ where
     /// hosts whose native stack pops before notifying the engine) is unaffected.
     #[cfg(exact_back_fence_active)]
     pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
-        self.back_fences.2 = Verdict::Idle;
+        self.receiver.dispatched = Verdict::Idle;
         let v = ROUTES
             .then(|| self.post(Event::Back))
             .unwrap_or(Verdict::Dropped);
@@ -942,9 +1253,9 @@ where
 
     /// Dispatch verdict of the most recent input processed by `run()`, independent of any
     /// unrelated due-timer refusal returned in the same turn.
-    #[cfg(exact_back_fence_active)]
+    #[cfg(exact_dispatch_receipt)]
     pub fn last_dispatch_verdict(&self) -> Verdict {
-        self.back_fences.2
+        self.receiver.dispatched
     }
 
     /// Fence the most recently queued input against pending `showModal` commands at dispatch time
@@ -965,7 +1276,6 @@ where
 
     #[cfg(exact_back_fence_active)]
     pub(super) fn advance_back_fence_on_pop(&mut self) -> Option<Option<u64>> {
-        self.back_fences.2 = Verdict::Idle;
         if !self.back_fences.1.is_empty() {
             let seq = self.back_fences.0;
             self.back_fences.0 = seq.wrapping_add(1);
@@ -992,15 +1302,45 @@ where
     pub(crate) fn sync_auth_fence(&mut self) -> bool {
         false
     }
-}
 
-impl WindowState {
-    pub(super) fn record_reset(&mut self, plan: &Plan) -> bool {
-        let guarded = !plan.route_guards.is_empty();
-        #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
-        if !guarded || self.app.is_none() {
-            self.navigation_epoch += 1;
+    pub(super) fn record_reset(&mut self) -> bool {
+        let guarded = !self.plan.route_guards.is_empty();
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(exact_data_actor, exact_app_library, not(exact_core_product))
+        ))]
+        if !guarded || self.window.app.is_none() {
+            self.window.navigation_epoch += 1;
+        }
+        // Retire launches before a later timer in this wake can issue a new one.
+        #[cfg(not(exact_core_no_std))]
+        if guarded {
+            self.discard_window_launches();
+        }
+        self.drop_kept();
+        #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+        if !guarded {
+            self.reset_window_values();
+        }
+        #[cfg(not(exact_core_no_std))]
+        if let Some(app) = &self.window.app {
+            self.window.seen_resets = 1 + app
+                .resets
+                .fetch_add(1, core::sync::atomic::Ordering::AcqRel);
         }
         guarded
+    }
+
+    /// A `reset` ends a person's use of the app, so the next launch starts without kept answers.
+    /// The stored image can hold some that this window never had.
+    pub(super) fn drop_kept(&mut self) {
+        #[cfg(not(exact_core_no_std))]
+        self.calls.clear_decoder();
+        if exact_core_plan::kept::has_kept_declared(&self.plan) {
+            let store = self.kept.get_or_insert_with(Default::default);
+            store.dirty = true;
+            store.image.entries.clear();
+            store.sizes.clear();
+        }
     }
 }

@@ -41,14 +41,18 @@ fn own_with(body: &[u8], allow_index: bool) -> bool {
         match instruction(&mut reader) {
             Ok((Opcode::LoadItem, [0, ..])) => {}
             Ok((Opcode::LoadIndex, [0, ..])) if allow_index => {}
-            Ok((Opcode::Call, [call, ..]))
-                if Stdlib::from_wire(call as u8).is_some_and(calls::pure) => {}
-            Ok((Opcode::Unit | Opcode::Return, _)) => {}
-            Ok((op, _)) if local_expression(op) => {}
+            Ok((op, [arg, ..])) if pure(op, arg as u32) => {}
             _ => return false,
         }
     }
     true
+}
+
+/// Whether an instruction's answer is its operands' and constants' alone.
+pub fn pure(op: Opcode, arg: u32) -> bool {
+    matches!(op, Opcode::Unit | Opcode::Return)
+        || local_expression(op)
+        || op == Opcode::Call && Stdlib::from_wire(arg as u8).is_some_and(calls::pure)
 }
 
 impl Forest {
@@ -172,7 +176,7 @@ impl Forest {
                     }
                 }
                 if seen.is_empty() {
-                    if keyed.iter().any(|(_, k)| k.identity == identity) {
+                    if keyed.iter().any(|(_, k)| &*k.identity == identity) {
                         return None;
                     }
                 } else {
@@ -183,14 +187,14 @@ impl Forest {
                     });
                     let mut slot = hash as usize & mask;
                     while seen[slot] != 0 {
-                        if keyed[(seen[slot] - 1) as usize].1.identity == identity {
+                        if &*keyed[(seen[slot] - 1) as usize].1.identity == identity {
                             return None;
                         }
                         slot = (slot + 1) & mask;
                     }
                     seen[slot] = (keyed.len() + 1) as u32;
                 }
-                identity
+                alloc::rc::Rc::from(identity)
             } else {
                 kept.identity(index, &raw)?
             };

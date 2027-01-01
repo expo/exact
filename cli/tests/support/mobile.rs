@@ -58,6 +58,14 @@ impl Pair {
         f.root.issued_at = now - 15;
         f.root.expires_at = now + 3600;
         f.envelope.target = target.into();
+        let mac_files = [("plan.bin", PLAN), ("vectors.bin", &b"drawings"[..])];
+        if target == "macos-arm64" {
+            let files = exact_delivery::FEATURE_HOSTS[0].plan_files(&f.manifest(&mac_files).assets);
+            f.envelope.linked_capabilities.extend(files);
+            f.envelope
+                .linked_capabilities
+                .insert(exact_delivery::MAC_HOST.into());
+        }
         let bootstrap = serde_json::to_vec(&serde_json::json!({
             "domain": f.root.domain,
             "channel": f.root.channel,
@@ -72,6 +80,14 @@ impl Pair {
             "linked_capabilities": f.envelope.linked_capabilities
         }))
         .unwrap();
+        if target == "macos-arm64" {
+            return Self::signed(
+                &f,
+                now,
+                bootstrap,
+                [(recovery_seq, &mac_files), (sequence, &mac_files)],
+            );
+        }
         let initial: &[u8] = if wrong_base {
             b"other plan"
         } else {
@@ -160,7 +176,7 @@ fn ios_check_accepts_a_forma_length_alias_to_the_base_scale() {
 #[test]
 fn the_staged_generation_opens_in_the_delivery_client() {
     assert!(exact_plan::Plan::decode(PLAN).is_err());
-    for target in ["ios-arm64", "android-arm64"] {
+    for target in ["ios-arm64", "android-arm64", "macos-arm64"] {
         let pair = Pair::at(now(), target, 1, 2, false, STATE);
         let (check, _) = super::run(CHECK, &pair.inputs());
         assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
@@ -225,7 +241,12 @@ fn the_staged_generation_opens_in_the_delivery_client() {
         }
         host.activate(id, || Some(pair.now)).unwrap();
         drop(host);
-        assert_eq!(launch().open_asset("hello.plan").unwrap(), PLAN);
+        let name = if target == "macos-arm64" {
+            "plan.bin"
+        } else {
+            "hello.plan"
+        };
+        assert_eq!(launch().open_asset(name).unwrap(), PLAN);
         let argv = command
             .split_whitespace()
             .skip(1)
@@ -323,59 +344,32 @@ fn unsigned_preflight_names_the_exact_manifest_for_the_signer() {
     );
 }
 
-fn ios_repair(out: &exact_op::Envelope, parts: &[&str]) {
-    let json = serde_json::to_value(&out.findings[0]).unwrap();
-    let repair = json["expected"].as_str().unwrap_or_default();
-    for part in parts {
-        assert!(repair.contains(part), "missing {part} in {json}");
-    }
-    assert!(out.findings[0].message.contains(repair));
-    let text = exact_cli::render::envelope(out);
-    assert_eq!(text.matches(repair).count(), 1, "{text}");
-}
-
 #[test]
-fn ios_paste_refusal_distinguishes_text_from_image_attachments() {
+fn ios_checks_a_paste_handler_against_its_field() {
     let source = r#"component App:
-  state draft = ""
   state count = 0
-  action edit(value: string):
-    draft = value
-  action pasted:
-    count = count + 1
-  action picked(files: Picked[]):
-    count = files.length
+  action pasted(e: ClipboardEvent):
+    count = count + e.files.length
   view:
     column:
-      textarea value=draft input=edit paste=pasted aria-label="Note"
+      FIELD placeholder="Note" aria-label="Note" paste=pasted
 "#;
-    let check = |source: &str| {
-        super::run(
-            "exact check ios --json",
-            &[("app.contract", source.as_bytes())],
-        )
-        .0
+    let check = |field: &str| {
+        let source = source.replace("FIELD", field);
+        let files = [("app.contract", source.as_bytes())];
+        super::run("exact check ios --json", &files).0
     };
-    let out = check(source);
+    let out = check("textarea");
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let field = r#"input type="password""#;
+    let out = check(field);
     assert_eq!(out.exit_code, 1);
     assert_eq!(
         out.findings[0].actual.as_deref(),
         Some("handlers.event.paste")
     );
     let range = out.findings[0].range.as_ref().unwrap();
-    assert_eq!(&source[range.start..range.end], "paste");
-    let picker = r#"input type="file" accept="image/*" change=picked"#;
-    ios_repair(
-        &out,
-        &["`input`", "`change`", "pasted text", "image picker", picker],
-    );
-    for handler in ["input=edit", "change=edit"] {
-        let text = source.replace("input=edit paste=pasted", handler);
-        let out = check(&format!(
-            r#"{text}      {picker} aria-label="Attach image""#
-        ));
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    }
+    assert!(source.replace("FIELD", field)[range.start..].starts_with("input"));
 }
 
 #[test]
@@ -395,16 +389,16 @@ component App:
     assert!(neutral.findings[0]
         .message
         .contains("secret.keep app.session"));
-    for host in ["macos", "ios", "android", "linux", "web"] {
+    for host in ["macos", "ios", "android", "linux", "windows", "web"] {
         let (out, _) = super::run(&format!("exact check {host}"), &files);
         assert_eq!(out.verdict, Verdict::Findings);
         let [finding] = out.findings.as_slice() else {
             panic!("{host}: {:?}", out.findings);
         };
-        let remedy = if host == "web" {
-            "auth.web"
-        } else {
-            "partition account"
+        let (host, remedy) = match host {
+            "web" => (host, "auth.web"),
+            "android" => ("Android", "exactAccount()"),
+            _ => (host, "partition account"),
         };
         assert!(
             finding.message.contains(host)
@@ -417,189 +411,8 @@ component App:
     }
 }
 
-#[test]
-fn apple_collection_preflight_selects_the_standalone_product() {
-    let source = include_bytes!("../../../apps/notes/release/app.contract").as_slice();
-    let manifest = include_bytes!("../../../apps/notes/release/app.json").as_slice();
-    let unsigned = include_bytes!("../../../apps/notes/fixtures/local/app.json").as_slice();
-    let local = include_bytes!("../../../apps/notes/fixtures/local/app.contract").as_slice();
-    let account = [("app.contract", source), ("app.json", manifest)];
-    let bundled = [account[0], account[1], ("app.ibc", &b"fixture"[..])];
-    let local_app = [("app.contract", local), ("app.json", unsigned)];
-    let refused = |files: super::Files<'_>| {
-        let (out, _) = super::run("exact check ios --json", files);
-        assert_eq!(out.verdict, Verdict::Findings);
-        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-        let range = out.findings[0].range.as_ref().unwrap();
-        assert_eq!(range.file, "app.contract");
-        assert!(files[0].1[range.start..].starts_with(b"collection notes"));
-        out
-    };
-    let out = refused(&local_app);
-    ios_repair(
-        &out,
-        &[
-            "same id, fields and order",
-            "partition account keep-sealed",
-            "exactAccount()",
-            "oauth2-pkce",
-            "`auth` block of `app.json`",
-        ],
-    );
-    assert!(out.next.is_empty());
-    assert!(refused(&bundled).findings[0]
-        .message
-        .contains("loose `app.ibc`"));
-    let (supported, _) = super::run("exact check ios", &account);
-    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
-
-    let notes = std::str::from_utf8(source).unwrap();
-    let ungranted = notes.replace("secret:auth.access_token", "secret:other.token");
-    let files = [("app.contract", ungranted.as_bytes()), account[1]];
-    let (out, _) = super::run("exact check ios", &files);
-    assert_eq!(out.verdict, Verdict::Findings);
-    assert!(out.findings[0].message.contains("secret.keep other.token"));
-
-    let installation = notes.replace("  partition account keep-sealed\n", "");
-    for host in ["ios", "macos"] {
-        let files = [("app.contract", installation.as_bytes()), account[1]];
-        let (out, _) = super::run(&format!("exact check {host}"), &files);
-        assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
-        let finding = &out.findings[0];
-        assert!(finding.message.contains("cannot fill"), "{finding:?}");
-        let range = finding.range.as_ref().unwrap();
-        assert_eq!(&installation[range.start..range.end], "header");
-    }
-
-    let (supported, local_scratch) = super::run("exact check macos", &local_app);
-    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
-    let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&local_scratch.0).unwrap();
-    let compiled =
-        contract::compile_path_collection_mapped(&local_scratch.0.join("app.contract")).unwrap();
-    assert_eq!(envelope.as_ref(), Some(&compiled.envelope));
-
-    let (supported, scratch) = super::run("exact check macos", &account);
-    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
-    let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap();
-    assert!(envelope.is_some());
-
-    // The parser rejects a served account before either host selects an archive.
-    let served = br#"type Note = { id: string }
-source rows() -> Note[]:
-  url "https://example.org/notes"
-collection notes: Note key id from rows():
-  order (id)
-  partition account keep-sealed
-component Notes:
-  view:
-    text "Notes"
-"#;
-    let (out, _) = super::run("exact check macos", &[("app.contract", served), account[1]]);
-    let error = &out.findings[0];
-    assert!(
-        error.message.contains("only an `origin` collection"),
-        "{error:?}"
-    );
-    let start = error.range.as_ref().unwrap().start;
-    assert!(served[start..].starts_with(b"partition account"));
-
-    let refuse = |files: super::Files<'_>, reason: &str| {
-        let (refused, scratch) = super::run("exact check macos", files);
-        assert_eq!(refused.verdict, Verdict::Findings, "{reason}: {refused:?}");
-        let finding = &refused.findings[0];
-        assert!(finding.message.contains(reason), "{reason}: {finding:?}");
-        let range = finding.range.as_ref().unwrap();
-        assert_eq!(range.file, "app.contract");
-        assert!(files[0].1[range.start..].starts_with(b"collection notes"));
-        let build = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap_err();
-        assert_eq!(build, finding.message);
-    };
-    refuse(&bundled, "bundled `app.ibc`");
-    let window = "one window";
-    let inputs = "Remove delivery.json";
-    let native = "supports plain text";
-    for file in ["delivery.json", "app.ts"] {
-        refuse(&[account[0], account[1], (file, b"")], inputs);
-    }
-    use serde_json::json;
-    for (path, value, reason) in [
-        ("/host/macos/window/keepRunning", json!(true), window),
-        ("/host/macos/activationPolicy", json!("accessory"), window),
-        (
-            "/host/macos/workspace",
-            json!({
-                "panes":["a","b"], "dividers":["c"], "rows":"d",
-                "documentField":"e", "documentTitle":"f"
-            }),
-            window,
-        ),
-        (
-            "/launch_handler",
-            json!({"client_mode":"navigate-new"}),
-            window,
-        ),
-        ("/worlds", json!({"game":"game"}), inputs),
-        ("/host/macos/store", json!(true), inputs),
-    ] {
-        let mut config: serde_json::Value = serde_json::from_slice(manifest).unwrap();
-        let (parent, key) = path.rsplit_once('/').unwrap();
-        config.pointer_mut(parent).unwrap()[key] = value;
-        refuse(
-            &[
-                account[0],
-                ("app.json", &serde_json::to_vec(&config).unwrap()),
-            ],
-            reason,
-        );
-    }
-    let viewport = r#"type Viewport = { prefersColorScheme: string }
-component Notes:
-  resource vp = exactViewport() as shape Viewport
-  derive scheme = vp.prefersColorScheme"#;
-    let change = |from: &str, to: &str, reason| {
-        let changed = notes.replace(from, to);
-        refuse(&[("app.contract", changed.as_bytes()), account[1]], reason);
-    };
-    change(
-        "input=typeDraft",
-        "input=typeDraft submit=add",
-        "a field's `submit` handler",
-    );
-    let column = "column gap=8:";
-    change(
-        column,
-        "column:\n      link href=\"/\" target=\"_blank\":\n        text \"Open\"",
-        window,
-    );
-    for (from, to) in [
-        (
-            column,
-            "column:\n      link href=\"/\":\n        text \"Open\"",
-        ),
-        (
-            "action signIn:",
-            "action signIn:\n    openURL(\"https://example.org/\")",
-        ),
-        ("font-weight=500", "font-family=\"Menlo\""),
-        ("whoAmI() when", "readProfile() when"),
-        (
-            column,
-            "main navigationKey=`${top(nav).id}` navigate=typeDraft:",
-        ),
-        (
-            column,
-            "column:\n      iframe \"data:text/html,Hello\" sandbox=\"\"",
-        ),
-        (
-            column,
-            "column:\n      video src=\"https://example.org/a.mp4\"",
-        ),
-        ("press=signIn", "press=signIn aria-keyshortcuts=\"Meta+S\""),
-        ("component Notes:", viewport),
-    ] {
-        change(from, to, native);
-    }
-}
+#[path = "apple_collection_preflight.rs"]
+mod apple_collection_preflight;
 
 #[test]
 fn seeded_account_typescript_call_selects_the_host_product() {
@@ -619,7 +432,7 @@ fn seeded_account_typescript_call_selects_the_host_product() {
     let (mac, _) = super::run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
     let why = &mac.findings[0].message;
-    assert!(why.contains("Remove delivery.json, app.ts"), "{why}");
+    assert!(why.contains("Declare dataActor"), "{why}");
     if cfg!(target_os = "macos") {
         let (build, dir) = super::run("exact build macos --unsigned", files);
         assert_eq!(build.verdict, Verdict::Findings, "{build:?}");
@@ -747,15 +560,21 @@ fn ios_fixture() -> (Fixture, Vec<u8>) {
     (f, bootstrap)
 }
 
-fn expression_record(
+fn build_record(plan: &[u8], bootstrap: &[u8]) -> exact_apple_tool::build::delivery::BuildRecord {
+    release_record(plan, bootstrap, false)
+}
+
+/// The record of a release, with `any` for one whose app.json asks for every expression.
+fn release_record(
     plan: &[u8],
     bootstrap: &[u8],
-) -> exact_apple_tool::build::delivery::LinkedExpressions {
-    use exact_apple_tool::build::delivery::{linked_bodies, LinkedExpressions};
+    any: bool,
+) -> exact_apple_tool::build::delivery::BuildRecord {
+    use exact_apple_tool::build::delivery::{BuildRecord, LinkedValues};
     let plan = exact_plan::Plan::decode(plan).unwrap();
     exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-    let bodies = linked_bodies(&plan, false).unwrap();
-    LinkedExpressions::new(b"release", Some(bootstrap), bodies)
+    let links = LinkedValues::collect(&plan, false, any).unwrap();
+    BuildRecord::new(b"release", Some(bootstrap), links)
 }
 
 fn selected_build(raw: &[u8]) -> String {
@@ -795,7 +614,7 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
                 (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
             ],
         );
-        let record = expression_record(&prior, &bootstrap);
+        let record = build_record(&prior, &bootstrap);
         let exe = b"release";
         let raw = serde_json::to_vec(&record).unwrap();
         let mut files = pair.inputs();
@@ -814,8 +633,10 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
             if reason.contains("body-unlinked") {
                 assert_eq!(detail["status"], "refused");
                 assert_eq!(detail["missing_uses"], 3);
+                assert_eq!(out.result["ios_styles"]["status"], "partial");
             } else {
                 assert_eq!(detail["status"], "not checked");
+                assert_eq!(out.result["ios_styles"]["status"], "not checked");
             }
             assert!(!dir.0.join("stage").exists() && !dir.0.join("origin").exists());
         };
@@ -824,13 +645,24 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
         files.push(("linked-expressions.json", &raw));
         if translated {
             let mut edited = serde_json::to_value(&record).unwrap();
-            let keys = edited["bodies"].as_array_mut().unwrap();
+            let keys = edited["links"]["bodies"].as_array_mut().unwrap();
             keys.insert(3, json!([2, 4, 0, 0, 0, 40]));
             keys.insert(5, json!([2, 6, 0, 0, 0, 40]));
             let bytes = serde_json::to_vec(&edited).unwrap();
             let mut tampered = files.clone();
             tampered[sidecar].1 = &bytes;
             refused(&check, &tampered, "Record digest mismatch");
+            let mut old = serde_json::to_value(&record).unwrap();
+            old["version"] = json!(1);
+            old["bodies"] = old.as_object_mut().unwrap().remove("links").unwrap()["bodies"].take();
+            let bytes = serde_json::to_vec(&old).unwrap();
+            let mut legacy = files.clone();
+            legacy[sidecar].1 = &bytes;
+            refused(
+                &format!("{CHECK} {}", selected_build(&bytes)),
+                &legacy,
+                "version 2",
+            );
         }
         let mut damaged = files.clone();
         let mut bad = next.clone();
@@ -858,12 +690,16 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
             assert_eq!(out.result["plan_decoding"], "pending");
             let detail = &out.result["ios_expressions"];
             assert_eq!(detail["status"], "checked");
+            let styles = &out.result["ios_styles"];
+            assert_eq!(styles["status"], "partial");
+            assert_eq!(styles["not_checked"], detail["not_checked"]);
+            assert!(out.text.contains("style coverage partial"));
             assert_eq!(detail["builds"], 1);
             assert_eq!(detail["executable_sha256"], encode_hex(blob(exe).sha256));
             assert_eq!(
                 detail["not_checked"],
                 json!([
-                    "styles (including CSS keyframes)",
+                    "runtime results of open style expressions, animation playback and layout admission",
                     "native providers",
                     "imported modules",
                     "bytecode execution (app.ibc)",
@@ -913,6 +749,13 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
                 let (out, dir) = run(&cmd, &files);
                 assert_eq!(out.result["ios_expressions"]["status"], "checked");
                 assert!(dir.0.join("origin/current/ios.json").is_file());
+                let args: Vec<_> = cmd.split_whitespace().skip(1).map(String::from).collect();
+                let retry = exact_cli::run(&args, &dir.0);
+                assert_eq!(retry.result["state"], "unchanged", "{retry:?}");
+                assert_eq!(
+                    retry.result["ios_expressions"],
+                    out.result["ios_expressions"]
+                );
             }
         }
 
@@ -943,6 +786,7 @@ fn unselected_build_preserves_the_mobile_receipt() {
     let (out, _) = super::run(CHECK, &pair.inputs());
     assert_eq!(out.verdict, Verdict::Pass);
     assert!(out.result.get("ios_expressions").is_none());
+    assert!(out.result.get("ios_styles").is_none());
     assert!(out.receipt.input["args"].get("ios-build").is_none());
     assert!(!out.text.contains("expression coverage"));
 }
@@ -953,7 +797,7 @@ fn large_plan_keeps_its_linked_expressions() {
     let mut plan =
         contract::compile("component App:\n  state n = 1\n  view:\n    text n\n").unwrap();
     let small = plan.encode();
-    let mut raw = serde_json::to_vec(&expression_record(&small, &bootstrap)).unwrap();
+    let mut raw = serde_json::to_vec(&build_record(&small, &bootstrap)).unwrap();
     // An authenticated record can also exceed the release document limit.
     raw.resize((64 << 20) + 1, b' ');
     plan.strings.push("x".repeat(64 << 20));
@@ -1000,8 +844,8 @@ fn android_first_cannot_stage_a_set_before_ios_coverage() {
         bootstrap.clone(),
         [(1, &assets), (2, &assets)],
     );
-    let mut record = expression_record(&plan, &bootstrap);
-    record.bodies.clear();
+    let mut record = build_record(&plan, &bootstrap);
+    record.links.bodies.clear();
     let raw = serde_json::to_vec(&record).unwrap();
     let mut files = ios.inputs();
     files.extend(android.inputs());
@@ -1036,3 +880,385 @@ fn android_first_cannot_stage_a_set_before_ios_coverage() {
     );
     assert!(!dir.0.join("origin").exists());
 }
+
+#[test]
+fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
+    let (f, bootstrap) = ios_fixture();
+    let compile = |condition: &str, padding: &str, more: &str| {
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  view:\n    column padding-top={padding}:\n      text ({condition} ? \"Today\" : \"Away\")\n{more}"
+        ))
+        .unwrap()
+        .encode()
+    };
+    let installed = compile("count == 1", "24", "");
+    let record = release_record(&installed, &bootstrap, true);
+    let mut earlier = record.clone();
+    earlier.links.styles = build_record(&installed, &bootstrap).links.styles;
+    let mut lacking = record.clone();
+    let names = &mut lacking.links.any_expression.as_mut().unwrap().instructions;
+    names.retain(|name| name != "opcode.Lt");
+    let mut legacy = build_record(&installed, &bootstrap);
+    legacy.links.kinds = None;
+    let insets = "\"env(safe-area-inset-top)\"";
+    let added = "      text \"New\"\n";
+    let paints = "      text \"New\" letter-spacing=2\n".repeat(4)
+        + "      view background-image=\"linear-gradient(red, blue)\"\n";
+    for (record, next, refusal) in [
+        (
+            legacy,
+            compile("count > 0 && count < 3", insets, added),
+            Some("iOS plan kinds not checked"),
+        ),
+        (
+            build_record(&installed, &bootstrap),
+            compile("count > 0 && count < 3", "24", added),
+            Some("evaluator.body-unlinked: 2 uses"),
+        ),
+        (
+            lacking,
+            compile("count > 0 && count < 3", "24", added),
+            Some("evaluator.body-unlinked: 1 use "),
+        ),
+        (
+            record.clone(),
+            compile("count > 0 && count < 3", "24", added),
+            None,
+        ),
+        (
+            earlier,
+            compile("count > 0 && count < 3", insets, ""),
+            Some("style.value-unlinked: 1 binding"),
+        ),
+        (
+            record.clone(),
+            compile("count > 0 && count < 3", insets, ""),
+            None,
+        ),
+        (
+            record.clone(),
+            compile(
+                "count == 1",
+                r#""calc(env(safe-area-inset-bottom) + 8px)""#,
+                "",
+            ),
+            None,
+        ),
+        (
+            record.clone(),
+            compile("count == 1", insets, &paints),
+            Some("background-image at offset"),
+        ),
+        (
+            record,
+            compile("count == 1", "24", "      input aria-label=\"Name\"\n"),
+            Some("plan.kind-unlinked: "),
+        ),
+    ] {
+        let pair = Pair::signed(
+            &f,
+            f.root.issued_at + 15,
+            bootstrap.clone(),
+            [
+                (1, &[("evolution.json", STATE), ("hello.plan", &installed)]),
+                (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
+            ],
+        );
+        let raw = serde_json::to_vec(&record).unwrap();
+        let mut files = pair.inputs();
+        files.push(("App.app/App", b"release"));
+        files.push(("linked-expressions.json", &raw));
+        let (out, _) = super::run(&format!("{CHECK} {}", selected_build(&raw)), &files);
+        let expressions = &out.result["ios_expressions"];
+        match refusal {
+            Some(reason) => {
+                assert!(out.findings[0].message.contains(reason), "{out:?}");
+                if record.links.kinds.is_none() && record.links.any_expression.is_none() {
+                    assert_eq!(
+                        out.result["ios_kinds"],
+                        serde_json::json!({"status": "not checked"})
+                    );
+                }
+            }
+            None => {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+                assert_eq!(expressions["status"], "checked");
+                assert_eq!(expressions["scope"], "hello.plan evaluator instructions");
+                assert_eq!(out.result["ios_kinds"]["status"], "checked");
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_ios_style_coverage_follows_the_release_linker() {
+    let (f, bootstrap) = ios_fixture();
+    let source = r#"component App:
+  state count = 1
+  view:
+    column padding-top=24:
+      text (count == 1 ? "Today" : "Away")
+"#;
+    let top = source.replace("24", r#""env(safe-area-inset-top)""#);
+    let bottom = top.replace("inset-top", "inset-bottom");
+    let template = source.replace("padding-top=24", "width=`calc(10vw + ${count}px)`");
+    let two = top.replace(
+        "text (",
+        "column padding-top=\"env(safe-area-inset-top)\":\n        text (",
+    );
+    let scalar = source.replace(r#"(count == 1 ? "Today" : "Away")"#, "`${count}px`");
+    let animation = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box animation="fade 200ms linear forwards"
+"#;
+    let grid = r#"component App:
+  state wide = true
+  view:
+    column:
+      view display="grid" grid-template-columns="1fr"
+      view display="grid" grid-template-columns="2fr"
+      text (wide ? "2fr" : "1fr")
+"#;
+    let spacing = scalar.replace("padding-top=24", r#"letter-spacing="2px""#);
+    let pixels = spacing.replace("letter-spacing", "padding-top");
+    let gap = scalar.replace("padding-top=24", "gap=`calc(10vw + ${count}px)`");
+    let moved = two.replace("inset-top", "inset-bottom");
+    let wider = template.replace("10vw", "20vw");
+    let padding = scalar.replace("24", "`${count}px`");
+    let width = padding.replace("padding-top", "width");
+    let edge = padding.replace("padding-top", "border-top-width");
+    let height = padding.replace("padding-top", "line-height");
+    let tracks = grid.replacen("=\"2fr\"", "=(wide ? \"2fr\" : \"1fr\")", 1);
+    let stop = animation.replace("to opacity=1", "to opacity=0.5");
+    let rem = spacing.replace("2px", "1rem");
+    for (base, edit, property, missing_bodies, missing_styles) in [
+        (source, top.clone(), "padding-top", 2, 1),
+        (top.as_str(), bottom, "padding-top", 0, 1),
+        (&template, wider, "width", 0, 1),
+        (&two, moved, "padding-top", 0, 2),
+        (&padding, edge, "border-top-width", 0, 1),
+        (&width, width.replace("width", "height"), "height", 0, 1),
+        (&scalar, padding.clone(), "padding-top", 0, 1),
+        (&scalar, height, "line-height", 0, 1),
+        (grid, tracks, "grid-template-columns", 0, 1),
+        (animation, stop, "animation", 0, 1),
+        (&spacing, rem, "letter-spacing", 0, 1),
+        (&pixels, spacing.clone(), "letter-spacing", 0, 1),
+        (&scalar, gap, "gap", 0, 0),
+    ] {
+        let prior = contract::compile(base).unwrap().encode();
+        let next = contract::compile(&edit).unwrap().encode();
+        let pair = Pair::signed(
+            &f,
+            f.root.issued_at + 15,
+            bootstrap.clone(),
+            [
+                (1, &[("evolution.json", STATE), ("hello.plan", &prior)]),
+                (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
+            ],
+        );
+        let mut files = pair.inputs();
+        files.push(("App.app/App", b"release"));
+        files.push((
+            "fleet.json",
+            br#"[{"route":"ios","bootstrap":"delivery.json","recovery":"prior/update.json"}]"#,
+        ));
+        files.push(("set.json",br#"{"fleet":"fleet.json","changes":[{"route":"ios","candidate":"next/update.json"}],"exclude":[]}"#));
+        let record = |plan| serde_json::to_vec(&build_record(plan, &bootstrap)).unwrap();
+        let unlinked = record(&prior);
+        if property == "gap" {
+            files.push(("linked-expressions.json", &unlinked));
+            let (out, _) = super::run(&format!("{CHECK} {}", selected_build(&unlinked)), &files);
+            assert_eq!(out.verdict, Verdict::Findings);
+            assert_eq!(out.result["ios_styles"]["status"], "not checked");
+            assert_eq!(out.result["ios_expressions"]["status"], "not checked");
+            let why = &out.findings[0].message;
+            assert!(
+                why.contains("not checked") && why.contains(property) && why.contains("pixel"),
+                "{why}"
+            );
+            continue;
+        }
+        let linked = record(&next);
+        #[cfg(unix)]
+        let set = "exact push --set set.json --out origin";
+        for (check, stage) in [
+            (CHECK.to_owned(), STAGE.to_owned()),
+            #[cfg(unix)]
+            (format!("{set} --check"), format!("{set} --publish")),
+        ] {
+            let run = |command: &str, raw| {
+                let mut inputs = files.clone();
+                inputs.push(("linked-expressions.json", raw));
+                super::run(&format!("{command} {}", selected_build(raw)), &inputs)
+            };
+            let (ok, _) = run(&check, &linked);
+            assert_eq!(ok.verdict, Verdict::Pass, "{:?}", ok.findings);
+            assert_eq!(ok.result["ios_styles"]["status"], "partial");
+            let stage = format!(
+                "{stage} --expect {}",
+                ok.result["comparison"].as_str().unwrap()
+            );
+            for command in [check, stage] {
+                let (out, dir) = run(&command, &unlinked);
+                assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+                let why = &out.findings[0].message;
+                assert!(
+                    why.contains("style.value-unlinked") && why.contains(property),
+                    "{why}"
+                );
+                assert_eq!(
+                    out.result["ios_expressions"]["missing_uses"],
+                    missing_bodies
+                );
+                assert_eq!(out.result["ios_styles"]["status"], "refused");
+                assert_eq!(out.result["ios_styles"]["missing_bindings"], missing_styles);
+                assert_eq!(
+                    out.result["ios_expressions"]["status"],
+                    if missing_bodies == 0 {
+                        "checked"
+                    } else {
+                        "refused"
+                    }
+                );
+                assert!(!dir.0.join("stage").exists() && !dir.0.join("origin").exists());
+            }
+        }
+    }
+}
+
+/// An update cannot bring a widget, so `exact push` names the one that needs a new binary.
+#[test]
+fn an_ios_update_with_another_widget_is_refused_by_its_name() {
+    for (listed, refused) in [("1", false), ("2", true)] {
+        let (mut f, bootstrap) = ios_fixture();
+        let name = |digest: &str| format!("{}card#{digest}", exact_delivery::IOS_WIDGET);
+        let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+        let mut installed = f.envelope.linked_capabilities.clone();
+        installed.insert(name("1"));
+        boot["linked_capabilities"] = serde_json::json!(installed);
+        f.envelope.linked_capabilities.insert(name(listed));
+        let state = [("evolution.json", STATE)];
+        let now = f.root.issued_at + 15;
+        let pair = Pair::signed(
+            &f,
+            now,
+            boot.to_string().into_bytes(),
+            [(1, &state), (2, &state)],
+        );
+        let (out, _) = super::run(CHECK, &pair.inputs());
+        assert_eq!(
+            out.verdict == Verdict::Findings,
+            refused,
+            "{:?}",
+            out.findings
+        );
+        if refused {
+            let why = &out.findings[0].message;
+            assert!(
+                why.contains("widget card, which only a new binary can change"),
+                "{why}"
+            );
+        }
+    }
+}
+
+/// The numbers of a plan point into its own `vectors.bin`, and an app from before the capability
+/// cannot tell that the publisher left it out.
+#[test]
+fn an_ios_update_lists_and_brings_the_drawings_of_its_plan() {
+    let source = |above: &str| {
+        format!(
+            "component App:\n  view:\n    column:\n{above}      svg width=24 height=24 viewBox=\"0 0 24 24\":\n        path d=\"M5 12h14\"\n"
+        )
+    };
+    let baked = |above: &str| {
+        let plan = contract::compile(&source(above)).unwrap();
+        let vectors = exact_vector::bake_uikit(&plan).unwrap();
+        (plan.encode(), vectors)
+    };
+    let above = "      text \"New\"\n";
+    check_drawings("hello.plan", baked(""), baked(above));
+
+    // An app with a collection launches from the envelope around its plan.
+    let note = "type Note = {\n  id: string,\n  title: string,\n}\n";
+    let collection = |declared: &str, above: &str| {
+        let app = tempfile::tempdir().unwrap();
+        let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#;
+        std::fs::write(app.path().join("app.json"), manifest).unwrap();
+        let rows = "      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n";
+        let entry = app.path().join("app.contract");
+        std::fs::write(&entry, format!("{note}{declared}{}{rows}", source(above))).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+        let vectors = exact_vector::bake_uikit(compiled.plan.plan()).unwrap();
+        (compiled.envelope, vectors)
+    };
+    let origin = "collection notes: Note key id origin:\n  order (id)\n";
+    // One that a server fills page by page has another envelope.
+    let paged = "source fetched() -> Note[]:\n  url \"https://notes.example/items\"\n  next link\n  max-pages 25\ncollection notes: Note key id from fetched():\n  order (id)\n";
+    for declared in [origin, paged] {
+        let (old, new) = (collection(declared, ""), collection(declared, above));
+        check_drawings("origin.plan", old, new);
+    }
+}
+
+/// Checks updates of an app that keeps its plan in the file `name`, each with its drawings.
+fn check_drawings(
+    name: &str,
+    (installed, old): (Vec<u8>, Vec<u8>),
+    (plan, own): (Vec<u8>, Vec<u8>),
+) {
+    use exact_delivery::{IOS_VECTORS, VECTORS};
+    let state = ("evolution.json", STATE);
+    for (capable, plan, brought, refusal) in [
+        (true, &plan, &own, None),
+        (true, &plan, &old, Some("no vectors.bin of its own plan")),
+        (false, &plan, &own, Some("lists no host.ios.v1.vectors")),
+        // No drawing has another number than in the app that is installed.
+        (false, &installed, &old, None),
+    ] {
+        let (mut f, mut bootstrap) = ios_fixture();
+        if capable {
+            let caps = &mut f.envelope.linked_capabilities;
+            caps.insert(IOS_VECTORS.to_owned());
+            let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+            boot["linked_capabilities"] = serde_json::json!(caps);
+            bootstrap = boot.to_string().into_bytes();
+        }
+        let next = [state, (name, plan.as_slice()), (VECTORS, brought)];
+        let prior = [state, (name, installed.as_slice()), (VECTORS, &old)];
+        let now = f.root.issued_at + 15;
+        let pair = Pair::signed(&f, now, bootstrap, [(1, &prior), (2, &next)]);
+        let mut files = pair.inputs();
+        files.push((
+            "fleet.json",
+            br#"[{"route":"ios","bootstrap":"delivery.json","recovery":"prior/update.json"}]"#,
+        ));
+        files.push((
+            "set.json",
+            br#"{"fleet":"fleet.json","changes":[{"route":"ios","candidate":"next/update.json"}],"exclude":[]}"#,
+        ));
+        for command in [CHECK, "exact push --set set.json --out origin --check"] {
+            if cfg!(not(unix)) && command != CHECK {
+                continue;
+            }
+            let (out, _) = super::run(command, &files);
+            let Some(refusal) = refusal else {
+                assert_eq!(out.verdict, Verdict::Pass, "{command}: {:?}", out.findings);
+                continue;
+            };
+            assert_eq!(out.verdict, Verdict::Findings, "{command}");
+            let why = &out.findings[0].message;
+            assert!(why.contains(refusal), "{command}: {why}");
+        }
+    }
+}
+
+#[path = "ios_updates.rs"]
+mod ios_updates;
+
+#[path = "ios_against.rs"]
+mod ios_against;

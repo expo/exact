@@ -154,6 +154,29 @@ unsafe fn wait_revision(session: *mut c_void, wake: &WakeFlag) -> Box<Revision> 
     rev
 }
 
+unsafe fn hold_full_queue(
+    raw: *mut c_void,
+    wake: &WakeFlag,
+) -> (std::sync::MutexGuard<'_, usize>, u64) {
+    // Hold the wake after resize. The acknowledgement and identical
+    // viewport updates fill the queue without changing the new mount.
+    let hold = wake.count.lock().unwrap();
+    let viewport = Viewport {
+        width: 410.,
+        height: 700.,
+        font: 16.,
+    };
+    let session = &mut *raw.cast::<WorkerSession>();
+    session.worker.as_ref().unwrap().resize(viewport).unwrap();
+    let resized = session.take_waiting_ms(5000).expect("resize");
+    assert!(exact_worker_acknowledge(raw, &receipt(&resized)));
+    let worker = (*raw.cast::<WorkerSession>()).worker.as_ref().unwrap();
+    for _ in 2..WORKER_QUEUE_CAPACITY {
+        worker.resize(viewport).unwrap();
+    }
+    (hold, resized.header.revision)
+}
+
 unsafe fn visible(s: *mut c_void) -> Arc<mac::Frame> {
     let session = &*s.cast::<WorkerSession>();
     let meta = session.meta.0.lock().unwrap();
@@ -510,6 +533,7 @@ fn worker_carrier_polls_delivers_and_persists_kept_answers() {
 
 source fetchItem() -> Item:
   url "https://api.example/items"
+  timeout 45000
 
 component App:
   resource item = fetchItem() as shape Item else empty() keep
@@ -525,7 +549,8 @@ component App:
         started: Vec<*mut c_void>,
         aborted: Vec<u64>,
     }
-    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void) {
+    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void, limit: u32) {
+        assert_eq!(limit, 45_000);
         let state = unsafe { &mut *(ctx as *mut PollState) };
         state.started.push(req);
     }
@@ -558,7 +583,7 @@ component App:
         assert_eq!(poll.started.len(), 1, "worker must emit HTTP fetch work");
         let req = poll.started.pop().unwrap();
         // Both publications can reach the main loop before it polls the carrier.
-        let mut cancelled = (&*req.cast::<Work<WorkerCapability>>()).clone();
+        let mut cancelled = (&*req.cast::<carrier_ffi::Request>()).1.clone();
         cancelled.capability.ticket += 1;
         let ticket = cancelled.capability.ticket;
         let state = &mut *session.cast::<WorkerSession>();
@@ -707,168 +732,8 @@ fn worker_refreshes_the_zone_on_its_own_queue() {
     }
 }
 
-#[test]
-fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
-    let plan = contract::compile(
-        r#"component App:
-  state ticks = 0
-  state taps = 0
-  state armed = false
-  action arm:
-    armed = true
-  action tap:
-    taps = taps + 1
-  action tick:
-    ticks = ticks + 1
-  task poll when armed:
-    every(100, tick)
-  view:
-    column:
-      button press=arm:
-        text "Arm"
-      button press=tap:
-        text "Tap"
-      text `ticks:${ticks} taps:${taps}`
-"#,
-    )
-    .unwrap()
-    .encode();
-
-    static HOST_MS: AtomicUsize = AtomicUsize::new(50_000);
-    unsafe extern "C" fn host_clock_ms() -> f64 {
-        HOST_MS.load(Ordering::Relaxed) as f64
-    }
-
-    unsafe {
-        let session = grid_worker(&plan, 104, 17.0);
-        let wake = attach_wake(session);
-        let rev1 = wait_revision(session, &wake);
-        assert!(exact_worker_live_clock(session, host_clock_ms));
-        let id_ptr = exact_worker_shown_identity(session);
-        assert!(!id_ptr.is_null());
-
-        let buttons: Vec<_> = rev1
-            .nodes
-            .iter()
-            .filter(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
-            .collect();
-        assert_eq!(buttons.len(), 2);
-        let arm_btn = buttons[0];
-        let tap_btn = buttons[1];
-
-        let mut queued = false;
-        let arm_target = Target {
-            revision: rev1.header.revision,
-            node: arm_btn.node,
-            generation: arm_btn.generation,
-        };
-        // Hold the worker inside the no-scene wake so the tap and timer
-        // remain queued while main asks what to schedule next.
-        let meta = (*session.cast::<WorkerSession>()).meta.clone();
-        let hold = wake.count.lock().unwrap();
-        let before = *hold;
-        assert!(exact_worker_press(
-            session,
-            &arm_target,
-            id_ptr,
-            &mut queued
-        ));
-        let (guard, _) = meta
-            .1
-            .wait_timeout_while(meta.0.lock().unwrap(), Duration::from_secs(5), |m| {
-                m.armed_deadline.is_none()
-            })
-            .unwrap();
-        drop(guard);
-        let (mut when, mut leeway) = (0.0, 0.0);
-        let mut arm_ptr: *mut ArmedDeadline = ptr::null_mut();
-        assert!(exact_worker_deadline(
-            session,
-            host_clock_ms(),
-            &mut when,
-            &mut leeway,
-            &mut arm_ptr,
-        ));
-        assert!(
-            !arm_ptr.is_null(),
-            "no-revision arm turn must publish armed_deadline"
-        );
-        assert!(
-            when >= 50_050.0 && when <= 50_200.0,
-            "deadline must align with host clock epoch (~50_100 ms), got {when}"
-        );
-
-        // Queue a tap BEFORE firing the wake so an unrelated event runs ahead of the wake;
-        // pending_signals must not be stolen by the tap event.
-        let tap_target = Target {
-            revision: rev1.header.revision,
-            node: tap_btn.node,
-            generation: tap_btn.generation,
-        };
-        assert!(exact_worker_press(
-            session,
-            &tap_target,
-            id_ptr,
-            &mut queued
-        ));
-
-        let wake_at = (when + 20.0).ceil();
-        HOST_MS.store(wake_at as usize, Ordering::Relaxed);
-        let fire = |arm| {
-            let mut queued = false;
-            assert!(exact_worker_wake(session, arm, wake_at, &mut queued));
-            assert!(queued);
-        };
-        fire(arm_ptr);
-        let duplicate = exact_worker_deadline(
-            session,
-            wake_at,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        drop(hold);
-        assert!(
-            !duplicate,
-            "an admitted timer must not be armed again behind the tap"
-        );
-        assert!(wake.wait_for_increment(before, Duration::from_secs(5)) > before);
-
-        let rev = wait_revision(session, &wake);
-        let texts = revision_texts(&rev);
-        if texts.iter().any(|text| text == "ticks:0 taps:1") {
-            // A tap committed before the clock advanced retires the old arm even
-            // when the deadline stays put. Rearm on that revision as the host does.
-            let mut next = ptr::null_mut();
-            let mut at = 0.0;
-            assert!(exact_worker_deadline(
-                session,
-                wake_at,
-                &mut at,
-                &mut leeway,
-                &mut next,
-            ));
-            assert_eq!(at, when);
-            assert!(!crate::captured::exact_armed_deadline_same(arm_ptr, next));
-            fire(next);
-            crate::captured::exact_armed_deadline_release(next);
-        }
-        crate::captured::exact_armed_deadline_release(arm_ptr);
-        if !texts.iter().any(|text| text == "ticks:1 taps:1") {
-            let next = wait_revision(session, &wake);
-            assert!(revision_texts(&next)
-                .iter()
-                .any(|text| text == "ticks:1 taps:1"));
-        }
-        let mut err_len = 0;
-        let err_ptr = exact_worker_error(session, &mut err_len);
-        let err = std::str::from_utf8(slice::from_raw_parts(err_ptr, err_len)).unwrap();
-        assert!(err.is_empty(), "expected no worker error, got: {err}");
-
-        crate::captured::exact_shown_identity_release(id_ptr);
-        exact_worker_free(session);
-    }
-}
+#[path = "timer_wake_tests.rs"]
+mod timer_wake;
 
 #[path = "worker_text_tests.rs"]
 mod styled;
@@ -981,7 +846,7 @@ fn carrier_open_kept_strips_per_app_url_scheme() {
 component App:
   view:
     box:
-      outlet nav
+      outlet
 
 component Home:
   view:
@@ -1304,6 +1169,57 @@ fn button_metrics_reach_the_worker_before_its_first_open() {
 #[path = "worker_motion_tests.rs"]
 mod motion;
 
+#[cfg(exact_native)]
+#[test]
+fn a_start_time_in_the_opening_worker_scene_and_after_a_press() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  state start: number? = none
+  action play:
+    start = some(performanceNow() - 100)
+  view:
+    column:
+      box animation="fade 1s linear both" -exact-animation-start-time=250
+      button "Play" press=play animation="fade 1s linear both" -exact-animation-start-time=start
+"#;
+    // The verifier's engine admits what iOS does.
+    let worker = WorkerSession::start(
+        move |_| {
+            let (plan, map) = contract::compile_path_source_mapped("app.contract".as_ref(), source)
+                .map_err(|e| e.to_string())?;
+            let app = exact_core_engine::Compiled::mapped(plan, &map, ".")?;
+            CoreEngine::compiled_for_verification(&app, 7)
+        },
+        true,
+        700.,
+    );
+    // Publish the opening scene before the main thread lends its clock.
+    worker.worker.as_ref().unwrap().turns(0).unwrap();
+    unsafe {
+        let raw = Box::into_raw(Box::new(worker)).cast();
+        let wake = attach_wake(raw);
+        assert!(exact_worker_live_clock(raw, test_fixed_uptime));
+        let first = wait_revision(raw, &wake);
+        let origin = exact_worker_clock_origin(raw);
+        assert_eq!(first.keyframe_anims[0].start, 250);
+        let button = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        let mut queued = false;
+        assert!(exact_worker_press(raw, &target, ptr::null(), &mut queued) && queued);
+        let played = wait_revision(raw, &wake);
+        let start = f64::from(played.keyframe_anims[0].start as i32);
+        let wanted = test_fixed_uptime() - origin - 100.;
+        assert!((start - wanted).abs() <= 2., "{start} is not {wanted}");
+        exact_worker_free(raw);
+    }
+}
+
 static WORKER_CLOCK_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 unsafe extern "C" fn test_worker_uptime() -> f64 {
     f64::from_bits(WORKER_CLOCK_BITS.load(Ordering::SeqCst))
@@ -1445,6 +1361,9 @@ mod geometry;
 #[path = "worker_wakelock_tests.rs"]
 mod wakelock;
 
+#[path = "worker_sounds_tests.rs"]
+mod sounds;
+
 #[cfg(all(exact_native, exact_host_appkit))]
 #[path = "tests/system_scheme.rs"]
 mod system_scheme;
@@ -1454,3 +1373,6 @@ mod retention;
 
 #[path = "worker_batch_tests.rs"]
 mod batch_tests;
+
+#[path = "worker_page_tests.rs"]
+mod page;

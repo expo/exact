@@ -253,3 +253,89 @@ fn window_resize_updates_only_the_session_with_new_layout() {
         assert_eq!(label(h), expected);
     }
 }
+
+#[test]
+fn a_text_tells_when_words_are_cut_and_when_all_show_again() {
+    let mut h = mounted(
+        r#"component App:
+  state meaning = "one two three four"
+  state wide = false
+  state answer = ""
+  state other = 0
+  action cut(truncated: bool):
+    answer = `${answer}${truncated},`
+  action lengthen:
+    meaning = "one two three four five six"
+  action widen:
+    wide = !wide
+  action touch:
+    other = other + 1
+  view:
+    column width=(wide ? 400 : 100):
+      text meaning testId="meaning" font-size=16 line-clamp=2 truncationchange=cut
+      text answer testId="result"
+      button `Lengthen ${other}` press=lengthen testId="lengthen"
+      button "Widen" press=widen testId="widen"
+      button "Touch" press=touch testId="touch"
+"#,
+    );
+    let report = |h: &mut Host| {
+        let meaning = target(h, "meaning");
+        let verdict = post(h, meaning, NativeEvent::Truncation, "");
+        assert_eq!(verdict, Verdict::Accepted);
+        let again = post(h, meaning, NativeEvent::Truncation, "");
+        assert_eq!(again, Verdict::Dropped, "one report a revision");
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        let site = h.scene.row::<Site>(meaning.node).unwrap().0;
+        assert_eq!(site.content_height, 0., "only `resize` measures the box");
+        site.truncation
+    };
+    let height = |h: &mut Host| {
+        let id = h.node("meaning");
+        h.scene.item(id).unwrap().node.height
+    };
+    // Two lines fill the box, and a third is cut from a box of the same height.
+    assert_eq!(report(&mut h), 1);
+    let full = height(&mut h);
+    h.apply(&Op::Press("lengthen"));
+    h.apply(&Op::Present);
+    assert_eq!(height(&mut h), full);
+    assert_eq!(report(&mut h), 2);
+    h.apply(&Op::Press("widen"));
+    h.apply(&Op::Present);
+    assert_eq!(report(&mut h), 1);
+    assert_eq!(label(&mut h), "false,true,false,");
+}
+
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
+#[test]
+fn tightening_can_clear_only_a_reported_cut() {
+    let mut site = Site::new(2, 3);
+    let kind = EventKind::Truncationchange;
+    assert_eq!(arguments(kind, site, "0"), None);
+    site.truncation = 1;
+    assert_eq!(arguments(kind, site, "0"), None);
+    site.truncation = 2;
+    assert_eq!(arguments(kind, site, "1"), None);
+    let mut h = mounted(
+        r#"component App:
+  state answer = ""
+  action check(cut: bool):
+    answer = `${answer}${cut},`
+  view:
+    column:
+      text "Wednesday" testId="day" width=50 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" -exact-allows-tightening=true truncationchange=check
+      text answer testId="result"
+"#,
+    );
+    for value in ["0", "", "0"] {
+        let day = target(&mut h, "day");
+        assert_eq!(h.scene.row::<Site>(day.node).unwrap().0.truncation, 2);
+        assert_eq!(
+            post(&mut h, day, NativeEvent::Truncation, value),
+            Verdict::Accepted
+        );
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+    }
+    assert_eq!(label(&mut h), "false,true,false,");
+}

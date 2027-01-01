@@ -1,24 +1,34 @@
 //! The static web tier: settled Contract trees become documents (LLP 1172.011 E1, E14).
 #![forbid(unsafe_code)]
 
+// Suites of `tests/` that are also modules here name the crate as they do outside.
+#[cfg(test)]
+extern crate self as exact_static_web;
+
 mod activation_cache;
 pub(crate) mod active;
 pub(crate) use active::events;
 mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
+mod animation_start;
+mod disclosure;
 mod press_haptic;
+mod press_keys;
 mod shortcuts;
+mod svg_refs;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};
 mod embed_build;
 pub use embed_build::{build_embed, build_recorded_embed};
 pub use route_embed::EmbedBuild;
 mod app_data;
+mod autofocus;
 mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};
 pub(crate) mod assets;
+pub use assets::named_files;
 pub(crate) mod binding_elide;
 pub(crate) mod bindings;
 mod build_entry;
@@ -31,6 +41,14 @@ pub use build_entry::{
     build_recorded_with_test_hooks, build_unmeasured, build_with_cold_entries,
     build_with_page_drawer_for_lab, build_with_test_hooks, check, DevSession,
 };
+mod build_inputs;
+use build_inputs::OpenStage;
+mod build_prepare;
+use build_prepare::{
+    finish_edit, lower_plan, prepare, prepare_checked, prepare_for, prepare_recorded, Compiled,
+    Prepared, ResolveInput,
+};
+pub use build_prepare::{Build, ColdEntries};
 pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
@@ -40,65 +58,103 @@ mod control;
 #[path = "control/emission.rs"]
 mod control_emission;
 pub(crate) mod css_sheet;
+mod decorations;
 mod delivery;
 pub(crate) mod derive;
 pub(crate) mod diagnostic;
+mod dial;
 mod drawing;
 #[doc(hidden)]
 pub mod drawing_layout;
 mod focus;
+mod font_pieces;
 mod list_hint;
 mod list_window;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
+mod formats;
+mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
-pub(crate) mod img_dims;
+mod hint_fit;
+pub(crate) mod image_decoder;
+pub(crate) mod image_fade;
+mod img_dims;
+mod kept_pictures;
 mod keyframes;
+mod known_values;
 pub(crate) mod leaf_updates;
+mod leaving;
 mod list_maximum;
+mod live_reads;
 mod live_replies;
 pub(crate) mod lowering;
 pub(crate) mod markup;
 pub(crate) mod media;
 pub(crate) mod mode;
+pub(crate) mod module_edit;
 pub(crate) mod modules;
 pub(crate) mod motion;
 pub(crate) mod mutation;
+mod native_caption;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
+mod option_lines;
+mod orientation_lock;
+mod outbound;
 pub(crate) mod output;
 mod output_measure;
-pub use output_measure::Measure;
+mod translation_edit;
+pub use output_measure::CheckJobs;
+mod page_data;
+pub use output_measure::{report_largest_page, Measure};
+mod offline;
+mod page_motion;
+mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
 mod preview;
+pub use preview::{needs_dev_origin, preview_policy, uses_preview_paths, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
+mod read_atoms;
 #[cfg(test)]
 #[path = "../tests/support/record-index.rs"]
 pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
+mod reports;
+pub mod request;
+mod request_answers;
 pub(crate) mod resource;
 mod resource_heading;
 pub(crate) mod route_documents;
 pub mod route_embed;
+pub(crate) mod route_loading;
+pub(crate) mod route_results;
 mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
 pub mod sanitize;
+mod scroll_clip;
+mod scroll_start;
+mod scroll_zoom;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
+mod startup_modules;
 mod static_pages;
+mod swipes;
 mod tab_keys;
 pub(crate) mod test_hooks;
+mod text_fit;
+mod text_ranges;
 mod texts;
+mod tint;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
 pub(crate) mod tx_lazy;
@@ -106,14 +162,21 @@ mod tx_opt;
 mod tx_patch;
 mod tx_wake;
 pub(crate) mod url_inputs;
+mod view_texts;
+mod view_that_fits;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
+mod visit_inputs;
+mod visit_status;
 mod visit_writes;
+mod wakelock;
 mod wall_time;
 pub(crate) mod web_keep;
 pub(crate) mod web_persist;
+mod webmcp;
 mod window_mode;
 pub mod witness;
+pub use world::{Compile as CompileSurfaces, Module as SurfaceModule};
 mod woff2;
 pub(crate) mod world;
 
@@ -128,283 +191,32 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_source};
+pub use admission::{
+    check_options, check_session, check_session_with_jobs, check_source, test_sources_build,
+};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
-
-#[derive(Clone, Debug)]
-pub struct Build {
-    pub app: PathBuf,
-    pub out: PathBuf,
-    pub development: bool,
-    /// The id of an existing mount element. The fragment never emits that id.
-    pub fragment: Option<String>,
-}
-
-enum OpenStage {
-    Admit,
-    Routes,
-    Project(usize, usize),
-    Assemble,
-    Publish,
-}
-
-impl OpenStage {
-    fn report(self, options: &Build, census: &census::Census) -> Result<(), Box<Diagnostic>> {
-        // The opening host owns the directory containing its publication.
-        let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
-            return Ok(());
-        };
-        let progress;
-        let name = match self {
-            Self::Admit => "admit web plan",
-            Self::Routes => "select routes",
-            Self::Project(index, total) => {
-                progress = format!("project document {index} of {total}");
-                &progress
-            }
-            Self::Assemble => "assemble documents",
-            Self::Publish => "publish",
-        };
-        exact_session_host::stage::advance(dir, name).map_err(|why| {
-            diagnostic::refusal(diagnostic::IO, why, "Check the web session directory").into()
-        })
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Prepared {
-    regions: Option<serde_json::Value>,
-    reader_policies: Option<(serde_json::Value, Option<String>)>,
-    /// Authored statuses of a publication without a route table, which would carry them.
-    statuses: BTreeMap<String, u16>,
-    files: BTreeMap<String, Vec<u8>>,
-    assets: assets::Cache,
-    inputs_sha256: String,
-    app_data_wasm_sha256: Option<String>,
-    app_source_maps: Option<app_data::esm::PrivateMaps>,
-    closure: serde_json::Value,
-    control_needs: BTreeMap<String, control::Needs>,
-    static_route_reasons: BTreeMap<String, native_route::Reason>,
-    long_list_hints: BTreeMap<String, list_hint::Hint>,
-    warnings: Vec<Diagnostic>,
-    layout_warnings: Vec<String>,
-    receipt: Option<build_record::Receipt>,
-    enumerated_urls: Vec<String>,
-    lowering_witness: Option<witness::LoweringWitness>,
-}
-
-/// Publication choices for comparing the deferred and full session paths.
-#[derive(Clone, Copy)]
-pub enum ColdEntries {
-    Automatic,
-    Full,
-    /// Exercise the deferred emitter independently of the production admission rule.
-    CompareDeferred,
-}
-
-fn finish_edit(
-    start: Option<std::time::Instant>,
-    stage: &str,
-    work: impl FnOnce() -> serde_json::Value,
-) {
-    if start.is_some() {
-        edit_timing::finish(start, stage, work());
-    }
-}
-
-fn prepare(options: &Build) -> Result<Prepared, Vec<Diagnostic>> {
-    prepare_recorded(options, &mut census::Census::default())
-}
-
-pub(crate) fn prepare_recorded(
-    options: &Build,
-    census: &mut census::Census,
-) -> Result<Prepared, Vec<Diagnostic>> {
-    prepare_checked(options, census, None)
-}
-
-type ResolveInput<'a> = dyn FnMut(&Path) -> std::io::Result<PathBuf> + 'a;
-type Compiled = (exact_plan::Plan, contract::SourceMap);
-
-pub(crate) fn prepare_checked(
-    options: &Build,
-    census: &mut census::Census,
-    checked: Option<&Compiled>,
-) -> Result<Prepared, Vec<Diagnostic>> {
-    prepare_for(
-        options,
-        census,
-        None,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        checked,
-        None,
-        &mut Path::canonicalize,
-    )
-}
-
-fn prepare_for(
-    options: &Build,
-    census: &mut census::Census,
-    recording: Option<&build_record::Recording<'_>>,
-    cold_entries: ColdEntries,
-    drawing_transport: drawing::Transport,
-    checked: Option<&Compiled>,
-    mut session: Option<&mut contract::CompileSession>,
-    resolve: &mut ResolveInput,
-) -> Result<Prepared, Vec<Diagnostic>> {
-    use diagnostic::{refusal, IO};
-    let app = options.app.canonicalize().map_err(|e| {
-        vec![refusal(
-            IO,
-            format!("Cannot open app: {e}"),
-            "Pass an existing app directory",
-        )]
-    })?;
-    if options
-        .fragment
-        .as_ref()
-        .is_some_and(|root| !static_pages::valid_root(root))
-    {
-        return Err(vec![refusal(
-            diagnostic::USAGE,
-            "The fragment root must be an element id using letters, digits, _ or -",
-            "Pass an id beginning with an ASCII letter or _",
-        )]);
-    }
-    // The deferred and full emitters and their diagnostics need the same source revision.
-    census.development = options.development;
-    let local;
-    let (source, layout_warnings) = if let Some(source) = checked {
-        (source, Vec::new())
-    } else {
-        let entry = app.join("app.contract");
-        let compiling = census.edit_only.then(edit_timing::start).flatten();
-        let (source, warnings) = compile_publication_warned(&entry, census, session.as_deref_mut())
-            .map_err(|errors| {
-                let session = session.as_deref().or(census.compile_session.as_ref());
-                errors
-                    .into_iter()
-                    .map(|e| diagnostic::compiler_refusal(e, &entry, &app, session))
-                    .collect::<Vec<_>>()
-            })?;
-        finish_edit(
-            compiling,
-            "compile source",
-            || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
-        );
-        local = source;
-        (&local, warnings)
-    };
-    let mut lookup = |path: &Path| {
-        if let Some(session) = &mut session {
-            session.record_input_lookup(path);
-        }
-        resolve(path)
-    };
-    // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
-    if let Some(unpruned) = source.1.unpruned() {
-        prepare_for(
-            options,
-            &mut census::Census::default(),
-            None,
-            cold_entries,
-            drawing_transport,
-            Some(unpruned),
-            None,
-            &mut lookup,
-        )?;
-    }
-    let mut router_cache = plan::RouterCache::default();
-    let mut prepare = |census: &mut census::Census, entries| {
-        prepare_inner(
-            options,
-            census,
-            &mut router_cache,
-            recording,
-            entries,
-            drawing_transport,
-            &app,
-            source,
-            &mut lookup,
-        )
-    };
-    let mut result = prepare(census, cold_entries);
-    if census.literal_regions
-        && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
-    {
-        // The deferred draft has no publication effects. Re-emit through the
-        // full session with a fresh census so a refusal cannot change its bytes.
-        let previous = std::mem::take(census);
-        let reason = if let Some(((site, _, _), refusal)) = previous.refusals.first_key_value() {
-            format!("{} ({site})", refusal.message)
-        } else if let Err(refusal) = &result {
-            refusal.message.clone()
-        } else {
-            "The navigation bindings emitted no cold activation".into()
-        };
-        census.asset_cache = previous.asset_cache;
-        census.app_bundle = previous.app_bundle;
-        census.agent_manifest = previous.agent_manifest;
-        census.test_hooks = previous.test_hooks;
-        census.compile_session = previous.compile_session;
-        #[cfg(test)]
-        {
-            census.omit = previous.omit;
-            census.first_expression_refusal = previous.first_expression_refusal;
-            census.seed_release_omissions = previous.seed_release_omissions;
-            census.publication_work = previous.publication_work;
-            census.scan_route_patterns = previous.scan_route_patterns;
-        }
-        result = prepare(census, ColdEntries::Full);
-        if let Ok(prepared) = &mut result {
-            prepared.warnings.push(Diagnostic::new(
-                diagnostic::REGION_FALLBACK,
-                format!("The full route session is published because the cold emission was refused. {reason}"),
-            ));
-        }
-    }
-    match (result, census.refusals.is_empty()) {
-        (Ok(mut prepared), true) => {
-            prepared.layout_warnings = layout_warnings;
-            if census.edit_only && !prepared.assets.is_empty() {
-                census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
-            }
-            Ok(prepared)
-        }
-        (Err(d), true) => {
-            let mut errors = std::mem::take(&mut census.additional_refusals);
-            errors.push(*d);
-            Err(errors)
-        }
-        (result, false) => {
-            let (plan, map) = source;
-            let mut errors = census.diagnostics(&plan::Plan::new(plan), map, &app);
-            if let Err(d) = result {
-                errors.push(*d);
-            }
-            errors.sort_by(|a, b| {
-                (&a.id, &a.message, &a.actual).cmp(&(&b.id, &b.message, &b.actual))
-            });
-            Err(errors)
-        }
-    }
-}
+pub use web_persist::TestSettings;
 
 fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
     router_cache: &mut plan::RouterCache,
+    faces: &mut assets::Faces,
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
     app: &Path,
-    (compiled, map): &Compiled,
+    compiled: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
+    publication: &build_inputs::Publication,
     resolve: &mut ResolveInput,
+    preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
-    use diagnostic::{input_error, invalid, refusal, INPUT, IO};
+    use contract_syntax::progress::phase;
+    use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
     if let Some(root) = &options.fragment {
@@ -412,157 +224,93 @@ fn prepare_inner(
     }
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let reading = timed();
-    OpenStage::Admit.report(options, census)?;
-    let (admitted, manifest_bytes) = map
-        .admitted_manifest()
-        .expect("publication holds its admitted manifest");
-    if !admitted.declared {
-        return Err(refusal(
-            IO,
-            "Cannot read app.json",
-            "Provide the app manifest with its name",
-        )
-        .into());
-    }
     let manifest = &admitted.json;
-    if !compiled.mutation_failures.is_empty() {
-        return Err(invalid(
-            "Static web cannot run a mutation's `on failed(e)` handler",
-            "For a web build, use `failed(m)` to display the latest failure and offer a retry button",
-        ));
-    }
-    admission::authored_account(manifest)?;
-    census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
-        Some("light") => "light",
-        Some("dark") => "dark",
-        _ => "light dark",
-    };
-    let title = manifest["name"]
-        .as_str()
-        .filter(|v| !v.is_empty())
-        .unwrap_or(&admitted.name);
-    let lang = match manifest.get("lang") {
-        None => "en",
-        Some(value) => value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            refusal(
-                INPUT,
-                "Manifest lang must be a nonempty string",
-                "Set lang to the document language",
-            )
-        })?,
-    };
-    census.title = title.into();
-    finish_edit(
-        reading,
-        "select admitted manifest",
-        || json!({"bytes":manifest_bytes.len()}),
-    );
-    admission::account_sources(compiled, map, app, manifest)?;
-    let mut addresses = address_check::diagnostics(compiled, map, app)
-        .map_err(input_error("Repair the plan expression or URL template"))?;
-    if let Some(last) = addresses.pop() {
-        census.additional_refusals = addresses;
-        return Err(last.into());
-    }
     let authored = compiled;
+    census.restored = web_persist::restored(compiled);
     let mut compiled = compiled.clone();
-    admission::auth::lower(&mut compiled, manifest);
-    app_data::delivery(&mut compiled, admitted, !options.development)?;
-    admission::authored_data(manifest)?;
-    admission::omit_native_hatch_props(&mut compiled);
-    grouped::neutral(&mut compiled);
+    lower_plan(&mut compiled, admitted, !options.development)?;
+    let mut expansions = std::borrow::Cow::Borrowed(map.expansions());
+    let mut moved = known_values::Moved::new();
+    if !options.development && !census.check_only {
+        let settled = known_values::settle(compiled, &expansions)
+            .map_err(input_error("Repair the plan expression"))?;
+        compiled = settled.plan;
+        expansions = std::borrow::Cow::Owned(settled.notes);
+        moved = settled.moved;
+    }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
-    // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
-    let graph = map.publication_graph();
-    if !graph.errors.is_empty() {
-        return Err(invalid(
-            "The compiler source graph did not resolve",
-            "Repair its unresolved source",
-        ));
-    }
-    let editable = census.paint.is_some();
-    let selected_design = map.compiled_design();
-    let mut editable_inputs = std::collections::BTreeSet::new();
-    let mut inputs = BTreeMap::from([("app.json".to_string(), manifest_bytes.to_vec())]);
-    let non_app: std::collections::BTreeSet<_> = graph
-        .sources
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.origin,
-                contract::Origin::Builtin | contract::Origin::Pinned(_)
-            )
-        })
-        .map(|s| s.path.as_path())
-        .collect();
-    for path in graph
-        .sources
-        .iter()
-        .map(|s| s.path.as_path())
-        .chain(compiled_text.keys().copied())
-        .filter(|path| !non_app.contains(path))
-    {
-        let name = provenance::input(app, path)?;
-        if editable
-            && (path.extension().is_some_and(|ext| ext == "contract")
-                || Some(path) == selected_design)
-        {
-            editable_inputs.insert(name);
-        }
-        let name = provenance::key(name).into_owned();
-        if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
-            let bytes = match compiled_text.get(path) {
-                Some(text) => text.as_bytes().to_vec(),
-                None => provenance::read_input(path, input.key())?,
-            };
-            input.insert(bytes);
-        }
-    }
-    for path in &graph.consulted {
-        let Some(name) = provenance::consulted_input(app, path)? else {
-            continue;
-        };
-        if !compiled_text.contains_key(path.as_path()) {
-            editable_inputs.remove(name);
-        }
-        let name = provenance::key(name).into_owned();
-        if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
-            let bytes = provenance::read_input(path, input.key())?;
-            input.insert(bytes);
-        }
-    }
+    let build_inputs::Sources {
+        mut inputs,
+        mut editable_inputs,
+    } = build_inputs::read(
+        app,
+        map,
+        manifest_bytes,
+        &compiled_text,
+        publication,
+        census.paint.is_some(),
+    )?;
     finish_edit(
         reading,
         "read input graph",
         || json!({"bytes":inputs.values().map(Vec::len).sum::<usize>()}),
     );
     let comparing = timed();
+    let standalone = options.fragment.is_none() && census.embed.is_none();
+    let offline = offline::declared(&manifest).filter(|_| standalone);
+    census.offline &= offline.is_some();
+    // The page around a fragment or an embedded module owns the fit.
+    let document_fit =
+        (manifest["web_viewport_fit"].as_str()).filter(|_| standalone && !census.outer_fit);
+    if let Some(fit) = document_fit {
+        projection::props::settle_fits(&mut compiled, fit, census.test_hooks);
+    }
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
-        census.pointer = viewport_pointer::lower(&mut compiled);
+        let templates =
+            (manifest["web_image_templates"].as_object()).is_some_and(|names| !names.is_empty());
+        census.pointer = viewport_pointer::lower(&mut compiled, templates, census.embed.is_some());
         if !options.development && census.embed.is_none() {
-            census.pointer.lower_sizes(&mut compiled);
+            census.pointer.lower_media_styles(&mut compiled, templates);
         }
         grouped
     } else {
         grouped::PointerChecks::default()
     };
-    let pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
-    resource::sources::omit_unread_viewport(&mut compiled);
+    let mut pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
+    resource::sources::omit_unread_viewport(&mut compiled, &mut expansions);
     census.row_markup = None;
     let readers_plan = plan::Plan::new(&compiled);
-    let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
-        input_error("Check the event_streams and web_live_markdown declarations in app.json"),
-    )?;
+    // A later action can select an inset expression absent from the opening markup.
+    if expr::dataset::has_custom_properties(&readers_plan) {
+        for text in compiled.strings.iter().filter(|s| {
+            s.contains("--exact-")
+                || s.as_bytes()
+                    .windows(4)
+                    .any(|w| w.eq_ignore_ascii_case(b"var("))
+        }) {
+            // A template can split an inset name across strings. Never feed an
+            // unbounded fragment to the recursive CSS reader.
+            if !contract_lower::dataset::custom_value(text) {
+                pointer_local_insets = u32::MAX;
+                break;
+            }
+            pointer_local_insets |= projection::styles::reads_local_inset(text);
+        }
+    }
+    let mut replies =
+        live_replies::Replies::read(manifest, &readers_plan, map, options.development).map_err(
+            input_error("Check the event_streams and web_live_markdown declarations in app.json"),
+        )?;
     let mut readers = markup::row::Readers::inspect(&readers_plan, map, app, &mut replies)?;
     let mut app_module = app_data::esm::AppModule::default();
     let mut app_source_maps = recording
         .filter(|r| r.app_source_maps)
         .map(|_| BTreeMap::new());
     let mut type_warning = None;
+    // The names of the inputs that only the app's module comes from.
+    let mut module_inputs = std::collections::BTreeSet::new();
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
             app_data::specialize(
@@ -571,6 +319,10 @@ fn prepare_inner(
                 app,
                 manifest,
                 census.test_hooks,
+                options.development,
+                census.check_only,
+                census.app_code.as_mut(),
+                census.app_bundle.as_mut(),
                 resolve,
                 app_source_maps.as_mut(),
             )
@@ -581,10 +333,37 @@ fn prepare_inner(
             }
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
-                if !module.local_imports {
-                    type_warning = app_data::types::check(authored, map, &modules)?;
+                if !module.checked_by_bundler() {
+                    type_warning =
+                        app_data::types::check(app, authored, map, &modules, None, None)?;
                 }
+                module_inputs.extend(modules.keys().cloned());
                 inputs.extend(modules);
+                app_module = module;
+                None
+            }
+            Some(app_data::Input::AppCode {
+                ts_inputs,
+                ts_sources,
+                code_files,
+                direct,
+                module,
+            }) => {
+                if !ts_inputs.is_empty() && !module.checked_by_bundler() {
+                    type_warning = app_data::types::check(
+                        app,
+                        authored,
+                        map,
+                        &ts_inputs,
+                        Some(&ts_sources),
+                        direct.as_ref(),
+                    )?;
+                }
+                module_inputs.extend(ts_inputs.keys().cloned());
+                inputs.extend(ts_inputs);
+                for (name, bytes) in code_files {
+                    inputs.insert(name.into(), bytes);
+                }
                 app_module = module;
                 None
             }
@@ -595,19 +374,44 @@ fn prepare_inner(
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
+    plan.event_fields = Some(map.event_fields());
+    plan.expansions = Some(&expansions);
+    plan.moved = Some(&moved);
+    plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
     #[cfg(test)]
     census.observe_routes(&mut plan);
-    census.length_stops = bindings::stops::Stops::collect(&plan, map, &graph.sources[0].path);
+    census.length_stops =
+        bindings::stops::Stops::collect(&plan, map, &publication.graph.sources[0].path);
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    plan.facts.kept_pictures =
+        kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
+    plan.facts.route_options.embedded = census.embed.is_some();
+    plan.facts.route_options.hosted = census.embed.is_some() || options.fragment.is_some();
+    if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
+        let key = route_window::app_id_hash(&plan, census.app_id.as_deref());
+        let script = concat!("<script>", include_str!("past-page.js"), "</script>");
+        let drop = web_persist::drop_restored(census);
+        let script = web_persist::with_drop(script, drop.as_deref());
+        plan.facts.route_options.fresh = Some(script.replace("/*app.key*/", &key));
+        plan.facts.route_options.restored = drop;
+    }
+    if standalone {
+        let compact = (plan.routes.iter())
+            .filter(|route| routes::split::compact_sheet(route))
+            .map(|route| plan.str(route.name).to_owned());
+        let sheets = map.declared_modals().iter().cloned().chain(compact);
+        plan.facts.route_options.sheets = sheets.collect();
+    }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
     census.web_auth = contract::web_auth(manifest).ok().flatten();
@@ -626,26 +430,46 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    let standalone = options.fragment.is_none() && census.embed.is_none();
-    let collected = assets::collect(
+    page_motion::admit(&mut plan, standalone)?;
+    let mut collected = assets::collect(
         &plan,
         app,
         standalone.then_some(manifest),
+        &manifest["web_image_templates"],
         census.asset_cache.as_deref(),
         !census.edit_only,
+        faces,
         resolve,
     )
     .map_err(input_error(
         "Check the web settings in app.json and the referenced files under assets/",
     ))?;
+    if standalone && collected.reads > 0 {
+        let icons = admitted.check_files(app, "web");
+        icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
+    }
     #[cfg(test)]
     {
         census.asset_work = (collected.reads, collected.hashed);
     }
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
-    let fonts = projection::styles::font_faces(&plan)
+    plan.facts.route_options.head_scroll_padding = collected.site_head.scroll_padding;
+    plan.facts.templates = std::sync::Arc::new(collected.templates);
+    if let Some(client) = &app_module.client {
+        collected.head_sources.connect(&client.sockets);
+    }
+    if !app_module.fetch_origins.is_empty() {
+        collected.head_sources.connect(&app_module.fetch_origins);
+    }
+    plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
+    let mut fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
+    if census.embed.is_some() && !fonts.is_empty() {
+        embed_build::own_faces(&mut plan, &collected.fingerprints, &fonts)
+            .map_err(input_error("Use a local font file in the assets directory"))?;
+        fonts.clear();
+    }
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
     for (name, value) in map.api_bases() {
@@ -653,16 +477,22 @@ fn prepare_inner(
     }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
-    if plan.facts.replies.enabled()
-        && (snapshot.is_some()
-            || options.fragment.is_some()
-            || (plan.router.is_some() || static_pages::has_static_pages(&plan))
-                && plan.facts.replies.has_streams())
-    {
+    if plan.facts.replies.enabled() && (snapshot.is_some() || options.fragment.is_some()) {
         return Err(invalid(
             "Live replies require a standalone web entry",
-            "Remove snapshots, fragments and routes from the live entry",
+            "Remove snapshots and fragments from the live entry",
         ));
+    }
+    if let Some(name) = plan.facts.replies.stream().map(|name| plan.str(name)) {
+        if routes::activated(&plan, false) {
+            let mut diagnostic = refusal(
+                diagnostic::STATIC,
+                &format!("The event stream `{name}` cannot stay connected while links replace the page"),
+                "Publish every route with `render=build`, and remove route parameters, queries, guards and `navigate` handlers. Or follow the stream in an app without routes",
+            );
+            diagnostic.range = provenance::declared(map, name, app).ok().flatten();
+            return Err(diagnostic.into());
+        }
     }
     plan.facts.drawings = drawing::Drawings::read(
         manifest.get("web_drawers"),
@@ -681,68 +511,133 @@ fn prepare_inner(
     world::Worlds::init(
         manifest,
         &mut plan,
-        census,
+        map,
         app,
         &mut external_inputs,
         &mut assets,
         options.fragment.is_some() || snapshot.is_some(),
     )?;
-    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
+    world::Worlds::init_surfaces(
+        manifest,
+        &mut plan,
+        map,
+        census,
+        app,
+        (&mut external_inputs, &mut assets),
+        options.fragment.is_some() || snapshot.is_some(),
+        resolve,
+    )?;
+    let strings = app.join("strings");
+    let mut module_reads_strings = false;
+    let observe = &mut |path: &Path| {
+        let resolved = resolve(path)?;
+        module_reads_strings |= path.starts_with(&strings) || resolved.starts_with(&strings);
+        Ok(resolved)
+    };
+    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, observe)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
-            external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
+            let own = format!("modules/web/{path}");
+            let listed = path.starts_with("assets/") && !app.join(&own).exists();
+            let name = if listed { path.into() } else { own };
+            if census.modules.bundled_app_ts {
+                module_inputs.insert(name.clone());
+            }
+            external_inputs.insert(name, bytes.clone());
         }
     }
+    census.modules.address(&mut assets);
+    plan.facts.modules = census.modules.clone();
+    let decodes = image_decoder::selected(&plan);
+    if decodes {
+        collected.head_sources.read_pictures();
+    }
+    if decodes
+        || plan.has_pictures()
+        || modules::pastes_pictures(&plan)
+        || modules::shows_picked(&plan)
+    {
+        collected.head_sources.pictures();
+    }
+    if commands::selected(&plan).model_send {
+        // A file that the page made has a `blob:` URL.
+        collected.head_sources.connect(&["blob:".into()]);
+    }
+    world::link_host_records(&mut plan, standalone && snapshot.is_none());
+    if manifest["web_routes"]["report_visible_visits"] == true {
+        world::link_navigation_record(&mut plan).map_err(diagnostic::input_error(
+            r#"Use a routed host page that reads exactSurface("exact.navigation"), or remove web_routes.report_visible_visits"#,
+        ))?;
+    }
+    census.worlds = plan.facts.worlds.clone();
+    // The pages' policy then lets the canvases' worker start.
+    plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
+    let module = census
+        .dev_site
+        .as_ref()
+        .and_then(|_| module_edit::Module::read(&app_module, &plan.facts.modules, &assets));
     app_module.attach(&mut plan, &mut assets);
+    let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
-    media::Media::init(&mut plan, census);
-    texts::assets(&plan, &mut assets);
+    plan.facts.motion = census.motion.clone();
+    media::Media::init(manifest, &mut plan, census);
+    texts::assets(&plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
-    let literal_mode =
-        !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let style_candidate = resource::has_live_style(&plan);
-    let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
-    let preview_head = previews.document_head(&mut assets);
-    let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
+    let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
+    let previews =
+        preview::Previews::admit(&plan, manifest, map, app, standalone, census.dev_previews)?;
+    // Framing applies to every document, including a scriptless not-found page.
+    if previews.separate()
+        && (census.dev_previews || manifest["web_previews"]["editor"].is_string())
+    {
+        collected.head_sources.scripts();
+    }
+    let runtime = resource::Runtime {
+        drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
+        literal_mode,
+        standalone,
+    };
+    let turn_candidate = runtime.turn_candidate(&plan);
     admission::admit(
         &plan,
         manifest,
         map,
         app,
         snapshot.is_some(),
-        style_candidate || drag,
+        turn_candidate || runtime.drag,
         census,
     )?;
+    page_scroll::admit(&plan, census, standalone, snapshot.is_some());
+    scroll_clip::admit(&plan, census);
+    let preview_head =
+        previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
-    let control_paired_paint = census.paired_paint;
-    let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
+    let control_sides = census.sides;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
-    let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some())
-        .map_err(|(site, why)| {
-            let mut diagnostic = refusal(
-                diagnostic::STATIC,
-                why,
-                "Give the standalone document one constant viewport policy",
-            );
-            diagnostic.range = provenance::range(map, site, app).ok();
-            diagnostic
-        });
-    let mut digest = Sha256::new();
-    digest.update(b"exact-static-web-v1\0");
-    for (name, bytes) in &inputs {
-        digest.update((name.len() as u64).to_le_bytes());
-        digest.update(name);
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(bytes);
-    }
-    assets::fingerprint(&mut digest, &collected.fingerprints, &inputs);
+    route_scroll::admit(&plan, census);
+    let viewport_meta =
+        projection::props::viewport_meta(&plan, options.fragment.is_some(), document_fit).map_err(
+            |(site, why)| {
+                let fix = if standalone {
+                    "Use one constant fit. If the root's fit reads state or a resource, set web_viewport_fit"
+                } else {
+                    "Give the standalone document one constant viewport policy"
+                };
+                let mut diagnostic = refusal(diagnostic::STATIC, why, fix);
+                diagnostic.range = provenance::range(map, site, app).ok();
+                diagnostic
+            },
+        );
+    let mut digest = translation_edit::digest(&inputs, &collected.fingerprints);
     if let Some(wasm) = &app_data_wasm_sha256 {
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
     }
-    digest.update(plan.encode());
+    let encoded_plan = plan.encode();
+    digest.update(&encoded_plan);
     let router_key = digest.clone().finalize().into();
     digest.update([u8::from(options.development)]);
     if census.session_selection {
@@ -755,6 +650,47 @@ fn prepare_inner(
     }
     digest.update(options.fragment.as_deref().unwrap_or("").as_bytes());
     let hash = format!("{:x}", digest.finalize());
+    if let Some(cache) = &mut census.dev_site {
+        cache.translation = (standalone
+            && texts::files(&plan)
+            && !map.language_documents()
+            && snapshot.is_none()
+            && delivery_canonical.is_none()
+            && app_data_wasm_sha256.is_none()
+            && !compiled_text.keys().any(|path| path.starts_with(&strings))
+            && !module_reads_strings
+            && module_inputs
+                .iter()
+                .all(|name| !name.starts_with("strings/"))
+            && !sdui::publish::plan_uses_sdui(&plan))
+        .then(|| translation_edit::Edit::new(app, &inputs, &plan));
+    }
+    // Every document follows from these inputs, so a save of app.ts alone needs no projection.
+    let module = module.filter(|_| {
+        standalone
+            && snapshot.is_none()
+            && delivery_canonical.is_none()
+            && type_warning.is_none()
+            && census.refusals.is_empty()
+            && !sdui::publish::plan_uses_sdui(&plan)
+    });
+    let edit = module.and_then(|module| {
+        let others = (inputs.iter()).filter(|(name, _)| !module_inputs.contains(*name));
+        let assets = (&collected.fingerprints, &inputs);
+        module.edit(others, &encoded_plan, cold_entries, assets)
+    });
+    if let (Some(edit), Some(cache)) = (&edit, &mut census.dev_site) {
+        if let Some(site) = cache.reuse(edit, &hash, &plan, manifest, &collected.head_sources) {
+            let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
+            preparing.end(|| [("reused_files", site.files.len())]);
+            return Ok(Prepared {
+                plan: encoded_plan,
+                assets: collected.fingerprints,
+                lowering_witness: Some(witness),
+                ..site
+            });
+        }
+    }
     finish_edit(
         comparing,
         "plan admission and input digest",
@@ -800,6 +736,7 @@ fn prepare_inner(
         paint.delta = delta.ok();
         paint.draft = Some((compiled.clone(), environment, census.pointer.css.clone()));
         if paint.delta.is_some() {
+            preparing.end(|| [("paint_edits", 1)]);
             return Ok(Prepared {
                 inputs_sha256: hash,
                 assets: collected.fingerprints,
@@ -809,6 +746,10 @@ fn prepare_inner(
     }
     plan.router_cache = Some(router_cache.for_publication(router_key));
     let comparing = timed();
+    #[cfg(test)]
+    if let Some(cache) = &mut census.dev_site {
+        cache.projections += 1;
+    }
     census.plan(&plan);
     let enumerated_urls = static_pages::enumerated_urls(&plan)?;
     let receipt = recording
@@ -825,7 +766,11 @@ fn prepare_inner(
             )
         })
         .transpose()?;
+    drop(editable_inputs);
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
+    if static_pages::ignores_shell(&plan) {
+        plan.facts.route_options.client_shell = false;
+    }
     let routed = routes::enabled(&plan) && snapshot.is_none();
     if routed {
         regions::admit_stack_entry(&mut plan)?;
@@ -840,13 +785,17 @@ fn prepare_inner(
         let (routes, table, shells) = routes::documents(&plan, exact_paths, map.wrote_notfound())?;
         (routes, Some(table), shells)
     } else {
+        // The server finds these pages by their files and needs the table for redirects alone.
+        let redirects: Vec<_> = routes::redirect_rows(&plan).collect();
+        let table = (!redirects.is_empty() && snapshot.is_none())
+            .then(|| serde_json::to_vec(&redirects).unwrap());
         (
             routes::literal_documents(&plan, map.wrote_notfound())?,
-            None,
+            table,
             Default::default(),
         )
     };
-    if let Some(table) = &mut route_table {
+    if let Some(table) = route_table.as_mut().filter(|_| routed) {
         head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
             .map_err(|(code, why, fix)| refusal(code, why, fix))?;
     }
@@ -901,21 +850,36 @@ fn prepare_inner(
         "select routes",
         || json!({"nodes":plan.nodes.len(),"routes":routes.len()}),
     );
-    let all_tabs = tab_keys::select(&plan);
-    plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
+    bindings::select_graph(&plan);
+    plan.facts.tab_keys = tab_keys::select(&plan);
     let client_shell = plan.facts.route_options.client_shell;
+    // A page can have only one import map, and server-driven views need it for their modules.
+    // Their document policy also excludes the blob modules of a split.
+    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui && previews.separate() {
+        return Err(diagnostic::invalid(
+            "Server-driven views require frame-src 'none', which blocks web_previews.paths.",
+            "Publish the gallery separately from the server-driven views.",
+        ));
+    }
     // Live readers use a per-document policy. Split regions require a separate module policy.
-    let can_split = !client_shell && !plan.facts.replies.enabled();
-    let standalone = options.fragment.is_none() && census.embed.is_none();
-    let cache_session =
-        client_shell && standalone && !options.development && !plan.facts.replies.enabled();
+    let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !uses_sdui
+        && !client_shell
+        && !plan.facts.replies.enabled();
+    let cache_session = client_shell && standalone && !options.development;
+    let shares_reader = plan.facts.replies.reads()
+        && standalone
+        && !options.development
+        && (client_shell || routes.len() > 1);
+    plan.facts.replies.files = shares_reader.then(Default::default);
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);
     let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
     let literal_regions = supports_regions
         && routed
         && matches!(cold_entries, ColdEntries::Automatic)
-        && regions::literal::admitted(&plan, &routes, census, &all_tabs);
+        && regions::literal::admitted(&plan, &routes, census, &plan.facts.tab_keys);
     let request_regions = supports_regions
         && match cold_entries {
             ColdEntries::Automatic => regions::eligible(&plan) && regions::can_defer(&plan),
@@ -923,8 +887,13 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
-    // SDUI's document policy excludes the blob modules used by transactional route splits.
-    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui {
+        collected.site_head.check_screens().map_err(input_error(
+            "Keep only metadata, discovery links and scripts from assets/ files",
+        ))?;
+    }
+    let preview_script = preview_head.contains("<script").then_some(&*preview_head);
+    census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
     census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
@@ -933,18 +902,37 @@ fn prepare_inner(
         snapshot.is_some(),
         literal_regions,
         request_regions,
-    ) && !uses_sdui
-        && can_split;
-    census.tx_split = tx_split;
-    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
+    ) && can_split;
     let account = admission::auth::declared(&plan);
-    census.data_regions = full_documents
-        && !account
-        && drawing::Drawings::can_share_data(&plan)
+    let split_shell = client_shell
+        && standalone
+        && snapshot.is_none()
+        && (!options.development || census.dev_split);
+    census.data_regions = (full_documents || split_shell)
+        && !uses_sdui
+        && (!account || client_shell)
+        && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
-        && !(options.development || census.split_regions || tx_split || census.edit_only)
+        && !(options.development && !split_shell)
+        && !(census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
+    if cache_session && !census.data_regions && census.modules.app_sources {
+        census.shell_entry = census.modules.loaders.get("app").cloned();
+    }
+    let publishes = standalone && !options.development && !census.edit_only;
+    let release = publishes && !client_shell;
+    // A required route waives the weight only where nothing splits, so no app changes splitter.
+    census.weight_waived = release
+        && full_documents
+        && routed
+        && !plan.facts.route_options.separate.is_empty()
+        && !(census.split_regions || tx_split || census.data_regions)
+        && !(account || height_drag::releases(&plan))
+        && region_tx::only_weight(&plan);
+    let tx_split = tx_split || census.weight_waived;
+    census.tx_split = tx_split;
+    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.shared_region_url = census.split_regions
         && request_regions
         && !census.edit_only
@@ -959,10 +947,10 @@ fn prepare_inner(
         Default::default()
     };
     census.literal_regions = literal_regions;
+    plan.facts.route_options.mark_scrollers = plan.needs_scroll_marks(options.development);
     let baked_stack = census.split_regions && !regions::stack_views(&plan).is_empty();
     // Startup transports run before the document can fence a change of login.
-    census.route_launch =
-        !account && options.fragment.is_none() && census.embed.is_none() && snapshot.is_none();
+    census.route_launch = !account && standalone && snapshot.is_none();
     #[cfg(not(test))]
     let cache = true;
     #[cfg(test)]
@@ -975,29 +963,33 @@ fn prepare_inner(
         census.edit_only,
         census.paint.is_some(),
     );
+    let drops_documents =
+        route_documents::drops_documents(&plan, options, census, standalone, snapshot.is_some());
+    if drops_documents {
+        census.inspector = options.development.then(mutation::Inspector::unread);
+        census.activation_cache = cache.then(activation_cache::SharedActivationCache::for_check);
+    }
     let shared = route_documents::Shared {
         options,
         map,
         app,
         routes: &routes,
         shells: &shells,
-        all_tabs: &all_tabs,
+        all_tabs: &plan.facts.tab_keys,
         control_mode_css: &control_mode_css,
         viewport_meta: &viewport_meta,
         preview_head: &preview_head,
         app_head: &collected.head,
         fonts: &fonts,
         title,
-        lang,
         pointer_local_insets,
         edit_measure,
         client_shell,
         cache_session,
         routed,
-        drag,
-        literal_mode,
+        runtime,
         base_live,
-        style_candidate,
+        turn_candidate,
         development_view,
         snapshot_data,
         tx_split,
@@ -1005,12 +997,26 @@ fn prepare_inner(
         request_regions,
         literal_regions,
         baked_stack,
-        control_paired_paint,
+        control_sides,
+        drops_documents,
     };
+    if page_data::enabled(&plan, &shared) {
+        census.own_resources();
+    }
     let mut out = route_documents::Out {
         files,
         ..Default::default()
     };
+    preparing.end(|| {
+        [
+            ("routes", plan.routes.len()),
+            ("documents", routes.len()),
+            ("assets", collected.fingerprints.len()),
+        ]
+    });
+    let views = phase("web_views", || {
+        [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
+    });
     let threads = route_documents::threads(
         &plan,
         census,
@@ -1019,7 +1025,7 @@ fn prepare_inner(
         snapshot.is_some(),
     );
     if threads > 1 {
-        route_documents::project_parallel(&shared, &plan, census, threads, &mut out)?;
+        route_documents::project_parallel(&shared, &plan, census, &routes, threads, &mut out)?;
     } else {
         let alone = route_documents::Alone {
             snapshot: snapshot.as_ref(),
@@ -1029,67 +1035,170 @@ fn prepare_inner(
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
     OpenStage::Assemble.report(options, census)?;
+    route_documents::project_early(
+        &shared,
+        &plan,
+        census,
+        threads,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut out,
+    )?;
     let route_documents::Out {
         mut files,
         statuses,
+        request_keys,
         mut tabs_by_document,
         mut document_files,
+        mut mask_retries,
         route_records,
         readonly_sites,
         control_needs,
         elements,
         region_links,
         mut activations,
-        mut region_scripts,
+        region_scripts,
         long_list_hints,
         tx_docs,
+        colds,
+        local_sites,
+        ..
     } = out;
-    census.css_sheet.finalize_files(
-        &document_files,
-        &mut files,
-        &mut region_scripts,
-        &mut activations,
-        &mut census.boots,
-    );
-    if cache_session {
-        output::cache_session(&mut files, &activations);
+    for (idx, (selected, node)) in local_sites.into_iter().zip(plan.nodes.iter()).enumerate() {
+        if !selected {
+            census.unshown(&plan, exact_plan::NodesId(idx as u32), &node);
+        }
     }
+    census.cold_documents = colds;
+    route_documents::project_again(
+        &shared,
+        &plan,
+        census,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut files,
+        &mut activations,
+    )?;
+    if let Some(readers) = &plan.facts.replies.files {
+        let readers = readers.lock().unwrap();
+        files.extend(
+            readers
+                .iter()
+                .map(|(path, wasm)| (path.clone(), wasm.to_vec())),
+        );
+    }
+    if split_shell && census.shell_codec.is_none() {
+        census.data_regions = false;
+    }
+    if let Some(cache) = &census.activation_cache {
+        cache.clear_entries();
+    }
+    if cache_session && census.shell_codec.is_none() {
+        output::cache_session(&mut files, &activations, census.shell_entry.as_deref());
+    }
+    // Only projection evaluates the selection program. A split shell includes
+    // fixed styles in the views and needs just the source table from here on.
+    census.selections = None;
+    if census.development && census.data_regions {
+        census.styles.clear();
+    }
+    views.end(|| {
+        [
+            ("views", document_files.len()),
+            ("activations", activations.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
-    let split = region_tx::TxDoc::run_splits(
-        &plan,
-        literal_regions,
-        tx_split,
-        &routes,
-        &region_links,
-        &region_scripts,
-        &tx_docs,
-        &activations,
-        &all_tabs,
-        &mut tabs_by_document,
-        &mut document_files,
-        &mut files,
-        census,
-        &mut import_map,
-    )?;
+    let split = if drops_documents {
+        Default::default()
+    } else {
+        region_tx::TxDoc::run_splits(
+            &plan,
+            literal_regions,
+            tx_split,
+            &routes,
+            &region_links,
+            &region_scripts,
+            &tx_docs,
+            &activations,
+            &plan.facts.tab_keys,
+            &mut tabs_by_document,
+            &mut document_files,
+            &mut files,
+            census,
+            &mut import_map,
+        )?
+    };
+    regions.end(|| {
+        [
+            ("files", files.len()),
+            ("scripted", split.scripted.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let document_count = document_files.len();
+    let documents = phase("web_documents", || [("documents", document_count)]);
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
-    let mut tab_scripted = std::collections::BTreeSet::new();
-    for file in &document_files {
-        let bytes = files.get_mut(file).expect("a published document exists");
-        if let Some(script) = tabs_by_document.remove(file) {
-            tab_scripted.insert(file.clone());
-            tab_keys::emit(bytes, options.fragment.as_deref(), script);
+    if publishes {
+        startup_modules::request(&plan, &routes, &mut files);
+    }
+    // A cold shell can mount its first mask from a sibling template.
+    if let Some(retry) = split.file_mask {
+        for file in &split.scripted {
+            let entry = mask_retries.entry(file.clone()).or_insert(retry);
+            *entry = (*entry).max(retry);
         }
+    }
+    let mut tab_scripted = std::collections::BTreeSet::new();
+    let openers = match options.fragment.is_none() && census.embed.is_none() {
+        true => native_route::Openers::new(&plan, &route_records, &split),
+        false => Default::default(),
+    };
+    let reloads = native_route::reloads(&plan, &route_records, &split, &openers);
+    let start = if census.offline { offline::START } else { "" };
+    for file in &document_files {
+        let tabs = tabs_by_document.remove(file);
+        tab_scripted.extend(tabs.is_some().then(|| file.clone()));
+        if drops_documents {
+            continue;
+        }
+        let bytes = files.get_mut(file).expect("a published document exists");
+        if let Some(&retry) = mask_retries
+            .get(file)
+            .filter(|_| !split.stripped.contains(file))
+        {
+            projection::props::artwork::emit_mask_retry(retry, bytes, options.fragment.as_deref());
+        }
+        if let Some(script) = tabs {
+            let range = import_map.get_mut(file).map(|(range, _)| range);
+            tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
+        }
+        if census.map_in_head {
+            if let Some((range, _)) = import_map.remove(file) {
+                collected
+                    .site_head
+                    .combine(bytes, range, &collected.head, preview_script)
+                    .map_err(input_error("Check host.web.head"))?;
+            }
+        }
+        if reloads.contains(file) {
+            bytes.extend_from_slice(native_route::RELOAD.as_bytes());
+        }
+        bytes.extend_from_slice(start.as_bytes());
         if options.fragment.is_none() {
             bytes.reserve_exact(output::DOCUMENT_END.len());
             bytes.extend_from_slice(output::DOCUMENT_END.as_bytes());
         }
     }
+    files.extend((census.offline).then(|| (offline::WORKER.into(), Vec::new())));
     if admission::auth::declared(&plan)
         && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
     {
-        admission::auth::publish_client(&mut files)
+        admission::auth::publish_client(&mut files, plan.has_kept_mutations())
             .map_err(input_error("Move the colliding route or asset"))?;
     }
     let static_route_reasons = native_route::settle_reasons(
@@ -1101,20 +1210,42 @@ fn prepare_inner(
         &tab_scripted,
         literal_regions,
     );
-    regions::record_policies(&plan, census, &split, &files, &import_map)
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
-    if uses_sdui {
-        sdui::publish::attach(&document_files, &mut files)
-            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
-    }
+    regions::record_policies(
+        &plan,
+        census,
+        &split,
+        &files,
+        &import_map,
+        &collected.head_sources,
+    )
+    .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
+    let reader_wasm = plan.facts.replies.reads();
+    let app_worker = manifest.get("web_source_worker").is_some() && (client_shell || reader_wasm);
+    let needs_reader_policy = app_worker || reader_wasm;
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
-            let mut page = projection::Page::default();
-            page.html.push_str("<h1>Not found</h1>");
-            (output::open_document("Not found", lang, &page, ("", "", ""), "", false)
-                + output::DOCUMENT_END)
-                .into_bytes()
+            output::not_found(
+                manifest,
+                census.lang.as_deref().unwrap_or("en"),
+                &collected.head,
+            )
         });
+    }
+    if uses_sdui {
+        let mut workers = plan.facts.modules.workers;
+        workers.own |= app_worker;
+        // A script of the app also runs in the default not-found page.
+        let not_found = String::from("404.html");
+        let scripted = collected.head_sources.active() && !document_files.contains(&not_found);
+        sdui::publish::attach(
+            document_files.iter().chain(scripted.then_some(&not_found)),
+            [&preview_head, &collected.head],
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+            plan.facts.links_wasm() || reader_wasm,
+            workers,
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if census.agent_manifest && options.fragment.is_none() && !census.edit_only {
         agent_manifest::attach(&compiled, &mut files, &collected.fingerprints)?;
@@ -1131,12 +1262,15 @@ fn prepare_inner(
                 .map_err(|e| refusal(diagnostic::IO, e.to_string(), "Rebuild the site"))?,
         );
     }
-    if style_candidate && snapshot.is_none() && !base_live && !census.live_style {
+    if turn_candidate && snapshot.is_none() && !base_live && !census.local_turn {
         admission::admit_static(&plan, map, app, census)?;
+        head::settle_hidden(&plan, census);
     }
-    admission::images(&plan, map, app, census);
+    if standalone && !census.image_requests.is_empty() {
+        assets::image_paths::check(&plan, routed, &files, census);
+    }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.live_style)?;
+        census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
@@ -1145,7 +1279,11 @@ fn prepare_inner(
     }
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
-        warnings.extend(motion::check_ignored(&plan, map, census));
+        warnings.extend(motion_warning);
+        warnings.extend(routes::split::sheet_notes(&plan, map, app));
+        warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(control::style_notes(&plan, map, app));
+        warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
@@ -1153,36 +1291,128 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
+    let head_policy = collected.head_sources.active() || app_data::esm::stateless_calls(&files);
+    let deployment = previews.deployment(
+        manifest,
+        census.dev_previews,
+        needs_reader_policy || head_policy || census.regions.is_some(),
+    )?;
+    offline::finish(
+        &mut files,
+        &collected.fingerprints,
+        &offline.unwrap_or_default(),
+        app,
+        &plan.facts.modules,
+        deployment.as_ref().map(|d| d.editor.as_str()),
+    )
+    .map_err(input_error("Correct the list in app.json"))?;
+    let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files
         .keys()
-        .chain(collected.fingerprints.values().map(|fp| &fp.published_path));
+        .chain(assets::published(&collected.fingerprints).map(|file| &file.path));
     let paths = &plan.facts.route_options.external_paths;
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);
     }
-    OpenStage::Publish.report(options, census)?;
-    let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
-    Ok(Prepared {
-        regions: census.regions.clone(),
-        reader_policies: if plan.facts.replies.editor || !plan.facts.replies.sites.is_empty() {
-            let docs = document_files.into_iter().collect::<Vec<_>>();
-            Some(
-                chunk_api::reader_policies(&docs, &files, &import_map, &plan, manifest).map_err(
-                    |why| refusal(diagnostic::STATIC, why, "Restore the standalone reader"),
-                )?,
-            )
+    // A refused projection has no finished files to read.
+    let route_loading = if publishes && census.refusals.is_empty() {
+        // The continuation takes an app that needs the data split only when that split refuses it.
+        let continued = census.split_regions && !regions::guards_need_data_split(&plan);
+        let split = continued || tx_split || census.data_regions;
+        let signs_in = account && !client_shell;
+        let app_rules = route_loading::app_rules(census, signs_in, uses_sdui, snapshot.is_some());
+        let loading = if client_shell {
+            let (regions, wrote) = (census.regions.as_ref(), map.wrote_notfound());
+            route_loading::shell(&plan, &files, regions, wrote, &app_rules)
         } else {
+            let blocked = || route_loading::blocked(&plan, split, &app_rules);
+            route_loading::read(&plan, &routes, &files, map.wrote_notfound(), blocked)
+                .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?
+        };
+        if !census.check_only {
+            route_loading::require(&plan, map, app, loading.as_ref())?;
+        }
+        loading
+    } else {
+        None
+    };
+    OpenStage::Publish.report(options, census)?;
+    let lowering_witness =
+        (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
+    let server = (census.prepare_requests.is_some())
+        .then(|| {
+            request::Server::from_publication(&plan, census, &shared, &files, openers, request_keys)
+                .map(Box::new)
+        })
+        .transpose()?;
+    let head_policies = if head_policy && !census.edit_only && !uses_sdui {
+        let docs = document_files
+            .iter()
+            .filter(|file| {
+                !needs_reader_policy
+                    && !census
+                        .regions
+                        .as_ref()
+                        .is_some_and(|r| r["policies"].get(*file).is_some())
+            })
+            .cloned()
+            .chain(
+                (!document_files.contains("404.html") && files.contains_key("404.html"))
+                    .then(|| "404.html".into()),
+            )
+            .collect::<Vec<_>>();
+        // The host recognizes head directives by head_policies or web_previews.
+        if docs.is_empty() && deployment.is_some() {
             None
-        },
+        } else {
+            Some(
+                chunk_api::policies(
+                    &docs,
+                    &files,
+                    &import_map,
+                    false,
+                    plan.facts.links_wasm(),
+                    plan.facts.modules.workers,
+                    &collected.head_sources,
+                )
+                .map_err(input_error("Check host.web.head in app.json"))?,
+            )
+        }
+    } else {
+        None
+    };
+    let reader_policies = if needs_reader_policy {
+        let docs = document_files.into_iter().collect::<Vec<_>>();
+        let head = &collected.head_sources;
+        let rows = chunk_api::reader_policies(&docs, &files, &import_map, &plan, manifest, head)
+            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the standalone reader"))?;
+        // A split shell with a reader has one policy, recorded under both names.
+        if let Some(regions) = &mut census.regions {
+            regions["policies"] = rows.0.clone();
+        }
+        Some((rows.0, rows.1, reader_wasm))
+    } else {
+        None
+    };
+    let prepared = Prepared {
+        server,
+        previews: deployment,
+        head_policies,
+        permissions_policy: plan.facts.worlds.permissions_policy(),
+        local_workers: plan.facts.modules.workers.own,
+        regions: census.regions.clone(),
+        reader_policies,
         statuses: document_statuses,
         closure: json!(census.emitted),
         control_needs,
         static_route_reasons,
+        route_loading,
         long_list_hints,
         warnings,
         layout_warnings: Vec::new(),
         files,
+        plan: encoded_plan,
         assets: collected.fingerprints,
         inputs_sha256: hash,
         receipt,
@@ -1190,19 +1420,36 @@ fn prepare_inner(
         app_data_wasm_sha256,
         app_source_maps,
         lowering_witness,
-    })
+    };
+    if let (Some(edit), Some(cache)) = (edit, &mut census.dev_site) {
+        cache.keep(edit, &prepared);
+    }
+    documents.end(|| {
+        [
+            ("documents", document_count),
+            ("files", prepared.files.len()),
+            ("bytes", prepared.files.values().map(Vec::len).sum()),
+        ]
+    });
+    Ok(prepared)
 }
 
 #[cfg(test)]
 pub(crate) mod census_tests;
 #[cfg(test)]
+mod derive_chain_tests;
+#[cfg(test)]
 pub(crate) mod expr_tests;
 #[cfg(test)]
 pub(crate) mod external_paths_tests;
 #[cfg(test)]
+mod many_routes_tests;
+#[cfg(test)]
 pub(crate) mod regressions_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod unbound_tests;
 
 #[cfg(test)]
 pub(crate) mod route_tests;
@@ -1213,3 +1460,8 @@ mod agent_manifest_tests;
 mod mode_census_tests;
 #[cfg(test)]
 mod motion_tests;
+
+#[cfg(test)]
+mod persist_tests;
+#[cfg(test)]
+mod swatch_tests;

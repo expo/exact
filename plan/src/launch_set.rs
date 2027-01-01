@@ -8,6 +8,7 @@ use crate::{
     bytes::Reader, FetchesRow, Opcode as O, Operand, Plan, Stdlib, StrId, ThemeRow, Value,
 };
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
 
 /// What a launch URL decides: a literal, the top route entry's name, one of its path or
 /// query parameters, or a test over those.
@@ -156,13 +157,13 @@ impl<'p> Index<'p> {
             .map(|(i, f)| (reads.source(f), i))
             .collect();
         // The declaration index breaks ties for duplicate source names.
-        sources.sort_unstable();
+        sources.small_sort();
         sources.dedup_by(|a, b| a.0 == b.0);
         let mut tokens = Vec::with_capacity(plan.theme.len());
         for t in &plan.theme {
             tokens.push(reads.token(t));
         }
-        tokens.sort_unstable();
+        tokens.small_sort();
         tokens.dedup();
         Self {
             fetches: &plan.fetches,
@@ -233,7 +234,7 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                 placeholder[p.0 as usize] = true;
             }
         }
-        asked.sort_unstable();
+        asked.small_sort();
         let is_duplicate = |s: StrId| {
             if asked.is_empty() {
                 return false;
@@ -261,6 +262,7 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                 _ if !r.each.is_empty() || placeholder => "not a root resource",
                 _ if r.initial.len > 0 => "answered at build",
                 None => "not a declared source",
+                Some(f) if plan.answers_picture(f) => "needs a picture store",
                 Some(f) if plan.str(f.method) == "GET" && !plan.str(f.body).is_empty() => {
                     "sends a body"
                 }
@@ -733,6 +735,15 @@ fn kind(t: &Launch) -> Option<u8> {
 /// (or shorthand `{ ... }`) and ZERO top-level `mutation` or `subscription` definitions anywhere
 /// in the document (`LLP 1240.002` D2). `#![no_std]`-clean.
 pub fn is_readonly_graphql_document(doc: &str) -> bool {
+    graphql_document(doc, "query")
+}
+
+/// Whether every operation in the document is a mutation, with at least one mutation.
+pub fn is_mutation_graphql_document(doc: &str) -> bool {
+    graphql_document(doc, "mutation")
+}
+
+fn graphql_document(doc: &str, operation: &str) -> bool {
     let bytes = doc.as_bytes();
     let mut i = if bytes.starts_with(b"\xEF\xBB\xBF") {
         3
@@ -740,7 +751,8 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
         0
     };
     let mut depth = 0usize;
-    let mut has_query = false;
+    let mut has_operation = false;
+    let mut definition = true;
     while i < bytes.len() {
         let b = bytes[i];
         // Whitespace and GraphQL insignificant commas.
@@ -803,8 +815,12 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
             continue;
         }
         if b == b'{' {
-            if depth == 0 {
-                has_query = true;
+            if depth == 0 && definition {
+                if operation != "query" {
+                    return false;
+                }
+                has_operation = true;
+                definition = false;
             }
             depth += 1;
             i += 1;
@@ -815,6 +831,9 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
                 return false;
             }
             depth -= 1;
+            if depth == 0 {
+                definition = true;
+            }
             i += 1;
             continue;
         }
@@ -837,16 +856,18 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            if depth == 0 {
-                match &doc[start..i] {
-                    "query" => has_query = true,
-                    "mutation" | "subscription" => return false,
-                    _ => {}
+            if depth == 0 && definition {
+                let word = &doc[start..i];
+                if word == operation {
+                    has_operation = true;
+                } else if word != "fragment" {
+                    return false;
                 }
+                definition = false;
             }
             continue;
         }
         i += 1;
     }
-    depth == 0 && has_query
+    depth == 0 && definition && has_operation
 }

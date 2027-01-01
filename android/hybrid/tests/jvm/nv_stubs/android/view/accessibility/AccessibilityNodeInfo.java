@@ -1,11 +1,15 @@
 package android.view.accessibility;
 
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
 
 public class AccessibilityNodeInfo {
+    private CharSequence tooltipText;
+    public CharSequence getTooltipText() { return tooltipText; }
+    public void setTooltipText(CharSequence text) { tooltipText = text; }
     public static final int ACTION_FOCUS = 1;
     public static final int ACTION_CLEAR_FOCUS = 2;
     public static final int ACTION_SELECT = 4;
@@ -26,20 +30,29 @@ public class AccessibilityNodeInfo {
     public static final int MOVEMENT_GRANULARITY_LINE = 4;
 
     public static final class AccessibilityAction {
+        public static final AccessibilityAction ACTION_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_FOCUS, null);
         public static final AccessibilityAction ACTION_CLICK = new AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null);
         public static final AccessibilityAction ACTION_LONG_CLICK = new AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null);
         public static final AccessibilityAction ACTION_ACCESSIBILITY_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
         public static final AccessibilityAction ACTION_CLEAR_ACCESSIBILITY_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null);
         public static final AccessibilityAction ACTION_SCROLL_FORWARD = new AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null);
         public static final AccessibilityAction ACTION_SCROLL_BACKWARD = new AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null);
+        public static final AccessibilityAction ACTION_SET_PROGRESS = new AccessibilityAction(16908349, null);
         public static final AccessibilityAction ACTION_SCROLL_UP = new AccessibilityAction(16908344, null);
         public static final AccessibilityAction ACTION_SCROLL_DOWN = new AccessibilityAction(16908346, null);
         public static final AccessibilityAction ACTION_SCROLL_LEFT = new AccessibilityAction(16908345, null);
         public static final AccessibilityAction ACTION_SCROLL_RIGHT = new AccessibilityAction(16908347, null);
 
+        public static final AccessibilityAction ACTION_NEXT_AT_MOVEMENT_GRANULARITY = new AccessibilityAction(256, null);
+        public static final AccessibilityAction ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY = new AccessibilityAction(512, null);
+        public static final AccessibilityAction ACTION_COPY = new AccessibilityAction(16384, null);
+        public static final AccessibilityAction ACTION_SET_SELECTION = new AccessibilityAction(131072, null);
+
         private final int id;
         private final CharSequence label;
         public AccessibilityAction(int id, CharSequence label) {
+            // As on Android 10.
+            if ((id & 0xFF000000) == 0 && Integer.bitCount(id) != 1) throw new IllegalArgumentException("Invalid standard action id");
             this.id = id;
             this.label = label;
         }
@@ -60,11 +73,61 @@ public class AccessibilityNodeInfo {
             this.max = max;
             this.current = current;
         }
+        public float getMin() { return min; }
+        public float getMax() { return max; }
+        public float getCurrent() { return current; }
         public static RangeInfo obtain(int type, float min, float max, float current) {
             return new RangeInfo(type, min, max, current);
         }
     }
 
+    public static final class CollectionInfo {
+        public static final int SELECTION_MODE_NONE = 0;
+        public static final int SELECTION_MODE_SINGLE = 1;
+        public static final int SELECTION_MODE_MULTIPLE = 2;
+        private final int rowCount, columnCount, selectionMode;
+        private final boolean hierarchical;
+        private CollectionInfo(int rowCount, int columnCount, boolean hierarchical, int selectionMode) {
+            this.rowCount = rowCount;
+            this.columnCount = columnCount;
+            this.hierarchical = hierarchical;
+            this.selectionMode = selectionMode;
+        }
+        public static CollectionInfo obtain(int rowCount, int columnCount, boolean hierarchical, int selectionMode) {
+            return new CollectionInfo(rowCount, columnCount, hierarchical, selectionMode);
+        }
+        public int getRowCount() { return rowCount; }
+        public int getColumnCount() { return columnCount; }
+        public boolean isHierarchical() { return hierarchical; }
+        public int getSelectionMode() { return selectionMode; }
+    }
+
+    public static final class CollectionItemInfo {
+        private final int rowIndex, columnIndex;
+        private final boolean heading, selected;
+        private CollectionItemInfo(int rowIndex, int columnIndex, boolean heading, boolean selected) {
+            this.rowIndex = rowIndex;
+            this.columnIndex = columnIndex;
+            this.heading = heading;
+            this.selected = selected;
+        }
+        public static CollectionItemInfo obtain(int rowIndex, int rowSpan, int columnIndex, int columnSpan, boolean heading, boolean selected) {
+            return new CollectionItemInfo(rowIndex, columnIndex, heading, selected);
+        }
+        public int getRowIndex() { return rowIndex; }
+        public int getColumnIndex() { return columnIndex; }
+        public boolean isHeading() { return heading; }
+        public boolean isSelected() { return selected; }
+    }
+
+    private int selectionStart = -1, selectionEnd = -1, granularities;
+    public void setTextSelection(int start, int end) { selectionStart = start; selectionEnd = end; }
+    public int getTextSelectionStart() { return selectionStart; }
+    public int getTextSelectionEnd() { return selectionEnd; }
+    public void setMovementGranularities(int steps) { granularities = steps; }
+    public int getMovementGranularities() { return granularities; }
+
+    private final Bundle extras = new Bundle();
     private final List<AccessibilityAction> actions = new ArrayList<>();
     private final List<Integer> children = new ArrayList<>();
     private CharSequence contentDescription;
@@ -80,6 +143,7 @@ public class AccessibilityNodeInfo {
     private boolean checked = false;
     private boolean selected = false;
     private boolean heading = false;
+    private boolean screenReaderFocusable = false;
     private boolean scrollable = false;
     private boolean editable = false;
     private boolean visibleToUser = true;
@@ -87,7 +151,10 @@ public class AccessibilityNodeInfo {
     private boolean contentInvalid = false;
     private int liveRegion = 0;
     private int expandedState = 0;
+    private CharSequence stateDescription;
     private RangeInfo rangeInfo;
+    private CollectionInfo collectionInfo;
+    private CollectionItemInfo collectionItemInfo;
     private final Rect boundsInScreen = new Rect();
     public View traversalAfterView;
     public int traversalAfterVirtualId = View.NO_ID;
@@ -99,6 +166,7 @@ public class AccessibilityNodeInfo {
     public static AccessibilityNodeInfo obtain(View source) { return new AccessibilityNodeInfo(); }
     public static AccessibilityNodeInfo obtain(View source, int virtualDescendantId) { return new AccessibilityNodeInfo(); }
 
+    public Bundle getExtras() { return extras; }
     public List<AccessibilityAction> getActionList() { return new ArrayList<>(actions); }
     public void addAction(AccessibilityAction action) { if (action != null && !actions.contains(action)) actions.add(action); }
     public void addAction(int action) { addAction(new AccessibilityAction(action, null)); }
@@ -135,8 +203,13 @@ public class AccessibilityNodeInfo {
     public void setSelected(boolean b) { selected = b; }
     public boolean isHeading() { return heading; }
     public void setHeading(boolean b) { heading = b; }
+    public boolean isScreenReaderFocusable() { return screenReaderFocusable; }
+    public void setScreenReaderFocusable(boolean b) { screenReaderFocusable = b; }
     public boolean isScrollable() { return scrollable; }
     public void setScrollable(boolean b) { scrollable = b; }
+    private boolean password;
+    public boolean isPassword() { return password; }
+    public void setPassword(boolean b) { password = b; }
     public boolean isEditable() { return editable; }
     public void setEditable(boolean b) { editable = b; }
     public boolean isVisibleToUser() { return visibleToUser; }
@@ -147,8 +220,14 @@ public class AccessibilityNodeInfo {
     public void setContentInvalid(boolean b) { contentInvalid = b; }
     public int getLiveRegion() { return liveRegion; }
     public void setLiveRegion(int m) { liveRegion = m; }
+    public CharSequence getStateDescription() { return stateDescription; }
+    public void setStateDescription(CharSequence words) { stateDescription = words; }
     public int getExpandedState() { return expandedState; }
     public void setExpandedState(int s) { expandedState = s; }
+    public CollectionInfo getCollectionInfo() { return collectionInfo; }
+    public void setCollectionInfo(CollectionInfo info) { collectionInfo = info; }
+    public CollectionItemInfo getCollectionItemInfo() { return collectionItemInfo; }
+    public void setCollectionItemInfo(CollectionItemInfo info) { collectionItemInfo = info; }
     public RangeInfo getRangeInfo() { return rangeInfo; }
     public void setRangeInfo(RangeInfo r) { rangeInfo = r; }
     public void setBoundsInScreen(Rect r) { boundsInScreen.set(r.left, r.top, r.right, r.bottom); }

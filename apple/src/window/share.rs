@@ -10,10 +10,19 @@ pub(super) fn encode(request: ShareRequest<u32>, parts: &mut Vec<(u32, u32)>) ->
     for (kind, text) in [(11, request.title), (12, request.text)] {
         parts.extend(text.chars().map(|c| (kind, u32::from(c))));
     }
+    #[cfg(any(not(exact_core_product), exact_share_html))]
+    parts.extend(request.html.chars().map(|c| (83, u32::from(c))));
     if let Some(url) = request.url {
         parts.extend(url.chars().map(|c| (13, u32::from(c))));
     }
     parts.extend(request.pictures.into_iter().map(|node| (14, node)));
+    #[cfg(exact_share_files)]
+    for (before, path) in request.paths {
+        parts.push((132, before as u32));
+        parts.extend(path.chars().map(|c| (133, u32::from(c))));
+    }
+    #[cfg(any(not(exact_core_product), exact_share_preview))]
+    parts.extend(request.preview.map(|node| (105, node)));
     parts.push((15, 1));
     start
 }

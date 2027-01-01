@@ -174,6 +174,9 @@ impl $($generic)* Producer for Solids<$mode> {
         }
         if let Some((mut models, hooks)) = self.models.take() {
             r.shader_part(2, &[]);
+            if models.large() {
+                r.shader_part(25, &[1]);
+            }
             if self.mip_grad_scale != 1.0 {
                 r.shader_part(14, &[1]);
             }
@@ -199,7 +202,12 @@ impl $($generic)* Producer for Solids<$mode> {
             (hooks.register)(&mut ibl, r, &mut self.light, &initial);
             self.ibl = Some((ibl, hooks));
         }
-        exact_game_render_core::shader_baked_or!(r, self.text());
+        #[cfg(not(exact_baked_shaders))]
+        let text = self.text();
+        if let Some(surface) = self.surface.take() {
+            surface.register(r);
+        }
+        exact_game_render_core::shader_baked_or!(r, text);
         if self.fault(SolidsFault::RewriteEachSync) {
             r.poses();
         }
@@ -212,23 +220,11 @@ impl $($generic)* Producer for Solids<$mode> {
             !self.shapes.is_empty() || self.models.is_some(),
             "a `Solids` producer has no shape: give it one (`Solids::shape`) before it is added"
         );
-        let forward: usize = self.shapes.iter().map(|(shape, _)| shape.indices.len()).sum();
-        let (mut vertices, mut indices) = (Vec::new(), Vec::with_capacity(2 * forward));
-        for (shape, held) in &mut self.shapes {
-            held.reversed = forward as u32 + held.first_index;
-            shape.bytes(&mut vertices);
-            indices.extend_from_slice(&shape.indices);
-        }
-        // Mirrored owners draw the same ranges in a second, reversed copy.
-        indices.extend_from_within(..);
-        for triangle in indices[forward..].as_chunks_mut::<3>().0 {
-            triangle.swap(1, 2);
-        }
-        if vertices.is_empty() {
-            vertices.resize(28, 0);
-            indices.extend([0; 3]);
-        }
+        let (vertices, indices) = self.packed_shapes();
         let solids = r.geometry(&LAYOUT, vertices, Some(indices));
+        if let Some(stream) = &mut self.stream {
+            stream.geometry = Some(r.geometry(&LAYOUT, vec![0; 28], Some(vec![0; 3])));
+        }
         let corners = [-1.0f32, -1.0, 3.0, -1.0, -1.0, 3.0];
         let corners = corners.iter().flat_map(|f| f.to_le_bytes()).collect();
         let triangle = r.geometry(&[VertexFormat::Float32x2], corners, None);
@@ -264,6 +260,7 @@ impl $($generic)* Producer for Solids<$mode> {
             .depth_write(false)
             .linear();
         self.drawn = Some(Drawn {
+            prefixes: Default::default(),
             pipelines,
             at,
             sky: r.pipeline(sky),
@@ -426,8 +423,8 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some((models, hooks)) = &self.models {
             (hooks.draw)(models, self, role, pass, [sun, lit]);
         }
-        let occupied = pass.sort_key_prefixes()
-            .take_while(|key| u64::from(*key >> 24) < SKY)
+        let mut prefixes = drawn.prefixes[pass.view().is_some() as usize].borrow_mut();
+        let occupied = prefixes.through(pass, ((SKY << 24) - 1) as u32)
             .map(|key| (u64::from(key >> 24), (key & SHAPE) as usize));
         self.batches((role, pass), [sun, lit], 0, occupied);
         if colour && self.draw_sky {

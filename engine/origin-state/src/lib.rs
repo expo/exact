@@ -833,6 +833,11 @@ impl OriginState {
         (self.admitted.iter()).find(|e| e.posted.is_some() && !e.committed)
     }
 
+    /// A write would still be refused because the first window has not arrived.
+    pub fn opening(&self) -> bool {
+        matches!(self.phase, Phase::Opening | Phase::Reading)
+    }
+
     /// How many admitted edits have no outcome.
     #[inline]
     pub fn waiting(&self) -> usize {
@@ -909,6 +914,15 @@ impl OriginState {
     #[inline]
     fn row_key<'v>(&self, row: &'v Value) -> Option<RowKey<'v>> {
         RowKey::read(row, self.key_index)
+    }
+
+    /// Demand the window's rows again when its app has several windows over the collection
+    /// and another one's commit moved the store's head.
+    #[inline]
+    pub fn read_again(&mut self) {
+        if !matches!(self.phase, Phase::Opening | Phase::Reconciling) {
+            self.demand_read();
+        }
     }
 
     /// Demand a read of the window at the settled head; it supersedes any live read.
@@ -1216,7 +1230,7 @@ mod seeded_tests {
             pending: SlotsId(1),
             current: SlotsId(2),
             failure: SlotsId(3),
-            sites: vec![],
+            sites: Default::default(),
             entities: vec![],
             served: None,
         };

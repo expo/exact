@@ -2,8 +2,8 @@ import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';
-import { archivedVersions, LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias, versionPrefix } from './constants/versions.ts';
-import type { markdownHeadings } from './tools/markdown-headings.ts';
+import { LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias } from './constants/versions.ts';
+import { pageDetails, type PageInfo, readPageMarkdown } from './markdown-sections.ts';
 
 export const appId = 'dev.exact.docs';
 const SEARCH_HOST = 'https://SNB9MIQMWS-dsn.algolia.net';
@@ -167,8 +167,11 @@ async function resolve(url: string): Promise<Result<'resolveMoved'>> {
   if (!url) return { to: '', go: '', suggestions: [] };
   const moved = await movedPages();
   const clean = cleaned(url);
-  const go = (to: string) => ({ to, go: `${to}?from=${encodeURIComponent(clean)}`, suggestions: [] });
-  if (moved.redirects[clean]) return go(moved.redirects[clean]);
+  const go = (to: string) => {
+    const [path, fragment] = to.split('#');
+    return { to, go: `${path}?from=${encodeURIComponent(clean)}${fragment ? `#${fragment}` : ''}`, suggestions: [] };
+  };
+  if (Object.hasOwn(moved.redirects, clean)) return go(moved.redirects[clean]);
   const alias = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean);
   if (alias) {
     const location = `${alias}${url.slice(url.search(/[?#]|$/))}`;
@@ -209,50 +212,26 @@ async function pageAt(given: string) {
   if (!url || ![here.origin, moved.origin].includes(url.origin)) throw new Error('path must start with "/", or be a URL of these docs.');
   const clean = cleaned(url.pathname);
   const aliased = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean) ?? clean;
-  const path = moved.redirects[aliased] ?? (aliased === '/index' ? '/' : aliased);
+  const target = Object.hasOwn(moved.redirects, aliased) ? moved.redirects[aliased] : undefined;
+  const [path, fragment] = target ? target.split('#') : [aliased === '/index' ? '/' : aliased, ''];
   const page = moved.pages.find(page => page.path === path);
   if (!page) throw new Error(`No page is at ${clean}. search_docs and list_sections return the paths of the pages.`);
-  return { ...page, location: `${path}${url.search}${url.hash}` };
+  const hash = fragment ? `#${fragment}` : url.hash;
+  return { ...page, location: `${path}${url.search}${hash}` };
 }
 
-const markdownAt = (route: string, cache?: RequestCache) => textAt(`/assets/markdown/${route}.md`, cache);
-
-type PageInfo = {
-  path: string;
-  title: string;
-  description: string;
-  modificationDate: string;
-  headings: ReturnType<typeof markdownHeadings>;
-  digest: string;
-};
-
-async function pageInfoAt(route: string, cache?: RequestCache): Promise<PageInfo> {
-  return JSON.parse(await textAt(`/assets/markdown/tools/${route}.json`, cache)) as PageInfo;
-}
-
-const plain = (heading: string) => heading.replaceAll('`', '').replace(/\s+/g, ' ').trim().toLowerCase();
-
-function sectionsOf(markdown: string, headings: PageInfo['headings'], section: string, path: string) {
-  const found = headings.flatMap((heading, index) => {
-    if (plain(heading.text) !== plain(section)) return [];
-    const parents: string[] = [];
-    let level = heading.level;
-    for (const earlier of headings.slice(0, index).reverse()) {
-      if (earlier.level < level) {
-        parents.unshift(markdown.slice(earlier.start, earlier.headingEnd).trimEnd());
-        level = earlier.level;
-      }
-    }
-    return [[...parents, markdown.slice(heading.start, heading.end)].join('\n').trimEnd()];
-  });
-  if (!found.length) throw new Error(`No heading on ${path} is "${section}". get_page_info returns the headings of a page.`);
-  return found.join('\n\n');
+async function pageInfoAt(route: string): Promise<PageInfo> {
+  return JSON.parse(await textAt(`/assets/markdown/tools/${route}.json`)) as PageInfo;
 }
 
 function sectionsIn(area: string, section: string) {
   const inArea = (id: string) => nav.groups.filter(group => group.tab === id);
-  if (!area) return nav.tabs.map(tab => ({ area: tab.id, sections: inArea(tab.id).map(group => group.title) }));
-  if (!nav.tabs.some(tab => tab.id === area)) throw new Error(`No area is "${area}". The areas: ${nav.tabs.map(tab => tab.id).join(', ')}.`);
+  const areas = nav.tabs.map(tab => tab.id);
+  if (!area) {
+    if (section) throw new Error(`section needs an area. The areas: ${areas.join(', ')}.`);
+    return areas.map(id => ({ area: id, sections: inArea(id).map(group => group.title) }));
+  }
+  if (!areas.includes(area)) throw new Error(`No area is "${area}". The areas: ${areas.join(', ')}.`);
   const groups = inArea(area).filter(group => !section || group.title === section);
   if (!groups.length) throw new Error(`No section of ${area} is "${section}". Its sections: ${inArea(area).map(group => group.title).join(', ')}.`);
   return groups.flatMap(group =>
@@ -283,36 +262,16 @@ async function searchResults(query: string, limit: number) {
   });
 }
 
-const archivedBannerMarkdown = (path: string, origin: string) => {
-  const archived = archivedVersions.find(v => {
-    const prefix = versionPrefix(v.id);
-    return path === prefix || path.startsWith(`${prefix}/`);
-  });
-  if (!archived) return '';
-  const prefix = versionPrefix(archived.id);
-  return `> ## Archived documentation\n> You are reading archived ${archived.label} documentation. For the latest documentation, fetch: ${origin}/llms.txt\n> Fetch the archived ${archived.label} index at: ${origin}${prefix}/llms.txt\n\n`;
-};
-
 const tools: Record<string, (path: string, text: string, count: number) => Promise<string>> = {
   search_docs: async (_path, query, limit) => JSON.stringify(await searchResults(query, limit)),
   get_page_markdown: async (given, section) => {
-    const { path, route } = await pageAt(given);
+    const page = await pageAt(given);
     const { origin } = await movedPages();
-    const banner = archivedBannerMarkdown(path, origin || new URL(import.meta.url).origin);
-    if (!section) return banner + (await markdownAt(route));
-    for (const cache of ['default', 'reload'] as const) {
-      const { headings, digest } = await pageInfoAt(route, cache);
-      const markdown = await markdownAt(route, cache);
-      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
-      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      if (hex === digest) return banner + sectionsOf(markdown, headings, section, path);
-    }
-    throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
+    return readPageMarkdown(page, section, origin || new URL(import.meta.url).origin, textAt, pageAt);
   },
   get_page_info: async given => {
     const { route } = await pageAt(given);
-    const { path, title, description, modificationDate, headings } = await pageInfoAt(route);
-    return JSON.stringify({ path, title, description, modificationDate, headings: headings.map(({ level, text }) => ({ level, text })) });
+    return pageDetails(await pageInfoAt(route));
   },
   // Serve the overview from the same build as `moved.pages` rather than fetching unversioned `llms.txt` (#1388).
   get_site_overview: async () => (await overview()).default,

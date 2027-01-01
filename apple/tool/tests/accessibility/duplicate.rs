@@ -10,6 +10,51 @@ use exact_apple_tool::{
 use std::{collections::BTreeMap, fs, path::Path};
 
 #[test]
+#[ignore = "reads the selected UIKit tab across hint-only revisions on a simulator"]
+fn projected_tab_hints_follow_the_selected_tab() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let contract = out.path().join("app.contract");
+    let body = include_str!("duplicate-screen.contract");
+    fs::write(&contract, format!("fn stripCount() -> number = 3\n{body}"))?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "tab-hints",
+        &contract,
+    )?;
+    let mut device = Simulator::named_for_automation(&format!("tab-hints-{}", std::process::id()))?;
+    device.install(&product)?;
+    for seed in ["control", "omit-replacement"] {
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &[
+                "--accessibility-suite",
+                "--tab-hints",
+                "--applier-seed",
+                seed,
+            ],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["steps"].as_array().unwrap().len(), 4, "{report}");
+        if seed == "control" {
+            assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+        } else {
+            assert_eq!(
+                report["failures"],
+                serde_json::json!(["wrong tab hint at step 2"]),
+                "{report}"
+            );
+            assert_eq!(report["steps"][2]["hint"], "Resumes your last session");
+        }
+    }
+    device.delete()
+}
+
+#[test]
 #[ignore = "reads the routed and plain iOS automation trees through XCTest"]
 fn tagged_buttons_have_one_native_scroll_path() -> Result<()> {
     super::hourly::catalogue(true)?;
@@ -248,6 +293,7 @@ struct ExactIdentifierCursor *exact_session_identifiers(void *session, struct Ex
 import UIKit
 
 @inline(__always) func isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }
+@inline(__always) func givesTestList(_ view: UIView) -> Bool { false }
 func argument(_ name: String) -> String? { nil }
 
 final class Revision {
@@ -750,7 +796,7 @@ struct ProbeMain {
 "#;
     fs::write(dir.join("Harness.swift"), harness_swift).map_err(|e| e.to_string())?;
 
-    let test_ids_path = root().join("apple/swift/TestIdentifiers.swift");
+    let test_ids_path = root().join("apple/accessibility/TestIdentifiers.swift");
     let test_ids_src = fs::read_to_string(&test_ids_path).map_err(|e| e.to_string())?;
     let seed_raw_anchor = "container.automationElements = children.map {\n        if let view = container as? UIView { return containerAutomationList(view, $0) }\n        return viewlessAutomationList(\n          self as UIView, container, $0, modal: modal, publishes: isPublishedUntaggedContainer)\n      }";
     assert!(
@@ -826,7 +872,7 @@ struct ProbeMain {
     )
     .map_err(|e| e.to_string())?;
 
-    let private_container_anchor = "  @unknown default:\n    // UIKit's accessibility bundle reports private container types (e.g. rawValue 12 on\n    // plain UIScrollView) for views that still traverse subviews instead of an explicit list.\n    return view.accessibilityTraits.contains(.tabBar)";
+    let private_container_anchor = "  [.semanticGroup, .landmark, .list, .dataTable].contains(view.accessibilityContainerType)";
     assert!(
         auto_list_src.contains(private_container_anchor),
         "AutomationList.swift private container type anchor missing"
@@ -836,13 +882,13 @@ struct ProbeMain {
         &seed_private_container_path,
         auto_list_src.replacen(
             private_container_anchor,
-            "  @unknown default:\n    return true",
+            "  view.accessibilityContainerType != .none",
             1,
         ),
     )
     .map_err(|e| e.to_string())?;
 
-    let inline_modal_anchor = "  let entered =\n    isModal\n    ? false\n    : root.isTraversedBySubviews(scope, stoppingAt: boundary, publishes: publishes)";
+    let inline_modal_anchor = "  let entered =\n    !isModal && root.isTraversedBySubviews(scope, stoppingAt: boundary, publishes: publishes)";
     assert!(
         auto_list_src.contains(inline_modal_anchor),
         "AutomationList.swift inline modal anchor missing"
@@ -903,7 +949,7 @@ struct ProbeMain {
         args.push(dir.join("SceneAccessibility.swift").display().to_string());
         args.push(
             root()
-                .join("apple/swift/Accessibility.swift")
+                .join("apple/accessibility/Accessibility.swift")
                 .display()
                 .to_string(),
         );
@@ -1041,7 +1087,7 @@ struct ProbeMain {
                 dir.join("Scene.swift").display().to_string(),
                 dir.join("SceneAccessibility.swift").display().to_string(),
                 root()
-                    .join("apple/swift/Accessibility.swift")
+                    .join("apple/accessibility/Accessibility.swift")
                     .display()
                     .to_string(),
                 test_ids_path.display().to_string(),

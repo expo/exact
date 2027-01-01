@@ -124,6 +124,51 @@ fn a_private_map_refusal_keeps_the_requested_map_in_the_suggested_command() {
 }
 
 #[test]
+fn emit_plan_writes_the_decodable_plan_of_the_published_site() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let run = |out: &str, plan: &std::path::Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .args(["--static-web", "build"])
+            .arg(&app)
+            .arg("--out")
+            .arg(temp.path().join(out))
+            .arg("--json")
+            .env("EXACT_EMIT_PLAN", plan)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report)
+    };
+    let plain = run("plain", "".as_ref());
+    assert_eq!(plain.0, Some(0));
+    let plan = temp.path().join("new/app.plan");
+    let emitted = run("emitted", &plan);
+    assert_eq!(emitted.0, Some(0));
+    assert_eq!(plain.1["result"]["files"], emitted.1["result"]["files"]);
+    assert_eq!(
+        plain.1["receipt"]["input"]["inputs_sha256"],
+        emitted.1["receipt"]["input"]["inputs_sha256"]
+    );
+    let decoded = exact_plan::Plan::decode(&std::fs::read(&plan).unwrap()).unwrap();
+    assert!(decoded.strings.iter().any(|text| text == "Hello world"));
+
+    // Neither refusal publishes a site or changes the one that is there.
+    let inside = temp.path().join("emitted/app.plan");
+    let refused = run("emitted", &inside);
+    assert_eq!(refused.0, Some(3));
+    assert!(refused.1["findings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("inside the output directory"));
+    assert!(!inside.exists());
+    let unwritable = run("unpublished", temp.path());
+    assert_eq!(unwritable.0, Some(3));
+    assert!(!temp.path().join("unpublished").exists());
+    assert_eq!(run("emitted", &plan).0, Some(0));
+}
+
+#[test]
 fn a_build_without_bun_reports_its_brotli_counts() {
     let temp = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
@@ -157,7 +202,11 @@ fn binary_returns_one_envelope_with_the_matching_exit_code() {
     let temp = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
     let out = temp.path().join("site");
-    for expected in [0, 3] {
+    // A build replaces the site that the last build wrote, and nothing else.
+    for expected in [0, 0, 3] {
+        if expected == 3 {
+            std::fs::write(out.join("notes.txt"), "mine").unwrap();
+        }
         let output = Command::new(env!("CARGO_BIN_EXE_exact"))
             .arg("--static-web")
             .args([
@@ -175,6 +224,10 @@ fn binary_returns_one_envelope_with_the_matching_exit_code() {
         assert_eq!(result["exit_code"], expected);
         assert_eq!(result["receipt"]["argv"][0], "build");
     }
+    assert_eq!(
+        std::fs::read_to_string(out.join("notes.txt")).unwrap(),
+        "mine"
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_exact"))
         .arg("--static-web")
         .arg("--json")
@@ -323,7 +376,26 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         "index.html must be written"
     );
 
-    // `exact build web --plan` checks host readiness without writing files.
+    // A release build reports how each route loads.
+    let app = temp.path().join("routed");
+    std::fs::create_dir(&app).unwrap();
+    let manifest = r#"{"app":{"id":"dev.example.routed","name":"Routed"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let source = "routes nav:\n  home \"/\" render=build:\n    admin \"/admin\" render=build\ncomponent App:\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text \"Home\"\n      if top(nav).name == \"admin\":\n        text \"Admin\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(&app)
+        .args(["build", "web", "--release", "--out", "site", "--json"])
+        .output()
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(
+        parsed["result"]["route_loading"],
+        serde_json::json!({"separate": ["admin"], "not_separate": {"home": {"kind": "always_open"}}}),
+        "{parsed}"
+    );
+
+    // `exact build web --plan` accepts the app without writing files.
     let plan_out = temp.path().join("plan-out");
     let planned = Command::new(env!("CARGO_BIN_EXE_exact"))
         .current_dir(&app)
@@ -346,4 +418,488 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         .output()
         .unwrap();
     assert_ne!(refused.status.code(), Some(0), "missing app must refuse");
+}
+
+#[test]
+fn a_web_build_plan_refuses_the_source_that_the_build_refuses() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(["build", "web", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report["findings"].clone())
+    };
+    let source = |text: &str| format!("component App:\n  view:\n    column:\n      text {text}\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.planned","name":"Planned"}}"#,
+    );
+    write("app.contract", &source("missing"));
+    for flavor in [&[][..], &["--release"]] {
+        let (code, findings) = run(&[flavor, &["--plan"]].concat());
+        assert_eq!(code, Some(1), "{findings}");
+        assert_eq!(findings[0]["range"]["file"], "app.contract", "{findings}");
+        assert_eq!(findings[0]["range"]["line"], 4, "{findings}");
+        assert_eq!((code, findings), run(flavor));
+    }
+    write("app.contract", &source("\"Hi\""));
+    assert_eq!(run(&["--plan"]), (Some(0), serde_json::json!([])));
+    write("app.json", "{");
+    let (code, findings) = run(&["--plan"]);
+    assert_eq!(code, Some(1), "{findings}");
+    assert_eq!((code, findings), run(&[]));
+}
+
+#[test]
+fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app() {
+    use exact_toolchain::{component_entry, Component, AIRGAPPED_ORIGIN, TARGET};
+    use std::{fs, path::Path};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    };
+    let copy = |from: &str, to: &str, names: &[&str]| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../apps")
+            .join(from);
+        for name in names {
+            write(&format!("{to}/{name}"), &fs::read(from.join(name)).unwrap());
+        }
+    };
+    let trusted = |app: &str| {
+        let path = root.join(app).join("app.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["modules"] = serde_json::json!(["app-sources"]);
+        fs::write(path, manifest.to_string()).unwrap();
+    };
+    let data = ["app.contract", "app.json", "app.ts"];
+    // app.ts is checked, bundled as a browser module, or linked to a local module.
+    copy("web-fixture/data", "checked", &data);
+    copy("web-fixture/data", "bundled", &data);
+    trusted("bundled");
+    copy("process-identity", "local", &data);
+    let module = [
+        "modules/diagnostics/module.contract",
+        "modules/diagnostics/web/index.mjs",
+    ];
+    copy("process-identity", "local", &module);
+    // Without app.ts, only the module itself needs the bundler.
+    let provider = [
+        "modules/item-code/module.contract",
+        "modules/item-code/web/index.mjs",
+    ];
+    copy("shop", "provider", &provider);
+    write(
+        "provider/app.contract",
+        b"use normalize from \"local/item-code\"\ncomponent App:\n  state code = \"a\"\n  mutation answer as shape string then finish\n  action look:\n    send answer = normalize(value=code)\n  action finish:\n    code = \"b\"\n  view:\n    button \"Look\" press=look\n",
+    );
+    write(
+        "provider/app.json",
+        br#"{"name": "Provider", "app": {"name": "Provider", "id": "com.example.provider"}, "packages": ["local/item-code"]}"#,
+    );
+    // A page account bundles app.ts, or its own web entry.
+    let contract = "type Account = { state: string, subject: string, error: string, }\ncomponent App:\n  state draft = \"sample\"\n  resource session = exactAccount() as shape Account\n  resource points = rate(draft) as shape number else empty()\n  view:\n    text `${points}`\n";
+    for app in ["account", "entry"] {
+        write(&format!("{app}/app.contract"), contract.as_bytes());
+        write(
+            &format!("{app}/app.json"),
+            include_bytes!("../../web/tests/auth-cookie/app.json"),
+        );
+        write(
+            &format!("{app}/app.ts"),
+            b"export function rate(s: string): number { return s.length }",
+        );
+    }
+    trusted("entry");
+    write(
+        "entry/modules/web/index.mjs",
+        b"export function implementation() { return { rate: () => 1 }; }",
+    );
+
+    fs::create_dir(root.join("origin")).unwrap();
+    let core = |parts: serde_json::Value| {
+        let entry = component_entry(Component::Core, TARGET);
+        let manifest = serde_json::json!({
+            "version": 2, "commit": "a".repeat(40), "component": "core", "target": TARGET,
+            "files": {(entry): {"sha256": "b".repeat(64), "bytes": 1, "executable": true}},
+            "parts": parts
+        });
+        write("cache/core/manifest.json", manifest.to_string().as_bytes());
+    };
+    let run = |app: &str, tools: &str, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(root.join(app))
+            .args(args)
+            .arg("--json")
+            .env_remove("EXACT_TOOLCHAIN_APP")
+            .env("EXACT_TS_TOOLS_DIR", root.join(tools))
+            .env_remove("EXACT_TS_CHECKER")
+            // An unpinned build needs a valid selection to reach the broken executable.
+            // A pinned build and a check without bundling ignore the selection.
+            .env(
+                "EXACT_TS_BUNDLER",
+                if tools == "broken" { "" } else { "invalid" },
+            )
+            .env("EXACT_TOOLCHAIN_ROOT", root.join("cache/core"))
+            .env("EXACT_TOOLCHAIN_ORIGIN", root.join("origin"))
+            .env(AIRGAPPED_ORIGIN, root.join("origin"))
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report["findings"][0]["id"].clone())
+    };
+    let refused = |tools: &str, id: &str| {
+        let expected = (Some(3), serde_json::json!(id));
+        for app in [
+            "checked", "bundled", "local", "provider", "account", "entry",
+        ] {
+            let publish = ["--static-web", "build", ".", "--out", "../site"];
+            assert_eq!(run(app, tools, &publish), expected, "{app}");
+            assert!(!root.join("site").exists(), "{app}");
+        }
+        assert_eq!(run("checked", tools, &["check", "web"]), expected);
+    };
+
+    core(serde_json::json!({}));
+    let skipped = (Some(0), serde_json::json!("web.ts-check-skipped"));
+    assert_eq!(run("checked", "absent", &["check", "web"]), skipped);
+    for name in ["broken/bin/esbuild", "broken/lib/tsc"] {
+        write(
+            &format!("{name}{}", std::env::consts::EXE_SUFFIX),
+            b"no program",
+        );
+    }
+    write(
+        &format!("checker/lib/tsc{}", std::env::consts::EXE_SUFFIX),
+        b"no program",
+    );
+    assert_eq!(
+        run("checked", "checker", &["check", "web"]),
+        (Some(3), serde_json::json!("toolchain.execute"))
+    );
+    refused("broken", "toolchain.execute");
+    // The origin holds no archive for the tools that this core pins.
+    core(serde_json::json!({
+        "typescript": {"sha256": "c".repeat(64), "archive_bytes": 1}
+    }));
+    refused("absent", "toolchain.archive-unavailable");
+}
+
+#[test]
+fn dev_reports_publication_after_lowering_only_on_request() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"test.gallery","name":"Gallery"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" Home
+  story "/story" Story
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    link "Gallery" href="/story"
+component Story:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    button n.toString() press=add
+"#,
+    )
+    .unwrap();
+    let build = |setting| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", setting)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(!build("1").contains("EXACT_FRAMING_PROGRESS"));
+    let log = build("progress");
+    let mut events = vec![];
+    for line in log.lines() {
+        let Some(json) = line.strip_prefix("EXACT_FRAMING_PROGRESS ") else {
+            continue;
+        };
+        let row: serde_json::Value = serde_json::from_str(json).unwrap();
+        let end = row["ended"].is_string();
+        let name = row[if end { "ended" } else { "phase" }]
+            .as_str()
+            .unwrap_or("");
+        if !name.starts_with("web_") {
+            continue;
+        }
+        assert_eq!(row["provisional"], true);
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            let rss = row["rss_mib"].as_u64().unwrap();
+            assert!(
+                rss > 0 && row["peak_rss_mib"].as_u64().unwrap() >= rss,
+                "{row}"
+            );
+        }
+        if end {
+            assert!(row["ms"].is_u64());
+            let key = match name {
+                "web_prepare" => "routes",
+                "web_views" => "views",
+                "web_regions" => "files",
+                "web_documents" => "documents",
+                "web_assets" => "bytes",
+                _ => panic!("{row}"),
+            };
+            assert!(row[key].as_u64() > Some(0), "{row}");
+        }
+        events.push((name.to_owned(), end));
+    }
+    let expected = [
+        "web_prepare",
+        "web_views",
+        "web_regions",
+        "web_documents",
+        "web_assets",
+    ];
+    assert_eq!(
+        events,
+        expected
+            .into_iter()
+            .flat_map(|name| [(name.to_owned(), false), (name.to_owned(), true)])
+            .collect::<Vec<_>>(),
+        "{log}"
+    );
+}
+
+#[test]
+fn dev_writes_contract_costs_beside_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"ok\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["dev", "web", "--once", "--json", "--costs", "costs.jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["rebuilds"], 1);
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["kind"], "total");
+    assert_eq!(total["nodes"], 1);
+}
+
+/// A native host stores the repeated bodies of a large plan once. The costs are those of what it
+/// stores.
+#[test]
+fn contract_costs_measure_the_plan_that_a_native_host_stores() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    let mut source = String::from("component App:\n  state kind = \"k1\"\n  view:\n    column:\n");
+    for i in 0..40 {
+        let arms: Vec<_> = (0..40)
+            .map(|arm| {
+                format!(
+                    "(kind.toLowerCase() == \"k{arm}\" && kind != \"card-{i}\" ? {i} * 7 : {arm})"
+                )
+            })
+            .collect();
+        source += &format!("      Meter(level=({}))\n", arms.join(" + "));
+    }
+    source += "component Meter(level: number):\n  view:\n    text `${level}`\n";
+    let entry = app.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["check", "ios", "--json"])
+        .env("EXACT_COMPONENT_COSTS", app.path().join("costs.jsonl"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("no collection was declared");
+    };
+    assert!(plan.shares_code_shapes());
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["bytes"], plan.encode().len());
+}
+
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+#[test]
+fn publication_holds_only_the_selected_plan_and_its_sources() {
+    #[cfg(target_os = "linux")]
+    if exact_op::memory::usage().is_none() {
+        eprintln!("The host lacks mallinfo2 or process memory totals");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.publish","name":"Publish"}}"#,
+    )
+    .unwrap();
+    let measure = |calls| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+{}component Control(loading: bool, pressIt: action):
+  provide:
+    busy = loading
+  view:
+    button press=pressIt:
+      if loading:
+        column:
+{}      else:
+        text "Open"
+"#,
+            "      Control(loading=false, pressIt=add)\n".repeat(calls),
+            "          text \"Loading\"\n".repeat(32),
+        );
+        std::fs::write(app.join("app.contract"), &source).unwrap();
+        let plan = app.join("output.plan");
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app)
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", "progress")
+            .env("EXACT_EMIT_PLAN", &plan)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        let rows: Vec<serde_json::Value> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let boundaries: Vec<_> = rows
+            .iter()
+            .filter(|r| r["boundary"] == "web_publish")
+            .collect();
+        assert_eq!(boundaries.len(), 1, "{log}");
+        let row = boundaries[0];
+        let kept = row["kept"].as_u64().unwrap();
+        assert!(kept >= calls as u64 && kept <= 16_384, "{row}");
+        let nodes = row["nodes"].as_u64().unwrap();
+        assert!(nodes <= 3 * calls as u64 + 2, "{row}");
+        assert!(rows
+            .iter()
+            .any(|r| r["ended"] == "lower" && r["nodes"].as_u64().unwrap() > 10 * nodes));
+        assert!(row["footprint_bytes"].as_u64().unwrap() > 0);
+        let bytes = plan.metadata().unwrap().len()
+            + source.len() as u64
+            + nodes * std::mem::size_of::<contract_lower::NodeSite>() as u64;
+        (row["live_bytes"].as_u64().unwrap(), bytes)
+    };
+    // Allow for the decoded plan, instance records and cached parses above
+    // the fixed process cost. The omitted arm alone has ten times as
+    // many nodes as the final plan.
+    let (base, _) = measure(2);
+    for calls in [64, 128] {
+        let (live, bytes) = measure(calls);
+        assert!(
+            live > base && live <= base + 6 * bytes,
+            "{calls} calls, {live} live, {base} fixed, {bytes} plan and source records"
+        );
+    }
+}
+
+#[test]
+fn web_build_and_dev_report_the_compiler_budget() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.limit","name":"Limit"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    column:\n      text \"ok\"\n",
+    )
+    .unwrap();
+    for args in [
+        &["check"][..],
+        &["dev", "web", "--once", "--max-memory", "64GiB"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(args)
+            .arg("--json")
+            .env("EXACT_COMPILER_MAX_SITES", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    for (verb, host, options, unit) in [
+        #[cfg(not(windows))]
+        ("build", "ios", &["--plan", "--max-sites", "1"][..], "sites"),
+        (
+            "build",
+            "tvos",
+            &["--sdk", "simulator", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "build",
+            "web",
+            &["--out", "site", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "dev",
+            "web",
+            &["--once", "--max-memory", "1KiB"][..],
+            "bytes",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args([verb, host, "--json"])
+            .args(options)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        let error = &report["findings"][0];
+        assert_eq!(error["id"], "compile-budget", "{report}");
+        assert_eq!(error["budget"]["unit"], unit);
+        assert!(error["message"].as_str().unwrap().contains("--max-"));
+        assert!(!app.path().join("site/index.html").exists());
+    }
 }

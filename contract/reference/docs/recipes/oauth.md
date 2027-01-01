@@ -10,7 +10,7 @@ For an app that signs in to its own service, use the
 [built-in account operations](../../../../docs/site/pages/sign-in.md)
 (LLP 1172.009 E5).
 
-- **iOS and single-window macOS** use OAuth with PKCE in the account collection build. The
+- **iOS and macOS** support browser and password sign-in with an account collection. The
   host keeps the token in the Keychain and fills the declared
   `Authorization` header when sending the request. For a standard bearer
   response, set `auth.userInfoEndpoint` to the URL that returns `sub`.
@@ -27,8 +27,11 @@ For an app that signs in to its own service, use the
   to its account server and enable credentialed CORS for the site.
   For a popup that returns a callback URL, the web also supports
   [`openAuthSession`](../../../../modules/PACKAGES.md#exactauth-session).
-- **Linux** requires an account collection. The only permitted profile
-  request is `GET /api/me` at the issuer with the declared bearer token.
+- **Linux** requires an account collection. Its
+  [requests](../../../../docs/site/pages/sign-in.md#requests-of-a-linux-app-with-sign-in)
+  send the declared bearer token only to addresses at the issuer.
+  It can also [sign in with a
+  password](../../../../docs/site/pages/sign-in.md#sign-in-with-a-password).
 - **Android** can [read the account](../../../../docs/site/pages/sign-in.md#sign-in-on-android)
   for the current activity. Use a browser with Auth Tab support and set
   `auth.userInfoEndpoint`. The activity keeps only the subject.

@@ -55,7 +55,7 @@ fn table_baselines_come_from_the_edge_rows_even_with_captions() {
             assert_eq!(edited.baselines.last, Some(px(last)));
         }
 
-        // Host tables represent cells as ordinary blocks and export grid baselines.
+        // A table with no cells or other parts exports grid baselines.
         assert_eq!(
             job.write(move |tree| {
                 for cell in [items[1], items[2]] {
@@ -223,7 +223,7 @@ fn a_table_can_report_its_content_range_before_or_after_width_constraints() {
         let intrinsic = QuestionKind::Intrinsic(IntrinsicInput {
             ignore_preferred_inline_size,
             ignore_inline_bounds,
-            ..Default::default()
+            ..IntrinsicInput::new(HeightKnown::First)
         });
         let FrameAnswer::Intrinsic(sizes) =
             run_frame(&tree, root, intrinsic, &FragmentArena::default())
@@ -243,7 +243,7 @@ fn a_table_transfers_its_block_minimum_to_both_intrinsic_widths() {
     for budget in [1, u32::MAX] {
         let (mut tree, root, cells) = fixture(style.clone(), 1);
         tree.set_text(cells[0], "a bc".into());
-        let intrinsic = QuestionKind::Intrinsic(IntrinsicInput::default());
+        let intrinsic = QuestionKind::Intrinsic(IntrinsicInput::new(HeightKnown::First));
         let sizes = run_frame(&tree, root, intrinsic, &FragmentArena::default());
         let FrameAnswer::Intrinsic(sizes) = sizes else {
             panic!("expected a table width range");
@@ -292,7 +292,7 @@ fn an_explicit_intrinsic_table_width_uses_columns_before_the_block_minimum() {
                 let intrinsic = QuestionKind::Intrinsic(IntrinsicInput {
                     ignore_preferred_inline_size: content_only,
                     ignore_inline_bounds: content_only,
-                    ..Default::default()
+                    ..IntrinsicInput::new(HeightKnown::First)
                 });
                 let FrameAnswer::Intrinsic(sizes) =
                     run_frame(&tree, root, intrinsic, &FragmentArena::default())

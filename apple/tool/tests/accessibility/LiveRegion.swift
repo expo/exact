@@ -2,18 +2,21 @@ import Foundation
 import UIKit
 
 typealias PlatformBox = UIView
+typealias SeparatorBase = PlatformBox
 
 enum SceneTable: UInt32 {
   case authored = 1
   case covered = 2
   case node = 3
   case text = 4
+  case label = 5
 }
 enum SceneKind: UInt32 {
   case box = 1
   case text = 2
   case progress = 3
   case button = 4
+  case pressable
 }
 enum SceneFlag {
   static let disabled: UInt32 = 1 << 0
@@ -45,11 +48,22 @@ enum SceneRole: UInt32 {
   case alert = 4
   case separator = 5
   case image = 6
-  var control: Bool { self == .button }
+  case spinbutton = 7
+  case list = 8
+  case listitem = 9
+  case group, tablist, option
+  var control: Bool { self == .button || self == .spinbutton }
   func traits(for kind: @autoclosure () -> UInt32?) -> UIAccessibilityTraits {
     self == .button ? .button : .staticText
   }
-  var access: RoleAccess? { self == .separator ? RoleAccess(percent: true) : nil }
+  var access: RoleAccess? {
+    switch self {
+    case .group: return RoleAccess(element: false, container: .semanticGroup, named: true)
+    case .tablist: return RoleAccess(element: false, traits: .tabBar)
+    case .separator: return RoleAccess(percent: true)
+    default: return nil
+    }
+  }
 }
 func stateTraits(_ state: UInt32) -> UIAccessibilityTraits {
   state & SceneState.selected != 0 ? .selected : []
@@ -77,6 +91,7 @@ struct ExactSceneRemoval {
 final class Revision {
   var nodes: [ExactSceneNode] = []
   var roles: [ExactSceneAuthored] = []
+  var labels: [ExactSceneText] = []
   var texts: [ExactSceneText] = []
   var removals: [ExactSceneRemoval] = []
 }
@@ -85,6 +100,7 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   var roles: [UInt32: SceneRole] = [:]
   var authoredRows: [UInt32: ExactSceneAuthored] = [:]
+  var labels: [UInt32: String] = [:]
   var texts: [UInt32: String] = [:]
   var parents: [UInt32: Int64] = [:]
   var childrenMap: [UInt32: [UInt32]] = [:]
@@ -94,7 +110,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func role(_ id: UInt32) -> SceneRole { roles[id] ?? .none }
   func text(_ id: UInt32) -> String { texts[id] ?? "" }
-  func name(_ id: UInt32) -> String { role(id) == .alert ? "" : text(id) }
+  func name(_ id: UInt32) -> String { labels[id] ?? (role(id) == .alert ? "" : text(id)) }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func children(_ id: UInt32) -> [UInt32] { childrenMap[id] ?? [] }
   var blocked = false
@@ -114,17 +130,28 @@ enum SceneNativeEvent { case key }
 @MainActor
 func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? { host.covered }
 
+@MainActor
+func spokenByParagraph(_ host: SessionView, _ id: UInt32, _ automation: Bool) -> Bool {
+  !automation && host.paragraphChild == id
+}
+
 final class SessionView: UIView {
+  var paragraphChild: UInt32?
   var covered: Set<UInt32>?
   var keys: [String] = []
-  func nativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) {
+  func postNativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) -> Bool {
     if id == 7 && event == .key { keys.append(value) }
+    return true
+  }
+  func runPosted(shown: Bool, immediately: Bool) {
+    precondition(immediately, "VoiceOver would read the old value")
   }
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
   var presentedStates: [UInt32: UInt32] = [:]
   var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+  var liveRegionHeld: Set<UInt32> = []
   var containerAccess = Set<ObjectIdentifier>()
   var openModal: UInt32?
   var announcements: [[String: Any]] = []
@@ -135,6 +162,9 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     placements[id].map { (self, $0) }
   }
+  func isStructure(_ id: UInt32) -> Bool { false }
+  func scroller(_ id: UInt32) -> UIScrollView? { nil }
+  func listScroller(_ view: UIScrollView, _ id: UInt32) {}
   func observeStatusProjection(_ observation: String) {}
   func observeStatusArgument(
     _ observation: String?, _ text: String, _ attributes: [NSAttributedString.Key: Any]
@@ -166,9 +196,10 @@ struct AccessObsMain {
     let scene = host.snapshot!
     let flags = SceneFlag.focusable | SceneFlag.fieldKey
     let valued = SceneState.valued | SceneState.vertical
-    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3, flags: flags)
-    check(separatorViewType(host, 7, UILabel.self) == UILabel.self, "replaced native label")
+    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3)
     check(separatorViewType(host, 7, PlatformBox.self) == PlatformBox.self, "replaced ordinary box")
+    scene.nodes[7]?.flags = flags
+    check(separatorViewType(host, 7, UILabel.self) == UILabel.self, "replaced native label")
     scene.roles[7] = .separator
     let view = separatorViewType(host, 7, PlatformBox.self).init()
     scene.texts[7] = "Resize sidebar"
@@ -238,7 +269,7 @@ struct AccessObsMain {
     scene.nodes[7]?.flags = flags
     scene.authoredRows[7]?.state = valued
     host.presentAccess(view, 7)
-    host.resetRecycledAccess(7, view)
+    host.resetRecycledPresentation(7, view)
     host.keys.removeAll()
     up()
     down()
@@ -246,6 +277,53 @@ struct AccessObsMain {
     check(
       view.accessibilityValue == nil
         && !view.accessibilityTraits.contains(.adjustable), "adjustment survived recycling")
+  }
+
+  @available(iOS 17.0, *)
+  static func checkSpinbutton() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    let flags = SceneFlag.focusable | SceneFlag.fieldKey
+    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3, flags: flags)
+    scene.roles[7] = .spinbutton
+    scene.texts[7] = "2 boxes"
+    let view = separatorViewType(host, 7, PlatformBox.self).init()
+    view.isAccessibilityElement = true
+    host.views[7] = view
+    // A spinbutton without a number can still be adjusted.
+    host.presentAccess(view, 7)
+    check(view.accessibilityTraits.contains(.adjustable), "spinbutton is not adjustable")
+    check(
+      view.accessibilityValue == "2 boxes", "spinbutton reads \(view.accessibilityValue ?? "-")")
+    view.accessibilityIncrement()
+    view.accessibilityDecrement()
+    let sent = ["ArrowUp", "ArrowDown"].map { "\($0)\n\($0)\nfalse\nfalse" }
+    check(host.keys == sent, "spinbutton sent \(host.keys)")
+    // VoiceOver reads the value again before the next presentation.
+    scene.texts[7] = "3 boxes"
+    check(view.accessibilityValue == "3 boxes", "spinbutton kept its old value")
+    scene.nodes[7]?.flags = flags | SceneFlag.disabled
+    host.presentAccess(view, 7)
+    view.accessibilityIncrement()
+    check(host.keys == sent, "disabled spinbutton sent a key")
+    check(
+      !view.accessibilityTraits.contains(.adjustable) && view.accessibilityValue == "3 boxes",
+      "disabled spinbutton must read its value and refuse adjustment")
+    scene.nodes[7]?.flags = flags
+    scene.roles[7] = .text
+    host.presentAccess(view, 7)
+    view.accessibilityIncrement()
+    check(
+      separatorViewType(host, 7, PlatformBox.self) == Swift.type(of: view),
+      "a role change replaced the view")
+    check(
+      host.keys == sent && view.accessibilityValue == nil
+        && !view.accessibilityTraits.contains(.adjustable), "a text is still adjustable")
+    scene.roles[7] = .spinbutton
+    host.presentAccess(view, 7)
+    check(view.accessibilityValue == "3 boxes", "the role came back without its value")
+    host.resetRecycledPresentation(7, view)
+    check(view.accessibilityValue == nil, "spinbutton value survived recycling")
   }
 
   static func checkButtonSelection() {
@@ -285,9 +363,202 @@ struct AccessObsMain {
     check(button.isSelected, "overwrote native selection")
   }
 
+  /// The last of several quick updates is heard once, if its region still shows it.
+  static func checkHeldText(_ host: SessionView, _ applyToken: (String, UInt32) -> Void) {
+    let scene = host.snapshot!
+    func settle() {
+      let deadline = Date(timeIntervalSinceNow: 10)
+      while !host.liveRegionHeld.isEmpty, Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.liveRegionHeld.isEmpty, "a held update must end its wait")
+    }
+    func posts(_ update: () -> Void) -> [String] {
+      host.liveRegionCadence[1] = nil
+      applyToken("", 2)
+      host.postedStatuses = []
+      applyToken("Saving", 2)
+      update()
+      settle()
+      return host.postedStatuses
+    }
+    func expect(_ expected: [String], _ message: String, _ update: () -> Void) {
+      let actual = posts(update)
+      check(actual == expected, "\(message); got \(actual)")
+    }
+    expect(["Saving", "Saved"], "the last quick update must be heard once") {
+      applyToken("Almost saved", 2)
+      applyToken("Saved", 2)
+    }
+    expect(["Saving"], "a return to the announced text must stay silent") {
+      applyToken("Saved", 2)
+      applyToken("Saving", 2)
+    }
+    expect(["Saving", "Saving"], "a message must be heard again after a blank") {
+      applyToken("", 2)
+      applyToken("Saving", 2)
+    }
+    expect(["Saving", "Done.", "Closing"], "an update after a sentence waits its own interval") {
+      // The wait that starts here ends before the interval of the next sentence does.
+      host.liveRegionCadence[1]!.0 -= 0.1
+      applyToken("Sav", 2)
+      applyToken("Done.", 2)
+      let sentence = host.liveRegionCadence[1]!.0
+      applyToken("Closing", 2)
+      settle()
+      check(
+        host.liveRegionCadence[1]!.0 - sentence >= 0.35, "the interval must restart at a sentence")
+    }
+    expect(["Saving", "Failed"], "a status that turned assertive must be heard once") {
+      applyToken("Failed", 2)
+      scene.authoredRows[1] = ExactSceneAuthored(
+        node: 1, role: SceneRole.status.rawValue, state: SceneState.liveAssertive)
+    }
+    check(host.urgent.last == true, "a status that turned assertive must interrupt")
+    scene.authoredRows[1] = nil
+    expect(["Saving"], "a covered status must stay silent") {
+      applyToken("Saved", 2)
+      host.covered = [1]
+    }
+    host.covered = nil
+    expect(["Saving"], "a status turned off must stay silent") {
+      applyToken("Saved", 2)
+      scene.authoredRows[1] = ExactSceneAuthored(
+        node: 1, role: SceneRole.status.rawValue, state: SceneState.liveOff)
+    }
+    scene.authoredRows[1] = nil
+    expect(["Saving"], "a removed status must stay silent") {
+      applyToken("Saved", 2)
+      host.retireAccess(1)
+      scene.nodes[1] = nil
+    }
+    expect(["Saving", "Ready"], "a replaced status must not speak for the old one") {
+      applyToken("Saved", 2)
+      host.retireAccess(1)
+      applyToken("Ready", 3)
+    }
+    // Unicode names the marks that end a sentence. A comma does not.
+    expect(["Saving", "読みました。"], "a Japanese sentence must be heard at once and only once") {
+      applyToken("読みました、", 2)
+      check(host.postedStatuses == ["Saving"], "a Japanese comma ended a sentence")
+      applyToken("読みました。", 2)
+      check(host.postedStatuses == ["Saving", "読みました。"], "a Japanese full stop waited")
+      applyToken("読みました。", 2)
+    }
+    expect(["Saving"], "a closed session must stay silent") {
+      applyToken("Saved", 2)
+      disposeAccess(host)
+      var ended = false
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ended = true }
+      while !ended { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1)) }
+    }
+  }
+
+  static func checkGroup() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    scene.roles = [1: .group, 2: .tablist, 3: .button, 4: .separator, 5: .text]
+    scene.texts = [1: "Library", 3: "Read"]
+    scene.childrenMap = [1: [2]]
+    for id in scene.roles.keys {
+      scene.nodes[id] = ExactSceneNode(node: id, generation: 1)
+      host.views[id] = UIView()
+      host.views[id]?.accessibilityLabel = scene.name(id)
+      host.presentAccess(host.views[id]!, id)
+    }
+    let group = host.views[1]!
+    func singleStop(_ reason: String) {
+      for automation in [false, true] {
+        let items = host.accessibleTree(1, forAutomation: automation) as! [NSObject]
+        check(
+          items == [group] && group.isAccessibilityElement
+            && group.accessibilityLabel == "Library" && group.accessibilityElements == nil,
+          "group with \(reason), automation \(automation), items \(items.count)")
+      }
+    }
+    singleStop("empty tabs")
+    scene.childrenMap[1] = [4]
+    singleStop("silent divider")
+    scene.childrenMap[1] = [5]
+    host.paragraphChild = 5
+    singleStop("paragraph text")
+    scene.childrenMap[1] = [3]
+    host.covered = [3]
+    singleStop("covered button")
+    host.covered = nil
+    let items = host.accessibleTree(1) as! [NSObject]
+    check(
+      items == [group] && !group.isAccessibilityElement
+        && group.accessibilityElements as? [UIView] == [host.views[3]!], "visible button")
+  }
+
+  static func checkStatusBox() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    for id: UInt32 in 1...7 {
+      scene.nodes[id] = ExactSceneNode(node: id, generation: 1)
+    }
+    scene.nodes[1]?.kind = SceneKind.box.rawValue
+    scene.nodes[5]?.kind = SceneKind.box.rawValue
+    scene.roles = [1: .status, 2: .text, 3: .text, 4: .text, 5: .status, 6: .text, 7: .text]
+    scene.childrenMap = [1: [2, 3, 5], 3: [4, 6], 5: [7]]
+    scene.parents = [2: 1, 3: 1, 4: 3, 5: 1, 6: 3, 7: 5]
+    scene.texts = [2: "Progress", 4: "10", 6: "%", 7: "Busy."]
+
+    func expect(_ revision: Revision, _ expected: [String], _ update: () -> Void) {
+      host.postedStatuses = []
+      let post = host.statusProjection(scene, revision, moved: [], entries: [], inert: [])
+      update()
+      post([])
+      check(host.postedStatuses == expected, "expected \(expected), posted \(host.postedStatuses)")
+    }
+
+    let edit = Revision()
+    edit.texts = [ExactSceneText(node: 7)]
+    expect(edit, ["Done."]) { scene.texts[7] = "Done." }
+    edit.texts = [ExactSceneText(node: 4)]
+    expect(edit, ["Progress 20%"]) { scene.texts[4] = "20" }
+
+    scene.texts = [2: "Saved."]
+    let role = Revision()
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.group.rawValue)]
+    expect(role, []) { scene.roles[5] = .group }
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.alert.rawValue)]
+    expect(role, []) { scene.roles[5] = .alert }
+    role.roles = []
+    role.removals = [ExactSceneRemoval(key: 5, table: SceneTable.authored.rawValue)]
+    expect(role, []) { scene.roles[5] = nil }
+    role.removals = []
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.status.rawValue)]
+    role.texts = [ExactSceneText(node: 7)]
+    expect(role, ["Sending."]) {
+      scene.roles[5] = .status
+      scene.texts[7] = "Sending."
+    }
+    role.roles = [ExactSceneAuthored(node: 5, role: SceneRole.group.rawValue)]
+    expect(role, ["Saved. Sent."]) {
+      scene.roles[5] = .group
+      scene.texts[7] = "Sent."
+    }
+
+    scene.texts = [:]
+    scene.labels[1] = "Idle."
+    let label = Revision()
+    label.labels = [ExactSceneText(node: 1)]
+    expect(label, ["Ready."]) { scene.labels[1] = "Ready." }
+    let remove = Revision()
+    remove.removals = [ExactSceneRemoval(key: 1, table: SceneTable.label.rawValue)]
+    expect(remove, []) { scene.labels[1] = nil }
+    expect(label, ["Ready."]) { scene.labels[1] = "Ready." }
+  }
+
   static func main() {
     checkButtonSelection()
-    if #available(iOS 17.0, *) { checkSeparator() }
+    checkGroup()
+    if #available(iOS 17.0, *) {
+      checkSeparator()
+      checkSpinbutton()
+    }
     // 1. Non-finite CGRect values MUST produce valid JSON without NSInvalidArgumentException.
     let nanRect = CGRect(x: CGFloat.nan, y: 12, width: CGFloat.infinity, height: 42)
     let encoded = rect(nanRect)
@@ -377,6 +648,8 @@ struct AccessObsMain {
     )
 
     check(host.urgent == [false, false, false], "status must queue")
+    checkHeldText(host, applyToken)
+    host.postedStatuses = ["", "", ""]
     s.roles[1] = .alert
     s.authoredRows[1] = ExactSceneAuthored(node: 1, role: SceneRole.alert.rawValue)
     applyToken("Offline", generation: 3)
@@ -406,6 +679,7 @@ struct AccessObsMain {
 
     // Updating the body alone must include its heading but omit the button and hidden text.
     s.roles[1] = .alert
+    s.nodes[1]?.kind = SceneKind.box.rawValue
     s.authoredRows[1]?.state = 0
     s.texts[1] = ""
     s.childrenMap[1] = [2, 3, 4, 5]
@@ -436,6 +710,12 @@ struct AccessObsMain {
     s.nodes[6] = ExactSceneNode(node: 6, generation: 1)
     s.parents[1] = 6
     s.childrenMap[6] = [1]
+    func resultLabels() -> [String] {
+      host.accessibleTree(6, forAutomation: true).compactMap {
+        ($0 as? NSObject)?.accessibilityLabel
+      }
+    }
+    let beforeHiding = resultLabels()
     s.authoredRows[6] = ExactSceneAuthored(
       node: 6, role: SceneRole.none.rawValue, state: SceneState.displayNone)
     check(
@@ -460,9 +740,8 @@ struct AccessObsMain {
       "revealing a retained alert must announce its current text once")
     s.texts[3] = "Try again"
     check(
-      host.accessibleTree(6, forAutomation: true).compactMap {
-        ($0 as? NSObject)?.accessibilityLabel
-      } == labels,
+      resultLabels() == beforeHiding
+        && beforeHiding.filter { !$0.isEmpty } == labels.filter { !$0.isEmpty },
       "revealed results did not return to automation")
     check(
       !host.accessibleTree(1).isEmpty && !host.accessibleTree(1, forAutomation: true).isEmpty,
@@ -491,6 +770,18 @@ struct AccessObsMain {
     applyToken("Invisible", generation: 7)
     check(host.postedStatuses.last == "Load failed", "hidden alert interrupted")
 
+    s.roles[2] = .status
+    s.roles[4] = .status
+    s.all = [6, 1, 4, 2, 5]
+    host.postedStatuses = []
+    announceBanner(host, 1)
+    check(host.postedStatuses.isEmpty, "a hidden banner spoke")
+    s.authoredRows[1]?.state = 0
+    s.roles[1] = SceneRole.none
+    announceBanner(host, 1)
+    check(host.postedStatuses == ["Retry", "Load failed"], "banner announcements out of order")
+
+    checkStatusBox()
     print("OBSERVATION_AND_LIVE_REGION_PASSED")
     exit(0)
   }

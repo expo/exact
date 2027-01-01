@@ -1,9 +1,8 @@
 //! A timed origin's live clock through the presentation entries the product binds.
 use super::*;
 use crate::clock::Seed;
-use crate::startup_tests::{clock_fixture, listing, product, Styled, CLOCK_FIXTURE};
+use crate::startup_tests::{clock_fixture, listing, Styled, CLOCK_FIXTURE};
 use exact_engine_api::{Revision, DEFAULT_VIEWPORT};
-use exact_engine_origin::CollectionLinks;
 use exact_origin_start::Progress;
 use exact_plan::Value;
 use std::{sync::mpsc, time::Duration};
@@ -42,12 +41,19 @@ fn seeded(
 
 /// Start `app` on a fresh directory and mount the certified session it hands over.
 fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDir) {
+    let (raw, dir, _) = mounted_with_wakes(app);
+    (raw, dir)
+}
+
+pub(super) fn mounted_with_wakes(
+    app: &contract::CompiledCollection,
+) -> (*mut c_void, tempfile::TempDir, mpsc::Receiver<()>) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("timer");
     let (wake, wakes) = mpsc::channel();
-    let envelope = app.envelope.clone();
-    let mut starting = crate::collection::projected(
-        CollectionLinks::for_admitted_plan(&app.plan),
+    let requests = !app.plan.plan().modules.is_empty();
+    let router = app.plan.plan().router.is_some();
+    let mut starting = crate::start_with_registry(
         app.envelope.clone(),
         path,
         1,
@@ -57,7 +63,14 @@ fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDi
         Box::new(move || {
             let _ = wake.send(());
         }),
-        move || product(&envelope, listing()),
+        move || {
+            let mut links = listing();
+            links.router = router;
+            if requests {
+                links.select_requests();
+            }
+            crate::Product::for_plan(&app.plan, links)
+        },
     )
     .unwrap()
     .joining();
@@ -69,10 +82,10 @@ fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDi
             Progress::Refused(why) => panic!("{}", why.message()),
         }
     };
-    (Presentation::new(live), temp)
+    (Presentation::new(live), temp, wakes)
 }
 
-unsafe fn open(raw: *mut c_void, clocked: bool) {
+pub(super) unsafe fn open(raw: *mut c_void, clocked: bool) {
     let root = b"/";
     let opened = if clocked {
         exact_origin_view_open_clocked(raw, root.as_ptr(), root.len())
@@ -218,6 +231,55 @@ fn a_timer_origin_session_arms_its_deadline_and_fires_its_wake_on_the_host_clock
 
 const AFTER_250: &str = "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n";
 
+#[test]
+fn a_reopened_collection_accepts_only_a_complete_window_record() {
+    let app = clock_fixture(
+        &CLOCK_FIXTURE
+            .replace("state sampled = 0", "state sampled = 0 restore")
+            .replace(
+                "sampled = performanceNow()",
+                "sampled = performanceNow() + 42",
+            ),
+    );
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    let mount = || unsafe {
+        let (raw, directory) = mounted(&app);
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        (raw, directory)
+    };
+    unsafe {
+        let (raw, _first) = mount();
+        let frame = exact_origin_view_take(raw).cast::<Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        assert!(exact_origin_view_press(raw, &target(raw, &frame, "sample")));
+        assert!(exact_origin_view_run(raw));
+        let chosen = slot(raw, "sampled");
+        let mut len = 0;
+        let bytes = exact_origin_view_export_nav(raw, &mut len);
+        assert!(!bytes.is_null() && len > 1);
+        let record = slice::from_raw_parts(bytes, len).to_vec();
+        exact_origin_view_free(raw);
+
+        let (raw, _second) = mount();
+        let default = Some(Value::Number(0.));
+        assert_ne!(chosen, default);
+        assert_eq!(slot(raw, "sampled"), default);
+        assert!(!exact_origin_view_restore_nav(
+            raw,
+            record.as_ptr(),
+            len - 1
+        ));
+        assert_eq!(slot(raw, "sampled"), default);
+        assert!(exact_origin_view_restore_nav(raw, record.as_ptr(), len));
+        assert_eq!(slot(raw, "sampled"), chosen);
+        exact_origin_view_free(raw);
+    }
+}
+
 /// What a boot under the host clock reads: when its timer is due, the deadline the host is
 /// given, whether a wake before it fires, and the clock a press samples.
 type BootReading = (Option<f64>, Option<f64>, Option<Value>, Option<Value>);
@@ -230,7 +292,7 @@ fn boot_reading(seed: Option<Seed>) -> BootReading {
     unsafe {
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, true);
-        let due = (*raw.cast::<Presentation>())
+        let due = (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -289,7 +351,7 @@ fn supplied_clock(seed: Option<Seed>) -> (Option<f64>, Option<f64>, Option<Value
             ..Launch::NONE
         };
         launching_with(launch, || open(raw, false));
-        let due = (*raw.cast::<Presentation>())
+        let due = (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -390,7 +452,7 @@ fn appkit_click_count_reaches_the_displayed_collection_button() {
         open(raw, true);
         let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
         let pick = target(raw, &revision, "pick");
-        let click = b"0,0,0,2";
+        let click = b"0,0,0,2,0,0";
         assert!(exact_origin_view_native(
             raw,
             &pick,
@@ -510,7 +572,7 @@ fn wake_behind_a_press(seeded: bool) -> (Option<Value>, Option<Value>, f64, usiz
         }
         let waited = (*raw.cast::<Presentation>()).clock.waiting.len();
         assert!(exact_origin_view_run(raw));
-        let clock = (*raw.cast::<Presentation>()).started.engine.0.now_ms();
+        let clock = (&*raw.cast::<Presentation>()).started.engine.0.now_ms();
         let read = (slot(raw, "first"), slot(raw, "second"), clock, waited);
         exact_origin_view_free(raw);
         read
@@ -539,6 +601,7 @@ fn a_wake_behind_a_waiting_press_moves_the_clock_to_its_cutoff() {
 /// engine input and whether the field held its edit.
 fn refused_press_then_text(
     seed: Option<Seed>,
+    marked: bool,
 ) -> (bool, String, Option<Value>, (usize, usize, bool)) {
     let app = timed_view(
         &format!("{AFTER_250}  state draft = \"\"\n  action typeDraft(v: string)\n    draft = v\n  action burst\n    write broken = notes.add(Note(updatedAt=sampled / 0))\n"),
@@ -558,12 +621,24 @@ fn refused_press_then_text(
         assert!(exact_origin_view_press(raw, &burst));
         set_host!(50_002.);
         let text = b"kept";
-        assert!(exact_origin_view_text(
-            raw,
-            &draft,
-            text.as_ptr(),
-            text.len()
-        ));
+        if marked {
+            #[cfg(exact_native)]
+            assert!(exact_origin_view_native(
+                raw,
+                &draft,
+                exact_scene::NativeEvent::MarkedInput as u32,
+                0,
+                text.as_ptr(),
+                text.len()
+            ));
+        } else {
+            assert!(exact_origin_view_text(
+                raw,
+                &draft,
+                text.as_ptr(),
+                text.len()
+            ));
+        }
         let (waiting, queued) = {
             let session = &*raw.cast::<Presentation>();
             (
@@ -586,7 +661,10 @@ fn refused_press_then_text(
 
 #[test]
 fn a_refused_press_keeps_the_text_posted_behind_it() {
-    let (ran, error, draft, posted) = refused_press_then_text(None);
+    let unmarked = refused_press_then_text(None, false);
+    #[cfg(exact_native)]
+    assert_eq!(refused_press_then_text(None, true), unmarked);
+    let (ran, error, draft, posted) = unmarked;
     // The input entries only record: both wait for the deferred run and nothing reached the
     // engine, while the field keeps its edit.
     assert_eq!(posted, (2, 0, true));
@@ -594,7 +672,7 @@ fn a_refused_press_keeps_the_text_posted_behind_it() {
     assert!(error.contains("Refused"), "{error}");
     assert_eq!(draft, Some(Value::str("kept")));
     // Seed: a refusal that drops the arrivals behind it loses the text.
-    let (ran, _, draft, _) = refused_press_then_text(Some(Seed::StopAtRefusal));
+    let (ran, _, draft, _) = refused_press_then_text(Some(Seed::StopAtRefusal), false);
     assert!(!ran);
     assert_eq!(draft, Some(Value::str("")));
 }
@@ -706,7 +784,9 @@ fn an_appkit_origin_acknowledges_a_popover_and_its_toggle_handler() {
         generation: u32,
         source: u32,
         mount: u32,
+        rect: *const f64,
     ) {
+        assert!(rect.is_null());
         unsafe { (*ctx.cast::<Vec<[u32; 5]>>()).push([id, action, generation, source, mount]) }
     }
     let app = timed_view(
@@ -761,7 +841,7 @@ fn an_appkit_origin_acknowledges_a_popover_and_its_toggle_handler() {
                 anchor.generation
             ]]
         );
-        exact_origin_view_set_presented_dialogs(raw, &menu.node, 1);
+        exact_origin_view_set_presented_dialogs(raw, &menu.node, 1, std::ptr::null());
         menu.revision = shown.header.revision;
         let toggle = |target: Target| {
             let value = b"closed,open";
@@ -783,5 +863,285 @@ fn an_appkit_origin_acknowledges_a_popover_and_its_toggle_handler() {
         assert_eq!(slot(raw, "visible"), Some(Value::Bool(true)));
         assert_eq!(present().1, [[menu.node, 5, menu.generation, 0, 0]]);
         exact_origin_view_free(raw);
+    }
+}
+
+#[cfg(all(feature = "app-modules", exact_host_appkit))]
+#[test]
+fn a_due_timer_cannot_borrow_the_press_in_the_same_settle() {
+    use super::modules::exact_origin_modules_take;
+    type Calls = Vec<(String, bool)>;
+    unsafe extern "C" fn receive(
+        owner: *mut c_void,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        gesture: bool,
+        _: u32,
+        _: u32,
+        name: *const u8,
+        len: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        let name = std::str::from_utf8(slice::from_raw_parts(name, len)).unwrap();
+        (*owner.cast::<Calls>()).push((name.rsplit('.').next().unwrap().into(), gesture));
+    }
+    extern "C" fn cancel(_: *mut c_void, _: u64) {}
+
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/login-item/tests/notes");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    let notes = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let import = notes
+        .lines()
+        .next()
+        .unwrap()
+        .replace("use loginItem,", "use openLoginItemSettings,");
+    let app = CLOCK_FIXTURE.replace(
+        "  action sample:\n    sampled = performanceNow()",
+        r#"  mutation settings as shape bool
+  mutation saved as shape LoginItem
+  state fired = false
+  task timer when !fired:
+    after(250, review)
+  action review:
+    fired = true
+    send settings = openLoginItemSettings()
+  action sample:
+    send saved = setLoginItem(enabled=true)"#,
+    );
+    std::fs::write(&entry, format!("{import}\n{app}")).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("expected the notes collection")
+    };
+    for opening in [false, true] {
+        let (raw, _directory, wakes) = mounted_with_wakes(&app);
+        host_clock!(now, 0., 0.);
+        let mut calls = Calls::new();
+        unsafe {
+            assert!(exact_origin_view_live_clock(raw, now));
+            open(raw, true);
+            let wait_for_store = || {
+                let presentation = &mut *raw.cast::<Presentation>();
+                while presentation.started.engine.0.collection_opening() {
+                    wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+                    presentation.pump();
+                }
+            };
+            if !opening {
+                wait_for_store();
+            }
+            let frame = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
+            let toggle = target(raw, &frame, "sample");
+            let h = frame.header;
+            assert!(exact_origin_view_acknowledge(
+                raw,
+                &Acknowledgement::new(h.session, h.revision, h.generation)
+            ));
+            set_host!(250.);
+            assert!(exact_origin_view_press(raw, &toggle));
+            assert!(exact_origin_view_run(raw));
+            let owner = ptr::from_mut(&mut calls).cast();
+            exact_origin_modules_take(raw, owner, true, receive, cancel);
+            if opening {
+                assert!(calls.is_empty());
+                wait_for_store();
+                exact_origin_modules_take(raw, owner, false, receive, cancel);
+            }
+            exact_origin_view_free(raw);
+        }
+        assert_eq!(
+            calls,
+            [
+                ("openLoginItemSettings".into(), false),
+                ("setLoginItem".into(), true)
+            ]
+        );
+    }
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn collection_call_turn_releases_its_history_and_starts_the_transport() {
+    use super::modules::{exact_origin_modules_publish, exact_origin_modules_take};
+    unsafe extern "C" fn receive(
+        owner: *mut c_void,
+        ticket: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: bool,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        *owner.cast::<u64>() = ticket;
+    }
+    unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/calls/tests/ios");
+    let dir = tempfile::tempdir_in(&fixture).unwrap();
+    let entry = dir.path().join("app.contract");
+    let mut manifest = contract::Manifest::read(&fixture).unwrap().json;
+    manifest.as_object_mut().unwrap().remove("intents");
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::copy(fixture.join("history.contract"), &entry).unwrap();
+    std::fs::create_dir_all(dir.path().join("modules/transport/ios")).unwrap();
+    for file in [
+        "modules/transport/module.contract",
+        "modules/transport/ios/Transport.swift",
+    ] {
+        std::fs::copy(fixture.join(file), dir.path().join(file)).unwrap();
+    }
+    let contract::PortCompiled::Collection(app) = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "ios")
+        .unwrap()
+    else {
+        panic!("expected the history collection")
+    };
+    let (raw, _directory, wakes) = mounted_with_wakes(&app);
+    unsafe {
+        assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+        let mut ticket = 0u64;
+        let owner = std::ptr::addr_of_mut!(ticket).cast();
+        exact_origin_modules_take(raw, owner, false, receive, cancel);
+        assert_eq!(ticket, 0, "the first read has not reached the session");
+        while ticket == 0 {
+            wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+            (*raw.cast::<Presentation>()).pump();
+            exact_origin_modules_take(raw, owner, false, receive, cancel);
+        }
+        let sample =
+            br#"{"kind":"incoming","id":"1","displayName":"Office","video":false,"token":"","registration":""}"#;
+        let mut take = false;
+        assert!(exact_origin_modules_publish(
+            raw,
+            ticket,
+            sample.as_ptr(),
+            sample.len(),
+            &mut take
+        ));
+        assert!(take);
+        let reader = ticket;
+        exact_origin_modules_take(raw, owner, false, receive, cancel);
+        assert_ne!(ticket, reader);
+        let session = &mut *raw.cast::<Presentation>();
+        assert!(session.modules.pending.take_ordinary().is_empty());
+        assert_eq!(session.started.engine.0.unsaved(), 1);
+        assert_eq!(session.started.engine.0.turns(0).len(), 1);
+        exact_origin_view_free(raw);
+    }
+}
+
+#[cfg(all(exact_native, target_os = "ios"))]
+#[test]
+fn a_start_time_in_the_opening_origin_view() {
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    let source = CLOCK_FIXTURE
+        .replace(
+            "component App:",
+            "keyframes fade:\n  from opacity=0\n  to opacity=1\ncomponent App:",
+        )
+        .replace(
+            SAMPLE,
+            "      box animation=\"fade 1s linear both\" -exact-animation-start-time=250\n",
+        );
+    let (raw, _directory) = mounted(&clock_fixture(&source));
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let frame = exact_origin_view_take(raw).cast::<Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        let origin = exact_origin_view_clock_origin(raw);
+        exact_origin_view_free(raw);
+        assert_eq!((origin, frame.keyframe_anims[0].start), (now(), 250));
+    }
+}
+
+#[test]
+fn back_follows_a_push_waiting_for_the_same_run() {
+    let app = clock_fixture(
+        &CLOCK_FIXTURE
+            .replace(
+                "component App:",
+                "routes nav:\n  library \"/\"\n  detail \"/detail\"\ncomponent App:",
+            )
+            .replace(
+                "    sampled = performanceNow()",
+                "    sampled = performanceNow() + 42\n    nav = push(nav, path(\"detail\"))",
+            ),
+    );
+    let (raw, _directory) = mounted(&app);
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let frame = exact_origin_view_take(raw).cast::<Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        assert!(exact_origin_view_press(raw, &target(raw, &frame, "sample")));
+        assert!(exact_origin_view_back(raw));
+        assert!(exact_origin_view_run(raw));
+        assert_eq!(slot(raw, "sampled"), Some(Value::Number(42.)));
+        assert_eq!(
+            (&*raw.cast::<Presentation>())
+                .started
+                .engine
+                .0
+                .engine()
+                .url(),
+            "/"
+        );
+        exact_origin_view_free(raw);
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn collection_copy_names_the_mounted_picture_once() {
+    type Items = Vec<(bool, u32, u32)>;
+    extern "C" fn capture(
+        context: *mut c_void,
+        text: *const u8,
+        _: usize,
+        node: u32,
+        generation: u32,
+    ) {
+        unsafe { &mut *context.cast::<Items>() }.push((text.is_null(), node, generation));
+    }
+    let app = timed_view(
+        "  action copy:\n    copyText(\"Photo\")\n    copyImage(\"#photo\")\n",
+        "      button \"Copy\" press=copy testId=\"copy\"\n      column id=\"photo\" testId=\"photo\" width=40 height=40\n",
+    );
+    let (raw, _directory) = mounted(&app);
+    let mut items = Items::new();
+    let context = std::ptr::from_mut(&mut items).cast();
+    host_clock!(now, 0., 0.);
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
+        let photo = target(raw, &revision, "photo");
+        let copy = target(raw, &revision, "copy");
+        assert!(exact_origin_view_press(raw, &copy));
+        assert!(exact_origin_view_run(raw));
+        exact_origin_view_take_clipboard(raw, context, Some(capture));
+        exact_origin_view_take_clipboard(raw, context, Some(capture));
+        exact_origin_view_free(raw);
+        assert_eq!(items, [(false, 0, 0), (true, photo.node, photo.generation)]);
     }
 }

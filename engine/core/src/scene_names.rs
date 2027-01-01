@@ -1,5 +1,10 @@
 //! Lookup by the committed test identifier, with duplicate names in mount order.
-use crate::{directory::Directory, SlotId};
+use crate::SmallSort;
+use crate::{
+    directory::Directory,
+    scene_delta::{ReaderProjection, TextNode},
+    CoreFault, SlotId,
+};
 use alloc::{collections::BTreeMap, rc::Rc, string::String, sync::Arc, vec::Vec};
 
 #[derive(Clone)]
@@ -107,22 +112,22 @@ fn fingerprint(name: &str) -> u64 {
 impl Names {
     /// Mount a site, or record whether a mounted site shows text. A site mounted under
     /// another generation of the slot is refused.
-    pub fn show(&mut self, id: SlotId, text: bool) -> Result<(), crate::CoreFault> {
+    pub fn show(&mut self, id: SlotId, text: bool) -> Result<(), CoreFault> {
         match self.order.get_mut(id.slot.into()) {
             Some((site, _, shown)) if *site == id => *shown = text,
-            Some(_) => return Err(crate::CoreFault::StaleBase),
+            Some(_) => return Err(CoreFault::StaleBase),
             None => self.order.put(id.slot.into(), (id, None, text)),
         }
         Ok(())
     }
     /// Name a mounted site, or clear its name. The whole identity must match the site.
-    pub fn rename(&mut self, id: SlotId, name: Option<String>) -> Result<(), crate::CoreFault> {
+    pub fn rename(&mut self, id: SlotId, name: Option<String>) -> Result<(), CoreFault> {
         let (site, old, _) = self
             .order
             .get_mut(id.slot.into())
-            .ok_or(crate::CoreFault::StaleBase)?;
+            .ok_or(CoreFault::StaleBase)?;
         if *site != id {
-            return Err(crate::CoreFault::StaleBase);
+            return Err(CoreFault::StaleBase);
         }
         if old.as_deref() == name.as_deref() {
             return Ok(());
@@ -266,9 +271,14 @@ impl<T: Copy> NumberIndex<T> {
     }
 
     fn get(&self, key: u32) -> Option<T> {
+        Some(self.from(key)?[0].1)
+    }
+
+    /// The entry of a key and those after it in its page.
+    fn from(&self, key: u32) -> Option<&[(u32, T)]> {
         let entries = self.0.get(self.page(key))?;
         let i = Self::position(entries, key).ok()?;
-        Some(entries[i].1)
+        Some(&entries[i..])
     }
 
     fn insert(&mut self, key: u32, value: T) -> Option<T> {
@@ -336,6 +346,23 @@ struct ReusedNumbers {
     by_number: NumberIndex<SlotId>,
 }
 
+#[derive(Default, Clone, Debug, PartialEq)]
+struct ScrollOffsets {
+    /// The document offset and the offset last reported to a listener.
+    along: BTreeMap<SlotId, (f64, f64)>,
+    /// How far a test's drags moved each scroller along its other axis.
+    #[cfg(not(exact_core_product))]
+    across: BTreeMap<SlotId, f64>,
+}
+impl ScrollOffsets {
+    fn ids(&self) -> impl Iterator<Item = SlotId> + '_ {
+        let ids = self.along.keys();
+        #[cfg(not(exact_core_product))]
+        let ids = ids.chain(self.across.keys());
+        ids.copied()
+    }
+}
+
 /// Host numbers outlive an individual callback. Each mount takes its number from the slot
 /// allocator at mount time so lookups and publication order never alter replay identity. A
 /// publication records numbers on a staged copy and installs them only once the host
@@ -343,7 +370,7 @@ struct ReusedNumbers {
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct NodeNumbers {
     reused: Option<Arc<ReusedNumbers>>,
-    scroll_offsets: Option<Arc<BTreeMap<SlotId, f64>>>,
+    scroll_offsets: Option<Arc<ScrollOffsets>>,
 }
 impl NodeNumbers {
     fn rebound(&self, slot: u32) -> Option<(SlotId, u32)> {
@@ -351,23 +378,57 @@ impl NodeNumbers {
     }
     /// The last offset accepted through the host input boundary.
     pub fn scroll_offset(&self, id: SlotId) -> f64 {
-        self.reported_scroll_offset(id).max(0.)
+        self.scroll_offsets(id).0
     }
-    /// Preserve leading rubber-band movement for scroll listeners only.
-    pub fn reported_scroll_offset(&self, id: SlotId) -> f64 {
+    /// The document offset, and the listener's last offset, which alone includes
+    /// elastic travel before the start or past the end.
+    pub fn scroll_offsets(&self, id: SlotId) -> (f64, f64) {
         self.scroll_offsets
             .as_ref()
-            .and_then(|m| m.get(&id))
+            .and_then(|m| m.along.get(&id))
             .copied()
-            .unwrap_or(0.)
+            .unwrap_or_default()
+    }
+    pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
+        self.remember_offsets(id, offset, offset);
+    }
+    /// The offset along the axis that `scroll_offset` leaves out.
+    #[cfg(not(exact_core_product))]
+    pub fn crossed(&self, id: SlotId) -> f64 {
+        let offsets = self.scroll_offsets.as_ref();
+        offsets
+            .and_then(|m| m.across.get(&id))
+            .copied()
+            .unwrap_or_default()
+    }
+    #[cfg(not(exact_core_product))]
+    pub fn cross(&mut self, id: SlotId, offset: f64) {
+        let offsets = Arc::make_mut(self.scroll_offsets.get_or_insert_default());
+        offsets.across.insert(id, offset);
+    }
+    /// Whether this scroller has an offset along either axis.
+    #[cfg(not(exact_core_product))]
+    pub fn moved(&self, id: SlotId) -> bool {
+        self.scroll_offset(id) != 0. || self.crossed(id) != 0.
+    }
+    /// The scrollers with an offset along either axis.
+    #[cfg(not(exact_core_product))]
+    pub fn scrolled(&self) -> alloc::collections::BTreeSet<SlotId> {
+        self.scroll_offsets.iter().flat_map(|m| m.ids()).collect()
     }
     /// Geometry commits before an edge action and survives its refusal.
-    pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
-        if offset != 0. {
-            Arc::make_mut(self.scroll_offsets.get_or_insert_default()).insert(id, offset);
-        } else if let Some(offsets) = self.scroll_offsets.as_mut().filter(|m| m.contains_key(&id)) {
-            Arc::make_mut(offsets).remove(&id);
-            if offsets.is_empty() {
+    pub fn remember_offsets(&mut self, id: SlotId, offset: f64, reported: f64) {
+        if offset != 0. || reported != 0. {
+            Arc::make_mut(self.scroll_offsets.get_or_insert_default())
+                .along
+                .insert(id, (offset, reported));
+        } else if let Some(offsets) = self
+            .scroll_offsets
+            .as_mut()
+            .filter(|m| m.along.contains_key(&id))
+        {
+            Arc::make_mut(offsets).along.remove(&id);
+            if offsets.ids().next().is_none() {
                 self.scroll_offsets = None;
             }
         }
@@ -388,21 +449,25 @@ impl NodeNumbers {
         self.remember_offset(id, offset);
         Some((offset, max))
     }
-    fn existing(&self, id: SlotId) -> Result<Option<u32>, crate::CoreFault> {
+    fn existing(&self, id: SlotId) -> Result<Option<u32>, CoreFault> {
         let Some((held, existing)) = self.rebound(id.slot) else {
             return Ok(None);
         };
         if held == id {
             Ok(Some(existing))
         } else if held.generation > id.generation {
-            Err(crate::CoreFault::StaleSlot)
+            Err(CoreFault::StaleSlot)
         } else {
             Ok(None)
         }
     }
-    fn record(&mut self, id: SlotId, number: u32) -> Result<u32, crate::CoreFault> {
+    fn record(&mut self, id: SlotId, number: u32) -> Result<u32, CoreFault> {
         if id.generation == 0 {
             return Ok(id.slot + 1);
+        }
+        // A fixed text root cannot be removed, so its slot is never reused.
+        if cfg!(exact_text_root) {
+            return Err(CoreFault::InvalidPlan);
         }
         if let Some(existing) = self.existing(id)? {
             return Ok(existing);
@@ -418,12 +483,8 @@ impl NodeNumbers {
         }
         Ok(number)
     }
-    pub fn number(
-        &mut self,
-        reader: &crate::scene_delta::ReaderProjection,
-        id: SlotId,
-    ) -> Result<u32, crate::CoreFault> {
-        let number = reader.number(id).ok_or(crate::CoreFault::StaleSlot)?;
+    pub fn number(&mut self, reader: &ReaderProjection, id: SlotId) -> Result<u32, CoreFault> {
+        let number = reader.number(id).ok_or(CoreFault::StaleSlot)?;
         self.record(id, number)
     }
     /// The number already issued to `id`, without issuing one.
@@ -441,15 +502,31 @@ impl NodeNumbers {
         }
         self.reused.as_ref()?.by_number.get(number)
     }
+    /// [`Self::id`] for many numbers in turn. The rows of a mounted subtree have numbers
+    /// that follow each other, and such a number needs no search.
+    pub fn ids(&self) -> impl FnMut(u32) -> Option<SlotId> + '_ {
+        let mut next: &[(u32, SlotId)] = &[];
+        move |number| {
+            if number <= crate::slot::SLOT_LIMIT {
+                return self.id(number);
+            }
+            if next.first().is_none_or(|&(at, _)| at != number) {
+                next = self.reused.as_ref()?.by_number.from(number)?;
+            }
+            let (&(_, id), rest) = next.split_first()?;
+            next = rest;
+            Some(id)
+        }
+    }
     /// The number [`Self::number`] records for `id` after the numbers already `staged`,
     /// without mutating `self`: [`Self::install`] records the staged numbers once their
     /// revision is published, and a refused publication leaves the numbers as they were.
     pub fn stage(
         &self,
-        reader: &crate::scene_delta::ReaderProjection,
+        reader: &ReaderProjection,
         staged: &mut StagedNumbers,
         id: SlotId,
-    ) -> Result<u32, crate::CoreFault> {
+    ) -> Result<u32, CoreFault> {
         if id.generation == 0 {
             return Ok(id.slot + 1);
         }
@@ -459,13 +536,13 @@ impl NodeNumbers {
         if let Some(number) = self.existing(id)? {
             return Ok(number);
         }
-        let number = reader.number(id).ok_or(crate::CoreFault::StaleSlot)?;
+        let number = reader.number(id).ok_or(CoreFault::StaleSlot)?;
         staged.by_id.insert(id, number);
         staged.order.push((id, number));
         Ok(number)
     }
     /// Record the numbers [`Self::stage`] staged, in order.
-    pub fn install(&mut self, staged: StagedNumbers) -> Result<(), crate::CoreFault> {
+    pub fn install(&mut self, staged: StagedNumbers) -> Result<(), CoreFault> {
         for (id, number) in staged.order {
             let recorded = self.record(id, number)?;
             debug_assert_eq!(Some(&recorded), staged.by_id.get(&id));
@@ -473,8 +550,8 @@ impl NodeNumbers {
         Ok(())
     }
     /// Retire both number mappings and the scroll offset when a removal is installed.
-    pub fn retire(&mut self, number: u32) -> Result<SlotId, crate::CoreFault> {
-        let id = self.id(number).ok_or(crate::CoreFault::StaleSlot)?;
+    pub fn retire(&mut self, number: u32) -> Result<SlotId, CoreFault> {
+        let id = self.id(number).ok_or(CoreFault::StaleSlot)?;
         self.remember_offset(id, 0.);
         if id.generation != 0 {
             let reused = Arc::make_mut(self.reused.as_mut().expect("recorded host number"));
@@ -486,11 +563,7 @@ impl NodeNumbers {
         }
         Ok(id)
     }
-    pub fn resolve(
-        &self,
-        reader: &crate::scene_delta::ReaderProjection,
-        number: u32,
-    ) -> Option<SlotId> {
+    pub fn resolve(&self, reader: &ReaderProjection, number: u32) -> Option<SlotId> {
         reader.resolve(number)
     }
 }
@@ -520,16 +593,12 @@ pub struct HostRow {
     pub node: u32,
     pub generation: u32,
     pub children: Vec<u32>,
-    pub row: crate::scene_delta::TextNode,
+    pub row: TextNode,
     pub outlet: Option<u32>,
     pub key: Option<u64>,
 }
 impl HostRow {
-    pub fn update(
-        node: u32,
-        row: crate::scene_delta::TextNode,
-        children: Vec<u32>,
-    ) -> Result<Self, crate::CoreFault> {
+    pub fn update(node: u32, row: TextNode, children: Vec<u32>) -> Result<Self, CoreFault> {
         Ok(Self {
             node,
             generation: row.mount_generation,
@@ -542,12 +611,7 @@ impl HostRow {
 }
 impl NodeNumbers {
     /// Resolve a host input captured for a particular mounted generation.
-    pub fn target(
-        &self,
-        reader: &crate::scene_delta::ReaderProjection,
-        node: u32,
-        generation: u32,
-    ) -> Option<SlotId> {
+    pub fn target(&self, reader: &ReaderProjection, node: u32, generation: u32) -> Option<SlotId> {
         reader
             .with_resolved(node, |row| {
                 (row.mount_generation == generation).then_some(row.id)
@@ -556,9 +620,9 @@ impl NodeNumbers {
     }
     pub fn numbers(
         &mut self,
-        reader: &crate::scene_delta::ReaderProjection,
+        reader: &ReaderProjection,
         ids: impl IntoIterator<Item = SlotId>,
-    ) -> Result<Vec<u32>, crate::CoreFault> {
+    ) -> Result<Vec<u32>, CoreFault> {
         let iter = ids.into_iter();
         let mut out = Vec::with_capacity(iter.size_hint().0);
         for id in iter {
@@ -566,7 +630,7 @@ impl NodeNumbers {
         }
         Ok(out)
     }
-    fn prune_unmounted(&mut self, reader: &crate::scene_delta::ReaderProjection) {
+    fn prune_unmounted(&mut self, reader: &ReaderProjection) {
         let live = |id: SlotId| reader.current(id.slot) == Some(id);
         if let Some(reused) = &self.reused {
             let entries = || reused.rebound.0.iter().flat_map(|p| p.iter());
@@ -577,7 +641,7 @@ impl NodeNumbers {
                     by_number.push((number, id));
                 }
                 self.reused = (!rebound.is_empty()).then(|| {
-                    by_number.sort_unstable_by_key(|e| e.0);
+                    by_number.small_sort_by_key(|e| e.0);
                     Arc::new(ReusedNumbers {
                         rebound: NumberIndex::from_sorted(&rebound),
                         by_number: NumberIndex::from_sorted(&by_number),
@@ -588,36 +652,38 @@ impl NodeNumbers {
         if let Some(offsets) = self
             .scroll_offsets
             .as_mut()
-            .filter(|m| m.keys().any(|&id| !live(id)))
+            .filter(|m| m.ids().any(|id| !live(id)))
         {
             let map = Arc::make_mut(offsets);
-            map.retain(|&id, _| live(id));
-            if map.is_empty() {
+            map.along.retain(|&id, _| live(id));
+            #[cfg(not(exact_core_product))]
+            map.across.retain(|&id, _| live(id));
+            if map.ids().next().is_none() {
                 self.scroll_offsets = None;
             }
         }
     }
     pub fn walk<'a>(
         &'a mut self,
-        reader: &'a crate::scene_delta::ReaderProjection,
+        reader: &'a ReaderProjection,
         roots: &[SlotId],
         navigation: bool,
-    ) -> impl Iterator<Item = Result<HostRow, crate::CoreFault>> + 'a {
+    ) -> impl Iterator<Item = Result<HostRow, CoreFault>> + 'a {
         use crate::scene_delta::StringProperty;
-        self.prune_unmounted(reader);
-        let (mut outlets, mut last_parent) = (BTreeMap::new(), None::<(SlotId, u32)>);
+        if !cfg!(exact_text_root) {
+            self.prune_unmounted(reader);
+        }
+        let mut outlets = Vec::new();
         reader.map_preorder(roots, move |row, child_ids| {
             let node = self.record(row.id, row.number)?;
             let (mut outlet, mut key) = (None, None);
             if navigation {
-                outlet = row.layout.and_then(|l| l.parent).and_then(|p| {
-                    let out = match last_parent {
-                        Some((c, o)) if c == p => o,
-                        _ => *outlets.get(&p)?,
-                    };
-                    last_parent = Some((p, out));
-                    Some(out)
-                });
+                // Preorder returns to an ancestor or starts a new root.
+                let parent = row.layout.and_then(|layout| layout.parent);
+                while outlets.last().is_some_and(|&(id, _)| Some(id) != parent) {
+                    outlets.pop();
+                }
+                outlet = outlets.last().map(|&(_, outlet)| outlet);
                 key = row
                     .properties
                     .with_string(StringProperty::NavigationKey, |s| s.parse().ok())
@@ -629,8 +695,7 @@ impl NodeNumbers {
                         .map(|_| node)
                         .or(outlet)
                     {
-                        last_parent = Some((row.id, below));
-                        outlets.insert(row.id, below);
+                        outlets.push((row.id, below));
                     }
                 }
             }
@@ -649,16 +714,19 @@ impl NodeNumbers {
 pub mod navigation;
 
 const PUBLISHED_PAGE: usize = 64;
-const PUBLISHED_EMPTY: u32 = u32::MAX;
+
+/// The published row of a slot: its generation and its index among the items.
+type Published = (u32, u32);
+const UNPUBLISHED: Published = (0, u32::MAX);
 
 /// Where each published row is among the published items. A host frame is in its parent's
 /// space, so a row is published again only when its own record changes.
 #[derive(Default, Clone)]
 pub struct PublishedRows {
-    /// Dense paged item indices for `generation == 0` slots (`PUBLISHED_EMPTY` = absent).
-    initial: Vec<Option<Rc<[u32; PUBLISHED_PAGE]>>>,
-    /// Sparse fallback for reused slots (`generation > 0`).
-    reused: Directory<u32>,
+    /// One row for each slot, in dense pages. A list that scrolls moves the rows of reused slots.
+    pages: Vec<Option<Rc<[Published; PUBLISHED_PAGE]>>>,
+    /// Another generation of a slot, while both are published.
+    beside: Directory<u32>,
 }
 impl PublishedRows {
     fn address(slot: u32) -> (usize, usize) {
@@ -669,101 +737,87 @@ impl PublishedRows {
     }
     pub fn insert(&mut self, id: SlotId, index: usize) {
         let index = u32::try_from(index).expect("published row index fits in u32");
-        debug_assert_ne!(index, PUBLISHED_EMPTY);
-        if id.generation == 0 {
-            let (p, i) = Self::address(id.slot);
-            if p >= self.initial.len() {
-                self.initial.resize(p + 1, None);
-            }
-            let page =
-                self.initial[p].get_or_insert_with(|| Rc::new([PUBLISHED_EMPTY; PUBLISHED_PAGE]));
-            Rc::make_mut(page)[i] = index;
-        } else {
-            self.reused.put(id.bits(), index);
+        let (p, i) = Self::address(id.slot);
+        if p >= self.pages.len() {
+            self.pages.resize(p + 1, None);
         }
+        let page = self.pages[p].get_or_insert_with(|| Rc::new([UNPUBLISHED; PUBLISHED_PAGE]));
+        if page[i] != UNPUBLISHED && page[i].0 != id.generation {
+            self.beside.put(id.bits(), index);
+        } else {
+            Rc::make_mut(page)[i] = (id.generation, index);
+            self.beside.remove(id.bits());
+        }
+    }
+    /// The index of a row that its slot's page holds.
+    #[inline]
+    fn paged(&self, id: SlotId) -> Option<u32> {
+        let (p, i) = Self::address(id.slot);
+        let row = self.pages.get(p)?.as_ref()?[i];
+        (row.0 == id.generation && row != UNPUBLISHED).then_some(row.1)
     }
     /// Where the row is among the published items.
     #[inline]
     pub fn index(&self, id: SlotId) -> Option<usize> {
-        if id.generation == 0 {
-            let (p, i) = Self::address(id.slot);
-            let value = self.initial.get(p)?.as_ref()?[i];
-            (value != PUBLISHED_EMPTY).then_some(value as usize)
-        } else {
-            self.reused.get(id.bits()).map(|&i| i as usize)
-        }
+        let index = self.paged(id);
+        index
+            .or_else(|| self.beside.get(id.bits()).copied())
+            .map(|i| i as usize)
     }
     /// Move a published row to `index`; returns whether it was elsewhere.
     #[inline]
     pub fn place(&mut self, id: SlotId, index: usize) -> bool {
         let index = u32::try_from(index).expect("published row index fits in u32");
-        debug_assert_ne!(index, PUBLISHED_EMPTY);
-        if id.generation == 0 {
+        let Some(current) = self.paged(id) else {
+            return (self.beside.get_mut(id.bits()))
+                .is_some_and(|at| core::mem::replace(at, index) != index);
+        };
+        if current != index {
             let (p, i) = Self::address(id.slot);
-            let Some(slot_page) = self.initial.get_mut(p).and_then(Option::as_mut) else {
-                return false;
-            };
-            let current = slot_page[i];
-            if current == PUBLISHED_EMPTY || current == index {
-                return false;
-            }
-            Rc::make_mut(slot_page)[i] = index;
-            true
-        } else {
-            self.reused
-                .get_mut(id.bits())
-                .is_some_and(|at| core::mem::replace(at, index) != index)
+            let page = self.pages[p].as_mut().expect("a paged row");
+            Rc::make_mut(page)[i] = (id.generation, index);
         }
+        current != index
     }
     /// Every published row, by slot, with its place. For a check that compares the whole
     /// index, surplus rows included.
     #[doc(hidden)]
     pub fn image(&self) -> Vec<(u64, usize)> {
         let mut rows = Vec::new();
-        for (p, page) in self.initial.iter().enumerate() {
-            let Some(page) = page else { continue };
-            let base = (p * PUBLISHED_PAGE) as u64;
-            for (i, &at) in page.iter().enumerate() {
-                if at != PUBLISHED_EMPTY {
-                    rows.push((base + i as u64, at as usize));
+        for (p, page) in self.pages.iter().enumerate() {
+            for (i, &row) in page.iter().flat_map(|page| page.iter().enumerate()) {
+                if row != UNPUBLISHED {
+                    let (slot, generation) = ((p * PUBLISHED_PAGE + i) as u32, row.0);
+                    rows.push((SlotId { slot, generation }.bits(), row.1 as usize));
                 }
             }
         }
-        rows.extend(self.reused.iter().map(|(k, &i)| (k, i as usize)));
-        rows.sort_unstable();
+        rows.extend(self.beside.iter().map(|(k, &i)| (k, i as usize)));
+        rows.small_sort();
         rows
     }
     /// Forget a row no longer published.
     #[inline]
     pub fn remove(&mut self, id: SlotId) {
-        if id.generation == 0 {
-            let (p, i) = Self::address(id.slot);
-            let Some(slot_page) = self.initial.get_mut(p).and_then(Option::as_mut) else {
-                return;
-            };
-            if slot_page[i] == PUBLISHED_EMPTY {
-                return;
+        if self.paged(id).is_none() {
+            self.beside.remove(id.bits());
+            return;
+        }
+        let (p, i) = Self::address(id.slot);
+        let page = Rc::make_mut(self.pages[p].as_mut().expect("a paged row"));
+        page[i] = UNPUBLISHED;
+        if page.iter().all(|&row| row == UNPUBLISHED) {
+            self.pages[p] = None;
+            while self.pages.last().is_some_and(Option::is_none) {
+                self.pages.pop();
             }
-            let page = Rc::make_mut(slot_page);
-            page[i] = PUBLISHED_EMPTY;
-            if page.iter().all(|&v| v == PUBLISHED_EMPTY) {
-                self.initial[p] = None;
-                while self.initial.last().is_some_and(Option::is_none) {
-                    self.initial.pop();
-                }
-                shrink_vec(&mut self.initial);
-            }
-        } else {
-            self.reused.remove(id.bits());
+            shrink_vec(&mut self.pages);
         }
     }
     /// Each updated row with its place.
-    pub fn changes(
-        &self,
-        updates: Vec<crate::scene_delta::TextNode>,
-    ) -> Result<Vec<(usize, crate::scene_delta::TextNode)>, crate::CoreFault> {
+    pub fn changes(&self, updates: Vec<TextNode>) -> Result<Vec<(usize, TextNode)>, CoreFault> {
         (updates.into_iter())
-            .map(|row| Ok((self.index(row.id).ok_or(crate::CoreFault::StaleSlot)?, row)))
+            .map(|row| Ok((self.index(row.id).ok_or(CoreFault::StaleSlot)?, row)))
             .collect()
     }
 }

@@ -1,19 +1,53 @@
 //! The signed product and the decisions returned by its build.
 use super::*;
+use exact_apple_stamp::plist::Entitlements;
 use exact_session_host::{BuildInput, BuildRecord};
 
-pub(super) fn check_extensions(manifest: &serde_json::Value) -> Result<()> {
-    let (key, kind) = if manifest.pointer("/widgets/0").is_some() {
-        ("widgets", "WidgetKit")
-    } else if manifest.get("share_target").is_some() {
-        ("share_target", "share")
-    } else {
-        return Ok(());
-    };
-    Err(Failure::check(format!(
-        "The iOS builder cannot package a {kind} extension (.appex). \
-         Remove `{key}` from app.json to build the app alone."
-    )))
+pub(super) fn check_extensions(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    shares: bool,
+) -> Result<()> {
+    widgets::own::check(app_dir, manifest)?;
+    widgets::declared::entries(app_dir, manifest)?;
+    share_target::check(&manifest.json, plan, shares).map_err(Failure::check)
+}
+
+pub(super) fn development_sites(
+    map: &contract::SourceMap,
+    bytes: &[u8],
+    origin: Option<&origin::Origin>,
+) -> Result<Vec<u8>> {
+    match origin {
+        Some(origin) => origin_development_sites(map, &origin.envelope),
+        None => Ok(map.development_table(bytes, map.compiled_app_root())?),
+    }
+}
+
+/// Opening a collection adds the slot that holds the visible rows. Both
+/// Apple hosts check the source table against that running plan.
+pub fn origin_development_sites(map: &contract::SourceMap, envelope: &[u8]) -> Result<Vec<u8>> {
+    let running = exact_engine_origin::Collecting::running_plan(envelope)?;
+    Ok(map.development_table(&running.encode(), map.compiled_app_root())?)
+}
+
+/// Writes the tables with which a development session finds the source of an element.
+pub(super) fn stage_tables(
+    bundle: &Path,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    bytes: &[u8],
+    origin: Option<&origin::Origin>,
+    resident: bool,
+) -> Result<()> {
+    let sites = development_sites(map, bytes, origin)?;
+    fs::write(bundle.join("hello.sites"), sites)?;
+    if resident {
+        let selections = map.selection_table(bytes, app_dir)?;
+        fs::write(bundle.join("hello.selections"), selections)?;
+    }
+    Ok(())
 }
 
 /// Resolve the ID before linking because the Simulator reads its Keychain
@@ -24,9 +58,14 @@ pub(super) fn manifest_id(
     options: Options,
 ) -> Result<Option<String>> {
     let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
-    let declared = bundle.or(manifest.json["app"]["id"].as_str());
+    let declared = exact_apple_stamp::plist::declared_bundle_id(manifest);
     let id = match (action, declared) {
-        (BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp, Some(id)) => id,
+        (_, Some(id)) if action.uses_app_id() => id,
+        (BuildAction::SignPath { .. }, None) => {
+            return Err(Failure::check(
+                "Set app.id to sign the app and its extensions.",
+            ));
+        }
         (BuildAction::LinkSimulatorApp, None) => {
             return Err(Failure::check(
                 "--manifest-id requires an explicit app.id in app.json",
@@ -40,8 +79,6 @@ pub(super) fn manifest_id(
     };
     exact_apple_stamp::plist::validate_bundle_id(id)
         .map_err(|error| Failure::check(error.message))?;
-    reject_if!(id.contains('_') =>
-        Failure::check("use only letters, digits, periods and hyphens in the iOS bundle identifier"));
     Ok(Some(id.to_owned()))
 }
 
@@ -76,15 +113,15 @@ pub(super) fn add_launch_sources(
     if options.reference {
         let hooks = swift_hooks::launch_hooks(false, false, false, false, options.simulator)
             .replace(swift_hooks::OPEN_APP_SESSION, "");
-        fs::write(out.join("Links.swift"), hooks).map_err(|e| e.to_string())?;
+        fs::write(out.join("Links.swift"), hooks)?;
         sources.push(out.join("Links.swift"));
     }
     if launch_marks {
         sources.push(root().join("apple/development/LaunchObservation.swift"));
     }
     if let Some(audit) = audit_launch {
-        reject_if!(!options.simulator || !launch_marks =>
-            "a launch audit requires a simulator development app with transport");
+        reject_if!(!launch_marks =>
+            "a launch audit requires a development app with transport");
         sources.push(audit.to_path_buf());
     }
     Ok(())
@@ -121,13 +158,24 @@ pub(super) struct Output<'a> {
 
 impl<'a> Output<'a> {
     pub(super) fn claim(path: &'a Path) -> Result<Self> {
-        fs::create_dir_all(path).map_err(|e| e.to_string())?;
-        let lock = fs::File::open(path).map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|e| {
-            format!("resident output {} is unavailable: {e}; wait for its owning session or use another output directory", path.display())
+        fs::create_dir_all(path)?;
+        let lock = fs::File::open(path)?;
+        lock.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => format!("another build or development session of this app{} holds {}. Wait until it ends, or stop it, and run this again", holder(path).unwrap_or_default(), path.display()),
+            fs::TryLockError::Error(e) => format!("cannot lock {}: {e}", path.display()),
         })?;
         Ok(Self { path, lock })
     }
+}
+
+/// The other process that keeps `folder` open, as ` (process 42)`. A shell whose directory it is
+/// does not count.
+fn holder(folder: &Path) -> Option<String> {
+    let mut lsof = std::process::Command::new("/usr/sbin/lsof");
+    let own = format!("^{}", std::process::id());
+    lsof.args(["-ta", "-d", "^cwd", "-p", &own]).arg(folder);
+    let found = String::from_utf8(lsof.output().ok()?.stdout).ok()?;
+    Some(format!(" (process {})", found.lines().next()?))
 }
 
 impl std::ops::Deref for Publication {
@@ -186,6 +234,7 @@ impl Publication {
             || Output::claim(out),
             source,
             &self.data_app,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             Some(prebuilt::Edit {
                 previous: self,
@@ -196,18 +245,7 @@ impl Publication {
     }
 }
 
-/// Whether `plan` uses multi-window routing (`route_windows`, `openWindow`, `link window=`,
-/// or `target="_blank"`), gating `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
-pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
-    return_if!(!plan.route_windows.is_empty() => true);
-    return_if!(plan.router.is_some()
-        && (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "openWindow") =>
-        true);
-    let target_prop = exact_schema::PropId::Target as u16;
-    plan.bindings
-        .iter()
-        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == target_prop)
-}
+pub(super) use exact_apple_stamp::plist::supports_multiple_scenes;
 
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
 /// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
@@ -239,7 +277,7 @@ pub(super) fn app_url_scheme(identifier: &str) -> String {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct ProductNames {
     pub product: String,
     pub module: String,
@@ -247,7 +285,7 @@ pub(super) struct ProductNames {
 }
 
 impl ProductNames {
-    /// Derive `PRODUCT_NAME`, NFC Unicode XID Swift module name, and optional
+    /// Derive `PRODUCT_NAME`, the Swift module name, and optional
     /// `CFBundleDisplayName` for a linked Apple app. App-independent shared hosts
     /// (resident, `dev-device`, module-host, and reference builds) keep `"Hello"` and
     /// `"ExactHello"`.
@@ -266,11 +304,10 @@ impl ProductNames {
         let (display_key, declared) = exact_apple_stamp::plist::manifest_display_entry(manifest);
         exact_apple_stamp::plist::validate_plist_xml_string(display_key, declared)
             .map_err(crate::Failure::check)?;
-        let module = exact_apple_stamp::plist::product_module_name(&product);
         let display_name = (declared != product).then(|| declared.to_owned());
         Ok(Self {
             product,
-            module,
+            module: exact_apple_stamp::plist::APP_MODULE.into(),
             display_name,
         })
     }
@@ -317,7 +354,6 @@ impl ProductNames {
 pub(super) fn plist_options(
     identifier: &str,
     name: &str,
-    images: bool,
     high_refresh: bool,
     multiple_scenes: bool,
     app_fonts: Vec<String>,
@@ -325,18 +361,21 @@ pub(super) fn plist_options(
 ) -> Result<exact_apple_stamp::plist::PlistOptions> {
     let mut opts = exact_apple_stamp::plist::PlistOptions::minimal(identifier, name);
     opts.url_schemes = vec![app_url_scheme(identifier), "exact3".into()];
-    opts.allows_local_networking = images;
     opts.high_refresh = high_refresh;
     opts.multiple_scenes = multiple_scenes;
     opts.app_fonts = app_fonts;
-    opts.with_app_preferences(manifest)
-        .with_url_schemes(manifest)
-        .with_open_url_schemes(manifest)
-        .with_background_tasks(manifest)
-        .map_err(|e| e.to_string().into())
+    opts.with_manifest(manifest)
+        .map_err(|error| Failure::check(error.message))
 }
 
-pub(super) fn worlds(
+/// The rows of the world table: a package for each of `worlds`, a type for each of `surfaces`.
+pub fn worlds(manifest: &serde_json::Value) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut rows = world_packages(manifest)?;
+    contract::surfaces::declare(manifest, &mut rows)?;
+    Ok(rows)
+}
+
+fn world_packages(
     manifest: &serde_json::Value,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let mut out = std::collections::BTreeMap::new();
@@ -381,14 +420,153 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
     }
     for path in [
         product.bundle.join("hello.plan"),
-        product.bundle.with_file_name("entitlements.plist"),
         product.bundle.with_file_name(delivery::EXPRESSION_RECORD),
     ] {
         if path.exists() {
             outcome.artifacts.push(artifact(&path)?);
         }
     }
+    signing_artifacts(&mut outcome, product)?;
     Ok(outcome)
+}
+
+/// The app's entitlements, its manifest, and whether its share extension reads kept secrets.
+pub(super) type DeviceSigning<'a> = (Entitlements, &'a contract::Manifest, bool);
+
+type Extension = (
+    PathBuf,
+    &'static str,
+    fn(&Entitlements, &contract::Manifest) -> Entitlements,
+);
+
+/// The nested bundles that need a profile and entitlements of their own.
+fn extensions(bundle: &Path) -> [Extension; 4] {
+    [
+        (
+            share_target::EXTENSION.into(),
+            "share-entitlements.plist",
+            Entitlements::share_extension,
+        ),
+        (
+            widgets::EXTENSION.into(),
+            exact_apple_stamp::stamp::WIDGET_ENTITLEMENTS,
+            Entitlements::widget_extension,
+        ),
+        (
+            watch::path(bundle).join(widgets::EXTENSION),
+            "watch-widget-entitlements.plist",
+            Entitlements::watch_widget_extension,
+        ),
+        (
+            watch::path(bundle),
+            "watch-entitlements.plist",
+            Entitlements::watch_app,
+        ),
+    ]
+}
+
+/// Only declarations selected for this link can authorize nested code.
+pub(super) fn declared_extensions(
+    app: &Entitlements,
+    manifest: &contract::Manifest,
+    share_reads_secrets: bool,
+    compiled: &[super::extensions::Compiled],
+    sdk: exact_apple_stamp::SdkTarget,
+) -> crate::sign::Extensions {
+    use crate::sign::Extension;
+    let mut extensions = BTreeMap::new();
+    let mut generated = |path: &str, entitlements| {
+        let executable = Path::new(path)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        extensions.insert(
+            path.into(),
+            Extension {
+                executable,
+                entitlements,
+            },
+        );
+    };
+    if manifest.json.get("share_target").is_some() {
+        let mut share = app.share_extension(manifest);
+        if share_reads_secrets {
+            share.read_keychain_of(app);
+        }
+        generated(share_target::EXTENSION, share);
+    }
+    if super::actor::has_widget_bundle(manifest) {
+        generated(widgets::EXTENSION, app.widget_extension(manifest));
+    }
+    for product in compiled {
+        let entitlements = app.compiled_extension(manifest, &product.id, sdk);
+        extensions.insert(
+            product.path.clone(),
+            Extension {
+                executable: product.executable.clone(),
+                entitlements,
+            },
+        );
+    }
+    extensions
+}
+
+pub(super) fn signing_inputs(
+    bundle: &Path,
+    app: &Entitlements,
+    manifest: &contract::Manifest,
+    share_reads_secrets: bool,
+    staged: &extensions::Staged,
+) -> Result<BTreeMap<PathBuf, Entitlements>> {
+    let mut inputs = BTreeMap::new();
+    for (path, product) in staged {
+        inputs.insert(
+            path.clone(),
+            app.compiled_extension(manifest, &product.id, exact_apple_stamp::SdkTarget::Device),
+        );
+    }
+    for (path, name, derive) in extensions(bundle) {
+        let file = bundle.with_file_name(name);
+        if !inputs.contains_key(&path) && bundle.join(&path).is_dir() {
+            let mut extension = derive(app, manifest);
+            if path == watch::path(bundle) {
+                watch::sign_modules(&bundle.join(&path), &mut extension)?;
+            }
+            if share_reads_secrets && path == Path::new(share_target::EXTENSION) {
+                extension.read_keychain_of(app);
+            }
+            fs::write(file, extension.plist(false))?;
+            inputs.insert(path, extension);
+        } else if file.try_exists()? {
+            fs::remove_file(file)?;
+        }
+    }
+    Ok(inputs)
+}
+
+pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Result<()> {
+    let app = product.bundle.with_file_name("entitlements.plist");
+    if app.exists() {
+        outcome.artifacts.push(artifact(&app)?);
+        for (path, name, _) in extensions(&product.bundle) {
+            if product.bundle.join(path).is_dir() && app.with_file_name(name).is_file() {
+                outcome.artifacts.push(artifact(&app.with_file_name(name))?);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes the drawings, or removes those of an earlier build into the same bundle.
+pub(super) fn stage_vectors(bundle: &Path, vectors: Option<&[u8]>) -> Result<()> {
+    let file = bundle.join(exact_delivery::VECTORS);
+    match vectors {
+        Some(bytes) => fs::write(&file, bytes)?,
+        None if file.exists() => fs::remove_file(&file)?,
+        None => {}
+    }
+    Ok(())
 }
 
 pub(super) fn stage_font_stacks(bundle: &Path, plan: &exact_plan::Plan) -> Result<()> {
@@ -397,7 +575,71 @@ pub(super) fn stage_font_stacks(bundle: &Path, plan: &exact_plan::Plan) -> Resul
         let _ = fs::remove_file(&stacks_file);
     }
     if let Some(stacks_json) = exact_apple_stamp::plist::serialize_custom_font_stacks(plan) {
-        fs::write(&stacks_file, stacks_json).map_err(|e| e.to_string())?;
+        fs::write(&stacks_file, stacks_json)?;
+    }
+    Ok(())
+}
+
+pub(super) fn extension_info(
+    opts: &exact_apple_stamp::plist::PlistOptions,
+    name: &str,
+    suffix: &str,
+    extension: serde_json::Value,
+    simulator: bool,
+) -> serde_json::Value {
+    let mut info = serde_json::json!({
+        "CFBundleIdentifier": format!("{}.{suffix}", opts.bundle_id),
+        "CFBundleName": name,
+        "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
+        "CFBundlePackageType": "XPC!",
+        "CFBundleExecutable": name,
+        "CFBundleShortVersionString": opts.short_version,
+        "CFBundleVersion": opts.build_version,
+        "MinimumOSVersion": opts.minimum_os,
+        "UIDeviceFamily": opts.device_family,
+        "NSExtension": extension
+    });
+    if !simulator {
+        info["UIRequiredDeviceCapabilities"] = serde_json::json!(["arm64"]);
+    }
+    declare_languages(&mut info, opts);
+    info
+}
+
+/// An extension or a watch app has a bundle of its own, with the languages of the app.
+pub(super) fn declare_languages(
+    info: &mut serde_json::Value,
+    opts: &exact_apple_stamp::plist::PlistOptions,
+) {
+    if let Some(info) = info.as_object_mut() {
+        info.extend(exact_apple_stamp::plist::language_keys(&opts.languages));
+    }
+}
+
+pub(super) fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn prepare_extension(bundle: &Path, info: &serde_json::Value) -> Result<()> {
+    fs::create_dir_all(bundle)?;
+    let plist = bundle.join("Info.plist");
+    write_pretty(&plist, info)?;
+    run(
+        "/usr/bin/plutil",
+        &strings(&["-convert", "binary1", &plist.display().to_string()]),
+    )?;
+    Ok(())
+}
+
+pub(super) fn finish_extension(bundle: &Path, executable: &Path, simulator: bool) -> Result<()> {
+    run(
+        "xcrun",
+        &strings(&["strip", &executable.display().to_string()]),
+    )?;
+    if simulator {
+        sign_simulator(bundle)?;
     }
     Ok(())
 }
@@ -421,7 +663,7 @@ pub(super) fn measure_product(
     executable: PathBuf,
     identifier: String,
 ) -> Result<Product> {
-    let executable_bytes = fs::metadata(&executable).map_err(|e| e.to_string())?.len();
+    let executable_bytes = fs::metadata(&executable)?.len();
     let ledger = ledger::of_bundle(&out.join("link.map"), &bundle, &executable)?;
     let bundle_bytes = directory_bytes(&bundle)?;
     Ok(Product {
@@ -439,7 +681,8 @@ pub(super) fn record_product(
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
-    device: Option<exact_apple_stamp::plist::Entitlements>,
+    device: Option<DeviceSigning<'_>>,
+    staged: &extensions::Staged,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
     let mut product = measure_product(out, bundle, executable, identifier)?;
@@ -456,29 +699,39 @@ pub(super) fn record_product(
         product.bundle_bytes);
     let mut receipt = serde_json::to_value(&product).unwrap();
     receipt["signed"] = device.is_none().into();
-    if let Some(entitlements) = device {
+    if !staged.is_empty() {
+        receipt["extension_products"] = serde_json::to_value(staged)?;
+    }
+    if let Some((entitlements, manifest, share_reads_secrets)) = device {
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
-        fs::write(out.join("entitlements.plist"), entitlements.plist(false))
-            .map_err(|e| e.to_string())?;
+        fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
+        let extensions = signing_inputs(
+            &product.bundle,
+            &entitlements,
+            manifest,
+            share_reads_secrets,
+            staged,
+        )?;
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
+            extensions,
             entitlements,
             nested_code,
         })
         .unwrap();
     }
-    fs::write(record, serde_json::to_vec_pretty(&receipt).unwrap()).map_err(|e| e.to_string())?;
+    fs::write(record, serde_json::to_vec_pretty(&receipt).unwrap())?;
     Ok(product)
 }
 
 fn directory_bytes(path: &Path) -> Result<u64> {
     let mut bytes = 0;
-    for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
         bytes += if entry.path().is_dir() {
             directory_bytes(&entry.path())?
         } else {
-            entry.metadata().map_err(|e| e.to_string())?.len()
+            entry.metadata()?.len()
         };
     }
     Ok(bytes)
@@ -506,26 +759,7 @@ fn scan_executable_markers(binary: &[u8]) -> [bool; 5] {
         b"org.exact.skeleton",
         b"exact-launch-mark",
     ];
-    let mut found = [false; 5];
-    let mut remaining = 5u8;
-    for (i, &b) in binary.iter().enumerate() {
-        let check: &[usize] = match b {
-            b'-' => &[0],
-            b'o' => &[1, 3],
-            b'a' => &[2],
-            b'e' => &[4],
-            _ => continue,
-        };
-        let tail = &binary[i..];
-        for &slot in check {
-            if !found[slot] && tail.starts_with(NEEDLES[slot]) {
-                found[slot] = true;
-                remaining -= 1;
-                return_if!(remaining == 0 => found);
-            }
-        }
-    }
-    found
+    NEEDLES.map(|marker| memchr::memmem::find(binary, marker).is_some())
 }
 
 pub(super) fn verify_executable_markers(
@@ -566,7 +800,7 @@ pub(super) fn verify_executable_markers(
         ),
         (
             "sceneDidBecomeActive",
-            index.has_root("sceneDidBecomeActive"),
+            expect.development && index.has_root("sceneDidBecomeActive"),
             expect.development,
         ),
         ("org.exact.skeleton", has_skeleton, expect.observed),
@@ -600,34 +834,82 @@ pub(super) fn check_executable_markers(
     Ok(())
 }
 
-/// Recreate the bundle to drop removed providers and all standalone icons
-/// from the previous catalog, including sizes the new build no longer uses.
+/// Removed resources can leave arbitrary paths in the previous bundle.
 pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     reject_if!(bundle.is_symlink() => "product bundle cannot be a symlink");
-    if bundle.join("ExactModules.json").is_file()
-        || bundle.join("Frameworks").is_dir()
-        || bundle.join("Assets.car").is_file()
-    {
-        fs::remove_dir_all(bundle).map_err(|e| e.to_string())?;
+    if bundle.is_dir() {
+        fs::remove_dir_all(bundle)?;
     }
-    fs::create_dir_all(bundle).map_err(|e| e.to_string())?;
+    fs::create_dir_all(bundle)?;
     Ok(())
 }
 
-/// Strip the linked executable, write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+pub(super) enum Signing<'a> {
+    Simulator,
+    External(DeviceSigning<'a>),
+    Development(Box<exact_apple_stamp::stamp::SignBundle>),
+}
+
+/// Sign only after stripping and writing the final Info.plist. Measure the signed product.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_bundle(
     out: &Path,
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
     plist: &str,
-    device: Option<exact_apple_stamp::plist::Entitlements>,
+    signing: Signing<'_>,
+    staged: &extensions::Staged,
+    exported_hooks: &[String],
+    app_code: Option<&app_code::Build<'_>>,
 ) -> Result<Product> {
-    crate::run("xcrun", &["strip".into(), executable.display().to_string()])?;
-    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
-    if device.is_none() {
-        native_views::sign_frameworks(&bundle, "-", false)?;
-        sign_simulator(&bundle)?;
-    }
-    record_product(out, bundle, executable, identifier, device)
+    let exe = executable.display().to_string();
+    // Bare `strip` removes global exports from an executable's dyld export trie.
+    let strip = if exported_hooks.is_empty() {
+        strings(&["strip", &exe])
+    } else {
+        strings(&["strip", "-S", "-x", &exe])
+    };
+    crate::run("xcrun", &strip)?;
+    verify_stripped_exports(&executable, exported_hooks)?;
+    fs::write(bundle.join("Info.plist"), plist)?;
+    let device = match signing {
+        Signing::External(inputs) => Some(inputs),
+        Signing::Development(sign) => {
+            let name = executable
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("missing app executable")?;
+            sign(&bundle, name).map_err(actor::signing_error)?;
+            None
+        }
+        Signing::Simulator => {
+            native_views::sign_frameworks(&bundle, "-", false)?;
+            sign_simulator(&bundle)?;
+            if let Some(code) = app_code {
+                code.bundle(&bundle).map_err(Failure::check)?;
+            }
+            None
+        }
+    };
+    record_product(out, bundle, executable, identifier, device, staged)
+}
+
+/// Confirm every exported provider C hook remains dynamically exported in the stripped
+/// Mach-O executable (`dyld_info -exports`) so `dlsym` can resolve it at runtime.
+pub(super) fn verify_stripped_exports(executable: &Path, expected: &[String]) -> Result<()> {
+    return_if!(expected.is_empty() => Ok(()));
+    let exe = executable.display().to_string();
+    let report = crate::run("xcrun", &strings(&["dyld_info", "-exports", &exe]))?;
+    let missing: Vec<_> = expected
+        .iter()
+        .filter(|sym| {
+            !report
+                .lines()
+                .any(|line| line.split_whitespace().next_back() == Some(sym))
+        })
+        .collect();
+    reject_if!(!missing.is_empty() =>
+        "stripped iOS executable lost exported provider hooks {missing:?}; preserve exports through stripping");
+    Ok(())
 }

@@ -1,4 +1,4 @@
-use super::{font, host, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
+use super::{font, host, present, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
 
 #[test]
 fn optional_display_reflows_the_panel_on_show_and_hide() {
@@ -22,6 +22,56 @@ fn optional_display_reflows_the_panel_on_show_and_hide() {
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         assert_eq!(check(&mut engine, y, label), buttons);
+    }
+}
+
+#[test]
+fn a_list_row_keeps_the_margins_of_its_description() {
+    for list in ["", "virtualized=true height=400 estimated-item-height=40"] {
+        let input = format!(
+            r#"component App:
+  state entries = [1, 2]
+  action more:
+    entries = [3, 1, 2]
+  view:
+    view:
+      list listStyle="none" width=200 {list}:
+        for entry in entries key=entry:
+          column:
+            dl:
+              dt:
+                text `${{entry}}` height=16
+              dd:
+                text "24 h" height=16
+      button "More" press=more
+"#
+        );
+        let plan = contract::compile(&input).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for rows in [2, 3] {
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let list = scene.item(root.children[0]).unwrap();
+            assert_eq!(list.children.len(), rows);
+            for (index, &row) in list.children.iter().enumerate() {
+                let row = scene.item(row).unwrap();
+                assert_eq!((row.node.y, row.node.height), (64. * index as f32, 64.));
+                // The list wraps each row in an item.
+                let mut dl = scene.item(row.children[0]).unwrap();
+                while let [only] = dl.children[..] {
+                    dl = scene.item(only).unwrap();
+                }
+                let dd = &scene.item(dl.children[1]).unwrap().node;
+                assert_eq!((dl.node.y, dl.node.height), (16., 32.));
+                assert_eq!((dd.x, dd.width), (40., 160.));
+            }
+            let node = root.children[1];
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
     }
 }
 
@@ -61,6 +111,12 @@ fn conditional_description_margins_match_static_layout_after_remount() {
         let indent = |body: &str| body.replace('\n', "\n  ");
         let conditional = format!("if shown:\n  {}", indent(&fixed));
         let nested = format!("for entry in [1] key=entry:\n  {}", indent(&conditional));
+        let row = format!(
+            "for entry in (shown ? [1] : []) key=entry:\n  {}",
+            indent(&fixed)
+        );
+        let described = fixed.replacen("\n  dd", "\n  for entry in [1] key=entry:\n    dd", 1);
+        let described = described.replace("\n    text \"24 h\"", "\n      text \"24 h\"");
         let matched = format!(
             "match picked:\n  some(day):\n    {}\n  none:\n    view height=8",
             indent(&indent(&conditional))
@@ -69,6 +125,8 @@ fn conditional_description_margins_match_static_layout_after_remount() {
             (fixed, &[][..]),
             (conditional, &[1, 1]),
             (nested, &[1, 1]),
+            (row, &[1, 1]),
+            (described, &[]),
             (matched, &[1, 1, 2, 3]),
         ] {
             let input = format!(
@@ -279,5 +337,82 @@ fn reversing_flex_layout_preserves_the_scene_child_order() {
                 assert_eq!(engine.run(), Verdict::Accepted);
             }
         }
+    }
+}
+
+/// A call sizes the component it uses, and its choice and its computed number follow the state.
+#[test]
+fn a_call_sizes_a_component() {
+    let plan = contract::compile(
+        r#"style Grow:
+  flex=1  min-width=0
+style Wide(w: number):
+  width=w
+component App:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    column width=300:
+      row:
+        Box(style=[wide ? Grow : none])
+        view width=60
+      Box(style=[Wide(wide ? 90 : 40)])
+      row:
+        Box()
+      button "Toggle" press=toggle
+component Box(style: sizing?):
+  view:
+    view style=[style] height=10:
+      view width=20
+"#,
+    )
+    .unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for widths in [[20., 40., 20.], [240., 90., 20.], [20., 40., 20.]] {
+        present(&mut engine, &mut scene);
+        let rows = &scene.item(scene.tables().roots[0]).unwrap().children;
+        let first = |id: u32| scene.item(id).unwrap().children[0];
+        let boxes = [first(rows[0]), rows[1], first(rows[2])];
+        assert_eq!(boxes.map(|id| scene.item(id).unwrap().node.width), widths);
+        let node = rows[3];
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+}
+
+/// Its `flex-basis` takes the place of its `height` (CSS Flexbox 1 §7.2.3).
+#[test]
+fn a_card_with_a_content_basis_stays_as_tall_as_its_text() {
+    let plan = contract::compile(
+        r#"component App:
+  state basis = "min-content"
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      column height=600 width=100:
+        view height=100 flex-basis=basis testId="card":
+          text (open ? "a\nb\nc" : "a")
+        for i in range(15) key=i:
+          view height=10
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for height in [16., 48., 16.] {
+        present(&mut engine, &mut scene);
+        let card = super::find(&mut engine, "card").unwrap();
+        assert_eq!(scene.item(card).unwrap().node.height, height);
+        let node = super::find(&mut engine, "toggle").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
     }
 }

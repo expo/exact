@@ -1,0 +1,47 @@
+[package]
+name = "exact-windows-api"
+description = "The Windows application package and what the packaged runner accepts."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+pull-refresh = []
+picture-cache = ["exact-linux-api/picture-cache"]
+default = ["preview"]
+preview = ["dep:exact-grants"]
+script = ["dep:exact-js-ibex", "preview"]
+app-code = ["exact-linux-api/app-code"]
+script-app-code = ["script", "app-code"]
+surfaces = []
+# Accept declared sounds and pack their files (LLP 1096 D13).
+sounds = ["exact-core-plan/window-sounds"]
+# Accept `share`. The ready-made programs link no share panel (LLP 1069.003).
+share = ["preview", "exact-core-plan/share-panel"]
+video = ["exact-core-plan/desktop-audio", "dep:exact-grants"]
+# Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
+modules = ["exact-linux-api/photos"]
+
+[dependencies]
+exact-grants = { path = "../../../grants", optional = true }
+exact-js-ibex = { path = "../../../js/ibex", optional = true }
+exact-core-link = { path = "../../../engine/core-link", features = ["frame-moves"] }
+exact-core-route = { path = "../../../engine/core-route" }
+exact-core-plan = { path = "../../../engine/core-plan", features = ["windows-cursor"] }
+exact-kernel-style = { path = "../../../kernel/style" }
+# The CLI adds `local-photos`, so the runner for text links no JPEG decoder.
+exact-linux-api = { path = "../../linux/api" }
+exact-motion = { path = "../../../motion" }
+exact-plan = { path = "../../../plan" }
+exact-plan-analysis = { path = "../../../plan/analysis" }
+exact-schema = { path = "../../../kernel/schema" }
+exact-vector = { path = "../../../vector" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+exact-linux-api = { path = "../../linux/api", features = ["local-photos"] }
+contract = { path = "../../../contract/cli" }
+tempfile = "3"

@@ -4,14 +4,17 @@ import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {get as httpGet} from 'node:http';
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, refusesUnrecordedBoot,
-  withPublicationHost, withStaticHandler} from './publication-host.mjs';
+import {checkAppHead, checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, withPublicationHost,
+  withStaticHandler} from './publication-host.mjs';
+import {staticPublication} from '../../serve/static-publication.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
 import {countDoors, pressModule, publicationCLI, seedPress} from './literal-browser.mjs';
 import {contract, countBookkeeping, sized} from './loader-law.mjs';
+import {registerGuide} from './server-driven-guide.mjs';
+import {registerSharedUrls} from './shared-urls.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const fixture = import.meta.dir;
@@ -22,14 +25,15 @@ const engines = {
 };
 let work, site, publisher;
 
-function publishSite(name, text, record = false, relativeOut = false, deferred = true, settings = {}) {
+function publishSite(name, text, record = false, relativeOut = false, deferred = true, settings = {}, assets = {}) {
   const app = join(work, name);
-  mkdirSync(app);
+  mkdirSync(join(app, 'assets'), {recursive: true});
+  for (const [file, text] of Object.entries(assets)) writeFileSync(join(app, 'assets', file), text);
   writeFileSync(join(app, 'app.contract'), text);
   const manifest = JSON.parse(readFileSync(join(fixture, 'app.json')));
   writeFileSync(join(app, 'app.json'), JSON.stringify({...manifest, ...settings}));
   const out = join(work, name + '-site');
-  const run = Bun.spawnSync([publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'], {
+  const run = Bun.spawnSync([publisher, 'cold_entries::route_loading_publication', '--ignored', '--exact', '--nocapture'], {
     cwd: relativeOut ? work : root, env: {...process.env,
       EXACT_ROUTE_LOADING_BUILD: JSON.stringify([app, relativeOut ? name + '-site' : out, false, deferred]),
       ...(record && {EXACT_ROUTE_LOADING_ENVELOPE: '1'})},
@@ -45,457 +49,19 @@ function publishSite(name, text, record = false, relativeOut = false, deferred =
 }
 
 beforeAll(async () => {
-  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
+  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', '--no-run', '--message-format=json'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
   });
   const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
   assert.equal(await build.exited, 0);
-  publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
+  publisher = messages.find(m => m.target?.name === 'all' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/strict-policy-')));
   site = publishSite('app', contract, true);
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
-test('parameter shells share an authenticated URL module and retain edits through handoff', async () => {
-  const anchor = '  about "/about" render=build';
-  assert.equal(contract.split(anchor).length, 2);
-  const routes = Array.from({length: 8}, (_, i) => `  extra${i} "/extra${i}/:value${i}" render=request`);
-  const marker = 'text "Item" testId="item"';
-  assert.equal(contract.split(marker).length, 2);
-  const source = contract.replace(anchor, [anchor, ...routes].join('\n'))
-    .replace(marker, 'text "Item /*region.data*/ /*integrity{*/" testId="item"');
-  const {out, regions} = publishSite('shared-url', source, true);
-  const shell = n => readFileSync(join(out, `routes/${n}.html`), 'utf8');
-  const opening = shell(1);
-  const map = importMap(opening);
-  const module = map.imports['regions/url'];
-  const artifact = join(out, module);
-  const bytes = readFileSync(artifact);
-  const digest = createHash('sha256').update(bytes).digest('base64url');
-  assert.equal(module, `/regions/${digest}.js`);
-  assert.equal(map.integrity[module], `sha256-${digest}`);
-  assert.match(bytes.toString(), /extra7/);
-  for (const n of [1, 3, 10]) {
-    assert.ok(shell(n).includes(`verifiedRegion("${module.slice(1)}",`));
-    assert.doesNotMatch(shell(n), /function routeURL\(/);
-    const {imports, integrity} = importMap(shell(n));
-    assert.equal(imports['regions/url'], module);
-    assert.equal(integrity[module], `sha256-${digest}`);
-    assert.ok(Object.keys(integrity).length <= 4);
-    assert.ok(integrity[regions.continuation]);
-    assert.ok(integrity[regions.templates[n === 1 ? 'item' : `extra${n - 3}`]]);
-    assert.equal(integrity[regions.templates.about], undefined);
-  }
-  assert.equal(regions.policies['routes/1.html'], policyOf(opening, true));
-  const record = out + '.json', original = readFileSync(record, 'utf8');
-  const envelope = JSON.parse(original);
-  envelope.result.regions.policies['routes/1.html'] = policyOf(opening);
-  try {
-    writeFileSync(record, JSON.stringify(envelope));
-    await refusesToListen(out, /policy for routes\/1\.html.*blob:/);
-  } finally {
-    writeFileSync(record, original);
-  }
-  const file = 'routes/1.html', document = join(out, file);
-  const checkRecord = async (changed, update, reason) => {
-    assert.notEqual(changed, opening);
-    const seeded = JSON.parse(original);
-    const artifact = seeded.artifacts.find(artifact => artifact.path.endsWith('/' + file));
-    artifact.revision = createHash('sha256').update(changed).digest('hex');
-    update(seeded.result.regions, changed);
-    try {
-      writeFileSync(document, changed);
-      writeFileSync(record, JSON.stringify(seeded));
-      await refusesToListen(out, reason);
-    } finally {
-      writeFileSync(document, opening);
-      writeFileSync(record, original);
-    }
-  };
-  const mapTag = /<script type="importmap">([\s\S]*?)<\/script>/;
-  assert.equal(opening.match(new RegExp(mapTag.source, 'g')).length, 1);
-  await refusesUnrecordedBoot(out, file, false);
-  await refusesUnrecordedBoot(out, 'index.html', true);
-  const updateMap = async (change, reason) => {
-    const changed = opening.replace(mapTag, (_, body) => {
-      const map = JSON.parse(body);
-      change(map);
-      return '<script type="importmap">' + JSON.stringify(map) + '</script>';
-    });
-    await checkRecord(changed, (regions, html) => {
-      regions.policies[file] = policyOf(html, true);
-    }, reason);
-  };
-  assert.notEqual(regions.templates.item, regions.templates.about);
-  await updateMap(({imports, integrity}) => {
-    imports[regions.templates.item.slice(1)] = regions.templates.about;
-    integrity[regions.templates.about] = 'sha256-' + regions.templates.about.slice(9, -3);
-  }, /import map for routes\/1\.html.*unsupported entries/);
-  await updateMap(({integrity}) => {
-    integrity[regions.templates.about] = 'sha256-' + regions.templates.about.slice(9, -3);
-  }, /import map for routes\/1\.html.*unexpected integrity/);
-  // Another route's template, with a matching map and entry, is not this shell's dependency.
-  assert.equal(regions.entries[file].route, 'item');
-  assert.equal(regions.entries[file].template, regions.templates.item);
-  const aboutShell = opening.replace(mapTag, (_, body) => {
-    const map = JSON.parse(body);
-    assert.ok(map.integrity[regions.templates.item]);
-    delete map.integrity[regions.templates.item];
-    map.integrity[regions.templates.about] = 'sha256-' + regions.templates.about.slice(9, -3);
-    return '<script type="importmap">' + JSON.stringify(map) + '</script>';
-  });
-  for (const [route, reason] of [
-    [null, /import map for routes\/1\.html names a template other than its route's/],
-    ['about', /route table serves routes\/1\.html for a route other than about/],
-  ]) {
-    await checkRecord(aboutShell, (regions, html) => {
-      regions.policies[file] = policyOf(html, true);
-      regions.entries[file].template = regions.templates.about;
-      if (route) regions.entries[file].route = route;
-    }, reason);
-  }
-  // The content-addressed continuation, not the envelope, names each route's template: a record
-  // that gives item about's template in its table, entry and map still disagrees with it.
-  assert.ok(readFileSync(join(out, regions.continuation), 'utf8').startsWith('const regionPaths={'));
-  await checkRecord(aboutShell, (regions, html) => {
-    regions.policies[file] = policyOf(html, true);
-    regions.templates.item = regions.entries[file].template = regions.templates.about;
-  }, /continuation opens item with another template than the envelope records/);
-  const browser = await suiteBrowser('chromium', engines.chromium);
-  try {
-    await withPublicationHost(out, async origin => {
-      const page = await browser.newPage();
-      await page.addInitScript(countDoors);
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      const requested = Promise.withResolvers();
-      const delivery = Promise.withResolvers();
-      await page.route(`**${module}`, async route => {
-        requested.resolve();
-        await delivery.promise;
-        await route.continue();
-      });
-      const loaded = page.goto(new URL('/items/open', origin).href, {waitUntil: 'domcontentloaded'});
-      try {
-        await requested.promise;
-        assert.equal(await page.getByTestId('item').textContent(), 'Item /*region.data*/ /*integrity{*/');
-        assert.equal(await page.getByTestId('count').textContent(), '0');
-      } finally {
-        delivery.resolve();
-      }
-      await loaded;
-      await page.waitForFunction(() => self.doors > 0);
-      await page.getByTestId('increment').click();
-      assert.equal(await page.getByTestId('count').textContent(), '1');
-      await page.getByTestId('about-link').click();
-      await page.getByTestId('about').waitFor();
-      assert.equal(await page.getByTestId('count').textContent(), '1');
-      await page.goto(new URL('/extra7/fresh', origin).href);
-      await page.waitForFunction(() => self.doors > 0);
-      await page.getByTestId('increment').click();
-      assert.equal(await page.getByTestId('count').textContent(), '1');
-      assert.deepEqual(errors, []);
-      const refused = await browser.newPage();
-      const withoutIntegrity = opening.replace(/(<script type="importmap">).*?(<\/script>)/s,
-        (_, open, close) => open + JSON.stringify({imports: map.imports}) + close);
-      assert.notEqual(withoutIntegrity, opening);
-      const incoming = new URL('/items/open', origin).href;
-      await refused.route(incoming, route => route.fulfill({
-        contentType: 'text/html',
-        headers: {'content-security-policy': policyOf(withoutIntegrity, true)},
-        body: withoutIntegrity,
-      }));
-      await refused.route(`**${module}`, route => route.fulfill({
-        contentType: 'text/javascript',
-        body: `export const routeRows=[],paramNames=[],routePathname=()=>{},routeURL=()=>{},urlEncode=()=>{},regionLoader=()=>()=>{},open=()=>{};
-          document.body.dataset.unverified = "ran";`,
-      }));
-      const failed = refused.waitForEvent('console', message => message.text().includes('Region integrity check failed'));
-      await refused.goto(incoming);
-      assert.equal(await refused.locator('body').getAttribute('data-unverified'), null);
-      await failed;
-      assert.equal(await refused.locator('body').getAttribute('data-unverified'), null);
-      assert.equal(await refused.getByTestId('count').textContent(), '0');
-      assert.equal(await refused.getByTestId('item').textContent(), 'Item /*region.data*/ /*integrity{*/');
-      assert.equal(await refused.getByTestId('item').isVisible(), true);
-      await refused.getByTestId('about-link').click();
-      await refused.waitForURL(new URL('/about', origin).href);
-      await refused.getByTestId('about').waitFor();
-
-      const compatible = await browser.newPage();
-      await compatible.addInitScript(countDoors);
-      await compatible.route(incoming, route => route.fulfill({
-        contentType: 'text/html',
-        headers: {'content-security-policy': policyOf(withoutIntegrity, true)},
-        body: withoutIntegrity,
-      }));
-      await compatible.goto(incoming);
-      await compatible.waitForFunction(() => self.doors > 0);
-      await compatible.getByTestId('increment').click();
-      await compatible.waitForFunction(() => document.querySelector('[data-testid=count]').textContent === '1');
-
-    });
-  } finally {
-    await browser.close();
-  }
-}, 60000);
-
-test('a shell the split keeps whole opens other routes and runs their handlers', async () => {
-  const anchor = '  about "/about" render=build', marker = '        text "Item" testId="item"\n';
-  assert.equal(contract.split(anchor).length, 2);
-  assert.equal(contract.split(marker).length, 2);
-  const routes = Array.from({length: 8}, (_, i) => `  extra${i} "/extra${i}/:value${i}" render=request`);
-  // Reading the stack needs the router, so the item shell keeps its full activation.
-  const source = contract.replace(anchor, [anchor, ...routes].join('\n'))
-    .replace(marker, marker + '        text `${stack(nav).length}` testId="depth"\n');
-  const {out, regions} = publishSite('kept-shell', source, true);
-  assert.ok(regions.shared_url);
-  assert.equal(regions.policies['routes/1.html'], undefined);
-  assert.ok(regions.policies['routes/3.html']);
-  const browser = await suiteBrowser('chromium', engines.chromium);
-  try {
-    await withPublicationHost(out, async origin => {
-      const page = await browser.newPage(), errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      const count = n => page.waitForFunction(n => document.querySelector('[data-testid=count]')?.textContent === n, String(n));
-      await page.goto(new URL('/items/one', origin).href);
-      await page.getByTestId('depth').waitFor();
-      await page.getByTestId('increment').click();
-      await count(1);
-      await follow(page, 'about-link', 'about');
-      await page.getByTestId('increment').click();
-      await count(2);
-      await follow(page, 'item-link', 'item');
-      assert.deepEqual(errors, []);
-    });
-  } finally {
-    await browser.close();
-  }
-}, 120000);
-
-test('a local timer fires while the shared URL request is held', async () => {
-  const source = contract
-    .replace('  about "/about" render=build', Array.from({length: 8},
-      (_, i) => `  more${i} "/more${i}/:id" render=request`).concat('  about "/about" render=build').join('\n'))
-    .replace('  view\n', '  task timer when true\n    after(300, increment)\n  view\n')
-    .replace('        text "Item" testId="item"', '        text top(nav).params.id testId="item"');
-  const {out} = publishSite('timer-with-shared-url', source, true);
-  const shell = readFileSync(join(out, 'routes/1.html'), 'utf8');
-  const module = importMap(shell).imports['regions/url'];
-  assert.ok(module, 'the timer entry belongs to a publication with a shared URL module');
-  await refusesUnrecordedBoot(out, 'routes/1.html', true);
-  const browser = await suiteBrowser('chromium', engines.chromium);
-  try {
-    await withPublicationHost(out, async origin => {
-      const page = await browser.newPage();
-      const held = Promise.withResolvers(), release = Promise.withResolvers();
-      await page.route(`**${module}`, async request => {
-        held.resolve();
-        await release.promise;
-        await request.continue();
-      });
-      const loaded = page.goto(new URL('/items/one', origin).href);
-      try {
-        await held.promise;
-        await page.waitForFunction(() => document.querySelector('[data-testid=count]').textContent === '1',
-          null, {timeout: 2000});
-        assert.equal(await page.getByTestId('item').textContent(), 'one');
-      } finally {
-        release.resolve();
-        await loaded;
-      }
-    });
-  } finally {
-    await browser.close();
-  }
-}, 60000);
-
-test('a timer shell whose links resolve at run time keeps every route row', async () => {
-  const link = '        link href=path("about") testId="about-link"\n          text "About"';
-  assert.equal(contract.split(link).length, 2);
-  const source = contract
-    .replace('  about "/about" render=build', Array.from({length: 8},
-      (_, i) => `  more${i} "/more${i}/:id" render=request`).concat('  about "/about" render=build').join('\n'))
-    .replace('  view\n', '  derive target = "/about"\n  task timer when true\n    after(300, increment)\n  view\n')
-    .replace(link, ['        link href=target testId="about-link"', '          text "About"',
-      '        for listed in ["/about"] key=listed', '          link href=listed testId="listed-link"',
-      '            text "Listed"'].join('\n'));
-  const {out} = publishSite('timer-runtime-hrefs', source, true);
-  const shell = readFileSync(join(out, 'routes/1.html'), 'utf8');
-  assert.ok(importMap(shell).imports['regions/url'], 'the timer shell belongs to a shared publication');
-  assert.match(shell, /<script data-exact-region-boot>/);
-  // A runtime href is resolved against the whole table, not the one local route row.
-  assert.doesNotMatch(shell, /coldParams/);
-  const browser = await suiteBrowser('chromium', engines.chromium);
-  try {
-    await withPublicationHost(out, async origin => {
-      const page = await browser.newPage();
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      await page.goto(new URL('/items/one', origin).href);
-      await page.waitForFunction(() => document.querySelector('[data-testid=count]').textContent === '1');
-      assert.equal(await page.getByTestId('about-link').getAttribute('href'), '/about');
-      assert.equal(await page.getByTestId('listed-link').getAttribute('href'), '/about');
-      assert.doesNotMatch(await page.locator('body').textContent(), /UnknownRoute/);
-      await page.getByTestId('listed-link').click();
-      await page.getByTestId('about').waitFor();
-      assert.deepEqual(errors, []);
-    });
-  } finally {
-    await browser.close();
-  }
-}, 60000);
-
-for (const engine of Object.keys(engines)) {
-  test(engine + ' refuses an unverified template preload and retries the same route', async () => {
-    const routes = Array.from({length: 8}, (_, i) => `  defer${i} "/defer${i}/:id" render=request`);
-    const source = contract.replace('component App', routes.join('\n') + '\n\ncomponent App');
-    const {out, regions} = publishSite('preloaded-' + engine, source, true);
-    const template = regions.templates.about;
-    const valid = readFileSync(join(out, template), 'utf8');
-    const browser = await suiteBrowser(engine, engines[engine]);
-    try {
-      await withPublicationHost(out, async origin => {
-        const page = await browser.newPage();
-        await page.addInitScript(countDoors);
-        await page.addInitScript(() => {
-          self.failures = [];
-          self.violations = [];
-          navigation.addEventListener('navigateerror', event => self.failures.push(event.message));
-          addEventListener('securitypolicyviolation', event => self.violations.push(event.violatedDirective));
-        });
-        let requests = 0, restored = false;
-        await page.route('**' + template, route => {
-          requests++;
-          return route.fulfill({
-            headers: {'content-type': 'text/javascript', 'cache-control': 'no-store'},
-            body: restored ? valid : valid + '\n// Changed template bytes',
-          });
-        });
-        const opening = new URL('/items/open', origin).href;
-        await page.goto(opening);
-        await page.waitForFunction(() => self.doors > 0);
-        const preload = await page.evaluate(path => new Promise(resolve => {
-          const link = document.createElement('link');
-          link.rel = 'modulepreload';
-          link.href = path;
-          link.onload = () => resolve('loaded');
-          link.onerror = () => resolve('refused');
-          document.head.append(link);
-        }), template);
-        assert.equal(preload, 'loaded');
-        assert.equal(requests, 1, 'the document preloaded the changed module before navigation');
-        await page.getByTestId('increment').click();
-        const follow = () => page.getByTestId('about-link').evaluate(link => link.click());
-        await follow();
-        await page.waitForFunction(url => self.failures.length === 1 && location.href === url, opening);
-        assert.match((await page.evaluate(() => self.failures))[0], /Region integrity check failed/);
-        assert.equal(requests, 2, 'authentication made a separate request');
-        assert.equal(await page.getByTestId('about').count(), 0);
-        assert.equal(await page.getByTestId('count').textContent(), '1');
-
-        restored = true;
-        await follow();
-        await page.waitForFunction(() => self.failures.length > 1 || document.querySelector('[data-testid="about"]'));
-        assert.equal(requests, 3, 'a rejected template is requested again');
-        assert.equal(await page.getByTestId('about').count(), 1);
-        assert.equal(new URL(page.url()).pathname, '/about');
-        assert.equal(await page.getByTestId('count').textContent(), '1', 'the original document activated the route');
-        assert.deepEqual(await page.evaluate(() => self.violations), []);
-      });
-    } finally {
-      await browser.close();
-    }
-  }, 60000);
-}
-
-test('a shared parameter link waits for its own URL while the module is held', async () => {
-  const declaration = '  about "/about" render=build';
-  const link = 'link href=path("about") testId="about-link"';
-  assert.equal(contract.split(declaration).length, 2);
-  assert.equal(contract.split(link).length, 2);
-  const routes = Array.from({length: 8}, (_, i) => `  more${i} "/more${i}/:id" render=request`);
-  const source = contract.replace(declaration, [declaration, '  detail "/detail/:id" render=request', ...routes].join('\n'))
-    .replace(link, 'link href=path("detail", top(nav).params.id) testId="about-link"')
-    .replace('      if top(nav).name == "about"', `        for item, i in ["books"] key=item
-          link href=path("detail", item) testId="constant-item"
-            text "Books"
-          link href=path("detail", i.toString()) testId="constant-index"
-            text "First"
-        for item, i in [top(nav).params.id] key=item
-          link href=path("detail", item) testId="url-item"
-            text "Current item"
-          link href=path("detail", i.toString()) testId="url-index"
-            text "Current position"
-      if top(nav).name == "about"`)
-    .replace('      button press=increment', '      if top(nav).name == "detail"\n        text top(nav).params.id testId="detail"\n      button press=increment');
-  const routed = source.replace('  view\n    column', '  action follow(url: string)\n    nav = go(nav, url)\n  view\n    column navigationKey=top(nav).id.toString() navigate=follow');
-  assert.notEqual(source, routed);
-  const {out} = publishSite('pending-link', routed, true, false, null);
-  const opening = readFileSync(join(out, 'routes/1.html'), 'utf8');
-  const module = importMap(opening).imports['regions/url'];
-  const browser = await suiteBrowser('chromium', engines.chromium);
-  try {
-    await withPublicationHost(out, async origin => {
-      const page = await browser.newPage();
-      const requested = Promise.withResolvers(), delivery = Promise.withResolvers();
-      await page.route(`**${module}`, async request => {
-        requested.resolve();
-        await delivery.promise;
-        await request.continue();
-      });
-      const incoming = new URL('/items/blue', origin).href;
-      const loaded = page.goto(incoming);
-      try {
-        await requested.promise;
-        const anchor = page.getByTestId('about-link');
-        assert.equal(await anchor.getAttribute('href'), null);
-        assert.equal(await page.getByTestId('constant-item').getAttribute('href'), '/detail/books');
-        assert.equal(await page.getByTestId('constant-index').getAttribute('href'), '/detail/0');
-        assert.equal(await page.getByTestId('url-item').getAttribute('href'), null);
-        assert.equal(await page.getByTestId('url-index').getAttribute('href'), null);
-        await anchor.click({force: true, noWaitAfter: true});
-        assert.equal(page.url(), incoming);
-      } finally {
-        delivery.resolve();
-      }
-      await loaded;
-      await page.waitForFunction(() => document.querySelector('[data-testid=about-link]').getAttribute('href') === '/detail/blue');
-      const anchor = page.getByTestId('about-link');
-      assert.equal(await anchor.getAttribute('href'), '/detail/blue');
-      assert.equal(await page.getByTestId('constant-item').getAttribute('href'), '/detail/books');
-      assert.equal(await page.getByTestId('constant-index').getAttribute('href'), '/detail/0');
-      assert.equal(await page.getByTestId('url-item').getAttribute('href'), '/detail/blue');
-      assert.equal(await page.getByTestId('url-index').getAttribute('href'), '/detail/0');
-      await anchor.click();
-      await page.getByTestId('detail').waitFor();
-      assert.equal(await page.getByTestId('detail').textContent(), 'blue');
-      assert.equal(new URL(page.url()).pathname, '/detail/blue');
-    });
-  } finally {
-    await browser.close();
-  }
-}, 60000);
-
-test('press-only shared URL modules omit the no-press door and manifest', async () => {
-  const declaration = '  about "/about" render=build';
-  const view = '      button press=increment testId="increment"';
-  assert.equal(contract.split(declaration).length, 2);
-  assert.equal(contract.split(view).length, 2);
-  const routes = Array.from({length: 8}, (_, i) => `  press${i} "/press${i}/:id" render=request`);
-  const source = contract.replace(declaration, [declaration, ...routes].join('\n'))
-    .replace(view, '      link href=path("home")\n        text "Home"\n' + view);
-  const {out, regions} = publishSite('press-only', source, true);
-  const opening = readFileSync(join(out, 'routes/1.html'), 'utf8');
-  const module = importMap(opening).imports['regions/url'];
-  assert.ok(opening.includes(`verifiedRegion("${module.slice(1)}",`));
-  assert.doesNotMatch(opening, /regionModules\.open/);
-  const code = readFileSync(join(out, module), 'utf8');
-  assert.match(code, /export function regionLoader/);
-  assert.doesNotMatch(code, /export function open|const regionPaths=|const regionTarget=/);
-  assert.equal(Object.keys(regions.policies).length, 11);
-  assert.equal(await refusesUnopenedContinuation(out), 3, 'the press loader, its boot and the shared URL module');
-}, 60000);
+registerSharedUrls(engines, publishSite, follow);
+registerGuide();
 
 test('the static publication host sends the recorded policy on every cold route', () => withPublicationHost(site.out, async origin => {
   let browser;
@@ -739,12 +305,52 @@ test('the host refuses a recorded continuation the press loader does not open', 
   }
 }, 60000);
 
+test('a page whose only script is an external head script needs its recorded policy', async () => {
+  const src = 'https://stats.example/s.js';
+  const {out} = publishSite('linked-head', 'component App\n  view\n    text "Home"\n', true, false, null,
+    {host: {web: {head: [{script: {src, async: true}}]}}});
+  const record = out + '.json', original = readFileSync(record, 'utf8'), document = join(out, 'index.html');
+  const html = readFileSync(document, 'utf8'), scripts = html.match(/<script\b[^>]*>[^]*?<\/script>/g);
+  assert.deepEqual(scripts.map(script => script.includes(src)), [true], 'the page has one script, in a file');
+  await withPublicationHost(out, origin =>
+    checkResponsePolicy(origin, JSON.parse(original).result.head_policies['index.html']));
+  const envelope = JSON.parse(original);
+  delete envelope.result.head_policies['index.html'];
+  writeFileSync(record, JSON.stringify(envelope));
+  await refusesToListen(out, /Missing recorded policy for index\.html/);
+  // Without its script the page has nothing for a policy to name.
+  const plain = html.replace(scripts[0], '');
+  envelope.artifacts.find(({path}) => path.endsWith('/index.html')).revision = createHash('sha256').update(plain).digest('hex');
+  writeFileSync(document, plain);
+  writeFileSync(record, JSON.stringify(envelope));
+  assert.equal((await staticPublication(out)('/')).status, 200);
+}, 60000);
+
 test('relative envelope paths resolve from another working directory', async () => {
   const {out, regions} = publishSite('relative', contract, true, true);
   const envelope = JSON.parse(readFileSync(out + '.json', 'utf8'));
   assert.equal(envelope.receipt.input.out, 'relative-site');
   assert.ok(envelope.artifacts.every(artifact => artifact.path.startsWith('relative-site/')));
   await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
+}, 60000);
+
+test('a publication serves from another folder, and only beside the record of its own build', async () => {
+  const out = join(work, 'delivered', 'web'), other = publishSite('other', contract.replace('Open item', 'Open one'), true);
+  for (const end of ['', '.json']) cpSync(site.out + end, out + end, {recursive: true});
+  await withPublicationHost(out, origin => checkResponsePolicy(origin, site.regions.policies['index.html']));
+  cpSync(other.out + '.json', out + '.json');
+  await refusesToListen(out, /delivered\/web\/regions\/\S+ is missing/);
+}, 60000);
+
+test('the record of `exact build web` serves its site under the recorded policy', async () => {
+  const app = join(work, 'app'), out = join(work, 'verb-site'), cli = await publicationCLI();
+  const built = Bun.spawnSync([cli, 'build', 'web', '--release', '--out', out, '--json'], {cwd: app});
+  assert.equal(built.exitCode, 0, built.stdout.toString() + built.stderr.toString());
+  writeFileSync(out + '.json', built.stdout);
+  const {regions} = JSON.parse(built.stdout).result;
+  await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
+  writeFileSync(join(out, 'index.html'), 'edited');
+  await refusesToListen(out, /Publication file has changed: index.html/);
 }, 60000);
 
 test('ordinary directories ignore sibling publication records', async () => {
@@ -1063,7 +669,7 @@ async function walk(engine, reply, steps, {served = site, seed, press, waitUntil
     await page.addInitScript(countDoors);
     await page.addInitScript(() => {
       self.violations = [];
-      addEventListener('securitypolicyviolation', e => self.violations.push(e.violatedDirective));
+      addEventListener('securitypolicyviolation', e => self.violations.push(e.violatedDirective + ' ' + e.blockedURI));
     });
     await page.goto(server.url.href, {waitUntil});
     await page.getByTestId('open').waitFor();
@@ -1102,6 +708,33 @@ for (const engine of Object.keys(engines)) {
       assert.equal(await page.getByTestId('count').textContent(), '1');
       assert.equal(new URL(page.url()).pathname, '/items/one');
     });
+  }, 60000);
+
+  test(engine + ' renders a permitted route and blocks each script the policy does not name', async () => {
+    let served = 0;
+    const other = Bun.serve({hostname: '127.0.0.1', port: 0, fetch() {
+      served++;
+      return new Response('self.ran = 1', {headers: {'content-type': 'text/javascript'}});
+    }});
+    try {
+      await walk(engine, undefined, async ({page}) => {
+        await follow(page, 'open', 'item');
+        assert.deepEqual(await page.evaluate(() => self.violations), []);
+        await page.evaluate(src => {
+          for (const fields of [{textContent: 'self.ran = 1'}, {src}]) {
+            document.head.append(Object.assign(document.createElement('script'), fields));
+          }
+        }, other.url.href + 'other.js');
+        await page.waitForFunction(() => self.violations.length === 2);
+        const blocked = await page.evaluate(() => self.violations);
+        assert.ok(blocked.every(text => text.startsWith('script-src')), blocked.join());
+        assert.ok(blocked.some(text => text.includes(other.url.origin)), blocked.join());
+        assert.equal(await page.evaluate(() => self.ran), undefined);
+        assert.equal(served, 0, 'the browser requests no script from another origin');
+      }, {violations: false});
+    } finally {
+      other.stop(true);
+    }
   }, 60000);
 
   test(engine + ' refuses a tampered chunk', async () => {
@@ -1362,7 +995,7 @@ test('the work law refuses a press loader that scans the route rows', async () =
 test('the work law refuses a loader that looks up every route on each press', async () => {
   await requestLaw(8);
   await assert.rejects(() => requestLaw(64, {press: html => {
-    return once(html, 'if(!name||!resume&&need.some(([,p])=>held.has(p)))return;', 'if(!name||rows.filter(([,p])=>held.has(p)).length||!resume&&need.some(([,p])=>held.has(p)))return;');
+    return once(html, 'if(!name||!travel&&need.some(([,p])=>held.has(p)))return;', 'if(!name||rows.filter(([,p])=>held.has(p)).length||!travel&&need.some(([,p])=>held.has(p)))return;');
   }}), /each press does the same bookkeeping at every size/);
 }, 300000);
 
@@ -1453,3 +1086,157 @@ for (const [name, [publish, steps, selected]] of Object.entries(selections)) {
     }, 120000);
   }
 }
+
+for (const engine of ['chromium', 'firefox']) {
+  for (const [name, source, split] of [
+    ['head', 'component App:\n  view:\n    text "Home"\n', null],
+    ['head-routes', contract, true],
+    ['head-store', readFileSync(join(fixture, '../fixtures/storefront/app.contract'), 'utf8'), null],
+  ]) {
+    test(`${engine} runs site head entries under the recorded policy on ${name}`, async () => {
+      const browser = await suiteBrowser(engine, engines[engine]);
+      try {
+        await checkAppHead(browser, web => publishSite(engine + name, source, true, false, split, {host: {web}}));
+      } finally {
+        await browser.close();
+      }
+    }, 30000);
+  }
+}
+
+const viewsContract = render => `routes nav
+  home "/" render=build
+  other "/other" render=${render}
+
+component App
+  state wide = false
+  action toggle
+    wide = !wide
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigate=follow
+      if top(nav).name == "home"
+        column width=(wide ? 240 : 120) testId="pane"
+          text "Home"
+        button "Toggle" press=toggle testId="toggle"
+        remote-surface testId="slot"
+          text "Slot"
+        link href="/other" testId="open"
+          text "Open"
+      else
+        text "Other page" testId="other"
+`;
+const singleView = `component App
+  state wide = false
+  action toggle
+    wide = !wide
+  view
+    main
+      column width=(wide ? 240 : 120) testId="pane"
+        text (wide ? "*wide*" : "*narrow*")
+      button "Toggle" press=toggle testId="toggle"
+      remote-surface testId="slot"
+        text "Slot"
+`;
+const views = {
+  request: [viewsContract('request')],
+  build: [viewsContract('build')],
+  shell: [viewsContract('request').replace('render=build', 'render=request'), {web_routes: {client_shell: true}}],
+  single: [singleView],
+  gesture: [singleView.replace('      button', '      column gesture="swipe(right)" swiperight=toggle height=40\n        text "Swipe"\n$&')],
+  reader: [singleView.replace('"*narrow*")', '$& markup="markdown"'), {web_live_markdown: true}],
+};
+for (const [name, [source, settings]] of Object.entries(views)) {
+  let served;
+  for (const engine of ['chromium', 'firefox']) {
+    test(`${engine} loads a server-driven view of the ${name} app under the recorded policy`, async () => {
+      served ??= publishSite('views-' + name, source, true, false, null, settings);
+      const {policies} = JSON.parse(readFileSync(join(served.out, 'sdui-csp.json'), 'utf8'));
+      const browser = await suiteBrowser(engine, engines[engine]);
+      try {
+        await withPublicationHost(served.out, async origin => {
+          await checkResponsePolicy(origin, policies['index.html']);
+          const page = await browser.newPage(), errors = [];
+          page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+          page.on('pageerror', error => errors.push(String(error)));
+          await page.goto(origin);
+          assert.equal(await page.locator('script[type=importmap]').count(), 1);
+          assert.equal(await page.evaluate(() => import('exact-sdui/surface-host').then(module => typeof module.mountRemoteSurface)), 'function');
+          const width = () => page.getByTestId('pane').evaluate(node => node.offsetWidth);
+          assert.equal(await width(), 120);
+          if (name === 'reader') await page.getByText('narrow', {exact: true}).waitFor({timeout: 5000});
+          await page.getByTestId('toggle').click();
+          assert.equal(await width(), 240);
+          if (name === 'reader') await page.getByText('wide', {exact: true}).waitFor({timeout: 5000});
+          if (source.includes('testId="open"')) {
+            await page.getByTestId('open').click();
+            await page.getByTestId('other').waitFor({timeout: 5000});
+            assert.equal(new URL(page.url()).pathname, '/other');
+          }
+          assert.deepEqual(errors.filter(text => !text.includes('favicon')), []);
+        });
+      } finally {
+        await browser.close();
+      }
+    }, 60000);
+  }
+}
+
+for (const engine of ['chromium', 'firefox']) {
+  test(`${engine} runs scripts of the app beside a server-driven view under the recorded policy`, async () => {
+    const head = [
+      {script: {src: 'assets/early.js'}},
+      {script: {src: 'assets/late.mjs', type: 'module'}},
+    ];
+    const {out} = publishSite('views-head-' + engine, singleView, true, false, null, {host: {web: {head}}}, {
+      'early.js': 'window.early = true',
+      'late.mjs': 'import {mountRemoteSurface} from "exact-sdui/surface-host"; window.late = typeof mountRemoteSurface',
+    });
+    const browser = await suiteBrowser(engine, engines[engine]);
+    try {
+      await withPublicationHost(out, async origin => {
+        for (const [path, status] of [['', 200], ['absent', 404]]) {
+          const page = await browser.newPage(), errors = [];
+          // Chrome also logs the 404 status of the absent page.
+          page.on('console', message => message.type() === 'error' && !message.text().includes('404') && errors.push(message.text()));
+          page.on('pageerror', error => errors.push(String(error)));
+          const response = await page.goto(origin + path);
+          assert.equal(response.status(), status);
+          assert.match(response.headers()['content-security-policy'], /; style-src 'self'/);
+          assert.deepEqual(await page.evaluate(() => [window.early, window.late]), [true, 'function'], path);
+          assert.deepEqual(errors, []);
+        }
+      });
+    } finally {
+      await browser.close();
+    }
+  }, 60000);
+}
+
+test('the static host refuses a defective policy of a server-driven view', () => {
+  const {out} = publishSite('views-defects', singleView, true, false, null);
+  const record = out + '.json', path = join(out, 'sdui-csp.json');
+  const envelope = JSON.parse(readFileSync(record, 'utf8')), original = JSON.parse(readFileSync(path, 'utf8'));
+  const artifact = envelope.artifacts.find(artifact => artifact.path.endsWith('/sdui-csp.json'));
+  const write = text => {
+    artifact.revision = createHash('sha256').update(text).digest('hex');
+    writeFileSync(path, text);
+    writeFileSync(record, JSON.stringify(envelope));
+    return staticPublication(out);
+  };
+  const seed = change => {
+    const policies = {...original.policies};
+    change(policies);
+    return write(JSON.stringify({...original, policies}));
+  };
+  seed(() => {});
+  for (const [change, reason] of [
+    [policies => delete policies['index.html'], /Missing recorded policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace(/ 'sha256-[^']+'/, ''), /its inline hashes differ/],
+    [policies => policies['index.html'] = policies['index.html'].replace(';', ' blob:;'), /Invalid server-driven page policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace("style-src 'self'", "$& 'unsafe-inline'"), /Invalid recorded policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace(';', " 'wasm-unsafe-eval';"), /Invalid recorded policy/],
+  ]) assert.throws(() => seed(change), reason);
+  for (const text of ['{"policies": ', 'null', '{}']) assert.throws(() => write(text), /Malformed policies in sdui-csp\.json/);
+});

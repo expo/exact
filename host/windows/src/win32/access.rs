@@ -1,7 +1,7 @@
 //! UI Automation queries the last presentation on the window's STA.
 use super::{Message, Port, Sender};
-use crate::buttons::{Button, Id, Watch};
-use std::{cell::RefCell, ptr::null_mut, sync::Arc};
+use crate::buttons::{Action, Button, Denied, Id, Items, Reader, Watch};
+use std::{cell::RefCell, ptr::null_mut};
 use windows::Win32::{
     Foundation::{E_OUTOFMEMORY, HWND, LPARAM, WPARAM},
     System::{
@@ -17,10 +17,15 @@ use windows_core::{
 use windows_sys::Win32::{
     Foundation::POINT,
     Graphics::Gdi::ClientToScreen,
-    UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+    UI::{
+        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
+        WindowsAndMessaging::*,
+    },
 };
 
 const UPDATED: u32 = WM_APP + 11;
+#[cfg(feature = "fields")]
+const PREPARE: u32 = WM_APP + 12;
 
 pub(crate) fn changed(window: usize) {
     unsafe {
@@ -40,11 +45,7 @@ impl Provider {
 }
 
 pub(super) fn provider<C: crate::Sources>() -> Option<Provider> {
-    #[cfg(feature = "fields")]
-    if C::INPUTS != 0 {
-        return None;
-    }
-    C::COMMAND_BUTTONS.then(|| Provider(RefCell::new(Weak::new())))
+    crate::buttons::exposed::<C>().then(|| Provider(RefCell::new(Weak::new())))
 }
 
 pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<isize> {
@@ -54,16 +55,9 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
             let root = if let Some(root) = provider.root() {
                 root.to_interface()
             } else {
-                let watch = port.targets.watch_buttons();
-                let root = ComObject::new(Root {
-                    hwnd: HWND(port.hwnd),
-                    watch,
-                    tx: RefCell::new(Some(port.tx.clone())),
-                    previous: Default::default(),
-                });
+                let root = Root::new(port);
                 let simple = root.to_interface::<IRawElementProviderSimple>();
                 provider.0.replace(simple.downgrade().ok()?);
-                root.watch.notify(port.hwnd as usize);
                 port.tx
                     .try_send(port.targets.capture(crate::Input::Expose))
                     .ok()?;
@@ -75,6 +69,24 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
                 }
                 .0,
             )
+        }
+        #[cfg(feature = "fields")]
+        PREPARE => {
+            // A UI Automation edit can still be waiting for WM_PAINT. Put it
+            // ahead of the command so delivery checks the new presentation.
+            Some(port.controls().all(|field| {
+                field.store().edit_target().is_some() && unsafe { field.finish_input(port) }.is_ok()
+            }) as isize)
+        }
+        #[cfg(feature = "global-shortcuts")]
+        WM_HOTKEY => {
+            let hotkey = port.hotkey.as_ref()?;
+            let key = hotkey.pressed(w, l)?;
+            if let Some(event) = hotkey.watch.shortcut(key) {
+                let _ =
+                    prepare(HWND(port.hwnd), event).and_then(|e| hotkey.watch.post(&port.tx, e));
+            }
+            Some(0)
         }
         UPDATED | WM_SETFOCUS => {
             if let Some(root) = provider.root() {
@@ -89,7 +101,7 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
 impl Drop for Provider {
     fn drop(&mut self) {
         if let Some(root) = self.root() {
-            root.watch.notify(0);
+            root.reader.disconnect();
             root.tx.take();
             let provider = root.to_interface::<IRawElementProviderSimple>();
             unsafe {
@@ -107,20 +119,38 @@ impl Drop for Provider {
 )]
 struct Root {
     hwnd: HWND,
-    watch: Watch,
+    reader: Reader,
     tx: RefCell<Option<Sender<Message>>>,
-    previous: RefCell<Arc<[Button]>>,
 }
 
-#[implement(
-    IRawElementProviderSimple,
-    IRawElementProviderFragment,
-    IInvokeProvider,
-    Agile = false
+#[cfg_attr(
+    feature = "slider",
+    implement(IRawElementProviderSimple, IRawElementProviderFragment, Agile = false)
+)]
+#[cfg_attr(
+    not(feature = "slider"),
+    implement(
+        IRawElementProviderSimple,
+        IRawElementProviderFragment,
+        IInvokeProvider,
+        Agile = false
+    )
 )]
 struct Command {
     root: ComObject<Root>,
     id: Id,
+}
+
+#[cfg(feature = "slider")]
+#[implement(IInvokeProvider, Agile = false)]
+struct Invoke {
+    command: ComObject<Command>,
+}
+
+#[cfg(feature = "slider")]
+#[implement(IRangeValueProvider, Agile = false)]
+struct Range {
+    command: ComObject<Command>,
 }
 
 fn retired() -> Error {
@@ -132,12 +162,16 @@ fn options() -> ProviderOptions {
 }
 
 impl Root {
-    fn live(&self) -> Result<()> {
-        self.tx.borrow().is_some().then_some(()).ok_or_else(retired)
+    fn new(port: &Port) -> ComObject<Self> {
+        ComObject::new(Self {
+            hwnd: HWND(port.hwnd),
+            reader: port.targets.watch_buttons().listen(port.hwnd as usize),
+            tx: RefCell::new(Some(port.tx.clone())),
+        })
     }
 
-    fn active(&self) -> bool {
-        unsafe { GetForegroundWindow() == self.hwnd.0 && GetFocus() == self.hwnd.0 }
+    fn live(&self) -> Result<()> {
+        self.tx.borrow().is_some().then_some(()).ok_or_else(retired)
     }
 
     fn origin(&self) -> Result<POINT> {
@@ -147,6 +181,56 @@ impl Root {
             return Err(retired());
         }
         Ok(point)
+    }
+}
+
+fn active(hwnd: HWND) -> bool {
+    unsafe { GetForegroundWindow() == hwnd.0 && GetFocus() == hwnd.0 }
+}
+
+// PREPARE can reenter the provider. Borrow its sender only after it returns.
+#[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+fn prepare(window: HWND, mut event: Message) -> Result<Message> {
+    let hwnd = window.0;
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
+    if thread == 0
+        || unsafe { GetGUIThreadInfo(thread, &mut info) } == 0
+        || info.flags & GUI_INMENUMODE != 0
+        || unsafe { IsWindowEnabled(hwnd) } == 0
+    {
+        return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+    }
+    #[cfg(feature = "fields")]
+    if unsafe { SendMessageW(hwnd, PREPARE, 0, 0) } == 0 {
+        return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+    }
+    #[cfg(feature = "copy-text")]
+    if event.button.as_ref().is_some_and(|b| b.invokes())
+        && active(window)
+        && unsafe { IsWindowVisible(hwnd) } != 0
+    {
+        event.press = Some(event.window.copies.lock().unwrap().interval());
+    }
+    Ok(event)
+}
+
+impl Watch {
+    fn post(&self, tx: &Sender<Message>, event: Message) -> Result<()> {
+        let busy = HRESULT(UIA_E_INVALIDOPERATION as i32);
+        #[cfg(feature = "player")]
+        if let Some(gate) = self.targets.buttons.media() {
+            return gate
+                .submit(event.version, &self.targets.version, || {
+                    tx.try_send(event).is_ok()
+                })
+                .then_some(())
+                .ok_or_else(|| busy.into());
+        }
+        tx.try_send(event).map_err(|_| busy.into())
     }
 }
 
@@ -184,7 +268,7 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
 impl IRawElementProviderFragment_Impl for Root_Impl {
     fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
         self.live()?;
-        let buttons = self.watch.current();
+        let buttons = self.reader.watch.items().controls;
         self.item(if direction == NavigateDirection_FirstChild {
             buttons.first()
         } else if direction == NavigateDirection_LastChild {
@@ -218,7 +302,7 @@ impl IRawElementProviderFragment_Impl for Root_Impl {
 impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
     fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
         let p = self.origin()?;
-        let buttons = self.watch.current();
+        let buttons = self.reader.watch.items().controls;
         self.item(buttons.iter().rev().find(|b| {
             b.bounds.contains(
                 (x - p.x as f64).floor() as i32,
@@ -229,49 +313,46 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
 
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         self.live()?;
-        if !self.active() {
+        if !active(self.hwnd) {
             return Err(Error::empty());
         }
-        self.item(self.watch.current().iter().find(|b| b.focused))
+        self.item(
+            self.reader
+                .watch
+                .items()
+                .controls
+                .iter()
+                .find(|b| b.focused),
+        )
     }
 }
 
 impl Command {
-    fn read<T>(&self, f: impl FnOnce(&Button) -> T) -> Result<T> {
+    fn read<T>(&self, f: impl FnOnce(&Button, &Items) -> T) -> Result<T> {
         self.root.live()?;
-        let buttons = self.root.watch.current();
-        Ok(f(buttons
+        let items = self.root.reader.watch.items();
+        let button = items
+            .controls
             .iter()
             .find(|b| b.id == self.id)
-            .ok_or_else(retired)?))
+            .ok_or_else(retired)?;
+        Ok(f(button, &items))
     }
 
-    fn send(&self, focus: bool) -> Result<()> {
-        if !self.read(|b| b.enabled)? {
-            return Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into());
-        }
-        let watch = &self.root.watch;
-        let event = if focus {
-            watch.focus(self.id)
-        } else {
-            watch.invoke(self.id)
-        }
-        .ok_or_else(retired)?;
-        #[cfg(feature = "copy-text")]
-        let event = {
-            let mut event = event;
-            if !focus && self.root.active() && unsafe { IsWindowVisible(self.root.hwnd.0) } != 0 {
-                event.press = Some(event.window.copies.lock().unwrap().interval());
-            }
-            event
-        };
-        self.root
-            .tx
-            .borrow()
-            .as_ref()
-            .ok_or_else(retired)?
-            .try_send(event)
-            .map_err(|_| HRESULT(UIA_E_INVALIDOPERATION as i32).into())
+    fn send(&self, action: Action) -> Result<()> {
+        self.root.live()?;
+        let watch = &self.root.reader.watch;
+        let event = watch.request(self.id, action).map_err(|e| match e {
+            Denied::Retired => retired(),
+            Denied::Disabled => HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into(),
+            #[cfg(feature = "slider")]
+            Denied::Invalid => windows::Win32::Foundation::E_INVALIDARG.into(),
+            #[cfg(feature = "slider")]
+            Denied::Busy => HRESULT(UIA_E_INVALIDOPERATION as i32).into(),
+        })?;
+        let event = prepare(self.root.hwnd, event)?;
+        let channel = self.root.tx.borrow();
+        watch.post(channel.as_ref().ok_or_else(retired)?, event)
     }
 }
 
@@ -281,21 +362,46 @@ impl IRawElementProviderSimple_Impl for Command_Impl {
     }
 
     fn GetPatternProvider(&self, id: UIA_PATTERN_ID) -> Result<IUnknown> {
-        if id == UIA_InvokePatternId {
-            self.to_interface::<IInvokeProvider>().cast()
-        } else {
-            Err(Error::empty())
+        #[cfg(feature = "slider")]
+        if self.read(|_, items| items.range(self.id).is_some())? {
+            if id != UIA_RangeValuePatternId {
+                return Err(Error::empty());
+            }
+            return ComObject::new(Range {
+                command: self.to_object(),
+            })
+            .to_interface::<IRangeValueProvider>()
+            .cast();
         }
+        if id != UIA_InvokePatternId {
+            return Err(Error::empty());
+        }
+        #[cfg(feature = "slider")]
+        let provider = ComObject::new(Invoke {
+            command: self.to_object(),
+        });
+        #[cfg(not(feature = "slider"))]
+        let provider = self;
+        provider.to_interface::<IInvokeProvider>().cast()
     }
 
     #[allow(non_upper_case_globals)]
     fn GetPropertyValue(&self, id: UIA_PROPERTY_ID) -> Result<VARIANT> {
-        self.read(|b| match id {
+        self.read(|b, _items| match id {
+            #[cfg(feature = "slider")]
+            UIA_ControlTypePropertyId if _items.range(b.id).is_some() => {
+                UIA_SliderControlTypeId.0.into()
+            }
+            #[cfg(feature = "slider")]
+            UIA_OrientationPropertyId if _items.range(b.id).is_some() => {
+                OrientationType_Horizontal.0.into()
+            }
             UIA_ControlTypePropertyId => UIA_ButtonControlTypeId.0.into(),
             UIA_NamePropertyId => BSTR::from(&b.name[..]).into(),
+            UIA_AcceleratorKeyPropertyId => BSTR::from(&b.shortcuts[..]).into(),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
             UIA_IsKeyboardFocusablePropertyId | UIA_IsEnabledPropertyId => b.enabled.into(),
-            UIA_HasKeyboardFocusPropertyId => (b.focused && self.root.active()).into(),
+            UIA_HasKeyboardFocusPropertyId => (b.focused && active(self.root.hwnd)).into(),
             UIA_IsOffscreenPropertyId => unsafe { IsIconic(self.root.hwnd.0) != 0 }.into(),
             _ => VARIANT::default(),
         })
@@ -306,23 +412,72 @@ impl IRawElementProviderSimple_Impl for Command_Impl {
     }
 }
 
+#[cfg(not(feature = "slider"))]
 impl IInvokeProvider_Impl for Command_Impl {
     fn Invoke(&self) -> Result<()> {
-        self.send(false)?;
-        if unsafe { UiaClientsAreListening() }.as_bool() {
-            let element = self.to_interface::<IRawElementProviderSimple>();
-            unsafe {
-                let _ = UiaRaiseAutomationEvent(&element, UIA_Invoke_InvokedEventId);
-            }
+        invoke(&self.to_object())
+    }
+}
+
+#[cfg(feature = "slider")]
+impl IInvokeProvider_Impl for Invoke_Impl {
+    fn Invoke(&self) -> Result<()> {
+        invoke(&self.command)
+    }
+}
+
+fn invoke(command: &ComObject<Command>) -> Result<()> {
+    command.send(Action::Invoke)?;
+    if unsafe { UiaClientsAreListening() }.as_bool() {
+        let element = command.to_interface::<IRawElementProviderSimple>();
+        unsafe {
+            let _ = UiaRaiseAutomationEvent(&element, UIA_Invoke_InvokedEventId);
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+#[cfg(feature = "slider")]
+impl Range {
+    fn range(&self) -> Result<display::host::SliderValue> {
+        let id = self.command.id;
+        self.command
+            .read(|_, items| items.range(id))?
+            .ok_or_else(retired)
+    }
+}
+
+#[cfg(feature = "slider")]
+impl IRangeValueProvider_Impl for Range_Impl {
+    fn SetValue(&self, val: f64) -> Result<()> {
+        self.command
+            .send(Action::Adjust(val, std::sync::Arc::new(())))
+    }
+    fn Value(&self) -> Result<f64> {
+        Ok(self.range()?.value)
+    }
+    fn IsReadOnly(&self) -> Result<windows_core::BOOL> {
+        self.range()?;
+        Ok(false.into())
+    }
+    fn Maximum(&self) -> Result<f64> {
+        Ok(self.range()?.max)
+    }
+    fn Minimum(&self) -> Result<f64> {
+        Ok(self.range()?.min)
+    }
+    fn LargeChange(&self) -> Result<f64> {
+        Ok(self.range()?.large_change)
+    }
+    fn SmallChange(&self) -> Result<f64> {
+        Ok(self.range()?.small_change)
     }
 }
 
 impl IRawElementProviderFragment_Impl for Command_Impl {
     fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
         self.root.live()?;
-        let buttons = self.root.watch.current();
+        let buttons = self.root.reader.watch.items().controls;
         let i = buttons
             .iter()
             .position(|b| b.id == self.id)
@@ -376,7 +531,7 @@ impl IRawElementProviderFragment_Impl for Command_Impl {
 
     fn BoundingRectangle(&self) -> Result<UiaRect> {
         let p = self.root.origin()?;
-        self.read(|b| UiaRect {
+        self.read(|b, _| UiaRect {
             left: p.x as f64 + b.bounds.x as f64,
             top: p.y as f64 + b.bounds.y as f64,
             width: b.bounds.w as f64,
@@ -389,7 +544,7 @@ impl IRawElementProviderFragment_Impl for Command_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
-        self.send(true)
+        self.send(Action::Focus)
     }
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
@@ -398,16 +553,17 @@ impl IRawElementProviderFragment_Impl for Command_Impl {
 }
 
 impl Provider {
-    fn changes(root: &ComObject<Root>, active: bool) {
-        let current = root.watch.current();
-        let previous = root.previous.replace(current.clone());
+    fn changes(root: &ComObject<Root>, activated: bool) {
+        let current = root.reader.watch.items();
+        let previous = root.reader.previous.replace(current.clone());
         if !unsafe { UiaClientsAreListening() }.as_bool() {
             return;
         }
         if current
+            .controls
             .iter()
             .map(|b| b.id)
-            .ne(previous.iter().map(|b| b.id))
+            .ne(previous.controls.iter().map(|b| b.id))
         {
             let window = root.to_interface::<IRawElementProviderSimple>();
             unsafe {
@@ -419,9 +575,15 @@ impl Provider {
                 );
             }
         }
-        for b in current.iter() {
-            let last = previous.iter().find(|p| p.id == b.id);
-            if !active && last == Some(b) {
+        for b in current.controls.iter() {
+            let last = previous.controls.iter().find(|p| p.id == b.id);
+            #[cfg(feature = "slider")]
+            let ranges = (previous.range(b.id), current.range(b.id));
+            #[cfg(feature = "slider")]
+            let unchanged = ranges.0 == ranges.1;
+            #[cfg(not(feature = "slider"))]
+            let unchanged = true;
+            if !activated && unchanged && last == Some(b) {
                 continue;
             }
             let element = ComObject::new(Command {
@@ -430,10 +592,38 @@ impl Provider {
             })
             .to_interface::<IRawElementProviderSimple>();
             unsafe {
-                if b.focused && root.active() && (active || !last.is_some_and(|p| p.focused)) {
+                if b.focused && active(root.hwnd) && (activated || !last.is_some_and(|p| p.focused))
+                {
                     let _ = UiaRaiseAutomationEvent(&element, UIA_AutomationFocusChangedEventId);
                 }
                 if let Some(old) = last {
+                    #[cfg(feature = "slider")]
+                    if let (Some(a), Some(z)) = ranges {
+                        for (property, from, to) in [
+                            (UIA_RangeValueMinimumPropertyId, a.min, z.min),
+                            (UIA_RangeValueMaximumPropertyId, a.max, z.max),
+                            (
+                                UIA_RangeValueSmallChangePropertyId,
+                                a.small_change,
+                                z.small_change,
+                            ),
+                            (
+                                UIA_RangeValueLargeChangePropertyId,
+                                a.large_change,
+                                z.large_change,
+                            ),
+                            (UIA_RangeValueValuePropertyId, a.value, z.value),
+                        ] {
+                            if from != to {
+                                let _ = UiaRaiseAutomationPropertyChangedEvent(
+                                    &element,
+                                    property,
+                                    &from.into(),
+                                    &to.into(),
+                                );
+                            }
+                        }
+                    }
                     if old.name != b.name {
                         let _ = UiaRaiseAutomationPropertyChangedEvent(
                             &element,

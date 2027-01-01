@@ -70,11 +70,76 @@ fn plant_lifes_table_mounts_its_declared_world_and_links_only_its_package() {
 }
 
 #[test]
+fn a_shader_links_its_generated_drawer_and_leaves_only_the_baked_picture_in_the_app() {
+    use exact_module_schema::local::shader::PACKAGE_ID;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let file = "assets/fog.wgsl";
+    let wgsl = "@fragment fn fog() -> @location(0) vec4f { return vec4f(1); }";
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(app.join(file), wgsl).unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": [PACKAGE_ID],
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        &entry,
+        format!(
+            r#"use shader from "{PACKAGE_ID}"
+component App:
+  view:
+    canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#
+        ),
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("expected a standalone app")
+    };
+    let mut given = given_to_surfaces(&plan, &map);
+    given.read_shaders(&plan, app, true).unwrap();
+    let rows = world_target::world_rows(app, &given).unwrap();
+    let name = format!("{PACKAGE_ID}:fog");
+    assert_eq!(rows[&name], "exact_app_shaders::Shader0");
+    let (manifest, dirs) = table_crate_with_dirs(&root(), app, &rows, &given.shaders, app).unwrap();
+    let (deps, table) = written(&manifest);
+    let drawer = &deps["exact-app-shaders"];
+    assert_eq!(drawer, &dirs[&name].canonicalize().unwrap());
+    let row =
+        format!(r#""{name}" => exact_app_shaders::Shader0 => include_bytes!("surface-0.shaders")"#);
+    assert!(table.contains(&row), "{table}");
+    let code = fs::read_to_string(drawer.join("src/lib.rs")).unwrap();
+    assert!(
+        code.contains(r#"pipeline(wgsl!("0/assets/fog.wgsl"), "fog", false)"#),
+        "{code}"
+    );
+    assert_eq!(
+        fs::read_to_string(drawer.join("src/0").join(file)).unwrap(),
+        wgsl
+    );
+
+    let bundle = app.join("Fog.app");
+    fs::create_dir_all(bundle.join("assets")).unwrap();
+    fs::copy(app.join(file), bundle.join(file)).unwrap();
+    let other = bundle.join("assets/icon.png");
+    fs::write(&other, b"icon").unwrap();
+    given.omit_shader_sources(&bundle).unwrap();
+    assert!(!bundle.join(file).exists());
+    assert!(other.is_file() && app.join(file).is_file());
+}
+
+#[test]
 fn greybox_resolves_as_a_baked_apple_world() {
     let root = root();
     let out = scratch("greybox");
     let worlds = BTreeMap::from([("world".to_string(), "exact-game-greybox".to_string())]);
-    let (manifest, dirs) = table_crate_with_dirs(&root, &out, &worlds, &out).unwrap();
+    let (manifest, dirs) =
+        table_crate_with_dirs(&root, &out, &worlds, &Default::default(), &out).unwrap();
     let (_, source) = written(&manifest);
     let _ = fs::remove_dir_all(out);
     assert!(source.contains(r#""world" => exact_game_greybox::apple_world,"#));
@@ -525,9 +590,18 @@ fn ld_r_isolation_command_and_symbol_audit_enforce_world_only_exports() {
         darwin_platform("aarch64-apple-ios-sim"),
         Some(("arm64", "ios-simulator", "16.0", "iphonesimulator"))
     );
+    assert_eq!(
+        darwin_platform("aarch64-apple-tvos"),
+        Some(("arm64", "tvos", "16.0", "appletvos"))
+    );
+    assert_eq!(
+        darwin_platform("aarch64-apple-tvos-sim"),
+        Some(("arm64", "tvos-simulator", "16.0", "appletvsimulator"))
+    );
     let args = ld_r_args(
         Path::new("/tmp/libw.a"),
         Path::new("/tmp/world.o"),
+        &["-exported_symbol", "_exact_world_*", "-force_load"],
         "arm64",
         "ios-simulator",
         "16.0",
@@ -552,14 +626,115 @@ fn ld_r_isolation_command_and_symbol_audit_enforce_world_only_exports() {
     );
 }
 
-/// Wave 0 linked-binary falsification gate (LLP 1221.000 D3.3): builds a real
-/// release world staticlib with `overflow-checks = true` + `panic = "unwind"`,
-/// prelinks it with `xcrun ld -r -exported_symbol _exact_world_*`, verifies
-/// zero leaked global symbols, links it alongside a second C object defining
-/// conflicting `_rust_eh_personality` and `___rust_alloc` (simulating `#![no_std]`
-/// `apple/src/no_std_rt.rs`), runs the linked Mach-O executable, triggers a
-/// release integer overflow inside a tick, and proves the host process stays
-/// alive and reads the terminal refusal via `exact_world_take_refusal`.
+#[test]
+fn only_a_world_beside_native_code_shares_the_ios_unwinder() {
+    let mut own = core_product::Selected::of(&BuildAction::LinkSimulatorApp);
+    let plan = |own: &core_product::Selected| {
+        own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false)
+    };
+    let shares = |own: &core_product::Selected| ArchiveOptions::ios(own, false).share_unwinder;
+    own.packages.legacy.push("SDK.swift".into());
+    assert!(plan(&own).uses_no_std());
+    assert!(!shares(&own));
+    own.set_worlds(true);
+    assert!(!plan(&own).uses_no_std());
+    assert!(shares(&own));
+    own.packages.legacy.clear();
+    assert!(!shares(&own));
+    own.config.app_code = true;
+    assert!(shares(&own));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn world_and_app_catch_panics_beside_cpp_and_objc_exceptions() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
+    // Prelink two copies of one archive so the host and world each bring their own std.
+    fs::write(
+        dir.join("world.rs"),
+        r#"
+#[no_mangle]
+pub extern "C" fn app() -> bool { std::panic::catch_unwind(|| panic!("app")).is_err() }
+#[no_mangle]
+pub extern "C" fn exact_world_mount() -> bool {
+    std::panic::catch_unwind(|| panic!("world")).is_err()
+}
+#[no_mangle]
+pub extern "C" fn exact_world_close() {}
+"#,
+    )?;
+    let build = |tool, args: &[&str]| crate::run_in(dir, tool, &strings(args));
+    build("rustc", &["--crate-type=staticlib", "world.rs"])?;
+    let archive = dir.join("libworld.a");
+    let core = [
+        "-u",
+        "_app",
+        "-exported_symbol",
+        "_app",
+        "-exported_symbol",
+        "_rust_eh_personality",
+    ];
+    prelink(&archive, target, None, &core, &dir.join("app.o"))?;
+    let header = "bool exact_world_mount(void); void exact_world_close(void);";
+    let share = |input: &Path| isolate_symbols(input, target, dir, &[], &[], header, true);
+
+    let private = dir.join("private.o");
+    let select = ["-exported_symbol", "_exact_world_*", "-force_load"];
+    prelink(&archive, target, None, &select, &private)?;
+    let error = share(&private).unwrap_err().to_string();
+    assert!(error.contains("_rust_eh_personality"), "{error}");
+
+    // The prelink lists local names before the exported definition.
+    let local = "static void __attribute__((used)) rust_eh_personality(void) {}";
+    fs::write(dir.join("local.c"), local)?;
+    build("xcrun", &["clang", "-c", "local.c"])?;
+    build("xcrun", &["ar", "rcs", "libworld.a", "local.o"])?;
+    let mac = world_target::macos_options(false, true, false);
+    let world = isolate_symbols(&archive, target, dir, &[], &[], header, mac.share_unwinder)?;
+    fs::write(
+        dir.join("sdk.cc"),
+        r#"extern "C" int cpp() { try { throw 1; } catch (int n) { return n; } }"#,
+    )?;
+    fs::write(
+        dir.join("host.m"),
+        r#"#import <Foundation/Foundation.h>
+extern bool app(void), exact_world_mount(void);
+extern int cpp(void);
+int main(void) {
+    @try { @throw @"caught"; }
+    @catch (id e) { return !(app() && exact_world_mount() && cpp() == 1); }
+    return 1;
+}
+"#,
+    )?;
+    build(
+        "xcrun",
+        &[
+            "clang",
+            "host.m",
+            "sdk.cc",
+            "app.o",
+            world.to_str().unwrap(),
+            "-lc++",
+            "-framework",
+            "Foundation",
+            "-o",
+            "host",
+        ],
+    )?;
+    run(dir.join("host").to_str().unwrap(), &[])?;
+    let globals = xcrun(&["nm", "-gUm"], &[&world])?;
+    assert!(
+        globals.contains("weak external _rust_eh_personality"),
+        "{globals}"
+    );
+    Ok(())
+}
+
+/// The C host supplies the conflicting personality and allocator of a no_std
+/// app. After a tick overflows, it must still read the world's refusal (LLP 1221.000 D3.3).
 #[cfg(target_os = "macos")]
 #[test]
 fn darwin_ld_r_isolates_unwind_world_and_contains_release_overflow() {
@@ -665,8 +840,18 @@ overflow-world = {{ path = {:?} }}
         "x86_64-apple-darwin"
     };
     let worlds = BTreeMap::from([("world".to_string(), "overflow-world".to_string())]);
-    let isolated =
-        build_archive_with_options(&root, &app_dir, &worlds, target, &out, true, false).unwrap();
+    let isolated = build_archive_with_options(
+        &root,
+        &app_dir,
+        (&worlds, &Default::default()),
+        target,
+        &out,
+        ArchiveOptions {
+            debug_info: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(
         isolated.extension().and_then(|e| e.to_str()),
         Some("o"),
@@ -735,6 +920,8 @@ return 0;
             "-framework",
             "CoreGraphics",
             "-framework",
+            "IOSurface",
+            "-framework",
             "QuartzCore",
             "-framework",
             "CoreFoundation",
@@ -795,7 +982,7 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(sources.is_empty() && bridge.is_empty());
 
     let mut hello = String::new();
-    emit_swift_hooks(&mut hello, false, "", &[]);
+    emit_swift_hooks(&mut hello, false, "", &[], false);
     assert!(hello.contains("@inline(__always) func worldFace(_ id: UInt32) {}"));
     assert!(hello.contains("@inline(__always) func drainWorldCommands() {}"));
     assert!(!hello.contains("WorldView"));
@@ -803,7 +990,7 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(!hello.contains("exact_session_take_surface_message"));
 
     let mut plant = String::new();
-    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[]);
+    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[], false);
     assert!(plant.contains("exact_session_set_surface_record"));
     assert!(plant.contains("exact_session_take_surface_message"));
     assert!(plant.contains("world.postMessage(text)"));
@@ -819,10 +1006,34 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(plant.contains(r#"case 3: return "garden""#));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn world_swift_hooks_answer_every_motion_request_before_one_take() {
+    let mut hooks = String::new();
+    emit_swift_hooks(&mut hooks, true, "", &[], false);
+    let commands = &hooks[hooks.find("  func drainWorldCommands()").unwrap()..];
+    let probe =
+        include_str!("../../tests/WorldMotion.swift").replace("  // Generated commands", commands);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    fs::write(&file, probe).unwrap();
+    let run = Command::new("xcrun")
+        .arg("swift")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 #[test]
 fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
     let mut plant = String::new();
-    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[]);
+    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[], false);
     let dropped_record = plant.replace("exact_session_set_surface_record", "noop");
     assert!(!dropped_record.contains("exact_session_set_surface_record"));
     let dropped_cmd = plant.replace("exact_session_take_surface_message", "noop");
@@ -830,25 +1041,34 @@ fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
 }
 
 #[test]
-fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
+fn only_declared_contact_worlds_select_the_view_and_bridge() {
     let worlds = BTreeMap::from([
         ("arena".into(), "game".into()),
         ("garden".into(), "game".into()),
     ]);
     for (names, expected) in [
         (serde_json::json!([]), Some(vec![])),
-        (serde_json::json!(["arena"]), Some(vec!["arena".into()])),
+        (
+            serde_json::json!(["arena"]),
+            Some(vec![String::from("arena")]),
+        ),
         (serde_json::json!(["unlisted"]), None),
         (serde_json::json!(["arena", "arena"]), None),
         (serde_json::json!("arena"), None),
         (serde_json::json!([1]), None),
     ] {
         let surfaces = contact_surfaces(
+            Path::new("."),
             &serde_json::json!({"apple":{"twoFingerWorlds":names}}),
             &worlds,
         )
         .ok();
-        assert_eq!(surfaces, expected);
+        assert_eq!(
+            surfaces
+                .as_ref()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>()),
+            expected
+        );
         if let Some(surfaces) = surfaces {
             let selected = !surfaces.is_empty();
             let mut bridge = String::new();
@@ -856,6 +1076,8 @@ fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
             attach(&root(), &worlds, false, selected, &mut bridge, &mut sources);
             assert!(sources.contains(&root().join("apple/world/swift/WorldGamepads.swift")));
             assert!(bridge.contains("exact_world_gamepad_left"));
+            assert!(sources.contains(&root().join("apple/world/swift/WorldShake.swift")));
+            assert!(bridge.contains("exact_world_status"));
             assert_eq!(bridge.contains("exact_world_contact("), selected);
             assert_eq!(
                 sources
@@ -864,14 +1086,37 @@ fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
                 selected
             );
             let mut hooks = String::new();
-            emit_swift_hooks(&mut hooks, true, &canvas_selector(), &surfaces);
-            assert_eq!(hooks.contains("twoContactInput"), selected);
+            emit_swift_hooks(
+                &mut hooks,
+                true,
+                &canvas_selector(),
+                &surfaces.into_iter().collect::<Vec<_>>(),
+                false,
+            );
+            assert_eq!(hooks.contains("contactLimit"), selected);
             assert_eq!(hooks.contains("[97, 114, 101, 110, 97]"), selected);
         }
     }
-    assert!(contact_surfaces(&serde_json::json!({}), &worlds)
-        .unwrap()
-        .is_empty());
+    let mut manifest =
+        serde_json::json!({"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["garden"]});
+    let contacts = contact_surfaces(Path::new("."), &manifest, &worlds).unwrap();
+    let mut hooks = String::new();
+    emit_swift_hooks(
+        &mut hooks,
+        true,
+        "",
+        &contacts.into_iter().collect::<Vec<_>>(),
+        false,
+    );
+    assert!(hooks.contains("UTF8.self): 2, "));
+    assert!(hooks.contains("UTF8.self): 16][surface] ?? 0"));
+    manifest["multiTouchWorlds"] = serde_json::json!(["arena"]);
+    assert!(contact_surfaces(Path::new("."), &manifest, &worlds).is_err());
+    assert!(
+        contact_surfaces(Path::new("."), &serde_json::json!({}), &worlds)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -980,7 +1225,7 @@ fn linux_world_archive_checks_the_rewritten_macho() {
             dir,
             verified,
             &[dir.to_owned()],
-            false,
+            header(),
             false,
         )
     };
@@ -1040,9 +1285,12 @@ fn linux_world_archive_checks_the_rewritten_macho() {
 }
 
 #[test]
-fn macos_release_world_enables_fat_lto_while_leaving_dev_and_ios_unchanged() {
-    assert!(world_release_cargo_configs("aarch64-apple-darwin", false).is_empty());
-    assert!(world_release_cargo_configs("aarch64-apple-ios", false).is_empty());
+fn every_world_unwinds_and_only_a_macos_release_enables_fat_lto() {
+    let unwind = "profile.release.panic=\"unwind\"";
+    for target in ["aarch64-apple-darwin", "aarch64-apple-ios"] {
+        assert_eq!(world_release_cargo_configs(target, false), [unwind]);
+        assert!(world_release_cargo_configs(target, true).contains(&unwind));
+    }
 
     let ios_dbg = world_release_cargo_configs("aarch64-apple-ios", true);
     assert!(ios_dbg.contains(&"profile.release.debug=\"line-tables-only\""));
@@ -1053,4 +1301,199 @@ fn macos_release_world_enables_fat_lto_while_leaving_dev_and_ios_unchanged() {
     assert!(mac_rel.contains(&"profile.release.debug=\"line-tables-only\""));
     assert!(mac_rel.contains(&"profile.release.strip=false"));
     assert!(mac_rel.contains(&"profile.release.lto=\"fat\""));
+}
+
+#[test]
+fn a_save_reuses_unchanged_cargo_inputs_and_replaces_changed_shaders() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let dir = tempfile::tempdir().unwrap();
+    let generated = dir.path();
+    let linked = generated.join("world-link");
+    let worlds = BTreeMap::from([("meter".into(), "meter_view::Meter".into())]);
+    let shader = surface::shader_file(0);
+    let files = [
+        "Cargo.toml",
+        "lib.rs",
+        surface::FONTS,
+        &shader,
+        "world-1.shaders",
+    ];
+    let save = || {
+        stable_table(
+            generated,
+            &linked,
+            &worlds,
+            std::iter::once("world-1.shaders".into()),
+        )
+        .unwrap();
+    };
+    for file in files {
+        fs::write(generated.join(file), "original").unwrap();
+    }
+    save();
+    let past = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for file in files {
+        fs::File::open(linked.join(file))
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        fs::write(generated.join(file), "original").unwrap();
+    }
+    save();
+    for file in files {
+        assert_eq!(
+            fs::metadata(linked.join(file)).unwrap().modified().unwrap(),
+            past
+        );
+    }
+    fs::write(generated.join(&shader), "changed").unwrap();
+    save();
+    assert_eq!(fs::read(linked.join(&shader)).unwrap(), b"changed");
+    stable_table(generated, &linked, &worlds, std::iter::empty()).unwrap();
+    assert!(!linked.join("world-1.shaders").exists());
+    assert!(linked.join(&shader).exists());
+    let game = BTreeMap::from([("game".into(), "example-game".into())]);
+    stable_table(generated, &linked, &game, std::iter::empty()).unwrap();
+    assert!(!linked.join(shader).exists());
+    assert!(!linked.join(surface::FONTS).exists());
+}
+
+#[test]
+fn a_renamed_world_keeps_the_mount_in_the_release_export_list() {
+    for hooks in [false, true] {
+        let flags = if hooks {
+            &["-exported_symbol", "_meter", "-exported_symbol", "_main"][..]
+        } else {
+            &["-no_exported_symbols"][..]
+        };
+        let mut args = swift_args("-Xlinker", flags.iter().copied()).collect();
+        set_world_exports(&mut args);
+        let mut expected = Vec::new();
+        if hooks {
+            expected.extend(["-exported_symbol", "_meter"]);
+        }
+        expected.extend([
+            "-exported_symbol",
+            "_main",
+            "-exported_symbol",
+            "_exact_world_mount",
+        ]);
+        assert_eq!(args, swift_args("-Xlinker", expected).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn archive_flags_follow_the_selected_manifest() {
+    let app = tempfile::tempdir().unwrap();
+    let shells = app.path().join(".shells");
+    fs::create_dir(&shells).unwrap();
+    fs::write(shells.join("app-source.sha256"), "none").unwrap();
+    let worlds = BTreeMap::from([("arena".into(), "game".into())]);
+    for (key, multi) in [
+        (serde_json::json!({"multiTouchWorlds":["arena"]}), true),
+        (
+            serde_json::json!({"apple":{"twoFingerWorlds":["arena"]}}),
+            false,
+        ),
+    ] {
+        let mut manifest = key;
+        manifest["app"] = serde_json::json!({"id":"org.example.game","name":"Game"});
+        manifest["worlds"] = serde_json::json!(worlds);
+        fs::write(shells.join("app.json"), manifest.to_string()).unwrap();
+        let (flags, header) =
+            archive_flags(app.path(), &worlds, "aarch64-apple-ios", false).unwrap();
+        assert!(header && flags.contains(&"--cfg=exact_game_two_contacts"));
+        assert_eq!(flags.contains(&"--cfg=exact_game_multi_touch"), multi);
+    }
+}
+
+#[test]
+fn desktop_world_rows_ignore_ios_contact_lists() {
+    let manifest = serde_json::json!({"worlds":{"arena":"game"},"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["arena"]});
+    assert_eq!(worlds(&manifest).unwrap()["arena"], "game");
+    assert!(check_worlds(Path::new("."), &manifest).is_err());
+}
+
+#[test]
+fn only_games_link_core_motion() {
+    let mut worlds = BTreeMap::new();
+    assert!(motion_stub(&worlds).is_empty());
+    worlds.insert("meter".into(), "meter_view::Meter".into());
+    for game in [false, true] {
+        if game {
+            worlds.insert("dice".into(), "dice".into());
+        }
+        let mut sources = Vec::new();
+        attach(
+            &root(),
+            &worlds,
+            false,
+            false,
+            &mut String::new(),
+            &mut sources,
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("WorldShake.swift")),
+            game
+        );
+        assert_eq!(motion_stub(&worlds).is_empty(), game);
+        let mut args = Vec::new();
+        link(Path::new("world.a"), &worlds, &mut args);
+        assert_eq!(
+            args.windows(2).any(|a| a == ["-framework", "CoreMotion"]),
+            game
+        );
+    }
+}
+
+#[test]
+fn only_the_world_library_with_models_exports_the_worker_calls() {
+    let built = r#"{"reason":"compiler-artifact","target":{"name":"exact_apple_world"},"features":["rendered","models"]}"#;
+    assert!(model_header(&built.replace("models", "fixture")).is_none());
+    assert!(model_header(&built.replace("exact_apple_world", "exact_apple_world_table")).is_none());
+    let declared = [header(), model_header(built).unwrap()].concat();
+    let exports = world_audit::expected_world_exports(&declared).unwrap();
+    let base = world_audit::expected_world_exports(header()).unwrap();
+    assert_eq!(exports.difference(&base).count(), 5);
+    assert!(world_audit::verify_isolated_exports(&exports, &base).is_err());
+    assert!(world_audit::verify_isolated_exports(&base, &exports).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Xcode Metal tools and both arm64 tvOS Rust targets"]
+fn chronobounce_tvos_world_objects_match_their_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    for (target, platform) in [
+        ("aarch64-apple-tvos-sim", "TVOSSIMULATOR"),
+        ("aarch64-apple-tvos", "TVOS"),
+    ] {
+        let out = dir.path().join(target);
+        let (object, _) = crate::build::build_target_world_archive_with_options(
+            &root().join("apps/chronobounce"),
+            &surface::Given::default(),
+            target,
+            &out,
+            false,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let bundle = fs::read(
+            out.join("world-table")
+                .join(world_audit::shader_bundle_filename(0)),
+        )
+        .unwrap();
+        let bytes = fs::read(&object).unwrap();
+        assert!(
+            !world_audit::find_embedded_ranges(&bytes, &[bundle]).is_empty(),
+            "{target}"
+        );
+        let info = xcrun(&["vtool", "-show-build"], &[&object]).unwrap();
+        assert!(
+            info.lines()
+                .any(|line| line.trim() == format!("platform {platform}")),
+            "{info}"
+        );
+    }
 }

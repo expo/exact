@@ -1,0 +1,16 @@
+check = "cargo test -p exact-sdui-server --test artifact_network -- --ignored _ios_"
+
+builds = "Compile the sheet's Rust library for the iOS simulator in its own target folder."
+exclusive = ["simulator", "build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-sdui-server"
+
+paths = ["apple/tool/simulator-pin.json", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apple/vectors/swift", "host/macos/tests/NetworkRoads.swift", "modules/packages/webview", "sdui/apple", "sdui/host", "sdui/include", "sdui/server/src/demo.rs", "sdui/server/tests/artifact_network.rs", "sdui/wire"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "A document in the iOS artifact sheet reaches no server on this machine, and the app hears one event for each tap. Without each part of the jail it does."

@@ -4,6 +4,7 @@ use contract_syntax::{Expr, Lexer, Node, TokenKind};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fmt::Write,
     fs,
     path::{Path, PathBuf},
 };
@@ -563,6 +564,23 @@ fn a_length_change_before_selection_programs_matches_full_preparation() {
     );
 }
 
+/// An app has one design. The entries of an inline `theme` move into an `app.forma`, to which the
+/// token probes can add theirs.
+fn own_design(source: String) -> (String, Option<String>) {
+    let Some((entries, rest)) = source
+        .strip_prefix("theme:\n")
+        .and_then(|theme| theme.split_once("\n\n"))
+    else {
+        return (source, None);
+    };
+    let mut design = String::from("forma paint\n\ntheme\n");
+    for entry in entries.lines() {
+        let (name, value) = entry.trim().split_once('=').unwrap();
+        writeln!(design, "  {name} = {}", value.trim_matches('"')).unwrap();
+    }
+    (rest.into(), Some(design))
+}
+
 #[test]
 #[ignore = "hourly: compare all paint edit kinds on the publishing app corpus"]
 fn publishing_corpus() {
@@ -603,7 +621,10 @@ fn publishing_corpus() {
         copy(path, &app);
         let source = fs::read_to_string(app.join("app.contract")).unwrap();
         let forma = app.join("app.forma");
-        let original_design = fs::read_to_string(&forma).ok();
+        let (source, original_design) = match fs::read_to_string(&forma) {
+            Ok(design) => (source, Some(design)),
+            Err(_) => own_design(source),
+        };
         for (index, kind) in KINDS.into_iter().enumerate() {
             let text = kind.design(original_design.as_deref()).unwrap();
             let cases = candidates(&source, kind);
@@ -689,6 +710,28 @@ fn published_fixture(source: &str, design: Option<&str>) -> (tempfile::TempDir, 
     let published = copy.publish(&app.path().join("live"));
     assert_eq!(published.exit_code, 0, "{:?}", published.findings);
     (app, copy)
+}
+
+#[test]
+fn editing_the_root_scheme_keeps_all_route_documents_in_place() {
+    let source = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+
+component App:
+  view:
+    column color-scheme="light" background-color="light-dark(#fff, #000)":
+      text top(nav).name
+"#;
+    let (_app, design) = published_fixture(source, None);
+    let edit = design
+        .prepare_source(&source.replace("\"light\"", "\"dark\""))
+        .unwrap();
+    assert!(edit["styles"]["0"]
+        .as_str()
+        .unwrap()
+        .contains("color-scheme:dark"));
+    assert!(edit.get("edit_css").is_none());
 }
 
 #[test]

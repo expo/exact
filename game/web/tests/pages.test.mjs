@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
-import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
-import { appended, localName } from '../../dev/place.mjs';
+import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, entryHtml, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
+import { appended, assetName, localName } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
+import { assertConverterSize } from '../glb.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
 import { pageBuild } from './page.mjs';
 
@@ -43,6 +44,13 @@ describe('the build reads every game from its description', () => {
     }
   });
 
+  test('a converter over its ceiling is refused', () => {
+    for (const [nightly, ceiling] of [[true, 163_840], [false, 180_224]]) {
+      assertConverterSize(ceiling, nightly);
+      assert.throws(() => assertConverterSize(ceiling + 1, nightly), new RegExp(`${ceiling + 1} bytes under brotli, over ${ceiling}; fix:`));
+    }
+  });
+
   test('nested page assets keep the same native names as the delivery audit', () => {
     for (const paths of [posix, win32]) {
       const root = paths === win32 ? 'C:\\Games\\dist' : '/games/dist';
@@ -54,8 +62,27 @@ describe('the build reads every game from its description', () => {
       for (const name of [null, '', '.', '..', '../outside', 'web/../page.mjs', '/page.mjs', 'web//page.mjs'])
         assert.equal(declaredAsset(root, name, paths), null, String(name));
     }
+    assert.deepEqual(['./web/page.mjs', '././a.css', 'web/a.css', './../a.css', null].map(assetName), ['web/page.mjs', 'a.css', 'web/a.css', '../a.css', null]);
     assert.equal(localName('C:\\dist', 'D:\\file.mjs', win32), null);
     assert.equal(declaredAsset('C:\\dist', 'web\\page.mjs', win32), null);
+  });
+
+  test('only delivery folds adjacent check imports into the host with LF or CRLF', () => {
+    const host = "import { open } from './host.mjs';";
+    for (const names of ['driveTenSeconds', 'foo$$bar']) {
+      const check = `import { ${names} } from './browser-check.mjs';`;
+      const build = (html, development = false) => entryHtml(html, 'index.html', { checkModule: './browser-check.mjs', names, development });
+      for (const eol of ['\n', '\r\n']) {
+        const prefix = '<!doctype html><script type="module">';
+        const suffix = 'open();</script>';
+        const html = [prefix, host, check, suffix].join(eol);
+        assert.equal(build(html), [prefix, `import { open, ${names} } from './host.mjs';`, suffix].join(eol));
+        assert.equal(build(html, true), html);
+        assert.throws(() => build([host, '', check].join(eol)), /on the line after open/);
+      }
+      assert.throws(() => build(host), /on the line after open/);
+    }
+    assert.equal(entryHtml(host, 'index.html', {}), host);
   });
 
   test('source markers survive a CRLF checkout', async () => {
@@ -66,6 +93,13 @@ describe('the build reads every game from its description', () => {
       assert.equal(stripRingFixture(await readSource(file)), stripRingFixture(ring.replaceAll('\r\n', '\n')));
     } finally {
       await rm(dir, { recursive: true });
+    }
+  });
+
+  test('the page reader uses only counted local modules', async () => {
+    const imports = new Bun.Transpiler({ loader: 'js' }).scanImports(await readSource('game/web/pages.mjs'));
+    for (const { path } of imports) {
+      if (path.startsWith('./')) assert(countsTowardRuntimeBudget(path), path);
     }
   });
 
@@ -102,13 +136,38 @@ describe('a description is refused before anything compiles', () => {
   };
   const refused = async (root, text, manifest) => refusal(text, await mkdtemp(join(root, 'seed-')), manifest);
 
+  test('a store check cannot override a page with app-managed saves', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'game-resume-'));
+    try {
+      const page = good.replace('  keys:', "  resume: true, check: { instrument: true, store: 'kept' }, keys:");
+      assert.equal(await refusal(page, dir), null);
+      await assert.rejects(selectGame(['--game', dir, '--check', '--store']), /--store.*resume/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('the seeds: a field missing, a tier unknown, a package outside the workspace, a start or keys of another form', async () => {
     const root = await mkdtemp(join(tmpdir(), 'exact-game-page-'));
     try {
       const seeds = [
         ['good', good, null],
+        ['loader path', good.replace('  keys:', "  presentation: './web/load.mjs', keys:"), null],
+        ['missing loader name', good.replace('  keys:', '  presentation: true, keys:'), /invalid presentation.*fix:/],
+        ['outside loader', good.replace('  keys:', "  presentation: '../load.mjs', keys:"), /invalid presentation.*fix:/],
         ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
         ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
+        ['app-managed save', good.replace('  keys:', '  resume: true, keys:'), null],
+        ['invalid resume', good.replace('  keys:', "  resume: 'yes', keys:"), /resume.*fix:.*resume: true/],
+        ['two startup saves', good.replace('  keys:', "  resume: true, store: { save: 'a', settings: 'b', persist: false }, keys:"), /resume.*store/],
+        ['multi-touch', good.replace('  keys:', '  multiTouch: true, keys:'), null],
+        ['GLB files', good.replace('  keys:', '  glb: { file_bytes: 1, seconds: 0.5 }, keys:'), null],
+        ['no GLB files', good.replace('  keys:', '  glb: false, keys:'), null],
+        ['a GLB of another form', good.replace('  keys:', "  glb: 'yes', keys:"), /glb is invalid; fix: write glb: true/],
+        ['GLB bytes past 2 GiB', good.replace('  keys:', '  glb: { file_bytes: 2 ** 31 }, keys:'), /glb.file_bytes is invalid; fix:/],
+        ['no time for a GLB', good.replace('  keys:', '  glb: { seconds: 0 }, keys:'), /glb.seconds is invalid; fix:/],
+        ['two limits in one', good.replace('  keys:', "  glb: { large_pictures: 'shrink\\ntriangles 0' }, keys:"), /glb.large_pictures is invalid; fix:/],
+        ['a count of fingers', good.replace('  keys:', '  multiTouch: 5, keys:'), /multiTouch is invalid; fix: write multiTouch: true/],
         ['rate as text', good.replace('  keys:', "  frameRate: 'false', keys:"), /frameRate.*boolean/],
         ['devices with a whole-game embed', good.replace("'simple'", "'whole'").replace("keys: { Space: 'gust' }", "devices: true, embed: { html: 'hud.html', command: 'control' }"), null],
         ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],
@@ -303,7 +362,7 @@ test('a check page is its description\'s page, with a store only where the descr
     // Seeds: a check page given a store its description does not declare, or one that drops the store it declares.
     assert.throws(() => own(name, { ...ordinary, store: ordinary.store ? undefined : { save: 'whole-save', settings: 'player-settings', persist: true } }));
     if (!ordinary.check?.instrument) {
-      await assert.rejects(selectGame(['--game', name, '--check', '--store']), /--store needs --check and an instrumented game/);
+      await assert.rejects(selectGame(['--game', name, '--check', '--store']), /--store needs --check or --probes and an instrumented game/);
       continue;
     }
     const kept = await selectGame(['--game', name, '--check', '--store']);
@@ -320,7 +379,7 @@ test('a check page is its description\'s page, with a store only where the descr
     for (const field of ['entry', 'dist', 'record', 'ceiling', 'store']) {
       assert.throws(() => accepts({ ...kept, [field]: ordinary[field] }));
     }
-    await assert.rejects(selectGame(['--game', name, '--store']), /--store needs --check and an instrumented game/);
+    await assert.rejects(selectGame(['--game', name, '--store']), /--store needs --check or --probes and an instrumented game/);
   }
 });
 

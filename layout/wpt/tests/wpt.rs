@@ -1,8 +1,11 @@
 #![forbid(unsafe_code)]
 mod ahem;
+mod anchors;
 mod compare;
 mod css;
 mod document;
+#[path = "../../api/tests/support/fast_path.rs"]
+mod fast_path;
 #[cfg(test)]
 mod findings;
 #[path = "../../parity/tests/suite/floor.rs"]
@@ -92,18 +95,31 @@ fn evaluate(
             html_reading = Some(html_r);
             return Ok::<_, String>((outcome, reading));
         }
-        let case = model::convert(&doc, path, files, font)?;
+        let mut case = model::convert(&doc, path, files, font)?;
         check_ahem_at_load = matches!(
             doc.ahem,
             document::AhemLoad::SubgridAtLoad | document::AhemLoad::FlexAtLoad
         );
-        let checks = Checks::new(&doc, &case)?;
+        let mut writes = compare::AttributeWrites::new();
+        let measured = if let Some(plan) = &doc.constructed.measurements {
+            match plan.measure(&doc, path, files, font, &case, &mut writes)? {
+                Ok(html) => Some(html),
+                Err(reason) => {
+                    return Ok((Outcome::Refused(format!("{reason:?}")), Reading::default()))
+                }
+            }
+        } else {
+            None
+        };
+        let mut checks = Checks::new(&doc, &case, &writes)?;
+        let anchors = std::mem::take(&mut case.anchors);
+        let progress = case.flex_progress;
         area = Some(case.area);
-        html_reading = Some(reading::html(&doc, &case.reading));
+        html_reading = Some(measured.unwrap_or_else(|| reading::html(&doc, &case.reading)));
         let nodes = case.nodes.clone();
         let hidden = case.hidden.clone();
         let rtl = case.rtl;
-        let laid = match case.run() {
+        let mut laid = match case.run() {
             Ok(laid) => laid,
             Err(exact_layout::LayoutRefusal::InvalidLength(_)) => {
                 return Err("length out of range".into())
@@ -112,6 +128,20 @@ fn evaluate(
                 return Ok((Outcome::Refused(format!("{reason:?}")), Reading::default()));
             }
         };
+        if !anchors.is_empty() {
+            if let Err(reason) = anchors.apply(&mut laid, &nodes)? {
+                return Ok((Outcome::Refused(format!("{reason:?}")), Reading::default()));
+            }
+            checks = Checks::from_visits_with_overrides(
+                &doc,
+                laid.job.tree(),
+                &nodes,
+                &hidden,
+                &doc.checked,
+                &writes,
+                compare::Progress::Static(progress),
+            )?;
+        }
         let reading = checks.compare(&doc, &nodes, &hidden, rtl, &laid, select)?;
         let outcome = reading
             .difference
@@ -543,6 +573,28 @@ A<br>AB<br>B
         admit(page, ready);
         refuse(page, CHECK, "font");
         refuse(&page.replace("10px Ahem", "10px monospace"), ready, "font");
+    }
+
+    #[test]
+    fn seeded_checks_cannot_select_the_readings_inline_styles() {
+        let page = r#"<style>.row {display:flex;width:24px}</style>
+            <div class="row" id="a" style="width:30px" data-expected-width="30"></div>
+            <div class="row" data-expected-width="24"></div>"#;
+        for before in [
+            "",
+            "document.body.offsetHeight;",
+            "document.getElementById('a').style.width = '30px';",
+        ] {
+            let check =
+                |selector: &str| format!("<script>{before}checkLayout('{selector}')</script>");
+            admit(page, &check(".row"));
+            admit(page, &check(".row, div[style-key]"));
+            for selector in ["div[style]", "div[STYLE^=width]", ".row, div[style|=width]"] {
+                refuse(page, &check(selector), "style selector");
+            }
+            let unfinished = format!("<script>{before}checkLayout('div[style]', false)</script>");
+            refuse(page, &unfinished, "checkLayout sequence");
+        }
     }
 
     #[test]

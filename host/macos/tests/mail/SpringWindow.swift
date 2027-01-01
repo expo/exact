@@ -97,6 +97,47 @@ extension ExactMacAppDelegate {
       source.localTransfer?.data == "0",
       Set(source.item.types) == [.string, .html, .init(UTType.flatRTFD.identifier)]
     else { fatalError("missing card offer at the opening safe edge") }
+    do {
+      let card = host.views[find("private")!]!
+      let deck = host.views[find("first-deck")!]!
+      let origin = card.convert(NSPoint(x: 24, y: 16), to: nil)
+      let drag = card.gestureRecognizers.compactMap { $0 as? LinkDrag }.first!
+      let held = HeldDrag(window, at: deck.convert(NSPoint(x: 24, y: 16), to: nil))
+      defer { held.draggingPasteboard.releaseGlobally() }
+      precondition(host.registeredDraggedTypes.contains(.exactLocalItem))
+      held.draggingSource = drag.source(at: origin)!
+      held.draggingSourceOperationMask = .move
+      precondition(host.draggingUpdated(held) == .move)
+      until("replacement deck") { find("deck") != nil && find("first-deck") == nil }
+      precondition(!host.performDragOperation(held), "a replacement deck inherited the move")
+      held.draggingSource = drag.source(at: origin)!
+      precondition(host.draggingUpdated(held) == .move)
+      held.draggingSourceOperationMask = []
+      precondition(!host.performDragOperation(held), "released without move")
+      for release in [false, true] {
+        let card = drag.source(at: origin)!
+        held.draggingSource = card
+        card.lift!.begin()
+        held.draggingSourceOperationMask = card.operations(in: .withinApplication)
+        precondition(host.draggingUpdated(held) == .move)
+        held.draggingSourceOperationMask = .copy
+        precondition(host.draggingUpdated(held).isEmpty)
+        if release {
+          held.draggingSourceOperationMask = .move
+          precondition(host.draggingUpdated(held) == .move)
+        }
+        precondition(host.performDragOperation(held) == release)
+        precondition(!host.performDragOperation(held))
+        card.lift!.finish()
+        card.lift!.finish()
+        until("one private drag end") {
+          find("effects").flatMap { host.snapshot?.text($0) }
+            == (release ? "47/nonemove/move" : "/none")
+        }
+      }
+      held.draggingSource = drag.source(at: origin)!
+      precondition(host.draggingUpdated(held).isEmpty && !host.performDragOperation(held))
+    }
     guard let actions = source.lift else { fatalError("missing drag actions") }
     actions.begin()
     actions.begin()
@@ -125,14 +166,14 @@ extension ExactMacAppDelegate {
       let scene = host.snapshot!
       let item = source.localTransfer!
       var path = DropPath()
-      path.include(find("nest")!, scene, item, client: center, offset: .zero, inside: false)
-      path.include(find("tile")!, scene, item, client: center, offset: .zero, inside: true)
+      path.include(find("nest")!, scene, item, client: center) { nil }
+      path.include(find("tile")!, scene, item, client: center) { .zero }
       guard path.hasReceiver, path.receiver == nil else {
         fatalError("overflow past the nested receiver exposed its parent")
       }
 
       var eligible = DropPath()
-      eligible.include(find("nest")!, scene, item, client: center, offset: .zero, inside: true)
+      eligible.include(find("nest")!, scene, item, client: center) { .zero }
       let parent = eligible.listeners[0]
       var row = parent.row
       row.node = find("tile")!
@@ -289,10 +330,10 @@ extension ExactMacAppDelegate {
     else { fatalError("source did not survive navigation") }
     deliver(drag, text)
     until("drop") { result() == "1/1/Landmark" }
-    actions.finish()
-    actions.finish()
+    actions.finish(copied: true)
+    actions.finish(copied: true)
     until("one drag end after navigation") {
-      find("finished").flatMap { host.snapshot?.text($0) } == "0S0E"
+      find("finished").flatMap { host.snapshot?.text($0) } == "0S0Ecopy"
     }
     guard field.activeEditor?.string == "Landmark", drops.dropCount == 1 else {
       fatalError("expected one insertion in the new editor")
@@ -329,7 +370,8 @@ extension ExactMacAppDelegate {
       guard movedFocus, !dropped, drops.dropCount == i + 1,
         field.activeEditor?.string == (i == 0 ? "Landmark" : "draft")
       else { fatalError("drop followed focus away from \(name)") }
-      deliver(HeldDrag(window, at: position), name)
+      // `maxlength=5` leaves room for the name alone.
+      deliver(HeldDrag(window, at: position), name + " past the limit")
       guard let editor = window.firstResponder as? NSTextView, editor.string == name else {
         fatalError("missing native \(name) draft")
       }
@@ -381,6 +423,20 @@ extension ExactMacAppDelegate {
     guard supplied, !accepted, drops.dropCount == 3, result() == "1/3/notes" else {
       fatalError("accepted a stale drop")
     }
+
+    // AppKit shows a line break in a single-line field as a space. The posted text must agree.
+    let start = field.convert(NSPoint(x: 12, y: 8), to: nil)
+    deliver(HeldDrag(window, at: start), "one\ntwo\r\nthree")
+    until("single-line drop") { result()?.hasPrefix("1/4/") == true }
+    moveEdge(by: 0)
+    guard let shown = field.activeEditor?.string, shown.contains("one two  three"),
+      result() == "1/4/" + shown
+    else {
+      fatalError("shown \(field.activeEditor?.string ?? "-"), posted \(result() ?? "-")")
+    }
+    field.activeEditor?.insertText(
+      "notes", replacementRange: NSRange(location: 0, length: shown.utf16.count))
+    until("restored draft") { result() == "1/5/notes" }
 
     guard host.performAccessiblePress(find("pick")!) else { fatalError("picker refused") }
     until("picker sheet") {
@@ -442,7 +498,7 @@ extension ExactMacAppDelegate {
     let fieldPoint = title.convert(NSPoint(x: title.bounds.midX, y: title.bounds.midY), to: nil)
     deliver(HeldDrag(picker, at: fieldPoint), "Sheet")
     until("sheet text") { find("title").flatMap { host.snapshot?.text($0) } == "notesSheet" }
-    guard picker.firstResponder === (title as? NSTextField)?.currentEditor(), drops.dropCount == 4
+    guard picker.firstResponder === (title as? NSTextField)?.currentEditor(), drops.dropCount == 5
     else { fatalError("sheet did not keep the field editor") }
   }
 }

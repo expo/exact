@@ -1,6 +1,6 @@
 import AppKit
 
-@MainActor final class MacParagraph: NSTextView {
+@MainActor class MacParagraph: MacParagraphBase {
   // Switching off editing after creation can start text input services on the main thread.
   override var isEditable: Bool {
     get { false }
@@ -8,23 +8,42 @@ import AppKit
   }
   override var inputContext: NSTextInputContext? { nil }
 
+  var reading = MacReadingOrder()
   private var acceptsPointer = true
   let selectionWatch = MacDocumentSelection()
   private var links: ParagraphLinks?
+
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(size)
+    resizeReader(textLayoutManager)
+  }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     acceptsPointer ? super.hitTest(point) : nil
   }
 
+  override func mouseDown(with event: NSEvent) {
+    super.mouseDown(with: event)
+    passMacDoubleClick(self, event)
+  }
+
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
-    let text = reader.links?.applying(.link, to: source) ?? source
+    let words = readerPunctuation(source, reader)
+    let lines = drawnLines(words, reader) ?? readerLines(words, reader)
+    let text = placeAtoms(reader.links?.applying(.link, to: lines) ?? lines, reader)
     // Editing the empty buffer makes AppKit discover keyboard input sources.
     if storage.length == 0, text.length > 0, let content = reader.textContentStorage {
       content.textStorage = NSTextStorage(attributedString: text)
-    } else if let range = replaceParagraph(text, in: storage, keeping: reader.selectedRange()) {
+    } else if let range = replaceParagraph(
+      text, in: storage, keeping: reader.selectedRange(), keepOnAppend: true)
+    {
       reader.setSelectedRange(range)
     }
+  }
+  // Only a paragraph with runs has other subviews.
+  @inline(__always) static func isReader(_ view: NSView) -> Bool {
+    MacInlineRuns.enabled && view is MacParagraph
   }
   static func reader(_ view: SceneTextView) -> MacParagraph? {
     view.subviews.first as? MacParagraph
@@ -35,42 +54,107 @@ import AppKit
     _ pointerNone: Bool
   ) {
     let old = reader(view)
-    guard let row: ExactSceneText = snapshot.row(id, .text), row.selectable != 0 else {
-      guard let old else { return }
-      old.removeFromSuperview()
-      view.needsDisplay = true
-      return
-    }
+    let row: ExactSceneText? = snapshot.row(id, .text)
     let rect = view.label?.contentRect(view.bounds) ?? view.bounds
-    let text = old ?? MacParagraph(frame: rect)
+    let next: MacParagraph?
+    let selectable = row?.selectable ?? 0
+    let paints =
+      selectable != 0 && view.label.map { !keepsReader(snapshot, id, selectable, $0) } == true
+    if paints {
+      view.offerSelection(host, id, takesPointer: enabled && !pointerNone)
+    } else {
+      view.withdrawSelection(selectable == 0 ? 0 : id)
+    }
+    if selectable == 0 || paints {
+      next = nil
+    } else if let group = inheritedReader(host, snapshot, id, old, rect) {
+      next = group
+    } else if let old, type(of: old) == MacParagraph.self {
+      next = old
+    } else {
+      next = MacParagraph(frame: rect)
+    }
+    if old !== next {
+      old?.removeFromSuperview()
+      view.needsDisplay = true
+    }
+    guard let text = next else { return }
     if text.frame != rect { text.frame = rect }
-    if old == nil {
+    if old !== text {
       text.enabledTextCheckingTypes = 0
       text.drawsBackground = false
       text.isVerticallyResizable = false
+      // The enclosing view has no constraints of its own. In a window that uses any, AppKit would
+      // shrink it to nothing to satisfy those of the reader. layout() sets the reader's frame.
+      text.translatesAutoresizingMaskIntoConstraints = false
       text.autoresizingMask = [.width, .height]
       text.textContainer?.lineFragmentPadding = 0
-      text.textContainer?.heightTracksTextView = true
-      view.addSubview(text)
-      view.needsDisplay = true
+      text.textContainer?.heightTracksTextView = false
+      text.textContainer?.size.height = .greatestFiniteMagnitude
+      // The links among the runs are views too. The reader stays behind them.
+      view.addSubview(text, positioned: .below, relativeTo: nil)
     }
+    text.reading = MacReadingOrder(host: host, id: id)
     text.acceptsPointer = !pointerNone
     if let label = view.label, let container = text.textContainer {
+      orientReader(text, label, rect)
       let links = ParagraphLinks(snapshot, id, matching: label.text)
-      if links != text.links || !text.string.utf8.elementsEqual(label.text.utf8) {
+      let redrawn = takeDrawnLines(text, host, snapshot, id, links)
+      // VoiceOver reads this text, and AppKit redraws a covered window later.
+      if ((label.ellipsis || macosHasTextHighlights) && view.needsDisplay)
+        || macosHasLanguages || redrawn || links != text.links
+        || !text.string.utf8.elementsEqual(label.text.utf8)
+      {
         text.links = links
         display(text, view.readerText(label))
       }
+      if !macosIsUniform { label.smoothing.apply(to: text) }
       let clamp = label.clamp
       let mode: NSLineBreakMode =
         label.ellipsis && clamp > 0
-        ? .byTruncatingTail : (label.clips ? .byClipping : .byWordWrapping)
+        ? (label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail)
+        : (label.clips ? .byClipping : .byWordWrapping)
       if container.maximumNumberOfLines != clamp { container.maximumNumberOfLines = clamp }
       if container.lineBreakMode != mode { container.lineBreakMode = mode }
     }
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
+    nameMacText(text, snapshot, id)
     text.setAccessibilityIdentifier(view.axIdentifier)
+    text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)
   }
 }
+
+/// Whether a paragraph needs a text view of its own, because the host cannot find its characters in
+/// what it draws or because AppKit follows something in it.
+@MainActor private func keepsReader(
+  _ scene: Snapshot, _ id: UInt32, _ selectable: UInt32, _ label: MacLabel
+) -> Bool {
+  macosIsUniform || selectable > 1 || drawsColumns(label)
+    || label.text.utf16.contains(0xFFFC) || holdsAtoms(label.runs)
+    || !ParagraphLinks(scene, id, matching: label.text).isEmpty
+    || scene.node(id).map { appContextTarget(scene, $0) } == true || inArticle(scene, id)
+}
+
+@inline(__always) private func holdsAtoms<T>(_: T) -> Bool { false }
+
+@inline(__always) private func inArticle<T>(_: T, _: UInt32) -> Bool { false }
+
+@inline(__always) private func inheritedReader<T>(
+  _: T, _: Snapshot, _: UInt32, _: MacParagraph?, _: NSRect
+) -> MacParagraph? { nil }
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func placeAtoms<T>(_ text: T, _: some NSView) -> T { text }
+
+// A text that the uniform renderer draws links the concrete overloads.
+@inline(__always) private func takeDrawnLines<T>(
+  _: MacParagraph, _: SessionView, _: Snapshot, _: UInt32, _: T
+) -> Bool { false }
+
+@inline(__always) private func drawnLines<T>(_: T, _: NSTextView) -> T? { nil }
+
+@inline(__always) private func readerPunctuation<T>(_ source: T, _: NSTextView) -> T { source }
+
+@inline(__always) private func resizeReader<T>(_: @autoclosure () -> T) {}

@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn open_intrinsic_bounds_trim_only_css_whitespace() {
+    let plan = contract::compile(
+        "component App:\n  state v = \"max-content\"\n  view:\n    box min-width=v max-width=v\n",
+    )
+    .unwrap();
+    for key in [
+        exact_schema::StyleId::MinWidth,
+        exact_schema::StyleId::MaxWidth,
+    ] {
+        let row = plan.bindings.iter().find(|b| b.is_style(key)).unwrap();
+        let parse = |s: &str| crate::parse_scalar_open(&plan, &row, &Value::from(s));
+        assert!(parse("\t MAX-content\r").is_some());
+        assert!(parse("\u{a0}max-content").is_none());
+        assert!(parse("none\u{a0}").is_none());
+    }
+}
+
+#[test]
 fn open_paint_and_text_bindings_parse_runtime_values() {
     use crate::computed::{parse_scalar_open, Declaration};
     use crate::paint::{ShadowColour, VectorColor};
@@ -100,16 +118,24 @@ fn open_paint_and_text_bindings_parse_runtime_values() {
         Some(Declaration::Paint(_))
     ));
     assert!(parse("color_scheme", "sepia").is_none());
-    for raw in ["", "initial", "inherit", "unset", "revert", "revert-layer"] {
-        assert!(
-            matches!(parse("font_family", raw), Some(Declaration::Clear)),
+    for raw in ["", "inherit", "unset"] {
+        assert_eq!(
+            parse("font_family", raw),
+            Some(Declaration::Set(StyleValue::Auto)),
+            "{raw:?}"
+        );
+    }
+    for raw in ["initial", "revert", "revert-layer"] {
+        assert_eq!(
+            parse("font_family", raw),
+            Some(Declaration::Clear),
             "{raw:?}"
         );
     }
 }
 
 #[test]
-fn open_line_height_rejects_unitless_text_without_publishing() {
+fn open_line_height_never_publishes_unitless_text() {
     let source = r#"component App
   state unit = "40px"
   action change(next: string)
@@ -130,12 +156,10 @@ fn open_line_height_rejects_unitless_text_without_publishing() {
     };
     let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
     let invalid = contract::compile(&source.replace("40px", "40.px")).unwrap();
-    let Err(error) = boot_selected(&invalid, 1, space, "/", 0., links) else {
-        panic!("invalid initial height mounted");
-    };
-    assert!(
-        error.contains("line-height") && !error.contains("40.px"),
-        "{error}"
+    let session = boot_selected(&invalid, 1, space, "/", 0., links).unwrap();
+    assert_eq!(
+        session.journal(),
+        ["view 1: invalid line-height value; unset"]
     );
     let mut session = boot_selected(&plan, 1, space, "/", 0., links).unwrap();
     let epoch = session.reader().epoch();
@@ -154,4 +178,42 @@ fn open_line_height_rejects_unitless_text_without_publishing() {
             .action(exact_plan::ActionsId(0), &[Value::str(word)])
             .unwrap();
     }
+}
+
+#[cfg(any(not(exact_core_product), exact_vectors))]
+#[test]
+fn a_computed_dash_list_reads_as_the_compiler_reads_a_literal_one() {
+    use crate::computed::{parse_scalar_open, Declaration};
+    use exact_kernel_style::svg::DashArray;
+    let source = "component App:\n  state list = \"4\"\n  view:\n    svg width=9 height=9:\n      line x2=9 stroke=\"red\" stroke-dasharray=list\n";
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let binding = plan
+        .bindings
+        .iter()
+        .find(|b| b.is_style(exact_schema::StyleId::StrokeDasharray))
+        .unwrap();
+    let most = ["1"; DashArray::MAX].join(" ");
+    let too_many = format!("{most} 1");
+    let lists = [
+        "25 100", "4,2 1", "4 , 2", "5PX 2px", " .5\t3 ", "1e2 +1", "7", "none", "0 0", "0",
+        "-1 2", "4 2,", ",", "", "NaN 1", "1e39 1", "4. 2", "4 2em", &most, &too_many,
+    ];
+    let mut solid = 0;
+    for list in lists {
+        let expected = DashArray::parse(list)
+            .map(|d| d.pattern(1.0))
+            .filter(|d| !d.is_empty());
+        let read = match parse_scalar_open(&plan, &binding, &Value::str(list)).unwrap() {
+            Declaration::Dashes(text) => Some(
+                text.split(' ')
+                    .map(|n| n.parse::<f32>().unwrap())
+                    .collect::<Vec<_>>(),
+            ),
+            Declaration::Clear => None,
+            other => panic!("{list}: {other:?}"),
+        };
+        solid += usize::from(read.is_none());
+        assert_eq!(read, expected, "{list:?}");
+    }
+    assert_eq!(solid, 12);
 }

@@ -5,15 +5,21 @@
 
 use crate::{let_or_return, return_if};
 use core::ffi::c_void;
-use exact_motion::gesture::reorder::ReorderViewport;
+use exact_motion::gesture::program::SwipeHaptic;
+use exact_motion::gesture::reorder::{GripActivation, ReorderAxis, ReorderViewport};
 use exact_motion::gesture::{
-    EdgeDistances, GestureCommit, GestureCommitKind, GestureEventKind, GestureId,
-    GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel, PointerPhase,
-    PointerSample, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
-    ReorderStepAction, ScrollAxes,
+    observe_style, EdgeDistances, GestureCommit, GestureCommitKind, GestureDsl, GestureEventKind,
+    GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel,
+    PointerPhase, PointerSample, PressClaim, ProgramId, ReorderHandleDesc, ReorderListDesc,
+    ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
 };
-use exact_motion::{
-    Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
+use exact_motion::{Engine, Property, Value};
+
+// Trackpads play only explicitly requested swipe cues.
+const SWIPE_DEFAULT: SwipeHaptic = if cfg!(target_os = "macos") {
+    SwipeHaptic::None
+} else {
+    SwipeHaptic::Outward
 };
 
 // Wire order shared by style observation, registration and display samples.
@@ -43,12 +49,15 @@ pub const BRIDGE_STATE_ENDED: u32 = 3;
 /// Recognizer terminated via `Cancelled`.
 pub const BRIDGE_STATE_CANCELLED: u32 = 4;
 
+/// Set beside a state code when the drag takes the press under it.
+pub const BRIDGE_TAKES_PRESS: u32 = 1 << 3;
+
 /// Session-owned Apple gesture runtime and motion engine (zero global mutable state, `P12`).
 pub struct AppleGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
-    height_nodes: Vec<u64>,
     last_events: Vec<GestureProgramEvent>,
+    press: PressClaim,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
 }
@@ -67,8 +76,8 @@ impl AppleGestureSession {
         Self {
             engine: Engine::new(),
             runtime,
-            height_nodes: Vec::new(),
             last_events: Vec::new(),
+            press: PressClaim::default(),
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
         }
@@ -76,52 +85,24 @@ impl AppleGestureSession {
 
     /// Seeds or updates a node's observed property value in this session's `Engine`.
     pub fn observe(&mut self, node: u64, property: Property, value: Value, time_s: f64) -> bool {
-        let t = time_s.max(self.engine.now());
-        return_if!(self.engine.advance(t).is_err() => false);
-        let ok = self
-            .engine
-            .observe(Change {
-                node,
-                property,
-                value,
-                velocity: None,
-            })
-            .is_ok();
-        if ok {
-            let _ = self.engine.frame();
-        }
-        ok
+        observe_style(&mut self.engine, node, property, value, time_s)
     }
 
     /// Registers a validated Contract `gesture="..."` DSL declaration on `node`,
     /// seeding unobserved transform/opacity slots and a default critically-damped
     /// iOS spring so UIKit views animate immediately out of the box.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, String> {
-        let now = self.engine.now();
-        for prop in CHANNELS {
-            let Some(initial) = prop.identity() else {
-                continue;
-            };
-            if self.engine.value(node, prop).is_none() {
-                let _ = self.observe(node, prop, initial, now);
-            }
-        }
-        let spring = Transition::new(
-            TransitionProperty::All,
-            0.0,
-            TimingFunction::Spring(PlatformFeel::ios().spring),
-        );
-        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
-        let ids = self
-            .runtime
-            .register_dsl(node, dsl)
-            .map_err(|e| e.to_string())?;
-        self.sync_height_nodes();
-        Ok(ids)
+        self.register_with_clauses(node, dsl).map(|(ids, _)| ids)
     }
 
-    fn sync_height_nodes(&mut self) {
-        self.height_nodes = self.runtime.height_program_nodes();
+    fn register_with_clauses(
+        &mut self,
+        node: u64,
+        dsl: &str,
+    ) -> Result<(Vec<ProgramId>, GestureDsl), String> {
+        self.runtime
+            .register_host_with_default(&mut self.engine, node, dsl, SWIPE_DEFAULT)
+            .map_err(|e| e.to_string())
     }
 
     /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity, height]`
@@ -131,7 +112,7 @@ impl AppleGestureSession {
         let _ = self.engine.advance(t);
         let _ = self.engine.frame();
         let [tr, sc, rot, op, h] = CHANNELS.map(|prop| {
-            if prop == Property::Height && !self.height_nodes.contains(&node) {
+            if prop == Property::Height && !self.runtime.has_height_program(node) {
                 return Value::scalar(f64::NAN);
             }
             self.engine
@@ -144,43 +125,19 @@ impl AppleGestureSession {
         ([tr.x, tr.y, sc.x, rot.x, op.x, h.x], active)
     }
 
-    /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
-    pub fn handoff_bounds(&self, node: u64) -> Option<(f64, f64)> {
-        self.runtime.handoff_detent_bounds(node)
-    }
-
-    /// Returns the primary [`GestureId`] backing `pid`, if registered.
-    pub fn primary_gesture_id(&self, pid: ProgramId) -> Option<GestureId> {
-        self.runtime.primary_gesture_id(pid)
-    }
-
     /// Unregisters a gesture program, cancelling any active hold cleanly.
     pub fn remove(&mut self, id: ProgramId) {
         let evs = self.runtime.unregister(id, &mut self.engine);
-        self.sync_height_nodes();
         self.record_events(evs);
     }
 
     /// Queries native `UIGestureRecognizerDelegate` scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
     pub fn scroll_arbitration(&self, gesture_id: GestureId, scroller_axes: ScrollAxes) -> u32 {
-        let Some(d) = self
-            .runtime
-            .arena()
-            .scroll_arbitration(gesture_id, scroller_axes)
-        else {
-            return 0;
-        };
-        let mut bits = 0u32;
-        if d.allow_simultaneous {
-            bits |= SCROLL_ALLOW_SIMULTANEOUS;
-        }
-        if d.require_scroll_failure {
-            bits |= SCROLL_REQUIRE_FAILURE;
-        }
-        if d.block_scroll_intercept {
-            bits |= SCROLL_BLOCK_INTERCEPT;
-        }
-        bits
+        let arena = self.runtime.arena();
+        let_or_return!(Some(d) = arena.scroll_arbitration(gesture_id, scroller_axes) => 0);
+        u32::from(d.allow_simultaneous) * SCROLL_ALLOW_SIMULTANEOUS
+            | u32::from(d.require_scroll_failure) * SCROLL_REQUIRE_FAILURE
+            | u32::from(d.block_scroll_intercept) * SCROLL_BLOCK_INTERCEPT
     }
 
     /// Steps one UIKit touch sample through `GestureRuntime` and returns the highest lifecycle state code.
@@ -189,12 +146,10 @@ impl AppleGestureSession {
         sample: PointerSample,
         hit_chain: &[u64],
     ) -> Result<u32, String> {
-        let evs = if sample.phase == PointerPhase::Down {
-            self.runtime.step_down(sample, hit_chain, &mut self.engine)
-        } else {
-            self.runtime.step(sample, &mut self.engine)
-        }
-        .map_err(|e| e.to_string())?;
+        let evs = self
+            .runtime
+            .step_host(sample, hit_chain, &mut self.engine)
+            .map_err(|e| e.to_string())?;
         Ok(self.record_events(evs))
     }
 
@@ -214,30 +169,34 @@ impl AppleGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
-        self.engine.remove(node);
-        self.height_nodes.retain(|&n| n != node);
-        if self.height_nodes.is_empty() && self.height_nodes.capacity() > 8 {
-            self.height_nodes = Vec::new();
-        }
-        self.pending_commits.retain(|commit| commit.node != node);
+        self.unregister(node, false);
+    }
+
+    fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
+        // UIKit may already have cancelled the owning touch before removing its bridge.
+        self.pending_commits.retain(|commit| {
+            commit.node != node
+                || matches!(&commit.kind, GestureCommitKind::Pinch(p) if p.parts().1)
+        });
         self.pending_haptics.retain(|cue| cue.node != node);
         self.record_events(evs);
     }
 
-    /// Observes an authored style update when `property` is not currently held by a gesture,
-    /// returning `true` when the target changed and a display-link animation should wake (`LLP 1215.003` D4).
-    pub fn observe_when_idle(
+    /// Observes an authored style update (`LLP 1215.003` D4). Returns `true` when a display-link
+    /// animation to it should wake. A held property goes there when the gesture lets go.
+    pub fn observe_authored(
         &mut self,
         node: u64,
         property: Property,
         value: Value,
         now_s: f64,
     ) -> bool {
-        return_if!(property == Property::Height && !self.height_nodes.contains(&node) => false);
-        return_if!(self.engine.is_held(node, property) => false);
-        return_if!(self.engine.target(node, property) == Some(value) => false);
-        self.observe(node, property, value, now_s)
+        return_if!(property == Property::Height && !self.runtime.has_height_program(node) => false);
+        return_if!(!self.runtime.needs_style_update(&self.engine, node, property, value) => false);
+        self.observe(node, property, value, now_s) && !self.engine.is_held(node, property)
     }
 
     /// Takes all queued haptic cues in order.
@@ -316,7 +275,28 @@ macro_rules! gesture_session {
     };
 }
 
-/// Registers a UTF-8 `gesture="..."` DSL string on `node`; returns the first `ProgramId` (`0` on error).
+/// Apply the system motion preference to this gesture session.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_set_still(raw: *mut c_void, still: bool) {
+    gesture_session!(mut raw).engine.set_still(still);
+}
+
+/// The primary gesture arbitrates scrolling. A photo measures contacts that land on its tap and hold targets.
+#[repr(C)]
+#[derive(Default)]
+pub struct GestureRegistration {
+    primary: u32,
+    photo: bool,
+    pinch: bool,
+    press_only: bool,
+    handoff: bool,
+    minimum: f64,
+}
+
+/// The first non-pinch clause arbitrates scrolling. A pinch alone or a failed registration has no primary id.
 ///
 /// # Safety
 /// `raw` must be a live handle and `dsl_ptr` valid for `dsl_len` bytes.
@@ -326,21 +306,53 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     node: u64,
     dsl_ptr: *const u8,
     dsl_len: usize,
-) -> u32 {
-    let Some(session) = raw.cast::<AppleGestureSession>().as_mut() else {
-        return 0;
+) -> GestureRegistration {
+    let session = gesture_session!(mut raw);
+    let_or_return!(Ok(dsl) = crate::read(dsl_ptr, dsl_len) => Default::default());
+    let_or_return!(Ok((ids, parsed)) = session.register_with_clauses(node, dsl) => Default::default());
+    let bounds = session.runtime.handoff_detent_bounds(node);
+    let is_pinch = |clause: &exact_motion::gesture::GestureClause| {
+        matches!(
+            clause,
+            exact_motion::gesture::GestureClause::Recognizer {
+                spec: exact_motion::gesture::GestureSpec::Pinch { .. },
+                ..
+            }
+        )
     };
-    let Ok(dsl) = crate::read(dsl_ptr, dsl_len) else {
-        return 0;
-    };
+    let primary = parsed.clauses.iter().position(|clause| !is_pinch(clause));
+    GestureRegistration {
+        primary: primary
+            .and_then(|index| ids.get(index))
+            .and_then(|id| session.runtime.primary_gesture_id(*id))
+            .map_or(0, |id| id.0),
+        photo: parsed.has_photo_transform(),
+        pinch: parsed.clauses.iter().any(is_pinch),
+        press_only: parsed.press_only(),
+        handoff: bounds.is_some(),
+        minimum: bounds.map_or(0.0, |(minimum, _)| minimum),
+    }
+}
+
+/// Keep the current contact if the swipe still accepts its direction.
+///
+/// # Safety
+/// `raw` must be a live handle. Both texts must be readable for their respective lengths.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_retune(
+    raw: *mut c_void,
+    node: u64,
+    from: *const u8,
+    from_len: usize,
+    to: *const u8,
+    to_len: usize,
+) -> bool {
+    let session = gesture_session!(mut raw);
+    let_or_return!(Ok(from) = crate::read(from, from_len) => false);
+    let_or_return!(Ok(to) = crate::read(to, to_len) => false);
     session
-        .register_dsl(node, dsl)
-        .ok()
-        .and_then(|ids| {
-            ids.first()
-                .and_then(|p| session.primary_gesture_id(*p).map(|g| g.0))
-        })
-        .unwrap_or(0)
+        .runtime
+        .retune_with_default(node, from, to, SWIPE_DEFAULT)
 }
 
 /// Queries the `ScrollDecision` bitmask for `(gesture_id, scroller_axes)` (`0=None,1=H,2=V,3=Both`).
@@ -361,6 +373,16 @@ pub unsafe extern "C" fn exact_gesture_scroll_arbitration(
         _ => ScrollAxes::None,
     };
     session.scroll_arbitration(GestureId(gesture_id), axes)
+}
+
+/// Whether every press on `node` has failed, so that a scroll view need not wait for it.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_node_failed(raw: *mut c_void, node: u64) -> bool {
+    let session = gesture_session!(raw);
+    session.runtime.arena().node_failed(node)
 }
 
 // UIKit may pass null for an empty hit chain or DSL. A non-null pointer
@@ -391,7 +413,8 @@ unsafe fn pointer_input<'a>(
     Some((phase, borrowed_slice(hit, len)?))
 }
 
-/// Steps one pointer sample; returns `BRIDGE_STATE_*` (`0..=4`).
+/// Steps one pointer sample; returns `BRIDGE_STATE_*` (`0..=4`), with [`BRIDGE_TAKES_PRESS`]
+/// when the drag takes the press.
 ///
 /// # Safety
 /// `raw` must be a live handle; if `hit_len > 0`, `hit_ptr` must be valid for `hit_len` `u64`s.
@@ -419,9 +442,11 @@ pub unsafe extern "C" fn exact_gesture_step_pointer(
         },
         ..PointerSample::new(pointer_id, phase, x, y, time_s)
     };
-    session
-        .step_pointer(sample, hit)
-        .unwrap_or(BRIDGE_STATE_POSSIBLE)
+    let state = session.step_pointer(sample, hit);
+    let events = state.as_ref().map_or(&[][..], |_| &session.last_events);
+    let taken = session.press.step(&sample, events, &session.runtime);
+    let state = state.unwrap_or(BRIDGE_STATE_POSSIBLE);
+    state | u32::from(taken) * BRIDGE_TAKES_PRESS
 }
 
 /// Advances deadlines to `now_s`; returns `BRIDGE_STATE_*`.
@@ -446,6 +471,28 @@ pub unsafe extern "C" fn exact_gesture_next_deadline(raw: *mut c_void) -> f64 {
         .unwrap_or(-1.0)
 }
 
+/// The signed percentage of the swipe threshold at the presented translation.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_swipe_percent(raw: *mut c_void, node: u64, x: f64) -> f64 {
+    let session = gesture_session!(raw);
+    session
+        .runtime
+        .swipe_percent(&session.engine, node, x)
+        .unwrap_or_default()
+}
+
+/// Gives the layout width of `node` before a contact begins on it.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_measure(raw: *mut c_void, node: u64, width: f64) {
+    gesture_session!(mut raw).runtime.measure(node, width);
+}
+
 /// Detaches all gestures on `node`.
 ///
 /// # Safety
@@ -453,6 +500,15 @@ pub unsafe extern "C" fn exact_gesture_next_deadline(raw: *mut c_void) -> f64 {
 #[no_mangle]
 pub unsafe extern "C" fn exact_gesture_detach_node(raw: *mut c_void, node: u64) {
     gesture_session!(mut raw).detach_node(node);
+}
+
+/// Replace a live view's recognizers without discarding its pose.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_unregister_node(raw: *mut c_void, node: u64) {
+    gesture_session!(mut raw).unregister(node, true);
 }
 
 /// Advances the session's motion engine to `now_s` and writes `[tx, ty, scale, rotate_deg, opacity, height]`
@@ -471,25 +527,6 @@ pub unsafe extern "C" fn exact_gesture_sample_transform(
     let (vals, active) = session.sample_transform(node, now_s);
     core::slice::from_raw_parts_mut(out6, 6).copy_from_slice(&vals);
     active
-}
-
-/// Writes `(min_detent, max_detent)` for a vertical `scroll=handoff` detent sheet on `node`.
-/// Returns `false` when `node` does not declare a `scroll=handoff` detent sheet.
-///
-/// # Safety
-/// `raw` must be a live handle and `out_min`/`out_max` valid pointers when non-null.
-#[no_mangle]
-pub unsafe extern "C" fn exact_gesture_handoff_bounds(
-    raw: *mut c_void,
-    node: u64,
-    out_min: *mut f64,
-    out_max: *mut f64,
-) -> bool {
-    let session = gesture_session!(raw, out_min, out_max);
-    let_or_return!(Some((lo, hi)) = session.handoff_bounds(node) => false);
-    *out_min = lo;
-    *out_max = hi;
-    true
 }
 
 /// Writes up to `cap` kinds (`0=Selection,1=Light,2=Medium,3=Commit`) and leaves the rest queued.
@@ -529,7 +566,7 @@ pub type ExactGestureCommitEmit = extern "C" fn(
     payload_len: usize,
 );
 
-/// Callback signature for sibling reorder offset sampling (`row_node`, `dy`).
+pub type ExactReorderShiftEmit = extern "C" fn(*mut c_void, u64, f64, f64);
 pub type ExactReorderOffsetEmit = extern "C" fn(ctx: *mut c_void, row_node: u64, dy: f64);
 
 /// Callback signature for VoiceOver cross-list move targets (`list_node`, `list_id_utf8`).
@@ -579,7 +616,9 @@ pub unsafe extern "C" fn exact_gesture_take_commits(
     emitted
 }
 
-/// Callback queried once per reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, scroll_y, max_scroll_y, content_extent, document_x, top_clip]`.
+/// Query each mounted tile for its root-space box in the first four entries.
+/// Query each reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, travel, maximum, extent, cross_origin, leading_clip]`.
+/// A grid below the top of its scrolling page has a negative top_clip.
 pub type ExactReorderListQuery =
     extern "C" fn(ctx: *mut c_void, list_node: u32, out9: *mut f64) -> bool;
 
@@ -595,7 +634,6 @@ fn reorder_viewport(
         || g[3] <= 0.
         || g[5] < 0.
         || g[6] < 0.
-        || g[8] < 0.
     {
         return None;
     }
@@ -612,6 +650,23 @@ fn reorder_viewport(
 
 /// Callback invoked once per mounted reorder handle `(handle_node, disabled)`.
 pub type ExactReorderHandleEmit = extern "C" fn(ctx: *mut c_void, handle_node: u32, disabled: bool);
+
+fn reorder_axis<const STRIPS: bool>(flags: u32, rows: &[ReorderSlot]) -> (ReorderAxis, f64) {
+    if !STRIPS {
+        return (ReorderAxis::Vertical, 0.);
+    }
+    let axis = match flags & 24 {
+        8 => ReorderAxis::Horizontal,
+        24 => ReorderAxis::HorizontalRtl,
+        _ => return (ReorderAxis::Vertical, 0.),
+    };
+    // Pinned rows can be disjoint. Only neighbours measure the used column gap.
+    let gap = rows
+        .windows(2)
+        .find(|w| w[1].logical_index == w[0].logical_index + 1)
+        .map_or(0., |w| (w[1].y - w[0].y - w[0].height).max(0.));
+    (axis, gap)
+}
 
 /// Read rows through the snapshot's visitor and query the host once per list for live
 /// geometry. Returns whether the session still owns a touch.
@@ -666,13 +721,14 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                         key: text.to_owned(),
                         y: f64::from(row.row_y),
                         height: f64::from(row.row_height),
+                        selected: row.flags & 2 != 0,
                     });
             }
             2 => out.handles.push(ReorderHandleDesc {
                 handle_node: u64::from(row.node),
                 row_node: u64::from(row.row_node),
                 list_node: u64::from(row.parent_list),
-                disabled: row.flags != 0,
+                disabled: row.flags & 1 != 0,
             }),
             _ => {}
         }
@@ -690,14 +746,35 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
     // A visitor can present a row before its list. Only mounted rows occupy slots.
     let lists = lists
         .into_iter()
-        .map(|(row, mut list_id)| {
+        .filter_map(|(row, mut list_id)| {
             let port = reorder_viewport(query_list, ctx, row.node).unwrap_or_default();
             let split = row.id_len as usize;
             let group = (split < list_id.len() && list_id.is_char_boundary(split))
                 .then(|| list_id.split_off(split));
             let mut rows = slots.remove(&row.node).unwrap_or_default();
             rows.sort_unstable_by_key(|s| s.logical_index);
-            ReorderListDesc {
+            #[cfg(any(not(exact_core_product), exact_tile_reorder))]
+            let tiles = {
+                let mut tiles = Vec::new();
+                if row.flags & 4 != 0 {
+                    if rows.len() != row.index as usize {
+                        return None;
+                    }
+                    for slot in &mut rows {
+                        let rect = reorder_viewport(query_list, ctx, slot.row_node as u32)?;
+                        slot.y = rect.origin[1] - port.origin[1] + port.top_clip + port.offset;
+                        slot.height = rect.size[1];
+                        tiles.push([rect.origin[0] - port.document_x, rect.size[0]]);
+                    }
+                }
+                tiles
+            };
+            let (axis, gap) = reorder_axis::<{ exact_core_plan::lists::ACROSS }>(row.flags, &rows);
+            Some(ReorderListDesc {
+                axis,
+                gap,
+                #[cfg(any(not(exact_core_product), exact_tile_reorder))]
+                tiles,
                 list_node: u64::from(row.node),
                 list_id,
                 group,
@@ -711,7 +788,8 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 content_extent: port.extent,
                 total_count: row.index as usize,
                 slots: rows,
-            }
+                several: row.flags & 2 != 0,
+            })
         })
         .collect();
     if let Some(emit) = emit_handle {
@@ -751,17 +829,20 @@ pub unsafe extern "C" fn exact_gesture_reorder_step_pointer(
     row: Option<ExactReorderListQuery>,
 ) -> u32 {
     let session = gesture_session!(mut raw);
+    let (phase, activation, copy) = match phase {
+        5 => (2, GripActivation::Drag, true), // Option at release
+        6 => (1, GripActivation::Scroll, false),
+        7 => (1, GripActivation::Held, false),
+        other => (other, GripActivation::Drag, false),
+    };
     let_or_return!(Some((phase, hit)) = pointer_input(phase, hit_ptr, hit_len) => 0);
-    let slop = PlatformFeel::ios().slop;
-    let (claimed, evs) = session.runtime.reorder_mut().step_pointer_root(
-        pointer_id,
-        phase,
-        root_x,
-        root_y,
-        time_s,
+    let (claimed, evs) = session.runtime.reorder_mut().step_contact(
+        PointerSample::new(pointer_id, phase, root_x, root_y, time_s),
         hit,
-        slop,
+        PlatformFeel::ios().slop,
         &mut session.engine,
+        activation,
+        copy,
     );
     session.record_events(evs);
     if let (PointerPhase::Down, Some(read)) = (phase, row) {
@@ -887,7 +968,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_lifted(
     true
 }
 
-/// Emits additive vertical displacement `dy` for every active reorder sibling row via `emit`;
+/// Emits additive displacement `dx, dy` for every active reorder sibling row via `emit`;
 /// returns `true` while any reorder animation or drag remains active.
 ///
 /// # Safety
@@ -897,7 +978,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sibling_offsets(
     raw: *mut c_void,
     now_s: f64,
     ctx: *mut c_void,
-    emit: Option<ExactReorderOffsetEmit>,
+    emit: Option<ExactReorderShiftEmit>,
 ) -> bool {
     let session = gesture_session!(mut raw);
     let t = now_s.max(session.engine.now());
@@ -906,14 +987,33 @@ pub unsafe extern "C" fn exact_gesture_reorder_sibling_offsets(
     let rows = session.runtime.reorder().active_sibling_nodes();
     if let Some(emit) = emit {
         for row in &rows {
-            let dy = session
+            let [dx, dy] = session
                 .runtime
                 .reorder()
-                .sibling_offset(*row, &session.engine);
-            emit(ctx, *row, dy);
+                .sibling_shift(*row, &session.engine);
+            emit(ctx, *row, dx, dy);
         }
     }
     session.runtime.reorder().is_active() || session.engine.settle_time().is_some()
+}
+
+/// Emits each selected row that moves with the held one: its number in the high half, which it
+/// keeps for the whole lift, and its mounted row or zero in the low half, with its distance
+/// from the top of the held row.
+///
+/// # Safety
+/// `raw` must be a live handle; `ctx` is passed through untouched to `emit`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_reorder_companions(
+    raw: *mut c_void,
+    ctx: *mut c_void,
+    emit: Option<ExactReorderOffsetEmit>,
+) {
+    let session = gesture_session!(raw);
+    let_or_return!(Some(emit) = emit => ());
+    for (id, row, y) in session.runtime.reorder().companions(&session.engine) {
+        emit(ctx, id << 32 | row.unwrap_or(0), y);
+    }
 }
 
 /// Queries available atomic screen-reader actions for `handle_node`.
@@ -971,7 +1071,72 @@ pub unsafe extern "C" fn exact_gesture_reorder_step_action(
     true
 }
 
-/// Feeds an authored style change into the gesture engine when not held (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
+/// A gesture owns the transform during a drag and on the way to its next target.
+/// A property without its own timing keeps the platform spring.
+///
+/// # Safety
+/// `raw` must be a live session and `row` a readable scene transform.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_set_transitions(
+    raw: *mut c_void,
+    node: u64,
+    row: *const exact_scene::Transform,
+) -> bool {
+    use exact_motion::{native, TimingFunction, Transition, TransitionProperty, Transitions};
+    let session = gesture_session!(mut raw, row);
+    let row = &*row;
+    let spring = Transition::new(
+        TransitionProperty::All,
+        0.,
+        TimingFunction::Spring(PlatformFeel::ios().spring),
+    );
+    let mut list = Transitions(vec![spring]);
+    // A bound `none` keeps the bits of the active list and disables every curve.
+    let none = row.scale_timing.curve == u32::MAX;
+    for (bit, prop, t) in [
+        (4, Property::Translate, row.translate_timing),
+        (1, Property::Scale, row.scale_timing),
+        (128, Property::Rotate, row.rotate_timing),
+    ] {
+        let property = TransitionProperty::Property(prop);
+        if none {
+            list.0.push(Transition {
+                property,
+                ..Transition::INITIAL
+            });
+            if let Some(value) = session
+                .engine
+                .target(node, prop)
+                .filter(|_| session.engine.is_active(node, prop))
+            {
+                // A held value stays with the finger.
+                if session.engine.snap(node, prop, value).is_err() {
+                    return false;
+                }
+            }
+        } else if row.transitions & bit != 0 {
+            let parameters = if t.curve == 5 {
+                [t.stiffness, t.damping, t.mass, 0.]
+            } else {
+                [t.x1, t.y1, t.x2, t.y2]
+            };
+            let Some(clock) = native::transition(
+                property,
+                t.curve as i32,
+                t.duration.into(),
+                t.delay.into(),
+                parameters.map(f64::from),
+            ) else {
+                return false;
+            };
+            list.0.push(clock);
+        }
+    }
+    session.engine.set_transitions(node, list).is_ok()
+}
+
+/// Feeds an authored style change into the gesture engine (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
 ///
 /// # Safety
 /// `raw` must be a live handle.
@@ -991,7 +1156,38 @@ pub unsafe extern "C" fn exact_gesture_observe_style(
         return false;
     };
     let session = &mut *raw.cast::<AppleGestureSession>();
-    session.observe_when_idle(node, prop, Value::new(x, y), now_s)
+    session.observe_authored(node, prop, Value::new(x, y), now_s)
+}
+
+/// Whether this channel still has a curve or a finger holding it after the last sample.
+///
+/// # Safety
+/// `raw` must be a live gesture session.
+#[cfg(exact_motion_results)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_style_active(
+    raw: *mut c_void,
+    node: u64,
+    channel: u32,
+) -> bool {
+    let session = &*raw.cast::<AppleGestureSession>();
+    session.engine.is_active(node, CHANNELS[channel as usize])
+}
+
+/// Finish just the authored channel that changed during this update.
+///
+/// # Safety
+/// `raw` must be a live gesture session.
+#[cfg(exact_motion_transaction)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_finish_style(raw: *mut c_void, node: u64, channel: u32) {
+    let engine = &mut (*raw.cast::<AppleGestureSession>()).engine;
+    let property = CHANNELS[channel as usize];
+    if let Some(value) = engine.target(node, property) {
+        engine
+            .snap(node, property, value)
+            .expect("a validated gesture target");
+    }
 }
 
 #[cfg(test)]

@@ -6,12 +6,14 @@
 //! `AccentColor`; a field's by the design's `Field`, `FieldText` or `placeholder`, unless the
 //! field writes its own row (a node's own row wins over the role). Beside it,
 //! `forma-contrast` for the design's `AccentColor` under a prominent button's white label
-//! (LLP 1116.019 D3), which `check` judges only on a screen a drive reaches.
+//! (LLP 1116.019 D3), which `check` judges only on a screen a drive reaches, and for that accent
+//! as the colour of a link's text.
 
 use crate::cx::LowerCx;
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use exact_forma::LABEL_CONTRAST;
+use exact_forma::{AccentContrast, LABEL_CONTRAST, TEXT_CONTRAST};
 use exact_kernel_style::generated::{Fidelity, CONTROLS, CONTROL_HOSTS};
 
 /// A field's role and the row of its own that wins over it.
@@ -29,9 +31,13 @@ const PROMINENT: [&str; 4] = [
     "prominent-clear-glass",
 ];
 
-/// Note what white reads at on the `AccentColor` of the design lowered.
-pub(crate) fn note_accent(cx: &mut LowerCx, ink: Option<(f64, bool)>) {
-    cx.accent_ink = ink;
+/// Note what white reads at on the `AccentColor` of the design lowered, and the accent on the page.
+pub(crate) fn note_accent(
+    cx: &mut LowerCx,
+    ink: Option<AccentContrast>,
+    text: Option<AccentContrast>,
+) {
+    (cx.accent_ink, cx.accent_text) = (ink, text);
 }
 
 /// A control the app draws, its first use, and where its accent comes from.
@@ -48,6 +54,7 @@ pub(crate) fn unreachable(
     cx: &LowerCx,
     view: &[Node],
     styles: &[StyleDecl],
+    repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
     // In the table's host order, so a line names the hosts as the table does.
@@ -57,8 +64,9 @@ pub(crate) fn unreachable(
     let role = |name: &str| roles.iter().find(|(r, _)| r == name).map(|(_, s)| *s);
     let mut used: Vec<Used> = Vec::new();
     let mut stack: Vec<(&Node, Option<Span>)> = view.iter().rev().map(|n| (n, None)).collect();
+    let mut once = Once::new(repeats);
     while let Some((node, around)) = stack.pop() {
-        let children: Vec<&Node> = match node {
+        match node {
             Node::Element {
                 tag,
                 positional,
@@ -94,33 +102,64 @@ pub(crate) fn unreachable(
                         });
                     }
                 }
-                stack.extend(children.iter().rev().map(|c| (c, accent)));
-                continue;
+                if once.first(children, || accent) {
+                    stack.extend(children.iter().rev().map(|c| (c, accent)));
+                }
             }
-            other => other.child_lists().flatten().collect(),
-        };
-        stack.extend(children.into_iter().rev().map(|c| (c, around)));
+            other => {
+                for list in other.child_lists().rev() {
+                    if once.first(list, || around) {
+                        stack.extend(list.iter().rev().map(|c| (c, around)));
+                    }
+                }
+            }
+        }
     }
     // UIKit keeps a filled button's white label on any tint (LLP 1116.019 D3).
-    let low = cx.accent_ink.filter(|(r, _)| *r < LABEL_CONTRAST);
+    let low = (cx.accent_ink.as_ref()).filter(|low| low.ratio < LABEL_CONTRAST);
     let filled = used
         .iter()
         .find(|u| u.control.starts_with("button-prominent") && u.accent.is_none());
-    if let (Some((r, dark)), Some(u), Some(set)) = (low, filled, role("AccentColor")) {
-        let scheme = if dark { "dark" } else { "light" };
+    if let (Some(low), Some(u), Some(set)) = (low, filled, role("AccentColor")) {
+        let scheme = if low.dark { "dark" } else { "light" };
         out.push(LowerError {
             id: "forma-contrast",
             message: format!(
-                "`AccentColor` is {:.2}:1 under a prominent button's white label in {scheme}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {}; LLP 1116.019 D3)",
-                (r * 100.0).floor() / 100.0,
+                "`AccentColor` is {:.2}:1 under a prominent button's white label in {}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
+                low.ratio,
+                low.place(),
                 u.at.line
+            ),
+            span: set,
+        });
+    }
+    let faint = (cx.accent_text.as_ref()).filter(|low| low.ratio < TEXT_CONTRAST);
+    let tinted = targets
+        .iter()
+        .any(|t| matches!(t.name.as_str(), "web" | "ios"));
+    if let (Some(low), Some(at), Some(set), true) =
+        (faint, cx.accent_link, role("AccentColor"), tinted)
+    {
+        let scheme = if low.dark { "dark" } else { "light" };
+        out.push(LowerError {
+            id: "forma-contrast",
+            message: format!(
+                "`AccentColor` is {:.2}:1 as a link's text on the page in {}: below {TEXT_CONTRAST}:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so {} its {scheme} side or give the link a `color` (the first at line {})",
+                low.ratio,
+                low.place(),
+                if low.dark { "lighten" } else { "deepen" },
+                at.line
             ),
             span: set,
         });
     }
     let mut said: Vec<(String, String, &str)> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
-    for target in &targets {
+    // Where a token of the design does colour a control, also on a host that this check leaves out.
+    let mut kept: Vec<(&str, String, Vec<&str>)> = Vec::new();
+    let mut all = cx.targets.clone();
+    all.sort_by_key(|t| CONTROL_HOSTS.iter().position(|h| *h == t.name));
+    for target in &all {
         // A target with no column (tvOS, watchOS: not D9's hosts) is not
         // judged; nor the terminal, which draws no colour at all (its
         // column says so, for the table's reader, not for every app).
@@ -136,9 +175,6 @@ pub(crate) fn unreachable(
                 None => row.control.to_string(),
             };
             let (fidelity, why) = row.hosts[host];
-            if fidelity != Fidelity::None {
-                continue;
-            }
             // The first use the parameter reaches, and where it is set.
             // A timed progress is the web's bar and every other host's spinner.
             let timed = match (control.as_str(), target.name.as_str()) {
@@ -162,6 +198,23 @@ pub(crate) fn unreachable(
             let Some((first, set)) = reached else {
                 continue;
             };
+            let token = match row.parameter {
+                "accent-color" => "AccentColor",
+                field => field,
+            };
+            let host = host_name(&target.name);
+            if fidelity != Fidelity::None {
+                let named = plural(&control);
+                match kept.iter_mut().find(|k| k.0 == token && k.1 == named) {
+                    _ if role(token) != Some(set) => {}
+                    Some(k) => k.2.push(host),
+                    None => kept.push((token, named, vec![host])),
+                }
+                continue;
+            }
+            let Some(target) = targets.iter().find(|t| t.name == target.name) else {
+                continue;
+            };
             let key = (target.name.clone(), control.clone(), row.parameter);
             if said.contains(&key) {
                 continue;
@@ -175,6 +228,7 @@ pub(crate) fn unreachable(
                 None => {
                     found.push(Found {
                         parameter: row.parameter,
+                        token: (role(token) == Some(set)).then_some(token),
                         span: set,
                         line: first.line,
                         parts: Vec::new(),
@@ -190,7 +244,6 @@ pub(crate) fn unreachable(
             // A control and its state that the host leaves alike (a range
             // and a disabled range) are one part, and so are the hosts that
             // leave the same controls alike.
-            let host = host_name(&target.name);
             let named = plural(&control);
             if let Some(p) = f
                 .parts
@@ -218,7 +271,7 @@ pub(crate) fn unreachable(
     for f in found {
         out.push(LowerError {
             id: "forma-unreachable",
-            message: f.message(),
+            message: f.message(&kept),
             span: f.span,
         });
     }
@@ -228,6 +281,8 @@ pub(crate) fn unreachable(
 /// host and control that does not honour it.
 struct Found<'t> {
     parameter: &'static str,
+    /// The design's token that sets it.
+    token: Option<&'static str>,
     span: Span,
     line: u32,
     parts: Vec<Part<'t>>,
@@ -242,7 +297,7 @@ struct Part<'t> {
 }
 
 impl Found<'_> {
-    fn message(&self) -> String {
+    fn message(&self, kept: &[(&str, String, Vec<&str>)]) -> String {
         let mut hosts: Vec<&str> = Vec::new();
         for h in self.parts.iter().flat_map(|p| &p.hosts) {
             if !hosts.contains(h) {
@@ -274,8 +329,30 @@ impl Found<'_> {
                 )
             }
         };
+        let takes: Vec<String> = kept
+            .iter()
+            .filter(|(token, ..)| self.token == Some(token))
+            .map(|(_, control, hosts)| format!("{control} on {}", and(hosts)))
+            .collect();
+        // A token of another name reaches no control, so it promises nothing on one.
+        let instead = match self.token {
+            Some(token) if !takes.is_empty() => format!(
+                ". Keep `{token}`: under another name it no longer colours {}",
+                takes.join(", ").replace("the web's", "the web")
+            ),
+            Some("AccentColor") => ". The other controls take it, so leave it if the platform's look is fine on these; for a colour of your own boxes and text alone, name the token otherwise, as in `brand.accent`".into(),
+            _ => String::new(),
+        };
+        // The one part that changes the whole look of a control, so it does not wait its turn.
+        let grey = self.parts.iter().any(|p| {
+            p.hosts.contains(&"the web's") && p.controls.iter().any(|c| c.contains("prominent"))
+        });
+        let first = match grey {
+            true => "The web ignores `buttonStyle`: a prominent button is the browser's plain grey button there. ",
+            false => "",
+        };
         format!(
-            "{body} (the first at line {}; LLP 1121 D9){}",
+            "{first}{body} (the first at line {}){instead}{}",
             self.line,
             self.stop()
         )
@@ -340,9 +417,21 @@ impl<'a> Rows<'a> {
     }
 
     pub(crate) fn of(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Rows<'a> {
+        let classes = attrs.iter().filter(|a| a.name == "class").map(|a| &a.value);
+        Rows {
+            own: attrs,
+            branches: Self::classes(classes, styles),
+        }
+    }
+
+    /// Class rows in cascade order for each choice, before the element's own attributes.
+    pub(crate) fn classes<'e>(
+        classes: impl Iterator<Item = &'e Expr>,
+        styles: &'a [StyleDecl],
+    ) -> Vec<Vec<&'a Attr>> {
         let mut branches: Vec<Vec<&'a Attr>> = vec![Vec::new()];
-        for a in attrs.iter().filter(|a| a.name == "class") {
-            let Ok(names) = contract_syntax::class::alternatives(&a.value) else {
+        for value in classes {
+            let Ok(names) = contract_syntax::class::alternatives(value) else {
                 continue;
             };
             let given = |name: &Option<&str>| -> Vec<&'a Attr> {
@@ -364,10 +453,7 @@ impl<'a> Rows<'a> {
                 branches.push(Vec::new());
             }
         }
-        Rows {
-            own: attrs,
-            branches,
-        }
+        branches
     }
 
     /// One `Rows` a branch.
@@ -433,6 +519,13 @@ fn alternatives<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
         }
         _ => {}
     }
+}
+
+/// Whether an expression may be the word `word`.
+pub(crate) fn may_be(e: &Expr, word: &str) -> bool {
+    let mut words = Vec::new();
+    alternatives(e, &mut words);
+    words.contains(&word)
 }
 
 /// Whether an accent value may be an authored colour: a branch that is
@@ -547,9 +640,10 @@ fn and<S: AsRef<str>>(names: &[S]) -> String {
     }
 }
 
-fn host_name(host: &str) -> &str {
+pub(crate) fn host_name(host: &str) -> &str {
     match host {
         "ios" => "iOS",
+        "tvos" => "tvOS",
         "macos" => "macOS",
         "web" => "the web's",
         "linux" => "Linux",

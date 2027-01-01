@@ -59,6 +59,7 @@ pub enum Stop {
 }
 
 /// Per-build retention state carried explicitly on [`CompileCx`] (`LLP 1243.003` D1, `P12`).
+#[derive(Clone)]
 pub(crate) struct RetentionState {
     pub(crate) offered: Option<Kept>,
     pub(crate) keep: bool,
@@ -157,15 +158,18 @@ impl RetentionState {
     }
 }
 
-/// `file` as types and expansion read it: the designs, which only lowering
-/// reads, cleared (what the loader derives from them into the views, a
-/// motion token's value, stays and is compared).
+/// `file` as types and expansion read it: the designs and the rule for calls with a key,
+/// which only lowering reads, cleared (what the loader derives from the designs into the
+/// views, a motion token's value, stays and is compared).
 fn cleared(file: &File) -> File {
-    File {
+    let mut file = File {
         design: None,
         package_designs: Vec::new(),
         ..file.clone()
-    }
+    };
+    // A second compile sets this, in a record that the first may not have.
+    file.names.vnext_mut().keep_keyed_calls = false;
+    file
 }
 
 /// Build the app at `path` as far as its design's retention, reusing
@@ -261,4 +265,102 @@ pub(crate) fn check_path_reusing_in(
 /// read the design fails a test instead of going stale.
 pub(crate) fn verifying() -> bool {
     std::env::var_os("EXACT_FORMA_RETENTION_VERIFY").is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CompileSession;
+
+    fn shares_all(file: &File) -> bool {
+        file.vnext().is_some_and(|v| v.share_all_calls)
+    }
+
+    /// A page whose keyed call loses its frame compiles a second time. That needs the types
+    /// of the first time only.
+    #[test]
+    fn a_page_that_compiles_again_for_a_key_reuses_its_types() {
+        let page = "component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  view:
+    column height=90:
+      Rows()
+component Rows:
+  view:
+    scroll:
+      text \"long\"
+";
+        let path = Path::new("app.contract");
+        let mut session = CompileSession::new();
+        session.set_contract_overlay(path, page);
+        session.compile_path(path).unwrap();
+        let file = &session.cache.lowered.as_ref().unwrap().file;
+        assert!(!file.vnext().is_some_and(|v| v.keep_keyed_calls));
+        // A design build stops before lowering can refuse the page.
+        let mut kept = session.retention_build(path, None).kept;
+        for _ in 0..2 {
+            let check = session.check_path_reusing(path, &mut kept, Stop::Refusal);
+            assert!(check.first.is_none());
+            assert!(check.reused);
+        }
+    }
+
+    /// A page that is refused with calls inlined compiles a second time. The first time
+    /// leaves nothing in the session, which keeps the plan for the page as written.
+    #[test]
+    fn a_second_try_leaves_a_session_as_one_compile_does() {
+        let page = |last: &str| {
+            format!(
+                "type P = {{
+  n: number,
+}}
+component App:
+  resource late = wait() as shape P[]
+  view:
+    column:
+{}{last}component Fold(start: bool):
+  slot
+  state open = start
+  action turn:
+    open = !open
+  view:
+    column:
+      button(\"turn\", press=turn, appearance=\"none\")
+      if open:
+        children
+component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+",
+                "      Fold(start=false):\n        Ask()\n".repeat(8)
+            )
+        };
+        let path = Path::new("app.contract");
+        // Expansion refuses a state that a request reads and another request's answer starts.
+        let late = "      Fold(start=late.length > 0):\n        Ask()\n";
+        // Lowering refuses the exclusion in the column of `Fold`, after the types are checked.
+        let wrap = "      column(position=\"relative\"):\n        Fold(start=false):\n          Ask()\n          view(position=\"absolute\", wrap-flow=\"both\")\n";
+        for (last, shared, checked_shared) in [("", 0, false), (late, 9, true), (wrap, 9, false)] {
+            let mut session = CompileSession::new();
+            session.set_contract_overlay(path, page(last));
+            let plan = session.compile_path(path).unwrap();
+            assert_eq!(plan.component_uses.len(), shared);
+            assert!(!shares_all(&session.cache.lowered.as_ref().unwrap().file));
+
+            // A design build stops before lowering can refuse the page.
+            let built = session.retention_build(path, None);
+            let mut kept = built.kept;
+            assert!(!built.reused);
+            assert_eq!(shares_all(&kept.as_ref().unwrap().file), checked_shared);
+            for stop in [Stop::Refusal, Stop::View] {
+                let check = session.check_path_reusing(path, &mut kept, stop);
+                assert!(check.first.is_none());
+                assert_eq!(shares_all(&kept.as_ref().unwrap().file), checked_shared);
+            }
+        }
+    }
 }

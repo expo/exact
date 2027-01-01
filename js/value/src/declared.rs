@@ -69,9 +69,22 @@ pub fn http_reason(body: &[u8]) -> String {
     read_reason::<false>(body, None)
 }
 
-/// Read the last occurrence of each key, as JSON.parse does, in one pass.
+/// Read the last occurrence of each key, as JSON.parse does. A field that starts with `/`
+/// is a JSON Pointer, and any other names a top-level member.
 pub fn http_refusal(plan: &Plan, row: &FetchesRow, body: &[u8]) -> String {
-    read_reason::<true>(body, plan.refusal_field(row.source))
+    match plan.refusal_field(row.source) {
+        Some(path) if path.starts_with('/') => pointed_reason(body, path).unwrap_or_default(),
+        field => read_reason::<true>(body, field),
+    }
+}
+
+fn pointed_reason(body: &[u8], path: &str) -> Option<String> {
+    let json: Json = serde_json::from_slice(body).ok()?;
+    let text = |value: Option<&Json>| {
+        let text = value?.as_str()?;
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    text(json.get("reason")).or_else(|| text(pointer(&json, path)))
 }
 
 fn read_reason<const FALLBACK: bool>(body: &[u8], field: Option<&str>) -> String {
@@ -323,8 +336,11 @@ impl Visit for PlanProject<'_> {
             }
         }
         let base = members.value_scratch_len();
-        for (slot, field) in slots.iter_mut().zip(fields) {
-            let v = match slot.take() {
+        for ((slot, field), id) in slots.iter_mut().zip(fields).zip(range.iter()) {
+            let v = match slot.take().or_else(|| {
+                let row = self.plan.default_for(id)?;
+                self.plan.default_value(row).map(Ok)
+            }) {
                 Some(Ok(v)) => v,
                 Some(Err(e)) => {
                     members.truncate_values(base);
@@ -455,7 +471,8 @@ impl Visit for GqlFirstError {
             if key == "message" {
                 message = members.value(Text::<false>::Value)?;
             } else if key == "extensions" {
-                code = members.value(Text::<false>::Member("code", None))?;
+                let [primary, fallback] = GRAPHQL_REASON_KEYS;
+                code = members.value(Text::<true>::Member(primary, Some(fallback)))?;
             } else {
                 members.skip_value(Self::READ_FLOAT)?;
             }
@@ -497,7 +514,7 @@ impl Visit for GqlErrors {
 }
 
 fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
-    let source = plan.str(plan.sources[row.source.0 as usize].name);
+    let source = exact_plan::authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     let json: Json = serde_json::from_slice(body).map_err(|e| {
         Error::Data(
             format!("{source}: the reply is not JSON: {e}"),
@@ -510,7 +527,8 @@ fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
         }
     }
     let pointer = plan.str(row.pointer);
-    let shaped = |why: String| Error::Shape(format!("{source}: {why}"));
+    let shaped =
+        |why: String| Error::Shape(format!("{source}: the answer does not fit its type: {why}"));
     let at = self::pointer(&json, pointer)
         .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?;
     let shape = Shape::from_plan(plan, ty).map_err(Error::Unavailable)?;
@@ -522,7 +540,11 @@ fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
 }
 
 pub fn project(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
-    let source = plan.str(plan.sources[row.source.0 as usize].name);
+    crate::mended::read(plan, row, ty, body, |body| project_all(plan, row, ty, body))
+}
+
+fn project_all(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
+    let source = exact_plan::authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     let is_graphql = plan.str(row.body) == "graphql";
     let pointer = plan.str(row.pointer);
     // The tree handles selections that also need the same value for GraphQL
@@ -546,7 +568,8 @@ pub fn project(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
     if let Some((message, code)) = gql_err {
         return Err(Error::Data(format!("{source}: {message}"), code));
     }
-    let shaped = |why: String| Error::Shape(format!("{source}: {why}"));
+    let shaped =
+        |why: String| Error::Shape(format!("{source}: the answer does not fit its type: {why}"));
     let value = found
         .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?
         .map_err(&shaped)?;
@@ -618,17 +641,23 @@ pub fn array_index(token: &str) -> Option<usize> {
     }
 }
 
-/// A GraphQL reply's first error (GraphQL §7.1.2), as `(message, code)`:
-/// its `message`, and its `extensions.code` when that is a string.
+/// GraphQL leaves the names in `extensions` to the server. The first nonempty string wins.
+pub const GRAPHQL_REASON_KEYS: [&str; 2] = ["code", "errorCode"];
+
+/// A GraphQL reply's first error (GraphQL §7.1.2), as `(message, reason)`.
 pub fn graphql_error(json: &Json) -> Option<(String, String)> {
     let first = json.get("errors")?.as_array()?.first()?;
     let message = (first.get("message").and_then(Json::as_str))
         .unwrap_or("the GraphQL operation failed")
         .to_string();
-    let code = (first.pointer("/extensions/code").and_then(Json::as_str))
-        .unwrap_or("")
-        .to_string();
-    Some((message, code))
+    let extensions = first.get("extensions");
+    let reason = GRAPHQL_REASON_KEYS
+        .into_iter()
+        .filter_map(|key| extensions?.get(key)?.as_str())
+        .find(|reason| !reason.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    Some((message, reason))
 }
 
 #[cfg(test)]
@@ -776,6 +805,11 @@ mod tests {
             br#"{"data":{"items":[]},"errors":[{"message":"boom","extensions":{"code":"E_BOOM"}}]}"#,
             br#"{"errors":[{"message":"first"},{"message":"second"}],"data":null}"#,
             br#"{"errors":[{"extensions":{"code":"ONLY_CODE"}}]}"#,
+            br#"{"errors":[{"extensions":{"errorCode":"FALLBACK","code":"FIRST"}}]}"#,
+            br#"{"errors":[{"extensions":{"code":7,"errorCode":"LIMIT"}}]}"#,
+            br#"{"errors":[{"extensions":{"errorCode":false}}]}"#,
+            br#"{"errors":[{"extensions":{"code":"old","errorCode":"FALLBACK","code":null}}]}"#,
+            br#"{"errors":[{"extensions":{"code":"","errorCode":"old","errorCode":3}}]}"#,
             br#"{"errors":["non-object"]}"#,
             br#"{"data":{"items":[],"errors":["nested"]}}"#,
             br#"{"data":{"items":[]},"errors":[{"message":"bad","message":7,"extensions":{"code":"x","code":null}}]}"#,

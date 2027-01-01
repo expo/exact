@@ -1,5 +1,98 @@
 //! Page fields shared with native host sampling.
 pub use exact_plan::page::*;
+use exact_plan::{bytecode::Instruction, Opcode, Plan, StrId};
+
+/// Whether `ops[at]` is a `share`, for a mutation or not, a send that a game answers, a
+/// `showFile` or a sound command that never runs on `host`: an `if` around it tests an
+/// `exactPage()` field that has one value there.
+pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) -> bool {
+    skips_with_file_sharing(plan, ops, at, host, host == "web")
+}
+
+/// A selected Apple file reader can make a guarded command reachable too.
+pub fn skips_with_file_sharing(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    host: &str,
+    files: bool,
+) -> bool {
+    let op = &ops[at];
+    let skipped = match op.op {
+        Opcode::Command => {
+            let name = plan.str(StrId(op.args[0] as u32));
+            matches!(name, "share" | "showFile") || exact_plan::SOUND_COMMANDS.contains(&name)
+        }
+        Opcode::Send => {
+            let name = plan.str(StrId(op.args[1] as u32));
+            name == exact_plan::SHARE_SEND || exact_plan::GAME_SENDS.contains(&name)
+        }
+        _ => false,
+    };
+    skipped && excluded_by_page(plan, ops, at, host, files)
+}
+
+/// Whether a test of a known page field excludes this instruction on the target.
+pub fn excluded_by_page(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    host: &str,
+    files: bool,
+) -> bool {
+    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
+    let field = |page: &Instruction, field: &Instruction| {
+        let row = (page.op == LoadResource && field.op == Field)
+            .then(|| &plan.resources[page.args[0] as usize])
+            .filter(|row| plan.str(row.source) == SOURCE)?;
+        let id = plan
+            .type_(row.ty)
+            .fields
+            .iter()
+            .nth(field.args[0] as usize)?;
+        Some(plan.str(plan.field(id).name))
+    };
+    let never = |page: &Instruction, name: &Instruction| match field(page, name) {
+        Some("canSharePictures") => !matches!(host, "ios" | "macos" | "android"),
+        Some("canShareFiles") => !files,
+        _ => false,
+    };
+    // The first instruction of the test, and what it answers on `host`.
+    let answer = |test: &[Instruction]| match test {
+        [.., page, name] if never(page, name) => Some((page.pc, false)),
+        [.., page, name, not] if not.op == Not => never(page, name).then_some((page.pc, true)),
+        [.., a, b, c, same] if matches!(same.op, Eq | Ne) => {
+            let (named, page, name) = if a.op == Str { (a, b, c) } else { (c, a, b) };
+            let here = named.op == Str && plan.str(StrId(named.args[0] as u32)) == host;
+            (named.op == Str && field(page, name) == Some("platform"))
+                .then_some((a.pc, here == (same.op == Eq)))
+        }
+        _ => None,
+    };
+    let pc = ops[at].pc as u64;
+    ops[..at].iter().enumerate().any(|(test, branch)| {
+        let otherwise = branch.args[0];
+        if branch.op != JumpIfFalse {
+            return false;
+        }
+        let Some((start, answer)) = answer(&ops[..test]) else {
+            return false;
+        };
+        // A jump into the test brings the value of another expression, as in `a ? b : test`.
+        let joined = ops[..test].iter().any(|op| {
+            matches!(op.op, Jump | JumpIfFalse | JumpIfNone)
+                && (start as u64 + 1..=branch.pc as u64).contains(&op.args[0])
+        });
+        !joined
+            && if answer {
+                ops[..at]
+                    .windows(2)
+                    .any(|w| w[0].op == Jump && w[1].pc as u64 == otherwise && pc < w[0].args[0])
+            } else {
+                pc < otherwise
+            }
+    })
+}
 
 #[cfg(test)]
 mod tests {

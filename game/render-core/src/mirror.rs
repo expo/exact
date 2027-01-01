@@ -2,6 +2,10 @@
 //! them written since the last upload. A report reads the same bytes a shader does,
 //! and a rebuilt device is given them whole.
 
+use crate::frame::Writer;
+use exact_gpu_device::{Buffer, Handle};
+use std::borrow::Cow;
+
 /// Runs of elements written and not yet uploaded.
 #[derive(Clone, Default)]
 pub(crate) struct Dirty {
@@ -49,10 +53,29 @@ impl Dirty {
     }
 }
 
+/// Only geometry can borrow storage. Pose and record writes always have a Vec.
+pub(crate) type GeometryMirror = Mirror<Cow<'static, [u8]>>;
+
+pub(crate) trait Storage: std::ops::Deref<Target = [u8]> {
+    fn edit(&mut self) -> &mut Vec<u8>;
+}
+
+impl Storage for Vec<u8> {
+    fn edit(&mut self) -> &mut Vec<u8> {
+        self
+    }
+}
+
+impl Storage for Cow<'static, [u8]> {
+    fn edit(&mut self) -> &mut Vec<u8> {
+        self.to_mut()
+    }
+}
+
 /// The elements of one buffer.
 #[derive(Clone)]
-pub(crate) struct Mirror {
-    bytes: Vec<u8>,
+pub(crate) struct Mirror<B = Vec<u8>> {
+    bytes: B,
     /// What an element holds before it is first written.
     fill: Vec<u8>,
     dirty: Dirty,
@@ -72,21 +95,23 @@ impl Mirror {
         }
     }
 
-    /// Fixed geometry. The device allocation marks what has arrived for upload.
-    pub fn of(stride: usize, bytes: Vec<u8>) -> Mirror {
+    /// Fixed geometry. Registration marks the ranges to upload.
+    pub fn of(stride: usize, bytes: impl Into<Cow<'static, [u8]>>) -> GeometryMirror {
         Mirror {
-            bytes,
+            bytes: bytes.into(),
             fill: vec![0; stride],
             dirty: Dirty::default(),
         }
     }
+}
 
+impl<B: Storage> Mirror<B> {
     /// Makes the buffer at least `len` elements long. The new ones hold the fill
     /// and are not marked: nothing reads an element before it is written.
     pub fn reserve(&mut self, len: u32) {
         let end = len as usize * self.stride();
         while self.bytes.len() < end {
-            self.bytes.extend_from_slice(&self.fill);
+            self.bytes.edit().extend_from_slice(&self.fill);
         }
     }
 
@@ -125,11 +150,15 @@ impl Mirror {
         let stride = self.stride();
         let range = start as usize * stride..end as usize * stride;
         if range.end > self.bytes.len() {
-            self.bytes.reserve(range.end - self.bytes.len());
+            let extra = range.end - self.bytes.len();
+            self.bytes.edit().reserve(extra);
             self.reserve(start);
-            self.bytes.resize(range.end, 0);
+            self.bytes.edit().resize(range.end, 0);
         }
-        &mut self.bytes[range]
+        if range.is_empty() {
+            return &mut [];
+        }
+        &mut self.bytes.edit()[range]
     }
 
     /// Writes a contiguous slice of elements from `start` and marks one dirty run.
@@ -152,7 +181,8 @@ impl Mirror {
 
     /// Drops the elements from `len` up.
     pub fn truncate(&mut self, len: u32) {
-        self.bytes.truncate(len as usize * self.stride());
+        let end = len as usize * self.stride();
+        self.bytes.edit().truncate(end);
     }
 
     /// Drain in order, clipping runs that outlived a shrink. Keep the scratch
@@ -171,6 +201,49 @@ impl Mirror {
             }
         }
         self.dirty.runs.clear();
+    }
+
+    pub fn pending_bytes(&mut self) -> usize {
+        self.dirty.merge();
+        let mut count = 0;
+        for &(start, end) in &self.dirty.runs {
+            count += end - start;
+        }
+        count as usize * self.stride()
+    }
+
+    /// Leave any unwritten suffix dirty so a later
+    /// edit can join it, including an edit before the last submitted byte.
+    pub fn upload_geometry(
+        &mut self,
+        w: &mut Writer,
+        buffer: Handle<Buffer>,
+        limit: usize,
+    ) -> bool {
+        if self.dirty.runs.is_empty() {
+            return true;
+        }
+        self.dirty.merge();
+        let stride = self.stride();
+        let mut done = 0;
+        for (start, end) in &mut self.dirty.runs {
+            // A compact index write must contain a whole number of pairs.
+            let room = limit.saturating_sub(w.bytes.len()) & !3;
+            let count = ((*end - *start) as usize).min(room / stride);
+            let offset = *start as usize * stride;
+            w.write(
+                buffer,
+                offset as u64,
+                &self.bytes[offset..offset + count * stride],
+            );
+            *start += count as u32;
+            if *start != *end {
+                break;
+            }
+            done += 1;
+        }
+        self.dirty.runs.drain(..done);
+        self.dirty.runs.is_empty()
     }
 
     /// Marks every element, for a buffer that was made again.

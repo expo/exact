@@ -1,13 +1,18 @@
 //! A native text field keeps its own draft, history and text service binding.
 pub mod admit;
-use crate::{Display, Host, Input, Message, Sources, Targets};
-use display::{host::TerminalNodeMeta, Rect};
-use exact_scene::{flag, Kind};
+use crate::{Display, Host, Input, Message, Sources, Targets, Viewport};
+#[cfg(feature = "forms")]
+pub use display::host::Offered;
+use display::{host::TerminalNodeMeta, paint::Control as Painted, Rect};
+use exact_core_plan::native_tables::placeholder_size;
+use exact_scene::{flag, Authored, Kind, Snapshot};
 use exact_windows_editor::{Edit, Field};
 use std::sync::{atomic::Ordering, Arc};
 
 #[cfg(windows)]
 mod control;
+#[cfg(all(windows, feature = "field-drop"))]
+pub use control::receive::TextReceiver;
 #[cfg(windows)]
 pub use control::{wheel_lines, Control, FieldHost};
 
@@ -37,12 +42,22 @@ impl Keyboard {
     }
 }
 
-#[derive(Clone)]
+/// What an empty field shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    pub text: String,
+    /// In RGBA order.
+    pub colour: u32,
+    /// In layout pixels. None follows the field's text.
+    pub size: Option<u8>,
+}
+
+#[derive(Clone, PartialEq)]
 pub struct Face {
     pub field: Field,
     pub area: Rect,
     pub label: String,
-    pub placeholder: Option<(String, u32)>,
+    pub placeholder: Option<Hint>,
     /// Dark field and text colours in RGBA order. None uses the normal editor.
     pub colors: Option<(u32, u32)>,
     pub read_only: bool,
@@ -68,7 +83,7 @@ impl Face {
     ) -> Self {
         let row = snap.item(node).unwrap().node;
         let prefs = meta.preferences.as_deref();
-        let color = prefs
+        let colour = prefs
             .and_then(|p| p.placeholder_colour)
             .map_or(0x58697aff, |pair| pair[0]);
         let read_only = prefs.is_some_and(|p| p.read_only);
@@ -87,7 +102,11 @@ impl Face {
                 .placeholder
                 .as_ref()
                 .filter(|s| !s.is_empty())
-                .map(|s| (s.clone(), color)),
+                .map(|s| Hint {
+                    text: s.clone(),
+                    colour,
+                    size: meta.dataset.as_deref().and_then(placeholder_size),
+                }),
             read_only,
             spellcheck: !meta.secure
                 && !read_only
@@ -101,19 +120,148 @@ impl Face {
     }
 }
 
+/// What a paste brings to a field that hears `paste`.
+#[cfg(feature = "forms")]
+#[derive(Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// The whole text, with each line break as a line feed.
+    pub text: String,
+    pub html: Option<String>,
+}
+
+#[cfg(feature = "forms")]
+pub(crate) struct Paste {
+    pub field: Field,
+    pub copied: Copied,
+    /// The field with the text in it, or none if the field had no room for any of it.
+    pub sent: Option<exact_windows_editor::draft::Sent>,
+}
+
+/// A key that the window holds back from the editor until the page has heard it.
+#[cfg(feature = "forms")]
+pub(crate) struct Offer {
+    pub field: Field,
+    pub key: display::keymap::Value,
+    pub held: crate::Held,
+    pub repeat: bool,
+    pub answer: Answer,
+}
+
+/// Tells the window what to do with its key, once, when it is dropped. A message that the page
+/// never gets so gives the key back to the editor.
+#[cfg(feature = "forms")]
+pub(crate) struct Answer {
+    pub offered: Offered,
+    tell: Box<dyn Fn(Offered) + Send>,
+}
+
+#[cfg(feature = "forms")]
+impl Drop for Answer {
+    fn drop(&mut self) {
+        (self.tell)(self.offered);
+    }
+}
+
+#[cfg(feature = "forms")]
+impl crate::Targets {
+    /// Ask the page about a key before the editor of `field` takes it.
+    pub fn field_offer(
+        &self,
+        field: Field,
+        key: display::keymap::Value,
+        held: crate::Held,
+        repeat: bool,
+        tell: impl Fn(Offered) + Send + 'static,
+    ) -> Message {
+        let mut message = self.capture(Input::Tick);
+        message.field = Some(Event::Offer(Box::new(Offer {
+            field,
+            key,
+            held,
+            repeat,
+            answer: Answer {
+                offered: Offered::Unheard,
+                tell: Box::new(tell),
+            },
+        })));
+        message
+    }
+
+    /// A key that the page heard first and that the editor then left.
+    pub fn field_left(
+        &self,
+        field: Field,
+        key: &'static str,
+        held: crate::Held,
+        repeat: bool,
+    ) -> Message {
+        self.route(field, Input::Left(key, held, repeat))
+    }
+}
+
 pub(crate) enum Event {
     Edit(Edit),
+    #[cfg(feature = "forms")]
+    Offer(Box<Offer>),
+    #[cfg(feature = "forms")]
+    Draft(exact_windows_editor::draft::Sent, bool),
+    #[cfg(feature = "forms")]
+    CompositionStart(Field, u64),
+    #[cfg(feature = "forms")]
+    Paste(Box<Paste>),
+    /// Where a multiline editor is scrolled to, in the text of this app write.
+    #[cfg(feature = "forms")]
+    Scroll(Field, u64, exact_windows_editor::Top, Option<[f32; 3]>),
     Submit(Field, u64, u64),
     Find(Field, u64, u64, bool),
     Route(Field, Input),
 }
 
+impl Event {
+    /// Whether this is typing, which can queue in the thousands. A draft holds
+    /// the whole text, so a long one counts as an ordinary message.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn small(&self) -> bool {
+        match self {
+            Self::Edit(edit) => !edit.composing && edit.inserted.len() <= 4,
+            #[cfg(feature = "forms")]
+            Self::Draft(sent, _) => sent.text.len() <= 4096,
+            #[cfg(feature = "forms")]
+            Self::Scroll(..) => true,
+            _ => false,
+        }
+    }
+}
+
 pub(crate) struct Entry {
     face: Face,
     pub(super) accepted: u64,
+    /// The first frame that showed this editor. An earlier editor for the
+    /// same field can still have edits in the queue.
+    pub(super) since: u64,
 }
 
 pub(crate) const LIMIT: usize = 1 + cfg!(feature = "paired-fields") as usize;
+
+#[cfg(all(
+    any(windows, test),
+    any(feature = "paired-fields", feature = "picker-result")
+))]
+pub(crate) fn paired<T>(slots: &[std::cell::RefCell<Option<T>>]) -> bool {
+    slots.len() == 2 && slots.iter().all(|slot| slot.borrow().is_some())
+}
+
+#[test]
+#[cfg(feature = "paired-fields")]
+fn paired_shortcuts_require_both_editors() {
+    use std::cell::RefCell;
+    let editor = || RefCell::new(Some(()));
+    let empty = || RefCell::new(None);
+    assert!(paired(&[editor(), editor()]));
+    assert!(!paired(&[editor(), empty()]));
+    assert!(!paired(&[empty(), editor()]));
+    assert!(!paired(&[editor()]));
+}
 
 pub(crate) fn mount<C: Sources>(host: &mut Host<C>) -> Result<[Option<Entry>; LIMIT], String> {
     let mut entries: [Option<Entry>; LIMIT] = Default::default();
@@ -127,9 +275,8 @@ pub(crate) fn mount<C: Sources>(host: &mut Host<C>) -> Result<[Option<Entry>; LI
                 .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Field))
         });
         for slot in &mut entries[..C::INPUTS] {
-            let node = fields
-                .next()
-                .ok_or("the input must be present at startup")?;
+            // A branch can add its input later.
+            let Some(node) = fields.next() else { break };
             *slot = Some(Entry::mount(host, node)?);
         }
         if host.focus().is_none() {
@@ -144,6 +291,60 @@ pub(crate) fn mount<C: Sources>(host: &mut Host<C>) -> Result<[Option<Entry>; LI
         }
     }
     Ok(entries)
+}
+
+/// Whether `display` hides this node. A small window can also leave a field
+/// without an area, and that field keeps its editor.
+pub(crate) fn hidden(snap: &Snapshot, node: u32) -> bool {
+    std::iter::successors(Some(node), |&id| snap.parent(id)).any(|id| {
+        snap.row::<Authored>(id)
+            .is_some_and(|(a, _)| a.state & exact_scene::state::DISPLAYNONE != 0)
+    })
+}
+
+/// Follow the fields the painter found, including dialogs opened without a page revision.
+/// Keep each surviving editor in its slot so it keeps its draft.
+pub(crate) fn follow<C: Sources>(
+    view: &mut Viewport,
+    host: &Host<C>,
+    controls: &[Painted],
+) -> Result<(), String> {
+    if C::INPUTS == 0 {
+        return Ok(());
+    }
+    let snap = host.snapshot();
+    let shown = controls.iter().map(|c| c.node).filter(|&node| {
+        snap.item(node).is_some_and(|i| {
+            Kind::of(i.node.kind) == Some(Kind::Field) && i.node.flags & flag::EDITABLE != 0
+        }) && !hidden(snap, node)
+    });
+    let entries = &mut view.entries[..C::INPUTS];
+    for slot in entries.iter_mut() {
+        if slot
+            .as_ref()
+            .is_some_and(|entry| !shown.clone().any(|n| entry.matches(host, n)))
+        {
+            *slot = None;
+        }
+    }
+    for node in shown {
+        if entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.matches(host, node))
+        {
+            continue;
+        }
+        let slot = entries
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or("too many visible inputs for this display")?;
+        let mut entry = Entry::mount(host, node)?;
+        // A changed set of controls gives this frame the next version.
+        entry.since = view.targets.version.load(Ordering::Acquire) + 1;
+        *slot = Some(entry);
+    }
+    Ok(())
 }
 
 impl Entry {
@@ -169,23 +370,19 @@ impl Entry {
         if face.multiline {
             face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
         }
-        let max = face
-            .max_length
-            .filter(|n| (1..=4096).contains(n))
-            .ok_or("set maxlength between 1 and 4096 on the input")?;
         let flags = snap.item(node).unwrap().node.flags;
         if flags & (flag::EDITABLE | flag::DISABLED) != flag::EDITABLE
             || face.secure
             || face.read_only
-            || initial.contains(['\0', '\r'])
-            || initial.encode_utf16().count() > max as usize
         {
-            return Err("use an editable field within maxlength and LF line endings".into());
+            return Err("use an editable plain text field".into());
         }
-        if face.label.trim().is_empty() {
-            return Err("label the input with aria-label".into());
-        }
-        Ok(Self { face, accepted: 0 })
+        face.max_length = Some(admit::display_limit(&face.label, face.max_length, initial)?);
+        Ok(Self {
+            face,
+            accepted: 0,
+            since: 0,
+        })
     }
 
     pub(crate) fn matches<C: Sources>(&self, host: &Host<C>, node: u32) -> bool {
@@ -236,6 +433,12 @@ impl Entry {
         let field = self.face.field;
         let edit = match event {
             Event::Edit(edit) => edit,
+            #[cfg(feature = "forms")]
+            Event::Offer(_)
+            | Event::Draft(..)
+            | Event::CompositionStart(..)
+            | Event::Paste(..)
+            | Event::Scroll(..) => return Ok(()),
             Event::Route(_, input) => return self.route(host, input),
             Event::Find(_, _, revision, shift) => {
                 if C::FIND_KEYS && self.focused(host) && revision == self.accepted {
@@ -298,7 +501,7 @@ fn press_button<C: Sources>(host: &mut Host<C>, id: &str) -> Result<(), String> 
 }
 
 impl Targets {
-    fn route(&self, field: Field, input: Input) -> Message {
+    pub(crate) fn route(&self, field: Field, input: Input) -> Message {
         let mut message = self.capture(Input::Tick);
         message.field = Some(Event::Route(field, input));
         message
@@ -368,15 +571,19 @@ impl<C: Sources> Display<C> {
                 (*field, *displayed)
             }
             Event::Route(field, _) => (*field, shown),
+            #[cfg(feature = "forms")]
+            Event::Offer(offer) => (offer.field, shown),
+            #[cfg(feature = "forms")]
+            Event::Draft(sent, _) => (sent.field, shown),
+            #[cfg(feature = "forms")]
+            Event::CompositionStart(field, _) | Event::Scroll(field, ..) => (*field, shown),
+            #[cfg(feature = "forms")]
+            Event::Paste(paste) => (paste.field, shown),
         };
         if displayed > 0 && displayed <= shown {
-            if let Some(entry) = self
-                .view
-                .entries
-                .iter_mut()
-                .flatten()
-                .find(|e| e.face.field == field && e.matches(&self.host, field.node))
-            {
+            if let Some(entry) = self.view.entries.iter_mut().flatten().find(|e| {
+                e.face.field == field && displayed >= e.since && e.matches(&self.host, field.node)
+            }) {
                 entry.deliver(&mut self.host, event)?;
             }
         }
@@ -436,7 +643,7 @@ impl<C: Sources> Display<C> {
     #[cfg(feature = "range-text")]
     pub fn take_replacement(&mut self) -> Option<(u64, Box<display::TextReplacement>)> {
         let (field, revision, edit) = self.take_field_replacement()?;
-        (self.view.entries[0].as_ref()?.face.field == field).then_some((revision, edit))
+        (self.view.entries.iter().flatten().next()?.face.field == field).then_some((revision, edit))
     }
 
     /// Pair the request with its target and that editor's accepted revision.
@@ -455,10 +662,10 @@ impl<C: Sources> Display<C> {
     }
 
     pub fn input_face(&self) -> Option<(Face, u64)> {
-        self.input_face_at(0)
+        self.input_face_at(self.view.entries.iter().position(Option::is_some)?)
     }
 
-    /// Read an editor's initial text and current bounds in startup reading order.
+    /// Read the initial text and current bounds of the editor in this slot.
     pub fn input_face_at(&self, index: usize) -> Option<(Face, u64)> {
         let mut face = self.view.entries.get(index)?.as_ref()?.face.clone();
         let painted = self.host.presented()?;

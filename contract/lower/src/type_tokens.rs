@@ -67,13 +67,9 @@ impl Lowerer<'_> {
                 if stacks.iter().any(|(f, _)| f == family) {
                     continue;
                 }
-                let mut stack = Expr::Str(family.to_string(), span);
-                match self.replace_family(&mut stack) {
-                    Ok(()) => {
-                        if let Expr::Number(n, _) = stack {
-                            stacks.push((family.to_string(), n as u16));
-                        }
-                    }
+                match self.family_stack(family, span) {
+                    Ok(Some(stack)) => stacks.push((family.to_string(), stack.0 as u16)),
+                    Ok(None) => {}
                     Err(e) => self.push(e),
                 }
             }
@@ -296,7 +292,7 @@ pub(crate) fn tokens_named(
                 if rows.is_some() && written != rows {
                     return err(
                         "forma-type-longhands",
-                        format!("`{name}` writes other longhands than another value `{}` may be (`{value}`): a type token's tuples, and the tokens one row chooses between, write the same longhands, since which rows a token writes is lowered (D6)", a.name),
+                        format!("`{name}` writes other longhands than another value `{}` may be (`{value}`): a type token's tuples, and the tokens one row chooses between, write the same longhands, since which rows a token writes is lowered", a.name),
                         *span,
                     );
                 }

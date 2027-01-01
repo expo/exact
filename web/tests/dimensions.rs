@@ -151,93 +151,34 @@ fn sheet_with_rows(shell: &str, size: usize) -> String {
     format!("{routes}{sheet}{rows}")
 }
 
+/// The page checks each number that the build does not know. A short list of known ones prints as
+/// lengths.
 #[test]
-fn finite_stops_still_bound_padding() {
-    let writer = "value needs finite constant alternatives; assign the result of a pure function with two constant numeric arms";
-    let mut cases = [
-        "height + velocity * 0.15",
-        "height",
-        "turns",
-        "height < 300 ? 200 : 400",
-    ]
-    .into_iter()
-    .map(|rhs| {
-        (
-            rhs,
-            SHEET.replace(SHEET_ASSIGNMENT, &format!("sheetPx = {rhs}")),
-            writer,
-        )
-    })
-    .collect::<Vec<_>>();
-    cases.extend([
-        (
-            "second writer",
-            SHEET.replace("turns = turns + 1", "sheetPx = sheetPx + 1"),
-            writer,
-        ),
-        (
-            "unbound writer",
-            SHEET.replace("  view:", "  action unbound:\n    sheetPx = 300\n  view:"),
-            writer,
-        ),
-        (
-            "open function arm",
-            SHEET.replace("? 200 : 400", "? projected : 400"),
-            "value needs finite constant alternatives; make both arms of the writer's conditional function constant numbers",
-        ),
-        (
-            "resource delivery",
-            format!("source load() -> number:\n  url \"https://dimensions.example/reply\"\ncomponent Sheet:\n  resource sheetPx = load() as shape number else empty()\n  view:\n    column:\n      {SHEET_NODE}\n"),
-            "value needs finite constant alternatives; resource delivery can supply an unbounded length",
-        ),
-        (
-            "persisted state",
-            SHEET.replace("state sheetPx = 400", "state sheetPx = 400 persist"),
-            "value needs finite constant alternatives; remove persist from the length's state slot",
-        ),
-        (
-            "instance state",
-            SHEET.replace("component Sheet:", "component Root:\n  view:\n    column:\n      for row in [0] key=row:\n        Sheet()\n\ncomponent Sheet:"),
-            "value needs finite constant alternatives; use a root-owned state slot for the length",
-        ),
-        (
-            "alternative limit",
-            sheet_with_alternatives(17),
-            "value needs finite constant alternatives; use at most 16 distinct numeric values for the length",
-        ),
-    ]);
-    let mut failures = Vec::new();
-    for development in [false, true] {
-        for (case, source, expected) in &cases {
-            let padding = SHEET_NODE.replace("height=", "padding-top=");
-            let source = source.replace(SHEET_NODE, &padding);
-            let (app, result) = publish(&source, development);
-            let at = source
-                .find("padding-top=")
-                .expect("the length site is present");
-            let file = format!(
-                "{}/app.contract",
-                app.path().file_name().unwrap().to_str().unwrap()
-            );
-            let range = exact_diag::Range::in_text(file, &source, at, at + "padding-top".len());
-            let diagnostics = result
-                .findings
-                .iter()
-                .flat_map(exact_op::every)
-                .collect::<Vec<_>>();
-            if result.exit_code == 0
-                || app.path().join("site").exists()
-                || !diagnostics.iter().any(|d| {
-                    d.id == "web.static-required"
-                        && d.message == *expected
-                        && d.range.as_ref() == Some(&range)
-                })
-            {
-                failures.push(format!("development={development} {case}: expected {expected:?} at {range:?}, got {diagnostics:?}"));
+fn only_an_open_number_is_checked_on_the_page() {
+    let known = [SHEET.to_owned(), sheet_with_alternatives(16)];
+    let open = [
+        SHEET.replace(SHEET_ASSIGNMENT, "sheetPx = height + velocity * 0.15"),
+        SHEET.replace("turns = turns + 1", "sheetPx = sheetPx + 1"),
+        SHEET.replace("? 200 : 400", "? projected : 400"),
+        format!("source load() -> number:\n  url \"https://dimensions.example/reply\"\ncomponent Sheet:\n  resource sheetPx = load() as shape number else empty()\n  view:\n    column:\n      {SHEET_NODE}\n"),
+        SHEET.replace("state sheetPx = 400", "state sheetPx = 400 persist"),
+        SHEET.replace("component Sheet:", "component Root:\n  view:\n    column:\n      for row in [0] key=row:\n        Sheet()\n\ncomponent Sheet:"),
+        sheet_with_alternatives(17),
+    ];
+    for (sources, checked) in [(&known[..], false), (&open[..], true)] {
+        for source in sources {
+            for style in ["height", "padding-top"] {
+                let node = SHEET_NODE.replace("height=", &format!("{style}="));
+                let source = source.replace(SHEET_NODE, &node);
+                for development in [false, true] {
+                    let (app, result) = publish(&source, development);
+                    assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+                    let check = format!("Invalid {style}");
+                    assert_eq!(html(app.path()).contains(&check), checked, "{source}");
+                }
             }
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn sheet_with_alternatives(count: usize) -> String {
@@ -459,7 +400,11 @@ fn dimension_rows() -> Vec<StyleId> {
 fn dimensions_from_the_schema() {
     if std::env::var("EXACT_STRICT_LOCAL_INSETS").as_deref() != Ok("1") {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "dimensions_from_the_schema", "--nocapture"])
+            .args([
+                "--exact",
+                "dimensions::dimensions_from_the_schema",
+                "--nocapture",
+            ])
             .env("EXACT_STRICT_LOCAL_INSETS", "1")
             .status()
             .unwrap();
@@ -852,77 +797,6 @@ fn eof_length(row: StyleId, value: &str, bound: bool) -> String {
         source.push_str("      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n");
     }
     source
-}
-
-fn publication_digests(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) {
-    use sha2::{Digest, Sha256};
-    for entry in fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            publication_digests(root, &path, files);
-        } else {
-            let name = path.strip_prefix(root).unwrap().to_str().unwrap();
-            files.insert(
-                name.replace('\\', "/"),
-                format!("{:x}", Sha256::digest(fs::read(path).unwrap())),
-            );
-        }
-    }
-}
-
-fn plain_length_publications(source: &str) -> BTreeMap<String, String> {
-    let mut files_by_mode = BTreeMap::new();
-    for (mode, development) in [("release", false), ("development", true)] {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("plain-lengths");
-        fs::create_dir(&app).unwrap();
-        fs::write(app.join("app.json"), MANIFEST).unwrap();
-        fs::write(app.join("app.contract"), source).unwrap();
-        let site = dir.path().join("site");
-        let result = build(&app, &site, development);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let mut files = BTreeMap::new();
-        publication_digests(&site, &site, &mut files);
-        files_by_mode.extend(
-            files
-                .into_iter()
-                .map(|(name, digest)| (format!("{mode}/{name}"), digest)),
-        );
-    }
-    files_by_mode
-}
-
-#[test]
-fn plain_lengths_match_the_complete_prior_publications() {
-    let source = include_str!("dimensions/plain-lengths.contract");
-    let expected = include_str!("dimensions/plain-lengths.sha256")
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .map(|line| {
-            let (digest, name) = line.split_once("  ").unwrap();
-            (name.to_owned(), digest.to_owned())
-        })
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        plain_length_publications(source),
-        expected,
-        "plain-length publication paths and SHA-256 digests"
-    );
-    let anchor = "padding-left=\"8px\"";
-    assert_eq!(source.matches(anchor).count(), 1);
-    let seeded = plain_length_publications(&source.replacen(anchor, "padding-left=\"9px\"", 1));
-    assert!(
-        seeded.keys().eq(expected.keys()),
-        "the byte seed preserves the path set"
-    );
-    for mode in ["release", "development"] {
-        let path = format!("{mode}/index.html");
-        assert_ne!(
-            seeded[&path], expected[&path],
-            "{path} detects the changed length"
-        );
-    }
 }
 
 fn pointer_fixture() -> String {

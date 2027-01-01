@@ -5,6 +5,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::{Hyphens, StyleMask};
 use exact_plan::Value;
 
@@ -108,6 +109,9 @@ fn multicol_rows_lower_with_their_keywords() {
         "        text \"a\" break-before=\"column\" break-inside=\"avoid\" testId=\"para\"\n",
         "      view column-count=\"auto\" column-width=200 column-rule=\"thin solid red\" testId=\"rule\"\n",
         "      view columns=\"2\" column-rule-width=\"thick\" break-after=\"avoid-column\" testId=\"two\"\n",
+        "      view columns=\"100.5PX\" testId=\"wide\"\n",
+        "      view column-count=\"\t2 \" testId=\"padded\"\n",
+        "      view columns=\"0.0\" testId=\"zero\"\n",
     ));
     let k = r.kernel();
     let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
@@ -142,6 +146,11 @@ fn multicol_rows_lower_with_their_keywords() {
     );
     assert_eq!(two.column_rule_width, 5.0);
     assert_eq!(two.break_after, BreakBetween::AvoidColumn);
+    let wide = node("wide").style.rare.column_width.clone();
+    assert_eq!(wide, Dimension::Points(100.5));
+    assert_eq!(node("padded").style.column_count, 2);
+    let zero = node("zero").style.rare.column_width.clone();
+    assert_eq!(zero, Dimension::Points(0.0));
 }
 
 #[test]
@@ -208,6 +217,27 @@ fn fragmentation_outside_columns_is_refused_by_what_it_would_need() {
             "columns=\"2 3\"",
             "lower-css-shorthand",
             "one positive column count",
+        ),
+        (
+            "columns=\"100.5\"",
+            "lower-css-shorthand",
+            "not a column width",
+        ),
+        (
+            "columns=\"2 100.5\"",
+            "lower-css-shorthand",
+            "not a column width",
+        ),
+        // A non-breaking space is no CSS white space.
+        (
+            "column-count=\"\u{a0}2\u{a0}\"",
+            "lower-attr-value",
+            "positive integer or `auto`",
+        ),
+        (
+            "column-rule-width=\"\u{a0}2px\"",
+            "lower-attr-value",
+            "a length in px",
         ),
         ("widows=0", "lower-attr-value", "positive integer"),
     ] {
@@ -358,6 +388,9 @@ fn text_box_trims_a_paragraph_to_its_edges() {
         "    text \"a\" column-count=2 text-box-trim=\"none\"\n",
         "    text \"a\" column-count=2 text-box=\"none cap alphabetic\"\n",
         "    text \"a\" columns=\"auto\" text-box=\"trim-both cap alphabetic\"\n",
+        "    text \"a\" columns=\"AUTO AUTO\" text-box=\"trim-both cap alphabetic\"\n",
+        "    text \"a\" column-count=\"AUTO\" text-box=\"trim-both cap alphabetic\"\n",
+        "    text \"a\" column-width=\" AUTO \" text-box=\"trim-both cap alphabetic\"\n",
         "    text \"a\" column-count=2 text-box=\"trim-both cap alphabetic\" text-box-trim=\"none\"\n",
         "    text \"a\" columns=\"2\" column-count=\"auto\" text-box=\"trim-both cap alphabetic\"\n",
         "    text \"a\" column-count=2 text-box-trim=(yes ? \"none\" : \"none\")\n",
@@ -388,23 +421,13 @@ fn text_box_trims_a_paragraph_to_its_edges() {
     }
 }
 
-/// A trimmed paragraph split across an ancestor's columns is cut at its outer
-/// ends only, as `box-decoration-break: slice` has it (Inline Layout 3 §4.2):
-/// four 12 pt lines in 24 pt columns, the first column losing the first
-/// CSS `text-wrap-style` (LLP 1001 §6): `auto | balance`; Chrome's other
-/// breakers and the old `normal` are refused with what is implemented.
 #[test]
 fn unsupported_text_wrap_styles_name_the_css_values_we_support() {
-    for (attr, value) in [
-        ("text-wrap-style", "normal"),
-        ("text-wrap-style", "pretty"),
-        ("text-wrap", "stable"),
-    ] {
+    for (attr, value) in [("text-wrap-style", "normal"), ("text-wrap", "stable")] {
         let source = format!("component App\n  view\n    text \"Hello\" {attr}=\"{value}\"\n");
         let error = contract::compile(&source).unwrap_err();
         assert!(
-            error.message.contains("\"auto\", \"balance\"")
-                || error.message.contains("implements `auto` and `balance`"),
+            error.message.contains("\"auto\", \"balance\", \"pretty\""),
             "{error}"
         );
     }
@@ -436,4 +459,330 @@ fn font_smoothing_is_inherited_and_refuses_what_no_host_draws() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn writing_mode_accepts_a_closed_choice_on_a_paragraph_with_runs() {
+    contract::compile(
+        r#"component App:
+  state vertical = true
+  view:
+    column:
+      text writing-mode=(vertical ? "vertical-rl" : "horizontal-tb"):
+        text "本"
+        strong "ABC"
+      text "Font size"
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn writing_mode_names_the_block_and_incompatible_declaration() {
+    let source = |body: &str| format!("component App:\n  state yes = true\n  view:\n    {body}\n");
+    let refused = |body: &str, reason: &str| {
+        let e = contract::compile(&source(body)).unwrap_err();
+        assert!(
+            e.message.contains("writing-mode") && e.message.contains(reason),
+            "{body}: {e}"
+        );
+    };
+    for element in [
+        "column",
+        "button \"Go\"",
+        "input",
+        "textarea",
+        "text:\n      text \"A\"",
+        "text:\n      strong \"A\"",
+    ] {
+        refused(
+            &format!(r#"{element} writing-mode="vertical-rl""#),
+            "boxes flow horizontally",
+        );
+    }
+    for value in ["vertical-lr", "sideways-lr", "sideways-rl"] {
+        let e = contract::compile(&source(&format!(
+            r#"text "A" writing-mode=(yes ? "vertical-rl" : "{value}")"#
+        )))
+        .unwrap_err();
+        for word in ["writing-mode", "horizontal-tb", "vertical-rl"] {
+            assert!(e.message.contains(word), "{e}");
+        }
+    }
+    for attr in [
+        r#"markup="markdown""#,
+        r#"text-overflow="ellipsis""#,
+        "padding-inline=12",
+        "padding-inline-start=12",
+        "margin-inline-end=12",
+        "padding-block=12",
+        "margin-inline=12",
+        "margin-block=12",
+        "line-clamp=(yes ? 0 : 1)",
+        "line-clamp=2",
+        r#"text-box-trim="trim-end""#,
+        r#"hyphens="auto""#,
+        r#"text-wrap="balance""#,
+        r#"text-wrap-style=(yes ? "auto" : "balance")"#,
+        r#"display="inline""#,
+        r#"columns="2""#,
+        "column-count=2",
+        "column-width=32",
+    ] {
+        refused(
+            &format!(r#"text "A" {attr} writing-mode="vertical-rl""#),
+            attr.split('=').next().unwrap(),
+        );
+    }
+    refused(
+        "text writing-mode=\"vertical-rl\":\n      image \"a.png\" width=10 height=10 alt=\"\"",
+        "image",
+    );
+    for attr in ["height", "min-height", "max-height"] {
+        let e = contract::compile(&source(&format!(
+            r#"text "A" writing-mode="vertical-rl" {attr}="stretch""#
+        )))
+        .unwrap_err();
+        assert!(
+            e.message.contains(attr) && e.message.contains("stretch"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn writing_mode_requires_vertical_text_in_the_terminal_too() {
+    let source = "component App:\n  view:\n    text \"A\" writing-mode=\"vertical-rl\"\n";
+    let app = crate::diagnostics::App::new();
+    let path = app.write("app.contract", source);
+    let errors = contract::compile_path_terminal(&path).unwrap_err();
+    assert_eq!(errors[0].id, "terminal-refused");
+    assert!(errors[0].message.contains("writing-mode"), "{errors:?}");
+}
+
+#[test]
+fn a_text_that_shrinks_names_a_limit_and_a_terminal_cuts_it_off_instead() {
+    let source = |fit: &str| {
+        format!(
+            "component App:\n  view:\n    text \"A\" white-space=\"nowrap\" text-fit=\"{fit}\"\n"
+        )
+    };
+    contract::compile(&source("shrink 90%")).unwrap();
+    for fit in ["shrink", "shrink 0%", "grow 120%"] {
+        let error = contract::compile(&source(fit)).unwrap_err();
+        assert!(error.message.contains("`shrink 90%`"), "{fit}: {error}");
+    }
+    let app = crate::diagnostics::App::new();
+    let path = app.write("app.contract", &source("shrink 90%"));
+    let errors = contract::compile_path_terminal(&path).unwrap_err();
+    assert_eq!(errors[0].id, "terminal-refused");
+    assert!(
+        errors[0].message.contains(r#"text-overflow="ellipsis""#),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_terminal_refuses_a_cut_in_the_middle_of_a_line() {
+    let source = |cut: &str| {
+        format!("component App:\n  state short = true\n  view:\n    text \"01.pdf\" white-space=\"nowrap\" overflow=\"hidden\" text-overflow={cut}\n")
+    };
+    contract::compile_terminal(&source("\"ellipsis\"")).unwrap();
+    for cut in [
+        "\"-exact-middle\"",
+        "(short ? \"-exact-middle\" : \"clip\")",
+    ] {
+        let error = contract::compile_terminal(&source(cut)).unwrap_err();
+        assert_eq!(error.id, "terminal-refused", "{cut}");
+        assert!(error.message.contains("a `text` of its own"), "{error}");
+    }
+}
+
+#[test]
+fn text_fit_is_inherited() {
+    let r = boot("component App\n  view\n    column text-fit=\"shrink 90%\"\n      text \"Smaller\" testId=\"inherits\"\n      text \"Own\" text-fit=\"none\" testId=\"own\"\n");
+    let k = r.kernel();
+    for (id, expected) in [("inherits", 90.0), ("own", 100.0)] {
+        let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+        let style = node.computed_style(StyleMask::INHERITED);
+        assert_eq!(
+            style.get(exact_kernel_style::StyleId::Fit),
+            exact_kernel_style::RowValue::Number(expected)
+        );
+    }
+}
+
+#[test]
+fn writing_mode_checks_the_effective_paragraph_style() {
+    let check = |attrs: &str| {
+        contract::compile(&format!(
+            r#"style Book:
+  writing-mode="vertical-rl"
+  text-wrap="balance"
+component App:
+  state vertical = false
+  view:
+    text "A" class=Book {attrs}
+"#
+        ))
+    };
+    for attrs in [
+        r#"writing-mode="horizontal-tb" display="flex" line-clamp=2"#,
+        r#"writing-mode="unset""#,
+        r#"writing-mode="inherit""#,
+        r#"text-wrap="auto" display="unset" padding-top=12"#,
+        r#"text-wrap-style="auto" text-overflow="clip" text-box-trim="none" line-clamp=0"#,
+    ] {
+        check(attrs).unwrap();
+    }
+    for attrs in [
+        r#"writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")"#,
+        r#"writing-mode="vertical-lr""#,
+    ] {
+        assert!(check(attrs).unwrap_err().message.contains("writing-mode"));
+    }
+}
+
+#[test]
+fn writing_mode_checks_each_clamp_and_spacing_choice() {
+    let source = r#"style Zero:
+  line-clamp=0
+style Vertical:
+  writing-mode="vertical-rl"
+style Padded:
+  padding-inline=12
+style Left:
+  padding-left=10
+component App:
+  state book = true
+  view:
+    column:
+      text "A" class=(book ? Zero : Vertical)
+      text "B" class=Vertical line-clamp=(book ? 0 : 0)
+"#;
+    contract::compile(source).unwrap();
+    let padded = source.replace(
+        "Zero : Vertical)",
+        r#"Padded : Left) writing-mode="vertical-rl""#,
+    );
+    let error = contract::compile(&padded).unwrap_err();
+    assert!(error.message.contains("padding-inline"), "{error}");
+}
+
+#[test]
+fn native_targets_refuse_columns_at_the_authored_line() {
+    let files = crate::diagnostics::App::new();
+    let path = files.write(
+        "app.contract",
+        "component App:\n  view:\n    div columns=\"2\" height=100:\n      text \"one\"\n",
+    );
+    for target in ["ios", "macos", "tvos", "android", "linux", "windows"] {
+        let errors = contract::compile_path_ported_for_target(&path, target)
+            .err()
+            .unwrap_or_else(|| panic!("{target} accepted columns"));
+        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert_eq!(errors[0].id, "lower-attr-tag", "{target}: {errors:?}");
+        assert_eq!(errors[0].span.line, 3, "{target}: {errors:?}");
+        assert!(errors[0].message.contains(target), "{target}: {errors:?}");
+        assert!(
+            errors[0].message.contains("grid-template-columns")
+                && errors[0].message.contains("row of boxes"),
+            "{target}: {errors:?}"
+        );
+    }
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "web")
+            .unwrap_or_else(|e| panic!("web refused columns: {e:?}"))
+    else {
+        panic!("an ordinary plan");
+    };
+    for target in ["ios", "android"] {
+        let saved = contract::check_plan_target(&plan, target, None, &path).unwrap_err();
+        assert_eq!(saved[0].id, "lower-attr-tag", "{target}: {saved:?}");
+        assert!(
+            saved[0].message.contains("grid-template-columns"),
+            "{target}: {saved:?}"
+        );
+    }
+    for (attr, message) in [
+        ("column-count=2", "multi-column"),
+        ("column-width=120", "multi-column"),
+        (r#"column-fill="auto""#, "multi-column"),
+        (r#"column-rule="1px solid""#, "multi-column"),
+        (r#"break-before="column""#, "Remove `break-before`"),
+        (r#"break-after="avoid""#, "Remove `break-after`"),
+        (r#"break-inside="avoid""#, "Remove `break-inside`"),
+        ("orphans=2", "Remove `orphans`"),
+        ("widows=2", "Remove `widows`"),
+    ] {
+        let source = format!("component App:\n  view:\n    div {attr}:\n      text \"one\"\n");
+        let path = files.write("app.contract", &source);
+        let errors = contract::compile_path_ported_for_target(&path, "ios")
+            .err()
+            .unwrap_or_else(|| panic!("ios accepted {attr}"));
+        assert_eq!(errors.len(), 1, "{attr}: {errors:?}");
+        assert_eq!(errors[0].span.line, 3, "{attr}: {errors:?}");
+        assert!(errors[0].message.contains(message), "{attr}: {errors:?}");
+        contract::compile_path_ported_for_target(&path, "web")
+            .unwrap_or_else(|e| panic!("web refused {attr}: {e:?}"));
+    }
+}
+
+#[test]
+fn a_column_refusal_names_every_class_of_a_choice() {
+    let files = crate::diagnostics::App::new();
+    let path = files.write(
+        "app.contract",
+        r#"style Two:
+  column-count=2
+style Filled:
+  column-fill="auto"
+component App:
+  state two = false
+  view:
+    div class=(two ? Two : Filled) column-rule-width=1:
+      text "one"
+"#,
+    );
+    let errors = contract::compile_path_ported_for_target(&path, "ios")
+        .err()
+        .expect("ios accepted columns");
+    let sites: Vec<_> = errors
+        .iter()
+        .map(|e| {
+            let views: Vec<_> = e.related.iter().map(|r| r.span.line).collect();
+            (e.span.line, views)
+        })
+        .collect();
+    assert_eq!(sites, [(2, vec![8]), (4, vec![8]), (8, vec![])]);
+}
+
+/// `-webkit-line-clamp` draws the ellipsis on the web. A native host reads it from a row.
+#[test]
+fn a_clamped_text_ends_in_an_ellipsis() {
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::StyleId::TextOverflow;
+    let ends = |plan: &exact_plan::Plan| {
+        let rows = plan.bindings.iter().filter(|b| b.is_style(TextOverflow));
+        rows.map(|b| b.direct_text(plan).unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let source = |attrs: &str| {
+        format!("style Cut\n  line-clamp=2\ncomponent App\n  state yes = true\n  view\n    text \"A\" {attrs}\n")
+    };
+    for (attrs, expected) in [
+        ("line-clamp=1", vec!["ellipsis"]),
+        ("line-clamp=(yes ? 0 : 1)", vec!["ellipsis"]),
+        ("class=Cut", vec!["ellipsis"]),
+        (r#"line-clamp=1 text-overflow="clip""#, vec!["clip"]),
+        ("line-clamp=0", vec![]),
+        ("class=Cut line-clamp=0", vec![]),
+        (r#"white-space="nowrap""#, vec![]),
+    ] {
+        let plan = contract::compile(&source(attrs)).unwrap();
+        assert_eq!(ends(&plan), expected, "{attrs}");
+    }
+    let app = Folder::app(&[("app.contract", &source("line-clamp=1"))]);
+    let web = contract::compile_path_mapped_with_omissions(&app, false);
+    assert_eq!(ends(&web.unwrap().0), Vec::<String>::new());
 }

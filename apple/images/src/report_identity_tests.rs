@@ -26,18 +26,22 @@ impl Host {
             )
         });
         assert!(!host.0.is_null());
+        host.acknowledge(session);
+        host
+    }
+
+    fn acknowledge(&self, session: u64) {
         unsafe {
-            let revision = exact_images_take(host.0);
-            assert!(!revision.is_null(), "expected the first image publication");
+            let revision = exact_images_take(self.0);
+            assert!(!revision.is_null(), "expected an image publication");
             let header = *revision::exact_revision_header(revision);
             assert_eq!(header.session, session);
             assert!(exact_images_acknowledge(
-                host.0,
+                self.0,
                 &Acknowledgement::new(header.session, header.revision, header.generation),
             ));
             revision::exact_revision_release(revision);
         }
-        host
     }
 
     fn session(&mut self) -> &mut ImageSession {
@@ -168,4 +172,112 @@ fn replacement_refuses_image_reports_from_a_different_session_number() {
     assert_eq!(edges, ["First: 1 Second: 0"]);
     assert!(turns > before.2);
     assert!(replacement.has_publication());
+}
+
+#[test]
+fn a_self_moving_inset_settles_in_an_image_session() {
+    let plan = contract::compile(
+        r#"component App:
+  state visible = false
+  action show:
+    visible = true
+  view:
+    main width="100%" height="100%" viewport-fit="cover" position="relative":
+      button "Show" testId="show" press=show
+      if visible:
+        view position="relative" top="calc(var(--exact-safe-area-inset-top) + 8px)" width=80 height=40
+"#,
+    ).unwrap().encode();
+    let mut host = Host::new(&plan, 1);
+    let session = host.session();
+    let engine = session.base.engine().unwrap();
+    let mut sample = engine.engine.viewport_sample();
+    sample.safe_area.top = 62.;
+    assert_eq!(engine.engine.resize_with_sample(sample), Verdict::Idle);
+    let Answered::Node(Some(node)) = engine
+        .sync(Question::Find {
+            test_id: "show".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing button");
+    };
+    assert!(session.post_pending(Event::Press { node }, Pending::Engine));
+    assert_eq!(
+        session.run(&mut false, &mut false).unwrap(),
+        Verdict::Accepted
+    );
+    assert!(host.has_publication());
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_refused_image_load_keeps_the_image_diagnostic() {
+    let plan = contract::compile(
+        r#"component App:
+  state size = 50
+  action loaded:
+    size = 50 / (size - 50)
+  view:
+    column testId="first":
+      image "symbol:star" load=loaded width=size height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut host = Host::new(&plan, 1);
+    let (size, _, _) = host.shown();
+    let target = Target::new(size.revision, size.node, size.generation);
+    let session = host.session();
+    let shown = session.base.engine().unwrap().engine.shown_identity();
+    session.shown = Some(shown);
+    let mut queued = false;
+    assert!(unsafe {
+        exact_images_native(
+            (session as *mut ImageSession).cast(),
+            &target,
+            &shown,
+            exact_core_scene::NativeEvent::Load as u32,
+            0,
+            ptr::null(),
+            0,
+            &mut queued,
+        )
+    });
+    assert!(queued);
+    assert_eq!(
+        session.run(&mut false, &mut false).unwrap_err(),
+        r#"turn CommitRefused. NonFiniteValue { name: "size" }"#
+    );
+    assert!(!host.has_publication());
+}
+
+#[test]
+fn cache_only_changes_the_request_without_changing_the_image_url() {
+    let source = include_str!("../../tool/tests/images/offline.contract");
+    // The portable image session has no native error dispatcher.
+    let plan = contract::compile(&source.replace(" error=missing", "")).unwrap();
+    let mut host = Host::new(&plan.encode(), 1);
+    let find = |host: &mut Host, id: &str| {
+        let engine = host.session().base.engine().unwrap();
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}");
+        };
+        node
+    };
+    let card = find(&mut host, "card");
+    for kind in [3, 0] {
+        if kind == 0 {
+            let node = find(&mut host, "open");
+            let session = host.session();
+            assert!(session.post_pending(Event::Press { node }, Pending::Engine));
+            session.run(&mut false, &mut false).unwrap();
+            host.acknowledge(1);
+        }
+        let shown = host.session().images.producer.snapshot();
+        let (row, url) = shown.row::<scene::ImageSource>(card).unwrap();
+        assert_eq!(row.kind, kind);
+        assert_eq!(url, "https://cards.example/cover.png");
+    }
 }

@@ -6,19 +6,6 @@ use std::fmt::Write as _;
 mod activation;
 
 #[test]
-fn seeded_scroller_mount_template_rejects_an_absent_or_duplicate_part() {
-    let source = include_str!("mutation-dom.js");
-    let part = "/*control.mount*/";
-    let values = [("mount", "routeScrollAdd(node);")];
-    assert!(crate::control_emission::parts(source, &values).is_ok());
-    for seed in ["".into(), part.repeat(2)] {
-        let changed = source.replace(part, &seed);
-        let refusal = crate::control_emission::parts(&changed, &values).unwrap_err();
-        assert!(refusal.contains(part), "{refusal}");
-    }
-}
-
-#[test]
 fn seeded_only_a_single_permanent_scroller_can_stop_at_the_first_match() {
     let source = include_str!("../tests/workloads/routes.contract");
     let clipped = r#"      box overflow="hidden"
@@ -56,57 +43,89 @@ fn seeded_only_a_single_permanent_scroller_can_stop_at_the_first_match() {
 
 #[test]
 fn seeded_navigation_hooks_refuse_missing_and_duplicate_anchors() {
-    let original = include_str!("route-links.js");
-    for anchor in [
-        "/*action*/",
+    type Fill = fn(&str, &str) -> Result<String, String>;
+    let check = |fill: Fill, source: &str, anchors: &[&str]| {
+        assert!(!source.contains('\r'));
+        for anchor in anchors {
+            assert!(fill(source, anchor).is_ok(), "{anchor}");
+            for seed in [String::new(), anchor.repeat(2)] {
+                let refusal = fill(&source.replace(anchor, &seed), anchor).unwrap_err();
+                assert!(refusal.contains(anchor), "{refusal}");
+            }
+        }
+    };
+    let hook: Fill = |source, anchor| crate::bindings::hooks(source, &[(anchor, "")]);
+    let links = [
         "/*owner*/",
         "/*native-link*/",
         "/*external*/",
-        "/*raw-hash*/",
-        "/*stack-hash*/",
-        "/*listener*/",
-        "/*startup*/",
-        "/*fragment*/\n",
-    ] {
-        assert_route_hook_seeds(original, anchor, &[(anchor, "")]);
-    }
-}
-
-fn assert_route_hook_seeds(source: &str, anchor: &str, hooks: &[(&str, &str)]) {
-    assert!(checked_route_hooks(source.into(), hooks).is_ok());
-    for replacement in [String::new(), anchor.repeat(2)] {
-        let changed = source.replace(anchor, &replacement);
-        let refusal = checked_route_hooks(changed, hooks).unwrap_err();
-        assert!(refusal.contains(&format!("{anchor:?}")), "{refusal}");
-        eprintln!("{refusal}");
-    }
-}
-#[test]
-fn seeded_shared_route_hooks_refuse_missing_and_duplicate_anchors() {
+        "/*undrawn*/",
+    ];
+    check(hook, include_str!("route-links.js"), &links);
     let session = include_str!("route-session.js");
-    for anchor in ["/*route.path*/", "/*route.valid*/", "/*route.ancestor*/"] {
-        assert_route_hook_seeds(session, anchor, &[(anchor, "")]);
+    let shared = ["/*route.path*/", "/*route.valid*/", "/*route.ancestor*/"];
+    check(hook, session, &shared);
+    check(hook, include_str!("region-capture.js"), &shared[1..2]);
+    let instances = include_str!("route-instances.js");
+    let locals = ["function routeLocal(slot,key){", "{value:read()[slot]}"];
+    for on in [false, true] {
+        let kept = select(instances, &[("mixed-kept", on), ("owner-kept", on)]);
+        check(hook, &kept, &locals);
+        let root = select(session, &[("fallback", true), ("tabs", on)]);
+        check(hook, &root, &["/*fallback.root*/"]);
     }
-    let valid = "/*route.valid*/";
-    assert_route_hook_seeds(include_str!("region-capture.js"), valid, &[(valid, "")]);
+    let mount: Fill = |source, _| crate::control_emission::parts(source, &[("mount", "")]);
+    check(
+        mount,
+        include_str!("mutation-dom.js"),
+        &["/*control.mount*/"],
+    );
+    let href: Fill = |source, _| fragment_href(source);
+    check(
+        href,
+        include_str!("route-href.js"),
+        &["function routeHref("],
+    );
+    let commit: Fill = |source, anchor| kept::wire(source.into(), anchor, true);
+    let (turn, patch) = (include_str!("mutation.js"), "patch(r,prepared);");
+    check(commit, turn, &[patch]);
+    let wired = commit(turn, patch).unwrap();
+    assert!(wired.contains("patch(r,prepared);keptFinish();"));
 }
 
 #[test]
-fn seeded_plain_heading_hooks_refuse_missing_and_duplicate_anchors() {
-    let plan =
-        contract::compile(include_str!("../../apps/web-fixture/routes/app.contract")).unwrap();
+fn a_box_in_the_slot_of_a_shared_component_is_found_by_its_use() {
+    let lines = "      text \"Line\"\n".repeat(80);
+    let source = format!(
+        r#"routes nav:
+  home "/"
+component App:
+  view:
+    column:
+      Pane()
+      Pane()
+component Pane:
+  view:
+    column:
+      Card():
+        column overflow-y="auto":
+          text "Top"
+{lines}component Card:
+  slot
+  view:
+    column:
+      children
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
     let plan = Plan::new(&plan);
-    let retained = crate::route_scroll::enabled(&plan);
-    let kinds = scroll_kinds(&plan);
-    let source =
-        scroll_session(&plan, &kinds, retained, true, false, false, (false, false)).unwrap();
-    let emitted = session(&plan, Default::default()).unwrap();
-    assert!(emitted.contains("function routeHeading(node)"));
-    for &(anchor, _) in PLAIN_HEADING {
-        assert_route_hook_seeds(&source, anchor, PLAIN_HEADING);
-    }
-    assert_route_hook_seeds(&source, HEADING_CHILD, &[(HEADING_CHILD, "")]);
+    let boxes = &plan.scroll_sites().automatic;
+    assert!(boxes[0] * 10 < plan.nodes.len(), "{boxes:?}");
+    let selector = crate::route_scroll::scroll_selector(&plan, boxes, false);
+    let uses = format!(r#"[data-k^="n{}:"]"#, boxes[0]);
+    assert!(selector.contains(&uses), "{selector}");
 }
+
 #[test]
 fn route_source_stays_within_its_ceiling() {
     crate::recorded::assert_route_source(&crate::recorded::ratchets());
@@ -143,7 +162,17 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
         ("navigate_input", navigate_script),
         (
             "navigate_attachment",
-            crate::active::events::runtime_for_plan(&navigate, navigate.multiple_handlers(), false),
+            crate::active::events::runtime_for_plan(
+                &navigate,
+                navigate.multiple_handlers(),
+                false,
+                String::new(),
+                crate::press_keys::selected(&navigate),
+                false,
+                false,
+                Default::default(),
+                Default::default(),
+            ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
         (
@@ -178,46 +207,6 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
 }
 
 #[test]
-fn seeded_instance_commit_requires_one_patch() {
-    let commit = "patch(r,prepared);";
-    let wire = |tail| kept::wire(tail, commit, true);
-    let runtime = include_str!("mutation.js");
-    let wired = wire(runtime.into()).unwrap();
-    assert!(wired.contains("patch(r,prepared);keptFinish();"));
-    for seed in [String::new(), commit.repeat(2)] {
-        let error = wire(runtime.replace(commit, &seed)).unwrap_err();
-        assert!(error.contains(commit), "{error}");
-    }
-}
-
-#[test]
-fn seeded_initializer_hooks_refuse_missing_and_duplicate_anchors() {
-    for own in [false, true] {
-        let runtime = select_template(include_str!("route-instances.js"), "mixed-kept", own);
-        let runtime = select_template(&runtime, "owner-kept", own);
-        for (from, to) in [
-            (
-                "function routeLocal(slot,key){",
-                "function routeLocal(slot,key,init){",
-            ),
-            ("{value:read()[slot]}", "{value:init?init():read()[slot]}"),
-        ] {
-            assert_route_hook_seeds(&runtime, from, &[(from, to)]);
-        }
-    }
-}
-
-#[test]
-fn seeded_fallback_root_hook_refuses_missing_and_duplicate_anchors() {
-    let anchor = "/*fallback.root*/";
-    for expanded in [false, true] {
-        let source = select_template(include_str!("route-session.js"), "fallback", true);
-        let source = select_template(&source, "tabs", expanded);
-        assert_route_hook_seeds(&source, anchor, &[(anchor, "routeRows[0]")]);
-    }
-}
-
-#[test]
 fn fragment_link_tracks_page_failure_messages() {
     let compiled = contract::compile(
         r#"component App:
@@ -239,13 +228,58 @@ fn fragment_link_tracks_page_failure_messages() {
 }
 
 #[test]
-fn seeded_fragment_href_hook_refuses_missing_and_duplicate_names() {
-    let source = include_str!("route-href.js");
-    let anchor = "function routeHref(";
-    assert!(fragment_href(source).is_ok());
-    for replacement in [String::new(), anchor.repeat(2)] {
-        assert!(fragment_href(&source.replace(anchor, &replacement)).is_err());
-    }
+fn only_a_link_that_can_miss_every_route_selects_the_mark_for_the_browser() {
+    let opens = |more: &str, link: &str| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+  item "/items/:id: uint"
+  zero "/files/0"
+  search "/search" ?q: string
+  doc "/docs/:slug" render=build pages=["a", "b"]
+  {more}
+component App:
+  state to = "/"
+  state id = 3
+  state shown = "/items/3"
+  state listed = "/docs/a"
+  action choose(address: string):
+    to = address
+    listed = "/docs/c?page=2"
+    id = id + 1
+    shown = "/items/4#top"
+  view:
+    column:
+      Go(address="/items/3")
+      Go(address="/")
+      link "Open" href={link}
+component Go(address: string):
+  view:
+    link "Go" href=address
+"#
+        );
+        let compiled = contract::compile(&app).unwrap_or_else(|e| panic!("{link}: {e:?}"));
+        opens_unmatched(&Plan::new(&compiled))
+    };
+    let missing = [
+        "to",
+        "listed",
+        "\"/\"\n      Go(address=to)",
+        r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
+        r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#,
+        r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
+    ];
+    assert_eq!(missing.map(|link| opens("", link)), [true; 6]);
+    let known = [
+        r#"path("item", id)"#,
+        r#"`mailto:${to}`"#,
+        r#"path("doc", id == 3 ? "a" : "b")"#,
+        r#"path("search", q=to)"#,
+        "shown",
+        r##"(id == 3 ? "/" : (shown + "#top"))"##,
+    ];
+    assert_eq!(known.map(|link| opens("", link)), [false; 6]);
+    assert!(!opens("notfound render=build", "to"));
 }
 
 #[test]
@@ -259,7 +293,58 @@ fn visit_mount_emits_one_route_frame() {
 }
 
 #[test]
-fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_walk() {
+fn a_pane_mark_stands_for_the_frame_of_its_visit() {
+    let stack = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  action open
+    nav = push(nav, "/detail")
+  view
+    column navigationKey=`${top(nav).id}` navigationBack="open"
+      for visit in stack(nav) key=visit.id
+        column navigationKey=`${visit.id}`
+          h1 "Page"
+          button "Open" press=open
+"#;
+    // A document marks no page that takes no room.
+    let page = "column navigationKey=`${visit.id}`";
+    let absolute = stack.replace(page, &format!("{page} position=\"absolute\" inset=0"));
+    let tabs = include_str!("../tests/routes/tab-outlet.contract");
+    for (source, marked) in [(stack, true), (&absolute, false), (tabs, false)] {
+        let plan = contract::compile(source).unwrap();
+        let plan = Plan::new(&plan);
+        assert!(plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
+        assert_eq!(pane_frames(&plan), marked, "{source}");
+        let script = session(&plan, Default::default()).unwrap();
+        let [pane, frame] = ["pane", "frame"].map(|mark| {
+            script.contains(&format!(
+                "routeHeading('[data-route-{mark}]')||routeHeading('')"
+            ))
+        });
+        assert_eq!([pane, frame], [marked, !marked]);
+        if source == stack {
+            assert!(script.contains("focusFrame:node.closest('[data-route-pane]')?"));
+            assert!(!script.contains("const routeOwner="));
+        }
+        let owner = |mark| {
+            let test = format!("node.closest('[data-route-{mark}]')?");
+            script.contains(&format!("focusFrame:{test}"))
+                || script.contains(&format!("routeOwner=node=>{test}"))
+        };
+        assert_eq!(
+            owner("frame") || script.contains("getAttribute('data-route-frame')"),
+            !marked
+        );
+        assert_eq!(
+            owner("pane") || script.contains("node.matches('[data-route-pane]')"),
+            marked
+        );
+    }
+}
+
+#[test]
+fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_search() {
     let plan = contract::compile(
         r#"routes nav
   home "/"
@@ -285,8 +370,8 @@ component App
     assert!(!plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
     let script = session(&plan, Default::default()).unwrap();
     assert!(
-        script.contains("function routeHeading(node)"),
-        "plain heading walk"
+        !script.contains("function routeHeading("),
+        "one heading search"
     );
     assert!(
         script.contains("r.querySelector(`[data-k$="),
@@ -402,9 +487,22 @@ fn route_projection_lowers_a_viewport_derive_chain_on_workers() {
         writeln!(derives, "  derive d{n} = d{} + screen.width", n - 1).unwrap();
     }
     let page = project_viewport_on_workers(&derives, "          text(`${d32}`)\n");
+    let table: Vec<_> = page
+        .split("var [")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(']'))
+        .filter(|(_, init)| init.starts_with("=$dt"))
+        .flat_map(|(names, _)| names.split(','))
+        .collect();
+    assert!(
+        !table.is_empty(),
+        "the repeated links should share a factory"
+    );
     for id in 0..32 {
-        let declaration = format!("function d{id}(");
-        assert_eq!(page.matches(&declaration).count(), 1, "{declaration}");
+        let name = format!("d{id}");
+        let functions = page.matches(&format!("function {name}(")).count();
+        let bindings = table.iter().filter(|&&entry| entry == name).count();
+        assert_eq!(functions + bindings, 1, "{name}");
     }
 }
 
@@ -507,14 +605,8 @@ Array.prototype.find = origFind;
 process.stdout.write(sized(contract, {count}));
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "O(1) tab lookup failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let source = std::str::from_utf8(&output.stdout).unwrap();
+    let output = crate::tests::run_js(&probe);
+    let source = std::str::from_utf8(&output).unwrap();
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let built = crate::build_with_cold_entries(&request, crate::ColdEntries::CompareDeferred);
@@ -607,7 +699,7 @@ fn search_param_lowering_preserves_embedded_question_and_equals() {
     let probe = format!(
         "const routeTop=()=>[0,0,'/new?next=a+b%2Bc?d=e&next=later#end'];if({emitted}!=='a b+c?d=e')throw Error('query');"
     );
-    assert!(crate::tests::bun::run(&probe).status.success());
+    crate::tests::run_js(&probe);
     let session_js = include_str!("route-session.js");
     assert!(
         session_js.contains("const routeQ=(u,k)=>{const q=u.indexOf('?');"),
@@ -631,11 +723,11 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
         hover_js.contains("event.pointerType==='touch'"),
         "queueHover must guard against spurious touch hover transitions"
     );
-    let modules_rs = include_str!("modules.rs");
+    let modules_rs = include_str!("modules/runtime.rs");
     assert!(
-        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args),()=>{})")
+        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args)).catch(")
             && modules_rs
-                .contains("$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args),()=>{})"),
+                .contains("$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch("),
         "both moduleCommand paths must handle a rejected $modReady"
     );
     let routes_rs = include_str!("routes.rs");
@@ -655,3 +747,236 @@ mod publication_work;
 
 #[path = "router_read_tests.rs"]
 mod router_reads;
+
+#[path = "shared_document_tests.rs"]
+mod shared_documents;
+
+#[test]
+fn nested_rows_only_capture_a_group_they_read() {
+    let source = r#"routes nav:
+  tab catalog "/"
+  tab notes "/notes"
+  notfound
+type Group = { id: number, rows: number[] }
+component App:
+  state n = 3
+  derive groups = [Group(id=n, rows=range(n))]
+  action change(value: number):
+    n = value
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for tab in nav.tabs key=tab.name:
+        for page in tab.stack key=page.id:
+          column navigationKey=`${page.id}`:
+            for group in groups key=group.id:
+              let label = group.id + 1
+              if group.id > 0:
+                for item, i in group.rows key=item:
+                  button "Choose" press=change(i)
+"#;
+    let emit = |input: &str| {
+        let compiled = contract::compile(input).unwrap();
+        let plan = Plan::new(&compiled);
+        plan.facts.flat_view.set(true);
+        plan.facts.binding_graph.set(true);
+        plan.facts.derive_cache.set(true);
+        let mut census = Default::default();
+        crate::resource::view(&plan, None, None, &mut census, true).unwrap();
+        census.view_functions.take()
+    };
+    // The position of a group that the rows omit entirely.
+    let omitted = |input: &str| {
+        let js = emit(input);
+        let (_, rest) = js.split_once("items.map((v,i)=>i===")?;
+        rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
+    };
+    assert_eq!(omitted(source), Some(0));
+    let batches = source
+        .replace(
+            "group in groups key=group.id",
+            "group, batch in [range(n), range(n + 1)] key=batch",
+        )
+        .replace("group.id", "batch")
+        .replace("group.rows", "group")
+        .replace("change(i)", "change(i + batch)");
+    assert_eq!(omitted(&batches), Some(0));
+    for read in ["change(group.length)", "change(group.at(0) ?? 0)"] {
+        assert_eq!(omitted(&batches.replace("change(i + batch)", read)), None);
+    }
+    let independent = source.replace("group.rows", "range(n)");
+    assert_eq!(omitted(&independent), Some(0));
+    let two_lists = independent
+        .replace("rows: number[]", "rows: number[], tags: string[]")
+        .replace("rows=range(n)", r#"rows=range(n), tags=["sale"]"#);
+    assert_eq!(omitted(&two_lists), Some(0));
+    for read in ["group.rows.length", "group.tags.length"] {
+        let js = emit(&two_lists.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>"), "{read}");
+    }
+    let stored = independent.replace(
+        "derive groups = [Group(id=n, rows=range(n))]",
+        "state groups = [Group(id=1, rows=range(3))]",
+    );
+    assert_eq!(omitted(&stored), Some(0));
+    let scalar = independent
+        .replace(", rows: number[]", "")
+        .replace(", rows=range(n)", "");
+    assert_eq!(omitted(&scalar), None);
+    let filtered = source.replace("group.rows", "group.rows.filter(x => x > 0)");
+    assert_eq!(omitted(&filtered), Some(0));
+    // A loop between them moves the group by one item and its index.
+    let between = source.replace(
+        "              if group.id > 0:",
+        "              for part in range(2) key=part:",
+    );
+    assert_eq!(omitted(&between), Some(2));
+    assert_eq!(
+        omitted(&between.replace("change(i)", "change(item)")),
+        Some(1)
+    );
+    let alias = source
+        .replace("group.rows", "label")
+        .replace("group.id + 1", "group.rows")
+        .replace("change(i)", "change(item)");
+    assert_eq!(omitted(&alias), Some(0));
+    // The section heading reads the list. Its buttons have a separate source.
+    let section = between.replace(
+        "for item, i in group.rows",
+        "text `${group.rows.length}`\n                for item, i in range(n)",
+    );
+    assert_eq!(omitted(&section), Some(2));
+    assert!(emit(&section.replace("change(i)", "change(i + group.id)")).contains("i===2?[v[0]]:v)"));
+    assert!(
+        !emit(&section.replace("change(i)", "change(group.rows.length)"))
+            .contains("items.map((v,i)=>")
+    );
+    let projected = "items.map((v,i)=>i?v:[v[0]])";
+    assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));
+    // A range that counts to a field reads no list of the group.
+    let counted = scalar.replace("in range(n) key=item", "in range(group.id) key=item");
+    assert_eq!(omitted(&counted), None);
+    let beside = two_lists.replace("in range(n) key=item", "in range(group.id) key=item");
+    assert!(emit(&beside.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(emit(&source.replace("change(i)", "change(label)")).contains(projected));
+    let chain = alias
+        .replace(
+            "if group.id > 0:",
+            "for part in range(2) key=part:\n                let copy = label",
+        )
+        .replace("in label key", "in copy key");
+    assert_eq!(omitted(&chain), Some(1));
+    let stock = source
+        .replace(
+            "type Group =",
+            "type Shelf = { stock: number[] }\ntype Group =",
+        )
+        .replace("rows: number[]", "rows: Shelf")
+        .replace("rows=range(n)", "rows=Shelf(stock=range(n))")
+        .replace("group.id + 1", "group.rows")
+        .replace("in group.rows", "in label.stock");
+    assert!(emit(&stock.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(
+        !emit(&stock.replace("change(i)", "change(label.stock.length)"))
+            .contains("items.map((v,i)=>")
+    );
+    // An alias of the whole group still counts as a read of the list it leads to.
+    let whole = source
+        .replace("group.id + 1", "group")
+        .replace("in group.rows", "in label.rows");
+    assert!(emit(&whole.replace("change(i)", "change(group.id)")).contains(projected));
+    assert_eq!(omitted(&whole), Some(0));
+    for read in ["group.rows.length", "group.id + group.rows.length"] {
+        let js = emit(&whole.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>"), "{read}");
+    }
+    let named = source
+        .replace("group.id + 1", "group.id")
+        .replace("change(i)", "change(label)");
+    assert!(emit(&named).contains(projected));
+    let list = named
+        .replace("label = group.id", "label = group.rows")
+        .replace("change(label)", "change(label.length)");
+    assert!(!emit(&list).contains("items.map((v,i)=>"));
+    // Comparing the selection with a label must not add the list to the inputs.
+    for (names, id) in [("", "group.id"), ("let id = group.id", "id")] {
+        let rows = format!(
+            "key=item:\n                  {names}\n                  let active = n == {id}\n"
+        );
+        let js = emit(
+            &source
+                .replace("key=item:\n", &rows)
+                .replace("press=change(i)", "press=change(i) aria-pressed=active"),
+        );
+        assert!(js.contains("[0]===s0"), "{id}: {js}");
+        assert!(js.contains(projected), "{id}: {js}");
+    }
+    assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains("i===2?[v[0]]:v)"));
+    let pair = source
+        .replace("rows: number[]", "rows: number[], size: number")
+        .replace("rows=range(n)", "rows=range(n), size=n");
+    let both = "[v[0],0,v[2]]";
+    let direct = pair
+        .replace("change(i)", "change(group.size)")
+        .replace("\"Choose\"", "`${group.id}`");
+    assert!(emit(&direct).contains(both));
+    let price = pair
+        .replace("let label = group.id + 1", "let base = group.id")
+        .replace(
+            "for item, i",
+            "let tax = group.size\n                let price = base * 10 + tax\n                for item, i",
+        )
+        .replace("change(i)", "change(price)");
+    assert!(emit(&price).contains(both));
+    for tax in ["group.rows.length", "group.rows.filter(x => x > 0).length"] {
+        let full = price.replace("tax = group.size", &format!("tax = {tax}"));
+        assert!(!emit(&full).contains("items.map((v,i)=>"), "{tax}");
+    }
+    let long = price.replace("base * 10", &format!("base{}", " + 1".repeat(32)));
+    assert!(!emit(&long).contains("items.map((v,i)=>"));
+    assert!(emit(&independent.replace("change(i)", "change(group.id)")).contains(projected));
+    let prefix = direct.replace(
+        "rows: number[], size: number",
+        "size: number, rows: number[]",
+    );
+    assert!(emit(&prefix).contains("?v.slice(0,2):v)"));
+    for read in ["group.rows.length", "group.id + group.rows.length"] {
+        for input in [source, &independent, &filtered] {
+            let js = emit(&input.replace("change(i)", &format!("change({read})")));
+            assert!(!js.contains("items.map((v,i)=>"), "{read}");
+        }
+    }
+    for (from, to) in [
+        ("change(i)", "change(group.id)"),
+        ("change(i)", "change(label)"),
+        ("key=item", "key=(item + group.id)"),
+        ("\"Choose\"", "`${group.id}`"),
+        (
+            "key=item:\n",
+            "key=item:\n                  let sum = item + group.id\n                  text `${sum}`\n",
+        ),
+        (
+            "key=item:\n",
+            "key=item:\n                  for part in range(item) key=part:\n                    text `${part + group.id}`\n",
+        ),
+        (
+            "key=item:\n",
+            "key=item:\n                  if group.id > item:\n                    text \"Early\"\n",
+        ),
+    ] {
+        for input in [source, &independent] {
+            assert_eq!(omitted(&input.replace(from, to)), None, "{to}");
+        }
+    }
+    // A label that prints a field as text keeps that field of the group.
+    let labelled = source.replace("\"Choose\"", "caption");
+    for read in ["`${group.id}`", "group.id.toString()"] {
+        let inner = labelled.replace(
+            "key=item:\n",
+            &format!("key=item:\n                  let caption = {read}\n"),
+        );
+        let js = emit(&inner);
+        assert!(js.contains("String(items[2][0])"), "{read}: {js}");
+        assert!(js.contains(projected), "{read}: {js}");
+    }
+}

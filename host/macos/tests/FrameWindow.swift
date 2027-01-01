@@ -2,6 +2,23 @@ extension MacWakeHost {
   var activeTimer: DispatchSourceTimer? { timer }
 }
 
+// Shadows Darwin's clock, so that a sleep is a jump of it against Dispatch's.
+nonisolated(unsafe) var slept: UInt64 = 0
+func clock_gettime_nsec_np(_ id: clockid_t) -> UInt64 {
+  DispatchTime.now().uptimeNanoseconds + (id == CLOCK_MONOTONIC_RAW ? slept : 0)
+}
+
+// A timer does not report its leeway, so this shadows the method of Dispatch that sets it.
+nonisolated(unsafe) var leeways: [DispatchTimeInterval] = []
+extension DispatchSourceTimer {
+  func schedule(
+    deadline: DispatchTime, repeating interval: DispatchTimeInterval, leeway: DispatchTimeInterval
+  ) {
+    leeways.append(leeway)
+    schedule(deadline: deadline, repeating: Double.infinity, leeway: leeway)
+  }
+}
+
 // Hold callbacks across invalidation so a stale delivery is deterministic.
 final class CADisplayLink: NSObject {
   let target: NSObject
@@ -21,6 +38,11 @@ final class CADisplayLink: NSObject {
   func deliver() { _ = target.perform(selector, with: self) }
 }
 
+// Shadows AppKit's property, so any Mac runs this test as a 120 Hz screen.
+extension NSScreen {
+  var maximumFramesPerSecond: Int { 120 }
+}
+
 final class FrameWindow: NSWindow {
   var shown = true
   override var occlusionState: NSWindow.OcclusionState { shown ? [.visible] : [] }
@@ -32,8 +54,18 @@ final class FrameWindow: NSWindow {
 }
 
 final class SessionView {
-  let clock = MacWakeHost(framePaced: true)
-  var window: NSWindow?
+  let clock: MacWakeHost
+  var leeway = 0.0
+  init(framePaced: Bool = true) { clock = MacWakeHost(framePaced: framePaced) }
+  private var attached: NSWindow?
+  var windowReads = 0
+  var window: NSWindow? {
+    get {
+      windowReads += 1
+      return attached
+    }
+    set { attached = newValue }
+  }
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var links: [CADisplayLink] = []
   var next: Double? = 0
@@ -41,7 +73,9 @@ final class SessionView {
   var acceptsWake = true
   var arms = 0
   var wakes = 0
+  var onWake: (SessionView) -> Void = { _ in }
   var takes = 0
+  var intervals: [Double] = []
 
   func displayLink(target: NSObject, selector: Selector) -> CADisplayLink {
     let link = CADisplayLink(target, selector)
@@ -62,8 +96,14 @@ func queryAppDeadline(
   let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   guard host.draining, let next = host.next else { return false }
   at = next
+  leeway = host.leeway
   host.arms += 1
   token = OpaquePointer(raw)
+  return true
+}
+
+func presentAppFrames(_ raw: UnsafeMutableRawPointer, _ interval: Double) -> Bool {
+  Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().intervals.append(interval)
   return true
 }
 
@@ -80,6 +120,7 @@ func postAppWake(_ raw: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ now:
   precondition(host.arms == 1 && token == OpaquePointer(raw) && now >= host.next!)
   guard host.acceptsWake else { return false }
   host.wakes += 1
+  host.onWake(host)
   return true
 }
 
@@ -92,11 +133,17 @@ MainActor.assumeIsolated {
   host.take()
   host.take()
   precondition(host.links.count == 1 && host.arms == 1)
+  // A Mac without a screen presents no frames.
+  let frame = window.screen == nil ? [] : [1000.0 / 120]
+  precondition(host.intervals == frame, "one report of the screen's frame")
   let old = host.links[0]
   window.show(false)
   precondition(old.invalidated && host.arms == 1)
   window.show(true)
   precondition(host.links.count == 2)
+  precondition(
+    host.intervals.dropFirst(frame.count) == (frame.isEmpty ? [] : [0] + frame),
+    "a hidden window has no frames")
   let current = host.links[1]
   old.deliver()
   precondition(!current.invalidated && host.wakes == 0, "Old callback stopped the new display link")
@@ -170,4 +217,64 @@ MainActor.assumeIsolated {
     precondition(host.arms == 0)
   }
   precondition(pending.isCancelled && host.clock.activeTimer == nil)
+
+  for paced in [true, false] {
+    let timerHost = SessionView(framePaced: paced)
+    timerHost.window = window
+    timerHost.next = macHostNowMs() + 60_000
+    timerHost.leeway = 6_000
+    window.show(true)
+    leeways = []
+    timerHost.take()
+    let clock = timerHost.clock
+    let source = clock.activeTimer!
+    precondition(leeways == [.milliseconds(500)], "visible minute timer")
+    window.show(false)
+    window.show(true)
+    precondition(leeways.dropFirst() == [.seconds(6), .milliseconds(500)])
+    timerHost.leeway = 100
+    window.show(false)
+    window.show(true)
+    precondition(leeways.dropFirst(3) == [.milliseconds(100), .milliseconds(100)])
+    precondition(clock.activeTimer === source && timerHost.arms == 1 && timerHost.wakes == 0)
+    if macCoreOffMain && !paced {
+      timerHost.next = 0
+      timerHost.take()
+      timerHost.draining = false
+      let deadline = Date().addingTimeInterval(5)
+      while timerHost.wakes == 0 && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      window.show(false)
+      window.show(true)
+      precondition(timerHost.wakes == 1 && clock.activeTimer === source && !source.isCancelled)
+      timerHost.draining = true
+    }
+    precondition(paced || timerHost.intervals.isEmpty, "an interval timer asked for frames")
+    timerHost.next = nil
+    timerHost.take()
+    precondition(source.isCancelled && timerHost.arms == 0)
+    let reads = timerHost.windowReads
+    timerHost.take()
+    precondition(timerHost.windowReads == reads, "a turn without a deadline looks at the window")
+  }
+
+  let sleeper = SessionView(framePaced: false)
+  // The Mac slept before the launch too.
+  slept = 3_600_000_000_000
+  sleeper.next = macHostNowMs() + 60_000
+  sleeper.take()
+  func wakeMac() {
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.didWakeNotification, object: nil)
+    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.2))
+  }
+  slept += 30_000_000_000
+  wakeMac()
+  precondition(sleeper.wakes == 0 && sleeper.arms == 1, "half of the wait is left")
+  slept += 600_000_000_000
+  let end = Date().addingTimeInterval(5)
+  sleeper.onWake = { $0.next = macHostNowMs() + 60_000 }
+  while sleeper.wakes == 0 && Date() < end { wakeMac() }
+  precondition(sleeper.wakes == 1, "a timer that came due asleep fires once, on waking")
 }

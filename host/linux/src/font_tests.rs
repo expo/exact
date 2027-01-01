@@ -21,16 +21,16 @@ fn reference(text: &str, limit: Option<u32>, space: WhiteSpace) -> Vec<(String, 
             let trial = format!("{line}{gap}{piece}");
             if !line.is_empty()
                 && !matches!(space, WhiteSpace::Pre | WhiteSpace::Nowrap)
-                && limit.is_some_and(|w| width(trial.trim_end()) > w)
+                && limit.is_some_and(|w| width(trial.trim_end_matches(' ')) > w)
             {
-                let ink = width(line.trim_end());
+                let ink = width(line.trim_end_matches(' '));
                 out.push((line, ink));
                 line = piece.to_owned();
             } else {
                 line = trial;
             }
         }
-        let ink = width(line.trim_end());
+        let ink = width(line.trim_end_matches(' '));
         out.push((line, ink));
     }
     out
@@ -49,6 +49,7 @@ fn seeded_line_advance_keeps_spaces_and_exact_breaks() {
             "w i W i",
             "\t   a\tb\r\nc\u{a0}  d",
             "a \u{2003} b",
+            "a\x0cb",
             "ab \t  窓 X",
             "oversize   word \n   \n",
             "🚀 a \u{a0} ",
@@ -56,7 +57,7 @@ fn seeded_line_advance_keeps_spaces_and_exact_breaks() {
         ] {
             for limit in (0..=width(text) + 1).map(Some).chain([None]) {
                 let mut actual = Vec::new();
-                each_line(text, limit, space, |line, ink| {
+                each_line(text, limit, space, false, &mut |line, ink| {
                     actual.push((line.to_owned(), ink));
                     true
                 });
@@ -66,6 +67,230 @@ fn seeded_line_advance_keeps_spaces_and_exact_breaks() {
                     "{space:?} {text:?} {limit:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn seeded_pre_wrap_restarts_after_line_feeds_and_stops_on_a_soft_break() {
+    let text = "a  \n\n👋🏻👋🏻\ne\u{301} \n";
+    let collect = |stop| {
+        let mut lines = Vec::new();
+        let done = each_line(
+            text,
+            Some(width("w")),
+            WhiteSpace::PreWrap,
+            true,
+            &mut |line, ink| {
+                assert_eq!(ink, width(line.trim_end_matches(' ')));
+                lines.push(line.to_owned());
+                lines.len() < stop
+            },
+        );
+        (done, lines)
+    };
+    let (done, all) = collect(usize::MAX);
+    assert!(done);
+    assert_eq!(all, ["a  ", "", "👋🏻", "👋🏻", "e\u{301} ", ""]);
+    for stop in 1..=all.len() {
+        let (done, prefix) = collect(stop);
+        assert!(!done);
+        assert_eq!(prefix, all[..stop]);
+    }
+}
+
+#[test]
+fn seeded_pre_wrap_does_not_scan_past_the_last_line_asked_for() {
+    let text = "w ".repeat(1 << 19);
+    let time = |stop| {
+        let start = std::time::Instant::now();
+        let mut lines = 0;
+        let limit = Some(width("w w"));
+        each_line(&text, limit, WhiteSpace::PreWrap, false, &mut |_, _| {
+            lines += 1;
+            lines < stop
+        });
+        start.elapsed()
+    };
+    let whole = time(usize::MAX);
+    // The fastest of several runs excludes a pause of the machine.
+    let first = (0..20).map(|_| time(1)).min().unwrap();
+    assert!(first * 1000 < whole, "{first:?} of {whole:?}");
+}
+
+#[test]
+fn overwide_words_split_only_at_grapheme_boundaries() {
+    use WhiteSpace::*;
+    let cases = [
+        ("wwwwwwwwwwww", "wwwww", vec!["wwwww", "wwwww", "ww"]),
+        ("ww wwwwww w", "wwwww", vec!["ww", "wwwww", "w w"]),
+        ("ab wwww", "wwww", vec!["ab", "wwww"]),
+        ("e\u{301}e\u{301}", "e", vec!["e\u{301}", "e\u{301}"]),
+        ("👨‍👩‍👧‍👦🐻", "w", vec!["👨‍👩‍👧‍👦", "🐻"]),
+        ("👋🏻🏁", "", vec!["👋🏻", "🏁"]),
+        (
+            "ww wwwwww w",
+            "w",
+            vec!["w", "w", "w", "w", "w", "w", "w", "w", "w"],
+        ),
+        ("👋🏻 🏁", "", vec!["👋🏻", "🏁"]),
+        ("a \u{301}w", "", vec!["a", " \u{301}", "w"]),
+        ("\u{a0}a", "", vec!["\u{a0}", "a"]),
+        ("x \u{a0}w", "?", vec!["x", "\u{a0}", "w"]),
+        ("a", "w", vec!["a"]),
+    ];
+    for (text, capacity, want) in cases {
+        for ws in [Normal, PreLine, PreWrap, Pre, Nowrap] {
+            let mut lines = Vec::new();
+            let lim = Some(width(capacity));
+            assert!(each_line(text, lim, ws, true, &mut |line, ink| {
+                lines.push(line.trim_end_matches(' ').to_owned());
+                assert_eq!(width(line.trim_end_matches(' ')), ink);
+                true
+            }));
+            if matches!(ws, Pre | Nowrap) {
+                assert_eq!(lines, [text]);
+            } else {
+                assert_eq!(lines, want, "{text:?} {ws:?}");
+            }
+            let mut calls = 0;
+            assert!(!each_line(text, lim, ws, true, &mut |_, _| {
+                calls += 1;
+                false
+            }));
+            assert_eq!(calls, 1);
+        }
+    }
+}
+
+#[test]
+fn a_soft_hyphen_breaks_a_word_where_its_hyphen_fits() {
+    use WhiteSpace::*;
+    // A line that ends in a soft hyphen shows a hyphen there.
+    let cases = [
+        (
+            "one ab\u{ad}cd",
+            "one ab-",
+            false,
+            vec!["one ab\u{ad}", "cd"],
+        ),
+        ("one ab\u{ad}cd", "one ab", false, vec!["one", "abcd"]),
+        ("ab\u{ad}cd", "abcd", false, vec!["abcd"]),
+        ("ab\u{ad}cd", "", false, vec!["ab\u{ad}", "cd"]),
+        ("a\u{ad}b\u{ad}cde", "ab-", false, vec!["ab\u{ad}", "cde"]),
+        // The hyphen after `b` has no room beside `one`, and has it on the next line.
+        (
+            "one a\u{ad}b\u{ad}cccccccc",
+            "one ab",
+            false,
+            vec!["one a\u{ad}", "b\u{ad}", "cccccccc"],
+        ),
+        ("ab\u{ad} cd\u{ad}", "ab", false, vec!["ab", "cd"]),
+        ("\u{ad}ab \u{ad}cd", "ab", false, vec!["ab", "cd"]),
+        (
+            "ab\u{ad}\u{ad}cd",
+            "ab-",
+            false,
+            vec!["ab\u{ad}\u{ad}", "cd"],
+        ),
+        #[cfg(feature = "bitmap-wrap")]
+        ("ab\u{ad}cd", "ab", true, vec!["ab", "cd"]),
+        #[cfg(feature = "bitmap-wrap")]
+        ("ab\u{ad}cdef", "ab-", true, vec!["ab\u{ad}", "cd", "ef"]),
+    ];
+    for (text, capacity, break_words, want) in cases {
+        for space in [Normal, PreLine, PreWrap, Pre, Nowrap] {
+            let mut lines = Vec::new();
+            let limit = Some(width(capacity));
+            each_line(text, limit, space, break_words, &mut |line, ink| {
+                let shown = hyphenated(line);
+                assert_eq!(
+                    ink,
+                    width(shown.trim_end_matches(' ')),
+                    "{text:?} {space:?}"
+                );
+                let end = &line[line.trim_end_matches(SOFT_HYPHEN).len()..];
+                let line = line.trim_end_matches(' ').replace(SOFT_HYPHEN, "");
+                lines.push(line + end);
+                true
+            });
+            if matches!(space, Pre | Nowrap) {
+                assert_eq!(lines, [text.replace(SOFT_HYPHEN, "")]);
+            } else {
+                assert_eq!(lines, want, "{text:?} {space:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_intrinsic_width_keeps_words_except_under_anywhere() {
+    use exact_scene::text::{Paragraph, ResolvedStyle, TextRun};
+    use exact_schema::OverflowWrap::*;
+    use AxisOffer::*;
+
+    let style = ResolvedStyle::initial();
+    let runs = [TextRun::new("e", style), TextRun::new("\u{301}w", style)];
+    let measure = |wrap, width| {
+        let mut paragraph = Paragraph::initial(style);
+        paragraph.overflow_wrap = wrap;
+        Measurer.measure(&Measurement {
+            runs: &runs,
+            paragraph,
+            width,
+            height: MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        })
+    };
+    let word = width("e\u{301}w") as f32;
+    let cluster = width("e\u{301}").max(width("w")) as f32;
+    for policy in [Normal, BreakWord, Anywhere] {
+        assert_eq!(measure(policy, MaxContent).width, word);
+        let minimum = if policy == Anywhere { cluster } else { word };
+        assert_eq!(measure(policy, MinContent).width, minimum, "{policy:?}");
+    }
+}
+
+#[test]
+fn seeded_extreme_sizes_report_their_whole_height() {
+    use exact_scene::text::{Paragraph, ResolvedStyle, TextRun};
+    let style = ResolvedStyle {
+        font_size: 256_000.,
+        ..ResolvedStyle::initial()
+    };
+    let text = vec!["w".repeat(150); 100].join("\n");
+    let mut paragraph = Paragraph::initial(style);
+    paragraph.white_space = WhiteSpace::PreWrap;
+    paragraph.overflow_wrap = exact_schema::OverflowWrap::Anywhere;
+    let metrics = Measurer.measure(&Measurement {
+        runs: &[TextRun::new(&text, style)],
+        paragraph,
+        width: AxisOffer::Definite(1.),
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    });
+    // 15,000 lines of one letter, each 18 pixels at 16,000 times the strike.
+    assert_eq!(metrics.height, 4_320_000_000.);
+}
+
+#[test]
+fn seeded_bitmap_without_graphemes_requires_the_wrap_feature() {
+    for policy in ["normal", "anywhere", "break-word"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    text "filename" overflow-wrap="{policy}"
+"#
+        ))
+        .unwrap();
+        let result = check_whole_words(&plan);
+        if policy == "normal" {
+            result.unwrap();
+        } else {
+            let reason = result.unwrap_err();
+            assert!(reason.contains("overflow-wrap") && reason.contains("bitmap-wrap"));
         }
     }
 }

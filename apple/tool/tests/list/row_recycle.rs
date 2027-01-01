@@ -73,20 +73,29 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
         links.clone(),
         swift_dir.join("RowRecycle.swift"),
         swift_dir.join("Applier.swift"),
+        swift_dir.join("ApplierApply.swift"),
+        swift_dir.join("ApplierMount.swift"),
+        root().join("apple/list-placement/PageReuse.swift"),
+        swift_dir.join("Typography.swift"),
+        swift_dir.join("TextMeasurement.swift"),
         swift_dir.join("ApplierTake.swift"),
         swift_dir.join("Reports.swift"),
-        swift_dir.join("Hover.swift"),
+        root().join("apple/hover/Hover.swift"),
         swift_dir.join("ImageView.swift"),
         swift_dir.join("ImageHost.swift"),
     ];
     let fixtures = root().join("apple/tool/tests/list/row_recycle");
     let cases = [
         ("", ""),
+        ("pager", ""),
+        ("tablist", ""),
         ("no-recycle", ""),
         ("field-pair", ""),
         ("", "press"),
         ("", "highlight"),
         ("", "access"),
+        ("", "blur-order"),
+        ("", "blur-pair"),
         ("", "adopt-rebuilt"),
         ("", "unchecked-index"),
         ("", "early-mutation"),
@@ -112,6 +121,22 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
             output.status.success(),
             "xcrun.py anchor check failed for mode={mode:?} seed={seed:?}: {}",
             String::from_utf8_lossy(&output.stderr)
+        );
+        if ["pager", "tablist"].contains(&mode) {
+            continue;
+        }
+        let reports = fs::read_to_string(scratch.join("row-recycle-probe/Reports.swift"))
+            .map_err(|e| e.to_string())?;
+        let (_, reset) = reports
+            .split_once("  func resetRecycledScroll(")
+            .expect("resetRecycledScroll");
+        let (reset, _) = reset
+            .split_once("\n  }")
+            .expect("end of resetRecycledScroll");
+        let hook = "rowRecycleChecks?.recordAfterScrollReset(scroll)";
+        assert!(
+            reset.trim_end().ends_with(hook) && reports.matches(hook).count() == 1,
+            "expected one probe at the end of resetRecycledScroll for mode={mode:?} seed={seed:?}"
         );
     }
     let _ = fs::remove_dir_all(&scratch);
@@ -214,10 +239,85 @@ fn build_probe(
 fn run_check(device: &mut Simulator, product: &Product, check: &str) -> Result<Value> {
     let report = device.documents(product)?.join("recycle.json");
     let _ = fs::remove_file(&report);
-    let pid = device.start(product, &["--recycle-check", check])?;
+    let mut args = vec!["--recycle-check", check];
+    let pair;
+    if check == "blur" {
+        pair = paired_blur()?.to_string();
+        args.extend(["--paired-row", &pair]);
+    }
+    let pid = device.start(product, &args)?;
     let reading = device.tree(product, "recycle.json", pid);
     let _ = device.stop(pid);
     reading
+}
+
+/// The row gains blur in a new generation. A changed child list would restore order on its own.
+fn paired_blur() -> Result<Value> {
+    use exact_scene::{
+        flag, row_pairs, Acknowledgement, Authored, Item, Kind, Node, Producer, Replace, Role,
+        Tables, Text,
+    };
+    let mut scene = Tables {
+        roots: vec![1],
+        items: vec![
+            Item {
+                node: Node::new(1, 1, Kind::Box as u32, flag::SCROLLS, 0., 0., 180., 96.),
+                children: vec![2],
+            },
+            Item {
+                node: Node::new(2, 1, Kind::Box as u32, 0, 0., 0., 180., 32.),
+                children: vec![3, 4, 5],
+            },
+        ],
+        ..Tables::default()
+    };
+    scene.sides.roles.insert(
+        2,
+        (Authored::new(2, Role::Listitem as u32, 0, 0), String::new()),
+    );
+    for (id, label) in [(3, "Left"), (4, "Lake"), (5, "Right")] {
+        let x = (id - 3) as f32 * 60.;
+        scene.items.push(Item {
+            node: Node::new(id, 1, Kind::Text as u32, 0, x, 0., 60., 32.),
+            children: vec![],
+        });
+        scene
+            .sides
+            .texts
+            .insert(id.into(), (Text::new(id), label.into()));
+    }
+    let mut producer = Producer::new(1, 1)?;
+    let whole = producer.next(scene.clone())?.ok_or("no whole revision")?;
+    producer.acknowledge(&Acknowledgement::new(1, whole.header.revision, 1))?;
+    let mut next = scene.clone();
+    for child in &mut next.items[1..] {
+        child.node.generation += 1;
+    }
+    let mut delta = producer.next(next)?.ok_or("no change")?;
+    delta.replaces = row_pairs::collect_from_revision(&scene, &delta, &[1], None);
+    assert_eq!(delta.replaces, [Replace::new(2, 2)]);
+
+    // The host reads the native catalogue. A zero mask asks it to read every table.
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../scene/tables/scene.json")).unwrap();
+    let mut pair = json!({"whole": whole, "delta": delta});
+    for revision in pair.as_object_mut().unwrap().values_mut() {
+        revision["header"]["schema"] = schema["native_version"].clone();
+        revision["header"]["tables"] = json!(0);
+        for table in schema["tables"].as_array().unwrap() {
+            let rows = table["rows"].as_str().unwrap();
+            if (table["feature"] == "native" || rows == "typography")
+                && revision.get(rows).is_none()
+            {
+                revision[rows] = json!([]);
+            }
+        }
+        for text in revision["texts"].as_array_mut().unwrap() {
+            text["selectable"] = json!(0);
+        }
+    }
+    pair["delta"]["foreground_blurs"] = json!([{"node": 4, "radius": 2.0}]);
+    Ok(pair)
 }
 
 /// A whole revision holding a row, then the change that replaces it with another: one
@@ -344,6 +444,7 @@ fn run_suite(
     let scroll = stage_fixture(scratch, fixtures, "scroll", "scroll.contract")?;
 
     let access = stage_fixture(scratch, fixtures, "access", "access.contract")?;
+    let blur = stage_fixture(scratch, fixtures, "blur", "blur.contract")?;
     let mut xctest_products: Vec<(&str, bool, bool, Product)> = Vec::new();
     let mut request_mismatches: Vec<String> = Vec::new();
 
@@ -626,6 +727,23 @@ fn run_suite(
             ),
             ("access", "row-recycle-cards", &cards, "", "", ""),
             ("access", "row-recycle-access", &access, "", "", ""),
+            ("blur", "row-recycle-blur", &blur, "", "", ""),
+            (
+                "blur",
+                "row-recycle-seed-blur-order",
+                &blur,
+                "",
+                "blur-order",
+                "the replacement label lost its position",
+            ),
+            (
+                "blur",
+                "row-recycle-seed-blur-pair",
+                &blur,
+                "",
+                "blur-pair",
+                "the paired row changed child order",
+            ),
             (
                 "access",
                 "row-recycle-seed-access",
@@ -644,6 +762,7 @@ fn run_suite(
                 "retained entered = true",
             ),
             ("field", "row-recycle-field", &field, "", "", ""),
+            ("pins", "row-recycle-pins", &field, "", "", ""),
             (
                 "field",
                 "row-recycle-seed-field-pair",
@@ -781,7 +900,8 @@ fn run_suite(
                     reading["passed"] == false
                         && failures
                             .iter()
-                            .any(|f| f.contains("decelerating") || f.contains("offset")),
+                            .any(|f| f.contains("decelerating") || f.contains("offset"))
+                        && failures.iter().any(|f| f.contains("right inset")),
                     "{flavor} {label} escaped: {reading}"
                 );
             }
@@ -875,5 +995,199 @@ fn run_xctest(fixtures: &Path, scratch: &Path, simulator_id: &str) -> Result<()>
         "expected all 8 XCTest cases (press + scroll, control + seed, dev + release) to pass; see {}",
         log.display()
     );
+    Ok(())
+}
+
+fn build_list_probe(mode: &str) -> Result<(tempfile::TempDir, Product)> {
+    let scratch = tempfile::tempdir_in(root().join("target"))?;
+    let fixtures = root().join("apple/tool/tests/list/row_recycle");
+    let source = stage_fixture(scratch.path(), &fixtures, mode, &format!("{mode}.contract"))?;
+    let shim = scratch.path().join("xcrun");
+    fs::copy(fixtures.join("xcrun.py"), &shim)?;
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))?;
+    let search = std::env::var_os("PATH").unwrap();
+    let mut path = scratch.path().as_os_str().to_owned();
+    path.push(":");
+    path.push(&search);
+    let output = Command::new(env!("CARGO_BIN_EXE_exact-apple-tool"))
+        .args(["build", "simulator"])
+        .args((mode == "tablist").then_some("core"))
+        .arg("--app")
+        .arg(source)
+        .env("PATH", path)
+        .env("EXACT_ROW_RECYCLE_TOOL_PATH", search)
+        .env("EXACT_ROW_RECYCLE_FIXTURES", fixtures)
+        .env("EXACT_ROW_RECYCLE_MODE", mode)
+        .env("EXACT_HOURLY_PRODUCTS", scratch.path().join("products"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let row: Value = serde_json::from_slice(&output.stdout)?;
+    let product: Product = serde_json::from_value(row["result"].clone())?;
+    Ok((scratch, product))
+}
+
+#[test]
+#[ignore = "counts native objects and compares every page on an iOS simulator"]
+fn pager_reuses_the_departing_day() -> Result<()> {
+    let (_scratch, product) = build_list_probe("pager")?;
+    let mut device = Simulator::named(&format!("pager-{}", std::process::id()))?;
+    device.install(&product)?;
+    let mut failures = vec![];
+    for mode in ["--dense", "--late"] {
+        let mut reference = vec![];
+        for kind in ["--original", "--reuse"] {
+            let report = device.documents(&product)?.join("pager.json");
+            if report.exists() {
+                fs::remove_file(report)?;
+            }
+            let pid = device.start(&product, &[mode, kind])?;
+            let reading = device.tree(&product, "pager.json", pid);
+            device.stop(pid)?;
+            let reading = reading?;
+            eprintln!("{mode} {kind} {reading}");
+            assert_eq!(reading["faults"], json!([]));
+            let rows = reading["rows"].as_array().unwrap();
+            let dense = mode == "--dense";
+            assert_eq!(rows.len(), if dense { 95 } else { 188 });
+            let turn = &rows.last().unwrap()["work"];
+            assert!(turn["width"].as_u64().unwrap() > turn["height"].as_u64().unwrap());
+            let pixels = rows
+                .iter()
+                .map(|r| r["pixels"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            let days = (0..91)
+                .map(|i| &pixels[if dense { i } else { 2 * i + 1 }])
+                .collect::<BTreeSet<_>>();
+            assert_eq!(days.len(), 91);
+            if kind == "--original" {
+                reference = pixels;
+                continue;
+            }
+            assert_eq!(reading["checked"], true, "no outgoing list to test");
+            for (i, (a, b)) in reference.iter().zip(&pixels).enumerate() {
+                if a != b {
+                    failures.push(format!("{mode} different pixels at step {i}"));
+                }
+            }
+            // The first day grows the band to three. The last day shrinks it to two.
+            for day in 2..90 {
+                let refill = &rows[if dense { day } else { 2 * day + 1 }];
+                let work = &refill["work"];
+                let native = &refill["objects"];
+                assert_eq!(refill["page"], day);
+                if work["recycled"].as_u64().unwrap_or(0) < 33
+                    || work["removed"].as_u64().unwrap_or(0) > 73
+                    || work["parented"].as_u64().unwrap_or(0) > 74
+                    || work["newView"].as_u64().unwrap_or(0) != 0
+                    || work["newLayer"].as_u64().unwrap_or(0) != 0
+                    || native["gesture"] != json!([0, 0, 0])
+                    || native["view"][0] != 0
+                    || native["layer"][0].as_u64().unwrap() > 4
+                {
+                    failures.push(format!("{mode} dismantled the day: {refill}"));
+                    break;
+                }
+            }
+            let second = &rows[rows.len() - 2];
+            assert_eq!(second["page"], 87);
+            assert_eq!(second["objects"]["gesture"], json!([0, 0, 0]));
+            assert!(second["work"]["recycled"].as_u64().unwrap() >= if dense { 33 } else { 66 });
+        }
+    }
+    device.delete()?;
+    assert!(failures.is_empty(), "{failures:#?}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "samples a keyed word moving in a UIKit list"]
+fn kana_move() -> Result<()> {
+    let (_scratch, product) = build_list_probe("kana")?;
+    let mut device = Simulator::named(&format!("apple-motion-{}", std::process::id()))?;
+    device.install(&product)?;
+    for check in ["height", "discard-placement"] {
+        let report = run_check(&mut device, &product, check)?;
+        eprintln!("{check} {report}");
+        let gap = if check == "height" { 8. } else { 38. };
+        for (name, expected) in [("height", 70.), ("gap", gap)] {
+            assert!(
+                (report[name].as_f64().unwrap() - expected).abs() < 0.5,
+                "{name}"
+            );
+        }
+        for name in ["independent", "pool", "pair"] {
+            assert_eq!(report[name], true, "{name}");
+        }
+    }
+    for check in ["kana", "discard-origin"] {
+        let report = run_check(&mut device, &product, check)?;
+        eprintln!("{check} {report}");
+        let slides = |part: &str, slides: bool| {
+            let part = &report[part];
+            assert_eq!(part["slides"], slides, "{part}");
+            assert_eq!(part["steady"], true, "{part}");
+            let gap = part["end"].as_f64().unwrap() - part["model"].as_f64().unwrap();
+            assert!(gap.abs() < 0.01, "{part}");
+        };
+        for part in ["move", "enter", "correctedSlide"] {
+            slides(part, check == "kana");
+        }
+        for part in ["jump", "correction", "afterRefusal", "anchor"] {
+            slides(part, false);
+        }
+        for fact in ["scroll", "scrollBack", "refused", "selected"] {
+            assert_eq!(report[fact], true, "{fact}");
+        }
+        assert_eq!(
+            (&report["start"], &report["clip"]),
+            (&40.into(), &(-9).into())
+        );
+    }
+    device.delete()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares UIKit control identities across screen and list replacements"]
+fn tablist_reuse() -> Result<()> {
+    let (_scratch, product) = build_list_probe("tablist")?;
+    let mut device = Simulator::named(&format!("tablist-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = run_check(&mut device, &product, "tablist")?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert!(report.get("failure").is_none(), "{report}");
+    for key in ["leaving", "entering", "pairedIn", "pairedOut"] {
+        assert_eq!(report[key], 0, "{report}");
+    }
+    for key in [
+        "retainedIn",
+        "retainedOut",
+        "textIn",
+        "textOut",
+        "pooledWrapper",
+    ] {
+        assert_eq!(report[key], false, "{report}");
+    }
+    for key in [
+        "focused",
+        "fieldOut",
+        "fieldIn",
+        "mounted",
+        "unnamed",
+        "newImage",
+        "flattened",
+    ] {
+        assert_eq!(report[key], true, "{report}");
+    }
+    assert!(report["plain"].as_u64().unwrap() >= 3);
+    assert_eq!(report["tabs"], report["plain"]);
+    assert_eq!(report["reusedTabs"], report["tabs"]);
+    assert_eq!(report["reused"], report["plain"]);
     Ok(())
 }

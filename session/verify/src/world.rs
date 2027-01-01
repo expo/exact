@@ -1,10 +1,9 @@
-//! The world the walk runs in. HTTP requests stay outstanding. Each app call (LLP 1172.005
-//! E20) is answered by the app's carrier the first time its source and arguments are asked,
-//! and that answer is reused for every later ask: one fixed world.
+//! The walk leaves HTTP requests outstanding. It caches app replies (LLP 1172.005 E20)
+//! unless the provider marks the source as stateful.
 use crate::key;
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Work};
-use exact_engine_carrier::{Asked, Carrier, Heard};
-use exact_session::Carries;
+use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Work};
+use exact_engine_carrier::{Asked, Carrier, Given, Heard, Need, Nothing, SourceHost};
+use exact_session::{Carries, Issued, ModuleWorker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::mpsc;
@@ -13,6 +12,15 @@ use std::time::Duration;
 /// What answers an app call.
 pub trait Answers {
     fn answer(&mut self, source: &str, args: &[u8]) -> Reply;
+    /// Answer a call issued for a resource or mutation, or give nothing where the call sends
+    /// an HTTP request. The walk withholds that reply as it does a Contract source's.
+    fn issued(&mut self, _issued: Issued, source: &str, args: &[u8]) -> Option<Reply> {
+        Some(self.answer(source, args))
+    }
+    /// Whether a reply can depend on the resource or mutation the call was issued for.
+    fn reads_target(&self) -> bool {
+        false
+    }
     /// Whether `source` carries provider state whose replies depend on prior calls or
     /// external transitions (LLP 1172.008 E12). Stateful sources bypass argument-only
     /// caching in [`World`].
@@ -34,6 +42,21 @@ impl<F: FnMut(&str, &[u8]) -> Reply> Answers for F {
     }
 }
 
+/// The app's TypeScript. Only a mutation's call may send a request.
+pub struct Module(pub ModuleWorker);
+
+impl Answers for Module {
+    fn answer(&mut self, _: &str, _: &[u8]) -> Reply {
+        unreachable!("the walk issues each call for a target")
+    }
+    fn issued(&mut self, issued: Issued, source: &str, args: &[u8]) -> Option<Reply> {
+        (self.0)(issued, source.to_owned(), args.to_vec())
+    }
+    fn reads_target(&self) -> bool {
+        true
+    }
+}
+
 /// The app's carrier process, asked one call at a time.
 pub struct Process {
     carrier: Carrier,
@@ -52,6 +75,15 @@ impl Process {
     }
 }
 
+/// As for a script: every store is empty and keeps no write.
+fn empty(need: Need) -> Given {
+    match need {
+        Need::Read(_) => Given::Secrets(Default::default()),
+        Need::Keep(_) => Given::Kept,
+        Need::Storage(_) => Nothing.give(need),
+    }
+}
+
 impl Answers for Process {
     fn answer(&mut self, source: &str, args: &[u8]) -> Reply {
         self.key += 1;
@@ -67,7 +99,8 @@ impl Answers for Process {
         loop {
             match self.heard.recv_timeout(CALL) {
                 Ok(Heard::Answered(a)) if a.key == key => return a.reply,
-                Ok(Heard::Answered(_)) => continue,
+                Ok(Heard::Answered(_) | Heard::Woke) => continue,
+                Ok(Heard::Needs(_, need)) => drop(self.carrier.give(empty(need))),
                 Ok(Heard::Ended(e) | Heard::WriteFailed(e)) => return failed(e),
                 Err(_) => return failed(format!("no answer within {} s", CALL.as_secs())),
             }
@@ -77,10 +110,16 @@ impl Answers for Process {
 
 #[derive(Default)]
 pub struct World {
-    pub(crate) unanswered: Option<String>,
+    /// Sources of calls left pending because nothing in this world answers them.
+    pub(crate) unanswered: BTreeSet<String>,
+    /// Sources that native code answers. `answers` runs only the app's own functions.
+    pub(crate) module_sources: BTreeSet<String>,
+    /// Answers calls that Contract makes to native code.
+    pub(crate) direct: Option<exact_session::test_driver::DirectAnswers>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
-    kept: BTreeMap<(String, Vec<u8>), Reply>,
+    /// By source, arguments and, where the reply depends on it, target.
+    kept: BTreeMap<(String, Vec<u8>, Option<String>), Option<Reply>>,
     #[cfg(test)]
     pub(crate) seed_cache_stateful: bool,
     #[cfg(test)]
@@ -104,6 +143,8 @@ pub struct CallReleases<C> {
     pub cancelled: BTreeSet<u64>,
     pub cancelled_at_release: BTreeSet<u64>,
     pub held: BTreeSet<u64>,
+    /// Calls that wait for HTTP or for native code.
+    withheld: BTreeSet<u64>,
     pub earlier: BTreeMap<u64, u64>,
     last_by_target: BTreeMap<String, u64>,
     stop_at: Option<u64>,
@@ -121,6 +162,7 @@ impl<C> Default for CallReleases<C> {
             cancelled: BTreeSet::new(),
             cancelled_at_release: BTreeSet::new(),
             held: BTreeSet::new(),
+            withheld: BTreeSet::new(),
             earlier: BTreeMap::new(),
             last_by_target: BTreeMap::new(),
             stop_at: None,
@@ -194,12 +236,15 @@ impl<C> Released<C> {
     }
 
     pub fn key(&self) -> key::Work {
-        self.pending
-            .iter()
-            .map(|(&ticket, w)| {
-                (ticket, (w.method.clone(), w.url.clone(), w.target.clone(), w.body.clone()))
-            })
-            .collect()
+        let requests = self.pending.iter().map(|(&ticket, w)| {
+            (ticket, (w.method.clone(), w.url.clone(), w.target.clone(), w.body.clone()))
+        });
+        let calls = self.calls.withheld.iter().map(|ticket| {
+            let call = &self.calls.all[ticket];
+            let (source, target) = (call.source.clone(), call.target.clone());
+            (*ticket, ("call".to_owned(), source, target, call.args.clone()))
+        });
+        requests.chain(calls).collect()
     }
 }
 
@@ -207,7 +252,7 @@ impl<C> Released<C> {
 const ROUNDS: usize = 64;
 
 impl World {
-    /// A world whose calls `answers` answers; with none, a call is an error.
+    /// A world whose calls `answers` answers; with none, a call stays pending.
     pub fn new(answers: Option<Box<dyn Answers>>) -> World {
         World { answers, ..World::default() }
     }
@@ -233,6 +278,26 @@ impl World {
         engine: &mut E,
         work: &mut Released<E::Capability>,
     ) -> Result<(), String> {
+        let mut until = None;
+        loop {
+            self.settle_available(engine, work)?;
+            if !engine.collection_waits() {
+                return Ok(());
+            }
+            let until =
+                *until.get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(5));
+            if std::time::Instant::now() >= until {
+                return Err("the private store did not settle within 5 s".into());
+            }
+            std::thread::park_timeout(Duration::from_micros(100));
+        }
+    }
+
+    pub(crate) fn settle_available<E: Engine + Carries>(
+        &mut self,
+        engine: &mut E,
+        work: &mut Released<E::Capability>,
+    ) -> Result<(), String> {
         for _ in 0..ROUNDS {
             engine.settle_collection()?;
             for w in engine.take_work() {
@@ -243,10 +308,9 @@ impl World {
             for &ticket in &cancelled {
                 work.cancel(ticket);
                 work.calls.held.remove(&ticket);
+                work.calls.withheld.remove(&ticket);
             }
-            if self.answers.is_some() {
-                work.calls.cancelled.extend(cancelled);
-            }
+            work.calls.cancelled.extend(cancelled);
             let calls = engine.take_calls();
             if calls.is_empty() {
                 return Ok(());
@@ -261,11 +325,15 @@ impl World {
                     if work.calls.stopped || work.calls.hold == Some(ticket) {
                         work.calls.held.insert(ticket);
                     } else {
-                        let reply = self.answer(&call)?;
-                        engine.deliver(&call.capability, reply);
-                        #[cfg(test)]
-                        {
-                            work.calls.answered += 1;
+                        match self.answer(&call, E::info(&call.capability)) {
+                            Ok(Some(reply)) => {
+                                engine.deliver(&call.capability, reply);
+                                #[cfg(test)]
+                                {
+                                    work.calls.answered += 1;
+                                }
+                            }
+                            Ok(None) | Err(_) => drop(work.calls.withheld.insert(ticket)),
                         }
                     }
                 }
@@ -276,26 +344,48 @@ impl World {
         Err(format!("the app's calls did not settle within {ROUNDS} rounds"))
     }
 
-    pub fn answer<C>(&mut self, call: &Call<C>) -> Result<Reply, String> {
+    /// The reply an ordering schedule delivers. A call that waits for HTTP or for native code
+    /// gets a refusal, as a mutation's own request does.
+    pub fn arrival<C>(&mut self, call: &Call<C>, info: CapabilityInfo) -> Reply {
+        self.answer(call, info).ok().flatten().unwrap_or_else(|| {
+            let why = format!("{}: the reply is withheld", call.source);
+            Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why)))
+        })
+    }
+
+    /// `None` leaves the call waiting for HTTP.
+    fn answer<C>(
+        &mut self,
+        call: &Call<C>,
+        capability: CapabilityInfo,
+    ) -> Result<Option<Reply>, String> {
         #[cfg(test)]
         let cache_stateful = self.seed_cache_stateful;
         #[cfg(not(test))]
         let cache_stateful = false;
         if let Some(reply) = self.accounts.get(&call.source) {
-            return Ok(reply.clone());
+            return Ok(Some(reply.clone()));
         }
-        if !cache_stateful && self.answers.as_deref().is_some_and(|a| a.stateful(&call.source)) {
-            return Ok(self.answers.as_mut().unwrap().answer(&call.source, &call.args));
+        let direct = self.direct.as_ref().and_then(|answer| answer(&call.source, &call.args));
+        if direct.is_some() {
+            return Ok(direct);
         }
-        let asked = (call.source.clone(), call.args.clone());
+        let Some(answers) =
+            self.answers.as_mut().filter(|_| !self.module_sources.contains(&call.source))
+        else {
+            self.unanswered.insert(call.source.clone());
+            return Err(format!("no provider for `{}`", call.source));
+        };
+        let issued = Issued { capability, target: call.target.clone() };
+        if !cache_stateful && answers.stateful(&call.source) {
+            return Ok(answers.issued(issued, &call.source, &call.args));
+        }
+        let target = answers.reads_target();
+        let asked = (call.source.clone(), call.args.clone(), target.then(|| call.target.clone()));
         if let Some(kept) = self.kept.get(&asked) {
             return Ok(kept.clone());
         }
-        let answers = self.answers.as_mut().ok_or_else(|| {
-            self.unanswered = Some(call.source.clone());
-            format!("the app called `{}`, and this world answers no call", call.source)
-        })?;
-        let reply = answers.answer(&call.source, &call.args);
+        let reply = answers.issued(issued, &call.source, &call.args);
         self.kept.insert(asked, reply.clone());
         Ok(reply)
     }
@@ -308,7 +398,7 @@ impl World {
             "time".into(),
             "HTTP answers (none arrives)".into(),
         ];
-        if self.answers.is_some() {
+        if !self.kept.is_empty() {
             fixed.push(format!(
                 "app call answers ({} asked once of the carrier and reused)",
                 self.kept.len()

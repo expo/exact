@@ -7,6 +7,8 @@ use std::sync::Mutex;
 struct Store {
     reads: Mutex<Vec<String>>,
     writes: Mutex<Vec<(String, f64)>>,
+    readings: Mutex<Vec<bool>>,
+    forgotten: Mutex<Vec<(String, f64)>>,
 }
 
 impl hooks::RootSettings for Store {
@@ -14,6 +16,14 @@ impl hooks::RootSettings for Store {
         let name = plan.str(plan.slot(id).name);
         self.reads.lock().unwrap().push(name.into());
         match name {
+            "effect" => Some(Value::str("blur(4px)")),
+            "readings" => self
+                .readings
+                .lock()
+                .unwrap()
+                .last()
+                .copied()
+                .map(Value::Bool),
             "size" => Some(Value::Number(13.)),
             "wrong" => Some(Value::Bool(true)),
             "oversized" => Some(Value::List(vec![Value::str("a"), Value::str("b")].into())),
@@ -22,13 +32,119 @@ impl hooks::RootSettings for Store {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        if let ("readings", Value::Bool(checked)) = (name, value) {
+            self.readings.lock().unwrap().push(*checked);
+            return;
+        }
         let Value::Number(size) = value else {
             panic!("unexpected write {value:?}")
         };
-        self.writes
-            .lock()
-            .unwrap()
-            .push((plan.str(plan.slot(id).name).to_owned(), *size));
+        self.writes.lock().unwrap().push((name.to_owned(), *size));
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+        let name = plan.str(plan.slot(id).name).to_owned();
+        let Value::Number(size) = initial else {
+            panic!("unexpected initial {initial:?}")
+        };
+        self.forgotten.lock().unwrap().push((name, *size));
+    }
+}
+
+#[test]
+fn an_accepted_turn_forgets_a_kept_value_unless_it_leaves_another_one() {
+    let plan = contract::compile(
+        r#"component App:
+  state base = 1
+  state size = base + 1 persist
+  state names = "a,b"
+  state few: string[1] = []
+  action reset:
+    size = 40
+    forget size
+  action choose:
+    forget size
+    size = base + 5
+  action raise:
+    base = 9
+  action refuse:
+    forget size
+    few = names.split(",")
+  view:
+    column:
+      button press=reset:
+        text `${size}`
+      button press=choose:
+        text "Choose"
+      button press=raise:
+        text "Raise"
+      button press=refuse:
+        text `Refuse ${few.length}`
+"#,
+    )
+    .unwrap();
+    let mut admitted = Admitted::<true, { u32::MAX }>::new(&plan, crate::tests::DYNAMIC).unwrap();
+    let store = Arc::new(Store::default());
+    admitted.set_root_settings(store.clone());
+    let mut s = admitted
+        .boot(1, Constraints::new(390 * 64, 800 * 64), "/", 0.)
+        .unwrap();
+    let action = |name: &str| {
+        let at = plan.actions.iter().position(|a| plan.str(a.name) == name);
+        ActionsId(at.unwrap() as u32)
+    };
+    let size = SlotsId(1);
+    // The refused turn leaves the restored value in the state and in the store.
+    assert!(s.action(action("refuse"), &[]).is_err());
+    assert_eq!(s.slot(size), Some(&Value::Number(13.)));
+    assert!(store.forgotten.lock().unwrap().is_empty());
+    let mut forgotten = Vec::new();
+    // The second reset changes nothing here, and the store can still hold a value.
+    for shown in [2., 2., 10.] {
+        s.action(action("reset"), &[]).unwrap();
+        assert_eq!(s.slot(size), Some(&Value::Number(shown)));
+        forgotten.push(("size".to_owned(), shown));
+        assert_eq!(*store.forgotten.lock().unwrap(), forgotten);
+        if forgotten.len() == 2 {
+            s.action(action("raise"), &[]).unwrap();
+        }
+    }
+    assert!(store.writes.lock().unwrap().is_empty());
+    s.action(action("choose"), &[]).unwrap();
+    assert_eq!(*store.forgotten.lock().unwrap(), forgotten);
+    assert_eq!(*store.writes.lock().unwrap(), [("size".into(), 14.)]);
+}
+
+#[test]
+fn a_restored_filter_is_open_but_can_select_a_literal_blur() {
+    for (filter, closed) in [
+        ("effect", false),
+        ("alias", false),
+        (r#"(effect.trim().isEmpty() ? "none" : "blur(2px)")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state effect = "none" persist
+  derive alias = effect
+  view:
+    text "Lake" filter={filter}
+"#
+        ))
+        .unwrap();
+        let mut links = crate::tests::DYNAMIC.in_column(crate::StyleColumn::Ios);
+        links.native = Some(&crate::native_tables::NativeTables::UIKIT_TEST);
+        let mut preview = Admitted::<true, { u32::MAX }>::new(&plan, links).unwrap();
+        preview.set_root_settings(Arc::new(Store::default()));
+        let session = preview
+            .boot(1, Constraints::new(320 * 64, 640 * 64), "/", 0.)
+            .unwrap();
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::str("blur(4px)")));
+        assert_eq!(exact_core_link::admit_ios(&plan, false).is_ok(), closed);
+        assert_eq!(
+            exact_core_link::emit_uikit(&plan, false, false, true, false).is_ok(),
+            closed
+        );
     }
 }
 
@@ -87,4 +203,59 @@ fn root_settings_arrive_before_initializers_and_follow_accepted_changes() {
         .is_err());
     assert_eq!(s.slot(id("size")), Some(&Value::Number(14.)));
     assert_eq!(*store.writes.lock().unwrap(), [("size".into(), 14.)]);
+}
+
+#[test]
+fn bound_switches_share_the_root_setting_across_presentations() {
+    let store = Arc::new(Store::default());
+    let launch = |src: &str, path: &str| {
+        let plan = contract::compile(src).unwrap();
+        const ROWS: u32 = crate::COMPONENTS | crate::IMAGES;
+        let mut links = crate::tests::DYNAMIC;
+        links.property_mask |= ROWS;
+        links.regions = Some(crate::tab_regions_with::<ROWS>());
+        let mut admitted = Admitted::<true, { u32::MAX }>::new(&plan, links).unwrap();
+        admitted.set_root_settings(store.clone());
+        admitted
+            .boot(1, Constraints::new(390 * 64, 800 * 64), path, 0.)
+            .unwrap()
+    };
+    let switches = |s: &Session, expected: bool| {
+        let scene = s.reader();
+        (0..scene.len())
+            .filter_map(|i| {
+                let node = scene.node_at(i)?;
+                let checked = node.properties.flag(crate::vocab::PropId::Checked as u16)?;
+                assert_eq!(checked, expected);
+                Some(node.id)
+            })
+            .collect::<Vec<_>>()
+    };
+    let change = |s: &mut Session, id, checked| {
+        s.dispatch_at_args(id, EventKind::Change, &[Value::Bool(checked)], None)
+            .unwrap();
+    };
+
+    let mut first = launch(
+        include_str!("../../tests/fixtures/readings-root.contract"),
+        "/",
+    );
+    let original = switches(&first, false)[0];
+    change(&mut first, original, true);
+    drop(first);
+
+    let updated = include_str!("../../tests/fixtures/readings.contract");
+    let mut s = launch(updated, "/settings");
+    let ids = switches(&s, true);
+    assert_eq!(ids.len(), 2);
+    change(&mut s, ids[0], false);
+    let ids = switches(&s, false);
+    change(&mut s, ids[1], true);
+    assert_eq!(switches(&s, true).len(), 2);
+    assert_eq!(*store.readings.lock().unwrap(), [true, false, true]);
+    drop(s);
+
+    assert_eq!(switches(&launch(updated, "/settings"), true).len(), 2);
+    let renamed = updated.replace("readings", "showReadings");
+    assert_eq!(switches(&launch(&renamed, "/settings"), false).len(), 2);
 }

@@ -28,5 +28,10 @@ outcome = "accepted"
 [[program]]
 path = "apps/duo-lab/app.contract"
 parent = 1064251282
-ceiling = 1117463847
+# Duo Lab grew from 3,498 to 3,579 Contract lines across 14 files.
+# The earlier input took 2,650,303,515 instructions (757,663 per line).
+# Checking both arms and publishing only the selected arm takes
+# 3,811,191,171 (1,064,876 per line) with shared expansions.
+# Allow 5% over the minimum of five warm compiles (LLP 1243.000 D3).
+ceiling = 4001750730
 outcome = "accepted"

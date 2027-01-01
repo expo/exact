@@ -52,6 +52,10 @@ const STYLE_INDEX: StyleIndex = {
     index
 };
 
+/// The row inset for a list whose rows keep to the platform's readable width. The sheet reads it as
+/// `grouped-row-inset`, which is the least it can be.
+pub const READABLE_ROW_INSET: &str = "-exact-grouped-row-inset+readable";
+
 /// The metric `text` names, written `-exact-<name>` exactly: a compiler
 /// wrote it, so it has no other spelling. Only a `style` row has a name a
 /// sheet can write.
@@ -118,6 +122,17 @@ pub fn column_index(column: Column) -> usize {
     }
 }
 
+/// The two requests a paragraph can make of its font, in wire order.
+pub const FONT_LEADING: [&str; 2] = ["-exact-tight", "-exact-loose"];
+
+/// The index of a font leading request in [`FONT_LEADING`].
+pub fn font_leading(text: &str) -> Option<u8> {
+    FONT_LEADING
+        .iter()
+        .position(|s| text.trim().eq_ignore_ascii_case(s))
+        .map(|i| i as u8)
+}
+
 /// Text style `id`'s weight in `column`, CSS's number (LLP 1115.000 D12.2).
 pub fn text_style_weight(id: u8, column: Column) -> u16 {
     TEXT_STYLES
@@ -162,6 +177,13 @@ pub const INSET_CURRENT_RGBA: u32 = 0xee_ee_ee_ff;
 /// Packed RGBA (`#9a9a9aff`) of the shadowed top/left `inset` border side
 /// shaded from [`INSET_CURRENT_RGBA`].
 pub const INSET_DEFAULT_SHADOWED_RGBA: u32 = 0x9a_9a_9a_ff;
+
+impl crate::ColorRole {
+    /// Selection emphasis belongs to the window that paints the item.
+    pub const fn window_selection(&self) -> bool {
+        matches!(self.name.as_bytes(), b"SelectedItem" | b"SelectedItemText")
+    }
+}
 
 /// A color role by id; `None` past the generated [`crate::COLOR_ROLES`] table.
 pub fn role_of(id: u8) -> Option<&'static crate::ColorRole> {

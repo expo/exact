@@ -7,12 +7,7 @@ fn build_app(source: &str) -> (tempfile::TempDir, std::path::PathBuf, exact_op::
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let out = dir.path().join("out");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     (dir, out, built)
 }
 
@@ -99,9 +94,10 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
     let (_dir, out, built) = build_app(&src);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
 
-    // 1. Static /about route still ships 0 B JS!
+    // 1. The static /about route ships only the listener for Back after a reload.
     let about_html = std::fs::read_to_string(out.join("about/index.html")).unwrap();
-    assert!(!about_html.contains("<script"), "/about must ship 0 B JS");
+    let about_html = about_html.replace(crate::native_route::RELOAD, "");
+    assert!(!about_html.contains("<script"), "/about has a script");
 
     // 2. Cold / ships single-session split: ZERO ORDER_ONLY_MARKER, ZERO 24-item catalog,
     // ZERO inline tab-keys, retains unread validation derive `1 / zero` (D_valid_all),
@@ -212,7 +208,7 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
         let compiled_ml = contract::compile(mut_life_src).unwrap();
         let mut plan_ml = crate::plan::Plan::new(&compiled_ml);
         let runner_ml = plan_ml.boot("/").unwrap();
-        plan_ml.facts.route_arms = Some(crate::regions::selection(&plan_ml, &runner_ml));
+        plan_ml.facts.route_arms = Some(crate::regions::selection(&plan_ml, &runner_ml)).into();
         plan_ml.facts.tx_split = true;
         let check_id = plan_ml
             .derives
@@ -288,6 +284,7 @@ fn seeded_tx_plain_patch_tx_split_supports_cold_patch_keep_and_wake() {
             "      if top(nav).name == \"pricing\"\n",
             "        column\n",
             "          column\n            text \"Pricing Header\"\n",
+            "          scroll height=30 scrollTop=45\n            text \"Prices\" height=200\n",
             "          button press=toggle\n",
             "            text (annual ? \"$39/mo\" : \"$49/mo\")\n",
             "      if top(nav).name == \"notfound\"\n",
@@ -311,6 +308,10 @@ fn seeded_tx_plain_patch_tx_split_supports_cold_patch_keep_and_wake() {
     assert!(
         pricing.contains("coldPatch=true") && pricing.contains("if(row.keep)"),
         "plain patch() on tx_split must wire coldPatch and row.keep handling"
+    );
+    assert!(
+        pricing.contains(",offsets:1"),
+        "adoption must place a static scroller"
     );
     assert!(
         !pricing.contains("function deliver(")
@@ -436,12 +437,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
         )
         .unwrap();
     std::fs::write(dir.path().join("app.contract"), &src).unwrap();
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     assert!(
         built.result.get("regions").is_some(),
@@ -494,12 +490,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     )
     .unwrap();
     let marker = dir.path().join("marker");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: marker.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &marker));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let marked = std::fs::read_to_string(marker.join("index.html")).unwrap();
     let paths = |html: &str| -> serde_json::Value {
@@ -511,27 +502,19 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     // Seeded refusal 1: snapshot (`web.url_states`) plans remain excluded from `tx_split`.
     let compiled = contract::compile(&src).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    let opts = crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("out2"),
-        development: false,
-        fragment: None,
-    };
+    let opts = crate::tests::options(dir.path(), &dir.path().join("out2"));
     let census = crate::census::Census::default();
     assert!(
         !super::check_eligible(&plan, &opts, &census, true, false, false),
         "snapshot builds must remain excluded from tx_split"
     );
-    // Seeded refusal 2: an unresolved session helper in a closed module is caught fail-closed.
-    let missing = crate::chunk_api::missing_session_helpers(
-        "export default $c=>{return controlEditor(1)+kept('k',[],()=>2);}",
+    let missing = super::missing_route_bindings(
+        "export default $c=>{const {d0}=$c;return controlEditor(1)+kept('k',[],()=>d0()+d1());}",
         &["kept", "controlEditor", "controlPublish"],
+        2,
     )
     .unwrap();
-    assert_eq!(
-        missing,
-        vec!["controlEditor".to_string(), "kept".to_string()]
-    );
+    assert_eq!(missing, ["controlEditor", "d1", "kept"]);
 }
 
 #[test]
@@ -542,5 +525,687 @@ fn folded_strings_use_inline_script_escaping() {
             super::js_value(&value).unwrap(),
             crate::resource::quote(text)
         );
+    }
+}
+
+/// Two pages long enough for a file each. `body` is on the second.
+fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
+    let fill = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    format!(
+        concat!(
+            "{declarations}",
+            "routes nav:\n  {tab}home \"/\"\n  {tab}second \"/second\"\n",
+            "component App:\n",
+            "  derive page = top(nav).name\n",
+            "{state}",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${{top(nav).id}}` navigate=follow:\n",
+            "      if page == \"home\":\n",
+            "        link \"Second\" href=\"/second\"\n",
+            "{home}",
+            "      if page == \"second\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            "{body}",
+            "{second}",
+        ),
+        tab = tab,
+        declarations = declarations,
+        state = state,
+        body = body,
+        home = fill("Home"),
+        second = fill("Second"),
+    )
+}
+
+/// The policy of a split page admits only some of what a provider's code can do.
+#[test]
+fn a_split_needs_a_provider_that_its_policy_admits() {
+    let body = "        button \"Ring\" press=press\n";
+    let state = "  mutation bell as shape Bell\n  action press:\n    send bell = ring()\n";
+    let source = two_pages("", "use ring, Bell from \"local/bell\"\n", state, body);
+    for (code, whole) in [
+        ("'rung'", false),
+        ("new Function('return `rung`')()", true),
+        ("String(new Worker('data:,'))", true),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let write = |path: &str, text: &str| {
+            let path = request.app.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "app.json",
+            r#"{"app":{"id":"test.bell","name":"Bell"},"packages":["local/bell"]}"#,
+        );
+        write(
+            "modules/bell/module.contract",
+            "type Bell = {\n  sound: string,\n}\n\nmodule:\n  async ring() -> Bell\n",
+        );
+        write(
+            "modules/bell/web/index.mjs",
+            &format!("export async function ring() {{ return {{ sound: {code} }}; }}\n"),
+        );
+        let built = crate::build(&request);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let split = serde_json::json!(if whole { None } else { Some(true) });
+        assert_eq!(built.result["regions"]["single_session"], split, "{code}");
+    }
+}
+
+#[test]
+fn the_opening_document_guards_gestures_in_later_fieldsets() {
+    let state = "  state x = 0\n  action move(dx: number, dy: number):\n    x = dx\n";
+    let body = r#"        fieldset disabled=true:
+          legend:
+            button "Drag" pan=move -exact-press-haptic="selection"
+"#;
+    let mut source = two_pages("", "", state, body);
+    source.push_str("      button \"Move\" pan=move -exact-press-haptic=\"selection\"\n");
+    let (_dir, out, built) = build_app(&source);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(built.result["regions"]["templates"]["second"].is_string());
+    let home = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(home.contains(":disabled:not(fieldset)"));
+    assert!(home.contains(":is([disabled],:disabled):not(fieldset)"));
+}
+
+/// A press that reaches a route change through a component's own action fetches no module, so
+/// the page must hold every route.
+#[test]
+fn a_component_that_calls_a_route_change_keeps_the_routes_together() {
+    for (action, split) in [("nav = go(nav, \"/second\")", false), ("taps = 1", true)] {
+        let state = format!("  state taps = 0\n  action show:\n    {action}\n");
+        let mut source = two_pages("", "", &state, "        text `${taps}`\n");
+        // A component with one use is drawn in place, without a call.
+        source.push_str(concat!(
+            "      Opener(go=show)\n",
+            "      Opener(go=show)\n",
+            "component Opener(go: action()):\n",
+            "  action open:\n    go()\n",
+            "  view:\n    button \"Open\" press=open\n",
+        ));
+        let (_dir, _out, built) = build_app(&source);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let second = &built.result["regions"]["templates"]["second"];
+        assert_eq!(second.is_string(), split, "{action}");
+    }
+}
+
+/// The names that a script reads and that neither it nor the browser defines. A read behind
+/// `typeof` is safe.
+fn undefined_names(script: &str) -> Vec<String> {
+    const BROWSER: &str = "AbortController Array Blob Boolean CSS Date Element Error Event \
+        Infinity Intl JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise \
+        Request ResizeObserver Set String Symbol TextDecoder URL URLSearchParams WeakMap WeakSet \
+        addEventListener cancelAnimationFrame clearTimeout console crypto decodeURIComponent \
+        document encodeURIComponent fetch getComputedStyle globalThis history innerHeight \
+        innerWidth isFinite location matchMedia navigation navigator parseInt performance \
+        queueMicrotask removeEventListener requestAnimationFrame scrollTo scrollX scrollY self \
+        setTimeout structuredClone undefined window";
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, script, oxc_span::SourceType::mjs()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let built = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
+    let names = built.semantic.scoping().root_unresolved_references();
+    let names = names.iter().map(|(name, _)| name.as_str().to_owned());
+    names
+        .filter(|name| !BROWSER.split_whitespace().any(|known| known == name))
+        .filter(|name| !script.contains(&format!("typeof {name}")))
+        .collect()
+}
+
+/// A split prints each route from a selection of the app. The selection carries the app's
+/// modules, media and control styles, and each document's patch can read all of its rows.
+/// Every name that a published script reads is in reach.
+#[test]
+fn each_split_route_publishes_what_its_view_uses() {
+    let manifest = r#"{"app":{"id":"test.store","name":"Store"},"grants":["clipboard.write"]}"#;
+    let template = |source: &str| {
+        let (dir, built) = crate::tests::build_app(manifest, source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let out = dir.path().join("out");
+        let regions = &built.result["regions"];
+        let read =
+            |file: &str| std::fs::read_to_string(out.join(file.trim_start_matches('/'))).unwrap();
+        for (file, entry) in regions["entries"].as_object().unwrap() {
+            let script = read(entry["boot"].as_str().unwrap_or(file));
+            assert!(
+                !script.contains("keep:1") || script.contains("if(row.keep)"),
+                "{file} leaves out rows that its patch needs"
+            );
+            let page = read(file);
+            for inline in page.split("<script>").skip(1) {
+                let script = inline.split_once("</script>").unwrap().0;
+                assert_eq!(undefined_names(script), [""; 0], "{file}");
+            }
+        }
+        for chunk in std::fs::read_dir(out.join("regions")).unwrap() {
+            let path = chunk.unwrap().path();
+            let script = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(undefined_names(&script), [""; 0], "{}", path.display());
+        }
+        let template = read(regions["templates"]["second"].as_str().unwrap());
+        assert!(
+            !template.contains("keep:1"),
+            "a template must create every row"
+        );
+        template
+    };
+
+    let copy = two_pages(
+        "",
+        "",
+        "  action copy:\n    copyText(\"ABC\")\n",
+        "        button \"Copy\" press=copy\n",
+    );
+    let (dir, denied) = crate::tests::build_app(
+        r#"{"app":{"id":"test.store","name":"Store"}}"#,
+        &copy,
+        false,
+    );
+    assert!(!dir.path().join("out").exists());
+    assert_eq!(denied.findings.len(), 1, "{:?}", denied.findings);
+    assert!(denied.findings[0].message.contains("clipboard.write"));
+    assert!(denied.findings[0].range.is_some());
+    let copy = template(&copy);
+    assert!(copy.contains("[copyText,\"ABC\"]"), "{copy}");
+    let video = template(&two_pages(
+        "",
+        "",
+        "  state playing = false\n  action play:\n    playing = !playing\n",
+        "        video src=\"/movie.mp4\" paused=!playing\n        button \"Play\" press=play\n",
+    ));
+    assert!(video.contains("media:{src:"));
+    let material = template(&two_pages(
+        "",
+        "",
+        "  state on = false\n  action toggle:\n    on = !on\n",
+        "        button \"Toggle\" press=toggle\n        column backgroundMaterial=(on ? \"glass\" : \"none\"):\n          text \"Bar\"\n",
+    ));
+    assert!(material.contains("blur(20px) saturate(150%)"));
+    let hover = template(&two_pages(
+        "",
+        "type Window = { pointer: string }\nstyle Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
+        "  resource viewport = exactViewport() as shape Window\n",
+        "        text \"Pointer\" color=(viewport.pointer == \"coarse\" ? \"red\" : \"blue\")\n        button \"Tool\" appearance=\"none\" class=Tool\n",
+    ));
+    assert!(hover.contains("'data-exact-control-"));
+    assert!(hover.contains("'data-exact-pointer'"));
+    // Restoration and focus both require complete rows.
+    template(&two_pages(
+        "",
+        "",
+        "  state saved = 0 persist\n  action save:\n    saved = saved + 1\n",
+        "        button \"Save\" press=save\n        text `saved ${saved}`\n",
+    ));
+    template(&two_pages(
+        "",
+        "",
+        "  state mail = \"\"\n  action edit(v: string):\n    mail = v\n  action jump:\n    focus(\"mail\")\n",
+        "        input id=\"mail\" aria-label=\"Mail\" value=mail input=edit\n        button \"Go\" press=jump\n",
+    ));
+    // With a sum on the page, its derives check their numbers too.
+    template(&two_pages(
+        "",
+        "",
+        "",
+        "        for word, i in [\"b\", \"a\"] key=word:\n          text `${i + 1}. ${word}`\n",
+    ));
+    // In tabs a list of numbers can have its own patch, which reads every row.
+    template(&two_pages(
+        "tab ",
+        "",
+        "  state count = 0\n  action next:\n    count = count + 1\n",
+        "        button \"Next\" press=next\n        column:\n          for i in range(5) key=i:\n            text `row ${i} of ${count}`\n",
+    ));
+    // With every route under one root, the router names that root, and only the list asks for
+    // the scope functions.
+    let list = two_pages(
+        "",
+        "",
+        "  state count = 0\n  action next:\n    count = count + 1\n",
+        "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text `row ${i} of ${count}`\n",
+    );
+    template(&list.replace("\n  second", "\n    second"));
+    // Rows that show a writable string update through `leaf`, which only their page's view uses.
+    let words = two_pages(
+        "",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text word\n",
+    );
+    for words in [words.replace("\n  second", "\n    second"), words] {
+        template(&words);
+    }
+    // Without a resource, nothing asks which requests a send replaced.
+    template(&two_pages(
+        "",
+        "type Saved = { ok: bool }\nsource save(count: number) -> Saved:\n  url \"https://api.example/save\"\n  method \"POST\"\n  body json\n",
+        "  state count = 0\n  mutation liked as shape Saved\n  mutation seen as shape Saved parallel\n  action like:\n    send liked = save(count)\n    count = count + 1\n  action see:\n    send seen = save(count)\n",
+        "        button \"Like\" press=like\n        button \"See\" press=see\n        text `${count}`\n",
+    ));
+    let mut selection = two_pages(
+        "tab ",
+        "",
+        "  state count = 5\n  state selected = 0\n  action next:\n    selected = selected + 1\n",
+        "        button \"Next\" press=next\n",
+    );
+    // A variable range can use the selection patch only outside the route guard.
+    selection.push_str("      column:\n        for i in range(count) key=i:\n          text (selected == i ? \"Selected\" : \"Other\")\n");
+    assert!(template(&selection).contains("pickRange("));
+}
+
+/// The route files of a split call the shared cache with a key and the outer names. A split
+/// without the cache keeps its conditions inline.
+#[test]
+fn a_requested_route_calls_the_cache_that_its_document_has() {
+    let home = |guard: &str| {
+        let state = "  state count = 0\n  action next:\n    count = count + 1\n";
+        let (first, page) = ("      if page == \"home\":\n", "second \"/second\"\n");
+        let shared = "      button \"Next\" press=next\n      text `${depth(nav)}`\n";
+        let requested = "second \"/second\" render=request\n  notfound render=build\n";
+        let source = two_pages("", "", state, "")
+            .replacen(page, requested, 1)
+            .replacen(first, &format!("{shared}{first}"), 1)
+            .replace("if page ==", guard);
+        let (_dir, out, built) = build_app(&source);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let entry = &built.result["regions"]["entries"]["index.html"]["boot"];
+        let file = entry.as_str().map_or("index.html", |url| &url[1..]);
+        std::fs::read_to_string(out.join(file)).unwrap()
+    };
+    assert!(home("if page ==").contains("function kept(id,key,inputs,compute,site)"));
+    let without = home("if top(nav).name ==");
+    assert!(!without.contains("function kept(") && without.contains("?[{key:"));
+}
+
+/// A page redraws for a string only where one of its own components takes it.
+#[test]
+fn a_page_ignores_what_the_components_of_other_pages_read() {
+    let mut source = two_pages(
+        "tab ",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        button \"Next\" press=next\n        Badge(label=word)\n        Badge(label=\"fixed\")\n",
+    );
+    source.push_str("      if page == \"home\":\n        for i in range(5) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n");
+    let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = crate::tests::build_app(app, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let root_reads_word = |file: &str| {
+        let page = std::fs::read_to_string(dir.path().join("out").join(file)).unwrap();
+        let root = page.split("kept('n0',k,[").nth(1).unwrap();
+        root.split(']')
+            .next()
+            .unwrap()
+            .split(',')
+            .any(|v| v == "s0")
+    };
+    assert!(!root_reads_word("index.html"));
+    assert!(root_reads_word("second/index.html"));
+}
+
+/// Both pages show the string. Only the second repeats it in a list, so only its rows leave the
+/// string to a leaf. The first page redraws for it.
+#[test]
+fn only_a_page_with_a_list_leaves_a_string_to_a_leaf() {
+    let mut source = two_pages(
+        "tab ",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        for w in [\"x\", \"y\"] key=w:\n          text word\n",
+    );
+    source.push_str(
+        "      button \"Next\" press=next\n      if page == \"home\":\n        text word\n",
+    );
+    let publish = |source: &str| {
+        let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+        let (dir, built) = crate::tests::build_app(app, source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let out = dir.path().join("out");
+        let read = |path| std::fs::read_to_string(path).unwrap();
+        let regions = std::fs::read_dir(out.join("regions")).unwrap();
+        (
+            read(out.join("index.html")),
+            read(out.join("second/index.html")),
+            regions
+                .map(|file| read(file.unwrap().path()))
+                .collect::<String>(),
+        )
+    };
+    let (first, second, _) = publish(&source);
+    assert!(first.contains("function leaf("));
+    assert!(!first.contains("leaf('n"));
+    assert!(second.contains("leaf('n"));
+
+    // Both pages show a row for it, so neither leaves it to a leaf, and the script stays out.
+    source.push_str("      text word\n");
+    let (first, second, regions) = publish(&source);
+    for script in [&first, &second, &regions] {
+        assert!(!script.contains("leafInputs"));
+    }
+    assert!(regions.contains("coldPatch"));
+
+    // Each page has a list of its own, so the row is a leaf on both.
+    source.push_str(
+        "      if page == \"home\":\n        for i in range(2) key=i:\n          text word\n",
+    );
+    let (first, second, _) = publish(&source);
+    assert!(first.contains("leaf('n") && second.contains("leaf('n"));
+}
+
+/// Only the second route shows the resource, and it starts the request on entry.
+/// Neither route can show the Idle arm.
+#[test]
+fn a_split_publishes_a_resource_that_one_route_starts() {
+    let source = two_pages(
+        "",
+        r#"type Item = { name: string }
+source fetchItem(id: string) -> Item:
+  url "https://shop.example/items/{id}"
+"#,
+        r#"  resource item = fetchItem("7") when page == "second"
+  action retry:
+    refresh item
+"#,
+        r#"        match item:
+          Idle:
+            text "Not asked yet" testId="idle"
+            button "Retry" press=retry
+          Pending:
+            text "Loading"
+          Failed(e):
+            text "Failed"
+          Ok(x):
+            text x.name
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    let (dir, built) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let regions = &built.result["regions"];
+    assert_eq!(regions["single_session"], true);
+    let template = |name: &str| regions["templates"][name].as_str().unwrap();
+    assert_ne!(template("home"), template("second"));
+    let page = std::fs::read_to_string(dir.path().join("out/second/index.html")).unwrap();
+    assert!(page.contains("Loading") && !page.contains("Not asked yet"));
+
+    // A route with no sample cannot show the view of a route with another name.
+    let incomplete = source.replace(
+        "component App:",
+        "  empty \"/empty/:slug\" render=build pages=[]\ncomponent App:",
+    );
+    let (_, built) = crate::tests::build_app(manifest, &incomplete, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
+    // It might pass another condition, so the build cannot rule out the missing sites.
+    let incomplete = incomplete.replace("if page == \"second\"", "if page != \"home\"");
+    let (_, refused) = crate::tests::build_app(manifest, &incomplete, false);
+    assert_ne!(refused.exit_code, 0);
+    let reason = &refused.findings[0].message;
+    assert!(
+        reason.starts_with("Unaccounted plan items")
+            && reason.contains("binding ")
+            && reason.contains("handler "),
+        "{reason}"
+    );
+}
+
+#[test]
+fn split_routes_keep_the_renderer_and_keys_their_lists_need() {
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    let fixed = r#"        button "Next" press=next
+        column:
+          for i in range(5) key=i:
+            text `row ${i}`
+"#;
+    let shop = two_pages(
+        "",
+        r#"type Item = { id: string, name: string }
+type Shop = { name: string }
+source items() -> Item[]:
+  url "https://shop.example/items"
+source shop() -> Shop:
+  url "https://shop.example/shop"
+source save() -> Shop:
+  url "https://shop.example/save"
+  method "POST"
+"#,
+        r#"  resource goods = items()
+  resource store = shop()
+  mutation saved as shape Shop
+  action next:
+    send saved = save()
+"#,
+        fixed,
+    ) + r#"      if page == "home":
+        text store.name
+        for item in goods key=item.id:
+          text item.name
+"#;
+    let plain = two_pages(
+        "tab ",
+        "",
+        "  state count = 0\n  action next:\n    count = count + 1\n",
+        fixed,
+    );
+    let ranges = plain.clone()
+        + r#"      if page == "home":
+        column:
+          for j in range(3) key=j:
+            text `item ${j} of ${count}`
+"#;
+    // Equal keys need distinct occurrences even when the list length is fixed.
+    let repeated = ranges.replace("key=j", "key=j % 2");
+    let indexed = ranges
+        .replace("for j in", "for j, index in")
+        .replace("item ${j}", "item ${index}");
+    let component = plain.clone()
+        + r#"      if page == "home":
+        Batch()
+        Batch()
+component Batch:
+  view:
+    column:
+      for i in range(3) key=i:
+        text `item ${i}`
+"#;
+    for (source, needs_each, cache_keys) in [
+        (plain, false, [true, false]),
+        (ranges, false, [false, false]),
+        (shop, true, [true, true]),
+        (repeated, true, [true, true]),
+        (indexed, true, [true, true]),
+        (component, true, [true, true]),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let regions = &built.result["regions"];
+        assert_eq!(regions["single_session"], true);
+        for (file, keyed) in ["index.html", "second/index.html"]
+            .into_iter()
+            .zip(cache_keys)
+        {
+            let boot = regions["entries"][file]["boot"].as_str().unwrap_or(file);
+            let js =
+                std::fs::read_to_string(dir.path().join("out").join(boot.trim_start_matches('/')))
+                    .unwrap();
+            let kept = js
+                .lines()
+                .find(|s| s.starts_with("function kept("))
+                .unwrap();
+            assert_eq!(js.contains("function each("), needs_each, "{file}");
+            assert_eq!(kept.contains("id+'|'+key"), keyed, "{file}");
+            assert_eq!(js.contains("function scopeRetire("), keyed, "{file}");
+        }
+    }
+}
+
+#[test]
+fn split_routes_keep_the_helpers_their_mutations_call() {
+    let source = two_pages(
+        "",
+        r#"source save(id: string) -> number[2]:
+  url "https://shop.example/array(1)/{id}"
+  method "POST"
+"#,
+        r#"  mutation first as shape number[2]
+  mutation second as shape number[2]
+  action sendFirst:
+    send first = save("a/b")
+  action sendSecond:
+    send second = save("a/b")
+"#,
+        r#"        button "Save first" press=sendFirst
+        button "Save second" press=sendSecond
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    for (src, list) in [
+        (source.replace("number[2]", "number"), false),
+        (source, true),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, &src, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let regions = &built.result["regions"];
+        let read = |file: &str| {
+            std::fs::read_to_string(dir.path().join("out").join(file.trim_start_matches('/')))
+                .unwrap()
+        };
+        let boot = |file: &str| read(regions["entries"][file]["boot"].as_str().unwrap_or(file));
+        let home = boot("index.html");
+        let second = boot("second/index.html");
+        let template = read(regions["templates"]["second"].as_str().unwrap());
+        for unused in ["function array(", "function scalar(", "urlEncode"] {
+            assert!(!home.contains(unused), "{unused}");
+        }
+        assert!(second.contains("function scalar("));
+        assert!(template.contains("regionRegisterMutations("));
+        for script in [&second, &template] {
+            assert_eq!(script.matches("const urlEncode=").count(), 1);
+            assert_eq!(
+                script.contains("function array("),
+                list,
+                "array in the URL is data"
+            );
+        }
+        let missing =
+            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
+                .unwrap();
+        assert!(missing.is_empty(), "unbound helpers {missing:?}");
+    }
+}
+
+#[test]
+fn split_routes_keep_the_segment_encoder_they_call() {
+    let manifest = r#"{"app":{"id":"test.encode","name":"Encode"}}"#;
+    let source = two_pages(
+        "",
+        "fn encode(key: string) -> string = encodeRouteSegment(key)\n",
+        "  state key = \"A B\"\n  action edit(value: string):\n    key = value\n",
+        r#"        input value=key input=edit aria-label="Key"
+        text encode(key)
+        text encode(key + "!")
+"#,
+    );
+    let second = "  second \"/second\"\n";
+    let routes = |rows: &str| source.replace(second, &format!("{second}{rows}"));
+    let requested = source.replace(second, "  second \"/second\" render=request\n");
+    for (source, own) in [
+        (source.clone(), true),
+        (routes("  notfound render=build\n"), true),
+        // Every document of this app defines the encoder and hands it to the template.
+        (routes("  item \"/item/:id\"\n"), false),
+        // The continuation defines it for the templates of a page rendered for a request.
+        (requested, false),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let template = built.result["regions"]["templates"]["second"]
+            .as_str()
+            .expect("a split route");
+        let template = dir
+            .path()
+            .join("out")
+            .join(template.trim_start_matches('/'));
+        let template = std::fs::read_to_string(template).unwrap();
+        let missing =
+            |js: &str| crate::chunk_api::missing_session_helpers(js, &["urlEncode"]).unwrap();
+        assert!(template.contains("urlEncode("));
+        assert!(missing(&template).is_empty());
+        let definition = "const urlEncode=";
+        assert_eq!(template.matches(definition).count(), usize::from(own));
+        if own {
+            let seeded = template.replace(definition, "const unused=");
+            assert_eq!(missing(&seeded), ["urlEncode"]);
+        }
+    }
+}
+
+#[test]
+fn standalone_date_helpers_carry_only_the_names_they_read() {
+    let state = r#"  state day = "2026-12-24"
+  action next:
+    day = "2027-01-01"
+"#;
+    let body = r#"        text "weekday"
+        text formatDate(day, 0, "month")
+        button "Next" press=next
+"#;
+    let plain = format!(
+        "component App:\n{state}  view:\n    column:\n{}",
+        body.replace("        ", "      ")
+    );
+    let split = two_pages("", "", state, body);
+    for (source, tags) in [
+        (&plain, &["de"][..]),
+        (&plain, &["en", "de"]),
+        (&split, &["en", "de"]),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for tag in tags {
+            std::fs::write(strings.join(format!("{tag}.json")), "{}").unwrap();
+        }
+        std::fs::write(
+            request.app.join("app.json"),
+            format!(
+                r#"{{"app":{{"id":"test.date","name":"Date"}},"strings":{{"base":"{}"}}}}"#,
+                tags[0]
+            ),
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let file = if source == &split {
+            result.result["regions"]["templates"]["second"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches('/')
+        } else {
+            "index.html"
+        };
+        let script = std::fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(script.contains("function $dateName("));
+        // A page with one language needs no way to another.
+        let names = ["JSON.parse(", "new Proxy("][usize::from(tags.len() > 1)];
+        assert!(script.contains(&format!("const $names={names}")));
+        let february =
+            ["February", "Februar"].map(|name| script.contains(&format!("\\\"{name}\\\"")));
+        assert_eq!(february, [tags[0] == "en", tags[0] == "de"]);
+        assert!(!script.contains("Sonntag") && !script.contains("Sunday"));
     }
 }

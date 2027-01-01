@@ -1,5 +1,7 @@
 import UIKit
 
+typealias WindowScreen = LaunchScreen
+
 final class SessionView: UIView {
   let identity: UInt64
   let label = UILabel()
@@ -8,7 +10,8 @@ final class SessionView: UIView {
   // has one window, no shared app and nothing to restore.
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false,
+    screen: UIViewController? = nil
   ) {
     self.identity = identity
     super.init(frame: frame)

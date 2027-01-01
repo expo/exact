@@ -4,13 +4,21 @@ import android.animation.ValueAnimator
 import android.view.Choreographer
 import java.nio.ByteBuffer
 
+internal const val LAYOUT_MOTION = true
+
 internal val SceneNode.animatingLayout get() = layoutSample != null
 internal val SceneNode.shownX get() = layoutSample?.get(0)?.toFloat() ?: x
 internal val SceneNode.shownY get() = layoutSample?.get(1)?.toFloat() ?: y
 internal val SceneNode.shownWidth get() = layoutSample?.get(2)?.toFloat()?.coerceAtLeast(0f) ?: width
 internal val SceneNode.shownHeight get() = layoutSample?.get(3)?.toFloat()?.coerceAtLeast(0f) ?: height
 
-private object LayoutNative {
+/** A moving box clips at the inner edge of its borders, as a resting one does. */
+internal val SceneNode.shownClipW
+    get() = if (animatingLayout) (shownWidth - borderLeft - borderRight).coerceAtLeast(0f) else clipW
+internal val SceneNode.shownClipH
+    get() = if (animatingLayout) (shownHeight - borderTop - borderBottom).coerceAtLeast(0f) else clipH
+
+internal object LayoutNative {
     @JvmStatic external fun create(): Long
     @JvmStatic external fun destroy(handle: Long)
     @JvmStatic external fun remove(handle: Long, id: Int)
@@ -31,15 +39,19 @@ private data class Box(val x: Float, val y: Float, val w: Float, val h: Float) {
 }
 
 internal class LayoutMotion(private val scene: SceneState) : Choreographer.FrameCallback {
-    private class Slot(val generation: Int, val parent: Int, var timing: CanvasTiming, var target: Box? = null)
+    private class Slot(
+        val generation: Int, val parent: Int, var timing: CanvasTiming, var target: Box? = null, val once: Boolean = false,
+    )
     private val slots = HashMap<Int, Slot>()
     private val seen = HashSet<Int>()
     private val before = HashMap<Int, Box>()
     private val dirty = HashSet<Int>()
     private val active = HashSet<Int>()
+    private val landed = ArrayList<Int>(0)
     private val scratch = DoubleArray(4)
     private var handle = 0L
     private var scheduled = false
+    val running get() = scheduled
     private var topologyChanged = false
     private var invalidate: (() -> Unit)? = null
 
@@ -67,6 +79,7 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     }
 
     fun geometry(node: SceneNode, gen: Int, parent: Int, x: Float, y: Float, w: Float, h: Float) {
+        if (slots.isEmpty()) return
         if (gen != node.generation) {
             remove(node.id)
         } else if (parent != node.parentId) {
@@ -75,9 +88,43 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
             slots[node.id] = Slot(gen, node.parentId, timing)
             dirty.add(node.id)
         } else if (x != node.x || y != node.y || w != node.width || h != node.height) {
+            if (!slots.containsKey(node.id)) return
             before[node.id] = Box(x, y, w, h)
             dirty.add(node.id)
         }
+    }
+
+    fun positionMoved(node: SceneNode, oldX: Float, oldY: Float) {
+        if (slots.isEmpty() || !slots.containsKey(node.id)) return
+        before[node.id] = Box(oldX, oldY, node.width, node.height)
+        dirty.add(node.id)
+    }
+
+    /** The layout transition that the element has of its own. */
+    fun transition(id: Int) = slots[id]?.takeIf { !it.once }?.timing
+
+    /** Whether the element has a layout transition of its own that takes no time. */
+    fun staysStill(id: Int) = slots[id]?.let { !it.once && it.timing.duration + it.timing.delay <= 0f } == true
+
+    /** Move a box in from another place. One without a layout transition of its own takes this timing once. */
+    fun fly(node: SceneNode, x: Float, y: Float, w: Float, h: Float, timing: CanvasTiming) {
+        val slot = slots.getOrPut(node.id) {
+            scene.markEnclosingRowDirty(node.id)
+            topologyChanged = true
+            Slot(node.generation, node.parentId, timing, once = true)
+        }
+        slot.target = null
+        before[node.id] = Box(x, y, w, h)
+        dirty.add(node.id)
+    }
+
+    /** Put a box in its place at once. A layout transition of its own stays for the next move. */
+    fun land(id: Int) {
+        val slot = slots[id] ?: return
+        if (slot.once) return remove(id)
+        slot.target?.let { observe(id, it, null) }
+        scene.nodes[id]?.layoutSample = null
+        active.remove(id)
     }
 
     fun remove(id: Int) {
@@ -92,14 +139,16 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     fun clear() {
         if (scheduled) Choreographer.getInstance().removeFrameCallback(this)
         scheduled = false
-        for (id in slots.keys) scene.nodes[id]?.layoutSample = null
+        if (slots.isNotEmpty()) {
+            for (id in slots.keys) scene.nodes[id]?.layoutSample = null
+            slots.clear()
+        }
         if (handle != 0L) LayoutNative.destroy(handle)
         handle = 0L
-        slots.clear()
-        before.clear()
-        dirty.clear()
-        seen.clear()
-        active.clear()
+        if (before.isNotEmpty()) before.clear()
+        if (dirty.isNotEmpty()) dirty.clear()
+        if (seen.isNotEmpty()) seen.clear()
+        if (active.isNotEmpty()) active.clear()
         topologyChanged = false
     }
 
@@ -110,6 +159,12 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     }
 
     fun commit(whole: Boolean): Boolean {
+        if (slots.isEmpty() && !topologyChanged && !scheduled && handle == 0L) {
+            if (seen.isNotEmpty()) seen.clear()
+            if (before.isNotEmpty()) before.clear()
+            if (dirty.isNotEmpty()) dirty.clear()
+            return false
+        }
         if (whole) for (id in slots.keys.filter { it !in seen }) remove(id)
         seen.clear()
         if (slots.isNotEmpty() && dirty.isNotEmpty()) {
@@ -120,7 +175,10 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
                 val slot = slots[id] ?: continue
                 val node = scene.nodes[id] ?: continue
                 val target = Box(node)
-                slot.timing.updateLayout(target != slot.target, id in active, animate) { timing ->
+                val changed = target != slot.target
+                // A box that this update leaves alone keeps moving.
+                val enabled = animate && !(MOTION_TRANSACTION && scene.still && changed)
+                slot.timing.updateLayout(changed, id in active, enabled) { timing ->
                     if (slot.target == null) before[id]?.let { observe(id, it, null) }
                     observe(id, target, timing)
                     slot.target = target
@@ -145,6 +203,10 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
             for (id in active) slots[id]?.target?.let { observe(id, it, null) }
         }
         sample()
+        if (topologyChanged) {
+            topologyChanged = false
+            scene.rebuildGestureAncestors()
+        }
         invalidate?.invoke()
     }
 
@@ -159,8 +221,11 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
             } else {
                 node?.layoutSample = null
                 iter.remove()
+                if (slots[id]?.once == true) landed.add(id)
             }
         }
+        for (id in landed) remove(id)
+        landed.clear()
         if (active.isNotEmpty() && !scheduled) {
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)

@@ -48,6 +48,8 @@ impl PlanFormatContract {
                 );
             }
         }
+        let (shapes, version) = exact_plan::CODE_SHAPES;
+        optional_table_digests.insert(shapes.into(), format!("{version:016x}"));
         Self {
             format_version: exact_plan::FORMAT_VERSION,
             core_digest: format!("{:016x}", exact_plan::FORMAT_DIGEST),
@@ -163,13 +165,60 @@ pub struct HostTemplate {
     pub host_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_admission_digest: Option<String>,
+    #[serde(default)]
+    pub materials: bool,
     /// The template applies the loaded plan's scroll policy against its mounted controller.
     #[serde(default)]
     pub scroll_policy: bool,
     #[serde(default)]
+    pub split_presenter: bool,
+    #[serde(default)]
     pub view_margins: bool,
     #[serde(default)]
     pub system_bars: bool,
+    #[serde(default)]
+    pub clipboard_writer: bool,
+    /// Both the template and its module SDK can capture a mounted element.
+    #[serde(default)]
+    pub clipboard_pictures: bool,
+    #[serde(default)]
+    pub show_picker: bool,
+    #[serde(default)]
+    pub date_metrics: bool,
+    #[serde(default)]
+    pub url_results: bool,
+    #[serde(default)]
+    pub scroll_phase_and_flash: bool,
+    /// Both the template and its module SDK answer placement requests (LLP 1172.002.001).
+    #[serde(default)]
+    pub list_placement: bool,
+    #[serde(default)]
+    pub vertical_text: bool,
+    #[serde(default)]
+    pub vertical_selection: bool,
+    #[serde(default)]
+    pub gesture_bridge: bool,
+    #[serde(default)]
+    pub svg_vectors: bool,
+    #[serde(default)]
+    pub images: bool,
+    #[serde(default)]
+    pub custom_fonts: bool,
+    /// The module SDK includes the development readers and HTTP transport (LLP 1242 D4).
+    #[serde(default)]
+    pub module_readers: bool,
+    /// The module SDK runs `app.ts` (LLP 1242 D4).
+    #[serde(default)]
+    pub module_app_code: bool,
+    /// The SDK calls registered launch providers before connecting the first scene.
+    #[serde(default)]
+    pub module_launch: bool,
+    /// The device template links the readers that the module SDK has (LLP 1242 D4).
+    #[serde(default)]
+    pub plan_readers: bool,
+    /// The device template and the module SDK link UITabBarController (LLP 1242 D4).
+    #[serde(default)]
+    pub native_tabs: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -179,7 +228,19 @@ pub struct HostTemplate {
     pub symbols_id: Option<String>,
 }
 
+pub const PHONE: &str = "dev-phone";
+
 impl HostTemplate {
+    pub fn supports_copy_text(&self, sdk: SdkTarget) -> bool {
+        self.clipboard_writer
+            && self.flavor == "development"
+            && matches!(
+                (sdk, self.id.as_str(), self.engine.as_str()),
+                (SdkTarget::Device, "dev-device" | PHONE, "core")
+                    | (SdkTarget::Simulator, "dev-sim", "interim")
+            )
+    }
+
     pub fn parse_style_column(&self) -> Result<StyleColumn, StampError> {
         parse_style_column(&self.style_column)
     }
@@ -196,6 +257,26 @@ impl HostTemplate {
             .entries
             .iter()
             .any(|e| e.package_id == "runtime/ibex3")
+    }
+
+    fn has_reader(&self, built_in: bool, package: &str, symbol: &str) -> bool {
+        built_in || self.engine == "interim" || self.supports_surface(package, symbol)
+    }
+
+    pub(crate) fn has_materials(&self) -> bool {
+        self.has_reader(self.materials, "exact/material", "material")
+    }
+
+    pub(crate) fn has_image_reader(&self) -> bool {
+        self.has_reader(self.images, "exact/images", "image")
+    }
+
+    pub(crate) fn has_font_reader(&self) -> bool {
+        self.has_reader(self.custom_fonts, "exact/fonts", "fonts")
+    }
+
+    pub(crate) fn has_vector_reader(&self) -> bool {
+        self.has_reader(self.svg_vectors, "exact/vectors", "svg")
     }
 }
 
@@ -348,8 +429,31 @@ impl HostPackManifest {
         allow_unpinned_host_pack: bool,
         sdk: SdkTarget,
     ) -> Result<VerifiedHost, StampError> {
+        Self::verify_for_launch(
+            host_pack_dir,
+            expected_commit,
+            allow_unpinned_host_pack,
+            sdk,
+            false,
+        )
+    }
+
+    pub(crate) fn verify_for_launch(
+        host_pack_dir: &Path,
+        expected_commit: Option<&str>,
+        allow_unpinned_host_pack: bool,
+        sdk: SdkTarget,
+        phone: bool,
+    ) -> Result<VerifiedHost, StampError> {
         let path = manifest_entry(host_pack_dir, HOST_MANIFEST_REL_PATH)?;
         let mut manifest = Self::load_metadata_only(&path)?;
+        // Never fall back between an ordinary template and one that can take live saves.
+        manifest.hosts.retain(|host| (host.id == PHONE) == phone);
+        check!(
+            !phone || !manifest.hosts.is_empty(),
+            "stamp.invalid-template",
+            "This host pack lacks phone saves. Run exact update or rebuild the device pack."
+        );
         let core = expected_commit.unwrap_or(&manifest.commit);
         let unpinned_host_pack = manifest.commit != core;
         check!(
@@ -441,15 +545,35 @@ impl HostPackManifest {
                 id: id.into(),
                 flavor: "development".into(),
                 engine: engine.into(),
-                style_column: "web".into(),
+                style_column: "ios".into(),
                 bundle_dir: format!("apple/{id}/Hello.app"),
                 executable_name: "Hello".into(),
                 executable_sha256: "0".repeat(64),
                 host_bytes: 0,
                 core_admission_digest: admission,
+                materials: true,
                 scroll_policy: true,
+                split_presenter: true,
                 view_margins: true,
                 system_bars: true,
+                clipboard_writer: true,
+                clipboard_pictures: true,
+                show_picker: true,
+                date_metrics: true,
+                url_results: true,
+                scroll_phase_and_flash: true,
+                list_placement: true,
+                vertical_text: true,
+                vertical_selection: true,
+                gesture_bridge: true,
+                svg_vectors: true,
+                images: true,
+                custom_fonts: true,
+                module_readers: true,
+                module_app_code: true,
+                module_launch: true,
+                plan_readers: true,
+                native_tabs: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

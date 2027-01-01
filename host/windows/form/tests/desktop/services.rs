@@ -2,6 +2,8 @@
 mod actions;
 #[path = "held.rs"]
 mod held;
+#[path = "menu.rs"]
+mod menu;
 #[path = "reflow.rs"]
 mod reflow;
 use super::*;
@@ -63,8 +65,9 @@ impl ITfEditSession_Impl for Input_Impl {
 }
 
 #[test]
-#[ignore = "needs exclusive use of an unlocked Windows desktop with TSF and SendInput"]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_service_write_reaches_contract_without_a_key() {
+    let _desktop = reflow::isolated::enter().unwrap();
     unsafe {
         let contact = include_str!("../../contact.contract");
         let other = contact
@@ -254,159 +257,10 @@ unsafe fn long_markdown(
     Ok(())
 }
 
-unsafe fn settle(field: HWND) -> Result<RECT> {
-    let restored = std::time::Instant::now();
-    let mut info = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as u32,
-        ..Default::default()
-    };
-    loop {
-        GetGUIThreadInfo(GetWindowThreadProcessId(field, None), &mut info)?;
-        if info.hwndCaret == field {
-            return caret(field);
-        }
-        assert!(
-            restored.elapsed().as_secs() < 10,
-            "missing caret after reflow"
-        );
-        paint(field)?;
-    }
-}
-
-unsafe fn check_resize(
-    window: &Window,
-    form: &mut Form,
-    events: &Receiver<Event>,
-    show: impl Fn(&mut Form, Page, Option<Viewport>, bool) -> bool,
-) -> Result<()> {
-    let hwnd = window.hwnd;
-    let initial = Viewport::read(hwnd)?;
-    let mut outer = RECT::default();
-    GetWindowRect(hwnd, &mut outer)?;
-    let widen = |extra| {
-        SetWindowPos(
-            hwnd,
-            None,
-            0,
-            0,
-            outer.right - outer.left + extra,
-            outer.bottom - outer.top,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-    };
-    let resize = || window.handle(hwnd, WM_SIZE, WPARAM(SIZE_RESTORED as usize), LPARAM(0));
-    let next_size = || match events.try_recv() {
-        Ok(Event::Paint(view)) => view,
-        _ => panic!("expected one pending repaint"),
-    };
-    window.activate(0);
-    let name = &window.children().fields[0];
-    let start = caret(name.hwnd)?;
-    let type_char = |ch: char| name.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(0));
-
-    // Hold the engine before dequeueing, then hold the presenter reply.
-    let unrelated = form.stage().unwrap();
-    resize()?;
-    // Mark the inner stroke of the focus ring, outside the text clip.
-    let edge = || held::pixel(name.hwnd, 1, false);
-    let focused = edge();
-    let marker = held::pixel(name.hwnd, 1, true);
-    assert_ne!(focused, marker);
-    type_char('A')?;
-    assert_eq!(edge(), marker, "typing repainted the frame");
-    name.handle(window, WM_PAINT, WPARAM(0), LPARAM(0))?;
-    assert_eq!(edge(), focused);
-    for _ in 0..512 {
-        resize()?;
-    }
-    assert!(next_size() == initial);
-    show(form, unrelated, Some(initial), false);
-    let (pending, displayed) = held::frame(hwnd, form.stage().unwrap(), initial, || {
-        widen(32)?;
-        let first = caret(name.hwnd)?;
-        assert!(first.left > start.left);
-        type_char('B')?;
-        widen(64)?;
-        let second = caret(name.hwnd)?;
-        assert!(second.left > first.left);
-        window.activate(1);
-        caret(window.children().fields[1].hwnd)?;
-        assert_ne!(edge(), focused);
-        window.activate(0);
-        assert_eq!(edge(), focused);
-        assert_eq!(caret(name.hwnd)?, second);
-        Ok(())
-    })?;
-    let latest = Viewport::read(hwnd)?;
-    assert_ne!(latest.pixels, initial.pixels);
-    let second = caret(name.hwnd)?;
-
-    // A stale frame still owes the new viewport a paint.
-    show(form, pending, displayed, true);
-    for expected in ["A", "B"] {
-        let Event::Edit(edit) = events.try_recv().unwrap() else {
-            panic!("redraw overtook edit")
-        };
-        assert_eq!(edit.inserted, expected);
-        form.edit(edit).unwrap();
-    }
-    assert!(next_size() == latest);
-    assert!(events.try_recv().is_err());
-
-    let settle = |form: &mut Form, before: Viewport, view: Viewport, label| {
-        form.resize(view.size()).unwrap();
-        let mut requested = false;
-        for _ in 0..3 {
-            let page = form.stage().unwrap();
-            let echoed = page.labels.iter().any(|l| l.text == label);
-            let current = form.size() == view.size();
-            let target = if current { view } else { before };
-            assert_eq!(form.size(), target.size());
-            let stale = show(form, page, Some(target), current && !requested);
-            requested |= current;
-            if !stale {
-                assert!(requested);
-                assert!(echoed);
-                UpdateWindow(name.hwnd).ok()?;
-                return caret(name.hwnd);
-            }
-        }
-        panic!("resize never settled");
-    };
-    assert_eq!(settle(form, initial, latest, "AB")?, second);
-    assert_eq!(name.store().selection(), 2..2);
-    assert!(events.try_recv().is_err());
-    assert_eq!(name.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
-    let Event::Edit(undo) = events.try_recv().unwrap() else {
-        panic!("missing undo")
-    };
-    assert_eq!(undo.replaced, 0..2);
-    form.edit(undo).unwrap();
-    widen(0)?;
-    assert!(next_size() == initial);
-    assert_eq!(settle(form, latest, initial, "Name preview")?, start);
-    assert_eq!(name.store().selection(), 0..0);
-    let old_scale = Viewport {
-        dpi: initial.dpi + 24,
-        ..initial
-    };
-    let (stale, displayed) = held::frame(hwnd, form.stage().unwrap(), old_scale, || Ok(()))?;
-    show(form, stale, displayed, false);
-    assert!(next_size() == initial);
-    // The window returns to the original size while the reply is in flight.
-    let (mut skipped, displayed) = held::frame(hwnd, form.stage().unwrap(), initial, || widen(32))?;
-    widen(0)?;
-    let area = name.area.get();
-    skipped.fields[0].area.x += 5;
-    show(form, skipped, displayed, true);
-    assert_eq!(
-        name.area.get(),
-        area,
-        "installed a field from an unseen frame"
-    );
-    assert!(next_size() == initial);
-    held::typing(window, form, events, initial, show)
-}
+#[path = "resize.rs"]
+mod resize;
+use resize::check_resize;
+use resize::settle;
 
 #[cfg(feature = "gpu-fields")]
 unsafe fn paint_hidden(window: &Window) -> Result<()> {
@@ -451,6 +305,7 @@ enum Trial<'a> {
     Submit,
     Search,
     ReadOnly,
+    FieldMenu,
     Contrast,
     #[cfg(feature = "markdown")]
     Markdown(unsafe fn(&Window) -> Result<()>),
@@ -458,6 +313,8 @@ enum Trial<'a> {
     Save(&'a std::path::Path),
     #[cfg(feature = "gpu-fields")]
     Recovery,
+    #[cfg(feature = "apps")]
+    Menu,
     TextSize,
     Scroll,
     Spelling,
@@ -509,6 +366,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
             content_height: page.content_height,
             fields: page.fields,
             buttons: page.buttons,
+            #[cfg(feature = "apps")]
+            menu: page.menu,
             revision: page.revision,
             view,
             requested,
@@ -529,6 +388,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         Trial::Save(path) => {
             return actions::check_save(&window, &events, &mut form, saves.unwrap(), path)
         }
+        #[cfg(feature = "apps")]
+        Trial::Menu => return actions::check_menu(&window, &mut form, &events, reply),
         Trial::Spelling => return reflow::check_spelling(&window, &events),
         Trial::Scroll => return reflow::check_scroll(&window, &mut form, &events, reply),
         #[cfg(feature = "gpu-fields")]
@@ -542,6 +403,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         #[cfg(feature = "markdown")]
         Trial::Markdown(check) => return check(&window),
         Trial::ReadOnly => return reflow::check_read_only(&window, &events),
+        Trial::FieldMenu => return menu::check(&window, &events),
         Trial::Reflow => return reflow::check(&window, &mut form, events),
         Trial::Services(scopes) => scopes,
     };
@@ -657,7 +519,9 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     };
     // Re-enter the host while a menu is tracking a selected range.
     let disabled = |menu, id| GetMenuState(menu, id, MF_BYCOMMAND) & MF_GRAYED.0 != 0;
+    window.can_paste.set(true);
     note.menu_with(&window, LPARAM(-1), |menu, at| {
+        assert!(!disabled(menu, WM_PASTE));
         assert!(!disabled(menu, WM_CUT));
         assert!(!disabled(menu, WM_COPY));
         assert!(!disabled(menu, WM_CLEAR));
@@ -698,8 +562,9 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         next_edit().is_none(),
         "delete crossed a change of selection"
     );
+    window.can_paste.set(false);
     note.menu_with(&window, screen(4), |menu, _| {
-        for command in [WM_CUT, WM_COPY, WM_CLEAR] {
+        for command in [WM_CUT, WM_COPY, WM_CLEAR, WM_PASTE] {
             assert!(disabled(menu, command));
         }
         assert_eq!(
@@ -794,8 +659,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     assert!(next_edit().is_none());
     form.edit(edit).unwrap();
 
-    // Fill the last slot after a refusal. A rejected paste must not
-    // consume even a prefix, advance the revision or change selection.
+    // A paste can fill the last unit. A pair alone cannot.
     for (index, limit, used) in [(0, 48, 0), (1, 64, 1)] {
         window.activate(index);
         let field = &fields[index];
@@ -806,8 +670,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         let filled = next_edit().unwrap();
         let revision = filled.revision;
         form.edit(filled).unwrap();
-        field.transfer_with(&window, WM_PASTE, |_| Ok(Some("a🦊".into())))?;
-        assert!(next_edit().is_none(), "oversized paste reached Contract");
+        field.transfer_with(&window, WM_PASTE, |_| Ok(Some("🦊a".into())))?;
+        assert!(next_edit().is_none(), "a paste skipped a character");
         let type_text = |text: &str| -> Result<()> {
             for unit in text.encode_utf16() {
                 window.handle(field.hwnd, WM_CHAR, WPARAM(unit as usize), LPARAM(0))?;
@@ -817,8 +681,12 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         type_text("🦊")?;
         unicode(field.hwnd, '🦊' as usize, 1)?;
         assert!(next_edit().is_none(), "partial surrogate reached Contract");
-        unicode(field.hwnd, 'Z' as usize, u16::MAX as isize)?;
-        let last = next_edit().expect("held key should fill the last available unit");
+        if index == 0 {
+            field.transfer_with(&window, WM_PASTE, |_| Ok(Some("Z🦊".into())))?;
+        } else {
+            unicode(field.hwnd, 'Z' as usize, u16::MAX as isize)?;
+        }
+        let last = next_edit().expect("paste or held key should fill the last available unit");
         type_text("Q")?;
         assert_eq!(last.inserted, "Z");
         assert_eq!(last.replaced, limit - 1..limit - 1);
@@ -839,6 +707,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
             content_height: page.content_height,
             fields: page.fields,
             buttons: page.buttons,
+            #[cfg(feature = "apps")]
+            menu: page.menu,
             revision: displayed,
             view: Some(view),
             requested: false,

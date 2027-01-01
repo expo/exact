@@ -115,12 +115,8 @@ impl Collections {
                 expression(expr)?;
             }
         }
-        let bindings = component
-            .states
-            .iter()
-            .chain(&component.derives)
-            .chain(&component.provides);
-        for expr in bindings
+        for expr in component
+            .bindings()
             .map(|b| &b.expr)
             .chain(component.requires.iter().map(|r| &r.expr))
         {
@@ -173,7 +169,7 @@ fn statements(
             }
             Stmt::Assign { expr, .. } => expression(expr)?,
             Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-                for expr in args {
+                for expr in args.iter().chain(stmt.send_key()) {
                     expression(expr)?;
                 }
             }

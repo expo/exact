@@ -256,7 +256,7 @@ component App:
             .unwrap()
             .unwrap();
         scene.apply(&frame.scene).unwrap();
-        let nav = Navigation::read(&scene, &display, None);
+        let nav = Navigation::read(&scene, &display, Default::default());
         let [binding] = bindings.as_slice() else {
             panic!("expected the retained deck")
         };
@@ -337,19 +337,20 @@ fn seeded_canvas_field_events_follow_the_current_edit() {
         ..field
     };
     for action in [
-        Action::Editor(stale, 1, true),
-        Action::FieldKey(field, "wrong".into()),
-        Action::Editor(field, 2, true),
-        Action::Editor(field, 2, true),
-        Action::Editor(field, 1, true),
-        Action::Editor(field, 1, false),
-        Action::FieldKey(field, "A".into()),
-        Action::Hover(button, true),
-        Action::Hover(button, false),
-        Action::Editor(field, 2, false),
-        Action::FieldKey(field, "late".into()),
+        Action::Editor(stale, 1, true, None),
+        Action::FieldKey(field, "wrong".into(), 0),
+        Action::Editor(field, 2, true, None),
+        Action::Editor(field, 2, true, None),
+        Action::Editor(field, 1, true, None),
+        Action::Editor(field, 1, false, None),
+        Action::FieldKey(field, "A".into(), 0),
+        Action::Hover(button, Some([0.; 4]), None),
+        Action::Hover(button, None, None),
+        Action::Editor(field, 2, false, None),
+        Action::FieldKey(field, "late".into(), 0),
     ] {
-        edit.apply(&mut engine, &display, action).unwrap();
+        let said = |_: &TerminalCompanion, _| String::new();
+        edit.apply(&mut engine, &display, said, action).unwrap();
     }
     publish(&mut engine, &mut display, &mut scene);
     assert_eq!(crate::paint::label(&scene, trace.node), "inA+-out");
@@ -493,7 +494,9 @@ fn seeded_canvas_requests_a_new_session_only_on_bare_reload() {
 }
 
 fn mounted(engine: CoreDrawing) -> (Session<Motion>, std::thread::JoinHandle<()>) {
-    let (queries, thread) = crate::live::Queries::start(PathBuf::new()).unwrap();
+    let (queries, thread) =
+        crate::live::Queries::start(PathBuf::new(), Box::new(exact_engine_carrier::Nothing))
+            .unwrap();
     let mut app: Session<Motion> = Session {
         #[cfg(all(
             feature = "signed-live",
@@ -530,6 +533,8 @@ fn mounted(engine: CoreDrawing) -> (Session<Motion>, std::thread::JoinHandle<()>
         scene: Default::default(),
         display: Default::default(),
         nav: Default::default(),
+        menus: Default::default(),
+        asked: None,
         fields: Default::default(),
         typed: Default::default(),
         scroll: Default::default(),
@@ -567,11 +572,11 @@ fn seeded_canvas_reports_the_displayed_image_and_reflows_once() {
     let mut cache = raster::Cache::new(inputs, mpsc::channel().0);
     for frame in 0..2 {
         let surface = app.surface();
-        let rows = &surface.media.unwrap().0;
+        let rows = &surface.media.unwrap().images;
         let (photos, sizes) = cache.resolve(app.provider(), &app.scene, rows, 16.);
         assert!(photos.contains_key(&logo));
         assert_eq!((sizes[0].width, sizes[0].height), (320., 120.));
-        let results = cache.outcomes(&app.scene, rows, &Default::default());
+        let results = cache.outcomes(&app.scene, rows, &Default::default(), 16.);
         assert_eq!(results.len(), usize::from(frame == 0));
         let painted = crate::paint::paint(&surface.view);
         app.hold();
@@ -920,7 +925,7 @@ fn seeded_canvas_accepts_a_timetable_label_but_keeps_the_query_fixed() {
         assert_ne!(source, candidate);
         std::fs::write(dir.path().join("app.contract"), candidate).unwrap();
         let after = PlanRef::new(compile_plan(dir.path()).unwrap());
-        Edit::prepare::<{ u32::MAX }>(before.clone(), after, api::delivery::live_links())
+        Edit::prepare::<{ u32::MAX }>(before.clone(), after, api::delivery::live_links(false))
     };
     let next = source.replace("An update is ready", "Update available");
     prepare(&next).unwrap();
@@ -1040,6 +1045,84 @@ fn seeded_scheme_retires_the_light_canvas_before_a_dark_reply() {
 }
 
 #[test]
+fn seeded_a_mode_redraws_the_canvas_that_inherits_it_and_keeps_a_swatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = "forma modes
+
+axes
+  tone = plain | warm
+
+theme
+  ink = light-dark(#ff0000, #0000ff)
+    when tone=warm: light-dark(#ffff00, #00ffff)
+";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let source = r##"component App:
+  action warm:
+    setMode("tone", "warm")
+  action plain:
+    setMode("tone", "plain")
+  action night:
+    setScheme("dark")
+  action day:
+    setScheme("light")
+  action system:
+    setScheme("system")
+  view:
+    column color="ink":
+      button "Warm" id="warm" press=warm
+      button "Plain" id="plain" press=plain
+      button "Night" id="night" press=night
+      button "Day" id="day" press=day
+      button "System" id="system" press=system
+      canvas surface=chart(1) width=160 height=90
+      column -exact-mode="tone=plain" color-scheme="light" color="ink":
+        canvas surface=chart(2) width=161 height=90
+"##;
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, source).unwrap();
+    let mut engine = drawing_plan(contract::compile_path(&app).unwrap());
+    let mut display = TerminalCompanion::default();
+    publish(
+        &mut engine,
+        &mut display,
+        &mut exact_scene::Snapshot::default(),
+    );
+    let mut inks = HashMap::new();
+    let mut paint = |engine: &mut CoreDrawing| {
+        engine.draw_queue_room(2);
+        for request in engine.take_draws().unwrap() {
+            let ink = request.environment.current_color.unwrap();
+            inks.insert(request.content.width as u32, ink);
+        }
+        [inks[&160], inks[&161]]
+    };
+    let [red, blue] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+    let [yellow, cyan] = [[255, 255, 0, 255], [0, 255, 255, 255]];
+    assert_eq!(paint(&mut engine), [red, red]);
+    // The desktop is light until the app has gone back to it, and dark from then on.
+    for (id, system_dark, inherited) in [
+        ("warm", false, yellow),
+        ("night", false, cyan),
+        ("plain", false, blue),
+        ("day", false, red),
+        ("warm", false, yellow),
+        ("system", true, cyan),
+    ] {
+        let node = named(&display, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        run_turns(&mut engine).unwrap();
+        let system = appearance::System {
+            dark: system_dark,
+            ..Default::default()
+        };
+        let palette = appearance::resolve(engine.app_scheme(), system);
+        engine.set_platform_dark(palette.dark).unwrap();
+        assert_eq!(paint(&mut engine), [inherited, red], "{id}");
+    }
+}
+
+#[test]
 fn seeded_local_scheme_invalidates_the_descendant_drawing_without_moving_it() {
     let mut engine = drawing(
         r##"component App:
@@ -1110,3 +1193,303 @@ fn seeded_local_accent_selects_the_drawing_ink_in_its_nearest_scheme() {
     let request = engine.take_draws().unwrap().pop().unwrap();
     assert_eq!(request.environment.current_color, Some([169, 45, 33, 255]));
 }
+
+/// Without an accent of the app, a drawing in `AccentColor` has the desktop's. The ink on the
+/// design's own accent does not follow the desktop.
+#[test]
+fn seeded_a_drawing_takes_the_accent_of_the_desktop_unless_the_design_has_one() {
+    for (theme, colour, inks) in [
+        (
+            "",
+            "AccentColor",
+            Some([[255, 204, 0, 255], [145, 65, 172, 255]]),
+        ),
+        (
+            "theme:\n  AccentColor = \"#0055cc\"\n\n",
+            "AccentColorText",
+            None,
+        ),
+    ] {
+        let mut engine = drawing(&format!(
+            r##"{theme}component App:
+  view:
+    column:
+      canvas surface=chart(1) color="{colour}" width=160 height=90
+"##
+        ));
+        publish(
+            &mut engine,
+            &mut TerminalCompanion::default(),
+            &mut exact_scene::Snapshot::default(),
+        );
+        let mut ink = |accent| {
+            engine.set_platform_appearance(false, accent).unwrap();
+            engine.draw_queue_room(1);
+            let request = engine.take_draws().unwrap().pop();
+            request.map(|request| request.environment.current_color.unwrap())
+        };
+        let plain = ink(None).unwrap();
+        let picked = [0xffcc00ff, 0x9141acff].map(|accent| ink(Some(accent)));
+        match inks {
+            Some(inks) => assert_eq!(picked, inks.map(Some)),
+            None => assert!(picked.into_iter().flatten().all(|ink| ink == plain)),
+        }
+    }
+}
+
+#[test]
+fn seeded_canvas_button_receives_the_release() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state n = 0
+  action pick(e: MouseEvent):
+    n = e.detail
+  view:
+    column:
+      button "Press" press=pick id="button"
+      text `${n}` id="count"
+      if n > 5:
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let first = crate::paint::paint(&app.surface().view);
+    app.hold();
+    app.present(first, &[]).unwrap();
+    let node = named(&app.display, "button");
+    let t = Target {
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+        visit: 1,
+    };
+    app.input(Action::Click(
+        t,
+        crate::Held::default().release([10., 12.], Some([2., 4.]), 2),
+    ))
+    .unwrap();
+    app.picture(0.).unwrap();
+    assert_eq!(
+        crate::paint::label(&app.scene, named(&app.display, "count")),
+        "2"
+    );
+    drop(app);
+    thread.join().unwrap();
+}
+
+#[test]
+fn seeded_canvas_app_hears_the_size_of_a_box() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state size = ""
+  action sized(w: number, h: number):
+    size = `${w} by ${h}`
+  view:
+    column:
+      column id="box" width=40 height=20 padding=2 box-sizing="border-box" resize=sized
+      text size id="size"
+      if size == "none":
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let first = crate::paint::paint(&app.surface().view);
+    app.hold();
+    app.present(first, &[]).unwrap();
+    let node = named(&app.display, "box");
+    let target = Target {
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+        visit: 1,
+    };
+    app.input(Action::Resize(target)).unwrap();
+    app.picture(0.).unwrap();
+    assert_eq!(
+        crate::paint::label(&app.scene, named(&app.display, "size")),
+        "36 by 16"
+    );
+    drop(app);
+    thread.join().unwrap();
+}
+
+/// The second box hears its size when the frame with that size is on screen.
+#[test]
+fn seeded_canvas_app_reports_a_size_after_the_frame_that_shows_it() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state log = ""
+  state tall = false
+  action grow(w: number, h: number):
+    tall = true
+  action sized(w: number, h: number):
+    log = `${log} ${h}`
+  view:
+    column:
+      column height=10 flex-shrink=0 resize=grow
+      column height=(tall ? 50 : 20) flex-shrink=0 resize=sized
+      text log id="log"
+      if log == "none":
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let mut sizes = worker::sizes::Sizes::default();
+    let mut logs = Vec::new();
+    for _ in 0..4 {
+        let painted = crate::paint::paint(&app.surface().view);
+        app.hold();
+        app.present(painted, &[]).unwrap();
+        sizes.report(&mut app, 1).unwrap();
+        app.picture(0.).unwrap();
+        logs.push(crate::paint::label(&app.scene, named(&app.display, "log")));
+    }
+    assert_eq!(logs, ["", " 50", " 50", " 50"]);
+    drop(app);
+    thread.join().unwrap();
+}
+
+const FEED: &str = r#"component App:
+  state pages = 0
+  state log = ""
+  state shown = false
+  action more(e: IntersectionObserverEntry):
+    shown = e.isIntersecting
+    if e.isIntersecting:
+      pages = pages + 1
+  action say(name: string, value: string):
+    log = log + name + value + ";"
+  view:
+    column width=300:
+      scroll height=100:
+        column:
+          view height=400 flex-shrink=0
+          column height=20 flex-shrink=0 intersect=more:
+            text "Next page"
+      text `Pages ${pages} ${shown ? "in" : "out"}`
+      input id="search" aria-label="Search" input=say("input ") change=say("change ")
+      text log id="log"
+      if pages > 5:
+        canvas surface=chart(1) width=140 height=80
+"#;
+
+/// Run the window of an app whose `chart` canvas `data` draws. Its pixels stay clear.
+#[cfg(feature = "context-menus")]
+fn show_window(
+    name: String,
+    plan: exact_plan::Plan,
+    data: impl DrawingSource + Send + 'static,
+) -> Result<(), String> {
+    let ready = Ready {
+        images: api::Images::default(),
+        entry: LaunchUrl::default(),
+        dev: false,
+        name,
+        plan,
+        hint_delays: Default::default(),
+        file: PathBuf::new(),
+        drawers: vec![("chart".into(), 1)],
+        providers: Default::default(),
+        pages: Default::default(),
+        #[cfg(feature = "activity-queries")]
+        placements: None,
+        #[cfg(feature = "drawing-activities")]
+        installed: None,
+        #[cfg(feature = "drawing-activities")]
+        commands: None,
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        witness: None,
+        #[cfg(all(
+            feature = "signed-live",
+            feature = "signed-network",
+            feature = "vulkan-canvas"
+        ))]
+        active: None,
+    };
+    let hosts = Hosts::<Motion> {
+        projector: None,
+        artwork: None,
+    };
+    let clear = |[width, height]: [u32; 2]| -> Result<Render, String> {
+        let rgba = vec![0; (width * height * 4) as usize];
+        Ok(Box::new(move |_| {
+            Ok(api::Raster {
+                width,
+                height,
+                rgba: rgba.clone(),
+            })
+        }))
+    };
+    let painter = move || -> Result<Factory, String> { Ok(Box::new(clear)) };
+    present(ready, data, 1.0.into(), painter, hosts).map(|exit| assert_eq!(exit, Exit::Closed))
+}
+
+/// The window of an app with a drawer.
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_canvas_window_tells_an_element_that_it_scrolled_into_view() {
+    use crate::desktop::layers::tests::{alone, labelled, Hand};
+    let plan = contract::compile(FEED).unwrap();
+    alone(
+        "canvas::tests::seeded_canvas_window_tells_an_element_that_it_scrolled_into_view",
+        async {
+            let hand = Hand::opened("Pages 0 out").await;
+            let next = labelled(hand.0.upcast_ref(), "Next page").unwrap();
+            let port = next.ancestor(gtk4::ScrolledWindow::static_type());
+            let axis = port.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+            let axis = axis.vadjustment();
+            axis.set_value(200.);
+            axis.set_value(320.);
+            hand.shows("Pages 1 in").await;
+            axis.set_value(315.);
+            axis.set_value(0.);
+            // The element hears of what a frame shows, so one frame has to show the page without it.
+            hand.shows("Pages 1 out").await;
+            axis.set_value(320.);
+            hand.shows("Pages 2 in").await;
+            hand.0.close();
+        },
+        |name| show_window(name, plan, ()),
+    );
+}
+
+#[test]
+fn seeded_canvas_field_tells_of_a_change_when_the_focus_leaves() {
+    let (mut app, thread) = mounted(drawing(FEED));
+    let show = |app: &mut Session<Motion>| {
+        let painted = crate::paint::paint(&app.surface().view);
+        app.hold();
+        app.present(painted, &[]).unwrap();
+        app.picture(0.).unwrap();
+        crate::paint::label(&app.scene, named(&app.display, "log"))
+    };
+    let node = named(&app.display, "search");
+    let field = Target {
+        visit: 1,
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+    };
+    let mut serial = 0;
+    let mut edits = |app: &mut Session<Motion>, texts: &[&str]| {
+        serial += 1;
+        app.input(Action::Editor(field, serial, true, None))
+            .unwrap();
+        for text in texts {
+            app.input(Action::Edit(field, serial, (*text).into()))
+                .unwrap();
+        }
+        app.input(Action::Editor(field, serial, false, None))
+            .unwrap();
+        show(app)
+    };
+    let first = "input a;input ab;change ab;";
+    assert_eq!(edits(&mut app, &["a", "ab"]), first);
+    assert_eq!(edits(&mut app, &[]), first);
+    // As on the web, a text that is back where it was is no change.
+    let back = format!("{first}input a;input ab;");
+    assert_eq!(edits(&mut app, &["a", "ab"]), back);
+    drop(app);
+    thread.join().unwrap();
+}
+
+#[path = "canvas_menus.rs"]
+mod menus;
+#[cfg(all(feature = "context-menus", feature = "field-decorations"))]
+#[path = "canvas_ranges.rs"]
+mod ranges;

@@ -8,9 +8,10 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
         toolchain: &revision,
         previous: options.previous.as_deref(),
         app_source_maps: options.app_source_maps,
+        surfaces: Some(exact_cli::web_surfaces::compile),
     };
     let recording = Some(&recording);
-    Ok(if let Some(embed) = &options.embed {
+    let mut envelope = if let Some(embed) = &options.embed {
         web::build_recorded_embed(&options.build, embed, recording)
     } else if options.agent_manifest {
         web::build_recorded_with_agent_manifest(&options.build, recording)
@@ -26,7 +27,9 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
             web::Measure::RawOnly
         };
         publish(&options.build, recording, measure)
-    })
+    };
+    web::report_largest_page(&mut envelope, &options.build.out);
+    Ok(envelope)
 }
 
 pub fn main() {
@@ -100,6 +103,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
                     return Err(format!("{flag} is repeated"));
                 }
             }
+            "--release" => return Err("A build without --dev is already a release build".into()),
             _ => return Err(format!("Unexpected argument {flag}")),
         }
     }

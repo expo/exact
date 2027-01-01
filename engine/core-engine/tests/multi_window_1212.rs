@@ -12,6 +12,13 @@ use exact_plan::Plan;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+// The Android canvas host refuses the question that a dirty editor asks.
+#[cfg(all(exact_confirm_leave, not(exact_android_canvas)))]
+mod departure;
+mod guards;
+mod restore;
+mod visit_visible;
+
 struct FixedPlatform;
 impl StyledPlatform for FixedPlatform {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
@@ -120,6 +127,10 @@ component App:
     take_and_ack(&mut first);
     assert_eq!(text(&mut first), "Key");
 
+    let report = |window: &mut CoreEngine, focused, hidden, kept, count| {
+        let verdict = window.set_window_page(focused, hidden, kept, count);
+        assert_eq!(verdict, Verdict::Accepted);
+    };
     // A page without the field never subscribes, even with a live exactPage row.
     let unread = app(&SOURCE
         .replace("hasFocus: bool, ", "")
@@ -128,7 +139,7 @@ component App:
     idle.open("/").unwrap();
     take_and_ack(&mut idle);
     assert_eq!(idle.set_window_focus(false), Verdict::Accepted);
-    assert_eq!(idle.set_window_page(false, true, 2), Verdict::Accepted);
+    report(&mut idle, false, true, true, 2);
     assert!(idle.take_revision().unwrap().is_none());
     assert_eq!(text(&mut idle), "Key");
 
@@ -142,26 +153,26 @@ component App:
     text(`${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}`, testId="state")
 "#);
     let mut window = CoreEngine::new(observed.plan(), 4, host(600.0)).unwrap();
-    assert_eq!(window.set_window_page(true, true, 0), Verdict::Accepted);
+    report(&mut window, true, false, true, 0);
     window.open("/").unwrap();
     take_and_ack(&mut window);
     assert_eq!(text(&mut window), "hidden kept 0 idle");
-    for (kept, count, expected) in [
-        (false, 1, "visible live 1 key"),
-        (false, 4, "visible live 4 key"),
-        (true, u16::MAX, "hidden kept 65535 idle"),
-        (false, 0, "visible live 0 key"),
+    for (hidden, kept, count, expected) in [
+        (false, false, 1, "visible live 1 key"),
+        (true, false, 4, "hidden live 4 idle"),
+        (false, false, 4, "visible live 4 key"),
+        (true, true, u16::MAX, "hidden kept 65535 idle"),
+        (false, false, 0, "visible live 0 key"),
+        (false, false, 3, "visible live 3 key"),
     ] {
-        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        report(&mut window, true, hidden, kept, count);
         take_and_ack(&mut window);
         assert_eq!(text(&mut window), expected);
-        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        report(&mut window, true, hidden, kept, count);
         assert!(window.take_revision().unwrap().is_none());
     }
 
     // Backgrounding preserves the restore count. A late focus sample must leave it hidden.
-    assert_eq!(window.set_window_page(true, false, 3), Verdict::Accepted);
-    take_and_ack(&mut window);
     for (focused, hidden, expected) in [
         (false, false, "visible live 3 idle"),
         (true, true, "hidden live 3 idle"),
@@ -347,6 +358,50 @@ fn adaptive_split_reprojects_columns_across_min_widths_and_foldable_without_visi
 }
 
 #[test]
+fn fullscreen_keeps_the_split_columns() {
+    check_presented_split("fullscreen", true);
+}
+
+#[test]
+fn inspector_keeps_the_split_columns() {
+    check_presented_split("inspector", true);
+}
+
+#[test]
+fn modal_keeps_the_split_columns_without_an_empty_detail() {
+    check_presented_split("modal", false);
+}
+
+fn check_presented_split(presentation: &str, empty: bool) {
+    let source = SPLIT_AND_WINDOW_APP.replace("modal Compose", &format!("{presentation} Compose"));
+    let source = if !empty {
+        source.replace(" empty=NoFolder", "")
+    } else {
+        source
+    };
+    let plan = contract::compile(&source).expect("compiles");
+    let mut engine = CoreEngine::new(plan, 1, host(1024.)).unwrap();
+    engine.open("/").unwrap();
+    let mut live = exact_scene::Snapshot::default();
+    apply_entries(&mut live, &take_and_ack(&mut engine));
+    let before = sorted_entries(&live);
+    let columns = engine.column_rects();
+    assert_eq!(before.len(), 1 + usize::from(empty));
+    let widths: Vec<_> = columns.iter().map(|c| c.width_px).collect();
+    assert_eq!(widths, if empty { &[240, 784][..] } else { &[1024] });
+    let node = find_node(&mut engine, "open-modal");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_entries(&mut live, &take_and_ack(&mut engine));
+    assert_eq!(columns, engine.column_rects(), "{presentation}");
+    let after = sorted_entries(&live);
+    assert_eq!(after.len(), before.len() + 1, "{presentation}");
+    for entry in before {
+        assert!(after.contains(&entry));
+    }
+}
+
+#[test]
 fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_atomic() {
     let plan = contract::compile(SPLIT_AND_WINDOW_APP).expect("compiles");
     let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
@@ -379,6 +434,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
             url: "/folders/1/notes/2".into(),
             target_id: Some("exact:entity:note:/folders/1/notes/2".into()),
             reuse: true,
+            placement: Default::default(),
             issued_epoch: 0,
         }]
     );
@@ -400,6 +456,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
             url: "/folders/1/notes/2".into(),
             target_id: None,
             reuse: false,
+            placement: Default::default(),
             issued_epoch: 0,
         }]
     );
@@ -419,6 +476,19 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert!(win_b.take_window_intents().is_empty());
 
     // Atomic `Event::DismissModal` removes a 2-level modal stack in ONE turn.
+    let before = sorted_entries(&live_a);
+    let check_columns = |live: &exact_scene::Snapshot| {
+        for entry in &before {
+            assert!(sorted_entries(live).contains(entry));
+            let expected = if entry.column == 0 { 240.0 } else { 784.0 };
+            assert_eq!(live.item(entry.node).unwrap().node.width, expected);
+        }
+    };
+    assert_eq!(before.len(), 2);
+    assert!(before
+        .iter()
+        .any(|entry| entry.column == 1 && entry.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0));
+    check_columns(&live_a);
     let modal_btn = find_node(&mut win_a, "open-modal");
     assert_eq!(
         win_a.post(Event::Press { node: modal_btn }),
@@ -427,6 +497,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert_eq!(win_a.run(), Verdict::Accepted);
     let rev_modal = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_modal);
+    check_columns(&live_a);
     let modal_root = sorted_entries(&live_a)
         .iter()
         .find(|e| e.modal_group != 0)
@@ -440,7 +511,8 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert_eq!(win_a.run(), Verdict::Accepted);
     let rev_deep = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_deep);
-    assert_eq!(sorted_entries(&live_a).len(), 3);
+    assert_eq!(sorted_entries(&live_a).len(), 4);
+    check_columns(&live_a);
     assert_eq!(
         win_a.post(Event::DismissModal {
             modal_root_visit: modal_root
@@ -457,301 +529,8 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
         .collect();
     assert_eq!(real_after.len(), 1);
     assert_eq!(real_after[0].modal_group, 0);
-    // Wide 1024px open split at depth 1 restores the active `empty=NoFolder` placeholder entry.
-    let placeholders: Vec<_> = after
-        .iter()
-        .filter(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0)
-        .collect();
-    assert_eq!(placeholders.len(), 1);
-    assert_eq!(placeholders[0].column, 1);
-    assert_ne!(placeholders[0].node, 0);
-}
-
-const GUARDED_MULTI_WINDOW_APP: &str = r#"
-type Item = {
-  title: string,
-}
-
-source loadItem() -> Item:
-  url "https://notes.example/item"
-
-routes nav:
-  home "/" Home:
-    secret "/secret" Secret window=reuse:
-      when signedIn else redirect login
-  login "/login" Login
-  notfound NotFound
-
-component App:
-  state signedIn = true
-  resource item = loadItem() as shape Item else empty()
-  action signOut:
-    signedIn = false
-    nav = reset(nav, "/login")
-  action openSecretWindow:
-    openWindow(path("secret"))
-  provide:
-    signOut = signOut
-    openSecretWindow = openSecretWindow
-    title = item.title
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      outlet
-
-component Home:
-  inject:
-    signOut: action
-    openSecretWindow: action
-  view:
-    column:
-      text "Home"
-      button press=signOut testId="sign-out":
-        text "Sign Out"
-      button press=openSecretWindow testId="open-secret":
-        text "Open Secret"
-
-component Secret:
-  inject:
-    title: string
-  view:
-    text `Secret ${title}`
-
-component Login:
-  view:
-    text "Login"
-
-component NotFound:
-  props:
-    url: string
-  view:
-    text url
-"#;
-
-#[test]
-fn cross_window_auth_fence_rotates_replies_resets_siblings_without_deadlock_and_fences_snapshots() {
-    let plan = contract::compile(GUARDED_MULTI_WINDOW_APP).expect("compiles");
-    let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
-
-    let mut win_a = CoreEngine::new(app.plan(), 10, host(900.0)).expect("win_a");
-    win_a.attach_app(app.clone(), true, || {});
-    win_a.open("/").expect("open A");
-    let _ = take_and_ack(&mut win_a);
-
-    let wakes_b = Arc::new(AtomicUsize::new(0));
-    let wakes_b_cb = wakes_b.clone();
-    let app_reentrant = app.clone();
-
-    let mut win_b = CoreEngine::new(app.plan(), 20, host(900.0)).expect("win_b");
-    // W1 deadlock check: waker re-enters ExactApp during broadcast (collect-unlock-wake MUST not deadlock).
-    win_b.attach_app(app.clone(), false, move || {
-        let _ = app_reentrant.auth_epoch();
-        let _ = app_reentrant.find_window_by_target("exact:entity:secret:/secret");
-        wakes_b_cb.fetch_add(1, Ordering::SeqCst);
-    });
-    win_b.open("/secret").expect("open B on guarded secret");
-    let rev_b_before = take_and_ack(&mut win_b);
-    let b_ids_before: Vec<u64> = rev_b_before.entries.iter().map(|e| e.visit).collect();
-
-    // Capture a live pre-fence HTTP capability on Window B AND a pre-fence NavSnapshot.
-    let pre_fence_work = win_b.take_work();
-    assert_eq!(pre_fence_work.len(), 1);
-    let stale_cap = pre_fence_work[0].capability.clone();
-    let pre_fence_snap = win_b
-        .export_nav_snapshot()
-        .expect("export pre-fence snapshot");
-
-    // Sign out in Window A via `reset(nav, "/login")` -> bumps auth_epoch and wakes Window B.
-    let sign_out = find_node(&mut win_a, "sign-out");
-    assert_eq!(win_a.post(Event::Press { node: sign_out }), Verdict::Queued);
-    assert_eq!(win_a.run(), Verdict::Accepted);
-    assert_eq!(app.auth_epoch(), 1);
-    assert_eq!(wakes_b.load(Ordering::SeqCst), 1);
-
-    // W1: Delivering pre-fence HTTP reply to Window B MUST fail with StaleGeneration
-    // AND sync_auth_fence resets Window B to `/login` with strictly disjoint VisitIds!
-    let deliver_verdict = win_b.deliver(
-        &stale_cap,
-        Reply::Response {
-            status: 200,
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: br#"{"title":"Leaked"}"#.to_vec(),
-        },
-    );
-    assert_eq!(deliver_verdict, Verdict::StaleGeneration);
-    assert_eq!(win_b.url(), "/login");
-    let rev_b_after = take_and_ack(&mut win_b);
-    let b_ids_after: Vec<u64> = rev_b_after.entries.iter().map(|e| e.visit).collect();
-    assert!(b_ids_after.iter().all(|id| !b_ids_before.contains(id)));
-
-    // Secondary guarded Window B also receives internal WindowIntent::Close { force: true }.
-    assert_eq!(
-        win_b.take_window_intents(),
-        vec![WindowIntent::Close {
-            force: true,
-            issued_epoch: 1,
-        }]
-    );
-
-    // W1: Restoring the pre-fence NavSnapshot (stale auth_epoch == 0) MUST be refused!
-    assert!(win_b.restore_nav_snapshot(&pre_fence_snap).is_err());
-    assert_eq!(win_b.url(), "/login");
-
-    // W1: Corrupted NavSnapshot (matching epoch, corrupted entry.id >= next) MUST be refused!
-    let mut bad = NavSnapshot::decode(&pre_fence_snap).unwrap();
-    bad.auth_epoch = 1;
-    bad.router.next = 0;
-    assert!(win_b.restore_nav_snapshot(&bad.encode().unwrap()).is_err());
-
-    // Valid snapshot exported at current epoch restores cleanly.
-    let fresh_snap = win_a.export_nav_snapshot().expect("export post-fence snap");
-    let mut win_c = CoreEngine::new(app.plan(), 30, host(900.0)).expect("win_c");
-    win_c.attach_app(app.clone(), true, || {});
-    win_c.open("/").expect("open C");
-    win_c
-        .restore_nav_snapshot(&fresh_snap)
-        .expect("fresh valid snapshot restores");
-    assert_eq!(win_c.url(), "/login");
-}
-
-#[test]
-fn settled_guards_hold_suppress_visit_fetches_and_evaluate_after_derives_and_replies_1212_001() {
-    let src = r#"
-type Session = {
-  signedIn: bool,
-}
-
-type SecretDoc = {
-  body: string,
-}
-
-source getSession() -> Session:
-  url "https://notes.example/session"
-
-source loadSecret() -> SecretDoc:
-  url "https://notes.example/secret-doc"
-
-routes nav pending=AuthSplash:
-  home "/" Home:
-    secret "/secret" Secret:
-      when canEnter else redirect login
-      child "/secret/child" Child
-  login "/login" Login
-  notfound NotFound
-
-component App:
-  state forceOut = false
-  resource session = getSession() as shape Session else empty()
-  derive canEnter = session.signedIn && !forceOut
-  action kickOut:
-    forceOut = true
-  provide:
-    kickOut = kickOut
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      outlet
-
-component AuthSplash:
-  view:
-    text "Checking session..." testId="pending-splash"
-
-component Home:
-  view:
-    text "Home"
-
-component Secret:
-  resource doc = loadSecret() as shape SecretDoc else empty()
-  inject:
-    kickOut: action
-  view:
-    column:
-      text doc.body testId="secret-body"
-      button press=kickOut testId="kick-out":
-        text "Kick"
-
-component Child:
-  view:
-    text "Secret Child" testId="secret-child"
-
-component Login:
-  view:
-    text "Login" testId="login-screen"
-
-component NotFound:
-  props:
-    url: string
-  view:
-    text url
-"#;
-    let plan = contract::compile(src).expect("settled guard app compiles");
-    let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
-    let mut engine = CoreEngine::new(app.plan(), 1, host(800.0)).expect("engine");
-    engine.attach_app(app.clone(), true, || {});
-
-    // 1. Cold open to `/secret/child` (inherits parent guard from `secret`!):
-    //    `session` is unsettled -> MUST enter `Hold` (URL stays `/secret/child`,
-    //    `pending-splash` renders, and ONLY `getSession` is called — 0 `loadSecret` calls!).
-    let url = engine.open("/secret/child").expect("cold open");
-    assert_eq!(url, "/secret/child", "Hold must not mutate Router URL");
-    let _hold_rev = take_and_ack(&mut engine);
-    // Pending splash is mounted; secret child is NOT mounted during Hold!
-    let _splash = find_node(&mut engine, "pending-splash");
-    assert!(matches!(
-        engine.sync(Question::Find {
-            test_id: "secret-child".into()
-        }),
-        Ok(Answered::Node(None))
-    ));
-    let work = engine.take_work();
-    assert_eq!(
-        work.len(),
-        1,
-        "only R(guard) getSession may fire during Hold"
-    );
-    assert!(work[0].url.contains("/session"), "got {}", work[0].url);
-
-    // 2. Deliver `getSession -> { signedIn: true }`:
-    //    Guard evaluates AFTER reply + derive `canEnter`, flips Hold -> Allow in place
-    //    (same URL, mounts `secret-child`, and now fires `loadSecret`!).
-    let cap = work[0].capability.clone();
-    let deliver_ok = engine.deliver(
-        &cap,
-        Reply::Response {
-            status: 200,
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: br#"{"signedIn":true}"#.to_vec(),
-        },
-    );
-    assert_eq!(deliver_ok, Verdict::Accepted);
-    assert_eq!(engine.url(), "/secret/child");
-    let _ = take_and_ack(&mut engine);
-    let _child = find_node(&mut engine, "secret-child");
-    let after_work = engine.take_work();
-    assert!(
-        after_work.iter().any(|w| w.url.contains("/secret-doc")),
-        "visit-owned resource fires once guard settles Allow: {after_work:?}"
-    );
-
-    // 3. Open a fresh session on `/secret` and settle `getSession -> { signedIn: false }`:
-    //    Hold -> Redirect replaces/opens `/login` cleanly!
-    let mut denied = CoreEngine::new(app.plan(), 2, host(800.0)).expect("denied");
-    denied.attach_app(app.clone(), true, || {});
-    assert_eq!(denied.open("/secret").unwrap(), "/secret");
-    let _ = take_and_ack(&mut denied);
-    let dwork = denied.take_work();
-    assert_eq!(dwork.len(), 1);
-    assert!(dwork[0].url.contains("/session"));
-    assert_eq!(
-        denied.deliver(
-            &dwork[0].capability,
-            Reply::Response {
-                status: 200,
-                headers: vec![("content-type".into(), "application/json".into())],
-                body: br#"{"signedIn":false}"#.to_vec(),
-            },
-        ),
-        Verdict::Accepted
-    );
-    assert_eq!(denied.url(), "/login");
+    assert_eq!(after.len(), 2);
+    check_columns(&live_a);
 }
 
 #[test]
@@ -774,6 +553,10 @@ component Home
         text "Reuse"
       link href="/notes/42" window="auto" testId="lnk-auto"
         text "Auto"
+      link href="/notes/42" window="tab" testId="lnk-tab"
+        text "Tab"
+      link href="/notes/42" window="separate" testId="lnk-separate"
+        text "Separate"
       link href="/notes/42" window="new" testId="lnk-new"
         text "New"
       link href="https://example.com/docs" target="_blank" testId="lnk-blank"
@@ -808,6 +591,17 @@ component NotFound
             engine.take_window_intents()
         };
 
+    use exact_engine_api::WindowPlacement;
+    for (id, expected) in [
+        ("lnk-tab", WindowPlacement::Tab),
+        ("lnk-separate", WindowPlacement::Separate),
+        ("lnk-new", WindowPlacement::Automatic),
+    ] {
+        let intents = send_nav(&mut engine, &live, id, "/notes/42");
+        assert!(
+            matches!(intents.as_slice(), [WindowIntent::Open {placement, reuse:false, target_id:None, ..}] if *placement == expected)
+        );
+    }
     let reuse = send_nav(&mut engine, &live, "lnk-reuse", "/notes/42");
     assert_eq!(reuse.len(), 1);
     assert!(matches!(
@@ -1139,6 +933,27 @@ component NotFound
     let detail_x = if cfg!(exact_host_appkit) { 320.0 } else { 0.0 };
     assert_eq!(nodes[&placeholder.node], (detail_x, 0.0, 712.0, 800.0));
 
+    // UIKit can extend the detail controller under the primary column.
+    let node = placeholder.node;
+    let generation = rev
+        .nodes
+        .iter()
+        .find(|n| n.node == node)
+        .unwrap()
+        .generation;
+    let owner = exact_engine_api::ContentOwnerId { node, generation };
+    let mut allocation = exact_engine_api::OwnerSample {
+        width: 1032.,
+        height: 800.,
+        ..Default::default()
+    };
+    allocation.safe_area.left = 320.;
+    allocation.safe_area.top = 86.;
+    assert_eq!(eng.update_owner(owner, Some(allocation)), Verdict::Accepted);
+    let placed = take_and_ack(&mut eng);
+    let frame = placed.nodes.iter().find(|n| n.node == node).unwrap();
+    assert_eq!((frame.x, frame.y, frame.width), (320., 86., 712.));
+
     // The detail replaces its placeholder in the same column.
     let open1 = find_node(&mut eng, "open-1");
     assert_eq!(eng.post(Event::Press { node: open1 }), Verdict::Queued);
@@ -1207,5 +1022,54 @@ component NotFound
             viewer_node.height
         ),
         (0.0, 0.0, 1032.0, 800.0)
+    );
+}
+
+#[test]
+fn inbound_window_uses_front_order_opening_reservations_and_live_targets() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+  order "/open" ?source: string identity window=reuse
+  utility "/utility" ?source: string window=single
+  fresh "/new" window=new
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let link = "/open?source=orders-demo%3A%2F%2Forders%2F42";
+    let mut first = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
+    first.attach_app(app.clone(), true, || {});
+    first.open(link).unwrap();
+    let second = app.register_window(2, first.target_content_identifier(), || {});
+    let front = [(2, None), (1, None)];
+    assert_eq!(app.inbound_window(link, front).unwrap(), Some(2));
+    assert_eq!(app.inbound_window("/", front).unwrap(), Some(2));
+    assert_eq!(app.inbound_window("/new", front).unwrap(), None);
+    assert!(app.inbound_window("/unknown", front).is_err());
+    second.close();
+    assert_eq!(app.inbound_window(link, [(2, Some(link))]).unwrap(), None);
+    assert_eq!(app.inbound_window(link, front).unwrap(), Some(1));
+    let opening = [(3, Some("/utility?source=a")), (1, None)];
+    assert_eq!(
+        app.inbound_window("/utility?source=b", opening).unwrap(),
+        Some(3)
+    );
+    assert_eq!(
+        app.inbound_window(link, [(4, Some("/open?source=other"))])
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        app.inbound_window(
+            link,
+            [(4, Some("/open?source=orders-demo%3a%2f%2forders%2f42"))]
+        )
+        .unwrap(),
+        Some(4)
     );
 }

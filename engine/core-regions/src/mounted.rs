@@ -13,15 +13,15 @@ pub(crate) use std::collections::HashMap as FastMap;
 
 const BODY_CACHE_LIMIT: usize = 256;
 const BODY_CACHE_STEP_LIMIT: usize = 4096;
+const LARGE_STEP_LIMIT: usize = 128 * 1024;
 type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
 
-pub(crate) fn body_hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
+// Hash the two halves of a code range in a single write.
+type Span = u64;
 
-type Span = (u32, u32);
+fn span(code: Code) -> Span {
+    (u64::from(code.offset) << 32) | u64::from(code.len)
+}
 
 #[derive(Default)]
 struct BodyCache {
@@ -46,17 +46,19 @@ impl Bodies {
     }
 
     pub fn resolve(&self, plan: &Plan, code: Code) -> Result<Rc<[Step]>, String> {
-        let key = (code.offset, code.len);
+        let key = span(code);
         let cache = self.cache.borrow();
         if let Some(steps) = cache.by_span.get(&key) {
             return Ok(steps.clone());
         }
         let bytes = plan.code_at(code);
-        let hash = body_hash(&bytes);
+        let hash = bytes.digest();
         let shared = cache
             .by_hash
             .get(&hash)
-            .filter(|&&(offset, len)| {
+            .filter(|&&span| {
+                let offset = (span >> 32) as u32;
+                let len = span as u32;
                 len == code.len && plan.code_at(Code { offset, len }) == bytes
             })
             .map(|span| cache.by_span[span].clone());
@@ -65,12 +67,28 @@ impl Bodies {
             Some(steps) => steps,
             None => Rc::from((self.lower.ok_or("missing body lowerer")?)(&bytes)?),
         };
-        if steps.len() > BODY_CACHE_STEP_LIMIT {
+        if steps.len() > LARGE_STEP_LIMIT {
             return Ok(steps);
         }
         let mut cache = self.cache.borrow_mut();
         if let Some(existing) = cache.by_span.get(&key) {
             return Ok(existing.clone());
+        }
+        if steps.len() > BODY_CACHE_STEP_LIMIT {
+            // A key can run both a field handler and a window handler. Retain
+            // these by span alone so neither displaces the view's expressions.
+            let large = |steps: &Rc<[Step]>| steps.len() > BODY_CACHE_STEP_LIMIT;
+            let held: usize = cache
+                .by_span
+                .values()
+                .filter(|s| large(s))
+                .map(|s| s.len())
+                .sum();
+            if held + steps.len() > LARGE_STEP_LIMIT {
+                cache.by_span.retain(|_, s| !large(s));
+            }
+            cache.by_span.insert(key, steps.clone());
+            return Ok(steps);
         }
         while cache.order.len() >= BODY_CACHE_LIMIT
             || cache.steps + steps.len() > BODY_CACHE_STEP_LIMIT
@@ -109,6 +127,7 @@ pub enum EventError {
     UnknownTarget(SlotId),
     MissingHandler(EventKind),
     ControlPayload(String),
+    ViewPayload(String),
     Argument(Trap),
 }
 
@@ -194,33 +213,39 @@ impl Sites {
                 .map_err(EventError::Argument)
         };
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        if p.view_event_name(&handler).is_some() {
+        if kind == EventKind::Message {
             let row = occurrence
                 .or_else(|| self.node(target))
                 .ok_or(EventError::UnknownTarget(target))?;
-            let text = payload
-                .as_ref()
-                .and_then(Value::as_str)
-                .ok_or(EventError::MissingHandler(kind))?;
-            return named_event(p, row, text, evaluate);
+            let typed = p.view_event_name(&handler).is_some();
+            if typed
+                || p.node(row)
+                    .handlers
+                    .iter()
+                    .any(|id| p.view_event_name(p.handler(id)).is_some())
+            {
+                // A raw listener can precede the declared events on the same mount.
+                let event = payload
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+                if typed
+                    || event
+                        .as_ref()
+                        .is_some_and(|v| v.get("exact:event").is_some())
+                {
+                    return named_event(p, row, event.as_ref(), evaluate);
+                }
+            }
         }
         let mut params = evaluate(handler.args)?;
-        // Only append optional host records when the action takes another argument.
+        // The compiler requires a parameter for each value that an action must take. An event also
+        // offers values that the action can leave out.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
             .map_or(0, |a| a.params.len);
-        if !matches!(
-            kind,
-            EventKind::Navigate
-                | EventKind::Toggle
-                | EventKind::Keyboardgeometrychange
-                | EventKind::Dragenter
-                | EventKind::Dragover
-                | EventKind::Dragleave
-                | EventKind::Drop
-        ) || params.len() < takes as usize
-        {
+        if params.len() < takes as usize {
             params.extend(payload);
         }
         Ok((handler.action, params))
@@ -233,14 +258,14 @@ impl Sites {
 fn named_event(
     p: &Plan,
     site: NodesId,
-    text: &str,
+    event: Option<&serde_json::Value>,
     evaluate: impl FnOnce(ArgsRange) -> Result<Vec<Value>, EventError>,
 ) -> Result<(ActionsId, Vec<Value>), EventError> {
     use exact_js_value::{from_json, PlanShapes};
-    let invalid = || EventError::ControlPayload("invalid typed view event".into());
-    let event: serde_json::Value = serde_json::from_str(text).map_err(|_| invalid())?;
-    let name = event["exact:event"].as_str().ok_or_else(invalid)?;
-    let args = event["args"].as_array().ok_or_else(invalid)?;
+    let name = event.map_or("?", |e| e["exact:event"].as_str().unwrap_or("?"));
+    let bad = || EventError::ViewPayload(format!("event {name} does not match its declaration"));
+    let args = event.ok_or_else(bad)?["args"].as_array();
+    let args = args.ok_or_else(bad)?;
     let (action, bound) = p
         .node(site)
         .handlers
@@ -253,13 +278,13 @@ fn named_event(
         .ok_or(EventError::MissingHandler(EventKind::Message))?;
     let params = p.action(action).params;
     if params.len as usize != bound.len as usize + args.len() {
-        return Err(invalid());
+        return Err(bad());
     }
     let mut values = evaluate(bound)?;
     let mut shapes = PlanShapes::new(p);
     for (id, json) in params.iter().skip(bound.len as usize).zip(args) {
-        let ty = shapes.shape(p.param(id).ty).map_err(|_| invalid())?;
-        values.push(from_json(json, &ty).map_err(|_| invalid())?);
+        let ty = shapes.shape(p.param(id).ty).map_err(|_| bad())?;
+        values.push(from_json(json, &ty).map_err(|_| bad())?);
     }
     Ok((action, values))
 }

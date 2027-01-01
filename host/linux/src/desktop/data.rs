@@ -10,7 +10,10 @@ fn launch<const MOTION: bool, const TRANSFER: bool>(
         return Ok(None);
     };
     let (app, plan) = bundle.decode(api::decode_for::<MOTION>)?;
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(None);
+    };
     if provider != app.provider(&plan) || (dev && !app.dev) {
         return Err("wrong Linux host or launch mode".into());
     }
@@ -24,11 +27,18 @@ pub fn local<const MOTION: bool, const TRANSFER: bool>() -> Result<(), String> {
         return Ok(());
     };
     let store = Arc::new(Mutex::new(crate::local::Local::launch(&app)?));
-    windows::sessions::<MOTION, _, _, _>(app, plan, entry, dev, move |options, _, _, _| {
-        options.drain_on_close = true;
-        let store = store.clone();
-        move |_: &Plan| Ok(((), store))
-    })
+    windows::sessions::<MOTION, _, _, _>(
+        &app,
+        vector::decode(&app)?,
+        plan,
+        entry,
+        dev,
+        move |options, _, _, _| {
+            options.drain_on_close = true;
+            let store = store.clone();
+            move |_: &Plan, _: &mut api::Images| Ok(((), store))
+        },
+    )
 }
 
 #[cfg(feature = "local")]
@@ -49,11 +59,36 @@ pub fn reads<const MOTION: bool, const TRANSFER: bool>() -> Result<(), String> {
     let Some((app, plan, entry, dev)) = launch::<MOTION, TRANSFER>(api::DataWindow::Reads)? else {
         return Ok(());
     };
-    let pool = crate::reads::Reads::open()?;
-    windows::sessions::<MOTION, _, _, _>(app, plan, entry, dev, move |_, _, _, _| {
-        let pool = pool.clone();
-        move |_: &Plan| Ok(((), pool))
+    read_windows::<MOTION, _, _>(&app, plan, entry, dev, |_| {
+        |_: &Plan, _: &mut api::Images| Ok(())
     })
+}
+
+/// Opens windows that share one pool of reads. Each gets `calls` of its own.
+#[cfg(feature = "reads")]
+pub(super) fn read_windows<const MOTION: bool, C: crate::Calls + 'static, F>(
+    app: &api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    prepare: impl Fn(&mut Options) -> F,
+) -> Result<(), String>
+where
+    F: FnOnce(&Plan, &mut api::Images) -> Result<C, String> + Send + 'static,
+{
+    let pool = super::reads(app)?;
+    windows::sessions::<MOTION, _, _, _>(
+        app,
+        vector::decode(app)?,
+        plan,
+        entry,
+        dev,
+        move |options, _, _, _| {
+            options.drain_on_close = C::durable();
+            let (pool, open) = (pool.window(), prepare(options));
+            move |plan: &Plan, images: &mut api::Images| Ok((open(plan, images)?, pool))
+        },
+    )
 }
 
 #[cfg(feature = "sends")]
@@ -61,10 +96,28 @@ pub fn sends<const MOTION: bool, const TRANSFER: bool>() -> Result<(), String> {
     let Some((app, plan, entry, dev)) = launch::<MOTION, TRANSFER>(api::DataWindow::Sends)? else {
         return Ok(());
     };
-    let path = data_dir(&app)?.join("submissions");
-    let service = crate::sends::Service::open(&path, &plan)?;
+    send_windows::<MOTION, _, _>(&app, plan, entry, dev, |_| {
+        |_: &Plan, _: &mut api::Images| Ok(())
+    })
+}
+
+/// Opens windows that share one store of submissions. Each gets `calls` of its own.
+#[cfg(feature = "sends")]
+pub(super) fn send_windows<const MOTION: bool, C: crate::Calls + 'static, F>(
+    app: &api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    prepare: impl Fn(&mut Options) -> F,
+) -> Result<(), String>
+where
+    F: FnOnce(&Plan, &mut api::Images) -> Result<C, String> + Send + 'static,
+{
+    let path = data_dir(app)?.join("submissions");
+    let service = crate::sends::Service::open(&path, &plan, super::reads(app)?)?;
     windows::sessions::<MOTION, _, _, _>(
         app,
+        vector::decode(app)?,
         plan,
         entry,
         dev,
@@ -72,12 +125,15 @@ pub fn sends<const MOTION: bool, const TRANSFER: bool>() -> Result<(), String> {
             let (sender, notices) = unbounded();
             options.drain_on_close = true;
             options.notices = Some(notices);
-            let service = service.clone();
-            move |_: &Plan| {
-                let window = service.window(id, sender, closing, move || {
+            let (service, open) = (service.clone(), prepare(options));
+            move |plan: &Plan, images: &mut api::Images| {
+                let notify = move |notice| {
+                    let _ = sender.unbounded_send(notice);
+                };
+                let window = service.window(id, notify, closing, move || {
                     let _ = input.send(Action::Wake);
                 })?;
-                Ok(((), window))
+                Ok((open(plan, images)?, window))
             }
         },
     )

@@ -29,7 +29,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
   }));
 
   test('the labels in the right rail start at the same x', () => withPage({}, async page => {
-    await visit(page, '/docs/modules');
+    await visit(page, '/docs/modules/build-a-widget');
     const rail = await page.evaluate(() => {
       const textBox = element => { const range = document.createRange(); range.selectNodeContents(element); return range.getBoundingClientRect(); };
       const labels = [...document.querySelectorAll('nav[aria-label="Page"] *')].filter(element => !element.childElementCount && ['Is this helpful?', 'On this page'].includes(element.textContent));
@@ -112,12 +112,19 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     ['contract', '/docs/start-site', 'web/AUTHORING.md'],
   ]) test(`Copy preserves the ${lang} source including blank lines`, () => withPage({}, async page => {
     const markdown = await Bun.file(new URL(`../../../${file}`, import.meta.url)).text();
-    const source = marked.lexer(markdown).find(token => token.type === 'code' && token.lang === lang).text;
-    expect(source).toContain('\n\n');
+    const blocks = [];
+    marked.walkTokens(marked.lexer(markdown), token => {
+      if (token.type === 'code' && (token.lang ?? '').trim() === lang) blocks.push(token.text);
+    });
+    const index = blocks.findIndex(text => text.includes('\n\n'));
+    expect(index).toBeGreaterThanOrEqual(0);
+    const source = blocks[index];
 
     await page.addInitScript(recordClipboardWrites);
     await visit(page, path);
-    const block = page.getByTestId('code-block').filter({ has: page.getByText(lang, { exact: true }) }).first();
+    const block = page.getByTestId('code-block').filter({
+      has: page.getByTestId('code-title').filter({ hasText: new RegExp(`^${lang}$`) }),
+    }).nth(index);
     await block.getByTestId('copy').click();
     await page.waitForFunction(() => window.clipboardWrites.length === 1);
     const copied = await page.evaluate(() => window.clipboardWrites[0]);
@@ -240,7 +247,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     await withPage({ viewport: { width: 390, height: 844 } }, async page => {
       for (const [path, wrappedNeedle] of [
         ['/docs/reference/game-input', '{"type":"inputBlocked"'],
-        ['/docs/learn/games-3d', 'Shadows::new().quality(ShadowQuality::High)'],
+        ['/docs/learn/games-3d/make-a-3d-scene-look-great', 'Shadows::new().quality(ShadowQuality::High)'],
       ]) {
         await visit(page, path);
         const result = await page.evaluate(needle => {
@@ -253,7 +260,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
         expect([path, result.overflow, result.lines > 1]).toEqual([path, 0, true]);
       }
 
-      await visit(page, '/docs/modules');
+      await visit(page, '/docs/modules/implement-the-same-member-on-each-host');
       const mobileTable = await page.evaluate(() => {
         const code = [...document.querySelectorAll('table.ex-table .ex-ic')].find(el => el.textContent === 'ExactModuleContext');
         return {

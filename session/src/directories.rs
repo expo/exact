@@ -1,6 +1,23 @@
 use super::digest;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Keep serving through a short rename. An unreadable volume is no evidence of deletion.
+pub fn folder_gone(path: &Path, missing_since: &mut Option<Instant>, now: Instant) -> bool {
+    let missing = match path.metadata() {
+        Ok(meta) => !meta.is_dir(),
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    };
+    if !missing {
+        *missing_since = None;
+        return false;
+    }
+    now.duration_since(*missing_since.get_or_insert(now)) >= Duration::from_secs(60)
+}
 
 /// The socket of the session kept under `dir`. A socket's path is at most 103 bytes on
 /// Darwin (`sun_path`), so it is not under `dir`, which an app's path can make any length:
@@ -17,9 +34,11 @@ pub(super) fn socket_at(dir: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("exact-sock-{name:016x}"))
 }
 
-/// The session's id for an app directory: one per app and worktree.
+/// The session's id for an app directory: one per app, variant and worktree.
 pub fn id(app: &Path) -> io::Result<String> {
-    let id = digest(0, app.canonicalize()?.as_os_str().as_encoded_bytes()) as u32;
+    let app = app.canonicalize()?.into_os_string().into_encoded_bytes();
+    let variant = contract::variant().map(|name| format!("\0{name}"));
+    let id = digest(0, &[app, variant.unwrap_or_default().into_bytes()].concat()) as u32;
     Ok(format!("{id:08x}"))
 }
 

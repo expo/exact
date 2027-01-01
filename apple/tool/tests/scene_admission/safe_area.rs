@@ -1,5 +1,3 @@
-const PRESS_BEFORE_VIEWPORT: &str = "a queued image-host press survives a viewport sample";
-
 #[test]
 #[ignore = "reads the image host with a press queued ahead of an inset change"]
 fn image_press_before_viewport_sample() -> Result<()> {
@@ -15,7 +13,6 @@ fn image_press_before_viewport_sample() -> Result<()> {
         true,
         |_| Ok(()),
     )?;
-    let mut findings = Vec::new();
     for development in [false, true] {
         let product = build::build_app_from(
             Options {
@@ -51,15 +48,25 @@ fn image_press_before_viewport_sample() -> Result<()> {
             frames.len() >= 2,
             "the sampled inset change must publish: {reading}"
         );
-        let final_frame = frames.last().unwrap();
-        if final_frame["padding"] != json!([0, 0, 0, 0]) {
-            let old_top = frames[0]["padding"][0].as_f64().unwrap();
-            assert_eq!(final_frame["padding"][0].as_f64(), Some(old_top + 100.0));
-            findings.push(format!("development={development} the inset revision published but Show plain was dropped: {final_frame}"));
-        }
+        let last = frames.last().unwrap();
+        let top = frames[0]["safeArea"][0].as_f64().unwrap();
+        assert_eq!(frames[0]["padding"][0].as_f64(), Some(top));
+        assert_eq!(last["safeArea"][0].as_f64(), Some(top + 100.0));
+        assert_eq!(reading["sessions"][0]["refusal"], "");
+        assert!(reading["sessions"][0]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["text"] != "Show plain"));
+        assert_eq!(
+            last["padding"],
+            json!([0, 0, 0, 0]),
+            "development={development} dropped the queued press: {frames:?}"
+        );
+        eprintln!("development={development} press before inset change: {frames:?}");
     }
     device.delete()?;
-    transition(PRESS_BEFORE_VIEWPORT, findings)
+    Ok(())
 }
 
 #[test]
@@ -90,15 +97,15 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
         )?;
         device.install(&product)?;
         set_appearance(&device, "light")?;
-        let readings = read_rotation(&mut device, &product, "")?;
-        failures.extend(check_scroll_geometry(&readings, development, "light"));
-        if development {
-            check_inset_work(&readings)?;
-        }
-        let [portrait, landscape, plain, ..] = readings;
-        let first = &portrait["admission"];
-        let rotated = &landscape["admission"];
-        let frames = portrait["viewportFrames"].as_array().unwrap();
+        // A simulator can open in landscape. Asking for portrait publishes another frame.
+        let (cold, _) = launch(
+            &mut device,
+            &product,
+            "safe-area-cold",
+            &["--viewport-frames"],
+            None,
+        )?;
+        let frames = cold["viewportFrames"].as_array().unwrap();
         if frames.len() != 1 || frames[0]["revision"] != 1 {
             failures.push(format!(
                 "development={development} cold open published {frames:?}"
@@ -111,6 +118,14 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
                 ));
             }
         }
+        let readings = read_rotation(&mut device, &product, "")?;
+        failures.extend(check_scroll_geometry(&readings, development, "light"));
+        if development {
+            check_inset_work(&readings)?;
+        }
+        let [portrait, landscape, plain, ..] = readings;
+        let first = &portrait["admission"];
+        let rotated = &landscape["admission"];
         match check_rotation_frames(&portrait, &landscape) {
             Ok(count) => eprintln!("development={development}: {count} rotation revisions"),
             Err(error) => failures.push(format!("development={development}: {error}")),
@@ -161,6 +176,7 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
                 .expect_err("refuse mixed rotation geometry");
             eprintln!("safe-area-mixed-rotation refused: {error}");
         }
+        device.uninstall(&product.identifier, 0)?;
 
         let fixture = include_str!("safe_area.contract");
         assert_eq!(fixture.matches("viewport-fit=\"cover\"").count(), 1);
@@ -231,6 +247,7 @@ fn safe_area_padding_matches_uikit() -> Result<()> {
                 )),
             }
         }
+        device.uninstall(&product.identifier, 0)?;
     }
     device.delete()?;
     if failures.is_empty() {
@@ -528,31 +545,7 @@ fn viewport_witness_and_resident_refusal() -> Result<()> {
         |_| Ok(()),
     )?;
     device.install(&product)?;
-    let socket = format!("/tmp/exact-inset-refusal-{}.sock", std::process::id());
-    let witness = dir.join("witness");
-    let pid = device.start(
-        &product,
-        &[
-            "--host-socket",
-            &socket,
-            "--host-witness",
-            witness.to_str().ok_or("non-UTF-8 witness path")?,
-            "--applier-seed",
-            "safe-area-invalid",
-        ],
-    )?;
-    let result = (|| -> Result<_> {
-        let mut stream = connect_viewport_resident(&device, pid, &socket)?;
-        let reply = viewport_resident_request(&mut stream, json!({"open":"/"}))?;
-        let shown = viewport_resident_request(&mut stream, json!({"texts":""}))?;
-        Ok((reply, shown))
-    })();
-    let stopped = device.stop(pid);
-    if Path::new(&socket).exists() {
-        fs::remove_file(socket).map_err(|e| e.to_string())?;
-    }
-    let (reply, shown) = result?;
-    stopped?;
+    let (reply, shown) = resident_opening(&mut device, &product, &dir, "safe-area-invalid", "")?;
     if !reply["frameRefusal"]
         .as_str()
         .is_some_and(|s| s.contains("viewport update AppRefused"))
@@ -880,4 +873,215 @@ fn caltrain_home_scrollers_resolve_all_four_safe_area_paddings() {
     }
     assert_eq!(scrollers, 2, "the two Home scroll presentations");
     eprintln!("Caltrain Home: {scrollers} scroll presentations each resolve four edges");
+}
+
+fn resident_opening(
+    device: &mut pool::Device,
+    product: &Product,
+    dir: &Path,
+    seed: &str,
+    target: &str,
+) -> Result<(Value, Value)> {
+    let socket = format!("/tmp/exact-inset-opening-{}.sock", std::process::id());
+    let witness = dir.join("witness");
+    let pid = device.start(
+        product,
+        &[
+            "--host-socket",
+            &socket,
+            "--host-witness",
+            witness.to_str().ok_or("non-UTF-8 witness path")?,
+            "--applier-seed",
+            seed,
+        ],
+    )?;
+    let result = (|| -> Result<_> {
+        let mut stream = connect_viewport_resident(device, pid, &socket)?;
+        let reply = viewport_resident_request(&mut stream, json!({"open":"/"}))?;
+        let shown = viewport_resident_request(&mut stream, json!({"texts":target}))?;
+        Ok((reply, shown))
+    })();
+    let stopped = device.stop(pid);
+    if Path::new(&socket).exists() {
+        fs::remove_file(socket).map_err(|e| e.to_string())?;
+    }
+    stopped?;
+    result
+}
+
+const OPENING_CHILD: &str = r#"type Window = { safeAreaTop: number, safeAreaBottom: number }
+component App:
+  resource vp = exactViewport() as shape Window
+  state shown = true
+  view:
+    column viewport-fit="cover" width="100%" height="100%":
+      if shown:
+        Reading(upper=vp.safeAreaTop, lower=vp.safeAreaBottom)
+component Reading:
+  props:
+    upper: number
+    lower: number
+  state firstTop = upper
+  state firstBottom = lower
+  view:
+    text `${round(firstTop)},${round(firstBottom)} / ${round(upper)},${round(lower)}` testId="reading"
+"#;
+
+// The first published scene can already have correct live edges while the child
+// remembers the placeholder insets used to create it.
+fn check_opening_child(row: &Value) -> String {
+    let session = &row["sessions"][0];
+    let guide = &row["contentArea"];
+    let top = guide[1].as_f64().unwrap();
+    let bottom = session["viewport"][3].as_f64().unwrap() - guide[3].as_f64().unwrap() - top;
+    assert!(
+        session["viewport"][1] == 0 && top > 0. && bottom > 0.,
+        "use a covered home-indicator device: {row}"
+    );
+    let pair = format!("{},{}", top.round(), bottom.round());
+    let nodes = session["nodes"].as_array().unwrap();
+    let label = nodes
+        .iter()
+        .find_map(|node| node["text"].as_str().filter(|s| !s.is_empty()));
+    let expected = format!("{pair} / {pair}");
+    eprintln!(
+        "UIKit {pair}, saved / live {label:?}, revision {}",
+        session["revision"]
+    );
+    assert_eq!(label.unwrap(), expected);
+    assert_eq!(session["revision"], 1);
+    expected
+}
+
+#[test]
+#[ignore = "compare state initialized at mount with the UIKit safe area"]
+fn opening_child_reads_the_window_insets() -> Result<()> {
+    let source = contract_source("opening-child", OPENING_CHILD)?;
+    fixture_products("opening-child", &source, |device, product| {
+        let name = format!("opening-child-{}", product.identifier);
+        let (row, _) = launch(device, product, &name, &["--viewport-frames"], None)?;
+        check_opening_child(&row);
+        assert_eq!(row["viewportFrames"].as_array().unwrap().len(), 1);
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "compare initial child state on both resident launch paths with the UIKit safe area"]
+fn resident_opening_child_reads_the_window_insets() -> Result<()> {
+    build::prebuild_resident()?;
+    let source = contract_source("resident-opening-child", OPENING_CHILD)?;
+    let dir = source.parent().unwrap();
+    let product = build::build_resident_from("opening-child", &dir.join("resident"), &source)?;
+    let mut device = pool::Device::lease(
+        Holder::current("opening-child", dir)?,
+        &product.identifier,
+        true,
+        |_| Ok(()),
+    )?;
+    device.install(&product)?;
+    let (row, _) = launch(
+        &mut device,
+        &product,
+        "opening-child-resident",
+        &["--interactive"],
+        None,
+    )?;
+    let expected = check_opening_child(&row);
+    let (reply, shown) = resident_opening(&mut device, &product, dir, "", "reading")?;
+    eprintln!("socket saved / live {}", shown["result"]);
+    assert_eq!(reply["at"]["presented"], 1);
+    assert_eq!(
+        shown["result"]["Ok"]["texts"],
+        json!([expected]),
+        "{reply} / {shown}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "compare routed opening heights in the resident UIKit host"]
+fn resident_routed_glass_opening() -> Result<()> {
+    build::prebuild_resident()?;
+    let mut heights = Vec::new();
+    for (name, field, glass) in [
+        ("plain", "", "false"),
+        (
+            "glass",
+            ", liquidGlassAvailable: bool",
+            "vp.liquidGlassAvailable",
+        ),
+    ] {
+        let source = contract_source(
+            name,
+            &format!(
+                r#"routes nav
+  home "/"
+type Window = {{ height: number{field} }}
+component App:
+  resource vp = exactViewport() as shape Window
+  state shown = true
+  view:
+    column:
+      if shown:
+        Reading(size=vp.height, glass={glass})
+component Reading:
+  props:
+    size: number
+    glass: bool
+  state first = size
+  state available = glass
+  view:
+    text `${{round(first)}} / ${{available}}` testId="reading"
+"#
+            ),
+        )?;
+        let dir = source.parent().unwrap();
+        let product = build::build_resident_from(name, &dir.join("resident"), &source)?;
+        let mut device = pool::Device::lease(
+            Holder::current(name, dir)?,
+            &product.identifier,
+            true,
+            |_| Ok(()),
+        )?;
+        device.install(&product)?;
+        let (row, _) = launch(&mut device, &product, name, &["--interactive"], None)?;
+        let session = &row["sessions"][0];
+        let label = session["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|node| node["text"].as_str().filter(|s| !s.is_empty()))
+            .unwrap();
+        eprintln!(
+            "{name}: {label}, area {}, viewport {}",
+            row["contentArea"], session["viewport"]
+        );
+        let (height, available) = label.split_once(" / ").unwrap();
+        let runtime = run(
+            "xcrun",
+            &strings(&["simctl", "getenv", &device.id, "SIMULATOR_RUNTIME_VERSION"]),
+        )?;
+        let major = runtime
+            .trim()
+            .split('.')
+            .next()
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        assert_eq!(
+            available.parse::<bool>().unwrap(),
+            name == "glass" && major >= 26
+        );
+        let (reply, shown) = resident_opening(&mut device, &product, dir, "", "reading")?;
+        assert_eq!(reply["at"]["presented"], 1);
+        assert_eq!(shown["result"]["Ok"]["texts"], json!([label]));
+        heights.push((
+            height.parse::<f64>().unwrap(),
+            row["contentArea"][3].as_f64().unwrap(),
+        ));
+    }
+    assert_eq!(heights[0], heights[1]);
+    assert!(heights[0].0 > 0.0 && heights[0].0 < heights[0].1);
+    Ok(())
 }

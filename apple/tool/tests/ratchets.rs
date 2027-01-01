@@ -138,20 +138,29 @@ fn check_notes_overlap(unlocked_owner: bool, unlocked_contender: bool) -> Result
 }
 
 #[test]
-#[ignore = "links the default device session for a fixed text root"]
+#[ignore = "links a fixed text root for a device by the default and the store recipe"]
 fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
     let _builds = lock_byte_builds(BYTE_BUILD_LOCK, &|_| {})?;
-    let product = build::build(Options {
+    let options = Options {
         simulator: false,
         development: false,
         reference: false,
-    })?;
-    let map = product_link_map(&product)?;
-    check_collection_window("hello", &product, &map)?;
+    };
+    fixed_text_product("hello", &build::build(options)?)?;
+    fixed_text_product("hello-store", &build::build_core(options)?)?;
+    let text = build::catalogue_archive(false, "rust", "session")?;
+    catalogue_engine(&archive_symbols(&text), TEXT_ENGINE).map_err(Into::into)
+}
+
+fn fixed_text_product(row: &str, product: &build::Product) -> Result<()> {
+    let map = product_link_map(product)?;
+    check_collection_window(row, product, &map)?;
     let mut unexpected = Vec::new();
     for name in ledger::live_symbols(&map)? {
         let name = String::from_utf8_lossy(name);
         let unused = [
+            "exact_session_press",
+            "exact_snapshot_inert",
             "splice_batches",
             "coalesce_splices_batches",
             "remove_gone",
@@ -183,8 +192,6 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
         }
     }
     assert!(unexpected.is_empty(), "fixed text retained {unexpected:#?}");
-    let text = build::catalogue_archive(false, "rust", "session")?;
-    catalogue_engine(&archive_symbols(&text), TEXT_ENGINE)?;
     for group in [
         "exact_core_regions",
         "exact_core_route",
@@ -199,7 +206,7 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
             "retained {group}"
         );
     }
-    ratchets::check_product("hello", &product)
+    ratchets::check_product(row, product)
 }
 
 #[test]
@@ -235,7 +242,8 @@ fn check_device_products(
         if name == "notes" {
             observe(NotesBuild::BeforeBuild);
         }
-        evidence[name] = serde_json::to_value(build::build_app(
+        // The store recipe builds what people install.
+        evidence[name] = serde_json::to_value(build::build_app_core(
             Options {
                 reference: false,
                 simulator: false,
@@ -254,6 +262,19 @@ fn check_device_products(
         let product: build::Product = serde_json::from_value(evidence[app].clone()).unwrap();
         match product_link_map(&product) {
             Ok(map) => {
+                if app == "notes" {
+                    let validators = ledger::live_symbols(&map)?
+                        .into_iter()
+                        .filter(|name| {
+                            String::from_utf8_lossy(name).contains("validate_admitted_in")
+                        })
+                        .count();
+                    if validators != 1 {
+                        failures.push(format!(
+                            "notes: expected one plan validator, found {validators}"
+                        ));
+                    }
+                }
                 match reachability::require_no_turn_record_readers(app, &map) {
                     Ok(()) => eprintln!("{app}: device release link map has no turn-record reader"),
                     Err(error) => failures.push(error),
@@ -363,13 +384,18 @@ fn check_collection_window(app: &str, product: &build::Product, map: &[u8]) -> R
         let path = directory.join("Links.swift");
         let registry = fs::read_to_string(&path)
             .map_err(|error| format!("read {}: {error}; rebuild the product", path.display()))?;
-        let selects_lists = registry
-            .lines()
-            .any(|line| line.trim() == "exact_links_lists(links)");
         let bytes = fs::read(product.bundle.join("hello.plan"))
             .map_err(|error| format!("{app}: read bundled plan: {error}"))?;
         let plan = exact_plan::Plan::decode(&bytes)
             .map_err(|error| format!("{app}: decode bundled plan: {error}"))?;
+        // A generated record selects its links in Rust, so its plan answers for them.
+        let selects_lists = if registry.contains("exact_links_create()") {
+            registry
+                .lines()
+                .any(|line| line.trim() == "exact_links_lists(links)")
+        } else {
+            exact_core_plan::lists::uses_window(&plan)
+        };
         (selects_lists, exact_apple_tool::selection::reports(&plan))
     };
     let windows =
@@ -378,26 +404,11 @@ fn check_collection_window(app: &str, product: &build::Product, map: &[u8]) -> R
         "{app}: selects lists entry {selects_lists}, plan has List node {has_list}, {} live collection window symbols",
         windows.len()
     );
-    let checked = reachability::require_collection_window_selection(app, selects_lists, &windows);
-    // A product named under [collection_window] in the awaited table is known to fail this
-    // check. Its row must leave the table in the change that makes it pass.
-    let table: toml::Value = toml::from_str(include_str!("../../awaited.toml"))
-        .map_err(|error| format!("read apple/awaited.toml: {error}"))?;
-    let awaited = table
-        .get("collection_window")
-        .and_then(|rows| rows.get(app))
-        .is_some();
-    match (checked, awaited) {
-        (Err(error), true) => {
-            eprintln!("{app}: awaited: {error}");
-            Ok(())
-        }
-        (Ok(()), true) => Err(format!(
-            "{app}: the collection window check passes; remove its row from [collection_window] in apple/awaited.toml"
-        )
-        .into()),
-        (checked, false) => Ok(checked?),
-    }
+    Ok(reachability::require_collection_window_selection(
+        app,
+        selects_lists,
+        &windows,
+    )?)
 }
 
 fn development_turn_record_control() -> Result<()> {
@@ -451,10 +462,11 @@ fn check_field_submit_product(
         "_exact_clock_shown_install_field_submit",
         "_exact_clock_shown_submit",
     ] {
+        // The link keeps the entry points local to the executable.
         assert!(
             symbols
                 .lines()
-                .any(|line| line.contains(" T ") && line.ends_with(symbol)),
+                .any(|line| line.contains(" t ") && line.ends_with(symbol)),
             "the single-field product must link {symbol}"
         );
     }
@@ -479,7 +491,7 @@ fn check_field_submit_product(
         has_return_delegate(&product)?,
         "the Submit product must link the UIKit delegate"
     );
-    let notes = build::build_app(options, "notes")?;
+    let notes = build::build_app_core(options, "notes")?;
     observe(NotesBuild::BeforeRead);
     let notes_delegate = has_return_delegate(&notes)?;
     observe(NotesBuild::Read);

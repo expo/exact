@@ -1,5 +1,5 @@
 //! App-owned Swift launch parts, in manifest order (LLP 1252).
-use exact_apple_tool::reject_if;
+use exact_apple_tool::{build::pascal_slug, reject_if};
 use std::{
     collections::BTreeSet,
     fs,
@@ -8,11 +8,11 @@ use std::{
 
 pub(crate) fn validate(names: &[String]) -> Result<(), String> {
     let mut seen = BTreeSet::new();
-    let valid = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let valid = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
     for name in names {
         reject_if!(!name.starts_with(|c: char| c.is_ascii_lowercase())
             || !name.bytes().all(valid) || !seen.insert(name) =>
-            "launch must list distinct module names matching [a-z][a-z0-9]*");
+            "launch must list distinct module names matching [a-z][a-z0-9-]*");
     }
     Ok(())
 }
@@ -45,22 +45,40 @@ pub(crate) fn sources(app: &Path, names: &[String]) -> Result<Vec<PathBuf>, Stri
     Ok(sources)
 }
 
-pub(crate) fn emit(names: &[String], swift: &mut String) {
+pub(crate) fn emit(names: &[String], modules: bool, swift: &mut String) {
     const STUB: &str = r#"
 struct MacLaunchParts {
+  @inline(__always) static func registerDefaults() {}
+  @inline(__always) var quitDelay: TimeInterval { 0 }
   @inline(__always) func start() -> Bool { true }
   @inline(__always) func stop() {}
 }
 "#;
-    if names.is_empty() {
+    if names.is_empty() && !modules {
         return swift.push_str(STUB);
     }
     swift.push_str(include_str!("../swift/Launch.swift"));
+    if modules {
+        swift.push_str(
+            r#"
+private enum MacModuleLaunchPart: ExactLaunchPart {
+  static func launch() throws -> () -> Void {
+    guard let app = NSApp.delegate else { throw CocoaError(.executableLoad) }
+    launchAppModules(AppModuleHost.owned(by: app))
+    return { [weak app] in
+      if let app { AppModuleHost.detach(from: app) }
+    }
+  }
+}
+"#,
+        );
+    }
     swift.push_str("\nprivate let macLaunchParts: [ExactLaunchPart.Type] = [\n");
     for name in names {
-        let mut ty = name.clone();
-        ty[..1].make_ascii_uppercase();
-        swift.push_str(&format!("  {ty}Launch.self,\n"));
+        swift.push_str(&format!("  {}Launch.self,\n", pascal_slug(name)));
+    }
+    if modules {
+        swift.push_str("  MacModuleLaunchPart.self,\n");
     }
     swift.push_str("]\n");
 }

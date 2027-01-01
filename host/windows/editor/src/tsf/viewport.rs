@@ -1,10 +1,13 @@
 //! DirectWrite supplies the native wrapping reference until the kernel
 //! breaker qualifies on Windows. A hard break bounds shaping context.
 use super::{
+    face::{PLAIN_BASELINE, PLAIN_LINE, PLAIN_SIZE},
+    format::Format,
     line::Navigation,
     prepare::{self, Effect, Effects, Key, Request},
     require, Line, Motion, Reveal, Store,
 };
+use crate::Top;
 use ropey::{Rope, RopeSlice};
 use std::{
     cell::{LazyCell, OnceCell},
@@ -161,6 +164,16 @@ impl Paragraph {
         })
     }
 
+    #[cfg(feature = "decorations")]
+    pub(super) fn background(
+        &self,
+        span: &crate::Decoration,
+        view: &Layout,
+    ) -> Result<Vec<DWRITE_HIT_TEST_METRICS>> {
+        let range = self.start + span.range.start..self.start + span.range.end;
+        Ok(self.runs(&range, view)?.0)
+    }
+
     fn runs(
         &self,
         at: &Range<usize>,
@@ -212,21 +225,25 @@ pub(super) struct Layout {
     pub shaped: usize,
     line_count: usize,
     dpi: u32,
-    wrap_width: Option<f32>,
+    pub scale: f32,
+    pub wrap_width: Option<f32>,
     selection: Range<usize>,
     active_end: usize,
     trailing: bool,
     pitch: f32,
+    pub format: Format,
     target: ID2D1DCRenderTarget,
 }
 
 struct Builder<'a> {
     source: Rope,
+    #[cfg(feature = "decorations")]
+    runs: Option<std::sync::Arc<Vec<crate::Decoration>>>,
     #[cfg(feature = "markdown")]
     markdown: Option<crate::Markdown>,
     cache: [Option<&'a Layout>; 3],
     renderer: &'a Line,
-    format: IDWriteTextFormat,
+    format: Format,
     width: f32,
     key: Key,
     navigation: Navigation,
@@ -297,7 +314,24 @@ impl<'a> Builder<'a> {
         let mut decorations = LazyCell::new(|| {
             #[cfg(feature = "markdown")]
             if let Some(markdown) = &mut self.markdown {
+                #[cfg(feature = "decorations")]
+                if self.renderer.form_contrast.get().is_some() {
+                    return markdown.field_line(number);
+                }
                 return markdown.line(number);
+            }
+            #[cfg(feature = "decorations")]
+            if let Some(runs) = self.runs.as_ref().filter(|_| text.len() != 0) {
+                let end = start + text.len();
+                let first = runs.partition_point(|run| run.range.end <= start);
+                return runs[first..]
+                    .iter()
+                    .take_while(|run| run.range.start < end)
+                    .map(|run| crate::Decoration {
+                        range: run.range.start.max(start) - start..run.range.end.min(end) - start,
+                        ..run.clone()
+                    })
+                    .collect();
             }
             match &text {
                 Text::Local(units) => (self.renderer.decorate)(number, units),
@@ -407,6 +441,8 @@ impl Layout {
         let (source, selection, revision) = (doc.text.clone(), doc.selection(), doc.revision());
         #[cfg(feature = "markdown")]
         let markdown = doc.markdown();
+        #[cfg(feature = "decorations")]
+        let runs = doc.runs.clone();
         drop(doc);
         let (_, active_end) = store.anchor_and_caret(&selection);
         // Reflow can retire every layout while the reader is several
@@ -427,7 +463,7 @@ impl Layout {
             other => other,
         };
         let caret = match reveal {
-            Reveal::Text(at, _) => at,
+            Reveal::Text(at, _) | Reveal::Row(Top { at, .. }) => at,
             _ => active_end,
         };
         let trailing = store.trailing.get();
@@ -435,34 +471,51 @@ impl Layout {
         let height = (bounds.bottom - bounds.top) as f32;
         let display = dpi as f32 / 96.;
         let scale = display * store.text_scale.get();
-        let pitch = (22. * scale).round();
+        let face = store.typeface();
+        let pitch = face
+            .as_ref()
+            .map_or_else(|| (PLAIN_LINE * scale).round(), |f| f.height * scale);
         let last = source.len_lines() - 1;
         require(store.multiline || last == 0)?;
-        let format = unsafe {
-            let format = renderer.factory.CreateTextFormat(
-                w!("Segoe UI"),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                16. * scale,
-                w!(""),
-            )?;
-            if store.multiline {
-                format.SetLineSpacing(
-                    DWRITE_LINE_SPACING_METHOD_UNIFORM,
-                    pitch,
-                    (17. * scale).round(),
-                )?;
-                format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+        let format = if let Some(face) = &face {
+            let format = unsafe { face.format(&renderer.factory, scale)? };
+            let wrapping = if store.multiline {
+                DWRITE_WORD_WRAPPING_EMERGENCY_BREAK
             } else {
-                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            }
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            };
+            unsafe { format.text.SetWordWrapping(wrapping)? };
             format
+        } else {
+            Format::plain(unsafe {
+                let format = renderer.factory.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    PLAIN_SIZE * scale,
+                    w!(""),
+                )?;
+                if store.multiline {
+                    format.SetLineSpacing(
+                        DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                        pitch,
+                        (PLAIN_BASELINE * scale).round(),
+                    )?;
+                    format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+                } else {
+                    format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                }
+                format
+            })
         };
         // Apply the shared line fit allowance before scaling. Rounding the
         // two window edges can otherwise move a word to another line.
         let wrap_width = store.multiline.then(|| {
+            if let Some(wrap) = face.as_ref().and_then(|f| f.wrap) {
+                return wrap * scale;
+            }
             store.wrap_dips.get().map_or(width, |dips| {
                 (dips as f32 + exact_layout_unit::FIT_ALLOWANCE as f32) * display
             })
@@ -496,6 +549,8 @@ impl Layout {
             .map(|p| p.number)
             .unwrap_or_else(|| source.char_to_line(source.utf16_cu_to_char(caret)));
         let mut builder = Builder {
+            #[cfg(feature = "decorations")]
+            runs,
             source,
             #[cfg(feature = "markdown")]
             markdown,
@@ -527,7 +582,7 @@ impl Layout {
         if let Some(top) = pinned {
             focus.y = top.y;
         } else {
-            let anchor = matches!(reveal, Reveal::Text(..));
+            let anchor = matches!(reveal, Reveal::Text(..) | Reveal::Row(_));
             let (x, y, _) = focus.position(caret, !anchor && trailing)?;
             if store.multiline {
                 // Font ascenders can put the hit box fractionally above the line.
@@ -543,7 +598,10 @@ impl Layout {
                     _ if old.is_some_and(|l| l.paragraphs[0].number == number + 1) => -y,
                     _ => prior.map_or(if number == 0 { 0. } else { max }, |p| p.y),
                 };
-                focus.y = top.clamp(-y, max - y);
+                focus.y = match reveal {
+                    Reveal::Row(top) => -y - top.hidden * scale,
+                    _ => top.clamp(-y, max - y),
+                };
             } else {
                 let right = (width - caret_width as f32 - 1.).max(0.);
                 let prior = match reveal {
@@ -579,15 +637,19 @@ impl Layout {
             shaped: 0,
             line_count: last + 1,
             dpi,
+            scale,
             selection,
             active_end,
             trailing,
             pitch,
+            format: builder.format.clone(),
             target: renderer.target.clone(),
         };
         // A scroll or explicit reveal can pin the first row of the
         // full field for a later rewrap, even above the page.
-        let pin = scroll != 0 || !turns.is_empty() || matches!(requested, Reveal::Text(..));
+        let pin = scroll != 0
+            || !turns.is_empty()
+            || matches!(requested, Reveal::Text(..) | Reveal::Row(_));
         if let Err(e) = view.fill(&mut builder, pin) {
             // A missing neighbor can shift every row on screen. Only
             // relative keyboard moves can use the rows already shaped.
@@ -605,6 +667,10 @@ impl Layout {
                 view.paragraphs
                     .retain(|row| row.y + row.height > -pitch && row.y < height + pitch);
             }
+        }
+        if face.is_some() && !store.multiline {
+            // The painter centers a single line in the same box.
+            view.shift((height - pitch) / 2.);
         }
         view.shaped = builder.shaped;
         Ok(view)
@@ -687,7 +753,7 @@ impl Layout {
     // Remember one text position across the entire resize. Sampling
     // the start of each new row would drift backward on every rewrap.
     pub(super) fn pin(&self, previous: Reveal, scrolled: bool) -> Result<Reveal> {
-        if !scrolled && !matches!(previous, Reveal::Text(..)) {
+        if !scrolled && !matches!(previous, Reveal::Text(..) | Reveal::Row(_)) {
             return Ok(match previous {
                 Reveal::Reading { revision, .. } if revision == self.revision => previous,
                 _ => Reveal::Pinned,
@@ -696,11 +762,37 @@ impl Layout {
         if self.wrap_width.is_none() || self.caret(self.active_end)?.is_some() {
             return Ok(Reveal::Pinned);
         }
-        let top = self.row(0.);
-        let (cluster, _, _) = top.probe(0., 0.)?;
         Ok(Reveal::Reading {
             revision: self.revision,
-            at: top.start + cluster.textPosition as usize,
+            at: self.top()?.at,
+        })
+    }
+
+    pub(super) fn scrolls(&self, up: bool) -> bool {
+        // Fractional line heights can leave a rounding error at either pixel boundary.
+        let row = |row: Option<&Paragraph>| row.map(|p| (p.number, p.y, p.y + p.height));
+        let height = (self.bounds.bottom - self.bounds.top) as f32;
+        match up {
+            true => row(self.paragraphs.front()).is_some_and(|(n, y, _)| n > 0 || y.round() < 0.),
+            false => row(self.paragraphs.back())
+                .is_some_and(|(n, _, end)| n + 1 < self.line_count || end.round() > height),
+        }
+    }
+
+    pub(super) fn top(&self) -> Result<Top> {
+        if let (None, [line]) = (self.wrap_width, self.paragraphs.as_slices().0) {
+            return Ok(Top {
+                at: 0,
+                hidden: -line.x / self.scale,
+            });
+        }
+        let row = self.row(0.);
+        let (cluster, _, _) = row.probe(0., 0.)?;
+        // Font ascenders can put the hit box fractionally above the line.
+        let y = (cluster.top / self.pitch).round() * self.pitch;
+        Ok(Top {
+            at: row.start + cluster.textPosition as usize,
+            hidden: -(row.y + y) / self.scale,
         })
     }
 
@@ -1161,6 +1253,45 @@ fn inward(doc: &crate::Document, at: usize, forward: bool, crossing: bool) -> Op
 }
 
 impl Store {
+    /// Return a UTF-16 insertion offset and a marker in screen pixels.
+    /// Only an unlocked, visible editor can receive an insertion.
+    pub fn insertion_at(&self, point: POINT) -> Option<(usize, RECT)> {
+        if self.is_read_only() || !self.visible() {
+            return None;
+        }
+        self.edit_target()?;
+        let view = self.painted_layout()?;
+        let clip = view.visible;
+        if !(clip.left..clip.right).contains(&point.x)
+            || !(clip.top..clip.bottom).contains(&point.y)
+        {
+            return None;
+        }
+        let hit = view.hit(point, GXFPF_NEAREST | GXFPF_ROUND_NEAREST).ok()?;
+        let at = self
+            .document
+            .try_borrow()
+            .ok()?
+            .grapheme_edge(hit.at, hit.trailing);
+        let row = view.paragraph(at).ok()?;
+        let (x, y, metrics) = row.position(at, hit.trailing).ok()?;
+        let width = ((view.dpi as i32 + 24) / 48)
+            .max(1)
+            .min(clip.right - clip.left);
+        let left = (view.bounds.left + x.round() as i32).clamp(clip.left, clip.right - width);
+        let top = (view.bounds.top + y.round() as i32).max(clip.top);
+        let bottom = (view.bounds.top + (y + metrics.height).ceil() as i32).min(clip.bottom);
+        (top < bottom).then_some((
+            at,
+            RECT {
+                left,
+                top,
+                right: left + width,
+                bottom,
+            },
+        ))
+    }
+
     fn early_arrow(&self, at: usize, right: bool) -> Option<Hit> {
         let doc = self.document.borrow();
         // Moving into the grapheme on this side of the caret cannot

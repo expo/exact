@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "typed_control_tests.rs"]
+mod typed_control_tests;
+
 #[test]
 fn hostless_test_drives_select_range_dialog_modal_route_svg_role_and_app_ts() {
     let dir = Dir::fresh().unwrap();
@@ -48,7 +51,7 @@ component App:
     nav = push(nav, "detail")
 
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}`:
@@ -160,6 +163,7 @@ test "wrong control state":
   expect disabled "save-btn"
 test "missing control":
   expect enabled "absent"
+  expect disabled "save-btn"
 "#,
     )
     .unwrap();
@@ -167,7 +171,9 @@ test "missing control":
     assert_eq!(outcome.text, "4 tests, 4 failed");
     let rows = failures(&outcome);
     assert!(rows[2].1[0].contains("expected disabled"));
+    // The missing element does not hide the line after it.
     assert!(rows[3].1[0].contains("no node has test ID"));
+    assert!(rows[3].1[1].contains("expected disabled"), "{rows:?}");
     assert!(
         outcome
             .findings
@@ -235,7 +241,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
         |client, result| {
             assert!(result.failures.is_empty(), "{result:?}");
             assert_eq!(
-                result.assertions,
+                messages(result.assertions),
                 [
                     r#"expected name "photo" to be "View", got "Open photo""#,
                     r#"no node has test ID "Open photo""#,
@@ -259,161 +265,6 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
         let test = format!("test \"blank\":\n  expect name \"photo\" == {blank:?}\n");
         assert!(parse(&dir.0, &test, mode).unwrap_err().contains("nonblank"));
     }
-}
-
-#[test]
-fn authored_field_taps_follow_focus_without_typing_or_repeating() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), r#"component App:
-  state query = ""
-  state history = ""
-  state shown = true
-  action record(part: string):
-    history = history + part
-  action edit(v: string):
-    query = v
-  action toggle:
-    shown = !shown
-  view:
-    main:
-      header:
-        if shown:
-          input type="search" aria-label="Search" value=query input=edit focus=record("S") blur=record("s") testId="search"
-      input aria-label="Title" value=query input=edit focus=record("T") blur=record("t") testId="title"
-      button "Toggle" press=toggle testId="toggle"
-"#).unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "field transfer"
-  tap "search"
-  expect focused "search"
-  tap "search"
-  expect state query == ""
-  expect state history == "S"
-  type "search" "Asia"
-  tap "title"
-  expect focused "title"
-  expect state history == "SsT"
-  expect state query == "Asia"
-  tap "search"
-  expect state history == "SsTtS"
-  tap "toggle"
-  tap "toggle"
-  tap "search"
-  expect state history == "SsTtSS"
-  expect focused "search"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
-    let mode = CompileMode::Authored;
-    let wrong = parse(
-        &dir.0,
-        r#"test "focus requires a live mount"
-  expect focused "search"
-  tap "search"
-  expect focused "title"
-  tap "toggle"
-  tap "toggle"
-  expect focused "search"
-  expect focused "missing"
-"#,
-        mode,
-    )
-    .unwrap();
-    run(
-        &dir.0,
-        crate::built_carrier(),
-        &wrong[0],
-        mode,
-        |_, observed| {
-            assert!(observed.failures.is_empty(), "{observed:?}");
-            assert_eq!(
-                observed.assertions,
-                [
-                    "expected \"search\" to be focused",
-                    "expected \"title\" to be focused",
-                    "expected \"search\" to be focused",
-                    "no node has test ID \"missing\"",
-                ]
-            );
-            Ok(())
-        },
-    )
-    .unwrap();
-}
-
-#[test]
-fn authored_field_focus_survives_replay_and_rechecks_the_target_after_blur() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App:
-  state log = ""
-  state live = true
-  action enter:
-    log = log + "A"
-  action leave:
-    log = log + "B"
-    live = false
-  action wrong:
-    log = "wrong"
-  view:
-    main:
-      input aria-label="First" focus=enter blur=leave testId="first"
-      input aria-label="Disabled" disabled=true focus=wrong testId="disabled"
-      column display="none":
-        input aria-label="Hidden" focus=wrong testId="hidden"
-      if live:
-        input aria-label="Next" focus=wrong testId="next"
-"#,
-    )
-    .unwrap();
-    let mode = CompileMode::Authored;
-    let test = parse(&dir.0, "test \"focus\"\n  tap \"first\"\n", mode).unwrap();
-    run(
-        &dir.0,
-        crate::built_carrier(),
-        &test[0],
-        mode,
-        |client, result| {
-            assert!(result.failures.is_empty(), "{result:?}");
-            let tap = |target: &str, want| {
-                let node = find(client, target).unwrap().unwrap();
-                let answer = call(client, Op::Input(Event::Press { node })).unwrap();
-                assert!(
-                    matches!(answer, Answer::Verdict(v) if v == want),
-                    "{target}: {answer:?}"
-                );
-            };
-            let first = client.checkpoint();
-            for _ in 0..2 {
-                assert!(matches!(
-                    call(client, Op::TestFocus("first".into()))?,
-                    Answer::TestFocus(Ok(true))
-                ));
-                assert_eq!(client.checkpoint(), first);
-                tap("hidden", Verdict::Dropped);
-                tap("disabled", Verdict::Dropped);
-                tap("first", Verdict::Accepted);
-                tap("next", Verdict::Accepted);
-                assert!(matches!(call(client, Op::TestValue("log".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "AB"));
-                assert!(find(client, "next")?.is_none());
-                assert!(matches!(
-                    call(client, Op::TestFocus("first".into()))?,
-                    Answer::TestFocus(Ok(false))
-                ));
-                assert!(matches!(
-                    call(client, Op::Reopen(first.clone()))?,
-                    Answer::Url(_)
-                ));
-            }
-            Ok(())
-        },
-    )
-    .unwrap();
 }
 
 #[test]
@@ -467,12 +318,18 @@ component App:
 
 #[test]
 fn authored_paste_appends_plain_text_and_identifies_the_edit() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state query = ""
   state draft = "🫖 "
+  state seen = ""
+  action pasted(e: ClipboardEvent):
+    seen = `${draft}|${e.text}|${e.files.length}|${e.html ?? "plain"}`
+  state code = "old"
+  action clear(_e: ClipboardEvent):
+    code = "-"
+  action enter(text: string):
+    code = text
   state source = ""
   state inserted = ""
   state caret = 0
@@ -486,7 +343,8 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
   view:
     column:
       input value=query input=edit aria-label="Search" testId="search"
-      textarea value=draft input=compose aria-label="Draft" testId="draft"
+      textarea value=draft paste=pasted input=compose aria-label="Draft" testId="draft"
+      input value=code paste=clear input=enter aria-label="Code" testId="code"
 
 test "paste into a field after typing":
   type "search" "a"
@@ -494,19 +352,22 @@ test "paste into a field after typing":
   expect state query == "ab"
 test "paste a URL":
   type "draft" paste "https://example.com"
+  expect state seen == "🫖 |https://example.com|0|plain"
   expect state draft == "🫖 https://example.com"
   expect state source == "insertFromPaste"
   expect state inserted == "https://example.com"
   expect state caret == 22
+test "edit after the paste handler":
+  type "code" paste "123"
+  expect state code == "-123"
 test "type the same URL":
   type "draft" "https://example.com"
   expect state draft == "https://example.com"
+  expect state seen == ""
   expect state source == "insertText"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
-    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+    );
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
         out.result["tests"][0]["inputs"],
         serde_json::json!(["open /", r#"type search "a""#, r#"type search paste "b""#])
@@ -630,6 +491,14 @@ test "unavailable":
     else {
         panic!("missing search field")
     };
+    assert_eq!(
+        live.post(Event::Key {
+            node,
+            key: "j".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(live.run(), Verdict::AppRefused);
     assert_eq!(live.post(Event::Enter { node }), Verdict::Queued);
     assert_eq!(live.run(), Verdict::AppRefused);
 
@@ -1030,6 +899,67 @@ fn authored_pick_reopens_without_the_fixture_and_cannot_drive_a_live_session() {
 }
 
 #[test]
+fn a_step_that_changes_the_surroundings_runs_the_resize_handlers() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource v = exactViewport() as shape Media
+  state seen = ""
+  state runs = 0
+  action sized(width: number, height: number):
+    seen = `${width}x${height}`
+    runs = runs + 1
+  view:
+    column width="100%" box-sizing="border-box" padding-left="env(safe-area-inset-left)":
+      box resize=sized width="100%" height=(v.prefersReducedMotion ? "3rem" : "2rem")
+"#,
+    )
+    .unwrap();
+    let tests = r#"test "rotate after a safe area":
+  size 400x800
+  prefer safe-area "10 0 0 0"
+  expect state seen == "400x34"
+  rotate landscapeLeft
+  expect state seen == "790x34"
+  expect state runs == 2
+  rotate landscapeRight
+  expect state seen == "800x34"
+  expect state runs == 3
+test "resize after a safe area":
+  size 400x800
+  prefer safe-area "0 0 0 20"
+  expect state seen == "380x34"
+  resize 500x800
+  expect state seen == "480x34"
+  expect state runs == 2
+test "prefer":
+  size 400x800
+  prefer root-font-size "20px"
+  prefer visibility-state visible
+  expect state seen == "400x40"
+  prefer prefers-reduced-motion reduce
+  expect state seen == "400x60"
+  prefer pointer coarse
+  expect state runs == 2
+test "prefer between steps":
+  size 400x800
+  expect state seen == "400x34"
+  prefer root-font-size "20px"
+  expect state seen == "400x40"
+  prefer prefers-reduced-motion reduce
+  expect state seen == "400x60"
+  prefer pointer coarse
+  expect state runs == 3
+"#;
+    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+    let out = crate::cli::authored_test(&request(&dir.0, "app.test.contract"));
+    assert_eq!(out.findings, [], "{}", out.text);
+    assert!(out.text.contains("4 tests, 0 failed"), "{}", out.text);
+}
+
+#[test]
 fn seeded_rotation_commits_the_viewport_and_safe_edges_together() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(
@@ -1107,7 +1037,10 @@ test "wrong width":
                 assert!(result.failures.is_empty(), "{result:?}");
                 if test.name == "wrong width" {
                     assert_eq!(result.assertions.len(), 1, "{result:?}");
-                    assert!(result.assertions[0].contains("measured 844"), "{result:?}");
+                    assert!(
+                        result.assertions[0].1.contains("measured 844"),
+                        "{result:?}"
+                    );
                 } else {
                     assert!(result.assertions.is_empty(), "{result:?}");
                 }
@@ -1126,6 +1059,45 @@ test "wrong width":
         )
         .unwrap();
     }
+}
+
+#[test]
+fn rotation_names_the_position_of_the_screen_with_its_size() {
+    let screen = r#"type Screen = { orientationType: string, orientationAngle: number, width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text `${screen.orientationType} ${screen.orientationAngle} ${screen.width}` testId="screen"
+
+"#;
+    let test = r#"test "a phone":
+  expect text "screen" == "portrait-primary 0 390"
+  rotate landscapeLeft
+  expect text "screen" == "landscape-primary 90 844"
+  rotate landscapeRight
+  expect text "screen" == "landscape-secondary 270 844"
+  reload
+  expect text "screen" == "landscape-secondary 270 844"
+  rotate portraitUpsideDown
+  expect text "screen" == "portrait-secondary 180 390"
+  reload
+  expect text "screen" == "portrait-secondary 180 390"
+  resize 800x500
+  expect text "screen" == "portrait-secondary 180 800"
+  rotate portrait
+  expect text "screen" == "portrait-primary 0 500"
+test "a phone on its side":
+  size 844x390
+  expect text "screen" == "landscape-primary 90 844"
+"#;
+    let out = run_inline(&format!("{screen}{test}"));
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    // Exchanging the two landscapes fails.
+    let swapped = (test.replace("landscapeLeft", "?"))
+        .replace("landscapeRight", "landscapeLeft")
+        .replace('?', "landscapeRight");
+    let out = run_inline(&format!("{screen}{swapped}"));
+    assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
 }
 
 #[test]
@@ -1177,219 +1149,9 @@ fn rotation_refuses_invalid_insets_before_layout() {
 }
 
 #[test]
-fn authored_focus_follows_autofocus_and_element_commands() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App:
-  state history = ""
-  state shown = true
-  action record(part: string):
-    history = history + part
-  action move:
-    shown = true
-    focus("target")
-  action skip:
-    focus("missing")
-    focus("disabled")
-    focus("hidden")
-    focus("label")
-  action dismiss:
-    blur()
-  action toggle:
-    shown = !shown
-  view:
-    main:
-      if shown:
-        input autofocus aria-label="Search" focus=record("S") blur=record("s") testId="search"
-      button "Move" press=move testId="move"
-      button "Target" press=move id="target" testId="destination" focus=record("T") blur=record("t")
-      text "Label" id="label"
-      input disabled=true aria-label="Disabled" id="disabled"
-      column display="none":
-        input aria-label="Hidden" id="hidden"
-      button "Skip" press=skip testId="skip"
-      button "Dismiss" press=dismiss testId="dismiss"
-      button "Toggle" press=toggle testId="toggle"
-"#,
-    )
-    .unwrap();
-    let mode = CompileMode::Authored;
-    let test = parse(
-        &dir.0,
-        r#"test "mount and transfer"
-  expect focused "search"
-  tap "move"
-  clock settle
-  expect focused "destination"
-  tap "move"
-  tap "skip"
-  expect focused "destination"
-  expect state history == "SsT"
-  tap "dismiss"
-  expect state history == "SsTt"
-  tap "toggle"
-  tap "toggle"
-  expect focused "search"
-  expect state history == "SsTtS"
-  tap "toggle"
-  tap "move"
-  expect focused "destination"
-  expect state history == "SsTtST"
-"#,
-        mode,
-    )
-    .unwrap();
-    run(
-        &dir.0,
-        crate::built_carrier(),
-        &test[0],
-        mode,
-        |client, result| {
-            assert!(
-                result.failures.is_empty() && result.assertions.is_empty(),
-                "{result:?}"
-            );
-            let after = client.checkpoint();
-            assert!(matches!(
-                call(client, Op::Reopen(after.clone()))?,
-                Answer::Url(_)
-            ));
-            assert!(matches!(
-                call(client, Op::TestFocus("destination".into()))?,
-                Answer::TestFocus(Ok(true))
-            ));
-            assert_eq!(client.checkpoint(), after);
-            Ok(())
-        },
-    )
-    .unwrap();
-}
-
-#[test]
-fn authored_autofocus_on_a_new_route_survives_blur() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"routes nav
-  home "/"
-  find "/find"
-
-component App
-  state history = ""
-  action record(part: string)
-    history = history + part
-  action open
-    blur()
-    nav = go(nav, "/find")
-  action direct
-    nav = go(nav, "/find")
-  action dismiss
-    blur()
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0
-          if e.name == "find"
-            column focusin=record("I") focusout=record("O")
-              input aria-label="Find" testId="find" autofocus=true focus=record("F") blur=record("B")
-            button "Dismiss" press=dismiss testId="dismiss"
-          else
-            input aria-label="Home" testId="home"
-            button "Open" press=open testId="open"
-            button "Direct" press=direct testId="direct"
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "blur before navigation"
-  tap "open"
-  clock settle
-  expect focused "find"
-  expect state history == "FI"
-  tap "dismiss"
-  clock settle
-  expect state history == "FIBO"
-  tap "find"
-  expect state history == "FIBOFI"
-test "leave a focused editor"
-  tap "home"
-  expect focused "home"
-  tap "open"
-  expect focused "find"
-test "navigation alone"
-  tap "direct"
-  expect focused "find"
-  expect state history == "FI"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "3 tests, 0 failed", "{:?}", outcome.findings);
-}
-
-#[test]
-fn authored_autofocus_respects_the_current_editor_and_explicit_focus() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App
-  state shown = false
-  state history = ""
-  action record(part: string)
-    history = history + part
-  action toggle
-    shown = !shown
-  action choose
-    shown = true
-    focus("other")
-  action redirect
-    history = history + "C"
-    focus("first")
-  action dismiss
-    blur()
-  view
-    column
-      input aria-label="Disabled" autofocus=true disabled=true focus=record("X")
-      input aria-label="First" id="first" testId="first" autofocus=true focus=record("A") blur=record("a")
-      if shown
-        input aria-label="Next" testId="next" autofocus=true focus=record("B")
-        input aria-label="Other" id="other" focus=redirect
-      button "Toggle" press=toggle testId="toggle"
-      button "Choose" press=choose testId="choose"
-      button "Dismiss" press=dismiss testId="dismiss"
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "a retained field does not retry after dismissal"
-  expect focused "first"
-  tap "toggle"
-  expect focused "first"
-  tap "dismiss"
-  expect state history == "Aa"
-  tap "toggle"
-  tap "toggle"
-  expect focused "next"
-  expect state history == "AaB"
-test "a named editor takes priority and its handler can move focus"
-  tap "dismiss"
-  tap "choose"
-  expect focused "first"
-  expect state history == "AaCA"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "2 tests, 0 failed", "{:?}", outcome.findings);
-}
-
-#[test]
 fn authored_duo_postures_drive_segment_layout_across_rotation_and_reload() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"),r#"type Display = { devicePosture: string, horizontalViewportSegments: number, verticalViewportSegments: number }
+    let out = run_inline(
+        r#"type Display = { devicePosture: string, horizontalViewportSegments: number, verticalViewportSegments: number }
 component App:
   resource v = exactViewport() as shape Display
   derive book = v.horizontalViewportSegments == 2
@@ -1451,7 +1213,189 @@ test "square":
   fold 130
   expect layout "pane" left == 390
   expect layout "pane" width == 210
-"#).unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+"#,
+    );
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn authored_reserved_regions_follow_the_page_at_fixed_bounds() {
+    let out = run_inline(
+        r#"type Rect = { x: number, y: number, width: number, height: number }
+type Margins = { top: number, right: number, bottom: number, left: number }
+type Region = { id: number, kind: string, frame: Rect?, active: bool, margins: Margins }
+type Box = { regions: Region[]? }
+fn describe(r: Region) -> string = match r.frame { case some(f) => `${r.id} ${r.kind} ${r.active} ${f.x} ${f.y} ${f.width} ${f.height} ${r.margins.top} ${r.margins.right} ${r.margins.bottom} ${r.margins.left}`, case none => "missing" }
+fn textOf(b: Box) -> string = match b.regions { case some(all) => all.length == 0 ? "empty" : all.map(r => describe(r)).join(";"), case none => "absent" }
+fn blocked(b: Box) -> bool = match b.regions { case some(all) => all.filter(r => r.active && r.kind == "occlusion").length > 0, case none => false }
+routes nav
+  home "/"
+type Display = { devicePosture: string, horizontalViewportSegments: number }
+component App
+  resource v = exactViewport() as shape Display
+  resource box = exactGeometry("target") as shape Box
+  resource doc = exactGeometry("document") as shape Box
+  view
+    main width="100%" height="100%"
+      text `${v.devicePosture} ${v.horizontalViewportSegments}` testId="folded"
+      column testId="safe" position="absolute" top="env(safe-area-inset-top)" width=10 height=10
+      text textOf(doc) id="document" testId="doc" position="absolute" top=20
+      for page in stack(nav) key=page.id
+        column position="absolute" inset=0 testId="owner" navigationKey=`${page.id}`
+          column id="target" position="absolute" inset=0
+          text textOf(box) testId="result"
+          button "Save" position="absolute" right=8 top=(blocked(box) ? 124 : 8) testId="save"
+
+test "camera"
+  size 951x669
+  prefer safe-area "16 0 12 0"
+  prefer hinge "455 40"
+  fold 130
+  expect text "folded" == "folded 2"
+  expect text "result" == "absent"
+  prefer reserved-regions.owner "2 occlusion inactive 867 0 84 124"
+  expect text "result" == "2 occlusion false 867 0 84 124 0 0 0 0"
+  expect layout "save" top == 8
+  expect text "folded" == "folded 2"
+  expect layout "safe" top == 16
+  expect layout "doc" top == 20
+  prefer reserved-regions.owner "2 occlusion active 867 0 84 124"
+  expect text "result" == "2 occlusion true 867 0 84 124 0 0 0 0"
+  expect layout "save" top == 124
+  expect text "folded" == "folded 2"
+  expect layout "safe" top == 16
+  expect layout "doc" top == 20
+  expect text "doc" == "absent"
+  fold 130
+  expect layout "save" top == 124
+  prefer reserved-regions.owner "2 occlusion inactive 867 0 84 124"
+  expect layout "save" top == 8
+  expect text "folded" == "folded 2"
+  expect layout "safe" top == 16
+  expect layout "doc" top == 20
+  prefer reserved-regions.owner empty
+  expect text "result" == "empty"
+  prefer reserved-regions.owner absent
+  expect text "result" == "absent"
+
+test "page follows viewport"
+  size 951x669
+  prefer reserved-regions.owner empty
+  resize 640x960
+  expect layout "owner" width == 640
+  rotate landscapeLeft
+  expect layout "owner" width == 960
+  expect layout "owner" height == 640
+  fold 130
+  expect text "folded" == "folded 2"
+  expect text "result" == "empty"
+
+test "page sample after mount"
+  prefer reserved-regions.owner "1 division inactive -3 0 8 600 1 2 3 4, 2 occlusion active 867 0 84 124"
+  expect text "result" == "1 division false -3 0 8 600 1 2 3 4;2 occlusion true 867 0 84 124 0 0 0 0"
+  prefer reserved-regions.owner empty
+  reload
+  expect text "result" == "empty"
+"#,
+    );
+    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn reserved_regions_refuse_duplicate_ids_and_malformed_frames() {
+    let out = run_inline(
+        r#"routes nav
+  home "/"
+component App
+  view
+    main
+      for page in stack(nav) key=page.id
+        column testId="owner" navigationKey=`${page.id}`
+          text "Home"
+
+test "duplicate"
+  prefer reserved-regions.owner "2 division inactive 10 0 2 300, 2 occlusion active 10 0 8 20"
+test "incomplete"
+  prefer reserved-regions.owner "2 occlusion active 10 0 8"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 2 failed", "{:?}", out.findings);
+    for finding in out.findings {
+        assert!(
+            finding.message.contains("unique positive region IDs"),
+            "{finding:?}"
+        );
+    }
+}
+
+#[test]
+fn reserved_regions_stay_in_the_detail_pane_until_reload() {
+    let out = run_inline(
+        r#"type Region = { id: number }
+type Box = { regions: Region[]? }
+fn count(b: Box) -> string = match b.regions { case some(all) => `${all.length}`, case none => "absent" }
+routes nav:
+  home "/" split width=320 minWidth=700:
+    detail "/detail"
+component App:
+  resource box = exactGeometry("detailBox") as shape Box
+  action showDetail:
+    nav = push(nav, "detail")
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Open" press=showDetail testId="open"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 left=120 testId="right-pane2":
+            text count(box) id="detailBox" testId="count"
+
+test "right pane"
+  size 1000x700
+  tap "open"
+  expect layout "right-pane2" width == 680
+  prefer reserved-regions.right-pane2 "2 occlusion active 0 0 80 40"
+  expect layout "right-pane2" width == 680
+  expect text "count" == "1"
+  resize 1100x700
+  expect layout "right-pane2" width == 780
+  expect text "count" == "1"
+
+test "reload home"
+  size 600x800
+  tap "open"
+  expect layout "right-pane2" left == 120
+  prefer reserved-regions.right-pane2 empty
+  expect layout "right-pane2" left == 120
+  reload
+  expect tree has "open"
+  tap "open"
+  expect text "count" == "absent"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn reserved_regions_require_a_mounted_page() {
+    let out = run_inline(
+        r#"component App
+  view
+    main
+      text "Home" testId="label"
+
+test "missing"
+  prefer reserved-regions.missing empty
+test "non-page"
+  prefer reserved-regions.label empty
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 2 failed", "{:?}", out.findings);
+    for finding in out.findings {
+        assert!(
+            finding.message.contains("is not a mounted page"),
+            "{finding:?}"
+        );
+    }
 }

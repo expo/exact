@@ -37,6 +37,20 @@ fn seeded_button_fill_keeps_theme_motion_off_authored_colors() {
 }
 
 #[test]
+fn a_corner_can_have_another_radius_down_than_across() {
+    let mut css = String::new();
+    let paint = exact_scene::Paint {
+        top_left_x: 8.,
+        top_left_y: 20.,
+        bottom_right_x: 16.,
+        bottom_right_y: 12.,
+        ..Default::default()
+    };
+    push_radii(&mut css, &paint);
+    assert_eq!(css, "border-radius: 8px 0px 16px 0px / 20px 0px 12px 0px;");
+}
+
+#[test]
 fn seeded_insets_skip_empty_edges_and_keep_paint_order() {
     let mut css = String::from("border-radius: 4px;");
     let mut paint = exact_scene::Paint {
@@ -117,12 +131,33 @@ fn seeded_activation_only_advances_a_pending_frame_source() {
             || ControlFlow::Break,
         );
         let old = source.ready_time();
-        advance_frame(&source, old - remaining, 16667);
+        content::advance_frame(&source, old - remaining, 16667, 0);
         assert_eq!(
             source.ready_time(),
             if advance { 0 } else { old },
             "{name:?} {priority} {remaining}"
         );
+    }
+    // Streaming inputs wait at most until the next refresh after the last paint,
+    // never a full extra interval beyond it.
+    for (since_paint, expected_delta) in [
+        (0, Some(12000)),
+        (2000, Some(12000)),
+        (6000, Some(10667)),
+        (16666, Some(1)),
+        (16667, None),
+    ] {
+        let source = timeout_source_new(
+            Duration::from_secs(1),
+            Some("[gtk] gdk_frame_clock_paint_idle"),
+            Priority::from(120),
+            || ControlFlow::Break,
+        );
+        let old = source.ready_time();
+        let now = old - 12000;
+        content::advance_frame(&source, now, 16667, now - since_paint);
+        let expected = expected_delta.map_or(0, |d| now + d);
+        assert_eq!(source.ready_time(), expected, "since_paint={since_paint}");
     }
 }
 
@@ -147,7 +182,7 @@ fn seeded_activation_accepts_one_idle_period_after_a_fast_refresh() {
             || ControlFlow::Break,
         );
         let old = source.ready_time();
-        advance_frame(&source, old - remaining, interval);
+        content::advance_frame(&source, old - remaining, interval, 0);
         assert_eq!(
             source.ready_time(),
             if advance { 0 } else { old },
@@ -218,6 +253,9 @@ fn seeded_sticky_glass_replaces_sharp_ink_inside_the_corner_clip() {
     header.set_visible(false);
     assert_eq!(capture(white, glass), sharp);
     header.set_visible(true);
+    header.imp().hollow.set(true);
+    assert_eq!(capture(white, glass), sharp);
+    header.imp().hollow.set(false);
     owner.move_(&header, 16., 56.);
     let moved = capture(white, glass);
     assert_eq!(&moved[..4], &sharp[..4]);
@@ -272,12 +310,18 @@ fn seeded_dialog_widgets_wait_for_a_modal_frame() {
     assert!(dialog.is_open());
     assert!(!page.is_sensitive());
     assert_eq!(first.card.accessible_role(), Ar::Dialog);
-    assert_eq!(page.next_sibling(), Some(first.card.clone().upcast()));
+    assert_eq!(first.backdrop.accessible_role(), Ar::Presentation);
+    assert_eq!(page.next_sibling(), Some(first.backdrop.clone().upcast()));
+    assert_eq!(
+        first.backdrop.next_sibling(),
+        Some(first.card.clone().upcast())
+    );
     assert_eq!(first.card.next_sibling(), Some(marker.upcast()));
     assert_eq!(dialog.popup(), &first.popup);
     assert_eq!(dialog.display(&page, true).unwrap().card, first.card);
 
     assert!(dialog.display(&page, false).is_none());
+    assert!(!first.backdrop.get_visible());
     assert!(page.is_sensitive());
     assert!(!dialog.is_open());
     assert_eq!(dialog.display(&page, true).unwrap().popup, first.popup);
@@ -299,9 +343,115 @@ fn seeded_pressable_class_supplies_its_own_css_name() {
     assert_eq!(Button::new().css_name().as_str(), "button");
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_root_focus_scroll_reveals_growing_page_and_shrinking_window() {
+    let ground = DrawingArea::new();
+    ground.set_size_request(320, 360);
+    let fixed = Fixed::new();
+    let top_btn = Button::with_label("Top");
+    top_btn.set_size_request(100, 40);
+    fixed.put(&top_btn, 40., 40.);
+    let overlay = gtk4::Overlay::new();
+    overlay.set_child(Some(&ground));
+    overlay.add_overlay(&fixed);
+    let scroll = ScrolledWindow::builder().child(&overlay).build();
+    scroll::watch_size(&scroll, |_, _| {});
+    let window = Window::builder()
+        .default_width(600)
+        .default_height(400)
+        .child(&scroll)
+        .build();
+    window.present();
+    let wait = |window: &Window| {
+        let clock = window.frame_clock().unwrap();
+        let frame = clock.frame_counter();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        window.queue_draw();
+        while clock.frame_counter() == frame {
+            assert!(std::time::Instant::now() < deadline, "no frame");
+            glib::MainContext::default().iteration(true);
+        }
+    };
+    wait(&window);
+    let vp = scroll.child().and_downcast::<gtk4::Viewport>().unwrap();
+    let v = scroll.vadjustment();
+    assert!(
+        !vp.is_scroll_to_focus(),
+        "fitting page disables scroll_to_focus"
+    );
+
+    // 1. Page grows and autofocuses a field below the fold in the same frame.
+    let below = Entry::new();
+    below.set_size_request(180, 40);
+    fixed.put(&below, 40., 700.);
+    below.grab_focus();
+    ground.set_size_request(600, 900);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while v.value() < 300. {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "below-fold autofocus stayed hidden: v={}",
+            v.value()
+        );
+        glib::MainContext::default().iteration(true);
+    }
+    assert!(vp.is_scroll_to_focus());
+
+    // 2. Shrink back to fitting page, focus field near bottom, then OSK shrinks window.
+    fixed.move_(&below, 40., 300.);
+    ground.set_size_request(600, 360);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while vp.is_scroll_to_focus() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fitting page kept scroll_to_focus"
+        );
+        glib::MainContext::default().iteration(true);
+    }
+    below.grab_focus();
+    wait(&window);
+    assert_eq!(v.value(), 0.);
+    window.set_default_size(600, 200);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while v.value() < 100. {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "OSK shrink left focused field offscreen: v={}",
+            v.value()
+        );
+        glib::MainContext::default().iteration(true);
+    }
+    assert!(vp.is_scroll_to_focus());
+    window.close();
+}
+
 impl Native {
     pub(in crate::desktop) fn caption_attributes(&self) -> pango::AttrList {
         let button = self.widget.downcast_ref::<Pressable>().unwrap();
         button.imp().caption.borrow().as_ref().unwrap().1.clone()
     }
+}
+
+#[test]
+fn seeded_tap_counts_one_and_restarts_the_clicks() {
+    let mut tapped = aim::Tapped::default();
+    // GTK's own count and whether the press is a touch.
+    let presses = [
+        (1, false),
+        (2, false),
+        (3, true),
+        (4, true),
+        (5, false),
+        (6, false),
+        (1, false),
+        (2, false),
+        (1, true),
+        (1, false),
+        (2, false),
+    ];
+    assert_eq!(
+        presses.map(|(n, touch)| tapped.count(n, touch)),
+        [1, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2]
+    );
 }

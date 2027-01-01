@@ -534,8 +534,8 @@ fn textfield_is_the_platforms_field_without_a_number_fields_stepper() {
 /// LLP 1104 D3: CSS's `::placeholder { color }`, a part
 /// block in a `style` or on the field itself, where its value may be
 /// computed. The field's own wins over its class's, an unset arm gives the
-/// platform's colour back, and a field without it has no row. Only `color`,
-/// only on a text field; the names an author might guess point at the block.
+/// platform's colour back, and a field without it has no row.
+/// The names an author might guess point at the block.
 #[test]
 fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
     use exact_kernel_style::{Color, ColorValue};
@@ -577,6 +577,12 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
     for (styles, body, refusal, says) in [
         (
             "",
+            "input type=\"checkbox\"\n  ::placeholder\n    font-size=16",
+            "lower-attr-tag",
+            "styles a text field",
+        ),
+        (
+            "",
             "input placeholder-color=\"red\"",
             "lower-unknown-attr",
             "::placeholder",
@@ -591,13 +597,13 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "only `color`",
+            "macOS, Linux, Windows or Android",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
             "input class=S",
             "lower-unknown-attr",
-            "only `color`",
+            "style the field itself",
         ),
         (
             "",
@@ -610,6 +616,18 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "input type=\"checkbox\"\n  ::placeholder\n    color=\"red\"",
             "lower-attr-tag",
             "text field",
+        ),
+        (
+            "",
+            "input type=\"color\"\n  ::placeholder\n    color=\"red\"",
+            "lower-attr-tag",
+            "`input type=\"color\"` has none. Remove the block",
+        ),
+        (
+            "style S\n  ::placeholder\n    color=\"red\"\n",
+            "input type=\"color\" class=S",
+            "lower-attr-tag",
+            "`input type=\"color\"` has none. Remove the block",
         ),
         (
             "",
@@ -639,5 +657,370 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
         let e = contract::compile(&app(styles, body)).unwrap_err();
         assert_eq!(e.id, refusal, "{body}: {}", e.message);
         assert!(e.message.contains(says), "{body}: {}", e.message);
+    }
+}
+
+#[test]
+fn placeholder_alternatives_need_a_fixed_input_on_supported_hosts() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
+    let refusal = |body: &str, host| {
+        std::fs::write(&path, app("", body)).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host).err()?;
+        Some(format!("{errors:?}"))
+    };
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        assert_eq!(refusal(field, host), None);
+        for invalid in ["[]", "[1]", r#"[""]"#] {
+            let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
+            assert!(refusal(&broken, host).is_some(), "{host}: {invalid}");
+        }
+        for tag in [
+            "textarea",
+            r#"input field-sizing="content""#,
+            r#"input type="checkbox""#,
+        ] {
+            let said = refusal(&field.replacen("input", tag, 1), host).expect(tag);
+            assert!(said.contains("fixed single-line input"), "{host}: {said}");
+        }
+    }
+    contract::compile_terminal(&app("", field)).unwrap();
+    // UIKit makes the field of an alert, so nothing of ours lays out its hint.
+    let prompt = |field: &str| {
+        format!(
+            "dialog id=\"ask\" role=\"alertdialog\"\n  text \"Find a book\"\n  {field}\n  button press=flip commandfor=\"ask\" command=\"close\"\n    text \"Find\"\n  button commandfor=\"ask\" command=\"close\"\n    text \"Cancel\""
+        )
+    };
+    let plain = r#"input aria-label="Catalog" placeholder="Search""#;
+    assert_eq!(refusal(&prompt(plain), "ios"), None);
+    for field in [field.to_owned(), format!("if on\n    {field}")] {
+        let said = refusal(&prompt(&field), "ios").expect("a prompt took alternatives");
+        assert!(said.contains("input in the page"), "{said}");
+    }
+}
+
+#[test]
+fn android_accepts_fixed_hint_sizes_for_text_editors() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    let check = |tag: &str, size: &str| {
+        let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
+        std::fs::write(
+            &path,
+            app("", &field).replace("component App", "component App\n  state draft = \"\""),
+        )
+        .unwrap();
+        contract::compile_path_ported_for_target(&path, "android")
+    };
+    for size in ["1", "16", r#""127px""#] {
+        assert!(check("input", size).is_ok(), "{size}");
+    }
+    assert!(check("textarea", "16").is_ok());
+    assert!(check(r#"textarea field-sizing="fixed""#, "28").is_ok());
+    for tag in ["textarea", r#"input -exact-text-axis="vertical""#] {
+        for size in ["12", "28"] {
+            assert!(check(&format!(r#"{tag} field-sizing="content" bind=draft"#), size).is_ok());
+        }
+    }
+    for (tag, size) in [
+        ("input", "0"),
+        ("input", "128"),
+        ("input", "12.5"),
+        (
+            r#"textarea field-sizing="content" bind=draft"#,
+            "(on ? 12 : 16)",
+        ),
+        ("input", r#""1rem""#),
+    ] {
+        let errors = check(tag, size).err().unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("`::placeholder font-size`")
+                    && e.message.contains("Android")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn apple_fields_accept_fixed_hint_sizes() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    for host in ["ios", "macos"] {
+        let check = |tag, size| {
+            let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
+            std::fs::write(&path, app("", &field)).unwrap();
+            contract::compile_path_ported_for_target(&path, host)
+        };
+        for tag in ["input", "textarea"] {
+            for size in ["1", "16", r#""127px""#] {
+                check(tag, size).unwrap();
+            }
+            for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
+                let errors = check(tag, size).err().unwrap();
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.contains("`::placeholder font-size`")
+                            && e.message.contains("1 to 127")),
+                    "{errors:?}"
+                );
+            }
+        }
+        let bar = app("", "header\n  input type=\"search\" aria-label=\"Find\" placeholder=\"Hint\"\n    ::placeholder\n      font-size=16");
+        std::fs::write(&path, bar).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("system search bar")),
+            "{errors:?}"
+        );
+        for tag in [
+            r#"textarea field-sizing="content""#,
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+        ] {
+            let errors = check(tag, "16").err().unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("`::placeholder font-size`")
+                        && e.message.contains("Remove")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn linux_and_windows_fields_accept_fixed_hint_sizes() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    let check = |host, tag, size| {
+        let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
+        std::fs::write(&path, app("", &field)).unwrap();
+        contract::compile_path_ported_for_target(&path, host)
+    };
+    for host in ["linux", "windows"] {
+        for tag in ["input", "textarea", "input type=\"password\""] {
+            for size in ["1", "16", r#""127px""#] {
+                check(host, tag, size).unwrap();
+            }
+            for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
+                let errors = check(host, tag, size).err().unwrap();
+                let named = |e: &contract::CompileError| {
+                    e.id == "lower-attr-value"
+                        && e.message.contains("Linux, Windows")
+                        && e.message.contains("1 to 127")
+                };
+                assert!(errors.iter().any(named), "{host} {tag} {size}: {errors:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn placeholder_size_requires_a_supported_target() {
+    let src = app("", "input\n  ::placeholder\n    font-size=16");
+    for result in [contract::compile(&src), contract::compile_terminal(&src)] {
+        let e = result.unwrap_err();
+        assert_eq!(e.id, "lower-attr-tag", "{e:?}");
+        assert!(e.message.contains("requires the web"), "{e:?}");
+        assert!(e.message.contains("Remove it"), "{e:?}");
+    }
+}
+
+fn web_errors(path: &std::path::Path, source: String) -> Vec<contract::CompileError> {
+    std::fs::write(path, source).unwrap();
+    contract::compile_web_source(path, None, false)
+        .0
+        .err()
+        .unwrap_or_default()
+}
+
+#[test]
+fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  mode = normal | dense\n\ntheme\n  hint = 14px\n  space.md = 40px\n  varied = 14px\n    when mode=dense: 16px\n  n = 14\n",
+    )
+    .unwrap();
+    let errors = |value: &str| {
+        web_errors(
+            &path,
+            app(
+                "",
+                &format!("input\n  ::placeholder\n    font-size={value}"),
+            ),
+        )
+    };
+    for value in [
+        r#""hint""#,
+        r#""var(--hint)""#,
+        r#""space.md""#,
+        "(on ? 14 : 16)",
+        r#"(on ? "hint" : "1rem")"#,
+        r#"(on ? "hint" : 16)"#,
+        r#"(on ? 14 : "1rem")"#,
+    ] {
+        let found = errors(value);
+        assert!(found.is_empty(), "{value}: {found:?}");
+    }
+    let mut failures = Vec::new();
+    for value in [
+        r#""16""#,
+        "99999999",
+        r#""99999999px""#,
+        r#""bad""#,
+        "none",
+        "(on ? 12 : none)",
+        r#""var(--missing)""#,
+        r#""varied""#,
+        r#""n""#,
+        r#"(on ? "hint" : "bad")"#,
+        "on",
+    ] {
+        let errors = errors(value);
+        if !errors
+            .iter()
+            .any(|e| e.id == "lower-attr-value" && e.message.contains("`::placeholder font-size`"))
+        {
+            failures.push((value, errors));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn hint_styles_check_conditions_and_allow_an_absent_class() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(dir.join("app.forma"), "forma t\n\ntheme\n  hint = 14px\n").unwrap();
+    let style = |value: &str| format!("style Hint\n  ::placeholder\n    font-size={value}\n");
+    for body in ["input class=Hint", "input class=(on ? Hint : none)"] {
+        let errors = web_errors(&path, app(&style(r#""hint""#), body));
+        assert!(errors.is_empty(), "{body}: {errors:?}");
+    }
+    let errors = web_errors(
+        &path,
+        app(
+            &style("14"),
+            "input class=Hint\n  ::placeholder\n    font-size=(on ? 12 : none)",
+        ),
+    );
+    assert!(
+        errors.iter().any(|e| e.id == "lower-attr-value"),
+        "{errors:?}"
+    );
+    let errors = web_errors(&path, app(&style(r#""space.md""#), "input"));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "lower-attr-value" && e.message.contains("platforms")),
+        "{errors:?}"
+    );
+    let errors = web_errors(&path, app(&style("(123 ? 14 : 16)"), "input"));
+    assert!(
+        errors.iter().any(|e| e.id == "contract-style-literal"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn an_unused_hint_style_still_checks_its_target_and_size() {
+    let style = |value: &str| format!("style Hint\n  ::placeholder\n    font-size={value}\n");
+    let dir = crate::folder::Folder::new();
+    let errors = web_errors(&dir.join("app.contract"), app(&style(r#""bad""#), "input"));
+    assert!(
+        errors.iter().any(|e| e.id == "lower-attr-value"),
+        "{errors:?}"
+    );
+    let error = contract::compile(&app(&style("16"), "input")).unwrap_err();
+    assert!(error.message.contains("requires the web"), "{error:?}");
+}
+
+#[test]
+fn a_colour_picker_has_no_hint_to_resize() {
+    let dir = crate::folder::Folder::new();
+    let body = "input type=\"color\"\n  ::placeholder\n    font-size=16";
+    let errors = web_errors(&dir.join("app.contract"), app("", body));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "lower-attr-tag" && e.message.contains("text field")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn localized_placeholder_alternatives() {
+    let dir = crate::folder::Folder::new();
+    dir.write("strings/en.json", r#"{"long":"Find books","short":"Find"}"#);
+    dir.write(
+        "strings/de.json",
+        r#"{"long":"Nach\r\nTitel\noder\rAutor suchen","short":"Suchen"}"#,
+    );
+    dir.write("strings/fr.json", r#"{"long":"Par\ntitre","short":""}"#);
+    dir.write("strings/it.json", r#"{"long":"","short":""}"#);
+    let source = r#"fn replaceAll(value: string) -> string = value
+component App:
+  action french:
+    setLocale("fr")
+  action italian:
+    setLocale("it")
+  action german:
+    setLocale("de")
+  action english:
+    setLocale("en")
+  view:
+    column:
+      Search(name="Catalog", longHint=t("long"), shortHint=t("short"))
+      input aria-label="Books" placeholder=[t("long"), t("short")] testId="direct"
+      button "French" press=french testId="fr"
+      button "Italian" press=italian testId="it"
+      button "Deutsch" press=german testId="de"
+      button "English" press=english testId="en"
+component Search(name: string, longHint: string, shortHint: string):
+  view:
+    input type="search" aria-label=name placeholder=[longHint, shortHint] testId="query"
+"#;
+    let path = dir.write("app.contract", source);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, host).unwrap()
+        else {
+            panic!()
+        };
+        let mut r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let fallback = matches!(host, "linux" | "windows");
+        let field = id(&r, "query");
+        for (language, fitted, last) in [
+            ("en", "Find books\nFind", "Find"),
+            ("de", "Nach Titel oder Autor suchen\nSuchen", "Suchen"),
+            ("fr", "Par titre\n", "Par titre"),
+            ("it", "\n", ""),
+            ("en", "Find books\nFind", "Find"),
+        ] {
+            let expected = if fallback { last } else { fitted };
+            r.dispatch(id(&r, language), Event::Press).unwrap();
+            assert_eq!(field, id(&r, "query"));
+            for node in [field, id(&r, "direct")] {
+                let props = r.kernel().node(node).unwrap().props;
+                assert_eq!(props.str(PropId::Placeholder), Some(expected));
+            }
+        }
     }
 }

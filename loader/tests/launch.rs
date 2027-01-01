@@ -819,16 +819,13 @@ fn refusals_are_named_and_the_admitted_row_is_asked(walk: &Walk) {
     );
     let table = compare([probe], resolve, unchanged);
     assert!(table.wrong.is_empty(), "{:#?}", table.wrong);
-    // `Open` at `/items/item` is refused, and nothing is compared there.
-    let refused: Vec<_> = table
-        .refused
-        .iter()
-        .map(|(_, u, w)| (u.as_str(), w))
-        .collect();
-    assert!(matches!(refused[..], [("/items/item", _)]));
-    assert!(refused
-        .iter()
-        .all(|(_, why)| why.contains("non-finite") || why.contains("NonFinite")));
+    assert!(table.refused.is_empty(), "{:#?}", table.refused);
+    // At `/items/item` the argument of `bad` is not finite: that read alone fails and asks nothing.
+    let bad = |url: &str| {
+        let mut missed = table.missed.iter();
+        missed.any(|(_, at, asked, _)| at == url && asked.0 == "bad")
+    };
+    assert!(bad("/items/7") && !bad("/items/item"));
     let asked = |r: &(String, String, Asked, String)| ["ok", "branched"].contains(&&*r.2 .0);
     assert!(!table.missed.iter().any(asked));
     // `branched` is derived at each item URL `Open` takes, and `ok` everywhere.
@@ -837,7 +834,7 @@ fn refusals_are_named_and_the_admitted_row_is_asked(walk: &Walk) {
         *ours == 1 + usize::from(item(url)) && real > ours
     };
     assert!(table.lines.iter().all(rows), "{:#?}", table.lines);
-    assert_eq!(table.lines.iter().filter(|l| item(&l.1)).count(), 8);
+    assert_eq!(table.lines.iter().filter(|l| item(&l.1)).count(), 9);
 }
 
 /// The compiler writes `seven() != parseId("7")` as a number against a string, which the
@@ -866,8 +863,23 @@ fn compared(a: &Value, b: &Value, op: exact_plan::Opcode) -> Plan {
     use exact_plan::{asm::Asm, builder::PlanBuilder, Stdlib, TypeKind};
     let mut builder = PlanBuilder::new(0, 1);
     let string = builder.primitive(TypeKind::String);
+    let number = builder.primitive(TypeKind::Number);
     let unit = builder.constant(&Value::Unit);
-    let router = builder.record("Router", &[("tab", string)]);
+    let params = builder.record("Params", &[("id", string)]);
+    let entry = [
+        ("id", number),
+        ("name", string),
+        ("url", string),
+        ("tab", string),
+        ("params", params),
+        ("fragment", string),
+    ];
+    let entry = builder.record("Entry", &entry);
+    let stack = builder.list(entry);
+    let tab = builder.record("Tab", &[("name", string), ("stack", stack)]);
+    let tabs = builder.list(tab);
+    let router = [("tab", string), ("tabs", tabs), ("next", number)];
+    let router = builder.record("Router", &router);
     let nav = builder.slot("nav", router, unit);
     builder.set_router(nav);
     let home = builder.route("home", "/", None, false, false);

@@ -48,6 +48,7 @@ struct NodeTypeRow {
 struct PropRow {
     #[serde(default)]
     image_hint: Option<(Vec<String>, String)>,
+    widget_aria: Option<(String, Option<i32>)>,
     id: u16,
     name: String,
     kind: String,
@@ -244,9 +245,9 @@ fn parse_codec(s: &str) -> Codec {
             variant: "DashArray",
             error: "BadDashArray",
         },
-        // @ref LLP 1055.000 D5 — CSS transforms on SVG elements, as CSS text.
+        // @ref LLP 1077 D8 — CSS transforms on boxes and SVG elements, as CSS text.
         "transform" => Codec::CssValue {
-            path: "crate::svg::TransformList",
+            path: "crate::style::space::Transform",
             variant: "Transform",
             error: "BadTransform",
         },

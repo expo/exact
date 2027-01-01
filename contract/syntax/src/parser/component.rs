@@ -58,16 +58,19 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` component bodies were retired in Contract Slate v1 (LLP 1248): write `component Name:` with an indented body",
+                "braced `{ ... }` component bodies were retired in Contract Slate v1: write `component Name:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
         let mut c = Component {
             name,
             props: inline_props,
+            binding: None,
             injects: Vec::new(),
             provides: Vec::new(),
             slot: has_inline_slots,
+            unnamed_slot: false,
+            exposes: Vec::new(),
             states: Vec::new(),
             persist: Vec::new(),
             derives: Vec::new(),
@@ -89,6 +92,7 @@ impl Parser<'_> {
             return self.err("syntax-empty-component", "a component needs a body");
         }
         self.bump();
+        let mut binding = None;
         let mut sections: Vec<(&'static str, Span)> = Vec::new();
         loop {
             match self.peek_kind() {
@@ -106,7 +110,7 @@ impl Parser<'_> {
                     let _ = self.discarding(|p| {
                         let mut dummy = c.clone();
                         if let TokenKind::Ident(w) = p.peek_kind().clone() {
-                            match w.as_str() {
+                            match w.as_ref() {
                                 "state" | "derive" | "resource" | "mutation" | "action"
                                 | "task" | "sequence" | "tool" => p.member(&mut dummy, &w),
                                 "fragment" => p.parse_fragment_member(&dummy.name),
@@ -144,9 +148,12 @@ impl Parser<'_> {
                     self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 }
                 TokenKind::Ident(w) => {
-                    let section_kind: Option<&'static str> = match w.as_str() {
+                    let section_kind: Option<&'static str> = match w.as_ref() {
+                        "bind" => Some("bind"),
                         "props" => Some("props"),
                         "inject" => Some("inject"),
+                        "collect" => Some("collect"),
+                        "report" => Some("report"),
                         "provide" => Some("provide"),
                         "slot" if !matches!(self.peek2(), TokenKind::Ident(_)) => Some("slot"),
                         "view" => Some("view"),
@@ -161,7 +168,7 @@ impl Parser<'_> {
                             format!(
                                 "a `members` block holds `state`, `derive`, `resource`, \
                                  `mutation`, `action`, `task` and `sequence`; write `{w}` in \
-                                 the component's own body (LLP 1091.002 D3)"
+                                 the component's own body"
                             ),
                         );
                     }
@@ -172,7 +179,56 @@ impl Parser<'_> {
                         }
                         sections.push((sec, section_span));
                     }
-                    match w.as_str() {
+                    match w.as_ref() {
+                        "collect" | "report" => {
+                            let collect = w == "collect";
+                            self.bump();
+                            for (name, span, expr) in self.block_or_brace(|p| {
+                                let (name, span) = p.ident()?;
+                                let expr = if collect {
+                                    p.expect_punct(":")?;
+                                    p.expect_word("bool")?;
+                                    p.expect_punct("=")?;
+                                    p.expect_word("any")?;
+                                    None
+                                } else {
+                                    p.expect_punct("=")?;
+                                    Some(p.expr()?)
+                                };
+                                p.item_end()?;
+                                Ok((name, span, expr))
+                            })? {
+                                let target = if collect {
+                                    format!("@collect:{name}")
+                                } else {
+                                    format!("@report:{name}")
+                                };
+                                c.states.push(Binding {
+                                    name: target.clone(),
+                                    expr: Expr::Bool(false, span),
+                                    span,
+                                });
+                                // An assignment gives the expression its owner's scope and
+                                // checks the Boolean result. The reader discards the write.
+                                if let Some(expr) = expr {
+                                    c.actions.push(crate::Action {
+                                        name: format!("@read:{name}"),
+                                        params: vec![],
+                                        requires: vec![],
+                                        span,
+                                        body: vec![crate::Stmt::Assign { target, expr, span }],
+                                    });
+                                }
+                            }
+                        }
+                        "bind" => {
+                            let span = self.bump();
+                            let (value, _) = self.ident()?;
+                            self.expect_punct("=")?;
+                            let (edit, _) = self.ident()?;
+                            self.newline()?;
+                            binding = Some((value, edit, span));
+                        }
                         "props" | "inject" => {
                             let is_props = w == "props";
                             self.bump();
@@ -188,18 +244,13 @@ impl Parser<'_> {
                                             prop: name.clone(),
                                         },
                                     )?;
-                                    if p.eat_punct("=") {
-                                        let def = p.expr()?;
-                                        p.names
-                                            .vnext_mut()
-                                            .prop_defaults
-                                            .insert((comp_name.clone(), name.clone()), def);
-                                    }
-                                } else if p.at_punct("=") {
-                                    return p.err(
-                                        "syntax-expected-newline",
-                                        format!("an inject has no default: a component above `provide`s `{name}`"),
-                                    );
+                                }
+                                if p.eat_punct("=") {
+                                    let def = p.expr()?;
+                                    p.names
+                                        .vnext_mut()
+                                        .prop_defaults
+                                        .insert((comp_name.clone(), name.clone()), def);
                                 }
                                 p.item_end()?;
                                 Ok(Param {
@@ -216,9 +267,31 @@ impl Parser<'_> {
                         }
                         // @ref LLP 1035.005.000 D9 — one binding per line; a
                         // bare name provides the in-scope value of that name.
-                        "provide" => {
+                        "provide" | "slot" => {
+                            let slot = w == "slot";
                             self.bump();
-                            let mut provides = Vec::new();
+                            if slot {
+                                c.slot = true;
+                                if matches!(self.peek_kind(), TokenKind::Ident(_)) {
+                                    let (name, _) = self.ident()?;
+                                    self.names.vnext_mut().declare_slot(&c.name, name, false);
+                                    self.newline()?;
+                                    continue;
+                                }
+                                c.unnamed_slot = true;
+                                if !self.at_punct(":")
+                                    && !self.at_punct("{")
+                                    && !matches!(self.peek2(), TokenKind::Indent)
+                                {
+                                    self.newline()?;
+                                    continue;
+                                }
+                            }
+                            let bindings = if slot {
+                                &mut c.exposes
+                            } else {
+                                &mut c.provides
+                            };
                             let mut names = std::collections::HashMap::new();
                             for b in self.block_or_brace(|p| {
                                 let start = p.pos;
@@ -236,23 +309,8 @@ impl Parser<'_> {
                                 if let Some(first) = names.insert(b.name.clone(), b.span) {
                                     return duplicate("provided name", &b.name, b.span, first);
                                 }
-                                provides.push(b);
+                                bindings.push(b);
                             }
-                            c.provides = provides;
-                        }
-                        "slot" => {
-                            self.bump();
-                            if matches!(self.peek_kind(), TokenKind::Ident(_)) {
-                                let (sname, _) = self.ident()?;
-                                self.names
-                                    .vnext_mut()
-                                    .named_slots
-                                    .entry(c.name.clone())
-                                    .or_default()
-                                    .push(sname);
-                            }
-                            self.newline()?;
-                            c.slot = true;
                         }
                         "in" => self.parse_directional_member(&mut c, "in")?,
                         "in-out" => self.parse_directional_member(&mut c, "in-out")?,
@@ -292,7 +350,7 @@ impl Parser<'_> {
                             if self.at_punct("{") {
                                 return self.err(
                                     "syntax-legacy-brace-block",
-                                    "braced `view { ... }` was retired in Contract Slate v1 (LLP 1248): write `view:` with an indented body",
+                                    "braced `view { ... }` was retired in Contract Slate v1: write `view:` with an indented body",
                                 );
                             }
                             self.eat_block_colon_newline()?;
@@ -327,7 +385,7 @@ impl Parser<'_> {
                                     self.tokens.get(start + 1).map(|t| &t.kind)
                                 {
                                     self.hidden.push(Hidden {
-                                        name: name.clone(),
+                                        name: name.to_string(),
                                         kind: kind.into(),
                                         component: Some(c.name.clone()),
                                         lines: None,
@@ -343,8 +401,7 @@ impl Parser<'_> {
                             return self.err(
                                 "syntax-contract-block",
                                 "a component's `contract` section is not part of Contract: \
-                                 write the assertions as `test` blocks in `app.test.contract` \
-                                 (LLP 1017 P7)",
+                                 write the assertions as `test` blocks in `app.test.contract`",
                             )
                         }
                         "timer" | "interval" => {
@@ -369,12 +426,15 @@ impl Parser<'_> {
                 // resource's `else` under it).
                 TokenKind::Indent
                     if matches!(self.peek2(), TokenKind::Ident(w)
-                        if matches!(w.as_str(), "else" | "then" | "refreshes" | "as")) =>
+                        if matches!(w.as_ref(), "else" | "then" | "refreshes" | "as" | "on")) =>
                 {
                     let TokenKind::Ident(w) = self.peek2() else {
                         unreachable!()
                     };
                     let w = w.clone();
+                    if w == "on" {
+                        return self.err("syntax-expected-section", names::ON_FAILED_ELSEWHERE);
+                    }
                     let example = if w == "else" {
                         " (like `resource tasks = loadTasks() as shape Task[] else empty()`)"
                     } else {
@@ -400,6 +460,10 @@ impl Parser<'_> {
                 }
             }
         }
+        if let Some((value, edit, span)) = binding {
+            c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
+        }
+        c.bind_collectors(None);
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)
     }
@@ -427,10 +491,12 @@ impl Parser<'_> {
                 let expr = self.expr()?;
                 let none = matches!(expr, Expr::None(_));
                 self.type_annotation(w, &name, if none { "as none" } else { "as" })?;
+                let restore = self.at_ident("restore");
                 let persist = self.persist_word(w, &name)?;
                 self.item_end()?;
                 if let Some(span) = persist {
                     c.persist.push(Persist {
+                        restore,
                         name: name.clone(),
                         span,
                     });
@@ -447,7 +513,24 @@ impl Parser<'_> {
                 }
             }
             "resource" => c.resources.push(self.resource()?),
-            "mutation" => c.mutations.push(self.mutation(&mut c.actions)?),
+            "mutation" => {
+                let m = self.mutation(&mut c.actions)?;
+                if m.keep.is_some() {
+                    c.states.push(Binding {
+                        name: operation_slot(&m.name),
+                        expr: Expr::Typed(
+                            Box::new(Expr::None(m.span)),
+                            TypeExpr::Option(
+                                Box::new(TypeExpr::Named(OPERATION_SHAPE.into(), m.span)),
+                                m.span,
+                            ),
+                            m.span,
+                        ),
+                        span: m.span,
+                    });
+                }
+                c.mutations.push(m);
+            }
             "action" => c.actions.push(self.action(&c.name)?),
             "task" => c.tasks.push(self.task()?),
             "tool" => self.tool(c)?,

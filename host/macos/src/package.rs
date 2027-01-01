@@ -1,6 +1,6 @@
 //! Mac release publication (LLP 1258.002). All fallible packaging takes place
 //! beside the destination before any previous product is exchanged.
-use crate::{build::APPLE_SIGN_IN_PROFILE, MacosProduct};
+use crate::{build::EXTERNAL_PROFILE, MacosProduct};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,12 +18,70 @@ pub struct MacosPackage {
     pub hardened_runtime: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone)]
+pub enum Notary {
+    Profile(String),
+    Key {
+        path: PathBuf,
+        id: String,
+        issuer: Option<String>,
+    },
+}
+
+impl Notary {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let blank = |s: &str| s.trim().is_empty();
+        let invalid = match self {
+            Self::Profile(name) => blank(name),
+            Self::Key { path, id, issuer } => {
+                blank(&path.to_string_lossy()) || blank(id) || issuer.as_deref().is_some_and(blank)
+            }
+        };
+        if invalid {
+            Err("Notarization credentials cannot be blank.")
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn check_inputs(&self) -> Result<(), crate::build::BuildError> {
+        self.validate()
+            .map_err(|reason| crate::build::BuildError::Signing(reason.into()))?;
+        if let Self::Key { path, .. } = self {
+            reject_if!(!path.is_file() => crate::build::BuildError::Signing(
+                "Supply an existing App Store Connect key file with --notary-key or EXACT_NOTARY_KEY.".into()));
+        }
+        Ok(())
+    }
+
+    fn submit<T>(&self, upload: &Path, run: impl FnOnce(&mut Command, &str) -> T) -> T {
+        let mut command = Command::new("/usr/bin/xcrun");
+        command.args(["notarytool", "submit"]).arg(upload);
+        match self {
+            Self::Profile(name) => {
+                command.arg("--keychain-profile").arg(name);
+            }
+            Self::Key { path, id, issuer } => {
+                command.arg("--key").arg(path).arg("--key-id").arg(id);
+                if let Some(value) = issuer {
+                    command.arg("--issuer").arg(value);
+                }
+            }
+        }
+        command.args(["--wait", "--timeout", "30m", "--output-format", "json"]);
+        run(&mut command, "submit for notarization")
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct ReleaseOptions<'a> {
     pub dmg: bool,
-    pub notary_profile: Option<&'a str>,
+    pub installer_identity: Option<&'a str>,
+    pub notary: Option<Notary>,
     pub host_pack: Option<&'a Path>,
     pub export_host_pack: bool,
+    /// Compile in the app's own build folder, also for a product that goes to another one.
+    pub shares_caches: bool,
 }
 
 impl ReleaseOptions<'_> {
@@ -39,10 +97,13 @@ impl ReleaseOptions<'_> {
         let signed = if product.signed { "signed" } else { "unsigned" };
         let bundle = product.bundle.display();
         let mut summary = format!("build macos ({flavor}, {signed}): {bundle}");
+        if flavor != "release" {
+            summary.push_str("\nThis app carries features that it does not use. Measure and share an app built with --release.");
+        }
         result["bundle"] = json!(bundle.to_string());
         result["signed"] = json!(product.signed);
         result["plan_digest"] = json!(product.plan_digest);
-        result["distributable"] = json!(self.notary_profile.is_some());
+        result["distributable"] = json!(self.notary.is_some());
         result["notarized"] = result["distributable"].clone();
         result["macos_host_pack"] = if self.export_host_pack {
             json!(product.bundle.parent().map(|dir| dir.join("MacHostPack")))
@@ -51,6 +112,7 @@ impl ReleaseOptions<'_> {
         };
         let display = |p: &PathBuf| p.display().to_string();
         result["dsym_archive"] = json!(product.dsym_archive.as_ref().map(display));
+        result["compiler_work"] = json!(display(&product.compiler_work));
         result["hardened_runtime"] =
             json!(package.map_or(product.hardened_runtime, |p| p.hardened_runtime));
         if let Some(package) = package {
@@ -59,10 +121,15 @@ impl ReleaseOptions<'_> {
             result["dmg_bytes"] = json!(package.dmg_bytes);
             summary.push_str(&format!(" + {dmg}"));
         }
+        if self.installer_identity.is_some() {
+            let pkg = product.bundle.with_extension("pkg");
+            result["pkg"] = json!(pkg);
+            summary.push_str(&format!(" + {}", pkg.display()));
+        }
         if let Some(path) = &product.entitlements_path {
             result["entitlements_path"] = json!(display(path));
-            result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
-            summary.push_str(&format!(" + {}\n{APPLE_SIGN_IN_PROFILE}", path.display()));
+            result["steps"] = json!([EXTERNAL_PROFILE]);
+            summary.push_str(&format!(" + {}\n{EXTERNAL_PROFILE}", path.display()));
         }
         summary
     }
@@ -104,9 +171,134 @@ pub(super) fn checked(cmd: &mut Command, op: &str) -> Result<Output, String> {
     Ok(output)
 }
 
+fn installer(bundle: &Path, identity: &str, pkg: &Path) -> Command {
+    let mut cmd = Command::new("/usr/bin/productbuild");
+    cmd.arg("--component")
+        .arg(bundle)
+        .arg("/Applications")
+        .arg("--sign")
+        .arg(identity)
+        .arg(pkg);
+    cmd
+}
+
+pub(super) fn stage_installer(
+    bundle: &Path,
+    identity: &str,
+    mut run: impl FnMut(&mut Command, &str) -> Result<Output, String>,
+) -> Result<PathBuf, String> {
+    let pkg = bundle.with_extension("pkg");
+    let mut cmd = installer(bundle, identity, &pkg);
+    run(&mut cmd, "sign installer").map_err(|_| "productbuild failed. Check the Mac Installer Distribution identity with security find-identity -v -p basic.".to_owned())?;
+    let mut verify = Command::new("/usr/sbin/pkgutil");
+    let signature = run(
+        verify.arg("--check-signature").arg(&pkg),
+        "verify installer signature",
+    )?;
+    let app = run(
+        Command::new("/usr/bin/codesign")
+            .args(["--display", "--verbose=4"])
+            .arg(bundle),
+        "read signing team",
+    )?;
+    let info = String::from_utf8_lossy(&app.stderr);
+    let team = signing_team(&info).ok_or(
+        "Sign the app with a Mac App Store distribution identity that identifies the team.",
+    )?;
+    let chain = String::from_utf8_lossy(&signature.stdout);
+    let leaf = chain
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("1. "));
+    let matches = leaf
+        .and_then(|name| name.strip_prefix("3rd Party Mac Developer Installer: "))
+        .is_some_and(|name| name == team || name.ends_with(&format!(" ({team})")));
+    reject_if!(!matches =>
+        "Use a Mac Installer Distribution certificate from the app’s signing team with --installer-identity.".to_owned());
+    Ok(pkg)
+}
+
+pub(super) fn signing_team(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .filter(|team| !team.is_empty() && *team != "not set")
+}
+
+fn verification(path: &Path) -> Command {
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--deep", "--strict"]).arg(path);
+    verify
+}
+
+pub(super) const MCP_RELAY: &str = "Helpers/exact-mcp";
+
+pub(super) fn sign_app(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+) -> Result<(), String> {
+    sign_bundle(
+        bundle,
+        identifier,
+        helper,
+        identity,
+        entitlements,
+        |cmd, op| checked(cmd, op).map(|_| ()),
+    )
+}
+
 pub(super) fn verify(path: &Path) -> Result<(), String> {
-    run_tool!("codesign", "--verify", "--deep", "--strict", path =>
-        "verify signature with codesign")?;
+    checked(&mut verification(path), "verify signature with codesign")?;
+    Ok(())
+}
+
+pub(super) fn sign_bundle(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+    mut run: impl FnMut(&mut Command, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let signer = || {
+        let mut cmd = Command::new("/usr/bin/codesign");
+        cmd.args(["--force", "--sign", identity.unwrap_or("-")]);
+        if identity.is_some() {
+            cmd.args(["--options", "runtime", "--timestamp"]);
+        }
+        cmd
+    };
+    let contents = bundle.join("Contents");
+    let relay = contents.join(MCP_RELAY);
+    reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
+        "build a fresh app with a regular helper inside Contents/Helpers");
+    for path in exact_apple_tool::build::native_views::framework_signing_order(&contents, true)? {
+        run(
+            signer().arg("--preserve-metadata=entitlements").arg(path),
+            "sign nested macOS code",
+        )?;
+    }
+    if relay.try_exists().map_err(|e| e.to_string())? {
+        run(signer().arg(relay), "sign macOS MCP relay")?;
+    }
+    if let Some(path) = helper {
+        let mut child = signer();
+        child
+            .arg("--identifier")
+            .arg(format!("{identifier}.helper"));
+        run(child.arg(path), "sign Mac helper")?;
+    }
+    let mut parent = signer();
+    if let Some(plist) = entitlements {
+        parent.arg("--entitlements").arg(plist);
+    }
+    run(parent.arg(bundle), "codesign failed")?;
+    if let Some(path) = helper {
+        run(&mut verification(path), "verify Mac helper signature")?;
+    }
+    run(&mut verification(bundle), "verify signature with codesign")?;
     Ok(())
 }
 
@@ -124,7 +316,7 @@ fn accepted(response: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn notarize(item: &Path, profile: &str) -> Result<(), String> {
+pub(super) fn notarize(item: &Path, credentials: &Notary) -> Result<(), String> {
     let is_app = item.extension().is_some_and(|x| x == "app");
     let mut upload = item.to_owned();
     if is_app {
@@ -132,9 +324,14 @@ pub(super) fn notarize(item: &Path, profile: &str) -> Result<(), String> {
         run_tool!("ditto", "-c", "-k", "--keepParent", item, &upload =>
             "prepare app for notarization")?;
     }
-    let result = run_tool!("xcrun", "notarytool", "submit", &upload, "--keychain-profile", profile,
-        "--wait", "--timeout", "30m", "--output-format", "json" =>
-        "submit for notarization")?;
+    let result = credentials.submit(&upload, |cmd, op| {
+        checked(cmd, op).map_err(|error| match credentials {
+            Notary::Profile(_) => error,
+            Notary::Key { .. } => {
+                format!("{op} failed. Check the App Store Connect key, key ID and issuer.")
+            }
+        })
+    })?;
     accepted(&result.stdout)?;
     for action in ["staple", "validate"] {
         run_tool!("xcrun", "stapler", action, item =>
@@ -196,12 +393,12 @@ pub(super) fn stage_image(
     product: &MacosProduct,
     out_dir: &Path,
     identity: Option<&str>,
-    notary: Option<&str>,
+    notary: Option<&Notary>,
 ) -> Result<MacosPackage, String> {
     reject_if!(!cfg!(target_os = "macos") =>
         "packaging a macOS .dmg requires macOS");
     reject_if!(product.entitlements_path.is_some() && identity.is_some() =>
-        crate::build::BuildError::AppleSignIn.to_string());
+        crate::build::BuildError::ExternalSigning.to_string());
     let stem = product
         .bundle
         .file_stem()
@@ -219,28 +416,50 @@ pub(super) fn stage_image(
         verify(&staged_app)?;
     }
     if let Some(id) = identity.filter(|_| !product.hardened_runtime) {
-        run_tool!("codesign", "--force", "--options", "runtime", "--timestamp",
-            "--sign", id, &staged_app =>
-            "sign staged app")?;
-        verify(&staged_app)?;
+        let contents = staged_app.join("Contents");
+        let helpers = contents.join("Helpers");
+        // Only the build knows which executable the app declared.
+        let declared = helpers.try_exists().map_err(|e| e.to_string())?
+            && fs::read_dir(&helpers)
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.map_or(true, |e| e.path() != contents.join(MCP_RELAY)));
+        reject_if!(declared =>
+            "sign the app and helper together with exact build macos --release --profile direct --sign-identity");
+        let widget = contents.join("PlugIns/ExactWidgets.appex");
+        reject_if!(contents.is_symlink() || contents.join("PlugIns").is_symlink() || widget.is_symlink() =>
+            "build a fresh app with a regular widget extension inside Contents/PlugIns");
+        if widget.try_exists().map_err(|e| e.to_string())? {
+            let mut sign = Command::new("/usr/bin/codesign");
+            sign.args([
+                "--force",
+                "--sign",
+                id,
+                "--options",
+                "runtime",
+                "--timestamp",
+            ]);
+            if product.signed {
+                sign.arg("--preserve-metadata=entitlements");
+            } else {
+                sign.arg("--entitlements")
+                    .arg(widget.join("Contents/Resources/ExactWidgets.entitlements"));
+            }
+            checked(sign.arg(widget), "sign Mac widget extension")?;
+        }
+        sign_app(&staged_app, &product.identifier, None, Some(id), None)?;
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
         .map_err(|e| format!("create Applications link: {e}"))?;
     let image = tmp.path().join(format!("{stem}.dmg"));
     let dmg = out_dir.join(format!("{stem}.dmg"));
-    // Write HFS+ without attaching a temporary volume. The usual create
-    // -srcfolder needs a mount and may hang in a headless build session.
-    let raw = tmp.path().join(".source.dmg");
-    let hdiutil = |args: &[&str], paths: &[&Path]| {
-        let mut cmd = Command::new("/usr/bin/hdiutil");
-        cmd.args(args).args(paths);
-        run_disk_image(&mut cmd, tmp.path(), Duration::from_secs(120))
-    };
-    let hybrid = ["makehybrid", "-hfs", "-hfs-volume-name", stem, "-o"];
-    hdiutil(&hybrid, &[&raw, &stage])?;
-    hdiutil(&["convert", "-format", "UDZO", "-o"], &[&image, &raw])?;
-    hdiutil(&["verify"], &[&image])?;
+    // makehybrid adds FinderInfo to signed files, which breaks strict verification.
+    let run = |cmd: &mut Command| run_disk_image(cmd, tmp.path(), Duration::from_secs(120));
+    let mut create = Command::new("/usr/bin/hdiutil");
+    create.args(["create", "-fs", "HFS+", "-format", "UDZO"]);
+    create.args(["-volname", stem, "-srcfolder"]);
+    run(create.arg(&stage).arg(&image))?;
+    run(Command::new("/usr/bin/hdiutil").arg("verify").arg(&image))?;
     if let Some(id) = identity {
         run_tool!("codesign", "--force", "--timestamp", "--sign", id, &image =>
             "sign disk image")?;

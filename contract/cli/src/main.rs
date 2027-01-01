@@ -3,20 +3,21 @@
 //! (see `apps/caltrain`).
 //! `contract types <file.contract> [-o <app.d.ts>] [--check]` — generate TypeScript's
 //! data-source signatures from the same plan tables the executor reads.
-//! `contract rust <file.contract> [-o <shapes.rs>]` — the same shapes as Rust
-//! structs with their `Value` conversions, for a data crate's `build.rs`.
+//! `contract rust <file.contract> [-o <shapes.rs>] [--sources [--source-dir <dir>]]` — Rust shapes
+//! with `Value` conversions and optional typed source dispatch.
 //! `contract verify` searches the app on the runner and checks it against
 //! the Lean semantics when available (`verify.rs`).
 //! `contract gallery <app> -o <dir>` — the design tool's variant gallery of the
 //! app's library components, written into `<dir>` (`contract::gallery`).
 
+use contract::build_command::{self as build, surface_warnings, warning};
 use std::{path::Path, process::ExitCode};
 
 // These macros cover stdout in this binary's modules. Internal pipes keep
 // Rust's ignored SIGPIPE so their callers can handle write errors.
 macro_rules! print {
     ($($arg:tt)*) => {
-        $crate::print_stdout(format_args!($($arg)*))
+        contract::build_command::print_stdout(format_args!($($arg)*))
     };
 }
 
@@ -25,23 +26,6 @@ macro_rules! println {
     ($($arg:tt)*) => { print!("{}\n", format_args!($($arg)*)) };
 }
 
-fn print_stdout(args: std::fmt::Arguments<'_>) {
-    use std::io::Write as _;
-
-    let result = {
-        let mut out = std::io::stdout().lock();
-        out.write_fmt(args).and_then(|()| out.flush())
-    };
-    if let Err(error) = result {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            std::process::exit(0);
-        }
-        eprintln!("contract: stdout: {error}");
-        std::process::exit(1);
-    }
-}
-
-mod build;
 mod diff;
 mod forma;
 mod forma_contract;
@@ -71,14 +55,14 @@ fn usage() -> String {
     format!("usage:
   {build}
   {preflight}
-  contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]
+  contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--stdin] [--stdin-as <path>]
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
   contract fmt [--canonical] [--check | --stdout] <file.contract>
   contract fmt --uses <file.contract>
   contract types <file.contract> [-o <app.d.ts>] [--check]
-  contract rust <file.contract> [-o <shapes.rs>]
+  contract rust <file.contract> [-o <shapes.rs>] [--sources [--source-dir <dir>]]
   contract test <file.test.contract>
   contract lean <file.contract> [--components] [--name <ident>] [-o <file.lean>]
   {verify}
@@ -86,25 +70,12 @@ fn usage() -> String {
   contract previews <file.contract>
   contract why <file.contract> <name>
   contract gallery <app> -o <dir>  (<app>: a directory or app.contract; <dir>: a build cache, never the app's tree)
-  contract forma check <app> | eval <app> [--mode <axis>=<value>] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
+  contract forma check <app> | eval <app> [--mode <axis>=<value>] [--json] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
 }
 
-#[cfg(windows)]
 fn main() -> ExitCode {
-    // @ref LLP 1035.005 D2 — the Windows executable's default 1 MiB stack
-    // cannot compile the supported 256-site depth in a debug build.
-    std::thread::Builder::new()
-        .name("contract-cli".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(run)
-        .expect("cannot start compiler worker")
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-}
-
-#[cfg(not(windows))]
-fn main() -> ExitCode {
-    run()
+    contract::budget::clear_inherited();
+    contract::stack::with_compiler_stack(run)
 }
 
 fn run() -> ExitCode {
@@ -133,18 +104,7 @@ fn run() -> ExitCode {
         Some("why") => why_cmd(&args[1..]),
         Some("gallery") => gallery(&args[1..]),
         Some("forma") => forma::run(&args[1..]),
-        // The union of tokens a binding may name follows the design's `exports` (LLP 1121 D7).
-        Some("types") => types(&args[1..], "types", "app.d.ts", |path| {
-            let (plan, _) = contract::compile_path_all_unchecked(path, false)
-                .map_err(|mut all| all.swap_remove(0).to_string())?;
-            contract::typescript_exporting(&plan, contract::design_exports(path).as_deref(), &[])
-                .map_err(|e| format!("{}: {e}", path.display()))
-        }),
-        Some("rust") => types(&args[1..], "rust", "shapes.rs", |path| {
-            let (plan, call_records) = contract::compile_path_for_rust(path)
-                .map_err(|mut all| all.swap_remove(0).to_string())?;
-            contract::rust(&plan, &call_records).map_err(|e| format!("{}: {e}", path.display()))
-        }),
+        Some(command @ ("types" | "rust")) => types(command, &args[1..]),
         _ => {
             eprintln!("{}", usage());
             ExitCode::from(2)
@@ -515,113 +475,146 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
-/// `contract types` (TypeScript) or `contract rust` (Rust structs): the
-/// data seam's shapes, derived from the plan.
-fn types(
-    args: &[String],
-    command: &str,
-    out: &str,
-    generate: fn(&std::path::Path) -> Result<String, String>,
-) -> ExitCode {
-    let usage = format!(
-        "usage: contract {command} <file.contract> [-o <{out}>]{}",
-        if command == "types" { " [--check]" } else { "" }
-    );
-    let checks = args.iter().filter(|a| a.as_str() == "--check").count();
-    if checks > 1 || (checks > 0 && command != "types") {
-        eprintln!("{usage}");
-        return ExitCode::from(2);
-    }
-    let check = checks == 1;
-    let args: Vec<_> = args
-        .iter()
-        .filter(|a| a.as_str() != "--check")
-        .cloned()
-        .collect();
-    let args = args.as_slice();
-    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
-        println!("{usage}");
-        return ExitCode::SUCCESS;
-    }
-    let valid = matches!(args, [input] if !input.starts_with('-'))
-        || matches!(args, [input, flag, output] if !input.starts_with('-') && flag == "-o" && !output.starts_with('-'));
-    if !valid {
-        eprintln!("{usage}");
-        return ExitCode::from(2);
-    }
-    // Shapes are all a declaration file needs: a game's surface arguments never stop it, and
-    // are named as warnings.
-    let path = std::path::Path::new(&args[0]);
-    if let Ok(surfaces) = contract::surface_findings(path) {
+fn write_source_files(
+    plan: &exact_plan::Plan,
+    dir: &Path,
+    rust: Option<(&Path, &[u8])>,
+) -> Result<(), String> {
+    let schema = plan.app_source_signatures().map_err(|e| format!("{e:?}"))?;
+    let names = exact_core_plan::app_sources(&schema);
+    let schema = schema.encode();
+    let names = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let index = dir.join("sources.json");
+    let records = [(index.as_path(), names.as_slice())]
+        .into_iter()
+        .chain(rust)
+        .map(|(path, bytes)| (path, Some(bytes)));
+    contract::publish_plan(&dir.join("sources.plan"), &schema, records).map_err(|e| e.to_string())
+}
+
+/// Shapes are all a declaration file needs: a game's surface arguments never stop it, and
+/// are named as warnings.
+fn advice(surfaces: Option<contract::SurfaceFindings>, clocks: Vec<contract::CompileError>) {
+    if let Some(surfaces) = surfaces {
         surface_warnings(&surfaces);
     }
-    if let Ok(warnings) = contract::resource_clock_warnings(path) {
-        for finding in warnings {
-            eprintln!("{}", warning(finding));
-        }
+    for finding in clocks {
+        eprintln!("{}", warning(finding));
     }
-    let result = generate(path);
-    match result {
-        Ok(declarations) => {
-            if check {
-                let default = format!("{}.d.ts", args[0]);
-                let output = args.get(2).unwrap_or(&default);
-                if std::fs::read(output).ok().as_deref() != Some(declarations.as_bytes()) {
-                    eprintln!(
-                        "types: {output} is missing or stale; run contract types {} -o {output}",
-                        args[0]
-                    );
-                    return ExitCode::from(1);
-                }
-                eprintln!("types: {output} is current");
-                return ExitCode::SUCCESS;
-            }
-            if let Some(output) = args.get(2) {
-                if let Err(error) = std::fs::write(output, declarations) {
-                    eprintln!("{output}: {error}");
-                    return ExitCode::from(1);
-                }
-                // Silence read as "did it run?"; stdout stays empty.
-                eprintln!("{command}: wrote {output}");
-            } else {
-                print!("{declarations}");
-            }
-            ExitCode::SUCCESS
+}
+
+fn declarations(
+    path: &Path,
+    command: &str,
+    sources: bool,
+) -> Result<(exact_plan::Plan, String), String> {
+    if command == "rust" {
+        let (plan, records) = contract::compile_path_for_rust_advised(path, advice)
+            .map_err(|mut all| all.swap_remove(0).to_string())?;
+        let mut options = contract::RustOptions::default();
+        if sources {
+            options.value_crate = contract::ValueCrate::Plan;
+            options.emit_sources = true;
         }
+        contract::rust_with_options(&plan, &records, &options).map(|text| (plan, text))
+    } else {
+        let advised = contract::compile_path_advised(path, true, contract_lower::Profile::Web);
+        advice(advised.surfaces.ok(), advised.clocks);
+        let (plan, map) = advised
+            .compiled
+            .0
+            .map_err(|mut all| all.swap_remove(0).to_string())?;
+        map.expect("requested source map")
+            .publication_declarations(&plan, true, false)
+            .map(|decl| (plan, decl.expect("requested TypeScript declarations").text))
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `contract types` (TypeScript) or `contract rust` (Rust structs): the
+/// data seam's shapes, derived from the plan.
+fn types(command: &str, args: &[String]) -> ExitCode {
+    let (out, flag) = if command == "rust" {
+        ("shapes.rs", "--sources")
+    } else {
+        ("app.d.ts", "--check")
+    };
+    let more = if command == "rust" {
+        " [--source-dir <dir>]"
+    } else {
+        ""
+    };
+    let usage = format!("usage: contract {command} <file.contract> [-o <{out}>] [{flag}{more}]");
+    let mut args: Vec<_> = args.iter().map(String::as_str).collect();
+    let option = args
+        .iter()
+        .position(|&arg| arg == flag)
+        .map(|i| args.remove(i));
+    let dir = if option == Some("--sources") {
+        args.windows(2)
+            .position(|pair| {
+                pair[0] == "--source-dir" && !pair[1].is_empty() && !pair[1].starts_with('-')
+            })
+            .map(|i| {
+                args.remove(i);
+                Path::new(args.remove(i))
+            })
+    } else {
+        None
+    };
+    let (input, output) = match args.as_slice() {
+        ["--help" | "-h"] => {
+            println!("{usage}");
+            return ExitCode::SUCCESS;
+        }
+        [input] if !input.starts_with('-') => (*input, None),
+        [input, "-o", output] if !input.starts_with('-') && !output.starts_with('-') => {
+            (*input, Some(*output))
+        }
+        _ => {
+            eprintln!("{usage}");
+            return ExitCode::from(2);
+        }
+    };
+    let path = Path::new(input);
+    let (plan, text) = match declarations(path, command, option == Some("--sources")) {
+        Ok(declarations) => declarations,
         Err(error) => {
             eprintln!("{error}");
-            ExitCode::from(1)
+            return ExitCode::from(1);
+        }
+    };
+    if option == Some("--check") {
+        let default = format!("{input}.d.ts");
+        let output = output.unwrap_or(&default);
+        if std::fs::read(output).ok().as_deref() != Some(text.as_bytes()) {
+            eprintln!(
+                "types: {output} is missing or stale; run contract types {input} -o {output}"
+            );
+            return ExitCode::from(1);
+        }
+        eprintln!("types: {output} is current");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(dir) = dir {
+        let rust = output.map(|path| (Path::new(path), text.as_bytes()));
+        if let Err(error) = write_source_files(&plan, dir, rust) {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    } else if let Some(output) = output {
+        if let Err(error) = std::fs::write(output, &text) {
+            eprintln!("{output}: {error}");
+            return ExitCode::from(1);
         }
     }
-}
-
-/// A game's surface-argument findings on stderr, as warnings: the
-/// declaration is the last GPU build's, which a bake rewrites and checks.
-fn surface_warnings(surfaces: &contract::SurfaceFindings) {
-    for finding in &surfaces.findings {
-        eprintln!("{}", warning(finding.clone()));
+    if let Some(output) = output {
+        eprintln!("{command}: wrote {output}");
+    } else {
+        print!("{text}");
     }
-    if let (false, Some(newer)) = (surfaces.findings.is_empty(), &surfaces.newer) {
-        let stale = contract::CompileError {
-            pass: "warning",
-            id: "surface-declaration-stale".into(),
-            message: ".shells/surfaces.json is older than this file: it names the arguments of the game's last GPU build; a web or native build rewrites it".into(),
-            span: contract_syntax::Span::at(1, 1, 1, 0),
-            file: Some(newer.as_path().into()),
-            related: Box::new([]),
-        };
-        eprintln!("{stale}");
-    }
-}
-
-/// `finding` as a warning, which prints as a lowering warning does
-/// (`file:line:col warning [id] message`), the shape the editor's problem
-/// matcher reads (editors/vscode, `$exact-contract`).
-fn warning(finding: contract::CompileError) -> contract::CompileError {
-    contract::CompileError {
-        pass: "warning",
-        ..finding
-    }
+    ExitCode::SUCCESS
 }
 
 /// `contract test <file.test.contract>`: the tests as JSON for the agent
@@ -865,13 +858,16 @@ fn lean(args: &[String]) -> ExitCode {
     }
 }
 
-/// `contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
+/// `contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
 fn check_cmd(args: &[String]) -> ExitCode {
     const USAGE: &str =
-        "usage: contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]";
+        "usage: contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--stdin] [--stdin-as <path>]";
     let mut input: Option<String> = None;
     let mut json_mode = false;
     let mut fix_mode = false;
+    let mut signatures = false;
+    let mut costs = None;
+    let mut limits = contract::budget::Limits::default();
     let mut stdin_mode = false;
     let mut stdin_as: Option<String> = None;
     let mut it = args.iter();
@@ -883,6 +879,21 @@ fn check_cmd(args: &[String]) -> ExitCode {
             }
             "--json" => json_mode = true,
             "--fix" => fix_mode = true,
+            "--action-signatures" => signatures = true,
+            "--progress" => contract_syntax::progress::ask(),
+            "--max-sites" | "--max-memory" => {
+                if let Err(why) = limits.set(&a[2..], it.next().map_or("", String::as_str)) {
+                    eprintln!("contract check: {a} needs {why}");
+                    return ExitCode::from(2);
+                }
+            }
+            "--costs" if costs.is_none() => {
+                let Some(path) = it.next().filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                costs = Some(path);
+            }
             "--stdin" => stdin_mode = true,
             "--stdin-as" => match it.next() {
                 Some(p) => stdin_as = Some(p.clone()),
@@ -899,6 +910,28 @@ fn check_cmd(args: &[String]) -> ExitCode {
         }
     }
 
+    let mut session = contract::CompileSession::new();
+    if signatures && (!json_mode || fix_mode) {
+        eprintln!("contract check: use `--action-signatures` with `--json` and without `--fix`");
+        return ExitCode::from(2);
+    }
+    if let Some(path) = costs {
+        contract::request_costs(path);
+    }
+    limits.request();
+    let mut suggestion = None;
+    let mut check = |path: &std::path::Path, source: Option<&str>| {
+        if signatures {
+            let (report, fix) = contract::edits::check_action_signatures(path, source);
+            suggestion = fix;
+            report
+        } else if let Some(buf) = source {
+            session.set_contract_overlay(path, buf);
+            session.check_path_source(path, buf)
+        } else {
+            contract::check_path(path)
+        }
+    };
     let report = if stdin_mode {
         if fix_mode {
             eprintln!("contract check: `--fix` cannot be combined with `--stdin`");
@@ -913,7 +946,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         let target = stdin_as
             .or(input)
             .unwrap_or_else(|| "app.contract".to_string());
-        contract::check_path_source(std::path::Path::new(&target), &buf)
+        check(std::path::Path::new(&target), Some(&buf))
     } else {
         let Some(target) = input else {
             eprintln!("{USAGE}");
@@ -929,17 +962,24 @@ fn check_cmd(args: &[String]) -> ExitCode {
                 }
             }
         } else {
-            contract::check_path(path)
+            check(path, None)
         }
     };
 
     if json_mode {
-        println!("{}", report.to_json_value());
+        let mut json = report.to_json_value();
+        if signatures {
+            json["suggestions"] = serde_json::Value::Array(
+                suggestion.iter().map(|fix| fix.to_json_value()).collect(),
+            );
+        }
+        println!("{json}");
     } else if report.ok && report.diagnostics.is_empty() {
         println!("{}: ok", report.file);
     } else {
-        for d in &report.diagnostics {
-            eprintln!("{}{}", d.error, contract::excerpt(&d.error));
+        for places in report.diagnostics.chunk_by(|a, b| a.error.same(&b.error)) {
+            let places: Vec<_> = places.iter().map(|d| &d.error).collect();
+            eprintln!("{}", session.said(&places));
         }
     }
     if report.ok {

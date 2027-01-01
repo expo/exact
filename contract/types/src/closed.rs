@@ -40,6 +40,7 @@ const CLOSED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    "requires",
     "role",
     "surface",
     "swipeLeading",
@@ -111,14 +112,27 @@ fn direct_use_targets(c: &Component) -> Vec<&str> {
 
 /// Check whether `c` is a strictly closed-interface component that can be checked once
 /// without syntactic expansion during `contract_types::check_with_sites`.
-fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool {
+fn is_closed_candidate(
+    file: &File,
+    c: &Component,
+    ct: &ComponentTypes,
+    inline: impl Fn(&str) -> bool,
+) -> bool {
+    // A shared body can include a copy of a stateless leaf. A slot needs its
+    // caller's fill, and state and actions need their own frame.
+    let copy = inline(&c.name);
+    if copy && (c.slot || !c.states.is_empty() || !c.actions.is_empty()) {
+        return false;
+    }
     // Must not be a route component or have any ambient/host-lifted declarations.
     let own = c.resources.is_empty()
+        && !c.states.iter().any(|s| s.name.starts_with("@report:"))
         && c.mutations.is_empty()
         && c.tasks.is_empty()
         && c.sequences.is_empty()
         && c.tools.is_empty()
         && c.provides.is_empty()
+        && c.exposes.is_empty()
         && c.injects.is_empty()
         && c.params.list.is_empty()
         && c.anatomy.is_empty()
@@ -182,7 +196,9 @@ fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool 
                 && CLOSED_BODY_TAGS.contains(&tag.as_str())
                 && attrs.iter().all(closed_attr_ok)
         }
-        Node::Use { .. } | Node::Children { .. } => true,
+        // Lowering preserves the yields of a body with a slot by keeping its calls.
+        Node::Use { name, .. } => !copy && !(c.slot && inline(name)),
+        Node::Children { .. } => !copy,
         Node::WithStyle { .. }
         | Node::MatchArms { .. }
         | Node::Empty(_)
@@ -297,7 +313,13 @@ fn all_sites_plain_and_complete(file: &File, closed: &BTreeSet<String>) -> BTree
                         }
                     }
                     if !children.is_empty() {
-                        stack.extend(children.iter().rev().map(|ch| (ch, plain, bad)));
+                        // The list reads its row root as an element. Check that call
+                        // expanded so lowering has the types of its local state.
+                        let window = matches!(children.as_slice(), [Node::Each { .. }])
+                            && by_name
+                                .get(name.as_str())
+                                .is_some_and(|c| contract_syntax::inline::draws_window_rows(c));
+                        stack.extend(children.iter().rev().map(|ch| (ch, plain && !window, bad)));
                     }
                     continue;
                 }
@@ -363,19 +385,17 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         return BTreeSet::new();
     }
 
+    let inline = |name: &str| !has_multi_slot && counts.get(name) == Some(&1);
+    let page_roots = page_roots(file, types);
     let mut closed = BTreeSet::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        if types.shapes.route_components.contains(&c.name) {
-            continue;
-        }
-        let use_count = counts.get(c.name.as_str()).copied().unwrap_or(0);
-        if use_count < 2 && !(has_multi_slot && use_count >= 1) {
+        if page_roots.contains(c.name.as_str()) || !counts.contains_key(c.name.as_str()) {
             continue;
         }
         let Some(ct) = types.components.get(ci) else {
             continue;
         };
-        if is_closed_candidate(file, c, ct) {
+        if is_closed_candidate(file, c, ct, inline) {
             closed.insert(c.name.clone());
         }
     }
@@ -394,10 +414,69 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         closed.remove(&name);
     }
 
-    // Prune to a valid acyclic DAG of depth <= 16 where every nested `Node::Use` inside a
-    // closed component targets another closed component.
+    // Check each single-use leaf with its parent, then leave it inline. Otherwise
+    // one such call in a variant would force every call to expand every arm.
     prune_closed_dag(file, &mut closed);
+    closed.retain(|name| !inline(name));
     closed
+}
+
+/// The components that supply the root element of a page: those that a route names, and
+/// those at the root of such a component's view. This element carries its visit's
+/// `navigationKey`, which a body shared by several pages cannot read.
+pub fn page_roots<'a>(file: &'a File, types: &Types) -> BTreeSet<&'a str> {
+    let mut found = BTreeMap::new();
+    for c in &file.components {
+        if types.shapes.route_components.contains(&c.name) {
+            supply(&c.name, file, &mut found);
+        }
+    }
+    found.into_keys().collect()
+}
+
+/// The slots at the root of each component's view. The unnamed one is `children`.
+type RootSlots<'a> = BTreeMap<&'a str, Vec<Option<&'a str>>>;
+
+/// Notes the component and those that supply its root, and returns the slots there.
+fn supply<'a>(name: &'a str, file: &'a File, found: &mut RootSlots<'a>) -> Vec<Option<&'a str>> {
+    if let Some(slots) = found.get(name) {
+        return slots.clone();
+    }
+    found.insert(name, Vec::new());
+    let mut slots = Vec::new();
+    if let Some(c) = file.components.iter().find(|c| c.name == name) {
+        (c.view.iter()).for_each(|node| root_slots(node, file, found, &mut slots));
+        found.insert(name, slots.clone());
+    }
+    slots
+}
+
+fn root_slots<'a>(
+    node: &'a Node,
+    file: &'a File,
+    found: &mut RootSlots<'a>,
+    slots: &mut Vec<Option<&'a str>>,
+) {
+    match node {
+        // `key=` on a use is a loop, and it needs the component's own frame.
+        Node::Element { .. } | Node::Each { .. } => {}
+        Node::Children { .. } => slots.push(None),
+        Node::Slot { name, .. } => slots.push(name.as_deref()),
+        Node::Use { name, children, .. } => {
+            for slot in supply(name, file, found) {
+                for fill in children {
+                    let named = match fill {
+                        Node::Section { name, .. } => Some(name.as_str()),
+                        _ => None,
+                    };
+                    if named == slot {
+                        root_slots(fill, file, found, slots);
+                    }
+                }
+            }
+        }
+        _ => (node.children()).for_each(|child| root_slots(child, file, found, slots)),
+    }
 }
 
 fn prune_closed_dag(file: &File, keep: &mut BTreeSet<String>) {

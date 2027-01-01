@@ -8,6 +8,7 @@
 //! reaches the engine
 //! with a fixed sentence, never the carrier's text, which may quote the header it sent.
 use crate::refresh::Resend;
+use crate::windows::{Engines, Windows};
 use crate::{headers, AccountDoor, DoorCapability, Unheld};
 use exact_auth_oauth::AuthError;
 use exact_engine_api::{Engine as _, FailureKind, Reply, Verdict, Work};
@@ -24,9 +25,50 @@ pub struct DoorWork {
     pub(crate) work: Work<Capability>,
 }
 
+/// A body channel and its cancellation handle, handed off only for a final reply.
+/// An empty chunk marks EOF. Disconnecting without it interrupts the read.
+#[cfg(feature = "account-actor")]
+pub type ActorBody = std::sync::mpsc::Sender<(std::sync::mpsc::Receiver<Vec<u8>>, Box<dyn Send>)>;
+
+#[cfg(feature = "account-actor")]
+#[derive(Clone, Debug)]
+pub struct ActorFetch {
+    pub peers: std::sync::Arc<[std::net::SocketAddr]>,
+    pub stream: Option<ActorBody>,
+    pub answer: std::sync::mpsc::Sender<Reply>,
+    /// Held by the realm while it can still resume a shared promise.
+    pub owner: std::sync::Weak<()>,
+}
+
 impl DoorWork {
     pub fn capability(&self) -> &DoorCapability {
         &self.capability
+    }
+    pub fn picture(&self) -> Option<&exact_core_engine::Picture> {
+        self.engine_capability()?.picture.as_ref()
+    }
+    /// What names the request to the engine, unless a source of the origin made it.
+    pub fn engine_capability(&self) -> Option<&exact_core_engine::Capability> {
+        match &self.work.capability {
+            Capability::Engine(cap) => Some(cap),
+            Capability::Source(_) => None,
+        }
+    }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_stream(&self) -> Option<ActorBody> {
+        self.capability.fetch.as_ref()?.stream.clone()
+    }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_addresses(&self) -> Option<std::sync::Arc<[std::net::SocketAddr]>> {
+        self.capability
+            .fetch
+            .as_ref()
+            .map(|fetch| fetch.peers.clone())
+    }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_owner(&self) -> Option<(u64, std::sync::Weak<()>)> {
+        let fetch = self.capability.fetch.as_ref()?;
+        Some((self.capability.epoch?, fetch.owner.clone()))
     }
     pub fn method(&self) -> &str {
         &self.work.method
@@ -43,6 +85,11 @@ impl DoorWork {
     }
     pub fn forced(&self) -> bool {
         self.work.forced
+    }
+    /// Whether a header carries a credential that the door fills.
+    pub fn sealed(&self) -> bool {
+        let mut headers = self.work.headers.iter();
+        headers.any(|(_, value)| value.contains('\u{1}'))
     }
     pub fn header_names(&self) -> impl Iterator<Item = &str> {
         self.work.headers.iter().map(|(name, _)| name.as_str())
@@ -82,6 +129,15 @@ impl fmt::Debug for Outgoing<'_> {
     }
 }
 
+/// Why no header was filled, in words without a value.
+pub(crate) enum Unfilled {
+    /// Another holder has the store. Try again later.
+    Busy,
+    /// The OAuth credential expired, so the request waits on a refresh.
+    Expired(String),
+    Refused(String),
+}
+
 /// Whether a request carries a credential: the plan's classification of a credentialed fetch
 /// (an `Authorization` or `Cookie` header, or a `{secret:…}` substitution, which leaves the
 /// engine as a sealed handle), applied to the request's own headers.
@@ -97,16 +153,22 @@ pub(crate) fn credentialed(headers: &[(String, String)]) -> bool {
 /// nothing the carrier said.
 pub(crate) fn scrubbed(kind: FailureKind) -> String {
     match kind {
-        FailureKind::Network => "the request did not reach its server",
+        FailureKind::Network => "the connection failed; the server may have the request",
+        FailureKind::Unsent => "the request was not applied",
         FailureKind::Timeout => "the request timed out",
-        FailureKind::Refused => "the request was refused before it was sent",
+        FailureKind::Refused => "the request was refused",
         FailureKind::Status => "the server answered the request with an error",
         FailureKind::Decode => "the server's answer could not be read",
     }
     .into()
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B, D> {
+impl<B, D, W> AccountDoor<'_, B, D, W>
+where
+    B: LeasedBackend + 'static,
+    D: StoreDirectory + 'static,
+    W: Windows,
+{
     /// The engine's HTTP work, sealed. A retired engine's work is never handed out, and none
     /// is while another holder has the store's lease.
     pub fn take_work(&mut self) -> Vec<DoorWork> {
@@ -124,23 +186,82 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         work
     }
 
-    /// Take the shown engine's work, which also releases its calls. A request whose header
+    /// Take the shown engines' work, which also releases their calls. A request whose header
     /// carries the login's OAuth credential may be sent again once, after a refresh.
     pub(crate) fn collect_work(&mut self) {
-        let Some(engine) = crate::door::current(&mut self.stage) else {
+        let capability = self.capabilities();
+        let (secret, out) = (&self.config.auth.access_secret, &mut self.work);
+        self.stage.each(|engine| {
+            let oauth = engine.sealed_handle(secret);
+            for work in engine.take_work() {
+                let mut capability =
+                    capability(work.capability.clone(), credentialed(&work.headers));
+                let bearer = oauth.as_ref().is_some_and(|handle| {
+                    let mut values = work.headers.iter().map(|(_, value)| value);
+                    values.any(|value| value.contains(handle.as_str()))
+                });
+                capability.resend = bearer.then(|| Resend::new(work.clone()));
+                out.push(DoorWork { capability, work });
+            }
+        });
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub(crate) fn actor_credential(&self, url: &str) -> bool {
+        let origin = |url: &str| exact_auth_oauth::parse_endpoint(url).map(|u| u.origin());
+        self.controller.snapshot().state == exact_auth_oauth::AccountState::SignedIn
+            && origin(&self.config.auth.issuer).is_some_and(|issuer| Some(issuer) == origin(url))
+    }
+
+    /// Queue one grant-checked hop under the calling actor's login. Its answer
+    /// resumes the promise. Only the eventual source result spends the engine ticket.
+    #[cfg(feature = "account-actor")]
+    pub fn actor_fetch(
+        &mut self,
+        mut capability: DoorCapability,
+        method: String,
+        mut url: String,
+        mut headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        fetch: ActorFetch,
+    ) {
+        if !capability.is_actor() || !self.is_live(&capability) {
+            return;
+        }
+        if credentialed(&headers) {
+            let _ = fetch.answer.send(Reply::Failed {
+                kind: FailureKind::Refused,
+                message: "Leave Authorization and Cookie to the account host".into(),
+            });
+            return;
+        }
+        if let Some(fragment) = url.find('#') {
+            url.truncate(fragment);
+        }
+        let authenticated = self.actor_credential(&url);
+        let Some(engine) = self.stage.asked(&capability.inner) else {
             return;
         };
-        let oauth = engine.sealed_handle(&self.config.auth.access_secret);
-        for work in engine.take_work() {
-            let credentialed = credentialed(&work.headers);
-            let mut capability = self.capability(work.capability.clone(), credentialed);
-            let bearer = oauth.as_ref().is_some_and(|handle| {
-                let mut values = work.headers.iter().map(|(_, value)| value);
-                values.any(|value| value.contains(handle.as_str()))
-            });
-            capability.resend = bearer.then(|| Resend::new(work.clone()));
-            self.work.push(DoorWork { capability, work });
+        if authenticated {
+            let Some(handle) = engine.sealed_handle(&self.config.auth.access_secret) else {
+                return;
+            };
+            headers.push(("Authorization".into(), format!("Bearer {handle}")));
         }
+        let work = Work {
+            capability: capability.inner.clone(),
+            target: capability.actor.clone().unwrap(),
+            method,
+            url,
+            headers,
+            body,
+            forced: true,
+            cacheable: false,
+        };
+        capability.fetch = Some(fetch);
+        capability.credentialed = authenticated;
+        capability.resend = authenticated.then(|| Resend::new(work.clone()));
+        self.work.push(DoorWork { capability, work });
     }
 
     /// Send `work` through `send`, its credentials filled now: the OAuth credential the
@@ -177,37 +298,19 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         if !self.is_live(&work.capability) {
             return Err(Verdict::StaleGeneration);
         }
-        if let Some(resend) = &work.capability.resend {
-            if resend.cancelled() || !self.admitted(&work.capability) {
-                return Err(Verdict::StaleGeneration);
-            }
+        let resend = work.capability.resend.as_ref();
+        let check = resend.is_some();
+        #[cfg(feature = "account-actor")]
+        let check = check || work.capability.fetch.is_some();
+        if resend.is_some_and(Resend::cancelled) || (check && !self.admitted(&work.capability)) {
+            return Err(Verdict::StaleGeneration);
         }
-        let oauth = self.config.auth.access_secret.as_str();
-        let (grants, controller, backend) = (&self.config.grants, &self.controller, self.backend);
-        let (opened, committed) = (self.opened, &self.committed);
-        let Some(engine) = crate::door::current(&mut self.stage) else {
+        let Some(engine) = self.stage.asked(&work.capability.inner) else {
             return Err(Verdict::StaleGeneration);
         };
-        let seal = engine.account_seal().unwrap_or_default();
-        let granted = |name: &str| grants.iter().any(|g| g == name);
-        // A busy store, at either reader, or a login another session refreshed since this
-        // door read it, keeps the work for a later pump. An expired OAuth credential waits on
-        // a refresh.
-        let (busy, expired) = (Cell::new(false), Cell::new(false));
-        let refreshable = controller.can_refresh();
-        let read = |name: &str| {
-            match name == oauth {
-                true => controller.try_read_for_url(name, &work.work.url),
-                false => backend.read_typed(name).map_err(AuthError::from),
-            }
-            .inspect_err(|error| {
-                let moved = *error == AuthError::StaleGeneration && refreshable;
-                busy.set(*error == AuthError::StorageBusy || moved);
-                expired.set(*error == AuthError::ExpiredToken);
-            })
-        };
-        let (turn, resend) = (controller.turn(), work.capability.resend.as_ref());
-        match headers::fill(work.work.headers.clone(), seal, granted, read) {
+        let seal = engine.account_seal().unwrap_or_default().to_owned();
+        let turn = self.controller.turn();
+        match self.fill(work.work.headers.clone(), &seal, &work.work.url) {
             Ok(headers) => {
                 let (mut send, mut sent) = (Some(send), None);
                 let out = Outgoing {
@@ -219,7 +322,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
                 if let Some(resend) = resend {
                     resend.sent_at(turn);
                 }
-                let held = committed.holding(opened, false, &mut || {
+                let held = self.committed.holding(self.opened, false, &mut || {
                     sent = send.take().map(|send| send(&out));
                 });
                 match (held, sent) {
@@ -228,19 +331,58 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
                     _ => Err(Verdict::StaleGeneration),
                 }
             }
-            Err(_) if busy.get() => Err(self.delay(work)),
-            Err(message) if expired.get() && resend.is_some_and(|resend| !resend.retry()) => {
+            Err(Unfilled::Busy) => Err(self.delay(work)),
+            Err(Unfilled::Expired(message)) if resend.is_some_and(|resend| !resend.retry()) => {
                 let kind = FailureKind::Refused;
                 Err(self.park(&work.capability, Reply::Failed { kind, message }, turn))
             }
-            Err(message) => {
+            Err(Unfilled::Expired(message) | Unfilled::Refused(message)) => {
                 let kind = FailureKind::Refused;
-                let verdict =
-                    engine.deliver(&work.capability.inner, Reply::Failed { kind, message });
+                #[cfg(feature = "account-actor")]
+                if work.capability.fetch.is_some() {
+                    return Err(self.hand_reply(&work.capability, Reply::Failed { kind, message }));
+                }
+                let engine = self.stage.asked(&work.capability.inner);
+                let verdict = engine.map_or(Verdict::StaleGeneration, |engine| {
+                    engine.deliver(&work.capability.inner, Reply::Failed { kind, message })
+                });
                 self.pump();
                 Err(verdict)
             }
         }
+    }
+
+    /// Fill the handles that the shown engine sealed with `seal`, for a request to `url`.
+    pub(crate) fn fill(
+        &self,
+        headers: Vec<(String, String)>,
+        seal: &str,
+        url: &str,
+    ) -> Result<Vec<(String, String)>, Unfilled> {
+        let granted = |name: &str| self.config.grants.iter().any(|g| g == name);
+        // A login that another session refreshed since this door read it is busy too.
+        let (busy, expired) = (Cell::new(false), Cell::new(false));
+        let refreshable = self.controller.can_refresh();
+        let read = |name: &str| {
+            match name == self.config.auth.access_secret {
+                true => self.controller.try_read_for_url(name, url),
+                false => self.backend.read_typed(name).map_err(AuthError::from),
+            }
+            .inspect_err(|error| {
+                let moved = *error == AuthError::StaleGeneration && refreshable;
+                busy.set(*error == AuthError::StorageBusy || moved);
+                expired.set(*error == AuthError::ExpiredToken);
+            })
+        };
+        headers::fill(headers, seal, granted, read).map_err(|message| {
+            if busy.get() {
+                Unfilled::Busy
+            } else if expired.get() {
+                Unfilled::Expired(message)
+            } else {
+                Unfilled::Refused(message)
+            }
+        })
     }
 
     /// Keep `work`, unsent, while another holder has the store's lease: the door hands it out
@@ -250,4 +392,9 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         self.work.push(work.clone());
         Verdict::Delayed
     }
+}
+
+#[test]
+fn a_refusal_does_not_claim_the_request_was_unsent() {
+    assert_eq!(scrubbed(FailureKind::Refused), "the request was refused");
 }

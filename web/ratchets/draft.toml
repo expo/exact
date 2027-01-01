@@ -6,7 +6,18 @@
 # Every field is bound and read, so the small script links the single control writer in place
 # of its input glue (LLP 1172.011.000 §7): document and script +2432 raw, +782 / +776 Brotli.
 # Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) adds 316 raw / 193 Brotli document bytes and 316 raw / 180 Brotli script bytes (LLP 1245 Wave 2).
-raw = 6916
-brotli = 2040
-script = 5808
-script_brotli = 1743
+# The page keeps the presses and edits made before its script (LLP 1172.011.000 §9): document +1822 raw
+# and +721 Brotli, script +1847 raw and +696 Brotli.
+# A restored page asks last whether it was hidden, so a refused start cannot throw (+2 Brotli, script +18).
+# A page with two buttons checks that a held press ends on the button it began on (LLP 1172.011 E6):
+# document and script +303 raw, +102 / +97 Brotli.
+# An edit after no composition reads the field's value once less: document and script +16 raw,
+# +3 / +13 Brotli.
+# New text that extends the letter before the caret keeps the caret behind it: document and script
+# +84 raw, +15 / +20 Brotli.
+# A pen that taps with its side button held keeps the button it pressed: document and script +23 raw,
+# +28 / +17 Brotli.
+raw = 9164
+brotli = 2921
+script = 8081
+script_brotli = 2620

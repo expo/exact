@@ -9,7 +9,7 @@ use super::development_tests::{compiled_from, mapped_at, present};
 use super::served::Seed;
 use super::served_tests::PRODUCTS;
 use super::*;
-use exact_data_seam::failure::FailureCode;
+use exact_data_seam::failure::{Failure, FailureCode};
 use exact_data_seam::DataError;
 
 fn origin() -> Origin {
@@ -196,10 +196,12 @@ fn served_http_refusal_supplies_both_failure_fields() {
         include_str!("../tests/fixtures/paged_served.contract"),
     ] {
         let declared = source.replace("  url ", "  refusal \"error\"\n  url ");
+        let nested = source.replace("  url ", "  refusal \"/error/code\"\n  url ");
         for (input, body, expected) in [
             (source, r#"{"reason":"gone"}"#, "gone"),
             (&declared, r#"{"error":"gone"}"#, "gone"),
             (&declared, r#"{"error":"gone","reason":"late"}"#, "late"),
+            (&nested, r#"{"error":{"code":"gone"}}"#, "gone"),
         ] {
             let (_dir, mut engine) = opened(input);
             let work = source_work(&mut engine);
@@ -246,6 +248,13 @@ fn failure_codes_and_reasons_equal_the_ordinary_roads() {
                 r#"{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}]}"#,
             ),
         ),
+        (
+            "graphql fallback",
+            response(
+                200,
+                r#"{"errors":[{"message":"denied","extensions":{"errorCode":"LIMIT"}}]}"#,
+            ),
+        ),
         ("missing field", response(200, r#"[{"id":1,"sale":false}]"#)),
         (
             "wrong type",
@@ -266,7 +275,7 @@ fn failure_codes_and_reasons_equal_the_ordinary_roads() {
     let mut differ = Vec::new();
     for (name, reply) in cases {
         let source = match name {
-            "graphql errors" => graphql.as_str(),
+            "graphql errors" | "graphql fallback" => graphql.as_str(),
             _ => PRODUCTS,
         };
         let (_dir, mut engine) = match name {
@@ -283,7 +292,14 @@ fn failure_codes_and_reasons_equal_the_ordinary_roads() {
                 Err(why) => panic!("{name}: {why}"),
             };
             match exact_data_seam::decode_source_reply(plan, ty, "products", outcome) {
-                Err(DataError::Failed(code, _, reason)) => (code.name().to_owned(), reason),
+                Err(DataError::Failed(code, message, reason)) => {
+                    let failure = Failure {
+                        code,
+                        message,
+                        reason,
+                    };
+                    (failure.exposed_code().to_owned(), failure.reason)
+                }
                 other => panic!("{name}: the ordinary road refuses it: {other:?}"),
             }
         };
@@ -327,11 +343,7 @@ fn bounded(maximum: u32) -> (tempfile::TempDir, Collecting) {
     let (mut plan, decl) = (app.plan.plan().clone(), app.plan.declaration().clone());
     let source = plan.fetches[0].source.0 as usize;
     let list = plan.type_(plan.sources[source].ty).clone();
-    plan.types.push(list);
-    let none = exact_plan::ListMaximaRow { maximum: 0 };
-    plan.list_maxima.resize(plan.types.len(), none);
-    plan.list_maxima.last_mut().unwrap().maximum = maximum;
-    plan.sources[source].ty = TypesId(plan.types.len() as u32 - 1);
+    plan.sources[source].ty = plan.append_type(list, maximum);
     let bytes = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
     let viewport = exact_engine_api::Viewport {
         width: 390.,

@@ -7,11 +7,15 @@
 
 use crate::{
     cst::{CstChild, CstNode, SyntaxKind},
+    lexer::SourceToken as Token,
     parser::parse_tokens,
     spans::VisitSpans,
-    Attr, File, Lexer, Node, Span, SyntaxError, Token, TokenKind, TypeExpr,
+    Attr, File, Lexer, Node, Span, SyntaxError, TokenKind, TypeExpr,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Bound::{Excluded, Unbounded},
+};
 
 /// The preferred width; indivisible literals and comments may exceed it.
 pub const WIDTH: usize = 100;
@@ -78,7 +82,7 @@ pub(crate) fn format_checked_in<E: From<SyntaxError>>(
     }
     // Spacing must never turn subtraction into a hyphenated name, join
     // punctuation, or alter a literal. Reparse the newly introduced breaks.
-    let after = Lexer::tokenize(&out, 1).map_err(SyntaxError::from)?;
+    let after = Lexer::source_tokens(&out, 1).map_err(SyntaxError::from)?;
     let after_lines: Vec<&str> = out.lines().collect();
     let original = tokens
         .iter()
@@ -118,7 +122,7 @@ fn shorten_provides(file: &File, tokens: &mut Vec<Token>) {
     let mut prefixes: Vec<_> = file
         .components
         .iter()
-        .flat_map(|c| &c.provides)
+        .flat_map(|c| c.provider_bindings())
         .filter_map(|binding| {
             let start = tokens
                 .binary_search_by_key(&binding.span, |t| t.span)
@@ -259,7 +263,7 @@ fn prefix_operators(tokens: &[Token]) -> BTreeSet<Span> {
                     | TokenKind::Template(_) => true,
                     TokenKind::Punct(p) => matches!(*p, ")" | "]" | "}"),
                     TokenKind::Ident(w) => !matches!(
-                        w.as_str(),
+                        w.as_ref(),
                         "and"
                             | "or"
                             | "not"
@@ -306,7 +310,7 @@ fn line_content(line: usize, raw: &str) -> &str {
 }
 
 struct Layout<'a> {
-    tokens: &'a [Token],
+    tokens: &'a [Token<'a>],
     lines: &'a [&'a str],
     by_line: Vec<Vec<usize>>,
     indents: Vec<usize>,
@@ -329,7 +333,7 @@ struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    fn new(tokens: &'a [Token], lines: &'a [&'a str], cst: &CstNode) -> Self {
+    fn new(tokens: &'a [Token<'a>], lines: &'a [&'a str], cst: &CstNode) -> Self {
         let mut by_line = vec![Vec::new(); lines.len()];
         let mut indents = vec![0; lines.len()];
         let mut levels = vec![0; lines.len()];
@@ -350,6 +354,23 @@ impl<'a> Layout<'a> {
                 && pair[0].span.end_col == pair[1].span.col
             {
                 attached.insert(pair[1].span);
+            }
+        }
+        // An optional header slot keeps its `?` on its name (`@footer?: view`, LLP 1218.000).
+        for w in tokens.windows(3) {
+            if matches!(&w[0].kind, TokenKind::Ident(s) if matches!(s.as_ref(), "keep" | "within"))
+                && matches!(w[1].kind, TokenKind::Number(_))
+                && matches!(&w[2].kind, TokenKind::Ident(s) if matches!(s.as_ref(), "m" | "h" | "d"))
+                && w[1].span.line == w[2].span.line
+                && w[1].span.end_col == w[2].span.col
+            {
+                attached.insert(w[2].span);
+            }
+            if w[0].kind == TokenKind::Punct("@")
+                && matches!(w[1].kind, TokenKind::Ident(_))
+                && w[2].kind == TokenKind::Punct("?")
+            {
+                attached.insert(w[2].span);
             }
         }
         // Keep `parseId<Note, string>(...)` angles and `(` tight (never `parseId < Note, string > (`).
@@ -502,8 +523,8 @@ impl<'a> Layout<'a> {
         }
         if let Some(routes) = &file.routes {
             self.attributes.extend(routes.fields.iter().map(|a| a.span));
-            for route in &routes.rows {
-                self.attributes.extend(route.fields.iter().map(|a| a.span));
+            for route in routes.rows.iter().chain(&routes.unused_rows) {
+                self.mark_attributes(&route.fields);
                 // Route query params `?edit: bool = false` are not ternary expressions
                 // (`LLP 1212.002` D1): keep `?` attached to its param name and remove the
                 // param's type `:` from `ternary_colons`.
@@ -545,8 +566,18 @@ impl<'a> Layout<'a> {
                         previous = Some(t);
                     }
                     if indent * 2 + one.chars().count() > WIDTH {
-                        for field in header_fields {
-                            self.breaks.insert(field.span, indent + 1);
+                        // Only a suffix of complete fields can move. A block colon
+                        // or screen component must stay on the route header.
+                        let mut end = previous.map(|t| &t.span);
+                        for field in header_fields.into_iter().rev() {
+                            if file.names.extents.get(&field.span) != end {
+                                break;
+                            }
+                            let Some(start) = self.position(field.span) else {
+                                break;
+                            };
+                            self.breaks.insert(self.tokens[start].span, indent + 1);
+                            end = self.tokens[..start].last().map(|t| &t.span);
                         }
                     }
                 }
@@ -608,17 +639,20 @@ impl<'a> Layout<'a> {
             }
         }
         // A test step's numbers are signed literals, not arithmetic:
-        // `drag 10 -4`, and `size 1200x800` is one word.
+        // `drag 10 -4`, and `size 1200x800` is one word. A layout check can subtract:
+        // `layout "guide" right - 8`.
         for step in file
             .launch
             .iter()
-            .chain(file.tests.iter().flat_map(|t| &t.steps).flat_map(|s| {
+            .chain(file.tests.iter().flat_map(|t| &t.steps))
+            .flat_map(crate::Step::flat)
+            .flat_map(|s| {
                 let inner: &[crate::Step] = match s {
                     crate::Step::Perf { steps, .. } => steps,
                     _ => &[],
                 };
                 std::iter::once(s).chain(inner)
-            }))
+            })
         {
             let Some(start) = self.position(step.span()) else {
                 continue;
@@ -635,11 +669,17 @@ impl<'a> Layout<'a> {
             let line = self.tokens[start..]
                 .iter()
                 .take_while(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof));
+            let subtracts = matches!(step, crate::Step::ExpectLayout { .. });
             for (t, next) in line.clone().zip(line.skip(1)) {
-                if t.kind == TokenKind::Punct("-") {
+                if t.kind == TokenKind::Punct("-") && !subtracts {
                     self.prefixes.insert(t.span);
                 }
-                if matches!(step, crate::Step::Size { .. } | crate::Step::Resize { .. })
+                if matches!(
+                    step,
+                    crate::Step::Size { .. }
+                        | crate::Step::Resize { .. }
+                        | crate::Step::Capture { .. }
+                ) && matches!(&next.kind, TokenKind::Ident(word) if word.starts_with('x'))
                     && matches!(t.kind, TokenKind::Number(_))
                 {
                     self.attached.insert(next.span);
@@ -688,6 +728,20 @@ impl<'a> Layout<'a> {
             for mutation in &component.mutations {
                 self.ty(&mutation.shape);
             }
+            for send in component
+                .actions
+                .iter()
+                .flat_map(crate::Action::effects)
+                .filter(|e| e.send)
+            {
+                // Skip `send target =` so a mutation named `key` keeps the assignment spaces.
+                if let Some(source) = self
+                    .position(send.span)
+                    .and_then(|i| self.tokens.get(i + 3))
+                {
+                    self.keys(source.span);
+                }
+            }
             for span in component
                 .tasks
                 .iter()
@@ -711,7 +765,7 @@ impl<'a> Layout<'a> {
                 .windows(2)
                 .take_while(|pair| !matches!(pair[0].kind, TokenKind::Newline | TokenKind::Eof))
                 .filter(|pair| {
-                    matches!(&pair[0].kind, TokenKind::Ident(name) if name == "key")
+                    matches!(&pair[0].kind, TokenKind::Ident(name) if name == crate::grammar_table::VIEW_KEY)
                         && pair[1].kind == TokenKind::Punct("=")
                 })
                 .map(|pair| pair[0].span),
@@ -725,9 +779,15 @@ impl<'a> Layout<'a> {
         match ty {
             TypeExpr::Named(..) => start + 1,
             TypeExpr::Enum(..) | TypeExpr::Id(..) => {
-                if let Some(open) = self.tokens.get(start + 1) {
-                    self.type_angles.insert(open.span);
-                }
+                // A named enum resolves to this type but is spelled as one name.
+                let Some(open) = self
+                    .tokens
+                    .get(start + 1)
+                    .filter(|open| open.kind == TokenKind::Punct("<"))
+                else {
+                    return start + 1;
+                };
+                self.type_angles.insert(open.span);
                 let Some(end) = (start + 2..self.tokens.len())
                     .find(|&i| self.tokens[i].kind == TokenKind::Punct(">"))
                 else {
@@ -1034,7 +1094,14 @@ impl<'a> Layout<'a> {
         last_positional: Option<Span>,
     ) {
         self.mark_attributes(attrs);
-        let Some(last) = attrs.last() else { return };
+        // The attributes of a listed style stand in its declaration, which keeps its lines.
+        let next_item = (span.line as usize..self.lines.len())
+            .find(|&line| self.indents[line] == 0 && !self.by_line[line].is_empty())
+            .unwrap_or(self.lines.len());
+        let own: BTreeSet<Span> = (attrs.iter().map(|a| a.span))
+            .filter(|at| *at > span && at.line as usize <= next_item)
+            .collect();
+        let Some(last) = own.last() else { return };
         let start = self.position(span).unwrap();
         let mut end = start;
         let mut brackets = 0usize;
@@ -1051,7 +1118,7 @@ impl<'a> Layout<'a> {
                 {
                     return;
                 }
-                if t.span.line >= last.span.line {
+                if t.span.line >= last.line {
                     end = i;
                     break;
                 }
@@ -1074,7 +1141,10 @@ impl<'a> Layout<'a> {
             previous = Some(t);
         }
         if indent * 2 + one.chars().count() > WIDTH {
-            for (at, a) in attrs.iter().enumerate().skip(usize::from(!component)) {
+            for a in attrs.iter().skip(usize::from(!component)) {
+                if !own.contains(&a.span) {
+                    continue;
+                }
                 // Positional expressions are legal anywhere on the element's
                 // head, but not on an attribute-only continuation. Keep that
                 // prefix intact, including the normalized button label.
@@ -1101,9 +1171,10 @@ impl<'a> Layout<'a> {
                     // expression (and comments inside it) moves with it.
                     let line = a.span.line as usize - 1;
                     let delta = (indent + 1).saturating_sub(self.levels[line]);
-                    let until = attrs
-                        .get(at + 1)
-                        .map_or(end, |next| self.position(next.span).unwrap());
+                    let until = own
+                        .range((Excluded(a.span), Unbounded))
+                        .find_map(|next| self.position(*next))
+                        .unwrap_or(end);
                     let last_line = self.tokens[..until]
                         .iter()
                         .rev()
@@ -1178,7 +1249,7 @@ impl<'a> Layout<'a> {
                     && (self
                         .position(previous.span)
                         .and_then(|i| i.checked_sub(1))
-                        .is_some_and(|i| self.tokens[i].kind == TokenKind::Punct("&"))
+                        .is_some_and(|i| matches!(self.tokens[i].kind, TokenKind::Punct("&" | "(")))
                         || self
                             .lines
                             .get(previous.span.line as usize - 1)

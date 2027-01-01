@@ -1,5 +1,4 @@
-#[path = "../navigation_forms/observer.rs"]
-mod observer;
+use super::observer;
 
 use exact_apple_tool::{
     build::{self, Options},
@@ -15,16 +14,16 @@ const DEDUP_SEED_ANCHOR: &str =
 const DEDUP_SEED_REPLACEMENT: &str =
     "  @available(iOS 17.0, *)\n  static func deduplicateAlertActionViews(_ alert: UIAlertController) {\n    return\n    guard let root = alert.viewIfLoaded else { return }\n";
 
-fn mutated_dialogs_seed(dialogs_src: &str) -> String {
+fn mutated_update_seed(update_src: &str) -> String {
     assert_eq!(
-        dialogs_src.matches(DEDUP_SEED_ANCHOR).count(),
+        update_src.matches(DEDUP_SEED_ANCHOR).count(),
         1,
-        "W1 seed anchor in Dialogs.swift must match uniquely"
+        "W1 seed anchor in AlertUpdate.swift must match uniquely"
     );
-    let seed_src = dialogs_src.replacen(DEDUP_SEED_ANCHOR, DEDUP_SEED_REPLACEMENT, 1);
+    let seed_src = update_src.replacen(DEDUP_SEED_ANCHOR, DEDUP_SEED_REPLACEMENT, 1);
     assert_ne!(
-        seed_src, dialogs_src,
-        "W1 seed mutation must alter Dialogs.swift"
+        seed_src, update_src,
+        "W1 seed mutation must alter AlertUpdate.swift"
     );
     seed_src
 }
@@ -32,7 +31,11 @@ fn mutated_dialogs_seed(dialogs_src: &str) -> String {
 const DIRECT_APP_HARNESS: &str = r##"import Foundation
 import UIKit
 
-enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3 }
+enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
+struct ExactScenePaint {
+  var background_light: UInt32
+  var background_dark: UInt32
+}
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
 enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
 enum SceneNativeEvent: UInt32 { case activate = 1, close = 2, requestclose = 3 }
@@ -42,6 +45,7 @@ struct NativeTarget: Sendable { var target: ExactSceneTarget }
 struct ExactSceneNode {
   var node: UInt32 = 0; var generation: UInt32 = 1; var kind: UInt32 = 1; var flags: UInt32 = 0
   var width: Float = 200; var height: Float = 160
+  var frame: CGRect { CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)) }
 }
 struct ExactSceneDialog { var node: UInt32 = 0; var kind: UInt32 = 0; var commanded: UInt32 = 1; var closedby: UInt32 = 1; var has_detents: UInt32 = 0; var grabber: UInt32 = 0 }
 struct ExactSceneDialogPart { var node: UInt32 = 0; var owner: UInt32 = 0; var part: UInt32 = 0; var style: UInt32 = 0 }
@@ -67,8 +71,9 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 func takeDialogCommands(
   _ s: UnsafeMutableRawPointer, _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
-  _ ctx: UnsafeMutableRawPointer?, _ cb: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
+  _ ctx: UnsafeMutableRawPointer?, _ cb: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?) -> Void
 ) -> Bool { true }
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(_ s: UnsafeMutableRawPointer, _ p: UnsafePointer<UInt32>?, _ n: Int) {}
 
 final class Snapshot {
@@ -107,6 +112,7 @@ final class Snapshot {
     if roots == [2] { return [2, 21, 22] }
     return roots
   }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let kind: UInt32 = id == 10 ? SceneKind.text.rawValue : (id == 15 ? SceneKind.field.rawValue : SceneKind.button.rawValue)
@@ -123,7 +129,7 @@ final class Snapshot {
     switch table {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
-    case .invocation: return nil
+    case .invocation, .paint: return nil
     }
   }
 }
@@ -176,6 +182,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -419,7 +426,7 @@ fn compile_direct_alert_app(
     dir: &Path,
     sdk: &str,
     variant: &str,
-    dialogs_swift: &Path,
+    update_swift: &Path,
     harness_swift: &Path,
 ) -> Result<std::path::PathBuf> {
     let bundle = dir.join(format!("AlertDup-{variant}.app"));
@@ -471,7 +478,15 @@ fn compile_direct_alert_app(
         "FIELD".into(),
         "-D".into(),
         "DIRECT_APP_MAIN".into(),
-        dialogs_swift.display().to_string(),
+        root()
+            .join("apple/swift/Dialogs.swift")
+            .display()
+            .to_string(),
+        root()
+            .join("apple/swift/DialogPresentation.swift")
+            .display()
+            .to_string(),
+        update_swift.display().to_string(),
         harness_swift.display().to_string(),
         "-o".into(),
         executable.display().to_string(),
@@ -502,12 +517,13 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
     assert!(exact_apple_tool::selection::alerts(&plan));
     assert!(exact_apple_tool::selection::test_identifiers(&plan));
 
-    let dialogs_path = root().join("apple/swift/Dialogs.swift");
-    let dialogs_src = fs::read_to_string(&dialogs_path).map_err(|e| e.to_string())?;
-    let _ = mutated_dialogs_seed(&dialogs_src);
+    let update_path = root().join("apple/swift/AlertUpdate.swift");
+    let update_src = fs::read_to_string(&update_path).map_err(|e| e.to_string())?;
+    let _ = mutated_update_seed(&update_src);
 
     #[cfg(target_os = "macos")]
     {
+        let dialogs_path = root().join("apple/swift/Dialogs.swift");
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let harness = dir.path().join("Harness.swift");
         fs::write(&harness, direct_app_harness()).map_err(|e| e.to_string())?;
@@ -548,6 +564,13 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
                 args.push((*flag).into());
             }
             args.push(dialogs_path.display().to_string());
+            args.push(
+                dialogs_path
+                    .with_file_name("DialogPresentation.swift")
+                    .display()
+                    .to_string(),
+            );
+            args.push(update_path.display().to_string());
             args.push(harness.display().to_string());
             run_swift(&args, dir.path())?;
         }
@@ -570,10 +593,10 @@ fn alert_actions_expose_one_automation_button_each_with_w1_seed() -> Result<()> 
         &contract_path,
     )?;
 
-    let dialogs_path = root().join("apple/swift/Dialogs.swift");
-    let dialogs_src = fs::read_to_string(&dialogs_path).map_err(|e| e.to_string())?;
-    let seed_dialogs = dir.path().join("DialogsSeed.swift");
-    fs::write(&seed_dialogs, mutated_dialogs_seed(&dialogs_src)).map_err(|e| e.to_string())?;
+    let update_path = root().join("apple/swift/AlertUpdate.swift");
+    let update_src = fs::read_to_string(&update_path).map_err(|e| e.to_string())?;
+    let seed_update = dir.path().join("AlertUpdateSeed.swift");
+    fs::write(&seed_update, mutated_update_seed(&update_src)).map_err(|e| e.to_string())?;
 
     let harness_path = dir.path().join("Harness.swift");
     fs::write(&harness_path, direct_app_harness()).map_err(|e| e.to_string())?;
@@ -583,9 +606,9 @@ fn alert_actions_expose_one_automation_button_each_with_w1_seed() -> Result<()> 
     )?;
 
     let control_bundle =
-        compile_direct_alert_app(dir.path(), &sdk, "control", &dialogs_path, &harness_path)?;
+        compile_direct_alert_app(dir.path(), &sdk, "control", &update_path, &harness_path)?;
     let seed_bundle =
-        compile_direct_alert_app(dir.path(), &sdk, "seed", &seed_dialogs, &harness_path)?;
+        compile_direct_alert_app(dir.path(), &sdk, "seed", &seed_update, &harness_path)?;
 
     let mut device = Simulator::named(&format!("alert-action-dup-{}", std::process::id()))?;
     let result = (|| -> Result<()> {

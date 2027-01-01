@@ -15,18 +15,22 @@ use exact_layout::*;
 use exact_text_tables::line_break_class;
 mod balance;
 mod prepared;
+mod start;
 pub(crate) use prepared::PreparedRef;
 pub use prepared::{BreakFilter, BreakPoint, EditState, LineOffer, Prepared, PreparedCore};
+pub use start::LineStart;
 mod prepare;
 pub use prepare::Preparation;
 mod hyphen;
 use hyphen::SpacedHyphen;
 mod paint;
 mod pieces;
+mod plain;
 mod walk;
 pub use balance::{BalancePolicy, BalanceSearch, BalanceSelector, BalancedLines};
 pub use exact_layout::{fits, FIT_ALLOWANCE};
 pub use hyphen::{following, Following};
+pub use plain::{is_long, plain_script, plain_widths, PlainLine};
 pub use walk::{LineCursor, LineRange, TextBlockMetrics, TightWidthNeedsShaper, WalkOutcome};
 pub type Exclusions<'a> = dyn Fn(LayoutUnit, LayoutUnit) -> Vec<(LayoutUnit, LayoutUnit)> + 'a;
 pub(crate) fn unit(px: f64, r: Rounding) -> LayoutUnit {
@@ -54,7 +58,7 @@ fn safe_line_edge(cache: &CachedRun, byte: usize) -> bool {
     if shaping::joining_run(&cache.run) {
         byte == cache.run.bytes.start || byte == cache.run.bytes.end
     } else {
-        cache.safe_at(byte)
+        cache.cuts_at(byte)
     }
 }
 
@@ -330,31 +334,25 @@ impl Prepared {
             || self.flow.byte(first) < run.run.bytes.start
             || self.flow.byte(end) > run.run.bytes.end
             || !self.tabs().is_empty()
-            || !self.edge_prefix().is_empty()
+            || !self.itemization.edges.is_empty()
             || run.run.level.0 & 1 != 0
         {
             return used_unit;
         }
-        let scale = f64::from(LayoutUnit::SCALE);
         let run_start = self.prefix[self.flow.index(run.run.bytes.start)];
-        let start = (self.prefix[first] - run_start) * scale;
-        let end = (self.prefix[end] - run_start) * scale;
-        // Rounding the two ends can save one unit. A reshaped segment
-        // or a line with another contribution keeps its measured width.
-        let measured = f64::from(used_unit.raw());
-        #[cfg(not(exact_core_no_std))]
-        let ceil = |v: f64| v.ceil();
-        #[cfg(exact_core_no_std)]
-        let ceil = libm::ceil;
-        if ceil(end - start) == measured && ceil(end) - ceil(start) < measured {
-            used_unit - LayoutUnit::from_raw(1)
-        } else {
-            used_unit
-        }
+        let [start, end] = [first, end].map(|at| self.prefix[at] - run_start);
+        // A reshaped segment or a line with another contribution keeps its measured width.
+        plain::segment_width(start, end, used_unit)
     }
 }
 
 impl PreparedRef<'_> {
+    /// What stands between a line and the next one.
+    fn line_room(self) -> LayoutUnit {
+        let properties = self.styles[0].properties.as_ref();
+        properties.map_or(LayoutUnit::ZERO, |it| it.line_room)
+    }
+
     fn preserved_newline(self, end: usize) -> bool {
         end > 0
             && self.flow.cells[end - 1].ch() == '\n'
@@ -1123,6 +1121,10 @@ impl Scan {
                 return Poll::Pending;
             }
             let i = self.next;
+            if self.seen[0] && p.divides_fitting_word(p.breaks[i], &self.measure, self.width) {
+                self.next += 1;
+                continue;
+            }
             let Some(b) = p.line_break(p.breaks[i], self.measure.start, self.width) else {
                 self.next += 1;
                 continue;
@@ -1136,7 +1138,9 @@ impl Scan {
                 }
                 self.measuring = Some(end);
             }
-            let (mut b, end) = if p.filter != BreakFilter::Layout || p.itemization.edges.is_empty()
+            let (mut b, end) = if p.filter != BreakFilter::Layout
+                || p.plain_measure
+                || p.itemization.edges.is_empty()
             {
                 (b, end)
             } else if let Some(pair) = core::task::ready!(self.fit_edges(p, b, end, soft, budget)) {
@@ -1156,8 +1160,8 @@ impl Scan {
                 work.edge_check(overflows);
                 fits_line = !overflows();
             }
-            // A plain soft break has no inline edges or out-of-flow
-            // positions that could override the prefix fit.
+            // A plain soft break has no inline edge with a width and no
+            // out-of-flow position that could override the prefix fit.
             let action = if b.kind == BreakKind::Soft && p.plain_measure && fits_line {
                 CandidateAction::Push
             } else {
@@ -1223,34 +1227,35 @@ impl LineJob {
         bands: Option<&Exclusions<'_>>,
         budget: &mut Budget,
     ) -> Poll<Option<Line>> {
+        if self.start == p.flow.cells.len() {
+            return Poll::Ready(None);
+        }
         loop {
-            let candidate = self.candidate(p, shaper, bands, budget);
-            let Poll::Ready(Some(line)) = candidate else {
-                return candidate;
-            };
+            core::task::ready!(self.scan_line(p, bands, budget));
+            let line = core::task::ready!(self.render(p, shaper, budget));
             if bands.is_some() && line.height > self.probe_height {
                 self.probe_height = line.height;
                 continue;
             }
             self.probe_height = LayoutUnit::ZERO;
-            self.start = p.flow.index(line.bytes.end);
-            self.block = self.block.add(line.height);
-            self.continuation = true;
+            self.advance(p.flow.index(line.bytes.end), line.height.add(p.line_room()));
             return Poll::Ready(Some(line));
         }
     }
-    fn candidate(
+    fn advance(&mut self, end: usize, height: LayoutUnit) {
+        self.start = end;
+        self.block = self.block.add(height);
+        self.continuation = true;
+    }
+
+    fn scan_line(
         &mut self,
         p: PreparedRef<'_>,
-        shaper: &mut dyn Shaper,
         bands: Option<&Exclusions<'_>>,
         budget: &mut Budget,
-    ) -> Poll<Option<Line>> {
-        if self.start == p.flow.cells.len() {
-            return Poll::Ready(None);
-        }
+    ) -> Poll<()> {
         if self.render.is_some() {
-            return self.render(p, shaper, budget);
+            return Poll::Ready(());
         }
         while self.scan.is_none() {
             if !budget.charge(1) {
@@ -1338,7 +1343,7 @@ impl LineJob {
                             width,
                             ..Default::default()
                         });
-                        return self.render(p, shaper, budget);
+                        return Poll::Ready(());
                     }
                     self.block = self.block.add(h);
                     self.break_cursor = next;
@@ -1384,7 +1389,7 @@ impl LineJob {
             width: scan.width,
             ..Default::default()
         });
-        self.render(p, shaper, budget)
+        Poll::Ready(())
     }
 
     fn render(
@@ -1392,7 +1397,7 @@ impl LineJob {
         p: PreparedRef<'_>,
         shaper: &mut dyn Shaper,
         budget: &mut Budget,
-    ) -> Poll<Option<Line>> {
+    ) -> Poll<Line> {
         let render = self.render.as_mut().unwrap();
         let [choices, earlier] = &mut self.choices;
         let line = loop {
@@ -1449,7 +1454,7 @@ impl LineJob {
         };
         self.render = None;
         self.choices.iter_mut().for_each(Vec::clear);
-        Poll::Ready(Some(line))
+        Poll::Ready(line)
     }
 }
 

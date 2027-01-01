@@ -21,27 +21,19 @@ fn candidates() -> Vec<StyleValue> {
         V::HeadingWeight,
         V::Hairline,
         V::CappedFont(0, 12f32.to_bits()),
+        V::ScaledFont(0, 20f32.to_bits()),
         V::Em(0.875f32.to_bits()),
         V::Points(12.123f32.to_bits()),
-        // A declared column template, which the driver resolves by its ID, and a count.
-        V::GridColumns(1),
+        // A declared track template, which the driver resolves by its ID, and a count.
+        V::GridTracks(1),
         V::Integer(2),
+        // An `order` below its siblings'.
+        V::Integer(-1i32 as u32),
     ];
-    out.extend([Display::Block, Display::Flex, Display::None, Display::Grid].map(V::Display));
+    out.extend(wire::DISPLAYS.map(V::Display));
     out.extend(FlexDirection::BY_TAG.map(V::FlexDirection));
-    out.extend([Direction::Ltr, Direction::Rtl].map(V::Direction));
-    out.extend(
-        [
-            Align::Start,
-            Align::Center,
-            Align::End,
-            Align::Stretch,
-            Align::FlexStart,
-            Align::FlexEnd,
-            Align::Baseline,
-        ]
-        .map(V::Align),
-    );
+    out.extend(wire::DIRS.map(V::Direction));
+    out.extend(wire::ALIGNS.iter().copied().map(V::Align));
     out.extend((0..=10).chain([700]).map(V::Keyword));
     out.extend((0..2).filter(|&id| named::valid(id)).map(V::NamedFont));
     out
@@ -51,7 +43,7 @@ fn candidates() -> Vec<StyleValue> {
 /// box's one declaration, changes what the layout driver is handed. A property with
 /// no such value is not listed: no restyle of it reaches layout.
 pub fn layout_values() -> Vec<(StylePropId, StyleValue)> {
-    let column = named::FontColumn::default().with_named(Some(named::NAMED_STYLES));
+    let column = named::FontColumn::default().with_named(Some(named::SCALED_STYLES));
     let plain = StyleSite::default();
     let state = SelectorState::default();
     let inline = InlineStyle::default();
@@ -66,7 +58,7 @@ pub fn layout_values() -> Vec<(StylePropId, StyleValue)> {
     for id in 1..=StylePropId::LAST.0 {
         let property = StylePropId(id);
         for value in candidates() {
-            if !property.accepts(value) || property.admission_gap(value, false).is_some() {
+            if !property.accepts(value) {
                 continue;
             }
             let rule = StyleRule {

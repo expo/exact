@@ -1,0 +1,105 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/app-icon",
+  "operations": [
+    {
+      "answers": "AppIcon",
+      "grants": [],
+      "name": "appIcon",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "kind": "named",
+        "name": "AppIcon"
+      },
+      "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "AppIcon",
+      "grants": [],
+      "name": "setAppIcon",
+      "options": {
+        "icon": {
+          "optional": false,
+          "type": "option<string>",
+          "wire": {
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "AppIcon"
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "AppIcon": {
+      "available": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "icon": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": null
+          },
+          "kind": "option"
+        }
+      },
+      "icons": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": null
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/AppIcon.kt"
+        ],
+        "ios": [
+          "swift/AppIcon.swift"
+        ],
+        "macos": [
+          "swift/FixedIcon.swift"
+        ],
+        "web": [
+          "web/app-icon.mjs"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_app_icon"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "tvos": "Use @exact/app-icon on iOS or Android. On this host, the app keeps its own icon."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

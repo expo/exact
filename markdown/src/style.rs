@@ -144,6 +144,8 @@ pub(crate) struct Analysis {
     pub footnotes: Vec<(String, Vec<B>, Option<B>)>,
     /// The inline atoms, sorted (LLP 1045.000 D1).
     pub atoms: Vec<atoms::Found>,
+    /// (character reference, what it reads as), sorted; one can lie in an atom.
+    pub references: Vec<(B, char)>,
 }
 
 fn touches(reveal: &Option<B>, construct: &B) -> bool {
@@ -160,7 +162,9 @@ fn touches(reveal: &Option<B>, construct: &B) -> bool {
 #[derive(Default)]
 struct FlattenScratch {
     events: Vec<(usize, i8, usize)>,
-    open: Vec<usize>,
+    /// Open marks with a target. A label nests at most `MAX_LABEL_DEPTH` deep,
+    /// so they stay few however deep emphasis nests.
+    links: Vec<usize>,
 }
 
 /// Marks into sorted spans that never overlap: flags joined, the innermost
@@ -205,21 +209,19 @@ fn flatten(
         scratch.events.push((h.end, -1, usize::MAX));
     }
     scratch.events.sort_unstable();
-    scratch.open.clear();
+    scratch.links.clear();
+    // How many open marks carry each flag bit, and the bits any of them carries.
+    let mut counts = [0usize; u8::BITS as usize];
+    let mut flags = 0u8;
     let mut covered = 0usize;
     let mut at = 0usize;
     for &(pos, delta, mark) in &scratch.events {
-        if pos > at && !scratch.open.is_empty() && covered == 0 {
-            let mut flags = 0u8;
-            let mut best: Option<&Mark> = None;
-            for &m in &scratch.open {
-                let m = &marks[m];
-                flags |= m.flags;
-                if m.href.is_some() && best.is_none_or(|b| m.range.len() < b.range.len()) {
-                    best = Some(m);
-                }
-            }
-            let href = best
+        if pos > at && flags != 0 && covered == 0 {
+            let href = scratch
+                .links
+                .iter()
+                .map(|&m| &marks[m])
+                .min_by_key(|m| m.range.len())
                 .and_then(|m| m.href.as_ref())
                 .map_or("", |h| h.as_str(source));
             match spans.last_mut() {
@@ -232,10 +234,22 @@ fn flatten(
         at = pos.max(at);
         if mark == usize::MAX {
             covered = (covered as isize + delta as isize) as usize;
-        } else if delta > 0 {
-            scratch.open.push(mark);
-        } else if let Some(i) = scratch.open.iter().position(|&m| m == mark) {
-            scratch.open.swap_remove(i);
+            continue;
+        }
+        let m = &marks[mark];
+        let mut bits = m.flags;
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            counts[bit] = counts[bit].wrapping_add_signed(delta as isize);
+            flags = flags & !(1 << bit) | u8::from(counts[bit] > 0) << bit;
+        }
+        if m.href.is_some() {
+            if delta > 0 {
+                scratch.links.push(mark);
+            } else {
+                scratch.links.retain(|&open| open != mark);
+            }
         }
     }
 }
@@ -261,6 +275,7 @@ fn scan_content(
                 out,
                 need_constructs,
                 need_construct_href,
+                true,
             );
         }
     } else {
@@ -271,6 +286,7 @@ fn scan_content(
             out,
             need_constructs,
             need_construct_href,
+            block.cell,
         );
     }
 }
@@ -281,7 +297,7 @@ pub(crate) fn analyze_selection(source: &str, sel: &B) -> Analysis {
         source,
         sel,
         None,
-        &Atoms::default(),
+        Atoms::empty(),
         block::scan_with_selection(source, Some(sel)),
         true,
         true,
@@ -300,14 +316,30 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
     )
 }
 
-pub(crate) fn analyze_for_pieces(source: &str, atoms: &Atoms) -> Analysis {
+/// One table cell apart from its table. It holds inline content alone, so a
+/// leading `#`, `-` or `>` is text (GFM §4.10).
+fn cell_block(source: &str) -> Vec<Block> {
+    let range = 0..source.len();
+    let mut block = Block::new(BlockKind::Body, range.clone());
+    block.content.push(range);
+    block.cell = true;
+    vec![block]
+}
+
+/// `cell` says that `source` is the text of one table cell.
+pub(crate) fn analyze_for_pieces(source: &str, atoms: &Atoms, cell: bool) -> Analysis {
     let has_atoms = !atoms.is_empty();
+    let blocks = if cell {
+        cell_block(source)
+    } else {
+        block::scan(source)
+    };
     analyze(
         source,
         &(0..source.len()),
         None,
         atoms,
-        block::scan(source),
+        blocks,
         has_atoms,
         has_atoms,
     )
@@ -443,11 +475,13 @@ fn analyze(
                     let range = block.content[0].clone();
                     let text = &source[range.clone()];
                     match crate::segment::figure(text) {
-                        Some(("", target, false)) => out.marks.push(Mark {
-                            range,
-                            flags: LINK,
-                            href: Some(inline::Href::Owned(target.to_string())),
-                        }),
+                        Some(("", target, false)) if !text.trim_start().starts_with('<') => {
+                            out.marks.push(Mark {
+                                range,
+                                flags: LINK,
+                                href: Some(inline::Href::Owned(target.to_string())),
+                            })
+                        }
                         _ => scan_content(
                             source,
                             block,
@@ -469,6 +503,8 @@ fn analyze(
             }
         }
         if !atoms.is_empty() {
+            // Nested markup emits markers out of order. A link atom searches them in source order.
+            out.hidden.sort_unstable_by_key(|(m, _)| m.start);
             let found = atoms::recognize(source, &block.content, out, atoms);
             if !found.is_empty() {
                 // A lone image or link that is an atom is a pill in a line of
@@ -481,6 +517,7 @@ fn analyze(
                 }
                 let inside = |r: &B| in_atom(&found, r);
                 out.hidden.retain(|(m, _)| !inside(m));
+                out.references.retain(|(r, _)| !inside(r));
                 out.footnotes.retain(|(r, _)| !inside(r));
                 out.marks
                     .retain(|m| m.flags & MARKER == 0 || !inside(&m.range));
@@ -501,6 +538,7 @@ fn analyze(
                 analysis.hidden.push(marker);
             }
         }
+        analysis.references.append(&mut out.references);
         for (range, label) in out.footnotes.drain(..) {
             if revealed {
                 out.marks.push(Mark {
@@ -549,7 +587,25 @@ fn analyze(
 /// touching a paragraph reveals all its markers, as [`MARKER`](crate::MARKER) spans. `None`
 /// is reading: every marker hidden.
 pub fn style(source: &str, reveal: Option<Range>) -> Styled {
-    style_with(source, reveal, &Atoms::default())
+    style_with(source, reveal, Atoms::empty())
+}
+
+/// [`style`] for an editor that draws nothing in place of a block's marker:
+/// the ones it would hide stay visible as [`MARKER`](crate::MARKER) spans.
+/// Markers inside a line still hide away from `reveal`.
+pub fn style_with_block_markers(source: &str, reveal: Option<Range>) -> Styled {
+    let offsets = Offsets::new(source);
+    let mut blocks = block::scan(source);
+    for (_, kind) in blocks.iter_mut().flat_map(|b| &mut b.markers) {
+        if *kind == MarkerKind::Hide {
+            *kind = MarkerKind::Ordered;
+        }
+    }
+    let atoms = Atoms::empty();
+    let reveal = reveal.map(|r| offsets.range8(r));
+    let scope = 0..source.len();
+    let analysis = analyze(source, &scope, reveal, atoms, blocks, true, true);
+    styled(source, &offsets, analysis, atoms)
 }
 
 // Disjoint atoms end in source order. Only the first to reach r.end can contain r.
@@ -565,23 +621,31 @@ pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled 
     styled(source, &offsets, analysis, atoms)
 }
 
+/// How to draw a cell of [`Segment::Table`](crate::Segment::Table) apart from
+/// its table: one paragraph, whatever the cell begins with.
+pub fn style_cell(cell: &str, atoms: &Atoms) -> Styled {
+    let scope = 0..cell.len();
+    let analysis = analyze(cell, &scope, None, atoms, cell_block(cell), true, true);
+    styled(cell, &Offsets::new(cell), analysis, atoms)
+}
+
 /// Style the visible source of a single table row without its line ending.
 /// The caller has already established its context with [crate::source_lines].
 pub fn style_table_row(source: &str) -> Styled {
     let range = 0..source.len();
     let mut row = Block::new(BlockKind::Table, range.clone());
     row.content.push(range.clone());
-    let atoms = Atoms::default();
+    let atoms = Atoms::empty();
     let analysis = analyze(
         source,
         &range,
         Some(range.clone()),
-        &atoms,
+        atoms,
         vec![row],
         true,
         false,
     );
-    styled(source, &Offsets::new(source), analysis, &atoms)
+    styled(source, &Offsets::new(source), analysis, atoms)
 }
 
 fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) -> Styled {
@@ -593,6 +657,8 @@ fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) ->
         constructs,
         footnotes,
         atoms: found_atoms,
+        // An editor shows a reference as written.
+        references: _,
     } = analysis;
     // A link's label is scanned before the link, so an image in it comes first.
     let mut links = Vec::new();
@@ -673,24 +739,7 @@ fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) ->
         delimiters,
         atoms: found_atoms
             .into_iter()
-            .map(|a| {
-                let text = &source[a.range.clone()];
-                let label = match atoms
-                    .face(text)
-                    .map(|f| f.label.as_str())
-                    .filter(|l| !l.is_empty())
-                {
-                    Some(l) => l.to_string(),
-                    None => a.default,
-                };
-                Atom {
-                    range: offsets.range16(&a.range),
-                    kind: a.kind,
-                    source: text.to_string(),
-                    href: a.href,
-                    label,
-                }
-            })
+            .map(|a| atoms.named(source, &offsets, a))
             .collect(),
     }
 }

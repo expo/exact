@@ -1,5 +1,7 @@
 use exact_static_web::{build, Build};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
+#[path = "support/forms.rs"]
+mod forms;
 
 fn write(dir: &Path, rel: &str, body: &str) {
     let p = dir.join(rel);
@@ -280,7 +282,7 @@ component NotFound
     );
     assert!(win_script.contains("\\u003c/script>"), "{win_script}");
 
-    // 5. `css_sheet::fold_js_style_parts` preserves inline-script escaping across folded literals
+    // 5. `css_sheet::style_expression` preserves inline-script escaping across folded literals
     // (exercise via live dynamic style expression with `</script><!--` in font-family alongside another literal).
     let (_css_dir, css_req) = fixture(
         r#"component App:
@@ -359,6 +361,10 @@ component App:
             r#"export function score(pw: string) { const m = Math; return { score: m.abs(-1), label: pw }; }"#,
         ),
         (
+            "nested-index",
+            r#"export function score(pw: string) { const rows = [[1]]; const i = pw.length; return { score: rows[i][i], label: pw }; }"#,
+        ),
+        (
             "object-get-proto",
             r#"export function score(pw: string) { const p = Object.getPrototypeOf({}); return { score: p ? 1 : 0, label: pw }; }"#,
         ),
@@ -379,9 +385,13 @@ component App:
             fragment: None,
         });
         assert_ne!(res.exit_code, 0, "purity bypass `{name}` must be refused");
+        if name == "nested-index" {
+            let findings = format!("{:?}", res.findings);
+            assert!(findings.contains("use `rows.at(i)`"), "{findings}");
+        }
     }
 
-    // Pure top-level `Object.freeze([...])` literal MUST still be admitted!
+    // A pure top-level `Object.freeze([...])` literal and the advised `at` calls build.
     let good_app = tmp.path().join("good-frozen");
     let good_out = tmp.path().join("good-frozen-out");
     write(
@@ -395,7 +405,8 @@ component App:
         r#"const LABELS = Object.freeze(["Weak", "Strong"]);
 export function score(pw: string): { score: number; label: string } {
   const i = pw.length >= 4 ? 1 : 0;
-  return { score: pw.length, label: LABELS[i] };
+  const rows = [[pw.length]];
+  return { score: rows.at(0)!.at(0)!, label: LABELS[i] };
 }
 "#,
     );
@@ -606,7 +617,7 @@ component App:
     );
 
     // A recycled button loses both explicitly cleared and omitted attributes.
-    let reuse_js = include_str!("../src/list-window-reuse.js");
+    let reuse_js = forms::form(include_str!("../src/list-window-reuse.js"), &[]);
     run_bun(&format!(
         r#"
         const r = {{ contains: () => true }};
@@ -697,7 +708,7 @@ component App:
         "stamp() must still compare against live routeAddress(), not initUrl"
     );
     assert!(
-        html.contains("routeURL(initUrl,true)"),
+        html.contains("const d=routeURL(initUrl.replace("),
         "routeOpen() must be pinned to initUrl"
     );
 }
@@ -810,11 +821,11 @@ fn p1_sdui_security_boundaries_and_csp_publish_rewrites() {
         }}
         "#,
         wb = root
-            .join("web/src/sdui/webview-bridge.mjs")
+            .join("web/sdui/src/webview-bridge.mjs")
             .to_str()
             .unwrap(),
         ch = root.join("web/src/sdui/chart.mjs").to_str().unwrap(),
-        hc = root.join("web/src/sdui/host-core.mjs").to_str().unwrap(),
+        hc = root.join("web/sdui/src/host-core.mjs").to_str().unwrap(),
     ));
 
     // 4. SDUI publish: CSSOM rewrite covers `fresh||` coldPatch sinks, externalized regions/*.js
@@ -956,6 +967,12 @@ fn p1_motion_dynamic_style_sanitizes_css_injection() {
         if ($mcss('translate', '12px -4px') !== 'translate:12px -4px;') throw Error('valid translate altered');
         if ($mcss('height', 120, 'px') !== 'height:120px;') throw Error('valid numeric height altered');
         if ($mcss('opacity', 0.5) !== 'opacity:0.5;') throw Error('valid opacity altered');
+        for (const [name, n] of [['height', -1], ['height', NaN], ['opacity', 1 / 0], ['scale', -1 / 0], ['rotate', NaN]]) {{
+          let refused = false;
+          try {{ $mcss(name, n) }} catch {{ refused = true }}
+          if (!refused) throw Error('$mcss admitted ' + name + ' ' + n);
+        }}
+        if ($mcss('scale', -1) !== 'scale:-1;') throw Error('valid negative scale altered');
         if ($mcss('translate', '') !== '' || $mcss('translate', null) !== '') throw Error('empty/null must return empty');
         "#
     ));

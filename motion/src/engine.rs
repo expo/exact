@@ -33,9 +33,12 @@ mod schedule;
 mod slots;
 pub use played::{PlayedCurve, PlayedTransition, TransitionEnds};
 mod timeline;
+mod transform;
+mod turn;
 pub use animate::AnimationPlay;
 pub use hold::{HoldEnd, HoldStart, HoldToken, TransformHold};
-pub use timeline::NamedTimeline;
+pub use timeline::{named_drag, NamedTimeline};
+pub use transform::TransformTrack;
 
 /// Why a property target changed in [`Engine::observe_with_cause`] (LLP 1214.001 D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -254,7 +257,7 @@ impl Hasher for SlotHasher {
 }
 
 /// The motion state of every node the host has told it about.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Engine {
     // The input clock: inputs, holds, releases and timer receipts move it.
     now: f64,
@@ -512,6 +515,14 @@ impl Engine {
         removed.is_some()
     }
 
+    /// A hold and its return share an owner. An authored transition has none.
+    pub(crate) fn has_hold_or_return(&self, node: u64, property: Property) -> bool {
+        self.slots
+            .get(&(node, property))
+            .and_then(Slot::owner)
+            .is_some()
+    }
+
     /// Whether this property is held or has a running curve, including delay.
     /// Equality with its target does not imply rest: a spring may carry velocity
     /// at zero displacement. Holds are active here but remain clock-quiescent.
@@ -523,8 +534,12 @@ impl Engine {
 
     /// Toggle session-scoped stillness for scrub frames (LLP 1121, LLP 1214.001 D1).
     /// While `still` is `true`, observed changes jump directly to their target and
-    /// stop any running curve on that property; animations play on.
+    /// stop any running curve on that property. Gesture returns finish immediately.
+    /// Held input and keyframe animations continue.
     pub fn set_still(&mut self, still: bool) {
+        if still && !self.still {
+            self.finish_returns();
+        }
         self.still = still;
     }
 
@@ -741,7 +756,7 @@ impl Engine {
                             basis,
                         );
                         running.pending = pend;
-                        let presented = running.sample_value(now).0;
+                        let presented = change.property.shown(running.sample_value(now).0);
                         slot.set_running(Some(running));
                         slot.set_presented(presented);
                     }
@@ -761,7 +776,8 @@ impl Engine {
                     return Ok(());
                 }
                 slot.set_owner(None);
-                let current = running.sample(now);
+                let mut current = running.sample(now);
+                current.value = change.property.shown(current.value);
                 slot.set_target(after);
                 let inherited = change.velocity.unwrap_or(current.velocity);
                 let Some(declaration) = declaration.filter(|t| {
@@ -803,7 +819,7 @@ impl Engine {
                     basis,
                 );
                 next.pending = pend;
-                let presented = next.sample_value(now).0;
+                let presented = change.property.shown(next.sample_value(now).0);
                 slot.set_running(Some(next));
                 slot.set_presented(presented);
             }
@@ -839,15 +855,16 @@ impl Engine {
     }
 
     /// Snap an unheld property immediately to `value`, cancelling any active
-    /// running curve (even if `target` already equals `value`) without
+    /// running curve, a release too (even if `target` already equals `value`), without
     /// mutating global stillness (`LLP 1215.004`).
     pub fn snap(&mut self, node: u64, property: Property, value: Value) -> Result<(), EngineError> {
         validate_value(property, value)?;
         let key = (node, property);
         if let Some(slot) = self.slots.get_mut(&key) {
-            if slot.owner().is_some() {
+            if matches!(slot.owner(), Some(Owner::Held(_))) {
                 return Ok(());
             }
+            slot.set_owner(None);
             slot.set_running(None);
             slot.set_target(value);
             slot.set_presented(value);
@@ -877,7 +894,11 @@ impl Engine {
                 let (value, done) = slot.running().expect("indexed curve").sample_value(now);
                 // Done presents the target in its own encoding: the curve may
                 // have run in Oklab (LLP 1100 D2).
-                slot.set_presented(if done { slot.target } else { value });
+                slot.set_presented(if done {
+                    slot.target
+                } else {
+                    key.1.shown(value)
+                });
                 if done {
                     slot.set_running(None);
                     slot.set_owner(None);
@@ -1039,8 +1060,13 @@ impl Engine {
     /// or a colour change reads the same at 60 Hz, so a slow breathing
     /// opacity need not hold a 120 Hz display at 120 Hz.
     pub fn spatial(&self) -> bool {
-        let spatial =
-            |p: Property| !p.is_color() && !matches!(p, Property::Opacity | Property::BoxShadow);
+        let spatial = |p: Property| {
+            !p.is_color()
+                && !matches!(
+                    p,
+                    Property::Opacity | Property::BoxShadow | Property::Visibility
+                )
+        };
         self.running.iter().any(|&(_, p)| spatial(p))
             || self
                 .animating
@@ -1074,11 +1100,14 @@ impl Engine {
 
 /// What an animation samples over when the property has no value of its
 /// own: its numeric initial value, or for a colour with none (paint `none`)
-/// transparent, so keyframes that give both ends still play.
+/// transparent, so keyframes that give both ends still play. Keyframes read
+/// both factors of a scale, of which the identity has one.
 fn base(property: Property) -> Option<Value> {
-    property
-        .identity()
-        .or_else(|| property.is_color().then_some(Value::ZERO))
+    match property {
+        Property::Scale => Some(Value::new(1.0, 1.0)),
+        _ if property.is_color() => Some(Value::ZERO),
+        _ => property.identity(),
+    }
 }
 
 fn validate_value(property: Property, value: Value) -> Result<(), EngineError> {

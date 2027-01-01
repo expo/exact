@@ -4,77 +4,63 @@
 //! structural rows keep exact-equality domination only. Scalar value bindings (text, attribute,
 //! and style strings) never carry row identity; eliding `kept()` on proven O(1) scalar leaves
 //! eliminates thousands of `bindingCache` / `cacheRefs` / `scopeRetire` entries on dynamic lists
-//! while keeping derive calls, resource reads, and non-scalar (recursive list/record) equality
+//! while keeping unbounded reads and non-scalar (recursive list/record) equality
 //! cached under `P1`.
 use crate::{expr::Scope, plan::Plan};
-use exact_plan::{Code, Opcode, Stdlib, TypeKind};
+use exact_plan::{bytecode::Instruction, Code, Opcode, Stdlib, TypeKind};
 
 /// Maximum bytecode instruction count for a proven O(1) scalar leaf binding.
 const MAX_LEAF_OPS: usize = 32;
 
-pub(crate) struct RowPlan {
-    pub(crate) deps: Vec<String>,
-    pub(crate) fast: Vec<usize>,
-    pub(crate) key: Option<String>,
-    pub(crate) dominated: bool,
+// A nested label can read its item through several local declarations.
+// Crossing a bound arm changes what depth zero means in the next body.
+fn item_label(plan: &Plan, site: exact_plan::NodesId, scope: &Scope, deps: &[String]) -> bool {
+    use exact_kernel_style::{NodeType, PropId};
+    let node = plan.node(site);
+    if node.node_type != NodeType::Text as u8
+        || !scope.flat
+        || scope.root_text
+        || !scope.uses_route_frames(plan)
+        || scope.shift() != 0
+        // Only an outer loop supplies another row whose edits can be skipped.
+        || (0..2).any(|depth| {
+            scope
+                .frame_region(depth)
+                .is_none_or(|id| plan.region(id).kind != exact_plan::RegionKind::Each)
+        })
+        || plan.facts.test_hooks
+        || node.handlers.len != 0
+        || crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some()
+        || !matches!(plan.sole_children(Some(site), node.arm), Some(([], [])))
+    {
+        return false;
+    }
+    let mut item = false;
+    let codes = crate::bindings::node_inputs(plan, site).collect();
+    let other = plan.any_instruction(codes, |op| match op.op {
+        Opcode::LoadItem => {
+            item = true;
+            op.args[0] != 0
+        }
+        Opcode::LoadIndex | Opcode::LoadBound => true,
+        Opcode::LoadDerive => {
+            let owner = plan.derives[op.args[0] as usize].owner;
+            owner.is_some()
+                && !scope
+                    .owner_offset(plan, owner)
+                    .is_ok_and(|depth| scope.frame_offset(plan, depth.into()) == 0)
+        }
+        // A guarded or paged resource does not give us its whole value here.
+        Opcode::LoadResource => !deps.contains(&format!("resources[{}].value", op.args[0])),
+        op => crate::active::reads_request_state(op),
+    });
+    item && !other
 }
 
-impl RowPlan {
-    pub(crate) fn new(
-        plan: &Plan,
-        scope: &Scope,
-        deps: Vec<String>,
-        fast: Vec<usize>,
-        development: bool,
-    ) -> Self {
-        let (key, dominated) = if (plan.facts.tx_split || plan.facts.release_single_session)
-            && !development
-            && fast.is_empty()
-        {
-            let key = crate::shapes::inputs(plan, scope, deps.clone());
-            let dominated = scope.enclosing_kept.as_deref() == Some(key.as_str());
-            (Some(key), dominated)
-        } else {
-            (None, false)
-        };
-        Self {
-            deps,
-            fast,
-            key,
-            dominated,
-        }
-    }
-}
-
-#[cfg(test)]
-mod length_tests {
-    use crate::plan::Plan;
-
-    #[test]
-    fn a_windowed_row_reaches_live_length_selection() {
-        for virtualized in [false, true] {
-            let compiled = contract::compile(&format!(
-                r#"component Dimensions
-  state wide = false
-  action toggle
-    wide = !wide
-  view
-    column
-      button press=toggle
-        text "Toggle"
-      list virtualized={virtualized} height=64
-        for row in [0] key=row
-          box width=(wide ? "60px" : "30px") height=32
-"#
-            ))
-            .expect("the length is the row's only live style");
-            let plan = Plan::new(&compiled);
-            assert!(
-                crate::bindings::reachable_length(&plan),
-                "virtualized={virtualized}: a mounted row's bound length must select live style"
-            );
-        }
-    }
+pub(crate) enum RowPlan {
+    Shared(std::rc::Rc<str>),
+    Label(String),
+    Local(String, Vec<usize>),
 }
 
 /// True when a dynamic scalar value binding in `bindings::wrap` should omit `kept()` wrapping.
@@ -84,28 +70,136 @@ pub(crate) fn elide_value_binding(
     scope: &Scope,
     development: bool,
 ) -> Result<bool, String> {
-    if !(plan.facts.tx_split || plan.facts.release_single_session) || development {
+    if development {
         return Ok(false);
     }
+    let cached =
+        scope.flat && plan.facts.derive_cache.get() && !scope.alternatives && scope.visit.is_none();
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
-        let norm = crate::bindings::inputs(plan, vec![code], scope)?;
+        // The row owns the element and the local derive supplies its string.
+        if let Some(op) =
+            crate::plan::direct(plan, code).filter(|op| cached && op.op == Opcode::LoadDerive)
+        {
+            let derive = &plan.derives[op.args[0] as usize];
+            if derive.owner.is_some() && plan.type_(derive.ty).kind == TypeKind::String {
+                return Ok(true);
+            }
+        }
+        // A row can compare the entire viewport while this binding reads only its width.
+        let norm = if crate::resource::sources::platforms(plan)
+            && crate::derive::effects(plan, code).resource
+        {
+            crate::derive::binding_inputs(plan, code, scope, false)?.values
+        } else {
+            crate::bindings::inputs(plan, vec![code], scope)?
+        };
         let key = crate::shapes::inputs(plan, scope, norm);
         if key == enclosing {
             return Ok(true);
         }
     }
-    Ok(is_proven_o1_scalar_leaf(plan, code))
+    Ok(scalar_leaf(plan, code, cached).is_some())
 }
 
-/// Statically prove that `code` executes in bounded O(1) time with zero derive/resource calls
-/// and zero recursive composite equality (`equal(listA, listB)`).
+/// Prove a scalar leaf without relying on a cached condition or row predicate.
 pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
-    scalar_leaf(plan, code).is_some()
+    scalar_leaf(plan, code, false).is_some()
 }
 
-fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
+/// Neither literal adds an input beyond the condition.
+pub(crate) fn literal_choice(ops: &[Instruction]) -> bool {
+    cached_choice(ops, literal)
+}
+
+fn literal(op: Opcode) -> bool {
+    use Opcode as Op;
+    matches!(op, Op::Bool | Op::Number | Op::Str | Op::None)
+}
+
+/// A choice by a derived condition whose two answers use only the operations of `answer`.
+fn cached_choice(ops: &[Instruction], answer: fn(Opcode) -> bool) -> bool {
+    use Opcode as Op;
+    let [guard, body @ .., end] = ops else {
+        return false;
+    };
+    if guard.op != Op::LoadDerive || end.op != Op::Return {
+        return false;
+    }
+    // An inlined function can bind its argument to a local.
+    let choice = match body {
+        [bind, read, inner @ .., drop]
+            if bind.op == Op::BindLocal
+                && read.op == Op::LoadLocal
+                && read.args[0] == 0
+                && drop.op == Op::DropLocal =>
+        {
+            inner
+        }
+        _ => body,
+    };
+    matches!(choice, [branch, answers @ ..]
+        if branch.op == Op::JumpIfFalse && answers.iter().all(|i| i.op == Op::Jump || answer(i.op)))
+}
+
+fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
+    // The row frame already holds a field that an answer reads.
+    let answer = |op| literal(op) || matches!(op, Opcode::LoadItem | Opcode::Field);
+    if allow_derive && cached_choice(&ops, answer) {
+        return Some(());
+    }
+    let scalar = |ty| {
+        matches!(
+            plan.type_(ty).kind,
+            TypeKind::Number | TypeKind::Bool | TypeKind::String
+        )
+    };
+    if allow_derive && ops[0].op == Opcode::LoadDerive {
+        use Opcode as Op;
+        let (end, body) = ops[1..].split_last()?;
+        // A potentially refusing read leaves its transitive inputs in the
+        // binding key. The derive already checks them at this same read.
+        if body.is_empty() && end.op == Op::Return && !plan.facts.test_hooks {
+            let id = ops[0].args[0] as u32;
+            let derive = &plan.derives[id as usize];
+            if matches!(
+                plan.type_(derive.ty).kind,
+                TypeKind::String | TypeKind::Bool
+            ) && !crate::expr::capture_thunk(plan, derive)
+                && crate::derive::read_may_refuse(plan, id)
+            {
+                return Some(());
+            }
+        }
+        // A label can read a scalar field from the row's cached item.
+        // A computed record may do work of its own, so keep its label cache.
+        if body.first().is_some_and(|field| field.op == Op::Field) {
+            let record = plan.derives.get(ops[0].args[0] as usize)?;
+            let ty = plan.field_type(record.ty, body[0].args[0] as usize)?;
+            let text = matches!(&body[1..], [cast]
+                if cast.op == Op::Call && cast.args[0] == Stdlib::ToString as u64);
+            (record.owner.is_some()
+                && scalar(ty)
+                && end.op == Op::Return
+                && (body.len() == 1 || text))
+                .then_some(())?;
+            let source = crate::plan::decode(plan, record.body).ok()?;
+            return matches!(&source[..], [item, path @ .., ret]
+                if item.op == Op::LoadItem && ret.op == Op::Return
+                    && path.iter().all(|op| op.op == Op::Field))
+            .then_some(());
+        }
+        // Formatting a cached boolean depends only on that flag.
+        if matches!(body, [call] if call.op == Op::Call
+            && call.args[0] == Stdlib::ToString as u64 && end.op == Op::Return
+            && plan.type_(plan.derives[ops[0].args[0] as usize].ty).kind == TypeKind::Bool)
+        {
+            return Some(());
+        }
+    }
+    let predicates = allow_derive && !plan.facts.test_hooks && crate::routes::joined(plan);
+    let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
     // (number, bool, string, none, unit). `Eq`/`Ne` require at least one proven scalar operand
@@ -131,12 +225,33 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
             | Opcode::None
             | Opcode::Unit
             | Opcode::LoadIndex => stack.push(true),
-            Opcode::LoadSlot => {
-                let slot = plan.slots.get(id)?;
-                stack.push(matches!(
-                    plan.type_(slot.ty).kind,
-                    TypeKind::Number | TypeKind::Bool | TypeKind::String
-                ));
+            Opcode::LoadSlot => stack.push(scalar(plan.slots.get(id)?.ty)),
+            // Count a predicate's body at each use, including repeated reads.
+            Opcode::LoadDerive
+                if predicates && crate::derive::row_predicate(plan, id, &mut remaining) =>
+            {
+                stack.push(true);
+            }
+            // A computed binding already reads an eager derive to check its key.
+            // Conditional keys can omit that read and repeated uses can share it.
+            // A row caches its own derives, but a captured argument runs inline.
+            Opcode::LoadDerive if allow_derive && ops.len() > 2 => {
+                let derive = plan.derives.get(id)?;
+                if !scalar(derive.ty)
+                    || !crate::derive::effects(plan, derive.body).nonliteral
+                    || ops.iter().any(|i| {
+                        matches!(
+                            i.op,
+                            Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::CountScalars
+                        )
+                    })
+                    || crate::expr::capture_thunk(plan, derive)
+                    || derive.owner.is_none() && !crate::derive::eager_input(plan, id as u32)
+                {
+                    return None;
+                }
+                allow_derive = false;
+                stack.push(true);
             }
             Opcode::LoadItem | Opcode::LoadParam | Opcode::LoadBound => stack.push(false),
             // A record field or an optional payload can be composite.
@@ -171,20 +286,23 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
                 let arity = if op == Opcode::Call {
                     let function = Stdlib::from_wire(id as u8)?;
                     match function {
+                        f if crate::expr::scalar_math(f) => f.arity(),
                         Stdlib::ToString
-                        | Stdlib::Floor
-                        | Stdlib::Ceil
-                        | Stdlib::Round
-                        | Stdlib::Sin
-                        | Stdlib::Cos
                         | Stdlib::Length
                         | Stdlib::IsEmpty
-                        | Stdlib::Max
-                        | Stdlib::Min
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal => function.arity(),
                         _ => return None,
                     }
+                } else if op == Opcode::CallFn {
+                    // Validation restricts the body to numeric operations on arguments.
+                    // Count its work at every call, even when several calls share it.
+                    let row = plan.functions.get(id)?;
+                    for step in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
+                        step.ok()?;
+                        remaining = remaining.checked_sub(1)?;
+                    }
+                    usize::from(row.arity)
                 } else {
                     crate::expr::primitive_arity(op)?
                 };
@@ -201,7 +319,8 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
 }
 
 /// A list of scalar text has no per-item state to retire. The containing
-/// row owns its one cached expansion. Other lists still need scoped keys.
+/// row owns its one cached expansion. Platform observations also need to
+/// skip unchanged subtrees outside the list.
 pub(crate) fn passive_lists(plan: &Plan) -> bool {
     use exact_core_regions::template::delivered;
     use exact_kernel_style::NodeType;
@@ -216,8 +335,8 @@ pub(crate) fn passive_lists(plan: &Plan) -> bool {
     *plan.facts.passive_lists.get_or_init(|| {
         if !plan.component_uses.is_empty()
             || !plan.resource_pages.is_empty()
-            || plan.slots.iter().any(|s| s.owner.is_some())
-            || crate::bindings::graph_controls(plan)
+            || crate::resource::sources::platforms(plan)
+            || crate::bindings::row_controls_or_local_state(plan)
             || crate::mode::retained(plan)
         {
             return false;
@@ -290,6 +409,26 @@ fn nested_text(plan: &Plan, site: exact_plan::NodesId) -> bool {
         && scalar_text_arm(plan, Some(arm))
 }
 
+/// Follow the scalar state that this instance of `arm` has initialized, in place of the version
+/// that all its instances share.
+pub(crate) fn compare_own_state(
+    plan: &Plan,
+    arm: exact_plan::ArmsId,
+    scope: &Scope,
+    deps: &mut [String],
+) {
+    for &(index, slot) in plan.local_slots(arm) {
+        let kind = plan.type_(plan.slots[slot as usize].ty).kind;
+        if !matches!(kind, TypeKind::Number | TypeKind::Bool | TypeKind::String) {
+            continue;
+        }
+        let version = crate::bindings::instance_version(index);
+        if let Some(input) = deps.iter_mut().find(|s| **s == version) {
+            *input = scope.slot(plan, slot, index);
+        }
+    }
+}
+
 pub(crate) fn enter_row(
     plan: &Plan,
     id: usize,
@@ -312,13 +451,56 @@ pub(crate) fn enter_row(
         inner.direct_rows = true;
         return Ok((None, Some(inner)));
     }
-    let rp = crate::bindings::row_plan(plan, id, scope, development)?;
-    let node_scope = rp.key.as_ref().map(|key| {
-        let mut s = scope.clone();
-        s.enclosing_kept = Some(key.clone());
-        s
+    let crate::bindings::RowInputs { mut deps, fast } = crate::bindings::row_plan(plan, id, scope)?;
+    // A keyed control can check the slots its arm just initialized. Enclosing
+    // lists and panels still need the declaration version across all rows.
+    let site = exact_plan::NodesId(id as u32);
+    let node = plan.node(site);
+    if let Some(arm) = node.arm.filter(|_| {
+        !development
+            && fast.is_empty()
+            && scope.instances
+            && node.parent.is_none()
+            && node.handlers.len > 0
+            && plan.repeated(node.arm)
+    }) {
+        compare_own_state(plan, arm, scope, &mut deps);
+    }
+    let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
+        && !development
+        && fast.is_empty();
+    let label = (keyed && item_label(plan, site, scope, &deps)).then(|| {
+        let mut inputs = deps.clone();
+        inputs.push("items[0]".into());
+        format!("[{}]", inputs.join(","))
     });
-    Ok((Some(rp), node_scope))
+    let constant = deps.is_empty() && fast.is_empty();
+    // The same script compares a child with its parent and guards the row at runtime.
+    let inputs = crate::shapes::inputs(plan, scope, deps);
+    if keyed {
+        if scope.enclosing_kept.as_deref() == Some(&inputs) {
+            return Ok((None, None));
+        }
+        let inputs: std::rc::Rc<str> = inputs.into();
+        let mut inner = scope.clone();
+        inner.enclosing_kept = Some(inputs.clone());
+        let row = label.map_or(RowPlan::Shared(inputs), RowPlan::Label);
+        return Ok((Some(row), Some(inner)));
+    }
+    let rp = RowPlan::Local(inputs, fast);
+    // Without a key, a button with no changing inputs can still own its literal caption.
+    if !development && constant {
+        if node.node_type == exact_kernel_style::NodeType::Control as u8
+            && crate::resource::range_rows::sole_text(plan, site, &node)
+                .and_then(|(_, text)| crate::plan::literal_string(plan, plan.binding(text).expr))
+                .is_some()
+        {
+            let mut inner = scope.clone();
+            inner.direct_rows = true;
+            return Ok((Some(rp), Some(inner)));
+        }
+    }
+    Ok((Some(rp), None))
 }
 
 pub(crate) fn row_with(
@@ -329,149 +511,33 @@ pub(crate) fn row_with(
     row: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !plan.facts.binding_graph.get() || rp.dominated {
-        return Ok(row);
-    }
-    let RowPlan { deps, fast, .. } = rp;
+    let (inputs, fast): (&str, &[usize]) = match &rp {
+        RowPlan::Label(inputs) => {
+            // On a miss the callback still receives its full frame.
+            let compute = census.view_functions.read(plan, scope, &row);
+            return Ok(format!("kept('n{id}',k,{inputs},{compute},items)"));
+        }
+        RowPlan::Shared(inputs) => (inputs, &[]),
+        RowPlan::Local(inputs, fast) => (inputs, fast),
+    };
     let id = format!("'n{id}'");
     if fast.is_empty() {
         let body = if scope.flat { row } else { format!("({row})") };
-        return Ok(crate::bindings::keep(plan, scope, &id, deps, &body, census));
+        return Ok(crate::bindings::keep_with_inputs(
+            plan, scope, &id, inputs, &body, census,
+        ));
     }
     let slots = crate::resource::comma(fast.iter());
-    let deps = crate::shapes::inputs(plan, scope, deps);
     Ok(if scope.flat {
-        let version = census.view_functions.read(plan, scope, &deps);
+        let version = census.view_functions.read(plan, scope, inputs);
         let compute = census.view_functions.callback(plan, scope, &row);
         let env = crate::shapes::capture(plan, scope);
         format!("leaf({id},k,{version},{compute},[{slots}]{env})")
     } else {
-        format!("leaf({id},k,()=>{deps},()=>({row}),[{slots}])")
+        format!("leaf({id},k,()=>{inputs},()=>({row}),[{slots}])")
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::plan::Plan;
-
-    #[test]
-    fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
-        let pad: String = (0..45).map(|i| format!("      text \"P{i}\"\n")).collect();
-        let src = format!(
-            concat!(
-                "type Item = {{\n",
-                "  id: string,\n",
-                "  title: string,\n",
-                "  done: bool,\n",
-                "  count: number,\n",
-                "  tags: string[],\n}}\n\n",
-                "component App\n",
-                "  state selected: string = \"a\"\n",
-                "  state filterText: string = \"\"\n",
-                "  state activeTags: string[] = [\"x\"]\n",
-                "  derive expensive = selected == \"a\" ? \"Primary\" : \"Other\"\n",
-                "  state items: Item[] = [Item(id=\"a\", title=\"Alpha\", done=false, count=1, tags=[\"x\"])]\n",
-                "  action pick(id: string)\n",
-                "    selected = id\n",
-                "  action setFilter(v: string)\n",
-                "    filterText = v\n",
-                "  action addItem\n",
-                "    items = items.concat([Item(id=\"b\", title=\"Beta\", done=true, count=2, tags=[\"y\"])])\n",
-                "  view\n",
-                "    column\n",
-                "{pad}",
-                "      input type=\"text\" value=filterText input=setFilter aria-label=\"Filter\"\n",
-                "      button press=addItem\n",
-                "        text \"Add\"\n",
-                "      for item in items key=item.id\n",
-                "        column\n",
-                "          text item.title\n",
-                "          text (item.id == selected ? \"Selected\" : \"Idle\")\n",
-                "          text (item.done ? \"Done\" : \"Open\")\n",
-                "          text `${{item.count + 1}}`\n",
-                "          text expensive\n",
-                "          text (item.tags == activeTags ? \"SameTags\" : \"DiffTags\")\n",
-                "          if item.done\n",
-                "            text \"StructuralDone\"\n",
-                "          button press=pick(item.id)\n",
-                "            text \"Pick\"\n",
-            ),
-            pad = pad,
-        );
-        let compiled = contract::compile(&src).unwrap();
-        let plan = Plan::new(&compiled);
-        let mut scalar_elided = 0usize;
-        let mut derive_refused = 0usize;
-        let mut list_eq_refused = 0usize;
-        for b in plan.bindings.iter() {
-            if b.kind != exact_plan::BindingKind::Prop
-                || b.id != exact_kernel_style::PropId::Text as u16
-            {
-                continue;
-            }
-            let ops = crate::active::walk(&plan, vec![b.expr]);
-            let has_derive = ops.iter().any(|op| op.op == Opcode::LoadDerive);
-            let has_eq = ops.iter().any(|op| op.op == Opcode::Eq);
-            let is_o1 = is_proven_o1_scalar_leaf(&plan, b.expr);
-            if has_derive {
-                assert!(
-                    !is_o1,
-                    "LoadDerive binding must NOT be elided as O(1) scalar leaf"
-                );
-                derive_refused += 1;
-            } else if has_eq && ops.iter().any(|op| op.op == Opcode::LoadSlot) {
-                let is_tags_eq = ops.iter().any(|op| {
-                    op.op == Opcode::Str
-                        && plan
-                            .strings
-                            .get(op.args[0] as usize)
-                            .is_some_and(|s| s == "SameTags")
-                });
-                if is_tags_eq {
-                    assert!(
-                        !is_o1,
-                        "composite list equality (`item.tags == activeTags`) must NOT be elided"
-                    );
-                    list_eq_refused += 1;
-                } else {
-                    assert!(
-                        is_o1,
-                        "scalar equality leaf (`item.id == selected`) must elide"
-                    );
-                    scalar_elided += 1;
-                }
-            } else if !ops.is_empty() {
-                if is_o1 {
-                    scalar_elided += 1;
-                }
-            }
-        }
-        assert!(
-            scalar_elided >= 4,
-            "expected >= 4 O(1) scalar leaves elided, got {scalar_elided}"
-        );
-        assert_eq!(derive_refused, 1, "expected LoadDerive leaf refused");
-        assert_eq!(list_eq_refused, 1, "expected list-equality leaf refused");
-
-        // End-to-end release check: O(1) scalar leaves inside `for` omit `kept(` while LoadDerive
-        // and list-equality keep `kept(` in the emitted script.
-        let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("out");
-        std::fs::write(
-            dir.path().join("app.json"),
-            r#"{"name":"Elide","app":{"id":"test.elide","name":"Elide"}}"#,
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("app.contract"), src).unwrap();
-        let html = crate::tests::publish(dir.path(), &out);
-        assert!(
-            !html.contains("kept('p") || !html.contains("=>item[1]"),
-            "direct scalar field reads inside `for` must not wrap in kept()"
-        );
-        assert!(
-            html.contains("kept("),
-            "LoadDerive / list-equality / structural region must still retain kept()"
-        );
-    }
-}
+#[path = "binding_elide_tests.rs"]
+mod tests;

@@ -79,11 +79,12 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
     }
     // A heading that presses is still the heading, as the kernel's bar
     // takes it (`exact_kernel_style::bars`).
-    if tag == "text" && role == Some("heading") {
+    if super::bar_heading(tag, attrs) {
         return Part::Heading;
     }
-    let disabled = |a: &Attr| a.name == "disabled" && !matches!(a.value, Expr::Bool(false, _));
-    // A command that opens what it names (`Invocation::opens`); a computed one is given the benefit.
+    let disabled =
+        |a: &Attr| a.name == "disabled" && matches!(a.value, Expr::Bool(true, _) | Expr::Str(..));
+    // A command that opens what it names (`Invocation::opens`).
     let opens = |c: &str| {
         ["show-modal", "show-popover", "toggle-popover"]
             .iter()
@@ -91,12 +92,19 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
     };
     let item = attrs.iter().any(disabled)
         || (has(attrs, "popovertarget") && literal(attrs, "popovertargetaction") != Some("hide"))
-        || (has(attrs, "commandfor")
-            && (computed(attrs, "command") || literal(attrs, "command").is_some_and(opens)));
+        || (has(attrs, "commandfor") && literal(attrs, "command").is_some_and(opens));
     if has(attrs, "press") || (tag == "button" && item) {
         return Part::Pressable;
     }
+    let decided = |a: &Attr| {
+        !matches!(a.value, Expr::Bool(..) | Expr::Str(..))
+            && (a.name == "disabled" || a.name == "command" && has(attrs, "commandfor"))
+    };
+    if tag == "button" && attrs.iter().any(decided) {
+        return Part::Doubt;
+    }
     if tag == "link"
+        || tag == "select"
         || role == Some("link")
         || literal(attrs, "href").is_some_and(|s| !s.is_empty())
         || (role == Some("status") && tag != "header")
@@ -104,6 +112,7 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
         return Part::Item;
     }
     match tag.as_str() {
+        t if BOXES.contains(&t) && hidden_label(attrs) => Part::Hidden,
         "text" if !positional.is_empty() && children.is_empty() && hidden_label(attrs) => {
             Part::Hidden
         }
@@ -249,6 +258,41 @@ fn title_row(row: &Node, styles: &[StyleDecl]) -> bool {
     heading
 }
 
+/// A decorative picture paired with the inline heading takes its place on iOS.
+fn wordmark(group: &Node, styles: &[StyleDecl]) -> Option<Span> {
+    let [image, heading] = kids(group) else {
+        return None;
+    };
+    let Node::Element {
+        tag,
+        positional,
+        attrs,
+        ..
+    } = image
+    else {
+        return None;
+    };
+    let Node::Element {
+        tag: heading_tag,
+        attrs: title,
+        ..
+    } = heading
+    else {
+        return None;
+    };
+    let styled = super::styled_attrs(heading_tag, title, styles);
+    let title = styled.as_deref().unwrap_or(title);
+    (tag == "image"
+        && !matches!(part(group, styles), Part::Hidden)
+        && !matches!(part(image, styles), Part::Hidden)
+        && matches!(positional.first(), Some(Expr::Str(src, _)) if src.starts_with("assets/"))
+        && literal(attrs, "alt") == Some("")
+        && matches!(part(heading, styles), Part::Heading)
+        && !title::large(heading)
+        && !matches!(literal(title, "text-align"), Some("start" | "left")))
+    .then(|| image.span())
+}
+
 /// What the walk of one header has seen.
 #[derive(Default)]
 struct Bar<'a> {
@@ -269,6 +313,28 @@ struct Bar<'a> {
     /// with no heading needs to be the bar.
     placed: bool,
     unplaced: Vec<(Span, String)>,
+    /// What a bar item has for a screen reader and a bar button cannot hold.
+    unspoken: Vec<&'a Attr>,
+}
+
+impl Bar<'_> {
+    /// No heading, and nothing the bar has no place for: the bar with no title.
+    fn untitled(&self) -> bool {
+        self.headings == 0 && self.placed && !self.avatar && self.unplaced.is_empty()
+    }
+}
+
+pub(super) fn title_conflict(header: &Node, styles: &[StyleDecl]) -> bool {
+    let mut bar = Bar::default();
+    walk(header, &mut bar, styles);
+    bar.tablist && matches!(bar.title, Some(Node::Element { tag, .. }) if tag == "input")
+}
+
+/// Whether `header`, which has no heading, is a bar with no title.
+pub(super) fn untitled(header: &Node, styles: &[StyleDecl]) -> bool {
+    let mut bar = Bar::default();
+    walk(header, &mut bar, styles);
+    bar.untitled() && !bar.doubt
 }
 
 /// A route's `header` that is not the bar, in `lower-header-no-bar`'s words (LLP 1115.000 D5.2).
@@ -276,6 +342,35 @@ pub(super) const NOT_THE_BAR: &str = "the header is drawn in the page as written
 
 /// The other repairs `lower-header-no-bar` names: a site's header, and the route's own chrome.
 pub(super) const OR_NO_BAR: &str = "; or, for a site's header, say `appearance=\"none\"` on it; or, if this screen draws its own chrome, say `navigationBar=\"none\"` on the route's element (the one with `navigationKey`, not its line under `routes`)";
+
+/// A select that the bar cannot present keeps the whole header in the page.
+pub(super) fn page_select(nodes: &[Node], styles: &[StyleDecl]) -> Option<Span> {
+    nodes
+        .iter()
+        .find_map(|node| match (part(node, styles), node) {
+            (Part::Box, _)
+            | (Part::Doubt, Node::When { .. } | Node::Match { .. } | Node::Each { .. }) => node
+                .child_lists()
+                .find_map(|list| page_select(list, styles)),
+            (
+                Part::Item,
+                Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                },
+            ) if tag == "select" && literal(attrs, "toolbarPlacement") != Some("search") => {
+                let multiple = attrs
+                    .iter()
+                    .any(|a| a.name == "multiple" && matches!(a.value, Expr::Bool(true, _)));
+                let grouped = Node::walk(children)
+                    .any(|n| matches!(n, Node::Element { tag, .. } if tag == "optgroup"));
+                (multiple || grouped).then(|| node.span())
+            }
+            _ => None,
+        })
+}
 
 /// `lower-header-unplaced`: a node in a route's first `header` that the
 /// iOS navigation bar does not place (LLP 1075.003 §9.10, LLP 1116 D6). The
@@ -311,11 +406,20 @@ pub(super) fn route_header<'a>(
     if tag != "header" || nested_header::no_bar(attrs) {
         return;
     }
+    if let Some(span) = page_select(kids(header), styles) {
+        out.push(LowerError {
+            id: "lower-header-no-bar",
+            message: "When a `select` with `optgroup` or `multiple` appears, iOS and macOS keep this header in the page. Move the select below the `header` or use a single choice with ungrouped options to get a native bar.".into(),
+            span,
+        });
+        return;
+    }
     let mut bar = Bar::default();
     walk(header, &mut bar, styles);
-    // No heading, and nothing the bar has no place for: the bar with no title.
-    let untitled = bar.headings == 0 && bar.placed && !bar.avatar && bar.unplaced.is_empty();
-    if bar.headings != 1 && !untitled {
+    if bar.headings == 1 && !bar.tablist {
+        warn_title_group(header, styles, out);
+    }
+    if bar.headings != 1 && !bar.untitled() {
         if !bar.doubt {
             out.push(LowerError {
                 id: "lower-header-no-bar",
@@ -324,11 +428,11 @@ pub(super) fn route_header<'a>(
                         Some((_, what)) => what.trim_end_matches(',').trim_end_matches(", before the heading").to_string(),
                         None => "its filled box".into(),
                     };
-                    format!("this route's `header` holds no heading, and {what} in it is not a bar item, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items; or, for a bar with no title, move what is not a button below the `header`: a header of buttons alone is the bar{OR_NO_BAR} (docs/recipes/navigation-stack.md)")
+                    format!("this route's `header` holds no heading, and {what} in it is not a bar item, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items; or, for a bar with no title, move what is not a button below the `header`: a header of buttons alone is the bar{OR_NO_BAR} (`contract vocab navigation-stack`)")
                 } else if bar.headings == 0 {
-                    format!("this route's `header` holds no heading, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items{OR_NO_BAR} (docs/recipes/navigation-stack.md)")
+                    format!("this route's `header` holds no heading, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items{OR_NO_BAR} (`contract vocab navigation-stack`)")
                 } else {
-                    format!("this route's `header` holds {} headings, so on iOS it is not the navigation bar: {NOT_THE_BAR} Keep one `text role=\"heading\"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`{OR_NO_BAR} (docs/recipes/navigation-stack.md)", bar.headings)
+                    format!("this route's `header` holds {} headings, so on iOS it is not the navigation bar: {NOT_THE_BAR} Keep one `text role=\"heading\"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`{OR_NO_BAR} (`contract vocab navigation-stack`)", bar.headings)
                 },
                 span: header.span(),
             });
@@ -339,11 +443,31 @@ pub(super) fn route_header<'a>(
         let content: Vec<&Node> = children[1..].iter().chain(after.iter().copied()).collect();
         title::title_twice(title, &content, out);
     }
-    for (span, what) in bar.unplaced {
+    for a in bar.unspoken {
         out.push(LowerError {
             id: "lower-header-unplaced",
             message: format!(
-                "{what} in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type=\"search\"`, one `role=\"tablist\"`, the buttons that press or are disabled and the readouts (`role=\"status\"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a \"● Live\" beside the title), give it `role=\"status\"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md; docs/contract-for-agents.md, \"Tabs and stacks\")"
+                "`{}` does nothing on a button in the navigation bar, where iOS and macOS read only the button's name. Put the words into `aria-label`, or move the button below the `header`.",
+                a.name
+            ),
+            span: a.span,
+        });
+    }
+    let mark = if bar.tablist || bar.unplaced.is_empty() {
+        None
+    } else {
+        kids(header)
+            .iter()
+            .find_map(|group| wordmark(group, styles))
+    };
+    for (span, what) in bar.unplaced {
+        if Some(span) == mark {
+            continue;
+        }
+        out.push(LowerError {
+            id: "lower-header-unplaced",
+            message: format!(
+                "{what} in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type=\"search\"`, one `role=\"tablist\"`, the buttons that press or are disabled and the readouts (`role=\"status\"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a \"● Live\" beside the title), give it `role=\"status\"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar=\"none\"` on the route's element and draw the row yourself (`contract vocab chat-header`; docs/site/pages/navigation.md)"
             ),
             span,
         });
@@ -370,12 +494,23 @@ fn walk<'a>(parent: &'a Node, bar: &mut Bar<'a>, styles: &[StyleDecl]) {
             Part::Tablist => bar
                 .unplaced
                 .push((span, "a second `role=\"tablist\"`".into())),
-            // A pressable box around the heading is the title, tapped.
-            Part::Pressable if !bar.tap && has_press(node) && holds_heading(node, styles) => {
-                bar.tap = true;
-                walk(node, bar, styles);
+            Part::Pressable => {
+                // A pressable box around the heading is the title, tapped.
+                if !bar.tap && has_press(node) && holds_heading(node, styles) {
+                    bar.tap = true;
+                    walk(node, bar, styles);
+                } else {
+                    bar.placed = true;
+                }
+                if let Node::Element { attrs, .. } = node {
+                    bar.unspoken.extend(attrs.iter().filter(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "-exact-accessibility-value" | "-exact-input-labels"
+                        )
+                    }));
+                }
             }
-            Part::Pressable => bar.placed = true,
             Part::Item | Part::MaybeLink if holds_heading(node, styles) => walk(node, bar, styles),
             Part::Doubt | Part::MaybeLink => bar.doubt = true,
             Part::Item => bar.placed = true,
@@ -417,4 +552,155 @@ fn walk<'a>(parent: &'a Node, bar: &mut Bar<'a>, styles: &[StyleDecl]) {
 
 fn has_press(node: &Node) -> bool {
     matches!(node, Node::Element { attrs, .. } if has(attrs, "press"))
+}
+
+/// Only unconditional elements establish the order. A binding or inherited style
+/// adds no node between its body and the screen.
+fn direct_elements<'a>(nodes: &'a [Node], out: &mut Vec<(&'a str, &'a [Attr], Span)>) {
+    for node in nodes {
+        match node {
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                direct_elements(body, out);
+            }
+            Node::Element {
+                tag, attrs, span, ..
+            } => out.push((tag, attrs, *span)),
+            _ => {}
+        }
+    }
+}
+
+/// iOS tests the last child even when a dialog takes no space (LLP 1123).
+pub(super) fn toolbar_order(children: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    let mut elements = Vec::new();
+    direct_elements(children, &mut elements);
+    for (index, &(tag, attrs, span)) in elements.iter().enumerate() {
+        let after = &elements[index + 1..];
+        if after.is_empty()
+            || literal(attrs, "role") != Some("toolbar")
+            || literal(attrs, "toolbarPlacement") != Some("bottom")
+        {
+            continue;
+        }
+        let styled = has(attrs, "class")
+            .then(|| super::styled_attrs(tag, attrs, styles))
+            .flatten();
+        if nested_header::no_bar(styled.as_deref().unwrap_or(attrs)) {
+            continue;
+        }
+        let fix = match after {
+            [("dialog", ..)] => "Move the `dialog` above this row.",
+            _ if after.iter().all(|(tag, ..)| *tag == "dialog") => {
+                "Move the dialogs above this row."
+            }
+            _ => "Move this row below the other content to use the native toolbar.",
+        };
+        out.push(LowerError {
+            id: "lower-toolbar-order",
+            message: format!("iOS leaves these actions inline because the bottom toolbar must be the last child of the route. {fix}"),
+            span,
+        });
+    }
+}
+
+pub(super) fn action(node: &Node, styles: &[StyleDecl]) -> bool {
+    matches!(part(node, styles), Part::Pressable) && !holds_heading(node, styles)
+}
+
+pub(super) fn group(node: &Node, styles: &[StyleDecl]) -> bool {
+    matches!(part(node, styles), Part::Box)
+}
+
+pub(super) fn customizable(nodes: &[Node], styles: &[StyleDecl], back: Option<&Attr>) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    for node in nodes {
+        match part(node, styles) {
+            Part::Hidden | Part::Heading | Part::Search | Part::Text => continue,
+            Part::Pressable => {}
+            _ => return false,
+        }
+        let Node::Element { tag, attrs, .. } = node else {
+            return false;
+        };
+        if tag != "button" || holds_heading(node, styles) {
+            return false;
+        }
+        if matches!(
+            literal(attrs, "toolbarPlacement"),
+            Some("pinned-trailing" | "overflow")
+        ) {
+            continue;
+        }
+        if has(attrs, "toolbarPlacement")
+            || !literal(attrs, "id").is_some_and(|s| !s.trim().is_empty() && ids.insert(s))
+        {
+            return false;
+        }
+    }
+    // On a pushed route UIKit takes the Back control out of the bar's actions.
+    match back.map(|a| &a.value) {
+        None => !ids.is_empty(),
+        Some(Expr::Str(name, _)) => ids.iter().any(|&id| id != name),
+        Some(_) => ids.len() > 1,
+    }
+}
+
+pub(super) fn toolbar_items(nodes: &[Node], styles: &[StyleDecl]) -> bool {
+    nodes.iter().all(|node| match part(node, styles) {
+        Part::Box => kids(node).is_empty(),
+        Part::Item => matches!(node, Node::Element { tag, .. } if tag == "link"),
+        Part::Hidden | Part::Pressable | Part::Search | Part::Doubt => true,
+        _ => false,
+    })
+}
+
+fn warn_title_group(header: &Node, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    'groups: for group in kids(header) {
+        let Node::Element { attrs, .. } = group else {
+            continue;
+        };
+        if literal(attrs, "role") != Some("group") || !matches!(part(group, styles), Part::Box) {
+            continue;
+        }
+        let mut heading = None;
+        let mut button = false;
+        for child in kids(group) {
+            let Node::Element { tag, attrs, .. } = child else {
+                continue 'groups;
+            };
+            match part(child, styles) {
+                Part::Hidden => continue,
+                Part::Heading => {
+                    let Some(level) = attrs.iter().rev().find(|a| a.name == "aria-level") else {
+                        continue 'groups;
+                    };
+                    if matches!(level.value, Expr::Number(1.0 | 3.0 | 4.0 | 5.0 | 6.0, _))
+                        || matches!(
+                            literal(attrs, "aria-level"),
+                            Some("1" | "3" | "4" | "5" | "6")
+                        )
+                    {
+                        heading = Some(child.span());
+                    }
+                }
+                Part::Pressable
+                    if (tag == "button" || literal(attrs, "role") == Some("button"))
+                        && literal(attrs, "toolbarPlacement") != Some("search")
+                        && !["href", "popovertarget", "commandfor", "contextPopover"]
+                            .iter()
+                            .any(|key| has(attrs, key) && literal(attrs, key) != Some("")) =>
+                {
+                    button = true
+                }
+                _ => continue 'groups,
+            }
+        }
+        if let (Some(span), true) = (heading, button) {
+            out.push(LowerError {
+                id: "lower-header-unplaced",
+                message: "On iOS, buttons stay beside the heading only at level two. Set `aria-level=2` or use `h2`.".into(),
+                span,
+            });
+        }
+    }
 }

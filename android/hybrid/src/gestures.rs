@@ -4,8 +4,9 @@
 
 use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
-    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ReorderAvailableActions,
-    ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
+    HapticCue, HapticKind, KneePress, PlatformFeel, PointerPhase, PointerSample,
+    ReorderAvailableActions, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
+    ReorderStepAction, ScrollAxes, REORDER_OFFSET_NODE_BIT,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -18,35 +19,34 @@ pub(crate) fn android_transition(
     delay: f64,
     parameters: [f64; 4],
 ) -> Option<Transition> {
-    use exact_motion::{Easing, SpringConfig};
-    let timing = match curve {
-        -1 | 0 => TimingFunction::Easing(Easing::Linear),
-        1 => TimingFunction::Easing(Easing::Ease),
-        2 => TimingFunction::Easing(Easing::EaseIn),
-        3 => TimingFunction::Easing(Easing::EaseOut),
-        4 => TimingFunction::Easing(Easing::EaseInOut),
-        5 => TimingFunction::Spring(SpringConfig {
-            stiffness: parameters[0],
-            damping: parameters[1],
-            mass: parameters[2],
-        }),
-        6 => {
-            let [x1, y1, x2, y2] = parameters;
-            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
-        }
-        _ => return None,
-    };
-    Some(Transition {
-        property,
-        duration: if curve == 5 || curve < 0 {
-            0.0
+    // The canvas widens f32 seconds to f64. Recover a whole millisecond only
+    // when it encodes to exactly the same word, so 600ms ends at 0.6s.
+    let seconds = |value: f64| {
+        let whole = (value * 1000.).round() / 1000.;
+        if f64::from(whole as f32) == value {
+            whole
         } else {
-            duration
-        },
-        delay: if curve < 0 { 0.0 } else { delay },
-        timing,
-    })
+            value
+        }
+    };
+    exact_motion::native::transition(
+        property,
+        curve,
+        seconds(duration),
+        seconds(delay),
+        parameters,
+    )
 }
+
+/// The properties of a gesture that an authored `transition` can time, in the order of their rows.
+const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
+const CLOCK_COLUMNS: usize = 7;
+pub(crate) type ClockRows = [f64; CLOCKED.len() * CLOCK_COLUMNS];
+/// Curve codes of `CanvasMotion.kt` beside those of [`android_transition`].
+const CLOCK_NONE: i32 = -1;
+const CLOCK_SPRING: i32 = -2;
+
+pub(crate) const STYLE_PROPERTIES: &[Property] = Property::ALL.split_at(5).0;
 
 /// Scroll arbitration bitmask constants shared with `GestureController.kt`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -59,14 +59,30 @@ pub const STATE_BEGAN: u32 = 1;
 pub const STATE_CHANGED: u32 = 2;
 pub const STATE_ENDED: u32 = 3;
 pub const STATE_CANCELLED: u32 = 4;
+/// Set beside a state code while the press under the drag waits for the knee of its swipe.
+pub const PRESS_WAITS: u32 = 1 << 3;
 
 /// Session-scoped Android gesture runtime + motion spring engine (`P12`).
 pub struct HybridGestureSession {
+    #[cfg(any(test, exact_list_transitions))]
+    transitions: std::collections::BTreeMap<u64, (exact_motion::engine::TransformTrack, String)>,
+    #[cfg(any(test, exact_android_animation_start))]
+    starts: std::collections::BTreeMap<u64, i32>,
     engine: Engine,
     runtime: GestureRuntime,
+    press: KneePress,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
     height_handles: std::collections::BTreeSet<u64>,
+    #[cfg(any(test, exact_android_drag_timelines))]
+    follows: std::collections::BTreeMap<u64, crate::keyframes::Follow>,
+    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    pub(crate) lists: std::collections::BTreeMap<u64, Vec<crate::keyframes::ListTrack>>,
+}
+
+#[cfg(any(test, exact_pinch))]
+fn moves_pinch(commit: &GestureCommit) -> bool {
+    matches!(commit.kind, exact_motion::gesture::GestureCommitKind::Pinch(p) if !p.ended)
 }
 
 impl HybridGestureSession {
@@ -79,11 +95,20 @@ impl HybridGestureSession {
         let mut runtime = GestureRuntime::new();
         runtime.set_platform_feel(feel);
         Self {
+            #[cfg(any(test, exact_list_transitions))]
+            transitions: Default::default(),
+            #[cfg(any(test, exact_android_animation_start))]
+            starts: Default::default(),
             engine: Engine::new(),
             runtime,
+            press: KneePress::default(),
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
             height_handles: Default::default(),
+            #[cfg(any(test, exact_android_drag_timelines))]
+            follows: Default::default(),
+            #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+            lists: Default::default(),
         }
     }
 
@@ -97,21 +122,69 @@ impl HybridGestureSession {
         ] {
             if self.engine.value(node, prop).is_none() {
                 let _ = self.engine.advance(now);
-                let _ = self.engine.observe(Change {
-                    node,
-                    property: prop,
-                    value: val,
-                    velocity: None,
-                });
-                let _ = self.engine.frame();
+                self.observe_value(node, prop, val);
             }
         }
-        let spring = Transition::new(
+        let _ = self
+            .engine
+            .set_transitions(node, Transitions(vec![Self::spring()]));
+    }
+
+    fn spring() -> Transition {
+        Transition::new(
             TransitionProperty::All,
             0.0,
             TimingFunction::Spring(PlatformFeel::android().spring),
-        );
-        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
+        )
+    }
+
+    /// Set how a node with a gesture reaches the values that the app writes. Each row holds the
+    /// curve, duration, delay and parameters of one property. A property without a transition of
+    /// its own keeps the gesture's spring. Without `rows` every change is immediate.
+    pub fn set_clocks(&mut self, node: u64, rows: Option<&ClockRows>, now: f64) -> bool {
+        let mut list = Transitions::NONE;
+        let mut ended = Vec::new();
+        if let Some(rows) = rows {
+            // The last row that covers a property governs it.
+            list.0.push(Self::spring());
+            for (&property, row) in CLOCKED.iter().zip(rows.chunks_exact(CLOCK_COLUMNS)) {
+                let [curve, duration, delay, parameters @ ..] = row else {
+                    return false;
+                };
+                let named = TransitionProperty::Property(property);
+                list.0.push(match *curve as i32 {
+                    CLOCK_SPRING => continue,
+                    CLOCK_NONE => {
+                        ended.push(property);
+                        Transition {
+                            property: named,
+                            ..Transition::INITIAL
+                        }
+                    }
+                    curve => {
+                        let parameters = parameters.try_into().expect("four parameters");
+                        match android_transition(named, curve, *duration, *delay, parameters) {
+                            Some(row) => row,
+                            None => return false,
+                        }
+                    }
+                });
+            }
+        }
+        if now > self.engine.now() && self.engine.advance(now).is_err()
+            || self.engine.set_transitions(node, list).is_err()
+        {
+            return false;
+        }
+        // `none` also ends a transition on its way to an unchanged value. A finger keeps its hold.
+        ended.into_iter().all(|property| self.land(node, property))
+    }
+
+    /// End a running transition at its value. Leave a property under a finger alone.
+    fn land(&mut self, node: u64, property: Property) -> bool {
+        !self.engine.is_active(node, property)
+            || (self.engine.target(node, property))
+                .is_none_or(|value| self.engine.snap(node, property, value).is_ok())
     }
 
     /// Registers a Contract `gesture="..."` DSL on `node` and returns the primary `GestureId` (`0` on error).
@@ -125,6 +198,22 @@ impl HybridGestureSession {
                     .and_then(|p| self.runtime.primary_gesture_id(*p).map(|g| g.0))
             })
             .unwrap_or(0)
+    }
+
+    /// Update a swipe if its recognizer and the held direction still apply.
+    pub fn retune(&mut self, node: u64, from: &str, to: &str, contact_width: f64) -> bool {
+        self.runtime.retune_at_width(
+            node,
+            from,
+            to,
+            exact_motion::gesture::program::SwipeHaptic::Outward,
+            Some(contact_width),
+        )
+    }
+
+    /// Gives the layout width of `node` before a contact begins on it.
+    pub fn measure(&mut self, node: u64, width: f64) {
+        self.runtime.measure(node, width);
     }
 
     /// A named sheet reports its measured height. Only the action chooses the stop.
@@ -154,45 +243,130 @@ impl HybridGestureSession {
         gesture
     }
 
-    /// An ordinary scale occupies a motion slot without a gesture registration.
+    /// An ordinary style occupies a motion slot without a gesture registration.
     #[allow(clippy::too_many_arguments)]
-    pub fn set_scale(
+    pub fn set_style(
         &mut self,
         node: u64,
-        scale: f64,
+        property: Property,
+        [x, y, z, w]: [f64; 4],
+        size: (f64, f64),
         curve: i32,
         duration: f64,
         delay: f64,
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
-        let Some(transition) = android_transition(
-            TransitionProperty::Property(Property::Scale),
-            curve,
-            duration,
-            delay,
-            parameters,
-        ) else {
-            return false;
-        };
-        let ok = self.engine.advance(now.max(self.engine.now())).is_ok()
-            && self
+        // `motion(transition="none")` ends the transition that this update started. The
+        // property keeps its declared transition for the next one.
+        #[cfg(exact_motion_transaction)]
+        if curve == -2 {
+            return self
                 .engine
-                .set_transitions(node, Transitions(vec![transition]))
-                .is_ok()
-            && self
-                .engine
-                .observe(Change {
-                    node,
-                    property: Property::Scale,
-                    value: Value::new(scale, 0.0),
-                    velocity: None,
-                })
+                .snap(node, property, Value::four(x, y, z, w))
                 .is_ok();
-        if ok {
-            let _ = self.engine.frame();
         }
-        ok
+        // Zero duration still covers a running transition to the same target.
+        let transitions = if curve == -1 {
+            Transitions::NONE
+        } else {
+            let Some(row) = android_transition(
+                TransitionProperty::Property(property),
+                curve,
+                duration,
+                delay,
+                parameters,
+            ) else {
+                return false;
+            };
+            if property == Property::Translate && matches!(row.timing, TimingFunction::Spring(_)) {
+                self.engine.set_translate_box(node, Some(size));
+            }
+            Transitions(vec![row])
+        };
+        (now <= self.engine.now() || self.engine.advance(now).is_ok())
+            && self.engine.set_transitions(node, transitions).is_ok()
+            && self.observe_value(node, property, Value::four(x, y, z, w))
+    }
+
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn set_animations(
+        &mut self,
+        node: u64,
+        list: &exact_motion::Animations,
+        now: f64,
+        #[cfg(any(test, exact_android_animation_start))] start: Option<(i32, i32)>,
+    ) -> bool {
+        if now > self.engine.now() && self.engine.advance(now).is_err() {
+            return false;
+        }
+        #[cfg(any(test, exact_android_animation_start))]
+        if let Some((start, age)) = start {
+            let restart = self.starts.get(&node) != Some(&start);
+            if self
+                .engine
+                .set_animations_at(node, list, f64::from(age) / 1000., restart)
+                .is_err()
+            {
+                return false;
+            }
+            self.starts.insert(node, start);
+            return true;
+        }
+        if self.engine.set_animations(node, list).is_err() {
+            return false;
+        }
+        #[cfg(any(test, exact_android_animation_start))]
+        self.starts.remove(&node);
+        true
+    }
+
+    /// Bind `node`'s keyframes to a drag, or return them to the clock.
+    #[cfg(any(test, exact_android_drag_timelines))]
+    pub(crate) fn follow(&mut self, node: u64, follow: Option<crate::keyframes::Follow>) {
+        match follow {
+            Some(follow) => _ = self.follows.insert(node, follow),
+            None if self.follows.remove(&node).is_some() => {
+                self.engine.set_animation_timeline(node, None);
+            }
+            None => {}
+        }
+        self.seek(node);
+    }
+
+    /// Move a follower to where its source is now. The source can have registered again since.
+    #[cfg(any(test, exact_android_drag_timelines))]
+    fn seek(&mut self, node: u64) {
+        use exact_motion::NamedTimeline;
+        let Some(&follow) = self.follows.get(&node) else {
+            return;
+        };
+        let timeline = follow.source.map_or(NamedTimeline::Inactive, |source| {
+            // A source whose gesture is off stands at rest. One that is on keeps its transitions.
+            if self.engine.value(source, Property::Translate).is_none() {
+                self.seed_node(source);
+            }
+            self.engine
+                .set_drag_timeline(source, Some(follow.horizontal));
+            if follow.knee {
+                let x = self
+                    .engine
+                    .value(source, Property::Translate)
+                    .unwrap_or_default()
+                    .x;
+                self.engine.set_swipe_percent(
+                    source,
+                    self.runtime
+                        .swipe_percent(&self.engine, source, x)
+                        .unwrap_or_default(),
+                );
+                NamedTimeline::Knee(source)
+            } else {
+                NamedTimeline::Source(source)
+            }
+        });
+        self.engine
+            .set_animation_timeline(node, Some((timeline, follow.range)));
     }
 
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
@@ -223,7 +397,12 @@ impl HybridGestureSession {
         bits
     }
 
-    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`.
+    pub fn set_still(&mut self, still: bool) {
+        self.engine.set_still(still);
+    }
+
+    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`, with
+    /// [`PRESS_WAITS`] while the press goes on.
     #[allow(clippy::too_many_arguments)]
     pub fn step_pointer(
         &mut self,
@@ -254,23 +433,25 @@ impl HybridGestureSession {
                 trailing: trailing_edge,
             },
         };
-        let res = if phase == PointerPhase::Down {
-            self.runtime.step_down(sample, hit_chain, &mut self.engine)
-        } else {
-            self.runtime.step(sample, &mut self.engine)
-        };
-        match res {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
+        if phase == PointerPhase::Down {
+            self.press = KneePress::default();
         }
+        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
+        self.answer(res.ok())
     }
 
-    /// Advances active recognizer deadlines to `now_s`.
+    /// Advances active recognizer deadlines to `now_s` and returns what [`Self::step_pointer`] does.
     pub fn advance(&mut self, now_s: f64) -> u32 {
-        match self.runtime.advance(now_s, &mut self.engine) {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
-        }
+        let res = self.runtime.advance(now_s, &mut self.engine);
+        self.answer(res.ok())
+    }
+
+    fn answer(&mut self, events: Option<Vec<GestureProgramEvent>>) -> u32 {
+        let state = events.map_or(STATE_POSSIBLE, |events| {
+            self.press.step(&events, &self.runtime);
+            self.record_events(events)
+        });
+        state | u32::from(self.press == KneePress::Waits) * PRESS_WAITS
     }
 
     /// Returns the earliest active recognizer deadline in seconds, or `-1.0` when idle.
@@ -280,45 +461,151 @@ impl HybridGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.unregister(node, false);
+    }
+
+    pub(crate) fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
-        self.engine.remove(node);
+        #[cfg(any(test, exact_android_animation_start))]
+        self.starts.remove(&node);
+        #[cfg(any(test, exact_android_drag_timelines))]
+        self.follows.remove(&node);
+        #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+        self.lists.remove(&node);
+        #[cfg(any(test, exact_list_transitions))]
+        self.transitions.remove(&node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
     }
 
-    /// Samples `[tx, ty, scale, rotate_deg, opacity, height]` at `now_s`; returns `true` while active.
-    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 6], bool) {
-        let t = now_s.max(self.engine.now());
-        let _ = self.engine.advance(t);
-        let _ = self.engine.frame();
-        let tr = self
-            .engine
-            .value(node, Property::Translate)
-            .unwrap_or(Value::new(0.0, 0.0));
-        let sc = self
-            .engine
-            .value(node, Property::Scale)
-            .unwrap_or(Value::new(1.0, 0.0));
-        let rot = self
-            .engine
-            .value(node, Property::Rotate)
-            .unwrap_or(Value::new(0.0, 0.0));
-        let op = self
-            .engine
-            .value(node, Property::Opacity)
-            .unwrap_or(Value::new(1.0, 0.0));
-        let h = if self.runtime.height_program_nodes().contains(&node) {
-            self.engine
-                .value(node, Property::Height)
-                .map_or(f64::NAN, |v| v.x)
-        } else {
-            f64::NAN
+    /// Samples `[tx, ty, scale, rotate_deg, opacity, height, tx_pct, ty_pct, scale_y]` at `now_s`;
+    /// returns `true` while this node is active.
+    pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 9], bool) {
+        // All nodes in a frame share one clock. Advancing resamples every running track.
+        if now_s > self.engine.now() {
+            let _ = self.engine.advance(now_s);
+            let _ = self.engine.frame();
+        }
+        // System animations are off. That ends what already runs, except under a finger.
+        if self.engine.is_still() {
+            for &property in STYLE_PROPERTIES {
+                self.land(node, property);
+            }
+        }
+        // A move of the finger takes no time, so no frame seeks its followers.
+        #[cfg(any(test, exact_android_drag_timelines))]
+        self.seek(node);
+        #[cfg(not(any(test, exact_android_keyframes)))]
+        let value = |property| self.engine.value(node, property);
+        #[cfg(any(test, exact_android_keyframes))]
+        let value = |property| self.engine.sampled_value(node, property);
+        let tr = value(Property::Translate).unwrap_or(Value::ZERO);
+        // A gesture sets only the first factor.
+        let [scale, scale_y] = value(Property::Scale).map_or([1.0; 2], |v| [v.x, v.y]);
+        let rotation = value(Property::Rotate).map_or(0.0, |v| v.x);
+        let opacity = value(Property::Opacity).map_or(1.0, |v| v.x);
+        let height = value(Property::Height)
+            .filter(|_| self.runtime.has_height_program(node))
+            .map_or(f64::NAN, |v| v.x);
+        #[cfg(any(test, exact_list_transitions))]
+        let moving = self.transitions.get_mut(&node).is_some_and(|(track, _)| {
+            if self.engine.is_still() {
+                track.snap();
+            }
+            track.present(&self.engine);
+            track.underway().is_some()
+        });
+        #[cfg(not(any(test, exact_list_transitions)))]
+        let moving = false;
+        let active = moving
+            || STYLE_PROPERTIES
+                .iter()
+                .any(|p| self.engine.is_active(node, *p));
+        #[cfg(any(test, exact_android_keyframes))]
+        let active = active || {
+            let (now, plays) = (self.engine.now(), self.engine.animation_plays(node));
+            plays.iter().any(|play| {
+                play.hold.is_none()
+                    && exact_motion::AnimationPlay::local(play, now) < play.animation.end_time()
+            })
         };
-        let active = self.engine.settle_time().is_some()
-            || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
-        ([tr.x, tr.y, sc.x, rot.x, op.x, h], active)
+        (
+            [
+                tr.x, tr.y, scale, rotation, opacity, height, tr.z, tr.w, scale_y,
+            ],
+            active,
+        )
+    }
+
+    #[cfg(any(test, exact_list_transitions))]
+    pub(crate) fn set_list(
+        &mut self,
+        node: u64,
+        text: String,
+        timing: Option<Transition>,
+        now: f64,
+    ) -> bool {
+        use exact_motion::{engine::TransformTrack, transform::TransformList};
+        // An empty row detaches the player. The identity target is spelled "none".
+        if text.is_empty() && timing.is_none() {
+            self.transitions.remove(&node);
+            return true;
+        }
+        let Some(list) = TransformList::parse(&text) else {
+            return false;
+        };
+        if now > self.engine.now() && self.engine.advance(now).is_err() {
+            return false;
+        }
+        if self
+            .engine
+            .set_transitions(node, Transitions(timing.into_iter().collect()))
+            .is_err()
+        {
+            return false;
+        }
+        let (track, target) = self
+            .transitions
+            .entry(node)
+            .or_insert_with(|| (TransformTrack::new(list.clone()), String::new()));
+        track.present(&self.engine);
+        track.observe(&mut self.engine, node, list);
+        *target = text;
+        true
+    }
+
+    #[cfg(any(
+        test,
+        exact_list_transitions,
+        all(exact_box_transforms, exact_android_keyframes)
+    ))]
+    pub(crate) fn sample_list(&self, node: u64) -> Option<[f64; 6]> {
+        #[cfg(any(test, exact_list_transitions))]
+        if let Some((track, _)) = self.transitions.get(&node) {
+            track.underway()?;
+            return Some(track.sample(&self.engine, node).matrix().map(f64::from));
+        }
+        #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+        return self.keyframe_list(node);
+        #[cfg(not(any(test, all(exact_box_transforms, exact_android_keyframes))))]
+        None
+    }
+
+    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    fn keyframe_list(&self, node: u64) -> Option<[f64; 6]> {
+        let tracks = self.lists.get(&node)?;
+        let plays = self.engine.animation_plays(node);
+        tracks.iter().rev().find_map(|track| {
+            let play = plays.get(track.index)?;
+            track.sample(
+                &play.animation,
+                exact_motion::AnimationPlay::local(play, self.engine.now()),
+            )
+        })
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
@@ -326,41 +613,63 @@ impl HybridGestureSession {
         self.runtime.handoff_detent_bounds(node)
     }
 
-    /// Feeds an authored style update into `Engine` when `prop_code` (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`)
-    /// is not currently held by a gesture; returns `true` when the target changed and spring animation should wake.
-    pub fn observe_style(&mut self, node: u64, prop_code: u32, x: f64, y: f64, now_s: f64) -> bool {
-        if !x.is_finite() || !y.is_finite() {
+    /// Feeds an authored style update into `Engine` for `prop_code` (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
+    /// `z` and `w` are the percentages of a translation, and `size` is the box they refer to.
+    /// Returns `true` when a spring to the new target should wake. A held property keeps its presentation and
+    /// goes to the new target when the gesture lets go.
+    pub fn observe_box_style(
+        &mut self,
+        node: u64,
+        prop_code: u32,
+        [x, y, z, w]: [f64; 4],
+        size: (f64, f64),
+        now_s: f64,
+    ) -> bool {
+        if [x, y, z, w].iter().any(|n| !n.is_finite()) {
             return false;
         }
-        let Some(prop) = (match prop_code {
-            0 => Some(Property::Translate),
-            1 => Some(Property::Scale),
-            2 => Some(Property::Rotate),
-            3 => Some(Property::Opacity),
-            4 => Some(Property::Height),
-            _ => None,
-        }) else {
+        let Some(&prop) = STYLE_PROPERTIES.get(prop_code as usize) else {
             return false;
         };
-        if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
+        if prop == Property::Height && !self.runtime.has_height_program(node) {
             return false;
         }
-        if self.engine.is_held(node, prop) {
+        let value = Value::four(x, y, z, w);
+        if !self
+            .runtime
+            .needs_style_update(&self.engine, node, prop, value)
+        {
             return false;
         }
-        let value = Value::new(x, y);
-        if self.engine.target(node, prop) == Some(value) {
-            return false;
+        if prop == Property::Translate {
+            // The place that the box leaves can have percentages too.
+            self.engine.set_translate_box(node, Some(size));
         }
-        let t = now_s.max(self.engine.now());
-        if self.engine.advance(t).is_err() {
-            return false;
+        (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
+            && self.observe_value(node, prop, value)
+            && !self.engine.is_held(node, prop)
+    }
+
+    /// What keyframes show of a property that rests at `value`.
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn sample_over(
+        &mut self,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> Option<Value> {
+        if self.engine.target(node, property) != Some(value) {
+            self.observe_value(node, property, value);
         }
+        self.engine.sampled_value(node, property)
+    }
+
+    fn observe_value(&mut self, node: u64, property: Property, value: Value) -> bool {
         let ok = self
             .engine
             .observe(Change {
                 node,
-                property: prop,
+                property,
                 value,
                 velocity: None,
             })
@@ -504,20 +813,29 @@ impl HybridGestureSession {
         ))
     }
 
-    /// Samples additive vertical sibling offsets as `[row0, dy0, ..., active_flag]`.
+    /// Samples additive sibling offsets as `[row0, dy0, ..., active_flag]`. With a grid they are
+    /// `[row0, dx0, dy0, ..., active_flag + 2]`.
     pub fn reorder_sibling_offsets(&mut self, now_s: f64) -> Vec<f64> {
-        let t = now_s.max(self.engine.now());
-        let _ = self.engine.advance(t);
-        let _ = self.engine.frame();
+        if now_s > self.engine.now() {
+            let _ = self.engine.advance(now_s);
+            let _ = self.engine.frame();
+        }
         let rows = self.runtime.reorder().active_sibling_nodes();
-        let mut out = Vec::with_capacity(rows.len() * 2 + 1);
+        let grid = TILES && self.runtime.reorder().has_grid();
+        let mut out = Vec::with_capacity(rows.len() * (2 + usize::from(grid)) + 1);
+        let mut active = self.runtime.reorder().is_active();
         for row in rows {
-            let dy = self.runtime.reorder().sibling_offset(row, &self.engine);
+            active |= self
+                .engine
+                .is_active(REORDER_OFFSET_NODE_BIT | row, Property::Translate);
+            let [dx, dy] = self.runtime.reorder().sibling_shift(row, &self.engine);
             out.push(row as f64);
+            if grid {
+                out.push(dx);
+            }
             out.push(dy);
         }
-        let active = self.runtime.reorder().is_active() || self.engine.settle_time().is_some();
-        out.push(if active { 1.0 } else { 0.0 });
+        out.push(f64::from(u8::from(active) + 2 * u8::from(grid)));
         out
     }
 
@@ -583,6 +901,12 @@ impl HybridGestureSession {
                             });
                         }
                     }
+                    // The fingers of a frame step one by one. The app hears the last scale.
+                    #[cfg(any(test, exact_pinch))]
+                    if moves_pinch(&commit) {
+                        self.pending_commits
+                            .retain(|c| c.node != commit.node || !moves_pinch(c));
+                    }
                     self.pending_commits.push(commit);
                 }
                 GestureProgramEvent::Present { .. } => {}
@@ -602,7 +926,7 @@ pub(crate) fn encode_gesture_tail(
     gesture_updates: &[(u32, String)],
     removed_gestures: &[u32],
     gesture_nodes: &mut std::collections::BTreeSet<u32>,
-    prev_gesture_styles: &mut std::collections::HashMap<u32, (u8, [u32; 6])>,
+    prev_gesture_styles: &mut std::collections::HashMap<u32, (u8, [u32; 6], [u32; 2])>,
     snapshot: &crate::Snapshot,
 ) {
     let push_u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
@@ -628,12 +952,12 @@ pub(crate) fn encode_gesture_tail(
     }
     if whole {
         gesture_nodes.clear();
-        prev_gesture_styles.clear();
         for (id, spec) in gesture_updates {
             if !spec.is_empty() {
                 gesture_nodes.insert(*id);
             }
         }
+        prev_gesture_styles.retain(|id, _| gesture_nodes.contains(id));
     } else {
         for &id in removed {
             gesture_nodes.remove(&id);
@@ -647,12 +971,20 @@ pub(crate) fn encode_gesture_tail(
         let Some((g, _)) = snapshot.row::<crate::Gesture>(gid) else {
             continue;
         };
-        let smask = (g.style_mask & 0x1F) as u8;
+        // A removed transform returns to its initial value. Paint owns opacity, so leave
+        // its wire slot at one even if a transform changes in the same revision.
+        let sent = prev_gesture_styles.get(&gid).map_or(0, |(mask, ..)| *mask);
+        let smask = (g.style_mask & 0x17) as u8 | sent & 7;
         if smask == 0 {
             continue;
         }
-        let vals = [g.tx, g.ty, g.scale, g.rotate, g.opacity, g.height];
-        let key = (smask, vals.map(f32::to_bits));
+        let vals = [g.tx, g.ty, g.scale, g.rotate, 1., g.height];
+        // The transform section carries the percentages. The host reads them with this row, so a
+        // new percentage sends the row again.
+        let percent = snapshot
+            .row::<exact_scene::Transform>(gid)
+            .map_or([0.; 2], |(t, _)| [t.tx_pct, t.ty_pct]);
+        let key = (smask, vals.map(f32::to_bits), percent.map(f32::to_bits));
         if whole || prev_gesture_styles.get(&gid) != Some(&key) {
             prev_gesture_styles.insert(gid, key);
             style_updates.push((gid, smask, vals));
@@ -692,6 +1024,8 @@ pub(crate) fn encode_gesture_tail(
     }
 }
 
+const TILES: bool = cfg!(any(not(exact_core_product), exact_tile_reorder));
+
 fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<ReorderHandleDesc>)> {
     let mut off = 0usize;
     let read_u32 = |o: &mut usize| -> Option<u32> {
@@ -721,13 +1055,23 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
         let list_id = read_str(&mut off)?;
         let group_raw = read_str(&mut off)?;
         let group = (!group_raw.is_empty()).then_some(group_raw);
-        let slot_count = read_u32(&mut off)? as usize;
+        // The high bit marks a grid, whose slots also carry a left edge and a width.
+        let slot_count = read_u32(&mut off)?;
+        let grid = TILES && slot_count >> 31 != 0;
+        let slot_count = (slot_count & !(1 << 31)) as usize;
         let mut slots = Vec::with_capacity(slot_count.min(256));
+        let mut tiles = Vec::new();
         for _ in 0..slot_count {
             let row_node = u64::from(read_u32(&mut off)?);
             let logical_index = read_u32(&mut off)? as usize;
             let y = f64::from(read_f32(&mut off)?);
             let height = f64::from(read_f32(&mut off)?);
+            if grid {
+                tiles.push([
+                    f64::from(read_f32(&mut off)?),
+                    f64::from(read_f32(&mut off)?),
+                ]);
+            }
             let key = read_str(&mut off)?;
             slots.push(ReorderSlot {
                 row_node,
@@ -735,8 +1079,10 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
                 key,
                 y,
                 height,
+                selected: false,
             });
         }
+        // The host sends a grid in order, so `tiles` matches the sorted slots.
         slots.sort_by_key(|s| s.logical_index);
         lists.push(ReorderListDesc {
             list_node,
@@ -752,6 +1098,9 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             content_extent,
             total_count,
             slots,
+            #[cfg(any(not(exact_core_product), exact_tile_reorder))]
+            tiles,
+            ..Default::default()
         });
     }
     let handle_count = read_u32(&mut off)? as usize;
@@ -771,6 +1120,9 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
     }
     Some((lists, handles))
 }
+
+#[cfg(any(test, exact_motion_tracks))]
+mod tracks;
 
 #[cfg(test)]
 #[path = "gestures_tests.rs"]

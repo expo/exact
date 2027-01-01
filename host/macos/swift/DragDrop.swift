@@ -1,6 +1,12 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func areaDrop<T>(_ area: T, _ text: String) -> String { text }
+
+// Secure fields and address lists do not take a plain text drop.
+protocol MacDropLine: MacSingleLine {}
+extension SceneTextField: MacDropLine {}
+
 /// The platform can ask about a drag many times without dropping. Resolve just the hit
 /// chain against the latest publication, and read the pasteboard payload only on drop.
 @MainActor
@@ -26,7 +32,7 @@ final class MacDragDropHost {
     var hit = view.contentHit(at: point)
     while let current = hit, current !== view {
       let id: UInt32
-      if let field = current as? SceneTextField, field.isEditable, field.isEnabled,
+      if let field = current as? any MacDropLine, field.isEditable, field.isEnabled,
         !field.isComposing
       {
         id = field.nodeId
@@ -79,7 +85,7 @@ final class MacDragDropHost {
       return current
     }
     guard currentTarget(location()) != nil else { return false }
-    let field = control as? SceneTextField
+    let field = control as? any MacDropLine
     let area = (control as? SceneTextAreaScroll)?.textArea
     guard let responder = area as NSView? ?? field,
       let window = control.window, view.activePointerRoot(in: window) != nil,
@@ -90,10 +96,16 @@ final class MacDragDropHost {
     else { return false }
     let index = editor.characterIndexForInsertion(at: editor.convert(point, from: nil))
     guard index != NSNotFound else { return false }
+    let (source, offset) = area?.sourceForInsertion(at: index) ?? (editor.string, index)
+    guard let draft: any MacTextDraft = field ?? area else { return false }
+    let payload = fittingText(
+      draft, field == nil ? areaDrop(area, text) : MacDrop.singleLine(text), source,
+      NSRange(location: offset, length: 0))
+    guard !payload.isEmpty else { return false }
     func insertText() {
       editor.allowsUndo = true
       editor.breakUndoCoalescing()
-      editor.insertText(text, replacementRange: NSRange(location: index, length: 0))
+      editor.insertText(payload, replacementRange: NSRange(location: index, length: 0))
       editor.breakUndoCoalescing()
       dropCount += 1
     }
@@ -102,11 +114,10 @@ final class MacDragDropHost {
       insertText()
       return true
     }
-    let (source, offset) = area?.sourceForInsertion(at: index) ?? (editor.string, index)
-    let merged = MacDrop.inserting(text, into: source, at: offset)
+    let merged = MacDrop.inserting(payload, into: source, at: offset)
     return MacDrop.commit(live, text: merged) { target, value in
-      guard let snapshot = view.snapshot, let session = view.session,
-        postAppText(session, target, value, snapshot)
+      guard let snapshot = view.snapshot,
+        postAppText(view, target, value, snapshot)
       else { return false }
       // Record one undoable native insertion only after the session accepts the complete value.
       // Suppress the normal edit callback because that would post the same change twice.

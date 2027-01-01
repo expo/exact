@@ -5,7 +5,7 @@ mod modes;
 #[allow(dead_code)]
 mod support;
 use exact_gpu_device::*;
-use exact_gpu_metal::{MetalDevice, MetalSurfaceConfig};
+use exact_gpu_metal::{LayerMemory, MetalDevice, MetalSurfaceConfig};
 use objc2_quartz_core::CAMetalLayer;
 use std::time::{Duration, Instant};
 use support::{bake, replay};
@@ -451,4 +451,90 @@ fn scaled_present_preserves_layer_drawable_size_and_refuses_oversized() {
         ]),
         "extent and format",
     );
+}
+
+/// Two textures over one memory: what is drawn into the first is in the second.
+#[test]
+fn a_texture_draws_into_the_memory_that_a_layer_shows() {
+    let mut d = MetalDevice::new(Capabilities::default()).unwrap();
+    let memory = LayerMemory::new([20, 6]).unwrap();
+    let make = |index, width| {
+        let desc = TextureDesc {
+            size: Size { width, height: 6 },
+            samples: SampleCount::One,
+            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+            format: Format::Bgra8Unorm,
+            layers: 0,
+        };
+        frame(vec![
+            Command::CreateTexture(Handle::new(index, 1), desc),
+            Command::CreateTextureView(Handle::new(index, 1), Handle::new(index, 1)),
+        ])
+    };
+    let read = |texture| {
+        frame(vec![Command::ReadTexture {
+            texture: Handle::new(texture, 1),
+            into: 1,
+        }])
+    };
+    let pixels = |d: &mut MetalDevice, texture| {
+        let replies = replay(d, &[read(texture)]);
+        let body = replies.into_iter().find_map(|reply| match reply.body {
+            ReplyBody::Readback { bytes, .. } => Some(bytes),
+            _ => None,
+        });
+        body.unwrap()
+    };
+    // Another size is refused by name, and the memory waits for a texture that fits.
+    d.draw_into(Handle::new(0, 1), &memory);
+    // Neither atlas constructor may consume or silently bypass the registration.
+    let size = Size {
+        width: 20,
+        height: 6,
+    };
+    assert!(
+        d.create_atlas(TEX, size, 0)
+            .unwrap_err()
+            .contains("layer memory")
+    );
+    assert!(
+        d.create_depth_atlas(TEX, size, 1)
+            .unwrap_err()
+            .contains("layer memory")
+    );
+    d.submit(SubmissionId(1), &make(0, 21));
+    let refused = d.poll().into_iter().any(|reply| {
+        matches!(reply.body, ReplyBody::Refused(refusal) if refusal.reason.contains("layer memory"))
+    });
+    assert!(refused);
+    d.draw_into(Handle::new(1, 1), &memory);
+
+    let mut blue = clear();
+    if let Command::BeginRenderPass(pass) = &mut blue {
+        pass.colors[0].load = ColorLoad::Clear([0., 0., 1., 1.].map(Scalar::new));
+    }
+    let mut draw = make(0, 20);
+    draw.commands.extend(make(1, 20).commands);
+    draw.commands.extend([
+        blue,
+        Command::EndRenderPass,
+        Command::Destroy(Kind::TextureView, Handle::new(0, 1)),
+        Command::Destroy(Kind::Texture, Handle::new(0, 1)),
+    ]);
+    // A matching allocation in the same frame must not clear the layer's memory
+    // when it takes the place of the destroyed texture.
+    draw.commands.extend(make(2, 20).commands);
+    replay(&mut d, &[draw]);
+    assert_eq!(pixels(&mut d, 1), [255, 0, 0, 255].repeat(20 * 6));
+    assert_eq!(pixels(&mut d, 2), vec![0; 20 * 6 * 4]);
+
+    // What the system may take is still there while it has enough.
+    assert!(memory.let_go());
+    assert!(memory.hold());
+    assert_eq!(pixels(&mut d, 1), [255, 0, 0, 255].repeat(20 * 6));
+
+    // A layer in no window holds the memory without reading it.
+    let layer = objc2_quartz_core::CALayer::new();
+    memory.show_in(&layer);
+    assert!(!memory.is_in_use());
 }

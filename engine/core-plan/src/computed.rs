@@ -1,14 +1,18 @@
 //! Settlement selects a prepared declaration for closed alternatives. Only open
 //! bindings parse their evaluated values at runtime.
-use crate::code::guarded_values;
 use crate::sites::{node_bindings, BindingKey};
-use alloc::collections::BTreeMap;
+use crate::{
+    code::guarded_values, paint::PaintRows, support::Field, StyleColumn, DISPLAY_TOGGLE,
+    GUARD_CALLS, OPTIONAL_DISPLAY,
+};
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec::Vec};
 use exact_core::{
+    layout_seam::{LayoutDriver, LayoutKind},
     style_ir::{literal, StyleOperand, StylePropId as P, StyleValue},
     CoreFault, SlotId, Turn,
 };
-use exact_plan::{BindingsId, BindingsRow, Plan, Value};
+use exact_plan::{ArmsId, BindingKind, BindingsId, BindingsRow, NodesRow, Plan, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
@@ -16,26 +20,43 @@ pub enum Declaration {
     Clear,
     EmptyShadow,
     Palette(crate::paint::Palette),
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    Dashes(crate::paint::Dashes),
     Shadows(crate::paint::ShadowList),
     Gradient(Option<crate::paint::Gradient>),
     EmptyAnim(bool),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    /// The text of a box's `transform` list.
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    TransformList(alloc::sync::Arc<crate::paint::BoxList>),
+    Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
+    /// A paint that reads a colour some mode changes.
+    #[cfg(exact_theme_modes)]
+    Moded(Box<crate::modes::Moded>),
     Invalid(String),
+    /// An open height that must refuse the turn if selected.
+    MalformedHeight,
 }
 
 type Binding = Box<dyn BoundStyle>;
-pub type Bind = fn(&Plan, &BindingsRow, StyleLink) -> Option<Binding>;
+/// Bind a style for the node it is mounted at, or without one to ask whether it can be bound.
+pub type Bind = fn(&Plan, &BindingsRow, StyleLink, Option<Mounted<'_>>) -> Option<Binding>;
+
+/// The node of a mounted style, and whether the plan has a dataset, which the first height
+/// that needs the answer looks up for the whole mount.
+#[derive(Clone, Copy)]
+pub struct Mounted<'a> {
+    pub(crate) node: &'a NodesRow,
+    pub(crate) datasets: &'a core::cell::OnceCell<bool>,
+}
+
 pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
-pub type BlockGuard = fn(
-    &Plan,
-    &dyn Fn(BindingsId) -> Option<bool>,
-    Option<crate::StyleColumn>,
-    &mut dyn FnMut(BindingsId),
-);
+pub type BlockGuard =
+    fn(&Plan, &dyn Fn(BindingsId) -> Option<bool>, Option<StyleColumn>, &mut dyn FnMut(BindingsId));
 
 /// The generated product supplies the parser's answers for its own wire rows. Only
 /// a product with a dynamic declaration takes the evaluator for a bound style.
@@ -45,8 +66,7 @@ pub struct StyleUnit {
     /// Check flow and slot scope only for bindings that can select block layout.
     pub block: Option<BlockGuard>,
     /// Check display and filter guard inputs in their mounted frame.
-    pub display_scope:
-        Option<fn(&mut crate::DisplayScope<'_>, &exact_plan::NodesRow, &BindingsRow) -> bool>,
+    pub display_scope: Option<fn(&mut crate::DisplayScope<'_>, &NodesRow, &BindingsRow) -> bool>,
     pub grid: Option<GridLink>,
     pub offsets: Option<&'static crate::OffsetLink>,
     pub math: Option<TypographyLink>,
@@ -59,7 +79,7 @@ pub struct StyleUnit {
     /// the product's own `parse`, which lists a named one only beside this reader, so a
     /// session asked for one without it has another plan's links and refuses the turn.
     pub named: Option<exact_core::style_ir::named::NamedStyles>,
-    pub metric: Option<fn(&Plan, &BindingsRow, &Value, crate::StyleColumn) -> Option<Declaration>>,
+    pub metric: Option<fn(&Plan, &BindingsRow, &Value, StyleColumn) -> Option<Declaration>>,
     pub baked: Option<crate::baked::Prepare>,
     pub paint: Option<&'static crate::paint::PaintUnit>,
     pub parse: StyleLink,
@@ -73,42 +93,46 @@ pub struct StyleUnit {
 #[derive(Clone, Copy)]
 pub struct LineHeights {
     pub(crate) open: Option<StyleLink>,
-    prepare: fn(&StyleUnit, &Plan, &BindingsRow) -> Option<Binding>,
+    prepare: fn(&StyleUnit, &Plan, &BindingsRow, Option<StyleColumn>, bool) -> Option<Binding>,
 }
 
 impl LineHeights {
     pub const FIXED: Self = Self {
         open: None,
-        prepare: StyleUnit::prepare_height::<false, false>,
+        prepare: StyleUnit::prepare_height::<false, false, true>,
+    };
+    /// Live lengths without any action fragments to verify at admission.
+    pub const PLAIN_NO_WRITERS: Self = Self {
+        prepare: StyleUnit::prepare_height::<false, false, true>,
+        ..Self::PLAIN
     };
     pub const PLAIN: Self = Self {
         open: Some(|_, _, v| open_line_height(v)),
-        prepare: StyleUnit::prepare_height::<true, false>,
+        prepare: StyleUnit::prepare_height::<true, false, true>,
     };
     pub const fn with_theme(reader: StyleLink) -> Self {
         Self {
             open: Some(reader),
-            prepare: StyleUnit::prepare_height::<true, true>,
+            prepare: StyleUnit::prepare_height::<true, true, false>,
         }
     }
+    pub const THEMED: Self = Self {
+        open: Some(themed_line_height),
+        prepare: StyleUnit::prepare_height::<true, true, true>,
+    };
     pub fn needs_theme(p: &Plan) -> bool {
         p.theme.iter().any(|row| matches!(row.kind, 1 | 2))
     }
 }
 
-pub type TypographyLink = fn(
-    Box<dyn exact_core::layout_seam::LayoutDriver>,
-) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>;
+pub type TypographyLink = fn(Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>;
 
-/// The explicit columns used by both plan admission and the layout driver.
+/// The explicit tracks used by both plan admission and the layout driver.
 #[derive(Clone, Copy)]
 pub struct GridLink {
-    pub guard_in_scope: Option<fn(&Plan, Option<exact_plan::ArmsId>, exact_plan::ArmsId) -> bool>,
-    pub configure: fn(
-        &Plan,
-        Box<dyn exact_core::layout_seam::LayoutDriver>,
-    ) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>,
-    pub columns: fn(&Plan, &BindingsRow) -> Option<usize>,
+    pub guard_in_scope: Option<fn(&Plan, Option<ArmsId>, ArmsId) -> bool>,
+    pub configure: fn(&Plan, Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>,
+    pub tracks: fn(&Plan, &BindingsRow) -> Option<usize>,
 }
 
 /// All declarations use the scalar layout operands. No parser or mount table is needed.
@@ -144,66 +168,120 @@ impl StyleUnit {
         }
     }
 
-    pub(crate) fn prepare(&self, p: &Plan, b: &BindingsRow, paint: bool) -> Option<Binding> {
-        let bind = (if paint { self.paint?.bind } else { self.bind })?;
-        if !paint && b.id == crate::vocab::StyleId::LineHeight as u16 {
-            if let Some(readers) = self.line_height {
-                return (readers.prepare)(self, p, b);
-            }
-        }
-        bind(p, b, self.parse)
-    }
-
-    fn prepare_height<const OPEN: bool, const THEMED: bool>(
+    pub(crate) fn prepare(
         &self,
         p: &Plan,
         b: &BindingsRow,
+        paint: bool,
+        at: Option<Mounted<'_>>,
+        column: Option<StyleColumn>,
     ) -> Option<Binding> {
-        if guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_some() {
-            return self.bind?(p, b, self.parse);
+        let bind = (if paint { self.paint?.bind } else { self.bind })?;
+        if !paint && b.id == crate::vocab::StyleId::LineHeight as u16 {
+            if let Some(readers) = self.line_height {
+                return (readers.prepare)(self, p, b, column, false);
+            }
         }
-        let open_height = if let Some(value) = crate::fixed_template(p, b) {
-            match (self.parse)(p, b, &value)? {
-                Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {
-                    None
+        bind(p, b, self.parse, at)
+    }
+
+    pub(crate) fn reader(
+        &self,
+        column: Option<StyleColumn>,
+    ) -> impl Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration> + use<> {
+        let (metric, parse) = (self.metric, self.parse);
+        move |p, b, v| {
+            if b.is_style(crate::vocab::StyleId::LineHeight) {
+                if let Some(d) = column.and_then(|c| metric?(p, b, v, c)) {
+                    return Some(d);
                 }
-                Declaration::Clear => None,
+            }
+            parse(p, b, v)
+        }
+    }
+
+    pub(crate) fn region_height(
+        &self,
+        p: &Plan,
+        b: &BindingsRow,
+        column: Option<StyleColumn>,
+    ) -> Option<Binding> {
+        self.baked?;
+        (self.line_height?.prepare)(self, p, b, column, true)
+    }
+
+    fn prepare_height<const WRITERS: bool, const THEMED: bool, const LINKED: bool>(
+        &self,
+        p: &Plan,
+        b: &BindingsRow,
+        column: Option<StyleColumn>,
+        regional: bool,
+    ) -> Option<Binding> {
+        let parse = self.reader(column);
+        let (known, closed) = LineHeights::choices::<WRITERS>(p, b)?;
+        let mut forms = Alternatives::default();
+        for (v, initial) in known {
+            let Some(d) = parse(p, b, &v).or_else(|| (self.line_height?.open?)(p, b, &v)) else {
+                // Settings may replace a direct default. For later writes the
+                // product must distinguish a refused value from a missing link.
+                if !closed && if initial { !regional } else { !LINKED } {
+                    continue;
+                }
+                return None;
+            };
+            match d {
+                Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {}
+                Declaration::Clear => {}
+                // A row needs its default and every closed alternative at mount.
+                Declaration::Invalid(_) if !regional || !initial => {}
+                Declaration::MalformedHeight if !closed && (!regional || !initial) => {}
                 _ => return None,
             }
-        } else {
-            if !OPEN
-                || (!THEMED && LineHeights::needs_theme(p))
-                || (self.named.is_none() && may_return_unit(p, b, "rem"))
-            {
-                return None;
+            if closed {
+                forms.insert(v, d)?;
             }
-            self.line_height?.open
-        };
+        }
+        if closed {
+            return Some(Box::new(forms));
+        }
+        if self.line_height?.open.is_none()
+            || (!THEMED && LineHeights::needs_theme(p))
+            || (self.named.is_none() && may_return_unit(p, b, "rem"))
+        {
+            return None;
+        }
         Some(Box::new(DynamicStyle {
             binding: *b,
-            parse: self.parse,
-            open_height,
+            parse,
+            open_height: self.line_height?.open,
             tracked: None,
         }))
     }
 }
+
+/// The destination and diagnostics for one bound declaration.
+pub struct StyleWrite<'a, 'turn> {
+    pub plan: &'a Plan,
+    pub paint: Option<&'a PaintRows>,
+    pub turn: &'a mut Turn<'turn>,
+    pub site: SlotId,
+    pub field: Field,
+    pub journal: &'a mut Vec<String>,
+    pub view: u32,
+}
+
 pub trait BoundStyle {
-    fn publish(
-        &self,
-        plan: &Plan,
-        paint: Option<&crate::paint::PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: exact_core::scene_delta::Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault>;
+    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault>;
 }
 // A product selecting both ordinary and physical-edge bindings keeps each link root.
 #[inline(never)]
-pub fn bind_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
-    bind_selected_style::<0>(p, b, parse)
+pub fn bind_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+    at: Option<Mounted<'_>>,
+) -> Option<Binding> {
+    bind_selected_style::<0>(p, b, parse, at)
 }
 
 /// Bind closed alternatives using the product's selected style proofs.
@@ -211,6 +289,7 @@ pub fn bind_selected_style<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
     parse: StyleLink,
+    _: Option<Mounted<'_>>,
 ) -> Option<Binding> {
     Some(Box::new(alternatives::<SELECT>(p, b, parse)?))
 }
@@ -218,22 +297,34 @@ pub fn bind_selected_style<const SELECT: u32>(
 /// [`bind_style`] for a product whose plan has a guard that makes a call of the admission
 /// table's `guards` block ([`crate::guard_calls`]).
 #[inline(never)]
-pub fn bind_guarded_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
-    bind_selected_style::<{ crate::GUARD_CALLS }>(p, b, parse)
+pub fn bind_guarded_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+    at: Option<Mounted<'_>>,
+) -> Option<Binding> {
+    bind_selected_style::<GUARD_CALLS>(p, b, parse, at)
 }
 
 pub fn needs_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
-    b.kind == exact_plan::BindingKind::Style
-        && crate::code::closed_values(p, b, |_| Some(())).is_none()
-        && guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_some()
+    if b.is_style(crate::vocab::StyleId::Filter) {
+        return crate::paint::filter_calls(p, b)
+            && guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some();
+    }
+    inline_guard_calls(p, b)
 }
 
-/// [`crate::GUARD_CALLS`] where a style binding of the plan chooses between two closed
-/// values by a guard that makes a call of the table's `guards` block, and nothing
-/// otherwise: what the product generator selects the block by.
+pub(crate) fn inline_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
+    b.kind == BindingKind::Style
+        && crate::code::closed_values(p, b, |_| Some(())).is_none()
+        && guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some()
+}
+
+/// Select the guard reader for calls in closed style choices. A filter
+/// can also read the result of a call made by one of its inputs.
 pub fn guard_calls(p: &Plan) -> u32 {
-    if p.bindings.iter().any(|b| needs_guard_calls(p, &b)) {
-        crate::GUARD_CALLS
+    if p.bindings.unique_iter().any(|b| needs_guard_calls(p, &b)) {
+        GUARD_CALLS
     } else {
         0
     }
@@ -250,58 +341,53 @@ pub(crate) struct Alternatives {
 /// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
 /// templates, and shorthand keep closed admission so layout solver selection stays exact.
 pub fn open_style_supported(p: P) -> bool {
-    p.font_relative_length()
-        || p.border_style_side().is_some()
-        || p.border_width_side().is_some()
+    Declaration::supports_box_value(p)
         || matches!(
             p,
-            P::SHRINK
-                | P::FLEX_GROW
-                | P::BOX_SIZING
-                | P::APPEARANCE
-                | P::FLEX_DIRECTION
-                | P::WRAP
-                | P::ALIGN
-                | P::ALIGN_SELF
-                | P::JUSTIFY_ITEMS
-                | P::ALIGN_CONTENT
-                | P::JUSTIFY
-                | P::POSITION
-                | P::COLOR
+            P::COLOR
                 | P::FONT_SIZE
                 | P::LINE_HEIGHT
                 | P::FONT_STYLE
                 | P::FONT_FAMILY
                 | P::FONT_VARIANT_NUMERIC
+                | P::FONT_VARIANT_CAPS
+                | P::SYMBOL_VARIANT
+                | P::ALLOWS_TIGHTENING
+                | P::MAX_TEXT_SIZE
+                | P::TEXT_DECORATION_COLOR
                 | P::WEIGHT
                 | P::TEXT_ALIGN
                 | P::DIRECTION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SCROLL_SNAP_STOP
                 | P::SCROLL_SNAP_ALIGN
                 | P::ASPECT_RATIO
                 | P::LINE_CLAMP
-                | P::WHITE_SPACE
-                | P::TEXT_OVERFLOW
-                | P::TEXT_DECORATION
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
+                | P::CONTENT_TRANSITION
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
-                | P::TEXT_TRANSFORM
-                | P::OPACITY
         )
+        || cfg!(exact_theme_modes) && p == P::MODE
 }
 
 /// Lightweight scalar-only runtime binding for product links with open style expressions
 /// (e.g. compiled-once components taking numeric `width`, `height`, or `border-radius` props)
 /// without linking the full CSS parser into `exact_core_product`.
 #[inline(never)]
-pub fn bind_scalar_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
-    if let Some(table) = alternatives::<{ crate::GUARD_CALLS }>(p, b, parse) {
+pub fn bind_scalar_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+    _: Option<Mounted<'_>>,
+) -> Option<Binding> {
+    if let Some(table) = alternatives::<GUARD_CALLS>(p, b, parse) {
         return Some(Box::new(table));
     }
     dynamic_style(p, b, parse, crate::rule_of(b, None)?.style()?, None)
@@ -314,7 +400,7 @@ fn dynamic_style(
     property: P,
     tracked: Option<(u16, bool)>,
 ) -> Option<Binding> {
-    let is_open = guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_none();
+    let is_open = guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_none();
     (is_open && property != P::LINE_HEIGHT && open_style_supported(property)).then(|| {
         Box::new(DynamicStyle {
             binding: *b,
@@ -327,12 +413,15 @@ fn dynamic_style(
 
 /// A branch may skip the last instruction. A short literal suffix may
 /// complete a unit begun in the variable part of a concatenation.
+/// An empty unit matches every text suffix. Only numeric results rule it out.
 pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
-    use exact_plan::{Opcode::*, SlotsId, StrId, TypeKind};
+    use exact_plan::{Opcode::*, SlotsId, Stdlib, StrId, TypeKind};
     let code = plan.code_at(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut possible = true;
     let mut fixed_suffix = false;
+    // A sizing keyword must end in -content. A unit can also occur inside a function.
+    let check_arms = matches!(unit, "" | "-content");
     while !reader.is_empty() {
         let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
             return true;
@@ -340,10 +429,19 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
         let arg = args[0] as u32;
         possible = match op {
             Return => return possible,
+            // Rule out the suffix both where an arm skips the next arm and at return.
+            JumpIfFalse if check_arms => true,
+            Jump if check_arms && !possible => true,
             Jump | JumpIfFalse | JumpIfNone | Map | Filter => return true,
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
             LoadDerive => plan.type_(plan.derives[arg as usize].ty).kind != TypeKind::Number,
+            Call => !matches!(
+                Stdlib::from_wire(arg as u8),
+                Option::Some(
+                    Stdlib::Floor | Stdlib::Ceil | Stdlib::Round | Stdlib::Min | Stdlib::Max
+                )
+            ),
             Concat => !fixed_suffix,
             DropLocal => possible,
             _ => true,
@@ -358,15 +456,43 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
                         && strip_unit(plan.str(row.value).trim(), unit).is_some()
                 })
         };
+        possible &= !(check_arms && fixed_suffix);
     }
     true
 }
 
 pub(crate) use exact_num::css_f64 as parse_css_number_open;
 
-fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
+pub(crate) fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
     let (number, unit) = token.split_at_checked(token.len().checked_sub(expected.len())?)?;
     unit.eq_ignore_ascii_case(expected).then_some(number)
+}
+
+/// The numbers of a computed `stroke-dasharray`, as many dashes as gaps, one space apart.
+/// `None` is a solid stroke: `none`, lengths that add up to 0, and a list that CSS refuses.
+#[cfg(any(not(exact_core_product), exact_vectors))]
+fn dashes(css: &str) -> Option<crate::paint::Dashes> {
+    // As many as the compiler takes in a literal.
+    const MAX: usize = 64;
+    let (mut list, mut count, mut period) = (String::new(), 0, 0f32);
+    for group in css.split(',') {
+        let mut words = group.split_ascii_whitespace().peekable();
+        // A comma stands between two numbers.
+        words.peek()?;
+        for word in words {
+            let number = strip_unit(word, "px").unwrap_or(word);
+            period += exact_num::css_f32(number).filter(|n| *n >= 0.)?;
+            list.extend([if count == 0 { "" } else { " " }, number]);
+            count += 1;
+        }
+    }
+    if period <= 0. || !period.is_finite() || count > MAX {
+        return None;
+    }
+    if count % 2 == 1 {
+        list = format!("{list} {list}");
+    }
+    Some(list.into())
 }
 
 /// A direct binding can name a scalar that row mounting resolves through the theme.
@@ -375,16 +501,18 @@ pub fn themed_line_height(p: &Plan, _: &BindingsRow, value: &Value) -> Option<De
     open_line_height(resolved.as_ref().unwrap_or(value))
 }
 
-/// Read live px and rem lengths, numeric and em factors, normal and inherited clears.
+/// Read live lengths and percentages, numeric factors, normal and inherited clears.
 /// The caller tries exact linked declarations before using this reader.
 pub fn open_line_height(value: &Value) -> Option<Declaration> {
     use Declaration::{Clear, Set};
-    fn factor(n: f64) -> Option<Declaration> {
+    let times = |n: f64, kind: fn(u32) -> StyleValue| {
         let value = n as f32;
-        (n >= 0. && value.is_finite()).then_some(Set(StyleValue::Factor(value.to_bits())))
-    }
+        (n >= 0. && value.is_finite()).then_some(Set(kind(value.to_bits())))
+    };
+    // The compiler reads `em` at the initial font size of 16 px, and that length must be finite.
+    let em = |n: f64| times(n, StyleValue::Em).filter(|_| (n as f32 * 16.).is_finite());
     if let Value::Number(n) = value {
-        return factor(*n);
+        return times(*n, StyleValue::Factor);
     }
     let word = value.as_str()?;
     // The kernel trims Unicode whitespace for keywords and pixels, CSS whitespace for rem.
@@ -392,15 +520,27 @@ pub fn open_line_height(value: &Value) -> Option<Declaration> {
     if css_wide(s, &[]) {
         return Some(Clear);
     }
+    #[cfg(exact_font_leading)]
+    if let Some(i) = exact_schema::metrics::font_leading(s) {
+        return Some(Set(StyleValue::Keyword(u16::from(i))));
+    }
     if s.eq_ignore_ascii_case("normal") {
         return Some(Set(StyleValue::Auto));
     }
     let css = legacy::trim(word);
+    if let Some((name, room)) = css.split_once('(') {
+        let px = parse_pixel_length_open(legacy::trim(room.strip_suffix(')')?))?;
+        let gap = name.eq_ignore_ascii_case("-exact-gap");
+        return literal::line_gap(px).filter(|_| gap).map(Set);
+    }
     if let Some(number) = strip_unit(css, "rem") {
         return literal::rem_line_height(number).map(Set);
     }
     if let Some(number) = strip_unit(css, "em") {
-        return factor(parse_css_number_open(number)?);
+        return em(parse_css_number_open(number)?);
+    }
+    if let Some(number) = css.strip_suffix('%') {
+        return em(parse_css_number_open(number)? / 100.);
     }
     let px = parse_css_number_open(strip_unit(s, "px")?)? as f32;
     literal::pixel_line_height(px).map(Set)
@@ -445,12 +585,31 @@ pub(crate) fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 
 }
 
 /// Read one px term between the exact delimiters linked for this declaration.
-pub fn math_px(value: &Value, prefix: &str, suffix: &str, subtract: bool) -> Option<[u8; 8]> {
+pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     let word = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
     let px = parse_css_number_open(word)?;
-    let offset = if subtract { -px } else { px };
     // Both spellings of zero must compare equal in the retained style.
-    Some((offset + 0.).to_le_bytes())
+    Some((px + 0.).to_le_bytes())
+}
+
+/// Read two live numbers of one sum as one amount. `terms` has the sum in source order: a written
+/// value (`false`) or the sign of the next live number (`true`).
+pub fn math_px_sum(
+    value: &Value,
+    prefix: &str,
+    between: &str,
+    suffix: &str,
+    terms: &[(f64, bool)],
+) -> Option<[u8; 8]> {
+    let words = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let (first, second) = words.split_once(between)?;
+    let mut numbers = [first, second].into_iter().map(parse_css_number_open);
+    let mut px = 0.;
+    for &(term, live) in terms {
+        px += if live { term * numbers.next()?? } else { term };
+    }
+    // An infinite sum stays so: the calculation around it can still bring it into range.
+    Some((px + 0.).to_le_bytes())
 }
 
 // Keep the kernel and the wide-colour machinery out of generated products.
@@ -481,9 +640,28 @@ fn open_colour(s: &str) -> Option<StyleValue> {
     halves.next().is_none().then_some(pair)
 }
 
+/// A CSS colour in sRGB, or a `light-dark()` pair of them, as its light and dark values.
+pub fn colour_text(text: &str) -> Option<[u32; 2]> {
+    colour_pair(open_colour(text.trim())?)
+}
+
 /// Read an open style or paint binding with all supported scalar forms.
 pub fn parse_scalar_open(p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_scalar_open_with::<true>(p, b, value)
+    parse_scalar_open_with_numbers::<true>(p, b, value)
+}
+
+/// An open binding can receive a token name that has no generated guard.
+pub fn parse_scalar_open_with_numbers<const SRGB: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+) -> Option<Declaration> {
+    let number = value
+        .as_str()
+        .filter(|_| crate::theme::takes_number(b.id))
+        .and_then(|s| crate::theme::fixed_number(p, s))
+        .map(Value::Number);
+    parse_scalar_open_with::<SRGB>(p, b, number.as_ref().unwrap_or(value))
 }
 
 /// Generated products link the sRGB reader only for an open colour binding.
@@ -495,7 +673,7 @@ pub fn parse_scalar_open_with<const SRGB: bool>(
     parse_scalar(p, b, value, SRGB.then_some(open_colour))
 }
 
-fn literal_colour(p: &Plan, raw: &str) -> Option<StyleValue> {
+pub(crate) fn literal_colour(p: &Plan, raw: &str) -> Option<StyleValue> {
     let resolved = crate::theme::colour(p, raw).unwrap_or(raw);
     literal::value_in(P::COLOR, literal::Literal::Str(resolved), None)
 }
@@ -517,8 +695,19 @@ fn css_wide(raw: &str, also: &[&str]) -> bool {
             .any(|kw| raw.eq_ignore_ascii_case(kw))
 }
 
+/// An authored reset inherits the face. A family supplied by lowering uses its literal keyword.
+pub fn family_keyword(b: &BindingsRow, raw: &str) -> Option<StyleValue> {
+    if b.written {
+        return css_wide(raw.trim(), &[]).then_some(StyleValue::Auto);
+    }
+    literal::value_in(P::FONT_FAMILY, literal::Literal::Str(raw), None)
+}
+
 /// Leave functions such as `light-dark(…)` intact when splitting shadow layers and tokens.
-fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator<Item = &'a str> {
+pub(crate) fn split_top<'a>(
+    raw: &'a str,
+    sep: impl Fn(char) -> bool + 'a,
+) -> impl Iterator<Item = &'a str> {
     let mut depth = 0usize;
     raw.split(move |c| {
         match c {
@@ -530,10 +719,13 @@ fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator
     })
 }
 
-/// As in the kernel, each layer needs a colour and two to four consecutive lengths.
-fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
+/// A glyph shadow can use the current ink and has neither spread nor an inset.
+fn parse_shadows_open(
+    raw: &str,
+    text: bool,
+    read: impl Fn(&str) -> Option<StyleValue>,
+) -> Option<Declaration> {
     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
-    let raw = raw.trim();
     if css_wide(raw, &["none"]) {
         return Some(Declaration::EmptyShadow);
     }
@@ -551,10 +743,12 @@ fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
                 continue;
             }
             closed = n != 0;
-            if token.eq_ignore_ascii_case("inset") && !inset {
+            if !text && token.eq_ignore_ascii_case("inset") && !inset {
                 inset = true;
+            } else if text && colour.is_none() && token.eq_ignore_ascii_case("currentcolor") {
+                colour = Some(ShadowColour::Current);
             } else if colour.is_none() {
-                colour = Some(match literal_colour(plan, token)? {
+                colour = Some(match read(token)? {
                     StyleValue::Color(c) => ShadowColour::Fixed(c),
                     StyleValue::ColorPair(p) => ShadowColour::Pair(p),
                     _ => return None,
@@ -566,15 +760,26 @@ fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
         if n < 2 || lengths[2] < 0. || layers.len() == 8 {
             return None;
         }
+        if text {
+            if n > 3 || !layers.is_empty() {
+                return None;
+            }
+            lengths[2] *= 0.5;
+            colour.get_or_insert(ShadowColour::Current);
+        }
         layers.push(ShadowLayer {
             colour: colour?,
             geometry: lengths.map(f32::to_bits),
             inset,
+            drop: text,
         });
     }
-    Some(Declaration::Shadows(ShadowList::new(
-        layers.into_boxed_slice(),
-    )))
+    let build = if text {
+        ShadowList::text
+    } else {
+        ShadowList::new
+    };
+    Some(Declaration::Shadows(build(layers.into_boxed_slice())))
 }
 
 fn parse_scalar(
@@ -591,6 +796,8 @@ fn parse_scalar(
     let css = || value.as_str().map(legacy::trim);
     let srgb = |s: &str| parse_colour?(crate::theme::colour(p, s).unwrap_or(s));
     let pair = |s: &str| colour_pair(literal_colour(p, s)?);
+    // A choice the generator took for closed can reach a reader linked without sRGB.
+    let shade = |s: &str| srgb(s).or_else(|| literal_colour(p, s));
     if let Some(id) = StyleId::from_bit(u32::from(b.id)) {
         if id == StyleId::PlaceholderColor {
             let raw = text()?;
@@ -621,6 +828,14 @@ fn parse_scalar(
                     };
                     return paint(PaintOp::vector_metric(i, n.to_bits()));
                 }
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                F::StrokeDasharray => {
+                    let list = match value {
+                        Value::Number(n) => dashes(&format!("{}", exact_num::Shortest(*n))),
+                        _ => dashes(value.as_str()?),
+                    };
+                    return Some(list.map_or(Clear, Declaration::Dashes));
+                }
                 F::ZIndex => {
                     let index = match value {
                         Value::Number(n) if f64::from(*n as i32) == *n => Some(*n as i32),
@@ -639,7 +854,13 @@ fn parse_scalar(
                 F::Opacity => return paint(PaintOp::opacity(opacity()?)),
                 F::PressOpacity => return paint(PaintOp::press_opacity(opacity()?)),
                 F::PressOpacityTo => return paint(PaintOp::press_opacity_to(opacity()?)),
-                F::Scale => return paint(PaintOp::scale(number(text())?.to_bits())),
+                F::Scale => {
+                    let pair = match value {
+                        Value::Number(_) => [number(None)?; 2],
+                        _ => exact_schema::scale::parse(text()?)?,
+                    };
+                    return paint(PaintOp::scale(pair.map(f32::to_bits)));
+                }
                 F::PressScale => return paint(PaintOp::press_scale(number(text())?.to_bits())),
                 F::Translate | F::TranslatePercent | F::TranslateZ => {
                     let raw = css()?;
@@ -653,7 +874,9 @@ fn parse_scalar(
                         _ => PaintOp::translate_z(z.to_bits()),
                     });
                 }
-                F::Shadows => return parse_shadows_open(p, value.as_str()?),
+                F::Shadows => {
+                    return parse_shadows_open(text()?, b.is_style(StyleId::TextShadow), shade)
+                }
                 F::ColorScheme => {
                     let raw = text()?;
                     if css_wide(raw, &["normal"]) {
@@ -663,6 +886,17 @@ fn parse_scalar(
                         .into_iter()
                         .find(|s| raw.eq_ignore_ascii_case(s.name()))?;
                     return paint(PaintOp::color_scheme(scheme as u32));
+                }
+                #[cfg(any(not(exact_core_product), exact_host_appkit, feature = "windows-cursor"))]
+                F::Cursor => {
+                    let raw = text()?;
+                    if css_wide(raw, &["initial"]) {
+                        return Some(Clear);
+                    }
+                    let cursor = exact_schema::Cursor::ALL
+                        .into_iter()
+                        .find(|c| raw.eq_ignore_ascii_case(c.name()))?;
+                    return paint(PaintOp::cursor(cursor as u32));
                 }
                 F::ScrollEdgeEffect | F::ScrollEdgeHidden => {
                     let raw = text()?;
@@ -695,12 +929,18 @@ fn parse_scalar(
                         return Some(Clear);
                     }
                     let current = raw.eq_ignore_ascii_case("currentcolor");
+                    let rgb = || colour_pair(srgb(raw)?);
                     let vector = || match raw {
                         _ if current => Some(VectorColor::Current),
                         s if s.eq_ignore_ascii_case("none") => Some(VectorColor::None),
+                        // An open background must not change which SVG colours AppKit accepts.
+                        #[cfg(any(
+                            not(exact_core_product),
+                            all(exact_android_canvas, exact_vectors)
+                        ))]
+                        _ if parse_colour.is_some() => rgb().map(VectorColor::Pair),
                         _ => pair(raw).map(VectorColor::Pair),
                     };
-                    let rgb = || colour_pair(srgb(raw)?);
                     let auto = raw.eq_ignore_ascii_case("auto");
                     return paint(match field {
                         F::Background => PaintOp::background(rgb()?),
@@ -708,11 +948,11 @@ fn parse_scalar(
                         F::Border(i) => PaintOp::border(i, rgb()?),
                         F::AccentColor if auto => PaintOp::accent_color(ScopeColor::Auto),
                         F::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair(raw)?)),
-                        F::GlassTint => PaintOp::glass_tint(pair(raw)?),
+                        F::GlassTint => PaintOp::glass_tint(rgb().or_else(|| pair(raw))?),
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
-                        F::CaretColor => PaintOp::caret_color(Some(pair(raw)?)),
+                        F::CaretColor => PaintOp::caret_color(Some(rgb()?)),
                         F::Fill => PaintOp::fill(vector()?),
                         F::Stroke => PaintOp::stroke(vector()?),
                         _ => unreachable!(),
@@ -736,8 +976,8 @@ fn parse_scalar(
             return None;
         }
         let percent = parse_css_number_open(number)?;
-        let signed = property.margin_side().is_some()
-            || matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
+        let signed =
+            property.margin_side().is_some() || property.offset() || property.underline_offset();
         if percent < 0. && !signed {
             return None;
         }
@@ -746,12 +986,14 @@ fn parse_scalar(
             .contains(&points)
             .then_some(Set(StyleValue::Percent(points as i32)));
     }
-    if property == P::COLOR {
+    if matches!(property, P::COLOR | P::TEXT_DECORATION_COLOR) {
         let raw = text()?;
         return Some(if css_wide(raw, &["currentcolor"]) {
             Clear
-        } else {
+        } else if property == P::COLOR {
             Set(srgb(raw)?)
+        } else {
+            Set(StyleValue::ColorPair(colour_pair(srgb(raw)?)?))
         });
     }
     if property == P::FONT_FAMILY {
@@ -760,10 +1002,13 @@ fn parse_scalar(
                 .then_some(n as u16)
         } else {
             let raw = value.as_str()?;
+            if let Some(face) = family_keyword(b, raw) {
+                return Some(Set(face));
+            }
             if css_wide(raw.trim(), &["initial", "revert", "revert-layer"]) {
                 return Some(Clear);
             }
-            crate::theme::font_family_stack(p, crate::theme::family(p, raw).unwrap_or(raw))
+            crate::theme::family(p, raw).or_else(|| crate::theme::font_family_stack(p, raw))
         };
         if let Some(i) = index {
             return Some(Set(StyleValue::Keyword(i)));
@@ -774,20 +1019,19 @@ fn parse_scalar(
 
 /// A changed border, gesture-target height or SVG dimension can leave the frame unchanged. Its
 /// selected scalar also belongs to the immutable host row used to decide whether to
-/// publish side rows.
-pub fn bind_painted_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
+/// publish side rows. Admission binds every width and height of the plan without a node, and
+/// must not search the plan for each.
+pub fn bind_painted_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+    at: Option<Mounted<'_>>,
+) -> Option<Binding> {
     let property = crate::rule_of(b, None)?.style()?;
-    let is_border =
-        property.border_width_side().is_some() || property.border_style_side().is_some();
-    let is_gesture_height = property == P::HEIGHT
-        && p.bindings
-            .iter()
-            .any(|x| x.is_prop(crate::vocab::PropId::Dataset));
-    let dimension = is_gesture_height || crate::native_tables::rectangle_dimension(p, b);
-    let tracked = (is_border || dimension).then_some((b.id, dimension));
-    if let Some(table) = alternatives::<
-        { crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY },
-    >(p, b, parse)
+    let dimension = at.is_some_and(|at| crate::native_tables::tracks_dimension(p, b, at));
+    let tracked = (property.paints_edge() || dimension).then_some((b.id, dimension));
+    if let Some(table) =
+        alternatives::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, b, parse)
     {
         return Some(match tracked {
             Some((id, height)) => Box::new(BorderBinding(id, height, table)),
@@ -812,51 +1056,62 @@ fn choice_scalar(d: &Declaration, height: bool) -> Result<u32, CoreFault> {
     }
 }
 
-struct DynamicStyle {
+struct DynamicStyle<F> {
     binding: BindingsRow,
-    parse: StyleLink,
+    parse: F,
     open_height: Option<StyleLink>,
     tracked: Option<(u16, bool)>,
 }
 
-impl BoundStyle for DynamicStyle {
-    fn publish(
-        &self,
-        plan: &Plan,
-        _: Option<&crate::paint::PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: crate::support::Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
+impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for DynamicStyle<F> {
+    fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
         let d = if matches!(value, Value::Option(None)) {
             Declaration::Clear
         } else {
-            (self.parse)(plan, &self.binding, value)
+            (self.parse)(write.plan, &self.binding, value)
                 .or_else(|| {
                     let read = self.open_height?;
-                    read(plan, &self.binding, value).or_else(|| {
+                    read(write.plan, &self.binding, value).or_else(|| {
                         let word = literal::Literal::Str(value.as_str()?);
-                        turn.baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
+                        write
+                            .turn
+                            .baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
                             .map(Declaration::Set)
                     })
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
+        // A host links the room between lines for a plan that names it. A word that the plan
+        // cannot foresee, such as one from a server, gives none.
+        let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
+            && !crate::gaps_lines(write.plan)(self.binding);
+        #[cfg(exact_font_leading)]
+        let unforeseen = unforeseen
+            || matches!(d, Declaration::Set(StyleValue::Keyword(_)))
+                && self.open_height.is_some()
+                && !crate::requests_leading(write.plan)(self.binding);
+        if self.open_height.is_some()
+            && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
+        {
+            return Err(CoreFault::MalformedStyle);
+        }
         if let Some((id, height)) = self.tracked {
             let scalar = choice_scalar(&d, height)?;
-            d.publish(turn, site, field, journal, view)?;
-            return turn.set_style_choice(site, id, scalar);
+            d.publish(&mut write)?;
+            return write.turn.set_style_choice(write.site, id, scalar);
         }
-        d.publish(turn, site, field, journal, view)
+        d.publish(&mut write)
     }
 }
 
 /// The product selected a bound physical edge by its schema ordinal.
 #[inline(never)]
-pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
+pub fn bind_border(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+    _: Option<Mounted<'_>>,
+) -> Option<Binding> {
     Some(Box::new(BorderBinding(
         b.id,
         false,
@@ -865,11 +1120,16 @@ pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Bindin
 }
 
 #[inline(never)]
-pub fn bind_guarded_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
+pub fn bind_guarded_border(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+    _: Option<Mounted<'_>>,
+) -> Option<Binding> {
     Some(Box::new(BorderBinding(
         b.id,
         false,
-        alternatives::<{ crate::GUARD_CALLS }>(p, b, parse)?,
+        alternatives::<GUARD_CALLS>(p, b, parse)?,
     )))
 }
 
@@ -882,88 +1142,131 @@ impl Alternatives {
             Value::Number(n) => self.numbers.get(&n.to_bits()),
             v => v.as_str().and_then(|s| self.strings.get(s)),
         }
-        .ok_or(CoreFault::InvalidPlan)
+        .ok_or(CoreFault::MalformedStyle)
     }
 }
 
 impl BoundStyle for BorderBinding {
-    fn publish(
-        &self,
-        _: &Plan,
-        _: Option<&crate::paint::PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: crate::support::Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
+    fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
         let d = self.2.get(value)?;
         let scalar = choice_scalar(d, self.1)?;
-        d.publish(turn, site, field, journal, view)?;
-        turn.set_style_choice(site, self.0, scalar)
+        d.publish(&mut write)?;
+        write.turn.set_style_choice(write.site, self.0, scalar)
     }
 }
 
 impl BoundStyle for Alternatives {
-    fn publish(
-        &self,
-        _: &Plan,
-        _: Option<&crate::paint::PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: crate::support::Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
-        self.get(value)?.publish(turn, site, field, journal, view)
+    fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        self.get(value)?.publish(&mut write)
     }
 }
 
 impl Declaration {
-    fn publish(
-        &self,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: crate::support::Field,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
-        let crate::support::Field::Style(property, written) = field else {
+    pub fn invalid_value(property: &str, value: &Value) -> Self {
+        let mut shown = String::new();
+        exact_plan::value::untyped_json(value, &mut shown);
+        Self::Invalid(format!("invalid {property} value {shown}; unset"))
+    }
+
+    /// A product links this fallback only for properties that require a nonnegative length.
+    /// A missing reader for another unit or calculation must still refuse the turn.
+    pub fn negative_length(property: &str, value: &Value) -> Option<Self> {
+        let n = match value {
+            Value::Number(n) => *n,
+            _ => {
+                let raw = legacy::trim(value.as_str()?);
+                let number = strip_unit(raw, "rem").or_else(|| strip_unit(raw, "px"))?;
+                parse_css_number_open(number)?
+            }
+        };
+        (n.is_finite() && n < 0.).then(|| Self::invalid_value(property, value))
+    }
+
+    /// The declaration as each mode has it. What a host can draw or must link depends on all
+    /// of them, so a check reads a declaration through this.
+    #[inline]
+    pub fn in_modes(&self) -> &[Declaration] {
+        #[cfg(exact_theme_modes)]
+        if let Self::Moded(moded) = self {
+            return &moded.values;
+        }
+        core::slice::from_ref(self)
+    }
+
+    /// Box values an open binding can parse. Precomputed choices exclude
+    /// letter spacing and add display and horizontal overflow.
+    pub fn supports_box_value(p: P) -> bool {
+        p.font_relative_length()
+            || p.border_style_side().is_some()
+            || p.border_width_side().is_some()
+            || matches!(
+                p,
+                P::SHRINK
+                    | P::FLEX_GROW
+                    | P::BOX_SIZING
+                    | P::APPEARANCE
+                    | P::FLEX_DIRECTION
+                    | P::WRAP
+                    | P::ALIGN
+                    | P::ALIGN_SELF
+                    | P::JUSTIFY_ITEMS
+                    | P::ALIGN_CONTENT
+                    | P::JUSTIFY
+                    | P::POSITION
+                    | P::WHITE_SPACE
+                    | P::TEXT_OVERFLOW
+                    | P::TEXT_DECORATION
+                    | P::TEXT_TRANSFORM
+                    | P::OPACITY
+                    | P::ORDER
+            )
+    }
+
+    fn publish(&self, write: &mut StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        let Field::Style(property, written) = write.field else {
             return Err(CoreFault::InvalidPlan);
         };
         let operand = match self {
             Declaration::Set(v) => Some(StyleOperand::binding(*v, written)),
             Declaration::Clear => None,
             Declaration::Invalid(detail) => {
-                journal.push(format!("view {view}: {detail}"));
+                write.journal.push(format!("view {}: {detail}", write.view));
                 None
             }
             _ => return Err(CoreFault::InvalidPlan),
         };
-        turn.set_style_value(site, property, operand)
+        write.turn.set_style_value(write.site, property, operand)
+    }
+}
+
+impl Alternatives {
+    fn insert(&mut self, v: Value, d: Declaration) -> Option<()> {
+        match v {
+            Value::Option(None) => self.none.replace(d),
+            Value::Number(n) => self.numbers.insert(n.to_bits(), d),
+            s => self.strings.insert(s.as_str()?.to_owned(), d),
+        };
+        Some(())
     }
 }
 
 pub(crate) fn alternatives<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
-    parse: StyleLink,
+    parse: impl Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
 ) -> Option<Alternatives> {
     let mut out = Alternatives::default();
     guarded_values::<SELECT>(p, b, |v: Value| {
         let d = parse(p, b, &v)?;
-        // A repeated tree may allocate intervening view identities.
-        if matches!(d, Declaration::Invalid(_)) && !p.regions.is_empty() {
+        // Direct line heights retain their view number. The region check
+        // separately refuses invalid alternatives in a row.
+        if matches!(d, Declaration::Invalid(_))
+            && !p.regions.is_empty()
+            && !b.is_style(crate::vocab::StyleId::LineHeight)
+        {
             return None;
         }
-        match v {
-            Value::Option(None) => out.none.replace(d),
-            Value::Number(n) => out.numbers.insert(n.to_bits(), d),
-            s => out.strings.insert(s.as_str()?.to_owned(), d),
-        };
-        Some(())
+        out.insert(v, d)
     })?;
     Some(out)
 }
@@ -971,9 +1274,9 @@ pub(crate) fn alternatives<const SELECT: u32>(
 /// Whether a closed alternative of a computed style binding is a named text style: what
 /// the generated links ask of each binding, and no product does.
 pub(crate) fn names_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
-    alternatives::<{ crate::GUARD_CALLS }>(p, b, parse).is_some_and(|a| {
+    alternatives::<GUARD_CALLS>(p, b, parse).is_some_and(|a| {
         let mut all = a.numbers.values().chain(a.strings.values());
-        all.any(|d| matches!(d, Declaration::Set(v) if v.named_font().is_some()))
+        all.any(|d| matches!(d, Declaration::Set(v) if v.is_text_style()))
     })
 }
 
@@ -987,7 +1290,7 @@ pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, 
 pub fn guarded_forms<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
-    parse: StyleLink,
+    parse: impl Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
 ) -> Option<Vec<(Value, Declaration)>> {
     let a = alternatives::<SELECT>(p, b, parse)?;
     let numbers = a
@@ -1006,14 +1309,11 @@ pub fn guarded_forms<const SELECT: u32>(
 /// alternative of a computed one. `None` where a binding's domain is open, so that any
 /// keyword may arrive and a product links every solver. A measured leaf's display names
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
-pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
-    let mut forms = alloc::collections::BTreeSet::new();
-    each_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY }>(
-        p,
-        |word| {
-            forms.insert(word.to_owned());
-        },
-    )?;
+pub fn display_forms(p: &Plan) -> Option<BTreeSet<String>> {
+    let mut forms = BTreeSet::new();
+    each_display::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, |word| {
+        forms.insert(word.to_owned());
+    })?;
     Some(forms)
 }
 
@@ -1023,16 +1323,19 @@ pub fn solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     (flex || crate::lists::uses_window(p), grid)
 }
 
+pub(super) fn has_table(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| crate::sites::table_part(p, &n).is_some())
+}
+
 pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
     let known = each_display::<SELECT>(p, |word| match word {
         "grid" => grid = true,
         _ => flex |= flexes(word),
     });
-    grid |= p
-        .nodes
-        .iter()
-        .any(|n| crate::sites::table_part(p, &n).is_some());
+    grid |= has_table(p);
     if known.is_some() {
         (flex, grid)
     } else {
@@ -1047,7 +1350,7 @@ pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
 pub fn flex_columns(p: &Plan) -> bool {
     let row = |v: &Value| matches!(v.as_str(), Some("row" | "row-reverse"));
     let direction = crate::vocab::StyleId::FlexDirection as u16;
-    let kind = exact_plan::BindingKind::Style;
+    let kind = BindingKind::Style;
     crate::lists::uses_window(p)
         || p.nodes.iter().any(|node| {
             let mut bindings = node_bindings(p, &node);
@@ -1064,14 +1367,8 @@ fn flexes(word: &str) -> bool {
 }
 
 /// [`node_display`] as the product generator reads it, with every guard's calls.
-fn guarded_display(
-    p: &Plan,
-    node: &exact_plan::NodesRow,
-    word: &mut impl FnMut(&str),
-) -> Option<()> {
-    node_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY }>(
-        p, node, word,
-    )
+fn guarded_display(p: &Plan, node: &NodesRow, word: &mut impl FnMut(&str)) -> Option<()> {
+    node_display::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, node, word)
 }
 
 fn each_display<const SELECT: u32>(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
@@ -1082,12 +1379,18 @@ fn each_display<const SELECT: u32>(p: &Plan, mut word: impl FnMut(&str)) -> Opti
 /// leaf has none.
 fn node_display<const SELECT: u32>(
     p: &Plan,
-    node: &exact_plan::NodesRow,
+    node: &NodesRow,
     word: &mut impl FnMut(&str),
 ) -> Option<()> {
     let display = crate::vocab::StyleId::Display as u16;
     for b in node_bindings(p, node) {
-        if b.kind != exact_plan::BindingKind::Style || b.id != display {
+        // The empty detail starts hidden. Opening the split reveals a flex column.
+        if b.is_prop(crate::vocab::PropId::NavigationSplit)
+            && b.direct_text(p) == Some("placeholder")
+        {
+            word("flex");
+        }
+        if b.kind != BindingKind::Style || b.id != display {
             continue;
         }
         if crate::sites::selected_layout_kind::<false, 0>(p, node).is_some_and(|kind| {
@@ -1095,13 +1398,13 @@ fn node_display<const SELECT: u32>(
                 || kind.is_form_control()
                 || matches!(
                     kind,
-                    exact_core::layout_seam::LayoutKind::Button
-                        | exact_core::layout_seam::LayoutKind::Progress
-                        | exact_core::layout_seam::LayoutKind::ProgressBar
-                        | exact_core::layout_seam::LayoutKind::Image
-                        | exact_core::layout_seam::LayoutKind::Svg
-                        | exact_core::layout_seam::LayoutKind::Video
-                        | exact_core::layout_seam::LayoutKind::NativeView
+                    LayoutKind::Button
+                        | LayoutKind::Progress
+                        | LayoutKind::ProgressBar
+                        | LayoutKind::Image
+                        | LayoutKind::Svg
+                        | LayoutKind::Video
+                        | LayoutKind::NativeView
                 )
         }) {
             continue;
@@ -1130,30 +1433,4 @@ pub(crate) fn scalar_value(p: &Plan, expr: exact_plan::Code) -> Option<Value> {
         crate::code::Value::Bool(v) => Value::Bool(v),
         crate::code::Value::Str(s) => Value::str(p.str(s)),
     })
-}
-
-#[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
-    use crate::vocab::{NodeType, PropId};
-    let mut ancestors = Vec::new();
-    let parent = p.layout_parents();
-    for (i, node) in p.nodes.iter().enumerate() {
-        let control = node.node_type == NodeType::Control as u8
-            || node.node_type == NodeType::TextInput as u8
-            || (node.node_type == NodeType::Pressable as u8
-                && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Href)));
-        if control {
-            if ancestors.is_empty() {
-                ancestors.resize(p.nodes.len(), false);
-            }
-            let mut at = Some(exact_plan::NodesId(i as u32));
-            while let Some(id) = at {
-                if core::mem::replace(&mut ancestors[id.0 as usize], true) {
-                    break;
-                }
-                at = parent(&p.node(id));
-            }
-        }
-    }
-    ancestors
 }

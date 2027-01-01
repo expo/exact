@@ -11,8 +11,14 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+/// Whether a page has no script but the listener for Back after a reload.
 fn zero_script(html: &str) -> bool {
-    !html.contains("<script")
+    let listener = concat!(
+        "<script>",
+        include_str!("../src/back-reload.js"),
+        "</script>"
+    );
+    !html.replace(listener, "").contains("<script")
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -413,10 +419,10 @@ fn static_route_reasons_cover_every_proof_stop() {
             "link_command",
             command_src,
             ExpectedReason {
-                kind: "link_effect",
+                kind: "link_action",
                 field: "target",
-                name: "/",
-                extra: Some(("effect", "command")),
+                name: "/b",
+                extra: None,
                 line: None,
                 column: None,
             },
@@ -425,10 +431,10 @@ fn static_route_reasons_cover_every_proof_stop() {
             "effect",
             effect_src,
             ExpectedReason {
-                kind: "link_slot_write",
-                field: "slot",
-                name: "value",
-                extra: Some(("target", "/")),
+                kind: "link_action",
+                field: "target",
+                name: "/b",
+                extra: None,
                 line: None,
                 column: None,
             },
@@ -691,4 +697,16 @@ fn url_input_reasons_name_known_fields_and_preserve_merged_fallback() {
         .unwrap();
     }
     assert_eq!(accepted, 6);
+}
+
+#[test]
+fn only_links_in_the_current_tab_need_the_redirect_action() {
+    let source = template("", "", "", "", "", "", "").replace("go(nav, url)", r#"go(nav, "/b")"#);
+    for (target, native) in [("_blank", true), ("_SELF", false)] {
+        let source = source.replace("link href", &format!(r#"link target="{target}" href"#));
+        let (_dir, out, built) = build_source(&source);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let home = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert_eq!(zero_script(&home), native, "{target}");
+    }
 }

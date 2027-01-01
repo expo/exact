@@ -79,6 +79,9 @@ extension ExactMacAppDelegate {
     require(scriptAppScroll(host, tall.nodeId, 0) && scriptAppScrollSettle(host, tall.nodeId))
     wait("scroll away from authored top") { tallClip.scrollPosition.y == 0 && coversTallClip() }
     require(pane.bounds.origin == CGPoint(x: 25, y: 40))
+    let chart = (view("chart") as! SceneScrollView).contentView
+    require(chart.scrollPosition.x == 400, "chart opened at \(chart.scrollPosition)")
+    chart.scrollToPosition(CGPoint(x: 150, y: 0))
     pane.scrollToPosition(CGPoint(x: 120, y: 160))
     press("across")
     wait("left zero, got \(pane.scrollPosition)") { pane.scrollPosition == CGPoint(x: 0, y: 160) }
@@ -87,15 +90,48 @@ extension ExactMacAppDelegate {
     wait("clamped top, got \(pane.scrollPosition)") {
       pane.scrollPosition == CGPoint(x: 120, y: 430)
     }
+    let beforeFlash = pane.scrollPosition
+    press("expand")
+    wait("expanded answer") { pane.scrollRange.maxY >= 520 }
+    require(pane.scrollPosition == beforeFlash)
     require(text("events") == "1:1:8640")
+    // Two rows of three are taller than the estimate, and the last fifty are shorter. A near row is
+    // reached by an animation.
+    let uneven = view("uneven") as! SceneScrollView
+    for row in [5, 60, 63, 185, 175, 60, 57] {
+      press("to-\(row)")
+      var (last, still) = (CGFloat.nan, 0)
+      wait("the reveal of row \(row) ended \(text("landed") ?? "-")") {
+        let now = uneven.contentView.scrollPosition.y
+        (last, still) = (now, now == last ? still + 1 : 0)
+        return still >= 8 && text("landed") == "arrived"
+      }
+      let shown = uneven.contentView.documentVisibleRect.minY
+      let top = view("uneven-\(row)").map { $0.convert($0.bounds, to: uneven.flippedDoc).minY }
+      require(top.map { abs($0 - shown) <= 0.5 } == true, "row \(row) at \(top as Any), \(shown)")
+    }
     let late = view("late") as! SceneScrollView
     require(late.contentView.scrollRange.height == 0)
     let sleeping = view("sleeping") as! SceneScrollView
     host.flushMacScrollReports()
     require(host.snapshot?.inert(sleeping.nodeId) == true)
     require(
-      sleeping.contentView.scrollPosition.y == 0 && sleeping.contentView.scrollRange.height == 8640)
-    if expectsWorker { require(text("item-50") == "Item 50" && view("item-0") == nil) }
+      sleeping.contentView.scrollPosition.y == 4500
+        && sleeping.contentView.scrollRange.height == 8640,
+      "inert opening at \(sleeping.contentView.scrollPosition)")
+    require(host.deferredWrites[sleeping] != nil)
+    if expectsWorker {
+      require(text("item-50") == "Item 50" && view("item-0") == nil)
+      band(50, in: sleeping, title: "Item")
+    }
+    let beforeWake = host.scrollReports.postedCount
+    press("toggle")
+    wait("wake at the same offset") { host.snapshot?.inert(sleeping.nodeId) == false }
+    host.flushMacScrollReports()
+    require(host.scrollReports.postedCount == beforeWake + 1, "unchanged activation feedback")
+    band(50, in: sleeping, title: "Item")
+    press("toggle")
+    wait("inert again") { host.snapshot?.inert(sleeping.nodeId) == true }
     let beforeActivation = host.scrollReports.postedCount
     press("activate")
     wait("activation") { host.snapshot?.inert(sleeping.nodeId) == false }
@@ -119,6 +155,7 @@ extension ExactMacAppDelegate {
     wait("external request") { text("request") == "4500" }
     host.flushMacScrollReports()
     require(text("events") == events)
+    require(clip.scrollPosition.y == 0, "a retained inert list moved before activation")
     press("resume")
     wait("ancestor active") { host.snapshot?.inert(list.nodeId) == false }
     require(view("rows") === list)
@@ -141,6 +178,7 @@ extension ExactMacAppDelegate {
     press("append")
     wait("append") { text("count") == "110" && clip.scrollRange.height == 9540 }
     require(clip.scrollPosition.y == 900)
+    require(chart.scrollPosition.x == 150, "a new count moved the chart to \(chart.scrollPosition)")
     require(scriptAppScroll(host, list.nodeId, 990))
     press("start")
     wait("request during drag") { text("request") == "0" }

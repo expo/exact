@@ -149,11 +149,7 @@ fn simple_breadth(word: &str) -> Option<Breadth> {
         w if w.ends_with("px") => Breadth::Px(number(w.strip_suffix("px")?)?),
         w if w.ends_with('%') => {
             let percent = number(w.strip_suffix('%')?)?;
-            let units = (f64::from(percent) * 100.).round();
-            if units > f64::from(i32::MAX) || (units / 100.) as f32 != percent {
-                return None;
-            }
-            Breadth::Percent(units as i32)
+            Breadth::Percent(exact_num::roundtrip_basis_points(percent)?)
         }
         _ => return None,
     })
@@ -162,6 +158,9 @@ fn simple_breadth(word: &str) -> Option<Breadth> {
 #[test]
 fn grid_tracks_refuse_math_outside_two_length_min() {
     for word in [
+        "calc(1rem + 2px)",
+        "min(50%, 1rem + 2px)",
+        "min(40px + 10%, 5rem)",
         "min(100%, 140px, 5rem)",
         "min(100%, max(25%, 140px))",
         "calc(min(100%, 140px) + 1px)",
@@ -170,13 +169,21 @@ fn grid_tracks_refuse_math_outside_two_length_min() {
     ] {
         let template = GridTracks::parse(word).unwrap();
         assert!(recipe(&template).is_none(), "{word}");
+        let source = format!(
+            "component App\n  view\n    box display=\"grid\" grid-template-columns=\"{word}\"\n"
+        );
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "lower-attr-value",
+            "{word}"
+        );
     }
 }
 
 pub const LINK: super::GridLink = super::GridLink {
     guard_in_scope: Some(super::grid_guard_in_scope::<true>),
     configure: |p, d| configure_with(p, d, install),
-    columns: |p, b| super::grid_column_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
+    tracks: |p, b| super::grid_track_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
 };
 
 pub const TERMINAL_LINK: super::GridLink = super::GridLink {
@@ -192,19 +199,16 @@ fn configure_with(
         std::collections::BTreeMap<u32, Vec<Track>>,
     ) -> Result<Box<dyn LayoutDriver>, String>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
-    let mut rows = std::collections::BTreeMap::new();
-    for b in plan.bindings.iter().filter(|b| {
-        b.kind == exact_plan::BindingKind::Style
-            && b.id == exact_kernel_style::StyleId::GridTemplateColumns as u16
-    }) {
+    let mut templates = std::collections::BTreeMap::new();
+    for b in plan.bindings.iter() {
         for (id, word) in super::grid_templates::<true>(plan, &b) {
-            if let std::collections::btree_map::Entry::Vacant(slot) = rows.entry(id) {
-                slot.insert(tracks(word).ok_or("unsupported grid-template-columns value")?);
+            if let std::collections::btree_map::Entry::Vacant(slot) = templates.entry(id) {
+                slot.insert(tracks(word).ok_or("unsupported grid template")?);
             }
         }
     }
-    if rows.is_empty() {
+    if templates.is_empty() {
         return Ok(driver);
     }
-    installer(driver, rows)
+    installer(driver, templates)
 }

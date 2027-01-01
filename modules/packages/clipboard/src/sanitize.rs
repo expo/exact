@@ -54,6 +54,9 @@ pub const ALLOWED_TAGS: &[&str] = &[
     "ol",
     "p",
     "pre",
+    "rp",
+    "rt",
+    "ruby",
     "span",
     "strong",
     "table",
@@ -123,7 +126,7 @@ impl SanitizeError {
     }
 }
 
-fn check_cap(len: usize) -> Result<(), SanitizeError> {
+pub(crate) fn check_cap(len: usize) -> Result<(), SanitizeError> {
     if len > MAX_CLIPBOARD_BYTES {
         return Err(SanitizeError::PayloadTooLarge {
             bytes: len,
@@ -215,7 +218,7 @@ fn is_space(b: u8) -> bool {
     matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
 }
 
-fn escape_into(out: &mut String, text: &str) {
+pub(crate) fn escape_into(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -408,13 +411,22 @@ fn skip_body(input: &str, from: usize, name: &str) -> Option<usize> {
     None
 }
 
-/// Projects the sanitizer's markup to its plain-text alternative. Encoded brackets
-/// stay text. A block separates adjacent runs, while an explicit break is always kept.
+/// A block separates adjacent runs and each explicit break survives. Omit ruby
+/// annotations before decoding entities so escaped brackets always stay text.
 pub(crate) fn plain_text(clean: &str) -> String {
     let mut plain = String::new();
     let mut separate = false;
+    let mut annotation_depth: usize = 0;
     for part in clean.split('<') {
         let (tag, run) = part.split_once('>').unwrap_or(("", part));
+        match tag {
+            "rt" | "rp" => annotation_depth += 1,
+            "/rt" | "/rp" => annotation_depth = annotation_depth.saturating_sub(1),
+            _ => {}
+        }
+        if annotation_depth > 0 {
+            continue;
+        }
         let name = tag
             .trim_start_matches('/')
             .split_ascii_whitespace()

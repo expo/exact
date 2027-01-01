@@ -1,3 +1,4 @@
+#![cfg(test)]
 use super::*;
 
 #[test]
@@ -50,6 +51,95 @@ fn insertion_owns_the_fields_of_both_recycled_and_appended_boxes() {
     while job.rollback_txn(&mut Budget::new(1)).is_none() {}
     assert_eq!(job.state_text(), original);
     assert_eq!(extra, 0, "field records for the two insertions");
+}
+
+/// An undone turn takes back what it noted for `assert_not_forgotten`, and nothing from before it.
+#[cfg(debug_assertions)]
+#[test]
+fn an_undone_turn_keeps_the_notes_from_before_it() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let solvers = SolverRegistry::new(|_, _| unreachable!("rollback needs no solver"));
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+    let note = |job: &mut LayoutSession| {
+        let first = job.state.arena.next_id();
+        let edits = job.state.edited.len();
+        job.state.forgotten.push((vec![root], first, edits));
+        job.state.edited.push(root);
+    };
+    note(&mut job);
+    job.begin_txn();
+    note(&mut job);
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!([job.state.forgotten.len(), job.state.edited.len()], [1, 1]);
+}
+
+/// Whether an older layout of a box may answer again after an edit in one that was forgotten: in
+/// the box around it, and in one it has moved into since then.
+#[cfg(debug_assertions)]
+#[test]
+fn a_box_answers_as_before_for_a_forgotten_one_that_moved_in_later() {
+    extern crate std;
+    for moves in [false, true] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let [from, to] = [0; 2].map(|_| tree.insert(Some(root), BoxStyle::default()));
+        let child = tree.insert(Some(from), BoxStyle::default());
+        let solvers = SolverRegistry::new(|_, _| unreachable!("nothing is laid out"));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        let older = job.state.arena.next_id();
+        let first = FragmentId(older.0 + 1);
+        (job.state.forgotten).push((vec![child, from, root], first, 0));
+        job.state.edited.push(child);
+        if moves {
+            job.tree.reparent(child, to, 0);
+        }
+        let answers = |node| {
+            let asking = job.asking();
+            let check = std::panic::AssertUnwindSafe(|| asking.assert_not_forgotten(node, older));
+            std::panic::catch_unwind(check).is_ok()
+        };
+        assert_eq!([from, to, root].map(answers), [moves, true, false]);
+    }
+}
+
+/// A removed box comes back with what its child counted for when the box went, so an edit of the
+/// child since then is undone first, also where the turn has inserted the child.
+#[test]
+fn a_new_box_edited_after_its_parent_went_counts_as_before_on_rollback() {
+    let percent = |axis: usize| {
+        let mut style = BoxStyle::default();
+        style.size[axis] = LengthValue::Percent(0.5);
+        style
+    };
+    let edits: [fn(&mut LayoutJob, NodeKey, BoxStyle); 2] = [
+        |job, child, style| job.txn_set_style(child, style),
+        |job, child, _| job.txn_set_text(child, "new".into()),
+    ];
+    for edit in edits {
+        for moves in [false, true] {
+            let mut tree = SimpleTree::default();
+            let parent = tree.insert(None, BoxStyle::default());
+            let other = tree.insert(None, BoxStyle::default());
+            let mut job = LayoutReleases::default().into_job(
+                1,
+                1,
+                tree,
+                SolverRegistry::new(|_, _| unreachable!("rollback needs no solver")),
+            );
+            let original = job.state_text();
+            job.begin_txn();
+            let child = job.txn_insert(Some(parent), percent(0));
+            job.txn_remove_begin(parent);
+            while !job.txn_remove_step() {}
+            if moves {
+                job.txn_reparent(child, other, 0);
+            }
+            edit(&mut job, child, percent(1));
+            while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+            assert_eq!(job.state_text(), original, "moves {moves}");
+        }
+    }
 }
 
 #[test]
@@ -187,7 +277,7 @@ fn narrow_rollback_budgets_refusal_dependency_and_keyword_ancestors() {
         style.size[0] = LengthValue::Percent(0.5);
         style
             .flex_item_keywords
-            .set_basis(Some(IntrinsicSizeKeyword::MinContent));
+            .set_preferred(1, Some(IntrinsicSizeKeyword::MinContent));
         let leaf = tree.insert(Some(tips[0]), style);
         let mut job = LayoutReleases::default().into_job(
             1,
@@ -394,7 +484,7 @@ fn check_turn_offers<const N: usize>(
 ) {
     let offer = |epoch| IntrinsicInput {
         epoch,
-        ..Default::default()
+        ..IntrinsicInput::new(HeightKnown::First)
     };
     let arena = job.state.arena.clone();
     let epochs = edited.map(|(key, before)| (key, before, job.tree().epoch(key)));
@@ -505,7 +595,7 @@ fn a_replacement_can_use_the_removed_slots_cache_and_leaf_memo_positions() {
         let epoch = job.tree.epoch(key);
         let input = IntrinsicInput {
             epoch,
-            ..Default::default()
+            ..IntrinsicInput::new(HeightKnown::First)
         };
         job.state.caches.cache_for(&arena, key).store_intrinsic(
             Solver::Block,
@@ -685,4 +775,291 @@ fn refused_burst_keeps_the_committed_free_list() {
     }
     while job.rollback_txn(&mut Budget::new(1)).is_none() {}
     assert_eq!(job.state_text(), before);
+}
+
+/// The kept yes answers follow a box through every change of its style, its leaf and its place,
+/// and through the undoing of a turn.
+#[test]
+fn kept_style_answers_follow_every_change_and_its_undoing() {
+    let plain = BoxStyle {
+        display: Display::Flex,
+        position: Position::Relative,
+        ..Default::default()
+    };
+    let edit = |f: fn(&mut BoxStyle)| {
+        let mut style = plain.clone();
+        f(&mut style);
+        style
+    };
+    let stretch = LengthValue::Keyword(SizeKeyword::Stretch);
+    let content = LengthValue::Keyword(SizeKeyword::MinContent);
+    let mut styles = vec![
+        edit(|s| s.display = Display::Block),
+        edit(|s| {
+            s.display = Display::Block;
+            s.position = Position::Static;
+            s.size[1] = LengthValue::Percent(1.);
+        }),
+        edit(|s| {
+            s.display = Display::Block;
+            s.leaf_sizing = LeafSizing::BlockText;
+        }),
+        edit(|s| s.position = Position::Absolute),
+        edit(|s| s.inset[0] = LengthValue::Px(3.)),
+        edit(|s| s.margin[1] = LengthValue::Auto),
+        edit(|s| s.margin[3] = LengthValue::Px(-3.)),
+        edit(|s| s.padding[3] = LengthValue::Percent(0.)),
+        edit(|s| s.border.top = LayoutUnit::from_raw(64)),
+        edit(|s| s.order = 1),
+        edit(|s| s.float = FloatSide::Left),
+        edit(|s| s.writing.direction = Direction::Rtl),
+        edit(|s| s.writing.mode = WritingMode::VerticalRl),
+        edit(|s| s.flex_wrap = FlexWrap::WrapReverse),
+        edit(|s| s.block = Some(Box::default())),
+        edit(|s| s.flex_basis = LengthValue::Keyword(SizeKeyword::Content)),
+        edit(|s| {
+            s.overflow = [Overflow::Scroll; 2];
+            s.scrollbar_gutter.right = LayoutUnit::from_raw(960);
+        }),
+        edit(|s| {
+            s.overflow = [Overflow::Scroll; 2];
+            s.align_items = AlignItems::Baseline;
+        }),
+    ];
+    for axis in 0..2 {
+        for value in [stretch, content] {
+            for field in 0..3 {
+                let mut style = plain.clone();
+                let sizes = [&mut style.size, &mut style.min_size, &mut style.max_size];
+                sizes.into_iter().nth(field).unwrap()[axis] = value;
+                styles.push(style);
+            }
+        }
+    }
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, plain.clone());
+    let boxes: Vec<_> = (styles.iter())
+        .map(|_| tree.insert(Some(root), plain.clone()))
+        .collect();
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        tree,
+        SolverRegistry::new(|_, _| unreachable!("no box is laid out")),
+    );
+    let both = SubtreeHints::NODE_SIMPLE_FLEX | SubtreeHints::NODE_PLAIN_ITEM;
+    let check = |job: &LayoutSession, k: NodeKey, step: &str| {
+        let info = job.tree().node_info(k);
+        let style = info.style;
+        let kept = info.hints.node_flags & both;
+        let measured = [both, SubtreeHints::NODE_PLAIN_ITEM][usize::from(info.has_leaf)];
+        assert_eq!(kept, style.cold_flags() & measured, "{step}");
+        let text = SubtreeHints::NODE_PLAIN_TEXT;
+        let is_plain = style.cold_flags() & text != 0;
+        assert_eq!(info.hints.node_flags & text != 0, is_plain, "{step}");
+        assert_eq!(info.is_plain_text(), is_plain && info.has_leaf, "{step}");
+        let wrapper = info.hints.node_flags & SubtreeHints::NODE_WRAPPER != 0;
+        assert_eq!(wrapper, style.is_wrapper() && !info.has_leaf, "{step}");
+        let zero = |sides: &[LengthValue; 4]| sides.iter().all(|side| side.is_zero_px());
+        let no_edges = zero(&style.padding) && style.border == LayoutSides::default();
+        assert_eq!(info.has_no_edges(), no_edges, "{step}");
+        let no_margin = info.hints.node_flags & SubtreeHints::NODE_NO_MARGIN != 0;
+        assert_eq!(no_margin, zero(&style.margin), "{step}");
+        assert_eq!(info.has_no_margin(), no_margin, "{step}");
+        // Reading the answers compares each kept one with the style.
+        assert_eq!(info.is_simple_flex(), style.is_simple_flex(), "{step}");
+        assert_eq!(info.is_plain_item(), style.is_plain_item(), "{step}");
+        kept
+    };
+    let leaf = || -> Option<alloc::rc::Rc<dyn MeasureLeaf>> {
+        let metrics = LeafMetrics::fixed([Default::default(); 2]);
+        Some(alloc::rc::Rc::new(metrics))
+    };
+    for (&k, style) in boxes.iter().zip(&styles) {
+        assert_eq!(check(&job, k, "inserted"), both);
+        job.begin_txn();
+        job.txn_set_style(k, style.clone());
+        let kept = check(&job, k, "restyled");
+        let sides = |s: &BoxStyle| (s.inset, s.margin, s.padding, s.border);
+        assert!(kept != both || sides(style) != sides(&plain));
+        job.txn_set_leaf(k, leaf());
+        check(&job, k, "measured");
+        job.txn_set_style(k, plain.clone());
+        check(&job, k, "restyled while measured");
+        job.txn_set_style(k, style.clone());
+        job.txn_set_leaf(k, None);
+        check(&job, k, "no longer measured");
+        job.txn_reparent(k, boxes[usize::from(k == boxes[0])], 0);
+        check(&job, k, "moved");
+        let inserted = job.txn_insert(Some(root), style.clone());
+        check(&job, inserted, "inserted with the style");
+        while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+        assert_eq!(check(&job, k, "undone"), both);
+    }
+}
+
+/// What a tree sums up of its boxes is the same after a size changes as in a tree made with the
+/// new size, whether or not only pixels changed, and is back once the change is undone.
+#[test]
+fn a_changed_size_leaves_the_summary_of_a_fresh_tree() {
+    let calculated = |calc: &mut CalcTable| {
+        [(10., "0"), (8., "10"), (-8., "20")].map(|(px, percent)| {
+            LengthValue::Calc(calc.insert(CalcExpression {
+                px,
+                percent: percent.parse().unwrap(),
+                ..Default::default()
+            }))
+        })
+    };
+    let [pixels, sum, difference] = calculated(&mut CalcTable::default());
+    let keyword = |k| LengthValue::Keyword(k);
+    let values = [
+        pixels,
+        sum,
+        difference,
+        LengthValue::Auto,
+        LengthValue::Px(0.),
+        LengthValue::Px(10.),
+        LengthValue::Px(20.),
+        LengthValue::Px(-1.),
+        LengthValue::Px(f32::NAN),
+        LengthValue::Percent(0.5),
+        LengthValue::Percent(1.),
+        keyword(SizeKeyword::MinContent),
+        keyword(SizeKeyword::Stretch),
+    ];
+    let boxes: [fn(&mut BoxStyle); 8] = [
+        |_| {},
+        |s| s.display = Display::Block,
+        |s| s.position = Position::Absolute,
+        |s| s.aspect_ratio = Some(AspectRatio::new(2., 1.)),
+        |s| s.overflow = [Overflow::Scroll; 2],
+        |s| s.leaf_sizing = LeafSizing::Button,
+        |s| s.flex_basis = LengthValue::Px(5.),
+        |s| s.writing.mode = WritingMode::VerticalRl,
+    ];
+    let sizes = |s: &mut BoxStyle, field: usize, axis: usize, value| {
+        [&mut s.size, &mut s.min_size, &mut s.max_size][field][axis] = value;
+    };
+    let column = BoxStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        ..Default::default()
+    };
+    let job = |style: &BoxStyle| {
+        let mut tree = SimpleTree::default();
+        calculated(&mut tree.calc);
+        let root = tree.insert(None, column.clone());
+        let k = tree.insert(Some(root), style.clone());
+        tree.insert(Some(k), column.clone());
+        let solvers = SolverRegistry::new(|_, _| unreachable!("no box is laid out"));
+        (
+            LayoutReleases::default().into_job(1, 1, tree, solvers),
+            [root, k],
+        )
+    };
+    let summary = |(job, keys): &(LayoutSession, [NodeKey; 2])| {
+        keys.map(|key| {
+            let info = job.tree().node_info(key);
+            (*info.deps, info.hints, job.tree().check_subtree(key))
+        })
+    };
+    for (kind, edit) in boxes.into_iter().enumerate() {
+        for field in 0..3 {
+            for (from, to, axis) in values.iter().enumerate().flat_map(|(i, &from)| {
+                (values.iter().skip(i + 1)).flat_map(move |&to| [(from, to, 0), (to, from, 1)])
+            }) {
+                let [old, new] = [from, to].map(|value| {
+                    let mut style = column.clone();
+                    edit(&mut style);
+                    sizes(&mut style, field, axis, value);
+                    style
+                });
+                let mut edited = job(&old);
+                let before = summary(&edited);
+                edited.0.begin_txn();
+                edited.0.txn_set_style(edited.1[1], new.clone());
+                let step = format!("box {kind}, field {field}, axis {axis}, {from:?} to {to:?}");
+                assert_eq!(summary(&edited), summary(&job(&new)), "{step}");
+                while edited.0.rollback_txn(&mut Budget::new(1)).is_none() {}
+                assert_eq!(summary(&edited), before, "{step}, undone");
+            }
+        }
+    }
+}
+
+/// Allocators keep freed blocks of up to about a kilobyte at hand. A larger future costs each
+/// turn, a text edit's too, a search of the heap and a merge back into it.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn the_future_of_a_turn_stays_within_a_small_block() {
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        SimpleTree::default(),
+        SolverRegistry::new(|_, _| unreachable!("the future is not polled")),
+    );
+    let slices = LayoutCheckpoints::default();
+    let task = job.txn_revalidate_roots(&[], &slices);
+    let size = core::mem::size_of_val(&*task);
+    assert!(size <= 1032, "{size} bytes");
+}
+
+#[test]
+fn removing_a_baseline_reader_rechecks_nested_leaves_in_batches() {
+    let mut tree = SimpleTree::default();
+    let reader = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            align_items: AlignItems::Baseline,
+            ..BoxStyle::default()
+        },
+    );
+    let group = tree.insert(
+        Some(reader),
+        BoxStyle {
+            display: Display::Block,
+            ..BoxStyle::default()
+        },
+    );
+    let source = alloc::rc::Rc::new(LeafMetrics::fixed([Default::default(); 2]));
+    for _ in 0..257 {
+        let leaf = tree.insert(
+            Some(group),
+            BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Px(5.); 2],
+                ..BoxStyle::default()
+            },
+        );
+        tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(source.clone()))
+            .unwrap();
+    }
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        tree,
+        SolverRegistry::new(|_, _| unreachable!("removal needs no solver")),
+    );
+    let original = job.state_text();
+    job.begin_txn();
+    job.txn_remove_begin(reader);
+    assert!(!job.txn_remove_step());
+    assert!(
+        job.tree.contains(reader),
+        "the walk yields before detaching"
+    );
+    loop {
+        let before = job.state.txn.dirty.len();
+        let done = job.txn_remove_step();
+        // The group becomes a root and up to 64 leaves lose their reader.
+        assert!(job.state.txn.dirty.len() - before <= 1 + 64);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(job.state.txn.dirty.len(), 258);
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!(job.state_text(), original);
 }

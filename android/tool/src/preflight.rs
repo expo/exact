@@ -8,23 +8,95 @@ pub mod windows_host;
 const MIN_SDK: u32 = 31;
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Check the hybrid APK verifier's tools. A source build also needs the
+/// Check the tools of the hybrid APK's builder and verifier. A source build also needs the
 /// workspace's pinned Rust toolchain and Android target.
-pub fn hybrid_preflight(from_source: bool, _app: Option<&Path>) -> Result<()> {
+pub fn hybrid_preflight(from_source: bool, app: Option<&Path>) -> Result<()> {
     let _tools = hybrid_sdk(from_source)?;
     #[cfg(windows)]
     if let (sdk, Some(root)) = &_tools {
-        windows_host::check_source(root, sdk, _app)?;
+        windows_host::check_source(root, sdk, app)?;
+    }
+    #[cfg(unix)]
+    check_builder()?;
+    // The build bakes the shaders of an app's surfaces. On Linux it fetches the tool itself.
+    let surfaces =
+        |app| crate::surfaces::declared(&crate::hybrid_verify::app_config(app).ok()?).ok();
+    let drawn = app.and_then(surfaces).is_some_and(|rows| !rows.is_empty());
+    if drawn && !cfg!(target_os = "linux") {
+        let tool = std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into());
+        exact_shader_build::SpirvValidator::open(tool)?;
     }
     Ok(())
 }
 
-pub fn check_plain_app(app: &Path) -> Result<()> {
+#[cfg(unix)]
+fn check_builder() -> Result<()> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    sdk::on_path(&std::env::split_paths(&path).collect::<Vec<_>>(), "python3")?;
+    // Setup accepts the Kotlin installations that build.sh accepts by running its selection.
+    let script = concat!(include_str!("../../hybrid/kotlin.sh"), "\nrequire_kotlin\n");
+    let mut kotlin = std::process::Command::new("/bin/sh");
+    let output = kotlin
+        .args(["-euc", script])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let message = String::from_utf8_lossy(&output.stderr);
+    Err(message
+        .lines()
+        .last()
+        .unwrap_or("The Kotlin check failed")
+        .into())
+}
+
+/// The environment that gives `build.sh` the JDK that setup accepts, whatever `java` is on PATH.
+#[cfg(unix)]
+pub fn builder_java() -> Result<[(&'static str, std::ffi::OsString); 2]> {
+    let home = sdk::java_home()?;
+    let mut path = home.join("bin").into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    Ok([("JAVA_HOME", home.into()), ("PATH", path)])
+}
+
+/// Rules for a range of R8 versions make their reader start R8, which needs the same JDK. A reader
+/// without one names what to install.
+pub(crate) fn rules_java(_reader: &mut std::process::Command) {
+    #[cfg(unix)]
+    if let Ok(java) = builder_java() {
+        _reader.envs(java);
+    }
+}
+
+pub(crate) const NO_SURFACES: &str =
+    "Android builds on Windows do not draw app surfaces yet. Build this app on macOS or Linux.";
+
+/// What no Android build on Windows supports.
+pub(crate) fn check_contract_app(app: &Path) -> Result<()> {
     if app.join("app.ts").try_exists().map_err(|e| e.to_string())? {
         return Err("Windows Android builds do not support TypeScript.".into());
     }
     if crate::parse_app_worlds(app)?.is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
+    }
+    let config = crate::hybrid_verify::app_config(app)?;
+    if !crate::surfaces::declared(&config)?.is_empty() {
+        return Err(NO_SURFACES.into());
+    }
+    Ok(())
+}
+
+/// An app that a prepared Android host can serve.
+pub fn check_plain_app(app: &Path) -> Result<()> {
+    check_contract_app(app)?;
+    let config = crate::hybrid_verify::app_config(app)?;
+    if config.pointer("/host/android/pictureCache").is_some() {
+        return Err("A prebuilt Android host has no store for host.android.pictureCache. Build the app from source on macOS or Linux in an Exact checkout without --host-pack.".into());
+    }
+    if config.get("event_streams").is_some() {
+        return Err("An Android host pack has no reader for event_streams. Build the app with an Exact checkout and without --host-pack.".into());
     }
     Ok(())
 }
@@ -94,16 +166,24 @@ fn hybrid_sdk(needs_rust: bool) -> Result<(sdk::Sdk, Option<std::path::PathBuf>)
 }
 
 fn workspace() -> Result<std::path::PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .map_err(|error| format!("resolve Android tool workspace: {error}"))
+    for var in ["EXACT_ROOT", "EXACT_TOOLCHAIN_ROOT"] {
+        if let Some(root) = std::env::var_os(var).map(std::path::PathBuf::from) {
+            if root.join("app-library/sdk/Cargo.toml").is_file() {
+                return root
+                    .canonicalize()
+                    .map_err(|e| format!("{var} {}: {e}", root.display()));
+            }
+        }
+    }
+    let root = contract::root::checkout();
+    let fix = format!("restore {} or build this program again", root.display());
+    root.canonicalize().map_err(|e| format!("{fix}: {e}"))
 }
 
 /// Validate the same public client for Android admission and the APK.
 pub fn account_provider(app: &Path) -> Result<contract::AuthManifest> {
     let auth = contract::Manifest::read(app)?
-        .auth()?
+        .auth_on("android")?
         .ok_or("Android sign-in requires auth in app.json")?;
     let user_info = auth
         .user_info_endpoint

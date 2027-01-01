@@ -437,6 +437,93 @@ fn a_changed_group_order_refuses_at_the_first_window_in_the_new_order() {
     unchanged(&mut s, epoch);
 }
 
+/// A window and a kept keyed loop in one node, both broken by one turn: the refusal is the
+/// first in document order, on either side of the loop.
+#[test]
+fn a_window_beside_kept_rows_refuses_in_document_order() {
+    let port = format!(
+        r#"          {PORT} testId="port"
+            for i in range(32) key=(i / (broken ? 0 : 1))
+              view height=24
+"#
+    );
+    let rows = r#"          for j in [1] key=(j / (broken ? 0 : 1))
+            view height=24
+"#;
+    for (window_first, body) in [
+        (true, port.clone() + rows),
+        (false, rows.to_owned() + &port),
+    ] {
+        let (p, mut s) = boot(
+            &format!(
+                r#"component App
+  state broken = false
+  action break
+    broken = true
+  view
+    column position="relative"
+      for group in [1] key=group
+        column position="relative"
+{body}"#
+            ),
+            crate::DYNAMIC,
+        );
+        let mut loops = keyed(&p).into_iter().skip(1);
+        let first = loops.find(|(_, window)| *window == window_first).unwrap().0;
+        let epoch = s.reader().epoch();
+        let refused = s.action(ActionsId(0), &[]).unwrap_err();
+        let (site, cause) = refused_at(&refused).expect("a site");
+        assert_eq!(site, ReadSite::Region(first), "{refused:?}");
+        assert!(matches!(cause, Trap::NonFiniteKey { .. }), "{refused:?}");
+        unchanged(&mut s, epoch);
+    }
+}
+
+/// A 24 MiB text and two kept rows of 24 MiB each cross the limit only together, at the second
+/// row's test id. The refusal names that binding, before the key in the same row that is not
+/// finite, whether or not the rows share their node with the text.
+#[test]
+fn kept_rows_share_the_limit_with_the_content_before_them() {
+    let rows = |indent: &str| {
+        [
+            "for i in range(2) key=i",
+            "  column testId=name",
+            "    for j in [1] key=(j / (name != \"\" && i == 1 ? 0 : 1))",
+            "      view height=1",
+        ]
+        .map(|line| format!("{indent}{line}\n"))
+        .concat()
+    };
+    for rows in [
+        rows("          "),
+        "          column\n".to_owned() + &rows("            "),
+    ] {
+        let (_, mut s) = boot(
+            &format!(
+                r#"component App
+  state name = ""
+  action fill(id: string)
+    name = id
+  view
+    column
+      for group in [1] key=group
+        column
+          text name
+{rows}"#
+            ),
+            crate::DYNAMIC,
+        );
+        let epoch = s.reader().epoch();
+        let refused = s
+            .action(ActionsId(0), &[Value::str(&"n".repeat(24 << 20))])
+            .unwrap_err();
+        let (site, cause) = refused_at(&refused).expect("a site");
+        assert!(matches!(site, ReadSite::Binding(_)), "{refused:?}");
+        assert!(matches!(cause, Trap::ValueTooLarge { .. }), "{refused:?}");
+        unchanged(&mut s, epoch);
+    }
+}
+
 /// Three window rows hold 48 MiB; the fourth's test id crosses the limit and its child
 /// loop's key is not finite. The crossing refuses first, at the window, both while the
 /// window is kept and when it opens.
@@ -479,4 +566,64 @@ fn a_window_row_crossing_the_limit_refuses_before_its_child_traps() {
         );
         unchanged(&mut s, epoch);
     }
+}
+
+/// Paged code costs a settled turn no more than flat code: the program cache answers
+/// without the body, which lies across two pages.
+#[test]
+fn a_cached_program_does_not_read_its_code_pages_again() {
+    use crate::vocab::{NodeType, PropId};
+    use exact_plan::{
+        asm::Asm, builder::PlanBuilder, table_id, BindingKind, BindingsRow, Stdlib, TypeKind,
+    };
+    let blank = contract::compile("component App\n  view\n    view\n").unwrap();
+    let mut b = PlanBuilder::from_plan(blank);
+    let number = b.primitive(TypeKind::Number);
+    let zero = b.constant(&Value::Number(0.0));
+    let slot = b.slot("n", number, zero);
+    let mut sum = |terms: usize, store: bool| {
+        let mut asm = Asm::new();
+        asm.load_slot(slot);
+        for _ in 0..terms {
+            asm.number(1.0).simple(Opcode::Add);
+        }
+        if store {
+            asm.store_slot(slot);
+        }
+        b.code(asm)
+    };
+    let (add, unused, body) = (sum(1, true), sum(1_600, false), sum(100, false));
+    assert_ne!(body.offset / 16_384, (body.offset + body.len) / 16_384);
+    b.action("add", &[], &[slot], add);
+    b.derive("unused", number, unused);
+    let total = b.derive("total", number, body);
+    let mut text = Asm::new();
+    text.load_derive(total).call(Stdlib::ToString);
+    let row = BindingsRow {
+        kind: BindingKind::Prop,
+        id: PropId::Text as u16,
+        expr: b.code(text),
+        written: true,
+    };
+    let root = Some(NodesId(0));
+    b.node(NodeType::Text as u8, root, None, 0, &[row], &[], None);
+    let mut plan = b.finish().unwrap();
+    // Code of 64 KiB is paged.
+    plan.code_mut().resize(64 * 1024, 0);
+    let bytes = plan.encode();
+    let work = [false, true].map(|paged| {
+        let mut plan = Plan::decode_admitted::<{ table_id::ALL_MASK }>(&bytes).unwrap();
+        if !paged {
+            plan.code_mut();
+        }
+        assert_eq!(plan.is_code_paged(), paged);
+        let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+        s.action(ActionsId(0), &[]).unwrap();
+        let work = super::work_tests::allocation_work(|| {
+            s.action(ActionsId(0), &[]).unwrap();
+        });
+        assert_eq!(s.derive(total), Some(&Value::Number(102.0)));
+        work
+    });
+    assert_eq!(work[0], work[1], "flat and paged allocations");
 }

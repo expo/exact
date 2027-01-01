@@ -2,6 +2,7 @@
 //! the worker's displayed command owners (LLP 1231.000 D15).
 use super::*;
 use exact_core_engine::DesktopCommand;
+use exact_core_plan::BindingKey;
 use gtk4::{gio, PopoverMenuBar};
 
 type Item = DesktopCommand<Chord>;
@@ -37,6 +38,14 @@ impl Chord {
     }
 
     pub(super) fn authored(text: &str) -> Option<Self> {
+        if exact_stdlib::shortcut::names_gamepad(text) {
+            return Some(Self {
+                control: false,
+                shift: false,
+                alt: false,
+                key: text.into(),
+            });
+        }
         let (key, held) = crate::keys::parse_chord(text)?;
         Some(Self {
             control: held.control || held.meta,
@@ -44,6 +53,11 @@ impl Chord {
             alt: held.alt,
             key: key.to_lowercase(),
         })
+    }
+
+    /// A button of a game controller. The other chords have their key in lower case.
+    fn pad(&self) -> bool {
+        exact_stdlib::shortcut::names_gamepad(&self.key)
     }
 
     fn event(key: gdk::Key, mods: gdk::ModifierType) -> Option<Self> {
@@ -138,6 +152,8 @@ impl Chord {
 pub(super) struct Policy {
     close: Option<Chord>,
     menu: bool,
+    /// The app reads `exactPage()`, so the window reports its focus.
+    pub page: bool,
 }
 
 impl Policy {
@@ -161,36 +177,74 @@ impl Policy {
                         }
                     }
                 }
-                Some(PropId::MenuPlacement | PropId::MenuRemove) => menu = true,
+                // A status item is not in the window.
+                Some(PropId::MenuPlacement | PropId::MenuRemove) => {
+                    let words = b.direct_text(plan).unwrap_or_default();
+                    let outside = |word: &str| matches!(word, "status" | "status-quit");
+                    menu |= !words.split_whitespace().all(outside);
+                }
                 _ => {}
             }
         }
-        Self { close, menu }
+        let page = exact_linux_api::reads_page(plan);
+        Self { close, menu, page }
     }
+}
+
+/// Whether a command can answer this chord, also after an earlier one that has it.
+fn names(item: &Item, key: &Chord) -> bool {
+    item.keys.contains(key) || item.shared.contains(key)
+}
+
+/// The chords to show for a command. A controller button has no key label.
+fn hints(item: &Item) -> impl Iterator<Item = &Chord> {
+    item.keys.iter().filter(|key| !key.pad())
 }
 
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Bindings {
     visit: u64,
+    /// A dialog is open. The items are those in the top one, and the menu bar hides.
+    modal: bool,
     items: Vec<Item>,
 }
 
 impl Bindings {
     pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Self {
-        if !surface.view.companion.open_modals.is_empty() {
-            return Self::default();
-        }
+        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        // A dialog that is not open has no place in the window.
+        let closed = |node| {
+            let mut around = std::iter::successors(Some(node), |&n| scene.parent(n));
+            let dialog = around.find(|&n| companion.modal_box(n));
+            dialog.is_some_and(|n| companion.closed_dialog(n))
+        };
         let mut items = surface.engine.desktop_commands(
-            surface.view.snapshot,
-            |node| !surface.inert(node),
+            scene,
+            |node| {
+                !closed(node)
+                    && !surface.inert(node)
+                    && !companion.behind_dialog(scene, node)
+                    && !companion.unseen(scene, node)
+            },
             Chord::authored,
         );
+        // The first owner of a chord keeps it alone, unless it can play away.
+        let mut kept = std::collections::BTreeSet::new();
         for item in &mut items {
-            if let Some(key) = item.keys.first().filter(|_| item.help.ends_with(')')) {
-                item.help = key.help(&item.help);
+            item.shared.retain(|key| !kept.contains(key));
+            if !companion.can_play_away(scene, item.node) {
+                kept.extend(item.keys.iter().chain(&item.shared).cloned());
+            }
+            let key = hints(item).next().filter(|_| item.help.ends_with(')'));
+            if let Some(help) = key.map(|key| key.help(&item.help)) {
+                item.help = help;
             }
         }
-        Self { visit, items }
+        Self {
+            visit,
+            modal: !companion.open_modals.is_empty(),
+            items,
+        }
     }
 
     fn target(&self, item: &Item) -> Target {
@@ -206,7 +260,7 @@ impl Bindings {
             self.target(i) == target
                 && i.enabled
                 && match key {
-                    Some(k) => i.keys.contains(k),
+                    Some(k) => names(i, k),
                     None => placement(&i.placement).is_some(),
                 }
         })
@@ -228,7 +282,7 @@ fn placement(spec: &str) -> Option<(String, bool)> {
         match part {
             "dock" => dock = true,
             "separator" => separate = true,
-            "none" => {}
+            "none" | "search" => {}
             "app" | "about" => title = Some("Application".into()),
             name => {
                 let mut chars = name.chars();
@@ -240,6 +294,28 @@ fn placement(spec: &str) -> Option<(String, bool)> {
         title = Some("Application".into());
     }
     Some((title?, separate))
+}
+
+/// The commands of the displayed frame.
+#[derive(Default)]
+struct Shown {
+    bindings: Bindings,
+    /// The widget of each command, in order.
+    buttons: Vec<glib::WeakRef<Widget>>,
+}
+
+impl Shown {
+    /// Press the button with this shortcut, unless keyframes hide it.
+    fn press(&self, chord: &Chord) -> Option<Action> {
+        let mut items = self.bindings.items.iter().zip(&self.buttons);
+        let (item, _) = items.find(|(item, button)| {
+            names(item, chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
+        })?;
+        Some(Action::Command(
+            self.bindings.target(item),
+            Some(chord.clone()),
+        ))
+    }
 }
 
 struct Slot {
@@ -294,7 +370,7 @@ impl Slot {
     }
 
     fn update(&self, item: &Item) {
-        self.label(&item.title, item.keys.first());
+        self.label(&item.title, hints(item).next());
         self.button.set_sensitive(item.enabled);
         self.mark.set_text(if item.checked { "✓" } else { "" });
         self.button
@@ -311,11 +387,29 @@ impl Slot {
 pub(super) struct Menus {
     window: Window,
     bar: PopoverMenuBar,
-    shown: Rc<RefCell<Bindings>>,
+    shown: Rc<RefCell<Shown>>,
     input: Sender<Action>,
     policy: Policy,
     workspace: Option<workspace::Actions>,
     slots: HashMap<u32, Slot>,
+    editors: Rc<native::Editors>,
+    /// From the first shortcut that names a controller button.
+    pads: Option<pads::Pads>,
+}
+
+fn editor(focus: &Widget) -> bool {
+    focus.is::<gtk4::Text>() || focus.is::<Entry>() || focus.is::<gtk4::TextView>()
+}
+
+/// Press the command of a controller button. An editor or a web page with the focus keeps it, as
+/// it keeps a key that types a character.
+fn press(window: &Window, editors: &native::Editors, shown: &Shown, name: &str) -> Option<Action> {
+    let focus = gtk4::prelude::GtkWindowExt::focus(window);
+    let kept = |focus: &Widget| editor(focus) || focus.type_().name() == "WebKitWebView";
+    if !window.is_active() || focus.as_ref().is_some_and(kept) || editors.composing(window) {
+        return None;
+    }
+    shown.press(&Chord::authored(name)?)
 }
 
 impl Menus {
@@ -331,19 +425,25 @@ impl Menus {
         let bar = PopoverMenuBar::from_model(Some(&gio::Menu::new()));
         bar.set_visible(false);
         root.set_vexpand(true);
-        column.append(&bar);
+        // GTK hides the title bar in full screen. The menu bar leaves with it, and its keys stay.
+        let strip = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        strip.append(&bar);
+        window
+            .bind_property("fullscreened", &strip, "visible")
+            .invert_boolean()
+            .build();
+        column.append(&strip);
         column.append(root);
         window.set_child(Some(&column));
-        let shown = Rc::new(RefCell::new(Bindings::default()));
-        let controller = gtk4::EventControllerKey::new();
-        controller.set_propagation_phase(gtk4::PropagationPhase::Bubble);
+        let shown = Rc::new(RefCell::new(Shown::default()));
         let tx = input.clone();
         let weak = window.downgrade();
         let current = shown.clone();
         let close = policy.close.clone();
         let actions = workspace.clone();
+        let keys_editors = editors.clone();
         let focus = Chord::authored("Control+3").filter(|key| close.as_ref() != Some(key));
-        controller.connect_key_pressed(move |controller, key, code, mods| {
+        let pressed = move |controller: &gtk4::EventControllerKey, key, code, mods| {
             use glib::Propagation::{Proceed, Stop};
             let Some(window) = weak.upgrade() else {
                 return Proceed;
@@ -364,19 +464,27 @@ impl Menus {
             let Some(chord) = Chord::event(key, mods) else {
                 return Proceed;
             };
-            let editing = gtk4::prelude::GtkWindowExt::focus(&window).is_some_and(|w| {
-                w.is::<gtk4::Text>() || w.is::<Entry>() || w.is::<gtk4::TextView>()
-            });
-            if editing && (editors.composing(&window) || chord.editing()) {
+            let focused = gtk4::prelude::GtkWindowExt::focus(&window);
+            // A text view breaks the line for Enter with any modifier, so the window hears it first.
+            let area = focused.as_ref().is_some_and(|w| w.is::<gtk4::TextView>());
+            let first = area && chord.key == "enter" && !chord.editing();
+            if first != (controller.propagation_phase() == gtk4::PropagationPhase::Capture) {
+                return Proceed;
+            }
+            let editing = focused.is_some_and(|w| editor(&w));
+            if editing && (keys_editors.composing(&window) || chord.editing()) {
                 return Proceed;
             }
             let list = current.borrow();
-            if list.visit == 0 {
+            if list.bindings.visit == 0 {
                 return Proceed;
             }
-            if let Some(item) = list.items.iter().find(|i| i.keys.contains(&chord)) {
-                let _ = tx.send(Action::Command(list.target(item), Some(chord)));
+            if let Some(action) = list.press(&chord) {
+                let _ = tx.send(action);
                 return Stop;
+            }
+            if list.bindings.modal {
+                return Proceed;
             }
             if focus.as_ref() == Some(&chord)
                 && actions.as_ref().is_some_and(workspace::Actions::focus)
@@ -389,8 +497,18 @@ impl Menus {
                 return Stop;
             }
             Proceed
-        });
-        window.add_controller(controller);
+        };
+        let pressed = Rc::new(pressed);
+        for phase in [
+            gtk4::PropagationPhase::Capture,
+            gtk4::PropagationPhase::Bubble,
+        ] {
+            let controller = gtk4::EventControllerKey::new();
+            controller.set_propagation_phase(phase);
+            let pressed = pressed.clone();
+            controller.connect_key_pressed(move |c, key, code, mods| pressed(c, key, code, mods));
+            window.add_controller(controller);
+        }
         Self {
             window: window.clone(),
             bar,
@@ -399,6 +517,8 @@ impl Menus {
             policy,
             workspace,
             slots: HashMap::new(),
+            editors,
+            pads: None,
         }
     }
 
@@ -408,7 +528,7 @@ impl Menus {
         }
         self.slots.clear();
         let model = gio::Menu::new();
-        if next.visit == 0 {
+        if next.visit == 0 || next.modal {
             self.bar.set_visible(false);
             self.bar.set_menu_model(Some(&model));
             return;
@@ -493,21 +613,29 @@ impl Menus {
         self.bar.set_visible(model.n_items() != 0);
     }
 
-    pub fn update(&mut self, next: Bindings, widgets: &HashMap<Target, Native>, modal: bool) {
-        self.bar.set_sensitive(!modal);
-        let next = if modal { Bindings::default() } else { next };
+    pub fn update(&mut self, next: Bindings, widgets: &HashMap<Target, Native>) {
+        let mut buttons = Vec::with_capacity(next.items.len());
         for item in &next.items {
-            if let Some(n) = widgets.get(&next.target(item)) {
-                let hints = item
-                    .keys
-                    .iter()
-                    .map(Chord::label)
-                    .collect::<Vec<_>>()
-                    .join(" ");
+            let native = widgets.get(&next.target(item));
+            buttons.push(native.map(|n| n.widget.downgrade()).unwrap_or_default());
+            if let Some(n) = native {
+                let hints = hints(item).map(Chord::label).collect::<Vec<_>>().join(" ");
                 n.widget.update_property(&[Property::KeyShortcuts(&hints)]);
                 n.widget
                     .set_tooltip_text((!item.help.is_empty()).then_some(item.help.as_str()));
             }
+        }
+        let mut keys = next.items.iter().flat_map(|item| &item.keys);
+        if self.pads.is_none() && keys.any(Chord::pad) {
+            let (window, editors) = (self.window.downgrade(), self.editors.clone());
+            let (shown, tx) = (self.shown.clone(), self.input.clone());
+            self.pads = Some(pads::Pads::watch(move |name| {
+                let window = window.upgrade();
+                let action = window.and_then(|w| press(&w, &editors, &shown.borrow(), name));
+                if let Some(action) = action {
+                    let _ = tx.send(action);
+                }
+            }));
         }
         if let Some(actions) = &self.workspace {
             if let Some(slot) = self.slots.get(&RESET_PANES) {
@@ -517,11 +645,14 @@ impl Menus {
                 slot.button.set_sensitive(actions.available());
             }
         }
-        if *self.shown.borrow() == next {
+        let mut shown = self.shown.borrow_mut();
+        shown.buttons = buttons;
+        if shown.bindings == next {
             return;
         }
-        let previous = self.shown.replace(next.clone());
-        if previous.visit != next.visit
+        let previous = std::mem::replace(&mut shown.bindings, next.clone());
+        drop(shown);
+        if (previous.visit, previous.modal) != (next.visit, next.modal)
             || previous.items.len() != next.items.len()
             || previous
                 .items
@@ -542,3 +673,6 @@ impl Menus {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

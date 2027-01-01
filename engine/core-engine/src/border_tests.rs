@@ -1,9 +1,9 @@
 use super::*;
 
 /// A host paints a border by the core's resolved row: a side in a written colour paints
-/// its exact width and colours, a side the core leaves to a role is the scene's text
-/// colour role beside the paint (refused where a platform carries no role), and a box
-/// with no painted side and no selected paint paints nothing.
+/// its exact width and colours. A side without a colour is the scene's text colour role
+/// beside the paint, or that role's two colours where a scene carries no roles. A box with
+/// no painted side and no selected paint paints nothing.
 #[test]
 fn a_border_paints_the_cores_side_and_its_role() {
     let style = ComputedStyle::default();
@@ -18,10 +18,10 @@ fn a_border_paints_the_cores_side_and_its_role() {
     border.roles = 1 << 3;
     let role = paint::<true>(&mut sides, 7, border, &style, None, false, false, false);
     #[cfg(any(target_os = "ios", exact_no_scene_colours))]
-    assert_eq!(
-        role.err().as_deref(),
-        Some("border needs a scene colour role")
-    );
+    {
+        let left = role.unwrap().map(|p| (p.left, p.left_light, p.left_dark));
+        assert_eq!(left, Some((1.001, 0x000000ff, 0xffffffff)));
+    }
     #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     {
         use exact_scene::{ColourRole, ColourRoles, Side};
@@ -132,4 +132,13 @@ fn an_accent_role_marks_its_paint_and_the_same_literal_pair_does_not() {
         (role.background_light, role.background_dark)
     );
     assert_eq!(literal.top_light, role.top_light);
+}
+
+#[test]
+fn appkit_distinguishes_a_role_from_its_literal_pair() {
+    let pair = [0xffffffff, 0x1c1c1eff];
+    assert_eq!(appkit_colour(25, pair), [25 << 8, 0]);
+    assert_eq!(appkit_colour(0, pair), pair);
+    assert_eq!(appkit_colour(0, [25 << 8, 0]), [0; 2]);
+    assert_eq!(appkit_colour(0, [25 << 8, 1]), [25 << 8, 1]);
 }

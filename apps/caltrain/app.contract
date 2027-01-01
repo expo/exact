@@ -1,13 +1,14 @@
 use DepartureActivity, DepartureState, ServiceAlertActivity, ServiceAlertState from "./activities.contract"
 use NextTrains, NextTrainsProps from "./widget.contract"
+use Deck from "./deck.contract" by platform
 
 // Caltrain — the v1 app, in Contract, on the LLP 1004 boundary.
 //
 // No JavaScript anywhere: schedule data comes from the Rust data crate
 // (apps/caltrain/data) through `resource` declarations; the clock time comes
 // from the stdlib roster's `formatTime`; everything else is Contract. The
-// first frame is compiled data — the build bakes every resource's boot value
-// into the plan.
+// build bakes the first frame into the plan. The widget waits for the
+// device clock before it requests its timeline.
 
 // @ref LLP 1038 D2, D6 — each screen has a URL and a retained stack entry.
 routes nav:
@@ -83,6 +84,10 @@ type Activities = {
 type Clock = {
   epochAtZero: number,
 }
+type NextTrainsEntry = {
+  date: number,
+  props: NextTrainsProps,
+}
 
 component Caltrain:
   derive current = top(nav)
@@ -122,6 +127,9 @@ component Caltrain:
   // seeded day's moved onto it, as the watch entry's are.
   resource clock = exactTime() as shape Clock
   derive realOffset = clock.epochAtZero - seededEpoch
+  // Each timeline covers several hours. Renew it hourly while the app is open.
+  derive widgetHour = clock.epochAtZero + floor((nowMs - seededEpoch) / 3600000) * 3600000
+  resource nextTrains = nextTrains(widgetHour) when clock.epochAtZero > 0 as shape NextTrainsEntry[]
   derive tracked = first(activities.activities.filter(a => a.kind == "departure" && (a.activityState == "active" || a.activityState == "stale")))
   derive departureListed = match tracked { case some(a) => true, case none => false }
   derive trackedId = match tracked { case some(a) => a.id, case none => following && !pending(started) ? match started { case some(a) => a.id, case none => "" } : "" }
@@ -244,18 +252,12 @@ component Caltrain:
         if e.name == "webDeck":
           column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
             ArtworkScheme(on=skyOn, scheme="dark"):
-              section role="region" aria-label="Deck fixture" testId="deck-screen" color="CanvasText" padding-top="calc(env(safe-area-inset-top) + 20px)" padding-right="calc(env(safe-area-inset-right) + 20px)" padding-bottom="calc(env(safe-area-inset-bottom) + 20px)" padding-left="calc(env(safe-area-inset-left) + 20px)":
+              section aria-label="Deck fixture" testId="deck-screen" color="CanvasText" padding-top="calc(env(safe-area-inset-top) + 20px)" padding-right="calc(env(safe-area-inset-right) + 20px)" padding-bottom="calc(env(safe-area-inset-bottom) + 20px)" padding-left="calc(env(safe-area-inset-left) + 20px)":
                 row align-items="center" justify-content="space-between":
                   text "Web deck" font-size="1.25em" font-weight=700 color="CanvasText"
                   button id="back" press=goBack aria-label="Back" aria-keyshortcuts="Escape" testId="deck-back" padding=8 background-color="-exact-fill":
                     text "Back" font-size="0.8125em"
-                // The hosted-deck sandbox pair (LLP 1020 §8 Q1's survey): same-origin
-                // scripts, so the agent's guest outline is live on the web arm too.
-                iframe src="/deck/index.html"
-                  sandbox="allow-scripts allow-same-origin"
-                  testId="deck-frame"
-                  load=recordDeckLoad
-                  message=recordDeckMessage
+                Deck(loaded=recordDeckLoad, message=recordDeckMessage)
                 text `${deckLoaded}` testId="deck-loaded" color="CanvasText"
                 text deckMessage testId="deck-message" color="CanvasText"
         if e.name == "home" || e.name == "stations":
@@ -522,7 +524,7 @@ component Content:
                       testId=`map-name-${s.id}`
       Pane(tv=tv):
         if screen == "home":
-          section role="region" aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen":
+          section aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen":
             if deck:
               canvas surface=stack(northBoard, focus, deck, nowMs) width="100%" height=460 testId="deck":
                 for d in northBoard key=d.id:
@@ -549,7 +551,7 @@ component Content:
               testId="board-south"
             )
         else:
-          section role="region" aria-label="Stations" display="flex" flex-direction="column" gap=12 testId="stations-screen" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box":
+          section aria-label="Stations" display="flex" flex-direction="column" gap=12 testId="stations-screen" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box":
             input appearance="none"
               value=query
               input=setQuery

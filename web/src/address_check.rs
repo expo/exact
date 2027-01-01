@@ -3,7 +3,7 @@ use crate::{diagnostic, plan::Plan, projection::props, provenance, visit_writes}
 use exact_data_seam::fetch_template::{self, Part};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::PropId;
-use exact_plan::{Stdlib, StrId};
+use exact_plan::{Stdlib, StrId, LOAD_MODEL_SEND, OPEN_HERE, SHARE_SEND};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -34,11 +34,12 @@ pub(crate) enum Sink {
 
 // The kernel represents these addresses as strings. The first two have web
 // attribute printers. The others name request destinations or media metadata.
-pub(crate) const PROPERTIES: [PropId; 8] = [
+pub(crate) const PROPERTIES: [PropId; 9] = [
     PropId::Href,
     PropId::ImageSource,
     PropId::Src,
     PropId::Poster,
+    PropId::ImagePlaceholder,
     PropId::MediaArtwork,
     PropId::Action,
     PropId::HeadImage,
@@ -46,7 +47,9 @@ pub(crate) const PROPERTIES: [PropId; 8] = [
 ];
 
 pub(crate) fn url_arguments(plan: &Plan) -> Result<BTreeMap<StrId, Vec<usize>>, String> {
-    let mut arguments = BTreeMap::new();
+    let names = plan.sources.iter().map(|s| s.name);
+    let own = names.filter(|name| matches!(plan.str(*name), SHARE_SEND | LOAD_MODEL_SEND));
+    let mut arguments: BTreeMap<_, _> = own.map(|name| (name, vec![2])).collect();
     for fetch in &plan.fetches {
         let source = plan.source(fetch.source).name;
         let params: BTreeMap<_, _> = plan
@@ -73,15 +76,18 @@ pub(crate) fn carries(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
         Length | IsEmpty | Depth | Includes | StartsWith | EndsWith | IndexOf => false,
-        PerformanceNow | FormatTime | ToString | Floor | Max | Min | Open | Push | Replace
-        | Back | Select | Go | Reset | Stack | Top | Params | SearchParam | EncodeURIComponent
-        | EncodeRouteSegment | Trim | First | T | Map | Filter | Join | FormatDate
+        ScrollMetrics => false,
+        PerformanceNow | FormatShortcut | FormatTime | ToString | Floor | Max | Min | Open
+        | Push | Replace | ReplaceCovered | Back | Select | Go | Reset | Stack | Top | Params
+        | SearchParam | EncodeURIComponent | EncodeRouteSegment | Trim | First | T | Map
+        | Filter | Join | FormatDate | FormatDateRange | FormatDuration | RelativeTime
         | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | EscapeHtml | ToLowerCase
         | Concat | Split | ElementFromPoint | ElementsFromPoint | QuerySelectorAll
-        | ParseNumber | Ceil | Round | CalendarDiff | ToFixed | FormatDecimal | FormatDay | Sin
-        | Cos | Sum | SortBy | ToUpperCase | Range | Flat | RangeFrame | SharedFiles | Fragment => {
-            true
-        }
+        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt
+        | ToFixed | FormatDecimal | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
+        | Pow | FirstGraphemes | CanonicalLocale | LangOf | Normalize | FoldAccents
+        | FoldLatinAccents | Graphemes | IsIdeographic | Sum | SortBy | ToUpperCase | Range
+        | Flat | RangeFrame | SharedFiles | Fragment => true,
     }
 }
 
@@ -147,7 +153,13 @@ impl Sink {
                 )
             }
             Self::Command { action, pc, name } => (
-                format!("the URL passed to `{}`", plan.str(name)),
+                format!(
+                    "the URL passed to `{}`",
+                    match plan.str(name) {
+                        OPEN_HERE => "openURL",
+                        name => name,
+                    }
+                ),
                 provenance::command(map, exact_plan::ActionsId(action as u32), pc, app),
             ),
             Self::Resource(id) => {
@@ -166,13 +178,14 @@ impl Sink {
             } => {
                 let action = plan.str(plan.actions[action].name);
                 let name = plan.str(plan.mutations[mutation].name);
-                let source = plan.str(source);
-                (
-                    format!(
-                        "the request URL of mutation `{name}` from `{source}` in action `{action}`"
+                let sink = match plan.str(source) {
+                    SHARE_SEND => format!("the URL passed to `share` in action `{action}`"),
+                    source => format!(
+                        "the request URL of mutation `{name}` from `{}` in action `{action}`",
+                        source.trim_start_matches('@')
                     ),
-                    declared(name).or_else(|| declared(action)),
-                )
+                };
+                (sink, declared(name).or_else(|| declared(action)))
             }
             Self::Property { site, property } => (
                 format!("the node's URL property `{}`", property.name()),

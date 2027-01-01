@@ -15,8 +15,40 @@ internal fun testGrowingFieldSizing() {
         faces,
         "a reused field restores regular type before measuring line spacing",
     )
+    // Only a font of the app can have a drawing of its own for each size.
+    for ((family, again) in listOf(0 to 0, 8 to 1)) {
+        editor.fontFamily = family
+        editor.fontSize = 14f
+        previous = editor.syncFieldTypeface(previous) { _, _, _ -> }
+        faces.clear()
+        editor.fontSize = 32f
+        previous = editor.syncFieldTypeface(previous) { _, _, _ -> faces.add(0) }
+        requireHybridEquals(again, faces.size, "a field in family $family changes size")
+    }
 
     requireHybridEquals(true, EXACT_FIELD_SIZING_ENABLED, "full build enables growing fields")
+
+    val limited = java.nio.ByteBuffer.allocate(13)
+    limited.put(0x59).putInt(20).putInt(14 shl 25).putInt(0).flip()
+    check(limited.hasLimit())
+    val choices = limited.readLimitedField()
+    requireHybridEquals(true, choices.hintChoices, "a limited field keeps its alternatives")
+    requireHybridEquals(20, choices.maxLength, "fitting keeps the input limit")
+    val wire = java.nio.ByteBuffer.allocate(12)
+    wire.putInt(CONTENT_SIZING_BIT or (12 shl 25)).putInt(0).putFloat(18f).flip()
+    requireHybridEquals(18f, wire.readFieldHints(1).hintLineHeight, "a growing hint carries its own line height")
+    requireHybridEquals(0, wire.remaining(), "the hint pitch ends the field traits")
+    requireHybridEquals(1, hintPitch(0.25f, 1f), "a positive hint pitch uses at least one pixel")
+    requireHybridEquals(24, hintAdvance(28, 4, false), "TextView adds the editor spacing between lines")
+    requireHybridEquals(28, hintAdvance(28, 4, true), "the last line keeps its full descent")
+    for (font in listOf(20f, 30f)) {
+        editor.fontSize = font
+        for (size in listOf(12, 28, 127, 0)) {
+            editor.fieldHints = FieldHints(CONTENT_SIZING_BIT or (size shl 25), 0)
+            requireHybridEquals(size, editor.hintSize, "hint size at editor size $font")
+            requireHybridEquals(true, editor.growsWithContent, "hint size preserves content sizing")
+        }
+    }
 
     // 1. Scroll enablement: single line and 1px rounding fit without scroll; overflow above 1px enables scroll;
     //    shrink clamps scrollY while capped and clears scrollY to 0 when back within bounds.
@@ -76,20 +108,24 @@ internal fun testGrowingFieldSizing() {
         "tight line-height capped by max-height enables scroll and reaches DynamicLayout bottom",
     )
 
-    // TextView metric flags pinned to match TextMeasurer (no font padding, fallback line spacing, or elegant height).
-    var fontPadding = true
-    var fallbackSpacing = true
-    var elegantHeight = true
-    applyGrowingTextMetricFlags(
-        setIncludeFontPadding = { fontPadding = it },
-        setFallbackLineSpacing = { fallbackSpacing = it },
-        setElegantTextHeight = { elegantHeight = it },
-    )
-    requireHybridEquals(
-        listOf(false, false, false),
-        listOf(fontPadding, fallbackSpacing, elegantHeight),
-        "growing EditText disables font padding, fallback line spacing, and elegant text height",
-    )
+    // TextView metric flags pinned to match TextMeasurer. Only a line of the font's own height grows for other fonts.
+    for ((fallbacks, elegant) in listOf(false to true, true to false)) {
+        var fontPadding = true
+        var fallbackSpacing = !fallbacks
+        var elegantHeight = !elegant
+        applyGrowingTextMetricFlags(
+            fallbacks,
+            elegant,
+            setIncludeFontPadding = { fontPadding = it },
+            setFallbackLineSpacing = { fallbackSpacing = it },
+            setElegantTextHeight = { elegantHeight = it },
+        )
+        requireHybridEquals(
+            listOf(false, fallbacks, elegant),
+            listOf(fontPadding, fallbackSpacing, elegantHeight),
+            "metric flags of a growing EditText",
+        )
+    }
 
     // The scene rounds the whole two-line box once, including at a fractional density.
     requireHybridEquals(Int.MAX_VALUE, growingLineLimit(24, 12f, true), "two tight lines fit")

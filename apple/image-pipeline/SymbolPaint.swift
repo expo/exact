@@ -19,7 +19,8 @@ private func symbolInk(_ light: UInt32, _ dark: UInt32, _ role: UInt32) -> Symbo
   #if canImport(UIKit)
     return UIColor { rgba($0.userInterfaceStyle == .dark ? dark : light) }
   #else
-    return NSColor(name: nil) {
+    // AppKit finds two dynamic colors equal by their name.
+    return NSColor(name: "\(light) \(dark)") {
       rgba($0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
     }
   #endif
@@ -30,10 +31,25 @@ func symbolForeground(_ style: ExactSceneImageStyle?) -> SymbolInk? {
   return nativeSymbolInk(role)
 }
 
-func symbolPaint(_ style: ExactSceneImageStyle?, _ tint: SymbolInk?) -> SymbolConfig? {
-  guard let s = style, let mode = SceneKernelSymbolRendering(rawValue: s.symbol_rendering) else {
+func symbolPaint(
+  _ style: ExactSceneImageStyle?, _ tint: SymbolInk?, _ name: String, _ owner: AnyObject?
+) -> SymbolConfig? {
+  guard let s = style, let mode = SceneKernelSymbolRendering(rawValue: s.symbol_rendering & 3)
+  else {
     return nil
   }
+  return symbolModes(s, tint, layerPaint(s, tint, mode), name, owner)
+}
+
+@inline(__always) private func symbolModes<T>(
+  _ style: T, _ tint: SymbolInk?, _ paint: SymbolConfig?, _: String, _: AnyObject?
+) -> SymbolConfig? {
+  paint
+}
+
+private func layerPaint(
+  _ s: ExactSceneImageStyle, _ tint: SymbolInk?, _ mode: SceneKernelSymbolRendering
+) -> SymbolConfig? {
   switch mode {
   case .monochrome: return nil
   case .multicolor: return .preferringMulticolor()
@@ -45,12 +61,13 @@ func symbolPaint(_ style: ExactSceneImageStyle?, _ tint: SymbolInk?) -> SymbolCo
       return .preferringHierarchical()
     #endif
   case .palette:
-    guard s.palette_count > 0 else { return nil }
+    let count = s.palette_count & 3
+    guard count > 0 else { return nil }
     var colors = [symbolInk(s.palette_1_light, s.palette_1_dark, s.palette_1_role)]
-    if s.palette_count > 1 {
+    if count > 1 {
       colors.append(symbolInk(s.palette_2_light, s.palette_2_dark, s.palette_2_role))
     }
-    if s.palette_count > 2 {
+    if count > 2 {
       colors.append(symbolInk(s.palette_3_light, s.palette_3_dark, s.palette_3_role))
     }
     return SymbolConfig(paletteColors: colors)

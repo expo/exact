@@ -1,744 +1,29 @@
 use super::*;
-use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
-use exact_core::{style_ir::Display, SlotId};
-use exact_core_plan::vocab::{NodeType, PropId};
+use exact_core::style_ir::Display;
 use exact_core_plan::Site;
 use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
+#[cfg(exact_accent_roles)]
+pub(crate) mod accents;
+#[cfg(any(exact_engine_development, all(exact_native, exact_bottom_bar)))]
+pub(crate) mod bottom_bar;
+mod labels;
+#[cfg(exact_translate_math)]
+pub(crate) mod offsets;
+mod project;
+#[cfg(all(exact_native, exact_window_rotors))]
+pub(crate) mod rotors;
+#[cfg(all(exact_tier2_text, feature = "uniform"))]
+mod run_boxes;
+mod sites;
 mod structure;
-
-pub(super) fn hidden_label(kind: Kind, site: Site) -> bool {
-    kind == Kind::Box && site.node_type == NodeType::Text as u8
-}
-
-pub(super) struct Sites<const SELECT: u32> {
-    authored: Vec<(Kind, Site)>,
-    clips: Option<&'static exact_core_plan::ClipUnit>,
-    #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
-    pub(super) repeated:
-        core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>,
-    columns: Option<&'static exact_core_plan::ColumnLink>,
-    #[cfg(exact_native)]
-    native: Option<&'static exact_core_plan::native_tables::NativeTables>,
-    #[cfg(exact_native)]
-    presentation: exact_core_plan::presentation::Policies,
-    pub roots: Vec<SlotId>,
-    root_font: bool,
-    pub(super) hidden_text: bool,
-    pub stacking: bool,
-    /// Tracks writes and clone copies of retained stacking inputs during development.
-    pub(super) stacking_written: crate::stacking::Written,
-    pub(super) plan: exact_core_plan::PlanRef,
-    pub(super) keyboard_policy: core::cell::OnceCell<Option<KeyboardPolicy>>,
-    #[cfg(feature = "development")]
-    unsupported_colours: Vec<(u32, &'static str, String)>,
-    pub back_guards: bool,
-    pub drawn_bars: bool,
-    uikit: bool,
-    #[cfg(exact_dynamic_slider_text)]
-    slider_text: bool,
-    #[cfg(exact_canvas_images)]
-    pub portable_symbols: bool,
-    #[cfg(exact_native)]
-    pub navigation: bool,
-    #[cfg(all(exact_native, exact_host_appkit))]
-    pub history_policy: bool,
-    #[cfg(exact_native)]
-    pub dialogs: bool,
-    #[cfg(all(exact_native, exact_invokers))]
-    pub invokers: bool,
-    #[cfg(exact_native)]
-    pub submit: bool,
-    #[cfg(exact_native)]
-    pub native_views: bool,
-    #[cfg(exact_native)]
-    pub field_policy: bool,
-    #[cfg(exact_native)]
-    pub selectable_paragraphs: bool,
-    #[cfg(not(exact_core_no_std))]
-    pub focus_bubbles: bool,
-    #[cfg(exact_native)]
-    pub hover: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub key_capture: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
-    #[cfg(all(exact_native, exact_host_appkit))]
-    pointer: bool,
-    #[cfg(exact_native)]
-    pub snap: bool,
-    #[cfg(exact_native)]
-    pub reorder: bool,
-    #[cfg(exact_native)]
-    pub refresh: bool,
-    /// Seed: an update in place fails after its first rebuilt row.
-    #[cfg(test)]
-    pub refuse_after_row: bool,
-    /// Seed: a structural revision rebuilds every child of each changed parent.
-    #[cfg(test)]
-    pub rebuild_siblings: bool,
-    /// Seed a needless clone of the stacking map while publishing the original.
-    #[cfg(test)]
-    pub copy_stacking: bool,
-    #[cfg(test)]
-    pub repeated_reads: core::cell::Cell<usize>,
-    /// Seeds in the structural builder.
-    #[cfg(test)]
-    pub defects: Defects,
-}
-
-/// Defects a structural revision can be seeded with.
-#[cfg(test)]
-#[derive(Clone, Copy, Default)]
-pub(super) struct Defects {
-    /// It leaves the kept place of each row a splice moved.
-    pub unshifted: bool,
-    /// It keeps a removed row's entry in the published-row index.
-    pub stale_index: bool,
-    /// It splices each changed parent's children as one run.
-    pub one_splice: bool,
-    /// It numbers new siblings and all children of new nodes in reverse order.
-    pub misnumbered: bool,
-    /// It leaves the created nodes' side rows out of its revision and the kept tables.
-    pub drop_fresh_side: bool,
-}
-
-pub(super) fn side<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R) {
-    insert(sides, row, String::new())
-}
-pub(super) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R, text: String) {
-    R::of_mut(sides).insert(row.key(), (row, text));
-}
-
-/// The kind of a control whose plan sets no property word, as the kernel answers it.
-pub(super) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
+mod typeset;
+mod update;
+pub(crate) mod visibility;
+pub(super) use sites::{binds_href, Sites};
 
 impl<const SELECT: u32> Sites<SELECT> {
-    pub fn new(
-        shared: exact_core_plan::PlanRef,
-        _uses: &exact_core_plan::Counts,
-        links: exact_core_plan::Links,
-    ) -> Result<Self, String> {
-        let plan = &*shared;
-        let stacking =
-            SELECT & exact_core_plan::PAINT_ORDER != 0 && exact_core_plan::needs_paint_order(_uses);
-        #[cfg(exact_core_no_std)]
-        if stacking {
-            return Err("paint order needs the kernel's stacking rules, which a product built without the standard library does not link; build the product with the standard library".into());
-        }
-        let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
-            && exact_core_plan::visibility::selected(_uses);
-        let order = exact_core_plan::mount_order(plan, links.regions);
-        let mut authored = Vec::with_capacity(order.len());
-        let mut roots = Vec::new();
-        for id in order {
-            let s = Site::with_styles(plan, id, None, links.clips);
-            if s.root {
-                roots.push(SlotId::initial(authored.len() as u32));
-            }
-            authored.push(Self::kind(plan, s, None, hidden_text).map_err(fault)?);
-        }
-        #[cfg(not(exact_core_no_std))]
-        let has = |key: &str| _uses.contains_key(key);
-        #[cfg(not(exact_core_no_std))]
-        let focus_bubbles = has("handlers.event.focusin") || has("handlers.event.focusout");
-        #[cfg(exact_native)]
-        let navigation =
-            has("prop.navigationKey") || has("prop.navigationBar") || has("prop.navigationScroll");
-        // Check for a missing bar during development. A release uses its own plan's links.
-        #[cfg(exact_native)]
-        debug_assert!(
-            SELECT & exact_core_plan::NATIVE_BAR != 0 || !navigation,
-            "prop.navigationKey: regenerate the product links with its bar"
-        );
-        Ok(Self {
-            clips: links.clips,
-            #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
-            repeated: Default::default(),
-            columns: links.columns,
-            #[cfg(exact_native)]
-            native: links.native,
-            #[cfg(exact_native)]
-            presentation: links
-                .native
-                .and_then(|n| n.presentation)
-                .map(|resolve| resolve(plan, links.styles.map(|s| s.parse)))
-                .unwrap_or_default(),
-            authored,
-            hidden_text,
-            roots,
-            root_font: SELECT & exact_core_plan::ROOT_FONT != 0
-                && exact_core_plan::sets_root_font(_uses),
-            stacking,
-            stacking_written: Default::default(),
-            plan: shared.clone(),
-            keyboard_policy: Default::default(),
-            #[cfg(feature = "development")]
-            unsupported_colours: crate::border::unsupported_colours(plan),
-            back_guards: false,
-            drawn_bars: false,
-            uikit: links.uikit_scene(),
-            #[cfg(exact_dynamic_slider_text)]
-            slider_text: links.uikit_scene() && exact_core_plan::needs_slider_text(plan),
-            #[cfg(exact_canvas_images)]
-            portable_symbols: false,
-            #[cfg(exact_native)]
-            navigation,
-            #[cfg(all(exact_native, exact_invokers))]
-            invokers: exact_core_plan::native_tables::uses_invokers(plan),
-            #[cfg(all(exact_native, exact_host_appkit))]
-            history_policy: has("prop.navigationHistory"),
-            #[cfg(exact_native)]
-            dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && crate::native::needs_dialogs(plan),
-            #[cfg(exact_native)]
-            submit: false,
-            #[cfg(exact_native)]
-            native_views: has("node.NativeView"),
-            #[cfg(exact_native)]
-            selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
-            #[cfg(not(exact_core_no_std))]
-            focus_bubbles,
-            #[cfg(exact_native)]
-            field_policy: focus_bubbles
-                || has("handlers.event.submit")
-                || has("handlers.event.focus")
-                || has("handlers.event.blur"),
-            #[cfg(exact_native)]
-            hover: false,
-            #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-            key_capture: _uses.contains_key("handlers.event.keycapture"),
-            #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-            bubbling_keys: exact_core_plan::bubbling_keys(plan),
-            #[cfg(all(exact_native, exact_host_appkit))]
-            pointer: crate::carried::uses_pointer(_uses),
-            #[cfg(exact_native)]
-            snap: links.native.is_some_and(|n| n.snap.is_some())
-                && (has("style.scroll_snap_type") || has("style.scroll_snap_align")),
-            #[cfg(exact_native)]
-            reorder: crate::carried::uses_reorder(_uses),
-            #[cfg(exact_native)]
-            refresh: has("handlers.event.refresh") || has("prop.refreshing"),
-            #[cfg(test)]
-            refuse_after_row: false,
-            #[cfg(test)]
-            rebuild_siblings: false,
-            #[cfg(test)]
-            copy_stacking: false,
-            #[cfg(test)]
-            repeated_reads: Default::default(),
-            #[cfg(test)]
-            defects: Defects::default(),
-        })
-    }
-    #[cfg(feature = "development")]
-    pub(super) fn has_unsupported_colour(&self, decl: u32) -> bool {
-        self.unsupported_colours.iter().any(|(d, _, _)| *d == decl)
-    }
-    pub(super) fn kind(
-        plan: &Plan,
-        s: Site,
-        row: Option<&TextNode>,
-        hidden_text: bool,
-    ) -> Result<(Kind, Site), exact_core::CoreFault> {
-        use exact_core::scene_delta::StringProperty::{RoleTokens, Value};
-        let missing = exact_core::CoreFault::InvalidPlan;
-        let ty = NodeType::from_wire(s.node_type).ok_or(missing)?;
-        // Admission has proved each visibility binding hides an independent text leaf.
-        if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 }
-            && hidden_text
-            && ty == NodeType::Text
-            && exact_core_plan::visibility::at(plan, exact_plan::NodesId(s.declaration))
-        {
-            return Ok((Kind::Box, s));
-        }
-        // A plan that sets no property word authors no control type and no accessibility
-        // role, so its nodes keep the implicit roles of their kinds and a product of one
-        // links no table of control kinds. Admission refuses a bare `Control` on
-        // `layout.control-metrics`; the native button it admits requires a `type` binding,
-        // which is a property word.
-        let control = if ty != NodeType::Control {
-            None
-        } else if SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
-            let property = |field| row.map_or(Ok(None), |r| r.properties.owned(field));
-            let role = property(RoleTokens)?;
-            let has_value = property(Value)?.is_some();
-            exact_schema::ControlKind::from_parts(ty, s.control(plan), role.as_deref(), has_value)
-        } else {
-            Some(UNNAMED_CONTROL)
-        };
-        let kind = exact_scene::kind_of_schema(ty, control)
-            .or_else(|| matches!(ty, NodeType::Image | NodeType::Head).then_some(Kind::Box))
-            .ok_or(missing)?;
-        Ok((kind, s))
-    }
-    /// A site's literal control type, read from the plan these sites were made from.
-    pub(super) fn control(&self, site: Site) -> Option<&str> {
-        site.control(&self.plan)
-    }
-    #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
-    pub(super) fn button_caption(&self, core: &exact_core::CoreSession, row: &TextNode) -> bool {
-        row.layout
-            .and_then(|l| l.parent)
-            .and_then(|p| self.site(core, p))
-            .is_some_and(|(k, _)| k == Kind::Button)
-    }
-
-    #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
-    pub(super) fn image_paint(
-        &self,
-        core: &exact_core::CoreSession,
-        row: &TextNode,
-        kind: u32,
-        ink: Option<[u32; 2]>,
-        tint: Option<exact_core_plan::paint::Tint>,
-    ) -> Option<exact_core_plan::paint::Tint> {
-        use exact_core_plan::paint::Tint;
-        if kind != 2 {
-            return tint;
-        }
-        let caption = self.button_caption(core, row);
-        // Only a native button face accepts a symbol tint. With no tint,
-        // leave the template image to the control, including its pressed state.
-        if caption && tint != Some(Tint::Current) {
-            tint
-        } else {
-            match row.layout {
-                Some(l) if l.text.role_ink() && ink.is_some() => Some(Tint::Role(l.color as u8)),
-                _ => ink.map(Tint::Pair),
-            }
-        }
-    }
-
-    pub(super) fn authored(&self, id: SlotId) -> Option<(Kind, Site)> {
-        self.authored.get(id.slot as usize).copied()
-    }
-    pub(super) fn site(&self, core: &exact_core::CoreSession, id: SlotId) -> Option<(Kind, Site)> {
-        self.authored(id)
-            .or_else(|| self.repeated_site(core.declaration(id)?))
-    }
-
-    /// The whole projection; with `KEYED`, the index of keyed rows a structural revision
-    /// reads is kept beside it.
-    pub(super) fn project<const KEYED: bool>(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        entries: &routing::Entries,
-        numbers: &mut NodeNumbers,
-    ) -> Result<Projection, String> {
-        let reader = core.reader();
-        let mut tables = Tables {
-            items: Vec::with_capacity(reader.len() as usize),
-            roots: numbers
-                .numbers(&reader, self.roots.iter().copied())
-                .map_err(fault)?,
-            ..Tables::default()
-        };
-        let mut rows = exact_core::scene_names::PublishedRows::default();
-        let mut keyed = Keyed::default();
-        let mut stacking = (const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking)
-            .then(|| crate::stacking::Stacking::with_capacity(reader.len() as usize));
-        let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
-        tables.sides.entries.clone_from(&entries.rows);
-        #[cfg(exact_native)]
-        let mut navigation = self
-            .navigation
-            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars));
-        #[cfg(exact_native)]
-        let mut dialogs = crate::native::Dialogs::default();
-        #[cfg(exact_native)]
-        let native_links = self.native.copied();
-        #[cfg(exact_native)]
-        let mut snap_nodes = Vec::new();
-        for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
-            let host = record.map_err(fault)?;
-            let row_key = host.key.or_else(|| {
-                is_split_placeholder(&host.row).then_some(exact_route::PLACEHOLDER_VISIT_BIT)
-            });
-            if KEYED {
-                keyed.walked_with_key(&host, row_key);
-            }
-            rows.insert(host.row.id, tables.items.len());
-            if let Some((outlet, key)) = host.outlet.zip(row_key) {
-                if key == exact_route::PLACEHOLDER_VISIT_BIT {
-                    for (&visit, (entry, _)) in tables.sides.entries.iter_mut() {
-                        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 && entry.node == 0 {
-                            (entry.node, entry.outlet) = (host.node, outlet);
-                        }
-                    }
-                } else if let Some((entry, _)) = tables.sides.entries.get_mut(&key) {
-                    if entry.node == 0 {
-                        (entry.node, entry.outlet) = (host.node, outlet);
-                    }
-                }
-            }
-            let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
-            #[cfg(exact_native)]
-            if let Some(tree) = &mut navigation {
-                tree.node(&host, site_pair, &self.plan)?;
-            }
-            #[cfg(exact_native)]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.visit(&host, self.has_press(core, host.row.id), native_links)?;
-            }
-            if SELECT & exact_core_plan::PAINT_ORDER != 0 {
-                if let Some(stacking) = &mut stacking {
-                    let (kind, site) = site_pair;
-                    let inputs = Self::stacking_inputs(core, &host.row, kind, site);
-                    if crate::stacking::can_change(&self.plan, site) {
-                        stacking_inputs.insert(host.row.id, inputs);
-                    }
-                    stacking.visit(inputs);
-                }
-            }
-            #[cfg(exact_native)]
-            if self.snap && native_links.and_then(|t| t.snap).is_some() {
-                let snap = core.reader_extended(host.row.id).map_or(0, |e| e.snap);
-                if snap != 0 {
-                    let parent = host.row.layout.and_then(|l| l.parent);
-                    snap_nodes.push((
-                        host.row.id,
-                        host.node,
-                        snap,
-                        core.host_frame(&host.row),
-                        parent,
-                    ));
-                }
-            }
-            tables
-                .items
-                .push(self.row_with_site(core, host, site_pair, &mut tables.sides)?);
-            core.table_work().count(|c| c.sites_projected += 1);
-        }
-        if self.back_guards && !tables.sides.entries.is_empty() {
-            structure::apply_back_guards(
-                &reader,
-                |n| numbers.id(n),
-                |slot, allow_pop| self.guards_back(core, slot, allow_pop),
-                &mut tables.sides.entries,
-            );
-        }
-        #[cfg(exact_native)]
-        if let Some(emit) = native_links.and_then(|t| t.snap) {
-            for (slot, node, snap, frame, parent) in snap_nodes {
-                let port = (snap >> 4 != 0)
-                    .then(|| {
-                        let (mut dx, mut dy) = (frame[0], frame[1]);
-                        let mut at = parent;
-                        while let Some(parent_id) = at {
-                            let Some(parent_row) = reader.get(parent_id) else {
-                                break;
-                            };
-                            let scrolls = self
-                                .site(core, parent_id)
-                                .is_some_and(|(k, _)| k.flags() & exact_scene::flag::SCROLLS != 0);
-                            if scrolls {
-                                let owner = numbers.held(parent_id)?;
-                                let owner_type =
-                                    core.reader_extended(parent_id).map_or(0, |e| e.snap & 0x0f);
-                                return Some((owner, owner_type, [dx, dy]));
-                            }
-                            let parent_frame = core.host_frame(&parent_row);
-                            dx += parent_frame[0];
-                            dy += parent_frame[1];
-                            at = parent_row.layout.and_then(|l| l.parent);
-                        }
-                        None
-                    })
-                    .flatten();
-                emit(core, slot, node, snap, frame, port, &mut tables.sides);
-            }
-        }
-        #[cfg(exact_native)]
-        if let Some(tree) = &mut navigation {
-            tree.publish(
-                &reader,
-                numbers,
-                &mut tables.sides,
-                &entries.pushed,
-                &self.plan,
-            )?;
-            self.publish_tab_bars(&reader, numbers, &mut tables);
-        }
-        #[cfg(exact_native)]
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            dialogs.publish(&mut tables, native_links, numbers, &rows, &reader, core)?;
-        }
-        #[cfg(exact_native)]
-        if self.reorder {
-            crate::reorder::publish_reorder(
-                core,
-                &reader,
-                numbers,
-                |slot| self.site(core, slot),
-                &mut tables.sides,
-            );
-        }
-        if SELECT & exact_core_plan::PAINT_ORDER != 0 {
-            if let Some(stacking) = stacking {
-                stacking.publish(&mut tables, core);
-            }
-        }
-        if tables.items.len() != reader.len() as usize {
-            return Err("publish every core node in a rooted scene tree".into());
-        }
-        Ok(Projection {
-            tables,
-            rows,
-            keyed,
-            stacking_inputs: (!stacking_inputs.is_empty())
-                .then(|| alloc::rc::Rc::new(stacking_inputs)),
-            #[cfg(exact_native)]
-            nav: navigation,
-            #[cfg(exact_native)]
-            dialogs,
-        })
-    }
-
-    /// Whether a structural delta changes no node's paint-order contribution: none of the
-    /// removed nodes carried an effective stacking input or paint-order row, every updated
-    /// node keeps its stacking inputs, and every created node has neutral stacking inputs.
-    /// Returns any created dynamic stacking-capable sites to record in `stacking_inputs`.
-    pub(super) fn structure_keeps_stacking(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        last: &Projection,
-        change: &exact_core::scene_delta::PendingChange,
-        numbers: &NodeNumbers,
-    ) -> Option<Vec<(SlotId, crate::stacking::Inputs)>> {
-        if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
-            return Some(Vec::new());
-        }
-        self.check_stacking_updates(core, None, last, &change.updated)?;
-        for &id in &change.removed {
-            let eff = last
-                .stacking_inputs
-                .as_ref()
-                .and_then(|m| m.get(&id))
-                .is_some_and(|i| i.has_effect());
-            let held = numbers
-                .held(id)
-                .is_some_and(|n| last.tables.sides.stacking.contains_key(&u64::from(n)));
-            if eff || held {
-                return None;
-            }
-        }
-        let reader = core.reader();
-        let mut fresh = Vec::new();
-        for &id in &change.created {
-            let row = reader.get(id)?;
-            let (kind, site) = self.site(core, id)?;
-            let inputs = Self::stacking_inputs(core, &row, kind, site);
-            if inputs.has_effect() {
-                return None;
-            }
-            if crate::stacking::can_change(&self.plan, site) {
-                fresh.push((id, inputs));
-            }
-        }
-        Some(fresh)
-    }
-
-    pub(super) fn stacking_inputs(
-        core: &exact_core_plan::paint::Reader<'_>,
-        row: &TextNode,
-        kind: Kind,
-        site: Site,
-    ) -> crate::stacking::Inputs {
-        let button = SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Button
-            && site.node_type == NodeType::Control as u8
-            && crate::carried::button_policy(&row.properties);
-        crate::stacking::Inputs::read(core, row, site, button)
-    }
-
-    fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
-        if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
-            let key = u64::from(node);
-            if let Some(row) = held.stacking.get(&key) {
-                new.stacking.insert(key, row.clone());
-            }
-        }
-    }
-
-    /// The last projection with only the rows the pending delta updates in place rebuilt.
-    #[cfg(any(exact_native, test))]
-    pub(super) fn update(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        numbers: &mut NodeNumbers,
-        last: &Projection,
-        updates: Vec<exact_core::scene_delta::TextNode>,
-        entries: &routing::Entries,
-    ) -> Result<Projection, String> {
-        let _ = entries;
-        let mut next = last.clone();
-        core.table_work()
-            .count(|c| c.bytes_copied += extent(&last.tables).1);
-        let reader = core.reader();
-        #[cfg(exact_tier2_text)]
-        let updates = self.with_text_ancestors(core, updates);
-        #[cfg(exact_native)]
-        let updates = self.with_button_parents(core, numbers, last, updates);
-        let changes = next.rows.changes(updates);
-        for (at, row) in changes.map_err(fault)? {
-            let node = numbers.number(&reader, row.id).map_err(fault)?;
-            let children = core::mem::take(&mut next.tables.items[at].children);
-            next.tables.sides.remove(exact_scene::Removal::new(
-                node.into(),
-                exact_scene::Table::Node as u32,
-            ));
-            let host = HostRow::update(node, row, children).map_err(fault)?;
-            #[cfg(exact_native)]
-            if let Some(nav) = &mut next.nav {
-                let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
-                let update =
-                    crate::native::Navigation::extract(node, &host.row, site, &self.plan, None)?;
-                nav.apply(node, update);
-            }
-            #[cfg(exact_native)]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                let pressed = self.has_press(core, host.row.id);
-                next.dialogs.visit(&host, pressed, self.native.copied())?;
-            }
-            next.tables.items[at] = self.row(core, host, &mut next.tables.sides)?;
-            self.keep_paint_order(node, &last.tables.sides, &mut next.tables.sides);
-            core.table_work().count(|c| c.sites_projected += 1);
-        }
-        #[cfg(exact_native)]
-        if let Some(nav) = &mut next.nav {
-            nav.publish(
-                &reader,
-                numbers,
-                &mut next.tables.sides,
-                &entries.pushed,
-                &self.plan,
-            )?;
-            self.publish_tab_bars(&reader, numbers, &mut next.tables);
-        }
-        #[cfg(exact_native)]
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let (tables, rows) = (&mut next.tables, &next.rows);
-            next.dialogs
-                .publish(tables, self.native.copied(), numbers, rows, &reader, core)?;
-        }
-        Ok(next)
-    }
-
-    /// The rows the pending delta updates, rebuilt beside the last projection without
-    /// changing it: each node's record and side rows that differ, ordered as the comparison
-    /// of whole projections orders them. `None` for a row that decides or decided a visit's
-    /// node or outlet: an entry's node or outlet, and where the product can edit nodes or
-    /// change its route (`navigation`), a row with or held as having a key or back action.
-    /// A product that can do neither has no visit a row can decide.
-    pub(super) fn update_in_place(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        numbers: &NodeNumbers,
-        last: &Projection,
-        updates: Vec<exact_core::scene_delta::TextNode>,
-        navigation: bool,
-        #[cfg(exact_native)] scene: &exact_scene::Snapshot,
-    ) -> Result<Option<Staged>, String> {
-        #[cfg(all(exact_native, exact_tier2_text))]
-        let updates = self.with_text_ancestors(core, updates);
-        #[cfg(exact_native)]
-        let updates = self.with_button_parents(core, numbers, last, updates);
-        let Some(stacking_updates) =
-            self.check_stacking_updates(core, Some(numbers), last, &updates)
-        else {
-            return Ok(None);
-        };
-        let reader = core.reader();
-        let changes = last.rows.changes(updates).map_err(fault)?;
-        let mut staged = Staged {
-            stacking_updates,
-            ..Staged::default()
-        };
-        let mut fresh = exact_scene::Sides::default();
-        let mut stand_in = Vec::new();
-        for (at, row) in changes {
-            let held = &last.tables.items[at];
-            let node = held.node.node;
-            // Only an existing mount can keep its number without staging a new one.
-            if reader.number(row.id) != Some(node) || numbers.held(row.id) != Some(node) {
-                return Ok(None);
-            }
-            // A keyed row, a back action or an entry's node is the structural builder's.
-            let entries = &last.tables.sides.entries;
-            if navigation && (navigates(&row) || last.keyed.holds(node))
-                || entries
-                    .values()
-                    .any(|(e, _)| e.node == node || e.outlet == node)
-            {
-                return Ok(None);
-            }
-            // The record reads only whether the node has children; its children stay.
-            stand_in.clear();
-            stand_in.extend(held.children.first().copied());
-            let host = HostRow::update(node, row, core::mem::take(&mut stand_in)).map_err(fault)?;
-            #[cfg(exact_native)]
-            if self.dialogs {
-                let entry = crate::native::Dialogs::entry(
-                    &host,
-                    self.has_press(core, host.row.id),
-                    self.native.copied(),
-                )?;
-                if !last.dialogs.independent(scene, node, Some(&entry)) {
-                    return Ok(None);
-                }
-                if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
-                    side(&mut fresh, menu);
-                }
-                staged.dialog_updates.push((node, entry));
-            }
-            let built = self.row(core, host, &mut fresh)?;
-            stand_in = built.children;
-            let record = built.node;
-            core.table_work().count(|c| {
-                c.sites_projected += 1;
-                c.entries_compared += 1;
-            });
-            if record != held.node {
-                // A changed record is published with its children, as the wire carries it.
-                let children = held.children.clone();
-                core.table_work()
-                    .count(|c| c.bytes_copied += 4 * children.len() as u64);
-                let node = record;
-                staged.items.push((at, Item { node, children }));
-            }
-            let compared = last.tables.sides.diff_node(
-                u64::from(node),
-                self.stacking,
-                &mut fresh,
-                true,
-                &mut staged.rows,
-                &mut staged.removals,
-            );
-            core.table_work().count(|c| c.entries_compared += compared);
-            #[cfg(test)]
-            if self.refuse_after_row {
-                return Err("seeded: refused after the first rebuilt row".into());
-            }
-        }
-        // The comparison's order: items in preorder, removals by table, then key.
-        staged.items.sort_by_key(|(at, _)| *at);
-        helpers::sort_removals(&mut staged.removals);
-        Ok(Some(staged))
-    }
-
-    /// One node's item and side rows.
-    fn row(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        host: HostRow,
-        sides: &mut exact_scene::Sides,
-    ) -> Result<Item, String> {
-        let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
-        self.row_with_site(core, host, site_pair, sides)
-    }
-
     fn row_with_site(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -747,7 +32,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         sides: &mut exact_scene::Sides,
     ) -> Result<Item, String> {
         let kind = if site.node_type == NodeType::Control as u8 {
-            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text)
+            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text())
                 .map_err(fault)?
                 .0
         } else {
@@ -784,11 +69,31 @@ impl<const SELECT: u32> Sites<SELECT> {
             host.generation
         };
         let record = |flags| Node::new(node, generation, kind as u32, flags, x, y, width, height);
-        if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 } && hidden_label(kind, site) {
+        if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 } && site.hidden {
             return finish(record(exact_scene::flag::AUTHOREDINERT), host.children);
+        }
+        #[cfg(exact_native)]
+        let presentation = self
+            .presentation
+            .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
+            .map(|index| self.presentation[index].1)
+            .unwrap_or_default();
+        if self.projects_visibility() && visibility::hidden(&core.reader(), row.id) {
+            #[cfg(exact_native)]
+            if presentation.transitions != 0
+                && exact_core_plan::visibility::keeps_transform(&self.plan, site.declaration)
+            {
+                let paint = core.paint(site.declaration, row, [width, height]);
+                crate::native::transform(sides, node, row, paint.as_ref(), presentation);
+            }
+            let empty = visibility::empty_box(&host, &site, generation, [x, y, width, height]);
+            return finish(empty, host.children);
         }
         if cfg!(exact_text_root) {
             let text = row.text.try_string().map_err(fault)?;
+            #[cfg(exact_android_canvas)]
+            helpers::fixed_label(&host, sides, text);
+            #[cfg(not(exact_android_canvas))]
             insert(sides, Text::new(node), text);
             return finish(record(kind.flags()), host.children);
         }
@@ -797,6 +102,86 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_route_motion))]
+        if let Some(data) = carried_ref.and_then(|set| carried::column_text(set, PropId::Dataset)) {
+            let texts = data.with_str(exact_core_plan::page_motion::page_motion);
+            if texts.iter().any(Option::is_some) {
+                let [enter, exit] = crate::page_motion::resolve(&self.plan, node, texts)
+                    .map(|part| part.unwrap_or_default().1);
+                insert(
+                    sides,
+                    exact_scene::RouteMotion::new(node),
+                    format!("{enter}\n{exit}"),
+                );
+            }
+        }
+        #[cfg(all(exact_native, exact_glass_unions))]
+        if kind == Kind::Button {
+            let name = carried_ref.and_then(|set| carried::column_text(set, PropId::GlassUnion));
+            if let Some(name) = name.filter(|name| name.with_str(|n| !matches!(n, "" | "none"))) {
+                insert(
+                    sides,
+                    exact_scene::GlassUnion::new(node),
+                    name.try_string().map_err(fault)?,
+                );
+            }
+        }
+        #[cfg(all(exact_native, exact_list_rotors))]
+        if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
+        {
+            let name = name.try_string().map_err(fault)?;
+            #[cfg(exact_window_rotors)]
+            // Escape a mounted name so a single leading newline always marks a window.
+            let name = if name.starts_with('\n') && cfg!(target_os = "ios") {
+                format!("\n{name}")
+            } else if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+                if exact_core_plan::node_bindings(&self.plan, &declaration)
+                    .any(|b| exact_core_plan::window_rotor(&b))
+                {
+                    rotors::project(core, row.id, name)
+                } else {
+                    name
+                }
+            } else {
+                name
+            };
+            insert(sides, exact_scene::ListRotor::new(node), name);
+        }
+        #[cfg(all(exact_native, exact_keyboard_context))]
+        if kind == Kind::Field {
+            if let Some(role) =
+                carried_ref.and_then(|set| carried::column_text(set, PropId::KeyboardContext))
+            {
+                insert(
+                    sides,
+                    exact_scene::KeyboardContext::new(node),
+                    role.try_string().map_err(fault)?,
+                );
+            }
+        }
+        #[cfg(all(exact_native, exact_suggestions))]
+        {
+            let text = |key| {
+                carried_ref
+                    .and_then(|set| carried::column_text(set, key))
+                    .map(|s| s.try_string())
+                    .transpose()
+            };
+            let value = if matches!(kind, Kind::Field | Kind::Date | Kind::Range) {
+                text(PropId::List)
+            } else {
+                match row.properties.string(StringProperty::SemanticTag) {
+                    Some(tag) if tag == "datalist" => row.properties.owned(StringProperty::Id),
+                    Some(tag) if tag == "option" => text(PropId::Title),
+                    _ => Ok(None),
+                }
+            }
+            .map_err(fault)?;
+            if let Some(value) = value {
+                insert(sides, exact_scene::Suggestion::new(node), value);
+            }
+        }
         let carried_flag = |id: PropId| {
             use exact_core::scene_delta::columns::Value;
             matches!(
@@ -804,9 +189,74 @@ impl<const SELECT: u32> Sites<SELECT> {
                 Some(Value::Bool(true))
             )
         };
-        let paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
-            .then(|| core.paint(site.declaration, row, [width, height]))
+        #[cfg(not(exact_tab_images))]
+        let size = [width, height];
+        // The tab bar draws a photo that has no box. Its corners are a share of the authored size.
+        #[cfg(exact_tab_images)]
+        let size = match row.properties.string(StringProperty::ImageSource) {
+            Some(_) if [width, height] == [0.; 2] => {
+                core.computed_style(row.id).map_or([0.; 2], |style| {
+                    [style.width, style.height].map(|v| match v {
+                        exact_core::style_ir::StyleValue::Length(units) => units as f32 / 64.,
+                        exact_core::style_ir::StyleValue::Points(bits) => f32::from_bits(bits),
+                        _ => 0.,
+                    })
+                })
+            }
+            _ => [width, height],
+        };
+        let mut paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
+            .then(|| core.paint(site.declaration, row, size))
             .flatten();
+        if let Some(paint) = &mut paint {
+            self.round(core, row, paint);
+        }
+        #[cfg(exact_translate_math)]
+        self.know_offset(row.id, paint.as_ref().and_then(|paint| paint.offset));
+        #[cfg(exact_accent_roles)]
+        let accented = self.accent(core, row, paint.as_mut());
+        #[cfg(exact_accent_roles)]
+        let row = accented.as_ref().map_or(row, accents::Accented::row);
+        #[cfg(exact_host_appkit)]
+        let (selection_ink, paired_text) = helpers::appkit_text_colours(row, kind);
+        #[cfg(exact_host_appkit)]
+        let row = paired_text.as_ref().unwrap_or(row);
+        #[cfg(any(
+            exact_text_line_ink,
+            all(
+                not(exact_core_product),
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
+        ))]
+        if let Some(p) = paint.as_ref().filter(|p| p.text_stroke_width > 0.) {
+            let [light, dark] = p.text_stroke_color.unwrap_or_else(|| {
+                row.layout
+                    .filter(|l| l.text.colour() && !l.text.role_ink())
+                    .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark))
+            });
+            side(
+                sides,
+                exact_scene::TextStroke::new(node, p.text_stroke_width, light, dark),
+            );
+        }
+        #[cfg(exact_host_appkit)]
+        let run = kind == Kind::Text
+            && (selection_ink != 0 || paint.as_ref().is_some_and(|p| p.roles[0] != 0))
+            && row
+                .layout
+                .and_then(|l| l.parent)
+                .and_then(|id| self.site(core, id))
+                .is_some_and(|(parent, _)| parent == Kind::Text);
+        #[cfg(exact_host_appkit)]
+        if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
+            if kind == Kind::Scroll
+                || run
+                || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
+            {
+                paint.background = crate::border::apple_pair(paint.roles[0]);
+                paint.roles[0] = 0;
+            }
+        }
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();
@@ -818,12 +268,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .and_then(|t| t.try_string().ok());
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
-                crate::native::field(sides, node, margins, site, control, row, linked)?;
-            }
-            if let Some([top, right, bottom, left]) = extended.and_then(|e| e.content_insets()) {
-                side(
+                crate::native::field(sides, node, margins, site, control, row, linked, &self.plan)?;
+                #[cfg(exact_inline_atoms)]
+                self.atoms.publish_field(
+                    &self.plan,
+                    row,
+                    node,
                     sides,
-                    exact_scene::FieldInsets::new(node, top, right, bottom, left),
+                    #[cfg(exact_atom_press)]
+                    self.hears_atoms(site),
                 );
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
@@ -845,22 +298,57 @@ impl<const SELECT: u32> Sites<SELECT> {
                     );
                 }
             }
+            #[cfg(exact_bottom_bar)]
+            if bottom_bar::takes_space(kind) {
+                bottom_bar::reserve(&core.reader(), row, node, sides);
+            }
+            #[cfg(any(exact_host_appkit, not(exact_core_product)))]
+            if kind == Kind::Scroll
+                && carried_ref
+                    .and_then(|set| carried::column_text(set, PropId::ScrollerStyle))
+                    .is_some_and(|value| value.with_str(|s| s == "overlay"))
+            {
+                use exact_scene::{ScrollPolicy, Side};
+                let (policy, _) = ScrollPolicy::of_mut(sides)
+                    .entry(node.into())
+                    .or_insert_with(|| {
+                        (
+                            ScrollPolicy {
+                                node,
+                                ..Default::default()
+                            },
+                            String::new(),
+                        )
+                    });
+                policy.indicators |= 4;
+            }
+            let insets = extended.and_then(|e| e.content_insets());
+            let ignores = extended.is_some_and(|e| e.ignores_bottom());
+            if (ignores || insets.is_some())
+                && row
+                    .properties
+                    .string(StringProperty::NavigationKey)
+                    .is_some()
+            {
+                helpers::route_insets(node, sides, insets.unwrap_or_default(), ignores);
+            } else if let Some([top, right, bottom, left]) = insets.filter(|e| *e != [0.; 4]) {
+                side(
+                    sides,
+                    exact_scene::FieldInsets::new(node, top, right, bottom, left),
+                );
+            }
         }
         let computed_style = (SELECT & exact_core_plan::STYLE_MASK != 0)
             .then(|| core.computed_style(row.id))
             .flatten();
+        #[cfg(exact_accent_roles)]
+        let paired = accented.as_ref().zip(computed_style.as_ref());
+        #[cfg(exact_accent_roles)]
+        let paired = paired.and_then(|(accented, style)| accented.style(style));
+        #[cfg(exact_accent_roles)]
+        let computed_style = paired.as_ref().or(computed_style.as_deref());
         #[cfg(feature = "development")]
-        if !self.unsupported_colours.is_empty() {
-            if let Some((_, prop, raw)) = self
-                .unsupported_colours
-                .iter()
-                .find(|(decl, _, _)| *decl == site.declaration)
-            {
-                return Err(format!(
-                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
-                ));
-            }
-        }
+        self.admit_colours(node, site.declaration)?;
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -872,9 +360,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like = matches!(kind, Kind::Text | Kind::Field)
-                || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like =
+                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
+            #[cfg(exact_platform_paint)]
+            helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
+            #[cfg(exact_accent_roles)]
+            let border = accented.as_ref().map_or(border, |row| row.border(border));
             if let Some(p) = project(
                 sides,
                 node,
@@ -892,32 +384,51 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::Canvas {
             side(sides, exact_scene::Site::new(node, site.declaration));
         }
-        #[cfg(exact_native)]
-        let presentation = self
-            .presentation
-            .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
-            .map(|index| self.presentation[index].1)
-            .unwrap_or_default();
+        #[cfg(all(exact_native, any(target_os = "ios", test)))]
+        if presentation.grouped_edges == 0
+            && carried_ref.is_some_and(|set| {
+                set.get(exact_schema::PropId::NavigationDetent as u16)
+                    .is_some()
+            })
+            && row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+        {
+            side(sides, exact_scene::Site::new(node, site.declaration));
+        }
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         if presentation.grouped_edges != 0 {
             let mut record = exact_scene::Site::new(node, site.declaration);
-            record.grouped_edges = presentation.grouped_edges;
+            record.grouped_edges =
+                helpers::grouped_edges(presentation.grouped_edges, computed_style.as_deref());
             side(sides, record);
         }
         #[cfg(exact_geometry_observers)]
         input::observations::project(&self.plan, site.declaration, core, row, node, sides);
+        #[cfg(any(exact_native, exact_box_paint))]
+        if let Some(paint) = &paint {
+            let style = computed_style.as_deref();
+            crate::box_paint::publish(sides, node, [width, height], row, style, paint);
+        }
         #[cfg(exact_native)]
         crate::native::present::<SELECT>(
             core,
             sides,
-            [width, height],
             node,
             kind,
+            site.declaration,
             row,
             computed_style.as_deref(),
             paint.as_ref(),
             presentation,
         )?;
+        #[cfg(all(exact_native, feature = "uniform"))]
+        self.spinner_ink(core, sides, node, kind, row);
+        #[cfg(exact_native)]
+        if let Some(owner) = paint.as_ref().and_then(|p| p.press_owner) {
+            self.place_press(sides, node, core, row.id, owner);
+        }
         #[cfg(exact_native)]
         crate::input::input_scroll::placement_row::<SELECT>(sides, node, kind, core, row.id);
         #[cfg(all(exact_native, exact_scene_admission))]
@@ -940,7 +451,44 @@ impl<const SELECT: u32> Sites<SELECT> {
                 isolates
             });
         #[cfg(exact_native)]
-        if kind == Kind::Button {
+        if kind == Kind::Select
+            || cfg!(exact_host_appkit)
+                && matches!(kind, Kind::Field | Kind::Switch | Kind::Checkbox)
+        {
+            #[cfg(any(not(exact_core_product), exact_search_tokens))]
+            if kind == Kind::Select && row.properties.flag(PropId::Multiple as u16) == Some(true) {
+                // The label row and the edit both use NUL to separate strings.
+                let reader = core.reader();
+                let order = reader.child_order(row.id);
+                let mut seen = alloc::collections::BTreeSet::new();
+                for option in (0..order.len()).filter_map(|i| reader.get(order.get(i)?)) {
+                    let value = option
+                        .properties
+                        .owned(StringProperty::Value)
+                        .map_err(fault)?;
+                    if !value.is_some_and(|id| !id.contains('\0') && seen.insert(id)) {
+                        return Err(
+                            "Give each search option a distinct value without NUL characters"
+                                .into(),
+                        );
+                    }
+                }
+            }
+            if let Some(control_size) = computed_style
+                .as_deref()
+                .map(|s| s.button_configuration()[1])
+                .filter(|&size| size != 0)
+            {
+                side(
+                    sides,
+                    exact_scene::ButtonFace {
+                        node,
+                        control_size,
+                        ..Default::default()
+                    },
+                );
+            }
+        } else if kind == Kind::Button {
             let reader = core.reader();
             let order = reader.child_order(row.id);
             let mut seen_text = false;
@@ -974,16 +522,46 @@ impl<const SELECT: u32> Sites<SELECT> {
                     seen_text = true;
                 }
             }
-            if let Some(face) = crate::carried::button_face_row(
+            let padding = computed_style
+                .as_deref()
+                .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
+            if let Some(mut face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
+                padding.unwrap_or_default(),
                 first_text_style.as_deref(),
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),
             ) {
+                // A runtime corner style can reach a host or caption that cannot use a circle.
+                if face.corner_style == 7
+                    && (seen_text
+                        || symbol_after_text.is_none()
+                        || !(self.uikit || cfg!(exact_host_appkit)))
+                {
+                    face.corner_style = 5;
+                }
                 side(sides, face);
             }
+        }
+        // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
+        // The image placement cannot say so: a block with a trailing symbol has one too.
+        #[cfg(exact_native)]
+        if self.has_dialogs()
+            && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
+            && matches!(kind, Kind::Button | Kind::Pressable)
+            && computed_style.as_deref().is_some_and(helpers::written_row)
+            && core.any_parent(row, |parent| {
+                parent
+                    .properties
+                    .carried()
+                    .is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+            })
+        {
+            let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
+            face.node = node;
+            face.flags |= 1 << 8;
         }
         #[cfg(not(exact_native))]
         let has_material = carried_ref
@@ -998,30 +576,66 @@ impl<const SELECT: u32> Sites<SELECT> {
                 SELECT & exact_core_plan::PROPERTY_WORDS != 0,
             ) {
                 let rank = i64::from(positioned || policy);
-                side(
-                    sides,
-                    exact_scene::PaintOrder::new(node, rank, 0, policy.into()),
-                );
+                let order = exact_scene::PaintOrder::new(node, rank, 0, policy.into());
+                side(sides, order);
             }
         }
-        // Only an authored direction sets the paragraph's right-to-left flag.
-        let rtl = matches!(kind, Kind::Text | Kind::Field)
+        // An authored direction sets the inline start of text, progress and a button's caption, and
+        // the starting side of controls and the direction of radio navigation.
+        let picker =
+            helpers::PICKERS && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal);
+        let directed = picker
+            || matches!(
+                kind,
+                Kind::Text
+                    | Kind::Field
+                    | Kind::Progress
+                    | Kind::Button
+                    | Kind::Switch
+                    | Kind::Radio
+                    | Kind::Range
+                    | Kind::Stepper
+                    | Kind::Select
+            );
+        // A symbol such as a chevron points along the line.
+        #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+        let directed = directed || site.node_type == NodeType::Image as u8;
+        let rtl = directed
             && row.layout.is_some_and(|l| {
-                l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
+                l.text.directed() && l.direction() == exact_core_plan::Direction::Rtl
             });
+        #[cfg(all(exact_native, exact_list_selection))]
+        let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
         #[cfg(all(exact_native, target_os = "ios"))]
+        let leading_edge =
+            presentation.grouped_edges & !exact_core_plan::presentation::GROUPED_TITLE != 0;
+        #[cfg(all(exact_native, target_os = "ios", exact_list_selection))]
+        let leading_edge = leading_edge || bound_list;
+        #[cfg(all(exact_native, exact_host_appkit))]
+        let leading_edge = presentation.grouped_edges
+            & (exact_core_plan::presentation::GROUPED_TITLE
+                | exact_core_plan::presentation::SECTION_DISCLOSURE)
+            != 0;
+        #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         let rtl = rtl
-            || (presentation.grouped_edges != 0
+            || (leading_edge
                 && row
                     .layout
-                    .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl));
+        // A scroller whose content continues to the left starts at its right end.
+        let rtl = rtl
+            || kind == Kind::Scroll
+                && computed_style.as_ref().is_some_and(|s| s.scrolls_left())
+                && extended
+                    .and_then(|e| e.scroll())
+                    .is_some_and(|s| s.travel().0 > 0.);
         let indicators = match extended.map(|e| e.scrollbar_width()) {
             Some(1) => exact_scene::flag::SCROLLBARTHIN,
             Some(2) => exact_scene::flag::SCROLLBARHIDDEN,
             _ => 0,
         };
         let mut listeners = 0;
-        let mut drag_start = false;
+        let mut scroll_events = 0;
         if SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && kind == Kind::Scroll
             && site.declaration != exact_core_plan::lists::VIEW
@@ -1029,16 +643,70 @@ impl<const SELECT: u32> Sites<SELECT> {
             let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
             for id in declaration.handlers.iter() {
                 match self.plan.handler(id).event {
-                    exact_plan::EventKind::Scrolldragstart => drag_start = true,
+                    exact_plan::EventKind::Scrolldragstart
+                    | exact_plan::EventKind::Scrolldragend => scroll_events |= 1,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
+                    exact_plan::EventKind::Scrollsnapchange => {
+                        scroll_events |= 2;
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
                     exact_plan::EventKind::Scrollend => {
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
+                    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+                    exact_plan::EventKind::Toggle
+                        if exact_core_plan::swipes::has_swipe(&self.plan, &declaration) =>
+                    {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     _ => {}
                 }
             }
         }
+        // UIKit can lead a fast drag to prefetch rows. A visibility reader needs
+        // the actual offset of the list and of any scroller that clips it.
+        if SELECT & exact_core_plan::WINDOWS != 0
+            && self.uikit
+            && kind == Kind::Scroll
+            && core.needs_actual_offset(row.id)
+        {
+            listeners |= exact_scene::flag::SCROLLCHANGES;
+        }
+        // Capture needs the displayed scroll offset even without a scroll action.
+        #[cfg(all(
+            exact_native,
+            exact_pointer_capture,
+            any(exact_pointer_events, exact_host_appkit)
+        ))]
+        if kind == Kind::Scroll && self.pointer == Some(crate::carried::PointerListeners::Capture) {
+            listeners |= exact_scene::flag::SCROLLCHANGES;
+        }
+        // UIKit can publish a text button without linking the native side tables.
+        let text_action = cfg!(exact_native)
+            || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
+        // Without native_flags a pressed layout box still needs a control on Apple hosts.
+        let box_action = !cfg!(exact_native)
+            && kind == Kind::Box
+            && (cfg!(exact_host_appkit)
+                || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
+        let mut activation = if (text_action && kind == Kind::Text || box_action) && site.press {
+            exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
+        } else {
+            0
+        };
+        if cfg!(all(
+            target_os = "ios",
+            any(not(exact_core_product), exact_control_focus)
+        )) && matches!(
+            kind,
+            Kind::Button | Kind::Pressable | Kind::Box | Kind::Text
+        ) && site.press
+        {
+            // An empty button and an href without a press handler are also pressable.
+            activation |= exact_scene::flag::FIELDINPUT;
+        }
         let flags = kind.flags()
+            | activation
             | listeners
             | indicators
             | helpers::header_flags::<SELECT>(&self.plan, site, row)
@@ -1052,94 +720,218 @@ impl<const SELECT: u32> Sites<SELECT> {
                 flags
             };
         #[cfg(exact_native)]
-        let (mut flags, preview) = crate::submit::native_flags(self, core, site, row, flags);
+        let (mut flags, preview) = crate::submit::native_flags(self, site, row, flags);
+        // Android shares bit 6 between field values and image measurement.
+        #[cfg(all(exact_native, exact_canvas_images))]
+        if exact_core::style_ir::ANDROID_IMAGE_SIZES && kind == Kind::Image {
+            use exact_core::layout_seam::LayoutOutput;
+            let needs_size = |l: LayoutOutput| l.appearance & LayoutOutput::IMAGE_SIZE != 0;
+            if row.layout.is_none_or(needs_size) {
+                flags |= exact_scene::flag::FIELDLITERAL;
+            }
+        }
         #[cfg(exact_native)]
         crate::native::publish_drop(node, &row.properties, sides, preview);
         #[cfg(exact_native)]
         let implicit_role = match row.properties.owned(StringProperty::Href).map_err(fault)? {
             Some(href) if !href.is_empty() => {
                 crate::native::publish_drag_offer(node, &row.properties, sides, &self.plan, site)?;
-                let external = !href.starts_with('/') || href.starts_with("//");
-                if external && !crate::covered::valid_href_scheme(&href) {
-                    return Err(format!(
-                        "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
-                    ));
-                }
-                let springload = !external && carried_flag(PropId::Springload);
-                let link = exact_scene::Href::new(node, external.into(), springload.into());
-                insert(sides, link, href);
+                self.publish_href(
+                    core,
+                    row.id,
+                    sides,
+                    node,
+                    href,
+                    carried_flag(PropId::Springload),
+                )?;
                 flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
                 Some(exact_scene::Role::Link as u32)
             }
-            // An inline button retains its text kind for shaping. The shown
-            // target still needs to accept presses on the run itself.
-            #[cfg(target_os = "ios")]
-            _ if SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && kind == Kind::Text
-                && site.press
-                && row.properties.role() == Some(exact_scene::Role::Button as u32)
-                && row
-                    .layout
-                    .and_then(|l| self.site(core, l.parent?))
-                    .is_some_and(|(k, _)| k == Kind::Text) =>
-            {
-                flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
-                None
-            }
-            _ => crate::carried::separator_role(kind, &row.properties),
+            _ => crate::carried::separator_role(kind, row, core),
+        };
+        #[cfg(exact_native)]
+        let unset_href = row.properties.string(StringProperty::Href).is_none()
+            && (kind == Kind::Pressable
+                || row.properties.role() == Some(exact_scene::Role::Link as u32))
+            && binds_href(&self.plan, site.declaration);
+        #[cfg(exact_native)]
+        if unset_href && !site.press {
+            flags &= !(exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE);
+        }
+        #[cfg(exact_canvas_images)]
+        let loading = if kind == Kind::Image {
+            crate::carried::ImageLoading::read(carried_ref)
+        } else {
+            Default::default()
         };
         // Carried columns put focus and disabled flags on the node and accessibility state on its row.
-        let (flags, mut state) = match (carried_ref.is_some(), self.columns) {
+        let (flags, columns) = match (carried_ref.is_some(), self.columns) {
             (true, Some(columns)) => {
                 use exact_scene::flag as f;
                 let mut flags =
                     (columns.flags)(&row.properties, flags, [f::FOCUSABLE, f::DISABLED]);
-                if carried_flag(PropId::Inert) {
+                let state = (columns.state)(&row.properties);
+                if carried_flag(PropId::Inert)
+                    || columns.visibility()
+                        && state.authored.0 & exact_scene::state::DISPLAYNONE != 0
+                {
                     flags |= f::AUTHOREDINERT;
                 }
                 if carried_flag(PropId::Autofocus) {
                     flags |= f::AUTOFOCUS;
                 }
                 #[cfg(exact_canvas_images)]
-                if kind == Kind::Image && crate::carried::image_is_lazy(&row.properties) {
+                if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
-                (flags, (columns.state)(&row.properties))
+                (flags, state)
             }
-            _ => (flags, (0, 0)),
+            _ => (flags, Default::default()),
+        };
+        let mut state = columns.authored;
+        #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+        let flags = {
+            let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                use exact_scene::flag::{DISABLED, FOCUSABLE};
+                (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
+            });
+            crate::submit::key_flags(self, core, row, flags, own)
+        };
+        #[cfg(exact_native)]
+        let flags = if flags & exact_scene::flag::EDITABLE != 0
+            || cfg!(any(exact_mac_focus, exact_key_routes, exact_control_events))
+                && flags & exact_scene::flag::FOCUSABLE != 0
+        {
+            crate::submit::focus_flags(self, core, row, site, flags)
+        } else {
+            flags
         };
         #[cfg(all(feature = "painted-range", not(any(exact_native, exact_core_no_std))))]
-        if kind == Kind::Range {
+        if matches!(
+            kind,
+            Kind::Range | Kind::Checkbox | Kind::Switch | Kind::Radio
+        ) {
             use crate::forms::FormState;
-            if let Some(FormState::Range {
-                value, min, max, ..
-            }) = FormState::read(kind, &row.properties)
-            {
-                crate::carried::range_position(value, min, max, &mut state);
+            match FormState::read(kind, &row.properties) {
+                Some(FormState::Range {
+                    value, min, max, ..
+                }) => crate::carried::range_position(value, min, max, &mut state),
+                Some(FormState::Toggle { checked, .. }) if checked => {
+                    state.0 |= exact_scene::state::CHECKED;
+                }
+                _ => {}
             }
         }
         #[cfg(exact_native)]
         {
-            // A file input can listen for cancellation without any carried properties.
+            #[cfg(any(not(exact_core_product), exact_control_label))]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+                && kind == Kind::Box
+                && row
+                    .properties
+                    .string(StringProperty::SemanticTag)
+                    .is_some_and(|tag| tag == "label")
+            {
+                side(
+                    sides,
+                    exact_scene::FormControl::new(node, 0, 0., 0., 0., 0.),
+                );
+            }
+            // A listener alone needs a form row even without carried properties.
             let cancel = cfg!(any(not(exact_core_product), exact_file_cancel))
                 && kind == Kind::File
-                && self
-                    .plan
-                    .node(exact_plan::NodesId(site.declaration))
-                    .handlers
-                    .iter()
-                    .any(|id| self.plan.handler(id).event == exact_plan::EventKind::Cancel);
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel {
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Cancel,
+                );
+            let file_error = cfg!(any(not(exact_core_product), exact_file_error))
+                && kind == Kind::File
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Error,
+                );
+            let toggle_press = site.press
+                && (cfg!(any(not(exact_core_product), exact_switch_control))
+                    && kind == Kind::Switch
+                    || cfg!(any(not(exact_core_product), exact_checkbox_control))
+                        && kind == Kind::Checkbox);
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || toggle_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
-                    fc.flags |= u32::from(cancel) << 6;
+                    fc.flags |= (u32::from(cancel) << 6)
+                        | (u32::from(toggle_press) << 7)
+                        | (u32::from(file_error) << 8);
+                    #[cfg(any(not(exact_core_product), exact_file_photos))]
+                    if kind == Kind::File
+                        && exact_core_plan::photo_input(
+                            &self.plan,
+                            &self.plan.node(exact_plan::NodesId(site.declaration)),
+                            !cfg!(exact_host_appkit),
+                        )
+                    {
+                        fc.flags |= 1 << 10;
+                    }
+                    #[cfg(exact_slider_limits)]
+                    if kind == Kind::Range {
+                        if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
+                            let [low, high] = [low, high].map(|limit| limit as f32);
+                            side(sides, exact_scene::SliderLimits::new(node, low, high));
+                        }
+                    }
                     side(sides, fc);
                 }
             }
         }
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
+        #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
+        let flags = if cfg!(exact_host_appkit)
+            && bound_list
+            && site.press
+            && state.0 & exact_scene::state::SELECTED != 0
+            && self.primary_list(site.declaration)
+        {
+            flags | exact_scene::flag::PRESSABLE
+        } else {
+            flags
+        };
+        #[cfg(all(exact_native, exact_list_selection))]
+        if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
+            use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
+            // Menus need a selection. A list can receive Paste even when it has no rows.
+            if site.paste {
+                side(
+                    sides,
+                    exact_scene::FieldHints {
+                        node,
+                        editor_events: 4,
+                        ..Default::default()
+                    },
+                );
+            }
+            let deletes = cfg!(exact_host_appkit)
+                && state.0 & SELECTED != 0
+                && self
+                    .plan
+                    .node(exact_plan::NodesId(site.declaration))
+                    .handlers
+                    .iter()
+                    .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
+            state.0 |= if bound_list { BOUNDLIST } else { 0 };
+            state.0 |= if deletes { SELECTIONMODE } else { 0 };
+        } else if row
+            .properties
+            .flag(PropId::AccessibilitySelected as u16)
+            .is_some()
+            && self
+                .row_list(core, row.id)
+                .is_some_and(|id| self.list_selection(id).is_some())
+        {
+            state.0 |= exact_scene::state::SELECTIONMODE;
+        }
         if row.layout.is_some_and(|l| l.display == Display::None) {
             state.0 |= exact_scene::state::DISPLAYNONE;
         }
@@ -1155,20 +947,106 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         crate::native::press_feedback(sides, node, flags, paint.as_ref());
+        #[cfg(any(
+            exact_hover_look,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
+            if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
+                side(sides, hover);
+            }
+        }
+        #[cfg(exact_focus_look)]
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.focus.as_ref()) {
+            if let Some(look) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
+                use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
+                let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
+                let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
+                if look.up == 0 {
+                    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+                    let mut focus = exact_scene::FocusFeedback {
+                        node,
+                        flags,
+                        opacity: look.opacity,
+                        scale_x: look.scale_x,
+                        scale_y: look.scale_y,
+                        bg_light: look.bg_light,
+                        bg_dark: look.bg_dark,
+                        ..Default::default()
+                    };
+                    #[cfg(target_os = "ios")]
+                    if let Some(line) = looks
+                        .of(site.declaration, core, row)
+                        .and_then(|l| l.outline)
+                    {
+                        [focus.outline_width, focus.outline_offset] = line.dimensions(core, row);
+                        focus.outline = if focus.outline_width == 0. {
+                            1
+                        } else if let Some(colour) = line.colour {
+                            [focus.outline_light, focus.outline_dark] =
+                                hover::outline_ink(row, colour);
+                            2
+                        } else {
+                            3
+                        };
+                    }
+                    if flags != 0 || focus.outline != 0 {
+                        side(sides, focus);
+                    }
+                }
+            }
+        }
         let item = record(flags);
-        if site.clips || flags & exact_scene::flag::SCROLLS != 0 {
+        let clips = site.clips.now(computed_style.as_deref());
+        if clips || flags & super::viewport::SCROLL_OWNERS != 0 {
             super::viewport::publish_overflow::<SELECT>(
                 core,
                 sides,
                 &host,
-                site.clips,
-                drag_start,
+                clips,
+                !self.plan.keyframes.is_empty(),
+                scroll_events,
                 extended,
                 &item,
                 computed_style.as_deref(),
             )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        #[cfg(exact_inset_clip)]
+        if matches!(kind, Kind::Text | Kind::Button | Kind::Pressable)
+            && site.declaration != exact_core_plan::lists::VIEW
+        {
+            let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+            if let Some(([t, r, b, l], percent)) =
+                exact_core_plan::inset::clip(&self.plan, &declaration)
+            {
+                side(
+                    sides,
+                    exact_scene::InsetClip::new(node, t, r, b, l, percent),
+                );
+            }
+        }
+        #[cfg(exact_box_edges)]
+        if kind == Kind::Box && carried_ref.is_some() {
+            let extend = crate::carried::image_edges(row).map_err(fault)?;
+            if extend != 0 {
+                side(sides, exact_scene::BoxEdges::new(node, extend));
+            }
+        }
+        // The Apple image companion supplies the image later. Its font belongs
+        // to the core snapshot that the bar and the button both read.
+        #[cfg(not(exact_canvas_images))]
+        if SELECT & exact_core_plan::IMAGES != 0 && site.node_type == NodeType::Image as u8 {
+            if let Some(layout) = row.layout.filter(|l| l.text.font()) {
+                if row
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:"))
+                {
+                    side(sides, Font::new(node, layout.text.size(layout.font_size)));
+                }
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {
@@ -1185,7 +1063,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     paint.as_ref().and_then(|p| p.tint),
                 );
                 if let Some(layout) = row.layout.filter(|_| image.kind == 2) {
-                    if layout.text.font() {
+                    // Android draws the symbol of a button with the size layout measured.
+                    if cfg!(exact_android_canvas) || layout.text.font() {
                         side(sides, Font::new(node, layout.text.size(layout.font_size)));
                     }
                     let weight = layout.text.scene_weight(false);
@@ -1203,7 +1082,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 insert(
                     sides,
-                    exact_scene::ImageSource::new(node, image.kind),
+                    exact_scene::ImageSource::new(node, loading.kind(image.kind)),
                     image.source,
                 );
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);
@@ -1215,12 +1094,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     None => (0, None),
                 };
                 let extend = crate::carried::image_edges(row).map_err(fault)?;
-                let (mode, colors) = paint
+                let symbol = paint
                     .as_ref()
                     .map(|p| p.symbol(image.kind))
                     .unwrap_or_default();
                 if let Some(s) =
-                    exact_scene::ImageStyle::for_image(node, fit, extend, tint, ink, mode, colors)
+                    exact_scene::ImageStyle::for_image(node, fit, extend, tint, ink, symbol)
                 {
                     side(sides, s);
                 }
@@ -1230,20 +1109,33 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::WebView {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
-                insert(
-                    sides,
-                    exact_scene::WebViewSource::new(node),
-                    src.try_string().map_err(fault)?,
-                );
+                #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                #[cfg(not(exact_reader_fetch))]
+                let mut text = src.try_string().map_err(fault)?;
+                #[cfg(exact_reader_fetch)]
+                let text =
+                    crate::carried::reader_source(carried_ref.unwrap(), src).map_err(fault)?;
+                // The name of a partition can change at run time. It follows the address, which
+                // is one line beside a partition.
+                #[cfg(exact_android_frames)]
+                if let Some(name) =
+                    carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Partition))
+                {
+                    text.push('\n');
+                    text += &name.try_string().map_err(fault)?;
+                }
+                insert(sides, exact_scene::WebViewSource::new(node), text);
             }
         }
         #[cfg(exact_native)]
         if kind == Kind::Video {
             let fit = paint.as_ref().map_or(0, |p| p.object_fit);
             crate::carried::publish_media(sides, node, &row.properties, fit).map_err(fault)?;
+            #[cfg(all(exact_canvas_images, exact_video_poster))]
+            crate::carried::publish_poster(sides, node, &row.properties, fit).map_err(fault)?;
         }
         #[cfg(exact_native)]
-        if let Some(payload) = crate::carried::native_view_payload(kind, &row.properties) {
+        if let Some(payload) = crate::carried::native_view_payload(self, core, kind, row) {
             insert(sides, exact_scene::NativeViewData::new(node), payload);
         }
         #[cfg(all(exact_native, exact_hatches))]
@@ -1256,6 +1148,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(
                 &self.plan,
+                #[cfg(exact_drawing_limits)]
+                |element, limit| self.report_outline_limit(node, &row.properties, element, limit),
+                self.uikit,
                 sides,
                 node,
                 kind,
@@ -1264,222 +1159,204 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 core,
                 |id| self.site(core, id).map(|(_, s)| s),
+                |colour| {
+                    #[cfg(exact_accent_roles)]
+                    let colour = self.drawn_accent(core, row.id, colour);
+                    colour
+                },
             )?;
         }
         #[cfg(exact_native)]
         let fields = {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
-            if kind == Kind::Range {
+            {
+                // No native control holds the number of an own spinbutton for a screen reader.
+                let own = (cfg!(exact_own_spinbutton)
+                    || !cfg!(target_os = "android") && (self.uikit || cfg!(exact_host_appkit)))
+                    && kind == Kind::Box
+                    && fields.role == Some(exact_scene::Role::Spinbutton as u32);
                 #[cfg(exact_dynamic_slider_text)]
                 let carried_ref = carried_ref.filter(|_| self.slider_text);
+                let written = |set, prop| {
+                    carried::column_text(set, prop).filter(|text| !text.with_str(str::is_empty))
+                };
+                // TalkBack does not adjust a range past its ends, so one without both has none.
+                #[cfg(exact_own_spinbutton)]
+                if own
+                    && carried_ref.is_some_and(|set| {
+                        written(set, PropId::AccessibilityValueMin).is_none()
+                            || written(set, PropId::AccessibilityValueMax).is_none()
+                    })
+                {
+                    state.0 &= !exact_scene::state::VALUED;
+                    state.1 = 0;
+                }
                 if let Some(text) = carried_ref
-                    .and_then(|set| carried::column_text(set, PropId::AccessibilityValueText))
-                    .filter(|text| !text.with_str(str::is_empty))
+                    .filter(|_| own || matches!(kind, Kind::Range | Kind::Stepper))
+                    .and_then(|set| {
+                        let written = |prop| written(set, prop);
+                        let text = written(PropId::AccessibilityValueText);
+                        if own {
+                            text.or_else(|| written(PropId::AccessibilityValueNow))
+                        } else {
+                            text
+                        }
+                    })
                 {
                     fields.text = Some(text.try_string().map_err(fault)?);
                 }
             }
+            if unset_href && fields.role == Some(exact_scene::Role::Link as u32) {
+                fields.role = (!site.press).then_some(exact_scene::Role::None as u32);
+            }
             fields.role = fields.role.or(implicit_role);
+            #[cfg(exact_access_sets)]
+            if fields.role.is_none() {
+                let tag = row.properties.string(StringProperty::SemanticTag);
+                fields.role = tag
+                    .and_then(|tag| tag.with_str(carried::table_role))
+                    .map(|role| role as u32);
+            }
+            #[cfg(any(exact_host_appkit, exact_android_canvas))]
+            if fields.text.is_none() && crate::submit::selects_runs(self, site) {
+                fields.text = Some(String::new());
+            }
             fields
         };
-        let role = fields.authored_role(
-            kind.role() as u32,
-            kind.decorative_when_unnamed(),
+        // The image companion replaces the box after roles and hints have been published.
+        let (default_role, decorative) = if cfg!(all(
+            exact_advisory,
+            not(any(exact_canvas_images, exact_host_appkit))
+        )) && site.node_type == NodeType::Image as u8
+        {
+            (exact_scene::Role::Image, true)
+        } else {
+            (kind.role(), kind.decorative_when_unnamed())
+        };
+        let authored = fields.authored_role(
+            default_role as u32,
+            decorative,
             exact_scene::Role::None as u32,
         );
-        // A node with a state and no authored role has its kind's role in the row.
-        if role.is_some() || state.0 != 0 {
-            let role = role.unwrap_or(kind.role() as u32);
-            if helpers::custom_radio_group::<SELECT>(role, row) {
-                state.0 |= exact_scene::state::CUSTOMRADIOGROUP;
+        let role = authored.unwrap_or(default_role as u32);
+        #[cfg(exact_choice_keys)]
+        if matches!(
+            exact_scene::Role::of(role),
+            Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
+        ) {
+            // LAYOUTRTL on a scroller describes overflow. Key direction belongs to the group.
+            state.1 = u32::from(
+                row.layout
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl),
+            );
+            if role == exact_scene::Role::Listbox as u32
+                && carried_ref
+                    .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))
+                    .is_some_and(|s| s.with_str(|word| word == "horizontal"))
+            {
+                state.0 |= exact_scene::state::HORIZONTALGROUP;
+            }
+        }
+        #[cfg(any(exact_mac_combobox, exact_choice_keys))]
+        carried::publish_combo_reference(sides, node, kind, role, &row.properties)
+            .map_err(fault)?;
+        #[cfg(exact_mac_meter)]
+        let mut fields = fields;
+        #[cfg(exact_mac_meter)]
+        if kind == Kind::Box && role == exact_scene::Role::Meter as u32 {
+            if let Some([min, max, value]) = columns.range {
+                side(sides, exact_scene::MeterRange::new(node, min, max, value));
+            }
+            fields.text = carried::meter_text(fields.text, carried_ref).map_err(fault)?;
+        }
+        // UIKit gives a plain text its access itself, unless the text has this row.
+        #[cfg(all(exact_access_options, not(exact_host_appkit)))]
+        let placed = carried_ref.is_some_and(carried::places_touch);
+        #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
+        let placed = false;
+        if authored.is_some() || state.0 != 0 || placed {
+            #[cfg(exact_native)]
+            if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)
+                && role == exact_scene::Role::Group as u32
+            {
+                use exact_core::style_ir::{Display, FlexDirection};
+                if computed_style.as_ref().is_some_and(|style| {
+                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                }) {
+                    state.0 |= exact_scene::state::HORIZONTALGROUP;
+                    if carried_ref
+                        .and_then(|s| carried::column_text(s, PropId::ToolbarPlacement))
+                        .is_some_and(|s| s.with_str(|word| word == "menu"))
+                    {
+                        state.0 |= exact_scene::state::COMPACTGROUP;
+                    }
+                }
+            }
+            if helpers::custom_segments::<SELECT>(role, row) {
+                state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }
             side(
                 sides,
                 exact_scene::Authored::new(node, role, state.0, state.1),
             );
         }
-        #[cfg(all(exact_native, exact_host_appkit))]
-        if self.pointer {
-            crate::carried::pointer_target(&self.plan, site, node, sides);
+        #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
+        if self.pointer.is_some() {
+            // Only macOS shows an authored cursor.
+            let cursor = paint.as_ref().filter(|_| cfg!(exact_host_appkit));
+            let cursor = cursor.map(|p| p.cursor).unwrap_or_default();
+            let pressable = flags & exact_scene::flag::PRESSABLE != 0;
+            crate::carried::pointer_target(&self.plan, site, node, cursor, pressable, sides);
         }
-        if let Some(label) = fields.label {
-            insert(sides, exact_scene::Label::new(node), label);
-        }
-        #[cfg(exact_shortcuts)]
-        if let Some(keys) = carried::shortcut_prop(&row.properties) {
-            insert(sides, exact_scene::Shortcut::new(node), keys);
-        }
-        #[cfg(exact_advisory)]
-        if let Some(hint) = carried::button_hint(kind, carried_ref).map_err(fault)? {
-            insert(sides, exact_scene::AdvisoryTitle::new(node), hint);
-        }
-        #[cfg(exact_native)]
-        if let Some(carried) = carried_ref {
-            #[cfg(exact_host_appkit)]
-            crate::carried::keyboard_hints(carried, node, sides);
-            #[cfg(not(exact_advisory))]
-            if let Some(help) = crate::carried::column_text(carried, PropId::Title) {
-                let help = help.try_string().map_err(fault)?;
-                if !help.is_empty() {
-                    insert(sides, exact_scene::AdvisoryTitle::new(node), help);
-                }
-            }
-            let [menu_placement, key_shortcuts] =
-                [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts].map(|id| {
-                    crate::carried::column_text(carried, id)
-                        .and_then(|s| s.try_string().ok())
-                        .unwrap_or_default()
-                });
-            if !menu_placement.is_empty() || !key_shortcuts.is_empty() {
-                let title = sides
-                    .labels
-                    .get(&u64::from(node))
-                    .map(|(_, s)| s.as_str())
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| fields.text.as_deref().filter(|s| !s.is_empty()))
-                    .unwrap_or("");
-                let disabled = (item.flags & exact_scene::flag::DISABLED) != 0;
-                use exact_scene::state::{CHECKED, PRESSED, SELECTED};
-                let checked = state.0 & (CHECKED | PRESSED | SELECTED) != 0;
-                let flags = u32::from(disabled) | (u32::from(checked) << 1);
-                let spec = format!(
-                    "{}:{menu_placement}{}:{key_shortcuts}{}:{title}",
-                    menu_placement.len(),
-                    key_shortcuts.len(),
-                    title.len(),
-                );
-                insert(sides, exact_scene::MenuCommand::new(node, flags), spec);
-                if !key_shortcuts.trim().is_empty() {
-                    insert(sides, exact_scene::Shortcut::new(node), key_shortcuts);
-                }
-            }
-        }
-        if let Some((level, size, weight)) = fields.heading {
-            side(sides, exact_scene::Heading::new(node, level, size, weight));
-        }
-        let is_markdown = kind == Kind::Text && carried::markdown_in(carried_ref);
-        if let Some(mut text) = fields.text {
-            let record = Text::new(node);
+        self.publish_labels(
+            core,
+            sides,
+            &item,
+            row,
+            (kind, site),
+            fields,
+            carried_ref,
+            extended,
+            computed_style.as_deref(),
+            #[cfg(any(exact_advisory, exact_native))]
+            role,
             #[cfg(exact_native)]
-            let record = crate::submit::text_record(self, site, record);
-            if kind == Kind::Text {
-                let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
-                if transform != 0 {
-                    text =
-                        exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
-                }
-                #[cfg(not(exact_core_no_std))]
-                if is_markdown {
-                    let pieces = exact_markdown::pieces(&text);
-                    #[cfg(exact_native)]
-                    if record.selectable != 0 && transform == 0 {
-                        carried::publish_markdown_links(sides, node, &row.properties, &pieces);
-                    }
-                    #[cfg(exact_apple_markdown)]
-                    let displayed = carried::markdown::publish(pieces, core, row.id, node, sides)?;
-                    #[cfg(not(exact_apple_markdown))]
-                    let displayed = pieces.into_iter().map(|piece| piece.text).collect();
-                    text = displayed;
-                }
-                #[cfg(exact_typography)]
-                if let Some(row) = extended {
-                    let hyphens = crate::viewport::paragraph_hyphens(row.typography.hyphens);
-                    text = hyphens.shown(text.into()).into_owned();
-                }
-            }
-            insert(sides, record, text);
-        }
-        #[cfg(exact_tier2_text)]
-        if kind == Kind::Text {
-            if let Some(wire) = core.glyph_lines(row.id) {
-                insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
-            }
-        }
-        if let Some(text) = fields.typography {
-            // Android draws text on a canvas and needs the size layout measured.
-            // Native headings keep their own size, even with an app-defined root.
-            let resolved = (cfg!(all(exact_native, target_os = "android")) && kind == Kind::Text)
-                || (SELECT & exact_core_plan::ROOT_FONT != 0 && self.root_font);
-            let size = text.font.or_else(|| {
-                row.layout
-                    .filter(|_| resolved && fields.heading.is_none())
-                    .map(|layout| layout.text.size(layout.font_size))
-            });
-            if let Some(font) = size {
-                side(sides, Font::new(node, font));
-            }
-            if let Some([l, d]) = text.color {
-                side(sides, TextColour::new(node, l, d));
-            }
-            if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
-                let style = TextStyle {
-                    node,
-                    alignment: text.alignment,
-                    weight: text.weight,
-                    own_weight: text.own_weight,
-                    ..Default::default()
-                };
-                #[cfg(exact_typography)]
-                let style = {
-                    let t = extended.map_or_else(Default::default, |r| r.typography);
-                    let ws = exact_schema::WhiteSpace::from_wire(t.whitespace)
-                        .ok_or("publish a valid white-space operand")?;
-                    TextStyle {
-                        direction: text.direction,
-                        clamp: t.clamp,
-                        hyphens: crate::viewport::paragraph_hyphens(t.hyphens) as u32,
-                        trim: t.text_box_trim().into(),
-                        edge: t.text_box_edge().into(),
-                        overflow: t.overflow.into(),
-                        spacing: f32::from_bits(t.spacing),
-                        decoration: extended.map_or(0, |r| r.decoration.into()),
-                        slant: text.face.slant.into(),
-                        numeric: text.face.numeric.into(),
-                        family: text.face.family.into(),
-                        whitespace: crate::viewport::text_white_space(
-                            site.node_type == NodeType::TextInput as u8,
-                            is_markdown,
-                            ws,
-                        ) as u32,
-                        baseline: text.baseline,
-                        line_height_set: text.has_line_height.into(),
-                        line_height: text.line_height,
-                        ..style
-                    }
-                };
-                side(sides, style);
-            }
-        }
+            state.0,
+            #[cfg(any(
+                exact_text_language,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            ))]
+            picker,
+            #[cfg(exact_host_appkit)]
+            (selection_ink, run),
+        )?;
         finish(item, host.children)
     }
 }
 
-/// The last projection: its tables, each host node's place among their items, and the
-/// rows that decide its navigation entries.
-#[derive(Clone)]
-pub(super) struct Projection {
-    pub(super) rows: exact_core::scene_names::PublishedRows,
-    pub tables: Tables,
-    pub keyed: Keyed,
-    pub(super) stacking_inputs: Option<alloc::rc::Rc<crate::stacking::Retained>>,
-    #[cfg(exact_native)]
-    pub nav: Option<crate::native::Navigation>,
-    #[cfg(exact_native)]
-    pub dialogs: crate::native::Dialogs,
-}
-
-#[cfg(exact_native)]
-impl AsRef<Tables> for Projection {
-    fn as_ref(&self) -> &Tables {
-        &self.tables
-    }
-}
-
 #[path = "publication_helpers.rs"]
-mod helpers;
+pub(crate) mod helpers;
+#[cfg(any(
+    exact_hover_look,
+    exact_focus_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+))]
+#[path = "publication/hover.rs"]
+mod hover;
 use helpers::fault;
-pub(super) use helpers::{extent, is_split_placeholder, navigates, Keyed, Staged};
+#[cfg(test)]
+pub(super) use helpers::Defects;
+pub(super) use helpers::{
+    insert, is_split_placeholder, navigates, side, Keyed, Projection, Staged, UNNAMED_CONTROL,
+};
+#[cfg(not(any(
+    exact_core_no_std,
+    target_os = "android",
+    target_os = "ios",
+    exact_no_scene_colours
+)))]
+pub use hover::HeldLooks;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

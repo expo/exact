@@ -2,6 +2,15 @@
 use crate::{ffi, hazards::*, resources::Resources, *};
 use ash::vk;
 
+// Aliases share the first transition, including a write-only view preceding
+// an atomic view of the same mip. The format is common to every alias.
+pub(super) fn storage_scope(format: Format) -> Scope {
+    match format {
+        Format::R32Uint | Format::R64Uint => COMPUTE_STORAGE_RW,
+        _ => COMPUTE_STORAGE_WRITE,
+    }
+}
+
 /// Encodes the compute pass whose commands begin `rest`, and returns how many precede `EndComputePass`.
 pub(super) fn pass(
     encoder: &ffi::Encoder,
@@ -12,40 +21,14 @@ pub(super) fn pass(
     count: &mut Counters,
 ) -> Result<usize, ffi::Error> {
     lap!(encoder.cx, Record);
-    for view_handle in &desc.reads {
-        let view = r.view(view_handle.index);
-        let image = r.texture(view.texture_index);
-        let range = image.range(view.base_mip, view.mip_count, 0, image.desc.layers.max(1));
-        access.define(encoder, count, view.texture_index, image, range);
-        access.image(
-            view.texture_index,
-            image,
-            range,
-            Layout::SHADER_READ_ONLY_OPTIMAL,
-            COMPUTE_SAMPLED,
-            false,
-        );
-    }
-    for view_handle in &desc.writes {
-        let view = r.view(view_handle.index);
-        let image = r.texture(view.texture_index);
-        let range = image.range(view.base_mip, view.mip_count, 0, image.desc.layers.max(1));
-        access.define(encoder, count, view.texture_index, image, range);
-        access.image(
-            view.texture_index,
-            image,
-            range,
-            Layout::GENERAL,
-            COMPUTE_STORAGE_WRITE,
-            true,
-        );
-    }
-    access.flush(encoder, count);
-
+    let mut reads = desc.reads.iter();
     let mut pipeline: Option<(u32, &resources::ComputeState)> = None;
-    let mut groups = BTreeMap::<u32, u32>::new();
-    let mut bound = BTreeMap::<u32, (vk::PipelineLayout, vk::DescriptorSet)>::new();
-    let mut dispatched = 0usize;
+    let mut groups = BTreeMap::new();
+    let mut bound = slots::Slots::<(vk::DescriptorSet, &[u32])>::default();
+    let mut bound_layout = None;
+    // Storage views span one mip and all its layers. Aliases in the same dispatch
+    // share one access, even if they come from different groups or view handles.
+    let mut writes = BTreeMap::new();
 
     for (i, c) in rest.iter().enumerate() {
         match c {
@@ -61,54 +44,79 @@ pub(super) fn pass(
                     pipeline = Some((h.index, p));
                 }
             }
-            Command::SetComputeBindGroup(slot, h) => {
-                groups.insert(*slot, h.index);
+            Command::SetComputeBindGroup(slot, h)
+            | Command::SetComputeBindGroupOffsets(slot, h, _) => {
+                let group = r.group(h.index);
+                groups.insert(*slot, (group, group.offsets(c)));
                 count.group_lookups(1);
             }
             Command::DispatchWorkgroups(..) | Command::DispatchWorkgroupsIndirect(..) => {
+                // Prepare sampled reads once, on the first dispatch.
+                for view_handle in reads.by_ref() {
+                    let view = r.view(view_handle.index);
+                    let image = r.texture(view.texture_index);
+                    let range =
+                        image.range(view.base_mip, view.mip_count, 0, image.desc.array_layers());
+                    access.define(encoder, count, view.texture_index, image, range);
+                    access.image(
+                        view.texture_index,
+                        image,
+                        range,
+                        Layout::SHADER_READ_ONLY_OPTIMAL,
+                        COMPUTE_SAMPLED,
+                        false,
+                    );
+                }
                 let (_, p) = pipeline.expect("validated compute pipeline");
                 for slot in 0..p.groups() as u32 {
-                    let group = r.group(groups[&slot]);
-                    for (buf_id, scope, write) in &group.buffers {
-                        access.buffer(*buf_id, r.buffer(*buf_id), *scope, *write);
+                    let (group, offsets) = groups[&slot];
+                    for (buf_id, range, scope, write) in group.buffer_ranges(offsets) {
+                        access.buffer(buf_id, r.buffer(buf_id), range, scope, write);
                     }
-                    if dispatched > 0 {
-                        for img in &group.images {
-                            if img.storage {
-                                let image = r.texture(img.texture);
-                                let range = image.range(
-                                    img.base_mip,
-                                    img.mip_count,
-                                    0,
-                                    image.desc.layers.max(1),
-                                );
-                                access.image(
-                                    img.texture,
-                                    image,
-                                    range,
-                                    Layout::GENERAL,
-                                    COMPUTE_STORAGE_WRITE,
-                                    true,
-                                );
-                            }
+                    // Pass declarations bound what may be written. Only a dispatch
+                    // using the view needs a transition or a dependency on a prior write.
+                    for img in &group.images {
+                        if !img.storage {
+                            continue;
                         }
+                        let prior = writes.insert((img.texture, img.base_mip), i);
+                        if prior == Some(i) {
+                            continue;
+                        }
+                        let image = r.texture(img.texture);
+                        let range =
+                            image.range(img.base_mip, img.mip_count, 0, image.desc.array_layers());
+                        if prior.is_none() {
+                            access.define(encoder, count, img.texture, image, range);
+                        }
+                        access.image(
+                            img.texture,
+                            image,
+                            range,
+                            Layout::GENERAL,
+                            storage_scope(image.desc.format),
+                            true,
+                        );
                     }
                 }
-                if let Command::DispatchWorkgroupsIndirect(buf, _) = c {
+                if let Command::DispatchWorkgroupsIndirect(buf, offset) = c {
                     access.buffer(
                         buf.index,
                         r.buffer(buf.index),
+                        *offset..*offset + 12,
                         Scope(Stage::DRAW_INDIRECT, Access::INDIRECT_COMMAND_READ),
                         false,
                     );
                 }
                 access.flush(encoder, count);
+                // Binding an incompatible lower set can disturb higher sets, even
+                // those beyond this layout's group count. Rebind all on a switch.
+                let layout = p.layout.raw.raw;
+                let all = bound_layout.replace(layout) != Some(layout);
                 for slot in 0..p.groups() as u32 {
-                    let group = r.group(groups[&slot]);
-                    let key = (p.layout.raw.raw, group.set);
-                    if bound.get(&slot) != Some(&key) {
-                        encoder.bind_compute_group(p.layout.raw.raw, slot, group.set);
-                        bound.insert(slot, key);
+                    let (group, offsets) = groups[&slot];
+                    if bound.set(slot, (group.set, offsets)) || all {
+                        encoder.bind_compute_group(layout, slot, group.set, offsets);
                         count.descriptor_binds(1);
                     }
                 }
@@ -119,7 +127,6 @@ pub(super) fn pass(
                     }
                     _ => unreachable!(),
                 }
-                dispatched += 1;
                 count.draws(1);
             }
             _ => unreachable!("validated compute pass"),

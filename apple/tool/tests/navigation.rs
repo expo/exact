@@ -20,7 +20,7 @@ use exact_apple_tool::{
 use std::fs;
 #[cfg(target_os = "macos")]
 #[test]
-fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
+fn navigation_modules_use_the_live_session_and_original_mount() {
     use std::{path::Path, process::Command};
 
     let apple = root().join("apple");
@@ -57,6 +57,8 @@ fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
         .arg(links)
         .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
         .arg(apple.join("native-views/NativeProviders.swift"))
+        .arg(apple.join("native-views/PresentationOwner.swift"))
+        .arg(apple.join("native-views/DialogPresenter.swift"))
         .arg(apple.join("tool/tests/navigation/Observers.swift"))
         .arg("-o")
         .arg(&probe)
@@ -90,6 +92,11 @@ fn navigation_fixture_selects_native_links_chrome_and_viewport() {
     for kind in ["image", "Checkbox", "Field"] {
         assert!(!selection::native(&p, kind), "{kind}");
     }
+    // The app of `a_header_in_the_bar_leaves_no_icon_in_the_page` has a bar and no visual style.
+    // `Checks.swift` compiles only with the viewport.
+    let covered = contract::compile(include_str!("navigation/covered_header.contract")).unwrap();
+    assert!(selection::navigation_chrome(&covered) && selection::viewport(&covered));
+    assert!(!selection::appearance(&covered));
 }
 #[test]
 fn held_dialog_press_fixture_selects_dialog_commands() {
@@ -397,7 +404,7 @@ fn cover_with_native_bar_counts_safe_area_once() -> Result<()> {
                 ("reader", 12),
                 ("near", 11),
                 ("end", 12),
-                ("sheet-fit", 71),
+                ("sheet-fit", 83),
                 ("sheet-reader", 22),
                 ("sheet-end", 23),
                 ("sheet-clear", 31),
@@ -568,6 +575,13 @@ mod inset_work;
 #[path = "navigation/late_scroll.rs"]
 mod late_scroll;
 
+#[path = "navigation/large_title.rs"]
+mod large_title;
+#[path = "navigation/text_limits.rs"]
+mod text_limits;
+#[path = "navigation/title_growth.rs"]
+mod title_growth;
+
 #[test]
 #[ignore = "compares tab stacks and resource content on an owned simulator"]
 fn selected_tab_content_matches_independent_uikit_stacks() -> Result<()> {
@@ -652,8 +666,8 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
 const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "chain-loses-fullscreen-window",
-        "      if let window = navigation[group]?.viewIfLoaded?.window { return window }\n",
-        "      if navigation[group] != nil { return nil }\n",
+        "    order.reversed().lazy.compactMap { self.navigation[$0]?.viewIfLoaded?.window }.first\n",
+        "    order.last.flatMap { navigation[$0]?.viewIfLoaded?.window }\n",
         "fullscreen feedback lost its session window",
     ),
     (
@@ -880,10 +894,11 @@ fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
         ("pushed-inset", inset.as_str(), 6.),
     ] {
         check_scroll_clearance(name, source, "--pushed-list", |row| {
-            let card = &row["geometry"][1];
-            assert!(card["nativeCard"].is_number(), "{row}");
+            let readings = row["geometry"].as_array().unwrap();
+            let with = |key: &str| readings.iter().find(|r| !r[key].is_null()).unwrap();
+            let card = with("nativeCard");
             assert_eq!(card["listStart"].as_f64(), Some(start), "{row}");
-            let panel = &row["geometry"][2];
+            let panel = with("respectsMinimum");
             assert_eq!(panel["respectsMinimum"], start == 0., "{row}");
             if start != 0. {
                 assert_eq!(panel["card"].as_f64(), Some(0.), "{row}");
@@ -893,6 +908,20 @@ fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
     }
     let named = include_str!("navigation/pushed_scroll.contract");
     check_scroll_clearance("pushed-scroll", named, "--pushed-scroll", check)
+}
+
+#[test]
+#[ignore = "checks status bar eligibility on a pushed page with two scrollers"]
+fn pushed_scroll_reader() -> Result<()> {
+    let named = include_str!("navigation/pushed_scroll.contract")
+        .replace("preview = false", "preview = true");
+    check_scroll_clearance("pushed-preview", &named, "--pushed-scroll", |row| {
+        let read = |key: &str| row["geometry"][0][key].as_f64().unwrap();
+        assert!(read("height") > read("window"), "{row}");
+        assert!(read("offset").abs() <= 0.5, "{row}");
+        assert!(read("bar") > 0. && read("heading") >= read("bar"), "{row}");
+        Ok(())
+    })
 }
 
 #[test]
@@ -980,6 +1009,17 @@ fn pinned_heading_tracks_native_clearance() -> Result<()> {
             }
             Ok(())
         },
+    )
+}
+
+#[test]
+#[ignore = "opens a sheet whose bar shows its header, in an app without a styled box"]
+fn a_header_in_the_bar_leaves_no_icon_in_the_page() -> Result<()> {
+    check_scroll_clearance(
+        "covered-header",
+        include_str!("navigation/covered_header.contract"),
+        "--covered-header",
+        |_| Ok(()),
     )
 }
 
@@ -1131,4 +1171,73 @@ fn check_scroll_clearance(
     let deleted = device.delete();
     result?;
     deleted
+}
+
+#[test]
+#[ignore = "presents a UIKit picker from a nested route and retires the draft"]
+fn sheet_picker_respects_the_originating_action() -> Result<()> {
+    let dir = tempfile::tempdir_in(root().join("target")).unwrap();
+    let app = dir.path();
+    let module = app.join("modules/cropper");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    let badge = root().join("apps/badge");
+    fs::copy(badge.join("app.json"), app.join("app.json")).unwrap();
+    fs::copy(
+        badge.join("modules/cropper/module.contract"),
+        module.join("module.contract"),
+    )
+    .unwrap();
+    fs::copy(
+        root().join("apple/tool/tests/navigation/Cropper.swift"),
+        module.join("ios/Cropper.swift"),
+    )
+    .unwrap();
+    let source = include_str!("navigation/picker.contract");
+    let path = app.join("app.contract");
+    fs::write(&path, source).unwrap();
+    let product = build::build_path(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-navigation",
+        &path,
+        true,
+    )?;
+    let mut device = Simulator::named("sheet-picker")?;
+    let result = (|| -> Result<_> {
+        device.install(&product)?;
+        read_navigation(&mut device, &product, &["--nested-sheet", "picker"])
+    })();
+    let deleted = device.delete();
+    let row = result?;
+    deleted?;
+    eprintln!("{row}");
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    assert_eq!(row["geometry"].as_array().unwrap().len(), 2, "{row}");
+    Ok(())
+}
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "edits a split detail and answers the native question on the simulator"]
+fn confirm_leave() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/departure/app.contract");
+    let product = build::build_simulator_app("departure", &source)?;
+    for make_device in [Simulator::fresh_named, Simulator::pad] {
+        let mut device = make_device("f3-confirm-leave-native")?;
+        let result = device.install(&product).and_then(|_| {
+            ui::run_xctest(
+                &device,
+                "testDeparture",
+                include_str!("navigation/departure/Observe.swift"),
+            )
+        });
+        device.delete()?;
+        result?;
+    }
+    Ok(())
 }

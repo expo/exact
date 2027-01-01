@@ -85,11 +85,11 @@ export function countDoors() {
   };
 }
 
-export function publishLiteral(work, name, source, cli, dev = false, webRoutes) {
+export function publishLiteral(work, name, source, cli, dev = false, webRoutes, grants) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'app.json'), webRoutes ? JSON.stringify({...JSON.parse(manifest), web_routes: webRoutes}) : manifest);
+  writeFileSync(join(app, 'app.json'), JSON.stringify({...JSON.parse(manifest), web_routes: webRoutes, grants}));
   const out = join(app, 'site');
   const run = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json',
     ...(dev ? ['--dev'] : [])], {cwd: root});
@@ -106,7 +106,7 @@ export async function inBrowser(browser, site, mode, run, {csp, coarse, init, tr
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/favicon.ico') return new Response(null, {status: 204});
-    if (url.pathname.startsWith('/regions/') && !site.routes.some(row => row.pattern === url.pathname)) {
+    if (/^\/(regions|assets)\//.test(url.pathname) && !site.routes.some(row => row.pattern === url.pathname)) {
       transfers.push(url.pathname);
       const response = transfer?.(url.pathname, request);
       if (response) return response;

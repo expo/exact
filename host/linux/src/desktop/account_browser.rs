@@ -19,6 +19,7 @@ pub(super) struct Browser {
 pub(super) struct Route {
     id: String,
     auth: api::account::AuthConfig,
+    read: product::Read,
     pending: Arc<Mutex<Option<Pending>>>,
 }
 
@@ -31,6 +32,12 @@ fn state(uri: &str) -> Option<String> {
 
 pub(super) enum Notice {
     Waiting(gio::Cancellable, Sender<Result<String, AuthError>>),
+    Password {
+        name: String,
+        service: String,
+        cancel: gio::Cancellable,
+        reply: password::Reply,
+    },
     Problem(String),
 }
 
@@ -51,6 +58,16 @@ pub(super) fn listen(
                     .buttons(["Close"])
                     .build()
                     .show(Some(&window)),
+                Notice::Password {
+                    name,
+                    service,
+                    cancel,
+                    reply,
+                } => {
+                    if !cancel.is_cancelled() {
+                        password::show(&window, &name, &service, cancel, reply);
+                    }
+                }
                 Notice::Waiting(cancel, send) => {
                     if cancel.is_cancelled() {
                         continue;
@@ -74,7 +91,7 @@ pub(super) fn listen(
 
 impl Route {
     fn installed(&self) -> Result<(), String> {
-        product::verify_install(&self.id, &self.auth)?;
+        product::verify_install(&self.id, &self.auth, self.read)?;
         let remedy = || {
             format!(
                 "Set {}.desktop as the handler for {} links in your desktop settings.",
@@ -96,6 +113,23 @@ impl Route {
             return Err(remedy());
         }
         Ok(())
+    }
+
+    /// Ask for the user name and password until the person answers or `cancel` ends it.
+    pub(super) fn ask(
+        &self,
+        name: &str,
+        notices: &UnboundedSender<Notice>,
+        cancel: &gio::Cancellable,
+    ) -> Result<Proof, AuthError> {
+        let (reply, receive) = mpsc::channel();
+        let _ = notices.unbounded_send(Notice::Password {
+            name: name.into(),
+            service: self.auth.issuer.clone(),
+            cancel: cancel.clone(),
+            reply,
+        });
+        receive.recv().unwrap_or(Err(AuthError::AccessDenied))
     }
 
     pub(super) fn authorize(
@@ -155,6 +189,7 @@ pub(super) fn launch(
     id: &str,
     auth: api::account::AuthConfig,
     callback: Option<&str>,
+    read: product::Read,
     start: impl FnOnce(Browser) -> Result<(), String> + 'static,
 ) -> Result<(), String> {
     let bus_id = format!("org.exact3.Login.{id}");
@@ -173,6 +208,7 @@ pub(super) fn launch(
         route: Route {
             id: id.to_owned(),
             auth,
+            read,
             pending: Default::default(),
         },
         window: Rc::default(),

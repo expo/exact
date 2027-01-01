@@ -455,25 +455,21 @@ fn census_findings(census: Census, turns: &[AppCallTurn]) -> (Vec<&'static str>,
 
 fn check_remaining_coverage(host: &mut Ios) {
     let deck = host.send(Record::Open("/web-deck".into()));
-    let web_view = matches!(deck.result, Ok(Answered::Opened(Ok(ref url))) if url == "/web-deck")
-        && texts(host, "deck-loaded") == ["true"];
-    if !web_view {
-        eprintln!("Web deck coverage: {:?}", deck.result);
-    }
+    assert!(matches!(deck.result, Ok(Answered::Opened(Ok(ref url))) if url == "/web-deck"));
+    assert_eq!(texts(host, "deck-loaded"), ["false"]);
+    press(host, "deck-card");
+    assert_eq!(texts(host, "deck-message"), ["deck-tapped"]);
     let home = host.send(Record::Open("/".into()));
     assert!(matches!(home.result, Ok(Answered::Opened(Ok(ref url))) if url == "/"));
     let (observation, turns) =
         observe_caltrain(host).expect("read Caltrain pixels, key and committed turns");
     eprintln!("Caltrain UIKit census: {observation:?}");
-    let (mut remaining, failures) = census_findings(observation, &turns);
+    let (remaining, failures) = census_findings(observation, &turns);
     assert!(
         failures.is_empty(),
         "UIKit census observation failed:\n{}",
         failures.join("\n"),
     );
-    if !web_view {
-        remaining.push("WebView");
-    }
     assert!(
         remaining.is_empty(),
         "UIKit census awaiting: {}",
@@ -846,11 +842,17 @@ fn capture_home(host: &mut Ios, path: Option<&Path>) {
 
 fn check_home_scroll(appearance: &str, state: &str, reading: &Value, failures: &mut Vec<String>) {
     eprintln!("Home {appearance} {state} scroll geometry {reading}");
+    // UIKit puts a frame on whole pixels, at most a quarter of a point away on a 2x screen.
+    let marker = &reading["marker"];
+    let on_grid = (0..4).all(|i| {
+        let at = |key: &str| marker[key][i].as_f64().unwrap_or(f64::NAN);
+        (at("committed") - at("presented")).abs() <= 0.25
+    });
     if reading["checked"].as_u64().unwrap_or(0) == 0
         || reading["offset"] != serde_json::json!([0, 0])
         || reading["inset"] != reading["adjustedInset"]
         || reading["committed"] != reading["presented"]
-        || reading["marker"]["committed"] != reading["marker"]["presented"]
+        || !on_grid
         || !reading["mismatch"].is_null()
     {
         failures.push(format!(

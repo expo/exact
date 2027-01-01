@@ -1,0 +1,116 @@
+function syncAtoms(n,{atoms,atomFaces,plain/*press{*/,atompress/*}else{*//*}press*/}){
+  if(!n._styled){
+    n._atoms={plain};
+    return;
+  }
+  n._styled.sync();
+  const prior=n._atoms;
+  if(prior&&prior.kinds===atoms&&prior.plain===plain&&cacheEqual(prior.rows,atomFaces))return;
+  const faces=new Map((atomFaces??[]).map(([source,...face])=>[source,face]));
+  n._atoms={rows:atomFaces,plain/*press{*/,atompress/*}else{*//*}press*/,kinds:atoms,roles:JSON.parse(atoms),faces,
+    keys:JSON.stringify([...faces.keys()].map(source=>({source})))};
+  if(!prior){
+    n.addEventListener('click',e=>{
+      const token=e.target._token;
+      if(!token||n.disabled)return;
+      n.focus();
+      n.setSelectionRange(token[0],token[1]);
+    });
+  }
+  n._styled.refresh();
+}
+
+// Merge the parser's sorted, nonoverlapping tokens with the editor's runs.
+// A link's hidden markers and its visible label become one source interval.
+function tokenRuns(n){
+  const {kinds,roles,keys,faces/*press{*/,atompress/*}else{*//*}press*/}=n._atoms,source=n.value;
+  const runs=editorRuns(n);
+  n._atoms.tokens=null;
+  if(!liveReader||!source)return runs;
+  const tokens=n._atoms.tokens=editorFacts(n,kinds,keys,true);
+  if(!tokens?.length)return runs;
+  const result=[];
+  let i=0,from=0;
+  function through(to){
+    while(i<runs.length&&runs[i][0]<to){
+      const run=runs[i],[a,b,,style]=run,start=Math.max(a,from),end=Math.min(b,to);
+      if(start===a&&end===b)result.push(run);
+      else if(start<end)result.push([start,end,source.slice(start,end),style]);
+      if(b>to)break;
+      i++;
+    }
+  }
+  for(const [a,b,index,label/*press{*/,href/*}else{*//*}press*/] of tokens){
+    through(a);
+    const face=faces.get(source.slice(a,b))??[];
+    // A link label can span several runs. Only their shared styles apply
+    // to the whole pill.
+    let style;
+    while(i<runs.length&&runs[i][0]<b){
+      const [,end,,css]=runs[i];
+      if(end>a){
+        if(style===undefined)style=css;
+        else if(style&&css!==style){
+          const rules=css.split(';');
+          style=style.split(';').filter(rule=>rules.includes(rule)).join(';');
+        }
+      }
+      if(end>b)break;
+      i++;
+    }
+    result.push([a,b,face[0]||label,style??'',null,roles[index],face/*press{*/,
+      atompress&&roles[index].role!=='none'&&[roles[index].name,source.slice(a,b),href,a,b]/*}else{*//*}press*/]);
+    from=b;
+  }
+  through(source.length);
+  return result;
+}
+// Whether two runs draw the same label, wherever it is in the source.
+function sameAtom(a,b){
+  return a[5]===b[5]&&(!a[5]||cacheEqual(a[6],b[6])/*press{*/&&!a[7]===!b[7]/*}else{*//*}press*/);
+}
+function placeAtom(span,[a,b/*press{*/,,,,,,press/*}else{*//*}press*/]){
+  span._token=[a,b];
+/*press{*/  if(press)span.dataset.exactAtomPress=JSON.stringify(press);
+/*}else{*//*}press*/}
+function drawAtom(span,run){
+  const [,,,,,kind,[,,title,color,background,dir,aria]]=run;
+  placeAtom(span,run);
+  span.contentEditable='false';
+  span.setAttribute('data-exact-atom',kind.name);
+  span.setAttribute('role',kind.role??'button');
+  if(aria&&kind.role!=='none')span.setAttribute('aria-label',aria);
+  if(title)span.title=title;/*icons{*/
+  if(run[6][1])span.dataset.exactIcon=run[6][1];/*}else{*//*}icons*/
+  if(dir)span.dir=dir;
+  span.style.color=/*theme{*/atomColor(color)/*}else{*/color/*}theme*/;
+  span.style.backgroundColor=/*theme{*/atomColor(background)/*}else{*/background/*}theme*/;
+}
+function tokenSelection(n,token){
+  const atom=token?n.value.slice(token[0],token[1]):'';
+  if(n._atoms.plain)return {formats:'',mixed:false,link:'',atom,unavailable:
+    'bold italic code strike link heading bullet ordered task quote codeblock footnote figure indent outdent toggleTask'};
+  const [selectionStart,selectionEnd,,,link]=token;
+  const facts=editorFacts({value:n.value,selectionStart,selectionEnd});
+  if(facts)return {formats:facts.formats,mixed:!link&&facts.mixed,atom,link,unavailable:'link'};
+}
+
+// Keep punctuation and line endings outside the pills verbatim, including hidden Markdown.
+const atomSourceType='application/x-exact-atom-source';
+function copyAtoms(data,value,runs,start,end){
+  let at=start,plain='';
+  for(const [i,j,label,,,kind] of runs){
+    if(i>=end)break;
+    if(!kind||i<start||j>end)continue;
+    plain+=value.slice(at,i)+label;
+    at=j;
+  }
+  if(at===start)return false;
+  const span=document.createElement('span');
+  span.style.whiteSpace='pre-wrap';
+  span.textContent=plain+value.slice(at,end);
+  data.setData('text/plain',span.textContent);
+  data.setData('text/html',span.outerHTML);
+  data.setData(atomSourceType,value.slice(start,end));
+  return true;
+}

@@ -17,19 +17,29 @@
 //! and keep line endings; `~~` strikethrough (one tilde stays literal);
 //! inline links, autolinks, bare `http(s)` URLs; backslash escapes; fenced
 //! code outside quotes; `- * +` and `1.` `1)` lists with `[ ]` tasks; quotes
-//! by depth; rules; GFM pipe tables with the alignment row ignored; footnote
-//! references and one-paragraph definitions; figures. Not setext headings,
-//! indented code, reference links, HTML (inert text) or nested block trees.
+//! by depth; rules; GFM pipe tables with the alignment row ignored and `\|` a
+//! pipe everywhere in a cell; footnote references and one-paragraph
+//! definitions; figures; character references. Not setext headings, indented
+//! code, reference links, HTML (inert text) or nested block trees.
+//!
+//! Character references are the numeric ones, decimal and hexadecimal, and `amp
+//! lt gt quot apos nbsp copy reg trade hellip ndash mdash lsquo rsquo ldquo
+//! rdquo bull middot times deg laquo raquo larr rarr euro pound`. Every other
+//! name stays as written, and so does a reference in code or in a bare URL.
+//! [`pieces`] and [`plain`] read them in text and every `href` in an address;
+//! [`style`] leaves them in the text, so an editor shows the source.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 mod atoms;
 mod block;
+mod block_move;
 mod edit;
 mod inline;
 mod offsets;
 mod pieces;
+mod reference;
 mod reply;
 mod segment;
 mod selection;
@@ -42,17 +52,24 @@ pub use block::{
     continues_table, has_fence_marker, has_table_rule, heading, heading_bytes, is_blank_line,
     source_lines, starts_list_item, starts_marked_block, SourceLine,
 };
-pub use edit::{edit, Command, Edit};
-pub use pieces::{pieces, pieces_with, spoken, AtomPiece, Piece, Role};
+pub use block_move::BlockMove;
+
+/// Font size relative to body text for each heading level in a desktop editor.
+pub const EDITOR_HEADING_SCALES: [f64; 6] = [1.65, 1.42, 1.25, 1.16, 1.1, 1.0];
+
+pub use edit::{edit, edit_ranges, Command, Edit};
+pub use pieces::{
+    link_runs, pieces, pieces_cell, pieces_mapped, pieces_with, spoken, AtomPiece, Piece, Role,
+};
 pub use reply::{reply_runs, ReplyRun};
 pub use segment::{
-    embed, plain, plain_range, plain_with, segments, segments_with_fences, table_segments, video,
-    Embed, Provider, Segment,
+    embed, plain, plain_cell, plain_range, plain_with, segments, segments_with_fences,
+    table_segments, video, Embed, Provider, Segment,
 };
-pub use selection::{selection, Selection};
+pub use selection::{selection, selection_ranges, Selection};
 pub use style::{
-    style, style_table_row, style_with, Footnote, LinkSyntax, Paragraph, ParagraphKind, Replaced,
-    Replacement, Span, Styled,
+    style, style_cell, style_table_row, style_with, style_with_block_markers, Footnote, LinkSyntax,
+    Paragraph, ParagraphKind, Replaced, Replacement, Span, Styled,
 };
 
 /// Bold.

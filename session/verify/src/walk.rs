@@ -8,7 +8,7 @@ use crate::key::{self, Observed};
 use crate::scene_checks::{check_pointer_reachability, OccludedControl};
 use crate::symmetry::{canonicalize_orbit, OrbitState, OrbitValue, SymmetryReport};
 use crate::world::{CallReleases, Released, World};
-use crate::{requests, results, urls, Options};
+use crate::{kept_grid, requests, results, urls, Options};
 use contract_syntax::PropertyKind;
 use exact_core_engine::CanonicalCoreOptions;
 use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
@@ -66,6 +66,8 @@ pub struct Seen {
     deadline: Option<Deadline>,
 }
 
+type Actions = [Option<String>; 2];
+
 /// An accepted input that can trigger an `after` property. Rebuild its path from the
 /// parent only for a counterexample. The replay key belongs to this particular path.
 pub struct Arrival {
@@ -73,13 +75,21 @@ pub struct Arrival {
     pub to: usize,
     pub input: Input,
     pub key: u64,
-    action: Option<String>,
+    actions: Actions,
 }
 
 impl Arrival {
+    /// A child's action is recorded as `name#N`, or as `Component::name` in a shared body.
+    pub fn ran(&self, action: impl Fn(&str) -> bool) -> bool {
+        self.actions.iter().flatten().any(|name| action(name))
+    }
+
     pub fn triggers(&self, kind: &PropertyKind) -> bool {
         match kind {
-            PropertyKind::After(name) => self.action.as_ref() == Some(name),
+            PropertyKind::After(name) => self.ran(|action| {
+                let action = action.rsplit("::").next().unwrap_or(action);
+                action.split('#').next() == Some(name)
+            }),
             PropertyKind::Clock => matches!(self.input, Input::Timer(_)),
             _ => false,
         }
@@ -109,6 +119,7 @@ pub struct Walk {
     pub orbit_scope: Option<String>,
     pub urls: urls::Checks,
     pub requests: requests::Checks,
+    pub kept: kept_grid::Checks,
     pub results: results::Checks,
     #[cfg(test)]
     timer_steps: u64,
@@ -133,6 +144,7 @@ struct Found {
     timer_steps: u64,
     urls: urls::Checks,
     requests: requests::Checks,
+    kept: kept_grid::Checks,
     results: results::Checks,
 }
 
@@ -152,7 +164,7 @@ fn canonical_options(seed: Option<crate::Seed>) -> CanonicalCoreOptions {
 struct Fork<E: Engine> {
     observed: Observed,
     writes: BTreeMap<String, String>,
-    action: Option<String>,
+    actions: Actions,
     occluded: Vec<OccludedControl>,
     engine: E,
     released: Released<E::Capability>,
@@ -162,6 +174,7 @@ struct Fork<E: Engine> {
 type Ran<E> = Option<Result<(Vec<Input>, Fork<E>), String>>;
 
 pub struct Context<'a> {
+    pub native: Option<crate::native::Sessions>,
     pub router: &'a str,
     pub journal: &'a Journal,
     pub urls: &'a urls::Projection<'a>,
@@ -179,7 +192,7 @@ impl<'a> Context<'a> {
         plan: &'a exact_plan::Plan,
     ) -> Self {
         let schema = key::Schema::of(plan);
-        Self { router, journal, urls, plan, schema, symmetry: None, after: vec![] }
+        Self { native: None, router, journal, urls, plan, schema, symmetry: None, after: vec![] }
     }
 
     pub fn probe<T, E: From<String>>(
@@ -288,7 +301,7 @@ impl Found {
     /// Keep a state, unless the walk merges it with one it has or its budget is spent.
     fn visit<E, M>(
         &mut self,
-        (path, Fork { mut observed, writes, action, occluded, engine, released, declined_last }): (
+        (path, Fork { mut observed, writes, actions, occluded, engine, released, declined_last }): (
             Vec<Input>,
             Fork<E>,
         ),
@@ -360,13 +373,13 @@ impl Found {
         }
         // Both indexes remember cut states so each counts once.
         let to = merged.unwrap_or(self.states.len());
-        if to as u64 >= options.budget {
+        if to as u64 + self.kept.spent >= options.budget {
             self.cut += u64::from(merged.is_none());
             return;
         }
         if let Some(parent) = parent.filter(|_| accepted && !ctx.after.is_empty()) {
             let input = path.last().expect("an input after launch").clone();
-            let arrival = Arrival { parent, to, input, key: observed.key, action };
+            let arrival = Arrival { parent, to, input, key: observed.key, actions };
             if ctx.after.iter().any(|kind| arrival.triggers(kind)) {
                 self.arrivals.push(arrival);
             }
@@ -381,6 +394,15 @@ impl Found {
         let state = Seen { path, observed, writes, occluded, deadline };
         self.urls.check(&engine, &state, make, world, ctx, options.seed);
         self.requests.check::<E, M>(&state, &released, make, world, ctx, options.seed);
+        self.kept.check(
+            &state,
+            &released,
+            engine.read_engine(),
+            world,
+            ctx,
+            options,
+            to as u64 + 1,
+        );
         self.results.check::<E, M>(&state, &released, make, world, ctx, options);
         self.states.push(state);
     }
@@ -417,6 +439,10 @@ where
     M: Fn() -> Result<E, String>,
 {
     let start = Instant::now();
+    let make = &|| {
+        options.wanted()?;
+        make()
+    };
     let mut found = Found::default();
     let allow_refused = options.merge == Merge::ExactState;
     for url in roots {
@@ -531,6 +557,7 @@ where
         orbit_scope,
         urls: found.urls,
         requests: found.requests,
+        kept: found.kept,
         results: found.results,
         #[cfg(test)]
         timer_steps: found.timer_steps,
@@ -563,9 +590,9 @@ where
         Err(why) => return Ok(Err(why)),
     };
     let _ = engine.resize(exact_engine_api::DEFAULT_VIEWPORT);
-    let (observed, writes, action, occluded) =
+    let (observed, writes, actions, occluded) =
         observe_full(&mut engine, released.key(), world.state_key().as_deref(), ctx)?;
-    Ok(Ok(Fork { observed, writes, action, occluded, engine, released, declined_last }))
+    Ok(Ok(Fork { observed, writes, actions, occluded, engine, released, declined_last }))
 }
 
 pub fn observe<E>(engine: &mut E, work: key::Work, ctx: &Context<'_>) -> Result<Observed, String>
@@ -575,12 +602,12 @@ where
     observe_full(engine, work, None, ctx).map(|(obs, ..)| obs)
 }
 
-fn observe_full<E>(
+pub(crate) fn observe_full<E>(
     engine: &mut E,
     work: key::Work,
     provider: Option<&[u8]>,
     ctx: &Context<'_>,
-) -> Result<(Observed, BTreeMap<String, String>, Option<String>, Vec<OccludedControl>), String>
+) -> Result<(Observed, BTreeMap<String, String>, Actions, Vec<OccludedControl>), String>
 where
     E: Engine + Provenance,
 {
@@ -595,7 +622,11 @@ where
         _ => vec![],
     };
     let turns = engine.turns(0);
-    let action = turns.last().and_then(|t| engine.detail(t.index)).and_then(|d| d.handler);
+    let actions = turns
+        .last()
+        .and_then(|t| engine.detail(t.index))
+        .map(|d| [d.handler, d.change_handler])
+        .unwrap_or_default();
     let mut writes = BTreeMap::new();
     let mut pairs = Vec::new();
     for t in turns {
@@ -613,7 +644,7 @@ where
         ctx.router,
         engine.read_engine().scrollable(),
     )?;
-    Ok((observed, writes, action, occluded))
+    Ok((observed, writes, actions, occluded))
 }
 
 pub fn drive<E>(

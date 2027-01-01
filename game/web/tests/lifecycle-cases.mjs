@@ -4,7 +4,7 @@ export const deferred = () => { let resolve, reject; const promise = new Promise
 export const turns = async () => { for (let i = 0; i < 96; i++) await Promise.resolve(); };
 export const settled = async promise => { let done = false, error; promise.then(() => { done = true; }, e => { done = true; error = e; }); await turns(); check(done, 'operation must settle without its retired dependency'); if (error) throw error; };
 export const compile = (source, env, name) => new Function('env', `with(env) { ${source.replace(/^import .*;$/gm, '').replaceAll('export ', '').replaceAll('import.meta.url', "'https://example.test/worker.mjs'")}\nreturn ${name}; }`)(env);
-const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
+const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false, MODELS: false, GLB: false };
 const record = (type, data) => ({ type, ...data });
 
 export async function pageHost(source, options = {}) {
@@ -48,7 +48,7 @@ export function gameWorker(source, options = {}) {
   const wasm = new Proxy({ ...options.wasm?.(memory, out), memory, output: () => 64, output_len: () => length, output_arena_len: () => 0,
     panic_len: () => 0, panicked: () => false,
     message: () => { new Uint8Array(memory.buffer, 4096, errorBytes.length).set(errorBytes); return 4096; }, message_len: () => errorBytes.length,
-    session_free: () => { freed = true; }, allocate: () => 8192, next_tick: () => 1n,
+    session_free: () => { freed = true; }, allocate: () => 8192, next_tick: options.nextTick ?? (() => 1n),
   }, { get(target, key) {
     const value = target[key];
     if (typeof value === 'function') return (...args) => { access(key); return value(...args); };
@@ -80,7 +80,7 @@ export function gameWorker(source, options = {}) {
   };
   raw = { destroy() { options.events?.push('destroy'); dead = true; loss.resolve(); waiting?.resolve(); operations = operations.filter(o => o !== waiting); waiting = null; }, limits: {}, lost: loss.promise };
   const asked = options.asked ?? Promise.resolve(raw);
-  const env = { ...flags, ...options.flags, ...options.env, record, onmessage: null, self: {}, WorkerGlobalScope: undefined,
+  const env = { ...flags, gpuTimestamps: false, computeCommands: false, webGpuDeviceDescriptor: () => undefined, ...options.flags, ...options.env, record, onmessage: null, self: {}, WorkerGlobalScope: undefined,
     postMessage: data => { options.receive?.(data); if (data.type === 'reply') options.events?.push('reply:' + data.id); messages.push(data); },
     navigator: { gpu: { requestAdapter: async () => {
       if (options.adapter) return options.adapter.promise;
@@ -100,7 +100,6 @@ export function gameWorker(source, options = {}) {
     decodeReport: bytes => JSON.parse(new TextDecoder().decode(bytes)), encode: () => new Uint8Array(), input: {}, argumentsShape: {}, seed: 1n, tickRate: 60, OMITTED_PUBLICATIONS: [],
     crypto: { subtle: { digest: async () => new ArrayBuffer(32) } },
     encodeWire() {}, decodeRefusal: () => 'E0112: invalid phase; fix: use 0 through 1', decodeReplies: bytes => bytes, recordedFrame: bytes => bytes,
-    gpuTimestamps: false, webGpuDeviceDescriptor: () => undefined,
     bindEncoder: (raw, module, encoderOptions) => (factory = encoderOptions.request, { wasm, pointer: 1, device, draw(id, view, phase) {
       access('frame'); if ((options.losses && submits < options.losses) || options.failDraw?.()) { submits++; dead = true; loss.resolve(); }
       if (dead) { lostDraws++; throw Error('device lost; fix: recover'); }
@@ -139,7 +138,7 @@ export function gameWorker(source, options = {}) {
     submits: () => submits, uploads: () => uploads, lostDraws: () => lostDraws, recovered: () => recovered,
     async start(held = false) { const id = send('start', { canvas: options.canvas ?? {}, facts: { width: 100, height: 100, ratio: 1 }, options: { held, bridge: [true, false, false] } }); await turns(); check(reply(id) && !reply(id).error, 'start succeeds: ' + JSON.stringify(reply(id))); },
     wait() { waiting = deferred(); }, release() { waiting?.resolve(); waiting = null; },
-    frame() { for (const [id, fn] of [...frames]) { frames.delete(id); fn(1); } },
+    frame(at = 1) { for (const [id, fn] of [...frames]) { frames.delete(id); fn(at); } },
     async stop() { send('stop'); await turns(); },
   };
 }

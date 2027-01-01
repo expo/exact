@@ -16,6 +16,7 @@ fn available(text: &Text) -> bool {
 
 /// Outside a user action GtkEditable treats every write as irreversible.
 /// The focused delegate groups a committed replacement just like typing.
+#[cfg(feature = "commands")]
 pub(super) fn commit(text: &Text, [a, z]: [i32; 2], value: &str) -> bool {
     if !available(text) {
         return false;
@@ -53,7 +54,82 @@ pub(super) fn commit(text: &Text, [a, z]: [i32; 2], value: &str) -> bool {
     true
 }
 
-fn composing(edit: &FieldEdit) -> bool {
+/// The steps of a text area's history from its first `format` on. GTK restores the text of a
+/// step, not its selection.
+#[cfg(feature = "commands")]
+#[derive(Default)]
+pub(super) struct Steps {
+    past: Vec<Step>,
+    next: Vec<Step>,
+}
+
+#[cfg(feature = "commands")]
+struct Step {
+    /// Hashes of the text before and after.
+    texts: [u64; 2],
+    /// The anchor and the caret before and after a `format`.
+    ends: Option<[[i32; 2]; 2]>,
+}
+
+#[cfg(feature = "commands")]
+fn hash(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(feature = "commands")]
+impl Steps {
+    /// Keep an edit by the app. Only a `format` has `ends`.
+    pub fn add(&mut self, before: &str, after: &str, ends: Option<[[i32; 2]; 2]>) {
+        if ends.is_some() || !self.past.is_empty() {
+            let texts = [hash(before), hash(after)];
+            self.past.push(Step { texts, ends });
+        }
+        self.next.clear();
+    }
+
+    /// Keep an edit by the person, which left `text`.
+    pub fn typed(&mut self, text: &str) {
+        self.next.clear();
+        if let Some(last) = self.past.last() {
+            let texts = [last.texts[1], hash(text)];
+            self.past.push(Step { texts, ends: None });
+        }
+    }
+
+    /// Whether the next Undo or Redo is that of a `format`.
+    fn selects(&self, undo: bool) -> bool {
+        let steps = if undo { &self.past } else { &self.next };
+        steps.last().is_some_and(|step| step.ends.is_some())
+    }
+
+    /// Follow Undo or Redo from one text to another. Returns the ends to select after a `format`.
+    fn turn(&mut self, undo: bool, from: &str, to: &str) -> Option<[i32; 2]> {
+        if self.past.is_empty() && self.next.is_empty() {
+            return None;
+        }
+        let mut texts = [hash(from), hash(to)];
+        let (steps, turned) = if undo {
+            texts.reverse();
+            (&mut self.past, &mut self.next)
+        } else {
+            (&mut self.next, &mut self.past)
+        };
+        let now = usize::from(!undo);
+        // GTK joins edits such as typed letters into one step.
+        let first = steps.iter().rposition(|step| step.texts[now] == texts[now]);
+        let first = first.unwrap_or(0);
+        let alone = first + 1 == steps.len() && steps[first].texts == texts;
+        let ends = if alone { steps[first].ends } else { None };
+        steps.truncate(first);
+        turned.push(Step { texts, ends });
+        ends.map(|ends| ends[now])
+    }
+}
+
+pub(super) fn composing(edit: &FieldEdit) -> bool {
     edit.marked.get() || edit.settling.get()
 }
 
@@ -66,6 +142,8 @@ pub(super) fn invalidate(edit: &FieldEdit) -> u64 {
 // X11 can deliver the loss of PRIMARY for the deleted range after the
 // same entry has selected its replacement. A new gesture, owner or edit
 // always takes precedence over that one pending selection.
+// The loss is already queued here, and events run before `HIGH_IDLE`. GTK
+// draws after it, so no frame shows the entry without its selection.
 pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
     let version = invalidate(edit);
     if text.selection_bounds().is_none()
@@ -80,9 +158,9 @@ pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
     let ends = [text.selection_bound(), text.position()];
     let weak = Rc::downgrade(edit);
     let widget = text.downgrade();
-    glib::idle_add_local_once(move || {
+    let restore = move || {
         let (Some(edit), Some(text)) = (weak.upgrade(), widget.upgrade()) else {
-            return;
+            return glib::ControlFlow::Break;
         };
         if edit.selection.get() == version
             && edit.focus_serial.get() == focus
@@ -97,7 +175,9 @@ pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
         {
             text.select_region(ends[0], ends[1]);
         }
-    });
+        glib::ControlFlow::Break
+    };
+    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, restore);
 }
 
 pub(super) fn watch(native: &Native, edit: &Rc<FieldEdit>) {
@@ -109,7 +189,7 @@ pub(super) fn watch(native: &Native, edit: &Rc<FieldEdit>) {
     } else if let Some(view) = editor(&native.widget) {
         shortcuts(view.upcast_ref(), edit, &native.applying);
         for name in ["undo", "redo"] {
-            group(&view.buffer(), name, edit, &native.applying);
+            group(&view, name, edit, &native.applying);
         }
     }
 }
@@ -178,7 +258,8 @@ fn shortcuts(widget: &Widget, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
     widget.add_controller(keys);
 }
 
-fn group(buffer: &TextBuffer, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
+fn group(view: &TextView, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
+    let buffer = view.buffer();
     let before = Rc::new(RefCell::new(None));
     let old = before.clone();
     let guard = applying.clone();
@@ -187,9 +268,26 @@ fn group(buffer: &TextBuffer, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<
         let (a, z) = buffer.bounds();
         buffer.text(&a, &z, true)
     };
+    // On X11 the buffer hears late that the step gave up the primary selection, and drops the
+    // range selected since. It keeps the primary selection apart from the step of a `format`.
+    #[cfg(feature = "commands")]
+    let undo = signal == "undo";
+    #[cfg(feature = "commands")]
+    let held = Rc::new(RefCell::new(None));
+    #[cfg(feature = "commands")]
+    let (apart, weak_view, weak) = (held.clone(), view.downgrade(), Rc::downgrade(edit));
     buffer.connect_local(signal, false, move |values| {
         if !guard.replace(true) {
             old.replace(Some(source(values)));
+            #[cfg(feature = "commands")]
+            if let (Some(view), Some(edit)) = (weak_view.upgrade(), weak.upgrade()) {
+                let selects = edit.steps.borrow().selects(undo);
+                if selects && view.is_realized() && !edit.apart.get() {
+                    let primary = view.primary_clipboard();
+                    view.buffer().remove_selection_clipboard(&primary);
+                    apart.replace(Some(primary));
+                }
+            }
         }
         None
     });
@@ -201,8 +299,20 @@ fn group(buffer: &TextBuffer, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<
             let after = source(values);
             if before != after {
                 if let Some(edit) = weak.upgrade() {
+                    #[cfg(feature = "commands")]
+                    if let Some([anchor, cursor]) =
+                        edit.steps.borrow_mut().turn(undo, &before, &after)
+                    {
+                        let b = values[0].get::<TextBuffer>().unwrap();
+                        b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(anchor));
+                    }
                     edit.publish(after.into());
                 }
+            }
+            #[cfg(feature = "commands")]
+            if let Some(primary) = held.take() {
+                let b = values[0].get::<TextBuffer>().unwrap();
+                b.add_selection_clipboard(&primary);
             }
         }
         None

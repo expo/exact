@@ -20,6 +20,7 @@ class Node {
   remove() { if (this.parentElement) { const a = this.parentElement.childNodes; a.splice(a.indexOf(this), 1); this.parentElement = null; } }
   contains(n) { return n === this || this.children.some(c => c.contains(n)); }
   addEventListener() {}
+  replaceWith() { this.remove(); }
 }
 
 const { pages, rows } = JSON.parse(await Bun.stdin.text());
@@ -32,7 +33,7 @@ async function run(html) {
   root.isConnected = true;
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   const document = {
-    currentScript: { parentElement: root },
+    get currentScript() { return Object.assign(new Node('script'), { parentElement: root, parentNode: root }); },
     createElement: tag => new Node(tag),
     head: { insertAdjacentHTML() {} },
     addEventListener() {},
@@ -40,7 +41,7 @@ async function run(html) {
   const context = vm.createContext({structuredClone,
     document, console, crypto, AbortController, Promise, queueMicrotask, setTimeout, clearTimeout,
     location: { pathname: '/', search: '', hash: '' }, history: { state: null, replaceState() {}, pushState() {} },
-    addEventListener() {}, performance,
+    addEventListener() {}, performance, navigator: { onLine: true },
     fetch: async () => ({ status: 200, text: async () => rows }),
   });
   const texts = {};

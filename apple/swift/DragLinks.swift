@@ -70,7 +70,21 @@ extension SessionView: UIDragInteractionDelegate {
     return linkDragItems(interaction, at: session.location(in: window), session: session)
   }
 
-  func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
+  func dragInteraction(
+    _ interaction: UIDragInteraction,
+    sessionIsRestrictedToDraggingApplication session: UIDragSession
+  ) -> Bool {
+    (session.items.first?.localObject as? LocalLinkTransfer)?.confined == true
+  }
+
+  func dragInteraction(
+    _ interaction: UIDragInteraction, sessionAllowsMoveOperation session: UIDragSession
+  ) -> Bool {
+    (session.items.first?.localObject as? LocalLinkTransfer)?.moves == true
+  }
+
+  // The system can also ask for the items without a person who drags them. Only a drag moves.
+  func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: UIDragSession) {
     (session.localContext as? LinkLift)?.begin()
   }
 
@@ -78,7 +92,7 @@ extension SessionView: UIDragInteractionDelegate {
     _ interaction: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation
   ) {
     (session.items.first?.localObject as? LocalLinkTransfer)?.end()?.finish()
-    (session.localContext as? LinkLift)?.finish()
+    (session.localContext as? LinkLift)?.finish(copied: operation == .copy)
   }
 
   func dragInteraction(
@@ -102,9 +116,11 @@ extension SessionView: UIDragInteractionDelegate {
     return UITargetedDragPreview(view: view, parameters: parameters, target: target)
   }
 
-  func postLinkDrag(_ id: UInt32, _: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot) {
+  func postLinkDrag(
+    _ id: UInt32, _: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot, _ value: String
+  ) {
     guard let target = scene.nativeTarget(id) else { return }
-    _ = nativeInput(target, kind)
+    _ = nativeInput(target, kind, value: value)
   }
 
   func linkDragItems(
@@ -127,20 +143,7 @@ extension SessionView: UIDragInteractionDelegate {
 
 extension LinkOffer {
   @MainActor func dragItems() -> [UIDragItem] {
-    if files {
-      return photos.map { photo in
-        let provider = NSItemProvider()
-        provider.suggestedName = photo.name
-        provider.registerFileRepresentation(
-          forTypeIdentifier: photo.type.identifier, fileOptions: [], visibility: .all
-        ) { done in
-          // The system copies the immutable resource for the receiver.
-          done(photo.url, false, nil)
-          return nil
-        }
-        return UIDragItem(itemProvider: provider)
-      }
-    }
+    if files { return linkFileItems(self) }
     let provider = NSItemProvider()
     let fallback = document == nil ? html : Data()
     for type in document?.types ?? (fallback.isEmpty ? [] : [.html]) {

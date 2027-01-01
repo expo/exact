@@ -7,21 +7,81 @@
     "app"
   ],
   "if": {
-    "required": ["worlds"],
-    "properties": { "worlds": { "required": ["world"] } }
+    "anyOf": [
+      { "required": ["worlds"], "properties": { "worlds": { "required": ["world"] } } },
+      { "required": ["surfaces"], "properties": { "surfaces": { "minProperties": 1 } } }
+    ]
   },
   "then": {
     "properties": {
       "host": {
         "properties": {
           "android": {
-            "properties": { "minSdkVersion": { "const": 33 } }
+            "properties": { "minSdkVersion": { "minimum": 30, "default": 33 } }
           }
         }
       }
     }
   },
   "properties": {
+    "quiet_push_when_shown": {
+      "type": "boolean",
+      "description": "On iOS and Android, keep a foreground push quiet when navigate matches the visible route's path and query.",
+      "x-ios-impact": "native-binary"
+    },
+    "notification_actions": {
+      "type": "object",
+      "description": "The buttons of a push on iOS and Android, by the category that the push names. A press sends one POST with the app closed.",
+      "x-ios-impact": "native-binary",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "buttons", "unconfirmed"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "pattern": "^(https://[^/?#@\\\\{}\\s]+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?)(/[^#\\\\{}\\s]*)?$",
+            "description": "The fixed address that answers. Plain HTTP reaches only a server on the same Mac as the Simulator. Android refuses it."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "value"],
+              "properties": {
+                "name": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" },
+                "value": {
+                  "type": "string",
+                  "pattern": "^([^{}\\u0000-\\u001f\\u007f]|\\{secret:[a-z0-9._-]+\\})*$",
+                  "description": "Text, in which {secret:name} stands for a value that app.ts keeps with exact:secrets."
+                }
+              }
+            }
+          },
+          "buttons": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "title"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
+                "title": { "type": "string", "pattern": "\\S" }
+              }
+            }
+          },
+          "unconfirmed": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What the person reads when no reply says whether the answer arrived."
+          }
+        }
+      }
+    },
     "toolchain": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$",
@@ -45,7 +105,7 @@
     },
     "frame_health": {
       "type": "object",
-      "description": "Frame callback timing: core collects bounded counters on existing app clocks from launch, off never collects. Without a mode, a development build collects from launch and a production build only while the frame-health card shows. Presentation remains unobserved.",
+      "description": "The core mode counts late UIKit updates without drawing an overlay. It requires a standalone iOS app without collections, the direct profile and host.ios.minimumOS of 18.0 or later. Tap with four fingers to read, copy or clear the counts. Omit the mode or use off to leave the observer out.",
       "additionalProperties": false,
       "properties": {
         "mode": {
@@ -105,10 +165,10 @@
     },
     "launch": {
       "type": "array",
-      "description": "On macOS, launch modules run in the order listed. Each module supplies Swift sources in modules/<name>/apple/launch/. iOS builds reject nonempty launch lists.",
+      "description": "On macOS, launch modules run in the order listed. Each module supplies Swift sources in modules/<name>/apple/launch/. iOS builds reject nonempty launch lists. An app for both lists the modules in host.macos.launch.",
       "items": {
         "type": "string",
-        "pattern": "^[a-z][a-z0-9]*$"
+        "pattern": "^[a-z][a-z0-9-]*$"
       },
       "x-ios-impact": "native-binary"
     },
@@ -263,9 +323,11 @@
       "x-ios-impact": "native-binary"
     },
     "permissions": {
-      "description": "Shared permission names and their usage descriptions.",
-      "$ref": "#/$defs/packageUsageDescriptions",
-      "x-ios-impact": "native-binary"
+      "description": "Android permission names and their usage descriptions. iOS and macOS read apple.permissions.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "\\S" },
+      "x-hint": "Write an object of permission names and usage text, for the standard packages. The array of names that approves what a module of the app's own requests goes in `android.permissions`.",
+      "x-ios-impact": "metadata-only"
     },
     "config": {
       "description": "Named configuration strings by first-party package id.",
@@ -289,7 +351,20 @@
             "type": "string",
             "pattern": "^[a-zA-Z_][a-zA-Z_0-9.]+$"
           },
+          "x-hint": "Write an array of the permission names that a module of the app's own requests. The object of names and usage text, which a standard package such as `@exact/location` needs, goes in the top-level `permissions`.",
           "description": "Android permissions the app approves for selected module manifests (LLP 1172.008.003 D3)."
+        },
+        "contributions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^jni/arm64-v8a/lib[A-Za-z0-9_.+-]+[.]so$"
+            }
+          },
+          "description": "Native libraries the app approves in selected Android archives. Each key is a Maven coordinate with its version, or the path of an AAR in its module, such as android/meter.aar. Each value lists entries of that archive (LLP 1172.008.003 D3)."
         }
       },
       "x-ios-impact": "metadata-only"
@@ -358,6 +433,8 @@
       "additionalProperties": false,
       "properties": {
         "client_shell": { "type": "boolean", "description": "Publish one shared document for client routes." },
+        "report_visible_visits": { "type": "boolean", "description": "Let the browser supply exact.navigation with the ID, width and interactivity of each visible visit on a linked app-sources page." },
+        "transition": { "type": "string", "enum": ["fade", "slide"], "description": "Move between visits in one web client shell. fade cross-fades on every visit. slide moves one web client shell stack on push, Back and Forward." },
         "external_paths": {
           "type": "array",
           "uniqueItems": true,
@@ -370,7 +447,13 @@
           "items": { "type": "string", "pattern": "^(/|(/([.]{0,2}[A-Za-z0-9_~-]|[.]{3})[A-Za-z0-9._~-]*)+)$" },
           "description": "Root-relative paths served by another site on this origin. Use / or the same segments as external_paths. Match the entire path before a query or fragment. A trailing slash changes the path."
         },
-        "reserved_literals": { "type": "boolean", "description": "An earlier literal path reserves that URL. Two capture patterns may overlap if all literal segments in the table use only ASCII letters, digits, -, ., _ or ~. At the first position with a literal opposite a capture, the earlier row must have the literal. It owns every shared URL. Excludes typed parameters, redirects and static pages." },
+        "reserved_literals": { "type": "boolean", "description": "In a table without typed parameters and redirects, path literals may have characters other than lowercase ASCII letters, digits and hyphen on the web. Overlapping routes need no option: the first in the table opens a URL that two routes match." },
+        "separate": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Names of routes that must load separately. The release build fails if another route's page carries or first loads a view that only a listed route draws."
+        },
         "preserve_query_order": { "type": "boolean", "description": "Retain the order of query keys in the browser." },
         "numbered_queries": {
           "type": "array",
@@ -384,11 +467,34 @@
     "web_source_worker": {
       "x-ios-impact": "metadata-only",
       "type": "string",
-      "description": "Name a worker in modules/web to opt a live Markdown reader with app-sources into same-origin workers."
+      "description": "Name a worker in modules/web to allow same-origin workers in a client shell or live Markdown reader that uses app-sources."
+    },
+    "web_module_preload": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Download these lazy imports of a bundled app.ts once the page has loaded and is idle. Write each as import() in app.ts names it, or for an import() in another file, as a path from the directory of app.ts.",
+      "x-ios-impact": "metadata-only"
     },
     "web_mounted_references": {
       "type": "boolean",
       "description": "Resolve dynamic ID references against unique targets in the mounted web app.",
+      "x-ios-impact": "metadata-only"
+    },
+    "web_image_templates": {
+      "type": "object",
+      "description": "Map image names to local, sized SVG or PNG files for full color and template tint.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*(?![\\s\\S])",
+        "not": {"const": "__proto__"},
+        "x-hint": "Choose an image name such as badge or icons/badge."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^assets/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(svg|png)(?![\\s\\S])",
+        "x-hint": "Image templates need a local SVG or PNG under assets/."
+      },
       "x-ios-impact": "metadata-only"
     },
     "web_tooltips": {
@@ -409,27 +515,39 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "web_viewport_fit": {
+      "type": "string",
+      "enum": ["auto", "contain", "cover"],
+      "description": "Set a fixed viewport-fit on standalone documents when a shared root chooses its fit at runtime on other hosts.",
+      "x-ios-impact": "metadata-only"
+    },
     "web_previews": {
-      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages.",
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents. paths is the separate origin that serves root-relative frame paths, or dev when only exact dev shows them. editor is the one HTTPS origin allowed to frame pages served at paths.",
       "oneOf": [
         {
           "type": "object",
           "required": ["origin"],
           "additionalProperties": false,
-          "properties": {"origin": {"type": "string", "minLength": 1}}
+          "properties": {"origin": {"type": "string", "minLength": 1}, "paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         },
         {
           "type": "object",
           "required": ["origins"],
           "additionalProperties": false,
-          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}}
+          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
+        },
+        {
+          "type": "object",
+          "required": ["paths"],
+          "additionalProperties": false,
+          "properties": {"paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         }
       ],
       "x-ios-impact": "metadata-only"
     },
     "web_shortcuts": {
       "type": "object",
-      "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Chords listed in in_editors also act in editable fields. Chords listed in repeat may act on repeated keydown.",
+      "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Editable fields keep the keys that type or edit, except the chords listed in in_editors. Chords listed in repeat may act on repeated keydown.",
       "additionalProperties": false,
       "properties": {
         "in_editors": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
@@ -459,7 +577,7 @@
     },
     "event_streams": {
       "type": "object",
-      "description": "Declared event streams require a capable publication target (LLP 1016.000).",
+      "description": "Declared event streams, which web, iOS and macOS read (LLP 1016.000).",
       "minProperties": 1,
       "additionalProperties": {
         "type": "object",
@@ -469,10 +587,11 @@
           "on_event": {"type":"string","minLength":1},
           "on_open": {"type":"string","minLength":1},
           "on_end": {"type":"string","minLength":1},
-          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000}
+          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000},
+          "reconnect": {"type":"boolean"}
         }
       },
-      "x-ios-impact": "metadata-only"
+      "x-ios-impact": "native-binary"
     },
     "web_styled_markdown": {
       "type": "boolean",
@@ -515,7 +634,7 @@
           }
         }
       },
-      "description": "Root persisted settings with stable same-origin storage keys. The namespace defaults to app.id.",
+      "description": "Root persisted settings to import, share with another app on the origin or restart with a new version. The namespace defaults to app.id.",
       "x-ios-impact": "metadata-only"
     },
     "web_worlds": {
@@ -571,6 +690,16 @@
         "minLength": 1
       },
       "description": "Static web pre-render entry paths beyond `/`.",
+      "x-ios-impact": "metadata-only"
+    },
+    "compiler": {
+      "type": "object",
+      "description": "Optional limits per Contract compilation. Command-line values override these limits.",
+      "additionalProperties": false,
+      "properties": {
+        "maxSites": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 },
+        "maxMemory": { "type": "string", "description": "A positive whole number of bytes or a size such as 512MiB or 8GiB." }
+      },
       "x-ios-impact": "metadata-only"
     },
     "web_closure_limit": {
@@ -639,6 +768,18 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "surfaces": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$"
+      },
+      "description": "Canvases that the app's own Rust draws on iOS, macOS, Android, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
+      "x-ios-impact": "native-binary"
+    },
     "worlds": {
       "type": "object",
       "propertyNames": {
@@ -650,6 +791,13 @@
         "minLength": 1
       },
       "description": "Named 3D game world surfaces mounted through the iOS UIKit World Host link unit (LLP 1187.000): maps each Contract canvas surface name to its Rust world crate.",
+      "x-ios-impact": "native-binary"
+    },
+    "multiTouchWorlds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Surfaces of `worlds` whose game receives every finger, up to sixteen, each in a slot it keeps until it lifts. Android and iOS. A web page opts in with `multiTouch: true` in its page.mjs.",
       "x-ios-impact": "native-binary"
     },
     "$schema": {
@@ -746,9 +894,9 @@
       "x-ios-impact": "metadata-only"
     },
     "start_url": {
-      "description": "The initial path of an installed web app or a fresh routed iOS window. A nonroot path on iOS requires a linked host.",
+      "description": "The initial path of an installed web app or a fresh routed iOS window.",
       "type": "string",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "stamp-plist"
     },
     "display": {
       "description": "How an installed web app is framed: `standalone` (its own window, no browser chrome) is the usual choice.",
@@ -776,6 +924,13 @@
         ]
       },
       "x-ios-impact": "metadata-only"
+    },
+    "renderer": {
+      "type": "string",
+      "enum": ["platform", "uniform"],
+      "default": "platform",
+      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `uniform` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
+      "x-ios-impact": "native-binary"
     },
     "orientation": {
       "type": "string",
@@ -831,14 +986,14 @@
     "background_color": {
       "type": "string",
       "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
-      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS systemBackground, or the grouped background where the first route scrolls a grouped list; on Android the theme's surface.",
-      "x-ios-impact": "metadata-only"
+      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS white, or black in a dark scheme; on Android the theme's surface. On iOS this colors the light launch screen and color_scheme_dark.background_color the dark one; where userInterfaceStyle is dark, this colors the dark one if no dark colour is set.",
+      "x-ios-impact": "stamp-payload"
     },
     "lang": {
-      "description": "The W3C manifest's language: a BCP 47 tag for the page's <html lang> and the web manifest. Absent is en.",
+      "description": "BCP 47 tag for the page's initial <html lang> and, without string tables, the language of the iOS and macOS bundles. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
       "type": "string",
       "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
-      "x-ios-impact": "metadata-only"
+      "x-ios-impact": "stamp-plist"
     },
     "link": {
       "type": "array",
@@ -895,6 +1050,12 @@
       "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Use a runner capability name or a local/<slug> from packages. An app-owned entry includes its whole public surface and requires its declared grants (LLP 1172.008.003 D2).",
       "x-ios-impact": "native-binary"
     },
+    "assets": {
+      "description": "Files and folders under assets/ that a module of the app reads and Contract does not name. Each build packages them. The files of host.<host>.assets go to that host only.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^assets(/[^./\\\\][^/\\\\]*)*$" },
+      "x-ios-impact": "stamp-payload"
+    },
     "icons": {
       "description": "The app's icons, as the web manifest spells them: PNG, SVG or ICO files under assets/. Each host picks the file a slot takes by purpose, then shape and size (LLP 1163 D5): iOS and macOS a square maskable, else any, of at least 1024 px, unless host.ios.icon or host.macos.icon selects an Icon Composer project; iOS's tinted icon a square monochrome PNG; the web's favicons the smallest square raster of at least 32 px and an SVG, and its Apple touch icon the smallest opaque square PNG of at least 180 px, else the largest. An iOS distribution build requires the iOS icon.",
       "type": "array",
@@ -902,6 +1063,39 @@
         "$ref": "#/$defs/icon"
       },
       "x-ios-impact": "stamp-plist"
+    },
+    "controls": {
+      "description": "A standalone iOS 18 development app can offer one recording button with a built-in Live Activity. The intent requests no authentication. Grant the microphone in the app first.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["kind", "title", "symbol", "tool", "authentication"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "title": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"}},
+          "symbol": {"type": "string", "pattern": "^[a-zA-Z0-9.]+$"},
+          "tool": {"const": "startAudioRecording"},
+          "authentication": {"const": "always"}
+        }
+      },
+      "x-ios-impact": "native-binary"
+    },
+    "alternate_icons": {
+      "description": "Named icons for iOS and Android beside the app's own. Supply a 1024x1024 PNG for each set and the primary icon. Names are unique ignoring case. AppIcon is reserved.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "icons"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,127}$" },
+          "icons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/icon" } }
+        }
+      },
+      "x-ios-impact": "stamp-payload"
     },
     "live_activities": {
       "type": "array",
@@ -955,6 +1149,53 @@
           "frequent": {
             "type": "boolean",
             "default": false
+          },
+          "press": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The app source that a button of the activity runs on iOS. It takes the id of the activity, and the name and the value of the button."
+          },
+          "android": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The parts of the notification that shows the activity on Android.",
+            "properties": {
+              "channel": {
+                "type": "string",
+                "minLength": 1,
+                "description": "An id of host.android.notificationChannels. Without one, the activity has a quiet channel of its own."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A string field of the state."
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A string field of the state."
+              },
+              "progress": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A field of the state with a number from 0 to 1."
+              },
+              "chip": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A string field of the state, for the status bar of Android 16."
+              },
+              "when": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A number field of the state with a time in Unix milliseconds."
+              },
+              "visibility": {
+                "enum": ["private", "public"],
+                "default": "private",
+                "description": "`public` shows all the parts on the lock screen."
+              }
+            }
           }
         }
       },
@@ -977,6 +1218,45 @@
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "description": "The root of the watch entry (LLP 1126.002 D4): the first component of `source`, compiled to its own live plan, which the watch app boots."
+        },
+        "independent": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether users can install and run the watch app without the iPhone app."
+        },
+        "bundleIdSuffix": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]+$",
+          "default": "watchkitapp",
+          "description": "The label appended to the iPhone bundle ID for the watch app. Omit the dot. The names share and widgets are reserved."
+        },
+        "sync": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "state": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+              },
+              "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
+            },
+            "watchState": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+              },
+              "description": "Root `persist` states of both entries. The watch writes them and the phone reads them."
+            }
+          },
+          "description": "Persisted states exchanged by the iPhone and watch apps."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",
@@ -1086,8 +1366,7 @@
                   "required": [
                     "name",
                     "title",
-                    "type",
-                    "values"
+                    "type"
                   ],
                   "properties": {
                     "name": {
@@ -1102,9 +1381,14 @@
                     "type": {
                       "type": "string",
                       "enum": [
-                        "enum"
+                        "enum",
+                        "entity"
                       ],
-                      "description": "A fixed list of choices; data-backed options are not supported."
+                      "description": "`enum` offers the fixed list in values. `entity` offers the rows of a kind of intents.entities, and the component reads the chosen row's id as `string?`."
+                    },
+                    "entity": {
+                      "type": "string",
+                      "description": "For the type `entity`: a kind of intents.entities that has `rows`."
                     },
                     "values": {
                       "type": "array",
@@ -1143,7 +1427,7 @@
       "x-ios-impact": "native-binary"
     },
     "dataActor": {
-      "description": "Keep one app.ts source in a private realm until navigation resets or the session ends.",
+      "description": "Keep the named app.ts sources together in one private realm until navigation resets or the session ends.",
       "type": "object",
       "additionalProperties": false,
       "required": ["scope", "sources"],
@@ -1152,7 +1436,8 @@
         "sources": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
       },
@@ -1161,7 +1446,7 @@
     "background_tasks": {
       "type": "array",
       "uniqueItems": true,
-      "description": "Declared background tasks (LLP 1266.003). Each entry binds a logical task id to its exported handler, task kind (`refresh` or `processing`), and fixed platform constraints. iOS derives `UIBackgroundModes`, deduplicated physical `BGTaskSchedulerPermittedIdentifiers` slots, and pre-scene launch registration from this single declaration.",
+      "description": "Declared background tasks (LLP 1266.003). Each entry binds a logical task id to its exported handler, task kind (`refresh`, `processing` or `module`), and fixed platform constraints. iOS derives `UIBackgroundModes`, deduplicated physical `BGTaskSchedulerPermittedIdentifiers` slots, and pre-scene launch registration from this single declaration.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -1176,8 +1461,8 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["refresh", "processing"],
-            "description": "Task class: `refresh` for short periodic checks (`BGAppRefreshTask` on iOS) or `processing` for longer maintenance (`BGProcessingTask` on iOS)."
+            "enum": ["refresh", "processing", "module"],
+            "description": "Task class: `refresh` for short periodic checks (`BGAppRefreshTask` on iOS), `processing` for longer maintenance (`BGProcessingTask` on iOS), or `module` for a handler that the app's own iOS module runs with `runBackgroundTask`, which the system never schedules and which takes no `constraints`."
           },
           "handler": {
             "type": "string",
@@ -1288,9 +1573,21 @@
       },
       "x-ios-impact": "native-binary"
     },
+    "handle_links": {
+      "deprecated": true,
+      "not": {},
+      "x-hint": "List the web addresses that open the app in host.android.appLinks and host.ios.associatedDomains.",
+      "x-ios-impact": "metadata-only"
+    },
+    "link_scopes": {
+      "deprecated": true,
+      "not": {},
+      "x-hint": "List the web addresses that open the app in host.android.appLinks and host.ios.associatedDomains.",
+      "x-ios-impact": "metadata-only"
+    },
     "shortcuts": {
       "type": "array",
-      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS shows them as Home Screen quick actions, Android as static app shortcuts, Windows as jump list tasks, Linux as the desktop entry's actions, the Mac in the Dock menu, and a browser where it supports them. The app's own list, set by setAppShortcuts, follows these.",
+      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS lists them on the Home Screen. A browser shows them where it supports them.",
       "items": {
         "type": "object",
         "required": [
@@ -1369,7 +1666,7 @@
           }
         }
       },
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "stamp-plist"
     },
     "intents": {
       "type": "object",
@@ -1389,6 +1686,19 @@
               "title": {
                 "type": "string",
                 "minLength": 1
+              },
+              "search": {
+                "type": "boolean",
+                "const": false,
+                "description": "Keep these rows out of Spotlight. Widget rows stay in the App Group by default."
+              },
+              "rows": {
+                "type": "string",
+                "description": "The derive, state or resource of the root component with the rows that an iPhone widget offers, `{ id: string, title: string, description: string?, within: string? }[]`."
+              },
+              "within": {
+                "type": "string",
+                "description": "Another kind. In a widget that offers both, only the rows whose `within` is the chosen row of that kind are listed."
               }
             }
           }
@@ -1423,6 +1733,11 @@
                       "minLength": 1,
                       "description": "What the parameter means and what it takes, for a caller choosing a value: App Intents' parameter description, the input schema's description on the web."
                     },
+                    "prompt": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The question Siri asks when this value is missing."
+                    },
                     "entity": {
                       "type": "string",
                       "minLength": 1,
@@ -1441,6 +1756,15 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "openOnFailure": {
+                    "type": "boolean",
+                    "description": "Offer to open the app when the tool's fails when condition holds."
+                  },
+                  "systemImage": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The SF Symbol for the App Shortcut created by phrases."
+                  },
                   "phrases": {
                     "type": "array",
                     "items": {
@@ -1468,7 +1792,27 @@
                     "web"
                   ]
                 },
-                "description": "The doors that offer it. Defaults to every door, or apple alone for a destroys tool."
+                "description": "The doors that offer it. Defaults to every door, or apple alone for a destroys tool, which can add web with `confirm`."
+              },
+              "confirm": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": false,
+                "description": "What a web page asks the person before a destroys tool runs. The approving button has the tool's title.",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The question. The page shows the call's arguments under it."
+                  },
+                  "cancel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The label of the button that refuses. Defaults to Cancel."
+                  }
+                }
               }
             }
           }
@@ -1478,7 +1822,7 @@
     },
     "file_handlers": {
       "type": "array",
-      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. The Apple bake derives `CFBundleDocumentTypes` from it (LLP 1033 D1), and a browser reads the same key.",
+      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. A browser reads it. Standalone macOS apps register the declared types as viewers.",
       "items": {
         "type": "object",
         "required": [
@@ -1504,11 +1848,11 @@
         },
         "additionalProperties": false
       },
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. Files arrive as a token for `sharedFiles(entry, name)`. The published web manifest uses GET with text fields only. Omit `share_target` for iOS. Exact does not build an iOS share extension.",
+      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET, and Android apps one link or text with its title.",
       "required": [
         "action",
         "params"
@@ -1518,6 +1862,15 @@
           "type": "string",
           "pattern": "^/",
           "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`."
+        },
+        "claim": {
+          "enum": ["delivered", "acknowledged"],
+          "description": "By default the inbox removes a share when its route opens. Use acknowledged in a standalone iOS app to keep it until a Swift provider acknowledges its shareId."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The function exported from share.ts that handles shared text inside a standalone iOS extension."
         },
         "method": {
           "enum": [
@@ -1583,7 +1936,7 @@
         },
         "apple": {
           "type": "object",
-          "description": "Share extension settings. Standalone iOS builds refuse `share_target` even when these settings are present.",
+          "description": "Omit these overrides for the standalone iOS text share extension.",
           "properties": {
             "NSExtensionActivationRule": {
               "oneOf": [
@@ -1704,13 +2057,13 @@
         "version": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The marketing version string (CFBundleShortVersionString on Apple, e.g. \"1.0.0\"). Defaults to \"1.0.0\".",
+          "description": "The marketing version string. Apple builds default to \"1.0.0\". Direct Android APKs omit versionName when unset.",
           "x-ios-impact": "stamp-plist"
         },
         "buildNumber": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Overridden per platform by host.<platform>.buildNumber; defaults to \"1\".",
+          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Use host.<platform>.buildNumber to override it. Direct APKs default to code 1 only when a version name is set.",
           "x-ios-impact": "stamp-plist"
         }
       },
@@ -1725,34 +2078,50 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "assets": { "$ref": "#/properties/assets" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnWeb" },
             "head": {
-              "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",
+              "description": "Extra script, style, link and meta tags in every web document, in order after Exact's tags. Use text for script and style content.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/webHeadEntry"
               }
             },
             "csp": {
-              "description": "The app's part of the Content-Security-Policy the render server sends with each page; a static host and `exact serve` send none. Exact's policy already admits each inline script in `head` by its hash and each script `src` by its origin. Each key is a directive in lower case. A list adds its sources after Exact's for that directive (for a directive Exact does not write, after what CSP falls back to: `'self'` from `default-src`). A string replaces Exact's value, and in it the word `exact` stands for Exact's sources. false sends no policy. Beside Exact's hashes the browser ignores `'unsafe-inline'`, and `'strict-dynamic'` makes it ignore `'self'`, so Exact's app.js stops loading: either keyword goes in a string without `exact`. For example {\"script-src\": [\"https://www.googletagmanager.com\"], \"connect-src\": [\"https://*.google-analytics.com\"]}.",
-              "anyOf": [
+              "description": "Add exact origins to the web publication's Content-Security-Policy. Each directive takes a list.",
+              "$ref": "#/$defs/webCsp"
+            },
+            "offline": {
+              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app and its packages that are stored once a page has loaded them.",
+              "oneOf": [
+                { "type": "boolean" },
                 {
-                  "const": false
-                },
-                {
-                  "$ref": "#/$defs/webCsp"
+                  "type": "object",
+                  "required": ["except"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "except": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(assets|modules/web|@exact/[a-z][a-z-]*)(/[^./\\\\][^/\\\\]*)*$",
+                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\", or a file of a package, such as \"@exact/barcode-scanner/decoder.mjs\"."
+                      }
+                    }
+                  }
                 }
               ]
             },
+            "pictureCache": { "$ref": "#/$defs/pictureCache" },
             "cspReportOnly": {
-              "description": "A policy sent as Content-Security-Policy-Report-Only by the render server, to try one before it is enforced: the same shape as `csp`, over a copy of Exact's policy. Absent or false, none is sent.",
-              "anyOf": [
-                {
-                  "const": false
-                },
-                {
-                  "$ref": "#/$defs/webCsp"
-                }
-              ]
+              "not": {},
+              "x-hint": "Use host.web.csp, where the web build takes a list of origins per directive."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -1826,6 +2195,9 @@
                 "allowsArbitraryLoads": {
                   "type": "boolean"
                 },
+                "allowsArbitraryLoadsInWebContent": {
+                  "type": "boolean"
+                },
                 "allowsLocalNetworking": {
                   "type": "boolean"
                 }
@@ -1838,6 +2210,18 @@
               "minLength": 1,
               "description": "NSLocalNetworkUsageDescription string (enables NSAllowsLocalNetworking in Info.plist).",
               "x-ios-impact": "stamp-plist"
+            },
+            "updates": {
+              "description": "What signed updates may bring to an installed release (LLP 1172.014 E2). expressions \"any\" links the whole evaluator into a release that has delivery.json. An update may then use a condition or calculation that the build did not. Omit it to link only the app's own expressions.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expressions"],
+              "properties": {
+                "expressions": {
+                  "const": "any"
+                }
+              },
+              "x-ios-impact": "metadata-only"
             },
             "gameMode": {
               "type": "boolean",
@@ -1854,7 +2238,7 @@
               "x-ios-impact": "stamp-plist"
             },
             "resources": {
-              "description": "Static files copied into bundle:/Resources/ at stamp or bake time.",
+              "description": "Static files and directories copied to paths relative to the iOS bundle root in stamped and standalone builds.",
               "oneOf": [
                 {
                   "type": "array",
@@ -1887,6 +2271,104 @@
               ],
               "x-ios-impact": "stamp-payload"
             },
+            "assets": { "$ref": "#/properties/assets", "x-ios-impact": "stamp-payload" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile", "x-ios-impact": "metadata-only" },
+            "pictureCache": { "$ref": "#/$defs/applePictureCache", "x-ios-impact": "native-binary" },
+            "keychainGroups": {
+              "description": "Additional Keychain access groups for the iOS app and its extensions, in order after each bundle's own group.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use a name such as org.example.signin without the App ID prefix or a wildcard."
+              },
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "appGroups": {
+              "description": "A group shared with share and widget extensions, or a module's group shared only with the listed extension bundle IDs.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "oneOf": [
+                  { "$ref": "#/$defs/iosAppGroup" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "module", "extensions"],
+                    "properties": {
+                      "id": { "$ref": "#/$defs/iosAppGroup" },
+                      "module": { "type": "string", "pattern": "^local/[a-z][a-z0-9-]*$" },
+                      "extensions": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "items": { "type": "string", "minLength": 1 }
+                      }
+                    }
+                  }
+                ],
+                "x-hint": "Use a group identifier or an object with id, module and extensions."
+              },
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "extendedVirtualAddressing": {
+              "type": "boolean",
+              "description": "Request a larger virtual address space for the iOS device app.",
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "increasedMemoryLimit": {
+              "type": "boolean",
+              "description": "Request a higher memory limit for the iOS device app.",
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "mailClient": {
+              "type": "boolean",
+              "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "extensions": {
+              "description": "Compiled iOS extensions by bundle ID or by source-relative product per SDK.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["simulator", "device"],
+                    "properties": {
+                      "simulator": { "type": "string", "minLength": 1 },
+                      "device": { "type": "string", "minLength": 1 }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["bundleId"],
+                    "properties": {
+                      "bundleId": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                ]
+              },
+              "x-ios-impact": "native-binary"
+            },
+            "widgetBundle": {
+              "description": "WidgetKit extension folder relative to app.json, optionally paired with one Swift library from a provider's ios/SDK/.",
+              "oneOf": [
+                { "type": "string", "minLength": 1 },
+                {
+                  "type": "object",
+                  "required": ["folder", "product"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "folder": { "type": "string", "minLength": 1 },
+                    "product": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                  }
+                }
+              ],
+              "x-ios-impact": "native-binary"
+            },
             "associatedDomains": {
               "description": "Associated domains entitlement (`com.apple.developer.associated-domains`), or false.",
               "oneOf": [
@@ -1909,7 +2391,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "UIBackgroundModes entries; non-empty modes require native background delegates.",
+              "description": "`audio` for background playback or `remote-notification` with the `notifications.push` grant. `background_tasks` and grants add the other UIBackgroundModes entries.",
               "x-ios-impact": "native-binary"
             },
             "icon": {
@@ -1920,7 +2402,7 @@
             },
             "launchImage": {
               "type": "object",
-              "description": "Launch screen image asset compiled into Assets.car on macOS.",
+              "description": "Launch screen image. iOS builds do not draw it yet.",
               "x-ios-impact": "native-binary"
             },
             "appClip": {
@@ -1935,7 +2417,17 @@
             },
             "infoPlist": {
               "type": "object",
-              "description": "Raw Info.plist dictionaries are refused (use typed manifest fields).",
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name.",
+              "x-ios-impact": "stamp-plist"
+            },
+            "frameworks": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "description": "Extra Apple system frameworks to link for compiled app code (for example, `[\"CoreMotion\", \"AVFoundation\"]`).",
               "x-ios-impact": "native-binary"
             },
             "entitlements": {
@@ -1950,6 +2442,96 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "updates": {
+              "description": "What signed updates may bring to an installed release (LLP 1172.014 E2). expressions \"any\" links the whole evaluator into a release that has delivery.json. An update may then use a condition or calculation that the build did not. Omit it to link only the app's own expressions.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expressions"],
+              "properties": {
+                "expressions": {
+                  "const": "any"
+                }
+              },
+              "x-ios-impact": "metadata-only"
+            },
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "widgetBundle": {
+              "description": "The Swift WidgetBundle source folder relative to app.json.",
+              "type": "string",
+              "minLength": 1,
+              "x-ios-impact": "metadata-only"
+            },
+            "appGroups": {
+              "description": "App Groups for the signed Mac app. A group. identifier requires a provisioning profile. A team prefix must match the signer.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(group|[A-Z0-9]{10})(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use group.org.example.shared with a profile or prefix the group name with the signing team's ten-character ID."
+              }
+            },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "assets": { "$ref": "#/properties/assets" },
+            "launch": { "$ref": "#/properties/launch" },
+            "pictureCache": { "$ref": "#/$defs/applePictureCache" },
+            "mcpHttp": {
+              "description": "Let the native store serve local MCP clients over HTTP at this URL.",
+              "type": "string",
+              "pattern": "^http://localhost:(102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/mcp$",
+              "x-hint": "Name the listener with a port from 1024 to 65535, such as http://localhost:7391/mcp."
+            },
+            "infoPlist": {
+              "type": "object",
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name."
+            },
+            "frameworks": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "description": "Extra macOS system frameworks to link for compiled app code (for example, `[\"IOKit\", \"CoreAudio\"]`)."
+            },
+            "appTransportSecurity": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowsArbitraryLoads": { "type": "boolean" },
+                "allowsArbitraryLoadsInWebContent": { "type": "boolean" },
+                "allowsLocalNetworking": { "type": "boolean" }
+              },
+              "description": "Typed NSAppTransportSecurity settings."
+            },
+            "resources": {
+              "description": "Copy app files under Resources/ or install one executable under Helpers/. Use bin for a target in rust.module.package.",
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["from", "to"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": { "type": "string", "minLength": 1 },
+                      "to": { "type": "string", "minLength": 1 }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["bin", "to"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "bin": { "type": "string", "minLength": 1 },
+                      "to": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                ]
+              }
+            },
             "urlSchemes": {
               "type": "array",
               "items": {
@@ -1957,6 +2539,13 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
               },
               "description": "Custom callback schemes reserved for selected macOS modules using auth.redirect."
+            },
+            "document": {
+              "oneOf": [
+                { "type": "object", "$ref": "#/$defs/macPackage" },
+                { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/macPackage" } }
+              ],
+              "description": "One package type or a list of package types with distinct identifiers and extensions."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -1965,16 +2554,248 @@
           "type": "object",
           "description": "The Android host's settings.",
           "properties": {
+            "fastSound": {
+              "type": "boolean",
+              "description": "Try two silent tracks when Android refuses low latency for declared sounds. This uses power and can bypass sound effects."
+            },
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "assets": { "$ref": "#/properties/assets" },
+            "pictureCache": { "$ref": "#/$defs/pictureCache" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
             },
+            "buildNumber": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|2100000000)$",
+              "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
+              "description": "The version code for a direct APK. Overrides app.buildNumber."
+            },
+            "abis": {
+              "type": "array",
+              "items": { "enum": ["arm64-v8a", "armeabi-v7a"], "x-hint": "Use arm64-v8a or armeabi-v7a." },
+              "minItems": 1,
+              "uniqueItems": true,
+              "default": ["arm64-v8a"],
+              "description": "Native libraries to include in a direct Android APK built from source."
+            },
+            "targetSdkVersion": {
+              "type": "integer",
+              "enum": [36, 37],
+              "default": 36,
+              "x-hint": "Set host.android.targetSdkVersion to 36 or 37.",
+              "description": "Android app behavior to opt into. Use 36 with @exact/local-network."
+            },
+            "glesFallback": {
+              "type": "boolean",
+              "default": false,
+              "description": "In a direct APK with an embedded game, try OpenGL ES 3.1 if Vulkan cannot open a device."
+            },
             "minSdkVersion": {
               "type": "integer",
               "minimum": 29,
               "maximum": 36,
-              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world or app surfaces requires at least 30 and defaults to 33."
+            },
+            "notificationChannels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "name"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "pattern": "\\S", "description": "The id that channelId passes." },
+                  "name": { "type": "string", "pattern": "\\S", "description": "The name that Settings shows." },
+                  "importance": { "enum": ["min", "low", "default", "high"], "description": "How much a reminder interrupts. Defaults to default." },
+                  "sound": {
+                    "type": "string",
+                    "pattern": "^assets/.+\\.(wav|ogg|mp3)$",
+                    "x-hint": "Name a .wav, .ogg or .mp3 file under assets/.",
+                    "description": "The sound of a reminder on this channel."
+                  }
+                }
+              },
+              "description": "The channels on which scheduleLocal can post."
+            },
+            "backupExcludes": {
+              "type": "array",
+              "uniqueItems": true,
+              "description": "Files or directories to omit from Android Auto Backup and device-to-device transfer.",
+              "items": {
+                "type": "object",
+                "required": ["domain", "path"],
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "enum": ["file", "database", "sharedpref", "external", "root", "device_file", "device_database", "device_sharedpref", "device_root"]
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^([.]?[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*/)*[.]?[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*$",
+                    "x-hint": "Use a relative file or directory name such as sdk/device-id. Omit wildcards and parent directories."
+                  }
+                }
+              }
+            },
+            "carMessagingService": {
+              "type": "boolean",
+              "description": "Show this app in the Android Auto launcher with the built-in messaging screen."
+            },
+            "mediaBrowserService": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.Radio.",
+                  "description": "The Kotlin class in a linked module that extends dev.exact.media.CatalogService."
+                }
+              },
+              "description": "Let trusted Android media clients browse the linked module's audio catalog."
+            },
+            "wearableListenerService": {
+              "type": "object",
+              "required": [
+                "name",
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.Watch.",
+                  "description": "The Kotlin class in a linked module that extends dev.exact.wear.WearDataService."
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^/[A-Za-z0-9._~/-]*$",
+                  "x-hint": "Write a literal Wear path such as /sync. Use letters, digits, slash, dot, underscore, tilde and hyphen.",
+                  "description": "The exact path of the watch data items."
+                }
+              },
+              "description": "Receive Wear OS data changes even while the app is closed."
+            },
+            "carAppService": {
+              "type": "object",
+              "required": ["name", "category", "minCarApiLevel"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.ChargeCarService.",
+                  "description": "The class in one of the app's modules that extends dev.exact.car.PoiCarAppService."
+                },
+                "category": {
+                  "enum": ["POI", "NAVIGATION", "WEATHER", "IOT", "MEDIA"],
+                  "x-hint": "Android deprecates CHARGING and PARKING. Write POI for both.",
+                  "description": "What the car app does. POI covers charging, parking and other places."
+                },
+                "minCarApiLevel": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8,
+                  "description": "The lowest Car App API level that the screens need."
+                }
+              },
+              "description": "Declare a Kotlin service that draws screens for Android Auto with the Car App Library."
+            },
+            "television": {
+              "type": "object",
+              "required": ["banner"],
+              "additionalProperties": false,
+              "properties": {
+                "banner": {
+                  "type": "string",
+                  "pattern": "^assets/.+\\.png$",
+                  "x-hint": "Name a .png file under assets/.",
+                  "description": "The 320 by 180 pixel PNG that a TV's home screen shows for the app. Include the app's name in the picture."
+                }
+              },
+              "description": "Offer the app on Android TV. The APK is listed on a TV's home screen and needs no touchscreen."
+            },
+            "notificationIcon": {
+              "type": "string",
+              "pattern": "^assets/.+\\.(png|webp|xml)$",
+              "x-hint": "Name a .png or .webp picture or a vector drawable in .xml under assets/.",
+              "description": "The small icon of the app's notifications. Android draws its opaque parts in one color."
+            },
+            "features": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$" },
+                  "required": { "type": "boolean", "default": false }
+                }
+              },
+              "description": "Extra Android `<uses-feature>` entries declared for compiled app code."
+            },
+            "queries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "action": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$" },
+                  "package": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$" }
+                }
+              },
+              "description": "Extra Android `<queries>` intent actions or package names declared for compiled app code."
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "description": "Extra Android `<meta-data>` entries inside `<application>`, such as an SDK app ID."
+            },
+            "appLinks": {
+              "type": "array",
+              "description": "The web addresses that open the installed app. Android asks each host for /.well-known/assetlinks.json before it opens the app.",
+              "items": {
+                "type": "object",
+                "required": ["host"],
+                "additionalProperties": false,
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]([a-z0-9-]*[a-z0-9])?$",
+                    "x-hint": "Write the host in lowercase without a scheme, a port or a wildcard, such as www.example.com."
+                  },
+                  "pathPrefixes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "The paths that open the app, by how they start. Without pathPrefixes and paths, every address of the host does.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/([A-Za-z0-9._~-]+/)*$",
+                      "x-hint": "Start and end the prefix with a slash, such as /items/. Between slashes, use letters, digits, periods, underscores, tildes and hyphens."
+                    }
+                  },
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "Single paths that open the app.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/([A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$",
+                      "x-hint": "Start the path with a slash, such as /about. Between slashes, use letters, digits, periods, underscores, tildes and hyphens."
+                    }
+                  }
+                }
+              }
             },
             "id": {
               "deprecated": true,
@@ -1987,21 +2808,66 @@
         "linux": {
           "type": "object",
           "description": "The linux host's settings.",
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "windows": {
           "type": "object",
           "description": "The windows host's settings.",
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "tvos": {
           "type": "object",
           "description": "The tvos host's settings.",
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "watchos": {
           "type": "object",
-          "description": "The watchos host's settings.",
+          "description": "Apple Watch settings.",
+          "additionalProperties": false,
+          "properties": {
+            "frameworks": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "description": "Extra Apple system frameworks to link into the Watch app, such as HealthKit and CoreMotion.",
+              "x-ios-impact": "native-binary"
+            },
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
+          },
           "x-ios-impact": "metadata-only"
         }
       },
@@ -2062,6 +2928,35 @@
         }
       },
       "x-ios-impact": "metadata-only"
+    },
+    "code": {
+      "type": "object",
+      "description": "Build inputs for compiled app code beside app.contract: sibling source files, include folders, libraries, and compiler flags.",
+      "properties": {
+        "c": {
+          "$ref": "#/$defs/codeLanguage"
+        },
+        "cpp": {
+          "$ref": "#/$defs/codeLanguage"
+        },
+        "zig": {
+          "$ref": "#/$defs/codeLanguage"
+        },
+        "laser": {
+          "$ref": "#/$defs/codeLanguage"
+        },
+        "blood": {
+          "$ref": "#/$defs/codeLanguage"
+        },
+        "kotlin": {
+          "$ref": "#/$defs/codeKotlin"
+        },
+        "swift": {
+          "$ref": "#/$defs/codeSwift"
+        }
+      },
+      "additionalProperties": false,
+      "x-ios-impact": "native-binary"
     },
     "rust": {
       "oneOf": [
@@ -2299,13 +3194,99 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "The host asks for the user name and password and exchanges them at the token endpoint (RFC 6749 section 4.3). Linux only.",
+          "type": "object",
+          "required": ["kind", "issuer", "tokenEndpoint", "clientId", "secret"],
+          "properties": {
+            "kind": { "enum": ["password"] },
+            "issuer": { "$ref": "#/$defs/pkceEndpoint" },
+            "tokenEndpoint": { "$ref": "#/$defs/pkceEndpoint" },
+            "clientId": { "type": "string", "minLength": 1 },
+            "scopes": { "$ref": "#/properties/auth/oneOf/1/properties/scopes" },
+            "secret": { "$ref": "#/properties/auth/oneOf/1/properties/secret" },
+            "tokenRequest": {
+              "description": "How the service's token requests and answers differ from RFC 6749.",
+              "type": "object",
+              "properties": {
+                "format": { "enum": ["form", "json"] },
+                "headers": {
+                  "description": "Public header values. They ship with the app.",
+                  "type": "object",
+                  "additionalProperties": { "type": "string", "minLength": 1 }
+                },
+                "usernameField": { "type": "string", "minLength": 1 },
+                "subjectField": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            },
+            "web": { "$ref": "#/$defs/webCookieSession" }
+          },
+          "additionalProperties": false
         }
       ],
       "x-ios-impact": "native-binary"
     },
+    "variants": {
+      "description": "Builds of the app under another identity, such as a development build that is installed beside the released app and keeps its own data. `exact build macos --variant dev` or EXACT_VARIANT=dev chooses one. Only the members below can differ.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "x-hint": "Name a variant with lowercase letters, digits and hyphens, such as `dev`."
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["idSuffix", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "idSuffix": {
+            "description": "Follows app.id, host.ios.bundleId and host.android.applicationId, and the names made from them.",
+            "type": "string",
+            "pattern": "^(\\.[a-zA-Z][a-zA-Z0-9-]*)+$",
+            "x-hint": "Start with a dot and a letter, as in `.dev`."
+          },
+          "name": {
+            "description": "The name that people see. It replaces app.name, name and short_name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "icons": {
+            "description": "Replaces icons, color_scheme_dark.icons and host.ios.icon. Omit it to keep the app's icons.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/icon" }
+          },
+          "host": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ios": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "icon": {
+                    "description": "The variant's own Icon Composer `.icon` project.",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "env": {
+            "description": "Values for settings that the app lists in `env`. The process environment overrides them, and they override `.env.local` and `.env`.",
+            "type": "object",
+            "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" },
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "env": {
       "type": "array",
-      "description": "Public settings read as `import.meta.env.NAME` in app.ts or as the entire base URL of a Contract `api` group with `url \"{env:NAME}\"`. Values come from the process environment, then `.env.local`, then `.env` beside app.json. They ship with the app. Keep secrets out of them. The trusted web source build counts both kinds of reads when checking for unused names. API bases require a value at build time and cannot be marked for launch. For TypeScript settings marked `launch: true` (LLP 1153.002), a non-empty value in the launched process environment overrides the build value on Apple, Linux and Windows. Android and the web use the build value. Launch settings cannot supply grants or have names starting with EXACT_.",
+      "description": "Public settings read as `import.meta.env.NAME` in app.ts, share.ts or watchos.ts or as the entire base URL of a Contract `api` group with `url \"{env:NAME}\"`. Values come from the process environment, then the chosen variant, then `.env.local`, then `.env` beside app.json. They ship with the app. Keep secrets out of them. The trusted web source build counts both kinds of reads when checking for unused names. API bases require a value at build time and cannot be marked for launch. For TypeScript settings marked `launch: true` (LLP 1153.002), a non-empty value in the launched process environment overrides the build value on Apple, Linux and Windows. Android and the web use the build value. Launch settings cannot supply grants or have names starting with EXACT_.",
       "uniqueItems": true,
       "items": {
         "oneOf": [
@@ -2353,6 +3334,9 @@
               "$ref": "#/$defs/placementPolicy"
             },
             "ios": {
+              "$ref": "#/$defs/placementPolicy"
+            },
+            "watchos": {
               "$ref": "#/$defs/placementPolicy"
             },
             "macos": {
@@ -2433,7 +3417,7 @@
         "playback-mix"
       ],
       "description": "The audio session the app's sounds, media and canvas audio share (LLP 1096 D8). On iOS and tvOS: ambient (default) mixes with other apps' audio and obeys the ring/silent switch; playback ignores the switch and interrupts other audio; playback-mix ignores the switch and mixes without ducking, for sound played over another app's audio, and is never Now Playing. On the web page initialization sets the Audio Session API's type where the browser has it: playback-mix as ambient, the other values as written, without requiring sound output. An omitted setting keeps the browser's auto. The Mac has no session.",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "dev": {
       "type": "object",
@@ -2466,6 +3450,88 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "macPackage": {
+      "type": "object",
+      "required": ["name", "type", "extension"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "\\S", "description": "The document kind that Finder shows." },
+        "type": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "A reverse-DNS type name that the app owns." },
+        "extension": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "description": "The file extension without a dot." }
+      },
+      "description": "The package type that a Swift module saves with openDocument."
+    },
+    "mcpHttpOnWeb": {
+      "not": {},
+      "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. A site can offer its tools to the browser's assistant with intents."
+    },
+    "mcpHttpOnDesktop": {
+      "not": {},
+      "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. Here a Rust program of your own can serve an McpSession over stdio."
+    },
+    "pictureCache": {
+      "description": "Keep the pictures that declared sources answer, for the account that a root state names.",
+      "type": "object",
+      "required": ["account", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string",
+          "x-hint": "Name the string state of the root component that holds the signed-in account's ID."
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "applePictureCache": {
+      "description": "Keep the pictures that declared sources answer, for the signed-in account.",
+      "type": "object",
+      "required": ["sources"],
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string",
+          "x-hint": "Name the string state of the root component that holds the signed-in account's ID."
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "pictureCacheElsewhere": {
+      "not": {},
+      "x-hint": "Remove pictureCache here. Only host.web, host.android, host.ios, host.macos, host.linux and host.windows keep pictures. This platform asks the server again for a picture that comes back."
+    },
+    "mcpHttpOnMobile": {
+      "not": {},
+      "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. This host has no local MCP server."
+    },
+    "keychainGroupsOutsideIos": {
+      "not": {},
+      "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
+    "memoryOutsideIos": {
+      "not": {},
+      "x-hint": "Remove this setting from this host. Only host.ios accepts extendedVirtualAddressing and increasedMemoryLimit."
+    },
+    "mailClientOutsideIos": {
+      "not": {},
+      "x-hint": "Remove mailClient from this host. Only host.ios.mailClient asks for the default mail app entitlement. On other hosts, handle mailto in protocol_handlers."
+    },
+    "iosAppGroup": {
+      "type": "string",
+      "pattern": "^group(\\.[A-Za-z0-9-]+)+$",
+      "x-hint": "Use the group's full identifier, such as group.org.example.shared, without a wildcard."
+    },
+    "appGroupsOutsideAppleApps": {
+      "not": {},
+      "x-hint": "Remove appGroups from this host. Use host.ios.appGroups or host.macos.appGroups."
+    },
     "spokenAppName": {
       "type": "string",
       "minLength": 1,
@@ -2534,21 +3600,19 @@
     },
     "sameOriginPath": { "type": "string", "pattern": "^(?!//)(?!(?:[^?]*/)?\\.{1,2}(?:[/?]|(?![\\s\\S])))/[^#%\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a path on the account origin, such as /auth/session, without a scheme, host, percent escape, dot segment or fragment" },
     "webCsp": {
-      "description": "Directives by name in lower case, each a list of sources to add to Exact's, or a string that replaces Exact's value (the word `exact` standing for Exact's sources).",
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
       "type": "object",
-      "additionalProperties": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        ]
+      "additionalProperties": false,
+      "properties": {
+        "script-src": { "$ref": "#/$defs/webOrigins" },
+        "connect-src": { "$ref": "#/$defs/webOrigins" },
+        "img-src": { "$ref": "#/$defs/webOrigins" }
       }
+    },
+    "webOrigins": {
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
+      "type": "array",
+      "items": { "type": "string" }
     },
     "icon": {
       "type": "object",
@@ -2594,12 +3658,24 @@
                     "object",
                     "array"
                   ],
-                  "description": "The script's content; an object or list is written as JSON (application/ld+json, importmap, speculationrules). In JSON, `<!--`, and `</script` before whitespace, `/` or `>`, are written as `\\u003C…`, which JSON reads alike. A string is written as it is, and one holding either is refused: write `\\x3C!--` or '<' + '!--' inside a string, or a space after `<` in code."
+                  "description": "Inline script text or JSON. Exact escapes < in JSON objects and arrays. Strings must omit <!-- and </script."
                 }
               },
               "additionalProperties": {
                 "$ref": "#/$defs/webHeadAttribute"
               }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["style"],
+          "additionalProperties": false,
+          "properties": {
+            "style": {
+              "type": "object",
+              "properties": { "text": { "type": "string" } },
+              "additionalProperties": { "$ref": "#/$defs/webHeadAttribute" }
             }
           }
         },
@@ -2803,6 +3879,522 @@
       "properties": {
         "placement": {
           "$ref": "#/$defs/placement"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeLibrary": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "name",
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "codeHostOverride": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeLibrary"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeLanguage": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeLibrary"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "macos": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "ios": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "watchos": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "android": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "windows": {
+          "$ref": "#/$defs/codeHostOverride"
+        },
+        "web": {
+          "$ref": "#/$defs/codeHostOverride"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeKotlinOverride": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "coroutines": {
+          "type": "boolean"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "cinterop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeKotlinCinterop"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "manifestPlaceholders": {
+          "$ref": "#/$defs/kotlinManifestPlaceholders"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeKotlinCinterop": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "def": {
+              "type": "string",
+              "minLength": 1
+            },
+            "package": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "headerFilter": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "compilerOpts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "linkerOpts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "kotlinManifestPlaceholders": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "env": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "codeKotlin": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "coroutines": {
+          "type": "boolean"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "cinterop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeKotlinCinterop"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "manifestPlaceholders": {
+          "$ref": "#/$defs/kotlinManifestPlaceholders"
+        },
+        "android": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "web": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "macos": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "ios": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "watchos": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "windows": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeSwiftPackage": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "exact": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "products": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "codeSwiftOverride": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeSwiftPackage"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "entitlements": {
+          "type": "object"
+        },
+        "infoPlist": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeSwift": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeSwiftPackage"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "entitlements": {
+          "type": "object"
+        },
+        "infoPlist": {
+          "type": "object"
+        },
+        "macos": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "ios": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "watchos": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "android": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "web": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "windows": {
+          "$ref": "#/$defs/codeSwiftOverride"
         }
       },
       "additionalProperties": false

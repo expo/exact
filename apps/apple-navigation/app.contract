@@ -4,12 +4,22 @@ routes nav:
     fit "/fit" modal detents="fit-content large"
   detail "/detail"
 component App:
+  state size = 16
+  action smaller:
+    size = size - 2
+  action resetSize:
+    size = 16
+  action larger:
+    size = size + 2
   state mode = 0
   state loading = false
   action closeFit:
     nav = back(nav)
   action reload:
     loading = !loading
+  state takeBottom = false
+  action toggleBottom:
+    takeBottom = !takeBottom
   state sheetClear = false
   action sheetBar:
     sheetClear = !sheetClear
@@ -36,11 +46,15 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar=(mode == 0 ? "auto" : mode == 1 ? "transparent" : "none") navigationScroll="home-body" padding-top=(mode == 2 ? "var(--exact-safe-area-inset-top, 0px)" : "0px"):
             header background-color="#ffffff" color="#000000" border-width=0:
               h1 "Home"
+              row role="group" aria-label="Text size":
+                button "Smaller" disabled=(size <= 12) press=smaller
+                button "Reset" press=resetSize
+                button "Larger" press=larger
             scroll id="home-body" scrollbar-width=(padded ? "none" : "auto") width="100%" height="100%" box-sizing="border-box" padding-top=(mode == 1 ? "var(--exact-safe-area-inset-top, 0px)" : padded ? "env(safe-area-inset-top)" : "0px"):
               column:
                 text `${moves}`
                 link color="#007aff" href="/detail" testId="detail":
-                  text "Details"
+                  text "Details" font-size=size
                 link color="#007aff" href="https://example.com" testId="external":
                   text "External"
                 button press=chrome testId="chrome":
@@ -81,7 +95,7 @@ component App:
                   button press=reload testId="sheet-reload":
                     text "Hide list"
         if e.name == "fit":
-          column navigationKey=`${e.id}` position="absolute" left=0 top=0 width="100%" navigationBar=(sheetClear ? "none" : "auto"):
+          column navigationKey=`${e.id}` position="absolute" left=0 top=0 width="100%" -exact-safe-area-ignore=(takeBottom ? "container bottom" : "none") navigationBar=(sheetClear ? "none" : "auto"):
             header:
               h1 "Fitted sheet"
             column height=(padded ? 288 : 240):
@@ -91,5 +105,7 @@ component App:
                 text "Toggle sheet bar"
               button press=cover:
                 text "Cover window"
+              button press=toggleBottom:
+                text "Toggle bottom edge"
               button press=closeFit position="absolute" bottom=0:
                 text "Close sheet"

@@ -1,17 +1,37 @@
 use crate::tool_command;
 use exact_session_host::lease::{process_identity, PROCESS_START_ENV};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const CHECKSUM: &str = "executable.sha256";
 
 impl Recipe {
     fn ordinary_swift_selection(&self) -> String {
+        let renderer = core_product::TEXT.into_iter().chain(uniform::FRAMEWORKS);
+        let renderer = renderer.filter(|_| self.uniform);
         let flags: Vec<_> = self
             .ordinary_swift_flags()
             .chain(strings(SWIFT_OBSERVATION))
-            .chain(frameworks(!self.kind.draws(), true))
+            .chain(frameworks(!self.kind.draws(), !self.uniform))
+            .chain(swift_args("-framework", renderer))
             .collect();
         swift_flag_selection(&flags)
+    }
+
+    fn cargo_args(&self, directory: &str) -> Vec<String> {
+        let target = catalogue::target(true);
+        let mut args = rust_archive_in(target, directory, "exact-apple-development");
+        args.extend(strings(&[
+            "--config",
+            &format!("build.rustflags={}", self.rust_flags(true, None)),
+        ]));
+        if let Some(features) = self.rust_features() {
+            args.extend(strings(&["--features", features]));
+        }
+        if self.uniform {
+            args.extend(strings(&["--features", "exact-apple-session/uniform-text"]));
+        }
+        push_quick(&mut args, self.quick);
+        args
     }
 }
 
@@ -80,6 +100,7 @@ impl Drop for BuilderLock {
 impl HostBuild {
     fn publish(self, host: &Path) -> Result<()> {
         let pending = &self.pending;
+        mark_used(&self._lock.0);
         fs::remove_file(pending.join(BUILDER_HOLDER))
             .and_then(|()| fs::rename(pending, host))
             .map_err(|e| {
@@ -90,6 +111,49 @@ impl HostBuild {
                 .into()
             })
     }
+}
+
+/// A development host that nobody has used for this long is removed when a new one is published.
+const UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The time of the last use is that of the host's lock file. If this fails, the host goes too early.
+fn mark_used(lock: &fs::File) {
+    let _ = lock.set_modified(SystemTime::now());
+}
+
+/// Whether the host is there to use. A removal holds its lock, so it is over or sees this use.
+fn restore(host: &Path) -> bool {
+    return_if!(!host.exists() => false);
+    if let Ok(lock) = open_builder_lock(&host.with_extension("lock")) {
+        let _ = lock.lock_shared();
+        mark_used(&lock);
+    }
+    host.exists()
+}
+
+fn remove_unused_hosts(cache: &Path, now: SystemTime) -> std::io::Result<()> {
+    for entry in fs::read_dir(cache)?.flatten() {
+        let host = entry.path();
+        // The modules and packs of a checkout are in folders of this cache too.
+        if !host.join(CHECKSUM).is_file() {
+            continue;
+        }
+        let path = host.with_extension("lock");
+        let lock = open_builder_lock(&path)?;
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let lock = BuilderLock(lock);
+        let used = lock.0.metadata()?.modified()?;
+        if now.duration_since(used).is_ok_and(|age| age > UNUSED) {
+            // An interrupted removal leaves no part of a host under its key.
+            let unused = host.with_extension("unused");
+            fs::rename(&host, &unused)?;
+            fs::remove_dir_all(unused)?;
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
 }
 
 fn claim_host_build(host: &Path, key: &str) -> Result<Option<HostBuild>> {
@@ -119,7 +183,7 @@ fn open_builder_lock(path: &Path) -> std::io::Result<fs::File> {
 fn claim_host_build_with(
     host: &Path,
     key: &str,
-    open_lock: impl FnOnce(&Path) -> std::io::Result<fs::File>,
+    open_lock: impl Fn(&Path) -> std::io::Result<fs::File>,
     wait: Duration,
     notice: impl FnOnce(&str),
 ) -> Result<Option<HostBuild>> {
@@ -136,12 +200,13 @@ fn claim_host_build_with(
             lock_path.display()
         )
     };
-    let lock = open_lock(&lock_path).map_err(unavailable)?;
     let deadline = Instant::now() + wait;
     let mut notice = Some(notice);
-    loop {
+    let lock = loop {
+        // The removal of an unused host takes its lock file away.
+        let lock = open_lock(&lock_path).map_err(unavailable)?;
         match lock.try_lock() {
-            Ok(()) => break,
+            Ok(()) => break lock,
             Err(fs::TryLockError::Error(e)) => return Err(unavailable(e).into()),
             Err(fs::TryLockError::WouldBlock) => {}
         }
@@ -151,7 +216,7 @@ fn claim_host_build_with(
         let remaining = deadline.saturating_duration_since(Instant::now());
         reject_if!(remaining.is_zero() => waiting().into());
         std::thread::sleep(remaining.min(Duration::from_millis(100)));
-    }
+    };
     let lock = BuilderLock(lock);
     return_if!(host.exists() => Ok(None));
     let holder = pending.join(BUILDER_HOLDER);
@@ -169,7 +234,7 @@ fn claim_host_build_with(
     let pid = std::process::id();
     let process = process_identity(pid)?.ok_or("cannot identify the host builder; check ps")?;
     let owner = BuilderIdentity { pid, process };
-    let record = serde_json::to_vec(&owner).map_err(|e| e.to_string())?;
+    let record = serde_json::to_vec(&owner)?;
     match fs::remove_dir_all(&pending) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -186,6 +251,72 @@ fn claim_host_build_with(
         .and_then(|()| fs::rename(temporary, holder))
         .map_err(unavailable)?;
     Ok(Some(build))
+}
+
+/// Keep one directory per checkout below the machine's host cache, and build it when `key`
+/// changes or `verify` refuses it. A key that changes during the build leaves nothing.
+pub(super) fn keep(
+    kind: &str,
+    key: impl Fn() -> Result<String>,
+    verify: impl Fn(&Path) -> Result<()>,
+    build: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let kind = cache()?.join(kind);
+    let checkout = root();
+    let dir = kind.join(digest(checkout.as_os_str().as_encoded_bytes()));
+    let kept = keep_in(&dir, key, verify, build)?;
+    fs::write(dir.join(CHECKOUT), checkout.to_str().unwrap_or_default())?;
+    forget_removed_checkouts(&kind)?;
+    Ok(kept)
+}
+
+/// The file that names the checkout of a kept directory.
+const CHECKOUT: &str = "checkout.path";
+
+fn forget_removed_checkouts(kind: &Path) -> Result<()> {
+    for entry in fs::read_dir(kind)?.flatten() {
+        let checkout = fs::read_to_string(entry.path().join(CHECKOUT));
+        if checkout.is_ok_and(|path| !path.is_empty() && !Path::new(&path).exists()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn keep_in(
+    dir: &Path,
+    current: impl Fn() -> Result<String>,
+    verify: impl Fn(&Path) -> Result<()>,
+    build: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let key = &current()?;
+    let kept = dir.join(key);
+    if kept.exists() {
+        return_if!(verify(&kept).is_ok() => Ok(kept));
+        // Another run can find the damaged one too, so it goes in one step.
+        let damaged = tempfile::tempdir_in(dir)?;
+        match fs::rename(&kept, damaged.path().join(key)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    let Some(building) = claim_host_build(&kept, key)? else {
+        verify(&kept)?;
+        return Ok(kept);
+    };
+    build(&building.pending)?;
+    reject_if!(current()? != *key =>
+        "a file of the Exact checkout changed while its host was built. Start again.");
+    verify(&building.pending)?;
+    building.publish(&kept)?;
+    for entry in fs::read_dir(dir)?.flatten() {
+        let older = entry.path();
+        if older != kept && older.is_dir() && older.extension().is_none() {
+            let _ = fs::remove_dir_all(older);
+        }
+    }
+    Ok(kept)
 }
 
 fn workspace(work: &Path) -> Result<()> {
@@ -218,33 +349,21 @@ pub(super) fn prepare_for(
     })?;
     let selection = recipe.selection(sdk, recipe.ordinary_swift_selection());
     let cache = cache()?;
-    fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&cache)?;
     let host = cache.join(&key);
-    let building = if host.exists() {
+    let building = if restore(&host) {
         None
     } else {
-        reject_if!(kind == ResidentKind::Core && !recipe.live_transport && super::catalogue::declared("cache:apple-resident") =>
+        reject_if!(kind == ResidentKind::Core && !recipe.live && super::catalogue::declared("cache:apple-resident") =>
             Failure::environment(format!("resident simulator host {key} was not published; rerun the resident_host publisher")));
         claim_host_build(&host, &key)?
     };
     let Some(building) = building else {
         let validate_started = Instant::now();
         validate(&host, &key)?;
-        let elapsed = validate_started.elapsed().as_millis() as u64;
-        let steps = [
-            step(
-                ARCHIVE,
-                BuildStatus::Reused,
-                format!("restored from catalogue cache {key}"),
-                Some(0),
-            ),
-            step(
-                LINK,
-                BuildStatus::Reused,
-                format!("restored from catalogue cache {key}"),
-                Some(elapsed),
-            ),
-        ];
+        let reason = format!("restored from catalogue cache {key}");
+        let steps = [(ARCHIVE, Instant::now()), (LINK, validate_started)]
+            .map(|(name, started)| step(name, BuildStatus::Reused, &reason, started));
         return Ok(Prepared {
             host,
             key,
@@ -252,6 +371,7 @@ pub(super) fn prepare_for(
             steps,
         });
     };
+    crate::first_build();
     let pending = &building.pending;
     let work = building.owner.work_path(&workspace_root, &key);
     workspace(&work)?;
@@ -263,18 +383,7 @@ pub(super) fn prepare_for(
         &workspace_root.join(&directory),
         &wrapper_bytes,
     )?;
-    let mut rust_args = rust_archive_in(
-        catalogue::target(true),
-        &directory,
-        "exact-apple-development",
-    );
-    rust_args.extend(strings(&[
-        "--config",
-        &format!("build.rustflags={}", recipe.rust_flags(true, None)),
-    ]));
-    if kind == ResidentKind::Calls {
-        rust_args.extend(strings(&["--features", "app-calls"]));
-    }
+    let rust_args = recipe.cargo_args(&directory);
     let archive_started = Instant::now();
     let frozen_home = read.freeze_cargo_home(&work)?;
     let (archive, fresh, inputs) = catalogue::compile_resident_in(
@@ -285,31 +394,24 @@ pub(super) fn prepare_for(
         &work,
         frozen_home.as_deref(),
     )?;
-    let archive_step = if fresh {
-        step(
-            ARCHIVE,
+    let (status, reason) = if fresh {
+        (
             BuildStatus::Reused,
             "Cargo reported the selected archive fresh",
-            Some(archive_started.elapsed().as_millis() as u64),
         )
     } else {
-        step(
-            ARCHIVE,
+        (
             BuildStatus::Rebuilt,
             "Cargo reported the selected archive out of date or absent",
-            Some(archive_started.elapsed().as_millis() as u64),
         )
     };
+    let archive_step = step(ARCHIVE, status, reason, archive_started);
     let link_started = Instant::now();
     let mut swift = String::new();
     let product = app_product_at(
-        Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        },
+        Options::development(true),
         ("host", &root().join("apple/development/app.contract")),
-        recipe.live_transport,
+        recipe.live,
         false,
         Some(("host", &work, &recipe)),
         BuildAction::RecordSwift {
@@ -321,26 +423,24 @@ pub(super) fn prepare_for(
     reject_if!(selection["swift flag selection"] != swift =>
         "resident Swift arguments differ from its build record: compiled {swift:?}, recorded {:?}",
         selection["swift flag selection"]);
-    let link = step(
-        LINK,
-        BuildStatus::Rebuilt,
-        format!("no prebuilt host at catalogue key {key}"),
-        Some(link_started.elapsed().as_millis() as u64),
-    );
+    let reason = format!("no prebuilt host at catalogue key {key}");
+    let link = step(LINK, BuildStatus::Rebuilt, reason, link_started);
     for file in ["hello.plan", "hello.sites", "hello.selections"] {
-        fs::remove_file(product.bundle.join(file)).map_err(|e| e.to_string())?;
+        fs::remove_file(product.bundle.join(file))?;
     }
     resident::copy(&product.bundle, &pending.join("Hello.app"))?;
-    fs::copy(work.join("link.map"), pending.join("link.map")).map_err(|e| e.to_string())?;
+    fs::copy(work.join("link.map"), pending.join("link.map"))?;
     fs::write(
         pending.join(CHECKSUM),
-        digest(&fs::read(&product.executable).map_err(|e| e.to_string())?),
-    )
-    .map_err(|e| e.to_string())?;
+        digest(&fs::read(&product.executable)?),
+    )?;
     commit_inputs(inputs, &key, &read, || {
         Ok(recipe.key(|file| fs::read(file))?.key)
     })?;
     building.publish(&host)?;
+    if let Err(e) = remove_unused_hosts(&cache, SystemTime::now()) {
+        eprintln!("Unused development hosts stay in {}: {e}", cache.display());
+    }
 
     Ok(Prepared {
         host,
@@ -369,7 +469,7 @@ fn commit_inputs(
 fn validate(host: &Path, key: &str) -> Result<()> {
     let expected = fs::read_to_string(host.join(CHECKSUM))
         .map_err(|e| format!("prebuilt host {key}: {e}; remove this cache entry and rebuild"))?;
-    let actual = digest(&fs::read(host.join("Hello.app/Hello")).map_err(|e| e.to_string())?);
+    let actual = digest(&fs::read(host.join("Hello.app/Hello"))?);
     reject_if!(expected != actual =>
         "prebuilt host {key} is corrupt; remove this cache entry and rebuild");
     Ok(())

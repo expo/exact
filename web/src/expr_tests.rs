@@ -1,19 +1,14 @@
-//! Every expression operation and standard function against the runner. The
-//! cases come from the table (`expr.rs`): each lowered row has fixture
-//! expressions over the rows of `apps/web-fixture/expr/rows.json`, whose
-//! operands carry the edges the runner defines (empty lists and strings,
-//! negative zero, negative and fractional indices, text that does not parse,
-//! astral characters, results that are not finite). The fixture is generated
-//! here and checked in as `apps/web-fixture/expr/app.contract`. Day labels use
-//! the same rows on a separate page so their bytes are measured independently.
-//! Bun and Chrome run the published scripts and compare the displayed texts
-//! with the hostless engine's. `web/tests/expr-browser.test.mjs` records the
-//! original page's hash and texts in `web/tests/expr-chrome.json`.
+//! Compare every lowered operation and standard function with the runner.
+//! The table in `expr.rs` drives `apps/web-fixture/expr/app.contract` over
+//! rows with empty lists and strings, negative zero, fractional and negative
+//! indices, invalid numbers, astral characters and nonfinite results.
+//! Day labels and math use separate pages so the original page keeps its byte
+//! budget. Bun and Chrome run the published scripts and compare the displayed
+//! texts with the hostless engine's. `web/tests/expr-browser.test.mjs` records
+//! the original page's hash and texts in `web/tests/expr-chrome.json`.
 
 use super::expr::{function, opcode, Disposition};
-use exact_engine_api::{
-    Answered, Engine, Measurement, Metrics, Question, Reply, StyledPlatform, Viewport,
-};
+use exact_engine_api::{Answered, Engine, Question, Reply};
 use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, Opcode, Stdlib};
 use serde_json::{json, Value};
@@ -21,6 +16,17 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "expr_day_tests.rs"]
 pub(crate) mod days;
+mod grapheme_tests;
+mod helper_tests;
+#[path = "expr_list_tests.rs"]
+mod lists;
+mod locale_tests;
+#[path = "expr_math_tests.rs"]
+mod math;
+mod scalar_tests;
+use helper_tests::{helper_rows, unused};
+
+const SCALARS: &str = include_str!("../../apps/web-fixture/expr/scalars.contract");
 
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
@@ -50,7 +56,7 @@ fn lexical_concat_checks_at_most_one_pass_over_the_operands() {
     use super::expr::{Helper, Helpers};
     let helper = Helpers::default()
         .with(Helper::CheckedConcat)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     let script = r#"
 const check = (validate, size) => {
@@ -85,11 +91,7 @@ let overflow;
 try { $concat('🙂', 'é', 5); } catch (error) { overflow = error.message; }
 if (overflow !== 'StringTooLong') throw Error(`wrong overflow verdict: ${overflow}`);
 "#;
-    let status = std::process::Command::new("bun")
-        .args(["-e", &format!("{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&format!("{helper}{script}"));
 }
 
 #[test]
@@ -186,11 +188,12 @@ component Lengths
   state flag = false
   derive part0 = flag ? \" + 1px\" : \" + 0px\"
   derive part1 = flag ? \" + 2px\" : \" + 0px\"
+  derive part2 = !flag ? \" + 0px\" : \" + 3px\"
   action toggle
     flag = !flag
   view
     column
-      box width=`calc(10px${part0}${part1})`
+      box width=`calc(10px${part0}${part1}${part2})`
       button press=toggle
         text \"Toggle\"
 ";
@@ -217,8 +220,9 @@ component Lengths
         2,
         "expected 2 reachable width alternatives, got {values:?}"
     );
-    assert!(js.contains("calc(10px + 1px + 2px)"), "{js}");
-    assert!(js.contains("calc(10px + 0px + 0px)"), "{js}");
+    assert!(js.contains("calc(10px + 1px + 2px + 3px)"), "{js}");
+    assert!(js.contains("calc(10px + 0px + 0px + 0px)"), "{js}");
+    assert!(plan.facts.derive_functions.borrow().is_empty());
 }
 
 #[test]
@@ -263,6 +267,8 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         clean_js.contains("d7(") || clean_js.contains("d6("),
         "expected cached derive call in condition JS: {clean_js}"
     );
+    let root = if clean_js.contains("d7(") { 7 } else { 6 };
+    assert!((0..=root).all(|id| plan.facts.derive_functions.borrow().contains_key(&id)));
     // W1 seed: restoring eager inlining blows past the 4,096 B cap.
     plan.facts.inline_finite_conditions_seed.set(true);
     let (seeded_js, _) = super::expr::finite(&plan, code, &scope, &mut |v| {
@@ -473,6 +479,14 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 && t.name != r.id))"),
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
     (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
+    (F(Stdlib::Sqrt), Ty::N, "sqrt(r.n)"),
+    (F(Stdlib::Cbrt), Ty::N, "cbrt(r.n)"),
+    (F(Stdlib::Atan2), Ty::N, "atan2(r.m, r.n)"),
+    (F(Stdlib::Exp), Ty::N, "exp(r.n)"),
+    (F(Stdlib::Log), Ty::N, "log(r.n)"),
+    (F(Stdlib::Pow), Ty::N, "pow(r.n, r.m)"),
+    (F(Stdlib::FormatDecimal), Ty::S, "formatDecimal(r.n, 0)"),
+    (F(Stdlib::FormatDecimal), Ty::S, "formatDecimal(r.n * 9007199254740991, 20)"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -509,10 +523,23 @@ fn rows() -> Value {
 }
 
 /// The cases the fixture holds: those of lowered rows, in table order.
-pub(crate) fn lowered() -> Vec<(usize, Of, String)> {
+fn lowered(math: bool) -> Vec<(usize, Of, String)> {
     CASES
         .iter()
         .enumerate()
+        .filter(|(_, (of, ..))| {
+            matches!(
+                of,
+                F(Stdlib::Sin
+                    | Stdlib::Cos
+                    | Stdlib::Sqrt
+                    | Stdlib::Cbrt
+                    | Stdlib::Atan2
+                    | Stdlib::Exp
+                    | Stdlib::Log
+                    | Stdlib::Pow)
+            ) == math
+        })
         .filter(|(_, (of, ..))| matches!(of.disposition(), Disposition::Lowered(_)))
         .map(|(i, (of, ty, e))| (i, *of, ty.present(e)))
         .collect()
@@ -531,7 +558,7 @@ fn row_fixture() -> String {
 /// The fixture's source, generated from the table.
 pub(crate) fn source() -> String {
     let mut s = row_fixture();
-    for (i, _, e) in lowered() {
+    for (i, _, e) in lowered(false) {
         s.push_str(&format!("        text {e} testId=`c{i}-${{r.id}}`\n"));
     }
     s.push_str(NESTING);
@@ -543,7 +570,7 @@ fn ids() -> Vec<String> {
     let mut ids = vec![];
     for r in rows().as_array().unwrap() {
         let id = r["id"].as_str().unwrap();
-        ids.extend(lowered().iter().map(|(i, ..)| format!("c{i}-{id}")));
+        ids.extend(lowered(false).iter().map(|(i, ..)| format!("c{i}-{id}")));
         let tags = r["tags"].as_array().unwrap();
         let ns = r["ns"].as_array().unwrap().len();
         for t in tags {
@@ -577,24 +604,8 @@ fn owner(id: &str) -> String {
 
 /// The page built from `source`, or the build's first refusal.
 pub(crate) fn build(source: &str) -> Result<String, String> {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-expr-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
-    std::fs::copy(fixture_dir().join("app.json"), temp.join("app.json")).unwrap();
-    std::fs::write(temp.join("app.contract"), source).unwrap();
-    let out = temp.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: temp.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    let page = std::fs::read_to_string(out.join("index.html"));
-    let _ = std::fs::remove_dir_all(&temp);
+    let manifest = std::fs::read_to_string(fixture_dir().join("app.json")).unwrap();
+    let (dir, result) = crate::tests::build_app(&manifest, source, false);
     if result.exit_code != 0 {
         return Err(result
             .findings
@@ -603,41 +614,28 @@ pub(crate) fn build(source: &str) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("; "));
     }
-    Ok(page.unwrap())
-}
-
-struct Mono;
-impl StyledPlatform for Mono {
-    fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
-        let size = r.runs[0].style.font_size;
-        Metrics {
-            width: len as f32 * size / 2.,
-            height: size,
-            baseline: size * 0.8,
-        }
-    }
+    Ok(std::fs::read_to_string(dir.path().join("out/index.html")).unwrap())
 }
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
-    use exact_core_engine::{CoreEngine, HostInputs};
+    engine_texts(&mut open_engine(source), ids)
+}
+
+/// Whether the engine starts `source`: a derive that is not finite stops it.
+pub(crate) fn starts(source: &str) -> bool {
+    start(source).is_ok()
+}
+
+fn start(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     let plan = contract::compile(source).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: Viewport {
-                width: 390.,
-                height: 844.,
-                font: 17.,
-            },
-            platform: Box::new(Mono),
-            column: exact_kernel_style::style::metrics::column(),
-        },
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, crate::tests::host())?;
+    engine.open("/").map_err(|e| e.to_string())?;
+    Ok(engine)
+}
+
+fn open_engine(source: &str) -> exact_core_engine::CoreEngine {
+    let mut engine = start(source).unwrap();
     let body = serde_json::to_vec(&rows()).unwrap();
     for work in engine.take_work() {
         assert!(work.url.ends_with("/rows"), "{}", work.url);
@@ -650,6 +648,10 @@ pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
             },
         );
     }
+    engine
+}
+
+fn engine_texts(engine: &mut impl Engine, ids: &[String]) -> BTreeMap<String, String> {
     let mut texts = BTreeMap::new();
     for id in ids {
         let text = match engine.sync(Question::Find {
@@ -747,6 +749,24 @@ fn the_fixture_is_generated_from_the_table() {
     );
 }
 
+const ELSEWHERE: &str = r#"source archive(id: string) -> string:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+component App:
+  state n = 0
+  mutation archived as shape string parallel
+  action send_one:
+    send archived = archive("a") key="a"
+    n = n + 1
+  view:
+    column:
+      button "Send" press=send_one
+      text `${pending(archived, "a")} ${formatDuration(n, "long")} ${relativeTime(n)}`
+      text `${timestampAt("2026-03-08", "05:00", n > 0 ? "UTC" : "America/New_York") ?? 0}`
+      text canonicalLocale(`en-${n}`)
+"#;
+
 fn reached(plan: exact_plan::Plan) -> Vec<exact_plan::bytecode::Instruction> {
     let plan = crate::plan::Plan::new(&plan);
     crate::active::walk(
@@ -768,9 +788,19 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(SCALARS);
+    add(&grapheme_tests::source());
+    add(&days::calendar().0);
+    add(days::CALENDAR_ADD);
     add(&days::source());
+    add(&math::source());
+    add("component App:\n  state key = \"Mod+O\"\n  view:\n    text formatShortcut(key)\n");
     add(days::TIMESTAMP_BUTTON);
+    add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
+    // `keyed-sends-browser`, `number_format_tests`, `days::offset_pages` and `locale_tests`
+    // compare these.
+    add(ELSEWHERE);
     let ops: Vec<_> = Opcode::ALL
         .iter()
         .map(|o| O(*o))
@@ -797,7 +827,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
         Ok(html) => html,
         Err(why) => {
             // Each case alone, so one run names every refusal.
-            for (i, of, e) in lowered() {
+            for (i, of, e) in lowered(false) {
                 let one = source
                     .lines()
                     .filter(|l| !l.contains("testId=`c") || l.contains(&format!("testId=`c{i}-")))
@@ -831,7 +861,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
         .filter(|o| !matches!(o.disposition(), Disposition::Lowered(_)))
         .count();
     println!("expressions: {} rows, {} lowered, {refused} compared elsewhere or refused; {} cases on {} ids; {} differ",
-        ops.len(), ops.len() - refused, lowered().len(), ids.len(), failures.len());
+        ops.len(), ops.len() - refused, lowered(false).len(), ids.len(), failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -894,77 +924,13 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
         assert!(refused, "{seed}: refused; found {found:?}");
     }
     // Every helper emitted into a page that calls none.
-    let every: String = helper_rows().iter().map(|(_, s)| *s).collect();
+    let every: String = helper_rows().into_iter().map(|(_, s)| s).collect();
     let page = format!("<script>(()=>{{{every}}})()</script>");
     assert_eq!(
         unused(&page).len(),
         helper_rows().len(),
         "a helper a page does not call is refused"
     );
-}
-
-fn helper_rows() -> [(&'static str, &'static str); 13] {
-    use super::expr::Helper::*;
-    [
-        ("equal", Equal),
-        ("$slice", Slice),
-        ("$num", Number),
-        ("$parsed", Parsed),
-        ("$fixed", Fixed),
-        ("$decimal", Decimal),
-        ("$styled", Styled),
-        ("$range", Range),
-        ("$time", Time),
-        ("$date", Date),
-        ("$day", Day),
-        ("$sort", Sort),
-        ("$escapeHtml", EscapeHtml),
-    ]
-    .map(|(name, helper)| (name, helper.source()))
-}
-
-/// The helpers a page defines and never calls outside their definitions.
-fn unused(html: &str) -> Vec<&'static str> {
-    let helpers = helper_rows();
-    let bare = helpers
-        .iter()
-        .fold(html.to_owned(), |h, (_, s)| h.replace(s, ""));
-    let mut read = helpers
-        .iter()
-        .filter(|(name, _)| bare.contains(&format!("{name}(")))
-        .map(|(name, _)| *name)
-        .collect::<std::collections::BTreeSet<_>>();
-    loop {
-        let before = read.len();
-        for (name, source) in &helpers {
-            if read.contains(name) {
-                for (child, _) in &helpers {
-                    if source.contains(&format!("{child}(")) {
-                        read.insert(child);
-                    }
-                }
-            }
-        }
-        if read.len() == before {
-            break;
-        }
-    }
-    helpers
-        .iter()
-        .filter(|(name, source)| html.contains(*source) && !read.contains(name))
-        .map(|(name, _)| *name)
-        .collect()
-}
-#[test]
-fn helper_uses_include_reachable_helper_dependencies_only() {
-    let helpers = helper_rows();
-    let page = helpers
-        .iter()
-        .filter(|(name, _)| ["$num", "$parsed"].contains(name))
-        .map(|(_, s)| *s)
-        .collect::<String>();
-    assert!(unused(&format!("{page}$parsed([],0)")).is_empty());
-    assert_eq!(unused(&page), vec!["$num", "$parsed"]);
 }
 
 /// Writes the page, the ids, the engine's texts and the seeds for the browser
@@ -979,14 +945,24 @@ fn expr_cases_for_the_browser() {
         .iter()
         .map(|(seed, at, from, to)| json!({"seed": seed, "id": seeded(at), "from": from, "to": to}))
         .collect();
-    let days = days::source();
-    let day_ids = days::ids();
+    let path = std::path::PathBuf::from(std::env::var_os("EXACT_EXPR_CASES").unwrap());
+    let days = [(days::source(), days::ids()), days::zoned()].map(|(source, ids)| {
+        json!({"html": build(&source).unwrap(), "ids": ids, "engine": engine(&source, &ids)})
+    });
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
-        "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
+        "graphemes": grapheme_tests::cases(),
+        "languages": locale_tests::cases(),
+        "scalars": scalar_tests::cases(),
+        "math": math::cases(),
+        "colors": math::colors(),
+        "fns": crate::expr::shared_fn_tests::browser_cases(),
+        "live": crate::regressions_tests::math_tests::browser_cases(&path),
+        "offsets": days::offset_pages(),
+        "days": days,
     });
-    std::fs::write(std::env::var("EXACT_EXPR_CASES").unwrap(), out.to_string()).unwrap();
+    std::fs::write(path, out.to_string()).unwrap();
 }
 
 /// The fixture page's bytes against its row in `web/ratchets/`: growth
@@ -1159,7 +1135,7 @@ fn negative_literals_under_sub_and_neg_are_parenthesized() {
 }
 
 #[test]
-fn only_state_access_needs_the_page_slot_numbers() {
+fn only_emitted_state_reads_need_page_slot_numbers() {
     let compiled = contract::compile(
         r#"component Counter
   state count = 0
@@ -1169,7 +1145,7 @@ fn only_state_access_needs_the_page_slot_numbers() {
     column
       text "Counter"
       button press=add
-        text `${count}`
+        text `count-${count}`
 "#,
     )
     .unwrap();
@@ -1181,6 +1157,12 @@ fn only_state_access_needs_the_page_slot_numbers() {
     let label = texts.next().unwrap().expr;
     let value = texts.next().unwrap().expr;
     assert_eq!(crate::expr::expr(&plan, label).unwrap(), r#""Counter""#);
+    let scope = crate::expr::Scope::default();
+    assert!(crate::expr::constant(&plan, value, &scope).is_none());
+    assert!(matches!(
+        crate::expr::id_text(&plan, value, &scope),
+        Some(crate::projection::props::idref::IdText::Edges { prefix, .. }) if prefix == "count-"
+    ));
     assert!(plan.facts.reached.get().is_none());
     assert!(crate::expr::expr(&plan, value).unwrap().contains("s0"));
     assert_eq!(plan.facts.reached.get().unwrap().slots, [0]);
@@ -1223,29 +1205,50 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
     if (reason !== 'StringTooLong') throw Error("expected byte limit");
 }
 "#;
-    let result = std::process::Command::new("bun")
-        .args(["-e", &format!("const $htmlLimit=12;{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(result.success());
+    crate::tests::run_js(&format!("const $htmlLimit=12;{helper}{script}"));
+}
+
+#[test]
+fn nested_arms_can_replace_an_outer_local_and_operand() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+
+    let mut plan = PlanBuilder::new(0, 0);
+    let mut b = Asm::new();
+    let (other, inner, end) = (b.label(), b.label(), b.label());
+    b.number(9.).bind_local();
+    b.number(1.).bind_local();
+    b.number(8.).number(7.);
+    b.bool(true).jump_if_false(other);
+    b.number(0.).jump(end).place(other);
+    b.bool(false).jump_if_false(inner);
+    b.op(Opcode::Pop, &[]).number(6.);
+    b.drop_local().number(2.).bind_local();
+    b.number(0.).jump(end).place(inner);
+    b.op(Opcode::Pop, &[]).number(5.);
+    b.drop_local().number(3.).bind_local().number(0.);
+    b.place(end).op(Opcode::Pop, &[]);
+    b.load_local(0).load_local(1).list(4);
+    let code = plan.code(b);
+    let js = crate::expr::expr(&crate::plan::Plan::new(plan.plan()), code).unwrap();
+    assert_eq!(js, "[8,(true?7:(false?6:5)),9,(true?1:(false?2:3))]");
 }
 
 #[test]
 fn short_circuit_reads_do_not_own_their_arguments_initializer() {
     let plan = contract::compile(
-        r#"fn visible(a: bool, b: bool) -> bool = a || !(a || b)
+        r#"fn visible(a: bool, b: bool) -> bool = (a || b) && (b || !(b || a))
 component App:
   state count = 1
   state blocked = false
-  derive shown = visible(count > 0, blocked)
+  derive shown = visible(blocked, count > 0)
   view:
     text (shown ? "Yes" : "No")
 "#,
     )
     .unwrap();
     let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
-    assert_eq!(js.matches("l0)=>").count(), 1, "{js}");
-    assert!(!js.contains("const l0"), "{js}");
+    assert_eq!(js.matches("l1)=>").count(), 1, "{js}");
+    assert!(!js.contains("const l1"), "{js}");
 }
 
 #[test]
@@ -1269,11 +1272,7 @@ for (const [input, expected] of [['-0', -0], ['0', 0], ['2e2', 200], ['bad', -1]
 }}"#,
         Helper::Number.source()
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&probe);
     for (test, yes) in [
         ("($num(a)!==null)", "$num(b)"),
         ("($num(a)!==null)", "($num(a)+1)"),
@@ -1362,124 +1361,6 @@ fn seeded_fixed_buttons_share_only_a_root_press_on_the_rendered_page() {
 }
 
 #[test]
-fn seeded_mapped_range_builds_only_the_result() {
-    let source = include_str!("../tests/workloads/sheet.contract");
-    let page = build(source).unwrap();
-    let helper = page
-        .split_once("const $range=")
-        .unwrap()
-        .1
-        .split_once("};")
-        .unwrap()
-        .0;
-    let (_, small) = page.split_once("((p0)=>{").unwrap();
-    let (load, _) = small.split_once("(p0);})(10)").unwrap();
-    assert!(page.contains(&format!("((p0)=>{{{load}(p0);}})(1000)")));
-    let rows = page
-        .split_once(&format!("function {load}(p0){{"))
-        .unwrap()
-        .1
-        .split_once("}function ")
-        .unwrap()
-        .0;
-    let script = r#"
-let extra = 0;
-function counted(n, f) {
-    if (!f) extra++;
-    return $range(n, f);
-}
-function check(make, n) {
-    extra = 0;
-    const rows = make(n);
-    if (rows.length !== n) throw Error('length');
-    for (let r = 0; r < n; r++) {
-        const [cells] = rows[r];
-        if (cells.length !== 100) throw Error('columns');
-        for (let c = 0; c < 100; c++) if (cells[c] !== r * 100 + c) throw Error('value');
-    }
-    if (extra) throw Error('intermediate ranges ' + extra);
-}
-function refuses(run, message) {
-    try { run(); } catch (e) { if (e.message === message) return; throw e; }
-    throw Error('accepted ' + message);
-}
-for (const n of [8, 64]) {
-    refuses(() => check(size => counted(size).map(r =>
-        [counted(100).map(c => r * 100 + c)]), n), 'intermediate ranges ' + (1 + n));
-    check(sheet, n);
-}
-check(sheet, 0);
-if ($range(3).join() !== '0,1,2') throw Error('plain range');
-let visits = [];
-function visit(v, i) {
-    if (i !== v) throw Error('index');
-    visits.push(i);
-    if (i === 3) throw Error('stop');
-}
-for (const n of [-1, .5, NaN, Infinity]) refuses(() => $range(n, visit), 'RangeCount');
-refuses(() => $range(8, visit), 'stop');
-if (visits.join() !== '0,1,2,3') throw Error('order');
-"#;
-    let rows = rows.replace("$range(", "counted(");
-    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
-    let probe = format!(
-        r#"
-const $rangeLimit={limit},$range={helper}}};
-function sheet(p0) {{
-    let s0;
-    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v;
-    {rows}
-    return s0;
-}}
-{script}"#
-    );
-    let status = std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
-#[test]
-fn seeded_mapped_range_keeps_limits_and_intervening_filters() {
-    use super::expr::{Helper, Helpers};
-    let limited = Helpers::default()
-        .with(Helper::Range)
-        .with(Helper::RangeLimit);
-    let mapped = Helpers::default().with_mapped_range();
-    let probe = r#"
-function check(build) {
-    let visits = 0;
-    try {
-        build($rangeLimit + 1, () => ++visits);
-    } catch (e) {
-        if (e.message === 'IterationLimit' && visits === 0) return true;
-        throw e;
-    }
-    return false;
-}
-if (!check($range)) throw Error('lost iteration limit');
-if (check((n, f) => [f(0, 0)])) throw Error('accepted a skipped check');
-if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
-"#;
-    for helpers in [limited.union(mapped), mapped.union(limited)] {
-        let source = helpers.definitions(false, false).unwrap();
-        assert!(std::process::Command::new("bun")
-            .args(["-e", &format!("{source}{probe}")])
-            .status()
-            .unwrap()
-            .success());
-    }
-    let sheet = include_str!("../tests/workloads/sheet.contract");
-    let filtered =
-        build(&sheet.replace("range(size).map", "range(size).filter(x => x > 1).map")).unwrap();
-    assert!(filtered.contains("$range(p0)"));
-    assert!(filtered.contains(".filter("));
-    assert!(!filtered.contains("$range(p0,"));
-    assert!(filtered.contains(").map("));
-}
-
-#[test]
 fn seeded_nested_text_uses_the_enclosing_rows_cache() {
     let source = include_str!("../tests/workloads/sheet.contract");
     let caches = |source: &str| {
@@ -1496,4 +1377,101 @@ fn seeded_nested_text_uses_the_enclosing_rows_cache() {
         assert_ne!(changed, source);
         assert!(caches(&changed), "a read outside the cell lost its cache");
     }
+}
+
+#[test]
+fn unused_record_fields_emit_no_action_statements() {
+    let source = r#"type Row = {
+  id: string,
+  title: string,
+  body: string,
+}
+component App:
+  state row: Row = Row(id="a", title="T", body="B")
+  action only(r: Row):
+    let u = r.body
+  action read(e: Row):
+    let u = e.title
+  action hear(key: string, e: KeyboardEvent):
+    let u = e.key
+  view:
+    column:
+      button "Only" press=only(row) keydown=hear
+      for item in [row] key=item.id:
+        button item.title press=read(item)
+"#;
+    let parameters = source
+        .replace("r.body", "r")
+        .replace("e.title", "e")
+        .replace("e.key", "e");
+    let html = build(source).unwrap();
+    assert!(html == build(&parameters).unwrap());
+}
+
+#[test]
+fn unused_unwrapped_index_still_refuses_out_of_bounds() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+
+    let mut builder = PlanBuilder::new(0, 1);
+    let mut body = Asm::new();
+    body.number(7.0)
+        .list(1)
+        .number(1.0)
+        .call(Stdlib::At)
+        .simple(Opcode::Unwrap)
+        .bind_local()
+        .drop_local();
+    let code = builder.code(body);
+    builder.action("read", &[], &[], code);
+    let plan = builder.finish().unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    let mut scope = crate::expr::Scope::default();
+    let refusal = crate::expr::lower(&plan, code, &scope).unwrap_err();
+    assert!(refusal.contains("state assignment"), "{refusal}");
+
+    scope.turns = true;
+    let js = crate::expr::lower(&plan, code, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"try {{
+    {js}
+    throw Error("discarded the bounds check");
+}} catch (error) {{
+    if (error.message !== "UnwrapNone") throw error;
+}}"#
+    ));
+}
+
+#[test]
+fn literal_comparisons_fold_outside_timer_gates() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+    let mut builder = PlanBuilder::new(0, 0);
+    let codes = [Opcode::Eq, Opcode::Ne].map(|op| {
+        let mut body = Asm::new();
+        body.number(0.).number(-0.).simple(op).simple(Opcode::Not);
+        builder.code(body)
+    });
+    let plan = crate::plan::Plan::new(builder.plan());
+    assert_eq!(
+        codes.map(|code| super::expr::expr(&plan, code).unwrap()),
+        ["false", "true"]
+    );
+}
+
+#[test]
+fn a_function_cannot_turn_an_svg_shape_about_y() {
+    let error = build(
+        r#"fn turn(on: bool) -> string = on ? "rotateY(5deg)" : "none"
+component App:
+  state on = false
+  action show:
+    on = true
+  view:
+    column:
+      button "Turn" press=show
+      svg width=100 height=100 viewBox="0 0 100 100":
+        rect width=10 height=10 transform=turn(on)
+"#,
+    )
+    .unwrap_err();
+    assert!(error.contains("affine"), "{error}");
 }

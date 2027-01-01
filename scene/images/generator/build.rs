@@ -123,16 +123,18 @@ fn record(
     defaults: &[Value],
 ) {
     let all: Vec<_> = fields.iter().chain(extra).flat_map(stored).collect();
-    let plain: Vec<_> =
-        fields.iter().filter(|f| !matches!(s(&f[1]), "str" | "list")).flat_map(stored).collect();
+    let plain: Vec<_> = fields
+        .iter()
+        .filter(|f| !matches!(s(&f[1]), "str" | "list") && !defaults.iter().any(|d| d[0] == f[0]))
+        .flat_map(stored)
+        .collect();
     let params =
         plain.iter().map(|(f, t, n)| format!("{f}: {}, ", rust_type(t, *n))).collect::<String>();
     let names = plain.iter().map(|(f, ..)| format!("{f}, ")).collect::<String>();
     let rest = if plain.len() < all.len() { "..Self::default()" } else { "" };
     let derive = "Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize";
     let pub_fields = lines(&all, |(f, ty, n)| {
-        let attr =
-            if defaults.iter().any(|field| field[0] == *f) { "#[serde(default)]\n" } else { "" };
+        let attr = native_build::attributes(fields, defaults, f);
         format!("{attr}pub {f}: {},", rust_type(ty, *n))
     });
     w!(
@@ -153,7 +155,7 @@ fn record(
     };
     let fields = lines(&all, |(f, ty, n)| {
         if *n == 1 {
-            format!("{} {f};", c_type(ty))
+            native_build::member(fields, f, &c_type(ty))
         } else {
             format!("{} {f}[{n}];", c_type(ty))
         }
@@ -225,7 +227,7 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
         let base = host_inherits(h);
         let listed =
             list(&k["presented"]).iter().any(|p| s(p) == name || base.is_some_and(|b| s(p) == b));
-        listed && !(name == "appkit" && k["uikit_only"] == true)
+        listed
     };
     let appkit = hosts.iter().find(|h| s(h) == "appkit").unwrap();
     let appkit_kinds = kinds
@@ -282,112 +284,7 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
     );
 }
 
-fn raises_tier(table: &Value) -> bool {
-    table["raises"].as_object().is_some_and(|raises| raises.keys().any(|host| host != "android"))
-}
-
-/// A row raises its node unless all fields in `raises_unless` match. Even a
-/// non-raising upsert can replace a raising row, so every change names its node.
-fn raises(table: &Value, rust: &mut String, swift: &mut String) {
-    let (mut held, mut named, mut uikit) = <[String; 3]>::default().into();
-    let (mut conditions, mut mask_cases, mut mask_overflow) = <[String; 3]>::default().into();
-    let mut raising_mask = 0u64;
-    let mut has_non_view = false;
-    let hosts = list(&table["hosts"]);
-    let all_tables = list(&table["tables"]);
-    let named_bit =
-        |target: &str| all_tables.iter().position(|row| s(row) == target).map_or(0u64, table_bit);
-    let (authored_bit, title_bit, menu_bit, pointer_bit) = (
-        named_bit("Authored"),
-        named_bit("AdvisoryTitle"),
-        named_bit("ContextMenu"),
-        named_bit("PointerTarget"),
-    );
-    for (idx, t) in all_tables.iter().enumerate().filter(|(_, t)| raises_tier(t)) {
-        let (name, rows, r) = (s(t), s(&t["rows"]), &t["raises"]);
-        let (low, up) = (name.to_lowercase(), s(&r["uikit"]).to_lowercase());
-        raising_mask |= table_bit(idx);
-        let tier = lines(hosts, |h| {
-            let resolved = resolve_host_tier(r, h, &format!("table `{name}` raises"));
-            format!("Host::{} => Tier::{resolved},", camel(s(h)))
-        });
-        let conditional = t.get("raises_unless").is_some();
-        let raises = if let Some(exception) = t.get("raises_unless") {
-            let predicate = exception
-                .as_object()
-                .expect("raises_unless must name fields")
-                .iter()
-                .map(|(field, value)| {
-                    assert!(
-                        list(&t["fields"])
-                            .iter()
-                            .any(|f| f[0] == *field && matches!(s(&f[1]), "u32" | "i64")),
-                        "{name}.{field} must be an integer field"
-                    );
-                    let value = value.as_i64().expect("raises_unless expects integers");
-                    format!("row.{field} != {value}")
-                })
-                .collect::<Vec<_>>()
-                .join(" || ");
-            assert!(!predicate.is_empty(), "empty raises_unless on {name}");
-            w!(conditions, "        case .{low}:\n            let row = raw.assumingMemoryBound(to: ExactScene{name}.self).pointee\n            return {predicate}\n");
-            format!("self.{rows}.get(&u64::from(node)).is_some_and(|(row, _)| {predicate})")
-        } else {
-            w!(conditions, "        case .{low}: return true\n");
-            format!("self.{rows}.contains_key(&u64::from(node))")
-        };
-        let row_check = if conditional {
-            format!("SceneTable.{low}.raisesTier(row(.{low}))")
-        } else {
-            format!("row(.{low}) != nil")
-        };
-        let (action_stmt, direct_line) = if up == "view" {
-            ("return .view".to_string(), format!("if {row_check} {{ return .view }}"))
-        } else {
-            has_non_view = true;
-            (
-                format!("t = .{up}"),
-                format!("if t.rawValue < SceneTier.{up}.rawValue && {row_check} {{ t = .{up} }}"),
-            )
-        };
-        w!(held, "if {raises} {{ let r = match host {{ {tier} }}; if r as u32 > t as u32 {{ t = r; }} }}\n");
-        w!(named, "n.extend(self.{rows}.iter().map(|r| r.node));\nn.extend(self.removals.iter().filter(|x| x.table == Table::{name} as u32).map(|x| x.key as u32));\n");
-        w!(
-            uikit,
-            "        if t.rawValue < SceneTier.{up}.rawValue && has(.{low}) {{ {action_stmt} }}\n"
-        );
-        if idx < 63 {
-            w!(mask_cases, "            case {idx}: {direct_line}\n");
-        } else {
-            w!(mask_overflow, "                {direct_line}\n");
-        }
-    }
-    if !mask_overflow.is_empty() {
-        w!(mask_cases, "            case 63:\n{mask_overflow}");
-    }
-    let tier_bind = if has_non_view { "var t = tier" } else { "let t = tier" };
-    let active_tier_body = if raising_mask == 0 {
-        "        return tier\n".to_string()
-    } else {
-        format!(
-            "        {tier_bind}\n        if t == .view {{ return .view }}\n        \
-             let active = activeTables & 0x{raising_mask:x}\n        if active == 0 {{ return t }}\n        \
-             if activeTables == ~0 {{ return tier {{ $0.raisesTier(row($0)) }} }}\n        \
-             var rem = active\n        while rem != 0 {{\n            let bit = rem.trailingZeroBitCount\n            \
-             rem &= rem - 1\n            switch bit {{\n{mask_cases}            default: break\n            }}\n        }}\n        \
-             return t\n"
-        )
-    };
-    w!(rust, "impl Sides {{\n/// The node's tier on `host`: `own`, raised by the node's rows.\npub fn tier(&self, node: u32, host: Host, own: Tier) -> Tier {{\nlet mut t = own;\n{held}t\n}}\n}}\n\
-        impl Revision {{\n/// The nodes whose rows this revision upserts or removes in a table that raises a tier.\npub fn raising(&self) -> Vec<u32> {{\nlet mut n = vec![];\n{named}n\n}}\n}}\n");
-    w!(swift, "extension SceneTable {{\n    static let authoredBit: UInt64 = 0x{authored_bit:x}\n    \
-        static let advisoryTitleBit: UInt64 = 0x{title_bit:x}\n    \
-        static let contextMenuBit: UInt64 = 0x{menu_bit:x}\n    \
-        static let pointerTargetBit: UInt64 = 0x{pointer_bit:x}\n    \
-        @inline(__always)\n    func raisesTier(_ raw: UnsafeRawPointer?) -> Bool {{\n        guard let raw else {{ return false }}\n        switch self {{\n{conditions}        default: return false\n        }}\n    }}\n}}\n\
-        extension ExactSceneNode {{\n    /// The node's UIKit tier, raised by its active rows.\n    @inline(__always)\n    func tier(_ has: (SceneTable) -> Bool) -> SceneTier {{\n        {tier_bind}\n        if t == .view {{ return .view }}\n{uikit}        return t\n    }}\n    \
-        /// The node's UIKit tier, probing only tables present in `activeTables`.\n    @inline(__always)\n    func tier(activeTables: UInt64, row: (SceneTable) -> UnsafeRawPointer?) -> SceneTier {{\n{active_tier_body}    }}\n}}\n");
-}
+use codegen_tiers::{raises, raises_tier};
 
 /// The side tables' generic access.
 fn side(t: &Value, native: bool) -> String {
@@ -398,6 +295,8 @@ fn side(t: &Value, native: bool) -> String {
     let range = text.map(|f| format!("(self.{f}_offset, self.{f}_count)"));
     let (get, set) = range
         .map_or(("(0, 0)".into(), "let _ = at;".into()), |r| (r.clone(), format!("{r} = at;")));
+    let sparse = t["sparse_extension"] == true;
+    let held = if sparse { format!("sparse.{plural}") } else { plural.into() };
     let validation = list(&t["fields"])
         .iter()
         .filter_map(|f| {
@@ -419,7 +318,8 @@ fn side(t: &Value, native: bool) -> String {
     let text_validation = match t["text_codec"].as_str() {
         Some("exka") => format!(
             "fn validate_text(&self, text: &str) -> Result<(), String> {{ \
-             let (enter, exit) = crate::motion::decode_base64_wire(text)\
+             if !crate::motion::KEYFRAME_WIRE {{ return Err(\"{name} needs keyframes or a timeline in the product links\".into()); }} \
+             let crate::motion::WireMotion {{ enter, exit, .. }} = crate::motion::decode_base64_wire(text)\
              .map_err(|e| format!(\"{name}.wire invalid: {{e}}; publish a valid EXKA payload\"))?; \
              let has_enter = self.flags & crate::motion::anim_flag::HAS_ENTER != 0; \
              let has_exit = self.flags & crate::motion::anim_flag::HAS_EXIT != 0; \
@@ -431,11 +331,11 @@ fn side(t: &Value, native: bool) -> String {
         None => "fn validate_text(&self, _text: &str) -> Result<(), String> { Ok(()) }\n".into(),
     };
     format!(
-        "impl Side for {name} {{\nconst TABLE: Table = Table::{name};\nconst BY_NODE: bool = {};\nconst HAS_TEXT: bool = {};\n\
+        "impl Side for {name} {{\nconst TABLE: Table = Table::{name};\nconst BY_NODE: bool = {};\nconst HAS_TEXT: bool = {};\nconst SPARSE: bool = {sparse};\n\
          #[allow(clippy::unnecessary_cast)]\nfn key(&self) -> u64 {{ self.{key} as u64 }}\nfn text(&self) -> (u32, u32) {{ {get} }}\n\
          fn set_text(&mut self, at: (u32, u32)) {{ {set} }}\n\
          fn rows(r: &Revision) -> &Vec<Self> {{ &r.{plural} }}\nfn rows_mut(r: &mut Revision) -> &mut Vec<Self> {{ &mut r.{plural} }}\n\
-         fn of(s: &Sides) -> &Rows<Self> {{ &s.{plural} }}\nfn of_mut(s: &mut Sides) -> &mut Rows<Self> {{ &mut s.{plural} }}\n\
+         fn of(s: &Sides) -> &Rows<Self> {{ &s.{held} }}\nfn of_mut(s: &mut Sides) -> &mut Rows<Self> {{ &mut s.{held} }}\n\
          fn validate(&self) -> Result<(), String> {{ {validation}Ok(()) }}\n{text_validation}}}",
         key == "node", text.is_some()
     )
@@ -508,11 +408,27 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
         )
     });
     let size = lines(&arrays, |a| format!("+ self.{}.len() * size_of::<{}>()", a.field, a.rust));
-    let rows = lines(&sides, |t| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t)));
-    let clone_rows = lines(&sides, |t| {
-        let field = s(&t["rows"]);
-        format!("{field}: self.{field}.clone(),")
-    });
+    let filled = lines(&arrays, |a| format!("{}: from.fill(Array::{}),", a.field, camel(a.field)));
+    // Local presentation policy travels with the borrowed revision, outside the wire tables.
+    let (fields, filled) = if env::var_os("CARGO_CFG_EXACT_APPLE_MOTION").is_some() {
+        (
+            format!("#[serde(skip)] pub still_transitions: bool,\n{fields}"),
+            format!("still_transitions: false,\n{filled}"),
+        )
+    } else {
+        (fields, filled)
+    };
+    let (few, common): (Vec<_>, Vec<_>) =
+        sides.iter().copied().partition(|t| t["sparse_extension"] == true);
+    let field = |t: &&Value| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t));
+    let clone = |field: &str| format!("{field}: self.{field}.clone(),");
+    let (mut rows, mut clone_rows) =
+        (lines(&common, field), lines(&common, |t| clone(s(&t["rows"]))));
+    if !few.is_empty() {
+        rows += "/// The tables that few scenes fill.\n#[serde(default)]\npub sparse: Sparse,\n";
+        clone_rows += &clone("sparse");
+        sparse_sides(rust, &few);
+    }
     let each = lines(&sides, |t| format!("v.side::<{}>();", s(t)));
     let derive =
         "#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]";
@@ -525,7 +441,11 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
          impl Revision {{\n/// An array's elements for a C reader: their address and count.\n\
          pub fn array(&self, array: Array) -> (*const u8, usize) {{ match array {{\n{at}}} }}\n\
          /// The bytes a consumer reads: the header and every array.\n\
-         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n}}\n\
+         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n\
+         /// A revision of the arrays that `from` gives, which can be another library's.\n\
+         pub fn filled(header: Header, from: &mut impl Fill) -> Self {{ Self {{ header,\n{filled}}} }}\n}}\n\
+         /// Gives a revision's arrays, each by the type of its rows.\n\
+         pub trait Fill {{ fn fill<T: Clone>(&mut self, array: Array) -> Vec<T>; }}\n\
          /// Each side table's rows by key, with the string each carries.\n\
          #[cfg_attr(not(test), derive(Clone))]\n\
          #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]\n\
@@ -554,6 +474,27 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
     );
 }
 
+/// The tables that few scenes fill, held apart: a scene that never writes one keeps a word.
+fn sparse_sides(rust: &mut String, tables: &[&Value]) {
+    let rows = lines(tables, |t| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t)));
+    let empty = lines(tables, |t| format!("{}: Rows::new(),", s(&t["rows"])));
+    w!(
+        rust,
+        "/// The rows of the tables that few scenes fill.\n\
+         #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]\n\
+         pub struct SparseSides {{\n{rows}}}\n\
+         /// [`SparseSides`] of a scene, allocated by the first write.\n\
+         #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]\n\
+         pub struct Sparse(Option<alloc::boxed::Box<SparseSides>>);\n\
+         impl Sparse {{\npub fn take(self) -> SparseSides {{ self.0.map(|rows| *rows).unwrap_or_default() }}\n}}\n\
+         impl PartialEq for Sparse {{\nfn eq(&self, other: &Self) -> bool {{ **self == **other }}\n}}\n\
+         impl core::ops::Deref for Sparse {{\ntype Target = SparseSides;\nfn deref(&self) -> &SparseSides {{\n\
+         const EMPTY: &SparseSides = &SparseSides {{\n{empty}}};\nself.0.as_deref().unwrap_or(EMPTY)\n}}\n}}\n\
+         impl core::ops::DerefMut for Sparse {{\nfn deref_mut(&mut self) -> &mut SparseSides {{\n\
+         self.0.get_or_insert_with(Default::default)\n}}\n}}\n"
+    );
+}
+
 fn colour_roles(table: &Value, kernel: &Value, rust: &mut String) {
     let row = list(&table["tables"]).iter().find(|t| t["name"] == "ColourRoles").unwrap();
     let fields = || list(&row["fields"]).iter().filter(|f| f[1] == "ColourRole");
@@ -563,15 +504,13 @@ fn colour_roles(table: &Value, kernel: &Value, rust: &mut String) {
         .collect::<Vec<Value>>();
     enumeration_with_default(rust, &mut String::new(), "ColourRole", &roles, Some("none"));
     let roles = lines(fields(), |f| format!("({:?}, self.{}),", s(&f[2]), s(&f[0])));
-    w!(rust, "impl ColourRoles {{\n\
+    w!(
+        rust,
+        "impl ColourRoles {{\n\
         /// The authored property and its role, in field order.\n\
         pub fn roles(&self) -> impl Iterator<Item = (&'static str, ColourRole)> {{\n\
-        [{roles}].into_iter().filter(|&(_, role)| role != ColourRole::None)\n}}\n\
-        #[cold]\npub fn refusal(&self, reader: &str) -> Option<String> {{\n\
-        let (property, role) = self.roles().next()?;\n\
-        let name = role.name();\n\
-        let prefix = if name.starts_with(|c: char| c.is_ascii_lowercase()) {{ \"-exact-\" }} else {{ \"\" }};\n\
-        Some(format!(\"{{reader}} does not present platform colour role `{{prefix}}{{name}}` for {{property}} (node {{}}); select a reader for that role\", self.node))\n}}\n}}\n");
+        [{roles}].into_iter().filter(|&(_, role)| role != ColourRole::None)\n}}\n}}\n"
+    );
 }
 
 fn swift_traits(v: &Value) -> String {
@@ -647,7 +586,7 @@ fn access(table: &Value, rust: &mut String) -> String {
          struct SceneAccess {{ let element: Bool; let traits: UIAccessibilityTraits; let container: UIAccessibilityContainerType; let named: Bool; let modal: Bool; let percent: Bool }}\n\
          extension SceneRole {{\n    /// The accessibility source's presentation, or nil for a role the core applier presents.\n    var access: SceneAccess? {{\n        switch self {{\n{access}        default: return nil\n        }}\n    }}\n    \
          /// A role a person operates: its content names it and is not read apart.\n    var control: Bool {{ {control_body} }}\n}}\n\
-         /// The traits a node's state adds to its role's.\nfunc stateTraits(_ state: UInt32) -> UIAccessibilityTraits {{ state & ({selected}) != 0 ? .selected : [] }}\n"
+         /// The traits a node's state adds to its role's.\nfunc stateTraits(_ state: UInt32) -> UIAccessibilityTraits {{\n    var traits: UIAccessibilityTraits = state & ({selected}) != 0 ? .selected : []\n    if state & SceneState.ariaDisabled != 0 {{ traits.insert(.notEnabled) }}\n    return traits\n}}\n"
     );
     swift
 }
@@ -659,9 +598,16 @@ mod codegen_layout;
 mod codegen_motion;
 mod codegen_shadow;
 mod codegen_swift;
+mod codegen_tiers;
 mod native_build;
+#[path = "../../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod product;
 mod vector_build;
 fn main() {
+    product::marked("exact_keyframe_wire", product::code_links::KEYFRAME_WIRE);
+    println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
+    product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     println!("cargo:rustc-check-cfg=cfg(exact_apple_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_measure)");
@@ -669,6 +615,8 @@ fn main() {
         "typography",
         "audio",
         "hatches",
+        "field_decorations",
+        "access_sets",
         "native",
         "geometry_observers",
         "host_appkit",
@@ -676,9 +624,32 @@ fn main() {
         "scene_colours",
         "no_scene_colours",
         "text_root",
+        "android_canvas",
+        "core_product",
+        "choice_keys",
+        "popovers",
         "vectors",
         "vector_images",
         "sdui",
+        "text_language",
+        "inset_clip",
+        "apple_backdrop",
+        "backdrop_colour",
+        "platform_paint",
+        "mac_meter",
+        "shared_labels",
+        "route_motion",
+        "glass_unions",
+        "split_detail_bar",
+        "box_edges",
+        "scroll_clip",
+        "hover_look",
+        "mac_combobox",
+        "focus_look",
+        "scroll_zoom",
+        "text_size_limit",
+        "text_line_ink",
+        "image_fade",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -747,16 +718,60 @@ fn main() {
     fs::write(out.join("ShadowWire.swift"), shadow_swift).unwrap();
     fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
     let motion_table = read_table("tables/motion.json");
-    let (motion_rust, motion_swift) = codegen_motion::generate(&motion_table);
+    let (motion_rust, motion_swift, view_swift) = codegen_motion::generate(&motion_table, false);
+    let (list_rust, lists, views) = codegen_motion::generate(&motion_table, true);
+    fs::write(out.join("list_motion.rs"), list_rust).unwrap();
+    fs::write(out.join("ListMotionWire.swift"), lists).unwrap();
+    fs::write(out.join("ViewListMotionWire.swift"), views).unwrap();
     fs::write(out.join("motion.rs"), motion_rust).unwrap();
+    fs::write(out.join("ViewMotionWire.swift"), view_swift).unwrap();
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    // The Apple build tool needs the record layouts before it selects the app's sparse tables.
+    if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
+        for name in ["HoverFeedback", "FocusFeedback"] {
+            let row = list(&table["tables"]).iter().find(|row| row["name"] == name).unwrap();
+            let mut header = String::new();
+            record(&mut String::new(), &mut header, name, list(&row["fields"]), &[], &[]);
+            fs::write(out.join(format!("{name}.h")), header).unwrap();
+        }
+    }
+    if !optional::named("inset_clip") {
+        omit(&mut table, &["tables"], "inset_clip");
+    }
+    if !optional::named("mac_combobox") && !optional::named("choice_keys") {
+        omit(&mut table, &["tables"], "mac_combobox");
+    }
+    if !optional::named("focus_look") {
+        omit(&mut table, &["tables"], "focus_look");
+    }
+    if !optional::named("platform_paint") {
+        omit(&mut table, &["tables"], "platform_paint");
+    }
+    if !optional::named("backdrop_colour") {
+        omit(&mut table, &["tables"], "backdrop_colour");
+    }
+    if !optional::named("shared_labels") {
+        omit(&mut table, &["tables"], "shared_labels");
+    }
+    if !optional::named("route_motion") {
+        omit(&mut table, &["tables"], "route_motion");
+    }
+    if !optional::named("glass_unions") {
+        omit(&mut table, &["tables"], "glass_unions");
+    }
+    if !optional::named("box_edges") {
+        omit(&mut table, &["tables"], "box_edges");
+    }
+    native_build::select_fields(&mut table);
+    codegen_layout::select_keyboard_text(&mut table);
     select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
+    native_build::select_interest(&mut table);
     table["uikit_styles"]["native"] =
         table["native_style_groups"].as_object().unwrap().keys().cloned().collect();
     if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
-        optional_headers(&table, &out);
+        optional::optional_headers(&table, &out);
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
         && env::var_os("CARGO_CFG_EXACT_HATCHES").is_some()
@@ -768,6 +783,12 @@ fn main() {
     }
     if env::var_os("CARGO_CFG_EXACT_HATCHES").is_none() {
         omit(&mut table, &["tables"], "hatches");
+    }
+    if env::var_os("CARGO_CFG_EXACT_FIELD_DECORATIONS").is_none() {
+        omit(&mut table, &["tables", "records"], "field_decorations");
+    }
+    if env::var_os("CARGO_CFG_EXACT_ACCESS_SETS").is_none() {
+        omit(&mut table, &["tables"], "access_sets");
     }
     let mut vectors_base = table.clone();
     omit(&mut vectors_base, &["tables"], "tier2_text");
@@ -794,14 +815,24 @@ fn main() {
         }
         generate_pair(native, &format!("-{catalogue}"));
     }
-    select_standalone(&mut table, |name| {
-        !runtime.native && env::var_os(format!("CARGO_CFG_EXACT_{}", name.to_uppercase())).is_some()
-    });
+    select_standalone(&mut table, |name| !runtime.native && optional::named(name));
     runtime.filter(&mut table);
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
-        && env::var_os("CARGO_CFG_EXACT_SDUI").is_none()
-    {
-        omit(&mut table, &["tables"], "sdui");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        for feature in [
+            "sdui",
+            "text_language",
+            "scroll_clip",
+            "hover_look",
+            "scroll_zoom",
+            "text_size_limit",
+            "text_line_ink",
+            "image_fade",
+            "mac_meter",
+        ] {
+            if !optional::named(feature) {
+                omit(&mut table, &["tables"], feature);
+            }
+        }
     }
     if !runtime.native && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_none() {
         table["uikit_styles"]["native"] = Value::Array(vec![]);
@@ -893,7 +924,7 @@ impl Runtime {
             let version = if self.admission { "admission_version" } else { "native_version" };
             table["typography_version"] = table[version].clone();
         } else {
-            omit(table, &["tables", "records", "observations"], "native");
+            omit(table, &["tables", "records", "observations", "arenas"], "native");
         }
     }
 
@@ -908,18 +939,6 @@ impl Runtime {
         }
         table
     }
-}
-
-#[cfg(test)]
-pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
-    select_geometry(&mut source, cfg!(exact_geometry_observers));
-    let mut selected = runtime.catalogue(&source);
-    omit(&mut selected, &["tables"], "audio");
-    omit(&mut selected, &["tables"], "hatches");
-    runtime.filter(&mut selected);
-    #[cfg(all(target_os = "android", not(exact_sdui)))]
-    omit(&mut selected, &["tables"], "sdui");
-    runtime.reader_table(selected)
 }
 
 #[cfg(test)]
@@ -984,70 +1003,18 @@ fn focus_extension_layouts(table: &Value) {
 // The native catalogue already includes these rows. A smaller product
 // can request them independently without selecting the other native rows.
 fn select_standalone(table: &mut Value, selected: impl Fn(&str) -> bool) {
-    for row in table["tables"].as_array_mut().unwrap() {
-        if row["standalone"].as_str().is_some_and(&selected) {
-            row["feature"] = row["standalone"].take();
+    for key in ["tables", "records"] {
+        for row in table[key].as_array_mut().unwrap() {
+            if row["standalone"].as_str().is_some_and(&selected) {
+                row["feature"] = row["standalone"].take();
+            }
         }
     }
 }
 
-fn optional_headers(source: &Value, out: &std::path::Path) {
-    let mut arms = String::new();
-    let pairs = [(true, false), (false, true), (true, true)];
-    let native = pairs.map(|pair| (pair, (false, false)));
-    let standalone = pairs.map(|pair| ((false, false), pair));
-    for ((audio, hatches), (shortcuts, advisory)) in native.into_iter().chain(standalone) {
-        let native = audio || hatches;
-        let mut base = source.clone();
-        select_standalone(&mut base, |name| match name {
-            "shortcuts" => shortcuts,
-            "advisory" => advisory,
-            _ => unreachable!(),
-        });
-        if !audio {
-            omit(&mut base, &["tables"], "audio");
-        }
-        if !hatches {
-            omit(&mut base, &["tables"], "hatches");
-        }
-        for mask in 0..16 {
-            let [vectors, extra, tier2, images] = [1, 2, 4, 8].map(|bit| mask & bit != 0);
-            let runtime = Runtime {
-                admission: native && extra,
-                native,
-                typography: native || extra,
-                images,
-                vectors,
-                tier2_text: tier2,
-            };
-            let mut selected = runtime.catalogue(&base);
-            runtime.filter(&mut selected);
-            // Like the regular image headers, preserve the image schema for
-            // plain text and the core schema for Tier 2 without typography.
-            let table = if images && !runtime.typography {
-                if tier2 {
-                    selected["version"] = selected["core_version"].clone();
-                }
-                selected
-            } else {
-                runtime.reader_table(selected)
-            };
-            let key = if native {
-                format!("Native({audio},{hatches},{extra},{vectors},{images},{tier2})")
-            } else {
-                format!("Standalone({shortcuts},{advisory},{extra},{vectors},{images},{tier2})")
-            };
-            let suffix = format!("-opt-{}", key.replace([',', '(', ')'], "-"));
-            generate(&table, &suffix);
-            w!(arms, "{key} => scene_header_pair!({suffix:?}),\n");
-        }
-    }
-    fs::write(
-        out.join("optional_headers.rs"),
-        format!("match selection {{ {arms} _ => unreachable!() }}"),
-    )
-    .unwrap();
-}
+mod optional;
+#[cfg(test)]
+pub(crate) use optional::selected_android;
 
 fn generate_tier2_headers(source: &Value) {
     let base = vector_build::select(source, false, 0);
@@ -1060,7 +1027,7 @@ fn generate_tier2_headers(source: &Value) {
     }
     let mut non_native = base;
     omit(&mut non_native, &["tables"], "admission");
-    omit(&mut non_native, &["tables", "records", "observations"], "native");
+    omit(&mut non_native, &["tables", "records", "observations", "arenas"], "native");
     generate_pair(with_typography(&non_native, "typography"), "-typography-tier2");
     non_native["version"] = non_native["core_version"].clone();
     generate_pair(non_native, "-tier2");
@@ -1098,8 +1065,26 @@ fn omit_images(table: &mut Value) {
 
 fn omit(table: &mut Value, keys: &[&str], feature: &str) {
     for key in keys {
-        table[key].as_array_mut().unwrap().retain(|r| r["feature"] != feature);
+        if *key == "tables" {
+            retain_tables(table, |r| r["feature"] != feature);
+        } else {
+            table[key].as_array_mut().unwrap().retain(|r| r["feature"] != feature);
+        }
     }
+}
+
+// The host can select fewer tables than the engine. Reserve a slot at each
+// selection step so both readers find replaces and positions at the same IDs.
+fn retain_tables(table: &mut Value, keep: impl Fn(&Value) -> bool) {
+    let mut reserved = table["reserved_arrays"].as_u64().unwrap_or(0);
+    table["tables"].as_array_mut().unwrap().retain(|row| {
+        let selected = keep(row);
+        if !selected && row["sparse_extension"] == true {
+            reserved += 1;
+        }
+        selected
+    });
+    table["reserved_arrays"] = reserved.into();
 }
 
 fn with_typography(table: &Value, version: &str) -> Value {
@@ -1133,10 +1118,14 @@ fn generate(table: &Value, suffix: &str) {
         }
     }
     let mut literal = table.clone();
-    let tables = literal["tables"].as_array_mut().unwrap();
-    let all = tables.len();
-    tables.retain(|r| r["sparse_extension"] != true);
-    literal["reserved_arrays"] = (all - tables.len()).into();
+    retain_tables(&mut literal, |r| r["sparse_extension"] != true || optional::keeps(r));
+    // The two looks share a paint record. Only a hover needs its table.
+    if optional::named("focus_look") && !optional::named("hover_look") {
+        if let Some(row) = list(&table["tables"]).iter().find(|row| row["feature"] == "hover_look")
+        {
+            literal["records"].as_array_mut().unwrap().push(row.clone());
+        }
+    }
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {
         generate_catalogue(table, suffix, true);
@@ -1144,7 +1133,16 @@ fn generate(table: &Value, suffix: &str) {
 }
 fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let mut version = table["version"].as_u64().unwrap();
-    for feature in ["audio", "hatches", "shortcuts", "advisory"] {
+    for feature in [
+        "audio",
+        "hatches",
+        "shortcuts",
+        "advisory",
+        "markdown_labels",
+        "box_paint",
+        "field_decorations",
+        "access_sets",
+    ] {
         if list(&table["tables"]).iter().any(|row| row["feature"] == feature) {
             version |= table[format!("{feature}_version_bit")].as_u64().unwrap();
         }
@@ -1227,6 +1225,11 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     );
     if list(&table["tables"]).iter().any(|r| r["feature"] == "native") {
         native_build::generate(table, &mut rust, &mut swift);
+    } else if (optional::named("image_events")
+        || env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some())
+        && list(&table["tables"]).iter().any(|r| r["feature"] == "images")
+    {
+        native_build::events(table, &mut rust, &mut swift);
     }
     if env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
         let props: Vec<_> = list(&table["native_props"]).iter().map(s).collect();
@@ -1288,7 +1291,6 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let presented = lines(presented, |(r, h)| {
         let on = match s(&h["roles"]) {
             "every" => true,
-            column if r[column] == "implicit" => implicit(r),
             column => {
                 let present_own = !r[column].is_null();
                 let present_base = host_inherits(h).is_some_and(|base| !r[base].is_null());
@@ -1354,20 +1356,10 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     for (r, layout) in rows().zip(layouts) {
         let extra = r["native_fields"].as_array().filter(|_| native);
         let extra = extra.map_or(&[][..], Vec::as_slice);
-        let geometry = r["geometry_fields"].as_array().filter(|_| native);
-        if let Some(fields) = geometry {
-            w!(c, "#ifdef EXACT_GEOMETRY_OBSERVERS\n");
-            let expanded = [extra, fields.as_slice()].concat();
-            record(&mut String::new(), &mut c, s(r), list(&r["fields"]), &expanded, &[]);
-            for event in list(&table["geometry_events"]) {
-                let name = s(&event[0]).to_uppercase();
-                w!(c, "#define EXACT_GEOMETRY_{name} {}U\n", event[1]);
-            }
-            w!(c, "#else\n");
-        }
+        let conditional = native && codegen_layout::optional_record(&mut c, table, r, extra);
         let defaults = r["default_fields"].as_array().map_or(&[][..], Vec::as_slice);
         record(&mut rust, &mut c, s(r), list(&r["fields"]), extra, defaults);
-        if geometry.is_some() {
+        if conditional {
             w!(c, "#endif\n");
         }
         layout.rust(&mut layout_code);
@@ -1375,13 +1367,17 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
             w!(rust, "impl BorderPattern {{ pub const ACCENT_SHIFT: u32 = {bit}; }}\n");
             w!(swift, "extension ExactSceneBorderPattern {{\n    var accentMask: UInt32 {{ styles >> {bit} }}\n    var patterns: UInt32 {{ styles & ((1 << {bit}) - 1) }}\n}}\n");
         }
+        if let Some(bit) = r["color_flags"]["alpha"].as_u64() {
+            w!(rust, "impl FormControl {{ pub const COLOR_ALPHA: u32 = 1 << {bit}; }}\n");
+            w!(swift, "extension ExactSceneFormControl {{\n    var colorAlpha: Bool {{ flags & (1 << {bit}) != 0 }}\n}}\n");
+        }
         codegen_entry::order(r, &mut rust, &mut swift, &mut c);
     }
     let access = access(table, &mut rust);
     revision(table, native, &mut rust, &mut swift);
     raises(table, &mut rust, &mut swift);
     let hidden = list(&table["states"]).iter().position(|st| s(st) == "hidden").unwrap();
-    w!(swift, "private let sceneHidden: UInt32 = 1 << {hidden}\n");
+    w!(swift, "let sceneHidden: UInt32 = 1 << {hidden}\n");
     swift.push_str(
         r#"@inline(__always)
 func sceneTableMask(_ tables: UInt64) -> UInt64 {
@@ -1394,7 +1390,8 @@ func sceneLiveTables(_ header: UnsafePointer<ExactSceneHeader>) -> UInt64 {
 }
 @inline(__always)
 func sceneApplyHiddenRoots<R: SceneRevision>(
-    _ revision: R, _ header: UnsafePointer<ExactSceneHeader>, into hiddenRoots: inout Set<UInt32>
+    _ revision: R, _ header: UnsafePointer<ExactSceneHeader>, into hiddenRoots: inout Set<UInt32>,
+    hidesChildren: (ExactSceneAuthored) -> Bool = { _ in false }
 ) -> [UInt32] {
     let whole = header.pointee.whole != 0
     let mask = sceneTableMask(header.pointee.tables)
@@ -1410,7 +1407,7 @@ func sceneApplyHiddenRoots<R: SceneRevision>(
     }
     if mask & SceneTable.authoredBit != 0 {
         for r in revision.roles {
-            if r.state & sceneHidden != 0 {
+            if r.state & sceneHidden != 0 || hidesChildren(r) {
                 if hiddenRoots.insert(r.node).inserted && !whole { changed.append(r.node) }
             } else if hiddenRoots.remove(r.node) != nil {
                 changed.append(r.node)

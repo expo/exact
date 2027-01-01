@@ -17,7 +17,7 @@ pub(super) fn builtin_types() -> HashSet<String> {
 pub(super) fn compiler_call(name: &str) -> bool {
     exact_plan::Stdlib::from_name(name).is_some()
         || STATUS_CALLS.contains(&name)
-        || matches!(name, "path" | "t" | "formatId")
+        || matches!(name, "path" | "t" | "formatId" | "localId" | "operation")
 }
 
 /// A file's own top-level names, by namespace, in source order.
@@ -45,13 +45,13 @@ pub(super) fn declarations(file: &File) -> impl Iterator<Item = (Kind, &str)> {
 }
 
 /// `use A, B from "path"` as a refusal names it.
-pub(super) fn described(u: &UseDecl) -> String {
-    let names = u
-        .names
-        .iter()
-        .map(|n| n.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+pub(crate) fn described(u: &UseDecl) -> String {
+    let names = match &u.namespace {
+        Some(alias) => format!("* as {alias}"),
+        None => (u.names.iter().map(|n| n.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
     format!("`use {names} from \"{}\"`", u.path)
 }
 
@@ -69,7 +69,8 @@ pub(super) fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
         let mut names: Vec<_> = from
             .names
             .keys()
-            .filter(|(k, _)| *k == kind)
+            // A dotted name is reached through its owner and cannot be imported.
+            .filter(|(k, name)| *k == kind && !name.contains('.'))
             .map(|(_, name)| format!("`{name}`"))
             .collect();
         names.sort();
@@ -90,6 +91,11 @@ pub(super) fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
         ),
         n.span,
     )
+}
+
+pub(super) fn source_outside_root(name: &str, span: Span) -> CompileError {
+    let why = format!("`source {name}` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`");
+    name_error("contract-source-root", why, span)
 }
 
 /// Keep the unreadable file's public name alongside the declaration that refers to it.

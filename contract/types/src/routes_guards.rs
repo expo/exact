@@ -2,12 +2,50 @@
 //! (`LLP 1212.001` D1/D2, `LLP 1212.002` D3).
 
 use super::super::*;
+use contract_syntax::RouteGuardDecl;
 use std::collections::BTreeSet;
+
+/// The route that a guard redirects to, and the guard.
+pub(super) type Edge<'a> = (usize, &'a RouteGuardDecl);
+
+/// The last redirect of a cycle in which every guard can refuse at once. Two opposite guards
+/// cannot, unless they read the router `slot`, which each redirect changes.
+pub(super) fn cycle(
+    file: &File,
+    slot: &str,
+    edges: &[Vec<Edge<'_>>],
+) -> Option<(usize, usize, Span)> {
+    let steady = |g: &RouteGuardDecl| {
+        !contract_syntax::inline::routes::names_read(file, &g.condition).contains(slot)
+    };
+    (0..edges.len()).find_map(|start| {
+        // Each path that leaves `start`: its pages, and the guards that refused on it.
+        let mut paths = vec![(vec![start], Vec::<&RouteGuardDecl>::new())];
+        while let Some((pages, refused)) = paths.pop() {
+            let from = pages[pages.len() - 1];
+            for &(to, guard) in &edges[from] {
+                let opposite = |g: &&RouteGuardDecl| {
+                    contract_syntax::same::complements(&g.condition, &guard.condition)
+                };
+                if refused.iter().any(opposite) && steady(guard) {
+                    continue;
+                }
+                if to == start {
+                    return Some((from, to, guard.span));
+                }
+                if !pages.contains(&to) {
+                    let path = [&pages[..], &[to]].concat();
+                    paths.push((path, [&refused[..], &[guard]].concat()));
+                }
+            }
+        }
+        None
+    })
+}
 
 /// Type-check every route guard expression in the root-only environment and
 /// enforce `route-guard-resource-shape` (`LLP 1212.001` D1/D2).
 pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
-    check_link_attrs(file, scope, types, sink);
     let Some(routes) = &file.routes else {
         return;
     };
@@ -35,6 +73,14 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
         let Some(guard) = &row.guard else {
             continue;
         };
+        if let Some((name, span)) = calls::split_read(file, &types.shapes, &guard.condition) {
+            sink.push(TypeError::new(
+                "type-route-guard-scope",
+                format!("Route guards run before `{name}` is available. Read it in the view or in a `derive` that no route guard uses."),
+                span,
+            ));
+            continue;
+        }
         let mut bound = BTreeSet::new();
         let mut idents = BTreeSet::new();
         contract_syntax::inline::routes::collect_expr_idents(
@@ -59,7 +105,7 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
                     sink.errors.push(TypeError::new(
                         "type-route-guard-bool",
                         format!(
-                            "guard condition on route `{}` must have type `bool`, got `{other:?}`",
+                            "guard condition on route `{}` must have type `bool`, got `{other}`",
                             row.name
                         ),
                         guard.span,
@@ -77,9 +123,16 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
                     || res.pages.is_some()
                     || !res.args.is_empty()
                 {
+                    let (name, ready) = match &guard.condition {
+                        Expr::Ident(name, _) => (String::new(), name.as_str()),
+                        _ => (
+                            "name its condition with `derive ready = …`, ".into(),
+                            "ready",
+                        ),
+                    };
                     sink.errors.push(TypeError::new("route-guard-resource-shape", format!(
-                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, zero-argument root resource without `for` or `pages`",
-                            row.name
+                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, zero-argument root resource without `for` or `pages`. Guard on a state that says the answer arrived: write `when entered else redirect {}`, and in `{}` {name}add `state entered = false persist`, `task arrived when {ready} && !entered:` with `after(1, enter)` in it, and `action enter:` with `entered = true` in it. Set `entered = false` in the action that signs out (docs/site/pages/sign-in.md#guard-on-an-answer-that-needs-a-token)",
+                            row.name, guard.redirect_to, root.name
                         ), guard.span));
                 }
             }
@@ -88,7 +141,7 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
 }
 
 /// Validate `link window=` and internal `link href=` expressions (`LLP 1212.002` D3).
-fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
+pub(crate) fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
     use contract_syntax::Node;
     let empty = contract_syntax::ExternalPaths::default();
     let paths = file.vnext().map_or(&empty, |v| &v.external_paths);
@@ -103,6 +156,7 @@ fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) 
                 parent: None,
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             })
             .collect(),
@@ -129,11 +183,11 @@ fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) 
                         "`link` cannot combine `target=` and `window=`".into(),
                         win.span,
                     ));
-                } else if !matches!(&win.value, Expr::Str(s, _) if matches!(s.as_str(), "auto" | "reuse" | "new"))
+                } else if !matches!(&win.value, Expr::Str(s, _) if matches!(s.as_str(), "auto" | "reuse" | "new" | "tab" | "separate"))
                 {
                     sink.errors.push(TypeError::new(
                         "type-link-window",
-                        "`window=` on `link` must be \"auto\", \"reuse\", or \"new\"".into(),
+                        "`window=` on `link` must be \"auto\", \"reuse\", \"new\", \"tab\", or \"separate\"".into(),
                         win.span,
                     ));
                 }

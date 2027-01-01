@@ -1,13 +1,13 @@
 //! Build the route templates and install their cold documents.
 use super::press::{press_rows, PressRows};
 use super::{
-    chunk, codes_for, cold, cold_timers, continuation, included, literal, loader, navigation,
-    needs_router, quote_rows, route_name, scalar, selection, stack_views, template_selection,
-    writes_router, Document, Files, Handoff, GUARD,
+    chunk, codes_for, cold, cold_timers, continuation, included, literal, loader,
+    native_navigation, needs_router, quote_rows, refusable, route_name, scalar, selection,
+    stack_views, template_selection, writes_router, Document, Files, Handoff, GUARD,
 };
 use crate::control_emission::optional;
 use crate::events::Template;
-use crate::{active, census::Census, plan::Plan, projection, resource};
+use crate::{census::Census, plan::Plan, projection, resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn split_drafts(
@@ -65,7 +65,7 @@ pub(super) fn split_drafts(
             let runner = plan.boot(sample).map_err(|d| d.message)?;
             selection(plan, &runner)
         };
-        let mut selected_plan = plan.selection();
+        let mut selected_plan = plan.route_selection(false);
         crate::control::admission::hand(plan, &selected_plan);
         let template_arms = if literal_build {
             selected.clone()
@@ -73,7 +73,7 @@ pub(super) fn split_drafts(
             // Preserve the delivered request template addresses.
             template_selection(plan, selected.clone())
         };
-        selected_plan.facts.route_arms = Some(template_arms);
+        selected_plan.facts.route_arms = Some(template_arms).into();
         // Continuation templates need a target for every declared route-frame marker.
         if selected_plan.nodes.iter().any(|node| {
             crate::routes::entry_frame(&selected_plan, &node)
@@ -86,17 +86,8 @@ pub(super) fn split_drafts(
             }
             return Ok(outcome);
         }
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
         let mut local = census.region_template();
-        #[cfg(test)]
-        {
-            local.publication_work = census.publication_work.clone();
-        }
         local.literal_regions = literal_build;
-        local.sdui_document = census.sdui_document;
         local.shared_region_url = shared_url.is_some();
         local.member_tables = (!literal_build).then(String::new);
         let mut page = projection::Page::default();
@@ -104,19 +95,29 @@ pub(super) fn split_drafts(
         if !local.refusals.is_empty() {
             return Err(format!("Route {name} region: {:?}", local.refusals));
         }
+        outcome.file_mask = outcome.file_mask.max(page.boot.rows.file_mask);
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
-        let helpers = page.view_helpers.definitions(false, true)?;
+        let mut helpers = page.view_helpers.definitions(&selected_plan, false, true)?;
         let row_tables = crate::markup::row::tables(&mut local);
         let tables = local.member_tables.as_deref().unwrap_or_default();
         let code = &local.region_view_code;
-        let view = format!("(()=>{{{tables}{row_tables}{helpers}{code}return ({view});}})()");
+        // A route can have arithmetic where the continuation, which defines `finite`, has none.
+        let calls = [helpers.as_str(), code.as_str(), view].map(|text| text.contains("finite("));
+        if calls.contains(&true) && !crate::resource::guarded(plan, None) {
+            helpers.push_str(include_str!("finite.js"));
+        }
+        let rules = projection::props::install_rules(&selected_plan);
+        let login = crate::control::submit::split_guard(&selected_plan);
+        let mut view = format!("{helpers}{code}return ({view});");
+        let fns = crate::expr::fns::definitions(&selected_plan, &mut view, |_| {});
+        let view = format!("(()=>{{{rules}{login}{tables}{row_tables}{fns}{view}}})()");
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }
     let mut hints = BTreeSet::new();
-    let redirects = navigation(plan, &mut hints);
+    let redirects = !native_navigation(plan, &mut hints);
     let hints = if hints.is_empty() {
         BTreeSet::new()
     } else {
@@ -130,17 +131,18 @@ pub(super) fn split_drafts(
     let factory = crate::routes::select_template(&factory, "redirect", redirects);
     let factory = crate::routes::select_template(&factory, "literal", literal_build);
     let factory: String = factory.lines().map(str::trim).collect();
-    let routed_press = active::walk(plan, codes_for(plan, true, &BTreeSet::new()))
-        .iter()
-        .any(|op| writes_router(plan, op));
+    let moves = !plan.route_guards.is_empty()
+        || plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
+            writes_router(plan, op)
+        });
     let view_for = |context: &str| {
         let factory =
             format!("let regionScope;const regionContext=()=>regionScope??={context};{factory}");
         if literal_build {
             return literal::continuation_view(&factory);
         }
-        let view = if routed_press {
-            // A routed press can reach a view that a link has not requested.
+        let view = if moves {
+            // A press or a guard can reach a view that a link has not requested.
             format!("()=>{{const local=regionViews.get(routeTop()[1]);return local?local():({full_view})();}}")
         } else {
             "()=>{const name=routeTop()[1];if(!regionViews.has(name))throw Error('Region not loaded: '+name);return regionViews.get(name)();}".into()
@@ -187,6 +189,7 @@ pub(super) fn split_drafts(
     let mut exact_rows = Vec::new();
     let prelude = cold::Prelude::default();
     let mut carries_timers = false;
+    let mut published_keys = false;
     let joined = crate::routes::joined(plan);
     for (url, file) in documents {
         let Some(document) = scripts.get(file) else {
@@ -209,13 +212,9 @@ pub(super) fn split_drafts(
             Some(draft) => draft.name.clone(),
             None => route_name(runner.as_ref().unwrap())?,
         };
-        let mut selected_plan = plan.selection();
+        let mut selected_plan = plan.route_selection(false);
         crate::control::admission::hand(plan, &selected_plan);
-        selected_plan.facts.route_arms = Some(selections[&name].clone());
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
+        selected_plan.facts.route_arms = Some(selections[&name].clone()).into();
         let dynamic_url = document.pattern_shell;
         let selected_timers;
         let timers = match &document.draft {
@@ -239,7 +238,8 @@ pub(super) fn split_drafts(
             kept()?;
             continue;
         }
-        let needs_entry = needs_router(&selected_plan, timers, &stack_views);
+        let needs_entry =
+            refusable(plan, &name) || needs_router(&selected_plan, timers, &stack_views);
         if literal_build && (dynamic_url || needs_entry) {
             return Err("The document needs the full route entry".into());
         }
@@ -303,13 +303,14 @@ pub(super) fn split_drafts(
         }
         let script = match cold {
             Some(js) if js.is_empty() && (stack_views.is_empty() || !press) => None,
-            Some(js) => Some(super::scalar_cold_script(
-                &selected_plan,
-                timers,
-                document,
-                press,
-                &js,
-            )),
+            Some(js) => {
+                let mut script =
+                    super::scalar_cold_script(&selected_plan, timers, document, press, &js);
+                let keys = "regionState.publishedKeys=true;";
+                script.code.push_if(document.stamp_keys, keys);
+                published_keys |= document.stamp_keys;
+                Some(script)
+            }
             None => Some(emit_dynamic(dynamic_url)?),
         };
         if !literal_build
@@ -407,6 +408,7 @@ pub(super) fn split_drafts(
                 covering: crate::output::covering_script_if(plan, covering),
                 keep_covering,
                 route_url: shared_url.unwrap_or_default(),
+                published_keys,
                 paths: &paths,
             },
             plan.fetches.is_empty(),
@@ -519,7 +521,7 @@ pub(super) fn split_drafts(
             let map = if let Some(url) = url_module.as_deref() {
                 let mut paths = vec![url, kernel.as_str(), template.as_str()];
                 paths.extend(press.map(|(_, module)| module));
-                local_map = cold::Map::new(cold::integrity(paths), Some(url));
+                local_map = cold::Map::new(cold::integrity(paths), Some(("regions/url", url)));
                 &local_map
             } else {
                 full_map.as_ref().unwrap()
@@ -533,6 +535,7 @@ pub(super) fn split_drafts(
                 map,
                 url_module.as_deref(),
                 press.map(|(_, module)| module),
+                census.map_in_head,
             );
             outcome.scripted.push(file);
         }

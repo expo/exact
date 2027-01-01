@@ -1,4 +1,4 @@
-//! Plan state observation: persisted-value JSON encoding, state-schema SHA-256
+//! Plan state observation: persisted-value encoding, state-schema SHA-256
 //! digests, and bounded positional-record decoding (`std`-only leaf crate).
 //!
 //! Kept outside `#![no_std]` `exact-plan` so `sha2` and `std` can never unify
@@ -6,13 +6,22 @@
 
 #![forbid(unsafe_code)]
 
-use exact_plan::{Plan, TypeKind, TypesId, Value};
+use exact_plan::{Plan, SlotsId, TypeKind, TypesId, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
-/// The most a persisted value's text may hold.
+mod persist;
+pub use persist::{check_persisted_change, check_persisted_pair};
+mod widgets;
+pub use widgets::{placed_answer, restore_choices, save_widget_value};
+
+/// The most a persisted value may hold, in bytes.
 pub const PERSIST_LIMIT: usize = 256 * 1024;
+
+/// The deepest a Contract type may nest.
+const MAX_TYPE_DEPTH: usize = 64;
 
 /// Maximum input bytes accepted by [`decode_observed`].
 pub const OBSERVED_MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -42,7 +51,7 @@ pub fn quote_json(text: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Encode a persisted value as canonical JSON text.
+/// Encode a value as canonical JSON text, a record as its fields in order.
 pub fn encode(v: &Value, out: &mut String) {
     match v {
         Value::Number(n) if n.is_nan() => out.push_str("\"NaN\""),
@@ -69,7 +78,234 @@ pub fn encode(v: &Value, out: &mut String) {
     }
 }
 
-/// Decode `text` as a persisted value of type `ty`: `None` when it does not fit.
+/// The names and types of the fields in every record that `ty` holds, as text, or `None`
+/// when it holds none. The shape supplies field names for positional saved values.
+pub fn record_shape(plan: &Plan, ty: TypesId) -> Option<String> {
+    fn write(plan: &Plan, ty: TypesId, out: &mut String) {
+        let row = plan.type_(ty);
+        match row.kind {
+            TypeKind::Record => {
+                out.push('{');
+                for id in row.fields.iter() {
+                    let field = plan.field(id);
+                    out.push_str(plan.str(field.name));
+                    out.push(':');
+                    write(plan, field.ty, out);
+                    out.push(',');
+                }
+                out.push('}');
+            }
+            TypeKind::Number => out.push('n'),
+            TypeKind::Bool => out.push('b'),
+            TypeKind::String => out.push('s'),
+            TypeKind::Option => out.push('?'),
+            _ => out.push('*'),
+        }
+        if let Some(elem) = row.elem {
+            write(plan, elem, out);
+        }
+    }
+    let mut shape = String::new();
+    write(plan, ty, &mut shape);
+    shape.contains('{').then_some(shape)
+}
+
+fn windows_shape(plan: &Plan, ty: TypesId) -> String {
+    record_shape(plan, ty).map(|s| s + "\n").unwrap_or_default()
+}
+
+/// Windows counts these bytes against the limit before adding the file digest (LLP 1271.004 D1).
+pub fn windows_bytes(plan: &Plan, ty: TypesId, value: &Value) -> Vec<u8> {
+    let mut writer = exact_plan::bytes::Writer::default();
+    writer.bytes(windows_shape(plan, ty).as_bytes());
+    value.encode(&mut writer);
+    writer.into_vec()
+}
+
+/// Read the saved binary value under the slot's current type.
+pub fn restore_windows(plan: &Plan, ty: TypesId, bytes: &[u8]) -> Option<Value> {
+    let value = if let Some(body) = bytes.strip_prefix(windows_shape(plan, ty).as_bytes()) {
+        Value::from_bytes(body).ok()?
+    } else {
+        let end = bytes.iter().position(|b| *b == b'\n')?;
+        let shape = persist::Shape::parse(std::str::from_utf8(&bytes[..end]).ok()?)?;
+        let value = Value::from_bytes(&bytes[end + 1..]).ok()?;
+        if !shape.holds(&value) || !shape.reads(plan, ty) {
+            return None;
+        }
+        shape.convert(plan, ty, &value)?
+    };
+    value.conforms(plan, ty).then_some(value)
+}
+
+/// What comes before a kept value that holds a record. A `]` ends it.
+fn shape_prefix(plan: &Plan, ty: TypesId) -> Option<String> {
+    let mut prefix = String::from("[");
+    quote_json(&record_shape(plan, ty)?, &mut prefix);
+    prefix.push(',');
+    Some(prefix)
+}
+
+fn encode_saved(plan: &Plan, ty: TypesId, value: &Value) -> String {
+    let prefix = shape_prefix(plan, ty);
+    let mut text = prefix.clone().unwrap_or_default();
+    encode(value, &mut text);
+    if prefix.is_some() {
+        text.push(']');
+    }
+    text
+}
+
+/// The text a host keeps for a persisted value of type `ty`: `None` when it is too long.
+pub fn save(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    let text = encode_saved(plan, ty, value);
+    (text.len() <= PERSIST_LIMIT).then_some(text)
+}
+
+/// What a host logs when [`save`] refuses the value of the state `name`.
+pub fn not_saved(name: &str) -> String {
+    let limit = PERSIST_LIMIT / 1024;
+    format!("Exact did not save {name}. The next start reads the last saved value. Keep its JSON within {limit} KiB.")
+}
+
+fn restore_inner(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
+    let Some(prefix) = shape_prefix(plan, ty) else {
+        return decode(plan, ty, text).filter(|value| value.conforms(plan, ty));
+    };
+    if let Some(body) = text
+        .strip_prefix(prefix.as_bytes())
+        .and_then(|t| t.strip_suffix(b"]"))
+    {
+        return decode(plan, ty, body).filter(|value| value.conforms(plan, ty));
+    }
+    let mut reader = Reader {
+        b: text,
+        at: 0,
+        observed: None,
+    };
+    if !reader.eat("[") {
+        return None;
+    }
+    let shape = persist::Shape::parse(&reader.string()?)?;
+    if !reader.eat(",") {
+        return None;
+    }
+    let value = shape.decode(&mut reader)?;
+    if !reader.eat("]") {
+        return None;
+    }
+    reader.space();
+    if reader.at != text.len() {
+        return None;
+    }
+    if !shape.holds(&value) || !shape.reads(plan, ty) {
+        return None;
+    }
+    shape
+        .convert(plan, ty, &value)
+        .filter(|value| value.conforms(plan, ty))
+}
+
+/// The value in kept text: `None` when any part of it no longer fits `ty`.
+pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
+    if text.len() > PERSIST_LIMIT {
+        return None;
+    }
+    restore_inner(plan, ty, text)
+}
+
+/// The most entries that an app saves for one widget.
+const WIDGET_ENTRIES: usize = 100;
+
+fn format_entries(plan: &Plan, ty: TypesId, value: &Value, bounded: bool) -> Option<String> {
+    let Value::List(rows) = value else {
+        return None;
+    };
+    let mut entries = Vec::new();
+    for row in rows.iter() {
+        let Value::Record(values) = row else {
+            return None;
+        };
+        let props = values.iter().position(|v| matches!(v, Value::Record(_)))?;
+        let (Value::Number(date), props) = (&values[1 - props], &values[props]) else {
+            return None;
+        };
+        if !props.conforms(plan, ty) {
+            return None;
+        }
+        let line = if bounded {
+            save(plan, ty, props)?
+        } else {
+            encode_saved(plan, ty, props)
+        };
+        entries.push((*date, line));
+    }
+    entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut text = String::new();
+    for (date, line) in &entries {
+        let _ = writeln!(text, "{date} {line}");
+    }
+    if bounded && (entries.len() > WIDGET_ENTRIES || text.len() > PERSIST_LIMIT) {
+        return None;
+    }
+    Some(text)
+}
+
+/// The values that a widget shows (LLP 1126.000 D8): a line for each entry of `value`, in the order
+/// of their dates, with the date and the props, of type `ty`, as [`save`] writes them. `None` when
+/// they are too many or too long, or a text is none that its type allows.
+pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    format_entries(plan, ty, value, true)
+}
+
+/// [`save_entries`] without its limits, for the entries that compiled app code returns inside the
+/// widget extension, which nobody saves.
+pub fn save_entries_unbounded(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    format_entries(plan, ty, value, false)
+}
+
+/// The state of a widget's plan that holds its props.
+pub fn snapshot_slot(plan: &Plan) -> Result<SlotsId, String> {
+    let mut slots = plan.slots.iter();
+    let index = slots.position(|slot| plan.str(slot.name) == "snapshot_props");
+    Ok(SlotsId(index.ok_or("the plan is no widget")? as u32))
+}
+
+/// The [`snapshot_slot`] of a widget's plan, and its value in `text`, one entry that
+/// [`save_entries`] or [`save_entries_unbounded`] wrote. Those of another version of the app can have another shape.
+pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
+    let id = snapshot_slot(plan)?;
+    let ty = plan.slot(id).ty;
+    let body = match shape_prefix(plan, ty) {
+        Some(prefix) => text
+            .strip_prefix(prefix.as_bytes())
+            .and_then(|t| t.strip_suffix(b"]")),
+        None => Some(text),
+    };
+    let value = body
+        .and_then(|body| decode(plan, ty, body))
+        .filter(|v| v.conforms(plan, ty));
+    Ok((id, value.ok_or("the saved props have another shape")?))
+}
+
+/// The value in the text that a host kept for the state `id`. `log` hears when the state cannot
+/// take it, and nothing of the text.
+pub fn restore_state(
+    plan: &Plan,
+    id: SlotsId,
+    text: &[u8],
+    log: impl FnOnce(&str),
+) -> Option<Value> {
+    let slot = plan.slot(id);
+    let value = restore(plan, slot.ty, text);
+    if value.is_none() {
+        let name = plan.str(slot.name);
+        log(&format!("Exact did not read {name}, so the state starts from its declared value. What was saved is too long or does not fit the state's type."));
+    }
+    value
+}
+
+/// Decode `text` as a value of type `ty`: `None` when it does not fit.
 pub fn decode(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
     let mut r = Reader {
         b: text,
@@ -193,7 +429,7 @@ impl<'a> Reader<'a> {
 
     fn depth_limit(&mut self) -> Option<usize> {
         let Some(observed) = &mut self.observed else {
-            return Some(2);
+            return Some(MAX_TYPE_DEPTH);
         };
         observed.remaining = observed.remaining.checked_sub(1)?;
         Some(32)
@@ -225,7 +461,8 @@ impl<'a> Reader<'a> {
                 },
                 None => self.number().map(Value::Number),
             },
-            TypeKind::String | TypeKind::Record if self.observes() => self.special(plan, ty, depth),
+            TypeKind::Record => self.special(plan, ty, depth),
+            TypeKind::String if self.observes() => self.special(plan, ty, depth),
             TypeKind::String => self.string().map(|s| Value::str(&s)),
             TypeKind::Bool if self.eat("true") => Some(Value::Bool(true)),
             TypeKind::Bool if self.eat("false") => Some(Value::Bool(false)),
@@ -375,3 +612,7 @@ mod tests {
         assert_eq!(a.len(), 64);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/native.rs"]
+mod persist_tests;

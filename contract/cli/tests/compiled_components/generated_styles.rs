@@ -5,6 +5,13 @@ use contract_lower::style_names::STYLE_NAMES;
 use exact_core_plan::native_tables::NativeTables;
 use exact_kernel_style::StyleCodec;
 
+/// A host whose presenter draws vertical paragraphs.
+static VERTICAL_TEXT: NativeTables = {
+    let mut tables = NativeTables::UIKIT_TEST;
+    tables.vertical_text = true;
+    tables
+};
+
 fn authored(property: &str) -> String {
     match property {
         "::placeholder color" => "input aria-label=\"Field\" placeholder=\"Example\" testId=id\n      ::placeholder\n        color=value".into(),
@@ -50,12 +57,15 @@ fn authored(property: &str) -> String {
         "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit" | "stroke-dasharray" |
         "stroke-dashoffset" | "fill-opacity" | "stroke-opacity" | "fill-rule" | "paint-order" =>
             format!("svg width=32 height=32\n      path d=\"M0 0 L15 15 L30 10 Z\" testId=id {property}=value"),
-        "object-fit" | "image-rendering" | "-exact-symbol-rendering" | "-exact-symbol-palette" | "-exact-symbol-value" | "-exact-symbol-effect" =>
+        "object-fit" | "image-rendering" | "-exact-symbol-rendering" | "-exact-symbol-palette" | "-exact-symbol-scale" | "-exact-symbol-color-rendering-mode" | "-exact-symbol-variable-value-mode" | "-exact-symbol-value" | "-exact-symbol-effect" =>
             format!("column\n      image \"symbol:settings\" testId=id {property}=value"),
         "scroll-timeline" | "scroll-timeline-name" | "scroll-timeline-axis" | "scroll-snap-type" =>
             format!("view overflow=\"auto\" width=32 height=32 testId=id {property}=value\n      view width=64 height=64"),
         "zoom" => "iframe \"https://fixture.example/\" testId=id zoom=value".into(),
         "-exact-glass-tint" => format!(r#"box backgroundMaterial="glass" testId=id {property}=value"#),
+        "-exact-safe-area-padding" => "column testId=id -exact-safe-area-padding=value\n      column height=10".into(),
+        "-exact-view-that-fits" =>
+            format!("view testId=id {property}=value\n      text \"Label\"\n      text \"L\""),
         "-exact-safe-area" => "view role=\"tabpanel\" testId=id -exact-safe-area=value".into(),
         "-exact-mode" => "text \"Label\" testId=id color=\"ink\" -exact-mode=value".into(),
         "vertical-align" => "text\n      image \"app:/picture.png\" testId=id vertical-align=value".into(),
@@ -112,8 +122,11 @@ fn examples(property: &str) -> Option<(&'static str, &'static str)> {
             "path('M 0 0 L 20 0 L 20 20 Z')",
         ),
         "font-stretch" => ("75%", "125%"),
+        "text-fit" => ("shrink 80%", "shrink 90%"),
         "-exact-drag-timeline" => ("--first x", "--second y"),
         "-exact-safe-area" => ("top", "bottom"),
+        "-exact-safe-area-padding" => ("20px", "2px 1px"),
+        "-exact-additional-safe-area" => ("20px", "-2px 1px"),
         "-exact-safe-area-ignore" => ("container top", "keyboard bottom"),
         "-exact-translate-velocity" => ("2 4", "4 8"),
         "mask" => ("none", "url(#mask)"),
@@ -167,13 +180,13 @@ fn portable_runner_preserves_style_refusals() {
     .unwrap();
     let error = boot(plan).err().expect("portable admission must refuse");
     for key in [
-        "value.style.transform_origin",
         "style.rotate_axis",
         "value.style.visibility",
         "value.style.user_select",
     ] {
         assert!(error.contains(key), "{key} missing from {error}");
     }
+    assert!(!error.contains("transform_origin"), "{error}");
 }
 
 #[test]
@@ -247,27 +260,36 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
                 }
             };
             if let (Outcome::Refused(id), _) | (_, Outcome::Refused(id)) = &pair {
-                last_refusal = Some((*id).into());
+                last_refusal = Some(id.clone());
             }
             if let (Outcome::Accepted(compiled), Outcome::Accepted(inline)) = &pair {
                 let settled = |plan: &exact_plan::Plan| -> Result<_, String> {
                     let plan = plan.redecode().unwrap();
-                    let runner =
-                        if matches!(property, "transform-origin" | "rotate" | "user-select") {
-                            Runner::boot_native(
-                                plan,
-                                StubData,
-                                Default::default(),
-                                "/",
-                                &NativeTables::UIKIT_TEST,
-                            )?
-                        } else {
-                            boot(plan)?
-                        };
+                    let native: Option<&'static NativeTables> = match property {
+                        "transform-origin" | "rotate" | "user-select" => {
+                            Some(&NativeTables::UIKIT_TEST)
+                        }
+                        "writing-mode" => Some(&VERTICAL_TEXT),
+                        _ => None,
+                    };
+                    let runner = match native {
+                        Some(native) => {
+                            Runner::boot_native(plan, StubData, Default::default(), "/", native)?
+                        }
+                        None => boot(plan)?,
+                    };
                     let rows = ["a", "b"]
                         .map(|id| {
                             let view = find_by_test_id(&runner, id)?;
                             let node = runner.kernel().node(view)?;
+                            if property == "-exact-additional-safe-area" {
+                                let edges = runner.snapshot().additional.get(&view)?;
+                                return Some(vec![format!("{edges:?}")]);
+                            }
+                            if property == "-exact-safe-area-padding" {
+                                let edges = runner.snapshot().safe_padding.get(&view)?;
+                                return Some(vec![format!("{edges:?}")]);
+                            }
                             if property == "-exact-mode" {
                                 return Some(vec![format!(
                                     "{:?}",
@@ -323,4 +345,76 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
         STYLE_NAMES.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A row under a state is checked by its own name.
+#[test]
+fn shared_admission_checks_a_row_of_a_state() {
+    let source = r#"component App
+  view
+    column
+      Badge(ink=1)
+      Badge(ink=0.5)
+component Badge
+  props
+    ink: number
+  view
+    button "Badge"
+      :active
+        background-color=ink
+"#;
+    let (compiled, inline) = compile_both_source(source).unwrap();
+    let Outcome::Refused(id) = inline else {
+        panic!("inline must refuse the fractional color");
+    };
+    assert!(matches!(compiled, Outcome::Refused(actual) if actual == id));
+}
+
+/// Each keyword that a component keeps in a derive styles its elements as the keyword does where
+/// the call is expanded, and a native host admits the same words.
+#[test]
+fn a_keyword_in_a_derive_keeps_the_meaning_of_the_literal() {
+    let mut shared = 0;
+    for &(property, _, ref target) in STYLE_NAMES {
+        let contract_lower::tags::AttrTarget::Styles(&[row, ..]) = target else {
+            continue;
+        };
+        for word in row.enum_names() {
+            for body in [
+                "column ROW\n      text \"x\"",
+                "text \"x\" ROW",
+                "button \"x\" ROW",
+            ] {
+                let view = body.replace("ROW", &format!("{property}=word"));
+                let source = format!("component App\n  view\n    column\n      Card()\n      Card()\ncomponent Card\n  derive word = {word:?}\n  view\n    {view}\n");
+                let name = format!("{property}={word:?} in {body}");
+                // Types refuse some rows on some elements before either form lowers.
+                let Ok(pair) = compile_both_source(&source) else {
+                    continue;
+                };
+                let (Outcome::Accepted(framed), Outcome::Accepted(inline)) = &pair else {
+                    let (Outcome::Refused(framed), Outcome::Refused(inline)) = &pair else {
+                        panic!("{name}: only one form compiles");
+                    };
+                    assert_eq!(framed, inline, "{name}");
+                    continue;
+                };
+                shared += usize::from(!framed.component_defs.is_empty());
+                let [ours, theirs] = [framed, inline].map(|plan| {
+                    let host = exact_core_plan::AdmissionHost::UIKit;
+                    let admitted = exact_core_link::DYNAMIC.admit_on(host, plan, |_, _| {});
+                    let glyphs = exact_core_plan::needs_tier2_text(plan);
+                    (
+                        admitted.map(|a| a.missing.into_keys().collect::<Vec<_>>()),
+                        glyphs,
+                    )
+                });
+                assert_eq!(ours, theirs, "{name}");
+                let [framed, inline] = [framed, inline]
+                    .map(|plan| Some(snap_tree(&boot(plan.redecode().unwrap()).ok()?)));
+                assert_eq!(framed, inline, "{name}");
+            }
+        }
+    }
+    assert!(shared > 100, "{shared}");
 }

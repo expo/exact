@@ -4,23 +4,12 @@
 extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
+use exact_layout::no_std_prelude::{self, *};
+pub mod anchor;
 mod bands;
 mod button;
 mod button_scope;
-pub use button_scope::check_button_contents;
+pub use button_scope::{check_button_contents, CheckedButton};
 
 // CSS Box Alignment 3 §9.1: flex and grid containers contribute their first
 // baseline to the surrounding flow when one is available.
@@ -47,13 +36,17 @@ pub use margin_trim::BlockMarginTrim;
 mod overflow_seed;
 #[cfg(all(test, debug_assertions))]
 mod place_seed;
+mod plain_text;
 mod position;
 pub mod positioned;
 mod resume;
 mod shaper;
 mod simple_inline;
+#[cfg(all(test, debug_assertions))]
+mod work_seed;
 
-pub use button::{button_fits, configure_button_content, ButtonFrame};
+use button::button_fits;
+pub use button::configure_button_content;
 pub use clamp::{ClampFrame, ClampSizes};
 use exact_layout::*;
 pub use flow::requests_alignment;
@@ -169,33 +162,14 @@ pub fn block_factory_without_inline(
     Ok(Box::new(BlockFrame::without_inline(kind)))
 }
 
-/// Block flow for a tree that supplies all its text through measured leaves.
+/// Block flow for a tree that supplies all its text through measured leaves, with block and
+/// static-position alignment.
 pub fn block_factory_with_measured_leaves(
     _: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    Ok(Box::new(MeasuredBlockFrame::new(kind)))
-}
-
-/// Block flow for measured leaves with block and static-position alignment.
-pub fn block_factory_with_measured_leaves_and_alignment(
-    _: NodeKey,
-    kind: &QuestionKind,
-) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     let mut frame = MeasuredBlockFrame::new(kind);
     frame.justify = Some(&flow::ALIGNMENT);
-    Ok(Box::new(frame))
-}
-
-/// Block flow for measured leaves that always exports out-of-flow children to the caller
-/// (used by multi-column wrappers that widen the container box before positioning children).
-pub fn block_factory_with_measured_leaves_and_alignment_exporting_oof(
-    _: NodeKey,
-    kind: &QuestionKind,
-) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    let mut frame = MeasuredBlockFrame::new(kind);
-    frame.justify = Some(&flow::ALIGNMENT);
-    frame.export_all_oof = true;
     Ok(Box::new(frame))
 }
 
@@ -226,7 +200,7 @@ pub(crate) enum QuestionTag {
     #[default]
     Layout,
     Measure,
-    Intrinsic,
+    Intrinsic(HeightKnown),
 }
 
 #[derive(Default)]
@@ -279,16 +253,15 @@ pub(crate) struct BlockExtras {
     pub(crate) owned_exclusions: Option<ExclusionSpaceId>,
     pub(crate) dirty_exclusions: bool,
     pub(crate) rects: Vec<ExclusionRect>,
-    pub(crate) indexed_edges: usize,
-    /// The exclusions indexed by block interval, for independent boxes (built lazily).
-    pub(crate) exclusion_bands: bands::Bands,
+    float_index: Option<Box<bands::FloatIndex>>,
+    /// The top of the float that starts the earliest band a box or line has read.
+    bands_from: Option<U>,
     pub(crate) pending_oof: VecDeque<OutOfFlow>,
     pub(crate) exported: Vec<OutOfFlow>,
     pub(crate) position: Option<Box<PositionedBox>>,
     pub(crate) bubbles: VecDeque<Bubble>,
     pub(crate) float_bottom: U,
     pub(crate) float_top: Option<U>,
-    pub(crate) band_top: [Option<U>; 2],
     pub(crate) adjoining_floats: u8,
     pub(crate) clear_bottom: [Option<U>; 2],
     pub(crate) alignment: content_alignment::Alignment,
@@ -298,13 +271,31 @@ pub(crate) struct BlockExtras {
 }
 
 impl BlockExtras {
+    /// Indexes a few more floats. Returns whether any are left.
+    fn index_floats(&mut self) -> bool {
+        let index = self.float_index.get_or_insert_default();
+        let end = (index.len + 16).min(self.rects.len());
+        for i in index.len..end {
+            index.append(&self.rects[..=i]);
+        }
+        end < self.rects.len()
+    }
+    // A query above the retained bands restarts at the last float top
+    // strictly above it. Floats starting at the query share the new band.
+    fn query_bands(&mut self, y: U) {
+        if self.bands_from.is_some_and(|top| top <= y)
+            || self.clear_bottom.iter().all(|&b| b <= Some(y))
+        {
+            return;
+        }
+        let earlier = self.rects.partition_point(|e| e.rect.y < y);
+        self.bands_from = Some(self.rects[..earlier].last().map_or(U::MIN, |e| e.rect.y));
+        self.dirty_exclusions = true;
+    }
     fn record_edges(&mut self, e: ExclusionRect, origin: U) {
         let top = e.rect.y - origin;
         let side = usize::from(e.side != FloatSide::Left);
         self.float_top = self.float_top.max(Some(top));
-        if e.rect.width > Z {
-            self.band_top[side] = self.band_top[side].max(Some(top));
-        }
         self.clear_bottom[side] = self.clear_bottom[side].max(Some(e.rect.y + e.rect.height));
     }
     fn add_float(&mut self, e: ExclusionRect, origin: U) {
@@ -373,9 +364,7 @@ pub(crate) struct MeasuredBlockFrame {
     overflow: LayoutRect,
     #[cfg(debug_assertions)]
     unused_overflow_folds: u32,
-    pub(crate) measured: bool,
     pub(crate) independent: bool,
-    export_all_oof: bool,
     /// Records translated by content alignment, counted where each moves.
     #[cfg(debug_assertions)]
     aligned_records: u32,
@@ -475,11 +464,12 @@ impl MeasuredBlockFrame {
     fn new(kind: &QuestionKind) -> Self {
         let mut frame = Self::default();
         (frame.kind, frame.space) = match kind {
-            QuestionKind::Intrinsic(i) => (QuestionTag::Intrinsic, i.constraint_space()),
+            QuestionKind::Intrinsic(i) => {
+                (QuestionTag::Intrinsic(i.height_known), i.constraint_space())
+            }
             QuestionKind::Layout(s) => (QuestionTag::Layout, *s),
             QuestionKind::Measure(s) => (QuestionTag::Measure, *s),
         };
-        frame.measured = true;
         frame
     }
     /// The part of the place rule this development frame's paragraphs leave
@@ -506,7 +496,15 @@ impl MeasuredBlockFrame {
         }
     }
     fn intrinsic(&self) -> bool {
-        matches!(self.kind, QuestionTag::Intrinsic)
+        matches!(self.kind, QuestionTag::Intrinsic(_))
+    }
+    fn height_known(&self, ctx: &StepContext<'_>) -> HeightKnown {
+        match self.kind {
+            QuestionTag::Intrinsic(known) if known != HeightKnown::First => {
+                known.inside(ctx.tree.style(ctx.node), ctx.tree.calc_table())
+            }
+            _ => HeightKnown::First,
+        }
     }
     fn origin(&self) -> LayoutPoint {
         self.space.bfc_offset.unwrap_or_default()
@@ -545,16 +543,20 @@ impl MeasuredBlockFrame {
     fn border_box_size(&self, writing: Writing) -> LayoutSize {
         physical_size(writing, [self.metrics.used(0, self.width), self.height])
     }
+    /// The width that percentages inside resolve against. While the content is measured
+    /// for the minimum of a width from the ratio, that width is not known.
+    fn inline_basis(&self) -> Option<U> {
+        self.metrics
+            .inner(0)
+            .filter(|_| !(self.intrinsic() && self.metrics.grows[0]))
+    }
     fn child_percent_basis(&self) -> [Option<U>; 2] {
         [
-            self.metrics.inner(0),
+            self.inline_basis(),
             if self.column_content() {
                 self.space.percent_basis[1]
             } else {
-                self.space
-                    .block_measurement_target()
-                    .map(|target| (target - self.metrics.edges[1]).max(Z))
-                    .or_else(|| self.metrics.inner(1).filter(|_| self.metrics.definite[1]))
+                self.metrics.child_block_basis(&self.space)
             },
         ]
     }
@@ -574,21 +576,45 @@ impl MeasuredBlockFrame {
             basis[0].map_or(self.space.available[0], Available::Definite),
             basis[1].map_or(Available::MaxContent, Available::Definite),
         ];
+        let calc = ctx.tree.calc_table();
+        basis[1] = self.metrics.cell_basis(parent, child, basis[1], calc);
+        if self.intrinsic() && !orthogonal && basis[1].is_none() {
+            basis[1] = self.metrics.cell_height(parent, calc);
+        }
         if orthogonal {
-            // CSS Writing Modes §7.3.1. Only calculations needing a definite
-            // inline basis use the fallback. Auto sizing still fits content.
-            if let (None, Available::Definite(limit)) = (basis[1], self.space.available[1]) {
-                let cap = self.metrics.clamp(1, U::MAX) - self.metrics.edges[1];
-                basis[1] = Some(limit.min(cap));
+            // CSS Writing Modes 4 §7.3.1. A definite height is the room for the lines, else the
+            // smallest of the block's own height, its maximum and the page's height. The first two
+            // hold also while its content is measured without them. Browsers take no percentage here.
+            if basis[1].is_none() {
+                let mut space = self.space;
+                space.percent_basis = [None; 2];
+                let edges = self.metrics.edges[1];
+                let own = space.border_size(parent, 1, parent.size[1], edges, calc);
+                let cell = || Some(self.metrics.cell_height(parent, calc)? + edges);
+                let own = own.ok().flatten().or_else(cell);
+                let mut room = (writing.mode.is_vertical())
+                    .then(|| ctx.tree.page_height(ctx.node))
+                    .flatten();
+                if let Ok([min, max]) = space.border_limits(parent, 1, edges, calc) {
+                    let max = own.map_or(max, |own| own.min(max));
+                    if max != U::MAX {
+                        let limit = (max.max(min) - edges).max(Z);
+                        room = Some(room.map_or(limit, |room| room.min(limit)));
+                    }
+                }
+                if let Some(room) = room {
+                    available[1] = Available::Definite(room);
+                    basis[1] = Some(room);
+                }
+            }
+            if let (Available::Definite(room), Ok(m)) =
+                (available[1], block_margins(child, basis[0], calc))
+            {
+                let m = logical::LogicalMargins::from_physical(parent.writing, m);
+                available[1] = Available::Definite((room - m.block_start - m.block_end).max(Z));
             }
             basis.swap(0, 1);
             available.swap(0, 1);
-        } else if solver(child) == Solver::Block
-            && self.space.needs_orthogonal_fallback(ctx.tree.deps(n))
-        {
-            // Parallel blocks pass the root offer through independently of
-            // the local percentage basis, even through fixed-height ancestors.
-            available[1] = self.space.available[1];
         }
         let mut space = ConstraintSpace {
             available,
@@ -606,7 +632,7 @@ impl MeasuredBlockFrame {
             && parent.writing.mode == WritingMode::HorizontalTb
             && parent.display == Display::Block
             && parent.position == Position::Static
-            && parent.size[1] == LengthValue::Auto
+            && parent.size[1].is_auto()
             && basis[1].is_none()
         {
             space.percent_basis[1] = self.space.percent_basis[1];
@@ -614,7 +640,9 @@ impl MeasuredBlockFrame {
         space
     }
     fn ask_box(&self, ctx: &StepContext<'_>, node: NodeKey, space: ConstraintSpace) -> FrameStep {
-        let kind = if space.leading_margin_only || matches!(self.kind, QuestionTag::Measure) {
+        // The layout after a measurement asks a child the same, so a container is laid out now.
+        let measures = matches!(self.kind, QuestionTag::Measure);
+        let kind = if space.leading_margin_only || measures && ctx.tree.children(node).is_empty() {
             QuestionKind::Measure(space)
         } else {
             QuestionKind::Layout(space)
@@ -635,23 +663,40 @@ impl MeasuredBlockFrame {
                 kind: QuestionKind::Measure(space),
             });
         }
-        Self::intrinsic_question(ctx, node, &space)
+        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx), false)
     }
+    /// `fits`: the answer is for the box's own width and not for that of a box around it.
     fn intrinsic_question(
         ctx: &StepContext<'_>,
         node: NodeKey,
         space: &ConstraintSpace,
+        height_known: HeightKnown,
+        fits: bool,
     ) -> FrameStep {
-        FrameStep::Ask(Question {
+        FrameStep::Ask(Self::width_question(ctx, node, space, height_known, fits))
+    }
+    fn width_question(
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        space: &ConstraintSpace,
+        height_known: HeightKnown,
+        fits: bool,
+    ) -> Question {
+        let mut hints = ctx.tree.hints(node);
+        if space.ignore_own_bounds[0] {
+            hints.let_go();
+        }
+        Question {
             node,
             solver: solver(ctx.tree.style(node)),
             kind: QuestionKind::Intrinsic(IntrinsicInput {
                 percent_basis: space
-                    .normalize_for(ctx.tree.deps(node), ctx.tree.hints(node))
+                    .normalize_for(ctx.tree.deps(node), hints)
                     .percent_basis,
-                ..space.intrinsic_input(ctx.tree.epoch(node))
+                fits_nested_table: fits && ctx.tree.style(node).part == Some(BoxPart::NestedTable),
+                ..space.intrinsic_input(ctx.tree.epoch(node), height_known)
             }),
-        })
+        }
     }
     #[cold]
     #[inline(never)]
@@ -663,6 +708,7 @@ impl MeasuredBlockFrame {
                 }
                 ex.owned_exclusions = ctx.arena.intern_exclusions(ExclusionSpace {
                     rects: ex.rects.clone().into(),
+                    bands_from: ex.bands_from,
                 });
                 ex.dirty_exclusions = false;
             }
@@ -703,11 +749,7 @@ impl MeasuredBlockFrame {
         if let Some(scroll) = self.scroll_content_mut() {
             let port = owner.scrollport(size);
             let axes = owner.writing.reversed_physical_axes();
-            if positioned(style) {
-                scroll.include_positioned(r, offset, child.size, port, axes);
-            } else {
-                scroll.include_in_flow(r, offset, port, axes);
-            }
+            scroll.include_reachable(r, offset, port, axes);
         } else if has_scrollable_area(r) {
             self.include_overflow(r, offset);
         }
@@ -774,6 +816,11 @@ impl MeasuredBlockFrame {
             self.phase = Phase::Publish;
             return FrameStep::Continue;
         }
+        if let (true, Some(width)) = (self.intrinsic(), s.contained_width()) {
+            self.intrinsics = MinMaxSizes::fixed(width);
+            self.phase = Phase::Publish;
+            return FrameStep::Continue;
+        }
         self.separate = ctx.tree.parent(ctx.node).is_none()
             || self.space.new_formatting_context
             || column_content
@@ -786,7 +833,9 @@ impl MeasuredBlockFrame {
                 let sides = self.space.adjoining_floats;
                 let ex = self.extras();
                 ex.adjoining_floats = sides;
-                let rects = ctx.arena.exclusions(id).rects.into_vec();
+                let inherited = ctx.arena.exclusions(id);
+                ex.bands_from = inherited.bands_from;
+                let rects = inherited.rects.into_vec();
                 for &rect in &rects {
                     ex.record_edges(rect, origin.y);
                 }
@@ -800,8 +849,9 @@ impl MeasuredBlockFrame {
         if self.adjoins {
             self.pending = self.leading;
         }
+        let resumes = self.extras.as_deref().is_some_and(|e| e.resume.is_some());
         if !column_content {
-            if s.is_scroll_container() {
+            if s.is_scroll_container() && !resumes {
                 if self.scroll_content().is_some() {
                     self.height = self.metrics.used(1, Z);
                     self.has_content = true;
@@ -821,16 +871,19 @@ impl MeasuredBlockFrame {
             && !column_content
             && children_len > 0
             && (resume::container(&self.metrics, s, &self.space, self.separate)
-                || resume::scroll_container(ctx, &self.metrics, s, &self.space));
+                || resume::scroll_container(ctx.tree, ctx.node, &self.metrics, s, &self.space));
         #[cfg(debug_assertions)]
         let can_independent = can_independent && self.omitted.is_none();
-        if self.extras.as_deref().is_some_and(|e| e.resume.is_some()) {
+        if resumes {
             if can_independent {
                 self.independent = true;
                 self.phase = Phase::Resume;
                 return FrameStep::Continue;
             }
-            self.extras().resume = None;
+            let ex = self.extras();
+            ex.resume = None;
+            let scrolls = !column_content && s.is_scroll_container();
+            ex.scroll_content = scrolls.then(ScrollContent::default);
         }
         self.independent = can_independent;
         self.children = ChildList::with_hint(children_len);
@@ -848,42 +901,49 @@ impl MeasuredBlockFrame {
             && matches!(self.kind, QuestionTag::Measure)
             && matches!(self.space.available[0], Available::Definite(_))
             && self.space.exclusions.is_none()
-            && s.size[0] == LengthValue::Auto
+            && s.size[0].is_auto()
             && self.space.fixed[0].is_none()
+            && self.metrics.width_without_content().is_some()
             && s.aspect_ratio.is_none()
         {
             let mut max = self.space.clone();
             max.available[0] = Available::MaxContent;
             self.phase = Phase::MaxMeasure;
             return self.ask_box(ctx, ctx.node, max);
-        } else if !self.intrinsic() && (self.metrics.size[0].is_none() || self.metrics.grows[0]) {
-            let has_kw = s.uses_intrinsic_keyword(0);
-            let deferred_edges = self.metrics.grows[0]
-                && self.space.orthogonal_flow
-                && self.space.padding_basis().is_none();
+        } else if !self.intrinsic() && self.metrics.width_without_content().is_none() {
             self.phase = Phase::NaturalWidth;
-            return FrameStep::Ask(Question {
-                node: ctx.node,
-                solver: Solver::Block,
-                kind: QuestionKind::Intrinsic(IntrinsicInput {
-                    // A ratio must see the same fitted height when measuring
-                    // its content minimum as when laying out the box.
-                    definite_block: if self.metrics.grows[0] && self.space.stretch_fit[1].is_some()
-                    {
-                        self.metrics.size[1]
-                    } else {
-                        self.space.fixed[1].map(|p| p.0)
-                    },
-                    ignore_preferred_inline_size: self.space.ignore_own_size[0] || has_kw,
-                    ignore_inline_bounds: self.space.ignore_own_bounds[0]
-                        || has_kw
-                        || deferred_edges
-                        || self.space.stretch_fit[0].is_some(),
-                    ..self.space.intrinsic_input(ctx.tree.epoch(ctx.node))
-                }),
-            });
+            return Self::natural_width_question(ctx, ctx.node, &self.space, &self.metrics);
         }
         FrameStep::Continue
+    }
+    fn natural_width_question(
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        space: &ConstraintSpace,
+        metrics: &Metrics,
+    ) -> FrameStep {
+        let has_kw = ctx.tree.style(node).uses_intrinsic_keyword(0);
+        let deferred_edges =
+            metrics.grows[0] && space.orthogonal_flow && space.padding_basis().is_none();
+        FrameStep::Ask(Question {
+            node,
+            solver: Solver::Block,
+            kind: QuestionKind::Intrinsic(IntrinsicInput {
+                // A ratio must see the same fitted height when measuring
+                // its content minimum as when laying out the box.
+                definite_block: if metrics.grows[0] && space.stretch_fit[1].is_some() {
+                    metrics.size[1]
+                } else {
+                    space.fixed[1].map(|p| p.0)
+                },
+                ignore_preferred_inline_size: space.ignore_own_size[0] || has_kw,
+                ignore_inline_bounds: space.ignore_own_bounds[0]
+                    || has_kw
+                    || deferred_edges
+                    || space.stretch_fit[0].is_some(),
+                ..space.intrinsic_input(ctx.tree.epoch(node), HeightKnown::First)
+            }),
+        })
     }
     fn set_natural_width(
         &mut self,
@@ -907,12 +967,6 @@ impl MeasuredBlockFrame {
             && !self.adjoins
         {
             end = end.add_unit(sum(self.pending));
-            let writing = ctx.tree.style(ctx.node).writing;
-            let padding_end = logical::physical_axis_sides(writing, self.metrics.padding)[1][1];
-            let has_pending = self.pending != MarginStrut::default();
-            if let Some(scroll) = self.scroll_content_mut().filter(|_| has_pending) {
-                scroll.include_block_flow_end(end.add_unit(padding_end));
-            }
         }
         if self.separate {
             if let Some(ex) = self.extras.as_deref() {
@@ -925,7 +979,7 @@ impl MeasuredBlockFrame {
         let free = LayoutSum::ZERO
             .add_unit(self.height)
             .sub_unit(self.metrics.edges[1])
-            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit())
+            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit().max(Z))
             .saturate_to_unit();
         if self
             .extras
@@ -1084,13 +1138,14 @@ impl MeasuredBlockFrame {
                 self.complete_flow(ctx);
                 return FrameStep::Continue;
             }
-            FlowChild::Advanced => return FrameStep::Continue,
+            // A bookmark finds children by index, and `display: contents` has no placement of its own.
+            FlowChild::Advanced => {
+                self.independent = false;
+                return FrameStep::Continue;
+            }
             FlowChild::Text(_) => unreachable!(),
         };
         let s = ctx.tree.style(n);
-        if !self.walk().is_empty() {
-            self.independent = false;
-        }
         self.bump();
         if s.display == Display::None {
             self.independent = false;
@@ -1241,7 +1296,7 @@ impl MeasuredBlockFrame {
             }
             Phase::AlignContent => {
                 let mut alignment = core::mem::take(&mut self.extras().alignment);
-                if alignment.step(self) {
+                if alignment.step(self, ctx) {
                     self.after_flow(ctx);
                 }
                 self.extras().alignment = alignment;
@@ -1319,7 +1374,6 @@ impl SolverFrame for MeasuredBlockFrame {
         let mut fresh = Self::new(kind);
         fresh.justify = self.justify;
         fresh.quirks_percentage_heights = self.quirks_percentage_heights;
-        fresh.export_all_oof = self.export_all_oof;
         fresh.shape_bands = self.shape_bands;
         fresh.inline = self.inline;
         fresh.follows = self.follows;
@@ -1401,7 +1455,7 @@ impl MeasuredBlockFrame {
             #[cfg(debug_assertions)]
             {
                 budget.layout_work.scroll_rectangles +=
-                    self.scroll_content().map_or(0, |s| s.visits()) - scroll_before;
+                    (self.scroll_content().map_or(0, |s| s.visits())).saturating_sub(scroll_before);
                 budget.layout_work.scroll_rectangles +=
                     core::mem::take(&mut self.unused_overflow_folds);
                 budget.layout_work.aligned_block_records += self.aligned_records - aligned_before;

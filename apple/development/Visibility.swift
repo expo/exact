@@ -24,7 +24,7 @@ private func covers(_ layer: CALayer, _ point: CGPoint, _ window: UIWindow, _ wo
   }
   return CGFloat(alpha) * CGFloat(layer.opacity) > 250
 }
-private func inBoundsClipCutout<T: CALayer>(_: T, _: CGPoint) -> Bool { false }
+private func inBoundsClipCutout<T: UIView>(_: T, _: CGPoint) -> Bool { false }
 // Native clipping and the window's hit test share one visible centre for reads and input.
 func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
   guard let window = view.window else { return nil }
@@ -46,7 +46,7 @@ func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
     if let mask = layer.mask as? CAShapeLayer, let path = mask.path {
       let p = window.layer.convert(centre, to: mask)
       if !path.contains(p, using: mask.fillRule == .evenOdd ? .evenOdd : .winding) { return nil }
-    } else if inBoundsClipCutout(layer, window.convert(centre, to: v)) {
+    } else if inBoundsClipCutout(v, window.convert(centre, to: v)) {
       return nil
     }
   }
@@ -83,7 +83,7 @@ extension SessionView {
     argument("--host-seed") != "unmasks-captured-field" && capturesPrivately(field)
   }
   func capturesPrivately(_ field: ObservedEditor) -> Bool {
-    #if FIELD
+    #if FIELD && DEVELOPMENT
       let id = UInt32(clamping: field.tag)
       if views[id] === field && privateFieldCaptures.contains(id) { return true }
     #endif
@@ -96,6 +96,16 @@ func platformTexts(_ root: UIView, _ host: SessionView, work: VisibilityWork? = 
     if root is SceneVectorView {
       return root.isAccessibilityElement && visibleCentre(root, work: work) != nil
         ? [root.accessibilityLabel ?? ""].filter { !$0.isEmpty } : []
+    }
+  #endif
+  #if UNIFORM
+    // The renderer draws the lines of such a view, and what a button without a title of its own says.
+    let untitled = (root as? UIButton).map {
+      $0.configuration?.title == nil && $0.currentTitle == nil
+    }
+    if root is GlyphTextView || untitled == true {
+      return visibleCentre(root, work: work) == nil
+        ? [] : [root.accessibilityLabel ?? ""].filter { !$0.isEmpty }
     }
   #endif
   if root is UILabel {

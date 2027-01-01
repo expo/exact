@@ -9,7 +9,7 @@ export async function open(canvas, options = {}) {
   const scaled = checkScale(options.maxPixelRatio === undefined ? Infinity : options.maxPixelRatio, options.renderScale === undefined ? 1 : options.renderScale);
   const url = new URL('./worker.mjs', import.meta.url).href, early = document.querySelector('script[data-worker]');
   let worker = early?.worker; if (early) { early.end?.(); delete early.worker; }
-  if (worker?.url !== url) { worker?.terminate(); worker = new Worker(url, { type: 'module' }); }
+  if (worker?.url !== url) { worker?.terminate(); worker = (EMBED && options.startWorker?.(url)) || new Worker(url, { type: 'module' }); }
   const pending = new Map(), held = new Set(), contacts = new Map(), abort = new AbortController();
   const buttons = BRIDGE && new Set();
   const sends = BRIDGE && new Map();
@@ -95,7 +95,14 @@ export async function open(canvas, options = {}) {
   PAGE_KEYS_SETUP
   /* PAGE_KEYS */
   const postInput = (kind, e) => request('input', { kind, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(failure);
-  const cancel = (id, e) => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }, e); };
+  // A multi-touch page sends each pointer in the slot it keeps, by `ContactSlot`'s names.
+  const SLOTS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth', 'Eleventh', 'Twelfth', 'Thirteenth', 'Fourteenth', 'Fifteenth', 'Sixteenth'], slots = [];
+  const contact = (id, pointer, phase) => {
+    const held = slots.indexOf(phase === 'Down' ? null : id), slot = held < 0 ? slots.length : held;
+    slots[slot] = ['Up', 'Cancel'].includes(phase) ? null : id;
+    return { name: 'Contact', 0: { name: SLOTS[slot] }, 1: { ...pointer, phase: { name: phase } } };
+  };
+  const cancel = (id, e) => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput(MULTI_TOUCH ? contact(id, pointer, 'Cancel') : { name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }, e); };
   const release = e => { for (const id of contacts.keys()) cancel(id, e); for (const action of new Set(BRIDGE ? [...held].map(code => keys[code]).concat([...buttons]) : [...held].map(code => keys[code]))) postInput({ name: 'Released', 0: action }, e); held.clear(); BRIDGE && buttons.clear(); };
   listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keydown', event => {
     if (BRIDGE && outside(event)) return;
@@ -111,7 +118,9 @@ export async function open(canvas, options = {}) {
   if (BRIDGE) listen(options.keyTarget ?? canvas, 'focusout', event => { if (!(options.keyTarget ?? canvas).contains(event.relatedTarget)) release(event); }); else listen(canvas, 'blur', release); listen(window, 'blur', release);
   listen(canvas, 'lostpointercapture', e => cancel(e.pointerId, e));
   for (const [event, phase] of [['pointerdown', 'Down'], ['pointermove', 'Move'], ['pointerup', 'Up'], ['pointercancel', 'Cancel']]) listen(canvas, event, e => {
-    if (contacts.size && !contacts.has(e.pointerId)) return;
+    if (MULTI_TOUCH ? phase !== 'Down' && !contacts.has(e.pointerId) : contacts.size && !contacts.has(e.pointerId)) return;
+    if (MULTI_TOUCH && (phase === 'Down' || (phase === 'Cancel' && ![e.clientX, e.clientY].every(Number.isFinite)))) cancel(e.pointerId, e); // A held pointer's second down means its end was lost.
+    if (MULTI_TOUCH && phase === 'Down' && contacts.size >= SLOTS.length) return report(`a contact beyond ${SLOTS.length} is ignored; fix: lift another first`);
     if (event === 'pointerdown') { canvas.focus(); canvas.setPointerCapture(e.pointerId); }
     if (['Up', 'Cancel'].includes(phase) && !contacts.has(e.pointerId)) return;
     const box = canvas.getBoundingClientRect();
@@ -119,14 +128,15 @@ export async function open(canvas, options = {}) {
       view_size: [Math.round(box.width * 64), Math.round(box.height * 64)], view: 0, phase: { name: phase }, ray: null };
     if (phase === 'Down' || (phase === 'Move' && contacts.has(e.pointerId))) contacts.set(e.pointerId, pointer);
     if (['Up', 'Cancel'].includes(phase)) contacts.delete(e.pointerId);
-    postInput({ name: 'Pointer', 0: pointer }, e);
+    postInput(MULTI_TOUCH ? contact(e.pointerId, pointer, phase) : { name: 'Pointer', 0: pointer }, e);
   });
   /* PAGE_KEYS_END */
   const size = (s = scaled) => { const box = canvas.getBoundingClientRect(); return { width: box.width, height: box.height, ratio: Math.min(devicePixelRatio, s.max) * s.factor }; };
   const { onError: _, ...workerOptions } = options;
   delete workerOptions.maxPixelRatio; delete workerOptions.renderScale;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
-  if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
+  else if (EMBED) delete workerOptions.onMessage;
+  if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; delete workerOptions.startWorker; }
   workerOptions.origin = performance.timeOrigin;
   /* PAGE_STORE_OPTIONS */
   const starting = new Promise(start => { facts = size(); const offscreen = canvas.transferControlToOffscreen(); start(request('start', { canvas: offscreen, facts, options: workerOptions }, [offscreen])); });
@@ -180,6 +190,7 @@ export async function open(canvas, options = {}) {
     const changed = down ? !buttons.has(name) && buttons.add(name) : buttons.delete(name);
     return !changed || [...held].some(c => keys[c] === name) ? Promise.resolve() : request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() });
   });
+  const turns = GLB && new Map(); // The latest GLB of each place.
   const game = {
     ...(BRIDGE ? {
       press: name => action(name, true), release: name => action(name, false),
@@ -203,6 +214,22 @@ export async function open(canvas, options = {}) {
         sends.set(id, size);
         return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { releaseSend(id); throw error; });
       },
+    } : {}),
+    ...(MODELS ? {
+      async loadModel(place, upload) {
+        if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass a place and the bytes of a model');
+        const file = new Uint8Array(upload.buffer ?? upload, upload.byteOffset, upload.byteLength).slice();
+        const send = bytes => request('loadModel', { place, bytes }, [bytes]);
+        if (GLB) turns.get(place)?.abort();
+        // Only a GLB waits, so other requests keep the order of their calls.
+        if (GLB && String.fromCharCode(...file.subarray(0, 8)) !== 'EXASBND1') {
+          const turn = new AbortController();
+          turns.set(place, turn);
+          return import('./convert.mjs').then(m => m.convert(file.buffer, turn.signal, abort.signal, send, EMBED && options.startWorker));
+        }
+        return send(file.buffer);
+      },
+      unloadModel: async place => { if (GLB) turns.get(place)?.abort(); return request('unloadModel', { place }); },
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),
     ...(FRAME_RATE ? { onFrame(listener) {

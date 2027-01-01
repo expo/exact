@@ -10,10 +10,11 @@ impl Gpu {
         &'a self,
         w: &'a mut Writer,
         view: u32,
-        i: usize,
+        slot: &'a Slot,
         now: usize,
         variant: Option<usize>,
     ) -> Emit<'a> {
+        let i = slot.registered.owner as usize;
         let made = &self.made[i];
         let pipelines = variant
             .and_then(|table| self.variant(i)?.tables[table].as_deref())
@@ -21,6 +22,7 @@ impl Gpu {
         Emit {
             w,
             made,
+            geometry: &slot.registered.geometry,
             pipelines,
             producer: i,
             zero_base: &self.zero_base,
@@ -39,6 +41,7 @@ impl Gpu {
 pub(crate) struct Emit<'a> {
     w: &'a mut Writer,
     made: &'a Made,
+    geometry: &'a [records::Geometry],
     producer: usize,
     zero_base: &'a zero_base::ZeroBase,
     now: usize,
@@ -66,6 +69,11 @@ impl Emit<'_> {
             own = (extra.pick)(extra, self.view);
         }
         if !self.bound.0 {
+            // Each fresh Emit binds its own state, including after a blended sort.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(starts) = &mut self.w.starts {
+                starts.push((self.w.commands.len(), self.producer));
+            }
             self.w.push(Command::SetBindGroup(0, core[self.now]));
             self.w.push(Command::SetBindGroup(PRODUCER_GROUP, own));
         }
@@ -86,9 +94,14 @@ impl Emit<'_> {
             }
         }
         if geometry != u32::MAX && self.bound.2 != Some(geometry) {
-            let ((vertices, size), indices) = self.made.geometry[geometry as usize];
-            self.w.push(Command::SetVertexBuffer(0, vertices, 0, size));
-            if let Some((indices, format, size)) = indices {
+            let mesh = &self.geometry[geometry as usize];
+            self.w.push(Command::SetVertexBuffer(
+                0,
+                mesh.vertex.unwrap().0,
+                0,
+                mesh.vertices.byte_len(),
+            ));
+            if let Some((indices, format, size)) = mesh.index {
                 self.w
                     .push(Command::SetIndexBuffer(indices, format, 0, size));
             }

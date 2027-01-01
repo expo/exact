@@ -2,52 +2,74 @@
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
 use crate::components::{
-    component_inputs, component_reads, reads_resource, ContextKey, SiteContexts,
+    component_inputs, reads_outer, reads_own_resource, router_read, ContextKey, SiteContexts,
 };
-use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
-use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
-#[cfg(test)]
+use crate::components_admit_sites::{
+    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
+    propagate_dimension_props, prune_elements, reads_rows, Selection, SiteFilter, UseContexts,
+    ID_REFS,
+};
+use crate::components_costs::detail;
+use crate::components_empty;
+use crate::components_frames::{
+    action_prop_params, is_scroller, plain_scroller, Signatures, SVG_INNER_TAGS,
+};
+use crate::components_inputs::{
+    derive_depth, expanded_input_refusals, shared_inputs, text_menu_needs_caller,
+};
+use crate::components_slots::{holds_page, one_place, one_scroller, Scrolled};
+use crate::labelled_by::untyped;
+use contract_syntax::{inline::calls, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::mem::discriminant;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// Ancestors under which a use stays inline: each sets a flag a body's lowering reads
-/// (`svg_depth`, `row_depth`, `in_dl_group`, a paragraph or a `select` parent).
+#[path = "components_ids.rs"]
+mod ids;
+#[path = "components_sites.rs"]
+mod sites;
+pub(crate) use ids::names_elsewhere;
+use ids::needs_expanded_ids;
+use sites::{site_step, SiteStep};
+
+/// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
-/// pure-display bodies; `LLP 1243.002` D4).
-const BAD_TAGS: &[&str] = &[
-    "canvas", "dialog", "dl", "g", "ol", "option", "p", "select", "svg", "table", "text", "time",
-    "tr", "ul",
-];
+/// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
+/// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
+/// A `text` or a `p` has a context of its own ([`ContextKey::in_text`]).
+const BAD_TAGS: &[&str] = &["dl", "g", "label", "option", "select", "svg", "time"];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
-/// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
+/// a paragraph, which [`ContextKey::in_text`] tells, or for a `select`, table, row or SVG
+/// parent, none of which is [`PLAIN`].
 /// Self-contained `<svg>` subtrees manage `svg_depth` internally and are admitted when
 /// rooted at `svg` (`LLP 1243.002` D4).
 const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
 ];
-/// A use can share a body under these parents. Section containers lower to
-/// a `view` whose semantic tag leaves child lowering unchanged.
+/// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
+/// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
+/// `list` that [`reads_rows`] is excepted, and a `scroll` counts if it is a [`plain_scroller`].
 const PLAIN: &[&str] = &[
-    "view", "column", "row", "button", "main", "header", "section", "nav", "article", "aside",
-    "footer",
+    "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
+    "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
-/// whether it is a paragraph, which no use under a [`PLAIN`] container is in.
-const ROOTS: &[&str] = &["view", "column", "row", "text", "svg", "progress"];
+/// whether it is a paragraph, which [`ContextKey::in_text`] tells.
+const ROOTS: &[&str] = &["view", "column", "row", "text", "image", "svg", "progress"];
 /// Attributes whose lowering reads an ancestor, a sibling or the document root.
 const PLACED_ATTRS: &[&str] = &[
     "-exact-menu-keys",
     "-exact-menu-remove",
+    "aria-actions",
+    "aria-details",
     "contextTarget",
     "delete",
     "historyswipe",
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "role",
     "surface",
     "swipeLeading",
@@ -61,7 +83,7 @@ const DERIVE_DEPTH: usize = 64 - crate::sharing::MAX_SHARED_DEPTH - 1;
 
 /// Whether an attribute's lowering reads its place, or binds an event.
 fn placed(a: &Attr) -> bool {
-    PLACED_ATTRS.contains(&a.name.as_str())
+    crate::style_names::contains!(PLACED_ATTRS, a.name.as_str())
         || a.name.starts_with("navigation")
         || contract_analyze::is_handler(&a.name, &a.value)
 }
@@ -82,7 +104,7 @@ fn display_only(c: &Component, classes: bool) -> bool {
     let in_svg = root_tag == "svg";
     Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
-            BODY_TAGS.contains(&tag.as_str())
+            crate::style_names::contains!(BODY_TAGS, tag.as_str())
                 && (in_svg || !SVG_INNER_TAGS.contains(&tag.as_str()))
                 && (!in_svg || tag == "svg" || SVG_INNER_TAGS.contains(&tag.as_str()))
                 && attrs.iter().all(|a| {
@@ -110,308 +132,6 @@ fn display_only(c: &Component, classes: bool) -> bool {
     })
 }
 
-/// Each candidate's style attribute: its component, its rows, and whether it is a shorthand,
-/// whose only admission check is a colour chosen by the system's scheme.
-type StyleRows<'a> =
-    BTreeMap<contract_syntax::Span, (&'a str, &'static [exact_kernel_style::StyleId], bool)>;
-
-/// The design's family tokens, folded only when a shared component's font needs them.
-type FamilyTokens<'f> = dyn Fn() -> &'f BTreeMap<String, Vec<String>> + 'f;
-
-#[derive(Default)]
-struct SharedInputs<'a> {
-    styles: StyleRows<'a>,
-    tint_props: BTreeSet<&'a str>,
-    hidden_prop: bool,
-}
-
-fn shared_inputs<'a>(
-    c: &'a Component,
-    types: &contract_types::ComponentTypes,
-    file: &contract_syntax::File,
-    family_tokens: &FamilyTokens<'_>,
-    keep_ids: bool,
-) -> Option<SharedInputs<'a>> {
-    use crate::{
-        tags::{self, AttrTarget},
-        values::{self, PropSyntax},
-    };
-    use contract_types::Ty;
-    let mut inputs = SharedInputs::default();
-    let props: BTreeMap<_, _> = component_inputs(c)
-        .zip(&types.props)
-        .map(|(p, ty)| (p.name.as_str(), ty))
-        .collect();
-    let derives: BTreeMap<_, _> = c
-        .derives
-        .iter()
-        .map(|d| (d.name.as_str(), &d.expr))
-        .collect();
-
-    for node in Node::walk(&c.view) {
-        let Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        } = node
-        else {
-            continue;
-        };
-        let reads_input = |value: &Expr| value.walk().any(|e| matches!(e, Expr::Ident(..)));
-        if positional.first().is_some_and(|value| {
-            tags::tag(tag)
-                .and_then(|tag| tag.positional)
-                .is_some_and(|prop| match values::prop_syntax(tag, prop) {
-                    PropSyntax::Value => false,
-                    PropSyntax::Symbol => !crate::components_frames::is_non_literal_symbol_expr(
-                        value, &props, &derives,
-                    ),
-                    _ => true,
-                })
-                && reads_input(value)
-        }) {
-            return None;
-        }
-        for a in attrs {
-            // The web publisher counts literal targets after substituting the caller's props.
-            // A shared declaration would hide repeated IDs from that check.
-            if keep_ids && a.name == "id" {
-                return None;
-            }
-            if matches!(
-                a.value,
-                Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..)
-            ) {
-                continue;
-            }
-            let name = if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
-                if crate::states::literal_rows(state) && reads_input(&a.value) {
-                    return None;
-                }
-                row
-            } else {
-                &a.name
-            };
-            if tags::requires_authored_value(name) && reads_input(&a.value) {
-                return None;
-            }
-            let Some(target) = tags::attr(name) else {
-                continue;
-            };
-            let operands = || style_results(&a.value).flat_map(Expr::walk);
-            match target {
-                AttrTarget::Prop(prop) | AttrTarget::InvertedBoolProp(prop) => {
-                    let syntax = values::prop_syntax(name, prop);
-                    if syntax == PropSyntax::Value
-                        || !operands().any(|e| matches!(e, Expr::Ident(..)))
-                    {
-                        continue;
-                    }
-                    match syntax {
-                        PropSyntax::AriaBool => {}
-                        PropSyntax::AriaWords(_, words) if values::aria_takes_bool(words) => {}
-                        _ => return None,
-                    }
-                    // A constant derive can inline to a string that needs checking or rewriting.
-                    let reads = style_prop_reads(&a.value, &derives)?;
-                    if reads.is_empty()
-                        || !reads
-                            .iter()
-                            .all(|id| matches!(props.get(id), Some(Ty::Bool)))
-                    {
-                        return None;
-                    }
-                    // Label extraction skips a literal aria-hidden=true after substitution.
-                    if name == "aria-hidden" && matches!(a.value, Expr::Ident(..)) {
-                        inputs.hidden_prop = true;
-                    }
-                    continue;
-                }
-                AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand => {}
-                _ => continue,
-            }
-            let syntax = values::style_syntax(&target);
-            if (syntax != values::StyleSyntax::Value || !props.is_empty())
-                && operands().any(|e| matches!(e, Expr::Ident(..)))
-            {
-                let read = style_prop_reads(&a.value, &derives)?;
-                if syntax != values::StyleSyntax::Value
-                    && !(syntax == values::StyleSyntax::Sides
-                        && crate::components_frames::is_numeric_only_sides_expr(
-                            &a.value, &props, &read,
-                        ))
-                {
-                    return None;
-                }
-                if read
-                    .iter()
-                    .filter_map(|name| props.get(name))
-                    .any(|ty| **ty != Ty::Number)
-                {
-                    if let AttrTarget::Styles(rows) = target {
-                        if let Some(prop) = crate::components_svg_tint::direct_svg_tint_prop(
-                            tag, a, rows, &props, &derives,
-                        ) {
-                            inputs.tint_props.insert(prop);
-                        } else {
-                            return None;
-                        }
-                    } else {
-                        return None;
-                    }
-                }
-            }
-            if let AttrTarget::Styles(rows) = target {
-                // Inline lowering resolves the element's family, including a class's
-                // family, before validating literal weights and styles.
-                use exact_kernel_style::StyleId;
-                if !file.fonts.is_empty()
-                    && rows
-                        .iter()
-                        .any(|row| matches!(row, StyleId::FontWeight | StyleId::FontStyle))
-                    && bundled_family(file, family_tokens(), attrs)
-                {
-                    return None;
-                }
-                inputs.styles.insert(a.span, (&c.name, rows, false));
-            }
-            // Inline lowering checks each part of a shorthand chosen by a branch; a branch on
-            // the system's scheme is refused there as it is for a longhand colour.
-            if let (AttrTarget::Shorthand, Expr::Ternary(..)) = (target, &a.value) {
-                let rows = crate::shorthands::rows(name);
-                if values::scheme_colours(rows) {
-                    inputs.styles.insert(a.span, (&c.name, rows, true));
-                }
-            }
-        }
-    }
-    if inputs.hidden_prop && crate::a11y_merge::needs_pass(&c.view) {
-        return None;
-    }
-    if !inputs.tint_props.is_empty()
-        && !crate::components_svg_tint::is_self_contained_svg_component(c)
-    {
-        return None;
-    }
-    Some(inputs)
-}
-
-/// Group expansions by their literals and names. Only equal expressions
-/// share a check, even when different patterns fall in the same bucket.
-fn style_bucket(value: &Expr) -> u64 {
-    let mut hash = DefaultHasher::new();
-    for e in value.walk() {
-        discriminant(e).hash(&mut hash);
-        match e {
-            Expr::Number(n, _) => n.to_bits().hash(&mut hash),
-            Expr::Bool(b, _) => b.hash(&mut hash),
-            Expr::Str(s, _) | Expr::Ident(s, _) | Expr::Call(s, ..) | Expr::Member(_, s, _) => {
-                s.hash(&mut hash)
-            }
-            Expr::Binary(op, ..) => discriminant(op).hash(&mut hash),
-            Expr::Unary(op, ..) => discriminant(op).hash(&mut hash),
-            _ => {}
-        }
-    }
-    hash.finish()
-}
-
-fn expanded_style_refusals<'a>(
-    file: &'a contract_syntax::File,
-    types: &contract_types::Types,
-    expanded: &contract_syntax::Expanded,
-    candidates: &StyleRows<'a>,
-    folding: impl FnOnce() -> Option<&'a exact_forma::Folding>,
-    #[cfg(test)] work: &mut AdmissionWork,
-) -> BTreeSet<&'a str> {
-    let mut refused = BTreeSet::new();
-    if candidates.is_empty() {
-        return refused;
-    }
-    #[cfg(test)]
-    {
-        work.walks += 1;
-    }
-    // Lowering declares these with the design, after admission: bind this file's own
-    // profiles, axes and tokens, never what an earlier compile on this thread left.
-    let _profiles = exact_kernel_style::style::profiled::declarations(
-        file.color_profiles.iter().filter_map(|p| {
-            let descriptor = |name: &str| {
-                p.attrs
-                    .iter()
-                    .find_map(|a| match (&a.value, a.name == name) {
-                        (Expr::Str(value, _), true) if !value.is_empty() => Some(value.as_str()),
-                        _ => None,
-                    })
-            };
-            let intent = descriptor("rendering-intent").unwrap_or("relative-colorimetric");
-            Some((p.name.as_str(), descriptor("src")?, intent))
-        }),
-    );
-    let mut cx = crate::cx::LowerCx::default();
-    crate::theme::bind_axes(&mut cx, file);
-    let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
-    let root = &expanded.root;
-    let scope = types.component_scope(root, &types.components[0]);
-    // Numeric props expand directly to literals in large repeated views.
-    // Keep just their bits beside the authored attribute's span.
-    let mut numbers = HashSet::new();
-    let mut expressions: HashMap<(Span, u64), Vec<Expr>> = HashMap::new();
-    for node in Node::walk(&root.view) {
-        #[cfg(test)]
-        {
-            work.nodes += 1;
-        }
-        let Node::Element { attrs, .. } = node else {
-            continue;
-        };
-        for a in attrs {
-            let Some(&(name, rows, shorthand)) = candidates.get(&a.span) else {
-                continue;
-            };
-            if refused.contains(name) {
-                continue;
-            }
-            if let Expr::Number(n, _) = a.value {
-                if !numbers.insert((a.span, n.to_bits())) {
-                    continue;
-                }
-            } else {
-                let mut value = a.value.clone();
-                value.visit_spans(&mut |span| *span = Span::default());
-                let seen = expressions
-                    .entry((a.span, style_bucket(&value)))
-                    .or_default();
-                #[cfg(test)]
-                {
-                    work.style_probes += seen.len();
-                }
-                if seen.contains(&value) {
-                    continue;
-                }
-                seen.push(value);
-            }
-            #[cfg(test)]
-            {
-                work.style_checks += 1;
-            }
-            let fails = if shorthand {
-                crate::values::scheme_colour(a, rows).is_err()
-            } else {
-                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
-                    .unwrap_or(contract_types::Ty::Unknown);
-                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
-                    .is_err()
-            };
-            if fails {
-                refused.insert(name);
-            }
-        }
-    }
-    refused
-}
-
 #[cfg(test)]
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(crate) struct AdmissionWork {
@@ -425,66 +145,35 @@ pub(crate) struct AdmissionWork {
     pub(crate) style_probes: usize,
 }
 
-/// The deepest chain of unsettled derive reads a use of `c` starts, a prop read one more.
-fn derive_depth(c: &Component) -> usize {
-    if c.derives.is_empty() {
-        return 1;
-    }
-    let index: BTreeMap<_, _> = (c.derives.iter().enumerate())
-        .map(|(i, d)| (d.name.as_str(), i))
-        .collect();
-    let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
-    let mut depth = vec![0usize; c.derives.len()];
-    for i in component_reads(c).1 {
-        let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
-        while let Some(e) = operands.pop() {
-            if let Expr::Ident(n, _) | Expr::Call(n, _, _) = e {
-                match index.get(n.as_str()) {
-                    Some(&d) if d != i => most = most.max(depth[d]),
-                    _ if props.contains(n.as_str()) => most = most.max(1),
-                    _ => {}
-                }
-            }
-            operands.extend(e.operands());
-        }
-        depth[i] = most + 1;
-    }
-    depth.into_iter().max().unwrap_or(0).max(1)
-}
-
-/// Whether an element's `class=` or own attributes set `name` to literal `value`.
-fn attr_is_literal(
-    attrs: &[Attr],
-    styles: &BTreeMap<&str, &[Attr]>,
-    name: &str,
-    expected: &str,
-) -> bool {
-    if let Some(a) = attrs.iter().rev().find(|a| a.name == name) {
-        return matches!(&a.value, Expr::Str(s, _) if s == expected);
-    }
-    let Some(Expr::Ident(class_name, _)) =
-        attrs.iter().find(|a| a.name == "class").map(|a| &a.value)
-    else {
-        return false;
-    };
-    styles
-        .get(class_name.as_str())
-        .and_then(|rows| rows.iter().rev().find(|a| a.name == name))
-        .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == expected))
-}
-
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
-/// nearest element is a [`PLAIN`] container with no tainting ancestor and the
+/// nearest element is a [`PLAIN`] container or a paragraph with no tainting ancestor and the
 /// caller supplies suitable SVG tints and action bindings.
+#[allow(clippy::too_many_arguments)]
 fn use_contexts<'a>(
-    caller: &'a Component,
+    file: &contract_syntax::File,
+    (caller, types): (&'a Component, &contract_types::ComponentTypes),
+    instances: &[contract_syntax::Instance],
+    use_parents: &[u32],
+    chains: &mut contract_syntax::inline::CallChainInterner,
+    task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
-    allow_with_style: bool,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
-    untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
-) -> BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&'static str>)>> {
-    let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
-    let mut out = BTreeMap::<&'a str, Vec<(Span, Option<ContextKey>, Option<&'static str>)>>::new();
+    dimension_props: &crate::components_svg_tint::StyleProps,
+    caller_mode: Option<&dyn Fn(&str) -> bool>,
+    optional_paint_props: &BTreeMap<
+        String,
+        BTreeMap<String, BTreeSet<exact_kernel_style::StyleId>>,
+    >,
+    empty_guard_props: &BTreeMap<String, BTreeSet<String>>,
+    fns: &BTreeMap<&str, &contract_syntax::FnDecl>,
+    untyped_actions: &BTreeMap<&str, Signatures<'_>>,
+    boxed: &dyn Fn(&str) -> bool,
+    around: &Around<'_>,
+    strict: bool,
+    root_plain: bool,
+    scrollers: &BTreeSet<&str>,
+) -> UseContexts<'a> {
+    let mut out = UseContexts::new();
     // A press may supply a MouseEvent even with no explicit arguments.
     // Check each binding after expansion resolves injects and captures.
     let actions = std::cell::OnceCell::new();
@@ -495,40 +184,111 @@ fn use_contexts<'a>(
         let index = actions.get_or_init(|| {
             crate::root_names::first(caller.actions.iter().map(|a| a.name.as_str()))
         });
-        props.iter().all(|prop| {
+        let takes = |target: &str| {
+            if let Some(&i) = index.get(target) {
+                return Some(caller.actions[i].params.len());
+            }
+            // A shared body can pass on an action that it was given.
+            let mut inputs = component_inputs(caller).zip(&types.props);
+            let (_, ty) = inputs.find(|(p, _)| p.name == target)?;
+            let found = untyped_actions.get(caller.name.as_str());
+            let found = found.and_then(|found| found.get(target)).map(Vec::as_slice);
+            Some(found.or(action_prop_params(ty))?.len())
+        };
+        props.iter().all(|(prop, params)| {
             args.iter()
                 .find(|a| a.name == *prop)
                 .and_then(|a| crate::components_frames::split_action_arg(&a.value))
-                .is_some_and(|(target, bound)| {
-                    index
-                        .get(target)
-                        .is_some_and(|&i| caller.actions[i].params.len() == bound.len())
-                })
+                .is_some_and(|(target, bound)| takes(target) == Some(bound.len() + params.len()))
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor)
-    let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false))
+    let start = Place {
+        plain: root_plain,
+        ..Place::default()
+    };
+    let mut stack: Vec<(&Node, Place, Vec<&str>)> = caller
+        .view
+        .iter()
+        .rev()
+        .map(|n| (n, start, Vec::new()))
         .collect();
-    while let Some((n, plain, pop, merged, bad)) = stack.pop() {
-        let (plain, pop, merged, bad) = match n {
+    let mut use_idx = 0usize;
+    while let Some((n, mut at, shadowed)) = stack.pop() {
+        match n {
             Node::Use {
                 name,
                 args,
                 children,
                 span,
             } => {
+                let chain = use_parents.get(use_idx).map_or(
+                    contract_syntax::inline::CallChainInterner::ROOT,
+                    |&parent| chains.intern_instance(instances, parent),
+                );
+                use_idx += 1;
                 let tint_ok =
-                    crate::components_svg_tint::use_tint_proved(name, args, svg_tint_props);
+                    crate::components_svg_tint::use_tint_proved(file, name, args, svg_tint_props);
+                let dim_ok = crate::components_svg_tint::use_dimension_proved(
+                    file,
+                    name,
+                    args,
+                    dimension_props,
+                    caller,
+                    &shadowed,
+                    fns,
+                );
+                let opt_paint_ok = crate::components_svg_tint::use_optional_paint_proved(
+                    file,
+                    name,
+                    args,
+                    optional_paint_props,
+                    caller,
+                    &shadowed,
+                    fns,
+                );
+                let guard_ok = empty_guard_props.get(name).is_none_or(|props| {
+                    // Every call that keeps this caller's own body passes these empty.
+                    let own = empty_guard_props.get(&caller.name);
+                    components_empty::passes(file, name, args, props, |from| {
+                        contract_syntax::inline::visible_prop(caller, from, &shadowed).is_some()
+                            && own.is_some_and(|own| own.contains(from))
+                    })
+                });
+                let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
+                    || at.header && around.readouts.contains(name.as_str())
+                    || at.scroller && scrollers.contains(name.as_str())
+                    || at.windowed && around.scrolled.has_window(name)
+                    || (at.in_text || at.windowed) && around.pictures.contains(name.as_str());
+                let sized_scroll = strict
+                    && around.scrolled.in_sized_box(name)
+                    && around.children_may_scroll(children);
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
-                } else if !tint_ok {
+                } else if !tint_ok || !dim_ok || !opt_paint_ok {
                     (None, Some("unproved_tint"))
-                } else if plain && !bad {
+                } else if at.pinned && caller_mode.is_some_and(|reads| reads(name)) {
+                    (None, Some("caller_mode"))
+                } else if !guard_ok {
+                    (None, Some("open-guard"))
+                } else if holds_page(children) {
+                    (None, Some("page_scroll"))
+                } else if around.scrolled.reads_children(name, children) {
+                    (None, Some("scroller_reads_children"))
+                } else if sized_scroll {
+                    (None, Some("sized_children_scroll"))
+                } else if (at.plain || at.in_text)
+                    && !at.bad
+                    && !reads_place
+                    && !(at.boxed && boxed(name))
+                    && (!at.cell || task_frames.contains_key(name))
+                {
                     (
                         Some(ContextKey {
-                            popover_child: pop,
-                            a11y_merged: merged,
+                            popover_child: at.popover,
+                            a11y_merged: at.merged,
+                            style: 0,
+                            in_text: at.in_text,
+                            sectioned: around.scrolled.sectioned(name, children),
                         }),
                         None,
                     )
@@ -537,52 +297,253 @@ fn use_contexts<'a>(
                 };
                 out.entry(name.as_str())
                     .or_default()
-                    .push((*span, context, bad_kind));
-                // Also inspect uses inside slot fill children.
-                if !children.is_empty() {
-                    stack.extend(children.iter().rev().map(|c| (c, plain, pop, merged, bad)));
+                    .push((*span, chain, context, bad_kind));
+                at.bad |= around.scrolled.in_list(name);
+                if around.scrolled.in_window(name) {
+                    (at.plain, at.windowed) = (false, true);
                 }
-                continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, bad || !allow_with_style),
+            Node::WithStyle { .. } => at.bad |= strict,
+            Node::Element { children, .. } if children.is_empty() => continue,
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
-                let bad_list =
+                let styled_list =
                     tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
-                let a11y_merge = attrs
-                    .iter()
-                    .any(|a| a.name == "a11y-merge" && matches!(a.value, Expr::Bool(true, _)));
-                let bad_a11y_merge = attrs
-                    .iter()
-                    .any(|a| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(..)));
-                (
-                    PLAIN.contains(&tag.as_str()) && !bad_button,
-                    contract_syntax::inline::is_popover(attrs),
-                    merged || a11y_merge,
-                    bad || BAD_TAGS.contains(&tag.as_str())
-                        || bad_button
-                        || bad_list
-                        || bad_a11y_merge
-                        || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
-                )
+                let windowed = crate::collection::is_virtual_list(tag, attrs);
+                let virtual_cell = styled_list && windowed;
+                let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
+                let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
+                let dialog = tag == "dialog";
+                at.plain = !bad_button
+                    && !reads_rows(tag, attrs)
+                    && (PLAIN.contains(&tag.as_str()) || tag == "scroll" && plain_scroller(attrs));
+                at.popover = contract_syntax::inline::is_popover(attrs);
+                at.merged |= merges
+                    .clone()
+                    .any(|a| matches!(a.value, Expr::Bool(true, _)));
+                at.in_text = around.runs && crate::tags::paragraph(tag);
+                at.bad |= strict
+                    && crate::components_frames::sets_inherited_style(tag, attrs, styles)
+                    || BAD_TAGS.contains(&tag.as_str())
+                    || bad_button
+                    || (styled_list && !virtual_cell)
+                    || bad_a11y_merge
+                    || attrs.iter().any(|a| {
+                        a.name == "role"
+                            && match &a.value {
+                                Expr::Str(role, _) => role == "alertdialog",
+                                _ => dialog,
+                            }
+                    });
+                at.cell |= virtual_cell;
+                at.windowed |= windowed;
+                at.boxed |= crate::buttons::boxes_buttons(n);
+                at.header |= tag == "header";
+                at.dialog |= dialog;
+                if caller_mode.is_some() && !at.pinned {
+                    let pin = |a: &Attr| a.name == "-exact-mode";
+                    at.pinned = attrs.iter().any(pin)
+                        || attrs.iter().any(|a| a.name == "class")
+                            && crate::class::classed(attrs, &file.styles).iter().any(pin);
+                }
+                at.scroller |=
+                    !around.scrollers.is_empty() && places_scroller(n, styles, &around.grouped);
             }
-            _ => (plain, pop, merged, bad),
-        };
-        for kids in n.child_lists().into_iter().rev() {
-            stack.extend(kids.iter().rev().map(|c| (c, plain, pop, merged, bad)));
+            _ => {}
+        }
+        // This also visits the calls in the children of a call.
+        for (kids, binds) in n.scoped_child_lists().into_iter().rev() {
+            let next_shadowed = if binds.is_empty() {
+                shadowed.clone()
+            } else {
+                let mut s = shadowed.clone();
+                s.extend(binds.iter());
+                s
+            };
+            stack.extend(kids.iter().rev().map(|c| (c, at, next_shadowed.clone())));
         }
     }
     out
 }
 
+/// What the elements around a node say about a call there.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// The nearest element is a [`PLAIN`] container.
+    plain: bool,
+    /// The nearest element is a popover.
+    popover: bool,
+    /// Inside `a11y-merge`.
+    merged: bool,
+    /// The nearest element is a paragraph that can hold a shared call among its runs.
+    in_text: bool,
+    /// Inside an element that every shared body would have to know.
+    bad: bool,
+    /// Inside a virtualized list with the platform's rows.
+    cell: bool,
+    windowed: bool,
+    /// Where a button is a box.
+    boxed: bool,
+    dialog: bool,
+    header: bool,
+    pinned: bool,
+    /// Where an element around it changes how a scroller lowers.
+    scroller: bool,
+}
+
+/// The components that read more of their place than the others, also through a component that
+/// they call.
+struct Around<'a> {
+    /// Those with an `id` that an element elsewhere may name, or that name one. The web finds
+    /// the element for a constant reference in the reference's own tree.
+    tied: BTreeSet<&'a str>,
+    /// Where the browser finds each `id` once the page is mounted, only a component that names an
+    /// `id` elsewhere is tied to a dialog. Each has the props that end this when they are `""`.
+    mounted: Option<BTreeMap<&'a str, Option<BTreeSet<String>>>>,
+    /// Those with a `list` or a `scroll`.
+    scrollers: BTreeSet<&'a str>,
+    /// Those with an `id`.
+    ids: BTreeSet<&'a str>,
+    /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
+    /// that the plan has directly in their paragraph.
+    runs: bool,
+    /// Those with a `scroll` (directly or through a callee), for `sized-children` call checks.
+    scroll_holders: BTreeSet<&'a str>,
+    scrolled: Scrolled<'a>,
+    grouped: BTreeSet<&'a str>,
+    /// The native header counts a status readout as a bar item.
+    readouts: BTreeSet<&'a str>,
+    /// Those that can put an `image` where their call stands. In a paragraph the plan takes only a
+    /// `text` from a shared body. A host finds the pictures to fetch ahead of a windowed list only
+    /// as nodes of the row itself.
+    pictures: BTreeSet<&'a str>,
+}
+
+/// Supply the same bare callback signatures to preview stubs and compiled components.
+pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
+    let file = checked.file;
+    let types = checked.types;
+    let signatures = crate::components_frames::bare_signatures(
+        file,
+        &types,
+        &checked.expanded,
+        &Around::new(file, false, None).tied,
+    );
+    let known = signatures
+        .into_iter()
+        .filter_map(|(name, props)| Some((name, props?)))
+        .collect();
+    crate::components_frames::with_signatures(file, &types, None, &known).unwrap_or(types)
+}
+
+impl<'a> Around<'a> {
+    fn new(file: &'a File, runs: bool, web: Option<bool>) -> Self {
+        let components = &file.components;
+        let naming: BTreeSet<_> = (components.iter())
+            .filter(|c| !names_elsewhere(c).is_empty())
+            .map(|c| c.name.as_str())
+            .collect();
+        let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
+        let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
+        let has_scroll = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "scroll");
+        Self {
+            mounted: web.unwrap_or(false).then(|| {
+                let naming = holding(components, |c| naming.contains(c.name.as_str()));
+                components_empty::names_nothing(file, naming)
+            }),
+            tied: holding(components, |c| {
+                naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
+            }),
+            scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+            scrolled: Scrolled::new(file, web.is_none()),
+            grouped: holding(components, crate::components_frames::grouped_sections),
+            readouts: holding(components, crate::components_frames::has_status),
+            pictures: crate::components_frames::image_roots(components),
+            ids: holding(components, ids),
+            runs,
+            scroll_holders: holding(components, |c| Node::walk(&c.view).any(has_scroll)),
+        }
+    }
+
+    /// Whether a call's `children` can contain a `scroll` whose height bound depends on
+    /// call-sized boxes inside the callee.
+    fn children_may_scroll(&self, children: &[Node]) -> bool {
+        Node::walk(children).any(|n| match n {
+            Node::Element { tag, .. } => tag == "scroll",
+            Node::Use { name, .. } => self.scroll_holders.contains(name.as_str()),
+            _ => false,
+        })
+    }
+
+    /// Whether the component `name`, or the `children` of its call, can name an element of the
+    /// dialog around the call or have one that the dialog names.
+    fn reads_dialog(&self, file: &File, name: &str, args: &[Attr], children: &[Node]) -> bool {
+        let tied = |name: &str, args: &[Attr]| match &self.mounted {
+            None => self.tied.contains(name),
+            Some(naming) => naming.get(name).is_some_and(|props| {
+                !(props.as_ref())
+                    .is_some_and(|p| components_empty::passes(file, name, args, p, |_| false))
+            }),
+        };
+        let places = |a: &Attr| match &self.mounted {
+            None => a.name == "id" || ID_REFS.contains(&a.name.as_str()),
+            Some(_) => {
+                ID_REFS.contains(&a.name.as_str())
+                    && !matches!(untyped(&a.value), Expr::Str(s, _) if s.is_empty())
+            }
+        };
+        tied(name, args)
+            || Node::walk(children).any(|n| {
+                attrs_of(n).any(places)
+                    || matches!(n, Node::Use { name, args, .. } if tied(name, args))
+            })
+    }
+}
+
 pub(crate) struct Prepared {
+    keep: BTreeSet<String>,
+    empty_guard_props: BTreeMap<String, BTreeSet<String>>,
+    filter: Option<SiteFilter>,
+    // Publication may first drop whole components, then filter individual calls.
+    initial: Option<Box<(BTreeSet<String>, Selection)>>,
+    unfiltered: Option<Box<Selection>>,
     pub(crate) types: Option<contract_types::Types>,
     pub(crate) expanded: contract_syntax::Expanded,
     pub(crate) called: Vec<Component>,
     pub(crate) defs: BTreeMap<(String, ContextKey), ()>,
     pub(crate) site_contexts: SiteContexts,
     pub(crate) a11y_templates: BTreeMap<String, Option<Expr>>,
+    pub(crate) keyed: BTreeSet<String>,
+}
+
+fn has_constant_arm(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some())
+    })
+}
+
+pub(crate) fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> bool {
+    called
+        .iter()
+        .skip(1)
+        .any(|c| keep.contains(&c.name) && has_constant_arm(c))
+}
+
+impl Prepared {
+    /// Whether the compile of the page without its constant arms can keep this ([`keeps`]).
+    pub(crate) fn keeps(&self) -> bool {
+        keeps(&self.expanded)
+    }
+
+    pub(crate) fn nodes(&self) -> usize {
+        Node::walk(&self.expanded.root.view).count()
+    }
+
+    /// A shared body reads a parameter where the full expansion saw a literal.
+    pub(crate) fn has_constant_condition(&self) -> bool {
+        has_constant_arm(&self.expanded.root) || shared_constant(&self.called, &self.keep)
+    }
 }
 
 /// Select pure display components with two or more uses reachable from the entry,
@@ -602,38 +563,15 @@ pub(crate) fn prepare(
         capture_callers,
         false,
         None,
+        &mut BTreeSet::new(),
+        &Default::default(),
+        None,
         work,
     )
 }
 
-fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::Expanded) -> bool {
-    // Scan the expanded view only for commands with a literal target.
-    let duplicates = std::cell::LazyCell::new(|| {
-        let mut seen = HashSet::new();
-        let mut repeated = HashSet::new();
-        for node in Node::walk(&expanded.root.view) {
-            let Node::Element { attrs, .. } = node else {
-                continue;
-            };
-            for a in attrs {
-                if let ("id", Expr::Str(id, _)) = (a.name.as_str(), &a.value) {
-                    if !seen.insert(id) {
-                        repeated.insert(id);
-                    }
-                }
-            }
-        }
-        repeated
-    });
-    file.components.iter().flat_map(|c| &c.actions).any(|a| {
-        contract_syntax::inline::any_command(&a.body, &|name, args| {
-            matches!(name, "focus" | "selectText" | "scrollIntoView")
-                && matches!(args.first(), Some(Expr::Str(id, _))
-                    if !expanded.unexpanded.is_empty() || duplicates.contains(id))
-        })
-    })
-}
-
+/// The components in `apart` expand. When only that can give the page's types, admission adds those
+/// that draw `children` at more than one place and returns `None`.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -641,13 +579,15 @@ pub(crate) fn prepare_with_expanded_tier(
     capture_callers: bool,
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
+    apart: &mut BTreeSet<String>,
+    options: &crate::LowerOptions,
+    mut previous: Option<Prepared>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
-    let anchored = |c: &Component| {
-        Node::walk(&c.view).any(|n| {
-            matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
-        })
-    };
+    // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
+    // a native look of its caller.
+    let strict = !allow_frames || !file.vnext().is_some_and(|v| v.keep_keyed_calls);
+    let anchored = |c: &Component| crate::tags::has_context_target(&c.view);
     if file.components.len() <= 1 || file.components.iter().any(anchored) {
         if let Some(cs) = census.as_deref_mut() {
             cs.reject_all_unset("has-context-target");
@@ -655,17 +595,45 @@ pub(crate) fn prepare_with_expanded_tier(
         return None;
     }
     let mut use_counts = BTreeMap::<&str, usize>::new();
-    for instance in expanded.instances.iter().skip(1) {
-        *use_counts.entry(&instance.component).or_default() += 1;
+    for (at, instance) in expanded.instances.iter().enumerate().skip(1) {
+        *use_counts.entry(&instance.component).or_default() += expanded.times(at);
     }
-    if allow_frames {
-        for (name, count) in crate::components_frames::reachable_component_use_counts(file) {
+    let keyed = if allow_frames {
+        let (counts, targets) = crate::components_frames::reachable_component_uses(file);
+        for (name, count) in counts {
             let entry = use_counts.entry(name).or_default();
             *entry = (*entry).max(count);
         }
+        targets
+    } else {
+        BTreeSet::new()
+    };
+    let single_use = |name: &str| {
+        allow_frames
+            && (keyed.contains(name)
+                || expanded.task_frames.contains_key(name)
+                || expanded.unexpanded.contains(name))
+    };
+    let keeps_task = |c: &Component| {
+        let mut kept = expanded.framed_tasks.iter();
+        kept.any(|task| c.tasks.iter().any(|t| t.span == task.span))
+    };
+    let mut inline_edits = HashSet::new();
+    for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
+        let component = &expanded.instances[instance as usize].component;
+        let large = || !single_use(component) && !calls::fits_once(action);
+        if instance != 0 && (calls::joins_record_edits(action) || large()) {
+            inline_edits.insert(component);
+        }
     }
     let keep_ids = needs_expanded_ids(file, expanded);
-    let classes = !file.styles.iter().any(|s| s.attrs.iter().any(placed));
+    // The classes that give a button the native look, or `None` when some class is placed.
+    let native = file
+        .styles
+        .iter()
+        .filter(|s| strict && s.attrs.iter().any(crate::components_frames::native_look));
+    let native: BTreeSet<&str> = native.map(|s| s.name.as_str()).collect();
+    let classes = (!file.styles.iter().any(|s| s.attrs.iter().any(placed))).then_some(&native);
     let style_map: BTreeMap<&str, &[Attr]> = file
         .styles
         .iter()
@@ -698,21 +666,46 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let placed_vars = crate::var_tokens::placed(file);
+    let repeats = crate::components_frames::draw_children_twice(&file.components);
+    let expands = |name: &str| repeats.contains(name) && apart.contains(name);
+    let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
+    let mut images = BTreeMap::new();
+    let web = options.web_target.then_some(options.web_mounted_references);
+    let around = std::cell::LazyCell::new(|| Around::new(file, !options.android_target, web));
+    let signatures = std::cell::LazyCell::new(|| {
+        crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
+    });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut mode_colors = BTreeSet::new();
+    let mut dimension_props: crate::components_svg_tint::StyleProps = BTreeMap::new();
+    let mut optional_paint_props: BTreeMap<
+        String,
+        BTreeMap<String, BTreeSet<exact_kernel_style::StyleId>>,
+    > = BTreeMap::new();
+    let fns: BTreeMap<&str, &contract_syntax::FnDecl> =
+        file.fns.iter().map(|f| (f.name.as_str(), f)).collect();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        let min_count = if allow_frames && expanded.unexpanded.contains(&c.name) {
+        let min_count = if single_use(&c.name) {
             1
         } else {
-            2
+            crate::components_frames::min_uses(c, false)
         };
         let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
         if count < min_count {
             if let Some(cs) = census.as_deref_mut() {
-                cs.reject(&c.name, if count == 0 { "unused" } else { "single-use" });
+                cs.reject(
+                    &c.name,
+                    match count {
+                        0 => "unused",
+                        1 => "single-use",
+                        _ => "insufficient-context-uses",
+                    },
+                );
             }
             continue;
         }
@@ -723,34 +716,46 @@ pub(crate) fn prepare_with_expanded_tier(
             continue;
         };
         // Both tiers can read facts that expansion hoists to the root.
-        let shareable = c
-            .resources
-            .iter()
-            .all(contract_syntax::inline::reads_device)
-            && c.mutations.is_empty()
-            && c.sequences.is_empty()
-            && c.tools.is_empty()
-            && c.provides.is_empty()
-            && c.params.list.is_empty()
-            && c.anatomy.is_empty();
+        let blocking = c.frame_blocker();
+        let shareable = blocking.is_none();
         let stateless = c.states.is_empty() && c.actions.is_empty();
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if !allow_frames && (!shareable || !stateless) {
+        let candidate = if apart.contains(&c.name) {
+            Err("apart")
+        } else if placed_vars.contains(c.name.as_str()) {
+            Err("scoped-property")
+        } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+            Err("page-root")
+        } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
-        } else if c.tasks.iter().any(|t| {
-            c.states.is_empty()
-                || t.kind == contract_syntax::TaskKind::Change
-                || !t.options.is_empty()
-        }) {
+        } else if !c.tasks.is_empty() && !c.supports_frame_tasks(keeps_task(c)) {
             Err("task-needs-inline-owner")
-        } else if stateless && typed && display_only(c, classes) {
-            Ok((false, BTreeSet::new()))
+        } else if stateless && typed && display_only(c, classes.is_some()) {
+            Ok((false, Signatures::new()))
+        } else if inline_edits.contains(&c.name) {
+            Err("shared-record-edit")
         } else if allow_frames {
-            crate::components_frames::framed_candidate(c, ct, classes)
+            crate::components_frames::framed_candidate(
+                c,
+                (types, ct),
+                &signatures,
+                classes,
+                &style_map,
+                (
+                    keyed.contains(c.name.as_str()),
+                    strict,
+                    one_scroller(c, &file.components, &style_map),
+                    options.web_target || one_place(c, &file.components, &style_map),
+                    around.scrolled.has_popover(&c.name),
+                ),
+                (&around.tied, &around.ids),
+                options,
+                detail(&mut census),
+            )
         } else if !typed {
             Err("incomplete-or-action-prop-types")
         } else {
@@ -760,8 +765,30 @@ pub(crate) fn prepare_with_expanded_tier(
             if derive_depth(c) > DERIVE_DEPTH {
                 return Err("derive-depth-exceeded");
             }
-            let inputs =
-                shared_inputs(c, ct, file, &family_tokens, keep_ids).ok_or("literal-input")?;
+            // A negative size stops a shared page as it starts, and an expanded page ignores
+            // it. Admission can refuse a constant one only if the prop is the number.
+            let inputs = shared_inputs(
+                c,
+                (ct, types),
+                file,
+                &options.declared_views,
+                &family_tokens,
+                (keep_ids, strict, keyed.contains(c.name.as_str())),
+                &style_map,
+            )
+            .and_then(|inputs| {
+                let web = options.web_target.then_some(inputs.web_literal).flatten();
+                match inputs.number_within.or(web) {
+                    Some(a) => Err(Some(a)),
+                    None => Ok(inputs),
+                }
+            })
+            .map_err(|attr| {
+                if let (Some(a), Some(trace)) = (attr, detail(&mut census)) {
+                    trace.attribute(&c.name, a);
+                }
+                "literal-input"
+            })?;
             Ok((framed, untyped, inputs))
         });
         match admission {
@@ -779,38 +806,159 @@ pub(crate) fn prepare_with_expanded_tier(
                         inputs.tint_props.into_iter().map(str::to_owned).collect(),
                     );
                 }
+                if options.web_target && inputs.caller_mode {
+                    mode_colors.insert(c.name.as_str());
+                }
+                if !inputs.dimension_props.is_empty() {
+                    dimension_props.insert(
+                        c.name.clone(),
+                        inputs
+                            .dimension_props
+                            .into_iter()
+                            .map(|(name, kind)| (name.to_owned(), kind))
+                            .collect(),
+                    );
+                }
+                if !inputs.optional_paint_props.is_empty() {
+                    optional_paint_props.insert(
+                        c.name.clone(),
+                        inputs
+                            .optional_paint_props
+                            .into_iter()
+                            .map(|(k, v)| (k.to_owned(), v))
+                            .collect(),
+                    );
+                }
                 candidates.append(&mut inputs.styles);
+                images.append(&mut inputs.images);
             }
             Err(reason) => {
+                if let Some(trace) = detail(&mut census) {
+                    trace.declaration(c, reason, blocking);
+                }
                 if let Some(cs) = census.as_deref_mut() {
                     cs.reject(&c.name, reason);
                 }
             }
         }
     }
-    for refused in expanded_style_refusals(
+    propagate_dimension_props(file, &keep, &mut dimension_props, &fns);
+    // A web factory has no argument for the mode pinned around a call.
+    // A wrapper can pass a token to a child even when it takes no props.
+    let colors = std::cell::LazyCell::new(|| {
+        holding(&file.components, |c| mode_colors.contains(c.name.as_str()))
+    });
+    let reads_mode = |name: &str| colors.contains(name);
+    let caller_mode = (!mode_colors.is_empty() && folding().is_some_and(|f| f.tuples > 1))
+        .then_some(&reads_mode as &dyn Fn(&str) -> bool);
+    // A shared body can hold a copy of a child that is not shared. The copy lowers without
+    // the caller's values, so its inputs pass the same check.
+    let mut copied = BTreeSet::new();
+    let reads_router =
+        |c: &Component| router_read(types, c).is_some_and(|name| reads_outer(c, name));
+    if allow_frames && strict {
+        let kept = file.components.iter().filter(|c| keep.contains(&c.name));
+        let held: BTreeSet<&str> = kept
+            .flat_map(crate::components_frames::direct_use_targets)
+            .collect();
+        for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
+            // Only the root owns the router, which a component that a route names can read.
+            if !held.contains(c.name.as_str())
+                || reads_router(c)
+                || !crate::components_frames::copyable(c, classes, &style_map)
+            {
+                continue;
+            }
+            if let Ok(mut inputs) = shared_inputs(
+                c,
+                (ct, types),
+                file,
+                &options.declared_views,
+                &family_tokens,
+                (keep_ids, strict, false),
+                &style_map,
+            ) {
+                // The body's label would include text that the caller's value hides.
+                if !(options.web_target && inputs.computed_template)
+                    && !inputs.hidden_prop
+                    && inputs.dimension_props.is_empty()
+                    && inputs.optional_paint_props.is_empty()
+                {
+                    copied.insert(c.name.as_str());
+                    candidates.append(&mut inputs.styles);
+                    images.append(&mut inputs.images);
+                }
+            }
+        }
+    }
+    for refused in expanded_input_refusals(
         file,
         types,
         expanded,
-        &candidates,
+        candidates,
+        images,
+        detail(&mut census),
         folding,
         #[cfg(test)]
         work,
     ) {
-        keep.remove(refused);
-        if let Some(cs) = census.as_deref_mut() {
-            cs.drop_candidate(refused, "expanded-style-refusal");
+        copied.remove(refused);
+        if keep.remove(refused) {
+            if let Some(cs) = census.as_deref_mut() {
+                cs.drop_candidate(refused, "expanded-input-refusal");
+            }
         }
     }
+    if !strict {
+        // A wheel veto depends on the caller's action, even through a wrapper.
+        let wheel = |a: &Attr| a.name == "wheel";
+        let wheel = |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(wheel));
+        let plain = file.components.iter().zip(&types.components);
+        let plain = plain.filter(|(c, ct)| {
+            !Node::walk(&c.view).any(wheel) && !text_menu_needs_caller(c, ct, &style_map)
+        });
+        copied = plain.map(|(c, _)| c.name.as_str()).collect();
+    }
+    // A child copied into a shared wrapper also loses the caller's ancestors.
+    copied.retain(|name| !placed_vars.contains(name) && !expands(name));
+    for c in file.components.iter().filter(|c| !c.resources.is_empty()) {
+        let calls = |n: &Node| matches!(n, Node::Use { name, .. } if *name == c.name);
+        let tied = |by: &&Component| around.tied.contains(by.name.as_str());
+        if (file.components.iter().skip(1).filter(tied)).any(|by| Node::walk(&by.view).any(calls)) {
+            copied.remove(c.name.as_str());
+        }
+    }
+    // Only the publication pass can omit a child. The full pass must
+    // lower both arms to report errors at their original locations.
+    let prune = |keep: &mut BTreeSet<String>, census: &mut Option<&mut crate::FramingCensus>| loop {
+        let guards =
+            crate::components_frames::prune_nested_dag(file, keep, &copied, detail(census));
+        if !expanded.owning_arms || guards.is_empty() {
+            return guards;
+        }
+        if let Some(trace) = detail(census) {
+            trace.guards(file, &guards, keep);
+        }
+        keep.retain(|name| !guards.contains_key(name));
+    };
+    let mut empty_guard_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut nested_inputs = BTreeMap::new();
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
-        crate::components_frames::prune_nested_dag(file, &mut keep);
+        nested_inputs = crate::components_inputs::nested_inputs(
+            file,
+            types,
+            &expanded.root,
+            &mut keep,
+            detail(&mut census),
+        );
+        empty_guard_props = prune(&mut keep, &mut census);
         if let Some(before) = before {
             crate::components_census::record_pruned(
                 census.as_deref_mut(),
                 &before,
                 &keep,
-                "nested-dag-pruned",
+                &around.scrolled,
             );
         }
     }
@@ -828,9 +976,9 @@ pub(crate) fn prepare_with_expanded_tier(
         if !keep.contains(&c.name) || no_label_template.contains(c.name.as_str()) {
             continue;
         }
-        if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
-            // The caller that builds the merged label cannot see a child's resource names.
-            if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
+        if let Ok(tmpl) = crate::a11y_merge::component_template(file, c, router_read(types, c)) {
+            // The caller that builds the merged label cannot see a resource of a child.
+            if !tmpl.as_ref().is_some_and(|e| reads_own_resource(c, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);
             }
         }
@@ -838,41 +986,170 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
-    let mut allowed_sites: Option<SiteContexts> = None;
+    let icons: BTreeMap<&str, _> = (file.components.iter())
+        .filter(|c| keep.contains(&c.name))
+        .filter_map(|c| Some((c.name.as_str(), crate::components_drawings::drawings(c)?)))
+        .collect();
+    let boxed = |name: &str| options.in_box.contains(name);
+    let mut allowed_sites: Option<SiteFilter> = None;
+    let shares = mostly_repeats(expanded);
+    let mut initial = None;
+    let mut unfiltered = None;
+    let over = |pass| {
+        file.budget()
+            .is_some_and(|b| b.select(pass, expanded.root.span))
+    };
+    let mut pass = 0;
     loop {
-        if keep.is_empty() {
+        pass += 1;
+        if keep.is_empty() || over(pass) {
             return None;
         }
-        let retain = |name: &str, span, popover| {
-            allowed_sites
-                .as_ref()
-                .is_none_or(|sites| sites.contains_key(&(name.to_owned(), span, popover)))
+        let retain =
+            |name: &str, span, popover, instances: &[contract_syntax::Instance], parent: u32| {
+                allowed_sites.as_ref().is_none_or(|sites| {
+                    sites.contains_instance(name, span, popover, instances, parent)
+                })
+            };
+        // Recheck admission on the published tree. Only an identical set of
+        // calls and site filter can use the earlier argument substitutions.
+        let cached = if let Some(p) = previous.take_if(|p| {
+            p.keep == keep && p.empty_guard_props == empty_guard_props && p.filter == allowed_sites
+        }) {
+            Some((p.expanded, p.called))
+        } else {
+            previous.as_mut().and_then(|p| {
+                if allowed_sites.is_some() {
+                    return None;
+                }
+                if p.keep == keep && p.empty_guard_props == empty_guard_props {
+                    return p.unfiltered.take().map(|s| *s);
+                }
+                if !empty_guard_props.is_empty() || !nested_inputs.is_empty() {
+                    return None;
+                }
+                p.initial.take_if(|s| s.0 == keep).map(|s| s.1)
+            })
         };
-        let (ex, called, errors) = contract_syntax::inline::expand_selective_sites(
-            file,
-            &keep,
-            Some(&retain),
-            (capture_callers, expanded.decided_arms),
-        );
+        let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
+        let guards = empty_guard_props.clone();
+        let select = |repeats: bool| {
+            #[cfg(test)]
+            EXPANSIONS.set(EXPANSIONS.get() + 1);
+            let phase = contract_syntax::progress::phase("select", || {
+                let places = usize::from(!repeats);
+                [("pass", pass), ("retained", keep.len()), ("places", places)]
+            });
+            let (ex, mut called, errors) =
+                contract_syntax::inline::expand_selective_sites_with_guards(
+                    file,
+                    &keep,
+                    Some(&retain),
+                    capture_callers,
+                    expanded,
+                    &guards,
+                    repeats,
+                );
+            crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
+            phase.end(|| ex.counts());
+            file.excess().is_none().then_some((ex, called, errors))
+        };
+        // A pass reads only the contexts of the calls, which places that share nodes have too.
+        let (mut ex, mut called, mut errors) = match reused {
+            Some((ex, called)) => (ex, called, Vec::new()),
+            None => select(shares)?,
+        };
+        let mut chains = contract_syntax::inline::CallChainInterner::new();
+        // An arm that left a body took its scrollers along.
+        let pruned = (!empty_guard_props.is_empty()).then(|| {
+            let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
+            holding(&called, |c| Node::walk(&c.view).any(scrolls))
+        });
+        let scrollers = pruned.as_ref().unwrap_or(&around.scrollers);
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
-            &ex.root,
+            file,
+            (&ex.root, &types.components[0]),
+            &ex.instances,
+            &ex.use_parents,
+            &mut chains,
+            &expanded.task_frames,
             &style_map,
-            allow_frames,
             &svg_tint_props,
+            &dimension_props,
+            caller_mode,
+            &optional_paint_props,
+            &empty_guard_props,
+            &fns,
             &untyped_actions,
+            &boxed,
+            &around,
+            strict,
+            false,
+            scrollers,
         );
+        // A key on another call can keep the frame of a page's component. The page's own call still
+        // expands, so that its root element carries the visit's key.
+        if let Some(routes) = &file.routes {
+            for (name, at) in crate::components_frames::page_calls(&ex.root.view, &routes.slot) {
+                let sites = contexts.get_mut(name).filter(|_| page_roots.contains(name));
+                for (span, _, context, why) in sites.into_iter().flatten() {
+                    if *span == at {
+                        (*context, *why) = (None, Some("page-root"));
+                    }
+                }
+            }
+        }
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
+        let mut body_site_owner: BTreeMap<(&str, Span, u32), &str> = BTreeMap::new();
+        let mut root_clean_counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for (&name, list) in &contexts {
+            let has_a11y_tmpl = a11y_templates.contains_key(name);
+            let count = list
+                .iter()
+                .filter(|&&(_, _, ctx, _)| ctx.is_some_and(|c| !c.a11y_merged || has_a11y_tmpl))
+                .count();
+            root_clean_counts.insert(name, count);
+        }
         if allow_frames {
-            for c in called.iter().skip(1) {
+            for caller in called.iter().zip(&types.components).skip(1) {
+                let c = caller.0;
                 if keep.contains(&c.name) {
-                    let body_ctxs =
-                        use_contexts(c, &style_map, true, &svg_tint_props, &untyped_actions);
+                    let body_insts = ex
+                        .body_instances
+                        .get(&c.name)
+                        .map_or(&[][..], Vec::as_slice);
+                    let body_parents = ex
+                        .body_use_parents
+                        .get(&c.name)
+                        .map_or(&[][..], Vec::as_slice);
+                    let body_ctxs = use_contexts(
+                        file,
+                        caller,
+                        body_insts,
+                        body_parents,
+                        &mut chains,
+                        &expanded.task_frames,
+                        &style_map,
+                        &svg_tint_props,
+                        &dimension_props,
+                        caller_mode,
+                        &optional_paint_props,
+                        &empty_guard_props,
+                        &fns,
+                        &untyped_actions,
+                        &boxed,
+                        &around,
+                        strict,
+                        true,
+                        scrollers,
+                    );
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
-                        for &(sp, ctx, _) in &list {
-                            body_sites.push((name, sp, ctx, c.name.as_str()));
+                        for &(sp, chain, ctx, _) in &list {
+                            body_sites.push((name, sp, chain, ctx, c.name.as_str()));
+                            body_site_owner.insert((name, sp, chain), c.name.as_str());
                         }
                         let own = contexts.entry(name).or_default();
                         own.extend(list);
@@ -880,9 +1157,47 @@ pub(crate) fn prepare_with_expanded_tier(
                 }
             }
         }
+        // Each nested call runs once per use of its parent. Admission bounds
+        // the depth of this graph at 16, so each pass settles one more level.
+        let mut effective_uses = root_clean_counts.clone();
+        if !body_sites.is_empty() {
+            for _ in 0..keep.len().min(16) {
+                let mut next = root_clean_counts.clone();
+                for &(callee, _, _, context, owner) in &body_sites {
+                    if context
+                        .is_some_and(|c| !c.a11y_merged || a11y_templates.contains_key(callee))
+                    {
+                        let total = next.entry(callee).or_default();
+                        *total =
+                            total.saturating_add(effective_uses.get(owner).copied().unwrap_or(0));
+                    }
+                }
+                if next == effective_uses {
+                    break;
+                }
+                effective_uses = next;
+            }
+        }
+        let site_weight = |name: &str, spans: &[(Span, u32)], min_uses: usize| -> usize {
+            spans.iter().fold(0usize, |acc, &(sp, ch)| {
+                let w = match body_site_owner.get(&(name, sp, ch)) {
+                    Some(&owner) => {
+                        let owner_uses = effective_uses.get(owner).copied().unwrap_or(0);
+                        if owner_uses >= min_uses {
+                            owner_uses
+                        } else {
+                            1
+                        }
+                    }
+                    None => 1,
+                };
+                acc.saturating_add(w)
+            })
+        };
         let mut next_keep = BTreeSet::new();
         let mut defs = BTreeMap::new();
         let mut site_contexts = SiteContexts::new();
+        let mut site_filter = SiteFilter::new(chains);
         for name in &keep {
             let all = contexts.get(name.as_str()).map_or(&[][..], Vec::as_slice);
             if allowed_sites.is_none() {
@@ -891,27 +1206,58 @@ pub(crate) fn prepare_with_expanded_tier(
                 }
             }
             let has_a11y_tmpl = a11y_templates.contains_key(name);
-            let mut by_ctx: BTreeMap<ContextKey, Vec<Span>> = BTreeMap::new();
-            for &(span, ctx, _) in all {
-                let Some(ctx) = ctx else {
-                    continue;
+            let c = file.components.iter().find(|c| c.name == *name);
+            // Without an enclosing element, the nested call inherits its
+            // caller's placement. Its shared body assumes a plain parent.
+            let forwards_root = c.is_some_and(|c| matches!(c.view.as_slice(), [Node::Use { .. }]));
+            let mut by_ctx: BTreeMap<ContextKey, Vec<(Span, u32)>> = BTreeMap::new();
+            for &(span, chain, ctx, why) in all {
+                let reason = match ctx {
+                    None => why.unwrap_or("placement"),
+                    Some(key) if key.a11y_merged && !has_a11y_tmpl => "missing-a11y-template",
+                    Some(key) if forwards_root && key != ContextKey::default() => {
+                        "forwarded-root-placement"
+                    }
+                    Some(key) => {
+                        by_ctx.entry(key).or_default().push((span, chain));
+                        continue;
+                    }
                 };
-                if ctx.a11y_merged && !has_a11y_tmpl {
-                    continue;
+                if let Some(trace) = detail(&mut census) {
+                    trace.site(name, span, reason);
                 }
-                by_ctx.entry(ctx).or_default().push(span);
             }
             let had_valid_ctx = !by_ctx.is_empty();
-            let min_uses = if allow_frames
-                && (body_called.contains(name.as_str()) || expanded.unexpanded.contains(name))
-            {
+            let min_uses = if single_use(name) {
                 1
             } else {
-                2
+                let nested = body_called.contains(name.as_str());
+                c.map_or(2, |c| crate::components_frames::min_uses(c, nested))
             };
-            let mut groups: Vec<(ContextKey, Vec<Span>)> = by_ctx
+            // A single readout in a shared body is already shared. When it owns no
+            // state or actions, its caller can supply the only frame it needs.
+            let embedded = all.len() == 1
+                && body_called.contains(name.as_str())
+                && !single_use(name)
+                && copied.contains(name.as_str())
+                && c.is_some_and(|c| {
+                    c.states.is_empty()
+                        && c.actions.is_empty()
+                        && c.tasks.is_empty()
+                        && crate::components_frames::has_status(c)
+                });
+            let mut groups: Vec<(ContextKey, Vec<(Span, u32)>)> = by_ctx
                 .into_iter()
-                .filter(|(_, spans)| spans.len() >= min_uses)
+                .filter(|(_, spans)| {
+                    let enough =
+                        !embedded && site_weight(name.as_str(), spans, min_uses) >= min_uses;
+                    if !enough {
+                        if let Some(trace) = detail(&mut census) {
+                            trace.insufficient(name, spans);
+                        }
+                    }
+                    enough
+                })
                 .collect();
             groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
             groups.truncate(2);
@@ -919,140 +1265,233 @@ pub(crate) fn prepare_with_expanded_tier(
                 if let Some(cs) = census.as_deref_mut() {
                     cs.drop_candidate(
                         name,
-                        crate::components_census::site_drop_reason(all, had_valid_ctx, false),
+                        if forwards_root
+                            && !had_valid_ctx
+                            && all.iter().any(|(_, _, ctx, _)| {
+                                ctx.is_some_and(|key| key != ContextKey::default())
+                            })
+                        {
+                            "forwarded-root-placement"
+                        } else {
+                            crate::components_census::site_drop_reason(all, had_valid_ctx, false)
+                        },
                     );
                 }
                 continue;
             }
-            // A tainted occurrence or inconsistent accessibility merge forces
-            // the entire span inline. Popover variants can be retained separately.
-            let mut span_ctx: BTreeMap<Span, Option<bool>> = BTreeMap::new();
-            for &(span, ctx, _) in all {
-                let merged = ctx.map(|c| c.a11y_merged);
-                span_ctx
-                    .entry(span)
-                    .and_modify(|prev| {
-                        if *prev != merged {
-                            *prev = None;
-                        }
-                    })
-                    .or_insert(merged);
+            // Key per-occurrence disambiguation by `(span, exact_interned_chain_id)` so a tainted
+            // caller of an inlined helper only forces that caller's occurrence inline. Retained
+            // occurrences sharing `(span, popover_child)` must agree on the rest of their context
+            // because lowering looks up `site_contexts` by `(name, span, popover_child)`.
+            let variant = |c: ContextKey| ContextKey {
+                popover_child: false,
+                ..c
+            };
+            let agree = |key| {
+                move |prev: &mut Option<ContextKey>| {
+                    if *prev != key {
+                        *prev = None;
+                    }
+                }
+            };
+            let mut occ_ctx: BTreeMap<(Span, u32), Option<ContextKey>> = BTreeMap::new();
+            for &(span, chain, ctx, _) in all {
+                let key = ctx.map(variant);
+                occ_ctx
+                    .entry((span, chain))
+                    .and_modify(agree(key))
+                    .or_insert(key);
+            }
+            let mut span_pop_ctx: BTreeMap<(Span, bool), Option<ContextKey>> = BTreeMap::new();
+            let retained_ctxs: BTreeSet<ContextKey> = groups.iter().map(|&(ctx, _)| ctx).collect();
+            for &(span, chain, ctx, _) in all {
+                let Some(c) = ctx else {
+                    continue;
+                };
+                if !retained_ctxs.contains(&c) {
+                    continue;
+                }
+                if occ_ctx.get(&(span, chain)).copied().flatten() != Some(variant(c)) {
+                    continue;
+                }
+                let key = Some(variant(c));
+                span_pop_ctx
+                    .entry((span, c.popover_child))
+                    .and_modify(agree(key))
+                    .or_insert(key);
             }
             let mut kept_any = false;
+            let mut dropped = crate::components_census::site_drop_reason(all, had_valid_ctx, true);
             for (ctx, spans) in groups {
-                let clean: Vec<Span> = spans
+                let clean: Vec<(Span, u32)> = spans
                     .into_iter()
-                    .filter(|sp| span_ctx.get(sp).copied().flatten() == Some(ctx.a11y_merged))
+                    .filter(|&(sp, ch)| {
+                        occ_ctx.get(&(sp, ch)).copied().flatten() == Some(variant(ctx))
+                            && span_pop_ctx
+                                .get(&(sp, ctx.popover_child))
+                                .copied()
+                                .flatten()
+                                == Some(variant(ctx))
+                    })
                     .collect();
-                if clean.len() < min_uses {
+                if site_weight(name.as_str(), &clean, min_uses) < min_uses {
                     continue;
+                }
+                if let Some(drawings) = icons.get(name.as_str()) {
+                    let clean_spans: Vec<Span> = clean.iter().map(|&(sp, _)| sp).collect();
+                    let bodies = called.iter().skip(1).filter(|c| keep.contains(&c.name));
+                    let nodes =
+                        Node::walk(&ex.root.view).chain(bodies.flat_map(|c| Node::walk(&c.view)));
+                    if !drawings.repay(name, &clean_spans, nodes, options.web_target) {
+                        dropped = "conditional-svg";
+                        continue;
+                    }
                 }
                 kept_any = true;
                 defs.insert((name.clone(), ctx), ());
-                for sp in clean {
+                for (sp, ch) in clean {
                     site_contexts.insert((name.clone(), sp, ctx.popover_child), ctx);
+                    site_filter.insert(name.clone(), sp, ctx.popover_child, ch, ctx);
                 }
             }
             if kept_any {
                 next_keep.insert(name.clone());
             } else if let Some(cs) = census.as_deref_mut() {
-                cs.drop_candidate(
-                    name,
-                    crate::components_census::site_drop_reason(all, had_valid_ctx, true),
-                );
+                cs.drop_candidate(name, dropped);
             }
         }
         if allow_frames {
             let before = census.is_some().then(|| next_keep.clone());
-            crate::components_frames::prune_nested_dag(file, &mut next_keep);
+            empty_guard_props = prune(&mut next_keep, &mut census);
             if let Some(before) = before {
                 crate::components_census::record_pruned(
                     census.as_deref_mut(),
                     &before,
                     &next_keep,
-                    "nested-dag-pruned",
+                    &around.scrolled,
                 );
             }
-            defs.retain(|(name, _), _| next_keep.contains(name));
-            site_contexts.retain(|(name, ..), _| next_keep.contains(name));
         }
-        let covered = |name: &str, span, ctx: Option<ContextKey>| {
-            ctx.is_some_and(|c| {
-                site_contexts.get(&(name.to_owned(), span, c.popover_child)) == Some(&c)
-            })
-        };
-        if next_keep == keep && !body_sites.is_empty() {
-            let mut uncovered = BTreeSet::new();
-            for (name, span, ctx, owner) in body_sites {
-                if next_keep.contains(name) && !covered(name, span, ctx) {
-                    uncovered.insert(owner);
-                }
-            }
-            let dropped = crate::components_frames::drop_uncovered_nested_parents(
-                file,
-                &mut next_keep,
-                uncovered,
-            );
-            if dropped
-                .iter()
-                .any(|(name, _)| expanded.unexpanded.contains(name))
+        if next_keep != keep {
+            // The full pass keeps both arms, so it never supplies empty guards.
+            if initial.is_none()
+                && expanded.decided_arms
+                && expanded.owning_arms
+                && allowed_sites.is_none()
+                && nested_inputs.is_empty()
+                && errors.is_empty()
+                && keeps(&ex)
             {
-                if let Some(cs) = census.as_deref_mut() {
-                    cs.reject_all_unset("uncovered-body-site-fallback");
-                }
-                return None;
+                initial = Some(Box::new((keep, (ex, called))));
             }
-            if !dropped.is_empty() {
+            unfiltered = None;
+            keep = next_keep;
+            allowed_sites = None;
+            continue;
+        }
+        match site_step(
+            &contexts,
+            body_sites,
+            allowed_sites.as_ref(),
+            &site_filter,
+            detail(&mut census),
+        ) {
+            SiteStep::Ready => {}
+            SiteStep::Filter => {
+                if expanded.decided_arms
+                    && allowed_sites.is_none()
+                    && errors.is_empty()
+                    && keeps(&ex)
+                {
+                    unfiltered = Some(Box::new((ex, called)));
+                }
+                allowed_sites = Some(site_filter);
+                continue;
+            }
+            SiteStep::Inline { names, nested } => {
+                next_keep.retain(|name| !names.contains(name.as_str()));
+                if allow_frames {
+                    empty_guard_props = prune(&mut next_keep, &mut census);
+                }
+                let dropped = keep.difference(&next_keep);
+                if keep.len() == next_keep.len()
+                    || dropped
+                        .clone()
+                        .any(|name| expanded.unexpanded.contains(name))
+                {
+                    if let Some(cs) = census.as_deref_mut() {
+                        cs.reject_all_unset(if nested {
+                            "uncovered-body-site-fallback"
+                        } else {
+                            "site-fixpoint-fallback"
+                        });
+                    }
+                    return None;
+                }
                 if let Some(cs) = census.as_deref_mut() {
-                    for (name, reason) in dropped {
-                        cs.drop_candidate(&name, reason);
+                    for name in dropped {
+                        let why = if !names.contains(name.as_str()) {
+                            "nested-dag-pruned"
+                        } else if nested {
+                            "nested-parent-uncovered-body-site"
+                        } else {
+                            "site-fixpoint-fallback"
+                        };
+                        cs.drop_candidate(name, why);
                     }
                 }
+                unfiltered = None;
                 keep = next_keep;
                 allowed_sites = None;
                 continue;
             }
         }
-        let all_retained = contexts
-            .iter()
-            .all(|(name, list)| list.iter().all(|&(sp, ctx, _)| covered(name, sp, ctx)));
-        if next_keep == keep && all_retained {
-            let full = &expanded.root;
-            let same = errors.is_empty()
-                && (allow_frames
-                    || (ex.root.states.len() == full.states.len()
-                        && ex.root.actions.len() == full.actions.len()));
-            if !same || defs.is_empty() {
-                if let Some(cs) = census.as_deref_mut() {
-                    cs.reject_all_unset("expansion-mismatch-fallback");
-                }
-                return None;
-            }
-            let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
-                if let Some(cs) = census.as_deref_mut() {
-                    cs.reject_all_unset("type-projection-fallback");
-                }
-                return None;
-            };
-            return Some(Prepared {
-                types,
-                expanded: ex,
-                called,
-                defs,
-                site_contexts,
-                a11y_templates,
-            });
+        // Lowering gives each place its own nodes.
+        if ex.repeats {
+            drop((ex, called));
+            (ex, called, errors) = select(false)?;
         }
-        if next_keep != keep {
-            keep = next_keep;
-            allowed_sites = None;
-        } else if allowed_sites.as_ref() == Some(&site_contexts) {
+        let same = errors.is_empty()
+            && (allow_frames
+                || (ex.root.states.len() == expanded.declarations(&expanded.state_instances)
+                    && ex.root.actions.len() == expanded.declarations(&expanded.action_instances)));
+        if !same || defs.is_empty() {
             if let Some(cs) = census.as_deref_mut() {
-                cs.reject_all_unset("site-fixpoint-fallback");
+                cs.reject_all_unset("expansion-mismatch-fallback");
             }
             return None;
-        } else {
-            allowed_sites = Some(site_contexts);
         }
+        let Ok(projected) = crate::components_frames::project_types(expanded, types, &ex) else {
+            if let Some(cs) = census.as_deref_mut() {
+                cs.reject_all_unset("type-projection-fallback");
+            }
+            // A kept call holds its `children` once, however many places draw them.
+            apart.extend(repeats.into_iter().map(str::to_owned));
+            return None;
+        };
+        return Some(Prepared {
+            keep,
+            empty_guard_props,
+            initial,
+            unfiltered,
+            filter: allowed_sites,
+            types: crate::components_frames::with_signatures(
+                file,
+                types,
+                projected,
+                &untyped_actions,
+            ),
+            expanded: ex,
+            called,
+            defs,
+            site_contexts,
+            a11y_templates,
+            keyed: keyed.into_iter().map(str::to_owned).collect(),
+        });
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static EXPANSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

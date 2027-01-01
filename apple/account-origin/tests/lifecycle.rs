@@ -17,6 +17,8 @@
 //! mount, and a view or an answer of a retired one is refused; a retired mount's request in
 //! flight, and a retired sign-in's token exchange, are cancelled at the carrier by their ids.
 //! Each law has a seed it refuses.
+#[path = "lifecycle/picture.rs"]
+mod picture;
 mod support;
 use exact_apple_account_origin::{wait_ns, AccountOrigin, Carrier, Request, Startup, Trying};
 use exact_auth_door::Phase;
@@ -35,6 +37,66 @@ fn signed_out_cold(world: &World) -> Host {
     assert_eq!(host.account().0, "signed-out");
     assert_eq!(entries(&world.support()), Vec::<std::path::PathBuf>::new());
     host
+}
+
+#[test]
+fn password_sheet_cancels_retries_and_rotates_after_a_401() {
+    use exact_auth_oauth::{BodyFormat, Grant, TokenRequest};
+    use exact_auth_test_idp::{IdpConfig, TestIdp};
+    let world = World::with_provider(
+        false,
+        TestIdp::spawn(IdpConfig {
+            api_key: Some("public-key"),
+            accounts: ACCOUNTS.map(Into::into).to_vec(),
+            ..Default::default()
+        })
+        .unwrap(),
+    )
+    .with(
+        false,
+        &[(
+            "  header \"Authorization\"",
+            "  header \"apikey\" \"public-key\"\n",
+        )],
+    );
+    let mut launch = world.launching();
+    let auth = &mut launch.config.auth;
+    auth.callback_uri.clear();
+    auth.authorization_endpoint.clear();
+    auth.grant = Grant::Password;
+    auth.token_request = Some(Box::new(TokenRequest {
+        format: BodyFormat::Json,
+        headers: [("apikey".into(), "public-key".into())].into(),
+        username_field: Some("email".into()),
+        subject_field: Some("user.id".into()),
+    }));
+    let record = exact_apple_account_origin::write_record(auth, &[]);
+    let (read, _) = exact_apple_account_origin::read_record(&record).unwrap();
+    assert_eq!(&read, auth);
+    let mut host = world.launch_with(Startup::Active, launch);
+    host.sign_in("");
+    assert_eq!(host.carrier.tokens.load(SeqCst), 0);
+    host.sign_in("unknown");
+    assert_eq!(host.account().0, "signed-out");
+    assert_eq!(host.carrier.tokens.load(SeqCst), 1);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in("acct-a");
+    assert_eq!(host.account().1, "acct-a");
+    world.provider().expire_access();
+    host.carrier.release();
+    host.settle();
+    assert_eq!(world.provider().refreshes(), 1);
+    assert_eq!(host.profile().as_deref(), Some("acct-a"));
+    assert_eq!(host.carrier.sheets(), 3);
+    let bearers = host.carrier.bearers();
+    assert_eq!(bearers.len(), 2);
+    assert_ne!(bearers[0], bearers[1]);
+    let sent = host.carrier.sent.lock().unwrap();
+    assert!(sent
+        .iter()
+        .all(|request| request.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("apikey") && value == "public-key"
+        })));
 }
 
 #[test]
@@ -551,6 +613,34 @@ fn seeded_prewarm_reading_keychain_is_caught() {
 }
 
 #[test]
+fn a_sheet_dismissal_posts_one_root_visit_to_the_account_engine() {
+    use exact_apple_account_origin::{exact_account_view_dismiss_modal, exact_account_view_free};
+    use exact_engine_api::{Cause, Engine, Event, Verdict};
+
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    let from = host.engine().next_turn_index();
+    // SAFETY: the view borrows the live origin exclusively until freed.
+    unsafe {
+        let view = AccountOrigin::view((&mut host.origin).into());
+        let queued = exact_account_view_dismiss_modal(view, 47, 2);
+        exact_account_view_free(view);
+        assert!(queued);
+    }
+    let engine = host.engine();
+    engine.run();
+    assert_eq!(engine.run(), Verdict::Idle);
+    let turns = engine.turns(from);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        turns[0].cause,
+        Cause::Event(Event::DismissModal {
+            modal_root_visit: 47
+        })
+    );
+}
+
+#[test]
 fn account_development_sites_belong_to_the_shown_mount() {
     use exact_apple_account_origin::{
         exact_account_view_development_sites, exact_account_view_error, exact_account_view_free,
@@ -610,6 +700,25 @@ fn account_development_sites_belong_to_the_shown_mount() {
     }
 }
 
+/// A route may ask for something as it opens, and nothing else would send it.
+#[test]
+fn a_location_that_a_view_opens_wakes_the_host() {
+    use exact_apple_account_origin::{exact_account_view_free, exact_account_view_open};
+
+    let world = World::new();
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    let wakes = host.signal.count();
+    let url = "/notes/other";
+    // SAFETY: the origin outlives the view, which is freed here, and `url` lives through the call.
+    unsafe {
+        let view = AccountOrigin::view((&mut host.origin).into());
+        assert!(exact_account_view_open(view, url.as_ptr(), url.len()));
+        exact_account_view_free(view);
+    }
+    assert!(host.signal.count() > wakes);
+}
+
 #[test]
 fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     let world = World::new();
@@ -658,6 +767,37 @@ fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     assert!(
         host.origin.stale() > stale,
         "the cancelled answer reached the door"
+    );
+}
+
+/// The scene of an app that takes shares reads where the signed-out view is before each pump
+/// (`apple/share/AccountShare.swift`): the pump that commits a login takes that view away, and the
+/// login shows its own later.
+#[test]
+fn the_pump_that_commits_a_login_takes_the_signed_out_view_away() {
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    let before = host.origin.mount();
+    host.carrier.pick("acct-a");
+    post(host.engine(), "sign-in", None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen = Vec::new();
+    while seen
+        .last()
+        .is_none_or(|(_, mount)| [0, before].contains(mount))
+    {
+        assert!(Instant::now() < deadline, "no view came: {seen:?}");
+        host.origin.pump();
+        let state = host.origin.snapshot().unwrap().state;
+        seen.push((state, host.origin.mount()));
+        seen.dedup();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    use exact_auth_oauth::AccountState::{SignedIn, SignedOut};
+    let after = seen.last().unwrap().1;
+    assert_eq!(
+        seen,
+        [(SignedOut, before), (SignedIn, 0), (SignedIn, after)]
     );
 }
 
@@ -956,6 +1096,11 @@ fn seeded_early_cancel_without_gate_lets_retired_exchange_send() {
     carrier.send(
         Request {
             id: 1,
+            picture: None,
+            #[cfg(feature = "account-actor")]
+            peers: None,
+            #[cfg(feature = "account-actor")]
+            stream: None,
             method: "POST".into(),
             url: world.auth().token_endpoint,
             headers: vec![(
@@ -1162,184 +1307,8 @@ fn seeded_pump_at_once_while_in_flight_is_refused() {
     assert!(idle_law(at_once).is_err(), "the law passed a busy pump");
 }
 
-#[test]
-fn sign_out_and_drop_cancel_stalled_token_refresh_immediately() {
-    let world = World::expiring();
-    let mut host = world.launch(Startup::Active);
-    host.sign_in("acct-a");
-    drop(host);
-    world.let_go();
-    world.until_expired();
-
-    // Hold token requests so the refresh POST stalls until explicitly cancelled.
-    let mut host = world.begin();
-    host.carrier.hold_tokens.store(true, SeqCst);
-    host.settle();
-    let refresh_ids = host.carrier.held_tokens();
-    assert!(
-        !refresh_ids.is_empty(),
-        "expected stalled refresh request on expired relaunch"
-    );
-
-    // Sign out while refresh is stalled: generation retirement must cancel the refresh request
-    // immediately instead of waiting 60 s for TOKEN_WAIT.
-    host.press("sign-out");
-    let settle_deadline = Instant::now() + Duration::from_secs(5);
-    while !host.origin.settled() {
-        assert!(
-            Instant::now() < settle_deadline,
-            "origin must settle promptly after sign-out cancels stalled refresh"
-        );
-        host.origin.pump();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let cancelled = host.carrier.cancels();
-    for id in &refresh_ids {
-        assert!(
-            cancelled.contains(id),
-            "refresh flight {id} must be cancelled on sign-out (cancelled={cancelled:?})"
-        );
-    }
-
-    // Also verify Drop cancels an in-flight refresh immediately.
-    host.carrier.hold_tokens.store(false, SeqCst);
-    host.sign_in("acct-a");
-    drop(host);
-    world.let_go();
-    world.until_expired();
-
-    let mut host2 = world.begin();
-    host2.carrier.hold_tokens.store(true, SeqCst);
-    host2.settle();
-    let refresh_ids2 = host2.carrier.held_tokens();
-    assert!(!refresh_ids2.is_empty(), "expected second stalled refresh");
-    let carrier2 = host2.carrier.clone();
-    drop(host2);
-    let cancelled2 = carrier2.cancels();
-    for id in &refresh_ids2 {
-        assert!(
-            cancelled2.contains(id),
-            "refresh flight {id} must be cancelled on Drop (cancelled={cancelled2:?})"
-        );
-    }
-}
-
-#[test]
-fn notes_release_edits_survive_relaunch_in_the_right_account() {
-    use exact_engine_api::{Answered, Engine as _, Question};
-    use exact_plan::Value;
-    fn wait_for(host: &mut Host, ready: impl Fn(&mut Host) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let seen = host.signal.count();
-            host.origin.pump();
-            host.present();
-            if ready(host) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the requested state never appeared"
-            );
-            host.signal.after(seen, deadline);
-        }
-    }
-    let world = World::new();
-    let mut host = signed_out_cold(&world);
-    host.carrier.hold.store(true, SeqCst);
-    host.sign_in("acct-a");
-    host.add("original");
-    wait_for(&mut host, |host| host.notes() == ["original"]);
-    let Some(Value::List(rows)) = host.engine().slot("notes") else {
-        panic!("no notes after add");
-    };
-    let Value::Record(fields) = &rows[0] else {
-        panic!("a note must be a record");
-    };
-    let open = format!("open-{}", fields[0].as_str().unwrap());
-    host.press(&open);
-    post(host.engine(), "title", Some("edited"));
-    host.settle();
-    host.press(&open);
-    assert_eq!(
-        host.engine().slot("title").unwrap().as_str(),
-        Some("edited")
-    );
-    // Observe the editor before the origin delivers the write result.
-    post(host.engine(), "save", None);
-    {
-        let mut visible = |id: &str| {
-            matches!(
-                host.engine().sync(Question::Find { test_id: id.into() }),
-                Ok(Answered::Node(Some(_)))
-            )
-        };
-        assert!(visible("saving"));
-        assert!(!visible("done"));
-        assert!(!visible("title"));
-        assert!(visible("sign-out"));
-    }
-    post(host.engine(), &open, None);
-    assert_eq!(
-        host.engine().slot("title").unwrap().as_str(),
-        Some("edited")
-    );
-    wait_for(&mut host, |host| {
-        matches!(
-            host.engine().sync(Question::Find {
-                test_id: "done".into()
-            }),
-            Ok(Answered::Node(Some(_)))
-        )
-    });
-    host.press("done");
-    assert_eq!(host.notes(), ["edited"]);
-    host.press(&open);
-    post(host.engine(), "title", Some("private draft"));
-    host.settle();
-    // The transport has already completed the first account's request when sign-out cancels it.
-    let (request, reply) = host.carrier.held.lock().unwrap().pop().unwrap();
-    assert!(request.url.ends_with("/api/me"));
-    host.carrier.hold.store(false, SeqCst);
-    post(host.engine(), "sign-out", None);
-    wait_for(&mut host, |host| host.phase() == Some(Phase::Outside));
-    host.carrier.pick("acct-b");
-    post(host.engine(), "sign-in", None);
-    wait_for(&mut host, |host| {
-        host.phase() == Some(Phase::Inside)
-            && host.origin.mount() != 0
-            && host.profile().as_deref() == Some("acct-b")
-    });
-    assert!(host.notes().is_empty());
-    assert!(host.draft().is_empty());
-    let stale = host.origin.stale();
-    reply(exact_apple_account_origin::Answer::Response {
-        status: 200,
-        headers: vec![("content-type".into(), "application/json".into())],
-        body: br#"{"subject":"acct-a"}"#.to_vec(),
-    });
-    host.settle();
-    assert!(host.origin.stale() > stale);
-    assert_eq!(host.profile().as_deref(), Some("acct-b"));
-    host.add("different");
-    drop(host);
-    world.let_go();
-    let mut host = world.launch(Startup::Active);
-    assert_eq!(host.notes(), ["different"]);
-    host.press("sign-out");
-    host.sign_in("acct-a");
-    assert_eq!(host.notes(), ["edited"]);
-    drop(host);
-    world.let_go();
-    world.stop_idp();
-    let mut offline = world.launch(Startup::Active);
-    assert_eq!(offline.notes(), ["edited"]);
-    offline.press(&open);
-    post(offline.engine(), "title", Some("offline edit"));
-    offline.settle();
-    offline.press("save");
-    assert_eq!(offline.notes(), ["offline edit"]);
-}
+#[path = "lifecycle/account_edits.rs"]
+mod account_edits;
 
 #[cfg(feature = "app-sources")]
 #[test]
@@ -1376,4 +1345,140 @@ fn app_source_globals_are_local_to_the_login() {
     host.sign_in(ACCOUNTS[1]);
     assert_eq!(host.account().1, ACCOUNTS[1]);
     check(&mut host);
+}
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+#[test]
+fn a_preference_follows_its_account_across_restarts() {
+    use exact_plan::Value;
+    let world = World::with_theme();
+    let mut keys = Vec::new();
+    let mut host = signed_out_cold(&world);
+    let check = |host: &mut Host, expected: &str| {
+        assert_eq!(host.engine().slot("theme"), Some(&Value::str(expected)));
+    };
+    for (account, chosen) in [("acct-a", "dark"), ("acct-b", "light")] {
+        host.sign_in(account);
+        keys.push(ClearTheme(host.origin.partition().unwrap()));
+        check(&mut host, "auto");
+        host.type_draft(chosen);
+        host.press("choose");
+        check(&mut host, chosen);
+        drop(host);
+        world.let_go();
+        host = world.launch(Startup::Active);
+        check(&mut host, chosen);
+        host.press("sign-out");
+        check(&mut host, "auto");
+    }
+    host.sign_in("acct-a");
+    check(&mut host, "dark");
+}
+
+#[cfg(feature = "account-actor")]
+#[path = "lifecycle/actor.rs"]
+mod actor;
+
+#[test]
+fn restored_selection_belongs_to_the_returning_account() {
+    use exact_plan::Value;
+    let world = World::local().with(
+        true,
+        &[
+            (
+                "  state draftText",
+                "  state selection = \"\" restore\n  state collapsed = false restore\n",
+            ),
+            (
+                "  action home:",
+                "  action select(id: string):\n    selection = id\n    collapsed = true\n",
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Select A\" press=select(\"A\") testId=\"select\"\n",
+            ),
+        ],
+    );
+    let check = |host: &mut Host, selection: &str| {
+        assert_eq!(
+            host.engine().slot("selection"),
+            Some(&Value::str(selection))
+        );
+        assert_eq!(
+            host.engine().slot("collapsed"),
+            Some(&Value::Bool(!selection.is_empty()))
+        );
+    };
+    let mut host = signed_out_cold(&world);
+    host.sign_in(ACCOUNTS[0]);
+    host.press("select");
+    check(&mut host, "A");
+    let record = host.engine().engine().export_nav_snapshot().unwrap();
+    drop(host);
+    world.let_go();
+    let mut host = world.launch(Startup::Active);
+    check(&mut host, "");
+    host.engine()
+        .engine_mut()
+        .restore_nav_snapshot(&record)
+        .unwrap();
+    check(&mut host, "A");
+    host.press("sign-out");
+    check(&mut host, "");
+    host.sign_in(ACCOUNTS[1]);
+    assert!(host
+        .engine()
+        .engine_mut()
+        .restore_nav_snapshot(&record)
+        .is_err());
+    check(&mut host, "");
+    host.press("sign-out");
+    host.sign_in(ACCOUNTS[0]);
+    check(&mut host, "");
+}
+
+#[cfg(all(target_vendor = "apple", exact_native_measure))]
+#[test]
+fn the_account_view_measures_native_controls_before_placement() {
+    use exact_engine_api::Engine as _;
+    use std::fs;
+
+    let mut world = World::local();
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = source(world.port, true).replace(
+        "      if failed(account):",
+        "      wrap-field width=130 min-height=1\n      if failed(account):",
+    );
+    let manifest = fs::read_to_string(root().join("apps/notes/release/app.json"))
+        .unwrap()
+        .replace(":8787", &format!(":{}", world.port));
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["modules"] = serde_json::json!(["wrap-field"]);
+    fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(&entry, source).unwrap();
+    world.app = contract::compile_path_collection_mapped(&entry).unwrap();
+    let mut host = world.begin();
+    host.presents = |_| false;
+    host.settle();
+    // The door opens before Swift has a destination. The first revision must
+    // already use the fit supplied when the host attaches the account view.
+    unsafe {
+        use exact_apple_account_origin::{
+            exact_account_view_free, exact_account_view_native_destination,
+        };
+        let view = AccountOrigin::view((&mut host.origin).into());
+        assert!(exact_account_view_native_destination(
+            view,
+            &sizing_destination()
+        ));
+        exact_account_view_free(view);
+    }
+    let revision = host.engine().take_revision().unwrap().unwrap();
+    let field = revision
+        .nodes
+        .iter()
+        .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+        .unwrap();
+    assert_eq!((field.width, field.height), (130., 65.));
 }

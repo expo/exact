@@ -1,12 +1,23 @@
 //! Ordinary app calls are owned by one per-session worker (LLP 1252).
 use crate::links::{bindings, hooks};
 use crate::select::SelectedPlan;
-use crate::MacosAppConfig;
-use exact_apple_tool::{build::mac_store::Package, reject_if, swift_sources};
+use crate::{MacosAdmissionRefusal, MacosAppConfig};
+use exact_apple_tool::{
+    build::{app_code, mac_store::Package, queries},
+    reject_if, swift_sources,
+};
+use exact_diag::Range;
 use exact_js_ts_build::calls;
 pub use exact_js_ts_build::calls::watch_inputs;
 use exact_plan::Plan;
 use std::{fmt::Write, path::Path};
+
+pub(super) fn store_owns_all(plan: &Plan, config: &MacosAppConfig) -> bool {
+    config.store
+        && (config.store_sources.is_empty()
+            || exact_core_plan::app_source_names(plan)
+                .all(|name| config.store_sources.iter().any(|s| s == name)))
+}
 
 pub(super) fn store_package(
     dir: &Path,
@@ -30,7 +41,47 @@ pub fn compile(
     origin: bool,
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
-    compile_mapped(plan, dir, None, config, origin, release)
+    let widgets = exact_apple_tool::mac_widgets::select(dir, plan)?;
+    compile_mapped(plan, dir, None, config, origin, release, widgets.as_ref())
+        .map(|provider| provider.ibc)
+        .map_err(|refusal| refusal.message)
+}
+
+fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissionRefusal {
+    let range = error.location.as_ref().and_then(|at| {
+        let root = dir.canonicalize().ok()?;
+        let name = at.file.strip_prefix(root).ok()?.to_string_lossy();
+        let text = std::fs::read_to_string(&at.file).ok()?;
+        let line = text
+            .split_inclusive('\n')
+            .nth(at.line.checked_sub(1)? as usize)?;
+        let start = line.as_ptr() as usize - text.as_ptr() as usize;
+        let from = start + at.col.saturating_sub(1) as usize;
+        Some(Range::in_text(
+            name.replace('\\', "/"),
+            &text,
+            from,
+            start + line.trim_end().len(),
+        ))
+    });
+    MacosAdmissionRefusal {
+        range,
+        ..error.message.into()
+    }
+}
+
+pub(crate) fn live_queries(plan: &Plan, dir: &Path, config: &MacosAppConfig) -> bool {
+    config.rust_package.is_some()
+        && !config.store
+        && exact_core_plan::has_app_sources(plan)
+        && queries::unanswered(dir)
+}
+
+#[derive(Default)]
+pub(crate) struct Provider {
+    pub ibc: Option<Vec<u8>>,
+    pub queries: Option<Box<queries::Selection>>,
+    pub uses_app_code: bool,
 }
 
 pub(crate) fn compile_mapped(
@@ -40,60 +91,237 @@ pub(crate) fn compile_mapped(
     config: &MacosAppConfig,
     origin: bool,
     release: bool,
-) -> Result<Option<Vec<u8>>, String> {
+    widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
+) -> Result<Provider, MacosAdmissionRefusal> {
+    use exact_apple_tool::build::native_views::local;
+    if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
+    {
+        return Ok(Provider::default());
+    }
     let has_ts = dir.join("app.ts").is_file();
-    reject_if!(origin && exact_apple_tool::build::native_views::local::has_calls(plan) =>
-        "macOS Origin collections cannot run app-owned Swift calls yet");
-    reject_if!(origin && (has_ts || config.store) =>
-        "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");
+    reject_if!(origin && local::has_browser(plan) =>
+        "Use Browser in a standalone app without collections.");
+    reject_if!(origin && map.is_some_and(|m| m.imports_module_stream()) =>
+        "In a macOS collection app, read the module stream in a Contract resource instead of app.ts.");
+    let account_actor = origin
+        && map
+            .and_then(|map| map.admitted_manifest())
+            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
+    reject_if!(origin && config.store =>
+        "Use store.rs in a Mac app without a collection, or remove host.macos.store.");
+    let signatures = widgets
+        .filter(|w| w.has_refresh())
+        .map(|w| w.source_plan(plan))
+        .transpose()?;
+    let signatures = signatures.as_ref().unwrap_or(plan);
     let mut sources = exact_core_plan::app_sources(plan);
+    let all_sources = exact_core_plan::app_sources(signatures);
+    let mut elsewhere = config.store_sources.clone();
+    let mut uses_app_code = false;
+    if config.app_code {
+        let langs = app_code::detect_all_for(dir, app_code::Host::Macos)?;
+        if langs.is_empty() {
+            return Err("missing compiled app code file".to_owned().into());
+        }
+        for (lang, _) in &langs {
+            if let Some(req) = app_code::capabilities::minimum_os(lang.id(), app_code::Host::Macos)
+            {
+                if config
+                    .deployment_target()
+                    .map_or(true, |ver| ver[0] < req.major)
+                {
+                    return Err(req.refusal.to_owned().into());
+                }
+            }
+        }
+        let manifest_json = map
+            .and_then(|m| m.admitted_manifest())
+            .map(|(m, _)| m.json.clone())
+            .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
+            .unwrap_or(serde_json::Value::Null);
+        app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
+        let by_lang = app_code::check_all_sources(dir, &all_sources)?;
+        if config.store {
+            if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
+                by_lang
+                    .iter()
+                    .find(|(_, srcs)| srcs.iter().any(|s| s == name))
+                    .map(|(lang, _)| (lang.file_name(), name))
+            }) {
+                return Err(format!(
+                    "{owner} and store.rs both answer `{overlap}`. Remove it from one of them."
+                )
+                .into());
+            }
+        }
+        let actor = match map.and_then(|m| m.admitted_manifest()) {
+            Some((manifest, _)) => manifest.data_actor(),
+            None => contract::Manifest::read(dir)?.data_actor(),
+        };
+        if let Some((owner, overlap)) = actor.iter().find_map(|name| {
+            by_lang
+                .iter()
+                .find(|(_, srcs)| srcs.iter().any(|s| s == name))
+                .map(|(lang, _)| (lang.file_name(), name))
+        }) {
+            return Err(format!(
+                "dataActor names `{overlap}`, which is exported by {owner}; remove `{overlap}` from dataActor.sources ({owner} keeps its own state) or export `{overlap}` from app.ts."
+            )
+            .into());
+        }
+        let own: Vec<String> = by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect();
+        uses_app_code = sources.iter().any(|source| own.contains(source));
+        sources.retain(|source| !own.contains(source));
+        elsewhere.extend(own);
+    }
     if config.store {
         reject_if!(sources.is_empty() || !dir.join("store.rs").is_file() =>
             "host.macos.store requires store.rs and a declared app source.");
         if config.store_sources.is_empty() {
             reject_if!(has_ts =>
                 "List the calls handled by store.rs in host.macos.storeSources when app.ts is present.");
-            return Ok(None);
+            reject_if!(uses_app_code =>
+                "List the calls handled by store.rs in host.macos.storeSources when compiled app code is present.");
+            return Ok(Provider {
+                uses_app_code,
+                ..Default::default()
+            });
+        }
+        // The store can own every remaining source when compiled app code or only a widget
+        // extension runs the other sources.
+        let store_covers_remaining = config.store_sources.len() == sources.len()
+            && config
+                .store_sources
+                .iter()
+                .all(|s| sources.iter().any(|r| r == s));
+        if store_covers_remaining
+            && ((uses_app_code && !has_ts)
+                || (widgets.is_some_and(|w| w.has_refresh()) && store_owns_all(plan, config)))
+        {
+            return Ok(Provider {
+                uses_app_code,
+                ..Default::default()
+            });
         }
         sources = calls::partition(sources, &config.store_sources)
             .map_err(|e| format!("host.macos.storeSources {e}"))?;
     }
     if !has_ts {
         if sources.is_empty() {
-            return Ok(None);
+            return Ok(Provider {
+                uses_app_code,
+                ..Default::default()
+            });
         }
         if let Some(package) = &config.rust_package {
-            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."));
+            if live_queries(plan, dir, config) {
+                let has_actor = match map.and_then(|m| m.admitted_manifest()) {
+                    Some((manifest, _)) => !manifest.data_actor().is_empty(),
+                    None => !contract::Manifest::read(dir)?.data_actor().is_empty(),
+                };
+                reject_if!(has_actor =>
+                    "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
+                let selected = queries::select(dir, package, origin)?;
+                reject_if!(selected.drawing =>
+                    "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
+                return Ok(Provider {
+                    queries: Some(Box::new(selected)),
+                    uses_app_code,
+                    ..Default::default()
+                });
+            }
+            return Err(format!(
+                "Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."
+            )
+            .into());
         }
         return Err(format!(
             "Missing app.ts for {}. Provide an exported function for each app source.",
             sources.join(", ")
-        ));
+        )
+        .into());
     }
-    let types = contract::typescript_exporting(plan, None, &config.store_sources)?;
-    let env = match map {
-        Some(map) => exact_js_ts_build::PublicEnv::for_app(
-            map.app_settings()?,
-            map.api_bases().keys().cloned(),
-        ),
-        None => Default::default(),
+    if sources.is_empty() && widgets.is_some_and(|w| w.has_refresh()) {
+        // Only the extension calls app.ts. The widget compiler checked its exports.
+        return Ok(Provider {
+            uses_app_code,
+            ..Default::default()
+        });
+    }
+    if widgets.is_some_and(|w| w.has_refresh()) {
+        sources = all_sources;
+        sources.retain(|name| !elsewhere.contains(name));
+    }
+    let mut types = contract::typescript_exporting(signatures, None, &elsewhere)?;
+    let env = exact_apple_tool::mac_widgets::public_env(map)?;
+    let manifest = crate::build::mapped_manifest(dir, map)?;
+    // The fallback bundle identifier comes from the folder name, which two apps can share.
+    let app = &manifest.json;
+    let id = app["app"].get("id").unwrap_or(&app["id"]);
+    reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
+        "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
+    manifest.declare_actor_reads(signatures, &mut types);
+    if let Some(map) = map {
+        map.declare_stream_reads(signatures, &mut types, true);
+    }
+    let actor = manifest.data_actor();
+    // The account door keeps its own secrets. `exact:secrets` keeps the other names.
+    let reserved = calls::Reservations {
+        auth: manifest.auth()?.map(|auth| auth.secret),
+        headers: exact_core_plan::secret_header_names(plan),
     };
-    let manifest = contract::Manifest::read(dir)?;
-    let bytes = calls::compile_app(dir, &types, &sources, release, &env, manifest.data_actor())?;
-    Ok((!sources.is_empty()).then_some(bytes))
+    let direct_surface = if config.app_code {
+        let inspected = app_code::direct::inspect(dir)?;
+        Some(exact_js_ts_build::direct::DirectSurface {
+            tables: inspected.tables,
+            functions: inspected.functions,
+        })
+    } else {
+        None
+    };
+    let bytes = calls::compile_app_with_direct(
+        dir,
+        &types,
+        &sources,
+        release,
+        &env.with_system_locale(),
+        &actor,
+        &reserved,
+        direct_surface.as_ref(),
+    )
+    .map_err(|error| app_refusal(dir, error))?;
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
+        .map_err(|why| format!("app.ts: {why}"))?;
+    if release && !actor.is_empty() {
+        exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
+    }
+    let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
+    if account_actor {
+        exact_apple_tool::build::admit_account_actor(&bytes)?;
+        reject_if!(uses_direct =>
+            "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");
+    }
+    Ok(Provider {
+        ibc: (!sources.is_empty()).then_some(bytes),
+        uses_app_code: uses_app_code || uses_direct,
+        ..Default::default()
+    })
 }
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     let archive = &selected.archive_plan;
+    let account_calls = selected.account.is_some();
     let store = archive.mac_store.is_some();
-    let calls = archive.ibex_carrier || store;
+    let calls = !account_calls
+        && (archive.ibex_carrier || store || archive.app_code || archive.queries.is_some());
+    let origin_calls = calls && selected.origin;
     let presses = selected.worker_engine && selected.test_identifiers;
     writeln!(swift, "let macOpensStore = {store}").unwrap();
     swift_sources! { header;
         selected.worker_engine => ["bool exact_worker_settled(void *, bool);\n"];
         presses => ["uint32_t exact_worker_take_dropped_presses(void *, bool);\n"];
         calls => [r#"bool exact_mac_calls_idle(void *);
-void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
+void *"#, if origin_calls { "exact_origin_calls_start" } else { "exact_mac_calls_start_in_app" }, r#"(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
 void exact_mac_calls_close(void *);
 "#];
     }
@@ -105,13 +333,79 @@ void exact_mac_calls_close(void *);
         @MainActor "takeDroppedMacPresses(_ host: SessionView, posting: Bool) -> Int" =>
             "Int(host.session.map { exact_worker_take_dropped_presses($0, posting) } ?? 0)", "0";
     }
+    // A development host has the worker, and the app that it opens can have no app.ts.
+    let optional = archive.development && archive.ibex_carrier && !store && !selected.origin;
+    let script_only = match archive.app_code {
+        true => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !hasAppCode",
+        false => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil",
+    };
     swift_sources!(swift; calls => [r#"@MainActor func macLocalTurnsSettled(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
+"#,
+        &if optional { format!("  if {script_only} {{ return macEditsSettled(host) }}\n") } else { String::new() },
+        r#"  guard let worker = host.callsStorage as? MacCalls else { return false }
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
+    if selected.workspace_save.is_some() {
+        header.push_str("bool exact_mac_calls_begin_save(void *, const uint8_t *, size_t);\nbool exact_mac_calls_save_answered(void *);\nbool exact_mac_calls_end_save(void *);\n");
+        swift.push_str(r#"let macSaveButton: String? = String(decoding: macSaveBinding.prefix { $0 != 0 }, as: UTF8.self)
+@MainActor func beginWorkspaceSave(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  guard exact_mac_calls_begin_save(worker.raw, macSaveBinding, macSaveBinding.count) else { return false }
+  worker.draft = .saving
+  return true
+}
+@MainActor func workspaceSaveStopped(_ host: SessionView) -> Bool {
+  host.retired || host.session == nil || (host.callsStorage as? MacCalls)?.draft != .saving
+}
+@MainActor func workspaceSaveSettled(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls, macEditsSettled(host) else { return false }
+  // A successful write can start a refresh. A press that sent nothing also settles.
+  return exact_mac_calls_save_answered(worker.raw) || exact_mac_calls_idle(worker.raw)
+}
+@MainActor func endWorkspaceSave(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  worker.draft = .paused
+  return exact_mac_calls_end_save(worker.raw)
+}
+"#);
+    } else if selected.workspace {
+        swift.push_str(
+            r#"let macSaveButton: String? = nil
+@inline(__always) func beginWorkspaceSave(_ host: SessionView) -> Bool { false }
+@inline(__always) func workspaceSaveStopped(_ host: SessionView) -> Bool { true }
+@inline(__always) func workspaceSaveSettled(_ host: SessionView) -> Bool { false }
+@inline(__always) func endWorkspaceSave(_ host: SessionView) -> Bool { false }
+"#,
+        );
+    }
     let sources = &archive.mac_store_sources;
-    if sources.iter().any(|s| s == "discardDraft") {
+    let discard = sources.iter().any(|s| s == "discardDraft");
+    if discard || archive.mac_save {
+        swift.push_str(
+            r#"@MainActor func macDraftReady(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  return worker.draft == .editing && !macWorkspaceComposing(host) && macLocalTurnsSettled(host)
+}
+@MainActor func pauseMacDraft(_ host: SessionView, _ paused: Bool) {
+  (host.callsStorage as? MacCalls)?.draft = paused ? .paused : .editing
+"#,
+        );
+        // A press samples the live clock even after the host cancels its wake timer.
+        // The monotonic clock holds its last sample while the callback returns zero.
+        swift_sources!(swift; selected.clock && archive.mac_save => [r#"  if let session = host.session {
+    if paused { _ = exact_session_live_clock(session, { 0 }) }
+    else if host.wakeStorage != nil { _ = exact_session_live_clock(session, macHostNowMs) }
+  }
+"#]);
+        swift.push_str("  if !paused { host.take() }\n}\n");
+    } else {
+        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
+        swift.push_str(
+            "@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}\n",
+        );
+    }
+    if discard {
         header.push_str("void exact_mac_calls_discard(void *, void *, void (*)(void *, bool), void (*)(void *));\n");
         swift.push_str(r#"private final class MacDiscardReply: @unchecked Sendable {
   let completion: @MainActor (Bool) -> Void
@@ -119,16 +413,11 @@ void exact_mac_calls_close(void *);
   init(_ completion: @escaping @MainActor (Bool) -> Void) { self.completion = completion }
   deinit {
     // Release is guaranteed even on worker shutdown. A missing answer is a failure.
-    DispatchQueue.main.async { [completion, ok] in completion(ok) }
+    RunLoop.main.perform(inModes: [.common, .modalPanel]) { [completion, ok] in
+      MainActor.assumeIsolated { completion(ok) }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
-}
-@MainActor func macDraftReady(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
-  return !worker.reviewing && !macWorkspaceComposing(host) && macLocalTurnsSettled(host)
-}
-@MainActor func pauseMacDraft(_ host: SessionView, _ paused: Bool) {
-  (host.callsStorage as? MacCalls)?.reviewing = paused
-  if !paused { host.take() }
 }
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) {
   guard let worker = host.callsStorage as? MacCalls else { completion(false); return }
@@ -142,31 +431,167 @@ void exact_mac_calls_close(void *);
     })
 }
 "#);
-    } else {
-        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
-        swift.push_str(r#"@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}
-@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
+    } else if selected.workspace {
+        // AppKit needs the terminateLater return before the reply, even without a store.
+        swift.push_str(r#"@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) {
+  RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+    MainActor.assumeIsolated { completion(true) }
+  }
+}
 "#);
     }
+    if selected.embedded_session {
+        swift_sources!(swift; archive.app_modules => [r#"@MainActor func pumpMacCalls(_ host: SessionView) {
+  host.pumpAppModules()
+  pumpEmbeddedCalls(host)
+}
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { pumpEmbeddedCalls(host) }\n");
+        return;
+    }
     if !calls {
+        if archive.app_socket {
+            header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER);
+        }
+        if account_calls && archive.app_code {
+            app_code::account_links(archive.development, archive.app_http, header, swift);
+        }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
         return;
     }
+    let ibex_http = archive.app_http && (archive.ibex_carrier || !archive.app_code);
+    let library_http = archive.app_http && archive.app_code;
+    if ibex_http {
+        header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
+        use exact_apple_tool::build as tool;
+        swift.push_str(tool::http_reader_link(!archive.data_actor.is_empty()));
+        for (linked, declared, stub) in [
+            (
+                archive.app_upload,
+                tool::APP_UPLOAD_HEADER,
+                tool::APP_UPLOAD_STUB,
+            ),
+            (
+                archive.app_download,
+                tool::APP_DOWNLOAD_HEADER,
+                tool::APP_DOWNLOAD_STUB,
+            ),
+        ] {
+            match linked {
+                true => header.push_str(declared),
+                false => swift.push_str(stub),
+            }
+        }
+        if archive.app_upload || archive.app_download {
+            swift.push_str(
+                "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())) }\n",
+            );
+        }
+    } else {
+        swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
+    }
+    let library_transfers = library_http && archive.app_services.transfers;
+    if library_http {
+        header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
+        if !library_transfers {
+            swift.push_str(exact_apple_tool::build::LIBRARY_TRANSFERS_STUB);
+        }
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
+    }
+    let library_sockets = archive.app_code && archive.app_services.sockets;
+    if library_sockets {
+        header.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SOCKETS_STUB);
+    }
+    let library_services = archive.app_code && archive.app_services.any();
+    if library_services {
+        header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
+        let group = selected
+            .app_group
+            .as_deref()
+            .map(|g| serde_json::to_string(g).expect("string"))
+            .unwrap_or_else(|| "nil".into());
+        let _ = writeln!(
+            swift,
+            "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
+        );
+        if archive.app_services.background {
+            let bg_call = exact_apple_tool::build::emit_library_background_run_call(
+                library_http,
+                library_sockets,
+                "planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0",
+                "nil, nil",
+            );
+            let _ = write!(
+                swift,
+                "func exactLibraryBackgroundOp(\n\
+                 \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
+                 \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
+                 ) -> String? {{\n\
+                 \x20 guard let host = host as? ExactLibraryServicesHost else {{ return \"missing services host\" }}\n\
+                 \x20 let budgetMs: UInt64 = kind == \"processing\" ? 600_000 : 30_000\n\
+                 \x20 return host.macBackgroundOp(action: action, taskId: taskId, source: source, earliestMs: earliestMs) {{ src, cancel in\n\
+                 \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
+                 \x20   var planLen = 0\n\
+                 \x20   let planPtr = exactMacBundledPlan(&planLen)?.assumingMemoryBound(to: UInt8.self)\n\
+                 \x20   var nameCopy = src\n\
+                 \x20   _ = nameCopy.withUTF8 {{ n -> Int32 in\n\
+                 {bg_call}\n\
+                 \x20   }}\n\
+                 \x20 }}\n\
+                 }}\n"
+            );
+        } else {
+            swift.push_str(exact_apple_tool::build::LIBRARY_BG_OP_STUB);
+        }
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
+    }
+    let library_streams = archive.app_code && archive.app_services.streams;
+    if library_streams {
+        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
+    }
+    if archive.app_code {
+        header.push_str(app_code::HEADER);
+    }
+    swift.push_str(match archive.app_code {
+        true if archive.development => app_code::LOADED,
+        true => app_code::LINKED,
+        false => app_code::NONE,
+    });
+    match archive.app_socket {
+        true => header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER),
+        false => swift.push_str(exact_apple_tool::build::APP_SOCKET_STUB),
+    }
     let worker = crate::links::optional(selected.worker_engine, "worker_");
+    let pump_name = if selected.origin {
+        "origin_app_calls_pump".to_owned()
+    } else {
+        format!("{worker}mac_calls_pump")
+    };
     bindings! { header, swift, "exact_";
-        true, "bool", format_args!("{worker}mac_calls_pump"), "void *, void *" => "let pumpMacSessionCalls";
+        true, "bool", pump_name, "void *, void *" => "let pumpMacSessionCalls";
     }
     swift_sources! { swift;
+        origin_calls => ["let exact_mac_calls_start_in_app = exact_origin_calls_start\n"];
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];
-        archive.ibex_carrier => [r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
+        optional => [&format!("  if {script_only} {{ return true }}\n")];
+        true => [match (optional, archive.ibex_carrier) {
+            (true, _) => "  let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc ?? Data()\n",
+            (_, true) => r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
     host.presentRefusal("Missing app.ibc. Rebuild the app with app.ts.")
     return false
   }
-"#] else "  let bytes = Data()\n";
+"#,
+            _ => "  let bytes = Data()\n",
+        }];
         store => [r#"  guard let id = Bundle.main.bundleIdentifier,
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
   else { host.presentRefusal("Cannot locate the app's Application Support folder."); return false }
@@ -181,6 +606,10 @@ void exact_mac_calls_close(void *);
     (host.callsStorage as? MacCalls)?.pump(host)
   }
 }
-"#] else "func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
     }
 }
+
+#[cfg(test)]
+#[path = "calls_tests.rs"]
+mod tests;

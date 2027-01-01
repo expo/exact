@@ -2,27 +2,66 @@
 
 use crate::ast::vnext::{OutcomeSubject, OutcomeVariant};
 use crate::ast::{
-    BinOp, Binding, Component, Expr, Node, ShapeDecl, Stmt, TemplatePart, TypeExpr, UnOp,
+    BinOp, Binding, Component, Expr, Node, PropertyForm, PropertyKind, ShapeDecl, Stmt,
+    TemplatePart, TypeExpr, UnOp,
 };
+use crate::scope::STATUS_CALLS;
 use crate::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A resource's name by the name of the request that its status means.
+type Requests = BTreeMap<String, String>;
+
 struct OutcomeCtx {
+    /// The first request of each resource with a second source (`fallback`).
+    requests: Requests,
+    component: String,
+    inputs: BTreeSet<String>,
+    statuses: BTreeMap<String, crate::Param>,
     res_gates: BTreeMap<String, Option<Expr>>,
     /// Resources whose declared record shape defines a field named `"ok"` or `"err"`.
     /// Field access (`r.ok`, `r.err`) on those resources reads the record field rather than
     /// hijacking it for an `Outcome` projection (`r is Ok` / `match r` / `failure(r)` remain).
     res_shape_fields: BTreeMap<String, (bool, bool)>,
     muts: BTreeSet<String>,
+    operation_declared: bool,
     shadowed: BTreeSet<String>,
     used_gates: BTreeSet<String>,
+}
+
+pub(super) fn reads_input_status(c: &Component) -> bool {
+    if c.props.is_empty() && c.injects.is_empty() {
+        return false;
+    }
+    let reads = |e: &Expr| {
+        e.walk()
+            .any(|e| matches!(e, Expr::Call(name, _, _) if STATUS_CALLS.contains(&name.as_str())))
+    };
+    fn in_body(body: &[Stmt], reads: fn(&Expr) -> bool) -> bool {
+        body.iter()
+            .any(|s| s.exprs().any(reads) || s.blocks().iter().any(|block| in_body(block, reads)))
+    }
+    Node::walk(&c.view).flat_map(Node::exprs).any(reads)
+        || c.bindings().any(|b| reads(&b.expr))
+        || c.actions
+            .iter()
+            .any(|a| in_body(&a.body, reads) || a.requires.iter().any(|r| reads(&r.expr)))
+        || !c.requires.is_empty()
+        || !c.properties.is_empty()
+        || !c.tasks.is_empty()
+        || !c.sequences.is_empty()
 }
 
 /// Hoist gated resource `when cond` into the declaring component's `derives` (`__gate_<r>`)
 /// strictly on demand when `r` is observed via `Outcome` (`r.ok`, `r is Ok|Idle`, `match r`),
 /// then rewrite unshadowed `.ok`, `.err`, `is Variant`, and attach `OutcomeSubject` metadata.
 /// Pay-for-what-you-use (`P9`): gated resources without `Outcome` readers emit 0 extra derives.
-pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]) {
+pub(super) fn rewrite_component_outcomes(
+    c: &mut Component,
+    shapes: &[ShapeDecl],
+    requests: &Requests,
+    operation_declared: bool,
+) {
     let res_gates: BTreeMap<String, Option<Expr>> = c
         .resources
         .iter()
@@ -49,21 +88,41 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
         })
         .collect();
     let muts: BTreeSet<String> = c.mutations.iter().map(|m| m.name.clone()).collect();
-    if res_gates.is_empty() && muts.is_empty() {
+    if res_gates.is_empty() && muts.is_empty() && !reads_input_status(c) {
         return;
     }
+    let inputs = c
+        .props
+        .iter()
+        .chain(&c.injects)
+        .map(|p| p.name.clone())
+        .collect();
 
+    let operation_declared = operation_declared
+        || c.props
+            .iter()
+            .chain(&c.injects)
+            .any(|p| p.name == "operation")
+        || c.bindings().any(|b| b.name == "operation")
+        || c.resources.iter().any(|r| r.name == "operation")
+        || c.mutations.iter().any(|m| m.name == "operation")
+        || c.actions.iter().any(|a| a.name == "operation");
     let mut ctx = OutcomeCtx {
+        requests: requests.clone(),
+        component: c.name.clone(),
+        inputs,
+        statuses: BTreeMap::new(),
         res_gates,
         res_shape_fields,
         muts,
+        operation_declared,
         shadowed: BTreeSet::new(),
         used_gates: BTreeSet::new(),
     };
     for s in &mut c.states {
         rewrite_outcome_expr(&mut s.expr, &mut ctx);
     }
-    for p in &mut c.provides {
+    for p in c.provides.iter_mut().chain(&mut c.exposes) {
         rewrite_outcome_expr(&mut p.expr, &mut ctx);
     }
     for d in &mut c.derives {
@@ -85,6 +144,16 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
             rewrite_outcome_expr(g, &mut ctx);
         }
     }
+    for (target, _) in c.mutations.iter_mut().flat_map(|m| &mut m.refreshes) {
+        ctx.name_request(target);
+    }
+    for owner in c
+        .mutations
+        .iter_mut()
+        .filter_map(|m| m.keep.as_mut()?.owner.as_mut())
+    {
+        rewrite_outcome_expr(owner, &mut ctx);
+    }
     for a in &mut c.actions {
         let mut added = Vec::new();
         for p in &a.params {
@@ -92,12 +161,32 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
                 added.push(p.name.clone());
             }
         }
+        for required in &mut a.requires {
+            rewrite_outcome_expr(&mut required.expr, &mut ctx);
+        }
         rewrite_outcome_stmts(&mut a.body, &mut ctx);
         for p in added {
             ctx.shadowed.remove(&p);
         }
     }
+    for required in &mut c.requires {
+        rewrite_outcome_expr(&mut required.expr, &mut ctx);
+    }
+    for property in &mut c.properties {
+        if let PropertyKind::After(action) = &property.kind {
+            let action = c.actions.iter().find(|a| a.name == *action);
+            let params = action.into_iter().flat_map(|a| &a.params);
+            ctx.shadowed.extend(params.map(|p| p.name.clone()));
+        }
+        for line in &mut property.lines {
+            if let PropertyForm::Expr(e) = &mut line.form {
+                rewrite_outcome_expr(e, &mut ctx);
+            }
+        }
+        ctx.shadowed.clear();
+    }
     for t in &mut c.tasks {
+        rewrite_outcome_expr(&mut t.timer.0, &mut ctx);
         if let Some(g) = &mut t.gate {
             rewrite_outcome_expr(g, &mut ctx);
         }
@@ -113,6 +202,7 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
         }
     }
     rewrite_outcome_nodes(&mut c.view, &mut ctx);
+    c.injects.extend(ctx.statuses.into_values());
 
     // Only hoist `when cond` into `derive __gate_<r>` for gated resources actually observed
     // by `Outcome` constructs (`P9`: zero extra bytes or unconditional boot eval otherwise).
@@ -138,6 +228,19 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
     }
 }
 
+impl OutcomeCtx {
+    /// The request whose status `name` asks for.
+    fn request(&self, name: &str) -> String {
+        self.requests.get(name).map_or(name, String::as_str).into()
+    }
+
+    fn name_request(&self, target: &mut String) {
+        if !self.shadowed.contains(target.as_str()) {
+            *target = self.request(target);
+        }
+    }
+}
+
 fn outcome_subject_for(subject: &Expr, ctx: &mut OutcomeCtx) -> Option<Box<OutcomeSubject>> {
     let Expr::Ident(name, _) = subject else {
         return None;
@@ -150,7 +253,7 @@ fn outcome_subject_for(subject: &Expr, ctx: &mut OutcomeCtx) -> Option<Box<Outco
             ctx.used_gates.insert(name.clone());
         }
         return Some(Box::new(OutcomeSubject {
-            name: name.clone(),
+            name: ctx.request(name),
             is_mutation: false,
             gate: gate.map(Box::new),
         }));
@@ -183,7 +286,7 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                             if gate.is_some() {
                                 ctx.used_gates.insert(name.clone());
                             }
-                            let ready = resource_ok_cond(&name, gate.as_ref(), nspan);
+                            let ready = resource_ok_cond(&ctx.request(&name), gate.as_ref(), nspan);
                             *e = Expr::Ternary(
                                 Box::new(ready),
                                 Box::new(Expr::Some(Box::new(Expr::Ident(name, nspan)), sp)),
@@ -193,7 +296,12 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                             return;
                         }
                         if field == "err" && !has_err_field {
-                            *e = Expr::Call("failure".into(), vec![Expr::Ident(name, nspan)], sp);
+                            let name = ctx.request(&name);
+                            *e = Expr::Call(
+                                "failure".into(),
+                                vec![Expr::Ident(name, nspan)].into(),
+                                sp,
+                            );
                             return;
                         }
                     } else if ctx.muts.contains(name.as_str()) {
@@ -202,7 +310,11 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                             return;
                         }
                         if field == "err" {
-                            *e = Expr::Call("failure".into(), vec![Expr::Ident(name, nspan)], sp);
+                            *e = Expr::Call(
+                                "failure".into(),
+                                vec![Expr::Ident(name, nspan)].into(),
+                                sp,
+                            );
                             return;
                         }
                     }
@@ -227,7 +339,13 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                         {
                             ctx.used_gates.insert(name.clone());
                         }
-                        *e = lower_resource_outcome_is(&name, gate.as_ref(), variant, nspan, sp);
+                        *e = lower_resource_outcome_is(
+                            &ctx.request(&name),
+                            gate.as_ref(),
+                            variant,
+                            nspan,
+                            sp,
+                        );
                         return;
                     }
                     if ctx.muts.contains(name.as_str()) {
@@ -300,6 +418,33 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                 ctx.shadowed.remove(&p);
             }
         }
+        Expr::Call(call, args, span) if STATUS_CALLS.contains(&call.as_str()) => {
+            if let [Expr::Ident(input, at)] = args.as_slice() {
+                if ctx.inputs.contains(input)
+                    && !ctx.shadowed.contains(input)
+                    && matches!(call.as_str(), "pending" | "failed" | "failure" | "current")
+                {
+                    let status =
+                        crate::inline::status::parameter(&ctx.component, input, call, *span);
+                    *e = Expr::Ident(status.name.clone(), *at);
+                    ctx.statuses.entry(status.name.clone()).or_insert(status);
+                    return;
+                }
+            }
+            if let [Expr::Ident(target, _), ..] = args.as_mut_slice() {
+                ctx.name_request(target);
+            }
+            for a in args {
+                rewrite_outcome_expr(a, ctx);
+            }
+        }
+        Expr::Call(name, args, _)
+            if name == "operation" && !ctx.operation_declared && !ctx.shadowed.contains(name) =>
+        {
+            if let [Expr::Ident(target, at)] = args.as_slice() {
+                *e = Expr::Ident(crate::operation_slot(target), *at);
+            }
+        }
         Expr::Call(_, args, _) | Expr::List(args, _) | Expr::EnumVariant { args, .. } => {
             for a in args {
                 rewrite_outcome_expr(a, ctx);
@@ -349,12 +494,16 @@ fn lower_resource_outcome_is(
     sp: Span,
 ) -> Expr {
     match variant {
-        OutcomeVariant::Pending => {
-            Expr::Call("pending".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
-        OutcomeVariant::Failed => {
-            Expr::Call("failed".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
+        OutcomeVariant::Pending => Expr::Call(
+            "pending".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
+        OutcomeVariant::Failed => Expr::Call(
+            "failed".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
         OutcomeVariant::Ok => resource_ok_cond(name, gate, sp),
         OutcomeVariant::Idle => match gate {
             Some(g) => Expr::Unary(UnOp::Not, Box::new(g.clone()), sp),
@@ -375,7 +524,7 @@ fn lower_mutation_outcome_is(name: &str, variant: OutcomeVariant, nspan: Span, s
         UnOp::Not,
         Box::new(Expr::Call(
             "pending".into(),
-            vec![Expr::Ident(name.into(), nspan)],
+            vec![Expr::Ident(name.into(), nspan)].into(),
             sp,
         )),
         sp,
@@ -384,19 +533,23 @@ fn lower_mutation_outcome_is(name: &str, variant: OutcomeVariant, nspan: Span, s
         UnOp::Not,
         Box::new(Expr::Call(
             "failed".into(),
-            vec![Expr::Ident(name.into(), nspan)],
+            vec![Expr::Ident(name.into(), nspan)].into(),
             sp,
         )),
         sp,
     );
     let settled = Expr::Binary(BinOp::And, Box::new(not_pend), Box::new(not_fail), sp);
     match variant {
-        OutcomeVariant::Pending => {
-            Expr::Call("pending".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
-        OutcomeVariant::Failed => {
-            Expr::Call("failed".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
+        OutcomeVariant::Pending => Expr::Call(
+            "pending".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
+        OutcomeVariant::Failed => Expr::Call(
+            "failed".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
         OutcomeVariant::Ok => Expr::Binary(BinOp::And, Box::new(settled), Box::new(is_some), sp),
         OutcomeVariant::Idle => Expr::Binary(
             BinOp::And,
@@ -412,7 +565,7 @@ fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
         UnOp::Not,
         Box::new(Expr::Call(
             "pending".into(),
-            vec![Expr::Ident(name.to_string(), sp)],
+            vec![Expr::Ident(name.to_string(), sp)].into(),
             sp,
         )),
         sp,
@@ -421,7 +574,7 @@ fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
         UnOp::Not,
         Box::new(Expr::Call(
             "failed".into(),
-            vec![Expr::Ident(name.to_string(), sp)],
+            vec![Expr::Ident(name.to_string(), sp)].into(),
             sp,
         )),
         sp,
@@ -436,6 +589,9 @@ fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
 fn rewrite_outcome_stmts(stmts: &mut [Stmt], ctx: &mut OutcomeCtx) {
     let mut block_added = Vec::new();
     for s in stmts {
+        if let Stmt::Send { key: Some(key), .. } = s {
+            rewrite_outcome_expr(key, ctx);
+        }
         match s {
             Stmt::Let { name, expr, .. } => {
                 rewrite_outcome_expr(expr, ctx);
@@ -504,7 +660,9 @@ fn rewrite_outcome_stmts(stmts: &mut [Stmt], ctx: &mut OutcomeCtx) {
                 }
                 rewrite_outcome_stmts(body, ctx);
             }
-            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
+            // An action parameter does not shadow what `refresh` names.
+            Stmt::Refresh { target, .. } => *target = ctx.request(target),
+            Stmt::More { target, .. } | Stmt::Retry { target, .. } => ctx.name_request(target),
         }
     }
     for n in block_added {
@@ -516,6 +674,7 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
     for n in nodes {
         match n {
             Node::Element {
+                tag,
                 positional,
                 attrs,
                 children,
@@ -525,7 +684,15 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
                     rewrite_outcome_expr(p, ctx);
                 }
                 for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, ctx);
+                    if a.name == "surface" && tag != "canvas" {
+                        rewrite_outcome_expr(&mut a.value, ctx);
+                        continue;
+                    }
+                    a.value = crate::inline::map_attr_value(a, |value| {
+                        let mut value = value.clone();
+                        rewrite_outcome_expr(&mut value, ctx);
+                        value
+                    });
                 }
                 rewrite_outcome_nodes(children, ctx);
             }
@@ -618,7 +785,11 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
             }
             Node::WithStyle { attrs, body, .. } => {
                 for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, ctx);
+                    a.value = crate::inline::map_attr_value(a, |value| {
+                        let mut value = value.clone();
+                        rewrite_outcome_expr(&mut value, ctx);
+                        value
+                    });
                 }
                 rewrite_outcome_nodes(body, ctx);
             }
@@ -626,7 +797,11 @@ fn rewrite_outcome_nodes(nodes: &mut [Node], ctx: &mut OutcomeCtx) {
                 attrs, when, body, ..
             } => {
                 for a in attrs {
-                    rewrite_outcome_expr(&mut a.value, ctx);
+                    a.value = crate::inline::map_attr_value(a, |value| {
+                        let mut value = value.clone();
+                        rewrite_outcome_expr(&mut value, ctx);
+                        value
+                    });
                 }
                 if let Some(w) = when {
                     rewrite_outcome_expr(w, ctx);

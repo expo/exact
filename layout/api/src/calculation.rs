@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{CalcExpression, CalcId, CalcTable, LayoutUnit};
+use crate::{incremental::bits, CalcExpression, CalcId, CalcTable, LayoutUnit};
 
 /// A length expression is linear or a bounded calculation tree (CSS Values 4 §10.2).
 /// It is built by a style adapter and stored with `CalcTable::insert_value`.
@@ -36,6 +36,9 @@ pub enum CalcOperator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operation {
+    /// The least value of a property that takes no negative length. Unlike an authored
+    /// `max(0px, …)` it leaves the precision of the terms as it is.
+    AtLeastZero,
     Function(CalcFunction),
     Binary(CalcOperator),
 }
@@ -48,7 +51,7 @@ pub struct CalcComparison {
     nodes: usize,
 }
 
-/// The most nodes a comparison tree holds.
+/// The most nodes a comparison tree holds, beside a limit at zero around it.
 const MAX_NODES: usize = 64;
 
 impl CalcValue {
@@ -75,6 +78,21 @@ impl CalcValue {
         };
         Self::operation(Operation::Binary(op), power, vec![left, right])
     }
+
+    /// This calculation, or zero where its result is negative. The limit is no part of what an
+    /// author wrote, so a calculation of the most nodes still takes it.
+    pub fn at_least_zero(self) -> Self {
+        if matches!(&self, Self::Compare(c) if c.operation == Operation::AtLeastZero) {
+            return self;
+        }
+        Self::Compare(CalcComparison {
+            operation: Operation::AtLeastZero,
+            length_power: self.length_power(),
+            nodes: self.nodes() + 1,
+            arguments: vec![self],
+        })
+    }
+
     fn length_power(&self) -> i8 {
         match self {
             Self::Linear(_) => 1,
@@ -118,6 +136,15 @@ impl CalcValue {
         }
     }
 
+    /// Whether a term is not a number, which makes the whole calculation so (CSS Values 4 §10.9).
+    pub fn has_nan(&self) -> bool {
+        match self {
+            Self::Number(value) => value.is_nan(),
+            Self::Linear(value) => value.has_nan(),
+            Self::Compare(value) => value.arguments.iter().any(Self::has_nan),
+        }
+    }
+
     #[inline]
     fn invalid(&self) -> bool {
         match self {
@@ -133,10 +160,7 @@ impl CalcValue {
     fn flatten(&self, push: &mut impl FnMut(CalcExpression)) {
         match self {
             Self::Linear(value) => push(*value),
-            Self::Number(px) => push(CalcExpression {
-                px: *px,
-                ..Default::default()
-            }),
+            Self::Number(px) => push(CalcExpression::pixels(*px)),
             Self::Compare(value) => {
                 push(header(value.operation, value.arguments.len()));
                 for argument in &value.arguments {
@@ -153,6 +177,7 @@ impl CalcValue {
 #[inline]
 fn header(operation: Operation, arguments: usize) -> CalcExpression {
     let tag = match operation {
+        Operation::AtLeastZero => 0,
         Operation::Function(f) => f as usize + 1,
         Operation::Binary(op) => op as usize + 4,
     };
@@ -183,9 +208,13 @@ fn walk<V: Copy>(
     }
     let code = entry.px as usize;
     let (tag, count) = ((code % 8) as u8, code / 8);
-    let comparison = comparison || tag <= 3;
+    let comparison = comparison || matches!(tag, 1..=3);
     let (first, mut next) = walk(entries, at + 1, comparison, leaf, apply);
-    let mut value = first;
+    let mut value = if tag == 0 {
+        apply(tag, first, first)
+    } else {
+        first
+    };
     for i in 1..count {
         let (arg, after) = walk(entries, next, comparison, leaf, apply);
         next = after;
@@ -202,6 +231,7 @@ fn scalar(tag: u8, a: f64, b: f64) -> f64 {
         return f64::NAN;
     }
     match tag {
+        0 => a.max(0.),
         1 => a.min(b),
         2 => a.max(b),
         4 => a + b,
@@ -242,37 +272,82 @@ impl CalcTable {
     #[inline]
     pub fn insert_value(&mut self, value: CalcValue) -> CalcId {
         match value {
-            value if value.length_power() != 1 || value.invalid() => self.insert(CalcExpression {
-                px: f64::NAN,
-                ..Default::default()
-            }),
+            value if value.length_power() != 1 || value.invalid() => {
+                self.insert(CalcExpression::pixels(f64::NAN))
+            }
             CalcValue::Linear(expression) => self.insert(expression),
             value if !value.reads_basis() => {
-                let mut entries = [CalcExpression::default(); MAX_NODES];
+                let mut entries = [CalcExpression::default(); MAX_NODES + 1];
                 let mut len = 0usize;
                 value.flatten(&mut |entry| {
                     entries[len] = entry;
                     len += 1;
                 });
                 let px = calculation_result(evaluate(&entries[..len], 0, &mut |term| term.px).0);
-                self.insert(CalcExpression {
-                    px,
-                    ..Default::default()
-                })
+                self.insert(CalcExpression::pixels(px))
             }
             value => {
-                let id = CalcId(
-                    self.expressions
-                        .len()
-                        .try_into()
-                        .expect("calc table exhausted"),
-                );
+                let id = self.next_id();
                 // The entries go in directly: `insert` refuses a header.
                 self.expressions.reserve(value.nodes());
                 value.flatten(&mut |entry| self.expressions.push(entry));
                 self.compare = Some(resolve_comparison);
                 id
             }
+        }
+    }
+
+    /// The first entry equal bit for bit to `added`, the calculation last stored, which is
+    /// dropped if an earlier one is.
+    pub(crate) fn find(&mut self, added: CalcId) -> CalcId {
+        let (stored, value) = self.expressions.split_at(added.0 as usize);
+        let same = |w: &[CalcExpression]| w.iter().map(bits).eq(value.iter().map(bits));
+        let Some(at) = stored.windows(value.len()).position(same) else {
+            return added;
+        };
+        self.expressions.truncate(added.0 as usize);
+        CalcId(at as u32)
+    }
+
+    // A released edge refers to the original comparison, even at MAX_NODES.
+    // Negative infinity marks a one-based root index followed by its pixel
+    // offset and floor. Fold repeated releases into the same two values.
+    pub(crate) fn add_to_comparison(
+        &mut self,
+        id: CalcId,
+        extra: LayoutUnit,
+        least: LayoutUnit,
+    ) -> CalcId {
+        let (root, offset, floor) = self.adjustment(id);
+        let sum = [
+            CalcExpression {
+                fraction: f64::NEG_INFINITY,
+                px: f64::from(root.0) + 1.,
+                ..Default::default()
+            },
+            CalcExpression {
+                px: offset + extra.to_f64(),
+                fraction: floor.max(least.to_f64() - offset),
+                ..Default::default()
+            },
+        ];
+        let id = self.next_id();
+        self.expressions.extend(sum);
+        id
+    }
+
+    /// The comparison `id` adjusts, or itself, with the pixels added to it and its floor.
+    pub(crate) fn adjustment(&self, id: CalcId) -> (CalcId, f64, f64) {
+        let entry = self.get(id);
+        if entry.fraction == f64::NEG_INFINITY && is_header(entry) {
+            let adjustment = self.expressions[id.0 as usize + 1];
+            (
+                CalcId((entry.px - 1.) as u32),
+                adjustment.px,
+                adjustment.fraction,
+            )
+        } else {
+            (id, 0., f64::NEG_INFINITY)
         }
     }
 
@@ -297,14 +372,20 @@ impl CalcTable {
             let percent = term.percent.fraction() * 100.;
             f64::from(term.px as f32 + percent as f32 / 100. * basis + term.fraction as f32 * basis)
         };
-        walk(
+        let (root, offset, floor) = self.adjustment(id);
+        let result = walk(
             &self.expressions,
-            id.0 as usize,
+            root.0 as usize,
             false,
             &mut { term },
             &scalar,
         )
-        .0
+        .0;
+        if result.is_nan() {
+            result
+        } else {
+            result.max(floor) + offset
+        }
     }
 
     /// An upper bound of the expression `id` over nonnegative containing
@@ -333,14 +414,16 @@ impl CalcTable {
                 corners.into_iter().fold(f64::NEG_INFINITY, f64::max),
             ]
         };
-        walk(
+        let (root, offset, floor) = self.adjustment(id);
+        let result = walk(
             &self.expressions,
-            id.0 as usize,
+            root.0 as usize,
             false,
             &mut { limits },
             &combine,
         )
-        .0[1]
+        .0[1];
+        scalar(2, result, floor) + offset
     }
 }
 
@@ -401,6 +484,64 @@ mod tests {
             Some(LayoutUnit::from_raw(640)),
             "a comparison without a basis folds to its pixels"
         );
+    }
+
+    #[test]
+    fn a_released_edge_keeps_the_comparison_within_the_node_limit() {
+        let mut table = CalcTable::default();
+        let term = CalcExpression {
+            fraction: -0.5,
+            ..Default::default()
+        };
+        let args = vec![term.into(); MAX_NODES - 1];
+        let root = table.insert_value(CalcValue::compare(CalcFunction::Min, args).unwrap());
+        let one = LayoutUnit::from_raw(64);
+        let grown = table.add_to_comparison(root, one, LayoutUnit::ZERO);
+        assert_eq!(table.expressions.len(), MAX_NODES + 2);
+        let again = table.add_to_comparison(grown, one, LayoutUnit::MIN);
+        assert_eq!(table.at(again, one), 2.);
+        assert_eq!(table.at(root, one), -0.5);
+        assert_eq!(table.at(grown, one), 1.);
+        assert_eq!(table.upper_bound(grown, 100.), 1.);
+
+        let invalid = table.insert_value(px(f64::NAN));
+        let released = table.add_to_comparison(invalid, one, LayoutUnit::ZERO);
+        assert!(table.upper_bound(released, 100.).is_nan());
+    }
+
+    #[test]
+    fn a_limit_at_zero_takes_a_full_tree_and_keeps_the_precision_of_its_terms() {
+        let whole = |px| CalcExpression {
+            percent: "100".parse().unwrap(),
+            px,
+            ..Default::default()
+        };
+        let mut table = CalcTable::default();
+        let mut used = |value: CalcValue, basis| {
+            let id = table.insert_value(value.at_least_zero());
+            let basis = LayoutUnit::from_raw(basis);
+            let bound = table.upper_bound(id, basis.to_f64());
+            (table.at(id, basis), bound >= table.at(id, basis))
+        };
+        let exact = whole(-33.34).at(LayoutUnit::from_raw(19_200_001));
+        assert_eq!(used(whole(-33.34).into(), 19_200_001), (exact, true));
+        assert_eq!(used(whole(-33.34).into(), 64), (0., true));
+
+        let full = |first: CalcExpression| {
+            let mut terms = vec![first.into()];
+            terms.resize(MAX_NODES - 1, px(-1.));
+            CalcValue::compare(CalcFunction::Min, terms).unwrap()
+        };
+        assert_eq!(used(full(whole(0.)), 64), (0., true));
+        assert_eq!(used(full(px_expression(0.)), 64), (0., true));
+        let limited = full(whole(0.)).at_least_zero();
+        assert_eq!(
+            CalcValue::binary(CalcOperator::Add, limited, px(1.)),
+            Err("calc")
+        );
+        // A second limit adds nothing, so a fixed calculation of the most nodes still fits.
+        let fixed = full(px_expression(0.)).at_least_zero();
+        assert_eq!(used(fixed, 64), (0., true));
     }
 
     #[test]

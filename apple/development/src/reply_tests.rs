@@ -46,7 +46,16 @@ struct Resident {
 
 impl Resident {
     fn start(&mut self, session: &mut Session, record: Record) {
+        let action = if reads(&record) {
+            json!({"reads": true})
+        } else {
+            json!({})
+        };
         let record = serde_json::to_vec(&record).unwrap();
+        assert_eq!(self.begin(session, &record), action);
+    }
+
+    fn begin(&mut self, session: &mut Session, record: &[u8]) -> Value {
         let mut count = 0;
         unsafe {
             let bytes = exact_host_begin(
@@ -56,11 +65,13 @@ impl Resident {
                 record.len(),
                 &mut count,
             );
-            assert_eq!(
-                serde_json::from_slice::<Value>(slice::from_raw_parts(bytes, count)).unwrap(),
-                json!({})
-            );
+            serde_json::from_slice(slice::from_raw_parts(bytes, count)).unwrap()
         }
+    }
+
+    fn abort(&mut self, session: &mut Session) {
+        unsafe { exact_host_abort((&mut self.listener as *mut Listener).cast()) };
+        assert_eq!(self.end(session).unwrap_err(), "no record; begin one first");
     }
 
     fn request(&mut self, session: &mut Session, record: Record) -> Answered {
@@ -113,8 +124,134 @@ impl Resident {
     }
 }
 
+/// The answer to `record` when the host posts `events` for it, and the verdict of each event.
+fn answer_with<const N: usize>(
+    resident: &mut Resident,
+    session: &mut Session,
+    record: Record,
+    events: [Event; N],
+) -> (Verdict, [Verdict; N]) {
+    let action = resident.begin(session, &serde_json::to_vec(&record).unwrap());
+    assert!(action.get("error").is_none(), "{action}");
+    let turns = events.map(|event| {
+        let engine = session.engine().unwrap();
+        assert_eq!(engine.post(event), Verdict::Queued);
+        engine.run()
+    });
+    let Answered::Input { verdict, .. } = resident.end(session).unwrap() else {
+        panic!("an input must answer with its verdict");
+    };
+    (verdict, turns)
+}
+
+/// Open the app and show its page. Returns its address: the revision and the generation.
+fn show(session: &mut Session) -> (u64, u32) {
+    let loaded = session.engine().unwrap();
+    loaded.open("/").unwrap();
+    let header = loaded.engine.take_revision().unwrap().unwrap().header;
+    let shown = exact_engine_api::Acknowledgement::new(SESSION, header.revision, header.generation);
+    assert_eq!(loaded.engine.acknowledge(shown), Verdict::Accepted);
+    (header.revision, header.generation)
+}
+
+/// What UIKit reports about a page that is no longer shown. Its turn is dropped.
+fn stale_observation(generation: u32) -> Event {
+    use exact_scene::{Observation, Observed, Phase};
+    let (kind, phase) = (Observed::Scroll as u32, Phase::Changed as u32);
+    let record = Observation::new(SESSION, 0, generation, 1, 1, 0, kind, phase);
+    let value = Vec::new();
+    Event::Observed { record, value }
+}
+
 #[test]
-fn only_interactive_open_samples_the_device_clock() {
+fn seeded_action_needs_its_own_input_even_when_uikit_reports_success() {
+    let (mut session, mut resident) = (boot(), Resident::default());
+    let (_, generation) = show(&mut session);
+    let advance = Listener::node(&mut session, "advance".into())
+        .unwrap()
+        .unwrap();
+    let record = Record::Action {
+        test_id: "message".into(),
+        name: "Next".into(),
+    };
+    let events = [
+        Event::Press { node: advance },
+        stale_observation(generation),
+    ];
+    let (verdict, _) = answer_with(&mut resident, &mut session, record.clone(), events);
+    assert_eq!(verdict, Verdict::Accepted);
+
+    // A handler that returns true without posting input must not reuse the last press.
+    let action = resident.begin(&mut session, &serde_json::to_vec(&record).unwrap());
+    assert_eq!(action["action"], "Next");
+    assert_eq!(action["reads"], Value::Null);
+    let error = resident
+        .listener
+        .act(&mut session, Value::Null, true)
+        .unwrap_err();
+    assert!(error.contains("did not deliver"), "{error}");
+}
+
+#[test]
+fn a_press_answers_with_its_own_turn() {
+    use Verdict::{Accepted, CommitRefused, Dropped};
+    let (mut session, mut resident) = (boot(), Resident::default());
+    let (revision, generation) = show(&mut session);
+    let stale = || stale_observation(generation);
+    let mut node = |id: &str| Listener::node(&mut session, id.into()).unwrap().unwrap();
+    let (advance, message) = (node("advance"), node("message"));
+    let press = |node| Event::Press { node };
+    // The canvas host's log keeps the shown address around the press.
+    let shown = Event::Shown {
+        revision,
+        generation: 1,
+        input: press(advance).into(),
+    };
+    let mut answer = |record, events| answer_with(&mut resident, &mut session, record, events);
+    let pressed = |id: &str| Record::Press(id.into());
+
+    let own = (Accepted, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer(pressed("advance"), [stale(), shown, stale()]), own);
+    let events = [stale(), press(advance), stale()];
+    assert_eq!(answer(pressed("advance"), events), own);
+    // The memory of a press ends with it: the last turn answers for another record.
+    let events = [stale(), press(advance), stale()];
+    let last = (Dropped, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer(Record::Back, events), last);
+    // Another node's turn does not answer for a node without a handler.
+    let events = [press(message), press(advance), stale()];
+    let refused = (CommitRefused, [CommitRefused, Accepted, Dropped]);
+    assert_eq!(answer(pressed("message"), events), refused);
+    // A press without an event for its node answers with the last turn.
+    let events = [stale(), stale(), press(advance)];
+    let other = (Accepted, [Dropped, Dropped, Accepted]);
+    assert_eq!(answer(pressed("message"), events), other);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_link_press_answers_with_the_turn_that_pushes_the_page() {
+    use exact_scene::{NativeEvent, Target};
+    use Verdict::{Accepted, Dropped};
+    let mut session = boot_fixture("../../apps/apple-navigation/app.contract");
+    let (revision, generation) = show(&mut session);
+    let node = Listener::node(&mut session, "detail".into()).unwrap();
+    let link = Event::Native {
+        target: Target::new(revision, node.unwrap(), 1),
+        kind: NativeEvent::Navigate,
+        request: 0,
+        value: "/detail".into(),
+    };
+    let stale = || stale_observation(generation);
+    let record = Record::Press("detail".into());
+    let events = [stale(), link, stale()];
+    let answer = answer_with(&mut Resident::default(), &mut session, record, events);
+    assert_eq!(answer, (Accepted, [Dropped, Accepted, Dropped]));
+    assert_eq!(session.engine().unwrap().url(), "/detail");
+}
+
+#[test]
+fn live_ios_open_and_interactive_launch_share_device_time() {
     let clock_session = || {
         let mut session = boot_fixture("tests/clock.contract");
         session.engine().unwrap().engine.set_wall_clock(|facts| {
@@ -128,12 +265,86 @@ fn only_interactive_open_samples_the_device_clock() {
     assert!(interactive.open("/"));
     shown_at(&mut interactive, "reading", "1234 | ru-RU | ru-RU");
 
+    let mut live = clock_session();
+    let mut host = Resident::default();
+    let action = host.begin(&mut live, br#"{"open_live":"/"}"#);
+    assert_eq!(action, json!({"liveOpen":true}));
+    assert!(matches!(host.end(&mut live), Ok(Answered::Opened(Ok(_)))));
+    shown_at(&mut live, "reading", "1234 | ru-RU | ru-RU");
+
     let mut driven = clock_session();
     assert!(matches!(
         Resident::default().request(&mut driven, Record::Open("/".into())),
         Answered::Opened(Ok(_))
     ));
     shown_at(&mut driven, "reading", "0 | en-US | en-US");
+}
+
+#[test]
+fn refused_live_clock_drops_the_pending_open() {
+    extern "C" fn now() -> f64 {
+        1_000.
+    }
+    let mut session = boot();
+    let mut resident = Resident::default();
+    let action = resident.begin(&mut session, br#"{"open_live":"/"}"#);
+    assert_eq!(action["liveOpen"], true);
+    session.engine().unwrap().engine.retire_step();
+    assert!(!exact_apple_images::captured::lend(
+        &mut session,
+        now,
+        |engine| engine.now_ms()
+    ));
+    resident.abort(&mut session);
+}
+
+#[test]
+fn live_ios_open_times_scroll_reports_and_wakes_the_mount_timer() {
+    use exact_engine_api::{Deadlines, ScrollMotion};
+    use std::{cell::Cell, rc::Rc};
+
+    let mut session = boot_fixture("tests/live.contract");
+    let mut resident = Resident::default();
+    let action = resident.begin(&mut session, br#"{"open_live":"/"}"#);
+    let time = Rc::new(Cell::new(1_000.));
+    if action["liveOpen"] == true {
+        let read = time.clone();
+        let engine = &mut session.engine().unwrap().engine;
+        assert_eq!(
+            engine.live_clock(Box::new(move || read.get())),
+            Verdict::Accepted
+        );
+    }
+    assert!(matches!(
+        resident.end(&mut session),
+        Ok(Answered::Opened(Ok(_)))
+    ));
+    let node = Listener::node(&mut session, "s".into()).unwrap().unwrap();
+    for at in [1_010., 1_110.] {
+        time.set(at);
+        let engine = session.engine().unwrap();
+        let scroll = Event::Scroll {
+            node,
+            motion: ScrollMotion::By(300.),
+            position: None,
+        };
+        assert_eq!(engine.post(scroll), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    shown_at(&mut session, "took", "100");
+    shown_at(&mut session, "fired", "0");
+    let arm = session.engine().unwrap().engine.armed_deadline().unwrap();
+    assert_eq!(arm.time.at_ms, 1_250.);
+    time.set(arm.time.at_ms);
+    let mut ran = false;
+    assert!(exact_apple_images::captured::run_wake(
+        &mut session,
+        arm,
+        time.get(),
+        &mut ran
+    ));
+    assert!(ran);
+    shown_at(&mut session, "fired", "1250");
 }
 
 #[test]
@@ -207,6 +418,25 @@ fn mounted_position_lookup_uses_the_installed_publication() {
         assert_eq!(located.nodes[0].test_id.as_deref(), Some(expected));
     }
     let before = turns(&mut mounted);
+    let record = serde_json::to_vec(&Record::Inspect("original".into())).unwrap();
+    let action = resident.begin(&mut mounted, &record);
+    let id = action["inspect"].as_u64().unwrap();
+    let labels = json!({"Labels": {"count": 2, "accessibility": true}});
+    let shown = |node| json!({"node": node, "presenter": labels});
+    let Answered::Inspected { site, .. } = resident
+        .listener
+        .act(&mut mounted, shown(id), false)
+        .unwrap()
+    else {
+        panic!("expected the mounted site");
+    };
+    assert_eq!(json!(site.presenter), labels);
+    resident.begin(&mut mounted, &record);
+    let stale = resident
+        .listener
+        .act(&mut mounted, shown(id + 1), false)
+        .unwrap_err();
+    assert!(stale.contains("node changed"), "{stale}");
     resident.start(
         &mut mounted,
         Record::MountedAt {
@@ -225,6 +455,60 @@ fn mounted_position_lookup_uses_the_installed_publication() {
         "{refused}"
     );
     assert_eq!(turns(&mut mounted), before);
+}
+
+#[test]
+fn a_live_read_precedes_the_cached_response_it_delivers() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cached.contract");
+    let compiled = Compiled::new(&fixture).unwrap();
+    let engine = exact_apple_images::captured::both::E::compiled(&compiled, SESSION).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let mut resident = Resident::default();
+    resident.begin(&mut session, br#"{"open_live":"/"}"#);
+    let opened = resident.end(&mut session);
+    assert!(matches!(opened, Ok(Answered::Opened(Ok(_)))));
+    // Cache a response for each of two URLs, and end on the first one again.
+    for text in ["first", "second"] {
+        let Answered::Requests(live) = resident.request(&mut session, Record::LiveRequests) else {
+            panic!("a timed drag must see the released requests")
+        };
+        let requests = resident.requests(&mut session);
+        let [capability] = requests.as_slice() else {
+            panic!("one request for {text}: {requests:?}");
+        };
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].capability, *capability);
+        let reply = Record::Reply {
+            capability: capability.clone(),
+            reply: Reply::Response {
+                status: 200,
+                headers: vec![("Cache-Control".into(), "max-age=60".into())],
+                body: serde_json::to_vec(&json!({"text": text})).unwrap(),
+            },
+        };
+        assert!(matches!(
+            resident.request(&mut session, reply),
+            Answered::Replied(Verdict::Accepted)
+        ));
+        let other = Listener::node(&mut session, "other".into()).unwrap();
+        let engine = session.engine().unwrap();
+        let press = Event::Press {
+            node: other.unwrap(),
+        };
+        assert_eq!(engine.post(press), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    let locations = session.engine().unwrap().engine.development_locations();
+    let mut nodes = locations.unwrap().0.node_locations();
+    // The fixture shows "Waiting" on line 18 while its resource is pending.
+    let site = nodes.find(|(_, at)| at.position[0] == 18).unwrap().0;
+    drop(nodes);
+    let mut waiting = || match resident.request(&mut session, Record::Mounted(vec![site])) {
+        Answered::Mounted(nodes) => nodes.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([waiting(), waiting()], [1, 0]);
+    shown(&mut session, "first");
 }
 
 fn delivery(capability: &CapabilityInfo, text: &str) -> Record {
@@ -268,6 +552,14 @@ impl Drop for ImageOwner {
     fn drop(&mut self) {
         unsafe { exact_apple_images::exact_images_free(self.0) };
     }
+}
+
+#[test]
+fn a_session_tells_why_its_engine_did_not_start() {
+    let refused = || Err("cannot run `value.style.filter`".into());
+    let owner = ImageOwner(exact_apple_images::resident_image_session(SESSION, refused).unwrap());
+    let error = unsafe { &mut *owner.0.cast::<Session>() }.engine().err();
+    assert_eq!(error.as_deref(), Some("cannot run `value.style.filter`"));
 }
 
 fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String> {
@@ -365,7 +657,10 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
         recorded.len(),
         started.elapsed()
     );
-    if recorded.len() != edits || !recorded.iter().zip(&values).all(|(turn, text)| {
+    // Each edit carries the whole text, so a newer one takes the last waiting place.
+    let waiting = edits.min(exact_engine_api::WAITING_EDITS);
+    let kept = values[..waiting - 1].iter().chain(values.last());
+    if recorded.len() != waiting || !recorded.iter().zip(kept).all(|(turn, text)| {
         turn.verdict == Verdict::Accepted
             && matches!(&turn.cause, Cause::Event(Event::Text { node: id, text: value }) if *id == node && value == text)
     }) {
@@ -382,7 +677,7 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
     assert!(unsafe { exact_images_run(raw) });
     assert_eq!(
         turns(unsafe { &mut *raw.cast::<Session>() }),
-        before + edits
+        before + waiting
     );
     Ok(())
 }
@@ -627,10 +922,7 @@ fn abort_preserves_the_reply_for_retry() {
     let fresh = resident.issue(&mut session);
     let count = turns(&mut session);
     resident.start(&mut session, delivery(&fresh, "Aborted answer"));
-    unsafe { exact_host_abort((&mut resident.listener as *mut Listener).cast()) };
-    assert!(
-        matches!(resident.end(&mut session), Err(error) if error == "no record; begin one first")
-    );
+    resident.abort(&mut session);
     assert_eq!(turns(&mut session), count);
     assert_eq!(
         resident.requests(&mut session).as_slice(),
@@ -903,4 +1195,82 @@ component App:
         assert_eq!(plan_flags(&plan), expected, "{name}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn interactive_save_replaces_only_presentation_on_the_open_session() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("replies.contract");
+    let compiled = Compiled::new(&path).unwrap();
+    let mut plan = compiled.plan().clone();
+    let raw = exact_apple_images::resident_image_session(SESSION, || {
+        exact_apple_session::core_engine(
+            &plan.encode(),
+            SESSION,
+            Box::new(Measure),
+            DEFAULT_VIEWPORT,
+        )
+    })
+    .unwrap();
+    let _owner = ImageOwner(raw);
+    let session = unsafe { &mut *raw.cast::<Session>() };
+    show(session);
+    shown(session, "Waiting");
+    let mut edit = |from: &str, to: &str| {
+        let index = (0..plan.strings.len())
+            .find(|i| &plan.strings[*i] == from)
+            .unwrap();
+        plan.strings.set(index, to);
+        plan.encode()
+    };
+    let saved = edit("Waiting", "Loading");
+    let mut listener = Listener::default();
+    let mut apply = |plan: &[u8], parts: usize| unsafe {
+        let mut save = Vec::new();
+        for part in [plan, b"sites", b"styles"].into_iter().take(parts) {
+            save.extend((part.len() as u32).to_be_bytes());
+            save.extend(part);
+        }
+        let owner = (&mut listener as *mut Listener).cast();
+        exact_host_edit(owner, raw, save.as_ptr(), save.len())
+    };
+    assert!(!apply(&saved, 2), "a save without its style table");
+    shown(unsafe { &mut *raw.cast::<Session>() }, "Waiting");
+    assert!(apply(&saved, 3));
+    shown(unsafe { &mut *raw.cast::<Session>() }, "Loading");
+    assert!(!apply(&edit("advance", "renamed"), 3));
+    shown(unsafe { &mut *raw.cast::<Session>() }, "Loading");
+    assert_eq!(listener.selections.as_deref(), Some(&b"styles"[..]));
+}
+
+#[test]
+fn an_attached_listener_lists_requests_and_leaves_them_to_the_app() {
+    let mut session = boot();
+    let mut attached = Resident {
+        listener: Listener {
+            live: true,
+            attached: Some(0),
+            ..Listener::default()
+        },
+    };
+    show(&mut session);
+    attached.request(&mut session, Record::Url);
+    assert_eq!(attached.requests(&mut session), []);
+    let sent = session.engine().unwrap().take_work();
+    let [work] = &sent[..] else {
+        panic!("the listener took the app's request");
+    };
+    assert_eq!(attached.requests(&mut session), [work.capability.info()]);
+
+    let node = Listener::node(&mut session, "advance".into())
+        .unwrap()
+        .unwrap();
+    let press = Record::Press("advance".into());
+    let (verdict, _) = answer_with(&mut attached, &mut session, press, [Event::Press { node }]);
+    assert_eq!(verdict, Verdict::Accepted);
+    let next = session.engine().unwrap().take_work();
+    assert_eq!(attached.requests(&mut session), [next[0].capability.info()]);
+    let Answered::Cancelled(cancelled) = attached.request(&mut session, Record::Cancelled) else {
+        panic!("the listener must report cancellations");
+    };
+    assert_eq!(cancelled, [work.capability.info().ticket]);
 }

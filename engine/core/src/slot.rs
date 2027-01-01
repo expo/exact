@@ -4,6 +4,7 @@ use crate::{
     CoreFault,
 };
 use alloc::{boxed::Box, vec::Vec};
+use core::num::{NonZeroU32, NonZeroU64};
 
 pub const PAGE_SIZE: usize = 64;
 const PAGE_COUNT: usize = 1024;
@@ -124,7 +125,7 @@ impl<T, const WIDTH: usize> Pages<T, WIDTH> {
         self.pages.get_mut(p)?.as_mut()?.get_mut(i)
     }
     /// Each row of a present page, with its slot.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, exact_theme_modes))]
     pub(crate) fn rows(&self) -> impl Iterator<Item = (u32, &T)> {
         (self.pages.iter().enumerate())
             .filter_map(|(p, page)| Some((p, page.as_ref()?)))
@@ -196,6 +197,14 @@ impl<T> Default for PagedColumn<T> {
     }
 }
 impl<T> PagedColumn<T> {
+    #[cfg(exact_theme_modes)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (SlotId, &T)> {
+        self.rows.rows().filter_map(|(slot, row)| {
+            let (generation, row) = row.as_ref()?;
+            let generation = *generation;
+            Some((SlotId { slot, generation }, row))
+        })
+    }
     pub(crate) fn drop_empty_page(&mut self, page: usize) {
         if let Some(rows) = self.rows.pages.get_mut(page) {
             rows.take_if(|r| r.iter().all(Option::is_none));
@@ -231,11 +240,12 @@ pub(crate) struct Heads {
     next: u32,
     issued: u32,
     released_mounts: u32,
-    free: Option<u32>,
+    // List heads and Frozen store slot + 1 so an empty head costs no extra word.
+    free: Option<NonZeroU32>,
     /// Acknowledged batches, most recent first and low slot first in each.
-    ready: Option<u32>,
+    ready: Option<NonZeroU32>,
     /// Last removal epoch in the unpublished suffix.
-    pending: Option<u64>,
+    pending: Option<NonZeroU64>,
 }
 // Zero retires a slot. Free slots hold the end marker or a biased slot index.
 const LIVE: u32 = 1;
@@ -254,7 +264,7 @@ pub(crate) struct Meta {
 
 struct Frozen {
     epoch: u64,
-    first_plus_one: core::num::NonZeroU32,
+    first_plus_one: NonZeroU32,
     last: u32,
 }
 
@@ -301,7 +311,7 @@ impl SlotAllocator {
     /// The delta visits removals in slot order. A replacement for a refused
     /// revision also covers the slots already frozen for that revision.
     pub(crate) fn freeze_removals(&mut self) -> Option<impl FnMut(SlotId) + '_> {
-        let epoch = self.heads.pending.take()?;
+        let epoch = self.heads.pending.take()?.get();
         Some(move |id: SlotId| {
             let row = self.rows.get_mut(id.slot).expect("removed slot");
             if row.membership == 0 {
@@ -316,7 +326,7 @@ impl SlotAllocator {
             } else {
                 self.frozen = Some(Frozen {
                     epoch,
-                    first_plus_one: core::num::NonZeroU32::new(id.slot + 1).unwrap(),
+                    first_plus_one: NonZeroU32::new(id.slot + 1).unwrap(),
                     last: id.slot,
                 });
             }
@@ -330,8 +340,8 @@ impl SlotAllocator {
     pub fn advance_ack(&mut self, epoch: u64) {
         if let Some(batch) = self.frozen.take_if(|batch| batch.epoch <= epoch) {
             self.rows.get_mut(batch.last).unwrap().membership =
-                self.heads.ready.map_or(FREE_END, |s| s + LINK);
-            self.heads.ready = Some(batch.first_plus_one.get() - 1);
+                FREE_END + self.heads.ready.map_or(0, NonZeroU32::get);
+            self.heads.ready = Some(batch.first_plus_one);
         }
     }
     fn write(&mut self, slot: u32, value: Meta, journal: &mut TxnJournal) -> Result<(), CoreFault> {
@@ -353,11 +363,12 @@ impl SlotAllocator {
         } else {
             &mut self.heads.ready
         };
-        let slot = if let Some(slot) = *head {
+        let slot = if let Some(first) = *head {
+            let slot = first.get() - 1;
             let Some(m) = self.rows.get(slot).filter(|m| m.membership >= FREE_END) else {
                 return Err(CoreFault::StaleSlot);
             };
-            *head = m.membership.checked_sub(LINK);
+            *head = NonZeroU32::new(m.membership - FREE_END);
             slot
         } else {
             let slot = self.heads.next;
@@ -411,12 +422,13 @@ impl SlotAllocator {
         removal_epoch: u64,
         journal: &mut TxnJournal,
     ) -> Result<(), CoreFault> {
-        self.release(id, Some(removal_epoch), journal)
+        let epoch = NonZeroU64::new(removal_epoch).ok_or(CoreFault::InvalidPhase)?;
+        self.release(id, Some(epoch), journal)
     }
     fn release(
         &mut self,
         id: SlotId,
-        epoch: Option<u64>,
+        epoch: Option<NonZeroU64>,
         journal: &mut TxnJournal,
     ) -> Result<(), CoreFault> {
         let mut meta = self
@@ -444,8 +456,8 @@ impl SlotAllocator {
                 self.heads.pending = Some(epoch);
                 meta.membership = WAITING;
             } else {
-                let next = self.heads.free.replace(id.slot);
-                meta.membership = next.map_or(FREE_END, |s| s + LINK);
+                meta.membership = FREE_END + self.heads.free.map_or(0, NonZeroU32::get);
+                self.heads.free = NonZeroU32::new(id.slot + 1);
             }
         }
         if self.removed.is_none() {

@@ -1,6 +1,7 @@
 check = "cargo test -p exact-apple-tool --test accessibility -- --ignored"
 
-exclusive = ["simulator", "target/skelios/device-hello-release"]
+builds = "Compile the generated core links of each app in its product directory."
+exclusive = ["simulator", "target/skelios/device-hello-release", "cache:apple-session"]
 
 prebuilt = ["cache:apple-simulator", "cache:apple-device", "cache:apple-resident"]
 
@@ -9,7 +10,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "apps/product-tabs"]
+paths = ["apple", "scene", "apps/apple-list/disclosure.contract", "apps/product-tabs", "contract/reference/docs/recipes/combobox.md"]
 
 requires = ["xcrun --find simctl"]
 

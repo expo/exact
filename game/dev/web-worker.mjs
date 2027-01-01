@@ -1,8 +1,5 @@
-// Development-only O14 reload worker (LLP 1183.009 O6–O14, LLP 1229 D4 Slice 3).
-// Lives strictly under `game/dev/` (zero shipped bytes in `game/web/` delivery bundles).
-// Answers the ten O14 commands (`warm`, `hold`, `carry`, `adopt`, `draw`, `show`, `resume`,
-// `end`, `forked`, `content`) plus `start`, `input`, `resize`, and `status` for one
-// generation's Wasm module bound to `gpu/ring/ring.mjs`.
+// Each development worker owns one Wasm generation and its surface (LLP 1183.009 O14).
+// Keep this protocol out of the delivery bundle.
 
 let wasm = null;
 let ptr = 0;
@@ -12,13 +9,17 @@ let rawDevice = null;
 let canvasRef = null;
 let schema = null;
 let wire = null;
-let ring = null;
 let repliesMod = null;
 let generation = 0;
+let observe; // whether the page takes publications, and whether it takes messages
+let reader;
+let busy = false;
 let submission = 0n;
+let sent; // the last message, and the tick that takes it
 let held = true;
 let staged = false;
 let stopped = false;
+const presentation = null;
 let raf = null;
 let canvasSize = [640, 360, 1];
 let currentArgs = new Uint8Array(0);
@@ -41,9 +42,7 @@ const enqueueWork = fn => {
 const outBytes = () => new Uint8Array(wasm.memory.buffer, wasm.output(ptr), wasm.output_len(ptr));
 const msgText = () => {
   const plen = wasm?.panic_len?.() ?? 0;
-  if (plen > 0) {
-    return dec.decode(new Uint8Array(wasm.memory.buffer, wasm.panic_message(), plen));
-  }
+  if (plen > 0) return dec.decode(new Uint8Array(wasm.memory.buffer, wasm.panic_message(), plen));
   if (!wasm || !ptr) return '';
   return dec.decode(new Uint8Array(wasm.memory.buffer, wasm.message(ptr), wasm.message_len(ptr)));
 };
@@ -66,6 +65,11 @@ function callWasm(name, ...args) {
   if (rc !== 0) throw new Error(msgText() || `${name} refused (${rc})`);
 }
 
+function position() {
+  callWasm('hash');
+  return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
+}
+
 function pixels() {
   const o = outBytes();
   const v = new DataView(o.buffer, o.byteOffset, 8);
@@ -79,31 +83,25 @@ function readTurn() {
     draw: Boolean(o[0] & 1),
     rest: Boolean(o[0] & 2),
     phase: v.getFloat32(1, true),
-    ticks: v.getUint32(5, true),
   };
 }
 
 function stopLoop() {
-  if (raf !== null) {
-    cancelAnimationFrame(raf);
-    raf = null;
-  }
+  if (raf !== null) cancelAnimationFrame(raf);
+  raf = null;
 }
 
 async function attachSurface() {
   if (!device || !canvasRef) return;
-  ensureLive();
-  callWasm('attach', 0, canvasSize[0], canvasSize[1], canvasSize[2]);
+  callWasm('attach', 0, ...canvasSize);
   const [w, h] = pixels();
   canvasRef.width = w;
   canvasRef.height = h;
   await device.attach(0, canvasRef);
-  ensureLive();
 }
 
 async function drain() {
-  if (!device) return;
-  while (!stopped && device && device.pending()) {
+  while (device.pending()) {
     const replies = repliesMod.decodeReplies(device.poll());
     for (const r of replies) {
       if (r.body.name === 'DeviceLost') throw new Error('WebGPU device lost');
@@ -111,9 +109,8 @@ async function drain() {
         throw new Error(r.body.reason ?? r.body.refusal?.reason ?? 'GPU frame refused');
       }
     }
-    if (!stopped && device && device.pending()) await device.settled();
+    if (device.pending()) await device.settled();
   }
-  ensureLive();
 }
 
 async function drawOnce(phase = 1.0) {
@@ -125,20 +122,43 @@ async function drawOnce(phase = 1.0) {
   return { drawn: true, frameBytes };
 }
 
+// Attach before the first tick so that its messages wait for the page's first read.
+function attachReader() {
+  if (!observe) return;
+  reader = wasm.bridge_new(ptr, observe[0]);
+  if (observe[1]) callWasm('messages_attach', reader);
+  busy = true;
+}
+
+// One reader per committed generation. Leave newer values in the session
+// until the page has handled this packet, even when the page is busy.
+function publish() {
+  if (!reader || busy || held) return;
+  callWasm('bridge_take', reader);
+  const packet = outBytes();
+  if (packet.length <= 4) return;
+  const bytes = packet.slice();
+  busy = true;
+  postMessage({ type: 'published', bytes }, [bytes.buffer]);
+}
+
 function scheduleTick() {
   if (held || staged || stopped || raf !== null) return;
   raf = requestAnimationFrame(now => {
     raf = null;
-    if (held || staged || stopped) return;
     enqueueWork(async () => {
       if (held || staged || stopped || !wasm || !ptr) return;
       try {
         callWasm('live', now);
         const turn = readTurn();
+        if (sent && wasm.next_tick(ptr) > sent.tick) {
+          postMessage({ type: 'taken', through: sent.id });
+          sent = null;
+        }
         if (turn.draw) await drawOnce(turn.phase);
-        if (!turn.rest && !held && !staged && !stopped) scheduleTick();
+        publish();
+        if (!turn.rest) scheduleTick();
       } catch (err) {
-        if (stopped) return;
         stopLoop();
         postMessage({ type: 'failure', generation, error: String(err?.message ?? err) });
       }
@@ -146,44 +166,38 @@ function scheduleTick() {
   });
 }
 
-function packAdoptPayload(argsBytes, seedBigInt, saveBytes) {
-  const buf = new Uint8Array(4 + argsBytes.length + 8 + saveBytes.length);
-  const view = new DataView(buf.buffer);
-  view.setUint32(0, argsBytes.length, true);
-  buf.set(argsBytes, 4);
-  view.setBigUint64(4 + argsBytes.length, seedBigInt, true);
-  buf.set(saveBytes, 4 + argsBytes.length + 8);
-  return buf;
+// Both entries take arguments and a seed. Adoption frames them with a length and a save.
+function putWorld(argsBytes, seed, save) {
+  if (argsBytes) currentArgs = new Uint8Array(argsBytes);
+  if (seed !== undefined) currentSeed = BigInt(seed);
+  const start = save ? 4 : 0;
+  const seedAt = start + currentArgs.length;
+  const bytes = new Uint8Array(seedAt + 8 + (save?.length ?? 0));
+  const view = new DataView(bytes.buffer);
+  if (save) view.setUint32(0, currentArgs.length, true);
+  bytes.set(currentArgs, start);
+  view.setBigUint64(seedAt, currentSeed, true);
+  if (save) bytes.set(save, seedAt + 8);
+  putBytes(bytes);
 }
 
 const handlers = {
-  async warm({
-    gen,
-    wasmUrl,
-    schemaUrl,
-    wireUrl,
-    ringUrl,
-    repliesUrl = '/dev/ring/shared/replies.mjs',
-    canvas,
-    width,
-    height,
-    scale,
-    defaultArgs,
-  }) {
+  async warm(config) {
+    // All commands, including end, run one at a time through enqueueWork.
+    if (stopped) throw new Error('worker stopped');
+    const { gen, canvas, width, height, scale, wasmUrl, defaultArgs } = config;
     generation = gen;
     canvasRef = canvas ?? null;
     canvasSize = [width ?? 640, height ?? 360, scale ?? 1];
+    let ring;
     [schema, wire, ring, repliesMod] = await Promise.all([
-      import(schemaUrl),
-      import(wireUrl),
-      import(ringUrl),
-      import(repliesUrl),
+      import(config.schemaUrl),
+      import(config.wireUrl ?? '/dev/wire.mjs'),
+      import(config.ringUrl ?? '/dev/ring/ring.mjs'),
+      import(config.repliesUrl ?? '/dev/ring/shared/replies.mjs'),
     ]);
     currentSeed = BigInt(schema.seed ?? 1n);
-    const argsVal =
-      defaultArgs ??
-      schema.defaultArgs ??
-      (typeof schema.start === 'function' ? schema.start({}) : {});
+    const argsVal = defaultArgs ?? schema.defaultArgs ?? schema.start?.({}) ?? {};
     currentArgs = wire.encode(argsVal, schema.argumentsShape);
 
     const response = await fetch(wasmUrl);
@@ -192,23 +206,12 @@ const handlers = {
       ? await WebAssembly.compileStreaming(response)
       : await WebAssembly.compile(await response.arrayBuffer());
 
-    if (stopped) throw new Error('worker stopped');
     if (canvasRef && navigator.gpu) {
       let adapter = await navigator.gpu.requestAdapter();
-      if (stopped) throw new Error('worker stopped');
       if (!adapter) adapter = await navigator.gpu.requestAdapter({ forceFallbackAdapter: true });
-      if (stopped) throw new Error('worker stopped');
       if (!adapter) throw new Error('WebGPU adapter unavailable');
       rawDevice = await adapter.requestDevice();
-      if (stopped) {
-        rawDevice.destroy?.();
-        rawDevice = null;
-        throw new Error('worker stopped');
-      }
-      const binding = ring.bindEncoder(rawDevice, module, {
-        identity: BigInt(generation),
-        refused,
-      });
+      const binding = ring.bindEncoder(rawDevice, module, { identity: BigInt(generation), refused });
       device = binding.device;
       wasm = binding.wasm;
       ptr = binding.pointer;
@@ -216,49 +219,53 @@ const handlers = {
       device.hold(true);
     } else {
       const instance = await WebAssembly.instantiate(module, {});
-      if (stopped) throw new Error('worker stopped');
       wasm = instance.exports;
       ptr = wasm.session_new(generation, BigInt(generation));
     }
     if (!ptr) throw new Error('session_new returned null');
-    return { generation, surface: Boolean(device), actions: schema.actions };
+    if (!!wasm.presentation !== !!presentation)
+      throw Error('presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!');
+    if (presentation) {
+      if (device) wasm.set_capabilities(ptr, device.capabilities());
+      await presentation.prepare(work => work, putBytes, callWasm);
+    }
+    const { actions, publications, bridgeWire, messagesIn, messagesOut } = schema;
+    const [publishes, receives] = config.observe ?? [];
+    if (receives && !(bridgeWire && wasm.bridge_new && wasm.messages_attach)) {
+      throw new Error('the game exports no messages for onMessage; fix: call exact_game_web::export_bridge!() and export_messages!() in the game, and declare each topic in examples/schema.rs with schema::Bridge');
+    }
+    if (publishes && !(bridgeWire && wasm.bridge_new)) {
+      throw new Error('the game exports no publications for onPublish; fix: call exact_game_web::export_bridge!() in the game, and declare each publication in examples/schema.rs with schema::Bridge');
+    }
+    observe = publishes || receives ? config.observe : null;
+    const shapes = observe && { publications, bridgeWire, messagesOut };
+    return { generation, surface: Boolean(device), actions, shapes, messagesIn };
+  },
+
+  async read() {
+    ensureLive();
+    busy = false;
+    publish();
   },
 
   async start({ argsBytes, seed } = {}) {
-    if (argsBytes) currentArgs = new Uint8Array(argsBytes);
-    if (seed !== undefined) currentSeed = BigInt(seed);
-    const init = new Uint8Array(currentArgs.length + 8);
-    init.set(currentArgs, 0);
-    new DataView(init.buffer).setBigUint64(currentArgs.length, currentSeed, true);
-    putBytes(init);
+    putWorld(argsBytes, seed);
     callWasm('make');
+    attachReader();
     await attachSurface();
-    staged = false;
-    held = false;
-    device?.hold?.(false);
-    await drawOnce(1.0);
-    callWasm('clock', 2);
-    scheduleTick();
-    callWasm('hash');
-    return {
-      tick: Number(wasm.next_tick(ptr)),
-      hash: dec.decode(outBytes()),
-      surface: Boolean(device),
-    };
+    await handlers.draw();
+    return { ...handlers.resume(), surface: Boolean(device) };
   },
 
-  async hold() {
+  hold() {
     held = true;
     stopLoop();
     device?.hold?.(true);
-    callWasm('hash');
-    return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
+    return position();
   },
 
   async carry() {
-    held = true;
-    stopLoop();
-    device?.hold?.(true);
+    if (!held) handlers.hold();
     callWasm(wasm.save_with_content ? 'save_with_content' : 'save');
     const save = new Uint8Array(outBytes());
     let holding = [];
@@ -273,23 +280,11 @@ const handlers = {
           return { player: Number(player), action };
         });
     }
-    callWasm('hash');
-    const hash = dec.decode(outBytes());
-    return {
-      tick: Number(wasm.next_tick(ptr)),
-      hash,
-      save,
-      argsBytes: currentArgs,
-      seed: currentSeed.toString(),
-      holding,
-    };
+    return { ...position(), save, argsBytes: currentArgs, seed: currentSeed.toString(), holding };
   },
 
   async adopt({ save, argsBytes, seed, allowRestart = true, stillHeld = [] }) {
-    if (argsBytes) currentArgs = new Uint8Array(argsBytes);
-    if (seed !== undefined) currentSeed = BigInt(seed);
-    const payload = packAdoptPayload(currentArgs, currentSeed, new Uint8Array(save));
-    putBytes(payload);
+    putWorld(argsBytes, seed, new Uint8Array(save));
     callWasm('adopt_staged', allowRestart ? 1 : 0);
     const adopted = JSON.parse(dec.decode(outBytes()));
     staged = true;
@@ -299,7 +294,6 @@ const handlers = {
     const probe = JSON.parse(dec.decode(outBytes()));
 
     await attachSurface();
-    ensureLive();
 
     if (wasm.reconcile_actions) {
       const lines = stillHeld.map(item => `${item.player ?? 0}\t${item.action}`).join('\n');
@@ -307,15 +301,7 @@ const handlers = {
       callWasm('reconcile_actions');
     }
 
-    return {
-      outcome: adopted.outcome,
-      refusal: adopted.refusal,
-      tick: adopted.tick,
-      hash: adopted.hash,
-      paused: probe.paused,
-      ticksRun: probe.ticks_run,
-      forkHash: probe.hash,
-    };
+    return { ...adopted, paused: probe.paused, ticksRun: probe.ticks_run, forkHash: probe.hash };
   },
 
   async draw() {
@@ -326,33 +312,20 @@ const handlers = {
   async show() {
     callWasm('commit_staged');
     staged = false;
+    attachReader();
+    return handlers.resume();
+  },
+
+  resume() {
     held = false;
     device?.hold?.(false);
     callWasm('clock', 2);
     scheduleTick();
-    callWasm('hash');
-    return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
+    return position();
   },
 
-  async resume() {
-    held = false;
-    device?.hold?.(false);
-    callWasm('clock', 2);
-    scheduleTick();
-    callWasm('hash');
-    return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
-  },
-
-  async status() {
-    callWasm('hash');
-    return {
-      generation,
-      tick: Number(wasm.next_tick(ptr)),
-      hash: dec.decode(outBytes()),
-      surface: Boolean(device),
-      held,
-      staged,
-    };
+  status() {
+    return { ...position(), generation, surface: Boolean(device), held, staged };
   },
 
   async forked() {
@@ -372,21 +345,23 @@ const handlers = {
     return JSON.parse(dec.decode(outBytes()));
   },
 
-  async input({ kind, at }) {
+  async input({ id, kind, at }) {
     if (held || staged || stopped || !wasm || !ptr) return { queued: false };
     wasm.stamp(ptr, Number.isFinite(at) ? at : performance.now());
     putBytes(wire.encode({ at: wasm.next_tick(ptr), player: 0, kind }, schema.input));
     callWasm('input');
+    if (kind.name === 'Message') sent = { id, tick: wasm.next_tick(ptr) };
     scheduleTick();
     return { queued: true };
   },
 
   async resize({ width, height, scale }) {
+    if (width === canvasSize[0] && height === canvasSize[1] && scale === canvasSize[2]) return { ok: true };
     canvasSize = [width, height, scale];
     if (!stopped && device && ptr) {
       callWasm('resize', 0, width, height, scale);
       await device.resize(0, ...pixels());
-      ensureLive();
+      if (!held) await drawOnce();
     }
     return { ok: true };
   },
@@ -413,6 +388,7 @@ const handlers = {
 
 self.onmessage = ({ data }) => {
   const { id, op, payload = {} } = data;
+  if (op === 'end') presentation?.lifetime.abort();
   enqueueWork(async () => {
     try {
       const fn = handlers[op];

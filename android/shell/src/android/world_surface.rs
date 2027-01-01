@@ -3,7 +3,8 @@
 //! (`LLP 1221.000` D4.3). Reuses the shared surface/lifecycle/input adapters
 //! from `android.rs` and registers the world-only callbacks here.
 
-use super::{Activity, Boot, Product};
+use super::{symbol, Activity, Boot, Product};
+use crate::java_events::NdkEvents;
 use crate::post::{
     HapticCue, HapticInbox, OsTextCallbacks, PostInbox, PostStatus, RecordSink, MAX_PENDING_HAPTICS,
 };
@@ -138,11 +139,18 @@ unsafe extern "system" fn world_open<'local, P: Product>(
 ) -> jlong {
     env.with_env(|env| -> Result<jlong> {
         let record = record_to(env, &host)?;
+        #[cfg(feature = "surfaces")]
+        let drawn = super::app_surface::drawn(env, &host)?;
+        #[cfg(feature = "surfaces")]
+        let boot_drawn = Some(drawn.clone());
+        let shake = super::shake_to(env, &host)?;
         let haptics_notify = haptics_available_to(env, &host)?;
         let os_text = os_text_to(env, &host)?;
         let report = report_to(env, host)?;
         let clock = LaunchClock::for_activity();
         let posts = PostInbox::new();
+        #[cfg(feature = "models")]
+        let models = crate::models::ModelPort::default();
         let boot_posts = posts.clone();
         let haptics = HapticInbox::with_notify(haptics_notify);
         let boot_haptics = haptics.clone();
@@ -163,9 +171,14 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 clock,
                 report: report.clone(),
                 posts: boot_posts,
+                #[cfg(feature = "models")]
+                models: models.clone(),
                 record: Some(record),
                 haptics: Some(boot_haptics),
+                shake,
                 os_text: Some(os_text),
+                #[cfg(feature = "surfaces")]
+                drawn: boot_drawn,
             };
             let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
             Ok(start)
@@ -176,7 +189,12 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 clock,
                 thermal: Some(thermal),
                 posts,
+                #[cfg(feature = "models")]
+                models,
                 haptics,
+                ndk_events: NdkEvents::find(symbol),
+                #[cfg(feature = "surfaces")]
+                drawn: Some(drawn),
             })) as jlong
         }))
     })
@@ -255,7 +273,7 @@ unsafe extern "system" fn world_key<'local, P: Product>(
             return Ok(false);
         }
         let activity = unsafe { &mut *(handle as *mut Activity) };
-        crate::events::world_key(env, &event, P::claims_key, |input| {
+        crate::events::world_key(activity.ndk_events, env, &event, P::claims_key, |input| {
             activity.surface.main.input(input)
         })
     })
@@ -274,7 +292,9 @@ unsafe extern "system" fn world_generic_motion<'local>(
             return Ok(false);
         }
         let activity = unsafe { &mut *(handle as *mut Activity) };
-        crate::events::world_generic_motion(env, &event, |input| activity.surface.main.input(input))
+        crate::events::world_generic_motion(activity.ndk_events, env, &event, |input| {
+            activity.surface.main.input(input)
+        })
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -331,6 +351,11 @@ pub(super) unsafe fn register_world_surface<P: Product>(
         match env.find_class(jni_str!("dev/exact/shell/ExactWorldSurface")) {
             Ok(class) => unsafe {
                 env.register_native_methods(&class, &shared[2..])?;
+                #[cfg(feature = "models")]
+                return super::model_worker::register(env, |env| {
+                    env.register_native_methods(&class, &extra)
+                });
+                #[cfg(not(feature = "models"))]
                 env.register_native_methods(&class, &extra)
             },
             Err(err) => {

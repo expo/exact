@@ -88,7 +88,10 @@ pub(super) fn read(
     // Primitive interface sources can answer this implementation's substitutes too.
     file.uses.push(UseDecl {
         names: shared_shapes,
+        namespace: None,
+        uncalled: Vec::new(),
         path: specifier,
+        by_platform: false,
         span,
     });
     let targets = json["targets"]

@@ -467,6 +467,10 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+pub(crate) fn allocation_count() -> Option<usize> {
+    ALLOCATIONS.with(|c| c.get().map(|(n, _)| n))
+}
+
 pub(crate) fn allocations(f: impl FnOnce()) -> usize {
     allocation_work(f).0
 }
@@ -499,7 +503,7 @@ fn the_window_payload_keeps_the_region_and_prepared_sizes() {
     let actual = (size_of::<MountedRegion>(), size_of::<Prepared>());
     assert_eq!(
         actual,
-        (208, if cfg!(debug_assertions) { 272 } else { 264 })
+        (208, if cfg!(debug_assertions) { 288 } else { 280 })
     );
 }
 
@@ -741,20 +745,19 @@ fn kept_rows_equal_a_cold_boot_after_every_edit() {
     }
 }
 
-/// A repeated key keeps its number while the keys before it stand, and at the first key
-/// that differs the keys before it are counted, each by its own text, a repeat among them
-/// as its first: after every edit of a walk over lists that begin with a repeated key, the
-/// kept rows and everything the session retains equal a cold boot's. A count that takes a
-/// numbered identity for a key of its own numbers the third of a key as its second.
+/// A key in the unchanged prefix contributes to its next occurrence number.
+/// A key moved from later in the list does not. Compare both with a cold boot.
 #[test]
 fn a_repeated_key_is_numbered_from_the_keys_before_it() {
-    let lists: [&[&str]; 6] = [
+    let lists: [&[&str]; 8] = [
         &["a", "a", "b", "c"],
         &["a", "a", "b", "d"],
         &["a", "a", "a", "d"],
         &["a", "a", "a", "a"],
         &["a", "b", "a", "a"],
         &["a", "a", "b", "a", "b", "b"],
+        &["a", "b", "c", "d", "e"],
+        &["a", "b", "c", "e", "a"],
     ];
     let quoted = |l: &[&str]| {
         let items: Vec<String> = l.iter().map(|s| format!("\"{s}\"")).collect();
@@ -769,7 +772,10 @@ fn a_repeated_key_is_numbered_from_the_keys_before_it() {
     };
     let plan = compile(&source(lists[0]));
     let mut live = crate::boot(&plan, 1, Default::default()).unwrap();
-    for (step, &to) in [1, 2, 3, 4, 5, 2, 0, 3, 1, 5, 4, 2].iter().enumerate() {
+    for (step, &to) in [1, 2, 3, 4, 5, 2, 0, 3, 1, 5, 4, 2, 6, 7]
+        .iter()
+        .enumerate()
+    {
         live.action(ActionsId(to as u32), &[]).unwrap();
         let cold_plan = compile(&source(lists[to]));
         let cold = crate::boot(&cold_plan, 2, Default::default()).unwrap();

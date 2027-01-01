@@ -1,10 +1,37 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub simulator: bool,
+    pub development: bool,
+    pub reference: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Product {
+    pub bundle: PathBuf,
+    pub executable: PathBuf,
+    pub identifier: String,
+    pub executable_bytes: u64,
+    pub bundle_bytes: u64,
+    pub ledger: BTreeMap<String, u64>,
+}
+
 pub(super) fn is_dialog_fixture(source: &Path) -> bool {
     let fixtures = root().join("apple/tool/tests/dialog_access");
-    ["app.contract", "sheet.contract", "nested.contract"]
-        .iter()
-        .any(|file| source == fixtures.join(file))
+    [
+        "app.contract",
+        "sheet.contract",
+        "modal-popover.contract",
+        "nested.contract",
+        "list.contract",
+    ]
+    .iter()
+    .any(|file| source == fixtures.join(file))
+}
+
+pub(super) fn app_source(app: &str) -> PathBuf {
+    root().join(format!("apps/{app}/app.contract"))
 }
 
 impl Options {
@@ -32,15 +59,11 @@ pub(crate) fn build_preparing(
 }
 
 pub fn build_app(options: Options, app: &str) -> Result<Product> {
-    build_app_from(
-        options,
-        app,
-        &root().join(format!("apps/{app}/app.contract")),
-    )
+    build_app_from(options, app, &app_source(app))
 }
 
 pub fn build_resident(session: &str, out: &Path) -> Result<resident::Publication> {
-    build_resident_from(session, out, &root().join("apps/notes/app.contract"))
+    build_resident_from(session, out, &app_source("notes"))
 }
 pub fn build_resident_from(
     session: &str,
@@ -71,10 +94,38 @@ pub fn product_directory(name: &str) -> PathBuf {
     root().join(shared)
 }
 
+/// The folder that one build writes. A resident host brings its own.
+pub(super) fn output_directory(
+    name: &str,
+    resident: Option<&Path>,
+    compile_only: Option<&Path>,
+    action: &BuildAction<'_>,
+) -> PathBuf {
+    #[cfg(test)]
+    match action {
+        BuildAction::OriginLinkSeed { out, .. } => return out.to_path_buf(),
+        BuildAction::ListSwift(_, linked) => return linked.out.path().to_path_buf(),
+        _ => {}
+    }
+    match (resident, compile_only, action) {
+        (Some(out), ..) => out.to_path_buf(),
+        (_, Some(root), _) => root.join(name),
+        (
+            _,
+            _,
+            BuildAction::LinkInteractive(out)
+            | BuildAction::LinkPath { out: Some(out), .. }
+            | BuildAction::LinkPathWithDsym { out, .. }
+            | BuildAction::LinkSigned { out, .. }
+            | BuildAction::Embed { out, .. },
+        ) => out.to_path_buf(),
+        _ => product_directory(name),
+    }
+}
+
 /// Compile the selected Swift and C sources with the target SDK, without linking an app.
 pub fn compile_app(options: Options, app: &str) -> Result<()> {
-    let source = root().join(format!("apps/{app}/app.contract"));
-    compile_app_from(options, app, &source)
+    compile_app_from(options, app, &app_source(app))
 }
 
 /// Compile the selected Swift and C sources for `source` with the target SDK, without linking.
@@ -89,7 +140,7 @@ pub(super) fn app_product(
     transport: bool,
     unused: bool,
 ) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
+    let source = app_source(app);
     let action = BuildAction::Link;
     app_product_at(
         options,

@@ -96,6 +96,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 }],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -115,6 +116,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -134,6 +136,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -153,6 +156,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -198,6 +202,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                         arg: "url".into(),
                     },
                 ],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "".into(),
@@ -687,6 +692,27 @@ fn three_stream_contracts_honor_idle_zero_ticks_e11_e12_and_gap_retention() {
         DoorError::OverflowError { capacity: 1 }
     );
 
+    assert_eq!(ll_over.terminal_error(), None);
+    assert_eq!(
+        ll_over.drain_batch(1, |_| Err(StreamRefusal::DoorSuspended)),
+        Ok(0)
+    );
+    assert_eq!(
+        ll_over.drain_batch(1, |items| {
+            assert_eq!(items, &[1]);
+            Ok(())
+        }),
+        Ok(1)
+    );
+    assert_eq!(
+        ll_over.terminal_error(),
+        Some(&DoorError::OverflowError { capacity: 1 })
+    );
+    assert_eq!(
+        ll_over.drain_batch(1, |_| unreachable!()),
+        Err(DoorError::OverflowError { capacity: 1 })
+    );
+
     // 3. LossTolerant: Gap retained across E11 suspension and delivered in order on resume.
     let mut lt = LossTolerantStream::<u32>::new(2);
     lt.push(100); // seq 1
@@ -1007,6 +1033,41 @@ fn admit_outer(door: &mut ModuleDoor, coords: &mut HostCoordinatorRegistry) -> (
 }
 
 #[test]
+fn a_refused_reply_still_wakes_the_next_host() {
+    let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
+    let (holder, _) = admit_outer(&mut door, &mut coords);
+    let (local, _) = admit_outer(&mut door, &mut coords);
+    let (foreign, _) = admit_outer(&mut door, &mut coords);
+    door.register_response_predicates(
+        "@exact/demo",
+        vec![ResponsePredicate {
+            name: "deny".into(),
+            operation: "outerRetained".into(),
+            lhs: PredicateTerm::IntLit { value: 1 },
+            op: PredicateOp::Eq,
+            rhs: PredicateTerm::IntLit { value: 2 },
+            admission: true,
+        }],
+    );
+    let (held, woken) = door.settle_operation(&mut coords, holder, Ok(json!(true)));
+    assert!(matches!(held, Err(DoorError::ProtocolViolation { .. })));
+    let mut results = Vec::new();
+    let other = door.drain_woken(
+        &mut coords,
+        woken,
+        &mut results,
+        |_, id| (id == local).then_some(Ok(json!(true))),
+        |rows| rows,
+    );
+    assert!(
+        matches!(results.as_slice(), [(id, Err(DoorError::ProtocolViolation { .. }))] if *id == local)
+    );
+    assert!(
+        matches!(other.as_slice(), [(id, lease)] if *id == foreign && door.holds_grant(*id, *lease))
+    );
+}
+
+#[test]
 fn cancelling_a_granted_waiter_before_it_runs_releases_its_lease() {
     let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
     let (holder, adm) = admit_outer(&mut door, &mut coords);
@@ -1110,6 +1171,19 @@ fn seeded_non_user_origins_cannot_open_interactive_auth_even_with_spoofed_flags(
 }
 
 #[test]
+fn ids_accept_only_json_strings() {
+    let schema = door_test_schema();
+    let ty = TypeRef::Id {
+        entity: "Card".into(),
+    };
+    validate_json_value(&schema, "card", &ty, &json!("01")).unwrap();
+    assert!(matches!(
+        validate_json_value(&schema, "card", &ty, &json!(1)),
+        Err(DoorError::InvalidArgument { field, .. }) if field == "card"
+    ));
+}
+
+#[test]
 fn nested_argument_errors_keep_the_full_field_path() {
     let mut schema = door_test_schema();
     schema.shapes.push(ShapeDecl {
@@ -1126,4 +1200,63 @@ fn nested_argument_errors_keep_the_full_field_path() {
             Err(DoorError::InvalidArgument { field, .. }) if field == "settings.rate"
         ));
     }
+}
+
+#[test]
+fn a_call_starts_only_a_program_that_the_grant_names() {
+    let mut grants = SessionGrants::default();
+    grants.allow_manifest_line("process.run git");
+    grants.allow_manifest_line("process.run rg node.exe");
+    grants.allow_manifest_line("process.runner node");
+    let requires = GrantSpec::Capability {
+        name: PROCESS_RUN.into(),
+    };
+    let starts = |grants: &SessionGrants, program: &str| {
+        let args = [(PROGRAM.to_owned(), Json::from(program))].into();
+        grants.check_spec(&requires, &args)
+    };
+    for name in ["git", "rg", "node.exe"] {
+        assert_eq!(starts(&grants, name), Ok(()));
+    }
+    for program in ["node", "/usr/bin/git", "git status", ""] {
+        assert!(matches!(
+            starts(&grants, program),
+            Err(DoorError::ProgramDenied { .. })
+        ));
+    }
+    assert!(matches!(
+        starts(&SessionGrants::default(), "git"),
+        Err(DoorError::GrantDenied { .. })
+    ));
+    for args in [
+        json!({}),
+        json!({ PROGRAM: ["git"] }),
+        json!({ PROGRAM: null }),
+    ] {
+        let args = serde_json::from_value(args).unwrap();
+        assert!(matches!(
+            grants.check_spec(&requires, &args),
+            Err(DoorError::InvalidArgument { field, .. }) if field == PROGRAM
+        ));
+    }
+
+    let mut schema = door_test_schema();
+    schema.slices[0].grants = vec![requires];
+    let available = |grants| {
+        let schemas = vec![schema.clone()];
+        let mut door = ModuleDoor::new(1, 1, Target::Ios, schemas, grants, false).unwrap();
+        let (binding, permission) = (Binding::Double, PermissionState::Granted);
+        let slices = ["core".to_owned()].into();
+        door.bind_package("@exact/demo", "default", binding, slices, true, permission)
+            .unwrap();
+        let state = door.availability("@exact/demo", "core", &BTreeMap::new());
+        state.is_callable()
+    };
+    let nothing_named = SessionGrants {
+        programs: BTreeSet::new(),
+        ..grants.clone()
+    };
+    assert!(available(grants));
+    assert!(!available(nothing_named));
+    assert!(!available(SessionGrants::default()));
 }

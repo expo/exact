@@ -455,6 +455,56 @@ component ErrPage
 "#,
         ),
         (
+            "route-guard-next-type",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when ok else redirect list
+  list "/list" ?next: uint = 0 List
+component App
+  state ok = false
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component List
+  props
+    next: number
+  view
+    text `Page ${next}`
+"#,
+        ),
+        (
+            "route-guard-next-type",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when ok else redirect list
+  list "/list" ?next: string = "" & next: uint = 0 List
+component App
+  state ok = false
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component List
+  props
+    next: string
+  view
+    text `Page ${next}`
+"#,
+        ),
+        (
             "route-guard-cycle",
             r#"
 routes nav
@@ -829,6 +879,54 @@ component Note
 }
 
 #[test]
+fn only_the_mac_arm_requests_window_placement() {
+    let source = r#"type Page = { platform: string }
+routes nav:
+  home "/"
+  article "/article"
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    main navigationKey=`${top(nav).id}`:
+      if page.platform == "macos":
+        link "Tab" href="/article" window="tab"
+        link "Window" href="/article" window="separate"
+      else:
+        ArticleLinks(tabs=false)
+
+component ArticleLinks:
+  props:
+    tabs: bool
+  view:
+    column:
+      if tabs:
+        link "Tab" href="/article" window="tab"
+        link "Window" href="/article" window="separate"
+      else:
+        link "Open" href="/article" window="new"
+"#;
+    let path = std::path::Path::new("app.contract");
+    for target in ["web", "ios", "macos"] {
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(path, source);
+        let report = session.check_path_source_for_target(path, source, Some(target));
+        assert!(report.ok, "{:?}", report.diagnostics);
+        session
+            .check_target(path, Some(target), &mut Default::default())
+            .unwrap();
+        let checked = session.compile_path_ported_for_target(path, target);
+        let contract::PortCompiled::Ordinary(plan, map) = checked.unwrap() else {
+            panic!("expected an ordinary app")
+        };
+        contract::check_plan_target(&plan, target, Some(&map), path).unwrap();
+        for value in ["_exact_tab", "_exact_separate"] {
+            assert_eq!(plan.strings.iter().any(|s| s == value), target == "macos");
+        }
+    }
+}
+
+#[test]
 fn link_href_validation_link_window_lowering_and_open_window_activation_warning_1212_002() {
     // Valid: routes, static redirect, external URL template, fragment template, and `link window=`.
     let ok_src = r#"
@@ -854,6 +952,10 @@ component Home
         text "Reuse Note"
       link href="/notes/7" window="auto"
         text "Auto Note"
+      link href="/notes/7" window="tab"
+        text "Tab"
+      link href="/notes/7" window="separate"
+        text "Separate"
       link href="/notes/7" window="new"
         text "New Note"
       link href="/old"
@@ -880,7 +982,8 @@ component NotFound
         .bindings
         .iter()
         .filter(|b| {
-            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Target as u16
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Target as u16
         })
         .filter_map(|b| {
             let mut ops = exact_plan::bytecode::instructions(plan.code(b.expr));
@@ -891,6 +994,26 @@ component NotFound
         .collect();
     assert!(targets.contains(&"_exact_reuse"), "got {targets:?}");
     assert!(targets.contains(&"_exact_auto"), "got {targets:?}");
+    let path = std::path::Path::new("app.contract");
+    let (mapped, map) = contract::compile_path_source_mapped(path, ok_src).unwrap();
+    for sources in [Some(&map), None] {
+        contract::check_plan_target(&mapped, "macos", sources, path).unwrap();
+        for target in ["windows", "linux", "ios", "tvos", "android", "web"] {
+            let errors = contract::check_plan_target(&mapped, target, sources, path).unwrap_err();
+            for value in ["tab", "separate"] {
+                let written = format!(r#"window="{value}""#);
+                let error = errors
+                    .iter()
+                    .find(|e| e.message.contains(&written))
+                    .unwrap_or_else(|| panic!("{errors:?}"));
+                assert!(error.message.contains(r#"window="new""#));
+                if sources.is_some() {
+                    let line = ok_src.lines().position(|l| l.contains(&written)).unwrap() + 1;
+                    assert_eq!(error.span.line as usize, line);
+                }
+            }
+        }
+    }
     assert!(targets.contains(&"_exact_new"), "got {targets:?}");
     assert!(targets.contains(&"_blank"), "got {targets:?}");
 
@@ -980,6 +1103,7 @@ component App
     after(500, doPop)
   action doPop
     openWindow(path("other"))
+    openWindow(path("home"))
   view
     outlet
 
@@ -993,11 +1117,307 @@ component Other
 "#;
     let parsed = contract_syntax::parse(timer_src).expect("parse timer app");
     let checked = contract_types::check(&parsed, |_| false).expect("typecheck timer app");
-    let warnings = contract_lower::warnings(&checked);
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.id == "warn-open-window-activation"),
-        "expected warn-open-window-activation, got: {warnings:?}"
+    let warnings = contract_lower::warnings(&checked, None);
+    let blocked: Vec<_> = (warnings.iter())
+        .filter(|w| w.id == "warn-open-window-activation")
+        .collect();
+    let [blocked] = blocked.as_slice() else {
+        panic!("one warning for each action: {warnings:?}")
+    };
+    assert!(blocked.message.contains("in 2 calls"), "{blocked:?}");
+}
+
+const SPLIT_READER: &str = r#"
+routes nav:
+  home "/" split Home empty=Leaf:
+    item "/item" split Detail minWidth=1000:
+      leaf "/item/leaf" Leaf
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  derive collapsed = splitCollapsed(nav, "home")
+  view:
+    text (collapsed ? "List" : "Shortcuts")
+component Detail:
+  view:
+    text (splitCollapsed(nav, "item") ? "Item" : "Items")
+component Leaf:
+  view:
+    text "Leaf"
+"#;
+
+#[test]
+fn split_reader_passes_first_frame_checks() {
+    let report = contract::check_path_source(std::path::Path::new("app.contract"), SPLIT_READER);
+    assert!(report.ok, "{report:?}");
+    contract::check(&contract::compile(SPLIT_READER).unwrap()).unwrap();
+}
+
+#[test]
+fn split_reader_bakes_without_stamping_a_window_size() {
+    let plan = contract::bake(contract::compile(SPLIT_READER).unwrap(), ()).unwrap();
+    assert_eq!(plan.resources.len(), 2);
+    assert!(plan.resources.iter().all(|r| r.initial.len == 0));
+}
+
+#[test]
+fn split_reader_previews_use_the_declared_threshold_and_preview_width() {
+    let source = format!(
+        r#"{SPLIT_READER}
+preview "Phone" (width=390):
+  Home()
+preview "Wide" (width=667):
+  Home()
+preview "Nested" (width=667):
+  Detail()
+"#
     );
+    let result = contract::verify_previews_path_json(
+        std::path::Path::new("app.contract"),
+        None,
+        Some(&source),
+    )
+    .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    for (i, label) in ["List", "Shortcuts", "Item"].iter().enumerate() {
+        assert_eq!(result["previews"][i]["a11y_tree"][0]["label"], *label);
+    }
+}
+
+/// Only the Apple hosts hide a pane. The others name what the app wrote and where.
+#[test]
+fn a_pane_choice_is_refused_by_name_where_no_host_hides_it() {
+    let path = std::path::Path::new("app.contract");
+    // These apps do not also ask `splitCollapsed`, which Android refuses.
+    let base = SPLIT_READER.replace("splitCollapsed(nav, \"item\")", "true");
+    let home = "splitCollapsed(nav, \"home\")";
+    let act = |call: &str| {
+        base.replace(home, "true").replace(
+            "component Leaf:\n",
+            &format!("component Leaf:\n  action pick:\n    {call}(\"home\")\n"),
+        )
+    };
+    let read = base.replace(home, "paneHidden(nav, \"home\")");
+    for (name, source) in [
+        ("showPane", act("showPane")),
+        ("hidePane", act("hidePane")),
+        ("paneHidden", read),
+    ] {
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for target in ["ios", "macos"] {
+            contract::check_plan_target(&plan, target, Some(&map), path).unwrap();
+        }
+        let line = 1 + source.lines().position(|l| l.contains(name)).unwrap();
+        for target in ["android", "linux", "windows", "web"] {
+            for (sources, called) in [(Some(&map), format!("`{name}`")), (None, name.into())] {
+                let errors = contract::check_plan_target(&plan, target, sources, path);
+                let errors = errors.unwrap_err();
+                let error = errors
+                    .iter()
+                    .find(|e| e.message.contains("cannot hide a split's pane"))
+                    .unwrap_or_else(|| panic!("{target}: {errors:?}"));
+                assert_eq!(error.id, "route-split-target");
+                assert!(error.message.contains(&called), "{}", error.message);
+                assert!(error.message.contains(&format!("`{target}`")));
+                let reads = error.message.contains("`splitCollapsed` tells");
+                assert_eq!(reads, target != "android", "{}", error.message);
+                assert!(sources.is_none() || error.span.line as usize == line);
+            }
+        }
+    }
+}
+
+#[test]
+fn split_reader_records_are_private_to_the_plan() {
+    let source = SPLIT_READER.replace(
+        "component App:",
+        "type Size = { width: number }\ncomponent App:\n  resource size = exactViewport() as shape Size",
+    );
+    let plan = contract::compile(&source).unwrap();
+    let bindings = contract::rust(&plan, &Default::default()).unwrap();
+    assert!(bindings.contains("pub struct Size"));
+    assert!(!bindings.contains("splitCollapsed"));
+}
+
+#[test]
+fn only_opposite_guards_break_a_redirect_cycle() {
+    let refusal = |diary: &str, login: &str, signed_in: &str| {
+        let app = format!(
+            r#"routes nav:
+  diary "/"
+    when {diary} else redirect login
+  login "/login"
+    when {login} else redirect diary
+component App:
+  state token = ""
+  derive signedIn = {signed_in}
+  view:
+    text top(nav).name
+"#
+        );
+        contract::compile(&app).err().map(|e| e.id.to_string())
+    };
+    let token = "token != \"\"";
+    let cycle = Some("route-guard-cycle".to_string());
+    for (diary, login) in [
+        ("signedIn", "!signedIn"),
+        ("!signedIn", "signedIn"),
+        ("token != \"\"", "token == \"\""),
+    ] {
+        assert_eq!(refusal(diary, login, token), None, "{diary} and {login}");
+        // The redirect changes what the guards read.
+        let reads_router = "top(nav).name == \"diary\"";
+        if !diary.contains("token") {
+            assert_eq!(refusal(diary, login, reads_router), cycle, "{diary}");
+        }
+    }
+    for (diary, login) in [
+        ("signedIn", "signedIn"),
+        ("signedIn", "token == \"b\""),
+        ("signedIn && token != \"b\"", "!signedIn"),
+    ] {
+        assert_eq!(refusal(diary, login, token), cycle, "{diary} and {login}");
+    }
+}
+
+/// `/a` and `/b` are opposites. The way back to `/a` over `/c` is not blocked by them.
+#[test]
+fn a_cycle_beside_opposite_guards_is_refused() {
+    let app = |last: &str| {
+        format!(
+            r#"routes nav:
+  home "/"
+  a "/a"
+    when x else redirect b
+  b "/b"
+    when !x else redirect a
+    c "/b/c"
+      when y else redirect {last}
+  d "/d"
+    when z else redirect c
+component App:
+  state x = false
+  state y = false
+  state z = false
+  view:
+    text top(nav).name
+"#
+        )
+    };
+    assert!(contract::compile(&app("home")).is_ok());
+    assert_eq!(
+        contract::compile(&app("d")).unwrap_err().id,
+        "route-guard-cycle"
+    );
+}
+
+const SPLIT_DEFAULT: &str = r#"
+routes nav:
+  library "/" split Library width=240 minWidth=600 default=all:
+    all "/all" Decks
+    deck "/deck" Deck
+  notfound Missing
+component App:
+  view:
+    main position="relative":
+      outlet
+component Library:
+  derive selected = top(nav).name == "all" || (top(nav).name == "library" && !splitCollapsed(nav, "library"))
+  view:
+    link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
+component Decks:
+  view:
+    column:
+      header:
+        text "All Decks" role="heading" aria-level=1
+        link "Open deck" href="/deck"
+component Deck:
+  view:
+    text "One deck"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
+
+#[test]
+fn split_default_names_an_unconditional_child() {
+    let source = SPLIT_DEFAULT;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for target in ["ios", "macos", "web"] {
+        contract::check_plan_target(&plan, target, Some(&map), path).unwrap();
+    }
+    for (from, to) in [
+        ("default=all", "default=unknown"),
+        (
+            "  notfound Missing",
+            "    Pages()\n  fragment Pages():\n    all \"other\" Decks\n  notfound Missing",
+        ),
+        ("outlet", "text \"No outlet\""),
+        (
+            "Decks\n",
+            "Decks:\n      when false else redirect library\n",
+        ),
+        ("default=all", "default=all empty=Decks"),
+        ("split Library", "Library"),
+        ("all\" Decks", "all\" split Decks"),
+        ("all\" Decks", "all\" ?tab: string = \"a\" Decks"),
+        ("all\" Decks", "all\""),
+        ("    all", "    group \"/group\" Deck:\n      all"),
+        ("/all", "/all/:id"),
+        ("all\" Decks", "all\" modal Decks"),
+    ] {
+        let error = contract::compile(&source.replace(from, to))
+            .err()
+            .expect(to);
+        assert_eq!(error.id, "route-split-field", "{to}: {error:?}");
+        assert!(error.message.contains("default="));
+    }
+}
+
+#[test]
+fn split_default_before_outlet_expansion() {
+    for (from, to) in [
+        (
+            "Decks:\n  view:\n    column:",
+            "Decks:\n  derive target = localId(\"list\")\n  view:\n    column id=target:",
+        ),
+        (
+            "App:\n  view:\n    main position=\"relative\":\n      outlet",
+            r#"App:
+  fragment pages():
+    outlet
+  view:
+    main position="relative" opacity=1:
+      @media (min-width: 600px):
+        opacity=0.8
+      pages()"#,
+        ),
+        (
+            "    all \"/all\" Decks\n    deck \"/deck\" Deck",
+            "    Pages()\n    deck \"/deck\" Deck\n  fragment Pages():\n    all \"all\" Decks",
+        ),
+    ] {
+        assert!(SPLIT_DEFAULT.contains(from));
+        contract::compile(&SPLIT_DEFAULT.replace(from, to)).expect(to);
+    }
+}
+
+#[test]
+fn split_default_requires_a_standalone_view() {
+    for source in [
+        SPLIT_DEFAULT.replace("Decks:", "Decks:\n  props:\n    url: string"),
+        SPLIT_DEFAULT
+            .replace("Library:", "Library:\n  provide:\n    title = \"Library\"")
+            .replace("Decks:", "Decks:\n  inject:\n    title: string")
+            .replace("text \"All Decks\"", "text title"),
+    ] {
+        contract::compile(&source.replace(" default=all", "")).unwrap();
+        let error = contract::compile(&source).err().unwrap();
+        assert!(error.message.contains("default="), "{error:?}");
+    }
 }

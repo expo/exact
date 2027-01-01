@@ -1,11 +1,12 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
 
+use exact_core::SmallSort;
 use exact_core_data::{Answer, Failure, FetchLink, HttpRequest};
-use exact_js_value::{PlanShapes, Shape};
+use exact_js_value::{mended, PlanShapes, Shape};
 
 mod select;
-use exact_plan::{FetchesRow, Plan, TypesId, Value};
+use exact_plan::{authored_source, FetchesRow, Plan, TypesId, Value};
 pub use select::paged::{
     decode_bound_paged, decode_bound_paged_spelled, normalized_request_url, DecodedPage,
     PageFailure, PageReply,
@@ -51,7 +52,7 @@ fn request(
     args: &[Value],
     seal: Option<&str>,
 ) -> Result<HttpRequest, Failure> {
-    let source = plan.str(plan.sources[row.source.0 as usize].name);
+    let source = authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     if plan.str(row.origin) == Plan::SERVING_ORIGIN {
         return Err(Failure::new(
             "refused",
@@ -60,6 +61,10 @@ fn request(
         ));
     }
     let push_arg = |name: &str, url_encode: bool, out: &mut String| -> Option<()> {
+        if name == "operation" && plan.fetch_uses_operation(row) {
+            out.push_str(exact_plan::OPERATION_MARKER);
+            return Some(());
+        }
         let pos = plan
             .fetch_parts(row.params)
             .position(|(field, _)| field == name)?;
@@ -120,12 +125,16 @@ fn request(
     let mut body = Vec::new();
     let encoding = plan.str(row.body);
     if !encoding.is_empty() {
+        if !exact_core_data::REQUEST_BODIES {
+            return Err(Failure::new("refused", "fetches.body-unlinked", ""));
+        }
         let signature = &plan.sources[row.source.0 as usize];
         let mut shapes = PlanShapes::new(plan);
         let mut vars = Vec::with_capacity(args.len().min(row.params.len as usize));
         for ((name, _), (arg, ty)) in plan
             .fetch_parts(row.params)
             .zip(args.iter().zip(signature.params.iter()))
+            .filter(|((name, _), _)| plan.fetch_body_carries(row, name))
         {
             let shape = shapes
                 .shape(plan.source_param(ty).ty)
@@ -135,7 +144,7 @@ fn request(
             vars.push((name, val));
         }
         if vars.windows(2).any(|w| w[0].0 >= w[1].0) {
-            vars.sort_by_key(|(k, _)| *k);
+            vars.small_sort_by_key(|(k, _)| *k);
             vars.dedup_by(|later, kept| {
                 if later.0 != kept.0 {
                     return false;
@@ -253,6 +262,18 @@ fn page<const REPORT: bool>(
     body: &[u8],
     budget: (u64, usize),
 ) -> Answer {
+    mended::read(plan, row, ty, body, |body| {
+        page_of::<REPORT>(plan, row, ty, body, budget)
+    })
+}
+
+fn page_of<const REPORT: bool>(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    budget: (u64, usize),
+) -> Answer {
     let left = std::cell::Cell::new(Ok(budget));
     let (value, _) = with_selection(plan, row, ty, None, |sel| {
         select::select_with(
@@ -265,8 +286,11 @@ fn page<const REPORT: bool>(
             },
         )
     });
-    let source = || plan.str(plan.sources[row.source.0 as usize].name);
-    let shape = |why: String| Failure::new("shape", &format!("{}: {why}", source()), "");
+    let source = || authored_source(plan.str(plan.sources[row.source.0 as usize].name));
+    let shape = |why: String| {
+        let why = format!("{}: the answer does not fit its type: {why}", source());
+        Failure::new("shape", &why, "")
+    };
     match (left.get(), value) {
         (Err(select::Limit::Aggregate), _) => Err(Failure::page_limit()),
         (Ok(_), Some(v)) if v.conforms(plan, ty) => Ok(v),
@@ -310,7 +334,10 @@ fn reply(
     body: &[u8],
     held: Option<&Value>,
 ) -> Option<Value> {
-    decode(plan, row, ty, body, held).0
+    mended::read(plan, row, ty, body, |body| {
+        decode(plan, row, ty, body, held).0.ok_or(())
+    })
+    .ok()
 }
 
 /// The reply projected against the destination type, with the work it took. What it
@@ -410,11 +437,43 @@ fn with_selection<T, U: Default>(
     held: Option<&Value>,
     f: impl FnOnce(&select::Selection<'_>) -> (Option<T>, U),
 ) -> (Option<T>, U) {
+    with_saved_selection(
+        plan,
+        ty,
+        held,
+        plan.str(row.pointer),
+        plan.str(row.body) == "graphql",
+        f,
+    )
+}
+
+/// Decode a saved answer with its original selection and the current mutation type.
+pub fn decode_saved(
+    plan: &Plan,
+    ty: TypesId,
+    body: &[u8],
+    pointer: &str,
+    graphql: bool,
+) -> Option<Value> {
+    with_saved_selection(plan, ty, None, pointer, graphql, |selection| {
+        select::select::<select::Converted>(body, selection)
+    })
+    .0
+    .filter(|value| listed::conforming(plan, ty, value, None, None).is_some())
+}
+
+fn with_saved_selection<T, U: Default>(
+    plan: &Plan,
+    ty: TypesId,
+    held: Option<&Value>,
+    path: &str,
+    graphql: bool,
+    f: impl FnOnce(&select::Selection<'_>) -> (Option<T>, U),
+) -> (Option<T>, U) {
     let refused = (None, U::default());
     let Ok(shape) = Shape::from_plan(plan, ty) else {
         return refused;
     };
-    let path = plan.str(row.pointer);
     let pointer: Vec<String> = if path.is_empty() {
         Vec::new()
     } else {
@@ -429,7 +488,7 @@ fn with_selection<T, U: Default>(
     let selection = select::Selection {
         pointer: &pointer,
         shape: &shape,
-        errors: plan.str(row.body) == "graphql",
+        errors: graphql,
         held,
         #[cfg(test)]
         repeat: false,
@@ -441,24 +500,4 @@ mod listed;
 pub use listed::{listed, listing};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_host_without_a_serving_origin_explains_the_missing_grant() {
-        let source = r#"source load() -> string:
-  url "/api/text"
-  origin serving
-component App:
-  resource answer = load() as shape string
-  view:
-    text answer
-"#;
-        let plan = contract::compile(source).unwrap();
-        let error = request(&plan, &plan.fetches[0], &[], None).err().unwrap();
-        assert_eq!(
-            error.message(),
-            Some(format!("load: {}", Plan::MISSING_SERVING_ORIGIN).as_str())
-        );
-    }
-}
+mod tests;

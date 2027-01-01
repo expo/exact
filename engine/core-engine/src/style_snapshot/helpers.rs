@@ -19,15 +19,43 @@ pub(super) fn static_resources(plan: &Plan) -> (Vec<Option<Value>>, Vec<bool>) {
                     .flatten()
             });
         if let Some(val) = initial {
-            values.push(Some(val));
+            values.push(Some(plan.page_default(row, val, true)));
             is_placeholder.push(false);
         } else {
             let placeholder = exact_plan_analysis::resource_placeholder(plan, row, &values, false);
             is_placeholder.push(placeholder.is_some());
-            values.push(placeholder);
+            values.push(placeholder.map(|v| {
+                let v = plan.page_default(row, v, false);
+                document_direction(plan, row, v)
+            }));
         }
     }
     (values, is_placeholder)
+}
+
+/// The sources of a request plan. The published page opens with the same viewport and host facts,
+/// and its script reads the real ones once it has started.
+pub(super) const DOCUMENT_SOURCES: exact_core_plan::SourceLinks =
+    exact_core_link::DEVELOPMENT_SOURCES.with_document(
+        |plan, ty, _| viewport_record(plan, ty, Viewport::default()),
+        |plan, row, _| {
+            let index = plan.resources.iter().position(|r| r.name == row.name)?;
+            static_resources(plan).0.swap_remove(index)
+        },
+    );
+
+/// The document is served in its base table, so its direction is known before the clock's facts.
+fn document_direction(plan: &Plan, row: &exact_plan::ResourcesRow, value: Value) -> Value {
+    let at = (plan.str(row.source) == "exactTime")
+        .then(|| plan.field_index(row.ty, "direction"))
+        .flatten();
+    let (Some(at), Value::Record(fields)) = (at, &value) else {
+        return value;
+    };
+    let base = plan.locales.first().map_or("", |base| plan.str(base.name));
+    let mut fields = fields.to_vec();
+    fields[at] = Value::str(plan.direction_in(base));
+    Value::record(fields)
 }
 
 pub(super) fn viewport_record(
@@ -36,6 +64,11 @@ pub(super) fn viewport_record(
     viewport: Viewport,
 ) -> Option<Value> {
     let row = plan.type_(ty);
+    if plan.is_split_viewport(ty) {
+        use exact_core_plan::viewport_data::{project_splits, Sample};
+        let sample = Sample::from_points([viewport.width as f32, viewport.height as f32]);
+        return project_splits(plan, ty, &sample);
+    }
     if row.kind != TypeKind::Record {
         return None;
     }
@@ -51,12 +84,13 @@ pub(super) fn viewport_record(
                 Value::Bool(false)
             }
             "accessibilityTextSize" => Value::Number(1.0),
-            other => viewport.field(other)?,
+            _ => viewport.declared(plan, &field)?,
         });
     }
     Some(Value::record(fields))
 }
 
+#[cfg(exact_engine_development)]
 pub(crate) fn row_keys_for(core: &exact_core::CoreSession, id: exact_core::SlotId) -> Vec<String> {
     with_row_address(core, id, parse_core_row_keys)
         .flatten()

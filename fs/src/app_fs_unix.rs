@@ -490,7 +490,7 @@ impl AppDirectories {
                 ));
             }
             match document_metadata(parent.as_file(), Some(leaf)) {
-                Ok(info) if info.st_mode & libc::S_IFMT != libc::S_IFREG => {
+                Ok(info) if file_type(&info) != libc::S_IFREG => {
                     return Err(error("database is not a regular file"))
                 }
                 Ok(_) => {}
@@ -883,13 +883,13 @@ fn at_parent_raw(
                     &mut st,
                     libc::AT_SYMLINK_NOFOLLOW,
                 ))?;
-                let kind = st.st_mode & libc::S_IFMT;
+                let kind = file_type(&st);
                 Ok(FsResult::Stat(Stat {
                     size: u64::try_from(st.st_size).unwrap_or(0),
                     is_file: kind == libc::S_IFREG,
                     is_directory: kind == libc::S_IFDIR,
                     modified_ms: u64::try_from(st.st_mtime).unwrap_or(0).saturating_mul(1000),
-                    mode: mode_bits(st.st_mode),
+                    mode: mode_bits(&st),
                     is_symlink: kind == libc::S_IFLNK,
                 }))
             }
@@ -924,7 +924,7 @@ fn at_parent_raw(
                     &mut st,
                     libc::AT_SYMLINK_NOFOLLOW,
                 ))?;
-                if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+                if file_type(&st) == libc::S_IFLNK {
                     return Err(io_error(io::Error::from_raw_os_error(libc::ELOOP)));
                 }
                 #[cfg(not(target_os = "android"))]
@@ -1027,7 +1027,7 @@ fn document_metadata(parent: &File, leaf: Option<&str>) -> io::Result<libc::stat
     }
     // SAFETY: fstatat/fstat returned 0 so info is initialized.
     let info = unsafe { info.assume_init() };
-    if info.st_mode & libc::S_IFMT == libc::S_IFLNK {
+    if file_type(&info) == libc::S_IFLNK {
         return Err(io::Error::from_raw_os_error(libc::ELOOP));
     }
     Ok(info)
@@ -1143,11 +1143,11 @@ pub(crate) fn document(
             FsOp::Stat => {
                 let meta = document_metadata(parent, leaf)?;
                 Ok(FsResult::Stat(Stat {
-                    mode: mode_bits(meta.st_mode),
+                    mode: mode_bits(&meta),
                     is_symlink: false,
                     size: u64::try_from(meta.st_size).unwrap_or(0),
-                    is_file: meta.st_mode & libc::S_IFMT == libc::S_IFREG,
-                    is_directory: meta.st_mode & libc::S_IFMT == libc::S_IFDIR,
+                    is_file: file_type(&meta) == libc::S_IFREG,
+                    is_directory: file_type(&meta) == libc::S_IFDIR,
                     modified_ms: u64::try_from(meta.st_mtime)
                         .map(|s| {
                             s.saturating_mul(1000)
@@ -1177,7 +1177,7 @@ pub(crate) fn document(
             FsOp::AtomicWriteFile => {
                 let leaf = leaf.ok_or_else(|| io::Error::from_raw_os_error(libc::EISDIR))?;
                 match document_metadata(parent, Some(leaf)) {
-                    Ok(meta) if meta.st_mode & libc::S_IFMT == libc::S_IFREG => {}
+                    Ok(meta) if file_type(&meta) == libc::S_IFREG => {}
                     Ok(_) => return Err(io::Error::other("document must be a regular file")),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => return Err(e),
@@ -1189,7 +1189,7 @@ pub(crate) fn document(
                 let leaf =
                     leaf.ok_or_else(|| io::Error::other("cannot remove the chosen directory"))?;
                 let meta = document_metadata(parent, Some(leaf))?;
-                unlink(parent, leaf, meta.st_mode & libc::S_IFMT == libc::S_IFDIR)?;
+                unlink(parent, leaf, file_type(&meta) == libc::S_IFDIR)?;
                 Ok(FsResult::Done)
             }
             _ => Err(io::Error::other("operation is not available on a document")),
@@ -1253,16 +1253,8 @@ impl AppDirectories {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_error(e)),
             _ => {}
         }
-        let name = create::temporary_name().map_err(io_error)?;
-        let mut temp = String::with_capacity(name.len() + ".partial".len());
-        temp.push_str(std::str::from_utf8(&name).unwrap());
-        temp.push_str(".partial");
-        let file = open_at(
-            &parent,
-            &temp,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-        )
-        .map_err(io_error)?;
+        remove_abandoned(&parent);
+        let (file, temp) = create_partial(&parent).map_err(io_error)?;
         Ok(Staged {
             parent,
             leaf,
@@ -1270,6 +1262,42 @@ impl AppDirectories {
             file: Some(file),
         })
     }
+}
+
+/// The end of a staged file's name. Its writer holds the file's lock, which the system releases
+/// when the process ends.
+const PARTIAL: &str = ".partial";
+
+fn create_partial(parent: &File) -> io::Result<(File, String)> {
+    loop {
+        let name = create::temporary_name()?;
+        let mut temp = String::with_capacity(name.len() + PARTIAL.len());
+        temp.push_str(std::str::from_utf8(&name).unwrap());
+        temp.push_str(PARTIAL);
+        let file = open_at(parent, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+        // Another writer's `remove_abandoned` can come between the two calls.
+        let taken = matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+        if !taken && std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) != 0 {
+            return Ok((file, temp));
+        }
+    }
+}
+
+/// Remove the staged files of processes that ended before they could.
+fn remove_abandoned(parent: &File) {
+    let _ = each_name(parent, usize::MAX, |name| {
+        // An app can name its own files as it likes, but not by chance like `temporary_name`.
+        let digits = (name.to_bytes().strip_prefix(b".exact-"))
+            .and_then(|name| name.strip_suffix(PARTIAL.as_bytes()));
+        if digits.is_some_and(|d| d.len() == 32 && d.iter().all(u8::is_ascii_hexdigit)) {
+            let file = open_at_raw(parent, name, libc::O_RDONLY | libc::O_NONBLOCK, 0);
+            let Ok(file) = file else { return Ok(()) };
+            if file.try_lock().is_ok() {
+                let _ = unlink_raw(parent, name, false);
+            }
+        }
+        Ok(())
+    });
 }
 
 impl Staged {
@@ -1294,8 +1322,8 @@ impl Staged {
             .ok_or_else(|| error("staged file already published"))?;
         file.sync_all().map_err(io_error)?;
         admit()?;
-        drop(file);
         rename(&self.parent, &self.temp, &self.parent, &self.leaf).map_err(io_error)?;
+        drop(file);
         self.temp.clear();
         self.parent.sync_all().map_err(io_error)?;
         Ok(())
@@ -1330,7 +1358,14 @@ impl AtomicTarget {
     }
 }
 
-#[allow(clippy::useless_conversion)]
-fn mode_bits(mode: libc::mode_t) -> u32 {
-    u32::from(mode) & 0o7777
+/// The type bits of a file's mode. On 32-bit Android `st_mode` is wider than `mode_t`, the type of
+/// the constants it is compared with.
+#[allow(clippy::unnecessary_cast)]
+pub(crate) fn file_type(info: &libc::stat) -> libc::mode_t {
+    info.st_mode as libc::mode_t & libc::S_IFMT
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn mode_bits(info: &libc::stat) -> u32 {
+    info.st_mode as u32 & 0o7777
 }

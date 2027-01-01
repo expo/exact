@@ -5,7 +5,10 @@
 use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::resource::{quote, sources};
+use contract_syntax::scope::DIAL_SLOT;
 use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
+use std::borrow::Cow;
 
 /// The account sources, each with its method and the `auth.web` endpoint it asks.
 const SOURCES: [(&str, &str); 3] = [
@@ -14,6 +17,18 @@ const SOURCES: [(&str, &str); 3] = [
     ("exactSignOut", "POST"),
 ];
 
+/// The name, method and URL of each account source.
+pub(crate) fn operations(web: &contract::WebAuth) -> [(&'static str, &'static str, &str); 3] {
+    SOURCES.map(|(name, method)| {
+        let url = match name {
+            "exactAccount" => &web.session,
+            "exactSignIn" => &web.sign_in,
+            _ => &web.sign_out,
+        };
+        (name, method, &**url)
+    })
+}
+
 /// Answer `plan`'s account sources from `manifest`'s `auth.web`, after lowering: each becomes
 /// a declared request to the account origin. A plan that names no account source, or a
 /// manifest without `auth.web`, is left as it was.
@@ -21,12 +36,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
     let Ok(Some(web)) = contract::web_auth(manifest) else {
         return;
     };
-    for (name, method) in SOURCES {
-        let url = match name {
-            "exactAccount" => &web.session,
-            "exactSignIn" => &web.sign_in,
-            _ => &web.sign_out,
-        };
+    for (name, method, url) in operations(&web) {
         let Some(source) = plan.sources.iter().position(|s| plan.str(s.name) == name) else {
             continue;
         };
@@ -62,7 +72,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
     }
 }
 
-fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
+pub(crate) fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
     let found = plan.strings.iter().position(|s| s == text);
     StrId(found.unwrap_or_else(|| {
         plan.strings.push(text);
@@ -80,32 +90,48 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
         .any(|(name, _)| plan.fetch_named(name).is_some())
 }
 
+/// The worker of a browser sign-in, which keeps the tokens (`auth-public.js`).
+pub(crate) const WORKER: &str = "exact-oauth-worker.js";
+
 /// All visits share the live document's account and request book.
 pub(crate) fn refusal(
     plan: &Plan,
     census: &crate::census::Census,
     live: bool,
-) -> Option<&'static str> {
+) -> Option<Cow<'static, str>> {
     if !declared(plan) {
         return None;
     }
     if census.split_regions || census.tx_split {
-        return Some("account sign-in requires a whole document. Publish without split regions");
+        return Some(
+            "account sign-in requires a whole document. Publish without split regions".into(),
+        );
     }
     if census.fragment.is_some() || census.embed.is_some() {
         return Some(
-            "account sign-in requires a whole document. Build without a fragment or embedding",
+            "account sign-in requires a whole document. Build without a fragment or embedding"
+                .into(),
         );
     }
     if plan.resources.iter().any(|r| r.keep) {
-        return Some("account sign-in cannot keep answers across launches. Remove `keep`");
+        return Some("account sign-in cannot keep answers across launches. Remove `keep`".into());
     }
     if plan.router.is_some() && crate::web_persist::has_persisted_slots(plan) {
-        return Some("routed account sign-in cannot share state between logins. Remove `persist`");
+        // An app's own states come before its dials.
+        let first = plan.slots.iter().find(|s| s.persist);
+        let restored = first.is_some_and(|s| census.restored.contains(plan.str(s.name)));
+        let word = choose(restored, "restore", "persist");
+        let mut why =
+            format!("routed account sign-in cannot share state between logins. Remove `{word}`");
+        let dial = first.and_then(|s| plan.str(s.name).strip_prefix(DIAL_SLOT));
+        if let Some(dial) = dial {
+            why += &format!(" from the line of the dial `{dial}` in the design");
+        }
+        return Some(why.into());
     }
     if !live {
         return Some(
-            "account sign-in on the web requires a live document. Publish without snapshots",
+            "account sign-in on the web requires a live document. Publish without snapshots".into(),
         );
     }
     None
@@ -155,6 +181,7 @@ const ACCOUNT_RUNTIME: &str = "/*account.runtime*/";
 pub(crate) fn runtime(
     plan: &Plan,
     web: Option<&contract::WebAuth>,
+    views: bool,
     mut template: String,
 ) -> Result<String, String> {
     use crate::active::events::replace_once;
@@ -172,38 +199,57 @@ pub(crate) fn runtime(
             scoped.push(i.to_string());
         }
     }
-    let fetch = |name| {
-        crate::resource::sources::fetch_index(plan, name)
-            .map_or_else(|| "-1".into(), |i| i.to_string())
-    };
-    let script = account_script(!plan.resource_pages.is_empty())?;
-    let script = crate::routes::select_template(&script, "public", web.pkce.is_some());
-    let script =
-        crate::routes::select_template(&script, "esm", crate::app_data::esm::enabled(plan));
+    let fetch =
+        |name| sources::fetch_index(plan, name).map_or_else(|| "-1".into(), |i| i.to_string());
+    let mut script = account_script(!plan.resource_pages.is_empty())?;
     let settings = crate::web_persist::has_persisted_slots(plan);
-    let script = crate::routes::select_template(&script, "settings", settings);
-    let script =
-        crate::routes::select_template(&script, "source-host", plan.facts.modules.account_sources);
-    let script = crate::routes::select_template(
-        &script,
-        "partition",
-        settings || plan.facts.modules.account_sources,
-    );
-    let script = crate::routes::select_template(&script, "development", plan.facts.development);
-    let mut script = crate::routes::select_template(&script, "routed", plan.router.is_some());
-    for (from, to) in [
-        ("/*account.app*/''", crate::resource::quote(&plan.app_id)),
-        ("/*account.issuer*/''", crate::resource::quote(&web.issuer)),
+    let host = plan.facts.modules.app_sources;
+    let handlers = !plan.mutation_failures.is_empty();
+    for (feature, enabled) in [
+        ("public", web.pkce.is_some()),
+        ("library", plan.facts.app_module.links_wasm()),
+        ("esm", crate::app_data::esm::enabled(plan)),
+        ("settings", settings),
+        ("source-host", host),
+        ("module-login", plan.facts.modules.account_sources),
         (
-            "/*account.session*/''",
-            crate::resource::quote(&web.session),
+            "shown",
+            crate::modules::shows_picked(plan) || crate::modules::plays_clips(plan),
         ),
+        ("partition", settings || host),
+        ("development", plan.facts.development),
+        ("views", views),
+        ("routed", plan.router.is_some()),
+        ("observers", !plan.conditional_mutations().is_empty()),
+        ("instances", plan.repeated_mutations()),
+        ("handlers", handlers),
+        ("current", !sources::failures(plan).current.is_empty()),
+        ("answers", sources::drops_answers(plan)),
+    ] {
+        script = crate::routes::select_template(&script, feature, enabled);
+    }
+    for (from, to) in [
+        ("/*account.app*/''", quote(&plan.app_id)),
+        ("/*account.issuer*/''", quote(&web.issuer)),
+        ("/*account.session*/''", quote(&web.session)),
         ("/*account.rows*/[]", format!("[{}]", rows.join(","))),
         ("/*account.scoped*/[]", format!("[{}]", scoped.join(","))),
         ("/*account.sign-in*/-1", fetch("exactSignIn")),
         ("/*account.sign-out*/-1", fetch("exactSignOut")),
     ] {
         script = script.replacen(from, &to, 1);
+    }
+    script = crate::mutation::kept_template(plan, &script);
+    if handlers || sources::queued(plan) || plan.has_kept_mutations() {
+        // A request can fail during preparation, before it reaches accountSend.
+        template.after(
+            crate::control_emission::choose(
+                plan.has_send_keys(),
+                "function send(index,source,args,key){",
+                "function send(index,source,args){",
+            ),
+            "if(accountHold)throw Error('login changed');",
+        )?;
     }
     if let Some(provider) = &web.pkce {
         let config = serde_json::json!({
@@ -216,9 +262,13 @@ pub(crate) fn runtime(
             "userInfo": provider.user_info_endpoint,
             "origin": web.origin,
         });
-        let quoted = crate::resource::quote(&config.to_string());
+        let quoted = quote(&config.to_string());
         let public = replace_once(
-            include_str!("auth-public.js"),
+            &crate::routes::select_template(
+                include_str!("auth-public.js"),
+                "kept",
+                plan.has_kept_mutations(),
+            ),
             "/*public.client*/{}",
             &format!("JSON.parse({quoted})"),
         )?;
@@ -227,16 +277,9 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.before(
-            "for(const [i,v]of edits)applyWrite(i,v);",
-            "if(!accountLeaving(true))",
-        )?;
+        template.before("if(edits.length)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
-    template.patch(
-        "const session=crypto.randomUUID()",
-        "const session=accountId()",
-    )?;
     if !plan.resources.is_empty() {
         template.patch(
             "options.cache=forced?'reload':'default';",
@@ -248,7 +291,10 @@ pub(crate) fn runtime(
         "accountFetch(request,options)",
     )?;
     template.patch(
-        "const result=turn(apply(decodeReply(entry,reply)));",
+        &crate::mutation::kept_template(
+            plan,
+            "const result=/*kept.reply-open*/apply(decodeReply(entry,reply))/*kept.reply-close*/;",
+        ),
         "const result=accountReceive(entry,reply,apply);",
     )?;
     replace_once(&template, ACCOUNT_RUNTIME, &script)
@@ -262,11 +308,12 @@ mod tests;
 /// the provider's query before the window that opened it sees the code.
 pub(crate) fn publish_client(
     files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    kept: bool,
 ) -> Result<(), String> {
     let callback = br#"<!doctype html><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>Completing sign-in</title>"#;
-    let worker = include_bytes!("async-oauth.js");
+    let worker = crate::routes::select_template(include_str!("async-oauth.js"), "kept", kept);
     for (path, bytes) in [
-        ("exact-oauth-worker.js", worker.as_slice()),
+        (WORKER, worker.as_bytes()),
         ("exact-oauth.html", callback.as_slice()),
     ] {
         if files.insert(path.into(), bytes.to_vec()).is_some() {

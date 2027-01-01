@@ -44,6 +44,16 @@ fn seeded_activity_refuses_push_and_unsupported_sends_before_linking() {
     copy("app.json", "\"title\":", "\"push\": true, \"title\":");
     assert!(load(staging.path()).is_err(), "push needs a remote service");
     copy("app.json", "", "");
+    copy(
+        "app.contract",
+        "      text \"Mountain View\"",
+        "      button \"Leave\" press=leave\n      text \"Mountain View\"",
+    );
+    let source = std::fs::read_to_string(staging.path().join("app.contract")).unwrap();
+    let source = source.replacen("  view:", "  action leave:\n    close()\n  view:", 1);
+    std::fs::write(staging.path().join("app.contract"), source).unwrap();
+    let refused = load(staging.path()).err().unwrap();
+    assert!(refused.contains("Remove `close()`"), "{refused}");
     copy("app.contract", "\"immediate\"", "\"default\"");
     assert!(
         load(staging.path()).is_err(),
@@ -66,6 +76,19 @@ fn seeded_activity_refuses_push_and_unsupported_sends_before_linking() {
         load(staging.path()).is_err(),
         "the companion cannot display that image"
     );
+    copy(
+        "activities.contract",
+        "  view:\n    view slot=\"lockScreen\":\n      column gap=8:",
+        "  inject:\n    snapshot_viewport: Turn\n  view:\n    view slot=\"lockScreen\":\n      column gap=8:\n        text `${snapshot_viewport.orientationAngle}`",
+    );
+    let placement = std::fs::read_to_string(staging.path().join("activities.contract")).unwrap();
+    let placement = format!("type Turn = {{ orientationAngle: number }}\n{placement}");
+    std::fs::write(staging.path().join("activities.contract"), placement).unwrap();
+    let refused = load(staging.path()).err().unwrap();
+    assert!(
+        refused.contains("does not hear how the display is turned"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -78,7 +101,7 @@ fn seeded_activity_uses_sent_state_and_only_the_named_placement() {
         Value::Number(300_000.),
         Value::str("Boarding"),
     ]);
-    let render = Render::new(&entry, &state, None).unwrap();
+    let render = Render::new(&entry, &state, None, None).unwrap();
     let labels = render
         .rows()
         .unwrap()
@@ -89,7 +112,80 @@ fn seeded_activity_uses_sent_state_and_only_the_named_placement() {
         labels,
         ["Palo Alto to San Jose", "Train 55 · Boarding", "05:00"]
     );
-    assert!(Render::new(&entry, &Value::Unit, None).is_err());
+    assert!(Render::new(&entry, &Value::Unit, None, None).is_err());
+}
+
+const TONES: &str = "forma modes
+
+axes
+  tone = plain | warm
+
+theme
+  ink = light-dark(#111111, #eeeeee)
+    when tone=warm: light-dark(#442200, #ffddaa)
+";
+
+#[test]
+fn seeded_activity_app_follows_its_mode_and_scheme_and_keeps_a_swatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "activities.contract"] {
+        std::fs::copy(fixture().join(file), root.join(file)).unwrap();
+    }
+    std::fs::write(root.join("app.forma"), TONES).unwrap();
+    let source = std::fs::read_to_string(fixture().join("app.contract")).unwrap();
+    let source = source
+        .replacen(
+            "  view:",
+            r#"  action warm:
+    setMode("tone", "warm")
+  action plain:
+    setMode("tone", "plain")
+  action scheme(name: string):
+    setScheme(name)
+  view:"#,
+            1,
+        )
+        .replace("column gap=12", "column color=\"ink\" gap=12")
+        .replace(
+            "      text \"Mountain View\" font-size=24",
+            r#"      text "Mountain View" font-size=24 testId="title"
+      button "Warm" press=warm testId="warm"
+      button "Plain" press=plain testId="plain"
+      button "Dark" press=scheme("dark") testId="dark"
+      button "Light" press=scheme("light") testId="light"
+      button "System" press=scheme("system") testId="system"
+      column -exact-mode="tone=plain" color="ink":
+        text "Plain" testId="swatch""#,
+        );
+    std::fs::write(root.join("app.contract"), &source).unwrap();
+    let (mut host, _inbox) = open(load(root).unwrap());
+    let ink = |host: &Board, id| {
+        let node = host.find(id).unwrap();
+        let (row, _) = host
+            .snapshot()
+            .row::<exact_scene::TextColour>(node)
+            .unwrap();
+        [row.light, row.dark]
+    };
+    let (plain, warm) = ([0x111111ff, 0xeeeeeeff], [0x442200ff, 0xffddaaff]);
+    for (button, title, scheme) in [
+        ("warm", warm, 0),
+        ("dark", warm, 2),
+        ("plain", plain, 2),
+        ("light", plain, 1),
+        ("warm", warm, 1),
+        ("system", warm, 0),
+    ] {
+        press(&mut host, button);
+        assert_eq!(ink(&host, "title"), title, "{button}");
+        assert_eq!(ink(&host, "swatch"), plain, "{button}");
+        assert_eq!(host.engine.app_scheme(), scheme, "{button}");
+    }
+    let blocked = source.replace("setScheme(name)", "openURL(name)");
+    std::fs::write(root.join("app.contract"), blocked).unwrap();
+    let refused = load(root).err().unwrap();
+    assert!(refused.contains("setMode(axis, value)"), "{refused}");
 }
 
 struct NoQueries;
@@ -354,6 +450,10 @@ fn seeded_activity_loader_rechecks_the_plans_and_policy_after_a_valid_checksum()
     let bytes = api::encode(&app, &plan).unwrap();
     assert!(api::decode(&bytes).is_err());
     let loaded = api::activity::decode(&bytes).unwrap();
+    assert!(!loaded.dev);
+    let development = api::activity::compile(fixture(), &plan, true).unwrap();
+    let bundle = api::encode(&development, &plan).unwrap();
+    assert!(api::activity::decode(&bundle).unwrap().dev);
     assert_eq!(loaded.placements[0].kind, "departure");
     assert_eq!(loaded.placements[0].plan.app_id, plan.app_id);
 
@@ -575,6 +675,24 @@ fn seeded_activity_queries_finish_independently_of_a_pending_draw() {
         calls.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
+}
+
+#[test]
+fn seeded_activity_app_sends_a_mutation_to_its_data_crate() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    combined(root);
+    let entry = root.join("app.contract");
+    let source = std::fs::read_to_string(&entry).unwrap().replace(
+        "  action changeStation:\n",
+        "  mutation kept as shape bool\n  action changeStation:\n    send kept = keep(n)\n",
+    );
+    std::fs::write(&entry, source).unwrap();
+    let plan = compile_plan(root).unwrap();
+    assert!(plan.sources.iter().any(|s| plan.str(s.name) == "keep"));
+    api::activity::compile_for(root, &plan, false, Some("schedule")).unwrap();
+    // Without the crate nothing answers the send.
+    assert!(api::activity::compile(root, &plan, false).is_err());
 }
 
 fn timetable(root: &Path) {
@@ -854,16 +972,24 @@ fn seeded_activity_drawing_requires_every_service_before_launch() {
     let with_page = compile(&page);
     assert!(prepare(&with_page, &roster).is_err());
     bundled(&with_page).unwrap();
-    bundled(&compile(&page.replace("reload()", r#"setScheme("dark")"#))).unwrap();
+    std::fs::write(root.join("app.forma"), TONES).unwrap();
+    for colours in [r#"setScheme("dark")"#, r#"setMode("tone", "warm")"#] {
+        bundled(&compile(&page.replace("reload()", colours))).unwrap();
+        prepare(&compile(&source.replace("reload()", colours)), &roster).unwrap();
+    }
     for change in [
         r#"setScheme("dark", "light")"#,
         "deliveryActivate()",
         "reload(\"preview\")",
-        "send reply = unsupported(1)",
     ] {
         let blocked = compile(&page.replace("reload()", change));
         assert!(bundled(&blocked).is_err());
     }
+    // The data crate answers a send that is no activity.
+    bundled(&compile(
+        &page.replace("reload()", "send reply = answered(1)"),
+    ))
+    .unwrap();
     let malformed = compile(&source.replace("token: string?", "token: number"));
     assert!(prepare(&malformed, &roster).is_err());
     let plan = compile(&source);
@@ -1238,4 +1364,67 @@ fn seeded_activity_bulletin_needs_one_complete_operation() {
             "{document}"
         );
     }
+}
+
+/// The window of an activity opens with the clock that the person had chosen at launch.
+#[cfg(feature = "origin")]
+#[test]
+fn an_activity_opens_with_the_chosen_clock() {
+    use super::super::{language, origin, text, worker::Action, LaunchUrl};
+    let person = |test: &mut std::process::Command| {
+        test.env("LANG", "en_US.UTF-8").env_remove("LANGUAGE");
+    };
+    let name = "activity::tests::an_activity_opens_with_the_chosen_clock";
+    language::tests::alone(name, person, || {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["app.json", "app.contract"] {
+            std::fs::copy(fixture().join(file), dir.path().join(file)).unwrap();
+        }
+        let departure = std::fs::read_to_string(fixture().join("activities.contract")).unwrap();
+        let departure =
+            departure.replace("Train ${train}", "${formatTime(54000000, 0, \"short\")}");
+        std::fs::write(dir.path().join("activities.contract"), departure).unwrap();
+        std::fs::create_dir(dir.path().join("strings")).unwrap();
+        for (name, text) in language::tests::TABLES {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let app = load(dir.path()).unwrap();
+        let (output, mut inbox) = futures_channel::mpsc::unbounded();
+        let (mut channels, mut pages) = origin::tests::channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        channels.seen.system.hours = Some(language::Hours::TwentyFour);
+        let input = channels.input.clone();
+        let window = std::thread::spawn(move || {
+            let font = text::Font {
+                row: 20.,
+                edges: 0.,
+                slider: 0.,
+                round: true,
+                theme: None,
+            };
+            super::super::worker::work_session::<false, _>(
+                app.plan,
+                false,
+                (NoQueries, ()),
+                Default::default(),
+                app.images,
+                font,
+                channels,
+                None,
+                Some(Box::new(Service::new(app.placements, output))),
+            )
+        });
+        input.send(Action::Size(540, 480)).unwrap();
+        let follow = |f: &_| origin::tests::target(f, "Follow train");
+        let page = origin::tests::wait_for(&input, &mut pages, |f| follow(f).is_some());
+        input.send(Action::Presented(page.receipt.id)).unwrap();
+        input.send(Action::Press(follow(&page).unwrap())).unwrap();
+        origin::tests::wait_for(&input, &mut pages, |f| f.receipt.id > page.receipt.id);
+        shown(&mut inbox, "15:00");
+        input.send(Action::End).unwrap();
+        window.join().unwrap().unwrap();
+    });
 }

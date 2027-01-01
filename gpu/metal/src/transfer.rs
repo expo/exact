@@ -1,8 +1,12 @@
 use super::*;
+use std::collections::HashMap;
+
 const CHUNK: usize = 1 << 20;
 const RUN: usize = 2 * CHUNK;
 
-/// Completed chunks are budgeted by the last accepted upload shape, not by age.
+/// Each size has a ring of persistently mapped pages. Encoding borrows the
+/// oldest completed pages. Only submission advances the head, and completion
+/// puts the pages back at the tail. The last accepted frame sets the budget.
 #[derive(Default)]
 pub(super) struct Belt {
     standard: Bucket,
@@ -11,7 +15,7 @@ pub(super) struct Belt {
 
 #[derive(Default)]
 struct Bucket {
-    free: Vec<Chunk>,
+    free: std::collections::VecDeque<Chunk>,
     quota: usize,
 }
 
@@ -53,14 +57,14 @@ impl Belt {
         {
             if used != 0 {
                 let bucket = self.bucket_mut(size).expect("borrowed bucket");
-                bucket.free.truncate(bucket.free.len() - used);
+                bucket.free.drain(..used);
             }
         }
         for chunk in &transfers.chunks {
-            if chunk.requested == CHUNK {
+            if chunk.len() == CHUNK {
                 self.standard.quota += 3;
             } else {
-                self.large.entry(chunk.requested).or_default().quota += 3;
+                self.large.entry(chunk.len()).or_default().quota += 3;
             }
         }
         self.standard.free.truncate(self.standard.quota);
@@ -78,23 +82,19 @@ impl Belt {
             .free
             .iter()
             .chain(self.large.values().flat_map(|b| &b.free));
-        chunks.map(|c| crate::memory::size(&*c.buffer)).sum()
+        chunks.map(|c| crate::memory::size(&**c.buffer())).sum()
     }
     pub fn recycle(&mut self, chunks: &mut Vec<Chunk>) {
         for chunk in chunks.drain(..) {
-            if let Some(bucket) = self.bucket_mut(chunk.requested)
+            if let Some(bucket) = self.bucket_mut(chunk.len())
                 && bucket.free.len() < bucket.quota
             {
-                bucket.free.push(chunk);
+                bucket.free.push_back(chunk);
             }
         }
     }
 }
-#[derive(Clone)]
-pub(super) struct Chunk {
-    buffer: Obj<dyn MTLBuffer>,
-    requested: usize,
-}
+use ffi::Upload as Chunk;
 pub(super) struct Readback {
     pub buffer: Obj<dyn MTLBuffer>,
     pub width: u32,
@@ -177,11 +177,18 @@ impl PresentSnapshotReadback {
 
 #[derive(Default)]
 pub(super) struct Transfers {
+    #[cfg(test)]
+    pub creation_clears: Vec<(u32, u32)>,
+    pub auxiliary_passes: u32,
+    pub indexed_indirect_draws: u32,
+    pub clamp_dispatches: u32,
+    pub auxiliary: Option<Obj<dyn MTLCommandBuffer>>,
     pub chunks: Vec<Chunk>,
     cursor: usize,
     borrowed_chunk: usize,
     borrowed_large: Vec<(usize, usize)>,
     pub indirect_scratch: Vec<Obj<dyn MTLBuffer>>,
+    pub counted: Vec<indirect::Counted>,
     pub indirect_cursor: usize,
     pub reads: Vec<PendingReadback>,
     #[cfg(exact_world_snapshot)]
@@ -242,9 +249,20 @@ impl<'a> Blit<'a> {
             }
             if t.desc.samples != SampleCount::One {
                 self.end();
-                clear_multisample(self.scope, t, count)?;
+                clear::clear_multisample(self.scope, t, count)?;
+            } else if let Some(atlas) = &t.sparse {
+                // Unmapped tiles already read as zero.
+                let resident = atlas.residency.resident();
+                if !resident.is_empty() {
+                    let blit = self.get(count)?;
+                    for &tile in resident {
+                        let rect = atlas.residency.region(tile).unwrap();
+                        clear_atlas_tile(blit, zeros, &t.raw, t.desc.format, rect);
+                        count.sparse_discard_tiles(1);
+                    }
+                }
             } else {
-                clear_texture_mip(self.get(count)?, zeros, t, level);
+                clear::clear_texture_mip(self.get(count)?, zeros, t, level);
             }
         }
         Ok(())
@@ -255,18 +273,33 @@ impl Transfers {
     /// The upload chunks, indirect scratch buffers, and readback buffers this submission holds.
     #[cfg(debug_assertions)]
     pub fn held_bytes(&self) -> u64 {
-        let chunks = self.chunks.iter().map(|c| &c.buffer);
+        let chunks = self.chunks.iter().map(Chunk::buffer);
         let buffers = chunks
             .chain(self.indirect_scratch.iter())
             .chain(self.reads.iter().map(|r| r.buffer()));
-        buffers.map(|b| crate::memory::size(&**b)).sum()
+        buffers.map(|b| crate::memory::size(&**b)).sum::<u64>()
+            + self
+                .counted
+                .iter()
+                .map(|list| match list {
+                    indirect::Counted::Commands(raw, _) => crate::memory::size(&**raw),
+                    indirect::Counted::Arguments(..) => 0,
+                })
+                .sum::<u64>()
     }
     pub fn reset(&mut self) {
+        #[cfg(test)]
+        self.creation_clears.clear();
+        self.auxiliary = None;
+        self.auxiliary_passes = 0;
+        self.indexed_indirect_draws = 0;
+        self.clamp_dispatches = 0;
         reset_vec(&mut self.chunks, 8, 4);
         self.cursor = 0;
         self.borrowed_chunk = 0;
         reset_vec(&mut self.borrowed_large, 16, 0);
         reset_vec(&mut self.indirect_scratch, 16, 0);
+        reset_vec(&mut self.counted, 16, 0);
         self.indirect_cursor = 0;
         reset_vec(&mut self.reads, 16, 0);
         #[cfg(exact_world_snapshot)]
@@ -288,7 +321,7 @@ impl Transfers {
         let requested = CHUNK.max(len);
         let start = self.cursor.next_multiple_of(alignment);
         if let Some(b) = self.chunks.last()
-            && start + len <= b.buffer.length()
+            && start + len <= b.len()
         {
             self.cursor = start + len;
             return Ok((self.chunks.len() - 1, start));
@@ -306,18 +339,15 @@ impl Transfers {
             &mut self.borrowed_large.last_mut().unwrap().1
         };
         let buf = belt.bucket(requested).and_then(|bucket| {
-            let at = bucket.free.len().checked_sub(*used + 1)?;
+            let chunk = bucket.free.get(*used)?;
             *used += 1;
-            Some(bucket.free[at].clone())
+            Some(chunk.clone())
         });
         let buf = match buf {
             Some(buf) => buf,
             None => {
                 count.staging_allocations(1);
-                Chunk {
-                    buffer: shared(raw, requested)?,
-                    requested,
-                }
+                Chunk::new(shared(raw, requested)?)?
             }
         };
         self.cursor = len;
@@ -335,7 +365,9 @@ impl Transfers {
         #[cfg(debug_assertions)]
         let initial_encoders = device.count.encoders_opened;
         let mut last_texture_writes = None;
+        let mut uploads = None;
         let mut blit = Blit::new(scope);
+        let mut direct = direct::Direct::new(device, &frame.commands);
         // Committed with the frame: a frame that fails to encode leaves it.
         let mut discarded = std::mem::take(&mut device.discarded_scratch);
         discarded.clear();
@@ -355,12 +387,23 @@ impl Transfers {
         let mut first_surface = None;
         let mut extra_surfaces = Vec::new();
         let mut picture = None;
+        // Remaining command count at each join, independent of encoder batching.
+        let mut pending: Vec<(usize, Obj<dyn MTLEvent>)> = Vec::new();
         let mut iter = frame.commands.iter();
         while let Some(c) = iter.next() {
             let r = Resources {
                 live: &device.resources,
                 staged,
             };
+            pending.retain(|(join, event)| {
+                if iter.len() < *join {
+                    blit.end();
+                    scope.cmd.encodeWaitForEvent_value(event, 2);
+                    false
+                } else {
+                    true
+                }
+            });
             match c {
                 Command::BeginRenderPass(pass) => {
                     if !discarded.is_empty() {
@@ -392,6 +435,8 @@ impl Transfers {
                         .position(|c| matches!(c, Command::EndRenderPass))
                         .expect("validated pass");
                     let commands = &commands[..end];
+                    let first_list = self.counted.len();
+                    indirect::prepare_counted(device, self, scope, commands, staged)?;
                     let clamped_spec =
                         indirect::prepare_pass(device, self, scope, commands, staged)?;
                     let no_depth =
@@ -419,9 +464,13 @@ impl Transfers {
                             no_depth,
                             sample,
                             indirect: clamped,
+                            rate: device.rate_maps.get(&pass.pass),
+                            tiles: !device.tile_programs.is_empty(),
+                            lists: &self.counted[first_list..],
                         },
                         &mut device.count,
                     )?;
+                    direct.renders(pass, commands, iter.len(), &r);
                     iter.nth(end);
                     let keep_discarded = is_seeded!(device, KeepDiscarded);
                     let stores = pass.colors.iter().map(|a| (a.view, a.store, a.resolve));
@@ -447,6 +496,7 @@ impl Transfers {
                     }
                 }
                 Command::BeginComputePass(pass) => {
+                    direct.uses_any();
                     if !discarded.is_empty() {
                         for view in pass.reads.iter().chain(&pass.writes) {
                             let vd = r.view_data(view.index);
@@ -465,28 +515,98 @@ impl Transfers {
                         .position(|c| matches!(c, Command::EndComputePass))
                         .expect("validated compute pass");
                     let commands = &commands[..end];
+                    let timed = self.timestamps.is_some();
                     let sample = self
                         .timestamps
                         .as_mut()
                         .and_then(|sub| sub.attach_pass(pass.pass));
-                    compute::compute(scope, commands, &r, sample, &mut device.count)?;
-                    iter.nth(end);
+                    let following = &iter.as_slice()[end + 1..];
+                    let auxiliary = device.auxiliary_queue.as_ref().and_then(|queue| {
+                        let select = device.async_compute.as_ref()?;
+                        if !planner::eligible(pass.pass, commands, &r, select) {
+                            return None;
+                        }
+                        let overlap = planner::overlap(c, commands, following, &r);
+                        if overlap == 0 {
+                            return None;
+                        }
+                        let event = device.raw.newEvent()?;
+                        if self.auxiliary.is_none() {
+                            self.auxiliary = Some(queue.commandBuffer()?);
+                            device.count.command_buffers_created(1);
+                        }
+                        Some((self.auxiliary.as_ref()?, event, following.len() - overlap))
+                    });
+                    if let Some((cmd, event, join)) = auxiliary {
+                        scope.cmd.encodeSignalEvent_value(&event, 1);
+                        cmd.encodeWaitForEvent_value(&event, 1);
+                        let side = ffi::EncoderScope {
+                            cmd,
+                            cleanup: scope.cleanup,
+                        };
+                        compute::compute(&side, commands, &r, sample, &mut device.count)?;
+                        cmd.encodeSignalEvent_value(&event, 2);
+                        device.count.events_signaled(2);
+                        self.auxiliary_passes += 1;
+                        pending.push((join, event));
+                        iter.nth(end);
+                    } else {
+                        let end = if !timed {
+                            // Each join is the remaining command count immediately
+                            // before the first dependent pass or transfer.
+                            let join = pending.iter().map(|(at, _)| *at).max().unwrap_or(0);
+                            planner::batch_end(
+                                &iter.as_slice()[..iter.len() - join],
+                                end,
+                                &r,
+                                device.async_compute.as_ref(),
+                                &discarded,
+                            )
+                        } else {
+                            end
+                        };
+                        compute::compute(
+                            scope,
+                            &iter.as_slice()[..end],
+                            &r,
+                            sample,
+                            &mut device.count,
+                        )?;
+                        iter.nth(end);
+                    }
                 }
                 Command::CreateTexture(h, _) | Command::CreateMipTexture(h, _, _) => {
                     let t = r.texture(h.index);
                     if !discarded.is_empty() {
                         discarded.retain(|&(tex, _)| tex != h.index);
                     }
-                    if !t.desc.usage.contains(TextureUsage::TRANSIENT) {
-                        if t.desc.samples != SampleCount::One {
-                            blit.end();
-                            clear_multisample(scope, t, &mut device.count)?;
+                    if t.desc.usage.contains(TextureUsage::TRANSIENT) || t.written {
+                        continue;
+                    }
+                    if t.desc.samples != SampleCount::One {
+                        blit.end();
+                        clear::clear_multisample(scope, t, &mut device.count)?;
+                        continue;
+                    }
+                    if uploads.is_none() && upload_candidate(t) {
+                        uploads = Some(initial_uploads(iter.as_slice(), &r));
+                    }
+                    for level in 0..t.levels {
+                        if uploads
+                            .as_mut()
+                            .and_then(|map| map.remove(&(h.index, level)))
+                            .is_some_and(|upload| upload.complete())
+                        {
+                            continue;
+                        }
+                        if t.is_shared() {
+                            ffi::zero_texture(&t.raw, &t.desc, &device.zeros)?;
                         } else {
                             let blit = blit.get(&mut device.count)?;
-                            for level in 0..t.levels {
-                                clear_texture_mip(blit, &device.zeros, t, level);
-                            }
+                            clear::clear_texture_mip(blit, &device.zeros, t, level);
                         }
+                        #[cfg(test)]
+                        self.creation_clears.push((h.index, level));
                     }
                 }
                 Command::WriteBuffer {
@@ -496,6 +616,12 @@ impl Transfers {
                 } if bytes.length > 0 => {
                     let dst = r.buffer(buffer.index);
                     let data = arena(frame, *bytes)?;
+                    if direct.writes_buffer(&r, buffer.index, dst) {
+                        ffi::write(dst, *offset as usize, data)?;
+                        device.count.upload_bytes_logical(data.len() as u64);
+                        continue;
+                    }
+                    direct.uses(dst);
                     for (i, run) in data.chunks(RUN).enumerate() {
                         let (chunk, start) = self.reserve(
                             &device.raw,
@@ -504,8 +630,9 @@ impl Transfers {
                             run.len(),
                             4,
                         )?;
-                        let src = &*self.chunks[chunk].buffer;
-                        ffi::write(src, start, run)?;
+                        let page = &self.chunks[chunk];
+                        page.write(start, run);
+                        let src = &**page.buffer();
                         ffi::copy_buffer(
                             blit.get(&mut device.count)?,
                             src,
@@ -528,10 +655,16 @@ impl Transfers {
                     define_mips!(h.index, t, level..level.saturating_add(1));
                     let (_, bh) = t.desc.format.block_size();
                     let row = t.desc.format.row_bytes(rect.width) as usize;
-                    let pitch = row.next_multiple_of(256);
                     let src_pitch = *source_pitch as usize;
                     let data = arena(frame, *bytes)?;
                     let block_rows = t.desc.format.block_rows(rect.height) as usize;
+                    if direct.writes_texture(&r, h.index, t, row * block_rows) {
+                        ffi::write_texture(&t.raw, rect, data, src_pitch);
+                        device.count.upload_bytes_logical((row * block_rows) as u64);
+                        continue;
+                    }
+                    direct.uses(&*t.raw);
+                    let pitch = row.next_multiple_of(256);
                     let rows = (RUN / pitch).max(1);
                     for first in (0..block_rows).step_by(rows) {
                         let count = rows.min(block_rows - first);
@@ -542,16 +675,16 @@ impl Transfers {
                             pitch * count,
                             256,
                         )?;
-                        let buffer = &*self.chunks[chunk].buffer;
-                        ffi::write_rows(
-                            buffer,
+                        let page = &self.chunks[chunk];
+                        page.write_rows(
                             offset,
                             pitch,
                             &data[first * src_pitch..],
                             src_pitch,
                             row,
                             count,
-                        )?;
+                        );
+                        let buffer = &**page.buffer();
                         let y_off = (first * bh as usize) as u32;
                         let h_px = (rect.height - y_off).min((count * bh as usize) as u32);
                         ffi::TextureCopy {
@@ -577,6 +710,7 @@ impl Transfers {
                     picture = Some(*surface);
                     let source = r.texture(texture.index);
                     define_mips!(texture.index, source, 0..1);
+                    direct.uses(&*source.raw);
                     let at = frame.commands.len() - iter.len();
                     // A picture converted into the layer's format is read by a
                     // kernel, so from the surface's snapshot, which it may read.
@@ -633,6 +767,54 @@ impl Transfers {
                     );
                 }
                 Command::Present { .. } => picture = None,
+                Command::CopyBlockRegion {
+                    source,
+                    offset,
+                    bytes_per_row,
+                    target,
+                    region,
+                    layer,
+                    mip,
+                } => {
+                    let t = r.texture(target.index);
+                    define_mips!(target.index, t, *mip..*mip + 1);
+                    let src = r.buffer(source.index);
+                    direct.uses(src);
+                    direct.uses(&*t.raw);
+                    ffi::TextureCopy {
+                        buffer: src,
+                        offset: *offset as usize,
+                        pitch: *bytes_per_row as usize,
+                        texture: &t.raw,
+                        rect: region.clone(),
+                        layer: *layer,
+                        level: *mip,
+                    }
+                    .encode(blit.get(&mut device.count)?, false);
+                }
+                Command::CopyBlocks { source, target } => {
+                    let t = r.texture(target.index);
+                    define_mips!(target.index, t, 0..1);
+                    let src = r.buffer(source.index);
+                    direct.uses(src);
+                    direct.uses(&*t.raw);
+                    let Size { width, height } = t.desc.size;
+                    ffi::TextureCopy {
+                        buffer: src,
+                        offset: 0,
+                        pitch: t.desc.format.row_bytes(width) as usize,
+                        texture: &t.raw,
+                        rect: Rect {
+                            x: 0,
+                            y: 0,
+                            width,
+                            height,
+                        },
+                        layer: 0,
+                        level: 0,
+                    }
+                    .encode(blit.get(&mut device.count)?, false);
+                }
                 Command::CopyTexture {
                     source,
                     region,
@@ -643,7 +825,9 @@ impl Transfers {
                     // A discarded target is zeroed too: the copy leaves the
                     // rest of it as the reference does.
                     for h in [source, target] {
-                        define_mips!(h.index, r.texture(h.index), 0..1);
+                        let t = r.texture(h.index);
+                        define_mips!(h.index, t, 0..1);
+                        direct.uses(&*t.raw);
                     }
                     ffi::copy_region(
                         blit.get(&mut device.count)?,
@@ -656,6 +840,7 @@ impl Transfers {
                 Command::ReadTexture { texture, into } => {
                     let t = r.texture(texture.index);
                     define_mips!(texture.index, t, 0..1);
+                    direct.uses(&*t.raw);
                     self.read_drawable(
                         &device.raw,
                         &mut device.count,
@@ -674,9 +859,11 @@ impl Transfers {
                     let len = *size as usize;
                     device.count.allocations(1);
                     let staging = shared(&device.raw, len)?;
+                    let src = r.buffer(buffer.index);
+                    direct.uses(src);
                     ffi::copy_buffer(
                         blit.get(&mut device.count)?,
-                        r.buffer(buffer.index),
+                        src,
                         *offset as usize,
                         &staging,
                         0,
@@ -693,6 +880,9 @@ impl Transfers {
         }
         // Drawable acquisition follows every offscreen encoder, even for interleaved presents.
         blit.end();
+        for (_, event) in pending {
+            scope.cmd.encodeWaitForEvent_value(&event, 2);
+        }
         let mut first_drawable = None;
         let mut extra_drawables = Vec::new();
         #[cfg(exact_world_snapshot)]
@@ -979,6 +1169,175 @@ fn stage_texture_read(
     .encode(blit.get(count)?, true);
     Ok((buffer, pitch))
 }
+
+fn upload_candidate(t: &TextureData) -> bool {
+    t.desc.shape() == TextureShape::D2
+        && (t.desc.usage.contains(TextureUsage::COPY_DST)
+            || t.desc.usage.contains(TextureUsage::RENDER_ATTACHMENT))
+}
+
+pub(super) fn mip_size(t: &TextureData, level: u32) -> Size {
+    Size {
+        width: (t.desc.size.width >> level).max(1),
+        height: (t.desc.size.height >> level).max(1),
+    }
+}
+
+enum MipUpload {
+    Full,
+    Clear,
+    Rows(Box<[bool]>),
+}
+
+impl MipUpload {
+    fn complete(&self) -> bool {
+        match self {
+            Self::Full | Self::Clear => true,
+            Self::Rows(rows) => !rows.contains(&false),
+        }
+    }
+}
+
+// Scan once from the end. Each possible use rules out later uploads to that
+// mip. Validation forbids reusing destroyed handles and bounds every write,
+// so a full-width write starts at x = 0 and a full-height one at y = 0.
+// A `ColorLoad::Clear` or `DepthLoad::Clear` on a newly staged single-layer 2D
+// render target likewise defines `base_mip` without a creation blit zero; Metal
+// applies `MTLLoadActionClear` to the full attachment regardless of scissor or
+// other attachments' load actions.
+fn initial_uploads(commands: &[Command], r: &Resources<'_>) -> HashMap<(u32, u32), MipUpload> {
+    use Command::*;
+    let mut uploads = HashMap::new();
+    let clearable = |tex: u32| {
+        matches!(
+            r.staged.get(&(Kind::Texture as u32, tex)),
+            Some(Object::Texture(t))
+                if t.desc.shape() == TextureShape::D2
+                    && t.desc.layers == 0
+                    && t.desc.samples == SampleCount::One
+        )
+    };
+    let forget = |uploads: &mut HashMap<(u32, u32), MipUpload>, id| {
+        if uploads.is_empty() {
+            return;
+        }
+        for level in 0..r.texture(id).levels {
+            uploads.remove(&(id, level));
+        }
+    };
+    let forget_non_clear =
+        |uploads: &mut HashMap<(u32, u32), MipUpload>, id, range: std::ops::Range<u32>| {
+            for level in range {
+                if !matches!(uploads.get(&(id, level)), Some(MipUpload::Clear)) {
+                    uploads.remove(&(id, level));
+                }
+            }
+        };
+    for command in commands.iter().rev() {
+        match command {
+            WriteTexture(h, rect, ..) | WriteTextureMip(h, rect, ..) => {
+                let Some(Object::Texture(t)) = r.staged.get(&(Kind::Texture as u32, h.index))
+                else {
+                    continue;
+                };
+                if t.layer_backed
+                    || t.desc.shape() != TextureShape::D2
+                    || !t.desc.usage.contains(TextureUsage::COPY_DST)
+                {
+                    continue;
+                }
+                let level = if let WriteTextureMip(.., level) = command {
+                    *level
+                } else {
+                    0
+                };
+                let Size { width, height } = mip_size(t, level);
+                let (bw, bh) = t.desc.format.block_size();
+                if rect.width != width || !width.is_multiple_of(bw) || !height.is_multiple_of(bh) {
+                    continue;
+                }
+                let key = (h.index, level);
+                if rect.height == height {
+                    uploads.insert(key, MipUpload::Full);
+                } else if let MipUpload::Rows(written) = uploads.entry(key).or_insert_with(|| {
+                    MipUpload::Rows(vec![false; height as usize].into_boxed_slice())
+                }) {
+                    written[rect.y as usize..(rect.y + rect.height) as usize].fill(true);
+                }
+            }
+            // Attachments and compute bindings require an earlier view. View creation
+            // does not observe texels, so a later render-pass `Clear` still defines the
+            // attachment while `WriteTexture` entries after a view remain forgotten.
+            CreateTextureView(_, h) => {
+                forget_non_clear(&mut uploads, h.index, 0..r.texture(h.index).levels);
+            }
+            CreateTextureViewMip {
+                texture,
+                base_mip,
+                mip_count,
+                ..
+            } => {
+                forget_non_clear(
+                    &mut uploads,
+                    texture.index,
+                    *base_mip..*base_mip + *mip_count,
+                );
+            }
+            BeginRenderPass(pass) => {
+                for a in &pass.colors {
+                    let vd = r.view_data(a.view.index);
+                    let key = (vd.texture, vd.base_mip);
+                    if matches!(a.load, ColorLoad::Clear(_)) && clearable(vd.texture) {
+                        uploads.insert(key, MipUpload::Clear);
+                    } else {
+                        uploads.remove(&key);
+                    }
+                    if let Some(res) = a.resolve {
+                        let rd = r.view_data(res.index);
+                        uploads.remove(&(rd.texture, rd.base_mip));
+                    }
+                }
+                if let Some(d) = &pass.depth {
+                    let vd = r.view_data(d.view.index);
+                    let key = (vd.texture, vd.base_mip);
+                    if matches!(d.load, DepthLoad::Clear(_)) && clearable(vd.texture) {
+                        uploads.insert(key, MipUpload::Clear);
+                    } else {
+                        uploads.remove(&key);
+                    }
+                }
+                for h in &pass.reads {
+                    forget(&mut uploads, h.index);
+                }
+            }
+            BeginComputePass(pass) => {
+                for v in pass.reads.iter().chain(&pass.writes) {
+                    let vd = r.view_data(v.index);
+                    for level in vd.base_mip..vd.base_mip + vd.mip_count {
+                        uploads.remove(&(vd.texture, level));
+                    }
+                }
+            }
+            CopyTexture { source, target, .. } => {
+                uploads.remove(&(source.index, 0));
+                uploads.remove(&(target.index, 0));
+            }
+            CopyBlockRegion { target, mip, .. } => {
+                uploads.remove(&(target.index, *mip));
+            }
+            CopyBlocks {
+                target: texture, ..
+            }
+            | ReadTexture { texture, .. } => {
+                uploads.remove(&(texture.index, 0));
+            }
+            Present { target } => forget(&mut uploads, target.texture().index),
+            _ => {}
+        }
+    }
+    uploads
+}
+
 type TextureWrites = BTreeMap<u32, usize>;
 
 fn last_writes(commands: &[Command], start: usize, r: &Resources<'_>) -> TextureWrites {
@@ -990,6 +1349,14 @@ fn last_writes(commands: &[Command], start: usize, r: &Resources<'_>) -> Texture
         match command {
             Command::WriteTexture(texture, ..)
             | Command::WriteTextureMip(texture, _, _, _, _, 0)
+            | Command::CopyBlockRegion {
+                target: texture,
+                mip: 0,
+                ..
+            }
+            | Command::CopyBlocks {
+                target: texture, ..
+            }
             | Command::CopyTexture {
                 target: texture, ..
             } => {
@@ -1057,73 +1424,21 @@ fn discarded_remove(discarded: &mut Vec<(u32, u32)>, key: (u32, u32)) -> bool {
         false
     }
 }
-fn clear_texture_mip(
+pub(super) fn clear_atlas_tile(
     blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
-    zeros: &ProtocolObject<dyn MTLBuffer>,
-    t: &TextureData,
-    level: u32,
+    buffer: &ProtocolObject<dyn MTLBuffer>,
+    texture: &ProtocolObject<dyn MTLTexture>,
+    format: Format,
+    rect: Rect,
 ) {
-    let (_, bh) = t.desc.format.block_size();
-    let width = (t.desc.size.width >> level).max(1);
-    let height = (t.desc.size.height >> level).max(1);
-    let pitch = (t.desc.format.row_bytes(width) as usize).next_multiple_of(256);
-    let block_rows = t.desc.format.block_rows(height) as usize;
-    let rows = (zeros.length() / pitch).max(1);
-    for layer in 0..t.desc.layers.max(1) {
-        for first in (0..block_rows).step_by(rows) {
-            let count = rows.min(block_rows - first);
-            let y = (first * bh as usize) as u32;
-            let rect = Rect {
-                x: 0,
-                y,
-                width,
-                height: (height - y).min((count * bh as usize) as u32),
-            };
-            ffi::TextureCopy {
-                buffer: zeros,
-                offset: 0,
-                pitch,
-                texture: &t.raw,
-                rect,
-                layer,
-                level,
-            }
-            .encode(blit, false);
-        }
+    ffi::TextureCopy {
+        buffer,
+        offset: 0,
+        pitch: (format.row_bytes(rect.width) as usize).next_multiple_of(256),
+        texture,
+        rect,
+        layer: 0,
+        level: 0,
     }
-}
-fn clear_multisample(
-    scope: &ffi::EncoderScope<'_>,
-    t: &TextureData,
-    count: &mut MetalCounters,
-) -> Result<(), String> {
-    let pass = ffi::pass_descriptor()?;
-    if t.desc.format == Format::Depth32Float {
-        let a = ffi::pass_depth(&pass)?;
-        a.setTexture(Some(&t.raw));
-        a.setLoadAction(MTLLoadAction::Clear);
-        a.setClearDepth(0.);
-        a.setStoreAction(MTLStoreAction::Store);
-    } else {
-        let a = ffi::pass_color(&pass, 0)?;
-        a.setTexture(Some(&t.raw));
-        a.setLoadAction(MTLLoadAction::Clear);
-        a.setClearColor(MTLClearColor {
-            red: 0.,
-            green: 0.,
-            blue: 0.,
-            alpha: 0.,
-        });
-        a.setStoreAction(MTLStoreAction::Store);
-    }
-    scope
-        .open(
-            scope
-                .cmd
-                .renderCommandEncoderWithDescriptor(&pass)
-                .ok_or("Metal clear encoder allocation failed")?,
-        )
-        .end();
-    count.encoders_opened(1);
-    Ok(())
+    .encode(blit, false);
 }

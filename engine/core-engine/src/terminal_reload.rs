@@ -5,12 +5,9 @@
 
 use super::*;
 use exact_core_plan::{CarryReport, TerminalCarry};
-use exact_plan::Value;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Open a newly constructed terminal `CoreEngine` with an initial [`TerminalSurfaceSample`]
     /// seeded before derives and resource questions run (eliminating spurious default-args boot
@@ -26,6 +23,7 @@ where
             open_modals: Vec::new(),
             settled_resources: Vec::new(),
             surface,
+            mode: 0,
         };
         let (boot_inits, _) = self.open_with_terminal_carry(url, &carry)?;
         Ok(boot_inits)
@@ -41,9 +39,26 @@ where
             .refresh_terminal_sources(sources)
             .map_err(|e| format!("terminal source refresh failed: {e:?}"))?;
         if changed {
-            self.view.status.changed(false);
+            self.publish_turn(false);
         }
         Ok(changed)
+    }
+
+    /// Read again every mounted resource that the app's own data source answers. Its HTTP
+    /// and module resources keep what they have. A refused turn changes nothing.
+    pub fn refresh_app_sources(&mut self) -> bool {
+        let plan = self.plan.clone();
+        let names: Vec<_> = exact_core_plan::app_source_names(&plan).collect();
+        !names.is_empty() && self.refresh_terminal_sources(&names) == Ok(true)
+    }
+
+    /// Ask again who is signed in, on a host whose engine stays open when the login changes.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn refresh_account(&mut self) -> bool {
+        if let Some(session) = self.session.as_mut() {
+            session.forget_account_answer();
+        }
+        self.refresh_terminal_sources(&["exactAccount"]) == Ok(true)
     }
 
     /// Stage a fresh terminal `CoreEngine` for `new_plan` with session id `next_id`,
@@ -67,6 +82,7 @@ where
                 open_modals: Vec::new(),
                 settled_resources: Vec::new(),
                 surface,
+                mode: 0,
             });
         let mut staged = self.construct_terminal_sibling(new_plan, next_id)?;
         let current_url = if self.url.is_empty() { "/" } else { &self.url };
@@ -99,7 +115,7 @@ where
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
         Self::build_shell(
-            Admitted::new(plan, self.links)?,
+            Admitted::new(plan, *self.admitted.links())?,
             id,
             |_| self.window.sibling(),
             self.host.sibling(),
@@ -121,18 +137,19 @@ where
         let inputs = self
             .host
             .session_inputs(self.view.scene.session(), &self.window);
+        let split_geom = self.window.split_geometry();
         let (mut session, boot_inits, report) = self.admitted.boot_terminal_with_carry(
             inputs,
             self.window.viewport,
             &canonical,
             0.,
+            split_geom,
+            self.host.facts.as_deref().cloned(),
             carry,
         )?;
-        let Some((canonical, entries)) = routing::projection::<DATA, ROUTES, SELECT>(
-            &self.plan,
-            &session,
-            self.window.split_geometry(),
-        ) else {
+        let Some((canonical, entries)) =
+            routing::projection::<DATA, ROUTES, SELECT>(&self.plan, &session, split_geom)
+        else {
             self.closed = after(self.closed.take(), session.take_layout_retirement());
             return Err(format!(
                 "{canonical} launches at a location the table refuses"
@@ -140,11 +157,16 @@ where
         };
         let writes = journal::initial_writes(&self.plan, &session);
         self.view.entries = entries;
+        session.pane_requests_projected();
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.wake.open();
+        #[cfg(any(exact_window_requests, feature = "development"))]
+        self.open_window_requests();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
         self.session = Some(session);
+        #[cfg(not(exact_core_no_std))]
+        self.calls.clear_decoder();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());

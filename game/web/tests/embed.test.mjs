@@ -2,7 +2,15 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { publication } from '../plain.mjs';
-import { bridgeImports, bridgePublication, bridgeSchema, countsTowardRuntimeBudget, embedSource, runtimeCeilings as ceiling } from '../build.mjs';
+import { assertContentExports, bridgeImports, bridgePublication, bridgeSchema, countsTowardRuntimeBudget, embedSource, runtimeCeilings as ceiling } from '../build.mjs';
+
+test('an embedded bridge can attach the app’s message listener at startup', () => {
+  const publications = ['bridge_new', 'bridge_history'];
+  assertContentExports({}, publications);
+  assertContentExports({ embed: {} }, []);
+  assertContentExports({ embed: {} }, [...publications, 'messages_attach']);
+  assert.throws(() => assertContentExports({ embed: {} }, publications), /messages_attach.*exact_game_web::export_messages!\(\)/);
+});
 
 test('a bridge needs the exports from the bridge schema even with no actions', () => {
   const schema = 'export const publications = {}, messagesIn = {}, messagesOut = {}, bridgeWire = {};';
@@ -21,6 +29,7 @@ test('the delivery manifest carries each topic in its declared direction with it
     messagesOut: { edited: delta },
   });
   assert.deepEqual(bridgeSchema({}), { publications: {}, messagesIn: {}, messagesOut: {} });
+  assert.equal(bridgeSchema({}, true).shake, true);
 });
 
 test('embed commands must name a text input in the compiled game schema', () => {
@@ -45,7 +54,7 @@ test('the host and shipped script source stay within their ceilings', async () =
   const host = await count('host.mjs') + await count('worker.mjs');
   let shipped = 0;
   for await (const file of new Bun.Glob('**/*.mjs').scan('game/web')) {
-    if (!countsTowardRuntimeBudget(file) || ['build.mjs', 'build-ledger.mjs', 'development-scan.mjs', 'pages.mjs', 'head.mjs', 'bun-pin.mjs', 'bundler-pin.mjs'].includes(file)) continue;
+    if (!countsTowardRuntimeBudget(file) || ['build.mjs', 'build-ledger.mjs', 'development-scan.mjs', 'pages.mjs', 'glb.mjs', 'head.mjs', 'bun-pin.mjs', 'bundler-pin.mjs'].includes(file)) continue;
     shipped += await count(file);
   }
   const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);

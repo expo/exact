@@ -3,6 +3,7 @@ use crate::geometry::{Frame, Frames};
 use crate::scroll_hosts::{measured_gutters, Measurements};
 
 use exact_layout::*;
+use exact_layout_block::CheckedButton;
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
@@ -298,16 +299,30 @@ fn lay_out(
     }
     let metrics = seeds.metrics.unwrap_or(face_metrics);
     let panicking = seeds.panicking_solver;
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
-    exact_layout_flex::register_flex(&mut registry);
-    exact_layout_grid::register_grid(&mut registry);
+    let balanced = keys
+        .iter()
+        .any(|&node| tree.style(node).flex_wrap.is_balanced());
     let columns = keys
         .iter()
         .any(|&node| tree.style(node).establishes_columns());
-    if columns {
-        exact_layout_columns::register_columns(&mut registry);
-    }
-    registry.register_measured_leaves();
+    let solvers = || {
+        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+        exact_layout_flex::register_flex(&mut registry);
+        if balanced {
+            registry.flex = exact_layout_flex::balanced_flex_factory;
+        }
+        exact_layout_grid::register_grid(&mut registry);
+        if columns {
+            exact_layout_columns::register_columns(&mut registry);
+        }
+        registry.register_measured_leaves();
+        registry
+    };
+    #[cfg(test)]
+    let mut tree = crate::fast_path::check(tree, &[root_question(root)], solvers, || {
+        Some(Box::new(Ahem { metrics }))
+    });
+    let registry = solvers();
     let (flex, grid) = (registry.flex, registry.grid);
     let measurements = measurements.cloned();
     let balance = balances(document).then_some(exact_text::lines::BalancePolicy {
@@ -316,7 +331,7 @@ fn lay_out(
     });
     let Features {
         mut clamps,
-        mut buttons,
+        buttons,
         mut aligned,
         ..
     } = features;
@@ -324,7 +339,11 @@ fn lay_out(
         clamps.clear();
     }
     if seeds.no_fit {
-        buttons.values_mut().for_each(|fits| *fits = false);
+        for &button in &buttons {
+            let mut style = tree.style(button).clone();
+            style.leaf_sizing = LeafSizing::Intrinsic;
+            tree.set_style(button, style);
+        }
     }
     if seeds.no_alignment {
         for &key in &keys {
@@ -376,6 +395,7 @@ fn lay_out(
         let clamp_sizes = clamp_sizes.clone();
         let clamps = clamps.clone();
         let node = question.node;
+        let button = buttons.contains(&node);
         // The clamp frame is built only for a tree that has a clamp.
         let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
             if clamps.is_empty() {
@@ -389,36 +409,19 @@ fn lay_out(
                 ))
             }
         };
-        let frame: Result<Box<dyn SolverFrame>, LayoutRefusal> =
-            match (question.solver, buttons.get(&node)) {
-                (Solver::Columns, Some(true)) => {
-                    exact_layout_columns::fitted_button(node, &question.kind)
-                }
-                (Solver::Block, _) if panicking => Ok(Box::new(Panicking)),
-                (Solver::Block, Some(&fits)) => Ok(Box::new(exact_layout_block::ButtonFrame::new(
-                    &question.kind,
-                    fits,
-                    move |kind| Ok(block(kind)),
-                ))),
-                (Solver::Block, None) => Ok(block(&question.kind)),
-                (Solver::Flex | Solver::Grid, Some(&fits)) => {
-                    let factory = if question.solver == Solver::Flex {
-                        flex
-                    } else {
-                        grid
-                    };
-                    let frame: Box<dyn SolverFrame> = Box::new(
-                        exact_layout_block::ButtonFrame::new(&question.kind, fits, move |kind| {
-                            factory(node, kind)
-                        }),
-                    );
-                    Ok(frame)
-                }
-                (Solver::Flex, None) if measured.is_some() => flex(question.node, &question.kind),
-                (Solver::Grid, None) if measured.is_some() => grid(question.node, &question.kind),
-                _ => return None,
-            };
+        let frame: Result<Box<dyn SolverFrame>, LayoutRefusal> = match question.solver {
+            Solver::Block if panicking => Ok(Box::new(Panicking)),
+            Solver::Block => Ok(block(&question.kind)),
+            Solver::Flex if button || measured.is_some() => flex(node, &question.kind),
+            Solver::Grid if button || measured.is_some() => grid(node, &question.kind),
+            _ => return None,
+        };
         Some(frame.map(|frame| {
+            let frame = if button {
+                CheckedButton::around(frame, false)
+            } else {
+                frame
+            };
             if let Some(measured) = measured {
                 measured.observe(frame)
             } else {
@@ -672,8 +675,7 @@ struct Features {
     /// The boxes with a legacy line clamp; the block frame resolves its height.
     /// `probe_refusal` has refused every other spelling.
     clamps: std::collections::HashMap<NodeKey, std::num::NonZeroU8>,
-    /// Each button, and whether its automatic inline size fits its content.
-    buttons: std::collections::HashMap<NodeKey, bool>,
+    buttons: std::collections::HashSet<NodeKey>,
     /// Whether a box asks a block container for an inline position.
     aligned: bool,
     /// `Seeds::math_argument`.
@@ -689,8 +691,7 @@ impl Features {
             self.clamps.insert(key, *lines);
         }
         if node.element == crate::document::Element::Button {
-            let fits = exact_layout_block::button_fits(style, Some(parent_style.display));
-            self.buttons.insert(key, fits);
+            self.buttons.insert(key);
         }
         self.aligned |= exact_layout_block::requests_alignment(style, parent_style);
     }
@@ -744,11 +745,16 @@ fn panic_text(reason: Box<dyn std::any::Any + Send>) -> String {
         .replace(['\r', '\n', '\t'], " ")
 }
 
-fn solve(job: &mut LayoutJob, root: NodeKey, slices: usize) -> Result<Solved, String> {
+fn root_question(root: NodeKey) -> (NodeKey, ConstraintSpace, Solver) {
     let available =
         VIEWPORT.map(|px| Available::Definite(LayoutUnit::from_raw(i32::from(px) * 64)));
     let space = ConstraintSpace::root(available, EnvRevision(1));
-    match catch_unwind(AssertUnwindSafe(|| job.start(root, space, Solver::Block))) {
+    (root, space, Solver::Block)
+}
+
+fn solve(job: &mut LayoutJob, root: NodeKey, slices: usize) -> Result<Solved, String> {
+    let (root, space, solver) = root_question(root);
+    match catch_unwind(AssertUnwindSafe(|| job.start(root, space, solver))) {
         Err(reason) => return Ok(Solved::Trapped(panic_text(reason))),
         Ok(Err(reason)) => return Ok(Solved::Refused(reason)),
         Ok(Ok(_)) => (),
@@ -821,7 +827,7 @@ pub(crate) fn overflow_directions(style: &BoxStyle) -> (bool, bool) {
         style.flex_direction,
         FlexDirection::RowReverse | FlexDirection::ColumnReverse
     );
-    let cross = style.flex_wrap == FlexWrap::WrapReverse;
+    let cross = style.flex_wrap.is_reverse();
     (
         rtl ^ (row && main) ^ (!row && cross),
         (!row && main) ^ (row && cross),
@@ -957,7 +963,7 @@ pub fn browser_pixels(units: i32) -> i32 {
 /// edge at the start of the overflow direction to the farthest content edge.
 /// The fragment's overflow is united with its border box, so an end that lies
 /// within the end border is read from the children and line boxes.
-fn axis_extent(
+pub(crate) fn axis_extent(
     reversed: bool,
     size: i32,
     [start_border, end_border]: [i32; 2],

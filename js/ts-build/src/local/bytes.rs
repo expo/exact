@@ -1,46 +1,51 @@
 //! The plan's portable wire type for bytes is a padded standard base64
-//! string. Generate conversions only at fields whose declared type needs one.
+//! string, and an absent option is null. Generate conversions only at fields
+//! whose declared type needs one. The bridge gives a host that takes arrays
+//! the bytes themselves.
 
-use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
+use exact_module_schema::{FieldDecl, ModuleSchema, OperationDecl, TypeRef};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-#[derive(Default)]
 pub(super) struct Conversions {
     shapes: BTreeSet<String>,
+    /// The shapes that hold bytes.
+    carriers: BTreeSet<String>,
     needed: bool,
+    /// Bytes cross as text.
+    text: bool,
 }
 
 impl Conversions {
-    pub(super) fn new(schema: &ModuleSchema) -> Self {
-        let mut codec = Self::default();
-        loop {
-            let count = codec.shapes.len();
-            for s in &schema.shapes {
-                if s.fields.iter().any(|f| codec.converts(&f.ty)) {
-                    codec.shapes.insert(s.name.clone());
-                }
-            }
-            if count == codec.shapes.len() {
-                return codec;
-            }
+    pub(super) fn new(schema: &ModuleSchema, text: bool) -> Self {
+        Self {
+            shapes: closure(schema, |f, shapes| f.optional || holds(&f.ty, shapes, text)),
+            carriers: closure(schema, |f, shapes| holds(&f.ty, shapes, text)),
+            text,
+            needed: false,
         }
     }
+
+    /// Whether a call of the operation has bytes that cross as text.
+    pub(super) fn carries(&self, op: &OperationDecl) -> bool {
+        let types = op.args.iter().map(|f| &f.ty).chain([&op.result]);
+        types
+            .into_iter()
+            .any(|t| holds(t, &self.carriers, self.text))
+    }
+
+    fn field(&self, f: &FieldDecl) -> bool {
+        f.optional || self.converts(&f.ty)
+    }
+
     fn converts(&self, t: &TypeRef) -> bool {
-        match t {
-            TypeRef::Bytes { .. } => true,
-            TypeRef::Option { inner } => self.converts(inner),
-            TypeRef::List { item, .. } => self.converts(item),
-            TypeRef::Named { name } => self.shapes.contains(name),
-            _ => false,
-        }
+        holds(t, &self.shapes, self.text)
     }
 
     pub(super) fn emit(&self, schema: &ModuleSchema, text: &mut String) {
         if !self.needed {
             return;
         }
-        text.push_str(CODEC);
         for shape in schema
             .shapes
             .iter()
@@ -62,7 +67,7 @@ impl Conversions {
         if args.is_empty() {
             return "{}".to_owned();
         }
-        if !args.iter().any(|f| self.converts(&f.ty)) {
+        if !args.iter().any(|f| self.field(f)) {
             return "options".to_owned();
         }
         self.needed = true;
@@ -73,19 +78,35 @@ impl Conversions {
         if !self.converts(t) {
             return call;
         }
-        self.needed = true;
-        let value = self.expression(t, "value", "decode");
+        let value = self.value(t);
         format!("{call}.then((value:any)=>({value}))")
+    }
+
+    /// The expression that decodes `value`, which has the type `t`.
+    pub(super) fn value(&mut self, t: &TypeRef) -> String {
+        if !self.converts(t) {
+            return "value".to_owned();
+        }
+        self.needed = true;
+        self.expression(t, "value", "decode")
     }
 
     fn record(&self, fields: &[FieldDecl], value: &str, dir: &str) -> String {
         let members = fields
             .iter()
-            .filter(|f| self.converts(&f.ty))
+            .filter(|f| self.field(f))
             .map(|f| {
                 let field = &f.name;
-                let v = self.expression(&f.ty, &format!("{value}.{field}"), dir);
-                format!("{field}:{v}")
+                let v = format!("{value}.{field}");
+                let ty = present(f);
+                let held = self.converts(ty).then(|| self.expression(ty, &v, dir));
+                // TypeScript leaves an option out. The wire always names it.
+                let absent = if dir == "encode" { "null" } else { "undefined" };
+                match held {
+                    Some(held) if f.optional => format!("{field}:{v}==null?{absent}:{held}"),
+                    None => format!("{field}:{v}??{absent}"),
+                    Some(held) => format!("{field}:{held}"),
+                }
             })
             .collect::<Vec<_>>()
             .join(",");
@@ -108,41 +129,39 @@ impl Conversions {
     }
 }
 
-const CODEC: &str = r#"
-const $alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-function $encodeBytes(bytes:Uint8Array):string {
-    if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
-    let value=0,bits=0;
-    const chars:string[]=[];
-    for(const b of bytes) {
-        value=(value<<8)|b;
-        bits+=8;
-        while(bits>=6) {
-            bits-=6;
-            chars.push($alphabet.charAt((value>>>bits)&63));
+/// The shapes with a field that `wanted` admits, given the shapes found so far.
+fn closure(
+    schema: &ModuleSchema,
+    wanted: impl Fn(&FieldDecl, &BTreeSet<String>) -> bool,
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    loop {
+        let count = found.len();
+        for s in &schema.shapes {
+            if s.fields.iter().any(|f| wanted(f, &found)) {
+                found.insert(s.name.clone());
+            }
+        }
+        if count == found.len() {
+            return found;
         }
     }
-    if(bits) chars.push($alphabet.charAt((value<<(6-bits))&63));
-    while(chars.length%4) chars.push("=");
-    return chars.join("");
 }
-function $decodeBytes(text:string):Uint8Array {
-    if (typeof text!=="string" || text.length%4) throw new TypeError("invalid base64");
-    const bytes:number[]=[];
-    let value=0,bits=0;
-    for (const c of text) {
-        if (c==="=") break;
-        const n=$alphabet.indexOf(c);
-        if (n<0) throw new TypeError("invalid base64");
-        value=(value<<6)|n;
-        bits+=6;
-        if(bits>=8) {
-            bits-=8;
-            bytes.push((value>>>bits)&255);
-        }
+
+fn holds(t: &TypeRef, shapes: &BTreeSet<String>, bytes: bool) -> bool {
+    match t {
+        TypeRef::Bytes { .. } => bytes,
+        TypeRef::Option { inner } => holds(inner, shapes, bytes),
+        TypeRef::List { item, .. } => holds(item, shapes, bytes),
+        TypeRef::Named { name } => shapes.contains(name),
+        _ => false,
     }
-    const result=new Uint8Array(bytes);
-    if ($encodeBytes(result)!==text) throw new TypeError("invalid base64");
-    return result;
 }
-"#;
+
+/// The type of a field that has a value.
+pub(super) fn present(f: &FieldDecl) -> &TypeRef {
+    match &f.ty {
+        TypeRef::Option { inner } if f.optional => inner,
+        ty => ty,
+    }
+}

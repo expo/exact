@@ -3,6 +3,11 @@ use crate::{
     Range,
 };
 
+thread_local! {
+    /// How many markers the labels of link atoms have read on this thread.
+    pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const KINDS: &str = r#"[{"name":"citation","link":"t3-citation:"},{"name":"file","link":"relative"},{"name":"mention","prefix":"@","role":"link"},{"name":"skill","prefix":"$€"}]"#;
 
 fn atoms(faces: &[(&str, &str)]) -> Atoms {
@@ -123,16 +128,17 @@ fn gated_forms_are_atoms_only_when_a_face_names_their_source() {
 }
 
 #[test]
-fn a_gated_token_needs_whitespace_around_it() {
+fn a_prefix_needs_a_word_start_and_a_relative_link_still_needs_space_after_it() {
     let a = atoms(&[("@x", ""), ("[a](b.rs)", "")]);
-    // At the very end of the source, before punctuation, or after a letter: text.
     for s in [
-        "@x",
-        "say @x.",
+        "@xy",
+        "@x.y",
+        "@x@y",
         "a@x b",
         "**@x** b",
         "x[a](b.rs) c",
         "[a](b.rs)",
+        "[a](b.rs).",
     ] {
         assert!(found(s, &a).is_empty(), "{s}");
     }
@@ -140,6 +146,74 @@ fn a_gated_token_needs_whitespace_around_it() {
     assert_eq!(found("@x\nmore", &a), one("@x", "mention", "x"));
     assert_eq!(found("- @x \n", &a), one("@x", "mention", "x"));
     assert_eq!(found("[a](b.rs)\n", &a), one("[a](b.rs)", "file", "a"));
+}
+
+#[test]
+fn a_prefix_keeps_punctuation_in_a_face_and_leaves_sentence_marks_outside() {
+    let a = atoms(&[
+        ("@x", ""),
+        ("@x!", "Exact"),
+        ("@src/lib.rs", ""),
+        (r#"@"two words""#, ""),
+    ]);
+    assert_eq!(found("@x", &a), one("@x", "mention", "x"));
+    assert_eq!(found("@x! ", &a), one("@x!", "mention", "Exact"));
+    assert_eq!(plain_with("See @src/lib.rs.", &a), "See src/lib.rs.");
+    assert_eq!(plain_with("Hi @x?!", &a), "Hi x?!");
+    assert_eq!(plain_with("Hi @x。", &a), "Hi x。");
+    assert_eq!(plain_with(r#"Ask @"two words","#, &a), "Ask two words,");
+    assert!(found(r#"@"two words"x"#, &a).is_empty());
+}
+
+#[test]
+fn a_closing_mark_ends_a_bare_and_a_quoted_token_alike() {
+    let a = atoms(&[("@ada", ""), (r#"@"two words""#, "")]);
+    for (source, label) in [("@ada", "ada"), (r#"@"two words""#, "two words")] {
+        // A full-width mark needs nothing after it. Any other closing mark needs
+        // whitespace, the end or another closing mark.
+        for rest in [
+            ",",
+            ". Next",
+            "?!",
+            "),\nand",
+            "\" and",
+            "…",
+            "，谢谢",
+            "。次へ",
+            "、次",
+            "」と",
+            "),，谢谢",
+        ] {
+            let text = format!("Ask {source}{rest}");
+            assert_eq!(found(&text, &a), one(source, "mention", label), "{text}");
+            let plain: Vec<_> = a.plain_tokens(&text).map(|t| (t.0, t.2)).collect();
+            let range = Range::new(4, 4 + source.len() as u32);
+            assert_eq!(plain, [(range, label.into())], "{text}");
+        }
+        for rest in [".foo", ",b", "'s", "),b", "谢谢", "（x）", "-"] {
+            let text = format!("Ask {source}{rest}");
+            assert!(found(&text, &a).is_empty(), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_bare_token_is_the_longest_face_that_ends_where_a_token_can() {
+    let a = atoms(&[("@x", ""), ("@x!", ""), ("@x.y", ""), ("@x，谢", "")]);
+    for (text, source) in [
+        ("Hi @x!,", "@x!"),
+        ("Hi @x!!", "@x!"),
+        ("Hi @x,", "@x"),
+        ("Hi @x.y.", "@x.y"),
+        ("Hi @x，谢，", "@x，谢"),
+        ("Hi @x，谢谢", "@x"),
+    ] {
+        let expected = one(source, "mention", &source[1..]);
+        assert_eq!(found(text, &a), expected, "{text}");
+    }
+    for text in ["Hi @x!y", "Hi @x.z", "Hi @x.y.z"] {
+        assert!(found(text, &a).is_empty(), "{text}");
+    }
 }
 
 #[test]
@@ -306,7 +380,7 @@ fn spoken_atoms_read_each_face_by_its_accessible_name() {
 fn plain_copy_of_a_selection_finds_atoms_in_the_whole_source() {
     let a = atoms(&[("@x", "Ex"), ("[f](a.rs)", "file a")]);
     let s = "hi @x and [f](a.rs) **b**";
-    // The fragment `@x` alone fails the whitespace rule; the source does not.
+    assert_eq!(plain_range("hi @xy", Range::new(3, 5), &a), "@x");
     assert_eq!(plain_range(s, Range::new(3, 5), &a), "Ex");
     assert_eq!(plain_range(s, Range::new(10, 19), &a), "file a");
     assert_eq!(plain_range(s, Range::new(0, 25), &a), "hi Ex and file a b");
@@ -350,4 +424,46 @@ fn plain_copy_of_a_selection_reads_it_as_the_whole_source_does() {
     assert_eq!(copy(s, "\u{E000}", "for", &a), "\u{E000} for");
     // Part of an atom copies its label: the reader sees one pill.
     assert_eq!(copy(s, "for", "@e", &a), "for Example label");
+}
+
+#[test]
+fn a_field_reads_each_atom_with_the_index_of_its_look() {
+    let faces = r#"[{"source":"[1](t3-citation:1)","label":"Food","ariaLabel":"A \"food\""},{"source":"@x","label":""}]"#;
+    let read = |source: &str| crate::wire::atoms(source, KINDS, faces, false);
+    let kinds = Atoms::parse(KINDS, "").kinds.len();
+    let citation = Atoms::parse(KINDS, "")
+        .kinds
+        .iter()
+        .position(|kind| matches!(kind.form, AtomForm::Scheme(_)))
+        .unwrap();
+    // The faces follow the kinds in the order of their sources: `@x`, then `[1](…)`.
+    assert_eq!(
+        read("é [1](t3-citation:1) [2](t3-citation:2) @x y"),
+        format!(
+            r#"[[2,20,{},"Food","A \"food\""],[21,39,{citation},"2","2"],[40,42,{kinds},"x","x"]]"#,
+            kinds + 1
+        )
+    );
+    assert_eq!(read("`[1](t3-citation:1)`"), "[]");
+    assert_eq!(read(""), "[]");
+    // A plain field has tokens and no links. Marks around them are text.
+    let plain = |source: &str| crate::wire::atoms(source, KINDS, faces, true);
+    assert_eq!(
+        plain("# é ` @x ` [1](t3-citation:1)"),
+        format!(r#"[[6,8,{kinds},"x","x"]]"#)
+    );
+}
+
+#[test]
+fn a_link_label_reads_only_the_markers_inside_it() {
+    let atoms = Atoms::parse(r#"[{"name":"cite","link":"cite:"}]"#, "[]");
+    // Nested emphasis, no formatting, no space between two links, and a link that never ends.
+    let row = "[a **b *c* d** `e`](cite:1) [é](cite:2)[~~*f*~~](cite:3) ";
+    let text = row.repeat(1000) + "[**g** h](cite:4";
+    READ.set(0);
+    let styled = style_with(&text, None, &atoms);
+    let labels: Vec<_> = styled.atoms.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(labels, ["a b c d e", "é", "f"].repeat(1000));
+    // Six, none and four inside the labels, and the marker that ends each of them.
+    assert_eq!(READ.get(), 13 * 1000);
 }

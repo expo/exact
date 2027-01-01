@@ -1,0 +1,4 @@
+module:
+  requires media.microphone
+  requires device.calls
+  async signalCall(id: string, kind: string) -> unit

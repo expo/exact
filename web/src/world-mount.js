@@ -1,4 +1,5 @@
 const gameHandles=new Map();
+/*shader{*/const gameShared={};/*}else{*//*}shader*/
 function gameUpdate(name,apply,status=false){
   return turn(()=>{for(const row of resources)if(row.world===name/*metrics{*/||status&&row.worldSize===name/*}else{*//*}metrics*/)apply(row);});
 }
@@ -35,18 +36,23 @@ function gameStatus(name,pending,error){
   canvas._gameScale=value;
   gameHandles.get(canvas._worldId)?.rescale?.();
 }/*}else{*//*}scale*/
+/*values{*/function gameValues(canvas,values){
+  if(canvas._gameValues===values)return;
+  canvas._gameValues=values;
+  gameHandles.get(canvas._worldId)?.handle?.values(values);
+}/*}else{*//*}values*/
 /*late{*/async function gameModule(url,state) {
   if(!url.endsWith('.json'))return import(url);
   const controller=state.wait=new AbortController(), signal=controller.signal;
   let delay=250;
   while(true){
-    const response=await fetch(url,{signal,cache:'no-store',mode:'same-origin',redirect:'error'});
+    const response=await fetch(url,{signal,cache:'no-store',mode:/*beside{*/'cors'/*}else{*/'same-origin'/*}beside*/,redirect:'error'});
     if(!response.ok)throw Error('Game availability returned HTTP '+response.status);
     const address=await response.json();
     if(address!==null){
       if(typeof address!=='string'||!/^[a-f0-9]{64}$/.test(address))throw Error('Invalid game content address');
       signal.throwIfAborted();
-      return import(new URL('../'+address+'/embed.mjs',location.origin+url).href);
+      return import(new URL('../'+address+'/embed.mjs',response.url).href);
     }
     await new Promise((resolve,reject)=>{
       signal.throwIfAborted();
@@ -57,6 +63,9 @@ function gameStatus(name,pending,error){
     delay=Math.min(2000,delay*2);
   }
 }/*}else{*//*}late*/
+/*beside{*/function gameForget(state){
+  for(const address of state.starts?.splice(0)??[])URL.revokeObjectURL(address);
+}/*}else{*//*}beside*/
 function gameOpen(id,name){
   if(gameHandles.has(id))return;
   const canvas=worldMounted.get(id);
@@ -67,7 +76,7 @@ function gameOpen(id,name){
     if(!current())return;
     const wrapper=canvas.parentElement;
     const inert=wrapper.inert;
-    wrapper.inert=true;
+    /*shader{*/if(canvas.tabIndex>=0)/*}else{*//*}shader*/wrapper.inert=true;
     const label=wrapper.getAttribute('aria-label');
     if(label)canvas.setAttribute('aria-label',label);
     let startupFailure;
@@ -88,10 +97,16 @@ function gameOpen(id,name){
       /*scale{*/let sentScale=canvas._gameScale;/*}else{*//*}scale*/
       /*shortcuts{*/wrapper.addEventListener('keydown',r._claimShortcut);
       state.releaseShortcuts=()=>wrapper.removeEventListener('keydown',r._claimShortcut);/*}else{*//*}shortcuts*/
+      /*shader{*/canvas._gameShared=gameShared;/*}else{*//*}shader*/
       const handle=mount(canvas,{
         ...JSON.parse(canvas.dataset.worldOptions||'{}'),
         /*scale{*/...(sentScale===undefined?{}:{renderScale:sentScale}),/*}else{*//*}scale*/
         keyTarget:wrapper,
+        /*beside{*/...(new URL(gameBundles.get(name),document.baseURI).origin===self.origin?{}:{startWorker(url){
+          const start=URL.createObjectURL(new Blob(['import '+JSON.stringify(url)],{type:'text/javascript'}));
+          (state.starts??=[]).push(start);
+          return new Worker(start,{type:'module'});
+        }}),/*}else{*//*}beside*/
         onRecord(record,sequence){
           if(!current()||sequence<=state.sequence)return;
           let problem;
@@ -120,8 +135,9 @@ function gameOpen(id,name){
         },
         onError:report,onRefused:report
       });
-      if(!current()){handle.close();return;}
+      if(!current()){/*beside{*/gameForget(state);/*}else{*//*}beside*/handle.close();return;}
       state.handle=handle;
+      /*values{*/if(canvas._gameValues)handle.values(canvas._gameValues);/*}else{*//*}values*/
       if(await handle.ready&&current()){
         state.ready=true;
         /*frames{*/handle.onFrame?.(report=>{
@@ -166,6 +182,7 @@ function gameOpen(id,name){
         /*metrics{*/if(current())state.sizeObserver=gameObserveSize(canvas,name,current);/*}else{*//*}metrics*/
       }
     }catch(error){
+      /*beside{*/gameForget(state);/*}else{*//*}beside*/
       if(!current())return;
       wrapper.inert=inert;
       if(!error?.reported)report(error);
@@ -180,6 +197,9 @@ function gameClose(id){
   /*metrics{*/state.sizeObserver?.disconnect();/*}else{*//*}metrics*/
   /*shortcuts{*/state.releaseShortcuts?.();/*}else{*//*}shortcuts*/
   state.handle?.close();
+  /*beside{*/gameForget(state);/*}else{*//*}beside*/
+  /*ask{*/state.leave?.('the canvas left the page');/*}else{*//*}ask*/
+  /*models{*/state.models?.forEach(turn=>turn.abort());/*}else{*//*}models*/
   queueMicrotask(()=>{
     if(hidden||[...gameHandles.values()].some(m=>m.name===state.name))return;
     gameUpdate(state.name,row=>{row.value=row.zero();row.failed=false;row.pending=false;row.failure=null;},true);

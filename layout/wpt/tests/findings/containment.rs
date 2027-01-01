@@ -1,6 +1,84 @@
 use super::*;
 use crate::seeds::HARNESS;
 
+pub(crate) const HIDDEN: &str = r#"<style>
+    .box {content-visibility:hidden;width:max-content;height:max-content;
+        contain-intrinsic-width:23px;border:1px solid}
+    .box::before {content:"";display:block;width:90px;height:80px}
+    </style><div id="t"><div class="box" data-expected-client-width="23"
+        data-expected-client-height="0"></div>
+    <fieldset class="box" data-expected-client-width="47" data-expected-client-height="16"></fieldset>
+    <canvas class="box" data-expected-client-width="23"
+        data-expected-client-height="0"></canvas>
+    <svg class="box" viewBox="0 0 2 1" data-expected-client-width="23"
+        data-expected-client-height="0"></svg>
+    <iframe class="box" data-expected-client-width="23" data-expected-client-height="0"></iframe>
+    <button class="box" data-expected-client-width="35" data-expected-client-height="2"></button>
+    <select class="box" data-expected-client-width="23" data-expected-client-height="17">
+        <option>Wide label</option></select>
+    <select class="box" multiple data-expected-client-width="23" data-expected-client-height="64">
+        <option>Wide label</option></select></div>"#;
+
+#[test]
+fn skipped_contents_keep_intrinsic_overrides_and_native_edges() {
+    for kind in ["content-visibility:hidden", "contain:size"] {
+        let page = HIDDEN.replace("content-visibility:hidden", kind);
+        admit(&page, CHECK);
+        let higher = page.replace("width:23px", "size:23px 13px");
+        assert!(matches!(fixture(&higher, CHECK, HARNESS).outcome,
+            Outcome::Differs(d) if d.attribute == "data-expected-client-height" && d.got == "13"));
+        let empty = page.replace("23px", "none");
+        assert!(matches!(fixture(&empty, CHECK, HARNESS).outcome,
+            Outcome::Differs(d) if d.attribute == "data-expected-client-width" && d.got == "0"));
+    }
+}
+
+#[test]
+fn hidden_contents_skip_generated_overflow_but_size_containment_keeps_it() {
+    let page = r#"<style>#t {content-visibility:hidden;width:max-content;height:max-content;
+        contain-intrinsic-size:15px 20px}
+        #t::before {content:'';display:block;width:870px;height:32px}</style>
+        <div id="t" data-expected-client-width="15" data-expected-client-height="20"></div>"#;
+    admit(page, CHECK);
+    refuse(
+        &page.replace("content-visibility:hidden", "contain:size"),
+        CHECK,
+        "scrollbar geometry",
+    );
+}
+
+#[test]
+fn contained_client_sizes_exclude_ratio_hints_and_dependent_checks() {
+    refuse(
+        r#"<iframe id="t" data-expected-client-height="150"></iframe>"#,
+        CHECK,
+        "element iframe",
+    );
+    for edit in [
+        HIDDEN.replace("<canvas ", r#"<canvas width="72" height="36" "#),
+        HIDDEN.replace("<iframe ", r#"<iframe src="child.html" "#),
+        HIDDEN.replace("<option>", r#"<option data-expected-width="23">"#),
+        HIDDEN.replace("multiple", "multiple size=1"),
+        HIDDEN.replace("height:max-content", "height:auto"),
+        HIDDEN.replace("border:", "aspect-ratio:2;border:"),
+        HIDDEN.replace("border:", "writing-mode:vertical-lr;border:"),
+        HIDDEN.replace("border:", "padding:1em;border:"),
+        HIDDEN.replace("data-expected-client-width", "data-offset-x"),
+        HIDDEN.replace("data-expected-client-height", "data-expected-scroll-height"),
+        HIDDEN.replace("</fieldset>", "<legend>Text</legend></fieldset>"),
+        HIDDEN.replace("id=\"t\"", "id=\"t\" style=\"display:flex\""),
+        format!("<style>option {{padding:8px}}</style>{HIDDEN}"),
+    ] {
+        assert!(
+            matches!(
+                fixture(&edit, CHECK, HARNESS).outcome,
+                Outcome::Unsupported(_)
+            ),
+            "{edit}"
+        );
+    }
+}
+
 #[test]
 fn empty_selects_keep_the_native_size_only_on_unspecified_axes() {
     let menu = r#"<select id="t" style="contain:size;contain-intrinsic-size:0px none;
@@ -185,6 +263,17 @@ fn size_containment_changes_the_content_contribution_before_box_limits() {
 }
 
 #[test]
+fn max_content_inline_blocks_keep_their_box_and_column_checks() {
+    for page in [BOX.to_owned(), COLUMNS.replace("div", "span")] {
+        let sized = page.replace(
+            "display:inline-block",
+            "display:inline-block;width:max-content;height:max-content",
+        );
+        admit(&sized, CHECK);
+    }
+}
+
+#[test]
 fn strict_flex_items_take_no_size_from_their_labels() {
     for direction in ["row", "column"] {
         let row = format!(
@@ -360,6 +449,133 @@ fn contained_scroll_sizes_require_reachable_fixed_content() {
         &SCROLL.replace("gutter:stable", "gutter:stable both-edges"),
         CHECK,
         "scrollbar geometry",
+    );
+}
+
+pub(crate) const BALANCED: &str = r#"<p>Balanced columns</p>
+    <div id="t" style="columns:3;column-gap:0;width:120px" data-expected-height="45">
+      <div style="padding:9px 0 13px">
+        <div style="contain:size;height:36px"></div>
+        <div style="contain:size;height:15px"></div>
+      </div>
+    </div>"#;
+
+pub(crate) const FORCED: &str = r#"<div id="t" style="position:relative;width:118px;
+        column-width:78px;columns:2;column-gap:6px" data-expected-height="41">
+      <div style="break-after:column;height:6px"></div>
+      <div style="break-after:column;height:17px"></div>
+      <div style="contain:size;height:41px" data-offset-x="124"></div>
+    </div>"#;
+
+#[test]
+fn balanced_columns_keep_forced_overflow_tracks() {
+    admit(FORCED, CHECK);
+    let wider = FORCED.replace("gap:6px", "gap:10px");
+    assert!(matches!(fixture(&wider, CHECK, HARNESS).outcome,
+        Outcome::Differs(d) if d.attribute == "data-offset-x" && d.got == "128"));
+}
+
+pub(crate) const SINGLE: &str = r#"<div id="t" style="columns:3;width:126px" data-expected-height="58">
+    <div style="padding:9px 0 13px"><div style="contain:size;height:36px"></div></div>
+    </div>"#;
+
+#[test]
+fn balanced_columns_keep_outer_padding_with_the_contained_blocks() {
+    admit(SINGLE, CHECK);
+    admit(BALANCED, CHECK);
+    admit(&BALANCED.replace("columns:3", "column-count:3"), CHECK);
+    admit(
+        &BALANCED.replace(
+            "padding:",
+            "border-left-style:solid;border-left-width:0;padding:",
+        ),
+        CHECK,
+    );
+    let smaller = BALANCED.replace("height:36px", "height:23px");
+    assert!(matches!(fixture(&smaller, CHECK, HARNESS).outcome,
+        Outcome::Differs(d) if d.attribute == "data-expected-height" && d.got == "32"));
+}
+
+#[test]
+fn balanced_columns_keep_both_empty_edges() {
+    let page = r#"<div id="t" style="columns:4;width:136px" data-expected-height="26">
+        <div style="border-top:8px solid;padding-bottom:18px"></div></div>"#;
+    admit(page, CHECK);
+    let taller = page.replace("18px", "25px");
+    assert!(matches!(fixture(&taller, CHECK, HARNESS).outcome,
+        Outcome::Differs(d) if d.got == "33"));
+}
+
+#[test]
+fn balanced_columns_require_independent_block_sizes() {
+    for page in [
+        BALANCED.replacen("contain:size;", "", 1),
+        BALANCED.replace("<p>", r#"<p style="float:left">"#),
+        BALANCED.replace(
+            "height:15px\"></div>",
+            r#"height:15px"></div><div style="contain:size;height:9px"></div>"#,
+        ),
+        BALANCED.replace("height:15px\"></div>", "height:15px\">X</div>"),
+        BALANCED.replace("height:15px", "height:15px;break-after:column"),
+        FORCED.replacen("break-after:column;", "", 1),
+        FORCED.replace("height:17px", "height:60px"),
+        FORCED.replace("height:41px", "height:41px;break-after:column"),
+    ] {
+        refuse(&page, CHECK, "column contents");
+    }
+    for page in [
+        BALANCED.replace("gap:0", "gap:10%"),
+        BALANCED.replace("padding:", "border-left-style:solid;padding:"),
+        BALANCED.replace("padding:", "border-right-style:solid;padding:"),
+        BALANCED.replace("padding:9px", "min-height:80px;padding:9px"),
+        BALANCED.replace("padding:9px", "margin-top:-4px;padding:9px"),
+        BALANCED.replace("height:36px", "height:36px;margin:7px"),
+        BALANCED.replace("height:15px", "height:15px;float:left"),
+        BALANCED.replace("height:36px", "height:36px;contain-intrinsic-size:5px"),
+    ] {
+        refuse(&page, CHECK, "column style");
+    }
+    for page in [
+        BALANCED.replace("width:120px", "width:auto"),
+        BALANCED.replace("gap:0", "gap:60px"),
+        BALANCED.replace("height:15px", "height:25%"),
+        BALANCED.replace("height:36px", "height:0"),
+        FORCED.replace("column-width:78px;columns:2", "columns:2;column-width:78px"),
+    ] {
+        refuse(&page, CHECK, "column sizing");
+    }
+}
+
+#[test]
+fn balanced_columns_refuse_fragment_and_label_measurements() {
+    refuse(
+        &BALANCED.replace("<p>", r#"<p data-expected-height="17">"#),
+        "<script>checkLayout('body')</script>",
+        "column geometry",
+    );
+    for page in [
+        FORCED.replace("position:relative;", ""),
+        FORCED.replace("data-offset-x", "data-expected-width"),
+        BALANCED.replace("data-expected-height", "data-offset-y"),
+        BALANCED.replace("data-expected-height", "data-expected-scroll-height"),
+        BALANCED.replace(
+            "style=\"padding",
+            r#"data-expected-height="73" style="padding"#,
+        ),
+        BALANCED.replace("style=\"contain", r#"data-offset-x="0" style="contain"#),
+    ] {
+        refuse(&page, CHECK, "column geometry");
+    }
+    for page in [
+        format!("<style>#t::before{{content:'';display:block;height:22px}}</style>{BALANCED}"),
+        format!("<style>body{{padding-top:20px}}</style>{BALANCED}"),
+    ] {
+        refuse(&page, CHECK, "column context");
+    }
+    refuse(
+        r#"<div id="t" style="height:16px;break-after:column" data-expected-height="16"></div>"#,
+        CHECK,
+        "column break",
     );
 }
 

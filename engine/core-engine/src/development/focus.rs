@@ -11,8 +11,6 @@ pub(super) struct Autofocus {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn focus_mount(&self, id: SlotId) -> Option<Mount> {
         let session = self.session.as_ref()?;
@@ -27,7 +25,7 @@ where
         {
             flags |= FOCUSABLE;
         }
-        if let Some(columns) = self.links.columns {
+        if let Some(columns) = self.admitted.links().columns {
             flags = (columns.flags)(props, flags, [FOCUSABLE, DISABLED]);
         }
         (flags & FOCUSABLE != 0).then(|| mount(&row, &session.style_reader()))
@@ -40,11 +38,87 @@ where
 
     /// A replacement in the same slot cannot inherit the previous node's focus.
     pub fn authored_focus(&self) -> Option<u32> {
+        self.focused_node().map(|(_, node)| node)
+    }
+
+    fn focused_node(&self) -> Option<(SlotId, u32)> {
         let (id, _) = self.live_focus()?;
-        self.view
+        let node = self
+            .view
             .numbers
             .held(id)
-            .or_else(|| self.session.as_ref()?.reader().number(id))
+            .or_else(|| self.session.as_ref()?.reader().number(id))?;
+        Some((id, node))
+    }
+
+    pub(crate) fn authored_key(
+        &mut self,
+        node: u32,
+        key: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !self.authored_test() || key.is_empty() || key.len() > MAX_NATIVE_KEY_BYTES {
+            return Verdict::AppRefused;
+        }
+        let Some((id, _)) = self.focused_node().filter(|&(_, n)| n == node) else {
+            return Verdict::Dropped;
+        };
+        let (key, record) = crate::carried::keyboard_event(key, None);
+        let session = self.session.as_mut().unwrap();
+        // The answer to an earlier key says nothing about this one.
+        session.drain_named_commands("preventDefault");
+        let facts = session.key_facts(Some(id), 0);
+        let event = (key.to_owned(), exact_core_plan::with_facts(record, facts));
+        let mut route = self.key_route(id).into_iter().peekable();
+        if route.peek().is_none() {
+            return self.deliver_key(id, EventKind::Key, event, writes);
+        }
+        let target = self.key_target(id);
+        for (slot, kind) in route {
+            let verdict = self.deliver_key(slot, kind, event.clone(), writes);
+            // As on iOS and macOS, a handler that removes or disables the element ends the route.
+            if verdict != Verdict::Accepted
+                || self.key_target(id) != target
+                || self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
+                return verdict;
+            }
+        }
+        Verdict::Accepted
+    }
+
+    /// The mount that takes a key, while it is neither disabled nor inert.
+    fn key_target(&self, id: SlotId) -> Option<Mount> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        if self.view.slot_disabled(&reader, id) || self.slot_inert(&reader, id) {
+            return None;
+        }
+        Some(mount(&reader.get(id)?, &session.style_reader()))
+    }
+
+    /// The handlers that hear a key: `keycapture` from the outside in, then `keydown` from
+    /// the focused element out, up to the open dialog.
+    fn key_route(&self, id: SlotId) -> Vec<(SlotId, EventKind)> {
+        let session = self.session.as_ref().expect("focused element");
+        let reader = session.reader();
+        let (mut capture, mut bubble) = (Vec::new(), Vec::new());
+        let mut listen = true;
+        reader.ancestor(id, |slot| {
+            if !self.view.slot_disabled(&reader, slot) {
+                if session.handler(slot, EventKind::Keycapture).is_some() {
+                    capture.push((slot, EventKind::Keycapture));
+                }
+                if let Some(action) = session.handler(slot, EventKind::Key).filter(|_| listen) {
+                    bubble.push((slot, EventKind::Key));
+                    listen = self.view.sites.bubbling_keys().contains(&action);
+                }
+            }
+            self.view.is_active_modal_slot(&reader, slot)
+        });
+        capture.reverse();
+        capture.extend(bubble);
+        capture
     }
 
     pub(super) fn transfer_focus(
@@ -55,8 +129,10 @@ where
         if self.inspect.dev.as_ref().unwrap().focused == target {
             return Verdict::Accepted;
         }
-        if let Some((old, _)) = self.live_focus() {
-            let verdict = self.dispatch_focus(old, false, writes, Verdict::Accepted);
+        let from = self.live_focus().map(|(id, _)| id);
+        if let Some(old) = from {
+            let next = target.map(|t| t.0);
+            let verdict = self.dispatch_focus(old, false, next, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }
@@ -68,7 +144,7 @@ where
         }
         self.inspect.dev.as_mut().unwrap().focused = None;
         if let Some((id, _)) = target {
-            let verdict = self.dispatch_focus(id, true, writes, Verdict::Accepted);
+            let verdict = self.dispatch_focus(id, true, from, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }
@@ -120,7 +196,8 @@ where
             let style = session.style_reader();
             self.window.resolved_host_commands.retain(|command| {
                 match command {
-                    HostCommand::Focus(node) => {
+                    // A test has no selection, so only the focus moves.
+                    HostCommand::Focus(node) | HostCommand::SelectText(node) => {
                         if let Some(row) = reader.resolve(*node).and_then(|id| reader.get(id)) {
                             requests.push(Some(mount(&row, &style)));
                         }

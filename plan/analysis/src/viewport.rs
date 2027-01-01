@@ -3,7 +3,7 @@
 //! screen it is on.
 //! @ref LLP 1039 D1–D4; LLP 1061 D4; LLP 1069.000 D1; LLP 1078 D2
 
-use exact_plan::Value;
+use exact_plan::{orientation, FieldsRow, Plan, TypeKind, Value};
 
 /// Refusal returned when a viewport or fold fact is non-finite or out of range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,21 +25,40 @@ pub const FIELDS: &[&str] = &[
     "keyboardHeight",
     "screenReader",
     "prefersReducedMotion",
+    "prefersReducedResourceUsage",
     "prefersReducedTransparency",
     "prefersContrast",
+    "differentiateWithoutColor",
+    "showBorders",
     "prefersColorScheme",
     "colorGamut",
     "dynamicRange",
     "displayMode",
+    "fullscreen",
     "arrangementAvailable",
+    "liquidGlassAvailable",
     "devicePosture",
     "horizontalViewportSegments",
     "verticalViewportSegments",
     "pointer",
     "hover",
+    "anyPointer",
+    "anyHover",
+    "visualViewport",
+    "orientationType",
+    "orientationAngle",
     "gpuTier",
     "accessibilityTextSize",
     "update",
+];
+
+/// The boolean fields that no browser reports. A document reads each as `false`.
+pub const NOT_IN_A_BROWSER: [&str; 5] = [
+    "accessibilityTextSize",
+    "arrangementAvailable",
+    "liquidGlassAvailable",
+    "differentiateWithoutColor",
+    "showBorders",
 ];
 
 /// The host's layout viewport, before the first settlement.
@@ -195,11 +214,17 @@ pub struct Preferences {
     pub screen_reader: Option<bool>,
     /// The user asked for less motion.
     pub reduced_motion: bool,
+    /// The system asks this scene to defer optional work.
+    pub reduced_resource_usage: bool,
     /// The user asked for less transparency (materials, blur).
     pub reduced_transparency: bool,
     /// `prefers-contrast`: `more` and `less` as read; both at once is
     /// `custom`.
     pub contrast: Contrast,
+    /// The user needs more than a colour to tell things apart.
+    pub differentiate_without_color: bool,
+    /// The user wants controls and groups to have a visible edge.
+    pub show_borders: bool,
     /// `prefers-color-scheme: dark` — the system's scheme, beneath any
     /// `setScheme` the app chose (LLP 1034 D3).
     pub dark: bool,
@@ -220,6 +245,8 @@ pub struct Preferences {
     pub bold_text: bool,
     /// `update`: how often the output can change once shown.
     pub update: Update,
+    /// How the screen is turned, as the [`orientation::SCREEN`] bits.
+    pub screen: u32,
 }
 
 /// Media Queries 4's `update` values (§6.4): how often the output device
@@ -395,8 +422,11 @@ impl Preferences {
     pub const NONE: Preferences = Preferences {
         screen_reader: None,
         reduced_motion: false,
+        reduced_resource_usage: false,
         reduced_transparency: false,
         contrast: Contrast::NoPreference,
+        differentiate_without_color: false,
+        show_borders: false,
         dark: false,
         pointer: Pointer::Fine,
         hover: Hover::Hover,
@@ -405,6 +435,7 @@ impl Preferences {
         display_mode: DisplayMode::Standalone,
         bold_text: false,
         update: Update::Fast,
+        screen: 0,
     };
 
     /// The hosts' wire form: bit 0 reduced motion, bit 1 reduced
@@ -414,12 +445,15 @@ impl Preferences {
     /// (0 sRGB, 1 P3, 2 rec2020), bit 10 a high dynamic range, bits 11–13
     /// the [`DisplayMode`] discriminant, bit 14 Bold Text, bits 15–16
     /// `update` (0 `fast`, 1 `slow`, 2 `none`). Bit 17 marks a screen
-    /// reader report and bit 18 indicates that the reader is running.
-    /// Zero is a mouse's `fine` and `hover` on a screen.
+    /// reader report and bit 18 indicates that the reader is running. Bit 19
+    /// is Differentiate Without Color and bit 20 Show Borders. Bits 21–24 are
+    /// [`orientation::SCREEN`]. Bit 25 asks for reduced resource usage.
+    /// Zero is a mouse's `fine` and `hover` on an upright portrait screen.
     pub fn from_bits(bits: u32) -> Self {
         Self {
             screen_reader: (bits & (1 << 17) != 0).then_some(bits & (1 << 18) != 0),
             reduced_motion: bits & 1 != 0,
+            reduced_resource_usage: bits & (1 << 25) != 0,
             reduced_transparency: bits & 2 != 0,
             contrast: match (bits & 4 != 0, bits & 8 != 0) {
                 (false, false) => Contrast::NoPreference,
@@ -427,6 +461,8 @@ impl Preferences {
                 (false, true) => Contrast::Less,
                 (true, true) => Contrast::Custom,
             },
+            differentiate_without_color: bits & (1 << 19) != 0,
+            show_borders: bits & (1 << 20) != 0,
             dark: bits & 16 != 0,
             pointer: match (bits & 32 != 0, bits & 64 != 0) {
                 (false, false) => Pointer::Fine,
@@ -451,6 +487,7 @@ impl Preferences {
                 2 | 3 => Update::None,
                 _ => Update::Fast,
             },
+            screen: bits & orientation::SCREEN,
         }
     }
 
@@ -488,11 +525,19 @@ impl Preferences {
             | self
                 .screen_reader
                 .map_or(0, |on| (1 << 17) | (u32::from(on) << 18))
+            | (u32::from(self.differentiate_without_color) << 19)
+            | (u32::from(self.show_borders) << 20)
+            | (u32::from(self.reduced_resource_usage) << 25)
+            | self.screen
     }
 
     /// `"light"` or `"dark"`, CSS's words for the system's scheme.
     pub fn color_scheme(self) -> &'static str {
-        if self.dark { "dark" } else { "light" }
+        if self.dark {
+            "dark"
+        } else {
+            "light"
+        }
     }
 }
 
@@ -534,7 +579,35 @@ impl Viewport {
         }
     }
 
-    /// Fill a declared field; unknown names are refused.
+    /// Fill a declared field of any type, the pointers' list and the visual viewport's record too.
+    pub fn declared(self, plan: &Plan, field: &FieldsRow) -> Option<Value> {
+        match plan.str(field.name) {
+            // No host reports an input beyond the main one.
+            "anyPointer" => Some(Value::list(match self.preferences.pointer {
+                Pointer::None => vec![],
+                kind => vec![Value::str(kind.keyword())],
+            })),
+            "visualViewport" => {
+                let ty = plan.type_(field.ty);
+                if ty.kind != TypeKind::Record {
+                    return None;
+                }
+                let numbers = ty.fields.iter().map(|id| {
+                    Some(Value::Number(match plan.str(plan.field(id).name) {
+                        "width" => self.width,
+                        "height" => self.height,
+                        "offsetLeft" | "offsetTop" => 0.0,
+                        "scale" => 1.0,
+                        _ => return None,
+                    }))
+                });
+                numbers.collect::<Option<_>>().map(Value::record)
+            }
+            name => self.field(name),
+        }
+    }
+
+    /// Fill a declared scalar field; unknown names are refused.
     pub fn field(self, name: &str) -> Option<Value> {
         match name {
             "width" => Some(Value::Number(self.width)),
@@ -554,6 +627,13 @@ impl Viewport {
                 Some(Value::Bool(self.preferences.reduced_transparency))
             }
             "prefersContrast" => Some(Value::str(self.preferences.contrast.keyword())),
+            "differentiateWithoutColor" => {
+                Some(Value::Bool(self.preferences.differentiate_without_color))
+            }
+            "showBorders" => Some(Value::Bool(self.preferences.show_borders)),
+            "prefersReducedResourceUsage" => {
+                Some(Value::Bool(self.preferences.reduced_resource_usage))
+            }
             "prefersColorScheme" => Some(Value::str(self.preferences.color_scheme())),
             "colorGamut" => Some(Value::str(self.preferences.gamut.keyword())),
             "dynamicRange" => Some(Value::str(if self.preferences.high_dynamic_range {
@@ -562,13 +642,22 @@ impl Viewport {
                 "standard"
             })),
             "displayMode" => Some(Value::str(self.preferences.display_mode.keyword())),
-            "arrangementAvailable" => Some(Value::Bool(false)),
+            "fullscreen" => Some(Value::Bool(
+                self.preferences.display_mode == DisplayMode::Fullscreen,
+            )),
+            "arrangementAvailable" | "liquidGlassAvailable" => Some(Value::Bool(false)),
             "devicePosture" => Some(Value::str(self.fold.posture.keyword())),
             "horizontalViewportSegments" => Some(Value::Number(f64::from(self.fold.cols))),
             "verticalViewportSegments" => Some(Value::Number(f64::from(self.fold.rows))),
             "pointer" => Some(Value::str(self.preferences.pointer.keyword())),
-            "hover" => Some(Value::str(self.preferences.hover.keyword())),
+            "hover" | "anyHover" => Some(Value::str(self.preferences.hover.keyword())),
             "update" => Some(Value::str(self.preferences.update.keyword())),
+            "orientationType" => Some(Value::str(orientation::screen_type(
+                self.preferences.screen,
+            ))),
+            "orientationAngle" => Some(Value::Number(
+                orientation::screen_angle(self.preferences.screen).into(),
+            )),
             _ => None,
         }
     }
@@ -577,7 +666,7 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::{
-        Contrast, FIELDS, Fold, Pointer, Posture, Preferences, Value, Viewport, even_segments,
+        even_segments, Contrast, Fold, Pointer, Posture, Preferences, Value, Viewport, FIELDS,
     };
 
     #[test]
@@ -609,9 +698,6 @@ mod tests {
     fn fold_fields_fill_by_name_and_default_flat() {
         use exact_plan::Value;
 
-        /// Refusal returned when a viewport or fold fact is non-finite or out of range.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct InvalidViewport;
         let v = Viewport::default();
         assert_eq!(v.fold, Fold::FLAT);
         assert_eq!(v.field("devicePosture"), Some(Value::str("continuous")));
@@ -647,22 +733,18 @@ mod tests {
         assert_eq!(Posture::from_keyword("open"), None);
         assert_eq!(Posture::from_bits(0), Posture::Continuous);
         assert_eq!(Posture::from_bits(1).keyword(), "folded");
-        assert!(
-            Fold {
-                cols: 0,
-                ..Fold::FLAT
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            Fold {
-                rows: 0,
-                ..Fold::FLAT
-            }
-            .validate()
-            .is_err()
-        );
+        assert!(Fold {
+            cols: 0,
+            ..Fold::FLAT
+        }
+        .validate()
+        .is_err());
+        assert!(Fold {
+            rows: 0,
+            ..Fold::FLAT
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
@@ -704,6 +786,23 @@ mod tests {
         }
         for bits in 0..32 {
             assert_eq!(Preferences::from_bits(bits).bits(), bits);
+        }
+        // Changing one preference leaves the others alone.
+        for bits in [0, 1, 4, 1 << 19, 1 << 20, 1 << 25, 5 | 3 << 19 | 1 << 25] {
+            let preferences = Preferences::from_bits(bits);
+            assert_eq!(preferences.bits(), bits);
+            let viewport = Viewport {
+                preferences,
+                ..Viewport::default()
+            };
+            for (name, on) in [
+                ("differentiateWithoutColor", bits & (1 << 19) != 0),
+                ("prefersReducedMotion", bits & 1 != 0),
+                ("prefersReducedResourceUsage", bits & (1 << 25) != 0),
+                ("showBorders", bits & (1 << 20) != 0),
+            ] {
+                assert_eq!(viewport.field(name), Some(Value::Bool(on)), "{name}");
+            }
         }
         assert_eq!(Preferences::from_bits(4).contrast, Contrast::More);
         assert_eq!(Preferences::from_bits(8).contrast.keyword(), "less");
@@ -750,6 +849,32 @@ mod tests {
             v(1024).field("dynamicRange"),
             Some(exact_plan::Value::str("high"))
         );
+    }
+
+    /// The four positions of a phone, then of a tablet that is naturally landscape.
+    #[test]
+    fn screen_bits_fill_the_orientation_fields() {
+        use exact_plan::orientation::screen;
+        let words = [
+            "portrait-primary",
+            "landscape-primary",
+            "portrait-secondary",
+            "landscape-secondary",
+        ];
+        for wide in [false, true] {
+            for quarters in 0..4 {
+                let bits = screen(quarters, wide) | 16;
+                let viewport = Viewport {
+                    preferences: Preferences::from_bits(bits),
+                    ..Viewport::default()
+                };
+                assert_eq!(viewport.preferences.bits(), bits);
+                let word = words[(quarters as usize + usize::from(wide)) % 4];
+                assert_eq!(viewport.field("orientationType"), Some(Value::str(word)));
+                let angle = Value::Number(f64::from(quarters * 90));
+                assert_eq!(viewport.field("orientationAngle"), Some(angle));
+            }
+        }
     }
 
     #[test]

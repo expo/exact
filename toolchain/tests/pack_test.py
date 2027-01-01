@@ -19,38 +19,94 @@ spec = importlib.util.spec_from_file_location("pack", Path(__file__).parents[1] 
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
+MOTION_PARTS = {
+    "tap-position": "motion-tap.wasm",
+    "pinch": "motion-pinch.wasm",
+    "retune": "motion-retune.wasm",
+    "tap-position,retune": "motion-tap-retune.wasm",
+    "pinch,retune": "motion-pinch-retune.wasm",
+}
+
 class PackHost(unittest.TestCase):
+    def test_typescript_pack_excludes_the_package_cache_and_native_driver(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "tools"
+            for target, suffix in (("x86_64-unknown-linux-gnu", ""), (pack.WINDOWS_X64, ".exe")):
+                needed = ["bin/esbuild" + suffix, "lib/tsc" + suffix, "lib/lib.d.ts",
+                          "lib/lib.esnext.full.d.ts", "lib/lib.dom.d.ts", "lib/lib.dom.iterable.d.ts",
+                          "licenses/LICENSE", "licenses/NOTICE.txt"]
+                tools = needed + ["lib/lib.webworker.d.ts", "licenses/esbuild.txt"]
+                contents = {name: name.encode() for name in tools}
+                # A library can also refer back to the one that named it.
+                for name, reference in (("d", 'lib="dom"'), ("esnext.full.d", 'lib="dom"'),
+                                        ("dom.d", " lib='DOM.Iterable'"), ("dom.iterable.d", 'lib="dom"')):
+                    contents[f"lib/lib.{name}.ts"] = f"\n /// <reference {reference} />\n".encode()
+                for name in tools + ["bin/exact-ts-build", "node_modules/private", "lib/other.js"]:
+                    path = source / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(contents.get(name, b"private"))
+                stage = root / target
+                _, _, options = pack.parse_cli(["origin", "--ts-tools", str(source)])
+                pack.stage_typescript(stage, Path(options["ts_tools"]), target)
+                self.assertEqual({p.relative_to(stage).as_posix(): p.read_bytes()
+                                  for p in stage.rglob("*") if p.is_file()}, contents)
+                absent = [(name, False) for name in needed]
+                for i, (name, empty) in enumerate(absent + [(name, True) for name in needed[2:]]):
+                    (source / name).unlink()
+                    if empty:
+                        (source / name).touch()
+                    with self.subTest(name=name, empty=empty), \
+                         self.assertRaisesRegex(SystemExit, re.escape(name)):
+                        pack.stage_typescript(root / f"refused-{i}-{target}", source, target)
+                    (source / name).write_bytes(contents[name])
+
     def test_windows_android_part_matches_the_core(self):
         import zipfile
 
         def build(args, *, cwd, env, **kwargs):
-            self.assertEqual(cwd, core / "examples/hello")
+            self.assertEqual(cwd, Path(args[-1]).parent / "core/examples" / cwd.name)
             self.assertNotIn("EXACT_TOOLCHAIN_ROOT", env)
             export = Path(env["EXACT_ANDROID_EXPORT"])
             export.mkdir()
-            (export / "libexact_android.so").write_bytes(b"host")
+            (export / "libexact_android.so").write_bytes(cwd.name.encode())
             out = Path(args[-1])
             out.mkdir()
             with zipfile.ZipFile(out / "app.apk", "w") as apk:
-                apk.writestr("assets/app.plan", b"plan")
+                apk.writestr("assets/app.plan", cwd.name.encode())
                 apk.writestr("classes.dex", b"code")
                 apk.writestr("classes2.dex", b"more")
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(pack.subprocess, "run", build):
             core = Path(tmp) / "core"
             part = Path(tmp) / "android-builder"
-            core.mkdir()
+            hello = core / "examples/hello"
+            hello.mkdir(parents=True)
+            (hello / "app.json").write_text("{}")
             with self.assertRaisesRegex(SystemExit, "toolchain.android-kit"):
                 pack.stage_windows_android(core, part, "exact.exe", "other")
             pack.stage_windows_android(core, part, "exact.exe", "hello")
-            self.assertEqual((part / "unstripped/libexact_android.so").read_bytes(), b"host")
+            self.assertEqual((part / "unstripped/libexact_android.so").read_bytes(), b"hello")
             self.assertEqual((part / "dex/classes.dex").read_bytes(), b"code")
             self.assertEqual((part / "dex/classes2.dex").read_bytes(), b"more")
             recipe = core / "android/unsigned.apk"
             self.assertEqual(recipe.read_bytes(), (part / "unsigned.apk").read_bytes())
             with zipfile.ZipFile(recipe) as apk:
                 self.assertEqual(apk.namelist(), ["assets/app.plan"])
-                self.assertEqual(apk.read("assets/app.plan"), b"plan")
+                self.assertEqual(apk.read("assets/app.plan"), b"hello")
+            for name in ("counter", "card", "editor"):
+                self.assertFalse((part / name).exists())
+            other = Path(tmp) / "plain"
+            shutil.copytree(core / "examples", other / "core/examples")
+            pack.stage_windows_android(other / "core", other / "part", "exact.exe", "plain")
+            for name in ("counter", "card", "editor"):
+                host = other / "part" / name
+                self.assertEqual((host / "unstripped/libexact_android.so").read_bytes(), name.encode())
+                self.assertEqual((host / "dex/classes.dex").read_bytes(), b"code")
+                recipe = other / "core/android" / name / "unsigned.apk"
+                self.assertEqual(recipe.read_bytes(), (host / "unsigned.apk").read_bytes())
+                with zipfile.ZipFile(recipe) as apk:
+                    self.assertEqual(apk.read("assets/app.plan"), name.encode())
 
     def test_module_guide_examples_ship_with_the_core(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,8 +115,9 @@ class PackHost(unittest.TestCase):
             pack.stage_module_guide(root, tracked)
             guide = root / "examples/modules/AUTHORING.md"
             self.assertTrue(guide.is_file())
+            self.assertTrue((guide.parent / "packages/calls/README.md").is_file())
             for doc in (root / "examples").rglob("*.md"):
-                for ref in re.findall(r"\]\((\.\./[^)]+)\)", doc.read_text(encoding="utf-8")):
+                for ref in re.findall(r"\]\(((?:\.\./|schema/)[^)]+)\)", doc.read_text(encoding="utf-8")):
                     self.assertTrue((doc.parent / ref.split("#")[0]).exists(), (doc, ref))
             self.assertTrue((root / "examples/apps/stocktake/modules/camera/apple/Camera.swift").is_file())
             self.assertFalse(list(root.rglob("*.jar")))
@@ -78,10 +135,12 @@ class PackHost(unittest.TestCase):
                 (kit / "recipe").write_text(tag * 64)
                 (kit / "selection").write_text("same flags\n")
                 (kit / "libexact_android.so").write_text(tag)
+            (kits / "b/libexact_sound.so").write_text("mixer")
             part = root / "part"
             pack.stage_android(part, kits, "expected")
             self.assertEqual(len(list(part.rglob("android-link"))), 1)
-            self.assertEqual(sorted(p.read_text() for p in part.rglob("*.so")), ["a", "b"])
+            self.assertEqual(sorted((p.parent.name[0], p.read_text()) for p in part.rglob("*.so")),
+                             [("a", "a"), ("b", "b"), ("b", "mixer")])
             (kits / "b/contract").write_text("changed")
             with self.assertRaisesRegex(SystemExit, "tool"):
                 pack.stage_android(root / "mixed", kits, "expected")
@@ -117,7 +176,54 @@ class PackHost(unittest.TestCase):
             core = Path(tmp) / "core"
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
-                         "apple/include/Session.h", "apple/swift/Clock.c"]:
+                         "modules/packages/webview/swift/ExactWebView.swift",
+                         "modules/packages/webview/swift/BrowserProvider.swift",
+                         "apple/include/Session.h", "apple/swift/Clock.c",
+                         "apple/transport/RequestProof.swift",
+                         "apple/transport/Carrier.swift", "apple/native-views/LibraryHttp.swift",
+                         "apple/transport/CarrierProtocol.swift", "apple/transport/ReplyProtocol.swift",
+                         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
+                         "modules/packages/age-range/swift/Module.swift",
+                         "modules/packages/age-range/swift/Eligibility.swift",
+                         "modules/packages/age-range/swift/Requirements.swift",
+                         "modules/packages/age-range/swift/Request.swift",
+                         "modules/packages/app-icon/swift/AppIcon.swift",
+                         "modules/packages/barcode-scanner/swift/Camera.swift",
+                         "modules/packages/clipboard/swift/Module.swift",
+                         "modules/packages/clipboard/swift/ReadText.swift",
+                         "modules/packages/clipboard/swift/WebURL.swift",
+                         "modules/packages/clipboard/swift/WriteHtml.swift",
+                         "modules/packages/clipboard/swift/include/module.modulemap",
+                         "modules/packages/contacts/swift/Contacts.swift",
+                         "modules/packages/photos/swift/ExactPhotos.swift",
+                         "modules/packages/photos/swift/Library.swift",
+                         "modules/packages/photos/swift/Module.swift",
+                         "modules/packages/photos/swift/PickerProvider.swift",
+                         "modules/packages/device/swift/DeviceModule.swift",
+                         "modules/packages/device/swift/DeviceProvider.swift",
+                         "modules/packages/device/swift/ExitReasons.swift",
+                         "modules/packages/device/swift/ExactDevice.swift",
+                         "modules/packages/dictionary/swift/Dictionary.swift",
+                         "modules/packages/login-item/swift/LoginItem.swift",
+                         "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/language-model/swift/Model.swift",
+                         "modules/packages/language-model/swift/Availability.swift",
+                         "modules/packages/language-model/swift/Prompt.swift",
+                         "modules/packages/local-auth/swift/ExactLocalAuth.swift",
+                         "modules/packages/local-auth/swift/LocalAuthProvider.swift",
+                         "modules/packages/local-network/swift/LocalNetwork.swift",
+                         "modules/packages/location/swift/Location.swift",
+                         "modules/packages/media/swift/RecordingProvider.swift",
+                         "modules/packages/media/swift/RecordingLevel.swift",
+                         "modules/packages/media/swift/Viewfinder.swift",
+                         "modules/packages/notifications/swift/PushOnly.swift",
+                         "modules/packages/passkeys/swift/Passkeys.swift",
+                         "modules/packages/sign-in/swift/ExactSignIn.swift",
+                         "modules/packages/sign-in/swift/AppleProvider.swift",
+                         "modules/packages/sign-in/swift/ExactSignInGoogle.swift",
+                         "modules/packages/sign-in/swift/GoogleProvider.swift",
+                         "modules/packages/translation/swift/Prepare.swift",
+                         "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("*.rs")))
             kit = Path(tmp) / "kit"
@@ -132,9 +238,25 @@ class PackHost(unittest.TestCase):
             (kit / "recipe").write_text("a" * 64)
             pack.stage_android(core, kit, "expected")
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
-            for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+            for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh", "android/hybrid/host-sources.sh",
+                         "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                         "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh", "android/hybrid/icons.sh",
+                         "android/hybrid/consumer_rules.py",
+                         "android/hybrid/provider-flags.sh",
+                         "android/hybrid/rust-modules.sh", "android/hybrid/abis.sh", "android/hybrid/rust-queries.sh",
+                         "android/hybrid/sounds.sh", "android/hybrid/widgets.sh", "android/hybrid/offline.sh",
+                         "android/hybrid/compile/compile-only.txt",
+                         "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
+            for name in ("app-library/abi/Cargo.toml", "app-library/abi/src/lib.rs",
+                         "app-library/slab/Cargo.toml", "app-library/slab/src/lib.rs",
+                         "app-library/sdk/Cargo.toml", "app-library/sdk/src/lib.rs",
+                         "app-library/kotlin/src/common/Abi.kt"):
+                self.assertTrue((core / name).is_file(), name)
+            sdk_toml = (core / "app-library/sdk/Cargo.toml").read_text(encoding="utf-8")
+            self.assertNotIn(".workspace = true", sdk_toml)
+            self.assertNotIn("exact-plan", sdk_toml)
             self.assertFalse(list(core.rglob("debug.keystore")))
 
     @unittest.skipUnless(os.name == "nt", "Windows byte-range lock")
@@ -175,8 +297,11 @@ class PackHost(unittest.TestCase):
     @staticmethod
     def stage_motion(root):
         module = root / pack.BUILD_DIRECTORY / pack.WASM_TARGET / pack.BUILD_PROFILE / "exact_web_motion.wasm"
-        module.parent.mkdir(parents=True, exist_ok=True)
-        module.write_bytes(b"\0asm\1\0\0\0")
+        features = (root / pack.BUILD_DIRECTORY / feature / module.relative_to(root / pack.BUILD_DIRECTORY)
+                    for feature in MOTION_PARTS)
+        for path in (module, *features):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\0asm\1\0\0\0")
         return module
 
     def test_windows_host_flags_leave_wasm_inputs_alone(self):
@@ -248,7 +373,10 @@ class PackHost(unittest.TestCase):
                         continue
                     pack.pack(root / "origin")
                 cargo_calls = [call for call in run.call_args_list if call.args[0][0] == "cargo"]
-                self.assertEqual(len(cargo_calls), 3)
+                self.assertEqual(len(cargo_calls), 3 + len(MOTION_PARTS))
+                self.assertNotIn("--features", cargo_calls[2].args[0])
+                self.assertEqual([call.args[0][-2:] for call in cargo_calls[3:]],
+                                 [["--features", feature] for feature in MOTION_PARTS])
                 wasm = cargo_calls[2].args[0]
                 self.assertEqual((wasm[1], wasm[wasm.index("--target") + 1], wasm[wasm.index("-p") + 1]),
                                  ("rustc", pack.WASM_TARGET, "exact-web-motion"))
@@ -279,6 +407,9 @@ class PackHost(unittest.TestCase):
                 packed_exact = stage / "core/bin" / executable.name
                 packed_bun = stage / "javascript/bin" / ("bun" + suffix)
                 copy.assert_any_call(motion, stage / "web-motion/motion.wasm")
+                for feature, name in MOTION_PARTS.items():
+                    built = root / "target" / feature / motion.relative_to(root / "target")
+                    copy.assert_any_call(built, stage / "web-motion" / name)
                 copy.assert_any_call(executable, packed_exact)
                 copy.assert_any_call(bun, packed_bun)
                 self.assertEqual((root / "origin" / launcher.name).read_bytes(), launcher.read_bytes())
@@ -820,7 +951,8 @@ class ExternalParts(unittest.TestCase):
                 previous = origin / tool.name
                 previous.write_bytes(b"previous bootstrap")
                 args = [str(origin)] + ([] if mode == "without" else ["--managed-rust", str(prepared)])
-                *_, selected = pack.parse_cli(args)
+                _, _, options = pack.parse_cli(args)
+                selected = options["managed_rust"]
                 pins = {}
 
                 def archive(argv, **kwargs):
@@ -849,11 +981,11 @@ class ExternalParts(unittest.TestCase):
                      patch.object(pack.subprocess, "check_output", archive):
                     if mode == "refused":
                         with self.assertRaises(subprocess.CalledProcessError):
-                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, managed_rust=selected)
+                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, {"motion.wasm": tool}, managed_rust=selected)
                         self.assertEqual(previous.read_bytes(), b"previous bootstrap")
                         self.assertFalse((origin / "pack.json").exists())
                         continue
-                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool,
+                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, {"motion.wasm": tool},
                                               managed_rust=selected, web_bake=evaluator)
                 if mode == "windows":
                     self.assertEqual(std.read_bytes(), b"wasm")
@@ -913,11 +1045,11 @@ class ExternalParts(unittest.TestCase):
                     run()
 
     def test_parse_cli_version_label_validates_semver(self):
-        hourly, selected, ext, ver, _ = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
+        hourly, selected, options = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
         self.assertFalse(hourly)
         self.assertEqual(selected, "/tmp/origin")
-        self.assertIsNone(ext)
-        self.assertEqual(ver, "1.2.3-rc.1")
+        self.assertIsNone(options["external_parts"])
+        self.assertEqual(options["version"], "1.2.3-rc.1")
         with self.assertRaisesRegex(SystemExit, "toolchain.version-invalid"):
             pack.parse_cli(["/tmp/origin", "--version", "not-semver"])
 

@@ -554,6 +554,7 @@ impl<D: DataSource> TestRunner<D> {
             Outcome::Failed { kind, message } => Reply::Failed {
                 kind: match kind {
                     FailureKind::Network => exact_engine_api::FailureKind::Network,
+                    FailureKind::Unsent => exact_engine_api::FailureKind::Unsent,
                     FailureKind::Timeout => exact_engine_api::FailureKind::Timeout,
                     FailureKind::Refused => exact_engine_api::FailureKind::Refused,
                     _ => exact_engine_api::FailureKind::Status,
@@ -590,7 +591,10 @@ impl<D: DataSource> TestRunner<D> {
     fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
         if let Some(n) = self.snapshot.tree().node(view) {
             match exact_kernel_style::control::control_kind(n.node_type, n.props) {
-                Some(exact_kernel_style::ControlKind::Range) => {
+                Some(
+                    exact_kernel_style::ControlKind::Range
+                    | exact_kernel_style::ControlKind::Stepper,
+                ) => {
                     let range = exact_kernel_style::Range::of(n.props);
                     let num = match &v {
                         ControlValue::Number(x) => *x,
@@ -636,6 +640,22 @@ impl<D: DataSource> TestRunner<D> {
         total.saturating_sub(bound)
     }
 
+    /// A checkbox refuses a payload of its own, so a checked state travels as an argument,
+    /// as the engine sends it for a native toggle.
+    fn dispatch_control(
+        &mut self,
+        view: ViewId,
+        kind: EventKind,
+        v: ControlValue,
+    ) -> Result<(), String> {
+        let node = self.snapshot.map_back(view);
+        let val = self.control_payload(view, v)?;
+        if matches!(val, Value::Bool(_)) && self.handler_extra_arity(view, kind) == 1 {
+            return self.engine.dispatch_node_event_args(node, kind, &[val]);
+        }
+        self.engine.dispatch_node_event(node, kind, Some(val))
+    }
+
     pub fn dispatch(&mut self, view: ViewId, event: TestEvent) -> Result<(), String> {
         let node = self.snapshot.map_back(view);
         let result = match event {
@@ -656,24 +676,8 @@ impl<D: DataSource> TestRunner<D> {
             TestEvent::Reachend => self
                 .engine
                 .dispatch_node_event(node, EventKind::Reachend, None),
-            TestEvent::Input(v) => match self.control_payload(view, v) {
-                Ok(val) => self
-                    .engine
-                    .dispatch_node_event(node, EventKind::Input, Some(val)),
-                Err(e) => Err(e),
-            },
-            TestEvent::Change(v) => match self.control_payload(view, v) {
-                Ok(val @ Value::Bool(_))
-                    if self.handler_extra_arity(view, EventKind::Change) == 1 =>
-                {
-                    self.engine
-                        .dispatch_node_event_args(node, EventKind::Change, &[val])
-                }
-                Ok(val) => self
-                    .engine
-                    .dispatch_node_event(node, EventKind::Change, Some(val)),
-                Err(e) => Err(e),
-            },
+            TestEvent::Input(v) => self.dispatch_control(view, EventKind::Input, v),
+            TestEvent::Change(v) => self.dispatch_control(view, EventKind::Change, v),
             TestEvent::Hover(over) => {
                 self.engine
                     .dispatch_node_event(node, EventKind::Hover, Some(Value::Bool(over)))

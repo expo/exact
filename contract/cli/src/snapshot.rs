@@ -2,18 +2,24 @@
 //! column; absence refuses a row before an archive can silently omit it.
 
 mod activities;
+mod drawn;
 mod entry;
 mod inline;
+mod live_updates;
 mod paragraphs;
 mod refresh;
+mod timeline;
 pub(crate) mod values;
+#[cfg(feature = "app-code-bake")]
+pub use crate::bake_app_code::bake_app_code_with_entries as bake_app_code;
 pub use refresh::{bake_app, bake_app_with_warnings, check_refreshes, entries, source_plan};
+pub(crate) use refresh::{merge_app_sources, names_value};
 
 /// Find the props slot by this name; a route URL may add a preceding router slot.
 pub const PROPS_SLOT: &str = "snapshot_props";
 /// Find an activity's typed state slot by this name.
 pub const STATE_SLOT: &str = "snapshot_state";
-pub use activities::{compile_activity, payload_bytes, shape_digest, state_schema};
+pub use activities::{compile_activity, payload_bytes, shape_digest, state_schema, PRESS};
 #[cfg(test)]
 mod activity_tests;
 #[cfg(all(test, unix))]
@@ -30,11 +36,14 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// holds the chosen values, initially the defaults, and the host replaces
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
-pub(crate) use entry::{admitted_source_plan, inspect_entries};
+pub use drawn::{compile_android, compile_drawn};
+pub(crate) use entry::{admitted_source_plan, compile_loaded_widgets, inspect_entries};
 pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
     Declaration, Entry,
 };
+pub use live_updates::{live_updates, PathPart, ShownActivity};
+pub use timeline::{row_lists, timelines, RowList, Timeline};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
@@ -102,7 +111,13 @@ fn expression(e: &Expr, file: &File, depth: usize, errors: &mut Vec<CompileError
     }
 }
 
-fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
+#[derive(Default)]
+struct Colours {
+    moving: Vec<String>,
+    fixed: HashSet<String>,
+}
+
+fn attrs(tag: &str, attrs: &[Attr], colours: &Colours, errors: &mut Vec<CompileError>) {
     for a in attrs {
         let fail = |id, edit: &str| refusal(id, format!("`{}` on `{tag}`: {edit}", a.name), a.span);
         if a.name == "hatch" {
@@ -116,7 +131,19 @@ fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
         };
         match target {
             Some(AttrTarget::Handler(_)) => errors.push(fail("snapshot-handler", "a snapshot handler cannot navigate or take input; make it a `link href=…` (button and toggle intents are stage 2)")),
-            Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => values::attribute(a, errors, false),
+            Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => {
+                let colour = a.name.ends_with("color") || matches!(a.name.as_str(), "background" | "background-image" | "border" | "box-shadow");
+                let follows = colours.moving.iter().find(|name| colour && {
+                    !values::choices(&a.value, &|value| {
+                        !matches!(value, Expr::Str(text, _) if crate::forma_uses::names(text, name))
+                    })
+                });
+                if let Some(name) = follows {
+                    errors.push(fail("snapshot-color", &format!("`{name}` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.")));
+                } else {
+                    values::attribute(a, errors, Some(&colours.fixed));
+                }
+            }
             Some(AttrTarget::Surface | AttrTarget::MediaMetadata | AttrTarget::DataTransfer) => errors.push(fail("snapshot-request", "render only supplied props; move this work into the refresh function and use an image")),
             Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p))
                 if !admits_prop(p) => {
@@ -128,6 +155,34 @@ fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
 }
 
 fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>> {
+    let mut colours = Colours::default();
+    for token in contract_lower::lint_folding(file)
+        .into_iter()
+        .flat_map(|folded| folded.tokens)
+    {
+        // A snapshot has the accent at the default.
+        if token.role.as_deref() == Some("AccentColor") {
+            continue;
+        }
+        if token
+            .values
+            .iter()
+            .filter_map(exact_forma::Value::color)
+            .any(|colour| colour.follows().next().is_some())
+        {
+            colours.moving.push(token.name);
+        } else if token.fixed
+            && token.names.is_empty()
+            && !token.values.is_empty()
+            && token.values.iter().all(|value| {
+                value.color().is_some_and(|colour| {
+                    !matches!(colour, exact_forma::Folded::Host(_)) && values::color(&colour.css())
+                })
+            })
+        {
+            colours.fixed.insert(token.name);
+        }
+    }
     let mut errors = Vec::new();
     for c in &file.components {
         for t in &c.tasks {
@@ -145,7 +200,7 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         if !c.mutations.is_empty() || !c.sequences.is_empty() || !c.persist.is_empty() {
             errors.push(refusal("snapshot-effect", "a snapshot render is read-only; move mutations, sequences and persisted writes into the refresh function", c.span));
         }
-        for b in c.states.iter().chain(&c.derives).chain(&c.provides) {
+        for b in c.bindings() {
             if b.name == PROPS_SLOT || b.name == STATE_SLOT || b.name == CONFIGURATION_SLOT {
                 errors.push(refusal(
                     "snapshot-props-name",
@@ -192,7 +247,7 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
                     };
                     errors.push(refusal(id, format!("`{tag}` has no snapshot drawing; replace it with boxes, text, an image or a link"), *span));
                 }
-                attrs(tag, a, &mut errors);
+                attrs(tag, a, &colours, &mut errors);
                 if tag == "image" {
                     if let Some(src) = a
                         .iter()
@@ -232,13 +287,13 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
             }
             Node::Let { value, .. } => expression(value, file, 0, &mut errors),
             Node::WithStyle { attrs: a, .. } => {
-                attrs("with style", a, &mut errors);
+                attrs("with style", a, &colours, &mut errors);
                 for attr in a {
                     expression(&attr.value, file, 0, &mut errors);
                 }
             }
             Node::Section { attrs: a, when, .. } => {
-                attrs("section", a, &mut errors);
+                attrs("section", a, &colours, &mut errors);
                 for attr in a {
                     expression(&attr.value, file, 0, &mut errors);
                 }
@@ -250,7 +305,12 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         });
     }
     for s in file.styles.iter().filter(|s| styles.contains(&s.name)) {
-        attrs(&format!("style {}", s.name), &s.attrs, &mut errors);
+        attrs(
+            &format!("style {}", s.name),
+            &s.attrs,
+            &colours,
+            &mut errors,
+        );
     }
     if errors.is_empty() {
         Ok(())

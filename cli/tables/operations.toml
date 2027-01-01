@@ -31,6 +31,7 @@
 #                 exists | integer), required, help; refused by id when
 #                 missing or malformed; an integer declares its inclusive
 #                 bounds as min and max, and a value outside them is refused
+#                 `many`: an optional string that may stand more than once
 #   side_effects  what it changes outside its output: writes-files, network,
 #                 spawns, device
 #   progress      none (one envelope at the end) | events
@@ -84,7 +85,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
+verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -117,7 +118,20 @@ verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
-help_bytes = 50779
+# +51 covers the app folder that `check`, `test` and `verify` take.
+# The LSP command adds 435 bytes for its help page and list entry (LLP 1209.009 D3).
+# +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
+# +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
+# +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
+# +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
+# +63 lists the remaining installable providers and host coverage on `module`.
+# +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
+# +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
+# +775 covers `keys renew`: its page, its three changes of keys and policy, and its line in
+# the list (LLP 1172.014 E5).
+# +372 covers the compiler limits on build and dev and the compile-budget refusal
+# on those commands and check. Their help grows by 378 bytes with 6 available (LLP 1243.002 D4).
+help_bytes = 54021
 
 [[flag]]
 name = "json"
@@ -147,7 +161,7 @@ verbs = ["setup", "update", "dev", "module", "migrate"]
 
 [[section]]
 title = "Check, format and fix"
-verbs = ["check", "fmt", "fix"]
+verbs = ["check", "fmt", "fix", "lsp"]
 
 [[section]]
 title = "Drive a session"
@@ -171,15 +185,14 @@ verbs = ["test", "verify"]
 
 [[section]]
 title = "Build and release"
-verbs = ["build", "cache", "release", "keys", "sign", "push", "symbolicate"]
+verbs = ["build", "swift", "cache", "release", "keys", "keys renew", "sign", "push", "symbolicate"]
 
 [[operation]]
 verb = "help"
 summary = "Print help for exact or for one verb."
 description = """
-Without a target, lists every verb with its summary, the hosts and the global
-flags. With a verb, prints its usage, hosts, target, flags, effects and
-refusals. `exact <verb> --help` is the same."""
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`."""
 handler = "crate::ops::help::run"
 hosts = []
 target = { name = "verb", required = false, help = "The verb to describe." }
@@ -230,10 +243,9 @@ output = '''
 verb = "ops"
 summary = "Print the operation table and each operation's schemas."
 description = """
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read."""
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`."""
 handler = "crate::ops::operations::run"
 hosts = []
 target = { name = "verb", required = false, help = "Print only this verb's row." }
@@ -275,10 +287,11 @@ output = '''
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "required", "help"],
+                "required": ["name", "required", "many", "help"],
                 "properties": {
                   "name": { "type": "string" },
                   "required": { "type": "boolean" },
+                  "many": { "type": "boolean" },
                   "help": { "type": "string" }
                 }
               }
@@ -322,15 +335,14 @@ output = '''
 
 [[operation]]
 verb = "explain"
-summary = "Explain a diagnostic id, with a failing and a repaired example."
+summary = "List diagnostic ids or explain one."
 description = """
-Without a target, lists every diagnostic id with its class and title. With an
-id, prints its rule, the failing input of its fixture, the record that input
-produces and, when the record has a machine-applicable fix, the repaired
-input."""
+With no id, list all ids. For a compiler id, show its reference entry
+with an example or messages when available. Other ids show the rule,
+failing input, report and any automatic repair."""
 handler = "crate::ops::explain::run"
 hosts = []
-target = { name = "id", required = false, help = "A diagnostic id, such as cli.unknown-verb." }
+target = { name = "id", required = false, help = "For example, cli.unknown-verb or type-unknown-name." }
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -346,7 +358,11 @@ output = '''
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "layer", "class", "severity", "title"],
+        "required": ["id", "layer", "class", "title"],
+        "anyOf": [
+          { "required": ["severity"] },
+          { "properties": { "layer": { "const": "contract" } }, "required": ["doc"] }
+        ],
         "properties": {
           "id": { "type": "string" },
           "layer": { "type": "string" },
@@ -356,7 +372,11 @@ output = '''
           "rule": { "type": "string" },
           "failing": { "$ref": "#/$defs/files" },
           "record": { "$ref": "#/$defs/record" },
-          "repaired": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/files" }] }
+          "repaired": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/files" }] },
+          "example": { "$ref": "#/$defs/files" },
+          "note": { "type": "string" },
+          "messages": { "type": "array", "items": { "type": "string" } },
+          "doc": { "type": "string" }
         }
       }
     }
@@ -593,16 +613,22 @@ output = '''
 
 [[operation]]
 verb = "open"
-summary = "Open a URL in the app's session, starting the session if none runs."
+summary = "Open a URL. Start a session if needed."
 description = """
-Opens this directory's app.contract at the URL. Later opens navigate.
-Web starts from the development publication. The session starts its
-hostless engine when an operation first needs it."""
+Web opens the development publication. The engine starts on demand.
+Later opens keep the clock.
+Live checkpoints read "live". Switch clocks with exact close ios."""
 handler = "exact_session::cli::open"
-flags = [{ name = "handle", help = "Return a session handle immediately; wait for its verdict with exact wait." }]
+flags = [
+  { name = "handle", help = "Read the handle with exact wait." },
+  { name = "live", help = "Use device time on iOS Simulator. Disables clock, edits and replay." },
+]
+args = [
+    { name = "target", type = "string", required = false, omit_if_absent = true, help = "Without a host, run as ios, macos, tvos, android, web, linux or windows." },
+]
 hosts = ["web", "ios"]
 engine = true
-target = { name = "url", required = true, help = "A URL the app's routes declare, such as /notes/2." }
+target = { name = "url", required = true, help = "App URL, e.g. /notes/2." }
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
@@ -616,7 +642,7 @@ output = '''
   "anyOf": [{"required":["checkpoint","url","released","cancelled"]},{"required":["handle"]}],
   "properties": {
     "handle": { "type": "object" },
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." }
@@ -641,14 +667,13 @@ output = '''
 
 [[operation]]
 verb = "press"
-summary = "Press the node with a test id, as one turn."
-description = """
-Presses the first node carrying the test id, and reports what its turn
-released and cancelled."""
-handler = "exact_session::cli::press"
-hosts = ["web", "ios"]
+summary = "Press by test id."
+description = "Actions keep focus. macOS refuses --action."
+handler = "crate::ops::press"
+hosts = ["web", "ios", "android", "macos"]
 engine = true
-target = { name = "test-id", required = true, help = "The node's test id." }
+target = { name = "test-id", required = true, help = "The first match." }
+args = [{ name = "action", type = "string", required = false, help = "The name a screen reader speaks." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -659,9 +684,10 @@ output = '''
   "type": "object",
   "description": "Every turn the input caused was accepted: the work those turns released and the tickets they cancelled.",
   "additionalProperties": false,
-  "required": ["checkpoint", "url", "released", "cancelled"],
+  "anyOf": [{"required":["checkpoint","url","released","cancelled"]},{"required":["package","through"]}],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "package": { "type": "string", "description": "On Android, the app that took the press. It has no session, so the other fields are left out." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -691,10 +717,10 @@ summary = "Set a field's text, as one turn."
 description = """
 Gives the field with the test id its whole new text, as typing it would."""
 handler = "exact_session::cli::type_text"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "test-id", required = true, help = "The field's test id." }
-args = [{ name = "text", type = "string", required = true, help = "The field's new text." }]
+args = [{ name = "text", type = "string", required = true, positional = true, help = "The field's new text." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -707,7 +733,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -751,7 +777,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -778,9 +804,9 @@ output = '''
 [[operation]]
 verb = "show"
 summary = "Read screen or node text."
-description = """Without a test id, read the screen. With one, read its subtree's texts and field values in tree order. Also print the selection when one has been made."""
+description = """Read text and field values in tree order across the screen or under a test id. Include any selection."""
 handler = "exact_session::cli::show"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
 side_effects = []
@@ -794,7 +820,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "target", "texts"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "target": { "type": "string" },
     "texts": { "type": "array", "items": { "type": "string" } },
     "selection": { "type": "object" }
@@ -856,10 +882,10 @@ output = '{"type":"object","additionalProperties":false,"required":["checkpoint"
 verb = "requests"
 summary = "List the work the app released that is not yet answered."
 description = """
-Each request the session holds for an answer, by ticket. Nothing goes to a
-network; `exact answer` gives each its reply. Then each app call, settled or not."""
+Each request the session holds, by ticket; one from app.ts has its call's. None
+is sent: `exact answer` replies to each. Then each app call, settled or not."""
 handler = "exact_session::cli::requests"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 side_effects = []
 progress = "none"
@@ -872,7 +898,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "outstanding", "calls"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "outstanding": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "calls": { "type": "array", "items": { "$ref": "#/$defs/app_call" } }
   },
@@ -933,7 +959,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -970,13 +996,13 @@ output = '''
 verb = "wait"
 summary = "Wait for a condition or handle."
 description = """
-Check after each turn. A miss gives the last value or the running stage
-and elapsed time. Handles return open results or verify receipts."""
+Check after each turn and poll on live iOS. A miss gives the last value
+or stage and elapsed time. Handles return open results or verify receipts."""
 handler = "crate::ops::verify::wait"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = false, help = "Handle, test id, or revision." }
-flags = [{ name = "presented", help = "Wait for presentation (default: latest revision)." }]
+flags = [{ name = "presented", help = "Wait for presentation (default latest revision)." }]
 args = [
   { name = "state", type = "string", required = false, help = "Boolean Contract expression." },
   { name = "shows", type = "string", required = false, help = "A text the node shows." },
@@ -1154,15 +1180,16 @@ output = '''
 
 [[operation]]
 verb = "inspect"
-summary = "Print where a node was declared and the tokens its style read."
+summary = "Inspect a node's source, styles and layout."
 description = """
-The declaring component, its inlined calls from inner to outer, the use site
-of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
-presented value and origin. Omit the target to inspect the held selection."""
+Show the declaring component, inlined calls (inner first), shared use site,
+style tokens, and the value and origin of text_color and row_gap.
+Use the held selection or give an id (required on iOS and macOS)."""
 handler = "exact_session::cli::inspect"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
+flags = [{ name = "text-lines", help = "Add subtree boxes and line advances in CSS px (web)." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1184,6 +1211,100 @@ output = '''
     "styles"
   ],
   "properties": {
+    "presentation": {
+      "type": "object", "additionalProperties": false,
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
+      "required": ["layout", "presenter", "reason"],
+      "properties": {
+        "layout": {"enum": ["value-row", "navigation-bar", "inset-grouped compact", "grouped compact", "plain readable", "custom"]},
+        "presenter": {"type": "string"},
+        "reason": {"type": "string"},
+        "labels": {"type": "integer"},
+        "accessibility_size": {"type": "boolean"},
+        "disclosure": {"enum": ["automatic", "authored", "none"]},
+        "incompatible": {
+          "type": "object", "additionalProperties": false,
+          "required": ["child", "file", "line", "col"],
+          "properties": {
+            "child": {"type": "string"}, "file": {"type": "string"},
+            "line": {"type": "integer"}, "col": {"type": "integer"}
+          }
+        }
+      }
+    },
+    "geometry": {
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": {"enum": ["pending", "unsupported"]},
+            "reason": {"type": "string"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "presented", "nodes"],
+          "properties": {
+            "status": {"const": "ready"},
+            "presented": {"type": "integer"},
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["node", "test_id"],
+                "properties": {
+                  "node": {"type": "integer", "description": "Mounted node number in this presentation."},
+                  "test_id": {"type": ["string", "null"]},
+                  "box": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["left", "top", "right", "bottom"],
+                    "properties": {
+                      "left": {"type": "number"}, "top": {"type": "number"},
+                      "right": {"type": "number"}, "bottom": {"type": "number"}
+                    }
+                  },
+                  "text": {
+                    "description": "Direct text only. Advances include preserved spaces and exclude ink overhangs. Equal edges mark a blank line.",
+                    "oneOf": [
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind", "lines"],
+                        "properties": {
+                          "kind": {"const": "advance"},
+                          "lines": {
+                            "type": "array",
+                            "items": {
+                              "type": "object", "additionalProperties": false,
+                              "required": ["left", "right", "baseline", "ascent", "descent"],
+                              "properties": {
+                                "left": {"type": "number"}, "right": {"type": "number"},
+                                "baseline": {"type": "number", "description": "Alphabetic baseline y."},
+                                "ascent": {"type": "number"}, "descent": {"type": "number"}
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind"], "properties": {"kind": {"const": "protected"}}
+                      },
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind", "reason"],
+                        "properties": {"kind": {"const": "unsupported"}, "reason": {"type": "string"}}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "component": {"type": "string", "description": "The component that declares the node."},
     "chain": {
       "type": "array",
@@ -1318,7 +1439,7 @@ output = '''
     },
     "checkpoint": {
       "type": "string",
-      "description": "`<turns>.<digest>`: what `exact reopen` takes."
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host."
     },
     "target": {
       "type": "string"
@@ -1491,7 +1612,7 @@ session then continues from there."""
 handler = "exact_session::cli::reopen"
 hosts = ["web", "ios"]
 engine = true
-target = { name = "checkpoint", required = true, help = "A checkpoint id, from any session verb's result." }
+target = { name = "checkpoint", required = true, help = "A replayable checkpoint id." }
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1530,7 +1651,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "target", "property", "value"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "target": { "type": "string" },
     "property": { "type": "string" },
     "value": { "type": "string" },
@@ -1544,19 +1665,19 @@ output = '''
 verb = "close"
 summary = "End the session, or close one of its hosts."
 description = """
-With no host, closes every host, each releasing what it holds, and ends the
-session, removing its socket and directory. With a host, closes it alone; the
-next verb aimed at it launches it fresh. An app with an origin collection waits
-up to 10 s for its writer to answer the edits it took. Each edit not saved as
-the session ends is a finding: refused by the writer, not confirmed by it, or
-unanswered, which the writer may still have saved as it stopped."""
+Shared apps stay open (i or m to reconnect). Other hosts restart on use.
+Omit the host to close all and remove the
+session socket and directory. Origin collections wait up to 10 s for writes.
+Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
+edit may still have been saved."""
 handler = "exact_session::cli::close"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
+target = { name = "device", required = false, help = "One device, such as ios#2." }
 side_effects = ["writes-files", "device"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.refused"]
+refusals = ["session.conflicting-arguments", "session.no-app", "session.not-running", "session.refused"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stood at, the hosts that closed when another did not, and the edits it did not save.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" }, "closed": { "type": "array", "items": { "type": "string" } }, "session": { "enum": ["closed", "running"] }, "unsaved": { "type": "integer", "minimum": 0 } } }'
 output = '''
 {
@@ -1573,28 +1694,64 @@ output = '''
 
 [[operation]]
 verb = "record"
-summary = "Print what turns did, from the session's record."
+summary = "Read turns or record live iOS frames."
 description = """
-The last turn, the turn a checkpoint ends at, or with `--since` each turn
-after it (or every turn): input, handler, writes, requests, commit, URL and
-revisions. Moves no checkpoint."""
+Read the last turn or a checkpoint's turn. After open ios / --live, use
+record ios <span> --frames start, then --frames stop --json. A gap over
+1.5 times the display link budget is late. scroll_late_share covers only
+drag and deceleration intervals."""
 handler = "exact_session::cli::turns_recorded"
-hosts = []
+hosts = ["ios"]
 engine = true
-target = { name = "checkpoint", required = false, help = "The checkpoint whose turn to print." }
-flags = [{ name = "since", help = "Print every turn after the checkpoint." }]
+target = { name = "checkpoint-or-span", required = false, help = "Checkpoint or span name." }
+flags = [{ name = "since", help = "Print turns after the checkpoint." }]
+args = [
+  { name = "frames", type = "string", required = false, help = "start or stop on live iOS." },
+  { name = "scroll", type = "string", required = false, help = "Scroll test id to track from start." },
+]
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.unknown-checkpoint"]
+refusals = ["session.no-app", "session.not-running", "session.unknown-checkpoint", "session.conflicting-arguments", "session.refused", "session.no-target"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["checkpoint", "session", "text", "turns"],
+  "anyOf": [
+    {"required": ["checkpoint", "session", "text", "turns"]},
+    {"required": ["checkpoint", "span", "recording"], "properties": {"recording": {"const": true}}},
+    {"required": ["checkpoint", "span", "duration_ms", "observer_ms", "worst_ms", "late_share", "scroll", "scroll_frames", "scroll_worst_ms", "scroll_late_share", "frames"]}
+  ],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "A replay checkpoint or live." },
+    "span": {"type":"string"},
+    "recording": {"type":"boolean"},
+    "duration_ms": {"type":"number"},
+    "observer_ms": {"type":"number"},
+    "worst_ms": {"type":"number"},
+    "late_share": {"type":"number","minimum":0,"maximum":1},
+    "scroll": {"type":["string","null"]},
+    "scroll_frames": {"type":"integer"},
+    "scroll_worst_ms": {"type":["number","null"]},
+    "scroll_late_share": {"type":["number","null"]},
+    "frames": {
+      "type":"array",
+      "items": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["timestamp_ms","target_ms","duration_ms","hitch_ms","offset","dragging","decelerating"],
+        "properties": {
+          "timestamp_ms":{"type":"number"},
+          "target_ms":{"type":"number"},
+          "duration_ms":{"type":"number"},
+          "hitch_ms":{"type":"number"},
+          "offset":{"type":["number","null"]},
+          "dragging":{"type":"boolean"},
+          "decelerating":{"type":"boolean"}
+        }
+      }
+    },
     "session": { "type": "string", "description": "The session's name, which qualifies its tickets." },
     "text": { "type": "string", "description": "The turns as lines, as printed." },
     "turns": { "type": "array", "items": { "type": "object", "description": "One turn: input, handler, writes, issued, cancelled, completed, commit, url, revisions." } }
@@ -1605,11 +1762,11 @@ output = '''
 [[operation]]
 verb = "why"
 summary = "Explain a request, state, node, style or build target from its record."
-description = """Read the causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, source ranges and step reuse. `macos/publication` explains the last dev host build. `./output` or an absolute path reads a standalone receipt. Reads leave publications and checkpoints unchanged."""
+description = """Read a causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, ranges and step reuse. `macos/publication` explains the last dev host build. `<host>/platform` lists undecided platform conditions. `./output` or an absolute path reads a receipt. Reads change no publication or checkpoint."""
 handler = "crate::build_why::why"
 hosts = ["web", "ios"]
 engine = true
-target = { name = "subject", required = true, help = "A ticket, state path, test id, `node <n>`, `<host>/publication` or `./output`." }
+target = { name = "subject", required = true, help = "A ticket, state path, test id, `node <n>`, `<host>/publication`, `<host>/platform` or `./output`." }
 args = [{name="property",type="string",required=false,positional=true,help="A style property to explain on this node."}]
 side_effects = []
 progress = "none"
@@ -1622,13 +1779,13 @@ output = '''
   "additionalProperties": false,
   "required": ["subject", "text", "why"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "session": { "type": "string" },
     "subject": { "type": "string" },
     "text": { "type": "string", "description": "The answer as lines, as printed." },
     "why": {
       "type": "object",
-      "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "description": "`request`, `state`, `node`, `absent`, `style`, `build` or `platform`, with its causal record.",
       "properties": {
         "absent": {
           "type": "object",
@@ -1663,14 +1820,18 @@ output = '''
 
 [[operation]]
 verb = "scroll"
-summary = "Scroll a container to an edge or by pixels."
-description = """Move the container and deliver its edge observations. Refuse a target that does not scroll. The checkpoint replays the movement."""
+summary = "Scroll a container."
+description = """Set the offset. With --drag-ms, XCTest drags opposite --by on live iOS."""
 handler = "exact_session::cli::scroll"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = true, help = "The scroll container test id." }
-args = [{ name = "to", type = "string", required = false, help = "start, end or px." }, { name = "by", type = "string", required = false, help = "Signed logical pixels." }]
-side_effects = []
+args = [
+  { name = "to", type = "string", required = false, help = "start, end or px." },
+  { name = "by", type = "string", required = false, help = "Signed logical pixels." },
+  { name = "drag-ms", type = "integer", min = 1, max = 10000, required = false, help = "Target drag duration." },
+]
+side_effects = ["device", "spawns", "writes-files"]
 progress = "none"
 cancellation = "instant"
 refusals = ["session.no-app", "session.not-running", "session.no-target", "session.conflicting-arguments", "session.refused"]
@@ -1684,7 +1845,7 @@ output = '''
   "properties": {
     "position": { "type": "object", "additionalProperties": false, "required": ["offset", "maximum"], "properties": { "offset": {"type":"number"}, "maximum": {"type":"number"} } },
     "now_ms": {"type":"number"},
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -1712,7 +1873,7 @@ output = '''
 [[operation]]
 verb = "clock"
 summary = "Advance the session clock."
-description = """Advance virtual time by +<ms>, firing deadlines in order, or settle to the next deadline. iOS moves its development clock."""
+description = """Advance by +<ms> or settle to the next deadline. Web also keeps real time. Not with ios --live."""
 handler = "exact_session::cli::clock"
 hosts = ["web", "ios"]
 engine = true
@@ -1940,22 +2101,39 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals."
-handler = "crate::ops::verify::test"
-target = { name = "file", required = false, help = "Test file or standalone component file." }
-hosts = ["web"]
+description = """
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox."""
+handler = "crate::ops::test"
+target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
+hosts = ["web", "ios", "windows"]
 without_host = "runs hostless"
+args = [
+    { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Hostless. Repeat for ios, macos, tvos, android, web, linux or windows." },
+]
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["check.finding", "session.no-app", "session.refused", "verify.false", "verify.incomplete"]
 output = """
 {"type":"object","required":["tests"],"additionalProperties":false,"properties":{
   "tests":{"type":"array","items":{"type":"object","additionalProperties":false,
-    "required":["name","failures","injected","carrier_asks","inputs","checkpoint"],
-    "properties":{"name":{"type":"string"},"failures":{"type":"array","items":{"type":"string"}},
+    "required":["file","name","failures","injected","carrier_asks","inputs","checkpoint"],
+    "properties":{"file":{"type":"string"},"name":{"type":"string"},"failures":{"type":"array","items":{"type":"string"}},
+      "platform":{"type":"string","description":"The platform that --target names."},
       "unknown":{"type":"string","description":"Why the test could not run."},
+      "skipped":{"type":"array","description":"Each step left out by an on block, with the platforms of the block.",
+        "items":{"type":"object","additionalProperties":false,"required":["line","on"],
+          "properties":{"line":{"type":"integer"},"on":{"type":"array","items":{"type":"string"}}}}},
       "injected":{"type":"array","items":{"type":"object"}},"carrier_asks":{"type":"integer"},
+      "canvases":{"type":"array","description":"The Rust canvases of a Windows test, each with the adapter that drew it.",
+        "items":{"type":"object","additionalProperties":false,"required":["name"],
+          "properties":{"name":{"type":"string"},"adapter":{"type":"string"},
+            "failed":{"type":"object","additionalProperties":false,"required":["step","reason","message"],
+              "properties":{"step":{"type":"string"},"reason":{"type":"string"},"message":{"type":"string"}}}}}},
+      "stderr":{"type":"string","description":"The file with the app's last errors, after a Windows test that did not pass."},
+      "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
+        "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
   }}
 }}"""
@@ -1964,25 +2142,27 @@ output = """
 verb = "verify"
 summary = "Check hostless app facts and print a receipt."
 description = """
-Walks check errors, controls, reachability, URLs and reply order.
+Stops this app's previous walk and waits for a verdict.
+Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
-with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle."""
+with `times == N` or `has header "name"`. Failures replay in fresh sessions."""
 handler = "crate::ops::verify::verify"
+target = { name = "folder", required = false, help = "App folder (default .)." }
 flags = [
-    { name = "handle", help = "Return the walk's handle immediately; take its receipt with exact wait." },
+    { name = "handle", help = "Return a handle now. Get the verdict with exact wait." },
 ]
 hosts = []
 args = [
-    { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Inputs after an open, at most (default 6)." },
-    { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "States visited, at most (default 400)." },
-    { name = "merge", type = "string", required = false, help = "State merge: key (default), exact-state, or path." },
+    { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Max inputs after open (default 6)." },
+    { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "Max states (default 400)." },
+    { name = "merge", type = "string", required = false, help = "key (default), exact-state or path." },
+    { name = "target", type = "string", required = false, omit_if_absent = true, help = "Run as ios, macos, tvos, android, web, linux or windows." },
 ]
 side_effects = ["writes-files", "spawns"]
-progress = "none"
+progress = "events"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["check.finding", "session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output_defs = "verification"
 output = '''
@@ -2012,10 +2192,11 @@ verification = '''
       "required": ["app", "scope", "execution", "coverage", "verdict", "world", "claims"],
       "properties": {
         "app": { "type": "string" },
+        "platform": { "type": "string", "description": "The platform that --target names." },
         "scope": { "enum": ["hostless"] },
         "execution": { "enum": ["zero-defects", "failed"], "description": "Whether any claim was falsified." },
-        "coverage": { "enum": ["complete", "incomplete"], "description": "Whether every in-scope claim has evidence." },
-        "verdict": { "type": "string", "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts." },
+        "coverage": { "enum": ["complete", "incomplete"], "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`." },
+        "verdict": { "type": "string", "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome." },
         "world": { "type": "array", "items": { "type": "string" } },
         "claims": { "type": "array", "items": { "$ref": "#/$defs/claim" } },
         "properties": { "type": "array", "items": { "$ref": "#/$defs/property" } }
@@ -2044,11 +2225,11 @@ verification = '''
       "type": "object", "additionalProperties": false,
       "required": ["fact", "verdict", "detail", "assumes"],
       "properties": {
-        "fact": { "type": "string", "description": "The authored test name." },
-        "verdict": { "enum": ["held", "false", "unknown"] },
+        "fact": { "type": "string", "description": "The authored test name, or the name of a check such as `native-calls`." },
+        "verdict": { "enum": ["held", "false", "unknown", "not-proven"] },
         "evidence": { "$ref": "#/$defs/evidence" },
         "counterexample": { "$ref": "#/$defs/counterexample" },
-        "obligation": { "type": "string" }, "detail": { "type": "string" },
+        "obligation": { "type": "string" }, "reason": { "type": "string" }, "detail": { "type": "string" },
         "assumes": { "type": "array", "items": { "type": "string" } }
       }
     },
@@ -2058,10 +2239,11 @@ verification = '''
       "required": ["fact", "verdict", "detail", "assumes"],
       "properties": {
         "fact": { "enum": ["no-runtime-error", "termination", "urls", "reachability", "controls", "requests", "single-results"] },
-        "verdict": { "enum": ["held", "false", "unknown"] },
+        "verdict": { "enum": ["held", "false", "unknown", "not-proven"] },
         "evidence": { "$ref": "#/$defs/evidence" },
         "counterexample": { "$ref": "#/$defs/counterexample" },
         "obligation": { "type": "string", "description": "What would decide an unknown fact." },
+        "reason": { "type": "string", "description": "Why the analysis cannot prove the fact, which no edit of the app can change." },
         "detail": { "type": "string" },
         "assumes": { "type": "array", "items": { "type": "string" } }
       }
@@ -2080,7 +2262,7 @@ handler = "crate::ops::update::run"
 hosts = []
 flags = [
     { name = "check", help = "Report the qualified pin without changing app.json." },
-    { name = "releases", help = "Verify and list qualified releases from the signed release catalog (read-only; requires --check)." },
+    { name = "releases", help = "With --check, verify and list the releases of the signed catalog." },
     { name = "all-pages", help = "Walk hash-chained catalog history pages back to sequence 1 (requires --releases)." },
 ]
 args = [
@@ -2161,40 +2343,50 @@ output = '''
 
 [[operation]]
 verb = "dev"
-summary = "Preview the app with live reload and platform shortcuts."
+summary = "Reload on save."
 description = """
-Watches the app in the current directory and reloads it on edits. The web
-preview uses loopback HTTP by default. In a terminal, press w for web, i
-for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
-l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux restarts the native window on valid edits and keeps
-development data separate."""
+w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
+Linux/Windows relaunch.
+Sharing iOS and Mac? Name one."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios", "macos", "linux"]
-without_host = "serves the app interactively"
+hosts = ["web", "ios", "macos", "android", "linux", "windows"]
+without_host = "serves web"
 flags = [
-  { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
-  { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
-  { name = "once", help = "Build, resolve the simulator for iOS, and exit." },
-  { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
+  { name = "pick", help = "Pick Simulator." },
+  { name = "phone", help = "iPhone over LAN." },
+  { name = "no-interactive", help = "No keys or picker." },
+  { name = "once", help = "Build only." },
+  { name = "agent-input", help = "Apple input." },
+  { name = "lan", help = "Share web on trusted LAN." },
+  { name = "release", help = "Web release build." },
 ]
 args = [
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864." },
-  { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
+  { name = "costs", type = "string", required = false, omit_if_absent = true, help = "Component costs (JSONL)." },
+  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port (0 auto)." },
+  { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Mac provider folder." },
+  { name = "preview", type = "string", required = false, help = "Mac or Simulator." },
+  { name = "sim", type = "string", required = false, help = "Simulator UDID or name." },
+  { name = "device", type = "string", required = false, omit_if_absent = true, help = "iPhone UDID." },
+  { name = "sign-identity", type = "string", required = false, omit_if_absent = true, help = "Signing fingerprint." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, omit_if_absent = true, help = "App profile." },
+  { name = "bundle-id", type = "string", required = false, omit_if_absent = true, help = "iOS app ID." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused"]
+refusals = ["compile-budget", "dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
-    "url": { "type": ["string", "null"], "description": "Loopback URL served by `exact dev`, or null under `--once`." },
-    "host": { "enum": ["web", "ios", "macos", "linux", null], "description": "Requested immediate launch host, or null." },
-    "product_path": { "type": ["string", "null"], "description": "Movable Linux executable under --once." },
+    "url": { "type": ["string", "null"], "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`." },
+    "host": { "enum": ["web", "ios", "macos", "android", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
+    "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
     "simulator": {
       "anyOf": [
@@ -2235,7 +2427,7 @@ flags = [
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
-refusals = ["fmt.unformatted"]
+refusals = ["fmt.unformatted", "fix.io-failed"]
 output = '''
 {
   "type": "object",
@@ -2250,33 +2442,46 @@ output = '''
 '''
 
 [[operation]]
+verb = "lsp"
+summary = "Serve Contract editors over standard input and output."
+description = "Speaks the Language Server Protocol. Use --json for capabilities."
+handler = "crate::ops::lsp::run"
+hosts = []
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '{"type":"object","required":["capabilities"],"properties":{"capabilities":{"type":"object"}}}'
+
+[[operation]]
 verb = "check"
-summary = "Check Contract files and host admission or emit editor grammars."
+summary = "Check Contract and hosts."
 description = """
-Checks the entry and imports. Omit the host to check configured hosts and
-add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
+Preview with --strict. Check buffers with --stdin --stdin-as."""
 handler = "crate::ops::check::run"
-hosts = ["web", "ios", "macos", "android", "linux"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows", "tvos"]
 without_host = "checks Contract and configured hosts"
-target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
+target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
-  { name = "release", help = "Check dataActor release eligibility." },
-  { name = "unsigned", help = "Check an unsigned device build." },
-  { name = "stdin", help = "Read Contract from stdin." },
-  { name = "overlays-stdin", help = "Read web editor buffers as JSON from stdin." },
+  { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },
+  { name = "unsigned", help = "Unsigned device build." },
+  { name = "stdin", help = "Contract on stdin." },
+  { name = "overlays-stdin", help = "Web buffers as JSON on stdin." },
   { name = "grammar-textmate", help = "Emit TextMate grammar JSON." },
   { name = "grammar-treesitter", help = "Emit Tree-sitter grammar.js." },
 ]
 args = [
+  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
   { name = "sdk", type = "string", required = false, help = "iOS SDK for dataActor." },
   { name = "profile", type = "string", required = false, help = "Distribution profile for dataActor." },
-  { name = "host-pack", type = "string", required = false, help = "Host pack for dataActor." },
+  { name = "host-pack", type = "string", required = false, help = "Required host pack." },
+  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Web threads, up to 8 with the caller." },
   { name = "stdin-as", type = "string", required = false, help = "Virtual path for relative imports." },
 ]
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding", "check.warning"]
+refusals = ["compile-budget", "check.finding", "check.warning"]
 output = '''
 {
   "type": "object",
@@ -2287,7 +2492,21 @@ output = '''
     "ok": { "type": "boolean" },
     "errors": { "type": "integer", "minimum": 0 },
     "holes": { "type": "array" },
-    "grammar": {}
+    "grammar": {},
+    "bundle_requirements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["grants", "entitlements", "info_plist"],
+        "properties": {
+          "grants": { "type": "array", "items": { "type": "string" } },
+          "entitlements": { "type": "object" },
+          "info_plist": { "type": "object" }
+        }
+      }
+    },
+    "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+    "highlights": { "type": "string", "description": "Tree-sitter highlights.scm." }
   }
 }
 '''
@@ -2296,7 +2515,7 @@ output = '''
 verb = "setup"
 summary = "Check host prerequisites."
 description = """
-Checks SDKs and installed hosts, including Linux presenters. Signing is unprobed."""
+Checks SDKs and installed hosts, including Linux and Windows presenters. Signing is unprobed."""
 handler = "crate::ops::release::setup"
 hosts = []
 flags = [{ name = "check", help = "Verify readiness without installing packs." }]
@@ -2363,46 +2582,89 @@ output = '''
 '''
 
 [[operation]]
-verb = "build"
-summary = "Build Web, Mac or Linux, stamp iOS, or export mobile packages."
+verb = "swift"
+summary = "Select Swift inputs for an app-owned session."
 description = """
-For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan checks offline without signing and exits zero even if blocked.
-Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
-with --version. Xcode links Swift modules. For IPA or APK use --profile app-drop."""
+From the app root, use --json for sources, defines and Rust flags.
+Decode each base64 resource to its path in the bundle.
+With no app.ts or app.ibc, answer app-source calls."""
+handler = "crate::ops::release::swift"
+hosts = ["ios", "macos"]
+args = [
+  { name = "out", type = "string", required = true, help = "New output directory." },
+  { name = "sdk", type = "string", required = false, help = "iOS SDK directory." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = ["check.finding"]
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sources", "defines", "rustflags", "resources"],
+  "properties": {
+    "sources": { "type": "array", "items": { "type": "string" } },
+    "defines": { "type": "array", "items": { "type": "string" } },
+    "resources": { "type": "object", "additionalProperties": { "type": "string" } },
+    "rustflags": { "type": "array", "items": { "type": "string" } }
+  }
+}
+'''
+
+[[operation]]
+verb = "build"
+summary = "Build an app."
+description = """
+Stores need --release, --store-input, --expect and a fresh --out.
+Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
+Share IPA/APK with --profile app-drop."""
 handler = "crate::ops::release::build"
-hosts = ["web", "ios", "android", "macos", "windows", "linux"]
+hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Package a release." },
-  { name = "plan", help = "List host and blockers offline." },
+  { name = "request-server", help = "Write a private request renderer beside the web release." },
+  { name = "release", help = "Release." },
+  { name = "plan", help = "Report blockers." },
   { name = "unsigned", help = "Unsigned .app." },
-  { name = "link-resources", help = "Relink Android --host-pack labels and images on Windows." },
-  { name = "allow-unpinned-host-pack", help = "Allow another iOS host commit. ABI and digest checks still apply." },
-  { name = "export-host-pack", help = "Save this macOS Core archive and manifest in MacHostPack." },
-  { name = "dmg", help = "Package a macOS release as a UDZO image." },
+  { name = "link-resources", help = "Relink Android pack resources on Windows." },
+  { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
+  { name = "export-host-pack", help = "Mac Core and manifest." },
+  { name = "dmg", help = "Mac release image." },
 ]
 args = [
-  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
-  { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
+  { name = "public-source", type = "string", many = true, required = false, omit_if_absent = true, help = "Allow this app.ts read in --request-server. Repeat for each public source." },
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
+  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
+  { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
+  { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
+  { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
-  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
+  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default). tvOS simulator." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted iOS, macOS or Windows Android stage." },
-  { name = "bundle-id", type = "string", required = false, help = "Set CFBundleIdentifier." },
-  { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
-  { name = "build-number", type = "string", required = false, help = "Linux build number or CFBundleVersion." },
-  { name = "notary-profile", type = "string", required = false, help = "Notarize a direct macOS release with this Keychain profile and verify the stapled ticket." },
-  { name = "sign-identity", type = "string", required = false, help = "macOS release identity or iOS development certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development profile path for --sign-identity." },
-  { name = "device", type = "string", required = false, help = "Check the iPhone UDID against the profile." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted host pack." },
+  { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
+  { name = "version", type = "string", required = false, help = "Debian or CFBundleShortVersionString." },
+  { name = "build-number", type = "string", required = false, help = "Linux or CFBundleVersion." },
+  { name = "notary-key", type = "string", required = false, help = "Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY)." },
+  { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
+  { name = "notary-issuer", type = "string", required = false, help = "Issuer UUID (EXACT_NOTARY_ISSUER)." },
+  { name = "notary-profile", type = "string", required = false, help = "Keychain profile." },
+  { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
+  { name = "installer-identity", type = "string", required = false, help = "Mac App Store signer." },
+  { name = "extension-product", type = "string", required = false, many = true, omit_if_absent = true, help = "iOS bundleId=/path/Product.appex." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per provisioned bundle." },
+  { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
 progress = "events"
 cancellation = "per-file"
 refusals = [
+  "compile-budget",
   "build.release-requires-catalogue-link",
   "build.android-refused",
+  "build.module-error",
   "build.entitlements-conflict",
   "build.producer-unavailable",
   "build.signing-unavailable",
@@ -2418,6 +2680,10 @@ output = '''
   "required": ["target", "release", "profile", "build_mode", "permits_native_code_ota", "privacy_manifest", "symbol_archive"],
   "properties": {
     "target": { "type": "string" },
+    "request_server": {
+      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+    },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },
     "sdk": { "enum": ["device", "simulator", null] },
@@ -2426,12 +2692,25 @@ output = '''
     "permits_native_code_ota": { "type": "boolean" },
     "state": { "enum": ["blocked", "prepared", "exported"] },
     "store": { "type": "object" },
-    "signing": { "enum": ["local-test"] },
+    "signing": { "enum": ["local-test", "keystore"] },
     "format": { "enum": ["apk", "aab", "ipa"] },
     "blockers": { "type": "array", "items": { "type": "string" } },
     "distributable": { "type": ["boolean", "null"] },
     "stampable": { "type": ["boolean", "null"] },
     "module_link": { "type": "boolean" },
+    "bundle_requirements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["grants", "entitlements", "info_plist"],
+        "properties": {
+          "grants": { "type": "array", "items": { "type": "string" } },
+          "entitlements": { "type": "object" },
+          "info_plist": { "type": "object" }
+        }
+      }
+    },
+    "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },
     "host": { "type": ["object", "null"] },
@@ -2441,8 +2720,10 @@ output = '''
     "privacy_manifest": { "type": ["string", "null"] },
     "symbol_archive": { "type": ["string", "null"] },
     "dsym_archive": { "type": ["string", "null"] },
+    "compiler_work": { "type": ["string", "null"] },
     "dmg": { "type": ["string", "null"] },
     "dmg_bytes": { "type": ["integer", "null"] },
+    "pkg": { "type": "string" },
     "notarized": { "type": "boolean" },
     "macos_host_pack": { "type": ["string", "null"] },
     "hardened_runtime": { "type": ["boolean", "null"] },
@@ -2451,9 +2732,21 @@ output = '''
     "bundle": { "type": ["string", "null"] },
     "entitlements_path": { "type": ["string", "null"] },
     "cohort_path": { "type": ["string", "null"] },
+    "archive": { "type": "string" },
     "debian_package": { "type": ["string", "null"] },
     "product_path": { "type": ["string", "null"] },
     "build_record_path": { "type": ["string", "null"] },
+    "route_loading": { "type": "object" },
+    "largest_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "raw", "compressed"],
+      "properties": {
+        "file": { "type": "string" },
+        "raw": { "type": "integer" },
+        "compressed": { "type": "integer" }
+      }
+    },
     "steps": { "type": "array" }
   }
 }
@@ -2461,13 +2754,16 @@ output = '''
 
 [[operation]]
 verb = "keys"
-summary = "Create an offline trust root and release keys."
-description = "Keep the new directory private and outside the app. Copy only delivery.json into the build. Back up root.pk8 offline."
+summary = "Create root and release keys."
+description = "Ship only delivery.json. Keep root.pk8 offline."
 handler = "crate::ops::signing::keys"
+flags = [
+  { name = "signed-head", help = "Static hosting, up to 30 days (default 24h)." },
+]
 hosts = []
-target = { name = "config", required = true, help = "Bootstrap JSON without root_text or root_version." }
+target = { name = "config", required = true, help = "JSON without root_text or root_version." }
 args = [
-  { name = "out", type = "string", required = true, help = "New directory for unencrypted keys." },
+  { name = "out", type = "string", required = true, help = "New folder for unencrypted keys." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
@@ -2476,18 +2772,39 @@ refusals = ["sign.refused"]
 output = '''{"type":"object","required":["bootstrap"],"properties":{"bootstrap":{"type":"string"}},"additionalProperties":false}'''
 
 [[operation]]
+verb = "keys renew"
+summary = "Replace the root before it runs out."
+description = "Works offline. Installed apps follow with the next release."
+handler = "crate::ops::signing::renew"
+flags = [
+  { name = "new-root-key", help = "Replace the root key." },
+  { name = "new-release-keys", help = "Replace the release keys." },
+  { name = "signed-head", help = "Change to static hosting, up to 30 days." },
+]
+hosts = []
+target = { name = "delivery", required = true, help = "The app's delivery.json." }
+args = [
+  { name = "keys", type = "string", required = true, help = "Folder with the root key." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = ["sign.refused"]
+output = '''{"type":"object","required":["bootstrap","root_version","release_files","next_sequence"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}},"next_sequence":{"type":["integer","null"],"description":"The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release."}},"additionalProperties":false}'''
+
+[[operation]]
 verb = "sign"
-summary = "Sign an approved update manifest offline."
-description = "Verify the digest and the signed result, advance the sequence and write update.json beside the manifest. Use exact push to publish."
+summary = "Sign an update manifest offline."
+description = "Reserve the sequence. Write update.json beside the manifest."
 handler = "crate::ops::signing::sign"
 hosts = []
-target = { name = "manifest", required = true, help = "Unsigned manifest.json." }
+target = { name = "manifest", required = true, help = "manifest.json." }
 args = [
-  { name = "keys", type = "string", required = true, help = "Private release directory from exact keys." },
-  { name = "bootstrap", type = "path", required = true, help = "The build's delivery.json." },
-  { name = "sha256", type = "string", required = true, help = "Approved manifest SHA-256 in lowercase hex." },
-  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Sequence above the last signed release." },
-  { name = "commit", type = "string", required = true, help = "Source revision for this manifest." },
+  { name = "keys", type = "string", required = true, help = "Release keys folder." },
+  { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
+  { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next one." },
+  { name = "commit", type = "string", required = true, help = "Source revision." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
@@ -2499,48 +2816,81 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Check before signing. Mobile decoding stays pending."""
+Use --against to check an iOS plan and its capabilities or sign a Mac update."""
 handler = "crate::ops::release::push"
-hosts = []
+hosts = ["ios", "macos"]
+without_host = "uses app.json or prepared files"
 flags = [
-  { name = "check", help = "Compare a pair or signed set." },
-  { name = "publish", help = "Switch to a checked set." },
-  { name = "stage", help = "Verify and stage a signed candidate." },
+  { name = "check", help = "Check only." },
+  { name = "publish", help = "Publish a checked set." },
+  { name = "stage", help = "Stage a signed update." },
 ]
 args = [
+  { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
+  { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next." },
+  { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
-  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions for RECORD_SHA256:EXECUTABLE." },
-  { name = "fleet-sha256", type = "string", required = false, help = "Pin this digest and require all routes." },
-  { name = "profile", type = "string", required = false, help = "Policy check only." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Prepared iOS update. Use RECORD_SHA256:EXECUTABLE." },
+  { name = "fleet-sha256", type = "string", required = false, help = "Require the entire pinned fleet." },
+  { name = "profile", type = "string", required = false, help = "Policy check or direct for Mac." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
-  { name = "recovery", type = "path", required = false, help = "Prior state, modules or signed update.json." },
-  { name = "candidate", type = "path", required = false, help = "Next state, modules, manifest or signed update.json." },
-  { name = "expect", type = "string", required = false, help = "Comparison digest from --check." },
+  { name = "recovery", type = "path", required = false, help = "Prior state, modules or update.json." },
+  { name = "candidate", type = "path", required = false, help = "New state, modules, manifest or update.json." },
+  { name = "expect", type = "string", required = false, help = "Digest from --check." },
   { name = "out", type = "string", required = false, help = "Stage or local origin." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions"],"properties":{"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","refused"]}}}} }'
+refused = '''
+{
+  "type": "object", "required": ["ios_expressions", "ios_styles"],
+  "properties": {
+    "ios_admission": {"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},
+    "ios_kinds": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
+    "ios_expressions": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
+    "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
+    "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."}
+  }
+}
+'''
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
   "anyOf": [
+    {"required":["state","target","bootstrap_sha256","plan_decoding","ios_expressions","ios_styles","ios_kinds"]},
     {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
+    {"required":["state","target","manifest_sha256","manifest_bytes","bootstrap_provenance","plan_decoding","sequence"]},
     {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding"]}
   ],
   "properties": {
     "profile": {"type":"string"}, "admitted": {"type":"boolean"}, "published": {"enum":[false]}, "verdict": {"type":"string"},
     "state": { "enum": ["checked", "staged", "published", "unchanged"] },
+    "sequence":{"type":["integer","null"]},
     "changed":{"type":"integer"}, "excluded":{"type":"integer"}, "fleet_sha256":{"type":"string"},
     "target": { "type": "string" },
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },
     "plan_decoding": { "enum": ["pending", "passed"] },
+    "saved_states": { "enum": [
+      "checked", "not checked",
+      "shipped build",
+      "shipped build and newest release",
+      "shipped build; newest release not compared (plan cannot be read)",
+      "shipped build; newest release not compared (installed binary cannot run it)",
+      "shipped build not compared (plan cannot be read)",
+      "shipped build not compared (plan cannot be read) and newest release",
+      "shipped build not compared (plan cannot be read); newest release not compared (plan cannot be read)",
+      "shipped build not compared (plan cannot be read); newest release not compared (installed binary cannot run it)"
+    ] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
+    "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
+    "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."},
+    "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },
@@ -2625,7 +2975,7 @@ disallow-source-disclosure, cohort, reset-id, clear.
 in a terminal."""
 handler = "crate::ops::feedback::run"
 hosts = []
-target = { name = "action", required = false, help = "Feedback subcommand (defaults to `status`)." }
+target = { name = "action", required = false, help = "Feedback subcommand (default status)." }
 flags = [
   { name = "surface", help = "Attach compiler-emitted identifier-free Tier 2 structural summary." },
   { name = "include-surface", help = "With `always`, allow unattended Tier 2 structural summary." },
@@ -2674,27 +3024,37 @@ output = '''
 
 [[operation]]
 verb = "module"
-summary = "Create, install or inspect app-owned native modules."
+summary = "Manage modules."
 description = """
-`exact module new barcode` adds local/barcode to app.json and writes
-module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds an editable Apple provider for camera, contacts,
-reminders, scanner, speech or storage. Camera runs on web and storage
-runs on Android.
-`exact module inspect ios` lists public members and grants.
-Add --receipt candidate.json to export a candidate for push."""
+`new NAME` adds modules/NAME to app.json.
+`test NAME` runs modules/NAME/tests on Mac.
+`install NAME`
+Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
+iOS alarms, scenes, watch-pulse
+watchOS watch-workout
+iOS/Android face-tracking, gallery
+Web maps
+Windows global-shortcuts, screen-capture, screenshots
+Mac/Linux process
+Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
+Desktop login-item
+Apple/Android documents, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech, speech-synthesis
+Apple/web gamepad, reading-text
+`inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
-target = { name = "action", required = true, help = "Use new, install or inspect." }
+target = { name = "action", required = true, help = "new, install, test or inspect." }
 args = [
-  { name = "name", type = "string", required = true, help = "Module name for new or install, or ios, android, macos or web for inspect.", positional = true },
-  { name = "receipt", type = "string", required = false, help = "Write the candidate to a new file." },
-  { name = "app", type = "string", required = false, help = "The app directory." },
+  { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
+  { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
+  { name = "app", type = "string", required = false, help = "App directory." },
 ]
-side_effects = ["writes-files"]
+side_effects = ["writes-files", "spawns", "network"]
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding"]
+refusals = ["check.finding", "build.module-error", "session.refused"]
 output = '''
-{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
+{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"tests":{"type":"integer","minimum":1},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
 '''

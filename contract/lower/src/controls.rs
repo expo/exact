@@ -3,11 +3,50 @@
 //! `select` and `option`, and the bare words and derived rows a control
 //! carries.
 
+mod face;
+pub(crate) mod multiple;
+mod native_rows;
+mod text_axis;
+use face::{badges, sizing_titles_edit};
+pub(crate) use face::{face_counts, is_badge, shown};
+use multiple::{check_multiple, MULTIPLE_OWNER};
+pub(crate) use native_rows::{always_empty, literals, native_row};
+use native_rows::{button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
+
 use crate::tags::Tag;
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Expr, Span};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
+
+pub(crate) fn check_title_editor(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+    placement: &contract_syntax::Attr,
+) -> Result<(), LowerError> {
+    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
+    if tag == "input"
+        && parent == Some("header")
+        && matches!(value("type"), Some(Expr::Str(t, _)) if t == "text")
+        && matches!(placement.value, Expr::Str(..))
+        && value("value").is_some()
+        && value("change").is_some()
+        && value("aria-label")
+            .is_some_and(|label| !matches!(label, Expr::Str(s, _) if s.trim().is_empty()))
+    {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        r#"Use toolbarPlacement="title" on an input type="text" with value, change and a nonblank aria-label directly in a route header, or remove toolbarPlacement and put the input in the page."#,
+        placement.span,
+    )
+}
+
+pub(crate) fn labelable(tag: &str) -> bool {
+    matches!(tag, "input" | "textarea" | "select")
+}
 
 /// HTML's `input type` is ASCII-case-insensitive. Keep the prop every host
 /// reads in its canonical lowercase spelling as well as classifying it that
@@ -110,6 +149,21 @@ pub(crate) fn check_material_placement(
             );
         }
     }
+    if let Some(union) = attrs.iter().find(|a| a.name == "-exact-glass-union") {
+        let style = attrs.iter().find(|a| a.name == "buttonStyle");
+        let glass = style.and_then(|a| literals(&a.value)).is_some_and(|names| {
+            names
+                .iter()
+                .all(|name| matches!(*name, "glass" | "clear-glass"))
+        });
+        if tag != "button" || !glass {
+            return err(
+                "lower-glass-union",
+                "`-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle=\"glass\"` or `\"clear-glass\"`",
+                union.span,
+            );
+        }
+    }
     let Some(group) = attrs.iter().find(|a| a.name == "glassGroup") else {
         return Ok(());
     };
@@ -144,6 +198,7 @@ pub(crate) fn check_link_interactions(
     let (mut drag_first, mut drop_first, mut springload) = (None, None, None);
     for a in attrs {
         match a.name.as_str() {
+            "dataTransfer" if attrs.iter().any(|a| a.name == "reorderFor") => {}
             "draggable"
             | "dataTransfer"
             | "dragstart"
@@ -192,12 +247,21 @@ pub(crate) fn check_link_interactions(
             );
         }
         let accept = attrs.iter().find(|a| a.name == "dropAccept").unwrap();
-        if !matches!(&accept.value, Expr::Str(t, _) if t.strip_prefix("x-exact/").is_some_and(|s|
-            !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))))
-        {
+        let wrong = match &accept.value {
+            Expr::Str(list, _)
+                if count("dropReject") == 1
+                    && (list.contains(',') || !list.starts_with("x-exact/")) =>
+            {
+                Some("`dropReject` excludes items of one type of your app.".into())
+            }
+            Expr::Str(list, _) => (list.split(',').map(str::trim).find(|t| !drop_token(t)))
+                .map(|token| format!("`dropAccept` cannot name `{token}`.")),
+            _ => Some("Write `dropAccept` as a literal.".into()),
+        };
+        if let Some(wrong) = wrong {
             return err(
                 "lower-attr-value",
-                "use one literal local type such as x-exact/landmark",
+                format!("{wrong} {DROP_ADMISSION}"),
                 accept.span,
             );
         }
@@ -214,41 +278,104 @@ pub(crate) fn check_link_interactions(
     Ok(())
 }
 
-pub(crate) fn check_search_results(
-    tag: &str,
-    parent: Option<&str>,
+const NEUTRAL_VALUE: &str = "-exact-neutral-value";
+
+pub(crate) fn check_slider_values(
+    control: Option<&str>,
     attrs: &[contract_syntax::Attr],
 ) -> Result<(), LowerError> {
-    let Some(request) = attrs.iter().find(|a| a.name == "searchResultsPlacement") else {
-        return Ok(());
-    };
-    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
-    if tag != "input"
-        || parent != Some("header")
-        || !matches!(value("type"), Some(Expr::Str(kind, _)) if kind == "search")
-    {
-        return err(
-            "lower-attr-tag",
-            "use searchResultsPlacement on a header’s input type=\"search\"",
-            request.span,
-        );
-    }
-    if !value("aria-controls").is_some_and(|v| !matches!(v, Expr::Str(s, _) if s.trim().is_empty()))
-    {
-        return err(
-            "lower-attr-tag",
-            "searchResultsPlacement needs aria-controls naming the results container",
-            request.span,
-        );
-    }
-    if !matches!(&request.value, Expr::Str(s, _) if s == "detail") {
-        return err(
-            "lower-attr-value",
-            "use searchResultsPlacement=\"detail\" or omit it for local results",
-            request.span,
-        );
+    for a in attrs.iter().filter(|a| {
+        matches!(
+            a.name.as_str(),
+            NEUTRAL_VALUE | "-exact-enabled-min" | "-exact-enabled-max"
+        )
+    }) {
+        if control != Some("range") {
+            return err(
+                "lower-attr-tag",
+                format!("use `{}` on an `input type=\"range\"`", a.name),
+                a.span,
+            );
+        }
+        let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+        if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
+            return err(
+                "lower-attr-value",
+                format!("`{}` takes a number", a.name),
+                a.span,
+            );
+        }
     }
     Ok(())
+}
+
+/// A `select` that asks for the pushed list, without the request where no host pushes one.
+pub(crate) fn pushed_select(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+    ios_target: bool,
+) -> Result<Option<Vec<contract_syntax::Attr>>, LowerError> {
+    const REQUEST: &str = "navigationPresentation";
+    let Some(a) = attrs.iter().find(|a| tag == "select" && a.name == REQUEST) else {
+        return Ok(None);
+    };
+    if !matches!(&a.value, Expr::Str(word, _) if word == "push") {
+        return err(
+            "lower-attr-value",
+            "`navigationPresentation` on a `select` is `\"push\"`, which opens its options as a page of the navigation stack on iOS; leave it out for the pop-up menu",
+            a.span,
+        );
+    }
+    if let Some(bar) = attrs.iter().find(|a| a.name == "toolbarPlacement") {
+        return err(
+            "lower-attr-value",
+            "a `select` in the search bar shows its options as segments; remove `navigationPresentation` or `toolbarPlacement`",
+            bar.span,
+        );
+    }
+    Ok((!ios_target).then(|| {
+        attrs
+            .iter()
+            .filter(|a| a.name != REQUEST)
+            .cloned()
+            .collect()
+    }))
+}
+
+/// HTML's `list` does not apply to a password, a hidden input or a checkbox
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
+pub(crate) fn check_suggestions(
+    tag: &str,
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    // `control` has no name for these: the compiler reads each as a text field.
+    fn without(value: &Expr) -> Option<&str> {
+        match value {
+            Expr::Str(kind, _) => ["password", "hidden"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+                .then_some(kind),
+            Expr::Ternary(_, yes, no, _) => without(yes).or_else(|| without(no)),
+            Expr::Let { body, .. } => without(body),
+            _ => None,
+        }
+    }
+    let Some(a) = attrs.iter().find(|a| a.name == "list") else {
+        return Ok(());
+    };
+    let kind = attrs.iter().find(|a| a.name == "type");
+    let why = match control.or_else(|| without(&kind?.value)) {
+        _ if crate::native::is_module_tag(tag) => return Ok(()),
+        _ if tag != "input" => {
+            format!("`list` names the `datalist` of an `input`, not of `{tag}`")
+        }
+        Some("range" | "date" | "time" | "datetime-local") => return Ok(()),
+        Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
+        Some(kind) => format!("`list` works on a text, range, date, time or colour field, not on `type=\"{kind}\"`"),
+        None => return Ok(()),
+    };
+    err("lower-attr-tag", why, a.span)
 }
 
 /// @ref LLP 1141.002 D1 — a search tab keeps its tab role. Links and forms
@@ -289,15 +416,62 @@ pub(crate) fn check_rel_and_tab_role(
     Ok(())
 }
 
+/// The `tabPlacement` of a search tab. UIKit throws when a bar gives up its separate tab and takes
+/// it again, so the word is a literal.
+pub(crate) fn separate_tab(
+    attrs: &[contract_syntax::Attr],
+) -> Result<Option<&contract_syntax::Attr>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == "tabPlacement") else {
+        return Ok(None);
+    };
+    let word = |name: &str| {
+        (attrs.iter().rev().find(|a| a.name == name)).and_then(|a| match &a.value {
+            Expr::Str(s, _) => Some(s.as_str()),
+            _ => None,
+        })
+    };
+    if !word("role").is_some_and(|role| exact_kernel_style::bars::rel_has(role, "tab"))
+        || !word("rel").is_some_and(|rel| exact_kernel_style::bars::rel_has(rel, "search"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`tabPlacement` belongs on the app's search tab. Write `role=\"tab\" rel=\"search\"` beside it, or remove it",
+            a.span,
+        );
+    }
+    if word("tabPlacement").is_none() {
+        return err(
+            "lower-attr-value",
+            "Write `tabPlacement=\"separate\"` as a literal, because the placement lasts as long as the tab bar. For another platform, put a tab without it in the other arm of `if page.platform == \"ios\"`",
+            a.span,
+        );
+    }
+    Ok(Some(a))
+}
+
+pub(crate) fn sized_input(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
+    tag == "select"
+        || tag == "input"
+            && matches!(
+                contract_syntax::input_control(tag, attrs),
+                None | Some("checkbox")
+            )
+            && !crate::menu_rows::literal(attrs, "type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("color"))
+}
+
 /// The form control an element is (LLP 1069.001 D1), refusing a bound
 /// `type` that could name a control: the node type is chosen when the view
 /// compiles, from the literal. A choice between text fields' types stays a
-/// text field and is bound. A `select` is one; it takes no `type`.
+/// text field and is bound. A `select` is one; it takes no `type`. A button that Exact `drawn`s
+/// is none, and is as wide as the titles it names.
 pub(crate) fn control(
     tag: &str,
     attrs: &[contract_syntax::Attr],
     native_button: bool,
+    drawn: bool,
 ) -> Result<Option<&'static str>, LowerError> {
+    text_axis::vertical(tag, attrs)?;
     if tag != "textarea" {
         if let Some(a) = attrs.iter().find(|a| a.name == "rows") {
             return err("lower-attr-tag", "HTML rows belongs to textarea", a.span);
@@ -312,7 +486,7 @@ pub(crate) fn control(
             );
         }
     }
-    // @ref LLP 1069.011 D1, D2 — a native button, and its style nowhere else.
+    // @ref LLP 1069.011 D1, D2.
     if tag == "button" && native_button {
         if let Some(a) = attrs.iter().find(|a| a.name == "checked") {
             return err(
@@ -327,11 +501,20 @@ pub(crate) fn control(
     // metric (LLP 1115.002 D6), which is the compiler's row and not theirs.
     if let Some(a) = attrs.iter().find(|a| {
         a.written
-            && matches!(
-                a.name.as_str(),
-                "-exact-control-size" | "-exact-corner-style"
-            )
+            && match a.name.as_str() {
+                "-exact-control-size" => !sized_input(tag, attrs),
+                "-exact-sizing-titles" => !drawn,
+                "-exact-corner-style" => true,
+                _ => false,
+            }
     }) {
+        if a.name == "-exact-control-size" {
+            return err(
+                "lower-button-style-attr",
+                "Set `-exact-control-size` on a container, a native button, a single-line text input, a checkbox, a switch or a select.",
+                a.span,
+            );
+        }
         return err(
             "lower-button-style-attr",
             format!(
@@ -368,6 +551,9 @@ pub(crate) fn control(
                 ),
                 a.span,
             );
+        }
+        if contract_syntax::select_multiple(tag, attrs) {
+            check_multiple(attrs)?;
         }
         return Ok(Some("select"));
     }
@@ -434,8 +620,8 @@ pub(crate) fn control(
     if control == Some("file") {
         file_input(attrs)?;
     } else if let Some(a) = attrs.iter().find(|a| {
-        matches!(a.name.as_str(), "accept" | "capture")
-            || (a.name == "multiple" && !email_input(attrs))
+        matches!(a.name.as_str(), "accept" | "capture" | "webkitdirectory")
+            || (a.name == "multiple" && control != Some("date") && !email_input(attrs))
     }) {
         return err(
             "lower-attr-tag",
@@ -447,11 +633,16 @@ pub(crate) fn control(
             a.span,
         );
     }
+    if control == Some("date") {
+        if let Some(word) = attrs.iter().find(|a| a.name == "multiple") {
+            if !matches!(word.value, Expr::Bool(true, _)) || attrs.iter().any(|a| a.name == "list")
+            {
+                return err("lower-attr-tag", "Use literal `multiple=true` on a date input without `list`, or remove `multiple` to pick one day.", word.span);
+            }
+        }
+    }
     Ok(control)
 }
-
-const MULTIPLE_OWNER: &str =
-    "`multiple` belongs to `input type=\"file\"` or `input type=\"email\"`";
 
 fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
     attrs.iter().any(|a| {
@@ -459,67 +650,64 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
     })
 }
 
-/// The picker's admission bound (LLP 1069.002 D1), cited by each refusal.
-pub const PICKER_ADMISSION: &str = "An unrestricted file input is admitted; `capture` stays refused and specific `accept` types are bounded to media or the app's `file_handlers`";
+/// A filter for this input only (LLP 1069.002 D1).
+pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-/// `input type="file"` (LLP 1069.002 D1): specific `accept` is a literal list of
-/// `image/*`, `video/*`, `image/<subtype>`, `video/<subtype>`, or a MIME
-/// type or extension the manifest's `file_handlers` declares (checked at
-/// bake, where the manifest is read: `contract::picker`); `capture` is
-/// refused, naming the camera's route. Missing, empty, and `*/*` accept
-/// take any file.
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On iOS, macOS, Linux, Windows and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only Windows and the web take `text/plain` and `text/uri-list`.";
+
+use exact_kernel_style::control::file_filter;
+
+pub(crate) fn drop_token(token: &str) -> bool {
+    let token = token.to_ascii_lowercase();
+    match token.strip_prefix("x-exact/") {
+        Some(name) => {
+            !name.is_empty()
+                && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
+        }
+        None => token == "files" || file_filter(&token),
+    }
+}
+
 fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
     if let Some(a) = attrs.iter().find(|a| a.name == "capture") {
         return err(
             "lower-picker-capture",
-            format!("`capture` is not admitted on the picker; take a photo with an app native module behind the `device.camera` grant, as `apps/recorder` is for the microphone: {PICKER_ADMISSION}"),
+            "`capture` is not admitted on the picker; take a photo with an app native module behind the `device.camera` grant, as `apps/recorder` is for the microphone".to_owned(),
             a.span,
         );
-    }
-    let Some(a) = attrs.iter().find(|a| a.name == "accept") else {
-        return Ok(());
-    };
-    let Expr::Str(list, _) = &a.value else {
-        return err(
-            "lower-picker-accept",
-            format!("`accept` is a literal, so the bake can bound it: {PICKER_ADMISSION}"),
-            a.span,
-        );
-    };
-    let tokens = accept_tokens(list);
-    for t in tokens {
-        let wild = t
-            .split_once('/')
-            .is_some_and(|(k, s)| s == "*" && k != "*" && k != "image" && k != "video");
-        if t == "*" || wild || !(t.contains('/') || t.starts_with('.')) {
-            return err(
-                "lower-picker-accept",
-                format!("`accept` may not name `{t}`: {PICKER_ADMISSION}"),
-                a.span,
-            );
-        }
     }
     Ok(())
 }
 
-/// `accept`'s comma-separated tokens, trimmed and lowercased, as HTML reads them.
-pub fn accept_tokens(list: &str) -> Vec<String> {
-    list.split(',')
-        .map(|t| t.trim().to_ascii_lowercase())
-        .filter(|t| !t.is_empty())
-        .collect()
-}
+type Functions<'a> = std::collections::BTreeMap<&'a str, (&'a contract_syntax::FnDecl, &'a Expr)>;
 
-/// Whether an `accept` token is a media type every app may pick (LLP
-/// 1069.002 D1): `image/*`, `video/*`, or one image or video subtype.
-pub fn media_accept(token: &str) -> bool {
-    token.split_once('/').is_some_and(|(kind, sub)| {
-        matches!(kind, "image" | "video")
-            && !sub.is_empty()
-            && sub
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"*.+-_".contains(&b))
-    })
+/// Checks the list of a file input when the source gives all of it, and returns the list that the
+/// source only composes. A host reads any other list when the picker opens (LLP 1069.002 D1).
+pub(crate) fn accept(value: &Expr, fns: &Functions) -> Result<Option<Expr>, LowerError> {
+    let folded = crate::keyframes::computed_string(value, &|name| fns.get(name).copied())
+        .map(|list| Expr::Str(list, value.span()));
+    let Expr::Str(list, span) = folded.as_ref().unwrap_or(value) else {
+        return Ok(None);
+    };
+    let mut start = span.col + 1;
+    for part in list.split(',') {
+        let token = part.trim();
+        if !token.is_empty() && !file_filter(token) {
+            let col = start + (part.len() - part.trim_start().len()) as u32;
+            return err(
+                "lower-picker-accept",
+                format!("Invalid file filter `{token}`. {PICKER_ADMISSION}"),
+                // Escapes change the byte offsets in the decoded string.
+                if folded.is_none() && span.end_col == span.col + list.len() as u32 + 2 {
+                    Span::at(span.line, col, col + token.len() as u32, span.source_id)
+                } else {
+                    *span
+                },
+            );
+        }
+        start += part.len() as u32 + 1;
+    }
+    Ok(folded)
 }
 
 /// A range and a determinate `progress` are full width (LLP 1115.000 D10.2).
@@ -534,6 +722,33 @@ pub fn media_accept(token: &str) -> bool {
 /// progress (`kernel/src/control.rs`). No host widens either itself.
 pub(crate) const FULL_WIDTH: &[(StyleId, &str)] = &[(StyleId::Width, "100%")];
 
+/// A stepper's attributes without its `appearance`, which the control's kind replaces.
+pub(crate) fn stepper_attrs(
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<Option<(Vec<contract_syntax::Attr>, Span)>, LowerError> {
+    let Some(at) = contract_syntax::stepper(attrs).map(|a| a.span) else {
+        return Ok(None);
+    };
+    if control != Some("range") {
+        return err(
+            "lower-appearance",
+            "`appearance=\"-exact-stepper\"` is for an `input type=\"range\"`, whose value is always a number from `min` to `max`",
+            at,
+        );
+    }
+    let rest = attrs.iter().filter(|a| a.name != "appearance");
+    Ok(Some((rest.cloned().collect(), at)))
+}
+
+/// Whether the element is a range, or a `progress` that shows how far it is.
+pub(crate) fn full_width(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
+    let shows = |a: &contract_syntax::Attr| matches!(a.name.as_str(), "value" | "start");
+    contract_syntax::input_control(tag, attrs) == Some("range")
+        && contract_syntax::stepper(attrs).is_none()
+        || tag == "progress" && attrs.iter().any(shows)
+}
+
 /// A `select` is no wider than what holds it (LLP 1115.000 D10.4).
 pub(crate) const CONTAINED: &[(StyleId, &str)] = &[(StyleId::MaxWidth, "100%")];
 
@@ -541,6 +756,14 @@ pub(crate) const CONTAINED: &[(StyleId, &str)] = &[(StyleId::MaxWidth, "100%")];
 pub(crate) fn tag(kind: &str, t: Tag) -> Tag {
     match kind {
         "button" => native_tag(),
+        // ARIA's role for a select of several values.
+        "select multiple" => Tag {
+            fixed_props: &[
+                (PropId::Type, "select"),
+                (PropId::AccessibilityRole, "listbox"),
+            ],
+            ..t
+        },
         // A file input (LLP 1069.002 D1): the kernel's `Control`, a measured
         // leaf the host presents as its own control (the browser's "Choose
         // File"). No control has a margin of its own (below).
@@ -579,6 +802,12 @@ pub(crate) fn tag(kind: &str, t: Tag) -> Tag {
             fixed_props: &[(PropId::AccessibilityRole, "slider")],
             positional: None,
         },
+        "stepper" => Tag {
+            node_type: NodeType::Control,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::AccessibilityRole, "spinbutton")],
+            positional: None,
+        },
         // A date, time or local date and time: no ARIA role (HTML-AAM maps
         // none).
         "date" | "time" | "datetime-local" => Tag {
@@ -609,7 +838,15 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step"],
+        Some("range") => &[
+            "value",
+            "min",
+            "max",
+            "step",
+            NEUTRAL_VALUE,
+            "-exact-enabled-min",
+            "-exact-enabled-max",
+        ],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],
@@ -642,27 +879,6 @@ pub(crate) fn range_attrs(
             })
             .collect(),
     )
-}
-
-/// `option` belongs in a `select`, and a `select` holds only `option`s
-/// (directly, or through `for`, `if` and `match`, which are not
-/// elements): HTML's content model, which every host's menu reads.
-pub(crate) fn check_nesting(tag: &str, parent: Option<&str>, span: Span) -> Result<(), LowerError> {
-    if tag == "option" && parent != Some("select") {
-        return err(
-            "lower-option-parent",
-            "`option` belongs in a `select`",
-            span,
-        );
-    }
-    if parent == Some("select") && tag != "option" {
-        return err(
-            "lower-option-parent",
-            format!("a `select` holds `option`s, not `{tag}`"),
-            span,
-        );
-    }
-    Ok(())
 }
 
 /// `progress` is HTML's (LLP 1069.001; LLP 1116 D8):
@@ -807,147 +1023,10 @@ pub(crate) fn button_context(
     None
 }
 
-/// The style rows a native button's box may carry (LLP 1069.011 D6): where it
-/// sits and how big it is, whether it shows (`display` is checked to be its
-/// own `flex` or `none`), its opacity and transforms, its clip, its accent,
-/// and `outline: none`, which takes the platform's focus ring off (LLP 1104
-/// D6). Its semantic content rows are LLP 1069.011.001 D2–D9, D14–D17;
-/// chrome and arbitrary inner layout remain the platform's to draw.
-const NATIVE_ROWS: &[StyleId] = &[
-    StyleId::ControlSize,
-    StyleId::ControlCornerStyle,
-    StyleId::FlexDirection,
-    StyleId::RowGap,
-    StyleId::ColumnGap,
-    StyleId::AlignItems,
-    StyleId::JustifyContent,
-    StyleId::FontSize,
-    StyleId::FontWeight,
-    StyleId::WhiteSpace,
-    StyleId::LineClamp,
-    StyleId::TextAlign,
-    StyleId::TextColor,
-    StyleId::BorderRadiusTopLeft,
-    StyleId::BorderRadiusTopRight,
-    StyleId::BorderRadiusBottomRight,
-    StyleId::BorderRadiusBottomLeft,
-    StyleId::PaddingTop,
-    StyleId::PaddingRight,
-    StyleId::PaddingBottom,
-    StyleId::PaddingLeft,
-    StyleId::PointerEvents,
-    StyleId::Width,
-    StyleId::Height,
-    StyleId::MinWidth,
-    StyleId::MinHeight,
-    StyleId::MaxWidth,
-    StyleId::MaxHeight,
-    StyleId::MarginTop,
-    StyleId::MarginRight,
-    StyleId::MarginBottom,
-    StyleId::MarginLeft,
-    StyleId::AlignSelf,
-    StyleId::FlexGrow,
-    StyleId::FlexShrink,
-    StyleId::FlexBasis,
-    StyleId::PositionType,
-    StyleId::Top,
-    StyleId::Right,
-    StyleId::Bottom,
-    StyleId::Left,
-    StyleId::InsetBlockStart,
-    StyleId::InsetBlockEnd,
-    StyleId::InsetInlineStart,
-    StyleId::InsetInlineEnd,
-    StyleId::AspectRatio,
-    StyleId::Display,
-    StyleId::ZIndex,
-    StyleId::GridColumn,
-    StyleId::GridRow,
-    StyleId::Opacity,
-    StyleId::Visibility,
-    StyleId::Translate,
-    StyleId::TranslateVelocity,
-    StyleId::TranslatePercent,
-    StyleId::TranslateZ,
-    StyleId::Scale,
-    StyleId::Rotate,
-    StyleId::RotateAxis,
-    StyleId::Transform,
-    StyleId::TransformOrigin,
-    StyleId::ClipPath,
-    StyleId::AccentColor,
-    StyleId::OutlineStyle,
-    StyleId::Appearance,
-    StyleId::Transition,
-    StyleId::Animation,
-    StyleId::ExitAnimation,
-    StyleId::PressHaptic,
-    StyleId::PressScale,
-    StyleId::PressOpacity,
-    StyleId::PressOpacityTo,
-    StyleId::PressBackgroundColor,
-    StyleId::PressColor,
-];
-
-/// Whether a native button's box may carry row `id` ([`NATIVE_ROWS`]): what
-/// a library control's `control` group takes (LLP 1139 D6).
-pub(crate) fn native_row(id: StyleId) -> bool {
-    NATIVE_ROWS.contains(&id)
-}
-
-/// The motion a native button may carry: its opacity and transforms.
-fn native_motion(p: exact_motion::Property) -> bool {
-    use exact_motion::Property as P;
-    matches!(p, P::Opacity | P::Translate | P::Scale | P::Rotate)
-}
-
-/// Whether a value can be empty: a blank literal, `none`, or an arm of a
-/// choice that is one.
-fn may_be_empty(e: &Expr) -> bool {
-    match e {
-        Expr::Str(s, _) => s.trim().is_empty(),
-        Expr::None(_) => true,
-        Expr::Ternary(_, a, b, _) => may_be_empty(a) || may_be_empty(b),
-        Expr::Typed(x, _, _) | Expr::Let { body: x, .. } => may_be_empty(x),
-        _ => false,
-    }
-}
-
-/// Whether a value is always empty: every arm blank or `none`.
-fn always_empty(e: &Expr) -> bool {
-    match e {
-        Expr::Str(s, _) => s.trim().is_empty(),
-        Expr::None(_) => true,
-        Expr::Ternary(_, a, b, _) => always_empty(a) && always_empty(b),
-        Expr::Typed(x, _, _) | Expr::Let { body: x, .. } => always_empty(x),
-        _ => false,
-    }
-}
-
-/// Every literal a value can be: itself, or each arm of a choice.
-fn literals(e: &Expr) -> Option<Vec<&str>> {
-    match e {
-        Expr::Str(s, _) => Some(vec![s.as_str()]),
-        Expr::Ternary(_, a, b, _) => {
-            let mut out = literals(a)?;
-            out.extend(literals(b)?);
-            Some(out)
-        }
-        Expr::Let { body, .. } => literals(body),
-        _ => None,
-    }
-}
-
-fn button_line_clamp_ok(e: &Expr) -> bool {
-    match e {
-        Expr::Number(n, _) => *n == 0.0 || *n == 1.0,
-        Expr::None(_) => true,
-        Expr::Str(s, _) => matches!(s.trim(), "none" | "0" | "1"),
-        Expr::Ternary(_, a, b, _) => button_line_clamp_ok(a) && button_line_clamp_ok(b),
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => button_line_clamp_ok(body),
-        _ => false,
-    }
+pub(crate) fn button_labelled(attrs: &[contract_syntax::Attr]) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.name == "aria-label" && !may_be_empty(&a.value))
 }
 
 impl Lowerer<'_> {
@@ -959,6 +1038,24 @@ impl Lowerer<'_> {
         children: &[contract_syntax::Node],
         span: Span,
     ) -> Result<(), LowerError> {
+        let image_only = self.check_native_face(attrs, children, span)?;
+        if !button_labelled(attrs) && image_only {
+            return err(
+                "lower-button-content",
+                "a native button that shows only an image needs an `aria-label` that is never empty",
+                span,
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether the button can show only an image, before checking its name.
+    pub(crate) fn check_native_face(
+        &self,
+        attrs: &[contract_syntax::Attr],
+        children: &[contract_syntax::Node],
+        span: Span,
+    ) -> Result<bool, LowerError> {
         let alternative = "write a custom `button` (without `appearance=\"auto\"`) there";
         if let Some(place) = self.button_context {
             return err(
@@ -975,11 +1072,12 @@ impl Lowerer<'_> {
                 // D5); a row that only closes its popover or dialog — a confirmation's
                 // action or cancel — is not an invoker.
                 "popovertarget" => {}
+                "commandfor" if crate::menus::scan_text(attrs) => {}
                 "commandfor" if attrs.iter().find(|a| a.name == "command").is_some_and(|a| {
                     literals(&a.value).is_some_and(|commands| commands.iter().all(|c| matches!(*c, "close" | "show-modal" | "show-popover" | "toggle-popover")))
                 }) => {}
                 "commandfor" | "href" | "action" | "swipeContent"
-                | "swipeLeading" | "swipeTrailing" | "swipeIndicator" | "popover" => {
+                | "swipeLeading" | "swipeTrailing" | "popover" => {
                     return refuse(
                         "lower-button-context",
                         format!("a native button takes no `{name}` in this version: {alternative}"),
@@ -1044,8 +1142,19 @@ impl Lowerer<'_> {
                     );
                 }
                 "border-radius"
+                    if a.value.walk().any(|e| {
+                        matches!(e, Expr::Str(v, _) if exact_kernel_style::style::relative::concentric(v).is_some())
+                    }) =>
+                {
+                    return refuse(
+                        "lower-button-style-attr",
+                        format!("a native button has one radius for all corners, and `-exact-concentric` gives each corner its own: write the radius, or {alternative}"),
+                    );
+                }
+                "border-radius"
                     if literals(&a.value).is_some_and(|vs| {
-                        vs.iter().any(|v| v.trim().split_whitespace().nth(1).is_some() || v.contains('/'))
+                        use exact_kernel_style::style::sides::{elliptical, values};
+                        vs.iter().any(|v| values(v).len() > 1 || elliptical(v))
                     }) =>
                 {
                     return refuse(
@@ -1111,7 +1220,7 @@ impl Lowerer<'_> {
                 }
                 // Nothing fires `toggle` at a button: say that, not that a native one refuses it.
                 Some(crate::tags::AttrTarget::Handler("toggle")) => {
-                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a) {
+                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a, false) {
                         return Err(e);
                     }
                 }
@@ -1123,6 +1232,7 @@ impl Lowerer<'_> {
                             | "blur"
                             | "focusin"
                             | "focusout"
+                            | "accessibilityfocuschange"
                             | "keycapture"
                             | "key"
                             | "keyup"
@@ -1131,15 +1241,12 @@ impl Lowerer<'_> {
                 {
                     return refuse(
                         "lower-button-context",
-                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
+                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `accessibilityfocuschange`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
                     );
                 }
                 _ => {}
             }
         }
-        let labelled = attrs
-            .iter()
-            .any(|a| a.name == "aria-label" && !may_be_empty(&a.value));
         // A tab that names its panel may hold its badge beside its face (LLP 1075.003 §9.9).
         let panel_tab = attrs.iter().any(|a| a.name == "aria-controls")
             && attrs
@@ -1156,6 +1263,16 @@ impl Lowerer<'_> {
             );
         }
         let faces = face_counts(self, children, panel_tab)?;
+        // Before the counts below, whose edits say nothing of the titles.
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
+            if let Some(edit) = sizing_titles_edit(children, &faces) {
+                return err(
+                    "lower-button-style-attr",
+                    format!("{edit}; or remove `-exact-sizing-titles`, and the button is as wide as the title it shows"),
+                    a.span,
+                );
+            }
+        }
         if faces.contains(&(0, 0)) {
             return err(
                 "lower-button-content",
@@ -1170,14 +1287,7 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        if !labelled && faces.contains(&(0, 1)) {
-            return err(
-                "lower-button-content",
-                "a native button that shows only an image needs an `aria-label` that is never empty",
-                span,
-            );
-        }
-        Ok(())
+        Ok(faces.contains(&(0, 1)))
     }
 
     /// A native button's `transition`: only its opacity and transforms.
@@ -1194,11 +1304,14 @@ impl Lowerer<'_> {
                 continue; // the row's own check names the error
             };
             for t in &ts.0 {
-                let ok = matches!(t.property, exact_motion::TransitionProperty::Property(p) if native_motion(p));
+                let ok = match t.property {
+                    exact_motion::TransitionProperty::Property(p) => native_motion(p),
+                    p => p == exact_motion::TransitionProperty::Transform,
+                };
                 if !ok {
                     return err(
                         "lower-button-style-attr",
-                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`): write a custom `button` for other motion",
+                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`, `transform`): write a custom `button` for other motion",
                         a.span,
                     );
                 }
@@ -1240,222 +1353,6 @@ impl Lowerer<'_> {
     }
 }
 
-fn symbol_source(source: &Expr) -> bool {
-    match source {
-        Expr::Template(parts, _) => {
-            matches!(parts.first(), Some(contract_syntax::TemplatePart::Text(text)) if text.starts_with("symbol:"))
-        }
-        _ => literals(source)
-            .is_some_and(|sources| sources.iter().all(|source| source.starts_with("symbol:"))),
-    }
-}
-
-/// A tab's badge (LLP 1075.003 §9.9): a box, not a text, an image or a
-/// control, whose only child is one `text` with nothing inside it. It stands
-/// beside the tab's face: UIKit's tab bar item shows its text as the item's
-/// badge, and the web paints the box on the tab.
-pub(crate) fn is_badge(node: &contract_syntax::Node) -> bool {
-    use contract_syntax::Node;
-    let Node::Element { tag, children, .. } = node else {
-        return false;
-    };
-    !matches!(
-        tag.as_str(),
-        "text" | "image" | "button" | "link" | "input" | "select" | "textarea"
-    ) && matches!(children.as_slice(), [Node::Element { tag, children, .. }] if tag == "text" && children.is_empty())
-}
-
-/// The most badges any arm of `nodes` shows.
-fn badges(nodes: &[contract_syntax::Node]) -> usize {
-    use contract_syntax::Node;
-    nodes
-        .iter()
-        .map(|node| match node {
-            Node::When {
-                then, otherwise, ..
-            } => badges(then).max(badges(otherwise)),
-            Node::Match { some, none, .. } => badges(&some.1).max(badges(none)),
-            node => usize::from(is_badge(node)),
-        })
-        .sum()
-}
-
-/// Every face a native button's children can show, as (texts, images),
-/// saturated above two texts/one image; refusing what a face cannot hold (LLP 1069.011.001 D3, D12): repeated/arbitrary children and non-face
-/// rows, after each child's class merge. A tab that names its panel
-/// (`badge`) may also hold a badge, which is no part of its face.
-fn face_counts(
-    lower: &Lowerer<'_>,
-    nodes: &[contract_syntax::Node],
-    badge: bool,
-) -> Result<Vec<(u8, u8)>, LowerError> {
-    use contract_syntax::Node;
-    let mut faces = vec![(0u8, 0u8)];
-    let add = |faces: Vec<(u8, u8)>, more: Vec<(u8, u8)>| {
-        let mut out: Vec<(u8, u8)> = Vec::new();
-        for f in &faces {
-            for m in &more {
-                let sum = ((f.0 + m.0).min(3), (f.1 + m.1).min(2));
-                if !out.contains(&sum) {
-                    out.push(sum);
-                }
-            }
-        }
-        out
-    };
-    for node in nodes {
-        let here: Vec<(u8, u8)> = match node {
-            node if badge && is_badge(node) => vec![(0, 0)],
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                span,
-                ..
-            } => {
-                if !matches!(tag.as_str(), "text" | "image") {
-                    return err(
-                        "lower-button-style-attr",
-                        format!("a native button shows `text`s and one `image`, not a `{tag}`; write a custom `button` for other children"),
-                        *span,
-                    );
-                }
-                let omitted = lower.without_inherited(attrs);
-                let attrs = omitted.as_deref().unwrap_or(attrs);
-                let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
-                for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
-                    let allowed = match crate::tags::attr(&a.name) {
-                        Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
-                            if tag == "text" {
-                                matches!(r, StyleId::FontSize | StyleId::FontWeight | StyleId::TextColor | StyleId::WhiteSpace | StyleId::LineClamp | StyleId::TextAlign)
-                            } else {
-                                matches!(r, StyleId::TintColor | StyleId::FontSize | StyleId::FontWeight | StyleId::SymbolRendering | StyleId::SymbolPalette)
-                            }
-                        }),
-                        _ => false,
-                    };
-                    let bad_clamp = tag == "text"
-                        && matches!(a.name.as_str(), "line-clamp" | "numberOfLines")
-                        && !button_line_clamp_ok(&a.value);
-                    if !allowed || bad_clamp {
-                        // LLP 1116.018: each edit keeps what the attribute was for.
-                        let message = match (tag.as_str(), a.name.as_str()) {
-                            ("text", "line-clamp" | "numberOfLines") => "a native button supports `line-clamp` of 1 (single-line truncation), not multi-line clamping; write a custom `button` for multi-line clamping".to_string(),
-                            ("image", "width" | "height") if !positional.first().is_some_and(symbol_source) => format!("a raster face needs `button appearance=\"none\"`; put `{}` on its image there to size the picture's box", a.name),
-                            ("image", "width" | "height") => format!("write `font-size=…` for the symbol's size in a native button, not `{}`: there a symbol's `font-size` is its point size and `width` would size a box (LLP 1069.011.001 D4); a box of that size is a custom `button`", a.name),
-                            (_, name) if name == "role" || name.starts_with("aria-") => format!("put the `{name}` on a node beside the button: a button's content is presentational (WAI-ARIA 1.2, a button's children are presentational), so it is not announced inside it; name the button with `aria-label` if its words differ"),
-                            ("image", "color") if positional.first().is_some_and(symbol_source) => "a native button's symbol is coloured with `-exact-tint-color`, not `color`; a floating round control is `buttonStyle=\"glass\"` (or `\"prominent-glass\"`), still the platform's button".to_string(),
-                            _ => format!("a native button's `{tag}` takes no `{}`; write a custom `button` for other face rows", a.name),
-                        };
-                        return err("lower-button-style-attr", message, a.span);
-                    }
-                }
-                if !children.is_empty() {
-                    return err(
-                        "lower-button-style-attr",
-                        format!("a native button's `{tag}` has no children; write a custom `button` for inner layout"),
-                        *span,
-                    );
-                }
-                match tag.as_str() {
-                    // A blank title shows nothing: it is no title.
-                    "text" => {
-                        match positional.first() {
-                            Some(e) if always_empty(e) => return err(
-                                "lower-button-content",
-                                "a native button's `text` is its title: this one is always empty",
-                                *span,
-                            ),
-                            Some(e) if may_be_empty(e) => vec![(1, 0), (0, 0)],
-                            Some(_) => vec![(1, 0)],
-                            None => {
-                                return err(
-                                    "lower-button-content",
-                                    "a native button's `text` is its title: give it one",
-                                    *span,
-                                )
-                            }
-                        }
-                    }
-                    "image" => {
-                        // A role from the table or an SF Symbol's name
-                        // (LLP 1035.004.000), a choice between them, or a
-                        // source computed at runtime that starts `symbol:`.
-                        // An icon token too, by name or its form (LLP 1121 D10).
-                        let symbol = |s: &str| {
-                            s.strip_prefix("symbol:").is_some_and(|r| {
-                                r.strip_prefix("sf/").map_or_else(
-                                    || {
-                                        exact_kernel_style::generated::symbol_role(r).is_some()
-                                            || r.starts_with("icon|")
-                                            || crate::icons::named(&lower.cx, r).is_some()
-                                    },
-                                    |name| !name.is_empty(),
-                                )
-                            })
-                        };
-                        if !positional.first().is_some_and(symbol_source) {
-                            return err(
-                                "lower-button-content",
-                                "a native button needs an image with a provable `symbol:` prefix: raster faces are not painted by every graphical host; write `button appearance=\"none\"` for a raster face",
-                                *span,
-                            );
-                        }
-                        let ok = match positional.first() {
-                            Some(Expr::Template(_, _)) => true,
-                            Some(e) => {
-                                literals(e).is_some_and(|srcs| srcs.iter().all(|s| symbol(s)))
-                            }
-                            None => false,
-                        };
-                        if !ok {
-                            return err(
-                                "lower-button-content",
-                                "a native button's `symbol:` image needs a symbol role, an icon token or a nonempty SF Symbol name",
-                                *span,
-                            );
-                        }
-                        vec![(0, 1)]
-                    }
-                    _ => unreachable!("checked above"),
-                }
-            }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                let mut out = face_counts(lower, then, badge)?;
-                for f in face_counts(lower, otherwise, badge)? {
-                    if !out.contains(&f) {
-                        out.push(f);
-                    }
-                }
-                out
-            }
-            Node::Match { some, none, .. } => {
-                let mut out = face_counts(lower, &some.1, badge)?;
-                for f in face_counts(lower, none, badge)? {
-                    if !out.contains(&f) {
-                        out.push(f);
-                    }
-                }
-                out
-            }
-            Node::Each { span, .. } => {
-                return err(
-                    "lower-button-style-attr",
-                    "a native button's title and image are fixed in number: no `for` inside it; write a custom `button` for repeated children",
-                    *span,
-                )
-            }
-            _ => vec![(0, 0)],
-        };
-        faces = add(faces, here);
-    }
-    Ok(faces)
-}
-
 /// A `button` or `link` with nothing to press: no children, no size and no
 /// insets that size it (LLP 1017 P1c), refused before layout could find it.
 pub(crate) fn check_zero_size(
@@ -1476,6 +1373,8 @@ pub(crate) fn check_zero_size(
         "padding-bottom",
         "padding-left",
         "padding-inline",
+        "padding-inline-start",
+        "padding-inline-end",
         "padding-block",
         "min-width",
         "min-height",
@@ -1483,7 +1382,9 @@ pub(crate) fn check_zero_size(
     if matches!(tag, "button" | "link")
         && children.is_empty()
         && !crate::scroll_bounds::insets_bound(attrs, true)
-        && !attrs.iter().any(|a| SIZES.contains(&a.name.as_str()))
+        && !attrs
+            .iter()
+            .any(|a| SIZES.contains(&a.name.as_str()) || a.name == crate::menus::BUTTON_ROLE)
     {
         return err(
             "lower-zero-size",

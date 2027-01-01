@@ -1,0 +1,159 @@
+keyframes scheme:
+  from background-color="light-dark(red, blue)"
+  to background-color="light-dark(red, blue)"
+keyframes tint:
+  from background-color="red"
+  to background-color="blue"
+keyframes restore:
+  from background-color="green"
+  to background-color="red"
+keyframes stretch:
+  from transform="skewX(2deg) scaleY(2)"
+  to transform="skewX(2deg) scaleY(1)"
+keyframes slideOut:
+  to translate="60px 0"
+keyframes leave:
+  to opacity=0
+keyframes away:
+  to translate="60px 0" scale=0.5
+keyframes shrink:
+  to scale="0.4 0.8"
+keyframes tilt:
+  to rotate="60deg"
+keyframes back:
+  from translate="-50px 0"
+keyframes dim:
+  from opacity=1
+  to opacity=0
+keyframes appear:
+  from opacity=0
+keyframes stepped:
+  from opacity=1 animation-timing-function="steps(4, end)"
+  to opacity=0
+keyframes grow:
+  from scale=0.5
+keyframes turn:
+  from rotate="-90deg"
+keyframes swing:
+  from scale="0.5 0.25" rotate="-90deg" translate="50% 0"
+
+component App:
+  state playing = "none"
+  action setPlay(value: string):
+    playing = value
+  state shown = true
+  action toggle:
+    let next = !shown
+    shown = next
+    if !next:
+      motion("tip", then=done("unexpected"))
+  state log = ""
+  state count = 0
+  state moved = ""
+  state wide = false
+  state prepare = false
+  state paused = false
+  state spinning = false
+  state resized = false
+  action pause:
+    paused = true
+  action prime:
+    prepare = true
+  action resize:
+    resized = true
+  action done(name: string):
+    log = log + name
+  action start(name: string):
+    moved = moved + name
+    if name == "spin":
+      spinning = true
+    if name == "resume":
+      paused = false
+    motion(name, then=done(name))
+  action tick:
+    count = count + 1
+  action widen:
+    wide = !wide
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      box testId="holder" width=100 height=60 overflow="hidden" border-radius=4:
+        if shown:
+          box testId="outlined" width=39 height=10 background-color="red" border-radius="5px 0 0 0" border-left="1px solid black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          box testId="shape" width=38 height=10 border-radius=4 border-left="1px solid black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          text "Tap" testId="tap" role="link" press=tick width=35 height=20 background-color="red" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          text "Hit" testId="hit" role="button" press=tick width=36 height=20 background-color="red" text-shadow="1px 1px 2px black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          box testId="clip" width=34 height=10 overflow="hidden" border-radius=5 animation="restore 30s linear" -exact-exit-animation="tint 2s linear both":
+            box width=10 height=10 background-color="black"
+          box testId="changing" width=33 height=10 border-radius=4 background-color="light-dark(red, blue)" -exact-exit-animation=(wide ? "none" : "tint 2s linear both")
+          text "Ink" testId="ink" width=41 height=20 background-color="red" text-shadow="1px 1px 2px black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          box testId="tint" width=43 height=10 background-color="red" animation="restore 2s linear" -exact-exit-animation="tint 2s linear both"
+          text "Tooltip" id="tip" testId="tip" width=(wide ? 90 : 70) -exact-exit-animation="leave 2s linear both"
+          text "Slide" testId="slide" width=65 -exact-exit-animation="away 2s linear both"
+          text "Enter" testId="enter" width=61 animation="appear 400ms linear 100ms, appear 100ms linear 500ms" -exact-exit-animation="leave 2s linear both"
+          text "Other" testId="other" width=51 animation=(wide ? "turn 2s linear" : "none") -exact-exit-animation="leave 2s linear both"
+          box height=10 background-color="red" testId="list" width=49 animation="stretch 4s linear" -exact-exit-animation="leave 2s linear both"
+          text "Moving" testId="moving" width=48 animation="back 4s linear" -exact-exit-animation="slideOut 2s linear both"
+          text "Early" testId="early" width=47 animation="appear 400ms linear -200ms, appear 100ms linear 500ms" -exact-exit-animation="leave 2s linear both"
+          text "Offset" testId="offset" width=46 animation="appear 400ms linear -200ms" -exact-exit-animation="leave 2s linear both"
+          text "Pair" testId="pair" width=62 animation="turn 200ms linear 5s" -exact-exit-animation="shrink 2s linear both"
+          text "Uniform" testId="uniform" width=54 animation="turn 200ms linear 5s" -exact-exit-animation="away 2s linear both"
+          text "Tilt" testId="tilt" width=63 -exact-exit-animation="tilt 2s linear both"
+          text "Short" testId="short" width=64 -exact-exit-animation="tilt 400ms linear, leave 2s linear both"
+          text "Back" testId="back" width=(wide ? 68 : 66) animation="back 100ms linear 300ms" -exact-exit-animation="away 2s linear both"
+          text "Mixed" testId="mixed" width=(wide ? 69 : 67) animation="appear 200ms linear" -exact-exit-animation="away 2s linear both"
+          text "Wait" testId="wait" width=59 animation="appear 100ms steps(2, start) 300ms" -exact-exit-animation="leave 2s linear both"
+          text "Reverse" testId="reverse" width=58 animation="appear 200ms linear reverse forwards" -exact-exit-animation="dim 2s linear both"
+          text "Paused" testId="paused" width=57 animation="appear 2s linear, appear 2s linear paused" -exact-exit-animation="dim 2s linear both"
+          text "Clock" testId="clock" width=56 animation="grow 1s linear" -exact-animation-start-time=-30000 -exact-exit-animation="leave 2s linear both"
+          box testId="source" width=55 height=10 view-timeline="--source x" -exact-exit-animation="leave 2s linear both":
+            text "Source" animation="grow 1s linear both" animation-timeline="--source"
+          text "Driven" testId="driven" width=53 animation="grow 1s linear both" animation-timeline="view(x)" -exact-exit-animation="leave 2s linear both"
+          text "Dynamic" testId="dynamic" width=52 -exact-exit-animation=(wide ? "none" : "leave 2s linear both")
+          text "Steps" testId="stairs" width=45 -exact-exit-animation="stepped 2s linear both"
+          text "Discrete" testId="discrete" width=50 -exact-exit-animation="leave 2s steps(4, end) both"
+      for name in ["scale", "turn", "steps", "swing", "fill", "round", "edge", "fade", "spin", "repaint", "partial", "fresh", "gone", "resume"] key=name:
+        button name testId=`go-${name}` press=start(name)
+      button "Pause" testId="pause" press=pause
+      button "Prime" testId="prime" press=prime
+      button "Resize" testId="resize" press=resize
+      button "Tick" testId="tick" press=tick
+      button "Widen" testId="widen" press=widen
+      text count testId="count"
+      text log testId="log"
+      box id="scale" testId="scale" width=40 height=10 background-color="red":
+        animation=(moved.includes("scale") ? "grow 300ms linear" : "none")
+      box id="turn" testId="turn" width=40 height=10 background-color="red":
+        animation=(moved.includes("turn") ? "turn 300ms linear" : "none")
+      box id="steps" testId="steps" width=40 height=10 background-color="red":
+        animation=(moved.includes("steps") ? "grow 300ms steps(3, end) both" : "none")
+      box id="swing" testId="swing" width=(wide ? 80 : 40) height=10 background-color="red":
+        animation=(moved.includes("swing") ? "swing 600ms linear" : "none")
+      box id="fill" testId="fill" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("fill") ? "red" : "blue")
+      box id="round" testId="round" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("round") ? "red" : "blue") border-radius=4 border="1px solid black"
+      box id="edge" testId="edge" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("edge") ? "red" : "blue") border-radius=4 border-left="3px solid black"
+      box id="fade" testId="fade" width=40 height=10 background-color="red":
+        opacity=(moved.includes("fade") ? 0.2 : 1) transition="opacity 600ms linear"
+      box id="spin" testId="spin" width=(resized ? 80 : 40) height=10 background-color="red":
+        rotate=(spinning ? "90deg" : "0deg") transition="rotate 600ms linear"
+      box id="repaint" testId="repaint" width=40 height=10 transition="background-color 600ms linear"
+        background-color=(moved.includes("repaint") ? "red" : "blue") border-radius=(wide ? 4 : 0)
+      box id="partial" testId="partial" width=40 height=10 background-color="red":
+        rotate=(prepare ? "90deg" : "0deg") scale=(moved.includes("partial") ? 0.7 : 1)
+        transition="rotate 6s linear, scale 300ms linear"
+      box id="fresh" testId="fresh" width=40 height=10 transition="background-color 3s linear, opacity 300ms linear"
+        background-color=(prepare ? "red" : "blue") border-radius=(moved.includes("fresh") ? 4 : 0) opacity=(moved.includes("fresh") ? 0.2 : 1)
+      box testId="resume" id="resume" width=40 height=10 background-color="red":
+        animation=(prepare ? (paused ? "grow 1500ms linear paused" : "grow 1500ms linear") : "none")
+      box testId="parent" width=80 height=10 overflow="hidden" border-radius=4:
+        if !moved.includes("gone"):
+          box id="gone" testId="gone" width=40 height=10 background-color="red" -exact-exit-animation="grow 600ms linear both"
+      box testId="plain" width=32 height=10 border-radius=4 animation="appear 30s linear"
+      box testId="scheme" background-color="Canvas" width=40 height=10 border-radius=4 animation="scheme 30s linear forwards"
+      box testId="repeat" width=20 height=20 background-color="red"
+        animation=(playing == "single" ? "dim 10s" : playing == "pair" ? "dim 200ms, dim 10s" : playing == "short" ? "dim 100ms" : playing == "longFirst" ? "dim 10s, dim 100ms" : playing == "delay" ? "dim 0ms linear 250ms both" : playing == "unfilled" ? "dim 0ms linear 250ms" : "none")
+      for choice in ["single", "pair", "short", "longFirst", "delay", "unfilled", "none"] key=choice:
+        button choice testId=`play-${choice}` press=setPlay(choice)

@@ -7,6 +7,7 @@ use crate::{
     CompileError, Manifest,
 };
 use contract_lower::{CaptureSites, Sites};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Binding, Expr, File, Node, Span, TypeExpr};
 use exact_plan::Plan;
 use serde_json::Value;
@@ -24,6 +25,8 @@ pub struct Entry {
     pub plan: Plan,
     /// The private build record for these exact plan bytes.
     pub admission: Option<String>,
+    /// For each placement of an activity, whether a locked phone shows it.
+    pub public: [bool; 8],
 }
 
 /// The entry kind determines whether a timeline refresh exists.
@@ -99,6 +102,7 @@ pub fn compile_entries(
                 &entry.plan,
                 sources,
                 entry.declaration.kind(),
+                None,
             ));
             entry
         },
@@ -114,14 +118,20 @@ pub fn compile_entries_for_build(
     target: Option<&str>,
 ) -> Result<(Manifest, Entries), Vec<crate::PreflightDiagnostic>> {
     let (manifest, loaded) = crate::sources::load_snapshot_entry(app, selected, target)?;
-    let entries = loaded.and_then(|loaded| {
+    let entries = loaded.and_then(|(file, sources)| {
         let capture = CaptureSites::Mapped;
+        let mut template = manifest.live_activities().ok().and_then(|activities| {
+            let activity = activities.iter().find(|a| a.kind == selected)?;
+            let name =
+                sources.entry_name(contract_syntax::scope::Kind::Component, &activity.component);
+            super::activities::text_template(&file, &sources.texts[0], name)
+        });
         inspect_entries(
             app,
             &manifest,
             capture,
             None,
-            Some((selected, loaded)),
+            Some((selected, (file, sources))),
             |name, mut entry, map| {
                 if let Some(target) = target.filter(|_| name == selected) {
                     let path = app.join(entry.declaration.source());
@@ -146,6 +156,7 @@ pub fn compile_entries_for_build(
                         &entry.plan,
                         sources,
                         entry.declaration.kind(),
+                        template.take(),
                     ));
                 }
                 Ok(entry)
@@ -237,6 +248,7 @@ fn loaded_widget(
             declaration: Declaration::Widget(widget),
             plan,
             admission: None,
+            public: [false; 8],
         },
         sites,
     ))
@@ -271,9 +283,37 @@ fn loaded_activity(
             declaration: Declaration::Activity(activity),
             plan,
             admission: None,
+            public: [false; 8],
         },
         sites,
     ))
+}
+
+pub(crate) fn compile_loaded_widgets(
+    root: &Path,
+    file: &File,
+    sources: &Sources,
+    manifest: &Manifest,
+) -> Result<Vec<(Widget, Entry)>, String> {
+    let widgets = manifest.widgets()?;
+    let mut out = Vec::with_capacity(widgets.len());
+    for widget in widgets {
+        let (_, entry, _) = loaded_widget(
+            widget.clone(),
+            file,
+            sources,
+            (root, manifest),
+            CaptureSites::None,
+        )
+        .map_err(|all| {
+            all.into_iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        out.push((widget, entry));
+    }
+    Ok(out)
 }
 
 pub(crate) fn admitted_source_plan(
@@ -354,6 +394,7 @@ pub(crate) fn inspect_entries<T>(
     if widgets.is_empty() && activities.is_empty() && watch.is_none() {
         return Ok(BTreeMap::new());
     }
+    let manifest = &manifest.outside_window();
     let root = app
         .canonicalize()
         .map_err(|e| refusal("snapshot-app", e.to_string(), Span::default()))?;
@@ -371,7 +412,6 @@ pub(crate) fn inspect_entries<T>(
         }
     };
     sources.manifest = Some(manifest.clone());
-    contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
     let mut entries = BTreeMap::new();
     let mut errors = Vec::new();
     for widget in widgets
@@ -420,6 +460,7 @@ pub(crate) fn inspect_entries<T>(
                     declaration: Declaration::Watch(watch),
                     plan,
                     admission: None,
+                    public: [false; 8],
                 };
                 entries.insert(
                     WATCH_KIND.to_owned(),
@@ -481,21 +522,33 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
 /// The synthesized `exactViewport()` resource is checked as a written one
 /// is at bake: every field of the inject's shape is one the viewport fact
 /// supplies, with its type (`runner::viewport::FIELDS`).
-fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+fn viewport_shape(
+    shape: &TypeExpr,
+    file: &File,
+    left_out: &[&str],
+    at: Span,
+) -> Result<(), Vec<CompileError>> {
     let fail = |m: String| vec![refusal("snapshot-viewport", m, at)];
-    let TypeExpr::Named(name, _) = shape else {
-        return Err(fail(format!(
-            "`{}` takes a shape of the viewport's fields (`width`, `height`, …), not `{}`",
-            super::VIEWPORT_SLOT,
-            crate::modules::written(shape)
-        )));
+    let named = match shape {
+        TypeExpr::Named(name, _) => Some(name),
+        _ => None,
     };
-    let Some(declared) = file.shapes.iter().find(|s| &s.name == name) else {
-        return Err(fail(format!("`{}`: declare shape `{name}` with the viewport's fields it reads (`width: number`, `height: number`)", super::VIEWPORT_SLOT)));
+    let Some(declared) = file.shapes.iter().find(|s| Some(&s.name) == named) else {
+        let slot = super::VIEWPORT_SLOT;
+        let free = |name: &str| contract_types::free_type_name(file, left_out, name);
+        // Only a free name can be the one to declare.
+        return Err(fail(match named.filter(|name| free(name) == **name) {
+            Some(name) => format!("`{slot}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`"),
+            None => {
+                let (name, written) = (free("Viewport"), crate::modules::written(shape));
+                format!("`{slot}` takes a shape of the viewport's fields (`width`, `height`, …), not `{written}`; declare `type {name} = {{ width: number, height: number }}` and write `{slot}: {name}`")
+            }
+        }));
     };
+    let name = &declared.name;
     for field in &declared.fields {
         if field.name == "segments" {
-            viewport_segments(&field.ty, file, at)?;
+            viewport_boxes(&field.ty, "segments", file, left_out, at)?;
             continue;
         }
         let expected = match field.name.as_str() {
@@ -507,12 +560,23 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
             | "safeAreaLeft"
             | "horizontalViewportSegments"
             | "verticalViewportSegments"
+            | "orientationAngle"
             | "keyboardHeight" => "number",
-            "prefersReducedMotion"
+            "fullscreen"
+            | "prefersReducedMotion"
             | "prefersReducedTransparency"
+            | "differentiateWithoutColor"
+            | "showBorders"
+            | "prefersReducedResourceUsage"
             | "accessibilityTextSize"
-            | "arrangementAvailable" => "bool",
+            | "arrangementAvailable"
+            | "liquidGlassAvailable" => "bool",
             "devicePixelRatio" => "option<number>",
+            "anyPointer" => "string[]",
+            "visualViewport" => {
+                viewport_boxes(&field.ty, "visualViewport", file, left_out, at)?;
+                continue;
+            }
             other if exact_plan_analysis::viewport::FIELDS.contains(&other) => "string",
             _ => {
                 return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_plan_analysis::viewport::FIELDS.join(", "))));
@@ -520,6 +584,9 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
         };
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == expected,
+            TypeExpr::List(inner, _) if expected == "string[]" => {
+                matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string")
+            }
             TypeExpr::Option(inner, _) if expected == "option<number>" => {
                 matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "number")
             }
@@ -532,24 +599,52 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
     Ok(())
 }
 
-fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+/// Check the records of numbers among the viewport's fields: the list `segments` and the one
+/// record `visualViewport`.
+fn viewport_boxes(
+    ty: &TypeExpr,
+    fact: &str,
+    file: &File,
+    left_out: &[&str],
+    at: Span,
+) -> Result<(), Vec<CompileError>> {
     let fail = |message| vec![refusal("snapshot-viewport", message, at)];
-    let record = match ty {
-        TypeExpr::List(inner, _) => match inner.as_ref() {
-            TypeExpr::Named(name, _) => file.shapes.iter().find(|shape| &shape.name == name),
-            _ => None,
-        },
+    let (what, suffix, free, numbers) = if fact == "segments" {
+        (
+            "a list of a declared rectangle record",
+            "[]",
+            "Segment",
+            &["x", "y", "width", "height"][..],
+        )
+    } else {
+        (
+            "a declared record",
+            "",
+            "VisualViewport",
+            &["width", "height", "offsetLeft", "offsetTop", "scale"][..],
+        )
+    };
+    let named = match ty {
+        TypeExpr::List(inner, _) if fact == "segments" => inner.as_ref(),
+        ty => ty,
+    };
+    let list = matches!(ty, TypeExpr::List(..)) == (fact == "segments");
+    let record = match named {
+        TypeExpr::Named(name, _) if list => file.shapes.iter().find(|shape| &shape.name == name),
         _ => None,
     };
     let Some(record) = record else {
-        return Err(fail("`snapshot_viewport.segments` needs a list of declared rectangle records; declare `segments: Segment[]` and `shape Segment` with numeric `x`, `y`, `width` and `height` fields".into()));
+        let name = contract_types::free_type_name(file, left_out, free);
+        let fields = numbers.join(": number, ");
+        return Err(fail(format!("`snapshot_viewport.{fact}` needs {what}; declare `{fact}: {name}{suffix}` and `type {name} = {{ {fields}: number }}`")));
     };
     for field in &record.fields {
-        if !["x", "y", "width", "height"].contains(&field.name.as_str()) {
-            return Err(fail(format!("`snapshot_viewport.segments`: `{}` has a field `{}` the viewport fact does not supply; use only `x`, `y`, `width` and `height`", record.name, field.name)));
+        if !numbers.contains(&field.name.as_str()) {
+            let (last, rest) = numbers.split_last().unwrap();
+            return Err(fail(format!("`snapshot_viewport.{fact}`: `{}` has a field `{}` the viewport fact does not supply; use only `{}` and `{last}`", record.name, field.name, rest.join("`, `"))));
         }
         if !matches!(&field.ty, TypeExpr::Named(name, _) if name == "number") {
-            return Err(fail(format!("`snapshot_viewport.segments`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
+            return Err(fail(format!("`snapshot_viewport.{fact}`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
         }
     }
     Ok(())
@@ -559,7 +654,7 @@ fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
 /// configuration: the wrapper holds it in a slot of that name, initially each
 /// parameter's default, which the host replaces with the person's choices. The
 /// inject and the manifest's `configuration` come together, and the shape has
-/// one field per parameter, a `string` or an enum of exactly its values.
+/// one field per parameter, a `string?` for an entity or a string or enum for fixed choices.
 fn configuration(
     file: &File,
     widget: &RenderEntry<'_>,
@@ -635,6 +730,15 @@ fn configuration(
         let Some(field) = declared.fields.iter().find(|f| f.name == parameter.name) else {
             return Err(fail(format!("`{slot}`: `{name}` has no field `{}`; its fields must be the configuration's parameters: {}", parameter.name, names(parameters)), at));
         };
+        if parameter.entity.is_some() {
+            let text = |ty: &TypeExpr| matches!(ty, TypeExpr::Named(name, _) if name == "string");
+            if !matches!(&field.ty, TypeExpr::Option(ty, _) if text(ty)) {
+                return Err(fail(format!("`{slot}`: declare `{name}.{}` as `string?`: the `id` of the row that the person chose, or `none`", parameter.name), at));
+            }
+            let none = Box::new(Expr::None(at));
+            args.push(Expr::NamedArg(parameter.name.clone(), none, at));
+            continue;
+        }
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == "string",
             TypeExpr::Enum(values, _) => {
@@ -665,7 +769,7 @@ fn configuration(
     });
     wrapper.states.push(Binding {
         name: slot.into(),
-        expr: Expr::Call(name.clone(), args, at),
+        expr: Expr::Call(name.clone(), args.into(), at),
         span: at,
     });
     wrapper.provides.push(Binding {
@@ -692,14 +796,18 @@ pub fn compile(src: &str, widget: &Widget) -> Result<Plan, Vec<CompileError>> {
 }
 
 fn compile_widget(
-    file: File,
+    mut file: File,
     widget: &Widget,
     component: &str,
     props: &str,
     app: Option<(&Path, &Manifest)>,
     capture: CaptureSites,
 ) -> Result<EntryPlan, Vec<CompileError>> {
-    contract_lower::check_collection_port(&file).map_err(CompileError::from)?;
+    if app.is_some() {
+        file.clear_collections();
+    } else {
+        contract_lower::check_collection_port(&file).map_err(CompileError::from)?;
+    }
     let admission_families: Vec<_> = widget
         .families
         .iter()
@@ -720,6 +828,26 @@ fn compile_widget(
         app,
         capture,
     )
+}
+
+/// The names of `root` and of every component that it uses.
+pub(super) fn reached(file: &File, root: &str) -> HashSet<String> {
+    let mut reached = HashSet::from([root.to_owned()]);
+    loop {
+        let before = reached.len();
+        for c in &file.components {
+            if reached.contains(&c.name) {
+                Node::walk(&c.view).for_each(|n| {
+                    if let Node::Use { name, .. } = n {
+                        reached.insert(name.clone());
+                    }
+                });
+            }
+        }
+        if reached.len() == before {
+            return reached;
+        }
+    }
 }
 
 pub(super) fn compile_file(
@@ -774,22 +902,7 @@ pub(super) fn compile_file(
         0,
     )
     .map_err(|m| fail(format!("entry {} preview: {m}", widget.kind)))?;
-    let mut reached = HashSet::from([root.name.clone()]);
-    loop {
-        let before = reached.len();
-        for c in &file.components {
-            if reached.contains(&c.name) {
-                Node::walk(&c.view).for_each(|n| {
-                    if let Node::Use { name, .. } = n {
-                        reached.insert(name.clone());
-                    }
-                });
-            }
-        }
-        if reached.len() == before {
-            break;
-        }
-    }
+    let reached = reached(&file, &root.name);
     file.components.retain(|c| reached.contains(&c.name));
     let routes = file.routes.take();
     file.tests.clear();
@@ -843,10 +956,12 @@ pub(super) fn compile_file(
         if routes.as_ref().is_some_and(|r| r.slot == slot_name) {
             return Err(vec![refusal("snapshot-props-name", format!("rename the `{slot_name}` router; the snapshot reader reserves that binding for entry data"), routes.as_ref().unwrap().span)]);
         }
-        // A URL shares the app's checked patterns, never its page data sources.
+        // A URL shares the app's checked patterns, never its page data sources. The app checks
+        // the guard when the link opens.
         file.routes = routes.map(|mut routes| {
             for row in &mut routes.rows {
                 row.fields.clear();
+                row.guard = None;
             }
             routes
         });
@@ -903,7 +1018,7 @@ pub(super) fn compile_file(
                 written: true,
             })
             .collect(),
-        children: vec![],
+        children: Nodes::new(),
         span,
     }];
     // A component that injects `snapshot_viewport` reads the family's content
@@ -933,7 +1048,10 @@ pub(super) fn compile_file(
         }
     }
     if let Some((shape, at)) = viewport {
-        viewport_shape(&shape, &file, at)?;
+        let left_out: Vec<&str> = (functions.iter().map(|f| &*f.name))
+            .chain(shapes.iter().map(|s| &*s.name))
+            .collect();
+        viewport_shape(&shape, &file, &left_out, at)?;
         wrapper.resources.push(contract_syntax::ResourceDecl {
             name: super::VIEWPORT_SLOT.into(),
             source: exact_plan_analysis::viewport::SOURCE.into(),
@@ -956,6 +1074,9 @@ pub(super) fn compile_file(
     }
     configuration(&file, widget, &mut wrapper)?;
     file.components.insert(0, wrapper);
+    if let Some((_, manifest)) = app {
+        crate::budget::attach(&mut file, &manifest.json);
+    }
     super::paragraphs::check(&file, widget.families)?;
     let strings = match app {
         Some((app, manifest)) => crate::strings::load_with_manifest(app, manifest)?,
@@ -976,6 +1097,29 @@ pub(super) fn compile_file(
         None,
     )
     .map(crate::lowered::ordinary)?;
+    {
+        let asks = exact_core_plan::requests_leading(&plan);
+        for (index, node) in plan.nodes.iter().enumerate() {
+            if !exact_core_plan::node_bindings(&plan, &node).any(&asks) {
+                continue;
+            }
+            let location = sites
+                .as_ref()
+                .and_then(|s| s.nodes.get(index))
+                .and_then(|s| {
+                    s.rows
+                        .iter()
+                        .find(|(id, _)| *id == exact_kernel_style::StyleId::LineHeight)
+                })
+                .and_then(|(_, origin)| origin.written())
+                .map_or(span, |w| w.span);
+            return Err(vec![refusal(
+                "snapshot-value",
+                crate::terminal::no_font_leading("snapshot"),
+                location,
+            )]);
+        }
+    }
     let props = plan
         .slots
         .iter()
@@ -1006,6 +1150,10 @@ pub(super) fn compile_file(
                     .iter()
                     .find(|p| &p.name == name)
                     .unwrap();
+                if parameter.entity.is_some() {
+                    let text = builder.primitive(exact_plan::TypeKind::String);
+                    return (name.as_str(), builder.option(text));
+                }
                 let mut values = vec![parameter.default.clone()];
                 values.extend(
                     parameter
@@ -1112,7 +1260,7 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
                 if object.len() != shape.fields.len() {
                     return Err(bad());
                 }
-                Expr::Call(name.clone(), args, span)
+                Expr::Call(name.clone(), args.into(), span)
             }
         },
         TypeExpr::Id(entity, carrier, _) => Expr::ParseId {

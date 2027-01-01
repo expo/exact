@@ -3,6 +3,11 @@
 //! an SVG is the model: no scripts, no external references, no interaction;
 //! animation is ignored (§3's declared deviation).
 
+#[cfg(feature = "bake")]
+mod bake;
+#[cfg(feature = "bake")]
+pub use bake::Drawing;
+
 mod css;
 mod lower;
 mod values;
@@ -10,6 +15,7 @@ pub mod xml;
 
 pub use lower::{MAX_DEPTH, MAX_ELEMENTS};
 
+use exact_kernel_style::svg::parse_view_box;
 use exact_kernel_style::{NodeType, PropId, PropValue, StyleProps};
 use std::fmt;
 
@@ -61,16 +67,10 @@ impl Natural {
                 .find(|(n, _)| n == name)
                 .map(|(_, v)| v.as_str())
         };
-        let view_box = get("viewBox").and_then(|v| {
-            let n: Vec<f32> = v
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|s| !s.is_empty())
-                .filter_map(|s| exact_num::parse_f64(s).ok())
-                .map(|f| f as f32)
-                .collect();
-            (n.len() == 4 && n[2] > 0.0 && n[3] > 0.0 && n.iter().all(|f| f.is_finite()))
-                .then(|| [n[0], n[1], n[2], n[3]])
-        });
+        let view_box = get("viewBox")
+            .and_then(parse_view_box)
+            .filter(|v| v.width > 0.0 && v.height > 0.0)
+            .map(|v| [v.x, v.y, v.width, v.height]);
         Natural {
             width: get("width").and_then(absolute_length),
             height: get("height").and_then(absolute_length),
@@ -348,6 +348,37 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_separates_the_numbers_of_a_shortened_file() {
+        let file = |transform: &str| {
+            parse(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-5-5 24 12\">\
+                 <g transform=\"{transform}\"><path d=\"M0 0H5V5\"/></g></svg>"
+            ))
+            .unwrap()
+        };
+        let short = file("translate(10-5)");
+        assert_eq!(short.natural.size(), (24.0, 12.0));
+        assert_eq!(short.warnings, Vec::<String>::new());
+        let spaced = file("translate(10 -5)");
+        assert_eq!(format!("{:?}", short.ops), format!("{:?}", spaced.ops));
+    }
+
+    #[test]
+    fn svg_images_drop_box_turns() {
+        for turn in ["rotateY(5deg)", "perspective(800px) rotateY(-6deg)"] {
+            let svg = format!(r#"<svg><rect width="8" height="8" transform="{turn}"/></svg>"#);
+            let doc = parse(&svg).unwrap();
+            assert!(
+                doc.warnings.iter().any(|w| w.contains("transform")),
+                "{:?}",
+                doc.warnings
+            );
+            let rect = created_types(&doc)[1].0;
+            assert!(node_style(&doc, rect).transform.is_none());
+        }
+    }
+
+    #[test]
     fn sniffing_reads_the_bytes_not_the_name() {
         assert!(sniff(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
         assert!(sniff(
@@ -424,6 +455,56 @@ mod tests {
                 assert!(warning.contains(&format!("on `<{tag}>`")), "{warning}");
                 assert!(warning.contains("external reference"), "{warning}");
             }
+        }
+    }
+
+    /// CSS reads `!important` in any case and with space after the `!`
+    /// (CSS Syntax 3 §5.4.6): the value without it is kept, in a rule or in
+    /// `style=""`, over the attribute's red.
+    #[test]
+    fn an_important_mark_in_any_case_keeps_its_value() {
+        let head = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\">";
+        for mark in [
+            "",
+            "!important",
+            "! important",
+            "!IMPORTANT",
+            " !Important ",
+        ] {
+            for text in [
+                format!("{head}<rect width=\"1\" height=\"1\" fill=\"#f00\" style=\"fill:#00f {mark}\"/></svg>"),
+                format!("{head}<style>rect{{fill:#00f {mark}}}</style><rect width=\"1\" height=\"1\" fill=\"#f00\"/></svg>"),
+            ] {
+                let doc = parse(&text).unwrap();
+                let fill = format!("{:?}", node_style(&doc, doc.svg + 1).fill);
+                assert!(fill.contains("65535"), "{text}: {fill}");
+                assert!(doc.warnings.is_empty(), "{text}: {:?}", doc.warnings);
+            }
+        }
+    }
+
+    /// With both, the plain `href` is the reference, wherever `xlink:href`
+    /// stands (SVG 2 §16.1.6).
+    #[test]
+    fn a_plain_href_wins_over_xlink_href_in_either_order() {
+        let href = PropId::from_name("href").unwrap();
+        for tag in [
+            "<use xlink:href='#a' href='#b'/>",
+            "<use href='#b' xlink:href='#a'/>",
+        ] {
+            let text = format!("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><defs><rect id='a' width='1' height='1'/><rect id='b' width='1' height='1'/></defs>{tag}</svg>");
+            let doc = parse(&text).unwrap();
+            let hrefs: Vec<String> = doc
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    SvgOp::SetProp { prop, value, .. } if *prop == href => {
+                        Some(format!("{value:?}"))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(hrefs, ["Str(\"#b\")"], "{tag}");
         }
     }
 

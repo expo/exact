@@ -53,7 +53,7 @@ configuration = ["default", "exact_typography", "exact_native", "exact_typograph
 id = "q-call"
 family = "Q"
 kind = "one-shot reply"
-protocol = ["exact_engine_api::Reply::Called", "exact_engine_api::Calls::take_calls"]
+protocol = ["exact_engine_api::Reply::Called", "exact_engine_api::Reply::CalledTable", "exact_engine_api::Calls::take_calls"]
 via = ["exact_engine_api::Engine::deliver"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
@@ -153,7 +153,7 @@ id = "c-clock"
 explorer = ["restored-timer-instance-alias", "refused-timer-reload"]
 family = "C"
 kind = "clock"
-protocol = ["exact_engine_api::Event::Clock", "exact_engine_api::Deadlines::post_deadline", "exact_engine_api::Deadlines::deadline", "exact_engine_api::Deadlines::armed_deadline", "exact_engine_api::Deadlines::live_clock"]
+protocol = ["exact_engine_api::Event::Clock", "exact_engine_api::Deadlines::post_deadline", "exact_engine_api::Deadlines::deadline", "exact_engine_api::Deadlines::armed_deadline", "exact_engine_api::Deadlines::live_clock", "exact_engine_api::Deadlines::present_frames"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
@@ -267,13 +267,13 @@ configuration = ["default", "exact_typography", "exact_native", "exact_typograph
 id = "e-input"
 family = "E"
 kind = "input"
-protocol = ["exact_engine_api::Event::Press", "exact_engine_api::Event::MousePress", "exact_engine_api::Event::Text", "exact_engine_api::Event::Paste", "exact_engine_api::Event::KeyboardHeight", "exact_engine_api::Event::Pick", "exact_engine_api::Event::Enter", "exact_engine_api::Event::ContextMenu", "exact_engine_api::Event::Back", "exact_engine_api::Event::DismissModal", "exact_engine_api::Event::Scroll"]
+protocol = ["exact_engine_api::Event::Press", "exact_engine_api::Event::MousePress", "exact_engine_api::Event::Text", "exact_engine_api::Event::Paste", "exact_engine_api::Event::KeyboardHeight", "exact_engine_api::Event::Pick", "exact_engine_api::Event::Enter", "exact_engine_api::Event::ContextMenu", "exact_engine_api::Event::Back", "exact_engine_api::Event::DismissModal", "exact_engine_api::Event::Scroll", "exact_engine_api::Event::Key", "exact_engine_api::Event::Reveal", "exact_engine_api::Event::Pan", "exact_engine_api::Event::Touch", "exact_engine_api::Event::Capture", "exact_engine_api::Event::View", "exact_engine_api::Event::Tool", "exact_engine_api::Event::Module", "exact_engine_api::Event::MotionEnd"]
 compares = { session = false, generation = false, owner = false }
 in_turn = "queued"
 status = "carried"
 interim = "input"
 evidence = "engine/core-engine/src/lib.rs: Engine::run; session/src/cli.rs; apple/swift/Navigation.swift: navigationController(_:didShow:); apple/tool/tests/navigation_phase.rs: retired_outlet_did_show_posts_no_back; apple/tool/tests/simulator/fixtures.rs: two-outlets-pop-in-one with mixes-outlets and wrong-pop-outlet"
-scope = "Raw input and Back have no captured session, generation or owner and use the current dispatch target. Before posting a UIKit system pop on main, the host compares the navigation controller by object identity with the current publication's outlets. It compares the shown view controller with the current scene stack's previous entry and excludes the top entry."
+scope = "Raw input and Back have no captured session, generation or owner and use the current dispatch target. The end of a motion names its ticket and the displayed revision. Before posting a UIKit system pop on main, the host compares the navigation controller by object identity with the current publication's outlets. It compares the shown view controller with the current scene stack's previous entry and excludes the top entry."
 finding = ["input-session", "input-generation", "input-owner"]
 
 [[row]]
@@ -477,7 +477,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native dialog"
-evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input, dispatch_published_shown; engine/core-engine/src/input.rs: native_decision; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input, dispatch_published_shown; engine/core-engine/src/input/delivery.rs: native_decision; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
 scope = "AppKit Toggle carries the old and new visibility states for the live popover mount. UIKit Close and RequestClose carry the presented dialog's issuing session and construction, a revision no newer than the publisher's held snapshot, and the live, uncovered node and generation. The image companion also checks its session and live projection. RequestClose dispatches Cancel. A standing commit with preventDefault or an unsupported command records a denial for that request. UIKit dismisses on a matching permission and clears an attempt that received no decision."
 finding = []
 
@@ -520,8 +520,22 @@ compares = { session = false, generation = true, owner = true }
 in_turn = "unavailable"
 status = "carried"
 interim = "published field policy"
-evidence = "engine/core-engine/src/input.rs: install_field_policy; engine/api/tests/completions/native.rs: field_policy_describes_the_shown_binding"
+evidence = "engine/core-engine/src/input/delivery.rs: install_field_policy; engine/api/tests/completions/native.rs: field_policy_describes_the_shown_binding"
 scope = "The local read uses the displayed field and generation. Value binding, editability and reader presence travel in that snapshot. The ensuing edit uses the captured shown input row, which checks session and construction as well."
+finding = []
+
+[[row]]
+configuration = ["exact_native", "exact_typography+exact_native", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
+id = "e-native-traverse"
+family = "E"
+kind = "input"
+protocol = ["exact_engine_api::Event::Traverse"]
+compares = { session = true, generation = true, owner = true }
+in_turn = "queued"
+status = "carried"
+interim = "native stack traversal"
+evidence = "engine/core-engine/src/routing.rs: traverse; engine/core-engine/src/routing_tests/history_tests.rs"
+scope = "Back history compares the displayed session, generation and revision. The source and destination visits must belong to the same selected stack and outlet."
 finding = []
 
 [[row]]
@@ -574,14 +588,14 @@ configuration = ["exact_native", "exact_typography+exact_native", "exact_native+
 id = "e-native-mounted"
 family = "E"
 kind = "input"
-protocol = ["exact_scene::NativeEvent::Focus", "exact_scene::NativeEvent::Blur", "exact_scene::NativeEvent::Contextmenu", "exact_scene::NativeEvent::ControlInput", "exact_scene::NativeEvent::ControlChange", "exact_scene::NativeEvent::FileCancel", "exact_scene::NativeEvent::SelectionChange", "exact_scene::NativeEvent::RangeReplacement", "exact_scene::NativeEvent::Load", "exact_scene::NativeEvent::ImageError", "exact_scene::NativeEvent::Message", "exact_scene::NativeEvent::Submit", "exact_scene::NativeEvent::PointerDown", "exact_scene::NativeEvent::PointerMove", "exact_scene::NativeEvent::PointerUp", "exact_scene::NativeEvent::Wheel", "exact_scene::NativeEvent::DragStart", "exact_scene::NativeEvent::DragEnd", "exact_scene::NativeEvent::LocalDrop", "exact_scene::NativeEvent::LocalDropPreviewed", "exact_scene::NativeEvent::LocalEnter", "exact_scene::NativeEvent::LocalOver", "exact_scene::NativeEvent::LocalLeave", "exact_scene::NativeEvent::IntrinsicSize"]
+protocol = ["exact_scene::NativeEvent::Focus", "exact_scene::NativeEvent::DetentChange", "exact_scene::NativeEvent::AccessibilityFocus", "exact_scene::NativeEvent::Blur", "exact_scene::NativeEvent::Contextmenu", "exact_scene::NativeEvent::ControlInput", "exact_scene::NativeEvent::ControlChange", "exact_scene::NativeEvent::FileCancel", "exact_scene::NativeEvent::FileError", "exact_scene::NativeEvent::MarkedInput", "exact_scene::NativeEvent::CompositionStart", "exact_scene::NativeEvent::CompositionEnd", "exact_scene::NativeEvent::AtomPress", "exact_scene::NativeEvent::SelectionChange", "exact_scene::NativeEvent::RangeReplacement", "exact_scene::NativeEvent::Load", "exact_scene::NativeEvent::DocumentScroll", "exact_scene::NativeEvent::ImageError", "exact_scene::NativeEvent::Message", "exact_scene::NativeEvent::Submit", "exact_scene::NativeEvent::PointerDown", "exact_scene::NativeEvent::PointerMove", "exact_scene::NativeEvent::PointerUp", "exact_scene::NativeEvent::PointerCancel", "exact_scene::NativeEvent::Wheel", "exact_scene::NativeEvent::DragStart", "exact_scene::NativeEvent::DragEnd", "exact_scene::NativeEvent::LocalDrop", "exact_scene::NativeEvent::LocalDropPreviewed", "exact_scene::NativeEvent::LocalEnter", "exact_scene::NativeEvent::LocalOver", "exact_scene::NativeEvent::LocalLeave", "exact_scene::NativeEvent::IntrinsicSize", "exact_scene::NativeEvent::Paste", "exact_scene::NativeEvent::Play", "exact_scene::NativeEvent::Waiting", "exact_scene::NativeEvent::Playing", "exact_scene::NativeEvent::Pause", "exact_scene::NativeEvent::Ended", "exact_scene::NativeEvent::MediaError", "exact_scene::NativeEvent::TimeUpdate", "exact_scene::NativeEvent::DurationChange", "exact_scene::NativeEvent::RateChange", "exact_scene::NativeEvent::Seeked", "exact_scene::NativeEvent::PictureEnter", "exact_scene::NativeEvent::PictureLeave", "exact_scene::NativeEvent::PictureError", "exact_scene::NativeEvent::RevealEnd", "exact_scene::NativeEvent::RangeCommit", "exact_scene::NativeEvent::ShareEnd", "exact_scene::NativeEvent::Beforeunload", "exact_scene::NativeEvent::UrlResult", "exact_scene::NativeEvent::Capture"]
 via = ["exact_engine_api::Event::Native", "exact_engine_api::ShownInputs::post_shown"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native events from mounted views"
-evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs: navigable; engine/api/tests/completions/native.rs"
-scope = "The captured native queue checks the issuing session and construction, the displayed revision and the mounted owner generation. The raw field receiver also accepts the final blur when a field becomes disabled."
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs: navigable; engine/api/tests/completions/native.rs; engine/core-engine/src/input/media.rs; engine/core-engine/src/canvas_capture.rs"
+scope = "The captured native queue checks the issuing session and construction, the displayed revision and the mounted owner generation. The raw field receiver also accepts the final blur when a field becomes disabled. The report of an audio player names the source that the player loaded and drops when the element binds another. The end of a reveal names the ticket that the session issued with it, and a ticket answers once. The answer to `captureScreenshot` also reaches a canvas that became inert since."
 finding = []
 
 [[row]]
@@ -589,12 +603,12 @@ configuration = ["exact_native", "exact_typography+exact_native", "exact_native+
 id = "e-native-gesture-commit"
 family = "E"
 kind = "input"
-protocol = ["exact_scene::NativeEvent::SwipeRight", "exact_scene::NativeEvent::SwipeLeft", "exact_scene::NativeEvent::HistorySwipe", "exact_scene::NativeEvent::DetentRelease", "exact_scene::NativeEvent::HeightRelease", "exact_scene::NativeEvent::TransformRelease", "exact_scene::NativeEvent::TransformGeometry", "exact_scene::NativeEvent::DoubleTap", "exact_scene::NativeEvent::LongPress", "exact_scene::NativeEvent::Pan", "exact_scene::NativeEvent::PanCancel", "exact_scene::NativeEvent::PanRelease", "exact_scene::NativeEvent::ReorderDrop", "exact_scene::NativeEvent::Refresh", "exact_scene::NativeEvent::ScrollDragStart"]
+protocol = ["exact_scene::NativeEvent::SwipeRight", "exact_scene::NativeEvent::SwipeLeft", "exact_scene::NativeEvent::HistorySwipe", "exact_scene::NativeEvent::DetentRelease", "exact_scene::NativeEvent::HeightRelease", "exact_scene::NativeEvent::TransformRelease", "exact_scene::NativeEvent::TransformGeometry", "exact_scene::NativeEvent::DoubleTap", "exact_scene::NativeEvent::LongPress", "exact_scene::NativeEvent::Pan", "exact_scene::NativeEvent::PanCancel", "exact_scene::NativeEvent::PanRelease", "exact_scene::NativeEvent::Pinch", "exact_scene::NativeEvent::PinchRelease", "exact_scene::NativeEvent::ReorderDrop", "exact_scene::NativeEvent::Refresh", "exact_scene::NativeEvent::ScrollDragStart", "exact_scene::NativeEvent::ScrollDragEnd", "exact_scene::NativeEvent::ScrollSnapChange"]
 via = ["exact_engine_api::Event::Native", "exact_engine_api::ShownInputs::post_shown"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "selected gesture commit receiver"
 evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs"
-scope = "Refresh and scroll drag start carry no payload or request number. Left and right swipes carry no payload. Numeric gesture records are limited to 256 bytes. Delivery checks the session, construction, displayed revision, live node generation, handler and payload. A history swipe must also match the displayed visit. Disabled, inert, covered and stale targets drop without running."
+scope = "Refresh and scroll drag start carry no payload or request number. A scroll drag end answers the start that the engine last accepted for the same mount, and reaches a covered or disabled scroller. A scroll snap change names at most two elements by node and generation, and reaches such a scroller too. Left and right swipes carry no payload. Numeric gesture records are limited to 256 bytes. Delivery checks the session, construction, displayed revision, live node generation, handler and payload. A history swipe must also match the displayed visit. Disabled, inert, covered and stale targets drop without running."
 finding = []

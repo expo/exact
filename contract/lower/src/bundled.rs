@@ -1,8 +1,10 @@
-//! Check literal media sources in the app's bundled folders. For UIKit,
+//! Check literal media sources in the app's bundled folders. For native hosts,
 //! also collect complete SVG paths an image can select (LLP 1240.003 D4).
 
+mod points;
+
 use crate::LowerError;
-use contract_syntax::{Component, Expr, File, Node, Span};
+use contract_syntax::{Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -11,8 +13,8 @@ const BUNDLED: &[&str] = &["assets", "deck"];
 
 /// Literal bundled paths, and SVG image files checked by the native parser
 /// (LLP 1011.001 D5), once per place written.
-pub(crate) fn check(
-    view: &[Node],
+pub(crate) fn check<'a>(
+    view: impl Iterator<Item = &'a Node>,
     root: &Path,
     native: bool,
     mut reads: Option<&mut crate::LowerReads>,
@@ -24,6 +26,13 @@ pub(crate) fn check(
         // Inlined components can repeat a literal at the same source location.
         if !seen.insert((what, source.clone(), span)) {
             return;
+        }
+        match what {
+            MARKER => return out.extend(marker_refusal(root, &source, span)),
+            points::SOURCE | points::COLOR => {
+                return out.extend(points::refusal(what, root, &source, span));
+            }
+            _ => {}
         }
         out.extend(refusal(what, &source, span));
         if what != "image source" {
@@ -72,17 +81,8 @@ pub struct SvgImages {
 impl SvgImages {
     /// Collect complete paths without enumerating the app's files.
     pub fn collect(file: &File) -> Self {
-        let expanded = contract_syntax::expand(file).unwrap_or_default();
-        let mut scope = Scope {
-            component: &expanded.root,
-            items: Vec::new(),
-        };
         let mut images = Self::default();
-        scope.nodes(&expanded.root.view, &mut |expr, direct| {
-            let Some(source) = literal(expr) else { return };
-            let Some(path) = svg_path(&source) else {
-                return;
-            };
+        visit_svg_images(file, |_, path, _, direct| {
             images
                 .direct
                 .entry(path.to_owned())
@@ -111,6 +111,56 @@ impl SvgImages {
     }
 }
 
+/// Expansion substitutes expressions into templates. The last nonempty
+/// literal must end in ".svg" or supply the final part of that extension.
+pub fn may_select_svg(file: &File) -> bool {
+    fn ending(text: &str) -> bool {
+        let n = text.len().min(4);
+        n != 0 && text.as_bytes()[text.len() - n..].eq_ignore_ascii_case(&b".svg"[4 - n..])
+    }
+
+    let candidate = |expr: &Expr| {
+        expr.walk().any(|part| match part {
+            Expr::Str(text, _) => ending(text),
+            Expr::Template(parts, _) => parts
+                .iter()
+                .any(|p| matches!(p, TemplatePart::Text(text) if ending(text))),
+            _ => false,
+        })
+    };
+    fn in_body(body: &[Stmt], candidate: fn(&Expr) -> bool) -> bool {
+        body.iter().any(|stmt| {
+            stmt.exprs().any(candidate)
+                || stmt
+                    .blocks()
+                    .into_iter()
+                    .any(|block| in_body(block, candidate))
+        })
+    }
+    file.fns.iter().any(|f| candidate(&f.body))
+        || file
+            .data_decls()
+            .iter()
+            .filter_map(|d| d.inline_expr.as_ref())
+            .any(candidate)
+        || file.components.iter().any(|c| {
+            c.bindings().any(|b| candidate(&b.expr))
+                || Node::walk(&c.view).flat_map(Node::exprs).any(candidate)
+                || c.actions
+                    .iter()
+                    .any(|action| in_body(&action.body, candidate))
+        })
+        || file
+            .vnext()
+            .is_some_and(|v| v.prop_defaults.values().any(candidate))
+        || file.routes.iter().flat_map(|r| &r.rows).any(|r| {
+            ending(&r.name)
+                || r.query_params
+                    .iter()
+                    .any(|q| q.default_value.as_deref().is_some_and(ending))
+        })
+}
+
 fn inside_app(root: &Path, relative: &Path) -> bool {
     let mut path = root.to_owned();
     for part in relative {
@@ -135,102 +185,430 @@ fn literal(expr: &Expr) -> Option<String> {
     }
 }
 
-/// Only a use of the bound item as an image source selects the list's entries.
-/// Other bindings hide an outer name, even if their values are unknown.
+#[derive(Clone)]
+enum Local<'a> {
+    Value(&'a Expr),
+    Parameter(usize),
+    Argument(&'a Expr, std::rc::Rc<Locals<'a>>),
+    Unknown,
+}
+
+type Locals<'a> = Vec<(&'a str, Local<'a>)>;
+
+fn arguments<'a>(
+    params: &'a [contract_syntax::Param],
+    args: &'a [Expr],
+    locals: &[(&'a str, Local<'a>)],
+) -> Locals<'a> {
+    let caller = std::rc::Rc::new(locals.to_vec());
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let arg = args
+                .get(i)
+                .map_or(Local::Unknown, |e| Local::Argument(e, caller.clone()));
+            (p.name.as_str(), arg)
+        })
+        .collect()
+}
+
+/// Visit complete SVG image paths in the expanded entry, retaining the spelling
+/// and source range of each literal even when several uses share a path.
+pub fn visit_svg_images(file: &File, mut visit: impl FnMut(&str, &str, Span, bool)) {
+    if !may_select_svg(file) {
+        return;
+    }
+    let expanded = contract_syntax::expand(file).unwrap_or_default();
+    Scope::collect(file, &expanded.root, &mut |expr, direct| {
+        if let Some(source) = literal(expr) {
+            if let Some(path) = svg_path(&source) {
+                visit(&source, path, expr.span(), direct);
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct Trace<'a> {
+    values: HashSet<(&'a str, Vec<&'a str>)>,
+    active: HashSet<*const Expr>,
+    cycles: usize,
+    declarations: HashMap<(*const Expr, Vec<&'a str>), Vec<Source<'a>>>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Source<'a> {
+    Literal(&'a Expr),
+    Parameter(usize, Vec<&'a str>),
+}
+
+enum Output<'a, 'v> {
+    Component(&'v mut dyn FnMut(&Expr, bool)),
+    Declaration(&'v mut Vec<Source<'a>>),
+}
+
+impl<'a> Output<'a, '_> {
+    fn emit(&mut self, source: Source<'a>, direct: bool) {
+        match self {
+            Self::Component(visit) => {
+                if let Source::Literal(expr) = source {
+                    visit(expr, direct);
+                }
+            }
+            Self::Declaration(sources) => {
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+        }
+    }
+}
+
 struct Scope<'a> {
+    file: &'a File,
     component: &'a Component,
-    items: Vec<(&'a str, &'a [Expr])>,
+    values: HashMap<&'a str, Vec<(&'a Expr, Locals<'a>)>>,
+    images: Vec<(&'a Expr, Locals<'a>)>,
 }
 
 impl<'a> Scope<'a> {
-    fn list(&self, value: &'a Expr) -> &'a [Expr] {
-        let value = match value {
-            Expr::Ident(name, _) if !self.items.iter().any(|(local, _)| local == name) => self
-                .component
-                .states
-                .iter()
-                .chain(&self.component.derives)
-                .find(|b| b.name == *name)
-                .map(|b| &b.expr),
-            _ => Some(value),
+    fn collect(file: &'a File, component: &'a Component, visit: &mut impl FnMut(&Expr, bool)) {
+        let mut scope = Self {
+            file,
+            component,
+            values: HashMap::new(),
+            images: vec![],
         };
-        match value {
-            Some(Expr::List(entries, _)) => entries,
-            _ => &[],
+        for binding in component.bindings() {
+            scope
+                .values
+                .entry(&binding.name)
+                .or_default()
+                .push((&binding.expr, vec![]));
+        }
+        // A handler may be declared after the image it changes.
+        scope.nodes(&component.view, &mut vec![]);
+        for action in &component.actions {
+            let mut locals = action
+                .params
+                .iter()
+                .map(|p| (p.name.as_str(), Local::Unknown))
+                .collect();
+            scope.writes(&action.body, &mut locals);
+        }
+        let mut seen = Trace::default();
+        for (image, locals) in &scope.images {
+            scope.results(
+                image,
+                locals,
+                &[],
+                true,
+                &mut seen,
+                &mut Output::Component(visit),
+            );
         }
     }
 
-    fn at(&self, subject: &'a Expr) -> &'a [Expr] {
-        match subject {
-            Expr::Call(name, args, _) if name == "at" && args.len() == 2 => self.list(&args[0]),
-            _ => &[],
+    fn writes(&mut self, body: &'a [Stmt], locals: &mut Locals<'a>) {
+        let depth = locals.len();
+        for stmt in body {
+            match stmt {
+                Stmt::Assign { target, expr, .. } => self
+                    .values
+                    .entry(target)
+                    .or_default()
+                    .push((expr, locals.clone())),
+                Stmt::Let { name, expr, .. } => locals.push((name, Local::Value(expr))),
+                Stmt::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    locals.push((&some.0, Local::Value(subject)));
+                    self.writes(&some.1, locals);
+                    locals.pop();
+                    self.writes(none, locals);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        let depth = locals.len();
+                        for name in arm.pattern.bindings() {
+                            locals.push((name, Local::Unknown));
+                        }
+                        self.writes(&arm.body, locals);
+                        locals.truncate(depth);
+                    }
+                }
+                _ => {
+                    for block in stmt.blocks() {
+                        self.writes(block, locals);
+                    }
+                }
+            }
         }
+        locals.truncate(depth);
     }
 
-    fn nodes(&mut self, nodes: &'a [Node], visit: &mut impl FnMut(&Expr, bool)) {
+    fn nodes(&mut self, nodes: &'a [Node], locals: &mut Locals<'a>) {
         for node in nodes {
             media(node, |what, value| {
                 if what == "image source" {
-                    self.results(value, true, visit);
+                    self.images.push((value, locals.clone()));
                 }
             });
-            for (children, binds) in node.scoped_child_lists() {
-                if children.is_empty() {
+            for part in node.exprs().flat_map(Expr::walk) {
+                let Expr::Call(name, args, _) = part else {
                     continue;
-                }
-                let depth = self.items.len();
+                };
+                let Some(action) = self.component.actions.iter().find(|a| a.name == *name) else {
+                    continue;
+                };
+                self.writes(&action.body, &mut arguments(&action.params, args, locals));
+            }
+            for (children, binds) in node.scoped_child_lists() {
+                let depth = locals.len();
                 for name in binds.iter() {
-                    let entries = match node {
-                        Node::Each { var, list, .. } if var == name => self.list(list),
-                        Node::Match { subject, .. } => self.at(subject),
-                        _ => &[],
+                    let value = match node {
+                        Node::Each { var, list, .. } if var == name => Some(list),
+                        Node::Match { subject, .. } => Some(subject),
+                        Node::Let { value, .. } => Some(value),
+                        _ => None,
                     };
-                    self.items.push((name, entries));
+                    locals.push((name, value.map_or(Local::Unknown, Local::Value)));
                 }
-                self.nodes(children, visit);
-                self.items.truncate(depth);
+                self.nodes(children, locals);
+                locals.truncate(depth);
             }
         }
     }
 
-    /// A condition or match subject can mention a file without displaying it.
-    fn results(&mut self, e: &'a Expr, direct: bool, visit: &mut impl FnMut(&Expr, bool)) {
-        let direct = match e {
-            Expr::Ternary(..) | Expr::Let { .. } => direct,
-            Expr::Match { .. } | Expr::EnumMatch { outcome: None, .. } => false,
+    // A declaration can be reached along many paths. Record its literals and
+    // the fields read from each parameter once, then substitute at each call.
+    fn declaration(
+        &self,
+        body: &'a Expr,
+        params: &'a [contract_syntax::Param],
+        fields: &[&'a str],
+        seen: &mut Trace<'a>,
+    ) -> Vec<Source<'a>> {
+        let key = (std::ptr::from_ref(body), fields.to_vec());
+        if let Some(sources) = seen.declarations.get(&key) {
+            return sources.clone();
+        }
+        // Collection precedes the type check that rejects recursion.
+        if !seen.active.insert(body) {
+            seen.cycles += 1;
+            return vec![];
+        }
+        let cycles = seen.cycles;
+        let locals: Locals = params
+            .iter()
+            .enumerate()
+            .map(|(i, param)| (param.name.as_str(), Local::Parameter(i)))
+            .collect();
+        let mut sources = vec![];
+        self.results(
+            body,
+            &locals,
+            fields,
+            false,
+            seen,
+            &mut Output::Declaration(&mut sources),
+        );
+        seen.active.remove(&key.0);
+        // A back edge cut off a result that another caller can reach.
+        if seen.cycles == cycles {
+            seen.declarations.insert(key, sources.clone());
+        }
+        sources
+    }
+
+    fn results(
+        &self,
+        e: &'a Expr,
+        locals: &[(&'a str, Local<'a>)],
+        fields: &[&'a str],
+        direct: bool,
+        seen: &mut Trace<'a>,
+        visit: &mut Output<'a, '_>,
+    ) {
+        match e {
             Expr::Ident(name, _) => {
-                if let Some((_, entries)) = self.items.iter().rev().find(|(local, _)| local == name)
+                if let Some(i) = locals.iter().rposition(|(local, _)| local == name) {
+                    let (value, env) = match &locals[i].1 {
+                        Local::Value(value) => (value, &locals[..i]),
+                        Local::Argument(value, caller) => (value, caller.as_slice()),
+                        Local::Parameter(i) => {
+                            visit.emit(Source::Parameter(*i, fields.to_vec()), false);
+                            return;
+                        }
+                        Local::Unknown => return,
+                    };
+                    self.results(value, env, fields, false, seen, visit);
+                } else if let Some(values) = self
+                    .values
+                    .get(name.as_str())
+                    .filter(|_| matches!(visit, Output::Component(_)))
                 {
-                    for entry in *entries {
-                        visit(entry, false);
+                    // State assignments can read the previous value, including through another slot.
+                    if seen.values.insert((name, fields.to_vec())) {
+                        for (value, env) in values {
+                            self.results(value, env, fields, false, seen, visit);
+                        }
+                    }
+                } else if let Some(value) = self
+                    .file
+                    .data_decls()
+                    .iter()
+                    .find(|d| d.name == name.trim_end_matches('@'))
+                    .filter(|_| {
+                        matches!(visit, Output::Declaration(_))
+                            || !self.file.shadows_data(self.component, name)
+                    })
+                    .and_then(|d| d.inline_expr.as_ref())
+                {
+                    for source in self.declaration(value, &[], fields, seen) {
+                        visit.emit(source, false);
                     }
                 }
-                return;
             }
-            _ => return visit(e, direct),
-        };
-        // The first operand is the condition, subject or let initializer.
-        for (result, binds) in e.scoped_operands().skip(1) {
-            let depth = self.items.len();
-            for name in binds.iter() {
-                let entries = match e {
-                    Expr::Match { subject, .. } => self.at(subject),
-                    _ => &[],
+            Expr::Member(base, field, _) => {
+                // The source graph also runs on ill-typed input such as x = x.icon.
+                if fields.iter().any(|key| std::ptr::eq(*key, field.as_str())) {
+                    return;
+                }
+                let mut path = fields.to_vec();
+                path.push(field);
+                self.results(base, locals, &path, false, seen, visit);
+            }
+            Expr::Call(_, args, _) | Expr::RecordUpdate { fields: args, .. } => {
+                if let Expr::Call(name, _, _) = e {
+                    if let Some(f) = self.file.fns.iter().find(|f| f.name == *name) {
+                        for source in self.declaration(&f.body, &f.params, fields, seen) {
+                            match source {
+                                Source::Parameter(i, path) => {
+                                    if let Some(arg) = args.get(i) {
+                                        self.results(arg, locals, &path, false, seen, visit);
+                                    }
+                                }
+                                literal => visit.emit(literal, false),
+                            }
+                        }
+                        return;
+                    }
+                    if name == "at" && args.len() == 2 {
+                        return self.results(&args[0], locals, fields, false, seen, visit);
+                    }
+                }
+                let Some((field, rest)) = fields.split_last() else {
+                    return;
                 };
-                self.items.push((name, entries));
+                if let Some(value) = args.iter().find_map(|arg| match arg {
+                    Expr::NamedArg(key, value, _) if key == field => Some(value),
+                    _ => None,
+                }) {
+                    self.results(value, locals, rest, false, seen, visit);
+                } else if let Expr::RecordUpdate { base, .. } = e {
+                    self.results(base, locals, fields, false, seen, visit);
+                }
             }
-            self.results(result, direct, visit);
-            self.items.truncate(depth);
+            Expr::List(entries, _) => {
+                for entry in entries {
+                    self.results(entry, locals, fields, false, seen, visit);
+                }
+            }
+            Expr::Some(value, _) | Expr::Typed(value, ..) => {
+                self.results(value, locals, fields, false, seen, visit)
+            }
+            Expr::Ternary(..)
+            | Expr::Let { .. }
+            | Expr::Match { .. }
+            | Expr::EnumMatch { outcome: None, .. } => {
+                let direct = direct && matches!(e, Expr::Ternary(..) | Expr::Let { .. });
+                for (result, binds) in e.scoped_operands().skip(1) {
+                    let mut env = locals.to_vec();
+                    for name in binds.iter() {
+                        let value = match e {
+                            Expr::Match { subject, .. } => Some(subject.as_ref()),
+                            Expr::Let { value, .. } => Some(value.as_ref()),
+                            _ => None,
+                        };
+                        env.push((name, value.map_or(Local::Unknown, Local::Value)));
+                    }
+                    self.results(result, &env, fields, direct, seen, visit);
+                }
+            }
+            Expr::Str(..) | Expr::Template(..) if fields.is_empty() => {
+                visit.emit(Source::Literal(e), direct)
+            }
+            _ => {}
         }
     }
 }
 
-fn sources(view: &[Node], mut visit: impl FnMut(&'static str, String, Span)) {
-    for node in Node::walk(view) {
+fn sources<'a>(
+    view: impl Iterator<Item = &'a Node>,
+    mut visit: impl FnMut(&'static str, String, Span),
+) {
+    for node in view {
         media(node, |what, value| {
             literals(value, &mut |source, span| visit(what, source, span))
         });
+        let Node::Element { tag, attrs, .. } = node else {
+            continue;
+        };
+        // The view of `@exact/maps`, whose records have no element of their own.
+        for list in attrs.iter().filter(|_| tag == "exact-map") {
+            for part in list.value.walk() {
+                let Expr::NamedArg(name, value, _) = part else {
+                    continue;
+                };
+                let what = match (list.name.as_str(), name.as_str()) {
+                    ("markers", "image") => MARKER,
+                    ("points", "src") => points::SOURCE,
+                    ("points", "color") => points::COLOR,
+                    _ => continue,
+                };
+                literals(value, &mut |source, span| visit(what, source, span));
+            }
+        }
     }
+}
+
+const MARKER: &str = "marker image";
+
+fn extension(source: &str) -> Option<&str> {
+    Path::new(source).extension()?.to_str()
+}
+
+/// A map finds a marker's picture among the app's own files, or by its name in SF Symbols.
+fn marker_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
+    let message = if let Some(symbol) = source.strip_prefix("symbol:") {
+        if symbol.starts_with("sf/") {
+            return None;
+        }
+        match exact_kernel_style::apple_symbol_name(symbol) {
+            "" => format!("{MARKER} `{source}` is no SF Symbol. Write `symbol:sf/<name>`."),
+            sf => format!(
+                "{MARKER} `{source}` is a role. On a map, write its SF Symbol, `symbol:sf/{sf}`."
+            ),
+        }
+    } else if source.starts_with("assets/")
+        && !is_outside(source)
+        && matches!(extension(source), Some("png" | "jpg" | "jpeg" | "webp"))
+        && root.join(source).is_file()
+    {
+        return None;
+    } else {
+        format!("{MARKER} `{source}` is not a file of the app. Add a PNG or JPEG file under assets/ and write \"assets/<name>\".")
+    };
+    Some(LowerError {
+        id: "lower-asset-path",
+        message,
+        span,
+    })
 }
 
 fn media<'a>(node: &'a Node, mut source: impl FnMut(&'static str, &'a Expr)) {
@@ -247,12 +625,17 @@ fn media<'a>(node: &'a Node, mut source: impl FnMut(&'static str, &'a Expr)) {
         "image" => "image source",
         "video" => "video source",
         "audio" => "audio source",
+        "source" => "media source",
         _ => return,
     };
     if let Some(value) = positional.first() {
         source(what, value);
     }
-    if matches!(tag.as_str(), "video" | "audio") {
+    if tag == "image" {
+        for a in attrs.iter().filter(|a| a.name == "placeholder") {
+            source("image placeholder", &a.value);
+        }
+    } else {
         for a in attrs {
             match a.name.as_str() {
                 "src" => source(what, &a.value),
@@ -325,6 +708,10 @@ fn literals(e: &Expr, visit: &mut impl FnMut(String, Span)) {
             literals(b, visit);
         }
         Expr::Let { body, .. } => literals(body, visit),
+        Expr::Some(value, _) => literals(value, visit),
+        Expr::Call(name, args, _) if name == contract_types::BUILTIN_SOME => {
+            args.iter().for_each(|value| literals(value, visit));
+        }
         _ => {
             if let Some(s) = literal(e) {
                 visit(s, e.span());
@@ -383,42 +770,5 @@ fn is_outside(source: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::is_outside;
-
-    #[test]
-    fn a_literal_file_outside_assets_is_refused_and_urls_and_bundled_paths_are_not() {
-        for outside in [
-            "public/logo.png",
-            "logo.png",
-            "./public/logo.png",
-            "images/a/b.jpg",
-            "assets/../public/logo.png",
-            "../logo.png",
-            "src/assets/logo.png",
-            "public/clip.mp4",
-            "assets\\logo.png",
-            "assets/..",
-        ] {
-            assert!(is_outside(outside), "{outside} ships");
-        }
-        for fine in [
-            "assets/logo.png",
-            "./assets/logo.png",
-            "assets/icons/star.svg",
-            "deck/slide.png",
-            "https://example.com/logo.png",
-            "http://example.com/a.png",
-            "symbol:heart",
-            "symbol:sf/heart.text.square",
-            "data:image/png;base64,iVBORw0",
-            "app:/tmp/frame.jpg",
-            "blob:abc",
-            "/assets/photo.jpg",
-            "gear",
-            "",
-        ] {
-            assert!(!is_outside(fine), "{fine} is refused");
-        }
-    }
-}
+#[path = "bundled_tests.rs"]
+mod tests;

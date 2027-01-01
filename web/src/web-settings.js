@@ -1,9 +1,13 @@
 // Rows hold the slot index, key and decoder. Named settings also carry imports and an optional window flag.
+// A value that holds a record is kept beside the shape in the row's last element.
 // Compare lists by content without serializing unchanged scalar drafts.
 function persistSnapshot(value) {
   return Array.isArray(value) ? JSON.stringify(value) : value;
 }
-/*settings{*/const SETTING_BYTES = 16384;
+/*record{*/function persistText(row, value) {
+  return JSON.stringify(row[5] ? [row[5], value] : value);
+}
+/*}else{*//*}record*//*settings{*/const SETTING_BYTES = 16384;
 function fitsSetting(text) {
   return text.length <= SETTING_BYTES && new TextEncoder().encode(text).length <= SETTING_BYTES;
 }/*}else{*//*}settings*/
@@ -17,14 +21,20 @@ function persistDecode(row, raw/*legacy{*/, path/*}else{*//*}legacy*/) {
       item = item[field];
     }/*}else{*//*}legacy*/
     const result = row[2](item);
-    /*legacy{*/if (path && result !== undefined && !fitsSetting(JSON.stringify(result))) return undefined;/*}else{*//*}legacy*/
+    /*legacy{*/if (path && result !== undefined && !fitsSetting(/*record{*/persistText(row, result)/*}else{*/JSON.stringify(result)/*}record*/)) return undefined;/*}else{*//*}legacy*/
     return result;
   } catch { return undefined; }
 }
 /*account{*/let persistPartition;
 function persistOpen(name) {
   persistPartition = name;
-  if (!name) return;
+  /*tab{*/// `null` is a fence. A confirmed session keeps only its own values in this tab.
+  if (name !== null) try {
+    for (const key of Object.keys(globalThis.sessionStorage))
+      // An account's name holds no colon.
+      if (key.slice(key.indexOf(':') + 1).startsWith(PERSIST_PRE) && !key.startsWith(name + ':')) globalThis.sessionStorage.removeItem(key);
+  } catch {}
+  /*}else{*//*}tab*/if (!name) return;
   for (const row of PERSIST_SLOTS) {
     row[1] = name + ':' + row.base;
     write(row[0], persistHydrate(row[0], row.initial));
@@ -38,26 +48,28 @@ function persistOpen(name) {
     row.base = row[1];
     return initial;
   }
-  /*}else{*//*}account*//*origin{*/row.initial = initial;/*}else{*//*}origin*/
+  /*}else{*//*}account*//*initial{*/row.initial = initial;/*}else{*//*}initial*/
   const key = row[1];
-  let value;
+  let value, why;
   try {
     const storage = /*window{*/row[4] ? globalThis.sessionStorage : /*}else{*//*}window*/globalThis.localStorage;
     const current = storage.getItem(key);
     value = persistDecode(row, current);
+    if (current !== null && value === undefined) why = "What was saved is too long or does not fit the state's type.";
     /*settings{*/if (current === null && row[3]) {
       value = persistDecode(row, storage.getItem(key + ':import'));
-      /*legacy{*/if (value === undefined) {
+      /*legacy{*/if (value === undefined/*forget{*/ && storage.getItem(key + ':import') !== ''/*}else{*//*}forget*/) {
         for (const [source, path] of row[3]) {
           value = persistDecode(row, storage.getItem(source), path);
           if (value === undefined) continue;
           // A choice made concurrently by another page always owns the primary key.
-          try { storage.setItem(key + ':import', JSON.stringify(value)); } catch {}
+          try { storage.setItem(key + ':import', /*record{*/persistText(row, value)/*}else{*/JSON.stringify(value)/*}record*/); } catch {}
           break;
         }
       }/*}else{*//*}legacy*/
     }/*}else{*//*}settings*/
-  } catch {}
+  } catch (error) { why = error; }
+  if (why) console.warn(key + ' was not read, so the state starts from its declared value. ' + why);
   if (value === undefined) value = initial;
   row.saved = persistSnapshot(value);
   return value;
@@ -92,24 +104,74 @@ function persistOpen(name) {
 }
 addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
-function persistSave() {/*account{*/
+/*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
+// takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
+// Clearing the storage is a reset too. It takes the number away, so the count starts again at 0.
+function persistHearReset(cleared) {
+  // A page that cannot read the storage would take it for cleared.
+  try { globalThis.localStorage.length; } catch { return; }
+  const gen = routeAfRead()?.g ?? '0', next = routeAfNum(gen), now = routeAfNum(routeAuthGen);
+  if (!published || !cleared && (next ? next <= now : !now)) return;
+  routeEndRestored();
+  routeAuthGen = gen;
+  routeAfTab();
+  turn(() => {});
+  writeRecord({});
+}
+addEventListener('storage', ({key, storageArea}) => {
+  if (key === routeAfKey) persistHearReset();
+  else if (key === null && storageArea !== globalThis.sessionStorage) persistHearReset(true);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) persistHearReset(); });
+addEventListener('pageshow', ({persisted}) => { if (persisted) persistHearReset(); });
+/*}else{*//*}hears*/
+/*forgets{*/// The initial value that the turn stores. Its key goes once the turn stands.
+function persistForget(index, value) {
+  browserCommands.push([persistRemove, index, persistSnapshot(value)]);
+  return value;
+}
+function persistRemove(index, initial) {
+  /*account{*/if (!persistPartition) return;
+  /*}else{*//*}account*/const row = PERSIST_SLOTS.find(r => r[0] === index);
+  // A later assignment chooses this value. Other removals may still be pending.
+  if (persistSnapshot(read()[index]) !== initial) return persistSave([row]);
+  const key = row[1];
+  try {
+    const storage = /*window{*/row[4] ? globalThis.sessionStorage : /*}else{*//*}window*/globalThis.localStorage;
+    storage.removeItem(key);
+    // The empty import keeps the next start from importing the older key again.
+    /*settings{*/if (row[3]) /*legacy{*/if (row[3].length) storage.setItem(key + ':import', ''); else /*}else{*//*}legacy*/storage.removeItem(key + ':import');/*}else{*//*}settings*/
+    // After a refused removal, the next accepted turn saves the initial value.
+    row.saved = initial;
+    row.lost = 0;
+  } catch (why) {
+    console.warn(key + ' was not forgotten. The next start reads the last saved value. ' + why);
+  }
+}
+/*}else{*//*}forgets*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
   const values = read();
-  for (const row of PERSIST_SLOTS) {
+  for (const row of /*forget{*/rows ?? /*}else{*//*}forget*/PERSIST_SLOTS) {
     const [index, key] = row;
-    try {
+    /*forget{*/if (browserCommands?.some(([run, slot]) => run === persistRemove && slot === index)) continue;
+    /*}else{*//*}forget*/try {
       const value = values[index];
       const next = persistSnapshot(value);
       if (next === undefined || row.saved === next) continue;
       /*settings{*/const stable = row[3];/*}else{*//*}settings*/
       const limit = /*settings{*/stable ? SETTING_BYTES : /*}else{*//*}settings*/65536;
+      const tooLong = 'Keep its JSON within ' + limit / 1024 + ' KiB.';
       // Even without escapes, JSON adds two quotes. UTF-8 needs at least one byte per code unit.
-      if (typeof value === 'string' && value.length + 2 > limit) continue;
-      const json = Array.isArray(value) ? next : JSON.stringify(value);
-      if (/*settings{*/stable ? !fitsSetting(json) : /*}else{*//*}settings*/json.length > limit) continue;
+      if (typeof value === 'string' && value.length + 2 > limit) throw tooLong;
+      const json = Array.isArray(value)/*record{*/ && !row[5]/*}else{*//*}record*/ ? next : /*record{*/persistText(row, value)/*}else{*/JSON.stringify(value)/*}record*/;
+      if (/*settings{*/stable ? !fitsSetting(json) : /*}else{*//*}settings*/json.length > limit) throw tooLong;
       /*window{*/(row[4] ? globalThis.sessionStorage : globalThis.localStorage)/*}else{*/globalThis.localStorage/*}window*/.setItem(key, json);
       // A refused write must still be eligible on the next accepted turn.
       row.saved = next;
-    } catch {}
+      row.lost = 0;
+    } catch (why) {
+      if (!row.lost) console.warn(key + ' was not saved. The next start reads the last saved value. ' + why);
+      row.lost = 1;
+    }
   }
 }

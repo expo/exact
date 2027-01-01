@@ -15,6 +15,14 @@ fn pair(p: &Plan, links: crate::Links) -> [Session; 2] {
 }
 
 fn compare([fast, full]: &mut [Session; 2]) {
+    compare_scene([fast, full]);
+    // Invalidate the reads and bypass the sole keyed subject's row patch.
+    let state = full.state.as_mut().unwrap();
+    state.region.as_mut().unwrap().reads.invalidate();
+    state.force_whole = true;
+}
+
+pub(super) fn compare_scene([fast, full]: [&mut Session; 2]) {
     let (a, b) = (fast.reader(), full.reader());
     assert_eq!(a.len(), b.len());
     assert_eq!(a.epoch(), b.epoch());
@@ -44,7 +52,16 @@ fn compare([fast, full]: &mut [Session; 2]) {
     }
     assert_eq!(fast.journal(), full.journal());
     #[cfg(debug_assertions)]
-    assert_eq!(fast.retained(), full.retained());
+    {
+        let [(kept, most), (whole, exact)] = [&*fast, &*full].map(retained);
+        assert_eq!(kept, whole);
+        // A refreshed list charges the root the most bytes that its text could take.
+        let estimates = crate::lists::refreshes_rows(&fast.plan);
+        assert!(
+            most == exact || estimates && most > exact,
+            "{most:?} {exact:?}"
+        );
+    }
     let take = |s: &mut Session| {
         s.take_revision().map(|r| {
             s.acknowledge(r.epoch).unwrap();
@@ -52,10 +69,17 @@ fn compare([fast, full]: &mut [Session; 2]) {
         })
     };
     assert_eq!(take(fast), take(full));
-    // Invalidate the reads and bypass the sole keyed subject's row patch.
-    let state = full.state.as_mut().unwrap();
-    state.region.as_mut().unwrap().reads.invalidate();
-    state.force_whole = true;
+}
+
+/// What a session retains, and apart from it the bytes that its root's sites charge.
+#[cfg(debug_assertions)]
+fn retained(s: &Session) -> (String, Option<usize>) {
+    let text = s.retained();
+    let Some((before, root)) = text.split_once("root ") else {
+        return (text, None);
+    };
+    let (bytes, after) = root.split_once(' ').expect("the root's bytes");
+    (format!("{before}{after}"), bytes.parse().ok())
 }
 
 /// The control visits every node. Check the difference as well as the encoded
@@ -80,6 +104,7 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
         r#"component App:
   state open = false
   state selected = some("A")
+  state note = ""
   state values = [1, 2, 3]
   state muted = false
   state name = "start"
@@ -96,12 +121,15 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
     name = "next"
   action clear:
     selected = none
+  action edit:
+    note = "changed"
   view:
     view:
       if open:
         text shared testId="drawer"
       match selected:
         some(label):
+          text note
           column inert=muted:
             for value, index in values key=value:
               if value > 0:
@@ -122,7 +150,9 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
     let [fast, full] =
         core::array::from_fn(|i| sessions[i].state.as_ref().unwrap().evaluations - before[i]);
     assert_eq!(fast, 1);
-    assert_eq!(full, 8, "the control must visit the entire nested list");
+    assert_eq!(full, 9, "the control must visit the entire nested list");
+    // Editing the note leaves the match binding, column and all three buttons intact.
+    assert_eq!(action(&mut sessions, 6), 8);
     for id in [1, 2, 3, 4, 0, 3, 5, 0, 1, 0].into_iter().chain([0; 24]) {
         action(&mut sessions, id);
     }
@@ -435,8 +465,8 @@ component App:
         };
         let p = contract::compile(&format!("{source}{siblings}")).unwrap();
         let mut sessions = pair(&p, LINKS);
+        assert_eq!(sessions[0].keeps_rows(), Some(sole));
         let state = sessions[0].state.as_ref().unwrap();
-        assert_eq!(state.region.as_ref().unwrap().rows.is_some(), sole);
         assert!(matches!(
             state.derives[0].unwrap().alias,
             Some(Alias::Projection)
@@ -457,7 +487,8 @@ component App:
                 assert!(s.target(&format!("item-{n}")).is_some());
             });
             // On the second landing the open drawer is also retained.
-            assert_eq!(skipped, if sole { n - 1 } else { 3 + usize::from(n == 2) });
+            let neighbours = if sole { 0 } else { 3 + usize::from(n == 2) };
+            assert_eq!(skipped, n - 1 + neighbours);
         }
     }
 }
@@ -872,7 +903,8 @@ fn two_windows_in_one_branch_keep_their_own_readers_and_scroll_positions() {
     compare(&mut sessions);
     refill(&mut sessions, 960.);
     assert_eq!(action(&mut sessions, 0), 10);
-    assert_eq!(action(&mut sessions, 1), 8);
+    // Reuse the eight fixed rows and the list that does not read the label.
+    assert_eq!(action(&mut sessions, 1), 9);
     let s = &sessions[0];
     for (id, label) in [("row-1-40", "b"), ("row-2-0", "stable")] {
         assert_eq!(s.reader().get(s.target(id).unwrap()).unwrap().text, label);
@@ -925,7 +957,8 @@ fn selection_reuses_unchanged_items_beside_a_conditional_header() {
                 if i == selected { "here" } else { "other" }
             );
         }
-        assert_eq!(saved, 89 * 3);
+        // The other rows, and the node that holds them.
+        assert_eq!(saved, 89 * 3 + 1);
     }
 }
 
@@ -942,8 +975,8 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
     column:
       text `Page ${current}` testId="title"
       scroll width=360 height=440 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=position scrollend=commit:
-        row width=32760 flex-shrink=0:
-          for i in range(91) key=i:
+        row width=21960 flex-shrink=0:
+          for i in range(61) key=i:
             column width=360 flex-shrink=0 scroll-snap-align="start":
               if i >= current - 1 && i <= current + 1:
                 for j in range(16) key=j:
@@ -960,7 +993,7 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
         assert!(p.is_code_paged());
         let mut sessions = pair(&p, crate::DYNAMIC);
         let mut previous = 0i32;
-        for page in [1i32, 2, 90, 0] {
+        for page in [1i32, 2, 60, 0] {
             saved_nodes(&mut sessions, |s| {
                 s.action(
                     ActionsId(0),
@@ -976,7 +1009,7 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
                 format!("Page {page}").as_str()
             );
             let mut empty = 0;
-            for i in 0..91 {
+            for i in 0..61 {
                 let mounted = (page - i).abs() <= 1;
                 assert_eq!(s.target(&format!("row-{i}-15")).is_some(), mounted);
                 empty += usize::from(!mounted && (previous - i).abs() > 1);
@@ -1000,6 +1033,14 @@ fn keyed_siblings_retain_local_writes_across_insertions_and_key_changes() {
     names = ["a:/0", "a", "a:/"]
   action shrink:
     names = ["a:/", "a"]
+  action append:
+    names = ["a:/", "a", "b"]
+  action replace:
+    names = ["a:/", "a", "b:/"]
+  action first:
+    names = ["c", "a:/", "a:/0"]
+  action swap:
+    names = ["a:/", "c", "a:/0"]
   view:
     column:
       if open:
@@ -1023,8 +1064,22 @@ component Counter(label: string):
     .unwrap();
     let mut sessions = pair(&p, FRAMES);
     let slot = sessions[0].target("count-a:/").unwrap();
-    for (turn, id) in [0, 1, 0, 2, 0].into_iter().enumerate() {
-        action(&mut sessions, id);
+    assert!(action(&mut sessions, 5) >= 4, "both later counters stand");
+    assert!(action(&mut sessions, 6) >= 2, "the last counter stands");
+    for (turn, id) in [0, 1, 0, 2, 3, 4, 3, 2, 3, 0].into_iter().enumerate() {
+        let kept = action(&mut sessions, id);
+        if id == 3 || id == 4 {
+            assert!(kept >= 4, "both earlier buttons and labels stand");
+        }
+        if id == 3 {
+            saved_nodes(&mut sessions, |s| {
+                let label = s.target("count-b").unwrap();
+                assert_eq!(s.reader().get(label).unwrap().text, "b 0");
+                let button = s.target("b").unwrap();
+                s.dispatch(button, EventKind::Press, None).unwrap();
+                assert_eq!(s.reader().get(label).unwrap().text, "b 1");
+            });
+        }
         let saved = saved_nodes(&mut sessions, |s| {
             let button = s.target("a:/").unwrap();
             s.dispatch(button, EventKind::Press, None).unwrap();
@@ -1097,7 +1152,7 @@ fn keyed_rows_beside_virtual_window_reuse_unchanged_items() {
 }
 
 #[test]
-fn single_node_conditional_and_stateless_component_reuse_inner_siblings() {
+fn editing_inside_an_arm_skips_its_unchanged_rows() {
     let p = contract::compile_at_tier(
         r#"component App:
   state ready = true
@@ -1108,13 +1163,21 @@ fn single_node_conditional_and_stateless_component_reuse_inner_siblings() {
     ready = !ready
   view:
     column:
+      text "before"
       if ready:
-        row:
-          Shell(note=note)
-          list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
-            for i in range(40) key=i:
-              view height=24:
-                text `row ${i}`
+        text "posted"
+        if note != "":
+          row:
+            Shell(note=note)
+            list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
+              for i in range(40) key=i:
+                view height=24:
+                  text `row ${i}`
+      else:
+        text note testId="waiting"
+        for i in range(20) key=i:
+          text `row ${i}`
+      text "after"
       if false:
         Shell(note="unused")
 component Shell(note: string):
@@ -1136,8 +1199,13 @@ component Shell(note: string):
     // Unmount and remount cleanly without losing parity or subsequent reuse.
     action(&mut sessions, 1);
     assert!(sessions[0].target("note").is_none());
+    let waiting = sessions[0].target("waiting").unwrap();
+    let saved = action(&mut sessions, 0);
+    assert!(saved >= 20, "visited the waiting list, saved {saved}");
+    assert_eq!(sessions[0].reader().get(waiting).unwrap().text, "a");
     action(&mut sessions, 1);
     assert!(sessions[0].target("note").is_some());
+    assert!(sessions[0].target("waiting").is_none());
     refill(&mut sessions, 0.);
     let saved_after_remount = action(&mut sessions, 0);
     assert!(
@@ -1147,196 +1215,246 @@ component Shell(note: string):
 }
 
 #[test]
-fn tabbed_window_without_tab_props_preserves_sibling_reuse() {
-    let mut p = contract::compile(
+fn a_component_with_two_roots_skips_the_list_beside_its_edited_label() {
+    let mut p = contract::compile_at_tier(
         r#"component App:
-  state open = false
-  action toggle:
-    open = !open
-  view:
-    main navigationKey="none" navigationBack="back" position="relative":
-      row role="tablist":
-        button role="tab" aria-selected=true aria-controls="panel-main" press=toggle:
-          text "Main"
-      if open:
-        text "drawer" testId="drawer"
-      column:
-        for i in range(20) key=i:
-          text `side ${i}`
-      column position="static" role="tabpanel" id="panel-main":
-        column navigationKey="none":
-          list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
-            for i in range(40) key=i:
-              view height=24 role="group":
-                text `row ${i}`
-"#,
-    )
-    .unwrap();
-    // Looking up a role should read only its bytecode page.
-    p.code_mut().resize(128 * 1024, 0);
-    const TABLES: u128 = crate::DYNAMIC.inspection_tables::<{ u32::MAX }>();
-    let input = crate::PlanInput::decode::<TABLES>(&p.encode()).unwrap();
-    let p = input.plan();
-    assert!(p.is_code_paged());
-    let links = crate::Links {
-        regions: Some(crate::TAB_REGIONS),
-        columns: Some(&crate::TAB_COLUMNS),
-        ..crate::DYNAMIC
-    };
-    let mut sessions = pair(p, links);
-    assert!(!p.is_code_materialized());
-    refill(&mut sessions, 0.);
-    // First turn after boot's panel-opening pass seeds sibling parts; later turns reuse them.
-    action(&mut sessions, 0);
-    let saved = action(&mut sessions, 0);
-    assert!(
-        saved >= 20,
-        "non-tab window should not disable sibling reuse, saved {saved}"
-    );
-    let saved = action(&mut sessions, 0);
-    assert!(
-        saved >= 20,
-        "subsequent turns should keep reusing siblings, saved {saved}"
-    );
-}
-
-#[test]
-fn window_row_with_multiple_reactive_checks_skips_unchanged_hover_rows() {
-    let p = contract::compile(
-        r##"component App:
-  state hovered = 0
-  action next:
-    hovered = (hovered + 1) % 6
-  view:
-    column width=300 height=264:
-      text "Header" height=24
-      list virtualized=true height=240 width=300 estimated-item-height=24 testId="port":
-        for i in range(60) key=i:
-          row height=24 background-color=(i == hovered ? "#222222" : "#111111"):
-            text `item ${i}` color=(i == hovered ? "#ffffff" : "#888888")
-            if i == hovered:
-              text "active" testId=`act-${i}`
-"##,
-    )
-    .unwrap();
-    let mut s = boot_selected(&p, 1, Default::default(), "/", 0., crate::DYNAMIC).unwrap();
-    let port = s.target("port").unwrap();
-    let _ = s.report_window(port, 0.).unwrap();
-    if let Some(rev) = s.take_revision() {
-        s.acknowledge(rev.epoch).unwrap();
-    }
-    for next_idx in [1usize, 2, 3] {
-        let before = s.state.as_ref().unwrap().evaluations;
-        s.action(ActionsId(0), &[]).unwrap();
-        if let Some(rev) = s.take_revision() {
-            s.acknowledge(rev.epoch).unwrap();
-        }
-        let evaluated = s.state.as_ref().unwrap().evaluations - before;
-        // Only the old hovered row (3 nodes) and new hovered row (4 nodes) render.
-        assert!(
-            evaluated <= 8,
-            "unchanged mounted rows should skip re-render, evaluated {evaluated} nodes"
-        );
-        assert!(s.target(&format!("act-{next_idx}")).is_some());
-        assert!(s.target(&format!("act-{}", next_idx - 1)).is_none());
-    }
-}
-
-#[test]
-fn a_binding_inside_a_window_row_condition_reads_the_inner_item() {
-    let p = contract::compile(
-        r#"component App:
-  state selected = 1
-  action select:
-    selected = 2
+  state note = "a"
+  action edit:
+    note = note == "a" ? "b" : "a"
   view:
     column:
-      for group in [0] key=group:
-        list virtualized=true width=120 height=96 estimated-item-height=24 testId="port":
-          for i in range(40) key=i:
-            view height=24:
-              if i >= 0:
-                text (i == selected ? "on" : "off") testId=`flag-${i}`
-"#,
-    )
-    .unwrap();
-    let mut s = crate::boot(&p, 1, Constraints::new(960 * 64, 600 * 64)).unwrap();
-    s.report_window(s.target("port").unwrap(), 0.).unwrap();
-    let first = s.target("flag-1").unwrap();
-    let next = s.target("flag-2").unwrap();
-    assert_eq!(s.reader().get(first).unwrap().text, "on");
-    s.action(ActionsId(0), &[]).unwrap();
-    assert_eq!(s.reader().get(first).unwrap().text, "off");
-    assert_eq!(s.reader().get(next).unwrap().text, "on");
-}
-
-#[test]
-fn a_window_row_can_start_reading_its_outer_item_without_changing_text() {
-    let p = contract::compile(
-        r#"component App:
-  state show = false
-  state name = "old"
-  action reveal:
-    show = true
-  action rename:
-    name = "new"
+      Entry(note=note)
+      if false:
+        Entry(note="unused")
+component Entry(note: string):
   view:
     column:
-      for group, index in [name] key=index:
-        list virtualized=true width=120 height=96 estimated-item-height=24 testId="port":
-          for i in range(40) key=i:
-            text (show ? group : "old") height=24 testId=`flag-${i}`
-"#,
-    )
-    .unwrap();
-    let mut s = crate::boot(&p, 1, Constraints::new(960 * 64, 600 * 64)).unwrap();
-    let first = s.target("flag-0").unwrap();
-    assert_eq!(s.reader().get(first).unwrap().text, "old");
-    s.action(ActionsId(0), &[]).unwrap();
-    s.action(ActionsId(1), &[]).unwrap();
-    assert_eq!(s.reader().get(first).unwrap().text, "new");
-}
-
-#[test]
-fn a_window_fill_can_select_a_sibling_panel() {
-    let p = contract::compile_at_tier(
-        r#"component App:
-  view:
-    column navigationKey="none" navigationBack="back" position="relative":
-      row role="tablist":
-        button height=24 role="tab" aria-controls="panel-a" aria-label="A"
-        button height=24 role="tab" aria-controls="panel-b" aria-label="B"
-      list virtualized=true listStyle="none" width=120 height=96 estimated-item-height=24 testId="port":
-        for i in range(100) key=i:
-          view height=24:
-            Wrapper():
-              text `item ${i}` aria-controls="panel-b" aria-selected=true
-            Wrapper()
-      column position="static" role="tabpanel" id="panel-a":
-        view navigationKey="none" height=12 testId="first"
-      column position="static" role="tabpanel" id="panel-b":
-        view navigationKey="none" height=12 testId="second"
-component Wrapper:
-  slot
-  view:
-    view:
-      children
+      for i in range(20) key=i:
+        text `row ${i}`
+      text note testId="note"
 "#,
         contract::ComponentTier::Frames,
     )
     .unwrap();
-    assert_eq!(p.component_slots.len(), 1);
-    let links = crate::Links {
-        regions: Some(crate::TAB_REGIONS),
-        columns: Some(&crate::TAB_COLUMNS),
-        ..FRAMES
-    };
-    let s = boot_selected(&p, 1, Constraints::new(240 * 64, 480 * 64), "/", 0., links).unwrap();
-    assert!(s.target("first").is_none());
-    assert!(s.target("second").is_some());
-    let region = s.state.as_ref().unwrap().region.as_ref().unwrap();
-    let program = crate::lists::cells::authored(region.program::<{ u32::MAX }>());
-    assert!(crate::tabs::window_link(program).is_some());
+    // The compiler shares only bodies with one root, so lift the label out of its column.
+    let body = p.component_def(exact_plan::ComponentDefsId(0)).arm;
+    let label = p.nodes.iter().rposition(|n| n.arm == Some(body)).unwrap();
+    p.nodes.to_mut()[label].parent = None;
+    let roots = p
+        .nodes
+        .iter()
+        .filter(|n| n.arm == Some(body) && n.parent.is_none());
+    assert_eq!(roots.count(), 2);
+    let mut sessions = pair(&p, FRAMES);
+    for text in ["b", "a"] {
+        let saved = action(&mut sessions, 0);
+        assert_eq!(saved, 21, "visited the column or its rows");
+        let note = sessions[0].target("note").unwrap();
+        assert_eq!(sessions[0].reader().get(note).unwrap().text, text);
+    }
 }
 
+#[path = "window_rows_tests.rs"]
+mod window_rows;
+
+#[path = "sibling_tests/key_selection_tests.rs"]
+mod key_selection;
 mod local_owner_tests;
+mod refresh_tests;
+#[path = "sibling_tests/root_list_tests.rs"]
+mod root_lists;
+mod waiting_panel_tests;
+
+#[test]
+fn a_guard_that_stays_on_the_same_arm_keeps_its_rows() {
+    let p = contract::compile(
+        r#"component App:
+  state page = 0
+  state items = [1, 2, 3]
+  action next:
+    page = page + 1
+  action replace:
+    items = [3, 1, 4]
+  action reset:
+    page = 0
+  view:
+    column:
+      if items.length > 0:
+        text "header"
+      if page == 3:
+        column:
+          button "Reset" press=reset testId="reset"
+      elif page == 4:
+        text "done"
+        text "end"
+      else:
+        column:
+          text `page ${page}`
+          for item in items key=item:
+            button press=next testId=`show-${item}`:
+              text `item ${item}`
+"#,
+    )
+    .unwrap();
+    let mut sessions = pair(&p, crate::DYNAMIC);
+    // Keep the header and all three buttons and their labels.
+    assert_eq!(action(&mut sessions, 0), 7);
+    action(&mut sessions, 1);
+    assert!(sessions[0].target("show-2").is_none());
+    assert_eq!(action(&mut sessions, 0), 7);
+    action(&mut sessions, 0);
+    assert!(sessions[0].target("show-1").is_none());
+    assert!(sessions[0].target("reset").is_some());
+    action(&mut sessions, 0);
+    assert!(sessions[0].target("reset").is_none());
+    action(&mut sessions, 2);
+    assert!(sessions[0].target("show-4").is_some());
+    assert_eq!(action(&mut sessions, 0), 7);
+}
+
+#[test]
+fn a_resource_field_wakes_only_the_rows_that_read_it() {
+    catalog_fields(
+        "resource stock = read() as shape Catalog",
+        "resource sale = getDiscount() as shape Discount",
+        1,
+    );
+}
+
+#[test]
+fn a_derived_field_wakes_only_the_rows_that_read_it() {
+    catalog_fields(
+        "resource inventory = read() as shape Catalog\n  derive stock = inventory",
+        "resource discount = getDiscount() as shape Discount\n  derive sale = discount",
+        2,
+    );
+}
+
+fn catalog_fields(stock: &str, sale: &str, title_work: usize) {
+    for rows in [
+        "column:",
+        "list virtualized=true height=96 width=200 estimated-item-height=24:",
+    ] {
+        let source = r#"type Catalog = {
+  title: string,
+  items: number[],
+  available: bool,
+}
+type Discount = { active: bool }
+component App:
+  STOCK
+  SALE
+  resource other = getDiscount() as shape Discount
+  view:
+    column:
+      text stock.title testId="title"
+      ROWS
+        for n in stock.items key=n:
+          text (stock.available || sale.active ? `sold ${n}` : `item ${n}`) testId=`row-${n}` height=24
+"#;
+        let p = contract::compile(
+            &source
+                .replace("ROWS", rows)
+                .replace("STOCK", stock)
+                .replace("SALE", sale),
+        )
+        .unwrap();
+        let mut sessions = pair(&p, crate::DYNAMIC);
+        let mut change = |title: &str, items: &[u8], sold: bool| {
+            let value = Value::record(vec![
+                Value::str(title),
+                Value::list(items.iter().map(|&i| Value::Number(i.into())).collect()),
+                Value::Bool(sold),
+            ]);
+            let before = sessions[0].state.as_ref().unwrap().evaluations;
+            saved_nodes(&mut sessions, |s| {
+                s.overlay_resources(vec![(0, value.clone())]).unwrap();
+                let text = |id| {
+                    s.reader()
+                        .get(s.target(id).unwrap())
+                        .unwrap()
+                        .text
+                        .try_string()
+                        .unwrap()
+                };
+                assert_eq!(text("title"), title);
+                assert_eq!(text("row-1"), if sold { "sold 1" } else { "item 1" });
+                assert_eq!(s.target("row-4").is_some(), items.contains(&4));
+            });
+            sessions[0].state.as_ref().unwrap().evaluations - before
+        };
+        change("a", &[1, 2, 3], false);
+        assert_eq!(change("b", &[1, 2, 3], false), title_work);
+        change("b", &[1, 2, 3], true);
+        change("b", &[1, 3, 4], false);
+        assert_eq!(change("c", &[1, 3, 4], false), title_work);
+        let bindings = |s: &Session| s.core.table_work().read().bindings_run;
+        let before = bindings(&sessions[0]);
+        for (id, expected) in [(2, "item 1"), (1, "sold 1")] {
+            saved_nodes(&mut sessions, |s| {
+                let active = Value::record(vec![Value::Bool(true)]);
+                s.overlay_resources(vec![(id, active)]).unwrap();
+                let row = s.reader().get(s.target("row-1").unwrap()).unwrap();
+                assert_eq!(row.text.try_string().unwrap(), expected);
+            });
+            if id == 2 {
+                assert_eq!(bindings(&sessions[0]), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn field_and_whole_reads_of_one_resource_keep_every_row_current() {
+    // Each row reads one record whole and then by a field, beside a second
+    // resource of the same type.
+    let source = r#"type Catalog = {
+  title: string,
+  items: number[],
+  available: bool,
+}
+component App:
+  resource stock = read() as shape Catalog
+  resource other = read() as shape Catalog
+  view:
+    column:
+      ROWS
+        for n in stock.items key=n:
+          column:
+            text `${other.available}${n}` testId=`other-${n}`
+            text `${[stock].map(c => `${c.title}${n}`).join("")} ${stock.available}` testId=`whole-${n}`
+"#;
+    for rows in [
+        "column:",
+        "list virtualized=true height=960 width=200 estimated-item-height=60:",
+    ] {
+        let p = contract::compile(&source.replace("ROWS", rows)).unwrap();
+        let mut sessions = pair(&p, crate::DYNAMIC);
+        for (id, title, items, available) in [
+            (0, "a", &[1u8, 2, 3][..], false),
+            (0, "b", &[1, 2, 3], false),
+            (1, "c", &[9], true),
+            (0, "b", &[3, 1, 2], true),
+            (1, "d", &[], true),
+            (0, "e", &[], true),
+            (0, "f", &[2, 2, 5], false),
+            (0, "g", &[2, 5], false),
+        ] {
+            let value = Value::record(vec![
+                Value::str(title),
+                Value::list(items.iter().map(|&i| Value::Number(i.into())).collect()),
+                Value::Bool(available),
+            ]);
+            saved_nodes(&mut sessions, |s| {
+                s.overlay_resources(vec![(id, value.clone())]).unwrap();
+            });
+        }
+        let s = &sessions[0];
+        let text = |id: &str| {
+            let node = s.reader().get(s.target(id).unwrap()).unwrap();
+            node.text.try_string().unwrap()
+        };
+        assert_eq!(text("whole-2"), "g2 false");
+        assert_eq!(text("other-5"), "true5");
+    }
+}

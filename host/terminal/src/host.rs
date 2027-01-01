@@ -9,12 +9,10 @@ use crate::color::ColorDepth;
 pub use crate::handlers::{CallHandler, FixtureHttp, HttpHandler};
 use crate::image::{Images, Protocol};
 use crate::measure::CellPlatform;
-use crate::paint::{paint, scroll_port, PaintContext, Painted};
+use crate::paint::{inert, paint, scroll_port, PaintContext, Painted};
 use crate::surface::TerminalCapabilities;
 use crate::{COLUMN, ROW};
-use exact_core_engine::{
-    Capability, CoreEngine, DataPath, TerminalCompanion, TerminalSurfaceSample,
-};
+use exact_core_engine::{Capability, CoreEngine, TerminalCompanion, TerminalSurfaceSample};
 use exact_core_plan::Links;
 use exact_engine_api::{
     Acknowledgement, Call, CallFailure, CallFailureKind, Engine, Event, Reply, Viewport, Work,
@@ -22,6 +20,7 @@ use exact_engine_api::{
 use exact_plan::{Plan, Value};
 use exact_scene::Snapshot;
 use std::collections::HashMap;
+use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Rendering mode of a terminal host.
@@ -59,6 +58,52 @@ pub struct TranscriptEntry {
     pub authored_id: Option<String>,
     pub busy: bool,
     pub bottom: usize,
+}
+
+/// What decides where the focus goes next, and whether typed keys press controls
+/// (LLP 1282.000 D1).
+#[derive(Default)]
+pub(crate) struct FocusTrail {
+    /// Each open dialog, with the focus that it took over.
+    pub(crate) dialogs: Vec<(String, Option<u32>)>,
+    /// The Tab order when the focus was last checked.
+    order: Vec<u32>,
+    pub(crate) lost: Option<LostFocus>,
+    /// The navigation entry on the screen.
+    visit: Option<u64>,
+    /// The field that a person may be typing into.
+    pub(crate) field: Option<u32>,
+    /// The last such field that lost the focus, and when a frame showed that or a typed key came.
+    pub(crate) left: Option<(u32, Instant)>,
+}
+
+/// A control that the app removed or disabled while it had the focus.
+pub(crate) struct LostFocus {
+    pub(crate) node: u32,
+    /// The controls before and after it at that time.
+    around: [Vec<u32>; 2],
+}
+
+impl LostFocus {
+    pub(crate) fn new(node: u32, mut before: Vec<u32>) -> Self {
+        let at = before.iter().position(|&n| n == node).unwrap_or(0);
+        let after = before.split_off(at);
+        Self {
+            node,
+            around: [before, after],
+        }
+    }
+
+    /// The control of `order` from which Tab, or Shift+Tab for `back`, goes on.
+    pub(crate) fn neighbor(&self, back: bool, order: &[u32]) -> Option<u32> {
+        let [before, after] = &self.around;
+        let there = |node: &&u32| order.contains(node);
+        if back {
+            after.iter().find(there).copied()
+        } else {
+            before.iter().rev().find(there).copied()
+        }
+    }
 }
 
 /// Exact 3 terminal host wrapping one `CoreEngine` session.
@@ -103,6 +148,7 @@ pub struct Host<
     surface_seq: u64,
     /// Current keyboard focus responder (host-owned over applied snapshot).
     pub(crate) focus: Option<u32>,
+    pub(crate) trail: Box<FocusTrail>,
     /// Caret offset in grapheme clusters for focused editable field.
     pub(crate) caret: usize,
     /// Live editable text values mirrored locally while typing.
@@ -164,8 +210,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Boot a terminal plan with product-scoped `links` generated at build time via
     /// `exact_core_link::emit_terminal` (or `emit_terminal_module`).
@@ -220,6 +264,7 @@ where
             surface_printed: String::new(),
             surface_seq: 0,
             focus: None,
+            trail: Box::default(),
             caret: 0,
             field_text: HashMap::new(),
             scroll: HashMap::new(),
@@ -270,6 +315,11 @@ where
         self.presented = None;
         self.shown_at_frame.clear();
         self.focus = None;
+        self.trail = Box::new(FocusTrail {
+            field: self.trail.field,
+            left: self.trail.left,
+            ..FocusTrail::default()
+        });
         self.caret = 0;
         self.field_text.clear();
         self.scroll.clear();
@@ -377,6 +427,24 @@ where
         }
     }
 
+    /// Paint the next frame in the colors for a dark or a light terminal.
+    pub fn set_dark(&mut self, dark: bool) {
+        if dark != self.dark {
+            self.set_capabilities(self.colors, self.image_protocol, self.cell_px, dark);
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    /// Give kept mutations the application's private data folder before processing input.
+    pub fn set_kept_folder(&mut self, folder: impl AsRef<std::path::Path>) {
+        if !self.engine.plan().has_kept_mutations() {
+            return;
+        }
+        let app = exact_core_engine::ExactApp::new(self.engine.plan().clone());
+        app.set_kept_folder(folder);
+        self.engine.attach_app(app, true, || {});
+    }
+
     /// Navigate to `url` via `CoreEngine::open`.
     pub fn open_url_route(&mut self, url: &str) -> Result<(), String> {
         self.engine.open(url).map_err(|r| format!("{r:?}"))?;
@@ -407,12 +475,7 @@ where
                 }
             }
 
-            while !matches!(
-                self.engine.run(),
-                exact_engine_api::Verdict::Idle
-                    | exact_engine_api::Verdict::Ended
-                    | exact_engine_api::Verdict::Suspended
-            ) {}
+            self.run_turns();
 
             // Drain app calls (`released_calls` -> `Reply::Called`).
             let pending_calls: Vec<Call<Capability>> = self.engine.released_calls();
@@ -489,15 +552,20 @@ where
             }
         }
         if applied_now || self.pending_ack.is_none() {
-            let commands = std::mem::take(&mut self.pending_commands);
-            for (name, args) in commands {
-                self.execute_command(&name, &args);
-            }
+            // An action can open a dialog and then move the focus into it.
             let latest_modals = self.engine.open_modals();
             if self.companion.open_modals != latest_modals {
                 self.companion.open_modals = latest_modals;
                 self.generation = self.generation.wrapping_add(1);
                 self.reconcile_focus();
+            }
+            let commands = std::mem::take(&mut self.pending_commands);
+            let before = (self.focus, self.caret);
+            for (name, args) in commands {
+                self.execute_command(&name, &args);
+            }
+            if (self.focus, self.caret) != before {
+                self.generation = self.generation.wrapping_add(1);
             }
         }
         self.clamp_scroll_offsets();
@@ -508,6 +576,15 @@ where
             self.closed = true;
         }
         Ok(())
+    }
+
+    fn run_turns(&mut self) {
+        while !matches!(
+            self.engine.run(),
+            exact_engine_api::Verdict::Idle
+                | exact_engine_api::Verdict::Ended
+                | exact_engine_api::Verdict::Suspended
+        ) {}
     }
 
     fn dispatch_pending_calls(&mut self, pending_calls: Vec<Call<Capability>>) -> bool {
@@ -558,8 +635,7 @@ where
 
     fn clamp_scroll_offsets(&mut self) {
         self.scroll.retain(|&nid, off| {
-            let Some((_, max_off)) =
-                scroll_port(&self.snapshot, nid, self.companion.nodes.get(&nid))
+            let Some((_, max_off)) = scroll_port(&self.snapshot, nid, self.companion.node(nid))
             else {
                 return false;
             };
@@ -575,8 +651,9 @@ where
                 if target.is_empty() {
                     self.closed = true;
                 } else {
-                    self.engine.close_terminal_modal_silently(target);
-                    self.reconcile_focus();
+                    // The commit has already closed it, and a later command can have opened it
+                    // again. That opening takes the focus anew.
+                    self.return_focus(target);
                 }
             }
             "openURL" => {
@@ -587,12 +664,8 @@ where
             "focus" => {
                 if let Some(id) = args.first().and_then(Value::as_str) {
                     if let Some(node) = self.find_by_id(id).or_else(|| self.find_by_test_id(id)) {
-                        let prev = (self.focus, self.caret);
                         self.focus = Some(node);
                         self.sync_caret_to_end(node);
-                        if (self.focus, self.caret) != prev {
-                            self.generation = self.generation.wrapping_add(1);
-                        }
                     }
                 }
             }
@@ -607,7 +680,7 @@ where
                         .unwrap_or(0.0);
                     if let Some(node) = self.find_by_id(id).or_else(|| self.find_by_test_id(id)) {
                         let Some((_, max_off)) =
-                            scroll_port(&self.snapshot, node, self.companion.nodes.get(&node))
+                            scroll_port(&self.snapshot, node, self.companion.node(node))
                         else {
                             return;
                         };
@@ -647,7 +720,7 @@ where
                 .is_some_and(|i| i.node.flags & exact_scene::flag::SCROLLS != 0)
             {
                 if let Some((port, max_off)) =
-                    scroll_port(&self.snapshot, p, self.companion.nodes.get(&p))
+                    scroll_port(&self.snapshot, p, self.companion.node(p))
                 {
                     let Some((_, py, _, _)) = self.snapshot.window_frame(p) else {
                         return;
@@ -792,7 +865,7 @@ where
     /// Snapped height in rows of the topmost open modal dialog (for downward anchoring).
     pub fn layer_rows(&self) -> Option<usize> {
         let top_id = self.companion.open_modals.last()?;
-        let nid = self.find_by_id(top_id)?;
+        let nid = self.companion.dialog(top_id)?;
         let (_, _, _, h) = self.snapshot.window_frame(nid)?;
         Some((h / ROW).round().max(1.0) as usize)
     }
@@ -857,6 +930,11 @@ where
         }
         self.shown_at_frame.retain(|_, &mut seen| seen == frame_no);
         self.presented = Some(painted);
+        let field = self.focused_field();
+        if let Some(left) = self.trail.field.filter(|_| self.trail.field != field) {
+            self.trail.left = Some((left, Instant::now()));
+            self.trail.field = field;
+        }
         if let Some(rev) = self.pending_ack.take() {
             self.engine.acknowledge(Acknowledgement {
                 session: self.snapshot.header.session,
@@ -864,6 +942,9 @@ where
                 revision: rev,
             });
             let _ = self.settle();
+        }
+        if self.trail.field.is_none() {
+            self.trail.field = self.focused_field();
         }
     }
 
@@ -892,13 +973,8 @@ where
 
     /// Active focusable nodes in reading order within the current modal scope.
     pub fn focusable_order(&self) -> Vec<u32> {
-        let modal_root = self.companion.open_modals.last().and_then(|modal_id| {
-            self.companion
-                .nodes
-                .iter()
-                .find(|(_, m)| m.id.as_deref() == Some(modal_id.as_str()))
-                .map(|(&nid, _)| nid)
-        });
+        let top = self.companion.open_modals.last();
+        let modal_root = top.and_then(|id| self.companion.dialog(id));
         let roots = match &modal_root {
             Some(m) => std::slice::from_ref(m),
             None => self.snapshot.roots(),
@@ -914,7 +990,7 @@ where
         let Some(item) = self.snapshot.item(node) else {
             return;
         };
-        if self.snapshot.inert(node) {
+        if inert(&self.snapshot, &self.companion, node) {
             return;
         }
         let meta = self.companion.nodes.get(&node);
@@ -942,22 +1018,81 @@ where
         self.companion
             .nodes
             .get(&node)
-            .is_none_or(|m| !m.negative_tab_index)
+            .is_none_or(|m| !m.negative_tab_index())
     }
 
-    fn reconcile_focus(&mut self) {
-        let mut order = self.focusable_order();
-        if let Some(cur) = self.focus {
-            if order.contains(&cur) {
-                return;
+    /// Forget an open dialog, and give the focus back to the control that had it before. A
+    /// dialog above keeps the focus and returns it to that control later.
+    fn return_focus(&mut self, id: &str) {
+        let trail = &mut self.trail;
+        let Some(at) = trail.dialogs.iter().position(|(open, _)| open == id) else {
+            return;
+        };
+        let (_, before) = trail.dialogs.remove(at);
+        if let Some((_, above)) = trail.dialogs.get_mut(at) {
+            *above = before;
+            return;
+        }
+        trail.lost = None;
+        self.focus = before;
+        if let Some(node) = before {
+            self.sync_caret_to_end(node);
+        }
+    }
+
+    /// An opened dialog takes the focus. A closed one returns it.
+    fn follow_dialogs(&mut self) {
+        if self.companion.open_modals.is_empty() && self.trail.dialogs.is_empty() {
+            return;
+        }
+        let now = std::mem::take(&mut self.companion.open_modals);
+        let mut at = 0;
+        while let Some((id, _)) = self.trail.dialogs.get(at) {
+            if now.get(at) == Some(id) {
+                at += 1;
+            } else {
+                let id = id.clone();
+                self.return_focus(&id);
             }
         }
-        order.retain(|&node| self.allows_traversal(node));
-        self.focus = order
-            .iter()
-            .copied()
-            .find(|&n| self.is_editable(n))
-            .or_else(|| order.first().copied());
+        for id in &now[self.trail.dialogs.len()..] {
+            let lost = self.trail.lost.take().map(|lost| lost.node);
+            let before = self.focus.take().or(lost);
+            self.trail.dialogs.push((id.clone(), before));
+        }
+        self.companion.open_modals = now;
+    }
+
+    /// Take the focus from a control that the app removed or disabled, and return it when the
+    /// control can have it again. At launch, on another page and in a new dialog, the first field
+    /// or else the first control has the focus.
+    pub(crate) fn reconcile_focus(&mut self) {
+        self.follow_dialogs();
+        let order = self.focusable_order();
+        let last = std::mem::replace(&mut self.trail.order, order);
+        let order = &self.trail.order;
+        let visit = self.snapshot.entries().last().map(|(entry, _)| entry.visit);
+        let same_page = std::mem::replace(&mut self.trail.visit, visit) == visit;
+        let lost = self.trail.lost.take();
+        let again = lost.as_ref().map(|lost| lost.node);
+        let again = again.filter(|node| order.contains(node));
+        match self.focus {
+            Some(node) if order.contains(&node) => {
+                self.trail.lost = lost.filter(|_| again.is_none());
+                return;
+            }
+            _ if again.is_some() => self.focus = again,
+            Some(node) if same_page => {
+                self.trail.lost = Some(LostFocus::new(node, last));
+                self.focus = None;
+            }
+            None if same_page && lost.is_some() => self.trail.lost = lost,
+            _ => {
+                let mut stops = order.iter().copied().filter(|&n| self.allows_traversal(n));
+                let first = stops.clone().next();
+                self.focus = stops.find(|&n| self.is_editable(n)).or(first);
+            }
+        }
         if let Some(f) = self.focus {
             self.sync_caret_to_end(f);
         }
@@ -989,6 +1124,11 @@ where
         self.snapshot
             .item(node)
             .is_some_and(|i| i.node.flags & exact_scene::flag::EDITABLE != 0)
+    }
+
+    /// The field that takes typed text.
+    pub(crate) fn focused_field(&self) -> Option<u32> {
+        self.focus.filter(|&node| self.is_editable(node))
     }
 
     pub(crate) fn is_multiline(&self, node: u32) -> bool {
@@ -1025,10 +1165,88 @@ where
             .map(|(&nid, _)| nid)
     }
 
-    /// Press a specific node ID via `CoreEngine::post(Event::Press)`.
+    /// Press a specific node ID via `CoreEngine::post(Event::Press)`, then do what its
+    /// `command` asks of the dialog that `commandfor` names, unless the press calls
+    /// `preventDefault()`.
     pub fn press_node(&mut self, node: u32) -> Result<(), String> {
-        self.engine.post(Event::Press { node });
+        let item = self.snapshot.item(node);
+        let disabled = item.is_none_or(|i| i.node.flags & exact_scene::flag::DISABLED != 0);
+        let meta = self.companion.node(node);
+        let command = meta.and_then(|m| {
+            let command = m.dialog_command.clone();
+            command.filter(|_| !disabled && !inert(&self.snapshot, &self.companion, node))
+        });
+        // Without an action, the engine would run the command itself and send no Close.
+        if command.is_none() || meta.is_some_and(|m| m.has_press) {
+            self.engine.post(Event::Press { node });
+        }
+        if let Some((action, id)) = command {
+            self.run_turns();
+            let commands = self.engine.drain_terminal_commands();
+            let prevented = commands.iter().any(|(name, _)| name == "preventDefault");
+            self.pending_commands.extend(commands);
+            // The press can also have disabled the button.
+            if !prevented && self.engine.terminal_enabled(node) {
+                self.command_dialog(&action, &id)?;
+            }
+        }
         self.settle()
+    }
+
+    fn command_dialog(&mut self, action: &str, id: &str) -> Result<(), String> {
+        // The press can have mounted the dialog or changed it, which the snapshot does not
+        // show yet.
+        let Some((dialog, inert)) = self.engine.terminal_dialog(id) else {
+            return Ok(());
+        };
+        match action {
+            // A dialog that is inert itself stays closed. An inert page does not stop it.
+            "show-modal" if !inert => {
+                self.engine.show_terminal_modal(id);
+                // The press can have closed the dialog, whose focus then returns first.
+                let show = ("showModal".to_owned(), vec![Value::str(id)]);
+                self.pending_commands.push(show);
+            }
+            "close" | "request-close" => {
+                self.dismiss(id, Some(dialog), action == "request-close")?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Escape, or a click outside, asks the top dialog to close. Its `closedby` decides: without
+    /// one, only Escape closes it.
+    pub(crate) fn request_close(&mut self, outside: bool) -> Result<(), String> {
+        let Some(id) = self.companion.open_modals.last().cloned() else {
+            return Ok(());
+        };
+        let Some(dialog) = self.companion.dialog(&id).filter(|&d| self.is_armed(d)) else {
+            return Ok(());
+        };
+        let generation = self.snapshot.item(dialog).map_or(0, |i| i.node.generation);
+        let [rule, _] = self.engine.dialog_facts(dialog, generation);
+        let closes = match rule.as_deref() {
+            Some("none") => false,
+            Some("any") => true,
+            _ => !outside,
+        };
+        if closes {
+            self.dismiss(&id, Some(dialog), true)?;
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// Close an open dialog for a person.
+    fn dismiss(&mut self, id: &str, dialog: Option<u32>, cancelable: bool) -> Result<(), String> {
+        if self.engine.dismiss_terminal_modal(id, dialog, cancelable)? {
+            // The `close` action can have opened the dialog again. As for `close(id)`, the
+            // focus returns before that opening takes it.
+            let close = ("close".to_owned(), vec![Value::str(id)]);
+            self.pending_commands.push(close);
+        }
+        Ok(())
     }
 
     /// Replace text on an editable field via `CoreEngine::post(Event::Text)`.

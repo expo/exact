@@ -106,6 +106,31 @@ fn line_height_pixel_strings_use_css_numbers_and_case_insensitive_units() {
     }
 }
 
+/// CSS Inline 3 §4.2: a percentage is one of the element's own font size, as `em` is a multiple.
+#[test]
+fn a_line_height_percentage_is_an_em() {
+    let set = |value| {
+        let mut style = StyleProps::default();
+        style.set_dynamic(StyleId::LineHeight, &value).unwrap();
+        style
+    };
+    let em = set(StyleValue::Text("1.5em".into()));
+    for value in [
+        StyleValue::Text(" 150% ".into()),
+        StyleValue::Percent(150.0),
+    ] {
+        assert_eq!(set(value), em);
+    }
+    for text in ["-1%", "1.%", "%", "1e40%", "150 %"] {
+        let value = StyleValue::Text(text.into());
+        let mut style = StyleProps::default();
+        assert!(
+            style.set_dynamic(StyleId::LineHeight, &value).is_err(),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn safe_area_keeps_the_native_region_and_alignment_bits() {
     let id = StyleId::SafeArea;
@@ -134,5 +159,48 @@ fn safe_area_keeps_the_native_region_and_alignment_bits() {
         assert!(style
             .set_dynamic(id, &StyleValue::Text(bad.into()))
             .is_err());
+    }
+}
+
+/// CSS reads `light-dark()`'s name in any ASCII case, as it reads `rgb()`'s
+/// and `oklch()`'s: each spelling sets the same value as the lower-case one,
+/// on a colour row, with a wide half, in a shadow and in a gradient stop.
+#[test]
+fn light_dark_is_named_in_any_case() {
+    let set = |id: StyleId, text: &str| {
+        let mut style = StyleProps::default();
+        style
+            .set_dynamic(id, &StyleValue::Text(text.into()))
+            .map(|_| style)
+    };
+    for (id, lower) in [
+        (StyleId::TextColor, "light-dark(#ffffff, #000000)"),
+        (StyleId::BackgroundColor, "light-dark(red, blue)"),
+        (
+            StyleId::TextColor,
+            "light-dark(oklch(0.7 0.1 200), #000000)",
+        ),
+        (StyleId::BoxShadow, "0 1px 2px light-dark(#000, #fff)"),
+        (
+            StyleId::BackgroundImage,
+            "linear-gradient(light-dark(red, blue), green)",
+        ),
+    ] {
+        let want = set(id, lower).unwrap_or_else(|e| panic!("{lower}: {e:?}"));
+        for name in ["LIGHT-DARK(", "Light-Dark(", "light-DARK("] {
+            let text = lower.replace("light-dark(", name);
+            let got = set(id, &text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+            assert_eq!(got, want, "{text}");
+        }
+    }
+    let pair = ColorValue::parse_light_dark("LIGHT-DARK(#000, #fff)");
+    assert_eq!(pair, ColorValue::parse_light_dark("light-dark(#000, #fff)"));
+    assert!(pair.is_some());
+    for bad in [
+        "LIGHT-DARK (#000, #fff)",
+        "LIGHT-DAR(#000, #fff)",
+        "LIGHT-DARK(#000, #fff",
+    ] {
+        assert_eq!(ColorValue::parse_light_dark(bad), None, "{bad}");
     }
 }

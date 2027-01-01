@@ -25,7 +25,7 @@ impl Shadow {
     pub(super) fn hides(&self, span: Span, target: &Definition) -> bool {
         let kind = matches!(
             target.kind,
-            "local" | "parameter" | "field" | "id" | "testId" | "provide"
+            "local" | "parameter" | "field" | "id" | "testId" | "provide" | "slot"
         );
         let scope = match (&self.component, self.site) {
             (Some(component), _) => target.component.as_ref() == Some(component),
@@ -174,8 +174,11 @@ pub(super) fn file_by_file(
         if !read.insert(path) || path.extension().is_some_and(|e| e == "json") {
             continue;
         }
-        let (mut file, hidden) = match parse_source_partial(text, id as u32) {
-            Ok(file) => (file, Vec::new()),
+        let (mut file, hidden) = match parse_source_partial_raw(text, id as u32) {
+            Ok(mut file) => match contract_syntax::normalize_authored(&mut file) {
+                Ok(()) => (file, Vec::new()),
+                Err(_) => continue,
+            },
             Err(Partial {
                 file: Some(file),
                 hidden,

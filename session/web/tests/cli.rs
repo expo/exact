@@ -8,7 +8,15 @@ mod walk;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+/// The command line of this checkout, which the first test to ask for it builds.
 fn binary() -> PathBuf {
+    static BUILD: std::sync::Once = std::sync::Once::new();
+    BUILD.call_once(|| {
+        let build = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
+            .status();
+        assert!(build.unwrap().success());
+    });
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap();
     let profile =
@@ -118,12 +126,38 @@ fn hosted_answer_reports_the_spent_reply_cause() {
 }
 
 #[test]
+fn an_old_bun_is_named_before_the_app_is_published() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let bun = scratch.path().join("bun");
+    std::fs::write(&bun, "#!/bin/sh\necho 1.1.42\n").unwrap();
+    std::fs::set_permissions(&bun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = scratch.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.contract"), "broken").unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        "test \"opens\":\n  expect tree has \"id\"\n",
+    )
+    .unwrap();
+    let path = std::env::join_paths(
+        [scratch.path().to_owned()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    );
+    let output = Command::new(binary())
+        .args(["test", "web", "--json"])
+        .current_dir(&app)
+        .env("PATH", path.unwrap())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    let why = "The `bun` on your PATH is version 1.1.42, and a web session needs 1.2 or later";
+    assert!(report.contains(why), "{report}");
+}
+
+#[test]
 fn notes_cli_web() {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("exwc-")
         .tempdir_in("/tmp")
@@ -282,11 +316,6 @@ fn notes_four_rows_web() {
 }
 
 fn four_rows(name: &str) {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("ex-four-")
         .tempdir_in("/tmp")
@@ -309,13 +338,64 @@ fn four_rows(name: &str) {
     walk::close_only(&app, &dir, &["web"]).unwrap();
 }
 
+/// A link leads to a server that does not answer, so the browser shows its own error page.
+#[test]
+fn back_returns_from_a_page_without_the_app() {
+    let gone = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let app = scratch.path();
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+      text "Here" testId="here"
+      link "Leave" href="http://{gone}/" testId="leave"
+"#
+    );
+    let manifest = r#"{"name":"Away","app":{"id":"org.example.away","name":"Away"}}"#;
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
+    assert_eq!(
+        exact(app, &["open", "web", "/"]).unwrap()["verdict"],
+        "pass"
+    );
+    exact(app, &["press", "web", "leave"]).unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while exact(app, &["show", "web"]).unwrap()["verdict"] == "pass" {
+        assert!(std::time::Instant::now() < limit, "the page stayed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let style = [
+        "set-style",
+        "web",
+        "here",
+        "--property",
+        "opacity",
+        "--value",
+        "0.5",
+    ];
+    for words in [&["requests", "web"][..], &["select", "web", "here"], &style] {
+        let refusal = exact(app, words).unwrap();
+        let finding = &refusal["findings"][0];
+        assert_eq!(finding["id"], "session.refused", "{refusal}");
+        assert!(
+            finding["message"]
+                .as_str()
+                .unwrap()
+                .contains("exact back web"),
+            "{refusal}"
+        );
+    }
+    assert_eq!(exact(app, &["back", "web"]).unwrap()["verdict"], "pass");
+    let shown = exact(app, &["select", "web", "here"]).unwrap();
+    assert_eq!(shown["verdict"], "pass", "{shown}");
+}
+
 #[test]
 fn hello_screen_and_presented_rows() {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("ex-hello-")
         .tempdir_in("/tmp")
@@ -441,23 +521,32 @@ fn presented_wait_waits_for_the_page_web() {
         .prefix("ex-held-")
         .tempdir_in("/tmp")
         .unwrap();
-    let app = scratch.path().join("app");
-    copy(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello"),
-        &app,
-    );
-    let _cleanup = Cleanup(vec![exact_session::default_dir(&app).unwrap()]);
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Held","app":{"id":"org.example.held","name":"Held"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        "component Hello:\n  view:\n    text \"Hello\" testId=\"title\"\n",
+    )
+    .unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
     let held = |words: &[&str]| {
         let output = Command::new(binary())
             .args(words)
             .arg("--json")
             .env("EXACT_SESSION_HOLD_PRESENTATION", "1")
-            .current_dir(&app)
+            .current_dir(app)
             .output()
             .unwrap();
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     assert_eq!(held(&["open", "web", "/"])["verdict"], "pass");
+    let read = held(&["inspect", "web", "title", "--text-lines"]);
+    assert_eq!(read["result"]["geometry"]["status"], "pending", "{read}");
+    assert!(read["result"]["geometry"].get("nodes").is_none());
     let miss = held(&["wait", "web", "--presented", "--within", "0"]);
     eprintln!("Chrome presented miss while held: {miss}");
     assert_eq!(miss["findings"][0]["id"], "session.wait-missed", "{miss}");
@@ -536,6 +625,8 @@ fn the_workload_selects_a_mounted_node_in_the_resident_browser() {
     for suite in [
         "apps/forma-workload/tests/web-selection.test.mjs",
         "apps/forma-workload/tests/web-selection-authored.test.mjs",
+        "apps/forma-workload/tests/selection-engine.test.mjs",
+        "apps/forma-workload/tests/web-reading.test.mjs",
         "session/tests/held-style.test.mjs",
         "session/tests/undo.test.mjs",
     ] {
@@ -663,4 +754,175 @@ fn a_receipt_request_to_an_old_resident_refuses_before_writing() {
     let after = legacy(&["show", "web"])["result"]["checkpoint"].clone();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(after, checkpoint);
+}
+
+#[test]
+fn inspect_text_lines_uses_the_presented_subtree_without_moving_the_checkpoint() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Headline","app":{"id":"org.example.headline","name":"Headline"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  view:
+    column testId="scene" width=1000:
+      text "Hi" testId="left" width=900 text-align="left"
+      text "Hi" testId="right" width=900 text-align="right"
+      column testId="photo" width=80 height=60 margin-left=910:
+        text " "
+      text "WWW WW" testId="wrap" font-size=20 width=64
+      text "   " testId="spaces" white-space="pre-wrap"
+      text "A\n\nB" testId="blank" white-space="pre-wrap"
+      text "Hidden letters" testId="cut" width=24 line-clamp=1
+      input testId="secret" type="password" aria-label="Passcode"
+      scroll height=70 width=280 overflow="auto" testId="view":
+        column height=400:
+          text "Start" testId="start"
+"#,
+    )
+    .unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
+    let run = |words: &[&str]| {
+        let reply = exact(app, words).unwrap();
+        assert_eq!(reply["verdict"], "pass", "{reply}");
+        reply["result"].clone()
+    };
+    let opened = run(&["open", "web", "/"]);
+    let plain = run(&["inspect", "web", "scene"]);
+    assert!(plain.get("geometry").is_none());
+    let mut read = run(&["inspect", "web", "scene", "--text-lines"]);
+    let geometry = read.as_object_mut().unwrap().remove("geometry").unwrap();
+    assert_eq!(read, plain);
+    assert_eq!(read["checkpoint"], opened["checkpoint"]);
+    assert_eq!(geometry["status"], "ready");
+    let nodes = geometry["nodes"].as_array().unwrap();
+    let get = |id: &str| nodes.iter().find(|row| row["test_id"] == id).unwrap();
+    let edge = |v: &Value, key: &str| v[key].as_f64().unwrap();
+    let photo = edge(&get("photo")["box"], "left");
+    let clears_photo = |edges: &Value| photo - edge(edges, "right") >= 24.;
+    for id in ["left", "right"] {
+        let row = get(id);
+        let width = edge(&row["box"], "right") - edge(&row["box"], "left");
+        assert_eq!(width, 900.);
+        assert_eq!(row["text"]["kind"], "advance");
+        let line = &row["text"]["lines"][0];
+        let right = edge(line, "right");
+        assert_eq!(clears_photo(line), id == "left");
+        assert!((1.0..80.0).contains(&(right - edge(line, "left"))));
+        let baseline = edge(line, "baseline");
+        assert!(baseline > edge(&row["box"], "top") && baseline < edge(&row["box"], "bottom"));
+        assert!(edge(line, "ascent") > 0. && edge(line, "descent") > 0.);
+    }
+    // Substituting the wrap box for the left-aligned line must fail the same check.
+    assert!(!clears_photo(&get("left")["box"]));
+    let wrapped = get("wrap")["text"]["lines"].as_array().unwrap();
+    assert_eq!(wrapped.len(), 2);
+    assert!(edge(&wrapped[0], "right") > edge(&wrapped[1], "right"));
+    assert!(edge(&wrapped[0], "baseline") < edge(&wrapped[1], "baseline"));
+    let blank = get("blank")["text"]["lines"].as_array().unwrap();
+    assert_eq!(blank.len(), 3);
+    assert_eq!(blank[1]["left"], blank[1]["right"]);
+    let spaces = &get("spaces")["text"]["lines"][0];
+    assert!(edge(spaces, "right") > edge(spaces, "left"));
+    assert_eq!(get("cut")["text"]["kind"], "unsupported");
+    assert_eq!(get("secret")["text"]["kind"], "protected");
+    assert!(get("secret").get("box").is_none());
+    let selected = run(&["select", "web", "right"]);
+    let held = run(&["inspect", "web", "--text-lines"]);
+    assert_eq!(held["checkpoint"], selected["checkpoint"]);
+    assert_eq!(held["geometry"]["nodes"], serde_json::json!([get("right")]));
+
+    let scroll = run(&["scroll", "web", "view", "--to", "end"]);
+    let offset = edge(&scroll["position"], "offset");
+    let moved = run(&["inspect", "web", "start", "--text-lines"]);
+    let start = &moved["geometry"]["nodes"][0];
+    let baseline = |row: &Value| edge(&row["text"]["lines"][0], "baseline");
+    assert!(baseline(start) < 0.);
+    assert_eq!(baseline(start), baseline(get("start")) - offset);
+    assert_eq!(
+        edge(&start["box"], "top"),
+        edge(&get("start")["box"], "top") - offset
+    );
+
+    run(&["open", "/"]);
+    let engine = run(&["inspect", "left", "--text-lines"]);
+    assert_eq!(engine["geometry"]["status"], "unsupported");
+    assert!(engine["geometry"].get("nodes").is_none());
+}
+
+#[test]
+fn inspect_web_keeps_the_header_in_the_page_and_reports_each_layout() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"List","app":{"id":"org.exact.list","name":"List"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    main navigationBack="back":
+      column navigationKey="0" navigationBar="auto":
+        header testId="title":
+          h1 "Home"
+        list testId="list" listStyle="inset-grouped compact":
+          section:
+            row testId="meaning":
+              text "Meaning"
+              text "Cat"
+"#,
+    )
+    .unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
+    let opened = exact(app, &["open", "web", "/"]).unwrap();
+    assert_eq!(opened["verdict"], "pass", "{opened}");
+    for (id, layout) in [
+        ("meaning", "value-row"),
+        ("title", "custom"),
+        ("list", "inset-grouped compact"),
+    ] {
+        let reply = exact(app, &["inspect", "web", id]).unwrap();
+        let p = &reply["result"]["presentation"];
+        assert_eq!(p["layout"], layout, "{reply}");
+        assert_eq!(p["presenter"], "DOM");
+    }
+}
+
+#[test]
+fn a_declared_unsent_mutation_shows_offline_in_exact_test_web() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"name":"Write failures","app":{"id":"org.exact.fixture.unsent","name":"Write failures"}}"#).unwrap();
+    let source = include_str!("../../../engine/core-engine/tests/timeouts/write-failures.contract")
+        .replace("`${f.code}|${f.reason}|${f.message}`", "f.code");
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.test.contract"),
+        r#"test "unsent and lost writes":
+  before data
+  fail fetch "https://fixture.example/read" as unsent times 1
+  clock data
+  expect text "read" == "offline"
+  fail fetch "https://fixture.example/save" as unsent times 1
+  tap "save"
+  expect text "write" == "offline"
+  fail fetch "https://fixture.example/save" times 1
+  tap "save"
+  expect text "write" == "unknown"
+"#,
+    )
+    .unwrap();
+    let report = exact(app.path(), &["test", "web"]).unwrap();
+    assert_eq!(report["verdict"], "pass", "{report}");
+    let tests = report["result"]["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 1);
+    assert_eq!(tests[0]["failures"], serde_json::json!([]), "{report}");
+    assert!(tests[0]["unknown"].is_null(), "{report}");
 }

@@ -1,18 +1,33 @@
 use super::WorkerCore;
-#[cfg(any(feature = "clipboard-writer", exact_delivery_check))]
+#[cfg(any(
+    feature = "clipboard-writer",
+    exact_delivery_check,
+    exact_sounds,
+    not(exact_core_product)
+))]
 use super::WorkerSession;
 
-#[cfg(any(feature = "clipboard-writer", exact_delivery_check, exact_wakelock))]
+#[cfg(any(
+    feature = "clipboard-writer",
+    exact_delivery_check,
+    exact_wakelock,
+    exact_sounds,
+    not(exact_core_product)
+))]
 use std::ffi::c_void;
+
+/// The operations the player has not taken.
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[derive(Default)]
+pub(super) struct Sounds {
+    pub(super) ops: Vec<exact_apple_session::sounds::Op>,
+    pub(super) origin: f64,
+}
 
 impl WorkerCore {
     pub(super) fn publish_host_commands(&mut self) -> bool {
         #[allow(unused_mut)]
-        let mut wake = false;
-        #[cfg(any(exact_host_appkit, test))]
-        {
-            wake |= std::mem::take(&mut self.deadline_changed);
-        }
+        let mut wake = std::mem::take(&mut self.wake_pending);
         #[cfg(exact_wakelock)]
         {
             // The held bit can change on a turn that publishes no scene.
@@ -48,7 +63,9 @@ impl WorkerCore {
             let mut writes = Vec::new();
             self.loaded
                 .engine
-                .take_clipboard_writes(|s| writes.push(s.to_owned()));
+                .take_clipboard_items(|text, node, generation| {
+                    writes.push((text.map(str::to_owned), node, generation));
+                });
             if !writes.is_empty() {
                 let mut meta = self.meta.0.lock().unwrap();
                 if !meta.closed {
@@ -72,8 +89,37 @@ pub unsafe extern "C" fn exact_worker_take_clipboard(
 ) {
     if let (Some(s), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) {
         let writes = std::mem::take(&mut s.meta.0.lock().unwrap().clipboard);
-        for text in writes {
-            emit(context, text.as_ptr(), text.len());
+        for (text, node, generation) in writes {
+            exact_apple_session::emit_clipboard(
+                Some(emit),
+                context,
+                text.as_deref(),
+                node,
+                generation,
+            );
+        }
+    }
+}
+
+/// # Safety
+/// The session is live. The receiver may write to its context and must not reenter the session.
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_take_sounds(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: exact_apple_session::sounds::SoundEmit,
+) {
+    if let (Some(s), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) {
+        let (ops, origin) = {
+            let sounds = &mut s.meta.0.lock().unwrap().sounds;
+            (std::mem::take(&mut sounds.ops), sounds.origin)
+        };
+        for op in ops {
+            emit(
+                context,
+                &exact_apple_session::sounds::SoundRecord::new(&op, origin),
+            );
         }
     }
 }
@@ -111,7 +157,7 @@ pub unsafe extern "C" fn exact_worker_take_delivery_check(raw: *mut c_void) -> b
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_delivery_checked(
     raw: *mut c_void,
-    status: u8,
+    status: exact_apple_session::DeliveryStatus,
     seq: u64,
     staged: bool,
 ) -> bool {

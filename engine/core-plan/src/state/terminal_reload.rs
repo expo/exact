@@ -24,6 +24,8 @@ pub struct TerminalCarry {
     pub settled_resources: Vec<(String, Vec<Value>, TypesId, Value)>,
     /// Current synchronous `exactSurface("terminal")` sample.
     pub surface: terminal_surface::Sample,
+    /// The mode of the window, packed as `old_plan` declares its axes.
+    pub mode: u8,
 }
 
 /// Structured outcome of carrying state across a Contract `Plan` reload.
@@ -55,6 +57,7 @@ pub fn is_carryable_root_slot(plan: &Plan, id: SlotsId) -> bool {
         return false;
     }
     !plan.mutations.iter().any(|m| m.slot == id)
+        && !plan.visit_status().any(|(slot, ..)| slot == id)
 }
 
 /// Structural + field-name compatibility check between `old_ty` in `old_plan` and `new_ty`
@@ -177,6 +180,14 @@ pub(super) fn match_carried_resource<'a>(
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Forget the answer to `exactAccount` that account mode keeps for the login.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn forget_account_answer(&mut self) {
+        if let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) {
+            data.forget_account_answer();
+        }
+    }
+
     /// Snapshot carryable root `state` slot values right after boot (used to distinguish
     /// runtime-mutated slots from untouched initializers on subsequent reloads).
     pub fn snapshot_root_slot_inits(&self) -> Vec<Option<Value>> {
@@ -203,7 +214,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut open_modals = Vec::new();
         let mut settled_resources = Vec::new();
         if let Some(state) = self.state.as_ref() {
-            open_modals = state.open_modals.clone();
+            open_modals = state.modals.open().to_vec();
             for (i, row) in self.plan.slots.iter().enumerate() {
                 let id = SlotsId(i as u32);
                 if !is_carryable_root_slot(&self.plan, id) {
@@ -241,6 +252,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             open_modals,
             settled_resources,
             surface,
+            #[cfg(exact_theme_modes)]
+            mode: self.core.modes().window,
+            #[cfg(not(exact_theme_modes))]
+            mode: 0,
         }
     }
 
@@ -260,13 +275,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
 impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     /// Boot an admitted terminal plan seeded with [`TerminalCarry`] before derives and
-    /// initial resource questions run (LLP 1211.003 D3).
+    /// initial resource questions run (LLP 1211.003 D3). The initializers of states that are not
+    /// carried read `host_facts`.
+    #[allow(clippy::too_many_arguments)]
     pub fn boot_terminal_with_carry(
         &self,
         id: impl Into<exact_core::layout_seam::SessionInputs>,
         space: Constraints,
         location: &str,
         now_ms: f64,
+        split_geom: exact_core_eval::routes::ViewportGeometry,
+        host_facts: Option<exact_core_data::host_facts::HostFacts>,
         carry: &TerminalCarry,
     ) -> Result<(Session<DATA, SELECT>, Vec<Option<Value>>, CarryReport), String> {
         let mut seed = CarrySeed {
@@ -281,8 +300,8 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             location,
             now_ms,
             None,
-            exact_core_eval::routes::ViewportGeometry::default(),
-            None,
+            split_geom,
+            host_facts,
             None,
             Some(&mut seed),
         )?;

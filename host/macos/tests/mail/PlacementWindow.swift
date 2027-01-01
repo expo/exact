@@ -153,5 +153,79 @@ extension ExactMacAppDelegate {
     expect("counts", "42:41")
     settle()
     check(chat.mainAxis().offset == 1280, "an append undid a reveal at rest \(chat.mainAxis())")
+    // A paragraph in one message gains a line above the reader when the side panel opens.
+    func rest(at offset: Double) {
+      move("chat", offset)
+      wait("list settlement") { !chat.isLiveScrolling }
+      settle()
+    }
+    rest(at: 640)
+    press("expand")
+    wait("expanded message") { find("reading") != nil }
+    settle()
+    rest(at: 664)
+    func readingY() -> CGFloat {
+      let text = host.views[find("reading")!]!
+      return text.convert(text.bounds, to: chat).minY
+    }
+    let plain = list("plain")
+    let reply = host.views[find("plain-10")!]!
+    func placeReply(_ offset: Double) {
+      move("plain", offset)
+      wait("plain list settlement") { !plain.isLiveScrolling }
+      settle()
+    }
+    func checkReply(_ height: CGFloat, _ depth: CGFloat = 7) {
+      let box = reply.convert(reply.bounds, to: plain)
+      check(box.height == height && abs(box.minY + depth) <= 1, "plain reply moved to \(box)")
+    }
+    placeReply(207)
+    checkReply(20)
+    let top = readingY()
+    check(abs(top - 24) <= 1, "expected text near the top, got \(top)")
+    for width: CGFloat in [180, 320] {
+      press("side")
+      wait("chat resized") { chat.frame.width == width }
+      settle()
+      if width == 180 { checkReply(40) } else { checkReply(20, 19.5) }
+      check(abs(readingY() - top) <= 1, "text moved from \(top) to \(readingY()) on resize")
+      if width == 180 {
+        // The widened reply ends above this point. Its last pixel stays visible.
+        placeReply(425)
+        checkReply(40, 25)
+      }
+    }
+    rest(at: 750)
+    guard let passage = host.views[find("passage")!] as? SceneTextView,
+      let label = passage.label
+    else { fatalError("missing paragraph") }
+    let (lines, origins) = passage.textLines(label, passage.readerText(label))
+    let point = passage.convert(CGPoint(x: chat.bounds.midX, y: 0), from: chat)
+    let line = origins.firstIndex { $0.y >= point.y }!
+    let index = CTLineGetStringIndexForPosition(
+      lines[line], CGPoint(x: point.x - origins[line].x, y: 0))
+    let baseline = passage.convert(origins[line], to: chat).y
+    press("side")
+    wait("narrow paragraph") { chat.frame.width == 180 }
+    settle()
+    let (wrapped, positions) = passage.textLines(label, passage.readerText(label))
+    let row = positions.indices.first { i in
+      let range = CTLineGetStringRange(wrapped[i])
+      return index >= range.location && index < range.location + range.length
+    }!
+    check(row > line, "the paragraph did not reflow")
+    check(abs(passage.convert(positions[row], to: chat).y - baseline) <= 1, "line moved on reflow")
+    rest(at: chat.mainAxis().maximum)
+    press("side")
+    settle()
+    check(chat.mainAxis().offset == chat.mainAxis().maximum, "reader left the end on resize")
+    // A plain list has no end to follow. It keeps its first row here too.
+    let lastPage = host.views[find("plain-20")!]!
+    placeReply(plain.mainAxis().maximum)
+    press("side")
+    wait("narrow list at its end") { plain.frame.width == 180 }
+    settle()
+    let top20 = lastPage.convert(lastPage.bounds, to: plain).minY
+    check(abs(top20) <= 1, "the last page of the plain list moved to \(top20)")
   }
 }

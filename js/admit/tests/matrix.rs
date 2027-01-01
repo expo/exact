@@ -3,11 +3,23 @@
 //! computed/aliased capability access, `.constructor` dynamic code, and lazy-trap rewriting.
 use exact_js_admit::*;
 
+#[path = "matrix/typescript.rs"]
+mod typescript;
+
 #[test]
 fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
     let check = |src: &str| check_standalone(src, GrantedCapabilities::default());
     check("export function read(Intl: string): string { return Intl; }").unwrap();
     check("export function read(f: Intl.NumberFormat) { return f.format(1); }").unwrap();
+    let read = "function Intl(a: any): any;\nexport const run = () => Intl.DateTimeFormat();";
+    assert_eq!(check(read).unwrap_err().symbol, "Intl.DateTimeFormat");
+    check(&read.replacen(';', "; function Intl(a: any) { return a; }", 1)).unwrap();
+    for name in ["Locale", "DisplayNames"] {
+        let source = format!("export const picker = Intl.{name};");
+        let finding = check(&source).unwrap_err();
+        assert_eq!(finding.symbol, format!("Intl.{name}"));
+        assert!(finding.reason.contains("exact:app"), "{finding:?}");
+    }
     for expression in [
         "globalThis.Intl.NumberFormat",
         "globalThis['Intl'].DateTimeFormat",
@@ -19,6 +31,53 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
         let finding = check(&source).expect_err(expression);
         assert_eq!(finding.line, 2);
         assert!(finding.reason.contains("formatDate"), "{finding:?}");
+    }
+}
+
+#[test]
+fn seeded_finite_keys_keep_locale_requirements() {
+    for (src, formatter) in [
+        (r#"n["toLocale" + "String"]()"#, "toLocaleString"),
+        (r#"n["toLoc" + "aleString"]()"#, "toLocaleString"),
+        ("d[date ? 'toLocaleDateString' : 'toLocaleTimeString']('en-US')", "toLocaleDateString"),
+        ("const k = flag ? 'toLocaleString' : 'toString'; n[k]!()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n[k] as () => string)()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (<() => string>n[k])()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n[k] satisfies () => string)()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n[k]<string>)()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n?.[k]!)()", "toLocaleString"),
+        (r#"const m = "toLoc\u0061leString"; d[m]()"#, "toLocaleString"),
+        ("n.toLocaleString.call(n)", "toLocaleString"),
+        ("n.toLocaleString['apply'](n)", "toLocaleString"),
+        ("n.toLocaleString[c ? 'apply' : 'call'](n)", "toLocaleString"),
+        ("n.toLocaleString[c ? 'bind' : 'call'](n)", "toLocaleString"),
+        ("n.toLocaleString[c ? 'call' : 'localeCompare'](n)", "toLocaleString"),
+        ("const k = c ? 'apply' : 'call'; n?.toLocaleTimeString[k](n)", "toLocaleTimeString"),
+        ("function f(m) { return d[m]() } f('other'); f('toLocaleString')", "toLocaleString"),
+        ("function f() { let m = 'other'; function set() { m = 'toLocaleTimeString' } return d[m]() }", "toLocaleTimeString"),
+    ] {
+        let bundle = Bundle::new(src);
+        let (used, required) = bundle.intl();
+        assert!(used, "{src}");
+        let finding = required.expect(src);
+        assert_eq!(finding.symbol, formatter);
+        assert!(finding.reason.contains("formatDate"));
+        assert_eq!(check_standalone(src, Default::default()).unwrap_err(), *finding);
+    }
+    for (src, used) in [
+        (
+            "s[upper ? 'toLocaleUpperCase' : 'toLocaleLowerCase']()",
+            true,
+        ),
+        ("const m = 'toLocaleString'; d[m]", true),
+        ("const m = 'toLocaleString'; use(d[m]!)", true),
+        ("const m = 'toLocaleString'; d[m]!.other()", true),
+        ("n.toLocaleString[c ? 'bind' : 'toString'](n)", true),
+        ("n.toString[c ? 'apply' : 'call'](n)", false),
+        ("const m = 'toLocaleString'; d[left ? 'a' : 'b']()", false),
+    ] {
+        assert_eq!(Bundle::new(src).intl(), (used, None), "{src}");
+        check_standalone(src, Default::default()).unwrap();
     }
 }
 
@@ -42,6 +101,48 @@ fn only_cooked_fetch_grant_lines_reach_the_app_check() {
 }
 
 #[test]
+fn seeded_grants_join_only_strings_that_the_file_fixes() {
+    let before = "const api = 'https://api.test';\nexport const cdn = `https://cdn.test`;\n\
+        const list = ['clock'];\nlet port = '1';\nconst a = b, b = a, joined = ['clock'].join();\nimport { far } from './far';\n";
+    for (value, lines) in [
+        (
+            "`net.fetch ${api}\nclock`",
+            "net.fetch https://api.test\nclock",
+        ),
+        (
+            "['net.fetch ' + api, `net.fetch ${cdn}`].join('\\n')",
+            "net.fetch https://api.test\nnet.fetch https://cdn.test",
+        ),
+        ("('clock' as const)", "clock"),
+        ("['clock'].join()", "clock"),
+    ] {
+        let source = format!("{before}export const grants = {value};");
+        let export = check_app_grants(&source).expect(value).expect(value);
+        assert_eq!(export.lines, lines, "{value}");
+    }
+    let many = vec!["'clock\\n'"; 100].join(" + ");
+    let source = format!("export const grants = {many};");
+    assert!(check_app_grants(&source).is_ok());
+    for value in [
+        "list.join('\\n')",
+        "['clock', ...list].join('\\n')",
+        "`net.fetch ${far}`",
+        "`net.fetch https://a.test:${port}`",
+        "a",
+        "['clock'].map(x => x).join('\\n')",
+        "joined",
+        "below; const below = 'clock'",
+        "grants",
+    ] {
+        let source = format!("{before}export const grants = {value};");
+        let error = check_app_grants(&source).expect_err(value);
+        assert_eq!(error.position(&source), (7, 1), "{value}");
+        assert!(error.message.contains("standalone export const"), "{value}");
+        assert!(error.message.contains("declared above it"), "{value}");
+    }
+}
+
+#[test]
 fn seeded_sqlite_open_is_refused_only_as_a_grant() {
     let parse = |text: &str| entry_source("app.ts".as_ref(), text, Default::default());
     let control = r#"
@@ -60,7 +161,7 @@ fn seeded_sqlite_open_is_refused_only_as_a_grant() {
             crypto.random`;"#,
         r#"export const grants = 'clock\nsqlite\u002eopen app:/data/items.db';"#,
     ] {
-        let error = parse(entry).unwrap_err();
+        let error = parse(entry).unwrap_err().message;
         assert!(
             error.contains("sqlite.open") && error.contains("Remove"),
             "{error}"
@@ -140,7 +241,7 @@ fn seeded_stateless_entry_refuses_timer_grants() {
         ("export function run() {}", supplied),
     ] {
         assert_eq!(
-            entry_source(path, source, grants).unwrap_err(),
+            entry_source(path, source, grants).unwrap_err().message,
             error.message
         );
     }
@@ -186,7 +287,7 @@ fn seeded_ungranted_globals_and_lazy_trap_rewrite() {
     // (`seeded_a_trapped_read_throws_an_error_that_names_the_global`).
     assert_eq!(
         sh_rewritten,
-        "export function snap() { return { window: (()=>{throw new ReferenceError(\"Native code may not read `window`\");})(), ok: 1 }; }"
+        "export function snap() { return { window: new function(){throw new ReferenceError(\"Native code may not read `window`\")}(), ok: 1 }; }"
     );
 
     // Assignment/update/destructuring LHS targets are refused rather than emitting invalid JS.
@@ -541,40 +642,6 @@ fn seeded_residual_dynamic_regex_terminator_escape_probe_and_constructor_bypasse
 }
 
 #[test]
-fn unpaired_surrogate_escapes_are_admitted_in_strings_alone() {
-    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
-        let admit = |src: &str| admit_source(src, origin, GrantedCapabilities::default());
-        for literal in [
-            r#""\uD800""#,
-            r#""\uDFFF""#,
-            r#""\u{D800}""#,
-            r#""\uD800\u0041""#,
-            r"`\uDC00${c}\uD800`",
-        ] {
-            let src = format!("export function f(c) {{ return c >= {literal}; }}");
-            let report = admit(&src);
-            assert!(report.passed(), "{literal} {origin:?}: {report:?}");
-            let report = admit(&format!("{src} eval(\"1\");"));
-            assert!(
-                !report.passed_after_trap_rewrite(),
-                "{literal} hides eval from {origin:?}"
-            );
-        }
-        for malformed in [
-            r#"const s = "\u{110000}";"#,
-            r#"const s = "\uD800\uZZZZ";"#,
-            r"const a\uD800 = 1;",
-        ] {
-            let report = admit(malformed);
-            assert!(
-                !report.passed_after_trap_rewrite(),
-                "{malformed} {origin:?}: {report:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn seeded_computed_and_aliased_capability_access_refused_in_app_authored() {
     let cases = [
         ("Date.now", "export function t() { return Date.now(); }"),
@@ -721,8 +788,36 @@ fn seeded_array_annotations_leave_runtime_keys_checked() {
 }
 
 #[test]
+fn seeded_method_names_are_not_expressions() {
+    let methods = r#"
+        class Hash { process(view, offset) { return view.getUint32(offset); } }
+        const schema = { with(...checks) { return this.check(...checks); } };
+        const opts = { get process() {}, set with(v) {}, get crypto() {} };
+        schema.with(new Hash().process(view, 0));
+    "#;
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let check = |src| admit_source(src, origin, Default::default());
+        assert!(check(methods).passed(), "{origin:?} {:?}", check(methods));
+        for (src, name) in [
+            ("process()", "process"),
+            ("class Hash { field = process() }", "process"),
+            ("const x = { [process()]() {} };", "process"),
+            ("class Hash { process(x = process()) {} }", "process"),
+            ("with (obj) { read() }", "with"),
+        ] {
+            let report = check(src);
+            assert_eq!(report.findings.len(), 1, "{origin:?} {src} {report:?}");
+            let finding = &report.findings[0];
+            assert_eq!(finding.symbol, name);
+            assert_eq!(finding.byte_start, src.rfind(name).unwrap());
+        }
+    }
+}
+
+#[test]
 fn seeded_numeric_indices() {
     let numeric = [
+        "const i = 1n; obj[i];",
         "for (let i = 0; i < 2; i++) a[i] = i;",
         "function f(a) { const start = 1, offset = 2; return a[start + offset]; }",
         "function f(a) { const i = -1; return a[i]; }",
@@ -747,6 +842,7 @@ fn seeded_numeric_indices() {
     ];
     let unknown = [
         "function f(a, i) { return a[i]; }",
+        "function f(a, i) { return a![i]; }",
         "function f(a) { let i = 0; return i => a[i]; }",
         "function f(a) { let i = 0; a[i]; i = 'word'; }",
         "function f(a) { let i = 0; function set(x) { i = x; } return a[i]; }",
@@ -778,22 +874,127 @@ fn seeded_numeric_indices() {
         "let i = 0; function f(a) { return a[i]; }",
         "function f(a) { let i = 0; return a[i];",
     ];
+    check_keys(numeric, unknown);
+}
+
+#[test]
+fn seeded_finite_keys() {
+    check_keys(
+        [
+            r#"s[left ? "padStart" : "padEnd"](n, "0");"#,
+            "receiver()[choose() ? 'a' : other ? 'b' : 'c'](argument());",
+            "const k = left ? `padStart` : `padEnd`; s[k](n, '0');",
+            "const k = left ? 'a' : 'b'; obj[k] = 1;",
+            "function f(a) { let k = 'x'; function set() { k = 'y' } return () => a[k] }",
+            "function f(a) { const i = -1; const k = i; return a[k] }",
+            "const i = 1, j = i, k = j, m = k; obj[m];",
+            "function read(i) { return bytes[i] } read(-1); read(2);",
+            "function f(s) { const text = `${s}`; return map[text.charCodeAt(0)] }",
+            "function f(s) { let t = 'a'; t = `${s}`; return map[t.codePointAt(0)] }",
+            "function f(t) { return map[t.charCodeAt(0)] } f('a'); f('constructor');",
+        ],
+        [
+            "s[left ? 'padStart' : key]();",
+            r#"s[left ? "padStart" : "constr\u0075ctor"]();"#,
+            r#"s[left ? 'padStart' : `\x65val`]();"#,
+            "const k = left ? 'a' : 'Function'; obj[k];",
+            "function f(a) { let k = 'x'; function set() { k = 'eval' } return a[k] }",
+            "function f(a) { let k = 'x'; a[k]; k = 'require' }",
+            "function f(a) { let k = 'con'; k += 'structor'; return a[k] }",
+            "function f(a) { const k = 'con'; return a[k + 'structor'] }",
+            "function f(a) { let k = 'x'; [k] = a; return a[k] }",
+            "function f(a) { let k = 'x'; return k => a[k] }",
+            "function f(a) { const k = 'x'; return { [k]: a } }",
+            "let k = 'x'; obj[k];",
+            "const k = `${input}`; obj[k];",
+            "function f(k) { return obj[k] } f('a'); f('constructor');",
+            "const k = input ? `${input}` : ''; obj[k];",
+            "function read(i) { return a[i] } read(0); function set(k) { read(k) }",
+            "const k = other; const other = k; obj[k];",
+            "const i = 1, j = i, k = j, m = k, n = m; obj[n];",
+            "function read(i = 'constructor') { return a[i] } read(0);",
+        ],
+    );
+}
+
+#[test]
+fn seeded_code_point_key_needs_every_caller_and_write() {
+    let dep = r#"function cat(cp) { if (cp < 0x30a0) return T0[cp] }
+        function* split(input) {
+            let cp = input.codePointAt(0);
+            yield cat(cp);
+            cp = input.codePointAt(1);
+            yield cat(cp);
+        }
+    "#;
+    let app = "export function run(s) { split('abc'); return split(s ? `${s}` : '') }";
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let source = format!("// dependency\n{dep}{app}");
+        let range = source.find(dep).unwrap()..source.find(app).unwrap();
+        let bundle = Bundle::new(&source);
+        let (out, report) = bundle
+            .admit_segment(range.clone(), origin, Default::default())
+            .unwrap();
+        assert!(report.passed());
+        assert_eq!(out, dep);
+        for extra in [
+            "cat(k)",
+            "cat(...a)",
+            "cat()",
+            "export {cat}",
+            "sink(cat)",
+            "cat.call(null, k)",
+            "split(s)",
+            "split({codePointAt() { return 'constructor' }})",
+            "export {split}",
+        ] {
+            let src = format!("{source}\n{extra}");
+            let report = Bundle::new(&src)
+                .admit_segment(range.clone(), origin, Default::default())
+                .unwrap_err();
+            assert_eq!(report.findings[0].symbol, "[<dynamic>]", "{extra}");
+        }
+        for changed in [
+            format!("export {dep}{app}"),
+            source.replace("cat(cp) {", "cat(cp) { cp = key;"),
+            source.replacen("yield cat(cp);", "function change() { cp = key }", 1),
+            source.replace("cp = input.codePointAt(1)", "cp = other.codePointAt(1)"),
+            source.replace("split(input) {", "split(input) { input = other;"),
+        ] {
+            let report = admit_source(&changed, origin, Default::default());
+            assert!(
+                report.findings.iter().any(|f| f.symbol == "[<dynamic>]"),
+                "{changed}"
+            );
+        }
+    }
+}
+
+fn check_keys<const N: usize, const M: usize>(safe: [&str; N], unknown: [&str; M]) {
+    // Adding an annotation must preserve every verdict.
+    let typed = |src: &str| format!("{src}\nlet typed: number;");
+    let safe = safe.map(|src| [src.to_owned(), typed(src)]);
+    let unknown = unknown.map(|src| [src.to_owned(), typed(src)]);
 
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
-        for src in unknown {
+        for src in unknown.as_flattened() {
             let report = admit_source(src, origin, Default::default());
             assert!(
                 report.findings.iter().any(|f| f.symbol == "[<dynamic>]"),
                 "{origin:?} {src} {report:?}"
             );
         }
-        for src in numeric {
+        for src in safe.as_flattened() {
             let (out, report) = admit_and_rewrite_traps(src, origin, Default::default())
                 .unwrap_or_else(|e| panic!("{origin:?} {src} {e:?}"));
             assert!(report.passed());
-            assert_eq!(out, src);
+            assert_eq!(out, *src);
         }
     }
+}
+
+fn check_entry(src: &str) -> Result<(), String> {
+    check_standalone(src, Default::default()).map_err(|f| f.symbol)
 }
 
 #[test]
@@ -861,6 +1062,10 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
             r#"!typeof navigator !== "undefined" && navigator.x"#,
             r#"typeof typeof navigator !== "undefined" && navigator.x"#,
             r#"void typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag in typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag instanceof typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag as typeof navigator !== "undefined" && navigator.x"#,
+            "flag satisfies\ntypeof navigator !== 'undefined' && navigator.x",
             r#""" + typeof navigator !== "undefined" && navigator.x"#,
             r#"flag === typeof navigator !== "undefined" && navigator.x"#,
             r#"flag == typeof navigator != "undefined" ? navigator.x : 0"#,
@@ -893,6 +1098,26 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
         ] {
             let report = admit(expr, origin);
             assert!(report.passed(), "{origin:?} {expr}: {report:?}");
+        }
+        // A finished statement needs no semicolon before the guard.
+        for before in [
+            "1; let n: number",
+            "1; let n!: flag[]",
+            "1; var a: string, n",
+            "1",
+            "'a'",
+            "/a/",
+            "`a`",
+            "flag",
+            "f()",
+            "[1]",
+            "n++",
+        ] {
+            for end in ["\n", ";\n"] {
+                let expr = format!(r#"{before}{end}typeof navigator < "u" && navigator.x"#);
+                let report = admit(&expr, origin);
+                assert!(report.passed(), "{origin:?} {expr}: {report:?}");
+            }
         }
     }
     // In a package function the read that can run keeps its trap.
@@ -1024,8 +1249,31 @@ if (typeof navigator !== "undefined") { kind = typeof navigator.userAgent; }"#;
         out,
         block.replace(
             "typeof navigator.userAgent",
-            "typeof (()=>{throw new ReferenceError(\"Native code may not read `navigator`\");})().userAgent"
+            "typeof new function(){throw new ReferenceError(\"Native code may not read `navigator`\")}().userAgent"
         )
     );
     admit_and_rewrite_traps(block, ModuleOrigin::AppAuthored, Default::default()).unwrap_err();
+}
+
+#[test]
+fn locale_provider_does_not_admit_other_intl_uses() {
+    let picker = "const l = new Intl.Locale(tag).maximize(); new Intl.DisplayNames(['en'], {type:'language'}).of(l.language);";
+    assert_eq!(Bundle::new(picker).intl_for_host(true), (true, None));
+    for (call, expected) in [
+        ("n.toLocaleString()", "toLocaleString"),
+        ("new Intl.NumberFormat()", "Intl.NumberFormat"),
+    ] {
+        let src = format!("{picker}\n{call}");
+        let bundle = Bundle::new(&src);
+        assert_eq!(bundle.intl().1.unwrap().symbol, "Intl.Locale");
+        let refusal = bundle.intl_for_host(true).1.unwrap();
+        assert_eq!((refusal.symbol.as_str(), refusal.line), (expected, 2));
+
+        let src = format!("{call}\n{picker}");
+        let bundle = Bundle::new(&src);
+        for has_locale in [true, false] {
+            let refusal = bundle.intl_for_host(has_locale).1.unwrap();
+            assert_eq!((refusal.symbol.as_str(), refusal.line), (expected, 1));
+        }
+    }
 }

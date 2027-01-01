@@ -148,8 +148,8 @@ game type, `IDENTITY` and `SEED`. Have `window()` return the `Options` your
   an identity, and the example refuses a host whose hashes differ from the
   drive's at a pin.
 - Use only device events and `size` lines. `held`, `args` and `draw` lines are
-  refused. For mouse motion, put `0 lock granted` first. The host ignores
-  motion without pointer lock.
+  refused. For mouse motion or the wheel, put `0 lock granted` first. A
+  script with either before any `lock` line is refused.
 - Put every line before the last pin. A pin reads the world as it reaches that
   tick, before the script's lines there. To compare one with a held run, give
   that run only the lines before the pin and pass the pin as `--ticks`, as in
@@ -408,3 +408,80 @@ the share of pixels with any RGB channel at 255. `rms_delta` is the root
 mean square change in luma since the mark. It includes intentional motion,
 lighting changes and any HUD inside the rectangle. Check contrast alongside
 the change so blurring the entire picture cannot win a comparison.
+
+## Drive Grey Box from a platform loop
+
+From the repository root, run the example on a desktop with Rust installed.
+
+```sh
+cargo run --locked --manifest-path game/Cargo.toml -p exact-game-greybox --example platform_loop
+```
+
+[The example](examples/platform_loop.rs) supplies a clock, a recording device
+and two successive surface IDs. It prints the record a HUD would read,
+`{"beacons":{"beacons":1}}` after the player lights the beacon. The recorder
+validates the commands without opening a window.
+
+### Put a Contract HUD over the picture
+
+Run the [desktop app](../../../apps/greybox-hud/main.rs) from the repository root.
+
+```sh
+cargo run --locked --manifest-path apps/greybox-hud/Cargo.toml
+```
+
+Hold W for about a second and a half, release it and press E or click the
+field to light the beacon. Click Pause and Resume or press P. Add
+`-- --smoke` to press the button, minimise while holding D and check that
+movement stops after the surface returns.
+
+The app builds [hud.contract](../../../apps/greybox-hud/hud.contract)
+into the executable. Its own Cargo workspace links the game and the shared
+desktop painter. The game has no dependency on the app runtime. To use the same
+[window and device](examples/platform_window/desktop.rs) with a terminal
+readout and P alone, run
+
+```sh
+cargo run --locked --manifest-path game/Cargo.toml -p exact-game-greybox --example platform_window
+```
+
+The caller creates the window, device and queue, then gives
+`WgpuDevice::from_device` clones of the wgpu 31 instance, adapter, device and
+queue. This installs Exact's device loss and error callbacks. The app uses
+D3D12 on Windows and Metal on macOS. It takes wgpu handles and cannot import
+a raw D3D12 device. It runs independently of the Windows app preview.
+
+When `world.record` returns a new sequence, pass its JSON to the HUD.
+The [adapter](../../../apps/greybox-hud/main.rs) uses the same name as
+`exactSurface("world")` in Contract.
+
+```rust
+let verdict = host.surface_engine().set_surface_record("world", Some(json));
+assert_eq!(verdict, Verdict::Accepted);
+host.settle().unwrap();
+```
+
+Check that `surface.get_capabilities(&adapter).usages` includes `COPY_DST`
+before requesting it alongside `RENDER_ATTACHMENT` on the BGRA8 unorm swap
+chain. Upload the opaque 256 × 56 pixel panel on the first frame and when
+it changes. For every picture, blit `presented_view()` on the game's queue,
+copy from the retained panel buffer into the top left, then submit and present.
+
+Call `host.frame()` once before accepting input so the button has a hit
+region. Give the HUD the pointer down in the same pixel coordinates.
+If `host.pointer_pressed()` is true, send the release to the HUD and drain
+`host.surface_engine().take_surface_messages()`. Otherwise send the contact
+to the game, even if it moves over the button. Keep the contact when the
+pointer leaves the window. Cancel it on focus loss or a release outside.
+
+Run platform callbacks in `about_to_wait` before `host.turn()`, even while paused.
+A command queued for the next game tick cannot resume a stopped clock.
+The example uses `Interrupt` and `Restore` for the pause menu. If the OS
+also interrupts the game, send those events only when the first reason to
+pause appears or the last one clears.
+
+Keep the world and HUD while replacing a surface. Cancel the pending press.
+Send `Hide` to stop time and release held controls, retire the old target,
+attach the new one, update the view and send `Show`. Reserve `Detach` for
+closing the mount. The recorder replies immediately. On a real device, wait
+for outstanding work on the old target to finish before releasing it.

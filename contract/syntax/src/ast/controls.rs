@@ -134,6 +134,17 @@ pub fn is_input_multiple(tag: &str, positional: &Expr) -> bool {
     tag == "input" && matches!(positional, Expr::Ident(word, _) if word == "multiple")
 }
 
+/// Positional keywords keep their spelling even when a value has the same name.
+pub fn is_positional_keyword(tag: &str, value: &Expr) -> bool {
+    is_scroll_document(tag, value) || is_input_switch(tag, value) || is_input_multiple(tag, value)
+}
+
+/// Whether the element is HTML's `select multiple`, whose `change` carries the values of every
+/// chosen option as a `string[]`. The parser writes the bare word as `multiple=true`.
+pub fn select_multiple(tag: &str, attrs: &[Attr]) -> bool {
+    tag == "select" && attrs.iter().any(|a| a.name == "multiple")
+}
+
 /// The form control an `input` is, by its literal `type` (LLP 1069.001 D1):
 /// `Some("checkbox")` for a checkbox (a switch is one too), whose `change`
 /// and `input` carry a bool; `Some("radio")` for a radio, whose carry its
@@ -157,21 +168,61 @@ pub fn input_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         })
 }
 
-/// [`input_control`], or `Some("field")` for a text field whose `select`
-/// is HTML's: an `input` that is no control, or a
-/// `textarea` that is not the Markdown editor (no `markup`, or literally
-/// `none`), whose `select` carries the field's `InputEvent`; or
-/// `Some("markdown")` for a textarea that may be the editor, whose `select`
-/// carries its `MarkdownSelection` and whose other field events are a text
-/// field's, over its source (LLP 1045 D6). What a handler's payload is typed by.
+/// The `appearance` that gives a range plus and minus buttons for its track.
+pub fn stepper(attrs: &[Attr]) -> Option<&Attr> {
+    attrs.iter().rev().find(|a| {
+        a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "-exact-stepper")
+    })
+}
+
+/// An `-exact-menu` apart: its `menu(Title)`, and the words around it, which a title can also hold.
+pub fn menu_words(placement: &str) -> (Option<&str>, Vec<&str>) {
+    let start = placement.find("menu(");
+    let end = start.and_then(|at| Some(at + placement[at..].find(')')? + 1));
+    let (title, head, tail) = match start.zip(end) {
+        Some((a, b)) => (Some(&placement[a..b]), &placement[..a], &placement[b..]),
+        None => (None, placement, ""),
+    };
+    let words = head.split_whitespace().chain(tail.split_whitespace());
+    (title, words.collect())
+}
+
+/// Whether an `-exact-menu` adds its button to the menu of selected text.
+pub fn selection_menu(placement: &str) -> bool {
+    matches!(placement, "selection" | "selection only")
+}
+
+/// A plain text field's `select` carries an `InputEvent`. A textarea with
+/// atoms or Markdown supplies a `MarkdownSelection` instead. Its other field
+/// events still report the source text (LLP 1045 D6).
 pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
     match tag {
-        "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
+        // Its `navigate=` is the guest's (LLP 1020.002 D2), and so is a `message=` with origins.
+        "iframe" if attrs.iter().any(|a| a.name == "messageOrigins") => Some("iframe origins"),
+        "iframe" => Some("iframe"),
+        "image" => Some("image"),
+        "button" => attrs.iter().rev().find_map(|a| match &a.value {
+            Expr::Str(menu, _) if a.name == "-exact-menu" && selection_menu(menu) => {
+                Some(if a.written { "selection" } else { "reader" })
+            }
+            Expr::Str(bar, _) if a.name == "toolbarPlacement" && bar == "keyboard" => {
+                Some("selection")
+            }
+            _ => None,
+        }),
+        "input"
+            if input_control(tag, attrs) == Some("date")
+                && attrs.iter().any(|a| a.name == "multiple") =>
+        {
+            Some("date multiple")
+        }
         "input" if input_control(tag, attrs).is_none() => Some("field"),
+        "textarea" if attrs.iter().any(|a| a.name == "atoms") => Some("markdown"),
         "textarea" => Some(match attrs.iter().find(|a| a.name == "markup") {
             Some(a) if !matches!(&a.value, Expr::Str(m, _) if m == "none") => "markdown",
             _ => "field",
         }),
+        "select" if select_multiple(tag, attrs) => Some("select multiple"),
         _ => input_control(tag, attrs),
     }
 }

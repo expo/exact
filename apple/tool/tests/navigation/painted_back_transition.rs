@@ -4,6 +4,9 @@ use super::{
     Simulator, Value,
 };
 
+#[path = "../support/ui.rs"]
+mod ui;
+
 #[test]
 #[ignore = "reads the entering controller's backing at the start of a native Back transition"]
 fn back_starts_with_an_opaque_entering_controller() -> Result<()> {
@@ -172,5 +175,259 @@ fn one_push_and_back_visit_exactly_two_screens() -> Result<()> {
         ]
     );
     eprintln!("seed refused: ios-extra-native-visit :: {}", errors[0]);
-    Ok(())
+
+    let menu = build("back-history", false, include_str!("back_history.contract"))?;
+    let test = include_str!("BackHistory.swift").replace("PRODUCT_IDENTIFIER", &menu.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("back-history-{}", std::process::id()))?;
+    let outcome = device
+        .install(&menu)
+        .and_then(|_| ui::run_xctest(&device, "testBackHistory", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "swipes back over title segments on an owned simulator"]
+fn title_segments_keep_their_selection_through_a_push() -> Result<()> {
+    observe(
+        "title-segments",
+        include_str!("title_segments.contract"),
+        "testTitleSegments",
+        include_str!("TitleSegments.swift"),
+    )
+}
+
+#[test]
+#[ignore = "presses the menu and dialog of a header on an owned simulator"]
+fn a_layer_written_in_a_header_takes_the_taps_on_its_buttons() -> Result<()> {
+    observe(
+        "header-layers",
+        include_str!("header_layers.contract"),
+        "testHeaderLayers",
+        include_str!("HeaderLayers.swift"),
+    )
+}
+
+/// Run one XCTest over a release app on a simulator of its own.
+fn observe(name: &str, contract: &str, test: &str, swift: &str) -> Result<()> {
+    prepare_native()?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_from(options, name, &fixture(name, contract))?;
+    run_ui(name, app, test, swift)
+}
+
+fn run_ui(name: &str, app: build::Product, test: &str, swift: &str) -> Result<()> {
+    let swift = swift.replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|_| ui::run_xctest(&device, test, &swift));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "zooms pages out of their sources on an owned simulator"]
+fn a_page_zooms_out_of_its_source_and_a_drag_down_closes_it() -> Result<()> {
+    prepare_native()?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = fixture("route-zoom", include_str!("route_zoom.contract"));
+    let product = build::build_app_from(options, "route-zoom", &source)?;
+    let test = include_str!("RouteZoom.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("route-zoom-{}", std::process::id()))?;
+    let outcome = device
+        .install(&product)
+        .and_then(|()| ui::run_xctest(&device, "testRouteZoom", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "opens the options of a select as a page on an owned simulator"]
+fn a_select_opens_its_options_as_a_page_and_back_closes_it() -> Result<()> {
+    prepare_native()?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = fixture("pushed-select", include_str!("pushed_select.contract"));
+    let product = build::build_app_from(options, "pushed-select", &source)?;
+    let source = fixture(
+        "pushed-select-tabs",
+        include_str!("pushed_select_tabs.contract"),
+    );
+    let tabs = build::build_app_from(options, "pushed-select-tabs", &source)?;
+    let steps = include_str!("PushedSelect.swift");
+    let test = steps.replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("pushed-select-{}", std::process::id()))?;
+    let outcome = device
+        .install(&product)
+        .and_then(|()| ui::run_xctest(&device, "testPushedSelect", &test))
+        .and_then(|()| device.install(&tabs))
+        .and_then(|()| {
+            let test = steps.replace("PRODUCT_IDENTIFIER", &tabs.identifier);
+            ui::run_xctest(&device, "testPushedSelectInATab", &test)
+        })
+        .and_then(|()| {
+            let domain = "com.apple.Accessibility";
+            let setting = [domain, "ReduceMotionEnabled", "-bool", "YES"];
+            exact_apple_tool::simulator::simctl(
+                &[&["spawn", &device.id, "defaults", "write"], &setting[..]].concat(),
+            )?;
+            ui::run_xctest(&device, "testPushedSelectWithoutMotion", &test)
+        });
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "opens and closes photos that fly between two pages on an owned simulator"]
+fn a_photo_flies_between_its_two_places_with_the_page() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = fixture("shared-elements", include_str!("shared_elements.contract"));
+    // Only the translucent image over its dark red background passes the colour test.
+    let assets = source.parent().unwrap().join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let file = std::fs::File::create(assets.join("mark.png")).unwrap();
+    // A fine line makes a blurred image after a cancelled swipe visible.
+    let mut row = [240, 0, 0, 144].repeat(100);
+    row[200..204].copy_from_slice(&[0, 0, 0, 255]);
+    let mut mark = png::Encoder::new(file, 100, 100);
+    mark.set_color(png::ColorType::Rgba);
+    mark.write_header()
+        .unwrap()
+        .write_image_data(&row.repeat(100))
+        .unwrap();
+    let product = build::build_app_core_from(options, "shared-elements", &source)?;
+    let test = [
+        include_str!("SharedElements.swift").replace("PRODUCT_IDENTIFIER", &product.identifier),
+        include_str!("FlightChecks.swift").to_owned(),
+        include_str!("../../../motion/SharedElements.swift").to_owned(),
+    ]
+    .join("\n");
+    let mut device =
+        Simulator::named_for_automation(&format!("shared-elements-{}", std::process::id()))?;
+    let outcome = device
+        .install(&product)
+        .and_then(|()| ui::run_xctest(&device, "testSharedElements", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "edits the navigation title on an owned simulator"]
+fn rename_inline_title_keeps_the_deck_across_a_push() -> Result<()> {
+    let name = "b-rename";
+    let source = fixture(
+        name,
+        include_str!("../../../../apps/apple-navigation/title-editor/app.contract"),
+    );
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    let swift = include_str!("TitleRename.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|_| ui::run_xctest(&device, "testTitleRename", &swift));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "searches a pushed page and taps its bar buttons on an iPhone simulator"]
+fn header_search_keeps_navigation_available() -> Result<()> {
+    let name = "search-bar";
+    let source = fixture(name, include_str!("search_bar.contract"));
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    run_ui(name, app, "testSearchBar", include_str!("SearchBar.swift"))
+}
+
+#[test]
+#[ignore = "chooses a header option and presses a route toolbar under three tabs"]
+fn header_select_and_bottom_toolbar_follow_the_pushed_route() -> Result<()> {
+    let name = "header-select";
+    let source = fixture(name, include_str!("header_select.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    run_ui(
+        name,
+        app,
+        "testHeaderSelect",
+        include_str!("HeaderSelect.swift"),
+    )
+}
+
+#[test]
+#[ignore = "samples a page transition and swipes back on an owned simulator"]
+fn route_motion() -> Result<()> {
+    let name = "d2-route-motion-rest";
+    let source = fixture(name, include_str!("route_motion.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    let swift = include_str!("RouteMotion.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|()| ui::run_xctest(&device, "testRouteMotion", &swift))
+        .and_then(|()| {
+            exact_apple_tool::simulator::simctl(&[
+                "spawn",
+                &device.id,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                "YES",
+            ])?;
+            ui::run_xctest(&device, "testReducedRouteMotion", &swift)
+        });
+    let deleted = device.delete();
+    outcome?;
+    deleted
 }

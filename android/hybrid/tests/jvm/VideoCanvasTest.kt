@@ -70,8 +70,10 @@ private fun addNode(
 object VideoCanvasTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        check(EXACT_HOLES_ENABLED) { "a video alone keeps its list from stretching" }
         testAuthoredInertVsCoveredPaintAndVideo()
-        testTranslucentAncestorVideoCutoutAndSiblings()
+        testTranslucentAncestorVideoCutoutAndSiblings(KIND_VIDEO)
+        if (WEB_FRAMES) testTranslucentAncestorVideoCutoutAndSiblings(KIND_FRAME)
         testOffCenterVideoParentScaleRotationAndNested()
         testGestureHeight()
         testDeepVideoDiscoveryGeometryAndClipping()
@@ -96,9 +98,9 @@ object VideoCanvasTest {
         scene.roots = intArrayOf(1)
 
         val videoIds = setOf(3, 5)
-        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val ancestors = computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+        collectVideoPaintOrder(scene, videoIds, ancestors, order)
         requireEquals(listOf(3), order, "paint order includes authored-inert video and excludes covered-route video")
 
         val pAuthored = ExactVideoHost.projectVideoGeometry(scene, vAuthored)
@@ -126,7 +128,7 @@ object VideoCanvasTest {
 
     // Translucent ancestor saveLayerAlpha must punch video hole through red root while
     // keeping internal overlays at ancestor opacity and later siblings above the video.
-    private fun testTranslucentAncestorVideoCutoutAndSiblings() {
+    private fun testTranslucentAncestorVideoCutoutAndSiblings(kind: Int) {
         val scene = SceneState()
         // Root (200x200 opaque red) -> [
         //   TranslucentCol (opacity=0.5, bg=opaque green, 160x160 at (20,20)) -> [
@@ -137,12 +139,12 @@ object VideoCanvasTest {
         // ]
         val root = addNode(scene, 1, w = 200f, h = 200f, bgColor = 0xFFFF0000.toInt(), children = intArrayOf(2, 5))
         addNode(scene, 2, parentId = 1, x = 20f, y = 20f, w = 160f, h = 160f, bgColor = 0xFF00FF00.toInt(), opacity = 0.5f, children = intArrayOf(3, 4))
-        addNode(scene, 3, parentId = 2, kind = KIND_VIDEO, x = 10f, y = 10f, w = 60f, h = 60f)
+        addNode(scene, 3, parentId = 2, kind = kind, x = 10f, y = 10f, w = 60f, h = 60f)
         addNode(scene, 4, parentId = 2, x = 50f, y = 10f, w = 20f, h = 60f, bgColor = 0xFF0000FF.toInt())
         addNode(scene, 5, parentId = 1, x = 30f, y = 30f, w = 20f, h = 20f, bgColor = 0xFFFFFFFF.toInt())
         scene.roots = intArrayOf(1)
 
-        val videoAncestors = ExactVideoHost.computeVideoAncestors(scene, setOf(3))
+        val videoAncestors = computeVideoAncestors(scene, setOf(3))
         val clearPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
         val fillPaint = Paint()
 
@@ -151,9 +153,9 @@ object VideoCanvasTest {
             val save = canvas.save()
             canvas.translate(node.x, node.y)
             val hasVideoDesc = videoAncestors.contains(node.id)
-            val alphaSave = if (node.opacity < 0.999f && node.kind != KIND_VIDEO) {
+            val alphaSave = if (node.opacity < 0.999f && node.kind != kind) {
                 if (punchBeforeAlpha && hasVideoDesc) {
-                    ExactVideoHost.punchVideoDescendants(
+                    punchMediaDescendants(
                         canvas = canvas,
                         scene = scene,
                         container = node,
@@ -171,7 +173,7 @@ object VideoCanvasTest {
             } else {
                 -1
             }
-            if (node.kind == KIND_VIDEO) {
+            if (node.kind == kind) {
                 canvas.drawRect(0f, 0f, node.width, node.height, clearPaint)
             } else if (node.bgColor != 0) {
                 fillPaint.color = node.bgColor
@@ -219,22 +221,22 @@ object VideoCanvasTest {
         val nRoot = addNode(nestedScene, 1, w = 100f, h = 100f, bgColor = 0xFFFF0000.toInt(), children = intArrayOf(2))
         addNode(nestedScene, 2, parentId = 1, w = 100f, h = 100f, opacity = 0.5f, children = intArrayOf(3))
         addNode(nestedScene, 3, parentId = 2, w = 100f, h = 100f, opacity = 0.5f, children = intArrayOf(4))
-        addNode(nestedScene, 4, parentId = 3, kind = KIND_VIDEO, x = 20f, y = 20f, w = 40f, h = 40f)
+        addNode(nestedScene, 4, parentId = 3, kind = kind, x = 20f, y = 20f, w = 40f, h = 40f)
         nestedScene.roots = intArrayOf(1)
-        val nestedAnc = ExactVideoHost.computeVideoAncestors(nestedScene, setOf(4))
+        val nestedAnc = computeVideoAncestors(nestedScene, setOf(4))
         fun paintNested(canvas: Canvas, node: SceneNode) {
             val save = canvas.save()
             canvas.translate(node.x, node.y)
-            val alphaSave = if (node.opacity < 0.999f && node.kind != KIND_VIDEO) {
+            val alphaSave = if (node.opacity < 0.999f && node.kind != kind) {
                 if (nestedAnc.contains(node.id)) {
-                    ExactVideoHost.punchVideoDescendants(
+                    punchMediaDescendants(
                         canvas, nestedScene, node, node.width, node.height, 1f, 100f, 0, { null }, { nestedAnc.contains(it) },
                         { c, _, w, h -> c.drawRect(0f, 0f, w, h, clearPaint) },
                     )
                 }
                 canvas.saveLayerAlpha(0f, 0f, node.width, node.height, Math.round(node.opacity * 255f))
             } else -1
-            if (node.kind == KIND_VIDEO) canvas.drawRect(0f, 0f, node.width, node.height, clearPaint)
+            if (node.kind == kind) canvas.drawRect(0f, 0f, node.width, node.height, clearPaint)
             else if (node.bgColor != 0) { fillPaint.color = node.bgColor; canvas.drawRect(0f, 0f, node.width, node.height, fillPaint) }
             for (cid in node.children) nestedScene.nodes[cid]?.let { paintNested(canvas, it) }
             if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
@@ -272,7 +274,7 @@ object VideoCanvasTest {
         val video = addNode(scene, 2, parentId = 1, kind = KIND_VIDEO, x = 120f, y = 40f, w = 20f, h = 20f)
         scene.roots = intArrayOf(1)
 
-        val scale2 = GestureController.TransformState().apply { scale = 2f }
+        val scale2 = GestureController.TransformState().apply { scale = 2f; scaleY = 2f }
         val pScale = ExactVideoHost.projectVideoGeometry(scene, video) { if (it == 1) scale2 else null }!!
         // Parent center = (100, 50). Video center = (130, 50).
         // Under scale=2 about (100, 50): center -> (160, 50), scaled bounds -> [140..180] x [30..70].
@@ -302,7 +304,7 @@ object VideoCanvasTest {
         addNode(nested, 2, parentId = 1, x = 50f, y = 50f, w = 100f, h = 100f, children = intArrayOf(3))
         val nVid = addNode(nested, 3, parentId = 2, kind = KIND_VIDEO, x = 60f, y = 40f, w = 20f, h = 20f)
         nested.roots = intArrayOf(1)
-        val gpTr = GestureController.TransformState().apply { tx = 10f; ty = 20f; scale = 2f }
+        val gpTr = GestureController.TransformState().apply { tx = 10f; ty = 20f; scale = 2f; scaleY = 2f }
         val pTr = GestureController.TransformState().apply { rotateDeg = 90f }
         val pNested = ExactVideoHost.projectVideoGeometry(nested, nVid) {
             when (it) {
@@ -357,11 +359,11 @@ object VideoCanvasTest {
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(videoId)
-            val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+            val ancestors = computeVideoAncestors(scene, videoIds)
             requireEquals(depth, ancestors.size, "depth=$depth ancestor count")
 
             val order = ArrayList<Int>()
-            ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+            collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(videoId), order, "depth=$depth must discover video in paint order")
 
             val proj = ExactVideoHost.projectVideoGeometry(scene, video)
@@ -379,7 +381,7 @@ object VideoCanvasTest {
     // Scroll-out retirement saves playback position and restores playing/paused state;
     // changing src, generation, or unmounting discards saved position.
     private fun testScrollOutPlaybackPositionRetention() {
-        val store = ExactVideoHost.VideoPositionStore()
+        val store = VideoPositionStore()
         val nodeId = 42
         val gen = 3
         val srcA = "assets/videos/demo-a.mp4"
@@ -438,6 +440,24 @@ object VideoCanvasTest {
         requireTrue(!donePlan.shouldStart) { "completed non-looping video must not restart on scroll-back" }
         requireTrue(donePlan.completed) { "completed flag preserved" }
 
+        // A new `currentTime` replaces the saved position. The same one, or none, keeps it.
+        fun asks(second: Float) = ExactVideoHost.VideoSpec(1 or (1 shl 4), 0, srcA, position = second)
+        store.save(nodeId, gen, srcA, bundled = true, positionMs = 30_000, completed = true, authoredPosition = 4f)
+        store.reconcileSpec(nodeId, asks(4f))
+        store.reconcileSpec(nodeId, asks(-1f))
+        requireEquals(30_000, store.peek(nodeId, gen, srcA, bundled = true)!!.positionMs, "no new currentTime")
+        store.reconcileSpec(nodeId, asks(12.5f))
+        val moved = store.consume(nodeId, gen, srcA, bundled = true)!!
+        requireEquals(12_500, moved.positionMs, "the new currentTime replaces the saved position")
+        requireTrue(!moved.completed) { "a new currentTime leaves the end" }
+        // One update can change `currentTime` and take the video off screen.
+        store.save(
+            nodeId, gen, srcA, bundled = true, positionMs = 5_000, completed = false,
+            authoredPosition = 0f, current = asks(30f),
+        )
+        val leaving = store.consume(nodeId, gen, srcA, bundled = true)!!
+        requireEquals(30_000, leaving.positionMs, "the update that hides the video moves it")
+
         // 5. Changing src or generation discards saved position.
         store.save(nodeId, gen, srcA, bundled = true, positionMs = 12_000, completed = false)
         requireEquals(null, store.consume(nodeId, gen, srcB, bundled = true), "src change must invalidate saved position")
@@ -471,9 +491,9 @@ object VideoCanvasTest {
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(3)
-            val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+            val ancestors = computeVideoAncestors(scene, videoIds)
             val order = ArrayList<Int>()
-            val visited = ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+            val visited = collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(3), order, "video discovered with $unrelatedLeaves unrelated leaves")
 
             requireEquals(3, visited, "visited nodes with $unrelatedLeaves unrelated leaves")
@@ -491,7 +511,7 @@ object VideoCanvasTest {
     // scrolled-out live videos, while decode-failure hard resets MUST clear them.
     private fun testWholeDeltaPreservesSavedPositionsAndHardResetClears() {
         val scene = SceneState()
-        val store = ExactVideoHost.VideoPositionStore()
+        val store = VideoPositionStore()
         var clearCalls = 0
         var resetCalls = 0
         scene.videoClearHook = { hardReset ->
@@ -536,7 +556,7 @@ object VideoCanvasTest {
     // Z-order assignment keeps all videos strictly behind ExactCanvasView (z < 0) in paint
     // order without detaching TextureViews, and error logs redact URLs and exception messages.
     private fun testVideoStackZOrderAndPrivacySafeErrorLogs() {
-        val zPlan = ExactVideoHost.computeVideoStackZ(listOf(10, 20, 30))
+        val zPlan = computeVideoStackZ(listOf(10, 20, 30))
         requireEquals(3, zPlan.size, "z-plan covers all 3 videos")
         val z10 = zPlan.getValue(10)
         val z20 = zPlan.getValue(20)
@@ -544,7 +564,7 @@ object VideoCanvasTest {
         requireTrue(z10 < z20 && z20 < z30 && z30 < 0f) {
             "expected z10 < z20 < z30 < 0f (behind canvasView z=0f), got $zPlan"
         }
-        val reordered = ExactVideoHost.computeVideoStackZ(listOf(30, 10, 20))
+        val reordered = computeVideoStackZ(listOf(30, 10, 20))
         requireTrue(reordered.getValue(30) < reordered.getValue(10) && reordered.getValue(10) < reordered.getValue(20) && reordered.getValue(20) < 0f) {
             "reordered z-plan preserves paint order behind canvasView: $reordered"
         }
@@ -575,9 +595,9 @@ object VideoCanvasTest {
         scene.roots = intArrayOf(1)
 
         val videoIds = setOf(3, 4)
-        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val ancestors = computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
+        collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
         requireEquals(listOf(4), order, "lifted reorder row 2 excludes descendant video 3 from paint order")
         requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vLifted, hiddenReorderRowId = 2), "lifted ancestor suppresses video projection")
         requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vKeep, hiddenReorderRowId = 4), "lifted video itself suppresses video projection")
@@ -596,11 +616,19 @@ object VideoCanvasTest {
             wideIds.add(id)
         }
         wide.roots = intArrayOf(1)
-        val wideAnc = ExactVideoHost.computeVideoAncestors(wide, wideIds)
+        val wideAnc = computeVideoAncestors(wide, wideIds)
         val wideOrder = ArrayList<Int>(count)
-        ExactVideoHost.collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
+        collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
         requireEquals(count, wideOrder.size, "wide scene preserves all $count video siblings without stack truncation")
         requireEquals(2, wideOrder.first(), "earliest sibling preserved in wide scene")
         requireEquals(count + 1, wideOrder.last(), "latest sibling preserved in wide scene")
     }
 }
+
+// StylePlayback runs the same Java bytecode on both hosts. Compile the constructor
+// calls here because the motion program has a different type in the stub host.
+internal fun fadeMotion(timing: CanvasTiming) =
+    CanvasMotion(0, 0, 0, 0f, 0f, 1f, null, timing)
+
+internal fun playbackMotion(timing: CanvasTiming) =
+    CanvasMotion(0, 0, 0, 20f, 10f, 1f, null, timing, timing, 50f, 25f, 0, timing, 375f)

@@ -13,7 +13,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
-import android.view.accessibility.AccessibilityNodeProvider
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_NONE
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_X
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_Y
@@ -28,31 +27,31 @@ internal interface VideoControlsOverlay
  * reach only such a node, and each sends its event from that virtual node.
  */
 internal class CanvasAccessibility(
-    private val view: ExactCanvasView,
-    private val scene: SceneState,
-    private val gestures: GestureController,
+    internal val view: ExactCanvasView,
+    internal val scene: SceneState,
+    internal val gestures: GestureController,
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollAction: (SceneNode, ExactCanvasView.ScrollStepResult) -> Unit,
-) : AccessibilityNodeProvider() {
-    private class VisibleRect(val parent: Int, val bounds: Rect)
+) : NodeViewProvider() {
+    internal class VisibleRect(val parent: Int, val bounds: Rect)
 
     private val density = view.resources.displayMetrics.density
     private val axManager = view.context.getSystemService(AccessibilityManager::class.java)
-    private val screenLoc = IntArray(2)
+    internal val screenLoc = IntArray(2)
     private val tmpScreenLoc = IntArray(2)
-    private val absRects = HashMap<Int, VisibleRect>(256)
-    private var exposedLiveIds: ArrayList<Int>? = null
-    private var liveReadingRank: HashMap<Int, Int>? = null
-    private val childIds = HashMap<Int, ArrayList<Int>>(256)
+    internal val absRects = HashMap<Int, VisibleRect>(256)
+    internal var exposedLiveIds: ArrayList<Int>? = null
+    internal var liveReadingRank: HashMap<Int, Int>? = null
+    internal val childIds = HashMap<Int, ArrayList<Int>>(256)
     private val reorderTargets = HashMap<Int, ArrayList<Pair<Long, String>>>(16)
-    private class ScopedLiveSnapshot(val generation: Int, val text: String)
-    private var scopedLiveSnapshots: HashMap<Int, ScopedLiveSnapshot>? = null
-    private var liveTracker: LiveRegionTracker? = null
-    private var liveBaselineInitialized = false
-    private var immediateInitialAnnouncements = false
-    private var lastSurfaceActive = false
+    internal class ScopedLiveSnapshot(val generation: Int, val text: String)
+    internal var scopedLiveSnapshots: HashMap<Int, ScopedLiveSnapshot>? = null
+    internal var liveTracker: LiveRegionTracker? = null
+    internal var liveBaselineInitialized = false
+    internal var immediateInitialAnnouncements = false
+    internal var lastSurfaceActive = false
     private var hasVisibleIndex = false
-    private var liveFlushPosted = false
+    internal var liveFlushPosted = false
     private var lastAxRevision = -1L
     private var lastStateEventSeq = -1L
     private var axFocusedId: Int = HOST_VIEW_ID
@@ -61,15 +60,15 @@ internal class CanvasAccessibility(
     private var hoveredVirtualId: Int = HOST_VIEW_ID
     private val savedAxFocusByVisit = HashMap<Long, Long>(4)
 
-    private val liveFlushRunnable = Runnable { flushPendingLiveRegions() }
+    internal val liveFlushRunnable = Runnable { flushPendingLiveRegions() }
 
     // Set whenever geometry, scroll, gesture, or accessibility topology changes:
     // the next accessibility query rebuilds the tree from what is on screen.
     var stale = true
 
-    private val enabled: Boolean get() = axManager?.isEnabled == true
+    internal val enabled: Boolean get() = axManager?.isEnabled == true
 
-    private fun isSurfaceExposed(): Boolean = view.isAnnouncementSurfaceActive()
+    internal fun isSurfaceExposed(): Boolean = view.isAnnouncementSurfaceActive()
 
     private fun isDeliverableSurface(): Boolean =
         enabled && view.isAttachedToWindow && view.windowVisibility == View.VISIBLE && isSurfaceExposed()
@@ -116,7 +115,7 @@ internal class CanvasAccessibility(
         val node = scene.nodes[scrolledId]
         if (node != null) {
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_SCROLLED) { event ->
-                event.scrollX = (node.scrollX * density).roundToInt()
+                event.scrollX = (scene.shownScrollX(node) * density).roundToInt()
                 event.maxScrollX = (node.maxScrollX * density).roundToInt()
                 event.scrollY = (node.scrollY * density).roundToInt()
                 event.maxScrollY = (node.maxScrollY * density).roundToInt()
@@ -173,7 +172,7 @@ internal class CanvasAccessibility(
         return active
     }
 
-    private fun resetLiveTracking() {
+    internal fun resetLiveTracking() {
         cancelLiveFlush()
         liveTracker = null
         scopedLiveSnapshots?.clear()
@@ -197,7 +196,7 @@ internal class CanvasAccessibility(
         stale = true
     }
 
-    private fun cancelQueuedAnnouncements() {
+    internal fun cancelQueuedAnnouncements() {
         contentChange.cancel()
         scrollChange.cancel()
         geometryReconcile.cancel()
@@ -225,6 +224,12 @@ internal class CanvasAccessibility(
         if (isDeliverableSurface() && (scene.liveRegionIds.isNotEmpty() || liveTracker != null)) {
             geometryReconcile.request()
         }
+    }
+
+    /** Keyframes showed or hid a box between two revisions. */
+    fun onKeyframesShown() {
+        stale = true
+        geometryReconcile.request()
     }
 
     fun markGeometryStale() {
@@ -258,7 +263,7 @@ internal class CanvasAccessibility(
         contentChange.request()
     }
 
-    private fun isRestoreSurfaceReady(): Boolean =
+    internal fun isRestoreSurfaceReady(): Boolean =
         view.isAttachedToWindow && view.windowVisibility == View.VISIBLE &&
             view.width > 0 && view.height > 0 && isSurfaceExposed()
 
@@ -276,6 +281,11 @@ internal class CanvasAccessibility(
     }
 
     private fun reconcileSavedVisitFocus() {
+        // A section can close in a sheet too, which saves no visits.
+        if (DISCLOSURES && enabled && stale && axFocusedId != HOST_VIEW_ID && isRestoreSurfaceReady()) {
+            refresh()
+            maybeRestorePendingAxFocus()
+        }
         if (!enabled || view.renderRootOverride != 0 || !isRestoreSurfaceReady()) return
         if (stale && (axFocusedId != HOST_VIEW_ID || savedAxFocusByVisit.isNotEmpty())) {
             refresh()
@@ -344,204 +354,6 @@ internal class CanvasAccessibility(
         lastStateEventSeq = -1L
     }
 
-    private fun cancelLiveFlush() {
-        if (liveFlushPosted) {
-            liveFlushPosted = false
-            view.removeCallbacks(liveFlushRunnable)
-        }
-    }
-
-    private fun scheduleLiveFlush(delayMs: Long) {
-        view.removeCallbacks(liveFlushRunnable)
-        liveFlushPosted = true
-        view.postDelayed(liveFlushRunnable, delayMs.coerceAtLeast(1L))
-    }
-
-    private fun canAnnounceSurface(): Boolean {
-        if (!enabled || !isRestoreSurfaceReady()) return false
-        val onlyRoot = view.renderRootOverride
-        return if (onlyRoot != 0) scene.nodes.containsKey(onlyRoot) else scene.roots.isNotEmpty()
-    }
-
-    private fun collectAffectedLiveRegions(): Set<Int>? {
-        if (!liveBaselineInitialized || !lastSurfaceActive || stale || scene.axTopologyChanged) return null
-        if (scene.liveRegionIds.isEmpty()) return if (liveTracker != null) null else emptySet()
-        var affected: HashSet<Int>? = null
-        val maxSteps = scene.nodes.size
-        for (id in scene.axTouchedIds) {
-            var cur = id
-            var depth = 0
-            while (cur != 0 && depth < maxSteps) {
-                if (scene.liveRegionIds.contains(cur)) {
-                    (affected ?: HashSet<Int>(4).also { affected = it }).add(cur)
-                }
-                val pid = scene.nodes[cur]?.parentId ?: break
-                if (pid == cur) break
-                cur = pid
-                depth++
-            }
-        }
-        return affected ?: emptySet()
-    }
-
-    private fun pruneScopedLiveSnapshots(affectedIds: Set<Int>? = null) {
-        val snaps = scopedLiveSnapshots ?: return
-        if (snaps.isEmpty()) return
-        if (affectedIds != null) {
-            for (origId in affectedIds) {
-                val sid = scopedLiveVirtualId(origId)
-                val snap = snaps[sid] ?: continue
-                if (!absRects.containsKey(origId) ||
-                    !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
-                ) {
-                    snaps.remove(sid)
-                }
-            }
-            return
-        }
-        val it = snaps.entries.iterator()
-        while (it.hasNext()) {
-            val (sid, snap) = it.next()
-            val origId = SCOPED_LIVE_ID_BASE - sid
-            if (!absRects.containsKey(origId) ||
-                !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
-            ) {
-                it.remove()
-            }
-        }
-    }
-
-    private fun rescheduleLiveFlush(earliestDueMs: Long, nowMs: Long) {
-        if (earliestDueMs < Long.MAX_VALUE) {
-            scheduleLiveFlush(earliestDueMs - nowMs)
-        } else {
-            cancelLiveFlush()
-        }
-    }
-
-    private fun reconcileLiveRegions(force: Boolean, precomputedAffected: Set<Int>? = null) {
-        if (!enabled) {
-            if (liveTracker != null || liveFlushPosted || scopedLiveSnapshots?.isNotEmpty() == true ||
-                liveBaselineInitialized != immediateInitialAnnouncements
-            ) {
-                resetLiveTracking()
-            }
-            return
-        }
-        if (!canAnnounceSurface()) {
-            lastSurfaceActive = false
-            cancelQueuedAnnouncements()
-            liveTracker?.pruneInactiveLiveRegions(scene)
-            return
-        }
-        if (scene.liveRegionIds.isEmpty()) {
-            if (liveTracker != null || liveFlushPosted || scopedLiveSnapshots?.isNotEmpty() == true) {
-                cancelLiveFlush()
-                liveTracker = null
-                scopedLiveSnapshots?.clear()
-            }
-            liveBaselineInitialized = true
-            immediateInitialAnnouncements = false
-            lastSurfaceActive = true
-            return
-        }
-        val affected = when {
-            force -> null
-            precomputedAffected != null -> precomputedAffected
-            else -> collectAffectedLiveRegions()
-        }
-        if (affected != null && affected.isEmpty()) {
-            return
-        }
-        val wasInitialized = liveBaselineInitialized
-        // Ensure absRects reflects the current scene without triggering nested baseline seeding.
-        liveBaselineInitialized = true
-        refresh()
-        lastSurfaceActive = true
-        val tracker = liveTracker ?: LiveRegionTracker(baselineInitialized = wasInitialized).also {
-            liveTracker = it
-        }
-        val nowMs = SystemClock.uptimeMillis()
-        val earliestDue = tracker.reconcile(
-            scene = scene,
-            exposedOrder = exposedLiveIds ?: emptyList(),
-            exposedSet = absRects.keys,
-            nowMs = nowMs,
-            renderRootOverride = view.renderRootOverride,
-            affectedIds = affected,
-            readingRank = liveReadingRank,
-            transformFor = gestures::transformFor,
-            emit = ::emitLiveRegionEvent,
-        )
-        liveBaselineInitialized = tracker.baselineInitialized
-        if (liveBaselineInitialized) immediateInitialAnnouncements = false
-        rescheduleLiveFlush(earliestDue, nowMs)
-    }
-
-    private fun flushPendingLiveRegions() {
-        liveFlushPosted = false
-        if (!enabled) {
-            resetLiveTracking()
-            return
-        }
-        if (!canAnnounceSurface()) {
-            lastSurfaceActive = false
-            return
-        }
-        val tracker = liveTracker ?: return
-        refresh()
-        val nowMs = SystemClock.uptimeMillis()
-        val earliestDue = tracker.flush(
-            scene,
-            exposedLiveIds ?: emptyList(),
-            absRects.keys,
-            nowMs,
-            readingRank = liveReadingRank,
-            transformFor = gestures::transformFor,
-            emit = ::emitLiveRegionEvent,
-        )
-        if (scene.liveRegionIds.isEmpty() && !tracker.hasPending()) {
-            liveTracker = null
-            scopedLiveSnapshots?.clear()
-        }
-        rescheduleLiveFlush(earliestDue, nowMs)
-    }
-
-    private fun emitLiveRegionEvent(id: Int, text: String): Boolean {
-        val node = scene.nodes[id] ?: return false
-        if (LiveRegionTracker.hasNestedLiveBoundary(scene, node, gestures::transformFor)) {
-            if (!absRects.containsKey(id)) return false
-            val mode = liveRegionModeOf(node)
-            if (mode == View.ACCESSIBILITY_LIVE_REGION_NONE) return false
-            val scopedId = scopedLiveVirtualId(id)
-            val snaps = scopedLiveSnapshots ?: HashMap<Int, ScopedLiveSnapshot>(4).also {
-                scopedLiveSnapshots = it
-            }
-            val prevSnap = snaps[scopedId]
-            snaps[scopedId] = ScopedLiveSnapshot(node.generation, text)
-            val sent = sendVirtual(scopedId, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
-                event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-                event.text.add(text)
-            }
-            if (!sent) {
-                if (prevSnap != null) {
-                    snaps[scopedId] = prevSnap
-                } else {
-                    snaps.remove(scopedId)
-                }
-            }
-            return sent
-        }
-        return sendVirtual(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
-            event.contentChangeTypes = if (node.kind == KIND_TEXT || childIds[id].isNullOrEmpty()) {
-                AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-            } else {
-                AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
-            }
-            event.text.add(text)
-        }
-    }
-
     private fun emitStateChangeEvents() {
         if (scene.axStateChanged.isEmpty() || lastStateEventSeq == scene.axDeltaSeq || !canAnnounceSurface()) return
         lastStateEventSeq = scene.axDeltaSeq
@@ -569,13 +381,13 @@ internal class CanvasAccessibility(
                 } else {
                     AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
                 }
+                if (STATE_WORDS && Build.VERSION.SDK_INT >= 30 && scene.nodes[id]?.isTwoState == true) {
+                    types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+                }
             }
             if ((changeBits and AX_CHANGE_VALUE) != 0) {
-                types = types or if (Build.VERSION.SDK_INT >= 30) {
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
-                } else {
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
-                }
+                // TalkBack hears this type on earlier versions of Android too.
+                types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
             }
             sendVirtual(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
                 event.contentChangeTypes = types
@@ -597,21 +409,25 @@ internal class CanvasAccessibility(
         liveReadingRank?.clear()
         absRects.clear()
         childIds.clear()
+        if (NODE_VIEWS) nodeViews.clear()
         view.getLocationOnScreen(screenLoc)
         val hasActiveModal = scene.hasActiveModalEntry()
+        val covers = AccessibilityOcclusion(
+            view.height / density, if (EXIT_MOTION) view::restingTransform else gestures::transformFor,
+        )
         val onlyRoot = view.renderRootOverride
         if (onlyRoot != 0) {
             val root = scene.nodes[onlyRoot]
             if (root != null && !scene.isEffectivelyAxHidden(onlyRoot)) {
                 val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
                 val shifted = Matrix().apply { preTranslate(-root.shownX - colX - scene.transforms.dx(root), -root.shownY - scene.transforms.dy(root)) }
-                collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, allowDialogRoot = true)
+                collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, covers, allowDialogRoot = true)
             }
         } else {
             val identity = Matrix()
             for (rootId in scene.roots) {
                 val root = scene.nodes[rootId] ?: continue
-                collectAx(root, identity, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal)
+                collectAx(root, identity, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, hasActiveModal, covers)
             }
         }
         // A handle's move targets are read when its node is; they last while it is exposed.
@@ -626,7 +442,7 @@ internal class CanvasAccessibility(
                 val lostNode = scene.nodes[lost]
                 if (lostNode != null && lostNode.generation == lostGen && scene.isHiddenByCoverOrInert(lost)) {
                     val visit = scene.enclosingEntryVisit(lost)
-                    if (visit != 0L && scene.hasEntryVisit(visit)) {
+                    if (scene.hasEntryVisit(visit)) {
                         savedAxFocusByVisit[visit] = packTarget(lost, lostGen)
                     }
                 }
@@ -634,6 +450,11 @@ internal class CanvasAccessibility(
             axFocusedId = HOST_VIEW_ID
             axFocusedGeneration = 0
             sendVirtual(lost, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+            val opener = if (DISCLOSURES) scene.openerOf(lost) else null
+            if (DISCLOSURES && opener != null) {
+                savedAxFocusByVisit.remove(scene.enclosingEntryVisit(lost))
+                pendingRestoreAxTarget = packTarget(opener.id, opener.generation)
+            }
         }
         if (savedAxFocusByVisit.isNotEmpty()) {
             savedAxFocusByVisit.entries.removeIf { (visit, packed) ->
@@ -655,7 +476,7 @@ internal class CanvasAccessibility(
                     nowMs = SystemClock.uptimeMillis(),
                     renderRootOverride = view.renderRootOverride,
                     readingRank = liveReadingRank,
-                    transformFor = gestures::transformFor,
+                    transformFor = covers.transformFor,
                 ) { _, _ -> false }
             }
             liveBaselineInitialized = true
@@ -670,6 +491,10 @@ internal class CanvasAccessibility(
         fun first(parent: Int): SceneNode? {
             for (id in childIds[parent].orEmpty()) {
                 val node = scene.nodes[id] ?: continue
+                if (NODE_VIEWS && id !in absRects) {
+                    if (node.isEditable && nodeViews[id] != null) return node
+                    continue
+                }
                 if (node.isPressable || node.label.isNotEmpty() || node.kind == KIND_TEXT && node.text.isNotBlank()) {
                     return node
                 }
@@ -677,7 +502,13 @@ internal class CanvasAccessibility(
             }
             return null
         }
-        first(HOST_VIEW_ID)?.let { restoreFocusTarget(packTarget(it.id, it.generation)) }
+        first(HOST_VIEW_ID)?.let {
+            if (NODE_VIEWS && it.id !in absRects) {
+                nodeViews[it.id]?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            } else {
+                restoreFocusTarget(packTarget(it.id, it.generation))
+            }
+        }
     }
 
     fun focusedTarget(): Long {
@@ -730,7 +561,7 @@ internal class CanvasAccessibility(
     private fun packTarget(nodeId: Int, generation: Int): Long =
         (nodeId.toLong() shl 32) or (generation.toLong() and 0xFFFFFFFFL)
 
-    private fun refresh() {
+    internal fun refresh() {
         if (!stale && lastAxRevision == scene.revision) {
             view.getLocationOnScreen(tmpScreenLoc)
             if (tmpScreenLoc[0] == screenLoc[0] && tmpScreenLoc[1] == screenLoc[1]) return
@@ -748,24 +579,22 @@ internal class CanvasAccessibility(
         clipB: Int,
         axParent: Int,
         hasActiveModal: Boolean,
+        covers: AccessibilityOcclusion,
         allowDialogRoot: Boolean = false,
     ) {
-        if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
+        if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
         if (node.inert && !hasActiveModal) return
-        val gt = gestures.transformFor(node.id)
-        if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.scale <= 0f) return
-        val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+        val gt = if (EXIT_MOTION) view.restingTransform(node.id) else gestures.transformFor(node.id)
+        if (gt != null && gt.collapsed) return
+        val effAlpha = parentAlpha * node.foundOpacity(gt)
         if (effAlpha <= 0f) return
         val column = scene.columnOf(node.id)
         val h = gt.heightOr(node.shownHeight)
-        val nodeMatrix = Matrix(parentMatrix)
+        val nodeMatrix = ClipMatrix(parentMatrix)
         nodeMatrix.preTranslate(node.shownX + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f), node.shownY + scene.transforms.dy(node) + (gt?.ty ?: 0f))
-        if (gt != null) {
-            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, node.shownWidth * 0.5f, h * 0.5f)
-            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, node.shownWidth * 0.5f, h * 0.5f)
-        }
+        if (!scene.transforms.preBox(nodeMatrix, node, gt, h)) return
         val box = RectF(0f, 0f, node.shownWidth, h)
-        nodeMatrix.mapRect(box)
+        if (ROUNDED_CLIPS) nodeMatrix.mapVisible(box, density) else nodeMatrix.mapRect(box)
         val l = (box.left * density).roundToInt()
         val t = (box.top * density).roundToInt()
         val r = (box.right * density).roundToInt()
@@ -792,25 +621,33 @@ internal class CanvasAccessibility(
         val vt = maxOf(t, ownT)
         val vr = minOf(r, ownR)
         val vb = minOf(b, ownB)
-
-        // An editable node's element is its native EditText, never a second virtual one.
+        if (ROUNDED_CLIPS) nodeMatrix.clipChildren(scene, node, h, density, ownL, ownT, ownR, ownB)
+        // An editable node's element is its native EditText, listed below and never a second virtual one.
         // Likewise a mounted native view exposes its real Android View hierarchy.
         val controls = EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO &&
             scene.videoControls?.invoke(node.id)?.accessibilityView != null
-        val expose = !node.inert && vr > vl && vb > vt && (controls || isExposableNode(node)) && !scene.coveredByLaterSibling(
+        val hasView = NODE_VIEWS && node.id in nodeViews
+        val stops = exposes(scene, node)
+        val expose = !node.inert && vr > vl && vb > vt && (controls || hasView || stops) && !scene.coveredByLaterSibling(
             node.id,
             vl / density,
             vt / density,
             vr / density,
             vb / density,
-            gestures::transformFor,
+            covers.transformFor,
             view.height / density,
             rootOverride = view.renderRootOverride,
             hiddenReorderRowId = if (EXACT_NATIVE_VIEWS_ENABLED) gestures.hiddenReorderRowId else 0,
             forAccessibility = true,
+            covers = covers,
         )
 
-        val nextAxParent = if (expose) {
+        val nextAxParent = if (expose && hasView && !stops) {
+            nodeViews.place(node.id, axParent)
+            childIds.getOrPut(axParent) { ArrayList() }.add(node.id)
+            axParent
+        } else if (expose) {
+            if (hasView) nodeViews.place(node.id, node.id)
             val bounds = Rect(screenLoc[0] + vl, screenLoc[1] + vt, screenLoc[0] + vr, screenLoc[1] + vb)
             if (node.isAxLive) {
                 val list = exposedLiveIds ?: ArrayList<Int>(4).also { exposedLiveIds = it }
@@ -824,7 +661,8 @@ internal class CanvasAccessibility(
         } else {
             axParent
         }
-
+        if (SPINBUTTONS && node.hearsArrows) return
+        if (INLINE_CONTROLS && expose && collectInline(view, scene, node, nodeMatrix, vl, vt, vr, vb)) return
         var nextClipL = ownL
         var nextClipT = ownT
         var nextClipR = ownR
@@ -835,7 +673,7 @@ internal class CanvasAccessibility(
             nextClipR = minOf(nextClipR, r)
             nextClipB = minOf(nextClipB, b)
         } else if (node.clipEnabled) {
-            val clipBox = RectF(node.clipX, node.clipY, node.clipX + node.clipW, node.clipY + node.clipH)
+            val clipBox = RectF(node.clipX, node.clipY, node.clipX + node.shownClipW, node.clipY + node.shownClipH)
             nodeMatrix.mapRect(clipBox)
             nextClipL = maxOf(nextClipL, (clipBox.left * density).roundToInt())
             nextClipT = maxOf(nextClipT, (clipBox.top * density).roundToInt())
@@ -843,31 +681,40 @@ internal class CanvasAccessibility(
             nextClipB = minOf(nextClipB, (clipBox.bottom * density).roundToInt())
         }
         val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
-        val childMatrix = if (node.isScrollable && (node.scrollX != 0f || scrollY != 0f)) {
-            Matrix(nodeMatrix).apply { preTranslate(-node.scrollX, -scrollY) }
+        val scrollX = if (node.isScrollable) scene.shownScrollX(node) else 0f
+        val childMatrix = if (scrollX != 0f || scrollY != 0f) {
+            ClipMatrix(nodeMatrix).apply { preTranslate(-scrollX, -scrollY) }
         } else {
             nodeMatrix
         }
-        for (cid in node.children) {
-            val child = scene.nodes[cid] ?: continue
-            collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent, hasActiveModal)
+        for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
+            val child = scene.nodeById(cid) ?: continue
+            collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent, hasActiveModal, covers)
         }
+    }
+
+    /** What is drawn of a node, on the screen. */
+    internal fun shownBounds(id: Int): Rect? {
+        refresh()
+        return absRects[id]?.bounds
     }
 
     private fun rawVirtualViewAt(xPx: Float, yPx: Float, includeSentinels: Boolean): Int {
         refresh()
-        return hitVirtualAt(
+        val hit = hitVirtualAt(
             scene = scene,
             xDp = xPx / density,
             yDp = yPx / density,
             viewW = view.width / density,
             viewH = view.height / density,
-            transformFor = gestures::transformFor,
+            transformFor = if (EXIT_MOTION) view::restingTransform else gestures::transformFor,
             hiddenReorderRowId = gestures.hiddenReorderRowId,
             renderRootOverride = view.renderRootOverride,
             nativeViewsEnabled = EXACT_NATIVE_VIEWS_ENABLED && (view.nativeViewAncestorCheck != null || scene.trackNativeViews),
             includeSentinels = includeSentinels,
         )
+        val stop = if (SPINBUTTONS) scene.spinbuttonAround(hit) else hit
+        return if (TOGGLES) labelledToggle(stop, xPx / density, yPx / density) else stop
     }
 
     fun exposedVirtualIds(): Set<Int> {
@@ -937,8 +784,6 @@ internal class CanvasAccessibility(
         return createAccessibilityNodeInfo(id)
     }
 
-    private fun classNameOf(node: SceneNode): String = Companion.classNameOf(node)
-
     override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
         val exposed = isSurfaceExposed()
         if (virtualViewId == HOST_VIEW_ID) {
@@ -946,12 +791,14 @@ internal class CanvasAccessibility(
             @Suppress("DEPRECATION")
             val info = AccessibilityNodeInfo.obtain(view)
             view.onInitializeAccessibilityNodeInfo(info)
-            // The canvas takes keyboard focus. TalkBack needs to reach its text children separately.
+            // The canvas takes keyboard focus. TalkBack needs to reach its text children separately, also
+            // while a field has the focus. The view offers to take it then.
             info.isFocusable = false
+            info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS)
             info.packageName = view.context.packageName
             info.className = "android.widget.FrameLayout"
             if (exposed) {
-                for (cid in childIds[HOST_VIEW_ID].orEmpty()) info.addChild(view, cid)
+                addChildren(info, HOST_VIEW_ID)
             }
             return info
         }
@@ -980,7 +827,7 @@ internal class CanvasAccessibility(
             info.isEnabled = !origNode.isDisabled
             info.className = "android.widget.TextView"
             info.liveRegion = liveRegionModeOf(origNode)
-            info.text = snap.text
+            info.text = if (TEXT_LANGUAGE) scene.spokenLiveText(origNode, snap.text, gestures::transformFor) else snap.text
             return info
         }
         refresh()
@@ -994,7 +841,15 @@ internal class CanvasAccessibility(
         info.setParent(view, entry.parent)
         info.setBoundsInScreen(entry.bounds)
         info.isVisibleToUser = true
-        applyNodeSemantics(info, node)
+        info.isEnabled = !node.isDisabled
+        info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
+        if (KEY_SURFACES && node.takesKeys && !(SPINBUTTONS && node.hearsArrows)) info.isClickable = true
+        if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
+        info.isScrollable = node.canScrollX || node.canScrollY
+        applyAccessibilityNodeRoleAndRange(info, node)
+        if (STATE_WORDS && node.isTwoState && Build.VERSION.SDK_INT >= 30) info.stateDescription = node.stateWords(view.context)
+        if (SLIDERS && node.kind == KIND_RANGE) scene.describeSlider(info, node)
+        applyLinkRole(info, node, view)
         val focused = axFocusedId == virtualViewId && axFocusedGeneration == node.generation
         info.isAccessibilityFocused = focused
         info.addAction(
@@ -1010,23 +865,45 @@ internal class CanvasAccessibility(
         val virtualChildren = childIds[virtualViewId]
         val isLiveOrContainer = node.isAxLive || isContainerRole(node.role)
         if (node.kind == KIND_TEXT) {
-            info.text = if (INLINE_PARAGRAPHS) scene.paragraphText(node) else node.text
+            info.text = when {
+                TEXT_LANGUAGE -> scene.spokenText(node)
+                INLINE_PARAGRAPHS -> scene.paragraphText(node, accessible = true)
+                else -> node.text
+            }
         } else if (node.isPressable ||
             (isSemanticRole(node.role) && !isLiveOrContainer) ||
+            ACCESS_SETS && node.isNamedByText ||
             ((node.isAxLive || isLiveContainerRole(node.role)) && virtualChildren.isNullOrEmpty())
         ) {
-            val sb = StringBuilder()
-            scene.descendantText(
-                node,
-                sb,
-                skipNestedLive = node.isAxLive || isLiveContainerRole(node.role),
-                transformFor = gestures::transformFor,
-            )
-            if (sb.isNotEmpty()) info.text = sb.toString()
+            val skipNestedLive = node.isAxLive || isLiveContainerRole(node.role)
+            val name = if (TEXT_LANGUAGE) {
+                scene.spokenName(node, skipNestedLive, gestures::transformFor)
+            } else {
+                val sb = StringBuilder()
+                scene.descendantText(node, sb, skipNestedLive, name = true, transformFor = gestures::transformFor)
+                sb.toString()
+            }
+            if (name.isNotEmpty()) {
+                // TalkBack reads a text and then the texts in the element, but a description in place of both.
+                if (virtualChildren.isNullOrEmpty()) info.text = name else info.contentDescription = name
+            }
+            // One stop, also for a disabled control inside another one.
+            info.isScreenReaderFocusable = node.isPressable || name.isNotEmpty()
         }
+        if (SPINBUTTONS) node.describeSpinbutton(info)
+        if (BUTTON_VALUES) node.describeButtonValue(info)
         if (node.label.isNotEmpty()) {
-            info.contentDescription = node.label
+            info.contentDescription = if (TEXT_LANGUAGE) node.spoken(node.label) else node.label
         }
+        if (APP_SURFACES) view.describeSurface(node, info)
+        if (DESCRIPTIONS) node.describe(info)
+        if (INTEREST) scene.describeHint(info, node)
+        if (ACCESS_SETS) scene.describeAccessSet(info, node)
+        if (INLINE_ATOMS) {
+            if (node.kind == KIND_TEXT && node.label.isEmpty()) scene.spokenPills(node)?.let { info.contentDescription = it }
+            if (!node.isDisabled && !node.isPointerNone) scene.describeAtoms(info, node)
+        }
+        if (TEXT_SELECTION && scene.selectable(node)) scene.describeSelection(info, node)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -1036,25 +913,44 @@ internal class CanvasAccessibility(
                     info.addAction(AccessibilityAction.ACTION_EXPAND)
             }
         }
+        if (CONTEXT_MENUS && node.asksContext && !node.isPointerNone) {
+            info.isLongClickable = true
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, scene.contextName(node)))
+        }
         if (info.isScrollable) {
             for (scroll in Scroll.entries) {
                 if (scroll.available(node)) info.addAction(scroll.action)
             }
         }
+        if (PULL_REFRESH) scene.offerRefresh(info, node)
+        if (SCROLL_ZOOM) scene.offerZoom(info, node)
+        if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
             scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
         }
-        for (cid in childIds[virtualViewId].orEmpty()) info.addChild(view, cid)
+        if (NODE_VIEWS) nodeViews[virtualViewId]?.let { info.addChild(it) }
+        addChildren(info, virtualViewId)
         return info
+    }
+
+    private fun addChildren(info: AccessibilityNodeInfo, parent: Int) {
+        for (id in childIds[parent].orEmpty()) {
+            if (!NODE_VIEWS || id in absRects) info.addChild(view, id) else nodeViews[id]?.let { info.addChild(it) }
+        }
     }
 
     private fun addReorderActions(info: AccessibilityNodeInfo, node: SceneNode) {
         val raw = gestures.reorderAvailableActions(node.id)
         if (raw == null || raw.isEmpty()) return
         val bits = raw[0].toIntOrNull() ?: 0
-        if ((bits and 1) != 0) info.addAction(AccessibilityAction(AX_REORDER_UP, "Move up"))
-        if ((bits and 2) != 0) info.addAction(AccessibilityAction(AX_REORDER_DOWN, "Move down"))
+        val tile = TILE_REORDER && scene.isTile(node)
+        if ((bits and 1) != 0) {
+            info.addAction(AccessibilityAction(AX_REORDER_UP, if (tile) "Move earlier" else "Move up"))
+        }
+        if ((bits and 2) != 0) {
+            info.addAction(AccessibilityAction(AX_REORDER_DOWN, if (tile) "Move later" else "Move down"))
+        }
         val targets = ArrayList<Pair<Long, String>>()
         var idx = 1
         while (idx + 1 < raw.size) {
@@ -1083,7 +979,7 @@ internal class CanvasAccessibility(
     private fun actionable(virtualViewId: Int): SceneNode? =
         exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }
 
-    private fun sendVirtual(id: Int, type: Int, fill: (AccessibilityEvent) -> Unit = {}): Boolean {
+    internal fun sendVirtual(id: Int, type: Int, fill: (AccessibilityEvent) -> Unit = {}): Boolean {
         if (!enabled) return false
         val parent = view.parent ?: return false
         val isScopedLive = id <= SCOPED_LIVE_ID_BASE
@@ -1096,12 +992,18 @@ internal class CanvasAccessibility(
         event.packageName = view.context.packageName
         event.className = when {
             scopedSnap != null -> "android.widget.TextView"
-            node != null -> classNameOf(node)
+            node != null -> (if (ACCESS_SETS) scene.accessSetClassOf(node) else null) ?: accessibilityClassNameOf(node)
             else -> "android.view.View"
         }
         event.setSource(view, id)
         fill(event)
         return parent.requestSendAccessibilityEvent(view, event)
+    }
+
+    /** Press [node], which can be out of sight when it has the keyboard's focus. */
+    internal fun press(node: SceneNode) {
+        onPress(scene.revision, node.id, node.generation)
+        sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
     }
 
     override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
@@ -1150,22 +1052,40 @@ internal class CanvasAccessibility(
                 return true
             }
         }
+        if (PULL_REFRESH && scene.refreshByAction(view, node, action)) return true
+        if (TEXT_SELECTION && scene.selectable(node) && scene.selectByAction(view, node, action, arguments)) return true
+        if (SCROLL_ZOOM && scene.zoomByAction(view, node, action)) return true
+        if (ELEMENT_ACTIONS) {
+            val button = scene.elementActionButton(node, action, view)
+            if (button != null) {
+                onPress(scene.revision, button.id, button.generation)
+                return true
+            }
+        }
         if (actionable(virtualViewId) == null) return false
+        if (CONTEXT_MENUS && action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return view.askContext(node)
+        if (SLIDERS && node.kind == KIND_RANGE) return scene.adjustSlider(view, node, action, arguments)
+        if (SPINBUTTONS && view.adjustSpinbutton(node, action)) return true
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
             if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false
+            if (KEY_SURFACES && view.focusKeys(node.id) && !node.isPressable) return true
             if (!node.isPressable) return false
-            onPress(scene.revision, node.id, node.generation)
-            sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            press(node)
+            return true
+        }
+        if (INLINE_ATOMS) scene.atomNamed(node, action)?.let { (text, atom) ->
+            view.pressAtom(text.id, atom, 0)
             return true
         }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false
+        val tile = TILE_REORDER && scene.isTile(node)
         if (action == AX_REORDER_UP && gestures.performReorderAction(virtualViewId, 0, 0L)) {
-            view.announceForAccessibility("Moved up")
+            view.announceForAccessibility(if (tile) "Moved earlier" else "Moved up")
             return true
         }
         if (action == AX_REORDER_DOWN && gestures.performReorderAction(virtualViewId, 1, 0L)) {
-            view.announceForAccessibility("Moved down")
+            view.announceForAccessibility(if (tile) "Moved later" else "Moved down")
             return true
         }
         if (action >= AX_REORDER_LIST_BASE) {
@@ -1192,12 +1112,13 @@ internal class CanvasAccessibility(
 
     internal companion object {
         const val EVENT_INTERVAL_MS = 100L
-        const val AX_REORDER_UP = 0x1001
-        const val AX_REORDER_DOWN = 0x1002
-        const val AX_REORDER_LIST_BASE = 0x1100
-        private const val SCOPED_LIVE_ID_BASE = -1_000_000
+        // Android 10 refuses an action of ours with a number below 0x01000000. The platform's are there.
+        const val AX_REORDER_UP = 0x02010000
+        const val AX_REORDER_DOWN = 0x02020000
+        const val AX_REORDER_LIST_BASE = 0x02030000
+        internal const val SCOPED_LIVE_ID_BASE = -1_000_000
 
-        private fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId
+        internal fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId
 
         internal fun newAccessibilityEvent(type: Int): AccessibilityEvent = if (Build.VERSION.SDK_INT >= 30) {
             AccessibilityEvent(type)
@@ -1278,16 +1199,45 @@ internal class CanvasAccessibility(
                 node.isPressable ||
                 node.isScrollable ||
                 node.isReorderHandle ||
+                CONTEXT_MENUS && node.asksContext ||
                 node.kind == KIND_TEXT ||
                 node.role == ROLE_IMAGE ||
                 isSemanticRole(node.role) ||
                 isContainerRole(node.role) ||
+                ACCESS_SETS && node.inAccessSet ||
                 node.isAxLive ||
                 node.isAxExpanded ||
                 node.isAxCollapsed ||
                 node.isAxInvalid ||
+                KEY_SURFACES && node.takesKeys ||
                 node.isAxValued
             )
+
+        /** Whether a node can be a stop, by its own record alone. */
+        fun mayExpose(node: SceneNode): Boolean =
+            isExposableNode(node) || isNamedGroup(node) || ACCESS_SETS && node.isListItem
+
+        private fun isNamedGroup(node: SceneNode): Boolean =
+            node.role == ROLE_GROUP && node.label.isNotEmpty()
+
+        /**
+         * Whether a node is a stop. A named group is one only while nothing inside it can be read,
+         * because TalkBack reads a named row of a scroller in place of its contents.
+         */
+        fun exposes(scene: SceneState, node: SceneNode): Boolean =
+            APP_SURFACES && scene.isSurface(node) ||
+                isExposableNode(node) || isNamedGroup(node) && !speaksInside(scene, node, 0) ||
+                ACCESS_SETS && scene.isInPlainList(node)
+
+        private fun speaksInside(scene: SceneState, node: SceneNode, depth: Int): Boolean =
+            depth < MAX_SCENE_DEPTH && node.children.any { id ->
+                val child = scene.nodes[id]
+                child != null && !child.isAxHidden && (
+                    APP_SURFACES && scene.isSurface(child) || isExposableNode(child) || child.isEditable || child.kind == KIND_NATIVE_VIEW ||
+                        child.kind == KIND_FRAME || child.kind == KIND_VIDEO ||
+                        isNamedGroup(child) || speaksInside(scene, child, depth + 1)
+                    )
+            }
 
         /**
          * Explore-by-Touch hit test matching canvas paint order, scroll offsets (`scrollX`/`scrollY`),
@@ -1305,8 +1255,8 @@ internal class CanvasAccessibility(
             nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
             includeSentinels: Boolean = false,
         ): Int {
-            if (EXACT_NATIVE_VIEWS_ENABLED && (nativeViewsEnabled || includeSentinels)) {
-                return hitVirtualAtNativeViews(
+            if (TRANSFORM_HIT_TEST) {
+                return hitVirtualAtWithTransforms(
                     scene,
                     xDp,
                     yDp,
@@ -1385,10 +1335,10 @@ internal class CanvasAccessibility(
             hasActiveModal: Boolean,
             allowDialogRoot: Boolean = false,
         ): Int {
-            if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
+            if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
             if (node.inert && !hasActiveModal) return HOST_VIEW_ID
             val gt = transformFor(node.id)
-            val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+            val effAlpha = parentAlpha * node.foundOpacity(gt)
             if (effAlpha <= 0f) return HOST_VIEW_ID
             val column = scene.columnOf(node.id)
             val h = gt.heightOr(node.shownHeight)
@@ -1429,10 +1379,10 @@ internal class CanvasAccessibility(
             } else if (node.clipEnabled) {
                 nextL = maxOf(nextL, l + node.clipX)
                 nextT = maxOf(nextT, t + node.clipY)
-                nextR = minOf(nextR, l + node.clipX + node.clipW)
-                nextB = minOf(nextB, t + node.clipY + node.clipH)
+                nextR = minOf(nextR, l + node.clipX + node.shownClipW)
+                nextB = minOf(nextB, t + node.clipY + node.shownClipH)
             }
-            val childOriginX = if (node.isScrollable) l - node.scrollX else l
+            val childOriginX = if (node.isScrollable) l - scene.shownScrollX(node) else l
             val childOriginY = if (node.isScrollable) t - scene.shownScrollY(node) else t
             for (i in node.children.size - 1 downTo 0) {
                 val child = scene.nodes[node.children[i]] ?: continue
@@ -1453,7 +1403,7 @@ internal class CanvasAccessibility(
                     hasActiveModal = hasActiveModal,
                 )
                 if (childHit != HOST_VIEW_ID) {
-                    return if (childHit == OPAQUE_BARRIER_SENTINEL && inOwnBounds && !node.inert && !node.isPointerNone && isExposableNode(node)) {
+                    return if (childHit == OPAQUE_BARRIER_SENTINEL && inOwnBounds && !node.inert && !node.isPointerNone && exposes(scene, node)) {
                         node.id
                     } else {
                         childHit
@@ -1461,7 +1411,7 @@ internal class CanvasAccessibility(
                 }
             }
             if (node.inert || !inOwnBounds || node.isPointerNone) return HOST_VIEW_ID
-            if (isExposableNode(node)) {
+            if (exposes(scene, node)) {
                 return node.id
             }
             val opaqueBarrier = scene.hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD) && effAlpha >= OPAQUE_OPACITY_THRESHOLD
@@ -1470,17 +1420,5 @@ internal class CanvasAccessibility(
 
         internal const val OPAQUE_BARRIER_SENTINEL = Int.MIN_VALUE
         internal const val NATIVE_VIEW_PASSTHROUGH_SENTINEL = Int.MIN_VALUE + 1
-
-        fun classNameOf(node: SceneNode): String = accessibilityClassNameOf(node)
-
-        fun isCheckableRole(role: Int): Boolean = isCheckableAccessibilityRole(role)
-
-        fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
-            info.isEnabled = !node.isDisabled
-            info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
-            if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
-            info.isScrollable = node.canScrollX || node.canScrollY
-            applyAccessibilityNodeRoleAndRange(info, node)
-        }
     }
 }

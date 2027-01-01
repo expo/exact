@@ -23,6 +23,8 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
         "_exact_world_pointer",
         "_exact_world_key",
         "_exact_world_key_usage",
+        "_exact_world_status",
+        "_exact_world_shake",
         "_exact_world_gamepad_ready",
         "_exact_world_gamepad_left",
         "_exact_world_gamepad_button",
@@ -50,7 +52,7 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
             "header-derived set missing {required}: {exports:?}"
         );
     }
-    assert_eq!(exports.len(), 27, "unexpected export drift: {exports:?}");
+    assert_eq!(exports.len(), 29, "unexpected export drift: {exports:?}");
     assert!(expected_world_exports("/* exact_world_mount() */").is_err());
 }
 
@@ -223,7 +225,11 @@ fn rustflags_merge_filenames_targets_and_renderer_policies_hold() {
     assert_eq!(shader_bundle_filename(0), "world-0.shaders");
     assert_eq!(shader_bundle_filename(1), "world-1.shaders");
 
-    // Supported vs unsupported Apple targets.
+    assert_eq!(bake_target_name("aarch64-apple-tvos").unwrap(), "tvos");
+    assert_eq!(
+        bake_target_name("aarch64-apple-tvos-sim").unwrap(),
+        "tvos-sim"
+    );
     assert_eq!(
         bake_target_name("aarch64-apple-ios-sim").unwrap(),
         "ios-sim"

@@ -189,6 +189,32 @@ fn nested_scroller_reveal_subtracts_inner_scroll_offset_and_prunes_unmounted_fie
 }
 
 #[test]
+fn circular_picture_blends_the_rim_without_painting_outside_the_clip() {
+    let mut frame = Frame::new(8, 8, 0x0000_00ff);
+    let bounds = frame.bounds();
+    let clip = Clip {
+        rect: Rect { h: 7, ..bounds },
+        round: Some((bounds, [(4, 4); 4])),
+    };
+    let white = Picture {
+        width: 1,
+        height: 1,
+        pixels: vec![0xffff_ffff],
+    };
+    frame.picture(&white, bounds, clip);
+    let level = |x, y| frame.pixel(x, y).unwrap() as u8;
+    assert_eq!(level(0, 0), 0);
+    if cfg!(feature = "smooth-pictures") {
+        assert!((1..255).contains(&level(1, 0)));
+    } else {
+        assert_eq!(level(1, 0), 0);
+    }
+    assert_eq!(level(1, 0), level(6, 0));
+    assert_eq!(level(4, 4), 255);
+    assert_eq!(level(4, 7), 0);
+}
+
+#[test]
 fn frame_pill_radius_vertical_divider_and_picture_bounds() {
     // 1. Pill border-radius on a wide box must not overflow i32 in `fitted`.
     let mut wide = Frame::new(2600, 40, 0xffff_ffff);
@@ -333,6 +359,46 @@ fn seeded_text_alignment_places_ink_in_the_requested_third() {
 }
 
 #[test]
+fn a_toolbar_and_panel_share_a_backdrop_only_when_enabled() {
+    use exact_linux::paint::{paint_native, Native, Surface};
+    struct Toolbar(u32);
+    impl Native for Toolbar {
+        fn is_backdrop(&self, node: u32) -> bool {
+            self.0 == node
+        }
+    }
+    let host = support::boot(
+        r##"component App:
+  view:
+    column width=16 height=10 background-color="#101820":
+      column position="absolute" left=0 top=0 width=4 height=10 testId="panel"
+      column position="absolute" left=4 top=0 width=12 height=3 testId="bar":
+        column width=2 height=2 background-color="#00ff00"
+"##,
+        (16, 10),
+    );
+    let mut native = Toolbar(host.find("bar").unwrap());
+    let mut draw = |backdrop| {
+        paint_native(
+            &host.view(),
+            Surface {
+                backdrop,
+                dark: false,
+            },
+            &mut native,
+        )
+        .frame
+    };
+    let opaque = draw(None);
+    let glass = draw(host.find("panel"));
+    assert_eq!(opaque.pixel(8, 1), Some(0xff10_1820));
+    assert_eq!(glass.pixel(1, 8), Some(0));
+    assert_eq!(glass.pixel(8, 1), Some(0));
+    assert_eq!(glass.pixel(4, 1), Some(0xff00_ff00));
+    assert_eq!(glass.pixel(8, 3), Some(0xff10_1820));
+}
+
+#[test]
 fn seeded_backdrop_follows_the_visible_node_before_tint_and_ink() {
     use exact_linux::paint::{paint, paint_native, Surface};
 
@@ -404,6 +470,8 @@ fn seeded_backdrop_can_cover_the_whole_window_and_preserves_premultiplied_focus(
         width: 1,
         height: 1,
         pixels: vec![0x8040_6070],
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     assert_eq!(tile.scaled(2).pixels, [0x8040_6070; 4]);
 }
@@ -427,7 +495,8 @@ fn seeded_backdrop_matches_two_opaque_mattes_for_text_and_translucent_layers() {
     );
     let marker = host.find("material").unwrap();
     let mut companion = host.companion().clone();
-    companion.nodes.entry(marker).or_default().image_source = Some("matte".into());
+    std::sync::Arc::make_mut(companion.nodes.entry(marker).or_default()).image_source =
+        Some("matte".into());
     for dark in [false, true] {
         let render = |backdrop, pictures: &HashMap<String, Picture>| {
             paint_native(
@@ -571,4 +640,55 @@ fn seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop() {
         (Some(0xff7f_0080), 1)
     );
     assert_eq!(dark.controls[0].rect.y, 0);
+}
+
+#[test]
+fn an_item_raised_by_order_leaves_the_items_under_it_reachable() {
+    use exact_linux::paint::{paint_native, Surface};
+
+    for (upper, reachable) in [
+        ("order=1", true),
+        (r#"position="relative" order=1"#, true),
+        ("order=1 z-index=1", false),
+    ] {
+        let host = support::boot(
+            &format!(
+                r##"component App:
+  view:
+    view display="grid" width=16 height=10 grid-template-columns="16px" grid-template-rows="10px" testId="cell":
+      box {upper} grid-column=1 grid-row=1 background-color="#0000ff"
+      box grid-column=1 grid-row=1 background-color="#ff0000" tabindex=0
+"##
+            ),
+            (16, 10),
+        );
+        let surface = Surface {
+            backdrop: host.find("cell"),
+            dark: false,
+        };
+        let drawn = paint_native(&host.view(), surface, &mut |_, _, _| false);
+        assert_eq!(drawn.frame.pixel(4, 4), Some(0xff00_00ff), "{upper}");
+        assert_eq!(drawn.controls.len(), usize::from(reachable), "{upper}");
+    }
+}
+
+#[test]
+fn padding_inside_a_paragraph_keeps_the_width_of_a_cell_font() {
+    let source = r#"component App
+  view
+    column align-items="start"
+      text testId="plain"
+        text "One "
+        text "two"
+      text testId="padded"
+        text "One "
+        text "two" padding="0 4px"
+"#;
+    let mut host = support::boot(source, (240, 160));
+    host.frame().unwrap();
+    let width = |id| {
+        let node = host.find(id).unwrap();
+        host.snapshot().item(node).unwrap().node.width
+    };
+    assert_eq!(width("padded"), width("plain"));
 }

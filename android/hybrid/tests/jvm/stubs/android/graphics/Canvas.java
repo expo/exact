@@ -6,7 +6,8 @@ import java.util.Deque;
 /**
  * Software RGBA8888 Android Canvas implementation for deterministic JVM pixel compositing tests,
  * accurately modeling `save`, `restoreToCount`, `translate`, `scale`, `rotate`, `clipRect`,
- * `saveLayerAlpha` (isolated offscreen alpha layer), `PorterDuff.Mode.CLEAR`, and `SRC_OVER`.
+ * `saveLayerAlpha` (isolated offscreen alpha layer), a layer that masks what is below it with
+ * `DST_IN` and a color matrix, `PorterDuff.Mode.CLEAR`, and `SRC_OVER`.
  */
 public class Canvas {
     private static final class Frame {
@@ -14,6 +15,8 @@ public class Canvas {
         final float clipL, clipT, clipR, clipB;
         final int[] layerPixels;
         final int layerAlpha;
+        /** Set on a layer that masks the pixels below it. */
+        ColorMatrixColorFilter mask;
 
         Frame(Matrix matrix, float cl, float ct, float cr, float cb, int[] layerPixels, int layerAlpha) {
             this.matrix = new Matrix(matrix);
@@ -55,6 +58,10 @@ public class Canvas {
         return false;
     }
 
+    public void concat(Matrix matrix) {}
+
+    public void drawRenderNode(RenderNode node) {}
+
     public int save() {
         int count = stack.size() + 1;
         stack.push(new Frame(matrix, clipL, clipT, clipR, clipB, null, 255));
@@ -69,11 +76,39 @@ public class Canvas {
         return count;
     }
 
+    public int saveLayerAlpha(RectF bounds, int alpha) {
+        return saveLayerAlpha(0f, 0f, width, height, alpha);
+    }
+
+    public void drawBitmap(Bitmap bitmap, Rect from, Rect to, Paint paint) {
+        throw new UnsupportedOperationException();
+    }
+
+    public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
+        int count = saveLayerAlpha(left, top, right, bottom, 255);
+        clipRect(left, top, right, bottom);
+        if (paint != null) {
+            if (((PorterDuffXfermode) paint.getXfermode()).mode != PorterDuff.Mode.DST_IN) {
+                throw new UnsupportedOperationException("Use a recording canvas for this layer");
+            }
+            stack.peek().mask = (ColorMatrixColorFilter) paint.getColorFilter();
+        }
+        return count;
+    }
+
+    public void restore() {
+        restoreToCount(stack.size());
+    }
+
     public void restoreToCount(int saveCount) {
         while (stack.size() >= saveCount) {
             Frame f = stack.pop();
             if (f.layerPixels != null) {
-                compositeOver(f.layerPixels, activePixels, f.layerAlpha);
+                if (f.mask != null) {
+                    keepWhereBright(f.layerPixels, activePixels, f.mask);
+                } else {
+                    compositeOver(f.layerPixels, activePixels, f.layerAlpha);
+                }
                 activePixels = f.layerPixels;
             }
             matrix = f.matrix;
@@ -84,8 +119,16 @@ public class Canvas {
         }
     }
 
+    public void getMatrix(Matrix out) {
+        out.set(matrix);
+    }
+
     public void translate(float dx, float dy) {
         matrix.preTranslate(dx, dy);
+    }
+
+    public void scale(float sx, float sy) {
+        scale(sx, sy, 0f, 0f);
     }
 
     public void scale(float sx, float sy, float px, float py) {
@@ -106,9 +149,65 @@ public class Canvas {
         return clipR > clipL && clipB > clipT;
     }
 
+    public boolean clipRect(RectF rect) {
+        return clipRect(rect.left, rect.top, rect.right, rect.bottom);
+    }
+
     public boolean clipPath(Path path) {
         throw new UnsupportedOperationException("Use a recording canvas for path clips");
     }
+
+    public void drawCircle(float cx, float cy, float radius, Paint paint) {
+        Matrix inv = new Matrix();
+        if (!matrix.invert(inv)) return;
+        RectF mapped = new RectF(cx - radius, cy - radius, cx + radius, cy + radius);
+        matrix.mapRect(mapped);
+        int x0 = Math.max(0, (int) Math.floor(Math.max(mapped.left, clipL)));
+        int y0 = Math.max(0, (int) Math.floor(Math.max(mapped.top, clipT)));
+        int x1 = Math.min(width, (int) Math.ceil(Math.min(mapped.right, clipR)));
+        int y1 = Math.min(height, (int) Math.ceil(Math.min(mapped.bottom, clipB)));
+        int solidColor = paint != null ? paint.getColor() : 0;
+        float r2 = radius * radius;
+        float[] pt = new float[2];
+        for (int y = y0; y < y1; y++) {
+            for (int x = x0; x < x1; x++) {
+                pt[0] = x + 0.5f;
+                pt[1] = y + 0.5f;
+                inv.mapPoints(pt);
+                float dx = pt[0] - cx;
+                float dy = pt[1] - cy;
+                if (dx * dx + dy * dy > r2) continue;
+                int idx = y * width + x;
+                activePixels[idx] = blendSrcOver(activePixels[idx], solidColor);
+            }
+        }
+    }
+
+    public void drawArc(float left, float top, float right, float bottom, float start, float sweep, boolean useCenter, Paint paint) {
+        throw new UnsupportedOperationException("Record arcs in the test canvas");
+    }
+
+    public void drawLine(float x0, float y0, float x1, float y1, Paint paint) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                float along = ((x + 0.5f - x0) * dx + (y + 0.5f - y0) * dy) / (dx * dx + dy * dy);
+                float t = Math.max(0f, Math.min(1f, along));
+                double away = Math.hypot(x + 0.5f - x0 - t * dx, y + 0.5f - y0 - t * dy);
+                if (away > paint.getStrokeWidth() / 2f) continue;
+                activePixels[y * width + x] = blendSrcOver(activePixels[y * width + x], paint.getColor());
+            }
+        }
+    }
+
+    /** A test that reads where a text stands overrides this. */
+    public void drawText(String text, float x, float y, Paint paint) {}
+
+    /** A test that reads the glyphs overrides this. */
+    public void drawGlyphs(
+        int[] ids, int from, float[] positions, int at, int count, android.graphics.fonts.Font font, Paint paint
+    ) {}
 
     public void drawRect(float left, float top, float right, float bottom, Paint paint) {
         drawQuad(left, top, right, bottom, null, paint);
@@ -166,6 +265,25 @@ public class Canvas {
     private void drawQuad(float left, float top, float right, float bottom, float[] radii, Paint paint) {
         Matrix inv = new Matrix();
         if (!matrix.invert(inv)) return;
+        // A stroke covers half its width on each side of the outline.
+        float half = paint != null && paint.getStyle() == Paint.Style.STROKE ? paint.getStrokeWidth() / 2f : 0f;
+        if (half > 0f) {
+            float[] outer = radii == null ? null : radii.clone();
+            float[] inner = radii == null ? null : radii.clone();
+            for (int i = 0; radii != null && i < radii.length; i++) {
+                outer[i] += half;
+                inner[i] = Math.max(0f, inner[i] - half);
+            }
+            fillQuad(left - half, top - half, right + half, bottom + half, outer, paint, inv, half * 2f, inner);
+        } else {
+            fillQuad(left, top, right, bottom, radii, paint, inv, 0f, null);
+        }
+    }
+
+    /** Fill a box, except for the hole that lies {@code hole} inside of it. */
+    private void fillQuad(
+        float left, float top, float right, float bottom, float[] radii, Paint paint, Matrix inv, float hole, float[] holeRadii
+    ) {
         RectF mapped = new RectF(left, top, right, bottom);
         matrix.mapRect(mapped);
         int x0 = Math.max(0, (int) Math.floor(Math.max(mapped.left, clipL)));
@@ -184,6 +302,8 @@ public class Canvas {
                 inv.mapPoints(pt);
                 if (pt[0] < left || pt[0] > right || pt[1] < top || pt[1] > bottom) continue;
                 if (!insideRoundRect(pt[0], pt[1], left, top, right, bottom, radii)) continue;
+                if (hole > 0f && pt[0] > left + hole && pt[0] < right - hole && pt[1] > top + hole && pt[1] < bottom - hole
+                    && insideRoundRect(pt[0], pt[1], left + hole, top + hole, right - hole, bottom - hole, holeRadii)) continue;
                 int idx = y * width + x;
                 if (isClear) {
                     activePixels[idx] = 0;
@@ -191,6 +311,16 @@ public class Canvas {
                     int srcColor = shader != null ? shader.sample(pt[0], pt[1]) : solidColor;
                     activePixels[idx] = blendSrcOver(activePixels[idx], srcColor);
                 }
+            }
+        }
+    }
+
+    private void keepWhereBright(int[] dst, int[] src, ColorMatrixColorFilter mask) {
+        for (int y = Math.round(clipT); y < Math.round(clipB); y++) {
+            for (int x = Math.round(clipL); x < Math.round(clipR); x++) {
+                int i = y * width + x;
+                int alpha = Math.round((dst[i] >>> 24) * mask.alpha(src[i]));
+                dst[i] = alpha << 24 | dst[i] & 0x00FFFFFF;
             }
         }
     }

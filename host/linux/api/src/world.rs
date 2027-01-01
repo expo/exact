@@ -1,9 +1,11 @@
 //! A Linux world is a toolchain choice. A HUD can read its record and send
 //! the commands in its versioned description (LLP 1231.000 D14).
 use super::*;
-use exact_plan::{bytecode, Opcode, TypeKind, TypesId};
+use exact_plan::{
+    bytecode, ActionsId, ArgsId, ComponentUsesId, ComponentUsesRow, Opcode, TypeKind, TypesId,
+};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum World {
@@ -13,6 +15,8 @@ pub enum World {
     VectorSwarm,
     #[serde(rename = "exact-game-plant-life")]
     PlantLife,
+    #[serde(rename = "exact-game-animated-preview")]
+    AnimatedPreview,
 }
 
 impl World {
@@ -28,6 +32,7 @@ impl World {
             Self::ChronoBounce => "exact-linux-chronobounce",
             Self::VectorSwarm => "exact-linux-vector-swarm",
             Self::PlantLife => "exact-linux-plant-life",
+            Self::AnimatedPreview => "exact-linux-animated-preview",
         }
     }
 
@@ -36,6 +41,7 @@ impl World {
             Self::ChronoBounce => include_bytes!("../chronobounce.json"),
             Self::VectorSwarm => include_bytes!("../vector-swarm.json"),
             Self::PlantLife => include_bytes!("../plant-life.json"),
+            Self::AnimatedPreview => include_bytes!("../animated-preview.json"),
         }
     }
 
@@ -71,7 +77,12 @@ pub struct Descriptor {
     pub save: u32,
     commands: Vec<String>,
     numbers: BTreeMap<String, u32>,
-    record: Value,
+    /// Absent for a game that publishes none.
+    #[serde(default)]
+    record: Option<Value>,
+    /// Whether the game reserves places for `loadModel` and `unloadModel`.
+    #[serde(default)]
+    pub models: bool,
 }
 
 fn literal(p: &Plan, expr: exact_plan::Code) -> Option<&str> {
@@ -113,20 +124,24 @@ impl Descriptor {
             })
     }
 
+    pub(super) fn takes_send(&self, source: &str) -> bool {
+        use exact_plan::{LOAD_MODEL_SEND, PERMISSION_SEND, UNLOAD_MODEL_SEND};
+        source == PERMISSION_SEND
+            || self.models && [LOAD_MODEL_SEND, UNLOAD_MODEL_SEND].contains(&source)
+    }
+
     pub(super) fn admit(&self, p: &Plan) -> Result<(), String> {
-        if self.abi != 1
-            || !p.mutations.is_empty()
-            || !p.timers.is_empty()
-            || !p.sequences.is_empty()
-            || !p.component_use_actions.is_empty()
-        {
+        if self.abi != 1 || !p.timers.is_empty() || !p.sequences.is_empty() {
             return Err("the Linux game provider supports direct HUD actions".into());
         }
         let [surface] = &*p.surfaces else {
             return Err("a Linux game needs one surface".into());
         };
-        if p.str(surface.name) != "world" || surface.args.len != 0 {
-            return Err("use world() without arguments".into());
+        if p.str(surface.name) != "world" {
+            return Err("name the game's canvas surface=world()".into());
+        }
+        if surface.args.len != 0 {
+            return Err("surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").".into());
         }
         let mut canvases = p
             .nodes
@@ -153,6 +168,14 @@ impl Descriptor {
             }
             ancestor = node.parent.map(|id| p.node(id));
         }
+        for (index, action) in p.actions.iter().enumerate() {
+            self.action(p, index, action)?;
+        }
+        let Some(expected) = &self.record else {
+            return p.resources.is_empty().then_some(()).ok_or_else(|| {
+                format!("{} publishes no record. Remove exactSurface().", self.world)
+            });
+        };
         let [record] = &*p.resources else {
             return Err("read the world with one exactSurface resource".into());
         };
@@ -162,12 +185,9 @@ impl Descriptor {
                 .args
                 .iter()
                 .any(|id| literal(p, p.arg(id).expr) != Some("world"))
-            || !compatible(p, record.ty, &self.record)
+            || !compatible(p, record.ty, expected)
         {
             return Err(format!("the HUD record does not match {}", self.world));
-        }
-        for (index, action) in p.actions.iter().enumerate() {
-            self.action(p, index, action)?;
         }
         Ok(())
     }
@@ -181,6 +201,19 @@ impl Descriptor {
         let code = bytecode::instructions(p.code(action.body))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| "invalid HUD action")?;
+        let asks =
+            |i: &bytecode::Instruction| self.takes_send(p.str(exact_plan::StrId(i.args[1] as u32)));
+        if code.iter().any(|i| i.op == Opcode::Send && !asks(i)) {
+            let models = if self.models {
+                ", loadModel and unloadModel"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "In {} a Linux game can send only requestPermission(\"accelerometer\", \"world\"){models}",
+                p.str(action.name)
+            ));
+        }
         if !code.iter().any(|i| i.op == Opcode::Command) {
             return Ok(());
         }
@@ -229,18 +262,117 @@ impl Descriptor {
         {
             return Err(fail());
         }
-        for handler in p.handlers.iter().filter(|h| h.action.0 as usize == index) {
-            if handler.args.len != 1 || handler.event != exact_plan::EventKind::Press {
-                return Err(fail());
+        self.supplied(p, ActionsId(index as u32), kind)
+            .then_some(())
+            .ok_or_else(fail)
+    }
+
+    /// Whether each run of `action` sends a command that the game can take.
+    /// A component that takes the action can supply the argument where it is called, in a
+    /// handler or from an action of its own (LLP 1243.002 D2).
+    fn supplied(&self, p: &Plan, action: ActionsId, kind: TypeKind) -> bool {
+        // Each entry has the number of arguments bound so far, and the component calls
+        // that passed the action on.
+        let mut pending = vec![(action, 0, Vec::new())];
+        let mut seen = BTreeSet::new();
+        while let Some(entry) = pending.pop() {
+            if !seen.insert(entry.clone()) {
+                continue;
             }
-            if kind == TypeKind::String {
-                for id in handler.args.iter() {
-                    if !literal(p, p.arg(id).expr).is_some_and(|s| self.accepts(s)) {
-                        return Err(fail());
+            let (action, bound, uses) = entry;
+            let argument =
+                |id: ArgsId| kind == TypeKind::Number || self.sends(p, p.arg(id).expr, &uses);
+            // `then` supplies the answer to a request for motion, which is always this one here.
+            if bound == 0
+                && !self.accepts("unavailable")
+                && p.mutations.iter().any(|m| m.then == Some(action))
+            {
+                return false;
+            }
+            // Another event would supply its own value, such as the text of a field.
+            for handler in p.handlers.iter().filter(|h| h.action == action) {
+                if handler.event != exact_plan::EventKind::Press
+                    || bound + handler.args.len != 1
+                    || !handler.args.iter().all(argument)
+                {
+                    return false;
+                }
+            }
+            for frame in &p.component_use_frames {
+                let Some(def) = p.def_frame(p.component_use(frame.use_id).def) else {
+                    continue;
+                };
+                for (prop, given) in def.action_props.iter().zip(frame.action_args.iter()) {
+                    let given = p.component_use_action(given);
+                    if given.target == action {
+                        if uses.contains(&frame.use_id) || !given.curried.iter().all(argument) {
+                            return false;
+                        }
+                        let uses = [&uses[..], &[frame.use_id]].concat();
+                        pending.push((prop, bound + given.curried.len, uses));
                     }
                 }
             }
+            for (caller, row) in p.actions.iter().enumerate() {
+                let steps: Vec<_> = bytecode::instructions(p.code(row.body)).flatten().collect();
+                let calls = |i: &bytecode::Instruction| {
+                    i.op == Opcode::CallActionProp && i.args[0] == u64::from(action.0)
+                };
+                match steps.as_slice() {
+                    steps if !steps.iter().any(calls) => {}
+                    [call, _] if calls(call) && bound == 1 => {}
+                    [value, call, _] if calls(call) && bound == 0 => {
+                        if value.op == Opcode::LoadParam {
+                            pending.push((ActionsId(caller as u32), 0, uses.clone()));
+                        } else if kind == TypeKind::String && !self.sends_value(p, value, &uses) {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
         }
-        Ok(())
+        true
+    }
+
+    /// Whether an expression is one value that is a command of the game.
+    fn sends(&self, p: &Plan, expr: exact_plan::Code, uses: &[ComponentUsesId]) -> bool {
+        let mut steps = bytecode::instructions(p.code(expr)).flatten();
+        let (value, end) = (steps.next(), steps.next());
+        end.is_some_and(|i| i.op == Opcode::Return)
+            && value.is_some_and(|i| self.sends_value(p, &i, uses))
+    }
+
+    /// A component can read the command from a prop: then the call in `uses` must supply
+    /// one, or every call when none of `uses` is of that component.
+    fn sends_value(
+        &self,
+        p: &Plan,
+        value: &bytecode::Instruction,
+        uses: &[ComponentUsesId],
+    ) -> bool {
+        let id = value.args[0] as u32;
+        match value.op {
+            Opcode::Str => self.accepts(p.str(exact_plan::StrId(id))),
+            Opcode::LoadDerive => p.component_prop(id).is_some_and(|(def, prop)| {
+                let supplies = |u: &ComponentUsesRow| {
+                    let arg = u.args.iter().nth(prop as usize);
+                    arg.is_some_and(|id| self.sends(p, p.arg(id).expr, uses))
+                };
+                match uses
+                    .iter()
+                    .map(|id| p.component_use(*id))
+                    .find(|u| u.def == def)
+                {
+                    Some(call) => supplies(call),
+                    None => p
+                        .component_uses
+                        .iter()
+                        .filter(|u| u.def == def)
+                        .all(supplies),
+                }
+            }),
+            _ => false,
+        }
     }
 }

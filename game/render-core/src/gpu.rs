@@ -5,6 +5,8 @@
 #[path = "buffers.rs"]
 pub(crate) mod buffers;
 mod emit;
+mod images;
+pub(crate) use images::{Image, Pixels, IMAGE_BYTES};
 mod msaa;
 mod named;
 mod pipelines;
@@ -16,7 +18,7 @@ pub(crate) use msaa::Msaa;
 
 pub(crate) use crate::frame::{extent, whole, Writer};
 use crate::layers::{self, LayerWrite};
-use crate::mirror::{self, Mirror};
+use crate::mirror;
 use crate::pixel::PixelHook;
 use crate::poses::{self, Poses};
 use crate::producer::{Registered, Sampled};
@@ -72,25 +74,6 @@ struct MadePipeline {
     inputs: Option<Handle<BindGroupLayout>>,
 }
 
-/// Registration selects the upload function so single-level games omit mip commands.
-type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> (Handle<Texture>, Handle<TextureView>);
-
-pub(crate) struct Image {
-    pub binding: u32,
-    pub size: [u32; 2],
-    pub rgba: Vec<u8>,
-    pub levels: u32,
-    pub make: MakeImage,
-}
-
-impl Image {
-    /// The command uses a u32 range and the frame's Vec uses signed pointer offsets.
-    pub fn fits(offset: usize, length: usize) -> bool {
-        let limit = (u32::MAX as usize).min(isize::MAX as usize);
-        offset.checked_add(length).is_some_and(|end| end <= limit)
-    }
-}
-
 /// One producer's resources.
 struct Made {
     layout: Handle<BindGroupLayout>,
@@ -98,9 +81,6 @@ struct Made {
     textures: Vec<(u32, Handle<Texture>, Handle<TextureView>)>,
     samplers: Vec<(u32, Handle<Sampler>)>,
     input_sampler: Option<Handle<Sampler>>,
-    /// Each geometry's vertex buffer, and its index buffer when it has one, with
-    /// their sizes in bytes.
-    geometry: Vec<(Sized, Option<IndexBuffer>)>,
     /// Records, the draw order and payloads: each buffer, and its capacity in
     /// elements.
     buffers: [Option<(Handle<Buffer>, u32)>; 3],
@@ -124,10 +104,6 @@ type Inputs = (Handle<BindGroup>, Vec<Handle<TextureView>>);
 /// A lazy pipeline's layout, shader and whether it omits depth, until a frame
 /// draws a batch on it.
 type PendingPipeline = (Handle<PipelineLayout>, Handle<ShaderModule>, bool);
-
-/// A buffer, and its size in bytes.
-type Sized = (Handle<Buffer>, u64);
-type IndexBuffer = (Handle<Buffer>, IndexFormat, u64);
 
 /// What a frame presents to: a surface keeps its place across the textures it is
 /// given; a texture presented without one is known by its index.
@@ -188,6 +164,7 @@ pub(crate) struct Gpu {
     /// Layer writes asked for and not yet written whole, in the order asked.
     pub writes: Vec<LayerWrite>,
     pub external: bool,
+    pub images: Option<Box<images::Cursor>>,
     /// Writes rows of layers into a frame, once a producer's array is made.
     pub layer_write: Option<fn(&mut crate::Renderer, &mut Writer)>,
     /// The bytes a frame writes into layers, at most.
@@ -200,8 +177,9 @@ pub(crate) struct Gpu {
     pub faults: u128,
     base: Option<Base>,
     made: Vec<Made>,
-    /// Bounded by targets in the renderer's declared pass schedule.
-    targets: KeyMap<TargetKey, Target>,
+    /// None until the first draw of this generation. Retiring the last target
+    /// leaves an empty table so a resize cannot restart bounded uploads.
+    targets: Option<KeyMap<TargetKey, Target>>,
     /// Bounded by pixel sizes among the renderer's attached targets.
     attachments: KeyMap<[u32; 2], Attachments>,
     #[cfg(debug_assertions)]
@@ -257,7 +235,7 @@ impl Gpu {
         let mut gpu = Gpu::new(generation, transient, self.target_format);
         gpu.newest = self.newest.max(generation);
         gpu.eager_pipelines = self.eager_pipelines;
-        gpu.zero_base.prepare = self.zero_base.prepare;
+        gpu.zero_base.hooks = self.zero_base.hooks;
         gpu
     }
 
@@ -271,6 +249,7 @@ impl Gpu {
             newest: generation,
             writes: Vec::new(),
             external: false,
+            images: None,
             layer_write: None,
             bound: layers::LAYER_BYTES,
             #[cfg(debug_assertions)]
@@ -279,7 +258,7 @@ impl Gpu {
             faults: 0,
             base: None,
             made: Vec::new(),
-            targets: KeyMap::new(),
+            targets: None,
             attachments: KeyMap::new(),
             #[cfg(debug_assertions)]
             attachment_size_visits: 0,
@@ -344,18 +323,17 @@ impl Gpu {
         format: Format,
         usage: TextureUsage,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        self.make_texture_sampled::<false>(w, size, format, usage, SampleCount::One, 1)
+        self.make_texture_sampled(w, size, format, usage, SampleCount::One)
     }
 
     #[inline(never)]
-    fn make_texture_sampled<const MIPS: bool>(
+    fn make_texture_sampled(
         &mut self,
         w: &mut Writer,
         size: [u32; 2],
         format: Format,
         usage: TextureUsage,
         samples: SampleCount,
-        levels: u32,
     ) -> (Handle<Texture>, Handle<TextureView>) {
         let desc = TextureDesc {
             size: extent(size),
@@ -364,7 +342,7 @@ impl Gpu {
             samples,
             layers: 0,
         };
-        self.texture_with_view::<MIPS>(w, desc, levels)
+        self.texture_with_view::<false>(w, desc, 1)
     }
 
     #[inline(always)]
@@ -374,13 +352,23 @@ impl Gpu {
         desc: TextureDesc,
         levels: u32,
     ) -> (Handle<Texture>, Handle<TextureView>) {
+        let texture = self.create_texture::<MIPS>(w, desc, levels);
+        (texture, self.full_view(w, texture))
+    }
+
+    fn create_texture<const MIPS: bool>(
+        &mut self,
+        w: &mut Writer,
+        desc: TextureDesc,
+        levels: u32,
+    ) -> Handle<Texture> {
         let texture = self.handle();
         w.push(if !MIPS || levels == 1 {
             Command::CreateTexture(texture, desc)
         } else {
             Command::CreateMipTexture(texture, desc, levels)
         });
-        (texture, self.full_view(w, texture))
+        texture
     }
 
     #[inline(never)]
@@ -388,50 +376,6 @@ impl Gpu {
         let view = self.handle();
         w.push(Command::CreateTextureView(view, texture));
         view
-    }
-
-    pub(crate) fn immutable<const MIPS: bool>(
-        &mut self,
-        w: &mut Writer,
-        image: &Image,
-    ) -> (Handle<Texture>, Handle<TextureView>) {
-        let levels = if MIPS { image.levels } else { 1 };
-        let [mut width, mut height] = image.size;
-        if MIPS && !Image::fits(w.bytes.len(), image.rgba.len()) {
-            crate::refusal::mip_texture(image.binding, width, height, levels as usize);
-        }
-        let (texture, view) = self.make_texture_sampled::<MIPS>(
-            w,
-            image.size,
-            Format::Rgba8Unorm,
-            TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
-            SampleCount::One,
-            levels,
-        );
-        let mut bytes = w.arena(&image.rgba);
-        w.written += image.rgba.len() as u64;
-        for mip in 0..levels {
-            let region = Rect {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            };
-            let pitch = width * 4;
-            if MIPS {
-                bytes.length = pitch * height;
-            }
-            w.push(if mip == 0 {
-                Command::WriteTexture(texture, region, bytes, pitch, 0)
-            } else {
-                Command::WriteTextureMip(texture, region, bytes, pitch, 0, mip)
-            });
-            if MIPS {
-                bytes.offset += bytes.length;
-                [width, height] = crate::producer::next_mip([width, height]);
-            }
-        }
-        (texture, view)
     }
 
     /// The first slot of the pose buffer's second range.
@@ -586,20 +530,16 @@ impl Gpu {
                 }
                 self.made[i].groups = Some((core, own));
             }
-            for (n, g) in slot.registered.geometry.iter_mut().enumerate() {
-                let ((vertex, _), index) = self.made[i].geometry[n];
-                w.upload(vertex, 0, &mut g.vertices);
-                if let (Some(m), Some((mut buffer, format, _))) = (&mut g.indices, index) {
-                    if format == IndexFormat::Uint16 && m.stride() == 4 {
-                        w.destroy(Kind::Buffer, buffer);
-                        let size = u64::from(g.elements) * 4;
-                        buffer = self.buffer(w, size, BufferUsage::INDEX);
-                        self.made[i].geometry[n].1 = Some((buffer, IndexFormat::Uint32, size));
-                    }
-                    w.upload(buffer, 0, m);
+            for (n, image) in slot.registered.textures.iter_mut().enumerate() {
+                if image.dirty {
+                    self.refresh_image(w, image, self.made[i].textures[n].1);
                 }
             }
+            for geometry in &mut slot.registered.geometry {
+                geometry.upload(self, w, usize::MAX);
+            }
         }
+        self.images = None;
         for (generation, buffer) in pose.into_iter().enumerate() {
             let [entities, instances] = poses.mirrors(generation);
             if self.fault(RenderFault::PoseUploadPerRow) {
@@ -708,11 +648,14 @@ impl Gpu {
         pixels: [u32; 2],
     ) -> Handle<TextureView> {
         let (key, texture) = Gpu::key(target);
-        let known = self.targets.get(key);
+        let known = self.targets.as_ref().and_then(|targets| targets.get(key));
         if let Some(target) = known.filter(|t| t.texture == texture && t.pixels == pixels) {
             return target.view;
         }
-        let old = self.targets.remove(key);
+        let old = self
+            .targets
+            .as_mut()
+            .and_then(|targets| targets.remove(key));
         if let Some(old) = &old {
             w.destroy(Kind::TextureView, old.view);
         }
@@ -722,7 +665,9 @@ impl Gpu {
             view,
             pixels,
         };
-        self.targets.set(key, target);
+        self.targets
+            .get_or_insert_with(KeyMap::new)
+            .set(key, target);
         if old.as_ref().is_none_or(|old| old.pixels != pixels) {
             self.add_size(pixels, false);
             if let Some(old) = old {
@@ -738,7 +683,7 @@ impl Gpu {
         if self.fault(RenderFault::RetireKeeps) {
             return None;
         }
-        let old = self.targets.remove(Gpu::key(target).0)?;
+        let old = self.targets.as_mut()?.remove(Gpu::key(target).0)?;
         w.destroy(Kind::TextureView, old.view);
         self.release_size(w, old.pixels, None);
         Some(old.pixels)

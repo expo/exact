@@ -1,178 +1,24 @@
 import Foundation
 import UIKit
 
-func drawsItsOwnText(_ view: UIView) -> Bool { view is UITextField || view is UITextView }
-
-// The snapshot double keeps placeholder strings in Swift, outside the C byte buffer.
-func stringBytes(_ read: (()) -> String) -> String { read(()) }
-func exact_snapshot_side_text(_ snapshot: Snapshot, _ table: UInt32, _ node: UInt64, _: ())
-  -> String
-{
-  precondition(table == SceneTable.fieldhints.rawValue)
-  return snapshot.placeholders[UInt32(node)] ?? ""
-}
-
-extension ExactSceneNode {
-  init(node: UInt32, generation: UInt32, flags: UInt32) {
-    self.init()
-    self.node = node
-    self.generation = generation
-    kind = SceneKind.field.rawValue
-    self.flags = flags
-  }
-}
-
-typealias MarkdownTextAreaBase = GrowingTextArea
-
-// The Rust bridge has a separate UTF-16 wire test. This double makes the
-// delegate boundary observable without linking an engine into the probe.
-func exact_mac_markdown(
-  _: UnsafePointer<CChar>, _: Int, _ start: UInt32, _ end: UInt32, _ command: String, _: String
-) -> UnsafeMutablePointer<CChar>? {
-  switch (command, start, end) {
-  case ("selection", 2, 5), ("selection", 1, 5):
-    return strdup("{\"formats\":\"\",\"unavailable\":\"code\"}")
-  case ("selection", 4, 7), ("selection", 3, 7):
-    return strdup("{\"formats\":\"bold\",\"unavailable\":\"\"}")
-  case ("bold", 2, 5):
-    return strdup("{\"replacements\":[[2,2,\"**\"],[5,5,\"**\"]],\"selection\":[4,7]}")
-  case ("bold", 1, 5):
-    return strdup("{\"replacements\":[[1,1,\"**\"],[5,5,\"**\"]],\"selection\":[3,7]}")
-  case ("newline", 4, 6):
-    return strdup("{\"selection\":[3,3],\"replacements\":[[2,8,\"\\n\"]]}")
-  case ("paragraph", 7, 7):
-    return strdup("{\"selection\":[9,9],\"replacements\":[[7,7,\"\\n\\n\"]]}")
-  default: return nil
-  }
-}
-func exact_mac_markdown_free(_ result: UnsafeMutablePointer<CChar>) { free(result) }
-
-final class ShownAuthority {
-  let raw = OpaquePointer(bitPattern: 0x100)!
-}
-struct ShownTarget {
-  var target: ExactSceneTarget
-  let authority = ShownAuthority()
-}
-struct NativeTarget {
-  let target: ExactSceneTarget
-}
-struct FieldCapture {
-  var isSecure = false
-  static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self { Self() }
-  func extending(_ field: UITextField) -> Self { self }
-}
-struct FieldComposition {
-  var candidate: String?
-  var atAssignment: String?
-  var settlementText: String? { atAssignment ?? candidate }
-}
-func fieldComposition(_ text: String, _ capture: FieldCapture) -> FieldComposition {
-  FieldComposition(candidate: text)
-}
-// The session double consumes each pending edit in runPosted, before settlement.
-func exact_session_field_edit_queued(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> Bool {
-  false
-}
-
-@MainActor
-func postFieldText(
-  _ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
-  _ identity: OpaquePointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int,
-  _ capture: FieldCapture, _ queued: UnsafeMutablePointer<Bool>
-) -> Bool {
-  let text =
-    bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self) }
-    ?? ""
-  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
-  precondition(host.pending == nil)
-  host.pending = (target.pointee, text, .input)
-  queued.pointee = true
-  return true
-}
-
-@MainActor
-func searchKeyboardDefaults(
-  _ field: UITextField, _ keyboard: inout UIKeyboardType,
-  _ correction: inout UITextAutocorrectionType
-) {}
-final class Snapshot {
-  var hintReads = 0
-  var raw: Snapshot { self }
-  var header = ExactSceneHeader()
-  var nodes: [UInt32: ExactSceneNode] = [:]
-  var texts: [UInt32: String] = [:]
-  var fonts: [UInt32: Float] = [:]
-  var styles: [UInt32: ExactSceneTextStyle] = [:]
-  var colours: [UInt32: ExactSceneTextColour] = [:]
-  var insets: [UInt32: ExactSceneFieldInsets] = [:]
-  var hints: [UInt32: ExactSceneFieldHints] = [:]
-  var placeholders: [UInt32: String] = [:]
-  var inertIds = Set<UInt32>()
-
-  init() {
-    header.revision = 17
-    header.generation = 1
-    for id: UInt32 in [1, 2, 3] {
-      var row = ExactSceneFieldHints()
-      row.node = id
-      row.capitalization = 1
-      row.returnkey = 1
-      hints[id] = row
-    }
-  }
-
-  func setDirection(_ id: UInt32, rtl: Bool) {
-    if rtl {
-      nodes[id]!.flags |= SceneFlag.layoutRtl
-    } else {
-      nodes[id]!.flags &= ~SceneFlag.layoutRtl
-    }
-    var row = ExactSceneTextStyle()
-    row.node = id
-    row.direction = (rtl ? SceneKernelDirection.rtl : .ltr).rawValue + 1
-    if rtl { row.alignment = SceneKernelTextAlign.right.rawValue + 1 }
-    styles[id] = row
-  }
-
-  func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func node(_ id: Int64) -> ExactSceneNode? { UInt32(exactly: id).flatMap { nodes[$0] } }
-  func parent<T>(_ id: T) -> Int64 { -1 }
-  func text(_ id: UInt32) -> String { texts[id] ?? "" }
-  func font(_ id: UInt32) -> Float? { fonts[id] }
-  func inert(_ id: UInt32) -> Bool { inertIds.contains(id) }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    !inert(id) && node(id)?.generation == generation
-  }
-  func shown(_ target: ExactSceneTarget) -> ShownTarget? { ShownTarget(target: target) }
-  func nativeTarget(_ id: UInt32) -> NativeTarget? {
-    nodes[id].map {
-      NativeTarget(
-        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation))
-    }
-  }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    switch table {
-    case .chromeitem: return ExactSceneChromeItem() as? T
-    case .fieldhints:
-      hintReads += 1
-      return hints[id] as? T
-    case .textcolour: return colours[id] as? T
-    case .fieldinsets: return insets[id] as? T
-    case .textstyle: return styles[id] as? T
-    default: return nil
-    }
-  }
-}
-
 final class TestWindow: UIWindow {
   override var isKeyWindow: Bool { true }
 }
 
+private protocol ReloadCounting: TextInputView {
+  var reloads: Int { get }
+}
+
 // This probe runs without UIApplication to dispatch target actions.
-private final class ReplyField: UITextField {
+private final class ReplyField: UITextField, ReloadCounting {
   var forwardEdits = false
   var onFocus: (() -> Void)?
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
@@ -201,6 +47,17 @@ private final class ReplyField: UITextField {
   }
 }
 
+private final class ReplyArea: SceneTextArea, ReloadCounting {
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
+}
+
+@MainActor func nativeSearchField(_ view: UIView?) -> Bool { false }
+
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var commands: (words: [(UInt32, UInt32)], receipt: ExactSceneAcknowledgement?)?
@@ -227,6 +84,8 @@ final class SessionView: UIView {
   var typographyCache: AnyObject?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  let publication = (sequence: UInt64(2), unapplied: false)
+  var leavingField: LeavingField?
   var fieldValues: [UInt32: String] = [:]
   enum FieldUpdate { case input, assignment, composition }
   var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -234,8 +93,11 @@ final class SessionView: UIView {
   var composingFields: [UInt32: FieldComposition] = [:]
   var postedRuns = 0
   weak var caretRequest: UIView?
+  var caretRequests = 0
   let textAreaSelections = TextAreaSelections()
+  var commits: [String] = []
   var selections: [(UInt32, UInt64, String)] = []
+  var edits: [String] = []
   var acknowledgement: CFRunLoopObserver?
 
   var writes: [UInt32: Int] = [:]
@@ -246,19 +108,33 @@ final class SessionView: UIView {
   func listensToFieldEdits() -> Bool { listenEdits }
   func refuse(_ msg: String) {}
   func rememberFloatingSearch(_ field: UITextField) {}
-  func nativeSearchField(_ view: UIView?) -> Bool { false }
   func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }
   func sessionError() -> String { "err" }
-  func runPosted(shown: Bool = false) {
+  var applyingRevision = false
+  var joinsLayout = false
+  func joining(_ enabled: Bool, _ body: () -> Void) {
+    joinsLayout = enabled
+    defer { joinsLayout = false }
+    body()
+  }
+  var immediate = false
+  var reply: (() -> Void)?
+  var animated = false
+  func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
+    immediate = immediately
+    animated = joinsLayout && UIView.inheritedAnimationDuration > 0
     guard shown, let (target, value, kind) = pending, let snapshot,
       target.revision == snapshot.header.revision,
       snapshot.acceptsTarget(target.node, generation: target.generation)
     else { preconditionFailure("missing or stale field post") }
     pending = nil
     posts.append((target, value, kind))
+    reply?()
   }
   func platformFont(_ id: UInt32) -> UIFont {
-    UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
+    let size = CGFloat(snapshot?.font(id) ?? 16)
+    if snapshot?.styles[id]?.family == 8 { return UIFont(name: "ArialMT", size: size)! }
+    return UIFont.systemFont(ofSize: size)
   }
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor(
@@ -278,9 +154,23 @@ final class SessionView: UIView {
     }
     _ = deliverText(shown, delivered, capture: capture)
   }
-  func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64, value: String)
-  {
-    if kind == .selectionchange { selections.append((target.target.node, request, value)) }
+  @discardableResult func nativeInput(
+    _ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String,
+    reportError: Bool = true
+  ) -> Bool {
+    if kind == .selectionchange && request == 0 {
+      edits.append(value)
+    } else if kind == .selectionchange {
+      selections.append((target.target.node, request, value))
+    }
+    if kind == .compositionend {
+      guard let hints = snapshot?.hints[target.target.node], hints.editor_events & 2 != 0 else {
+        return false
+      }
+      commits.append("\(request) \(value)")
+    }
+    if kind == .markedinput { posts.append((target.target, value, .marked)) }
+    return true
   }
   func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent) {
     focus.append((target.target.node, kind))
@@ -322,6 +212,7 @@ func acknowledgeFieldCommands(
 @MainActor enum KeyboardHost {
   static func revealInsertionPoint(_ input: UIView & UITextInput, in owner: SessionView) {
     owner.caretRequest = input
+    owner.caretRequests += 1
   }
   static func owns(_ input: UIView, in view: SessionView) -> Bool { input.isDescendant(of: view) }
   static func firstResponder(in view: UIView) -> UIView? {
@@ -343,13 +234,64 @@ struct TextAreaProbeMain {
     }
   }
 
+  private static func checkLeavingField(_ host: SessionView, _ window: UIWindow) {
+    host.snapshot?.hints[1]?.max_length_plus_one = 4
+    defer { host.snapshot?.hints[1]?.max_length_plus_one = 0 }
+    for whole in [true, false] {
+      let field = UITextField(frame: host.bounds)
+      field.tag = 1
+      host.installField(field)
+      field.text = "old value"
+      host.addSubview(field)
+      host.views[1] = field
+      check(field.becomeFirstResponder(), "could not focus the outgoing field")
+      holdLeavingField(host, false, [1], [])
+      check(keepsLeavingField(host, field), "replacement detached the first responder")
+      let replacement = UITextField(frame: host.bounds)
+      replacement.tag = 1
+      replacement.text = "new"
+      host.views[1] = replacement
+      host.addSubview(replacement)
+      check(field.alpha == 0 && field.accessibilityElementsHidden, "old field is still visible")
+      check(
+        field.delegate == nil && !field.allTargets.contains(host)
+          && field.hitTest(.zero, with: nil) == nil, "held field still accepts edits")
+      check(host.focusIsFree(in: window), "old generation blocked autofocus")
+      settleLeavingField(host, through: 1, next: true)
+      settleLeavingField(host, through: 2, next: true)
+      check(field.isFirstResponder, "lost focus before the following revision")
+      if whole {
+        holdLeavingField(host, true, [], [])
+      } else {
+        settleLeavingField(host, through: 3, next: true)
+      }
+      check(field.window == nil && host.leavingField == nil, "old generation stayed mounted")
+      check(
+        field.text == "old value" && replacement.text == "new",
+        "resignation applied the successor’s limit")
+      check(replacement.window === window, "removed the new generation")
+      host.views[1] = nil
+      replacement.removeFromSuperview()
+    }
+  }
+
   static func main() {
     let window = TestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
     window.makeKeyAndVisible()
     window.layoutIfNeeded()
+    checkLeavingField(host, window)
+    checkInputMode(window)
     let s = host.snapshot!
+
+    s.nodes[1] = ExactSceneNode(node: 1, generation: 1, flags: 0)
+    let reads = s.nodeReads
+    for view in [UILabel(), UIButton()] {
+      host.views[1] = view
+      host.fieldFace(1)
+    }
+    check(s.nodeReads == reads, "fieldFace read \(s.nodeReads - reads) nodes for two non-editors")
 
     // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
     for editor in [SceneTextArea(frame: .zero), GrowingTextArea(frame: .zero)] {
@@ -417,25 +359,7 @@ struct TextAreaProbeMain {
         && area.effectiveUserInterfaceLayoutDirection == expected, "editor direction mismatch")
     check(area.font?.pointSize == 18, "textarea font size must sync to 18pt")
 
-    s.hints[2]!.content_sizing = 1
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(!area.isScrollEnabled, "a fitting composer must leave scrolling to its parent")
-    area.text = Array(repeating: "line", count: 14).joined(separator: "\n")
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(area.isScrollEnabled, "an overflowing composer must scroll to keep its caret visible")
-    area.contentOffset.y = 24
-    area.text = ""
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(
-      !area.isScrollEnabled && area.contentOffset == .zero,
-      "a cleared composer must return to its origin")
-    s.hints[2]!.content_sizing = 0
-    area.setNeedsLayout()
-    area.layoutIfNeeded()
-    check(area.isScrollEnabled, "a fixed textarea keeps native scrolling")
+    checkScrolling(host, s, area)
 
     let placeholderLabel = area.subviews.compactMap { $0 as? UILabel }.first
     check(placeholderLabel != nil, "SceneTextArea must host placeholder UILabel")
@@ -622,12 +546,12 @@ struct TextAreaProbeMain {
     ] {
       let end = area.textStorage.length
       area.selectedRange = NSRange(location: end, length: 0)
-      s.hints[2]!.selection_change = 1
+      s.hints[2]!.editor_events = 1
       area.setMarkedText(mark, selectedRange: range)
       host.textViewDidChangeSelection(area)
       settleSelection()
       check(host.selections.isEmpty, "a composing editor reported an unsettled selection")
-      s.hints[2]!.selection_change = 0
+      s.hints[2]!.editor_events = 0
       host.settleFields()
       let selection = NSRange(location: end + range.location, length: range.length)
       check(
@@ -656,8 +580,10 @@ struct TextAreaProbeMain {
       )
     }
 
+    checkLimitedTextarea(host, s, area)
     checkMixedTextarea(host, s, area)
     checkMixedField(host, s, single)
+    checkSpacing(host, s, single, area)
     check(area.becomeFirstResponder(), "textarea refused focus")
 
     s.hints[2]!.content_sizing = 1
@@ -670,14 +596,32 @@ struct TextAreaProbeMain {
       s.texts[2] = "A"
       host.fieldFace(2)
       area.selectedRange = NSRange(location: 1, length: 0)
+      area.setNeedsLayout()
+      area.layoutIfNeeded()
       let original = area.frame
-      for lines in [2, 3, 4, 5, 6, 5, 4, 3, 2, 1] {
+      area.insertText("b")
+      check(!host.immediate, "a same-line edit ran inline")
+      area.deleteBackward()
+      func height() -> CGFloat {
+        area.sizeThatFits(CGSize(width: area.bounds.width, height: .greatestFiniteMagnitude)).height
+      }
+      for lines in [2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1] {
+        let before = height()
         let count = host.posts.count
         if lines > area.text.count { area.insertText("\n") } else { area.deleteBackward() }
         let expected = "A" + String(repeating: "\n", count: lines - 1)
         check(
           host.posts.count == count + 1 && host.posts.last?.1 == expected,
           "each insert or delete must deliver the complete value once")
+        let overflow =
+          min(before, height()) > area.bounds.height + 1 / area.traitCollection.displayScale
+        check(
+          host.immediate != overflow,
+          overflow ? "overflow ran inline" : "line change waited for a queued turn")
+        check(
+          host.animated == (!overflow && !UIAccessibility.isReduceMotionEnabled),
+          "line change lost its motion policy")
+        check(!host.joinsLayout, "an edit left the next turn animating")
         s.header.revision += 1
         s.texts[2] = host.posts.last?.1
         host.fieldFace(2)
@@ -698,6 +642,19 @@ struct TextAreaProbeMain {
         }
       }
     }
+    host.applyingRevision = true
+    area.insertText("\n")
+    check(!host.immediate, "a line change reentered revision application")
+    host.applyingRevision = false
+    area.deleteBackward()
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    area.textInputResetRecycled()
+    area.text = "A\nB"
+    let posts = host.posts.count
+    host.textViewDidChange(area)
+    check(host.posts.count == posts + 1, "reused editor did not post its edit")
+    check(!host.immediate, "recycled editor kept its measured height")
     s.hints[2]!.content_sizing = 0
 
     s.nodes[2] = ExactSceneNode(
@@ -759,6 +716,8 @@ struct TextAreaProbeMain {
     }
 
     checkSecureTraits(host, s, single)
+    checkSmartTyping(host, s, single)
+    checkSmartTyping(host, s, changeArea)
     checkControlledReply(host, s, single)
 
     single.isSecureTextEntry = true
@@ -768,7 +727,14 @@ struct TextAreaProbeMain {
       "recycled secure field retained its text or pending input")
     single.isSecureTextEntry = false
 
+    s.hints[3]!.editor_events |= 128
+    changeArea.textInputApplyEnabled(true, editable: true, readonly: false)
+    check(changeArea.isFindInteractionEnabled, "the mounted note did not offer Find")
     host.resetRecycledInput(3, changeArea)
+    check(!changeArea.isFindInteractionEnabled, "the recycled editor kept Find")
+    s.hints[3]!.editor_events = 0
+    changeArea.textInputApplyEnabled(true, editable: true, readonly: false)
+    check(!changeArea.isFindInteractionEnabled, "the plain editor inherited Find")
     check(changeArea.text == "", "resetRecycledInput must clear SceneTextArea text")
     check(
       host.fieldValues[3] == nil && host.dirtyFields[3] == nil,
@@ -904,6 +870,19 @@ struct TextAreaProbeMain {
         send(wrong)
         check(field.isFirstResponder && current() == caret, "stale or directed selection")
       }
+      // A key arrived after the engine chose this selection.
+      host.dirtyFields[id] = (field.textInputText, .input)
+      send(valid)
+      host.dirtyFields[id] = nil
+      check(current() == caret, "selection for the text before the last key")
+      // The app writes before the caret, after it, and back.
+      for (value, place) in [("かa🌊z", 2), ("かa🌊z!", 2), ("かa🌊z", 2), ("a🌊z", 1)] {
+        let live = field.textInputText
+        host.writeTextInput(id, field, value, from: live, source: .assignment)
+        check(
+          field.textInputText == value && current() == NSRange(location: place, length: 0),
+          "caret after the app wrote \(value)")
+      }
       send(Array(valid.dropLast()))
       send([valid.last!])
       send(Array(valid.prefix(4)) + [(61, id)] + Array(valid.suffix(3)))
@@ -916,9 +895,53 @@ struct TextAreaProbeMain {
       s.inertIds.remove(id)
       check(current() == caret && field.textInputText == "a🌊z", "protected selection")
 
+      if let view = field as? UITextView {
+        let frame = view.frame
+        let font = view.font
+        view.font = .systemFont(ofSize: 20)
+        view.frame.size = CGSize(width: 90, height: 160)
+        view.text = "alpha beta gamma delta"
+        view.layoutIfNeeded()
+        s.hints[id]!.editor_events = 1
+        func place(_ mode: UInt32) -> CGRect {
+          var words = range(6, 6)
+          words[6].1 = mode
+          send(words)
+          check(current() == NSRange(location: 6, length: 0), "caret offset at wrap")
+          let rect = view.caretRect(for: view.selectedTextRange!.start)
+          settleSelection()
+          let side = mode == 3 ? "upstream" : "downstream"
+          check(host.selections.last?.2.hasPrefix("6 6 \(side) change") == true, "missing \(side)")
+          return rect
+        }
+        var requests = host.caretRequests
+        send(range(5, 5))
+        let move = host.caretRequests - requests
+        let upper = place(3)
+        view.typingAttributes[.foregroundColor] = UIColor.systemPink
+        requests = host.caretRequests
+        let lower = place(4)
+        // A caret that passed through the start of the text would scroll the page there.
+        requests = host.caretRequests - requests
+        check(requests == move, "a line change reported \(requests) carets, a move \(move)")
+        check(
+          view.typingAttributes[.foregroundColor] as? UIColor == .systemPink,
+          "a line change lost the typing style")
+        check(upper.minY < lower.minY && upper.minX > lower.minX, "wrap \(upper) \(lower)")
+        s.hints[id]!.editor_events = 0
+        view.font = font
+        view.frame = frame
+        view.text = "a🌊z"
+        send(range(1, 1))
+      }
       checkKanaSelection(host, id, field) { send([(2, id)] + range(1, 2)) }
       field.setMarkedText("仮", selectedRange: NSRange(location: 1, length: 0))
       let composing = current()
+      var marked = range(0, 0)
+      if id == 2 {
+        marked[6].1 = 3
+        check(host.applyRange(marked[...], []) == "composing", "affinity during composition")
+      }
       send(range(0, 0))
       check(field.markedTextRange != nil && current() == composing, "selection changed marked text")
       field.unmarkText()
@@ -927,9 +950,13 @@ struct TextAreaProbeMain {
       input.textInputRetireDelegate()
     }
     check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
+    checkCaret(host)
     _ = window
     checkInputSelection()
     checkNormalizationEvents()
+    checkInputMode(window, secure: true)
+    checkPromptCommit(window)
+    checkHintSizes(window)
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
   }
@@ -950,9 +977,15 @@ struct TextAreaProbeMain {
     area.text = "B🌊c"
     area.selectedRange = NSRange(location: 1, length: 2)
     host.textViewDidChangeSelection(area)
+    host.textViewDidChange(area)
     settleSelection()
-    check(host.selections.isEmpty, "a textarea without selectionchange posted an event")
-    s.hints[2]!.selection_change = 1
+    check(
+      host.selections.isEmpty && host.edits.isEmpty,
+      "a textarea without selectionchange posted an event")
+    checkPostEditRange(host, s, area)
+    area.text = "B🌊c"
+    area.selectedRange = NSRange(location: 1, length: 2)
+    s.hints[2]!.editor_events = 1
     host.textViewDidChangeSelection(area)
     s.nodes[2]!.generation += 1
     settleSelection()
@@ -969,13 +1002,17 @@ struct TextAreaProbeMain {
     settleSelection()
     check(
       host.selections.count == 2 && host.selections[1].1 > host.selections[0].1
-        && host.selections[1].2 == "3 3 none change\nB🌊c",
+        && host.selections[1].2 == "3 3 downstream change\nB🌊c",
       "caret must advance the selection revision")
+    s.hints[2]!.editor_events |= 1 << 16
+    host.edits.removeAll()
+    host.textViewDidChange(area)
+    check(host.edits == ["3 3"], "an edit must bring its selection, not \(host.edits)")
     area.text = s.texts[2]
     area.selectedRange = NSRange(location: area.text.utf16.count, length: 0)
     settleSelection()
     host.selections.removeAll()
-    s.hints[2]!.selection_change = 0
+    s.hints[2]!.editor_events = 0
   }
 
   private static func checkMarkdownEditor(_ host: SessionView, _ s: Snapshot, _ frame: CGRect) {
@@ -1007,10 +1044,18 @@ struct TextAreaProbeMain {
       return host.textView(sourceEditor, editMenuForTextIn: range, suggestedActions: suggested)
     }
     check(menu() == nil, "plain textarea gained a format menu")
+    check(sourceEditor.smartDashesType == .default, "ordinary text lost its smart dashes")
     var hints = ExactSceneFieldHints()
     hints.node = 4
     hints.markdown = 1
+    hints.substitutions_off = 3
     s.hints[4] = hints
+    _ = sourceEditor.resignFirstResponder()
+    check(sourceEditor.becomeFirstResponder(), "source editor did not focus again")
+    check(
+      sourceEditor.smartDashesType == .no && sourceEditor.smartQuotesType == .no,
+      "Markdown source kept smart dashes or quotes")
+    sourceEditor.selectedRange = word
     let actions = menu()?.children ?? []
     check(actions.map { $0.title } == ["Cut", "Copy", "Format"], "system actions must survive")
     func bold(_ actions: [UIMenuElement]) -> UIAction {
@@ -1022,7 +1067,7 @@ struct TextAreaProbeMain {
       NSRange(location: NSNotFound, length: 1), NSRange(location: 3, length: -1),
       NSRange(location: Int(UInt32.max) - 1, length: 2),
     ] {
-      check(runMarkdown("text", range, "selection") == nil, "invalid Markdown range")
+      check(runMarkdown("text", [range], "selection") == nil, "invalid Markdown range")
     }
     check(!formats.contains { $0.title == "Inline Code" }, "unavailable command was offered")
     let command = bold(actions)
@@ -1038,7 +1083,6 @@ struct TextAreaProbeMain {
       check(
         sourceEditor.selectedRanges == split && sourceEditor.selectedRange == word,
         "selection did not split")
-      check(menu() == nil, "multiple selections gained a format menu")
       s.hints[4]!.markdown = 2
       check(shiftReturn() == nil, "a split selection claimed Shift-Return")
       s.hints[4]!.markdown = 1
@@ -1084,6 +1128,7 @@ struct TextAreaProbeMain {
     sourceEditor.text = "ab🌊cd"
     sourceEditor.selectedRange = NSRange(1..<5)
     applyBold(bold(menu()!.children), "a**b🌊c**d", NSRange(3..<7))
+    if #available(iOS 26.0, *) { checkSplitFormatting(host, sourceEditor) }
     sourceEditor.text = originalSource
     sourceEditor.selectedRange = word
     sourceEditor.setMarkedText("apt", selectedRange: NSRange(0..<3))
@@ -1129,8 +1174,19 @@ struct TextAreaProbeMain {
       pressReturn(expected, caret: expected.utf16.count, shift: shift)
       host.settleFields()
     }
+    sourceEditor.text = "🎵 note"
+    sourceEditor.selectedRange = NSRange(location: 7, length: 0)
+    s.hints[4]!.markdown = 2
+    s.hints[4]!.max_length_plus_one = 8
+    let softReturn = shiftReturn()?.action
+    check(softReturn != nil, "a full editor lost Shift-Return")
+    _ = sourceEditor.perform(softReturn)
+    check(sourceEditor.text == "🎵 note", "Shift-Return passed the limit")
+    s.hints[4]!.max_length_plus_one = 0
+    host.settleFields()
 
     s.hints[4]!.markdown = 1
+    checkMarkdownCommands(host, s, sourceEditor)
     sourceEditor.text = "A **🌊** B"
     sourceEditor.selectedRange = NSRange(4..<6)
     sourceEditor.undoManager?.removeAllActions()
@@ -1141,6 +1197,7 @@ struct TextAreaProbeMain {
     check(sourceEditor.text == "A \n B", "Redo must remove both delimiters")
     host.settleFields()
     check(sourceEditor.resignFirstResponder(), "Markdown editor did not blur")
+    checkMarkdownStyle(sourceEditor)
     sourceEditor.removeFromSuperview()
   }
 
@@ -1222,7 +1279,7 @@ struct TextAreaProbeMain {
     s.hints[singleID]!.capitalization = 0
     s.hints[singleID]!.correction_off = 1
     s.hints[singleID]!.secure = 1
-    s.hints[singleID]!.selection_change = 1
+    s.hints[singleID]!.editor_events = 1
     _ = host.applyTextInputHints(singleID, single)
     check(single.isSecureTextEntry, "the secure hint did not reach the field")
     check(single.becomeFirstResponder(), "secure field did not focus")
@@ -1239,7 +1296,16 @@ struct TextAreaProbeMain {
     check(
       host.selections.last?.2 == "0 3 none change\n",
       "secure selection exposed text or lost its range")
-    s.hints[singleID]!.selection_change = 0
+    s.hints[singleID]!.editor_events = 1 << 16
+    host.edits.removeAll()
+    single.text = "A🍑B"
+    for offset in [3, 0] {
+      let position = single.position(from: single.beginningOfDocument, offset: offset)!
+      single.selectedTextRange = single.textRange(from: position, to: position)
+      postEditSelection(single)
+    }
+    check(host.edits == ["3 3", "0 0"], "a secure edit must post only its UTF-16 range")
+    s.hints[singleID]!.editor_events = 0
     s.hints[singleID]!.returnkey = 0
     check(
       host.applyTextInputHints(singleID, single) && single.returnKeyType == .default,
@@ -1247,12 +1313,142 @@ struct TextAreaProbeMain {
     s.hints[singleID] = ordinary
     check(
       host.applyTextInputHints(singleID, single) && !single.isSecureTextEntry
-        && single.autocapitalizationType == .sentences, "ordinary text traits did not return")
+        && single.autocapitalizationType == .sentences && single.smartQuotesType == .default
+        && single.smartDashesType == .default, "ordinary text traits did not return")
+  }
+
+  private static func checkSmartTyping(_ host: SessionView, _ s: Snapshot, _ input: TextInputView) {
+    let id = UInt32(input.tag)
+    let ordinary = s.hints[id]!
+    check(input.becomeFirstResponder(), "editor \(id) did not focus for smart typing")
+    for off in [1, 2, 0, 40, 8, 0, 32, 0, 16, 0] as [UInt32] {
+      s.hints[id]!.substitutions_off = off
+      check(
+        host.applyTextInputHints(id, input) && !host.applyTextInputHints(id, input),
+        "only a changed smart typing setting must refresh editor \(id)")
+      check(
+        input.smartQuotesType == (off == 1 ? .no : .default)
+          && input.smartDashesType == (off == 2 ? .no : .default),
+        "editor \(id) typed with the wrong smart quotes or dashes for \(off)")
+      if off == 0 || off == 16 { checkSmartCut(input, off == 0) }
+      if #available(iOS 18.0, *) {
+        check(
+          input.inlinePredictionType == (off & 8 != 0 ? .no : .default)
+            && input.writingToolsBehavior
+              == (off & 32 != 0 ? UIWritingToolsBehavior.none : UIWritingToolsBehavior.default),
+          "editor \(id) has the wrong writing suggestions for \(off)")
+      }
+    }
+    s.hints[id] = ordinary
+  }
+
+  private static func checkSmartCut(_ input: TextInputView, _ joined: Bool) {
+    let text = input.textInputText
+    input.textInputText = "a word b"
+    input.selectedTextRange = input.textInputRange(NSRange(location: 2, length: 4))
+    input.cut(nil)
+    check(
+      input.textInputText == (joined ? "a b" : "a  b"),
+      "editor \(input.tag) cut a word and left \"\(input.textInputText)\"")
+    input.textInputText = text
+  }
+
+  private static func checkPromptCommit(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { host.removeFromSuperview() }
+    let scene = host.snapshot!
+    scene.nodes[1] = ExactSceneNode(
+      node: 1, generation: 1, flags: SceneFlag.editable | SceneFlag.fieldInput)
+    scene.hints[1]!.max_length_plus_one = 4
+    for (replacement, expected, position) in [
+      ("", "he", 2), ("", "hl", 1), ("x", "hxl", 2), ("paste", "hpl", 2),
+    ] {
+      let field = ReplyField(frame: window.bounds)
+      field.tag = 1
+      host.views[1] = field
+      host.addSubview(field)
+      host.installField(field, inPrompt: true)
+      host.fieldFace(1)
+      check(field.becomeFirstResponder(), "prompt did not focus")
+      field.text = ""
+      field.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+      host.edit(field)
+      field.unmarkText()
+      let backspace = expected == "he"
+      let range = NSRange(backspace ? 4..<5 : 1..<2)
+      field.selectedTextRange = field.textInputRange(backspace ? NSRange(5..<5) : range)
+      field.forwardEdits = true
+      host.posts.removeAll()
+      if replacement == "paste" {
+        _ = host.textPasteConfigurationSupporting(
+          field, performPasteOf: NSAttributedString(string: replacement),
+          to: field.selectedTextRange!)
+      } else if host.textField(
+        field, shouldChangeCharactersIn: range, replacementString: replacement)
+      {
+        field.replace(field.selectedTextRange!, withText: replacement)
+      }
+      let caret = NSRange(location: position, length: 0)
+      check(
+        field.text == expected && field.textInputSelection == caret
+          && host.posts.last?.1 == expected,
+        "prompt expected \(expected), got \(field.text!) \(String(describing: field.textInputSelection)) \(host.posts.map(\.1))"
+      )
+      field.removeFromSuperview()
+    }
+  }
+
+  private static func checkInputMode(_ window: UIWindow, secure: Bool = false) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { host.removeFromSuperview() }
+    let s = host.snapshot!
+    let frame = CGRect(x: 16, y: 20, width: 300, height: 44)
+    let line = ReplyField(frame: frame)
+    line.forwardEdits = true
+    let area = ReplyArea(frame: frame)
+    host.installField(line)
+    host.installTextArea(area)
+    if secure { s.hints[1]!.secure = 1 }
+    for input: ReloadCounting in [line, area] {
+      if secure && input === area { continue }
+      let name = input === line ? "input" : "textarea"
+      let id: UInt32 = input === line ? 1 : 2
+      input.tag = Int(id)
+      host.views[id] = input
+      host.addSubview(input)
+      let flags =
+        SceneFlag.editable | SceneFlag.fieldInput
+        | (input === line ? SceneFlag.fieldSubmit : SceneFlag.fieldMultiline)
+      s.nodes[id] = ExactSceneNode(node: id, generation: 1, flags: flags)
+      s.texts[id] = "ab"
+      host.fieldFace(id)
+      check(input.becomeFirstResponder(), "\(name) did not focus for inputmode")
+      let caret = NSRange(location: 1, length: 0)
+      input.selectedTextRange = input.textInputRange(caret)
+      for keyboard: UInt32 in [1, 0] {
+        let before = input.reloads
+        s.hints[id]!.keyboard = keyboard
+        host.fieldFace(id)
+        let view = input.inputView
+        check((view != nil) == (keyboard == 1), "\(name) installed the wrong input view")
+        check(input.reloads == before + 1, "\(name) missed the switch to keyboard \(keyboard)")
+        host.fieldFace(id)
+        check(
+          input.reloads == before + 1 && input.inputView === view,
+          "\(name) refreshed an unchanged keyboard")
+        check(input.isFirstResponder && input.textInputSelection == caret, "\(name) lost its caret")
+        check(input.textInputText == "ab" && host.posts.isEmpty, "\(name) edited or submitted")
+      }
+      input.removeFromSuperview()
+    }
   }
 
   private static func checkControlledReply(
     _ host: SessionView, _ s: Snapshot, _ single: ReplyField
   ) {
+    check(single.becomeFirstResponder(), "the field did not focus for a controlled reply")
     single.forwardEdits = true
     defer { single.forwardEdits = false }
     // UIKit must see the replacement in the live editor. Only the typed keys go to the app.
@@ -1281,207 +1477,11 @@ struct TextAreaProbeMain {
     check(posted == [typed, upper + "7"], "controlled input posted \(posted)")
   }
 
-  private static func settleComposition(_ host: SessionView, _ id: UInt32) {
+  static func settleComposition(_ host: SessionView, _ id: UInt32) {
     let deadline = Date().addingTimeInterval(10)
     while host.composingFields[id] != nil && Date() < deadline {
       if !RunLoop.main.run(mode: .default, before: deadline) { break }
     }
     check(host.composingFields[id] == nil, "composition did not settle")
-  }
-
-  private static func checkMixedTextarea(
-    _ host: SessionView, _ s: Snapshot, _ area: GrowingTextArea
-  ) {
-    // The emoji occupies two UTF-16 units. The middle Hebrew letter starts at offset four.
-    s.setDirection(2, rtl: true)
-    s.hints[2]!.content_sizing = 1
-    s.texts[2] = "A😀Z"
-    host.fieldFace(2)
-    func checkAppearance(_ suffix: String = "") {
-      check(
-        area.semanticContentAttribute == .forceRightToLeft,
-        "textarea lost its RTL direction\(suffix)")
-      check(area.textAlignment == .right, "textarea lost its right alignment\(suffix)")
-      check(area.returnKeyType == .done, "textarea missed the Done return key\(suffix)")
-    }
-    checkAppearance()
-    area.selectedRange = NSRange(location: 3, length: 0)
-    let beforeBidi = host.posts.count
-    let areaWrites = host.writes[2]
-    let mixed = "A😀אבגZ"
-    area.setMarkedText("אבג", selectedRange: NSRange(location: 1, length: 1))
-    func checkBidi(_ step: String) {
-      checkAppearance(" \(step)")
-      check(
-        host.posts.count == beforeBidi + 1 && host.posts.last?.0.node == 2
-          && host.posts.last?.1 == mixed, "expected one mixed textarea edit \(step)")
-      check(
-        area.text == mixed && area.markedTextRange.flatMap { area.text(in: $0) } == "אבג",
-        "mixed text or marked range changed \(step)")
-      check(
-        area.selectedRange == NSRange(location: 4, length: 1),
-        "\(area.text ?? "") \(step) expected UTF-16 selection {4, 1}, got \(area.selectedRange)")
-    }
-    checkBidi("before echo")
-    func lineHeight() -> CGFloat? {
-      (area.textStorage.attribute(.paragraphStyle, at: 4, effectiveRange: nil) as? NSParagraphStyle)?
-        .minimumLineHeight
-    }
-    let markedHeight = lineHeight()
-    s.header.revision += 1
-    s.texts[2] = host.posts.last?.1
-    s.styles[2]!.line_height_set = 1
-    s.styles[2]!.line_height = 36
-    host.fieldFace(2)
-    host.settleFields()
-    checkBidi("after echo")
-    check(markedHeight != 36 && lineHeight() == markedHeight, "restyled marked textarea text")
-    area.unmarkText()
-    host.textViewDidChangeSelection(area)
-    host.textViewDidChange(area)
-    settleComposition(host, 2)
-    func checkCommittedArea() {
-      checkAppearance(" on commit")
-      check(host.writes[2] == areaWrites, "rewrote the mixed textarea value on commit")
-      check(
-        area.markedTextRange == nil && area.text == mixed,
-        "textarea commit changed the text or mark")
-      check(
-        area.selectedRange == NSRange(location: 4, length: 0),
-        "textarea commit expected caret {4, 0}, got \(area.selectedRange)")
-      check(host.posts.count == beforeBidi + 1, "commit repeated the mixed textarea edit")
-    }
-    checkCommittedArea()
-    host.fieldFace(2)
-    checkCommittedArea()
-    check(lineHeight() == 36, "the next style pass missed the new line height")
-    s.styles[2] = nil
-    s.nodes[2]!.flags &= ~SceneFlag.layoutRtl
-    host.fieldFace(2)
-  }
-
-  private static func checkMixedField(_ host: SessionView, _ s: Snapshot, _ single: UITextField) {
-    s.setDirection(1, rtl: true)
-    s.texts[1] = "א😀ז"
-    s.hints[1]!.selection_change = 1
-    host.fieldFace(1)
-    func checkAppearance(_ suffix: String = "") {
-      check(
-        single.semanticContentAttribute == .forceRightToLeft,
-        "field lost its RTL direction\(suffix)")
-      check(single.textAlignment == .right, "field lost its right alignment\(suffix)")
-      check(single.returnKeyType == .done, "field missed the Done return key\(suffix)")
-    }
-    checkAppearance()
-    check(single.becomeFirstResponder(), "single-line editor refused focus")
-    // The standalone probe has no UIApplication to route UIControl actions.
-    let edit = NSStringFromSelector(#selector(SessionView.edit(_:)))
-    check(
-      single.actions(forTarget: host, forControlEvent: .editingChanged) == [edit],
-      "single-line edit handler was not installed")
-    func singleSelection() -> NSRange? {
-      single.selectedTextRange.map {
-        NSRange(
-          location: single.offset(from: single.beginningOfDocument, to: $0.start),
-          length: single.offset(from: $0.start, to: $0.end))
-      }
-    }
-    guard let middle = single.position(from: single.beginningOfDocument, offset: 3),
-      let range = single.textRange(from: middle, to: middle)
-    else {
-      check(false, "missing single-line position after the emoji")
-      return
-    }
-    single.selectedTextRange = range
-    let beforeSingle = host.posts.count
-    let singleWrites = host.writes[1]
-    single.setMarkedText("a中c", selectedRange: NSRange(location: 1, length: 1))
-    host.edit(single)
-    func checkSingle(_ step: String) {
-      checkAppearance(" \(step)")
-      check(
-        host.posts.count == beforeSingle + 1 && host.posts.last?.0.node == 1
-          && host.posts.last?.1 == "א😀a中cז", "expected one mixed single-line edit \(step)")
-      check(
-        single.text == "א😀a中cז" && single.markedTextRange.flatMap { single.text(in: $0) } == "a中c",
-        "single-line text or mark changed \(step)")
-      check(
-        singleSelection() == NSRange(location: 4, length: 1),
-        "single-line selection changed \(step)")
-    }
-    checkSingle("before echo")
-    s.header.revision += 1
-    s.texts[1] = host.posts.last?.1
-    host.fieldFace(1)
-    host.settleFields()
-    checkSingle("after echo")
-    host.textFieldDidChangeSelection(single)
-    settleSelection()
-    check(host.selections.isEmpty, "single-line selection exposed marked text")
-    single.unmarkText()
-    host.textFieldDidChangeSelection(single)
-    host.edit(single)
-    settleComposition(host, 1)
-    checkAppearance(" on commit")
-    check(host.writes[1] == singleWrites, "rewrote the mixed single-line value on commit")
-    check(
-      single.markedTextRange == nil && single.text == "א😀a中cז",
-      "single-line commit changed the text or mark")
-    guard let caret = singleSelection() else {
-      check(false, "single-line commit lost the selection")
-      return
-    }
-    check(
-      caret == NSRange(location: 4, length: 0),
-      "single-line commit expected caret {4, 0}, got \(caret)")
-    check(host.posts.count == beforeSingle + 1, "commit repeated the mixed single-line edit")
-
-    settleSelection()
-    check(
-      host.selections.count == 1 && host.selections.last?.0 == 1
-        && host.selections.last?.2 == "4 4 none change\nא😀a中cז",
-      "missing single-line selection after composition")
-    let start = single.beginningOfDocument
-    for (a, b) in [(0, 1), (1, 3), (3, 4), (4, 5)] {
-      let left = single.position(from: start, offset: a)!
-      let right = single.position(from: start, offset: b)!
-      single.selectedTextRange = single.textRange(from: left, to: right)
-      host.textFieldDidChangeSelection(single)
-      settleSelection()
-      check(
-        host.selections.last?.2 == "\(a) \(b) none change\nא😀a中cז",
-        "wrong UTF-16 selection at \(a)..<\(b) in a right-to-left field")
-    }
-    s.hints[1]!.selection_change = 0
-    _ = host.applyTextInputHints(1, single)
-    host.selections.removeAll()
-    single.selectedTextRange = single.textRange(from: middle, to: middle)
-
-    // A later assignment differs from the live mark. The equal echo above cannot expose an overwrite.
-    single.setMarkedText("xyz", selectedRange: NSRange(location: 1, length: 1))
-    host.edit(single)
-    host.settleFields()
-    let markedValue = single.text
-    guard let selection = singleSelection(), selection.length == 1, single.markedTextRange != nil
-    else {
-      check(false, "single-line editor refused a second mark or its selection")
-      return
-    }
-    s.header.revision += 1
-    s.texts[1] = "Assigned"
-    host.fieldFace(1)
-    host.settleFields()
-    check(single.text == markedValue, "scene assignment overwrote the single-line mark")
-    check(
-      single.markedTextRange.flatMap { single.text(in: $0) } == "xyz",
-      "scene assignment ended single-line composition")
-    check(singleSelection() == selection, "scene assignment moved the single-line selection")
-    single.unmarkText()
-    host.textFieldDidChangeSelection(single)
-    settleComposition(host, 1)
-    check(single.text == "Assigned", "single-line editor missed the postponed assignment")
-    s.styles[1] = nil
-    s.nodes[1]!.flags &= ~SceneFlag.layoutRtl
-    host.fieldFace(1)
   }
 }

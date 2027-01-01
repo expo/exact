@@ -61,11 +61,29 @@ pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
     let file = crate::parse(&corrected).map_err(|e| authored(vec![e]))?;
     let after = press::rewrite(&corrected, &file).map_err(authored)?;
     if needs_slate {
-        return crate::fmt::format(&crate::parser::shorten_optional_types(after))
-            .map_err(|e| vec![e]);
+        let shortened = crate::parser::shorten_optional_types(after);
+        return crate::fmt::format(&shortened).map_err(|e| vec![converted(&shortened, e)]);
     }
-    crate::parse(&after).map_err(|e| vec![e])?;
+    crate::parse(&after).map_err(|e| vec![converted(&after, e)])?;
     Ok(after)
+}
+
+/// An error in converted text. The author has no file with that text, so the message names the
+/// place and the span claims none in the source.
+pub fn converted(text: &str, mut error: SyntaxError) -> SyntaxError {
+    let Span { line, col, .. } = error.span;
+    let row = text
+        .lines()
+        .nth(line.saturating_sub(1) as usize)
+        .unwrap_or("");
+    let at = row.floor_char_boundary(col.saturating_sub(1) as usize);
+    let col = row[..at].chars().count() + 1;
+    error.message = format!(
+        "At line {line}, column {col} after the syntax conversion, {}",
+        error.message
+    );
+    error.span = Span::default();
+    error
 }
 
 pub(crate) fn apply_edits(src: &str, edits: Vec<Edit>) -> String {

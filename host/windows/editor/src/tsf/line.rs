@@ -4,7 +4,9 @@ mod bounds;
 pub(super) mod caret;
 mod color;
 mod visible;
-use super::{prepare::Preparation, require, viewport::Layout, Decoration, Motion, Store, VIEW};
+use super::{
+    prepare::Preparation, require, viewport::Layout, Decoration, HintFace, Motion, Store, VIEW,
+};
 use bounds::ColorInk::{self, Dense, Mixed, Plain};
 use std::{
     cell::{Cell, RefCell},
@@ -171,8 +173,17 @@ pub struct Contrast {
     pub text: COLORREF,
 }
 
+struct Hint {
+    text: Vec<u16>,
+    brush: ID2D1SolidColorBrush,
+    /// None draws it in the editor's type.
+    face: RefCell<Option<HintFace>>,
+}
+
 pub struct Line {
+    caret: RefCell<Option<Box<caret::Tint>>>,
     contrast: Cell<Option<Contrast>>,
+    pub(super) form_contrast: Cell<Option<bool>>,
     clip: Cell<Option<(i32, i32)>>,
     #[cfg(feature = "gpu-fields")]
     device: Option<FieldDevice>,
@@ -181,7 +192,7 @@ pub struct Line {
     pub(super) decorate: fn(usize, &[u16]) -> Vec<Decoration>,
     pub(super) prepare: Option<Preparation>,
     ink: ID2D1SolidColorBrush,
-    placeholder: Option<(Vec<u16>, ID2D1SolidColorBrush)>,
+    placeholder: Option<Hint>,
     bitmap: RefCell<IDWriteBitmapRenderTarget>,
     rendered: Cell<Option<Ink>>,
 }
@@ -198,6 +209,17 @@ unsafe fn caret_width(available: i32) -> Result<i32> {
 }
 
 impl Line {
+    pub fn set_caret_colour(&self, colour: Option<u32>) -> Result<()> {
+        let mut tint = self.caret.borrow_mut();
+        if tint.as_ref().map(|t| t.rgba) != colour {
+            if let Some(previous) = tint.as_ref() {
+                previous.clear()?;
+            }
+            *tint = colour.map(caret::Tint::new);
+        }
+        Ok(())
+    }
+
     pub fn contrast(&self) -> Option<Contrast> {
         self.contrast.get()
     }
@@ -225,6 +247,34 @@ impl Line {
         }
     }
 
+    /// Keep placeholder and source colours when a form supplies its own palette.
+    pub fn keep_hint_color(&self) {
+        self.set_form_contrast(false);
+    }
+
+    pub fn set_form_contrast(&self, high: bool) {
+        if self.form_contrast.replace(Some(high)) != Some(high) {
+            self.rendered.take();
+        }
+    }
+
+    #[cfg(feature = "decorations")]
+    pub fn multithread_protected(&self) -> Result<bool> {
+        use windows_core::Interface;
+        unsafe {
+            Ok(self
+                .target
+                .GetFactory()?
+                .cast::<ID2D1Multithread>()?
+                .GetMultithreadProtected()
+                .as_bool())
+        }
+    }
+
+    pub fn factory(&self) -> &IDWriteFactory {
+        &self.factory
+    }
+
     pub fn new() -> Result<Self> {
         Self::decorated(|_, _| Vec::new())
     }
@@ -239,9 +289,23 @@ impl Line {
     /// Empty fields use the live layout's format. The hint has no text positions.
     pub fn with_placeholder(mut self, text: &str, rgba: u32) -> Result<Self> {
         let brush = self.brush(rgba)?;
-        self.placeholder = Some((text.encode_utf16().collect(), brush));
+        self.placeholder = Some(Hint {
+            text: text.encode_utf16().collect(),
+            brush,
+            face: RefCell::default(),
+        });
         self.rendered.take();
         Ok(self)
+    }
+
+    /// Draw the placeholder in this type. The caret and the layout stay the editor's.
+    pub fn set_hint_face(&self, face: Option<HintFace>) {
+        if let Some(hint) = &self.placeholder {
+            if *hint.face.borrow() != face {
+                hint.face.replace(face);
+                self.rendered.take();
+            }
+        }
     }
 
     pub(super) fn brush(&self, value: u32) -> Result<ID2D1SolidColorBrush> {
@@ -292,11 +356,14 @@ impl Line {
             let bitmap = factory
                 .GetGdiInterop()?
                 .CreateBitmapRenderTarget(None, 1, 1)?;
-            let shared = cfg!(feature = "markdown") && prepare.is_some();
+            let shared =
+                cfg!(any(feature = "markdown", feature = "decorations")) && prepare.is_some();
             let target = Self::software(shared)?;
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
+                caret: RefCell::default(),
                 contrast: Cell::default(),
+                form_contrast: Cell::default(),
                 clip: Cell::default(),
                 #[cfg(feature = "gpu-fields")]
                 device: None,
@@ -370,7 +437,7 @@ impl Line {
         view: &Layout,
         field: RECT,
         frame: &mut Ink,
-        placeholder: Option<&(Vec<u16>, ID2D1SolidColorBrush)>,
+        placeholder: Option<&Hint>,
         mut local: RECT,
     ) -> Result<ColorInk> {
         let (width, height) = (field.right, field.bottom);
@@ -382,8 +449,9 @@ impl Line {
         let memory = self.bitmap.borrow().GetMemoryDC();
         let contrast = self.contrast();
         let foreground = contrast.map_or(COLORREF(0), |c| c.text);
-        if let Some((text, brush)) = placeholder {
-            let brush = if contrast.is_some() && brush.GetColor().a > 0. {
+        if let Some(Hint { text, brush, face }) = placeholder {
+            let recolor = contrast.is_some() && self.form_contrast.get().is_none();
+            let brush = if recolor && brush.GetColor().a > 0. {
                 self.ink.SetColor(&color(foreground.0));
                 &self.ink
             } else {
@@ -391,22 +459,31 @@ impl Line {
             };
             self.target.BindDC(memory, &field)?;
             let row = view.paragraphs.front().ok_or(E_FAIL)?;
-            let bounds = D2D_RECT_F {
-                left: row.x,
-                top: row.y,
-                right: width as f32,
-                bottom: height as f32,
+            let right = view.wrap_width.unwrap_or(width as f32);
+            let (w, h) = (right - row.x, height as f32 - row.y);
+            let face = face.borrow();
+            let layout = if !text.is_empty() && w > 0. && h > 0. {
+                let format = &view.format;
+                let layout = self.factory.CreateTextLayout(text, &format.text, w, h)?;
+                format.finish(&self.factory, &layout, text)?;
+                if let Some(face) = &*face {
+                    face.apply(&layout, text, &row.layout, view.scale)?;
+                }
+                Some(layout)
+            } else {
+                None
             };
             self.target.BeginDraw();
             self.target.Clear(Some(&color(self.paper())));
-            self.target.DrawText(
-                text,
-                &row.layout,
-                &bounds,
-                brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            if let Some(layout) = layout {
+                let mut options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                // A larger hint rises above the editor's line. The bitmap clips it at the field.
+                if face.is_none() {
+                    options |= D2D1_DRAW_TEXT_OPTIONS_CLIP;
+                }
+                let origin = Vector2 { X: row.x, Y: row.y };
+                self.target.DrawTextLayout(origin, &layout, brush, options);
+            }
             self.target.EndDraw(None, None)?;
             return Ok(Plain);
         }
@@ -492,6 +569,46 @@ impl Line {
                     // default ink. Restore its authored color on a normal pass.
                     for (span, brush) in row.effects() {
                         visit = visit || span.strike || target != &self.target;
+                        #[cfg(feature = "decorations")]
+                        if let Some(style) = &span.source {
+                            visit |= style.underline;
+                            let tint = tint.filter(|_| {
+                                selected.is_some() || self.form_contrast.get().is_none()
+                            });
+                            let value = span.field_ink(self.form_contrast.get().unwrap_or(false));
+                            let foreground = if value as u8 == 0 {
+                                ink.GetColor()
+                            } else {
+                                rgba(value)
+                            };
+                            brush.SetColor(&tint.unwrap_or(foreground));
+                            if tint.is_none() && style.background as u8 != 0 {
+                                let hits = match row.background(span, view) {
+                                    Ok(hits) => hits,
+                                    Err(error) => {
+                                        target.EndDraw(None, None)?;
+                                        return Err(error);
+                                    }
+                                };
+                                let previous = ink.GetColor();
+                                ink.SetColor(&rgba(style.background));
+                                for hit in hits {
+                                    let left = hit.left - local.left as f32;
+                                    let top = hit.top - local.top as f32;
+                                    target.FillRectangle(
+                                        &D2D_RECT_F {
+                                            left,
+                                            top,
+                                            right: left + hit.width,
+                                            bottom: top + hit.height,
+                                        },
+                                        ink,
+                                    );
+                                }
+                                ink.SetColor(&previous);
+                            }
+                            continue;
+                        }
                         if span.rgba as u8 != 0 {
                             brush.SetColor(&tint.unwrap_or_else(|| rgba(span.rgba)));
                         }
@@ -830,7 +947,7 @@ impl Line {
                 r.bottom = r.bottom.min(visible.bottom - origin.y);
                 (r.top < r.bottom).then_some(r)
             });
-            caret::paint(store.hwnd, position, || {
+            let copy_pixels = || {
                 let dc = GetDC(Some(store.hwnd));
                 if dc.is_invalid() {
                     return Err(E_FAIL.into());
@@ -844,7 +961,11 @@ impl Line {
                 .and_then(|_| GdiFlush().ok());
                 ReleaseDC(Some(store.hwnd), dc);
                 result
-            })?;
+            };
+            match self.caret.borrow_mut().as_mut() {
+                Some(tint) => tint.paint(store.hwnd, position, self.paper(), copy_pixels)?,
+                None => caret::paint(store.hwnd, position, copy_pixels)?,
+            }
             store.reveal.set(pin);
             let resumed = store.waiting.take();
             store.moved.set(false);

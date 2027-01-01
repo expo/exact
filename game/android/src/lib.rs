@@ -9,6 +9,8 @@
 //! native calls, so this crate holds no unsafe code.
 #![forbid(unsafe_code)]
 
+#[cfg(all(target_os = "android", feature = "surfaces"))]
+mod drawn;
 mod facts;
 mod host;
 mod hosted;
@@ -24,6 +26,8 @@ mod save;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod vulkan;
 
+#[cfg(all(target_os = "android", feature = "surfaces"))]
+pub use drawn::{make, Drawn, DrawnProduct, Surfaces};
 #[cfg(target_os = "android")]
 pub use exact_android_shell::android;
 pub use exact_android_shell::boundary::Surface as SurfaceStage;
@@ -31,7 +35,9 @@ pub use exact_game_host::{MobileAudioController, INITIAL_AUDIO_BACKOFF, MAX_AUDI
 pub use facts::facts_from_holder_pixels;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use host::PlatformClocks;
-pub use host::{AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, ANDROID_FORMAT, OUTPUTS};
+pub use host::{
+    AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, Envelopes, ANDROID_FORMAT, OUTPUTS,
+};
 pub use hosted::{
     chosen, host_facts, posted, FrameReading, Hosted, HostedWithAssets, Readings, Registered,
 };
@@ -54,3 +60,25 @@ pub use vulkan::{
     detach_surface, select_capabilities, DetachDevice, Owner, VulkanSurface, CAPABILITIES,
     OPTIONAL_CAPABILITIES, SURFACE,
 };
+
+#[cfg(all(target_os = "android", feature = "gles-fallback"))]
+pub use product::GlesSurface;
+
+/// A single game's reservation for an embedded preview.
+#[cfg(feature = "models")]
+pub type Places = fn(
+    &mut exact_game_session::Session,
+) -> Result<exact_game_session::Uploads, exact_game_session::Refusal>;
+
+/// Connect the view's workers and return the mount's draw cancellation hook.
+#[cfg(feature = "models")]
+pub fn publish_models(
+    port: &exact_android_shell::models::ModelPort,
+    models: exact_game_hosted::Models,
+) -> impl Fn() {
+    let pending = models.clone();
+    port.publish(std::sync::Arc::new(move |place, bundle| {
+        models.change_model(place, bundle).map_err(|why| why.0)
+    }));
+    move || pending.retry_draw()
+}

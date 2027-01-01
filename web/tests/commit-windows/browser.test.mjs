@@ -9,12 +9,16 @@ import {dialogStaging} from './dialog-staging.mjs';
 import {popoverStack, stack} from './popover-stack.mjs';
 import {interceptPublication} from '../caltrain-home/support.mjs';
 import {handoff} from './handoff.mjs';
+import {leaving} from './leaving.mjs';
+import {inlineDevelopment} from '../support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
 const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keyed', 'failure-refresh', 'failure-viewport'];
 const fixtures = ['interaction', 'popover', 'route', 'admitted', 'delivery', 'scalar-delivery', 'handoff', 'handoff-literal',
-  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', ...failures];
+  'dialog-cache', 'dialog-rows', 'dialog-scope', 'dialog-next', 'dialog-mounted', 'dialog-order', 'dialog-clock', 'leaving',
+  'leaving-large', 'leaving-viewport', 'leaving-split', 'leaving-range', 'leaving-window',
+  'leaving-window-viewport', 'leaving-shared', 'leaving-route', 'leaving-media', 'leaving-pane', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;
@@ -24,8 +28,8 @@ beforeAll(async () => {
   temp = mkdtempSync(join(tmpdir(), 'exact-commit-windows-'));
   const publisher = process.env.EXACT_COMMIT_WINDOWS_PUBLISHER ||
     tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
-  const drawing = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'commit-window-drawing', '--', '--ignored'], {
+  const drawing = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'commit_window_drawing::', '--', '--ignored'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_COMMIT_WINDOWS_DRAWING: join(temp, 'drawing')},
     stdout: 'inherit', stderr: 'inherit',
   });
@@ -44,9 +48,12 @@ beforeAll(async () => {
       const file = Bun.file(join(out, path.endsWith('/') ? path + 'index.html' :
         path.includes('.') ? path : path + '/index.html'));
       if (!await file.exists()) return new Response(null, {status: 404});
-      if (!failures.includes(fixture) || !path.endsWith('/')) return new Response(file);
-      const plain = await file.text(), seed = new URL(request.url).searchParams.get('seed');
-      const html = seed === 'native' ? plain : failureProbe(plain, fixture, mode, seed);
+      if (!path.endsWith('/')) return new Response(file);
+      // The seeds edit the document, so it holds the development script itself.
+      const plain = inlineDevelopment(out, await file.text());
+      const seed = new URL(request.url).searchParams.get('seed');
+      const html = !failures.includes(fixture) || seed === 'native' ? plain :
+        failureProbe(plain, fixture, mode, seed);
       return new Response(html, {headers: {'content-type': 'text/html'}});
     }});
     sites.set(fixture + '/' + mode, site);
@@ -100,6 +107,14 @@ function observe() {
   };
   globalThis.probe = {
     by, press, faults, errors, snapshot,
+    watchReports() {
+      const report = console.error;
+      probe.reported = [];
+      console.error = (...args) => {
+        probe.reported.push(args.map(arg => arg instanceof Error ? arg.message : arg));
+        report(...args);
+      };
+    },
     onCountWrite(change) {
       // The binding graph's patcher writes the text node's data; the plain patcher, the element's textContent.
       const count = by('count');
@@ -140,6 +155,8 @@ async function draft(page, scrollTop = 37) {
 const settled = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const press = (page, id) => page.evaluate(id => probe.press(id), id);
+const refusalReports = (mode, reason) =>
+  mode === 'development' ? [['exact: refused turn, changes undone.', reason]] : [];
 function developmentVerdict(mode, observed, expected) {
   if (mode === 'development') expect(observed).toBe(expected);
 }
@@ -228,10 +245,13 @@ async function showPopover(page) {
 add('preparation refusal control', 'interaction', async (page, url, mode) => {
   await ready(page, url);
   const before = await draft(page);
+  await page.evaluate(() => probe.watchReports());
   const verdict = await press(page, 'invalid');
   developmentVerdict(mode, verdict, 'CommitRefused');
   const after = await page.evaluate(() => probe.snapshot());
   const recovery = await recover(page, before);
+  expect(await page.evaluate(() => probe.reported)).toEqual(
+    refusalReports(mode, 'NonFiniteValue { name: "count" }'));
   return {before, after, extra: {recovery: recovery.fromSavedCount}, detail: {verdict, recovery}};
 });
 
@@ -728,7 +748,7 @@ async function detachedPopoverRollback(page, url, mode) {
     popoverOpen: trace.popoverOpenAfter,
   };
   const expected = {dialogOpen: false, popoverOpen: true};
-  // A patch can leave stale text at 1. Two accepted advances must reach 2 from the saved count.
+  // The refused patch leaves its text at 1. Two accepted advances must reach 2 from the saved count.
   const recovery = await recover(page, before);
   const next = await recover(page, {count: recovery.count});
   return {before: expected, after, extra: {recovery: recovery.fromSavedCount, next: next.count === '2'},
@@ -742,6 +762,7 @@ add(detachedPopover + ' rejects a stuck dialog guard', 'popover', detachedPopove
   from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
 });
 
+leaving(add, {draft, recover, settled, developmentVerdict, modes});
 popoverStack(add, {ready, draft, recover, settled, developmentVerdict, modes});
 
 add('releaseDialogs post-commit earlier enabled button moves focus forward', 'interaction', async (page, url, mode) => {
@@ -911,7 +932,8 @@ add('releaseDialogs clock throw after reconcileDialogs rolls back modal', 'popov
     document.body.append(pop);
     pop.showPopover();
     if (!pop.matches(':popover-open')) throw Error('Expected open auto popover');
-    // Force /*clock.release*/ (which runs AFTER commitView() and reconcileDialogs()) to throw.
+    // Move the deadline so the clock schedules a new timer after reconciling the dialogs.
+    globalThis.clockNow = 1;
     globalThis.refuseClock = true;
   });
   const verdict = await press(page, 'reveal');
@@ -989,7 +1011,7 @@ add('scopeRetire before releaseDialogs', 'route', async (page, url, mode) => {
     const remove = Map.prototype.delete;
     Map.prototype.delete = function (key) {
       const retired = globalThis.probe?.retired;
-      if (retired && String(key).startsWith('binding:') && this.get(key)?.value === 'typed draft') {
+      if (retired && /^[0-9]+\|/.test(key) && this.get(key)?.value === 'typed draft') {
         retired.push(String(key));
       }
       return remove.call(this, key);
@@ -1047,7 +1069,7 @@ for (const fixture of ['delivery', 'scalar-delivery']) {
     await ready(page, url);
     await draft(page);
     const before = await page.evaluate(() => {
-      const set = Map.prototype.set, report = console.error, fetch = window.fetch, then = Promise.prototype.then;
+      const set = Map.prototype.set, fetch = window.fetch, then = Promise.prototype.then;
       const deliveries = new WeakSet();
       window.fetch = function (address, ...args) {
         const pending = fetch.call(this, address, ...args);
@@ -1067,14 +1089,10 @@ for (const fixture of ['delivery', 'scalar-delivery']) {
         return next;
       };
       probe.cache = [];
-      probe.reported = [];
+      probe.watchReports();
       Map.prototype.set = function (key, entry) {
         if (entry?.value?.attrs?.['data-testid'] === 'failed') probe.cache.push({map: this, key, entry});
         return set.call(this, key, entry);
-      };
-      console.error = function (error, ...rest) {
-        probe.reported.push(error?.message ?? String(error));
-        return report.call(this, error, ...rest);
       };
       const verdict = probe.press('request');
       return {verdict, snapshot: probe.snapshot()};
@@ -1091,7 +1109,7 @@ for (const fixture of ['delivery', 'scalar-delivery']) {
       verdict: probe.deliveryVerdict,
       exposedVerdict: document.body.exact?.verdict ?? null,
     }));
-    expect(outcome.errors).toEqual(['RangeCount']);
+    expect(outcome.errors).toEqual([...refusalReports(mode, 'RangeCount'), ['RangeCount']]);
     expect(['CommitRefused', 'Accepted']).toContain(outcome.verdict);
     developmentVerdict(mode, outcome.exposedVerdict, outcome.verdict);
     const after = await page.evaluate(() => probe.snapshot());
@@ -1237,7 +1255,7 @@ function failureProbe(html, fixture, mode, seed) {
     globalThis.countViewport=()=>{counts={frames:0,writes:0,start:performance.now()}};
     const begin=viewportBegin,remember=viewportRemember;
     viewportBegin=()=>{if(counts)counts.frames++;begin()};
-    viewportRemember=key=>{if(counts)counts.writes++;remember(key)};
+    viewportRemember=(key,entry)=>{if(counts)counts.writes++;remember(key,entry)};
     const takeCounts=()=>{const {frames,writes,start}=counts;counts=undefined;return {frames,writes,ms:performance.now()-start}};
   ` : '';
   const failure = 'function failedTurn(';
@@ -1251,7 +1269,8 @@ function failureProbe(html, fixture, mode, seed) {
     ${seed === 'leak-window' ? 'window.rail.style.height=1+window.rail.offsetHeight+"px";' : ''}
     globalThis.startLate=false;
     (globalThis.failures??=[]).push({before,after:${rows},result,deliveryError,
-      pending:mutations.map(m=>m.pending),forced:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
+      pending:typeof mutations==='undefined'?[]:mutations.map(m=>m.pending),
+      forced:typeof forced==='undefined'?[]:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
       ${viewport ? ',sameRegions:regions.length===viewportRegions.size&&regions.every(([key,row])=>viewportRegions.get(key)===row)' : ''}
       ${viewport ? ',sameMeasurements:measurements===JSON.stringify(measured()),measured:JSON.parse(measurements).filter(row=>row[1]).length' : ''}
       ${countViewport ? ',counts:takeCounts()' : ''}});
@@ -1302,151 +1321,8 @@ async function failurePage(fixture, mode, run, seed) {
   }
 }
 
-for (const mode of modes) {
-  test('failure preparation restores the local/' + mode, async () => {
-    for (const seed of [undefined, 'never-restore']) {
-      await failurePage('failure-local', mode, async (page, reply, refusal) => {
-        await reply(0, '/read', 500);
-        await refusal();
-        expect(await page.getByTestId('local').count()).toBe(0);
-        developmentVerdict(mode, await press(page, 'recover'), seed ? 'CommitRefused' : 'Accepted');
-        expect(await page.getByTestId('local').allTextContents()).toEqual(seed ? [] : ['1']);
-      }, seed);
-    }
-  });
-
-  test('failure preparation restores the late slot/' + mode, async () => {
-    for (const seed of [undefined, 'never-restore']) {
-      await failurePage('failure-late', mode, async (page, reply, refusal) => {
-        await reply(0, '/read', 500);
-        const failed = await refusal();
-        developmentVerdict(mode, await press(page, 'stop'), 'Accepted');
-        developmentVerdict(mode, await press(page, 'retry'), 'Accepted');
-        await reply(1, '/read', 200, true);
-        await settled(page);
-        expect(await page.getByTestId('late').textContent()).toBe(seed ? 'placeholder' : 'loaded');
-        expect(failed.late).toEqual(seed ? [true, 'placeholder'] : [false, null]);
-      }, seed);
-    }
-  });
-
-  test('failure preparation restores the kept draft before a history stamp/' + mode, async () => {
-    for (const seed of [undefined, 'never-restore']) {
-      await failurePage('failure-kept', mode, async (page, reply, refusal) => {
-        const history = () => page.evaluate(() => Object.values(navigation.currentEntry.getState().kept).flat());
-        expect(await history()).toEqual([]);
-        await reply(0, '/read', 500);
-        await refusal();
-        expect(await history()).toEqual([]);
-        developmentVerdict(mode, await press(page, 'recover'), 'Accepted');
-        expect(await page.getByTestId('draft').count()).toBe(0);
-        expect(await history()).toEqual(seed ? ['uncommitted draft'] : []);
-      }, seed);
-    }
-  });
-
-  test('failure preparation restores keyed members and families/' + mode, async () => {
-    for (const seed of [undefined, 'never-restore']) {
-      await failurePage('failure-keyed', mode, async (page, reply, refusal, requests) => {
-        await reply(0, '/read/one', 500);
-        const failed = await refusal();
-        const expected = structuredClone(failed.before);
-        expect(expected).toHaveLength(4);
-        expect(expected[0].members).toEqual([2]);
-        expect(expected[1].members).toEqual([3]);
-        const spent = {failed: true, pending: false, failure: ['error', 'RangeCount', '']};
-        Object.assign(expected[0], spent);
-        Object.assign(expected[2], spent, {active: false});
-        if (seed) {
-          expect(failed.after[1]).toMatchObject({failed: false, pending: true});
-          expect(failed.after[3]).toMatchObject({enabled: true, active: true});
-          expect(failed.after).not.toEqual(expected);
-        } else {
-          expect(failed.after).toEqual(expected);
-        }
-        await settled(page);
-        expect(requests.map(r => r.path)).toEqual(['/read/one']);
-        expect(await page.getByTestId('second').textContent()).toBe('false');
-      }, seed);
-    }
-  });
-
-  test('failure preparation clears the mutation refresh before the next turn/' + mode, async () => {
-    await failurePage('failure-refresh', mode, async (page, reply, refusal, requests, requested) => {
-      await reply(0, '/read/one', 200, true);
-      await settled(page);
-      developmentVerdict(mode, await press(page, 'save'), 'Accepted');
-      await requested(1);
-      expect(await page.getByTestId('pending').textContent()).toBe('true');
-      await reply(1, '/write/one', 500);
-      const failed = await refusal();
-      expect(failed.pending).toEqual([false]);
-      expect(failed.forced).toEqual([]);
-      expect(failed.after).toEqual(failed.before);
-      developmentVerdict(mode, await press(page, 'recover'), 'Accepted');
-      expect(await page.getByTestId('pending').textContent()).toBe('false');
-      await settled(page);
-      expect(requests.map(r => r.path)).toEqual(['/read/one', '/write/one']);
-      developmentVerdict(mode, await press(page, 'refresh'), 'Accepted');
-      await requested(2);
-      expect(requests.map(r => r.path)).toEqual(['/read/one', '/write/one', '/read/one']);
-      await reply(2, '/read/one', 200, true);
-    });
-  });
-}
-
-
-for (const mode of modes) {
-  test('failure preparation restores viewport range records/' + mode, async () => {
-    const seeds = [undefined, 'no-viewport-frame', 'leak-window'];
-    if (mode === 'development') seeds.push('extra-viewport-frame');
-    for (const size of [8, 64]) for (const seed of seeds) {
-      await failurePage('failure-viewport', mode, async (page, reply, refusal) => {
-        if (size === 64) developmentVerdict(mode, await press(page, 'expand'), 'Accepted');
-        expect(await page.getByTestId('stable-row').count()).toBe(size);
-        const window = page.getByTestId('windowed');
-        await window.evaluate(node => { node.scrollTop = 76; });
-        const snapshot = () => window.evaluate(node => ({
-          extent:node.scrollHeight, scroll:node.scrollTop,
-          rows:[...node.querySelectorAll('[data-testid^=window-row-]')].map(row=>[
-            row.dataset.testid,row.getBoundingClientRect().top-node.getBoundingClientRect().top
-          ]),
-        }));
-        await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(
-          () => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))));
-        const before = await snapshot();
-        expect(before.rows.length).toBeGreaterThan(0);
-        expect(before.rows.length).toBeLessThan(size);
-        if (mode === 'development') await page.evaluate(() => countViewport());
-        await reply(0, '/read', 500);
-        const failed = await refusal();
-        expect(failed.sameRegions).toBe(seed !== 'no-viewport-frame');
-        expect(failed.sameMeasurements).toBe(true);
-        expect(failed.measured).toBeGreaterThan(0);
-        expect(JSON.stringify(await snapshot()) === JSON.stringify(before)).toBe(seed !== 'leak-window');
-        if (mode === 'development') {
-          const {frames, writes, ms} = failed.counts;
-          expect(frames).toBe(seed === 'extra-viewport-frame' ? 3 : seed === 'no-viewport-frame' ? 1 : 2);
-          expect(writes).toBe(2);
-          console.info('FAILURE_VIEWPORT', {size, seed, frames, writes, ms});
-        }
-        expect(await page.getByTestId('row').allTextContents()).toEqual(['ready']);
-        developmentVerdict(mode, await press(page, 'recover'), 'Accepted');
-        expect(await page.getByTestId('row').allTextContents()).toEqual(['failed']);
-        expect(await page.getByTestId('stable-row').count()).toBe(size);
-      }, seed);
-    }
-  }, 10000);
-
-  test('failure preparation late slot keeps its normal startup value/' + mode, async () => {
-    await failurePage('failure-late', mode, async (page, reply) => {
-      expect(await page.getByTestId('late').textContent()).toBe('placeholder');
-      await reply(0, '/read', 200, true);
-      await page.waitForFunction(() => probe.by('resource')?.textContent === 'Loaded');
-      expect(await page.getByTestId('late').textContent()).toBe('placeholder');
-    }, 'native');
-  });
-}
+import {failureTests} from './failures.mjs';
+failureTests(modes, failurePage, developmentVerdict, press, settled);
 
 import '../adoption/browser.test.mjs';
 import '../adoption/mount.test.mjs';

@@ -68,8 +68,6 @@ fn apple(entry: &Path, before: Names, press: &str, after: Names) {
 enum Web<'a> {
     Labels(&'a [&'a str], &'a [&'a str]),
     Mounted(&'a str),
-    LiveIds,
-    BoundIds,
     Refused(&'a str),
 }
 use Web::*;
@@ -96,25 +94,9 @@ fn check(source: &str, before: Names, press: &str, after: Names, web: Web) {
                 let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
                 assert!(html.contains(&format!(r#"data-exact-ref-aria-labelledby="{ids}""#)));
                 assert!(!html.contains(" aria-label="));
+                assert!(!html.contains("aria-activedescendant"));
             }
-            BoundIds => {
-                crate::regressions_tests::refused(
-                    &build,
-                    if development {
-                        "not constant"
-                    } else {
-                        "active binding"
-                    },
-                );
-            }
-            LiveIds if !development => {
-                crate::regressions_tests::refused(&build, "active binding");
-            }
-            Labels(..) | LiveIds => {
-                let (labels, refs) = match web {
-                    Labels(labels, refs) => (labels, refs),
-                    _ => (&[][..], &["a"][..]),
-                };
+            Labels(labels, refs) => {
                 let site = prepare(&build).unwrap();
                 let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
                 for (attr, expected) in [("aria-label", labels), ("aria-labelledby", refs)] {
@@ -154,6 +136,27 @@ fn grouped_settings_publish_live_and_static_labels() {
             &["alerts", "units", "action", "name profile", "level"],
         ),
     );
+}
+
+/// A browser leaves hidden text out of a label's name; a native host does the same.
+#[test]
+fn a_label_takes_its_title_from_shown_text() {
+    for title in [
+        r#"text "Daily" display=(on ? "flex" : "none")"#,
+        r#"text "Daily" aria-hidden=(!on)"#,
+        "text display=(on ? \"flex\" : \"none\")\n          text \"Daily\"",
+        "row display=(on ? \"flex\" : \"none\")\n          text \"Daily\"",
+    ] {
+        check(
+            &form(&format!(
+                "label:\n        {title}\n        text \"Reminders\"\n        input testId=\"field\"\n      button \"Show\" press=flip testId=\"flip\""
+            )),
+            &[("field", "Reminders")],
+            "flip",
+            &[("field", "Daily Reminders")],
+            Labels(&[], &[]),
+        );
+    }
 }
 
 #[test]
@@ -301,7 +304,7 @@ fn literal_lists_respect_order_visibility_and_control_boundaries() {
             ("hidden", "Hidden"),
             ("secret", "Secret"),
             ("self", "Caption"),
-            ("del", "Remove"),
+            ("del", "Remove Alpha"),
             ("dup", "Alpha Alpha"),
         ],
         "",
@@ -321,12 +324,23 @@ fn literal_lists_respect_order_visibility_and_control_boundaries() {
     check(
         &form(
             r#"text "Alpha" id="a"
-      button "Caption" id="b" aria-label="Remove" aria-labelledby="b a" testId="target""#,
+      button "Remove" id="b" aria-labelledby="b a" testId="first"
+      button "Delete" id="c" aria-labelledby="a c" aria-label="Remove" testId="last"
+      button press=flip id="d" aria-labelledby="a d" testId="nested":
+        row:
+          text (on ? "Undo" : "Remove")
+          text "item"
+      button "Other" aria-labelledby="b a" testId="other""#,
         ),
-        &[("target", "Remove")],
-        "",
-        &[],
-        Labels(&["Remove"], &["b a"]),
+        &[
+            ("first", "Remove Alpha"),
+            ("last", "Alpha Remove"),
+            ("nested", "Alpha Remove item"),
+            ("other", "Other"),
+        ],
+        "nested",
+        &[("nested", "Alpha Undo item")],
+        Labels(&["Remove"], &["b a", "a c", "a d", "b a"]),
     );
 }
 
@@ -502,6 +516,55 @@ component Heading(word: string):
 }
 
 #[test]
+fn conditional_controls_follow_enclosing_titles() {
+    check(
+        r#"component App:
+  state enabled = true
+  state locked = false
+  state daily = false
+  action rename:
+    daily = !daily
+  view:
+    column:
+      text (daily ? "Daily notifications" : "Notifications") id="caption"
+      if enabled:
+        input type="checkbox" switch checked=enabled aria-labelledby="caption" testId="alerts"
+        if locked:
+          text "Locked"
+        else:
+          button "Caption" aria-labelledby="action caption" testId="target"
+      text "Edit" id="action"
+      button "Rename" press=rename testId="rename""#,
+        &[
+            ("alerts", "Notifications"),
+            ("target", "Edit Notifications"),
+        ],
+        "rename",
+        &[
+            ("alerts", "Daily notifications"),
+            ("target", "Edit Daily notifications"),
+        ],
+        Labels(&[], &["caption", "action caption"]),
+    );
+}
+
+#[test]
+fn a_conditional_button_cannot_use_a_duplicate_id_to_name_itself() {
+    check(
+        &form(
+            r#"text "Outer" id="remove"
+      text "Draft" id="title"
+      if !on:
+        button "Remove" id="remove" aria-labelledby="remove title" testId="target""#,
+        ),
+        &[("target", "Remove")],
+        "",
+        &[],
+        Refused("declared more than once"),
+    );
+}
+
+#[test]
 fn names_outside_the_current_scope_keep_the_caption() {
     let caption = &[("target", "Caption")];
     check(
@@ -514,17 +577,6 @@ fn names_outside_the_current_scope_keep_the_caption() {
         "",
         &[],
         Labels(&[], &["a", "a"]),
-    );
-    check(
-        &form(
-            r#"text "Outer" id="a"
-      if !on:
-        button "Caption" aria-labelledby="a" testId="target""#,
-        ),
-        caption,
-        "",
-        &[],
-        Labels(&[], &["a"]),
     );
     check(
         &form(
@@ -601,15 +653,14 @@ fn computed_ids_keep_the_caption() {
       button "Caption" aria-labelledby=(on ? "b a" : "a") testId="target"
       button "Toggle" press=flip testId="flip""#,
     );
-    check(&ids, caption, "flip", caption, LiveIds);
+    check(&ids, caption, "flip", caption, Labels(&[], &["a"]));
     check(&ids, caption, "flip", caption, Mounted("a"));
     let visible = ids.replace(
         "      button \"Toggle\"",
         "      if on:\n        text \"Switched\"\n      button \"Toggle\"",
     );
     check(&visible, caption, "flip", caption, Labels(&[], &["a"]));
-    check(
-        r#"component App:
+    let fixed = r#"component App:
   state on = false
   state ids = "b a"
   action flip:
@@ -619,11 +670,51 @@ fn computed_ids_keep_the_caption() {
       text "Alpha" id="a"
       text "Beta" id="b"
       button "Caption" aria-labelledby=ids testId="target"
+"#;
+    let (_temp, mut request) = fixture(fixed);
+    apple(&request.app.join("app.contract"), caption, "", &[]);
+    crate::regressions_tests::refused(&request, "id reference is not constant");
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(r#" aria-labelledby="b a""#), "{html}");
+    assert!(!html.contains(" aria-label="));
+
+    let (_temp, mut request) = fixture(&fixed.replace("b a", "missing a"));
+    request.development = false;
+    crate::regressions_tests::refused(&request, "missing");
+}
+
+#[test]
+fn implicit_titles_follow_changes_and_yield_to_explicit_names() {
+    check(
+        r#"component App:
+  state on = false
+  action rename:
+    on = !on
+  view:
+    column:
+      text "External" id="title"
+      label:
+        text (on ? "Later" : "Reminders")
+        input type="checkbox" switch bind=on testId="auto"
+      label:
+        text "Title"
+        input aria-label="Direct" testId="direct"
+      label:
+        text "Frequency"
+        select aria-labelledby="title" aria-label="Other" testId="choice":
+          option "Daily"
+      button "Rename" press=rename testId="rename"
 "#,
-        caption,
-        "",
-        &[],
-        BoundIds,
+        &[
+            ("auto", "Reminders"),
+            ("direct", "Direct"),
+            ("choice", "External"),
+        ],
+        "rename",
+        &[("auto", "Later")],
+        Labels(&["Direct", "Other"], &["title"]),
     );
 }
 
@@ -698,35 +789,314 @@ fn ordinary_settings_keep_direct_and_indirect_names() {
     );
 }
 
-#[test]
-fn repeated_alerts_reference_their_own_title_and_message() {
-    let (_temp, mut build) = fixture(
-        r#"component App:
-  view:
-    column:
-      for n in [1, 2] key=n:
+const ALERTS: &str = r#"      for n in [1, 2] key=n:
         dialog role="alertdialog":
           text "Delete note?"
           text "This cannot be undone."
           button "Cancel"
-"#,
-    );
+"#;
+
+const ENTRIES: &str = r#"      Entry(title="Front", labelID="a-label")
+      Entry(title="Back", labelID="b-label")
+"#;
+
+fn entries(before: &str, body: &str) -> String {
+    format!(
+        r#"component App:
+  view:
+    column:
+{before}{ENTRIES}{ALERTS}
+component Entry(title: string, labelID: string):
+  view:
+    column:
+      {body}
+"#
+    )
+}
+
+fn alert_targets(html: &str) -> std::collections::BTreeSet<&str> {
+    let mut ids = std::collections::BTreeSet::new();
+    for dialog in html.split("<dialog ").skip(1) {
+        let (attrs, body) = dialog.split_once('>').unwrap();
+        let mut parts = body.split(" id=\"").skip(1);
+        for attr in ["aria-labelledby", "aria-describedby"] {
+            let id = parts.next().unwrap().split_once('"').unwrap().0;
+            assert!(ids.insert(id), "duplicate alert id {id}");
+            assert_eq!(html.matches(&format!(r#" id="{id}""#)).count(), 1);
+            assert!(attrs.contains(&format!(r#"{attr}="{id}""#)), "{attrs}");
+        }
+    }
+    assert_eq!(ids.len(), 4);
+    ids
+}
+
+fn refused(source: &str, reason: &str) {
+    let (_temp, mut request) = fixture(source);
+    for development in [false, true] {
+        request.development = development;
+        let result = crate::build_unmeasured(&request);
+        assert_eq!(result.exit_code, 1, "{source}");
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.id == "web.static-required" && d.message.contains(reason)),
+            "{source}\n{:?}",
+            result.findings
+        );
+        assert!(!request.out.exists());
+    }
+}
+
+#[test]
+fn alert_ids_are_reserved_before_a_branch_or_row_mounts() {
+    for view in [
+        "if shown:\n        text \"Other\" id=\"_exact_alert_2\"",
+        r#"text "Other" id=(shown ? "_exact_alert_2" : "normal")"#,
+        r#"text "Other" id=`_exact_${shown ? "alert_2" : "normal"}`"#,
+        "for key in rows key=key:\n        text key id=`_exact_alert_${key}`",
+    ] {
+        let source = format!(
+            r#"component App:
+  state shown = false
+  state rows: string[1] = []
+  action show:
+    shown = true
+    rows = ["2"]
+  view:
+    column:
+      button "Show" press=show
+      {view}
+"#
+        );
+        let (_temp, request) = fixture(&source);
+        let entry = request.app.join("app.contract");
+        let findings = crate::check_source(&entry, &source);
+        assert!(
+            findings.iter().any(|d| d.message.contains("_exact_alert_")),
+            "{findings:?}"
+        );
+        assert!(crate::check_source(&entry, &source.replace("_exact_", "notice-")).is_empty());
+    }
+}
+
+#[test]
+fn repeated_alerts_reference_their_own_title_and_message() {
+    let duplicate = r#"component App:
+  view:
+    column:
+      text "One" id="_exact_alert_x"
+      text "Two" id="_exact_alert_x"
+"#;
+    refused(duplicate, "reserved for alert");
+    let source = format!("component App:\n  view:\n    column:\n{ALERTS}");
+    let (_temp, mut build) = fixture(&source);
     for development in [false, true] {
         build.development = development;
         let site = prepare(&build).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let mut ids = std::collections::BTreeSet::new();
-        for dialog in html.split("<dialog ").skip(1) {
-            let (attrs, body) = dialog.split_once('>').unwrap();
-            let mut parts = body.split(" id=\"").skip(1);
-            for attr in ["aria-labelledby", "aria-describedby"] {
-                let id = parts.next().unwrap().split_once('"').unwrap().0;
-                assert!(ids.insert(id), "duplicate alert id {id}");
-                assert!(attrs.contains(&format!(r#"{attr}="{id}""#)), "{attrs}");
+        let ids = alert_targets(html);
+        assert!(ids.contains("_exact_alert_2") && ids.contains("_exact_alert_3"));
+        for id in ids {
+            let collision = format!("{source}      text \"Other\" id=\"{id}\"\n");
+            let (_temp, mut request) = fixture(&collision);
+            request.development = development;
+            crate::regressions_tests::refused(&request, "reserved for alert");
+        }
+    }
+}
+
+#[test]
+fn shared_calls_and_alerts_use_one_document_id_space() {
+    let labels = "      text \"Front\" id=\"a-label\"\n      text \"Back\" id=\"b-label\"\n";
+    let external = entries(labels, "input aria-labelledby=labelID");
+    let (_temp, mut request) = fixture(&external);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(!html.contains("<script"));
+    for id in ["a-label", "b-label"] {
+        for attr in ["id", "aria-labelledby"] {
+            assert_eq!(html.matches(&format!(r#" {attr}="{id}""#)).count(), 1);
+        }
+    }
+    alert_targets(html);
+    request.development = true;
+    crate::regressions_tests::refused(&request, "id reference is not constant");
+
+    let labels = entries("", "text title id=labelID");
+    refused(&labels.replace("b-label", "a-label"), "matches 2 elements");
+}
+
+const FIELD: &str = "text title id=labelID\n      input aria-labelledby=labelID";
+
+#[test]
+fn shared_labels_resolve_each_call_and_keep_the_alert_targets() {
+    let combined = entries("", FIELD);
+    let source = combined.replace(ALERTS, "");
+    let heading = source.replace(
+        "text title id=labelID",
+        "Label(title=title, target=labelID)",
+    )
+        + "\ncomponent Label(title: string, target: string):\n  view:\n    h2 title id=target\n";
+    let forwarded = form(
+        r#"button "Flip" press=flip
+      Entry(title=(on ? "Updated" : "Front"), prefix="a")
+      Entry(title="Back", prefix="b")
+
+component Entry(title: string, prefix: string):
+  view:
+    column:
+      Field(title=title, prefix=prefix)
+
+component Field(title: string, prefix: string):
+  view:
+    column:
+      text title id=`${prefix}-label`
+      input aria-labelledby=`${prefix}-label`"#,
+    );
+    for valid in [&combined, &source, &heading, &forwarded] {
+        let (_temp, mut request) = fixture(valid);
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare(&request).unwrap_or_else(|err| panic!("{valid}\n{err:?}"));
+            let body = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            if !development && valid != &forwarded {
+                assert!(!body.contains("<script"));
+            }
+            if valid == &combined {
+                alert_targets(body);
+            }
+            let mut fields = body.split("<input ").skip(1);
+            for (id, name) in [("a-label", "Front"), ("b-label", "Back")] {
+                let target = format!(r#" id="{id}""#);
+                assert_eq!(body.matches(&target).count(), 1);
+                let (_, tag) = body.split_once(&target).unwrap();
+                let (_, label) = tag.split_once('>').unwrap();
+                assert!(label.starts_with(&format!("{name}</")), "{label}");
+                let input = fields.next().unwrap().split_once('>').unwrap().0;
+                assert!(
+                    input.contains(&format!(r#"aria-labelledby="{id}""#)),
+                    "{input}"
+                );
+            }
+            assert!(fields.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn shared_labels_cannot_overlap_a_light_dom_mount_prefix() {
+    let row = |keys: &str, id: &str| {
+        let other = format!("      for k in {keys} key=k:\n        text \"Other\" id={id}\n");
+        entries(&other, FIELD)
+    };
+    for (keys, id) in [
+        (r#"["ex1"]"#, "`${k}-a-label`"),
+        (r#"["x1-a-"]"#, "`e${k}label`"),
+        (r#"["ex"]"#, "`${k}12-a-label`"),
+        (r#"["ex1-"]"#, "`${k}a-label`"),
+        (r#"["ex1-a-label"]"#, "k"),
+        (r#"["other", "ex1-a-label"]"#, "k"),
+        ("[1]", "`ex${k}-a-label`"),
+    ] {
+        refused(&row(keys, id), "non-constant id could take the same value");
+    }
+    for valid in [
+        row(r#"["ex1"]"#, "`${k}-other-a-label`"),
+        row(r#"["x", "y"]"#, "`${k}-label`"),
+        row("[1, 2]", "`${k}-label`"),
+    ] {
+        let (_temp, mut request) = fixture(&valid);
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare(&request).unwrap();
+            if !development {
+                assert!(!std::str::from_utf8(&site.files["index.html"])
+                    .unwrap()
+                    .contains("<script"));
             }
         }
-        assert_eq!(ids.len(), 4);
-        assert!(ids.contains("_exact_alert_2") && ids.contains("_exact_alert_3"));
+    }
+}
+
+/// The document prints the first rows of a virtual list. The rest take their ids when they mount.
+#[test]
+fn a_row_of_a_virtual_list_cannot_take_a_component_label() {
+    let rows = |last: &str| {
+        let keys: String = (0..60).map(|i| format!("\"{i}\", ")).collect();
+        let list = format!("      list virtualized=true height=200 estimated-item-height=20:\n        for k in [{keys}\"{last}\"] key=k:\n          text \"Row\" height=20 id=`${{k}}-label`\n");
+        entries(&list, FIELD)
+    };
+    refused(&rows("a"), "declared more than once");
+    let (_temp, request) = fixture(&rows("z"));
+    prepare(&request).unwrap();
+}
+
+#[test]
+fn a_changing_key_cannot_take_a_component_label() {
+    let source = form(
+        r#"for k in ["other"] key=(on ? "a-label" : k):
+        text "Other" id=(on ? "a-label" : k)
+      button "Flip" press=flip
+      Entry(labelID="a-label")
+      Entry(labelID="b-label")
+
+component Entry(labelID: string):
+  view:
+    column:
+      text "Name" id=labelID
+      input aria-labelledby=labelID"#,
+    );
+    refused(&source, "non-constant id could take the same value");
+}
+
+#[test]
+fn shared_labels_require_unconditional_calls_and_distinct_targets() {
+    let source = entries("", FIELD);
+    refused(&source.replace("b-label", "a-label"), "target repeats");
+    let other = entries("      text \"Other\" id=\"a-label\"\n", FIELD);
+    refused(&other, "declared more than once");
+    let open = entries("      text \"Other\" id=name\n", FIELD).replacen(
+        "  view:",
+        "  state name = \"other\"\n  view:",
+        1,
+    );
+    refused(&open, "non-constant id could take the same value");
+    refused(
+        &open.replace("id=name", "id=`ex1-${name}`"),
+        "matches target sites []",
+    );
+
+    let competing = entries(
+        "      Extra(target=\"a-label\")\n      Extra(target=\"other\")\n",
+        FIELD,
+    )
+        + "\ncomponent Extra(target: string):\n  view:\n    text \"Other\" id=target\n";
+    refused(&competing, "declared more than once");
+    for id in ["_exact_alert_2", "exact-root", "row@2", "ex1-b-label"] {
+        refused(
+            &source.replacen("a-label", id, 1),
+            "matches target sites []",
+        );
+    }
+    for invalid in [
+        entries("      text \"Other\" id=\"ex1-a-label\"\n", FIELD),
+        source.replace("id=labelID", "id=title"),
+        source.replacen(
+            "      Entry",
+            "      for n in [1, 2] key=n:\n        Entry",
+            1,
+        ),
+        source.replacen("      Entry", "      if true:\n        Entry", 1),
+        source.replace("text title", "if true:\n        text title"),
+        source.replace("\"a-label\"", "name").replacen(
+            "  view:",
+            "  state name = \"a-label\"\n  view:",
+            1,
+        ),
+    ] {
+        refused(&invalid, "matches target sites []");
     }
 }
 
@@ -787,4 +1157,120 @@ fn edits_collapse_words_and_restore_the_control_label() {
         &[("target", "Save")],
         Labels(&[], &["label"]),
     );
+}
+
+#[test]
+fn empty_explicit_names_restore_the_implicit_title() {
+    let source = form(
+        r#"text (on ? "" : "External") id="title"
+      label:
+        text "Frequency"
+        input aria-labelledby="title" testId="reference"
+      label:
+        text "Direct"
+        input aria-labelledby="title" aria-label="  Fallback  " testId="both"
+      label:
+        text "Reminders"
+        input aria-label=(on ? "  " : "Daily") testId="blank"
+      button "Clear" press=flip testId="clear""#,
+    );
+    let (_temp, build) = fixture(&source);
+    apple(
+        &build.app.join("app.contract"),
+        &[
+            ("reference", "External"),
+            ("both", "External"),
+            ("blank", "Daily"),
+        ],
+        "clear",
+        &[
+            ("reference", "Frequency"),
+            ("both", "Fallback"),
+            ("blank", "Reminders"),
+        ],
+    );
+}
+
+#[test]
+fn label_runs_name_the_enclosed_field() {
+    for (title, sibling) in [
+        ("text:\n          text \"Reminders\"", ""),
+        ("Title()", ""),
+        ("row:\n          Title()", "\n      Title()"),
+    ] {
+        let source = form(&format!(
+            r#"label:
+        {title}
+        input testId="field"{sibling}
+
+component Title:
+  view:
+    text "Reminders""#
+        ));
+        check(
+            &source,
+            &[("field", "Reminders")],
+            "",
+            &[],
+            Labels(&[], &[]),
+        );
+    }
+}
+
+#[test]
+fn an_id_with_a_space_is_refused_in_every_form_of_a_row() {
+    let field = "component Field(id: string, label: string):\n  view:\n    column:\n      text label id=id\n      input aria-labelledby=id\n";
+    let inline = "column:\n          text name id=name\n          input aria-labelledby=name";
+    let shared = "Field(id=name, label=name)";
+    let rows = |row: &str| {
+        format!(
+            "component App:\n  state names = [\"FIRST\", \"other\"]\n  action go:\n    names = [\"other\"]\n  view:\n    column:\n      button \"Go\" press=go\n      for name in names key=name:\n        {row}\n{field}"
+        )
+    };
+    let forms = [
+        rows(inline),
+        rows(shared),
+        format!("component App:\n  view:\n    column:\n      Field(id=\"FIRST\", label=\"One\")\n      Field(id=\"other\", label=\"Two\")\n{field}"),
+        "component App:\n  view:\n    column:\n      text \"One\" id=\"FIRST\"\n      input aria-labelledby=\"FIRST\"\n      text \"Two\" id=\"other\"\n      input aria-labelledby=\"other\"\n".into(),
+    ];
+    for source in &forms {
+        let (_temp, mut build) = fixture(&source.replace("FIRST", "first"));
+        for development in [false, true] {
+            build.development = development;
+            let site = prepare(&build).unwrap();
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            for id in ["first", "other"] {
+                assert!(html.contains(&format!(" id=\"{id}\"")), "{html}");
+                assert!(
+                    html.contains(&format!(" aria-labelledby=\"{id}\"")),
+                    "{html}"
+                );
+            }
+        }
+        let (_temp, mut build) = fixture(&source.replace("FIRST", "two words"));
+        for development in [false, true] {
+            build.development = development;
+            crate::regressions_tests::refused(&build, "such as \"two-words\"");
+        }
+    }
+    // The words of a list that is nobody's id still name one element each.
+    let both = "component App:\n  view:\n    column:\n      text \"One\" id=\"two\"\n      text \"Two\" id=\"words\"\n      input aria-labelledby=\"two words\"\n";
+    let (_temp, build) = fixture(both);
+    prepare(&build).unwrap();
+}
+
+#[test]
+fn repeated_alert_actions_do_not_need_scoped_ids() {
+    let source = r#"component App:
+  state name = ""
+  view:
+    column:
+      for x in ["a", "b"] key=x:
+        dialog role="alertdialog" aria-label="Rename":
+          input bind=name aria-label="Name"
+          button "Cancel"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(!crate::projection::nodes::scoped_ids(&plan));
 }

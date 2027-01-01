@@ -1,5 +1,8 @@
 package exact.android
 
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -16,13 +19,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   final owner-thread teardown block after all previously accepted FIFO tasks, and shuts
  *   down the executor without throwing [RejectedExecutionException] to late UI/network callbacks.
  */
-internal class OwnerGate(threadName: String) : Executor {
+internal open class OwnerGate(threadName: String) : Executor {
     private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, threadName).apply { priority = Thread.NORM_PRIORITY + 1 }
+        // Android runs this priority at its urgent display level.
+        Thread(r, threadName).apply { priority = Thread.MAX_PRIORITY }
     }
     private val closed = AtomicBoolean(false)
     private val drainScheduled = AtomicBoolean(false)
     private val lock = Any()
+    private var awake = false
+    private val fastCores by lazy(LazyThreadSafetyMode.NONE) { fastCoreMask(coreCapacities()) }
 
     fun isClosed(): Boolean = closed.get()
 
@@ -31,7 +37,7 @@ internal class OwnerGate(threadName: String) : Executor {
     }
 
     /** Post a FIFO task on the owner thread; returns false (no-op) once closed. */
-    fun post(block: Runnable): Boolean {
+    open fun post(block: Runnable): Boolean {
         synchronized(lock) {
             if (closed.get()) return false
             return try {
@@ -41,6 +47,22 @@ internal class OwnerGate(threadName: String) : Executor {
                 false
             }
         }
+    }
+
+    /**
+     * Move to the fast cores for the turns that a start, a touch or a key is about to ask for. The
+     * scheduler may wake a thread that is new or has slept on a slow core, where a turn takes about
+     * three times as long.
+     */
+    fun wake() = runOnCores(fast = true)
+
+    /** Let the scheduler choose the core again. */
+    fun rest() = runOnCores(fast = false)
+
+    private fun runOnCores(fast: Boolean) {
+        if (awake == fast) return
+        awake = fast
+        post { if (fastCores != 0L) Native.runOnCores(if (fast) fastCores else ALL_CORES) }
     }
 
     /** Coalesce redundant drain nudges into at most one queued drain task. */
@@ -90,6 +112,82 @@ internal class OwnerGate(threadName: String) : Executor {
             executor.shutdown()
         }
     }
+}
+
+private const val ALL_CORES = -1L
+
+/** How long the owner stays on the fast cores after a start or the last touch or key. A fling ends sooner. */
+internal const val AWAKE_MS = 3_000L
+
+/** Each core's relative speed, or 0 for a core that is off or whose speed the kernel does not say. */
+private fun coreCapacities(): List<Int> =
+    List(Os.sysconf(OsConstants._SC_NPROCESSORS_CONF).toInt().coerceIn(0, Long.SIZE_BITS)) {
+        runCatching { File("/sys/devices/system/cpu/cpu$it/cpu_capacity").readText().trim().toInt() }.getOrDefault(0)
+    }
+
+/**
+ * The cores faster than half the fastest one, as a bit mask. It is 0, for no preference, when that
+ * is every core, or a single one that the UI thread would have to share.
+ */
+internal fun fastCoreMask(capacities: List<Int>): Long {
+    val half = (capacities.maxOrNull() ?: 0) / 2
+    val mask = capacities.foldIndexed(0L) { core, mask, capacity ->
+        if (capacity > half) mask or (1L shl core) else mask
+    }
+    return if (mask.countOneBits() in 2 until capacities.size) mask else 0L
+}
+
+// A decoded whole frame will sync its dialogs before the UI can draw.
+internal inline fun <T> decodeScene(
+    scheme: Boolean?,
+    palette: IntArray?,
+    decode: () -> T,
+    show: (scheme: Boolean?, palette: IntArray?, syncingDialogs: Boolean) -> Unit,
+    refuse: (Throwable) -> T,
+): T {
+    val commands = try {
+        decode()
+    } catch (error: Throwable) {
+        return refuse(error)
+    }
+    if (scheme != null || palette != null) show(scheme, palette, true)
+    return commands
+}
+
+// All presenters must apply the scene before the owner acknowledges it (LLP 1247.000 D2).
+internal inline fun publishAppliedScene(
+    isPosOnly: Boolean,
+    hasNativeViews: Boolean,
+    hasFields: Boolean,
+    hasCommands: Boolean,
+    commitPlacement: () -> Unit,
+    applyAuthoredScroll: () -> Unit,
+    syncImages: () -> Unit,
+    syncVideo: () -> Unit,
+    syncGestures: () -> Unit,
+    syncDialogs: () -> Unit,
+    syncFields: () -> Unit,
+    applyCommands: () -> Unit,
+    registerSplashExit: () -> Unit,
+    updateCanvas: () -> Unit,
+    finishAndAcknowledge: () -> Unit,
+) {
+    if (!isPosOnly) {
+        commitPlacement()
+        applyAuthoredScroll()
+    }
+    // The first video projection needs the same translation sample as the canvas.
+    val syncPlain = !isPosOnly && !hasNativeViews
+    if (syncPlain) syncGestures()
+    syncVideo()
+    if (syncPlain) syncDialogs()
+    // Image demand uses the opacity sampled by the canvas that draws each box.
+    syncImages()
+    if (hasFields) syncFields()
+    if (!isPosOnly && hasCommands) applyCommands()
+    registerSplashExit()
+    updateCanvas()
+    finishAndAcknowledge()
 }
 
 internal enum class DrainOutcome {
@@ -151,14 +249,34 @@ internal fun ArrayList<OwnerSettleWaiter>.takeReadyOnNoDelta(
     return ready
 }
 
-/** The handler always delivers. A pending frame may take the same results first. */
-internal class OwnerResults(private val wake: (Runnable) -> Unit) {
+/**
+ * The handler always delivers. A pending frame may take the same results first.
+ *
+ * While a frame timer runs, each turn's scene gets a frame of its own. A result that arrives
+ * while the scene before it is still [undrawn] comes back [afterFrame]. Applying it at once would
+ * draw two turns as one whenever a turn ends just after the display's frame.
+ */
+internal class OwnerResults(
+    private val undrawn: () -> Boolean = { false },
+    private val afterFrame: (Runnable) -> Unit = {},
+    private val wake: (Runnable) -> Unit,
+) {
     @Volatile private var ready: Batch? = null
 
     private inner class Batch(val first: Runnable) : Runnable {
         var rest: ArrayList<Runnable>? = null
+        private var waited = false
 
         override fun run() {
+            if (!waited && ready === this && undrawn()) {
+                waited = true
+                afterFrame(this)
+            } else {
+                deliver()
+            }
+        }
+
+        fun deliver() {
             synchronized(this@OwnerResults) {
                 if (ready !== this) return
                 ready = null
@@ -183,7 +301,7 @@ internal class OwnerResults(private val wake: (Runnable) -> Unit) {
     }
 
     fun beforeDraw() {
-        ready?.run()
+        ready?.deliver()
     }
 }
 

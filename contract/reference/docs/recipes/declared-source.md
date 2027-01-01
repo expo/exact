@@ -1,4 +1,10 @@
-# Recipe: a read declared in Contract (a GET, a GraphQL query)
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
+# Recipe: a request declared in Contract
+
+Read JSON from one endpoint, or run a GraphQL query, by declaring the request in `app.contract` with no TypeScript.
+
+**Targets** Web, iOS, Android, macOS, Linux
 
 JSON from one endpoint needs no data module: declare the request as a `source` in
 `app.contract`. With no `app.ts`, the native build links no JavaScript engine.
@@ -6,35 +12,37 @@ JSON from one endpoint needs no data module: declare the request as a `source` i
 ```contract
 type Current = {
   temperature_2m: number,
-  is_day: option<number>,
+  is_day: number?,
 }
 
-source weather(latitude: number, longitude: number) -> Current
+source weather(latitude: number, longitude: number) -> Current:
   url "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&current=temperature_2m"
   pointer "/current"
 
-component Now
+component Now:
   resource now = weather(52.52, 13.41) as shape Current
-  action again
+  action again:
     refresh now
-  view
-    column padding=20 gap=8
-      if failed(now)
+  view:
+    column padding=20 gap=8:
+      if failed(now):
         text "The forecast couldn't be reached." testId="error"
-        button press=again testId="retry"
+        button press=again testId="retry":
           text "Try Again"
-      elif !current(now)
+      elif pending(now):
         progress aria-label="Loading" testId="loading"
       text `${round(now.temperature_2m)}°` testId="temp"
 ```
 
 - **`{param}`** is the argument as text, percent-encoded: `"a b & c"` goes as
   `a%20b%20%26%20c`. In the URL or a header it is a `string`, `number` or `bool`.
-- **The origin is the grant.** An absolute URL names its HTTP(S) origin before the first `{…}`. For an API served alongside the web app, pair `origin serving` with a root-relative URL such as `url "/api/items/{id}"`. The same publication uses the host and port that served it. Browser requests omit credentials and refuse redirects. On a host without a serving origin, declare an absolute URL.
+- **The origin is the grant.** An absolute URL names its HTTP(S) origin before the first `{…}`. For an API served alongside the web app, pair `origin serving` with a root-relative URL such as `url "/api/items/{id}"`. The same publication uses the host and port that served it. Browser requests refuse redirects, and omit credentials unless they go to the account origin of [web sign-in](../../../../docs/site/pages/sign-in.md). A native app has no such server, so `exact check` refuses the line there. Declare an absolute URL, or use the source only [where the platform is the web](../../../../docs/site/pages/contract.md#use-another-file-on-one-platform).
 - **The answer** is the JSON at `pointer` (`/data/items/0`), read field by field: other
   fields are left out, an absent `option` is `none`, anything else missing is `shape`.
   Rename in a `derive`.
-- **A failure** can be `offline`, `timeout` or `refused`. Only successful replies use `pointer`.
+- **A server that never answers** keeps `now` pending on the web until you add `timeout 20000`
+  (milliseconds). The request then fails with `timeout`.
+- **A failure** can be `offline`, `unknown` (a mutation may have reached the server), `timeout`, `refused`, `shape`, `error` or the server's own code. Only successful replies use `pointer`.
 
 ## Read a refusal code
 
@@ -45,9 +53,16 @@ override it with another field or clear it with `refusal none`. Clear the
 default on event streams because they never read an error body. Omit
 `refusal` on `remote X3RS` sources, which stream binary frames.
 
-A nonempty top-level string `reason` always wins, even when `error` holds a
-message. Exact ignores nested values, empty strings and other JSON types.
-If neither field supplies a code, `code` is `"error"` and `reason` is `""`.
+For a code one level down, as in
+`{"error":{"code":"not_available","message":"Sold out."}}`, give the
+[JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) to it: `refusal "/error/code"`.
+A list takes an index, as in `refusal "/errors/0/code"`. Without the leading
+slash, the line names a top-level member.
+
+A nonempty top-level string `reason` always wins, even when the declared field
+holds a message. Exact ignores empty strings and other JSON types. If neither
+supplies a code, `reason` is `""`; `code` is `"unknown"` for a mutation answered
+502 or 504, otherwise `"error"`.
 
 ## GraphQL through your backend
 
@@ -73,8 +88,14 @@ component App:
     text r.name testId="repo"
 ```
 
-A reply's `errors` fail it with `error` (`extensions.code` is `failure(r).reason`).
-A `send` takes `method "POST"` and `body json`.
+A nonempty `errors` list in an HTTP 2xx reply fails the read or write even if
+the reply includes `data`. The first error supplies the message. In `case some(f)`
+of `match failure(r)`, both `f.reason` and `f.code` take the first nonempty string
+from that error's `extensions.code` and `extensions.errorCode`, in that order.
+If neither qualifies, `f.reason` is empty and `f.code` is `"error"`.
+
+A `send` can use a GraphQL mutation as written. A `graphql` source takes no
+`method` or `body`.
 
 To show a proposed value while a write is in flight, use a Contract `derive`
 such as `derive shown = pending(saved) ? proposed : item`. A mutation that

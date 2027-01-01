@@ -1,22 +1,34 @@
-use std::{collections::BTreeMap, sync::mpsc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
+use std::sync::mpsc;
+#[cfg(not(target_arch = "wasm32"))]
 const RUN: usize = 2 * 1024 * 1024;
-/// Retained pool ceiling: four 2 MiB chunks (8 MiB), holding two steady 2.5 MiB
-/// frames across an in-flight map while dropping spikes.
+#[cfg(not(target_arch = "wasm32"))]
+const SMALL: usize = 64 * 1024;
 pub(crate) const MAX_FREE_CHUNKS: usize = 4;
-/// Retained CPU staging buffer ceiling (4 MiB, matching two chunks).
-pub(crate) const MAX_STAGED_CAPACITY: usize = 2 * RUN;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_BYTES: u64 = (MAX_FREE_CHUNKS * RUN) as u64;
 /// Retained copy-op scratch ceiling (8,192 ops ~= 320 KiB, well above 10% scattered
 /// dirty ranges at 64,000 entities while dropping one-off spikes).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_OPS_CAPACITY: usize = 8_192;
-/// Session-owned mapped chunks. A chunk returns to the belt only after its copy
-/// completes, and chunks or scratch capacity above the retained ceilings are dropped.
+/// One write of a run: the destination's index, its offset there and the bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Write<'a> = (u32, u64, &'a [u8]);
+/// Session-owned mapped chunks. A write is copied once, into a mapped chunk, and the
+/// chunk's copies are recorded in the encoder of the passes that read them. A chunk
+/// returns to the belt only after its copy completes, and chunks or scratch capacity
+/// above the retained ceilings are dropped.
 pub(crate) struct UploadBelt {
     free: Vec<wgpu::Buffer>,
     in_flight: usize,
-    tx: mpsc::Sender<Option<wgpu::Buffer>>,
-    rx: mpsc::Receiver<Option<wgpu::Buffer>>,
-    staged: Vec<u8>,
-    ops: Vec<(usize, u64, u32, u64, u64)>,
+    in_flight_bytes: u64,
+    tx: mpsc::Sender<(wgpu::Buffer, bool)>,
+    rx: mpsc::Receiver<(wgpu::Buffer, bool)>,
+    /// Chunks whose copies are recorded and not submitted: a mapping waits for that.
+    recorded: Vec<wgpu::Buffer>,
+    /// A chunk's copies: source offset, destination, its offset and the length.
+    ops: Vec<(u64, u32, u64, u64)>,
     #[cfg(debug_assertions)]
     pub stats: UploadStats,
 }
@@ -24,8 +36,11 @@ pub(crate) struct UploadBelt {
 #[derive(Default)]
 pub(crate) struct UploadStats {
     pub allocations: u64,
-    pub encoders: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    allocated_bytes: u64,
+    /// Encoders submitted that held copies of a chunk, and whether the open one does.
     pub submissions: u64,
+    open: bool,
     pub written: u64,
     pub excess: bool,
     pub unpacked: bool,
@@ -37,9 +52,10 @@ impl UploadBelt {
         Self {
             free: vec![],
             in_flight: 0,
+            in_flight_bytes: 0,
             tx,
             rx,
-            staged: vec![],
+            recorded: vec![],
             ops: vec![],
             #[cfg(debug_assertions)]
             stats: UploadStats::default(),
@@ -61,11 +77,13 @@ impl UploadBelt {
     }
     pub fn reclaim(&mut self) {
         let keep = self.keep_all();
-        for returned in self.rx.try_iter() {
+        for (buf, mapped) in self.rx.try_iter() {
             self.in_flight -= 1;
-            if let Some(buf) = returned
-                && (keep || self.free.len() < MAX_FREE_CHUNKS)
-            {
+            self.in_flight_bytes -= buf.size();
+            if mapped {
+                if !keep && self.free.len() == MAX_FREE_CHUNKS {
+                    self.free.remove(0);
+                }
                 self.free.push(buf);
             }
         }
@@ -73,102 +91,138 @@ impl UploadBelt {
             self.free.truncate(MAX_FREE_CHUNKS);
         }
     }
-    pub fn write(
+    /// The browser binding reads the wasm slice directly; no JavaScript staging copy.
+    #[cfg(target_arch = "wasm32")]
+    pub fn write(&mut self, queue: &wgpu::Queue, target: &wgpu::Buffer, offset: u64, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        #[cfg(debug_assertions)]
+        for _ in 0..=u8::from(self.stats.excess) {
+            queue.write_buffer(target, offset, bytes);
+            self.stats.written += bytes.len() as u64;
+        }
+        #[cfg(not(debug_assertions))]
+        queue.write_buffer(target, offset, bytes);
+    }
+    /// An idle mapped chunk that holds `len` bytes, or a new one, and whether it is
+    /// mapped again after its copies. `available` is what the map budget has left.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn chunk(
         &mut self,
-        queue: &wgpu::Queue,
-        target_id: u32,
-        target: &wgpu::Buffer,
-        mut offset: u64,
-        mut bytes: &[u8],
+        device: &wgpu::Device,
+        len: usize,
+        available: &mut u64,
+    ) -> (wgpu::Buffer, bool) {
+        let keep = self.keep_all();
+        // A mapped allocation clears its whole range. Use a smaller class for
+        // uniforms and allocate only the payload when no remap fits.
+        let size = if len <= SMALL { SMALL } else { RUN } as u64;
+        let idle = self
+            .free
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.size() >= size)
+            .min_by_key(|(_, b)| b.size())
+            .map(|(i, _)| i);
+        let buf = idle.map(|i| self.free.swap_remove(i)).unwrap_or_else(|| {
+            let size = if size <= *available || keep {
+                size
+            } else {
+                len as u64
+            };
+            #[cfg(debug_assertions)]
+            {
+                self.stats.allocations += 1;
+                self.stats.allocated_bytes += size;
+            }
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            })
+        });
+        // Borrow a large idle chunk for a small write, but leave room for
+        // small maps if large chunks would consume the entire budget.
+        let reuse = keep || (size <= *available && (buf.size() == size || buf.size() < *available));
+        if reuse {
+            *available = available.saturating_sub(buf.size());
+        }
+        (buf, reuse)
+    }
+    /// Copies a run of writes into mapped chunks and records their copies in
+    /// `encoder`, in order. [`Self::submitted`] follows the encoder's submission.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn record<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        buffers: &BTreeMap<u32, wgpu::Buffer>,
+        writes: impl Iterator<Item = Write<'a>> + Clone,
     ) {
         #[cfg(debug_assertions)]
         if self.stats.excess {
             self.stats.excess = false;
-            self.write(queue, target_id, target, offset, bytes);
+            self.record(device, encoder, buffers, writes.clone());
             self.stats.excess = true;
         }
-        if bytes.is_empty() {
-            return;
-        }
-        if cfg!(target_arch = "wasm32") {
-            // The browser binding reads the wasm slice directly; no JavaScript staging copy.
-            queue.write_buffer(target, offset, bytes);
-            #[cfg(debug_assertions)]
-            {
-                self.stats.written += bytes.len() as u64;
-            }
-            return;
-        }
-        while !bytes.is_empty() {
-            let (chunk, used) = (self.staged.len() / RUN, self.staged.len() % RUN);
-            let take = bytes.len().min(RUN - used);
-            self.staged.extend_from_slice(&bytes[..take]);
-            self.ops
-                .push((chunk, used as u64, target_id, offset, take as u64));
-            bytes = &bytes[take..];
-            offset += take as u64;
-        }
-    }
-    pub fn flush(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        buffers: &BTreeMap<u32, wgpu::Buffer>,
-    ) {
-        if self.ops.is_empty() {
+        let mut left: usize = writes.clone().map(|(_, _, bytes)| bytes.len()).sum();
+        if left == 0 {
             return;
         }
         self.reclaim();
-        let mut staging = Vec::with_capacity(self.staged.len().div_ceil(RUN));
-        for data in self.staged.chunks(RUN) {
-            let buf = self.free.pop().unwrap_or_else(|| {
-                #[cfg(debug_assertions)]
-                {
-                    self.stats.allocations += 1;
+        let mut available = MAX_BYTES.saturating_sub(self.in_flight_bytes);
+        let (mut writes, mut rest) = (writes, None);
+        while left > 0 {
+            let len = left.min(RUN);
+            let (buf, reuse) = self.chunk(device, len, &mut available);
+            let mut view = buf
+                .get_mapped_range_mut(..len as u64)
+                .expect("belt owns mapped chunk");
+            let mut used = 0;
+            while used < len {
+                let (target, offset, bytes): Write<'a> = rest
+                    .take()
+                    .or_else(|| writes.next())
+                    .expect("a run holds the bytes counted");
+                let take = bytes.len().min(len - used);
+                view.slice(used..used + take)
+                    .copy_from_slice(&bytes[..take]);
+                match self.ops.last_mut() {
+                    // Writes that meet in the buffer meet in the chunk too.
+                    Some((_, to, at, size)) if *to == target && *at + *size == offset => {
+                        *size += take as u64;
+                    }
+                    _ if take == 0 => {}
+                    _ => self.ops.push((used as u64, target, offset, take as u64)),
                 }
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: None,
-                    size: RUN as u64,
-                    usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
-                })
-            });
-            buf.get_mapped_range_mut(..data.len() as u64)
-                .expect("belt owns mapped chunk")
-                .copy_from_slice(data);
+                used += take;
+                if take < bytes.len() {
+                    rest = Some((target, offset + take as u64, &bytes[take..]));
+                }
+            }
+            drop(view);
+            buf.unmap();
+            for (from, target, offset, size) in self.ops.drain(..) {
+                encoder.copy_buffer_to_buffer(&buf, from, &buffers[&target], offset, size);
+            }
             #[cfg(debug_assertions)]
             {
-                self.stats.written += data.len() as u64;
+                self.stats.written += len as u64;
+                self.stats.open = true;
             }
-            buf.unmap();
-            staging.push(buf);
-        }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        for (chunk, src, target, dst, len) in self.ops.drain(..) {
-            encoder.copy_buffer_to_buffer(&staging[chunk], src, &buffers[&target], dst, len);
-        }
-        queue.submit([encoder.finish()]);
-        #[cfg(debug_assertions)]
-        {
-            self.stats.encoders += 1;
-            self.stats.submissions += 1;
-        }
-        let keep = self.keep_all();
-        for buf in staging {
-            if !keep && self.free.len() + self.in_flight >= MAX_FREE_CHUNKS {
-                continue;
+            if reuse {
+                self.in_flight += 1;
+                self.in_flight_bytes += buf.size();
+                self.recorded.push(buf);
             }
-            self.in_flight += 1;
-            let (tx, ready) = (self.tx.clone(), buf.clone());
-            buf.map_async(wgpu::MapMode::Write, .., move |result| {
-                // A failed mapping belongs to a lost device; its chunk cannot be reused.
-                let _ = tx.send(result.ok().map(|()| ready));
-            });
+            left -= len;
         }
-        self.staged.clear();
-        if !keep {
-            if self.staged.capacity() > MAX_STAGED_CAPACITY {
-                self.staged = Vec::new();
+        if !self.keep_all() {
+            // Retire idle chunks from an earlier workload before dropping a new size.
+            while self.free.iter().map(wgpu::Buffer::size).sum::<u64>() > available {
+                self.free.pop();
             }
             if self.ops.capacity() > MAX_OPS_CAPACITY {
                 self.ops = Vec::new();
@@ -178,13 +232,26 @@ impl UploadBelt {
             }
         }
     }
+    /// Maps the recorded chunks again, once the submission holding their copies is made.
+    pub fn submitted(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.stats.submissions += u64::from(std::mem::take(&mut self.stats.open));
+        }
+        for buf in self.recorded.drain(..) {
+            let (tx, ready) = (self.tx.clone(), buf.clone());
+            buf.map_async(wgpu::MapMode::Write, .., move |result| {
+                // A failed mapping belongs to a lost device; its chunk cannot be reused.
+                let _ = tx.send((ready, result.is_ok()));
+            });
+        }
+    }
     #[cfg(debug_assertions)]
-    pub fn retained(&mut self) -> (usize, usize, usize) {
+    pub fn retained(&mut self) -> (usize, usize) {
         self.reclaim();
-        (
-            self.free.len() + self.in_flight,
-            self.staged.capacity(),
-            self.ops.capacity(),
-        )
+        (self.free.len() + self.in_flight, self.ops.capacity())
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod tests;

@@ -1,9 +1,7 @@
 //! Select a GTK resource presenter from the complete plan (LLP 1231.000 D30).
 use super::*;
 
-pub fn needs_clock(plan: &Plan) -> bool {
-    exact_origin_state::time::reads_wall_clock(plan) || origin::has_datetime(plan)
-}
+pub use origin::needs_clock;
 
 /// A read of exactActivities never grants authority to send.
 pub fn sends(plan: &Plan) -> bool {
@@ -51,7 +49,14 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
         Some(Payload::Activities(_)) => {}
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(..)) => {}
-        _ => return Ok(false),
+        _ => return Ok(clock(app, plan)),
+    }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() {
+        if !sends(plan) {
+            return Err("Linux presenter does not match the plan's services".into());
+        }
+        return Ok(needs_clock(plan));
     }
     let provider = app.provider(plan);
     #[cfg(feature = "drawing-activities")]
@@ -60,7 +65,14 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
     } else {
         provider
     };
-    if select(plan) != Some(provider) {
+    let base = match provider {
+        // Its window also shows untimed build facts.
+        Provider::TimedCommands if !needs_clock(plan) => Provider::Facts,
+        #[cfg(feature = "query-clock")]
+        Provider::QueryCommands if !needs_clock(plan) => Provider::Queries,
+        _ => provider.base(),
+    };
+    if select(plan) != Some(base) {
         return Err("Linux presenter does not match the plan's services".into());
     }
     Ok(needs_clock(plan))

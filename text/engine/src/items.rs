@@ -96,14 +96,6 @@ pub enum PlaceRule {
     RemovedBesideNext,
 }
 impl ItemKind {
-    /// A source-bearing instance has its own selection interval outside glyph clusters.
-    pub fn glyphless_interval(&self) -> bool {
-        matches!(
-            self,
-            Self::Tab | Self::ForcedBreak | Self::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}')
-        )
-    }
-
     /// The place of an out-of-flow box. It is no content of its line (LLP
     /// 1186): white-space collapsing, the trimming of a line's leading and
     /// trailing white space, the reset of trailing white space when a line
@@ -192,7 +184,9 @@ impl Items {
     }
     pub fn push_text(&mut self, s: &str, source: usize, style: usize) {
         let mut run = 0;
-        for (i, ch) in s.char_indices() {
+        // Printable ASCII has no character with an item of its own.
+        let plain = s.bytes().all(|b| matches!(b, b' '..=b'~'));
+        for (i, ch) in if plain { "" } else { s }.char_indices() {
             let kind = match ch {
                 '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
                     ItemKind::ForcedBreak
@@ -383,7 +377,7 @@ impl Cell {
         if self.ch_and_tag & LETTER_SPACING != 0 {
             *advance += style.letter_spacing.to_f64();
         }
-        if self.ch() == ' ' {
+        if matches!(self.ch(), ' ' | '\u{a0}') {
             *advance += style.word_spacing.to_f64();
         }
     }
@@ -483,6 +477,7 @@ pub struct Flow {
     cell_styles: Vec<u32>,
     atomics: Vec<(u32, AtomicCell)>,
     pub(crate) has_paint_positions: bool,
+    pub(crate) has_non_text: bool,
     pub(crate) space_or_hyphen_shapes: Vec<u32>,
     /// An out-of-flow box has its place in the paragraph.
     pub(crate) has_place: bool,
@@ -499,8 +494,12 @@ impl Flow {
 
     /// Single-pass constructor for plain single-style text requiring no
     /// white-space collapsing, avoiding temporary `RawCell` storage.
-    pub(crate) async fn from_plain_text_steps(s: &str, work: &mut crate::work::Work) -> Self {
-        let mut flow = Self::with_capacity(s.len(), s.len());
+    pub(crate) async fn from_plain_text_steps(
+        s: &str,
+        cells: usize,
+        work: &mut crate::work::Work,
+    ) -> Self {
+        let mut flow = Self::with_capacity(s.len(), cells);
         let mut start = 0;
         while start < s.len() {
             let end = s.floor_char_boundary(start + 256);
@@ -532,10 +531,11 @@ impl Flow {
     pub(crate) async fn from_collapsed_spaces_steps(
         s: &str,
         collapsed_bytes: usize,
+        cells: usize,
         work: &mut crate::work::Work,
     ) -> Self {
-        let mut flow = Self::with_capacity(collapsed_bytes, collapsed_bytes);
-        flow.sources.reserve(collapsed_bytes);
+        let mut flow = Self::with_capacity(collapsed_bytes, cells);
+        flow.sources.reserve(cells);
         u32::try_from(s.len()).expect("source exceeds u32 byte range");
         let mut start = 0;
         while start < s.len() {
@@ -639,6 +639,7 @@ impl Flow {
         }
         self.has_paint_positions |= cell.is_outside_line_breaking();
         self.has_place |= cell.is_place();
+        self.has_non_text |= !cell.is_text();
         self.text.push(ch);
         if matches!(tag, TAG_TAB | TAG_SOFT_HYPHEN) {
             self.space_or_hyphen_shapes.push(
@@ -681,6 +682,10 @@ impl Flow {
             }
             self.indices = indices;
         }
+    }
+
+    pub(crate) fn has_identity_source(&self) -> bool {
+        self.sources.is_empty()
     }
 
     #[inline(always)]
@@ -794,26 +799,15 @@ impl Flow {
     /// Whether a source text item continues between these two characters.
     /// Even equal computed styles can belong to distinct text fragments.
     pub(crate) fn same_text_item(&self, left: usize, right: usize) -> bool {
-        if self.style(left) != self.style(right) {
-            return false;
-        }
-        let edge = self
-            .edges
-            .partition_point(|edge| edge.bytes.start <= self.byte(left));
-        self.edges
-            .get(edge)
-            .is_none_or(|edge| edge.bytes.start > self.byte(right))
+        self.style(left) == self.style(right)
+            && self.last_edge(self.byte(left) + 1, self.byte(right)).is_none()
+            // An atomic or a place between them ends the item.
+            && self
+                .atomics
+                .get(self.atomics.partition_point(|&(i, _)| (i as usize) < left))
+                .is_none_or(|&(i, _)| i as usize > right)
     }
 
-    pub fn styles_valid(&self, styles: &[TextStyle]) -> bool {
-        if self.cell_styles.is_empty() {
-            !styles.is_empty() || self.cells.is_empty()
-        } else {
-            self.cell_styles
-                .iter()
-                .all(|&s| (s as usize) < styles.len())
-        }
-    }
     #[inline]
     pub fn index(&self, byte: usize) -> usize {
         if self.is_ascii() {

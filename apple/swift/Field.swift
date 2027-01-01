@@ -1,5 +1,138 @@
 import UIKit
 
+/// UITextField clips stacked marks to the backing surface of its line, even when the field
+/// has padding. Give TextKit a taller line and move its top up to keep the same baseline.
+struct FieldLine {
+  fileprivate enum ParagraphUpdate { case idle, deferred, writing }
+  fileprivate var update = ParagraphUpdate.idle
+  fileprivate var rise: CGFloat = 0
+  fileprivate var normalHeight: CGFloat = 0
+  fileprivate var overhang: CGFloat = 0
+
+  func intrinsic(_ original: CGSize) -> CGSize {
+    var size = original
+    if rise > 0 { size.height = normalHeight }
+    return size
+  }
+
+  func textBounds(_ bounds: CGRect) -> CGRect {
+    // UIKit centers the taller line and adds its extra ascent above it.
+    bounds.insetBy(dx: 0, dy: -rise / 2).offsetBy(dx: 0, dy: -rise)
+  }
+
+  func editingBounds(_ bounds: CGRect) -> CGRect {
+    // Leave room for UIKit to scroll the caret into view on both sides.
+    let room = max(rise, overhang)
+    return bounds.insetBy(dx: 0, dy: -room).offsetBy(dx: 0, dy: -rise / 2)
+  }
+
+  func placeholder(_ rect: CGRect) -> CGRect {
+    rect.insetBy(dx: 0, dy: -overhang)
+  }
+}
+
+@MainActor protocol FittedField: UITextField {
+  var line: FieldLine { get set }
+}
+
+@inline(__always) private func fitHintChoices<T>(_ field: T) {}
+@inline(__always) private func sizedHint<T>(_ field: T) -> UIFont? { nil }
+
+extension FittedField {
+  func resetLine() {
+    // UIKit can set the font again while installing the paragraph style.
+    guard line.update != .writing else { return }
+    if line.rise > 0, markedTextRange != nil {
+      line.update = .deferred
+      return
+    }
+    line.update = .idle
+    line.overhang = 0
+    guard line.rise > 0 else { return }
+    line.rise = 0
+    setLineHeight(0)
+  }
+
+  func fitLine() {
+    fitHintChoices(self as UITextField)
+    // Writing the paragraph style during composition would commit the marked text.
+    guard markedTextRange == nil, let font else { return }
+    if line.update == .deferred { resetLine() }
+    let empty = !hasText
+    let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
+    var height: CGFloat = 0
+    line.overhang = 0
+    let hint = empty ? sizedHint(self as UITextField) : nil
+    if let shown, hint != nil || !shown.utf8.allSatisfy({ $0 < 128 }) {
+      // Measure the hint at its own baseline, before UIKit shifts it to the editor's.
+      let attributes = hint.map { [NSAttributedString.Key.font: $0] } ?? defaultTextAttributes
+      let words = NSAttributedString(string: shown, attributes: attributes)
+      let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
+      if !ink.isEmpty {
+        line.overhang = max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY))
+        if !empty && ink.maxY > font.ascender {
+          height = ceil(ink.maxY) - font.descender
+        }
+      }
+    }
+    guard height > 0 || line.rise > 0 else { return }
+    if line.rise == 0 { line.normalHeight = intrinsicContentSize.height }
+    let scale = max(1, traitCollection.displayScale)
+    line.rise = max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
+    setLineHeight(line.rise > 0 ? height : 0)
+  }
+
+  private func setLineHeight(_ height: CGFloat) {
+    let base = defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    guard base.minimumLineHeight != height else { return }
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.minimumLineHeight = height
+    line.update = .writing
+    // Changing the paragraph can reset the font of an empty field's placeholder.
+    let hint = sizedHint(self as UITextField) != nil ? attributedPlaceholder : nil
+    setFieldParagraph(self as UITextField, style)
+    if let hint, attributedPlaceholder != hint { attributedPlaceholder = hint }
+    line.update = .idle
+  }
+}
+
+class LineTextField: UITextField, FittedField {
+  var line = FieldLine()
+
+  override var intrinsicContentSize: CGSize { line.intrinsic(super.intrinsicContentSize) }
+
+  override var font: UIFont? {
+    willSet { if font != newValue { resetLine() } }
+  }
+
+  override func layoutSubviews() {
+    fitLine()
+    super.layoutSubviews()
+  }
+
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    super.textRect(forBounds: line.textBounds(bounds))
+  }
+
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    super.editingRect(forBounds: line.editingBounds(bounds))
+  }
+
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    line.placeholder(super.placeholderRect(forBounds: bounds))
+  }
+}
+
+@MainActor private func setFieldParagraph<T: UITextField>(_ field: T, _ style: NSParagraphStyle) {
+  field.defaultTextAttributes[.paragraphStyle] = style
+}
+
+extension UITextField {
+  func textInputResetRecycled() {
+    (self as? FittedField)?.resetLine()
+  }
+}
+
 /// Fields and text areas share composition, controlled writes and events (LLP 1245.000 S2).
 @MainActor
 protocol TextInputView: UIView, UITextInput {
@@ -21,17 +154,43 @@ protocol TextInputView: UIView, UITextInput {
   ) -> Bool
 }
 extension TextInputView {
+  func clearWindowEditing() {
+    #if FIELD_KEYS
+      if let window = self.window as? KeyWindow, window.editing === self { window.editing = nil }
+    #endif
+  }
+  @inline(__always) private func queryStart<T>(_ field: T) -> UITextPosition? { nil }
+  var textInputStart: UITextPosition { queryStart(self as UIView) ?? beginningOfDocument }
+
   var textInputSelection: NSRange? {
     guard let range = selectedTextRange else { return nil }
+    if let origin = queryStart(self as UIView) {
+      let start = max(0, offset(from: origin, to: range.start))
+      return NSRange(start..<max(start, offset(from: origin, to: range.end)))
+    }
     return NSRange(
       location: offset(from: beginningOfDocument, to: range.start),
       length: offset(from: range.start, to: range.end))
   }
   func textInputRange(_ range: NSRange) -> UITextRange? {
-    guard let start = position(from: beginningOfDocument, offset: range.location),
+    guard let start = position(from: textInputStart, offset: range.location),
       let end = position(from: start, offset: range.length)
     else { return nil }
     return textRange(from: start, to: end)
+  }
+  /// Puts back the selection that a write by the app moved to the end. An edge keeps its distance
+  /// from the end if the text after it stayed, and otherwise from the start.
+  fileprivate func restoreSelection(_ range: NSRange?, in old: String) {
+    guard isFirstResponder, let range else { return }
+    let (old, new) = (Array(old.utf16), Array(textInputText.utf16))
+    func place(_ offset: Int) -> Int {
+      let after = old.dropFirst(offset)
+      let stayed = new.suffix(after.count).elementsEqual(after)
+      return stayed ? new.count - after.count : min(offset, new.count)
+    }
+    let start = place(range.location)
+    let kept = NSRange(start..<max(start, place(NSMaxRange(range))))
+    if kept != textInputSelection { selectedTextRange = textInputRange(kept) }
   }
 }
 extension Snapshot {
@@ -53,7 +212,6 @@ extension UITextField: TextInputView {
   var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputRetireDelegate() { delegate = nil }
-  func textInputResetRecycled() {}
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
@@ -104,11 +262,18 @@ enum FieldCompletionBoundary {
 extension SessionView {
   @discardableResult @inline(__always)
   func fieldCompletion<T>(_ field: T, _ boundary: FieldCompletionBoundary) -> Bool { false }
+  @inline(__always) func handlePromptReturn<T>(_ field: T) -> Bool { false }
   func cancelFieldCompletion<T>(_ id: T) -> Bool { false }
-  func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   func fieldCompletionInputSettled<T>(_ id: T) {}
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
-  @inline(__always) private func permitsEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func permitsEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
+    true
+  }
+  @inline(__always) func restoresText<T>(_ input: T) -> Bool { false }
+  @inline(__always) func settleFieldLength<T>(_ input: T) {}
+  @inline(__always) func syncFieldPaste<T>(_ input: T, _ flags: UInt32) {}
+  @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
   @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
   @inline(__always) func finishTextInputChange<T>(_ id: T, _ input: TextInputView) {}
@@ -117,17 +282,31 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
+  @inline(__always) func beginComposition<T>(
+    _ input: T, _ head: Int, _ tail: Int, _ events: UInt32
+  ) -> Bool { false }
+  @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
+  @inline(__always) func repaintLine<T>(_ input: T) {}
+  @inline(__always) func retireDecorations<T>(_ input: T) {}
+  @inline(__always) func observeMarkedRange<T>(_ input: T) {}
+  @inline(__always) func awaitingCommit<T>(_ input: T) -> Bool { false }
+  @inline(__always) func restorePlainEdit<T>(_ input: T, _ id: UInt32, _ flags: UInt32) {}
+  @inline(__always) func sendMarkedInput<T>(_ id: T, _ text: String, _ capture: FieldCapture)
+    -> Bool
+  { false }
   @inline(__always) func textInputFocus<T>(_ input: T, focused: Bool) {}
   @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
   @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
   @inline(__always) func recordTextInputSink<T>(_ target: T) {}
+  private func applyControlHint<T>(_ view: NSObject, _ node: T, _ scene: Snapshot) {}
   @inline(__always) func applyTextInputHints<T>(_ id: T, _ input: TextInputView) -> Bool { false }
   @inline(__always) func textInputAlignmentFor<T>(_ id: T) -> NSTextAlignment? { nil }
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
 @inline(__always) private func selectionObserver<T>(_ input: T) -> TextAreaSelections? { nil }
+@inline(__always) private func postEditSelection<T>(_: T) {}
 extension SessionView: UITextFieldDelegate {
-  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || (SCROLL && VIEWPORT)
+  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || SCROLL
     func textFieldDidBeginEditing(_ field: UITextField) {
       rememberFloatingSearch(field)
       textInputDidBegin(field)
@@ -148,6 +327,8 @@ extension SessionView: UITextFieldDelegate {
   }
   func installField(_ field: UITextField, inPrompt: Bool = false) {
     field.delegate = self
+    watchSuggestions(self, field)
+    watchCombobox(self, field)
     if !inPrompt {
       field.addTarget(self, action: #selector(finishPlainField(_:)), for: .editingDidEndOnExit)
     }
@@ -182,6 +363,7 @@ extension SessionView: UITextFieldDelegate {
       changeDrafts[id] = FieldChangeDraft(original: readTextInput(id, input), owner: nil)
     }
     func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
+      settleFieldLength(input)
       guard views[id] === input, !fieldCompletion(input, .end),
         let draft = changeDrafts.removeValue(forKey: id),
         var shown = draft.owner
@@ -233,10 +415,12 @@ extension SessionView: UITextFieldDelegate {
     func textInputChangeDraftPending(_ id: UInt32) -> Bool { changeDrafts[id]?.owner != nil }
   #endif
   #if FIELD_POLICY
-    private func permitsEdit(_ flags: UInt32) -> Bool {
+    func permitsEdit(_ flags: UInt32) -> Bool {
       if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
-        && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+        // A computed value with no reader is display-only (LLP 1172.011.000 D5).
+        && (flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+          || flags & SceneFlag.fieldComputed == 0)
     }
     func textInputReadsValue(_ flags: UInt32) -> Bool {
       flags & SceneFlag.fieldPolicy == 0
@@ -249,22 +433,34 @@ extension SessionView: UITextFieldDelegate {
       textInputPermitsEdit(field)
     }
     func textField(
-      _ field: UITextField, shouldChangeCharactersIn _: NSRange, replacementString _: String
+      _ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString text: String
     ) -> Bool {
-      textInputPermitsEdit(field, continuingComposition: true)
+      textInputPermitsEdit(field, replacing: (range, text))
     }
   #endif
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
     guard let input = view as? TextInputView else { return }
+    recycleSearch(self, input)
     let composing = input.markedTextRange != nil
     retireField(id, input)
     input.textInputResetRecycled()
     if !composing { input.textInputText = "" }
   }
+  @inline(__always) func endEditorActions<T>(_ input: T) {}
+  @inline(__always) private func retireScan<T>(_ input: T) {}
   func retireField(_ id: UInt32, _ input: TextInputView) {
-    if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
+    retireScan(input)
+    endEditorActions(input as UIView)
+    forgetMarkedRange(input)
+    retireDecorations(input)
+    if let field = input as? UITextField {
+      retireSuggestions(self, field)
+      retireSearchTokens(field)
+      clearUnpostedFieldCapture(field)
+    }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
+    forgetFieldLength(input)
     clearTextInputChange(id)
     clearTextInputHeldKeys(id)
     clearTextInputPrivateCapture(id)
@@ -283,47 +479,54 @@ extension SessionView: UITextFieldDelegate {
     // An unchanged scene leaves equivalent input alone. Never normalize an undelivered edit.
     if equivalent && source == .input { return }
     if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }
+    if awaitingCommit(input) {
+      dirtyFields[id] = (known, source)
+      observeMarkedRange(input)
+      return
+    }
     worked("field-write", id)
+    forgetFieldLength(input)
     if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
+    let before = input.textInputSelection
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
-      let range = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+      let range = field.textRange(from: field.textInputStart, to: field.endOfDocument)
     {
       // Assigning text can drop pending keys. Suppress the live replacement's echo.
       field.removeTarget(self, action: #selector(edit(_:)), for: .editingChanged)
       field.replace(range, withText: value)
+      field.restoreSelection(before, in: live)
       field.addTarget(self, action: #selector(edit(_:)), for: .editingChanged)
       // Clearing the selection to reveal a wider reply can send pending keys to the start.
       let canvas = field.textInputView
       let caret = field.caretRect(for: field.selectedTextRange?.end ?? field.endOfDocument)
       if !field.bounds.intersects(field.convert(caret, from: canvas)) {
         field.layoutIfNeeded()
-        var ancestor: UIView? = canvas
-        while let view = ancestor, view !== field {
-          if let scroll = view as? UIScrollView {
-            scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
-            break
-          }
-          ancestor = view.superview
+        let inside = sequence(first: canvas, next: \.superview).prefix { $0 !== field }
+        if let scroll = inside.lazy.compactMap({ $0 as? UIScrollView }).first {
+          scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
         }
       }
     } else {
-      let observer = selectionObserver(input)
-      let before = observer == nil ? nil : input.textInputSelection
       input.textInputText = value
-      if let observer, before != input.textInputSelection { observer.observe(input) }
+      input.restoreSelection(before, in: live)
+      if let observer = selectionObserver(input), before != input.textInputSelection {
+        observer.observe(input)
+      }
     }
+    editorChanged(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
   }
-  func textInputPermitsEdit(_ input: TextInputView, continuingComposition: Bool = false) -> Bool {
+  func textInputPermitsEdit(_ input: TextInputView, replacing: (NSRange, String)? = nil) -> Bool {
     let id = UInt32(clamping: input.tag)
     guard views[id] === input, let snapshot, let node = snapshot.node(id),
       !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0,
       node.flags & SceneFlag.editable != 0
     else { return false }
-    return (continuingComposition && input.markedTextRange != nil)
-      || permitsEdit(node.flags)
+    guard let replacing else { return permitsEdit(node.flags) }
+    return input.markedTextRange != nil
+      || (permitsEdit(node.flags) || restoresText(input)) && acceptFieldLength(input, replacing)
   }
   func revealInputCaret(_ input: TextInputView) {
     #if SCROLL
@@ -344,10 +547,10 @@ extension SessionView: UITextFieldDelegate {
     endTextInputFocus(id, input)
   }
   private func endTextInputFocus(_ id: UInt32, _ input: TextInputView) {
-    clearTextInputHeldKeys(id)
-    #if FIELD_KEYS
-      if let window = input.window as? KeyWindow, window.editing === input { window.editing = nil }
-    #endif
+    settleFieldLength(input)
+    // A late end-editing callback must leave a replacement’s held keys alone.
+    if views[id] === input { clearTextInputHeldKeys(id) }
+    input.clearWindowEditing()
     textInputFocus(input, focused: false)
   }
   func fieldEditsQueued(_ session: UnsafeMutableRawPointer) -> Set<UInt32> {
@@ -377,9 +580,10 @@ extension SessionView: UITextFieldDelegate {
       }
       if textInputChangeDraftPending(id) && !fieldCompletion(field, .maySettleInput) { continue }
       dirtyFields[id] = nil
-      if let field = field as? UITextField { settleFieldDelivery(id, field) }
+      settleFieldDelivery(id, field)
       guard let value = fieldValues[id] else { continue }
       writeTextInput(id, field, value, from: edit.text, source: edit.source)
+      repaintLine(field)
     }
   }
   func textFieldDidChangeSelection(_ field: UITextField) {
@@ -387,6 +591,7 @@ extension SessionView: UITextFieldDelegate {
     selectionObserver(field)?.observe(field)
   }
   func textInputDidChangeSelection(_ field: TextInputView) {
+    observeMarkedRange(field)
     revealInputCaret(field)
     let id = UInt32(clamping: field.tag)
     fieldCompletion(field, .selection)
@@ -408,7 +613,7 @@ extension SessionView: UITextFieldDelegate {
       self.settleFields()
     }
   }
-  // FieldSubmit supplies the UITextField overload when the plan selects it.
+  // FieldAccessory supplies the UITextField overload when the plan selects it.
   @inline(__always) private func updateFieldAccessory<T>(_ field: T, refreshing: Bool) -> Bool {
     false
   }
@@ -430,11 +635,19 @@ extension SessionView: UITextFieldDelegate {
         font: platformFont(id), adjustsFont: snapshot.font(id) == nil, color: color,
         alignment: alignment)
     }
+    applyHintSize(input, id, snapshot)
+    if let field {
+      applyFieldSpacing(field, id)
+      installHintChoices(field, id, snapshot)
+    }
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
-    guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
+    guard let view = views[id], view is UITextField || view is UITextView,
+      let snapshot, let node = snapshot.node(id), let input = view as? TextInputView
     else { return }
+    applyControlHint(input, node, snapshot)
+    syncFieldPaste(input, node.flags)
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)
@@ -454,12 +667,20 @@ extension SessionView: UITextFieldDelegate {
       writeTextInput(id, input, value, from: previous, source: .assignment)
     }
   }
+  // RangeCommits.swift supplies the TextInputView overload when the plan selects it.
+  @inline(__always) private func editorChanged<T>(_: T) {}
+  func suggestionChanged(_ field: UITextField) {
+    editorChanged(field)
+    selectionObserver(field)?.observe(field)
+  }
   @objc func edit(_ field: UITextField) {
     textInputDidEdit(field)
   }
   func textInputDidEdit(_ input: TextInputView) {
     let id = UInt32(clamping: input.tag)
-    guard let snapshot, views[id] === input, let n = snapshot.node(id) else { return }
+    guard let snapshot, views[id] === input, let n = snapshot.node(id),
+      acceptFieldLength(input, nil)
+    else { return }
     let allowed =
       !snapshot.fieldInert(id) && n.flags & SceneFlag.disabled == 0
       && n.flags & SceneFlag.editable != 0
@@ -469,11 +690,8 @@ extension SessionView: UITextFieldDelegate {
     guard let session else {
       #if DEVELOPMENT
         if allowed {
-          if input is UITextField {
-            textSink?(target)
-          } else {
-            recordTextInputSink(target)
-          }
+          let sink = input is UITextField ? textSink : recordTextInputSink
+          sink?(target)
         }
       #endif
       return
@@ -482,8 +700,13 @@ extension SessionView: UITextFieldDelegate {
       // An edit after Reveal can contain the same draft. Only assignment or retirement clears it.
       if allowed && input.textInputIsSecure { privateFieldCaptures.insert(id) }
     #endif
+    if allowed { observeMarkedRange(input) }
     if allowed && textInputIsChangeOnly(n.flags) {
-      recordTextInputChangeDraft(id, input, target, n.flags)
+      if n.flags & SceneFlag.fieldChange != 0 {
+        recordTextInputChangeDraft(id, input, target, n.flags)
+      } else {
+        restorePlainEdit(input, id, n.flags)
+      }
       return
     }
     worked("field-edit-read", id)
@@ -507,12 +730,18 @@ extension SessionView: UITextFieldDelegate {
     if !marked || fieldValues[id] != nil { dirtyFields[id] = (delivered, .input) }
     guard allowed else { return settleFields() }
     recordTextInputSink(target)
+    postEditSelection(input)
+    if marked && sendMarkedInput(id, delivered, capture) { return }
     deliverFieldInput(session, target, delivered, capture)
   }
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+    @inline(__always) private func runFieldEdit<T>(_ id: T) {
+      runPosted(shown: true)
+    }
     @discardableResult func deliverText(
       _ shown: ShownTarget, _ value: String, capture: FieldCapture
     ) -> Bool {
+      settleFocusLoss(self)
       guard let session else { return false }
       var target = shown.target
       var queued = false
@@ -524,10 +753,21 @@ extension SessionView: UITextFieldDelegate {
       if queued {
         consumeQueuedFieldCapture(target.node, capture)
         rememberFieldDelivery(target.node, value)
-        runPosted(shown: true)
+        runFieldEdit(target.node)
       }
       if !queued && postedRuns == 0 { settleFields() }
       return queued
     }
   #endif
 }
+
+@inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+@inline(__always) private func watchCombobox(_: some UIView, _: UITextField) {}
+@inline(__always) private func settleFocusLoss<T>(_: T) {}
+
+@inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}
+@inline(__always) private func retireSearchTokens<T>(_: T) {}
+@inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
+
+@inline(__always) private func installHintChoices<T>(_: T, _: UInt32, _: Snapshot) {}
+@inline(__always) private func applyHintSize<T>(_: T, _: UInt32, _: Snapshot) {}

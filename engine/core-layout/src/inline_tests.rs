@@ -166,58 +166,43 @@ fn exgl_v2_line_widths(b64: &str) -> (String, Vec<f32>, Vec<(u32, f32, u32, u8, 
 
 #[test]
 fn tier2_text_wrap_balance_and_tight_width() {
-    use exact_core::{
-        style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite, StyleValue},
-        CoreSession,
-    };
+    use exact_core::style_ir::literal::{value, Literal};
+    use exact_core::CoreSession;
+
     let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
     let mut session = CoreSession::new(1);
     session.set_layout_driver(Some(driver_all_with_inline(shaper)));
     let phrase = "Balanced headlines avoid an awkward short orphan word";
-
-    let font_rule = StyleRule {
-        selector: Default::default(),
-        specificity: 0,
-        order: 0,
-        property: StylePropId::FONT_SIZE,
-        operand: StyleOperand::Value(StyleValue::Length(16 * 64)),
-    };
-    let greedy_site = StyleSite::new(StyleIr::compile(&[font_rule.clone()]).unwrap());
-    let bal_site = StyleSite::new(
-        StyleIr::compile(&[
-            font_rule,
-            StyleRule {
-                selector: Default::default(),
-                specificity: 0,
-                order: 1,
-                property: StylePropId::TEXT_WRAP_STYLE,
-                operand: StyleOperand::Value(StyleValue::Keyword(1)),
-            },
+    let font = (StylePropId::FONT_SIZE, StyleValue::Length(16 * 64));
+    let wrap = |word| {
+        let property = StylePropId::TEXT_WRAP_STYLE;
+        text_site([
+            font,
+            (property, value(property, Literal::Str(word)).unwrap()),
         ])
-        .unwrap(),
-    );
+    };
 
     let box_w = 240 * 64;
     let space = Constraints::new(box_w, 600 * 64);
-    let (root, greedy_slot, balanced_slot) = session
+    let (root, greedy_slot, balanced_slot, pretty_slot) = session
         .turn(|turn| {
             let root =
-                turn.layout_node("", None, LayoutKind::Container, space, greedy_site.clone())?;
-            let g = turn.layout_node(
-                phrase,
-                Some(root),
-                LayoutKind::Text,
-                Constraints::default(),
-                greedy_site.clone(),
-            )?;
-            let b = turn.layout_node(
-                phrase,
-                Some(root),
-                LayoutKind::Text,
-                Constraints::default(),
-                bal_site.clone(),
-            )?;
-            Ok((root, g, b))
+                turn.layout_node("", None, LayoutKind::Container, space, text_site([font]))?;
+            let mut paragraph = |word| {
+                turn.layout_node(
+                    phrase,
+                    Some(root),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    wrap(word),
+                )
+            };
+            Ok((
+                root,
+                paragraph("auto")?,
+                paragraph("balance")?,
+                paragraph("pretty")?,
+            ))
         })
         .unwrap();
     assert_eq!(
@@ -230,6 +215,8 @@ fn tier2_text_wrap_balance_and_tight_width() {
     );
 
     let (_, greedy_w, _) = exgl_v2_line_widths(&session.glyph_lines(greedy_slot).unwrap());
+    let (_, pretty_w, _) = exgl_v2_line_widths(&session.glyph_lines(pretty_slot).unwrap());
+    assert_eq!(pretty_w, greedy_w);
     let (_, bal_w, _) = exgl_v2_line_widths(&session.glyph_lines(balanced_slot).unwrap());
     assert_eq!(greedy_w.len(), bal_w.len(), "balance preserves line count");
     assert!(greedy_w.len() >= 2);
@@ -381,6 +368,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
             Some(Box::from([
                 OwnedTextRun {
                     whitespace: 0,
+                    language: Default::default(),
                     text: String::from("Bold "),
                     size: 22.0,
                     weight: 700,
@@ -391,11 +379,14 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     },
                     leading: None,
                     letter_spacing: 0.0,
+                    overflow_wrap: 0,
                     color_rgba: 0x007A_FFFF,
                     decorations: 1, // underline
+                    ..Default::default()
                 },
                 OwnedTextRun {
                     whitespace: 0,
+                    language: Default::default(),
                     text: String::from("regular"),
                     size: 14.0,
                     weight: 400,
@@ -406,8 +397,10 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     },
                     leading: None,
                     letter_spacing: 0.0,
+                    overflow_wrap: 0,
                     color_rgba: 0xFF3B_30FF,
                     decorations: 2, // line-through
+                    ..Default::default()
                 },
             ])),
         )
@@ -516,9 +509,57 @@ fn flex_item_intrinsic_size_keywords_shrink_wrap_to_content() {
     );
 }
 
+/// Room between lines comes from the host's paragraph, which measures such a text.
+#[test]
+fn the_host_measures_a_text_with_room_between_its_lines() {
+    use exact_core::style_ir::{
+        named::line_and_room, StyleOperand, StylePropId, StyleSite, StyleValue,
+    };
+    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let heights = seen.clone();
+    let mut session = exact_core::layout_seam::SessionInputs {
+        measure: Some(Rc::new(move |r| {
+            heights.borrow_mut().push(r.leading);
+            [80., 20., 15.]
+        })),
+        ..1.into()
+    }
+    .session();
+    let driver = with_typography(attach_shaper(driver_all_tier2(), shaper).unwrap()).unwrap();
+    session.set_layout_driver(Some(driver));
+    let line = |units| Some(StyleOperand::Value(StyleValue::Length(units)));
+    let (root, text) = session
+        .turn(|turn| {
+            let space = Constraints::new(120 * 64, 600 * 64);
+            let site = StyleSite::default;
+            let root = turn.layout_node("", None, LayoutKind::Container, space, site())?;
+            turn.set_style_value(root, StylePropId::LINE_HEIGHT, line(24 * 64))?;
+            let none = Constraints::default();
+            let text = turn.layout_node("One", Some(root), LayoutKind::Text, none, site())?;
+            Ok((root, text))
+        })
+        .unwrap();
+    assert!(session.glyph_lines(text).is_some() && seen.borrow().is_empty());
+    for units in [!(4 * 64), 24 * 64, !(4 * 64)] {
+        session
+            .turn(|turn| turn.set_style_value(root, StylePropId::LINE_HEIGHT, line(units)))
+            .unwrap();
+        assert_eq!(session.glyph_lines(text).is_none(), units < 0);
+    }
+    let seen = seen.borrow();
+    let gap = |height: &Option<f32>| height.map(line_and_room) == Some((None, 4.));
+    assert!(!seen.is_empty() && seen.iter().all(gap));
+}
+
+/// The host lays the texts with `hyphens: auto` out.
+const NATIVE: LabelBreaks = LabelBreaks {
+    value: 2,
+    divide: None,
+};
+
 #[test]
 fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
-    use exact_core::style_ir::{StyleOperand, StylePropId, StyleSite, StyleValue};
     for native in [false, true] {
         let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
         let calls = Rc::new(RefCell::new(Vec::new()));
@@ -533,7 +574,7 @@ fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
         }
         .session();
         let driver =
-            attach_shaper_with_label_breaks(driver_all_tier2(), shaper, native.then_some(2))
+            attach_shaper_with_label_breaks(driver_all_tier2(), shaper, native.then_some(NATIVE))
                 .unwrap();
         session.set_layout_driver(Some(with_typography(driver).unwrap()));
         let hyphens = |code| Some(StyleOperand::Value(StyleValue::Keyword(code)));
@@ -599,7 +640,6 @@ fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
 #[test]
 fn session_glyph_lines_preserves_paint_only_text_decoration() {
     use exact_core::layout_seam::Constraints;
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleSite, StyleValue};
     use exact_core::CoreSession;
 
     let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
@@ -654,7 +694,6 @@ fn session_glyph_lines_preserves_paint_only_text_decoration() {
 #[test]
 fn nested_text_children_form_multi_run_paragraph_and_roll_back() {
     use exact_core::layout_seam::Constraints;
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleSite, StyleValue};
     use exact_core::{CoreFault, CoreSession};
 
     let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
@@ -789,9 +828,13 @@ fn text_site(declarations: impl IntoIterator<Item = (StylePropId, StyleValue)>) 
 }
 
 fn label_session() -> (exact_core::CoreSession, SlotId) {
+    label_session_with(DeterministicShaper::default())
+}
+
+fn label_session_with(shaper: impl Shaper + 'static) -> (exact_core::CoreSession, SlotId) {
     let mut session = exact_core::CoreSession::new(1);
-    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
-    session.set_layout_driver(Some(driver_all_with_inline(shaper)));
+    let driver = driver_all_with_inline(Rc::new(RefCell::new(shaper)));
+    session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -900,324 +943,11 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
     assert_eq!(marker.gid, '…' as u16);
 }
 
-#[test]
-fn tier2_ellipsis_fits_the_resolved_content_box() {
-    use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
-
-    let (mut session, root) = label_session();
-    // Each glyph, including the ellipsis, advances 16 points.
-    let mut check = |text: &str, extra: &[(P, V)], expected: &str, x| {
-        let nowrap = [
-            (P::WHITE_SPACE, V::Keyword(2)),
-            (P::OVERFLOW_X, V::Keyword(1)),
-            (P::TEXT_OVERFLOW, V::Keyword(1)),
-        ];
-        let rules = nowrap.into_iter().chain(extra.iter().copied());
-        let slot = label(&mut session, root, text, rules);
-        let wire = session.glyph_lines(slot).unwrap();
-        let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
-        assert_eq!(doc.source_text, text);
-        assert_eq!(doc.lines.len(), 1);
-        let line = &doc.lines[0];
-        let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
-        let shown: String = glyphs
-            .clone()
-            .map(|g| char::from_u32(g.gid.into()).unwrap())
-            .collect();
-        assert_eq!(shown, expected, "{extra:?}");
-        assert_eq!(line.origin_x, x);
-        assert_eq!(line.used, expected.chars().count() as f32 * 16.);
-        for (i, g) in glyphs.enumerate() {
-            assert_eq!(g.x, x + i as f32 * 16.);
-        }
-    };
-    let long = "abcdefghijklmnop";
-    let left = |n| (P::PAD_LEFT, V::Length(n * 64));
-    let right = |n| (P::PAD_RIGHT, V::Length(n * 64));
-    let width = |n| (P::WIDTH, V::Length(n * 64));
-    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
-    let hebrew = "אבגדהוזחטיכלמנסעפצקרשת";
-    check(long, &[], "abcdefghi…", 0.);
-    check("Coats", &[], "Coats", 0.);
-    check("W", &[width(8)], "…", 0.);
-    check("W", &[width(0)], "W", 0.);
-    check(hebrew, &[rtl], "תשרקצפעסנ…", -187.);
-    check(hebrew, &[rtl, width(135)], "תשרקצפע…", -217.);
-    check("Coats", &[right(30)], "Coats", 0.);
-    check("W", &[width(10), right(30)], "W", 0.);
-    check("W", &[width(38), right(30)], "W…", 0.);
-    check(long, &[right(165)], long, 0.);
-    check(long, &[right(150)], "a…", 0.);
-    check("abcdefgh", &[right(37)], "abcdefgh", 0.);
-    check("abcdefghi", &[right(30)], "abcdefg…", 0.);
-    check(long, &[left(30)], "abcdefg…", 30.);
-    check(long, &[left(10), right(20)], "abcdefg…", 10.);
-    for align in [2, 6] {
-        check(
-            long,
-            &[right(30), (P::TEXT_ALIGN, V::Keyword(align))],
-            "abcdefg…",
-            0.,
-        );
-    }
-    let border = [
-        right(20),
-        (P::BORDER_STYLE_RIGHT, V::Keyword(2)),
-        (P::BORDER_WIDTH_RIGHT, V::Factor(2f32.to_bits())),
-    ];
-    check(long, &border, "abcdefg…", 0.);
-    check(hebrew, &[left(10), right(20), rtl], "…זוהדגבא", 17.);
-}
-
-#[test]
-fn unpadded_rtl_keeps_the_measured_marker_positions() {
-    // Reduce the Android line to the three spans separated by its two cuts.
-    // The last span is removed at 165 points, the last two at 135.
-    for (width, expected) in [(165., 71.984375), (135., 15.578125)] {
-        let mut line = LineRecord::default();
-        let unit = |px: f32| LayoutUnit::from_raw((px * 64.) as i32);
-        line.used = unit(241.015625);
-        line.origin.x = unit(width) - line.used;
-        let mut position = line.origin;
-        for advance in [121.59375, 26.40625, 93.015625] {
-            line.glyphs.push(LineGlyph {
-                glyph: Glyph {
-                    id: 1,
-                    advance,
-                    x_offset: 0.,
-                    y_offset: 0.,
-                    cluster: 0,
-                },
-                face: 0,
-                source: 0..0,
-                position,
-            });
-            position.x = position.x + unit(advance);
-        }
-        let marker = ClampedEllipsis {
-            face: 0,
-            gid: '…' as u16,
-            advance: 13.,
-            x_offset: 0.,
-            y_offset: 0.,
-            width,
-            inset_left: None,
-        };
-        let wire = encode_glyph_lines(&[line], 20., 0, String::new(), true, &[], Some(&marker));
-        let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
-        let last = doc.lines[0].runs.last().unwrap().glyphs.last().unwrap();
-        assert_eq!((last.gid, last.x), (marker.gid, expected));
-    }
-}
-
-#[test]
-fn tier2_multi_run_survives_display_none_clears_on_set_text_and_set_kind_and_syncs_style() {
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
-    let shaper_rc = Rc::new(RefCell::new(DeterministicShaper::default()));
-    let mut driver = driver_all_with_inline(shaper_rc);
-    let root = SlotId::initial(1);
-    let text = SlotId::initial(2);
-    let mut base = ComputedStyle::default();
-    base.font_size = 16 * 64;
-    let space = Constraints::new(120 * 64, 400 * 64);
-    let make_runs = || {
-        [("Hello ", 400), ("beautiful world", 700)].map(|(text, weight)| OwnedTextRun {
-            text: text.into(),
-            size: 16.,
-            weight,
-            ..Default::default()
-        })
-    };
-    let source = TextSource::default();
-    let flush = |d: &mut Box<dyn LayoutDriver>| -> Vec<LayoutDelta> {
-        let mut out = Vec::new();
-        d.flush_sync(&source, &mut |delta| {
-            out.push(delta);
-            Ok(())
-        })
-        .unwrap();
-        out
-    };
-
-    let commit = |d: &mut Box<dyn LayoutDriver>| {
-        while !d.commit() {}
-    };
-
-    driver.begin();
-    assert!(driver
-        .mount(root, None, LayoutKind::Container, &base, "", Some(space))
-        .unwrap());
-    assert!(driver
-        .mount(text, Some(root), LayoutKind::Text, &base, "", None)
-        .unwrap());
-    driver
-        .set_text_runs(text, Some(Box::new(make_runs())))
-        .unwrap();
-    let deltas = flush(&mut driver);
-    commit(&mut driver);
-    let shown_h = deltas
-        .iter()
-        .find(|d| d.id == text)
-        .expect("initial multi-run delta")
-        .rect
-        .height;
-    assert!(shown_h > 0, "multi-run text must have non-zero height");
-
-    let keys = |driver: &dyn LayoutDriver| {
-        let any = driver as &dyn core::any::Any;
-        let layout = any.downcast_ref::<CoreLayoutDriver>().unwrap();
-        let (job, key) = layout.solver_box(text).unwrap();
-        job.tree().children(key).to_vec()
-    };
-    let original = keys(&*driver);
-    assert_eq!(original.len(), 2);
-    let wire = driver.glyph_lines(text).unwrap();
-    driver.begin();
-    let mut edited = make_runs();
-    edited[0].text = "World ".into();
-    driver.set_text_runs(text, Some(Box::new(edited))).unwrap();
-    flush(&mut driver);
-    assert_eq!(keys(&*driver), original);
-    assert_ne!(driver.glyph_lines(text).unwrap(), wire);
-    let [first, last] = make_runs();
-    driver.set_text_runs(text, Some(Box::new([first]))).unwrap();
-    assert_eq!(keys(&*driver), original[..1]);
-    driver
-        .set_text_runs(text, Some(Box::new([last.clone(), last])))
-        .unwrap();
-    flush(&mut driver);
-    while driver.rollback().is_none() {}
-    assert_eq!(keys(&*driver), original);
-    assert_eq!(driver.glyph_lines(text).unwrap(), wire);
-
-    // 1. Toggle display: none -> display: block and confirm multi-run text returns intact.
-    let mut hidden = base.clone();
-    hidden.display = exact_core::style_ir::Display::None;
-    driver.begin();
-    driver.set_style(text, &hidden).unwrap();
-    let _ = flush(&mut driver);
-    commit(&mut driver);
-    assert!(driver.glyph_lines(text).is_none());
-
-    driver.begin();
-    driver.set_style(text, &base).unwrap();
-    let restored = flush(&mut driver);
-    commit(&mut driver);
-    let restored_h = restored
-        .iter()
-        .find(|d| d.id == text)
-        .expect("restored delta after display: none")
-        .rect
-        .height;
-    assert_eq!(
-        restored_h, shown_h,
-        "multi-run paragraph must retain its height after display: none -> block"
-    );
-    assert!(
-        driver.glyph_lines(text).is_some(),
-        "glyph_lines must return after display: none -> block"
-    );
-
-    // 2. Paragraph style update (`white-space: nowrap`) propagates to synthetic run children.
-    let wrapped_lines = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap())
-        .1
-        .len();
-    assert!(
-        wrapped_lines >= 2,
-        "expected wrapped multi-run lines at 120pt"
-    );
-    let mut style_session = exact_core::CoreSession::new(2);
-    style_session.set_layout_driver(Some(driver_all_without_inline()));
-    let nowrap_site = exact_core::style_ir::StyleSite::new(
-        StyleIr::compile(&[
-            StyleRule {
-                selector: Default::default(),
-                specificity: 0,
-                order: 0,
-                property: StylePropId::FONT_SIZE,
-                operand: StyleOperand::Value(StyleValue::Length(16 * 64)),
-            },
-            StyleRule {
-                selector: Default::default(),
-                specificity: 0,
-                order: 1,
-                property: StylePropId::WHITE_SPACE,
-                operand: StyleOperand::Value(StyleValue::Keyword(2)),
-            },
-        ])
-        .unwrap(),
-    );
-    let nowrap_slot = style_session
-        .turn(|t| {
-            let r = t.layout_node(
-                "",
-                None,
-                LayoutKind::Container,
-                space,
-                exact_core::style_ir::StyleSite::default(),
-            )?;
-            t.layout_node(
-                "",
-                Some(r),
-                LayoutKind::Text,
-                Constraints::default(),
-                nowrap_site,
-            )
-        })
-        .unwrap();
-    let nowrap = style_session.computed_style(nowrap_slot).unwrap().clone();
-    driver.begin();
-    driver.set_style(text, &nowrap).unwrap();
-    let _ = flush(&mut driver);
-    commit(&mut driver);
-    let nowrap_lines = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap())
-        .1
-        .len();
-    assert_eq!(
-        nowrap_lines, 1,
-        "paragraph white-space: nowrap must propagate to synthetic inline run children"
-    );
-
-    // 3. `set_text` removes old synthetic run children instead of leaving them orphaned.
-    driver.begin();
-    assert!(driver.set_text(text, "Hi").unwrap());
-    let plain = flush(&mut driver);
-    commit(&mut driver);
-    let plain_doc = exact_scene::exgl::decode_base64(&driver.glyph_lines(text).unwrap()).unwrap();
-    assert_eq!(plain_doc.lines.len(), 1);
-    let plain_glyphs: usize = plain_doc.lines[0].runs.iter().map(|r| r.glyphs.len()).sum();
-    assert_eq!(
-        plain_glyphs, 2,
-        "set_text must tear down old run_children so only 'Hi' shapes ({plain:?})"
-    );
-
-    // 4. `set_kind(Container)` tears down synthetic run children cleanly.
-    driver.begin();
-    driver
-        .set_text_runs(text, Some(Box::new(make_runs())))
-        .unwrap();
-    let _ = flush(&mut driver);
-    commit(&mut driver);
-    driver.begin();
-    driver.set_kind(text, LayoutKind::Container).unwrap();
-    let container_deltas = flush(&mut driver);
-    commit(&mut driver);
-    assert!(driver.glyph_lines(text).is_none());
-    let container_h = container_deltas
-        .iter()
-        .find(|d| d.id == text)
-        .expect("container delta")
-        .rect
-        .height;
-    assert_eq!(
-        container_h, 0,
-        "changing multi-run text to empty Container must drop synthetic run_children"
-    );
-}
+#[path = "tier2_runs_tests.rs"]
+mod tier2_runs;
 
 #[test]
 fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
     let mut driver = driver_all_without_inline();
     let root = SlotId {
         slot: 1,
@@ -1359,18 +1089,20 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     // `LengthValue::Percent` (unit fraction 0..1 from `MathOp::Percent`) on dialog & popover.
     let mut dlg_box = BoxStyle::default();
     dlg_box.box_sizing = BoxSizing::ContentBox;
-    dlg_box.size[1] = LengthValue::Auto;
     dlg_box.padding[0] = LengthValue::Percent(0.25);
     dlg_box.padding[2] = LengthValue::Percent(0.25);
     dlg_box.max_size[1] = LengthValue::Percent(0.5);
-    CoreLayoutDriver::fit_top_layer(&mut dlg_box, LayoutKind::Dialog, space);
+    let solvers = SolverRegistry::new(exact_layout_block::block_factory);
+    let fit = CoreLayoutDriver::new(solvers);
+    fit.fit_top_layer(&mut dlg_box, LayoutKind::Dialog, space)
+        .unwrap();
     // padding_v = 0.25*300*2 = 150, limit = 400 - 150 = 250, min(0.5*400=200, 250) = 200.
     assert_eq!(dlg_box.max_size[1], LengthValue::Px(200.0));
 
     let mut pop_box = BoxStyle::default();
-    pop_box.size = [LengthValue::Auto, LengthValue::Auto];
     pop_box.max_size = [LengthValue::Percent(0.4), LengthValue::Percent(0.5)];
-    CoreLayoutDriver::fit_top_layer(&mut pop_box, LayoutKind::Popover, space);
+    fit.fit_top_layer(&mut pop_box, LayoutKind::Popover, space)
+        .unwrap();
     assert_eq!(pop_box.max_size[0], LengthValue::Px(120.0));
     assert_eq!(pop_box.max_size[1], LengthValue::Px(200.0));
 
@@ -1493,4 +1225,127 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
         (cell_abs_x - 102.0).abs() <= 4.0,
         "table padding-left 33.333% + 2pt border-spacing of 300pt must be ~102pt, got row_x={row_x}, cell_x={cell_x}"
     );
+}
+
+#[path = "inline_ellipsis_tests.rs"]
+mod ellipsis;
+#[path = "inline_environment_tests.rs"]
+mod environment;
+#[path = "inline_every_text_tests.rs"]
+mod every_text;
+#[path = "inline_fragments_tests.rs"]
+mod fragments;
+#[path = "inline_language_tests.rs"]
+mod language;
+#[path = "inline_runs_tests.rs"]
+mod runs;
+
+/// A bold face half as tall gives its label half the height: the strut that the driver asks for
+/// is the bold one too.
+#[test]
+fn a_label_is_as_tall_as_the_face_of_its_weight() {
+    struct Weighed(DeterministicShaper);
+    impl Shaper for Weighed {
+        fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+            self.0.shape(req)
+        }
+        fn metrics(&mut self, font: FontId) -> FontMetrics {
+            let em = if font.0 == 9 { 8. } else { 16. };
+            DeterministicShaper { em }.metrics(font)
+        }
+        fn primary(&mut self, style: &FontStyle) -> FontId {
+            let bold = style.weight == 700;
+            FontId(if bold { 9 } else { 0 }).at_size(style.size)
+        }
+        fn fallback(
+            &mut self,
+            text: &str,
+            style: &FontStyle,
+            _: Lang,
+        ) -> Vec<(Range<usize>, FontId)> {
+            vec![(0..text.len(), self.primary(style))]
+        }
+        fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+            None
+        }
+        fn capabilities(&self) -> ShaperCapabilities {
+            self.0.capabilities()
+        }
+    }
+    let (mut session, root) = label_session_with(Weighed(DeterministicShaper::default()));
+    let heights = [400, 700].map(|weight| {
+        let rules = [(StylePropId::WEIGHT, StyleValue::Keyword(weight))];
+        let id = label(&mut session, root, "One", rules);
+        let reader = session.reader();
+        let mut nodes = (0..).map_while(|at| reader.node_at(at));
+        nodes
+            .find(|n| n.id == id)
+            .unwrap()
+            .layout
+            .unwrap()
+            .rect
+            .height
+    });
+    assert_eq!(heights.map(|units| units / 64), [16, 8]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mounted_scroll_keeps_gutters_across_kind_changes() {
+    let mut driver = driver_all_with_inline(Rc::new(RefCell::new(DeterministicShaper::default())));
+    let id = SlotId {
+        slot: 1,
+        generation: 1,
+    };
+    driver.begin();
+    let mut style = ComputedStyle::default();
+    style.overflow = [3, 3];
+    assert!(driver
+        .mount(
+            id,
+            None,
+            LayoutKind::Scroll,
+            &style,
+            "",
+            Some(Constraints {
+                width: 420 * 64,
+                height: 200 * 64
+            })
+        )
+        .unwrap());
+    driver.set_scroll_gutters(id, [34, 0]).unwrap();
+    driver.set_kind(id, LayoutKind::Container).unwrap();
+    assert_eq!(driver.scroll_gutters(id), [34, 0]);
+}
+
+#[test]
+fn grouped_section_fonts_keep_the_host_paragraph_with_an_inline_shaper() {
+    use exact_core::style_ir::TITLE_FAMILY;
+    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(NATIVE)).unwrap();
+    let driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<CoreLayoutDriver>()
+        .unwrap();
+    for family in [
+        0,
+        8,
+        TITLE_FAMILY - 3,
+        TITLE_FAMILY - 2,
+        TITLE_FAMILY - 1,
+        TITLE_FAMILY,
+    ] {
+        let mut style = ComputedStyle::default();
+        style.text.face.family = family;
+        let section = matches!(family, 65533 | 65534);
+        assert_eq!(
+            driver.uses_measured_leaf(LayoutKind::Text, &style),
+            section,
+            "{family}"
+        );
+        if section {
+            style.text.alignment = 4;
+            assert!(driver.is_tier2_text(LayoutKind::Text, &style), "justify");
+            assert_eq!(face_font_id(style.text.face, 17.), FontId(0).at_size(17.));
+        }
+    }
 }

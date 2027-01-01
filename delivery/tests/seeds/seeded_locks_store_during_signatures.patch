@@ -1,9 +1,9 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -316,7 +316,11 @@
+@@ -393,7 +393,11 @@
              roots = &roots[skip.map_or(0, |end| end + 1)..];
          }
-
+ 
 -        let root = match verify(&trust, roots) {
 +        let root = {
 +            let _signature_lock = self.transaction()?;

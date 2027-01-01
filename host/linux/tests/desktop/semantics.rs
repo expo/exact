@@ -69,22 +69,84 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
-fn mount(c: &Control) -> Native {
+#[test]
+fn a_description_pair_in_a_grouped_list_is_one_stop() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Meaning"
+          dd:
+            text "Cat"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (360, 380)).unwrap();
+    let controls = replies(host, [Action::End]).remove(0).controls;
+    let shown = controls.iter().filter(|c| !c.hidden && !c.name.is_empty());
+    let read: Vec<_> = shown
+        .map(|c| (native::structure(c.role), c.name.as_str()))
+        .collect();
+    assert_eq!(read, [(Some(Ar::Group), "Meaning, Cat")]);
+    for text in ["Meaning", "Cat"] {
+        assert!(
+            controls.iter().any(|c| c.title == text && c.hidden),
+            "{text}"
+        );
+    }
+}
+
+pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }
 
 fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
-    let mut native = Native::create(
+    let mut native = Native::bind(
         c,
         mpsc::channel().0,
         Rc::default(),
         cache,
+        None,
         #[cfg(feature = "providers")]
         &Default::default(),
     )
     .unwrap();
     native.apply(c, 0, &mut Default::default());
     native
+}
+
+/// Gives the shown `window` the keyboard focus and waits for a frame with it. Wayland can map a
+/// window before it gives it the focus. An X display without a window manager gives a new window
+/// none once a test has moved the focus.
+pub(in crate::desktop) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    composition::wait_for_editor_frame(window);
+    let mut focus = None::<std::process::Child>;
+    if !window.is_active() && WidgetExt::display(window).backend().is_x11() {
+        let title = format!("Focus-{}-{:p}", std::process::id(), window.as_ptr());
+        window.set_title(Some(&title));
+        let search = ["search", "--sync", "--onlyvisible", "--name", &title];
+        let mut xdotool = std::process::Command::new("xdotool");
+        focus = Some(xdotool.args(search).arg("windowfocus").spawn().unwrap());
+    }
+    loop {
+        let ended = focus.as_mut().map(|x| x.try_wait().unwrap());
+        if let Some(Some(status)) = ended {
+            assert!(status.success(), "xdotool: {status}");
+        }
+        if ended != Some(None) && window.is_active() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            // It waits forever for a window that does not show.
+            focus.map(|mut x| x.kill());
+            panic!("window did not activate");
+        }
+        composition::wait_for_editor_frame(window);
+    }
 }
 
 #[gtk4::test]
@@ -112,6 +174,27 @@ fn seeded_desktop_roles_keep_native_control_semantics() {
         if c.kind == Kind::Box {
             assert!(!widget.is_focusable());
         }
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_takes_the_size_the_engine_measured() {
+    use gtk4::Orientation::{Horizontal, Vertical};
+    let mut controls = directory();
+    let home = controls.iter_mut().find(|c| c.name == "Home").unwrap();
+    let (wide, tall) = (home.rect.w, home.rect.h);
+    let mut native = mount(home);
+    let label = native.widget.clone().downcast::<gtk4::Label>().unwrap();
+    for (w, h) in [(wide, tall), (wide / 2, tall + 20), (wide + 30, tall / 2)] {
+        (home.rect.w, home.rect.h, home.span) = (w, h, w as f32);
+        native.apply(home, 0, &mut Default::default());
+        assert_eq!(label.measure(Horizontal, -1).1, w);
+        assert_eq!(label.measure(Vertical, w).1, h);
+        label.allocate(w, h, -1, None);
+        assert_eq!(label.layout().width(), w * pango::SCALE);
+        let spare = h - label.layout().pixel_size().1;
+        assert_eq!(label.layout_offsets().1, (spare / 2).max(0), "{h}");
     }
 }
 
@@ -164,6 +247,50 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_scroll_content_follows_the_document_allocation() {
+    let (tx, _) = mpsc::channel();
+    let target = Target {
+        visit: 1,
+        node: 2,
+        generation: 1,
+    };
+    let port = scroll::Scroll::new(target, tx);
+    let document = port.content.parent().unwrap();
+    let row = Button::new();
+    row.set_size_request(510, 41);
+    port.content.put(&row, 0., 590.);
+    let window = gtk4::Window::builder().child(&port.window).build();
+    window.present();
+    for (width, height) in [(320, 600), (640, 960), (299, 620)] {
+        port.apply(&Port {
+            extent: (width, height),
+            hide_bars: true,
+            leftward: false,
+            joins_press: false,
+            pictured: false,
+            across: false,
+            quiet: None,
+            rows: None,
+            program: None,
+            end: Default::default(),
+            snap: Default::default(),
+        });
+        document.allocate(width, height, -1, None);
+        assert_eq!(
+            (port.content.width(), port.content.height()),
+            (width, height)
+        );
+        let bounds = row.compute_bounds(&document).unwrap();
+        assert_eq!((bounds.x(), bounds.y()), (0., 590.));
+        assert_eq!((bounds.width(), bounds.height()), (510., 41.));
+        let hit = document.pick(40., 597., gtk4::PickFlags::DEFAULT);
+        assert_eq!(hit.as_ref(), Some(row.upcast_ref::<Widget>()));
+    }
+    window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() {
     let owner = directory()[0].target;
     let (tx, _) = mpsc::channel();
@@ -171,10 +298,14 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
     scroll.apply(&Port {
         extent: (320, 640),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
+        pictured: false,
+        across: false,
         quiet: None,
         program: None,
         rows: None,
+        end: Default::default(),
         snap: Default::default(),
     });
     let reserve = Button::with_label("Reserve");
@@ -206,15 +337,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         .build();
     let _editors = native::Editors::watch(&window, tx);
     window.present();
-    // Wayland can map the window before granting keyboard focus.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
-        composition::wait_for_editor_frame(&window);
-    }
+    wait_for_focus(&window);
     let axis = scroll.window.vadjustment();
     let settle = || {
         while glib::MainContext::default().iteration(false) {}
@@ -269,6 +392,110 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
 }
 
 #[test]
+fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
+    links_dispatch(());
+    #[cfg(feature = "reader")]
+    links_dispatch(reader::Documents::default());
+}
+
+#[cfg(feature = "web-links")]
+#[test]
+fn seeded_an_action_opens_the_browser_even_as_it_closes_the_window() {
+    let plan = contract::compile(
+        r#"component App:
+  action help:
+    openURL("https://help.example/")
+    close()
+  view:
+    column:
+      button "Help" press=help testId="help"
+"#,
+    )
+    .unwrap();
+    let links = api::window_links(&plan);
+    let host = Host::boot_product(plan, "/", (), (), (320, 180), links).unwrap();
+    let press = Action::Press(target(&host, "help"));
+    let (send, opened) = mpsc::channel();
+    let actions = [Action::Presented(1), press, Action::End];
+    let frames = worker_frames(Options::default(), actions, |mut channels| {
+        channels.open_web = Box::new(move |url| send.send(url).unwrap());
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            HashMap::new(),
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    })
+    .unwrap();
+    assert!(frames.iter().any(|frame| frame.closes));
+    let opened: Vec<_> = opened.try_iter().collect();
+    assert_eq!(opened, ["https://help.example/"]);
+}
+
+fn links_dispatch(pages: impl crate::Http + 'static) {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  blocked "/blocked"
+component Reader:
+  state chosen = false
+  action choose():
+    chosen = true
+  view:
+    column:
+      text `at ${top(nav).name} ${top(nav).id}`
+      link testId="choose" href="https://example.invalid/blocked" press=choose():
+        text "Choose"
+      link testId="read" target="_blank" href=(chosen ? "https://example.invalid/current?p=1#top" : "https://example.invalid/old"):
+        text "Read"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), pages, (320, 180)).unwrap();
+    let choose = target(&host, "choose");
+    let read = target(&host, "read");
+    let (send, opened) = mpsc::channel();
+    let actions = [
+        Action::Presented(1),
+        Action::Press(Target { visit: 0, ..read }),
+        Action::Press(choose),
+        Action::Presented(2),
+        Action::Press(read),
+        Action::End,
+    ];
+    let frames = worker_frames(Options::default(), actions, |mut channels| {
+        channels.open_web = Box::new(move |url| send.send(url).unwrap());
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            HashMap::new(),
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        opened.try_iter().collect::<Vec<_>>(),
+        ["https://example.invalid/current?p=1#top"]
+    );
+    let route = |frame: &Frame| {
+        let mut texts = frame.controls.iter().map(|c| c.title.clone());
+        texts.find(|text| text.starts_with("at home "))
+    };
+    let first = route(&frames[0]);
+    assert!(first.is_some() && frames.iter().all(|frame| route(frame) == first));
+}
+
+#[test]
 fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     let plan = contract::compile("component App:\n  view:\n    text \"Welcome\"\n").unwrap();
     let (opened, calls) = mpsc::channel();
@@ -279,8 +506,10 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
-        description: "Sans 11".into(),
+        theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
     let result = worker_frames(Options::default(), [Action::End], |channels| {
         start(font, channels)
@@ -300,8 +529,10 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
             start(
                 text::Font {
                     row: 22.,
+                    edges: 0.,
+                    slider: 0.,
                     round: true,
-                    description: "Sans 11".into(),
+                    theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
                 channels,
             )
@@ -569,10 +800,16 @@ fn seeded_list_item_joins_with_its_pressable() {
     ordinary(child, &old);
     child.meta.has_gesture = false;
     child.meta.popover = Some(Box::new(exact_core_engine::terminal_menus::Popover {
+        panel: None,
+        system_menu: false,
+        anchored: false,
         site: 1,
         target: None,
         hide: false,
-        right: false,
+        show: false,
+        hint: false,
+        area: Default::default(),
+        anchor: None,
     }));
     ordinary(child, &old);
     child.meta.popover = None;
@@ -906,11 +1143,12 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
         c.kind = kind;
         c.group = group;
         c.role = role;
-        let mut control = Native::create(
+        let mut control = Native::bind(
             c,
             tx.clone(),
             Rc::new(Cell::new(0)),
             &mounts,
+            None,
             #[cfg(feature = "providers")]
             &views::Registry::default(),
         )
@@ -950,6 +1188,140 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
+pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
+    let root = gtk4::Overlay::new();
+    let window = Window::builder().child(&root).build();
+    let fixed = Fixed::new();
+    root.set_child(Some(&fixed));
+    WindowState {
+        #[cfg(feature = "uniform")]
+        stages: uniform::Stages::new(
+            uniform::Stage::new("test", &gtk4::ScrolledWindow::new()),
+            None,
+        ),
+        #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+        projected: canvas::Display::new(unbounded().0, false),
+        #[cfg(feature = "transfers")]
+        transfers: drag::Controller::new(&root, input.clone(), Default::default()),
+        #[cfg(feature = "commands")]
+        commands: None,
+        #[cfg(feature = "commands")]
+        workspace: None,
+        #[cfg(feature = "commands")]
+        unshown: Default::default(),
+        #[cfg(feature = "tray")]
+        tray: None,
+        gesture: None,
+        groups: crate::desktop::groups::Keys::attach(&window, &root),
+        motion: None,
+        reorder: None,
+        receipt: Rc::default(),
+        name: String::new(),
+        url: String::new(),
+        ground: glib::Object::new(),
+        #[cfg(feature = "world-trial")]
+        game_output: None,
+        fixed,
+        pins: Default::default(),
+        layers: layers::Display::new(
+            &root,
+            &window,
+            input.clone(),
+            Default::default(),
+            Rc::default(),
+        ),
+        editors: Rc::default(),
+        body: gtk4::ScrolledWindow::new(),
+        #[cfg(feature = "custom-sidebar")]
+        sidebar: None,
+        card: Rc::new(native::DialogSlot::new(&root)),
+        page_ink: Default::default(),
+        card_background: Default::default(),
+        veil: Default::default(),
+        mounts: Default::default(),
+        return_to: None,
+        back: None,
+        visit: Rc::default(),
+        serial: Rc::default(),
+        widgets: HashMap::new(),
+        spare: None,
+        parked: Default::default(),
+        details: Default::default(),
+        actions: Default::default(),
+        active: Default::default(),
+        sources: Default::default(),
+        #[cfg(feature = "providers")]
+        views: Default::default(),
+        window,
+        input,
+    }
+}
+
+pub(super) fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+    use gtk4::ffi;
+    // GTK's variadic label check takes a C string and returns an owned mismatch.
+    unsafe {
+        let mismatch: Option<glib::GString> =
+            glib::translate::from_glib_full(ffi::gtk_test_accessible_check_property(
+                widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+                ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                expected.as_ptr(),
+            ));
+        mismatch.is_none()
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_button_joins_the_parent_with_its_size_and_state() {
+    for (x, y) in [(0, 0), (-7, 43)] {
+        let (host, target) = counter();
+        let mut frames = replies(
+            host,
+            [Action::Presented(1), Action::Press(target), Action::End],
+        )
+        .into_iter();
+        let mut frame = frames.next().unwrap();
+        frame.controls.retain(|c| c.target == target);
+        let c = &mut frame.controls[0];
+        c.rect.x = x;
+        c.rect.y = y;
+        c.enabled = false;
+        let rect = c.rect;
+        let (tx, rx) = mpsc::channel();
+        let mut state = button_window(tx);
+        let first = Rc::new(Cell::new(None));
+        let observed = first.clone();
+        let children = state.fixed.observe_children();
+        children.connect_items_changed(move |list, at, _, added| {
+            if added != 0 && observed.get().is_none() {
+                let child = list.item(at).and_downcast::<Widget>().unwrap();
+                observed.set(Some((
+                    child.width_request(),
+                    child.height_request(),
+                    child.is_sensitive(),
+                    label_matches(&child, c"Advance"),
+                )));
+            }
+        });
+        state.present(frame).unwrap();
+        assert_eq!(first.get(), Some((rect.w, rect.h, false, true)));
+        let button = state.widgets[&target].widget.clone();
+        let pos = state
+            .fixed
+            .child_transform(&button)
+            .map(|t| t.to_translate())
+            .unwrap_or_default();
+        assert_eq!(pos, (x as f32, y as f32));
+        state.present(frames.next().unwrap()).unwrap();
+        assert_eq!(state.widgets[&target].widget, button);
+        assert!(button.is_sensitive());
+        button.downcast_ref::<Button>().unwrap().emit_clicked();
+        assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+        state.window.destroy();
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_pressable_click_keeps_its_generation() {
@@ -966,11 +1338,12 @@ fn seeded_pressable_click_keeps_its_generation() {
     let (tx, rx) = mpsc::channel();
     let mounts = native::Mounts::default();
     let bind = |c: &Control| {
-        let mut native = Native::create(
+        let mut native = Native::bind(
             c,
             tx.clone(),
             Rc::default(),
             &mounts,
+            None,
             #[cfg(feature = "providers")]
             &Default::default(),
         )
@@ -1008,6 +1381,10 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         text("Café", color="#006400", font-size=16)
       button(appearance="none", display="flex", press=pick, width=240, height=40):
         text("Cafés", color="#006400", font-size=16)
+      button(appearance="none", display="flex", press=pick, width=240, height=40):
+        text("Sale", text-decoration="underline #00ff00")
+      button(appearance="none", display="flex", press=pick, width=240, height=40):
+        text("Sale", text-decoration="underline #ff0000")
 "##,
     )
     .unwrap();
@@ -1015,11 +1392,12 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
     let controls = replies(host, [Action::End]).remove(0).controls;
     let mut sources = raster::Sources::default();
     let bind = |c: &Control, sources: &mut raster::Sources| {
-        let mut button = Native::create(
+        let mut button = Native::bind(
             c,
             mpsc::channel().0,
             Rc::default(),
             &Default::default(),
+            None,
             #[cfg(feature = "providers")]
             &Default::default(),
         )
@@ -1027,22 +1405,78 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         button.apply(c, 0, sources);
         let attrs = button.caption_attributes();
         assert_eq!(attrs, text::attrs(c));
-        attrs
+        (attrs, button)
     };
     let rows: Vec<_> = controls
         .iter()
         .filter(|c| c.kind == Kind::Pressable)
         .collect();
-    let attrs: Vec<_> = rows.iter().map(|c| bind(c, &mut sources)).collect();
-    assert_eq!(attrs.len(), 4);
+    let mut attrs: Vec<_> = rows.iter().map(|c| bind(c, &mut sources).0).collect();
+    assert_eq!(attrs.len(), 6);
+    // Only the colour of its line changes.
+    let [green, red] = [rows[4], rows[5]];
+    assert!(green.title == red.title && green.runs == red.runs);
+    let (_, mut button) = bind(green, &mut sources);
+    button.apply(red, 0, &mut sources);
+    assert_eq!(button.caption_attributes(), attrs[5]);
+    assert_ne!(attrs[4], attrs[5]);
+    attrs.truncate(4);
     assert_eq!(attrs[0].as_ptr(), attrs[1].as_ptr(), "rebuilt the same run");
     assert_ne!(attrs[1], attrs[2]);
     assert_ne!(attrs[2], attrs[3]);
     assert_ne!(
         attrs[3].as_ptr(),
-        bind(rows[3], &mut Default::default()).as_ptr()
+        bind(rows[3], &mut Default::default()).0.as_ptr()
     );
     for (attrs, row) in attrs.iter().zip(rows) {
         assert_eq!(*attrs, text::attrs(row));
     }
+}
+
+#[test]
+fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0 persist
+  action add:
+    n = n + 1
+  view:
+    button press=add testId="go":
+      text `Count ${n}`
+"#,
+    )
+    .unwrap();
+    let host: Host =
+        Host::boot_product(plan.clone(), "/", (), (), (240, 120), api::desktop_links()).unwrap();
+    let go = target(&host, "go");
+    let data = tempfile::tempdir().unwrap();
+    let options = Options {
+        settings: settings::open(&plan, || Ok(data.path().into())),
+        ..Default::default()
+    };
+    assert_eq!(
+        options.failure_title(),
+        "Unable to display this application"
+    );
+    let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+        Ok((api::Images::default(), (), ()))
+    });
+    let actions = [
+        Action::Size(240, 120),
+        Action::Presented(1),
+        Action::Press(go),
+        Action::Press(go),
+        Action::End,
+        Action::Press(go),
+    ];
+    let font = text::Font {
+        row: 22.,
+        edges: 0.,
+        slider: 0.,
+        round: true,
+        theme: None,
+    };
+    worker_frames(options, actions, |channels| start(font, channels)).unwrap();
+    let file = data.path().join("settings/n.json");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "2");
 }

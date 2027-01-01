@@ -4,12 +4,16 @@
 //! 1115.000 D12.5), and a bar with only one tab. A control with no name is
 //! refused (`names.rs`).
 
-use super::{computed, has, literal};
+use super::{calls::Calls, computed, has, literal};
+use crate::repeats::{Known, Once, Repeats};
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Node, Span, VisitSpans};
-use std::collections::BTreeSet;
+use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
+use std::collections::{BTreeMap, BTreeSet};
 
-fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], Span)) {
+fn elements<'a>(nodes: &'a [Node], once: &mut Once, visit: &mut impl FnMut(&'a [Attr], Span)) {
+    if !once.first(nodes, || ()) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -19,12 +23,12 @@ fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], Span)) {
                 ..
             } => {
                 visit(attrs, *span);
-                elements(children, visit);
+                elements(children, once, visit);
             }
             Node::Use { .. } | Node::Children { .. } => {}
             other => {
                 for list in other.child_lists() {
-                    elements(list, visit);
+                    elements(list, once, visit);
                 }
             }
         }
@@ -41,12 +45,12 @@ pub(super) struct Controlled<'a> {
     exprs: Vec<(Span, Expr)>,
 }
 
-pub(super) fn controlled<'a>(checked: &'a contract_types::Checked<'_>) -> Controlled<'a> {
+pub(super) fn controlled<'a>(view: &'a [Node], repeats: &Repeats) -> Controlled<'a> {
     let mut out = Controlled {
         ids: BTreeSet::new(),
         exprs: Vec::new(),
     };
-    elements(&checked.expanded.root.view, &mut |attrs, span| {
+    elements(view, &mut Once::new(repeats), &mut |attrs, span| {
         let Some(value) = attrs.iter().rev().find(|a| a.name == "aria-controls") else {
             return;
         };
@@ -87,45 +91,98 @@ fn unplaced(value: &Expr) -> Expr {
     value
 }
 
-/// The role that applies to a written `role` (WAI-ARIA 1.3 §5.4: the first
-/// token that names a role, matched ASCII case-insensitively, as the web
-/// host's `role_is` reads one), in ARIA's own spelling.
-pub(super) fn applied(written: &str) -> Option<&'static str> {
-    written.split_ascii_whitespace().find_map(|token| {
-        exact_kernel_style::ARIA_ROLES
-            .iter()
-            .find(|role| role.eq_ignore_ascii_case(token))
-            .copied()
-    })
-}
-
-/// Whether `nodes` hold a `key` or `keycapture` handler, through `if`, `for`
-/// and `match`. The check runs on the expanded root, where a use and a slot's
-/// fill are already inlined; one met unexpanded is given the benefit of the
-/// doubt, as what it holds may handle the keys.
+/// Whether `nodes` hold a `keydown` or `keycapture` handler that can move the focus in the group
+/// around them, through `if`, `for` and `match`. A text field handles its own editing keys, unless
+/// `aria-activedescendant` says that the focus stays in it while it moves through the group. The
+/// check runs on the expanded root, where a use and a slot's fill are already inlined; one met
+/// unexpanded is given the benefit of the doubt, as what it holds may handle the keys.
 fn keyed(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
-            attrs, children, ..
-        } => has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children),
+            tag,
+            attrs,
+            children,
+            ..
+        } => {
+            let field = matches!(
+                super::names::kind(tag, attrs),
+                Some(("text field" | "textbox" | "searchbox", _))
+            );
+            (!field || has(attrs, "aria-activedescendant"))
+                && (has(attrs, "keydown") || has(attrs, "keycapture"))
+                || keyed(children)
+        }
         Node::Use { .. } | Node::Children { .. } => true,
         other => other.child_lists().any(keyed),
     })
 }
 
-/// Composite widget roles whose keyboard behavior an author must supply
-/// (LLP 1166.000 D5). The generated table removes roles with built-in keys:
-/// the kernel matches its rows to the written role exactly, as the web host's
-/// `[role="tablist"]` selectors do, so `role="Tablist"` or a fallback list
-/// gets no keys and is warned of. A group another element names is a field's
-/// popup, whose keys the field handles: its literal `id` is among the ids an
-/// `aria-controls` can evaluate to, or its computed `id` is written as some
-/// `aria-controls` is.
+/// Whether the app leaves the keys of a composite widget to Exact (LLP 1166.000 D5).
+/// A group another element names is a field's popup, whose keys the field handles: its
+/// literal `id` is among the ids an `aria-controls` can evaluate to, or its computed `id`
+/// is written as some `aria-controls` is.
+fn unkeyed(attrs: &[Attr], children: &[Node], span: Span, controlled: &Controlled<'_>) -> bool {
+    let named = attrs
+        .iter()
+        .rev()
+        .find(|a| a.name == "id")
+        .is_some_and(|id| match &id.value {
+            Expr::Str(id, _) => (controlled.ids.iter()).any(|(site, to)| *site != span && to == id),
+            id => {
+                let id = unplaced(id);
+                (controlled.exprs.iter()).any(|(site, written)| *site != span && *written == id)
+            }
+        });
+    !(named || has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children))
+}
+
+/// Which elements the keys of a group can focus.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    Any,
+    /// A button, or an element with `press`.
+    Press,
+    /// As `Press`, without a text: a text with `press` is no control on Linux.
+    PressBox,
+}
+
+/// Whether an element under `nodes` has, or may have, the role `member`. A table row counts as a
+/// row, and so does a fallback list that starts with it. The other roles match as written.
+fn may_hold(nodes: &[Node], member: &str, takes: Takes) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } => {
+            let matches = tag == "tr" && member == "row"
+                || computed(attrs, "role")
+                || literal(attrs, "role").is_some_and(|role| {
+                    role == member || member == "row" && crate::roles::applied(role) == Some("row")
+                });
+            let focuses = takes == Takes::Any
+                || tag == "button"
+                || has(attrs, "press") && !(takes == Takes::PressBox && tag == "text");
+            matches && focuses || may_hold(children, member, takes)
+        }
+        Node::Use { .. } | Node::Children { .. } => true,
+        other => other
+            .child_lists()
+            .any(|nodes| may_hold(nodes, member, takes)),
+    })
+}
+
+/// Composite widget roles whose keyboard behavior an author must supply. The generated
+/// table removes roles with built-in keys: the kernel matches its rows to the written role
+/// exactly, as the web host's `[role="tablist"]` selectors do, so `role="Tablist"` or a
+/// fallback list gets no keys and is warned of.
 pub(super) fn keys(
     attrs: &[Attr],
     children: &[Node],
     span: Span,
     controlled: &Controlled<'_>,
+    host: Option<&str>,
 ) -> Option<LowerError> {
     const COMPOSITES: &[&str] = &[
         "radiogroup",
@@ -139,76 +196,75 @@ pub(super) fn keys(
         "menubar",
     ];
     let written = literal(attrs, "role")?;
-    let role = applied(written)?;
-    let named = |id: &str| {
-        controlled
-            .ids
+    let role = crate::roles::applied(written)?;
+    let has_keys = |role: &str| {
+        exact_kernel_style::ROLE_KEYS
             .iter()
-            .any(|(site, target)| *site != span && *target == id)
+            .any(|row| row.role == role)
     };
-    let same = |id: &Attr| {
-        let id = unplaced(&id.value);
-        controlled
-            .exprs
-            .iter()
-            .any(|(site, written)| *site != span && *written == id)
+    let choice = matches!(written, "listbox" | "tree");
+    let virtualized =
+        (attrs.iter()).any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
+    let on_web = choice
+        && host == Some("web")
+        && (written == "listbox" || !virtualized)
+        && !has(attrs, "aria-activedescendant");
+    let member = if written == "tree" {
+        "treeitem"
+    } else {
+        "option"
     };
-    let supplied = exact_kernel_style::ROLE_KEYS
-        .iter()
-        .any(|row| row.role == written);
+    let on_native = choice
+        && matches!(
+            host,
+            Some("macos" | "ios" | "linux" | "windows" | "android")
+        )
+        && !virtualized
+        && !has(attrs, "aria-activedescendant");
+    let takes = match host {
+        Some("linux") => Takes::PressBox,
+        _ if on_native => Takes::Press,
+        _ => Takes::Any,
+    };
+    if (on_web || on_native) && may_hold(children, member, takes) {
+        return None;
+    }
+    let supplied = has_keys(written);
     if !COMPOSITES.contains(&role)
-        || supplied
+        || supplied && (role != "grid" || may_hold(children, "row", Takes::Any))
         || role == "toolbar" && has(attrs, "toolbarPlacement")
-        || literal(attrs, "id").is_some_and(named)
-        || attrs
-            .iter()
-            .rev()
-            .find(|a| a.name == "id")
-            .is_some_and(|id| !matches!(id.value, Expr::Str(..)) && same(id))
-        || has(attrs, "keydown")
-        || has(attrs, "keycapture")
-        || keyed(children)
+        || !unkeyed(attrs, children, span, controlled)
     {
         return None;
     }
-    let exactly = if exact_kernel_style::ROLE_KEYS
-        .iter()
-        .any(|row| row.role == role)
-    {
+    let message = if supplied {
+        r#"this `role="grid"` holds no `role="row"`, so the arrows do nothing. Put each line of cells in a `row role="row"`, and give a cell the role `gridcell`, `columnheader` or `rowheader`"#.into()
+    } else if on_native {
         format!(
-            "; or write `role=\"{role}\"`, in lower case and alone, for the keys Exact supplies"
+            "This `role=\"{written}\"` has no focusable `{member}` on {}. Make each item a button with that role, or give a box the role and a `press` action.",
+            host.unwrap()
+        )
+    } else if on_web {
+        format!(
+            "this `role=\"{written}\"` holds no `role=\"{member}\"`, so the arrows do nothing. Give each item the role `{member}`"
         )
     } else {
-        String::new()
+        let where_on = host
+            .filter(|_| choice)
+            .map_or(String::new(), |h| format!(" on {h}"));
+        let exactly = if has_keys(role) {
+            format!("; or write `role=\"{role}\"`, in lower case and alone, for the keys Exact supplies")
+        } else {
+            ".".into()
+        };
+        format!(
+            "Exact supplies no keys for `role=\"{written}\"`{where_on}: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action{exactly}"
+        )
     };
     Some(LowerError {
         id: "lower-role-keys",
-        message: format!(
-            "Exact supplies no keys for `role=\"{written}\"`: each member is its own Tab stop and the arrows do nothing. Write the keys in a `keydown` action on the group or its members{exactly}"
-        ),
+        message,
         span,
-    })
-}
-
-/// What a `tag` element says of itself as a button: holding another.
-pub(super) fn button(tag: &str, children: &[Node]) -> Option<LowerError> {
-    (tag == "button").then(|| nested_button(children)).flatten()
-}
-
-/// The first `button` among `nodes` or under them, through `if`, `for`
-/// and `match`: its span.
-fn inner_button(nodes: &[Node]) -> Option<Span> {
-    nodes.iter().find_map(|node| match node {
-        Node::Element {
-            tag,
-            span,
-            children,
-            ..
-        } => (tag == "button")
-            .then_some(*span)
-            .or_else(|| inner_button(children)),
-        Node::Use { .. } | Node::Children { .. } => None,
-        node => node.child_lists().into_iter().find_map(inner_button),
     })
 }
 
@@ -217,12 +273,135 @@ fn inner_button(nodes: &[Node]) -> Option<Span> {
 /// innermost button alone, but the outer button's accessible name takes in the inner
 /// one's words: the web reads a row labelled "Note" with a nested "Listen" button as
 /// "Note Listen".
-fn nested_button(children: &[Node]) -> Option<LowerError> {
-    Some(LowerError {
-        id: "lower-nested-button",
-        message: "this `button` is inside another `button`. A press on it is its own (the outer one does not hear it, on every host), but the outer button's accessible name reads this one's words with its own, and HTML allows no button in a button. Put the two side by side: a `row` holding the outer's content as one `button` (`flex=1`) and this one after it, as a table cell holds its accessory button".into(),
-        span: inner_button(children)?,
-    })
+pub(super) struct NestedButtons<'a> {
+    calls: &'a Calls<'a>,
+    /// What a list that several places hold has in it.
+    lists: Known<'a, (), Inner>,
+    /// What the body of a component holds.
+    bodies: BTreeMap<&'a str, Inner>,
+    /// Whether a component draws its children in a button, before any other button there.
+    around: BTreeMap<&'a str, bool>,
+    seen: BTreeSet<Span>,
+}
+
+/// The first `button` among some nodes, and whether the `children` of a component come before it.
+#[derive(Clone, Copy, Default)]
+struct Inner {
+    button: Option<Span>,
+    children: bool,
+}
+
+impl<'a> NestedButtons<'a> {
+    /// `repeats` are those of the view whose nodes are checked.
+    pub(super) fn new(calls: &'a Calls<'a>, repeats: &'a Repeats) -> Self {
+        NestedButtons {
+            calls,
+            lists: Known::new(repeats),
+            bodies: BTreeMap::new(),
+            around: BTreeMap::new(),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    /// The inner button that `node` puts into another: a button by what it holds, and a call by
+    /// a component that draws its children in a button.
+    pub(super) fn check(&mut self, node: &'a Node) -> Option<LowerError> {
+        let inner = match node {
+            Node::Element { tag, children, .. } if tag == "button" => self.inner(children),
+            node => {
+                let (component, fill) = self.calls.read(node)?;
+                (self.around(component).then(|| self.inner(fill))).unwrap_or_default()
+            }
+        };
+        let span = inner.button.filter(|span| self.seen.insert(*span))?;
+        Some(LowerError {
+            id: "lower-nested-button",
+            message: "this `button` is inside another `button`. A press on it is its own (the outer one does not hear it, on every host), but the outer button's accessible name reads this one's words with its own, and HTML allows no button in a button. Put the two side by side: a `row` holding the outer's content as one `button` (`flex=1`) and this one after it, as a table cell holds its accessory button".into(),
+            span,
+        })
+    }
+
+    /// Reads through `if`, `for`, `match` and calls.
+    fn inner(&mut self, nodes: &'a [Node]) -> Inner {
+        let key = self.lists.key(nodes, || ());
+        if let Some(known) = self.lists.get(&key) {
+            return known;
+        }
+        let mut found = Inner::default();
+        for node in nodes {
+            let next = match node {
+                Node::Element { tag, span, .. } if tag == "button" => Inner {
+                    button: Some(*span),
+                    children: false,
+                },
+                Node::Children { .. } => Inner {
+                    button: None,
+                    children: true,
+                },
+                Node::Use { .. } => match self.calls.read(node) {
+                    Some((component, fill)) => self.call(component, fill),
+                    None => Inner::default(),
+                },
+                node => {
+                    let lists = node.child_lists().into_iter();
+                    lists.fold(Inner::default(), |found, list| match found.button {
+                        Some(_) => found,
+                        None => found.then(self.inner(list)),
+                    })
+                }
+            };
+            found = found.then(next);
+            if found.button.is_some() {
+                break;
+            }
+        }
+        self.lists.set(key, found);
+        found
+    }
+
+    fn call(&mut self, component: &'a Component, fill: &'a [Node]) -> Inner {
+        let name = component.name.as_str();
+        let body = match self.bodies.get(name) {
+            Some(body) => *body,
+            None => {
+                let body = self.inner(&component.view);
+                self.bodies.insert(name, body);
+                body
+            }
+        };
+        if !body.children {
+            return body;
+        }
+        let fill = self.inner(fill);
+        Inner {
+            button: fill.button.or(body.button),
+            children: fill.children,
+        }
+    }
+
+    fn around(&mut self, component: &'a Component) -> bool {
+        let name = component.name.as_str();
+        if let Some(&known) = self.around.get(name) {
+            return known;
+        }
+        let around = Node::walk(&component.view).any(|node| match node {
+            Node::Element { tag, children, .. } => tag == "button" && self.inner(children).children,
+            node => (self.calls.read(node))
+                .is_some_and(|(called, fill)| self.around(called) && self.inner(fill).children),
+        });
+        self.around.insert(name, around);
+        around
+    }
+}
+
+impl Inner {
+    /// What nodes that hold `self` and then `next` hold.
+    fn then(self, next: Inner) -> Inner {
+        Inner {
+            button: next.button,
+            children: self.children || next.children,
+        }
+    }
 }
 
 /// `lower-dialog-role`: `role="dialog"` or `role="alertdialog"` on an
@@ -244,7 +423,7 @@ pub(super) fn dialog_role(tag: &str, attrs: &[Attr], span: Span) -> Option<Lower
     Some(LowerError {
         id: "lower-dialog-role",
         message: format!(
-            "`role=\"{role}\"` on a `{tag}` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation=\"modal\"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role=\"alertdialog\"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)"
+            "`role=\"{role}\"` on a `{tag}` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation=\"modal\"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role=\"alertdialog\"`, opened with `showModal(id)` (`contract vocab navigation-stack`)"
         ),
         span,
     })

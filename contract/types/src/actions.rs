@@ -25,6 +25,29 @@ pub(super) struct Names<'c> {
 }
 
 impl<'c> Names<'c> {
+    /// A match arm may be unreachable to the type probe until a handler types its subject.
+    pub(super) fn discover_keys(&self, ct: &mut ComponentTypes) {
+        if !self
+            .c
+            .mutations
+            .iter()
+            .any(|m| m.mode == contract_syntax::MutationMode::Parallel)
+        {
+            return;
+        }
+        for effect in self
+            .c
+            .actions
+            .iter()
+            .flat_map(|a| a.effects())
+            .filter(|e| e.keyed)
+        {
+            if let Some(&i) = self.mutations.get(effect.target) {
+                std::sync::Arc::make_mut(&mut ct.send_keys).insert(i, Ty::Unknown);
+            }
+        }
+    }
+
     pub(super) fn new(c: &'c Component) -> Self {
         let first = |it: &mut dyn Iterator<Item = &'c str>| {
             let mut m = std::collections::HashMap::new();
@@ -42,6 +65,23 @@ impl<'c> Names<'c> {
     }
 }
 
+/// Find the first statement that could run after a restart. Each branch
+/// and expanded call returns to the statement following its enclosing block.
+fn after_restart(body: &[Stmt], following: Option<Span>) -> Option<Span> {
+    for (i, stmt) in body.iter().enumerate() {
+        let next = body.get(i + 1).map(Stmt::span).or(following);
+        if matches!(stmt, Stmt::Command { name, .. } if name == "restartSession") {
+            return next;
+        }
+        for block in stmt.blocks() {
+            if let Some(span) = after_restart(block, next) {
+                return Some(span);
+            }
+        }
+    }
+    None
+}
+
 /// Check an action's body, recording each statement's refusal and moving
 /// on. A lifted action's `let` may spell a root name its child never saw.
 pub(super) fn check_body(
@@ -53,6 +93,13 @@ pub(super) fn check_body(
     bindings: &calls::Bindings<'_>,
     sink: &mut Sink,
 ) -> Vec<usize> {
+    if let Some(span) = after_restart(&action.body, None) {
+        sink.push(TypeError::new(
+            "type-restart-session",
+            "This statement can run after restartSession. Move it before the restart or into a branch that keeps the session.".into(),
+            span,
+        ));
+    }
     let mut cx = Cx {
         c: names.c,
         names,
@@ -63,7 +110,30 @@ pub(super) fn check_body(
         bindings,
         written: Vec::new(),
     };
-    cx.block(&action.body, scope, &Lets::default());
+    if let Some((assignment, value, path)) = shapes
+        .route_slot
+        .as_deref()
+        .and_then(|slot| contract_syntax::inline::routes::result_call(&action.body, slot))
+    {
+        if path.is_none() {
+            if let Some(want) = shapes.route_returns.get(&action.span) {
+                match infer(value, scope, shapes) {
+                    Err(e) => cx.sink.push(e),
+                    Ok(have) if !checks::accepts_expr(want, value, &have, scope, shapes) => {
+                        cx.sink.push(TypeError::new(
+                            "route-result",
+                            format!("The result has type `{have}`. Return `{want}` to match the receiving action."),
+                            value.span(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cx.block(&[assignment], scope, &Lets::default());
+    } else {
+        cx.block(&action.body, scope, &Lets::default());
+    }
     cx.written
 }
 
@@ -99,7 +169,13 @@ impl Cx<'_, '_> {
                 continue;
             }
             if let Stmt::Let { name, expr, span } = stmt {
-                let declared = self.declare(name, *span, &here, &scope);
+                let declared = if matches!(expr, Expr::Ident(slot, _) if slot.starts_with("@collect:"))
+                    && scope.lookup(name).is_some()
+                {
+                    err("type-duplicate-name", format!("The collector `{name}` shares a name with a declaration in this action's scope. Rename one of them."), *span)
+                } else {
+                    self.declare(name, *span, &here, &scope)
+                };
                 self.sink.keep_unit(declared);
                 let ty = self.sink.keep(infer(expr, &scope, self.shapes));
                 // A refused `let` still binds, so what reads it is not
@@ -366,6 +442,7 @@ impl Cx<'_, '_> {
                         *span,
                     );
                 };
+                super::mutations::send_key(&c.mutations[mi], mi, stmt, self.ct, scope, shapes)?;
                 if matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"
@@ -379,14 +456,27 @@ impl Cx<'_, '_> {
                         *span,
                     )?;
                 }
-                let mut params = Vec::with_capacity(args.len());
-                for (i, arg) in args.iter().enumerate() {
+                let result = self.ct.mutations[mi].clone();
+                let own = match source.as_str() {
+                    exact_plan::SHARE_SEND => Some(checks::commands::share_send(
+                        args, scope, shapes, &result, *span,
+                    )?),
+                    exact_plan::PERMISSION_SEND => {
+                        Some(checks::permission::send(args, &result, *span)?)
+                    }
+                    exact_plan::LOAD_MODEL_SEND | exact_plan::UNLOAD_MODEL_SEND => Some(
+                        checks::models::send(source, args, scope, shapes, &result, *span)?,
+                    ),
+                    _ => crate::text_ranges::send(source, args, scope, shapes, &result, *span)?,
+                };
+                let built_in = own.is_some();
+                let mut params = own.unwrap_or_default();
+                for (i, arg) in args.iter().enumerate().filter(|_| !built_in) {
                     params.push(match crate::activity_option_type(source, i) {
                         Some(ty) => ty,
                         None => crate::source_argument(arg, i, source, scope, shapes)?,
                     });
                 }
-                let result = self.ct.mutations[mi].clone();
                 if args.is_empty() && matches!(source.as_str(), "exactSignIn" | "exactSignOut") {
                     crate::account::fields(source, &result, shapes, *span)?;
                 } else {
@@ -403,7 +493,7 @@ impl Cx<'_, '_> {
                     );
                 }
             }
-            Stmt::Retry { target, span } => {
+            Stmt::Retry { target, span, .. } => {
                 if !matches!(scope.lookup(target), Some((Ref::Resource(i), _)) if (i as usize) < c.resources.len())
                 {
                     return err(
@@ -413,7 +503,7 @@ impl Cx<'_, '_> {
                     );
                 }
             }
-            Stmt::Refresh { target, span } => {
+            Stmt::Refresh { target, span, .. } => {
                 let served = (self.shapes.collections.as_ref())
                     .and_then(|collections| collections.collection(target, *span))
                     .is_some_and(|decl| decl.served.is_some());
@@ -531,7 +621,7 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
             names(expr, &mut Vec::new(), &mut reads)
         }
         Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-            for a in args {
+            for a in args.iter().chain(stmt.send_key()) {
                 names(a, &mut Vec::new(), &mut reads);
             }
         }

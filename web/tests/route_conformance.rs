@@ -130,7 +130,9 @@ routes nav:
     secret "/browse/secret" Secret:
       when signedIn else redirect login
   login "/login" ?next: string = "" Login
-  tab saved "/saved" Saved
+  tab saved "/saved" Saved:
+    recent "/saved/recent" peer Recent:
+      when signedIn else redirect login
   redirect "/legacy/:id" -> note status = 301
   notfound NotFound
 
@@ -202,6 +204,10 @@ component Other:
     delta: number
   view:
     text `Other ${delta}`
+
+component Recent:
+  view:
+    text "Recent"
 
 component Browse:
   view:
@@ -513,6 +519,7 @@ component NotFound
                 parent: None,
                 tab: true,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -521,6 +528,7 @@ component NotFound
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -529,6 +537,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -537,6 +546,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
         ],
@@ -547,11 +557,15 @@ component NotFound
             route: 0,
             width: 240,
             min_width: 600,
+            min_pane: 0,
+            max_pane: 0,
         },
         SplitSpec {
             route: 1,
             width: 300,
             min_width: 960,
+            min_pane: 0,
+            max_pane: 0,
         },
     ];
     let wide_3pane = ViewportGeometry::new(1280, false);
@@ -626,6 +640,7 @@ component NotFound
         .replace("  tab home ", "  home ")
         .replace("  tab browse ", "  browse ")
         .replace("  tab saved ", "  saved ")
+        .replace(" peer Recent", " Recent")
         .replace(
             r#"      row role="tablist"
         button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=selectBrowse
@@ -655,8 +670,7 @@ component NotFound
     assert_eq!(rust_guard_url, "/login?next=%2Fnotes%2F42%23sec");
 
     // Extract actual emitted JS snippets from the real built sites!
-    let rich_codec_and_win =
-        extract_between(&rich_js, "const {routeRows,", "function routeFocus()");
+    let rich_codec_and_win = extract_between(&rich_js, "const {routeRows,", "function routePath(");
     let rich_win_block = extract_between(
         &rich_js,
         "const routeWinPolicies=",
@@ -665,13 +679,18 @@ component NotFound
     let rich_guards_block = {
         let start = rich_js.find("const routeGuards=").expect("routeGuards");
         let rest = &rich_js[start..];
-        let end = rest
-            .find("routeGuardEnforce();")
+        let last = rest
+            .find("function routeGuardEnforce(")
             .expect("end of routeGuards");
-        &rest[..end]
+        let mut depth = 0;
+        let end = rest[last..].char_indices().find_map(|(at, letter)| {
+            depth += i32::from(letter == '{') - i32::from(letter == '}');
+            (letter == '}' && depth == 0).then_some(last + at + 1)
+        });
+        &rest[..end.expect("the body of routeGuardEnforce")]
     };
     let split_codec_and_session =
-        extract_between(&split_js, "const {routeRows,", "function routeFocus()");
+        extract_between(&split_js, "const {routeRows,", "function routePath(");
     let split_proj_fn = extract_between(
         &split_js,
         "const routeSplitMedia=",
@@ -746,7 +765,6 @@ function makeRichEnv(extra = {}) {
   }
   const ctx = vm.createContext({
     console, Map, Set, BigInt, Number, String, Array, Object, Boolean, Error, JSON, Math, Date, TextEncoder, URL, structuredClone,
-    crypto: { randomUUID: () => 'uuid-test-1' },
     setTimeout, clearTimeout,
     BroadcastChannel: MockBC,
     localStorage: {
@@ -848,10 +866,38 @@ function makeRichEnv(extra = {}) {
     let st = routeMove('open', nav, '/browse/secret');
     st = routeMove('open', st, '/');
     s0 = false; s1 = false; s2 = false;
-    const afterSelect = routeMove('select', st, 'browse');
-    return { tab: afterSelect.tab, topUrl: afterSelect.stack.at(-1)[2] };
+    const before = nav;
+    nav = routeMove('select', st, 'browse');
+    routeGuardEnforce();
+    const topUrl = routeTop()[2];
+    nav = before;
+    return { topUrl };
   })()`, ctx);
-  eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'select enforces routeAdmit on target tab top');
+  eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'the turn that selects a tab asks the guard of its top');
+
+  const peers = vm.runInContext(`(() => {
+    const recent = routeMove('open', nav, '/saved/recent');
+    const saved = routeMove('replace', recent, '/saved');
+    const again = routeMove('replace', saved, '/saved/recent');
+    if (new Set([recent, saved, again].map(s => s.stack[0][0])).size !== 3) throw Error('peer replacement reused a visit');
+    return [recent, saved, again].map(s => [s.tab, s.stack.length, s.stack[0][2]]);
+  })()`, ctx);
+  eq(peers, [['saved', 1, '/saved/recent'], ['saved', 1, '/saved'], ['saved', 1, '/saved/recent']],
+    'a peer opens and replaces at depth one in its own tab');
+
+  const denied = vm.runInContext(`(() => {
+    const before = nav;
+    s0 = s1 = s2 = true;
+    nav = routeMove('open', nav, '/saved/recent');
+    routeGuardEnforce();
+    nav = routeMove('select', nav, 'home');
+    s0 = s1 = s2 = false;
+    routeGuardEnforce();
+    const root = nav.tabs.find(t => t[0] === 'saved')[1][0][1];
+    nav = before;
+    return root;
+  })()`, ctx);
+  eq(denied, 'saved', 'signing out clears a guarded peer in a background tab');
 
   const visits = vm.runInContext(`(() => {
     s0 = true; s1 = true; s2 = true;
@@ -943,9 +989,10 @@ function makeRichEnv(extra = {}) {
     isConnected: true,
     inert: false,
     parentElement: host,
-    dataset: { k: `n1[[0,"${visitId}:0"]]`, routeTop: 'false' },
+    dataset: { exactVisit: String(visitId), routeTop: 'false' },
     style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
     contains: () => false,
+    matches: () => false,
   });
   function runSplitProj(code, containerWidth, stackVisits, viewportWidth = 1400) {
     const ctx = makeRichEnv({ pathname: '/' });
@@ -954,7 +1001,6 @@ function makeRichEnv(extra = {}) {
     const host = {
       clientWidth: containerWidth,
       style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
-      querySelector: () => null,
     };
     evalSession(cfg.splitCodecAndSession, ctx);
     vm.runInContext(code, ctx);
@@ -963,11 +1009,11 @@ function makeRichEnv(extra = {}) {
     vm.runInContext(`
       nav = { stack: __stack, next: 99 };
       routeSplitNodes.clear();
-      for (const n of __nodes) routeSplitNodes.set(n, { attrs: { 'data-route-top': 'false' }, key: n.dataset.k });
+      for (const n of __nodes) routeSplitRemember(n, { attrs: { 'data-exact-visit': n.dataset.exactVisit } });
       routeSplitDeclCommit();
     `, ctx);
     return {
-      hostOffset: host.style.props['--exact-detail-offset'],
+      detailOffset: ctx.__nodes.at(-1).style.props['--exact-detail-offset'],
       panes: ctx.__nodes.map((n, i) => ({
         route: stackVisits[i][1],
         col: Number(n.dataset.routeCol),
@@ -996,7 +1042,7 @@ function makeRichEnv(extra = {}) {
   const pNarrowCols = [...new Set(runSplitProj(cfg.splitProjFn, 500, st3, 1400).panes.map(x => x.col))];
   eq(pDetachedCols, [0], 'detached split (clientWidth=0) stays compact even when innerWidth=1400');
   eq(pNarrowCols, [0], '500px container stays compact even when innerWidth=1400');
-  eq(p3Res.hostOffset, '540px', 'split outlet host carries --exact-detail-offset for sibling {empty}');
+  eq(p3Res.detailOffset, '540px', 'the detail starts after both lists');
 
   eq(p3Cols, cfg.proj3Cols, '3-pane column indices match exact_route');
   eq(p3Routes, cfg.proj3Routes, '3-pane column routes match exact_route');
@@ -1004,20 +1050,18 @@ function makeRichEnv(extra = {}) {
   eq(pSibTopCol, cfg.projSiblingTopCol, 'sibling push stays in detail column');
   eq(p2Cols, cfg.proj2Cols, '2-pane projection at 700px matches exact_route');
 
-  // W1 Seed 1: mutating split sibling check (removing prevSpec/isDesc/colOwner guard) breaks column assignment!
-  const seededSplit = cfg.splitProjFn.replace('const isDesc=Array.isArray(rRow.anc)&&rRow.anc.includes(prevBase);', 'const isDesc=true;');
+  // W1 Seed 1: without the check for a descendant, a sibling opens a column of its own.
+  const seededSplit = cfg.splitProjFn.replace('row.name===below', 'true');
   if (seededSplit === cfg.splitProjFn) fail('W1 Seed 1 failed to mutate split projection');
-  const p2Seeded = runSplitProj(seededSplit, 700, st3).panes;
-  // Check a sibling push at 2-pane width where folders(col 0) is open and notes+extra should stay in col 1
+  // Two visits to one list share a column where three columns would fit.
   const stSib2 = vm.runInContext(`(() => { const a = routeMove('open', nav, '/folders/1'); return routeMove('push', a, '/folders/2').stack; })()`, baseCtx);
-  const pSib2Real = runSplitProj(cfg.splitProjFn, 700, stSib2).panes;
-  const pSib2Seed = runSplitProj(seededSplit, 700, stSib2).panes;
-  eq(pSib2Real.at(-1).col, 1, '2-pane sibling folder stays in col 1');
-  if (pSib2Seed.at(-1).col === 1 && p2Seeded.at(-1).col === 1) {
-    // Also verify mutating colOwner breaks sibling push at 3-pane:
-    const seededOwner = cfg.splitProjFn.replace('&&colOwner[col]===prevBase', '');
-    if (seededOwner === cfg.splitProjFn) fail('W1 Seed 1 colOwner mutate failed');
-  }
+  const pSib2Real = runSplitProj(cfg.splitProjFn, 1280, stSib2).panes;
+  const pSib2Seed = runSplitProj(seededSplit, 1280, stSib2).panes;
+  eq(pSib2Real.at(-1).col, 1, 'a sibling folder stays in col 1');
+  if (pSib2Seed.at(-1).col !== 2) fail('W1 Seed 1 kept the sibling in its column');
+
+  const skipped = runSplitProj(cfg.splitProjFn, 1280, [st3[0], st3[2]]).panes;
+  eq(skipped.at(-1).col, 1, 'a descendant opens a column even when its parent is absent');
 
   // Equal-depth split open sets routeSplitPush=true, replace sets routeSplitPush=false,
   // and equal-depth sibling-prefix Back arrival lands at depth 3 (not depth 4)!
@@ -1124,14 +1168,12 @@ function makeRichEnv(extra = {}) {
   const hLoc = { pathname: '/host', search: '', hash: '', origin: 'https://app.exact.test', replace(u) { this.hash = u.slice(u.indexOf('#')); } };
   const hShared = {
     location: hLoc,
-    window: {
-      addEventListener(t, fn, opt) {
-        if (t === 'hashchange') {
-          const rec = { fn, aborted: false };
-          hashListeners.push(rec);
-          opt?.signal?.addEventListener('abort', () => { rec.aborted = true; });
-        }
-      },
+    addEventListener(t, fn, opt) {
+      if (t === 'hashchange') {
+        const rec = { fn, aborted: false };
+        hashListeners.push(rec);
+        opt?.signal?.addEventListener('abort', () => { rec.aborted = true; });
+      }
     },
     r: { getRootNode() { return {}; } },
     routeTop: () => [1, 'note', '/notes/42', '', [], 'sec'],
@@ -1148,18 +1190,21 @@ function makeRichEnv(extra = {}) {
   if (!secondErr || !secondErr.includes('Only one active Exact hash-history mount')) {
     fail('Hash adapter allowed conflicting second mount: ' + secondErr);
   }
-  // Stamping /notes/42 with active fragment 'sec' sets #/notes/42#sec and suppresses self hashchange!
+  // Push and Back can both finish before either hashchange runs.
   const hashCheck = vm.runInContext(`(() => {
     let turns = 0;
     __nav.addEventListener('currententrychange', () => { turns++; });
-    __stamp('/notes/42', true);
+    __stamp('/notes/42/detail', true);
+    __stamp('/notes/42', false);
     const stamped = location.hash;
     return { stamped, turnsRef: () => turns };
   })()`, hCtx);
   eq(hashCheck.stamped, '#/notes/42#sec', 'Hash stamp preserves inner #fragment');
-  // Simulate browser async hashchange firing for the self-stamped hash -> MUST NOT double-turn!
-  for (const l of hashListeners) if (!l.aborted) l.fn();
-  eq(hashCheck.turnsRef(), 0, 'Hash lastStampedHash suppresses self-triggered double-turn');
+  for (const l of hashListeners) if (!l.aborted) {
+    l.fn();
+    l.fn();
+  }
+  eq(hashCheck.turnsRef(), 0, 'Neither hash change starts another turn');
   // External user hashchange -> MUST fire turn!
   hLoc.hash = '#/folders/9';
   for (const l of hashListeners) if (!l.aborted) l.fn();
@@ -1198,4 +1243,108 @@ console.log(JSON.stringify({ ok: true }));
     );
     let parsed: Value = serde_json::from_slice(&output.stdout).expect("json verdict");
     assert_eq!(parsed["ok"], json!(true));
+}
+
+#[test]
+fn path_choice_in_the_engine() {
+    use exact_core_plan::{ActionError, Trap};
+    use exact_plan::{ActionsId, Opcode, Stdlib, Value};
+
+    const SOURCE: &str = include_str!("path-choice.contract");
+    let run = |source: &str, guarded: bool| {
+        let plan = compile_source(source);
+        let mut engine = exact_core_link::boot(&plan, 1, Default::default(), Column::Web).unwrap();
+        for (tab, value, expected) in [
+            (1., "a b", Some("/red/a%20b")),
+            (2., "東京", Some("/blue/%E6%9D%B1%E4%BA%AC")),
+            (3., "42", (!guarded).then_some("/gold/42")),
+            (1., "", None),
+            (2., "a/b", None),
+            (2., "a\\b", None),
+            (2., "a\0b", None),
+            (2., "%2F", Some("/blue/%252F")),
+            // Contract repairs the lone UTF-16 unit left by slice.
+            (3., "😀", Some("/gold/%EF%BF%BD")),
+        ] {
+            let before = engine.slot(plan.router.unwrap()).cloned();
+            let result = engine.action(ActionsId(0), &[Value::Number(tab), Value::str(value)]);
+            if let Some(url) = expected {
+                result.unwrap();
+                let (routes, state) = engine.route().unwrap();
+                let router = routes.router(state).unwrap();
+                assert_eq!(router.tabs[0].stack.last().unwrap().url, url);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ActionError::Trap(Trap::PathParameter { .. }))
+                ));
+                assert_eq!(engine.slot(plan.router.unwrap()), before.as_ref());
+            }
+        }
+        exact_plan::bytecode::instructions(plan.code(plan.actions[0].body))
+            .map(Result::unwrap)
+            .filter(|op| op.op == Opcode::Call && op.args[0] == Stdlib::EncodeRouteSegment as u64)
+            .count()
+    };
+    assert_eq!(run(SOURCE, false), 1);
+    let reserved = SOURCE.replace("    gold ", "    special \"/gold/42\"\n    gold ");
+    assert_eq!(run(&reserved, true), 3);
+}
+
+#[test]
+fn refused_href_keeps_the_turn_and_recovers() {
+    use exact_plan::ActionsId;
+    let source = include_str!("../../semantics/corpus/routes/binding-trap.contract");
+    for initial in ["first", "", "a/b", r"a\\b", r"a\u0000b"] {
+        let plan = compile_source(&source.replace("first", initial).replace(
+            r#"id = """#,
+            &format!(
+                r#"id = "{}""#,
+                if initial == "first" { "" } else { initial }
+            ),
+        ));
+        let mut engine = exact_core_link::boot(&plan, 1, Default::default(), Column::Web).unwrap();
+        let check = |engine: &exact_core_plan::Session, count, expected: Option<&str>| {
+            assert_eq!(
+                engine.slot_by_name("count"),
+                Some(&exact_plan::Value::Number(count))
+            );
+            let link = engine.target("chat-link").unwrap();
+            let row = engine.reader().get(link).unwrap();
+            let href = row
+                .properties
+                .owned(exact_core::scene_delta::StringProperty::Href)
+                .unwrap();
+            assert_eq!(href.as_deref(), expected);
+        };
+        check(&engine, 0., (initial == "first").then_some("/chat/first"));
+        for (action, count, expected) in [(0, 1., None), (1, 2., Some("/chat/next")), (0, 3., None)]
+        {
+            engine.action(ActionsId(action), &[]).unwrap();
+            check(&engine, count, expected);
+        }
+    }
+}
+
+#[test]
+fn bounded_numeric_href_needs_no_refusal_handler() {
+    let (_, js) = build_app_js(
+        "numeric",
+        r#"{"app":{"id":"test.numeric","name":"Numeric"}}"#,
+        r#"component App:
+  state id = 1
+  state name = ""
+  action next:
+    id = id + 1
+    name = name + "x"
+  view:
+    column:
+      button "Next" press=next
+      text name
+      link href=`https://example.org/chat/${id}`:
+        text "Chat"
+"#,
+    );
+    assert!(js.contains("example.org/chat/"));
+    assert!(!js.contains("href:null"));
 }

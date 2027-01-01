@@ -1,5 +1,5 @@
 import { decodeRefusal, readSidecar } from './refusal.mjs';
-import { bindEncoder, encodeWire, gpuTimestamps, recordedFrame, webGpuDeviceDescriptor } from './ring/ring.mjs';
+import { bindEncoder, computeCommands, encodeWire, gpuTimestamps, recordedFrame, webGpuDeviceDescriptor } from './ring/ring.mjs';
 import { decodeReplies } from './ring/shared/replies.mjs';
 import { decodeReport, encode } from './wire.mjs';
 import { record } from './record.mjs';
@@ -21,6 +21,9 @@ const wait = work => {
     Promise.resolve(work).then(resolve, reject);
   }).finally(() => lifetime.signal.removeEventListener('abort', cancel)).then(value => { current(); return value; });
 };
+let uploads;
+// The requests of loads that run, in order, the replies that wait for the next frame, and the requests that wait for those replies.
+const loads = MODELS && [], loaded = MODELS && [], later = MODELS && [], moving = MODELS && (() => loads.length || loaded.length);
 let bridge, bridgeBusy = false, inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n };
 const publish = () => {
   if (!BRIDGE || !bridge || stopped) return;
@@ -32,13 +35,23 @@ const publish = () => {
 };
 const levels = BRIDGE && new Set();
 let chain = Promise.resolve();
+/* HALF */ const halfPrecision = create => desc => {
+  for (let depth = 0, at = 0; ;) {
+    const tail = desc.code.slice(at), token = tail.match(depth ? /\/\*|\*\// : /\/\/[^\n\r]*|\/\*|alias shading = f32;/);
+    if (!token) return create(desc);
+    if (token[0].startsWith('alias')) return create({ ...desc, code: 'enable f16; ' + desc.code.slice(0, at) + tail.replace(token[0], 'alias shading = f16;') });
+    if (token[0] === '/*') depth++;
+    else if (token[0] === '*/') depth--;
+    at += token.index + token[0].length;
+  }
+}; /* HALF_END */
 const ask = async (allowFallback, foundAdapter) => {
   current();
   if (!navigator.gpu) throw Error('WebGPU unavailable; fix: enable WebGPU in a secure browser');
   const adapter = foundAdapter ?? await navigator.gpu.requestAdapter(); current();
   if (!adapter || (adapter.info.isFallbackAdapter && !allowFallback)) throw Object.assign(Error('hardware adapter required; fix: enable hardware WebGPU or explicitly allow fallback'), { adapter });
-  const desc = webGpuDeviceDescriptor(adapter, gpuTimestamps ? ['texture-compression-astc', 'texture-compression-bc', 'timestamp-query', 'indirect-first-instance'] : ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance']);
-  const found = await adapter.requestDevice(desc); if (stopped) found.destroy(); current(); raw = found; return found;
+  const desc = webGpuDeviceDescriptor(adapter, ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance', /* HALF */ 'shader-f16', /* HALF_END */ ...(computeCommands ? ['texture-formats-tier1'] : []), ...(gpuTimestamps ? ['timestamp-query'] : [])]);
+  const found = await adapter.requestDevice(desc); /* HALF */ if (found.features?.has('shader-f16')) found.createShaderModule = halfPrecision(found.createShaderModule.bind(found)); /* HALF_END */ if (stopped) found.destroy(); current(); raw = found; return found;
 };
 let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));
 asked.catch(() => {}); compiled.catch(() => {});
@@ -70,6 +83,7 @@ const invoke = (name, ...args) => {
   if (failed || wasm.panicked(pointer)) throw poisoned();
   try { if (wasm[name](pointer, ...args) !== 0) throw refused(); }
   catch (error) { if (wasm.panicked(pointer)) throw poisoned(); throw error; }
+  if (MARKS && meter && ['rebuild', 'load', 'restore', 'rewind'].includes(name)) meter.reset();
   if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();
 };
 const read = name => { invoke(name); return JSON.parse(new TextDecoder().decode(output())); };
@@ -103,7 +117,7 @@ const fail = async error => {
   error = await describe(error); if (stopped) return; console.error(error); postMessage(record('failure', { error: String(error) }));
 };
 const enqueue = fn => { chain = chain.then(fn).catch(fail); };
-let fullDrain = true, watching = false;
+let watching = false;
 const pollReplies = () => {
   current();
   const rawReplies = device.poll(), replies = decodeReplies(rawReplies);
@@ -113,8 +127,7 @@ const pollReplies = () => {
   meter?.read(replies);
   return replies;
 };
-const drain = async (full = fullDrain) => {
-  fullDrain = true;
+const drain = async (full = true) => {
   while (device.pending()) {
     const replies = pollReplies(); if (!replies) return false;
     if (!full && replies.some(r => r.body.name === 'Committed')) {
@@ -149,11 +162,17 @@ async function draw(phase, inspect = true) {
   if (recovering) await recover();
   current(); if (recovering) return;
   if (away && attending) usable();
-  try { submitFrame(++submission, 0, phase); }
-  catch (error) { if (/device lost/.test(error.message)) { recovering = true; return; } throw error; }
+  if (MODELS && loads.length) await stepModel();
+  for (;; current()) {
+    try { submitFrame(++submission, 0, phase); }
+    catch (error) { if (/device lost/.test(error.message)) { recovering = true; return; } throw error; }
+    if (wasm.output_staged(pointer) !== 2) break;
+    if (!await drain() || recovering || suspended) return;
+  }
   const digest = inspect ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', recordedFrame(output(), wasm.output_arena_len(pointer))))].map(b => b.toString(16).padStart(2, '0')).join('') : null;
-  fullDrain = inspect; current(); if (!await drain()) return;
+  current(); if (!await drain(inspect)) return;
   current(); repaint = false; losses = 0;
+  if (MODELS) await answerModels();
   /* WARMUP */
   if (!held && !suspended && warmed !== device.generation()) {
     invoke('pipeline_hints');
@@ -167,25 +186,91 @@ async function draw(phase, inspect = true) {
   return { digest, report, hash: s.hash, state: s };
 }
 const schedule = () => {
-  if ((away || !held || repaint) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
+  if ((away || !held || repaint || (MODELS && moving())) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
     callback = undefined; now = pace(now); enqueue(() => live(now));
   });
 };
 async function live(now) {
+  if (MODELS && held && moving()) repaint = true;
   if ((!away && held && !repaint) || suspended || failed || (stopped || recovering)) return;
   if (away) usable();
-  if (held) {
-    if (!away || repaint) await draw(1, false);
-    if (away) schedule();
-    return;
-  }
+  if (held && (!away || repaint)) await draw(1, false);
+  if (held) return away || (MODELS && moving()) ? schedule() : undefined;
   invoke('live', now); const turned = turn();
+  if (MARKS) meter?.observe(turned.rest ? null : { now, tick: wasm.next_tick(pointer) });
   if (turned.ticks) ran(turned.ticks);
-  if (turned.draw || repaint) await draw(repaint ? 1 : turned.phase, false);
+  if (turned.draw || repaint || (MODELS && moving())) await draw(repaint ? 1 : turned.phase, false);
   else if (BRIDGE) publish();
-  if (away || !turned.rest) schedule();
+  if (away || !turned.rest || (MODELS && moving())) schedule();
 }
 const wake = () => { lastNow = undefined; locked = false; invoke('clock', 2); schedule(); };
+// Starts a load or an unload, which a later frame answers. False for any other message.
+const moveModel = MODELS && (data => {
+  if (data.type !== 'loadModel' && data.type !== 'unloadModel') return false;
+  const place = new TextEncoder().encode(data.place);
+  current();
+  if (loaded.length) {
+    // The frame that shows an earlier change comes first.
+    later.push(data);
+  } else if (data.type === 'loadModel') {
+    const bytes = new Uint8Array(place.length + data.bytes.byteLength);
+    bytes.set(place);
+    bytes.set(new Uint8Array(data.bytes), place.length);
+    put(bytes);
+    invoke('models_load', uploads, place.length);
+    loads.push(data.id);
+  } else {
+    put(place);
+    invoke('models_unload', uploads);
+    loaded.push({ id: data.id, result: undefined, error: '' });
+  }
+  if (recovering) enqueue(recover);
+  schedule();
+  return true;
+});
+const refusedModel = MODELS && (async why => {
+  if (!why.bytes || wasm.panicked(pointer)) throw why;
+  return String(await describe(why));
+});
+// The animations that follow the first byte of a step's output, with lengths in seconds.
+const modelClips = MODELS && (() => {
+  const bytes = output(), view = new DataView(bytes.buffer, bytes.byteOffset), names = new TextDecoder('utf-8', { ignoreBOM: true }), clips = [];
+  for (let at = 1, end; at < bytes.length; at = end) {
+    end = at + 8 + view.getUint32(at + 4, true);
+    clips.push({ name: names.decode(bytes.subarray(at + 8, end)), duration: view.getUint32(at, true) / tickRate });
+  }
+  return clips;
+});
+const stepModel = MODELS && (async () => {
+  let error = '', result;
+  try {
+    invoke('models_step', uploads);
+    if (!output()[0]) return;
+    result = modelClips();
+  } catch (why) {
+    error = await refusedModel(why);
+  }
+  loaded.push({ id: loads.shift(), result, error });
+});
+const answerModels = MODELS && (async () => {
+  for (const reply of loaded.splice(0)) postMessage(record('reply', reply));
+  for (const data of later.splice(0)) {
+    try {
+      moveModel(data);
+    } catch (why) {
+      postMessage(record('reply', { id: data.id, result: undefined, error: await refusedModel(why) }));
+    }
+  }
+});
+// A recovered device holds every model again before it shows a frame. False when it was lost too.
+const restoreModels = MODELS && (async () => {
+  for (;;) {
+    invoke('models_restore'); if (!wasm.output_len(pointer)) return true;
+    try { device.submit_bytes(++submission, output().slice()); }
+    catch (error) { if (/device lost/.test(error.message)) return false; throw error; }
+    if (!await drain()) return false;
+  }
+});
 const retry = () => { if (++losses >= 5) throw Error('the device was lost five times with no frame shown between; fix: reload the page'); };
 async function arrive(attach, show) {
   for (;;) {
@@ -199,12 +284,12 @@ async function arrive(attach, show) {
   }
 }
 async function recover() {
-  if (!recovering || suspended || (held && !repaint) || failed || stopped) return;
-  if (away && attending) waking = true;
+  if (!recovering || suspended || (held && !repaint && !(MODELS && moving())) || failed || stopped) return;
   try {
     if (ASSETS) await (await wait(import('./assets.mjs'))).arrive(null, null);
     else { retry(); device.poll(); await wait(device.recover()); invoke('rebuild', device.generation()); }
   } catch (error) { if (!error.retry) throw error; enqueue(recover); return; }
+  if (MODELS && !await restoreModels()) { enqueue(recover); return; }
   current(); recovering = false; repaint = true; if (away && attending) waking = true; watchLoss(); wake();
 }
 function watchLoss() {
@@ -250,6 +335,7 @@ async function dispatch(data) {
       const bytes = new Uint8Array(args.length + 8); bytes.set(args); new DataView(bytes.buffer).setBigUint64(args.length, seed, true);
       const assets = ASSETS && await wait(import('./assets.mjs'));
       if (ASSETS) await assets.make({ wasm, pointer, put, invoke, output, device, decodeReplies, current, retry, signal: lifetime.signal, wait }, bytes); else { put(bytes); invoke('make'); }
+      if (MODELS) { uploads = wasm.models_new(pointer); if (!uploads) throw refused(); }
       /* PAGE_DEVICES_INSTALL */
       current();
       if (LOOKS) {
@@ -300,8 +386,7 @@ async function dispatch(data) {
       stopCallback(); held = data.value === 'held'; device.hold(held || suspended); invoke('clock', 3); await recover(); schedule(); return state();
     case 'suspend':
       stopCallback();
-      const returning = suspended && !data.value;
-      if (away && returning) waking = true;
+      if (away && suspended && !data.value) waking = true;
       suspended = data.value; device.hold(held || suspended); invoke('clock', 3);
       if (!suspended && recovering) await recover();
       schedule();
@@ -329,7 +414,7 @@ onmessage = ({ data }) => {
     return;
   }
   enqueue(async () => {
-  try { data = record(data.type, data); postMessage(record('reply', { id: data.id, result: await dispatch(data), error: '' })); }
+  try { data = record(data.type, data); if (MODELS && moveModel(data)) return; postMessage(record('reply', { id: data.id, result: await dispatch(data), error: '' })); }
   catch (error) {
     if (!stopped && pointer && wasm?.panicked(pointer)) error = poisoned();
     error = await describe(error);

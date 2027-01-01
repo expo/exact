@@ -82,6 +82,8 @@ fn origin_entry_points_refuse_at_declaration() {
         preview: serde_json::json!({}),
         push: false,
         frequent: false,
+        press: None,
+        android: None,
     };
     let widget = contract::Widget {
         kind: "NoteWidget".into(),

@@ -7,24 +7,14 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 #[derive(Default)]
 pub(super) struct Publisher {
     activated: bool,
+    #[cfg(exact_mac_view_commands)]
+    pub(super) issued: u64,
     pending: Pending<<CoreEngine as Engine>::Capability>,
+    notices: Vec<Notice>,
 }
 
-pub(super) fn gesture(event: &Event) -> bool {
-    let_or_return!(Event::Shown { input, .. } = event => false);
-    match **input {
-        Event::Press { .. } => true,
-        #[cfg(exact_native)]
-        Event::Submit { .. } => true,
-        #[cfg(exact_native)]
-        Event::Native {
-            kind: exact_scene::NativeEvent::Activate,
-            ref value,
-            request,
-            ..
-        } if !value.is_empty() || cfg!(exact_mac_text_export) && request != 0 => true,
-        _ => false,
-    }
+pub(super) fn gesture(engine: &CoreEngine, event: &Event) -> bool {
+    matches!(event, Event::Shown { input, .. } if engine.person_behind(input).is_some())
 }
 
 impl Publisher {
@@ -43,6 +33,10 @@ pub(super) struct Projection {
     pub(super) inbox: Inbox,
     notices: Vec<Notice>,
     live: BTreeMap<u64, (CapabilityInfo, bool)>,
+    /// Calls came since main last drained the mailbox.
+    fresh: bool,
+    #[cfg(exact_mac_view_commands)]
+    acknowledged: u64,
 }
 
 impl Projection {
@@ -52,21 +46,15 @@ impl Projection {
     }
 
     fn push(&mut self, notice: Notice) {
-        match &notice {
-            Notice::Start {
-                id, stamp, stream, ..
-            } => {
-                self.live.insert(*id, (stamp.clone(), *stream));
-            }
-            Notice::Cancel(id) => {
-                self.live.remove(id);
-                // An unclaimed request never escapes after its owner has retired.
-                if let Some(index) = self.notices.iter().position(
-                    |entry| matches!(entry, Notice::Start { id: queued, .. } if queued == id),
-                ) {
-                    self.notices.remove(index);
-                    return;
-                }
+        if let Notice::Start {
+            id, stamp, stream, ..
+        } = &notice
+        {
+            self.live.insert(*id, (stamp.clone(), *stream));
+        } else if let Notice::Cancel(id) = &notice {
+            self.live.remove(id);
+            if Notice::cancel_queued(&mut self.notices, *id) {
+                return;
             }
         }
         self.notices.push(notice);
@@ -80,15 +68,50 @@ pub(super) enum Answer {
 }
 
 impl WorkerCore {
-    pub(super) fn publish_modules(&mut self) -> bool {
+    /// A resource that joins a running stream takes its latest value here, so a frame needs the
+    /// calls first.
+    pub(super) fn collect_modules(&mut self) {
         let pending = &mut self.modules.pending;
         #[cfg(exact_mac_calls)]
         pending.append(&mut self.meta.0.lock().unwrap().appkit.modules.inbox);
-        let notices = pending.collect(
-            &mut self.loaded.engine,
-            std::mem::take(&mut self.modules.activated),
-        );
-        let calls = pending.take_ordinary();
+        let engine = &mut self.loaded.engine;
+        let turn = engine.next_turn_index();
+        let activated = std::mem::take(&mut self.modules.activated);
+        let notices = pending.collect(engine, activated);
+        // A local command has the qualified name package.view.method.
+        #[cfg(exact_mac_view_commands)]
+        if let Some(id) = notices.iter().rev().find_map(|notice| match notice {
+            Notice::Start { id, target, .. } if target.split('.').nth(2).is_some() => Some(*id),
+            _ => None,
+        }) {
+            self.modules.issued = id;
+        }
+        self.modules.notices.extend(notices);
+        self.delivery_pending |= turn != engine.next_turn_index();
+    }
+
+    // Leave a later ticket pending until its own turn can publish.
+    #[cfg(exact_mac_view_commands)]
+    pub(super) fn acknowledge_view_commands(&mut self, through: u64) {
+        if through == 0 {
+            return;
+        }
+        if self.modules.issued == through {
+            self.modules.issued = 0;
+        }
+        let mut meta = self.meta.0.lock().unwrap();
+        meta.appkit.modules.acknowledged = through;
+        let wake = meta.wake.clone();
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
+    }
+
+    pub(super) fn publish_modules(&mut self) -> bool {
+        self.collect_modules();
+        let notices = std::mem::take(&mut self.modules.notices);
+        let calls = self.modules.pending.take_ordinary();
         return_if!(notices.is_empty() && calls.is_empty() => false);
         let mut meta = self.meta.0.lock().unwrap();
         #[cfg(exact_mac_calls)]
@@ -96,6 +119,7 @@ impl WorkerCore {
         for notice in notices {
             meta.appkit.modules.push(notice);
         }
+        meta.appkit.modules.fresh = true;
         true
     }
 
@@ -132,20 +156,43 @@ worker_ffi! {
 
     /// # Safety
     /// Main owns this live worker session.
+    #[cfg(exact_mac_view_commands)]
+    unsafe fn exact_worker_app_modules_through(&session, accepted: bool) -> u64 {
+        let meta = session.meta.0.lock().unwrap();
+        let app = &meta.appkit;
+        if accepted {
+            app.modules.acknowledged
+        } else {
+            // AppKit refuses before posting the receipt to the worker.
+            app.visible.as_ref().map_or(0, |frame| frame.commands_through)
+        }
+    }
+
+    /// # Safety
+    /// Main owns this live worker session.
     unsafe fn exact_worker_app_modules_live(&session, id: u64) -> bool {
-        session
-            .meta
-            .0
-            .lock()
-            .unwrap()
-            .appkit
-            .modules
-            .live
-            .contains_key(&id)
+        let meta = session.meta.0.lock().unwrap();
+        meta.appkit.modules.live.contains_key(&id)
     }
 }
 
 impl WorkerSession {
+    /// Main takes the calls first and then drains the mailbox, which rearms its wake. A call that
+    /// came between the two found the wake still set, so nothing else brings main back for it.
+    pub(super) fn wake_for_late_calls(&self) {
+        let mut meta = self.meta.0.lock().unwrap();
+        let app = &mut meta.appkit;
+        let waiting = !app.modules.notices.is_empty();
+        #[cfg(exact_mac_calls)]
+        let waiting = waiting || !app.calls.is_empty();
+        let late = std::mem::take(&mut app.modules.fresh) && waiting;
+        let wake = meta.wake.clone().filter(|_| late);
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
+    }
+
     fn answer_module(&mut self, answer: Answer, body: Result<&[u8], CallFailure>) -> bool {
         let info = {
             let mut meta = self.meta.0.lock().unwrap();
@@ -159,6 +206,8 @@ impl WorkerSession {
         let capability = WorkerCapability {
             ticket: info.ticket,
             info,
+            limit: 0,
+            picture: None,
             #[cfg(exact_mac_calls)]
             app_call: None,
             module: Some(answer),
@@ -174,18 +223,23 @@ impl WorkerSession {
 
 worker_ffi! {
     /// # Safety
-    /// Main owns this live session. The JSON value remains readable until return.
+    /// Main supplies a live session, a readable JSON value and a writable flag.
     unsafe fn exact_worker_app_modules_publish(
         &mut session,
         id: u64,
         bytes: *const u8,
         length: usize,
+        needs_take: &mut bool,
     ) -> bool {
-        !bytes.is_null()
+        // Admission only queues the sample. The worker wakes main when it publishes.
+        let was_clear = session.error.is_empty();
+        let queued = !bytes.is_null()
             && session.answer_module(
                 Answer::Sample(id),
                 Ok(slice::from_raw_parts(bytes, length)),
-            )
+            );
+        *needs_take = was_clear && !session.error.is_empty();
+        queued
     }
 
     /// # Safety
@@ -198,6 +252,30 @@ worker_ffi! {
         length: usize,
     ) -> bool {
         let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, length) };
-        session.answer_module(Answer::Finish(id), provider_reply(success && !bytes.is_null(), body))
+        // A loop can finish successfully without a first sample.
+        let ok = success && (length == 0 || !bytes.is_null());
+        session.answer_module(Answer::Finish(id), provider_reply(ok, body))
     }
+}
+
+#[test]
+fn a_successful_empty_stream_needs_no_buffer() {
+    let mut session = WorkerSession::default();
+    let info = CapabilityInfo {
+        ticket: 1,
+        session: 1,
+        generation: 1,
+        owner: 1,
+        kind: Kind::Subscription,
+    };
+    {
+        let mut meta = session.meta.0.lock().unwrap();
+        meta.appkit.modules.live.insert(1, (info, true));
+    }
+    let raw = (&raw mut session).cast();
+    assert!(unsafe { exact_worker_app_modules_reply(raw, 1, true, ptr::null(), 0) });
+    assert_eq!(
+        session.pending_replies.pop_front().unwrap().1,
+        Reply::Called(Ok(vec![]))
+    );
 }

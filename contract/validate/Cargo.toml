@@ -1,5 +1,7 @@
 [package]
 name = "contract-validate"
+# Add new suites to tests/all.rs.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +10,11 @@ license.workspace = true
 contract-lower = { path = "../lower" }
 contract-syntax = { path = "../syntax" }
 exact-plan = { path = "../../plan" }
+exact-stdlib = { path = "../../engine/stdlib" }
 
 [dev-dependencies]
 contract = { path = "../cli", default-features = false }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

@@ -34,6 +34,9 @@ internal class OcclusionSyncCache {
     private val parents = HashMap<Long, ParentIndex>(8)
     private val backdropParents = HashMap<Long, BackdropParentIndex>(8)
     private var lastHiddenReorderRowId: Int = 0
+
+    /** Rounds scroll offsets as the canvas does. */
+    var density = 0f
     private var lastBackdropHiddenReorderRowId: Int = 0
     internal var lastBackdropCandidateVisits: Int = 0
     internal var lastBackdropCandidateAttempts: Int = 0
@@ -76,8 +79,8 @@ internal class OcclusionSyncCache {
     ): Boolean {
         if (hiddenReorderRowId != 0 && id == hiddenReorderRowId) return true
         val gt = transformFor(id)
-        if (gt != null && gt.scale <= 0f) return true
-        if ((gt != null && (gt.tx != 0f || gt.ty != 0f || gt.scale != 1f || gt.rotateDeg != 0f || !gt.heightOverride.isNaN())) ||
+        if (gt != null && gt.collapsed) return true
+        if ((gt != null && (gt.tx != 0f || gt.ty != 0f || gt.scaled || gt.rotateDeg != 0f || !gt.heightOverride.isNaN())) ||
             scene.columnOf(id) != null
         ) {
             return false
@@ -85,7 +88,7 @@ internal class OcclusionSyncCache {
         val n = scene.nodes[id] ?: return true
         val skipInert = (forAccessibility || requirePointerOpaque) && n.inert
         if (skipInert && !hasActiveModal) return true
-        if (n.isCovered || n.isDialogRoot || n.opacity <= 0f) return true
+        if (n.isCovered || n.isDialogRoot || gt.occlusionAlpha(n, forAccessibility) <= 0f) return true
         val hasArea = n.shownWidth > 0f && n.shownHeight > 0f
         val x0 = baseX + (n.shownX + scene.transforms.dx(n))
         val y0 = baseY + (n.shownY + scene.transforms.dy(n))
@@ -125,19 +128,19 @@ internal class OcclusionSyncCache {
             if (x1 < nextClipR) nextClipR = x1
             if (y1 < nextClipB) nextClipB = y1
         } else if (n.clipEnabled) {
-            if (n.clipW <= 0f || n.clipH <= 0f) return true
+            if (n.shownClipW <= 0f || n.shownClipH <= 0f) return true
             val cx0 = x0 + n.clipX
             val cy0 = y0 + n.clipY
-            val cx1 = cx0 + n.clipW
-            val cy1 = cy0 + n.clipH
+            val cx1 = cx0 + n.shownClipW
+            val cy1 = cy0 + n.shownClipH
             if (cx0 > nextClipL) nextClipL = cx0
             if (cy0 > nextClipT) nextClipT = cy0
             if (cx1 < nextClipR) nextClipR = cx1
             if (cy1 < nextClipB) nextClipB = cy1
         }
         if (nextClipR < nextClipL || nextClipB < nextClipT) return true
-        val childBaseX = if (n.isScrollable) x0 - n.scrollX else x0
-        val childBaseY = if (n.isScrollable) y0 - scene.shownScrollY(n) else y0
+        val childBaseX = if (n.isScrollable) x0 - wholePixels(scene.shownScrollX(n), density) else x0
+        val childBaseY = if (n.isScrollable) y0 - wholePixels(scene.shownScrollY(n), density) else y0
         val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
         for (c in n.children) {
             if (!collectSubtreeSolidBounds(
@@ -343,14 +346,14 @@ internal class OcclusionSyncCache {
     ): Boolean {
         if (hiddenReorderRowId != 0 && id == hiddenReorderRowId) return true
         val gt = transformFor(id)
-        if (gt != null && gt.scale <= 0f) return true
-        if ((gt != null && (gt.tx != 0f || gt.ty != 0f || gt.scale != 1f || gt.rotateDeg != 0f || !gt.heightOverride.isNaN())) ||
+        if (gt != null && gt.collapsed) return true
+        if ((gt != null && (gt.tx != 0f || gt.ty != 0f || gt.scaled || gt.rotateDeg != 0f || !gt.heightOverride.isNaN())) ||
             scene.columnOf(id) != null
         ) {
             return false
         }
         val n = scene.nodes[id] ?: return true
-        val effAlpha = n.opacity * (gt?.opacity ?: 1f)
+        val effAlpha = gt.occlusionAlpha(n, forAccessibility = false)
         if (n.isCovered || n.isDialogRoot || effAlpha <= 0f) return true
         val x0 = baseX + (n.shownX + scene.transforms.dx(n))
         val y0 = baseY + (n.shownY + scene.transforms.dy(n))
@@ -389,16 +392,16 @@ internal class OcclusionSyncCache {
         } else if (n.clipEnabled) {
             val cx0 = x0 + n.clipX
             val cy0 = y0 + n.clipY
-            val cx1 = cx0 + n.clipW
-            val cy1 = cy0 + n.clipH
+            val cx1 = cx0 + n.shownClipW
+            val cy1 = cy0 + n.shownClipH
             if (cx0 > nextClipL) nextClipL = cx0
             if (cy0 > nextClipT) nextClipT = cy0
             if (cx1 < nextClipR) nextClipR = cx1
             if (cy1 < nextClipB) nextClipB = cy1
         }
         if (nextClipR <= nextClipL || nextClipB <= nextClipT) return true
-        val childBaseX = if (n.isScrollable) x0 - n.scrollX else x0
-        val childBaseY = if (n.isScrollable) y0 - scene.shownScrollY(n) else y0
+        val childBaseX = if (n.isScrollable) x0 - wholePixels(scene.shownScrollX(n), density) else x0
+        val childBaseY = if (n.isScrollable) y0 - wholePixels(scene.shownScrollY(n), density) else y0
         val nextOpaque = parentOpaque && effAlpha >= 0.999f
         for (c in n.children) {
             if (!collectBackdropSubtreeBounds(
@@ -738,6 +741,7 @@ internal fun SceneState.coveredByLaterSibling(
     initialScratchInv = cache?.scratchInv,
     initialScratchPts = cache?.scratchPts,
     visitCounter = visitCounter,
+    density = cache?.density ?: 0f,
     scanLater = if (cache != null) {
         { parentKey, siblings, childId, parentMatrix, hasActiveModal, onCandidate ->
             cache.forEachLaterCandidate(

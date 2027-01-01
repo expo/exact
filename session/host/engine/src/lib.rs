@@ -16,7 +16,7 @@ use exact_session_host::{
     About, Answer, Answered, CandidateStyle, CapabilityInfo, Diagnostic, Host, JournalDisposition,
     JournalReceipt, Record, Revisions, StagedStyle, StyleAccepted, Verdict, Work,
 };
-use exact_session_host::{Applied, Through, ENGINE};
+use exact_session_host::{Applied, SiteRead, Through, ENGINE};
 use std::path::{Path, PathBuf};
 
 /// The one answer of `$kind` that `$op` should give, or a refusal.
@@ -169,6 +169,13 @@ impl Interim {
             Record::Press(id) => self.input(Event::Press {
                 node: self.target(&id)?,
             })?,
+            Record::Action { test_id, name } => {
+                let node = self.target(&test_id)?;
+                let node =
+                    exact_session::test_driver::action_button(&self.client, node, &test_id, &name)
+                        .map_err(|why| explained(ids::SESSION_REFUSED, why))?;
+                self.input(Event::Press { node })?
+            }
             Record::Type { test_id, text } => {
                 match self.call(Op::Type {
                     test_id: test_id.clone(),
@@ -226,6 +233,17 @@ impl Interim {
                 }
             }
             Record::Open(url) => Answered::Opened(said!(self, Op::Open(url), Said::Opened)),
+            Record::OpenLive(_)
+            | Record::LiveRequests
+            | Record::StartFrames { .. }
+            | Record::StopFrames(_)
+            | Record::Drag { .. }
+            | Record::FinishDrag => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Use `exact open ios / --live` for device time.",
+                ))
+            }
             Record::State(read) => Answered::State(said!(self, Op::State(read), Said::State)),
             Record::Texts(id) if id.is_empty() => Answered::Texts(
                 said!(self, Op::Screen, Said::Screen)
@@ -271,7 +289,13 @@ impl Interim {
                 let file = file.ok_or_else(other)?;
                 Answered::Inspected { file, site }
             }
-            Record::PublishedSite(id) => {
+            Record::PublishedSite(SiteRead::TextLines { .. }) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "The engine has no line geometry. Inspect the web host.",
+                ));
+            }
+            Record::PublishedSite(SiteRead::Id(id)) => {
                 let result = said!(self, Op::PublishedSite(id), Said::PublishedSite);
                 let (file, site, source_revision) =
                     result.map_err(|error| explained(ids::SESSION_NO_TARGET, error))?;
@@ -279,6 +303,7 @@ impl Interim {
                     file,
                     site,
                     source_revision,
+                    geometry: None,
                 }
             }
             Record::MountedAt {
@@ -303,7 +328,7 @@ impl Interim {
                     ));
                 }
                 let initial = if self.original_design.is_none() {
-                    let sources = exact_session::authored::Sources::read(&self.copy)
+                    let sources = exact_session::authored::Sources::read(&self.copy, None)
                         .map_err(|e| explained(ids::SESSION_REFUSED, e))?;
                     sources
                         .app_design()
@@ -357,6 +382,12 @@ impl Interim {
                 property,
                 value,
             } => self.styled(&test_id, &property, &value, None, None)?.0,
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Run screenshot, tree and Enter browser steps with `exact test web`",
+                ))
+            }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {
                 return Err(explained(
@@ -657,6 +688,7 @@ impl Interim {
             record,
             Record::Open(_)
                 | Record::Press(_)
+                | Record::Action { .. }
                 | Record::Type { .. }
                 | Record::Back
                 | Record::Scroll { .. }

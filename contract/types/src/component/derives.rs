@@ -29,7 +29,7 @@ impl Dependencies {
             return;
         }
         let first_derive = c.props.len() + c.injects.len() + c.states.len();
-        let mut scope = types.component_scope(c, ct);
+        let mut scope = types.component_scope(c, ct).for_probe();
         for _round in 0..(c.derives.len() + 2) {
             let mut changed = false;
             for &i in &self.order {
@@ -76,7 +76,7 @@ impl Dependencies {
             if !matches!(&results[i], Ok(t) if !t.is_complete()) || self.cyclic[i] {
                 continue;
             }
-            let untyped_state = first_free(&c.derives[i].expr, &|_| false, &mut |name| {
+            let untyped_state = first_free(&c.derives[i].expr, &|_, _| false, &mut |name| {
                 matches!(scope.lookup(name), Some((Ref::Slot(_), t)) if !t.is_complete())
             }).is_some();
             if untyped_state || self.reads[i].iter().any(|&d| refused[d]) {

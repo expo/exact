@@ -1,17 +1,23 @@
 //! Development-only source locations beside a plan, never inside its bytes.
 //! @ref LLP 1035.005 D3; LLP 1035.002 D6.
 
-use crate::{sources::Sources, BakeError, CompileError, RelatedLocation};
+use crate::{share::skips_share, sources::Sources, BakeError, CompileError, RelatedLocation};
 use contract_lower::{CaptureSites, Declared, Origin, Sites};
 use contract_syntax::Span;
+use exact_plan::{NodesId, Plan};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
+#[path = "admission_sites.rs"]
+mod admission_sites;
 #[path = "component_costs.rs"]
 mod component_costs;
 #[path = "component_locations.rs"]
 mod component_locations;
+#[path = "development_table.rs"]
+mod development_table;
 #[path = "omitted_sites.rs"]
 mod omitted_sites;
 #[path = "plan_map.rs"]
@@ -21,7 +27,12 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
+pub use admission_sites::{
+    binding_declarations, by_message, cache_only_image, unheeded_uses, WRITING_MODE_REPAIR,
+};
+pub(crate) use admission_sites::{check_saved_host_support, reorder_refusals};
 pub use component_locations::ComponentLocations;
+pub use development_table::{DevelopmentLocation, DevelopmentTable};
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
 /// edits one; a layout row, a prop or a handler is the author's. The source
@@ -29,6 +40,23 @@ pub use component_locations::ComponentLocations;
 pub fn paint_row(a: &contract_syntax::Attr) -> bool {
     let rows = contract_lower::tags::rows(a);
     !rows.is_empty() && !rows.iter().any(|r| r.affects_layout())
+}
+
+/// The name and the type of each argument, for every canvas that names a surface. A type that
+/// the compiler does not know is empty.
+pub type SurfaceCalls = BTreeMap<String, BTreeSet<Vec<(String, String)>>>;
+
+/// The table of the plan that a declaration belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Declaration {
+    /// A state, or the outcome of a mutation.
+    Slot,
+    /// A `derive`.
+    Derive,
+    /// A `resource`.
+    Resource,
+    /// An `action`.
+    Action,
 }
 
 /// Compiler-owned locations for plan nodes and named declarations.
@@ -44,6 +72,10 @@ pub struct SourceMap {
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
+    language_routes: std::collections::BTreeSet<String>,
+    declared_modals: Vec<String>,
+    /// See [`contract_lower::walks_visits`].
+    pub(crate) walks_visits: bool,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -184,45 +216,46 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let refusal = |id, span, message| {
-            self.sources
-                .resolve(contract_lower::LowerError { id, message, span }.into())
-        };
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            return Err(sites
-                .share_paths
-                .iter()
-                .map(|&span| refusal("share-file-target", span, message.clone()))
-                .collect());
-        }
-        let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
-        };
-        Err(vec![refusal(id, span, message)])
+    /// The selected example's environment stays out of the app plan.
+    pub fn preview_launch(&self) -> Option<&crate::previews::PreviewLaunch> {
+        self.sources.preview.as_deref()
+    }
+
+    /// Swift fixture selected for a native preview. Never encoded in the plan.
+    pub fn preview_setup(&self) -> Option<&str> {
+        self.preview_launch()?.setup()
+    }
+
+    /// Contract file, line and column of the selected setup option.
+    pub fn preview_setup_location(&self) -> Option<String> {
+        let (_, span) = self.preview_launch()?.setup.as_deref()?;
+        Some(format!(
+            "{}:{}:{}",
+            self.sources.path(*span).display(),
+            span.line,
+            span.col
+        ))
     }
 
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }
 
+    /// The packages that `app.json` lists and only the files of other targets use.
+    pub fn used_elsewhere(&self) -> &std::collections::BTreeSet<String> {
+        &self.sources.used_elsewhere
+    }
+
     /// The full plan and its locations for target checks, when a literal
     /// argument let the compiler omit an arm from the published plan.
     pub fn unpruned(&self) -> Option<&(exact_plan::Plan, SourceMap)> {
         self.unpruned.as_deref()
+    }
+
+    /// Transfer the original to the publisher for the checks of omitted arms.
+    /// The final map can then outlive those checks without holding the original.
+    pub fn take_unpruned(&mut self) -> Option<std::sync::Arc<(Plan, SourceMap)>> {
+        self.unpruned.take()
     }
 
     pub(crate) fn into_admission(self, plan: exact_plan::Plan) -> (exact_plan::Plan, Self) {
@@ -275,6 +308,24 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            walks_visits: contract_lower::walks_visits(&file),
+            language_routes: file
+                .routes
+                .iter()
+                .flat_map(|table| &table.rows)
+                .filter(|row| row.fields.iter().any(|field| field.name == "lang"))
+                .map(|row| row.name.clone())
+                .collect(),
+            declared_modals: file
+                .routes
+                .iter()
+                .flat_map(|table| &table.rows)
+                .filter(|row| {
+                    row.presentation_written
+                        && matches!(row.presentation.as_deref(), Some("modal" | "inspector"))
+                })
+                .map(|row| row.name.clone())
+                .collect(),
             graph_base: std::sync::Arc::new(graph_base),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
         };
@@ -292,6 +343,50 @@ impl SourceMap {
     /// The app directory the compiler used for the manifest and local resources.
     pub fn compiled_app_root(&self) -> &Path {
         &self.graph_base.app_root
+    }
+
+    /// Whether this program was compiled for a session that has neither a host nor a target. Its
+    /// `exactPage().platform` is `"web"`, but its `by platform` imports read the shared files.
+    pub fn hostless(&self) -> bool {
+        self.sources.hostless
+    }
+
+    /// Local names of module operations across the compiled files, paired with
+    /// their program-wide names. Different files can reuse a local name.
+    pub fn module_aliases(&self) -> &[(String, String)] {
+        &self.sources.module_aliases
+    }
+
+    /// Whether TypeScript imports a stream from an app-owned module.
+    pub fn imports_module_stream(&self) -> bool {
+        self.sources.imports_module_stream
+    }
+
+    /// The platform that this program runs as without its host.
+    pub fn tested(&self) -> Option<&str> {
+        self.sources.tested.as_deref()
+    }
+
+    /// A compiler session that compiles the app for the same session or host.
+    pub fn compiler(&self) -> crate::CompileSession {
+        match self.tested() {
+            Some(target) => crate::CompileSession::for_test(Some(target)),
+            None if self.hostless() => crate::CompileSession::for_target(None),
+            None => crate::CompileSession::new(),
+        }
+    }
+
+    /// Look up the declaration by the local name, independent of the import alias.
+    pub fn local_view(
+        &self,
+        package: &str,
+        name: &str,
+    ) -> Option<&crate::package_views::PackageView> {
+        let tag = exact_module_schema::local::view_tag(package, name);
+        self.sources
+            .views
+            .get(&tag)
+            .filter(|v| v.package == package)
     }
 
     /// Literal SVG image sources relative to the app, including missing files.
@@ -333,6 +428,32 @@ impl SourceMap {
         needed_locally: bool,
         check_secondary: bool,
     ) -> Result<Option<PublicationDeclarations>, String> {
+        self.publication_declarations_excluding(plan, needed_locally, check_secondary, &[])
+    }
+
+    /// Declare which resources can take an async iterator when `app.ts` reads a module stream.
+    /// A session actor declares its own readers. `beside_actor` says that the host also shows
+    /// each value of a function outside the actor.
+    pub fn declare_stream_reads(
+        &self,
+        plan: &exact_plan::Plan,
+        text: &mut String,
+        beside_actor: bool,
+    ) {
+        let actor = (self.admitted_manifest()).is_some_and(|(m, _)| !m.data_actor().is_empty());
+        if self.imports_module_stream() && (beside_actor || !actor) {
+            crate::typescript::declare_stream_reads(plan, text);
+        }
+    }
+
+    /// TypeScript declarations for `app.ts`, omitting sources that compiled Rust code exports.
+    pub fn publication_declarations_excluding(
+        &self,
+        plan: &exact_plan::Plan,
+        needed_locally: bool,
+        check_secondary: bool,
+        rust_sources: &[String],
+    ) -> Result<Option<PublicationDeclarations>, String> {
         let exports = self
             .sources
             .app_design_source
@@ -355,11 +476,11 @@ impl SourceMap {
         if !needed_locally && !retain {
             return Ok(None);
         }
-        let text = crate::typescript_exporting(
-            widget_plan.as_ref().unwrap_or(plan),
-            exports.as_deref(),
-            &[],
-        )?;
+        let plan = widget_plan.as_ref().unwrap_or(plan);
+        let mut text = crate::typescript_exporting(plan, exports.as_deref(), rust_sources)?;
+        if let Some((manifest, _)) = self.admitted_manifest() {
+            manifest.declare_actor_reads(plan, &mut text);
+        }
         Ok(Some(PublicationDeclarations {
             text,
             replay: retain,
@@ -372,12 +493,35 @@ impl SourceMap {
         self.event_streams.as_deref().map_err(String::as_str)
     }
 
-    /// A hostless runner cannot retain a TypeScript realm between calls.
+    /// Only a test keeps a TypeScript module between calls. The replay of an opened session and
+    /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
-        if let Some((manifest, _)) = self.admitted_manifest() {
-            manifest.admit_data_actor(false, true)?;
+        match self.admitted_manifest() {
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build android`, `exact build linux`, `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            _ => Ok(()),
         }
-        Ok(())
+    }
+
+    fn shares_files_on(&self, plan: &exact_plan::Plan, host: &str) -> bool {
+        self.sites
+            .share_files
+            .keys()
+            .any(|&call| !skips_share(plan, call, host, true))
+    }
+
+    /// The app files that `plan` can share or preview on `host`.
+    /// Drag and upload grants are separate.
+    pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
+        if matches!(host, "ios" | "macos") && self.collection.is_some() {
+            return Default::default();
+        }
+        let manifest = self.sources.manifest.as_ref();
+        manifest
+            .filter(|_| {
+                matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
+                    || self.shares_files_on(plan, host)
+            })
+            .map_or_else(Default::default, |m| crate::grants::share(m, host))
     }
 
     /// The manifest selected for this compilation and its input bytes.
@@ -394,17 +538,24 @@ impl SourceMap {
         self.wrote_notfound
     }
 
+    /// All links on a site with path languages open separate documents.
+    pub fn language_documents(&self) -> bool {
+        !self.language_routes.is_empty()
+    }
+
+    /// Whether the single parameter listed by `pages=` selects the document language.
+    pub fn language_route(&self, name: &str) -> bool {
+        self.language_routes.contains(name)
+    }
+
+    /// Routes written with `modal`, before stack normalization infers it from a column.
+    pub fn declared_modals(&self) -> &[String] {
+        &self.declared_modals
+    }
+
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
         let text = self.sources.texts.get(span.source_id as usize)?;
         Some((self.sources.path(span), text, span))
-    }
-
-    /// The `detents` fields of modal routes in the admission map.
-    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
-        self.sites
-            .modal_detents
-            .iter()
-            .filter_map(|&span| self.source_at(span))
     }
 
     /// The declaration that selected the collection port, in its original source.
@@ -439,7 +590,7 @@ impl SourceMap {
             .map(|id| self.sources.paths()[id].as_path())
     }
 
-    /// Checked argument types of a surface call in this compilation's plan.
+    /// Checked argument types of a surface call in this compilation's plan, for a host's build.
     pub fn surface_signature(
         &self,
         surface: exact_plan::SurfacesId,
@@ -449,6 +600,26 @@ impl SourceMap {
             .as_ref()?
             .get(&surface.0)
             .map(Vec::as_slice)
+    }
+
+    /// The arguments that each canvas passes to its surface, for a host that builds the app's own
+    /// drawers (LLP 1009).
+    pub fn surface_calls(&self, plan: &exact_plan::Plan) -> SurfaceCalls {
+        const CANVAS: u8 = exact_kernel_style::NodeType::Canvas as u8;
+        let mut calls = SurfaceCalls::new();
+        let canvases = plan.nodes.iter().filter(|n| n.node_type == CANVAS);
+        for id in canvases.filter_map(|n| n.surface) {
+            let surface = plan.surface(id);
+            let types = self.surface_signature(id).unwrap_or_default();
+            let args = surface.args.iter().enumerate().map(|(index, arg)| {
+                let kind = types.get(index).map_or("", |ty| ty.word());
+                (plan.str(plan.surface_arg(arg).name).into(), kind.into())
+            });
+            let call = args.collect();
+            let name = plan.str(surface.name).to_owned();
+            calls.entry(name).or_default().insert(call);
+        }
+        calls
     }
 
     /// A producer compiled a verified copy of the app tree. Restore its original
@@ -533,12 +704,8 @@ impl SourceMap {
     }
 
     fn at(&self, out: &mut Vec<u8>, span: Span) {
-        Self::at_file(out, span, &self.sources.path(span).to_string_lossy());
-    }
-
-    fn at_file(out: &mut Vec<u8>, span: Span, file: &str) {
         out.extend_from_slice(b"\"file\":");
-        quote(out, file);
+        quote(out, &self.sources.path(span).to_string_lossy());
         write!(
             out,
             ",\"line\":{},\"col\":{},\"end_col\":{}",
@@ -607,12 +774,7 @@ impl SourceMap {
         (steps != lexical).then_some(steps)
     }
 
-    fn declarations(
-        &self,
-        out: &mut Vec<u8>,
-        declarations: &[Declared],
-        public: bool,
-    ) -> Result<(), String> {
+    fn declarations(&self, out: &mut Vec<u8>, declarations: &[Declared]) {
         out.push(b'{');
         for (i, declaration) in declarations.iter().enumerate() {
             if i != 0 {
@@ -620,11 +782,7 @@ impl SourceMap {
             }
             quote(out, &declaration.name);
             out.extend_from_slice(b":{");
-            if public {
-                Self::at_file(out, declaration.span, self.public_name(declaration.span)?);
-            } else {
-                self.at(out, declaration.span);
-            }
+            self.at(out, declaration.span);
             out.extend_from_slice(b",\"component\":");
             quote(
                 out,
@@ -636,7 +794,15 @@ impl SourceMap {
             out.push(b'}');
         }
         out.push(b'}');
-        Ok(())
+    }
+
+    pub(crate) fn motion_game(&self, action: exact_plan::ActionsId, pc: usize) -> bool {
+        let Some(canvas) = self.sites.motion_canvases.get(&(action, pc)) else {
+            return false;
+        };
+        self.admitted_manifest()
+            .and_then(|(manifest, _)| manifest.json["worlds"][canvas].as_str())
+            .is_some_and(|package| !package.trim().is_empty())
     }
 
     /// The authored command or send source at an offset in this action's bytecode.
@@ -647,6 +813,17 @@ impl SourceMap {
     ) -> Option<(&std::path::Path, Span)> {
         let span = *self.sites.commands.as_ref()?.get(&(action, pc))?;
         Some((self.sources.path(span), span))
+    }
+
+    /// For each `showModal` and `close`, keyed as [`Self::command`]: a node of the component copy
+    /// whose action wrote it. A copy without a node of its own has no entry.
+    pub fn dialog_commands(
+        &self,
+    ) -> std::collections::BTreeMap<(exact_plan::ActionsId, usize), usize> {
+        let node = |instance| (self.sites.nodes.iter()).position(|node| node.instance == instance);
+        (self.sites.dialog_commands.iter())
+            .filter_map(|(&at, &instance)| Some((at, node(instance)?)))
+            .collect()
     }
 
     /// Authored tool names in the admission map, in plan order.
@@ -683,6 +860,12 @@ impl SourceMap {
     pub fn node(&self, node: usize) -> Option<(&std::path::Path, (Span, Span))> {
         let site = self.sites.nodes.get(node)?;
         Some((self.sources.path(site.span), (site.span, site.end)))
+    }
+
+    /// The component whose view declared this element, including inlined views.
+    pub fn node_component_name(&self, node: usize) -> Option<&str> {
+        let site = self.sites.nodes.get(node)?;
+        Some(&self.sites.instances[site.instance as usize].component)
     }
 
     /// The authored attribute responsible for a binding, including a pressed-state style.
@@ -724,6 +907,37 @@ impl SourceMap {
         Some((self.sources.path(span), span))
     }
 
+    /// Resolve one admission site, falling back to the declaring node when
+    /// the attribute span is absent. Callers expand shared bindings and calls.
+    pub fn admission_source(
+        &self,
+        plan: &exact_plan::Plan,
+        site: exact_core_plan::AdmissionSite,
+    ) -> Option<(&Path, Span)> {
+        use exact_core_plan::AdmissionSite::*;
+        let (node, source) = match site {
+            NodeBinding(node, id) => {
+                let b = plan.binding(id);
+                (node, self.binding_source(node.0 as usize, b.kind, b.id))
+            }
+            Handler(node, id) => (
+                node,
+                self.handler_source(node.0 as usize, plan.handler(id).event),
+            ),
+            Node(node) => (node, None),
+            Resource(id) => return self.resource_source(id),
+            Action(id) => {
+                let span = self.sites.actions.get(id.0 as usize)?.span;
+                return Some((self.sources.path(span), span));
+            }
+            Binding(_) | ModuleSource(_) | Send(_) => return None,
+        };
+        source.or_else(|| {
+            self.node(node.0 as usize)
+                .map(|(file, (start, _))| (file, start))
+        })
+    }
+
     /// Calls of a node's enclosing components, including uses of a shared body.
     pub fn node_calls<'a>(
         &'a self,
@@ -750,6 +964,23 @@ impl SourceMap {
     /// The shared definition holding the plan node, when its component was compiled once.
     pub fn node_component(&self, node: usize) -> Option<exact_plan::ComponentDefsId> {
         self.sites.nodes.get(node)?.component_def
+    }
+
+    /// The grouped layout or route header recorded for this development site.
+    pub fn presentation(&self, node: usize) -> Option<contract_lower::Presentation> {
+        self.sites.nodes.get(node)?.presentation
+    }
+
+    /// The compiler holds the public name and text even for a built-in component.
+    pub fn source_token(&self, span: Span) -> Option<(&str, &str)> {
+        let (_, text, _) = self.source_at(span)?;
+        let [a, b] = self
+            .source_range(span, span, &mut Default::default())
+            .ok()?;
+        Some((
+            self.public_name(span).ok()?,
+            text.get(a as usize..b as usize)?,
+        ))
     }
 
     /// The attribute that authored the plan node's base style row.
@@ -802,6 +1033,46 @@ impl SourceMap {
             .iter()
             .filter(|node| node.button.as_ref().is_some_and(|b| b.migrate))
             .map(|node| (self.sources.path(node.span), node.span))
+            .collect()
+    }
+
+    /// Buttons that lowering drew as a bare box, each with its reason.
+    pub(crate) fn bare_buttons(&self) -> impl Iterator<Item = (&Path, Span, &str)> {
+        self.sites.nodes.iter().filter_map(|node| {
+            let reason = node.button.as_ref()?.bare_reason.as_deref()?;
+            Some((self.sources.path(node.span), node.span, reason))
+        })
+    }
+
+    /// The buttons that lowering drew as a box in the route `header` that holds one of `nodes`,
+    /// each with the style that made it one. A platform's navigation bar has no place for a box.
+    pub fn boxed_bar_buttons(&self, plan: &Plan, nodes: &[NodesId]) -> Vec<(NodesId, String)> {
+        use exact_core_plan::{enclosing_row, literal_text, BindingKey};
+        use exact_kernel_style::PropId::{NavigationKey, SemanticTag};
+        let routed = |b| plan.binding(b).is_prop(NavigationKey);
+        // The box right below the route, if it is a `header`.
+        let bar = |id| {
+            std::iter::successors(Some(id), |&at| enclosing_row(plan, &plan.node(at)))
+                .take_while(|&at| !plan.node(at).bindings.iter().any(routed))
+                .last()
+                .filter(|&at| literal_text(plan, &plan.node(at), SemanticTag) == Some("header"))
+        };
+        let Some(header) = nodes.iter().find_map(|&id| bar(id)) else {
+            return Vec::new();
+        };
+        let boxed = (0..).map(NodesId).zip(&self.sites.nodes);
+        boxed
+            .filter_map(|(id, site)| Some((id, site.button.as_ref().filter(|b| !b.native)?)))
+            .filter(|(id, _)| bar(*id) == Some(header))
+            .map(|(id, button)| {
+                // A reason is a style's name, or a sentence whose later parts lead away from the bar.
+                let reason = button.bare_reason.as_deref().unwrap_or("appearance");
+                let first = reason.split("; ").next().filter(|part| part.contains('`'));
+                (
+                    id,
+                    first.map_or_else(|| format!("its `{reason}` draws a box"), str::to_owned),
+                )
+            })
             .collect()
     }
 
@@ -1101,8 +1372,7 @@ impl SourceMap {
             }
             out.push(b']');
         }
-        self.write_declarations(&mut out, false)
-            .expect("the full map retains the compiler's paths");
+        self.write_declarations(&mut out);
         if !self.sites.component_uses.is_empty() {
             out.extend_from_slice(b",\"component_uses\":[");
             for (i, &(span, _)) in self.sites.component_uses.iter().enumerate() {
@@ -1125,30 +1395,35 @@ impl SourceMap {
         String::from_utf8(out).expect("JSON serialization is UTF-8")
     }
 
-    /// Only the declarations an engine's journal needs at open.
-    pub fn declarations_json(&self) -> Result<String, String> {
-        let mut out = vec![b'{'];
-        self.write_declarations(&mut out, true)?;
-        out.push(b'}');
-        Ok(String::from_utf8(out).expect("JSON serialization is UTF-8"))
+    /// Every slot, derive, resource and action of the plan: its kind and name, its public file and
+    /// its first token.
+    pub fn declaration_places(&self) -> Result<Vec<(Declaration, &str, &str, Span)>, String> {
+        let sites = &self.sites;
+        [
+            (Declaration::Slot, &sites.slots),
+            (Declaration::Derive, &sites.derives),
+            (Declaration::Resource, &sites.resources),
+            (Declaration::Action, &sites.actions),
+        ]
+        .into_iter()
+        .flat_map(|(kind, declared)| declared.iter().map(move |d| (kind, d)))
+        .map(|(kind, d)| Ok((kind, d.name.as_str(), self.public_name(d.span)?, d.span)))
+        .collect()
     }
 
-    fn write_declarations(&self, out: &mut Vec<u8>, public: bool) -> Result<(), String> {
+    fn write_declarations(&self, out: &mut Vec<u8>) {
         let sections = [
             ("slots", &self.sites.slots),
             ("derives", &self.sites.derives),
             ("resources", &self.sites.resources),
             ("actions", &self.sites.actions),
         ];
-        for (i, (kind, declarations)) in sections.into_iter().enumerate() {
-            if !public || i != 0 {
-                out.push(b',');
-            }
+        for (kind, declarations) in sections {
+            out.push(b',');
             quote(out, kind);
             out.push(b':');
-            self.declarations(out, declarations, public)?;
+            self.declarations(out, declarations);
         }
-        Ok(())
     }
 }
 
@@ -1156,75 +1431,6 @@ fn quote(out: &mut Vec<u8>, value: &str) {
     serde_json::to_writer(out, value).expect("writing JSON into a Vec cannot fail");
 }
 
-/// A development location, with byte offsets and one-based printed positions.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DevelopmentLocation {
-    /// The source's public identity.
-    pub path: String,
-    /// Byte offsets of the declaration's first token and past its last.
-    pub range: [u32; 2],
-    /// Line and column of each end: `[line, col, end_line, end_col]`.
-    pub position: [u32; 4],
-}
-
-/// One lookup for source-backed and delivered development sessions.
-pub struct DevelopmentTable {
-    plan_digest: [u8; 32],
-    entries: std::collections::BTreeMap<(u8, u64), DevelopmentLocation>,
-    contract_revision: Option<String>,
-}
-const COMPONENT_USE_SITE: u8 = 8;
-const CONTRACT_REVISION: u8 = 9;
-
-impl DevelopmentTable {
-    /// The plan identity validated when this table was read.
-    pub fn plan_digest(&self) -> [u8; 32] {
-        self.plan_digest
-    }
-
-    /// The location of plan node `id` (kind 0), write `id` (kind 1) or region `id` (kind 2).
-    pub fn get(&self, kind: u8, id: u64) -> Option<&DevelopmentLocation> {
-        self.entries.get(&(kind, id))
-    }
-
-    /// The Contract source revision captured by this development publication.
-    pub fn contract_revision(&self) -> Option<&str> {
-        self.contract_revision.as_deref()
-    }
-
-    /// Every node's authored site, in plan order.
-    pub fn node_locations(&self) -> impl Iterator<Item = (u64, &DevelopmentLocation)> {
-        self.entries
-            .range((0, 0)..(1, 0))
-            .map(|(&(_, id), location)| (id, location))
-    }
-
-    /// Where this use of a shared component body was authored.
-    pub fn component_use(&self, id: exact_plan::ComponentUsesId) -> Option<&DevelopmentLocation> {
-        self.get(COMPONENT_USE_SITE, id.0.into())
-    }
-    /// Nodes whose complete compiler extent contains this one-based source position.
-    /// The smallest containing extent wins; an enclosing view is not the producer
-    /// of a declaration's inner line. Expanded copies at that same extent all stay.
-    pub fn nodes_at(&self, path: &str, line: u32, col: u32) -> Vec<(u64, &DevelopmentLocation)> {
-        if line == 0 || col == 0 {
-            return Vec::new();
-        }
-        let matches: Vec<_> = self
-            .node_locations()
-            .filter_map(|(id, site)| {
-                let [first, left, last, right] = site.position;
-                (site.path == path && (first, left) <= (line, col) && (line, col) < (last, right))
-                    .then_some((id, site))
-            })
-            .collect();
-        let width = matches.iter().map(|(_, s)| s.range[1] - s.range[0]).min();
-        matches
-            .into_iter()
-            .filter(|(_, s)| Some(s.range[1] - s.range[0]) == width)
-            .collect()
-    }
-}
 pub(crate) fn public_path(path: &str) -> bool {
     let path = path.strip_prefix("exact:").unwrap_or(path);
     !path.is_empty()
@@ -1233,220 +1439,6 @@ pub(crate) fn public_path(path: &str) -> bool {
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != ".." && p != "~")
 }
-impl SourceMap {
-    /// Build XST version 1 with compiler-recorded public source identities.
-    pub fn development_table(
-        &self,
-        plan: &[u8],
-        _app: &std::path::Path,
-    ) -> Result<Vec<u8>, String> {
-        self.development_table_with_uses(plan, true)
-    }
-
-    /// Encode the ordinary development sites, optionally including the component call sites.
-    pub fn development_table_with_uses(&self, plan: &[u8], uses: bool) -> Result<Vec<u8>, String> {
-        self.encode_sites(plan, uses, true)
-    }
-
-    /// Encode declaration provenance for verification without caller or revision records.
-    pub fn verification_table(&self, plan: &[u8]) -> Result<Vec<u8>, String> {
-        self.encode_sites(plan, false, false)
-    }
-
-    fn encode_sites(&self, plan: &[u8], uses: bool, revision: bool) -> Result<Vec<u8>, String> {
-        let mut out = b"XST\x01".to_vec();
-        out.extend_from_slice(&Sha256::digest(plan));
-        let nodes = (0..self.sites.nodes.len()).map(|id| (0, id as u64));
-        let writes = self.sites.writes.iter().map(|(pc, _)| (1, *pc));
-        let regions = (0..self.sites.region_spans.len()).map(|id| (2, id as u64));
-        let count = if uses {
-            self.sites.component_uses.len()
-        } else {
-            0
-        };
-        let uses = (0..count).map(|id| (COMPONENT_USE_SITE, id as u64));
-        let styles = self.style_sites(plan)?;
-        let mut line_starts = std::collections::HashMap::<u32, Vec<usize>>::new();
-        let ordinary = nodes
-            .chain(writes)
-            .chain(regions)
-            .chain(uses)
-            .map(|(kind, id)| (kind, id, None));
-        for (kind, id, style) in
-            ordinary.chain(styles.into_iter().map(|(k, i, s, e)| (k, i, Some((s, e)))))
-        {
-            let (span, end) = if let Some(style) = style {
-                style
-            } else {
-                match kind {
-                    0 => self.node(id as usize),
-                    1 => self.write(id),
-                    COMPONENT_USE_SITE => {
-                        self.component_use(exact_plan::ComponentUsesId(id as u32))
-                    }
-                    _ => self.region(id as usize),
-                }
-                .ok_or("development sites: missing source range; rebuild the mapped plan")?
-                .1
-            };
-            let at = self.development_location(span, end, &mut line_starts)?;
-            out.push(kind);
-            out.extend_from_slice(&id.to_le_bytes());
-            out.extend_from_slice(
-                &u32::try_from(at.path.len())
-                    .map_err(|_| "development sites: path too long")?
-                    .to_le_bytes(),
-            );
-            out.extend_from_slice(at.path.as_bytes());
-            for n in at.range.into_iter().chain(at.position) {
-                out.extend_from_slice(&n.to_le_bytes());
-            }
-        }
-        if revision {
-            let files = self
-                .compiled_sources()
-                .enumerate()
-                .filter_map(|(i, (path, text))| {
-                    if path.extension().is_none_or(|ext| ext != "contract")
-                        || matches!(
-                            self.sources.origins[i],
-                            crate::Origin::Builtin | crate::Origin::Pinned(_)
-                        )
-                    {
-                        return None;
-                    }
-                    Some((self.sources.home(i)?, text))
-                });
-            out.push(CONTRACT_REVISION);
-            out.extend_from_slice(&contract_revision(files));
-        }
-        out.extend_from_slice(&Sha256::digest(&out));
-        Ok(out)
-    }
-
-    fn public_name(&self, span: Span) -> Result<&str, String> {
-        self.sources
-            .home(span.source_id as usize)
-            .filter(|p| public_path(p))
-            .ok_or_else(|| {
-                "development sites: source needs a public identity; name its package".into()
-            })
-    }
-
-    fn development_location(
-        &self,
-        span: Span,
-        end: Span,
-        line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
-    ) -> Result<DevelopmentLocation, String> {
-        Ok(DevelopmentLocation {
-            path: self.public_name(span)?.into(),
-            range: self.source_range(span, end, line_starts)?,
-            position: [span.line, span.col, end.line, end.end_col],
-        })
-    }
-
-    fn source_range(
-        &self,
-        span: Span,
-        end: Span,
-        line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
-    ) -> Result<[u32; 2], String> {
-        let text = &self.sources.texts[span.source_id as usize];
-        let starts = line_starts.entry(span.source_id).or_insert_with(|| {
-            std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                .collect()
-        });
-        let offset = |line: u32, col: u32| -> Result<u32, String> {
-            let start = starts
-                .get(
-                    line.checked_sub(1)
-                        .ok_or("development sites: invalid line")? as usize,
-                )
-                .ok_or("development sites: invalid line")?;
-            let at = start
-                .checked_add(
-                    col.checked_sub(1)
-                        .ok_or("development sites: invalid column")? as usize,
-                )
-                .filter(|at| *at <= text.len())
-                .ok_or("development sites: invalid offset")?;
-            u32::try_from(at).map_err(|_| "development sites: source exceeds u32 offsets".into())
-        };
-        Ok([offset(span.line, span.col)?, offset(end.line, end.end_col)?])
-    }
-
-    /// Validate before lookup; the reader needs neither a compiler nor source files.
-    #[inline(never)]
-    pub fn read_development_table(bytes: &[u8], plan: &[u8]) -> Result<DevelopmentTable, String> {
-        let invalid = "development sites: corrupt table; rebuild the development bundle";
-        if bytes.len() < 68 || &bytes[..4] != b"XST\x01" {
-            return Err(invalid.into());
-        }
-        let plan_digest: [u8; 32] = bytes[4..36].try_into().map_err(|_| invalid)?;
-        if plan_digest[..] != Sha256::digest(plan)[..] {
-            return Err(
-                "development sites: plan digest mismatch; rebuild the development bundle".into(),
-            );
-        }
-        let (mut input, checksum) = bytes.split_at(bytes.len() - 32);
-        if Sha256::digest(input)[..] != *checksum {
-            return Err(invalid.into());
-        }
-        input = &input[36..];
-        let mut entries = std::collections::BTreeMap::new();
-        fn take<'a>(input: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
-            let out = input.get(..n)?;
-            *input = &input[n..];
-            Some(out)
-        }
-        let read = |input: &mut &[u8]| -> Option<((u8, u64), DevelopmentLocation)> {
-            let kind = take(input, 1)?[0];
-            let id = u64::from_le_bytes(take(input, 8)?.try_into().ok()?);
-            let len = u32::from_le_bytes(take(input, 4)?.try_into().ok()?) as usize;
-            let path = std::str::from_utf8(take(input, len)?).ok()?.to_owned();
-            let mut n = [0; 6];
-            for value in &mut n {
-                *value = u32::from_le_bytes(take(input, 4)?.try_into().ok()?);
-            }
-            if kind > COMPONENT_USE_SITE
-                || !public_path(&path)
-                || n[0] > n[1]
-                || n[2..].contains(&0)
-                || (n[2], n[3]) > (n[4], n[5])
-            {
-                return None;
-            }
-            Some((
-                (kind, id),
-                DevelopmentLocation {
-                    path,
-                    range: [n[0], n[1]],
-                    position: [n[2], n[3], n[4], n[5]],
-                },
-            ))
-        };
-        let mut contract_revision = None;
-        while let Some(&kind) = input.first() {
-            if kind == CONTRACT_REVISION {
-                let revision = input[1..].try_into().map_err(|_| invalid)?;
-                contract_revision = Some(contract_revision_label(revision));
-                break;
-            }
-            let (key, site) = read(&mut input).ok_or(invalid)?;
-            if entries.insert(key, site).is_some() {
-                return Err(invalid.into());
-            }
-        }
-        Ok(DevelopmentTable {
-            plan_digest,
-            entries,
-            contract_revision,
-        })
-    }
-}
-
 #[cfg(test)]
 #[path = "map_tests.rs"]
 mod portable_tests;

@@ -55,7 +55,7 @@ impl HostBlock {
             s.position = Position::Relative;
         }
         let basis = Some(self.extent[0]);
-        let padding = resolve_lengths(s.padding, [basis; 4], calc)?.map(Option::unwrap_or_default);
+        let padding = resolve_nonneg_edges(&s.padding, basis, calc)?;
         let edges = [
             padding[1] + padding[3] + s.border.left + s.border.right,
             padding[0] + padding[2] + s.border.top + s.border.bottom,
@@ -66,7 +66,7 @@ impl HostBlock {
             }
             for side in [start, end] {
                 s.inset[side] = LengthValue::Auto;
-                if s.margin[side] == LengthValue::Auto {
+                if s.margin[side].is_auto() {
                     s.margin[side] = LengthValue::Px(0.);
                 }
             }
@@ -86,7 +86,7 @@ impl HostBlock {
                     offset.map_or(LengthValue::Auto, |v| LengthValue::Px(v.to_f64() as f32));
                 s.inset[2] = LengthValue::Auto;
             }
-            if self.axes[a] == HostAxis::Maximum || s.size[a] == LengthValue::Auto {
+            if self.axes[a] == HostAxis::Maximum || s.size[a].is_auto() {
                 let edge = if s.box_sizing == BoxSizing::ContentBox {
                     edges[a]
                 } else {

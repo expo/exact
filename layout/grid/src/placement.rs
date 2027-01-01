@@ -71,7 +71,7 @@ pub fn project_subgrid_axis(
     Some((lines, margins))
 }
 
-fn placement([start, end]: [GridLine; 2], explicit: i64) -> (Option<i64>, i64) {
+pub(crate) fn placement([start, end]: [GridLine; 2], explicit: i64) -> (Option<i64>, i64) {
     use GridLine::*;
     let line = |line| line_index(line, explicit);
     let span = |span: u32| i64::from(span.max(1));
@@ -102,6 +102,16 @@ impl Item {
         let start = (self.start[axis] - first) as usize;
         start..start + self.span[axis] as usize
     }
+
+    /// Whether grid lanes choose the item's tracks as they stack it.
+    pub fn floats(self, axis: usize) -> bool {
+        self.definite[axis].is_none()
+    }
+
+    /// Puts an item grid lanes have placed at `start`.
+    pub fn place(&mut self, axis: usize, start: usize, first: i64) {
+        self.start[axis] = first + start as i64;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -131,8 +141,6 @@ enum Phase {
     Start,
     Probe(Candidate),
     Mark(Candidate),
-    Placed,
-    LockRows(i64),
     ClearOccupancy,
     Done,
 }
@@ -215,10 +223,14 @@ pub struct GridPlacement {
     pub(crate) items: Vec<Item>,
     pub(crate) has_table_cells: bool,
     table: bool,
+    /// Whether a child is a cell or another part of a table, as in every table of a document.
+    pub(crate) has_table_parts: bool,
     pub(crate) measure_intrinsic_rows: bool,
     pub(crate) intrinsic_grid_mode: Option<WritingMode>,
     pub(crate) out_of_flow: Vec<NodeKey>,
     explicit: [i64; 2],
+    /// The last line an item reaches in each axis.
+    last: [Option<i64>; 2],
     max_tracks: usize,
     pub(crate) first: [i64; 2],
     pub(crate) end: [i64; 2],
@@ -234,11 +246,13 @@ pub struct GridPlacement {
     occupied: Occupancy,
     locked_cursor: BTreeMap<i64, i64>,
     dense_cursor: BTreeMap<(Option<i64>, [i64; 2]), [i64; 2]>,
-    locked_first: i64,
     max_auto_span: i64,
     minor: usize,
     dense: bool,
     cursor: [i64; 2],
+    lanes: bool,
+    /// Whether an item's `order` can move it from its place among the children.
+    pub(crate) reordered: bool,
 }
 
 fn retire_map<K: 'static, V: 'static>(arena: &FragmentArena, map: &mut BTreeMap<K, V>) {
@@ -278,10 +292,12 @@ impl GridPlacement {
             items: Vec::with_capacity(tree.children(grid).len()),
             has_table_cells: false,
             table: style.display == Display::Table,
+            has_table_parts: false,
             measure_intrinsic_rows: false,
             intrinsic_grid_mode: None,
             out_of_flow: Vec::new(),
             explicit: explicit.map(|n| n as i64),
+            last: [None; 2],
             max_tracks,
             first: [0; 2],
             end: explicit.map(|n| n as i64),
@@ -297,12 +313,72 @@ impl GridPlacement {
             occupied: Occupancy::default(),
             locked_cursor: BTreeMap::new(),
             dense_cursor: BTreeMap::new(),
-            locked_first: 0,
             max_auto_span: 0,
             minor: usize::from(container.auto_flow.axis == GridFlowAxis::Column),
             dense: container.auto_flow.packing == GridPacking::Dense,
             cursor: [0; 2],
+            lanes: false,
+            reordered: false,
         })
+    }
+
+    /// Places items in the tracks of one axis only, for grid lanes.
+    pub(crate) fn for_lanes(mut self, grid_axis: usize) -> Self {
+        let stack = 1 - grid_axis;
+        self.lanes = true;
+        self.minor = grid_axis;
+        self.explicit[stack] = 0;
+        self.end[stack] = 1;
+        self
+    }
+
+    /// The tracks reach every line an item names and fit the widest item, as in a grid.
+    /// Layout gives the other items their tracks (CSS Grid 3 §4).
+    fn finish_lanes(&mut self) -> Result<(), LayoutRefusal> {
+        let axis = self.minor;
+        let first = self.first[axis];
+        self.end[axis] = extent_after(
+            first,
+            self.end[axis],
+            first,
+            self.max_auto_span,
+            self.max_tracks,
+        )?;
+        let mut floating = 0;
+        for item in &mut self.items {
+            let start = item.definite[axis];
+            item.start[axis] = start.unwrap_or(first);
+            let Some(start) = start else {
+                floating += item.span[axis];
+                continue;
+            };
+            let end = start + item.span[axis];
+            self.last[axis] = self.last[axis].max(Some(end));
+            if let Some(coverage) = &mut self.coverage[axis] {
+                *coverage.entry(start).or_default() += 1;
+                *coverage.entry(end).or_default() -= 1;
+            }
+        }
+        if floating == 0 {
+            self.end_at_last_item();
+        }
+        // An empty track collapses only past the ones the other items could fill.
+        if let Some(coverage) = &mut self.coverage[axis] {
+            *coverage.entry(first).or_default() += 1;
+            *coverage.entry(first + floating).or_default() -= 1;
+        }
+        self.phase = Phase::Done;
+        Ok(())
+    }
+
+    /// An axis without explicit tracks ends at its last item, even before the first
+    /// explicit line.
+    fn end_at_last_item(&mut self) {
+        for axis in 0..2 {
+            if let (0, Some(last)) = (self.explicit[axis], self.last[axis]) {
+                self.end[axis] = last;
+            }
+        }
     }
 
     #[inline]
@@ -381,7 +457,9 @@ impl GridPlacement {
                     self.out_of_flow.push(node);
                     return Ok(false);
                 }
-                self.has_table_cells |= self.table && style.display == Display::TableCell;
+                let cell = style.display == Display::TableCell;
+                self.has_table_cells |= self.table && cell;
+                self.has_table_parts |= self.table && (cell || style.part.is_some());
                 if self
                     .intrinsic_grid_mode
                     .is_some_and(|mode| mode.is_vertical() != style.writing.mode.is_vertical())
@@ -391,6 +469,9 @@ impl GridPlacement {
                     self.intrinsic_grid_mode = None;
                 }
                 let axes: [_; 2] = core::array::from_fn(|axis| {
+                    if self.lanes && axis == major {
+                        return (None, 1);
+                    }
                     placement(style.grid_item.placement[axis], self.explicit[axis])
                 });
                 let definite = axes.map(|(start, _)| start);
@@ -408,9 +489,6 @@ impl GridPlacement {
                             self.max_tracks,
                         )?;
                         self.first[axis] = self.first[axis].min(start);
-                        if axis == minor && definite[major].is_some() {
-                            self.locked_first = self.locked_first.min(start);
-                        }
                     } else if axis == minor {
                         self.max_auto_span = self.max_auto_span.max(span[axis]);
                     }
@@ -421,6 +499,7 @@ impl GridPlacement {
                     start: [0; 2],
                     span,
                 };
+                self.reordered |= style.order != 0;
                 if style.order == 0 {
                     self.enqueue_item(item, major, minor);
                 } else {
@@ -449,9 +528,14 @@ impl GridPlacement {
                     self.phase = Phase::Start;
                 }
             }
+            Phase::Start if self.lanes => {
+                self.finish_lanes()?;
+                return Ok(true);
+            }
             Phase::Start => {
                 let Some(index) = self.queue[self.group].get(self.index) else {
                     if self.group == 2 {
+                        self.end_at_last_item();
                         self.phase = Phase::ClearOccupancy;
                         return Ok(false);
                     }
@@ -479,15 +563,14 @@ impl GridPlacement {
                             // No auto-placed items will ever probe occupancy, so skip
                             // cell-by-cell occupancy bitset marking for O(1) definite placement.
                             self.items[index].start = placed;
-                            self.phase = Phase::Placed;
+                            self.placed(index)?;
                         } else {
-                            self.phase = Phase::Mark(Candidate::new(placed));
+                            self.mark(Candidate::new(placed), index)?;
                         }
                         return Ok(false);
                     }
                     1 => {
                         start[major] = axes[major].unwrap();
-                        start[minor] = self.locked_first;
                         if !self.dense {
                             start[minor] = self
                                 .locked_cursor
@@ -517,75 +600,15 @@ impl GridPlacement {
                         }
                     }
                 }
-                self.phase = Phase::Probe(Candidate::new(start));
+                self.probe(Candidate::new(start), index)?;
             }
             Phase::Probe(candidate) => {
-                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
-                self.phase = self.probe(candidate, item)?;
+                let index = self.queue[self.group].get(self.index).unwrap();
+                self.probe(candidate, index)?;
             }
-            Phase::Mark(mut candidate) => {
-                let idx = self.queue[self.group].get(self.index).unwrap();
-                let item = &mut self.items[idx];
-                for _ in 0..CELLS_PER_CHARGE {
-                    self.occupied.set(candidate.cell);
-                    if candidate.advance(item.span) {
-                        item.start = candidate.start;
-                        self.phase = Phase::Placed;
-                        return Ok(false);
-                    }
-                }
-                self.phase = Phase::Mark(candidate);
-            }
-            Phase::Placed => {
-                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
-                for axis in 0..2 {
-                    self.end[axis] = extent_after(
-                        self.first[axis],
-                        self.end[axis],
-                        item.start[axis],
-                        item.span[axis],
-                        self.max_tracks,
-                    )?;
-                    if let Some(coverage) = &mut self.coverage[axis] {
-                        let start = item.start[axis];
-                        *coverage.entry(start).or_default() += 1;
-                        *coverage.entry(start + item.span[axis]).or_default() -= 1;
-                    }
-                }
-                if self.group == 1 && !self.dense {
-                    self.phase = Phase::LockRows(item.start[major]);
-                    return Ok(false);
-                }
-                if self.group == 2 {
-                    if self.dense {
-                        let mut next = item.start;
-                        if item.definite[minor].is_some() {
-                            next[major] += item.span[major];
-                        } else {
-                            next[minor] += item.span[minor];
-                        }
-                        self.dense_cursor
-                            .insert((item.definite[minor], item.span), next);
-                    } else {
-                        self.cursor = item.start;
-                    }
-                }
-                self.index += 1;
-                self.phase = Phase::Start;
-            }
-            Phase::LockRows(row) => {
-                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
-                let end = item.start[minor] + item.span[minor];
-                self.locked_cursor
-                    .entry(row)
-                    .and_modify(|locked| *locked = (*locked).max(end))
-                    .or_insert(end);
-                if row + 1 == item.start[major] + item.span[major] {
-                    self.index += 1;
-                    self.phase = Phase::Start;
-                } else {
-                    self.phase = Phase::LockRows(row + 1);
-                }
+            Phase::Mark(candidate) => {
+                let index = self.queue[self.group].get(self.index).unwrap();
+                self.mark(candidate, index)?;
             }
             Phase::ClearOccupancy => {
                 for _ in 0..CELLS_PER_CHARGE {
@@ -603,7 +626,9 @@ impl GridPlacement {
         Ok(false)
     }
 
-    fn probe(&self, mut candidate: Candidate, item: Item) -> Result<Phase, LayoutRefusal> {
+    /// Looks for free cells from `candidate` on, and marks them in the same step.
+    fn probe(&mut self, mut candidate: Candidate, index: usize) -> Result<(), LayoutRefusal> {
+        let item = &self.items[index];
         let minor = self.minor;
         let major = 1 - minor;
         for _ in 0..CELLS_PER_CHARGE {
@@ -635,10 +660,71 @@ impl GridPlacement {
                 }
                 candidate = Candidate::new(candidate.start);
             } else if candidate.advance(item.span) {
-                return Ok(Phase::Mark(Candidate::new(candidate.start)));
+                return self.mark(Candidate::new(candidate.start), index);
             }
         }
-        Ok(Phase::Probe(candidate))
+        self.phase = Phase::Probe(candidate);
+        Ok(())
+    }
+
+    fn mark(&mut self, mut candidate: Candidate, index: usize) -> Result<(), LayoutRefusal> {
+        let span = self.items[index].span;
+        for _ in 0..CELLS_PER_CHARGE {
+            self.occupied.set(candidate.cell);
+            if candidate.advance(span) {
+                self.items[index].start = candidate.start;
+                return self.placed(index);
+            }
+        }
+        self.phase = Phase::Mark(candidate);
+        Ok(())
+    }
+
+    /// Goes on to the next item after the one at `index` has its cells.
+    fn placed(&mut self, index: usize) -> Result<(), LayoutRefusal> {
+        let minor = self.minor;
+        let major = 1 - minor;
+        let item = &self.items[index];
+        for axis in 0..2 {
+            let start = item.start[axis];
+            let span = item.span[axis];
+            if start < self.first[axis] || start.saturating_add(span) > self.end[axis] {
+                self.end[axis] = extent_after(
+                    self.first[axis],
+                    self.end[axis],
+                    start,
+                    span,
+                    self.max_tracks,
+                )?;
+            }
+            self.last[axis] = self.last[axis].max(Some(start + span));
+            if let Some(coverage) = &mut self.coverage[axis] {
+                *coverage.entry(start).or_default() += 1;
+                *coverage.entry(start + span).or_default() -= 1;
+            }
+        }
+        if self.group == 1 && !self.dense {
+            // Only for items that start in the same row, as browsers do.
+            let end = item.start[minor] + item.span[minor];
+            self.locked_cursor.insert(item.start[major], end);
+        }
+        if self.group == 2 {
+            if self.dense {
+                let mut next = item.start;
+                if item.definite[minor].is_some() {
+                    next[major] += item.span[major];
+                } else {
+                    next[minor] += item.span[minor];
+                }
+                self.dense_cursor
+                    .insert((item.definite[minor], item.span), next);
+            } else {
+                self.cursor = item.start;
+            }
+        }
+        self.index += 1;
+        self.phase = Phase::Start;
+        Ok(())
     }
 }
 
@@ -655,15 +741,17 @@ mod tests {
             grid.occupied.set([column, 0]);
         }
         grid.group = 2;
-        let item = Item {
+        grid.queue[2].push(0);
+        grid.items.push(Item {
             node: NodeKey::default(),
             definite: [None; 2],
             start: [0, 0],
             span: [1, 1],
-        };
+        });
         let mut candidate = Candidate::new([0, 0]);
         for batch in 1..=16 {
-            let Phase::Probe(next) = grid.probe(candidate, item).unwrap() else {
+            grid.probe(candidate, 0).unwrap();
+            let Phase::Probe(next) = grid.phase else {
                 panic!("the probe ran past the occupied tracks");
             };
             assert_eq!(next.start, [batch * 64, 0]);

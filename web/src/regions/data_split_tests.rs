@@ -1,16 +1,31 @@
 //! The data split's acceptance check (LLP 1191 D2.3), run on `apps/notes`, the routed fixture
 //! and a routed app that only reads data, with the seeds it refuses.
 use crate::census::{Census, PublicationWork};
-use crate::{build_for, drawing, Build, ColdEntries, Envelope};
+use crate::{ColdEntries, Envelope, Measure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[path = "data_split_media_tests.rs"]
+mod media;
+
 const NOTES: &str = "apps/notes";
 const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
 const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
+
+#[path = "data_split_tests/client_shell_tests.rs"]
+mod client_shell;
+#[path = "data_split_tests/derive_table_tests.rs"]
+mod derive_tables;
+#[path = "data_split_tests/drawn_routes_tests.rs"]
+mod drawn_routes;
+#[path = "data_split_tests/fixture_tests.rs"]
+mod fixtures;
+#[path = "data_split_tests/publication_tests.rs"]
+mod publication;
+use fixtures::{IMPORTED, SINGLE, STACK};
 
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
@@ -28,14 +43,26 @@ fn only_a_moved_view_needs_the_arrival_guard() {
     let label = format!("const label={hook:?};");
     let source = format!("{label}{hook}()=>0;");
     for moved in [false, true] {
-        let read = super::select_waits(&source, moved).unwrap();
+        let read = super::select_parts(&source, moved, &[], None).unwrap();
         let prefix = if moved { "turn.receive=" } else { "" };
         assert_eq!(read, format!("{label}{prefix}()=>0;"));
     }
     let broken = source.replace("/*}split-blur*/", "");
     assert_eq!(
-        super::select_waits(&broken, false).unwrap_err(),
+        super::select_parts(&broken, false, &[], None).unwrap_err(),
         "Missing end of split-blur"
+    );
+}
+
+#[test]
+fn only_the_app_import_in_a_split_script_uses_the_map() {
+    let text = r#"const label='import("/assets/app.123.mjs")';import("/other.mjs");"#;
+    let source = format!(r#"{text}import("/assets/app.123.mjs")"#);
+    let select = |entry| super::select_parts(&source, false, &[], entry).unwrap();
+    assert_eq!(select(None), source);
+    assert_eq!(
+        select(Some("assets/app.123.mjs")),
+        format!(r#"{text}import("regions/app")"#)
     );
 }
 
@@ -45,10 +72,10 @@ fn field_retries_survive_only_in_the_shared_runtime_of_a_moved_view() {
     let body = format!("function turn(){{{entry}}}");
     let plain = crate::routes::split_hooks(&body, false);
     let deferred = crate::routes::split_hooks(&body, true);
-    let inline = super::select_waits(&deferred, false).unwrap();
+    let inline = super::select_parts(&deferred, false, &[], None).unwrap();
     assert_eq!(inline, plain);
     assert!(!inline.contains("routeBlur.pending"));
-    let moved = super::select_waits(&deferred, true).unwrap();
+    let moved = super::select_parts(&deferred, true, &[], None).unwrap();
     assert!(moved.contains("routeBlur.pending"));
     assert!(moved.contains("routeBlur.steps.push"));
     for source in [inline, moved] {
@@ -71,24 +98,9 @@ fn publish_at(
     work: PublicationWork,
 ) -> (Envelope, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
-    let mut census = Census::default();
-    census.publication_work = std::rc::Rc::new(work);
-    let app = app.display().to_string();
-    let build = Build {
-        app: PathBuf::from(&app),
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
-    let result = build_for(
-        &build,
-        None,
-        cold,
-        drawing::Transport::Worker,
-        crate::Measure::RawOnly,
-        &mut census,
-    );
-    assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+    let build = crate::tests::options(app, &temp.path().join("site"));
+    let result = crate::tests::build_with_work(&build, cold, Measure::RawOnly, work);
+    assert_eq!(result.exit_code, 0, "{app:?}: {:?}", result.findings);
     (result, temp)
 }
 
@@ -141,7 +153,7 @@ fn library_of(runtime: &str) -> Option<&str> {
 
 /// The top-level statements of an activation body.
 fn statements(body: &str) -> Vec<String> {
-    let module = format!("export default function(regionScript){{{body}}}");
+    let module = format!("export default function(){{{body}}}");
     let activation = super::super::data_library::read(&module).unwrap();
     activation
         .statements
@@ -155,7 +167,7 @@ fn statements(body: &str) -> Vec<String> {
 fn unhandled(text: &str) -> String {
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut text = text.to_owned();
-    for handle in ["$c.", "$l.", "$a."] {
+    for handle in ["$c.", "$.", "$a."] {
         // Each name read through the handle, as `(before, name, after)` offsets.
         let reads = |text: &str| -> Vec<(usize, usize, usize)> {
             let mut found = vec![];
@@ -237,7 +249,7 @@ fn data_split_failures(result: &Envelope, out: &Path) -> Result<Reading, Vec<Str
                 let export = if name.starts_with("$group:") {
                     super::super::data_arms::ARM_EXPORT
                 } else {
-                    "export default function(regionScript,regionLibrary){"
+                    "export default function(r,regionLibrary){"
                 };
                 if !module.starts_with(export) {
                     failures.push(format!("{url} does not receive the shared library"));
@@ -348,6 +360,33 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
     temp.path().join("site")
 }
 
+#[test]
+fn boot_samples_only_opening_field_types() {
+    let recorder = |markup, click| {
+        let mut cold = super::ColdControls::default();
+        cold.module_controls.click = click;
+        let (recorder, boot) = super::boot(
+            "runtime",
+            &[("home", "home")],
+            Default::default(),
+            Default::default(),
+            cold,
+            markup,
+            false,
+            None,
+        );
+        assert!(!boot.contains("addEventListener('click'"));
+        recorder
+    };
+    assert!(recorder(b"<input>", false).is_empty());
+    assert!(!recorder(b"<p>text</p>", true).contains("querySelectorAll"));
+    assert!(
+        recorder(b"<input><input>", true).contains("querySelectorAll('input:not([type=file])')")
+    );
+    assert!(recorder(b"<textarea></textarea><select>", true)
+        .contains("querySelectorAll('select,textarea')"));
+}
+
 /// Each app's documents share authenticated modules, and each route whose view is worth a
 /// fetch of its own draws it from its module, not the runtime.
 #[test]
@@ -361,6 +400,33 @@ fn routed_data_apps_share_authenticated_modules() {
         let (result, temp) = publish(app, ColdEntries::Automatic, Default::default());
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
+        if app == NOTES {
+            let regions = &result.result["regions"];
+            let script = |url: &Value| {
+                let path = site(&temp).join(url.as_str().unwrap().trim_start_matches('/'));
+                std::fs::read_to_string(path).unwrap()
+            };
+            let shared = script(&regions["continuation"]);
+            assert!(!shared.contains("Couldn’t load the notes list. Retry"));
+            assert!(
+                shared.contains("exact:kept:v1:"),
+                "share the saved reply key"
+            );
+            assert!(
+                !shared.contains("keptHasAny"),
+                "adoption needs no storage scan"
+            );
+            for url in regions["templates"].as_object().unwrap().values() {
+                assert!(!script(url).contains("exact:kept:v1:"));
+            }
+            for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
+                let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
+                let samples = inline_scripts(&html).iter().any(|(_, body)| {
+                    body.contains("d.values=") && body.contains("querySelectorAll")
+                });
+                assert_eq!(samples, fields, "{file}");
+            }
+        }
         assert!(
             reading.documents >= documents && reading.modules >= 2,
             "{app}: {reading:?}"
@@ -381,6 +447,40 @@ fn the_views_check_refuses_views_left_in_the_runtime() {
     let (result, temp) = publish(NOTES, ColdEntries::Automatic, work);
     let reading = data_split_failures(&result, &site(&temp)).unwrap();
     assert!(reading.views.is_empty(), "{reading:?}");
+}
+
+#[test]
+fn a_command_that_needs_the_press_keeps_the_page_whole() {
+    let pages: String = (1..8)
+        .map(|n| format!("  page{n} \"/p{n}\" render=build\n"))
+        .collect();
+    for (command, split) in [
+        ("requestFullscreen(\"player\")", false),
+        ("exitFullscreen()", true),
+        ("removeAllRanges()", true),
+        ("share(url=\"/a\")", false),
+        ("send outcome = share(url=\"/a\")", false),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+{pages}
+component App:
+  mutation outcome as shape string
+  action change:
+    {command}
+  action next:
+    nav = push(nav, "/p1")
+  view:
+    column id="player":
+      button "Full screen" press=change
+      button "Next" press=next
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(crate::regions::data_eligible(&plan), split, "{command}");
+    }
 }
 
 /// An app that only reads data is admitted by the data rule.
@@ -454,6 +554,9 @@ fn a_read_the_route_does_not_address_keeps_every_byte() {
 #[test]
 fn one_authored_route_keeps_every_byte() {
     let temp = tempfile::tempdir().unwrap();
+    let screen = STACK.replace(r#"text query testId="query""#, "HomeScreen(query=query)");
+    assert_ne!(screen, STACK);
+    let importing = format!("use HomeScreen from \"./ui.contract\"\n\n{screen}");
     for (name, files, seed) in [
         (
             "single",
@@ -467,7 +570,7 @@ fn one_authored_route_keeps_every_byte() {
         ),
         (
             "imported",
-            &[("app.contract", IMPORTING), ("ui.contract", IMPORTED)],
+            &[("app.contract", &importing), ("ui.contract", IMPORTED)],
             "count_written_notfound",
         ),
     ] {
@@ -505,108 +608,6 @@ fn one_authored_route_keeps_every_byte() {
         );
     }
 }
-
-const SINGLE: &str = r#"// One authored route, published for two declared queries.
-routes nav:
-  home "/"
-
-type Item = {
-  id: string,
-  title: string,
-}
-
-source read(id: string) -> Item:
-  url "https://single.example/items/{id}"
-
-component Single:
-  derive query = searchParam(top(nav), "q")
-  resource item = read(query) when query != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
-  action save:
-    send saved = read(query)
-  view:
-    column:
-      text query testId="query"
-      text item.title testId="title"
-      button press=save testId="save":
-        text "Save"
-"#;
-
-const STACK: &str = r#"// One authored route drawn by a stack view, which the compiler gives a not-found route.
-routes nav:
-  home "/"
-
-type Item = {
-  id: string,
-  title: string,
-}
-
-source read(id: string) -> Item:
-  url "https://single.example/items/{id}"
-
-component Single:
-  derive query = searchParam(top(nav), "q")
-  resource item = read(query) when query != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
-  action save:
-    send saved = read(query)
-  action back:
-    nav = back(nav)
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        if e.name == "home":
-          column navigationKey=`${e.id}` position="absolute" inset=0:
-            text query testId="query"
-            text item.title testId="title"
-            button press=save testId="save":
-              text "Save"
-            button press=back testId="back":
-              text "Back"
-"#;
-
-const IMPORTING: &str = r#"// One authored route drawn by a stack view whose screen is imported.
-use HomeScreen from "./ui.contract"
-
-routes nav:
-  home "/"
-
-type Item = {
-  id: string,
-  title: string,
-}
-
-source read(id: string) -> Item:
-  url "https://single.example/items/{id}"
-
-component Single:
-  derive query = searchParam(top(nav), "q")
-  resource item = read(query) when query != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
-  action save:
-    send saved = read(query)
-  action back:
-    nav = back(nav)
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        if e.name == "home":
-          column navigationKey=`${e.id}` position="absolute" inset=0:
-            HomeScreen(query=query)
-            text item.title testId="title"
-            button press=save testId="save":
-              text "Save"
-            button press=back testId="back":
-              text "Back"
-"#;
-
-const IMPORTED: &str = r#"// The home screen's text, drawn inside the root file's stack view.
-component HomeScreen
-  props
-    query: string
-  view
-    text query testId="query"
-"#;
 
 /// Admission takes whether the compiler wrote the `notfound` route from the source map alone
 /// (LLP 1116.009 D2). The stack view's plan and documents, a home entry and one no route
@@ -653,19 +654,26 @@ fn cold_home(app: &str, work: PublicationWork) -> (String, BTreeMap<String, Stri
     (cold.concat(), modules.collect())
 }
 
-#[test]
-fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
+fn local_app(shell: bool, body: &str) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"id":"test.local.routes","name":"Routes"}}"#,
+        serde_json::json!({"app":{"id":"test.local.routes","name":"Routes"},
+            "web_routes":{"client_shell":shell}})
+        .to_string(),
     )
     .unwrap();
     let mut source = String::from("routes nav:\n  home \"/\" render=client\n");
     for i in 1..8 {
         source.push_str(&format!("  page{i} \"/page{i}\" render=client\n"));
     }
-    source.push_str(
+    source.push_str(body);
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    app
+}
+
+fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
+    let mut source = String::from(
         r#"component App:
   state count = 0
   action increment:
@@ -682,11 +690,16 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
     );
     for i in 1..8 {
         source.push_str(&format!("      if top(nav).name == \"page{i}\":\n"));
-        for row in 0..20 {
+        for row in 0..rows {
             source.push_str(&format!("        text \"Screen {i} row {row}\"\n"));
         }
     }
-    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    local_app(shell, &source)
+}
+
+#[test]
+fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
+    let app = local_routes(false, 20);
     let (cold, modules) = cold_home(app.path().to_str().unwrap(), Default::default());
     assert!(!cold.contains("Screen "), "home fetches another screen");
     assert!(cold.contains("routeRows"));
@@ -699,88 +712,194 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 }
 
 #[test]
+fn shared_calls_keep_their_receiver_and_live_writes() {
+    let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
+        .unwrap()
+        .unwrap();
+    assert!(library.contains("set n($v){n=$v}"));
+    assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
+fn a_table_moves_after_the_constants_it_names() {
+    let start = "export default function(r){const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return rows}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
+        .unwrap()
+        .unwrap();
+    assert!(
+        library.contains(
+            "const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return{rows}"
+        ),
+        "{library}"
+    );
+    assert!(routes["home"].ends_with("return $.rows}"));
+
+    // The table stays where what it names can have another value or stays itself, where it runs
+    // something, and where it is only a second name.
+    for stays in [
+        "let read=v=>v;read=r;const rows=[{decode:read}];",
+        "const read=[r];const rows=[{decode:read}];",
+        "const read=v=>v;const rows=[{decode:read()}];",
+        "const Symbol=()=>0;const rows=[Symbol()];",
+        "const rows=[Symbol(r)];",
+        "const read=v=>v;const rows=[-read];",
+        "const read=v=>v;const rows=read;",
+    ] {
+        let start =
+            format!("export default function(r){{const shared=1;{stays}return [rows,shared]}}");
+        let modules = BTreeMap::from([("home", start.clone()), ("item", start)]);
+        let (library, _) = super::super::data_library::share(&modules, &[], true, None)
+            .unwrap()
+            .unwrap();
+        assert!(!library.contains("rows="), "{stays} {library}");
+    }
+}
+
+#[test]
+fn moved_functions_leave_no_empty_lines() {
+    let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (_, routes) = super::super::data_library::share(&modules, &[], true, None)
+        .unwrap()
+        .unwrap();
+    let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";
+    assert!(routes["home"].ends_with(kept), "{}", routes["home"]);
+}
+
+#[test]
+fn seeded_client_shell_shares_one_session_and_splits_large_views() {
+    let app = local_routes(true, 48);
+    let (regions, files) = published(app.path(), Default::default());
+    assert_eq!(regions["data"], true);
+    assert_eq!(regions["entries"].as_object().unwrap().len(), 1);
+    let read = |url: &Value| {
+        std::str::from_utf8(&files[Path::new(url.as_str().unwrap().trim_start_matches('/'))])
+            .unwrap()
+    };
+    let html = read(&Value::from("index.html"));
+    let runtime = read(&regions["continuation"]);
+    assert!(!runtime.contains("const regionPaths="));
+    assert_eq!(
+        html.matches("function routeURL(").count() + runtime.matches("function routeURL(").count(),
+        1
+    );
+    assert!(!html.contains("Screen ") && !runtime.contains("Screen "));
+    for i in 1..8 {
+        let view = read(&regions["templates"][format!("page{i}")]);
+        assert!(view.contains(&format!("Screen {i} row 0")));
+        assert_eq!(view.matches("Screen ").count(), 48);
+    }
+    assert_cached_session(local_routes(true, 1).path());
+    let seeded = PublicationWork {
+        keep_data_views: true,
+        ..Default::default()
+    };
+    assert!(published(app.path(), seeded).0.is_null());
+}
+
+fn assert_cached_session(app: &Path) {
+    let (regions, files) = published(app, Default::default());
+    assert!(regions.is_null());
+    assert!(files.keys().any(|path| path.starts_with("assets")));
+    let (_, reference) = publish_at(app, ColdEntries::Full, Default::default());
+    for (path, body) in files {
+        let expected = std::fs::read(site(&reference).join(&path));
+        assert!(
+            expected.is_ok_and(|bytes| bytes == body),
+            "changed {}",
+            path.display()
+        );
+    }
+}
+
+/// A shell with no large route view is prepared again without the split.
+#[test]
+fn the_second_preparation_of_a_shell_keeps_the_session_selection() {
+    let app = local_routes(true, 1);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("count = 0\n", "count = 0 persist\n")).unwrap();
+    let mut census = crate::census::Census::default();
+    census.test_hooks = true;
+    census.session_selection = true;
+    let built = crate::build_for(
+        &crate::Build {
+            app: app.path().into(),
+            out: app.path().join("site"),
+            development: false,
+            fragment: None,
+        },
+        None,
+        ColdEntries::Automatic,
+        crate::drawing::Transport::Worker,
+        crate::Measure::RawOnly,
+        &mut census,
+    );
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(census.test_plan.is_some());
+}
+
+#[test]
+fn a_client_shell_shares_one_runtime_with_its_extra_documents() {
+    let app = local_routes(true, 48);
+    // A class for this style would save bytes only in the document that draws the view.
+    let source = app.path().join("app.contract");
+    let text = std::fs::read_to_string(&source).unwrap();
+    let styled = r#"" font-size=19 padding=7 margin=5 text-align="center""#;
+    let text = text.replace("Screen 1 row 0\"", &format!("Screen 1 row 0{styled}"));
+    std::fs::write(source, text).unwrap();
+    let path = app.path().join("app.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["web_entries"] = serde_json::json!(["/page1"]);
+    std::fs::write(path, manifest.to_string()).unwrap();
+    let (regions, files) = published(app.path(), Default::default());
+    assert_eq!(regions["templates"].as_object().unwrap().len(), 8);
+    let entries = regions["entries"].as_object().unwrap();
+    let routes: BTreeMap<_, _> = entries
+        .iter()
+        .map(|(file, row)| (row["route"].as_str().unwrap(), file))
+        .collect();
+    assert_eq!(
+        routes.keys().copied().collect::<Vec<_>>(),
+        ["home", "page1"]
+    );
+    let html = |route| std::str::from_utf8(&files[Path::new(routes[route])]).unwrap();
+    assert!(!html("home").contains("Screen ") && html("page1").contains("Screen 1 row 0"));
+    let runtime = regions["continuation"].as_str().unwrap();
+    assert!(html("home").contains(runtime) && html("page1").contains(runtime));
+    // Without a view worth a fetch of its own, each document keeps the one cached script.
+    let small = local_routes(true, 1);
+    std::fs::write(small.path().join("app.json"), manifest.to_string()).unwrap();
+    assert_cached_session(small.path());
+}
+
+#[test]
+fn standalone_client_shell_keeps_a_classic_script() {
+    let app = local_app(
+        true,
+        r#"  redirect "/old" -> home
+component App:
+  state count = 0
+  action increment:
+    count = count + 1
+  view:
+    button count.toString() press=increment
+"#,
+    );
+    assert_cached_session(app.path());
+}
+
+#[test]
 fn shared_start_keeps_global_reads_outside_the_loaders_scope() {
-    let start = "export default function(regionScript,regionLibrary){regionModule(regionScript)}";
+    let start = "export default function(r,regionLibrary){regionModule(r)}";
     let mut modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let mut library = String::new();
     super::share_start(&mut library, &mut modules).unwrap();
     assert!(library.is_empty());
     assert!(modules.values().all(|module| module == start));
-}
-
-/// A route drawn by two separate branches draws both from its module: neither is in what a
-/// cold `/` fetches. A seed that moves only one arm a route selects is refused.
-#[test]
-fn a_route_draws_every_branch_from_its_module() {
-    let markers = ["First item view", "Second item view"];
-    let (cold, modules) = cold_home(READ, Default::default());
-    for marker in markers {
-        assert!(!cold.contains(marker), "a cold / fetches {marker:?}");
-        assert!(
-            modules["item"].contains(marker),
-            "the item module draws {marker:?}"
-        );
-    }
-    let seeded = PublicationWork {
-        one_data_arm: true,
-        ..Default::default()
-    };
-    let (cold, _) = cold_home(READ, seeded);
-    assert!(
-        markers.iter().any(|marker| cold.contains(marker)),
-        "the seed that moves one arm was not refused"
-    );
-}
-
-/// In a stack view the compiler gives a `notfound` screen, each authored branch stands in the
-/// `else` of that screen and reads its entry one frame out (LLP 1116.009 D2). Both branches
-/// of the item route still draw from its module, and neither is in what a cold `/` fetches. A
-/// seed that reads the entry only from the `each` the branch stands in is refused.
-#[test]
-fn a_stack_route_behind_the_written_notfound_draws_from_its_module() {
-    let markers = ["First stack item view", "Second stack item view"];
-    let (cold, modules) = cold_home(STACK_ROUTES, Default::default());
-    for marker in markers {
-        assert!(!cold.contains(marker), "a cold / fetches {marker:?}");
-        assert!(
-            modules["item"].contains(marker),
-            "the item module draws {marker:?}"
-        );
-    }
-    let seeded = PublicationWork {
-        item_frame_zero: true,
-        ..Default::default()
-    };
-    let (cold, _) = cold_home(STACK_ROUTES, seeded);
-    assert!(
-        markers.iter().all(|marker| cold.contains(marker)),
-        "the seed that reads the entry at frame zero was not refused"
-    );
-}
-
-/// The home view's branch on `query == "about"` compares a query with a route's name and
-/// selects no route: it stays in what every document fetches, and no route module holds it.
-/// A seed that takes every comparison with a route's name for a selector is refused.
-#[test]
-fn a_query_compared_with_a_route_name_selects_no_route() {
-    let marker = "Asked about: the query names a route";
-    let (cold, modules) = cold_home(READ, Default::default());
-    assert!(cold.contains(marker), "a cold / lacks the query's branch");
-    for (route, module) in &modules {
-        assert!(
-            !module.contains(marker),
-            "the {route} module holds the query's branch"
-        );
-    }
-    let seeded = PublicationWork {
-        any_route_test: true,
-        ..Default::default()
-    };
-    let (_, modules) = cold_home(READ, seeded);
-    assert!(
-        modules["about"].contains(marker),
-        "the seed that takes any comparison for a selector was not refused"
-    );
 }
 
 #[test]
@@ -819,6 +938,9 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
         "addEventListener('popstate',",
         "const regionArms=",
         "function regionArm(name){",
+        "let regionShown",
+        "function regionSeen(){",
+        "function regionFailed(",
     ];
     library
         .into_iter()
@@ -833,7 +955,7 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
 /// the document's own activation: the monolithic publication's script, its statements each
 /// where the split moved it, bound to the boot in place of `document.currentScript`. What the
 /// cold entry reads from its URL (a query, a malformed escape) is therefore read by the same
-/// code.
+/// code. Only a page with split views sends reads early.
 #[test]
 fn a_route_module_and_the_library_are_the_monolithic_activation() {
     for app in [NOTES, ROUTED, READ] {
@@ -845,9 +967,37 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
             std::fs::read_to_string(site(&split_temp).join(url.trim_start_matches('/'))).unwrap()
         };
         let runtime = read(regions["continuation"].as_str().unwrap());
+        assert_eq!(runtime.contains("v[2]=!v[2]"), app == READ, "{app}");
+        assert_eq!(
+            runtime
+                .matches("const r=regionScript.parentElement,")
+                .count(),
+            1
+        );
+        assert_eq!(runtime.matches("regionScript.remove();").count(), 1);
+        assert_eq!(runtime.matches("m.default(r,regionLibrary)").count(), 1);
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(app);
+        let (plan, _) = contract::compile_path_mapped(&source.join("app.contract")).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let early = crate::routes::requests::split_reads(&plan);
+        let early = [(false, false), (false, true), (true, false), (true, true)].map(
+            |(launch, startup)| {
+                let transport = crate::routes::requests::Transport {
+                    startup,
+                    mutations: !plan.mutations.is_empty(),
+                    split_reads: &early,
+                    ..Default::default()
+                };
+                crate::routes::requests::split_read_parts(launch, transport)
+            },
+        );
+        let without_early = |text: String| {
+            let parts = early.iter().flatten().filter(|(_, part)| !part.is_empty());
+            parts.fold(text, |text, (_, part)| text.replace(part, ""))
+        };
         let mut compared = 0;
         for (file, entry) in regions["entries"].as_object().unwrap() {
             let module = read(entry["template"].as_str().unwrap());
@@ -864,36 +1014,78 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .and_then(|rest| rest.strip_suffix("})();"))
                 .unwrap();
             let route_body = module
-                .strip_prefix("export default function(regionScript,regionLibrary){")
+                .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
-            let mut route = statements(route_body);
+            // Only a runtime that loads as a module can start after a traversal.
+            let mut route_body = unhandled(route_body);
+            let (before, after) = crate::routes::requests::EARLY_TRAVERSAL;
+            for added in [before, after] {
+                assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
+                route_body = route_body.replacen(added, "", 1);
+            }
+            // The boot of such a document holds the presses until the planned start.
+            let added = "if(r._boot?.start)return r._boot.start(activate);";
+            assert!(route_body.matches(added).count() <= 1, "{app} {file}");
+            route_body = route_body.replacen(added, "", 1);
+            let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
                 "{app} {file}: {}",
                 route[0]
             );
             route.remove(0);
-            let normal = |s: &String| {
-                unhandled(s)
-                    .replace(
-                        "regionScript.parentElement",
-                        "document.currentScript.parentElement",
-                    )
-                    .replace("regionScript.remove()", "document.currentScript.remove()")
-                    .trim_end_matches(';')
-                    .to_owned()
-            };
             let mut joined: Vec<String> = route
                 .iter()
                 .chain(&library)
                 .chain(&views)
-                .map(normal)
+                .map(|s| without_early(unhandled(s)).trim_end_matches(';').to_owned())
                 .collect();
             let mut monolithic: Vec<String> = statements(body)
                 .iter()
                 .map(|s| s.trim_end_matches(';').to_owned())
                 .collect();
+            // The runtime performs these operations once for all routes.
+            joined.push("const r=document.currentScript.parentElement".into());
+            joined.push("document.currentScript.remove()".into());
+            if let Some(press) = crate::press_keys::held(&plan, false) {
+                assert!(runtime.contains(&press));
+                joined.push(press.trim_end_matches(';').to_owned());
+            }
+            // Outside admission only a page with a script of its own keeps early presses.
+            let drains = |s: &String| s.starts_with("drain(") || s.starts_with("function drain(");
+            if !joined.iter().any(drains) {
+                monolithic.retain(|s| !drains(s));
+                for statement in &mut monolithic {
+                    let activation = statement
+                        .strip_prefix("{const refused=verdict!=='Accepted';")
+                        .and_then(|rest| rest.strip_suffix(";drain(refused);}"));
+                    if let Some(activation) = activation {
+                        *statement = activation.to_owned();
+                    }
+                }
+            }
+            // Such a page also keeps the early edits of its choices, which its controls then deliver.
+            let delivers = |s: &String| s.starts_with("function deliverPicks(");
+            if !joined.iter().any(delivers) && monolithic.iter().any(delivers) {
+                monolithic.retain(|s| !delivers(s) && !s.starts_with("deliverPicks("));
+                let activates = |s: &&mut String| s.starts_with("function controlActivate(");
+                for statement in monolithic.iter_mut().filter(activates) {
+                    let (before, rest) = statement.split_once("if(t){").unwrap();
+                    let (_, after) = rest.split_once("const seen=").unwrap();
+                    *statement = format!("{before}const seen={after}");
+                    for (kept, plain) in [
+                        ("const picks=r._picks,held=picks?.held;", ""),
+                        ("const t=held?.get(n);", ""),
+                        ("if(!t&&(", "if("),
+                        ("cur===cold))", "cur===cold)"),
+                        ("||t;if(n===active)", ";if(n===active)"),
+                    ] {
+                        assert_eq!(statement.matches(kept).count(), 1, "{app} {file}: {kept}");
+                        *statement = statement.replacen(kept, plain, 1);
+                    }
+                }
+            }
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");
@@ -914,168 +1106,6 @@ fn publication_bytes(dir: &Path) -> usize {
             }
         })
         .sum()
-}
-
-/// The split publication transfers less in all than the monolithic one: the runtime is
-/// published once, not repeated in each route's module. A runtime repeated in each is refused.
-#[test]
-fn split_notes_publishes_fewer_bytes_than_the_monolithic_one() {
-    let (_, whole) = publish(NOTES, ColdEntries::Full, Default::default());
-    let whole = publication_bytes(&site(&whole));
-    for (work, smaller) in [
-        (PublicationWork::default(), true),
-        (
-            PublicationWork {
-                duplicate_data_runtime: true,
-                ..Default::default()
-            },
-            false,
-        ),
-    ] {
-        let (_, split) = publish(NOTES, ColdEntries::Automatic, work);
-        let split = publication_bytes(&site(&split));
-        assert_eq!(
-            split < whole,
-            smaller,
-            "split {split} B, monolithic {whole} B"
-        );
-        println!("split {split} B, monolithic {whole} B");
-    }
-}
-
-#[test]
-fn the_check_refuses_each_seed() {
-    let seeds = [
-        (
-            PublicationWork {
-                exclude_data_regions: true,
-                ..Default::default()
-            },
-            "the data split did not apply",
-        ),
-        (
-            PublicationWork {
-                omit_data_integrity: true,
-                ..Default::default()
-            },
-            "omits integrity for /regions/",
-        ),
-        (
-            PublicationWork {
-                evaluate_in_data_module: true,
-                ..Default::default()
-            },
-            "evaluates text",
-        ),
-        (
-            PublicationWork {
-                duplicate_data_runtime: true,
-                ..Default::default()
-            },
-            "repeats the shared runtime",
-        ),
-    ];
-    for (work, reason) in seeds {
-        let (result, temp) = publish(NOTES, ColdEntries::Automatic, work);
-        let failures = data_split_failures(&result, &site(&temp))
-            .expect_err("the check accepted a seeded publication");
-        assert!(
-            failures.iter().any(|failure| failure.contains(reason)),
-            "{reason}: {failures:?}"
-        );
-        println!("seed refused: {}", failures.join("; "));
-    }
-}
-
-/// `apps/shop` (tabbed app with `showModal("cart-alert")` in an async reply turn) splits cleanly
-/// into authenticated shared modules (`LLP 1243.001` D2/D4), with every tab route drawing its
-/// view from its own module and cold `/` well under 350 KB raw.
-#[test]
-fn shop_splits_into_authenticated_modules_and_stays_compact() {
-    let temp = tempfile::tempdir().unwrap();
-    let out = site(&temp);
-    let result = crate::build_unmeasured(&Build {
-        app: Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("apps/shop"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let reading = data_split_failures(&result, &out)
-        .unwrap_or_else(|failures| panic!("apps/shop: {}", failures.join("\n")));
-    assert_eq!(reading.documents, 5, "apps/shop: {reading:?}");
-    assert_eq!(reading.modules, 6, "apps/shop: {reading:?}");
-    let expected: BTreeSet<String> = ["home", "collection", "product", "search", "cart"]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    assert_eq!(reading.views, expected, "apps/shop route views");
-    let regions = &result.result["regions"];
-    let runtime = out.join(
-        regions["continuation"]
-            .as_str()
-            .unwrap()
-            .trim_start_matches('/'),
-    );
-    assert!(
-        std::fs::read_to_string(&runtime)
-            .unwrap()
-            .contains("__exactLoaded.has("),
-        "Shop must defer the unopened tab panels"
-    );
-    let home = out.join(
-        regions["templates"]["home"]
-            .as_str()
-            .unwrap()
-            .trim_start_matches('/'),
-    );
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    let cold_bytes = html.len() as u64
-        + std::fs::metadata(&runtime).unwrap().len()
-        + std::fs::metadata(&home).unwrap().len();
-    assert!(
-        cold_bytes <= 350 * 1024,
-        "apps/shop cold / exceeded 350 KB: {cold_bytes} B"
-    );
-    // Also verify `apps/shop` emits compiled-once `_cN` factories and passes chunk ratchets.
-    let mut modules = Vec::new();
-    for entry in std::fs::read_dir(out.join("regions")).unwrap().flatten() {
-        let p = entry.path();
-        if matches!(p.extension().and_then(|e| e.to_str()), Some("mjs" | "js")) {
-            let text = std::fs::read_to_string(&p).unwrap();
-            let spans = crate::component_factories::tests::collect_function_spans(&text);
-            crate::chunk_api::check_chunk_ratchets(text.len(), &spans)
-                .unwrap_or_else(|e| panic!("ratchet failed on {}: {e:?}", p.display()));
-            modules.push((p, text));
-        }
-    }
-    assert!(
-        (0..10).any(|i| {
-            let name = format!("function _c{i}(");
-            modules.iter().any(|(_, text)| text.contains(&name))
-        }),
-        "expected compiled-once component factories (_cN) in apps/shop modules"
-    );
-    let in_script = |marker: &str| {
-        modules.iter().any(|(path, text)| {
-            path.extension().is_some_and(|ext| ext == "js") && text.contains(marker)
-        })
-    };
-    assert!(
-        !html.contains("exact:kept:v1:"),
-        "the inline document must omit the repeat-visit storage key"
-    );
-    for marker in ["exact:kept:v1:", "keptPersist(", "keptHydrate("] {
-        assert!(in_script(marker), "Shop modules omitted {marker}");
-    }
-    for hint in ["fetchpriority:\"high\"", "loading:\"eager\""] {
-        assert!(
-            html.contains(hint) || in_script(hint),
-            "Shop’s featured hero banner omitted {hint}"
-        );
-    }
 }
 
 /// Interactive `pages="@static"` apps share a single content-addressed module across all
@@ -1167,6 +1197,9 @@ component ArticlePage(slug: string):
     );
 }
 
+#[path = "data_split_icon_tests.rs"]
+mod icons;
+
 #[test]
 fn nested_tab_stacks_read_the_tab_beyond_the_panel_and_condition() {
     let source = r#"routes nav
@@ -1186,21 +1219,83 @@ component App
     let gates = |source: &str| {
         let compiled = contract::compile(source).unwrap();
         let plan = crate::plan::Plan::new(&compiled);
+        plan.facts.joined.set(true).unwrap();
         (0..plan.regions.len())
             .filter_map(|i| {
                 let id = exact_plan::RegionsId(i as u32);
                 let scope = crate::expr::Scope::at_arm(&plan, plan.region(id).arm?);
-                super::tab_panel_active_expr(&plan, id, &scope, true)
+                super::tab_panel_active_expr(&plan, id, &scope)
             })
             .collect::<Vec<_>>()
     };
     let panel = gates(source);
     assert_eq!(panel.len(), 1);
-    assert!(panel[0].contains("nav[0]===items[2][0]||items[2][1].some("));
+    // The panel binds an item between the visit and its tab. The condition binds none.
+    assert!(panel[0].contains("nav[0]===items[1][0]||items[1][1].some("));
+    let indexed = source
+        .replace("for panel in", "for panel, i in")
+        .replace("text visit.name", "text `${visit.name} ${i}`");
+    assert!(gates(&indexed)[0].contains("nav[0]===items[2][0]||items[2][1].some("));
     let visible = source.replace(" role=\"tabpanel\"", "");
     assert!(
         gates(&visible).is_empty(),
         "an ordinary list shows every visit"
+    );
+}
+
+#[test]
+fn a_page_starts_with_the_views_that_a_loop_draws_below_it() {
+    let source = r#"routes nav
+  tab home "/"
+  tab next "/next"
+  about "/about"
+component App
+  view
+    main
+      for visit in stack(nav) key=visit.id
+        column testId="visit"
+          if visit.name == "home"
+            text "Home"
+          if visit.name == "next"
+            text "Next"
+          if visit.name == "about"
+            text "About"
+"#;
+    let read = |source: &str, covered: bool| {
+        let compiled = contract::compile(source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let mut census = Census::default();
+        for url in ["/", "/next", "/about"] {
+            census
+                .route_targets
+                .observe(&plan, &plan.boot(url).unwrap());
+        }
+        if covered {
+            census.covered.extend(0..plan.nodes.len());
+        }
+        let below = super::super::below::Below::new(&plan, &census);
+        let names = |route| below.routes(route).join(" ");
+        let contexts: Vec<_> = below.contexts().into_values().collect();
+        ([0, 1, 2].map(names).join(","), contexts.join(" "))
+    };
+    let of = |routes: &str, contexts: &str| (routes.to_owned(), contexts.to_owned());
+    // Next is the root of its own stack. Only About stands on Home, or on the tab of a context.
+    assert_eq!(read(source, false), of(",,home", "home next"));
+    assert_eq!(read(source, true), of(",,", ""), "a covered pane is empty");
+    let top = source.replace("if visit.name", "if top(nav).name");
+    assert_eq!(read(&top, false), of(",,", ""), "a trail draws no view");
+    let tabs = "for tab in nav.tabs key=tab.name\n       for visit in tab.stack key=visit.id";
+    let every = source.replace("for visit in stack(nav) key=visit.id", tabs);
+    let each = of("home next,home next,home home next", "");
+    assert_eq!(read(&every, false), each, "each tab is drawn already");
+    let names = format!("    main\n      {tabs}\n        text visit.name");
+    let trail = source.replace("    main", &names);
+    assert_eq!(read(&trail, false), read(source, false));
+    let no_page = source.replace("  about \"/about\"", "  tab about \"/about\"");
+    assert_eq!(
+        read(&no_page, false),
+        of(",,", ""),
+        "a tab takes no context"
     );
 }
 

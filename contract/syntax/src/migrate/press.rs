@@ -1,4 +1,4 @@
-//! Rewrite list projections and move parsed press attributes into their owner's active part, where the
+//! Rewrite text fitting and list projections and move parsed press attributes into their owner's active part, where the
 //! first of them stood, and rename one already there. A retired
 //! `-exact-press-scale` was a factor over the owner's own `scale`; `:active`'s
 //! `scale` is the scale held, so over a known resting scale other than 1 the
@@ -7,11 +7,11 @@
 //! the migration is refused with the source kept. Every other value is kept
 //! verbatim.
 
-use crate::lexer::{Lexer, Token, TokenKind};
+use crate::lexer::{Lexer, SourceToken as Token, TokenKind};
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 
 pub(super) fn rewrite(src: &str, file: &File) -> Result<String, Vec<SyntaxError>> {
-    let tokens = Lexer::tokenize(src, 1).map_err(|e| vec![e.into()])?;
+    let tokens = Lexer::source_tokens(src, 1).map_err(|e| vec![e.into()])?;
     let mut starts = vec![0];
     starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
     let mut edit = Paints {
@@ -21,6 +21,7 @@ pub(super) fn rewrite(src: &str, file: &File) -> Result<String, Vec<SyntaxError>
         edits: Vec::new(),
         file,
     };
+    edit.fits()?;
     for style in &file.styles {
         edit.owner(Owner {
             attrs: &style.attrs,
@@ -41,6 +42,7 @@ pub(super) fn rewrite(src: &str, file: &File) -> Result<String, Vec<SyntaxError>
     Ok(after)
 }
 
+/// The property an active part spells for a retired press row.
 fn property(name: &str) -> Option<&'static str> {
     match name {
         "-exact-press-background-color" => Some("background-color"),
@@ -85,7 +87,7 @@ struct Owner<'f> {
 
 struct Paints<'a> {
     src: &'a str,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'a>>,
     starts: Vec<usize>,
     edits: Vec<(usize, usize, String)>,
     file: &'a File,
@@ -95,6 +97,90 @@ impl Paints<'_> {
     fn offset(&self, span: Span, end: bool) -> usize {
         self.starts[span.line as usize - 1] + (if end { span.end_col } else { span.col }) as usize
             - 1
+    }
+
+    /// Rename every `-exact-fit` row where it stands, whichever block holds it.
+    /// The tokens keep the blocks that the parser folds into their owner.
+    fn fits(&mut self) -> Result<(), Vec<SyntaxError>> {
+        let rows = |name: &str| -> Vec<usize> {
+            (0..self.tokens.len())
+                .filter(|&i| {
+                    matches!(&self.tokens[i].kind, TokenKind::Ident(n) if n == name)
+                        && self.tokens[i + 1].kind == TokenKind::Punct("=")
+                })
+                .collect()
+        };
+        let current: Vec<_> = (rows("text-fit").into_iter())
+            .map(|row| self.block(row))
+            .collect();
+        for first in rows("-exact-fit") {
+            let span = self.tokens[first].span;
+            if current.contains(&self.block(first)) {
+                return Err(vec![SyntaxError {
+                    id: "syntax-duplicate-attr",
+                    message: "Keep one `text-fit` and remove `-exact-fit`.".into(),
+                    span,
+                }]);
+            }
+            let end = self.value_end(first)?;
+            let mut value = self.tokens[first + 2..]
+                .iter()
+                .take_while(|t| self.offset(t.span, false) < end)
+                .filter(|t| !matches!(t.kind, TokenKind::Punct("(" | ")")));
+            let only = value.next().filter(|_| value.next().is_none());
+            match only.map(|t| (&t.kind, t.span)) {
+                Some((TokenKind::Str(s), at)) if s.trim().eq_ignore_ascii_case("shrink") => {
+                    self.edits.push((
+                        self.offset(at, false),
+                        self.offset(at, true),
+                        r#""shrink 50%""#.into(),
+                    ));
+                }
+                Some((TokenKind::Str(s), _)) if s.trim().eq_ignore_ascii_case("none") => {}
+                _ => return Err(vec![SyntaxError {
+                    id: "syntax-migrate-fit",
+                    message: "Replace `-exact-fit` with `text-fit` and make each value `none` or `shrink` with a minimum size such as `shrink 50%`.".into(),
+                    span,
+                }]),
+            }
+            self.edits.push((
+                self.offset(span, false),
+                self.offset(span, true),
+                "text-fit".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The first token of the line that opens the block of the row at token `at`:
+    /// its element, style, state or `@media`.
+    fn block(&self, mut at: usize) -> usize {
+        loop {
+            let line = self.tokens[..at]
+                .iter()
+                .rposition(|t| {
+                    matches!(
+                        t.kind,
+                        TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent
+                    )
+                })
+                .map_or(0, |i| i + 1);
+            let row = matches!(self.tokens[line].kind, TokenKind::Ident(_))
+                && self.tokens[line + 1].kind == TokenKind::Punct("=");
+            let mut depth = 0;
+            let indent = self.tokens[..line].iter().rposition(|t| {
+                depth += match t.kind {
+                    TokenKind::Dedent => 1,
+                    TokenKind::Indent => -1,
+                    _ => 0,
+                };
+                depth < 0
+            });
+            match indent.filter(|_| row) {
+                Some(indent) => at = indent - 1,
+                None => return line,
+            }
+        }
     }
 
     fn nodes(&mut self, nodes: &[Node], in_text: bool) -> Result<(), Vec<SyntaxError>> {

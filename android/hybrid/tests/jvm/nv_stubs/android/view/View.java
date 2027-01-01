@@ -11,6 +11,9 @@ import android.view.accessibility.AccessibilityNodeProvider;
 import java.util.ArrayList;
 
 public class View {
+    private CharSequence tooltipText;
+    public CharSequence getTooltipText() { return tooltipText; }
+    public void setTooltipText(CharSequence text) { tooltipText = text; }
     public static final int VISIBLE = 0;
     public static final int INVISIBLE = 4;
     public static final int GONE = 8;
@@ -23,6 +26,19 @@ public class View {
     public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 1;
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
+    public boolean performLongClick(float x, float y) { return tooltipText != null; }
+    public void cancelLongPress() {}
+    public interface OnDragListener {
+        boolean onDrag(View view, DragEvent event);
+    }
+    public interface OnAttachStateChangeListener {
+        void onViewAttachedToWindow(View view);
+        void onViewDetachedFromWindow(View view);
+    }
+    public void setOnDragListener(OnDragListener listener) {}
+    public void addOnAttachStateChangeListener(OnAttachStateChangeListener listener) {}
+    public void setOnClickListener(OnClickListener listener) {}
+    public void setPadding(int left, int top, int right, int bottom) {}
     public interface OnClickListener {
         void onClick(View v);
     }
@@ -49,6 +65,7 @@ public class View {
     }
 
     private final Context context;
+    private Object tag;
     private ViewParent parent;
     private ViewGroup.LayoutParams layoutParams;
     private int width;
@@ -80,9 +97,25 @@ public class View {
 
     public View(Context context) { this.context = context; }
 
+    public Object getTag() { return tag; }
+    public void setTag(Object value) { tag = value; }
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
+    public WindowInsetsController insetsControllerForTest;
+    public WindowInsets rootInsetsForTest;
+    public WindowInsetsController getWindowInsetsController() { return insetsControllerForTest; }
+    public WindowInsets getRootWindowInsets() { return rootInsetsForTest; }
+    public View getRootView() { return this; }
+    private int systemUiVisibility;
+    public int getSystemUiVisibility() { return systemUiVisibility; }
+    public void setSystemUiVisibility(int flags) { systemUiVisibility = flags; }
+    public android.os.IBinder getWindowToken() { return null; }
+    public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
+    private android.graphics.drawable.Drawable background;
+    public android.graphics.drawable.Drawable getBackground() { return background; }
+    public void setBackground(android.graphics.drawable.Drawable value) { background = value; }
+    public void setBackgroundColor(int color) {}
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
@@ -91,11 +124,30 @@ public class View {
             setSizeForTest(lp.width, lp.height);
         }
     }
+    private int layoutDirection;
+    public int getLayoutDirection() { return layoutDirection; }
+    public void setLayoutDirection(int value) { layoutDirection = value; }
+    private boolean accessibilityHeading;
+    public boolean isAccessibilityHeading() { return accessibilityHeading; }
+    public void setAccessibilityHeading(boolean value) { accessibilityHeading = value; }
+    private int minimumHeight;
+    public int getMinimumHeight() { return minimumHeight; }
+    public void setMinimumHeight(int value) { minimumHeight = value; }
     public int getWidth() { return width; }
     public int getHeight() { return height; }
+    public void setPositionForTest(int x, int y) {
+        left = x;
+        top = y;
+    }
+    public float getX() { return left; }
+    public float getY() { return top; }
+    public long getDrawingTime() { return 0; }
     public int getLeft() { return left; }
     public int getTop() { return top; }
     public Matrix getMatrix() { return matrix; }
+    private Matrix animationMatrix;
+    public Matrix getAnimationMatrix() { return animationMatrix; }
+    public void setAnimationMatrix(Matrix value) { animationMatrix = value; }
     public boolean onFilterTouchEventForSecurity(MotionEvent ev) { return true; }
     public void setSizeForTest(int w, int h) {
         int ow = this.width;
@@ -111,6 +163,8 @@ public class View {
     public void setEnabled(boolean e) { enabled = e; }
     public boolean isClickable() { return clickable; }
     public void setClickable(boolean c) { clickable = c; }
+    public boolean isFocusable() { return false; }
+    public void setFocusable(boolean f) {}
     public float getAlpha() { return alpha; }
     public void setAlpha(float a) { alpha = a; }
     public float getScaleX() { return scaleX; }
@@ -145,25 +199,173 @@ public class View {
         screenLoc[0] = x;
         screenLoc[1] = y;
     }
+    public Runnable frameForTest;
+    public void setWillNotDraw(boolean value) {}
+    private float pivotX, pivotY;
+    public void setPivotX(float value) { pivotX = value; }
+    public void setPivotY(float value) { pivotY = value; }
+    public float getPivotX() { return pivotX; }
+    public float getPivotY() { return pivotY; }
+    public ActionMode menuForTest;
+    public ActionMode startActionMode(ActionMode.Callback callback, int type) {
+        return menuForTest = new ActionMode((ActionMode.Callback2) callback);
+    }
+    public int hapticsForTest;
+    public boolean performHapticFeedback(int kind) { hapticsForTest++; return true; }
+    public interface OnKeyListener {
+        boolean onKey(View view, int keyCode, KeyEvent event);
+    }
+    public OnKeyListener keysForTest;
+    public void setOnKeyListener(OnKeyListener listener) { keysForTest = listener; }
+    private java.util.List<Rect> gestureExclusions = java.util.List.of();
+    public java.util.List<Rect> getSystemGestureExclusionRects() { return gestureExclusions; }
+    public void setSystemGestureExclusionRects(java.util.List<Rect> rects) { gestureExclusions = rects; }
+    private float translationX, translationY;
+    public void setTranslationX(float value) { translationX = value; }
+    public void setTranslationY(float value) { translationY = value; }
+    public float getTranslationX() { return translationX; }
+    public float getTranslationY() { return translationY; }
+    public void setLayerType(int type, android.graphics.Paint paint) {}
+    public void layout(int l, int t, int r, int b) {
+        setPositionForTest(l, t);
+        setSizeForTest(r - l, b - t);
+        layoutForTest = false;
+        onLayout(true, l, t, r, b);
+    }
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {}
+    public void setFocusableInTouchMode(boolean value) {}
+    private boolean focusHighlight = true;
+    public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
+    public boolean getDefaultFocusHighlightEnabled() { return focusHighlight; }
+    public void postInvalidateOnAnimation() { invalidate(); }
+    public boolean hardwareForTest = true;
+    public boolean isHardwareAccelerated() { return hardwareForTest; }
+    /** Every task that waits for the next frame. `frameForTest` is the last one. */
+    public final java.util.List<Runnable> framesForTest = new java.util.ArrayList<>();
+    public void postOnAnimation(Runnable task) {
+        frameForTest = task;
+        framesForTest.add(task);
+    }
     public void invalidate() { invalidateCount++; }
+    public boolean layoutForTest;
+    public void requestLayout() {
+        layoutForTest = true;
+        if (parent instanceof View) ((View) parent).requestLayout();
+    }
+    public static class MeasureSpec {
+        public static final int UNSPECIFIED = 0;
+        public static final int EXACTLY = 1 << 30;
+        public static final int AT_MOST = 2 << 30;
+        public static int makeMeasureSpec(int size, int mode) { return size | mode; }
+        public static int getMode(int spec) { return spec & (3 << 30); }
+        public static int getSize(int spec) { return spec & ~(3 << 30); }
+    }
+    public static int resolveSize(int size, int spec) {
+        return switch (MeasureSpec.getMode(spec)) {
+            case MeasureSpec.EXACTLY -> MeasureSpec.getSize(spec);
+            case MeasureSpec.AT_MOST -> Math.min(size, MeasureSpec.getSize(spec));
+            default -> size;
+        };
+    }
+    private int measuredWidth, measuredHeight;
+    public final void measure(int widthSpec, int heightSpec) { onMeasure(widthSpec, heightSpec); }
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
+    }
+    protected final void setMeasuredDimension(int width, int height) {
+        measuredWidth = width;
+        measuredHeight = height;
+    }
+    public final int getMeasuredWidth() { return measuredWidth; }
+    public final int getMeasuredHeight() { return measuredHeight; }
+    public boolean canScrollVertically(int direction) { return false; }
+    public boolean canScrollHorizontally(int direction) { return false; }
     public void clearFocus() { clearFocusCount++; }
-    public boolean post(Runnable r) {
-        if (r != null) r.run();
+    private boolean focused;
+    public boolean isFocused() { return focused; }
+    public void setFocusedForTest(boolean value) {
+        if (focused == value) return;
+        focused = value;
+        onFocusChanged(value, 0, null);
+    }
+    public static final int FOCUS_FORWARD = 2;
+    public static final int FOCUSABLES_ALL = 0;
+    public static final int FOCUSABLES_TOUCH_MODE = 1;
+    public void addFocusables(ArrayList<View> views, int direction, int mode) {}
+    public boolean requestFocus(int direction, Rect from) { return requestFocus(); }
+    public boolean refusesFocusForTest;
+    public boolean requestFocus() {
+        if (refusesFocusForTest) {
+            focused = false;
+            return false;
+        }
+        setFocusedForTest(true);
         return true;
     }
-    public boolean postDelayed(Runnable r, long delay) { return true; }
-    public boolean removeCallbacks(Runnable r) { return true; }
+    public View findFocus() { return focused ? this : null; }
+    protected void onFocusChanged(boolean gained, int direction, Rect from) {}
+    public boolean windowFocusForTest = true;
+    public boolean hasWindowFocus() { return windowFocusForTest; }
+    public void onWindowFocusChanged(boolean value) { windowFocusForTest = value; }
+    public boolean onCheckIsTextEditor() { return false; }
+    /** Posts wait here if a test sets it. Otherwise they run at once. */
+    public java.util.List<Runnable> postsForTest;
+    public boolean post(Runnable r) {
+        if (postsForTest != null) postsForTest.add(r);
+        else if (r != null) r.run();
+        return true;
+    }
+    public Runnable delayedForTest;
+    public final java.util.List<Runnable> waitingForTest = new java.util.ArrayList<>();
+    public boolean postDelayed(Runnable r, long delay) {
+        delayedForTest = r;
+        waitingForTest.add(r);
+        return true;
+    }
+    public boolean removeCallbacks(Runnable r) {
+        if (frameForTest == r) frameForTest = null;
+        framesForTest.remove(r);
+        if (delayedForTest == r) delayedForTest = null;
+        waitingForTest.remove(r);
+        return true;
+    }
     public boolean isAttachedToWindow() { return attachedToWindow; }
-    public void setAttachedToWindowForTest(boolean a) { attachedToWindow = a; }
+    public void setAttachedToWindowForTest(boolean a) {
+        attachedToWindow = a;
+        if (a) onAttachedToWindow();
+    }
+    protected void onAttachedToWindow() {}
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
+    protected void onWindowVisibilityChanged(int visibility) {}
+    public void setWindowVisibilityForTest(int visibility) {
+        windowVisibility = visibility;
+        onWindowVisibilityChanged(visibility);
+    }
     public void sendAccessibilityEvent(int eventType) {}
-    public void announceForAccessibility(CharSequence text) {}
+    public int contentChangesForTest = 0;
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChangesForTest++;
+    }
+    public CharSequence announcedForTest;
+    public void announceForAccessibility(CharSequence text) { announcedForTest = text; }
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}
+    public void detachForTest() { onDetachedFromWindow(); }
     protected void onDetachedFromWindow() {}
-    public boolean dispatchTouchEvent(MotionEvent ev) { return onTouchEvent(ev); }
-    public boolean onTouchEvent(MotionEvent ev) { return false; }
+    public interface OnTouchListener {
+        boolean onTouch(View view, MotionEvent event);
+    }
+    private OnTouchListener touchListener;
+    public void setOnTouchListener(OnTouchListener listener) { touchListener = listener; }
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        return (touchListener != null && touchListener.onTouch(this, ev)) || onTouchEvent(ev);
+    }
+    public java.util.List<Float> touchForTest;
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_UP) touchForTest = java.util.Arrays.asList(ev.getX(), ev.getY());
+        return false;
+    }
     public boolean dispatchHoverEvent(MotionEvent ev) { return false; }
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         int a = ev.getActionMasked();
@@ -173,7 +375,9 @@ public class View {
         if (genericMotionListener != null && enabled && genericMotionListener.onGenericMotion(this, ev)) return true;
         return false;
     }
-    public boolean dispatchKeyEvent(KeyEvent ev) { return false; }
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        return keysForTest != null && keysForTest.onKey(this, ev.getKeyCode(), ev);
+    }
     public AccessibilityNodeProvider getAccessibilityNodeProvider() {
         return accessibilityDelegate != null ? accessibilityDelegate.getAccessibilityNodeProvider(this) : null;
     }

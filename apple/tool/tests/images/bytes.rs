@@ -4,6 +4,14 @@ use exact_apple_tool::{ledger, ratchets};
 fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> Result<()> {
     let symbols = ledger::live_symbols(map)?;
     let mut failures = Vec::new();
+    for (entry, expected) in [
+        ("_exact_clock_shown_image_result", selected),
+        ("_exact_clock_shown_native", false),
+    ] {
+        if symbols.contains(&entry.as_bytes()) != expected {
+            failures.push(format!("{name}: {entry} expected live={expected}"));
+        }
+    }
     let view_swift = format!("_$s{}{module}14SceneImageViewC", module.len()).into_bytes();
     let view_objc = format!("_TtC{}{module}14SceneImageView", module.len()).into_bytes();
     let loader_swift = format!("_$s{}{module}11ImageLoaderC", module.len()).into_bytes();
@@ -46,6 +54,26 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
     }) {
         failures.push(format!("{name}: linked the image-in-control hit override"));
     }
+    for root in [
+        "enable_accounts",
+        "refresh_queries",
+        "finds_tab",
+        "enter_component",
+        "PositionedBox",
+        "NativeViewData",
+        "apply_text_transform",
+        "retained_host_styles",
+        "check_sheet",
+        "Dialogs5apply",
+        "refresh_input_frames",
+        "10WireCursor",
+    ] {
+        if symbols.iter().any(|s| {
+            s.starts_with(b"__R") && s.windows(root.len()).any(|part| part == root.as_bytes())
+        }) {
+            failures.push(format!("{name} linked unused Rust code for {root}"));
+        }
+    }
     if failures.is_empty() {
         Ok(())
     } else {
@@ -56,7 +84,6 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
 #[test]
 #[ignore = "links the image product and its data-only control and reads every ledger group"]
 fn feature_bytes_follow_the_image_plan() -> Result<()> {
-    build::prebuild(false)?;
     let source = root().join("target/image-size-source");
     fs::create_dir_all(&source).unwrap();
     fs::copy(
@@ -66,26 +93,31 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
     .unwrap();
     let authored = fs::read_to_string(root().join("apps/apple-images/app.contract")).unwrap();
     let mut replaced = 0;
-    let control = authored
-        .lines()
-        .map(|line| {
-            if !line.trim_start().starts_with("image ") {
-                return line.to_string();
+    let mut control = String::new();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut lines = authored.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.trim_start().starts_with("image ") {
+            // An element's attributes can go on below it, one level deeper.
+            let mut element = line.to_string();
+            while let Some(next) = lines.next_if(|next| indent(next) > indent(line)) {
+                element += next;
             }
-            replaced += 1;
-            let indent = &line[..line.len() - line.trim_start().len()];
-            let size = if line.contains("width=80 height=80") {
-                "width=80 height=80"
-            } else if line.contains("width=80 height=40") {
-                "width=80 height=40"
-            } else {
-                "width=40 height=40"
+            let size = |name: &str| {
+                let mut words = element.split_whitespace();
+                words
+                    .find_map(|word| word.strip_prefix(name))
+                    .unwrap_or("40")
             };
-            format!("{indent}view {size}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
+            let (width, height) = (size("width="), size("height="));
+            replaced += 1;
+            control += &line[..indent(line)];
+            control += &format!("view width={width} height={height}\n");
+        } else {
+            control += line;
+            control.push('\n');
+        }
+    }
     assert!(replaced >= 5, "the control must remove every image kind");
     fs::write(source.join("app.contract"), control).unwrap();
     let mut errors = vec![];
@@ -94,7 +126,7 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
         ("images-control", source.join("app.contract")),
         ("images", root().join("apps/apple-images/app.contract")),
     ] {
-        match build::build_app_from(
+        match build::build_app_core_from(
             Options {
                 simulator: false,
                 development: false,
@@ -104,8 +136,20 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
             &path,
         ) {
             Ok(product) => {
-                let result = ledger::product_link_map(&product)
-                    .and_then(|map| check_image_symbols(name, "Images", &map, name == "images"));
+                let result = ledger::product_link_map(&product).and_then(|map| {
+                    check_image_symbols(
+                        name,
+                        exact_apple_stamp::plist::APP_MODULE,
+                        &map,
+                        name == "images",
+                    )
+                });
+                // UIKit accepts hover records. Only other presenters need this refusal.
+                let hover = b"handlers.hover-event";
+                let executable = fs::read(&product.executable).unwrap();
+                if executable.windows(hover.len()).any(|s| s == hover) {
+                    errors.push(format!("{name} linked another host's hover check"));
+                }
                 for result in [result, ratchets::check_product(name, &product)] {
                     if let Err(error) = result {
                         errors.push(error.to_string());
@@ -172,7 +216,7 @@ fn image_literals_cannot_supply_or_link_a_class() {
 #[test]
 fn unused_image_symbols_are_refused_in_the_live_map() {
     let map = "# Symbols:\n0x0\t0x4\t[ 1] _main\n";
-    let roots = "0x4\t0x4\t[ 1] _OBJC_CLASS_$__TtC10ExactHello14SceneImageView\n0x8\t0x4\t[ 1] _$s10ExactHello11ImageLoaderCMa\n";
+    let roots = "0x4\t0x4\t[ 1] _OBJC_CLASS_$__TtC10ExactHello14SceneImageView\n0x8\t0x4\t[ 1] _$s10ExactHello11ImageLoaderCMa\n0xc\t0x4\t[ 1] _exact_clock_shown_image_result\n";
     check_image_symbols(
         "images-control",
         "ExactHello",
@@ -180,8 +224,22 @@ fn unused_image_symbols_are_refused_in_the_live_map() {
         false,
     )
     .unwrap();
+    let live = format!("{map}0x4\t0x4\t[ 1] __RNvNtC1x11check_sheet\n");
+    let error =
+        check_image_symbols("images-control", "ExactHello", live.as_bytes(), false).unwrap_err();
+    assert!(error.to_string().contains("check_sheet"));
     let selected = format!("{map}{roots}");
     check_image_symbols("images", "ExactHello", selected.as_bytes(), true).unwrap();
+    for root in [
+        "_exact_clock_shown_native",
+        "__Renable_accounts",
+        "__Rrefresh_queries",
+        "__RNativeViewData",
+        "__Rapply_text_transform",
+    ] {
+        let live = format!("{selected}0x10\t0x4\t[ 1] {root}\n");
+        assert!(check_image_symbols("images", "ExactHello", live.as_bytes(), true).is_err());
+    }
     let error = check_image_symbols("images-control", "ExactHello", selected.as_bytes(), false)
         .unwrap_err()
         .to_string();
@@ -262,6 +320,7 @@ fn stripped_hello_adds_zero_placement_bytes() -> Result<()> {
         for root in [
             "ListPlacement",
             "ScrollPlacement",
+            "exact_list_index",
             "exact_scroll_placement",
             "placement_observation",
             "_place_lists",

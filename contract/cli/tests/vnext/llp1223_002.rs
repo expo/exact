@@ -4,6 +4,7 @@
 //! - D4: Sealed lowering (`lower_with_collection_port` hole gate), single 89-event `HANDLERS` table,
 //!   and complete `app ... uses [...]` capability closure.
 
+use crate::folder::Folder;
 use std::path::Path;
 
 /// `1223.002/canonical-core-eval-asserts` (D1):
@@ -207,6 +208,21 @@ component App:
 "#;
     let err = contract::compile(widened_trim).expect_err("trim(s) must widen to Unknown");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
+
+    // An app's own `fn` proves by its body, not by the standard function of its name.
+    let own = r#"
+type Tag = { text: string where !isEmpty }
+fn normalize(text: string) -> string = ""
+fn toLowerCase(text: string) -> string = ""
+component App:
+  state s: string where !isEmpty = "a"
+  derive t = Tag(text=normalize(s))
+  view:
+    text(t.text)
+"#;
+    for own in [own.to_owned(), own.replace("=normalize(", "=toLowerCase(")] {
+        assert!(contract::compile(&own).is_err(), "{own}");
+    }
 
     // 7. `fn` parameter and `action` parameter refinements enforced at call sites.
     let bad_fn_arg = r#"
@@ -622,10 +638,7 @@ component App:
         .unwrap_or_else(|e| panic!("granted midi command must compile: {e}"));
 
     // 5. Non-root imported file declaring `app Child uses []` rejected with `analyze-app-not-root`.
-    let dir =
-        std::env::temp_dir().join(format!("exact_llp1223_app_not_root_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("child.contract"),
         "app Child uses []\ncomponent Child:\n  view:\n    text(\"c\")\n",
@@ -639,7 +652,6 @@ component App:
     .unwrap();
     let multi_err = contract::compile_path(&app_path)
         .expect_err("imported file declaring `app` header must fail");
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(multi_err.id, "analyze-app-not-root", "{multi_err}");
 
     // 6. `apps/hello` stays strictly at 257 B on Format-7 (`P9`).

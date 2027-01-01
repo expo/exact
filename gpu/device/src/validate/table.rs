@@ -71,6 +71,8 @@ impl RetiredTable {
 pub(crate) struct IndexedLayout {
     pub kinds: BTreeMap<u32, BindingKind>,
     pub declared: Box<[BindingLayout]>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub dynamic: Box<[u32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,10 +80,17 @@ pub(crate) enum Live {
     Buffer(BufferDesc),
     Texture(TextureDesc, u32),
     View(Handle<Texture>, u32, u32, bool),
-    Sampler,
+    Sampler {
+        comparison: bool,
+    },
     Shader,
     Layout(Box<IndexedLayout>),
-    Group(Handle<BindGroupLayout>, Box<[Binding]>),
+    Group(
+        Handle<BindGroupLayout>,
+        Box<[Binding]>,
+        // Entry indices in dynamic binding order.
+        #[cfg(not(target_arch = "wasm32"))] Box<[usize]>,
+    ),
     PipelineLayout(Box<[Handle<BindGroupLayout>]>),
     Pipeline(Arc<PipelineDesc>),
     ComputePipeline(Arc<ComputePipelineDesc>),
@@ -97,6 +106,18 @@ pub struct ResourceTable {
     pub(super) retired: RetiredTable,
 }
 impl ResourceTable {
+    /// A replay with no resource mutations visits no validation entries.
+    pub fn unchanged(&self) -> ResourceChanges {
+        ResourceChanges {
+            generation: self.generation,
+            entries: FastMap::default(),
+            #[cfg(debug_assertions)]
+            visited: std::cell::Cell::new(0),
+            #[cfg(debug_assertions)]
+            kept: std::cell::Cell::new(0),
+        }
+    }
+
     pub fn new(generation: u32, capabilities: Capabilities) -> Self {
         Self {
             generation,
@@ -151,7 +172,7 @@ impl ResourceTable {
 #[derive(Debug)]
 pub struct ResourceChanges {
     pub(super) generation: u32,
-    pub(super) entries: BTreeMap<(u32, u32), Option<Live>>,
+    pub(super) entries: FastMap<(u32, u32), Option<Live>>,
     #[cfg(debug_assertions)]
     pub(super) visited: std::cell::Cell<u64>,
     #[cfg(debug_assertions)]
@@ -233,16 +254,20 @@ impl TableView<'_> {
         }
         self.visit();
         let key = (kind as u32, h.index);
-        self.changes
-            .entries
-            .get(&key)
-            .map_or_else(|| self.base.live.get(&key), Option::as_ref)
-            .ok_or_else(|| {
-                format!(
-                    "unknown {kind:?} handle {}; fix: create it before use",
-                    h.index
-                )
-            })
+        let live = if self.changes.entries.is_empty() {
+            self.base.live.get(&key)
+        } else {
+            self.changes
+                .entries
+                .get(&key)
+                .map_or_else(|| self.base.live.get(&key), Option::as_ref)
+        };
+        live.ok_or_else(|| {
+            format!(
+                "unknown {kind:?} handle {}; fix: create it before use",
+                h.index
+            )
+        })
     }
     pub(crate) fn add<K>(&mut self, kind: Kind, h: &Handle<K>, value: Live) -> Result<(), String> {
         if h.generation != self.generation {
@@ -261,6 +286,42 @@ impl TableView<'_> {
         }
         self.changes.entries.insert(key, Some(value));
         Ok(())
+    }
+    pub(crate) fn checked_group(
+        &self,
+        h: &Handle<BindGroup>,
+        offsets: Option<&[u32]>,
+    ) -> Result<(&Handle<BindGroupLayout>, &[Binding]), String> {
+        let group = self.get(Kind::BindGroup, h)?;
+        let Live::Group(layout, entries, ..) = group else {
+            unreachable!()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Live::Group(_, _, slots) = group {
+            if let Some(offsets) = offsets {
+                require(
+                    offsets.len() == slots.len(),
+                    "dynamic offset count; fix: supply one offset per dynamic binding",
+                )?;
+            }
+            for (i, &slot) in slots.iter().enumerate() {
+                let BindingResource::Buffer(buffer, base, size) = &entries[slot].resource else {
+                    unreachable!()
+                };
+                let delta = offsets.map_or(0, |values| values[i]);
+                require(
+                    delta.is_multiple_of(256),
+                    "dynamic offset alignment; fix: use multiples of 256 bytes",
+                )?;
+                let offset = base
+                    .checked_add(u64::from(delta))
+                    .ok_or("dynamic offset overflow; fix: reduce the buffer offset")?;
+                self.buffer(buffer, BufferUsage(0), offset, *size)?;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = offsets;
+        Ok((layout, entries))
     }
     pub(crate) fn binding_layout(
         &self,

@@ -3,12 +3,23 @@ import ExactAppModules
 import NAMEReader
 
 import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 
 final class NAMEImpl: LocalNAME_TapView {
   let box = NSView()
   override var view: NSView { box }
   override func destroy() { events.message("retired") }
   override func update(_ props: Props) { precondition(props.class == "initial") }
+  var strokes = 2
+  override func undo(count: Double) throws -> UndoArgs {
+    precondition(count == 1)
+    let changed = strokes > 0
+    if changed { strokes -= 1 }
+    return UndoArgs(changed: changed, remaining: Double(strokes))
+  }
+  override func inspect(`inout`: [UInt8]) throws -> [UInt8] { `inout` }
+  override func index() throws -> Int64 { .max }
+  override func selection() throws -> String? { nil }
   override func perform(_ command: Command) throws {
     switch command {
     case .`default`(let target): try emitImport(target)
@@ -29,6 +40,28 @@ public final class NAMEModule: ExactModule {
       continuation.finish()
     }
   }
+  public var rowID: Int64 = 1
+  func words(context: CallContext) -> AsyncStream<WordPage> {
+    AsyncStream { continuation in
+      let row = Row(id: rowID, exactCheckedIntegers: true)
+      continuation.yield(WordPage(rows: [row], payload: [0, 1, 2]))
+      continuation.finish()
+    }
+  }
+  func counted(context: CallContext, args: LocalNAME_CountedStreamInput) -> AsyncThrowingStream<
+    String, any Swift.Error
+  > {
+    AsyncThrowingStream { samples in
+      for count in 0..<args.`self` { samples.yield("\(args.label ?? "none")\(count)") }
+      samples.finish(throwing: ModuleCallError.busy(resource: "counter"))
+    }
+  }
+  func shown(context: CallContext, args: LocalNAME_ShownStreamInput) -> AsyncStream<Task> {
+    AsyncStream { samples in
+      samples.yield(Task(title: "\(args.`class`) \(args.payload.count)"))
+      samples.finish()
+    }
+  }
   func reading(context: CallContext, args: LocalNAME_ReadingArgs) async throws -> `default` {
     guard args.`self` == -1 else { return `default`(self: args.`self`) }
     let value = await withCheckedContinuation { pending.continuation.yield($0) }
@@ -37,6 +70,22 @@ public final class NAMEModule: ExactModule {
   }
   func report(context: CallContext, args: LocalNAME_ReportArgs) async throws -> Report {
     args.input
+  }
+  func deadline(context: CallContext, args: LocalNAME_DeadlineArgs) async throws -> Deadline {
+    struct Row: Codable, Equatable {
+      let due: Date?
+      let day: String
+    }
+    let instant = Date(timeIntervalSinceReferenceDate: 0)
+    let row = Row(due: args.present ? instant : nil, day: "2024-02-29")
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    let reply = try JSONDecoder().decode(Deadline.self, from: encoder.encode(row))
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .millisecondsSince1970
+    let saved = try decoder.decode(Row.self, from: JSONEncoder().encode(reply))
+    precondition(saved == row)
+    return reply
   }
   func latest(context: CallContext, args: LocalNAME_LatestArgs) async throws -> Row {
     Row(id: 1, exactCheckedIntegers: true)
@@ -51,5 +100,13 @@ public final class NAMEModule: ExactModule {
   func read(context: CallContext, args: LocalNAME_ReadArgs) async throws -> String {
     precondition(args.default != "retired", "retired operation invoked")
     return readLabel() + args.default
+  }
+}
+
+extension Task {
+  public func encode(to encoder: any Swift.Encoder) throws {
+    precondition(!Thread.isMainThread, "latest-value encoding blocked the UI thread")
+    var fields = encoder.singleValueContainer()
+    try fields.encode(["title": title])
   }
 }

@@ -5,6 +5,7 @@ use crate::state::rows::Placement;
 use alloc::collections::VecDeque;
 use exact_core::Directory;
 use exact_core::Ordered;
+use exact_core::SmallSort;
 use exact_core_regions::template::{Forest, Sole};
 
 pub(in crate::state) struct Payload {
@@ -22,6 +23,8 @@ pub(in crate::state) struct Sites<'a> {
     wanted: BTreeSet<SlotId>,
     earlier: Option<VecDeque<(Vec<u32>, SlotId)>>,
     preserved: Option<BTreeMap<String, Pending>>,
+    #[cfg(exact_list_selection)]
+    pub(super) selection_sites: Option<Vec<SoleSite>>,
 }
 
 #[derive(Default)]
@@ -99,7 +102,15 @@ impl Sole for Sites<'_> {
         self.windows.regions.contains(&region)
     }
 
+    fn windows(&self) -> bool {
+        true
+    }
+
     fn begin(&mut self) {
+        #[cfg(exact_list_selection)]
+        if let Some(sites) = &mut self.selection_sites {
+            sites.clear();
+        }
         self.landing = Landing {
             whole: true,
             ..Landing::default()
@@ -185,6 +196,11 @@ impl Sole for Sites<'_> {
         writes: &LocalWrites<Value>,
         _: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap> {
+        #[cfg(exact_list_selection)]
+        if let Some(sites) = &mut self.selection_sites {
+            sites.push(site);
+            return Ok((Vec::new(), 0));
+        }
         let path = site.node.clone();
         // Another panel pass can revisit a pending port. Drop its index journal first.
         if let Some(previous) = self.landing.found.remove(&path) {
@@ -272,12 +288,14 @@ impl Placement for Sites<'_> {
         &mut self,
         p: &Plan,
         node: SlotId,
+        child: Option<u32>,
         scope: &mut dyn Scope,
         turn: &Turn<'_>,
     ) -> Result<(), Trap> {
-        let node = turn
+        let mut node = turn
             .document_order(node)
             .map_err(|_| Trap::Malformed { pc: 0 })?;
+        node.extend(child);
         let work = turn.table_work();
         let build = self.earlier.is_none();
         #[cfg(test)]
@@ -404,14 +422,13 @@ impl<'a> Sites<'a> {
     fn realize(
         &self,
         old: &Window,
-        prepared: &PreparedList,
+        prepared: &mut PreparedList,
         p: &Plan,
         scope: &mut dyn Scope,
         writes: &LocalWrites<Value>,
         limit: usize,
     ) -> Result<Realized, Trap> {
-        prepared.next.realize(
-            prepared.next.children()?,
+        prepared.realize(
             &old.list,
             &self.program,
             p,
@@ -419,7 +436,6 @@ impl<'a> Sites<'a> {
             self.changed,
             &old.live,
             writes,
-            prepared.enclosing_changed,
             limit,
         )
     }
@@ -469,7 +485,7 @@ impl<'a> Sites<'a> {
         #[cfg(not(test))]
         let previews = false;
         if !(previews || (panels && site.node.is_empty()))
-            && !(update_site && old.list.options.follow_reader.is_some())
+            && !(update_site && old.list.options.policy.is_some())
             && !refresh_keys
             && !refresh_rows
             && !local
@@ -505,7 +521,7 @@ impl<'a> Sites<'a> {
         pending.enclosing_changed |= refresh_rows;
         let realized = self.realize(
             old,
-            &pending,
+            &mut pending,
             p,
             scope,
             &inside,
@@ -529,6 +545,8 @@ impl<'a> Sites<'a> {
                                 &inside,
                                 &mut live,
                                 MAX_STRING,
+                                #[cfg(exact_list_selection)]
+                                None,
                             )?
                             .node
                     }
@@ -550,7 +568,7 @@ impl<'a> Sites<'a> {
                 Ok((turn.document_order(id)?, id))
             })
             .collect::<Result<Vec<_>, CoreFault>>()?;
-        ports.sort_unstable();
+        ports.small_sort();
         Ok(ports.into())
     }
 
@@ -592,7 +610,7 @@ impl<'a> Sites<'a> {
         let frames = &site.unwrap_or(&old.list.site).frames;
         let earlier = scope.reads().map(core::mem::take);
         let prepared = within(frames, scope, |scope| {
-            let prepared = old.list.prepare(
+            let mut prepared = old.list.prepare(
                 site.cloned().map(Rc::new),
                 &self.program,
                 p,
@@ -600,7 +618,7 @@ impl<'a> Sites<'a> {
                 self.changed,
                 writes,
             )?;
-            let realized = self.realize(old, &prepared, p, scope, writes, limit)?;
+            let realized = self.realize(old, &mut prepared, p, scope, writes, limit)?;
             Ok(Pending::Edit(prepared, realized))
         });
         if let (Some(reads), Some(earlier)) = (scope.reads(), earlier) {
@@ -645,19 +663,18 @@ impl<'a> Sites<'a> {
         let mut asked = BTreeMap::<SlotId, LocalWrites<Value>>::new();
         let mut enclosing = LocalWrites::new();
         loop {
-            let facts = pending
-                .iter()
-                .filter_map(|(&id, change)| change.panel_facts(self.windows.get(id)))
-                .collect();
+            let facts = exact_core::small_map(
+                pending
+                    .iter()
+                    .filter_map(|(&id, change)| change.panel_facts(self.windows.get(id))),
+            );
             let (openings, cells) = (select.0)(selection, scope, &facts)?;
             read.get_or_insert_with(BTreeSet::new).extend(cells);
-            let paths: BTreeMap<_, _> = pending
-                .iter()
-                .filter_map(|(&id, change)| match change {
+            let paths =
+                exact_core::small_map(pending.iter().filter_map(|(&id, change)| match change {
                     Pending::New(window, _) => Some((window.list.node_path(), id)),
                     _ => None,
-                })
-                .collect();
+                }));
             let mut affected = BTreeSet::new();
             for site in openings {
                 let fresh = site
@@ -687,11 +704,12 @@ impl<'a> Sites<'a> {
                 budget.remove(was)?;
                 let writes = &asked[&id];
                 let (region, change) = match prior {
-                    Some(Pending::Edit(prepared, prior)) => {
+                    Some(Pending::Edit(mut prepared, prior)) => {
                         let old = old.expect("edited window");
                         prior.count_superseded(turn.table_work());
-                        let realized = within(&prepared.next.site.frames, scope, |scope| {
-                            self.realize(old, &prepared, p, scope, writes, budget.remaining())
+                        let site = prepared.next.site.clone();
+                        let realized = within(&site.frames, scope, |scope| {
+                            self.realize(old, &mut prepared, p, scope, writes, budget.remaining())
                         })?;
                         (prepared.next.site.region, Pending::Edit(prepared, realized))
                     }
@@ -722,22 +740,16 @@ impl<'a> Sites<'a> {
     }
 
     pub(in crate::state) fn preserve(&mut self, prepared: Ready) {
-        self.preserved = Some(
-            prepared
-                .pending
-                .into_iter()
-                .map(|(id, change)| {
-                    let path = match &change {
-                        Pending::New(window, _) => &window.list.site.node,
-                        Pending::Edit(prepared, _) => &prepared.next.site.node,
-                        Pending::Kept(..) => {
-                            &self.windows.get(id).expect("kept window").list.site.node
-                        }
-                    };
-                    (path.clone(), change)
-                })
-                .collect(),
-        );
+        self.preserved = Some(exact_core::small_map(prepared.pending.into_iter().map(
+            |(id, change)| {
+                let path = match &change {
+                    Pending::New(window, _) => &window.list.site.node,
+                    Pending::Edit(prepared, _) => &prepared.next.site.node,
+                    Pending::Kept(..) => &self.windows.get(id).expect("kept window").list.site.node,
+                };
+                (path.clone(), change)
+            },
+        )));
         self.begin();
     }
 
@@ -761,6 +773,7 @@ impl<'a> Sites<'a> {
                 Value::text,
                 crate::held,
                 self.program.publish,
+                self.program.literals,
                 |key, id| self.placed(key, id),
             )?;
         }
@@ -1037,7 +1050,7 @@ impl Registry {
 
 #[derive(Default)]
 pub(crate) struct Windows {
-    regions: BTreeSet<u32>,
+    pub(super) regions: BTreeSet<u32>,
     registry: Registry,
     readers: Vec<Directory<()>>,
     pub(super) budget: Budget,
@@ -1111,7 +1124,14 @@ impl Windows {
             wanted: BTreeSet::new(),
             earlier: None,
             preserved: None,
+            #[cfg(exact_list_selection)]
+            selection_sites: None,
         }
+    }
+
+    #[cfg(exact_list_selection)]
+    pub(super) fn at_site(&self, site: &SoleSite) -> Option<&List> {
+        Some(&self.get(self.registry.find(&site.node)?)?.list)
     }
 
     fn write_owner(&self, address: &str) -> Option<SlotId> {
@@ -1285,8 +1305,8 @@ impl Subscriptions {
             if delta
                 && Rc::ptr_eq(&a.subject, &b.subject)
                 && Rc::ptr_eq(&a.body_reads, &b.body_reads)
-                && a.options.follow_reader.as_ref().map(|r| &r.reads)
-                    == b.options.follow_reader.as_ref().map(|r| &r.reads)
+                && a.options.policy.as_ref().map(|r| &r.reads)
+                    == b.options.policy.as_ref().map(|r| &r.reads)
                 && !b.measured_reads.reset
                 && b.measured_reads.toggled.is_empty()
             {
@@ -1298,7 +1318,7 @@ impl Subscriptions {
         let mut cells = BTreeSet::new();
         for list in [old, new].into_iter().flatten() {
             cells.extend(list.subject.iter().copied());
-            if let Some(reader) = &list.options.follow_reader {
+            if let Some(reader) = &list.options.policy {
                 cells.extend(&reader.reads);
             }
             cells.extend(list.body_reads.iter().copied());

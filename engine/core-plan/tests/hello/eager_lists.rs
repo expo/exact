@@ -33,6 +33,10 @@ fn eager_column_fill_matches_the_literal_height_on_ios() {
     assert_eq!(literal[0].height, 12 * 64);
     assert!(literal[1..].iter().all(|rect| rect.height == 6 * 64));
     assert_eq!(frames(TRACK), literal);
+    for limit in ["min-height=6", "max-height=6"] {
+        let constrained = TRACK.replace("height=6", &format!("height=6 {limit}"));
+        assert_eq!(frames(&constrained), literal, "{limit}");
+    }
 }
 
 #[test]
@@ -40,7 +44,13 @@ fn eager_column_fill_needs_a_single_child_and_a_definite_track() {
     for (from, to) in [
         ("height=6", ""),
         ("height=6", r#"height=(item == "a" ? "6px" : "auto")"#),
+        ("height=6", r#"height=(item == "a" ? 6 : 8) min-height=6"#),
+        (
+            "height=6",
+            r#"height=(item == "a" ? 6 : 8) min-height=(item == "a" ? 6 : 8)"#,
+        ),
         ("height=6", "height=6.01"),
+        ("height=6", "height=6 min-height=8"),
         ("height=6", "height=6 max-height=4"),
         ("height=6", "height=6 padding-top=1"),
         ("height=6", "height=6 padding-left=1"),
@@ -54,6 +64,8 @@ fn eager_column_fill_needs_a_single_child_and_a_definite_track() {
         ("100%", "50%"),
         (r#""100%""#, r#"(item == "a" ? "100%" : "50%")"#),
         ("height=\"100%\"", "min-height=\"100%\""),
+        ("width=", "min-height=6 width="),
+        ("width=", "max-height=6 width="),
         ("width=", "flex-basis=3 width="),
         ("width=", r#"position="absolute" width="#),
         ("AccentColor\"", "AccentColor\":\n            view height=1"),
@@ -85,6 +97,9 @@ fn eager_percentage_height_needs_an_exact_block_basis() {
     let fill = r#"height="100%""#;
     for (height, child) in [
         ("height=64", fill),
+        ("height=64 min-height=64", fill),
+        ("height=64 max-height=64", fill),
+        ("height=64 min-height=64", r#"height="25%""#),
         ("height=64", r#"height="50%""#),
         ("height=100", r#"height="10%""#),
         ("height=100", r#"height="70%""#),
@@ -116,7 +131,10 @@ fn eager_percentage_height_needs_an_exact_block_basis() {
         ("height=156.25", r#"height="131072.01%""#),
         ("height=33554430", r#"height="150%""#),
         ("height=64", r#"height=(full ? "100%" : "16.01px")"#),
+        ("height=64 min-height=32", fill),
+        ("height=64 max-height=(full ? 64 : 80)", fill),
         ("height=64 max-height=32", fill),
+        ("height=40.015625 max-height=40.015625", r#"height="50%""#),
         (r#"height=64 box-sizing="border-box" padding-top=1"#, fill),
         (
             r#"height=64 box-sizing="border-box" border-top-style="solid""#,
@@ -143,7 +161,56 @@ fn eager_percentage_height_needs_an_exact_block_basis() {
 }
 
 #[test]
-fn eager_percentage_height_requires_block_flow_around_the_parent() {
+fn eager_percentage_height_requires_unambiguous_parent_limits() {
+    use exact_kernel_style::StyleId::{Height, MaxHeight, MinHeight};
+    use exact_plan::{BindingKind, Plan};
+    let plan = compile(
+        r#"component App:
+  view:
+    list height=48 width=120:
+      view height=64 min-height="64px" max-height=64:
+        view height="100%"
+"#,
+    );
+    let frames = super::layout(&plan);
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0].height, 48 * 64);
+    assert_eq!(frames[1].height, 64 * 64);
+    assert_eq!(frames[2].height, frames[1].height);
+    let index = plan
+        .bindings
+        .iter()
+        .position(|b| b.kind == BindingKind::Style && b.id == MinHeight as u16)
+        .unwrap();
+    let mut links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    links.theme = Some(exact_core_plan::FULL_THEME);
+    let refused = |case, changed: Plan| {
+        let wire = Plan::decode(&changed.encode()).unwrap();
+        let gaps = links.admit(&wire).unwrap().missing;
+        assert_eq!(
+            gaps.get("list.row-percentage-height"),
+            Some(&1),
+            "{case}: {gaps:?}"
+        );
+    };
+    for (case, key, written) in [
+        ("duplicate limit", MaxHeight, true),
+        ("implied limit", MinHeight, false),
+        ("duplicate height", Height, true),
+    ] {
+        let mut changed = plan.clone();
+        let limit = &mut changed.bindings.to_mut()[index];
+        limit.id = key as u16;
+        limit.written = written;
+        refused(case, changed);
+    }
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.theme_token("64px", "", "80px", 1, &[]);
+    refused("themed limit", builder.finish().unwrap());
+}
+
+#[test]
+fn eager_percentage_height_uses_the_lists_used_height() {
     let source = r#"component App:
   view:
     list listStyle="none" height=48 width=120:
@@ -159,12 +226,12 @@ fn eager_percentage_height_requires_block_flow_around_the_parent() {
         view height="100%"
 "#
         );
-        let gaps = admit(&compile(&wrapped)).unwrap().missing;
+        let rects = super::layout(&compile(&wrapped));
         assert_eq!(
-            gaps.get("list.row-percentage-height"),
-            Some(&1),
-            "{parent}: {gaps:?}"
+            rects[1].height,
+            if parent == "section" { 48 } else { 32 } * 64
         );
+        assert_eq!(rects[2].height, rects[1].height, "{parent}");
     }
     let nested = source.replace("view height", r#"list listStyle="none" height"#);
     let gaps = admit(&compile(&nested)).unwrap().missing;
@@ -251,9 +318,8 @@ fn eager_percentage_height_checks_implied_and_themed_limits() {
 }
 
 #[test]
-fn eager_percentage_height_needs_a_known_layout_parent_in_a_slot() {
-    let plan = contract::compile_at_tier(
-        r#"component App:
+fn eager_percentage_height_reads_the_same_list_in_a_slot_and_in_a_copy() {
+    let source = r#"component App:
   view:
     view:
       Wrapper():
@@ -266,17 +332,26 @@ component Wrapper:
   view:
     column height=32:
       children
-"#,
+"#;
+    for tier in [
         contract::ComponentTier::Frames,
-    )
-    .unwrap();
-    let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
-    assert!(wire
-        .component_use_frames
-        .iter()
-        .any(|f| f.slot_arm.is_some()));
-    let gaps = admit(&wire).unwrap().missing;
-    assert_eq!(gaps.get("list.row-percentage-height"), Some(&1), "{gaps:?}");
+        contract::ComponentTier::Inline,
+    ] {
+        let plan = contract::compile_at_tier(source, tier).unwrap();
+        let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let fills = wire.component_use_frames.iter();
+        let filled = fills.filter(|f| f.slot_arm.is_some()).count();
+        assert_eq!(
+            filled,
+            if tier == contract::ComponentTier::Frames {
+                2
+            } else {
+                0
+            }
+        );
+        let gaps = admit(&wire).unwrap().missing;
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
 }
 
 #[test]
@@ -591,7 +666,12 @@ fn eager_flex_width_requires_room_for_every_item() {
         let gaps = admit(&compile(s)).unwrap().missing;
         assert_eq!(gaps.get("list.eager-cross-size"), Some(&1), "{s}: {gaps:?}");
     };
-    for s in [source.to_owned(), source.replace(" min-width=0", "")] {
+    for s in [
+        source.to_owned(),
+        source.replace(" min-width=0", ""),
+        source.replace("flex=1", "flex=1 padding-top=40 padding-bottom=40"),
+        source.replace("width=120", "width=120 padding-bottom=40"),
+    ] {
         assert!(admit(&compile(&s)).unwrap().missing.is_empty(), "{s}");
     }
     for row in [
@@ -610,6 +690,7 @@ fn eager_flex_width_requires_room_for_every_item() {
         "flex=1 width=0",
         "flex=1 max-width=0",
         "flex=1 margin-right=40",
+        "flex=1 padding-right=40",
         "flex=1 position=\"absolute\"",
         "flex-grow=(wide ? 1 : 0) flex-basis=0",
     ] {
@@ -664,5 +745,174 @@ component Extra(n: number):
     for p in [calls, themed.finish().unwrap()] {
         let gaps = admit(&p).unwrap().missing;
         assert_eq!(gaps.get("list.eager-cross-size"), Some(&1), "{gaps:?}");
+    }
+}
+
+#[test]
+fn eager_flex_width_accepts_a_full_width_list_in_a_row_with_width() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+
+    let source = r#"component App:
+  state wide = true
+  view:
+    row width=120:
+      list listStyle="none" height=40 width="100%" padding-top=4 padding-bottom=8:
+        view height=24
+"#;
+    for (row, used) in [
+        ("row width=120", 120),
+        ("row width=120 min-width=200", 200),
+        ("row width=0 min-width=120", 120),
+        ("row", 320),
+        (r#"row width="100%""#, 320),
+    ] {
+        let source = source.replace("row width=120", row);
+        let sibling = format!("{source}      view width=0\n");
+        for (source, nodes) in [(source, 3), (sibling, 4)] {
+            let plan = compile(&source);
+            assert!(admit(&plan).unwrap().missing.is_empty(), "{source}");
+            for column in [StyleColumn::Web, StyleColumn::Ios] {
+                let viewport = Constraints::new(320 * 64, 640 * 64);
+                let session = super::boot(&plan, 1, viewport, column).unwrap();
+                let scene = session.reader();
+                assert_eq!(scene.len(), nodes);
+                for i in 0..3 {
+                    let width = scene.node_at(i).unwrap().layout.unwrap().rect.width;
+                    assert_eq!(width, used * 64, "{column:?} node {i}\n{source}");
+                }
+            }
+        }
+    }
+    for (from, to) in [
+        ("row width=120", "row width=0"),
+        ("row width=120", "row width=(wide ? 120 : 0)"),
+        ("row width=120", "row width=120 padding-left=120"),
+        (r#"width="100%""#, "width=0"),
+        (r#"width="100%""#, r#"width="0%""#),
+        (r#"width="100%""#, r#"width="100%" max-width=0"#),
+        (r#"width="100%""#, r#"width="100%" flex=1"#),
+    ] {
+        let plan = compile(&source.replace(from, to));
+        let gaps = admit(&plan).unwrap().missing;
+        assert_eq!(gaps.get("list.eager-cross-size"), Some(&1), "{to}");
+        let refusal = super::boot(&plan, 1, Constraints::default(), StyleColumn::Web).err();
+        let refusal = refusal.unwrap();
+        for remedy in ["`flex=1`", "`width=\"100%\"`"] {
+            assert!(refusal.contains(remedy), "{refusal}");
+        }
+    }
+    for sibling in [
+        "view width=80",
+        "view flex=1 min-width=0",
+        r#"view width="100%""#,
+    ] {
+        let source = format!("{source}      {sibling}\n");
+        let gaps = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(gaps.get("list.eager-cross-size"), Some(&1), "{source}");
+    }
+}
+
+#[test]
+fn half_height_rows_follow_the_list_and_keep_their_keys() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    for row in ["li", "row", "column", "view", "text item"] {
+        let source = format!(
+            r#"component App:
+  state tall = false
+  action resize:
+    tall = !tall
+  view:
+    list listStyle="none" height=(tall ? 300 : 200):
+      for item in ["a", "b"] key=item:
+        {row} height="50%"
+"#
+        );
+        let plan = compile(&source);
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        for column in [StyleColumn::Ios, StyleColumn::Web] {
+            let mut s =
+                super::boot(&plan, 1, Constraints::new(320 * 64, 640 * 64), column).unwrap();
+            let rows = |height: i32, s: &exact_core_plan::Session| {
+                let scene = s.reader();
+                [1, 2].map(|i| {
+                    let n = scene.node_at(i).unwrap();
+                    let r = n.layout.unwrap().rect;
+                    assert_eq!(
+                        (r.y, r.height),
+                        ((i as i32 - 1) * height * 64, height * 64),
+                        "{row}"
+                    );
+                    n.id
+                })
+            };
+            let ids = rows(100, &s);
+            s.action(exact_plan::ActionsId(0), &[]).unwrap();
+            assert_eq!(rows(150, &s), ids);
+        }
+    }
+}
+
+#[test]
+fn half_height_rows_in_an_automatic_list_size_to_content() {
+    let source = r#"component App:
+  view:
+    list listStyle="none":
+      for item in ["a", "b"] key=item:
+        li height="50%":
+          view height=24
+"#;
+    let literal = super::layout(&compile(&source.replace("50%", "auto")));
+    assert_eq!(literal[0].height, 48 * 64);
+    assert_eq!(super::layout(&compile(source)), literal);
+}
+
+#[test]
+fn windowed_half_height_rows_track_a_resized_port() {
+    use exact_core::layout_seam::Constraints;
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height="100%" width=120 estimated-item-height=40 testId="window":
+      for item in range(4) key=item:
+        view height="50%"
+"#;
+    let plan = compile(source);
+    let space = |height| Constraints::new(120 * 64, height * 64);
+    let mut s = super::boot(&plan, 1, space(200), exact_core_plan::StyleColumn::Ios).unwrap();
+    let id = s.target("window").unwrap();
+    for height in [200, 300] {
+        s.resize_roots(&[id], space(height)).unwrap();
+        assert!((0..10).any(|_| {
+            let feedback = s.report_window(id, 0.).unwrap();
+            while let Some(r) = s.take_revision() {
+                s.acknowledge(r.epoch).unwrap();
+            }
+            feedback.measured
+        }));
+        assert_eq!(s.window_extent(id), Some(f64::from(height * 2)));
+        let reader = s.reader();
+        for i in 1..=8 {
+            let frame = reader.node_at(i).unwrap().layout.unwrap().rect;
+            assert_eq!(frame.height, height * 32, "wrapper or child {i}");
+        }
+    }
+}
+
+#[test]
+fn a_height_check_finds_the_list_of_a_distant_parent() {
+    // 256 siblings put the last view out of reach of the answers kept for nearby parents.
+    let views = |n: usize| format!("{:n$}view height=1\n", "").repeat(256);
+    for (rows, indent, expected) in [
+        (views(8), 8, Some(&1)),
+        (views(8), 6, None),
+        (format!("        view:\n{}", views(10)), 10, Some(&1)),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      list:\n{rows}{:indent$}view min-height=\"50%\"\n",
+            ""
+        );
+        let gaps = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(gaps.get("list.row-percentage-height"), expected, "{gaps:?}");
     }
 }

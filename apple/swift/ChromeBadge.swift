@@ -23,19 +23,28 @@ private struct BarFace: Equatable {
       let paint: ExactScenePaint = scene.row(box, .paint),
       host.views[box]?.isHidden != true
     else { return nil }
-    let parts = scene.children(box)
-    guard parts.count == 1, let part = parts.first, let view = host.views[part], !view.isHidden
-    else { return nil }
     let r = paint.top_left_x
     guard r == paint.top_left_y, r == paint.top_right_x, r == paint.top_right_y,
       r == paint.bottom_left_x, r == paint.bottom_left_y,
       r == paint.bottom_right_x, r == paint.bottom_right_y
     else { return nil }
-    let traits = host.traitCollection
-    fill = host.packedColour(paint.background_light, paint.background_dark)
+    let traits = badgeTraits(host, box)
+    fill = host.packedColour(paint.background_light, paint.background_dark, in: traits)
     guard fill.cgColor.alpha > 0 else { return nil }
     radius = min(Self.edge / 2, CGFloat(max(0, r)))
     scale = max(1, traits.displayScale)
+    // The box can precede the picture URL. Keep its fill until the image or initial arrives.
+    let parts = scene.children(box)
+    if parts.isEmpty && radius > 0 {
+      picture = nil
+      mode = .center
+      ink = .clear
+      text = ""
+      font = .systemFont(ofSize: 15)
+      return
+    }
+    guard parts.count == 1, let part = parts.first, let view = host.views[part], !view.isHidden
+    else { return nil }
     if let image = view as? UIImageView {
       picture = resolvedSceneImage(image)
       mode = image.contentMode
@@ -98,11 +107,8 @@ private struct BarFace: Equatable {
 // without keeping the session, image view or controller alive.
 @MainActor
 private final class BarBadge {
-  private static let token = NSObject()
-  static func key() -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
-  }
-  let title: String?
+  static let key = unsafeBitCast(BarBadge.self, to: UnsafeRawPointer.self)
+  var title: String?
   let image: UIImage?
   var face: BarFace
   init(_ item: UIBarButtonItem, _ face: BarFace) {
@@ -112,13 +118,30 @@ private final class BarBadge {
   }
 }
 
+// Replacing the item while UIKit tracks a press interrupts the action.
+@MainActor
+func relabelBadge(
+  _ item: UIBarButtonItem?, _ change: @autoclosure () -> (label: String, fallback: String)?
+) -> Bool {
+  guard let item, item.primaryAction != nil, item.menu == nil,
+    let badge = objc_getAssociatedObject(item, BarBadge.key) as? BarBadge,
+    let change = change()
+  else { return false }
+  badge.title = change.fallback
+  item.accessibilityLabel = change.label
+  return true
+}
+
 // A plan without materials omits GlassHost and the material table.
 @inline(__always) private func barHasGlass<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func badgeTraits(_ host: some UIView, _: UInt32) -> UITraitCollection {
+  host.traitCollection
+}
 
 @MainActor
 func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {
   guard item.customView == nil else { return }
-  let old = objc_getAssociatedObject(item, BarBadge.key()) as? BarBadge
+  let old = objc_getAssociatedObject(item, BarBadge.key) as? BarBadge
   let face = BarFace(host, id)
   if #available(iOS 26, *) {
     // The bar supplies the glass itself. A filled face without glass needs
@@ -132,7 +155,7 @@ func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonIt
     if let old {
       item.image = old.image
       item.title = old.title
-      objc_setAssociatedObject(item, BarBadge.key(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      objc_setAssociatedObject(item, BarBadge.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     return
   }
@@ -141,7 +164,7 @@ func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonIt
     old.face = face
   } else {
     objc_setAssociatedObject(
-      item, BarBadge.key(), BarBadge(item, face), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      item, BarBadge.key, BarBadge(item, face), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   item.title = nil
   item.image = face.render()

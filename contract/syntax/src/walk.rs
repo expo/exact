@@ -1,11 +1,12 @@
-//! The one traversal of a view and of an expression: what is directly under a
-//! [`Node`] or an [`Expr`], with the names bound over it. A pass that only
+//! The one traversal of a view, of an expression and of a statement: what is directly under a
+//! [`Node`], an [`Expr`] or a [`Stmt`], with the names bound over it. A pass that only
 //! descends uses these instead of matching every kind, so a new kind is
 //! one edit here. A pass that rebuilds a tree, or that treats a kind
 //! differently, keeps its own match.
 
-use crate::ast::{Attr, EnumMatchArm, Expr, Node, TemplatePart, ViewMatchArm};
+use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
+use crate::Nodes;
 
 /// The names a node or an expression binds over one list or operand under
 /// it: a `for`'s item and position over its body, a `match`'s `some(x)` or
@@ -110,26 +111,23 @@ pub enum ScopedChildListsMut<'a> {
     /// Fixed 0..=2 mutable child lists.
     Fixed {
         /// First child list.
-        first: Option<(&'a mut [Node], Binds<'a>)>,
+        first: Option<(&'a mut Nodes, Binds<'a>)>,
         /// Second child list.
-        second: Option<(&'a mut [Node], Binds<'a>)>,
+        second: Option<(&'a mut Nodes, Binds<'a>)>,
     },
     /// Multi-arm match mutable child lists.
     Arms(std::slice::IterMut<'a, ViewMatchArm>),
 }
 
 impl<'a> Iterator for ScopedChildListsMut<'a> {
-    type Item = (&'a mut [Node], Binds<'a>);
+    type Item = (&'a mut Nodes, Binds<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Fixed { first, second } => first.take().or_else(|| second.take()),
-            Self::Arms(it) => it.next().map(|arm| {
-                (
-                    arm.body.as_mut_slice(),
-                    Binds::slice(arm.pattern.bindings()),
-                )
-            }),
+            Self::Arms(it) => it
+                .next()
+                .map(|arm| (&mut arm.body, Binds::slice(arm.pattern.bindings()))),
         }
     }
 }
@@ -138,12 +136,9 @@ impl DoubleEndedIterator for ScopedChildListsMut<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         match self {
             Self::Fixed { first, second } => second.take().or_else(|| first.take()),
-            Self::Arms(it) => it.next_back().map(|arm| {
-                (
-                    arm.body.as_mut_slice(),
-                    Binds::slice(arm.pattern.bindings()),
-                )
-            }),
+            Self::Arms(it) => it
+                .next_back()
+                .map(|arm| (&mut arm.body, Binds::slice(arm.pattern.bindings()))),
         }
     }
 }
@@ -174,13 +169,13 @@ impl<'a> Iterator for ChildListsMut<'a> {
     type Item = &'a mut [Node];
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(|(list, _)| list)
+        self.0.next().map(|(list, _)| list.as_mut_slice())
     }
 }
 
 impl DoubleEndedIterator for ChildListsMut<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(list, _)| list)
+        self.0.next_back().map(|(list, _)| list.as_mut_slice())
     }
 }
 
@@ -320,6 +315,120 @@ impl Node {
             stack: Stack::new(nodes),
         }
     }
+
+    /// The first node of each nonempty child list held in several places. These addresses
+    /// identify lists only while the view stays alive and unchanged. Skip the walk if
+    /// [`crate::Expanded::repeats`] rules out sharing.
+    pub fn repeated_lists(view: &[Node], repeats: bool) -> std::collections::HashSet<*const Node> {
+        use std::collections::HashSet;
+        let (mut met, mut several) = (HashSet::new(), HashSet::new());
+        let mut pending = Vec::from_iter(repeats.then_some(view));
+        while let Some(nodes) = pending.pop() {
+            for list in nodes.iter().flat_map(Node::child_lists) {
+                if list.is_empty() {
+                    continue;
+                }
+                if met.insert(list.as_ptr()) {
+                    pending.push(list);
+                } else {
+                    several.insert(list.as_ptr());
+                }
+            }
+        }
+        several
+    }
+
+    /// [`Node::walk`], where a list of nodes that several places share comes once.
+    pub fn walk_once(nodes: &[Node]) -> impl Iterator<Item = &Node> {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![(nodes, true)];
+        std::iter::from_fn(move || loop {
+            let (list, first) = pending.pop()?;
+            // Mark on entry. An earlier arm can reach a list already pending in a later arm.
+            if first && !seen.insert(list.as_ptr()) {
+                continue;
+            }
+            let (node, rest) = list.split_first()?;
+            if !rest.is_empty() {
+                pending.push((rest, false));
+            }
+            for child in node.child_lists().rev() {
+                if !child.is_empty() {
+                    pending.push((child, true));
+                }
+            }
+            return Some(node);
+        })
+    }
+}
+
+impl Stmt {
+    /// The expressions this statement holds itself, in source order. A gate that an outcome
+    /// `match` takes from its resource is not one: normalization writes it.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let (first, args, key): (_, &[Expr], _) = match self {
+            Self::Let { expr, .. } | Self::Assign { expr, .. } => (Some(expr), &[], None),
+            Self::If { cond, .. } => (Some(cond), &[], None),
+            Self::Match { subject, .. } | Self::MatchArms { subject, .. } => {
+                (Some(subject), &[], None)
+            }
+            Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
+            Self::Send { args, key, .. } => (None, args, key.as_ref()),
+            Self::Refresh { visit, .. } | Self::Retry { visit, .. } => (visit.as_ref(), &[], None),
+            Self::More { .. } => (None, &[], None),
+        };
+        first.into_iter().chain(args).chain(key)
+    }
+
+    /// [`Self::exprs`], mutable.
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let (first, args, key): (_, &mut [Expr], _) = match self {
+            Self::Let { expr, .. } | Self::Assign { expr, .. } => (Some(expr), &mut [], None),
+            Self::If { cond, .. } => (Some(cond), &mut [], None),
+            Self::Match { subject, .. } | Self::MatchArms { subject, .. } => {
+                (Some(subject), &mut [], None)
+            }
+            Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
+            Self::Send { args, key, .. } => (None, args, key.as_mut()),
+            Self::Refresh { visit, .. } | Self::Retry { visit, .. } => {
+                (visit.as_mut(), &mut [], None)
+            }
+            Self::More { .. } => (None, &mut [], None),
+        };
+        first.into_iter().chain(args).chain(key)
+    }
+
+    /// The blocks directly under this statement, in source order.
+    pub fn blocks(&self) -> Vec<&[Stmt]> {
+        match self {
+            Self::If {
+                then, otherwise, ..
+            } => vec![then, otherwise],
+            Self::Match { some, none, .. } => vec![&some.1, none],
+            Self::MatchArms { arms, .. } => arms.iter().map(|arm| &*arm.body).collect(),
+            Self::Call { body, .. } => vec![body],
+            _ => vec![],
+        }
+    }
+
+    /// [`Self::blocks`], mutable, each with the names bound over it.
+    pub fn scoped_blocks_mut(&mut self) -> Vec<(&mut Vec<Stmt>, Binds<'_>)> {
+        match self {
+            Self::If {
+                then, otherwise, ..
+            } => vec![(then, Binds::NONE), (otherwise, Binds::NONE)],
+            Self::Match { some, none, .. } => {
+                vec![(&mut some.1, Binds::one(&some.0)), (none, Binds::NONE)]
+            }
+            Self::MatchArms { arms, .. } => {
+                let arms = arms.iter_mut();
+                arms.map(|arm| (&mut arm.body, Binds::slice(arm.pattern.bindings())))
+                    .collect()
+            }
+            Self::Call { body, .. } => vec![(body, Binds::NONE)],
+            _ => vec![],
+        }
+    }
 }
 
 const NODE_WALK_INLINE: usize = 8;
@@ -338,6 +447,13 @@ impl<'a> Iterator for Walk<'a> {
         let (node, rest) = self.stack.pop()?.split_first()?;
         if !rest.is_empty() {
             self.stack.push(rest);
+        }
+        // Most nodes have one child list and bind no names.
+        if let Node::Element { children, .. } = node {
+            if !children.is_empty() {
+                self.stack.push(children);
+            }
+            return Some(node);
         }
         for list in node.child_lists().rev() {
             if !list.is_empty() {
@@ -562,17 +678,26 @@ impl Expr {
     /// This expression and every one under it, each before its operands
     /// and in source order otherwise.
     pub fn walk(&self) -> impl Iterator<Item = &Expr> {
+        let mut first = Some(self);
         let mut parents = Stack::<_, EXPR_WALK_INLINE>::new((self, 0));
-        std::iter::once(self).chain(std::iter::from_fn(move || {
+        std::iter::from_fn(move || {
+            if let Some(root) = first.take() {
+                return Some(root);
+            }
             while let Some((parent, at)) = parents.last_mut() {
                 if let Some((child, _)) = parent.next_operand(at) {
-                    parents.push((child, 0));
+                    if !matches!(
+                        child,
+                        Expr::Ident(..) | Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)
+                    ) {
+                        parents.push((child, 0));
+                    }
                     return Some(child);
                 }
                 parents.pop();
             }
             None
-        }))
+        })
     }
 }
 
@@ -603,6 +728,31 @@ mod tests {
                 Node::Slot { name, .. } => format!("@{}", name.as_deref().unwrap_or("slot")),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_shared_list_appears_at_its_first_place_in_source_order() {
+        let mut nodes = view(
+            "component App
+  view
+    if true
+      row
+        text \"first\"
+      text \"second\"
+",
+        );
+        let [Node::When {
+            then, otherwise, ..
+        }] = nodes.as_mut_slice()
+        else {
+            unreachable!()
+        };
+        let Node::Element { children, .. } = &then[0] else {
+            unreachable!()
+        };
+        otherwise.clone_from(children);
+        let lines: Vec<_> = Node::walk_once(&nodes).map(|n| n.span().line).collect();
+        assert_eq!(lines, [3, 4, 5, 6]);
     }
 
     #[test]

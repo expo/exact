@@ -1,15 +1,17 @@
 //! Gesture and drag-to-reorder JNI entry points for the Android hybrid host.
 
-use super::raw::read_byte_array;
+use super::raw::{new_int_array, read_byte_array};
 use super::{
     env_fn, new_string_array, read_jstring, JArray, JBoolean, JByteArray, JClass, JDouble,
     JDoubleArray, JInt, JIntArray, JLong, JLongArray, JNIEnv, JObjectArray, JSize, JString,
-    FN_GET_ARRAY_LENGTH, FN_GET_LONG_ARRAY_REGION, FN_NEW_DOUBLE_ARRAY, FN_NEW_INT_ARRAY,
-    FN_SET_DOUBLE_ARRAY_REGION, FN_SET_INT_ARRAY_REGION, FN_SET_LONG_ARRAY_REGION,
+    FN_GET_ARRAY_LENGTH, FN_SET_DOUBLE_ARRAY_REGION, FN_SET_LONG_ARRAY_REGION,
 };
-use crate::gestures::HybridGestureSession;
+use crate::gestures::{ClockRows, HybridGestureSession, STYLE_PROPERTIES};
 use std::ffi::c_void;
 use std::ptr;
+
+const FN_NEW_DOUBLE_ARRAY: usize = 182;
+const FN_GET_LONG_ARRAY_REGION: usize = 204;
 
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_gestureCreate(
@@ -44,6 +46,31 @@ session_jni!(Java_exact_android_Native_gestureRegisterDsl(
     session.register_dsl(node_id as u64, &spec) as JInt
 });
 
+session_jni!(Java_exact_android_Native_gestureRetune(
+    env, session: &mut HybridGestureSession,
+    node_id: JLong,
+    from: JString,
+    to: JString,
+    contact_width: JDouble,
+) -> JBoolean, fallback(0) {
+    let (from, to) = (read_jstring(env, from), read_jstring(env, to));
+    u8::from(session.retune(node_id as u64, &from, &to, contact_width))
+});
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureMeasure(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node_id: JLong,
+    width: JDouble,
+) {
+    if handle != 0 {
+        let session = &mut *(handle as *mut HybridGestureSession);
+        session.measure(node_id as u64, width);
+    }
+}
+
 session_jni!(Java_exact_android_Native_gestureScrollArbitration(
     _env, session: &HybridGestureSession,
     gesture_id: JInt,
@@ -62,6 +89,7 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
     leading_edge: JDouble,
     trailing_edge: JDouble,
     hit_nodes: JLongArray,
+    still: JBoolean,
 ) -> JInt, fallback(0) {
     let mut hit_u64 = Vec::new();
     if !hit_nodes.is_null() {
@@ -76,6 +104,7 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
             hit_u64 = raw.into_iter().map(|n| n as u64).collect();
         }
     }
+    session.set_still(still != 0);
     session.step_pointer(
         pointer_id as u32,
         phase as u32,
@@ -91,7 +120,9 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
 session_jni!(Java_exact_android_Native_gestureAdvance(
     _env, session: &mut HybridGestureSession,
     now_s: JDouble,
+    still: JBoolean,
 ) -> JInt, fallback(0) {
+    session.set_still(still != 0);
     session.advance(now_s) as JInt
 });
 
@@ -102,15 +133,16 @@ session_jni!(Java_exact_android_Native_gestureNextDeadline(
 });
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_gestureDetachNode(
+pub unsafe extern "C" fn Java_exact_android_Native_gestureUnregister(
     _env: JNIEnv,
     _class: JClass,
     handle: JLong,
     node_id: JLong,
+    replacing: JBoolean,
 ) {
     if handle != 0 {
         let session = &mut *(handle as *mut HybridGestureSession);
-        session.detach_node(node_id as u64);
+        session.unregister(node_id as u64, replacing != 0);
     }
 }
 
@@ -118,12 +150,17 @@ session_jni!(Java_exact_android_Native_gestureSampleTransform(
     env, session: &mut HybridGestureSession,
     node_id: JLong,
     now_s: JDouble,
-    out6: JDoubleArray,
-) -> JBoolean, fallback(0), reject(out6.is_null()) {
+    out9: JDoubleArray,
+) -> JBoolean, fallback(0), reject(out9.is_null()) {
     let (vals, active) = session.sample_transform(node_id as u64, now_s);
     let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
         std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
-    set(env, out6, 0, 6, vals.as_ptr());
+    set(env, out9, 0, 9, vals.as_ptr());
+    #[cfg(any(exact_list_transitions, all(exact_box_transforms, exact_android_keyframes)))]
+    if node_id >= 1 << 32 {
+        let matrix = session.sample_list(node_id as u64).unwrap_or([f64::NAN; 6]);
+        set(env, out9, 9, 6, matrix.as_ptr());
+    }
     u8::from(active)
 });
 
@@ -149,15 +186,7 @@ session_jni!(Java_exact_android_Native_gestureTakeHaptics(
     if codes.is_empty() {
         return ptr::null_mut();
     }
-    let mk: extern "C" fn(JNIEnv, JSize) -> JIntArray =
-        std::mem::transmute(env_fn(env, FN_NEW_INT_ARRAY));
-    let arr = mk(env, codes.len() as JSize);
-    if !arr.is_null() {
-        let set: extern "C" fn(JNIEnv, JIntArray, JSize, JSize, *const JInt) =
-            std::mem::transmute(env_fn(env, FN_SET_INT_ARRAY_REGION));
-        set(env, arr, 0, codes.len() as JSize, codes.as_ptr());
-    }
-    arr
+    new_int_array(env, &codes)
 });
 
 session_jni!(Java_exact_android_Native_gestureTakeCommits(
@@ -176,15 +205,53 @@ session_jni!(Java_exact_android_Native_gestureTakeCommits(
     new_string_array(env, &flat)
 });
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureSetStill(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    still: JBoolean,
+) {
+    if handle != 0 {
+        (*(handle as *mut HybridGestureSession)).set_still(still != 0);
+    }
+}
+
+session_jni!(Java_exact_android_Native_gestureSetClocks(
+    env, session: &mut HybridGestureSession,
+    node_id: JLong,
+    rows: JDoubleArray,
+    now_s: JDouble,
+) -> JBoolean, fallback(0) {
+    if rows.is_null() {
+        return u8::from(session.set_clocks(node_id as u64, None, now_s));
+    }
+    let mut values: ClockRows = [0.; _];
+    let len: extern "C" fn(JNIEnv, JArray) -> JSize =
+        std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
+    if len(env, rows) != values.len() as JSize {
+        return 0;
+    }
+    let get: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *mut JDouble) =
+        std::mem::transmute(env_fn(env, super::FN_GET_DOUBLE_ARRAY_REGION));
+    get(env, rows, 0, values.len() as JSize, values.as_mut_ptr());
+    u8::from(session.set_clocks(node_id as u64, Some(&values), now_s))
+});
+
 session_jni!(Java_exact_android_Native_gestureObserveStyle(
     _env, session: &mut HybridGestureSession,
     node_id: JLong,
     prop_code: JInt,
     x: JDouble,
     y: JDouble,
+    z: JDouble,
+    w: JDouble,
+    width: JDouble,
+    height: JDouble,
     now_s: JDouble,
 ) -> JBoolean, fallback(0), reject(prop_code < 0) {
-    u8::from(session.observe_style(node_id as u64, prop_code as u32, x, y, now_s))
+    let (value, size) = ([x, y, z, w], (width, height));
+    u8::from(session.observe_box_style(node_id as u64, prop_code as u32, value, size, now_s))
 });
 
 #[no_mangle]
@@ -356,10 +423,16 @@ session_jni!(Java_exact_android_Native_gestureReorderStepAction(
     ))
 });
 
-session_jni!(Java_exact_android_Native_gestureSetScale(
+session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
     _env, session: &mut HybridGestureSession,
     node: JLong,
-    scale: JDouble,
+    prop_code: JInt,
+    x: JDouble,
+    y: JDouble,
+    z: JDouble,
+    w: JDouble,
+    width: JDouble,
+    height: JDouble,
     curve: JInt,
     duration: JDouble,
     delay: JDouble,
@@ -369,9 +442,14 @@ session_jni!(Java_exact_android_Native_gestureSetScale(
     p4: JDouble,
     now: JDouble,
 ) -> JBoolean, fallback(0) {
-    session.set_scale(
+    let Some(&property) = STYLE_PROPERTIES.get(prop_code as usize) else {
+        return 0;
+    };
+    session.set_style(
         node as u64,
-        scale,
+        property,
+        [x, y, z, w],
+        (width, height),
         curve,
         duration,
         delay,
@@ -379,3 +457,122 @@ session_jni!(Java_exact_android_Native_gestureSetScale(
         now,
     ) as JBoolean
 });
+
+#[cfg(exact_list_transitions)]
+session_jni!(Java_exact_android_ListNative_observe(
+    env, session: &mut HybridGestureSession,
+    node: JLong,
+    text: JString,
+    curve: JInt,
+    duration: JDouble,
+    delay: JDouble,
+    p1: JDouble,
+    p2: JDouble,
+    p3: JDouble,
+    p4: JDouble,
+    now: JDouble,
+) -> JBoolean, fallback(0), reject(text.is_null()) {
+    let timing = crate::gestures::android_transition(exact_motion::TransitionProperty::Transform,
+        curve, duration, delay, [p1,p2,p3,p4]);
+    if curve != -1 && timing.is_none() { return 0; }
+    session.set_list(node as u64, read_jstring(env, text), timing, now) as JBoolean
+});
+
+#[cfg(exact_android_keyframes)]
+session_jni!(Java_exact_android_KeyframesNative_play(
+    env, session: &mut HybridGestureSession,
+    node: JLong,
+    wire: JString,
+    now: JDouble,
+    still: JBoolean,
+) -> JInt, fallback(0) {
+    let wire = read_jstring(env, wire);
+    let follows = session.play_keyframes(node as u64, &wire, now, still != 0);
+    follows.map_or(0, |follows| 1 + JInt::from(follows))
+});
+
+#[cfg(exact_android_keyframes)]
+session_jni!(Java_exact_android_KeyframesNative_fill(
+    _env, session: &mut HybridGestureSession,
+    node: JLong,
+    resting: JInt,
+) -> JInt, fallback(resting) {
+    session.sample_fill(node as u64, resting as u32) as JInt
+});
+
+// `starting` is null, or the row of keyframes that the box has yet to start.
+#[cfg(exact_motion_tracks)]
+session_jni!(Java_exact_android_MotionResultsNative_tracks(
+    env, session: &mut HybridGestureSession,
+    node: JLong,
+    now: JDouble,
+    starting: JString,
+) -> JString, fallback(ptr::null_mut()) {
+    let starting = (!starting.is_null()).then(|| read_jstring(env, starting));
+    let tracks = session.tracks(node as u64, now, starting.as_deref());
+    super::new_jstring(env, &tracks)
+});
+
+#[test]
+fn a_percent_knee_takes_the_width_from_kotlin() {
+    let mut session = HybridGestureSession::new(8.);
+    assert_ne!(session.register_dsl(1, "swipe(both, knee=25%)"), 0);
+    let handle = (&raw mut session) as JLong;
+    for (i, (width, commits)) in [(320., true), (600., false), (320., true)]
+        .into_iter()
+        .enumerate()
+    {
+        // The width belongs to the node of the card.
+        unsafe {
+            for (node, width) in [(1, width), (2, 40.)] {
+                Java_exact_android_Native_gestureMeasure(
+                    ptr::null(),
+                    ptr::null_mut(),
+                    handle,
+                    node,
+                    width,
+                );
+            }
+        }
+        let start = i as f64 * 3.;
+        for (phase, x, t) in [(0, 0., 0.), (1, 12., 0.1), (1, 112., 0.5), (2, 112., 1.)] {
+            session.step_pointer(1, phase, x, 0., start + t, 100., 100., &[1]);
+        }
+        assert_eq!(!session.take_commits().is_empty(), commits, "{width}");
+        session.sample_transform(1, start + 2.5);
+    }
+}
+
+#[test]
+fn reduced_motion_reaches_the_session_at_release_and_on_the_next_frame() {
+    for reduce_at_lift in [false, true] {
+        let mut session = HybridGestureSession::new(8.);
+        assert_ne!(session.register_dsl(1, "swipe(both, knee=64)"), 0);
+        for (phase, x, t) in [(0, 0., 0.), (1, 12., 0.01), (1, 52., 0.02)] {
+            session.step_pointer(1, phase, x, 0., t, 100., 100., &[1]);
+        }
+        assert_eq!(session.sample_transform(1, 0.02).0[0], 40.);
+        let handle = (&raw mut session) as JLong;
+        // Neither a lift without a hit chain nor a frame calls back into Java.
+        unsafe {
+            Java_exact_android_Native_gestureStepPointer(
+                ptr::null(),
+                ptr::null_mut(),
+                handle,
+                1,
+                2,
+                52.,
+                0.,
+                0.03,
+                100.,
+                100.,
+                ptr::null_mut(),
+                reduce_at_lift.into(),
+            );
+            assert_eq!(session.sample_transform(1, 0.03).1, !reduce_at_lift);
+            Java_exact_android_Native_gestureAdvance(ptr::null(), ptr::null_mut(), handle, 0.04, 1);
+        }
+        let (pose, active) = session.sample_transform(1, 0.04);
+        assert_eq!((pose[0], active), (0., false));
+    }
+}

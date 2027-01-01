@@ -44,7 +44,7 @@ function setup() {
     createCommandEncoder() { return { beginRenderPass() { return { draw() { draws++; }, end() {} }; }, finish() { return {}; } }; },
   };
   const d = new RingDevice(raw), access = testAccess(d);
-  for (const kind of ['Buffer', 'TextureView']) access.objects.set(kind, new Map([[1, { generation: 1, value: {} }]]));
+  for (const kind of ['Buffer', 'TextureView']) access.objects.set(kind, new Map([[1, { generation: 1, value: {}, desc: { size: 4096n, usage: 2 } }]]));
   const visit = access.visit; access.visit = (r, s) => { visits++; return visit(r, s); };
   const submit = async (id, bytes) => {
     const token = Object.freeze({}); access.encoded.set(token, { bytes, arenaLength: 4, staging: false });
@@ -87,6 +87,21 @@ test('decoding retained commands again is refused by the same work bound', async
     const visits = s.visits(), draws = s.draws(), replies = await s.submit(2n, fixture(n, 9));
     expect(() => accepted(replies, 2n, s.visits() - visits, s.draws() - draws, n, s.uploads.at(-1))).toThrow('not decoded again');
     s.d.free();
+  }
+});
+test('a retained layout rejects a changed command or checksum before replay', async () => {
+  const bytes = fixture(8, 1);
+  for (const at of [16, bytes.length - 1]) {
+    const s = setup();
+    try {
+      await s.submit(1n, bytes);
+      const changed = bytes.slice();
+      changed[at] ^= 1;
+      const replies = await s.submit(2n, changed);
+      assert.match(replies[0].body.refusal?.reason ?? '', /checksum mismatch/);
+      assert.equal(s.uploads.length, 1);
+      assert.equal(s.draws(), 8);
+    } finally { s.d.free(); }
   }
 });
 test('an intervening external frame invalidates retained handle references', async () => {
@@ -155,7 +170,7 @@ async function cameraPass(n, seed) {
     output: () => at, output_len: () => length, output_arena_len: () => lengths.reduce((a, b) => a + b), output_staged: () => 0 };
   encoders.set(module, wasm);
   const { device: d, draw } = bindEncoder(raw, module), access = testAccess(d);
-  const desc = { format: { name: 'Rgba8Unorm' }, samples: { tag: 1 } };
+  const desc = { size: 4096n, usage: 2, format: { name: 'Rgba8Unorm' }, samples: { tag: 1 } };
   for (const kind of ['Buffer', 'TextureView']) access.objects.set(kind, new Map([[1, { generation: 1, value: {}, desc }]]));
   let decoded = 0, allocated = 0;
   const visit = access.visit;
@@ -211,7 +226,7 @@ async function scissorPass(hoist) {
   };
   const d = new RingDevice(raw), access = testAccess(d);
   try {
-    for (const kind of ['Buffer', 'TextureView']) access.objects.set(kind, new Map([[1, { generation: 1, value: {} }]]));
+    for (const kind of ['Buffer', 'TextureView']) access.objects.set(kind, new Map([[1, { generation: 1, value: {}, desc: { size: 4096n, usage: 2 } }]]));
     const scissor = x => ({ name: 'SetScissor', rect: { x, y: 2, width: 3, height: 4 } });
     const draw = { name: 'Draw', vertices: { start: 0, end: 3 }, instances: { start: 0, end: 1 } };
     const commands = hoist ? [scissor(1), scissor(5), draw] : [scissor(1), draw, scissor(5)];

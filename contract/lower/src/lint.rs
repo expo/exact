@@ -1,7 +1,7 @@
 //! Refusals that need no types: an element's tag, its attributes' names,
 //! and its literal style values against their rows.
 
-use crate::{dataset, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
+use crate::{dataset, native, shorthands, svg, tags, values, LowerError};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::Ty;
 use exact_kernel_style::StyleId;
@@ -26,15 +26,16 @@ pub(crate) fn unknown_tag(tag: &str, span: Span) -> LowerError {
 /// are refused by what they would need, not as misspellings.
 pub(crate) fn fragmentation(name: &str) -> Option<&'static str> {
     Some(match name {
-        "column-span" => "is CSS Multi-column Layout's spanning element, which exact3 does not implement (only `column-span: none` exists, LLP 1093 §1); end the column flow and put the spanning content after it",
-        "page-break-before" | "page-break-after" | "page-break-inside" => "controls where content breaks across printed pages, and exact3 does not print (LLP 1093 §5); in a multi-column flow `break-before`, `break-after` and `break-inside` take `column`, `avoid-column` and `avoid`",
+        "column-span" => "is CSS Multi-column Layout's spanning element, which exact3 does not implement (only `column-span: none` exists); end the column flow and put the spanning content after it",
+        "page-break-before" | "page-break-after" | "page-break-inside" => "controls where content breaks across printed pages, and exact3 does not print; in a multi-column flow `break-before`, `break-after` and `break-inside` take `column`, `avoid-column` and `avoid`",
         _ => return None,
     })
 }
 
-/// WAI-ARIA 1.2's states and properties: an unknown `aria-*` name is told
-/// whether ARIA has it, and which of these Contract carries (`tags::attr`).
+/// WAI-ARIA 1.2's states and properties, and `aria-actions` of the 1.3 draft: an unknown
+/// `aria-*` name is told whether ARIA has it, and which of these Contract carries (`tags::attr`).
 const ARIA: &[&str] = &[
+    "aria-actions",
     "aria-activedescendant",
     "aria-atomic",
     "aria-autocomplete",
@@ -109,44 +110,37 @@ fn logical(name: &str) -> Option<String> {
         ),
         "-block-start" => side("top"),
         "-block-end" => side("bottom"),
-        "-inline-start" => format!("{} in a left-to-right flow", side("left")),
-        "-inline-end" => format!("{} in a left-to-right flow", side("right")),
         _ => return None,
     })
 }
 
+fn physical_edges(logical: &str) -> &'static [&'static str] {
+    match logical {
+        "inset-block-start" => &["top", "inset"],
+        "inset-block-end" => &["bottom", "inset"],
+        "inset-inline-start" | "inset-inline-end" => &["left", "right", "inset"],
+        "padding-inline" | "padding-inline-start" | "padding-inline-end" => {
+            &["padding", "padding-left", "padding-right"]
+        }
+        "margin-inline" | "margin-inline-start" | "margin-inline-end" => {
+            &["margin", "margin-left", "margin-right"]
+        }
+        "padding-block" => &["padding", "padding-top", "padding-bottom"],
+        "margin-block" => &["margin", "margin-top", "margin-bottom"],
+        _ => &[],
+    }
+}
+
 /// A physical and a logical declaration can address the same used edge (`LLP 1261.001`).
 pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
-    for logical in attrs.iter().filter(|a| {
-        a.written
-            && (a.name.starts_with("inset-")
-                || matches!(
-                    a.name.as_str(),
-                    "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
-                ))
-    }) {
-        let physical = attrs.iter().find(|a| {
-            a.written
-                && matches!(
-                    (logical.name.as_str(), a.name.as_str()),
-                    ("inset-block-start", "top" | "inset")
-                        | ("inset-block-end", "bottom" | "inset")
-                        | (
-                            "inset-inline-start" | "inset-inline-end",
-                            "left" | "right" | "inset"
-                        )
-                        | (
-                            "padding-inline",
-                            "padding" | "padding-left" | "padding-right"
-                        )
-                        | (
-                            "padding-block",
-                            "padding" | "padding-top" | "padding-bottom"
-                        )
-                        | ("margin-inline", "margin" | "margin-left" | "margin-right")
-                        | ("margin-block", "margin" | "margin-top" | "margin-bottom")
-                )
-        });
+    for logical in attrs.iter().filter(|a| a.written) {
+        let physical = physical_edges(&logical.name);
+        if physical.is_empty() {
+            continue;
+        }
+        let physical = attrs
+            .iter()
+            .find(|a| a.written && physical.contains(&a.name.as_str()));
         if let Some(physical) = physical {
             return Some(LowerError {
                 id: "lower-attr-value",
@@ -292,6 +286,8 @@ fn overlap(a: &str, b: &str) -> bool {
         || prefix(b, a)
         || family(a, b)
         || family(b, a)
+        || physical_edges(a).contains(&b)
+        || physical_edges(b).contains(&a)
         || rows(a)
             .iter()
             .any(|row| rows(b).contains(row) && (*row != StyleId::Animation || !animation_parts))
@@ -366,30 +362,45 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
     attr_refusal(tag, a, tags::renamed(&a.name))
 }
 
+/// How a list writes what component libraries call by these names.
+fn list_hint(a: &Attr) -> Option<&'static str> {
+    Some(match (a.name.as_str(), &a.value) {
+        ("estimatedItemHeight", _) => "; write `estimated-item-height`",
+        ("estimatedItemWidth", _) => {
+            "; write `estimated-item-width`, which goes with `display=\"flex\" flex-direction=\"row\"`"
+        }
+        ("initialItemCount", _) => "; write `initial-item-count`",
+        ("orientation", Expr::Str(v, _)) if v == "vertical" => VERTICAL,
+        ("horizontal", Expr::Bool(false, _)) => VERTICAL,
+        ("orientation" | "horizontal", _) => {
+            "; a list whose rows stand side by side has `display=\"flex\" flex-direction=\"row\"`"
+        }
+        _ => return None,
+    })
+}
+
+const VERTICAL: &str = "; leave it out: a list's rows stand below each other";
+
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
     let hint = match replacement {
-        None if a.name.starts_with("--")
-            && matches!(&a.value, Expr::Str(text, _) if crate::var_tokens::reads_owner(text)) =>
-        {
-            ". Contract cannot capture the declaring box's insets. Use env(safe-area-inset-*) for the window or pad a stationary overlay outside the scroller with local insets".into()
-        }
-        None if a.name.starts_with("--") => {
-            "; run `contract migrate <file.contract>` to inline local CSS properties, or declare a shared design token in app.forma".into()
+        _ if tag == "list" && list_hint(a).is_some() => list_hint(a).unwrap_or_default().into(),
+        None if a.name == "swipeIndicator" => {
+            ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
         None if crate::fields::placeholder_hint(&a.name).is_some() => {
             crate::fields::placeholder_hint(&a.name).unwrap_or_default()
         }
         Some(new @ ("press" | "change" | "input")) => format!(
-            "; `{}` is `{new}` here: a handler is named for its event (LLP 1005 §3)",
+            "; `{}` is `{new}` here: a handler is named for its event",
             a.name
         ),
         // CSS's own shorthand, not a nickname: Contract takes the longhand.
         Some(new @ "background-color") if a.name == "background" => {
-            format!("; CSS's `background` shorthand is not taken here: a colour is `{new}` (LLP 1017 §8.1)")
+            format!("; CSS's `background` shorthand is not taken here: a colour is `{new}`")
         }
         Some(new) if new.starts_with(":active ") => active_migration_hint(&a.name, new),
         Some(new) => format!(
-            "; `{}` is spelled `{new}` here, the web's name (LLP 1017 §8.1)",
+            "; `{}` is spelled `{new}` here, the web's name",
             a.name
         ),
         None if fragmentation(&a.name).is_some() => {
@@ -406,8 +417,8 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             ": in HTML, `open` alone shows a dialog non-modally, which Exact does not support. For a \
              modal, give the dialog an `id` and call `showModal(\"id\")` in an action, or put \
              `commandfor=\"id\" command=\"show-modal\"` on a button; close it with `close(\"id\")` \
-             or `commandfor=\"id\" command=\"close\"`. A dialog that state holds open is not \
-             available yet"
+             or `commandfor=\"id\" command=\"close\"`. To present an item, bind the \
+             dialog to optional state with `bind=pending`"
                 .into()
         }
         None if a.name.starts_with("-exact-press-") => {
@@ -426,10 +437,11 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
              (`playsinline=true` plays inline instead of entering full screen)"
                 .into()
         }
-        // Every host ends a hold the system took (a scroll, an alert, the
-        // window losing focus) with the hold's `pointerup`.
-        None if matches!(a.name.as_str(), "pointercancel" | "touchcancel" | "lostpointercapture") => {
-            "; a cancelled pointer ends with `pointerup` (its `buttons` 0), so the `pointerup` handler that ends a hold covers it".into()
+        None if matches!(a.name.as_str(), "touchcancel" | "lostpointercapture") => {
+            "; a cancelled pointer ends with `pointercancel`, or with `pointerup` (its `buttons` 0) on an element without a `pointercancel` handler".into()
+        }
+        None if a.name == "compositionupdate" => {
+            "; each change during a composition is an `input` whose `InputEvent` has `isComposing` true. `compositionstart` and `compositionend` mark its two ends".into()
         }
         // LLP 1055.000 §8: the end of a motion is not an event.
         None if matches!(
@@ -437,7 +449,7 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             "animationstart" | "animationiteration" | "animationend" | "animationcancel" | "transitionend"
         ) =>
         {
-            "; a motion tells no handler when it starts or ends: change state after one with a gated task's `after(ms, action)`, its length the one the motion declares (docs/recipes/timers.md)"
+            "; to run an action when a motion ends, write `motion(\"card\", then=advance)` in the action that starts it, with the element's `id`. It runs once, also when nothing plays, and never after another action turns the motion around. Use it on the web, on Android, on Linux and in standalone iOS and macOS apps."
                 .into()
         }
         None if css_hint(&a.name).is_some() => css_hint(&a.name).unwrap_or_default(),
@@ -615,6 +627,37 @@ pub fn lint_with_views(
     lint_components(file, Some(views), |_| true)
 }
 
+/// Which of the file's components the root and the routes draw, themselves included.
+pub fn shown(file: &File) -> Vec<bool> {
+    let screens = file.routes.iter().flat_map(|routes| routes.components());
+    let screens =
+        screens.filter_map(|(name, _)| file.components.iter().position(|c| c.name == name));
+    let root = (!file.components.is_empty()).then_some(0);
+    reached(file, root.into_iter().chain(screens).collect())
+}
+
+/// Which of the file's components those at `todo` draw, themselves included.
+pub(crate) fn reached(file: &File, mut todo: Vec<usize>) -> Vec<bool> {
+    let mut reached = vec![false; file.components.len()];
+    for &start in &todo {
+        reached[start] = true;
+    }
+    while let Some(i) = todo.pop() {
+        for node in Node::walk(&file.components[i].view) {
+            let Node::Use { name, .. } = node else {
+                continue;
+            };
+            for (j, c) in file.components.iter().enumerate() {
+                if c.name == *name && !reached[j] {
+                    reached[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+    }
+    reached
+}
+
 /// A bad literal value (`color="notacolor"`) in a component of the root's
 /// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
 /// from the root, so without this it built clean and was refused only at the
@@ -631,43 +674,15 @@ pub fn lint_unused_with_views(
     let Some(root) = file.components.first() else {
         return Vec::new();
     };
-    let mut reached = vec![false; file.components.len()];
-    reached[0] = true;
-    let mut todo = vec![0];
-    while let Some(i) = todo.pop() {
-        fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
-            for n in nodes {
-                match n {
-                    Node::Use { name, children, .. } => {
-                        out.push(name);
-                        uses(children, out);
-                    }
-                    node => {
-                        for list in node.child_lists() {
-                            uses(list, out);
-                        }
-                    }
-                }
-            }
-        }
-        let mut names = Vec::new();
-        uses(&file.components[i].view, &mut names);
-        for name in names {
-            for (j, c) in file.components.iter().enumerate() {
-                if c.name == name && !reached[j] {
-                    reached[j] = true;
-                    todo.push(j);
-                }
-            }
-        }
-    }
+    let reached = reached(file, vec![0]);
     let own = root.span.source_id;
     let unused = |i: usize| !reached[i] && file.components[i].span.source_id == own;
     // The lint stands beside a type error; as the only verdict it may judge
     // only what needs no context: a literal value outside SVG (whose
     // attributes lowering renames). An attribute's name, a value read from a
     // prop, and a row whose meaning depends on its element are the caller's.
-    fn literal(nodes: &[Node], out: &mut Vec<Span>) {
+    // A literal video policy has the same tag and choices at every call.
+    fn literal<'a>(nodes: &'a [Node], out: &mut Vec<&'a Attr>) {
         for n in nodes {
             match n {
                 Node::Element {
@@ -675,13 +690,15 @@ pub fn lint_unused_with_views(
                     attrs,
                     children,
                     ..
-                } if tag != "svg" => {
-                    out.extend(attrs.iter().filter_map(|a| {
-                        matches!(a.value, Expr::Str(..) | Expr::Number(..)).then_some(a.span)
+                } => {
+                    out.extend(attrs.iter().filter(|a| {
+                        a.name.starts_with("--")
+                            || tag != "svg" && matches!(a.value, Expr::Str(..) | Expr::Number(..))
                     }));
-                    literal(children, out);
+                    if tag != "svg" {
+                        literal(children, out);
+                    }
                 }
-                Node::Element { .. } => {}
                 node => {
                     for list in node.child_lists() {
                         literal(list, out);
@@ -690,17 +707,23 @@ pub fn lint_unused_with_views(
             }
         }
     }
-    let mut spans = Vec::new();
+    let mut literals = Vec::new();
     for (i, c) in file.components.iter().enumerate() {
         if unused(i) {
-            literal(&c.view, &mut spans);
+            literal(&c.view, &mut literals);
         }
     }
-    if spans.is_empty() {
+    if literals.is_empty() {
         return Vec::new();
     }
     let mut errors = lint_components(file, views, unused);
-    errors.retain(|e| e.id == "lower-attr-value" && spans.contains(&e.span));
+    errors.retain(|e| {
+        literals.iter().any(|a| {
+            (e.id == "lower-attr-value" && a.span == e.span)
+                || (a.name == crate::media::VIDEO_POLICY
+                    && (a.span == e.span || a.value.span() == e.span))
+        })
+    });
     errors
 }
 
@@ -742,14 +765,25 @@ fn lint_components(
                         // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`).
                         for a in attrs.iter().filter(|a| {
                             a.name != "class"
+                                && !(tag == "iframe" && a.name == "fetch")
                                 && a.name != "delete"
+                                && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"
+                                && !(tag == "details" && a.name == "open")
+                                && !(tag == "optgroup" && a.name == "label")
+                                && !(tag == "button" && a.name == crate::menu_rows::INDICATOR)
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
+                                && a.name != crate::system_spacing::DEFAULT_GAP
                                 && !native::leftover(tag, a)
                                 && !native::declared(cx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())
+                                && !crate::var_tokens::reads_property(&a.value)
                         }) {
+                            if a.name == crate::media::VIDEO_POLICY {
+                                errors.extend(crate::media::check_video_policy(tag, a).err());
+                                continue;
+                            }
                             if a.name == "a11y-merge" {
                                 if !matches!(a.value, Expr::Bool(_, _)) {
                                     errors.push(LowerError {
@@ -766,7 +800,7 @@ fn lint_components(
                             }
                             if a.name == "gesture"
                                 || dataset::paint_part(&a.name)
-                                || dataset::word(&a.name).is_some()
+                                || dataset::authored(tag, &a.name)
                             {
                                 errors.extend(dataset::refused(a));
                                 continue;
@@ -785,8 +819,13 @@ fn lint_components(
                                         errors.push(e);
                                         continue;
                                     }
+                                    // A named child takes it as a row of its own.
+                                    let child = contract_syntax::state::child_of(&a.name);
                                     row = contract_syntax::Attr {
-                                        name: crate::states::checked_as(state, name),
+                                        name: match child {
+                                            Some(_) => written.name,
+                                            None => crate::states::checked_as(state, name),
+                                        },
                                         ..written
                                     };
                                     &row
@@ -805,9 +844,17 @@ fn lint_components(
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
                                 {
+                                    if rows == [StyleId::ControlSize]
+                                        && crate::attrs::sizing::range(a)?.is_some()
+                                    {
+                                        return Ok(());
+                                    }
+                                    let sized = (rows == [StyleId::ControlSize])
+                                        .then(|| crate::attrs::control_size(a))
+                                        .transpose()?;
                                     values::check_style_value(
                                         cx,
-                                        a,
+                                        sized.as_ref().unwrap_or(a),
                                         rows,
                                         &Ty::Unknown,
                                         &[],
@@ -925,7 +972,6 @@ fn lint_components(
     if checked(0) {
         errors.extend(crate::anatomy::platform(file));
     }
-    errors.truncate(MAX_REFUSALS);
     // A param by its full name, never its token's (LLP 1121 D15).
     let params = crate::params::tokens(file);
     for e in &mut errors {
@@ -937,7 +983,6 @@ fn lint_components(
 /// What to write for a CSS property Exact does not take, on an element or in a `style`.
 pub(crate) fn css_hint(name: &str) -> Option<String> {
     match name {
-        "writing-mode" => Some("; Contract supports horizontal writing only. Omit `writing-mode` for horizontal layout. Vertical and sideways layout are unavailable".into()),
         "contain-intrinsic-size" => Some(
             "; `contain-intrinsic-size` is not admitted because one value estimates the width as well as the height; write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
                 .into(),
@@ -947,7 +992,7 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
                 .into(),
         ),
         "contain-intrinsic-block-size" => Some(
-            "; Contract supports horizontal writing only; write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
+            ". Boxes flow horizontally. Write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
                 .into(),
         ),
         // CSS 2.1 §17.6.2's collapsing model is not implemented; the separated one with no spacing

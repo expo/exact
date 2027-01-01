@@ -6,8 +6,10 @@
 
 use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
+use crate::projection::styles::{disposition, Disposition, Printer};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,6 +17,17 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
+    /// The strings that the calls of a shared component pass for each prop.
+    passed: RefCell<HashMap<u32, Option<Value>>>,
+}
+
+/// A colour that can read a string from a row or state.
+#[derive(Clone)]
+pub(crate) struct Swatch {
+    pub id: exact_kernel_style::StyleId,
+    /// The declarations that follow a raw hex value.
+    pub reset: String,
+    pub arm: Option<exact_plan::ArmsId>,
 }
 
 /// Lists and options expose the same payload through a row, a match
@@ -40,6 +53,15 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     }
 }
 
+impl Scope {
+    pub(crate) fn checking_colors(mut self) -> Self {
+        self.string_choices = true;
+        self.optional_style = true;
+        self.validate_only = true;
+        self
+    }
+}
+
 impl Entry {
     pub(super) fn selected_type(&self) -> Option<StyleType> {
         self.empty.then_some(StyleType::Absent).or(self.style_type)
@@ -60,9 +82,10 @@ impl Entry {
         }
     }
 
-    pub(super) fn project(&self, plan: &Plan, id: u32) -> Self {
-        let mut field = entry(format!("{}[{id}]", self.js), false);
-        field.projection = Some((self.js.clone(), id));
+    pub(super) fn project(self, plan: &Plan, id: u32) -> Self {
+        let js = [self.js.as_str(), "[", &id.to_string(), "]"].concat();
+        let mut field = entry(js, false);
+        field.projection = Some((self.js, id));
         field.style_type = match self.style_type {
             Some(StyleType::Record(ty)) => plan
                 .field_type(ty, id as usize)
@@ -75,6 +98,12 @@ impl Entry {
 
     pub(super) fn style_input(&mut self, plan: &Plan, scope: &Scope, op: &Instruction) {
         use Opcode as O;
+        if scope.numeric_style.is_none()
+            && scope.svg_length.is_none()
+            && !(scope.optional_style && scope.component_def.is_some() && op.op == O::LoadDerive)
+        {
+            return;
+        }
         let id = op.args[0] as usize;
         self.style_type = match op.op {
             O::LoadResource => payload(plan, plan.resources[id].ty),
@@ -82,16 +111,64 @@ impl Entry {
             O::LoadDerive => payload(plan, plan.derives[id].ty),
             O::Record => Some(StyleType::Record(TypesId(id as u32))),
             O::LoadItem | O::LoadBound => subject_type(plan, scope, op.args[0]),
-            O::Number | O::LoadIndex | O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Neg => {
-                Some(StyleType::Number)
-            }
+            O::Number
+            | O::LoadIndex
+            | O::CallFn
+            | O::CountScalars
+            | O::Add
+            | O::Sub
+            | O::Mul
+            | O::Div
+            | O::Rem
+            | O::Neg => Some(StyleType::Number),
             O::Str | O::Concat => Some(StyleType::Text),
             O::Call if id == Stdlib::Stack as usize || id == Stdlib::Top as usize => {
                 plan.route_entry_type().map(StyleType::Record)
             }
             _ => return,
         };
+        // An inlined alias already carries the choices of the prop it reads.
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
+            self.among = passed(plan, id as u32);
+            self.from_prop = self.among.is_some();
+        }
     }
+}
+
+/// The strings that the calls of a shared component pass for the prop `id`, where the build knows
+/// them all. A prop that a caller passes on has the strings of the caller's own calls.
+fn passed(plan: &Plan, id: u32) -> Option<Value> {
+    let (def, prop) = plan.component_prop(id)?;
+    if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
+        return known.clone();
+    }
+    let probe = plan.style_probe();
+    let mut found = Vec::new();
+    let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
+    let closed = calls.all(|call| {
+        let mut scope = Scope::at_use(&probe, call);
+        scope.string_choices = true;
+        scope.validate_only = true;
+        // Any style makes lowering keep the types of the values.
+        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
+        let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
+        finite_lower(
+            &probe,
+            arg,
+            &scope,
+            &mut |value| {
+                if !found.contains(value) {
+                    found.push(value.clone());
+                }
+                Ok(String::new())
+            },
+            None,
+        )
+        .is_ok()
+    });
+    let known = closed.then(|| Value::list(found));
+    (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
+    known
 }
 
 fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
@@ -102,9 +179,7 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     }
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
-    let mut probe = plan.unselected();
-    probe.facts.styles.clone_from(&plan.facts.styles);
-    probe.facts.derive_cache.set(plan.facts.derive_cache.get());
+    let probe = plan.style_probe();
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
@@ -224,16 +299,21 @@ impl Template {
         Some((n, &self.slots[0]))
     }
 
-    fn whole_slots(&self, math: bool) -> bool {
+    /// Whether each slot is a whole number before `px`, or in a math function also before another
+    /// `unit` or alone.
+    fn whole_slots(&self, math: bool, mut unit: impl FnMut(&str) -> bool) -> bool {
         // A digit or decimal point joined to the probe could make a
         // different number or invalid CSS when the slot becomes fractional.
         self.shape.match_indices('#').all(|(at, _)| {
             let before = &self.shape[..at];
             let start = before.strip_suffix(['+', '-']).unwrap_or(before);
             let after = &self.shape[at + 1..];
+            let word = after.split([' ', ')', ',', '*', '/']).next().unwrap();
             (start.is_empty() || start.ends_with(['(', ',', ' ', ']', '*', '/']))
                 && (after.starts_with("px")
-                    || math && after.starts_with(['%', ' ', ')', ',', '*', '/']))
+                    || math
+                        && (after.starts_with(['%', ' ', ')', ',', '*', '/'])
+                            || word.bytes().all(|b| b.is_ascii_alphabetic()) && unit(word)))
         })
     }
 
@@ -265,32 +345,48 @@ fn numeric_css(
     id: exact_kernel_style::StyleId,
     value: &Entry,
     length: bool,
+    gutter: bool,
     map: &mut impl FnMut(&Value) -> Checked<String>,
 ) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = crate::projection::styles::css_name(id);
+    // A page that shares its literals marks each one. This printer writes only parts of them.
+    let map = &mut |value: &Value| map(value).map(|css| css.replace('\0', ""));
+    if id == LineClamp {
+        // Native hosts admit the same counts: a u32, where zero sets no limit.
+        let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
+        let none = map(&Value::Number(0.0))?;
+        let one = map(&Value::Number(1.0))?;
+        let (before, after) = one.split_once('1').ok_or("line-clamp count")?;
+        return Ok(format!("((v)=>v?{before}\"+v+\"{after}:{none})({count})"));
+    }
+    let free = !crate::bindings::styles::checked(id);
     let checked =
         |js: &str, signed| checked_in(plan, value, js, prop, if signed { "" } else { "||v<0" });
-    let mut css = format!("'{prop}:'");
+    let (mut css, end) = if gutter {
+        let (start, end) = crate::projection::styles::gutter_parts(prop);
+        (format!("'{start}'"), end)
+    } else {
+        (format!("'{prop}:'"), ";".into())
+    };
     let length_template = value
         .template
         .as_deref()
-        .filter(|_| length || id == LineHeight);
-    if id == LineHeight && length_template.is_some_and(|t| t.shape != "#px") {
-        return Err("line-height needs a number or one numeric slot followed by px".into());
-    }
+        .filter(|_| length || free || id == LineHeight);
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
-        let percent = checked(&format!("{n}/({divisor})"), false);
-        return Ok(format!("({css}+{percent}+'%;')"));
+        return Ok(format!(
+            "((v)=>Number.isFinite(v)?{css}+v+'%{end}':'')({n}/({divisor}))"
+        ));
     }
     let math = length_template.is_some_and(|t| {
         ["min(", "max(", "clamp(", "calc("]
             .iter()
             .any(|prefix| t.shape.starts_with(prefix))
     });
-    let signed = matches!(id, Translate | TransformOrigin);
+    let factors = id == Scale && value.template.is_some();
+    let signed = factors || matches!(id, Translate | TransformOrigin);
     let grid = matches!(id, GridTemplateColumns | GridTemplateRows);
     if math || signed || grid || id == AspectRatio && value.template.is_some() {
         let error = || format!("{prop} needs numeric slots in a fixed template");
@@ -317,6 +413,10 @@ fn numeric_css(
             Translate | TransformOrigin => {
                 (1..=2).contains(&parts.len()) && parts.iter().all(|s| px(s))
             }
+            Scale => {
+                let factor = |part: &&str| valid(part.strip_suffix('%').unwrap_or(part));
+                (1..=2).contains(&parts.len()) && parts.iter().all(factor)
+            }
             AspectRatio => match shape.split_once('/') {
                 Some((width, height)) => valid(width.trim_ascii()) && valid(height.trim_ascii()),
                 None => valid(shape.trim_ascii()),
@@ -331,7 +431,7 @@ fn numeric_css(
         if !accepted {
             if !(math || grid)
                 || template.slots.is_empty()
-                || !template.whole_slots(math)
+                || !template.whole_slots(math, |unit| map(&Value::str(&format!("1{unit}"))).is_ok())
                 || shape.contains("/*")
                 || !shape.bytes().all(|b| {
                     b.is_ascii_alphanumeric()
@@ -349,58 +449,151 @@ fn numeric_css(
             map(&Value::str(&shape.replace('#', "100")))?;
         }
         let shape = if math {
-            crate::projection::styles::length_template(shape).ok_or_else(error)?
+            let shape = cells_in_pixels(id, shape);
+            let css = crate::projection::styles::length_template(&shape);
+            css.ok_or_else(error)?.into_owned()
         } else {
             shape.into()
         };
         let mut parts = shape.split('#');
-        for (slot, prefix) in template.slots.iter().zip(&mut parts) {
-            let before = prefix.strip_suffix(['+', '-']).unwrap_or(prefix);
+        let mut text = Cow::Borrowed(parts.next().unwrap());
+        for (slot, next) in template.slots.iter().zip(parts) {
+            let before = text.strip_suffix(['+', '-']).unwrap_or(&text);
+            let unit = next.bytes().take_while(u8::is_ascii_alphabetic).count();
+            let (unit, rest) = next.split_at(unit);
+            let (slot, unit) = in_pixels(id, slot, unit);
             let number = if math && before.trim_end().ends_with('/') {
-                checked_in(plan, value, slot, prop, "||v<=0")
+                checked_in(plan, value, &slot, prop, "||v<=0")
             } else {
-                checked(slot, signed)
+                checked(&slot, signed)
             };
-            css.push_str(&format!("+{}+{number}", crate::resource::quote(prefix)));
+            css.push_str(&format!("+{}+{number}", crate::resource::quote(&text)));
+            text = format!("{unit}{rest}").into();
         }
-        let tail = crate::resource::quote(parts.next().unwrap());
-        Ok(format!("({css}+{tail}+';')"))
+        let tail = crate::resource::quote(&text);
+        Ok(format!("({css}+{tail}+'{end}')"))
     } else {
-        let signed = matches!(
-            id,
-            Left | Right | Top | Bottom | Scale | Order | Rotate | X | Y | Cx | Cy
-        ) || crate::bindings::styles::margin(id);
-        let (number, unit) = match (id, length_template) {
-            (_, Some(template)) => {
-                let unit = match template.shape.strip_prefix('#') {
-                    Some("px") => "px",
-                    // The row checks one probe in the unit, as for a literal: a percent
-                    // alternative on the document root selects its viewport basis.
-                    Some(unit)
-                        if ["%", "em", "rem"].contains(&unit)
-                            || exact_kernel_style::ViewportUnit::ALL
-                                .iter()
-                                .any(|u| u.name() == unit) =>
-                    {
-                        map(&Value::str(&format!("1{unit}")))?;
-                        unit
-                    }
-                    _ => {
-                        return Err(format!(
-                            "{prop} needs a number or a numeric slot followed by px, %, em, rem or a viewport unit"
-                        ))
-                    }
-                };
-                (template.slots[0].as_str(), unit)
-            }
-            (FlexGrow | FlexShrink | Scale | Order | LineHeight | AspectRatio, _) => {
-                (value.js.as_str(), "")
-            }
-            (Rotate, _) => (value.js.as_str(), "deg"),
-            _ => (value.js.as_str(), "px"),
+        use crate::bindings::styles::{inset, margin};
+        let signed =
+            inset(id) || margin(id) || matches!(id, Scale | Order | Rotate | X | Y | Cx | Cy);
+        let bare = disposition(id) == Disposition::Print(Printer::Number);
+        // The row refuses the numbers that it refuses as literals.
+        let mut takes = |n: f64| map(&Value::Number(n)).is_ok();
+        let whole = bare && takes(1.0) && !takes(0.5);
+        let below_zero = whole && takes(-1.0);
+        // The compiler refuses a literal zero for a count and for a weight.
+        let positive = matches!(id, Orphans | Widows | ColumnCount);
+        let checked = |js: &str, signed| {
+            let domain = match (whole, signed) {
+                (true, true) => "||v!==(v|0)",
+                // A minus sign precedes this number: `-2147483648` fits, and `2147483648` does not.
+                (true, false) if below_zero => "||v<0||-v!==(-v|0)",
+                (true, false) if positive => "||!v||v!==(v&65535)",
+                (true, false) if id == FontWeight => "||!v||v>1000||v!==(v&65535)",
+                (true, false) => "||v!==(v&65535)",
+                (false, true) => "",
+                (false, false) => "||v<0",
+            };
+            checked_in(plan, value, js, prop, domain)
         };
-        Ok(format!("({css}+{}+'{unit};')", checked(number, signed)))
+        // The leaf adds the paint order to a width above zero, unless the text sets its own.
+        let order = if id == TextStrokeWidth {
+            let one = map(&Value::Number(1.0))?;
+            one.split_once(';')
+                .map_or("", |(_, rest)| rest.trim_end_matches('"'))
+                .to_owned()
+        } else {
+            String::new()
+        };
+        let print = |css: String, number: String, unit: &str| match id {
+            _ if !order.is_empty() => {
+                format!("((v)=>(v?'{order}':'')+{css}+v+'{unit}{end}')({number})")
+            }
+            // A literal zero is no perspective. The browser reads `0px` as the nearest one.
+            Perspective => format!("({css}+((v)=>v?v+'px':'none')({number})+'{end}')"),
+            // As for a literal. A browser drops a limit below 1.
+            StrokeMiterlimit => format!("({css}+Math.max(1,{number})+'{end}')"),
+            _ => format!("({css}+{number}+'{unit}{end}')"),
+        };
+        let Some(template) = length_template else {
+            let unit = match id {
+                LineHeight | AspectRatio => "",
+                Rotate => "deg",
+                _ if bare => "",
+                _ => "px",
+            };
+            let signed = if free {
+                map(&Value::Number(1.0))?;
+                map(&Value::Number(-1.0)).is_ok()
+            } else {
+                signed
+            };
+            return Ok(print(css, checked(&value.js, signed), unit));
+        };
+        // The row checks one probe in the unit, as for a literal: a percent alternative on the
+        // document root selects its viewport basis.
+        let (sign, unit) = template
+            .shape
+            .split_once('#')
+            .filter(|(sign, unit)| {
+                matches!(*sign, "" | "-")
+                    && (*unit == "%"
+                        || (bare || !unit.is_empty())
+                            && unit.bytes().all(|b| b.is_ascii_alphabetic()))
+                    && map(&Value::str(&format!("{sign}1{unit}"))).is_ok()
+            })
+            .ok_or_else(|| {
+                format!(
+                    "{prop} needs a number or a numeric slot followed by a unit that it accepts"
+                )
+            })?;
+        // `--1px` is no length, so a number after a minus sign is not negative.
+        let signed =
+            sign.is_empty() && (signed || free && map(&Value::str(&format!("-1{unit}"))).is_ok());
+        if !sign.is_empty() {
+            css.push_str("+'-'");
+        }
+        let (number, unit) = in_pixels(id, &template.slots[0], unit);
+        Ok(print(css, checked(&number, signed), unit))
     }
+}
+
+/// The number `slot` before `unit`, in pixels where [`cell_pixels`] gives the unit's size.
+fn in_pixels<'a>(
+    id: exact_kernel_style::StyleId,
+    slot: &'a str,
+    unit: &'a str,
+) -> (Cow<'a, str>, &'a str) {
+    match cell_pixels(id, &format!("1{unit}")) {
+        Some(scale) => (format!("({slot})*{scale}").into(), "px"),
+        None => (slot.into(), unit),
+    }
+}
+
+/// A `ch` is a column of a terminal, and an `lh` that layout does not resolve is a row. No browser
+/// unit has these sizes, so the page writes pixels, as for a literal.
+fn cell_pixels(id: exact_kernel_style::StyleId, length: &str) -> Option<f32> {
+    use exact_kernel_style::style::cells;
+    let lines = length.to_ascii_lowercase().ends_with("lh");
+    cells::parse(length).filter(|_| !lines || !cells::admits_lines(id))
+}
+
+/// `shape` with each length that [`cell_pixels`] gives written in pixels.
+fn cells_in_pixels(id: exact_kernel_style::StyleId, shape: &str) -> String {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '.';
+    let mut css = String::with_capacity(shape.len());
+    for piece in shape.split_inclusive(|c| !part(c)) {
+        let word = piece.trim_end_matches(|c| !part(c));
+        // The sign of an exponent is no boundary: `1e+1ch` is one number.
+        let exponent = css
+            .strip_suffix(['+', '-'])
+            .is_some_and(|n| n.ends_with(['e', 'E']));
+        match cell_pixels(id, word).filter(|_| !exponent) {
+            Some(px) => css.push_str(&format!("{px}px{}", &piece[word.len()..])),
+            None => css.push_str(piece),
+        }
+    }
+    css
 }
 
 // Subject probes need only the derives they reach. Mark a cycle nonconstant.
@@ -450,6 +643,7 @@ pub(super) fn unfold(
         let body = plan.derives[id as usize].body;
         let mut expanded = lower_checked(plan, body, &scope, None, traps, None)?;
         expanded.js = std::mem::take(&mut value.js);
+        expanded.const_literal = value.const_literal;
         expanded
             .condition_key
             .get_or_insert_with(|| expanded.js.clone());
@@ -459,13 +653,21 @@ pub(super) fn unfold(
     Ok(())
 }
 
+/// A style can share the outer test, but each arm still supplies its own CSS.
+pub(crate) struct StyleChoice {
+    pub test: String,
+    pub yes: String,
+    pub no: String,
+}
+
 /// Evaluate `expr::finite()` with on-demand lazy derive unfolding for value leaves
 /// while keeping branch conditions as short `dN(...)` calls.
-pub(super) fn finite_lower(
+pub(crate) fn finite_lower(
     plan: &Plan,
     code: Code,
     scope: &Scope,
     map: &mut impl FnMut(&Value) -> Checked<String>,
+    choice: Option<&mut Option<Box<StyleChoice>>>,
 ) -> Checked<(String, bool)> {
     if scope.string_choices {
         if let Some(value) = crate::bindings::fixed_value(plan, code) {
@@ -474,9 +676,16 @@ pub(super) fn finite_lower(
     }
     struct VisitCx<'a, 'p> {
         plan: &'a Plan<'p>,
+        code: Code,
         scope: &'a Scope,
         traps: &'a mut bool,
+        choice: Option<&'a mut Option<Box<StyleChoice>>>,
         unfolded_cache: HashMap<(u32, u32), Entry>,
+    }
+
+    // Literal sharing marks are removed before publication.
+    fn printed_len(js: &str) -> usize {
+        js.len() - js.matches('\0').count()
     }
 
     fn visit<'a>(
@@ -488,9 +697,13 @@ pub(super) fn finite_lower(
     ) -> Checked<String> {
         let numeric = value.style_type != Some(StyleType::Text) || value.template.is_some();
         if let Some((condition, yes, no)) = value.choice.as_deref() {
+            // Only the first choice can enclose the whole declaration.
+            let outer = cx.choice.take();
             let cond_key = condition.key();
             if let Some(taken) = condition.taken {
                 let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
+                cx.scope
+                    .spend(condition.printed_len() + printed_len(&chosen))?;
                 return Ok(condition.select(&chosen, &chosen));
             }
             if dimension {
@@ -507,7 +720,18 @@ pub(super) fn finite_lower(
             if dimension {
                 path.remove(cond_key);
             }
-            Ok(condition.select(&yes, &no))
+            // A cached derive can still double the result at each join.
+            cx.scope
+                .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
+            let js = condition.select(&yes, &no);
+            if let Some(outer) = outer.filter(|_| condition.subject.is_none()) {
+                *outer = Some(Box::new(StyleChoice {
+                    test: condition.js.clone(),
+                    yes,
+                    no,
+                }));
+            }
+            Ok(js)
         } else if let Some(value) = &value.value {
             map(value)
         } else if let Some((id, owner)) = value.lazy_derive {
@@ -541,50 +765,92 @@ pub(super) fn finite_lower(
                 crate::projection::styles::css_name(id),
                 if matches!(id, X | Y) { "" } else { "||v<0" },
             ))
-        } else if let Some(id) = cx.scope.numeric_style.filter(|_| numeric) {
+        } else if let Some(id) = cx
+            .scope
+            .numeric_style
+            .filter(|_| numeric && !cx.scope.validate_only)
+        {
             *cx.traps = true;
-            numeric_css(cx.plan, id, value, dimension, map)
-        } else if let Some((id, reset)) = &cx.scope.swatch {
+            numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
+        } else if let Some(Swatch { id, reset, arm }) = cx
+            .scope
+            .swatch
+            .as_ref()
+            .filter(|_| !value.from_prop || value.option)
+        {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
-            let mut tokens = String::new();
-            if let Some(slot) = value.slot.filter(|_| !cx.plan.theme.is_empty()) {
-                for token in crate::option_color::tokens(cx.plan, slot) {
-                    let css = map(&Value::str(token))?;
-                    let key = crate::resource::quote(token);
-                    tokens.push_str(&format!("if(v==={key})return {css};"));
-                }
+            let row = match id {
+                exact_kernel_style::StyleId::PlaceholderColor => "::placeholder color",
+                _ => name,
+            };
+            // The page checks #RRGGBB. Every other colour the app writes is checked here.
+            let mut names = crate::assets::literals(cx.plan, cx.code, *arm);
+            let digits = |v: &str| v.bytes().skip(1).all(|b| b.is_ascii_hexdigit());
+            names.retain(|v| !(v.len() == 7 && v.starts_with('#') && digits(v)));
+            if let Some(slot) = value.slot {
+                names.extend(crate::option_color::tokens(cx.plan, slot).map(String::from));
             }
+            let mut colours = Vec::with_capacity(names.len());
+            for text in names {
+                let css = map(&Value::str(&text)).map_err(|e| {
+                    format!(
+                        "{row} can receive {text:?}; write a colour such as \"transparent\" ({e})"
+                    )
+                })?;
+                colours.push((text, css));
+            }
+            // JavaScript compares strings by UTF-16 code unit.
+            if colours.len() > PALETTE_GROUP {
+                colours.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            }
+            let arms = colour_cases(&colours);
             Ok(format!(
-                "((v)=>{{{tokens}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB');return '{name}:'+v+';{reset}'}})({})",
+                "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
+        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            if cx.scope.validate_only && value.from_prop {
+                for item in items.iter() {
+                    map(item)?;
+                }
+                return Ok(String::new());
+            }
+            if value.from_prop && items.len() == 1 && !*cx.traps {
+                return map(&items[0]);
+            }
+            let mut arms = String::new();
+            for item in items.iter() {
+                let key = super::literal(item).ok_or("choose between literal values")?;
+                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+            }
+            cx.scope.spend(arms.len())?;
+            Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }
     }
 
-    let mut scope = scope.clone();
-    scope.alternatives = true;
-    if scope.string_choices {
-        scope.budget.get_or_insert_default();
-    }
+    let mut scope = scope.clone().probe();
     #[cfg(test)]
     let use_lazy = !plan.facts.inline_finite_conditions_seed.get();
     #[cfg(not(test))]
     let use_lazy = true;
     scope.lazy_conditions = use_lazy;
+    scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
     let mut cx = VisitCx {
         plan,
+        code,
         scope: &scope,
         traps: &mut traps,
+        choice,
         unfolded_cache: HashMap::new(),
     };
-    if scope.string_choices {
+    let js = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
-        let js = visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
+        visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
                 return map(value);
             };
@@ -594,12 +860,37 @@ pub(super) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?;
-        Ok((js, traps))
+        })?
     } else {
-        let js = visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?;
-        Ok((js, traps))
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+    };
+    if let Some(pending) = scope.pending_derives {
+        crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
+    Ok((js, traps))
+}
+
+const PALETTE_GROUP: usize = 16;
+
+// Search one short group of literal keys. A miss falls through to the hex check.
+fn colour_cases(colours: &[(String, String)]) -> String {
+    use crate::resource::{comma, quote};
+    if colours.len() < 4 {
+        return colours
+            .iter()
+            .map(|(key, css)| format!("if(v==={})return {css};", quote(key)))
+            .collect();
+    }
+    if colours.len() <= PALETTE_GROUP {
+        let keys = comma(colours.iter().map(|(key, _)| quote(key)));
+        let css = comma(colours.iter().map(|(_, css)| css));
+        return format!("{{const i=[{keys}].indexOf(v);if(i>=0)return [{css}][i];}}");
+    }
+    let (left, right) = colours.split_at(colours.len() / 2);
+    let pivot = quote(&right[0].0);
+    let left = colour_cases(left);
+    let right = colour_cases(right);
+    format!("if(typeof v==='string'&&v<{pivot}){{{left}}}else{{{right}}}")
 }
 
 /// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls

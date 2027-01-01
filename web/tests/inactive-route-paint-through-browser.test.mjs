@@ -1,5 +1,5 @@
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, test} from 'bun:test';
-import {copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
@@ -114,6 +114,194 @@ function detailOnlyReferenceSource({width, height}) {
 `;
 }
 
+const rows = (indent, name, count) => `${indent}for row in range(${count}) key=row:
+${indent}  text \`${name} \${row}\`
+`;
+
+// The forms an author writes first: each page and each tab panel stands in the flow.
+const flows = {
+  stack: {
+    source: `routes nav:
+  home "/" Home render=build
+  far "/far" Far render=build
+  notfound Far render=build
+component App:
+  provide:
+    go = go
+    leave = leave
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column gap=12 padding=20:
+      text "Above"
+      outlet
+      text "Below"
+component Home:
+  inject:
+    go: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('        ', 'Inner', 40)}${rows('      ', 'Home', 60)}component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+`,
+    open: 'go',
+    close: 'leave',
+    scroller: 'scroller',
+    y: 200,
+    direct: '/far',
+  },
+  tabs: {
+    source: `routes nav:
+  tab home "/" render=build
+  tab other "/other" render=build
+  notfound render=build
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=\`\${top(nav).id}\` display="flex" flex-direction="column" gap=12 height="100vh":
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home"
+        button "Other" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") testId="tab-other"
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=\`panel-\${t.name}\` flex=1 min-height=0:
+          for e in t.stack key=e.id:
+            column navigationKey=\`\${e.id}\` flex=1 min-height=0 overflow-y="auto" testId=(e.name == "home" ? "home" : "far"):
+${rows('              ', 'Tab', 40)}`,
+    open: 'tab-other',
+    close: 'tab-home',
+    scroller: 'home',
+    y: 0,
+    direct: '/other',
+  },
+};
+
+// A panel without styles of its own follows the window again too.
+flows.bare = {
+  ...flows.tabs,
+  source: once(once(flows.tabs.source, 'column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:',
+    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y')
+    .replace('gap=12', 'gap=12 padding=20'),
+};
+
+// Narrower than the split's 900 px the list is covered as well.
+flows.split = {
+  ...flows.stack,
+  source: `routes nav:
+  home "/" render=build:
+    far "/far" render=build
+  notfound render=build
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\` position="relative" padding=20:
+      text "Above"
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` navigationSplit=280 testId="home":
+            button "Go" press=go testId="go"
+            column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('              ', 'Inner', 40)}${rows('            ', 'Home', 60)}        if e.name == "far":
+          column navigationKey=\`\${e.id}\` testId="far":
+            button "Leave" press=leave testId="leave"
+            text "Far"
+`,
+};
+
+// The publisher gives the shared components of a declared split their keys.
+flows.declared = {
+  ...flows.stack,
+  source: `routes nav:
+  home "/" split Home width=280 minWidth=600 empty=Nothing render=build:
+    far "/far" Far render=build
+  notfound Nothing render=build
+component App:
+  provide:
+    go = go
+    leave = leave
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    main position="relative" padding=20:
+      text "Above"
+      outlet
+component Home:
+  inject:
+    go: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('        ', 'Inner', 40)}${rows('      ', 'Home', 60)}component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+component Nothing:
+  view:
+    text "Nothing"
+`,
+};
+
+// Here the list itself scrolls.
+for (const [name, box] of [['split', 'content-box'], ['declared', 'border-box']])
+  flows[`${name} scroller`] = {
+    ...flows[name],
+    source: once(flows[name].source, 'testId="home":',
+      `height=300 padding=10 box-sizing="${box}" overflow-y="auto" testId="home":`),
+    scroller: 'home',
+    y: 0,
+  };
+
+// A page whose size changes under a modal before another page covers it.
+const underModal = `routes nav:
+  home "/" render=build:
+    sheet "/sheet" render=build
+    far "/far" render=build
+  notfound render=build
+component App:
+  action open(path: string):
+    nav = push(nav, path)
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      button "Sheet" press=open("/sheet") testId="sheet"
+      button "Far" press=open("/far") testId="go"
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` testId="home":
+            text "Home"
+        if e.name == "sheet":
+          column navigationKey=\`\${e.id}\` navigationPresentation="modal" position="fixed" left=0 right=0 bottom=0 height=100:
+            text "Sheet"
+        if e.name == "far":
+          column navigationKey=\`\${e.id}\` testId="far":
+            text "Far"
+`;
+
+// A sheet leaves the list of a split visible in every window, also one that its route declares.
+const sheet = 'navigationPresentation="modal" navigationDetent="medium"';
+const underSheet = Object.fromEntries(Object.entries({
+  split: ['split', 'column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
+  declared: ['declared', 'column testId="far"', 'column navigationKey="far" testId="far" ' + sheet],
+  route: ['declared', 'far "/far" Far render=build', 'far "/far" modal detents="medium" Far render=build\n    other "/other" Far render=build'],
+}).map(([name, [flow, page, modal]]) => [name, once(flows[flow].source, page, modal)]));
+
 describe('web inactive-route paint-through refusal', () => {
   let temp, publisher, browser;
 
@@ -135,10 +323,11 @@ describe('web inactive-route paint-through refusal', () => {
     if (temp) rmSync(temp, {recursive: true, force: true});
   });
 
-  async function publish(name, mode, source) {
+  async function publish(name, mode, source, web_routes) {
     const dir = mkdtempSync(join(temp, `${name}-${mode}-`));
     const out = join(dir, 'site');
-    copyFileSync('apps/hello/app.json', join(dir, 'app.json'));
+    const manifest = JSON.parse(readFileSync('apps/hello/app.json', 'utf8'));
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({...manifest, web_routes}));
     writeFileSync(join(dir, 'app.contract'), source);
     const args = ['--static-web', 'build', dir, '--out', out, '--json'];
     if (mode === 'development') args.push('--dev');
@@ -158,7 +347,7 @@ describe('web inactive-route paint-through refusal', () => {
   async function withPage(
     product,
     run,
-    {mutate = html => html, viewport, readySignal},
+    {mutate = html => html, viewport, readySignal, start = '/'},
   ) {
     const html = mutate(product.html);
     const failedResponses = [];
@@ -167,7 +356,7 @@ describe('web inactive-route paint-through refusal', () => {
       port: 0,
       fetch(req) {
         const pathname = new URL(req.url).pathname;
-        if (pathname === '/' || pathname === '/index.html') {
+        if (pathname === start || pathname === '/index.html') {
           return new Response(html, {headers: {'content-type': 'text/html; charset=utf-8'}});
         }
         if (pathname === '/favicon.ico') return new Response(null, {status: 204});
@@ -246,7 +435,7 @@ describe('web inactive-route paint-through refusal', () => {
           addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
           globalThis.get = id => document.querySelector('[data-testid="' + id + '"]');`,
       });
-      await send('Page.navigate', {url: server.url.href});
+      await send('Page.navigate', {url: new URL(start, server.url).href});
       const targetOrigin = JSON.stringify(server.url.origin);
       await fixtureReady(
         {evaluate},
@@ -414,5 +603,297 @@ describe('web inactive-route paint-through refusal', () => {
       split: true,
       diagnosticPrefix: 'inactive split route painted through active /detail route',
     });
+  }, 60000);
+
+  // Where the page on top stands, before and after the covered pages leave the document, whether
+  // the covered page keeps its size and its scroll position, and whether it has a free size again
+  // when it returns.
+  const frame = {viewport: {width: 390, height: 500}, readySignal: "!!get('home')"};
+  const place = "[get('far').getBoundingClientRect().top + scrollY, get('far').offsetHeight, document.documentElement.scrollHeight]";
+  const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert],[data-route-top=false]')) {
+    const panel = page.closest('[role=tabpanel]');
+    (panel ?? page).remove();
+  }`;
+  // Scroll bars take room here on every platform.
+  const bars = "document.head.append(Object.assign(document.createElement('style'), {textContent: '::-webkit-scrollbar{width:15px}'}))";
+  async function covered(product, {open, close, scroller, y}, mutate) {
+    return withPage(product, async ({evaluate}) => {
+      await evaluate(bars);
+      const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
+      const home = () => evaluate(`[get('home').clientWidth, get('home').clientHeight, get('${scroller}').scrollTop]`);
+      await evaluate(`get('${scroller}').scrollTop = 250; scrollTo(0, ${y})`);
+      await evaluate(frames);
+      const before = await home();
+      expect(before[2]).toBe(250);
+      await press(open);
+      const top = await evaluate(place), under = await home();
+      await press(close);
+      const kept = [under, await home()].every(now => Bun.deepEquals(now, before)) && await evaluate('scrollY') === y;
+      await evaluate("document.body.style.width = '300px'");
+      const follows = (await home())[0] < before[0];
+      await evaluate("document.body.style.width = ''");
+      await press(open);
+      await evaluate(removeCovered);
+      return {alone: Bun.deepEquals(top, await evaluate(place)), kept, follows};
+    }, {...frame, mutate});
+  }
+
+  for (const [name, flow] of Object.entries(flows))
+    test(`a covered page takes no room and keeps its size and scroll position (${name})`, async () => {
+      for (const mode of modes)
+        expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true, follows: true});
+      const product = await publish(name, 'release', flow.source);
+      const inFlow = html => html.replaceAll('position:fixed!important', '');
+      // The properties of a split bind nothing once its page is shown again.
+      const properties = /split|declared/.test(name);
+      const unmeasured = html => once(html, '&&node._box)', '&&false)');
+      const stuck = html => once(html, 'if(row.inert&&node._box)', 'if(node._box)');
+      const unnamed = html => once(html, "style:'',", '');
+      expect((await covered(product, flow, inFlow)).alone).toBe(false);
+      expect((await covered(product, flow, unmeasured)).kept).toBe(false);
+      if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
+      if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
+      if (flow.scroller === 'home') {
+        // The computed width of a border box includes its scroll bar.
+        const box = name === 'declared scroller' ? 'true' : 'false';
+        const wrong = html => once(html, "at.boxSizing==='content-box'", box);
+        expect((await covered(product, flow, wrong)).kept).toBe(false);
+      }
+    }, 60000);
+
+  test('a list keeps its place beside its detail in a wide window', async () => {
+    for (const [name, narrow] of [['split', 'width<900px'], ['declared', 'width<600px']])
+      for (const mode of modes) {
+        const product = await publish(name, mode, flows[name].source);
+        const beside = mutate => withPage(product, async ({evaluate}) => {
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          return evaluate("getComputedStyle(get('home')).position !== 'fixed' && get('home').offsetWidth === 280");
+        }, {...frame, viewport: {width: 1100, height: 500}, mutate});
+        expect(await beside(), `${name}/${mode}`).toBe(true);
+        expect(await beside(html => html.replaceAll(narrow, 'width>0px')), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
+
+  test('a list keeps its place under a sheet in a narrow window', async () => {
+    for (const [name, source] of Object.entries(underSheet))
+      for (const mode of modes) {
+        const product = await publish(`${name}-sheet`, mode, source);
+        const under = mutate => withPage(product, async ({evaluate}) => {
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          return evaluate(`(({position, clipPath, visibility}) => position !== 'fixed' && clipPath === 'none' && visibility === 'visible')(
+            getComputedStyle(get('home'))) && !!get('home').closest('[inert]')`);
+        }, {...frame, mutate});
+        expect(await under(), `${name}/${mode}`).toBe(true);
+        // A declared modal also exempts the page marked as its base.
+        const everywhere = html => html.replace(/:not\(:has\(\+\[data-route-top=true\][^)]*\)\)/g, '')
+          .replace(/,(?:\[data-route-base\],)?:has\(\+\[data-route-top=true\][^)]*\)/g, '');
+        expect(await under(everywhere), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
+
+  test('a page opened by its address stands where it would stand alone', async () => {
+    for (const [name, {source, direct}] of Object.entries(flows))
+      for (const mode of modes) {
+        const product = await publish(name, mode, source);
+        const page = {...product, html: readFileSync(join(product.out, direct, 'index.html'), 'utf8')};
+        const alone = mutate => withPage(page, async ({evaluate}) => {
+          const top = await evaluate(place);
+          await evaluate(removeCovered);
+          return Bun.deepEquals(top, await evaluate(place));
+        }, {...frame, start: direct, mutate});
+        expect(await alone(), `${name}/${mode}`).toBe(true);
+        expect(await alone(html => html.replaceAll('position:fixed!important', '')), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
+
+  // `links` has no action, timer or guard. In a release, built pages run a session only for what
+  // the root reads.
+  const links = ({root = 'main', render = 'client', declares = '', reads = '', home = '', far = '', more = ''}) => `type Port = { width: number }
+source items() -> string[]:
+  url "https://items.example/list"
+routes nav:
+  home "/" Home render=${render}:
+    far "/far" Far render=${render}
+component App:
+${declares}  view:
+    ${root}:
+${reads}      outlet
+component Home:
+  view:
+    column testId="home"${home}:
+      link "Go" href=path("far") testId="go"
+component Far:
+  view:
+    column testId="far"${far}:
+      text "Far"
+${more}`;
+  const byUrl = 'main navigationKey=top(nav).url';
+  const look = `['home', 'far'].map(id => get(id) && [getComputedStyle(get(id)).visibility, !!get(id).closest('[inert]')].join())`;
+  const answers = html => once(html, '<head>',
+    "<head><script>globalThis.fetch=async()=>Response.json(['a','b'])</script>");
+  const topShows = ['hidden,true', 'visible,false'];
+
+  test('a page covers the one below it in an app that moves only by links', async () => {
+    const cases = {
+      'no key': {},
+      'a URL key': {root: byUrl},
+      'a URL key beside a keyed component': {
+        root: byUrl, more: 'component Card:\n  view:\n    column navigationKey="card":\n      text "Card"\n'},
+      'a URL key and a key on one screen': {root: byUrl, home: ' navigationKey="/"'},
+      'a key on one screen alone': {home: ' navigationKey="/"'},
+      'a URL key and a literal key on every screen': {root: byUrl, home: ' navigationKey="/"', far: ' navigationKey="/far"'},
+      'a derived key': {root: 'main navigationKey=key', declares: '  derive key = top(nav).url\n'},
+      'a literal key': {root: 'main navigationKey="rooms"'},
+      'built pages that read the URL': {render: 'build', reads: '      text top(nav).url\n'},
+      'built pages that read the window': {render: 'build', reads: '      text `${port.width}`\n',
+        declares: '  resource port = exactViewport() as shape Port\n'},
+    };
+    await Promise.all(Object.entries(cases).map(async ([name, options]) => {
+      for (const mode of modes) {
+        const product = await publish('links', mode, links(options));
+        await withPage(product, async ({evaluate}) => {
+          expect(await evaluate(look), `${name}/${mode}`).toEqual(['visible,false', null]);
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          expect(await evaluate(look), `${name}/${mode} link`).toEqual(topShows);
+        }, frame);
+        const direct = {...product, html: readFileSync(join(product.out, 'far/index.html'), 'utf8')};
+        await withPage(direct, async ({evaluate}) =>
+          expect(await evaluate(look), `${name}/${mode} address`).toEqual(topShows), {...frame, start: '/far'});
+      }
+    }));
+  }, 60000);
+
+  // No page is the top one then, so none is hidden or left out.
+  test('a page shows where the key of the root is the key of no page', async () => {
+    const keys = {home: ' navigationKey="h"', far: ' navigationKey="f"'};
+    const list = {declares: '  resource rows = items() as shape string[] else empty()\n',
+      reads: '      for row in rows key=row:\n        text row\n'};
+    const cases = {
+      'built pages': links({root: 'main navigationKey="rooms"', render: 'build', ...keys}),
+      'built pages and a list': links({root: 'main navigationKey="rooms"', render: 'build', ...keys, ...list}),
+      'a URL key': links({root: byUrl, ...keys}),
+    };
+    await Promise.all(Object.entries(cases).flatMap(([name, source]) => modes.map(async mode => {
+      const product = await publish('unmatched', mode, source);
+      for (const [start, index] of [['/', 0], ['/far', 1]]) {
+        const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
+        await withPage(page, async ({evaluate}) =>
+          expect((await evaluate(look))[index], `${name}/${mode} ${start}`).toBe('visible,false'),
+          {...frame, start, mutate: answers, readySignal: index ? "!!get('far')" : "!!get('home')"});
+      }
+    })));
+  }, 60000);
+
+  // A release without a session has no use for the client shell.
+  test('a development build covers pages beside a client shell that its release ignores', async () => {
+    const product = await publish('shell', 'development', links({render: 'build'}), {client_shell: true});
+    await withPage(product, async ({evaluate}) => {
+      await evaluate("get('go').click()");
+      await evaluate(frames);
+      expect(await evaluate(look)).toEqual(topShows);
+    }, frame);
+  }, 60000);
+
+  test('a document without a session holds its top page alone', async () => {
+    const tabs = source => source.replace(/  home (.*):\n    far /, '  tab home $1\n  tab far ');
+    const list = 'resource rows = items() as shape string[] else empty()';
+    const rows = '      for row in rows key=row:\n        text row testId="row"\n';
+    const documents = {
+      'no script': [links({render: 'build'})],
+      'a URL key': [links({root: byUrl, render: 'build'})],
+      tabs: [tabs(links({render: 'build'}))],
+      'linked tabs': [tabs(links({render: 'build', root: 'main navigationKey=key', declares: '  derive key = top(nav).url\n',
+        reads: `      row role="tablist":
+        link "Home" href=path("home") role="tab" aria-controls="panel-home"
+        link "Far" href=path("far") role="tab" aria-controls="panel-far"
+`})), 0, true],
+      'a page in a tab': [links({render: 'build', more: 'component Other:\n  view:\n    text "Other"\n'})
+        .replace('  home "/"', '  tab other "/other" Other render=build\n  tab home "/"')],
+      'a list': [links({render: 'build', declares: `  ${list}\n`, reads: rows}), 2],
+      'a list in one tab': [links({render: 'build', declares: `  ${list}\n`, reads: rows}).replace('  home ', '  tab home '), 2],
+      'a list and literal keys': [links({render: 'build', declares: `  ${list}\n`, reads: rows,
+        home: ' navigationKey="/"', far: ' navigationKey="/far"'}), 2],
+      'a kept list': [links({render: 'build', declares: `  ${list} keep\n`, reads: rows}), 2],
+    };
+    await Promise.all(Object.entries(documents).map(async ([name, [source, count = 0, script = count > 0]]) => {
+      const product = await publish('links', 'release', source);
+      const far = {...product, html: readFileSync(join(product.out, 'far/index.html'), 'utf8')};
+      for (const [page, start, expected] of [
+        [product, '/', ['visible,false', null]], [far, '/far', [null, 'visible,false']],
+      ]) {
+        expect(page.html.includes('<script'), name).toBe(script);
+        // No code of such a page reads the flag.
+        expect(/inert:(false|children)/.test(page.html), name).toBe(false);
+        await withPage(page, async ({evaluate}) => {
+          expect(await evaluate(look), `${name} ${start}`).toEqual(expected);
+          // An empty panel of another tab must not take the press.
+          const box = "get(location.pathname === '/' ? 'home' : 'far')";
+          expect(await evaluate(`(b => ${box}.contains(document.elementFromPoint(b.x + 2, b.y + 2)))(${box}.getBoundingClientRect())`),
+            `${name} ${start} press`).toBe(true);
+        }, {...frame, start, mutate: count ? answers : undefined,
+          readySignal: `document.querySelectorAll('[data-testid=row]').length === ${count}`});
+      }
+    }));
+  }, 60000);
+
+  // `Form` draws the visit above it in a loop of its own.
+  test('a document without a session leaves out a covered page that reads the draft of its parent', async () => {
+    const product = await publish('draft', 'release', `source items() -> string[]:
+  url "https://items.example/list"
+routes nav:
+  form "/" Form render=build:
+    home "/start" Home render=build:
+      far "/start/far" Far render=build
+component App:
+  resource rows = items() as shape string[] else empty()
+  view:
+    main:
+      for row in rows key=row:
+        text row testId="row"
+      outlet
+component Form:
+  state draft = "Draft"
+  provide:
+    draft
+  view:
+    text "Form" testId="form"
+component Home:
+  inject:
+    draft: string
+  view:
+    column testId="home":
+      text draft
+component Far:
+  view:
+    column testId="far":
+      text "Far"
+`);
+    for (const [start, expected] of [['/start', ['visible,false', null]], ['/start/far', [null, 'visible,false']]]) {
+      const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
+      await withPage(page, async ({evaluate}) => {
+        expect(await evaluate("get('form')"), start).toBe(null);
+        expect(await evaluate(look), start).toEqual(expected);
+      }, {...frame, start, mutate: answers, readySignal: "document.querySelectorAll('[data-testid=row]').length === 2"});
+    }
+  }, 60000);
+
+  test('a page stays in place under a modal and is covered in its latest size', async () => {
+    for (const mode of modes) {
+      const product = await publish('under-modal', mode, underModal);
+      const latest = mutate => withPage(product, async ({evaluate}) => {
+        const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
+        const home = () => evaluate("[get('home').offsetWidth, getComputedStyle(get('home')).position === 'fixed']");
+        await press('sheet');
+        await evaluate("get('home').parentElement.style.width = '300px'");
+        expect(await home()).toEqual([300, false]);
+        await press('go');
+        return Bun.deepEquals(await home(), [300, true]);
+      }, {...frame, mutate});
+      expect(await latest(), mode).toBe(true);
+      expect(await latest(html => once(html, "n._box='", "n._box??='")), `${mode} seed`).toBe(false);
+    }
   }, 60000);
 });

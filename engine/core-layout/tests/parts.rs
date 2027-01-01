@@ -1,0 +1,354 @@
+//! The boxes of a video, a canvas, a web view, an `svg` and controls: parts that have a size
+//! without boxes in them. The expected sizes are those Chromium and Firefox agree on.
+use exact_core::{
+    layout_seam::{Constraints, LayoutKind},
+    style_ir::{
+        literal::{value, Literal},
+        CalcExpr, Selector, StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite, StyleValue,
+    },
+    CoreFault, CoreSession, SlotId, Turn,
+};
+use LayoutKind::*;
+use StylePropId as P;
+
+type Style<'a> = &'a [(P, &'a str)];
+const HALF_AND_5: &str = "calc(50% + 5px)";
+const ROW: (P, &str) = (P::DISPLAY, "flex");
+
+fn site(style: Style<'_>) -> StyleSite {
+    let rules = style.iter().map(|&(property, css)| StyleRule {
+        selector: Selector::default(),
+        specificity: 0,
+        order: 0,
+        property,
+        operand: StyleOperand::Value(match css {
+            HALF_AND_5 => StyleValue::Calc(CalcExpr {
+                length: 5 * 64,
+                basis_points: 5_000,
+            }),
+            _ => css
+                .parse()
+                .ok()
+                .and_then(|n| value(property, Literal::Number(n)))
+                .or_else(|| value(property, Literal::Str(css)))
+                .unwrap_or_else(|| panic!("{css}")),
+        }),
+    });
+    StyleSite::new(StyleIr::compile(&rules.collect::<Vec<_>>()).unwrap())
+}
+
+/// The width and height of `part`, the first child of the last of `parents`, in a document
+/// `width` wide. Each parent holds the next, and `after` is as wide as given and does not shrink.
+fn size(width: i32, parents: &[Style<'_>], part: (LayoutKind, Style<'_>), after: &str) -> [f32; 2] {
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let part = s
+        .turn(|t| {
+            let mut add = |parent, kind, style| {
+                let space = Constraints::new(width * 64, 400 * 64);
+                t.layout_node("", parent, kind, space, site(style))
+            };
+            let mut parent = None;
+            for style in parents {
+                parent = Some(add(parent, Container, style)?);
+            }
+            let id = add(parent, part.0, part.1)?;
+            if !after.is_empty() {
+                add(parent, Container, &[(P::WIDTH, after), (P::SHRINK, "0")])?;
+            }
+            Ok(id)
+        })
+        .unwrap();
+    let rect = s.reader().get(part).unwrap().layout.unwrap().rect;
+    [rect.width, rect.height].map(|v| v as f32 / 64.)
+}
+
+/// A percentage width would make its least contribution zero (CSS Sizing 3 §5.2.2). Without
+/// one, it is the width.
+#[test]
+fn a_video_and_a_web_view_hold_a_row_open() {
+    for part in [Video, WebView, Svg] {
+        assert_eq!(size(150, &[&[ROW], &[]], (part, &[]), ""), [300., 150.]);
+        let least = size(90, &[], (part, &[(P::WIDTH, "min-content")]), "");
+        assert_eq!(least, [300., 150.], "{part:?}");
+    }
+}
+
+/// A canvas has the ratio of its natural size, 300 by 150, and a row does not shrink it to nothing.
+#[test]
+fn a_canvas_keeps_its_ratio() {
+    let canvas = |style| size(300, &[&[]], (Canvas, style), "");
+    assert_eq!(canvas(&[]), [300., 150.]);
+    assert_eq!(canvas(&[(P::MAX_WIDTH, "20px")]), [20., 10.]);
+    assert_eq!(canvas(&[(P::HEIGHT, "20px")]), [40., 20.]);
+    assert_eq!(canvas(&[(P::ASPECT_RATIO, "16 / 9")]), [300., 168.75]);
+    assert_eq!(canvas(&[(P::PAD_LEFT, "2px")]), [302., 150.]);
+    let auto = [(P::WIDTH, "10px"), (P::ASPECT_RATIO, "auto 3 / 2")];
+    assert_eq!(canvas(&auto), [10., 5.]);
+    let row = |style| size(240, &[&[ROW]], (Canvas, style), "300px");
+    assert_eq!(row(&[(P::WIDTH, "120px")]), [120., 60.]);
+    assert_eq!(row(&[(P::MAX_WIDTH, "50px")]), [50., 25.]);
+    assert_eq!(row(&[(P::FLEX_BASIS, "0px")]), [300., 150.]);
+}
+
+const COLUMN: [(P, &str); 2] = [ROW, (P::FLEX_DIRECTION, "column")];
+
+/// A canvas is a replaced element of 300 by 150 (CSS 2.2 §10.4, CSS Flexbox 1 §4.5 and §9.4). The
+/// sizes are those of Chromium and Firefox.
+#[test]
+fn a_canvas_is_sized_as_a_picture_is() {
+    fn with<'a>(style: &[(P, &'a str)], more: (P, &'a str)) -> Vec<(P, &'a str)> {
+        [style, &[more]].concat()
+    }
+    let start = with(&COLUMN, (P::ALIGN, "flex-start"));
+    let short = with(&COLUMN, (P::HEIGHT, "100px"));
+    let [low, tall] = ["100px", "200px"].map(|height| with(&[ROW], (P::HEIGHT, height)));
+    let cap = (P::MAX_HEIGHT, "30px");
+    let sides = [P::PAD_TOP, P::PAD_RIGHT, P::PAD_BOTTOM, P::PAD_LEFT];
+    let padded = |side, sizing| with(&sides.map(|to| (to, side)), (P::BOX_SIZING, sizing));
+    let cases: [(i32, Style<'_>, Style<'_>, [f32; 2]); 27] = [
+        (240, &[], &[cap], [60., 30.]),
+        (240, &[ROW], &[cap], [60., 30.]),
+        (240, &[], &[cap, (P::MIN_WIDTH, "100px")], [100., 30.]),
+        (240, &[], &[cap, (P::ASPECT_RATIO, "1")], [30., 30.]),
+        (240, &[], &padded("5px", "content-box"), [310., 160.]),
+        (240, &[], &padded("5px", "border-box"), [310., 160.]),
+        (90, &[], &padded("10%", "border-box"), [318., 168.]),
+        (240, &[], &[(P::MIN_HEIGHT, "200px")], [400., 200.]),
+        (240, &[ROW], &[(P::WIDTH, "min-content")], [300., 150.]),
+        (240, &[], &[(P::MAX_WIDTH, "min-content")], [300., 150.]),
+        (240, &tall, &[(P::MIN_WIDTH, "max-content")], [400., 200.]),
+        (240, &low, &[(P::WIDTH, "fit-content")], [200., 100.]),
+        (240, &low, &[], [200., 100.]),
+        (
+            240,
+            &[],
+            &[(P::MAX_WIDTH, "min-content"), (P::HEIGHT, "200px")],
+            [400., 200.],
+        ),
+        (600, &COLUMN, &[], [600., 300.]),
+        (600, &short, &[], [600., 300.]),
+        (600, &COLUMN, &[cap], [600., 30.]),
+        (600, &COLUMN, &[(P::MAX_WIDTH, "200px")], [200., 100.]),
+        (600, &COLUMN, &[(P::MARGIN_LEFT, "auto")], [300., 150.]),
+        (600, &COLUMN, &[(P::ALIGN_SELF, "center")], [300., 150.]),
+        (600, &COLUMN, &[(P::ALIGN_SELF, "normal")], [600., 300.]),
+        (600, &start, &[(P::ALIGN_SELF, "stretch")], [600., 300.]),
+        (
+            600,
+            &COLUMN,
+            &[(P::FLEX_BASIS, "0px"), (P::FLEX_GROW, "1")],
+            [600., 300.],
+        ),
+        (360, &COLUMN, &[(P::FLEX_BASIS, "40px")], [360., 180.]),
+        (
+            600,
+            &short,
+            &[(P::FLEX_BASIS, "0px"), (P::FLEX_GROW, "1")],
+            [600., 300.],
+        ),
+        (240, &COLUMN, &[(P::FLEX_BASIS, "0px"), cap], [240., 30.]),
+        (240, &[ROW], &[(P::HEIGHT, "50%")], [300., 150.]),
+    ];
+    for (width, parent, style, expected) in cases {
+        let got = size(width, &[parent], (Canvas, style), "");
+        assert_eq!(got, expected, "{style:?} in {parent:?}");
+    }
+}
+
+/// The solvers have no boxes in a leaf, so a canvas is one only while there are none in it: with
+/// one it is 300 by 150 and no column stretches it.
+#[test]
+fn a_canvas_takes_boxes_and_loses_them() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let space = Constraints::new(600 * 64, 400 * 64);
+    let add =
+        |t: &mut Turn<'_>, parent, kind, style| t.layout_node("", parent, kind, space, site(style));
+    let canvas = s
+        .turn(|t| {
+            let column = add(t, None, Container, &COLUMN)?;
+            add(t, Some(column), Canvas, &[])
+        })
+        .unwrap();
+    let small: Style<'_> = &[(P::WIDTH, "20px"), (P::HEIGHT, "10px")];
+    let size = |s: &mut CoreSession, id: SlotId| {
+        let rect = s.reader().get(id).unwrap().layout.unwrap().rect;
+        [rect.width, rect.height].map(|v| v / 64)
+    };
+    let fail = |t: &mut Turn<'_>| -> Result<(), CoreFault> {
+        t.layout_rect(canvas)?;
+        Err(CoreFault::BudgetExceeded)
+    };
+    let (empty, held) = ([600, 300], [300, 150]);
+    for covered in [false, true] {
+        assert_eq!(size(&mut s, canvas), empty);
+        assert!(s
+            .turn(|t| add(t, Some(canvas), Container, small).and_then(|_| fail(t)))
+            .is_err());
+        assert_eq!(size(&mut s, canvas), empty, "after a turn that failed");
+        if covered {
+            s.turn(|t| t.set_covered(canvas, true)).unwrap();
+        }
+        let child = s.turn(|t| add(t, Some(canvas), Container, small)).unwrap();
+        s.turn(|t| t.set_covered(canvas, false)).unwrap();
+        assert_eq!(size(&mut s, canvas), held);
+        assert_eq!(size(&mut s, child), [20, 10]);
+        // A dialog is in no box of the page.
+        s.turn(|t| t.dialog_block(child, true)).unwrap();
+        assert_eq!(size(&mut s, canvas), empty);
+        s.turn(|t| t.dialog_block(child, false)).unwrap();
+        assert_eq!(size(&mut s, canvas), held);
+        assert!(s.turn(|t| t.remove(child).and_then(|_| fail(t))).is_err());
+        assert_eq!(size(&mut s, canvas), held, "after a turn that failed");
+        s.turn(|t| t.remove(child)).unwrap();
+    }
+    assert_eq!(size(&mut s, canvas), empty);
+}
+
+/// A percentage width makes a control's least contribution zero, as it does an image's
+/// (CSS Sizing 3 §5.2.2).
+#[test]
+fn a_control_as_wide_as_its_box_does_not_widen_it() {
+    for part in [Range, Field, TextArea, Select, File] {
+        let full = (part, &[(P::WIDTH, "100%")][..]);
+        assert_eq!(size(20, &[&[ROW], &[]], full, "")[0], 20., "{part:?}");
+        let wider = (part, &[(P::WIDTH, "110%")][..]);
+        assert_eq!(size(20, &[&[ROW]], wider, "")[0], 20., "{part:?}");
+    }
+}
+
+/// The percentage of a `calc()` resolves against zero in that contribution, and its pixels stay.
+#[test]
+fn a_control_shrinks_to_the_pixels_of_its_width() {
+    for part in [Range, Field, Select, File] {
+        let sum = (part, &[(P::WIDTH, HALF_AND_5)][..]);
+        assert_eq!(size(40, &[&[ROW]], sum, "300px")[0], 5., "{part:?}");
+        assert_eq!(size(40, &[&[ROW], &[]], sum, "")[0], 25., "{part:?}");
+    }
+}
+
+/// What overflows an `svg` is clipped and a `textarea` scrolls, so neither has an automatic
+/// minimum (CSS Flexbox 1 §4.5).
+#[test]
+fn an_svg_and_a_text_area_shrink_in_a_row_and_a_column() {
+    for part in [Svg, TextArea] {
+        let row = size(20, &[&[ROW]], (part, &[]), "");
+        assert_eq!(row[0], 20., "{part:?}");
+        let column = [ROW, (P::FLEX_DIRECTION, "column"), (P::HEIGHT, "5px")];
+        assert_eq!(size(20, &[&column], (part, &[]), "")[1], 5., "{part:?}");
+    }
+    let visible = [(P::OVERFLOW_X, "visible"), (P::OVERFLOW_Y, "visible")];
+    assert_eq!(size(20, &[&[ROW]], (Svg, &visible), ""), [300., 150.]);
+}
+
+/// A video's ratio gives it no width of its own. The minimum a row gives it is the width it
+/// would have there without one: the row's (CSS Flexbox 1 §4.5).
+#[test]
+fn a_video_with_a_ratio_does_not_collapse_in_a_row() {
+    let ratio = (P::ASPECT_RATIO, "2 / 1");
+    let check = |part, width, style: (P, &str), expected| {
+        let style = [style, ratio, (P::ALIGN_SELF, "flex-start")];
+        assert_eq!(size(width, &[&[ROW]], (part, &style), "300px"), expected);
+    };
+    check(Video, 240, (P::WIDTH, "120px"), [120., 60.]);
+    check(Video, 100, (P::WIDTH, "120px"), [100., 50.]);
+    check(Video, 240, (P::FLEX_BASIS, "0px"), [240., 120.]);
+    check(WebView, 240, (P::WIDTH, "120px"), [120., 60.]);
+}
+
+/// A control has the automatic minimum a box with content has: a ratio does not make it
+/// narrower than its own width, nor shorter than its own height unless its box sets that
+/// (CSS Sizing 4 §5.1).
+#[test]
+fn a_ratio_does_not_make_a_control_narrower_than_its_content() {
+    let mark = if cfg!(exact_host_appkit) { 16. } else { 13. };
+    let ratio = |ratio| (P::ASPECT_RATIO, ratio);
+    let low = [(P::HEIGHT, "9px"), ratio("1 / 1")];
+    assert_eq!(size(300, &[&[]], (Checkbox, &low), ""), [mark, 9.]);
+    assert_eq!(
+        size(300, &[&[(P::DISPLAY, "grid")]], (Checkbox, &low), ""),
+        [mark, 9.]
+    );
+    let narrow = [(P::WIDTH, "10px"), ratio("2 / 1")];
+    assert_eq!(size(300, &[&[]], (Checkbox, &narrow), ""), [10., mark]);
+    let column = [ROW, (P::FLEX_DIRECTION, "column")];
+    let narrow = [(P::MAX_WIDTH, "10px"), ratio("2 / 1")];
+    assert_eq!(size(300, &[&column], (Checkbox, &narrow), ""), [10., 5.]);
+    // A text area scrolls, so it has none.
+    assert_eq!(size(300, &[&[]], (TextArea, &low), ""), [9., 9.]);
+}
+
+/// A block that aligns its boxes gives a video with only a ratio the width it would fill.
+#[test]
+fn a_video_with_a_ratio_does_not_collapse_in_a_block_that_centers() {
+    let ratio = (P::ASPECT_RATIO, "2 / 1");
+    for align in ["center", "start", "end"] {
+        let block: Style<'_> = &[(P::JUSTIFY_ITEMS, align)];
+        let video = |style: Style<'_>| size(300, &[block], (Video, style), "");
+        assert_eq!(video(&[ratio]), [300., 150.], "{align}");
+        assert_eq!(video(&[ratio, (P::MAX_WIDTH, "100px")]), [100., 50.]);
+    }
+}
+
+/// The width of the last of `parents` and of a part in it that reports 100 by 30, then 100 by 31
+/// and 100 by 32.
+fn reported(parents: &[Style<'_>], part: (LayoutKind, Style<'_>), beside: bool) -> [[f32; 2]; 3] {
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let built = s.turn(|t| {
+        let mut add = |parent, kind, style| {
+            t.layout_node(
+                "",
+                parent,
+                kind,
+                Constraints::new(300 * 64, 400 * 64),
+                site(style),
+            )
+        };
+        let mut row = add(None, Container, parents[0])?;
+        for style in &parents[1..] {
+            row = add(Some(row), Container, style)?;
+        }
+        let part = add(Some(row), part.0, part.1)?;
+        if beside {
+            add(Some(row), Container, &[(P::WIDTH, "40px")])?;
+        }
+        t.set_intrinsic_size(part, Some((100., 30.)))?;
+        Ok([row, part])
+    });
+    let ids = built.unwrap();
+    [30., 31., 32.].map(|height| {
+        s.turn(|t| t.set_intrinsic_size(ids[1], Some((100., height))))
+            .unwrap();
+        ids.map(|id| s.reader().get(id).unwrap().layout.unwrap().rect.width as f32 / 64.)
+    })
+}
+
+/// A native view keeps the smaller of its own and its written width (CSS Flexbox 1 §4.5), also
+/// when it reports new heights.
+#[test]
+fn a_native_view_that_reports_a_new_height_keeps_its_width() {
+    let part = (NativeView, &[(P::WIDTH, "75px")][..]);
+    let start: Style<'_> = &[ROW, (P::ALIGN, "flex-start")];
+    for beside in [false, true] {
+        let widths = reported(
+            &[start, start, &[ROW, (P::MAX_WIDTH, "50px")]],
+            part,
+            beside,
+        );
+        assert_eq!(widths, [[50., 75.]; 3], "beside {beside}");
+    }
+}
+
+/// Both browsers give an image of that size these boxes.
+#[test]
+fn a_row_is_as_wide_as_the_native_view_in_it() {
+    for kind in [NativeView, Image] {
+        for (inner, width) in [("auto", 100.), ("min-content", 100.), ("50px", 50.)] {
+            let parents: [Style<'_>; 2] = [&[ROW, (P::WIDTH, "50px")], &[ROW, (P::WIDTH, inner)]];
+            let widths = reported(&parents, (kind, &[]), false);
+            assert_eq!(widths, [[width, 100.]; 3], "{kind:?} {inner}");
+        }
+    }
+}

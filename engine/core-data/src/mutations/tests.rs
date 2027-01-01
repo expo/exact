@@ -41,13 +41,19 @@ fn failed_reply_reads_only_its_refresh_targets() {
 /// Five repeated refreshes and five sends all install into the same two outboxes.
 #[test]
 fn prepare_reserves_the_entire_release_and_cancellation_batch() {
+    check_release_and_retirement::<true>();
+    check_release_and_retirement::<false>();
+    assert_eq!(Failure::option(Some(&Failure::retired())), Value::NONE);
+}
+
+fn check_release_and_retirement<const CALLS: bool>() {
     let mut builder = PlanBuilder::default();
     let feed = builder.resource("feed", "read", &[], TypesId(0), None);
     let m = builder.mutation("save", SlotsId(0), TypesId(0));
     builder.mutation_refreshes(m, &[feed]);
     let plan = builder.plan();
     let call = || host_call("save", "read", vec![]);
-    let mut data: Data = Data {
+    let mut data: Data<true, CALLS> = Data {
         resources: vec![Resource {
             name: "feed".into(),
             source: "read".into(),
@@ -61,15 +67,17 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
             held: Default::default(),
             family: None,
             binding: 0,
-            sample: SampleKind::None,
+            sample: SampleKind::None.into(),
             fetch: None,
         }],
         mutations: vec![Mutation::default()],
+        refresh_writers: vec![0],
         next: 1,
         ..Data::default()
     };
     let mut changes = MutationChanges::<0> {
         refresh: vec![0; 5],
+        refresh_writers: [(0, 1)].into(),
         ..MutationChanges::default()
     };
     changes.rows.insert(0, Mutation::default());
@@ -91,11 +99,13 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
         Question::Ask {
             args: Items::default(),
             work: call(),
+            #[cfg(exact_shared_answers)]
+            taken: None,
         },
     )]
     .into();
     let book: &mut dyn Book = &mut data;
-    let effects: MutationEffects = changes.into();
+    let effects = MutationEffects::from_changes::<0, 0>(changes);
     assert_eq!(effects.refresh, [0; 5]);
     let prepared = core
         .turn(|t| book.prepare(plan, t, questions, Some(effects), &|_| unreachable!()))
@@ -108,4 +118,71 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
     // Four requests and four newest sends give way to their successors.
     assert_eq!(data.cancelled, [1, 2, 3, 4, 6, 7, 8, 9]);
     assert_eq!(data.issued.len(), 10);
+
+    // Retiring the surviving send must reconcile the last writer without a reply.
+    let last = data.issued.last().unwrap().capability;
+    let retired = data
+        .mutations(
+            plan,
+            vec![],
+            vec![],
+            &mut vec![],
+            None,
+            Some((last, Err(Failure::retired()))),
+        )
+        .unwrap();
+    assert_eq!(retired.refresh, [0]);
+    assert_eq!(retired.refresh_writers[&0], 0);
+    let row = &retired.rows[&0];
+    assert_eq!(Failure::option(row.failure.as_ref()), Value::NONE);
+    assert!(retired.value.is_none() && row.failure.is_none() && !row.follow);
+}
+
+#[cfg(any(not(exact_core_product), exact_push_wakes))]
+#[test]
+fn a_finished_reply_releases_its_wake() {
+    let mut data: Data<true, true, true, false, 0, 0, 1> = Data {
+        sent: 2,
+        due: Deadlines::new(1),
+        mutations: vec![Mutation {
+            follow: true,
+            follow_seq: 2,
+            ..Mutation::default()
+        }],
+        ..Data::default()
+    };
+    data.inherit_wake(1, 1);
+    assert!(data.sends_pending(0, 1));
+    let root = data.reply_root(0);
+    data.set_follow(0, false, 0.);
+    data.inherit_wake(root, 2);
+    assert!(!data.sends_pending(0, 1));
+    assert!(data.reply_roots.is_none(), "retained a finished wake");
+
+    // A queued descendant can also end without running a reply handler.
+    data.mutations[0].waiting.push_back(Rc::new(Pending {
+        source: exact_plan::StrId(0),
+        fetch: None,
+        work: Err(Failure::retired()),
+        seq: 2,
+    }));
+    data.inherit_wake(1, 1);
+    assert!(data.sends_pending(0, 1));
+    let waiting = data.mutations[0].clone();
+    data.install(
+        Prepared {
+            sent: 2,
+            mutations: [(0, Mutation::default())].into(),
+            ..Prepared::default()
+        },
+        0.,
+    );
+    assert!(data.reply_roots.is_none(), "retained a retired send");
+
+    data.install_row(0, waiting, 0.);
+    data.inherit_wake(1, 1);
+    assert!(data.sends_pending(0, 1));
+    (&mut data as &mut dyn Book).detach(0, 0.);
+    assert!(!data.sends_pending(0, 1));
+    assert!(data.reply_roots.is_none(), "retained a detached send");
 }

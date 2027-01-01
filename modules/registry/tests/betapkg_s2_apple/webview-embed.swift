@@ -3,6 +3,13 @@ import Foundation
 import UIKit
 import WebKit
 
+/// An action that a test makes has no frames of its own, and WebKit cannot free a frame that
+/// a test makes: one serves every action.
+final class MainFrame: WKFrameInfo, @unchecked Sendable {
+  static let shared = MainFrame()
+  override var isMainFrame: Bool { true }
+}
+
 /// A navigation action for `url`, as the gate is asked about it.
 final class Action: WKNavigationAction, @unchecked Sendable {
   let target: URLRequest
@@ -11,6 +18,8 @@ final class Action: WKNavigationAction, @unchecked Sendable {
     super.init()
   }
   override var request: URLRequest { target }
+  override var sourceFrame: WKFrameInfo { MainFrame.shared }
+  override var targetFrame: WKFrameInfo? { MainFrame.shared }
 }
 
 @MainActor
@@ -43,7 +52,7 @@ func command(_ name: String) -> ViewCommandEnvelope {
 struct Probe {
   @MainActor
   static func checkReflow(_ checks: Checks) async {
-    let web = ExactWebViewReader(frame: CGRect(x: 0, y: 0, width: 400, height: 250))
+    let web = ExactWebContentView(frame: CGRect(x: 0, y: 0, width: 400, height: 250))
     var heights = [Double]()
     let gate = ExactWebViewNavigationGate(
       policy: ExactWebViewPolicy(allowedOrigins: []), onContentHeight: { heights.append($0) })
@@ -187,7 +196,7 @@ struct Probe {
 
     let host = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
     if let view { host.addSubview(view) }
-    if let reader = view as? ExactWebViewReader {
+    if let reader = view as? ExactWebContentView {
       checks.that(
         reader.scrollView.delegate === reader.navigationDelegate,
         "the reader missed changes to WebKit scroll adjustment")

@@ -261,15 +261,22 @@ def Oracle.ask (o : Oracle) (src : String) (args : List Value) (resource : Strin
         .error (.unsupported s!"`{src}`: a declared source's, whose HTTP request the runner makes itself (LLP 1162.001)")
       else .error (.refused s!"the oracle has no answer for {src}")
 
+/-- The synchronous oracle observes the value a read leaves on screen. A read with
+a non-finite argument keeps its last value or its placeholder without asking the source.
+The engine tests also check the failure fields, which this oracle does not model. -/
+def Oracle.read (o : Oracle) (r : ResourceDecl) (args : List Value) (fallback : Unit → Value) :
+    Result Value :=
+  if finiteValues args then o.ask r.source args r.name else .ok (fallback ())
+
 /-! ## Settlement -/
 
 structure Settled where
   derives : List (String × Value) := []
   resources : List (String × Value) := []
   /-- The arguments each resource's value answers. An idle resource has
-  none: its value answers nothing now. -/
+  none: its value answers nothing. -/
   args : List (String × List Value) := []
-  /-- The resources whose `when` was false (LLP 1161.002 D2). -/
+  /-- Resources with no current answer, either idle or asked with an invalid argument. -/
   idle : List String := []
   deriving Inhabited
 
@@ -291,10 +298,18 @@ def zeroOf (shapes : List Shape) : Nat → Ty → Value
     | .some sh => .record s (sh.fields.map fun f => zeroOf shapes n f.ty)
     | .none => .record s []
 
-/-- What an idle resource holds (LLP 1161.002 D2, D5): its previous
-value, else its type's zero. -/
+/-- Sources that the runner or the account host answers itself, as `exact_plan::sources` lists them. -/
+def hostSources : List String :=
+  ["exactDelivery", "exactViewport", "exactGeometry", "exactNativeChain", "exactPage",
+   "exactSurface", "exactCanvasPerformance", "exactTime", "exactTransport", "exactMIDI",
+   "exactActivities", "startActivity", "updateActivity", "endActivity", "exactAccount",
+   "exactSignIn", "exactSignOut"]
+
+/-- What an idle resource holds (LLP 1161.002 D2, D5): its type's zero. A
+host's own reading, such as the time, keeps its previous value. -/
 def idleValue (p : Program) (prev : Settled) (r : ResourceDecl) : Value :=
-  (lookup r.name prev.resources).getD (zeroOf p.shapes (p.shapes.length + 1) r.ty)
+  let kept := if hostSources.contains r.source then lookup r.name prev.resources else .none
+  kept.getD (zeroOf p.shapes (p.shapes.length + 1) r.ty)
 
 /-- Whether a resource's `when` holds (LLP 1161.002 D1): with none it
 always does; a value other than `true` closes it, as the runner reads it. -/
@@ -360,9 +375,13 @@ def eachKey (env : Env) (e : ResourceEach) (x : Value) : Result Value :=
   | .none => .ok x
 
 /-- An element's answer: the one held for it, or the oracle's. -/
-def eachAnswer (o : Oracle) (r : ResourceDecl) (args : List Value) : Option Value → Result Value
+def eachAnswer (p : Program) (o : Oracle) (r : ResourceDecl) (args : List Value)
+    (prior : Option Value) (forced : Bool) : Result Value :=
+  match if forced then Option.none else prior.bind (heldAt args) with
   | .some v => .ok v
-  | .none => o.ask r.source args r.name
+  | .none => o.read r args fun _ =>
+    let ty := match r.ty with | .list t => t | _ => .unknown
+    (prior.map heldAnswer).getD (zeroOf p.shapes (p.shapes.length + 1) ty)
 
 /-- The elements' requests, in the list's order, as the runner's members
 (`runner/src/runner/each.rs`): each element's key (`rowKey`), then, for a
@@ -380,8 +399,7 @@ def settleEachGo (p : Program) (o : Oracle) (env : Env) (r : ResourceDecl) (e : 
     | .some h => settleEachGo p o env r e prev forced xs (out ++ [heldAnswer h]) held
     | .none =>
       let args ← evalList fuel env false [(e.item, x)] r.args
-      let v ← eachAnswer o r args
-        (if forced then Option.none else (prev.find? (heldKeyed k)).bind (heldAt args))
+      let v ← eachAnswer p o r args (prev.find? (heldKeyed k)) forced
       settleEachGo p o env r e prev forced xs (out ++ [v]) (held ++ [.list [k, .list args, v]])
 
 /-- A resource over a list: its answers in the list's order, and its
@@ -404,8 +422,8 @@ answered keeps that value and asks nothing, unless the commit refreshes it
 
 A resource whose `when` is false is idle (LLP 1161.002 D2): its arguments
 are not read and nothing is asked, even when the commit refreshes it; it
-keeps its previous value, or its type's zero, with no arguments, so the
-settlement that opens the gate asks again (D3). -/
+holds `idleValue`, with no arguments, so the settlement that opens the gate
+asks again (D3). -/
 def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F64)
     (prev : Settled := {}) (force : List String := []) : Result Settled :=
   let rec pass : Nat → Settled → Result Settled
@@ -435,7 +453,11 @@ def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F6
           match settleEach p o env r e held (force.contains r.name) with
           | .ok (vs, held) =>
             if !conforms p (.list vs) r.ty then throw (.refused s!"resource `{r.name}` of the wrong shape")
-            st := { st with resources := st.resources ++ [(r.name, .list vs)], args := st.args ++ [(r.name, held)] }
+            -- Row keys and answers are finite. Only a member's arguments can make the list stale.
+            st := { st with
+              resources := st.resources ++ [(r.name, .list vs)]
+              args := st.args ++ [(r.name, held)]
+              idle := if finiteValues held then st.idle else st.idle ++ [r.name] }
             progress := true
           | .error .pending => waiting := true
           | .error err => throw err
@@ -459,10 +481,14 @@ def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F6
           let (v, held) ← match kept with
             | .some k => pure k
             | .none => do
-              let v ← o.ask r.source args r.name
+              let v ← o.read r args fun _ =>
+                (lookup r.name prev.resources).getD (idleValue p prev r)
               if !conforms p v r.ty then throw (.refused s!"resource `{r.name}` of the wrong shape")
               pure (v, args)
-          st := { st with resources := st.resources ++ [(r.name, v)], args := st.args ++ [(r.name, held)] }
+          st := { st with
+            resources := st.resources ++ [(r.name, v)]
+            args := st.args ++ [(r.name, held)]
+            idle := if finiteValues args then st.idle else st.idle ++ [r.name] }
           progress := true
         | .error .pending => waiting := true
         | .error e => throw e
@@ -829,6 +855,8 @@ def gateKey (env : Env) : Option Expr → Result (Option Value)
   | .none => .ok .none
   | .some k => eval fuel env false [] k >>= fun v => rowKey v >>= fun kv => .ok (.some kv)
 
+/-- The delay that arms a timer: a computed one rounds up to a whole
+millisecond, and one below 1 runs at the soonest, as 1 does. -/
 def armInterval (env : Env) (tm : Timer) : Result F64 :=
   match tm.delay with
   | .none => .ok tm.interval
@@ -836,8 +864,8 @@ def armInterval (env : Env) (tm : Timer) : Result F64 :=
     eval fuel env false [] e >>= fun v =>
     match v with
     | .num ms =>
-      if Number.isFinite ms && 1 ≤ ms && ms ≤ 4294967295 && ms == ms.floor then .ok ms
-      else .error (.refused "a delay must be a whole number of milliseconds in 1..4294967295")
+      if Number.isFinite ms && ms.ceil ≤ 4294967295 then .ok (if 1 ≤ ms then ms.ceil else 1)
+      else .error (.refused "a delay must be finite and at most 4294967295 milliseconds")
     | _ => .error (.refused "a delay must be a number")
 
 /-- One timer after a commit (D8): a false gate drops it (an infinite

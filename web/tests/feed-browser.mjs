@@ -103,6 +103,8 @@ export function feedTests({test,expect,tab,site,connection}) {
       const actual=await page.evaluate(`(()=>{const x=document.body.exact;return {verdict:${JSON.stringify(verdict)},released:x.work.splice(0),cancelled:x.cancelled.splice(0),deliveries:x.deliveries.splice(0).map(({ticket,verdict})=>({ticket,verdict})),texts:Object.fromEntries([...${JSON.stringify(textIds)}.map(id=>[id,document.querySelector('[data-testid="'+id+'"]').textContent]),...(${saves}?[...document.querySelectorAll('[data-testid^=row-]')].map(n=>[n.dataset.testid,n.textContent]):[])])}})()`);
       if(saves){const hooks=await page.evaluate('fetchFrames');equal(hooks.map(h=>({method:h.method,url:h.url.replace(origin,'https://feed.example'),body:h.body})),allWork.map(w=>({method:w.method,url:w.url,body:w.body})),'ordered fetch initiation');for(const [i,w] of allWork.entries()){if(w.method==='GET'&&i>0){const frame=expected.slice(0,at).find(f=>f.released.some(r=>r.ticket===w.ticket));equal(hooks[i]?.value,frame.texts['saved0-value'],'refresh sees committed value');equal(hooks[i]?.pending,frame.texts['saved0-pending'],'refresh sees committed status');}}}
       if(saves)Object.assign(actual,await page.evaluate(`(()=>{const n=document.querySelector('[data-testid=title]');return {input:{value:n.value,selection:[n.selectionStart,n.selectionEnd,n.selectionDirection]},focus:document.activeElement?.dataset.testid??null}})()`));
+      // A caret selects nothing, so a direction that the platform names for it means nothing.
+      if(saves){const at=actual.input.selection;if(at[0]===at[1]&&target.input.selection[2]===neutralDirection)at[2]=neutralDirection;}
       // work is a drain; keep an independent issued count in the test.
 
       if(development)actual.released=actual.released.map(({headers,...request})=>request);
@@ -212,7 +214,7 @@ export function feedTests({test,expect,tab,site,connection}) {
   const widenedSeeds=[
     ['row-ordinal',{keys:1},s=>s.replace("return emit(v,id+':'+ordinal)","return emit(v,id)"),undefined],
     ['gate-fixed-point',{gate:1,gated:0},s=>s.replace('}while(changed);','}while(false);'),'frame 0'],
-    ['combined-gate',{gate:3,word:2},s=>s.replace('(s0?(!resources[0].pending):s0)','false'),'work count'],
+    ['combined-gate',{gate:3,word:2},s=>s.replace('(s0&&(!resources[0].pending))','false'),'work count'],
     // A gate that reads resource state is published with the guarded turn, which runs the gates after its body.
     ['completion-gates',{gate:1},s=>s.replace('body();gates();','body();'),'work count'],
     ['completion-failure-gates',{gate:2,word:1},s=>s.replace('body();gates();','body();'),'work count'],

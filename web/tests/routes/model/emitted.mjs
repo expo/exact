@@ -111,7 +111,13 @@ const sensitiveDraft = {...redoDraft, privateDraft:true};
 const fixtures = new Map();
 function fixture(rows, form, schema = SCALAR_SCHEMA, scroll = false) {
   const key = JSON.stringify([rows, form, schema, scroll]);
-  if (!fixtures.has(key)) fixtures.set(key, { rows, form, schema, scroll, id: schema.scalarWitness ? 'scalar-witness' : schema.journey === 'scalar' ? 'scalar-route' : schema.trip ? 'trip-' + schema.trip : schema.journey === 'draft' ? 'kept-' + fixtures.size : rows.length === 1 ? 'one-route-' + fixtures.size : String(fixtures.size) });
+  if (!fixtures.has(key)) {
+    const draft = schema.privateDraft || schema.sensitiveField ? 'kept-private-' : 'kept-';
+    const id = schema.scalarWitness ? 'scalar-witness' : schema.journey === 'scalar' ? 'scalar-route' :
+      schema.trip ? 'trip-' + schema.trip : schema.journey === 'draft' ? draft + fixtures.size :
+      rows.length === 1 ? 'one-route-' + fixtures.size : String(fixtures.size);
+    fixtures.set(key, { rows, form, schema, scroll, id });
+  }
   return fixtures.get(key);
 }
 for (const [, options, events] of comparable.filter(sequence => !fragmentOpens.includes(sequence))) {
@@ -136,17 +142,19 @@ for (const [, options] of fragmentOpens) fixture(options.routes, 'expanded', opt
 export function contract(rows, form, schema, scroll) {
   const lines = ['routes nav:'];
   const under = (parent, depth) => {
-    for (const [name, pattern, p = null] of rows) {
+    for (const [name, pattern, p = null, identity = {}] of rows) {
       if (p !== parent) continue;
       const hasChildren = rows.some(([, , parent]) => parent === name);
-      lines.push(`${'  '.repeat(depth)}${parent === null ? 'tab ' : ''}${name} "${pattern}"${hasChildren ? ':' : ''}`);
+      const queries = Object.entries(identity).map(([key, value]) => `${key}: string = ${JSON.stringify(value)} identity`);
+      const suffix = queries.length ? ' ?' + queries.join(' & ') : '';
+      lines.push(`${'  '.repeat(depth)}${parent === null ? 'tab ' : ''}${name} "${pattern}"${suffix}${hasChildren ? ':' : ''}`);
       under(name, depth + 1);
     }
   };
   under(null, 1);
   const expanded = form !== 'scalar';
   const initialize = {number:'0',string:'""'};
-  const {journey, trip, savedJourney} = schema;
+  const {journey, trip, savedJourney, follow = journey === 'scalar' ? 'go' : null} = schema;
   const oneAddress = rows.length === 1;
   const savedActions = savedJourney ? [
     ['saveRoot','savedRoot = nav'], ['saveA','savedA = nav'],
@@ -171,13 +179,13 @@ export function contract(rows, form, schema, scroll) {
     '  action bump:', '    count = count + 1', '  action idle:', '    count = count',
     ...(journey ? Object.entries(moves).flatMap(([name, [op, url]]) =>
       [`  action ${name}:`, `    nav = ${op}(nav, "${url}")`]) : []),
-    ...(journey === 'scalar' ? ['  action set17:', '    count = 17', '  action set42:', '    count = 42',
-      '  action follow(url: string):', '    nav = go(nav, url)'] : []),
+    ...(journey === 'scalar' ? ['  action set17:', '    count = 17', '  action set42:', '    count = 42'] : []),
+    ...(follow ? ['  action follow(url: string):', `    nav = ${follow}(nav, url)`] : []),
     ...(trip ? [...tripMoves].flatMap(([event, name]) => {
       const [op, arg] = JSON.parse(event);
       return [`  action ${name}:`, `    nav = ${op}(nav${arg === undefined ? '' : ', ' + JSON.stringify(arg)})`];
     }) : []),
-    '  view:', (actions.length || oneAddress) ? '    main:' : journey === 'scalar' ? '    column navigationKey=`${top(nav).id}` navigate=follow:' : '    main navigationKey=`${top(nav).id}`:',
+    '  view:', (actions.length || oneAddress) ? '    main:' : follow ? '    column navigationKey=`${top(nav).id}` navigate=follow:' : '    main navigationKey=`${top(nav).id}`:',
     ...(trip ? [
       `      text ${trip === 'wrong-tab' ? '"other"' : 'nav.tab'} testId="trip-selected"`,
       '      for visit in stack(nav) key=visit.id:',
@@ -285,7 +293,15 @@ function splitScript(out, html, launch) {
       if (!modules.has(path)) modules.set(path, load(path));
       return modules.get(path);
     }
-    return new vm.Script(launch, {importModuleDynamically}).runInContext(context);
+    new vm.Script(launch, {importModuleDynamically}).runInContext(context);
+    // The launch script starts the page without a promise. Its modules end when no import adds one.
+    return (async () => {
+      for (let loaded = 0; loaded < modules.size;) {
+        loaded = modules.size;
+        await Promise.all(modules.values());
+        await new Promise(setImmediate);
+      }
+    })();
   }});
 }
 
@@ -305,8 +321,10 @@ export function site(out, prepareScript, variant = '') {
       if (!scripts.has(row.document)) {
         const html = inlineDevelopment(out, readFileSync(join(out, row.document), 'utf8'));
         const blocks = [...html.matchAll(/<script(?: data-exact-(?:inspector|route-requests))?>([\s\S]*?)<\/script>/g)].map(match => match[1]);
-        const activation = blocks.pop();
+        let activation = blocks.pop();
         if (!activation) throw Error('no activation in ' + row.document);
+        // Start the session before installing the first-event listeners that wake would abort.
+        if (activation.includes('function _boot(')) activation = once(activation, 'function wake(){', 'return wake();$&');
         if (html.includes('<script type="importmap">')) {
           if (prepareScript) throw Error('Expected inline script for ' + variant);
           scripts.set(row.document, {split: splitScript(out, html, activation)});
@@ -332,15 +350,14 @@ export function site(out, prepareScript, variant = '') {
 
 export class Pane extends RouteNode {
   get isConnected() { return true; }
-  appendChild(child) {
-    this.insertBefore(child, null);
-    return child;
+  matches(selector) {
+    if (selector === '[data-route-pane]') return this.getAttribute('data-route-pane') !== null;
+    return super.matches(selector);
   }
   removeEventListener(type, listener) {
     if (this['on' + type] === listener) delete this['on' + type];
   }
   closest() { for (let n = this; n; n = n.parentElement) if (n.inert || n.getAttribute('inert') !== null || n.getAttribute('hidden') !== null) return n; return null; }
-  getClientRects() { return this.closest() ? [] : [{}]; }
 }
 
 // ---- The emitted session over an in-memory session history.
@@ -521,22 +538,22 @@ function emitted(site, seed, mutate, walk = false, trip = false, authored = fals
     queued = []; timers = []; active = lastReceipt = settled = null; blockReceipt = failReplace = false; focusCount = [];
     forgotten = []; turns = 0; publications = 0; entryWrites = [];
     if (walk) windowListeners.pageshow = [() => { if (submission) click(submission); submission = undefined; }];
-    const document = { head: { insertAdjacentHTML() {} }, createElement(tag) {
+    const document = { head: { insertAdjacentHTML() {} }, addEventListener() {}, createElement(tag) {
       const pane = new Pane(tag, this), focus = pane.focus;
       pane.focus = (...args) => { focusCount.push(location.pathname); focus.apply(pane, args); };
       return pane;
-    }, activeElement: null };
+    }, activeElement: null, scrollingElement: { scrollLeft: 0, scrollTop: 0 } };
     root = document.body = new Pane('body', document);
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
-      document, location, history, navigation, console, crypto, URL, URLSearchParams, AbortController, DOMException, structuredClone, performance, setTimeout: f => timers.push(f), clearTimeout() {},
+      document, navigator: { onLine: true }, location, history, navigation, console, crypto, URL, URLSearchParams, AbortController, DOMException, structuredClone, performance, queueMicrotask, setTimeout: f => timers.push(f), clearTimeout() {},
       Element: RouteNode, CSS: routeCSS, matchMedia: routeMedia,
       requestAnimationFrame() {}, scrollTo() {}, getComputedStyle: () => ({ visibility: 'visible' }), scrollX: 0, scrollY: 0,
       MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
       addEventListener(name, f) { (windowListeners[name] ??= []).push(f); },
       fetch: () => new Promise(() => {}),
     });
-    context.self = context;
+    context.self = context.window = context;
     readState = recordReader.runInContext(context);
     if (walk) walkContext = Object.assign(context, {
       countTurn: () => { turns++; }, countPublication: () => { publications++; },
@@ -1026,7 +1043,8 @@ async function startupCounts(work, failures) {
     await page.event(['cold','/']);
     for (let i = 1; i < size; i++) await page.event(['link','/']);
     const boot = await page.historyWork(['traverse',-size / 2,'new']);
-    assert.deepEqual([boot.scans,boot.reads], [0,1], 'one canonical address needs no release counter scan');
+    // The early press log and the session each read the current entry.
+    assert.deepEqual([boot.scans,boot.reads,boot.distinct], [0,2,1], 'one canonical address needs no release counter scan');
     for (const event of [['traverse',-1],['traverse',1]]) await page.event(event);
     assert.deepEqual(page.see().records.map(row => row.router.tabs[0][1]), Array.from({length:size}, () => [[0,'/']]));
     return {size, ...boot};
@@ -1038,7 +1056,7 @@ async function startupCounts(work, failures) {
       await assert.rejects(() => oneAddressRelease(size, source => once(source, open,
         "if(start.scope)navigation.entries();"+open)), error =>
         error.code === 'ERR_ASSERTION' && error.message.startsWith('one canonical address needs no release counter scan') &&
-        JSON.stringify(error.actual) === '[1,1]');
+        JSON.stringify(error.actual) === '[1,2,1]');
       console.info('ROUTE_SEED one canonical address refuses a counter scan at ' + size);
     }
   } catch (error) { failures.push({name:'one canonical address/release',error:error.message}); }
@@ -1199,7 +1217,7 @@ async function compare(work) {
     const [, { routes, form = 'expanded' }, events] = comparable.find(([label]) => label.startsWith(name));
     const difference = await differs(work, routes, form, events, TODAY, false, undefined, source => {
       const compact = 'const next=state?.router?.next;if(state?.scope===routeScope&&next>nav.next)nav.next=next;';
-      const dynamic = 'if(state?.scope===routeScope&&state.router?.next>nav.next){nav.next=state.router.next;}';
+      const dynamic = 'if(state?.scope===routeScope&&state.router?.next>nav.next)nav.next=state.router.next;';
       return once(source, source.includes(compact) ? compact : dynamic, replacement);
     });
     const actual = difference?.emitted && JSON.parse(difference.emitted);

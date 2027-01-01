@@ -2,6 +2,7 @@
 //! Every relation is a range of one ordered set, tagged in the first word of its keys, so the
 //! set's code is linked once for all of them.
 use crate::*;
+use exact_sort::SmallSort;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -35,8 +36,15 @@ const COVERED: u64 = 4 << 56;
 /// (node, visit, 0): a top modal entry shows the node.
 const MODAL: u64 = 5 << 56;
 /// (order, visit, outlet): a selected tab's entry.
-#[cfg(exact_native)]
-const SELECTED: u64 = 6 << 56;
+const SELECTED: u64 = 9 << 56;
+/// A pane that was visible before applying the desktop projection.
+#[cfg(any(
+    debug_assertions,
+    target_os = "linux",
+    target_os = "windows",
+    all(target_os = "macos", not(exact_host_appkit))
+))]
+const PANE: u64 = 10 << 56;
 /// (order, visit, outlet): a placed entry.
 #[cfg(not(exact_native))]
 const BOUND: u64 = 6 << 56;
@@ -89,12 +97,12 @@ impl SmallU64Set {
             Self::Inline { buf, len } => {
                 let slice = &mut buf[..*len];
                 if slice.len() > 1 {
-                    slice.sort_unstable();
+                    slice.small_sort();
                 }
                 slice
             }
             Self::Heap(v) => {
-                v.sort_unstable();
+                v.small_sort();
                 v.dedup();
                 v.as_slice()
             }
@@ -155,7 +163,7 @@ impl CompactKeys {
                 Ok(_) => {}
                 Err(pos) if v.len() < SMALL_KEYS_MAX => v.insert(pos, key),
                 Err(_) => {
-                    let mut tree: BTreeSet<Key> = v.iter().copied().collect();
+                    let mut tree = exact_sort::small_set(v.iter().copied());
                     tree.insert(key);
                     *self = Self::Tree(tree);
                 }
@@ -239,6 +247,7 @@ fn same_index_fields(a: Entry, b: Entry) -> bool {
         && outlet(a) == outlet(b)
         && a.modal_group == b.modal_group
         && is_modal(a) == is_modal(b)
+        && a.pane_hidden() == b.pane_hidden()
 }
 
 /// An entry's order in its outlet: stack order, then visit.
@@ -258,10 +267,7 @@ fn is_modal(entry: Entry) -> bool {
 
 /// An entry's `(outlet, column)` partition, and whether it sits in a selected tab's stack (`LLP 1212.000` D2).
 fn outlet(entry: Entry) -> u64 {
-    #[cfg(exact_native)]
     let selected = entry.stack().is_some();
-    #[cfg(not(exact_native))]
-    let selected = false;
     // An undimmed sheet has its own stack top. It cannot displace a presenter
     // in any split column, and a later blocking group still covers both.
     if entry.presenter_live() {
@@ -272,10 +278,7 @@ fn outlet(entry: Entry) -> u64 {
 
 /// First word of a `MODAL_ENTRY` key for `entry`.
 fn modal_entry_word(entry: Entry) -> u64 {
-    #[cfg(exact_native)]
     let selected = u64::from(entry.stack().is_some()) << 55;
-    #[cfg(not(exact_native))]
-    let selected = 0u64;
     MODAL_ENTRY | selected | u64::from(entry.modal_group)
 }
 
@@ -334,15 +337,14 @@ impl EntryIndex {
             self.set(Key(modal_entry_word(entry), order, visit), present);
         }
         #[cfg(not(exact_native))]
-        {
-            // An unplaced visit follows the last placed visit, even across outlets.
+        if entry.stack().is_none() {
+            // With no selected stack an unplaced visit follows the last placed visit, even across outlets.
             affected.insert(self.previous_outlet((order, visit)));
             if entry.node == 0 {
                 return self.set(Key(UNBOUND | order, visit, 0), present);
             }
             self.set(Key(BOUND | order, visit, outlet(entry) >> 1), present);
         }
-        #[cfg(exact_native)]
         if entry.stack().is_some() {
             self.set(Key(SELECTED | order, visit, u64::from(entry.outlet)), present);
         }
@@ -354,7 +356,7 @@ impl EntryIndex {
     fn top(&self, outlet: u64) -> Option<u64> {
         let last = self.last(prefix(OUTLET | outlet, None)).map(|key| (key.1, key.2));
         #[cfg(not(exact_native))]
-        if last.is_some() || outlet >> 3 == 0 {
+        if outlet & 1 == 0 && (last.is_some() || outlet >> 3 == 0) {
             // The unplaced visits after the top and before the next placed visit join it.
             let from = |tag| last.map_or(Key(tag, 0, 0), |(o, v)| prefix(tag | o, Some(v)).end);
             let next = self.first(from(BOUND)..relation(BOUND).end);
@@ -371,19 +373,16 @@ impl EntryIndex {
     /// waits for its outlet, and the top `(modal_group, stack_order)` among active modal-group
     /// entries (`LLP 1212` D3).
     pub(crate) fn mode(&self) -> (bool, bool, Option<(u32, u64)>) {
-        #[cfg(exact_native)]
-        let (tabbed, pending) = {
-            let selected = self.last(relation(SELECTED));
-            selected.map_or((false, false), |key| (true, key.2 == 0))
-        };
-        #[cfg(not(exact_native))]
-        let (tabbed, pending) = (false, false);
-        let modal_range = if tabbed {
-            Key(MODAL_ENTRY | (1 << 55), 0, 0)..Key(MODAL_ENTRY + (1 << 56), 0, 0)
+        // The selected entries sort just after the modal ones, so one search serves an app without tabs.
+        let last = self.last(relation(MODAL_ENTRY).start..relation(SELECTED).end);
+        let selected = last.filter(|key| key.0 >= SELECTED);
+        let (tabbed, pending) = (selected.is_some(), selected.is_some_and(|key| key.2 == 0));
+        let modal = if tabbed {
+            self.last(Key(MODAL_ENTRY | (1 << 55), 0, 0)..relation(MODAL_ENTRY).end)
         } else {
-            relation(MODAL_ENTRY)
+            last
         };
-        let modal_top = self.last(modal_range).map(|key| (key.0 as u32, key.1));
+        let modal_top = modal.map(|key| (key.0 as u32, key.1));
         (tabbed, pending, modal_top)
     }
 
@@ -471,7 +470,8 @@ impl EntryIndex {
                 entries.get(&visit).filter(|(entry, _)| entry.node != 0).and_then(|&(entry, _)| {
                     let outlet = outlet(entry);
                     let order = u64::from(entry.stack_order());
-                    let covered_entry = if pending || (tabbed && outlet & 1 == 0) {
+                    let hidden = pending || entry.pane_hidden();
+                    let covered_entry = if hidden || (tabbed && outlet & 1 == 0) {
                         true
                     } else if let Some((top_group, top_order)) =
                         modal_top.filter(|(group, _)| entry.modal_group <= *group)
@@ -564,10 +564,8 @@ impl PartialEq for EntryIndex {
 mod desktop {
     use super::*;
 
-    /// A pane that was visible before applying the desktop projection.
-    const PANE: u64 = 9 << 56;
     /// (root order, parent, child index) restores the owner before the next delta.
-    const LAYER: u64 = 10 << 56;
+    const LAYER: u64 = 11 << 56;
 
     impl Snapshot {
         pub fn inactive_panes(&self) -> impl Iterator<Item = u32> + '_ {
@@ -631,7 +629,7 @@ mod desktop {
 #[cfg(debug_assertions)]
 impl EntryIndex {
     fn record_query(&self, tag: u64) {
-        if tag >= 9 << 56 {
+        if tag >= PANE {
             self.1.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }

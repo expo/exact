@@ -7,74 +7,6 @@ enum ScenePresentation: UInt32 {
   case fullscreen = 2
   case inspector = 4
 }
-enum SceneTable: UInt32 {
-  case dialog = 1
-  case dialogpart = 2
-  case invocation = 3
-  case paintorder = 4
-}
-enum SceneKind: UInt32 {
-  case box = 1
-  case text = 2
-  case button = 3
-  case field = 4
-}
-enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
-enum SceneNativeEvent: UInt32 {
-  case activate = 1
-  case close = 2
-  case requestclose = 3
-}
-
-struct ExactSceneHeader {
-  var session: UInt64 = 1
-  var revision: UInt64 = 1
-  var generation: UInt64 = 1
-  var whole: UInt32 = 0
-}
-struct ExactSceneAcknowledgement {
-  var session: UInt64 = 1
-  var revision: UInt64 = 1
-  var generation: UInt64 = 1
-}
-struct ExactSceneTarget {
-  var revision: UInt64
-  var node: UInt32
-  var generation: UInt32
-}
-struct NativeTarget { var target: ExactSceneTarget }
-struct ExactSceneNode {
-  var node: UInt32
-  var generation: UInt32
-  var kind: UInt32
-  var flags: UInt32
-  var width: Float
-  var height: Float
-}
-struct ExactSceneDialog {
-  var node: UInt32
-  var kind: UInt32
-  var commanded: UInt32
-  var closedby: UInt32
-  var has_detents: UInt32 = 0
-  var grabber: UInt32 = 0
-}
-struct ExactSceneDialogPart {
-  var node: UInt32
-  var owner: UInt32
-  var part: UInt32
-  var style: UInt32
-}
-struct ExactSceneInvocation {
-  var target: UInt32
-  var command: UInt32
-}
-struct ExactSceneNativeDecision {
-  var request: UInt64 = 0
-  var node: UInt32 = 0
-  var generation: UInt32 = 0
-  var allowed: UInt32 = 0
-}
 struct ExactSceneEntry {
   var visit: UInt64 = 0
   var node: UInt32 = 0
@@ -100,6 +32,10 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(
   _ raw: UnsafeMutableRawPointer?, _ visit: UInt64, _ count: UInt32
 ) -> Bool { true }
+func settleBarSelection(_: SessionView, _: Bool) {}
+func exact_session_traverse(
+  _: UnsafeMutableRawPointer?, _: ExactSceneAcknowledgement, _: UInt32, _: UInt64, _: UInt64
+) -> Bool { true }
 func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool { true }
 func exact_snapshot_side_text(
   _ raw: UnsafeRawPointer?, _ table: UInt32, _ id: UInt64, _ count: UnsafeMutablePointer<Int>?
@@ -117,14 +53,18 @@ func takeDialogCommands(
   _ session: UnsafeMutableRawPointer,
   _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   _ ctx: UnsafeMutableRawPointer?,
-  _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
+  _ recv:
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?
+    ) -> Void
 ) -> Bool { true }
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(
   _ session: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int
 ) {}
 
 @MainActor @inline(__always)
-func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {
+func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
   if let c = content as? SceneContent { view.sceneContentDidLayout(c) }
 }
 @MainActor @inline(__always)
@@ -143,7 +83,11 @@ final class Snapshot {
   var invocations: [UInt32: ExactSceneInvocation] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var names: [UInt32: String] = [:]
+  var paint: [UInt32: ExactScenePaint] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
+  var parents: [UInt32: Int64] = [:]
+  func displayNone(_: UInt32) -> Bool { false }
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func name(_ id: UInt32) -> String { names[id] ?? "Sheet" }
@@ -160,12 +104,15 @@ final class Snapshot {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
-    case .paintorder: return nil
+    case .paint: return paint[id] as? T
+    case .paintorder, .nativeviewdata, .authored, .cliprect: return nil
     }
   }
 }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
@@ -184,12 +131,13 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
 
   var events: [(UInt32, SceneNativeEvent)] = []
   func take() {}
-  func runPosted() {}
+  func runPosted(completion: ((Bool) -> Void)? = nil) {}
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) {}
   func worked(_ name: String, _ id: UInt32) {}
@@ -222,6 +170,9 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(
+    _ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController
+  ) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -265,7 +216,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let rootVC = ObservingRootVC()
     let host = SessionView(frame: window.bounds)
     host.session = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-    rootVC.view = host
+    let column = UIView(frame: window.bounds)
+    rootVC.view.addSubview(column)
+    column.addSubview(host)
     window.rootViewController = rootVC
     window.makeKeyAndVisible()
     self.window = window
@@ -335,6 +288,79 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     install([home], animate: false)
+
+    if shouldRun("route_banner") {
+      registerSheet(2)
+      s.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
+      s.paint[2] = ExactScenePaint(background_light: 255)
+      registerSheet(1)
+      d.refresh(replaced: [], animated: false)
+      func cover() async {
+        install([home, modalA], animate: false)
+        check(
+          await waitUntil {
+            guard let sheet = host.modals.navigation[150] else { return false }
+            return sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented
+          }, "route missing")
+      }
+      func uncover(_ presenter: UIViewController) async {
+        install([home], animate: false)
+        check(
+          await waitUntil { presenter.presentedViewController == nil },
+          "route stayed open")
+        await drain()
+      }
+      d.show(2, animated: false)
+      check(d.banners(over: nil) == [2] && d.exposesLiveText(2), "page lost its banner")
+      await cover()
+      check(!d.exposesLiveText(2), "page banner could speak under a route")
+      d.close(2)
+      d.show(2, animated: false)
+      check(d.banners(over: modalA.node) == [2], "route lost its banner")
+      check(d.banners(over: nil).isEmpty, "page listed the route’s banner")
+      check(d.hearsShortcuts(2), "route lost its banner shortcut")
+      check(d.exposesLiveText(2), "route lost its banner announcements")
+      install([home, modalA, modalB], animate: false)
+      check(
+        await waitUntil { host.modals.navigation[160]?.viewIfLoaded?.window != nil },
+        "covering route missing")
+      check(d.banners(over: modalA.node) == [2], "covering route removed the banner")
+      check(!d.hearsShortcuts(2), "covered route kept its banner shortcut")
+      check(!d.exposesLiveText(2), "covered route could announce a banner update")
+      d.close(2)
+      await uncover(rootVC)
+
+      // The session fills the trailing column. Its frame starts at zero in that column.
+      let column = host.superview!
+      column.frame = window.bounds.divided(atDistance: 40, from: .minXEdge).remainder
+      host.frame = column.bounds
+      s.parents[2] = 1
+      d.show(1, animated: false)
+      let dialog = d.controllers[1]!
+      check(await waitUntil { dialog.viewIfLoaded?.window != nil && d.settled }, "dialog missing")
+      d.show(2, animated: false)
+      check(d.banners(over: 1) == [2] && d.exposesLiveText(2), "dialog lost its banner")
+      func checkFrame() {
+        guard let banner = d.controllers[2]?.viewIfLoaded, let container = banner.superview else {
+          return check(false, "missing dialog banner")
+        }
+        let expected = column.convert(column.bounds, to: container)
+        check(banner.frame.equalTo(expected), "banner at \(banner.frame), expected \(expected)")
+      }
+      checkFrame()
+      column.frame.origin.x += 12
+      d.refresh(replaced: [], animated: false)
+      checkFrame()
+      await cover()
+      check(!d.exposesLiveText(2), "dialog banner could speak under a route")
+      await uncover(dialog)
+      check(d.exposesLiveText(2), "uncovered dialog banner stayed silent")
+      d.close(1)
+      check(await waitUntil { rootVC.presentedViewController == nil }, "dialog stayed open")
+      s.parents[2] = nil
+      column.frame = window.bounds
+      host.frame = column.bounds
+    }
 
     if shouldRun("modal_skips_retiring_dialog") {
       // Dialog 30 is settled with an extVC dismissing above it; close(30) defers in dismissEpochs
@@ -807,4 +833,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 @MainActor func layoutSearchPanes(_ host: SessionView) {}
 @MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
   frame
+}
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
 }

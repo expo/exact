@@ -4,31 +4,13 @@
 //! Recipes must also compile without warnings (LLP 1116 D3). The async lane
 //! verifies an `exact new` app with each starter pattern (LLP 1116.001 D3).
 
+use crate::folder::Folder;
+use crate::vocab::hosts;
+use contract_syntax::fmt::format_canonical;
 use std::path::{Path, PathBuf};
 
-/// One fenced block: its document, the line of its opening fence, its info
-/// string, its body, and the nearest `contract` block before it in the same
-/// section (the one a `ts` block's types come from).
-pub(crate) struct Block {
-    pub(crate) doc: PathBuf,
-    pub(crate) line: usize,
-    pub(crate) info: String,
-    pub(crate) body: String,
-    pub(crate) contract: Option<String>,
-    /// The nearest `forma` block before it in the same section: the app's
-    /// design (`app.forma`, LLP 1121 D2), which a `contract` block names.
-    pub(crate) design: Option<String>,
-    /// The `<!-- check: … -->` marker on the line before the fence, if any:
-    /// `app`, `route <name>` or `file`. Marked blocks are parts of one app
-    /// and are compiled assembled, not one by one.
-    pub(crate) check: Option<String>,
-}
-
-impl Block {
-    pub(crate) fn at(&self) -> String {
-        format!("{}:{}", self.doc.display(), self.line)
-    }
-}
+mod examples;
+use examples::{assemble, Block};
 
 fn site_page(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -38,15 +20,18 @@ fn site_page(file: &str) -> PathBuf {
 
 /// Guides with examples checked by the Contract test suite.
 pub(crate) fn documents() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference");
-    let mut docs: Vec<PathBuf> = ["docs", "docs/recipes"]
-        .iter()
-        .flat_map(|dir| std::fs::read_dir(root.join(dir)).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
-        .collect();
-    docs.push(site_page("testing.md"));
-    docs.push(site_page("platforms/ios.md"));
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference/docs");
+    let mut docs: Vec<PathBuf> = [
+        reference.join("recipes"),
+        reference,
+        site_page(""),
+        site_page("platforms"),
+    ]
+    .iter()
+    .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+    .map(|entry| entry.unwrap().path())
+    .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+    .collect();
     docs.sort();
     docs
 }
@@ -55,88 +40,23 @@ pub(crate) fn documents() -> Vec<PathBuf> {
 /// `README.md`'s, a recipe's and the start-here guides'.
 fn copied(doc: &Path) -> bool {
     doc == Path::new("README.md")
-        || doc.parent().is_some_and(|dir| dir.ends_with("recipes"))
+        || is_recipe(doc)
         || doc
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("start-here"))
 }
 
-/// The fenced blocks of every document, in order. A heading outside a fence
-/// ends a section, so a `ts` block never pairs with an earlier section's
-/// Contract. A `ts` block after a split app's marked blocks pairs with the
-/// app they assemble, not with the last fragment.
 pub(crate) fn blocks() -> Vec<Block> {
+    blocks_of(|_| true)
+}
+
+fn blocks_of(guide: impl Fn(&Path) -> bool) -> Vec<Block> {
     let mut out = Vec::new();
-    for doc in documents() {
-        let text = std::fs::read_to_string(&doc).unwrap();
+    for doc in documents().into_iter().filter(|doc| guide(doc)) {
         let shown = doc
             .strip_prefix(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .unwrap_or(&doc)
-            .to_path_buf();
-        let mut open: Option<(usize, String, String)> = None;
-        let mut contract: Option<String> = None;
-        let mut design: Option<String> = None;
-        let mut marker: Option<String> = None;
-        let mut pending: Option<String> = None;
-        let mut split: Vec<(String, String)> = Vec::new();
-        let mut after_split = false;
-        for (index, line) in text.lines().enumerate() {
-            match &mut open {
-                Some((start, info, body)) => {
-                    if line.trim() == "```" {
-                        let mut block = Block {
-                            doc: shown.clone(),
-                            line: *start,
-                            info: std::mem::take(info),
-                            body: std::mem::take(body),
-                            contract: contract.clone(),
-                            design: design.clone(),
-                            check: pending.take(),
-                        };
-                        if block.info == "ts" && after_split {
-                            let parts: Vec<(&str, &str)> = split
-                                .iter()
-                                .map(|(c, b)| (c.as_str(), b.as_str()))
-                                .collect();
-                            block.contract = Some(assemble(&parts).0);
-                        }
-                        if block.info == "forma" {
-                            design = Some(block.body.clone());
-                        }
-                        if block.info == "contract" {
-                            contract = Some(block.body.clone());
-                            after_split = block.check.is_some();
-                            if let Some(check) = &block.check {
-                                split.push((check.clone(), block.body.clone()));
-                            }
-                        }
-                        out.push(block);
-                        open = None;
-                    } else {
-                        body.push_str(line);
-                        body.push('\n');
-                    }
-                }
-                None => {
-                    if let Some(info) = line.strip_prefix("```") {
-                        pending = marker.take();
-                        open = Some((index + 1, info.trim().to_string(), String::new()));
-                    } else {
-                        marker = line
-                            .trim()
-                            .strip_prefix("<!-- check:")
-                            .and_then(|rest| rest.strip_suffix("-->"))
-                            .map(|m| m.trim().to_string());
-                        if line.starts_with('#') {
-                            contract = None;
-                            design = None;
-                            after_split = false;
-                        }
-                    }
-                }
-            }
-        }
-        assert!(open.is_none(), "{}: unclosed fence", shown.display());
+            .unwrap_or(&doc);
+        out.extend(examples::read(&doc, shown));
     }
     out
 }
@@ -180,6 +100,40 @@ fn testing_guide_covers_hostless_steps_and_each_example_parses() {
 }
 
 #[test]
+fn grammar_reference_shows_every_authored_test_step() {
+    let examples = examples::authored_tests();
+    let mut shown = std::collections::BTreeSet::new();
+    for source in std::iter::once(examples.opening)
+        .chain(examples.hostless)
+        .chain(examples.unsupported)
+    {
+        let tests = contract::tests(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        shown.extend(tests.iter().flat_map(|t| &t.steps).map(|step| step.kind()));
+    }
+    for kind in contract_syntax::Step::KINDS {
+        assert!(shown.contains(kind), "missing {kind} in Authored tests");
+    }
+
+    for example in examples.properties {
+        let sources = if example.ends_with(':') {
+            vec![format!("{example}\n  expect state count == 1\n")]
+        } else if example.starts_with("never ") {
+            vec![format!("{example}\n")]
+        } else {
+            ["always", "after \"add\""]
+                .map(|kind| format!("{kind} \"example\"\n  {example}\n"))
+                .into()
+        };
+        assert!(
+            sources
+                .iter()
+                .any(|s| contract::properties(s).is_ok_and(|p| p.len() == 1)),
+            "`{example}` is no property form"
+        );
+    }
+}
+
+#[test]
 fn number_field_guides_explain_when_to_supply_stepper_buttons() {
     use crate::exact_runner::from_plan_viewport;
     use crate::vocab::{stdout, vocab};
@@ -191,6 +145,7 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         "stepper",
         "number-field",
         "grouped-form",
+        "native-stepper",
     ]));
     let entries: serde_json::Value = serde_json::from_str(&output).unwrap();
     let stepper = &entries[0]["concept"];
@@ -210,6 +165,15 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         answer.contains("spin buttons") && answer.contains("appearance=\"textfield\""),
         "{answer}"
     );
+
+    let native = entries[3]["concept"]["contract"][0].as_str().unwrap();
+    let native = contract::compile(native).unwrap();
+    let mut app = from_plan_viewport(native, 1, DEFAULT_VIEWPORT).unwrap();
+    app.open("/").unwrap();
+    app.dispatch_test_id_event("perDay", EventKind::Input, Some(Value::Number(15.)))
+        .unwrap();
+    let state = app.style_snapshot().unwrap();
+    assert_eq!(state.slot("perDay"), Some(&Value::Number(15.)));
 
     let plan = contract::compile(stepper["contract"][0].as_str().unwrap()).unwrap();
     let mut app = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
@@ -232,11 +196,10 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
     use exact_engine_api::{Engine, DEFAULT_VIEWPORT};
     use exact_plan::{EventKind, Value};
 
-    let examples = blocks();
     let boot = |recipe: &str| {
-        let example = examples
-            .iter()
-            .find(|b| b.doc.ends_with(recipe) && b.info == "contract")
+        let example = blocks_of(|doc| doc.ends_with(recipe))
+            .into_iter()
+            .find(Block::is_app)
             .unwrap_or_else(|| panic!("missing example in {recipe}"));
         let plan = contract::compile(&example.body).unwrap();
         let mut engine = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
@@ -274,17 +237,43 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
     assert!(guests.take_host_commands().is_empty());
     send(&mut guests, "done", EventKind::Press, None);
     assert_eq!(guests.take_host_commands(), [HostCommand::Blur]);
+
+    let concepts = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vocab/concepts.md");
+    let mut searches = 0;
+    for example in examples::read(&concepts, &concepts) {
+        if !example.body.contains("submit=ask") {
+            continue;
+        }
+        searches += 1;
+        let plan = contract::compile(&example.body).unwrap();
+        let mut app = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
+        app.open("/").unwrap();
+        send(&mut app, "search", EventKind::Input, Some("sea"));
+        send(&mut app, "search", EventKind::Submit, None);
+        assert_eq!(app.take_host_commands(), [HostCommand::Blur]);
+        let state = app.style_snapshot().unwrap();
+        assert_eq!(state.slot("asked"), Some(&Value::str("sea")));
+        if example.body.contains("submit=post") {
+            send(&mut app, "message", EventKind::Input, Some("Hello"));
+            send(&mut app, "message", EventKind::Submit, None);
+            assert!(app.take_host_commands().is_empty());
+            let state = app.style_snapshot().unwrap();
+            assert_eq!(state.slot("sent"), Some(&Value::str("Hello")));
+            assert_eq!(state.slot("draft"), Some(&Value::str("")));
+        }
+    }
+    assert_eq!(searches, 2);
 }
 
 fn compile_module_example(doc: &str, package: &str, files: &[&str]) -> exact_plan::Plan {
-    let app = super::diagnostics::App::new(package);
+    let app = super::diagnostics::App::new();
     let manifest = serde_json::json!({
         "app": {"name": package, "id": format!("org.example.{package}")},
         "packages": [format!("local/{package}")],
     });
     app.write("app.json", &manifest.to_string());
     // A guide can show several apps. Read each app.contract after its own module.
-    let mut examples = blocks().into_iter().filter(|b| b.doc.ends_with(doc));
+    let mut examples = blocks_of(|guide| guide.ends_with(doc)).into_iter();
     for &file in files {
         let block = examples
             .by_ref()
@@ -397,7 +386,7 @@ fn hosted_page_recipe_rejects_late_failures_after_returning_to_the_same_url() {
         "hosted-page",
         &[
             "contract modules/hosted-page/module.contract",
-            "contract app.contract",
+            "fragment app.contract",
         ],
     );
     let mut app =
@@ -439,7 +428,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
     let guide = entries[2]["recipe"]["text"].as_str().unwrap();
     for help in [note, guide] {
         for term in [
-            "The web and macOS deliver `intersect`",
+            "The web, macOS, Linux and standalone iOS apps deliver `intersect`",
             "iOS",
             "`reachend=`",
             "`list virtualized=true`",
@@ -460,20 +449,16 @@ fn intersect_help_and_paging_guide_match_native_admission() {
             .unwrap();
         assert_eq!(
             admission.missing.get("handlers.event.intersect"),
-            (host != AdmissionHost::AppKit).then_some(&1),
+            (!matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit)).then_some(&1),
             "{name}"
         );
     }
 }
 
 fn paging_columns() -> String {
-    blocks()
+    blocks_of(|doc| doc.ends_with("recipes/responsive-columns.md"))
         .into_iter()
-        .find(|block| {
-            block.doc.ends_with("recipes/responsive-columns.md")
-                && block.info == "contract"
-                && block.body.starts_with("component Feed\n")
-        })
+        .find(|block| block.is_app() && block.body.starts_with("component Feed:\n"))
         .expect("paging columns example")
         .body
 }
@@ -555,9 +540,9 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
             ]))
         }
     }
-    let source = blocks()
+    let source = blocks_of(|doc| doc.ends_with("recipes/long-lists.md"))
         .into_iter()
-        .find(|b| b.doc.ends_with("recipes/long-lists.md") && b.info == "contract")
+        .find(Block::is_app)
         .expect("long list example")
         .body;
     let mut runner = Runner::boot(
@@ -583,82 +568,169 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
     assert_eq!(runner.data().0, [0, 1, 1, 2]);
 }
 
+fn is_recipe(doc: &Path) -> bool {
+    doc.parent().is_some_and(|dir| dir.ends_with("recipes"))
+}
+
+fn web_only(block: &Block) -> bool {
+    block.targets == ["web"]
+}
+
+/// The plan of an example, or none for an app with a collection.
+fn compile_example(
+    block: &Block,
+    path: &Path,
+    warnings: &mut Vec<contract::CompileError>,
+) -> Result<Option<exact_plan::Plan>, Vec<contract::CompileError>> {
+    let mut publish = || {
+        contract::compile_path_mapped_with_omissions_and_warnings(path, false, warnings)
+            .map(|(plan, _)| Some(plan))
+    };
+    if web_only(block) {
+        return publish();
+    }
+    // A package's calls link only in the plan of a host that answers them.
+    if let ([host], true) = (&block.targets[..], is_recipe(&block.doc)) {
+        let compiled = contract::compile_path_ported_for_target(path, host)?;
+        return Ok(match compiled {
+            contract::PortCompiled::Ordinary(plan, _) => Some(plan),
+            _ => None,
+        });
+    }
+    contract::compile_path_all(path, false)
+        .map(|(plan, _)| Some(plan))
+        .or_else(|all| {
+            if is_recipe(&block.doc) {
+                // Some sources, such as a WebSocket, need a named host.
+                if !block.targets.iter().any(|t| t == "web") {
+                    return Err(all);
+                }
+                for host in block.targets.iter().filter(|t| *t != "web") {
+                    contract::compile_path_ported_for_target(path, host)?;
+                }
+                return publish();
+            }
+            // Only a recipe names its targets. Another guide can show an app for
+            // the web, or one that keeps a collection.
+            if block.body.lines().any(|l| l.starts_with("collection ")) {
+                return contract::compile_path_ported(path).map(|_| None);
+            }
+            publish().map_err(|_| all)
+        })
+}
+
+/// Copy what an example names and its guide does not show: a font, and the
+/// modules that `exact module install` adds. Returns the packages.
+fn copy_named_files(dir: &Path, app: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut packages = Vec::new();
+    for line in app.lines() {
+        let Some((start, name)) = line
+            .strip_suffix('"')
+            .and_then(|line| line.rsplit_once('"'))
+        else {
+            continue;
+        };
+        if start.starts_with("font ") {
+            let font = std::fs::read(root.join("web/tests/fixtures/InterVariable.ttf")).unwrap();
+            examples::write(dir, name, font);
+        } else if let Some(module) = name.strip_prefix("local/") {
+            let install = root.join("modules/schema/src/local/install").join(module);
+            if let Ok(declaration) = std::fs::read(install.join("module.contract")) {
+                let file = format!("modules/{module}/module.contract");
+                examples::write(dir, &file, declaration);
+                packages.push(name.to_owned());
+            }
+        }
+    }
+    packages
+}
+
+// The CLI test also runs the web publisher and the native presenters.
+fn check_recipe_plan(block: &Block, plan: &exact_plan::Plan, failures: &mut Vec<String>) {
+    if is_recipe(&block.doc) {
+        for host in block
+            .targets
+            .iter()
+            .filter(|h| matches!(h.as_str(), "ios" | "macos" | "android"))
+        {
+            let (links, target) = contract::target_links(host, plan);
+            let missing = links.admit_on(target, plan, |_, _| {}).unwrap().missing;
+            if !missing.is_empty() {
+                failures.push(format!("{} on {host}: {missing:?}", block.at()));
+            }
+        }
+    }
+}
+
 #[test]
 fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
-    let dir = std::env::temp_dir().join(format!("exact-docs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("app.contract");
+    let root = Folder::new();
     let (mut compiled, mut parsed) = (0, 0);
     let mut failures = Vec::new();
     let mut termination = std::collections::BTreeMap::new();
     let all_blocks = blocks();
-    for block in &all_blocks {
-        // Materialize named companion data files (e.g. ```json cities.json) beside
-        // `app.contract` so `data ... from "./cities.json"` recipe examples compile
-        // against their exact documented fixtures.
-        if let Some(file_name) = block
-            .info
-            .strip_prefix("json ")
-            .or_else(|| block.info.strip_prefix("md "))
-            .or_else(|| block.info.strip_prefix("txt "))
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && !name.contains(".."))
-        {
-            let file = dir.join(file_name);
-            if let Some(parent) = file.parent() {
-                std::fs::create_dir_all(parent).unwrap();
-            }
-            std::fs::write(&file, &block.body).unwrap();
+    let mut section = None;
+    let mut dir = PathBuf::new();
+    for (index, block) in all_blocks.iter().enumerate() {
+        // Two sections can show different files of one name.
+        if section.replace((&block.doc, block.section)) != Some((&block.doc, block.section)) {
+            dir = root.join(index.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let files = all_blocks[index..]
+                .iter()
+                .take_while(|b| b.doc == block.doc && b.section == block.section);
+            examples::write_data(&dir, files);
         }
-    }
-    for block in all_blocks {
+        let path = dir.join("app.contract");
         // A diagnostic's line is the block's, so the document line is the
         // fence's plus it.
         let at = |line: u32| format!("{}:{}", block.doc.display(), block.line + line as usize);
-        match block.info.as_str() {
-            "contract" if block.check.is_some() => {}
-            "contract" => {
+        match block.language() {
+            "contract" if block.is_app() && block.check.is_none() => {
                 compiled += 1;
-                // A declared sound the example names is a short WAV here
-                // (LLP 1096 D1: the compiler reads it).
-                for line in block.body.lines() {
-                    if let Some(src) = line
-                        .strip_prefix("sound \"")
-                        .and_then(|r| r.strip_suffix('"'))
-                    {
-                        let file = dir.join(src);
-                        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                        std::fs::write(&file, wav()).unwrap();
-                    }
+                block.write_assets(&dir, &block.body);
+                let mut packages = block.write_modules(&dir, &all_blocks, &block.body);
+                packages.extend(copy_named_files(&dir, &block.body));
+                // A manifest belongs to the example beside it.
+                let beside = [Some(index + 1), index.checked_sub(1)];
+                let manifest = beside
+                    .into_iter()
+                    .filter_map(|i| all_blocks.get(i?))
+                    .find(|b| {
+                        (&b.doc, b.section) == (&block.doc, block.section)
+                            && b.info == "json app.json"
+                    });
+                if let Some(manifest) = manifest {
+                    examples::write(&dir, "app.json", &manifest.body);
+                } else if !packages.is_empty() {
+                    let manifest = serde_json::json!({
+                        "app": {"id": "org.example.recipe", "name": "Recipe"},
+                        "packages": packages,
+                    });
+                    examples::write(&dir, "app.json", manifest.to_string());
                 }
-                // A design shown before it in its section is the app's.
-                let forma = dir.join("app.forma");
-                match &block.design {
-                    Some(design) => {
-                        std::fs::write(&forma, design).unwrap();
-                        // An icon's SVG the design names is a one-colour
-                        // triangle here (the compiler reads it).
-                        for src in design.split("svg \"").skip(1) {
-                            let file = dir.join("assets").join(src.split('"').next().unwrap());
-                            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                            std::fs::write(&file, ICON_SVG).unwrap();
+                examples::write(&dir, "app.contract", &block.body);
+                let mut warnings = Vec::new();
+                let compiled = compile_example(block, &path, &mut warnings);
+                match compiled {
+                    Ok(Some(plan)) => check_recipe_plan(block, &plan, &mut failures),
+                    Ok(None) => {}
+                    Err(all) => {
+                        for e in all {
+                            failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
                         }
-                    }
-                    None => {
-                        let _ = std::fs::remove_file(&forma);
-                    }
-                }
-                if let Err(all) = contract::compile_path_source_all(&path, &block.body, false) {
-                    for e in all {
-                        failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
                     }
                 }
                 // `verify` counts a warning as a problem, so an example a
                 // builder copies as written must draw none; information it
                 // only says. The reference guides show some warnings on purpose.
                 if copied(&block.doc) {
-                    std::fs::write(&path, &block.body).unwrap();
-                    let warnings = contract::compile_path_all_warned(&path, false).1;
+                    if !web_only(block) {
+                        if let (Ok(_), all) = contract::compile_path_all_warned(&path, false) {
+                            warnings = all;
+                        }
+                    }
                     for e in warnings.iter().filter(|w| !contract::information(w)) {
                         if e.id == "lower-termination-bound" {
                             let guide = block
@@ -672,6 +744,9 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                             failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
                         }
                     }
+                }
+                if manifest.is_some() || !packages.is_empty() {
+                    std::fs::remove_file(dir.join("app.json")).unwrap();
                 }
             }
             "forma" => {
@@ -691,25 +766,6 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             _ => {}
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(
-        termination,
-        [
-            ("dates-and-days.md", 4),
-            ("edit-sheet.md", 2),
-            ("editable-rows.md", 3),
-            ("keyboard-and-focus.md", 1),
-            ("list-rows.md", 2),
-            ("motion.md", 1),
-            ("random-and-shuffle.md", 1),
-            ("responsive-columns.md", 4),
-            ("tools.md", 2),
-        ]
-        .into_iter()
-        .map(|(name, count)| (name.to_owned(), count))
-        .collect(),
-        "list-step warnings in the complete guide examples",
-    );
     assert!(compiled > 0 && parsed > 0, "no examples found");
     assert!(
         failures.is_empty(),
@@ -717,41 +773,38 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
         failures.len(),
         failures.join("\n")
     );
+    assert_eq!(
+        termination,
+        [
+            ("dates-and-days.md", 4),
+            ("edit-sheet.md", 2),
+            ("editable-rows.md", 3),
+            ("keyboard-and-focus.md", 1),
+            ("list-rows.md", 4),
+            ("motion.md", 1),
+            ("random-and-shuffle.md", 1),
+            ("responsive-columns.md", 4),
+            ("tools.md", 1),
+        ]
+        .into_iter()
+        .map(|(name, count)| (name.to_owned(), count))
+        .collect(),
+        "list-step warnings in the complete guide examples",
+    );
 }
 
 /// Blocks marked `<!-- check: app -->`, `<!-- check: route <name> -->` and
 /// `<!-- check: file -->` are one app split across a guide (LLP 1115 D7;
 /// docs/recipes/navigation-stack.md): the `app` blocks in order, each `route` block in
-/// place of the placeholder under `if e.name == "<name>"`, and each `file`
+/// place of the placeholder under `if e.name == "<name>":`, and each `file`
 /// block appended. The assembled app compiles with no diagnostics.
 #[test]
 fn every_split_app_in_the_guides_compiles_assembled() {
-    let dir = std::env::temp_dir().join(format!("exact-docs-app-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let mut docs: Vec<(PathBuf, Vec<Block>)> = Vec::new();
-    let all_blocks = blocks();
-    for block in &all_blocks {
-        // Materialize named companion data files (e.g. ```json cities.json) beside
-        // `app.contract` so `data ... from "./cities.json"` recipe examples compile
-        // against their exact documented fixtures.
-        if let Some(file_name) = block
-            .info
-            .strip_prefix("json ")
-            .or_else(|| block.info.strip_prefix("md "))
-            .or_else(|| block.info.strip_prefix("txt "))
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && !name.contains(".."))
-        {
-            let file = dir.join(file_name);
-            if let Some(parent) = file.parent() {
-                std::fs::create_dir_all(parent).unwrap();
-            }
-            std::fs::write(&file, &block.body).unwrap();
-        }
-    }
-    for block in all_blocks {
-        if block.info != "contract" || block.check.is_none() {
+    for block in blocks() {
+        if !block.is_app() || block.check.is_none() {
             continue;
         }
         match docs.last_mut() {
@@ -773,28 +826,87 @@ fn every_split_app_in_the_guides_compiles_assembled() {
         for (i, why) in wrong {
             failures.push(format!("{}: {why}", list[i].at()));
         }
-        if let Err(all) = contract::compile_path_source_all(&path, &app, false) {
-            let lines: Vec<&str> = app.lines().collect();
-            for e in all {
-                let at = lines
-                    .get(e.span.line.saturating_sub(1) as usize)
-                    .copied()
-                    .unwrap_or("");
-                failures.push(format!(
-                    "{} (assembled line {}: `{}`): [{}] {}",
-                    doc.display(),
-                    e.span.line,
-                    at.trim(),
-                    e.id,
-                    e.message
-                ));
+        list[0].write_assets(&dir, &app);
+        match contract::compile_path_source_all(&path, &app, false) {
+            Ok((plan, _)) => check_recipe_plan(&list[0], &plan, &mut failures),
+            Err(all) => {
+                let lines: Vec<&str> = app.lines().collect();
+                for e in all {
+                    let at = lines
+                        .get(e.span.line.saturating_sub(1) as usize)
+                        .copied()
+                        .unwrap_or("");
+                    failures.push(format!(
+                        "{} (assembled line {}: `{}`): [{}] {}",
+                        doc.display(),
+                        e.span.line,
+                        at.trim(),
+                        e.id,
+                        e.message
+                    ));
+                }
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(
         failures.is_empty(),
         "{} failures in assembled guide apps:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+fn recipe_sources() -> Vec<(String, String)> {
+    let mut sources = Vec::new();
+    let mut split: Vec<(PathBuf, Vec<Block>)> = Vec::new();
+    for block in blocks_of(is_recipe) {
+        let slate = block.is_app() || block.language() == "contract-test";
+        if !slate {
+            continue;
+        }
+        if block.check.is_none() {
+            sources.push((block.at(), block.body));
+            continue;
+        }
+        match split.last_mut() {
+            Some((doc, parts)) if *doc == block.doc => parts.push(block),
+            _ => split.push((block.doc.clone(), vec![block])),
+        }
+    }
+    for (doc, list) in split {
+        let parts: Vec<(&str, &str)> = list
+            .iter()
+            .map(|b| (b.check.as_deref().unwrap_or(""), b.body.as_str()))
+            .collect();
+        sources.push((format!("{} (assembled)", doc.display()), assemble(&parts).0));
+    }
+    sources
+}
+
+#[test]
+fn every_recipe_example_is_canonical_slate() {
+    let sources = recipe_sources();
+    assert!(!sources.is_empty(), "no recipe examples found");
+    let failures: Vec<String> = sources
+        .iter()
+        .filter_map(|(at, source)| match format_canonical(source) {
+            Ok(canonical) if canonical == *source => None,
+            Ok(canonical) => {
+                let line = source
+                    .lines()
+                    .zip(canonical.lines())
+                    .find(|(written, wanted)| written != wanted)
+                    .map_or(String::new(), |(written, wanted)| {
+                        format!("`{}` should be `{}`", written.trim(), wanted.trim())
+                    });
+                Some(format!("{at}: {line}"))
+            }
+            Err(e) => Some(format!("{at}: [{}] {}", e.id, e.message)),
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} recipe examples are not canonical Slate; write them as `contract fmt --canonical` does:\n{}",
         failures.len(),
         failures.join("\n")
     );
@@ -857,106 +969,10 @@ fn every_pattern_compiles_with_expected_diagnostics() {
     );
 }
 
-/// The app a guide's marked blocks make, in order: the `app` blocks, each
-/// `route <name>` block in place of its placeholder, each `file` block
-/// appended; and what is wrong with a part, by its index.
-pub(crate) fn assemble(parts: &[(&str, &str)]) -> (String, Vec<(usize, String)>) {
-    let mut wrong = Vec::new();
-    let mut app = String::new();
-    for (_, body) in parts.iter().filter(|(check, _)| *check == "app") {
-        app.push_str(body);
-    }
-    let mut filled = std::collections::HashSet::new();
-    for (i, (check, body)) in parts.iter().enumerate() {
-        let known = *check == "app"
-            || *check == "file"
-            || check
-                .strip_prefix("route ")
-                .is_some_and(|n| !n.trim().is_empty());
-        if !known {
-            wrong.push((
-                i,
-                format!("unknown check marker `{check}` (use `app`, `file` or `route <name>`)"),
-            ));
-            continue;
-        }
-        if let Some(name) = check.strip_prefix("route ") {
-            let name = name.trim();
-            if !filled.insert(name.to_string()) {
-                wrong.push((i, format!("route `{name}` is filled twice")));
-                continue;
-            }
-            match fill_route(&app, name, body) {
-                Some(filled) => app = filled,
-                None => wrong.push((
-                    i,
-                    format!("no `if e.name == \"{name}\"` placeholder in the app blocks"),
-                )),
-            }
-        }
-    }
-    for (_, body) in parts.iter().filter(|(check, _)| *check == "file") {
-        app.push('\n');
-        app.push_str(body);
-    }
-    (app, wrong)
-}
-
-/// The app with the route's block in place of the lines under
-/// `if e.name == "<name>"` (the placeholder screen and its comment).
-fn fill_route(app: &str, name: &str, route: &str) -> Option<String> {
-    let lines: Vec<&str> = app.lines().collect();
-    let head = format!("if e.name == \"{name}\"");
-    let at = lines.iter().position(|l| l.trim() == head)?;
-    let depth = lines[at].len() - lines[at].trim_start().len();
-    let mut end = at + 1;
-    while end < lines.len() {
-        let l = lines[end];
-        if !l.trim().is_empty() && l.len() - l.trim_start().len() <= depth {
-            break;
-        }
-        end += 1;
-    }
-    let pad = " ".repeat(depth + 2);
-    let mut out: Vec<String> = lines[..=at].iter().map(|l| l.to_string()).collect();
-    for l in route.lines() {
-        out.push(if l.trim().is_empty() {
-            String::new()
-        } else {
-            format!("{pad}{l}")
-        });
-    }
-    out.extend(lines[end..].iter().map(|l| l.to_string()));
-    let mut s = out.join("\n");
-    s.push('\n');
-    Some(s)
-}
-
-/// A one-colour icon: one filled path under its viewBox.
-const ICON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>"#;
-
-/// A 10 ms, 48 kHz, 16-bit mono WAV of silence.
-fn wav() -> Vec<u8> {
-    let data = 480u32 * 2;
-    let mut b = b"RIFF".to_vec();
-    b.extend_from_slice(&(36 + data).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&[1, 0, 1, 0]);
-    b.extend_from_slice(&48_000u32.to_le_bytes());
-    b.extend_from_slice(&96_000u32.to_le_bytes());
-    b.extend_from_slice(&[2, 0, 16, 0]);
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data.to_le_bytes());
-    b.resize(b.len() + data as usize, 0);
-    b
-}
-
 #[test]
 fn readout_examples_pass_native_admission_without_width_warnings() {
-    let examples = blocks();
-    let dir = std::env::temp_dir().join(format!("exact-readouts-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let examples = blocks_of(is_recipe);
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let results = [
         "numeric-readout.md",
@@ -966,12 +982,11 @@ fn readout_examples_pass_native_admission_without_width_warnings() {
     .map(|recipe| {
         let block = examples
             .iter()
-            .find(|b| b.doc.ends_with(recipe) && b.info == "contract")
+            .find(|b| b.doc.ends_with(recipe) && b.is_app())
             .expect(recipe);
         std::fs::write(&path, &block.body).unwrap();
         (recipe, contract::compile_path_all_warned(&path, false))
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     for (recipe, (result, warnings)) in results {
         let (plan, _) = result.unwrap();
         assert!(warnings.is_empty(), "{recipe}: {warnings:?}");
@@ -981,4 +996,253 @@ fn readout_examples_pass_native_admission_without_width_warnings() {
             assert!(missing.is_empty(), "{recipe} on {host}: {missing:?}");
         }
     }
+}
+
+/// The guide's table names the hosts that have each command.
+#[test]
+fn no_host_refuses_a_command_that_the_guide_gives_it() {
+    let guide = std::fs::read_to_string(site_page("contract-grammar.md")).unwrap();
+    let table = guide.split("### Text and the clipboard").nth(1).unwrap();
+    let mut read = 0;
+    for name in hosts::json(&[])["commands"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        let call = format!("`{name}(");
+        let row = table
+            .lines()
+            .find(|line| line.starts_with('|') && line.contains(&call));
+        let Some(given) = row.and_then(|row| row.trim_end_matches(" |").rsplit(" | ").next())
+        else {
+            continue;
+        };
+        read += 1;
+        // What follows the first sentence is about what the hosts lack.
+        let has = given.split(". ").next().unwrap();
+        for host in hosts::refused_by(&hosts::json(&[name])) {
+            assert!(
+                !has.contains(host),
+                "`{name}` is refused by {host}, and the guide says: {given}"
+            );
+        }
+    }
+    assert!(read > 40, "only {read} commands were read");
+}
+
+/// The app in `page` that contains `holds`.
+fn guide_app(page: &str, holds: &str) -> String {
+    let mut apps = blocks_of(|doc| doc.ends_with(page)).into_iter();
+    let app = apps.find(|block| block.is_app() && block.body.contains(holds));
+    app.unwrap_or_else(|| panic!("{page} shows no app with {holds}"))
+        .body
+}
+
+fn boot_guide(source: &str) -> crate::exact_runner::Runner {
+    use crate::exact_runner::{Kernel, Runner};
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+    Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap()
+}
+
+/// The one request that is out.
+fn request(app: &mut crate::exact_runner::Runner) -> crate::exact_runner::PendingRequest {
+    let mut out = app.take_requests();
+    assert_eq!(out.len(), 1, "one request");
+    out.remove(0)
+}
+
+fn reply(status: u16, body: &str) -> crate::exact_runner::Outcome {
+    crate::exact_runner::Outcome::Response(crate::exact_runner::Response {
+        status,
+        headers: vec![],
+        body: body.into(),
+    })
+}
+
+/// What `last` holds for the next person after a write answers late.
+fn after_a_late_answer(source: &str) -> String {
+    use exact_plan::Value;
+    let mut app = boot_guide(source);
+    app.act("signIn", vec![Value::str("t1")]).unwrap();
+    app.act("save", vec![Value::str("Kit's note")]).unwrap();
+    let saving = request(&mut app).ticket;
+    app.act("signOut", vec![]).unwrap();
+    app.act("signIn", vec![Value::str("t2")]).unwrap();
+    app.fulfill(saving, reply(200, r#"{"text":"Kit's note"}"#))
+        .unwrap();
+    app.slot("last").unwrap().as_str().unwrap().to_owned()
+}
+
+#[test]
+fn the_sign_out_guide_drops_the_answer_of_the_person_who_left() {
+    let app = guide_app("sign-in.md", "saved = none");
+    assert_eq!(after_a_late_answer(&app), "");
+    // Without the line that the guide names, the next person has the text.
+    let forgets = app.replace("    saved = none\n", "");
+    assert_eq!(after_a_late_answer(&forgets), "Kit's note");
+    // `none` does not stop a queue, as the guide says.
+    let queue = app.replace("shape Saved\n", "shape Saved queue\n");
+    assert_eq!(after_a_late_answer(&queue), "Kit's note");
+    // The key of a parallel mutation tells whose answer it is.
+    let parallel = [
+        ("shape Saved\n", "shape Saved parallel\n"),
+        (
+            "notes.save(token, text)",
+            "notes.save(token, text) key=token",
+        ),
+        (
+            "landed(reply: Saved):\n    last = reply.text",
+            "landed(reply: Saved, by: string):\n    if by == token:\n      last = reply.text",
+        ),
+        ("    saved = none\n", ""),
+    ];
+    let parallel = parallel.iter().fold(app, |app, (from, to)| {
+        assert!(app.contains(from), "{from}");
+        app.replace(from, to)
+    });
+    assert_eq!(after_a_late_answer(&parallel), "");
+}
+
+#[test]
+fn the_member_guide_forgets_the_member_and_leads_a_newcomer_to_a_page() {
+    use exact_plan::Value;
+    let page = |app: &crate::exact_runner::Runner| {
+        let has = |id| !app.kernel().find_by_test_id(id).is_empty();
+        ["sign-in", "welcome", "sign-out"].map(has)
+    };
+    let guide = guide_app("sign-in.md", "state member = \"\" persist");
+    let mut app = boot_guide(&guide);
+    assert_eq!(page(&app), [true, false, false]);
+    app.act("signIn", vec![Value::str("t1")]).unwrap();
+    let asked = request(&mut app).ticket;
+    assert_eq!(page(&app), [true, false, false]);
+    app.fulfill(asked, reply(200, r#"{"id":"1","name":"Kit"}"#))
+        .unwrap();
+    app.advance(10.).unwrap();
+    assert_eq!(page(&app), [false, false, true]);
+    app.act("signOut", vec![]).unwrap();
+    assert_eq!(page(&app), [true, false, false]);
+    assert_eq!(app.slot("member"), Some(&Value::str("")));
+
+    // The chain of guards below the example.
+    let text = std::fs::read_to_string(site_page("sign-in.md")).unwrap();
+    let chain = text.split("let one guard lead to the next").nth(1).unwrap();
+    let chain = chain.split("```text\n").nth(1).unwrap();
+    let routes = chain.split("```").next().unwrap();
+    let (from, to) = (
+        guide.find("routes nav:").unwrap(),
+        guide.find("component App:").unwrap(),
+    );
+    let chained = format!(
+        "{}{routes}  notfound render=build\n\n{}\ncomponent Welcome:\n  view:\n    text \"Your profile\" testId=\"welcome\"\n",
+        &guide[..from],
+        &guide[to..]
+    );
+    let chained = chained.replace(
+        "    token = value\n",
+        "    token = value\n    nav = reset(nav, \"/\")\n",
+    );
+    let mut app = boot_guide(&chained);
+    assert_eq!(page(&app), [true, false, false]);
+    app.act("signIn", vec![Value::str("t1")]).unwrap();
+    assert_eq!(page(&app), [false, true, false]);
+    let asked = request(&mut app).ticket;
+    app.fulfill(asked, reply(200, r#"{"id":"1","name":"Kit"}"#))
+        .unwrap();
+    app.advance(10.).unwrap();
+    assert_eq!(page(&app), [false, false, true]);
+}
+
+#[test]
+fn the_first_example_of_a_failure_says_why() {
+    use crate::exact_runner::{FailureKind, Outcome};
+    let failed = |kind| Outcome::Failed {
+        kind,
+        message: String::new(),
+    };
+    for (outcome, says) in [
+        (
+            failed(FailureKind::Network),
+            "The write may have reached the server.",
+        ),
+        (failed(FailureKind::Unsent), "The request was not applied."),
+        (
+            failed(FailureKind::Timeout),
+            "The server took too long to answer. Check before trying again.",
+        ),
+        (
+            reply(409, r#"{"error":"not_available"}"#),
+            "This is not available right now.",
+        ),
+        (
+            reply(403, r#"{"error":"not_yours"}"#),
+            "The server refused this (not_yours).",
+        ),
+        (reply(200, "[]"), "This did not work (shape)."),
+        (reply(500, ""), "This did not work (error)."),
+        (reply(504, ""), "The write may have reached the server."),
+        (
+            reply(409, r#"{"reason":"offline"}"#),
+            "The server refused this (offline).",
+        ),
+    ] {
+        let mut app = boot_guide(&guide_app(
+            "contract.md",
+            "mutation added as shape Reply refreshes items",
+        ));
+        let items = request(&mut app).ticket;
+        app.fulfill(items, reply(200, r#"{"data":[]}"#)).unwrap();
+        app.act("save", vec![]).unwrap();
+        let saving = request(&mut app).ticket;
+        app.fulfill(saving, outcome).unwrap();
+        let tree = crate::exact_runner::agent::tree(&app);
+        assert!(tree.contains(says), "{says}: {tree}");
+        if says.starts_with("The write may") || says.starts_with("The server took") {
+            assert!(!tree.contains("Try again"), "{tree}");
+            let reload = request(&mut app).ticket;
+            app.fulfill(
+                reload,
+                reply(200, r#"{"data":[{"id":"one","name":"Saved item"}]}"#),
+            )
+            .unwrap();
+            assert!(crate::exact_runner::agent::tree(&app).contains("Saved item"));
+        }
+    }
+}
+
+#[test]
+fn failure_vocabulary_copies_name_every_code_and_fetch_kind() {
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference/docs");
+    let grammar = std::fs::read_to_string(reference.join("contract-grammar.md")).unwrap();
+    let table = grammar
+        .split_once("| Code | When |\n")
+        .unwrap()
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap();
+    let documented: std::collections::BTreeSet<_> = table
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("| `")
+                .and_then(|line| line.split_once('`').map(|(name, _)| name))
+        })
+        .collect();
+    let codes: std::collections::BTreeSet<_> = crate::exact_runner::FailureCode::ALL
+        .into_iter()
+        .map(|code| code.name())
+        .collect();
+    assert_eq!(documented, codes);
+    assert!(crate::exact_runner::FailureCode::from_name("unknown").is_some());
+    for code in crate::exact_runner::FailureCode::ALL {
+        let name = code.name();
+        assert!(grammar.contains(&format!("| `{name}` |")), "missing {name}");
+    }
+    let row = grammar
+        .lines()
+        .find(|line| line.starts_with("| `fail fetch "))
+        .unwrap();
+    for word in contract_syntax::FetchFailure::WORDS.split(", ") {
+        assert!(row.contains(&format!("`{word}`")), "missing {word}");
+    }
+    let guide = std::fs::read_to_string(site_page("contract.md")).unwrap();
+    assert!(guide.contains("seven codes of its own"));
+    assert!(grammar.contains("one of the seven"));
 }

@@ -13,7 +13,8 @@
 //! loading, error or empty view (a condition on a resource or a mutation,
 //! or an arm of one control or none), a kept setting (a `persist` state),
 //! disclosure and an arm with no heading, anything inside a row, a button,
-//! a tab panel (other than a route's), a dialog or a popover. A viewport read
+//! a tab panel (other than a route's), a dialog, a popover or a panel: a box
+//! with `flex-shrink=0` keeps its height beside the page. A viewport read
 //! that two sibling `if`s share as the same `or` term is the split's, not a
 //! loading view's: it is set aside and the state parts are judged. A swap
 //! counts only when a press in one of its arms moves it: the detail's Back,
@@ -22,24 +23,27 @@
 //! screen of its own in any arm, shows one screen two ways.
 
 use super::{computed, has, literal};
+use crate::repeats::{Known, Once, Repeats};
 use crate::LowerError;
-use contract_syntax::{BinOp, Component, Expr, File, Node, Span, Stmt, UnOp};
+use contract_syntax::same::{complements, same};
+use contract_syntax::{Attr, BinOp, Component, Expr, File, Node, Span, Stmt};
 use contract_types::Checked;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 /// The tags that are controls a person operates.
 const CONTROLS: &[&str] = &["button", "link", "input", "select", "textarea"];
 
 /// Every warning: at most one a swap, and none inside one that warned.
-pub(super) fn screen_by_state(checked: &Checked<'_>) -> Vec<LowerError> {
+pub(super) fn screen_by_state(checked: &Checked<'_>, repeats: &Repeats) -> Vec<LowerError> {
     let root = &checked.expanded.root;
     // A game's screens are its art.
     if root.resources.iter().any(|r| r.source == "exactSurface") {
         return Vec::new();
     }
-    let app = App::new(root, checked.file);
+    let app = App::new(root, checked.file, repeats);
     let mut out = Vec::new();
-    app.walk(&root.view, false, &mut out);
+    app.walk(&root.view, false, &mut Once::new(repeats), &mut out);
     // A slot's fill is walked once in each arm of its wrapper.
     let mut seen = BTreeSet::new();
     out.retain(|w| seen.insert(w.span));
@@ -56,10 +60,12 @@ struct App<'a> {
     /// States a `tab` or a `radio` reads its selection from.
     picked: BTreeSet<String>,
     states: BTreeSet<&'a str>,
+    repeats: &'a Repeats,
+    looked: RefCell<Known<'a, (), Seen>>,
 }
 
 impl<'a> App<'a> {
-    fn new(root: &'a Component, file: &'a File) -> Self {
+    fn new(root: &'a Component, file: &'a File, repeats: &'a Repeats) -> Self {
         let mut actions = HashMap::new();
         for a in &root.actions {
             actions.entry(a.name.as_str()).or_insert(a);
@@ -70,10 +76,11 @@ impl<'a> App<'a> {
             actions,
             picked: BTreeSet::new(),
             states: root.states.iter().map(|s| s.name.as_str()).collect(),
+            repeats,
+            looked: RefCell::new(Known::new(repeats)),
         };
         let mut picked = BTreeSet::new();
-        let mut stack: Vec<&Node> = root.view.iter().collect();
-        while let Some(node) = stack.pop() {
+        for node in repeats.walk(&root.view) {
             if let Node::Element { attrs, .. } = node {
                 if matches!(literal(attrs, "role"), Some("tab" | "radio")) {
                     for a in attrs
@@ -84,7 +91,6 @@ impl<'a> App<'a> {
                     }
                 }
             }
-            stack.extend(node.children());
         }
         app.picked = picked;
         app
@@ -92,19 +98,29 @@ impl<'a> App<'a> {
 
     /// The root's names an expression reads, through derives.
     fn reads(&self, e: &Expr) -> Reads {
-        let mut names = Vec::new();
-        idents(e, &mut names);
+        let mut pending = vec![e];
         let mut seen = BTreeSet::new();
         let mut reads = Reads::default();
-        while let Some(name) = names.pop() {
-            if !seen.insert(name.clone()) {
+        while let Some(expr) = pending.pop() {
+            if matches!(expr, Expr::Call(name, _, _) if name == "splitCollapsed")
+                && !self.file.fns.iter().any(|f| f.name == "splitCollapsed")
+            {
+                reads.viewport = true;
+                continue;
+            }
+            let Expr::Ident(name, _) = expr else {
+                pending.extend(expr.operands());
+                continue;
+            };
+            let name = name.as_str();
+            if !seen.insert(name) {
                 continue;
             }
             let r = self.root;
             if let Some(d) = r.derives.iter().find(|d| d.name == name) {
-                idents(&d.expr, &mut names);
-            } else if self.states.contains(name.as_str()) {
-                reads.states.insert(name);
+                pending.push(&d.expr);
+            } else if self.states.contains(name) {
+                reads.states.insert(name.to_owned());
             } else if let Some(resource) = r.resources.iter().find(|x| x.name == name) {
                 if resource.source == "exactViewport" {
                     reads.viewport = true;
@@ -180,7 +196,10 @@ impl<'a> App<'a> {
     /// Looks for swaps in `nodes`, outside every row, control, tab panel,
     /// dialog and popover, and inside a route's screens: `routed` is inside
     /// a loop over the router's stacks, whose tab panels are routes'.
-    fn walk(&self, nodes: &[Node], routed: bool, out: &mut Vec<LowerError>) {
+    fn walk(&self, nodes: &[Node], routed: bool, once: &mut Once<bool>, out: &mut Vec<LowerError>) {
+        if !once.first(nodes, || routed) {
+            return;
+        }
         let mut paired = BTreeSet::new();
         let mut pages = HashMap::<_, Vec<_>>::new();
         let mut screens = Vec::new();
@@ -189,8 +208,7 @@ impl<'a> App<'a> {
                 if let Some((state, page, test)) = self.page_test(cond) {
                     pages.entry(state).or_default().push((i, page, test, body));
                 }
-                let mut seen = Seen::default();
-                look(body, &mut seen);
+                let seen = self.look(body);
                 if seen.heading && seen.controls >= 2 {
                     screens.push((i, cond, body));
                 }
@@ -208,11 +226,12 @@ impl<'a> App<'a> {
                         || has(attrs, "popover")
                         || (!routed && literal(attrs, "role") == Some("tabpanel"))
                         || literal(attrs, "display") == Some("none")
+                        || keeps_its_height(attrs)
                         || computed(attrs, "role");
                     if !closed {
                         node.child_lists()
                             .into_iter()
-                            .for_each(|l| self.walk(l, routed, out));
+                            .for_each(|l| self.walk(l, routed, once, out));
                     }
                 }
                 Node::When { .. } | Node::Match { .. } => {
@@ -250,17 +269,19 @@ impl<'a> App<'a> {
                         };
                         out.push(LowerError {
                             id: "lower-screen-by-state",
-                            message: format!("this `{what}` swaps the page between screens by state: on the web the browser's Back leaves the app, a reload loses the place and no screen can be linked, and on iOS no screen gets a Back button or the edge swipe. Make each screen a route: `routes` with a path for each, `push` to open one (a list's row pushes its detail) and `back` to return; a wide window then shows the list beside its detail (`contract vocab screen`, docs/recipes/navigation-stack.md). Top-level sections are tabs, each a route (docs/recipes/tabs.md)"),
+                            message: format!("this `{what}` swaps the page between screens by state: on the web the browser's Back leaves the app, a reload loses the place and no screen can be linked, and on iOS no screen gets a Back button or the edge swipe. Make each screen a route: `routes` with a path for each, `push` to open one (a list's row pushes its detail) and `back` to return; a wide window then shows the list beside its detail (`contract vocab screen`, `contract vocab navigation-stack`). Top-level sections are tabs, each a route (`contract vocab tabs`)"),
                             span: node.span(),
                         });
                         continue;
                     }
                     for (_, arm) in arms {
-                        self.walk(arm, routed, out);
+                        self.walk(arm, routed, once, out);
                     }
                 }
                 // A route's screens are walked; a row's swap is the row's.
-                Node::Each { list, body, .. } if route_stack(list) => self.walk(body, true, out),
+                Node::Each { list, body, .. } if route_stack(list) => {
+                    self.walk(body, true, once, out)
+                }
                 Node::Each { .. }
                 | Node::Children { .. }
                 | Node::Empty(_)
@@ -268,15 +289,41 @@ impl<'a> App<'a> {
                 | Node::Slot { .. } => {}
                 Node::MatchArms { arms, .. } => {
                     for arm in arms {
-                        self.walk(&arm.body, routed, out);
+                        self.walk(&arm.body, routed, once, out);
                     }
                 }
                 Node::Use { children, .. }
                 | Node::Let { body: children, .. }
                 | Node::WithStyle { body: children, .. }
-                | Node::Section { body: children, .. } => self.walk(children, routed, out),
+                | Node::Section { body: children, .. } => self.walk(children, routed, once, out),
             }
         }
+    }
+
+    /// What `nodes` show.
+    fn look(&self, nodes: &[Node]) -> Seen {
+        let key = self.looked.borrow().key(nodes, || ());
+        if let Some(known) = self.looked.borrow().get(&key) {
+            return known;
+        }
+        let mut seen = Seen::default();
+        for node in nodes {
+            match shows(node) {
+                Shows::Nothing => continue,
+                Shows::Control => {
+                    seen.controls += 1;
+                    continue;
+                }
+                Shows::Heading => seen.heading = true,
+                Shows::Lists => {}
+            }
+            for below in node.child_lists().map(|list| self.look(list)) {
+                seen.heading |= below.heading;
+                seen.controls = seen.controls.saturating_add(below.controls);
+            }
+        }
+        self.looked.borrow_mut().set(key, seen);
+        seen
     }
 
     /// Whether the authored choice at `span` only wraps its component's
@@ -294,8 +341,7 @@ impl<'a> App<'a> {
         let arms = choice(node);
         arms.len() >= 2
             && arms.iter().all(|(_, arm)| {
-                let mut seen = Seen::default();
-                look(arm, &mut seen);
+                let seen = self.look(arm);
                 places_children(arm) && !seen.heading && seen.controls < 2
             })
     }
@@ -377,8 +423,7 @@ impl<'a> App<'a> {
                 }
                 None => data,
             };
-            let mut seen = Seen::default();
-            look(arm, &mut seen);
+            let seen = self.look(arm);
             if !keyed && (seen.heading || named) && seen.controls >= 2 {
                 screens.push(arm);
             }
@@ -407,7 +452,7 @@ impl<'a> App<'a> {
         // A press inside a screen moves the swap: the detail's Back, a row.
         screens.iter().any(|arm| {
             let mut presses = Vec::new();
-            pressed(arm, &mut presses);
+            pressed(arm, &mut Once::new(self.repeats), &mut presses);
             presses
                 .iter()
                 .any(|p| !self.assigns(p).is_disjoint(&states))
@@ -425,34 +470,46 @@ struct Reads {
 }
 
 /// What one arm holds.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Seen {
     heading: bool,
     controls: usize,
 }
 
+/// What a node is in an arm.
+enum Shows {
+    Nothing,
+    Control,
+    Heading,
+    Lists,
+}
+
 /// A screen's heading (a `text role="heading"` or with `aria-level`) and
 /// its controls, outside dialogs, popovers and what never shows. A heading
 /// inside a control is the control's.
-fn look(nodes: &[Node], seen: &mut Seen) {
-    for node in nodes {
-        if let Node::Element { tag, attrs, .. } = node {
-            if tag == "dialog" || has(attrs, "popover") || literal(attrs, "display") == Some("none")
-            {
-                continue;
-            }
-            if CONTROLS.contains(&tag.as_str()) || has(attrs, "press") {
-                seen.controls += 1;
-                continue;
-            }
-            if tag == "text"
-                && (literal(attrs, "role") == Some("heading") || has(attrs, "aria-level"))
-            {
-                seen.heading = true;
-            }
-        }
-        node.child_lists().into_iter().for_each(|l| look(l, seen));
+fn shows(node: &Node) -> Shows {
+    let Node::Element { tag, attrs, .. } = node else {
+        return Shows::Lists;
+    };
+    if tag == "dialog" || has(attrs, "popover") || literal(attrs, "display") == Some("none") {
+        Shows::Nothing
+    } else if CONTROLS.contains(&tag.as_str()) || has(attrs, "press") {
+        Shows::Control
+    } else if tag == "text"
+        && (literal(attrs, "role") == Some("heading") || has(attrs, "aria-level"))
+    {
+        Shows::Heading
+    } else {
+        Shows::Lists
     }
+}
+
+/// Whether an element has `flex-shrink=0`.
+fn keeps_its_height(attrs: &[Attr]) -> bool {
+    let zero = |v: &Expr| matches!(v, Expr::Number(n, _) if *n == 0.0);
+    attrs
+        .iter()
+        .any(|a| a.name == "flex-shrink" && zero(&a.value))
 }
 
 /// The authored `if` or `match` at `span`.
@@ -475,7 +532,10 @@ fn places_children(nodes: &[Node]) -> bool {
 }
 
 /// The `press` and `submit` handlers in `nodes`, outside dialogs and popovers.
-fn pressed<'n>(nodes: &'n [Node], out: &mut Vec<&'n Expr>) {
+fn pressed<'n>(nodes: &'n [Node], once: &mut Once, out: &mut Vec<&'n Expr>) {
+    if !once.first(nodes, || ()) {
+        return;
+    }
     for node in nodes {
         if let Node::Element { tag, attrs, .. } = node {
             if tag == "dialog" || has(attrs, "popover") {
@@ -488,7 +548,9 @@ fn pressed<'n>(nodes: &'n [Node], out: &mut Vec<&'n Expr>) {
                     .map(|a| &a.value),
             );
         }
-        node.child_lists().into_iter().for_each(|l| pressed(l, out));
+        node.child_lists()
+            .into_iter()
+            .for_each(|l| pressed(l, once, out));
     }
 }
 
@@ -511,49 +573,6 @@ fn single_when(node: &Node) -> Option<(&Expr, &[Node])> {
             ..
         } if otherwise.is_empty() => Some((cond, then)),
         _ => None,
-    }
-}
-
-fn complements(a: &Expr, b: &Expr) -> bool {
-    if matches!(a, Expr::Unary(UnOp::Not, x, _) if same(x, b))
-        || matches!(b, Expr::Unary(UnOp::Not, x, _) if same(a, x))
-    {
-        return true;
-    }
-    match (a, b) {
-        (Expr::Binary(aop, al, ar, _), Expr::Binary(bop, bl, br, _))
-            if matches!((aop, bop), (BinOp::Eq, BinOp::Ne) | (BinOp::Ne, BinOp::Eq)) =>
-        {
-            same(al, bl) && same(ar, br)
-        }
-        _ => false,
-    }
-}
-
-/// Compare simple predicates without their source spans. Unrecognised forms
-/// stay quiet; this does not try to prove arbitrary expressions equivalent.
-fn same(a: &Expr, b: &Expr) -> bool {
-    match (a, b) {
-        (Expr::Ident(a, _), Expr::Ident(b, _)) | (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
-        (Expr::Number(a, _), Expr::Number(b, _)) => a == b,
-        (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
-        (Expr::None(_), Expr::None(_)) => true,
-        (Expr::Some(a, _), Expr::Some(b, _)) => same(a, b),
-        (Expr::List(a, _), Expr::List(b, _)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
-        }
-        (Expr::Ternary(ac, at, af, _), Expr::Ternary(bc, bt, bf, _)) => {
-            same(ac, bc) && same(at, bt) && same(af, bf)
-        }
-        (Expr::Member(a, af, _), Expr::Member(b, bf, _)) => af == bf && same(a, b),
-        (Expr::Unary(ao, a, _), Expr::Unary(bo, b, _)) => ao == bo && same(a, b),
-        (Expr::Binary(ao, al, ar, _), Expr::Binary(bo, bl, br, _)) => {
-            ao == bo && same(al, bl) && same(ar, br)
-        }
-        (Expr::Call(an, aa, _), Expr::Call(bn, ba, _)) => {
-            an == bn && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a, b)| same(a, b))
-        }
-        _ => false,
     }
 }
 

@@ -13,7 +13,7 @@ use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdic
 use exact_plan::Plan;
 use exact_scene::{Acknowledgement, Kind, Metrics, NativeEvent, NativeViewData, Snapshot, Target};
 
-struct FixedMeasure;
+pub(crate) struct FixedMeasure;
 impl StyledPlatform for FixedMeasure {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
@@ -21,7 +21,7 @@ impl StyledPlatform for FixedMeasure {
     }
 }
 
-fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
+pub(crate) fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -32,7 +32,7 @@ fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> 
     Ok(Plan::decode(&plan.encode()).unwrap())
 }
 
-fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
+pub(crate) fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
     let Some(rev) = engine.take_revision().unwrap() else {
         return;
     };
@@ -45,6 +45,53 @@ fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
         }),
         Verdict::Accepted
     );
+}
+
+#[test]
+fn appkit_gets_a_swipe_beside_the_transform_and_no_other_gesture() {
+    use exact_scene::{Gesture, Transform};
+    let plan = contract::compile(
+        r#"component App:
+  action done:
+    haptic("success")
+  view:
+    column:
+      box testId="swipe" translate="30px 0px" gesture="tap(taps=2); swipe(both)" swiperight=done width=80 height=40
+      box testId="drawer" translate="30px 0px" gesture="detents(translate, 0, 300)" width=80 height=40
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Web,
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    let rows = ["swipe", "drawer"].map(|id| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}");
+        };
+        (
+            snapshot.row::<Gesture>(node).is_some(),
+            snapshot.row::<Transform>(node).map(|(row, _)| row.tx),
+        )
+    });
+    let (appkit, swipes) = (cfg!(exact_host_appkit), cfg!(exact_mac_swipes));
+    let other = (!appkit, appkit.then_some(30.0));
+    assert_eq!(rows[0], if swipes { (true, Some(30.0)) } else { other });
+    assert_eq!(rows[1], other);
 }
 
 #[test]
@@ -227,112 +274,12 @@ fn native_view_projects_payload_updates_props_and_dispatches_events() {
 }
 
 #[test]
-fn captured_shown_image_load_event_dispatches_action_and_rejects_stale_generation() {
-    image_result(NativeEvent::Load, "loaded");
-    image_result(NativeEvent::ImageError, "error");
-}
-
-fn image_result(kind: NativeEvent, expected: &str) {
-    use exact_engine_api::{ShownInput, ShownInputs};
-
-    let manifest = r#"{"name":"ImgLoad","app":{"id":"dev.exact.imgload","name":"ImgLoad"}}"#;
-    let source = r#"component App
-  state status = "pending"
-  action onLoaded
-    status = "loaded"
-  action onFailure(message: string)
-    status = message
-  view
-    column
-      image "symbol:star" load=onLoaded error=onFailure testId="pic"
-      text status testId="status"
-"#;
-    let plan = compile_app(manifest, source).expect("image load plan compiles");
-    let host = HostInputs {
-        viewport: Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        platform: Box::new(FixedMeasure),
-        column: StyleColumn::Ios,
-    };
-    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
-    let mut snapshot = Snapshot::default();
-    engine.open("/").unwrap();
-    apply_next(&mut engine, &mut snapshot);
-
-    let identity = engine.shown_identity();
-    let Ok(Answered::Node(Some(pic_node))) = engine.sync(Question::Find {
-        test_id: "pic".into(),
-    }) else {
-        panic!("missing pic node");
-    };
-    let Ok(Answered::Node(Some(status_node))) = engine.sync(Question::Find {
-        test_id: "status".into(),
-    }) else {
-        panic!("missing status node");
-    };
-    let pic_gen = snapshot
-        .item(pic_node)
-        .expect("pic item in snapshot")
-        .node
-        .generation;
-    let (_, initial_text) = snapshot
-        .row::<exact_scene::Text>(status_node)
-        .expect("initial status text");
-    assert_eq!(initial_text, "pending");
-
-    // Stale generation must not dispatch either image handler.
-    let stale_target = Target::new(snapshot.header.revision, pic_node, pic_gen.wrapping_add(1));
-    let _ = engine.post_shown(
-        identity,
-        stale_target.revision,
-        stale_target.generation,
-        ShownInput::from(Event::Native {
-            target: stale_target,
-            kind,
-            request: 0,
-            value: "internal transport detail".into(),
-        }),
-    );
-    let _ = engine.run();
-    apply_next(&mut engine, &mut snapshot);
-    let (_, still_pending) = snapshot
-        .row::<exact_scene::Text>(status_node)
-        .expect("status remains pending after stale generation");
-    assert_eq!(still_pending, "pending");
-
-    // Live target via captured post_shown dispatches the bound handler and updates state.
-    let target = Target::new(snapshot.header.revision, pic_node, pic_gen);
-    assert_eq!(
-        engine.post_shown(
-            identity,
-            target.revision,
-            target.generation,
-            ShownInput::from(Event::Native {
-                target,
-                kind,
-                request: 0,
-                value: "internal transport detail".into(),
-            }),
-        ),
-        Verdict::Queued
-    );
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut snapshot);
-
-    let (_, loaded_text) = snapshot
-        .row::<exact_scene::Text>(status_node)
-        .expect("updated status text");
-    assert_eq!(loaded_text, expected);
-}
-
-#[test]
 fn field_insets_follow_the_content_box_through_restyle() {
     let manifest = r#"{"name":"Fields","app":{"id":"org.example.fields","name":"Fields"}}"#;
-    let fields = include_str!("../../../apps/apple-fields/app.contract");
-    check_field_insets(compile_app(manifest, fields).unwrap());
+    let fields = include_str!("../../../apps/apple-fields/app.contract")
+        .replace("use Roles from \"./roles.contract\" by platform\n", "")
+        .replace("      Roles(stage=stage)\n", "");
+    check_field_insets(compile_app(manifest, &fields).unwrap());
     let area = fields.replacen("input value=", "textarea value=", 1);
     assert_ne!(fields, area);
     check_field_insets(compile_app(manifest, &area).unwrap());
@@ -518,9 +465,11 @@ fn scale_origin_tracks_the_mounted_border_box() {
   view:
     column:
       button "Resize" press=resize testId="resize"
+      view testId="drawer" width=120 height=(wide ? 80 : 40) scale=(wide ? 2 : 1.5) transform-origin="left top" transition="height 200ms linear"
       view testId="panel" width=(wide ? 240 : 180) height=100 scale=0.5 transform-origin="left center" transition="scale 200ms ease-in"
       view testId="badge" width=120 height=80 scale=1.25 transform-origin="75% 10px"
       view testId="default" width=120 height=80 scale=1.25
+      view testId="meter" width=120 height=80 scale="1 0.5" transform-origin="left top"
 "#).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -545,23 +494,37 @@ fn scale_origin_tracks_the_mounted_border_box() {
         _ => panic!("missing {name}"),
     };
     let resize = find("resize");
+    let drawer = find("drawer");
     let panel = find("panel");
     let badge = find("badge");
     let centered = find("default");
+    let meter = find("meter");
     let row = |s: &Snapshot, id| s.row::<exact_scene::Transform>(id).unwrap().0;
     let initial = row(&snapshot, panel);
     assert_eq!((initial.tx, initial.ty, initial.scale), (-45., 0., 0.5));
     assert_eq!(initial.transitions, 1 | 32);
     assert_eq!(initial.scale_timing.duration, 0.2);
     assert_eq!(initial.scale_timing.curve, 2);
+    // The host applies the new scale to the height shown in each frame.
+    let still = row(&snapshot, drawer);
+    assert_eq!(
+        (still.tx, still.ty, still.ty_pct, still.transitions),
+        (30., 0., 25., 8 | 32)
+    );
     let corner = row(&snapshot, badge);
+    assert_eq!(corner.transitions, 0);
     assert_eq!((corner.tx, corner.ty), (-7.5, 7.5));
     let middle = row(&snapshot, centered);
     assert_eq!((middle.tx, middle.ty), (0., 0.));
+    // Half of the lost height is above the centre, and no width is lost.
+    let level = row(&snapshot, meter);
+    assert_eq!((level.tx, level.ty), (0., -20.));
+    assert_eq!((level.scale, level.scale_y), (1., 0.5));
     assert_eq!(engine.post(Event::Press { node: resize }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);
     assert_eq!(row(&snapshot, panel).tx, -60.);
+    assert_eq!(row(&snapshot, drawer).ty_pct, 50.);
 }
 
 include!("native_views/accessibility.rs");
@@ -792,6 +755,7 @@ fn native_view_callbacks_keep_field_submit_and_refused_revisions_separate() {
         for kind in callbacks.into_iter().chain([
             NativeEvent::Activate,
             NativeEvent::Focus,
+            NativeEvent::Blur,
             NativeEvent::ControlChange,
         ]) {
             assert_eq!(
@@ -918,6 +882,132 @@ fn selectable_paragraph_survives_a_text_update_without_affecting_other_labels() 
     }
 }
 
+#[cfg(exact_native_measure)]
+fn measured_field(source: &str) -> CoreEngine {
+    let plan = compile_app(
+        r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["native-toggle"]}"#,
+        source,
+    ).unwrap();
+    CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 260.,
+                ..exact_engine_api::DEFAULT_VIEWPORT
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        },
+    )
+    .unwrap()
+}
+
+#[cfg(exact_native_measure)]
+#[path = "native_views/destination.rs"]
+mod destination;
+
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_fits_the_offer_before_the_first_placement() {
+    let mut engine = measured_field(
+        r#"component App:
+  view:
+    column align-items="flex-start":
+      row align-items="baseline":
+        native-toggle testId="field" width=130 note="Wrap"
+        text "suffix" testId="suffix"
+      native-toggle testId="next" width="100%" note="Wrap"
+      native-toggle testId="fixed" width=260 height=40 note="Wrap"
+"#,
+    );
+    engine.set_native_view_measure(|tag, props, width| {
+        assert_eq!(tag, "native-toggle");
+        props.contains("Wrap").then_some((8320. / width, Some(25.)))
+    });
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    for (width, expected) in [(130., 168.), (260., 136.), (130., 168.)] {
+        assert_eq!(
+            engine.measure_view(width, |_, _, _| Ok([0; 4])),
+            Some(expected)
+        );
+    }
+    apply_next(&mut engine, &mut scene);
+    let mut rect = |name: &str| {
+        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+            test_id: name.into(),
+        }) else {
+            panic!("missing {name}")
+        };
+        let node = &scene.item(id).unwrap().node;
+        (node.y, node.height)
+    };
+    assert_eq!(rect("field"), (0., 64.));
+    assert_eq!(rect("suffix"), (10., 20.));
+    assert_eq!(rect("next"), (64., 32.));
+    assert_eq!(rect("fixed"), (96., 40.));
+}
+
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_reuses_fits_and_declines_until_props_or_fonts_change() {
+    let mut engine = measured_field(
+        r#"component App:
+  state note = "Wrap"
+  action edit(value: string):
+    note = value
+  view:
+    column:
+      native-toggle testId="field" width=130 note=note message=edit min-height=1
+"#,
+    );
+    engine.set_native_view_measure(|_, props, width| {
+        assert_eq!(width, 130.);
+        if props.contains("Async") {
+            return None;
+        }
+        Some((if props.contains("Wrap") { 64. } else { 32. }, None))
+    });
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut scene);
+    let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+        test_id: "field".into(),
+    }) else {
+        panic!("missing native field")
+    };
+    assert_eq!(scene.item(id).unwrap().node.height, 64.);
+    assert_eq!(engine.work().unwrap().1.host_measurements, 1);
+    for (note, height) in [("Short", 32.), ("Async", 1.)] {
+        let target = Target::new(
+            scene.header.revision,
+            id,
+            scene.item(id).unwrap().node.generation,
+        );
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::Message,
+                request: 0,
+                value: note.into()
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.item(id).unwrap().node.height, height);
+        assert_eq!(engine.work().unwrap().1.host_measurements, 1, "{note}");
+        assert!(engine.fonts_changed(exact_core_layout::refresh_fonts));
+        assert_eq!(
+            engine.work().unwrap().1.host_measurements,
+            1,
+            "refresh {note}"
+        );
+        apply_next(&mut engine, &mut scene);
+    }
+}
+
 #[test]
 fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
     use exact_engine_api::{ShownInput, ShownInputs};
@@ -930,6 +1020,9 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
       native-toggle testId="fixed" width=82 height=38
       native-toggle testId="wide" inert=true width=122
       text "Other" testId="label"
+      row align-items="baseline":
+        native-toggle testId="word"
+        text "suffix" testId="suffix"
 "#,
     ).unwrap();
     let mut engine = CoreEngine::new(
@@ -942,6 +1035,8 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
         },
     )
     .unwrap();
+    #[cfg(exact_native_measure)]
+    engine.set_native_view_measure(|_, _, _| None);
     let mut scene = Snapshot::default();
     engine.open("/").unwrap();
     apply_next(&mut engine, &mut scene);
@@ -957,6 +1052,7 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
     let fixed = find("fixed");
     let wide = find("wide");
     let label = find("label");
+    let (word, suffix) = (find("word"), find("suffix"));
     let target = |scene: &Snapshot, node| {
         Target::new(
             scene.header.revision,
@@ -1002,7 +1098,12 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
     for malformed in [
         "",
         "61",
-        "61,28,1",
+        "61,28,",
+        "61,28,NaN",
+        "61,28,-0.5",
+        "61,28,28.5",
+        "61,28,1,1",
+        "0,0,0",
         "NaN,28",
         "61,inf",
         "-1,2",
@@ -1035,266 +1136,26 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
         apply_next(&mut engine, &mut scene);
         assert_eq!(size(&scene, node), expected);
     }
-}
-
-#[test]
-fn date_picker_publishes_iso_dates_and_delivers_both_events() {
-    check_picker(
-        "date",
-        Kind::Date,
-        "2024-02-29",
-        "2024-01-01",
-        "2024-12-31",
-        (19723., 20088.),
-        "2024-03-10",
-    );
-}
-
-#[test]
-fn time_picker_publishes_clock_minutes_and_delivers_both_events() {
-    check_picker(
-        "time",
-        Kind::Time,
-        "12:30",
-        "00:00",
-        "23:59",
-        (0., 1439.),
-        "00:01",
-    );
-}
-
-fn check_picker(
-    control: &str,
-    kind: Kind,
-    initial: &str,
-    min: &str,
-    max: &str,
-    limits: (f32, f32),
-    changed: &str,
-) {
-    use exact_engine_api::{ShownInput, ShownInputs};
-    let plan = contract::compile(&format!(r#"component App:
-  state day = "{initial}"
-  state log = ""
-  action edit(v: string):
-    day = v
-    log = "input " + v
-  action commit(label: string, v: string, e: InputEvent):
-    if e.value == v && !e.checked:
-      log = log + label + e.value
-  view:
-    column:
-      input type="{control}" value=day min="{min}" max="{max}" input=edit change=commit(" change ") aria-label="Sample date" testId="day"
-      text log testId="log"
-"#)).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(FixedMeasure),
-            column: StyleColumn::Ios,
-        },
-    )
-    .unwrap();
-    let identity = engine.shown_identity();
-    let mut scene = Snapshot::default();
-    engine.open("/").unwrap();
-    apply_next(&mut engine, &mut scene);
-    let mut find = |name: &str| {
-        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
-            test_id: name.into(),
-        }) else {
-            panic!("missing {name}")
-        };
-        id
-    };
-    let day = find("day");
-    let log = find("log");
-    let node = scene.item(day).unwrap().node;
-    assert_eq!(node.kind, kind as u32);
-    assert_eq!(
-        scene.row::<exact_scene::Text>(day).map(|r| r.1.as_str()),
-        Some(initial)
-    );
-    let bounds = scene.row::<exact_scene::FormControl>(day).unwrap().0;
-    assert_eq!(
-        (bounds.flags, bounds.min, bounds.max),
-        (24, limits.0, limits.1)
-    );
-    let target = Target::new(scene.header.revision, day, node.generation);
-    assert!(scene.accepts_target(&target));
-    assert_eq!(scene.name(day).as_deref(), Some("Sample date"));
-    for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
-        let event = Event::Native {
-            target,
-            kind,
-            value: changed.into(),
-            request: 0,
-        };
+    // The text's own baseline is 15 below its top. A size alone clears the view's baseline.
+    for (value, top) in [("64,48,25.5", 10.5), ("64,48,30.25", 15.25), ("64,48", 33.)] {
         assert_eq!(
-            engine.post_shown(
-                identity,
-                target.revision,
-                target.generation,
-                ShownInput::from(event)
-            ),
-            Verdict::Queued
+            send(&mut engine, target(&scene, word), 0, value),
+            Verdict::Accepted
         );
-    }
-    for _ in 0..2 {
-        assert_eq!(engine.run(), Verdict::Accepted);
         apply_next(&mut engine, &mut scene);
+        assert_eq!(size(&scene, word), (64., 48.));
+        assert_eq!(scene.item(suffix).unwrap().node.y, top, "{value}");
     }
-    assert_eq!(scene.row::<exact_scene::Text>(day).unwrap().1, changed);
-    assert_eq!(
-        scene.row::<exact_scene::Text>(log).unwrap().1,
-        format!("input {changed} change {changed}")
-    );
 }
 
-#[test]
-fn file_cancel_needs_no_carried_properties() {
-    let plan = contract::compile(
-        r#"component App:
-  state cancelled = false
-  action stop:
-    cancelled = true
-  view:
-    input type="file" cancel=stop aria-label="Import"
-"#,
-    )
-    .unwrap();
-    let column = StyleColumn::Ios;
-    let mut links = exact_core_link::dynamic(column);
-    links.columns = None;
-    let host = HostInputs {
-        viewport: exact_engine_api::DEFAULT_VIEWPORT,
-        platform: Box::new(FixedMeasure),
-        column,
-    };
-    type Product = CoreEngine<true, true, true, { !exact_core_plan::CARRIED }>;
-    let mut engine = Product::product(plan, 1, host, links).unwrap();
-    engine.open("/").unwrap();
-    let revision = engine.take_revision().unwrap().unwrap();
-    let mut scene = Snapshot::default();
-    scene.apply(&revision).unwrap();
-    let input = scene.roots()[0];
-    assert_eq!(scene.item(input).unwrap().node.kind, Kind::File as u32);
-    assert_eq!(
-        scene
-            .row::<exact_scene::FormControl>(input)
-            .map(|r| r.0.flags),
-        Some(64)
-    );
-}
+#[path = "native_views/file_picker.rs"]
+mod file_picker;
 
-#[test]
-fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order() {
-    use exact_engine_api::ShownInputs;
-    let plan = contract::compile(r#"component App:
-  state log = ""
-  state replaced = false
-  action cancelled:
-    log = log + "cancel "
-  action preview(files: Picked[]):
-    log = log + files.map(f => f.name).join(",")
-  action picked(files: Picked[]):
-    log = log + " " + files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",")
-    replaced = true
-  view:
-    column:
-      input type="file" multiple change=picked aria-label="Upload" testId="plain"
-      if replaced:
-        input type="file" cancel=cancelled aria-label="New draft" testId="replacement"
-      else:
-        input type="file" accept="image/*" multiple input=preview change=picked cancel=cancelled aria-label="Choose Photos" testId="files"
-      text log testId="log"
-"#).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(FixedMeasure),
-            column: StyleColumn::Ios,
-        },
-    )
-    .unwrap();
-    let identity = engine.shown_identity();
-    let mut scene = Snapshot::default();
-    engine.open("/").unwrap();
-    apply_next(&mut engine, &mut scene);
-    let mut find = |name: &str| {
-        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
-            test_id: name.into(),
-        }) else {
-            panic!("missing {name}")
-        };
-        id
-    };
-    let file = find("files");
-    let log = find("log");
-    let node = scene.item(file).unwrap().node;
+#[path = "native_views/files.rs"]
+mod files;
 
-    assert_eq!(node.kind, Kind::File as u32);
-    assert_eq!(scene.row::<exact_scene::Text>(file).unwrap().1, "image/*");
-    let flags = |id| scene.row::<exact_scene::FormControl>(id).unwrap().0.flags;
-    assert_eq!(flags(find("plain")), 32);
-    assert_eq!(flags(file), 32 | 64);
-    let target = Target::new(scene.header.revision, file, node.generation);
-    let post = |engine: &mut CoreEngine, target: Target, kind, value: &str| {
-        let event = Event::Native {
-            target,
-            kind,
-            value: value.into(),
-            request: 0,
-        };
-        assert_eq!(
-            engine.post_shown(identity, target.revision, target.generation, event),
-            Verdict::Queued
-        );
-    };
-    let other = Target::new(
-        scene.header.revision,
-        log,
-        scene.item(log).unwrap().node.generation,
-    );
-    post(&mut engine, other, NativeEvent::FileCancel, "");
-    assert_eq!(engine.run(), Verdict::Dropped);
-    post(&mut engine, target, NativeEvent::FileCancel, "unexpected");
-    assert_eq!(engine.run(), Verdict::AppRefused);
-    post(&mut engine, target, NativeEvent::FileCancel, "");
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut scene);
-    assert_eq!(scene.row::<exact_scene::Text>(log).unwrap().1, "cancel ");
-    let wire = [
-        "app:/tmp/picked/a/0",
-        "one.png",
-        "image/png",
-        "15",
-        "app:/tmp/picked/a/1",
-        "two.jpg",
-        "image/jpeg",
-        "24",
-    ]
-    .join("\0");
-    for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
-        post(&mut engine, target, kind, &wire);
-    }
-    for _ in 0..2 {
-        assert_eq!(engine.run(), Verdict::Accepted);
-        apply_next(&mut engine, &mut scene);
-    }
-    post(&mut engine, target, NativeEvent::FileCancel, "");
-    assert_eq!(engine.run(), Verdict::Dropped);
-    assert!(engine.take_revision().unwrap().is_none());
-    assert_eq!(
-        scene.row::<exact_scene::Text>(log).unwrap().1,
-        "cancel one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
-    );
-}
-
+#[path = "native_views/audio.rs"]
+mod audio;
 #[cfg(exact_vectors)]
 #[path = "native_views/vectors.rs"]
 mod vectors;
@@ -1431,8 +1292,56 @@ fn check_voice(source: &str, names: &[&str]) {
     }
 }
 
+#[path = "native_views/pickers.rs"]
+mod pickers;
 #[path = "native_views/search.rs"]
 mod search;
+
+#[test]
+fn placeholder_size_selects_the_field_reader_and_reaches_the_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (style, size) in [
+        ("", 0),
+        (":\n      ::placeholder:\n        font-size=16", 16),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    textarea aria-label=\"Notes\" testId=\"note\"{style}\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::CompileSession::for_target(Some("ios"))
+            .compile_path(&path)
+            .unwrap();
+        let mask = exact_core_plan::native_tables::selection_for_native(&plan, true);
+        assert_eq!(mask & 1 != 0, size != 0);
+        let (_, scene, nodes) = mount(plan, &["note"]);
+        let row = scene.row::<exact_scene::FieldHints>(nodes[0]);
+        assert_eq!(
+            row.map_or(0, |(hint, _)| hint.editor_events >> 9 & 127),
+            size
+        );
+    }
+}
+
+#[test]
+fn grapheme_boundary_keeps_the_utf16_budget_per_field() {
+    let plan = contract::compile(r#"component App:
+  state draft = ""
+  view:
+    column:
+      textarea bind=draft maxlength=2 -exact-maxlength-boundary="grapheme" aria-label="Answer" testId="area"
+      textarea bind=draft maxlength=2 -exact-keyboard-accessory="done" aria-label="Done" testId="done"
+      textarea bind=draft maxlength=2 -exact-keyboard-accessory="done" -exact-maxlength-boundary="grapheme" aria-label="Both" testId="both"
+      input bind=draft maxlength=2 aria-label="Code" testId="plain"
+      input bind=draft maxlength=0 -exact-maxlength-boundary="grapheme" aria-label="Name" testId="field"
+"#).unwrap();
+    let (_, scene, nodes) = mount(plan, &["area", "done", "both", "plain", "field"]);
+    let fields = [(3, 32), (3, 16), (3, 48), (3, 0), (1, 32)];
+    for (node, expected) in nodes.into_iter().zip(fields) {
+        let (row, _) = scene.row::<exact_scene::FieldHints>(node).unwrap();
+        assert_eq!((row.max_length_plus_one, row.editor_events), expected);
+    }
+}
 
 #[test]
 fn markdown_return_mode_tracks_the_live_editor() {
@@ -1445,11 +1354,15 @@ fn markdown_return_mode_tracks_the_live_editor() {
   view:
     column:
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
+      textarea bind=body testId="blocks" aria-label="Blocks" markup="markdown" -exact-block-handles=true data-markdown-paragraphs=(step == 1 ? some("true") : none)
+      textarea bind=body testId="smart" aria-label="Smart" markup="markdown" -exact-smart-dashes=true
+      input bind=body testId="split" aria-label="Draft" writingsuggestions=(step > 1) -exact-writing-tools=(step == 1 || step == 3)
+      textarea bind=body testId="own" aria-label="Own words" writingsuggestions=(step == 1) -exact-smart-insert-delete=(step == 1)
       button "Next" testId="next" press=advance
 "#;
-    let (mut engine, mut snapshot, nodes) =
-        mount(compile_app(manifest, source).unwrap(), &["body", "next"]);
-    let [body, next] = nodes[..] else {
+    let names = ["body", "blocks", "smart", "own", "split", "next"];
+    let (mut engine, mut snapshot, nodes) = mount(compile_app(manifest, source).unwrap(), &names);
+    let [body, blocks, smart, own, split, next] = nodes[..] else {
         unreachable!()
     };
     for (step, expected) in [1, 2, 0, 1, 2].into_iter().enumerate() {
@@ -1460,5 +1373,81 @@ fn markdown_return_mode_tracks_the_live_editor() {
         }
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(body).unwrap();
         assert_eq!(row.markdown, expected, "step {step}");
+        // The system replaces neither quotes nor dashes in Markdown source.
+        let off = if expected == 0 { 0 } else { 3 };
+        assert_eq!(row.substitutions_off, off, "step {step}");
+        let (row, _) = snapshot.row::<exact_scene::FieldHints>(own).unwrap();
+        assert_eq!(
+            row.substitutions_off,
+            if step == 1 { 0 } else { 56 },
+            "step {step}"
+        );
+        let (row, _) = snapshot.row::<exact_scene::FieldHints>(split).unwrap();
+        assert_eq!(row.substitutions_off, [40, 8, 32, 0, 32][step]);
+        let (row, _) = snapshot.row::<exact_scene::FieldHints>(blocks).unwrap();
+        assert_eq!(row.markdown, if step == 1 { 6 } else { 5 }, "step {step}");
+    }
+    let (row, _) = snapshot.row::<exact_scene::FieldHints>(smart).unwrap();
+    assert_eq!(row.substitutions_off, 1);
+}
+
+#[test]
+fn keyboard_context_follows_the_editor_role() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input aria-label="Word" testId="word" -exact-keyboard-context="word"
+      textarea aria-label="Definition" testId="meaning" -exact-keyboard-context="definition"
+      input aria-label="Other" testId="other"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["word", "meaning", "other"]);
+    for (id, role) in nodes
+        .into_iter()
+        .zip([Some("word"), Some("definition"), None])
+    {
+        assert_eq!(
+            scene
+                .row::<exact_scene::KeyboardContext>(id)
+                .map(|(_, s)| s.as_str()),
+            role
+        );
+    }
+}
+
+#[test]
+fn placeholder_choices_reach_one_native_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let app = |tag: &str, hints: &str| {
+        format!("component App:\n  view:\n    {tag} testId=\"q\" aria-label=\"Catalog\" placeholder={hints}\n")
+    };
+    let choices = r#"["Search by title\nor author", "\n", "Search"]"#;
+    std::fs::write(&path, app("input type=\"search\"", choices)).unwrap();
+    let compile = |host| contract::CompileSession::for_target(Some(host)).compile_path(&path);
+    for host in ["ios", "macos", "android"] {
+        let plan = compile(host).unwrap();
+        let (_, scene, nodes) = mount(plan, &["q"]);
+        let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
+        assert_eq!(words, "Search by title or author\n \nSearch");
+        assert_ne!(row.editor_events & (1 << 17), 0);
+    }
+    for host in ["linux", "windows", "tvos", "watchos"] {
+        let (_, scene, nodes) = mount(compile(host).unwrap(), &["q"]);
+        let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
+        assert_eq!(words, "Search");
+        assert_eq!(row.editor_events & (1 << 17), 0);
+    }
+    for (tag, hints) in [
+        ("textarea", choices),
+        ("input field-sizing=\"content\"", choices),
+        ("input", "[]"),
+        ("input", r#"["ok", ""]"#),
+        ("input", r#"["one", 2]"#),
+    ] {
+        std::fs::write(&path, app(tag, hints)).unwrap();
+        assert!(compile("ios").is_err(), "{tag} {hints}");
     }
 }

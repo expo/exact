@@ -131,6 +131,37 @@ private func checkHiddenContainer() {
 }
 
 @MainActor
+private func checkHiddenScroll() {
+  let host = SessionView(frame: CGRect(x: 0, y: 0, width: 240, height: 200))
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  host.snapshot = Snapshot()
+  var number: UInt64 = 0
+  func update(hidden: Bool, rows: Float = 1000) {
+    host.snapshot!.authored[1] = ExactSceneAuthored(state: hidden ? macDisplayNoneMask : 0)
+    // The layout gives nothing under `display: none` a box.
+    let (width, height): (Float, Float) = hidden ? (0, 0) : (240, 100)
+    try! host.apply(
+      makeRevision(&number, whole: number == 0, roots: [1]) { rev, add in
+        rev.presented = [1]
+        add(1, .box, 0, 0, 0, width, height, [2])
+        add(2, .scroll, SceneFlag.scrolls, 0, 0, width, height, [3])
+        add(3, .text, 0, 0, 0, width, hidden ? 0 : rows, [])
+      })
+  }
+  update(hidden: false)
+  let scroll = host.views[2] as! SceneScrollView
+  scroll.moveClip(to: CGPoint(x: 0, y: 600))
+  update(hidden: true)
+  precondition(scroll.frame.isEmpty)
+  update(hidden: false)
+  precondition(scroll.contentView.bounds.minY == 600, "hiding a scroll view lost its place")
+  // Fewer rows on return leave the reader at the new end.
+  update(hidden: true)
+  update(hidden: false, rows: 300)
+  precondition(scroll.contentView.bounds.minY == 200)
+}
+
+@MainActor
 private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
   try! host.apply(
     makeRevision(&revNum, whole: true, roots: [1]) { _, add in
@@ -163,7 +194,12 @@ private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
     precondition(!top.acceptsFirstResponder && !top.isAccessibilityEnabled())
     let hit = scroller.hitTest(point)
     precondition((hit === top) != blocked && hit !== action, "click passed a disabled button")
+    let blank = NSPoint(x: 120, y: 50)
+    precondition((scroller.hitTest(blank) == nil) == blocked, "scroll hit ignored inertness")
     if !blocked {
+      scroller.axHidden = true
+      precondition(scroller.hitTest(blank) != nil, "accessibility hiding blocked scroll input")
+      scroller.axHidden = false
       top.pointerEventsNone = true
       precondition(scroller.hitTest(point) === action, "pointer opt-out blocked the lower button")
       top.pointerEventsNone = false
@@ -201,14 +237,25 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
       add(6, .text, 0, 0, 0, 0, 0, [])
     })
   let group = host.views[2]!
+  // A group that starts to draw itself shows its own buttons again.
+  for custom in [true, false] {
+    snapshot.authored[2] = ExactSceneAuthored(state: custom ? macCustomSegmentsMask : 0)
+    syncMacTabs(host, snapshot, [2])
+    precondition((MacTabStrip.inGroup(group) == nil) == custom)
+    precondition([3, 4].allSatisfy { host.views[$0]!.isHidden != custom })
+  }
   let strip = MacTabStrip.inGroup(group)!
+  precondition(host.window!.makeFirstResponder(strip))
+  precondition(host.window!.firstResponder === strip)
   for inert in [true, false] {
     try! host.apply(
       makeRevision(&number, whole: false, roots: [1]) { _, add in
         add(1, .box, inert ? SceneFlag.authoredInert : 0, 0, 0, 200, 32, [2])
       })
     precondition(MacTabStrip.inGroup(group) === strip, "inertness replaced the tab strip")
-    precondition(strip.isEnabled != inert && strip.selectedSegment == 0)
+    precondition(strip.isEnabled && strip.isEnabled(forSegment: 1) && strip.selectedSegment == 0)
+    precondition(strip.acceptsFirstResponder != inert)
+    if inert { precondition(!strip.canBecomeKeyView && host.window!.firstResponder !== strip) }
     let hit = group.hitTest(NSPoint(x: 50, y: 16))
     precondition(inert ? hit == nil : hit === strip, "tab strip hit did not follow inertness")
   }
@@ -321,3 +368,77 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
     }
   }
 #endif
+
+enum SceneNativeEvent: UInt32 {
+  case hoverenter = 7
+  case hoverleave = 8
+}
+
+struct MacHoverRun { let element: UInt32 }
+func macHoverRun(_: NSView, _: NSPoint) -> MacHoverRun? { nil }
+func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
+@MainActor func macScrollIsLive(_ view: NSView) -> Bool {
+  (view as? SceneScrollView)?.isLiveScrolling == true
+}
+
+@MainActor func postAppNativeEvent(
+  _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String,
+  _ scene: Snapshot
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+  let sign = kind == SceneNativeEvent.hoverenter.rawValue ? "+" : "-"
+  host.crossings += sign + String(target.node)
+  return true
+}
+
+@MainActor private func checkHoverPath() {
+  let host = SessionView(frame: NSRect(x: 0, y: 0, width: 240, height: 200))
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  var number: UInt64 = 0
+  let hover = SceneFlag.nativeHover | SceneFlag.pressable
+  func publish(_ generation: UInt32) {
+    try! host.apply(
+      makeRevision(&number, whole: true, roots: [1]) { revision, add in
+        add(1, .box, SceneFlag.nativeHover, 0, 0, 240, 200, [2])
+        add(2, .scroll, SceneFlag.scrolls | SceneFlag.nativeHover, 0, 0, 240, 200, [3, 5])
+        add(3, .pressable, hover, 0, 0, 240, 40, [4])
+        add(4, .pressable, hover, 200, 0, 40, 40, [])
+        add(5, .pressable, hover, 0, 50, 240, 40, [])
+        revision.nodes[4].generation = generation
+      })
+  }
+  publish(1)
+  func move(_ id: UInt32?, _ expected: String, line: Int = #line) {
+    host.crossings = ""
+    host.updateHover(id.flatMap { host.views[$0] })
+    precondition(host.crossings == expected, "line \(line) received \(host.crossings)")
+  }
+  move(3, "+1+2+3")
+  move(4, "+4")
+  move(4, "")
+  move(3, "-4")
+  move(4, "+4")
+  move(5, "-4-3+5")
+  publish(2)
+  move(5, "+5")
+  let list = host.views[2] as! SceneScrollView
+  list.isLiveScrolling = true
+  move(5, "-5")
+  move(4, "")
+  list.isLiveScrolling = false
+  move(5, "+5")
+  host.snapshot!.inertSet.insert(2)
+  move(5, "-5-2")
+  move(nil, "-1")
+  host.snapshot!.inertSet.remove(2)
+  move(4, "+1+2+3+4")
+  host.crossings = ""
+  try! host.apply(
+    makeRevision(&number, whole: false, roots: [1]) { rev, add in
+      rev.removals.append(.init(table: SceneTable.node.rawValue, key: 4))
+      add(3, .pressable, hover, 0, 0, 240, 40, [])
+    })
+  precondition(host.crossings == "-4")
+  move(3, "")
+  move(nil, "-3-2-1")
+}

@@ -5,16 +5,25 @@
 //! this, so a plan is constructed in exactly one way and `Plan::validate`
 //! is the one gate before encoding.
 
-use crate::asm::Asm;
+use crate::asm::{Asm, Expansion};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
+use exact_sort::SmallSort;
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
 
+mod defaults;
+#[cfg(any(exact_functions, exact_count_scalars))]
+mod functions;
+mod routes;
 mod runs;
 mod sheets;
+mod sources;
 mod timers;
+mod visit_inputs;
+#[cfg(exact_time_zones)]
+mod zones;
 
 /// One face of a declared family, as [`PlanBuilder::font_family`] takes it:
 /// `@font-face`'s descriptors (LLP 1019 D2).
@@ -28,29 +37,45 @@ pub struct Face<'a> {
     pub stretch: [u16; 2],
     /// Italic, rather than normal.
     pub italic: bool,
+    /// The text sizes that the file has drawings for, low and high in CSS pixels; `[0, 0]` is
+    /// one drawing for every size.
+    pub optical: [u16; 2],
 }
+
+/// The names of the derives that carry a settled false and true ([`PlanBuilder::guard`]).
+pub const GUARDS: [&str; 2] = ["#app-data-guard-false", "#app-data-guard-true"];
 
 /// A plan under construction.
 #[derive(Debug, Default)]
 pub struct PlanBuilder {
-    plan: Plan,
+    pub(crate) plan: Plan,
     interned: HashMap<String, StrId, BuildHasherDefault<BodyHasher>>,
     /// Every code body appended so far, by content: an identical body is
     /// shared. Each reference is validated on its own (`check_code`), so a
     /// shared body is indistinguishable from a copy to every reader.
-    bodies: HashMap<Vec<u8>, Code, BuildHasherDefault<BodyHasher>>,
+    bodies: HashMap<u64, Code, BuildHasherDefault<BodyHasher>>,
     /// The design's values (`theme` rows' and slices'), interned at
     /// [`finish`](Self::finish) after bytecode strings, so a value-only edit
     /// keeps bytecode string ids stable. [`Plan::structure`] sorts the retained
     /// strings and remaps their references, including strings the app pass
     /// adds later (LLP 1121 stage 4).
     values: Vec<(ValueAt, String)>,
-    /// Equal type rows in insertion order, including a resumed plan's duplicates.
-    types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
+    /// The first of each set of equal type rows; a resumed plan can hold duplicates.
+    types_by: HashMap<TypeKey, TypesId, BuildHasherDefault<BodyHasher>>,
+    /// The first type row of each enum, by its members in order.
+    enums_by: HashMap<Vec<StrId>, TypesId, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
-    /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
+    /// Equal runs of each table share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
     params_by: runs::Runs,
+    writes_by: runs::Runs,
+    source_params_by: runs::Runs,
+    mutation_refreshes_by: runs::Runs,
+    /// The functions expanded in each code body that has any.
+    pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
+    /// Whether the plan that this one continues shares shapes. An edit undoes it.
+    #[cfg(exact_code_shapes)]
+    shares_shapes: bool,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -92,17 +117,55 @@ impl Hasher for BodyHasher {
     }
 
     fn finish(&self) -> u64 {
-        self.0
+        // As in CodeSlice::digest, select buckets with the high bits.
+        self.0.rotate_left(16)
     }
 }
 
 impl BodyHasher {
     fn mix(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = (self.0.rotate_left(32) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Plan {
+    /// Give each page chain the identity of its expressions as they now stand. Distinct reads can
+    /// become one, or none, when their values are fixed.
+    pub fn rekey_pages(&mut self) -> Result<(), &'static str> {
+        for i in 0..self.resource_pages.len() {
+            let page = &self.resource_pages[i];
+            let key = crate::bytecode::page_query_key(self, page.resource, page.next_expr)?;
+            let key = key.finish();
+            if self.code(page.query_key_expr) != key {
+                self.resource_pages[i].query_key_expr = Code {
+                    offset: self.code_len() as u32,
+                    len: key.len() as u32,
+                };
+                self.code_mut().extend(key);
+            }
+        }
+        Ok(())
+    }
+
+    /// Append a type without interning it. A zero maximum leaves the type unbounded.
+    pub fn append_type(&mut self, row: TypesRow, maximum: u32) -> TypesId {
+        let index = self.types.len();
+        if maximum != 0 || !self.list_maxima.is_empty() {
+            self.list_maxima.resize(index, ListMaximaRow { maximum: 0 });
+            self.list_maxima.push(ListMaximaRow { maximum });
+        }
+        self.types.push(row);
+        TypesId(index as u32)
     }
 }
 
 impl PlanBuilder {
+    /// Require the additional calendar labels selected at compile time.
+    #[cfg(exact_date_styles)]
+    pub fn date_styles(&mut self, mask: u8) {
+        self.plan.date_styles.push(DateStylesRow { mask });
+    }
+
     /// Empty, with the identities every plan must carry.
     pub fn new(kernel_schema_digest: u64, compiler_identity: u64) -> PlanBuilder {
         let mut builder = PlanBuilder {
@@ -141,10 +204,19 @@ impl PlanBuilder {
             .map(|(i, s)| (s.to_owned(), StrId(i as u32)))
             .collect();
         PlanBuilder {
+            #[cfg(exact_code_shapes)]
+            shares_shapes: plan.shares_code_shapes(),
             plan,
             interned,
             ..PlanBuilder::default()
         }
+    }
+
+    /// Redirect code references after rewriting expressions. Page keys depend
+    /// on the revised reads and must agree with them when the plan is validated.
+    pub fn rewrite_code(&mut self, rewrite: &mut dyn FnMut(&mut Code)) -> Result<(), &'static str> {
+        self.plan.each_code_mut(rewrite);
+        self.plan.rekey_pages()
     }
 
     /// Intern a string.
@@ -161,18 +233,43 @@ impl PlanBuilder {
     /// Append an assembled code body, or return the identical one already
     /// in the pool.
     pub fn code(&mut self, asm: Asm) -> Code {
+        self.code_if(asm, |_, _| true)
+            .expect("unconditional accept")
+    }
+
+    /// Finish `asm` once and intern it into the code pool only when `accept(&bytes, &plan)` holds.
+    /// Rejected bodies leave the code pool and dedup map untouched.
+    pub fn code_if(
+        &mut self,
+        mut asm: Asm,
+        accept: impl FnOnce(&[u8], &Plan) -> bool,
+    ) -> Option<Code> {
+        let expansions = std::mem::take(&mut asm.expansions);
         let bytes = asm.finish();
-        if let Some(code) = self.bodies.get(&bytes) {
-            return *code;
+        if !accept(&bytes, &self.plan) {
+            return None;
         }
+        use std::collections::hash_map::Entry;
+        let mut key = self.bodies.hasher().hash_one(&bytes);
+        // The pool is append-only. Compare the bytes there even on a hash hit.
+        let entry = loop {
+            match self.bodies.entry(key) {
+                Entry::Occupied(e) if self.plan.code(*e.get()) == bytes => return Some(*e.get()),
+                Entry::Occupied(_) => key = key.wrapping_add(1),
+                Entry::Vacant(e) => break e,
+            }
+        };
         let pool = self.plan.code_mut();
         let code = Code {
             offset: pool.len() as u32,
             len: bytes.len() as u32,
         };
         pool.extend_from_slice(&bytes);
-        self.bodies.insert(bytes, code);
-        code
+        if !expansions.is_empty() {
+            self.expansions.insert(bytes, expansions);
+        }
+        entry.insert(code);
+        Some(code)
     }
 
     /// A one-value code body: the value's literal, then `Return`.
@@ -250,14 +347,26 @@ impl PlanBuilder {
 
     /// A string restricted to these finite members. String rows with fields
     /// carry the members as field names (each field has the primitive string type).
+    /// Equal member lists share one row.
     pub fn string_enum(&mut self, values: &[String]) -> TypesId {
         let string = self.primitive(TypeKind::String);
-        let fields: Vec<_> = values.iter().map(|v| (v.as_str(), string)).collect();
-        let id = self.record("enum", &fields);
-        let before = type_key(&self.plan.types[id.0 as usize], 0);
-        self.plan.types[id.0 as usize].kind = TypeKind::String;
-        self.retyped(id, before);
-        id
+        let members: Vec<_> = values.iter().map(|value| self.str(value)).collect();
+        if let Some(&id) = self.enums_by.get(&members) {
+            return id;
+        }
+        let start = self.plan.fields.len() as u32;
+        let fields = members.iter().map(|&name| FieldsRow { name, ty: string });
+        self.plan.fields.extend(fields);
+        let name = self.str("enum");
+        self.push_type(TypesRow {
+            kind: TypeKind::String,
+            elem: None,
+            fields: FieldsRange {
+                start,
+                len: members.len() as u32,
+            },
+            name,
+        })
     }
 
     /// `Option<elem>`.
@@ -294,25 +403,6 @@ impl PlanBuilder {
         )
     }
 
-    /// A record type with named fields in order.
-    pub fn record(&mut self, name: &str, fields: &[(&str, TypesId)]) -> TypesId {
-        let start = self.plan.fields.len() as u32;
-        for (fname, ty) in fields {
-            let name = self.str(fname);
-            self.plan.fields.push(FieldsRow { name, ty: *ty });
-        }
-        let name = self.str(name);
-        self.push_type(TypesRow {
-            kind: TypeKind::Record,
-            elem: None,
-            fields: FieldsRange {
-                start,
-                len: fields.len() as u32,
-            },
-            name,
-        })
-    }
-
     fn push_type(&mut self, row: TypesRow) -> TypesId {
         self.push_type_with_maximum(row, 0)
     }
@@ -321,49 +411,26 @@ impl PlanBuilder {
         // Structural interning keeps equal types equal by id, which is what
         // `Record` opcodes and `conforms` compare against.
         self.index_types();
-        if let Some(rows) = self.types_by.get(&type_key(&row, maximum)) {
-            return rows[0];
+        if let Some(&id) = self.types_by.get(&type_key(&row, maximum)) {
+            return id;
         }
-        self.plan.types.push(row);
-        if maximum != 0 || !self.plan.list_maxima.is_empty() {
-            self.plan
-                .list_maxima
-                .resize(self.plan.types.len(), ListMaximaRow { maximum: 0 });
-            self.plan
-                .list_maxima
-                .last_mut()
-                .expect("just appended a type")
-                .maximum = maximum;
-        }
+        let id = self.plan.append_type(row, maximum);
         self.index_types();
-        TypesId(self.plan.types.len() as u32 - 1)
+        id
     }
 
     /// Index the `types` rows not indexed yet, each under its structure.
     fn index_types(&mut self) {
         for i in self.types_indexed..self.plan.types.len() {
             let maximum = self.plan.list_maxima.get(i).map_or(0, |row| row.maximum);
-            let key = type_key(&self.plan.types[i], maximum);
-            self.types_by
-                .entry(key)
-                .or_default()
-                .push(TypesId(i as u32));
-        }
-        self.types_indexed = self.plan.types.len();
-    }
-
-    /// An enum changes kind after insertion; keep the earliest equal row first.
-    fn retyped(&mut self, id: TypesId, before: TypeKey) {
-        if let Some(rows) = self.types_by.get_mut(&before) {
-            rows.retain(|row| *row != id);
-            if rows.is_empty() {
-                self.types_by.remove(&before);
+            let (row, id) = (&self.plan.types[i], TypesId(i as u32));
+            self.types_by.entry(type_key(row, maximum)).or_insert(id);
+            if row.kind == TypeKind::String && row.fields.len != 0 {
+                let members = row.fields.iter().map(|f| self.plan.field(f).name);
+                self.enums_by.entry(members.collect()).or_insert(id);
             }
         }
-        let after = type_key(&self.plan.types[id.0 as usize], 0);
-        let rows = self.types_by.entry(after).or_default();
-        let at = rows.partition_point(|row| row.0 < id.0);
-        rows.insert(at, id);
+        self.types_indexed = self.plan.types.len();
     }
 
     /// A declared font family and its faces (LLP 1019 D1–D2).
@@ -378,6 +445,8 @@ impl PlanBuilder {
                 stretch_min: face.stretch[0],
                 stretch_max: face.stretch[1],
                 italic: face.italic,
+                optical_min: face.optical[0],
+                optical_max: face.optical[1],
             });
         }
         let name = self.str(name);
@@ -472,6 +541,17 @@ impl PlanBuilder {
         self.plan.axes.push(AxesRow { name, values });
     }
 
+    /// A dial that changes while the app runs, and the derive that gives its value.
+    #[cfg(exact_dials)]
+    pub fn dial(&mut self, name: &str, value: DerivesId, initial: f64) {
+        let name = self.str(name);
+        self.plan.dials.push(DialsRow {
+            name,
+            value,
+            initial,
+        });
+    }
+
     /// An icon token the plan keeps (LLP 1121 D10): its SF Symbol, the
     /// SVG's viewBox and joined `d`, and the SVG's path, each empty for none.
     pub fn icon(&mut self, name: &str, sf: &str, view_box: &str, path: &str, svg: &str) {
@@ -515,212 +595,6 @@ impl PlanBuilder {
             persist: false,
         });
         SlotsId(self.plan.slots.len() as u32 - 1)
-    }
-
-    /// One app-wide query declaration; the lowerer supplies the sorted set.
-    pub fn query_param(&mut self, name: &str) {
-        let name = self.str(name);
-        self.plan.query_params.push(QueryParamsRow { name });
-    }
-
-    /// A route in declaration order. @ref LLP 1038 D2.
-    pub fn route(
-        &mut self,
-        name: &str,
-        pattern: &str,
-        parent: Option<RoutesId>,
-        tab: bool,
-        notfound: bool,
-    ) -> RoutesId {
-        let name = self.str(name);
-        let pattern = self.str(pattern);
-        self.plan.routes.push(RoutesRow {
-            name,
-            pattern,
-            parent,
-            tab,
-            notfound,
-            render: RenderPolicy::Client,
-            activate: ActivatePolicy::Inferred,
-            paint: PaintPolicy::Settled,
-            pages: StrId(0),
-            pages_args: Bytes { offset: 0, len: 0 },
-            presentation: RoutePresentation::Push,
-            detents: StrId(0),
-        });
-        let id = RoutesId(self.plan.routes.len() as u32 - 1);
-        self.plan.routes[id.0 as usize].pages = self.str("");
-        self.plan.routes[id.0 as usize].pages_args = self.no_data();
-        self.plan.routes[id.0 as usize].detents = self.str("");
-        id
-    }
-
-    /// Set a route's presentation and optional comma-separated static sheet detents (`LLP 1209` D2/D3).
-    pub fn set_route_presentation(
-        &mut self,
-        id: RoutesId,
-        presentation: RoutePresentation,
-        detents: &str,
-    ) {
-        let detents = self.str(detents);
-        let row = &mut self.plan.routes[id.0 as usize];
-        row.presentation = presentation;
-        row.detents = detents;
-    }
-
-    /// Declare one route-scoped typed path or query parameter (`LLP 1209` D2/D4).
-    #[allow(clippy::too_many_arguments)]
-    pub fn route_param(
-        &mut self,
-        route: RoutesId,
-        name: &str,
-        is_query: bool,
-        kind: RouteParamKind,
-        identity: bool,
-        required: bool,
-        default_value: &str,
-        enum_values: &str,
-    ) -> RouteParamsId {
-        let name = self.str(name);
-        let default_value = self.str(default_value);
-        let enum_values = self.str(enum_values);
-        self.plan.route_params.push(RouteParamsRow {
-            route,
-            name,
-            is_query,
-            kind,
-            identity,
-            required,
-            default_value,
-            enum_values,
-        });
-        RouteParamsId(self.plan.route_params.len() as u32 - 1)
-    }
-
-    /// Declare one static acyclic single-hop redirect rule (`LLP 1209` D1/D2/D4).
-    pub fn redirect(
-        &mut self,
-        from_pattern: &str,
-        to_route: RoutesId,
-        param_map: &str,
-        status: u32,
-    ) -> RedirectsId {
-        let from_pattern = self.str(from_pattern);
-        let param_map = self.str(param_map);
-        self.plan.redirects.push(RedirectsRow {
-            from_pattern,
-            to_route,
-            param_map,
-            status,
-        });
-        RedirectsId(self.plan.redirects.len() as u32 - 1)
-    }
-
-    /// Declare one route guard (`when <pred> else redirect <target>`, `LLP 1212`, `LLP 1212.001`).
-    pub fn route_guard(
-        &mut self,
-        route: RoutesId,
-        predicate: Code,
-        redirect_to: RoutesId,
-        slot_name: &str,
-    ) -> RouteGuardsId {
-        self.route_guard_full(route, predicate, redirect_to, slot_name, &[], "", None)
-    }
-
-    /// Declare one route guard with optional settled-guard resource dependencies,
-    /// `pending=` component name, and synthesized `@route_hold` slot (`LLP 1212.001` D2).
-    #[allow(clippy::too_many_arguments)]
-    pub fn route_guard_full(
-        &mut self,
-        route: RoutesId,
-        predicate: Code,
-        redirect_to: RoutesId,
-        slot_name: &str,
-        resource_indices: &[u32],
-        pending_component: &str,
-        hold_slot: Option<SlotsId>,
-    ) -> RouteGuardsId {
-        let slot_name = self.str(slot_name);
-        let pending_component = self.str(pending_component);
-        let res_str = resource_indices
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let resources = self.str(&res_str);
-        self.plan.route_guards.push(RouteGuardsRow {
-            route,
-            predicate,
-            redirect_to,
-            slot_name,
-            resources,
-            pending_component,
-            hold_slot,
-        });
-        RouteGuardsId(self.plan.route_guards.len() as u32 - 1)
-    }
-
-    /// Declare an adaptive split column on a parent route (`LLP 1212.000` D2).
-    pub fn route_split(&mut self, route: RoutesId, width: u32, min_width: u32) -> RouteSplitsId {
-        self.route_split_bounds(route, width, min_width, 0, 0)
-    }
-
-    /// Declare an adaptive split column with optional user-resizable pane bounds (`LLP 1212.002` D2).
-    pub fn route_split_bounds(
-        &mut self,
-        route: RoutesId,
-        width: u32,
-        min_width: u32,
-        min_pane: u32,
-        max_pane: u32,
-    ) -> RouteSplitsId {
-        self.plan.route_splits.push(RouteSplitsRow {
-            route,
-            width,
-            min_width,
-            min_pane,
-            max_pane,
-        });
-        RouteSplitsId(self.plan.route_splits.len() as u32 - 1)
-    }
-
-    /// Declare a non-default inbound window targeting policy on a route (`LLP 1212.000` D3).
-    pub fn route_window(&mut self, route: RoutesId, policy: u32) -> RouteWindowsId {
-        self.plan
-            .route_windows
-            .push(RouteWindowsRow { route, policy });
-        RouteWindowsId(self.plan.route_windows.len() as u32 - 1)
-    }
-
-    /// The source that lists a parameterized route's pages, with its
-    /// arguments (LLP 1048.000 D2).
-    pub fn set_route_pages(&mut self, id: RoutesId, source: &str, args: &[Value]) {
-        let source = self.str(source);
-        let args = self.data(&Value::list(args.to_vec()));
-        let row = &mut self.plan.routes[id.0 as usize];
-        row.pages = source;
-        row.pages_args = args;
-    }
-
-    /// A route's declared render, activation and first-paint policies (LLP
-    /// 1048.003 D5, LLP 1048.005); a route declares none is `client`,
-    /// activation inferred, painted settled.
-    pub fn set_route_policy(
-        &mut self,
-        id: RoutesId,
-        render: RenderPolicy,
-        activate: ActivatePolicy,
-        paint: PaintPolicy,
-    ) {
-        let row = &mut self.plan.routes[id.0 as usize];
-        row.render = render;
-        row.activate = activate;
-        row.paint = paint;
-    }
-
-    /// The root slot filled with the launch location. @ref LLP 1038 D2/D5.
-    pub fn set_router(&mut self, slot: SlotsId) {
-        self.plan.router = Some(slot);
     }
 
     /// One locale's texts, `(key, text)` sorted by key, and its format data
@@ -777,6 +651,17 @@ impl PlanBuilder {
         DerivesId(self.plan.derives.len() as u32 - 1)
     }
 
+    /// The subject of a `When` region whose condition is settled as `test`. A publisher finds it by
+    /// the derive's name ([`GUARDS`]) and leaves the other arm out.
+    pub fn guard(&mut self, test: bool) -> Code {
+        let ty = self.primitive(TypeKind::Bool);
+        let body = self.constant(&Value::Bool(test));
+        let guard = self.derive(GUARDS[usize::from(test)], ty, body);
+        let mut asm = Asm::new();
+        asm.load_derive(guard);
+        self.code(asm)
+    }
+
     /// Mark an executable derive row that evaluates at each read in its owner's frame.
     pub fn set_derive_unsettled(&mut self, id: DerivesId, owner: Option<ArmsId>) {
         let row = &mut self.plan.derives[id.0 as usize];
@@ -826,8 +711,7 @@ impl PlanBuilder {
         ResourcesId(self.plan.resources.len() as u32 - 1)
     }
 
-    /// A mutation (LLP 1016): the `option<T>` slot its reply fills, and `T`;
-    /// the source is named at each `send`.
+    /// Each send names its source and shares this `option<T>` reply slot (LLP 1016).
     pub fn mutation(&mut self, name: &str, slot: SlotsId, ty: TypesId) -> MutationsId {
         let name = self.str(name);
         self.plan.mutations.push(MutationsRow {
@@ -841,9 +725,18 @@ impl PlanBuilder {
         MutationsId(self.plan.mutations.len() as u32 - 1)
     }
 
-    /// The action run after each of `mutation`'s answers lands.
+    /// The action run after each of `mutation`'s answers lands. Set the mode and the failure
+    /// action first: an action that receives each reply is the second of two rows.
+    /// Without a failure action it is the first one too.
     pub fn set_mutation_then(&mut self, mutation: MutationsId, action: ActionsId) {
         self.plan.mutations[mutation.0 as usize].then = Some(action);
+        if self.plan.receives_replies(mutation.0 as usize) {
+            let rows = &mut self.plan.mutation_failures;
+            if rows.last().is_none_or(|row| row.mutation != mutation) {
+                rows.push(MutationFailuresRow { mutation, action });
+            }
+            rows.push(MutationFailuresRow { mutation, action });
+        }
     }
 
     /// Bind the private action that receives this send's failure.
@@ -853,21 +746,36 @@ impl PlanBuilder {
             .push(MutationFailuresRow { mutation, action });
     }
 
+    /// The scalar type shared by sends and pending reads of this mutation.
+    #[cfg(exact_send_keys)]
+    pub fn send_key(&mut self, mutation: MutationsId, ty: TypesId) {
+        self.plan.send_keys.push(SendKeysRow { mutation, ty });
+    }
+
+    /// The list of this field, or this source's whole answer, leaves out the items that do not
+    /// match (LLP 1016.005). [`Self::finish`] puts the rows in order.
+    #[cfg(exact_skipped_lists)]
+    pub fn skip_invalid(&mut self, field: Option<FieldsId>, source: Option<SourcesId>) {
+        self.plan
+            .skipped_lists
+            .push(SkippedListsRow { field, source });
+    }
+
     /// `mutation … queue` (LLP 1092 D1), whose sends wait their turn, or
     /// `mutation … parallel` (LLP 1161.000 D1), whose sends run together.
     pub fn set_mutation_mode(&mut self, mutation: MutationsId, mode: MutationMode) {
         self.plan.mutations[mutation.0 as usize].mode = mode;
     }
 
-    /// The resources a send to `mutation` refreshes (LLP 1054.000.000 D1),
-    /// once its resources exist.
+    /// Bind refreshes after declaring the resources (LLP 1054.000.000 D1).
     pub fn mutation_refreshes(&mut self, mutation: MutationsId, resources: &[ResourcesId]) {
-        let start = self.plan.mutation_refreshes.len() as u32;
-        for r in resources {
-            self.plan
-                .mutation_refreshes
-                .push(MutationRefreshesRow { resource: *r });
-        }
+        let run = resources
+            .iter()
+            .map(|&resource| MutationRefreshesRow { resource })
+            .collect();
+        let word = |r: &MutationRefreshesRow| u64::from(r.resource.0);
+        let rows = &mut self.plan.mutation_refreshes;
+        let start = self.mutation_refreshes_by.share(rows, run, word);
         self.plan.mutations[mutation.0 as usize].refreshes = MutationRefreshesRange {
             start,
             len: resources.len() as u32,
@@ -877,10 +785,10 @@ impl PlanBuilder {
     /// A data-source signature (LLP 1027 D2): the parameter types and the
     /// result type every `resource` and `send` naming `name` agree on.
     pub fn source(&mut self, name: &str, params: &[TypesId], ty: TypesId) -> SourcesId {
-        let start = self.plan.source_params.len() as u32;
-        for p in params {
-            self.plan.source_params.push(SourceParamsRow { ty: *p });
-        }
+        let run = params.iter().map(|&ty| SourceParamsRow { ty }).collect();
+        let word = |r: &SourceParamsRow| u64::from(r.ty.0);
+        let rows = &mut self.plan.source_params;
+        let start = self.source_params_by.share(rows, run, word);
         let name = self.str(name);
         self.plan.sources.push(SourcesRow {
             name,
@@ -925,6 +833,17 @@ impl PlanBuilder {
     pub fn refusal(&mut self, source: SourcesId, field: &str) {
         let field = self.str(field);
         self.plan.refusals.push(RefusalsRow { source, field });
+    }
+
+    /// Keep this HTTP source's answers up to date while a resource reads them.
+    pub fn live(&mut self, source: SourcesId) {
+        #[cfg(exact_live_reads)]
+        self.plan.lives.push(crate::generated::LivesRow { source });
+        #[cfg(not(exact_live_reads))]
+        {
+            let _ = source;
+            unreachable!("this product was built without live reads");
+        }
     }
 
     /// A source declared in Contract (LLP 1162.001): the runner answers
@@ -1036,6 +955,27 @@ impl PlanBuilder {
         }
     }
 
+    /// One dispatch that either opens a picker or returns its selection.
+    #[cfg(exact_route_results)]
+    pub fn route_result(
+        &mut self,
+        action: ActionsId,
+        receiver: Option<ActionsId>,
+        args: ArgsRange,
+    ) {
+        // Mutation continuations lower after the other actions. Dispatch searches by action.
+        let rows = &mut self.plan.route_results;
+        let at = rows.partition_point(|row| row.action.0 < action.0);
+        rows.insert(
+            at,
+            RouteResultsRow {
+                action,
+                receiver,
+                args,
+            },
+        );
+    }
+
     /// An action: parameters, the slots it writes, and its body.
     pub fn action(
         &mut self,
@@ -1052,10 +992,9 @@ impl PlanBuilder {
             .collect();
         let word = |r: &ParamsRow| u64::from(r.name.0) << 32 | u64::from(r.ty.0);
         let pstart = self.params_by.share(&mut self.plan.params, run, word);
-        let wstart = self.plan.writes.len() as u32;
-        for slot in writes {
-            self.plan.writes.push(WritesRow { slot: *slot });
-        }
+        let run = writes.iter().map(|&slot| WritesRow { slot }).collect();
+        let word = |r: &WritesRow| u64::from(r.slot.0);
+        let wstart = self.writes_by.share(&mut self.plan.writes, run, word);
         let name = self.str(name);
         self.plan.actions.push(ActionsRow {
             name,
@@ -1070,88 +1009,6 @@ impl PlanBuilder {
             body,
         });
         ActionsId(self.plan.actions.len() as u32 - 1)
-    }
-
-    /// Dispatch `action` after a fixed interval and repeat unless `once` is set.
-    pub fn timer(&mut self, interval_ms: u32, action: ActionsId, once: bool) -> TimersId {
-        self.timer_row(interval_ms, action, once, false)
-    }
-
-    /// Dispatch once per presented or virtual frame (LLP 1073).
-    pub fn frame_timer(&mut self, action: ActionsId) -> TimersId {
-        self.timer_row(0, action, false, true)
-    }
-
-    /// A keyed action queued after a committed change, without a time delay.
-    pub fn change_task(&mut self, action: ActionsId) -> TimersId {
-        let id = self.timer_row(0, action, true, false);
-        self.plan.timers[id.0 as usize].change = true;
-        id
-    }
-
-    fn timer_row(
-        &mut self,
-        interval_ms: u32,
-        action: ActionsId,
-        once: bool,
-        frame: bool,
-    ) -> TimersId {
-        let always = self.constant(&Value::Bool(true));
-        let name = self.str("");
-        self.plan.timers.push(TimersRow {
-            change: false,
-            interval_ms,
-            wait: 0,
-            max_ms: 0,
-            tolerance_ms: 0,
-            action,
-            once,
-            frame,
-            name,
-            gated: false,
-            gate: always,
-            keyed: false,
-            key: always,
-        });
-        TimersId(self.plan.timers.len() as u32 - 1)
-    }
-
-    /// Set the admission kind and optional waiting bound (LLP 1147).
-    pub fn set_timer_wait(&mut self, timer: TimersId, wait: u8, max_ms: u32) {
-        let row = &mut self.plan.timers[timer.0 as usize];
-        row.wait = wait;
-        row.max_ms = max_ms;
-    }
-
-    /// Allow the host to coalesce the wake within this many milliseconds.
-    pub fn set_timer_tolerance(&mut self, timer: TimersId, tolerance_ms: u32) {
-        self.plan.timers[timer.0 as usize].tolerance_ms = tolerance_ms;
-    }
-
-    /// A task's name, for the agent (LLP 1092 D10).
-    pub fn set_timer_name(&mut self, timer: TimersId, name: &str) {
-        self.plan.timers[timer.0 as usize].name = self.str(name);
-    }
-
-    /// Omit the gate or key to leave that input unset (LLP 1092 D7, D9).
-    pub fn set_timer_gate(&mut self, timer: TimersId, gate: Option<Code>, key: Option<Code>) {
-        let row = &mut self.plan.timers[timer.0 as usize];
-        if let Some(gate) = gate {
-            row.gated = true;
-            row.gate = gate;
-        }
-        if let Some(key) = key {
-            row.keyed = true;
-            row.key = key;
-        }
-    }
-
-    /// The delay of a gated or keyed one-shot, evaluated when the task arms.
-    #[cfg(not(exact_literal_timers))]
-    pub fn computed_after(&mut self, delay: Code, action: ActionsId) -> TimersId {
-        let timer = self.timer(0, action, true);
-        self.plan.timer_delays.push(TimerDelaysRow { timer, delay });
-        timer
     }
 
     /// A sequence with its gate, key, playback arguments and end action (LLP 1125 D2).
@@ -1224,6 +1081,13 @@ impl PlanBuilder {
         SurfacesId(self.plan.surfaces.len() as u32 - 1)
     }
 
+    /// Mark an argument of a surface as a colour, whose expression is its constant text.
+    /// Mark the arguments in their order.
+    #[cfg(exact_surface_colors)]
+    pub fn surface_color(&mut self, arg: SurfaceArgsId) {
+        self.plan.surface_colors.push(SurfaceColorsRow { arg });
+    }
+
     /// A node with its bindings, handlers, and (for a canvas) its surface.
     #[allow(clippy::too_many_arguments)]
     pub fn node(
@@ -1268,9 +1132,10 @@ impl PlanBuilder {
     /// Node `id`'s host-known state looks (LLP 1121 D8): each `(state,
     /// bindings)`, its rows after every binding so far, in node order (the
     /// node is the last made) and state order, whatever order they came in.
+    /// [`LooksRow::held`] and [`LooksRow::up`] read the state.
     pub fn set_looks(&mut self, id: NodesId, looks: &[(u8, Vec<BindingsRow>)]) {
         let mut looks: Vec<_> = looks.iter().collect();
-        looks.sort_by_key(|(state, _)| *state);
+        looks.small_sort_by_key(|(state, _)| *state);
         for (state, bindings) in looks {
             let bstart = self.plan.bindings.len() as u32;
             self.plan.bindings.to_mut().extend_from_slice(bindings);
@@ -1301,6 +1166,20 @@ impl PlanBuilder {
     /// settlement: a child's state used outside every region.
     pub fn set_slot_late(&mut self, id: SlotsId) {
         self.plan.slots[id.0 as usize].late = true;
+    }
+
+    /// Declare a root mutation whose request survives interruption.
+    #[cfg(exact_kept_mutations)]
+    pub fn kept_mutation(&mut self, row: KeptMutationsRow) {
+        self.plan.kept_mutations.push(row);
+    }
+
+    /// Keep a root slot in the window restoration record.
+    #[cfg(exact_restoration_state)]
+    pub fn restore_slot(&mut self, slot: SlotsId) {
+        self.plan
+            .restoration_state
+            .push(RestorationStateRow { slot });
     }
 
     /// Mark a root slot persisted (LLP 1116 D5), or not.
@@ -1397,9 +1276,9 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].gate = range;
     }
 
-    /// A component-owned resource's gate and what mounts its instance (LLP
-    /// 1191 S4b): while `mounts` is false the instance is unmounted, and
-    /// the resource drops its value and every request in flight.
+    /// A resource's gate, and when it holds its answer: while `mounts` is false it drops its value
+    /// and every request in flight. For an app's own source that is the gate itself (LLP 1161.002
+    /// D2), else what mounts the owning component (LLP 1191 S4b).
     pub fn set_resource_mount(&mut self, id: ResourcesId, gate: Code, mounts: Code) {
         let range = self.args(&[gate, mounts]);
         self.plan.resources[id.0 as usize].gate = range;
@@ -1484,10 +1363,17 @@ impl PlanBuilder {
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
         }
-        if !self.plan.list_maxima.is_empty() {
-            self.plan
-                .list_maxima
-                .resize(self.plan.types.len(), ListMaximaRow { maximum: 0 });
+        #[cfg(exact_skipped_lists)]
+        self.plan.skipped_lists.sort_by_key(|row| {
+            (
+                row.field.is_none(),
+                row.field.map(|f| f.0),
+                row.source.map(|s| s.0),
+            )
+        });
+        #[cfg(exact_code_shapes)]
+        if self.shares_shapes {
+            self.plan.share_code_shapes();
         }
         self.plan.validate()?;
         Ok(self.plan)
@@ -1497,4 +1383,30 @@ impl PlanBuilder {
     pub fn plan(&self) -> &Plan {
         &self.plan
     }
+}
+
+#[test]
+fn colliding_bodies_keep_distinct_ranges_and_reuse_each_one() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let first = builder.constant(&Value::Number(1.));
+    let mut other = Asm::new();
+    other.number(2.);
+    let bytes = other.finish();
+    let key = builder.bodies.hasher().hash_one(&bytes);
+    builder.bodies.insert(key, first);
+
+    let second = builder.constant(&Value::Number(2.));
+    assert_eq!(builder.plan().code(second), bytes);
+    assert_eq!(builder.constant(&Value::Number(1.)), first);
+    assert_eq!(builder.constant(&Value::Number(2.)), second);
+}
+
+#[test]
+fn rejected_code_leaves_the_pool_and_interner_empty() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let mut asm = Asm::new();
+    asm.number(1.);
+    assert!(builder.code_if(asm, |_, _| false).is_none());
+    assert!(builder.bodies.is_empty());
+    assert_eq!(builder.constant(&Value::Number(2.)).offset, 0);
 }

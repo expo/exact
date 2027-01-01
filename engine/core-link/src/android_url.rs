@@ -1,10 +1,9 @@
-use exact_kernel_style::generated::NodeType;
 use exact_plan::Plan;
 use serde_json::Value;
 use std::path::Path;
 
 /// Shared by Android check and APK staging. Only the standalone hybrid Activity
-/// drains URL commands. A selected plan can have zero additional grants.
+/// opens URLs, the share sheet and a file in another app. A selected plan can have zero additional grants.
 pub fn android_open_url(
     plan: &Plan,
     app: &Path,
@@ -14,21 +13,24 @@ pub fn android_open_url(
         let reason = "Android cannot report whether openURL(url, id) opened. Call openURL(url).";
         return Err(("command.openURL.reply", reason.into()));
     }
-    if !exact_core_plan::open_url_required(plan) {
-        return Ok(None);
-    }
-    let refuse = |reason: &str| ("command.openURL", reason.to_owned());
-    let manifest =
-        super::native::app_manifest(&app.join("app.json")).map_err(|e| ("command.openURL", e))?;
-    let canvas = NodeType::Canvas as u8;
+    let opens = exact_core_plan::open_url_required(plan);
+    let key = match () {
+        () if opens => "command.openURL",
+        () if exact_core_plan::share_required(plan) => "command.share",
+        () if exact_core_plan::show_file_required(plan) => "command.showFile",
+        () => return Ok(None),
+    };
+    let refuse = |reason: &str| (key, reason.to_owned());
+    let manifest = super::native::app_manifest(&app.join("app.json")).map_err(|e| (key, e))?;
     let worlds = manifest["worlds"]
         .as_object()
         .is_some_and(|w| !w.is_empty());
-    let standalone = "openURL requires the standalone Android hybrid host.";
-    if origin || worlds || plan.nodes.iter().any(|node| node.node_type == canvas) {
-        return Err(refuse(standalone));
+    if origin || worlds {
+        let reason = "openURL, share and showFile require the standalone Android hybrid host.";
+        return Err(refuse(reason));
     }
-    let Some(schemes) = manifest.pointer("/open_url/schemes") else {
+    let schemes = manifest.pointer("/open_url/schemes").filter(|_| opens);
+    let Some(schemes) = schemes else {
         return Ok(Some(Vec::new()));
     };
     let grant = |value: &Value| {

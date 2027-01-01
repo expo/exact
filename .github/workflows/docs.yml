@@ -17,6 +17,10 @@ on:
       - 'modules/PACKAGES.md'
       - 'modules/registry/declarations/**'
       - 'game/GUIDE.md'
+      - 'game/guide/APPKIT.md'
+      - 'game/guide/CRATES.md'
+      - 'game/guide/EFFECTS.md'
+      - 'game/guide/PLAYTEST.md'
       - 'game/guide/SPATIAL.md'
       - 'game/asset-bake/ASEPRITE.md'
       - 'toolchain/guides/app.md'
@@ -25,10 +29,15 @@ on:
       - 'diag/REFERENCE.md'
       - 'contract/reference/APP-JSON.md'
       - 'contract/reference/docs/contract-grammar.md'
+      - 'contract/reference/docs/recipes/**'
+      - 'editors/vscode/contract.tmLanguage.json'
       - 'game/guide/TWO-FINGER.md'
+      - 'game/guide/WEB.md'
       - 'game/replay/REPLAY.md'
       - 'security-philosophy.md'
       - 'apps/stocktake/README.md'
+      - 'apps/sentry/GUIDE.md'
+      - 'apps/sentry/DIAGNOSTICS.md'
       - 'contract/reference/CARD.md'
       - 'contract/reference/DIAGNOSTICS.md'
       - 'package.json'
@@ -48,6 +57,10 @@ on:
       - 'modules/PACKAGES.md'
       - 'modules/registry/declarations/**'
       - 'game/GUIDE.md'
+      - 'game/guide/APPKIT.md'
+      - 'game/guide/CRATES.md'
+      - 'game/guide/EFFECTS.md'
+      - 'game/guide/PLAYTEST.md'
       - 'game/guide/SPATIAL.md'
       - 'game/asset-bake/ASEPRITE.md'
       - 'toolchain/guides/app.md'
@@ -56,10 +69,15 @@ on:
       - 'diag/REFERENCE.md'
       - 'contract/reference/APP-JSON.md'
       - 'contract/reference/docs/contract-grammar.md'
+      - 'contract/reference/docs/recipes/**'
+      - 'editors/vscode/contract.tmLanguage.json'
       - 'game/guide/TWO-FINGER.md'
+      - 'game/guide/WEB.md'
       - 'game/replay/REPLAY.md'
       - 'security-philosophy.md'
       - 'apps/stocktake/README.md'
+      - 'apps/sentry/GUIDE.md'
+      - 'apps/sentry/DIAGNOSTICS.md'
       - 'contract/reference/CARD.md'
       - 'contract/reference/DIAGNOSTICS.md'
       - 'package.json'
@@ -76,7 +94,7 @@ jobs:
     timeout-minutes: 30
     concurrency:
       group: docs-build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

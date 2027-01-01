@@ -87,6 +87,327 @@ fn local_contract_calls_and_views_bind_to_their_own_packages() {
 }
 
 #[test]
+fn local_ids_keep_their_entity_in_calls_records_and_views() {
+    let app = meters();
+    let module = r#"type Moved = { card: Id<Card>, deck: Id<Deck> }
+module:
+  async move(card: Id<Card>, destination: Id<Deck, string>) -> Moved
+  view card-panel:
+    prop card: Id<Card>
+    event picked(deck: Id<Deck>)
+"#;
+    app.write("modules/one/module.contract", module);
+    let source = r#"use move, Moved, card-panel from "local/one"
+component App:
+  state selected: Id<Card> = parseId<Card>("01")
+  mutation answer as shape Moved
+  action pick(deck: Id<Deck>):
+    send answer = move(card=selected, destination=deck)
+  view:
+    card-panel card=selected picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    for (from, to, id) in [
+        ("move(card=selected", "move(card=deck", "type-argument"),
+        ("destination=deck", "destination=\"01\"", "type-argument"),
+        (
+            "panel card=selected",
+            "panel card=parseId<Deck>(\"01\")",
+            "contract-view-prop",
+        ),
+    ] {
+        let wrong = source.replace(from, to);
+        assert_eq!(compile(&wrong).err().unwrap().id, id, "{wrong}");
+    }
+    app.write(
+        "modules/one/module.contract",
+        &module.replace("picked(deck: Id<Deck>", "picked(deck: Id<Card>"),
+    );
+    assert_eq!(compile(source).err().unwrap().id, "lower-handler-type");
+}
+
+#[test]
+fn imported_list_limits_survive_aliases_records_and_options() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        r#"type Item = { id: string }
+type Cart = { items: Item[4], batches: option<Id<Item>[4][2]> }
+type Order = { cart: Cart }
+module:
+  stream order: Order latest-value
+"#,
+    );
+    let source = r#"use order, Order, Item as Product from "local/one"
+component App:
+  resource current = order() as shape Order else empty()
+  state kept: Product[4] = []
+  state saved: option<Id<Product>[4][2]> = none
+  action keep:
+    kept = current.cart.items
+    saved = current.cart.batches
+  view:
+    button "Keep" press=keep
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    let plan = compile(source).unwrap();
+    let items = plan
+        .fields
+        .iter()
+        .find(|f| plan.str(f.name) == "items")
+        .unwrap();
+    assert_eq!(plan.list_maximum(items.ty).unwrap().get(), 4);
+    for (from, to) in [
+        ("Product[4]", "Product[3]"),
+        ("[4][2]", "[3][2]"),
+        ("[4][2]", "[4][1]"),
+    ] {
+        let err = compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(err.id, "type-assign", "{err}");
+    }
+}
+
+#[test]
+fn module_answers_fit_only_lists_that_can_hold_them() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  stream picks: string[4] latest-value\n",
+    );
+    let path = app.0.join("app.contract");
+    let compile = |limit: &str| {
+        contract::compile_path_source(
+            &path,
+            &format!(
+                r#"use picks from "local/one"
+component App:
+  resource cards = picks() as shape string[{limit}] else empty()
+  view:
+    text cards.length.toString()
+"#
+            ),
+        )
+    };
+    for limit in ["4", "5", ""] {
+        compile(limit).unwrap();
+    }
+    assert_eq!(compile("3").unwrap_err().id, "contract-module-answers");
+}
+
+#[test]
+fn a_view_prop_alone_can_require_a_list_length_proof() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: number[4]\n",
+    );
+    let path = app.0.join("app.contract");
+    let source = r#"use card-panel from "local/one"
+component App:
+  state open: number[] = []
+  derive shown = range(4)
+  view:
+    card-panel cards=shown height=60
+"#;
+    let compile =
+        |expr: &str| contract::compile_path_source(&path, &source.replace("range(4)", expr));
+    for expr in ["[1, 2]", "range(4)", "open.slice(0, 4)"] {
+        compile(expr).unwrap();
+    }
+    for expr in ["open", "range(5)", "open.slice(0, 5)"] {
+        assert_eq!(
+            compile(expr).unwrap_err().id,
+            "contract-view-prop",
+            "{expr}"
+        );
+    }
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: option<number[4][]>\n",
+    );
+    compile("some([range(4)])").unwrap();
+    assert_eq!(
+        compile("some([range(5)])").unwrap_err().id,
+        "contract-view-prop"
+    );
+}
+
+#[test]
+fn a_view_checks_list_limits_in_each_direction() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        r#"enum Side = "left" | "right"
+module:
+  view card-panel:
+    prop cards: string[4][2]
+    prop sides: Side[2]
+    event picked(ids: string[4])
+"#,
+    );
+    let source = r#"use card-panel from "local/one"
+component App:
+  state shown: string[3][2] = []
+  state count = 0
+  action pick(ids: string[5]):
+    count = ids.length
+  view:
+    card-panel cards=shown sides=["left", "right"] picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let literals = r#"use card-panel from "local/one"
+component App:
+  view:
+    card-panel cards=[] sides=["left", "right"] height=60
+"#;
+    compile(literals).unwrap();
+    let extra = literals.replace("\"right\"", "\"right\", \"left\"");
+    assert_eq!(compile(&extra).err().unwrap().id, "contract-view-prop");
+    for (from, to, id) in [
+        ("[3]", "[5]", "contract-view-prop"),
+        ("[3]", "[]", "contract-view-prop"),
+        ("[5]", "[3]", "lower-handler-type"),
+    ] {
+        let err = compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(err.id, id, "{err}");
+    }
+}
+
+#[test]
+fn local_id_answers_match_the_entity_and_carrier_inside_containers() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:
+  async read() -> Id<Card>
+  value selected: option<Id<Card>>
+  stream picks: Id<Card>[] latest-value
+",
+    );
+    let source = r#"use read, selected, picks from "local/one"
+component App:
+  mutation answer as shape Id<Card, string>
+  resource currentCard = selected() as shape option<Id<Card>>
+  resource cards = picks() as shape Id<Card>[]
+  action sample:
+    send answer = read()
+  view:
+    button "Read" press=sample
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    for (from, to) in [
+        ("Card, string", "Card, number"),
+        ("option<Id<Card>>", "option<Id<Deck>>"),
+        ("Id<Card>[]", "string[]"),
+    ] {
+        let wrong = source.replace(from, to);
+        assert_eq!(
+            compile(&wrong).err().unwrap().id,
+            "contract-module-answers",
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn local_view_ids_follow_the_imported_shape() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "type Card = { title: string }
+module:
+  view card-panel:
+    prop card: Id<Card>
+    event picked(card: Id<Card>)
+",
+    );
+    let source = r#"use card-panel, Card as PanelCard from "local/one"
+type Card = { title: string }
+component App:
+  state title = ""
+  action pick(card: Id<PanelCard>):
+    title = formatId(card)
+  view:
+    card-panel card=parseId<PanelCard>("01") picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    for (from, to, id) in [
+        ("parseId<PanelCard>", "parseId<Card>", "contract-view-prop"),
+        (
+            "card: Id<PanelCard>",
+            "card: Id<Card>",
+            "lower-handler-type",
+        ),
+    ] {
+        let wrong = source.replace(from, to);
+        assert_eq!(compile(&wrong).err().unwrap().id, id, "{wrong}");
+    }
+}
+
+#[test]
+fn an_imported_record_keeps_the_entity_of_its_ids() {
+    let app = meters();
+    app.write(
+        "modules/two/module.contract",
+        "type Card = { title: string }\ntype Moved = { cards: option<Id<Card>[]>, deck: Id<Deck> }\nmodule:\n  async read() -> Moved\n",
+    );
+    app.write(
+        "modules/one/module.contract",
+        "use Moved from \"local/two\"\nmodule:\n  async move(to: Moved) -> unit\n",
+    );
+    let source = r#"use move from "local/one"
+use Card as TheirCard, Moved from "local/two"
+type Card = { title: string }
+component App:
+  action go(theirs: Id<TheirCard>, own: Id<Card>):
+    move(to=Moved(cards=some([theirs]), deck=parseId<Deck>("1")))
+  view:
+    button "Go" press=go(parseId<TheirCard>("1"), parseId<Card>("2"))
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let swapped = source.replace("[theirs]", "[own]");
+    assert_eq!(compile(&swapped).err().unwrap().id, "type-argument");
+}
+
+#[test]
+fn local_view_id_defaults_keep_their_spelling_and_require_typed_overrides() {
+    let app = meters();
+    let module = "module:\n  view card-panel:\n    prop card: Id<Card> = \"01\"\n";
+    app.write("modules/one/module.contract", module);
+    let source = r#"use card-panel from "local/one"
+component App:
+  view:
+    card-panel height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    let plan = compile(source).unwrap();
+    assert!(plan.strings.iter().any(|s| s == "01"));
+    let supplied = source.replace("height=60", r#"card=parseId<Card>("02") height=60"#);
+    let plan = compile(&supplied).unwrap();
+    assert!(plan.strings.iter().any(|s| s == "02"));
+    assert!(!plan.strings.iter().any(|s| s == "01"));
+    let plain = source.replace("height=60", r#"card="01" height=60"#);
+    assert_eq!(compile(&plain).err().unwrap().id, "contract-view-prop");
+    app.write(
+        "modules/one/module.contract",
+        &module.replace("\"01\"", "1"),
+    );
+    assert_eq!(compile(source).err().unwrap().id, "contract-use-local");
+}
+
+#[test]
 fn local_typescript_imports_select_both_calls_and_refuse_unknown_names() {
     let app = meters();
     app.write(
@@ -304,6 +625,106 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 }
 
 #[test]
+fn mac_provider_writes_need_separate_approval_from_temporary_files() {
+    let app = App::new();
+    std::fs::create_dir_all(app.0.join("modules/notes/apple")).unwrap();
+    app.write("modules/notes/apple/Notes.swift", "");
+    app.write(
+        "modules/notes/module.contract",
+        "module:\n  requires fs.write\n  async save() -> string\n",
+    );
+    app.write(
+        "app.contract",
+        r#"use save from "local/notes"
+component App:
+  mutation answer as shape string
+  action write:
+    send answer = save()
+  view:
+    button "Save" press=write
+"#,
+    );
+    let bare = "fs.write";
+    let scoped = "fs.write app:/tmp";
+    let manifest = |grants: &[&str]| {
+        app.manifest(&json!({
+            "app":{"id":"example.notes","name":"Notes"}, "packages":["local/notes"],
+            "host":{"macos":{}, "ios":{}}, "grants":grants
+        }))
+    };
+    let check = |target| contract::preflight(&app.0, target);
+    for grants in [&[][..], &[scoped], &["fs.write doc:/"]] {
+        manifest(grants);
+        for target in [Some("macos"), None] {
+            let errors = check(target).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.code == "manifest-grant-missing"
+                    && e.name.as_deref() == Some(bare)
+                    && e.remedy.contains("`fs.write` without a path")
+                    && e.remedy.contains("releasePickedFile")),
+                "{errors:?}"
+            );
+        }
+    }
+    manifest(&[bare]);
+    check(Some("macos")).unwrap();
+    for target in [Some("ios"), None] {
+        let errors = check(target).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.remedy.contains(scoped)),
+            "{errors:?}"
+        );
+    }
+    manifest(&[bare, scoped]);
+    check(None).unwrap();
+}
+
+#[test]
+fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
+    let app = App::new();
+    for host in ["apple", "android"] {
+        std::fs::create_dir_all(app.0.join("modules/reader").join(host)).unwrap();
+    }
+    app.write(
+        "modules/reader/apple/Reader.swift",
+        "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/android/Reader.kt",
+        "package exact.local.reader",
+    );
+    app.write(
+        "modules/reader/module.contract",
+        "module:\n  requires fs.read\n  async read(path: string) -> string\n",
+    );
+    app.write(
+        "app.contract",
+        "use read from \"local/reader\"\ncomponent App:\n  mutation result as shape string\n  action sample:\n    send result = read(path=\"app:/tmp/a\")\n  view:\n    button \"Read\" press=sample\n",
+    );
+    for (scope, allowed) in [("fs.read app:/tmp", true), ("fs.read", false)] {
+        app.manifest(&json!({
+            "app":{"id":"example.reader","name":"Reader"},
+            "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
+        }));
+        for target in [None, Some("ios"), Some("macos"), Some("android")] {
+            // Android also takes the bare name.
+            let allowed = allowed || target == Some("android");
+            let checked = contract::preflight(&app.0, target);
+            assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
+        }
+    }
+    app.manifest(&json!({
+        "app":{"id":"example.reader","name":"Reader"},
+        "packages":["local/reader"], "grants":[], "host":{"ios":{},"android":{}}
+    }));
+    for target in [None, Some("ios"), Some("android")] {
+        let missing = contract::preflight(&app.0, target).unwrap_err();
+        let named = |e: &contract::PreflightDiagnostic| e.remedy.contains("`fs.read app:/tmp`");
+        assert!(missing.iter().any(named), "{target:?} {missing:?}");
+    }
+}
+
+#[test]
 fn local_type_only_ts_imports_do_not_select_a_provider() {
     let app = meters();
     app.write(
@@ -376,22 +797,43 @@ component App:
       scanner-view id="camera" height=90
       button "Aim" press=aim
 "#;
-    app.write("app.contract", source);
-    app.run(BUILD, 0);
-    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let build = |src: &str| {
+        app.write("app.contract", src);
+        app.run(BUILD, 0);
+        let plan =
+            exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+        assert!(plan.strings.iter().any(|s| s == "@exact:id"));
+        plan
+    };
+    let plan = build(source);
     let [module] = plan.modules.as_slice() else {
         panic!("expected one command")
     };
     assert_eq!(plan.str(module.declared), "camera-view.focus");
     assert_eq!(plan.str(module.package), "local/one");
-    assert!(plan.strings.iter().any(|s| s == "@exact:id"));
     let sub: Value = serde_json::from_str(plan.str(module.substitute)).unwrap();
     assert_eq!(
         sub["viewCommand"],
         json!({"tag":"local-s3-one-camera-view","command":"focus","replay":"once"})
     );
     assert_eq!(sub["compiledEffect"], true);
+    let camera = r#"scanner-view id="camera" height=90"#;
+    let keyed = format!(
+        "{}\ncomponent Card:\n  view:\n    column:\n      {camera}\n",
+        source.replace(camera, "Card() key=1")
+    );
+    let via_prop = format!(
+        "{}\ncomponent Card(target: string):\n  view:\n    scanner-view id=target height=90\n",
+        source.replace(camera, r#"Card(target="camera") key=1"#)
+    );
+    build(&keyed);
+    build(&via_prop);
     for wrong in [
+        keyed.replace("Card() key=1", "Card() key=1\n      Card() key=2"),
+        keyed.replace(
+            "Card() key=1",
+            "for i in [1, 2] key=i:\n        Card() key=i",
+        ),
         source.replace("scale=2", "scale=\"two\""),
         source.replace("target=\"camera\"", "target=\"absent\""),
         source.replace("scanner-view.focus", "scanner-view.missing"),
@@ -403,6 +845,195 @@ component App:
         app.write("app.contract", &wrong);
         app.run(BUILD, 1);
     }
+}
+
+#[test]
+fn a_view_command_with_an_answer_is_sent_by_a_mutation_of_its_type() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "type UndoResult = { changed: boolean, remaining: number }\nmodule:\n  view ink-canvas:\n    command undo(strokes: number) -> UndoResult once\n    command clear() once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.ink","name":"Ink"},"packages":["local/one"]}));
+    let source = r#"use UndoResult, ink-canvas as ink-sheet from "local/one"
+component App:
+  view:
+    column:
+      Page() key=1
+      Page() key=2
+component Page:
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-sheet.undo(target="a", strokes=1)
+  action clear:
+    ink-sheet.clear(target="a")
+  view:
+    column:
+      ink-sheet id="a" height=90
+      button "Undo" press=undo
+      button "Clear" press=clear
+      match failure(undone):
+        some(lost):
+          text lost.code
+        none:
+          text "Sent"
+      match undone:
+        some(done):
+          text `${done.remaining}`
+        none:
+          text "No answer"
+"#;
+    app.write("app.contract", source);
+    app.run(BUILD, 0);
+    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let undo = plan
+        .modules
+        .iter()
+        .find(|m| plan.str(m.declared) == "ink-canvas.undo")
+        .unwrap();
+    let answer = plan.type_(plan.sources[undo.source.0 as usize].ty);
+    assert_eq!(answer.fields.len, 2);
+    let sub: Value = serde_json::from_str(plan.str(undo.substitute)).unwrap();
+    assert_eq!(
+        sub["viewCommand"],
+        json!({"tag":"local-s3-one-ink-canvas","command":"undo","replay":"once"})
+    );
+    let send = r#"send undone = ink-sheet.undo(target="a", strokes=1)"#;
+    for (wrong, message) in [
+        (
+            r#"ink-sheet.undo(target="a", strokes=1)"#,
+            "a mutation sends it",
+        ),
+        (
+            r#"send undone = ink-sheet.undo(target="b", strokes=1)"#,
+            "No `local-s3-one-ink-canvas` has id `b`",
+        ),
+        (
+            r#"send undone = ink-sheet.clear(target="a")"#,
+            "answers nothing",
+        ),
+    ] {
+        app.write("app.contract", &source.replace(send, wrong));
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["message"].as_str().is_some_and(|m| m.contains(message))),
+            "{wrong}: {errors:?}"
+        );
+    }
+    let other = "mutation undone as shape string";
+    app.write(
+        "app.contract",
+        &source.replace("mutation undone as shape UndoResult", other),
+    );
+    app.run(BUILD, 1);
+}
+
+#[test]
+fn a_component_commands_the_view_of_its_own_instance() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view camera-view:\n    command focus(scale: number) once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.camera","name":"Camera"},"packages":["local/one"]}));
+    let camera = r#"camera-view id="camera" height=90"#;
+    let routed = format!(
+        r#"use camera-view from "local/one"
+routes nav:
+  home "/" Home:
+    global "/scan" Scan
+    deck "/deck/:id" Scan
+  notfound NotFound
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home:
+  view:
+    link "Scan" href=path("global")
+component Scan:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+component NotFound:
+  view:
+    text "Not found"
+"#
+    );
+    let own_loop = routed.replace(
+        camera,
+        "for i in [1, 2] key=i:\n        camera-view id=\"camera\" height=90",
+    );
+    let twice = routed.replace(camera, &format!("{camera}\n      {camera}"));
+    let arms = routed.replace(
+        camera,
+        &format!("if true:\n        {camera}\n      else:\n        {camera}"),
+    );
+    let one_route = routed.replace("    deck \"/deck/:id\" Scan\n", "");
+    let rows = format!(
+        r#"use camera-view from "local/one"
+component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Card()
+component Card:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+"#
+    );
+    // The app's command and the card's name the one placed card.
+    let shared = rows
+        .replace(
+            "for i in [1, 2] key=i:\n        Card()",
+            "Card()\n      button \"Aim\" press=start",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n",
+        );
+    let outside = one_route.replace(
+        "component App:\n  view:\n    main ",
+        "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n  view:\n    main click=start ",
+    );
+    let split = one_route.replace("\" Home:", "\" split Home default=global:");
+    for source in [&one_route, &routed, &rows, &shared, &split] {
+        app.write("app.contract", source);
+        app.run(BUILD, 0);
+    }
+    // An element of another kind has the same id.
+    let other_tag = routed.replace(
+        camera,
+        &format!("{camera}\n      text \"Lens\" id=\"camera\""),
+    );
+    for source in [&own_loop, &twice, &arms, &outside, &other_tag] {
+        app.write("app.contract", source);
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors.iter().any(|e| e["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("must identify exactly one"))),
+            "{source}\n{errors:?}"
+        );
+    }
+    let empty = routed.replace("\"camera\"", "\"\"");
+    app.write("app.contract", &empty);
+    let errors = app.run(BUILD, 1);
+    assert!(
+        errors.iter().any(|e| e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a literal target id"))),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -529,6 +1160,28 @@ fn android_permission_approval_names_are_unique_and_literal() {
             "{errors:?}"
         );
     }
+    manifest["android"] = json!({"contributions": {
+        "org.example:map:1.0": ["jni/arm64-v8a/libmap.so"],
+        "android/meter.aar": ["jni/arm64-v8a/libc++_shared.so"],
+    }});
+    app.manifest(&manifest);
+    app.run(PREFLIGHT, 0);
+    for invalid in [
+        json!(["jni/arm64-v8a/libmap.so"]),
+        json!({"org.example:map:1.0": "jni/arm64-v8a/libmap.so"}),
+        json!({"org.example:map:1.0": ["jni/x86_64/libmap.so"]}),
+        json!({"org.example:map:1.0": ["jni/arm64-v8a/*.so"]}),
+    ] {
+        manifest["android"]["contributions"] = invalid;
+        app.manifest(&manifest);
+        let errors = app.run(PREFLIGHT, 1);
+        assert!(
+            errors.iter().any(|e| e["pointer"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("/android/contributions"))),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -556,4 +1209,230 @@ fn a_package_imports_a_local_provider_the_app_lists() {
     app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},"packages":["local/two"]}));
     let errors = app.run(PREFLIGHT, 1);
     assert_eq!(errors[0]["id"], "contract-use-local", "{errors:?}");
+}
+
+#[test]
+fn local_effects_keep_list_action_slots_aligned() {
+    let app = meters();
+    let source = TWO
+        .replace(
+            "  view:",
+            r#"  mutation saved as shape string
+  mutation marked as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  action flag(e: ListActionEvent):
+    send marked = archiveCards(e.keys)
+  view:"#,
+        )
+        .replace(
+            "      button \"Sample\" press=sample",
+            r#"      list:
+        for card in ["A"] key=card:
+          row:
+            button "Archive" press=archive
+            button "Flag" press=flag"#,
+        );
+    app.write("app.contract", &source);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    assert_eq!(
+        plan.types
+            .iter()
+            .filter(|t| plan.str(t.name) == "@list")
+            .count(),
+        1
+    );
+    for slot in &plan.slots {
+        let name = plan.str(slot.name);
+        assert!(map.declared(name).is_some(), "{name}");
+    }
+    let extra = source.replace("    send saved", "    sample()\n    send saved");
+    assert!(contract::compile_path_source(&path, &extra)
+        .unwrap_err()
+        .message
+        .contains("one terminal"));
+}
+
+#[test]
+fn restoration_selects_one_local_visit_read() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"test.reader","name":"Reader"},"packages":["local/reader"]}));
+    std::fs::create_dir_all(app.0.join("modules/reader/ios")).unwrap();
+    app.write("modules/reader/ios/Reader.swift", "");
+    let source = include_str!("../../../../apple/tool/tests/navigation/late_scroll.contract");
+    let module = "modules/reader/module.contract";
+    let read =
+        "type Position = { paragraph: number }\nmodule:\n  read lookup(id: string) -> Position\n";
+    app.write(module, read);
+    app.write("app.contract", source);
+    app.run(BUILD, 0);
+    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let [row] = plan.resources.as_slice() else {
+        panic!("expected one request")
+    };
+    assert!(!row.each.is_empty());
+    assert!(exact_core_plan::native_tables::restoration_resources(&plan).eq([0]));
+    let mut session = exact_core_plan::boot_selected(
+        plan.redecode().unwrap(),
+        1,
+        Default::default(),
+        "/articles/a",
+        0.,
+        exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios),
+    )
+    .unwrap();
+    let [call] = session.take_calls().try_into().ok().unwrap();
+    let (visit, status) = session.restoration_lookup(0).unwrap();
+    assert_eq!(
+        status,
+        exact_core_plan::VisitLookup::Pending(call.capability)
+    );
+    session.settle_work(call.capability, None).unwrap();
+    assert_eq!(
+        session.restoration_lookup(0),
+        Some((visit, exact_core_plan::VisitLookup::Failed))
+    );
+    assert!(session.take_calls().is_empty());
+    for invalid in [
+        source.replace("restore=position", "restore=missing"),
+        source.replace("id=id)", "id=id) when id != \"\""),
+        source.replace("id=id)", "id=id) for i in [1]"),
+        source.replace("lookup(id=id)", "remote(id)"),
+    ] {
+        app.write("app.contract", &invalid);
+        let errors = app.run(BUILD, 1);
+        assert!(format!("{errors:?}").contains("restore="), "{errors:?}");
+    }
+    app.write("app.contract", source);
+    app.manifest(
+        &json!({"app":{"id":"test.reader","name":"Reader"},"packages":["local/reader"],"grants":["net.fetch"]}),
+    );
+    for invalid in [
+        read.replace(
+            "read lookup(id: string) -> Position",
+            "stream lookup(id: string): Position latest-value",
+        ),
+        format!("{read}  requires net.fetch\n"),
+    ] {
+        app.write(module, &invalid);
+        let errors = app.run(BUILD, 1);
+        assert!(format!("{errors:?}").contains("restore="), "{errors:?}");
+    }
+}
+
+#[test]
+fn only_the_view_that_declares_a_slot_can_place_children() {
+    let app = meters();
+    let module = "modules/one/module.contract";
+    let source = TWO.replace(
+        "height=60\n      right",
+        "height=60:\n        text \"Child\"\n      right",
+    );
+    app.write("app.contract", &source);
+    let compile = || contract::compile_path(&app.0.join("app.contract"));
+    let refusal = compile().unwrap_err();
+    assert_eq!(refusal.id, "lower-leaf-children");
+    assert!(refusal.message.contains("`slot`") && refusal.message.contains("module.contract"));
+    let schema = std::fs::read_to_string(app.0.join(module)).unwrap();
+    for (line, fix) in [
+        ("slot footer", "without a name"),
+        ("slot\n    slot", "duplicate slot"),
+    ] {
+        app.write(module, &format!("{schema}    {line}\n"));
+        let error = compile().unwrap_err();
+        assert!(error.message.contains(fix), "{error:?}");
+    }
+    app.write(module, &format!("{schema}    slot\n"));
+    compile().unwrap();
+    for slug in ["one", "two"] {
+        for (platform, file) in [("android", "Meter.kt"), ("ios", "Meter.swift")] {
+            let dir = app.0.join(format!("modules/{slug}/{platform}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+    }
+    contract::preflight(&app.0, Some("android")).unwrap();
+    let errors = contract::preflight(&app.0, Some("web")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.remedy.contains("left-meter")
+            && e.source_span().is_some_and(|span| span.line == 12)
+            && e.remedy.contains("`slot`")
+            && e.remedy.contains("column")
+            && e.remedy.contains("Android")),
+        "{errors:?}"
+    );
+    app.write("app.contract", TWO);
+    for target in ["web", "android"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+    }
+    app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},
+        "packages":["local/one","local/two"], "host":{"ios":{}, "web":{}}}));
+    let guarded = TWO.replace(
+        "component App:",
+        "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page",
+    ).replace(
+        "      right-meter",
+        "      if page.platform == \"ios\":\n        left-meter label=\"Card\" height=60:\n          text \"Child\"\n      right-meter",
+    );
+    app.write("app.contract", &guarded);
+    contract::preflight(&app.0, None).unwrap();
+    app.write(
+        "app.contract",
+        &guarded.replace(
+            "      right-meter",
+            "      left-meter label=\"Shared\" height=60:\n        text \"Child\"\n      right-meter",
+        ),
+    );
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|e| e.remedy.contains("`slot`"))
+            .map(|e| e.source_span().unwrap().line)
+            .collect::<Vec<_>>(),
+        [18],
+        "{errors:?}"
+    );
+    app.write(
+        "app.contract",
+        &source.replace(
+            "height=60\n      button",
+            "height=60:\n        text \"Other\"\n      button",
+        ),
+    );
+    assert_eq!(compile().unwrap_err().id, "lower-leaf-children");
+}
+
+#[test]
+fn split_default_does_not_import_data_of_the_same_name() {
+    let app = App::new();
+    app.write(
+        "decks.contract",
+        r#"data all: string = "All decks"
+component Decks:
+  view:
+    text all
+"#,
+    );
+    app.write(
+        "app.contract",
+        r#"use Decks from "./decks.contract"
+routes nav:
+  library "/" split Library default=all:
+    all "/all" Decks
+  notfound Missing
+component App:
+  view:
+    main position="relative":
+      outlet
+component Library:
+  view:
+    link "All" href="/all"
+component Missing:
+  view:
+    text "Missing"
+"#,
+    );
+    contract::compile_path(&app.0.join("app.contract")).unwrap();
 }

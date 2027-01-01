@@ -74,6 +74,119 @@ const SOURCE: &str = r#"component App:
       text result.toString() testId="result"
 "#;
 
+/// What a window with commands does needs no module and no `copyText` beside the Rust queries.
+#[test]
+fn live_queries_open_a_window_with_commands_for_what_needs_one() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.pane","name":"Pane"}}"#,
+    );
+    let worker = root.path().join(live::FILE);
+    std::fs::write(&worker, b"worker").unwrap();
+    let press = |to: &str| SOURCE.replace("press=increment", to);
+    let text = |to: &str| SOURCE.replace("text result.toString()", to);
+    let command = |to: &str| SOURCE.replace("n = n + 1", to);
+    let crossed = press("press=increment hover=over").replacen(
+        "  action increment",
+        "  action over(inside: bool, e: PointerEvent):\n    n = e.clientX\n  action increment",
+        1,
+    );
+    let field = r#"textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[])"#;
+    let marked = text(field).replace(
+        "  action inc",
+        "  state note = \"\"\n  action edit(next: string):\n    note = next\n  action inc",
+    );
+    let page = SOURCE.replace(
+        "  state n",
+        "  resource page = exactPage() as shape Page\n  state n",
+    );
+    let page = page.replace("result.toString()", "(page.hasFocus ? \"Here\" : \"Away\")");
+    let clocked = press("pointerdown=increment").replace(
+        "      button",
+        "      time datetime=1700000300000 format=\"countdown\"\n      button",
+    );
+    for source in [
+        press("-exact-menu=\"status\" press=increment"),
+        press("pointerdown=increment"),
+        crossed,
+        text("text result.toString() user-select=\"text\" selectionchange=increment"),
+        command("removeAllRanges()"),
+        format!("decoration mark color=\"#15803d\"\n{marked}"),
+        command("openURL(\"https://example.test/\")"),
+        format!("type Page = {{ hasFocus: bool }}\n{page}"),
+        clocked,
+    ] {
+        write("app.contract", &source);
+        let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+        let mut app = live::describe(root.path(), &plan, false, "sample")
+            .unwrap_or_else(|e| panic!("{e}\n{source}"));
+        assert_eq!(app.provider(&plan), Provider::QueryCommands, "{source}");
+        live::seal(&mut app, &plan, &worker).unwrap();
+        let bytes = encode(&app, &plan).unwrap();
+        live::decode(&bytes, &worker, Provider::QueryCommands).unwrap();
+        for other in [Provider::Queries, Provider::TimedQueries] {
+            assert!(live::decode(&bytes, &worker, other).is_err(), "{source}");
+        }
+    }
+}
+
+/// The build finds a presenter by the parts that the app needs.
+#[test]
+fn live_queries_name_the_parts_for_their_requests_and_motion() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.team","name":"Team"}}"#,
+    );
+    let worker = root.path().join(live::FILE);
+    std::fs::write(&worker, b"worker").unwrap();
+    let load = |method: &str, call: &str| {
+        let load = format!("source load() -> string:\n  url \"https://team.example/a\"\n{method}");
+        load + &SOURCE.replace("  view:", &format!("{call}  view:"))
+    };
+    let read = "  resource names = load() as shape string\n";
+    let send = "  mutation names as shape string\n  action save:\n    send names = load()\n";
+    let text = |to: &str| SOURCE.replace("text result.toString()", to);
+    let fade = r#"text result.toString() opacity=(n == 1 ? 1 : 0) transition="opacity 1s linear""#;
+    let swipe = SOURCE.replace(
+        "      button",
+        "      column gesture=\"swipe(left)\" swipeleft=increment:\n        text \"Swipe\"\n      button",
+    );
+    let picture = r#"image "https://team.example/ada.png" width=32 height=32 alt="Ada""#;
+    let turn = SOURCE.to_owned() + "      box width=20 height=20 rotate=\"45deg\"\n";
+    let both = load("", read).replace("text result.toString()", fade);
+    for (source, parts) in [
+        (load("", read), &[live::READS][..]),
+        (load("  method POST\n", send), &[live::SENDS]),
+        (text(picture), &[live::READS]),
+        (text(fade), &[live::MOTION]),
+        (swipe, &[live::MOTION]),
+        (turn, &[live::MOTION]),
+        (both, &[live::READS, live::MOTION]),
+        (SOURCE.to_owned(), &[]),
+        (SOURCE.replace("n = n + 1", "removeAllRanges()"), &[]),
+    ] {
+        write("app.contract", &source);
+        let plan = contract::compile_path(&root.path().join("app.contract"))
+            .unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let mut app = live::describe(root.path(), &plan, false, "sample")
+            .unwrap_or_else(|e| panic!("{e}\n{source}"));
+        live::seal(&mut app, &plan, &worker).unwrap();
+        let bytes = encode(&app, &plan).unwrap();
+        let (app, plan) = live::decode(&bytes, &worker, app.provider(&plan)).unwrap();
+        let named = live::window_parts(&app, &plan);
+        let named: Vec<_> = named.into_iter().map(|(part, _)| part).collect();
+        assert_eq!(named, parts, "{source}");
+    }
+    // The rules for an address stay those of an app without Rust queries.
+    write("app.contract", &load("", read).replace("https:", "http:"));
+    let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+    assert!(live::describe(root.path(), &plan, false, "sample").is_err());
+}
+
 #[test]
 fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let root = tempfile::tempdir().unwrap();
@@ -90,6 +203,17 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let plain = compile(SOURCE);
     let app = live::describe(root.path(), &plain, false, "sample").unwrap();
     assert_eq!(app.provider(&plain), Provider::Queries);
+    let context = compile(&SOURCE.replace("press=increment", "contextmenu=increment"));
+    let mut app = live::describe(root.path(), &context, false, "sample").unwrap();
+    assert_eq!(app.provider(&context), Provider::Queries);
+    let worker = root.path().join(live::FILE);
+    std::fs::write(&worker, b"worker").unwrap();
+    live::seal(&mut app, &context, &worker).unwrap();
+    let bytes = encode(&app, &context).unwrap();
+    live::decode(&bytes, &worker, Provider::Queries).unwrap();
+    assert!(live::decode(&bytes, &worker, Provider::TimedQueries).is_err());
+    assert!(exact_linux_api::context_part(&app, &context));
+    assert!(!exact_linux_api::context_part(&app, &plain));
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));
@@ -98,7 +222,7 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let untimed = compile(&format!("component App:\n  view:\n    {time}\n"));
     assert!(describe(root.path(), &untimed, false)
         .unwrap_err()
-        .contains("Datetime"));
+        .contains("`datetime`"));
     let timed = format!(
         "type Clock = {{ epochAtZero: number }}\n{}",
         SOURCE.replace(
@@ -114,9 +238,23 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
+    live::pin(&mut app, Some("a1".into()), "secret.keep one".into());
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
-    live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let pinned = live::receipt(&read).unwrap().app_lock.as_deref();
+    assert_eq!(pinned, Some("a1"));
+    assert_eq!(live::grants(&read), "secret.keep one");
+    for (lock, grants) in [
+        (None, "secret.keep one"),
+        (Some("b2"), "secret.keep one"),
+        (Some("a1"), "secret.keep two"),
+    ] {
+        let mut app = app.clone();
+        live::pin(&mut app, lock.map(Into::into), grants.into());
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
+    }
     assert!(live::decode(&bytes, &file, Provider::Queries).is_err());
     assert!(decode(&bytes).is_err());
     let mut renamed = app.clone();
@@ -154,7 +292,8 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
     );
     std::fs::write(&file, script).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (calls, thread) = exact_linux::live::Queries::start(file).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
     let plan = contract::compile(SOURCE).unwrap();
     let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
         plan,
@@ -187,6 +326,130 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
     thread.join().unwrap();
 }
 
+#[cfg(all(target_os = "linux", feature = "queries"))]
+#[test]
+fn the_worker_of_the_queries_answers_a_mutation_and_the_refresh_after_it() {
+    use exact_plan::Value;
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(live::FILE);
+    let reply = |key, value: Value| {
+        let answer = exact_engine_carrier::Answered {
+            key,
+            reply: exact_engine_api::Reply::Called(Ok(value.to_bytes())),
+        };
+        serde_json::to_string(&answer).unwrap()
+    };
+    let expect = |source: &str, answer: String| {
+        format!("read -r call\ncase \"$call\" in *'\"{source}\"'*) echo 'exact-carrier {answer}';; *) exit 1;; esac\n")
+    };
+    let script = [
+        expect("line", reply(1, Value::str("empty"))),
+        expect("write", reply(2, Value::Bool(true))),
+        expect("line", reply(3, Value::str("hello"))),
+    ];
+    std::fs::write(
+        &file,
+        format!("#!/bin/sh\n{}read -r call\n", script.concat()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let manifest = r#"{"app":{"id":"org.example.lines","name":"Lines"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let entry = root.path().join("app.contract");
+    let source = r#"component App:
+  resource line = line() as shape string
+  mutation sent as shape bool refreshes line
+  action send:
+    send sent = write("hello")
+  view:
+    column:
+      button "Send" press=send testId="send"
+      text line testId="line"
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let mut app = live::describe(root.path(), &plan, false, "sample").unwrap();
+    live::seal(&mut app, &plan, &file).unwrap();
+    let bytes = encode(&app, &plan).unwrap();
+    let (_, plan) = live::decode(&bytes, &file, Provider::Queries).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: exact_linux::Host<_, ()> =
+        exact_linux::Host::boot_product(plan, "/", calls, (), (400, 400), links).unwrap();
+    let (send, hear) = mpsc::channel();
+    host.wake_with(Box::new(move || drop(send.send(()))));
+    for expected in ["empty", "hello"] {
+        if expected == "hello" {
+            host.press(host.find("send").unwrap()).unwrap();
+        }
+        loop {
+            host.settle().unwrap();
+            host.frame().unwrap();
+            if host.text("line").as_deref() == Some(expected) {
+                break;
+            }
+            hear.recv_timeout(Duration::from_secs(10))
+                .expect("an answer");
+        }
+    }
+    drop(host);
+    thread.join().unwrap();
+}
+
+#[cfg(all(target_os = "linux", feature = "queries"))]
+#[test]
+fn a_wake_between_queries_reads_the_live_resources_again() {
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("worker");
+    let reply = |key, n| {
+        let answer = exact_engine_carrier::Answered {
+            key,
+            reply: exact_engine_api::Reply::Called(Ok(exact_plan::Value::Number(n).to_bytes())),
+        };
+        format!("exact-carrier {}", serde_json::to_string(&answer).unwrap())
+    };
+    // The wake comes while no query is out, then two come while one is.
+    let script = format!(
+        "#!/bin/sh\nread call\necho '{}'\necho '{WAKE}'\nread call\necho '{WAKE}'\necho '{WAKE}'\necho '{}'\nread call\necho '{}'\nread call\n",
+        reply(1, 2.),
+        reply(2, 3.),
+        reply(3, 4.),
+        WAKE = "exact-carrier \"wake\"",
+    );
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
+    let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
+        contract::compile(SOURCE).unwrap(),
+        "/",
+        calls,
+        (),
+        (400, 400),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    let (send, hear) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = send.send(());
+    }));
+    loop {
+        host.settle().unwrap();
+        host.frame().unwrap();
+        if host.text("result").as_deref() == Some("4") {
+            break;
+        }
+        hear.recv_timeout(Duration::from_secs(10))
+            .expect("an answer or a wake");
+    }
+    drop(host);
+    thread.join().unwrap();
+}
+
+#[cfg(all(target_os = "linux", feature = "queries"))]
 #[test]
 fn seeded_live_worker_withdraws_a_retired_call_and_ignores_its_late_value() {
     use exact_linux::{Answer, Calls, Host};
@@ -318,6 +581,28 @@ fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
         .unwrap_err()
         .contains("drawing surfaces"));
     live::drawing_services(&plan, &drawer).unwrap();
+    let listener = source.replace("  view:", "  action hear(key: string):\n    n = 0\n  view:");
+    let view = compile(&listener.replace("column:", "column keydown=hear:"));
+    let why = live::drawing_services(&view, &drawer).unwrap_err();
+    assert!(why.contains("`keydown`"), "{why}");
+    let field = compile(&listener.replace(
+        "button \"Add\" press=increment",
+        "input aria-label=\"Search\" keydown=hear",
+    ));
+    live::drawing_services(&field, &drawer).unwrap();
+    for event in ["keyup", "keycapture"] {
+        let field = compile(&listener.replace(
+            "button \"Add\" press=increment",
+            &format!("input aria-label=\"Search\" {event}=hear"),
+        ));
+        let why = live::drawing_services(&field, &drawer).unwrap_err();
+        assert!(why.contains(&format!("`{event}`")), "{why}");
+    }
+    let turned = source
+        .replace("component App:\n", "type Turn = { orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n")
+        .replace("    column:\n", "    column:\n      text `${at.orientationAngle}`\n");
+    let why = live::drawing_services(&compile(&turned), &drawer).unwrap_err();
+    assert!(why.contains("`orientationAngle`"), "{why}");
     for duplicate in [1, 2] {
         let roster = [drawer[0].clone(), ("plot".to_owned(), duplicate)];
         assert!(live::drawing_services(&plan, &roster).is_err());
@@ -405,6 +690,27 @@ component App:
     let product = |p: &exact_plan::Plan| delivery::product(root.path(), p, false, None);
     let app = product(&plan).unwrap();
     assert_eq!(app.provider(&plan), Provider::Facts);
+    // A status item and a page read need the windows of D15. The clock stays out.
+    let item = "    column:\n      button \"Away\" -exact-menu=\"status\"\n      text `";
+    let page = source
+        .replace(
+            "type Release",
+            "type Page = { hasFocus: bool }\ntype Release",
+        )
+        .replace(
+            "  view:",
+            "  resource page = exactPage() as shape Page\n  view:",
+        )
+        .replace("${status.linked}", "${status.linked} ${page.hasFocus}");
+    for windowed in [source.replace("    text `", item), page] {
+        let plan = compile(&windowed);
+        let app = product(&plan).unwrap();
+        assert_eq!(app.provider(&plan), Provider::TimedCommands);
+        assert!(!exact_linux_api::services::needs_clock(&plan));
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(delivery::decode(&bytes).is_err());
+        delivery::decode_for(&bytes, Provider::TimedCommands).unwrap();
+    }
     let bytes = encode(&app, &plan).unwrap();
     assert!(decode(&bytes).is_err());
     let (app, _) = delivery::decode(&bytes).unwrap();
@@ -520,6 +826,38 @@ component App:
         assert!(services::needs_clock(&decoded));
         assert_eq!(delivery::installed(&restored).is_some(), source == hidden);
     }
+    // A window that a control or a page read needs has a runner of its own, also for the clock.
+    let page = time
+        .replace("component", "type Page = { hasFocus: bool }\ncomponent")
+        .replace(
+            "  view",
+            "  resource page = exactPage() as shape Page\n  view",
+        )
+        .replace("clock.timeZone", "(page.hasFocus ? clock.timeZone : \"\")");
+    let form = "component App:
+  state on = false
+  action flip(checked: bool):
+    on = checked
+  action clear:
+    setRangeText(\"note\", \"\", 0, 1)
+  view:
+    column:
+      time datetime=1700000300000 format=\"countdown\"
+      input type=\"checkbox\" checked=on change=flip aria-label=\"On\"
+      textarea id=\"note\" value=\"\" aria-label=\"Note\"
+      button \"Clear\" press=clear
+";
+    for source in [page.as_str(), form] {
+        let plan = compile(source);
+        let app = product(&plan);
+        assert_eq!(app.provider(&plan), Provider::TimedCommands);
+        let bytes = encode(&app, &plan).unwrap();
+        for other in [Provider::TimedFacts, Provider::Facts] {
+            assert!(delivery::decode_for(&bytes, other).is_err());
+        }
+        let (restored, decoded) = delivery::decode_for(&bytes, Provider::TimedCommands).unwrap();
+        assert_eq!(restored.provider(&decoded), Provider::TimedCommands);
+    }
     let rewrite = |package: &[u8], plan: &exact_plan::Plan| {
         use sha2::{Digest, Sha256};
         let parts = package[32..].splitn(3, |&b| b == b'\n').collect::<Vec<_>>();
@@ -538,4 +876,64 @@ component App:
     ));
     assert!(delivery::decode_for(&rewrite(&timed, &mixed), Provider::TimedFacts).is_err());
     assert_eq!(services::select(&mixed), Some(Provider::TimedQueries));
+}
+
+#[test]
+fn a_clock_runs_beside_requests_and_sample_rows() {
+    use exact_linux_api::{delivery, CLOCK_REPAIR};
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    let named = r#"{"app":{"id":"org.example.trips","name":"Trips"}}"#;
+    let sampled = r#"{"app":{"id":"org.example.trips","name":"Trips"},"host":{"linux":{"local":{
+        "version":1,"url":"https://trips.example.test/trips","seed":"trips.json"}}}}"#;
+    std::fs::create_dir(root.path().join("strings")).unwrap();
+    write("strings/en.json", r#"{"trips":"Trips"}"#);
+    write("strings/de.json", r#"{"trips":"Reisen"}"#);
+    write("trips.json", r#"[{"id":7,"title":"Coast"}]"#);
+    let translated = include_str!("trips.contract");
+    let reads = translated
+        .split_once("  mutation")
+        .map(|(before, rest)| (before, rest.split_once("  view:").unwrap().1));
+    let (before, view) = reads.unwrap();
+    let view = view.replace(" press=rename", "");
+    let reads = format!("{before}  view:{view}");
+    let compile = |source: &str| {
+        write("app.contract", source);
+        contract::compile_path(&root.path().join("app.contract")).unwrap()
+    };
+    let language = reads.replace(
+        "time datetime=arrival format=\"countdown\"",
+        "text \"Soon\"",
+    );
+    for (manifest, source, provider) in [
+        (sampled, translated, Provider::Local),
+        (named, translated, Provider::Sends),
+        (named, reads.as_str(), Provider::Reads),
+        (named, language.as_str(), Provider::Reads),
+    ] {
+        write("app.json", manifest);
+        let plan = compile(source);
+        let app = delivery::product(root.path(), &plan, false, None).unwrap();
+        assert_eq!(app.provider(&plan), provider);
+        let bytes = encode(&app, &plan).unwrap();
+        let (_, plan) = decode(&bytes).unwrap();
+        assert!(exact_linux_api::services::needs_clock(&plan));
+        // A presenter from before the clock reached these windows must refuse the package.
+        let header = String::from_utf8_lossy(&bytes[32..]).into_owned();
+        assert!(header.lines().next().unwrap().contains("-clock"));
+    }
+    assert!(CLOCK_REPAIR.contains("wall-clock"));
+    // Build facts travel in the payload of a window without requests.
+    write("app.json", named);
+    let told = translated
+        .replace("component", "type Told = { version: string }\ncomponent")
+        .replace(
+            "  mutation",
+            "  resource told = exactDelivery() as shape Told\n  mutation",
+        );
+    let refusal = delivery::product(root.path(), &compile(&told), false, None).unwrap_err();
+    assert!(
+        refusal.contains("`save` with `exactDelivery()`"),
+        "{refusal}"
+    );
 }

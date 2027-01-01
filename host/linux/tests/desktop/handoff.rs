@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in super::super) const SOURCE: &str = r#"type Status = { seq: number, staged: bool, version: string, buildNumber: string }
+pub(in crate::desktop) const SOURCE: &str = r#"type Status = { seq: number, staged: bool, version: string, buildNumber: string }
 component App:
   resource status = exactDelivery() as shape Status
   state count = 0
@@ -21,9 +21,16 @@ component App:
         button "Update now" press=apply testId="apply"
 "#;
 
-pub(in super::super) fn package(source: &str, slots: &[(&str, &str)]) -> Result<Vec<u8>, String> {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+pub(in crate::desktop) fn package(source: &str, slots: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+    package_in(tempfile::tempdir().unwrap().path(), source, slots)
+}
+
+/// Package an app from a folder that may hold its tables.
+pub(in super::super) fn package_in(
+    root: &std::path::Path,
+    source: &str,
+    slots: &[(&str, &str)],
+) -> Result<Vec<u8>, String> {
     std::fs::write(
         root.join("app.json"),
         r#"{"app":{"id":"test.app","name":"Board"}}"#,
@@ -38,12 +45,12 @@ pub(in super::super) fn package(source: &str, slots: &[(&str, &str)]) -> Result<
     };
     assert!(api::delivery::product(root, &plan, false, Some(release)).is_err());
     let app = api::delivery::live_product(root, &plan, release, slots)?;
-    let bytes = api::encode(&app, &plan)?;
+    let bytes = api::encode_update(&app, &plan)?;
     assert!(api::delivery::decode(&bytes).is_err());
     Ok(bytes)
 }
 
-pub(in super::super) const SLOTS: &[(&str, &str)] = &[("count", "board.passengers.v1")];
+pub(in crate::desktop) const SLOTS: &[(&str, &str)] = &[("count", "board.passengers.v1")];
 
 #[test]
 fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
@@ -53,6 +60,13 @@ fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
         SLOTS,
     )
     .unwrap();
+    let watched = SOURCE.replace(
+        "  view:\n",
+        "  action seen(e: IntersectionObserverEntry):\n    count = count + 1\n  action sized(w: number, h: number):\n    count = h\n  view:\n",
+    );
+    let watched = watched.replacen("press=", "intersect=seen resize=sized press=", 1);
+    assert_ne!(watched, SOURCE);
+    package(&watched, SLOTS).unwrap();
     assert!(package(&SOURCE.replace("deliveryCheck()", "setScheme()"), SLOTS).is_err());
     assert!(package(SOURCE, &[]).is_err());
     assert!(package(SOURCE, &[("count", "")]).is_err());
@@ -63,7 +77,7 @@ fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
     .is_err());
 }
 
-pub(in super::super) fn publish(
+pub(in crate::desktop) fn publish(
     f: &Fixture,
     app: &Installation,
     seq: u64,

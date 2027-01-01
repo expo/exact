@@ -5,6 +5,8 @@
   height:auto!important;
   min-height:0!important;
   z-index:2;
+}
+:where([data-route-modal][navigationpresentation=modal]) {
   border-radius:12px 12px 0 0;
   overflow:clip;
   background:Canvas;
@@ -13,14 +15,14 @@
 [data-route-top=false]:has(+[data-route-top=true][navigationpresentation=modal]) {
   visibility:visible;
 }
-:has(>[data-route-modal][navigationpresentation=modal]:not([inert]))::before {
+/*pane{*/:has(>[data-route-modal]/*dialog{*/:not(dialog)/*}else{*//*}dialog*/[navigationpresentation=modal]:not([inert]))::before {
   content:"";
   position:fixed;
   inset:0;
   z-index:1;
   background:var(--exact-scrim,rgb(0 0 0 / .2));
 }
-@media (width < 840px) and (height >= 480px) {
+/*}else{*//*}pane*/@media (width < 840px)/*dialog{*//*}else{*/ and (height >= 480px)/*}dialog*/ {
   [data-route-modal][navigationpresentation=modal][navigationdetent] {
     top:auto!important;
     height:100dvh!important;
@@ -41,12 +43,20 @@
     --sheet-side:max(32px, env(safe-area-inset-left,0px), env(safe-area-inset-right,0px));
     --sheet-end:max(32px, env(safe-area-inset-top,0px), env(safe-area-inset-bottom,0px));
     --sheet-height:min(45rem, 100dvh - 2 * var(--sheet-end));
-    width:min(35rem, 100vw - 2 * var(--sheet-side))!important;
+    width:min(var(--sheet-width,35rem), 100% - 2 * var(--sheet-side))!important;
     height:var(--sheet-height)!important;
     max-height:var(--sheet-height)!important;
+  }
+  :where([data-route-modal][navigationpresentation=modal]) {
     border-radius:32px;
   }
-  [data-route-modal][navigationpresentation=modal][navigationdetent^=fit-content] {
+  /*placement{*/[data-route-modal][navigationpresentation=modal][data-sheet-placement=leading] {
+    margin-inline-start:var(--sheet-side)!important;
+  }
+  [data-route-modal][navigationpresentation=modal][data-sheet-placement=trailing] {
+    margin-inline-end:var(--sheet-side)!important;
+  }/*}else{*//*}placement*/
+  [data-route-modal][navigationpresentation=modal]/*limit{*/:is([data-sheet-fit=true],:not([data-sheet-fit])[navigationdetent^=fit-content])/*}else{*/[navigationdetent^=fit-content]/*}limit*/ {
     height:fit-content!important;
   }
 }

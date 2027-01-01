@@ -55,6 +55,11 @@ int32_t exact_sdui_widget_take_event(ExactSduiHost *host, uint32_t arena_id, uin
 int32_t exact_sdui_widget_lower_chart(ExactSduiHost *host, uint32_t arena_id, uint32_t chart_idx,
                                       float viewport_w, float viewport_h, uint8_t *out_ptr,
                                       size_t out_cap, size_t *out_len);
+/* Little-endian uint32_t vector length, vector bytes, then UTF-8 rows in series order
+ * x|y|series index|point index|label|source x|source y. */
+int32_t exact_sdui_widget_lower_chart_scene(ExactSduiHost *host, uint32_t arena_id,
+                                            uint32_t chart_idx, float viewport_w, float viewport_h,
+                                            uint8_t *out_ptr, size_t out_cap, size_t *out_len);
 
 int32_t exact_sdui_deliver_x3rs_frame(ExactSduiHost *host, uint32_t arena_id, uint64_t stream_id,
                                       const uint8_t *frame_ptr, size_t frame_len);
@@ -84,6 +89,8 @@ int32_t exact_sdui_remote_get_island_number(const ExactSduiHost *host, uint32_t 
 
 int32_t exact_sdui_open_artifact_sheet(ExactSduiHost *host, const uint8_t *id_ptr, size_t id_len,
                                        bool large_detent);
+int32_t exact_sdui_receive_artifact_event(const ExactSduiHost *host, const uint8_t *text_ptr,
+                                          size_t text_len, bool user_gesture);
 int32_t exact_sdui_dismiss_artifact_sheet(ExactSduiHost *host);
 int32_t exact_sdui_copy_last_texts_json(const ExactSduiHost *host, uint8_t *out_ptr, size_t out_cap,
                                         size_t *out_len);

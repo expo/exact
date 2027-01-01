@@ -51,7 +51,7 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
                 .iter()
                 .flat_map(|p| &p.targets)
                 .filter(|t| t.supported)
-                .filter_map(|t| Some((t.target.as_str(), t.refusal_for_slice(&s.name)?)))
+                .filter_map(|t| Some((t.target.as_str(), schema.slice_refusal(t, &s.name)?)))
                 .collect();
             if !refused.is_empty() {
                 row["targetRefusals"] = json!(refused);
@@ -69,10 +69,17 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
             TypeRef::Unit => Value::Null,
             other => Value::String(type_string(other, &enums)?),
         };
-        operations.push(json!({
+        let mut entry = json!({
             "name": op.name, "slice": op.slice, "options": fields(&op.args)?,
             "answers": answers, "result": op.result, "grants": op.grants,
-        }));
+        });
+        if op.requires_user_activation {
+            entry["activation"] = true.into();
+        }
+        if op.read_only {
+            entry["readOnly"] = true.into();
+        }
+        operations.push(entry);
     }
     let mut refusals = BTreeMap::new();
     let support = schema.providers.iter().flat_map(|p| &p.targets);
@@ -110,6 +117,30 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         "shapes": shapes, "enums": enums, "operations": operations, "streams": streams,
         "views": views, "publishedValues": published, "targetRefusals": refusals,
     });
+    if schema.package_id == crate::local::NOTIFICATIONS {
+        let mut events = Vec::new();
+        if let Some(stream) = schema.streams.iter().find(|s| s.name == "actions") {
+            let crate::StreamContract::Lossless { capacity } = stream.contract else {
+                return Err("notification actions must keep every delivery".into());
+            };
+            events.push(json!({
+                "event": crate::local::NOTIFICATION_CLICK, "slice": stream.slice,
+                "raised": "activation", "on": "root", "args": ["NotificationEvent"],
+                "hold": capacity, "grants": stream.grants,
+            }));
+        }
+        if let Some(wake) = schema.streams.iter().find(|s| s.name == "silentPush") {
+            events.push(json!({
+                "event": crate::local::PUSH_MESSAGE, "slice": wake.slice,
+                "raised": "wake", "on": "root", "args": ["PushMessage"],
+                "hold": 1, "budget": 25_000, "grants": wake.grants,
+            }));
+        }
+        doc["events"] = json!(events);
+    }
+    for stream in schema.streams.iter().filter(|s| !s.args.is_empty()) {
+        doc["streams"][&stream.name]["options"] = json!(fields(&stream.args)?);
+    }
     for target in Target::ALL {
         let Some(provider) = schema.default_provider(target) else {
             continue;
@@ -194,11 +225,18 @@ pub fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<St
     Ok(match ty {
         TypeRef::Bool => "bool".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } => "number".into(),
+        TypeRef::Id { entity } => format!("Id<{entity}>"),
         TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "bytes".into(),
         TypeRef::Handle { handle_kind, .. } => format!("handle<{handle_kind}>"),
         TypeRef::Option { inner } => format!("option<{}>", type_string(inner, enums)?),
-        TypeRef::List { item, .. } => format!("{}[]", type_string(item, enums)?),
+        TypeRef::List { item, max_len } => {
+            let item = type_string(item, enums)?;
+            match max_len {
+                Some(n) => format!("{item}[{n}]"),
+                None => format!("{item}[]"),
+            }
+        }
         TypeRef::Named { name } => match enums.get(name.as_str()) {
             Some(m) => format!("enum<{}>", m.join("|")),
             None => name.clone(),
@@ -271,6 +309,7 @@ mod tests {
                     callbacks: vec![],
                     durable: None,
                     grants: vec![],
+                    read_only: false,
                     requires_user_activation: false,
                     requires_foreground: false,
                     doc: String::new(),
@@ -295,6 +334,7 @@ mod tests {
                     callbacks: vec![],
                     durable: None,
                     grants: vec![],
+                    read_only: false,
                     requires_user_activation: false,
                     requires_foreground: false,
                     doc: String::new(),

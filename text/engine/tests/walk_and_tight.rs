@@ -55,6 +55,9 @@ impl<S: Shaper> Shaper for CountingShaper<S> {
     fn metrics(&mut self, font: FontId) -> FontMetrics {
         self.inner.metrics(font)
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.inner.primary(style)
+    }
 
     fn fallback(
         &mut self,
@@ -467,6 +470,46 @@ fn shaper_free_walker_returns_estimated_on_unsafe_and_refuses_seeded_false_exact
         .core
         .measure_block(LineOffer::width(px(120.)), None)
         .is_exact());
+}
+
+/// Cached runs of both directions prove a line's width without a shaper.
+#[test]
+fn mixed_lines_measure_exact_without_a_shaper() {
+    let mut shaper = CountingShaper::new(DeterministicShaper { em: 10. });
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        for text in ["abc אבג", "abc אבג 12 דהו  xyz זחט"] {
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle::default()],
+                Settings {
+                    direction,
+                    ..Default::default()
+                },
+                &mut shaper,
+            )
+            .unwrap();
+            assert!(!p.core.all_breaks_prefix_exact);
+            for w in [45., 75., 125., 400.] {
+                let label = format!("{direction:?} {text} w={w}");
+                let offer = LineOffer::width(px(w));
+                assert_walk_matches_layout(&p, offer, &mut shaper, &label);
+                let mut with_shaper = Vec::new();
+                let expected = p
+                    .core
+                    .walk_line_ranges(offer, Some(&mut shaper), |r| with_shaper.push(r));
+                let mut without = Vec::new();
+                let got = p.core.walk_line_ranges(offer, None, |r| without.push(r));
+                // Equal outcomes are both `Exact`: a walk with a shaper always is.
+                assert_eq!(got, expected, "{label}");
+                assert_eq!(without, with_shaper, "{label}");
+                assert_eq!(
+                    p.core.tight_width_exact(px(w), px(1.), None),
+                    p.core.tight_width_exact(px(w), px(1.), Some(&mut shaper)),
+                    "{label}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

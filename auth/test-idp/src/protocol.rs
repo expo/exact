@@ -1,5 +1,5 @@
 use crate::wire::{Request, Response};
-use crate::{FaultConfig, IdpConfig, Served};
+use crate::{FaultConfig, IdpConfig, Served, PASSWORD};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Serialize;
 use serde_json::json;
@@ -41,6 +41,9 @@ pub struct Provider {
     issuer: String,
     accounts: HashSet<String>,
     default_account: Option<String>,
+    mount: &'static str,
+    api_key: Option<&'static str>,
+    picture: Option<&'static [u8]>,
     allowed_callback_schemes: Vec<String>,
     codes: HashMap<String, Code>,
     refresh: HashMap<String, (String, String)>,
@@ -71,6 +74,9 @@ impl Provider {
             issuer,
             accounts,
             default_account,
+            mount: config.mount,
+            api_key: config.api_key,
+            picture: config.picture,
             allowed_callback_schemes: config.allowed_callback_schemes,
             code_ttl: config.code_ttl.unwrap_or(Duration::from_secs(60)),
             access_ttl: config.access_ttl.unwrap_or(Duration::from_secs(3600)),
@@ -83,22 +89,35 @@ impl Provider {
         let target = request.target.as_str();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let (method, served) = (request.method.clone(), path.to_owned());
-        let response = match (request.method.as_str(), path) {
+        let endpoint = path.strip_prefix(self.mount).unwrap_or_default();
+        let response = match (request.method.as_str(), endpoint) {
             ("GET", "/oauth/authorize") => self.authorize(query, faults),
-            ("POST", "/oauth/token") => self.token(request.form, faults),
+            ("POST", "/oauth/token") => {
+                let params = match self.api_key {
+                    Some(key) => json_fields(&request, query, key),
+                    None => request.form.as_deref().and_then(fields),
+                };
+                self.token(params, faults)
+            }
             ("GET", "/api/me" | "/userinfo") => {
-                let key = if path == "/userinfo" {
+                let key = if endpoint == "/userinfo" {
                     "sub"
                 } else {
                     "subject"
                 };
                 self.log.me_count += 1;
-                let access = request.bearer.and_then(|token| self.access.get(&token));
-                access
-                    .filter(|_| !faults.reject_bearer)
-                    .filter(|(_, expires)| Instant::now() < *expires)
-                    .map(|(subject, _)| Response::json("200 OK", json!({(key):subject})))
+                self.bearer(&request, faults)
+                    .map(|subject| Response::json("200 OK", json!({(key):subject})))
                     .unwrap_or_else(|| self.error("401 Unauthorized", "invalid_token"))
+            }
+            ("GET", path) if self.picture.is_some() && path.starts_with("/api/pictures/") => {
+                match self.bearer(&request, faults).and(self.picture) {
+                    Some(picture) => Response::Picture(picture),
+                    None => self.error("401 Unauthorized", "invalid_token"),
+                }
+            }
+            (_, path) if path.starts_with("/api/app/") => {
+                self.error("401 Unauthorized", "invalid_token")
             }
             ("GET", "/fixture/log") => return Response::json("200 OK", &self.log),
             _ => self.error("404 Not Found", "not_found"),
@@ -109,6 +128,25 @@ impl Provider {
             status: response.code(),
         });
         response
+    }
+
+    /// The account that `request` names, for one that the test answers. `None` leaves the answer
+    /// to the provider.
+    pub fn lets_in(&self, request: &Request, faults: FaultConfig) -> Option<Option<String>> {
+        let path = request.target.strip_prefix(self.mount)?;
+        if !path.starts_with("/api/app/") {
+            return None;
+        }
+        match request.bearer {
+            None => Some(None),
+            Some(_) => self.bearer(request, faults).map(|a| Some(a.to_owned())),
+        }
+    }
+
+    /// The account of a live access token.
+    fn bearer(&self, request: &Request, faults: FaultConfig) -> Option<&str> {
+        let (subject, expires) = self.access.get(request.bearer.as_ref()?)?;
+        (!faults.reject_bearer && Instant::now() < *expires).then_some(subject)
     }
 
     pub fn served(&self) -> &[Served] {
@@ -233,9 +271,9 @@ impl Provider {
         Response::Redirect(redirect.into())
     }
 
-    fn token(&mut self, form: Option<Vec<u8>>, faults: FaultConfig) -> Response {
+    fn token(&mut self, params: Option<Fields>, faults: FaultConfig) -> Response {
         self.log.token_count += 1;
-        let Some(params) = form.as_deref().and_then(fields) else {
+        let Some(params) = params else {
             return self.error("400 Bad Request", "invalid_request");
         };
         let grant = value(&params, "grant_type");
@@ -254,6 +292,13 @@ impl Provider {
         }
         let Some((client, subject)) = (match grant {
             "authorization_code" => self.redeem(&params),
+            "password" => {
+                let (client, user) = (value(&params, "client_id"), value(&params, "username"));
+                (!client.is_empty()
+                    && self.accounts.contains(user)
+                    && value(&params, "password") == PASSWORD)
+                    .then(|| (client.into(), user.into()))
+            }
             "refresh_token" => self
                 .refresh
                 .get(value(&params, "refresh_token"))
@@ -285,10 +330,16 @@ impl Provider {
         } else {
             &subject
         };
-        let body = json!({
+        let mut body = json!({
             "access_token": access, "token_type": "Bearer", "expires_in": expires,
-            "refresh_token": refresh, "subject": identity, "issuer": self.issuer,
+            "refresh_token": refresh,
         });
+        if self.api_key.is_some() {
+            body["user"] = json!({ "id": identity });
+        } else {
+            body["subject"] = json!(identity);
+            body["issuer"] = json!(self.issuer);
+        }
         let until = Instant::now() + Duration::from_secs(expires);
         self.expires.insert((until, Grant::Access(access.clone())));
         self.access.insert(access, (subject.clone(), until));
@@ -329,7 +380,11 @@ impl Provider {
 pub fn is_refresh(request: &Request) -> bool {
     let grant = request.form.as_deref().and_then(fields);
     request.method == "POST"
-        && request.target.split('?').next() == Some("/oauth/token")
+        && request
+            .target
+            .split('?')
+            .next()
+            .is_some_and(|path| path.ends_with("/oauth/token"))
         && grant.is_some_and(|fields| value(&fields, "grant_type") == "refresh_token")
 }
 
@@ -368,6 +423,20 @@ fn fields(bytes: &[u8]) -> Option<Fields> {
         let previous = fields.insert(name.into_owned(), value.into_owned());
         previous.is_none().then_some(fields)
     })
+}
+
+/// The parameters of a JSON token request, by their OAuth names.
+fn json_fields(request: &Request, query: &str, key: &str) -> Option<Fields> {
+    let mut params: Fields = serde_json::from_slice(request.json.as_deref()?).ok()?;
+    let grant = fields(query.as_bytes())?.remove("grant_type")?;
+    if request.api_key.as_deref() != Some(key) || params.contains_key("username") {
+        return None;
+    }
+    if let Some(email) = params.remove("email") {
+        params.insert("username".into(), email);
+    }
+    params.insert("grant_type".into(), grant);
+    Some(params)
 }
 
 fn value<'a>(fields: &'a Fields, key: &str) -> &'a str {
@@ -435,7 +504,7 @@ fn maintenance_count(retained: usize, scan_past_live: bool) -> [usize; 2] {
     let rotate = |provider: &mut Provider, refresh: &str, expired_token| {
         let body = format!("grant_type=refresh_token&refresh_token={refresh}").into_bytes();
         let response = provider.token(
-            Some(body),
+            fields(&body),
             FaultConfig {
                 expired_token,
                 ..Default::default()
@@ -462,6 +531,8 @@ fn maintenance_count(retained: usize, scan_past_live: bool) -> [usize; 2] {
                     target: "/api/me".into(),
                     bearer: Some(current.into()),
                     form: None,
+                    json: None,
+                    api_key: None,
                 },
                 FaultConfig::default(),
             );
@@ -511,6 +582,8 @@ fn seeded_expired_code_redemption_leaves_the_ninth_grant_for_maintenance() {
         target: String::from(target),
         bearer: None,
         form,
+        json: None,
+        api_key: None,
     };
     let response = provider.respond(
         request(
@@ -543,8 +616,8 @@ fn a_token_status_fault_answers_its_status_and_spends_nothing() {
             token_status: status,
             ..FaultConfig::default()
         };
-        let form = b"grant_type=refresh_token&refresh_token=fixture".to_vec();
-        provider.token(Some(form), faults)
+        let form = fields(b"grant_type=refresh_token&refresh_token=fixture");
+        provider.token(form, faults)
     };
     let refusal = r#"{"error":"invalid_grant"}"#;
     for status in [
@@ -572,8 +645,8 @@ fn a_token_status_fault_answers_its_status_and_spends_nothing() {
         token_body: Some(r#"["invalid_grant"]"#),
         ..FaultConfig::default()
     };
-    let form = b"grant_type=refresh_token&refresh_token=fixture".to_vec();
-    let answered = provider.token(Some(form), faults);
+    let form = fields(b"grant_type=refresh_token&refresh_token=fixture");
+    let answered = provider.token(form, faults);
     assert!(
         matches!(answered, Response::Content("400 Bad Request", _, body)
         if body == r#"["invalid_grant"]"#)

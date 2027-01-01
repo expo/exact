@@ -20,7 +20,19 @@ pub fn install(s: &mut Session, bindings: Bindings) -> u32 {
 
 /// Installs the wheel capability selected by the page export.
 pub fn install_with_wheel<const WHEEL: bool>(s: &mut Session, bindings: Bindings) -> u32 {
-    let done = available::<WHEEL>(bindings).and_then(|b| s.shared().devices_with_wheel::<WHEEL>(b));
+    let shake = s.shared().recognizes_shake();
+    let done = available::<WHEEL>(bindings)
+        .and_then(|b| match !shake && b.wants_shake(Player(0)) {
+            true => Err(refusal::shake_unavailable()),
+            false => s.shared().devices_with_wheel::<WHEEL>(b),
+        })
+        .and_then(|()| s.shared().host_shake(shake));
+    s.done(done)
+}
+
+/// States, before [`install`], that this page recognizes a shake.
+pub fn shake_ready(s: &mut Session) -> u32 {
+    let done = s.shared().devices_with_wheel::<false>(Bindings::new());
     s.done(done)
 }
 
@@ -70,10 +82,17 @@ pub fn button(s: &mut Session, button: u32, down: bool) -> u32 {
 }
 
 /// The pointer over view 0, at `at` in the page's CSS pixels with the view's top
-/// left at `origin`, in a phase (0 down, 1 move, 2 up, 3 cancel).
+/// left at `origin`, in a phase (0 down, 1 move, 2 up, 3 cancel). On a page with
+/// `multiTouch`, the bits above the phase's two are the contact's slot.
 pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u32 {
     use PointerPhase::{Cancel, Down, Move, Up};
+    #[cfg(exact_game_multi_touch)]
+    let (slot, phase) = (phase as usize >> 2, phase & 3);
     let done = match [Down, Move, Up, Cancel].get(phase as usize) {
+        #[cfg(exact_game_multi_touch)]
+        _ if slot >= exact_game_core::ContactSlot::ALL.len() => {
+            Err(invalid_control(s, "a contact's slot"))
+        }
         Some(&phase) => {
             let at = At {
                 view: ViewId(0),
@@ -82,7 +101,11 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
                 ratio: 1.0,
                 phase,
             };
-            admit(s, move |sh| sh.device(DeviceEvent::Pointer(at)))
+            #[cfg(exact_game_multi_touch)]
+            let event = DeviceEvent::Contact(exact_game_core::ContactSlot::ALL[slot], at);
+            #[cfg(not(exact_game_multi_touch))]
+            let event = DeviceEvent::Pointer(at);
+            admit(s, move |sh| sh.device(event))
         }
         None => Err(invalid_control(s, "a pointer's phase")),
     };
@@ -110,6 +133,12 @@ pub fn focus(s: &mut Session, focused: bool) -> u32 {
 /// not know or bindings that overlap (with the input crate's refusal and its fix).
 pub fn rebind(s: &mut Session) -> u32 {
     rebind_with_wheel::<true>(s)
+}
+
+/// The device was shaken once, as the page recognized it.
+pub fn shake(s: &mut Session) -> u32 {
+    let done = admit(s, |sh| sh.shake());
+    s.done(done)
 }
 
 fn available<const WHEEL: bool>(bindings: Bindings) -> Result<Bindings, Refusal> {
@@ -322,6 +351,19 @@ macro_rules! export_gamepad {
             devices_pad_leave(s, index: u32) -> u32 = $crate::devices::pad_leave(s, index);
             devices_pad_button(s, index: u32, button: u32, down: u32) -> u32 = $crate::devices::pad_button(s, index, button, down != 0);
             devices_pad_axis(s, index: u32, axis: u32, value: f32) -> u32 = $crate::devices::pad_axis(s, index, axis, value);
+        }
+    };
+}
+
+/// Lets a page's bindings name `Shake`, beside [`crate::export_devices!`]. A page
+/// without it carries no motion reader and refuses that name.
+#[macro_export]
+macro_rules! export_shake {
+    () => {
+        $crate::calls! {
+            devices_shake_ready(s) -> u32 = $crate::devices::shake_ready(s);
+            devices_shake(s) -> u32 = $crate::devices::shake(s);
+            devices_wants_shake(s) -> u32 = u32::from(s.shared().wants_shake());
         }
     };
 }

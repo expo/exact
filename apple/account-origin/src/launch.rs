@@ -40,40 +40,54 @@ type Provider = (
     Option<(String, String)>,
 );
 
-fn read_provider(record: &str) -> Result<Provider, String> {
+pub(crate) fn read_provider(record: &str) -> Result<Provider, String> {
     if record.contains('\r') || record.contains('\0') {
         return Err("the sign-in record contains forbidden control bytes; rebuild the app from its manifest".into());
     }
-    let mut lines = record.split('\n');
-    let mut field = |name: &str| {
-        lines
-            .next()
-            .filter(|line| !line.is_empty() || name == "scopes")
-            .filter(|line| !line.chars().any(char::is_control))
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                format!("the sign-in record has no `{name}`; rebuild the app from its manifest")
-            })
-    };
-    let [issuer, authorization_endpoint, token_endpoint, client_id, callback_uri, access_secret, scopes] =
-        RECORD.map(&mut field);
-    let config = AuthConfig {
-        issuer: issuer?,
-        authorization_endpoint: authorization_endpoint?,
-        token_endpoint: token_endpoint?,
-        client_id: client_id?,
-        callback_uri: callback_uri?,
-        access_secret: access_secret?,
-        scopes: scopes?
-            .split(' ')
-            .filter(|s| !s.is_empty())
-            .map(Into::into)
-            .collect(),
+    let mut lines = record.split('\n').peekable();
+    let config = if let Some(line) = lines.next_if(|line| line.starts_with("password ")) {
+        let config: AuthConfig = serde_json::from_str(&line["password ".len()..])
+            .map_err(|_| "Invalid password configuration. Rebuild from app.json.")?;
+        if config.grant != exact_auth_oauth::Grant::Password {
+            return Err("Rebuild with auth.kind password.".into());
+        }
+        config
+    } else {
+        let mut field = |name: &str| {
+            lines
+                .next()
+                .filter(|line| !line.is_empty() || name == "scopes")
+                .filter(|line| !line.chars().any(char::is_control))
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    format!("the sign-in record has no `{name}`; rebuild the app from its manifest")
+                })
+        };
+        let [issuer, authorization_endpoint, token_endpoint, client_id, callback_uri, access_secret, scopes] =
+            RECORD.map(&mut field);
+        AuthConfig {
+            grant: Default::default(),
+            issuer: issuer?,
+            authorization_endpoint: authorization_endpoint?,
+            token_endpoint: token_endpoint?,
+            client_id: client_id?,
+            callback_uri: callback_uri?,
+            access_secret: access_secret?,
+            token_request: None,
+            scopes: scopes?
+                .split(' ')
+                .filter(|s| !s.is_empty())
+                .map(Into::into)
+                .collect(),
+        }
     };
     config.validate().map_err(|error| error.to_string())?;
-    let mut lines = lines.peekable();
+
     let mut user_info = None;
     if let Some(value) = lines.next_if(|line| line.starts_with("userinfo ")) {
+        if config.grant == exact_auth_oauth::Grant::Password {
+            return Err("Remove userInfoEndpoint from password sign-in.".into());
+        }
         user_info = Some(
             exact_auth_oauth::parse_endpoint(&value["userinfo ".len()..])
                 .ok_or("rebuild the app with a valid auth.userInfoEndpoint")?,
@@ -124,7 +138,12 @@ pub fn write_record(config: &AuthConfig, grants: &[String]) -> String {
         &config.access_secret,
         &scopes,
     ];
-    let mut record = fields.map(String::as_str).join("\n");
+    let mut record = match config.grant {
+        exact_auth_oauth::Grant::Code => fields.map(String::as_str).join("\n"),
+        exact_auth_oauth::Grant::Password => {
+            format!("password {}", serde_json::to_string(config).unwrap())
+        }
+    };
     for grant in grants {
         record.push('\n');
         record.push_str(grant);
@@ -183,6 +202,42 @@ impl Launch<NativeDirectory> {
             draw: Rc::new(draw),
             #[cfg(not(target_os = "android"))]
             row_pairs,
+            #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+            display_scale: exact_apple_session::display::scale(),
+            #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+            delivery: exact_apple_session::bundle_delivery(),
+            #[cfg(all(
+                target_vendor = "apple",
+                any(
+                    exact_wall_clock,
+                    exact_page,
+                    exact_account_display,
+                    exact_native_measure,
+                    exact_tier2_text
+                )
+            ))]
+            prepare: |engine| {
+                // The account opens before Swift can bind the view. Defer its first fit until then.
+                #[cfg(exact_native_measure)]
+                engine.engine_mut().set_native_view_measure(|_, _, _| None);
+                #[cfg(exact_tier2_text)]
+                {
+                    let plan = engine.engine().plan().clone();
+                    exact_apple_session::tier2_text::install(engine.engine_mut(), &plan);
+                }
+                #[cfg(exact_wall_clock)]
+                engine.set_wall_clock(exact_apple_session::wall_clock);
+                #[cfg(all(target_os = "ios", exact_page))]
+                engine.set_initial_page(scene);
+                #[cfg(exact_account_display)]
+                engine.set_initial_display(|id| {
+                    unsafe extern "C" {
+                        fn exact_account_display(id: u64) -> u32;
+                    }
+                    // The door opens on the main thread, before the session view exists.
+                    unsafe { exact_account_display(id) }
+                });
+            },
         };
         let config = DoorConfig {
             second_client,
@@ -202,6 +257,17 @@ impl Launch<NativeDirectory> {
             directories,
         })
     }
+}
+
+#[cfg(all(target_os = "ios", exact_page))]
+fn scene(id: u64) -> (bool, bool) {
+    unsafe extern "C" {
+        fn exact_account_scene_state(id: u64, focused: *mut bool, hidden: *mut bool);
+    }
+    let (mut focused, mut hidden) = (false, true);
+    // SAFETY: the door opens on main. Swift borrows the two outputs for this call.
+    unsafe { exact_account_scene_state(id, &mut focused, &mut hidden) };
+    (focused, hidden)
 }
 
 /// A fresh row key from the system's secure source.

@@ -5,6 +5,38 @@ use std::path::{Path, PathBuf};
 
 pub use exact_native_cache::swift::core_slot;
 
+/// The name under which a module's file is compared. A standard package comes with Exact, so its
+/// files go by the package's name.
+pub(super) fn place(
+    app: &Path,
+    path: &Path,
+) -> std::result::Result<PathBuf, std::path::StripPrefixError> {
+    if let Ok(own) = path.strip_prefix(app) {
+        return Ok(own.to_owned());
+    }
+    let packages = crate::root().join("modules/packages");
+    Ok(Path::new("@exact").join(path.strip_prefix(packages)?))
+}
+
+/// Swift's job cache sees the plugin path even when SwiftPM replaces the executable
+/// there. Include its digest in the generated source of the whole-module compile.
+pub(super) fn plugin_inputs(plugins: &[String]) -> std::result::Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut inputs = String::new();
+    for pair in plugins.chunks_exact(2) {
+        let (path, module) = pair[1].rsplit_once('#').ok_or("missing macro module")?;
+        let mut hash = Sha256::new();
+        fs::File::open(path)
+            .and_then(|mut file| std::io::copy(&mut file, &mut hash))
+            .map_err(|e| format!("read Swift macro {path}: {e}"))?;
+        inputs.push_str(&format!(
+            "\n// Swift macro {module} {:x}\n",
+            hash.finalize()
+        ));
+    }
+    Ok(inputs)
+}
+
 pub(in crate::build) fn cache_flags(out: &Path) -> Result<Vec<String>> {
     let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
     Ok(swift_cache_options(out, &help))
@@ -37,7 +69,7 @@ pub(in crate::build) fn sdk_directory(
     host: &mut Vec<String>,
 ) -> Result<PathBuf> {
     let dir = out.join("HostSDK").join(name);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir)?;
     host.extend(["-I".into(), dir.display().to_string()]);
     Ok(dir)
 }
@@ -83,12 +115,12 @@ fn host_command(
         let dest = dir.join(filename);
         let bytes = fs::read(out.join(filename)).map_err(|e| format!("read {filename}: {e}"))?;
         if fs::read(&dest).ok().as_ref() != Some(&bytes) {
-            fs::write(dest, bytes).map_err(|e| e.to_string())?;
+            fs::write(dest, bytes)?;
         }
         Ok(())
     };
     let api = out.join("HostAPI");
-    fs::create_dir_all(&api).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&api)?;
     for name in ["ExactModules", "ExactAppModules", "ExactRegistration"] {
         stage(&api, &format!("{name}.swiftinterface"))?;
     }

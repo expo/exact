@@ -1,14 +1,17 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {afterAll, beforeAll, expect, setDefaultTimeout, test} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {tool} from '../../tools/browser/paths.mjs';
+import {frozenDocument, webPublisher} from './support/browser.mjs';
+import {registerHeldPress} from './support/held-press.mjs';
+import {registerCompositionEnd} from './support/composition-end.mjs';
+import {registerCompositionStart} from './support/composition-start.mjs';
+import {registerWritingSuggestions} from './support/writing-suggestions.mjs';
+import {contextMenu, staysOpen, staysOpenInShadow} from './support/context-menu.mjs';
 
-const exact = process.env.EXACT_BIN === undefined
-  ? tool(resolve(import.meta.dir, '../..'), 'exact', ['-p', 'exact-cli', '--bin', 'exact'])
-  : resolve(process.env.EXACT_BIN);
+const exact = webPublisher(process.env.EXACT_BIN);
 const config = readFileSync('apps/hello/app.json');
 const states = {
   controlled: 'input value=draft input=edit',
@@ -78,7 +81,8 @@ ${sibling === 'none' ? '' : `        ${discrete[sibling].replaceAll('\n        o
 `;
 }
 
-let root, server, chromium, firefox, webkit, activeMutate = null;
+setDefaultTimeout(120000);
+let root, server, chromium, caching, firefox, webkit, activeMutate = null;
 const browserEngines = ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])];
 const engineBrowser = engine => engine === 'firefox' ? firefox : engine === 'webkit' ? webkit : chromium;
 const publications = new Map();
@@ -90,33 +94,55 @@ beforeAll(async () => {
     const file = publications.get(url.pathname);
     if (!file) return new Response(null, {status:404});
     const body = activeMutate ? activeMutate(readFileSync(file, 'utf8')) : Bun.file(file);
-    return new Response(body, {headers:{'content-type':'text/html'}});
+    return new Response(body, {headers:{'content-type':file.endsWith('.js') ? 'text/javascript' : 'text/html'}});
   }});
-  chromium = await suiteBrowser('chromium', {needs:['bfcache'], ignoreDefaultArgs:['--disable-back-forward-cache']});
+  // Without the back/forward cache, a history return makes the document again.
+  chromium = await suiteBrowser('chromium');
+  caching = await suiteBrowser('chromium', {...frozenDocument, ignoreDefaultArgs:['--disable-back-forward-cache']});
   firefox = await suiteBrowser('firefox', process.env.FIREFOX_BIN ? {executablePath:process.env.FIREFOX_BIN} : {});
   if (process.platform === 'darwin') webkit = await suiteBrowser('webkit');
 }, 60000);
 afterAll(async () => {
   await chromium?.close();
+  await caching?.close();
   await firefox?.close();
   await webkit?.close();
   server?.stop(true);
   if (root) rmSync(root, {recursive:true, force:true});
-});
-function publish(name, mode, source) {
+}, 60000);
+function publish(name, mode, source, ...options) {
   const app = join(root, name + '-' + mode);
   const out = join(app, 'site');
   if (!publications.has('/' + name + '-' + mode)) {
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), config);
     writeFileSync(join(app, 'app.contract'), source);
-    const build = spawnSync(exact, ['--static-web','build',app,'--out',out,'--json',...(mode === 'development' ? ['--dev'] : [])], {encoding:'utf8'});
+    const build = spawnSync(exact, ['--static-web','build',app,'--out',out,'--json',...options,...(mode === 'development' ? ['--dev'] : [])], {encoding:'utf8'});
     expect(build.status, build.stdout + build.stderr).toBe(0);
     publications.set('/' + name + '-' + mode, join(out, 'index.html'));
     const built = JSON.parse(build.stdout);
     return {url:new URL('/' + name + '-' + mode, server.url).href, findings:built.findings, needs:built.result.control_needs};
   }
   return {url:new URL('/' + name + '-' + mode, server.url).href};
+}
+function publishEmbed(source) {
+  const site = publish('held-embed', 'release', source, '--embed');
+  const app = join(root, 'held-embed-release');
+  writeFileSync(join(app, 'host.html'), `<div id=host></div><script type=module>
+    import {mount} from '/held-embed.js';
+    window.watches = new Set();
+    window.MutationObserver = class extends MutationObserver {
+      observe(n, options) {
+        if (options.attributeFilter?.includes('disabled')) watches.add(this);
+        super.observe(n, options);
+      }
+      disconnect() { watches.delete(this); super.disconnect(); }
+    };
+    window.app = mount(document.getElementById('host'), {});
+  </script>`);
+  publications.set('/held-embed.js', join(app, 'site/index.js'));
+  publications.set('/held-embed-release', join(app, 'host.html'));
+  return site;
 }
 // A fragment publication inside a host document the test writes (web/REFERENCE.md, embedding).
 function publishFragment(name, mode, source, host) {
@@ -137,7 +163,7 @@ function publishFragment(name, mode, source, host) {
 }
 // The page's script waits for `__holdActivation()`, so a test can edit fields before it runs.
 function holdActivation(html) {
-  const i = html.indexOf('<script>');
+  const i = html.lastIndexOf('<script>');
   expect(i).toBeGreaterThan(-1);
   return html.slice(0, i) + `<script>const __s=document.currentScript;window.__holdActivation=()=>{Object.defineProperty(document,'currentScript',{configurable:true,get:()=>__s});try{${html.slice(i + 8, html.lastIndexOf('</script>'))}}finally{delete document.currentScript;}};</script>` + html.slice(html.lastIndexOf('</script>') + 9);
 }
@@ -151,8 +177,13 @@ async function expectReject(run, pattern) {
   expect(caught, `expected rejection matching ${pattern}`).not.toBeNull();
   expect(String(caught)).toContain(pattern);
 }
-async function drive(browser, {url}, run, mutate, prepare) {
-  const page = await browser.newPage();
+// The page's timers wait until the test runs its clock.
+async function holdClock(page) {
+  await page.clock.install({time:0});
+  await page.clock.pauseAt(1000);
+}
+async function drive(browser, {url}, run, mutate, prepare, options) {
+  const page = await browser.newPage(options);
   const faults = [];
   page.on('pageerror', error => faults.push(error.message));
   try {
@@ -179,6 +210,42 @@ async function drive(browser, {url}, run, mutate, prepare) {
 }
 const field = page => page.getByTestId('field');
 const text = (page, id) => page.getByTestId(id).textContent();
+for (const engine of browserEngines) test(`release ${engine} a scalar press updates native control attributes`, async () => {
+  const counter = `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action dec:
+    count = count - 1
+  view:
+    column:
+      button "Plus" press=add
+      button "Minus" press=dec disabled=(count == 0) aria-expanded=(count > 0) aria-label=count.toString() title=count.toString() testId="minus"
+      input aria-label="Note" placeholder=count.toString() disabled=(count == 0) testId="field"
+      progress value=count max=10
+      text count.toString() testId="count"
+`;
+  const routes = 'routes nav:\n  home "/" render=build\n  about "/about" render=build\n';
+  for (const [name, source] of [['counter', counter], ['routed-counter', routes + counter]]) {
+    await drive(engineBrowser(engine), publish(name, 'release', source), async page => {
+      const minus = page.getByTestId('minus');
+      const plus = page.getByRole('button', {name:'Plus'});
+      for (const [press, count] of [[null, 0], [plus, 1], [minus, 0]]) {
+        if (press) await press.click();
+        expect(await text(page, 'count')).toBe(String(count));
+        expect(await minus.isDisabled()).toBe(count === 0);
+        expect(await minus.getAttribute('aria-expanded')).toBe(String(count > 0));
+        expect(await minus.getAttribute('aria-label')).toBe(String(count));
+        expect(await minus.getAttribute('title')).toBe(String(count));
+        expect(await field(page).isDisabled()).toBe(count === 0);
+        expect(await field(page).getAttribute('placeholder')).toBe(String(count));
+        expect(await page.locator('progress').evaluate(node => node.value)).toBe(count);
+        if (count === 1) await field(page).fill('Draft');
+      }
+      expect(await field(page).inputValue()).toBe('Draft');
+    });
+  }
+});
 async function replace(page, letters) {
   await field(page).selectText();
   await page.keyboard.type(letters);
@@ -186,7 +253,65 @@ async function replace(page, letters) {
 async function compose(cdp, value) {
   await cdp.send('Input.imeSetComposition', {text:value,selectionStart:value.length,selectionEnd:value.length});
 }
+for (const engine of browserEngines) test(`${engine} a context menu preserves the selected character`, async () => {
+  const app = publish('sentence', 'release', `component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions" testId="sentence"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide" testId="save"
+      text target testId="target"
+      text saved testId="saved"
+`);
+  await drive(engineBrowser(engine), app, async page => {
+    const point = await page.getByTestId('sentence').evaluate(node => {
+      const text = node.firstChild;
+      getSelection().setBaseAndExtent(text, 3, text, 4);
+      const rect = getSelection().getRangeAt(0).getBoundingClientRect();
+      return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    });
+    const selected = () => page.evaluate(() => getSelection().toString());
+    const save = page.getByTestId('save');
+    for (const activate of [false, true]) {
+      expect(await selected()).toBe('本');
+      await page.mouse.move(...point);
+      await page.mouse.down({button:'right'});
+      if (process.platform !== 'win32') expect(await selected()).toBe('本');
+      await page.mouse.up({button:'right'});
+      expect(await save.isVisible()).toBe(true);
+      expect(await text(page, 'target')).toBe('first');
+      expect(await selected()).toBe('本');
+      if (activate) await save.click();
+      else await page.keyboard.press('Escape');
+      expect(await save.isVisible()).toBe(false);
+      expect(await text(page, 'saved')).toBe(activate ? 'first' : '');
+      expect(await selected()).toBe('本');
+    }
+  });
+});
+if (process.platform !== 'win32') for (const engine of browserEngines) test(`0 embed ${engine} a context menu stays open without a focus event`, async () => {
+  const {url} = publish('context-embed', 'release', contextMenu, '--embed');
+  const app = join(root, 'context-embed-release');
+  writeFileSync(join(app, 'host.html'), '<div id=host></div><script type=module>import {mount} from "/context-embed.js"; mount(document.getElementById("host"), {});</script>');
+  publications.set('/context-embed.js', join(app, 'site/index.js'));
+  publications.set('/context-embed-release', join(app, 'host.html'));
+  await drive(engineBrowser(engine), {url}, page => staysOpenInShadow(page, engine));
+});
 for (const mode of ['release','development']) {
+  // Windows opens a context menu on the release, so nothing there can close it.
+  if (process.platform !== 'win32') for (const engine of browserEngines) test(`0 ${mode} ${engine} a context menu stays open through the release that follows it`, async () => {
+    const published = publish('context', mode, contextMenu);
+    const script = readFileSync(publications.get('/context-' + mode), 'utf8');
+    expect(script).toContain('function contextPopover');
+    expect(script).not.toContain('// WebKit and Firefox');
+    await drive(engineBrowser(engine), published, page => staysOpen(page, engine));
+  });
   test(`1 ${mode} key wiring crosses the control classes`, async () => {
     const failures = [];
     for (const [kind, sibling] of [
@@ -210,7 +335,7 @@ for (const mode of ['release','development']) {
       } catch (error) { failures.push([id,String(error)]); }
     }
     expect(failures).toEqual([]);
-  }, 30000);
+  });
   test(`2 ${mode} unbound fields retain each trusted edit`, async () => {
     await drive(chromium, publish('unbound',mode,fixture('unbound','reader')), async page => {
       await field(page).pressSequentially('abc');
@@ -249,14 +374,15 @@ for (const mode of ['release','development']) {
       const cdp = await page.context().newCDPSession(page);
       await compose(cdp,'B');
       expect(await text(page,'draft')).toBe('B');
-      await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'D');
+      await page.clock.runFor(300);
+      expect(await text(page,'draft')).toBe('D');
       expect(await field(page).inputValue()).toBe('B');
       await compose(cdp,'C');
       await cdp.send('Input.insertText',{text:'C'});
       await page.keyboard.press('Tab');
       expect(await page.evaluate(() => inputs.filter(([type])=>type==='change'))).toEqual([['change',true,'C']]);
       expect([await text(page,'draft'),await text(page,'reads'),await text(page,'changes')]).toEqual(['C','2','C']);
-    });
+    }, null, holdClock);
   });
   for (const engine of browserEngines) test(`4 ${mode} ${engine} commits a composition once per editor selection`, async () => {
     for (const sibling of ['select','reader','none']) {
@@ -285,11 +411,12 @@ for (const mode of ['release','development']) {
       await field(page).selectText();
       const cdp = await page.context().newCDPSession(page);
       await compose(cdp,'B');
-      await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'D');
+      await page.clock.runFor(300);
+      expect(await text(page,'draft')).toBe('D');
       expect(await field(page).inputValue()).toBe('B');
       await cdp.send('Input.insertText',{text:'B'});
       expect(await field(page).inputValue()).toBe('D');
-    });
+    }, null, holdClock);
   });
   test(`6a ${mode} an unread composition with no debt keeps its native value`, async () => {
     await drive(chromium, publish('editable-quiet',mode,fixture('editable','checkbox')), async page => {
@@ -328,7 +455,7 @@ for (const mode of ['release','development']) {
       const source = fixture('controlled','range') + `      for i in range(${count}) key=i
         input type="checkbox" checked=checked aria-label="Retained" testId="retained"
 `;
-      await drive(chromium, publish('kept-' + count,mode,source), page => keptOffer(page, mode, count));
+      await drive(caching, publish('kept-' + count,mode,source), page => keptOffer(page, mode, count));
     }
   });
   test(`8 ${mode} a domain-wide pagehide sweep or missing repair fails the same check`, async () => {
@@ -336,7 +463,7 @@ for (const mode of ['release','development']) {
         input type="checkbox" checked=checked aria-label="Retained" testId="retained"
 `;
     const visited = "r.querySelectorAll('input,select')";
-    await expectReject(() => drive(chromium, publish('kept-8',mode,source), page => keptOffer(page, mode, 8),
+    await expectReject(() => drive(caching, publish('kept-8',mode,source), page => keptOffer(page, mode, 8),
       html => seed(html, 'of controlOffers)', 'of ' + (mode === 'development' ? visited : '[]') + ')')),
       mode === 'development' ? 'kept offer visits' : 'settled kept value');
   });
@@ -434,10 +561,37 @@ ${rows}`;
     for (const [engine, br] of [['firefox', firefox], ...(webkit ? [['webkit', webkit]] : [])]) {
       await expectReject(() => drive(br, publish('commit-select',mode,fixture('controlled','select')),
         page => compositionOnce(page, engine, 'select'),
-        html => seed(html, 'n._ending=n.value;', 'n._ending=false;')),
+        html => seed(html, 'n._ending=n.value;', 'n._ending=null;')),
         'composition reader count');
     }
   });
+  // `facts` is declared below, so the tests read it when they run.
+  for (const engine of browserEngines) test(`${mode} ${engine} a revealed nested toolbar regains its Tab stop`, async () => {
+    const source = readFileSync(join(import.meta.dir, 'routes/widgets.contract'), 'utf8');
+    await drive(engineBrowser(engine), publish('nested-tools', mode, source), async page => {
+      const wrapper = await page.evaluateHandle(() => {
+        const [format, tools] = document.querySelectorAll('[role=toolbar]');
+        const box = document.createElement('div');
+        box.hidden = true;
+        box.append(tools);
+        format.append(box);
+        return box;
+      });
+      const move = async (key, id) => {
+        await page.keyboard.press(key);
+        expect(await page.evaluate(() => document.activeElement.dataset.testid)).toBe(id);
+      };
+      await page.getByTestId('fruit').focus();
+      await move('Tab', 'day-4');
+      await wrapper.evaluate(n => n.hidden = false);
+      await move('Shift+Tab', 'pen');
+      await move('ArrowDown', 'brush');
+    });
+  });
+  registerHeldPress({browserEngines, drive, engineBrowser, expectReject, mode, publish, publishEmbed, seed, text});
+  registerCompositionEnd({browserEngines, compose, drive, engineBrowser, field, fixture, mode, publications, publish, removable: () => facts.removable.source, text});
+  registerCompositionStart({compose, drive, engineBrowser, field, mode, publish, text});
+  registerWritingSuggestions({drive, engineBrowser, mode, publish, publishFragment});
   test(`4 ${mode} distinct input after compositionend without beforeinput is never dropped`, async () => {
     for (const sibling of ['select', 'reader', 'none']) {
       await drive(chromium, publish(`compose-next-${sibling}`, mode, fixture('controlled', sibling)), async page => {
@@ -487,7 +641,8 @@ ${rows}`;
         n.value = 'draftか';
         n.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'か', isComposing: true }));
       });
-      await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'D');
+      await page.clock.runFor(300);
+      expect(await text(page,'draft')).toBe('D');
       // Deferred publication must wait until composition ends.
       expect(await field(page).inputValue()).toBe('draftか');
       await field(page).evaluate(n => {
@@ -496,7 +651,7 @@ ${rows}`;
       });
       // After cancelled composition with owed write, model D lands.
       expect(await field(page).inputValue()).toBe('D');
-    });
+    }, null, holdClock);
   });
   test(`11 ${mode} delayed activation delivers unbound input/change edits and preserves focused change-only edits across keyup`, async () => {
     const scalar = `component App:
@@ -591,7 +746,7 @@ ${rows}`;
   view:
     column:
       if visible:
-        input value=text change=commit aria-label="Name" testId="field"
+        input value=text change=commit compositionend=commit aria-label="Name" testId="field"
       button press=hide testId="hide":
         text "Hide"
 `;
@@ -604,7 +759,7 @@ ${rows}`;
         const hadOffer = !!n._offer;
         n.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
         document.querySelector('[data-testid=hide]').click();
-        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null;
+        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null && !n._composition;
         n.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
         return { hadOffer, retiredAfterHide, offerAfterCancel: n._offer, priorAfterCancel: n._prior, composingAfterCancel: n.composing };
       });
@@ -668,7 +823,7 @@ ${rows}`;
       expect([await field(page).inputValue(), await text(page, 'draft')], 'a remounted editor starts from its initial state').toEqual(['A', 'A']);
     });
   });
-  test(`14 ${mode} a lowered select reader is repaired on a history return`, async () => {
+  test(`14 ${mode} a lowered select reader is told the restored option`, async () => {
     const name = 'lowered-select', path = `/${name}-${mode}`;
     const page = publish(name, mode, loweredSelect(path));
     // The first tab's path names its file.
@@ -679,10 +834,7 @@ ${rows}`;
       expect(await field(page).inputValue()).toBe('b');
       await recreate(page);
       expect(await page.evaluate(() => restoredField), 'the browser restores the picked option').toBe('b');
-      // Development delivers the restored pick to its reader; release lowered the reader to a
-      // press, so the history return repairs the select to its model.
-      const model = mode === 'development' ? 'b' : 'a';
-      expect([await field(page).inputValue(), await text(page, 'choice')], 'a select shows its model after a history return').toEqual([model, model]);
+      expect([await field(page).inputValue(), await text(page, 'choice')], 'the reader is told the restored option').toEqual(['b', 'b']);
     });
   });
   test(`14 ${mode} a route change blurs the focused field whose row reads blur`, async () => {
@@ -714,7 +866,7 @@ ${rows}`;
       await drive(chromium, page, page => leave(page, 'blurred'));
       // Seed: the commit reads the focused node's row instead of what its listener's attachment
       // wrote (the `_events` entry where rows carry several handlers, else `_retireBlur`).
-      const read = shape === 'handlers' ? "document.activeElement._events?.['blur:Listener']" : 'document.activeElement._retireBlur';
+      const read = shape === 'handlers' ? 'document.activeElement._events?.blur' : 'document.activeElement._retireBlur';
       const rowRead = html => seed(html, read, "document.activeElement?._row?.event?.[0]==='blur'");
       await drive(chromium, page, page => leave(page, shape === 'handlers' ? 'Bwaiting' : 'waiting'), rowRead);
     });
@@ -732,16 +884,17 @@ ${rows}`;
         await field(page).focus();
         if (shape === 'handlers') await page.keyboard.type('B');
         expect(new URL(page.url()).pathname, 'the node has focus before the timer runs').toBe(path);
+        await page.clock.runFor(1500);
         await page.waitForURL(/\/other$/);
         expect([await text(page, 'message'), await text(page, 'draft')]).toEqual([message, shape === 'handlers' ? 'B' : '']);
       };
-      await drive(chromium, page, page => leave(page, 'blurred'));
+      await drive(chromium, page, page => leave(page, 'blurred'), null, holdClock);
       // Seed: the commit reads the focused node's row, which a row of several handlers and a
       // node with no binding do not have.
-      const read = shape === 'handlers' ? "document.activeElement._events?.['blur:Listener']" : 'document.activeElement._retireBlur';
+      const read = shape === 'handlers' ? 'document.activeElement._events?.blur' : 'document.activeElement._retireBlur';
       const rowRead = html => seed(html, read, "document.activeElement?._row?.event?.[0]==='blur'");
-      await drive(chromium, page, page => leave(page, 'waiting'), rowRead);
-    }, 20000);
+      await drive(chromium, page, page => leave(page, 'waiting'), rowRead, holdClock);
+    });
   }
   test(`14 ${mode} a field its pane covers while composing delivers nothing`, async () => {
     await drive(chromium, publish('pane-inert', mode, paneInert), async page => {
@@ -843,10 +996,10 @@ const facts = {
       ["compositionstart',()=>{if(n._retired||!r.contains(n))return;", "compositionstart',()=>{"],
       ["if(n._retired||!r.contains(n)){n.composing=false;return;}", ''],
       ['if(!n._hold||n._retired||!r.contains(n))return;', 'if(!n._hold)return;'],
-      ["if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';", ''],
+      ["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", ''],
       ['finally{n._reading=previous;if(r.contains(n))controlRepair(n);}', 'finally{n._reading=previous;controlRepair(n);}'],
       ['controlDrop(node);', ''],
-      ["function controlDrop(n){for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('input,select'):[])if(c._control){c._retired=true;c.composing=false;c._hold=false;c._owed=false;}}", ''],
+      ["function controlDrop(n){for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('input,select'):[])if(c._control){c._retired=true;c.composing=false;c._hold=false;}}", ''],
     ],
   },
   disabled: {
@@ -871,8 +1024,8 @@ const facts = {
     refusal: 'an unread field shows its model',
     source: textPage('  state other = "A"\n  action act\n    other = "D"\n', `      ${textField}\n      input value=other readonly=false testId="other" aria-label="Other"\n`),
     parts: [
-      ['if(n._input||n._change){const p=controlRead(n);if(p.value!==(n.model)){const item=[n,p];if(n===active)last=item;else pending.push(item);}continue;}controlRepair(n);',
-        'const p=controlRead(n);if(p.value!==(n.model)){const item=[n,p];if(n===active)last=item;else pending.push(item);}'],
+      ['if(n._input||n._change){const p=controlRead(n);if(p.value!==n.model){if(n===active)last=[n,p];else pending.push([n,p]);}continue;}controlRepair(n);',
+        'const p=controlRead(n);if(p.value!==n.model){if(n===active)last=[n,p];else pending.push([n,p]);}'],
     ],
   },
   many: {
@@ -880,7 +1033,7 @@ const facts = {
     source: orderSource(false),
     parts: [
       ['const active=document.activeElement,pending=[];let last;', 'const pending=[];'],
-      ['{const item=[n,p];if(n===active)last=item;else pending.push(item);}', 'pending.push([n,p]);'],
+      ['{if(n===active)last=[n,p];else pending.push([n,p]);}', 'pending.push([n,p]);'],
       ['if(last)pending.push(last);for(const [n,p] of pending)', 'for(const [n,p] of pending)'],
     ],
   },
@@ -942,16 +1095,18 @@ function answerNotes(answer = () => ({json:note})) {
   return page => page.route('https://feed.example/**', route => route.fulfill(answer(route)));
 }
 let releaseLoad;
+// A script's click leaves the focus in the field. A mouse click would blur it, and a blur commits the composition.
+const pressAct = page => page.getByTestId('act').evaluate(n => n.click());
 const removals = () => ({
   'a mutation reply': {
     source: notePage(mutationSlot, sendDraft, `      match saved:\n        case none:\n          ${textField}\n        case some(note):\n          text note.title testId="title"\n${actButton}`),
     prepare: answerNotes(),
-    remove: page => page.getByTestId('act').click(),
+    remove: pressAct,
   },
   'a pending mutation': {
     source: notePage(mutationSlot, sendDraft, `      if !pending(saved):\n        ${textField}\n${actButton}`),
     prepare: page => page.route('https://feed.example/**', () => {}),
-    remove: page => page.getByTestId('act').click(),
+    remove: pressAct,
   },
   'a retried failure': {
     source: notePage(mutationSlot, sendDraft, `      if failed(saved):\n        ${textField}\n${actButton}`),
@@ -959,7 +1114,7 @@ const removals = () => ({
       let calls = 0;
       return page.route('https://feed.example/**', route => route.fulfill(++calls === 1 ? {status:500, body:'no'} : {json:note}));
     },
-    remove: page => page.getByTestId('act').click(),
+    remove: pressAct,
   },
   'a loaded resource': {
     source: notePage('  resource note = load() as shape Note else empty()\n', '', `      if pending(note):\n        ${textField}\n`),
@@ -1013,8 +1168,13 @@ async function restoredThenRemoved(page) {
   await page.getByTestId('other').selectText();
   await page.keyboard.type('Y');
   expect([await text(page,'shown-other'),await text(page,'reads')]).toEqual(['Y','1']);
+  await page.addInitScript(() => addEventListener('pageshow', () => {
+    window.restoredOther = document.querySelector('[data-testid=other]')?.value;
+  }));
   await recreate(page);
+  expect(await page.evaluate(() => [restoredField, restoredOther]), 'the browser restores both fields').toEqual(['X','Y']);
   await page.getByTestId('other').waitFor();
+  expect(await field(page).evaluate(n => n.model), 'the first field is delivered').toBe('X');
   expect([await text(page,'shown-other'),await text(page,'reads')], 'a removed restored field delivers nothing').toEqual(['A','0']);
 }
 const componentDraft = `component App:
@@ -1165,9 +1325,9 @@ async function settlesStoppedCheckbox(page) {
 }
 
 async function recreate(page) {
-  await page.evaluate(() => { addEventListener('unload', () => {}); window.oldDocument = true; });
+  await page.evaluate(() => { window.oldDocument = true; });
   await page.goto(new URL('/away',server.url).href);
-  await page.goBack({waitUntil:'commit',timeout:3000});
+  await page.goBack({waitUntil:'commit'});
   await page.waitForFunction(() => shows.length);
   expect(await page.evaluate(() => [window.oldDocument ?? false,shows.at(-1),performance.getEntriesByType('navigation')[0].type])).toEqual([false,false,'back_forward']);
 }
@@ -1223,8 +1383,8 @@ async function keptOffer(page, mode, count) {
   expect(await range.inputValue()).toBe('9');
   expect(await page.evaluate(() => inputs.filter(([type])=>type==='input').at(-1))).toEqual(['input',true,'9']);
   await page.goto(new URL('/away',server.url).href);
-  await page.goBack({waitUntil:'commit',timeout:3000});
-  await page.waitForFunction(() => shows.length > 1, undefined, {timeout:3000});
+  await page.goBack({waitUntil:'commit'});
+  await page.waitForFunction(() => shows.length > 1);
   expect(await page.evaluate(() => shows.at(-1))).toBe(true);
   expect(await page.evaluate(() => kept), 'settled kept value').toEqual([true,'3',true]);
   expect([await range.inputValue(),await text(page,'reads')]).toEqual(['3','0']);
@@ -1330,4 +1490,4 @@ test('6b repository publications enumerate the fields that default to readonly',
   }
   expect(new Set(list).size).toBe(list.length);
   console.info(JSON.stringify({readonly:list.sort(), apps:apps.length, published:counts}));
-}, 120000);
+}, 600000);

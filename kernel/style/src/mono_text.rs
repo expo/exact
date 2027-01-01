@@ -33,6 +33,7 @@ struct TextRows {
     line_height: crate::LineHeight,
     letter_spacing: f32,
     font_variant_numeric: u8,
+    font_variant_caps: crate::FontVariantCaps,
     font_variant_ligatures: u8,
     font_features: crate::style::FontFeatures,
 }
@@ -50,6 +51,7 @@ impl TextRows {
             line_height: s.line_height,
             letter_spacing: s.letter_spacing,
             font_variant_numeric: s.font_variant_numeric,
+            font_variant_caps: s.font_variant_caps,
             font_variant_ligatures: s.font_variant_ligatures,
             font_features: s.font_feature_settings,
         }
@@ -86,6 +88,9 @@ impl TextRows {
         if mask.has(StyleId::FontVariantNumeric) {
             self.font_variant_numeric = s.font_variant_numeric;
         }
+        if mask.has(StyleId::FontVariantCaps) {
+            self.font_variant_caps = s.font_variant_caps;
+        }
         if mask.has(StyleId::FontVariantLigatures) {
             self.font_variant_ligatures = s.font_variant_ligatures;
         }
@@ -106,14 +111,17 @@ impl TextRows {
             line_height: self.line_height.resolve(self.font_size),
             letter_spacing: self.letter_spacing,
             font_variant_numeric: self.font_variant_numeric,
+            font_variant_caps: self.font_variant_caps,
             font_variant_ligatures: self.font_variant_ligatures,
             font_features: self.font_features,
             bold_text: false,
+            language: Default::default(),
         }
     }
 }
 
-const PARAGRAPH_ROWS: [StyleId; 11] = [
+const PARAGRAPH_ROWS: [StyleId; 12] = [
+    StyleId::WritingMode,
     StyleId::Direction,
     StyleId::TextAlign,
     StyleId::LineClamp,
@@ -134,6 +142,7 @@ struct ParagraphRows {
     text_overflow: crate::TextOverflow,
     overflow_wrap: OverflowWrap,
     white_space: WhiteSpace,
+    writing_mode: crate::WritingMode,
     text_wrap_style: crate::TextWrapStyle,
     text_indent: f32,
     hyphens: crate::Hyphens,
@@ -150,6 +159,7 @@ impl ParagraphRows {
             text_overflow: s.text_overflow,
             overflow_wrap: s.overflow_wrap,
             white_space: s.white_space,
+            writing_mode: s.writing_mode,
             text_wrap_style: s.text_wrap_style,
             text_indent: s.text_indent,
             hyphens: s.hyphens,
@@ -176,6 +186,9 @@ impl ParagraphRows {
         }
         if mask.has(StyleId::WhiteSpace) {
             self.white_space = s.white_space;
+        }
+        if mask.has(StyleId::WritingMode) {
+            self.writing_mode = s.writing_mode;
         }
         if mask.has(StyleId::TextWrapStyle) {
             self.text_wrap_style = s.text_wrap_style;
@@ -246,6 +259,7 @@ impl FromStyleRows for Paragraph {
             text_overflow: p.text_overflow,
             overflow_wrap: p.overflow_wrap,
             white_space: p.white_space,
+            writing_mode: p.writing_mode,
             text_wrap_style: p.text_wrap_style,
             text_indent: p.text_indent,
             hyphens: p.hyphens,
@@ -264,6 +278,7 @@ impl FromStyleRows for Paragraph {
             text_overflow: s.text_overflow,
             overflow_wrap: s.overflow_wrap,
             white_space: s.white_space,
+            writing_mode: s.writing_mode,
             text_wrap_style: s.text_wrap_style,
             text_indent: s.text_indent,
             hyphens: s.hyphens,

@@ -10,13 +10,17 @@ final class AppRouteRoots {
   private var coveredFocus: [UInt32: ReturnFocus] = [:]
   private var returning: ReturnFocus?
 
+  func restores(_ node: ExactSceneNode) -> Bool {
+    returning?.target.id == node.node && returning?.target.generation == node.generation
+  }
+
   @MainActor func restoreFocus(_ host: SessionView) {
     guard let focus = returning, !host.retired, !host.routeSheets.transitioning,
       !waitingForDialog(host)
     else {
       return
     }
-    returning = nil
+    defer { returning = nil }
     guard let snapshot = host.snapshot, visible.contains(focus.page.id),
       snapshot.node(focus.page.id)?.generation == focus.page.generation,
       snapshot.node(focus.target.id)?.generation == focus.target.generation,
@@ -25,6 +29,7 @@ final class AppRouteRoots {
       owner === macInputWindow(host),
       owner.firstResponder === owner || owner.firstResponder === host
     else { return }
+    if enterMacPage(host, focus.page.id, focus.target.id) { return }
     host.focusMacNodeById(focus.target.id, notifyEngine: false)
   }
 
@@ -71,18 +76,19 @@ final class AppRouteRoots {
       if host.fieldFocus?.node == target { host.fieldFocus = nil }
       coveredFocus[page] = (page: (page, parent.generation), target: (target, node.generation))
     }
+    let left = { before.contains($0) && self.coveredFocus[$0] != nil }
+    if let page = macPaneSuccessor(entries, visible, left), let node = snapshot.node(page) {
+      returning = (page: (page, node.generation), target: (page, node.generation))
+    }
     host.routeOwners.retainMounted(snapshot)
     let next = Set(entries.map(\.node).filter { $0 != 0 })
-    var changed = nodes.symmetricDifference(next)
+    let changed = nodes.symmetricDifference(next)
     nodes = next
     for id in changed where !next.contains(id) {
       coveredFocus[id] = nil
     }
-    // An edit can reach an inert field on the worker without changing its frame on return.
     for page in visible where !before.contains(page) {
-      guard let focus = coveredFocus.removeValue(forKey: page) else { continue }
-      returning = focus
-      changed.insert(focus.target.id)
+      if let focus = coveredFocus.removeValue(forKey: page) { returning = focus }
     }
     return changed.union(before.symmetricDifference(visible))
   }
@@ -105,11 +111,16 @@ final class AppRouteRoots {
       if e.modal_group == 0 {
         // On collapse, a retained detail covers the page before it in the same column.
         let key = SlotKey(outlet: e.outlet, column: e.column)
-        if let page = columns.updateValue(e.node, forKey: key), nodes.contains(e.node) {
+        if macPaneHidden(e) {
+          covering(e.node)
+        } else if let page = columns.updateValue(e.node, forKey: key), nodes.contains(e.node) {
           covering(page)
         }
         if e.column != 3 {
-          stacks[e.outlet] = (e.node, stacks[e.outlet] != nil)
+          // The default detail shares its parent's visit. It contributes no Back step.
+          let previous = stacks[e.outlet]
+          let pushed = e.visit & (1 << 63) == 0 ? previous != nil : previous?.pushed == true
+          stacks[e.outlet] = (e.node, pushed)
         }
       } else {
         modals[e.modal_group, default: []].append(e)

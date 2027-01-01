@@ -1,8 +1,14 @@
 use super::*;
 use inputs::lockfile_config;
 
+#[path = "catalogue_audit_tests.rs"]
+mod audit_tests;
+
 #[path = "catalogue_recipe_runner_tests.rs"]
 mod recipe_runner_tests;
+
+#[path = "catalogue_target_library_tests.rs"]
+mod target_library_tests;
 
 #[cfg(target_os = "macos")]
 const CATALOGUE_UNAVAILABLE: i32 = 77;
@@ -11,63 +17,76 @@ const CATALOGUE_UNAVAILABLE: i32 = 77;
 #[test]
 #[ignore = "restores device archives in an isolated checkout"]
 fn capture_reuse_catalogue() -> Result<()> {
-    let copy = std::env::var_os("EXACT_TEST_CATALOGUE_SNAPSHOT")
-        .map(PathBuf::from)
-        .ok_or("run device_products_reuse_checkout_catalogue to supply the private store path")?;
-    let initial = std::env::var_os("EXACT_TEST_CATALOGUE_FROM_MACHINE").is_some();
+    let copy = std::env::var_os("EXACT_TEST_CATALOGUE_SNAPSHOT").map(PathBuf::from);
+    let direct = copy.is_none();
+    let initial = !direct && std::env::var_os("EXACT_TEST_CATALOGUE_FROM_MACHINE").is_some();
     let full = initial && std::env::var_os("EXACT_TEST_CATALOGUE_BASE_ONLY").is_none();
     let started = std::time::Instant::now();
     let mut recipes = super::super::archive_recipes(false);
     if !full {
         recipes.retain(|args| flag(args, "--target-dir") == Some("target/skelios/rust"));
     }
-    let catalogue = Catalogue::load_recipes(false, recipes, |path| fs::read(path))?;
+    let mut catalogue = Catalogue::load_recipes(false, recipes, |path| fs::read(path))?;
     let count = if full { 50 } else { 7 };
     assert_eq!(catalogue.entries.len(), count);
-    if initial {
+    let copy = copy.unwrap_or_else(|| fixture_directory("reuse"));
+    let cleanup = direct.then(|| prebuilt::Building(copy.clone()));
+    if initial || direct {
         let machine = store::Store::machine()?;
         // Leave room for edited archives without evicting the original selection.
         let keys = catalogue.entries.iter().map(|entry| entry.key.as_str());
-        if clone_store(&machine.root, &copy, keys)
-            .map_err(|e| e.to_string())?
-            .is_none()
-        {
+        if clone_store(&machine.root, &copy, keys)?.is_none() {
             unavailable("the machine store has no published archives");
         }
         let mut missing = 0;
         for entry in &catalogue.entries {
-            if !copy
-                .join(&entry.key)
-                .try_exists()
-                .map_err(|e| e.to_string())?
-            {
+            if !copy.join(&entry.key).try_exists()? {
                 missing += 1;
             }
         }
         if missing != 0 {
+            drop(cleanup);
             unavailable(&format!(
                 "{missing}/{count} device archives are absent from the machine store for these inputs"
             ));
         }
     }
-    let directory = publish(false, catalogue, None, || {
-        Ok(store::Store::new(copy, store::MAX_BYTES))
-    })?;
+    let digest =
+        |path: &Path| -> Result<_> { Ok(format!("{:x}", Sha256::digest(fs::read(path)?))) };
+    let store = || Ok(store::Store::new(copy.clone(), store::MAX_BYTES));
+    let mut expected = BTreeMap::new();
+    let directory = if direct {
+        catalogue.directory = copy.join("restored");
+        catalogue.scratch = copy.join("build");
+        for entry in &catalogue.entries {
+            let archive = copy.join(&entry.key).join("archive.a");
+            let name = entry.archive.file_name().unwrap().to_str().unwrap();
+            expected.insert(name.to_owned(), digest(&archive)?);
+        }
+        publish_with_compiler(false, catalogue, None, store, None, |_, _| {
+            Err("device catalogue cache miss during a restore-only check".into())
+        })?
+    } else {
+        publish(false, catalogue, None, store)?
+    };
     eprintln!(
         "Apple device catalogue publication: {:?}",
         started.elapsed()
     );
     let base = directory.join("rust").join(target(false)).join("release");
     let mut hashes = BTreeMap::new();
-    for entry in fs::read_dir(base).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let bytes = fs::read(entry.path()).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
         hashes.insert(
             entry.file_name().into_string().unwrap(),
-            format!("{:x}", Sha256::digest(bytes)),
+            digest(&entry.path())?,
         );
     }
     assert_eq!(hashes.len(), 7, "base device archives");
+    if direct {
+        assert_eq!(hashes, expected);
+        return Ok(());
+    }
     let output = std::env::var_os("EXACT_TEST_CATALOGUE_HASHES").unwrap();
     fs::write(output, serde_json::to_vec(&hashes).unwrap()).map_err(|error| error.to_string())?;
     Ok(())
@@ -348,7 +367,8 @@ fn catalogue_keys_select_the_changed_archive_inputs() {
         assert_eq!(changed, expected, "Cargo.lock {what}");
         eprintln!("Cargo.lock {what}: {changed} misses, {} hits", 51 - changed);
     };
-    for (name, expected) in [("adler2", 0), ("itoa", 50)] {
+    // Only the Linux desktop host uses `wayland-client`; no archive's graph reaches it.
+    for (name, expected) in [("wayland-client", 0), ("itoa", 50)] {
         check_lock(
             &|lock| {
                 let record = lock["package"]
@@ -706,7 +726,14 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
 
 #[test]
 fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
-    for name in ["EXACT_CORE_LINKS", "EXACT_ORIGIN_CODE"] {
+    for name in [
+        "EXACT_CORE_LINKS",
+        "EXACT_ORIGIN_CODE",
+        "LIBM_BUILD_VERBOSE",
+        // The key of an archive holds what Cargo derives these from.
+        "CARGO_CFG_RUSTIX_USE_EXPERIMENTAL_ASM",
+        "CARGO_FEATURE_USE_LIBC",
+    ] {
         audit::check_build_environment(&format!("cargo:rerun-if-env-changed={name}")).unwrap();
     }
     audit::check_build_environment(
@@ -961,118 +988,6 @@ fn catalogue_hashes_each_input_once_with_four_or_thirty_two_recipes() {
 }
 
 #[test]
-fn catalogue_target_libraries_change_the_key_and_break_the_snapshot() {
-    let directory = root()
-        .join("target")
-        .join(format!("catalogue-target-libraries-{}", std::process::id()));
-    fs::create_dir_all(&directory).unwrap();
-    let _cleanup = prebuilt::Building(directory.clone());
-    let library = directory.join("libstd.rlib");
-    fs::write(&library, b"before").unwrap();
-    let mut snapshot = inputs::Snapshot::default();
-    let before = inputs::target_libraries(&directory, &mut snapshot).unwrap();
-    fs::write(&library, b"different library").unwrap();
-    let after = inputs::target_libraries(&directory, &mut inputs::Snapshot::default()).unwrap();
-    assert_ne!(before, after, "replaced library retained the target key");
-    assert!(snapshot
-        .verify()
-        .unwrap_err()
-        .to_string()
-        .contains("libstd.rlib changed"));
-}
-
-fn check_target_library_membership(edit: &str, change: impl FnOnce(&Path, &Path)) {
-    let fixture = root()
-        .join("target")
-        .join(format!("catalogue-library-{edit}-{}", std::process::id()));
-    let _cleanup = prebuilt::Building(fixture.clone());
-    let directory = fixture.join("lib");
-    fs::create_dir_all(&directory).unwrap();
-    let library = directory.join("libstd.rlib");
-    let staged = fixture.join("libextra.rlib");
-    let library_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400);
-    for path in [&library, &staged] {
-        fs::write(path, b"library").unwrap();
-        fs::File::open(path)
-            .unwrap()
-            .set_times(fs::FileTimes::new().set_modified(library_time))
-            .unwrap();
-    }
-    let handle = fs::File::open(&directory).unwrap();
-    let directory_time = handle.metadata().unwrap().modified().unwrap();
-    let mut snapshot = inputs::Snapshot::default();
-    let before = inputs::target_libraries(&directory, &mut snapshot).unwrap();
-    snapshot.verify().unwrap();
-
-    change(&library, &staged);
-    handle
-        .set_times(fs::FileTimes::new().set_modified(directory_time))
-        .unwrap();
-    assert_eq!(
-        handle.metadata().unwrap().modified().unwrap(),
-        directory_time
-    );
-    for entry in fs::read_dir(&directory).unwrap() {
-        let meta = entry.unwrap().metadata().unwrap();
-        assert_eq!(meta.len(), 7);
-        assert_eq!(meta.modified().unwrap(), library_time);
-    }
-    let after = inputs::target_libraries(&directory, &mut inputs::Snapshot::default()).unwrap();
-    assert_ne!(before, after, "{edit} retained the target key");
-    let error = snapshot.verify().expect_err("retained the snapshot");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "Rust library directory {} changed; rerun its publisher",
-            directory.display()
-        )
-    );
-}
-
-#[test]
-fn catalogue_target_libraries_detect_an_addition_with_restored_directory_mtime() {
-    check_target_library_membership("addition", |library, staged| {
-        fs::rename(staged, library.with_file_name("libextra.rlib")).unwrap();
-    });
-}
-
-#[test]
-fn catalogue_target_libraries_detect_a_removal_with_restored_directory_mtime() {
-    check_target_library_membership("removal", |library, _| {
-        fs::remove_file(library).unwrap();
-    });
-}
-
-#[test]
-fn catalogue_target_libraries_detect_a_rename_with_restored_directory_mtime() {
-    check_target_library_membership("rename", |library, _| {
-        fs::rename(library, library.with_file_name("librenamed.rlib")).unwrap();
-    });
-}
-
-#[test]
-fn catalogue_target_libraries_refuse_a_directory_that_cannot_be_listed() {
-    let directory = root()
-        .join("target")
-        .join(format!("catalogue-library-unlisted-{}", std::process::id()));
-    let _cleanup = prebuilt::Building(directory.clone());
-    fs::create_dir_all(directory.join("lib")).unwrap();
-    let library_directory = directory.join("lib");
-    let mut snapshot = inputs::Snapshot::default();
-    inputs::target_libraries(&library_directory, &mut snapshot).unwrap();
-    snapshot.verify().unwrap();
-
-    fs::remove_dir(&library_directory).unwrap();
-    fs::write(&library_directory, b"not a directory").unwrap();
-    let error = snapshot.verify().unwrap_err().to_string();
-    assert!(error.starts_with(&format!(
-        "list Rust library directory {}: ",
-        library_directory.display()
-    )));
-    assert!(error.ends_with("rerun its publisher"));
-}
-
-#[test]
 fn catalogue_second_publication_refuses_different_archive_bytes() {
     let directory = root()
         .join("target")
@@ -1127,7 +1042,13 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
         "[workspace]\n[package]\nname='catalogue-input-seed'\nversion='0.0.0'\nedition='2021'\n",
     )
     .unwrap();
-    fs::write(&source, "include!(\"untracked input.rs\");").unwrap();
+    fs::write(
+        &source,
+        r#"include!("untracked input.rs");
+pub const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
+pub const SDK: Option<&str> = option_env!("SDKROOT");"#,
+    )
+    .unwrap();
     fs::write(&included, "pub extern \"C\" fn value() -> u32 { 17 }").unwrap();
     fs::write(&watched, "key = 1").unwrap();
     fs::write(
@@ -1223,6 +1144,14 @@ fn catalogue_refuses_untracked_cargo_inputs() {
     ] {
         assert_eq!(inputs::recipes_bypass(&[recipe(config)], lock), expected);
     }
+    let mut shipping = recipe(RELEASE_CONFIG);
+    shipping.extend(strings(&OWN_STD));
+    assert_eq!(inputs::recipes_bypass(&[shipping.clone()], lock), None);
+    shipping.extend(strings(&[
+        "--config",
+        "profile.release.package.std.opt-level=2",
+    ]));
+    assert_eq!(inputs::recipes_bypass(&[shipping], lock), external);
     let mixed = [recipe(&own), recipe(RELEASE_CONFIG)];
     assert_eq!(inputs::recipes_bypass(&mixed, lock), external);
     let flags = strings(&["rustc", "--", "@flags.rsp"]);
@@ -1434,28 +1363,4 @@ fn catalogue_failed_activation_preserves_already_committed_archives() {
     store::activate_catalogue(&pending, &accepted).unwrap();
     assert!(!pending.exists());
     assert_eq!(fs::read(accepted.join("archive.a")).unwrap(), b"new build");
-}
-
-#[test]
-#[ignore = "awaits byte identity across separate snapshots of toolchain target libraries"]
-fn catalogue_keys_replaced_target_library_bytes_with_the_same_size_and_mtime() {
-    let directory = root()
-        .join("target")
-        .join(format!("catalogue-library-identity-{}", std::process::id()));
-    fs::create_dir(&directory).unwrap();
-    let _cleanup = prebuilt::Building(directory.clone());
-    let library = directory.join("libstd.rlib");
-    fs::write(&library, b"before").unwrap();
-    let mtime = fs::metadata(&library).unwrap().modified().unwrap();
-    let before = inputs::target_libraries(&directory, &mut inputs::Snapshot::default()).unwrap();
-    fs::write(&library, b"second").unwrap();
-    fs::File::open(&library)
-        .unwrap()
-        .set_times(fs::FileTimes::new().set_modified(mtime))
-        .unwrap();
-    let after = inputs::target_libraries(&directory, &mut inputs::Snapshot::default()).unwrap();
-    assert_ne!(
-        before, after,
-        "changed target library bytes retained the archive key"
-    );
 }

@@ -120,7 +120,8 @@ impl<K: Ord + Clone, V> Indexed<K, V> {
         crate::PreparedMap::<K, usize>::dense_arrival(self.index.len, count)
     }
 
-    /// Locates a strictly increasing run as the first edit after `prepare`.
+    /// Locates a nondecreasing run as the first edit after `prepare`.
+    /// Equal keys receive the same slot. Publish a new slot only once.
     /// Refuses a batch with individual edits already staged. The callback sees
     /// the reserved slot, whether the old row is present,
     /// and the adjacent published rows that can own another look of its key.
@@ -146,12 +147,19 @@ impl<K: Ord + Clone, V> Indexed<K, V> {
             let id = band(first);
             #[cfg(debug_assertions)]
             let directory = self.index.comparisons();
-            let in_band = std::iter::from_fn(|| keys.next_if(|k| band(k) == id));
+            let in_band = std::iter::from_fn(|| {
+                let key = keys.next_if(|k| band(k) == id)?;
+                let mut copies = 1;
+                while keys.next_if(|k| *k == key).is_some() {
+                    copies += 1;
+                }
+                Some((key, copies))
+            });
             let work = self.index.edit(id).locate_arrivals(
                 self.epoch,
                 count.min(256),
                 in_band,
-                |key, before, next, equal| {
+                |key, copies, before, next, equal| {
                     let slot = if equal {
                         next.unwrap().1
                     } else {
@@ -160,13 +168,15 @@ impl<K: Ord + Clone, V> Indexed<K, V> {
                         slot
                     };
                     let row = |slot: usize| values[slot].as_ref().expect("a published row is live");
-                    found(
-                        key,
-                        slot,
-                        equal,
-                        before.map(|(k, s)| (k, row(s))),
-                        next.map(|(k, s)| (k, row(s))),
-                    );
+                    for _ in 0..copies {
+                        found(
+                            key,
+                            slot,
+                            equal,
+                            before.map(|(k, s)| (k, row(s))),
+                            next.map(|(k, s)| (k, row(s))),
+                        );
+                    }
                     slot
                 },
             );
@@ -304,7 +314,7 @@ mod tests {
         let mut rows = Indexed::new();
         rows.insert(4, 40);
         let slot = rows.locate(&4).unwrap();
-        for key in 5..1000 {
+        for key in 5..if cfg!(miri) { 100 } else { 1000 } {
             rows.insert(key, key * 10);
         }
         rows.remove(&5);
@@ -316,7 +326,8 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     fn sparse_arrivals_after_a_merge_leave_the_row_storage_in_place() {
-        for n in [128, 1024] {
+        let sizes: &[usize] = if cfg!(miri) { &[128] } else { &[128, 1024] };
+        for &n in sizes {
             for packed in [false, true] {
                 let mut rows = Indexed::new();
                 let keys: Vec<_> = (0..n).collect();

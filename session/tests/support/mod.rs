@@ -37,7 +37,12 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new(name: &str) -> Scratch {
-        let dir = PathBuf::from(format!("/tmp/exs-{name}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = PathBuf::from(format!(
+            "/tmp/exs-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -278,8 +283,9 @@ fn relay(
             carry(&first);
         }
         if seed == Seed::AnswersClose && op == json!("close") {
-            let closed =
-                json!({"seq": request["seq"], "checkpoint": "", "result": {"Ok": {"closed": []}}});
+            // The command names the engine as closed only when it held a checkpoint.
+            let result = json!({"Ok": {"closed": []}});
+            let closed = json!({"seq": request["seq"], "checkpoint": "1.0", "result": result});
             put(&mut out, &closed);
             continue;
         }
@@ -744,12 +750,24 @@ pub fn revision() -> Revision {
 }
 
 impl exact_session::Carries for Stub {
+    fn test_stream(
+        &mut self,
+        cap: &Self::Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        self.0.test_stream(cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         self.0.test_clock(step)
     }
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.0.test_preference(name, value)
+    }
+
+    fn reread(&mut self) -> bool {
+        self.0.reread()
     }
 
     fn test_viewport(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {

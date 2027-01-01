@@ -12,6 +12,7 @@ pub use crate::style::wide::Lookup;
 use crate::style::{Color, ColorValue};
 use exact_motion::word::{split_top_level, strip_unit};
 use exact_num::{css_f32, css_f64, is_css_number};
+pub use exact_schema::gradient::{Extent, Length, RadialSize, StopUnit};
 use std::fmt::Write as _;
 
 /// Most stops one gradient takes: a bound on what crosses to a native host.
@@ -49,15 +50,10 @@ pub struct Stop {
     pub unit: StopUnit,
 }
 
-/// A stop position before the box is known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopUnit {
-    /// Percent of the gradient line.
-    Percent,
-    /// CSS pixels along the gradient line.
-    Px,
-    /// An omitted position, distributed by CSS's fix-up.
-    Auto,
+impl Stop {
+    fn place(&mut self) -> (&mut f32, &mut StopUnit) {
+        (&mut self.at, &mut self.unit)
+    }
 }
 
 /// The gradient's shape.
@@ -113,46 +109,6 @@ impl Direction {
                 [if right { 1. } else { -1. }, if bottom { 1. } else { -1. }],
                 true,
             ),
-        }
-    }
-}
-
-/// CSS `<radial-extent>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extent {
-    /// `closest-side`.
-    ClosestSide,
-    /// `closest-corner`.
-    ClosestCorner,
-    /// `farthest-side`.
-    FarthestSide,
-    /// `farthest-corner`, the initial value.
-    FarthestCorner,
-}
-
-/// CSS `<radial-size>` (CSS Images 3 §3.2.1).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RadialSize {
-    /// An extent keyword, measured from the centre to the box.
-    Extent(Extent),
-    /// Horizontal and vertical radii; a circle's are one px length twice.
-    Radii([Length; 2]),
-}
-
-/// A `<length-percentage>` of a position or a radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Length {
-    /// CSS pixels.
-    Px(f32),
-    /// Percent of the box's side, 0–100 (keywords are 0, 50, 100).
-    Percent(f32),
-}
-
-impl Length {
-    fn resolve(self, side: f32) -> f32 {
-        match self {
-            Length::Px(px) => px,
-            Length::Percent(p) => side * p / 100.0,
         }
     }
 }
@@ -330,7 +286,7 @@ fn one_gradient(css: &str) -> Result<Gradient, &'static str> {
         interpolation = Some(how);
         words.remove_range(i, i + n);
     }
-    let name = css[..open].trim_end();
+    let name = &css[..open];
     let repeating = name.eq_ignore_ascii_case("repeating-linear-gradient");
     let (kind, first) = if repeating || name.eq_ignore_ascii_case("linear-gradient") {
         linear_prelude_words(words.as_slice())?
@@ -541,25 +497,22 @@ impl Gradient {
         self.collect_interpolated(dark, lookup, |at, v, a| (at, v, a))
     }
 
+    /// The stops of one appearance and the space that they mix in, when not
+    /// legacy sRGB: what [`exact_color::ramp`] takes.
+    pub fn mixed(&self, dark: bool) -> Option<(exact_color::Interpolation, Vec<Mixed>)> {
+        let lookup = &crate::style::wide::wide;
+        let stops = self.stops.iter();
+        let stops = stops.filter_map(|s| Some((s.at / 100.0, half(s.color, dark, lookup)?)));
+        Some((self.interpolation(dark)?, stops.collect()))
+    }
+
     fn collect_interpolated<T>(
         &self,
         dark: bool,
         lookup: Lookup<'_>,
-        mut map: impl FnMut(f32, [f64; 3], f64) -> T,
+        map: impl FnMut(f32, [f64; 3], f64) -> T,
     ) -> Option<Vec<T>> {
         let how = self.interpolation_with(dark, lookup)?;
-        let wide = |c: ColorValue| match c {
-            ColorValue::Wide(id) => lookup(id).map(|w| w.half(dark)),
-            other => {
-                let c = other.resolve(dark);
-                Some(exact_color::Wide {
-                    space: exact_color::Space::Srgb,
-                    c: [c.r(), c.g(), c.b()].map(|v| f64::from(v) / 255.0),
-                    alpha: f64::from(c.a()) / 255.0,
-                    missing: [false; 4],
-                })
-            }
-        };
         const DUMMY_WIDE: exact_color::Wide = exact_color::Wide {
             space: exact_color::Space::Srgb,
             c: [0.0; 3],
@@ -570,7 +523,7 @@ impl Gradient {
         let mut inline_len = 0usize;
         let mut heap_stops: Vec<(f32, exact_color::Wide)> = Vec::new();
         for s in &self.stops {
-            let Some(w) = wide(s.color) else {
+            let Some(w) = half(s.color, dark, lookup) else {
                 continue;
             };
             let entry = (s.at / 100.0, w);
@@ -590,73 +543,7 @@ impl Gradient {
         } else {
             &heap_stops
         };
-        const STEPS: usize = 16;
-        let missing = |w: &exact_color::Wide| w.missing.contains(&true);
-        let mut exact_len = 0usize;
-        for (i, &(at, c)) in stops.iter().enumerate() {
-            let has_prev = i > 0;
-            let next = stops.get(i + 1);
-            if has_prev && missing(&c) {
-                exact_len += 1;
-            }
-            if next.is_some() || !has_prev || !missing(&c) {
-                exact_len += 1;
-            }
-            if let Some(&(end, n)) = next {
-                if end > at && (c != n || how.hue == exact_color::HueMethod::Longer) {
-                    exact_len += STEPS - 1;
-                }
-            }
-        }
-        if stops.first().is_some_and(|s| s.0 > 0.0) {
-            exact_len += 1;
-        }
-        if stops.last().is_some_and(|s| s.0 < 1.0) {
-            exact_len += 1;
-        }
-        let mut out = Vec::with_capacity(exact_len);
-        // Before the first stop and after the last, the line is that stop's
-        // colour (CSS Images 4 §3.5.2): its colour in the segment it ends,
-        // a missing component already the other end's.
-        let mut last = (0.0f32, [0.0f64; 3], 0.0f64);
-        let mut push_stop = |at: f32, v: [f64; 3], a: f64| {
-            if out.is_empty() && at > 0.0 {
-                out.push(map(0.0, v, a));
-            }
-            last = (at, v, a);
-            out.push(map(at, v, a));
-        };
-        for (i, &(at, c)) in stops.iter().enumerate() {
-            let previous = i.checked_sub(1).map(|p| stops[p].1);
-            let next = stops.get(i + 1).map(|s| s.1);
-            if let Some(p) = previous.filter(|_| missing(&c)) {
-                let (v, a) = exact_color::mix(&p, &c, 1.0, how);
-                push_stop(at, v, a);
-            }
-            match next {
-                Some(n) if missing(&c) => {
-                    let (v, a) = exact_color::mix(&c, &n, 0.0, how);
-                    push_stop(at, v, a);
-                }
-                None if previous.is_some() && missing(&c) => {}
-                _ => push_stop(at, c.linear_srgb(), c.alpha),
-            }
-            let Some(&(end, n)) = stops.get(i + 1) else {
-                continue;
-            };
-            if end <= at || (c == n && how.hue != exact_color::HueMethod::Longer) {
-                continue;
-            }
-            for k in 1..STEPS {
-                let t = k as f64 / STEPS as f64;
-                let (v, a) = exact_color::mix(&c, &n, t, how);
-                push_stop(at + (end - at) * t as f32, v, a);
-            }
-        }
-        if !out.is_empty() && last.0 < 1.0 {
-            out.push(map(1.0, last.1, last.2));
-        }
-        Some(out)
+        Some(exact_color::ramp::sampled(stops, how, map))
     }
 
     /// Placement in a `width` × `height` box — CSS's gradient box, the
@@ -674,104 +561,30 @@ impl Gradient {
                 from,
             },
             GradientKind::Radial { circle, size, at } => {
-                let (cx, cy) = (at[0].resolve(w), at[1].resolve(h));
-                let extent = match size {
-                    RadialSize::Extent(extent) => extent,
-                    RadialSize::Radii([x, y]) => {
-                        return Geometry::Radial {
-                            center: (cx, cy),
-                            radii: (x.resolve(w), y.resolve(h)),
-                        }
-                    }
-                };
-                let (dx, dy) = ((cx.abs(), (w - cx).abs()), (cy.abs(), (h - cy).abs()));
-                let near = (dx.0.min(dx.1), dy.0.min(dy.1));
-                let far = (dx.0.max(dx.1), dy.0.max(dy.1));
-                let radii = match (circle, extent) {
-                    (true, Extent::ClosestSide) => square(near.0.min(near.1)),
-                    (true, Extent::FarthestSide) => square(far.0.max(far.1)),
-                    (true, Extent::ClosestCorner) => square(corner(&dx, &dy, f32::min)),
-                    (true, Extent::FarthestCorner) => square(corner(&dx, &dy, f32::max)),
-                    (false, Extent::ClosestSide) => near,
-                    (false, Extent::FarthestSide) => far,
-                    // Through the corner, with the ratio the side form has.
-                    (false, Extent::ClosestCorner) => scaled(near),
-                    (false, Extent::FarthestCorner) => scaled(far),
-                };
-                Geometry::Radial {
-                    center: (cx, cy),
-                    radii,
-                }
+                let shape = exact_schema::gradient::Radial { circle, size, at };
+                let [center, radii] = shape.place([w, h], f32::hypot);
+                Geometry::Radial { center, radii }
             }
         }
     }
 }
 
-/// Stops for an interpolator that mixes unpremultiplied colour (Core
-/// Graphics, Core Animation, tiny-skia), made to look as CSS's premultiplied
-/// mix does: a transparent stop takes each neighbour's hue on that side, so
-/// `transparent → white` never passes through grey; a stretch between two
-/// different partial alphas is sampled in premultiplied space.
-pub fn premultiplied_ramp(stops: &[(f32, Color)]) -> Vec<(f32, Color)> {
-    const STEPS: usize = 8;
-    let rgb = |c: Color, a: u8| Color::rgba(c.r(), c.g(), c.b(), a);
-    let mut exact_len = 0usize;
-    for (i, &(_, c)) in stops.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| stops[p].1);
-        let next = stops.get(i + 1).map(|n| n.1);
-        exact_len += 1;
-        if c.a() == 0 {
-            let left = prev.or(next).map_or(c, |n| rgb(n, 0));
-            let right = next.map_or(left, |n| rgb(n, 0));
-            if right != left {
-                exact_len += 1;
-            }
-        }
-        if let Some(n) = next {
-            if c.a() != 0 && n.a() != 0 && c.a() != n.a() && rgb(c, 0) != rgb(n, 0) {
-                exact_len += STEPS - 1;
-            }
+/// A stop's position from 0 to 1 and its colour.
+pub type Mixed = (f32, exact_color::Wide);
+
+fn half(c: ColorValue, dark: bool, lookup: Lookup<'_>) -> Option<exact_color::Wide> {
+    match c {
+        ColorValue::Wide(id) => lookup(id).map(|w| w.half(dark)),
+        other => {
+            let c = other.resolve(dark);
+            Some(exact_color::Wide {
+                space: exact_color::Space::Srgb,
+                c: [c.r(), c.g(), c.b()].map(|v| f64::from(v) / 255.0),
+                alpha: f64::from(c.a()) / 255.0,
+                missing: [false; 4],
+            })
         }
     }
-    let mut out = Vec::with_capacity(exact_len);
-    for (i, &(at, c)) in stops.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| stops[p].1);
-        let next = stops.get(i + 1).map(|n| n.1);
-        if c.a() == 0 {
-            let left = prev.or(next).map_or(c, |n| rgb(n, 0));
-            let right = next.map_or(left, |n| rgb(n, 0));
-            out.push((at, left));
-            if right != left {
-                out.push((at, right));
-            }
-        } else {
-            out.push((at, c));
-        }
-        let Some(&(end, n)) = stops.get(i + 1) else {
-            continue;
-        };
-        if c.a() == 0 || n.a() == 0 || c.a() == n.a() || rgb(c, 0) == rgb(n, 0) {
-            continue;
-        }
-        for k in 1..STEPS {
-            let t = k as f32 / STEPS as f32;
-            let a = c.a() as f32 + (n.a() as f32 - c.a() as f32) * t;
-            let channel = |x: u8, y: u8| {
-                let premul = x as f32 * c.a() as f32 * (1.0 - t) + y as f32 * n.a() as f32 * t;
-                (premul / a).round().clamp(0.0, 255.0) as u8
-            };
-            out.push((
-                at + (end - at) * t,
-                Color::rgba(
-                    channel(c.r(), n.r()),
-                    channel(c.g(), n.g()),
-                    channel(c.b(), n.b()),
-                    a.round() as u8,
-                ),
-            ));
-        }
-    }
-    out
 }
 
 const EXPECTED: &str =
@@ -810,24 +623,6 @@ const EXTENTS: [(&str, Extent); 4] = [
     ("farthest-side", Extent::FarthestSide),
     ("farthest-corner", Extent::FarthestCorner),
 ];
-
-fn square(r: f32) -> (f32, f32) {
-    (r, r)
-}
-
-fn scaled((x, y): (f32, f32)) -> (f32, f32) {
-    (x * std::f32::consts::SQRT_2, y * std::f32::consts::SQRT_2)
-}
-
-fn corner(dx: &(f32, f32), dy: &(f32, f32), pick: fn(f32, f32) -> f32) -> f32 {
-    let d = [
-        dx.0.hypot(dy.0),
-        dx.1.hypot(dy.0),
-        dx.0.hypot(dy.1),
-        dx.1.hypot(dy.1),
-    ];
-    d.into_iter().reduce(pick).unwrap_or(0.0)
-}
 
 fn hex(out: &mut String, c: Color) {
     let _ = write!(out, "#{:08x}", c.0);
@@ -1305,41 +1100,9 @@ fn stops<'a>(
         heap
     };
     if !has_px {
-        fix_up(&mut stops);
+        exact_schema::gradient::fix_up(&mut stops, Stop::place);
     }
     Ok(stops)
-}
-
-/// CSS Images 3 §3.4.3, after every position has the same unit.
-fn fix_up(stops: &mut [Stop]) {
-    let last = stops.len() - 1;
-    if stops[0].unit == StopUnit::Auto {
-        stops[0].at = 0.0;
-        stops[0].unit = StopUnit::Percent;
-    }
-    if stops[last].unit == StopUnit::Auto {
-        stops[last].at = 100.0;
-        stops[last].unit = StopUnit::Percent;
-    }
-    let mut high = f32::NEG_INFINITY;
-    for s in stops.iter_mut().filter(|s| s.unit != StopUnit::Auto) {
-        high = high.max(s.at);
-        s.at = high;
-    }
-    let mut i = 0;
-    while i < last {
-        let from = i;
-        i += 1;
-        while stops[i].unit == StopUnit::Auto {
-            i += 1;
-        }
-        let (a, b) = (stops[from].at, stops[i].at);
-        let gap = (i - from) as f32;
-        for (k, s) in stops.iter_mut().enumerate().take(i).skip(from + 1) {
-            s.at = a + (b - a) * (k - from) as f32 / gap;
-            s.unit = StopUnit::Percent;
-        }
-    }
 }
 
 fn position_number(word: &str) -> &str {

@@ -488,6 +488,8 @@ pub fn uses(plan: &Plan) -> Uses {
             | EventKind::Swipeleft
             | EventKind::Pancancel
             | EventKind::Panrelease
+            | EventKind::Pinch
+            | EventKind::Pinchrelease
             | EventKind::Detentrelease
             | EventKind::Longpress => uses = uses.with(Capability::Motion),
             EventKind::Heightrelease
@@ -610,7 +612,7 @@ pub fn svg_filters(plan: &Plan) -> bool {
 }
 
 /// Whether any code range calls a `format` entry, whether any reads
-/// geometry (`frame`, `measure`, `elementFromPoint`), and whether any calls `toLowerCase` or `toUpperCase`: each
+/// geometry (`frame`, `measure`, `scrollMetrics`, `elementFromPoint`), and whether any calls `toLowerCase` or `toUpperCase`: each
 /// validated body walked whole, so no call a run can reach is missed.
 fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
     let (mut format, mut geometry, mut lowercase) = (false, false, false);
@@ -620,6 +622,9 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                 match Stdlib::from_wire(i.args[0] as u8) {
                     Some(
                         Stdlib::FormatDate
+                        | Stdlib::FormatDateRange
+                        | Stdlib::FormatDuration
+                        | Stdlib::RelativeTime
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -634,7 +639,9 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                         | Stdlib::Measure
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
-                        | Stdlib::QuerySelectorAll,
+                        | Stdlib::QuerySelectorAll
+                        | Stdlib::ScrollMetrics
+                        | Stdlib::LangOf,
                     ) => geometry = true,
                     Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => lowercase = true,
                     _ => {}
@@ -652,10 +659,7 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
 pub fn runs_sounds(plan: &Plan) -> bool {
     !plan.sounds.is_empty()
         || !plan.sequences.is_empty()
-        || runs_command(
-            plan,
-            &["playSound", "playSounds", "stopSounds", "setSounds"],
-        )
+        || runs_command(plan, &exact_plan::SOUND_COMMANDS)
 }
 
 /// Whether `plan` asks for MIDI ports or hears an input (LLP 1125 D6–D8):
@@ -695,7 +699,7 @@ pub fn keeps_midi(plan: &Plan) -> bool {
 /// Whether the plan's code runs `setLocale`: only then does a language the
 /// app chose, kept in the store, choose its strings at the next launch.
 pub fn chooses_locale(plan: &Plan) -> bool {
-    runs_command(plan, &["setLocale"])
+    plan.chooses_locale()
 }
 
 fn runs_command(plan: &Plan, names: &[&str]) -> bool {
@@ -761,6 +765,9 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                 Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
                     Some(
                         Stdlib::FormatDate
+                        | Stdlib::FormatDateRange
+                        | Stdlib::FormatDuration
+                        | Stdlib::RelativeTime
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -773,7 +780,9 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                         | Stdlib::Measure
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
-                        | Stdlib::QuerySelectorAll,
+                        | Stdlib::QuerySelectorAll
+                        | Stdlib::ScrollMetrics
+                        | Stdlib::LangOf,
                     ) => Capability::Geometry,
                     Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => Capability::TextTransform,
                     _ => continue,

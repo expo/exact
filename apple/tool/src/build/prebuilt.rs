@@ -9,6 +9,10 @@ use std::time::Instant;
 
 include!("../../../link_table.rs");
 
+pub(super) fn route_motion(canvas: bool, reloadable: bool, blocks: bool) -> bool {
+    !canvas && (reloadable || blocks)
+}
+
 /// Every row, reading accessibility through scene receipts; a host that may open a list
 /// (`lists`) pairs its rows, and one that cannot links no list row.
 pub(super) fn links(lists: bool) -> (String, String) {
@@ -121,25 +125,44 @@ impl ResidentKind {
 }
 
 pub(super) struct Recipe {
+    pub(super) preview: bool,
     pub(super) kind: ResidentKind,
-    pub(super) live_transport: bool,
+    /// Sends HTTP requests, runs `app.ts` and keeps `persist` state itself. In a session, the
+    /// client answers requests and calls, and nothing outlives the launch.
+    pub(super) live: bool,
+    /// For this machine alone. A host that a toolchain carries is optimized as a whole, which
+    /// makes it two fifths smaller.
+    pub(super) quick: bool,
+    /// Draws with Exact's own renderer, which `renderer` in app.json asks for.
+    pub(super) uniform: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
         Self {
             kind,
-            live_transport: false,
+            live: false,
+            preview: false,
+            quick: true,
+            uniform: false,
         }
     }
 
-    pub(super) const SIMULATOR_PACK: Self = Self {
+    /// The host a person runs (LLP 1199 D3).
+    pub(super) const LIVE: Self = Self {
         kind: ResidentKind::Core,
-        live_transport: true,
+        live: true,
+        preview: false,
+        quick: true,
+        uniform: false,
     };
 
     pub(super) fn archive(&self) -> &'static str {
         match self.kind {
+            ResidentKind::Core if self.uniform => "rust-uniform",
+            ResidentKind::Calls if self.uniform => "rust-uniform-calls",
+            ResidentKind::Canvas if self.uniform => "rust-uniform-draw",
+            ResidentKind::CanvasCalls if self.uniform => "rust-uniform-canvas-calls",
             ResidentKind::Core => "rust-vectors-native",
             ResidentKind::Calls => "rust-app-calls",
             ResidentKind::Canvas => "rust-canvas-draw",
@@ -151,24 +174,49 @@ impl Recipe {
         &["exact-apple-development", "exact-apple-tool"]
     }
 
-    pub(super) fn cache_version(&self) -> &'static str {
+    pub(super) fn rust_features(&self) -> Option<&'static str> {
         match self.kind {
-            ResidentKind::Core if self.live_transport => "resident-simulator-pack-v1",
+            ResidentKind::Core if self.live => {
+                Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier,exact-apple-images/clipboard-writer")
+            }
+            ResidentKind::Core => Some("exact-apple-session/gestures"),
+            ResidentKind::Calls => Some("app-calls,exact-apple-session/gestures"),
+            ResidentKind::CanvasCalls => Some("app-calls"),
+            ResidentKind::Canvas => None,
+        }
+    }
+
+    pub(super) fn cache_recipe(&self) -> String {
+        let version = match self.kind {
+            ResidentKind::Core if self.live => "resident-simulator-pack-v1",
             ResidentKind::Core => "resident-all-v1",
             ResidentKind::Calls => "resident-app-calls-v1",
             ResidentKind::Canvas => "resident-canvas-draw-v1",
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
-        }
+        };
+        let features = self.rust_features().unwrap_or_default();
+        format!("{TRIPLE};{version};{features};{}", self.quick)
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
-        input_key(
-            &root(),
-            self.packages(),
-            SDK,
-            &format!("{TRIPLE};{}", self.cache_version()),
-            read,
-        )
+        let mut recipe = self.cache_recipe();
+        if self.preview {
+            recipe.push_str(";preview");
+        }
+        if self.live {
+            for runtime in super::swift_link::module_runtime(TRIPLE) {
+                recipe.push_str(&digest(&read(&runtime)?));
+            }
+        }
+        let root = root();
+        if self.uniform {
+            // The renderer is built in a workspace of its own.
+            let manifest = root.join("uniform/checks/Cargo.toml");
+            let renderer = ["exact-uniform-apple"];
+            recipe += &input_key(&root, &manifest, &renderer, SDK, "", &read)?.key;
+        }
+        let manifest = root.join("Cargo.toml");
+        input_key(&root, &manifest, self.packages(), SDK, &recipe, read)
     }
 
     pub(super) fn rust_flags(&self, development: bool, app: Option<Configuration>) -> String {
@@ -178,25 +226,130 @@ impl Recipe {
         let flags: Vec<_> = cfgs([
             (true, "exact_typography"),
             (true, "exact_native"),
-            (shared || app.button_hints, "exact_advisory"),
+            (shared && !canvas, "exact_button_metrics"),
+            (shared && !canvas, "exact_date_metrics"),
+            (shared || app.button_subtitles, "exact_button_subtitles"),
+            (
+                shared || app.button_hints || app.pointer_titles,
+                "exact_advisory",
+            ),
+            (shared || app.pointer_titles, "exact_pointer_titles"),
+            (shared || app.access_options, "exact_access_options"),
+            (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.combobox, "exact_mac_combobox"),
+            (shared || app.glass_unions, "exact_glass_unions"),
+            (shared || app.window_rotors, "exact_window_rotors"),
+            (
+                route_motion(canvas, shared, app.route_motion),
+                "exact_route_motion",
+            ),
+            (
+                shared || app.accessibility_actions,
+                "exact_accessibility_actions",
+            ),
+            (shared || app.access_focus, "exact_access_focus"),
+            (shared || app.focus_pairs, "exact_focus_pairs"),
+            (shared || app.control_events, "exact_control_events"),
+            (shared || app.access_disabled, "exact_access_disabled"),
+            (shared || development || app.pinch, "exact_pinch"),
+            (shared || development || app.layout_pan, "exact_layout_pan"),
+            (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.choice_keys, "exact_choice_keys"),
+            (shared || app.apple_backdrop, "exact_apple_backdrop"),
+            (shared || app.backdrop_colour, "exact_backdrop_colour"),
+            (shared || app.platform_paint, "exact_platform_paint"),
+            (shared || app.modal_panels, "exact_popovers"),
+            (shared || app.popover_side, "exact_popover_side"),
+            (shared || app.popover_anchor, "exact_popover_anchor"),
+            (shared || app.popover_rect, "exact_popover_rect"),
+            (
+                !canvas && (shared || app.box_transforms),
+                "exact_box_transforms",
+            ),
+            (
+                !canvas && (shared || app.list_transitions),
+                "exact_list_transitions",
+            ),
+            (shared || app.background_layers, "exact_background_layers"),
+            (shared && !canvas, "exact_motion_results"),
+            (shared, "exact_motion_transaction"),
+            (shared, "exact_apple_motion"),
+            (shared || app.text_language, "exact_text_language"),
+            (shared || app.box_edges, "exact_box_edges"),
+            (shared || app.scroll_clip, "exact_scroll_clip"),
+            (shared || app.hover_look, "exact_hover_look"),
+            (shared || app.hover_pointer, "exact_hover_pointer"),
+            (shared || app.focus_look, "exact_focus_look"),
+            (shared || app.scroll_zoom, "exact_scroll_zoom"),
+            (shared || app.image_fade, "exact_image_fade"),
+            (shared || app.inset_clip, "exact_inset_clip"),
+            (shared, "exact_motion_transaction"),
+            (shared, "exact_apple_motion"),
+            (shared || app.text_size_limit, "exact_text_size_limit"),
+            (shared || app.text_line_ink, "exact_text_line_ink"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
+            (self.uniform, core_product::TIER2_TEXT),
+            (!canvas, "exact_mac_file_drops"),
+            (!canvas, "exact_visible_visits"),
+            (!canvas, "exact_leave_reply"),
+            (!canvas, "exact_link_drags"),
+            (!canvas, "exact_drag_results"),
+            (!canvas, "exact_tab_images"),
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
+            (!canvas, "exact_search_tokens"),
+            (!canvas, "exact_show_file"),
+            (!canvas, "exact_show_picker"),
+            (!canvas, "exact_url_results"),
+            (!canvas, "exact_live_options"),
+            (!canvas, "exact_shared_labels"),
+            (!canvas || app.keyboard_context, "exact_keyboard_context"),
+            (!canvas, "exact_suggestions"),
+            (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
-            (!canvas, "exact_wall_clock"),
+            (!canvas || app.pointer_events, "exact_pointer_events"),
+            (!canvas || app.pointer_samples, "exact_pointer_samples"),
+            (!canvas || app.touch_facts, "exact_touch_facts"),
+            (!canvas || app.context_events, "exact_context_events"),
+            (
+                !canvas || app.localized || app.wall_clock,
+                "exact_wall_clock",
+            ),
+            (shared || app.page || app.frame_counts, "exact_page"),
+            (app.frame_counts, "exact_frame_counts"),
+            (app.activities, "exact_activities"),
+            (app.widget_values, "exact_widget_values"),
+            (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (development, "exact_preview_clock"),
+            (app.update_refusals, "exact_update_refusals"),
+            (app.delivery_check, "exact_delivery_check"),
+            (app.update_script, "exact_update_script"),
+            (self.live || app.app_code, "exact_app_library"),
+            (self.live || app.app_direct, "exact_app_direct"),
+            (app.app_http || self.live, "exact_app_http"),
+            (app.app_upload || self.live, "exact_app_upload"),
+            (app.app_download || self.live, "exact_app_download"),
+            (app.app_secrets, "exact_app_secrets"),
+            (app.live_queries, "exact_live_queries"),
+            (self.live, "exact_root_settings"),
+            (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
             (app.clock, "exact_canvas_seek"),
+            (
+                !(shared || development || app.system_spacing),
+                super::NO_SYSTEM_SPACING,
+            ),
         ])
         .collect();
         format!("['{}']", flags.join("','"))
@@ -206,7 +359,7 @@ impl Recipe {
         let ordinary = !self.kind.draws();
         swift_defines([
             (true, "RESIDENT"),
-            (self.live_transport, "TRANSPORT"),
+            (self.live, "TRANSPORT"),
             (true, "SCROLL"),
             (ordinary, "ACCESSIBILITY_HIDDEN"),
             (true, "REPORTS"),
@@ -232,8 +385,12 @@ impl Recipe {
             (ordinary, "AUTHORED_INERT"),
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
+            (ordinary, "REMOTE_TAB_ICONS"),
+            (ordinary, "CUSTOMIZABLE_TABS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
+            (ordinary, "VECTOR_MOTION"),
+            (ordinary, "VECTOR_LOOPS"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),
@@ -243,6 +400,9 @@ impl Recipe {
             (self.kind.calls(), "APP_CALLS"),
             (!ordinary, "CANVAS"),
             (!ordinary, "CANVAS_DEVELOPMENT"),
+            (self.uniform, "UNIFORM"),
+            (self.uniform, "TURNED_PICTURES"),
+            (self.uniform, "UNIFORM_COLUMNS"),
         ])
     }
 
@@ -279,12 +439,7 @@ impl Recipe {
             ("rust flag selection".into(), self.rust_flags(true, None)),
             (
                 "rust features".into(),
-                if self.kind.calls() {
-                    "app-calls"
-                } else {
-                    "default"
-                }
-                .into(),
+                self.rust_features().unwrap_or("default").into(),
             ),
             ("swift flag selection".into(), swift),
         ])
@@ -309,27 +464,16 @@ pub(super) struct Identity {
 
 pub(super) fn input_key(
     workspace: &Path,
+    manifest: &Path,
     names: &[&str],
     sdk_name: &str,
     recipe: &str,
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
-    let manifest = workspace.join("Cargo.toml");
-    let metadata: serde_json::Value = serde_json::from_str(&run(
-        "cargo",
-        &strings(&[
-            "metadata",
-            "--locked",
-            "--offline",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            manifest
-                .to_str()
-                .ok_or("Cargo manifest path is not UTF-8")?,
-        ]),
-    )?)
-    .map_err(|e| e.to_string())?;
+    let path = manifest.to_str().ok_or("Cargo.toml path is not UTF-8")?;
+    let args = catalogue::metadata_args(Some(path));
+    let output = run("cargo", &args).map_err(catalogue::metadata_failure)?;
+    let metadata: serde_json::Value = serde_json::from_str(&output)?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or("cargo metadata lacks packages")?;
@@ -340,11 +484,9 @@ pub(super) fn input_key(
         .as_array()
         .ok_or("cargo metadata lacks workspace members")?
         .iter()
-        .map(|id| {
-            id.as_str()
-                .ok_or("cargo metadata has an invalid workspace member")
-        })
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+        .map(serde_json::Value::as_str)
+        .collect::<Option<BTreeSet<_>>>()
+        .ok_or("cargo metadata has an invalid workspace member")?;
     let mut pending = names
         .iter()
         .map(|name| {
@@ -367,12 +509,10 @@ pub(super) fn input_key(
             .find(|p| p["id"] == id)
             .ok_or("resolved package is missing")?;
         let identity = if package["source"].is_null() {
-            let manifest = Path::new(
-                package["manifest_path"]
-                    .as_str()
-                    .ok_or("package lacks manifest")?,
-            );
-            let relative = manifest
+            let manifest = package["manifest_path"]
+                .as_str()
+                .ok_or("package lacks manifest")?;
+            let relative = Path::new(manifest)
                 .strip_prefix(workspace)
                 .map_err(|e| e.to_string())?;
             roots.insert(relative.parent().ok_or("manifest lacks directory")?);
@@ -404,19 +544,13 @@ pub(super) fn input_key(
             }
         }
     }
-    let mut args = strings(&[
-        "-C",
-        workspace
-            .to_str()
-            .ok_or("Cargo workspace path is not UTF-8")?,
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-    ]);
-    args.extend(roots.iter().map(|p| p.display().to_string()));
+    let lock = manifest.with_file_name("Cargo.lock");
+    roots.extend(
+        [manifest, &lock]
+            .into_iter()
+            .flat_map(|file| file.strip_prefix(workspace)),
+    );
+    let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",
         "Cargo.lock",
@@ -433,24 +567,8 @@ pub(super) fn input_key(
     }
     let files = run("git", &args)?;
     hash_files(&mut hash, workspace, &files, &read)?;
-    let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
-    let cargo_home = cargo_home(workspace, &env);
-    hash_build_inputs(&mut hash, workspace, &env, cargo_home.as_deref(), &read)?;
-    let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
-    for identity in [
-        run("cargo", &strings(&["-V"]))?,
-        run("rustc", &strings(&["-vV"]))?,
-        run_swift(
-            &strings(&["--sdk", sdk_name, "swiftc", "--version"]),
-            &workspace.join("target/skelios"),
-        )?,
-        sdk.clone(),
-        fs::read_to_string(Path::new(&sdk).join("SDKSettings.json")).map_err(|e| e.to_string())?,
-        recipe.into(),
-    ] {
-        hash.update((identity.len() as u64).to_le_bytes());
-        hash.update(identity.as_bytes());
-    }
+    let sdk = hash_toolchain(&mut hash, workspace, sdk_name, &read)?;
+    catalogue::frame(&mut hash, recipe.as_bytes());
     Ok(Identity {
         key: format!("{:x}", hash.finalize()),
         sdk: Path::new(&sdk)
@@ -461,17 +579,30 @@ pub(super) fn input_key(
     })
 }
 
-fn cargo_home(
+/// Hash the environment, the Cargo configuration, the compilers and the SDK, whose path it returns.
+pub(super) fn hash_toolchain(
+    hash: &mut Sha256,
     workspace: &Path,
-    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-) -> Option<PathBuf> {
-    env.get(std::ffi::OsStr::new("CARGO_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.get(std::ffi::OsStr::new("HOME"))
-                .map(|path| PathBuf::from(path).join(".cargo"))
-        })
-        .map(|path| workspace.join(path))
+    sdk_name: &str,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String> {
+    let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
+    let cargo_home = cargo_home(workspace, &env);
+    hash_build_inputs(hash, workspace, &env, cargo_home.as_deref(), read)?;
+    let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
+    for identity in [
+        run("cargo", &strings(&["-V"]))?,
+        run("rustc", &strings(&["-vV"]))?,
+        run_swift(
+            &strings(&["--sdk", sdk_name, "swiftc", "--version"]),
+            &workspace.join("target/skelios"),
+        )?,
+        sdk.clone(),
+        fs::read_to_string(Path::new(&sdk).join("SDKSettings.json"))?,
+    ] {
+        catalogue::frame(hash, identity.as_bytes());
+    }
+    Ok(sdk)
 }
 
 fn hash_build_inputs(
@@ -489,32 +620,7 @@ fn hash_build_inputs(
         }
     }
     catalogue::frame(hash, b"prebuilt-cargo-config-v1");
-    let directories = workspace
-        .ancestors()
-        .enumerate()
-        .map(|(depth, path)| (Some(depth), path.join(".cargo")))
-        .filter(|(_, path)| cargo_home != Some(path.as_path()));
-    for (depth, directory) in directories.chain(cargo_home.map(|path| (None, path.to_path_buf()))) {
-        for file in ["config", "config.toml"] {
-            match read(&directory.join(file)) {
-                Ok(bytes) => {
-                    match depth {
-                        Some(depth) => catalogue::frame(hash, &(depth as u64).to_le_bytes()),
-                        None => catalogue::frame(hash, b"user"),
-                    }
-                    catalogue::frame(hash, file.as_bytes());
-                    catalogue::frame(hash, &bytes);
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(error) => return Err(format!("read Cargo configuration: {error}").into()),
-            }
-        }
-    }
-    Ok(())
+    catalogue::hash_cargo_config(hash, workspace, cargo_home, read, true, |_| {})
 }
 
 fn hash_files(
@@ -578,25 +684,28 @@ pub(super) struct Prepared {
     steps: [BuildStep; 2],
 }
 
-fn step(
-    name: &str,
-    status: BuildStatus,
-    reason: impl Into<String>,
-    elapsed_ms: Option<u64>,
-) -> BuildStep {
+fn step(name: &str, status: BuildStatus, reason: impl Into<String>, started: Instant) -> BuildStep {
     BuildStep {
         name: name.into(),
         status,
         inputs: vec![],
         reason: Some(reason.into()),
-        elapsed_ms,
+        elapsed_ms: Some(started.elapsed().as_millis() as u64),
     }
 }
 
 pub(super) fn stamp(session: &str, out: &Path, source: &Path) -> Result<Publication> {
     let data_app = source.parent().ok_or("app source needs a directory")?;
     let claim = || Output::claim(out);
-    stamp_with(session, claim, source, data_app, |_| Ok(()), None)
+    stamp_with(
+        session,
+        claim,
+        source,
+        data_app,
+        Mode::Session,
+        |_| Ok(()),
+        None,
+    )
 }
 
 pub(super) struct Edit<'a> {
@@ -605,46 +714,72 @@ pub(super) struct Edit<'a> {
     pub input: Option<BuildInput>,
 }
 
+pub(super) enum Mode<'a> {
+    Session,
+    Live(Option<&'a str>),
+}
+
 pub(super) fn stamp_with<'a>(
     session: &str,
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
+    mode: Mode<'_>,
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
-    let (previous, compile_session, input) = match edit {
-        Some(edit) => (Some(edit.previous), edit.compiler, edit.input),
-        None => (None, None, None),
-    };
+    let (previous, compile_session, input) = edit
+        .map(|edit| (Some(edit.previous), edit.compiler, edit.input))
+        .unwrap_or_default();
     let app = source.parent().ok_or("app source needs a directory")?;
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
     }
-    let manifest = resident::admit_manifest(app)?;
+    let preview = matches!(mode, Mode::Live(Some(_)));
+    let mut manifest = resident::read_manifest(app)?;
+    let uniform = manifest.json["renderer"] == "uniform";
+    if !preview {
+        resident::check_manifest(&manifest)?;
+    }
     reject_if!(previous.is_some_and(|old| old.manifest().declared) && !manifest.declared =>
         "captured app.json is missing; restore it or close and reopen the iOS host");
     let plan_started = Instant::now();
     let editing = compile_session.is_some();
     let failure = |mut errors: Vec<contract::CompileError>| {
-        // The edit host needs the input path to give a relative name and a repair.
-        return_if!(editing && errors.len() == 1 && errors[0].id.ends_with("-unreadable") =>
-            Failure::Compile(Box::new(errors.remove(0))));
+        // A single diagnostic can name its input directly. For a group, require
+        // a related file for each error so an outside path cannot hide another error.
+        let unreadable = |e: &contract::CompileError| {
+            e.id.ends_with("-unreadable")
+                && (errors.len() == 1 || e.related.iter().any(|r| r.file.is_some()))
+        };
+        return_if!(editing && !errors.is_empty() && errors.iter().all(unreadable) =>
+            Failure::Compile(Box::new(errors.swap_remove(0))));
         let checks = errors
             .into_iter()
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));
         Failure::Admission(checks.collect())
     };
-    let (plan, map) =
-        origin::compile_in(compile_session, source, origin::Target::Resident, failure)?;
+    let interactive = matches!(mode, Mode::Live(_));
+    let target = match mode {
+        Mode::Live(Some(name)) => origin::Target::Preview(name),
+        _ => origin::Target::Resident,
+    };
+    let ((plan, map), _) =
+        origin::compile_for_build(compile_session, source, target, false, failure)?;
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_swift(app, &manifest, &plan)?;
+    if preview {
+        actor::check_preview(data_app, &manifest, &plan)?;
+        manifest = resident::preview_manifest(&map)?;
+        resident::check_manifest(&manifest)?;
+    }
+    let uses_app_code = !preview || exact_core_plan::has_app_sources(&plan);
+    resident::check_swift(app, &manifest, &plan, &map, uses_app_code)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
-    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
+    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
-    let drawers = surfaces.drawers;
+    let drawers = surfaces.drawers.clone();
     let bytes = plan.encode();
     let kind = ResidentKind::for_plan(&bytes, !drawers.is_empty())?;
     let mut plan_step = step(
@@ -655,31 +790,63 @@ pub(super) fn stamp_with<'a>(
         } else {
             "compiled the app publication"
         },
-        Some(plan_started.elapsed().as_millis() as u64),
+        plan_started,
     );
     plan_step.inputs.extend(input);
-    let recipe = Recipe::new(kind);
+    let live = interactive && !kind.draws();
+    let mut recipe = if live {
+        Recipe::LIVE
+    } else {
+        Recipe::new(kind)
+    };
+    recipe.preview = preview;
+    recipe.uniform = uniform;
+    let (mut app_code, mut rust_code) = (None, None);
+    if live && uses_app_code {
+        if app_code::file(data_app).is_some() {
+            app_code::check_ios(data_app, &plan, &manifest, false, false)
+                .map_err(Failure::check)?;
+            if app_code::uses_any(data_app, &plan) {
+                let work = output
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| name.starts_with("gen-"))
+                    .and_then(|_| output.path.parent())
+                    .unwrap_or(output.path)
+                    .join("app-code");
+                let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
+                let built = build.compile_bundle().map_err(Failure::check)?;
+                rust_code = Some((build, built));
+            }
+        }
+        // npm packages resolve from the app's own directory, not from the private copy.
+        app_code =
+            app_bytecode::resolve(data_app, &plan, &map, true, false).map_err(Failure::check)?;
+    }
     let prepared = if kind.draws() {
         stage("compile")?;
         let host = output.path.join("canvas-host");
-        fs::create_dir_all(&host).map_err(|error| error.to_string())?;
-        let options = Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        };
-        let canvas_archive_started = Instant::now();
+        fs::create_dir_all(&host)?;
+        let options = Options::development(true);
+        let archive_started = Instant::now();
         let canvas = super::canvas::prepare(
             data_app,
             &host,
             options,
-            drawers.clone(),
+            surfaces,
+            (false, uniform),
             super::canvas::Host::Resident(kind),
-            surfaces.has_undrawn,
             &plan,
+            None,
         )?;
-        let canvas_archive_ms = canvas_archive_started.elapsed().as_millis() as u64;
-        let canvas_link_started = Instant::now();
+        let archive_step = step(
+            ARCHIVE,
+            BuildStatus::Rebuilt,
+            "linked the selected data crate and Canvas 2D adapter",
+            archive_started,
+        );
+        let link_started = Instant::now();
         let mut swift_selection = String::new();
         app_product_at(
             options,
@@ -693,10 +860,14 @@ pub(super) fn stamp_with<'a>(
             },
             Some(&canvas),
         )?;
-        let canvas_link_ms = canvas_link_started.elapsed().as_millis() as u64;
+        let link_step = step(
+            LINK,
+            BuildStatus::Rebuilt,
+            "linked the app-specific Canvas 2D host",
+            link_started,
+        );
         let identity = recipe.key(|path| fs::read(path))?;
-        let key =
-            digest(&fs::read(host.join("Hello.app/Hello")).map_err(|error| error.to_string())?);
+        let key = digest(&fs::read(host.join("Hello.app/Hello"))?);
         let mut selection = recipe.selection(identity.sdk, swift_selection);
         selection.extend([
             ("rust flag selection".into(), canvas.rust_flags),
@@ -706,37 +877,23 @@ pub(super) fn stamp_with<'a>(
             host,
             key,
             selection,
-            steps: [
-                step(
-                    ARCHIVE,
-                    BuildStatus::Rebuilt,
-                    "linked the selected data crate and Canvas 2D adapter",
-                    Some(canvas_archive_ms),
-                ),
-                step(
-                    LINK,
-                    BuildStatus::Rebuilt,
-                    "linked the app-specific Canvas 2D host",
-                    Some(canvas_link_ms),
-                ),
-            ],
+            steps: [archive_step, link_step],
         }
     } else {
         prepare_for(recipe, &mut stage)?
     };
-    let mut steps = Vec::with_capacity(5);
-    steps.push(plan_step);
+    let mut steps = vec![plan_step];
     steps.extend(prepared.steps);
     stage("bundle assembly")?;
     let assembly_started = Instant::now();
     let out = output.path;
     let bundle = out.join("Hello.app");
     if bundle.exists() {
-        fs::remove_dir_all(&bundle).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&bundle)?;
     }
     resident::copy(&prepared.host.join("Hello.app"), &bundle)?;
     haptics.stage(&bundle)?;
-    fs::copy(prepared.host.join("link.map"), out.join("link.map")).map_err(|e| e.to_string())?;
+    fs::copy(prepared.host.join("link.map"), out.join("link.map"))?;
     let identifier = format!("org.exact.skeleton.{}.development.{session}", manifest.id);
     reject_if!(!exact_apple_stamp::plist::background_tasks_from_manifest(&identifier, &manifest)
         .map_err(|e| e.to_string())?
@@ -746,56 +903,92 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        true,
-        false,
+        crate::selection::frame_timers(&plan),
         publication::supports_multiple_scenes(&plan),
         app_fonts,
         &manifest,
     )?
+    .with_handoff(&manifest, plan.publishes_handoff())
+    .map_err(|error| Failure::check(error.message))?
+    .with_languages(app, &manifest)
+    .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
+    opts.minimum_os = exact_apple_stamp::plist::minimum_os(
+        &manifest,
+        Some(exact_apple_stamp::plist::LINKED_MINIMUM),
+    )
+    .map_err(|error| Failure::check(error.message))?;
     opts.app_accent = exact_core_link::app_accent(&plan);
+    opts.accent_follows_dial = exact_core_link::accent_follows_dial(&plan);
+    opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
+    module_pack::compile_host_icons(&manifest, app, "iphonesimulator", &bundle, &mut opts)?;
+    if interactive {
+        if let Some(live) = resident::Resident::live_server(preview, kind.draws()) {
+            opts.info_keys
+                .insert("ExactLiveDevServer".into(), serde_json::Value::String(live));
+        }
+    }
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
-    fs::write(bundle.join("Info.plist"), &plist).map_err(|e| e.to_string())?;
-    fs::write(bundle.join("hello.plan"), &bytes).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("Info.plist"), &plist)?;
+    if let Some(launch) = map.preview_launch() {
+        if let Some(now) = launch.now {
+            fs::write(bundle.join("preview.now"), now.to_string())?;
+        }
+        fs::write(
+            bundle.join("preview.json"),
+            serde_json::to_vec(&launch.display)?,
+        )?;
+    }
+    fs::write(bundle.join("hello.plan"), &bytes)?;
+    exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+        .map_err(Failure::check)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(
             bundle.join("canvas-drawers.json"),
-            serde_json::to_vec(&drawers).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+            serde_json::to_vec(&drawers)?,
+        )?;
     }
-    fs::write(bundle.join("vectors.bin"), vector_data).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("vectors.bin"), vector_data)?;
+    sounds::stage(&bundle, &plan, &manifest.json)?;
+    if let Some(code) = app_code {
+        fs::write(bundle.join("app.ibc"), code)?;
+    }
     let sites = map.development_table(&bytes, app)?;
     // XST carries the plan digest in its header.
     let key = format!(
         "{:x}",
         sha2::digest::Output::<Sha256>::from_slice(&sites[4..36])
     );
-    fs::write(bundle.join("hello.sites"), sites).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("hello.sites"), sites)?;
     fs::write(
         bundle.join("hello.selections"),
         map.selection_table(&bytes, app)?,
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
-        exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
+        manifest.omit_assets(app, "ios", &bundle, &plan)?;
+        exact_apple_stamp::stamp::bake_svg_images(&bundle, &plan, &map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
+    exact_apple_stamp::stamp::ios_resources(app, &manifest, Some(&bundle))
+        .map_err(|(_, error)| Failure::check(error.message))?;
     steps.push(step(
         "bundle assembly",
         BuildStatus::Rebuilt,
         "stamped the app into the resident bundle",
-        Some(assembly_started.elapsed().as_millis() as u64),
+        assembly_started,
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
+    if let Some((build, built)) = rust_code {
+        build.copy_built(&built, &bundle).map_err(Failure::check)?;
+    }
     steps.push(step(
         "signing",
         BuildStatus::Rebuilt,
         "signed the assembled bundle ad hoc",
-        Some(signing_started.elapsed().as_millis() as u64),
+        signing_started,
     ));
     let executable = bundle.join("Hello");
     let product = publication::measure_product(&out, bundle, executable, identifier)?;

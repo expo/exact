@@ -97,20 +97,105 @@ fn upload_only_polls_build_no_receipt_index() {
     }
 }
 
+/// A mount at rest after its first frame, and the wake any thread may hold.
+fn at_rest() -> (Host, NoticeWake) {
+    let mut h = Host::mount(r#"{"start":0}"#, None, Format::Rgba8Unorm).unwrap();
+    assert_eq!(h.frame(clock(0, 0, P)).unwrap().0.next, Next::Rest);
+    let wake = h.trace.borrow().wake.clone().unwrap();
+    (h, wake)
+}
+/// Offers `updates` display updates, and answers how many frames the world drew.
+fn drawn(h: &mut Host, updates: u64) -> usize {
+    let before = h.trace.borrow().clocks.len();
+    for n in 1..=updates {
+        h.trace.borrow_mut().update = Some(clock(n * P, n * P, P));
+        h.mount.turn(BOUND).unwrap();
+    }
+    h.trace.borrow_mut().update = None;
+    let after = h.trace.borrow().clocks.len();
+    after - before
+}
+
+#[test]
+fn a_draw_request_at_rest_draws_once_however_often_it_is_made() {
+    for requests in [1, 100] {
+        let (mut h, wake) = at_rest();
+        wake.signal();
+        assert_eq!(drawn(&mut h, 3), 0, "a bare signal is no request");
+        for _ in 0..requests {
+            wake.request_draw();
+        }
+        assert_eq!(drawn(&mut h, 3), 1, "{requests} requests");
+    }
+}
+
+#[test]
+fn a_draw_request_made_during_a_frame_draws_once_more() {
+    let (mut h, wake) = at_rest();
+    let during = wake.clone();
+    h.trace.borrow_mut().on_frame = Some(Box::new(move || during.request_draw()));
+    wake.request_draw();
+    assert_eq!(drawn(&mut h, 4), 2);
+}
+
+#[test]
+fn the_frames_that_show_a_world_serve_a_request_made_while_hidden() {
+    let shown = [false, true].map(|request| {
+        let (mut h, wake) = at_rest();
+        h.handle.visible(false, WallTime(1)).unwrap();
+        if request {
+            wake.request_draw();
+        }
+        let waits = h.trace.borrow().waits;
+        assert_eq!(drawn(&mut h, 3), 0);
+        assert_eq!(h.trace.borrow().waits, waits, "hidden asked for an update");
+        h.handle.visible(true, WallTime(2)).unwrap();
+        drawn(&mut h, 4)
+    });
+    assert!(shown[0] > 0 && shown[0] == shown[1], "{shown:?}");
+}
+
+#[test]
+fn a_draw_request_on_a_silent_display_asks_for_updates_once() {
+    let (mut h, wake) = at_rest();
+    for _ in 0..2 {
+        let waits = h.trace.borrow().waits;
+        wake.request_draw();
+        for _ in 0..4 {
+            h.mount.turn(BOUND).unwrap();
+        }
+        assert_eq!(h.trace.borrow().waits, waits + 1);
+    }
+    wake.request_draw();
+    assert_eq!(drawn(&mut h, 3), 1);
+}
+
+#[test]
+fn a_worker_can_retry_a_draw_after_a_silent_display() {
+    let (mut h, wake) = at_rest();
+    wake.request_draw();
+    h.mount
+        .turn_with_draw_cancellation(BOUND, || wake.request_draw())
+        .unwrap();
+    assert_eq!(drawn(&mut h, 3), 1);
+}
+
 #[test]
 fn no_update_inside_the_bound_rests_and_a_size_wakes_it() {
-    let mut h = Host::new();
+    let (mut h, wake) = at_rest();
+    let waits = h.trace.borrow().waits;
+    wake.request_draw();
     assert!(matches!(
         h.mount.turn(Duration::ZERO).unwrap(),
-        Turn::Wait(Next::Rest)
+        Turn::Wait(Next::Rest | Next::Sleep(_))
     ));
     for _ in 0..8 {
         assert!(matches!(
             h.mount.turn(BOUND).unwrap(),
-            Turn::Wait(Next::Rest)
+            Turn::Wait(Next::Rest | Next::Sleep(_))
         ));
     }
-    assert_eq!(h.trace.borrow().waits, 1);
+    assert_eq!(h.trace.borrow().waits, waits + 1);
     let mut f = facts();
     f.scale = 3.;
     h.handle.size(WindowId(1), f).unwrap();
@@ -296,6 +381,42 @@ fn a_window_end_racing_a_taken_frame_submits_before_it_completes() {
             .collect::<Vec<_>>(),
         ["submit", "detach"]
     );
+}
+
+/// The display can stay silent past the bound while a cold start is slow. Resting then would leave
+/// the window empty until an input, and a host takes none before the first picture.
+#[test]
+fn a_silent_display_rests_no_window_before_its_first_picture() {
+    let (mut mount, mut handle, t) = script::open("{}", None, Format::Rgba8Unorm).unwrap();
+    for window in 1..=2 {
+        assert!(matches!(
+            mount.turn(BOUND).unwrap(),
+            Turn::Wait(Next::Frame)
+        ));
+        // An upload can precede the picture, and the window is still empty after it.
+        for update in 10 * window.. {
+            t.borrow_mut().update = Some(clock(update, update, P));
+            match mount.turn(BOUND).unwrap() {
+                Turn::Frame(answer) if answer.picture.is_some() => break,
+                Turn::Ended => panic!("the mount ended before a picture"),
+                _ => assert!(update < 10 * window + 9, "no picture in nine updates"),
+            }
+        }
+        // Once it has its picture, silence rests it until the picture's receipt expires.
+        handle.size(WindowId(window), facts()).unwrap();
+        assert!(matches!(
+            mount.turn(BOUND).unwrap(),
+            Turn::Wait(Next::Rest | Next::Sleep(_))
+        ));
+        handle
+            .window(
+                WindowId(window + 1),
+                script::Window::default(),
+                facts(),
+                WallTime(window),
+            )
+            .unwrap();
+    }
 }
 
 #[test]
@@ -773,3 +894,137 @@ fn window_end_signals_an_executor_owned_wait() {
 
 mod confirmation;
 mod review;
+
+// Stop at the next wait, after the update binding has been released.
+fn continuous_update(h: Host, clock: FrameClock, elapsed: u64, resize: bool) -> TraceRef {
+    let Host {
+        mut mount,
+        mut handle,
+        trace,
+        ..
+    } = h;
+    let during = trace.clone();
+    trace.borrow_mut().update = Some(clock);
+    trace.borrow_mut().on_frame = Some(Box::new(move || {
+        if resize {
+            let mut sized = facts();
+            sized.points[0] = 96.;
+            handle.size(WindowId(1), sized).unwrap();
+        }
+        let mut t = during.borrow_mut();
+        t.now += elapsed;
+        t.on_update = Some(Box::new(move |_| {
+            handle.unmount(WallTime(1), false).unwrap()
+        }));
+    }));
+    mount.run(BOUND).unwrap();
+    trace
+}
+
+#[test]
+fn continuous_startup_reuses_an_update_only_after_a_committed_upload() {
+    for (hold, elapsed, repeats, expected) in
+        [(true, 0, 0, 1), (false, P, 0, 1), (false, 0, 40, 32)]
+    {
+        let h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+        h.trace.borrow_mut().hold_commits = hold;
+        h.trace.borrow_mut().repeat_writes = repeats;
+        let trace = continuous_update(h, clock(0, 0, P), elapsed, false);
+        let t = trace.borrow();
+        assert_eq!(t.frames.len(), expected);
+        assert_eq!(t.bindings_released, 1);
+        if hold {
+            assert_eq!(t.releases_at_rate, [1]);
+        }
+        assert_eq!(
+            t.delivered
+                .iter()
+                .filter(|r| r.body == ReplyBody::Committed)
+                .count(),
+            if hold { 0 } else { expected }
+        );
+    }
+}
+
+#[test]
+fn startup_yields_to_input_resize_and_an_early_display_target() {
+    for (input, resize, elapsed) in [(true, false, 0), (false, true, 0), (false, false, P / 2)] {
+        let mut h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+        if input {
+            h.post(0, "inc").unwrap();
+        }
+        let trace = continuous_update(h, clock(0, P / 2, P), elapsed, resize);
+        let t = trace.borrow();
+        assert_eq!(t.frames.len(), 1);
+        assert_eq!(t.bindings_released, 1);
+        if resize {
+            assert_eq!(t.sizes.last(), Some(&[192, 80]));
+        }
+    }
+}
+
+#[test]
+fn continuous_uploads_after_a_picture_take_separate_updates() {
+    let mut h = Host::new();
+    assert!(h.frame(clock(0, 0, P)).unwrap().0.picture.is_some());
+    h.trace.borrow_mut().repeat_writes = 2;
+    let trace = continuous_update(h, clock(P, P, P), 0, false);
+    let t = trace.borrow();
+    assert_eq!(t.frames.len(), 2);
+    assert_eq!(t.repeat_writes, 1);
+    assert_eq!(t.bindings_released, 2);
+}
+
+fn assert_each_submission_committed(t: &script::Trace) {
+    let commits = t
+        .delivered
+        .iter()
+        .filter(|r| r.body == ReplyBody::Committed)
+        .map(|r| (r.submission, r.generation));
+    assert!(commits.eq(t
+        .frames
+        .iter()
+        .map(|(id, generation, _)| (*id, *generation))));
+}
+
+#[test]
+fn continuous_startup_presents_on_the_second_update() {
+    let Host {
+        mut mount,
+        mut handle,
+        trace,
+        ..
+    } = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+    let next = trace.clone();
+    trace.borrow_mut().update = Some(clock(0, 0, P));
+    trace.borrow_mut().on_frame = Some(Box::new(move || {
+        let after = next.clone();
+        next.borrow_mut().on_update = Some(Box::new(move |_| {
+            let mut t = after.borrow_mut();
+            assert_eq!(t.bindings_released, 1);
+            assert_eq!(t.frames.len(), 2);
+            assert_each_submission_committed(&t);
+            assert!(t.frames.iter().all(|(_, _, f)| f.picture().is_none()));
+            t.update = Some(clock(P, P, P));
+            t.on_update = Some(Box::new(move |_| {
+                handle.unmount(WallTime(1), false).unwrap()
+            }));
+        }));
+    }));
+    mount.run(BOUND).unwrap();
+    let t = trace.borrow();
+    assert_eq!(t.bindings_released, 2);
+    assert_eq!(t.frames.len(), 3);
+    assert!(t.frames[2].2.picture().is_some());
+    assert_each_submission_committed(&t);
+}
+
+#[test]
+fn startup_forecast_uses_only_the_remaining_interval() {
+    for (target, elapsed, expected) in [(P / 2, P / 2 - 1, 2), (P / 2, P / 2, 1), (3 * P, P, 1)] {
+        let h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+        h.trace.borrow_mut().forecast = true;
+        let trace = continuous_update(h, clock(P, target, P), elapsed, false);
+        assert_eq!(trace.borrow().frames.len(), expected);
+    }
+}

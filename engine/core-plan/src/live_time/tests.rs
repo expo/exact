@@ -153,3 +153,123 @@ fn changing_the_clock_origin_replaces_the_display_and_deadline_together() {
     assert_eq!(session.due().unwrap().0, 59000.);
     assert!(!session.set_time_context(context).unwrap());
 }
+
+#[test]
+fn only_apple_countdowns_omit_the_leading_minute_zero() {
+    use crate::AdmissionHost::{AndroidCanvas, AppKit, Portable, UIKit};
+
+    for (seconds, short, padded) in [
+        (120, "2:00", "02:00"),
+        (75, "1:15", "01:15"),
+        (0, "0:00", "00:00"),
+        (3600, "1:00:00", "1:00:00"),
+    ] {
+        let show = |host, format| {
+            let request = TimeRequest {
+                datetime: f64::from(seconds) * 1000.,
+                now: 0.,
+                format,
+                utc_offset: 0.,
+            };
+            duration(&request, host)
+        };
+        for host in [UIKit, AppKit] {
+            assert_eq!(show(host, "countdown"), short);
+            assert_eq!(show(host, "timer"), padded);
+        }
+        for host in [Portable, AndroidCanvas] {
+            assert_eq!(show(host, "countdown"), padded);
+        }
+    }
+}
+
+#[cfg(all(not(exact_live_time), not(exact_transitions)))]
+#[test]
+fn fixed_reader_guards() {
+    let live = LiveTimes::new(&crate::COLUMNS, None);
+    let mut core = exact_core::CoreSession::new(1);
+    let result = core.turn(|t| live.stage(t, &mut Default::default(), 0., &live.context));
+    assert!(matches!(
+        result,
+        Err(exact_core::CoreVerdict::Refused(
+            exact_core::RefusalCause::Fault(CoreFault::InvalidPlan)
+        ))
+    ));
+    assert!(crate::presentation::transitions("opacity 200ms linear").is_none());
+}
+
+#[cfg(exact_preview_clock)]
+#[test]
+fn preview_countdown_holds_across_turns_without_scheduling_a_wake() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    time datetime=5000 format="countdown" testId="remaining"
+"#,
+    )
+    .unwrap();
+    let admitted =
+        crate::Admitted::<true, { u32::MAX }>::new(&plan, crate::tests::DYNAMIC).unwrap();
+    let mut facts = exact_core_data::host_facts::HostFacts::default();
+    facts.epoch_at_zero = 2000.;
+    facts.preview_now = Some(2000.);
+    let mut session = admitted
+        .boot_with_facts(1, Default::default(), "/", 0., Some(facts))
+        .unwrap();
+    let clock = session.target("remaining").unwrap();
+    assert_eq!(session.reader().get(clock).unwrap().text, "00:03");
+    assert!(session.due().is_none());
+    session.advance(6000.).unwrap();
+    session
+        .set_time_context(TimeContext {
+            epoch_at_zero: 1000.,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(session.reader().get(clock).unwrap().text, "00:03");
+    assert!(session.due().is_none());
+}
+
+#[test]
+fn fixed_preview_holds_countdown_and_progress_without_a_wake() {
+    let mut core = exact_core::CoreSession::new(1);
+    let (clock, bar) = core
+        .turn(|t| Ok((t.create_text("")?, t.create_text("")?)))
+        .unwrap();
+    let mut live = LiveTimes::new(&crate::COLUMNS, None);
+    live.preview_now = Some(2000.);
+    live.nodes.insert(
+        clock,
+        LiveNode {
+            is_time: true,
+            datetime: Some(5000.),
+            format: Some(format_index("countdown")),
+            ..Default::default()
+        },
+    );
+    Rc::make_mut(&mut live.intervals).insert(
+        bar,
+        Interval {
+            start: Some(0.),
+            end: Some(5000.),
+            ..Default::default()
+        },
+    );
+    let mut names = exact_core::scene_names::Names::default();
+    let expected = match AdmissionHost::CURRENT {
+        AdmissionHost::UIKit | AdmissionHost::AppKit => "0:03",
+        _ => "00:03",
+    };
+    for (elapsed, epoch_at_zero) in [(0., 2000.), (6000., 1000.)] {
+        let context = TimeContext {
+            epoch_at_zero,
+            ..Default::default()
+        };
+        (live, _) = core
+            .turn(|t| live.stage(t, &mut names, elapsed, &context))
+            .unwrap();
+        assert_eq!(core.reader().get(clock).unwrap().text, expected);
+        assert_eq!(live.intervals[&bar].value, Some(0.4));
+        assert_eq!(live.due(), None);
+    }
+}

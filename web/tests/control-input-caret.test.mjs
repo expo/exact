@@ -4,10 +4,13 @@ import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '../..');
 const textJs = readFileSync(resolve(root, 'web/src/control/text.js'), 'utf8');
-const textareaJs = readFileSync(resolve(root, 'web/src/control/textarea.js'), 'utf8');
-const ordinaryRs = readFileSync(resolve(root, 'web/src/control/ordinary.rs'), 'utf8');
+const textareaJs = readFileSync(resolve(root, 'web/src/control/textarea.js'), 'utf8')
+  .replace('/*control.unsupported*/', readFileSync(resolve(root, 'web/src/control/unsupported.js'), 'utf8'))
+  .replace('/*control.single*/', "&&n.localName==='input'");
 const controlRs = readFileSync(resolve(root, 'web/src/control.rs'), 'utf8');
 const textRs = readFileSync(resolve(root, 'web/src/control/text.rs'), 'utf8');
+
+const page = { activeElement: null };
 
 /** Minimal mock of an HTMLInputElement / HTMLTextAreaElement implementing HTML selection APIs. */
 function makeControl({ tag = 'input', type = 'text', value = 'abcdef', active = true } = {}) {
@@ -19,11 +22,11 @@ function makeControl({ tag = 'input', type = 'text', value = 'abcdef', active = 
   let _dir = supportsSelection ? 'none' : null;
   let rawValueSets = 0;
 
-  const doc = { activeElement: null };
+  const doc = page;
+  doc.activeElement = null;
   const el = {
     localName: tag,
     type,
-    ownerDocument: doc,
     composing: false,
     model: value,
     _heard: undefined,
@@ -130,7 +133,7 @@ function buildTextRepair() {
     .replace('/*control.end*/', '')
     .replace('/*control.release*/', '');
   const helper = usesHelper ? textareaJs : '';
-  return new Function(`${helper}\n${body}\nreturn { controlRepair, controlPublish };`)();
+  return new Function('document', `${helper}\n${body}\nreturn { controlRepair, controlPublish };`)(page);
 }
 
 test('single-line text.js controlPublish preserves caret on focused <input type="text">', () => {
@@ -142,6 +145,28 @@ test('single-line text.js controlPublish preserves caret on focused <input type=
 
   expect(input.value).toBe('abcXYZdef');
   expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 2, 'forward']);
+});
+
+test('new text that extends the character before the caret leaves the caret after all of it', () => {
+  const { controlPublish } = buildTextRepair();
+  for (const [value, selected, next, caret] of [
+    ['cafe menu', [3, 4], 'cafe\u0301s menu', 6],
+    ['cafe', [4, 4], 'cafe\u0301s', 6],
+    ['👩 go', [0, 2], '👩\u200d👧! go', 6],
+    ['👍😀', [0, 2], '👍🏻s😀', 5],
+    // The text after the edit joins the new text.
+    ['a👧', [0, 1], '👩\u200d👧', 5],
+    ['cafe👧', [4, 4], 'cafe\u0301👩\u200d👧', 10],
+    // The two emoji share the second half of their surrogate pairs.
+    ['cafe😀', [4, 4], 'cafe\u0301🨀', 7],
+    // An edit further on leaves the caret alone.
+    ['e\u0301 one', [1, 1], 'e\u0301 two', 2],
+  ]) {
+    const field = makeControl({ tag: 'textarea', value });
+    field.setSelectionRange(...selected);
+    controlPublish(field, next);
+    expect([field.value, field.selectionStart, field.selectionEnd], next).toEqual([next, caret, caret]);
+  }
 });
 
 test('single-line text.js controlPublish preserves caret after inserted prefix', () => {
@@ -165,7 +190,7 @@ test('single-line text.js controlPublish does not throw InvalidStateError on typ
 });
 
 test('writeTextarea safely handles non-selectable input types (email/number/date) and preserves caret on text/search/url/tel/password', () => {
-  const writeTextarea = new Function(`${textareaJs}\nreturn writeTextarea;`)();
+  const writeTextarea = new Function('document', `${textareaJs}\nreturn writeTextarea;`)(page);
   for (const type of ['text', 'search', 'url', 'tel', 'password']) {
     const input = makeControl({ tag: 'input', type, value: 'abcdef', active: true });
     input.setSelectionRange(2, 2, 'forward');
@@ -181,7 +206,6 @@ test('writeTextarea safely handles non-selectable input types (email/number/date
 });
 
 test('ordinary.rs and control.rs do not restrict caret preservation to textarea only', () => {
-  expect(ordinaryRs).not.toContain("if(n.localName==='textarea')writeTextarea(n,n.model);else n.value=n.model;");
   expect(controlRs).not.toContain("if(n.localName==='textarea')writeTextarea(n,n.model);else n.value=n.model;");
   // text.rs links the caret-preserving writer for single-line text controls as well.
   expect(textRs).toContain('textarea.js');
@@ -211,9 +235,13 @@ function makeStyledEditor(maxLength, value) {
     getSelection: () => null,
     addEventListener() {},
   };
-  const sources = ['editor.js', 'styled_editor.js'].map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8'));
-  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'liveReader',
-    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, undefined);
+  // This Markdown field has no beforeinput handler or font decorations.
+  const unbound = /\/\*(beforeinput|fonts)\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}\1\*\//g;
+  const sources = ['editor.js', 'replace-editor.js', 'styled_editor.js']
+    .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$2'));
+  const Observer = class { observe() {} takeRecords() { return []; } };
+  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'MutationObserver', 'liveReader',
+    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, Observer, undefined);
   const field = styledEditor();
   field.focus = () => { document.activeElement = field; };
   field.value = value;
@@ -266,7 +294,7 @@ test('a toolbar command leaves a native field over its maxlength as it was', () 
     },
   };
   const window = { addEventListener: (_, run) => { heard = run; }, removeEventListener() {} };
-  const source = readFileSync(resolve(root, 'web/src/editor.js'), 'utf8');
+  const source = readFileSync(resolve(root, 'web/src/replace-editor.js'), 'utf8');
   const replaceEditor = new Function('document', 'window', 'r', `${source}\nreturn replaceEditor;`)(document, window, { addEventListener() {} });
   replaceEditor(field, 'x hello world', [2, 7], 2, 11);
   expect(field.value).toBe('x **hello** world');

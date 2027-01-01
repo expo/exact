@@ -211,6 +211,8 @@ impl Prepared {
                 parts.push(flow.text.len());
             }
         }
+        // Whether every character so far has the base of the first: `bases` has one for each.
+        let mut one_base = true;
         let (mut merged, mut bases) = if all_non_bn_ascii {
             (bidi::Paragraph::empty(0), Vec::new())
         } else if parts.len() == 1 && open0.is_empty() {
@@ -252,6 +254,7 @@ impl Prepared {
                 let skip = usize::from(!open0.is_empty());
                 let r = skip..p.levels.len() - skip;
                 let whole = bases.len() + r.len();
+                one_base &= r.is_empty() || bases.first().is_none_or(|&first| first == p.base);
                 crate::work::grow(work, &mut bases, p.base, whole).await;
                 crate::work::extend(work, &mut merged.levels, &p.levels[r.clone()]).await;
                 crate::work::extend(work, &mut merged.original, &p.original[r.clone()]).await;
@@ -266,12 +269,10 @@ impl Prepared {
         };
         merged.base = bases.first().copied().unwrap_or(merged.base);
         let resolved_default_base = merged.base;
-        if !bases.is_empty() && bases.iter().all(|&b| b == resolved_default_base) {
+        if one_base {
             bases = Vec::new();
         }
-        let cluster_starts =
-            crate::grapheme::boundary_steps_compact(&flow.text, cells, Some(flow.is_ascii()), work)
-                .await;
+        let cluster_starts = crate::grapheme::GraphemeBounds::for_flow(&flow, work).await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
         // Emergency wrapping can emit a break at every grapheme. Reserve
@@ -395,9 +396,13 @@ impl Prepared {
             values: Vec::with_capacity(run_count),
             releases: work.releases.clone(),
         };
+        // A nonzero f32 advance of at least half a pixel is a multiple of
+        // 2^-24. Below 2^28 px the sum and any layout-unit indent fit in f64.
+        let mut exact_advances = true;
         let mut run_payload_bytes: usize = 0;
         let mut prefix = crate::work::filled(work, 0., cells + 1).await;
-        let strut = shaper.metrics(styles[0].font.font);
+        let primary = shaper.primary(&styles[0].font);
+        let strut = shaper.metrics(primary);
         let mut metrics = Vec::new();
         let mut tabs = vec![];
         let mut spaced_hyphens = Vec::new();
@@ -410,9 +415,14 @@ impl Prepared {
         };
         let mut has_joining_runs = false;
         let mut has_letter_spacing = false;
+        // Where the runs read so far end, while they are contiguous at the base level.
+        let mut contiguous = Some(0);
         for (run_idx, run) in itemization.runs.iter_mut().enumerate() {
             charge!(work);
             has_joining_runs |= shaping::joining_run(run);
+            contiguous = contiguous
+                .filter(|&end| end == run.bytes.start && run.level.0 == resolved_default_base)
+                .map(|_| run.bytes.end);
             let style = &styles[run.style];
             has_letter_spacing |= style.letter_spacing != LayoutUnit::ZERO;
             let span = flow.index(run.bytes.start)..flow.index(run.bytes.end);
@@ -478,10 +488,14 @@ impl Prepared {
                     shaped.glyphs = Box::default();
                 }
             }
+            let ascii = flow.is_ascii();
             for chunk in shaped.glyphs.chunks(256) {
                 charge_chunk!(work, chunk.len());
                 for glyph in chunk {
-                    prefix[flow.index(glyph.cluster as usize) + 1] += f64::from(glyph.advance);
+                    exact_advances &= glyph.advance == 0. || glyph.advance >= 0.5;
+                    let byte = glyph.cluster as usize;
+                    let cell = if ascii { byte } else { flow.index(byte) };
+                    prefix[cell + 1] += f64::from(glyph.advance);
                 }
             }
             run.font = shaped.font;
@@ -497,10 +511,7 @@ impl Prepared {
             run_payload_bytes = run_payload_bytes
                 .saturating_add(cached.glyphs.len() * core::mem::size_of::<Glyph>())
                 .saturating_add(cached.clusters.as_ref().map_or(0, |c| c.len() * 4))
-                .saturating_add(match &cached.safe {
-                    shaping::SafeBits::Heap(w) => w.len() * 8,
-                    _ => 0,
-                });
+                .saturating_add(cached.safe.heap_bytes() + cached.cuts.heap_bytes());
             runs.push(cached);
         }
         if has_letter_spacing {
@@ -525,22 +536,27 @@ impl Prepared {
                 }
             }
         }
-        let box_fonts = crate::work::collect(
+        // Only inline boxes and explicit leading read the primary face of a later style.
+        let mut later = &styles[1..];
+        if itemization.boxes.is_empty() && later.iter().all(|s| s.used_line_height().is_none()) {
+            later = &[];
+        }
+        let style_fonts = crate::work::collect(
             work,
-            itemization
-                .boxes
-                .iter()
-                .map(|bx| shaper.metrics(styles[bx.style].font.font)),
+            later.iter().map(|style| {
+                let primary = shaper.primary(&style.font);
+                shaper.metrics(primary)
+            }),
         )
         .await;
-        let has_edges = !itemization.edges.is_empty();
+        let has_edges = itemization.edges.iter().any(|edge| edge.width != 0.);
         let mut edge_width = if has_edges {
             crate::work::filled(work, (0., 0.), cells).await
         } else {
             Vec::new()
         };
         let mut has_negative_edges = false;
-        for e in &itemization.edges {
+        for e in itemization.edges.iter().filter(|_| has_edges) {
             charge!(work);
             has_negative_edges |= e.width < 0.;
             let i = flow.index(e.byte);
@@ -566,11 +582,32 @@ impl Prepared {
             cells <= 1024 && !has_edges && !flow.has_place && !flow.has_paint_positions;
         let mut trim_end = prefix_table::<u32>(cells, !inline_trims);
         let mut trim_end_identity = true;
-        let mut all_text_no_shy = true;
+        let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
-        for (i, &c) in flow.cells.iter().enumerate() {
+        // In plain ASCII text the prefix is the sum of the glyphs' advances.
+        let sums = inline_trims
+            && flow.is_ascii()
+            && !flow.has_non_text
+            && !has_letter_spacing
+            && resolved_default_base == 0
+            && styles.iter().all(|style| {
+                style.word_spacing == LayoutUnit::ZERO
+                    && style.white_space != WhiteSpace::BreakSpaces
+            });
+        if sums {
+            let mut sum = 0.;
+            for chunk in prefix.chunks_mut(256) {
+                charge_chunk!(work, chunk.len());
+                for advance in chunk {
+                    sum += *advance;
+                    *advance = sum;
+                }
+            }
+        }
+        let each: &[Cell] = if sums { &[] } else { &flow.cells };
+        for (i, &c) in each.iter().enumerate() {
             charge!(work);
-            all_text_no_shy &= c.is_text() && c.ch() != '\u{ad}';
+            all_at_base &= resolved_default_base == 0 || merged.level(i) == Some(1);
             let c_style = flow.style(i);
             let ew = if has_edges { edge_width[i] } else { (0., 0.) };
             if c.is_soft_hyphen()
@@ -722,27 +759,31 @@ impl Prepared {
             }
         }
         let shaper_caps = shaper.capabilities();
-        let runs_contiguous_same_level = !runs.is_empty()
-            && runs.first().is_some_and(|r| r.run.bytes.start == 0)
-            && runs
-                .last()
-                .is_some_and(|r| r.run.bytes.end == flow.text.len())
-            && runs.iter().enumerate().all(|(idx, cache)| {
-                cache.run.level.0 == resolved_default_base
-                    && (idx == 0 || runs[idx - 1].run.bytes.end == cache.run.bytes.start)
+        let runs_contiguous_same_level = !runs.is_empty() && contiguous == Some(flow.text.len());
+        let boxes = !itemization.boxes.is_empty();
+        // Boxes that neither add to a line nor change where it ends.
+        let plain_boxes = boxes
+            && !(flow.has_non_text && flow.cells.iter().any(|cell| cell.is_empty_inline()))
+            && owned_styles.iter().all(|style| {
+                style.vertical_align == VerticalAlign::Baseline
+                    && style.letter_spacing == LayoutUnit::ZERO
+                    && style.word_spacing == LayoutUnit::ZERO
+                    && !matches!(
+                        style.white_space,
+                        WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
+                    )
             });
-        let plain_measure = itemization.boxes.is_empty()
+        let plain_measure = (!boxes || plain_boxes)
             && tabs.is_empty()
             && edge_prefix.is_empty()
             && spaced_hyphens.is_empty()
             && !flow.has_place;
         let simple_header = flow.cells.is_empty()
             || (shaper_caps.unsafe_to_break
-                && shaper_caps.unsafe_to_concat
                 && owned_styles.len() == 1
-                && all_text_no_shy
-                && resolved_default_base <= 1
-                && (resolved_default_base == 0 || (0..cells).all(|i| merged.level(i) == Some(1)))
+                && !boxes
+                && !flow.has_non_text
+                && all_at_base
                 && bases.is_empty()
                 && plain_measure
                 && !flow.has_paint_positions
@@ -798,13 +839,24 @@ impl Prepared {
             })
         });
         merged.compact(false, bases.is_empty() && resolved_default_base == 0);
+        let exact_advances = exact_advances && prefix[cells] < f64::from(1u32 << 28);
+        let boxed_ltr = plain_boxes
+            && exact_advances
+            && resolved_default_base == 0
+            && bases.is_empty()
+            && merged.levels.is_empty()
+            && spaced_hyphens.is_empty()
+            && !flow.has_place
+            && !has_negative_edges
+            && shape_failure.is_none()
+            && (itemization.boxes.iter()).all(|bx| bx.align == VerticalAlign::Baseline);
         let vertical_calc = settings.vertical_calc.clone();
         let rare = if bases.is_empty()
             && break_space_items.is_empty()
             && spaced_hyphens.is_empty()
             && tabs.is_empty()
             && !has_edges
-            && box_fonts.is_empty()
+            && style_fonts.is_empty()
             && word_segmentations.is_empty()
             && vertical_calc.is_empty()
         {
@@ -818,7 +870,7 @@ impl Prepared {
                 edge_width,
                 edge_prefix,
                 removed_edge_prefix,
-                box_fonts,
+                style_fonts,
                 word_segmentations,
                 vertical_calc,
             }))
@@ -847,6 +899,8 @@ impl Prepared {
             direction: settings.direction,
             joining: settings.joining,
             shaper_caps,
+            exact_advances,
+            boxed_ltr,
             all_breaks_prefix_exact,
             soft_breaks_prefix_exact,
             plain_prefix_header: simple_header,

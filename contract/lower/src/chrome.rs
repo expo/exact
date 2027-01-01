@@ -13,6 +13,7 @@
 //! - Refuses `chrome` on non-route components (`lower-chrome-non-route`).
 
 use crate::{overflow::Overflow, routes, LowerError};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, BinOp, Expr, File, Node, Span, TemplatePart};
 use std::collections::BTreeMap;
 
@@ -157,7 +158,7 @@ fn wire_route_chrome(
                 ..
             } => {
                 if let Some(ev) = entry_var {
-                    if let Some(route_name) = match_route_arm(cond) {
+                    if let Some(route_name) = routes::route_arm_match(cond, ev) {
                         if let Some(&decl) = route_chrome.get(&route_name) {
                             attach_route_chrome(then, ev, decl, errors);
                         }
@@ -168,22 +169,15 @@ fn wire_route_chrome(
             }
             other => {
                 for (list, _) in other.scoped_child_lists_mut() {
-                    wire_route_chrome(list, route_slot, entry_var, route_chrome, errors);
+                    if !list.would_copy()
+                        || Node::walk(list).any(|n| matches!(n, Node::When { .. }))
+                    {
+                        wire_route_chrome(list, route_slot, entry_var, route_chrome, errors);
+                    }
                 }
             }
         }
     }
-}
-
-/// Match `@e.name == "<route>"` even when conjoined with a guard (e.g. `&& !@route_hold`).
-fn match_route_arm(cond: &Expr) -> Option<String> {
-    if let Some(r) = routes::route_arm_match(cond) {
-        return Some(r);
-    }
-    if let Expr::Binary(BinOp::And, l, r, _) = cond {
-        return match_route_arm(l).or_else(|| match_route_arm(r));
-    }
-    None
 }
 
 fn attach_route_chrome(
@@ -249,7 +243,7 @@ fn attach_route_chrome(
                             span: title.span(),
                             written: true,
                         }],
-                        children: Vec::new(),
+                        children: Nodes::new(),
                         span: decl.span,
                         instance: *instance,
                     },
@@ -270,10 +264,12 @@ fn attach_route_chrome(
 }
 
 fn find_route_root_element_mut(nodes: &mut [Node]) -> Option<&mut Node> {
+    let guarded = contract_syntax::inline::routes::asks_guards(nodes);
     let first = nodes.first_mut()?;
     match first {
         Node::Element { .. } => Some(first),
         Node::Let { body, .. } | Node::WithStyle { body, .. } => find_route_root_element_mut(body),
+        Node::When { then, .. } => guarded.then(|| find_route_root_element_mut(then))?,
         _ => None,
     }
 }
@@ -319,6 +315,13 @@ fn find_or_synth_vertical_scroller_id(
                     written: false,
                 });
                 return Some(id_expr);
+            }
+            if children.would_copy()
+                && !Node::walk(children).any(
+                    |n| matches!(n, Node::Element { tag, .. } if tag == "list" || tag == "scroll"),
+                )
+            {
+                return None;
             }
             for child in children {
                 if let Some(found) =
@@ -383,7 +386,7 @@ fn wire_root_tablists(
                         a.name == "role" && matches!(&a.value, Expr::Str(s, _) if s == "tablist")
                     });
                 if is_root_tablist {
-                    let base_display = match attrs.iter().position(|a| a.name == "display") {
+                    let base_display = match attrs.iter().rposition(|a| a.name == "display") {
                         None => {
                             let default =
                                 if matches!(tag.as_str(), "row" | "column" | "nav" | "view") {
@@ -422,7 +425,9 @@ fn wire_root_tablists(
                         written: false,
                     });
                     wired += 1;
-                } else {
+                } else if !children.would_copy() || Node::walk(children).any(|n| {
+                    matches!(n, Node::Element { instance: 0, attrs, .. } if attrs.iter().any(|a| a.name == "role"))
+                }) {
                     wired += wire_root_tablists(children, route_slot, hide_routes, span, errors);
                 }
             }
@@ -441,7 +446,7 @@ fn hide_routes_cond(route_slot: &str, hide_routes: &[String], span: Span) -> Exp
         Expr::Member(
             Box::new(Expr::Call(
                 "top".into(),
-                vec![Expr::Ident(route_slot.to_owned(), span)],
+                vec![Expr::Ident(route_slot.to_owned(), span)].into(),
                 span,
             )),
             "name".into(),

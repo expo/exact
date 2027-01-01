@@ -8,7 +8,7 @@ import UIKit
 @MainActor private let backgroundHostKey = unsafeBitCast(
   ExactBackgroundAppHost.self, to: UnsafeRawPointer.self)
 
-typealias ExactBackgroundInvoke =
+typealias ExactBackgroundRunHandler =
   @Sendable (String, ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome
 
 /// App-owned background task host attached to `AppDelegate` (`LLP 1266.003`, `P12`).
@@ -16,12 +16,12 @@ typealias ExactBackgroundInvoke =
 final class ExactBackgroundAppHost: Sendable {
   let coordinator: ExactBackgroundCoordinator
   private let declarations: [String: ExactBackgroundTaskDeclaration]
-  private let invokeHandler: ExactBackgroundInvoke
+  private let invokeHandler: ExactBackgroundRunHandler
 
   init(
     coordinator: ExactBackgroundCoordinator,
     declarations: [ExactBackgroundTaskDeclaration],
-    invokeHandler: @escaping ExactBackgroundInvoke
+    invokeHandler: @escaping ExactBackgroundRunHandler
   ) {
     self.coordinator = coordinator
     self.declarations = Dictionary(uniqueKeysWithValues: declarations.map { ($0.id, $0) })
@@ -37,12 +37,30 @@ final class ExactBackgroundAppHost: Sendable {
 
 private struct ExactBundledBackgroundHandler: ExactBackgroundTaskHandler {
   let handlerName: String
-  let invokeHandler: ExactBackgroundInvoke
+  let invokeHandler: ExactBackgroundRunHandler
 
   func run(context: ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome {
     context.isAuthorized ? invokeHandler(handlerName, context) : .retry
   }
 }
+
+#if targetEnvironment(simulator)
+  private final class ExactSimulatorBackgroundScheduler: ExactBackgroundTaskScheduling,
+    @unchecked Sendable
+  {
+    func submit(_ taskRequest: BGTaskRequest) throws {
+      do {
+        try BGTaskScheduler.shared.submit(taskRequest)
+      } catch BGTaskScheduler.Error.unavailable {
+        // Simulator lacks dasd; keep registrations so debugger _simulateLaunch wakes them.
+      }
+    }
+
+    func cancel(taskRequestWithIdentifier identifier: String) {
+      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+    }
+  }
+#endif
 
 private func exactRegisterBGTaskSlot(_ slotId: String, launch: @escaping @Sendable (BGTask) -> Void)
   -> Bool
@@ -99,7 +117,7 @@ func exactStartBackgroundHost(
     id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool,
     requiresExternalPower: Bool
   )],
-  invokeHandler: @escaping ExactBackgroundInvoke
+  invokeHandler: @escaping ExactBackgroundRunHandler
 ) -> ExactBackgroundAppHost {
   if let existing = exactBackgroundHost(for: app) { return existing }
   let permitted =
@@ -122,9 +140,14 @@ func exactStartBackgroundHost(
       slotIdentifier: "\(bundleId).\(task.slotSuffix)"
     )
   }
+  #if targetEnvironment(simulator)
+    let scheduler = ExactSimulatorBackgroundScheduler()
+  #else
+    let scheduler = BGTaskScheduler.shared
+  #endif
   let coordinator = ExactBackgroundCoordinator(
     store: ExactBackgroundFileRegistrationStore.canonicalApplicationSupport(),
-    scheduler: BGTaskScheduler.shared,
+    scheduler: scheduler,
     bundleId: bundleId,
     declarations: declarations,
     strictDeclarations: true
@@ -132,15 +155,22 @@ func exactStartBackgroundHost(
   let host = ExactBackgroundAppHost(
     coordinator: coordinator, declarations: declarations, invokeHandler: invokeHandler)
   objc_setAssociatedObject(app, backgroundHostKey, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  coordinator.serve(app)
   _ = coordinator.registerDeclaredSlots(using: exactRegisterBGTaskSlot, reconcile: false) {
     host.handler(for: $0)
   }
   DispatchQueue.global(qos: .utility).async { coordinator.reconcilePendingSlots() }
   return host
 }
+// A widget task links the overload that accepts a handler name of type String.
+func exactFinishBackgroundReply<T>(
+  _ reply: Data, handler: T, plan: Data, authorized: () -> Bool
+) -> ExactBackgroundHandlerOutcome {
+  exactDecodeBackgroundReply(reply)
+}
 
 /// Strictly decodes a canonical `exact_plan::Value` reply (`unit`, `bool`, or `string`)
-/// returned by a bundled JS background handler. Fails closed to `.retry` for empty,
+/// returned by a background handler. Fails closed to `.retry` for empty,
 /// truncated, trailing-byte, unknown-tag, or non-matching replies.
 func exactDecodeBackgroundReply(_ data: Data) -> ExactBackgroundHandlerOutcome {
   let bytes = [UInt8](data)
@@ -166,53 +196,67 @@ func exactDecodeBackgroundReply(_ data: Data) -> ExactBackgroundHandlerOutcome {
   }
 }
 
-/// Runs a bundled JS background handler on a fresh Ibex carrier, logging errors and
-/// decoding canonical `exact_plan::Value` replies fail-closed to `.retry`.
-func exactRunBundledCarrier(
+/// Fallback wall-clock budget matching iOS's execution window for each task kind
+/// (`BGAppRefreshTask` / module / Live Activity press: 30 s; `BGProcessingTask`: several minutes).
+/// OS `expirationHandler` and revocation always cancel earlier through `context.onExpire`.
+func exactBackgroundBudgetMs(
+  for context: ExactBackgroundWakeContext,
+  tasks: [(
+    id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool,
+    requiresExternalPower: Bool
+  )] = []
+) -> UInt64 {
+  tasks.first(where: { $0.id == context.taskId })?.processing == true ? 600_000 : 30_000
+}
+
+/// Runs a compiled app-code background or Live Activity press handler (`app.rs`, `app.c`,
+/// `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`) through the single
+/// `exact_library_background_run` path: arguments, active plan, host services, OS time budget,
+/// expiration/revocation cancellation, and fail-closed `exact_plan::Value` reply decoding.
+func exactRunCompiledBackgroundHandler(
   _ handlerName: String,
+  context: ExactBackgroundWakeContext,
+  args: Data = Data([6, 0, 0, 0, 0]),
   plan: Data,
-  ibc: Data,
+  timeoutMs: UInt64 = 30_000,
+  onCancel: @escaping @Sendable () -> Void,
   invoke: (
-    UnsafeMutableRawPointer, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int,
-    UnsafeMutablePointer<UnsafePointer<UInt8>?>, UnsafeMutablePointer<Int>
-  ) -> Bool,
-  stillAuthorized: () -> Bool = { true }
+    UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int,
+    UInt64,
+    UnsafeMutableRawPointer?,
+    @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
+  ) -> Int32
 ) -> ExactBackgroundHandlerOutcome {
-  let handle = plan.withUnsafeBytes { p in
-    ibc.withUnsafeBytes { b in
-      exact_ibex_carrier_create(
-        p.bindMemory(to: UInt8.self).baseAddress, p.count,
-        b.bindMemory(to: UInt8.self).baseAddress, b.count
-      )
-    }
-  }
-  guard let handle else { return .retry }
-  defer { exact_ibex_carrier_free(handle) }
-  let emptyArgs = Data([6, 0, 0, 0, 0])
-  var outPtr: UnsafePointer<UInt8>?
-  var outLen = 0
-  var nameCopy = handlerName
-  let ok = nameCopy.withUTF8 { src in
-    emptyArgs.withUnsafeBytes { argBuf in
-      invoke(
-        handle,
-        src.baseAddress,
-        src.count,
-        argBuf.bindMemory(to: UInt8.self).baseAddress,
-        argBuf.count,
-        &outPtr,
-        &outLen
-      )
-    }
-  }
-  guard ok, stillAuthorized() else {
-    var errLen = 0
-    if let errPtr = exact_ibex_carrier_error(handle, &errLen), errLen > 0 {
-      let msg = String(decoding: UnsafeBufferPointer(start: errPtr, count: errLen), as: UTF8.self)
-      NSLog("Exact background handler %@ failed: %@", handlerName, msg)
-    }
+  guard context.isAuthorized else { return .retry }
+  context.onExpire { onCancel() }
+  guard context.isAuthorized else {
+    onCancel()
     return .retry
   }
-  let reply = (outPtr != nil && outLen > 0) ? Data(bytes: outPtr!, count: outLen) : Data()
-  return exactDecodeBackgroundReply(reply)
+  final class Box { var reply = Data() }
+  let box = Box()
+  let ctx = Unmanaged.passUnretained(box).toOpaque()
+  var nameCopy = handlerName
+  let rc = plan.withUnsafeBytes { p in
+    nameCopy.withUTF8 { src in
+      args.withUnsafeBytes { argBuf in
+        invoke(
+          p.bindMemory(to: UInt8.self).baseAddress, p.count,
+          src.baseAddress, src.count,
+          argBuf.bindMemory(to: UInt8.self).baseAddress, argBuf.count,
+          timeoutMs,
+          ctx,
+          { raw, ptr, len in
+            guard let raw, let ptr, len > 0 else { return }
+            Unmanaged<Box>.fromOpaque(raw).takeUnretainedValue().reply = Data(
+              bytes: ptr, count: len)
+          }
+        )
+      }
+    }
+  }
+  guard rc == 0, context.isAuthorized else { return .retry }
+  return exactFinishBackgroundReply(box.reply, handler: handlerName, plan: plan) {
+    context.isAuthorized
+  }
 }

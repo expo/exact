@@ -17,6 +17,24 @@ component App:
   state clicks = 0
   state edges = ""
   state replaced = false
+  state shape = "crosshair"
+  state drawing = false
+  state log = ""
+  state pointer = ""
+  action record(tag: string):
+    pointer = pointer + tag
+  action grade(dx: number, dy: number):
+    log = log + "M"
+    drawing = true
+  action cancelGrade:
+    log = log + "K"
+  action finishGrade(vx: number, vy: number):
+    log = log + "R"
+  action outer(dx: number, dy: number):
+    log = log + "O"
+  action mode:
+    drawing = !drawing
+    log = log + "B"
   state panX = 0
   state panY = 0
   state motionLog = ""
@@ -34,15 +52,24 @@ component App:
   action tapped:
     motionLog = motionLog + "C"
   state detail = ""
+  state local = ""
+  action place(e: MouseEvent):
+    local = `${round(e.offsetX)},${round(e.offsetY)},${e.detail}`
   action describe(source: string, e: MouseEvent):
     detail = source + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + (e.metaKey ? "M" : "") + "/" + e.clientX.toString() + "/" + e.clientY.toString() + "/" + e.detail.toString()
   action click(e: MouseEvent):
     clicks = clicks + 1
     describe("drag", e)
+  action discard(e: PointerEvent):
+    edges = edges + (e.buttons == 0 && e.pressure == 0 && e.offsetX > 0 ? "K" : "?")
   action edge(name: string):
     edges = edges + name
+  action hoverDrag(entered: bool):
+    if entered && clicks == 0:
+      edges = edges + "H"
   action replace:
     replaced = true
+    shape = "auto"
   action start(e: PointerEvent):
     holding = true
     starts = starts + 1
@@ -57,38 +84,87 @@ component App:
   action finish(e: PointerEvent):
     holding = false
     ends = ends + (e.pointerId == mouse && e.buttons == 0 ? 1 : 100)
+  state observed = ""
+  action hear(key: string):
+    observed = observed + key
   view:
     column width="100%" height="100%":
       row height=120 width="100%":
-        column width=pane height=120 testId="left":
-          button "Inbox" cursor="crosshair" pointerdown=edge("B") pointerup=edge("E") press=edge("P") width=140 height=120 testId="inbox"
+        row width=pane height=120 testId="left":
+          button "Inbox" cursor=shape pointerdown=edge("B") pointerup=edge("E") pointercancel=discard press=edge("P") width=140 height=120 testId="inbox"
+          column width=140 height=120 pointermove=hear("M") pointerdown=hear("D") pointerup=hear("U"):
+            button "Save" width=120 height=32 press=hear("C") testId="save"
+            button "Watch" width=120 height=32 press=hear("P") pointerdown=hear("d") pointerup=hear("u") testId="watch"
+            box width=120 height=32 pointerup=hear("L") testId="lift"
+            text observed testId="observed"
         column width=(7 + ends) height=120 hover=hoverDivider pointerdown=start pointermove=move pointerup=finish cursor="col-resize" touch-action="none" testId="divider"
         column width=200 height=120:
-          column width=200 height=30 cursor="pointer" testId="box"
-          text "Messages" href="https://example.test/" testId="link"
+          column width=200 height=30 flex-shrink=0 cursor=(replaced ? "grab" : "pointer") testId="box"
+          text "Messages" href="https://example.test/" tabindex=0 testId="link"
           text testId="paragraph":
             text (replaced ? "Read " : "")
-            text "More details" href="https://example.test/details" testId="inline"
+            text "More details" href="https://example.test/details" title=(replaced ? "Read them" : "All details") tabindex=0 testId="inline"
             text " available"
           text width=75 testId="wrapped":
-            text "Messages Today" href="https://example.test/today"
+            text "Messages Today" href="https://example.test/today" title=(replaced ? "This day" : "")
+          text width=100 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" testId="cut":
+            text (replaced ? "Open up " : "Open ")
+            text (detail == "" || replaced ? "a long message" : "a") href="https://example.test/long" title="A long message"
+            text " or another one" href="https://example.test/other" tabindex=0 testId="hiddenLink" title="Another one"
+          text width=100 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" white-space="pre-line" testId="broken":
+            text "Read\n" href="https://example.test/read" title="Read it"
+            text "and more"
+          text testId="unlinked":
+            if replaced:
+              text "Old words"
+            else:
+              text "Old words" href="https://example.test/old" title="An old title"
+          column inert=(!replaced):
+            text testId="held":
+              text "Later" href="https://example.test/later" title="Not yet"
+        scroll width=160 height=30 testId="linkPort":
+          text width=(replaced ? 156 : 150) white-space="pre-line" text-align="right":
+            text "One\nTwo\nThree\n"
+            text "Last line" href="https://example.test/last" tabindex=0 testId="lastLine"
+      text testId="story":
+        text "Read the "
+        text "next chapter" role="link" press=place testId="chapter"
       text(sample, testId="sample")
       text((starts.toString() + "/" + moves.toString() + "/" + ends.toString()), testId="counts")
       text((edges + "/" + clicks.toString()), testId="edges")
       if replaced:
         button "Other" pointerup=edge("O") press=click width=140 height=36 testId="other"
       else:
-        button "Drag" pan=shift panrelease=lift pointerdown=edge("D") pointermove=edge("M") pointerup=edge("U") press=click width=140 height=36 testId="drag"
+        button "Drag" hover=hoverDrag pan=shift panrelease=lift pointerdown=edge("D") pointermove=edge("M") pointerup=edge("U") press=click width=140 height=36 testId="drag"
       row height=36:
         button "Replace" press=replace testId="replace"
         button "Pick" press=describe("pick") testId="pick" width=100
+        text width=150 testId="shifted":
+          text (replaced ? "Please read " : "Read ")
+          text "more" href="https://example.test/more" title="More"
         text detail testId="detail"
       text ((inside ? "in/" : "out/") + exits.toString()) testId="hover"
-      row width=420 height=40:
+      row width=680 height=40:
         column width=(40 + panX) height=40
-        column rotate="450deg" pan=shift panrelease=lift width=50 height=40 testId="thumb"
+        column rotate="450deg" -exact-pan-start=(panX > 0 ? "left 1px" : "auto") pan=shift panrelease=lift width=50 height=40 testId="thumb"
         button "Slide" rotate="0 0 -1 90deg" press=tapped pan=shift panrelease=lift pancancel=interrupted touch-action="pan-y" width=120 height=40 testId="slider"
+        row pan=outer touch-action="pan-y" width=220 height=40:
+          row scale=0.75 -exact-pan-start="right 36px" pan=(drawing ? none : grade) panrelease=finishGrade pancancel=cancelGrade touch-action="pan-y" width=220 height=40 testId="card":
+            button "Mode" press=mode -exact-pan-start=(drawing ? "none" : "auto") width=80 height=40 testId="mode"
+            box testId="still" -exact-pan-start="none" position="absolute" top=30 left=0 width=20 height=10
+            text log testId="log"
+        row pan=outer width=120 height=40 pointerdown=hear("A") pointerup=hear("Z"):
+          box pointerdown=record("D") pointermove=record("M") pointerup=record("U") width=60 height=30:
+            button "Edit" press=record("C") -exact-pan-start=(drawing ? "auto" : "none") testId="edit" width=60 height=30
+          box testId="disabled" disabled=true -exact-pan-start="none" width=60 height=30
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
+      row height=120:
+        box width=120 height=60 testId="empty" pan=(drawing ? none : grade) pancancel=cancelGrade panrelease=finishGrade pointermove=record("M") pointerup=record("U")
+        column width=180 pan=(drawing ? outer : none) pointerdown=hear("X") pointerup=hear("Y"):
+          link "Guide" href="https://example.org/guide" testId="guide"
+          text pointer width=180 testId="pointer"
+        button "Chart" testId="chart" press=place width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg"
+        text local testId="local"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=`m${i}`:
           row height=40:

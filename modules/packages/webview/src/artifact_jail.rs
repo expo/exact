@@ -2,11 +2,13 @@
 //!
 //! Enforces:
 //! - Mobile preview-card -> `.medium()`/`.large()` detent sheet (0 live WebViews in chat rows).
-//! - Per-host zero-egress security jails across Web (`<iframe>` dedicated sandbox origin),
-//!   iOS (`WKWebView` nonPersistent + null origin + `<meta>` CSP + `WKContentRuleList` +
-//!   `WKContentWorld` `isMainFrame` + crash quarantine), and Android (`RENDERER_PRIORITY_BOUND` +
-//!   `WebViewAssetLoader` synthetic origin + `403` interceptor + scoped `WebMessageListener`).
-//! - Typed `<= 4 KiB` gesture-gated, rate-limited `WidgetEvent` bridge, `--forma-*` token-only
+//! - Per-host security jails across Web (`<iframe>` dedicated sandbox origin), iOS (`WKWebView`
+//!   nonPersistent + opaque origin + `WKContentRuleList` + `WKContentWorld` `isMainFrame` + crash
+//!   quarantine), and Android (`RENDERER_PRIORITY_BOUND` + synthetic address + opaque origin +
+//!   `403` interceptor + `WebMessageListener` for the main frame). Both mobile hosts also remove
+//!   WebRTC, which no content policy covers. A web page cannot, so a document in the `<iframe>`
+//!   can still reach a server with it.
+//! - Typed `<= 4 KiB` gesture-gated `WidgetEvent` bridge, whose rate the hosts limit, `--forma-*` token-only
 //!   CSS injection, `<= 60%` viewport height cap, and debounced resize-loop suppression.
 
 use serde::{Deserialize, Serialize};
@@ -15,15 +17,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_ARTIFACT_EVENT_BYTES: usize = 4_096;
 pub const MAX_VIEWPORT_HEIGHT_FRACTION: f32 = 0.60;
 pub const MIN_RESIZE_INTERVAL_MS: u64 = 100;
-pub const MAX_EVENTS_PER_WINDOW: u32 = 10;
 
-/// Strict zero-egress CSP shared by Web sandbox origin, iOS `<meta>`, and Android synthetic origin.
-/// Explicitly omits `data:image/svg+xml` from `img-src`.
-pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+/// The sandbox policy shared by the web and native documents (LLP 1020 §2).
+pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
-/// Compiled `WKContentRuleList` JSON blocking every outbound network load on iOS.
-pub const IOS_WK_BLOCK_ALL_RULE_LIST_JSON: &str =
+/// Only images from this document may bypass the network block (LLP 1253.002 D10).
+pub const READER_IMAGE_POLICY: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: exact-reader://DOCUMENT; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// WebKit applies these rules to network requests. The CSP governs `data:` pictures.
+pub const WEBKIT_DOCUMENT_RULES: &str =
     r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#;
+pub const READER_IMAGE_RULES: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+{"trigger":{"url-filter":"^exact-reader://DOCUMENT/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SheetDetent {
@@ -42,7 +47,7 @@ pub enum ArtifactJailError {
     SpoofedMessageSource,
     MissingUserGesture,
     PayloadTooLarge,
-    RateLimited,
+    MalformedEvent,
     DisallowedAction(String),
     UnsafeFormaCssVar(String),
     ResizeLoopSuppressed,
@@ -115,8 +120,8 @@ impl WebIframeJailConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IosWkWebViewJail {
     pub non_persistent_data_store: bool,
-    pub base_url_is_nil: bool,
-    pub injected_meta_csp: String,
+    pub document_url: String,
+    pub csp: String,
     pub content_rule_list_json: String,
     pub js_can_open_windows: bool,
     pub allows_link_preview: bool,
@@ -128,9 +133,9 @@ impl IosWkWebViewJail {
     pub fn hardened() -> Self {
         Self {
             non_persistent_data_store: true,
-            base_url_is_nil: true,
-            injected_meta_csp: ARTIFACT_SANDBOX_CSP.into(),
-            content_rule_list_json: IOS_WK_BLOCK_ALL_RULE_LIST_JSON.into(),
+            document_url: "exact:document".into(),
+            csp: format!("{ARTIFACT_SANDBOX_CSP}; sandbox allow-scripts allow-forms"),
+            content_rule_list_json: WEBKIT_DOCUMENT_RULES.into(),
             js_can_open_windows: false,
             allows_link_preview: false,
             inline_media_enabled: false,
@@ -138,12 +143,12 @@ impl IosWkWebViewJail {
         }
     }
 
-    /// `decidePolicyFor navigationAction`: allow strictly `about:blank` initial HTML load.
+    /// `decidePolicyFor navigationAction`: allow strictly the document's own address.
     pub fn decide_policy_for_navigation(&self, url: &str) -> Result<(), ArtifactJailError> {
         if self.quarantined {
             return Err(ArtifactJailError::QuarantinedAfterCrash);
         }
-        if url == "about:blank" {
+        if url == self.document_url {
             Ok(())
         } else {
             Err(ArtifactJailError::NavigationRefused(url.to_owned()))
@@ -155,7 +160,11 @@ impl IosWkWebViewJail {
         if self.quarantined {
             return Err(ArtifactJailError::QuarantinedAfterCrash);
         }
-        if is_allowed_raster_data_uri(url) {
+        if url
+            .get(.."data:image/".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"))
+            && url.contains(',')
+        {
             return Ok(());
         }
         Err(ArtifactJailError::NetworkEgressBlocked(url.to_owned()))
@@ -181,7 +190,6 @@ impl IosWkWebViewJail {
 /// Android `WebView` jail policy (`LLP 1020` §2, `LLP 1210.000` D7.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AndroidWebViewJail {
-    pub synthetic_origin: String,
     pub document_url: String,
     pub renderer_priority_bound: bool,
     pub allow_file_access: bool,
@@ -191,7 +199,6 @@ pub struct AndroidWebViewJail {
     pub geolocation_enabled: bool,
     pub support_multiple_windows: bool,
     pub javascript_interface_count: usize,
-    pub web_message_allowed_origins: Vec<String>,
     pub quarantined: bool,
 }
 
@@ -204,12 +211,8 @@ impl AndroidWebViewJail {
         {
             return Err(ArtifactJailError::InvalidSandboxOrigin);
         }
-        let synthetic_origin = format!("https://w-{instance_nonce}.exact.invalid");
-        let document_url = format!("{synthetic_origin}/index.html");
         Ok(Self {
-            web_message_allowed_origins: vec![synthetic_origin.clone()],
-            synthetic_origin,
-            document_url,
+            document_url: format!("https://w-{instance_nonce}.exact.invalid/index.html"),
             renderer_priority_bound: true,
             allow_file_access: false,
             allow_content_access: false,
@@ -223,48 +226,19 @@ impl AndroidWebViewJail {
     }
 
     pub fn validate_settings(&self) -> Result<(), ArtifactJailError> {
-        if !self.renderer_priority_bound {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "renderer_priority_bound",
-            ));
-        }
-        if self.allow_file_access {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "allowFileAccess",
-            ));
-        }
-        if self.allow_content_access {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "allowContentAccess",
-            ));
-        }
-        if self.dom_storage_enabled {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "domStorageEnabled",
-            ));
-        }
-        if self.database_enabled {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "databaseEnabled",
-            ));
-        }
-        if self.geolocation_enabled {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "geolocationEnabled",
-            ));
-        }
-        if self.support_multiple_windows {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "supportMultipleWindows",
-            ));
-        }
-        if self.javascript_interface_count != 0 {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "@JavascriptInterface",
-            ));
-        }
-        if self.web_message_allowed_origins != [self.synthetic_origin.as_str()] {
-            return Err(ArtifactJailError::InvalidSandboxOrigin);
+        for (unsafe_setting, api) in [
+            (!self.renderer_priority_bound, "renderer_priority_bound"),
+            (self.allow_file_access, "allowFileAccess"),
+            (self.allow_content_access, "allowContentAccess"),
+            (self.dom_storage_enabled, "domStorageEnabled"),
+            (self.database_enabled, "databaseEnabled"),
+            (self.geolocation_enabled, "geolocationEnabled"),
+            (self.support_multiple_windows, "supportMultipleWindows"),
+            (self.javascript_interface_count != 0, "@JavascriptInterface"),
+        ] {
+            if unsafe_setting {
+                return Err(ArtifactJailError::AndroidUnsafeApiEnabled(api));
+            }
         }
         Ok(())
     }
@@ -283,21 +257,30 @@ impl AndroidWebViewJail {
         true
     }
 
-    /// `WebViewCompat.addWebMessageListener`: strictly require exact synthetic origin match.
-    pub fn verify_web_message_origin(&self, origin: &str) -> Result<(), ArtifactJailError> {
+    /// `WebViewCompat.addWebMessageListener`: refuse non-main frames. The document's origin is opaque.
+    pub fn verify_web_message(&self, is_main_frame: bool) -> Result<(), ArtifactJailError> {
         if self.quarantined {
             return Err(ArtifactJailError::QuarantinedAfterCrash);
         }
-        if origin == self.synthetic_origin {
-            Ok(())
-        } else {
-            Err(ArtifactJailError::SpoofedMessageSource)
+        if !is_main_frame {
+            return Err(ArtifactJailError::NonMainFrameRefused);
         }
+        Ok(())
     }
 
     pub fn on_render_process_gone(&mut self) {
         self.quarantined = true;
     }
+}
+
+/// What a document sends. A repeated or unknown field is an error, so the host and the app read the
+/// same action from one text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtifactEvent {
+    action: String,
+    #[serde(rename = "payload")]
+    _payload: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Shared Tier 2b artifact bridge & mobile sheet lifecycle controller (`LLP 1020` §1, §3).
@@ -309,7 +292,6 @@ pub struct ArtifactSessionController {
     pub viewport_height_px: f32,
     pub last_resize_ms: Option<u64>,
     pub clamped_height_px: f32,
-    pub events_in_window: u32,
     pub forma_vars: BTreeMap<String, String>,
     pub attribution_label: String,
 }
@@ -324,7 +306,6 @@ impl ArtifactSessionController {
             last_resize_ms: None,
             clamped_height_px: (viewport_height_px * 0.4)
                 .min(viewport_height_px * MAX_VIEWPORT_HEIGHT_FRACTION),
-            events_in_window: 0,
             forma_vars: BTreeMap::new(),
             attribution_label: "Generated artifact".into(),
         }
@@ -344,7 +325,6 @@ impl ArtifactSessionController {
     pub fn open_detent_sheet(&mut self, artifact_id: impl Into<String>, detent: SheetDetent) {
         self.active_sheet_artifact_id = Some(artifact_id.into());
         self.active_detent = Some(detent);
-        self.events_in_window = 0;
         self.last_resize_ms = None;
     }
 
@@ -412,26 +392,29 @@ impl ArtifactSessionController {
         Ok(clamped)
     }
 
-    /// Validate an outbound typed `WidgetEvent` from the jailed artifact.
+    /// Check a text of the jailed artifact: a JSON object with a registered `action` and an object
+    /// as its `payload`, sent after a person's gesture (`LLP 1020` §3).
     pub fn receive_widget_event(
-        &mut self,
-        action: &str,
-        payload_json: &str,
+        &self,
+        text: &str,
         user_gesture: bool,
     ) -> Result<(), ArtifactJailError> {
+        if text.len() > MAX_ARTIFACT_EVENT_BYTES {
+            return Err(ArtifactJailError::PayloadTooLarge);
+        }
+        // Serde also reads the fields of a struct from an array.
+        let event = text
+            .trim_start()
+            .starts_with('{')
+            .then(|| serde_json::from_str::<ArtifactEvent>(text).ok())
+            .flatten()
+            .ok_or(ArtifactJailError::MalformedEvent)?;
+        if !self.allowed_actions.contains(&event.action) {
+            return Err(ArtifactJailError::DisallowedAction(event.action));
+        }
         if !user_gesture {
             return Err(ArtifactJailError::MissingUserGesture);
         }
-        if payload_json.len() > MAX_ARTIFACT_EVENT_BYTES {
-            return Err(ArtifactJailError::PayloadTooLarge);
-        }
-        if !self.allowed_actions.contains(action) {
-            return Err(ArtifactJailError::DisallowedAction(action.to_owned()));
-        }
-        if self.events_in_window >= MAX_EVENTS_PER_WINDOW {
-            return Err(ArtifactJailError::RateLimited);
-        }
-        self.events_in_window += 1;
         Ok(())
     }
 }
@@ -489,10 +472,6 @@ fn parse_canonical_https_origin(raw: &str) -> Option<(String, String, u16)> {
 }
 
 fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
-    let lower = csp.to_ascii_lowercase();
-    if lower.contains("svg+xml") {
-        return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
-    }
     let mut directives: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for raw_dir in csp.split(';') {
         let mut parts = raw_dir.split_whitespace();
@@ -510,7 +489,10 @@ fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
             .get(name)
             .is_some_and(|vals| vals.len() == 1 && vals[0] == "'none'")
     };
-    if !is_none("default-src")
+    if directives
+        .get("img-src")
+        .is_some_and(|sources| sources != &["data:"] && sources != &["'none'"])
+        || !is_none("default-src")
         || !is_none("connect-src")
         || !is_none("frame-src")
         || !is_none("object-src")
@@ -520,12 +502,4 @@ fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
         return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
     }
     Ok(())
-}
-
-fn is_allowed_raster_data_uri(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("data:image/png;base64,")
-        || lower.starts_with("data:image/jpeg;base64,")
-        || lower.starts_with("data:image/webp;base64,")
-        || lower.starts_with("data:image/gif;base64,")
 }

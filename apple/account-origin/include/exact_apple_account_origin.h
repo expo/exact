@@ -28,12 +28,12 @@ typedef struct ExactAccountHost {
 } ExactAccountHost;
 
 // Begins the origin of the envelope at `envelope` with the build's sign-in `record`, each
-// account's partition under `support`, its credentials in the Keychain for `app_id`, once the
+// account's partition under `support`, its Keychain lease under `lease_root` when shared, once the
 // app is active. Its own thread reads the envelope, opens the store and reads it, and the
 // first pump after it wakes the host opens the door from that read and wakes it again; the
 // pump after that reads the store itself. Nothing here waits.
 void *exact_account_origin_begin(const char *envelope, const char *record, const char *support,
-                                 const char *app_id, float width, float height, float font,
+                                 const char *app_id, const char *lease_root, float width, float height, float font,
                                  ExactMeasure measure, ExactAccountHost host);
 // Pumps on the main thread after a wake: whether the host mounts again.
 bool exact_account_origin_pump(void *origin);
@@ -43,6 +43,9 @@ uint64_t exact_account_origin_mount(void *origin);
 void *exact_account_origin_view(void *origin);
 // Why the origin could not begin, lent until the next call; NULL while it began.
 const uint8_t *exact_account_origin_refused(void *origin, size_t *len);
+// The login committed now: 1 signed out, 2 signed in, and 0 while that is not known.
+uint32_t exact_account_origin_login(void *origin);
+bool exact_account_origin_refreshing(void *origin);
 // Protected data became available: the origin reads the store again on its own thread and
 // wakes the host, whose next pump reloads the door.
 void exact_account_origin_protected_data(void *origin);
@@ -51,11 +54,19 @@ uint64_t exact_account_origin_deadline_ns(void *origin);
 // The most bytes of a response body the host buffers before it cancels the request.
 size_t exact_account_origin_body_ceiling(void);
 void exact_account_origin_free(void *origin);
-// A sheet's end: 0 with the callback URL, 1 closed by the person, 2 any other end.
+// A sheet ends with 0 for success, 1 for cancellation or 2 for failure. With an empty
+// callback, authorize takes the token endpoint and returns user name, NUL and password
+// as counted UTF-8. Otherwise it takes the authorization URL and returns the callback URL.
 void exact_account_origin_authorized(void *done, int32_t end, const uint8_t *callback,
                                      size_t len);
+// Only an HTTP actor asks for the one-hop SOCKS port on 127.0.0.1. Zero uses the normal session.
+uint16_t exact_account_origin_proxy(const void *done);
+// On the task's serial delegate queue, report a streaming head (status and encoded
+// headers), then body parts (status zero). Cancel on false. Answer once at completion.
+bool exact_account_origin_streaming(const void *done);
+bool exact_account_origin_part(void *done, uint16_t status, const uint8_t *data, size_t len);
 // A request's answer: an HTTP status, its headers and its body, or -1 network, -2 timeout,
-// -3 refused with the carrier's text as the body.
+// -3 refused, -4 decode or -5 unsent. A failure carries the carrier's text as the body.
 void exact_account_origin_answered(void *done, int32_t status, const uint8_t *headers,
                                    size_t headers_len, const uint8_t *body, size_t len);
 

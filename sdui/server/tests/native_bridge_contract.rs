@@ -5,6 +5,7 @@
 //! - `sdui/android/ExactSduiBridge.kt` <-> `sdui/host/src/jni.rs` <-> `sdui/host/examples/sdui_android.rs`
 //! - Mandatory `LLP 1020` Tier 2b WebView security jail invariants on iOS and Android.
 
+use exact_pkg_webview::artifact_jail::WEBKIT_DOCUMENT_RULES;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -88,11 +89,19 @@ fn check_android_jail_source(kt: &str) -> Result<(), String> {
         "403",
         "Content-Security-Policy",
         "default-src 'none'",
+        "img-src data:; ",
         "connect-src 'none'",
         "frame-src 'none'",
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
+        "sandbox allow-scripts allow-forms",
+        "require-trusted-types-for 'script'",
+        "WebViewFeature.DOCUMENT_START_SCRIPT",
+        "WebViewCompat.addDocumentStartJavaScript",
+        "delete window.RTCPeerConnection",
+        "delete window.webkitRTCPeerConnection",
+        "trustedTypes.createPolicy(\"default\"",
         "WebViewCompat.addWebMessageListener",
         "exactArtifactBridge",
         "isMainFrame",
@@ -105,9 +114,6 @@ fn check_android_jail_source(kt: &str) -> Result<(), String> {
                 "ExactSduiBridge.kt missing Tier 2b invariant {required:?}"
             ));
         }
-    }
-    if kt.contains("data:image/svg+xml") {
-        return Err("ExactSduiBridge.kt CSP must omit data:image/svg+xml".into());
     }
     Ok(())
 }
@@ -125,8 +131,8 @@ fn c_header_rust_ffi_and_swift_bridge_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         header_syms.len(),
-        28,
-        "expected 28 exact_sdui_* C-ABI entry points"
+        30,
+        "expected 30 exact_sdui_* C-ABI entry points"
     );
     check_symbol_parity(&header_syms, &ffi_syms).expect("exact_sdui.h <-> ffi.rs");
     check_symbol_parity(&header_syms, &swift_syms).expect("exact_sdui.h <-> SduiBridge.swift");
@@ -157,14 +163,15 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         kotlin_natives.len(),
-        28,
-        "expected 28 ExactSduiBridge JNI methods"
+        30,
+        "expected 30 ExactSduiBridge JNI methods"
     );
     check_symbol_parity(&kotlin_natives, &jni_exports).expect("ExactSduiBridge.kt <-> jni.rs");
     check_symbol_parity(&kotlin_natives, &java_natives)
         .expect("ExactSduiBridge.kt <-> ExactSduiBridge.java");
     assert!(kt.contains("ERR_QUARANTINED: Int = -6"));
     assert!(java.contains("ERR_QUARANTINED = -6"));
+    assert!(java.contains("img-src data:;"));
     assert!(example.contains("exact_sdui_host::android_sdui_jni!()"));
     assert!(cargo_toml.contains("name = \"sdui_android\""));
     assert!(cargo_toml.contains("crate-type = [\"cdylib\"]"));
@@ -174,6 +181,11 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
 fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
     let root = repo_root();
     let swift = fs::read_to_string(root.join("sdui/apple/SduiBridge.swift")).unwrap();
+    let rules = swift.split_once("artifactRules = #\"\"\"").unwrap().1;
+    let rules = rules.split_once("\"\"\"#").unwrap().0;
+    let [sheet, readers] = [rules, WEBKIT_DOCUMENT_RULES]
+        .map(|rules| serde_json::from_str::<serde_json::Value>(rules).unwrap());
+    assert_eq!(sheet, readers);
     for required in [
         "WKWebsiteDataStore",
         ".nonPersistent()",
@@ -182,14 +194,16 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
         "javaScriptCanOpenWindowsAutomatically = false",
         "allowsLinkPreview = false",
         "WKContentRuleListStore.default().compileContentRuleList",
-        "\"url-filter\":\".*\"",
         "Content-Security-Policy",
         "default-src 'none'",
+        "img-src data:; ",
         "connect-src 'none'",
         "frame-src 'none'",
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
+        "sandbox allow-scripts allow-forms",
+        "delete window.RTCPeerConnection",
         "WKContentWorld.world(",
         "WKScriptMessageHandler",
         "exactArtifactBridge",
@@ -197,7 +211,7 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
         "4096",
         "removeScriptMessageHandler",
         "webViewWebContentProcessDidTerminate",
-        "baseURL: nil",
+        "exact:document",
     ] {
         // Match either explicit WKWebsiteDataStore or `.nonPersistent()` syntax.
         if required == "WKWebsiteDataStore" {
@@ -209,11 +223,10 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
             "SduiBridge.swift missing Tier 2b invariant {required:?}"
         );
     }
-    assert!(
-        !swift.contains("data:image/svg+xml"),
-        "SduiBridge.swift CSP must omit data:image/svg+xml"
+    assert_eq!(
+        exact_sdui_server::demo::ARTIFACT_CSP,
+        exact_pkg_webview::artifact_jail::ARTIFACT_SANDBOX_CSP
     );
-
     let kt = fs::read_to_string(root.join("sdui/android/ExactSduiBridge.kt")).unwrap();
     check_android_jail_source(&kt).unwrap();
 }
@@ -489,6 +502,19 @@ fn generate_native_ui_fixtures(dir: &Path) {
         .expect("sealed math/diagram Skeleton");
     fs::write(dir.join("widget_math_diag.x3wd"), &math_diag_skel.bytes).unwrap();
 
+    // The three-day series runs right to left so sorting for scrubbing would reverse its data.
+    let chart = r#"
+{"op":"init","id":"reading","title":"Reading"}
+{"op":"cell","id":"days","kind":"number","value":2}
+{"op":"cell","id":"count","kind":"number","value":20}
+{"op":"series","id":"minutes","var":"day","from":1,"to":"days","max":3,"x":"days == 3 ? 4 - day : day","y":"day == 2 ? count : day * 10"}
+{"op":"node","id":"plot","parent":"root","kind":"chart","mark":"line","series":"minutes"}
+{"op":"done"}
+"#;
+    let (frames, degraded) = JsonlCompiler::compile_document(chart).unwrap();
+    assert_eq!(degraded, 0);
+    fs::write(dir.join("reading.x3wd"), &frames[frames.len() - 2].bytes).unwrap();
+
     // 4 & 5. remote_island_a.x3rs and remote_island_b.x3rs (same nodeIdx=1, different island!)
     let mk_remote = |skel_id: u64, comp: &str, slot: &str| -> Vec<u8> {
         let init = encode_frame(
@@ -595,8 +621,8 @@ fn native_ui_reconciliation_fixtures_and_optional_device_suites_pass() {
         exact_sdui_copy_arena_leaf_scene, exact_sdui_copy_arena_projected_scene_bin,
         exact_sdui_deliver_x3rs_stream, exact_sdui_host_create, exact_sdui_host_destroy,
         exact_sdui_mount_x3wd_widget, exact_sdui_register_action, exact_sdui_register_component,
-        exact_sdui_unmount_arena, exact_sdui_widget_set_number_cell, SDUI_ERR_BUFFER_TOO_SMALL,
-        SDUI_OK,
+        exact_sdui_unmount_arena, exact_sdui_widget_lower_chart_scene,
+        exact_sdui_widget_set_number_cell, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_OK,
     };
     use std::process::Command;
 
@@ -621,6 +647,50 @@ fn native_ui_reconciliation_fixtures_and_optional_device_suites_pass() {
             exact_sdui_register_action(host, b"act_ok".as_ptr(), 6),
             SDUI_OK
         );
+
+        let reading = fs::read(fx_dir.join("reading.x3wd")).unwrap();
+        assert_eq!(
+            exact_sdui_mount_x3wd_widget(
+                host,
+                40,
+                400,
+                0x4400,
+                reading.as_ptr(),
+                reading.len(),
+                b"fb".as_ptr(),
+                2,
+            ),
+            SDUI_OK
+        );
+        let lower = |out: &mut [u8], len: &mut usize| {
+            exact_sdui_widget_lower_chart_scene(
+                host,
+                40,
+                0,
+                200.0,
+                200.0,
+                out.as_mut_ptr(),
+                out.len(),
+                len,
+            )
+        };
+        let mut len = 0;
+        assert_eq!(lower(&mut [], &mut len), SDUI_ERR_BUFFER_TOO_SMALL);
+        let mut bytes = vec![0; len];
+        assert_eq!(lower(&mut bytes, &mut len), SDUI_OK);
+        let end = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let targets = std::str::from_utf8(&bytes[end..len]).unwrap();
+        let scene = exact_android_session::runtime_vector::HwuiVectorScene::decode(
+            &bytes[4..end],
+            0,
+            0,
+            targets,
+            false,
+        )
+        .unwrap();
+        assert_eq!(scene.scrub_target(8.0).unwrap().label, "1: 10");
+        assert_eq!(scene.scrub_target(192.0).unwrap().label, "2: 20");
+        assert_eq!(exact_sdui_unmount_arena(host, 40), SDUI_OK);
 
         let w_text = fs::read(fx_dir.join("widget_text.x3wd")).unwrap();
         for _ in 0..10 {
@@ -735,7 +805,8 @@ fn native_ui_reconciliation_fixtures_and_optional_device_suites_pass() {
 
     // Opt-in live iOS Simulator UIKit suite (executed on macOS hosts with EXACT_RUN_IOS_UI_TESTS=1).
     if std::env::var("EXACT_RUN_IOS_UI_TESTS").as_deref() == Ok("1") {
-        let udid = std::env::var("EXACT_IOS_SIM_UDID").unwrap_or_else(|_| "booted".into());
+        let udid = std::env::var("EXACT_IOS_SIM_UDID")
+            .expect("set EXACT_IOS_SIM_UDID to a simulator that no other session uses");
         let out_dir = tmp.path().join("ios-ui-tests");
         let bundle = out_dir.join("SduiUiTests.app");
         let bundle_fx = bundle.join("fixtures");

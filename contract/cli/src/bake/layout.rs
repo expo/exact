@@ -11,7 +11,7 @@ use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
 use exact_kernel_style::{
     AlignContent, AlignItems, AlignSelf, Appearance, BorderStyle, BoxSizing, Dimension, Direction,
     Display, Env, FlexDirection, FlexWrap, JustifyContent, NodeType, Overflow, PositionType,
-    PropId, StyleId, StyleProps,
+    PropId, RowValue, StyleId, StyleProps,
 };
 use exact_layout::{
     self as el, Available, BoxStyle, Budget, CalcExpression, ConstraintSpace, DeterministicShaper,
@@ -34,6 +34,8 @@ pub struct Frame {
     pub width: f32,
     /// Border-box height in points.
     pub height: f32,
+    /// Bottom padding in points, with percentages and `env()` resolved.
+    pub padding_bottom: f32,
 }
 
 fn px(v: f32) -> LayoutUnit {
@@ -83,9 +85,11 @@ impl MeasureLeaf for TextLeaf {
                 known[1].unwrap_or(block),
             ],
             has_natural_size: true,
+            compresses: false,
             contributions,
             ratio: None,
             baseline,
+            widest_line: LayoutUnit::ZERO,
         })
     }
 }
@@ -103,6 +107,7 @@ impl MeasureLeaf for FixedLeaf {
         Ok(LeafMetrics {
             size: [known[0].unwrap_or(w), known[1].unwrap_or(h)],
             has_natural_size: true,
+            compresses: false,
             contributions: [
                 MinMaxSizes {
                     min_content: w,
@@ -116,6 +121,7 @@ impl MeasureLeaf for FixedLeaf {
             ratio: (self.has_ratio && self.width > 0.0 && self.height > 0.0)
                 .then(|| f64::from(self.width) / f64::from(self.height)),
             baseline: Some(h),
+            widest_line: LayoutUnit::ZERO,
         })
     }
 }
@@ -138,7 +144,7 @@ fn lower_dim(
         }
         Dimension::Points(v) => LengthValue::Px(*v),
         Dimension::Percent(p) => match exact_num::roundtrip_basis_points(*p) {
-            Some(bp) => LengthValue::AuthoredPercent(el::AuthoredPercentage::from_basis_points(bp)),
+            Some(bp) => LengthValue::from_basis_points(bp),
             None => LengthValue::Percent(*p / 100.),
         },
         Dimension::Calc(p, v) => LengthValue::Calc(calc.insert(CalcExpression {
@@ -147,14 +153,22 @@ fn lower_dim(
             percent: Default::default(),
         })),
         Dimension::Viewport(unit, n) => LengthValue::Px(n * unit.basis(env) / 100.0),
-        other => {
-            let v = other.at_basis(env, 0.0);
-            if v.is_finite() {
-                LengthValue::Px(v)
-            } else {
-                auto_default
+        Dimension::Env(..)
+        | Dimension::Region(..)
+        | Dimension::Segment(..)
+        // The preview's text has no measured line, so an `lh` is a terminal's row.
+        | Dimension::Compare(_) => match d.clone().in_rows().resolve(env) {
+            // A percentage inside a comparison finds no basis here.
+            resolved @ Dimension::Compare(_) => {
+                let v = resolved.at_basis(env, 0.0);
+                if v.is_finite() {
+                    LengthValue::Px(v)
+                } else {
+                    auto_default
+                }
             }
-        }
+            resolved => lower_dim(&resolved, env, calc, auto_default),
+        },
     }
 }
 
@@ -181,6 +195,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         PositionType::Relative => el::Position::Relative,
         PositionType::Absolute => el::Position::Absolute,
         PositionType::Sticky => el::Position::Sticky,
+        PositionType::Fixed => el::Position::Fixed,
     };
     let border_side = |w: f32, st: BorderStyle| match st {
         BorderStyle::None | BorderStyle::Hidden => LayoutUnit::ZERO,
@@ -232,11 +247,20 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         match s.align_content {
             AlignContent::Normal => el::AlignContent::Normal,
             AlignContent::Stretch => el::AlignContent::Stretch,
-            AlignContent::FlexStart => el::AlignContent::FlexStart,
+            AlignContent::FlexStart | AlignContent::UnsafeFlexStart => el::AlignContent::FlexStart,
+            AlignContent::SafeFlexStart => el::AlignContent::SafeFlexStart,
             AlignContent::FlexEnd => el::AlignContent::FlexEnd,
-            AlignContent::Start => el::AlignContent::Start,
+            AlignContent::UnsafeFlexEnd => el::AlignContent::UnsafeFlexEnd,
+            AlignContent::SafeFlexEnd => el::AlignContent::SafeFlexEnd,
+            AlignContent::Start | AlignContent::UnsafeStart | AlignContent::SafeStart => {
+                el::AlignContent::Start
+            }
             AlignContent::End => el::AlignContent::End,
+            AlignContent::UnsafeEnd => el::AlignContent::UnsafeEnd,
+            AlignContent::SafeEnd => el::AlignContent::SafeEnd,
             AlignContent::Center => el::AlignContent::Center,
+            AlignContent::UnsafeCenter => el::AlignContent::UnsafeCenter,
+            AlignContent::SafeCenter => el::AlignContent::SafeCenter,
             AlignContent::SpaceBetween => el::AlignContent::SpaceBetween,
             AlignContent::SpaceAround => el::AlignContent::SpaceAround,
             AlignContent::SpaceEvenly => el::AlignContent::SpaceEvenly,
@@ -248,9 +272,25 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         .preferred()
         .filter(|r| r.is_finite() && *r > 0.0)
         .map(|r| el::AspectRatio::new(r, 1.0));
-    BoxStyle {
+    let mut out = BoxStyle {
         display,
         position,
+        contains_fixed: exact_core_plan::FIXED_EFFECTS.iter().any(|&id| {
+            s.mask.has(id)
+                && match s.get(id) {
+                    RowValue::Number(0.) if id == StyleId::Perspective => false,
+                    RowValue::Filter(f) => !f.is_none(),
+                    RowValue::BackdropFilter(f) => !f.is_none(),
+                    RowValue::Transform(t) => !t.is_none(),
+                    _ => true,
+                }
+        }) || matches!(s.get(StyleId::Transition), RowValue::Transitions(t) if exact_core_plan::fixed_transition(t))
+            || node.props.str(PropId::SemanticTag) == Some("dialog")
+            || node.props.get(PropId::Popover).is_some()
+            || matches!(
+                node.props.str(PropId::NavigationPresentation),
+                Some("sheet" | "modal")
+            ),
         order: s.order,
         inset: s
             .inset_rows(|| direction)
@@ -268,18 +308,12 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
             BoxSizing::ContentBox => el::BoxSizing::ContentBox,
             BoxSizing::BorderBox => el::BoxSizing::BorderBox,
         },
-        padding: [
-            lower_dim(&s.padding_top, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_right, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_bottom, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_left, env, calc, LengthValue::Px(0.0)),
-        ],
-        margin: [
-            lower_dim(&s.margin_top, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_right, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_bottom, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_left, env, calc, LengthValue::Px(0.0)),
-        ],
+        padding: s
+            .padding_rows(direction)
+            .map(|d| lower_dim(d, env, calc, LengthValue::Px(0.0))),
+        margin: s
+            .margin_rows(direction)
+            .map(|d| lower_dim(d, env, calc, LengthValue::Px(0.0))),
         border: el::LayoutSides {
             top: border_side(s.border_width_top, s.border_style_top),
             right: border_side(s.border_width_right, s.border_style_right),
@@ -308,30 +342,52 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         align_items: match s.align_items {
             AlignItems::Normal => el::AlignItems::Normal,
             AlignItems::Stretch => el::AlignItems::Stretch,
-            AlignItems::FlexStart => el::AlignItems::FlexStart,
-            AlignItems::FlexEnd => el::AlignItems::FlexEnd,
-            AlignItems::Start | AlignItems::SelfStart => el::AlignItems::Start,
-            AlignItems::End | AlignItems::SelfEnd => el::AlignItems::End,
-            AlignItems::Center => el::AlignItems::Center,
+            AlignItems::FlexStart | AlignItems::UnsafeFlexStart => el::AlignItems::FlexStart,
+            AlignItems::SafeFlexStart => el::AlignItems::SafeFlexStart,
+            AlignItems::FlexEnd | AlignItems::UnsafeFlexEnd => el::AlignItems::FlexEnd,
+            AlignItems::SafeFlexEnd => el::AlignItems::SafeFlexEnd,
+            AlignItems::Start
+            | AlignItems::SelfStart
+            | AlignItems::UnsafeStart
+            | AlignItems::SafeStart => el::AlignItems::Start,
+            AlignItems::End | AlignItems::SelfEnd | AlignItems::UnsafeEnd => el::AlignItems::End,
+            AlignItems::SafeEnd => el::AlignItems::SafeEnd,
+            AlignItems::Center | AlignItems::UnsafeCenter => el::AlignItems::Center,
+            AlignItems::SafeCenter => el::AlignItems::SafeCenter,
             AlignItems::Baseline => el::AlignItems::Baseline,
         },
         align_self: match s.align_self {
             AlignSelf::Auto => el::AlignSelf::Auto,
             AlignSelf::Stretch => el::AlignSelf::Stretch,
-            AlignSelf::FlexStart => el::AlignSelf::FlexStart,
-            AlignSelf::FlexEnd => el::AlignSelf::FlexEnd,
-            AlignSelf::Start | AlignSelf::SelfStart => el::AlignSelf::Start,
-            AlignSelf::End | AlignSelf::SelfEnd => el::AlignSelf::End,
-            AlignSelf::Center => el::AlignSelf::Center,
+            AlignSelf::FlexStart | AlignSelf::UnsafeFlexStart => el::AlignSelf::FlexStart,
+            AlignSelf::SafeFlexStart => el::AlignSelf::SafeFlexStart,
+            AlignSelf::FlexEnd | AlignSelf::UnsafeFlexEnd => el::AlignSelf::FlexEnd,
+            AlignSelf::SafeFlexEnd => el::AlignSelf::SafeFlexEnd,
+            AlignSelf::Start
+            | AlignSelf::SelfStart
+            | AlignSelf::UnsafeStart
+            | AlignSelf::SafeStart => el::AlignSelf::Start,
+            AlignSelf::End | AlignSelf::SelfEnd | AlignSelf::UnsafeEnd => el::AlignSelf::End,
+            AlignSelf::SafeEnd => el::AlignSelf::SafeEnd,
+            AlignSelf::Center | AlignSelf::UnsafeCenter => el::AlignSelf::Center,
+            AlignSelf::SafeCenter => el::AlignSelf::SafeCenter,
             AlignSelf::Baseline => el::AlignSelf::Baseline,
         },
         justify_content: match s.justify_content {
             JustifyContent::Normal => el::JustifyContent::Normal,
-            JustifyContent::FlexStart => el::JustifyContent::FlexStart,
-            JustifyContent::FlexEnd => el::JustifyContent::FlexEnd,
-            JustifyContent::Start => el::JustifyContent::Start,
-            JustifyContent::End => el::JustifyContent::End,
-            JustifyContent::Center => el::JustifyContent::Center,
+            JustifyContent::FlexStart | JustifyContent::UnsafeFlexStart => {
+                el::JustifyContent::FlexStart
+            }
+            JustifyContent::SafeFlexStart => el::JustifyContent::SafeFlexStart,
+            JustifyContent::FlexEnd | JustifyContent::UnsafeFlexEnd => el::JustifyContent::FlexEnd,
+            JustifyContent::SafeFlexEnd => el::JustifyContent::SafeFlexEnd,
+            JustifyContent::Start | JustifyContent::UnsafeStart | JustifyContent::SafeStart => {
+                el::JustifyContent::Start
+            }
+            JustifyContent::End | JustifyContent::UnsafeEnd => el::JustifyContent::End,
+            JustifyContent::SafeEnd => el::JustifyContent::SafeEnd,
+            JustifyContent::Center | JustifyContent::UnsafeCenter => el::JustifyContent::Center,
+            JustifyContent::SafeCenter => el::JustifyContent::SafeCenter,
             JustifyContent::SpaceBetween => el::JustifyContent::SpaceBetween,
             JustifyContent::SpaceAround => el::JustifyContent::SpaceAround,
             JustifyContent::SpaceEvenly => el::JustifyContent::SpaceEvenly,
@@ -344,7 +400,24 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         },
         leaf_sizing,
         ..Default::default()
+    };
+    if matches!(
+        s.align_self,
+        AlignSelf::UnsafeStart
+            | AlignSelf::UnsafeCenter
+            | AlignSelf::UnsafeEnd
+            | AlignSelf::UnsafeFlexStart
+            | AlignSelf::UnsafeFlexEnd
+    ) {
+        // Between two insets a positioned box is safe unless this says otherwise.
+        out.grid_item.align_self = el::GridAlignment::Unsafe(out.align_self);
     }
+    if node.node_type == NodeType::Text
+        && s.writing_mode == exact_kernel_style::WritingMode::VerticalRl
+    {
+        out.set_vertical_text();
+    }
+    out
 }
 
 fn collect_text_runs(tree: &StyleTree, id: u32, out: &mut String) {
@@ -526,6 +599,7 @@ fn walk_fragments(
                 y: origin_y,
                 width: from_unit(f.size.width),
                 height: from_unit(f.size.height),
+                padding_bottom: from_unit(f.padding.bottom),
             },
         );
     }
@@ -561,6 +635,18 @@ pub fn compute_layout_with_text(
     fixed_text: Option<(f32, f32)>,
     frames: &mut HashMap<u32, Frame>,
 ) -> Result<(), String> {
+    lay_out(tree, root, (width, height), fixed_text, None, frames)
+}
+
+/// [`compute_layout_with_text`]. `extra` adds a child of the given height to one view.
+pub(super) fn lay_out(
+    tree: &StyleTree,
+    root: u32,
+    (width, height): (f32, f32),
+    fixed_text: Option<(f32, f32)>,
+    extra: Option<(u32, f32)>,
+    frames: &mut HashMap<u32, Frame>,
+) -> Result<(), String> {
     let Some(root_node) = tree.node(root) else {
         return Err(format!("unknown layout root {root}"));
     };
@@ -584,6 +670,7 @@ pub fn compute_layout_with_text(
         parent: Option<NodeKey>,
         env: &Env,
         fixed_text: Option<(f32, f32)>,
+        extra: Option<(u32, f32)>,
         simple: &mut SimpleTree,
         key_to_view: &mut HashMap<NodeKey, u32>,
     ) -> Option<NodeKey> {
@@ -612,7 +699,25 @@ pub fn compute_layout_with_text(
             let _ = simple.set_measured_leaf(key, epoch, Some(leaf));
         } else {
             for child in node.children() {
-                build(tree, child, Some(key), env, fixed_text, simple, key_to_view);
+                build(
+                    tree,
+                    child,
+                    Some(key),
+                    env,
+                    fixed_text,
+                    extra,
+                    simple,
+                    key_to_view,
+                );
+            }
+            if let Some((_, height)) = extra.filter(|&(at, _)| at == view) {
+                let style = BoxStyle {
+                    display: el::Display::Block,
+                    size: [LengthValue::Auto, LengthValue::Px(height)],
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                };
+                simple.insert(Some(key), style);
             }
         }
         Some(key)
@@ -624,10 +729,58 @@ pub fn compute_layout_with_text(
         None,
         &env,
         fixed_text,
+        extra,
         &mut simple,
         &mut key_to_view,
     ) else {
         return Ok(());
+    };
+    // Only fixed boxes that reach the viewport need a separate root.
+    // A dialog or popover forms its own top layer outside the document flow.
+    let mut needs_viewport = false;
+    let mut surfaces = std::collections::BTreeSet::new();
+    if width.is_finite() && height.is_finite() {
+        for &key in key_to_view
+            .keys()
+            .filter(|&&k| simple.style(k).position == el::Position::Fixed)
+        {
+            let path = || std::iter::successors(Some(key), |&k| simple.parent(k));
+            if path().any(|k| simple.style(k).display == el::Display::None) {
+                continue;
+            }
+            let mut contained = false;
+            for ancestor in path().skip(1).filter(|&k| simple.style(k).contains_fixed) {
+                contained = true;
+                let node = tree.node(key_to_view[&ancestor]).unwrap();
+                if node.props.str(PropId::SemanticTag) == Some("dialog")
+                    || node.props.get(PropId::Popover).is_some()
+                {
+                    surfaces.insert(ancestor);
+                }
+            }
+            needs_viewport |= !contained;
+        }
+    }
+    let root_key = if needs_viewport || !surfaces.is_empty() {
+        let viewport = simple.insert(
+            None,
+            BoxStyle {
+                display: el::Display::Block,
+                position: el::Position::Relative,
+                size: [width, height].map(LengthValue::Px),
+                ..Default::default()
+            },
+        );
+        simple.reparent(root_key, viewport, 0);
+        for surface in surfaces {
+            let mut style = simple.style(surface).clone();
+            style.position = el::Position::Absolute;
+            simple.set_style(surface, style);
+            simple.reparent(surface, viewport, 0);
+        }
+        viewport
+    } else {
+        root_key
     };
     let root_solver = solver_for(simple.style(root_key).display);
     let mut session = LayoutReleases::default().into_job(1, 1, simple, registry());

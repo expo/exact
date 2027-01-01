@@ -16,7 +16,7 @@ internal class Tier2Host {
     private val glyphFaces = HashMap<Int, String>(16)
     private val nodeWires = HashMap<Int, String>(64)
     private val nodeDocs = HashMap<Int, ExglWire.DecodedDocument>(64)
-    private val renderer = GlyphTextRenderer()
+    internal val renderer = GlyphTextRenderer()
     private var utf8Scratch = ByteArray(256)
     private var lastFontScale = Float.NaN
     private var lastLocaleTags: String? = null
@@ -28,7 +28,7 @@ internal class Tier2Host {
         renderer.attachFonts(registry)
     }
 
-    fun createShaper(): Any = Tier2Shaper(fontRegistry)
+    fun createShaper(density: Float): Any = Tier2Shaper(fontRegistry, density)
 
     fun clear() {
         glyphFaces.clear()
@@ -109,14 +109,30 @@ internal class Tier2Host {
         }
     }
 
-    fun draw(canvas: Canvas, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
-        val wire = nodeWires[node.id] ?: return false
-        if (wire.isEmpty()) return false
-        val doc = nodeDocs[node.id] ?: ExglWire.decodeWire(wire)?.also {
-            nodeDocs[node.id] = it
-        } ?: return false
-        return renderer.draw(canvas, node, doc, glyphFaces, density, isDarkMode)
+    /** Whether a shaped line of [node] leaves its content box, or null when the engine shaped none. */
+    fun overflows(node: SceneNode, density: Float): Boolean? {
+        val lines = document(node.id)?.lines ?: return null
+        val slack = LINE_ROUNDING_PX / density
+        val edges = node.fieldHints
+        val left = (edges?.left ?: 0f) - slack
+        val right = node.width - (edges?.right ?: 0f) + slack
+        return lines.any { it.originX < left || it.originX + it.used > right }
     }
+
+    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean, view: ExactCanvasView): Boolean {
+        val doc = document(node.id) ?: return false
+        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode, view)
+    }
+
+    private fun document(id: Int): ExglWire.DecodedDocument? {
+        nodeDocs[id]?.let { return it }
+        val wire = nodeWires[id]
+        return if (wire.isNullOrEmpty()) null else ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
+    }
+
+    /** The glyphs that show for this text: those that [draw] can show, or [all] where the uniform renderer shows them. */
+    fun shownDocument(id: Int, all: Boolean): ExglWire.DecodedDocument? =
+        document(id)?.takeIf { all || renderer.draws(it, glyphFaces) }
 
     fun seedConfig(fontScale: Float, localeTags: String) {
         lastFontScale = fontScale
@@ -156,5 +172,10 @@ internal class Tier2Host {
         }
         buf.get(utf8Scratch, 0, len)
         return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
+    }
+
+    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? {
+        val doc = document(id) ?: return null
+        return { start, end -> GlyphTextRenderer.selectionRects(doc, start, end) }
     }
 }

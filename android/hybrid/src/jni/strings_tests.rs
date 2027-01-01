@@ -1,9 +1,9 @@
 use super::*;
 
-#[test]
-fn java_strings_use_utf16_string_operations() {
-    extern "C" fn string_length(_: JNIEnv, _: JString) -> JSize {
-        3
+// Each JString points to a Vec<u16>, which can hold either half of a surrogate pair.
+fn string_table() -> [*const c_void; 229] {
+    extern "C" fn string_length(_: JNIEnv, text: JString) -> JSize {
+        unsafe { (*text.cast::<Vec<u16>>()).len() as JSize }
     }
     extern "C" fn wrong_object_kind(_: JNIEnv, _: JArray) -> JSize {
         -1
@@ -13,7 +13,8 @@ fn java_strings_use_utf16_string_operations() {
     }
     extern "C" fn region(_: JNIEnv, text: JString, start: JSize, len: JSize, out: *mut u16) {
         unsafe {
-            ptr::copy_nonoverlapping(text.cast::<u16>().add(start as usize), out, len as usize)
+            let units = &*text.cast::<Vec<u16>>();
+            ptr::copy_nonoverlapping(units.as_ptr().add(start as usize), out, len as usize);
         }
     }
 
@@ -22,8 +23,242 @@ fn java_strings_use_utf16_string_operations() {
     table[171] = wrong_object_kind as *const c_void;
     table[220] = region as *const c_void;
     table[228] = pending as *const c_void;
-    let units = [0x0000u16, 0xd83d, 0xde80];
+    table
+}
+
+#[test]
+fn java_strings_use_utf16_string_operations() {
+    let table = string_table();
+    let mut units = vec![0x0000u16, 0xd83d, 0xde80];
     let actual =
-        unsafe { try_read_jstring_utf16(&table.as_ptr(), units.as_ptr().cast_mut().cast()) };
+        unsafe { try_read_jstring_utf16(&table.as_ptr(), ptr::addr_of_mut!(units).cast()) };
     assert_eq!(actual.as_deref(), Some("\0🚀"));
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_composition))]
+#[test]
+fn a_range_that_splits_a_surrogate_pair_keeps_the_whole_field() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action begin(value: string, e: CompositionEvent):
+    log = `${log}start ${value}|${e.data};`
+  action finish(value: string, e: CompositionEvent):
+    log = `${log}end ${value}|${e.data};`
+  view:
+    textarea value=log compositionstart=begin compositionend=finish aria-label="Word"
+"#,
+    )
+    .unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        Default::default(),
+        crate::FixedMeasure,
+    )
+    .unwrap();
+    let table = string_table();
+    let mut report = |start: bool, value: &[u16], data: Option<&[u16]>| {
+        while session.take_and_acknowledge_delta().is_some() {}
+        let scene = session.snapshot();
+        let revision = scene.header.revision;
+        let field = scene.item(scene.roots()[0]).unwrap().node;
+        let mut value = value.to_vec();
+        let mut data = data.map(Vec::from);
+        let segment = data.as_mut().map_or(ptr::null_mut(), ptr::from_mut);
+        unsafe {
+            element::Java_exact_android_CompositionNative_report(
+                &table.as_ptr(),
+                ptr::null_mut(),
+                ptr::addr_of_mut!(session) as JLong,
+                revision as JLong,
+                field.node as JInt,
+                field.generation as JInt,
+                u8::from(start),
+                ptr::addr_of_mut!(value).cast(),
+                segment.cast(),
+                0,
+                1,
+            ) != 0
+        }
+    };
+    let word: Vec<_> = "🌱".encode_utf16().collect();
+    assert!(report(true, &word, Some(&word[1..])));
+    assert!(report(false, &word, Some(&word[..1])));
+    assert!(report(true, &word, Some(&[])));
+    assert!(report(false, &word, Some(&word)));
+    assert!(!report(false, &word[..1], Some(&[])));
+    assert!(!report(false, &word, None));
+    let scene = session.snapshot();
+    let (_, text) = scene.row::<exact_scene::Text>(scene.roots()[0]).unwrap();
+    assert_eq!(text, "start 🌱|;end 🌱|;start 🌱|;end 🌱|🌱;");
+}
+
+#[test]
+fn take_delta_rolls_back_flight_loan_when_new_byte_array_returns_null() {
+    extern "C" fn null_byte_array(_: JNIEnv, _: JSize) -> JByteArray {
+        ptr::null_mut()
+    }
+    extern "C" fn non_null_byte_array(_: JNIEnv, _: JSize) -> JByteArray {
+        0x1000usize as JByteArray
+    }
+    extern "C" fn noop_set_region(_: JNIEnv, _: JByteArray, _: JSize, _: JSize, _: *const JByte) {}
+
+    let plan = contract::compile("component App\n  view\n    text \"Hi\"\n")
+        .unwrap()
+        .encode();
+    let mut session = Session::boot(
+        &plan,
+        1,
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        crate::FixedMeasure,
+    )
+    .unwrap();
+    let handle = (&mut session as *mut Session) as JLong;
+
+    // 1. Simulated JNI NewByteArray OOM returning null must roll back the loan
+    //    so subsequent takes are not withheld forever.
+    let mut oom_table = [ptr::null::<c_void>(); 229];
+    oom_table[176] = null_byte_array as *const c_void;
+    oom_table[208] = noop_set_region as *const c_void;
+    let first = unsafe {
+        Java_exact_android_Native_takeDelta(&oom_table.as_ptr(), ptr::null_mut(), handle)
+    };
+    assert!(first.is_null());
+    assert_eq!(
+        session.flight_state(),
+        crate::FlightState::Idle,
+        "failed NewByteArray must roll back the in-flight loan"
+    );
+    assert!(session.has_pending_revision());
+
+    // 2. The next JNI takeDelta with a working NewByteArray succeeds and loans the frame.
+    let mut ok_table = [ptr::null::<c_void>(); 229];
+    ok_table[176] = non_null_byte_array as *const c_void;
+    ok_table[208] = noop_set_region as *const c_void;
+    let second =
+        unsafe { Java_exact_android_Native_takeDelta(&ok_table.as_ptr(), ptr::null_mut(), handle) };
+    assert!(!second.is_null());
+    assert!(session.flight_state().is_in_flight());
+}
+
+#[cfg(all(exact_native, exact_dialogs))]
+mod quiet_push {
+    use super::*;
+
+    fn matches(session: &Session, revision: u64, path: &str) -> bool {
+        on_canvas(session, revision, 0, path)
+    }
+
+    fn on_canvas(session: &Session, revision: u64, root: u32, path: &str) -> bool {
+        let table = string_table();
+        let mut units: Vec<_> = path.encode_utf16().collect();
+        unsafe {
+            window::Java_exact_android_QuietPush_matches(
+                &table.as_ptr(),
+                ptr::null_mut(),
+                session as *const _ as JLong,
+                revision as JLong,
+                root as JInt,
+                ptr::addr_of_mut!(units).cast(),
+            ) != 0
+        }
+    }
+
+    fn app(command: &str, panel: &str) -> Session {
+        let source = format!(
+            r#"routes nav:
+  home "/" Home:
+    draft "/draft" modal Draft detents="medium"
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Draft:
+  view:
+    text "Draft"
+component Home:
+  view:
+    column:
+      button "Open" commandfor="panel" command="{command}"
+      {panel} id="panel" aria-label="Panel":
+        text "Question"
+        button "Close" commandfor="panel" command="close"
+"#
+        );
+        let plan = contract::compile(&source).unwrap().encode();
+        let mut session = Session::boot(
+            &plan,
+            1,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            Default::default(),
+            crate::FixedMeasure,
+        )
+        .unwrap();
+        while session.take_and_acknowledge_delta().is_some() {}
+        session
+    }
+
+    fn covered(command: &str, panel: &str) {
+        let mut session = app(command, panel);
+        let snap = session.snapshot();
+        assert!(matches(&session, snap.header.revision, "/"));
+        let button = snap
+            .all_reading_order()
+            .into_iter()
+            .filter_map(|id| snap.item(id))
+            .find(|item| item.node.kind == exact_scene::Kind::Button as u32)
+            .unwrap()
+            .node;
+        assert!(session.press(snap.header.revision, button.node, button.generation, 1));
+        while session.take_and_acknowledge_delta().is_some() {}
+        assert!(!session.dialogs.open_ids().is_empty());
+        assert!(!matches(&session, session.snapshot().header.revision, "/"));
+    }
+
+    #[test]
+    fn dialog() {
+        covered("show-modal", r#"dialog role="alertdialog""#);
+    }
+    #[test]
+    fn popover() {
+        covered("show-popover", r#"dialog popover="manual""#);
+    }
+    #[test]
+    fn sheet() {
+        covered("show-modal", "dialog");
+    }
+
+    #[test]
+    fn routed_sheet_and_revision() {
+        let mut session = app("show-modal", "dialog");
+        let revision = session.snapshot().header.revision;
+        assert!(matches(&session, revision, "/"));
+        assert!(!matches(&session, revision + 1, "/"));
+        assert!(session.open_url("/draft"));
+        session.take_delta().unwrap();
+        assert!(session.has_pending_revision());
+        assert!(session.dialogs.has_route_sheets());
+        let current = session.snapshot().header.revision;
+        let page = session
+            .snapshot()
+            .entries()
+            .into_iter()
+            .find(|(_, url)| url == "/draft")
+            .unwrap()
+            .0
+            .node;
+        assert!(!on_canvas(&session, current, page, "/draft"));
+        assert!(session.acknowledge_in_flight());
+        assert!(on_canvas(&session, current, page, "/draft"));
+        assert!(!matches(&session, current, "/draft"));
+        assert!(!on_canvas(&session, current, page, "/"));
+        assert!(!matches(&session, current, "/"));
+    }
 }

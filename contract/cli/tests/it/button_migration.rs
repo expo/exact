@@ -1,6 +1,7 @@
 //! D9's source sweep: imported components compile in their application, where
 //! their props and app-local native modules have meaning.
 
+use crate::folder::Folder;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -50,9 +51,7 @@ fn imported_sources(
 
 #[test]
 fn source_sweep_does_not_reload_completed_imports() {
-    let dir = std::env::temp_dir().join(format!("exact-sweep-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = Folder::new();
     let app = dir.join("app.contract");
     let branch = dir.join("a-branch.contract");
     let leaf = dir.join("leaf.contract");
@@ -79,7 +78,6 @@ fn source_sweep_does_not_reload_completed_imports() {
         read.push(path.to_path_buf());
         contract::source_graph(path)
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(imported, BTreeSet::from([branch, leaf]));
     assert_eq!(
         read,
@@ -90,9 +88,7 @@ fn source_sweep_does_not_reload_completed_imports() {
 
 #[test]
 fn source_sweep_revisits_partial_import_graphs() {
-    let dir = std::env::temp_dir().join(format!("exact-sweep-partial-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = Folder::new();
     let app = dir.join("app.contract");
     let broken = dir.join("broken.contract");
     let branch = dir.join("branch.contract");
@@ -111,7 +107,6 @@ fn source_sweep_revisits_partial_import_graphs() {
         read.push(path.to_path_buf());
         contract::source_graph(path)
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(imported, BTreeSet::from([broken.clone(), leaf]));
     assert_eq!(read, vec![app, broken, branch]);
 }
@@ -130,7 +125,18 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
     let imported = imported_sources(&paths, contract::source_graph);
     let mut failures = Vec::new();
     let mut compiled = 0;
-    for path in paths.iter().filter(|path| !imported.contains(*path)) {
+    // The import of `deck.contract` in a `by platform` line also reads `deck.ios.contract`.
+    let of_a_platform = |path: &Path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let mut parts = name.split('.');
+        let (Some(stem), Some(target)) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        contract::MODULE_TARGETS.contains(&target)
+            && imported.contains(&path.with_file_name(format!("{stem}.contract")))
+    };
+    let roots = |path: &&PathBuf| !imported.contains(*path) && !of_a_platform(path);
+    for path in paths.iter().filter(roots) {
         match ahead.check(path, None) {
             Ok(true) => continue,
             Ok(false) => {}
@@ -139,11 +145,36 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
                 continue;
             }
         }
-        match contract::compile_path_mapped(path) {
+        let local_chat = path.ends_with("apps/local-chat/app.contract");
+        let result = if local_chat {
+            let error = contract::compile_path(path).unwrap_err();
+            assert_eq!(error.id, "ndjson-post-target", "{error}");
+            // Windows binds the manifest after compiling the UI (LLP 1016.000).
+            // Keep the app root for imports, assets and source locations.
+            let absent = contract::CapturedManifest {
+                bytes: None,
+                generated: false,
+            };
+            contract::compile_web_source_captured(path, None, true, Some(absent))
+                .0
+                .map(|(plan, map)| (plan, map.expect("requested source map")))
+                .map_err(|mut errors| errors.swap_remove(0))
+        } else {
+            contract::compile_path_mapped(path)
+        };
+        match result {
             Ok((plan, map)) => {
                 compiled += 1;
                 // `contract build`'s report reads a site for every region.
                 map.component_code_costs(&plan);
+                if local_chat {
+                    assert_eq!(map.compiled_app_root(), path.parent().unwrap());
+                    let manifest =
+                        std::fs::read_to_string(path.with_file_name("app.json")).unwrap();
+                    exact_core_link::PostStream::from_manifest(&plan.into(), &manifest)
+                        .unwrap()
+                        .expect("Local Chat declares a streaming POST");
+                }
                 for (file, span) in map.button_migrations() {
                     failures.push(format!(
                         "{}:{}:{}: styled default button needs appearance=\"none\"",

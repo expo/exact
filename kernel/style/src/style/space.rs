@@ -5,6 +5,7 @@
 
 use super::{parse_pixel_length, StyleId, StyleValueError, Vec2};
 use exact_schema::rotation::parse as rotate_grammar;
+pub use exact_schema::scale::parse as scale;
 
 #[cfg(target_arch = "wasm32")]
 type Parsers = (
@@ -199,6 +200,22 @@ pub fn font_stretch(text: &str) -> Option<f32> {
         .map(|(_, v)| *v)
 }
 
+/// `text-fit` (CSS Text 5) as the smallest size it draws a line at, in percent of the
+/// font size: `none` is 100. A line that shrinks names its limit.
+fn text_fit(text: &str) -> Option<f32> {
+    let mut words = text.split_ascii_whitespace();
+    let limit = match (words.next()?, words.next(), words.next()) {
+        (none, None, None) if none.eq_ignore_ascii_case("none") => return Some(100.0),
+        (shrink, Some(limit), None) if shrink.eq_ignore_ascii_case("shrink") => limit,
+        _ => return None,
+    };
+    let limit = limit.strip_suffix('%')?;
+    super::parse_css_number(limit)
+        .filter(|n| *n > 0.0 && *n <= 100.0)
+        .and_then(|_| exact_num::parse_f32(limit).ok())
+        .filter(|n| *n > 0.0)
+}
+
 /// The `f32` rows that take CSS text or a range of their own (LLP 1077):
 /// `rotate`'s angle, `translate`'s z and `perspective` (D8), a symbol's
 /// value (D11), `-webkit-text-stroke`'s width (D7) and `font-stretch`
@@ -266,13 +283,160 @@ pub fn f32_row(
         (StyleId::FontStretch, _) => {
             wrong("a nonnegative percentage or a keyword such as `condensed`")
         }
+        (StyleId::Fit, _) => {
+            let limit = match value {
+                StyleValue::Text(css) => text_fit(css),
+                _ => None,
+            };
+            limit.map_or_else(
+                || wrong("`none`, or `shrink` with the smallest size to draw at, such as `shrink 90%`"),
+                Ok,
+            )
+        }
         _ => return None,
     })
+}
+
+/// The cold transform row. SVG and keyframes only admit affine lists.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Transform {
+    /// A list of two-dimensional functions.
+    Affine(crate::svg::TransformList),
+    /// A box turned about X or Y, optionally projected onto the screen.
+    Tilt {
+        /// True for rotateX, false for rotateY.
+        about_x: bool,
+        /// Distance in CSS pixels.
+        perspective: Option<f32>,
+        /// Rotation in degrees.
+        degrees: f32,
+    },
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self::Affine(Default::default())
+    }
+}
+
+impl Transform {
+    /// Parse the CSS wire value.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::tilt(text).or_else(|| crate::svg::TransformList::parse(text).map(Self::Affine))
+    }
+
+    /// CSS Transforms 2, perspective followed by a turn about X or Y, or the turn alone.
+    pub fn tilt(text: &str) -> Option<Self> {
+        let (name, args) = text.trim_ascii().split_once('(')?;
+        let (perspective, turn, angle) = if name.eq_ignore_ascii_case("perspective") {
+            let (px, rest) = args.split_once(')')?;
+            let distance = parse_pixel_length(px.trim_ascii())?;
+            let (turn, angle) = rest.trim_ascii_start().split_once('(')?;
+            if distance < 0.0 {
+                return None;
+            }
+            (Some(distance), turn, angle)
+        } else {
+            (None, name, args)
+        };
+        let about_x = turn.eq_ignore_ascii_case("rotateX");
+        if !about_x && !turn.eq_ignore_ascii_case("rotateY") {
+            return None;
+        }
+        let angle = angle.strip_suffix(')')?.trim_ascii();
+        if angle.contains(char::is_whitespace)
+            || angle.eq_ignore_ascii_case("none")
+            || exact_num::css_f32(angle).is_some_and(|n| n != 0.0)
+        {
+            return None;
+        }
+        let degrees = exact_schema::rotation::angle(angle)?;
+        Some(Self::Tilt {
+            about_x,
+            perspective,
+            degrees,
+        })
+    }
+
+    /// Canonical CSS for the style wire and browser.
+    pub fn css(&self) -> String {
+        let n = exact_num::Shortest32;
+        match self {
+            Self::Affine(list) => list.css(),
+            Self::Tilt {
+                about_x,
+                perspective,
+                degrees,
+            } => {
+                let turn = if *about_x { "rotateX" } else { "rotateY" };
+                match perspective {
+                    Some(px) => format!("perspective({}px) {turn}({}deg)", n(*px), n(*degrees)),
+                    None => format!("{turn}({}deg)", n(*degrees)),
+                }
+            }
+        }
+    }
+
+    /// Only an empty affine list spells `none`.
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::Affine(list) if list.0.is_empty())
+    }
+
+    /// Check every component before writing the row.
+    pub fn is_finite(&self) -> bool {
+        match self {
+            Self::Affine(list) => list.is_finite(),
+            Self::Tilt {
+                perspective,
+                degrees,
+                ..
+            } => degrees.is_finite() && perspective.is_none_or(f32::is_finite),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn box_turns_round_trip_and_keep_zero_distinct_from_none() {
+        for (input, css) in [
+            ("perspective(0)rotateY(0)", "perspective(0px) rotateY(0deg)"),
+            (
+                "perspective(0px) rotateY(6deg)",
+                "perspective(0px) rotateY(6deg)",
+            ),
+            ("ROTATEX(-0.25turn)", "rotateX(-90deg)"),
+            (
+                "perspective(600px) rotateX(50grad)",
+                "perspective(600px) rotateX(45deg)",
+            ),
+            ("rotateY(-0.25turn)", "rotateY(-90deg)"),
+        ] {
+            let turn = Transform::tilt(input).unwrap();
+            assert!(turn.is_finite() && !turn.is_none());
+            assert_eq!(turn.css(), css);
+            assert_eq!(Transform::parse(css), Some(turn));
+        }
+        assert!(Transform::parse("none").unwrap().is_none());
+        assert!(
+            matches!(Transform::parse("rotateY(6rad)"), Some(Transform::Tilt { degrees, .. }) if (degrees - 6f32.to_degrees()).abs() < 0.001)
+        );
+        for input in [
+            "rotateY(1e39deg)",
+            "perspective(1e39px) rotateY(6deg)",
+            "perspective(1) rotateY(6deg)",
+        ] {
+            assert_eq!(Transform::parse(input), None);
+        }
+        assert!(!Transform::Tilt {
+            about_x: false,
+            perspective: Some(f32::INFINITY),
+            degrees: 1.0
+        }
+        .is_finite());
+    }
 
     #[test]
     fn velocity_and_axis_require_css_numbers() {
@@ -281,6 +445,32 @@ mod tests {
         assert!(super::velocity("-.5 +1e2").is_ok());
         assert!(RotateAxis::parse("1. 0 0").is_none());
         assert!(RotateAxis::parse(".5 0 0").is_some());
+    }
+
+    #[test]
+    fn a_line_that_shrinks_names_its_limit() {
+        for (css, limit) in [
+            ("none", 100.0),
+            ("shrink 90%", 90.0),
+            (" SHRINK  62.5% ", 62.5),
+        ] {
+            assert_eq!(text_fit(css), Some(limit), "{css}");
+        }
+        for css in [
+            "shrink",
+            "shrink 0%",
+            "shrink 101%",
+            "shrink 100.000001%",
+            "shrink -5%",
+            "shrink 0.9",
+            "90%",
+            "grow 200%",
+            "shrink per-line 90%",
+            "none 90%",
+            "",
+        ] {
+            assert_eq!(text_fit(css), None, "{css}");
+        }
     }
 
     #[test]

@@ -91,7 +91,7 @@ fn operation(args: &[String]) -> Result<Outcome> {
                 .to_string()
         };
         let manifest = if verb == "pack-dev-sim" {
-            build::dev_host::pack_dev_sim(std::path::Path::new(out), &commit)?
+            build::dev_host::pack_dev_sim(std::path::Path::new(out), &commit, false)?
         } else {
             build::dev_host::pack_dev_device(std::path::Path::new(out), &commit)?
         };
@@ -231,6 +231,7 @@ fn operation(args: &[String]) -> Result<Outcome> {
 }
 
 fn main() {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     let started = Instant::now();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = operation(&args);

@@ -1,5 +1,8 @@
 [package]
 name = "exact-android"
+# Add new suites to tests/all.rs. Keep build_script, exit-77/JVM and self-re-executing suites separate,
+# and those that a scheduled command runs beside the library or another suite.
+autotests = false
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -9,20 +12,39 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
+status-bar = []
+border-patterns = []
+box-shadows = []
+hit-slop = []
+image-blur = []
+press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/html"]
+clipboard-png = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/png"]
 inline-text = []
+select = ["exact-core-engine/form-controls"]
+toggles = ["exact-core-engine/form-controls"]
 app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
+material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
-ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
+# The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
+uniform = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-text"]
+ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
+data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 
 [dependencies]
+exact-service-http = { path = "../../services/http" }
+sha2 = { version = "0.10", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
+exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
+exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
+exact-sounds = { path = "../../engine/sounds", features = ["engine"] }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
@@ -34,65 +56,462 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
-[target.'cfg(not(exact_core_product))'.dependencies]
+[target.'cfg(any(target_os = "android", exact_app_library))'.dependencies]
+libc = { version = "0.2", default-features = false }
+
+[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+exact-library-session = { path = "../../app-library/session" }
+
+[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["http"] }
+
+[target.'cfg(all(exact_app_library, exact_app_sockets))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["sockets"] }
+exact-service-sockets = { path = "../../services/sockets" }
+
+# Step 5a compiled app services on Android (pay-for-what-you-use, zero JS engine pulled, P9).
+[target.'cfg(all(exact_app_library, exact_app_timers))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["timers"] }
+exact-service-timers = { path = "../../services/timers" }
+
+[target.'cfg(all(exact_app_library, exact_app_life))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["life"] }
+
+[target.'cfg(all(exact_app_library, exact_app_library_secrets))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["secrets"] }
+exact-service-secrets = { path = "../../services/secrets" }
+
+[target.'cfg(all(exact_app_library, exact_app_files))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["files"] }
+exact-service-files = { path = "../../services/files" }
+
+[target.'cfg(all(exact_app_library, exact_app_background))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["background"] }
+exact-pkg-background = { path = "../../modules/packages/background" }
+
+# Step 5c compiled app services on Android (packages, platform handles, streams, refresh; P9).
+[target.'cfg(all(exact_app_library, exact_app_packages))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["packages"] }
+
+[target.'cfg(all(exact_app_library, exact_app_platform))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["platform"] }
+
+[target.'cfg(all(exact_app_library, exact_app_streams))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["streams"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["app-modules"] }
+
+[target.'cfg(all(exact_app_library, exact_app_refresh))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["refresh"] }
+
+[target.'cfg(exact_app_direct)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
+
+[target.'cfg(any(not(exact_core_product), exact_core_dynamic))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
-[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
+[target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
+exact-vector = { path = "../../vector" }
+
+[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, exact_file_input, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
+
+[target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
+exact-stdlib = { path = "../../engine/stdlib" }
+
+[target.'cfg(any(exact_inline_atoms, exact_markdown_field))'.dependencies]
+exact-markdown = { path = "../../markdown" }
 
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
 
+[target.'cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))'.dependencies]
+exact-collection-door = { path = "../../engine/api/collections" }
+exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-start = { path = "../../engine/origin-start" }
+exact-origin-state = { path = "../../engine/origin-state" }
+exact-partition-writer = { path = "../../engine/partition-writer" }
+exact-store-api = { path = "../../store/api" }
+exact-store-file-host = { path = "../../store/file-host" }
+getrandom = "0.4"
+
 [target.'cfg(any(exact_wall_clock, not(exact_core_product)))'.dependencies]
 exact-origin-state = { path = "../../engine/origin-state" }
 
-[target.'cfg(exact_root_settings)'.dependencies]
+[target.'cfg(exact_app_download)'.dependencies]
+exact-service-http = { path = "../../services/http", features = ["reply-files"] }
+
+[target.'cfg(any(exact_activities, exact_reminder_clicks))'.dependencies]
+exact-js-value = { path = "../../js/value" }
+serde_json = "1"
+
+[target.'cfg(any(exact_world_models, all(exact_android_world, exact_android_open_url, not(target_os = "android"))))'.dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(exact_query_files)'.dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
+
+[target.'cfg(all(exact_app_secrets, exact_rust_sources))'.dependencies]
+exact-engine-carrier = { path = "../../engine/carrier" }
+
+[target.'cfg(exact_app_secrets)'.dependencies]
+exact-grants = { path = "../../grants" }
+exact-service-secrets = { path = "../../services/secrets" }
+
+[target.'cfg(any(exact_root_settings, exact_widget_values))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-scene = { path = "../../scene", features = ["choice_keys"] }
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
+exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
+exact-data-seam = { path = "../../data/seam" }
+base64 = "0.23"
+exact-grants = { path = "../../grants" }
+exact-app = { path = "../../app-library/sdk" }
+exact-library-abi = { path = "../../app-library/abi" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
+contract-types = { path = "../../contract/types" }
 exact-core-link = { path = "../../engine/core-link" }
+exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-service-timers = { path = "../../services/timers" }
+exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
+exact-service-files = { path = "../../services/files" }
+exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh", "host-load"] }
 serde_json = "1"
+tempfile = "3"
+
+# The `android-hybrid-build-script` units run this target. It starts hundreds of processes, so a plain
+# `cargo test` leaves it out.
+[[test]]
+name = "build_script"
+path = "tests/build_script.rs"
+test = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_kept_mutations)',
   'cfg(exact_native)',
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
+  'cfg(exact_text_decoration)',
+  'cfg(exact_hover_look)',
+  'cfg(exact_text_language)',
+  'cfg(exact_text_line_ink)',
+  'cfg(exact_text_size_limit)',
+  'cfg(exact_scroll_clip)',
   'cfg(exact_text_box)',
   'cfg(exact_scene_admission)',
+  'cfg(exact_caret_color)',
+  'cfg(exact_field_scheme)',
   'cfg(exact_canvas_measure)',
   'cfg(exact_canvas_images)',
+  'cfg(exact_canvas_pans)',
+  'cfg(exact_android_image_events)',
+  'cfg(exact_android_image_sizes)',
+  'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_core_dynamic)',
+  'cfg(exact_reminder_clicks)',
+  'cfg(exact_activities)',
+  'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
+  'cfg(exact_collection)',
   'cfg(exact_root_settings)',
+  'cfg(exact_restoration_state)',
+  'cfg(exact_widget_values)',
+  'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
+  'cfg(exact_window_requests)',
   'cfg(exact_android_open_url)',
+  'cfg(exact_android_delivery)',
+  'cfg(exact_update_refusals)',
+  'cfg(exact_android_haptics)',
+  'cfg(exact_sounds)',
+  'cfg(exact_android_share)',
+  'cfg(exact_android_share_pictures)',
   'cfg(exact_video)',
+  'cfg(exact_now_playing)',
+  'cfg(exact_audio)',
+  'cfg(exact_audio_reports)',
+  'cfg(exact_media_seek)',
+  'cfg(exact_video_picture)',
+  'cfg(exact_canvas_capture)',
+  'cfg(exact_share_files)',
+  'cfg(exact_show_file)',
+  'cfg(exact_file_cancel)',
+  'cfg(exact_file_error)',
+  'cfg(exact_file_folders)',
+  'cfg(exact_android_file_drops)',
+  'cfg(exact_file_input)',
+  'cfg(exact_show_picker)',
+  'cfg(exact_motion_transaction)',
+  'cfg(exact_motion_results)',
+  'cfg(exact_motion_tracks)',
+  'cfg(exact_audio_level)',
+  'cfg(exact_video_alpha)',
+  'cfg(exact_video_cuts)',
+  'cfg(exact_video_part)',
+  'cfg(exact_video_start)',
+  'cfg(exact_video_poster)',
   'cfg(exact_dialogs)',
+  'cfg(exact_dialog_backdrop)',
   'cfg(exact_popovers)',
+  'cfg(exact_access_actions)',
+  'cfg(exact_access_sets)',
+  'cfg(exact_access_options)',
+  'cfg(exact_interest)',
+  'cfg(exact_advisory)',
+  'cfg(exact_popover_anchor)',
+  'cfg(exact_context_events)',
+  'cfg(exact_shared_elements)',
+  'cfg(exact_route_sheets)',
+  'cfg(exact_full_size_sheets)',
+  'cfg(exact_sheet_stops)',
   'cfg(exact_date_input)',
+  'cfg(exact_select_control)',
+  'cfg(exact_option_groups)',
+  'cfg(exact_option_lines)',
+  'cfg(exact_android_toggles)',
+  'cfg(exact_focus_groups)',
+  'cfg(exact_choice_keys)',
+  'cfg(exact_key_routes)',
+  'cfg(exact_android_shortcuts)',
+  'cfg(exact_keyboard_dismissal)',
+  'cfg(exact_scroll_drags)',
+  'cfg(exact_tile_reorder)',
+  'cfg(exact_snap_changes)',
+  'cfg(exact_pinch)',
+  'cfg(exact_load_sizes)',
+  'cfg(exact_pointer_events)',
+  'cfg(exact_pull_refresh)',
+  'cfg(exact_scroll_zoom)',
+  'cfg(exact_image_fade)',
+  'cfg(exact_picture_cache)',
+  'cfg(exact_source_pictures)',
+  'cfg(exact_android_selection)',
+  'cfg(exact_android_groups)',
+  'cfg(exact_selection_events)',
+  'cfg(exact_hint_size)',
+  'cfg(exact_android_slider)',
+  'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
+  'cfg(exact_bound_shapes)',
+  'cfg(exact_bound_dashes)',
+  'cfg(exact_vector_loops)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
+  'cfg(exact_box_transforms)',
+  'cfg(exact_list_transitions)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
+  'cfg(exact_background_layers)',
+  'cfg(exact_inline_atoms)',
+  'cfg(exact_atom_press)',
+  'cfg(exact_markdown_labels)',
+  'cfg(exact_backdrop_blur)',
+  'cfg(exact_material_backdrop)',
   'cfg(exact_layout_motion)',
+  'cfg(exact_exit_motion)',
+  'cfg(exact_android_animation_start)',
+  'cfg(exact_android_keyframes)',
+  'cfg(exact_android_drag_timelines)',
   'cfg(exact_android_canvas)',
+  'cfg(exact_android_pointer_facts)',
+  'cfg(exact_android_world)',
+  'cfg(exact_world_models)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
+  'cfg(exact_forget)', 'cfg(exact_reveal_results)',
+  'cfg(exact_scroll_metrics)', 'cfg(exact_point_reads)',
+  'cfg(exact_page_scroll)',
   'cfg(exact_android_placement)',
-  'cfg(exact_field_commands)',
+  'cfg(exact_android_child_order)',
+  'cfg(exact_no_gestures)',
+  'cfg(exact_no_markdown)',
+  'cfg(exact_text_root)',
+  'cfg(exact_android_frame_forms)', 'cfg(exact_android_frames)', 'cfg(exact_field_commands)', 'cfg(exact_set_range_text)', 'cfg(exact_event_facts)', 'cfg(exact_focus_pairs)',
   'cfg(exact_hrefs)',
+  'cfg(exact_press_detail)',
+  'cfg(exact_swipe_rows)',
+  'cfg(exact_swipe_toggles)',
   'cfg(exact_back_fence)',
+  'cfg(exact_native_slots)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
+  'cfg(exact_script_streams)',
+  'cfg(exact_no_actor_modules)',
+  'cfg(exact_no_module_calls)',
+  'cfg(exact_app_library)',
+  'cfg(exact_app_direct)',
+  'cfg(exact_app_timers)',
+  'cfg(exact_app_life)',
+  'cfg(exact_app_library_secrets)',
+  'cfg(exact_app_files)',
+  'cfg(exact_app_background)',
+  'cfg(exact_app_packages)',
+  'cfg(exact_app_platform)',
+  'cfg(exact_app_streams)',
+  'cfg(exact_app_refresh)',
+  'cfg(exact_app_sockets)',
+  'cfg(exact_app_code_dev)',
+  'cfg(exact_app_http)',
+  'cfg(exact_app_upload)',
+  'cfg(exact_app_download)',
+  'cfg(exact_event_streams)',
+  'cfg(exact_packaged_streams)',
+  'cfg(exact_socket_streams)',
+  'cfg(exact_single_line_inputs)',
+  'cfg(exact_rust_sources)',
+  'cfg(exact_query_files)',
+  'cfg(exact_field_length)',
+  'cfg(exact_field_decorations)',
+  'cfg(exact_markdown_field)',
   'cfg(exact_field_sizing)',
+  'cfg(exact_vertical_input)',
+  'cfg(exact_composition)',
   'cfg(exact_wall_clock)',
+  'cfg(exact_localized)',
   'cfg(exact_page)',
+  'cfg(exact_page_keyframes)',
+  'cfg(exact_frame_counts)',
+  'cfg(exact_app_scheme)',
+  'cfg(exact_quiet_push)',
+  'cfg(exact_reduced_motion)',
+  'cfg(exact_display_corner)',
+  'cfg(exact_android_large_text)',
+  'cfg(exact_screen_turn)',
+  'cfg(exact_pointers)',
+  'cfg(exact_geometry_observers)',
+  'cfg(exact_viewport_scheme)',
 ] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "collection"
+path = "tests/collection.rs"
+
+[[test]]
+name = "dashes"
+path = "tests/dashes.rs"
+
+[[test]]
+name = "defect_assistive_tree"
+path = "tests/defect_assistive_tree.rs"
+
+[[test]]
+name = "defect_control_writer_parity"
+path = "tests/defect_control_writer_parity.rs"
+
+[[test]]
+name = "defect_dropped_back_or_dismissal_focus"
+path = "tests/defect_dropped_back_or_dismissal_focus.rs"
+
+[[test]]
+name = "defect_ime_composition"
+path = "tests/defect_ime_composition.rs"
+
+[[test]]
+name = "defect_inactive_route_paint_through"
+path = "tests/defect_inactive_route_paint_through.rs"
+
+[[test]]
+name = "defect_quiet_scroll_wake"
+path = "tests/defect_quiet_scroll_wake.rs"
+
+[[test]]
+name = "defect_rtl_bidi_composition"
+path = "tests/defect_rtl_bidi_composition.rs"
+
+[[test]]
+name = "defect_spurious_history_entries"
+path = "tests/defect_spurious_history_entries.rs"
+
+[[test]]
+name = "dialogs"
+path = "tests/dialogs.rs"
+
+[[test]]
+name = "dynamic_colours"
+path = "tests/dynamic_colours.rs"
+
+[[test]]
+name = "flight_1247"
+path = "tests/flight_1247.rs"
+
+[[test]]
+name = "jvm_regressions"
+path = "tests/jvm_regressions.rs"
+
+[[test]]
+name = "list_reveals"
+path = "tests/list_reveals.rs"
+
+[[test]]
+name = "material"
+path = "tests/material.rs"
+
+[[test]]
+name = "native_views"
+path = "tests/native_views.rs"
+
+[[test]]
+name = "orientation_requests"
+path = "tests/orientation_requests.rs"
+
+[[test]]
+name = "kotlin_packages_emulator"
+path = "tests/kotlin_packages_emulator.rs"
+
+[[test]]
+name = "kotlin_table_bench_emulator"
+path = "tests/kotlin_table_bench_emulator.rs"
+
+[[test]]
+name = "kotlin_phone_check_emulator"
+path = "tests/kotlin_phone_check_emulator.rs"
+
+[[test]]
+name = "swift_phone_check_emulator"
+path = "tests/swift_phone_check_emulator.rs"
+
+[[test]]
+name = "phone_check_emulator"
+path = "tests/phone_check_emulator.rs"
+
+[[test]]
+name = "predictive_back"
+path = "tests/predictive_back/main.rs"
+
+[[test]]
+name = "session"
+path = "tests/session.rs"
+
+[[test]]
+name = "uniform"
+path = "tests/uniform.rs"
+
+[[test]]
+name = "updates"
+path = "tests/updates.rs"
+
+[[test]]
+name = "core_product_ibex"
+path = "tests/core_product_ibex.rs"
+
+[[test]]
+name = "vectors"
+path = "tests/vectors.rs"
+
+[[test]]
+name = "writes_once"
+path = "tests/writes_once.rs"

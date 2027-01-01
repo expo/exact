@@ -3,7 +3,7 @@
 //! bundle as its asset. It shares the SDK steps with Hello and nothing of Hello's inputs.
 
 use crate::activity::compile_classes;
-use crate::build::{cargo, development_key, io, output_directory, resolve, sign_with};
+use crate::build::{cargo, development_key, io, keep_key, output_directory, resolve, sign_with};
 use crate::sdk::{run, Sdk, RUST_TARGET};
 use crate::verify::{
     attribute, directory, elf, inspect, launchable, native_extraction, take_word, ApkTools,
@@ -15,7 +15,10 @@ use std::{env, fs, path::Path, path::PathBuf, process::Command};
 
 const PACKAGE: &str = "com.exact.game";
 const ACTIVITY: &str = "dev.exact.shell.ExactSurfaceActivity";
-const ACTIVITY_SOURCE: &str = "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java";
+const SOURCES: [&str; 2] = [
+    "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java",
+    "android/shell/java/dev/exact/shell/ExactShake.java",
+];
 pub(crate) const GAME_MANIFEST: &str = "game/Cargo.toml";
 const APK: &str = "game.apk";
 /// The least API of the game host and the API it targets (N12).
@@ -95,8 +98,8 @@ pub fn build_game_with_key(directory: &Path, keystore: &Path) -> Result<GameSize
     let sdk = Sdk::resolve(&workspace, false)?;
     let stage = crate::build::apk_stage(&directory)?;
     let stage = stage.path();
-    let source = workspace.join(ACTIVITY_SOURCE);
-    compile_classes(&sdk, stage, "Exact", &manifest(), &[], &[source], MIN_SDK)?;
+    let sources = SOURCES.map(|source| workspace.join(source));
+    compile_classes(&sdk, stage, "Exact", &manifest(), &[], &sources, MIN_SDK)?;
     run(
         bake(&workspace, &sdk).arg(stage.join("assets")),
         "bake the games' Vulkan bundles",
@@ -221,7 +224,9 @@ fn game_key(sdk: &Sdk, workspace: &Path, keystore: &Path) -> Result<PathBuf> {
     if keystore.is_file() {
         return Ok(keystore);
     }
-    keep_key(&keystore, |key| development_key(sdk, key, KEY_DAYS))
+    keep_key(&keystore, |key| {
+        development_key(sdk, key, KEY_DAYS, "development")
+    })
 }
 
 /// Refuses a keystore that resolves, through links, `..`, or ASCII case on the final name, to
@@ -240,37 +245,6 @@ pub(crate) fn not_the_package(keystore: &Path, apk: &Path) -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn keep_key(_: &Path, _: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
-    Err("Creating a persistent game key requires a Unix build host.".into())
-}
-
-/// Makes a key with `make` in an owner-only directory beside `keystore`, leaves it readable and
-/// writable by its owner alone, and links it as `keystore`.
-#[cfg(unix)]
-pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
-    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
-    let made = io(
-        tempfile::Builder::new()
-            .permissions(Permissions::from_mode(0o700))
-            .tempdir_in(keystore.parent().unwrap_or(Path::new("."))),
-        "stage the game's development key",
-    )?;
-    let key = made.path().join("development.p12");
-    make(&key)?;
-    io(
-        fs::set_permissions(&key, Permissions::from_mode(0o600)),
-        "restrict the game's development key to its owner",
-    )?;
-    // A link refuses an existing keystore, so a concurrent build's key is kept, not replaced.
-    match fs::hard_link(&key, keystore) {
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-            Err(format!("keep the game's development key: {error}"))
-        }
-        _ => Ok(keystore.to_path_buf()),
-    }
 }
 
 fn verify_signed(sdk: &Sdk, workspace: &Path, apk: &Path) -> Result<GameSizes> {
@@ -367,22 +341,28 @@ fn surface_artifact(messages: &str) -> Result<PathBuf> {
 /// needs only libraries the platform provides.
 pub(crate) fn surface_links(exports: &str, dynamic: &str) -> Result<()> {
     let exported: Vec<_> = crate::verify::export_names(exports).collect();
-    if exported != ["JNI_OnLoad"] {
-        bail!("{LIBRARY} exports {exported:?}; expected only JNI_OnLoad");
-    }
+    reject_if!(exported != ["JNI_OnLoad"] =>
+        "{LIBRARY} exports {exported:?}; expected only JNI_OnLoad");
     check_platform_needed(LIBRARY, dynamic)
 }
 
-pub(crate) fn check_platform_needed(entry: &str, dynamic: &str) -> Result<()> {
-    let mut needed = dynamic
+/// The libraries that a dynamic section names.
+pub(crate) fn needed(dynamic: &str) -> impl Iterator<Item = &str> {
+    dynamic
         .lines()
         .filter(|line| line.contains("(NEEDED)"))
         .filter_map(|line| line.split_once("Shared library: [")?.1.strip_suffix(']'))
-        .peekable();
-    if needed.peek().is_none() {
-        bail!("{entry} names no needed library");
-    }
-    if let Some(name) = needed.find(|name| !PLATFORM.contains(name)) {
+}
+
+pub(crate) fn check_platform_needed(entry: &str, dynamic: &str) -> Result<()> {
+    check_needed(entry, dynamic, &PLATFORM)
+}
+
+/// `provided` has the libraries of Android that this one can link.
+pub(crate) fn check_needed(entry: &str, dynamic: &str, provided: &[&str]) -> Result<()> {
+    let mut needed = needed(dynamic).peekable();
+    reject_if!(needed.peek().is_none() => "{entry} names no needed library");
+    if let Some(name) = needed.find(|name| !provided.contains(name)) {
         bail!("{entry} needs {name}. Link it statically because Android does not provide it.");
     }
     Ok(())
@@ -394,7 +374,8 @@ pub(crate) fn check_platform_needed(entry: &str, dynamic: &str) -> Result<()> {
 pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes> {
     let (sizes, library, shaders) = measure(bytes)?;
     let (badge, tree) = tools.inspect()?;
-    launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, ACTIVITY)?;
+    launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, Some(ACTIVITY))?;
+    crate::verify::debuggable(&badge, false)?;
     if let Some(line) = badge
         .lines()
         .find(|line| line.starts_with("uses-permission"))
@@ -407,9 +388,8 @@ pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes>
     // the picture itself, and a turned phone's picture stops (LLP 1183.014 N7, LLP 1187.001
     // B3, V5). The pinned aapt2 indents the application's children ten spaces.
     let activity = "          E: activity ";
-    if attribute(&tree, activity, "screenOrientation(0x0101001e)") != Some(vec!["5"]) {
-        return Err("the game's Activity must ask android:screenOrientation=\"nosensor\", the display's natural orientation, which the executor presents at; rebuild the manifest".into());
-    }
+    reject_if!(attribute(&tree, activity, "screenOrientation(0x0101001e)") != Some(vec!["5"]) =>
+        "the game's Activity must ask android:screenOrientation=\"nosensor\", the display's natural orientation, which the executor presents at; rebuild the manifest");
     let (exports, dynamic) = tools.links(library)?;
     surface_links(&exports, &dynamic)?;
     tools.bundles([(SHADERS[0], shaders[0]), (SHADERS[1], shaders[1])])?;
@@ -433,22 +413,20 @@ fn measure(bytes: &[u8]) -> Result<Measured<'_>> {
     let mut entries = std::collections::HashMap::with_capacity(dir.count);
     for entry in dir.entries(bytes, Some((block, invalid)), invalid) {
         let entry = entry?;
-        if entries.insert(entry.name, entry.data).is_some() {
-            bail!("duplicate game APK entry {}", entry.name);
-        }
+        reject_if!(entries.insert(entry.name, entry.data).is_some() =>
+            "duplicate game APK entry {}", entry.name);
         let len = entry.data.len() as u64;
-        if entry.method != 0 && (entry.name == LIBRARY || SHADERS.contains(&entry.name)) {
-            bail!("{} must be stored; pack it with zip -0", entry.name);
-        }
+        let shader = SHADERS.iter().position(|asset| *asset == entry.name);
+        reject_if!(entry.method != 0 && (entry.name == LIBRARY || shader.is_some()) =>
+            "{} must be stored; pack it with zip -0", entry.name);
         match entry.name {
             LIBRARY => {
                 elf(entry.data).map_err(|why| format!("{LIBRARY}: {why}"))?;
                 sizes.library = len;
             }
-            name if SHADERS.contains(&name) => {
+            name if let Some(index) = shader => {
                 shader_bundle(name, entry.data)?;
-                let at = SHADERS.iter().position(|asset| *asset == name).unwrap();
-                sizes.shaders[at] = len;
+                sizes.shaders[index] = len;
             }
             "classes.dex" => {
                 defines(entry.data, ACTIVITY)?;
@@ -477,14 +455,12 @@ fn measure(bytes: &[u8]) -> Result<Measured<'_>> {
     Ok((sizes, library, shaders))
 }
 
-/// A game's bundle is its shader key table (`EXGSKEY1`, its rows), then the Vulkan manifest
-/// (`EXVKMNF1`, the shader ABI, a count of entries and the entries) the executor registers.
-/// The entries' seals are the host's to decode (`verify_bundles`).
+/// Check framing before the baker verifies the keys and sealed entries.
 pub(crate) fn shader_bundle(name: &str, bytes: &[u8]) -> Result<()> {
     fn wide(at: &mut &[u8]) -> Option<usize> {
         usize::try_from(u64::from_le_bytes(at.split_off(..8)?.try_into().ok()?)).ok()
     }
-    fn framed(mut at: &[u8]) -> Option<()> {
+    fn framed(mut at: &[u8], magic: &[u8]) -> Option<()> {
         at = at.strip_prefix(b"EXGSKEY1")?;
         let rows = take_word(&mut at)? as usize;
         for _ in 0..rows {
@@ -493,14 +469,19 @@ pub(crate) fn shader_bundle(name: &str, bytes: &[u8]) -> Result<()> {
             let words = take_word(&mut at)? as usize;
             at.split_off(..words.checked_mul(4)?.checked_add(40)?)?;
         }
-        at = at.strip_prefix(b"EXVKMNF1")?;
+        at = at.strip_prefix(magic)?;
         let abi = wide(&mut at)?;
         at.split_off(..abi)?;
         let entries = wide(&mut at)?;
         (rows > 0 && abi > 0 && entries > 0 && !at.is_empty()).then_some(())
     }
-    framed(bytes).ok_or_else(|| format!(
-        "{name} is not a baked Vulkan bundle (a shader key table, then a Vulkan manifest); rebake it"
+    let (target, magic) = if name.ends_with(".gles.shaders") {
+        ("OpenGL ES", b"EXPLMNF1")
+    } else {
+        ("Vulkan", b"EXVKMNF1")
+    };
+    framed(bytes, magic).ok_or_else(|| format!(
+        "{name} is not a baked {target} bundle (a shader key table, then a {target} manifest); rebake it"
     ))
 }
 
@@ -523,16 +504,11 @@ pub(crate) fn asset_bundle(name: &str, bytes: &[u8]) -> Result<()> {
 /// MUTF-8/ULEB128 string lengths, malformed class descriptors, or duplicate class definitions
 /// (`P13`).
 pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Result<()> {
-    if dex.len() < 0x70 || &dex[..4] != b"dex\n" || dex[7] != 0 {
-        return Err("malformed DEX: invalid magic or header shorter than 112 bytes".into());
-    }
+    reject_if!(dex.len() < 0x70 || &dex[..4] != b"dex\n" || dex[7] != 0 =>
+        "malformed DEX: invalid magic or header shorter than 112 bytes");
     let version = &dex[4..7];
-    if !matches!(version, b"035" | b"037" | b"038" | b"039" | b"040" | b"041") {
-        bail!(
-            "malformed DEX: unsupported version {:?}",
-            String::from_utf8_lossy(version)
-        );
-    }
+    reject_if!(!matches!(version, b"035" | b"037" | b"038" | b"039" | b"040" | b"041") =>
+        "malformed DEX: unsupported version {:?}", String::from_utf8_lossy(version));
     let word = |at: usize| -> Result<usize> {
         let end = at.checked_add(4).ok_or("malformed DEX: offset overflow")?;
         let bytes = dex.get(at..end).ok_or("malformed DEX: truncated word")?;
@@ -541,84 +517,59 @@ pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Resu
     };
     let header_size = word(0x24)?;
     let expected_header = if version == b"041" { 0x78 } else { 0x70 };
-    if header_size != expected_header {
-        bail!("malformed DEX: header_size {header_size:#x} != expected {expected_header:#x}");
-    }
+    reject_if!(header_size != expected_header =>
+        "malformed DEX: header_size {header_size:#x} != expected {expected_header:#x}");
     let file_size = word(0x20)?;
-    if file_size < header_size || file_size != dex.len() {
-        bail!(
-            "malformed DEX: header file_size {file_size} != actual {} (min {header_size})",
-            dex.len()
-        );
-    }
+    reject_if!(file_size < header_size || file_size != dex.len() =>
+        "malformed DEX: header file_size {file_size} != actual {} (min {header_size})", dex.len());
     if version == b"041" {
         let container_size = word(0x70)?;
         let header_offset = word(0x74)?;
-        if container_size != file_size || header_offset != 0 {
-            bail!(
-                "malformed DEX: unsupported DEX 041 container (container_size={container_size}, header_offset={header_offset}, file_size={file_size})"
-            );
-        }
+        reject_if!(container_size != file_size || header_offset != 0 =>
+            "malformed DEX: unsupported DEX 041 container (container_size={container_size}, header_offset={header_offset}, file_size={file_size})");
     }
     let endian_tag = word(0x28)?;
-    if endian_tag != 0x1234_5678 {
-        bail!("malformed DEX: unsupported endian_tag {endian_tag:#x}");
-    }
-    let check_table =
-        |size_at: usize, off_at: usize, width: usize, name: &str| -> Result<(usize, usize)> {
-            let count = word(size_at)?;
-            let off = word(off_at)?;
-            if count == 0 {
-                return Ok((0, off));
-            }
-            let span = count
-                .checked_mul(width)
-                .ok_or_else(|| format!("malformed DEX: {name} table size overflow"))?;
-            let end = off
-                .checked_add(span)
-                .ok_or_else(|| format!("malformed DEX: {name} table end overflow"))?;
-            if off < header_size || end > dex.len() {
-                bail!(
-                    "malformed DEX: {name} table ({off}..{end}) exceeds DEX size {}",
-                    dex.len()
-                );
-            }
-            Ok((count, off))
-        };
-    let (str_count, str_off) = check_table(0x38, 0x3c, 4, "string_ids")?;
-    let (type_count, type_off) = check_table(0x40, 0x44, 4, "type_ids")?;
-    let (def_count, def_off) = check_table(0x60, 0x64, 32, "class_defs")?;
+    reject_if!(endian_tag != 0x1234_5678 =>
+        "malformed DEX: unsupported endian_tag {endian_tag:#x}");
+    let check_table = |size_at: usize, width: usize, name: &str| -> Result<(usize, usize)> {
+        let count = word(size_at)?;
+        let off = word(size_at + 4)?;
+        if count == 0 {
+            return Ok((0, off));
+        }
+        let span = count
+            .checked_mul(width)
+            .ok_or_else(|| format!("malformed DEX: {name} table size overflow"))?;
+        let end = off
+            .checked_add(span)
+            .ok_or_else(|| format!("malformed DEX: {name} table end overflow"))?;
+        reject_if!(off < header_size || end > dex.len() =>
+            "malformed DEX: {name} table ({off}..{end}) exceeds DEX size {}", dex.len());
+        Ok((count, off))
+    };
+    let (str_count, str_off) = check_table(0x38, 4, "string_ids")?;
+    let (type_count, type_off) = check_table(0x40, 4, "type_ids")?;
+    let (def_count, def_off) = check_table(0x60, 32, "class_defs")?;
 
     fn decode_3(raw: &mut &[u8]) -> Result<u32> {
         let [a @ 0xe0..=0xef, b @ 0x80..=0xbf, c @ 0x80..=0xbf, rest @ ..] = *raw else {
             return Err("malformed DEX: invalid 3-byte MUTF-8 sequence".into());
         };
-        if *a == 0xe0 && *b < 0xa0 {
-            return Err("malformed DEX: overlong 3-byte MUTF-8 sequence".into());
-        }
+        reject_if!(*a == 0xe0 && *b < 0xa0 => "malformed DEX: overlong 3-byte MUTF-8 sequence");
         *raw = rest;
         Ok((u32::from(a & 15) << 12) | (u32::from(b & 63) << 6) | u32::from(c & 63))
     }
 
     for def in 0..def_count {
         let class_idx = word(def_off + def * 32)?;
-        if class_idx >= type_count {
-            bail!(
-                "malformed DEX: class_def[{def}] class_idx {class_idx} >= type_ids_size {type_count}"
-            );
-        }
+        reject_if!(class_idx >= type_count =>
+            "malformed DEX: class_def[{def}] class_idx {class_idx} >= type_ids_size {type_count}");
         let desc_idx = word(type_off + class_idx * 4)?;
-        if desc_idx >= str_count {
-            bail!(
-                "malformed DEX: type_id[{class_idx}] descriptor_idx {desc_idx} >= string_ids_size {str_count}"
-            );
-        }
+        reject_if!(desc_idx >= str_count =>
+            "malformed DEX: type_id[{class_idx}] descriptor_idx {desc_idx} >= string_ids_size {str_count}");
         let mut at = word(str_off + desc_idx * 4)?;
-        if at < header_size || at >= dex.len() {
-            return Err(format!(
-                "malformed DEX: string_data_off {at:#x} out of data bounds"
-            ));
-        }
+        reject_if!(at < header_size || at >= dex.len() =>
+            "malformed DEX: string_data_off {at:#x} out of data bounds");
         let mut utf16_len = 0usize;
         let mut shift = 0u32;
         loop {
@@ -626,22 +577,16 @@ pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Resu
                 .get(at)
                 .ok_or("malformed DEX: string_data_off out of bounds")?;
             at += 1;
-            if shift == 28 && (byte & 0xF0) != 0 {
-                return Err("malformed DEX: ULEB128 string length overflow".into());
-            }
+            reject_if!(shift == 28 && (byte & 0xF0) != 0 =>
+                "malformed DEX: ULEB128 string length overflow");
             utf16_len |= usize::from(byte & 0x7F) << shift;
             if byte & 0x80 == 0 {
-                if shift > 0 && byte == 0 {
-                    return Err(
-                        "malformed DEX: non-canonical overlong ULEB128 string length".into(),
-                    );
-                }
+                reject_if!(shift > 0 && byte == 0 =>
+                    "malformed DEX: non-canonical overlong ULEB128 string length");
                 break;
             }
             shift += 7;
-            if shift >= 35 {
-                return Err("malformed DEX: unterminated ULEB128 string length".into());
-            }
+            reject_if!(shift >= 35 => "malformed DEX: unterminated ULEB128 string length");
         }
         let rest = dex
             .get(at..)
@@ -663,18 +608,16 @@ pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Resu
                     let [_, second @ 0x80..=0xbf, rest @ ..] = raw else {
                         return Err("malformed DEX: invalid 2-byte MUTF-8 sequence".into());
                     };
-                    if lead < 0xc2 && !(lead == 0xc0 && *second == 0x80) {
-                        return Err("malformed DEX: overlong 2-byte MUTF-8 sequence".into());
-                    }
+                    reject_if!(lead < 0xc2 && !(lead == 0xc0 && *second == 0x80) =>
+                        "malformed DEX: overlong 2-byte MUTF-8 sequence");
                     raw = rest;
                     (u32::from(lead & 31) << 6) | u32::from(second & 63)
                 }
                 0xe0..=0xef => match decode_3(&mut raw)? {
                     hi @ 0xd800..=0xdbff => {
                         let lo = decode_3(&mut raw)?;
-                        if !(0xdc00..=0xdfff).contains(&lo) {
-                            return Err("malformed DEX: unpaired high surrogate in MUTF-8".into());
-                        }
+                        reject_if!(!(0xdc00..=0xdfff).contains(&lo) =>
+                            "malformed DEX: unpaired high surrogate in MUTF-8");
                         0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00)
                     }
                     0xdc00..=0xdfff => {
@@ -692,9 +635,8 @@ pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Resu
             units += ch.len_utf16();
             desc.push(ch);
         }
-        if units != utf16_len {
-            bail!("malformed DEX: string_data utf16_size {utf16_len} != decoded {units}");
-        }
+        reject_if!(units != utf16_len =>
+            "malformed DEX: string_data utf16_size {utf16_len} != decoded {units}");
         let inner = desc
             .strip_prefix('L')
             .and_then(|s| s.strip_suffix(';'))
@@ -709,11 +651,8 @@ pub(crate) fn collect_dex_classes(dex: &[u8], out: &mut HashSet<String>) -> Resu
             })
             .ok_or("malformed DEX: invalid class descriptor")?;
         let class_name = inner.replace('/', ".");
-        if !out.insert(class_name) {
-            return Err(
-                "hybrid APK contains duplicate DEX class definitions; rebuild the APK".into(),
-            );
-        }
+        reject_if!(!out.insert(class_name) =>
+            "hybrid APK contains duplicate DEX class definitions; rebuild the APK");
     }
     Ok(())
 }

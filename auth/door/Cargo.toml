@@ -1,5 +1,7 @@
 [package]
 name = "exact-auth-door"
+# Add new suites to tests/all.rs. Keep suites with short time limits separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,16 +12,27 @@ description = "The account link: sign-in, the account sources and one account's 
 # The crate has no doc tests; its checks are its unit and integration tests.
 doctest = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_native_measure)', 'cfg(exact_tier2_text)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
+
+[features]
+account-modules = ["exact-engine-origin/app-modules"]
+account-actor = ["exact-engine-origin/app-modules"]
+stream-retirement = ["exact-engine-origin/event-streams"]
+
 [dependencies]
 exact-auth-oauth = { path = "../oauth" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-collection-api = { path = "../../store/collection-api" }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-home = { path = "../../engine/origin-home" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-plan = { path = "../../plan" }
+exact-plan-observe = { path = "../../plan/observe" }
 exact-secrets = { path = "../../secrets" }
 exact-store-api = { path = "../../store/api" }
 exact-store-file-host = { path = "../../store/file-host" }
@@ -35,4 +48,25 @@ exact-auth-test-idp = { path = "../test-idp" }
 exact-data-seam = { path = "../../data/seam" }
 serde_json = "1"
 tempfile = "3"
+toml = "1"
 ureq = { version = "=3.5.2", default-features = false }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "refresh"
+path = "tests/refresh.rs"
+
+[[test]]
+name = "seeds"
+path = "tests/seeds.rs"
+
+[[test]]
+name = "sessions"
+path = "tests/sessions.rs"
+
+[[test]]
+name = "steps"
+path = "tests/steps.rs"

@@ -15,14 +15,30 @@ macro_rules! is_seeded {
     }};
 }
 mod archive;
+mod atlas;
+mod clear;
 mod compute;
+mod direct;
 mod feedback;
 mod ffi;
+pub use ffi::{LayerMemory, raise_frame_thread};
 mod frame_executor;
 pub use frame_executor::{MetalFrameBinding, MetalFrameExecutor};
 mod host;
 pub use host::HostLayer;
 mod indirect;
+pub use indirect::CountedDrawPath;
+mod pipeline_cache;
+mod planner;
+mod prepared;
+mod shared;
+pub use shared::{SharedFrame, SharedTarget};
+mod submission;
+pub use submission::MetalSubmission;
+mod mesh;
+mod tile;
+pub use mesh::{MeshBuffer, MeshProgram};
+pub use tile::{TileBuffer, TileProgram, TileSource};
 #[cfg(debug_assertions)]
 mod memory;
 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -35,6 +51,7 @@ mod pacing_tests;
 #[cfg(all(test, any(target_os = "macos", target_env = "sim")))]
 #[path = "../tests/support/poll_fault.rs"]
 mod poll_fault;
+mod rate;
 mod render;
 mod resources;
 mod surface;
@@ -74,7 +91,12 @@ pub use window::{Session, ShownAs, UNSEEN_CAUSES, WINDOW_FORMAT, WindowLayer};
 type Obj<T> = Retained<ProtocolObject<T>>;
 type Encoder = ProtocolObject<dyn MTLRenderCommandEncoder>;
 /// Each registered entry with one library for each of its stages, in the stages' order.
-type Libraries = BTreeMap<(ShaderKey, [u8; 32]), (BakedMetalVariant, Vec<Obj<dyn MTLLibrary>>)>;
+struct StageLibraries {
+    compute: BTreeMap<usize, compute::Pipeline>,
+    raw: Vec<Obj<dyn MTLLibrary>>,
+    constants: PipelineConstants,
+}
+type Libraries = BTreeMap<(ShaderKey, [u8; 32]), (BakedMetalVariant, StageLibraries)>;
 const SOURCE_SHADER_REFUSAL: &str =
     "WGSL shader refused on native executor; fix: run exact-gpu-bake";
 
@@ -101,6 +123,8 @@ counters!(
     command_buffers_committed,
     encoders_opened,
     draws,
+    tile_dispatches,
+    sparse_discard_tiles,
     bind_group_lookups,
     pipeline_sets,
     resource_binds,
@@ -130,7 +154,7 @@ type CheckedFrame = (
     FrameScan,
 );
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct FrameScan {
     has_create: bool,
     has_gpu_work: bool,
@@ -154,7 +178,10 @@ impl FrameScan {
     }
 }
 
+const IN_FLIGHT_LIMIT: usize = 3;
+
 struct InFlight {
+    atlas: bool,
     serial: u64,
     submission: SubmissionId,
     cmd: Obj<dyn MTLCommandBuffer>,
@@ -164,14 +191,24 @@ pub struct MetalDevice {
     raw: Obj<dyn MTLDevice>,
     adapter: AdapterIdentity,
     queue: Obj<dyn MTLCommandQueue>,
+    async_compute: Option<planner::Selection>,
+    rate_maps: BTreeMap<u32, rate::RateMap>,
+    tile_programs: BTreeMap<Option<ShaderKey>, &'static [TileProgram]>,
+    mesh_programs: mesh::Programs,
+    completion: Option<fn(SubmissionId, u64)>,
+    auxiliary_queue: Option<Obj<dyn MTLCommandQueue>>,
     event: Obj<dyn MTLSharedEvent>,
     zeros: Obj<dyn MTLBuffer>,
     /// What a pipeline without depth sets: compare always, no writes. An
     /// encoder takes no nil state (Metal's API validation refuses it).
     no_depth: Obj<dyn MTLDepthStencilState>,
+    replay_state: ReplayState,
     table: ResourceTable,
     resources: Map,
+    /// Memory for textures that a frame is yet to create, by their handles.
+    layer_memory: BTreeMap<u32, LayerMemory>,
     shaders: Libraries,
+    pipeline_cache: pipeline_cache::PipelineCache,
     archive: Option<archive::Archive>,
     /// What converts a presented RGBA8 picture into a BGRA8 window layer, made
     /// when a window is attached.
@@ -179,6 +216,8 @@ pub struct MetalDevice {
     scaler: Option<Retained<objc2_metal_performance_shaders::MPSImageBilinearScale>>,
     /// The submission being encoded, which a presented handler records.
     submitting: SubmissionId,
+    measure_elapsed: bool,
+    measurements: VecDeque<MetalSubmission>,
     feedback: feedback::Feedback,
     serial: u64,
     flight: VecDeque<InFlight>,
@@ -280,24 +319,35 @@ impl MetalDevice {
             let adapter = identity(&raw);
             let table = ResourceTable::new(1, requested).with_adapter(adapter.clone());
             Ok(Self {
+                auxiliary_queue: None,
+                async_compute: None,
+                rate_maps: BTreeMap::new(),
+                tile_programs: BTreeMap::new(),
+                mesh_programs: mesh::Programs::default(),
+                completion: None,
                 raw,
                 adapter,
                 queue,
                 event,
                 zeros,
                 no_depth,
+                replay_state: ReplayState::default(),
                 table,
                 max_buffer,
                 max_dimension,
                 max_threads_per_threadgroup,
                 max_total_threads,
                 resources: Map::default(),
+                layer_memory: BTreeMap::new(),
                 shaders: Libraries::new(),
+                pipeline_cache: Default::default(),
                 archive: None,
                 layers: BTreeMap::new(),
                 conversion: None,
                 scaler: None,
                 submitting: SubmissionId(0),
+                measure_elapsed: false,
+                measurements: VecDeque::new(),
                 feedback: Default::default(),
                 serial: 0,
                 flight: VecDeque::new(),
@@ -343,10 +393,39 @@ impl MetalDevice {
             .map(|(_, (variant, _))| &variant.reflection)
     }
     pub fn register_shaders(&mut self, variants: Vec<BakedMetalVariant>) -> Result<(), String> {
+        self.install(variants, PipelineConstants::default())
+    }
+
+    /// Register another pipeline configuration of a validated native bake.
+    /// Use constants.key(original_key) in the frame.
+    pub fn register_specialized(
+        &mut self,
+        variants: Vec<BakedMetalVariant>,
+        constants: PipelineConstants,
+    ) -> Result<(), String> {
+        let variants = variants
+            .into_iter()
+            .map(|v| v.specialized(&constants))
+            .collect::<Result<_, _>>()?;
+        self.install(variants, constants)
+    }
+
+    fn install(
+        &mut self,
+        variants: Vec<BakedMetalVariant>,
+        constants: PipelineConstants,
+    ) -> Result<(), String> {
         let registered = ffi::native("register shaders", || -> Result<_, String> {
             let mut reflections = BTreeMap::new();
             for v in &variants {
                 v.verify(target(), BUFFER_LIMIT, TEXTURE_LIMIT, SAMPLER_LIMIT)?;
+                if v.requires_compute_subgroups
+                    && !self
+                        .capabilities()
+                        .contains(Capabilities::COMPUTE_SUBGROUPS)
+                {
+                    return Err("Metal shader requires ComputeSubgroups; request it or select a portable shader".into());
+                }
                 if v.stages.iter().any(|s| s.sizes_buffer_fields.len() > 1024) {
                     return Err("Metal stage sizes exceed inline bytes limit".into());
                 }
@@ -370,10 +449,20 @@ impl MetalDevice {
                             .map_err(|e| ffi::error_text(Some(&e)))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                registered.push((v, libraries));
+                registered.push((
+                    v,
+                    StageLibraries {
+                        raw: libraries,
+                        compute: BTreeMap::new(),
+                        constants: constants.clone(),
+                    },
+                ));
             }
             Ok(registered)
         })??;
+        if !registered.is_empty() {
+            self.replay_state.invalidate();
+        }
         for (v, l) in registered {
             let seal = v.manifest_sha256;
             let previous = self
@@ -391,6 +480,12 @@ impl MetalDevice {
     /// Unanswered presentations displaced by the pending receipt limit.
     pub fn presentation_evictions(&self) -> u64 {
         self.feedback.evicted()
+    }
+    /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
+    /// one level and one sample, and the format `Bgra8Unorm`, or `Rgba8Unorm` for
+    /// [`LayerMemory::written`].
+    pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
+        self.layer_memory.insert(texture.index, memory.clone());
     }
     pub fn attach_surface(&mut self, surface: SurfaceId) {
         self.table.attach(surface);
@@ -410,7 +505,44 @@ impl MetalDevice {
         }
         self.table.detach(surface);
     }
-    /// The two identity words preserve Metal's complete 64-bit registry ID.
+    /// Whether four or eight sampled array views can share a native argument buffer.
+    pub fn supports_texture_heap(&self) -> bool {
+        self.raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2
+    }
+
+    /// Nominate compute entries for overlap. The planner checks all pipelines
+    /// in a pass and joins before the first conflicting use. None selects one queue.
+    pub fn set_async_compute(&mut self, select: Option<fn(&str) -> bool>) {
+        self.select_compute(select.map(planner::Selection::Entries));
+    }
+
+    /// Nominate pass IDs for overlap, replacing the previous selection.
+    /// The planner still checks physical dependencies. An empty slice disables overlap.
+    pub fn set_async_compute_passes(&mut self, passes: &[u32]) {
+        self.select_compute(
+            (!passes.is_empty())
+                .then(|| planner::Selection::Passes(passes.iter().copied().collect())),
+        );
+    }
+
+    fn select_compute(&mut self, selection: Option<planner::Selection>) {
+        self.auxiliary_queue = selection.as_ref().and_then(|_| self.raw.newCommandQueue());
+        self.async_compute = selection;
+    }
+
+    /// Wait for final timestamps at retirement and report each duration in nanoseconds.
+    /// Use only for offline measurements.
+    pub fn set_completion_observer(&mut self, observer: fn(SubmissionId, u64)) {
+        self.completion = Some(observer);
+    }
+
+    /// Stop reporting durations, including for submissions still in flight.
+    /// Independent collection via [Self::measure_gpu_elapsed] stays enabled if requested.
+    pub fn clear_completion_observer(&mut self) {
+        self.completion = None;
+    }
+
+    /// The two identity words preserve Metal’s complete 64-bit registry ID.
     pub fn adapter_identity(&self) -> AdapterIdentity {
         self.adapter.clone()
     }
@@ -485,10 +617,15 @@ impl MetalDevice {
     pub fn commands_in_flight(&self) -> usize {
         self.flight.len()
     }
+    /// Monotonic serial of the last command buffer committed on this device, and the highest
+    /// serial the GPU has signaled complete.
+    pub fn completion_serial(&self) -> (u64, u64) {
+        (self.serial, self.event.signaledValue())
+    }
     /// The absolute host time by which pending work is polled: one cadence
     /// after the first reading while work is pending, and unmoved until the
     /// device is polled. Only an executor reads it.
-    pub(crate) fn poll_deadline(&self) -> Option<u64> {
+    pub(crate) fn poll_deadline(&self, cadence_ns: u64) -> Option<u64> {
         if !self.has_pending_work() {
             self.next_poll.set(None);
             return None;
@@ -496,7 +633,7 @@ impl MetalDevice {
         let due = self
             .next_poll
             .get()
-            .unwrap_or_else(|| ffi::host_time_ns().saturating_add(frame_executor::POLL_CADENCE_NS));
+            .unwrap_or_else(|| ffi::host_time_ns().saturating_add(cadence_ns));
         self.next_poll.set(Some(due));
         Some(due)
     }
@@ -504,6 +641,7 @@ impl MetalDevice {
         self.feedback.has_pending_submission(id)
     }
     pub(crate) fn set_initial_generation(&mut self, generation: u32) {
+        self.replay_state.invalidate();
         self.table.reset(generation);
     }
     /// Bypasses the indexed-indirect bounds clamp compute pass (W1 seeded test hook).
@@ -525,6 +663,10 @@ impl MetalDevice {
             body,
         });
     }
+    /// Lets go of the upload memory kept for the next submission, which then takes new.
+    pub fn trim(&mut self) {
+        self.belt = Default::default();
+    }
     pub fn lose_device(&mut self) {
         if self.lost {
             return;
@@ -537,6 +679,7 @@ impl MetalDevice {
             self.table.detach(surface);
         }
         self.resources.clear();
+        self.pipeline_cache = Default::default();
         self.discarded.clear();
         self.discarded_scratch.clear();
         self.retired.clear();
@@ -571,7 +714,16 @@ impl MetalDevice {
                 self.thread.clone(),
                 self.thread.host.then(|| self.raw.clone()),
             )?;
-            next.register_shaders(self.shaders.values().map(|(v, _)| v.clone()).collect())?;
+            next.select_compute(self.async_compute.clone());
+            next.restore_rate_maps(self)?;
+            next.restore_tile_programs(self)?;
+            #[cfg(target_os = "macos")]
+            next.restore_mesh_programs(self)?;
+            next.completion = self.completion;
+            next.measure_elapsed = self.measure_elapsed;
+            for (v, libraries) in self.shaders.values() {
+                next.install(vec![v.clone()], libraries.constants.clone())?;
+            }
             self.table.reset(generation);
             let identity = next.adapter_identity();
             next.table = std::mem::replace(&mut self.table, next.table).with_adapter(identity);
@@ -579,6 +731,42 @@ impl MetalDevice {
             *self = next;
             Ok(())
         })?
+    }
+    fn submit_checked(
+        &mut self,
+        id: SubmissionId,
+        frame: &Frame,
+        checked: Result<CheckedFrame, Refusal>,
+    ) {
+        #[cfg(debug_assertions)]
+        let before = self.count;
+        #[cfg(debug_assertions)]
+        {
+            self.frame_record = MetalFrameRecord::default();
+        }
+        let cleanup = ffi::Cleanup::default();
+        let mut inspection = None;
+        let outcome = checked.and_then(|changes| {
+            ffi::native("submit", || {
+                self.run(id, frame, changes, &cleanup, &mut inspection)
+            })
+            .map_err(|reason| Refusal {
+                command_index: 0,
+                reason,
+            })?
+        });
+        if let (Some(inspected), Err(refusal)) = (inspection, &outcome) {
+            self.fault(inspected, refusal.reason.clone());
+        }
+        self.submit_outcome(id, cleanup.into_inner(), outcome);
+        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+        if self.seed == tests::Seed::EagerPollDeadline && self.has_pending_work() {
+            let _ = self.poll_deadline(frame_executor::MIN_POLL_NS);
+        }
+        #[cfg(debug_assertions)]
+        {
+            self.frame_record.calls = self.count.since(before);
+        }
     }
     fn check(&self, frame: &Frame) -> Result<CheckedFrame, Refusal> {
         let scan = match self.preflight(frame) {
@@ -629,6 +817,8 @@ impl MetalDevice {
             }
             .map(|(variant, _)| variant)
         })
+        .with_mesh_programs(&self.mesh_programs)
+        .with_rate_maps(&self.rate_maps)
         .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads)
     }
     fn preflight(&self, frame: &Frame) -> Result<FrameScan, Refusal> {
@@ -662,8 +852,22 @@ impl MetalDevice {
                     }
                     scan.has_create = true;
                 }
+                Command::CreateBindGroupLayout(_, entries)
+                | Command::CreateDynamicBindGroupLayout(_, entries, _)
+                    if entries.iter().any(|b| b.kind.is_image_atomic()) =>
+                {
+                    return Err(refuse(i, "image atomics require Vulkan"));
+                }
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
-                    if d.size.width.max(d.size.height) > self.max_dimension || d.layers > 2048 {
+                    if d.format.is_atomic_image() {
+                        return Err(refuse(i, "R64Uint requires Vulkan"));
+                    }
+                    let limit = if d.shape() == TextureShape::Volume {
+                        2048
+                    } else {
+                        self.max_dimension
+                    };
+                    if d.size.width.max(d.size.height) > limit || d.layers > 2048 {
                         return Err(refuse(
                             i,
                             "Metal texture limit exceeded; fix: reduce dimensions or layers",
@@ -680,12 +884,25 @@ impl MetalDevice {
                 Command::CreateTextureView(..)
                 | Command::CreateTextureViewMip { .. }
                 | Command::CreateComputePipeline(..)
+                | Command::CreateDynamicBindGroupLayout(..)
                 | Command::CreateSampler(..)
                 | Command::CreateAnisotropicSampler(..)
                 | Command::CreateBakedShaderModule(..) => {
                     scan.has_create = true;
                 }
                 Command::CreateBindGroup(_, _, entries) => {
+                    if entries.iter().any(|e| {
+                        matches!(
+                            e.resource,
+                            BindingResource::TextureHeap(_) | BindingResource::TextureHeap8(_)
+                        )
+                    }) && !self.supports_texture_heap()
+                    {
+                        return Err(refuse(
+                            i,
+                            "texture heaps require Metal Tier 2 argument buffers",
+                        ));
+                    }
                     if entries.iter().any(|entry| {
                         matches!(entry.resource, BindingResource::Buffer(_, offset, _) if offset % 256 != 0)
                     }) {
@@ -750,6 +967,8 @@ impl MetalDevice {
                 Command::WriteTexture(..)
                 | Command::WriteTextureMip(..)
                 | Command::ReadTexture { .. }
+                | Command::CopyBlocks { .. }
+                | Command::CopyBlockRegion { .. }
                 | Command::CopyTexture { .. } => {
                     scan.has_gpu_work = true;
                 }
@@ -799,6 +1018,7 @@ impl MetalDevice {
         let StagedResources {
             objects: staged,
             archive: descriptors,
+            pipelines,
         } = if scan.has_create {
             self.stage(frame, minimums, compute_minimums)?
         } else {
@@ -811,7 +1031,7 @@ impl MetalDevice {
                 command_index: 0,
                 reason,
             };
-            if self.flight.len() >= 3 {
+            if self.flight.len() >= IN_FLIGHT_LIMIT {
                 let oldest = &self.flight[0];
                 *inspection = Some(oldest.submission);
                 let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -833,7 +1053,7 @@ impl MetalDevice {
                         .event
                         .waitUntilSignaledValue_timeoutMS(oldest.serial, 20)
                 {
-                    if oldest.cmd.status() == MTLCommandBufferStatus::Error {
+                    if oldest.failed().is_some() {
                         break;
                     }
                     if std::time::Instant::now() >= limit {
@@ -846,11 +1066,21 @@ impl MetalDevice {
                     }
                 }
             }
+            // The completion event can precede the final command-buffer
+            // timestamps. Do not refuse a fourth measured frame in that gap.
+            if (self.measure_elapsed || self.completion.is_some())
+                && self.flight.len() >= IN_FLIGHT_LIMIT
+                && let Some(oldest) = self.flight.front()
+                && self.event.signaledValue() >= oldest.serial
+                && oldest.failed().is_none()
+            {
+                oldest.wait_for_timestamps();
+            }
             self.reap(inspection).map_err(fail)?;
             if self.lost {
                 return Err(fail("device lost; fix: recover and rebuild".into()));
             }
-            if self.flight.len() >= 3 {
+            if self.flight.len() >= IN_FLIGHT_LIMIT {
                 return Err(fail(
                     "completion held at in-flight limit; fix: advance completion".into(),
                 ));
@@ -864,6 +1094,11 @@ impl MetalDevice {
                 .commandBuffer()
                 .ok_or_else(|| fail("Metal command buffer allocation failed".into()))?;
             self.count.command_buffers_created(1);
+            // Automatic hazard tracking does not cover sparse mapping changes. A frame
+            // between this one and the change does not hold this one back either.
+            if let Some(update) = self.flight.iter().rev().find(|f| f.atlas) {
+                cmd.encodeWaitForEvent_value(ProtocolObject::from_ref(&*self.event), update.serial);
+            }
             let mut transfers = self.transfers_pool.pop().unwrap_or_default();
             let pass_total = scan.pass_count + scan.extra_passes.len();
             if pass_total > 0
@@ -881,6 +1116,11 @@ impl MetalDevice {
                 .map_err(fail)?;
             cmd.encodeSignalEvent_value(ProtocolObject::from_ref(&*self.event), serial);
             self.count.events_signaled(1);
+            // No auxiliary submission can escape a failed frame encode.
+            if let Some(auxiliary) = &transfers.auxiliary {
+                auxiliary.commit();
+                self.count.command_buffers_committed(1);
+            }
             cmd.commit();
             ticket = transfers.ticket.take();
             self.count.command_buffers_committed(1);
@@ -901,6 +1141,7 @@ impl MetalDevice {
             self.serial = serial;
             self.belt.submitted(&mut transfers);
             self.flight.push_back(InFlight {
+                atlas: false,
                 serial,
                 submission: id,
                 cmd,
@@ -920,6 +1161,7 @@ impl MetalDevice {
             archive.extend(descriptors);
         }
         if scan.has_pipeline {
+            self.pipeline_cache.commit(pipelines);
             for c in &frame.commands {
                 if let Command::CreateRenderPipeline(h, _) = c {
                     self.reply(id, ReplyBody::PipelineReady(*h));
@@ -936,6 +1178,7 @@ impl MetalDevice {
             }
         }
         if scan.has_destroy {
+            self.replay_state.invalidate();
             for c in &frame.commands {
                 if let Command::Destroy(k, h) = c
                     && let Some(obj) = self.resources.remove(&(*k as u32, h.index))
@@ -1014,14 +1257,15 @@ impl MetalDevice {
             );
             #[cfg(not(debug_assertions))]
             let (forced_background, forced) = (false, false);
-            if forced_background || forced || f.cmd.status() == MTLCommandBufferStatus::Error {
+            let failed = f.failed();
+            if forced_background || forced || failed.is_some() {
                 // A seeded background refusal is the error Metal gives, read by the same classifier.
                 let failure = ffi::native("describe command buffer failure", || {
                     #[cfg(debug_assertions)]
                     if forced_background {
                         return ffi::command_buffer_error(Some(&ffi::background_refusal()));
                     }
-                    ffi::command_buffer_error(f.cmd.error().as_deref())
+                    ffi::command_buffer_error(failed.unwrap_or(&f.cmd).error().as_deref())
                 });
                 match failure {
                     Ok(ffi::CommandBufferFailure::BackgroundNotPermitted(detail)) => {
@@ -1040,6 +1284,10 @@ impl MetalDevice {
                 break;
             }
             if f.serial > completed {
+                break;
+            }
+            let measuring = self.measure_elapsed || self.completion.is_some();
+            if measuring && !f.complete() {
                 break;
             }
             let base = self.replies.len();
@@ -1062,6 +1310,9 @@ impl MetalDevice {
                 snap.finish();
             }
             let mut flight = self.flight.pop_front().unwrap();
+            if measuring && !flight.atlas {
+                self.record(&flight);
+            }
             if let (Some(ts), Some(sub)) =
                 (&mut self.timestamps, flight.transfers.timestamps.take())
             {
@@ -1078,10 +1329,11 @@ impl MetalDevice {
                 });
             }
             self.belt.recycle(&mut flight.transfers.chunks);
+            self.indirect.retire_lists(&mut flight.transfers.counted);
             self.indirect
                 .recycle(&mut flight.transfers.indirect_scratch);
             flight.transfers.reset();
-            if self.transfers_pool.len() < 3 {
+            if self.transfers_pool.len() < IN_FLIGHT_LIMIT {
                 self.transfers_pool.push(flight.transfers);
             }
         }
@@ -1116,35 +1368,7 @@ impl Device for MetalDevice {
         false
     }
     fn submit(&mut self, id: SubmissionId, frame: &Frame) {
-        #[cfg(debug_assertions)]
-        let before = self.count;
-        #[cfg(debug_assertions)]
-        {
-            self.frame_record = MetalFrameRecord::default();
-        }
-        let cleanup = ffi::Cleanup::default();
-        let mut inspection = None;
-        let outcome = self.check(frame).and_then(|changes| {
-            ffi::native("submit", || {
-                self.run(id, frame, changes, &cleanup, &mut inspection)
-            })
-            .map_err(|reason| Refusal {
-                command_index: 0,
-                reason,
-            })?
-        });
-        if let (Some(inspected), Err(refusal)) = (inspection, &outcome) {
-            self.fault(inspected, refusal.reason.clone());
-        }
-        self.submit_outcome(id, cleanup.into_inner(), outcome);
-        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-        if self.seed == tests::Seed::EagerPollDeadline && self.has_pending_work() {
-            let _ = self.poll_deadline();
-        }
-        #[cfg(debug_assertions)]
-        {
-            self.frame_record.calls = self.count.since(before);
-        }
+        self.submit_checked(id, frame, self.check(frame));
     }
     fn poll(&mut self) -> Vec<Reply> {
         let mut inspection = None;
@@ -1185,7 +1409,22 @@ fn probe_capabilities(raw: &ProtocolObject<dyn MTLDevice>) -> Capabilities {
     let apple = raw.supportsFamily(MTLGPUFamily::Apple1);
     let base = raw.supportsFamily(MTLGPUFamily::Apple3) || raw.supportsFamily(MTLGPUFamily::Mac2);
     let mut supported = Capabilities::default();
+    if !cfg!(target_env = "sim")
+        && (raw.supportsFamily(MTLGPUFamily::Apple7)
+            || raw.supportsFamily(MTLGPUFamily::Mac2)
+            || raw.supportsFamily(MTLGPUFamily::Metal3))
+    {
+        supported = supported | Capabilities::COMPUTE_SUBGROUPS;
+    }
     for (caps, available) in [
+        (
+            Capabilities::MULTI_DRAW_INDIRECT_COUNT,
+            // The GPU writes ordinary draws through a Tier 2 command-list ID.
+            // Mesh commands and rendering barriers never enter this list.
+            !cfg!(target_env = "sim")
+                && raw.supportsFamily(MTLGPUFamily::Apple6)
+                && raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2,
+        ),
         (
             Capabilities::BASE_INSTANCE | Capabilities::INDIRECT_FIRST_INSTANCE,
             base,

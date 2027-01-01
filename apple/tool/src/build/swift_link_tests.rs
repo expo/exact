@@ -1,10 +1,17 @@
 use super::super::swift_hooks::SwiftHooks;
+use super::native_views::{calls, local};
 use super::{entitle_simulator, select_opt_in_hosts};
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 use std::fs;
 use std::path::Path;
 
-fn requirements(packages: &super::native_views::local::Packages, account: bool) -> Entitlements {
+#[path = "simulator_link_tests.rs"]
+mod simulator;
+
+#[path = "tab_link_tests.rs"]
+mod tabs;
+
+fn requirements(packages: &local::Packages, account: bool) -> Entitlements {
     packages.ios_entitlements(
         &Default::default(),
         "dev.exact.vault",
@@ -16,8 +23,8 @@ fn requirements(packages: &super::native_views::local::Packages, account: bool) 
 
 #[test]
 fn macos_release_keeps_reflection_for_swift_compiled_with_the_host() {
-    let mut packages = super::native_views::local::Packages::default();
-    let trims_fields = |packages: &super::native_views::local::Packages, launch| {
+    let mut packages = local::Packages::default();
+    let trims_fields = |packages: &local::Packages, launch| {
         let compile = super::macos_release_swift_flags(super::has_app_swift(packages, launch));
         compile
             .windows(2)
@@ -34,27 +41,27 @@ fn macos_release_passes_options_to_the_right_driver_stage() {
     for unsigned in [true, false] {
         let compile = super::macos_release_swift_flags(false);
         let link = super::macos_release_link_flags(unsigned, &[]).unwrap();
-        for flag in [
-            "-internalize-at-link",
-            "-conditional-runtime-records",
-            "-mergeable-traps",
-        ] {
+        for flag in ["-internalize-at-link", "-mergeable-traps"] {
             assert!(
                 compile.windows(2).any(|pair| pair == ["-Xfrontend", flag]),
                 "{compile:?}"
             );
         }
         assert!(!compile.iter().any(|arg| arg == "-mergeable-symbols"));
+        let own_swift = super::macos_release_swift_flags(true);
+        for flags in [&compile, &own_swift] {
+            assert!(!flags.contains(&"-conditional-runtime-records".into()));
+        }
         assert!(link.iter().any(|arg| arg == "-no-stdlib-rpath"));
         let passes = |flag: &str| link.windows(2).any(|pair| pair == ["-Xlinker", flag]);
         for flag in [
             "-dead_strip_dylibs",
             "-no_exported_symbols",
-            "-objc_stubs_small",
             "-no_function_starts",
         ] {
             assert!(passes(flag), "{link:?}");
         }
+        assert!(!passes("-objc_stubs_small"), "{link:?}");
         assert_eq!(passes("-no_adhoc_codesign"), !unsigned);
         // Preserve DWARF for dsymutil and the Rust thread-local zero-fill layout.
         assert!(!link
@@ -172,212 +179,20 @@ public func deadModuleHelper() -> Int32 { 88 }
 
 #[test]
 fn the_module_worker_wake_forwards_imports_before_requesting_a_take() {
-    use super::native_views::calls::{HEADER, WORKER};
-
-    assert!(WORKER.contains("bool exact_mac_calls_transfer(void *, void *);"));
-    assert!(!HEADER.contains("exact_mac_calls_transfer"));
+    assert!(calls::WORKER.contains("bool exact_mac_calls_transfer(void *, void *);"));
+    assert!(!calls::HEADER.contains("exact_mac_calls_transfer"));
     let imports = include_str!("../../../native-views/ModuleCarrier.swift");
     let (guard, forward) = imports.split_once("exact_mac_calls_transfer(").unwrap();
     assert!(guard.contains("acknowledgement != nil"));
     assert!(forward.contains("pumpAppModules()"));
     let carrier = include_str!("../../../swift/IbexCarrier.swift");
-    let wake = carrier.split_once("func schedule(").unwrap().1;
+    let wake = carrier.split_once("func workerDidWake(").unwrap().1;
     let (guard, transfer) = wake.split_once("owner.transferIbexImports(").unwrap();
-    assert!(guard.contains("carrier.wake === self"));
+    assert!(guard.contains("Self.attached(to: owner) === self"));
+    assert!(guard.contains("worker.wake === wake"));
     let (forward, _) = transfer.split_once("owner.take()").unwrap();
     assert!(forward.contains("owner.dispatchIbexImports()"));
     assert!(!forward.contains("exact_mac_calls_pump("));
-}
-
-#[test]
-fn simulator_embeds_one_keychain_group_for_modules_and_account_origins() {
-    for (views, calls, account) in [
-        (true, false, false),
-        (false, true, false),
-        (true, true, false),
-        (false, false, true),
-        (true, true, true),
-    ] {
-        let mut packages = super::native_views::local::Packages::default();
-        packages.views = views;
-        packages.calls = calls;
-        let required = requirements(&packages, account);
-        assert_eq!(required.keychain_access_groups, ["dev.exact.vault"]);
-        if !Path::new("/usr/bin/derq").exists() {
-            eprintln!("skipped: /usr/bin/derq not present on this host");
-            continue;
-        }
-        let out = tempfile::tempdir().unwrap();
-        let bundle = out.path().join("Hello.app");
-        let mut args = Vec::new();
-        let entitlements = entitle_simulator(&mut args, &bundle, true, &required).unwrap();
-        assert!(args.iter().any(|a| a == "__entitlements"), "{args:?}");
-        assert!(args.iter().any(|a| a == "__ents_der"), "{args:?}");
-        let xml = out.path().join("Keychain.entitlements");
-        let der = out.path().join("Keychain.entitlements.der");
-        assert!(xml.is_file());
-        assert!(der.is_file());
-        entitlements.remove().unwrap();
-        assert!(!xml.exists());
-        assert!(!der.exists());
-    }
-}
-
-#[test]
-fn call_only_swift_module_embeds_and_cleans_simulator_keychain_entitlements() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let module_dir = root.join("modules/vault");
-    fs::create_dir_all(module_dir.join("ios")).unwrap();
-    fs::write(module_dir.join("ios/Vault.swift"), "").unwrap();
-    fs::write(
-        module_dir.join("module.contract"),
-        "module:\n  requires signin.apple\n  async probe() -> string\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("app.json"),
-        r#"{"name":"Vault","app":{"name":"Vault","id":"dev.exact.vault"},"packages":["local/vault"],"grants":["signin.apple"]}"#,
-    )
-    .unwrap();
-    let entry = root.join("app.contract");
-    fs::write(
-        &entry,
-        r#"use probe from "local/vault"
-
-component App:
-  mutation answer as shape string
-  action check:
-    send answer = probe()
-  view:
-    button "Check" press=check
-"#,
-    )
-    .unwrap();
-
-    let plan = contract::compile_path(&entry).unwrap();
-    let mut sources = Vec::new();
-    let mut own = super::core_product::Selected::of(&super::BuildAction::Link);
-    own.select_plan_providers(&plan, &serde_json::Value::Null, root, (false, false, false))
-        .unwrap();
-    let hosts = select_opt_in_hosts(&plan, root, false, false, false, &mut sources, &own).unwrap();
-    assert!(!hosts.native_views);
-    assert!(!own.packages.views);
-    assert!(own.packages.calls);
-    let packed = super::native_views::local::ios(&plan, root).unwrap();
-    assert!(!packed.views);
-    assert!(packed.calls);
-    assert_eq!(
-        requirements(&packed, false),
-        requirements(&own.packages, false)
-    );
-    let entitlements = requirements(&own.packages, false);
-    assert_eq!(
-        serde_json::to_value(&entitlements).unwrap()["com.apple.developer.applesignin"],
-        serde_json::json!(["Default"])
-    );
-    assert!(entitlements
-        .plist(true)
-        .contains("com.apple.developer.applesignin"));
-
-    if !Path::new("/usr/bin/derq").exists() {
-        eprintln!("skipped: /usr/bin/derq not present on this host");
-        return;
-    }
-
-    // Both standalone (`own.packages`) and installed module-pack (`packed`) paths embed
-    // Keychain XML + DER entitlements and remove temp files after linking.
-    for packages in [&own.packages, &packed] {
-        let out = tempfile::tempdir().unwrap();
-        let bundle = out.path().join("Vault.app");
-        let xml = out.path().join("Keychain.entitlements");
-        let der = out.path().join("Keychain.entitlements.der");
-        let mut args = Vec::new();
-        let entitlements =
-            entitle_simulator(&mut args, &bundle, true, &requirements(packages, false)).unwrap();
-        assert!(args.iter().any(|a| a == "__entitlements"), "{args:?}");
-        assert!(args.iter().any(|a| a == "__ents_der"), "{args:?}");
-        assert!(xml.is_file());
-        assert!(der.is_file());
-        entitlements.remove().unwrap();
-        assert!(!xml.exists());
-        assert!(!der.exists());
-    }
-
-    // Dropping the guard on a failed link also removes temp entitlement files.
-    let out = tempfile::tempdir().unwrap();
-    let bundle = out.path().join("Vault.app");
-    let xml = out.path().join("Keychain.entitlements");
-    let der = out.path().join("Keychain.entitlements.der");
-    {
-        let mut args = Vec::new();
-        let _guard =
-            entitle_simulator(&mut args, &bundle, true, &requirements(&packed, false)).unwrap();
-        assert!(xml.is_file());
-        assert!(der.is_file());
-    }
-    assert!(!xml.exists());
-    assert!(!der.exists());
-}
-
-#[test]
-fn simulator_sections_skip_plain_hello_and_device_builds() {
-    let hello_dir = super::root().join("apps/hello");
-    let hello_plan = contract::compile_path(&hello_dir.join("app.contract")).unwrap();
-    let mut sources = Vec::new();
-    let mut own = super::core_product::Selected::of(&super::BuildAction::Link);
-    own.select_plan_providers(
-        &hello_plan,
-        &serde_json::Value::Null,
-        &hello_dir,
-        (false, false, false),
-    )
-    .unwrap();
-    let hosts = select_opt_in_hosts(
-        &hello_plan,
-        &hello_dir,
-        false,
-        false,
-        false,
-        &mut sources,
-        &own,
-    )
-    .unwrap();
-    assert!(!hosts.native_views);
-    assert!(!own.packages.views);
-    assert!(!own.packages.calls);
-    let hello_packed = super::native_views::local::ios(&hello_plan, &hello_dir).unwrap();
-    assert!(!hello_packed.views);
-    assert!(!hello_packed.calls);
-
-    let out = tempfile::tempdir().unwrap();
-    let bundle = out.path().join("Hello.app");
-    for packages in [&own.packages, &hello_packed] {
-        let mut args = Vec::new();
-        let files =
-            entitle_simulator(&mut args, &bundle, true, &requirements(packages, false)).unwrap();
-        assert!(
-            args.is_empty(),
-            "apps/hello must add 0 entitlement args: {args:?}"
-        );
-        files.remove().unwrap();
-    }
-    let mut args = Vec::new();
-    let device = Entitlements::new(
-        &Default::default(),
-        "org.exact.native",
-        SdkTarget::Device,
-        true,
-        true,
-        true,
-    );
-    entitle_simulator(&mut args, &bundle, false, &device)
-        .unwrap()
-        .remove()
-        .unwrap();
-    assert!(args.is_empty());
-    assert!(!out.path().join("Keychain.entitlements").exists());
-    assert!(!out.path().join("Keychain.entitlements.der").exists());
 }
 
 #[test]
@@ -406,6 +221,7 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
         ("", false, false),
         (r#"status-bar-animation="fade""#, false, false),
         (r#"status-bar-style="auto""#, false, true),
+        (r#"-exact-defer-system-gestures="bottom""#, false, true),
         ("system-bars-hidden=false", false, true),
         ("", true, true),
     ] {
@@ -417,6 +233,25 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
         if let Some(path) = sources.first() {
             assert!(path.ends_with("system-bars/SystemBars.swift") && path.is_file());
         }
+    }
+}
+
+#[test]
+fn position_alone_links_paint_order() {
+    for (position, linked) in [
+        (r#""static""#, false),
+        (r#""relative""#, true),
+        (r#""absolute""#, true),
+        (r#"(raised ? "relative" : "static")"#, true),
+    ] {
+        let source = format!(
+            "component App:\n  state raised = true\n  view:\n    column:\n      box position={position}:\n        text \"Front\"\n      text \"Back\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut sources = Vec::new();
+        let enabled = SwiftHooks::default().select_appearance(&plan, false, &mut sources);
+        assert_eq!(enabled, linked, "{position}");
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
     }
 }
 
@@ -472,8 +307,6 @@ fn emitted(hooks: SwiftHooks) -> String {
 
 #[test]
 fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
-    let applier = include_str!("../../../swift/ApplierApply.swift");
-    assert!(applier.contains("retireVideo(self, view, keepingDisplay: departing)"));
     for video in [false, true] {
         let out = emitted(SwiftHooks {
             video,
@@ -483,6 +316,8 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
         assert_eq!(hook.is_some(), video);
         if let Some(hook) = hook {
             assert!(hook.contains("view.retireVideoView(child, keepingDisplay: keepingDisplay)"));
+            let moments = crate::build::moments::moments([hook]);
+            assert!(moments.contains("retireVideo(host, view, keepingDisplay: departing)"));
         }
     }
 }
@@ -527,9 +362,18 @@ fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
                 );
                 assert_eq!(root.contains("{ nil }"), !window_host);
             }
+            assert_eq!(
+                out.contains("func barLuminance("),
+                colour_scopes && window_host
+            );
+            // An app without scheme scopes or without routes has no code for them.
+            assert_eq!(
+                out.contains("func refreshBarSchemes"),
+                colour_scopes && window_host
+            );
         }
     }
-    for (colour_scopes, owner) in [(false, "host"), (true, "content")] {
+    for (colour_scopes, owner) in [(false, "host"), (true, "placed.0")] {
         let mut hooks = SwiftHooks {
             window_host: true,
             modal_sheets: true,
@@ -539,7 +383,33 @@ fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
             ..SwiftHooks::default()
         };
         hooks.owner.enabled = true;
-        assert!(emitted(hooks).contains(&format!("traits: {owner}.traitCollection")));
+        let ground = format!("pageGround(placed.1, paint, {owner}.traitCollection, in: area)");
+        assert!(emitted(hooks).contains(&ground));
+    }
+}
+
+#[test]
+fn only_sized_menus_read_the_button_face() {
+    for (attr, sized) in [("", false), (r#"-exact-control-size="mini""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Status\" {attr}:\n      option \"Open\"\n"
+        )).unwrap();
+        let hooks = select_opt_in_hosts(
+            &plan,
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut Vec::new(),
+            &super::core_product::Selected::of(&super::BuildAction::Link),
+        )
+        .unwrap();
+        let links = emitted(hooks);
+        assert_eq!(
+            links.contains("snapshot.row(id, .buttonface)")
+                || include_str!("../../../swift/Select.swift").contains(".buttonface"),
+            sized
+        );
     }
 }
 
@@ -582,6 +452,16 @@ fn only_a_product_with_a_switch_reaches_scene_switch() {
         ..SwiftHooks::default()
     });
     assert!(accented.contains("snapshot.row(UInt32(at), .colourscope)"));
+}
+
+#[test]
+fn a_pooled_layer_drops_the_traits_of_its_last_box() {
+    let scoped = emitted(SwiftHooks {
+        colour_scopes: true,
+        row_recycle: true,
+        ..SwiftHooks::default()
+    });
+    assert!(scoped.contains("s.traitOwner = nil; s.paintedTraits = nil; return true"));
 }
 
 #[test]
@@ -741,165 +621,6 @@ fn video_controls_link_only_when_reachable() {
 }
 
 #[test]
-fn package_views_select_shown_input_before_a_view_mounts() {
-    use super::super::captured_inputs::CapturedInputs;
-    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
-    let mut hosts = SwiftHooks::default();
-    let inputs = |hosts: &SwiftHooks| {
-        CapturedInputs::for_plan(&plan, false, false, false, hosts.needs_shown_input(false))
-    };
-    assert!(inputs(&hosts).is_none());
-    hosts.native_views = true;
-    assert!(inputs(&hosts).is_some_and(|inputs| inputs.shown));
-}
-
-#[test]
-fn simulator_edits_keep_one_object_per_source_and_reset_on_replacement() {
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path();
-    let mut sources = vec![out.join("A.swift"), out.join("B.swift"), out.join("Core.a")];
-    let prepare = |sources: &[std::path::PathBuf]| {
-        let mut args = vec!["-Osize".into(), "-whole-module-optimization".into()];
-        args.extend(sources.iter().map(|s| s.display().to_string()));
-        super::incremental_jobs(out, out, 2..args.len(), &mut args).unwrap();
-        assert!(args.iter().any(|a| a == "-Osize"));
-        assert!(!args.iter().any(|a| a == "-whole-module-optimization"));
-        let map = args.iter().position(|a| a == "-output-file-map").unwrap();
-        serde_json::from_slice::<serde_json::Value>(&fs::read(&args[map + 1]).unwrap()).unwrap()
-    };
-    for source in &sources {
-        fs::write(source, "first").unwrap();
-    }
-    let first = prepare(&sources);
-    assert_eq!(first.as_object().unwrap().len(), 3);
-    let object = first[sources[0].to_str().unwrap()]["object"]
-        .as_str()
-        .unwrap();
-    fs::write(object, "old").unwrap();
-    assert_eq!(prepare(&sources), first);
-    assert!(Path::new(object).exists());
-    let other = first[sources[1].to_str().unwrap()]["object"]
-        .as_str()
-        .unwrap();
-    fs::write(other, "unchanged").unwrap();
-    let original = fs::metadata(&sources[0]).unwrap().modified().unwrap();
-    fs::write(&sources[0], "other").unwrap();
-    fs::File::open(&sources[0])
-        .unwrap()
-        .set_modified(original)
-        .unwrap();
-    prepare(&sources);
-    assert!(!Path::new(object).exists());
-    assert!(Path::new(other).exists());
-    fs::write(object, "second").unwrap();
-    fs::write(out.join("Bridge.h"), "#define KEY 45").unwrap();
-    prepare(&sources);
-    fs::write(object, "second").unwrap();
-    let header = out.join("Bridge.h");
-    let time = fs::metadata(&header).unwrap().modified().unwrap();
-    fs::write(&header, "#define KEY 42").unwrap();
-    fs::File::open(&header).unwrap().set_modified(time).unwrap();
-    prepare(&sources);
-    assert!(!Path::new(object).exists());
-    fs::write(object, "second").unwrap();
-    sources[0] = out.join("Other.swift");
-    fs::write(&sources[0], "other").unwrap();
-    assert_ne!(prepare(&sources), first);
-    assert!(!Path::new(object).exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn simulator_worktrees_share_identical_inputs_and_link_into_the_active_product() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    let prepare = |name: &str, value: &str| {
-        let out = root.join("build").join(name);
-        fs::create_dir_all(&out).unwrap();
-        let modules = root.join(name).join("modules/apple");
-        fs::create_dir_all(&modules).unwrap();
-        let modules = modules.canonicalize().unwrap();
-        let host = out.join("Host.swift");
-        let app = modules.join("Provider.swift");
-        fs::write(&host, "let host = true").unwrap();
-        fs::write(&app, value).unwrap();
-        let mut args = [host, app, out.join("Hello.app/Hello")]
-            .map(|p| p.display().to_string())
-            .to_vec();
-        fs::write(out.join("Scene.h"), "#pragma once").unwrap();
-        let lease = super::SimulatorJobs::share(root, "dev.exact.test", &modules, &out).unwrap();
-        lease.remap(&mut args);
-        super::incremental_jobs(&lease.dir, &out, 0..2, &mut args).unwrap();
-        let map: serde_json::Value =
-            serde_json::from_slice(&fs::read(lease.dir.join("swift-jobs/outputs.json")).unwrap())
-                .unwrap();
-        assert_eq!(fs::read_link(lease.dir.join("product")).unwrap(), out);
-        assert_eq!(
-            fs::canonicalize(&args[1]).unwrap(),
-            modules.join("Provider.swift").canonicalize().unwrap()
-        );
-        assert_eq!(
-            Path::new(&args[2]),
-            lease.dir.join("product/Hello.app/Hello")
-        );
-        [0, 1].map(|i| std::path::PathBuf::from(map[&args[i]]["object"].as_str().unwrap()))
-    };
-    let objects = prepare("one", "let value = 1");
-    for path in &objects {
-        fs::write(path, "compiled").unwrap();
-    }
-    assert_eq!(objects, prepare("one", "let value = 1"));
-    assert!(objects.iter().all(|p| p.exists()));
-    assert_eq!(objects, prepare("two", "let value = 1"));
-    assert!(objects.iter().all(|p| p.exists()));
-    assert_eq!(objects, prepare("two", "let value = 2"));
-    assert!(objects[0].exists());
-    assert!(!objects[1].exists());
-    assert!(!objects[0]
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("product")
-        .is_symlink());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "compiles and runs a Swift source location probe"]
-fn simulator_provider_retains_file_id_and_line() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
-    let modules = root.join("modules/apple");
-    fs::create_dir_all(&modules).unwrap();
-    let source = modules.join("Widget.swift");
-    fs::write(&source, "print(#fileID, #line)").unwrap();
-    let output = root.join("probe");
-    let mut args = vec![
-        "swiftc".into(),
-        "-module-name".into(),
-        "Fixture".into(),
-        source.display().to_string(),
-        "-o".into(),
-        output.display().to_string(),
-    ];
-    let product = root.join("out");
-    fs::create_dir(&product).unwrap();
-    fs::write(product.join("Scene.h"), "").unwrap();
-    let lease =
-        super::SimulatorJobs::share(&root, "dev.exact.fixture", &modules, &product).unwrap();
-    lease.remap(&mut args);
-    crate::run("xcrun", &args).unwrap();
-    let actual = crate::run(output.to_str().unwrap(), &[]).unwrap();
-    assert_eq!(actual.trim(), "Fixture/Widget.swift 1");
-    fs::write(&source, "let value = ?").unwrap();
-    let error = super::diagnostic(&lease, crate::run("xcrun", &args).unwrap_err());
-    assert!(error
-        .to_string()
-        .contains(&format!("{}:1:", source.display())));
-}
-
-#[test]
 fn navigation_observers_follow_module_selection_without_pulling_in_views() {
     for (native_views, app_modules) in [(false, false), (false, true), (true, false), (true, true)]
     {
@@ -918,27 +639,6 @@ fn navigation_observers_follow_module_selection_without_pulling_in_views() {
 }
 
 #[test]
-fn abandoned_simulator_build_preserves_the_previous_icon_catalog_and_executable() {
-    use super::publication::{Output, ProductNames};
-
-    let dir = tempfile::tempdir().unwrap();
-    let out = Output::claim(dir.path()).unwrap();
-    let app = dir.path().join("Hello.app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("Assets.car"), b"icons").unwrap();
-    std::fs::write(app.join("Hello"), b"signed").unwrap();
-    let manifest = contract::Manifest::default();
-    let (_, staged, executable, stage) =
-        ProductNames::prepare(dir.path(), &manifest, false, Some(&out)).unwrap();
-    assert!(!staged.join("Assets.car").exists());
-    std::fs::write(executable, b"incomplete").unwrap();
-    drop(stage);
-    assert_eq!(std::fs::read(app.join("Hello")).unwrap(), b"signed");
-    assert_eq!(std::fs::read(app.join("Assets.car")).unwrap(), b"icons");
-    assert!(!staged.exists());
-}
-
-#[test]
 fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     use super::publication::ProductNames;
 
@@ -949,14 +649,14 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         ("Hello", "ExactHello")
     );
 
-    manifest.name = "Plant Life".into();
-    let app = ProductNames::for_build(&manifest, false).unwrap();
-    assert_eq!(
-        (app.product.as_str(), app.module.as_str()),
-        ("Plant Life", "Plant_Life")
-    );
-    assert_eq!(app.bundle_dir(), "Plant Life.app");
-    assert_eq!(app.display_name, None);
+    for name in ["Symbols", "Charts", "Plant Life"] {
+        manifest.name = name.into();
+        let app = ProductNames::for_build(&manifest, false).unwrap();
+        assert_eq!(app.product, name);
+        assert_eq!(app.bundle_dir(), format!("{name}.app"));
+        assert_eq!(app.module, "ExactHost");
+        assert_eq!(app.display_name, None);
+    }
 
     let shared = ProductNames::for_build(&manifest, true).unwrap();
     assert_eq!(
@@ -969,7 +669,7 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let sanitized = ProductNames::for_build(&manifest, false).unwrap();
     assert_eq!(
         (sanitized.product.as_str(), sanitized.module.as_str()),
-        ("24x7 App", "_4x7_App")
+        ("24x7 App", "ExactHost")
     );
     assert_eq!(sanitized.display_name.as_deref(), Some("24x7: App"));
 
@@ -1020,7 +720,6 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         &notes.name,
         false,
         false,
-        false,
         Vec::new(),
         &notes,
     )
@@ -1036,8 +735,10 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         super::core_product::Own::DynamicCore,
     ));
     assert!(dev_device.is_shared_host());
-    let module_host =
-        super::core_product::Selected::of(&super::BuildAction::ModuleHost(Path::new("/tmp/host")));
+    let module_host = super::core_product::Selected::of(&super::BuildAction::ModuleHost(
+        Path::new("/tmp/host"),
+        false,
+    ));
     assert!(module_host.is_shared_host());
     let core_app = super::core_product::Selected::of(&super::BuildAction::LinkOwn(
         super::core_product::Own::Core,
@@ -1056,12 +757,11 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     local_manifest.json["short_name"] = "Foo Short".into();
     let resolved = ProductNames::for_build(&local_manifest, false)
         .unwrap()
-        .with_resolved_module(|m| matches!(m, "LocalFoo" | "LocalFooApp"));
-    assert_eq!(resolved.module, "LocalFooAppApp");
+        .with_resolved_module(|m| matches!(m, "ExactHost" | "ExactHostApp"));
+    assert_eq!(resolved.module, "ExactHostAppApp");
     let mut local_opts = super::publication::plist_options(
         "org.exact.localfoo",
         &resolved.product,
-        false,
         false,
         false,
         Vec::new(),
@@ -1072,8 +772,42 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let local_xml = exact_apple_stamp::plist::render_info_plist(&local_opts);
     assert!(local_xml.contains("<key>CFBundleDisplayName</key><string>Foo Short</string>"));
     assert!(local_xml.contains(
-        "<key>UISceneDelegateClassName</key><string>LocalFooAppApp.SceneDelegate</string>"
+        "<key>UISceneDelegateClassName</key><string>ExactHostAppApp.SceneDelegate</string>"
     ));
+}
+
+#[test]
+fn quick_look_needs_app_files_without_an_image_loader() {
+    let mut config = super::super::CoreArchivePlan::default();
+    config.uikit.show_file = true;
+    let mut sources = Vec::new();
+    SwiftHooks::default().attach_image_sources(&mut sources, &config);
+    assert_eq!(sources.len(), 1);
+    assert!(sources[0].ends_with("ExactAppFiles.swift"));
+}
+
+#[test]
+fn a_picture_source_alone_links_only_the_pixel_reader() {
+    let pixels = crate::selection::SymbolIndex::parse("0000 T _ImagePixels\n").unwrap();
+    let mut hooks = SwiftHooks::default();
+    assert!(super::product::check_image_roots(&hooks, &pixels).is_err());
+    hooks.source_pictures = true;
+    let mut sources = Vec::new();
+    hooks.attach_image_sources(&mut sources, &Default::default());
+    assert!(sources.is_empty(), "{sources:?}");
+    assert!(!hooks.needs_app_files(&Default::default()));
+    super::product::check_image_roots(&hooks, &pixels).unwrap();
+    let loader = crate::selection::SymbolIndex::parse("0000 T _ImageLoader\n").unwrap();
+    assert!(super::product::check_image_roots(&hooks, &loader).is_err());
+    hooks.images = true;
+    hooks.attach_image_sources(&mut sources, &Default::default());
+    for file in [
+        "ExactAppFiles.swift",
+        "ImageLoader.swift",
+        "ImagePixels.swift",
+    ] {
+        assert!(sources.iter().any(|path| path.ends_with(file)), "{file}");
+    }
 }
 
 #[test]
@@ -1113,6 +847,13 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
     assert!(!clean.has_root("revisionWork"));
     assert!(clean.has_root("AppDelegate"));
     assert!(clean.image_roots().is_empty());
+
+    let selection = "T _$s4Demo17syncListSelectionyyF\nT _$s4Demo12SelectionPanCMa\n";
+    let found = parse(selection).matching(&[super::SELECTION_GESTURE]);
+    assert!(
+        found.len() == 1 && found[0].contains("SelectionPan"),
+        "{found:?}"
+    );
 
     let zero_mod = parse("0000000000000120 D _$s04EchoA11SceneSlider11AppDelegateCN\n");
     assert!(!zero_mod.has_root("SceneSlider"));
@@ -1378,6 +1119,159 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
     assert!(!selects(HELLO, false));
 }
 
+fn shelf(files: bool) -> exact_plan::Plan {
+    let target = if files {
+        r#"dropAccept="image/*, .csv" drop=receive"#
+    } else {
+        ""
+    };
+    contract::compile(&format!(
+        r#"component App:
+  state count = 0
+  action receive(e: DragEvent):
+    count = e.files.length
+  view:
+    column {target}:
+      text `Count ${{count}}`
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn file_drops_require_a_uikit_host() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let plan = shelf(true);
+    for host in [(true, false, false), (false, false, true)] {
+        let mut own = Selected::of(&BuildAction::Link);
+        let error = own
+            .configure_plan_providers(&plan, &serde_json::json!({}), host)
+            .unwrap_err();
+        assert!(error.to_string().contains("x-exact/file"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.books","name":"Books"}}"#,
+    )
+    .unwrap();
+    let errors = crate::admit::admit_ios_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("x-exact/file")));
+}
+
+#[test]
+fn file_drop_archives_match_the_swift_receiver() {
+    use crate::build::{core_archive_recipe, core_product::Selected, BuildAction};
+    let target = "aarch64-apple-ios";
+    for files in [false, true] {
+        let plan = shelf(files);
+        let mut sources = Vec::new();
+        let mut own = Selected::of(&BuildAction::Link);
+        let hooks = select_opt_in_hosts(
+            &plan,
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("motion/FileDrop.swift")),
+            files
+        );
+        own.config.select_controls(&hooks);
+        let core = own.ios_plan(false, ("rust-native", target, "shown"), false);
+        let fixed = core_archive_recipe("out", &core, None).unwrap();
+        let (_, session) = own.select_session_archive(Some(&plan), false, false, None);
+        let ordinary = session
+            .map(|a| a.recipe("out", target, "rust-native", "shown").2)
+            .unwrap_or_default();
+        for args in [fixed, ordinary] {
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_mac_file_drops")),
+                files
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_bar_links_the_menus_and_drops_of_its_tabs_alone() {
+    let page = |page: &str, tab: &str| {
+        format!(
+            r#"
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state log = ""
+  action pick(tab: string):
+    nav = select(nav, tab)
+  action receive(e: DragEvent):
+    log = e.items.slice(0, 1).map((item) => item.data).join(",")
+  view:
+    column width="100%" height="100%" navigationKey=`${{top(nav).id}}`:
+      link href="/more" draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1") {page}:
+        text log
+      column id="options" popover="auto" role="menu":
+        button "More" press=pick("more") popovertarget="options" popovertargetaction="hide"
+      row role="tablist":
+        for tab in ["home", "more"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab) flex=1 {tab}:
+            image "symbol:book"
+            text tab
+"#
+        )
+    };
+    let selects = |source: &str| {
+        let mut sources = Vec::new();
+        let plan = contract::compile(source).unwrap();
+        let mut own = super::core_product::Selected::of(&super::BuildAction::Link);
+        own.config.uikit.bar_menus = true;
+        select_opt_in_hosts(
+            &plan,
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        assert!(!sources
+            .iter()
+            .any(|s| s.ends_with("SidebarVisibility.swift")));
+        ["TabMenus", "TabDrops", "TabContext"].map(|name| {
+            let file = format!("tabs/{name}.swift");
+            sources.iter().any(|s| s.ends_with(&file))
+        })
+    };
+    let menu = r#"contextPopover="options""#;
+    let action = r#"contextmenu=pick("more")"#;
+    let drop = r#"dropAccept="x-exact/card" drop=receive"#;
+    assert_eq!(selects(&page("", "")), [false; 3]);
+    let elsewhere = page(&format!("{menu} {action}"), "");
+    assert_eq!(selects(&elsewhere), [false; 3]);
+    assert_eq!(selects(&page("", menu)), [true, false, true]);
+    assert_eq!(selects(&page("", action)), [false, false, true]);
+    assert_eq!(selects(&page("", drop)), [false, true, true]);
+    assert_eq!(selects(&page("", "drop=receive")), [false, true, true]);
+    let files = page("", r#"dropAccept="x-exact/file" drop=receive"#).replace(
+        r#"draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1")"#,
+        "",
+    );
+    assert_eq!(selects(&files), [false; 3]);
+    let filtered = contract::compile(&files.replace("x-exact/file", "image/*, .csv")).unwrap();
+    let errors = crate::admit::admit_ios_plan(&filtered, &super::root().join("apps/hello"), false)
+        .unwrap_err();
+    assert!(
+        errors.iter().any(|r| r.message.contains("native iOS tab")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn only_observed_editors_link_selection_beside_a_search_field() {
     for editor in ["input", "textarea"] {
@@ -1411,7 +1305,7 @@ fn only_observed_editors_link_selection_beside_a_search_field() {
             let links = emitted(hooks);
             assert_eq!(links.contains("struct TextAreaSelections"), !observed);
             assert_eq!(links.contains("extension SearchClear"), observed);
-            assert_eq!(links.contains("r.selection_change"), observed);
+            assert_eq!(links.contains("r.editor_events"), observed);
         }
     }
 }
@@ -1496,5 +1390,72 @@ fn device_push_entitlement_tracks_the_signing_environment() {
         assert!(grants
             .plist(false)
             .contains(&format!("<string>{expected}</string>")));
+    }
+}
+
+#[test]
+fn activity_press_parameters_keep_reflection_in_release() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let mut own = Selected::of(&BuildAction::Link);
+    own.activity_presses = true;
+    let flags = super::macos_release_swift_flags(own.has_intent_parameters());
+    assert!(!flags
+        .iter()
+        .any(|flag| flag == "-disable-reflection-metadata"));
+}
+
+#[test]
+fn label_ink_has_one_provider_for_each_unguarded_reader() {
+    for appearance in [false, true] {
+        let hooks = SwiftHooks {
+            accessibility: true,
+            appearance,
+            ..Default::default()
+        };
+        assert_ne!(appearance, emitted(hooks).contains("func labelInk("));
+    }
+    for (attributes, reader) in [
+        (r#"text-wrap-style="balance""#, "GlyphTextView.swift"),
+        (
+            r#"text-wrap-style="balance" color="red""#,
+            "GlyphTextView.swift",
+        ),
+        (r#"user-select="text""#, "SelectableParagraph.swift"),
+        (
+            r#"user-select="text" writing-mode="vertical-rl""#,
+            "ColumnReader.swift",
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Shaped\" {attributes} width=200\n"
+        ))
+        .unwrap();
+        let (tier2_text, _, _, _, mut sources) = crate::build::core_product_tier2_plan_check(&plan);
+        let mut hooks = SwiftHooks {
+            tier2_text,
+            ..Default::default()
+        };
+        super::super::swift_hooks::window_hooks::attach_text_selection(
+            &mut hooks,
+            &plan,
+            false,
+            &mut sources,
+        );
+        hooks.appearance = hooks.select_appearance(&plan, false, &mut sources);
+        assert!(
+            sources.iter().any(|path| path.ends_with(reader)),
+            "{attributes}"
+        );
+        let style = sources.iter().any(|path| path.ends_with("Style.swift"));
+        assert_eq!(
+            style,
+            attributes.contains("color") || !tier2_text,
+            "{attributes}"
+        );
+        assert_ne!(
+            style,
+            emitted(hooks).contains("func labelInk("),
+            "{attributes}"
+        );
     }
 }

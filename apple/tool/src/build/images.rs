@@ -1,35 +1,219 @@
 use super::*;
+pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
-use exact_schema::{PropId, StyleId};
+use exact_schema::StyleId;
 
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
-pub fn uses_image_data(plan: &exact_plan::Plan) -> bool {
-    let raster = |s: &str| {
-        let s = s.trim_start_matches(' ');
-        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
-            s.get(..prefix.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
-        })
-    };
-    let mut open = false;
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
-    {
-        let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        return_if!(found => true);
+pub fn menu_picture_swift(selected: bool) -> &'static str {
+    if selected {
+        include_str!("../../../scene/MenuPicture.swift")
+    } else {
+        "let menuPicturesLinked = false\n\
+         @inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
     }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
 }
 
 /// Generate both Apple loaders from the same headers as Contract admission.
-pub fn image_data_swift(enabled: bool) -> String {
+pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
+    image_readers(data, cache_only, false)
+}
+
+pub fn image_readers(data: bool, cache_only: bool, pictures: bool) -> String {
+    // Erase the AppKit flight discriminator and UIKit waiter rank in ordinary image builds.
+    let (test, field) = if cache_only {
+        (
+            "kind == 3",
+            "let value: T?\n  init(_ value: T?) { self.value = value }",
+        )
+    } else {
+        ("false", "var value: T? { nil }\n  init(_ value: T?) {}")
+    };
+    format!(
+        "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n\
+         struct CacheOnlyField<T: Hashable>: Hashable {{\n  {field}\n}}\n{}",
+        image_data_swift(data)
+    ) + if pictures {
+        ""
+    } else {
+        "struct PictureSource {
+  init(name: String) {}
+  var name: String { \"\" }
+}
+struct SourcePictures {
+  func read(_: String) -> Data? { nil }
+  func expired(_: String) -> Bool { false }
+  func onRelease<K: Hashable>(_: String, _: K, _: (() -> Void)?) {}
+}
+"
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureCache {
+    account: Option<String>,
+    sources: Vec<String>,
+    #[serde(skip)]
+    secret: String,
+}
+
+impl PictureCache {
+    pub(crate) const LOCAL_IOS: &str = "Remove host.ios.pictureCache from this collection. It needs an account partition or an app without a collection.";
+
+    pub(crate) fn check_ios(
+        &self,
+        plan: &exact_plan::Plan,
+        is_origin: bool,
+        account: bool,
+    ) -> std::result::Result<(), String> {
+        if is_origin && !account {
+            return Err(Self::LOCAL_IOS.into());
+        }
+        self.check(plan, account)
+    }
+
+    pub fn read(
+        manifest: &serde_json::Value,
+        host: &str,
+    ) -> std::result::Result<Option<Self>, String> {
+        let Some(raw) = manifest["host"][host].get("pictureCache") else {
+            return Ok(None);
+        };
+        if manifest["app"]["id"].as_str().is_none_or(str::is_empty) {
+            return Err(format!("Set a unique app.id for host.{host}.pictureCache."));
+        }
+        let mut setting: Self = serde::Deserialize::deserialize(raw)
+            .map_err(|why| format!("host.{host}.pictureCache: {why}"))?;
+        setting.secret = manifest["auth"]["secret"]
+            .as_str()
+            .unwrap_or_default()
+            .into();
+        Ok(Some(setting))
+    }
+
+    pub fn check(&self, plan: &exact_plan::Plan, signed: bool) -> std::result::Result<(), String> {
+        if signed {
+            if self.account.is_some() {
+                return Err(
+                    "Remove pictureCache.account. The account partition supplies the signed-in ID."
+                        .into(),
+                );
+            }
+            exact_core_plan::picture_cache::check_partition(plan, &self.sources, &self.secret)
+        } else {
+            exact_core_plan::picture_cache::check(
+                plan,
+                self.account.as_deref().unwrap_or(""),
+                &self.sources,
+            )
+            .map(drop)
+        }
+    }
+
+    fn link(&self, header: &mut String, swift: &mut String, mac: bool, account: bool) {
+        *header += "void exact_request_picture_source(const void *, void *, void (*)(void *, const uint8_t *, size_t, bool, uint64_t));\n";
+        let owner = if account {
+            "AccountOriginCarrier"
+        } else {
+            "URLCarrier"
+        };
+        let observe = if account {
+            "entries.keptPictures.observeLogin"
+        } else {
+            "keptPictures.observe"
+        };
+        if !mac {
+            if account {
+                *swift += include_str!("../../../transport/KeptPictures.swift");
+            } else {
+                *swift += "import ExactTransport\n";
+            }
+        }
+        let state = self.account.as_deref().unwrap_or("");
+        let sources = &self.sources;
+        *swift += &format!(
+            r#"
+@_cdecl("exact_picture_state")
+func pictureState(_ length: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8> {{
+  let name: StaticString = {state:?}
+  length.pointee = name.utf8CodeUnitCount
+  return name.utf8Start
+}}
+@_cdecl("exact_picture_observe")
+func observePictures(_ context: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int, _ version: UInt64, _ clear: Bool) {{
+  let owner = Unmanaged<{owner}>.fromOpaque(context).takeUnretainedValue()
+  owner.{observe}(Data(bytes: bytes, count: count), version: version, clear: clear)
+}}
+func keptSourcePictures() -> KeptPictures {{
+  KeptPictures(sources: {sources:?}) {{ request, context, read in
+    exact_request_picture_source(request, context, read)
+  }}
+}}
+"#
+        );
+    }
+}
+
+/// Select the same ImageIO reader on both hosts, including for a resource whose
+/// view reads only its dimensions.
+pub fn link_source_pictures(
+    header: &mut String,
+    swift: &mut String,
+    mac: bool,
+    images: bool,
+    account: bool,
+    cache: Option<&PictureCache>,
+) {
+    *header += "bool exact_request_picture(const void *, void *, void (*)(void *));\n";
+    if !images {
+        *swift += include_str!("../../../image-pipeline/ImagePixels.swift");
+    }
+    *swift += include_str!("../../../image-pipeline/SourcePictures.swift");
+    if let Some(cache) = cache {
+        cache.link(header, swift, mac, account);
+    }
+    let loader = if mac {
+        "macWindowImages(host).loader"
+    } else {
+        "host.imageLoader"
+    };
+    if account {
+        *swift += r#"func linkAccountPictures(_ entries: inout AccountOriginEntries) {
+  let store = SourcePictures()
+  entries.picture = store.receive
+"#;
+        if cache.is_some() {
+            *swift += "  entries.keptPictures = keptSourcePictures()\n";
+        }
+        if images {
+            *swift += &format!("  entries.showPictures = {{ view in if let host = view as? SessionView {{ {loader}.pictures = store }} }}\n");
+        }
+        *swift += "}\n";
+    } else {
+        let transport = if mac {
+            "MacTransportHost"
+        } else {
+            "TransportOwner"
+        };
+        let store = if images {
+            format!("{loader}.pictures")
+        } else {
+            "SourcePictures()".into()
+        };
+        let keep = if cache.is_some() {
+            "\n  owner.carrier.keptPictures = keptSourcePictures()\n"
+        } else {
+            ""
+        };
+        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive{keep} }}\n");
+    }
+}
+
+fn image_data_swift(enabled: bool) -> String {
     if !enabled {
-        return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
+        return "import Foundation\nimport ImageIO\n\
+                @inline(__always) func imageDataHeader(_: String) -> (String, Substring.UTF8View)? { nil }\n\
+                @inline(__always) func imageDataURL(_: String, limit: Int, capture: (Data) -> Void = { _ in }) throws -> CGImageSource? { nil }\n".into();
     }
     format!(
         "extension ImagePixels {{\n  static let dataHeaders = {RASTER_DATA_IMAGE_PREFIXES:?}\n  static let headerLimit = {}\n}}\n{}",
@@ -38,7 +222,45 @@ pub fn image_data_swift(enabled: bool) -> String {
     )
 }
 
-pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
+/// An atom's icon can be a picture that only a running app names.
+pub fn uses_images(plan: &exact_plan::Plan) -> bool {
+    selection::native(plan, "Image")
+        || exact_core_plan::atom_faces(plan)
+        || exact_core_plan::native_tables::video_poster(plan)
+}
+
+pub fn emit_edges(
+    boxes: bool,
+    images: bool,
+    companion: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if boxes || images {
+        *swift += include_str!("../../../image-pipeline/EdgeBands.swift");
+    }
+    if images {
+        *swift += include_str!("../../../image-pipeline/ImageEdges.swift");
+    }
+    if !boxes {
+        return;
+    }
+    let prefix = if companion { "exact_images_" } else { "exact_" };
+    *header += &format!("uint32_t {prefix}snapshot_box_edges(const void *, uint32_t);\n");
+    if companion {
+        *swift += "let exact_snapshot_box_edges = exact_images_snapshot_box_edges\n";
+    }
+    *swift += r#"
+func boxEdges(_ scene: Snapshot, _ id: UInt32) -> UInt32 {
+  if #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) {
+    return exact_snapshot_box_edges(scene.raw, id)
+  }
+  return 0
+}
+
+"#;
+    *swift += include_str!("../../../image-pipeline/BoxEdges.swift");
+}
 
 pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
     use StyleId::*;
@@ -48,16 +270,132 @@ pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
-    selection::native_property(plan, &[PropId::SafeAreaExtend])
+    selection::image_edges(plan)
 }
 
-pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
-    sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
-    sources.group(
-        "image-pipeline",
-        &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
-    );
-    sources.swift(image_load, "swift/ImageLoad");
+impl swift_hooks::SwiftHooks {
+    pub(super) fn link_source_pictures(
+        &self,
+        header: &mut String,
+        swift: &mut String,
+        account: bool,
+    ) {
+        if self.source_pictures {
+            link_source_pictures(
+                header,
+                swift,
+                false,
+                self.images,
+                account,
+                self.picture_cache.as_ref(),
+            );
+        }
+    }
+
+    pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
+        self.images
+            || self.video
+            || self.canvas_capture
+            || config.playback.audio
+            || config.uikit.show_file
+            || config.share_files
+            || self.app_upload
+            || self.app_download
+            || self.drag_files
+    }
+
+    pub(super) fn attach_image_sources(
+        &self,
+        sources: &mut Vec<PathBuf>,
+        config: &CoreArchivePlan,
+    ) {
+        sources.swift(self.needs_app_files(config), "image-pipeline/ExactAppFiles");
+        if !self.images {
+            return;
+        }
+        sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
+        sources.group(
+            "image-pipeline",
+            &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
+        );
+        sources.swift(self.image_events.any(), "swift/ImageLoad");
+    }
+
+    pub(super) fn link_images(
+        &self,
+        config: &CoreArchivePlan,
+        admission: bool,
+        account_images: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<()> {
+        if self.image_fade {
+            emit_image_fade(self.image_companion, header, registry);
+        }
+        if self.image_events.any() {
+            *registry += load_size_swift(config.load_sizes);
+        }
+        if account_images {
+            *header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            *registry += core_product::CORE_IMAGE_SHIMS;
+            *registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
+        }
+        if self.image_companion {
+            let (image_header, mut image_swift) = image_api_from(
+                SESSION_HEADER,
+                admission,
+                config.modal_panels,
+                config.shared_labels,
+                config.backdrop_colour,
+                config.platform_paint,
+            )?;
+            if config.uniform {
+                // The renderer calls this from C, for which an untyped alias is a closure.
+                let rows = "let exact_revision_rows";
+                image_swift = image_swift.replace(rows, &format!("{rows}: {ROWS}"));
+            }
+            *header += &image_header;
+            *registry += &image_swift;
+        }
+        emit_edges(
+            config.box_edges,
+            self.image_edges,
+            self.image_companion,
+            header,
+            registry,
+        );
+        Ok(())
+    }
+
+    pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
+        self.image_data = self.images && (reloadable || uses_image_data(plan));
+        self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
+        self.image_cache_only =
+            self.images && (reloadable || contract::cache_only_image(plan).is_some());
+        self.image_edges = self.images && (reloadable || uses_edges(plan));
+        self.button_symbols =
+            self.images && self.button && (reloadable || selection::button_symbols(plan));
+        self.symbol_modes = self.images && (reloadable || selection::symbol_modes(plan));
+        self.symbol_paint = self.symbol_modes || self.images && uses_symbol_paint(plan);
+        self.symbol_value = self.images && (reloadable || selection::symbol_value(plan));
+        self.symbol_scale = self.images && (reloadable || selection::symbol_scale(plan));
+        self.symbol_replace = self.images && (reloadable || selection::symbol_replace(plan));
+    }
+}
+
+impl core_product::Selected {
+    pub(super) fn image_readers(
+        &self,
+        plan: &exact_plan::Plan,
+        resident: bool,
+        canvas: Option<canvas::Configuration>,
+    ) -> (bool, bool, ImageEvents) {
+        let shared = resident || self.is_dynamic_core();
+        let images = canvas.map_or_else(|| shared || uses_images(plan), |c| c.images);
+        let control_hit = images && (shared || selection::image_control_hit(plan));
+        let events = ImageEvents::select(plan, images, shared && canvas.is_none());
+        (images, control_hit, events)
+    }
 }
 
 /// Select the callbacks separately. An app that handles only failures
@@ -95,12 +433,36 @@ impl ImageEvents {
         self.load || self.error
     }
 
-    pub(super) fn emit(self, out: &mut String) {
+    pub fn emit(self, out: &mut String) {
         crate::swift_sources! {out;
             self.any() => [IMAGE_LOAD_HOOKS];
             self.load => [IMAGE_LOADED];
             self.error => [IMAGE_FAILED];
         }
+    }
+}
+
+/// Only a plan that reads the size stores it while a result waits for its turn.
+pub fn load_size_swift(enabled: bool) -> &'static str {
+    if enabled {
+        r#"struct ImageLoadResult {
+  let event: SceneNativeEvent
+  let size: CGSize?
+  init(_ event: SceneNativeEvent, _ size: CGSize?) {
+    self.event = event
+    self.size = size
+  }
+  var value: String { size.map { "\($0.width),\($0.height)" } ?? "" }
+}
+"#
+    } else {
+        r#"typealias ImageLoadResult = SceneNativeEvent
+extension SceneNativeEvent {
+  init(_ event: SceneNativeEvent, _: CGSize?) { self = event }
+  var event: SceneNativeEvent { self }
+  var value: String { "" }
+}
+"#
     }
 }
 
@@ -116,37 +478,53 @@ const IMAGE_LOAD_HOOKS: &str = "\
 @MainActor @inline(__always) func closeImageLoadHost(_ view: SessionView) { ImageLoadHost.detach(from: view) }
 ";
 const IMAGE_LOADED: &str = "\
-@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .load) }
+@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?, _ size: CGSize) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, result: ImageLoadResult(.load, size)) }
 ";
 const IMAGE_FAILED: &str = "\
-@MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .imageerror) }
+@MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, result: ImageLoadResult(.imageerror, nil)) }
 ";
 
 pub(super) fn refresh_assets(
     bundle: &Path,
     app_dir: &Path,
-    map: &contract::SourceMap,
+    (plan, map): (&exact_plan::Plan, &contract::SourceMap),
     copy: bool,
 ) -> Result<()> {
     let assets = bundle.join("assets");
     for dir in [&assets, &bundle.join("ExactImages")] {
         if dir.is_dir() {
-            fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+            fs::remove_dir_all(dir)?;
         }
     }
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
-        exact_apple_stamp::stamp::bake_svg_images(bundle, map)
+        contract::Manifest::read(app_dir)?.omit_assets(app_dir, "ios", bundle, plan)?;
+        exact_apple_stamp::stamp::bake_svg_images(bundle, plan, map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
     Ok(())
 }
 
+const ROWS: &str =
+    "@convention(c) (UnsafeRawPointer?, UInt32, UnsafeMutablePointer<Int>?) -> UnsafeRawPointer?";
+const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
+
 /// The image consumer has the same C surface, selected by its generated host registry.
-pub(super) fn image_api(admission: bool) -> Result<(String, String)> {
-    image_api_from(include_str!("../../../include/Session.h"), admission)
+#[cfg(test)]
+pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
+    image_api_from(SESSION_HEADER, admission, modal_panels, false, false, false)
 }
-fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
+fn image_api_from(
+    source: &str,
+    admission: bool,
+    modal_panels: bool,
+    shared_labels: bool,
+    backdrop: bool,
+    platform: bool,
+) -> Result<(String, String)> {
+    // Only the shared snapshot and revision exports are declared in Session.h.
+    let shared =
+        |name: &str| name.starts_with("exact_snapshot_") || name.starts_with("exact_revision_");
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -155,9 +533,16 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
         for line in implementation.lines() {
             if let Some(declaration) = line.strip_prefix("pub unsafe extern \"C\" fn ") {
                 let name = declaration.split('(').next().unwrap();
-                let count = source.matches(&format!("{name}(")).count();
+                if !shared(name) {
+                    continue;
+                }
+                // `host_hooks` adds the optional choice declarations.
+                let count = [source, selection::CHOICE_HEADER]
+                    .iter()
+                    .map(|header| header.matches(&format!("{name}(")).count())
+                    .sum::<usize>();
                 reject_if!(count != 1 =>
-                    "image export {name} has {count} declarations; restore exactly one in Session.h");
+                    "image export {name} has {count} declarations; restore exactly one in Session.h or CHOICE_HEADER");
             }
         }
     }
@@ -181,11 +566,30 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
             .ok_or("C image export has no parameters; restore its declaration")?
             + start;
         let name = &line[start..end];
-        if !name.starts_with("exact_snapshot_") && !name.starts_with("exact_revision_") {
+        if !shared(name) {
             continue;
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !platform && name.ends_with("_platform_paint") {
+            continue;
+        }
+        if !backdrop && name == "exact_snapshot_backdrop_colour" {
+            continue;
+        }
+        if !shared_labels && name == "exact_snapshot_visit_shared_labels" {
+            continue;
+        }
+        if !modal_panels
+            && matches!(
+                name,
+                "exact_snapshot_set_modal_panel"
+                    | "exact_snapshot_modal_dialog"
+                    | "exact_snapshot_dialog_can_open"
+            )
+        {
+            continue;
+        }
         let image = name.replacen("exact_", "exact_images_", 1);
         let declaration = line.replace(name, &image);
         header += &if name.ends_with("_header") {
@@ -194,128 +598,61 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
             declaration
         };
         header.push('\n');
-        swift += &format!("let {name} = {image}\n");
+        if name.starts_with("exact_snapshot_visit_") {
+            // Swift infers a closure for an untyped alias, but visitors cross back into C.
+            header += &format!("typedef __typeof__(&{image}) {name}_fn;\n");
+            swift += &format!("let {name}: {name}_fn = {image}\n");
+        } else {
+            swift += &format!("let {name} = {image}\n");
+        }
     }
     Ok((header, swift))
+}
+
+/// Whether app.json names assets, or widgets and Live Activities that can draw them.
+pub(super) fn declared(manifest: &contract::Manifest) -> bool {
+    let declares = |key: &str| manifest.json[key].get(0).is_some();
+    let own = &manifest.json["host"]["ios"]["assets"];
+    let listed = manifest.json.get("assets").is_some() || own.is_array();
+    listed || declares("widgets") || declares("live_activities")
 }
 
 pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {
     resident::copy_dir(from, to, false)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
-        let source = include_str!("../../../include/Session.h");
-        image_api_from(source, true).unwrap();
-        let anchor = "void *exact_snapshot_create(void);";
-        assert_eq!(source.matches(anchor).count(), 1);
-        for seed in [
-            source.replace(anchor, ""),
-            source.replace(anchor, &anchor.repeat(2)),
-        ] {
-            assert!(image_api_from(&seed, true)
-                .unwrap_err()
-                .to_string()
-                .contains("restore exactly one"));
-        }
-    }
+/// The table number depends on the other sparse rows in this archive.
+pub fn emit_image_fade(companion: bool, header: &mut String, swift: &mut String) {
+    let prefix = if companion { "exact_images" } else { "exact" };
+    *header += &format!(
+        "typedef struct {{ uint32_t node; float fade; uint32_t offset, count; }} ExactImageStandIn;\n\
+         const ExactImageStandIn *{prefix}_revision_image_stand_ins(const void *, size_t *);\n\
+         const uint8_t *{prefix}_snapshot_image_stand_in(const void *, uint32_t, float *, size_t *);\n"
+    );
+    *swift += &format!(
+        r#"
+func withImageArrivals(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {{
+  var count = 0
+  let rows = {prefix}_revision_image_stand_ins(revision.raw, &count)
+  if count == 0 {{ return nodes }}
+  return nodes + UnsafeBufferPointer(start: rows, count: count).lazy.map(\.node)
+}}
 
-    #[test]
-    fn image_snapshot_exports_follow_scene_admission() {
-        for admission in [false, true] {
-            let (header, swift) = image_api(admission).unwrap();
-            for suffix in ["visit_titles", "title", "apply_measured"] {
-                let name = format!("exact_images_snapshot_{suffix}");
-                assert_eq!(header.contains(&name), admission);
-                assert_eq!(swift.contains(&name), admission);
-            }
-            assert!(header.contains("exact_images_snapshot_visit_reorders"));
-        }
-    }
+func imageStandIn(_ scene: Snapshot, _ id: UInt32) -> (String, Float) {{
+  var fade: Float = 0
+  let name = stringBytes {{ {prefix}_snapshot_image_stand_in(scene.raw, id, &fade, $0) }}
+  return (name, fade)
+}}
 
-    #[test]
-    fn image_results_link_only_the_selected_callbacks() {
-        for (binding, load, error) in [
-            ("", false, false),
-            ("load=done", true, false),
-            ("error=failed", false, true),
-            ("load=done error=failed", true, true),
-        ] {
-            let source = format!(
-                r#"component App:
-  state status = ""
-  action done:
-    status = "loaded"
-  action failed(message: string):
-    status = message
-  view:
-    column:
-      image "symbol:star" {binding}
-      text status
+@MainActor func prepareImageArrival(_ view: SceneImageView, _ scene: Snapshot, _ id: UInt32, _ source: String, _ kind: UInt32) {{
+  let (name, fade) = imageStandIn(scene, id)
+  view.prepareArrival(source, kind, name, fade)
+}}
 "#
-            );
-            let plan = contract::compile(&source).unwrap();
-            let hooks = ImageEvents::select(&plan, true, false);
-            let mut out = String::new();
-            hooks.emit(&mut out);
-            assert_eq!(out.contains("func notifyImageLoadedHook("), load);
-            assert_eq!(out.contains("func notifyImageFailedHook("), error);
-            assert_eq!(out.contains("ImageLoadHost"), load || error);
-            assert!(!ImageEvents::select(&plan, false, true).any());
-            assert!(ImageEvents::select(&plan, true, true).error);
-            if error {
-                assert!(
-                    CapturedInputs::for_plan(&plan, false, false, false, false)
-                        .unwrap()
-                        .shown
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn image_data_decoder_follows_the_image_source() {
-        use crate::build::swift_hooks::SwiftHooks;
-        for (expression, selected) in [
-            (r#""assets/card.png""#, false),
-            (r#""https://cdn.example/photo""#, false),
-            (r#""symbol:star""#, false),
-            (r#""data:image/png,raw""#, false),
-            (r#""data:image/svg+xml;base64,AA==""#, false),
-            (r#""data:image/png;base64,AA==""#, true),
-            (r#"" DATA:IMAGE/GIF;BASE64,AA== ""#, true),
-            (r#"`https://cdn.example/${body}`"#, false),
-            (r#"`data:image/webp;base64,${body}`"#, true),
-            (
-                r#"body == "" ? "assets/photo.jpg" : "data:image/jpeg;base64,AA==""#,
-                true,
-            ),
-        ] {
-            let source = format!(
-                r#"component App:
-  state body = ""
-  view:
-    column:
-      text body
-      image ({expression})
-"#
-            );
-            let plan = contract::compile(&source).unwrap();
-            let mut links = String::new();
-            SwiftHooks {
-                images: true,
-                image_data: uses_image_data(&plan),
-                ..Default::default()
-            }
-            .emit(&mut links);
-            assert_eq!(
-                links.contains("Data(base64Encoded:"),
-                selected,
-                "{expression}"
-            );
-        }
-    }
+    );
+    *swift += include_str!("../../../image-pipeline/ImageArrival.swift");
 }
+
+#[cfg(test)]
+#[path = "images_tests.rs"]
+mod tests;

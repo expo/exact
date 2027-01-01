@@ -1,12 +1,14 @@
 //! A page and its byte-stream carrier, owned by one session (LLP 1172.025 A2a, A7).
 #![forbid(unsafe_code)]
 use exact_session::authored::{Shift, Sources};
+use exact_session::cli::web_test::Unpublished;
 use exact_session_host::selection::Candidate as SelectionCandidate;
 use exact_session_host::{
     About, Answer, Answered, Diagnostic, Host, InPlaceStyle, JournalDisposition, JournalReceipt,
-    Record, Revisions,
+    Record, Revisions, SiteRead,
 };
 use std::io::{BufReader, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{
@@ -22,11 +24,13 @@ pub struct Web {
     opened: bool,
     about: About,
     helper: PathBuf,
+    profiles: Option<tempfile::TempDir>,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     pipe_failed: bool,
     test: Option<Arc<AtomicBool>>,
+    settings: Option<Box<exact_static_web::TestSettings>>,
     dir: PathBuf,
     design: exact_static_web::Design,
     sources: Sources,
@@ -126,13 +130,13 @@ impl Web {
             .ok_or("the web copy needs a name")?;
         Self::launch(app, parent, id)
     }
-    /// `scratch/session_id` is an exclusive lease containing publication, profile and port.
+    /// `scratch/session_id` is an exclusive lease for the publication and browser.
     /// The browser starts blank; the first Open boots the app, as the engine host does.
     pub fn launch(app: &Path, scratch: &Path, session_id: &str) -> Result<Self, String> {
         Self::start(app, scratch, session_id, &installed_helper()?)
     }
     fn start(app: &Path, scratch: &Path, session_id: &str, helper: &Path) -> Result<Self, String> {
-        Self::start_with(app, scratch, session_id, helper, None)
+        Self::start_with(app, scratch, session_id, helper, None).map_err(|why| why.to_string())
     }
     fn start_with(
         app: &Path,
@@ -140,8 +144,9 @@ impl Web {
         session_id: &str,
         helper: &Path,
         test: Option<Arc<AtomicBool>>,
-    ) -> Result<Self, String> {
-        let sources = Sources::read(app)?;
+    ) -> Result<Self, Unpublished> {
+        check_bun()?;
+        let sources = Sources::read(app, Some("web"))?;
         let source = sources
             .text("app.contract")
             .ok_or("Read the launched source; restore app.contract")?;
@@ -165,6 +170,12 @@ impl Web {
         {
             return Err("Use a nonempty session id containing letters, digits, - or _".into());
         }
+        // The host can remove the profile even if the helper dies.
+        let profiles = test
+            .is_none()
+            .then(tempfile::tempdir)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let dir = scratch.join(session_id);
         let registry = exact_session_host::lease::Registry::machine()?;
         let holder = exact_session_host::lease::Holder::current(
@@ -187,10 +198,10 @@ impl Web {
         })?;
         let publication = dir.join("publication");
         exact_session_host::stage::advance(&dir, "compile")?;
-        let built = design.publish(&publication);
+        let (built, settings) = design.publish_session(&publication, test.is_some());
         if built.exit_code != 0 {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(format!("Development publication: {:?}", built.findings));
+            return Err(Unpublished::Refused(built.findings));
         }
         let build = build::launched(
             format!("{session_id}/publication"),
@@ -209,7 +220,7 @@ impl Web {
             session_id,
             sources.revision(),
             "publication",
-            test.is_some(),
+            profiles.as_ref(),
         )
         .inspect_err(|_| {
             let _ = std::fs::remove_dir_all(&dir);
@@ -218,7 +229,7 @@ impl Web {
             design: source_revision,
             host: "web".into(),
             platform: Some("web".into()),
-            refuses: vec!["clock".into()],
+            refuses: Vec::new(),
         };
         let mut host = Self {
             launch_key: build.key.clone(),
@@ -226,11 +237,13 @@ impl Web {
             build,
             about,
             helper: helper.into(),
+            profiles,
             child,
             input,
             output,
             pipe_failed: false,
             test,
+            settings: settings.map(Box::new),
             dir,
             design,
             launched_sources: sources.clone(),
@@ -255,7 +268,7 @@ impl Web {
                     why.push_str(&format!(". Cleanup: {error}"));
                 }
             }
-            return Err(why);
+            return Err(why.into());
         }
         Ok(host)
     }
@@ -266,7 +279,7 @@ impl Web {
         session: &str,
         revision: &str,
         site: &str,
-        test: bool,
+        profiles: Option<&tempfile::TempDir>,
     ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>), String> {
         let mut command = Command::new("bun");
         command
@@ -275,9 +288,11 @@ impl Web {
             .arg(session)
             .arg(revision)
             .arg(site);
-        if test {
-            use std::os::unix::process::CommandExt;
-            command.arg("test").process_group(0);
+        command.process_group(0);
+        if let Some(profiles) = profiles {
+            command.arg("interactive").arg(profiles.path());
+        } else {
+            command.arg("test");
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -306,15 +321,13 @@ impl Web {
             name,
             self.launched_sources.revision(),
             launch,
-            false,
+            self.profiles.as_ref(),
         )?;
         drop(std::mem::replace(&mut self.input, input));
         self.output = output;
         self.pipe_failed = false;
         let mut previous = std::mem::replace(&mut self.child, child);
-        previous
-            .wait()
-            .map_err(|error| format!("Reap the retired web helper: {error}"))?;
+        authored::stop_group(&mut previous, false)?;
         let ready = self.read()?;
         let port = self.claim_port(ready["port"].as_u64())?;
         self.replace_port(port);
@@ -511,7 +524,7 @@ impl Web {
     ) -> Result<(exact_static_web::Design, String), String> {
         let built = design.publish(&publication.0);
         if built.exit_code != 0 {
-            return Err(format!("Publish the replacement: {:?}", built.findings));
+            return Err(Unpublished::Refused(built.findings).to_string());
         }
         Ok((design, build::key(&built.receipt.input["inputs_sha256"])?))
     }
@@ -584,9 +597,13 @@ impl Web {
         if let Record::MountedAt { .. } = record {
             wire["mounted_at"]["live_revision"] = serde_json::json!(self.sources.revision());
         }
-        if let Record::PublishedSite(id) = record {
-            wire["published_site"] =
-                serde_json::json!({"id": id, "source_revision": self.sources.revision()});
+        if let Record::PublishedSite(query) = record {
+            let site = &mut wire["published_site"];
+            match query {
+                SiteRead::Id(id) => *site = serde_json::json!({"id": id}),
+                SiteRead::TextLines { .. } => site["text_lines"] = true.into(),
+            }
+            site["source_revision"] = self.sources.revision().into();
         }
         if matches!(record, Record::Selected { .. }) {
             wire["selected"]["source_revision"] = serde_json::json!(self.sources.revision());
@@ -757,6 +774,11 @@ impl Web {
                 return Ok(self.refused_for(id, message.into(), verb));
             }
             if let Some(error) = reply["error"].as_str() {
+                if reply["noApp"] == true {
+                    let verb = record.verb().unwrap_or("show");
+                    let why = error.trim_start_matches("Error: ").to_owned();
+                    return Ok(self.refused_for(exact_diag::ids::SESSION_REFUSED, why, verb));
+                }
                 return Err(error.into());
             }
             let edit_id = reply["offer"].as_u64();
@@ -983,6 +1005,13 @@ impl Web {
                 "The web host is closed; launch a new host".into(),
             );
         }
+        if matches!(record, Record::OpenLive(_)) || record.needs_live_host() {
+            return self.refused_for(
+                exact_diag::ids::SESSION_REFUSED,
+                "Use `exact open ios / --live` for device time.".into(),
+                "open",
+            );
+        }
         if record != Record::Close {
             if let Err(error) = self.ready() {
                 return self.refused(exact_diag::ids::SESSION_REFUSED, error);
@@ -1183,6 +1212,7 @@ impl Web {
             place,
             &self.design.source_overlays(),
             self.design.selected_design(),
+            Some("web"),
             None,
         );
         let edit = match edit {
@@ -1291,12 +1321,17 @@ impl Web {
                             format!("Reap web helper: {e}"),
                         );
                     }
-                    if let Err(e) = std::fs::remove_dir_all(&self.dir) {
-                        return self.refused(
-                            exact_diag::ids::CLI_INTERNAL,
-                            format!("Release session lease: {e}"),
-                        );
+                    match std::fs::remove_dir_all(&self.dir) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => {
+                            return self.refused(
+                                exact_diag::ids::CLI_INTERNAL,
+                                format!("Release session lease: {e}"),
+                            )
+                        }
                     }
+                    self.profiles.take();
                     self.leases.clear();
                 }
                 if self.offer.is_none() && !matches!(record, Record::SelectNode(_)) {
@@ -1335,31 +1370,50 @@ impl Drop for Web {
         if !self.closed && self.test.is_some() {
             let _ = self.release_test(false);
         } else if !self.closed {
-            if self
+            let closed = self
                 .exchange(
                     &Record::Close,
                     Candidate::Replay,
                     false,
                     &mut JournalDisposition::Keep,
                 )
-                .is_err()
-            {
-                let _ = self.child.kill();
-            }
-            let _ = self.child.wait();
+                .is_ok_and(|answer| matches!(answer.result, Ok(Answered::Closed)));
+            // An orphaned browser can write its profile back after the helper dies.
+            let _ = authored::stop_group(&mut self.child, closed);
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 }
 
 #[cfg(test)]
+#[path = "../tests/support/authored.rs"]
+mod authored_tests;
+#[cfg(test)]
 #[path = "../tests/support/carrier.rs"]
 mod tests;
+
+/// On macOS, Bun 1.1 does not open the two pipes through which the helper speaks to the browser.
+const BUN: (u32, u32) = (1, 2);
+
+fn check_bun() -> Result<(), String> {
+    let output = Command::new("bun").arg("--version").output();
+    let output = output.map_err(|error| format!("Start Bun: {error}; install Bun"))?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    let version = version.trim();
+    let mut parts = version.split('.').map_while(|part| part.parse().ok());
+    if (parts.next().zip(parts.next())).is_some_and(|found| found < BUN) {
+        let (major, minor) = BUN;
+        return Err(format!(
+            "The `bun` on your PATH is version {version}, and a web session needs {major}.{minor} or later. Update it, or put a newer one first on your PATH"
+        ));
+    }
+    Ok(())
+}
 
 fn installed_helper() -> Result<PathBuf, String> {
     helper_at(
         &std::env::current_exe().map_err(|e| e.to_string())?,
-        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &contract::root::checkout().join("session/web"),
     )
 }
 

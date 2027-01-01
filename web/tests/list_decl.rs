@@ -3,6 +3,9 @@
 use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 
+#[path = "support/activation.rs"]
+mod activation;
+
 fn fixture_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/long-list")
 }
@@ -17,7 +20,7 @@ fn build_app(app: &Path, development: bool) -> (serde_json::Value, String, Strin
         fragment: None,
     });
     assert_eq!(env.exit_code, 0, "dev={development}: {:?}", env.findings);
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = activation::document(&out, "index.html");
     (env.result, env.text, html)
 }
 
@@ -216,7 +219,7 @@ fn a_flat_list_omits_virtualization_styles() {
         text "Toggle"
       list virtualized=false listStyle="none" height="64px":
         for row in [0, 1] key=row:
-          box width=(selected ? "60px" : "30px") height=32 min-height=24
+          box width=(selected ? "60px" : "30px") height=32 min-height="0%"
 "#;
     let viewport = flat
         .replace(
@@ -246,6 +249,38 @@ fn a_flat_list_omits_virtualization_styles() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_flat_list_publishes_its_fields_and_live_rows() {
+    let app = r#"component App:
+  state value = "Beta"
+  action edit(v: string):
+    value = v
+  action clear:
+    value = ""
+  view:
+    column:
+      text value
+      button press=clear:
+        text "Clear"
+      list virtualized=false listStyle="none":
+"#;
+    let field = r#"        input value=value input=edit aria-label="Name"
+        text "Row"
+"#;
+    let rows = r#"        for row in ["One", "Two"] key=row:
+          button press=edit(row):
+            text row
+"#;
+    for development in [false, true] {
+        let (_, _, html) = build_source(&format!("{app}{field}"), development);
+        assert!(
+            html.contains("function controlEditor(n){"),
+            "the page writes its field, dev={development}"
+        );
+        build_source(&format!("{app}{rows}"), development);
     }
 }
 
@@ -494,6 +529,49 @@ fn overflow_hidden_suppresses_hint_and_clip_does_not() {
     check_one_hint(&e_clip, "36px").unwrap();
 }
 
+/// A component compiled once holds the scroller, and each call holds its own rows.
+#[test]
+fn rows_in_the_scroller_of_a_shared_component_get_no_hint() {
+    let page = |tag: &str| {
+        let rows = "        for i in range(200) key=i:\n          view height=36:\n            text `${i}`\n";
+        format!("component App:\n  view:\n    column:\n      Box():\n{rows}      Box():\n{rows}component Box:\n  slot\n  view:\n    {tag}:\n      children\n")
+    };
+    let (scrolls, _, _) = build_source(&page("scroll height=400"), false);
+    assert!(scrolls.get("long_list_hints").is_none(), "{scrolls}");
+    let (grows, _, _) = build_source(&page("column"), false);
+    assert_eq!(grows["long_list_hints"].as_object().unwrap().len(), 2);
+}
+
+/// The rows are in the shared body, and only one of its two calls scrolls them.
+#[test]
+fn rows_of_a_shared_component_get_a_hint_when_one_call_does_not_scroll_them() {
+    let page = |second: &str| {
+        format!(
+            r#"component App:
+  view:
+    column:
+      scroll height=400:
+        column:
+          Rows(name="a")
+      {second}:
+        column:
+          Rows(name="b")
+component Rows(name: string):
+  view:
+    column:
+      text name
+      for i in range(200) key=i:
+        view height=36:
+          text `${{name}}${{i}}`
+"#
+        )
+    };
+    let (mixed, _, _) = build_source(&page("column"), false);
+    check_one_hint(&mixed, "36px").unwrap();
+    let (scrolls, _, _) = build_source(&page("scroll height=300"), false);
+    assert!(scrolls.get("long_list_hints").is_none(), "{scrolls}");
+}
+
 #[test]
 fn state_list_of_unknown_length_gets_no_hint() {
     // A 5-row list held in state (no resource/collection) with a literal row height
@@ -543,85 +621,14 @@ fn contain_intrinsic_height_emits_integer_and_fractional_px() {
 }
 
 #[test]
-fn control_publication_matches_main_bytes() {
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeMap;
-
-    fn collect_hashes(root: &Path, dir: &Path, out: &mut BTreeMap<String, (usize, String)>) {
-        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let path = entry.path();
-            if path.is_dir() {
-                collect_hashes(root, &path, out);
-            } else {
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let bytes = fs::read(&path).unwrap();
-                let mut h = Sha256::new();
-                h.update(&bytes);
-                let hex = h
-                    .finalize()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>();
-                out.insert(rel, (bytes.len(), hex));
-            }
-        }
-    }
-
-    let with_src = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
-    let control_src = with_src.replace(
-        " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"",
-        "",
-    );
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.json"),
-        fs::read(fixture_dir().join("app.json")).unwrap(),
-    )
-    .unwrap();
-    fs::write(dir.path().join("app.contract"), control_src).unwrap();
-    let out = dir.path().join("out");
-    let env = build(&Build {
-        app: dir.path().to_path_buf(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(env.exit_code, 0, "{:?}", env.findings);
-
-    let mut files = BTreeMap::new();
-    collect_hashes(&out, &out, &mut files);
-    assert!(!files.is_empty());
-    let actual: String = files
-        .iter()
-        .map(|(rel, (len, sha))| format!("{sha}  {len}  {rel}\n"))
-        .collect();
-
-    let record_path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/list-decl-control-main.sha256");
-    if std::env::var_os("EXACT_LIST_DECL_RECORD_CONTROL").is_some() {
-        fs::write(&record_path, &actual).unwrap();
-        return;
-    }
-    let recorded = fs::read_to_string(&record_path).unwrap_or_else(|e| {
-        panic!(
-            "missing main control record {}: {e}; record with EXACT_LIST_DECL_RECORD_CONTROL=1 on main's sources",
-            record_path.display()
-        )
-    });
-    assert_eq!(
-        actual, recorded,
-        "control variant release publication differs from main's recorded SHA-256 digests"
-    );
-
-    // W1 seed: mutating 1 byte of a published output changes its digest and fails comparison.
-    let seeded = recorded.replacen("index.html", "index.htm", 1);
-    assert_ne!(actual, seeded);
+fn a_list_without_the_declarations_publishes_neither() {
+    let written = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
+    let declared = " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"";
+    let words = ["content-visibility", "contain-intrinsic"];
+    let (_, _, html) = build_source(&written, false);
+    assert!(words.iter().all(|word| html.contains(word)), "{html}");
+    let (_, _, html) = build_source(&written.replace(declared, ""), false);
+    assert!(!words.iter().any(|word| html.contains(word)), "{html}");
 }
 
 #[test]

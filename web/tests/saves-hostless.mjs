@@ -5,11 +5,22 @@ import assert from 'node:assert/strict';
 import seeds from './saves-seeds.json';
 import awaited from './saves-awaited.json';
 import {mutateSeed} from './saves-browser.mjs';
+// Nothing here changes behind a page's back, so its observers have nothing to report.
+export class MutationObserver{observe(){}disconnect(){}takeRecords(){return[];}}
 export class Node {
   constructor(tag,document){this.tagName=tag;this.document=document;this.children=[];this.attrs={};this.dataset={};this.value='';this.selectionStart=0;this.selectionEnd=0;this.selectionDirection='none';}
   get isConnected(){return this===this.document.body||this.parentElement?.isConnected===true;}
+  get ownerDocument(){return this.document;}
+  get localName(){return this.tagName;}
+  get type(){return this.attrs.type??'text';}
   get value(){return this._value??'';}
   set value(v){if(v!==this._value){this._value=String(v);this.selectionStart=this.selectionEnd=this._value.length;this.selectionDirection='none';}}
+  get selectionEnd(){return this._end;}
+  set selectionEnd(end){
+    this._end=end;
+    // A browser collapses the selection when its end moves before its start.
+    if(this.selectionStart>end)this.selectionStart=end;
+  }
   get firstElementChild(){return this.children[0]??null;}
   get nextElementSibling(){const a=this.parentElement.children;return a[a.indexOf(this)+1]??null;}
   get textContent(){return this.children.length?this.children.map(n=>n.textContent).join(''):this.text??'';}
@@ -35,6 +46,8 @@ export class Node {
   querySelector(selector){return this.querySelectorAll(selector)[0]??null;}
   focus(){this.document.activeElement=this;}
   blur(){if(this.document.activeElement===this)this.document.activeElement=this.document.body;}
+  // The page sets the selection itself after each replacement.
+  setRangeText(text,start,end){this._value=this.value.slice(0,start)+text+this.value.slice(end);}
   setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=a===b&&d!=='none'?'forward':d;}
   addEventListener(type,run){this['on'+type]=run;}
   click(){this.onclick?.({stopPropagation(){}});}
@@ -48,7 +61,7 @@ export async function compare(payload,mutate=s=>s){
   const root=document.body=new Node('body',document);document.currentScript={parentNode:root,parentElement:root,replaceWith(){},remove(){}};
   document.querySelector=s=>root.querySelector(s);document.querySelectorAll=s=>root.querySelectorAll(s);
   const events=new Map(),tasks=new Map(),fetches=[],hooks=[];let taskId=0,clock=0;
-  const context=vm.createContext({document,console,crypto,AbortController,DOMException,structuredClone,
+  const context=vm.createContext({navigator:{onLine:true},document,console,crypto,AbortController,DOMException,structuredClone,
     exactClockNow:()=>clock,
     addEventListener(name,f){events.set(name,f)},
     setTimeout(f){const id=++taskId;tasks.set(id,f);return id},clearTimeout(id){tasks.delete(id)},
@@ -64,6 +77,8 @@ export async function compare(payload,mutate=s=>s){
     for(const n of rows){texts[n.dataset.testid]=n.textContent;if(oldRows.has(n.dataset.k))assert.equal(n,oldRows.get(n.dataset.k),'retained row');}oldRows=new Map(rows.map(n=>[n.dataset.k,n]));
     const n=root.querySelector('[data-testid=title]');
     const actual={verdict,released:x.work.splice(0),cancelled:x.cancelled.splice(0),deliveries:x.deliveries.splice(0).map(({ticket,verdict})=>({ticket,verdict})),texts,input:{value:n.value,selection:[n.selectionStart,n.selectionEnd,n.selectionDirection]},focus:document.activeElement?.dataset.testid??null};
+    // A caret has no direction. The browser comparison reads it the same way.
+    const caret=actual.input.selection;if(caret[0]===caret[1]&&target.input.selection[2]==='none')caret[2]='none';
     compareFrame(sorted(actual),target,`frame ${at-1}`);
     const work=payload.expected.slice(0,at).flatMap(f=>f.released);assert.equal(fetches.length,work.length,'carrier requests');
     work.forEach((w,i)=>{const {options:o,url}=fetches[i];assert.equal(url,w.url);assert.equal(o.redirect,'error');assert.equal(o.credentials,'omit');assert.equal(o.cache,w.method==='GET'?(w.forced?'reload':'default'):undefined);if(w.method==='GET'&&i>0){const f=payload.expected.slice(0,at).find(f=>f.released.some(r=>r.ticket===w.ticket));assert.equal(hooks[i].value,f.texts['saved0-value'],'refresh after commit');assert.equal(hooks[i].pending,f.texts['saved0-pending']);}});

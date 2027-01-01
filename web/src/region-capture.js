@@ -1,10 +1,10 @@
-const stack=regionState.stack,leaf=stack.at(-1),tab=stack[0][1];
+const stack=regionState.stack,leaf=stack.at(-1),tab=/*peers{*/regionPeers.get(stack[0][1])??/*}else{*//*}peers*/stack[0][1];
 /*tabs{*/const tabs=regionRoots.map(([name,url],id)=>[name,[[id,name,url,name,leaf[4].map(()=>''),'']]]);
 const routeTab=(tabs,name)=>tabs.find(t=>t?.[0]===name);
 const selected=routeTab(tabs,tab),root=selected[1][0];
 let next=tabs.length;
 for(const visit of stack){
-  visit[0]=visit===stack[0]&&(visit===leaf||visit[2]===root[2])?root[0]:next++;
+  visit[0]=visit===stack[0]&&/*peers{*/visit[1]===tab&&/*}else{*//*}peers*/(visit===leaf||visit[2]===root[2])?root[0]:next++;
   visit[3]=tab;
 }
 selected[1]=stack;
@@ -35,11 +35,11 @@ function regionFragment(event){
 }
 function regionCapture(event){
   const entry=navigation.currentEntry,state=entry.getState();
-  regionState.entry=location.pathname+location.search;
+  regionState.entry=(location.pathname+location.search).replace(/^([^?]+)\/(?=\?|$)/,'$1');
   const depart=regionState.depart={key:entry.key,state};
   const {scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}=state||{};
   const compatible=typeof scope==='string'&&scope.startsWith(scopeKey);
-  const record={...host,scope:compatible?scope:scopeKey+crypto.randomUUID()};
+  const record={...host,scope:compatible?scope:scopeKey+Math.random()};
   const active=compatible&&priorRouter(router)||initial;
   const visit=active.stack.at(-1)[0];
   const path=routePath(document.activeElement),fields=path.length?{focus:path,focusVisit:visit,focusFrame:null}:{};

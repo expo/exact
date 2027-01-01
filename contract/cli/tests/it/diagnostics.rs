@@ -1,5 +1,6 @@
 //! Exercise the real CLI protocol and original imported locations.
 
+use crate::folder::Folder;
 use serde_json::Value;
 use std::{
     path::PathBuf,
@@ -11,9 +12,9 @@ fn diagnostics_keep_the_by_value_error_below_the_large_result_threshold() {
     assert!(std::mem::size_of::<contract::CompileError>() < 128);
 }
 
-pub(super) struct App(pub(super) PathBuf);
+pub(super) struct App(pub(super) Folder);
 impl App {
-    pub(super) fn new(name: &str) -> Self {
+    pub(super) fn new() -> Self {
         // Windows forbids quotes in filenames; backslashes still exercise JSON
         // path escaping, and both platforms retain Unicode and whitespace.
         let suffix = if cfg!(windows) {
@@ -21,9 +22,8 @@ impl App {
         } else {
             "é space\""
         };
-        let path =
-            std::env::temp_dir().join(format!("exact-json-{name}-{}-{suffix}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = Folder::new().at(suffix);
+        std::fs::create_dir(&path).unwrap();
         Self(path)
     }
     pub(super) fn write(&self, name: &str, source: &str) -> PathBuf {
@@ -39,11 +39,6 @@ impl App {
             .current_dir(&self.0)
             .output()
             .unwrap()
-    }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 pub(super) fn diagnostics(output: &Output, code: i32) -> Vec<Value> {
@@ -70,7 +65,7 @@ fn same_error(diagnostic: &Value, error: &contract::CompileError) {
 
 #[test]
 fn imported_refusals_are_json_with_original_files_and_byte_ranges() {
-    let app = App::new("imports");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Row from \"./lib/row.contract\"\ncomponent App\n  view\n    Row()\n",
@@ -99,7 +94,7 @@ fn imported_refusals_are_json_with_original_files_and_byte_ranges() {
 
 #[test]
 fn success_is_empty_diagnostics_and_writes_the_identical_plan() {
-    let app = App::new("success");
+    let app = App::new();
     let source = "component App\n  view\n    text \"hello\"\n";
     let root = app.write("app.contract", source);
     let expected = contract::compile_path(&root).unwrap().encode();
@@ -123,7 +118,7 @@ fn success_is_empty_diagnostics_and_writes_the_identical_plan() {
 
 #[test]
 fn io_and_usage_failures_stay_in_the_structured_protocol() {
-    let app = App::new("errors");
+    let app = App::new();
     app.write(
         "app.contract",
         "component App\n  view\n    text \"hello\"\n",
@@ -168,7 +163,7 @@ fn io_and_usage_failures_stay_in_the_structured_protocol() {
 
 #[test]
 fn compile_failure_preserves_an_existing_output() {
-    let app = App::new("preserve");
+    let app = App::new();
     app.write("app.contract", "component App\n  view\n    text missing\n");
     let output = app.write("out.plan", "previous verified plan");
     diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 1);
@@ -190,7 +185,7 @@ fn standalone_source_json_has_no_invented_file() {
 
 #[test]
 fn manifest_failure_uses_the_same_json_protocol() {
-    let app = App::new("manifest");
+    let app = App::new();
     app.write(
         "app.contract",
         "component App\n  view\n    text \"hello\"\n",
@@ -208,7 +203,7 @@ fn manifest_failure_uses_the_same_json_protocol() {
 
 #[test]
 fn every_command_help_succeeds_without_reading_or_changing_files() {
-    let app = App::new("help");
+    let app = App::new();
     // A literal operand would try to parse these; help must not open them.
     for flag in ["--help", "-h"] {
         app.write(flag, "this is not a Contract source\n");
@@ -269,7 +264,7 @@ fn every_command_help_succeeds_without_reading_or_changing_files() {
 
 #[test]
 fn test_cli_requires_one_file_and_keeps_explicit_flag_named_paths() {
-    let app = App::new("test-args");
+    let app = App::new();
     let source = "test \"probe\"\n  clock settle\n";
     for name in ["probe.test.contract", "--help", "-h"] {
         app.write(name, source);
@@ -316,7 +311,7 @@ fn test_cli_requires_one_file_and_keeps_explicit_flag_named_paths() {
 
 #[test]
 fn unknown_record_fields_name_declared_choices_at_the_original_import() {
-    let app = App::new("record-fields");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Person from \"./lib/model.contract\"\nuse Row from \"./lib/row.contract\"\ncomponent App\n  resource person = load() as shape Person\n  view\n    Row(person=person)\n",
@@ -363,12 +358,13 @@ fn unknown_record_fields_name_declared_choices_at_the_original_import() {
 }
 
 fn unknown_type(name: &str, in_scope: &[&str]) -> String {
-    let builtins = "AtomEvent AtomFace ClipboardEvent DOMRect DOMRectReadOnly DragDataItem
-        DragEvent Failure FocusEvent FrameCapture FrameDownload FrameNavigation FrameNewWindow
-        FrameUserPrompt Geometry HistorySwipeEvent InputEvent IntersectionObserverEntry
-        KeyboardEvent KeyboardGeometryEvent MIDIMessageEvent MarkdownSelection MediaMetadata
-        MediaSessionActionDetails MouseEvent Picked PointerEvent ReorderEvent ScrollDragEvent
-        ScrollEvent Selection TextDecorationSpan TextDecorations ToggleEvent WheelEvent";
+    let builtins =
+        "AtomEvent AtomFace CharacterRange ClipboardEvent CompositionEvent DOMRect DOMRectReadOnly DragDataItem
+        DragEvent Failure FocusEvent FrameCapture FrameDownload FrameMessage FrameNavigation FrameNewWindow
+        FrameUserPrompt Geometry Grapheme HistorySwipeEvent InputEvent IntersectionObserverEntry
+        KeyboardEvent KeyboardGeometryEvent ListActionEvent LoadedModel MIDIMessageEvent MarkdownSelection MediaMetadata
+        MediaSessionActionDetails ModelClip MouseEvent Picked PointerEvent PointerSample RangeResult ReorderEvent ScrollDragEvent
+        ScrollEvent ScrollMetrics Selection SnapEvent SnapTarget TextDecorationSpan TextDecorations TextRange ToggleEvent WheelEvent";
     let mut names: Vec<_> = builtins.split_whitespace().collect();
     names.extend_from_slice(in_scope);
     names.sort_unstable();
@@ -378,7 +374,7 @@ fn unknown_type(name: &str, in_scope: &[&str]) -> String {
 
 #[test]
 fn unknown_types_list_named_choices_at_the_original_import() {
-    let app = App::new("type-choices");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Wrapper from \"./lib/model.contract\"\ntype Zulu = {\n  value: number,\n}\ncomponent App:\n  view:\n    text \"é\"\n",
@@ -414,7 +410,7 @@ fn unknown_types_list_named_choices_at_the_original_import() {
 
 #[test]
 fn type_choices_follow_the_resolver_without_duplicate_or_unavailable_names() {
-    let app = App::new("type-choice-namespaces");
+    let app = App::new();
     let body = "component App\n  props\n    value: strng\n  view\n    text \"hello\"\n";
     for (prefix, extra) in [
         ("", vec![]),
@@ -442,7 +438,7 @@ fn type_choices_follow_the_resolver_without_duplicate_or_unavailable_names() {
 
 #[test]
 fn missing_component_props_report_the_whole_call_interface() {
-    let app = App::new("missing-props");
+    let app = App::new();
     let used_root = "use Row from \"./lib/row.contract\"\ncomponent App\n  provide\n    theme = \"Light\"\n  view\n    Row()\n";
     let unused_root =
         "use Row from \"./lib/row.contract\"\ncomponent App\n  view\n    text \"No instance\"\n";
@@ -494,7 +490,7 @@ fn missing_component_props_report_the_whole_call_interface() {
 
 #[test]
 fn unknown_components_report_merged_declarations_at_the_original_use() {
-    let app = App::new("unknown-components");
+    let app = App::new();
     let root = app.write("app.contract", "");
     app.write("lib/badge.contract", "type BadgeInfo = {\n  title: string,\n}\nfn badgeText() -> string = \"badge\"\ncomponent Badge:\n  view:\n    text badgeText()\ncomponent Zulu:\n  view:\n    text \"zulu\"\n");
     let source = "use Badge from \"./badge.contract\"\ncomponent Row\n  view\n    Badg()\n";
@@ -551,7 +547,7 @@ fn unknown_components_report_merged_declarations_at_the_original_use() {
 
 #[test]
 fn unknown_import_lists_only_target_exports_and_repairs_through_the_cli() {
-    let app = App::new("import-choices");
+    let app = App::new();
     app.write("leaf.contract", "type Item = {\n  name: string,\n}\nstyle Line:\n  padding-top=10\nfn label() -> string = \"label\"\ncomponent Row:\n  view:\n    text \"row\"\ncomponent Badge:\n  view:\n    text \"badge\"\n");
     for name in ["Left", "Right"] {
         app.write(
@@ -598,7 +594,7 @@ fn unknown_import_lists_only_target_exports_and_repairs_through_the_cli() {
 
 #[test]
 fn empty_import_choices_exclude_fonts_and_keep_nested_locations() {
-    let app = App::new("empty-import-choices");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Wrap from \"./lib/wrap.contract\"\ncomponent App\n  view\n    Wrap()\n",
@@ -624,7 +620,7 @@ fn empty_import_choices_exclude_fonts_and_keep_nested_locations() {
 
 #[test]
 fn unknown_component_props_report_all_names_and_declared_choices() {
-    let app = App::new("unknown-props");
+    let app = App::new();
     let root = app.write("app.contract", "");
     app.write("lib/card.contract", "component Card\n  props\n    title: string\n    count: number\n  inject\n    theme: string\n  view\n    text `${theme} ${title} ${count}`\n");
     let row = "use Card from \"./card.contract\"\ncomponent Row\n  provide\n    theme = \"Light\"\n  view\n    Card(ARGS)\n";
@@ -687,7 +683,7 @@ fn unknown_component_props_report_all_names_and_declared_choices() {
     );
     app.write(
         "app.contract",
-        "component Empty\n  view\n    text \"No props\"\ncomponent App\n  view\n    Empty()\n",
+        "component App\n  view\n    Empty()\ncomponent Empty\n  view\n    text \"No props\"\n",
     );
     assert!(diagnostics(&app.run(&[root.to_str().unwrap(), "--json"]), 0).is_empty());
 }
@@ -695,7 +691,7 @@ fn unknown_component_props_report_all_names_and_declared_choices() {
 // @ref LLP 1035.005.000 D1 — effects are inferred; the clause is refused.
 #[test]
 fn an_imported_writes_clause_is_refused_at_its_token_and_symbols_show_the_inferred_effects() {
-    let app = App::new("action-effects");
+    let app = App::new();
     let used = "use Toggle from \"./lib/toggle.contract\"\ncomponent App\n  view\n    column\n      Toggle()\n      Toggle()\n";
     let unused =
         "use Toggle from \"./lib/toggle.contract\"\ncomponent App\n  view\n    text \"unused\"\n";
@@ -793,7 +789,7 @@ fn the_plans_allowlist_is_every_slot_the_body_writes_or_sends_in_slot_order() {
 
 #[test]
 fn missing_providers_report_every_absent_inject_on_the_use_path() {
-    let app = App::new("missing-provides");
+    let app = App::new();
     // A sibling component's `provide` section cannot satisfy the use
     // (LLP 1035.005.000 D9: a section covers its own component's view).
     let sibling = "use Row from \"./lib/row.contract\"\ncomponent App\n  view\n    view\n      Other()\n      Row()\ncomponent Other\n  provide\n    locale = \"Sibling\"\n  view\n    text \"Other branch\"\n";
@@ -870,7 +866,7 @@ fn missing_providers_report_every_absent_inject_on_the_use_path() {
 
 #[test]
 fn unknown_functions_suggest_only_one_available_global_spelling() {
-    let app = App::new("function-hints");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Row from \"./row.contract\"\ncomponent App\n  view\n    Row()\n",
@@ -1009,165 +1005,12 @@ fn unknown_functions_suggest_only_one_available_global_spelling() {
     }
 }
 
-#[test]
-fn action_hints_use_authored_scopes_and_preserve_refusal_locations() {
-    let app = App::new("action-hints");
-    let action = "  state count = 0\n  action save\n    count = count + 1\n";
-    for (typo, id) in [
-        ("svae", "type-unknown-name"),
-        ("sav()", "type-unknown-function"),
-        ("savee", "type-unknown-name"),
-        ("saxe", "type-unknown-name"),
-    ] {
-        let source = format!("component Row\n{action}  view\n    button \"é\" press={typo}\n");
-        let child = app.write("row.contract", &source).canonicalize().unwrap();
-        let root = app.write(
-            "app.contract",
-            "use Row from \"./row.contract\"\ncomponent App\n  view\n    Row()\n",
-        );
-        let error = contract::compile_path(&root).unwrap_err();
-        assert_eq!(error.id, id, "{error}");
-        assert!(error.message.ends_with("; did you mean `save`?"), "{error}");
-        assert_eq!(error.file.as_deref(), Some(child.as_path()));
-        assert_eq!(error.span.line, 6);
-        assert_eq!(
-            error.span.col as usize,
-            source.lines().nth(5).unwrap().find(typo).unwrap() + 1
-        );
-        let mapped = contract::compile_path_mapped(&root).err().unwrap();
-        assert_eq!(mapped, error);
-        same_error(
-            &diagnostics(
-                &app.run(&[root.to_str().unwrap(), "--json", "-o", "refused.plan"]),
-                1,
-            )[0],
-            &error,
-        );
-        assert!(!app.0.join("refused.plan").exists());
-        let human = app.run(&[root.to_str().unwrap()]);
-        assert!(String::from_utf8_lossy(&human.stderr).contains(&error.message));
-        app.write("row.contract", &source.replace(typo, "save"));
-        contract::compile_path(&root).unwrap();
-    }
-    // Props and injections are actions in the child; slot children retain the
-    // caller's scope. Passing an action prop is also an action-valued position.
-    for (source, typo, correct) in [
-        (format!("component App\n{action}  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=commit\n"), "svae", "save"),
-        (format!("component App\n{action}  view\n    Row(commit=save)\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=comimt\n"), "comimt", "commit"),
-        (format!("component App\n{action}  provide\n    commit = save\n  view\n    Row()\ncomponent Row\n  inject\n    commit: action\n  view\n    button \"Save\" press=comimt()\n"), "comimt", "commit"),
-        (format!("component App\n{action}  view\n    Row()\n      button \"Save\" press=svae\ncomponent Row\n  slot\n  view\n    column\n      children\n"), "svae", "save"),
-        (format!("component App\n{action}  task timer mount\n    every(1000, svae)\n  view\n    text count.toString()\n"), "svae", "save"),
-    ] {
-        let error = contract::compile(&source).unwrap_err();
-        assert!(error.message.ends_with(&format!("; did you mean `{correct}`?")), "{error}");
-        contract::compile(&source.replace(typo, correct)).unwrap();
-    }
-    // Never offer another component's action, a shadowed action, or an
-    // ambiguous correction; a generated spelling cannot be written. Global
-    // functions are not handlers.
-    for source in [
-        format!("component App\n  view\n    button \"Save\" press=svae\n    Row()\ncomponent Row\n{action}  view\n    text count.toString()\n"),
-        format!("component App\n{action}  view\n    Row()\ncomponent Row\n  view\n    button \"Save\" press=svae\n"),
-        format!("component App\n{action}  action sale\n    count = 1\n  view\n    button \"Save\" press=sace\n"),
-        format!("component App\n{action}  resource items = items() as shape number[]\n  view\n    for save in items key=save.toString()\n      button \"Save\" press=svae\n"),
-        format!("component App\n{action}  state chosen = some(1)\n  view\n    match chosen\n      case some(save)\n        button \"Save\" press=svae\n      case none\n        text \"None\"\n"),
-        "fn save() -> number = 1\ncomponent App:\n  view:\n    button \"Save\" press=svae()\n".into(),
-    ] {
-        let error = contract::compile(&source).unwrap_err();
-        assert!(matches!(error.id.as_str(), "type-unknown-name" | "type-unknown-function"), "{error}");
-        assert!(!error.message.contains("did you mean"), "{error}");
-    }
-    // A local in the opposite branch must not hide this arm's action.
-    let source = format!("component App\n{action}  state chosen = some(1)\n  view\n    column\n      match chosen\n        case some(save)\n          text save.toString()\n        case none\n          button \"Save\" press=svae\n");
-    let error = contract::compile(&source).unwrap_err();
-    assert!(error.message.ends_with("; did you mean `save`?"), "{error}");
-    contract::compile(&source.replace("svae", "save")).unwrap();
-}
-
-#[test]
-fn forwarded_action_hints_link_the_supplied_argument_through_props_and_providers() {
-    let app = App::new("forwarded-action-hints");
-    let action = "  state count = 0\n  action save\n    count = count + 1\n";
-    for (source, typo) in [
-        (format!("component App\n{action}  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action\n  view\n    Leaf(submit=commit)\ncomponent Leaf\n  props\n    submit: action\n  view\n    button \"Save\" press=submit\n"), "svae"),
-        (format!("component App\n{action}  provide\n    commit = svae\n  view\n    Row()\ncomponent Row\n  view\n    Leaf()\ncomponent Leaf\n  inject\n    commit: action\n  view\n    button \"Save\" press=commit()\n"), "svae"),
-        ("component App\n  state count = 0\n  action save(value: number)\n    count = value\n  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=commit(1)\n".into(), "svae"),
-        (format!("component App\n{action}  view\n    Row(sace=sace)\ncomponent Row\n  props\n    sace: action\n  state n = 0\n  action sale\n    n = 1\n  view\n    button \"Save\" press=sace\n"), "sace"),
-    ] {
-        let path = app.write("app.contract", &source).canonicalize().unwrap();
-        let error = contract::compile_path(&path).unwrap_err();
-        assert!(error.message.ends_with("; did you mean `save`?"), "{error}");
-        assert_eq!(error.related.len(), 1, "{error}");
-        let related = &error.related[0];
-        assert_eq!(related.file.as_deref(), Some(path.as_path()));
-        assert_eq!(related.span.line, 6);
-        assert!(related.note.contains(typo));
-        assert_eq!(source.lines().nth(5).unwrap()[related.span.col as usize-1..related.span.end_col as usize-1], *typo);
-        assert_eq!(contract::compile_path_mapped(&path).err().unwrap(), error);
-        let errors = diagnostics(&app.run(&[path.to_str().unwrap(), "--json"]), 1);
-        assert_eq!(errors[0], serde_json::from_str::<Value>(&error.to_json()).unwrap());
-        // Only the indicated caller expression is repaired; child names stay.
-        let mut repaired = source.lines().map(str::to_owned).collect::<Vec<_>>();
-        let line = &mut repaired[related.span.line as usize-1];
-        line.replace_range(related.span.col as usize-1..related.span.end_col as usize-1, "save");
-        contract::compile(&repaired.join("\n")).unwrap();
-    }
-    let source = "component App\n  view\n    First()\n    Second()\ncomponent First\n  state n = 0\n  action save\n    n = 1\n  view\n    Leaf(submit=sace)\ncomponent Second\n  state n = 0\n  action sale\n    n = 1\n  view\n    Leaf(submit=sace)\ncomponent Leaf\n  props\n    submit: action\n  view\n    button \"Go\" press=submit\n";
-    // Each child's call site is checked in its own scope, so each gets the
-    // correction its own actions support, first `First`'s, then `Second`'s.
-    let error = contract::compile(source).unwrap_err();
-    assert_eq!(error.id, "type-unknown-name");
-    assert_eq!(error.span.line, 10);
-    assert!(error.message.ends_with("; did you mean `save`?"), "{error}");
-    assert!(error.related.is_empty());
-    let source = source.replacen("submit=sace", "submit=save", 1);
-    let error = contract::compile(&source).unwrap_err();
-    assert_eq!(error.span.line, 16);
-    assert!(error.message.ends_with("; did you mean `sale`?"), "{error}");
-    // Repaired, only the fixture's two-node root remains to refuse.
-    let error = contract::compile(&source.replace("submit=sace", "submit=sale")).unwrap_err();
-    assert_eq!(error.id, "lower-one-root");
-}
-
-#[test]
-fn action_hints_respect_call_intrinsics_and_function_precedence() {
-    for (name, typo, global) in [
-        ("pending", "pendign", ""),
-        ("failed", "fialed", ""),
-        ("path", "paht", ""),
-        ("save", "svae", "fn save() -> number = 1\n"),
-    ] {
-        let declarations = format!(
-            "{global}component App\n  state count = 0\n  action {name}\n    count = count + 1\n"
-        );
-        for view in [
-            format!("  view\n    button \"Save\" press={typo}()\n"),
-            format!("  view\n    Row(commit={typo})\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=commit()\n"),
-            format!("  provide\n    commit = {typo}\n  view\n    Row()\ncomponent Row\n  inject\n    commit: action\n  view\n    button \"Save\" press=commit()\n"),
-        ] {
-            let error = contract::compile(&format!("{declarations}{view}")).unwrap_err();
-            assert_eq!(error.id, "type-unknown-function", "{error}");
-            assert!(!error.message.contains("did you mean"), "{error}");
-            assert!(error.related.is_empty());
-        }
-        // Bare action references and timers do not invoke the expression
-        // intrinsic/function resolver, even when forwarded through a prop.
-        for view in [
-            format!("  view\n    button \"Save\" press={typo}\n"),
-            format!("  task timer mount\n    every(1000, {typo})\n  view\n    text count.toString()\n"),
-            format!("  view\n    Row(commit={typo})\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=commit\n"),
-        ] {
-            let source = format!("{declarations}{view}");
-            let error = contract::compile(&source).unwrap_err();
-            assert!(error.message.ends_with(&format!("; did you mean `{name}`?")), "{error}");
-            contract::compile(&source.replace(typo, name)).unwrap();
-        }
-    }
-}
+#[path = "action_hints.rs"]
+mod action_hints;
 
 #[test]
 fn path_guidance_uses_the_route_table_and_original_imported_call_location() {
-    let app = App::new("path-guidance");
+    let app = App::new();
     let root = app.write("app.contract", "use Row from \"./lib/row.contract\"\nroutes nav\n  home \"/\"\n    post \"/post/:id\"\n    archive \"/archive/:year/:id\"\n  notfound\ncomponent App\n  view\n    column\n      Row(id=\"a\")\n      Row(id=\"b\")\n");
     for (expr, message, fixed) in [
         (
@@ -1234,22 +1077,24 @@ fn path_guidance_keeps_missing_table_literal_name_and_segment_errors_distinct() 
     for expr in ["path()", "path(routeName)", "path(1)"] {
         let error = contract::compile(&base.replace("EXPR", expr)).unwrap_err();
         assert_eq!(error.id, "route-unknown");
-        assert_eq!(
-            error.message,
-            "`path()` needs a string-literal route name as its first argument"
+        assert!(
+            error
+                .message
+                .starts_with("`path()` needs a string-literal route name as its first argument. To choose between routes, write each call: `match "),
+            "{error}"
         );
     }
     let missing =
         contract::compile("component App\n  view\n    text path(\"home\")\n").unwrap_err();
     assert_eq!(missing.id, "route-unknown");
     assert_eq!(missing.message, "declare `routes` to use `path()`");
-    for value in ["", ".", ".."] {
+    for value in ["", ".", "..", "a/b", r"a\\b", r"a\u0000b"] {
         let expr = format!("path(\"post\", \"{value}\")");
         let error = contract::compile(&base.replace("EXPR", &expr)).unwrap_err();
         assert_eq!(error.id, "route-unknown");
         assert_eq!(
             error.message,
-            "a path parameter cannot be empty, `.` or `..`"
+            r"a path parameter cannot be empty, `.` or `..`, or contain `/`, `\` or NUL. Use two path parameters or `?id: string identity`"
         );
     }
     let bad_type = contract::compile(&base.replace("EXPR", "path(\"post\", true)")).unwrap_err();
@@ -1266,7 +1111,7 @@ fn path_guidance_keeps_missing_table_literal_name_and_segment_errors_distinct() 
 
 #[test]
 fn function_calls_report_ordered_types_and_argument_positions_at_imported_sites() {
-    let app = App::new("call-signatures");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Row from \"./lib/row.contract\"\ncomponent App\n  view\n    Row()\n",
@@ -1380,7 +1225,7 @@ fn function_calls_report_ordered_types_and_argument_positions_at_imported_sites(
 
 #[test]
 fn deep_views_are_refused_without_aborting_the_compiler() {
-    let app = App::new("view-depth");
+    let app = App::new();
     for depth in [255, 256, 257, 400, 800] {
         let mut source = String::from("component App\n  view\n");
         for level in 0..depth {
@@ -1415,7 +1260,7 @@ mod authored;
 
 #[test]
 fn missing_providers_merge_across_paths_to_the_same_site() {
-    let app = App::new("shared-providers");
+    let app = App::new();
     let shared = r#"component Left
   provide
     mode = "day"
@@ -1480,4 +1325,66 @@ fn an_element_key_explains_list_identity_and_keyboard_input() {
         "component App\n  view\n    column\n      for n in [1, 2] key=n\n        text `${n}`\n",
     )
     .unwrap();
+}
+
+/// What needs the routes is not refused too, and the example in the message compiles.
+#[test]
+fn a_routes_block_that_does_not_parse_is_one_error_with_the_form() {
+    let app = App::new();
+    let path = app.0.join("app.contract");
+    let source = |routes: &str| {
+        format!("{routes}\n\ncomponent App:\n  action open(id: string):\n    nav = go(nav, path(\"item\", id))\n  view:\n    column:\n      text top(nav).name\n      button \"One\" press=open(\"1\")\n      outlet\n\ncomponent Head(router: Router):\n  view:\n    text `${{depth(router)}}`\n\ncomponent List:\n  view:\n    h1 \"List\"\n\ncomponent Item(id: string):\n  view:\n    h1 id\n")
+    };
+    let rows = "  list \"/\" List\n  item \"/items/:id\" Item";
+    let (router, route) = (
+        "`routes` takes the name of the router",
+        "a route is a name, an address and a component",
+    );
+    for (routes, line, lead) in [
+        (format!("routes:\n{rows}"), 1, router),
+        (format!("routes start=list\n{rows}"), 1, router),
+        ("routes nav:\n  \"/\" List".into(), 2, route),
+        ("routes nav:\n  list: \"/\" List".into(), 2, route),
+        ("routes nav:\n  list \"/\" -> List".into(), 2, route),
+    ] {
+        app.write("app.contract", &source(&routes));
+        let errors = diagnostics(&app.run(&[path.to_str().unwrap(), "--json"]), 1);
+        assert_eq!(errors.len(), 1, "{routes}\n{errors:?}");
+        assert_eq!(errors[0]["line"], line, "{routes}");
+        let message = errors[0]["message"].as_str().unwrap();
+        let shown = message.strip_prefix(&format!("{lead}, as in\n"));
+        let shown = shown.unwrap_or_else(|| panic!("{message}"));
+        app.write("app.contract", &source(&shown.replace("\n  ", "\n")[2..]));
+        diagnostics(&app.run(&[path.to_str().unwrap(), "--json"]), 0);
+    }
+}
+
+#[test]
+fn an_imported_fn_or_shape_as_a_placeholder_is_refused_at_its_name() {
+    let app = App::new();
+    app.write(
+        "radio.contract",
+        "type Radio = {\n  title: string,\n}\nfn silent() -> Radio = Radio(title=\"Off\")\n",
+    );
+    let source = |placeholder: &str| {
+        format!("use Radio, silent from \"./radio.contract\"\ncomponent App:\n  resource radio = radioOf() as shape Radio else {placeholder}\n  view:\n    text radio.title\n")
+    };
+    app.write("app.contract", &source("silent()"));
+    let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["id"], "type-placeholder-fn");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("`radio`'s placeholder calls a `fn`"),
+        "{message}"
+    );
+    assert_eq!(
+        (&errors[0]["line"], &errors[0]["col"]),
+        (&3.into(), &50.into())
+    );
+    app.write("app.contract", &source("Radio(title=\"Off\")"));
+    let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
+    assert_eq!(errors[0]["id"], "type-placeholder-shape");
+    app.write("app.contract", &source("empty(title=\"Off\")"));
+    diagnostics(&app.run(&["app.contract", "--json"]), 0);
 }

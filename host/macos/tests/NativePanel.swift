@@ -19,7 +19,7 @@ final class PanelModule: ExactModule {
         owner, props, events in
         Panel(owner, props["phase"]!, events)
       },
-      "later-panel": ExactNativeFactory(for: PanelModule.self) { owner, _, events in
+      "route-panel": ExactNativeFactory(for: PanelModule.self) { owner, _, events in
         Panel(owner, "later", events)
       },
     ]
@@ -40,7 +40,9 @@ final class PanelModule: ExactModule {
     if ProcessInfo.processInfo.arguments.contains("--close-at-quit") {
       let app = NSApp.delegate as! ExactMacAppDelegate
       let registry = app.windowRegistryStorage as! MacWindowRegistry
-      let auxiliary = registry.findWindow(sessionId: 2, targetId: nil)!
+      let auxiliary = NSApp.windows.compactMap { $0 as? ExactWindow }.first {
+        $0.sessionView?.isPrimaryWindow == false
+      }!
       auxiliary.close()
       precondition(registry.liveCount == 1)
     }
@@ -50,10 +52,12 @@ final class PanelModule: ExactModule {
 
 final class PanelSurface: NSView {
   private(set) var firstSize: CGSize?
+  private(set) weak var container: NSView?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil && firstSize == nil { firstSize = bounds.size }
+    if window != nil { container = superview }
   }
 }
 
@@ -61,12 +65,16 @@ final class Panel: ExactNativeInstance {
   let box = PanelSurface()
   let owner: PanelModule
   let phase: String
+  private var updatedWithActions: Bool?
   override var view: ExactNativeView { box }
 
   init(_ owner: PanelModule, _ phase: String, _ events: ExactNativeEvents) {
     self.owner = owner
     self.phase = phase
     super.init(events: events)
+    precondition(
+      phase == "reuse" || CATransaction.disableActions(),
+      "expected a new view to appear in its place")
     precondition(owner.live.insert(ObjectIdentifier(self)).inserted)
     if phase == "auxiliary" { owner.auxiliary = true }
     if phase == "row-28" {
@@ -90,10 +98,14 @@ final class Panel: ExactNativeInstance {
   }
 
   private var primaryWindow: SessionView {
-    NSApp.windows.compactMap { $0.contentView as? SessionView }.first(where: \.isPrimaryWindow)!
+    owner.context.displayView as! SessionView
   }
 
   override func setProps(_ props: [String: String]) throws {
+    if phase == "reuse" {
+      updatedWithActions = !CATransaction.disableActions()
+      return
+    }
     precondition(phase == "first" && props["phase"] == "mounted" && !owner.updated)
     precondition(box.window != nil && box.frame.size == CGSize(width: 200, height: 120))
     let container = box.superview!
@@ -102,6 +114,7 @@ final class Panel: ExactNativeInstance {
     precondition(
       container.hitTest(NSPoint(x: container.frame.minX - 4, y: container.frame.midY)) == nil)
     box.frame = container.bounds
+    checkAnimations()
     if CommandLine.arguments.contains("--refuse-props") {
       precondition(!owner.refused)
       owner.refused = true
@@ -110,6 +123,64 @@ final class Panel: ExactNativeInstance {
     }
     owner.updated = true
     try checkRebinding()
+    try checkRoutes()
+  }
+
+  private func checkRoutes() throws {
+    let container = NSView(frame: box.bounds)
+    let context = owner.context
+    try context.setRoute("/hud/one", in: container)
+    let child = container.subviews.first as! SessionView
+    precondition(child.appHandle != nil && child.appHandle == primaryWindow.appHandle)
+    precondition(child.rootedWindow && !child.isPrimaryWindow)
+    try context.setRoute("/hud/one", in: container)
+    try context.setRoute("/hud/two", in: container)
+    precondition(container.subviews == [child])
+    precondition(stringBytes { exact_session_url(child.session, $0) } == "/hud/two")
+    try context.setRoute("/guarded", in: container)
+    precondition(stringBytes { exact_session_url(child.session, $0) } == "/locked")
+    try context.setRoute("/hud/two", in: container)
+    let nested = ExactModuleContext()
+    nested.displayView = child
+    for (source, path) in [(nested, "/hud/one"), (context, "/missing")] {
+      do {
+        try source.setRoute(path, in: NSView())
+        preconditionFailure("unexpected mount")
+      } catch {}
+    }
+    let id = child.testIds.first { $0.value == "reading" }!.key
+    let generation = child.snapshot!.node(id)!.generation
+    let reply = ExactReply { _ in
+      precondition(!child.postNativeViewInput(id, generation, .message, "stale"))
+    }
+    try context.setRoute(nil, in: container)
+    try context.setRoute(nil, in: container)
+    precondition(container.subviews.isEmpty && child.retired)
+    reply.fail("late")
+    precondition(child.superview == nil)
+
+    let lease = ExactModuleContext()
+    lease.displayView = primaryWindow
+    try lease.setRoute("/hud/one", in: container)
+    let old = container.subviews.first as! SessionView
+    let next = exact_app_auth_epoch(primaryWindow.appHandle) + 1
+    precondition(checkEmbeddedRoutes(primaryWindow, epoch: next))
+    precondition(old.retired && container.subviews.isEmpty)
+    try lease.setRoute("/hud/two", in: container)
+    let replacement = container.subviews.first as! SessionView
+    lease.close()
+    precondition(replacement.retired && container.subviews.isEmpty)
+  }
+
+  private func checkAnimations() {
+    precondition(box.layer?.animationKeys() == nil, "expected the frame to change at once")
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 10
+      box.animator().alphaValue = 0.5
+    }
+    precondition(box.layer?.animationKeys() != nil, "expected the update to animate")
+    box.layer?.removeAllAnimations()
+    box.alphaValue = 1
   }
 
   // A recycled container releases its module before any replacement is configured.
@@ -119,12 +190,26 @@ final class Panel: ExactNativeInstance {
     let session = parent as! SessionView
     precondition(AppModuleHost.attached(to: session) != nil)
     let container = SceneNativeViewContainer(frame: .zero)
-    func bind(_ id: UInt32) throws {
+    func bind(_ id: UInt32, step: Int = 0) throws {
       try container.configure(
-        nodeId: id, payload: "sample-panel\0" + #"{"phase":"reuse"}"#, sessionView: session)
+        nodeId: id, payload: "sample-panel\0" + #"{"phase":"reuse","step":\#(step)}"#,
+        sessionView: session)
     }
     try bind(1)
-    let old = container.instance!
+    let old = container.instance as! Panel
+    // The host applies a scene with actions off. A group around it can animate the page.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    try bind(1, step: 1)
+    precondition(old.updatedWithActions == true, "expected actions in an update")
+    NSAnimationContext.beginGrouping()
+    NSAnimationContext.current.allowsImplicitAnimation = true
+    CATransaction.setDisableActions(true)
+    try bind(1, step: 2)
+    precondition(old.updatedWithActions == false, "expected no actions inside a group")
+    NSAnimationContext.endGrouping()
+    CATransaction.commit()
+    precondition(container.instance === old, "expected both updates to keep the view")
     let source = UInt32.max - 1
     precondition(session.views[source] == nil)
     session.views[source] = container
@@ -164,7 +249,8 @@ final class Panel: ExactNativeInstance {
         "\(phase) first mounted at \(String(describing: box.firstSize)), expected \(fixed)")
     }
     if phase == "temporary" {
-      let container = box.superview!
+      precondition(box.superview == nil, "expected the view to leave before destroy()")
+      let container = box.container!
       let mask = container.layer?.mask as? CAShapeLayer
       precondition(mask?.path?.boundingBox == container.bounds.insetBy(dx: 4, dy: 4))
       precondition(

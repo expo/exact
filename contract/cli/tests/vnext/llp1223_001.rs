@@ -5,19 +5,10 @@
 use super::exact_runner::Kernel;
 use super::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
 use super::{boot, text_of, view_id, EmptySource};
+use crate::folder::Folder;
 use exact_kernel_style::{Display, PositionType, PropId, StyleId};
 use exact_plan::Plan;
-use std::path::{Path, PathBuf};
-
-fn temp_dir(name: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("exact-llp1223-{name}-{nanos}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use std::path::Path;
 
 fn boot_plan(plan: Plan) -> Runner<EmptySource> {
     let decoded = Plan::decode(&plan.encode()).expect("plan round-trip");
@@ -100,7 +91,7 @@ component Child:
 
     // 3. Multi-file `use { Sort, Base } from "./parts.contract"` resolves shorthand `enum`
     //    and `style Child = Base with` AFTER `scope.rs` merging in `normalize_merged`.
-    let dir = temp_dir("multifile-ast");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("parts.contract"),
         r##"
@@ -142,7 +133,6 @@ component App:
     let plan = contract::compile_path(&app_path).expect("multi-file vNext compiles");
     let r = boot_plan(plan);
     assert_eq!(text_of(&r, "sort-label"), "Featured");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Property `1223.001/zero-silent-drop-styles-and-media` (D2):
@@ -155,7 +145,7 @@ fn llp1223_zero_silent_drop_styles_and_media() {
     // 1. Multi-file `@media (prefers-reduced-motion: reduce)` with `@media`-only `transition` and
     //    `animation`, inherited across `style Child = Base with`, and effective merged `:hover`
     //    in `style=[Base, active ? Child : none]`.
-    let dir = temp_dir("multifile-media");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("styles.contract"),
         r##"
@@ -201,7 +191,6 @@ component App:
     let mut r = boot_plan(plan);
     let chip = view_id(&r, "chip");
     r.dispatch(chip, Event::Press).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 2. `apps/hello` stays exact 257 B on Format-7 with zero synthesized `@exact_rm` resource (`P9`).
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -323,6 +312,32 @@ component App:
 "#;
     let err = contract::compile(bad_with_style).unwrap_err();
     assert_eq!(err.id, "syntax-with-style-non-inherited", "{err}");
+}
+
+#[test]
+fn conditional_styles_keep_the_class_value_on_either_side() {
+    use exact_kernel_style::BoxSizing::{BorderBox, ContentBox};
+    let source = r#"
+style Base:
+  box-sizing="border-box"
+style Other:
+  box-sizing="content-box"
+style Pad:
+  min-height=40 padding="7px 0"
+component App:
+  state on = false
+  view:
+    column:
+      button("Select", class=Base, style=[on ? Base : Pad], testId="same")
+      column(class=Base, style=[!on ? Pad : Other], testId="omitted")
+      column(class=Base, style=[on ? Pad : Other], testId="override")
+"#;
+    let (_, r) = boot(source, EmptySource);
+    let sizing = |id| r.kernel().node(view_id(&r, id)).unwrap().style.box_sizing;
+    assert_eq!(
+        [sizing("same"), sizing("omitted"), sizing("override")],
+        [BorderBox, BorderBox, ContentBox]
+    );
 }
 
 /// `style=[cond ? A : B]` admits a host look both styles write alike, and refuses one they
@@ -485,7 +500,7 @@ component App:
     nav = push(nav, path("product"))
   view:
     column(testId="shell"):
-      outlet(nav)
+      outlet
       row(role="tablist", testId="root-tabs"):
         button(role="tab", press=goHome, testId="tab-home"):
           text("Home")
@@ -576,13 +591,37 @@ component ProductScreen:
         "horizontal scroll must be skipped by chrome scroll-edge = primary"
     );
 
+    let guarded = chrome_src
+        .replace(
+            "\"/product\" ProductRoute\n",
+            "\"/product\" ProductRoute:\n    when allowed else redirect home\n",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  state allowed = true\n",
+        );
+    let (_, mut r) = boot(&guarded, EmptySource);
+    let tab_prod = view_id(&r, "tab-prod");
+    r.dispatch(tab_prod, Event::Press).unwrap();
+    let id = |name, prop| {
+        let key = r.kernel().find_by_test_id(name)[0];
+        let node = r.kernel().node_by_key(key).unwrap();
+        node.props.str(prop).map(str::to_owned)
+    };
+    assert!(id("vert-body", PropId::Id).is_some());
+    assert_eq!(
+        id("prod-root", PropId::NavigationScroll),
+        id("vert-body", PropId::Id),
+        "a guarded page keeps its chrome"
+    );
+
     // Seeded `chrome` refusals.
     let chrome_no_scroll = r#"
 routes nav
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     scroll-edge = primary
@@ -605,7 +644,7 @@ component App:
     nav = push(nav, path("p"))
   view:
     column:
-      outlet(nav)
+      outlet
       row(role="tablist", display=(shown ? "flex" : "none")):
         button(role="tab", press=goP):
           text("P")
@@ -626,7 +665,7 @@ routes nav
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     tab-bar = false
@@ -644,7 +683,7 @@ routes nav
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   state hide = false
   chrome:
@@ -814,6 +853,38 @@ component App:
     assert_eq!(
         contract::compile(out_src).unwrap_err().id,
         "syntax-no-out-member"
+    );
+}
+
+/// A view `let` takes a derive only when its body reads it, at any depth and outside a scope that
+/// binds the name again (`P9`). The value of an unread `let` is still checked.
+#[test]
+fn llp1223_only_a_read_view_let_takes_a_derive() {
+    let derives = |body: &str| {
+        let src = format!(
+            "component App\n  state xs = [1, 2]\n  view\n    column\n      let a = xs.length + 1\n{body}"
+        );
+        contract::compile(&src)
+            .unwrap_or_else(|e| panic!("{e}\n{src}"))
+            .derives
+            .len()
+    };
+    assert_eq!(derives("      text \"x\"\n"), 0);
+    assert_eq!(derives("      text \"x\"\n      text `${a}`\n"), 1);
+    assert_eq!(
+        derives("      if xs.length > 5\n        text \"x\"\n      else\n        row\n          text `${1 + a}`\n"),
+        1
+    );
+    assert_eq!(
+        derives("      for a in xs key=`${a}`\n        text `${a}`\n"),
+        0
+    );
+    assert_eq!(derives("      text `${xs.map(a => a + 1).length}`\n"), 0);
+    let unread_action =
+        "component App\n  action go\n  view\n    column\n      let a = go\n      text \"x\"\n";
+    assert_eq!(
+        contract::compile(unread_action).unwrap_err().id,
+        "lower-action-as-value"
     );
 }
 
@@ -991,7 +1062,7 @@ component App:
     nav = push(nav, path("detail", "42"))
   view:
     column:
-      outlet(nav)
+      outlet
       button("Idle", press=goNone, testId="go-idle")
       button("Real", press=goReal, testId="go-real")
 component HomeScreen:

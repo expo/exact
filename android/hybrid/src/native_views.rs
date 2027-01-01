@@ -3,12 +3,21 @@
 //! Only compiled when `--cfg exact_native_views` is enabled (and `exact_native` carries
 //! `Table::NativeViewData`), keeping zero native-view bytes on apps without custom views.
 
+#[cfg(any(exact_native_slots, not(exact_core_product)))]
+use exact_engine_api::{ContentOwnerId, OwnerSample, Verdict};
 use exact_scene::{Kind, NativeViewData, Revision, Snapshot, Table};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 4-byte magic (`0x45584E56u32` encoded little-endian as `[0x56, 0x4E, 0x58, 0x45]`, matching
 /// `EXVD`/`EXDG` tail tags) identifying the trailing native-view table in a delta frame.
 pub const NATIVE_VIEW_TAIL_MAGIC: u32 = 0x4558_4E56;
+/// `EXNC`
+pub const NATIVE_COLOURS_TAIL_MAGIC: u32 = 0x4558_4E43;
+/// The bytes of a view's row in the `EXNC` tail.
+const COLOUR_ROW: usize = 9;
+
+/// Whether the scheme of each view is dark, and the `accent-color` that the app gives it.
+pub(crate) type Colours = BTreeMap<u32, (bool, Option<u32>)>;
 
 /// Decoded native-view row emitted over the `EXNV` delta tail.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +49,22 @@ pub(crate) fn split_payload(payload: &str) -> (&str, &str) {
 #[no_mangle]
 pub extern "system" fn Java_exact_android_ExactNativeViewHost_nativeCapability() -> i32 {
     1
+}
+
+#[cfg(any(exact_native_slots, not(exact_core_product)))]
+impl crate::Session {
+    /// Lay out a slotted child at the width its view offers. Without one, it
+    /// takes the width of the view again.
+    pub fn offer_slot(&mut self, node: u32, generation: u32, width: Option<f32>) -> Verdict {
+        let sample = width.map(|width| OwnerSample {
+            width,
+            height: 1.,
+            cover: 1,
+            ..Default::default()
+        });
+        self.engine
+            .update_owner(ContentOwnerId { node, generation }, sample)
+    }
 }
 
 /// Return true when `rev` can affect any live or newly appearing native view's ancestor path
@@ -266,68 +291,62 @@ pub(crate) fn encode_native_views_tail(
     live_set_changed
 }
 
+/// Insert at `at`, before the `EXNV` tail, the colours of the live views that have others than in
+/// the last delta: their count, then each node, a flag for the dark scheme and one for an authored
+/// `accent-color`, and that colour as ARGB. Without a change it writes nothing.
+#[inline(never)]
+pub(crate) fn encode_native_colours(
+    buf: &mut Vec<u8>,
+    at: usize,
+    snapshot: &Snapshot,
+    host_dark: bool,
+    ignore_colour_scope: bool,
+    live: &BTreeSet<u32>,
+    sent: &mut Colours,
+) {
+    sent.retain(|id, _| live.contains(id));
+    let mut rows = Vec::new();
+    for &id in live {
+        let dark = crate::material::effective_dark(snapshot, id, host_dark, ignore_colour_scope);
+        #[cfg(exact_dynamic_colours)]
+        let accent = crate::dynamic_colours::effective_accent_argb(snapshot, id, dark);
+        #[cfg(not(exact_dynamic_colours))]
+        let accent: Option<u32> = None;
+        if sent.insert(id, (dark, accent)) != Some((dark, accent)) {
+            rows.extend_from_slice(&id.to_le_bytes());
+            rows.push(u8::from(dark) | u8::from(accent.is_some()) << 1);
+            rows.extend_from_slice(&accent.unwrap_or_default().to_le_bytes());
+        }
+    }
+    if !rows.is_empty() {
+        let count = (rows.len() / COLOUR_ROW) as u32;
+        let head = [NATIVE_COLOURS_TAIL_MAGIC, count].map(u32::to_le_bytes);
+        buf.splice(at..at, head.concat().into_iter().chain(rows));
+    }
+}
+
 /// Decode an `EXNV` tail block starting at `slice[0..]` (for hostless tests and wire checks).
 pub fn decode_native_views_tail(slice: &[u8]) -> Option<NativeViewTail> {
-    if slice.len() < 13 {
-        return None;
-    }
-    let magic = u32::from_le_bytes(slice[0..4].try_into().ok()?);
-    if magic != NATIVE_VIEW_TAIL_MAGIC {
-        return None;
-    }
-    let whole = match slice[4] {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let mut off = 5usize;
-    let rem_count =
-        u32::from_le_bytes(slice.get(off..off.checked_add(4)?)?.try_into().ok()?) as usize;
-    off = off.checked_add(4)?;
-    let mut removals = Vec::with_capacity(rem_count.min(1024));
-    let mut seen_removals = BTreeSet::new();
-    for _ in 0..rem_count {
-        let next = off.checked_add(4)?;
-        let id = u32::from_le_bytes(slice.get(off..next)?.try_into().ok()?);
-        if !seen_removals.insert(id) {
+    let mut reader = crate::wire::tagged(slice, NATIVE_VIEW_TAIL_MAGIC)?;
+    let whole = reader.u8().ok().filter(|&flag| flag <= 1)? == 1;
+    // Each node may occur once across the two lists.
+    let mut seen = BTreeSet::new();
+    let removals = crate::wire::rows(&mut reader, 4, 1024, |row| {
+        let id = row.u32().ok()?;
+        seen.insert(id).then_some(id)
+    })?;
+    let upserts = crate::wire::rows(&mut reader, 12, 1024, |row| {
+        let node = row.u32().ok()?;
+        if !seen.insert(node) {
             return None;
         }
-        removals.push(id);
-        off = next;
-    }
-    let upsert_count =
-        u32::from_le_bytes(slice.get(off..off.checked_add(4)?)?.try_into().ok()?) as usize;
-    off = off.checked_add(4)?;
-    let mut upserts = Vec::with_capacity(upsert_count.min(1024));
-    let mut seen_upserts = BTreeSet::new();
-    for _ in 0..upsert_count {
-        let node = u32::from_le_bytes(slice.get(off..off.checked_add(4)?)?.try_into().ok()?);
-        off = off.checked_add(4)?;
-        if seen_removals.contains(&node) || !seen_upserts.insert(node) {
-            return None;
-        }
-        let tlen =
-            u32::from_le_bytes(slice.get(off..off.checked_add(4)?)?.try_into().ok()?) as usize;
-        off = off.checked_add(4)?;
-        let tend = off.checked_add(tlen)?;
-        let tag = std::str::from_utf8(slice.get(off..tend)?).ok()?.to_owned();
-        off = tend;
-        let plen =
-            u32::from_le_bytes(slice.get(off..off.checked_add(4)?)?.try_into().ok()?) as usize;
-        off = off.checked_add(4)?;
-        let pend = off.checked_add(plen)?;
-        let props_json = std::str::from_utf8(slice.get(off..pend)?).ok()?.to_owned();
-        off = pend;
-        upserts.push(NativeViewTailRow {
+        Some(NativeViewTailRow {
             node,
-            tag,
-            props_json,
-        });
-    }
-    if off != slice.len() {
-        return None;
-    }
-    Some(NativeViewTail {
+            tag: crate::wire::string(row)?,
+            props_json: crate::wire::string(row)?,
+        })
+    })?;
+    reader.is_empty().then_some(NativeViewTail {
         whole,
         upserts,
         removals,

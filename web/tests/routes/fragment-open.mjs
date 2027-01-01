@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {chromium, suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {documentFor} from '../routes-publication.mjs';
 import {once} from '../support/differential.mjs';
+import {inlineDevelopment, routeScripts} from '../support/route-scripts.mjs';
 
 function source(variant) {
   const control = variant.endsWith('-control');
@@ -136,14 +137,14 @@ function publish(root, variant, profile) {
   mkdirSync(app, {recursive:true});
   copyFileSync(new URL('history-app.json', import.meta.url), join(app, 'app.json'));
   writeFileSync(join(app, 'app.contract'), source(variant));
-  const result = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'cold-entries', 'route_loading_publication', '--', '--ignored', '--exact'], {
+  const result = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'cold_entries::route_loading_publication', '--', '--ignored', '--exact'], {
     env:{...Bun.env, CARGO_INCREMENTAL:'0',
       EXACT_ROUTE_LOADING_BUILD:JSON.stringify([app, dir, profile === 'development', false])},
   });
   assert.equal(result.exitCode, 0, result.stdout.toString() + result.stderr.toString());
   if (/^pane-(retained|split)/.test(variant) && !variant.endsWith('-control')) {
-    const html = readFileSync(join(dir, 'index.html'), 'utf8');
+    const html = inlineDevelopment(dir, readFileSync(join(dir, 'index.html'), 'utf8'));
     assert.match(html, /function routeScrollConfirm\(/, 'the fixture selects retained-scroll');
     assert.equal(html.includes('function routeScrollFinishList('), variant.startsWith('pane-split'),
       'only the declared split selects split-top');
@@ -153,20 +154,21 @@ function publish(root, variant, profile) {
 
 function documentHost(dir, seed, cache) {
   const rows = JSON.parse(readFileSync(join(dir, 'routes.json'), 'utf8'));
-  const home = readFileSync(join(dir, 'index.html'), 'utf8');
-  const side = seed?.side && seed.side(readFileSync(join(dir, documentFor(rows, '/side').document), 'utf8'));
-  const missing = seed?.missing && seed.missing(readFileSync(join(dir, documentFor(rows, '/missing').document), 'utf8'));
-  const patchedHome = seed?.home && seed.home(home);
-  const seeded = typeof seed === 'function' && seed(home);
+  const scripts = routeScripts();
+  const edit = (file, change) => scripts.edit(dir, readFileSync(join(dir, file), 'utf8'), change);
+  const home = edit('index.html', typeof seed === 'function' ? seed : seed?.home);
+  const side = seed?.side && edit(documentFor(rows, '/side').document, seed.side);
+  const missing = seed?.missing && edit(documentFor(rows, '/missing').document, seed.missing);
   let blocked = false;
   const server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/regions/')) return scripts.region(dir, url.pathname);
     const headers = {'content-type':'text/html', 'cache-control':cache ? 'max-age=60' : 'no-store'};
     if (blocked) headers['content-security-policy'] = "script-src 'none'";
     if (url.pathname === '/outside') return new Response('<p>Outside</p>', {headers});
     const row = documentFor(rows, url.pathname + url.search);
     if (row.redirect) return Response.redirect(new URL(row.redirect, url), row.status);
-    const html = row.document === 'index.html' ? seeded || patchedHome || home : side && url.pathname === '/side'
+    const html = row.document === 'index.html' ? home : side && url.pathname === '/side'
       ? side : missing && url.pathname === '/missing' ? missing : readFileSync(join(dir, row.document), 'utf8');
     return new Response(html, {headers, status:row.status ?? 200});
   }});
@@ -499,6 +501,7 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
     ['no state', '', undefined],
     ['compatible', '', saved],
     ['stamped without scroll', '', stamped],
+    ['stamped fragment without scroll', '#pane-target', stamped],
     ['foreign', '', foreign],
     ['foreign fragment', '#pane-target', foreign],
     ['embedder', '#pane-target', {}],
@@ -524,6 +527,7 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
         if (back) assert.equal(restored.persisted, false, 'Back loads a document outside the back-forward cache');
         if (blocked) assert.deepEqual(restored.visit, state?.router?.stack.at(-1), 'blocked scripts leave the entry intact');
         else assert.ok(restored.visit, 'the session stamps the entry');
+        if (!blocked && hash) assert.ok(restored.paneVisible, `${kind} shows the fragment without a saved position`);
         results.push([restored.pane,restored.offset]);
       } finally { await target.close(); }
     }
@@ -533,6 +537,8 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
     if (kind === 'no state') {
       assert.ok(cold[0] === 0 || cold[0] === 320, 'the browser resets the pane or restores its saved offset');
       assert.deepEqual(live, cold, 'an entry with no state keeps the browser positions');
+    } else if (hash) {
+      assert.equal(live[0], 900, 'the target follows 900 pixels of content');
     } else {
       const expected = kind === 'compatible' ? [320,30] : [0, kind === 'foreign' ? 0 : cold[1]];
       assert.deepEqual(live, expected, `${kind} on ${opening} uses the ordinary restore`);
@@ -580,8 +586,8 @@ async function paneOpenWork({context, page, open}, panes) {
   });
 }
 
-const resetUnrecordedPane = html => once(html, '&&place)routeScrollRestore(!published&&!foreign)',
-  ')routeScrollRestore(!published&&!foreign)');
+// Spend the opening mark before the first route verb can claim the pane.
+const resetUnrecordedPane = html => once(html, 'state===void 0&&fresh||{}', '(fresh=0,{})');
 
 async function cacheReturn({page, open}) {
   const initial = await open('/#x');
@@ -666,7 +672,7 @@ export function fragmentOpenTests({test, afterAll}) {
         () => run('pane-shared', profile, env => openingAction(env, point), refusedPublication(point, '/')), 60000);
     }
     test(`fragment open refuses losing the mark without a route verb/${profile}`, async () => {
-      const seed = html => refuseOpening(once(html, 'state===void 0&&fresh||{}', '{}'), 'stamp');
+      const seed = html => refuseOpening(resetUnrecordedPane(html), 'stamp');
       await assert.rejects(() => run('pane-shared', profile, env => openingAction(env, 'stamp'), seed),
         error => error.code === 'ERR_ASSERTION' && error.message.startsWith('the action keeps the browser target in view') &&
           error.actual[0] === 0 && error.actual[1] === false && error.expected[1] === true);
@@ -687,7 +693,10 @@ export function fragmentOpenTests({test, afterAll}) {
         () => run('pane', profile, paneEntryCases, undefined, false, engine), 60000);
     }
     test(`fragment open rejects resetting an unrecorded pane/${profile}`, async () => {
-      await assert.rejects(() => run('pane', profile, paneFragment, resetUnrecordedPane),
+      // A late browser jump can mask an earlier reset. Run the broken placement after load.
+      const seed = html => once(resetUnrecordedPane(html), 'live=published;',
+        "live=published,requestAnimationFrame=f=>addEventListener('load',()=>window.requestAnimationFrame(f));");
+      await assert.rejects(() => run('pane', profile, paneFragment, seed),
         error => error.code === 'ERR_ASSERTION' &&
           error.message.startsWith('the opening turn preserves the pane target and offset') &&
           error.actual[0] === 0 && error.actual[1] === false && error.expected[1] === true);
@@ -705,8 +714,8 @@ export function fragmentOpenTests({test, afterAll}) {
           error.actual.map(visit => visit[1]).join() === 'home,side');
     }, 60000);
     test(`fragment open parses hash via compiled route codec/${profile}`, async () => {
-      const open = 'const d=routeURL(routeAddress()';
-      const seed = html => once(html, open+',true),router=start.router;', open+'+location.hash,true),router=start.router;');
+      const open = "const d=routeURL(routeAddress().replace(/^([^?]+)\\/(?=\\?|$)/,'$1')";
+      const seed = html => once(html, open+',true)', () => open+'+location.hash,true)');
       await run('whole', profile, context => journeys.link(context, 'x'), seed);
     }, 60000);
 

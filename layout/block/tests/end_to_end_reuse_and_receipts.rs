@@ -1,13 +1,10 @@
 #![forbid(unsafe_code)]
-mod common;
-#[path = "common/policies.rs"]
-mod policies;
-#[path = "common/uncached.rs"]
-mod uncached;
-use common::*;
+use crate::common::*;
+use crate::policies;
+use crate::uncached;
 use exact_layout::*;
 use std::collections::{HashMap, HashSet};
-use std::{fs, path::Path};
+use std::{fs, path::Path, rc::Rc};
 
 fn all_solvers() -> SolverRegistry {
     let mut r = registry();
@@ -87,6 +84,8 @@ fn rehydrate(input: &SimpleTree, root: NodeKey) -> SimpleTree {
         assert_eq!(t.insert(None, input.style(n).clone()), n);
         t.set_text(n, input.text(n).to_owned());
         t.set_text_style(n, input.text_style(n).clone());
+        let source = input.measured_leaf(n).cloned();
+        t.set_measured_leaf(n, t.epoch(n), source).unwrap();
     }
     for &p in &nodes {
         for (i, &n) in input.children(p).iter().enumerate() {
@@ -102,6 +101,37 @@ fn rehydrate(input: &SimpleTree, root: NodeKey) -> SimpleTree {
         }
     }
     t
+}
+/// The boxes and lines of a layout, without the questions that they answer and the marks of their
+/// heights. The solvers keep a layout of the content height by different rules, so these depend on
+/// who laid out a box: a job in small slices leaves more to the general solver.
+pub(crate) fn boxes(tree: &CanonicalTree) -> Vec<(Fragment, LayoutPoint, Option<Vec<LineRecord>>)> {
+    let mut result = vec![];
+    let mut stack = vec![(tree.root, LayoutPoint::default())];
+    while let Some((id, offset)) = stack.pop() {
+        let mut f = tree.fragments[id.0 as usize].clone();
+        stack.extend(f.children.iter().map(|c| (c.fragment, c.offset)));
+        f.children = Default::default();
+        f.key = (tree.fragments[0].key.0, Epoch(0));
+        f.proof = HeightProof::Measured;
+        let lines = f.lines.take().map(|id| tree.lines[id.0 as usize].to_vec());
+        result.push((f, offset, lines));
+    }
+    result
+}
+/// The boxes of a layout that turns can have changed, whose parents can name an earlier layout.
+fn placed(
+    job: &LayoutJob,
+    root: FragmentId,
+) -> Vec<(NodeKey, LayoutPoint, LayoutSize, LayoutRect)> {
+    let (mut result, mut stack) = (vec![], vec![(root, LayoutPoint::default())]);
+    while let Some((id, offset)) = stack.pop() {
+        job.arena().with(job.published_child(id), |f| {
+            result.push((f.node, offset, f.size, f.overflow));
+            stack.extend(f.children.iter().map(|c| (c.fragment, c.offset)));
+        });
+    }
+    result
 }
 #[test]
 #[ignore = "hourly: compares 128 generated mixed trees"]
@@ -137,25 +167,25 @@ fn insertion_reuse_without_origin_and_incremental_equals_fresh() {
         insertion(&mut t, p);
         let releases = LayoutReleases::default();
         let mut fresh = releases.job(2, 1, t, all_solvers());
-        let id = run(&mut fresh, r, w, u32::MAX).root;
+        let id = run(&mut fresh, r, w, 64).root;
         assert_eq!(
             canonical,
             canonicalize_fragment_tree(fresh.arena(), id),
             "fresh seed {seed}"
         );
-        assert_eq!(
-            canonical,
-            uncached::solve(job.tree(), root, space(w), &all_solvers()),
-            "uncached seed {seed}"
-        );
-        let releases = LayoutReleases::default();
-        let mut restored = releases.job(3, 1, rehydrate(job.tree(), root), all_solvers());
-        let id = run(&mut restored, root, w, 13).root;
-        assert_eq!(
-            canonical,
-            canonicalize_fragment_tree(restored.arena(), id),
-            "rehydrated seed {seed}"
-        );
+        let uncached = uncached::solve(job.tree(), root, space(w), &all_solvers());
+        let expected = boxes(&uncached);
+        assert_eq!(boxes(&canonical), expected, "uncached seed {seed}");
+        for slices in [13, u32::MAX] {
+            let releases = LayoutReleases::default();
+            let mut restored = releases.job(3, 1, rehydrate(job.tree(), root), all_solvers());
+            let id = run(&mut restored, root, w, slices).root;
+            assert_eq!(
+                boxes(&canonicalize_fragment_tree(restored.arena(), id)),
+                expected,
+                "rehydrated seed {seed}"
+            );
+        }
     }
     println!(
         "insertion reused {reused}/{total} ({:.3}%), including {moved} with changed parent-relative offsets",
@@ -172,11 +202,12 @@ fn apply_checked(job: &LayoutJob, a: &AcceptedLayout, scene: &mut SceneModel) ->
         }
     };
     assert_eq!(receipt, a.receipt);
-    apply_receipt(scene, &receipt).unwrap();
+    apply_receipt(scene, job.arena(), &receipt).unwrap();
     assert_eq!(*scene, fresh_walk(job.arena(), a.root));
     receipt
 }
 fn refused(
+    arena: &FragmentArena,
     before: SceneModel,
     expected: &SceneModel,
     mut bad: LayoutReceipt,
@@ -186,7 +217,7 @@ fn refused(
     bad.ops.retain(|op| !drop(op));
     assert!(count > bad.ops.len());
     let mut scene = before;
-    apply_receipt(&mut scene, &bad).unwrap();
+    apply_receipt(&mut scene, arena, &bad).unwrap();
     assert_ne!(&scene, expected);
 }
 #[test]
@@ -210,6 +241,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
     refused(
+        job.arena(),
         old,
         &scene,
         r,
@@ -228,7 +260,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let back = run(&mut job, root, 140, 64);
     assert_eq!(a.root, back.root);
     let r = apply_checked(&job, &back, &mut scene);
-    refused(old, &scene, r, |_| true);
+    refused(job.arena(), old, &scene, r, |_| true);
     assert_eq!(
         job.write(move |t| t.remove(inserted)),
         WriteDisposition::Applied
@@ -237,6 +269,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
     refused(
+        job.arena(),
         old,
         &scene,
         r,
@@ -259,10 +292,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     );
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
-    assert!(r
-        .ops
-        .iter()
-        .any(|o| matches!(o,ReceiptOp::Reorder{key,..}if key.0==empty2)));
+    assert!(r.ops.is_empty(), "the order of two boxes at one place");
 }
 #[test]
 fn linked_shape_and_balance_policies_run_in_registry() {
@@ -589,7 +619,131 @@ fn no_process_state_and_interleaved_sessions() {
     assert!(turns > 32);
     for (i, seed) in seeds.into_iter().enumerate() {
         let mut j = start(seed);
-        let a = finish(&mut j, u32::MAX);
+        let a = finish(&mut j, 1);
         assert_eq!(results[&i], canonicalize_fragment_tree(j.arena(), a.root));
     }
+}
+/// A text of this many lines, 40 pixels wide, which breaks at half that width.
+struct Lines(i32);
+impl MeasureLeaf for Lines {
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let width = known[0].unwrap_or(px(40));
+        let lines = if width < px(40) { 2 * self.0 } else { self.0 };
+        let size = [width, known[1].unwrap_or(px(10 * lines))];
+        let mut metrics = LeafMetrics::fixed(size);
+        metrics.contributions[0] = MinMaxSizes {
+            min_content: px(20),
+            max_content: px(40),
+        };
+        Ok(metrics)
+    }
+}
+
+/// A layout that yields can ask for a box in other words than one that does not, and records them.
+/// Each has to serve the turns of edits and resizes that follow.
+#[test]
+fn turns_after_a_layout_in_slices_are_those_after_a_whole_layout() {
+    let draw = |state: &mut u32, limit: usize| {
+        *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (*state >> 8) as usize % limit
+    };
+    let tree = |seed: u32| {
+        let (mut t, root, target) = mixed(seed);
+        let mut nodes = vec![root];
+        for i in 0..32 {
+            nodes.extend_from_slice(t.children(nodes[i]));
+        }
+        let mut state = seed;
+        for &node in &nodes[1..] {
+            let mut style = t.style(node).clone();
+            if style.display == Display::Flex && draw(&mut state, 4) == 0 {
+                style.display = Display::Grid;
+            }
+            t.set_style(node, style);
+            if !t.text(node).is_empty() {
+                let lines = 1 + draw(&mut state, 4) as i32;
+                t.set_text(node, String::new());
+                let source = Some(Rc::new(Lines(lines)) as Rc<dyn MeasureLeaf>);
+                t.set_measured_leaf(node, t.epoch(node), source).unwrap();
+            }
+        }
+        (t, nodes, target)
+    };
+    let turn = |job: &mut LayoutJob, root, width, whole| {
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(width), Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let mut budget = Budget::new(u32::MAX);
+        if whole {
+            slices
+                .run_to_completion(task.as_mut(), &mut budget)
+                .unwrap();
+        } else {
+            let done = loop {
+                if let std::task::Poll::Ready(done) = slices.poll(task.as_mut(), &mut budget) {
+                    break done;
+                }
+            };
+            done.unwrap();
+        }
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        job.accepted_fragment(root).unwrap()
+    };
+    let job = |t| {
+        let mut solvers = all_solvers();
+        solvers.register_measured_leaves();
+        LayoutReleases::default().into_job(1, 1, t, solvers)
+    };
+    let mut other = 0;
+    for seed in 1..=60 {
+        let (_, nodes, target) = tree(seed);
+        let root = nodes[0];
+        let mut width = 100 + (seed % 400) as i32;
+        let mut jobs = [false, true].map(|whole| {
+            let mut job = job(tree(seed).0);
+            job.begin_txn();
+            let id = turn(&mut job, root, width, whole);
+            (canonicalize_fragment_tree(job.arena(), id), job)
+        });
+        assert_eq!(boxes(&jobs[0].0), boxes(&jobs[1].0), "seed {seed}");
+        other += u32::from(jobs[0].0 != jobs[1].0);
+        let mut state = seed;
+        for step in 0..6 {
+            let node = nodes[draw(&mut state, nodes.len())];
+            let mut style = jobs[0].1.tree().style(node).clone();
+            style.size[1] = match draw(&mut state, 4) {
+                0 => LengthValue::Auto,
+                1 => LengthValue::Percent(0.5),
+                _ => LengthValue::Px(draw(&mut state, 60) as f32),
+            };
+            let kind = draw(&mut state, 4);
+            if kind == 0 {
+                width = 60 + draw(&mut state, 400) as i32;
+            }
+            for (_, job) in &mut jobs {
+                job.begin_txn();
+                match kind {
+                    0 => {}
+                    1 => {
+                        let node = job.txn_insert(Some(target), sized(11., 13.));
+                        job.txn_reparent(node, target, 0);
+                    }
+                    _ => job.txn_set_style(node, style.clone()),
+                }
+            }
+            let mut fresh = job(rehydrate(jobs[0].1.tree(), root));
+            let id = run(&mut fresh, root, width, u32::MAX).root;
+            let expected = placed(&fresh, id);
+            for (first, (_, job)) in ["in slices", "whole"].iter().zip(&mut jobs) {
+                let edited = turn(job, root, width, true);
+                assert_eq!(
+                    placed(job, edited),
+                    expected,
+                    "seed {seed}, turn {step} after {first}"
+                );
+            }
+        }
+    }
+    assert!(other > 0, "no layout in slices kept another record");
 }

@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { once } from '../support/differential.mjs';
+import { inlineDevelopment } from '../support/route-scripts.mjs';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { interceptPublication, openRoutedSample, serve } from './support.mjs';
 
@@ -58,7 +60,7 @@ for (const mode of ['release', 'development']) {
           for (const seeded of [false, true]) {
             const page = await browser.newPage();
             try {
-              const anchor = 'for(const child of node.children??node._slots.values())retireEvents(child);';
+              const anchor = 'for(let c=node.firstElementChild;c;c=c.nextElementSibling)retireEvents(c);';
               await interceptPublication(page, site.url.href, anchor,
                 'globalThis.retireVisits=(globalThis.retireVisits??0)+1;' + anchor + (seeded ? anchor : ''));
               const errors = [];
@@ -227,50 +229,55 @@ for (const mode of ['release', 'development']) {
 }
 
 for (const mode of ['release', 'development']) {
-  test.skipIf(!publication)(`${mode} drops retired focus and hover callbacks from a departed visit`, async () => {
+  test.skipIf(!publication)(`${mode} delivers departing blur and drops retired blur and hover`, async () => {
     const browser = await suiteBrowser();
-    const observed = [];
     try {
       for (const rows of [8, 64]) {
-        const site = serve(join(publication, `retired-visit-${mode}-${rows}`));
+        const dir = join(publication, `retired-visit-${mode}-${rows}`);
+        const site = serve(dir);
         try {
-          for (const seeded of [false, true]) {
-            for (const seat of ['blur', 'hover']) {
-              const page = await browser.newPage();
-              try {
-                if (seeded) await interceptPublication(page, site.url.href,
-                  'return()=>routeTop()[0]===visit;', 'return()=>true;');
-                await page.goto(site.url.href);
-                expect(await page.getByTestId('retained').count()).toBe(rows);
-                await page.getByTestId('middle').click();
-                await page.getByTestId('detail').click();
-                const target = page.getByTestId(seat);
-                if (seat === 'blur') {
-                  await target.focus();
-                  expect(await target.evaluate(node => node === document.activeElement)).toBe(true);
-                } else {
-                  await target.hover();
-                  await page.waitForFunction(() => document.querySelector('[data-testid=entered]').textContent === 'true');
-                }
-                const started = performance.now();
-                await page.evaluate(() => history.back());
-                await target.waitFor({state: 'detached'});
-                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-                const path = new URL(page.url()).pathname;
-                const view = await page.getByTestId('route').textContent();
-                observed.push([rows, seeded, seat, path, view]);
-                console.log(JSON.stringify({mode, rows, seeded, seat, path, view, ms: performance.now() - started}));
-              } finally {
-                await page.context().close();
+          const html = inlineDevelopment(dir, await Bun.file(join(dir, 'index.html')).text());
+          const unguarded = once(html, 'return()=>routeTop()[0]===visit;', 'return()=>true;');
+          for (const [seat, seeded, path, view] of [
+            ['blur', false, '/', 'home'],
+            ['retired blur', false, '/middle', 'middle'],
+            ['hover', false, '/middle', 'middle'],
+            ['retired blur', true, '/', 'home'],
+            ['hover', true, '/', 'home'],
+          ]) {
+            const page = await browser.newPage();
+            try {
+              if (seeded) await page.route(site.url.href, route =>
+                route.fulfill({contentType:'text/html', body:unguarded}));
+              await page.goto(site.url.href);
+              expect(await page.getByTestId('retained').count()).toBe(rows);
+              await page.getByTestId('middle').click();
+              await page.getByTestId('detail').click();
+              const target = page.getByTestId(seat === 'hover' ? 'hover' : 'blur');
+              if (seat !== 'hover') {
+                await target.focus();
+                // Keep the field focused through removal to exercise the queued blur separately.
+                if (seat === 'retired blur') await target.evaluate(node => { node.blur = () => {}; });
+                expect(await target.evaluate(node => node === document.activeElement)).toBe(true);
+              } else {
+                await target.hover();
+                await page.waitForFunction(() => document.querySelector('[data-testid=entered]').textContent === 'true');
               }
+              await page.evaluate(() => history.back());
+              await target.waitFor({state: 'detached'});
+              // A native blur joins Back and redirects it. A retired handler has lost its visit.
+              if (seat === 'hover') await page.evaluate(() => new Promise(requestAnimationFrame));
+              await page.waitForURL(new URL(path, site.url).href);
+              expect(await page.getByTestId('route').textContent(),
+                `${rows} rows, ${seat}, seeded=${seeded}`).toBe(view);
+            } finally {
+              await page.context().close();
             }
           }
         } finally {
           site.stop(true);
         }
       }
-      expect(observed).toEqual([8, 64].flatMap(rows => [false, true].flatMap(seeded =>
-        ['blur', 'hover'].map(seat => [rows, seeded, seat, seeded ? '/' : '/middle', seeded ? 'home' : 'middle']))));
     } finally {
       await browser.close();
     }
@@ -330,13 +337,16 @@ for (const mode of ['release', 'development']) {
     const results = [], text = '})([v,...items]))', changed = '})([v,...items],k))';
     try {
       for (const rows of [8, 64]) {
-        const site = serve(join(publication, `instance-key-text-${mode}-${rows}`));
+        const dir = join(publication, `instance-key-text-${mode}-${rows}`);
+        const site = serve(dir);
         try {
+          const html = inlineDevelopment(dir, await Bun.file(join(dir, 'index.html')).text());
+          const rewritten = once(html, `write(0,"${text}");`, `write(0,"${changed}");`);
           for (const seeded of [false, true]) {
             const page = await browser.newPage();
             try {
-              if (seeded) await interceptPublication(page, site.url.href,
-                `write(0,"${text}");`, `write(0,"${changed}");`);
+              if (seeded) await page.route(site.url.href, route =>
+                route.fulfill({contentType:'text/html', body:rewritten}));
               await page.goto(site.url.href);
               expect(await page.getByTestId('retained').count()).toBe(rows);
               expect(await page.getByTestId('written').textContent()).toBe('Before');

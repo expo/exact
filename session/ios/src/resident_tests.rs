@@ -1,3 +1,4 @@
+use super::typed_tests::{check_missing_design_on_edit, check_missing_input};
 use super::*;
 use exact_apple_tool::build;
 
@@ -6,6 +7,10 @@ mod app_calls;
 mod borrowed_simulator;
 #[path = "caltrain_tests.rs"]
 mod caltrain;
+#[path = "live_tests.rs"]
+mod live;
+mod live_frames;
+mod platform_files;
 
 pub(super) fn stage_app(source: &Path, destination: PathBuf) -> PathBuf {
     exact_session::copy_app(source, &destination).unwrap();
@@ -39,7 +44,9 @@ fn unpresentable_app_source_plan_is_refused_before_build() {
     };
     let both = refusal(r#"overflow-wrap="break-word""#);
     assert!(
-        both.contains("app.contract:7:5: UIKit cannot present overflow_wrap on plan node 0"),
+        both.contains(
+            "app.contract:7:12: The iOS development app and a build with `--host-pack` cannot present `overflow-wrap=\"break-word\"`"
+        ),
         "{both}"
     );
     assert!(
@@ -537,55 +544,6 @@ fn assert_test_device_reaped(id: &str, app: &Path, dead: &str) {
     assert!(!has(&devices(), &live), "close deletes the test device");
 }
 
-fn check_missing_design(message: &str, root: &Path) {
-    assert!(
-        message.contains("captured compiler input design/ink.forma:"),
-        "{message}"
-    );
-    assert!(
-        message.contains("restore it or close and reopen the iOS host"),
-        "{message}"
-    );
-    assert!(!message.contains(root.to_str().unwrap()), "{message}");
-}
-
-// Reuse the refused app. An edit with one unreadable input must name that input.
-fn check_missing_design_on_edit(app: &Path) {
-    let source = app.join("app.contract");
-    let design = app.join("design/ink.forma");
-    fs::create_dir_all(design.parent().unwrap()).unwrap();
-    let before = "component App\n  view\n    column testId=\"sample\" row-gap=8\n      text \"First\" color=\"fixture.ink\"\n      text \"Second\"\n";
-    fs::write(&source, before).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"com.example.typed-prepare","name":"Typed prepare"},"forma":"design/ink.forma"}"#,
-    )
-    .unwrap();
-    fs::write(
-        &design,
-        "forma fixture\n\ntheme\n  fixture.ink = #1d4ed8  scheme=fixed\n",
-    )
-    .unwrap();
-
-    let record = Record::SetStyle {
-        test_id: "sample".into(),
-        property: "row-gap".into(),
-        value: "16".into(),
-    };
-    let prepare = || edit::prepare_style(&source, &record, None, None, None);
-    assert!(prepare().unwrap().after.contains("row-gap=16"));
-    fs::remove_file(&design).unwrap();
-    for directory in [false, true] {
-        if directory {
-            fs::create_dir(&design).unwrap();
-        }
-        let error = prepare().expect_err("captured input must refuse the edit");
-        assert_eq!(error.id, "session.refused");
-        check_missing_design(&error.message, app);
-        assert_eq!(fs::read_to_string(&source).unwrap(), before);
-    }
-}
-
 #[test]
 fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     let scratch = caltrain::Scratch::at(
@@ -641,13 +599,13 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
             "the launch census included {missing:?}"
         );
         let edit =
-            edit::prepare_style(&source, &record, None, Some((&design, held)), None).unwrap();
+            edit::prepare_style(&source, &record, &vec![], Some((&design, held)), None).unwrap();
         exact_session::edit::mapped_with_design(&edit, Some((&design, held))).unwrap();
         assert!(edit.after.contains("row-gap=16"));
         fs::write(missing, before).unwrap();
     }
     fs::remove_file(&alias).unwrap();
-    let error = edit::prepare_style(&source, &record, None, None, None).unwrap_err();
+    let error = edit::prepare_style(&source, &record, &vec![], None, None).unwrap_err();
     assert!(
         error
             .message
@@ -658,7 +616,8 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     fs::copy(&original, &alias).unwrap();
     fs::remove_file(app.join("app.json")).unwrap();
     let beside = source.with_extension("forma");
-    let edit = edit::prepare_style(&source, &record, None, Some((&beside, &held)), None).unwrap();
+    let edit =
+        edit::prepare_style(&source, &record, &vec![], Some((&beside, &held)), None).unwrap();
     exact_session::edit::mapped_with_design(&edit, Some((&beside, &held))).unwrap();
 }
 
@@ -699,45 +658,72 @@ fn replacement_compile_refusal_leaves_no_output() {
             property: "opacity".into(),
             value: "0.5".into(),
         },
-        None,
+        &vec![],
         None,
         None,
     )
     .unwrap();
-    let candidate = || {
-        edit::replace_publication(
+    let refusal = |text: &str| {
+        let result = edit::replace_publication(
             &active,
             "edit-a",
             &replacement,
             &source,
-            Some(&prepared.after),
+            &vec![(source.clone(), text.into())],
             None,
             None,
         )
+        .err()
+        .expect("invalid edit");
+        assert!(!replacement.exists(), "a refused edit left its output");
+        assert_eq!(fs::read_to_string(&source).unwrap(), prepared.before);
+        assert_eq!(
+            fs::read(active_root.join("product.json")).unwrap(),
+            published
+        );
+        result
     };
     let original = fs::read(&design).unwrap();
     fs::remove_file(&design).unwrap();
-    let result = candidate().err().expect("missing design");
-    assert!(!replacement.exists(), "a refused compile left its output");
-    check_missing_design(&result, &scratch.0);
-    assert_eq!(fs::read_to_string(&source).unwrap(), prepared.before);
-    assert_eq!(
-        fs::read(active_root.join("product.json")).unwrap(),
-        published
-    );
+    check_missing_input(&refusal(&prepared.after), &scratch.0, "design/ink.forma");
     assert!(matches!(
         fs::File::open(&active_root).unwrap().try_lock(),
         Err(fs::TryLockError::WouldBlock)
     ));
     fs::write(&design, original).unwrap();
-    fs::remove_file(capture.join("app.json")).unwrap();
-    let result = candidate().err().expect("missing manifest");
-    assert!(!replacement.exists(), "a refused replay left its output");
-    assert!(result.contains("app.json"), "{result}");
-    assert_eq!(
-        fs::read(active_root.join("product.json")).unwrap(),
-        published
+    let missing = format!(
+        "data names: string[] from \"./names.json\"\ndata tags: string[] from \"./tags.json\"\n{}",
+        prepared.after
     );
+    check_missing_input(&refusal(&missing), &scratch.0, "names.json");
+    let member = prepared
+        .after
+        .replace("  view", "  members \"./b.contract\"\n  view");
+    let pair = member.replace("component App", "component App\n  members \"./a.contract\"");
+    check_missing_input(&refusal(&pair), &scratch.0, "a.contract");
+    let imports = format!("use Card from \"./card.contract\"\n{member}");
+    check_missing_input(&refusal(&imports), &scratch.0, "card.contract");
+    let outside = refusal(&imports.replace("./b.contract", "../b.contract"));
+    assert!(
+        outside.contains("card.contract") && outside.contains("../b.contract"),
+        "{outside}"
+    );
+    for input in ["names.json", "tags.json"] {
+        let outside = refusal(&missing.replace(&format!("./{input}"), &format!("../{input}")));
+        assert!(
+            outside.contains("names.json") && outside.contains("tags.json"),
+            "{outside}"
+        );
+    }
+    let mixed = refusal(&missing.replace("tags.json", "tags.csv"));
+    assert!(
+        mixed.contains("[data-unreadable]") && mixed.contains("[data-unsupported-format]"),
+        "{mixed}"
+    );
+
+    fs::remove_file(capture.join("app.json")).unwrap();
+    let result = refusal(&prepared.after);
+    assert!(result.contains("app.json"), "{result}");
 }
 
 #[test]
@@ -1230,7 +1216,6 @@ fn dialog_input_uses_the_presented_control_and_its_delivery() {
             ("", "close-sheet"),
             ("sheet-through-alert", "close-sheet"),
             ("", "refuse-action"),
-            ("last-alert-turn", "refuse-action"),
         ] {
             host.seed = seed.into();
             host.send(Record::Relaunch).result.unwrap();
@@ -1282,14 +1267,6 @@ fn dialog_input_uses_the_presented_control_and_its_delivery() {
                     "refuse-action",
                     Ok(Answered::Input {
                         verdict: Verdict::CommitRefused,
-                        ..
-                    }),
-                )
-                | (
-                    "last-alert-turn",
-                    _,
-                    Ok(Answered::Input {
-                        verdict: Verdict::Accepted,
                         ..
                     }),
                 ) => {

@@ -180,7 +180,7 @@
     "edits": [
       {
         "to": "value:entry.mutation===undefined?row.decode(parsed):['a','Wrong']",
-        "from": "value:row.decode(parsed)"
+        "from": "value:$retain(row.value,row.decode(parsed))"
       }
     ]
   },
@@ -223,8 +223,19 @@
     "automatic": false,
     "edits": [
       {
-        "to": ".sort((a,b)=>a.kind-b.kind||a.i-b.i)",
-        "from": ".sort((a,b)=>a.at-b.at||a.kind-b.kind||a.i-b.i)"
+        "to": "!m",
+        "from": "(!m||t<m.due)",
+        "count": 1
+      },
+      {
+        "to": "!q",
+        "from": "(!q||t<q.next)",
+        "count": 1
+      },
+      {
+        "to": "if(m)",
+        "from": "if(m&&(!q||m.due<=q.next))",
+        "count": 1
       }
     ]
   },
@@ -383,7 +394,7 @@
     "edits": [
       {
         "to": "",
-        "from": "if(n.value===end)return"
+        "from": "if(end!=null&&p.value===end)return"
       }
     ]
   },
@@ -392,8 +403,8 @@
     "fixture": "composition-cancel",
     "edits": [
       {
-        "to": "",
-        "from": "if(n._input&&n._heard!==value)controlRun(n,e,n._input,{value});",
+        "to": "n.composing=false;",
+        "from": "controlRun(n,e);n.composing=false;",
         "count": 1
       }
     ]
@@ -424,8 +435,8 @@
     "browser": true,
     "edits": [
       {
-        "from": "r.contains(node)&&node._press?node._press(e)",
-        "to": "r.contains(node)?node._press(e)"
+        "from": "if(row.control)controlRow(",
+        "to": "if(row.tag==='input')controlRow("
       }
     ]
   }

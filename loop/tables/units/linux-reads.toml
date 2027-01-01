@@ -1,0 +1,10 @@
+check = "cargo test -p exact-linux --features web-writes,data-actor,loopback-stream --lib -- reads:: http_agent:: ndjson::failures app_http::writes_once event_streams:: data_actor::"
+
+gate = false
+platform = "macos"
+
+package = "exact-linux"
+
+paths = ["host/linux/src", "services/http/src", "js/ts-build/src/exact-actor.mjs", "js/ts-build/src/exact-fetch.mjs"]
+
+reason = "Check portable HTTP failure proofs, single-send app.ts requests and ordered streams on macOS."

@@ -1,0 +1,313 @@
+//! The app's `exact:http` requests reach the network through a host-registered sender,
+//! URLSession on Apple: the system TLS stack and App Transport Security apply, and no TLS
+//! crate is linked. The capability's grant and address checks run before the sender.
+//!
+//! Each hop goes through a loopback relay that sends to one of the checked addresses.
+//! SOCKS5 keeps the original URL for TLS. For plain HTTP and for destinations that bypass
+//! proxies, the sender uses the relay's address in the URL and the original authority in Host.
+//! App Transport Security admits loopback, so a request to a device on the local network needs
+//! no exception that would also open the app's other requests (LLP 1133.036 D5).
+use crate::http_cookies::split_cookies;
+use exact_service_http::{
+    CarrierError, HttpCalls, HttpEvent as Message, HttpRequest, HttpResponse, HttpTransport,
+};
+use std::ffi::c_void;
+use std::io::Read;
+use std::net::{IpAddr, ToSocketAddrs};
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::time::Duration;
+#[cfg(all(test, feature = "ibex-carrier"))]
+use std::{
+    io::Write,
+    net::{Ipv4Addr, TcpListener, TcpStream},
+};
+
+#[cfg(any(exact_app_download, test))]
+pub(crate) mod download;
+#[cfg(any(exact_app_upload, test))]
+pub(crate) mod upload;
+
+/// Event 4 reserves the response head. Event 0 carries the status and header pairs,
+/// 1 a body chunk, 2 the end and 3 a transport error. The sender reports 2 or 3 exactly once,
+/// last. A chunk returns false once the carrier has dropped the body.
+type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
+/// Prepare a suspended task, or return null after reporting event 3.
+pub(crate) type Start =
+    unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const c_void, Event) -> *mut c_void;
+/// Resume once under the ticket lock, then cancel and release on drop.
+pub(crate) type Control = unsafe extern "C" fn(*mut c_void, bool);
+
+/// Only the sender of a background wake has no callbacks for app files.
+#[cfg(any(exact_app_upload, exact_app_download, test))]
+const NO_WAKE_FILES: &str =
+    "A background task cannot send or save an app file. Do this transfer while the app is in the foreground";
+
+#[derive(Clone)]
+pub(crate) struct Sender<C> {
+    pub(crate) owner: std::sync::Weak<HttpCalls<C>>,
+    pub(crate) start: Start,
+    pub(crate) control: Control,
+    #[cfg(any(exact_app_upload, test))]
+    pub(crate) upload: Option<upload::Upload>,
+    #[cfg(any(exact_app_download, test))]
+    pub(crate) download: Option<download::Download>,
+}
+
+#[cfg(any(feature = "data-actor", exact_app_library))]
+impl<C> Sender<C> {
+    /// The same callbacks for another cancellation table.
+    pub(crate) fn owned_by<D>(&self, owner: std::sync::Weak<HttpCalls<D>>) -> Sender<D> {
+        Sender {
+            owner,
+            start: self.start,
+            control: self.control,
+            #[cfg(any(exact_app_upload, test))]
+            upload: self.upload,
+            #[cfg(any(exact_app_download, test))]
+            download: self.download.clone(),
+        }
+    }
+}
+
+unsafe extern "C" fn event(
+    out: *const c_void,
+    kind: u8,
+    status: u16,
+    data: *const u8,
+    len: usize,
+) -> bool {
+    let bytes = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(data, len)
+    };
+    let events = out.cast::<SyncSender<Message>>();
+    // The delegate reserves the fields before encoding. Check the actual size
+    // again before copying, excluding the line separators.
+    let reserve = |total| {
+        let (allow, answer) = sync_channel(0);
+        (*events).send(Message::Reserve(total, allow)).is_ok() && answer.recv().is_ok()
+    };
+    let text = || String::from_utf8_lossy(bytes).into_owned();
+    let message = match kind {
+        4 => return reserve(len),
+        0 if bytes.is_empty() => Message::Head(status, vec![]),
+        0 => {
+            let Ok(fields) = std::str::from_utf8(bytes) else {
+                return false;
+            };
+            let mut lines = fields.split('\n');
+            let mut pairs = Vec::new();
+            while let Some(name) = lines.next() {
+                let Some(value) = lines.next() else {
+                    return false;
+                };
+                if name.eq_ignore_ascii_case("set-cookie") {
+                    pairs.extend(split_cookies(value).map(|cookie| (name, cookie)));
+                } else {
+                    pairs.push((name, value));
+                }
+            }
+            if !reserve(3 + pairs.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>()) {
+                return false;
+            }
+            let owned = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
+            Message::Head(status, pairs.into_iter().map(owned).collect())
+        }
+        // Foundation chooses the callback size. Bound the bytes in each of the four slots.
+        1 => {
+            return bytes
+                .chunks(64 * 1024)
+                .all(|chunk| (*events).send(Message::Chunk(chunk.to_vec())).is_ok())
+        }
+        2 => Message::End(Ok(())),
+        _ => Message::End(Err(text())),
+    };
+    let sent = (*events).send(message).is_ok();
+    if kind >= 2 {
+        drop(Box::from_raw(events.cast_mut()));
+    }
+    sent
+}
+
+#[test]
+fn joined_cookies_arrive_as_the_fields_the_server_sent() {
+    let sent = [
+        "session=abc; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; HttpOnly",
+        "last=1; Expires=Thu, 22 Oct 2026 07:28:00 GMT",
+        "cart[one]=a,b; SameSite=Lax",
+        "empty=",
+    ];
+    let head = format!("Set-Cookie\n{}\nX-List\na=1, b=2", sent.join(", "));
+    let (events, received) = sync_channel::<Message>(4);
+    let sender = std::thread::spawn(move || unsafe {
+        let out = (&raw const events).cast::<c_void>();
+        event(out, 0, 200, head.as_ptr(), head.len())
+    });
+    let Ok(Message::Reserve(bytes, allow)) = received.recv() else {
+        panic!("the head was not reserved")
+    };
+    allow.send(()).unwrap();
+    let Ok(Message::Head(200, headers)) = received.recv() else {
+        panic!("no head")
+    };
+    assert!(sender.join().unwrap());
+    let expected = sent.map(|cookie| ("Set-Cookie", cookie));
+    let expected = expected.into_iter().chain([("X-List", "a=1, b=2")]);
+    assert!(headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .eq(expected));
+    let size = headers.iter().map(|(n, v)| n.len() + v.len());
+    assert_eq!(bytes, 3 + size.sum::<usize>());
+}
+
+struct Task(*mut c_void, Control);
+
+// The host supplies a thread-safe cancel and release callback.
+unsafe impl Send for Task {}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        unsafe { (self.1)(self.0, false) }
+    }
+}
+
+impl<C: Send + 'static> HttpTransport for Sender<C> {
+    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        (host, 0)
+            .to_socket_addrs()
+            .map(|addrs| addrs.map(|a| a.ip()).collect())
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(any(exact_app_upload, test))]
+    fn open_file(&self, path: &str) -> Result<exact_service_http::upload::AppFile, String> {
+        let upload = self.upload.ok_or(NO_WAKE_FILES)?;
+        exact_service_http::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
+    }
+
+    #[cfg(any(exact_app_download, test))]
+    fn stage_file(
+        &self,
+        path: &str,
+    ) -> Result<Box<dyn exact_service_http::download::StagedFile>, String> {
+        let to = (self.download.as_ref()).ok_or(NO_WAKE_FILES)?;
+        exact_service_http::download::stage(&to.folder, path)
+    }
+
+    fn send_hop(
+        &self,
+        req: &HttpRequest,
+        ip: IpAddr,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+        let error = |msg: &str| CarrierError::Transport(msg.into());
+        let targets: Vec<_> = req.peers(ip).collect();
+        let io_error = |e: std::io::Error| CarrierError::Transport(e.to_string());
+        let (listener, direct) =
+            relay::listen(&req.origin.scheme, &req.origin.host, ip).map_err(io_error)?;
+        let address = listener.local_addr().map_err(io_error)?;
+        let (cancel, stop) = UnixStream::pair().map_err(io_error)?;
+        let method = req.method.as_str();
+        let mut head = if direct {
+            let (scheme, rest) = req
+                .url
+                .split_once("://")
+                .ok_or_else(|| error("Invalid HTTP URL"))?;
+            let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+            format!("{scheme}://{address}{path}\n{method}\n0\nHost\n{authority}")
+        } else {
+            format!("{}\n{method}\n{}", req.url, address.port())
+        };
+        // The carrier admits only header names and values without newlines.
+        for (name, value) in &req.headers {
+            use std::fmt::Write;
+            write!(head, "\n{name}\n{value}").unwrap();
+        }
+        let (events, received) = sync_channel(4);
+        let (data, len) = (req.body.as_ptr(), req.body.len());
+        #[cfg(any(exact_app_download, test))]
+        let download = self
+            .download
+            .as_ref()
+            .filter(|_| req.streaming)
+            .map(|to| to.start);
+        #[cfg(not(any(exact_app_download, test)))]
+        let download: Option<Start> = None;
+        let start = download.unwrap_or(self.start);
+        // The host reads through a descriptor of its own, which can outlive this call.
+        #[cfg(any(exact_app_upload, test))]
+        let upload = match (&req.file, self.upload) {
+            (Some(part), Some(upload)) => {
+                Some((upload, part, part.file.try_clone().map_err(io_error)?))
+            }
+            _ => None,
+        };
+        let task = HttpCalls::start(
+            &self.owner,
+            || {
+                #[cfg(any(exact_app_upload, test))]
+                if let Some((upload, part, file)) = upload {
+                    let task = upload.start(&head, file, part, events);
+                    return (Task(task, self.control), cancel);
+                }
+                #[cfg(feature = "data-actor")]
+                if req.streaming && download.is_none() {
+                    head.insert_str(0, "stream\n");
+                }
+                let out = Box::into_raw(Box::new(events)).cast::<c_void>();
+                let task = unsafe { start(head.as_ptr(), head.len(), data, len, out, event) };
+                (Task(task, self.control), cancel)
+            },
+            |(task, _)| unsafe { (task.1)(task.0, true) },
+        )
+        .map_err(CarrierError::Transport)?;
+        // Only a resumed task may open an upstream connection. A URLSession
+        // retry after a lost reply (QA1941) finds no second accept.
+        let (refused, refusal) = sync_channel(1);
+        std::thread::Builder::new()
+            .name("exact-http-relay".into())
+            .spawn(move || {
+                let error = forward(listener, &targets, direct, stop).err();
+                let _ = refused.send(error.filter(|e| e.raw_os_error().is_some()));
+            })
+            .map_err(io_error)?;
+        task.response(received, reserve).map_err(|failed| {
+            // URLSession knows only that the relay closed the connection.
+            let relay = || refusal.recv_timeout(Duration::from_secs(1)).ok().flatten();
+            match failed {
+                CarrierError::Transport(_) => relay().map_or(failed, io_error),
+                failed => failed,
+            }
+        })
+    }
+}
+
+#[cfg(any(feature = "ibex-carrier", test))]
+impl<C: Send + 'static> exact_js_ibex::JsHttpTransport for Sender<C> {
+    fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
+        #[cfg(any(exact_app_upload, test))]
+        return Ok(exact_js_ibex::upload::read);
+        #[cfg(not(any(exact_app_upload, test)))]
+        Err("exactBodyFrom needs an `fs.read` line for its path in `grants`")
+    }
+
+    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
+        #[cfg(any(exact_app_download, test))]
+        return Ok(exact_js_ibex::download::read);
+        #[cfg(not(any(exact_app_download, test)))]
+        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
+    }
+}
+
+mod relay;
+use relay::forward;
+#[cfg(all(test, feature = "ibex-carrier"))]
+use relay::wait;
+
+#[cfg(all(test, feature = "ibex-carrier"))]
+#[path = "url_session_tests.rs"]
+mod tests;

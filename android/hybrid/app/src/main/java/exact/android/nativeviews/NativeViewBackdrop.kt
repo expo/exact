@@ -126,16 +126,17 @@ internal fun resolveNativeBackdropPlan(
     rootOverride: Int = 0,
     selfAlphaOverride: Float? = null,
     hiddenReorderRowId: Int = 0,
+    density: Float = 0f,
     cache: OcclusionSyncCache? = null,
-    isVideoUnderlay: (Int) -> Boolean = { true },
+    isUnderlay: (Int) -> Boolean = { true },
     transformFor: (Int) -> GestureController.TransformState? = { null },
 ): NativeViewProjection.BackdropPlan {
     val node = scene.nodes[nodeId] ?: return NativeViewProjection.BackdropPlan()
     val gtSelf = transformFor(nodeId)
     val nodeW = node.shownWidth
     val nodeH = gtSelf.heightOr(node.shownHeight)
-    val selfAlpha = (selfAlphaOverride ?: (node.opacity * (gtSelf?.opacity ?: 1f))).coerceIn(0f, 1f)
-    if (selfAlpha <= 0f || nodeW <= 0f || nodeH <= 0f || (gtSelf != null && gtSelf.scale <= 0f)) {
+    val selfAlpha = (selfAlphaOverride ?: gtSelf.mountedOpacity(node.opacity)).coerceIn(0f, 1f)
+    if (selfAlpha <= 0f || nodeW <= 0f || nodeH <= 0f || (gtSelf != null && gtSelf.collapsed)) {
         return NativeViewProjection.BackdropPlan(containerAlpha = 0f, contentAlpha = 0f)
     }
     val childOpaque = (node.bgColor ushr 24) == 255 && selfAlpha >= 0.999f
@@ -146,7 +147,7 @@ internal fun resolveNativeBackdropPlan(
     var cur = if (rootOverride != 0 && nodeId == rootOverride) 0 else node.parentId
     while (cur != 0 && depth < MAX_SCENE_DEPTH) {
         val anc = scene.nodes[cur] ?: break
-        val a = (anc.opacity.coerceIn(0f, 1f) * (transformFor(cur)?.opacity ?: 1f).coerceIn(0f, 1f))
+        val a = transformFor(cur).mountedOpacity(anc.opacity).coerceIn(0f, 1f)
         if (a <= 0f) return NativeViewProjection.BackdropPlan(containerAlpha = 0f, contentAlpha = 0f)
         chain[depth] = cur
         alphas[depth] = a
@@ -174,7 +175,7 @@ internal fun resolveNativeBackdropPlan(
         val aid = chain[i]
         val p = scene.nodes[aid] ?: continue
         val pgt = transformFor(aid)
-        if (pgt != null && pgt.scale <= 0f) {
+        if (pgt != null && pgt.collapsed) {
             return NativeViewProjection.BackdropPlan(containerAlpha = 0f, contentAlpha = 0f)
         }
         val col = scene.columnOf(aid)
@@ -186,11 +187,11 @@ internal fun resolveNativeBackdropPlan(
         m.preTranslate(baseX + (pgt?.tx ?: 0f), baseY + (pgt?.ty ?: 0f))
         if (pgt != null && pgt.hasNonIdentity()) {
             if (pgt.rotateDeg != 0f) m.preRotate(pgt.rotateDeg, p.shownWidth * 0.5f, pH * 0.5f)
-            if (pgt.scale != 1f) m.preScale(pgt.scale, pgt.scale, p.shownWidth * 0.5f, pH * 0.5f)
+            if (pgt.scaled) m.preScale(pgt.scale, pgt.scaleY, p.shownWidth * 0.5f, pH * 0.5f)
         }
         ancMatrices[i] = m.copy()
         if (p.isScrollable) {
-            m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
+            m.preScroll(scene, p, density)
         }
     }
     val selfCol = scene.columnOf(node.id)
@@ -199,7 +200,7 @@ internal fun resolveNativeBackdropPlan(
     m.preTranslate(selfX + (gtSelf?.tx ?: 0f), selfY + (gtSelf?.ty ?: 0f))
     if (gtSelf != null && gtSelf.hasNonIdentity()) {
         if (gtSelf.rotateDeg != 0f) m.preRotate(gtSelf.rotateDeg, nodeW * 0.5f, nodeH * 0.5f)
-        if (gtSelf.scale != 1f) m.preScale(gtSelf.scale, gtSelf.scale, nodeW * 0.5f, nodeH * 0.5f)
+        if (gtSelf.scaled) m.preScale(gtSelf.scale, gtSelf.scaleY, nodeW * 0.5f, nodeH * 0.5f)
     }
     val nodeWorldMat = m
     val invNode = NativeAffine2D()
@@ -245,8 +246,9 @@ internal fun resolveNativeBackdropPlan(
                 nodeH = nodeH,
                 opaqueOnly = opaqueOnly,
                 videoUnderlaysEnabled = rootOverride == 0,
-                isVideoUnderlay = isVideoUnderlay,
+                isUnderlay = isUnderlay,
                 hiddenReorderRowId = hiddenReorderRowId,
+                density = density,
                 transformFor = transformFor,
                 depth = 0,
                 clipped = false,
@@ -311,7 +313,7 @@ internal fun resolveNativeBackdropPlan(
     for (i in depth - 1 downTo 0) {
         val a = alphas[i]
         val anc = scene.nodes[chain[i]]
-        var bg = anc?.bgColor ?: 0
+        var bg = (if (MATERIAL_BACKDROPS) anc?.paintedBackground else anc?.bgColor) ?: 0
         var gradient = if (EXACT_GRADIENTS_ENABLED && hasInvNode && anc != null) scene.gradients.backdrop(anc.id) else null
         var fullCoverage = true
         var leftDp = 0f
@@ -335,12 +337,7 @@ internal fun resolveNativeBackdropPlan(
                     bg = 0
                     gradient = null
                 } else {
-                    val maxR = min(pW, pH) * 0.5f
-                    val rTL = anc.radiusTL.coerceIn(0f, maxR)
-                    val rTR = anc.radiusTR.coerceIn(0f, maxR)
-                    val rBR = anc.radiusBR.coerceIn(0f, maxR)
-                    val rBL = anc.radiusBL.coerceIn(0f, maxR)
-                    val hasRadius = maxOf(rTL, rTR, rBR, rBL) > 0.01f
+                    val radii = anc.fittedRadii(pW, pH)
                     // A ramp needs the original box and matrix even when it fills the native view.
                     fullCoverage = if (gradient == null && rel.invertTo(invRel)) {
                         var coversAll = true
@@ -350,15 +347,8 @@ internal fun resolveNativeBackdropPlan(
                             val px = invRel.mapX(cx, cy)
                             val py = invRel.mapY(cx, cy)
                             if (px < -1e-3f || px > pW + 1e-3f || py < -1e-3f || py > pH + 1e-3f ||
-                                (hasRadius && pointOutsideClosedRoundedCorners(
-                                    px.coerceIn(0f, pW),
-                                    py.coerceIn(0f, pH),
-                                    pW,
-                                    pH,
-                                    rTL,
-                                    rTR,
-                                    rBR,
-                                    rBL,
+                                (radii != null && pointOutsideClosedRoundedCorners(
+                                    px.coerceIn(0f, pW), py.coerceIn(0f, pH), pW, pH, radii,
                                 ))
                             ) {
                                 coversAll = false
@@ -376,22 +366,13 @@ internal fun resolveNativeBackdropPlan(
                             topDp = rel.ty
                             rightDp = rel.tx + rel.a * pW
                             bottomDp = rel.ty + rel.d * pH
-                            if (hasRadius) {
-                                radiiDp = floatArrayOf(
-                                    rTL * rel.a, rTL * rel.d,
-                                    rTR * rel.a, rTR * rel.d,
-                                    rBR * rel.a, rBR * rel.d,
-                                    rBL * rel.a, rBL * rel.d,
-                                )
-                            }
+                            radiiDp = radii?.scaled(rel.a, rel.d)
                         } else {
                             leftDp = 0f
                             topDp = 0f
                             rightDp = pW
                             bottomDp = pH
-                            if (hasRadius) {
-                                radiiDp = floatArrayOf(rTL, rTL, rTR, rTR, rBR, rBR, rBL, rBL)
-                            }
+                            radiiDp = radii
                             relMatrix = floatArrayOf(rel.a, rel.c, rel.tx, rel.b, rel.d, rel.ty, 0f, 0f, 1f)
                         }
                     }
@@ -453,7 +434,7 @@ internal fun resolveNativeBackdropPlan(
             if (mAnc != null && anc.children.size > 1) {
                 val pathChildId = if (i == 0) node.id else chain[i - 1]
                 val childBase = mAnc.copy()
-                if (anc.isScrollable) childBase.preTranslate(-anc.scrollX, -scene.shownScrollY(anc))
+                if (anc.isScrollable) childBase.preScroll(scene, anc, density)
                 scanSiblingsAt(
                     parentKey = anc.id,
                     siblings = anc.children,
@@ -496,7 +477,7 @@ internal fun resolveNativeBackdropPlan(
             if (anc.children.size <= 1) continue
             val pathChildId = if (i == 0) node.id else chain[i - 1]
             val childBase = ancMat.copy()
-            if (anc.isScrollable) childBase.preTranslate(-anc.scrollX, -scene.shownScrollY(anc))
+            if (anc.isScrollable) childBase.preScroll(scene, anc, density)
             val cuts = finalCutouts ?: ArrayList<NativeViewProjection.BackdropLayer>(2)
             val canvasExcl = canvasPunchExclusions ?: ArrayList<NativeViewProjection.BackdropLayer>(2)
             val beforeCuts = cuts.size
@@ -712,8 +693,9 @@ private fun collectSubtreeBackdropShapes(
     nodeH: Float,
     opaqueOnly: Boolean,
     videoUnderlaysEnabled: Boolean,
-    isVideoUnderlay: (Int) -> Boolean,
+    isUnderlay: (Int) -> Boolean,
     hiddenReorderRowId: Int,
+    density: Float,
     transformFor: (Int) -> GestureController.TransformState?,
     depth: Int,
     clipped: Boolean,
@@ -727,12 +709,12 @@ private fun collectSubtreeBackdropShapes(
     if (depth >= MAX_SCENE_DEPTH || (hiddenReorderRowId != 0 && id == hiddenReorderRowId)) return
     val n = scene.nodes[id] ?: return
     val gt = transformFor(id)
-    if (gt != null && gt.scale <= 0f) return
-    val selfAlpha = n.opacity.coerceIn(0f, 1f) * (gt?.opacity ?: 1f).coerceIn(0f, 1f)
+    if (gt != null && gt.collapsed) return
+    val selfAlpha = gt.occlusionAlpha(n, forAccessibility = false).coerceIn(0f, 1f)
     val effH = gt.heightOr(n.shownHeight)
     if (n.isCovered || n.isDialogRoot) return
     if (opaqueOnly) {
-        if (selfAlpha < 0.999f) return
+        if (selfAlpha < 0.999f || (gt != null && gt.opacityOverride < 1f)) return
     } else if (selfAlpha <= 0f) {
         return
     }
@@ -746,22 +728,21 @@ private fun collectSubtreeBackdropShapes(
     )
     if (gt != null && gt.hasNonIdentity()) {
         if (gt.rotateDeg != 0f) mBox.preRotate(gt.rotateDeg, n.shownWidth * 0.5f, effH * 0.5f)
-        if (gt.scale != 1f) mBox.preScale(gt.scale, gt.scale, n.shownWidth * 0.5f, effH * 0.5f)
+        if (gt.scaled) mBox.preScale(gt.scale, gt.scaleY, n.shownWidth * 0.5f, effH * 0.5f)
     }
     val rel = NativeAffine2D()
     rel.setProduct(invNode, mBox)
     val axisAlignedPos = abs(rel.b) <= 1e-4f && abs(rel.c) <= 1e-4f && rel.a > 0f && rel.d > 0f
-    val bgAlpha = n.bgColor ushr 24
+    val background = if (MATERIAL_BACKDROPS) n.paintedBackground else n.bgColor
     val isVideoSurface = videoUnderlaysEnabled && n.kind == KIND_VIDEO
-    val isLiveVideo = isVideoSurface && isVideoUnderlay(id)
-    val emitClear = !opaqueOnly && (n.kind == KIND_NATIVE_VIEW || isLiveVideo)
+    val emitClear = !opaqueOnly && (n.kind == KIND_NATIVE_VIEW || isVideoSurface) && isUnderlay(id)
     val gradient = if (EXACT_GRADIENTS_ENABLED && !opaqueOnly && n.kind != KIND_NATIVE_VIEW && !isVideoSurface) {
         scene.gradients.backdrop(id)
     } else null
     val emitsFill = if (opaqueOnly) {
         !isVideoSurface && scene.hasOpaqueBackground(n, 255)
     } else {
-        n.kind != KIND_NATIVE_VIEW && !isVideoSurface && bgAlpha != 0
+        n.kind != KIND_NATIVE_VIEW && !isVideoSurface && background ushr 24 != 0
     }
     if ((emitClear || emitsFill || gradient != null) && n.shownWidth > 0f && effH > 0f) {
         val b = FloatArray(4)
@@ -771,13 +752,8 @@ private fun collectSubtreeBackdropShapes(
         val effR = if (clipped) min(b[2], clipR) else b[2]
         val effB = if (clipped) min(b[3], clipB) else b[3]
         if (effR > effL && effB > effT && effR > 0f && effL < nodeW && effB > 0f && effT < nodeH) {
-            val maxR = min(n.shownWidth, effH) * 0.5f
-            val rTL = n.radiusTL.coerceIn(0f, maxR)
-            val rTR = n.radiusTR.coerceIn(0f, maxR)
-            val rBR = n.radiusBR.coerceIn(0f, maxR)
-            val rBL = n.radiusBL.coerceIn(0f, maxR)
-            val hasRadius = maxOf(rTL, rTR, rBR, rBL) > 0.01f
-            val emitColor = if (opaqueOnly || emitClear) 0 else n.bgColor
+            val radii = n.fittedRadii(n.shownWidth, effH)
+            val emitColor = if (opaqueOnly || emitClear) 0 else background
             val emitted = if (axisAlignedPos && gradient == null) {
                 val rawL = rel.tx
                 val rawT = rel.ty
@@ -785,7 +761,7 @@ private fun collectSubtreeBackdropShapes(
                 val rawB = rel.ty + rel.d * effH
                 val edgeClipped = clipped &&
                     (effL > rawL + 1e-3f || effT > rawT + 1e-3f || effR < rawR - 1e-3f || effB < rawB - 1e-3f)
-                if (hasRadius) {
+                if (radii != null) {
                     NativeViewProjection.BackdropLayer(
                         alpha = 1f,
                         color = emitColor,
@@ -794,12 +770,7 @@ private fun collectSubtreeBackdropShapes(
                         topDp = rawT,
                         rightDp = rawR,
                         bottomDp = rawB,
-                        radiiDp = floatArrayOf(
-                            rTL * rel.a, rTL * rel.d,
-                            rTR * rel.a, rTR * rel.d,
-                            rBR * rel.a, rBR * rel.d,
-                            rBL * rel.a, rBL * rel.d,
-                        ),
+                        radiiDp = radii.scaled(rel.a, rel.d),
                         clipRectDp = if (edgeClipped) floatArrayOf(clipL, clipT, clipR, clipB) else null,
                         isClear = emitClear,
                     )
@@ -825,7 +796,7 @@ private fun collectSubtreeBackdropShapes(
                     topDp = 0f,
                     rightDp = n.shownWidth,
                     bottomDp = effH,
-                    radiiDp = if (hasRadius) floatArrayOf(rTL, rTL, rTR, rTR, rBR, rBR, rBL, rBL) else null,
+                    radiiDp = radii,
                     relMatrix = floatArrayOf(rel.a, rel.c, rel.tx, rel.b, rel.d, rel.ty, 0f, 0f, 1f),
                     clipRectDp = if (clipped) floatArrayOf(clipL, clipT, clipR, clipB) else null,
                     isClear = emitClear,
@@ -848,8 +819,8 @@ private fun collectSubtreeBackdropShapes(
             } else {
                 val cl = if (n.isScrollable) 0f else n.clipX
                 val ct = if (n.isScrollable) 0f else n.clipY
-                val cr = if (n.isScrollable) n.shownWidth else n.clipX + n.clipW
-                val cb = if (n.isScrollable) effH else n.clipY + n.clipH
+                val cr = if (n.isScrollable) n.shownWidth else n.clipX + n.shownClipW
+                val cb = if (n.isScrollable) effH else n.clipY + n.shownClipH
                 ncl = max(ncl, rel.tx + rel.a * cl)
                 nct = max(nct, rel.ty + rel.d * ct)
                 ncr = min(ncr, rel.tx + rel.a * cr)
@@ -858,7 +829,7 @@ private fun collectSubtreeBackdropShapes(
             }
         }
         if (canDescend) {
-            if (n.isScrollable) mBox.preTranslate(-n.scrollX, -scene.shownScrollY(n))
+            if (n.isScrollable) mBox.preScroll(scene, n, density)
             for (cid in n.children) {
                 collectSubtreeBackdropShapes(
                     scene = scene,
@@ -869,8 +840,9 @@ private fun collectSubtreeBackdropShapes(
                     nodeH = nodeH,
                     opaqueOnly = opaqueOnly,
                     videoUnderlaysEnabled = videoUnderlaysEnabled,
-                    isVideoUnderlay = isVideoUnderlay,
+                    isUnderlay = isUnderlay,
                     hiddenReorderRowId = hiddenReorderRowId,
+                    density = density,
                     transformFor = transformFor,
                     depth = depth + 1,
                     clipped = nextClipped,

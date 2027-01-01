@@ -101,7 +101,7 @@ impl PropId {
 
     let styles = schema["styles"].as_array().expect("styles array");
     out.push_str(
-        "#[repr(u8)]
+        "#[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StyleId {
 ",
@@ -140,6 +140,35 @@ impl StyleId {
     for row in colors {
         let name = row[0].as_str().expect("color role name");
         let _ = writeln!(out, "    {name:?},");
+    }
+    out.push_str(
+        "];
+
+/// Whether UIKit has a colour of its own for each role of [`COLOR_ROLES`]. Another role follows the
+/// tint of a view.
+pub const UIKIT_COLORS: &[bool] = &[
+",
+    );
+    for row in colors {
+        let name = row[2].as_str().expect("UIColor property");
+        let _ = writeln!(out, "    {},", !name.starts_with('@'));
+    }
+    out.push_str(
+        "];
+
+/// Whether an `accent-color` changes each role of [`COLOR_ROLES`] in UIKit and in AppKit: the tint,
+/// a share of it, or the ink on it.
+pub const ACCENT_ROLES: &[[bool; 2]] = &[
+",
+    );
+    for row in colors {
+        let ink = row[0] == "AccentColorText";
+        let follows = |i: usize| {
+            ink || row[i]
+                .as_str()
+                .is_some_and(|name| name.starts_with("@tint"))
+        };
+        let _ = writeln!(out, "    [{}, {}],", follows(2), follows(3));
     }
     out.push_str(
         "];

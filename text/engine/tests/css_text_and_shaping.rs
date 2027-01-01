@@ -308,6 +308,48 @@ fn soft_hyphen_is_a_shaped_source_cluster() {
     assert_eq!(p.layout(&mut s, None)[0].glyphs.len(), 4);
 }
 #[test]
+fn first_line_indent_measures_from_inline_start() {
+    for (direction, word) in [
+        (Direction::Ltr, "hello"),
+        (Direction::Rtl, "שלום"),
+        (Direction::Rtl, "سلام"),
+    ] {
+        let offsets = |text: &str, white_space| {
+            let mut shaper = DeterministicShaper { em: 1. };
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle {
+                    white_space,
+                    ..Default::default()
+                }],
+                Settings {
+                    direction,
+                    width: px(200.),
+                    indent: px(24.),
+                    ..Default::default()
+                },
+                &mut shaper,
+            )
+            .unwrap();
+            let lines = p.layout(&mut shaper, None);
+            lines
+                .iter()
+                .map(|line| match direction {
+                    Direction::Rtl => px(200.) - line.origin - line.used,
+                    _ => line.origin,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offsets(word, WhiteSpace::Normal), [px(24.)], "{word}");
+        assert_eq!(
+            offsets(&format!("{word}\n{word}"), WhiteSpace::Pre),
+            [px(24.), px(0.)],
+            "{word}"
+        );
+    }
+}
+
+#[test]
 fn tabs_indent_and_bands() {
     let style = TextStyle {
         white_space: WhiteSpace::Pre,
@@ -602,6 +644,25 @@ fn script_extensions_brackets_and_metric_identity() {
     let mut host = Contextual::default();
     let p = Prepared::new(&items, &styles, Settings::default(), &mut host).unwrap();
     assert_eq!(p.runs.len(), 2);
+}
+#[test]
+fn a_removed_character_that_opens_a_run_keeps_the_level_before_it() {
+    let mut items = Items::plain("א");
+    items.push_text("\u{200d}ב", 2, 1);
+    let spaced = TextStyle {
+        letter_spacing: px(1.),
+        ..Default::default()
+    };
+    let p = Prepared::new(
+        &items,
+        &[TextStyle::default(), spaced],
+        Settings::default(),
+        &mut DeterministicShaper::default(),
+    )
+    .unwrap();
+    let runs = p.runs.iter();
+    let runs: Vec<_> = runs.map(|r| (r.run.bytes.clone(), r.run.level.0)).collect();
+    assert_eq!(runs, [(0..2, 1), (2..7, 1)]);
 }
 #[test]
 fn atomic_baseline_half_leading_and_tall_exclusion_band() {

@@ -1,5 +1,6 @@
 import ExactModules
 import Foundation
+import LocalAuthentication
 
 @MainActor
 func authenticate(
@@ -7,8 +8,9 @@ func authenticate(
   context ctx: CallContext = context(gesture: true)
 ) async -> String {
   do {
-    return
-      "\(try await session.authenticate(context: ctx, args: ExactLocalAuth_AuthenticateArgs(reason: reason)))"
+    let result = try await session.authenticate(
+      context: ctx, args: ExactLocalAuth_AuthenticateArgs(reason: reason))
+    return "\(result.status.rawValue) \(result.method?.rawValue ?? "unsaid")"
   } catch { return code(error) }
 }
 
@@ -16,7 +18,7 @@ func capabilities(_ session: ExactLocalAuthSession) async -> String {
   do {
     let caps = try await session.canAuthenticate(
       context: context(), args: ExactLocalAuth_CanAuthenticateArgs())
-    return "\(caps.biometry.rawValue) \(caps.canProtectSecrets)"
+    return "\(caps.biometry.rawValue) \(caps.available)"
   } catch { return code(error) }
 }
 
@@ -53,6 +55,26 @@ struct Probe {
       await authenticate(session, reason: " \n") == "invalid:reason",
       "an empty reason was accepted")
 
+    let control = SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .biometryCurrentSet, nil)!
+    let item = ExactLocalAuthSession.Prompt { control }
+    let protected = ExactLocalAuthSession(evaluation: { context, requested, _ in
+      context === item.context && requested === control
+    })
+    let args = ExactLocalAuth_AuthenticateArgs(reason: "Unlock notes", secret: "vault.key")
+    let call = context(gesture: true)
+    do {
+      _ = try await protected.authenticate(context: call, args: args)
+      checks.that(false, "a protected name fell back to the device owner policy")
+    } catch {
+      checks.that(code(error) == "invalid:secret", "a name without a policy gave \(error)")
+    }
+    let answer = try? await protected.authenticate(context: call, args: args, prompt: item)
+    checks.that(answer?.status == .authenticated, "the prompt missed the item's access control")
+    checks.that(item.context.interactionNotAllowed, "the Keychain could show another prompt")
+    item.context.invalidate()
+    protected.close()
+
     // No prompt can show in this process, so an evaluation stays in flight until it is
     // ended. Cancelling the calling task invalidates its context, which ends it cancelled
     // and lets the next prompt in.
@@ -65,10 +87,26 @@ struct Probe {
     checks.that(
       cancelledEnd == "UserCancelled", "a prompt ended by cancelling its task gave \(cancelledEnd)")
 
+    // How each prompt ends is an answer, and only a success is `authenticated`.
+    let endings: [(LAError.Code?, String)] = [
+      (nil, "authenticated"), (.userCancel, "cancelled"), (.systemCancel, "cancelled"),
+      (.biometryLockout, "locked-out"), (.passcodeNotSet, "unavailable"),
+      (.authenticationFailed, "failed"),
+    ]
+    for (code, status) in endings {
+      let ending = ExactLocalAuthSession(evaluation: { _, _, _ in
+        if let code { throw LAError(code) }
+        return true
+      })
+      let answer = await authenticate(ending)
+      checks.that(answer == "\(status) unsaid", "a prompt that ended \(status) gave \(answer)")
+      ending.close()
+    }
+
     // An evaluation that succeeds after its task was cancelled, before the caller resumes:
     // invalidate() cannot retract it, and the cancelled caller is still answered as cancelled.
     let held = HeldEvaluation()
-    let raced = ExactLocalAuthSession(evaluation: { _, _ in await held.wait() })
+    let raced = ExactLocalAuthSession(evaluation: { _, _, _ in await held.wait() })
     let racing = Task { @MainActor in await authenticate(raced) }
     let startWait = watchdog(checks, "a held evaluation never began")
     while held.waiting == nil { await Task.yield() }
@@ -84,7 +122,7 @@ struct Probe {
     // An evaluation that succeeds after destroy() ran, before the caller resumes: the destroyed
     // session refuses instead of answering true.
     let heldPastDestroy = HeldEvaluation()
-    let doomed = ExactLocalAuthSession(evaluation: { _, _ in await heldPastDestroy.wait() })
+    let doomed = ExactLocalAuthSession(evaluation: { _, _, _ in await heldPastDestroy.wait() })
     let dooming = Task { @MainActor in await authenticate(doomed) }
     let doomWait = watchdog(checks, "a held evaluation never began")
     while heldPastDestroy.waiting == nil { await Task.yield() }

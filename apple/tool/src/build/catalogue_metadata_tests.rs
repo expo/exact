@@ -32,11 +32,15 @@ fn both_scene_archives_key_the_shared_generator() {
 }
 
 #[test]
-fn archives_key_shared_modules_outside_their_source_directories() {
+fn archives_key_shared_files_outside_their_source_directories() {
     for (package, source) in [
         (
             "exact-core-plan",
             "modules/packages/clipboard/src/identity.rs",
+        ),
+        (
+            "exact-core-plan",
+            "modules/registry/declarations/notifications.json",
         ),
         ("exact-apple-session", "apple/inset_readers.rs"),
     ] {
@@ -97,6 +101,40 @@ fn catalogue_refuses_resolution_overrides_in_cargo_files() {
     assert_eq!(inherited(None), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn crates_of_a_linked_registry_need_no_key_of_their_own() {
+    use std::os::unix::fs::symlink;
+    let directory = fixture_directory("catalogue-linked-registry");
+    let _cleanup = prebuilt::Building(directory.clone());
+    let (disk, home) = (directory.join("disk"), directory.join("home"));
+    fs::create_dir_all(disk.join("src/crate")).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::write(disk.join("src/crate/lib.rs"), "").unwrap();
+    fs::write(directory.join("own.rs"), "").unwrap();
+    symlink(&disk, home.join("registry")).unwrap();
+    symlink(directory.join("own.rs"), disk.join("src/crate/out.rs")).unwrap();
+    symlink(disk.join("src/crate/lib.rs"), directory.join("in.rs")).unwrap();
+    let registry = Exempt::new(home.join("registry/src")).unwrap();
+    assert!(registry.holds(&home.join("registry/src/crate/lib.rs")));
+    assert!(registry.holds(&disk.canonicalize().unwrap().join("src/crate/lib.rs")));
+    // A link can change its target, so the key has to name a file that is reached through one.
+    assert!(!registry.holds(&home.join("registry/src/crate/out.rs")));
+    assert!(!registry.holds(&directory.join("in.rs")));
+
+    fs::create_dir_all(disk.join("src/crate/inner")).unwrap();
+    symlink(&home, disk.join("src/crate/away")).unwrap();
+    let check = |path: &str| {
+        let path = home.join("registry/src/crate").join(path);
+        audit::check_path(&path, &directory.join("build"), &|path| {
+            registry.holds(path)
+        })
+    };
+    check("inner/../lib.rs").unwrap();
+    let refused = check("away/../lib.rs").unwrap_err().to_string();
+    assert!(refused.contains("unresolved input"), "{refused}");
+}
+
 #[test]
 fn root_manifest_input_excludes_only_workspace_member_lists() {
     let text = fs::read_to_string(root().join("Cargo.toml")).unwrap();
@@ -120,6 +158,71 @@ fn root_manifest_input_excludes_only_workspace_member_lists() {
         if resolver == "3" { "2" } else { "3" }.into(),
     );
     assert_ne!(project(&edited), baseline);
+}
+
+#[test]
+fn simulator_metadata_respects_an_empty_offline_cache() {
+    const CHILD: &str = "EXACT_TEST_EMPTY_CARGO_HOME";
+    if std::env::var_os(CHILD).is_none() {
+        let cache = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("CARGO_HOME", cache.path())
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let catalogue = cargo_metadata(&[], &compiler_loader()).err().unwrap();
+    let resident = prebuilt::key().unwrap_err();
+    for error in [catalogue, resident] {
+        let Failure::Environment(message) = error else {
+            panic!("{error:?}");
+        };
+        let command = message.lines().next().unwrap();
+        assert!(command.starts_with("cargo metadata --locked "), "{message}");
+        assert!(
+            !command.contains("--offline") && !command.contains("--frozen"),
+            "{message}"
+        );
+        assert!(message.contains("cargo fetch --locked"), "{message}");
+    }
+}
+
+#[test]
+fn broken_lockfile_is_not_a_cache_miss() {
+    let dir = crate::build::cargo_fixture();
+    let manifest = dir.path().join("Cargo.toml");
+    fs::write(dir.path().join("lib.rs"), "").unwrap();
+    fs::write(
+        &manifest,
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\n[lib]\npath='lib.rs'\n",
+    )
+    .unwrap();
+    let recipe = super::super::tests::fixture_manifest(&manifest);
+    for (lock, reason) in [
+        ("[bad lock", "failed to parse lock file"),
+        ("version = 4", "cannot update the lock file"),
+    ] {
+        fs::write(dir.path().join("Cargo.lock"), lock).unwrap();
+        let error = cargo_metadata(&recipe, &compiler_loader()).err().unwrap();
+        let Failure::Internal(message) = error else {
+            panic!("{error:?}");
+        };
+        assert!(message.contains(reason), "{message}");
+        assert!(!message.contains("cargo fetch"), "{message}");
+    }
 }
 
 fn lock_fixture(manifest: &Path) -> Vec<String> {
@@ -153,10 +256,8 @@ fn local_itoa(directory: &Path, recipe: &[String]) -> String {
 
 #[test]
 fn metadata_follows_recipe_override_and_classifies_its_local_source() {
-    let directory = root()
-        .join("target")
-        .join(format!("archive-metadata-{}", std::process::id()));
-    let _cleanup = prebuilt::Building(directory.clone());
+    let fixture = crate::build::cargo_fixture();
+    let directory = fixture.path().canonicalize().unwrap();
     let workspace = directory.join("workspace");
     let override_path = directory.join("override");
     fs::create_dir_all(workspace.join("src")).unwrap();
@@ -559,6 +660,7 @@ fn catalogue_and_resident_keys_include_reached_workspace_membership() {
             );
             let resident = prebuilt::input_key(
                 &fixture.workspace,
+                &manifest,
                 &["reached"],
                 "iphonesimulator",
                 "fixture",
@@ -1057,4 +1159,20 @@ fn locked_packages_skips_dev_only_edges_and_refuses_duplicate_identities() {
         .unwrap_err()
         .to_string()
         .contains("repeats a package identity"));
+}
+
+#[test]
+fn the_archive_key_follows_the_standard_librarys_sources() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("core/src/lib.rs");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "one").unwrap();
+    let digest = || source_tree(directory.path(), &mut Snapshot::default()).unwrap();
+    let first = digest();
+    assert_eq!(digest(), first);
+    std::fs::write(&source, "other").unwrap();
+    let edited = digest();
+    assert_ne!(edited, first);
+    std::fs::rename(&source, source.with_file_name("main.rs")).unwrap();
+    assert_ne!(digest(), edited);
 }

@@ -2,19 +2,20 @@
 function attachSelection(n,type,run){
   if(n._styled||n.matches('textarea,input')){
     const deliver=e=>{
-      if(type==='select'&&n.hasAttribute('data-exact-editor')){
+      /*formats{*/if(type==='select'&&n.hasAttribute('data-exact-editor')){
         const s=editorFacts(n);
         if(s)run({target:n,selection:[s.formats,s.mixed,s.link,s.unavailable,s.atom],stopPropagation(){}});
-      }else run(e);
+      }else /*}else{*//*}formats*/run(/*range{*/type==='selectionchange'?Object.assign(e,{range:textRange(n)}):/*}else{*//*}range*/e);
     };
     n.addEventListener(type,deliver);
-    if(type==='select'&&n.hasAttribute('data-exact-editor')){
+    /*formats{*/if(type==='select'&&n.hasAttribute('data-exact-editor')){
       for(const k of ['selectionchange','focus'])n.addEventListener(k,deliver);
-    }
+    }/*}else{*//*}formats*/
     return;
   }
   n.setAttribute('data-exact-selection','');
-  n._readSelection=run;
+  n._readSelection=run;/*source{*/
+  if(n.hasAttribute('data-markdown-source'))return;/*}else{*//*}source*/
   // Hand off the final range after a drag. Selection changes during it
   // would replace the reader with an editor before the user lets go.
   let press;
@@ -33,7 +34,8 @@ function attachSelection(n,type,run){
     let range=readerDrag(n);
     if(down.blocked||down.source!==n._markdown||(down.touch&&range))return e.stopPropagation();
     if(!range||Math.hypot(e.clientX-down.x,e.clientY-down.y)<=3){
-      const pos=document.caretPositionFromPoint?.(e.clientX,e.clientY);
+      /*hosted{*/const root=n.getRootNode();
+      /*}else{*//*}hosted*/const pos=document.caretPositionFromPoint?.(e.clientX,e.clientY/*hosted{*/,{shadowRoots:root.host?[root]:[]}/*}else{*//*}hosted*/);
       if(pos){
         range=document.createRange();
         range.setStart(pos.offsetNode,pos.offset);range.collapse(true);
@@ -48,10 +50,17 @@ function attachSelection(n,type,run){
     run({target:n,selection,stopPropagation(){}});
   });
 }
-document.addEventListener('selectionchange',e=>{
+/*hosted{*/// Chromium reports a selection in a field of a shadow tree to the document alone.
+let fieldReports=false;
+r.addEventListener('selectionchange',e=>{fieldReports||=e.isTrusted;},true);
+/*}else{*//*}hosted*/document.addEventListener('selectionchange',e=>{
   if(e.target!==document)return;
-  const sel=document.getSelection();
-  const range=sel?.rangeCount?sel.getRangeAt(0):null;
+  /*hosted{*/if(r.getRootNode().host){
+    const field=document.activeElement;
+    if(!fieldReports&&r.contains(field)&&field.matches('input,textarea'))
+      field.dispatchEvent(new Event('selectionchange',{bubbles:true}));
+  }
+  /*}else{*//*}hosted*/const range=selectedRange();
   for(const node of r.querySelectorAll('[data-exact-selection]')){
     if(node.dataset.markdownSourceSelection==='true')continue;
     let value=['',0,0,[]];
@@ -59,43 +68,33 @@ document.addEventListener('selectionchange',e=>{
       const local=range.cloneRange();
       if(!node.contains(local.startContainer))local.setStart(node,0);
       if(!node.contains(local.endContainer))local.setEnd(node,node.childNodes.length);
-      value=readerSelection(node,local,false);
-    }else if(!node._selected)continue;
+      value=/*source{*/node.hasAttribute('data-markdown-source')?
+        sourceSelection(node,local)??value:/*}else{*//*}source*/readerSelection(node,local,false);
+    }else if(!node._selected)continue;/*source{*/
+    if(node.hasAttribute('data-markdown-source')){
+      if(!node._selected&&value[1]===value[2])continue;
+      watchSource(node,value[1]!==value[2]?range:null);
+    }/*}else{*//*}source*/
     node._selected=value[1]!==value[2];
     node._readSelection({target:node,selection:value,stopPropagation(){}});
   }
 });
 
-function readerDrag(node){
-  const sel=document.getSelection();
-  if(!sel?.rangeCount||sel.isCollapsed)return;
-  const range=sel.getRangeAt(0);
-  if(range.intersectsNode(node))return range;
+function selectedRange(){
+  const sel=document.getSelection();/*hosted{*/
+  const root=r.getRootNode();
+  // `getRangeAt` reports the tree's host in place of the selected text.
+  const [part]=root.host&&sel?.getComposedRanges?.({shadowRoots:[root]})||[];
+  if(part){
+    const range=document.createRange();
+    range.setStart(part.startContainer,part.startOffset);
+    range.setEnd(part.endContainer,part.endOffset);
+    return range;
+  }/*}else{*//*}hosted*/
+  return sel?.rangeCount?sel.getRangeAt(0):null;
 }
-function readerSelection(node,local,source){
-  const prefix=document.createRange();
-  prefix.setStart(node,0);
-  function offset(container,pos,end){
-    prefix.setEnd(container,pos);
-    let i=prefix.toString().length;
-    if(node._ranges){
-      let last=0;
-      for(const [length,a,b] of node._ranges){
-        if(i<length||(i===length&&end)){
-          if(source&&(a==null||b-a!==length))return;
-          return a==null?last:Math.min(a+i,b);
-        }
-        i-=length;
-        if(b!=null)last=b;
-      }
-      return last;
-    }
-    return i;
-  }
-  const atEnd=source&&local.startContainer.nodeType===3&&local.startOffset===local.startContainer.length;
-  const start=offset(local.startContainer,local.startOffset,atEnd);
-  const end=local.collapsed?start:offset(local.endContainer,local.endOffset,true);
-  if(start===undefined||end===undefined)return;
-  const rects=local.collapsed?[]:Array.from(local.getClientRects(),b=>[b.x,b.y,b.width,b.height,false,false]);
-  return [local.toString(),start,end,rects];
+
+function readerDrag(node){
+  const range=selectedRange();
+  if(range&&!range.collapsed&&range.intersectsNode(node))return range;
 }

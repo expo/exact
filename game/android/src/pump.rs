@@ -211,6 +211,29 @@ pub struct Pump<W: Send + Clone + 'static> {
     woken: Arc<AtomicBool>,
 }
 
+/// Gives the mount one input. An accepted contact's down reserves room for its release.
+fn offer<W>(
+    handle: &mut Handle<DeviceEvent, W>,
+    value: Posted<DeviceEvent>,
+) -> Result<(), Unsent<Posted<DeviceEvent>>> {
+    #[cfg(exact_game_multi_touch)]
+    if let Posted::Device {
+        at,
+        event: event @ DeviceEvent::Contact(slot, exact_game_session::At { phase, .. }),
+    } = value
+    {
+        use exact_game_core::PointerPhase;
+        use exact_game_mount::ContactEdge;
+        let edge = match phase {
+            PointerPhase::Down => ContactEdge::Begin,
+            PointerPhase::Move => ContactEdge::Sample,
+            PointerPhase::Up | PointerPhase::Cancel => ContactEdge::End,
+        };
+        return handle.contact_input(at, event, slot as u8, edge);
+    }
+    handle.input(value)
+}
+
 impl<W: Send + Clone + 'static> Pump<W> {
     /// `api_level` chooses the memory trim mapping (N8).
     pub fn new(api_level: u32) -> Self {
@@ -313,6 +336,27 @@ impl<W: Send + Clone + 'static> Pump<W> {
             .map(|(_, lease, facts, at)| (lease, facts, at)))
     }
 
+    /// Parks until the shell hands the launch window over, or the Activity ends. The edges and
+    /// inputs before it wait here for the mount.
+    #[cfg(target_os = "android")]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn await_window(
+        &mut self,
+        frame: &mut FrameHandle<W>,
+    ) -> Result<Option<(Lease<W>, ViewFacts, WallTime)>, Refusal> {
+        loop {
+            self.clear_wake();
+            let mut batch = frame.drain();
+            let opening = self.opening(&mut batch)?;
+            let pumped = self.take(batch)?;
+            pumped.refuse_overflow()?;
+            if opening.is_some() || pumped.ended {
+                return Ok(opening);
+            }
+            self.park();
+        }
+    }
+
     /// Takes a batch and gives the mount what it has room for (`take`, `flush`).
     pub fn apply(
         &mut self,
@@ -373,6 +417,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 | Input::PadButton(exact_android_shell::PadButtonSample { at_ns, .. })
                 | Input::PadAxis(exact_android_shell::PadAxisSample { at_ns, .. })
                 | Input::PadRemoved { at_ns, .. }
+                | Input::Shake { at_ns }
                 | Input::Cancel { at_ns } => (at_ns, false),
             };
             while let Some(edge) = edges.next_if(|edge| {
@@ -512,8 +557,10 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         } => Some(id),
                         _ => None,
                     };
-                    if let Err(Unsent { value, .. }) = handle.input(value) {
-                        if !self.idle() && self.saves == loss {
+                    if let Err(Unsent { value, kind, .. }) = offer(handle, value) {
+                        // A contact whose down was dropped is invalid until its next down.
+                        let waits = kind != UnsentKind::Invalid;
+                        if waits && !self.idle() && self.saves == loss {
                             self.outbox.push_front(Out::Input(value));
                             return Ok(());
                         }
@@ -650,10 +697,34 @@ impl<W: Send + Clone + 'static> Pump<W> {
         mount: &mut Mount<DeviceEvent, D, H>,
         frame: &mut FrameHandle<W>,
         handle: &mut Handle<DeviceEvent, Lease<W>>,
+        pictured: impl FnMut(Pictured),
+        posts: &exact_android_shell::PostInbox,
+        on_record: Option<&(dyn Fn(&str) + Send + Sync)>,
+        audio: Option<&mut crate::MobileAudioController>,
+    ) -> Result<(), Refusal> {
+        self.drive_loop(
+            mount,
+            frame,
+            handle,
+            pictured,
+            posts,
+            on_record,
+            audio,
+            || {},
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn drive_loop<D: Device, H: FrameHost<D, Window = Lease<W>> + Pictures>(
+        &mut self,
+        mount: &mut Mount<DeviceEvent, D, H>,
+        frame: &mut FrameHandle<W>,
+        handle: &mut Handle<DeviceEvent, Lease<W>>,
         mut pictured: impl FnMut(Pictured),
         posts: &exact_android_shell::PostInbox,
         on_record: Option<&(dyn Fn(&str) + Send + Sync)>,
         mut audio: Option<&mut crate::MobileAudioController>,
+        cancel_draw: impl Fn(),
     ) -> Result<(), Refusal> {
         let mut reported = false;
         let mut pending_posts: Vec<(u64, Box<str>)> = Vec::new();
@@ -705,7 +776,9 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 ctrl.set_foreground(!self.stopped && !self.destroyed && !self.held.is_empty());
                 ctrl.poll();
             }
-            let turn = mount.turn(BOUND).map_err(|failed| failed.why)?;
+            let turn = mount
+                .turn_with_draw_cancellation(BOUND, &cancel_draw)
+                .map_err(|failed| failed.why)?;
             if let Some(cb) = on_record {
                 if let Some(snap) = handle.take_record() {
                     cb(&snap.text);

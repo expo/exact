@@ -1,60 +1,44 @@
 import AppKit
 import Foundation
 
-/// The worker retains the wake target until its last post. The queued closure checks that
-/// this window still owns the same worker before borrowing a session.
-private final class CallWake: @unchecked Sendable {
-  weak var host: SessionView?
-  weak var owner: MacCalls?
+extension SessionView: AppWorkerOwner {
+  var servicesPresenter: AnyObject? { self }
 
-  func schedule(refused: Bool) {
-    DispatchQueue.main.async { [self] in
-      guard let host, let owner, host.callsStorage === owner else { return }
-      if refused && host.isPrimaryWindow { macDeliveryRefused() }
-      host.take()
-    }
+  func workerDidWake(_ wake: AppWorker.Wake, refused: Bool) {
+    guard let calls = callsStorage as? MacCalls, calls.wake === wake else { return }
+    if refused && isPrimaryWindow { macDeliveryRefused() }
+    take()
   }
 }
 
-final class MacCalls {
-  let raw: UnsafeMutableRawPointer
-  var reviewing = false
+final class MacCalls: AppWorker {
+  enum Draft { case editing, paused, saving }
+  var draft = Draft.editing
   private var awaitingComposition = false
 
-  private init(_ raw: UnsafeMutableRawPointer) { self.raw = raw }
-
   static func start(_ host: SessionView, plan: Data, bytes: Data, library: String?) -> Bool {
-    let wake = CallWake()
-    wake.host = host
-    let handle = withDecodedPlanBytes(plan) { p in
-      bytes.withUnsafeBytes { b in
-        exact_mac_calls_start(
-          p.baseAddress, p.count,
-          b.bindMemory(to: UInt8.self).baseAddress, b.count, library,
-          Unmanaged.passRetained(wake).toOpaque(),
-          { context, refused in
-            if let context {
-              Unmanaged<CallWake>.fromOpaque(context).takeUnretainedValue().schedule(
-                refused: refused)
-            }
-          },
-          { context in
-            if let context { Unmanaged<CallWake>.fromOpaque(context).release() }
-          })
+    let app = macosUsesOrigin ? host.session : host.appHandle
+    let worker: MacCalls? =
+      if app != nil || plan.isEmpty {
+        MacCalls(
+          owner: host, app: app, plan: UnsafeBufferPointer(start: nil, count: 0),
+          ibc: bytes, library: library
+        )
+      } else {
+        withDecodedPlanBytes(plan) {
+          MacCalls(owner: host, plan: $0, ibc: bytes, library: library)
+        }
       }
-    }
-    guard let handle else {
+    guard let worker else {
       host.presentRefusal("Cannot start the app worker. Check the bundled plan and app data.")
       return false
     }
-    let worker = MacCalls(handle)
-    wake.owner = worker
     host.callsStorage = worker
     return true
   }
 
-  func pump(_ host: SessionView) {
-    guard !reviewing else { return }
+  @MainActor func pump(_ host: SessionView) {
+    guard draft != .paused else { return }
     // Keep the original revision until marked text commits or is cancelled. A live
     // refresh during composition could otherwise stamp stale text with a new revision.
     if macWorkspaceComposing(host) {
@@ -68,10 +52,24 @@ final class MacCalls {
       }
       return
     }
-    if let session = host.session, !pumpMacSessionCalls(raw, session) {
-      host.presentRefusal("The app worker stopped. Reopen this window.")
+    if let session = host.session {
+      if !pumpMacSessionCalls(raw, session) {
+        if draft == .saving { draft = .paused }
+        host.presentRefusal("The app worker stopped. Reopen this window.")
+      } else {
+        scheduleStreamFrame { [weak self, weak host] in
+          guard let self, let host, host.callsStorage === self, self.draft != .paused,
+            !macWorkspaceComposing(host), let session = host.session
+          else { return false }
+          if !pumpLibraryStreamFrame(self.raw, session) {
+            if self.draft == .saving { self.draft = .paused }
+            host.presentRefusal("The app worker stopped. Reopen this window.")
+            return false
+          }
+          host.take()
+          return hasPendingLibraryLatestStream(self.raw)
+        }
+      }
     }
   }
-
-  deinit { exact_mac_calls_close(raw) }
 }

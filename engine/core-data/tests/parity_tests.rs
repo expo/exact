@@ -1,8 +1,8 @@
 use exact_core::CoreSession;
 use exact_core_data::kept::{self, KeptImage, KEPT_ENTRY_BYTES};
 use exact_core_data::{
-    paginated, stand_in_fits, Book, Demand, FetchLink, HttpRequest, Question, Target, TicketState,
-    Work,
+    data_link, stand_in_fits, Book, Demand, FetchLink, HttpRequest, Members, Question, Target,
+    TicketState, Work,
 };
 use exact_core_eval::{ResourcePart, Scope, Step, Trap};
 use exact_plan::asm::Asm;
@@ -28,7 +28,7 @@ impl Scope for TestScope {
 }
 
 fn lower(plan: &Plan, fetch: Option<FetchLink>) -> Box<dyn Book> {
-    paginated(true, true, true)(
+    data_link::<true, 0>(true, true, Members::Calls)(
         plan,
         exact_core_eval::lower,
         fetch,
@@ -39,6 +39,56 @@ fn lower(plan: &Plan, fetch: Option<FetchLink>) -> Box<dyn Book> {
         None,
     )
     .unwrap()
+}
+
+#[test]
+fn geometry_readers_choose_their_threshold_independently() {
+    for first in [1, 2] {
+        let mut b = PlanBuilder::new(0, 0);
+        let string = b.primitive(TypeKind::String);
+        let number = b.primitive(TypeKind::Number);
+        let ty = b.record("Seen", &[]);
+        let target = b.constant(&Value::str("words"));
+        let half = b.constant(&Value::Number(0.5));
+        let params = [string, number];
+        b.source("exactGeometry", &params[..first], ty);
+        b.resource("any", "exactGeometry", &[target], ty, None);
+        b.resource("half", "exactGeometry", &[target, half], ty, None);
+        lower(b.plan(), None);
+    }
+}
+
+#[test]
+fn only_scalar_module_calls_track_stream_samples() {
+    use exact_core_data::{DataLink, DYNAMIC, HTTP_SENDS, READS};
+    use exact_core_eval::lower;
+    let mut b = PlanBuilder::new(0, 0);
+    let ty = b.primitive(TypeKind::Number);
+    let source = b.source("meter", &[], ty);
+    let interface = ("local/meter", "local/meter");
+    b.module(source, interface, "meter", false, true, "", "", "{}");
+    b.resource("reading", "meter", &[], ty, None);
+    let open = |link: DataLink, plan: &Plan| link(plan, lower, None, vec![], &[], None, None, None);
+    for link in [READS, HTTP_SENDS] {
+        assert_eq!(open(link, b.plan()).unwrap().stream_sequence(0), None);
+    }
+    assert_eq!(open(DYNAMIC, b.plan()).unwrap().stream_sequence(0), Some(0));
+
+    let list = b.list_with_maximum(ty, NonZeroU32::new(2));
+    let ids = b.constant(&Value::list(vec![Value::Number(1.)]));
+    let id = b.constant(&Value::Number(1.));
+    let rows = b.resource("rows", "meter", &[], list, None);
+    let mut paged = PlanBuilder::from_plan(b.plan().clone());
+    let next = paged.constant(&Value::NONE);
+    paged.resource_pages(rows, ty, ids, next, 2);
+    b.set_resource_each(rows, ids, id);
+    for plan in [b.plan(), paged.plan()] {
+        let error = open(DYNAMIC, plan).err().expect("stream used as a request");
+        assert!(
+            error.contains("rows") && error.contains("stream"),
+            "{error}"
+        );
+    }
 }
 
 fn install(
@@ -309,6 +359,117 @@ fn kept_request_key_and_image_roundtrip_match_reference() {
         decoded_scoped.match_resource(&plan, sec_res.0 as usize, &args_sec),
         Some(exact_fit)
     );
+}
+
+/// Compare incremental admission and dirty tracking against full encoding and equality.
+#[test]
+fn an_answer_measured_by_its_changes_is_kept_as_one_measured_whole() {
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    let number = b.primitive(TypeKind::Number);
+    let note = b.record("Note", &[("id", number), ("body", string)]);
+    let notes = b.list(note);
+    let source = b.source("getNotes", &[], notes);
+    let url = "https://api.example.com/notes";
+    let origin = "https://api.example.com";
+    b.fetch(source, "GET", url, origin, &[], &[], "none", "", "");
+    let resource = b.resource("notes", "getNotes", &[], notes, None);
+    b.set_resource_keep(resource);
+    let plan = b.finish().expect("valid plan");
+
+    let mut state = 7u64;
+    let mut below = |n: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) as usize % n
+    };
+    let row = |id: usize, bytes: usize| {
+        let body = "x".repeat(bytes * KEPT_ENTRY_BYTES / 50);
+        Value::record(vec![Value::Number(id as f64), Value::str(&body)])
+    };
+    let mut image = KeptImage::default();
+    let mut expected = KeptImage::default();
+    let mut sizes = kept::Sizes::default();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut answer = Value::list(Vec::new());
+    let mut held = answer.clone();
+    // The fifth field marks a change of order or length.
+    let landing = |held: &Value, answer: &Value| {
+        let (Value::List(old), Value::List(new)) = (held, answer) else {
+            return None;
+        };
+        let one = |i: &usize| match (&old[*i], &new[*i]) {
+            (Value::Record(a), Value::Record(b)) => exact_plan::Items::ptr_eq(a, b),
+            _ => false,
+        };
+        let differ = (0..new.len()).filter(|i| old.len() != new.len() || !one(i));
+        let places = differ.map(|i| Value::Number(i as f64)).collect();
+        let mut landing = vec![
+            answer.clone(),
+            Value::list(places),
+            held.clone(),
+            Value::Number(0.),
+        ];
+        if old.len() != new.len() {
+            landing.push(Value::list(Vec::new()));
+        }
+        Some(Value::record(landing))
+    };
+    let mut seen = [0; 3];
+    for step in 0..2_000 {
+        let (at, to) = (below(rows.len() + 1), below(rows.len() + 1));
+        match below(12) {
+            0..=2 => rows.insert(at, row(step, below(16))),
+            3 | 4 if at < rows.len() => rows[at] = row(step, below(16)),
+            5 | 6 if at < rows.len() => drop(rows.remove(at)),
+            7 if at < rows.len() && to < rows.len() => rows.swap(at, to),
+            // A row twice, and the same rows in lists of their own.
+            8 if at < rows.len() => rows.insert(to, rows[at].clone()),
+            9 => {
+                let copy = Value::from_bytes(&Value::list(rows).to_bytes()).unwrap();
+                let Value::List(items) = copy else {
+                    unreachable!()
+                };
+                rows = items.to_vec();
+            }
+            10 => rows.truncate(at),
+            _ => {}
+        }
+        // Include repeated answers and non-list values.
+        match below(8) {
+            0 => {}
+            1 => answer = Value::some(Value::list(rows.clone())),
+            2 if below(8) == 0 => answer = Value::Unit,
+            _ => answer = Value::list(rows.clone()),
+        }
+        let next = kept::KeptEntry {
+            key: [below(12) as u8 / 11; 32],
+            value: answer.clone(),
+            etag: Some(format!("\"{}\"", below(12) / 11)),
+            last_modified: None,
+        };
+        let fits = answer.to_bytes().len() <= KEPT_ENTRY_BYTES;
+        let kept = expected.entries.get("notes");
+        // An answer over the limit deletes the one before it.
+        let changes = kept != Some(&next).filter(|_| fits);
+        seen[usize::from(fits) + usize::from(changes)] += 1;
+        if fits {
+            expected.entries.insert("notes".into(), next.clone());
+        } else {
+            expected.entries.clear();
+        }
+        let landing = landing(&held, &answer).filter(|_| below(4) != 0);
+        let i = resource.0 as usize;
+        let changed = image.record_entry(&plan, i, next, &mut sizes, landing.as_ref());
+        // At times the next landing compares with a list from before the last answer.
+        if below(4) != 0 {
+            held = answer.clone();
+        }
+        assert_eq!(changed, changes, "step {step}");
+        assert!(image == expected, "step {step}");
+    }
+    assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
 }
 
 fn mock_http_link() -> FetchLink {
@@ -815,6 +976,7 @@ fn retired_bitset_spans_multiple_words_and_scalar_args_zero_to_six() {
         let Question::Ask {
             args,
             work: Work::Call(call),
+            ..
         } = q
         else {
             panic!("expected a call")
@@ -838,7 +1000,7 @@ fn retired_bitset_spans_multiple_words_and_scalar_args_zero_to_six() {
             None,
             None
         ),
-        Err(Trap::NonFiniteSourceArgument { argument: 0, .. })
+        Ok(Some(Question::Rejected { cause, .. })) if cause.message().unwrap().contains("source argument is not finite")
     ));
 }
 

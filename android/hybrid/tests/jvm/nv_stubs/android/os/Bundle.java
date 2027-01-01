@@ -11,6 +11,18 @@ public final class Bundle {
         Object v = map.get(k);
         return v instanceof Integer ? (Integer) v : def;
     }
+    public void putBoolean(String k, boolean v) { map.put(k, v); }
+    public boolean getBoolean(String k, boolean def) { return map.get(k) instanceof Boolean on ? on : def; }
+    public void putFloat(String k, float v) { map.put(k, v); }
+    public float getFloat(String k, float def) {
+        Object v = map.get(k);
+        return v instanceof Float ? (Float) v : def;
+    }
+    public void putCharSequence(String k, CharSequence v) { map.put(k, v); }
+    public CharSequence getCharSequence(String k) {
+        Object v = map.get(k);
+        return v instanceof CharSequence ? (CharSequence) v : null;
+    }
     public void putString(String k, String v) { map.put(k, v); }
     public String getString(String k) {
         Object v = map.get(k);

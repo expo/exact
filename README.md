@@ -19,9 +19,17 @@ expo/exact on GitHub and star the repo.
 
 Written in Rust and built around a single retained scene, Exact targets **the web, iOS, macOS, Android, Windows, Linux, games, and terminals** from one source.
 
-**Using a build service that compiles your iOS app?** Upload the app source to check it. Fix any compiler errors it reports and upload again. Skip the local install and `exact check` below unless you also need to build locally.
+## Softwear
+
+[Softwear](apps/softwear) is Exact’s official e-commerce showcase. Browse 46 styles, share a filtered collection, zoom in on a color, and take a bag through checkout. The sample store checks stock and prices each order locally. Nothing is charged or shipped.
+
+[![Softwear running on the web with the Eco-Fleece collection and nine clothing categories](apps/softwear/storefront.png)](apps/softwear)
+
+[Run Softwear and try a demo order](apps/softwear/README.md#run-the-store)
 
 ## Install
+
+**Using a build service that compiles your iOS app?** Upload the app source to check it. Fix any compiler errors it reports and upload again. Skip the local install and `exact check` below unless you also need to build locally.
 
 Exact builds from source. Install [Git](https://git-scm.com), [Rust](https://rustup.rs) and [Bun](https://bun.sh), then clone the repository and install the `exact` command:
 
@@ -60,7 +68,7 @@ Run these in the app's directory. The first build for a platform compiles its ho
 | Web | `exact dev web` serves the app with live reload. `exact --static-web build . --out dist` writes a static site. |
 | iOS Simulator | `exact dev ios` |
 | macOS | `exact dev macos` |
-| Android | `exact build android --profile app-drop`, then `adb install .exact/build/android/app.apk` |
+| Android | `exact build android`, then `adb install .exact/build/android/app.apk` |
 | [Windows](host/windows/README.md) | `contract build app.contract --target windows -o app.plan`, then `exact-windows app.plan` |
 | Terminal | `exact tui dev terminal.contract app.ts` runs with live reload. `exact tui build terminal.contract app.ts -o my-app` writes one executable. |
 
@@ -70,9 +78,9 @@ Set `EXACT_CACHE_TRACE=1` for a build and run `exact cache why` to see the last 
 
 On macOS, run `exact dev macos --once` and then `exact why macos/publication` in the app directory. Add `--json` to the second command to compare required and available features. Exact stamps the current plan and assets into a copy of a compatible host and signs it. The JSON field `why.build.validation` shows whether Exact checked the last validated inputs (`snapshot`) or ran Cargo and the native tool checks (`full`). Changed or missing inputs trigger full validation and a rebuild when needed. App-specific bindings such as a native store get a dedicated build.
 
-A dedicated build can still reuse compiled parts. On macOS, worktrees using one source CLI can share Core and Swift compiler work for local Swift providers or for apps with a native store or launch files and no providers. The app’s Rust workspace builds in its own directory. Check `why.build.native_cache.scope` for `shared` or `local`. Matching `core_slot` values mean the builds use the same Cargo directory. Cargo and Swift still check their inputs. Each app links and signs its own bundle.
+A dedicated build can still reuse compiled parts. On macOS, a dedicated host also has every feature of the shared one, so using another of those features does not rebuild it. Worktrees using one source CLI can share its Core and Swift compiler work, except for an app that has both a native store and Swift providers. The app’s Rust workspace builds in its own directory. Check `why.build.native_cache.scope` for `shared` or `local`. Matching `core_slot` values mean the builds use the same Cargo directory. Cargo and Swift still check their inputs. Each app links and signs its own bundle.
 
-Exact normally keeps the four most recently used Core registries under `target/dev-macos/native/work/cores`. Set `EXACT_MACOS_CORE_SLOTS=1` to keep only the current one on the next shared build. Active builds keep their directories until a later cleanup. Swift manages its job cache separately.
+Exact normally keeps the four most recently used Core builds under `target/dev-macos/native/work/cores`. Set `EXACT_MACOS_CORE_SLOTS=1` to keep only the current one on the next shared build. Active builds keep their directories until a later cleanup. Swift manages its job cache separately.
 
 Worktrees using the same source-installed CLI can share its host under `target/dev-macos/dynamic`. Each worktree keeps its own signed app and build record. Standalone apps use `.exact/dev-macos` and apps in the Exact repository use `target/dev-macos/apps/<app>/host`. Use the CLI built from a worktree when testing changes to Exact itself. That CLI may need its own host.
 
@@ -136,7 +144,7 @@ Exact is an early preview under active development, released under the [MIT Lice
 - **Most mature:** iOS, the web, and macOS (active bring-up).
 - **Ready to try:** Android, Windows, and the terminal.
 - **In progress:** Linux.
-- **Beta focus:** two real apps (`apps/shop` and offline-capable `apps/notes` with `ibex3` TypeScript logic, Exact's byte store, and 13 locked device packages) plus two in-tree games across the web, iOS, and Android ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)).
+- **Beta focus:** two real apps (`apps/shop` and offline-capable `apps/notes` with `ibex3` TypeScript logic, Exact's byte store, and the standard packages) plus two in-tree games across the web, iOS, and Android ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)).
 - **Templates:** starter apps live at [github.com/expo/exact-templates](https://github.com/expo/exact-templates).
 - **Preview post:** read the walkthrough and see demos at [ccheever.expo.app](https://ccheever.expo.app/).
 
@@ -144,7 +152,7 @@ Exact is developed alongside Expo and is designed to work with Expo's cloud serv
 
 ## Building
 
-The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh).
+The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh). When an update changes that file, the first `cargo` command downloads what it adds, such as `rust-src`, so run one `cargo` command to its end before you start several at once; otherwise all but one can fail with a download error.
 
 ```sh
 bun install --frozen-lockfile
@@ -158,13 +166,13 @@ To build Hello from this checkout, run the CLI through Cargo. For your own site,
 cargo run -p exact-cli --bin exact -- --static-web build apps/hello --out target/site/hello
 ```
 
-Run the fast verification gate before submitting a branch to the merge queue:
+Run the blocking units that your change selects:
 
 ```sh
 scripts/gate
 ```
 
-`scripts/gate` runs the blocking units a change selects within 30 s (`loop/tables/units/`). Longer, cross-platform, and device suites run in `scripts/hourly`.
+`scripts/gate` has a budget of 30 s (`loop/tables/units/`). It runs on `main` after changes land, and a landing does not wait for it. Longer, cross-platform, and device suites run in `scripts/hourly`.
 
 ## Submitting an authoring diary
 
@@ -189,7 +197,7 @@ Diaries go to Expo's collector. To use another one, such as a local test server,
 
 - **Engine, layout, text, and scene:** `engine/core*` (the single shipping UI engine), `layout/` (CSS block/flex/grid/columns solvers), `text/` (shaping and typesetting), `scene/`, `painted/`, `vector/`, `motion/`.
 - **Authoring and JS runtime:** `contract/` (Contract compiler and CLI), `forma/` (design tokens), `js/` (`ibex3` integration behind `js/api` and static admission in `js/admit`), `sdui/` (opt-in server-driven UI and streamed widgets).
-- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (13 locked Beta packages and registry), `auth/`, `secrets/`.
+- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (16 locked Beta packages and registry), `auth/`, `secrets/`.
 - **Data, delivery, and tooling:** `store/` (native Format 2 and web OPFS byte store + collections), `delivery/`, `toolchain/` (signed prebuilt packs and updates), `cli/`, `diag/`, `session/`, `studio/`, `agent/mcp/`, `loop/`.
 - **GPU and games (separate Cargo workspaces):** `gpu/` (`Metal`, `Vulkan`, and WebGPU command ring over `#![forbid(unsafe_code)]` `gpu/device`) and `game/` (deterministic ECS, 2D/3D/post/physics/audio/playtest/bake; see [LLP 1233](llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md)).
 - **Reference copies.** The [beta scope](rules/DEFERRED.md#substrates) identifies the shipping engine and retired implementations. Each remaining [copy record](copied/) names its oracle.

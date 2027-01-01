@@ -753,6 +753,13 @@ func originEditApplied(_ app: SessionView, _ revision: UInt64) {
 
 @MainActor
 func originStartupWitness(_ startup: OriginStartup, _ event: String) {
+  observeLocalScenes(startup, event)
+  if event == "begin" {
+    guard CommandLine.arguments.contains("--call-history") else { return }
+    let defaults = UserDefaults.standard
+    defaults.set(defaults.integer(forKey: "starts") + 1, forKey: "starts")
+    return
+  }
   guard let name = argument("--tree"), !name.contains("/") else { return }
   if event == "connected" {
     let reading = OriginReading(startup, name)
@@ -763,3 +770,5 @@ func originStartupWitness(_ startup: OriginStartup, _ event: String) {
     reading?.record(event)
   }
 }
+
+@MainActor private func observeLocalScenes(_: some UIViewController, _: String) {}

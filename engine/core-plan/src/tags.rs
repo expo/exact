@@ -6,6 +6,7 @@ use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::style_ir::{
     StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite, StyleValue as V,
 };
+use exact_core::SmallSort;
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, RegionKind, StrId};
 
@@ -38,8 +39,9 @@ pub(super) fn conditional_scope(p: &Plan, n: &NodesRow, word: &str) -> bool {
     {
         return false;
     }
+    let kind = |arm| p.region(p.arm(arm).region).kind;
     if n.arm
-        .is_some_and(|a| p.region(p.arm(a).region).kind != RegionKind::When)
+        .is_some_and(|arm| !matches!(kind(arm), RegionKind::When | RegionKind::Each))
     {
         return false;
     }
@@ -52,19 +54,25 @@ pub(super) fn conditional_scope(p: &Plan, n: &NodesRow, word: &str) -> bool {
         }
         arm = p.region(id).arm;
     }
-    !core::iter::successors(crate::sites::enclosing_row(p, n), |&id| {
-        crate::sites::enclosing(p, id)
-    })
-    .any(|id| p.node(id).node_type == NodeType::List as u8)
+    true
 }
 
 // The generated row can restore a margin only for values covered by its declarations.
 fn known_margin(p: &Plan, b: &BindingsRow) -> bool {
-    use StyleId::{MarginBottom, MarginLeft, MarginRight, MarginTop};
+    use StyleId::{
+        MarginBottom, MarginInlineEnd, MarginInlineStart, MarginLeft, MarginRight, MarginTop,
+    };
     if b.kind != BindingKind::Style
         || !matches!(
             StyleId::from_bit(u32::from(b.id)),
-            Some(MarginTop | MarginRight | MarginBottom | MarginLeft)
+            Some(
+                MarginTop
+                    | MarginRight
+                    | MarginBottom
+                    | MarginLeft
+                    | MarginInlineStart
+                    | MarginInlineEnd
+            )
         )
     {
         return true;
@@ -191,6 +199,68 @@ pub(super) fn implied(rules: &mut Vec<StyleRule>, property: P, value: V) {
     });
 }
 
+/// CSS Position 3 and Filter Effects. Mere positioning and overflow do not
+/// change the containing block of a fixed descendant.
+pub const FIXED_EFFECTS: &[StyleId] = &[
+    StyleId::Transform,
+    StyleId::Translate,
+    StyleId::Rotate,
+    StyleId::Scale,
+    StyleId::Perspective,
+    StyleId::Filter,
+    StyleId::BackdropFilter,
+];
+
+#[cfg(not(exact_core_no_std))]
+pub fn fixed_transition(rows: &exact_motion::Transitions) -> bool {
+    use exact_motion::{Property::*, TransitionProperty::*};
+    rows.0.iter().any(|t| {
+        matches!(
+            t.property,
+            All | Filter | Transform | Property(Translate | Rotate | Scale)
+        )
+    })
+}
+
+/// At rest these surfaces and transitions need a containing block even
+/// when the browser has no active transform or filter.
+#[cfg(not(exact_core_no_std))]
+pub fn fixed_boundary(p: &Plan, n: &NodesRow) -> bool {
+    node_bindings(p, n).any(|b| {
+        if b.is_style(StyleId::Transition) {
+            return crate::code::result_has(p, b.expr, |s| {
+                crate::presentation::transitions(s).is_some_and(|t| fixed_transition(&t))
+            });
+        }
+        if b.is_prop(PropId::NavigationPresentation) {
+            return matches!(literal(p, &b), Some("sheet" | "modal"));
+        }
+        b.is_prop(PropId::Popover)
+            || b.is_prop(PropId::SemanticTag) && literal(p, &b) == Some("dialog")
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
+    fixed_boundary(p, n)
+        || node_bindings(p, n).any(|b| {
+            if b.is_style(StyleId::Perspective) {
+                return match crate::literal_value(p, &b) {
+                    Some(exact_plan::Value::Number(n)) => n != 0.,
+                    Some(v) => v.as_str().is_some_and(|s| {
+                        let s = s.trim();
+                        !s.eq_ignore_ascii_case("none")
+                            && s != "unset"
+                            && s.strip_suffix("px").unwrap_or(s).parse::<f32>() != Ok(0.)
+                    }),
+                    None => true,
+                };
+            }
+            b.style_id().is_some_and(|id| FIXED_EFFECTS.contains(&id))
+                && !matches!(literal(p, &b), Some("none" | "unset"))
+        })
+}
+
 pub(super) fn defaults<const REGIONAL: bool>(p: &Plan, n: &NodesRow, rules: &mut Vec<StyleRule>) {
     if n.node_type != NodeType::View as u8 {
         return;
@@ -242,7 +312,7 @@ pub(crate) fn sheet_headers(p: &Plan) -> Vec<u32> {
         headers.push(id.0);
     }
     if !headers.is_empty() {
-        headers.sort_unstable();
+        headers.small_sort();
         headers.dedup();
         for parent in p
             .nodes

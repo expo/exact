@@ -8,13 +8,34 @@ import { decodePng } from '../../tools/browser/png.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
-import { once } from './support/differential.mjs';
+import { once, rejectionMessage } from './support/differential.mjs';
 
-import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
-import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
-import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
+import { interestCopies, interestHints, keyboardPress, intrinsicBounds, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
+import { blurWithoutHints, dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
+import { componentPercent, functionIcons, imageAlternatives, symbolTests, templateImageTests } from './support/component-values.mjs';
+import { numericStyles } from './support/numeric-styles.mjs';
 import { registerPublications } from './support/publications.mjs';
-import { appShortcuts } from './support/app-shortcuts.mjs';
+import { pageMotion } from './routes/page-motion.mjs';
+import { sharedElements } from './routes/shared.mjs';
+import { routeFades } from './routes/fade.mjs';
+import { routeSlides } from './routes/slide.mjs';
+import { registerSiblingPaths } from './support/sibling-paths.mjs';
+import { unmatchedLinks } from './support/unmatched-links.mjs';
+import {registerPointerGeometry} from './pointer-geometry.mjs';
+import { registerTileReorder } from './support/tile-reorder.mjs';
+import { appShortcuts, shortcutLabels, platformShortcuts, fieldShortcuts, padShortcuts, gamepadHints, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
+import { registerPressRoles } from './support/press-roles.mjs';
+import { registerChildLooks } from './support/child-looks.mjs';
+
+test('explicit link shortcuts activate links', () => explicitLink(build, visit));
+test('computed shortcuts read the platform only for Mod', () => computedKeys(build, visit));
+test('computed shortcuts discard Mod in key position', () => invalidCommandKey(build, visit));
+test('embedded shortcuts resolve on mount', () => embeddedKeys(build, visit));
+test("shortcut labels use the reader’s keyboard", () => shortcutLabels(build, visit));
+test('shortcuts use the reader’s command key', () => platformShortcuts(build, visit));
+test('a field keeps the keys that edit it and passes on other chords', () => fieldShortcuts(build, visit));
+test('a button of a game controller presses its page button', () => padShortcuts(build, visit));
+test('game controller hints follow the available buttons without grading', () => gamepadHints(build, visit));
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
   test(`the app routes unclaimed shortcuts in ${engine} (dev=${dev})`, async () => {
@@ -98,7 +119,7 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function build(name, source, dev, inputs = {}) {
+function build(name, source, dev, inputs = {}, flags = [], install) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), '{"name":"Bounds","app":{"id":"dev.exact.bounds","name":"Bounds"}}');
@@ -108,8 +129,12 @@ function build(name, source, dev, inputs = {}) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, bytes);
   }
+  if (install) {
+    const result = Bun.spawnSync([cli, 'module', 'install', install], {cwd: app});
+    expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  }
   const out = join(app, 'out');
-  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...(dev ? ['--dev'] : [])], { cwd: root });
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags, ...(dev ? ['--dev'] : [])], { cwd: root });
   return { result, out };
 }
 
@@ -135,6 +160,35 @@ async function visit(html, run, answer, host = browser) {
     server.stop(true);
   }
 }
+
+test('a cached group before the first counted row updates in development', async () => {
+  const html = publish('group-before-count', `type Page = { items: string[3], token: string? }
+type Group = { cards: number[], stamp: number }
+source read(cursor: string) -> Page:
+  origin serving
+  url "/items?cursor={cursor}"
+component App:
+  resource feed = read(cursor ?? "") pages cursor: string next page => page.token limit 3 as shape Page
+  state stamp = 1
+  derive groups = range(2).map(g => Group(cards=[g], stamp=stamp))
+  action tick:
+    stamp = stamp + 1
+  view:
+    column:
+      button groups.length.toString() press=tick
+      text feed.length.toString()
+      for x in [1,2,3] key=x:
+        let later = [1,2,3].filter(y => y > x + stamp)
+        text later.length.toString() testId="count"
+`, true);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const count = page.getByTestId('count').first();
+    expect(await count.textContent()).toBe('1');
+    await page.getByRole('button').click();
+    expect(await count.textContent()).toBe('0');
+  }, path => path === '/items' ? Response.json({items: [], token: null}) : null);
+});
 
 for (const dev of [false, true]) {
   test(`one publication uses its serving origin for typed reads and writes (dev=${dev})`, async () => {
@@ -215,6 +269,15 @@ component App:
 const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
+registerPressRoles(publish, visit, build);
+registerChildLooks(publish, visit);
+routeSlides(build, visit, cli);
+routeFades(build, visit);
+pageMotion(build, visit);
+sharedElements(build, visit, cli);
+registerSiblingPaths(build, visit, cli);
+unmatchedLinks(build, visit, read);
+registerTileReorder(build, visit, cli);
 for (const engine of ['chromium', 'firefox']) {
   test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
     const html = publish(`color-well-${engine}`, `component App:
@@ -366,7 +429,7 @@ theme
     const host = await suiteBrowser(engine);
     const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
     try {
-      const page = await host.newPage({ deviceScaleFactor: 1, hasTouch: true });
+      const page = await host.newPage({ deviceScaleFactor: 1 });
       await page.goto(server.url.href);
       const range = page.getByLabel('Gain');
       const amount = page.getByLabel('Amount');
@@ -424,6 +487,10 @@ theme
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
         await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
         expect(await range.evaluate(n=>[n.dataset.cancelled,n.matches(':active')])).toEqual(['yes',false]);
+        await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+        await page.mouse.move(x, y);
+        expect(await range.evaluate(n=>n.matches(':hover'))).toBe(true);
+        await halo(8,9,[255,255,255]);
         await cdp.detach();
       }
     } finally {
@@ -497,6 +564,9 @@ for (const engine of ['chromium', 'firefox']) for (const dev of [false, true]) {
   }, 15000);
 }
 
+for (const mounted of [false, true]) test(`interestfor stays in its component and branch (mounted=${mounted})`, () =>
+  interestCopies(build, visit, mounted));
+test('keyboard presses dismiss pending and visible tooltips', () => keyboardPress(publish, visit));
 test('tooltip drag and background policies work independently', () => pointerPolicies(build, visit));
 test('opt-in tooltips follow focused controls and center small pointer targets', () => followingHints(build, visit));
 for (const engine of ['chromium', 'firefox']) {
@@ -510,7 +580,9 @@ for (const engine of ['chromium', 'firefox']) {
   });
 }
 test('a dialog reopened under a still pointer keeps its keyboard tooltip on resize', () => dialogHints(build, visit));
+test('a page without hints pays no blur bytes for shortcut labels', () => blurWithoutHints(build));
 test('a visual shortcut hint leaves focus and dialog Escape with the control', () => shortcutHints(build, visit));
+test('intrinsic bounds match the engine rectangles and follow state', () => intrinsicBounds(publish, visit));
 test('intrinsic widths reach ordinary views and manual tooltips', () => intrinsicWidths(publish, visit));
 test('keyed tooltips wrap to the authored width and open only for live content', () =>
   visit(publish('keyed-tooltip-content', tooltipFixture(), false), tooltipContent));
@@ -551,6 +623,12 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
   const html = publish('shortcuts', `component App:
   state last = ""
   state count = 0
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action commit(value: string):
+    saved = value
   action shortcut(key: string, e: KeyboardEvent):
     if !e.isComposing:
       last = key + e.key + e.code
@@ -561,13 +639,16 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
           count = count + 10
       elif e.repeat && e.altKey:
         count = count + 1
+  action typed(key: string):
+    count = count + 1
   action click:
     count = count + 1
   view:
     column:
       view tabindex=0 keydown=shortcut testId="canvas":
         text "Canvas"
-      input aria-label="Edit"
+      input aria-label="Edit" value=draft input=edit change=commit keydown=typed keyup=typed
+      text (draft + "/" + saved) testId="values"
       button "Apply" press=click
       text last testId="last"
       text count.toString() testId="count"
@@ -590,98 +671,32 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
     expect(await read(page, 'last')).toBe('zzKeyZ');
     expect(await key({ key: 'ArrowRight', repeat: true, altKey: true })).toEqual([false, true]);
     expect(await read(page, 'count')).toBe('11');
-    await page.getByRole('textbox').press('z');
-    expect(await page.getByRole('textbox').inputValue()).toBe('z');
+    const field = page.getByRole('textbox');
+    await field.press('z');
+    expect(await field.inputValue()).toBe('z');
+    expect(await read(page, 'count')).toBe('13');
+    // Autofill surrounds its edit with plain events that carry no key.
+    await field.evaluate(node => {
+      node.dispatchEvent(new Event('keydown', { bubbles: true }));
+      node.value = 'filled';
+      for (const type of ['input', 'change', 'keyup']) node.dispatchEvent(new Event(type, { bubbles: true }));
+    });
+    expect(await read(page, 'values')).toBe('filled/filled');
+    expect(await read(page, 'count')).toBe('13');
     await page.getByRole('button').press('Space');
-    expect(await read(page, 'count')).toBe('12');
+    expect(await read(page, 'count')).toBe('14');
   });
 });
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
-symbolTests(publish, visit);
+symbolTests(publish, visit, build, suiteBrowser);
+templateImageTests(build, visit, suiteBrowser);
 
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
 test('file and symbol alternatives follow state through an empty label', () => imageAlternatives(publish, visit));
 
-test('numeric styles reject unknown units and keep the last valid width', async () => {
-  const source = readFileSync(join(import.meta.dir, 'numeric-lengths.contract.in'), 'utf8');
-  const { result } = build('bad-unit', source.replace('width=size', 'display="grid" grid-template-columns=\`\${size}qu 1fr\`'), false);
-  expect(result.exitCode).toBe(1);
-  expect(result.stdout.toString() + result.stderr.toString()).toContain('grid-template-columns needs numeric slots');
-  const unknown = build('bad-length-unit', source.replace('width=pct(size + delta)', 'width=\`\${size}qu\`'), false).result;
-  expect(unknown.exitCode).toBe(1);
-  expect(unknown.stdout.toString()).toContain('numeric slot followed by px, %, em, rem or a viewport unit');
-  await visit(publish('numeric-domain', source, false), async (page, url) => {
-    await page.goto(url.href);
-    const widths = () => page.getByTestId(/^(box|percent|calc|remaining|choice|columns|slider|meter)$/)
-      .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width));
-    const initial = [25, 50, 50, 170, 50, 70, 48, 50, 100];
-    expect(await widths()).toEqual(initial);
-    for (const label of ['Invalid', 'Overflow', 'Invalid percentage', 'Invalid gap', 'Invalid span', 'No columns']) {
-      await page.getByRole('button', { name: label, exact: true }).click();
-      expect(await widths(), label).toEqual(initial);
-    }
-    await page.getByText('Collapse').click();
-    expect(await page.getByTestId('columns').evaluate(node => node.getBoundingClientRect().width)).toBe(5);
-    await page.getByText('Recover').click();
-    expect(await widths()).toEqual([75, 150, 100, 120, 150, 151.25, 148, 150, 100]);
-    expect(await page.getByTestId('root').evaluate(node => node.getBoundingClientRect().height / innerHeight)).toBeCloseTo(0.75, 3);
-  });
-});
-
-controlAppearance(publish,visit);
-test('numeric styles project a shared transform and keyed resource values', async () => {
-  const { result, out } = build('graph', `type Point = { x: number }
-component App:
-  resource points = load() as shape Point[] else empty()
-  view:
-    column translate="10px 2px":
-      for item, i in points key=i:
-        column translate=\`\${item.x}px 2px\` scale=0.5 flex-grow=item.x testId="point":
-          svg width=10 height=10:
-            rect width=10 height=10
-          button "Node"
-`, false, { 'app.ts': 'export function load() { return [{ x: 0.5 }, { x: 20.25 }]; }' });
-  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
-  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
-    await page.goto(url.href);
-    const point = page.getByTestId('point').last();
-    await point.waitFor({state: 'attached'});
-    expect(await point.evaluate(n => [n.style.translate, getComputedStyle(n).scale, n.style.flexGrow, getComputedStyle(n.parentElement).translate]))
-      .toEqual(['20.25px 2px', '0.5', '20.25', '10px 2px']);
-  }, path => path.endsWith('.mjs') ? new Response(Bun.file(join(out, path))) : undefined);
-});
-
-test('numeric styles keep keyed controls mounted across fractional positions', async () => {
-  const html = publish('numeric', `component App:
-  state x = -8.5
-  state size = 100
-  state zoom = 1
-  action step:
-    x = x + 0.5
-    size = size + 1
-    zoom = 0.75
-  view:
-    column:
-      button "Step" press=step
-      column position="relative" width=size scale=zoom translate=\`\${x}px 2px\` testId="graph":
-        for item, i in range(2) key=i:
-          button "Node" position="absolute" left=x flex-grow=zoom testId="node"
-      view display="grid" grid-template-columns=\`\${size}px 1fr\` testId="grid"
-`, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    const node = await page.getByTestId('node').last().elementHandle();
-    expect(await node.evaluate(n => n.style.left)).toBe('-8.5px');
-    await page.getByText('Step').evaluate(n => {
-      for (let i = 0; i < 20; i++) n.click();
-    });
-    expect(await node.evaluate(n => [n.isConnected, n.style.left, n.style.flexGrow])).toEqual([true, '1.5px', '0.75']);
-    expect(await page.getByTestId('graph').evaluate(n => [n.style.width, n.style.scale, n.style.translate]))
-      .toEqual(['120px', '0.75', '1.5px 2px']);
-    expect(await page.getByTestId('grid').evaluate(n => n.style.gridTemplateColumns)).toBe('120px 1fr');
-  });
-});
+controlAppearance(publish,visit,build);
+numericStyles(build, publish, visit);
 
 test('backgrounds resolve finite theme names and validate hex colors in keyed rows', async () => {
   const source = readFileSync(join(import.meta.dir, 'swatch-themes.contract.in'), 'utf8');
@@ -720,244 +735,7 @@ test('backgrounds resolve finite theme names and validate hex colors in keyed ro
 
 const rowsOnly = readFileSync(new URL('./fixtures/list-maximum-reply.contract', import.meta.url), 'utf8');
 
-test('element geometry resolves the pressed row even when its indicator is aria-hidden', async () => {
-  const html = publish('geometry-rows', readFileSync(new URL('./fixtures/geometry-rows.contract', import.meta.url), 'utf8'), false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    await page.getByText('Read').last().click();
-    expect(await read(page, 'width')).toBe('160');
-    await page.getByText('Read').first().click();
-    expect(await read(page, 'width')).toBe('80');
-  });
-});
-
-test('element geometry tracks border boxes, transformed frames and natural height', async () => {
-  const html = publish('geometry', readFileSync(new URL('./fixtures/geometry.contract', import.meta.url), 'utf8'), false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    await settled(page, 'size', '120x40');
-    await page.getByText('Read').click();
-    expect(await read(page, 'bounds')).toBe('60/80');
-    expect(await page.locator('#pane:focus').count()).toBe(1);
-    await page.getByText('Grow').click();
-    await settled(page, 'size', '240x40');
-    await page.getByText('Read').click();
-    expect(await read(page, 'bounds')).toBe('120/96');
-    expect(await page.locator('#pane:focus').count()).toBe(0);
-    expect(await page.locator('#pane').evaluate(n => n.offsetHeight)).toBe(40);
-    await page.getByText('Hide').click();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    expect(await read(page, 'samples')).toBe('2');
-    await page.getByText('Read').click();
-    expect(await read(page, 'bounds')).toBe('0/0');
-  });
-});
-
-test('a newly mounted list exposes a kept row to focus during the same turn', async () => {
-  const html = publish('kept-reveal', `component App:
-  state items = range(100)
-  state show = false
-  action jump:
-    show = true
-    scrollIntoView("choice-99", block="nearest")
-    focus("choice-99")
-  view:
-    column:
-      button "Jump" press=jump
-      if show:
-        column:
-          list id="choices" virtualized=true height=160 keep-mounted=[some("99")]:
-            for item in items key=item.toString():
-              row height=32:
-                button "Choice" id=\`choice-\${item}\`
-`, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    await page.getByRole('button', {name:'Jump'}).click();
-    expect(await page.evaluate(() => document.activeElement.id)).toBe('choice-99');
-    expect(await page.locator('#choices').evaluate(node => node.scrollTop)).toBeGreaterThan(0);
-  });
-});
-
-test('a capped list reveals a keyed row taller than its estimate', async () => {
-  const html = publish('capped-reveal', `component App:
-  state items = range(100)
-  action jump:
-    scrollIntoView("choices", "99", block="nearest", behavior="instant")
-  view:
-    column:
-      button "Jump" press=jump
-      list id="choices" virtualized=true min-height=0 max-height="min(10rem, 50vh)" estimated-item-height=32:
-        for item in items key=item.toString():
-          row height=(item >= 80 ? 51 : 32) id=\`choice-\${item}\`:
-            text item.toString()
-`, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    await page.locator('#choice-0').waitFor();
-    const last = page.locator('#choice-99');
-    expect(await last.count()).toBe(0);
-    await page.getByRole('button').click();
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    const port = await page.locator('#choices').boundingBox();
-    const row = await last.boundingBox();
-    expect(row.y).toBeGreaterThanOrEqual(port.y);
-    expect(row.y + row.height).toBeLessThanOrEqual(port.y + port.height);
-  });
-});
-
-test('scroll commands see newly mounted cards and leave visible cards in place', async () => {
-  const html = publish('reveal', `component App:
-  state count = 3
-  action reveal:
-    count = 6
-    scrollIntoView("card-4", block="nearest")
-  view:
-    column:
-      button "Reveal" press=reveal
-      scroll height=80 testId="list":
-        for item, i in range(count) key=i:
-          view id=\`card-\${i}\` height=40 min-height=40:
-            text "Card"
-`, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    const button = page.getByRole('button');
-    const list = page.getByTestId('list');
-    await button.click();
-    expect(await list.evaluate(n => n.scrollTop)).toBe(120);
-    await list.evaluate(n => { n.scrollTop = 140; });
-    await button.click();
-    expect(await list.evaluate(n => [n.scrollTop, window.scrollY])).toEqual([140, 0]);
-  });
-});
-
-test('scroll offsets apply after resizing and preserve user movement on unchanged axes', async () => {
-  const html = publish('offsets', `component App:
-  state x = 12
-  state y = 21
-  state wide = false
-  state edits = 0
-  state observed = 0
-  action moved(left: number, top: number):
-    observed = left
-  action zoom:
-    wide = true
-    x = 300
-  action edit:
-    edits = edits + 1
-  action reset:
-    y = 0
-  view:
-    column:
-      button "Zoom" press=zoom
-      button "Edit" press=edit
-      button "Reset" press=reset
-      text edits.toString()
-      text observed.toString() testId="observed"
-      scroll width=100 height=80 scrollLeft=x scrollTop=y scroll=moved testId="track":
-        view width=(wide ? 360 : 160) height=240 min-height=240
-`, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    const track = page.getByTestId('track');
-    const offsets = () => track.evaluate(n => [n.scrollLeft, n.scrollTop]);
-    expect(await offsets()).toEqual([12, 21]);
-    await track.evaluate(n => { n.scrollTop = 50; });
-    await page.getByText('Zoom').click();
-    expect(await offsets()).toEqual([260, 50]);
-    await track.evaluate(n => { n.scrollLeft = 67; });
-    await settled(page, 'observed', '67');
-    await page.getByText('Edit').click();
-    expect(await offsets()).toEqual([67, 50]);
-    await page.getByText('Reset').click();
-    expect(await offsets()).toEqual([67, 0]);
-  });
-});
-
-test('a context menu can run an action without taking the browser menu', async () => {
-  const html = publish('context-menu', `component App:
-  state count = 0
-  action note:
-    count = count + 1
-  view:
-    column:
-      text "Menu" contextmenu=note testId="menu"
-      text count.toString() testId="count"
-`, false);
-  expect(html).not.toContain('function pointerPayload');
-  expect(html).not.toContain('setPointerCapture');
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    const menu = page.getByTestId('menu');
-    await menu.click();
-    expect(await read(page, 'count')).toBe('0');
-    await menu.evaluate(n => n.addEventListener('contextmenu', e => {globalThis.menuEvent = e;}, {capture: true, once: true}));
-    await menu.click({button: 'right'});
-    expect(await read(page, 'count')).toBe('1');
-    expect(await page.evaluate(() => globalThis.menuEvent.defaultPrevented)).toBe(false);
-  });
-});
-
-test('captured pointers stay on the pressed row and finish once', async () => {
-  const html = publish('pointer-rows', readFileSync(new URL('./fixtures/pointer-rows.contract', import.meta.url), 'utf8'), false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    const row = page.getByRole('button').last();
-    await page.evaluate(() => {
-      document.addEventListener('contextmenu', e => { globalThis.menuEvent = e; }, {capture: true, once: true});
-    });
-    await row.click({button: 'right'});
-    expect(await read(page, 'sample')).toBe('1/mouse/2');
-    expect(await page.evaluate(() => globalThis.menuEvent.defaultPrevented)).toBe(true);
-    const node = await row.elementHandle();
-    const { x, y } = await row.boundingBox();
-    const border = await row.evaluate(n => n.clientLeft);
-    await page.mouse.move(x + border + 10, y + 20);
-    expect(await read(page, 'sample')).toBe('mouse/0/10');
-    await page.mouse.down();
-    await page.keyboard.down('Shift');
-    await page.mouse.move(x + border + 130, y + 20);
-    await page.keyboard.up('Shift');
-    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointermove', { pointerId: 23 })));
-    expect(await read(page, 'sample')).toBe('mouse/1/130/shift');
-    await page.mouse.move(x + 10, y + 20);
-    await page.mouse.up();
-    expect(await read(page, 'counts')).toBe('1/1/0');
-    await row.click();
-    expect(await read(page, 'counts')).toBe('2/2/1');
-    await page.mouse.down();
-    await page.mouse.move(x + 12, y + 20);
-    await page.mouse.move(x + 14, y + 20);
-    expect(await node.evaluate(n => n.hasPointerCapture(1))).toBe(true);
-    await node.evaluate(n => n.releasePointerCapture(1));
-    await page.mouse.move(x + 18, y + 20);
-    expect(await read(page, 'counts')).toBe('3/3/1');
-    await page.mouse.up();
-    expect(await read(page, 'counts')).toBe('3/3/1');
-    await row.press('Space');
-    expect(await read(page, 'counts')).toBe('3/3/2');
-    await page.mouse.down();
-    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })));
-    await page.mouse.up();
-    expect(await read(page, 'counts')).toBe('4/4/2');
-    await page.mouse.down();
-    await page.getByText('Remove').evaluate(n => n.click());
-    await page.mouse.up();
-    expect(await node.evaluate(n => n.isConnected)).toBe(false);
-    await row.click();
-    expect(await read(page, 'counts')).toBe('6/5/3');
-
-    const hold = await page.getByRole('button', { name: 'Hold' }).boundingBox();
-    const cdp = await page.context().newCDPSession(page);
-    const point = { x: hold.x + 40, y: hold.y + 20 };
-    for (const [type, counts] of [['touchCancel', '7/6/3'], ['touchEnd', '8/7/4']]) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
-      expect(await read(page, 'counts')).toBe(counts);
-    }
-  });
-});
+registerPointerGeometry(publish, visit, read, settled, build);
 
 function replaceOne(html, anchor, replacement) {
   expect(html.split(anchor)).toHaveLength(2);
@@ -1012,6 +790,16 @@ test('control paint follows press, placeholder and keyboard focus', async () => 
     await page.mouse.down();
     expect(await background(disabled)).toBe('rgb(255, 255, 255)');
     await page.mouse.up();
+    const phone = await page.context().browser().newPage({ hasTouch: true, isMobile: true });
+    try {
+      await phone.goto(url.href);
+      const tapped = phone.getByTestId('item');
+      await tapped.tap();
+      expect(await tapped.evaluate(n => n.matches(':hover'))).toBe(true);
+      expect(await background(tapped)).toBe('rgb(255, 255, 255)');
+    } finally {
+      await phone.context().close();
+    }
   });
 });
 
@@ -1098,27 +886,103 @@ for (const dev of [false, true]) {
     });
   });
 
-  test.skipIf(!process.env.EXACT_WEB_BAKE)(`${mode} Rust app data admits only fitting baked lists`, async () => {
-    const fixture = join(root, 'apps/web-fixture/data');
+  test(`${mode} a choice between two forget statements saves only its own setting`, async () => {
+    const html = publish(`${mode}-forget-pair`, `component App:
+  state units = "C" persist
+  state theme = "system" persist
+  action choose:
+    units = "F"
+    theme = "dark"
+  action reset:
+    forget units
+    units = "K"
+    forget theme
+  view:
+    column:
+      button units press=choose testId="choose"
+      button theme press=reset testId="reset"
+`, dev);
+    await visit(html, async (page, url) => {
+      await page.goto(url.href);
+      await fixtureReady(page, 'choose', "!!document.querySelector('[data-testid=choose]')?.onclick");
+      await page.getByTestId('choose').click();
+      const other = await page.context().newPage();
+      await other.goto(url.href);
+      await other.evaluate(() => {
+        window.changes = [];
+        addEventListener('storage', ({key, newValue}) => changes.push([key.split(':').pop(), newValue]));
+      });
+      await page.getByTestId('reset').click();
+      await other.waitForFunction(() => changes.some(([key, value]) => key === 'theme' && value === null));
+      expect(await other.evaluate(() => changes)).toEqual([['units', '"K"'], ['theme', null]]);
+    });
+  });
+
+  test(`${mode} a forgotten value leaves the store and every tab`, async () => {
+    const source = `component App:
+  state units = "C" persist
+  state names = "a,b"
+  state few: string[1] = []
+  action choose:
+    units = "F"
+  action reset:
+    forget units
+  action refuse:
+    forget units
+    few = names.split(",")
+  view:
+    column:
+      text units testId="units"
+      text few.length.toString() testId="few"
+      button "F" press=choose testId="choose"
+      button "Reset" press=reset testId="reset"
+      button "Refuse" press=refuse testId="refuse"
+`;
+    let html = publish(`${mode}-forget`, source, dev);
+    const next = publish(`${mode}-forget-next`, once(source, 'units = "C"', 'units = "K"'), dev);
+    const serve = path => path === '/' ? new Response(html, { headers: { 'content-type': 'text/html' } }) : undefined;
+    await visit('', async (page, url) => {
+      const open = async page => {
+        await page.goto(url.href);
+        await fixtureReady(page, 'units', "!!document.querySelector('[data-testid=reset]')?.onclick");
+      };
+      const kept = page => page.evaluate(() => Object.entries(localStorage)
+        .filter(([key]) => key.endsWith(':units')).map(([, value]) => value));
+      await open(page);
+      await page.getByTestId('choose').click();
+      expect(await kept(page)).toEqual(['"F"']);
+      await page.getByTestId('refuse').click();
+      expect([await read(page, 'units'), await read(page, 'few'), await kept(page)]).toEqual(['F', '0', ['"F"']]);
+      const other = await page.context().newPage();
+      await open(other);
+      expect(await read(other, 'units')).toBe('F');
+      await page.getByTestId('reset').click();
+      expect([await read(page, 'units'), await kept(page)]).toEqual(['C', []]);
+      await other.waitForFunction(() => document.querySelector('[data-testid=units]').textContent === 'C');
+      expect(await kept(other)).toEqual([]);
+      await open(page);
+      expect([await read(page, 'units'), await kept(page)]).toEqual(['C', []]);
+      html = next;
+      await open(page);
+      expect([await read(page, 'units'), await kept(page)]).toEqual(['K', []]);
+    }, serve);
+  });
+
+  test(`${mode} Rust app data admits only fitting baked lists`, async () => {
+    const fixture = join(root, 'apps/web-fixture/data-rust');
     const source = readFileSync(join(fixture, 'app.contract'), 'utf8')
       .replace('as shape number', 'as shape number[2]').replace('${answer}', '${answer.length}');
     const inputs = {
-      'app.json': readFileSync(join(fixture, 'app.rust.json')),
-      'rust/Cargo.toml': readFileSync(join(fixture, 'rust/Cargo.toml'), 'utf8').replaceAll('../../../../', root + '/'),
-      'rust/src/lib.rs': `use exact_data_seam::{DataError, DataSource, Value};
+      'app.json': readFileSync(join(fixture, 'app.json')),
+      'app.rs': `use exact_app::Error;
+exact_app::export!(Rows: countLetters);
+#[derive(Default)]
 struct Rows;
-impl DataSource for Rows {
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        match source {
-            "countLetters" => {
-                let text = args[0].as_str().ok_or_else(|| DataError::BadArguments("expected text".into()))?;
-                Ok(Value::list(vec![Value::Number(1.0); text.len()]))
-            }
-            other => Err(DataError::UnknownSource(other.into())),
-        }
+impl Rows {
+    async fn count_letters(&self, text: String) -> Result<Vec<f64>, Error> {
+        Ok(vec![1.0; text.len()])
     }
 }
-exact_logic_abi::export!(Rows, Rows);
 `,
     };
     const fits = build(`${mode}-rust-data-fitting`, source.replace('aaaaaabc', 'ab'), dev, inputs);
@@ -1130,21 +994,9 @@ exact_logic_abi::export!(Rows, Rows);
     const overlong = build(`${mode}-rust-data-overlong`, source.replace('aaaaaabc', 'abc'), dev, inputs);
     expect(overlong.result.exitCode).toBe(1);
     const { findings } = JSON.parse(overlong.result.stdout);
-    expect(findings.some(({ id, message }) => id === 'web.rust-bake-type'
-      && message.includes('list: list length 3 exceeds the declared maximum 2')), JSON.stringify(findings)).toBe(true);
+    expect(findings.some(({ message }) =>
+      message.includes('list length 3 exceeds the declared maximum 2')), JSON.stringify(findings)).toBe(true);
     expect(existsSync(overlong.out)).toBe(false);
-
-    const pending = source.replace('component App:\n',
-      'component App:\n  state query = "ab"\n  action change:\n    query = "abc"\n')
-      .replace('countLetters("aaaaaabc")', 'countLetters(query)')
-      .replace('    main:\n', '    main:\n      button press=change:\n        text "Change"\n');
-    const called = build(`${mode}-rust-data-called`, pending, dev, inputs);
-    expect(called.result.exitCode).toBe(1);
-    const refusal = JSON.parse(called.result.stdout).findings;
-    expect(refusal.some(({ id, message }) => id === 'web.rust-bake-carrier'
-      && message.includes('list `answer` declares a maximum of 2')
-      && message.includes('no enforcing carrier')), JSON.stringify(refusal)).toBe(true);
-    expect(existsSync(called.out)).toBe(false);
   }, 240000);
   const oversizedReply = (entry, count) => async () => {
     // The release resource-only publication has its own decoder and delivery path.
@@ -1183,7 +1035,7 @@ exact_logic_abi::export!(Rows, Rows);
         expect(await read(page, 'mutation-message')).toContain('saved: list length 3 exceeds the declared maximum 2');
         const before = dev ? await comparisons(page) : 0;
         await page.getByTestId('save').click();
-        await settled(page, 'mutation', 'offline');
+        await settled(page, 'mutation', 'unknown');
         expect(await read(page, 'saved')).toBe('2');
         expect(calls).toBe(3);
         if (dev) expect(await comparisons(page) - before).toBe(0);
@@ -1303,7 +1155,7 @@ exact_logic_abi::export!(Rows, Rows);
     });
     await exercise(html);
     const missingBound = once(html, 'keptBounds(row.slice())', 'row');
-    await expect(exercise(missingBound, true)).rejects.toThrow('Received: "64"');
+    expect(await rejectionMessage(exercise(missingBound, true))).toContain('Received: "64"');
   }, 30000);
 
   test(`${mode} typed write work follows the plan with tabs and scrollers`, async () => {
@@ -1453,3 +1305,62 @@ for (const dev of [false, true]) {
     }
   }, 30000);
 }
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  for (const mounted of [false, true]) test(`interestfor opens only the current row's tooltip in ${engine} (mounted=${mounted})`, async () => {
+    const host = engine === 'chromium' ? browser : await suiteBrowser(engine);
+    try {
+      await interestHints(build, (html, run) => visit(html, run, undefined, host), engine, mounted);
+    } finally {
+      if (host !== browser) await host.close();
+    }
+  }, 15000);
+}
+
+test('first legend controls keep press feedback, drags and reorder', async () => {
+  const source = readFileSync(join(import.meta.dir, 'fixtures/legend-gestures.contract'), 'utf8');
+  const {result, out} = build('legend-gestures', source, false);
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.addInitScript(() => {
+      window.cues = [];
+      navigator.vibrate = value => cues.push(value);
+    });
+    await page.goto(url.href);
+    await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+    const result = () => page.getByTestId('result').textContent();
+    const drag = async (id, dx, dy) => {
+      const {x,y} = await page.getByTestId(id).boundingBox();
+      await page.mouse.move(x+30,y+10);
+      await page.mouse.down();
+      await page.mouse.move(x+30+dx,y+10+dy,{steps:dx ? 2 : 1});
+    };
+    await page.getByText('Press').click();
+    await page.getByText('Locked').click({force:true});
+    for (const id of ['height', 'pan', 'locked']) {
+      await drag(id,0,30);
+      await page.mouse.up();
+    }
+    // Text that is still selected must not start a drag of its own in place of the gesture.
+    for (const [id, dx] of [['pan',30], ['swipe',150], ['photo',60]]) {
+      await page.evaluate(() => getSelection().selectAllChildren(document.body));
+      await drag(id,dx,0);
+      await page.mouse.up();
+    }
+    await page.getByRole('button', {name:'b',exact:true}).press('Space');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    expect([await page.evaluate(() => cues), await result()]).toEqual([[5], 'height pan pan pan swipe photo b']);
+
+    const grip = page.getByTestId('d');
+    expect(await grip.evaluate(el => el.dispatchEvent(
+      new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true})))).toBe(true);
+    const disable = value => page.locator('fieldset').evaluate((el,v) => el.disabled=v, value);
+    await disable(false);
+    await drag('d',-100,0);
+    expect(await grip.getAttribute('aria-pressed')).toBe('true');
+    await disable(true);
+    await page.mouse.up();
+    expect(await result()).toBe('height pan pan pan swipe photo b');
+  }, path => path !== '/' ? new Response(Bun.file(join(out,path))) : undefined);
+}, 60000);

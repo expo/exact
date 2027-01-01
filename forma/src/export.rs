@@ -151,7 +151,7 @@ fn side(
 
 /// A colour's side as 2025.10's object, for a shadow's colour (stage 6 G).
 pub(crate) fn colour_side(value: &Folded, dark: bool, vocab: &Vocab) -> Option<Value> {
-    side(value, dark, vocab).map(|(h, _)| colour_json(h).0)
+    side(value, dark, vocab).map(|(h, _)| colour_json(&h).0)
 }
 
 /// Within a space's 2025.10 ranges: RGB and XYZ components 0–1, Lab's and
@@ -182,11 +182,11 @@ fn in_range(w: &Wide) -> bool {
 }
 
 /// Return a DTCG colour, its rendered wide value, and whether its Oklab lightness was clipped.
-fn colour_json(h: Half) -> (Value, Wide, bool) {
+fn colour_json(h: &Half) -> (Value, Wide, bool) {
     let want = rendered(h);
     let (r, g, b) = match h {
         Half::Legacy(c, _) => (c.r, c.g, c.b),
-        Half::Wide(_) => {
+        Half::Wide(_) | Half::Dial(_) => {
             let c = want.srgb8();
             (c.r, c.g, c.b)
         }
@@ -219,19 +219,14 @@ fn colour_json(h: Half) -> (Value, Wide, bool) {
     (Value::Object(obj), want, lossy)
 }
 
-/// The colour a host renders for `h`: a wide one as the kernel reads its
-/// CSS back, which clamps what an unclamped relative colour carries (a
-/// negative chroma), as `Half::clip` does.
-fn rendered(h: Half) -> Wide {
+/// The colour a host renders for `h`.
+fn rendered(h: &Half) -> Wide {
     match h {
-        Half::Wide(w) => match exact_color::parse(&w.css()) {
-            Some(Parsed::Wide(read)) => read,
-            _ => w,
-        },
+        Half::Wide(_) | Half::Dial(_) => h.rendered(),
         // Its 8-bit bytes and alpha byte, as the plan carries it (`#rrggbbaa`),
         // not the unquantised value.
         Half::Legacy(c, _) => {
-            let mut w = Half::legacy(c).wide();
+            let mut w = Half::legacy(*c).wide();
             w.alpha = (c.a * 255.0).round() / 255.0;
             w
         }
@@ -352,7 +347,7 @@ pub fn dtcg(f: &Folding, vocab: &Vocab) -> Result<String, Vec<Diagnostic>> {
                 ));
                 continue;
             };
-            let (value, want, lossy) = colour_json(half);
+            let (value, want, lossy) = colour_json(&half);
             if !lossy && !reads_as(&value, &want) {
                 errors.push(Diagnostic::new(
                     "forma-export",
@@ -416,7 +411,7 @@ pub fn dtcg(f: &Folding, vocab: &Vocab) -> Result<String, Vec<Diagnostic>> {
         return Err(errors);
     }
     let digest = crate::ir::design_digest(f);
-    let header = json!({
+    let mut header = json!({
         "export": MARK,
         "design": f.design.name,
         "digest": digest,
@@ -438,6 +433,22 @@ pub fn dtcg(f: &Folding, vocab: &Vocab) -> Result<String, Vec<Diagnostic>> {
             "range": d.range.as_ref().map(|(lo, hi)| [lo, hi]),
         })).collect::<Vec<_>>(),
     });
+    // A design digest spans both encodings. Keep the affected curves
+    // once per file so an editor can discard individual token extensions.
+    let bezier_sources: Map<_, _> = f
+        .tokens
+        .iter()
+        .filter_map(|t| {
+            let crate::Value::Easing(css) = t.values.first()? else {
+                return None;
+            };
+            let (name, _) = crate::export_kinds::bezier_call(css)?;
+            (name != "cubic-bezier").then(|| (t.name.clone(), json!(css)))
+        })
+        .collect();
+    if !bezier_sources.is_empty() {
+        header["bezierSources"] = Value::Object(bezier_sources);
+    }
     let description = format!(
         "The Forma design `{}` (LLP 1121 D14): one modifier, `mode`, whose contexts are the design's full tuples, each a complete set. Conversions: {}.",
         f.design.name,

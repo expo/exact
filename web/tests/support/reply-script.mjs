@@ -34,7 +34,10 @@ export function guardedVisitInputs(nodes) {
       && dep.consequent.name === 'undefined' && excludedVisits(dep.test)));
 }
 
-export function resourceValue(node, index) {
+export function resourceField(node, index, field) {
+  if (node.type !== 'ChainExpression' || node.expression.type !== 'MemberExpression'
+      || node.expression.property.value !== field) return false;
+  node = node.expression.object;
   return node.type === 'MemberExpression' && node.property.name === 'value' &&
     node.object.type === 'MemberExpression' && (node.object.object.name === 'resources' ||
       node.object.object.object?.name === '$c' && node.object.object.property.name === 'resources') &&
@@ -53,8 +56,8 @@ export function withoutStartupRefusal(html) {
 
 export function editActivation(text, changes) {
   const scripts = text.trimStart().startsWith('<')
-    ? [...text.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => ({
-      start: match.index + '<script>'.length, source: match[1],
+    ? [...text.matchAll(/(<script(?: data-exact-route-requests)?>)([\s\S]*?)<\/script>/g)].map(match => ({
+      start: match.index + match[1].length, source: match[2],
     }))
     : [{start: 0, source: text}];
   const activations = scripts.flatMap(({start,source}) => {

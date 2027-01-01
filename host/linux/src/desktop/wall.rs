@@ -39,6 +39,22 @@ pub fn refresh_collection(
     Ok(())
 }
 
+/// Run the timers due by `now`, which read the corrected date.
+#[cfg(feature = "origin")]
+pub fn run_timers(
+    poll: Option<&mut WallPoll>,
+    now: f64,
+    engine: &mut exact_engine_origin::Collecting,
+) -> Result<(), String> {
+    if let Some(poll) = poll {
+        refresh_collection(poll, now, Some(engine))?;
+    }
+    if engine.timer_deadline().is_some_and(|(due, _)| due <= now) {
+        engine.clock_to(now);
+    }
+    Ok(())
+}
+
 #[cfg(feature = "wall-clock")]
 pub(crate) struct Clock {
     pub poll: WallPoll,
@@ -64,14 +80,10 @@ impl Clock {
     }
 
     pub fn boot(&self, engine: &mut exact_core_engine::CoreEngine) {
-        let (locale, format) =
-            exact_origin_state::time::posix_locales(|key| std::env::var(key).ok());
+        super::language::tell(engine);
         engine.update_host_facts(|facts| {
             self.apply(facts);
             facts.seed = f64::from(self.seed);
-            facts.resolved_locale.clone_from(&locale);
-            facts.locale = locale;
-            facts.format_locale = format;
         });
     }
 

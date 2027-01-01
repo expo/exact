@@ -61,7 +61,15 @@ struct Table {
     #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
+    live_extension: bool,
+    #[serde(default)]
+    timeout_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
+    #[serde(default)]
+    default_extension: bool,
+    #[serde(default)]
+    function_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -73,6 +81,8 @@ struct Field {
 
 #[derive(Deserialize)]
 struct Opcode {
+    #[serde(skip)]
+    wire_id: usize,
     name: String,
     operands: Vec<String>,
     format_extension: Option<String>,
@@ -85,15 +95,62 @@ struct StdlibEntry {
     /// The trailing parameters a call may omit, as the constant each
     /// defaults to (LLP 1088 D2), in JavaScript's spelling: for a `number`
     /// only `Number.MAX_VALUE`, an index past any end, since a plan's
-    /// number constants are finite; for a literal choice only `""`, which
-    /// no call can write (LLP 1116 D8: `formatNumber`'s currency code).
+    /// number constants are finite; for a literal choice one of the choices,
+    /// or `""`, which no call can write (LLP 1116 D8: `formatNumber`'s
+    /// currency code).
     #[serde(default)]
     optional: Vec<String>,
     /// Whether a call carries the format locale after its parameters, a
     /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
     #[serde(default)]
     locale: bool,
+    #[serde(default)]
+    platform: bool,
+    #[serde(default)]
+    page: bool,
     returns: String,
+}
+
+// The schema check limits a literal parameter to strings, a numeric range,
+// or strings followed by a numeric range. The stack only needs their kinds.
+fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
+    let result = match f.returns.as_str() {
+        "bool" => "(Bool, Plain)",
+        "number" => "(Number, Plain)",
+        "string" => "(String, Plain)",
+        "Router" => "(Record, router(plan)?)",
+        "Entry" => "(Record, entry(plan)?)",
+        "list<Entry>" => "(List, entry(plan)?)",
+        "list<Grapheme>" => "(List, grapheme(plan)?)",
+        "list<number>" => "(List, Scalar(Number))",
+        "list<string>" => "(List, Scalar(String))",
+        "option<number>" => "(Optional, Scalar(Number))",
+        "option<string>" => "(Optional, Scalar(String))",
+        _ => return None,
+    };
+    let mut guard = String::new();
+    let params = f
+        .params
+        .iter()
+        .map(String::as_str)
+        .chain((f.locale || f.platform || f.page).then_some("string"));
+    for param in params.rev() {
+        let pattern = match param {
+            "bool" => "(Bool, _)",
+            "number | string" => "(Number | String, _)",
+            "Router" => "(Record, ty) if ty == router(plan)?",
+            "Entry" => "(Record, ty) if ty == entry(plan)?",
+            "list<number>" => "(List, Scalar(Number) | Empty)",
+            "list<string>" => "(List, Scalar(String) | Empty)",
+            _ if param == "string" || param.ends_with('"') => "(String, _)",
+            _ if param.starts_with('"') => "(Number | String, _)",
+            _ if param == "number" || param.contains("..=") => "(Number, _)",
+            _ => return None,
+        };
+        guard.push_str(if guard.is_empty() { " if " } else { " && " });
+        let _ = write!(guard, "matches!(pop()?, {pattern})");
+    }
+    Some((guard, result))
 }
 
 #[derive(Clone)]
@@ -296,9 +353,19 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
-                + usize::from(t.timer_extension),
-            usize::from(i > base_len),
-            "list_maxima is the only extension in the base decoder"
+                + usize::from(t.live_extension)
+                + usize::from(t.timeout_extension)
+                + usize::from(t.timer_extension)
+                + usize::from(t.default_extension)
+                + usize::from(t.function_extension),
+            usize::from(
+                i > base_len
+                    && !matches!(
+                        t.name.as_str(),
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials" | "surface_colors" | "restoration_state" | "skipped_lists" | "kept_mutations"
+                    )
+            ),
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys, dials, surface_colors, restoration_state, skipped_lists and kept_mutations extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -422,10 +489,12 @@ fn validate(schema: &Schema) {
                             | "SharedFiles"
                             | "list<Router>"
                             | "list<Entry>"
+                            | "list<Grapheme>"
                             | "list<string>"
                             | "list<number>"
                             | "option<string>"
                             | "option<number>"
+                            | "option<ScrollMetrics>"
                     ),
                 "format: stdlib `{}` type `{t}`",
                 f.name
@@ -441,49 +510,49 @@ fn validate(schema: &Schema) {
                     .all(|(p, d)| match d.as_str() {
                         "Number.MAX_VALUE" => p == "number",
                         "\"\"" => p.starts_with('"'),
-                        _ => false,
+                        d => d.starts_with('"') && p.split(" | ").any(|choice| choice == d),
                     }),
-            "format: stdlib `{}` optional defaults must be trailing: `Number.MAX_VALUE` for a number, `\"\"` for a literal choice",
+            "format: stdlib `{}` optional defaults must be trailing: `Number.MAX_VALUE` for a number, `\"\"` or one of the choices for a literal choice",
             f.name
         );
     }
     assert!(schema.stdlib.len() <= 255, "format: stdlib exceeds u8");
 }
 
-#[path = "src/code_links.rs"]
-mod code_links;
-
-fn code_selection() -> (bool, bool) {
-    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
-    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
-    println!("cargo:rerun-if-changed=src/code_links.rs");
-    if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        return (
-            match storage.as_str() {
-                "flat" => true,
-                "paged" => false,
-                _ => panic!("regenerate the origin archive with flat or paged code"),
-            },
-            true,
-        );
-    }
-    let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return (false, true);
-    };
-    let path = Path::new(&path);
-    println!("cargo:rerun-if-changed={}", path.display());
-    let links = std::fs::read_to_string(path).expect("read the generated core links");
-    (
-        links.starts_with(code_links::header(false)),
-        !links.ends_with(code_links::NO_URL),
-    )
-}
+#[path = "build/product.rs"]
+mod product;
 
 fn main() {
+    println!(
+        "cargo:rustc-env=EXACT_PLAN_OS={}",
+        std::env::var("CARGO_CFG_TARGET_OS").unwrap()
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    let (flat, url) = code_selection();
+    println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
+    let product::Selection {
+        flat,
+        url,
+        digest: ibex_digest,
+        normalize,
+        page,
+        field_defaults,
+        functions,
+        live,
+        zones,
+        timeouts,
+        scalars,
+        dates,
+        route_results,
+        send_keys,
+        dials,
+        surface_colors,
+        restoration_state,
+        skipped_lists,
+        kept_mutations,
+        ..
+    } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -495,13 +564,99 @@ fn main() {
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
-    // Pruning a decoder must leave every later table at its original wire ID.
+    validate(&schema);
+    // These literals belong to the optional table's digest. The core call keeps
+    // its wire signature so a plan without the table still runs on earlier hosts.
+    let date_table = value["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "date_styles")
+        .unwrap();
+    let styles: Vec<String> = serde_json::from_value(date_table["styles"].clone()).unwrap();
+    let date = schema
+        .stdlib
+        .iter_mut()
+        .find(|f| f.name == "formatDate")
+        .unwrap();
+    for style in &styles {
+        write!(date.params[2], " | {style:?}").unwrap();
+    }
+    // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
+    }
+    for (i, op) in schema.opcodes.iter_mut().enumerate() {
+        op.wire_id = i;
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
     }
+    if !zones {
+        schema.tables.retain(|t| t.name != "time_zones");
+    }
+    if !page {
+        println!("cargo:rustc-cfg=exact_no_page");
+        schema.tables.retain(|t| t.name != "page_targets");
+    }
+    if !scalars {
+        schema.tables.retain(|t| t.name != "scalar_counts");
+    }
+    product::marked("exact_resource_pages", product::code_links::RESOURCE_PAGES);
+    product::marked("exact_full_dates", product::code_links::FULL_DATES);
+    product::marked("exact_file_sizes", product::code_links::FILE_SIZES);
+    println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
+    if dates {
+        println!("cargo:rustc-cfg=exact_date_styles");
+    } else {
+        schema.tables.retain(|t| t.name != "date_styles");
+    }
+    if !functions {
+        schema.tables.retain(|t| !t.function_extension);
+    }
+    if !route_results {
+        schema.tables.retain(|t| t.name != "route_results");
+    }
+    if !send_keys {
+        schema.tables.retain(|t| t.name != "send_keys");
+    }
+    if !dials {
+        schema.tables.retain(|t| t.name != "dials");
+    }
+    if !restoration_state {
+        schema.tables.retain(|t| t.name != "restoration_state");
+    }
+    if !kept_mutations {
+        schema.tables.retain(|t| t.name != "kept_mutations");
+    }
+    if !surface_colors {
+        schema.tables.retain(|t| t.name != "surface_colors");
+    }
+    if !skipped_lists {
+        schema.tables.retain(|t| t.name != "skipped_lists");
+    }
+    schema.opcodes.retain(|op| {
+        op.format_extension
+            .as_ref()
+            .is_none_or(|name| schema.tables.iter().any(|t| t.name == *name))
+    });
+    if !live {
+        schema.tables.retain(|t| !t.live_extension);
+    }
+    if !timeouts {
+        schema.tables.retain(|t| !t.timeout_extension);
+    }
+    // Leave the row type available to shared callers even in a product with no reader.
+    let unlinked = if field_defaults {
+        None
+    } else {
+        let index = schema
+            .tables
+            .iter()
+            .position(|t| t.default_extension)
+            .unwrap();
+        Some(schema.tables.remove(index))
+    };
     validate(&schema);
     collection::generate(&schema);
     // Only format declarations define compatibility: discard keys beginning
@@ -511,6 +666,7 @@ fn main() {
         .as_array()
         .expect("format declares tables")
         .iter()
+        .take(schema.tables.last().unwrap().wire_id + 1)
         .map(|t| format_digest::table_digest(t, &value["opcodes"]))
         .collect();
 
@@ -537,6 +693,8 @@ fn main() {
         schema.format_version
     );
     let _ = writeln!(w);
+    writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 4] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------
@@ -589,29 +747,53 @@ fn main() {
         if name == "Stdlib" {
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
+                "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
+        use crate::bytecode::stack::{{entry, grapheme, router, Detail::{{Empty, Plain, Scalar}}}};
+        use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
+        match self {{"
+            );
+            for f in &schema.stdlib {
+                if let Some((guard, result)) = fixed_signature(f) {
+                    let name = pascal(&f.name);
+                    let _ = writeln!(w, "            Self::{name}{guard} => Some({result}),");
+                }
+            }
+            let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
+            let _ = writeln!(
+                w,
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale, platform or page language when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform() || self.paged()) }}"
             );
-            let _ = writeln!(
-                w,
-                "    /// Whether a call carries the format locale as its last argument, which\n    /// the compiler fills and no call writes (LLP 1054.000.003 D6)."
-            );
-            let _ = writeln!(w, "    pub fn localized(self) -> bool {{ {} }}", {
-                let names: Vec<String> = schema
+            for (method, argument, select) in [
+                (
+                    "localized",
+                    "format locale",
+                    (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
+                ),
+                ("platform", "platform", |f| f.platform),
+                ("paged", "page language", |f| f.page),
+            ] {
+                let names: Vec<_> = schema
                     .stdlib
                     .iter()
-                    .filter(|f| f.locale)
-                    .map(|f| format!("Stdlib::{}", pascal(&f.name)))
+                    .filter(|f| select(f))
+                    .map(|f| format!("Self::{}", pascal(&f.name)))
                     .collect();
-                if names.is_empty() {
-                    "false".to_string()
-                } else {
-                    format!("matches!(self, {})", names.join(" | "))
-                }
-            });
+                writeln!(
+                    w,
+                    "    /// Whether the compiler supplies the {argument} last."
+                )
+                .unwrap();
+                writeln!(
+                    w,
+                    "    pub fn {method}(self) -> bool {{ matches!(self, {}) }}",
+                    names.join(" | ")
+                )
+                .unwrap();
+            }
             let _ = writeln!(
                 w,
                 "    /// Declared parameter types, as the table spells them."
@@ -647,12 +829,12 @@ fn main() {
                 "    pub fn defaults(self) -> &'static [StdlibDefault] {{ match self {{"
             );
             for f in schema.stdlib.iter().filter(|f| !f.optional.is_empty()) {
-                let ds: Vec<&str> = f
+                let ds: Vec<String> = f
                     .optional
                     .iter()
                     .map(|d| match d.as_str() {
-                        "Number.MAX_VALUE" => "StdlibDefault::Number(f64::MAX)",
-                        _ => "StdlibDefault::Str(\"\")",
+                        "Number.MAX_VALUE" => "StdlibDefault::Number(f64::MAX)".into(),
+                        text => format!("StdlibDefault::Str({text})"),
                     })
                     .collect();
                 let _ = writeln!(
@@ -692,7 +874,7 @@ fn main() {
         if name == "Stdlib" {
             let _ = writeln!(
                 w,
-                "/// The constant a trailing optional parameter takes when a call omits it\n/// (LLP 1088 D2): a number, or the empty string no call can write for a\n/// literal choice (LLP 1116 D8).\n#[derive(Debug, Clone, Copy, PartialEq)]\npub enum StdlibDefault {{\n    /// A number constant.\n    Number(f64),\n    /// A string constant.\n    Str(&'static str),\n}}\n"
+                "/// The constant a trailing optional parameter takes when a call omits it\n/// (LLP 1088 D2): a number, or for a literal choice one of the choices or the\n/// empty string, which no call can write (LLP 1116 D8).\n#[derive(Debug, Clone, Copy, PartialEq)]\npub enum StdlibDefault {{\n    /// A number constant.\n    Number(f64),\n    /// A string constant.\n    Str(&'static str),\n}}\n"
             );
         }
     }
@@ -707,7 +889,9 @@ fn main() {
     let _ = writeln!(w, "pub enum Opcode {{");
     let mut names = String::new();
     let mut offsets = vec![0];
-    for (i, op) in schema.opcodes.iter().enumerate() {
+    for op in &schema.opcodes {
+        let i = op.wire_id;
+        offsets.resize(i + 1, names.len());
         let _ = writeln!(w, "    /// `{}` {:?}", op.name, op.operands);
         let _ = writeln!(w, "    {} = {i},", op.name);
         names.push_str(&op.name);
@@ -733,6 +917,8 @@ fn main() {
         "pub enum Operand {{ U8, U16, U32, F64, Str, Enum(&'static str), Idx(&'static str) }}"
     );
     let _ = writeln!(w, "impl Opcode {{");
+    let wire_count = schema.opcodes.last().unwrap().wire_id + 1;
+    let _ = writeln!(w, "    /// Wire slots, including gaps for unlinked instructions.\n    pub const WIRE_COUNT: usize = {wire_count};");
     let _ = writeln!(w, "    /// Every opcode, in wire order.");
     let _ = writeln!(
         w,
@@ -746,10 +932,16 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    let _ = writeln!(
-        w,
-        "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-    );
+    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { ");
+    if wire_count == schema.opcodes.len() {
+        let _ = writeln!(w, "Self::ALL.get(v as usize).copied() }}");
+    } else {
+        let mut by_byte = vec!["None".to_owned(); wire_count];
+        for op in &schema.opcodes {
+            by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
+        }
+        let _ = writeln!(w, "const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
+    }
     let pages = schema
         .opcodes
         .iter()
@@ -759,13 +951,15 @@ fn main() {
         .join(" | ");
     let _ = writeln!(
         w,
-        "    fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
+        "    /** Whether the instruction reads the `resource_pages` table. */ pub fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
     );
     let _ = writeln!(w, "    /// The operand layout.");
     let _ = writeln!(
         w,
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
+    let mut layouts = vec![String::new(); wire_count];
+    let mut widths = vec![0u8; 256];
     for op in &schema.opcodes {
         let ops: Vec<String> = op
             .operands
@@ -781,16 +975,53 @@ fn main() {
                 _ => unreachable!(),
             })
             .collect();
-        let _ = writeln!(w, "        &[{}],", ops.join(", "));
+        layouts[op.wire_id] = ops.join(", ");
+        let operands = op
+            .operands
+            .iter()
+            .map(|o| codec_width(&parse_codec(o)))
+            .sum::<usize>();
+        widths[op.wire_id] = (1 + operands).try_into().unwrap();
+    }
+    for layout in layouts {
+        let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
+    let _ = writeln!(w, "    pub(crate) const WIDTHS: [u8; 256] = {widths:?};");
+    w.push_str(
+        "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
+    #[inline(always)]
+    pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {
+        r.consume(|bytes| {
+            Some(match *bytes.split_off_first()? {
+",
+    );
+    for op in &schema.opcodes {
+        let mut args = vec!["0".to_owned(); 3];
+        for (i, operand) in op.operands.iter().enumerate() {
+            let n = codec_width(&parse_codec(operand));
+            assert!(n != 8 || (op.name == "Number" && i == 0));
+            args[i] = format!(
+                "u{}::from_le_bytes(bytes.split_off(..{n})?.try_into().unwrap()) as u64",
+                n * 8
+            );
+        }
+        let _ = writeln!(
+            w,
+            "                {} => (Self::{}, [{}]),",
+            op.wire_id,
+            op.name,
+            args.join(", ")
+        );
+    }
+    w.push_str("                _ => return None,\n            })\n        })\n    }\n");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 
     rows(&mut w);
 
     // ---- ids, ranges, rows ------------------------------------------------
-    for t in &schema.tables {
+    for t in schema.tables.iter().chain(&unlinked) {
         let p = pascal(&t.name);
         let _ = writeln!(w, "/// Validated row index into `{}`.", t.name);
         let _ = writeln!(
@@ -806,7 +1037,7 @@ fn main() {
         let _ = writeln!(w, "pub struct {p}Range {{ pub start: u32, pub len: u32 }}");
         let _ = writeln!(w, "impl {p}Range {{");
         let _ = writeln!(w, "    /// The row ids in the run.");
-        let _ = writeln!(w, "    pub fn iter(self) -> impl Iterator<Item = {p}Id> {{ (self.start..self.start + self.len).map({p}Id) }}");
+        let _ = writeln!(w, "    pub fn iter(self) -> impl DoubleEndedIterator<Item = {p}Id> {{ (self.start..self.start + self.len).map({p}Id) }}");
         let _ = writeln!(w, "    /// Whether the run is empty.");
         let _ = writeln!(w, "    pub fn is_empty(self) -> bool {{ self.len == 0 }}");
         let _ = writeln!(w, "}}");
@@ -823,13 +1054,27 @@ fn main() {
             let _ = writeln!(w, "    pub {}: {},", f.name, field_type(&t.name, f));
         }
         let _ = writeln!(w, "}}");
+        let width = row_width(t);
+        writeln!(
+            w,
+            "impl {p}Row {{
+    /// Bytes of one row in the encoded plan.
+    pub const WIRE_BYTES: usize = {width};
+}}"
+        )
+        .unwrap();
         if LENT_TABLES.contains(&t.name.as_str()) {
-            let width = row_width(t);
             let _ = writeln!(
                 w,
                 "impl rows::Row for {p}Row {{ const WIDTH: usize = {width};"
             );
-            let _ = writeln!(w, "    #[inline] fn read(bytes: &[u8]) -> Self {{ Self {{");
+            let _ = writeln!(w, "    #[inline] fn get(bytes: &[u8], i: usize) -> Option<Self> {{ Some(Self::read(bytes.as_chunks::<{width}>().0.get(i)?)) }}");
+            let _ = writeln!(w, "    #[inline] fn read(bytes: &[u8]) -> Self {{");
+            let _ = writeln!(
+                w,
+                "        let bytes: &[u8; {width}] = bytes.try_into().expect(\"complete row\");"
+            );
+            let _ = writeln!(w, "        Self {{");
             let mut offset = 0;
             for f in &t.fields {
                 let codec = parse_codec(&f.codec);
@@ -904,6 +1149,20 @@ fn main() {
     let _ = writeln!(w, "pub const MAGIC: &[u8; 4] = b\"EXPL\";");
     let _ = writeln!(w);
     let _ = writeln!(w, "impl Plan {{");
+    let sections = schema.tables.len() + 3;
+    w.push_str("    /// Admission counts for the linked tables and pools.\n");
+    let _ = writeln!(
+        w,
+        "    pub fn section_counts(&self) -> [(&'static str, usize); {sections}] {{ ["
+    );
+    for t in &schema.tables {
+        let name = &t.name;
+        writeln!(w, r#"("table.{name}", self.{name}.len()),"#).unwrap();
+    }
+    for key in ["strings", "code", "data"] {
+        writeln!(w, r#"("pool.{key}", self.{key}.len()),"#).unwrap();
+    }
+    writeln!(w, "    ] }}").unwrap();
     for t in &schema.tables {
         let p = pascal(&t.name);
         let _ = writeln!(w, "    /// One `{}` row by validated id.", t.name);
@@ -939,9 +1198,12 @@ fn main() {
     // one validated body at a time (LLP 1054.000.003 D8). Plain loops and a
     // `dyn` callback: this is in every web core, and an iterator chain or a
     // generic callback is compiled once per table.
-    let _ = writeln!(w, "    /// Call `f` with every code range a table row names, table by table: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
-    let _ = write!(w, "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{");
-    for t in &schema.tables {
+    let _ = writeln!(w, "    /// Visit every body lowered to evaluator steps.");
+    let _ = write!(
+        w,
+        "    pub fn each_step_body(&self, f: &mut dyn FnMut(Code)) {{"
+    );
+    for t in schema.tables.iter().filter(|t| !t.function_extension) {
         for fl in t
             .fields
             .iter()
@@ -954,7 +1216,7 @@ fn main() {
             );
         }
     }
-    let _ = writeln!(w, " }}");
+    w.push_str(" self.each_general_function(f); }\n");
     let _ = writeln!(w, "    /// Visit interned strings referenced directly by table fields. Walk code operands separately.");
     let _ = write!(
         w,
@@ -966,6 +1228,31 @@ fn main() {
                 let _ = write!(
                     w,
                     " for r in self.{}.iter() {{ f(StrId(r.{}.0)); }}",
+                    t.name, fl.name
+                );
+            }
+        }
+    }
+    let _ = writeln!(w, " }}");
+    let _ = writeln!(
+        w,
+        "    /// Visit interned string ids in table fields for pool compaction."
+    );
+    let _ = write!(
+        w,
+        "    pub fn each_table_string_mut(&mut self, f: &mut dyn FnMut(&mut u32)) {{"
+    );
+    for t in &schema.tables {
+        for fl in &t.fields {
+            if matches!(parse_codec(&fl.codec), Codec::Str) {
+                let mutable = if LENT_TABLES.contains(&t.name.as_str()) {
+                    ".to_mut()"
+                } else {
+                    ""
+                };
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ f(&mut r.{}.0); }}",
                     t.name, fl.name
                 );
             }
@@ -1000,17 +1287,22 @@ fn main() {
     codec::write_encode_and_structure(&mut w, &schema);
     codec::write_decode_and_validate(&mut w, &schema);
 
-    let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
-    check_code::write_check_code(&mut w, &all_enums, &table_names);
+    check_code::write_check_code(&mut w, &schema.opcodes);
     let _ = writeln!(w, "}}");
-    let body = if url { "$($item)*" } else { "" };
-    writeln!(
-        w,
-        "/// Link the native URL binding for a program that can use it.
-        #[macro_export]
-        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
-    )
-    .unwrap();
+    writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
+    for (name, binding, linked) in [
+        ("url", "URL binding", url),
+        ("normalize", "`normalize` method", normalize),
+    ] {
+        let body = if linked { "$($item)*" } else { "" };
+        writeln!(
+            w,
+            "/// Link the native {binding} for a program that can use it.
+            #[macro_export]
+            macro_rules! link_ibex_{name} {{ ($($item:tt)*) => {{ {body} }} }}"
+        )
+        .unwrap();
+    }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

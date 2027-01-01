@@ -1,4 +1,4 @@
-use exact_windows_editor::{Document, Field, Refused};
+use exact_windows_editor::{AfterReplacement, Document, Field, Refused};
 
 const FIELD: Field = Field {
     session: 7,
@@ -322,13 +322,14 @@ fn seeded_overlong_commit_restores_selected_text_and_keeps_adjacent_lines() {
         let at = side.len();
         let mut doc = Document::new(FIELD, 1, &text)
             .unwrap()
-            .with_limit(lines * 64 + 2);
+            .with_limit(lines * 64 + 4);
         doc.select(at..at + 2).unwrap();
         doc.mark(Some(doc.selection())).unwrap();
         doc.replace(at..at + 2, "きょう").unwrap();
         doc.mark(Some(at + 1..at + 3)).unwrap();
         doc.replace(at + 1..at + 3, "ょうと").unwrap();
         assert_eq!(doc.units(), lines * 64 + 4);
+        doc.set_limit(lines * 64 + 2);
         let undo = doc.mark(None).unwrap();
         assert_eq!(doc.units(), lines * 64 + 2, "overlong commit survived");
         assert_eq!(doc.selection(), at..at + 2);
@@ -402,4 +403,126 @@ fn seeded_wheel_runs_bound_replay_even_at_extreme_distances() {
         assert!(pending.full());
         assert!(pending.steps().eq(std::iter::repeat_n(step, 505)));
     }
+}
+
+#[test]
+fn an_action_selects_whole_characters_in_the_live_document() {
+    let mut doc = Document::new(FIELD, 1, "😀猫B").unwrap();
+    assert_eq!(doc.command_range([1, 10]), 0..4);
+    assert_eq!(doc.command_range([3, 2]), 2..2);
+    doc.select(doc.command_range([2, 3])).unwrap();
+    let mut word = [0];
+    doc.read(doc.selection(), &mut word).unwrap();
+    assert_eq!(String::from_utf16(&word).unwrap(), "猫");
+    let edit = doc.replace(doc.selection(), "a").unwrap().unwrap();
+    assert_eq!(edit.replaced, 2..3);
+    assert_eq!(doc.selection(), 3..3);
+}
+
+#[test]
+fn fitting_prefix_of_paste() {
+    fitting_prefix(false);
+}
+
+#[test]
+fn fitting_prefix_of_composition() {
+    fitting_prefix(true);
+}
+
+fn fitting_prefix(marked: bool) {
+    let mut doc = Document::new(FIELD, 1, "abcd").unwrap().with_limit(6);
+    doc.select(1..3).unwrap();
+    if marked {
+        doc.mark(Some(doc.selection())).unwrap();
+    }
+    let edit = doc.replace(doc.selection(), "x😀🦊!").unwrap().unwrap();
+    assert_eq!(edit.replaced, 1..3);
+    if marked {
+        assert_eq!(edit.inserted, "x😀🦊!");
+        assert_eq!(doc.composition(), Some(1..7));
+        let correction = doc.mark(None).unwrap().unwrap();
+        assert_eq!(correction.replaced, 4..7);
+        assert!(correction.inserted.is_empty() && !correction.composing);
+        assert_eq!(doc.composition(), None);
+    } else {
+        assert_eq!(edit.inserted, "x😀");
+        assert_eq!(doc.revision(), 1);
+    }
+    assert_eq!(doc.selection(), 4..4);
+    let mut out = [0; 5];
+    assert_eq!(doc.read(0..5, &mut out), Ok(5));
+    assert_eq!(String::from_utf16(&out).unwrap(), "ax😀d");
+}
+
+/// Each row holds the text with its selection in brackets, as HTML's `setRangeText` leaves it.
+#[test]
+fn a_range_replacement_moves_the_selection_as_html_does() {
+    use AfterReplacement::*;
+    let marked = |doc: &Document| {
+        let mut units = vec![0; doc.units()];
+        doc.read(0..doc.units(), &mut units).unwrap();
+        let at = doc.selection();
+        let part = |range| String::from_utf16(&units[range]).unwrap();
+        let (before, after) = (part(0..at.start), part(at.end..units.len()));
+        format!("{before}[{}]{after}", part(at))
+    };
+    for (selection, offsets, after, expected) in [
+        (3..3, None, Preserve, "a🦊[]XYb"),
+        (3..3, None, End, "a🦊XY[]b"),
+        (1..3, None, Preserve, "a[XY]b"),
+        (1..3, None, Start, "a[]XYb"),
+        (4..4, Some([4, 4]), End, "a🦊bXY[]"),
+        (4..4, Some([9, 99]), Select, "a🦊b[XY]"),
+        (4..4, Some([0, 1]), Preserve, "XY🦊b[]"),
+        (0..1, Some([3, 4]), Preserve, "[a]🦊XY"),
+        (3..4, Some([1, 3]), Preserve, "a[XYb]"),
+        (0..4, Some([1, 3]), Preserve, "[aXYb]"),
+    ] {
+        let mut doc = Document::new(FIELD, 1, "a🦊b").unwrap();
+        doc.select(selection.clone()).unwrap();
+        let (range, next) = doc.replacement(offsets, "XY", after).unwrap();
+        doc.replace(range, "XY").unwrap();
+        doc.select(next).unwrap();
+        assert_eq!(
+            marked(&doc),
+            expected,
+            "{selection:?} {offsets:?} {after:?}"
+        );
+    }
+    let doc = Document::new(FIELD, 1, "a🦊b").unwrap().with_limit(5);
+    for (offsets, text) in [([2, 3], "x"), ([3, 1], "x"), ([4, 4], "xy")] {
+        assert!(doc.replacement(Some(offsets), text, End).is_err());
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn source_runs_follow_utf16_edits_and_wait_for_composition() {
+    use exact_windows_editor::Decoration;
+    let text = "let x = 1;\n// note";
+    let mut doc = Document::new(FIELD, 1, text).unwrap();
+    let comment = Decoration {
+        range: 11..18,
+        italic: true,
+        rgba: 0x15803dff,
+        ..Default::default()
+    };
+    assert!(doc.decorate(text, vec![comment.clone()]).unwrap());
+    for (at, expected) in [(11, 11..20), (14, 11..20), (18, 11..18)] {
+        doc.replace(at..at, "🦊").unwrap();
+        assert_eq!(doc.decorations()[0].range, expected);
+        assert!(!doc.decorate(text, vec![]).unwrap());
+        let mut split = comment.clone();
+        split.range = at..at + 1;
+        let mut current = text.to_owned();
+        current.insert(at, '🦊');
+        assert_eq!(doc.decorate(&current, vec![split]), Err(Refused::Position));
+        doc.replace(at..at + 2, "").unwrap();
+        assert_eq!(doc.decorations(), std::slice::from_ref(&comment));
+    }
+    doc.mark(Some(10..13)).unwrap();
+    assert!(!doc.decorate(text, vec![]).unwrap());
+    doc.replace(10..13, "東京").unwrap();
+    assert_eq!(doc.composition(), Some(10..12));
+    assert_eq!(doc.decorations()[0].range, 10..17);
 }

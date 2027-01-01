@@ -1,0 +1,742 @@
+# Warning fixtures: one per warning id, in the format of rejects.txt. The test
+# asserts each compiles and warns with its id. contract/reference/DIAGNOSTICS.md
+# shows them beside the reject fixtures.
+== type-performance-now-persisted
+type Ack = {
+  ok: bool,
+}
+component App:
+  mutation wrote as shape Ack
+  action save:
+    send wrote = keep(performanceNow())
+  view:
+    button "Save" press=save
+---
+== analyze-send-assigned
+component App:
+  mutation answer as shape number
+  action ask:
+    send answer = read()
+    answer = none
+  view:
+    button "ask" press=ask
+---
+== lower-back-twice
+component App:
+  state closed = 0
+  action back:
+    closed = closed + 1
+  action close(v: number):
+    closed = v
+  view:
+    main navigationKey="root" navigationBack="close":
+      column navigationKey="home":
+        button id="close" press=back:
+          text "Close home"
+      column navigationKey="detail":
+        text "Detail"
+---
+== lower-colour-one-scheme
+component App:
+  view:
+    button "OK" accent-color="red"
+---
+== lower-command-id
+component App:
+  action show:
+    scrollIntoView("save")
+  view:
+    column:
+      button "Show" press=show
+      button "Save" testId="save"
+---
+== lower-count-plural
+component App:
+  state taps = 0
+  action count:
+    taps = taps + 1
+  view:
+    button press=count:
+      text `${taps} taps`
+---
+== lower-delete-row
+type Note = {
+  id: string,
+  title: string,
+}
+component App:
+  state notes = [Note(id="1", title="Groceries")]
+  action remove(id: string):
+    notes = notes.filter(n => n.id != id)
+  view:
+    row:
+      for n in notes key=n.id:
+        column delete=remove(n.id):
+          text n.title
+---
+== lower-idle-button
+component App:
+  view:
+    button "Save"
+---
+== lower-dialog-role
+component App:
+  view:
+    box role="dialog" aria-label="dialog"
+---
+== lower-dialog-unnamed
+component App:
+  view:
+    dialog:
+      h2 "Settings"
+---
+== lower-empty-path-parameter
+routes nav:
+  home "/"
+  read "/read/:chapter" ?from: string = ""
+component App:
+  state next = ""
+  action answer:
+    next = "2"
+  view:
+    column:
+      link "Next" href=path("read", next)
+      button "Answer" press=answer
+---
+== lower-border-no-style
+component App:
+  state name = ""
+  view:
+    column:
+      input bind=name aria-label="Name" border-width=1 border-color="-exact-separator"
+---
+== lower-button-stacks
+component App:
+  action send:
+    focus("x")
+  view:
+    button appearance="none" width="10rem" press=send:
+      svg width=20 height=20 viewBox="0 0 20 20":
+        circle cx=10 cy=10 r=8
+      text "Send times"
+---
+== lower-align-self-on-block
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
+---
+== lower-fixed-height
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column gap=8:
+      button "Save the letter" height=46 press=save
+      text (saved ? "Saved" : "Not saved")
+---
+== lower-fixed-text
+component App:
+  view:
+    column gap=8:
+      text "Opening times" font-size=22
+      text "Mon" font-size=16
+      text "Tue" font-size=16
+      text "Wed" font-size=16
+      text "Thu" font-size=16
+      text "Fri" font-size=16
+      text "Sat" font-size=16
+      text "Sun" font-size=16
+      text "Closed on public holidays" font-size=13
+      text "Call ahead" font-size=13
+---
+== lower-flex-on-block
+component App:
+  view:
+    column width=100:
+      view align-items="center" width=100 height=40:
+        view id="c" width=20 height=10
+---
+== lower-geometry-id
+component App:
+  state h = 0
+  action probe:
+    h = frame("bya").height
+  view:
+    column:
+      column id="bay"
+      button press=probe:
+        text "Probe"
+---
+== lower-header-no-bar
+routes nav:
+  home "/"
+component App:
+  state n = 0
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Inbox" role="heading"
+            text "Inbox" role="heading"
+          scroll flex=1:
+            text "body"
+---
+== lower-header-routeless
+component App:
+  state shown = true
+  view:
+    header display="flex":
+      text "Household" role="heading" aria-level=1
+      text "3 items"
+      button disabled=true:
+        text "Persona"
+---
+== lower-header-unplaced
+routes nav:
+  home "/":
+    viewer "/viewer"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` testId=`route-${e.name}` position="absolute" inset=0:
+          header:
+            text "Log" role="heading" aria-level=2
+            button aria-label="Clock":
+              text "● Clock"
+          column:
+            text e.name
+---
+== lower-image-unnamed
+component App:
+  view:
+    image "/harbour.png"
+---
+== lower-key-position
+component App:
+  state items = ["a", "b"]
+  action hear(k: string)
+  view:
+    column:
+      for item, i in items key=i:
+        row keyup=hear:
+          text item
+---
+== lower-level-without-heading
+component App:
+  view:
+    text "Title" aria-level=2
+---
+== lower-list-beside-fixed
+routes nav:
+  home "/"
+component App:
+  state q = ""
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Inbox" role="heading" aria-level=2
+          list flex=1 min-height=0:
+            text "row"
+          row:
+            text "320 messages"
+---
+== lower-list-section
+type Note = {
+  id: string,
+  title: string,
+}
+component App:
+  state notes = [Note(id="1", title="Groceries")]
+  view:
+    list flex=1:
+      section:
+        for n in notes key=n.id:
+          row:
+            text n.title
+---
+== lower-menu-row-popover
+component App:
+  view:
+    column:
+      button "More" popovertarget="menu"
+      column id="menu" popover="auto" role="menu":
+        button "Pick" popovertarget="picker"
+      column id="picker" popover="auto":
+        text "Picker"
+---
+== lower-navigation-back-id
+component App:
+  state closed = 0
+  action back:
+    closed = closed + 1
+  action close(v: number):
+    closed = v
+  view:
+    main navigationKey="root" navigationBack="close":
+      text "Body"
+---
+== lower-navigation-key
+routes nav:
+  rooms "/":
+    room "/room/:id"
+component App:
+  view:
+    main navigationKey="rooms" navigationBack="" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "rooms":
+          column navigationKey="rooms" position="absolute" inset=0:
+            text "Rooms"
+        if e.name == "room":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            text "Room"
+---
+== lower-navigation-split
+routes nav:
+  rooms "/":
+    room "/room/:id"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="" navigationSplit=360 width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "rooms":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            text "Rooms"
+        if e.name == "room":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            text "Room"
+---
+== lower-nested-button
+component App:
+  state rows = 0
+  state listens = 0
+  action row:
+    rows = rows + 1
+  action listen:
+    listens = listens + 1
+  view:
+    column:
+      button press=row testId="row":
+        text "Note"
+        if rows >= 0:
+          button press=listen testId="listen":
+            text "Listen"
+---
+== lower-replace-root
+routes nav:
+  welcome "/"
+  habits "/habits"
+component App:
+  action begin:
+    nav = replace(nav, path("habits"))
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if top(nav).name == "welcome":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button press=begin:
+              text "Continue"
+---
+== lower-first-page-only
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+---
+== lower-byte-bound
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+---
+== lower-shared-then
+type Reply = { ok: bool }
+source reserve(id: string) -> Reply:
+  url "https://tools.example/reserve"
+  method "POST"
+  body json
+source cancel(id: string) -> Reply:
+  url "https://tools.example/cancel"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation reserved as shape Reply then answered
+  mutation cancelled as shape Reply then answered
+  action hold:
+    send reserved = reserve("t1")
+  action drop:
+    send cancelled = cancel("t1")
+  action answered:
+    if match reserved { case some(r) => r.ok, case none => false }:
+      note = "Reserved"
+    elif match cancelled { case some(r) => r.ok, case none => false }:
+      note = "Cancelled"
+  view:
+    column:
+      button "Reserve" press=hold
+      button "Cancel" press=drop
+      if failed(reserved) || failed(cancelled):
+        text "No connection. Try again."
+      text note
+---
+== lower-shared-twice
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+---
+== lower-lowest-param
+routes nav:
+  home "/"
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+---
+== lower-stale-answer
+source oneNote(id: string) -> string:
+  url "https://notes.example/notes/{id}"
+source rename(id: string, title: string) -> string:
+  url "https://notes.example/notes/{id}"
+  method "PATCH"
+  body json
+component App:
+  state openId = "1"
+  resource title = oneNote(openId)
+  mutation saved as shape string
+  action open(id: string):
+    openId = id
+  action save:
+    send saved = rename(openId, title.trim())
+  view:
+    column:
+      button "Open note 2" press=open("2")
+      button "Save" press=save
+---
+== lower-resource-launch-identity
+type Clock = {
+  epochAtZero: number,
+}
+component App:
+  resource clock = exactTime() as shape Clock
+  view:
+    Row(time=clock, item=4)
+component Row:
+  props:
+    time: Clock
+    item: number
+  resource result = fetchPage(item, time.epochAtZero) as shape number
+  view:
+    text `${result}`
+---
+== lower-repeated-id
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+---
+== lower-role-keys
+component App:
+  view:
+    box role="listbox" aria-label="Fruits"
+---
+== lower-row-delete-button
+type Note = {
+  id: string,
+  title: string,
+}
+component App:
+  state notes = [Note(id="1", title="Groceries")]
+  action remove(id: string):
+    notes = notes.filter(n => n.id != id)
+  view:
+    list flex=1:
+      for n in notes key=n.id:
+        row:
+          text n.title
+          button press=remove(n.id) destructive=true aria-label="Delete":
+            image "symbol:delete"
+---
+== lower-row-lookup
+type User = {
+  id: string,
+  name: string,
+}
+type Post = {
+  id: string,
+  userId: string,
+}
+component App:
+  state users = [User(id="u", name="One")]
+  state posts = [Post(id="p", userId="u")]
+  view:
+    column:
+      for p in posts key=p.id:
+        for u in users key=u.id:
+          if u.id == p.userId:
+            text u.name
+---
+== lower-row-own-list
+type Post = {
+  id: string,
+}
+component App:
+  state posts = [Post(id="p")]
+  view:
+    column:
+      for p in posts key=p.id:
+        text `${posts.map(q => q.id).indexOf(p.id)}`
+---
+== lower-scroll-grows
+component App:
+  view:
+    column height="50%":
+      text "Title"
+      column flex=1:
+        scroll flex=1:
+          text "body"
+---
+== lower-view-no-height
+component App:
+  view:
+    column flex=1:
+      text "Results"
+      result-rows width="100%" flex=1
+---
+== lower-row-above-tabs
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+---
+== lower-search-tab-last
+routes nav:
+  tab home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=true rel="Search":
+          text "Home"
+        button role="tab" aria-controls="panel-more" aria-selected=false:
+          text "More"
+---
+== lower-search-tab-second
+routes nav:
+  tab home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=true rel="search":
+          text "Home"
+        button role="tab" aria-controls="panel-more" aria-selected=false rel="search":
+          text "More"
+---
+== lower-select-after-push
+routes nav:
+  tab today "/"
+  tab patterns "/patterns":
+    shared "/patterns/open"
+component App:
+  action follow(url: string):
+    nav = select(push(nav, url), "patterns")
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text e.name
+---
+== lower-state-dead
+component App:
+  view:
+    button "OK":
+      :active:
+        scale=0.97
+---
+== lower-swipe-wiring
+component App:
+  state items = ["Milk", "Eggs"]
+  action remove(item: string):
+    items = items.slice(0, 2).filter(i => i != item)
+  view:
+    column:
+      for i in items key=i:
+        scroll swipeContent=`row-${i}` overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory":
+          row id=`row-${i}` width="100%" flex-shrink=0 scroll-snap-align="start":
+            text i
+---
+== lower-symbol-alias
+component A:
+  view:
+    image "symbol:x" width="2em" alt="Close"
+---
+== lower-symbol-tint
+component App:
+  view:
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
+---
+== lower-surface-unknown
+type Hud = { score: number }
+component App:
+  resource hud = exactSurface("wrold") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text `${hud.score}`
+---
+== lower-symbol-unknown
+type Action = { label: string, icon: string }
+component App:
+  derive actions = [Action(label="Import", icon="symbol:import")]
+  view:
+    column:
+      for a in actions key=a.label:
+        image a.icon alt=a.label
+---
+== lower-symbol-variant
+component App:
+  view:
+    image "symbol:star-fill" -exact-symbol-variant="fill"
+---
+== lower-visible-ellipsis
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+---
+== lower-text-px-width
+component App:
+  view:
+    column width=120 padding=8:
+      text "Hello"
+---
+== lower-toolbar-order
+routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Delete" commandfor="confirm" command="show-modal"
+          dialog id="confirm" aria-label="Delete draft?":
+            button "Cancel" commandfor="confirm" command="close"
+---
+== lower-row-motion
+component App:
+  state order = ["b", "a"]
+  view:
+    list virtualized=true height=300 estimated-item-height=40:
+      for name in order key=name:
+        text name height=40 -exact-layout-transition="300ms ease"
+---
+== lower-saved-size
+type Entry = {
+  id: string,
+  text: string,
+}
+component App:
+  state journal: Entry[] = [] persist
+  view:
+    text "Journal"
+---
+== lower-unheard-failure
+type Sent = { ok: bool }
+source upload(take: string) -> Sent:
+  url "https://choir.example/takes"
+  method "POST"
+  body json
+component App:
+  state uploading = false
+  mutation sent as shape Sent then finish
+  action keep:
+    uploading = true
+    send sent = upload("Take 1")
+  action finish:
+    uploading = false
+  view:
+    button "Keep" press=keep disabled=uploading
+---
+== lower-unshown-app
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
+---
+== lower-width-padding
+component App:
+  view:
+    column padding=16 width="100%":
+      text "a"
+---
+== lower-keep-gated-by-pending
+type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
+component App:
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  view:
+    column:
+      if ready:
+        text product.title

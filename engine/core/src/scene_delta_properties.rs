@@ -1,10 +1,16 @@
 //! Authored fields retained with one node. A text-only node has no field allocation.
 use super::{columns, CoreFault, Handle, Pool, Text};
+use crate::{scene_names::Names, style_ir::StylePropId, SlotId, SplitSites, Turn};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 #[path = "scene_delta_styles.rs"]
 mod styles;
 pub(super) use styles::{mix_bytes, mix_u64, FNV_OFFSET};
 pub(crate) use styles::{Part, Retained};
+
+/// Whether `token` is one of the words of a `role`.
+pub fn has_role_token(role: &str, token: &str) -> bool {
+    role.split_ascii_whitespace().any(|word| word == token)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -165,11 +171,18 @@ impl Properties {
     pub fn heading_level(&self) -> Option<u32> {
         self.0.as_ref()?.read(|f| f.own()?.level)
     }
+    /// The visit named by this row, if its navigation key is a number.
+    pub fn navigation_key(&self) -> Option<u64> {
+        self.with_string(StringProperty::NavigationKey, str::parse)?
+            .ok()
+    }
     pub fn navigation_mode(text: &str) -> Result<u32, CoreFault> {
         match text {
             "auto" => Ok(0),
             "none" => Ok(1),
             "transparent" => Ok(2),
+            "clear" => Ok(3),
+            "opaque" => Ok(4),
             _ => Err(CoreFault::TypeMismatch),
         }
     }
@@ -193,9 +206,19 @@ impl Properties {
             .as_ref()
             .is_some_and(|h| h.read(|f| f.own().and_then(|o| o.string(field)).is_some()))
     }
+    /// Whether the node can be a page, an outlet or a split placeholder. The column that
+    /// names a placeholder is the caller's to know, so any column with that text counts.
+    pub(super) fn navigates(&self) -> bool {
+        self.has_string(StringProperty::NavigationKey)
+            || self.has_string(StringProperty::NavigationBack)
+            || self.carried().is_some_and(|set| {
+                let mut rows = set.rows().iter();
+                rows.any(|(_, v)| matches!(v, columns::Value::Str(t) if *t == "placeholder"))
+            })
+    }
     pub fn has_role_token(&self, token: &str) -> bool {
         self.with_string(StringProperty::RoleTokens, |roles| {
-            roles.split_ascii_whitespace().any(|role| role == token)
+            has_role_token(roles, token)
         }) == Some(true)
     }
     pub(crate) fn string_eq(&self, field: StringProperty, expected: &str) -> bool {
@@ -208,6 +231,11 @@ impl Properties {
     }
     pub fn style_choice_pair(&self, field: u16) -> Option<[u32; 2]> {
         self.0.as_ref()?.read(|f| f.entry::<[u32; 2], 3>(field))
+    }
+    #[cfg(exact_moved_rows)]
+    pub(super) fn moved(&self, was: &Self, field: u16) -> Option<[[u32; 2]; 2]> {
+        let (now, was) = (self.0.as_ref()?, was.0.as_ref()?);
+        now.read(|now| was.read(|was| now.moved(was, field)))
     }
     pub fn carried(&self) -> Option<Rc<dyn columns::Set>> {
         self.0.as_ref()?.read(columns::held)
@@ -471,7 +499,7 @@ impl PropertyStorage {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Field {
     HostStyle(u16),
-    /// One bound border on a repeated node. The high bit carries its written bit.
+    /// One bound edge on a repeated node. The high bit carries its written bit.
     Border {
         ordinal: u16,
         property: u8,
@@ -479,7 +507,7 @@ pub enum Field {
     Text,
     Role,
     Heading,
-    Style(crate::style_ir::StylePropId, bool),
+    Style(StylePropId, bool),
     String(StringProperty),
     /// A carried column: its property ordinal in the kernel schema and its kind.
     Column(u16, columns::Kind),
@@ -491,20 +519,15 @@ impl Field {
     /// A controlled editor projects its value and placeholder into layout only
     /// after its literal sizing mode is known, in both static and keyed mounts.
     pub fn push_binding<T>(self, fields: &mut Vec<T>, binding: T) {
-        if cfg!(exact_native)
-            && matches!(
-                self,
-                Self::Style(crate::style_ir::StylePropId::FIELD_SIZING, _)
-            )
-        {
+        if cfg!(exact_native) && matches!(self, Self::Style(StylePropId::FIELD_SIZING, _)) {
             fields.insert(0, binding);
         } else {
             fields.push(binding);
         }
     }
 
-    pub fn border(ordinal: u16, p: crate::style_ir::StylePropId, written: bool) -> Option<Self> {
-        if p.border_width_side().is_none() && p.border_style_side().is_none() {
+    pub fn border(ordinal: u16, p: StylePropId, written: bool) -> Option<Self> {
+        if !p.paints_edge() {
             return None;
         }
         Some(Self::Border {
@@ -513,16 +536,24 @@ impl Field {
         })
     }
 
-    /// A refused text or lookup-name binding clears the value. Any other
-    /// binding refusal must abort the transaction.
+    /// Adjacent style bindings of a row settle its cascade once.
+    pub fn styles(self) -> bool {
+        matches!(self, Self::Style(..) | Self::Border { .. })
+    }
+
     pub fn unsets_on_refusal(self) -> bool {
+        self.in_row_header() || self == Self::String(StringProperty::Href)
+    }
+
+    /// These two values live on Row, outside its vector of fields.
+    pub fn in_row_header(self) -> bool {
         matches!(self, Self::Text | Self::String(StringProperty::TestId))
     }
 
     pub fn set_string(
         self,
-        turn: &mut crate::Turn<'_>,
-        id: crate::SlotId,
+        turn: &mut Turn<'_>,
+        id: SlotId,
         text: &str,
         roles: &[(&str, u32)],
     ) -> Result<(), CoreFault> {
@@ -566,9 +597,9 @@ pub enum Operand<'a> {
 impl Field {
     pub fn publish(
         self,
-        turn: &mut crate::Turn<'_>,
-        names: &mut crate::scene_names::Names,
-        id: crate::SlotId,
+        turn: &mut Turn<'_>,
+        names: &mut Names,
+        id: SlotId,
         value: Option<Operand<'_>>,
         roles: &[(&str, u32)],
     ) -> Result<(), CoreFault> {
@@ -576,19 +607,16 @@ impl Field {
     }
     pub fn publish_selected<const STYLES: bool>(
         self,
-        turn: &mut crate::Turn<'_>,
-        names: &mut crate::scene_names::Names,
-        id: crate::SlotId,
+        turn: &mut Turn<'_>,
+        names: &mut Names,
+        id: SlotId,
         value: Option<Operand<'_>>,
         roles: &[(&str, u32)],
     ) -> Result<(), CoreFault> {
         // The name index changes only after the property write has accepted the node.
         let (field, edge) = match self {
             Self::Border { ordinal, property } if STYLES => (
-                Self::Style(
-                    crate::style_ir::StylePropId(u16::from(property & 127)),
-                    property & 128 != 0,
-                ),
+                Self::Style(StylePropId(u16::from(property & 127)), property & 128 != 0),
                 Some(ordinal),
             ),
             field => (field, None),
@@ -750,14 +778,28 @@ impl DisplayFields {
 }
 pub struct ImageFields {
     pub kind: u32,
+    /// A symbol's name ends in `+fill` when a style asks for its filled form.
     pub source: alloc::string::String,
     pub tint: Option<[u32; 2]>,
 }
+#[cfg(exact_face_options)]
+fn filled(symbol: &str) -> bool {
+    symbol.split('.').any(|part| part == "fill")
+}
 impl super::TextNode {
     pub fn image(&self, resolve: fn(&str) -> &str) -> Result<Option<ImageFields>, CoreFault> {
-        let Some(source) = self.properties.owned(StringProperty::ImageSource)? else {
-            return Ok(None);
-        };
+        self.properties
+            .with_string(StringProperty::ImageSource, |source| {
+                self.resolve_image(source, resolve)
+            })
+            .transpose()
+    }
+
+    fn resolve_image(
+        &self,
+        source: &str,
+        resolve: fn(&str) -> &str,
+    ) -> Result<ImageFields, CoreFault> {
         let symbol = source.strip_prefix("symbol:");
         let kind = if symbol.is_some() {
             2
@@ -770,11 +812,17 @@ impl super::TextNode {
             .and(self.layout)
             .filter(|l| l.text.colour())
             .map(|l| l.text.ink(l.color, l.dark));
-        let source = symbol
-            .map(resolve)
-            .map(alloc::string::String::from)
-            .unwrap_or(source);
-        Ok(Some(ImageFields { kind, source, tint }))
+        #[cfg(exact_face_options)]
+        let can_fill = symbol.is_some() && !source.starts_with(env!("EXACT_BUTTON_SPINNER"));
+        let source = super::owned_text(symbol.map(resolve).unwrap_or(source))?;
+        #[cfg(exact_face_options)]
+        let source = match self.layout {
+            Some(l) if can_fill && l.text.face.numeric & 8 != 0 && !filled(&source) => {
+                source + "+fill"
+            }
+            _ => source,
+        };
+        Ok(ImageFields { kind, source, tint })
     }
     fn typography(&self, heading: bool) -> Option<Typography> {
         let layout = self.layout?;
@@ -788,9 +836,9 @@ impl super::TextNode {
                 .then(|| layout.text.ink(layout.color, layout.dark)),
             weight: layout.text.scene_weight(heading).into(),
             own_weight: layout.text.own_weight().into(),
-            alignment: layout.text.alignment(layout.direction),
+            alignment: layout.text.alignment(layout.direction()),
             direction: if layout.text.directed() {
-                layout.direction as u32 + 1
+                layout.direction() as u32 + 1
             } else {
                 0
             },
@@ -803,12 +851,6 @@ impl super::TextNode {
             #[cfg(exact_typography)]
             face: layout.text.face,
         })
-    }
-    pub fn paint_position(&self) -> Option<(bool, bool)> {
-        self.paint_position_with_tint(false)
-    }
-    pub fn paint_position_with_tint(&self, tinted_image: bool) -> Option<(bool, bool)> {
-        self.paint_position_for(tinted_image, true)
     }
     #[inline]
     pub fn paint_position_for(
@@ -832,7 +874,7 @@ impl super::TextNode {
                     .properties
                     .string(StringProperty::ImageSource)
                     .is_some_and(|s| s.starts_with("symbol:")));
-        (l.relative || policy).then_some((l.relative, policy))
+        (l.relative() || policy).then_some((l.relative(), policy))
     }
 }
 
@@ -851,24 +893,48 @@ pub struct Typography {
     pub face: crate::style_ir::TextFace,
 }
 
-impl crate::Turn<'_> {
+impl Turn<'_> {
+    /// Read the committed pages before a turn replaces their bindings.
+    pub fn flagged_pages(&self, column: u16, mut visit: impl FnMut(u64)) {
+        self.session
+            .scene
+            .reader
+            .for_each_pane(&mut |node: &super::TextNode| {
+                if node.properties.flag(column) == Some(true) {
+                    if let Some(id) = node.properties.navigation_key() {
+                        visit(id);
+                    }
+                }
+            });
+    }
+
     /// Collect mounted and in-turn staged split-pane sites (`NavigationKey` panes,
     /// `navigationSplit="placeholder"` boxes, and `NavigationBack` outlets) before
     /// `flush_layout()` so per-column width constraints apply in one layout turn
     /// (`LLP 1212.003` D1, `P1`).
-    pub fn split_sites(&self, split_prop: u16, presentation: u16) -> crate::SplitSites {
+    pub fn split_sites(&self, split_prop: u16, presentation: u16) -> SplitSites {
         use crate::{journal::Write, SlotId};
         use alloc::collections::{BTreeMap, BTreeSet};
         use columns::Value as ColValue;
         let mut keyed = BTreeMap::<SlotId, u64>::new();
         let mut presentations = BTreeMap::new();
         let mut placeholders = BTreeSet::<SlotId>::new();
+        let mut widths = BTreeMap::new();
+        let width = |value: Option<&ColValue>| {
+            let Some(ColValue::Str(text)) = value else {
+                return None;
+            };
+            text.with_str(|text| match text {
+                "collapsed" => Some(0),
+                "none" | "placeholder" => None,
+                _ => (text.trim().parse::<f64>().ok())
+                    .filter(|w| w.is_finite() && *w > 0.)
+                    .map(|w| ((w + 0.5) as u32).max(1)),
+            })
+        };
         let mut outlets = BTreeSet::<SlotId>::new();
-        self.session.scene.reader.for_each_node(|node| {
-            if let Some(Ok(visit)) = node
-                .properties
-                .with_string(StringProperty::NavigationKey, str::parse::<u64>)
-            {
+        let mut read = |node: &super::TextNode| {
+            if let Some(visit) = node.properties.navigation_key() {
                 keyed.insert(node.id, visit);
             }
             if node.properties.has_string(StringProperty::NavigationBack) {
@@ -877,19 +943,33 @@ impl crate::Turn<'_> {
             if let Some(set) = node.properties.carried() {
                 if matches!(set.get(split_prop), Some(ColValue::Str(t)) if *t == "placeholder") {
                     placeholders.insert(node.id);
+                } else if let Some(points) = width(set.get(split_prop)) {
+                    widths.insert(node.id, points);
                 }
                 if let Some(ColValue::Str(text)) = set.get(presentation) {
                     presentations.insert(node.id, text.clone());
                 }
             }
-            true
-        });
+        };
+        let reader = &self.session.scene.reader;
+        reader.for_each_pane(&mut read);
+        for write in &self.session.scratch.writes {
+            // A mounted node that becomes a page in this turn brings its presentation.
+            if let Write::Property(
+                id,
+                PropertyWrite::String(StringProperty::NavigationKey, Some(_)),
+            ) = write
+            {
+                reader.with_row(*id, &mut read);
+            }
+        }
         for write in &self.session.scratch.writes {
             match write {
                 Write::Remove(id) => {
                     keyed.remove(id);
                     presentations.remove(id);
                     placeholders.remove(id);
+                    widths.remove(id);
                     outlets.remove(id);
                 }
                 Write::Property(id, PropertyWrite::String(StringProperty::NavigationKey, text)) => {
@@ -924,6 +1004,11 @@ impl crate::Turn<'_> {
                                 presentations.remove(id);
                             }
                         } else if col == split_prop {
+                            if let Some(points) = width(value) {
+                                widths.insert(*id, points);
+                            } else {
+                                widths.remove(id);
+                            }
                             if matches!(value, Some(ColValue::Str(t)) if *t == "placeholder") {
                                 placeholders.insert(*id);
                             } else {
@@ -935,12 +1020,23 @@ impl crate::Turn<'_> {
                 _ => {}
             }
         }
-        crate::SplitSites {
+        SplitSites {
             keyed: keyed.into_iter().collect(),
             presentations,
             placeholders: placeholders.into_iter().collect(),
+            widths,
             outlets: outlets.into_iter().collect(),
         }
+    }
+
+    /// Whether this turn removes a mounted element with this ID.
+    pub fn unmounts(&self, id: &str) -> bool {
+        let reader = &self.session.scene.reader;
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(write, crate::journal::Write::Remove(slot) if reader
+                .get(*slot)
+                .is_some_and(|n| n.properties.string_eq(StringProperty::Id, id)))
+        })
     }
 
     /// Resolve the first matching ID in document order before checking its role.
@@ -958,11 +1054,10 @@ impl crate::Turn<'_> {
         let reader = &self.session.scene.reader;
         let writes = &self.session.scratch.writes;
         let mut ids = BTreeSet::new();
-        reader.for_each_node(|node| {
+        reader.for_each_named(|node| {
             if node.properties.string_eq(StringProperty::Id, target_id) {
                 ids.insert(node.id);
             }
-            true
         });
         for write in writes {
             match write {
@@ -1018,10 +1113,16 @@ impl crate::Turn<'_> {
                 _ => {}
             }
         }
-        match kind {
-            DialogTarget::Modal => dialog || (popover && alert),
-            DialogTarget::Popover => popover && !alert,
-            DialogTarget::Anchor => true,
+        kind.accepts(dialog, alert, popover)
+    }
+}
+
+impl crate::DialogTarget {
+    pub fn accepts(self, dialog: bool, alert: bool, popover: bool) -> bool {
+        match self {
+            Self::Modal => dialog || (popover && alert),
+            Self::Popover => popover && !alert,
+            Self::Anchor => true,
         }
     }
 }

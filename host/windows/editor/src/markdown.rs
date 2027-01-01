@@ -7,6 +7,8 @@ use std::ops::Range;
 
 const CODE: u32 = 0x126553ff;
 const GROUP: usize = 32;
+/// The longest line that Return parses, and the most text that it parses before the line.
+const PARSED: usize = 4096;
 
 #[derive(Clone, Copy)]
 pub enum Format {
@@ -14,16 +16,18 @@ pub enum Format {
     Italic,
     Code,
     Strike,
+    Link,
     Task,
     ToggleTask,
     Heading(u8),
     Bullet,
     Ordered,
     Quote,
+    Indent,
+    Outdent,
 }
 
-#[cfg(windows)]
-pub(super) struct Formatting {
+pub struct Formatting {
     pub at: Range<usize>,
     pub text: String,
     pub selection: Range<usize>,
@@ -308,13 +312,53 @@ fn restarts(source: &str, count: usize) -> String {
         .collect()
 }
 
+// Join the shared command's edits into one undoable replacement.
+fn splice(rope: &Rope, base: usize, edit: md::Edit) -> Option<Formatting> {
+    let mut parts = edit.replacements.into_iter();
+    let (first, mut text) = parts.next()?;
+    let start = base + first.start as usize;
+    let mut end = base + first.end as usize;
+    for (span, replacement) in parts {
+        let from = rope.utf16_cu_to_char(end);
+        let to = rope.utf16_cu_to_char(base + span.start as usize);
+        text.extend(rope.slice(from..to).chars());
+        text.push_str(&replacement);
+        end = base + span.end as usize;
+    }
+    Some(Formatting {
+        at: start..end,
+        text,
+        selection: base + edit.selection.start as usize..base + edit.selection.end as usize,
+    })
+}
+
 impl Document {
     pub fn with_markdown(mut self) -> Self {
-        self.markdown = Some(Index::new(&self.text));
+        self.markdown = Some(Box::new(Index::new(&self.text)));
         self
     }
 
-    /// A complete list continuation or exit. Other positions use a literal break.
+    /// The first line to parse for the block that holds `row`. A list can span the file, so a
+    /// long block starts at the first line near enough that surely starts something. A table
+    /// row never does, whatever its text looks like.
+    fn opening(&self, index: &Index, row: usize) -> usize {
+        let text = &self.text;
+        let far = text.line_to_byte(row).saturating_sub(PARSED);
+        let block = around(&index.blocks, row).start;
+        let near = |line: &usize| text.line_to_byte(*line) >= far;
+        let mut lines = (block.max(text.byte_to_line(far))..row).filter(near);
+        let marked = |line: &usize| {
+            let source = crate::content(text.line(*line)).to_string();
+            *line == block
+                || !index.in_code_or_table(*line)
+                    && (index.in_code_or_table(*line - 1)
+                        || source.trim_start().starts_with('>')
+                        || md::starts_marked_block(&source))
+        };
+        lines.find(marked).unwrap_or(row)
+    }
+
+    /// Split, continue or exit one list item. Other positions use a literal break.
     pub fn list_break(&self) -> Option<(Range<usize>, String)> {
         let index = self.markdown.as_ref()?;
         if self.marked.is_some() || !self.selection.is_empty() {
@@ -325,31 +369,71 @@ impl Document {
         if index.in_code_or_table(row) {
             return None;
         }
-        // Limit parsing before copying. A contiguous list can span the file.
         let line = crate::content(self.text.line(row));
-        let start = self.text.char_to_utf16_cu(self.text.line_to_char(row));
-        if line.len_bytes() > 4096 || start + line.len_utf16_cu() != caret {
+        let end = self.text.line_to_char(row) + line.len_chars();
+        if line.len_bytes() > PARSED
+            || self.text.char_to_utf16_cu(end) < caret
+            || !md::starts_list_item(&line.to_string())
+        {
             return None;
         }
-        let source = line.to_string();
-        if !md::starts_list_item(&source) {
+        // A number other than 1 starts no list within a paragraph.
+        let first = self.text.line_to_char(self.opening(index, row));
+        let start = self.text.char_to_utf16_cu(first);
+        let item = self.text.char_to_utf16_cu(self.text.line_to_char(row));
+        let source = self.text.slice(first..end).to_string();
+        let pos = md::Range::caret((caret - start) as u32);
+        let edit = md::edit(&source, pos, md::Command::Newline);
+        let Formatting {
+            at,
+            text,
+            selection,
+        } = splice(&self.text, start, edit)?;
+        if text.is_empty() {
+            return (at == (item..caret)).then_some((at, text));
+        }
+        let inserted = text.encode_utf16().count();
+        // The host places the caret at the end of a replacement.
+        (text != "\n" && selection.end == at.start + inserted && self.fits(at.len(), inserted))
+            .then_some((at, text))
+    }
+
+    /// Use the shared command rules, including refusals inside code fences.
+    /// Commands such as footnote numbering need the whole source.
+    pub fn toolbar(&self, name: &str, argument: &str) -> Option<Formatting> {
+        self.markdown.as_ref()?;
+        if self.marked.is_some() {
             return None;
         }
-        let end = (caret - start) as u32;
-        let edit = md::edit(&source, md::Range::caret(end), md::Command::Newline);
-        let [(span, text)] = edit.replacements.as_slice() else {
-            return None;
+        let at = md::Range::new(self.selection.start as u32, self.selection.end as u32);
+        let source = self.text.to_string();
+        let edit = match md::BlockMove::command(name).filter(|_| argument.is_empty()) {
+            Some(step) => step.edit(&source, at)?,
+            None => {
+                let (replacements, after) =
+                    md::wire::replacements(&source, &[at], name, argument).ok()?;
+                md::Edit {
+                    replacements,
+                    selection: after[0],
+                }
+            }
         };
-        if span.end == end && span.start == 0 && text.is_empty() {
-            return Some((start..caret, String::new()));
-        }
-        (span.start == end && span.end == end && self.fits(0, text.encode_utf16().count()))
-            .then(|| (caret..caret, text.clone()))
+        let edit = splice(&self.text, 0, edit)?;
+        (!edit.text.contains(['\0', '\r'])
+            && self.fits(edit.at.len(), edit.text.encode_utf16().count()))
+        .then_some(edit)
     }
 
     pub fn markdown(&self) -> Option<Markdown> {
+        let index = self.markdown.as_deref()?.clone();
+        let row = |p| self.text.char_to_line(self.text.utf16_cu_to_char(p));
+        let composing = self
+            .marked
+            .as_ref()
+            .map_or(0..0, |r| row(r.start)..row(r.end) + 1);
         Some(Markdown {
-            index: self.markdown.clone()?,
+            index,
+            composing,
             text: self.text.clone(),
             lines: 0..0,
             styled: md::Styled::default(),
@@ -361,6 +445,7 @@ impl Document {
 /// group of visible lines together, even when layout starts in the middle.
 pub struct Markdown {
     index: Index,
+    composing: Range<usize>,
     text: Rope,
     lines: Range<usize>,
     styled: md::Styled,
@@ -512,8 +597,7 @@ impl Markdown {
         None
     }
 
-    // Parse from a known restart. Fold the two delimiters and the text
-    // between them into one undoable splice, leaving both margins intact.
+    // Parse from a known restart without touching the margins.
     #[cfg(windows)]
     pub(super) fn format(&self, at: Range<usize>, format: Format) -> Option<Formatting> {
         let block = |p| {
@@ -530,30 +614,18 @@ impl Markdown {
             Format::Italic => md::Command::Italic,
             Format::Code => md::Command::Code,
             Format::Strike => md::Command::Strike,
+            Format::Link => md::Command::Link(String::new()),
             Format::Task => md::Command::Task,
             Format::ToggleTask => md::Command::ToggleTask,
             Format::Heading(level) => md::Command::Heading(level),
             Format::Bullet => md::Command::Bullet,
             Format::Ordered => md::Command::Ordered,
             Format::Quote => md::Command::Quote,
+            Format::Indent => md::Command::Indent,
+            Format::Outdent => md::Command::Outdent,
         };
         let local = md::Range::new((at.start - base) as u32, (at.end - base) as u32);
-        let edit = md::edit(&source, local, command);
-        let start = base + edit.replacements.first()?.0.start as usize;
-        let mut end = start;
-        let mut text = String::new();
-        for (span, replacement) in edit.replacements {
-            let from = self.text.utf16_cu_to_char(end);
-            let to = self.text.utf16_cu_to_char(base + span.start as usize);
-            text.extend(self.text.slice(from..to).chars());
-            text.push_str(&replacement);
-            end = base + span.end as usize;
-        }
-        Some(Formatting {
-            at: start..end,
-            text,
-            selection: base + edit.selection.start as usize..base + edit.selection.end as usize,
-        })
+        splice(&self.text, base, md::edit(&source, local, command))
     }
 
     /// Search the same UTF-16 runs that DirectWrite receives. A caret
@@ -622,16 +694,53 @@ impl Markdown {
         around(&self.index.groups, line)
     }
 
+    /// A form supplies the foreground, including in dark mode. Leave every
+    /// word in that ink and dim the syntax against either background.
+    #[cfg(feature = "decorations")]
+    pub fn field_line(&mut self, number: usize) -> Vec<Decoration> {
+        self.styled_line(number, true)
+    }
+
+    #[cfg(feature = "decorations")]
+    pub fn field_runs(&mut self, visible: Range<usize>) -> Box<[Decoration]> {
+        let mut runs = Vec::new();
+        let at = self
+            .text
+            .utf16_cu_to_char(visible.start.min(self.text.len_utf16_cu()));
+        let first = self.text.char_to_line(at);
+        let mut start = self.text.char_to_utf16_cu(self.text.line_to_char(first));
+        for number in first..self.text.len_lines() {
+            if start >= visible.end {
+                break;
+            }
+            for mut run in self.field_line(number) {
+                run.range = run.range.start + start..run.range.end + start;
+                runs.push(run);
+            }
+            start += self.text.line(number).len_utf16_cu();
+        }
+        runs.into_boxed_slice()
+    }
+
     pub fn line(&mut self, number: usize) -> Vec<Decoration> {
+        self.styled_line(number, false)
+    }
+
+    fn styled_line(&mut self, number: usize, form: bool) -> Vec<Decoration> {
         let line = crate::content(self.text.line(number));
-        if line.len_chars() == 0 {
+        if line.len_chars() == 0 || self.composing.contains(&number) {
             return Vec::new();
         }
         let kind = self.index.blocks.char(number);
         if kind == BODY {
             return vec![Decoration {
                 range: 0..line.len_utf16_cu(),
-                rgba: CODE,
+                rgba: if form { 0 } else { CODE },
+                #[cfg(feature = "decorations")]
+                source: form.then_some(crate::SourceStyle {
+                    monospace: true,
+                    ..Default::default()
+                }),
                 ..Decoration::default()
             }];
         }
@@ -649,13 +758,21 @@ impl Markdown {
         let mut runs = Vec::new();
         let blocks = &self.styled.paragraphs;
         let first = blocks.partition_point(|p| p.range.end as usize <= start);
-        if let Some(heading) = blocks.get(first).filter(|p| {
-            matches!(p.kind, md::ParagraphKind::Heading(_)) && (p.content as usize) < end
-        }) {
+        if let Some(md::Paragraph {
+            kind: md::ParagraphKind::Heading(_level),
+            content,
+            ..
+        }) = blocks.get(first).filter(|p| (p.content as usize) < end)
+        {
             runs.push(Decoration {
-                range: (heading.content as usize - start)..end - start,
-                rgba: 0x203b60ff,
+                range: (*content as usize - start)..end - start,
+                rgba: if form { 0 } else { 0x203b60ff },
                 bold: true,
+                #[cfg(feature = "decorations")]
+                source: form.then_some(crate::SourceStyle {
+                    heading: *_level,
+                    ..Default::default()
+                }),
                 ..Decoration::default()
             });
         }
@@ -668,7 +785,14 @@ impl Markdown {
                 break;
             }
             let rgba = match span.style {
-                s if s & md::MARKER != 0 => 0x596679ff,
+                s if s & md::MARKER != 0 => {
+                    if form {
+                        0x777777ff
+                    } else {
+                        0x596679ff
+                    }
+                }
+                _ if form => 0,
                 s if s & md::CODE != 0 => CODE,
                 s if s & (md::LINK | md::IMAGE) != 0 => 0x1558b2ff,
                 _ => 0x713d97ff,
@@ -679,6 +803,13 @@ impl Markdown {
                 italic: span.style & md::ITALIC != 0,
                 strike: span.style & md::STRIKE != 0,
                 bold: span.style & md::BOLD != 0,
+                #[cfg(feature = "decorations")]
+                source: form.then_some(crate::SourceStyle {
+                    monospace: span.style & md::CODE != 0,
+                    underline: span.style & (md::LINK | md::IMAGE) != 0
+                        && span.style & md::MARKER == 0,
+                    ..Default::default()
+                }),
             });
         }
         runs

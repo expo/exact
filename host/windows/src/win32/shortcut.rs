@@ -31,7 +31,7 @@ pub(super) fn receive<C: crate::Sources>(
         }
     }
     Ok(match input {
-        Some(Input::Context(point)) => Some(point),
+        Some(Input::Context(point, ..)) => Some(point),
         _ => None,
     })
 }
@@ -51,7 +51,7 @@ pub(super) fn queue<C: crate::Sources>(
     } else {
         let Some(c) = host
             .presented()
-            .and_then(|p| p.controls.iter().find(|c| c.node == menu.opener()))
+            .and_then(|p| p.controls.iter().find(|c| c.node == menu.anchor))
         else {
             return Ok(());
         };

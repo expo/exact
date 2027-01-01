@@ -307,11 +307,11 @@ pub struct Document<'a> {
     pub actions: Vec<ScriptAction>,
     pub grid_resize: Option<mutations::GridResize>,
     pub harness_tests: usize,
+    deferred_check: bool,
     pub calls: usize,
     pub ahem: AhemLoad,
     pub inline_call: bool,
-    /// The script creates this contiguous subtree or list of siblings in preorder.
-    pub constructed: std::ops::Range<usize>,
+    pub constructed: mutations::construct::Construction,
     html: Cow<'a, Html>,
 }
 
@@ -355,13 +355,25 @@ pub fn hyphenated_name(name: &str) -> bool {
             .all(|word| !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase()))
 }
 
+/// Scraper caches the class list on the element. Rebuild it before
+/// editing the attributes so the next selector sees the new classes.
+pub fn element_for_class_edit(node: &mut scraper::Node) -> Option<&mut scraper::node::Element> {
+    let scraper::Node::Element(element) = node else {
+        return None;
+    };
+    let mut updated = scraper::node::Element::new(element.name.clone(), vec![]);
+    updated.attrs = std::mem::take(&mut element.attrs);
+    *element = updated;
+    Some(element)
+}
+
 pub fn default_display(name: &str) -> Option<Display> {
     Some(match name {
         "head" | "style" | "script" | "title" | "meta" | "link" => Display::None,
         "table" => Display::Table,
         "tbody" | "tr" => Display::TableRow,
         "td" => Display::TableCell,
-        "caption" => Display::Block,
+        "caption" | "option" | "ul" | "li" => Display::Block,
         _ if form_control(name) => Display::InlineBlock,
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
@@ -458,6 +470,14 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
     if ns != "http://www.w3.org/1999/xhtml" || default_display(name).is_none() {
         return Err(format!("element {name}"));
     }
+    if name == "li"
+        && !element
+            .parent()
+            .and_then(ElementRef::wrap)
+            .is_some_and(|p| p.value().name() == "ul")
+    {
+        return Err("element li".into());
+    }
     if name == "label" && element.child_elements().next().is_some() {
         return Err("label content".into());
     }
@@ -487,7 +507,7 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
             | ("img", "src" | "width" | "height" | "alt")
             | ("canvas" | "div", "width" | "height")
             | ("a", "href")
-            | ("body", "onload")
+            | ("body" | "img", "onload")
             | ("script", "src" | "type")
             | ("style", "media" | "type")
             | ("link", "rel" | "href" | "media" | "type")
@@ -538,6 +558,34 @@ pub fn encoding(source: &str, html: &Html) -> Result<(), String> {
         {
             return Err("document encoding".into());
         }
+    }
+    Ok(())
+}
+
+fn anchor_helper(bytes: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+        == "a66160d10ad34bcb25bf6dbe16df7992a0070e7282da21187709cda6eeeccada"
+}
+
+// The verified helper calls window.checkLayout synchronously unless a
+// CHECK_LAYOUT_DELAY global requests extra animation frames. An element ID
+// can create that global even without another script.
+fn validate_anchor_scripts(html: &Html) -> Result<(), String> {
+    let mut scripts = 0;
+    for element in html.tree.nodes().filter_map(ElementRef::wrap) {
+        if matches!(
+            element.attr("id"),
+            Some("CHECK_LAYOUT_DELAY" | "checkLayoutForAnchorPos" | "checkLayout")
+        ) {
+            return Err("anchor helper".into());
+        }
+        if element.value().name() == "script" {
+            scripts += 1;
+        }
+    }
+    if scripts != HARNESS.len() + 1 {
+        return Err("anchor helper".into());
     }
     Ok(())
 }
@@ -620,6 +668,37 @@ fn redundant_tag(html: &Html, source: &str) -> bool {
             && parsed.quirks_mode == html.quirks_mode
             && parsed.tree == html.tree
     })
+}
+
+// HTML §13.2.6.4.7 copies missing attributes onto the implied body.
+// Moving its start tag must preserve the entire tree, including whitespace.
+fn implied_body_load(html: &Html, source: &str) -> bool {
+    static PARAGRAPH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)<p[\t\n\x0c\r >]").unwrap());
+    // A quoted handler can hold the character that ends a tag.
+    static BODY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?ix) <body [\t\n\x0c\r\x20]+ onload [\t\n\x0c\r\x20]* = [\t\n\x0c\r\x20]*
+            (?: "[^"]*" | '[^']*' | [^\t\n\x0c\r\x20"'<=>`]+ ) [\t\n\x0c\r\x20]* >"#,
+        )
+        .unwrap()
+    });
+    let (Some(first), Some(tag)) = (PARAGRAPH.find(source), BODY.find(source)) else {
+        return false;
+    };
+    if tag.start() < first.start() {
+        return false;
+    }
+    let explicit = Html::parse_document(&format!(
+        "{}{}{}{}",
+        &source[..first.start()],
+        tag.as_str(),
+        &source[first.start()..tag.start()],
+        &source[tag.end()..]
+    ));
+    explicit.errors.is_empty()
+        && explicit.quirks_mode == html.quirks_mode
+        && preorder(&explicit).eq(preorder(html))
 }
 
 fn implied_row_starts(html: &Html, source: &str) -> bool {
@@ -705,22 +784,28 @@ impl<'a> Document<'a> {
         })
     }
 
+    pub fn loading_image(&self) -> Option<usize> {
+        // A style edit would rebuild the box from markup that still lacks src.
+        match self.actions.as_slice() {
+            [ScriptAction::LoadImage { index, .. }, ScriptAction::Check { .. }] => Some(*index),
+            _ => None,
+        }
+    }
+
+    pub fn harness_log(&self) -> Option<usize> {
+        self.elements
+            .iter()
+            .position(|node| node.attrs.get("id").is_some_and(|id| id == "log"))
+    }
+
     /// Before checking the first node the harness replaces an existing log's
     /// contents or appends a log that can change sibling selectors.
     pub fn stable_when_logging(&self) -> bool {
-        !self.rules.iter().any(Rule::reads_later_siblings)
-            && !self
-                .elements
-                .iter()
-                .any(|node| node.attrs.get("id").is_some_and(|id| id == "log"))
+        !self.rules.iter().any(Rule::reads_later_siblings) && self.harness_log().is_none()
     }
 
-    pub fn parse(html: &'a Html, source: &str, path: &str, files: &Files) -> Result<Self, String> {
-        let quirks = html.quirks_mode != Html::new_document().quirks_mode;
-        if quirks && !only_doctype_error(html, source) {
-            return Err("quirks mode".into());
-        }
-        let mut result = Self {
+    fn new(html: &'a Html, quirks: bool) -> Self {
+        Self {
             quirks,
             rules: vec![],
             elements: vec![],
@@ -728,12 +813,31 @@ impl<'a> Document<'a> {
             actions: vec![],
             grid_resize: None,
             harness_tests: 0,
+            deferred_check: false,
             calls: 0,
             ahem: AhemLoad::Unavailable,
             inline_call: false,
-            constructed: 0..0,
+            constructed: Default::default(),
             html: Cow::Borrowed(html),
-        };
+        }
+    }
+
+    /// A template sample uses the original rules and call count. The
+    /// checker visits only the copies, so the sample has no checked nodes.
+    pub fn measurement_tree<'b>(&self, tree: &'b Html) -> Document<'b> {
+        let mut sample = Document::new(tree, self.quirks);
+        sample.rules.clone_from(&self.rules);
+        sample.calls = self.calls;
+        sample.push(tree.root_element(), None);
+        sample
+    }
+
+    pub fn parse(html: &'a Html, source: &str, path: &str, files: &Files) -> Result<Self, String> {
+        let quirks = html.quirks_mode != Html::new_document().quirks_mode;
+        if quirks && !only_doctype_error(html, source) {
+            return Err("quirks mode".into());
+        }
+        let mut result = Self::new(html, quirks);
         let mut stack = vec![(html.root_element(), 1)];
         while let Some((element, depth)) = stack.pop() {
             if depth > 128 {
@@ -764,6 +868,8 @@ impl<'a> Document<'a> {
         let mut scripts = 0;
         let mut setup = false;
         let mut style_change_loaded = false;
+        let mut anchor_loaded = false;
+        let mut anchor_call = false;
         let mut onload_fn = None;
         let mut raw_inline_scripts: Vec<(usize, bool, String)> = Vec::new();
         let mut font_sheet = false;
@@ -777,9 +883,32 @@ impl<'a> Document<'a> {
             tag(element, &mut markers)?;
             if let Some(value) = element.attr("onload") {
                 script_characters(value)?;
+                if anchor_loaded {
+                    if name != "body" || anchor_call {
+                        return Err("anchor helper".into());
+                    }
+                    let args = value
+                        .trim_matches(js_space)
+                        .strip_prefix("checkLayoutForAnchorPos")
+                        .ok_or("anchor helper")?;
+                    let selectors = final_check(&format!("checkLayout{args}"))?;
+                    load_calls.push((
+                        When::Load,
+                        vec![Call {
+                            selectors,
+                            done: true,
+                        }],
+                    ));
+                    anchor_call = true;
+                    continue;
+                }
                 match parse_script(value) {
                     Ok((when, found, is_setup)) => {
-                        if found.is_empty() || is_setup || when.installs_load_handler() {
+                        if name == "img"
+                            || found.is_empty()
+                            || is_setup
+                            || when.installs_load_handler()
+                        {
                             return Err("script event handler".into());
                         }
                         let handler = if when.waits_for_fonts() {
@@ -794,7 +923,12 @@ impl<'a> Document<'a> {
                             if onload_fn.is_some() {
                                 return Err("script event handler".into());
                             }
-                            onload_fn = Some(fn_call);
+                            let image = if name == "img" {
+                                Some(element.attr("id").ok_or("script event handler")?)
+                            } else {
+                                None
+                            };
+                            onload_fn = Some((fn_call, image));
                         } else {
                             return Err(e);
                         }
@@ -807,6 +941,15 @@ impl<'a> Document<'a> {
                 }
                 "script" if element.attr("src").is_some() => {
                     let src = element.attr("src").unwrap();
+                    if scripts == HARNESS.len()
+                        && !anchor_loaded
+                        && classic_script(element)
+                        && related(files, path, src).is_some_and(anchor_helper)
+                    {
+                        validate_anchor_scripts(html)?;
+                        anchor_loaded = true;
+                        continue;
+                    }
                     if src.ends_with(mutations::STYLE_CHANGE_HELPER_SUFFIX)
                         && classic_script(element)
                         && related(files, path, src).is_some()
@@ -858,6 +1001,7 @@ impl<'a> Document<'a> {
                                 {
                                     return Err("script before document is ready".into());
                                 }
+                                result.deferred_check |= when == When::Deferred;
                                 inline_time = Some(when);
                             }
                             calls.extend(found);
@@ -878,10 +1022,14 @@ impl<'a> Document<'a> {
                 _ => (),
             }
         }
+        if anchor_loaded && (!anchor_call || onload_fn.is_some() || load_calls.len() != 1) {
+            return Err("anchor helper".into());
+        }
         match html.errors.len() {
             0 => (),
             1 if quirks => (),
             1 if redundant_tag(html, source) => (),
+            1 if implied_body_load(html, source) => (),
             n if n == HARNESS.len() && harness_after_head(html, source) => (),
             _ if implied_row_starts(html, source) => (),
             _ => return Err("HTML parse error".into()),
@@ -901,15 +1049,20 @@ impl<'a> Document<'a> {
             }
             _ => None,
         };
-        if let Some((tree, selectors, range)) = constructed {
+        if let Some((tree, selectors, construction)) = constructed {
             result.push(tree.root_element(), None);
             result.html = Cow::Owned(tree);
-            result.constructed = range;
-            inline_time = Some(When::Here);
-            calls.push(Call {
+            let call = Call {
                 selectors,
                 done: true,
-            });
+            };
+            if construction.measurements.is_some() {
+                load_calls.push((When::Load, vec![call]));
+            } else {
+                inline_time = Some(When::Here);
+                calls.push(call);
+            }
+            result.constructed = construction;
         } else if !raw_inline_scripts.is_empty() {
             if quirks || !calls.is_empty() || raw_inline_scripts.len() != 1 {
                 return Err("script".into());
@@ -933,8 +1086,14 @@ impl<'a> Document<'a> {
                 {
                     return Err("script".into());
                 }
-                result.inline_call = true;
-                let parsed = mutations::flex::before_load(&source, &result)
+                let image = if !font_sheet {
+                    mutations::image::before_load(&source, &result)
+                } else {
+                    None
+                };
+                result.inline_call = image.is_none();
+                let parsed = image
+                    .or_else(|| mutations::flex::before_load(&source, &result))
                     .or_else(|| match found.as_slice() {
                         [Call {
                             selectors,
@@ -944,7 +1103,19 @@ impl<'a> Document<'a> {
                     })
                     .ok_or("script")?;
                 (When::Load, parsed)
-            } else if let Some(handler) = onload_fn {
+            } else if let Some((handler, Some(id))) = onload_fn {
+                if !in_body
+                    || last_layout_input != Some(script_index)
+                    || setup
+                    || style_change_loaded
+                    || font_sheet
+                {
+                    return Err("script".into());
+                }
+                let parsed =
+                    mutations::image::on_load(&source, &result, id, &handler).ok_or("script")?;
+                (When::Load, parsed)
+            } else if let Some((handler, None)) = onload_fn {
                 let parsed =
                     mutations::parse_script(body, Some(&handler), style_change_loaded, &result)?;
                 let when = if handler.waits_fonts {
@@ -998,30 +1169,19 @@ impl<'a> Document<'a> {
             if markers.iter().any(|name| !parsed.guards.contains(name)) {
                 return Err("script".into());
             }
-            let check_count = parsed
-                .actions
-                .iter()
-                .filter(|a| {
-                    matches!(
-                        a,
-                        ScriptAction::Check { .. } | ScriptAction::CheckTargets { .. }
-                    )
-                })
-                .count();
+            let mut check_count = 0;
+            let mut last_check_done = false;
+            for action in &parsed.actions {
+                last_check_done = match action {
+                    ScriptAction::Check { done, .. } => *done,
+                    ScriptAction::CheckTargets { .. } => false,
+                    _ => continue,
+                };
+                check_count += 1;
+            }
             if check_count == 0 {
                 return Err("script".into());
             }
-            // Verify harness completion matches testharness rules (either last checkLayout has done=true or explicit done()).
-            let last_check_done = parsed
-                .actions
-                .iter()
-                .rev()
-                .find_map(|a| match a {
-                    ScriptAction::Check { done, .. } => Some(*done),
-                    ScriptAction::CheckTargets { .. } => Some(false),
-                    _ => None,
-                })
-                .unwrap_or(false);
             if !last_check_done && !parsed.has_done_call {
                 return Err("checkLayout sequence".into());
             }
@@ -1030,6 +1190,11 @@ impl<'a> Document<'a> {
             }
             if scripts != HARNESS.len() {
                 return Err("script harness order".into());
+            }
+            for action in &parsed.actions {
+                if let ScriptAction::Check { selectors, .. } = action {
+                    selectors.check_replay()?;
+                }
             }
             result.calls = check_count;
             result.actions = parsed.actions;
@@ -1090,6 +1255,7 @@ impl<'a> Document<'a> {
         result.calls = calls.len();
         let mut visits = 0usize;
         for call in calls {
+            call.selectors.check_replay()?;
             for (index, _) in elements
                 .iter()
                 .enumerate()
@@ -1121,6 +1287,12 @@ impl<'a> Document<'a> {
     // style rules only to elements present before the first call.
     pub fn single_static_check(&self) -> bool {
         self.calls == 1 && self.actions.is_empty()
+    }
+
+    /// Whether all checks run synchronously during parsing. An inline
+    /// script can still defer a check until the font set is ready.
+    pub fn checks_during_parse(&self) -> bool {
+        self.inline_call && !self.deferred_check && self.actions.is_empty()
     }
 
     fn font_at_load(&self) -> Result<AhemLoad, String> {
@@ -1214,12 +1386,7 @@ impl<'a> Document<'a> {
         let mut html = self.html.as_ref().clone();
         let id = original.clone().nth(index)?.id();
         let mut node = html.tree.get_mut(id)?;
-        let scraper::Node::Element(element) = node.value() else {
-            return None;
-        };
-        // Scraper memoizes the list of classes on the element.
-        let mut updated = scraper::node::Element::new(element.name.clone(), vec![]);
-        updated.attrs = std::mem::take(&mut element.attrs);
+        let updated = element_for_class_edit(node.value())?;
         // Both edits select a classed element, even when the body has no
         // attributes yet. Reuse the parser's qualified name for its class.
         let target = original.clone().nth(*targets.first()?)?;
@@ -1234,7 +1401,6 @@ impl<'a> Document<'a> {
             let (_, names) = updated.attrs.iter_mut().find(|(key, _)| key == class)?;
             *names = classes.into();
         }
-        *element = updated;
         let changed = html
             .root_element()
             .descendants()

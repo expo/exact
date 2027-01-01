@@ -24,6 +24,9 @@ fn seeded_stamp_uses_uikit_admission_for_diary_styles() {
             r#"rotate="45deg""#,
             r#"rotate=(turned ? "y 45deg" : "none")"#,
         );
+    let tilt = source
+        .replace("  view:", "  state distance = 1\n  view:")
+        .replace(r#"rotate="45deg""#, "rotate=(distance * 5)");
     let path = app.path().join("app.contract");
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
@@ -37,14 +40,16 @@ fn seeded_stamp_uses_uikit_admission_for_diary_styles() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
-        for valid in [source, &choice, &outlined] {
+        for valid in [source, &choice, &outlined, &tilt] {
             fs::write(&path, valid).unwrap();
             let result = classify(&req).unwrap();
             assert!(result.stampable, "{sdk:?}: {:?}", result.native_reasons);
         }
 
         for (refused, style) in [
+            (tilt.replace("(distance * 5)", "`${distance}deg`"), "rotate"),
             (
                 outlined.replace("column outline", "column tabindex=0 outline"),
                 "outline_style",
@@ -114,4 +119,53 @@ fn seeded_svg_root_refuses_an_axis_from_another_rotation() {
         uikit_style_refusals(&decoded),
         [(0, "rotate"), (0, "rotate_axis")]
     );
+}
+
+#[test]
+fn uikit_keeps_immediate_visibility_beside_a_slide() {
+    for list in ["visibility 0s", "translate 600ms, visibility 0s"] {
+        let plan = contract::compile(&format!(
+            "component Drawer:\n  view:\n    column transition=\"{list}\"\n"
+        ))
+        .unwrap();
+        assert!(
+            exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty(),
+            "{list}"
+        );
+    }
+}
+
+#[test]
+fn uikit_requires_a_panel_for_delayed_visibility() {
+    use exact_apple_stamp::classify::uikit_style_refusals;
+    for (attributes, refused) in [
+        ("", true),
+        (
+            " visibility=word:\n      button \"Change\" press=change",
+            true,
+        ),
+        (
+            " visibility=\"visible\":\n      input bind=word aria-label=\"Word\"",
+            true,
+        ),
+        (" visibility=(open ? \"visible\" : \"hidden\")", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component Drawer:
+  state word = "visible"
+  state open = true
+  action change:
+    open = !open
+    word = word + " "
+  view:
+    column transition="visibility 0s 600ms"{attributes}
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            uikit_style_refusals(&plan).contains(&(0, "transition")),
+            refused,
+            "{attributes}"
+        );
+    }
 }

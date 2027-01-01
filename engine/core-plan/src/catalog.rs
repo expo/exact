@@ -35,7 +35,8 @@ impl AdmissionHost {
     pub fn is_text_export(self, plan: &Plan, name: &str, arity: u64) -> bool {
         let selected = match self {
             Self::AppKit => crate::MAC_TEXT_EXPORT || cfg!(exact_mac_export_check),
-            _ => cfg!(feature = "text-export"),
+            Self::Portable => cfg!(feature = "text-export"),
+            _ => false,
         };
         selected && crate::code::text_export(name, arity) && plan.module_named(name).is_none()
     }
@@ -50,6 +51,20 @@ impl AdmissionHost {
             self,
             Self::UIKit | Self::AppKit | Self::AndroidCanvas | Self::Gtk
         )
+    }
+
+    /// Whether this host shows a press on the element itself and on the children it names.
+    pub fn plays_press(self) -> bool {
+        matches!(
+            self.presenter(),
+            Self::UIKit | Self::AndroidCanvas | Self::Gtk
+        )
+    }
+
+    /// Whether this host keeps a `position="fixed"` box in place while content scrolls.
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn pins_fixed(self) -> bool {
+        self.presenter() == Self::Gtk
     }
 
     // UIKit shares web metrics. A portable host can request iOS layout in a test.

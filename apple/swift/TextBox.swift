@@ -1,12 +1,17 @@
+import CoreText
 import UIKit
 
 // Keep the same first baseline as the native paragraph. Only the first and last
 // lines lose leading, even when the paragraph wraps or ends in an ellipsis.
 private struct TextBoxCuts {
   let top, bottom: CGFloat
+  let line, pitch: CGFloat?
 
   init(_ trim: UInt32, _ edge: UInt32, _ font: UIFont, _ height: CGFloat?) {
-    let baseline = typographyBaseline(font, height)
+    let leading = fontLine(height, font)
+    line = leading?.height ?? fixedLine(height) ?? normalLineHeight(font)
+    pitch = leading?.pitch ?? line.map { $0 + lineRoom(height) }
+    let baseline = leading?.first ?? typographyBaseline(font, line)
     let over: CGFloat
     switch SceneKernelTextBoxEdge(rawValue: edge) {
     case .cap, .capalphabetic: over = font.capHeight
@@ -20,8 +25,14 @@ private struct TextBoxCuts {
     }
     let t = SceneKernelTextBoxTrim(rawValue: trim)
     top = t == .trimstart || t == .trimboth ? baseline - over : 0
-    bottom = t == .trimend || t == .trimboth ? (height ?? font.lineHeight) - baseline - under : 0
+    bottom = t == .trimend || t == .trimboth ? (line ?? font.lineHeight) - baseline - under : 0
   }
+}
+
+func trimWorkerMetrics(
+  _ p: ExactSceneMeasureParagraph, _ metrics: ExactSceneMetrics, _ font: @autoclosure () -> CTFont
+) -> ExactSceneMetrics {
+  trimMetrics(p, metrics, font() as UIFont)
 }
 
 func trimMetrics(
@@ -38,7 +49,7 @@ func trimMetrics(
 
 // Leave hit testing, accessibility and backgrounds in the layout box. Only
 // the backing store for the glyphs needs room for ink outside that box.
-private final class TextBoxLabel: TypographyLabel {
+class TextBoxLabel: TypographyLabel {
   var layoutBox: CGRect?
   override var accessibilityFrame: CGRect {
     get {
@@ -54,6 +65,7 @@ private final class TextBoxLabel: TypographyLabel {
 
 @MainActor func textBoxType(_ host: SessionView, _ id: UInt32, _ type: UIView.Type) -> UIView.Type {
   guard type == TypographyLabel.self || type == PlainTypographyLabel.self else { return type }
+  if let numeric = numericType(host, id) { return numeric }
   return (host.textStyle(id)?.trim ?? 0) != 0 || host.views[id] is TextBoxLabel
     ? TextBoxLabel.self : type
 }
@@ -75,17 +87,15 @@ private final class TextBoxLabel: TypographyLabel {
   let height = row.line_height_set == 0 ? nil : CGFloat(row.line_height)
   let cuts = TextBoxCuts(row.trim, row.edge, label.font, height)
   label.layoutBox = CGRect(x: 0, y: cuts.top, width: box.width, height: box.height)
-  #if NATIVE_HINTS
-    let insets: ExactSceneFieldInsets? = host.snapshot?.row(id, .fieldinsets)
-    let padding = insets.map { CGFloat($0.top) + CGFloat($0.bottom) } ?? 0
-  #else
-    let padding: CGFloat = 0
-  #endif
+  let insets = host.textInsets(id)
+  let padding = insets.top + insets.bottom
   // The scene rounds heights to 1/64 point. Recover a complete line when
   // that rounding alone would make UILabel drop the last one.
   let restored = max(0, box.height - padding + cuts.top + cuts.bottom)
-  let unit = height ?? (1 / max(1, label.traitCollection.displayScale))
-  let complete = unit > 0 ? (restored / unit).rounded() * unit : restored
+  // Without a line height of its own, the label's lines end on a pixel.
+  let unit = cuts.pitch ?? (1 / max(1, label.traitCollection.displayScale))
+  let last = unit - (cuts.line ?? unit)
+  let complete = unit > 0 ? ((restored + last) / unit).rounded() * unit - last : restored
   let drawn = abs(complete - restored) <= 1.0 / 64 ? complete : restored
   return CGRect(x: box.minX, y: box.minY - cuts.top, width: box.width, height: drawn + padding)
 }
@@ -113,3 +123,5 @@ private final class TextBoxLabel: TypographyLabel {
     if trimmed(id) { ids.append(id) }
   }
 }
+
+private func numericType(_: some UIView, _: UInt32) -> UIView.Type? { nil }

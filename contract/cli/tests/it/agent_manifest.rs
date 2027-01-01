@@ -73,6 +73,44 @@ fn compile_with_faces(source: &str, faces: serde_json::Value) -> exact_plan::Pla
 }
 
 #[test]
+fn calling_an_action_preserves_the_tool_signature_and_parameter_settings() {
+    let app = crate::diagnostics::App::new();
+    let mut settings = json!({
+        "app": {"id": "com.example.notes", "name": "Notes"},
+        "intents": {"tools": {"addNote": {"title": "Add Note", "parameters": {
+            "title": {"title": "Note title", "prompt": "What title?"}
+        }}}}
+    });
+    app.write("app.json", &settings.to_string());
+    let compile = |source: &str| {
+        let main = app.write("app.contract", source);
+        let plan = contract::compile_path(&main).unwrap();
+        agent_manifest(&plan).unwrap()
+    };
+    let direct = compile(APP_SOURCE);
+    let source = APP_SOURCE.replace(
+        "    count = count + 1",
+        "    increment()\n  action increment:\n    count = count + 1",
+    );
+    let composed = compile(&source);
+    let tool = composed.tools.iter().find(|t| t.name == "addNote").unwrap();
+    assert_eq!(tool.input_schema["required"], json!(["title"]));
+    let title = &tool.input_schema["properties"]["title"];
+    assert_eq!(title["title"], "Note title");
+    assert_eq!(title["prompt"], "What title?");
+    assert_eq!(direct, composed);
+
+    settings["intents"]["tools"]["addNote"]["parameters"]["title"]["type"] = json!("integer");
+    app.write("app.json", &settings.to_string());
+    let error = contract::compile_path(&app.write("app.contract", &source)).unwrap_err();
+    assert_eq!(error.id, "intents-face-type");
+    assert!(
+        error.message.contains("parameter `title` (string)"),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn seeded_agent_manifest_excludes_undeclared_actions_and_pins_digest() {
     let faces = json!({
         "listCount": { "title": "Count Notes", "doors": ["apple", "android", "web"] },
@@ -160,7 +198,7 @@ fn seeded_platform_projections_enforce_doors_and_destroys_policy() {
             "doors": ["apple", "android", "web"],
             "parameters": { "id": { "entity": "Note" } }
         },
-        // Even if a face lists android/web on a destroys tool, projections fail closed.
+        // Without `confirm`, the projections drop a destroys tool even if its face lists the door.
         "purgeNote": { "title": "Purge Note", "doors": ["apple", "android", "web"] }
     });
     let plan = compile_with_faces(APP_SOURCE, faces);
@@ -213,6 +251,68 @@ fn seeded_platform_projections_enforce_doors_and_destroys_policy() {
         "internal-only shape must not leak into public web manifest"
     );
     assert_ne!(public.manifest_digest, manifest.manifest_digest);
+}
+
+#[test]
+fn a_destroys_tool_reaches_the_web_only_with_a_question() {
+    let web = |confirm: serde_json::Value| {
+        let mut face = json!({ "title": "Purge Note", "doors": ["android", "web"] });
+        face["confirm"] = confirm;
+        let plan = compile_with_faces(APP_SOURCE, json!({ "purgeNote": face }));
+        let manifest = agent_manifest(&plan).expect("manifest");
+        assert!(project_android_appfunctions(&manifest).is_empty());
+        assert_eq!(
+            public_web_manifest(&manifest).tools.len(),
+            project_webmcp(&manifest).len()
+        );
+        project_webmcp(&manifest)
+    };
+    let confirm = json!({ "message": "Delete the note?" });
+    let offered = web(confirm.clone());
+    assert_eq!(offered[0]["tool"]["annotations"]["destructiveHint"], true);
+    assert_eq!(offered[0]["confirm"], confirm);
+    assert!(offered[0]["tool"].get("confirm").is_none());
+    for silent in [json!(null), json!({}), json!({ "message": " " })] {
+        assert!(web(silent).is_empty());
+    }
+}
+
+#[test]
+fn a_face_that_cannot_ask_is_refused_with_the_remedy() {
+    let app = crate::diagnostics::App::new();
+    let main = app.write("app.contract", APP_SOURCE);
+    let compile = |tool: &str, face: &str| {
+        app.write("app.json", &format!(r#"{{"app":{{"id":"com.example.notes","name":"Notes"}},"intents":{{"tools":{{"{tool}":{{"title":"T",{face}}}}}}}}}"#));
+        contract::compile_path(&main).map_err(|e| (e.id, e.message))
+    };
+    let ask = r#""confirm":{"message":"Delete the note?"}"#;
+    assert!(compile("purgeNote", &format!(r#""doors":["apple","web"],{ask}"#)).is_ok());
+    for (tool, face, id, remedy) in [
+        (
+            "purgeNote",
+            r#""doors":["web"]"#.to_owned(),
+            "intents-destroys-door",
+            "\"confirm\"",
+        ),
+        (
+            "purgeNote",
+            format!(r#""doors":["web","android"],{ask}"#),
+            "intents-destroys-door",
+            "android",
+        ),
+        ("purgeNote", ask.to_owned(), "intents-confirm", "name web"),
+        ("renameNote", ask.to_owned(), "intents-confirm", "remove it"),
+        (
+            "purgeNote",
+            r#""doors":["web"],"confirm":{"message":" "}"#.to_owned(),
+            "intents-confirm",
+            "blank",
+        ),
+    ] {
+        let (found, message) = compile(tool, &face).unwrap_err();
+        assert_eq!(found, id, "{face}");
+        assert!(message.contains(remedy), "{message}");
+    }
 }
 
 #[test]
@@ -277,4 +377,28 @@ fn seeded_mcp_progressive_tools_includes_bounded_query() {
         mcp["resources"],
         json!(["exact://manifest", "exact://routes", "exact://context"])
     );
+}
+
+#[test]
+fn field_defaults_allow_omission_in_tool_inputs_only() {
+    let source = r#"type Row = { id: string, pin: bool = true, seen: bool? = false }
+component App:
+  state row = Row(id="first")
+  tool save writes "Save a row." = save
+    returns row
+  action save(next: Row):
+    row = next
+  view:
+    text row.id
+"#;
+    let plan = compile_with_faces(source, json!({}));
+    let manifest = agent_manifest(&plan).unwrap();
+    let row = manifest.shapes.iter().find(|s| s.name == "Row").unwrap();
+    assert_eq!(row.schema["required"], json!(["id"]));
+    let tool = &manifest.tools[0];
+    let input = &tool.input_schema["properties"]["next"];
+    assert_eq!(input["required"], json!(["id"]));
+    assert_eq!(input["properties"]["seen"]["anyOf"][1]["type"], "null");
+    let output = &tool.output_schema["properties"]["value"]["anyOf"][0];
+    assert_eq!(output["required"], json!(["id", "pin", "seen"]));
 }

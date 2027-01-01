@@ -36,7 +36,13 @@ fn seeded_a_layout_pan_only_covers_its_own_pan_handlers() {
 
 #[test]
 fn a_pan_without_styles_selects_input_and_the_uikit_scroll_policy() {
-    let plan = contract::compile("component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    view pan=shift\n").unwrap();
+    let app = crate::root().join("apple/development");
+    let (plan, map) = contract::compile_path_source_mapped(
+        &app.join("app.contract"),
+        "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    view pan=shift\n",
+    )
+    .unwrap();
+    crate::build::resident::admit(&plan, &map, &app, &app, None, false).unwrap();
     assert!(crate::selection::uses_box_transforms(&plan));
     assert!(super::super::plan_uses_gesture_commits(&plan));
     assert!(!exact_apple_stamp::gesture::needs_gesture_bridge(&plan));
@@ -51,14 +57,38 @@ fn a_pan_without_styles_selects_input_and_the_uikit_scroll_policy() {
     let mut wired = String::new();
     SwiftHooks {
         transform: true,
-        layout_pan: layout_pan(&plan, false),
+        layout_pan: layout_pan(&plan),
         ..Default::default()
     }
     .emit(&mut wired);
     assert!(wired.contains("host.nativeInput(target, .pancancel"));
     assert!(wired.contains("target.target.generation == generation"));
     assert!(!wired.contains("ExactGestureBridge"));
-
+    for native_views in [false, true] {
+        for pan in [None, layout_pan(&plan)] {
+            let mut sources = Vec::new();
+            SwiftHooks {
+                transform: true,
+                native_views,
+                layout_pan: pan,
+                ..Default::default()
+            }
+            .attach_optional_bridges(
+                &app,
+                true,
+                &plan,
+                false,
+                &mut String::new(),
+                &mut sources,
+            );
+            assert_eq!(
+                sources
+                    .iter()
+                    .any(|path| path.ends_with("TouchOwner.swift")),
+                native_views && pan.is_some()
+            );
+        }
+    }
     let mut passive = String::new();
     SwiftHooks {
         transform: true,
@@ -92,14 +122,69 @@ fn a_pan_cannot_share_a_moving_box_or_select_a_canvas() {
 }
 
 #[test]
+fn apple_hosts_send_the_same_pan_directions_as_android() {
+    use exact_core_plan::{presentation::resolve_for, AdmissionHost};
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for action in exact_schema::TouchAction::ALL {
+        let name = action.name();
+        if name.starts_with("pan-") && !name.contains("pinch-zoom") {
+            source += &format!("      view touch-action=\"{name}\"\n");
+        }
+    }
+    let plan = contract::compile(&source).unwrap();
+    let bits = |host| {
+        resolve_for(&plan, None, host)
+            .iter()
+            .map(|(id, row)| (*id, row.touch))
+            .collect::<Vec<_>>()
+    };
+    let android = bits(AdmissionHost::AndroidCanvas);
+    assert_eq!(android.len(), 14);
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        assert_eq!(bits(host), android);
+    }
+}
+
+#[test]
+fn only_directional_restrictions_need_a_scroll_walk_without_a_handler() {
+    for (value, walk) in [("pan-x", false), ("pan-left pan-y", true), ("pan-up", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    view touch-action=\"{value}\"\n"
+        ))
+        .unwrap();
+        let hooks = SwiftHooks {
+            transform: true,
+            ..Default::default()
+        };
+        let mut files = Vec::new();
+        let mut swift = String::new();
+        hooks.scroll_policy(&plan, false, &mut files, &mut swift);
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("GestureScroll.swift")),
+            walk
+        );
+        assert_eq!(swift.contains("func hasInnerScroll"), !walk);
+    }
+}
+
+#[test]
 fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
     for (view, axis) in [
         (r#"view translate="8px 0px""#, false),
         ("view pan=shift", false),
+        (
+            "view pan=shift:\n      box -exact-pan-start=\"none\"",
+            false,
+        ),
+        (
+            "view pan=shift:\n      box -exact-pan-start=\"none\" disabled=true",
+            false,
+        ),
         (r#"view touch-action="pan-y""#, false),
         (r#"view pan=shift touch-action="auto""#, false),
         (r#"view pan=shift touch-action="none""#, false),
         ("view pan=shift:\n      view touch-action=\"pan-y\"", false),
+        (r#"view pan=shift touch-action="pan-left pan-y""#, false),
         (r#"view pan=shift touch-action="pan-x""#, true),
         (r#"view pan=shift touch-action="pan-y""#, true),
     ] {
@@ -197,31 +282,170 @@ fn check_pan_links(view: &str, axis: bool, selection: bool) {
     if view.contains("component Frame") {
         assert!(!plan.component_slots.is_empty());
     }
-    for reloadable in [false, true] {
-        let mut hooks = SwiftHooks {
-            transform: crate::selection::uses_box_transforms(&plan),
-            layout_pan: layout_pan(&plan, reloadable),
+    let mut hooks = SwiftHooks {
+        transform: crate::selection::uses_box_transforms(&plan),
+        layout_pan: layout_pan(&plan),
+        ..Default::default()
+    };
+    let mut sources = Vec::new();
+    hooks.attach_optional_bridges(
+        &crate::root(),
+        false,
+        &plan,
+        false,
+        &mut String::new(),
+        &mut sources,
+    );
+    let mut links = String::new();
+    hooks.emit(&mut links);
+    let pan = exact_core_plan::presentation::hears_pan(&plan);
+    let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
+    assert_eq!(linked("AxisLayoutPan.swift"), axis, "{view}");
+    assert_eq!(
+        linked("DisabledPan.swift"),
+        view.contains("disabled=true"),
+        "{view}"
+    );
+    assert_eq!(
+        links.contains("func scrollDirection("),
+        pan && !axis,
+        "{view}"
+    );
+    assert_eq!(linked("PanSelection.swift"), selection, "{view}");
+    assert_eq!(
+        links.contains("typealias PanSelection = ScrollPolicyPan"),
+        pan && !selection,
+        "{view}"
+    );
+}
+
+#[test]
+fn layout_pan_selects_the_condition_reader() {
+    use crate::build::{
+        canvas::{Configuration, Host},
+        core_archive_recipe, native_session, CoreArchivePlan, SessionArchive,
+    };
+    const CFG: &str = "exact_layout_pan";
+    let host = Host::Standalone {
+        declares_activities: false,
+        ibex_carrier: false,
+        app_code: false,
+        app_direct: false,
+        app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
+    };
+    let reads = |args: &[String]| args.iter().any(|s| s.contains(CFG));
+    for pan in [
+        "",
+        "pan=shift",
+        "pan=shift:\n      text \"exact-pan-start\"\n      box",
+        "width=100:\n      box pan=shift\n      box -exact-pan-start=\"none\"",
+        r#"-exact-pan-start="none""#,
+        "pan=shift:\n      box -exact-pan-start=\"none\"",
+        "pan=(x > 0 ? none : shift)",
+        r#"pan=shift -exact-pan-start="left 20px""#,
+        r#"pan=shift -exact-pan-start=(x > 0 ? "auto" : "left 20px")"#,
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    column {pan}:\n      text x.toString()\n"
+        )).unwrap();
+        // Without a pan in the plan, `none` stops nothing.
+        let expected =
+            pan.contains("pan=") && (pan.contains('?') || pan.contains("-exact-pan-start="));
+        let bindings = native_session::Host::default()
+            .layout_pan()
+            .transform()
+            .appearance()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        let session = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let session_args = session
+            .recipe("out", "aarch64-apple-ios", "rust-native", "session")
+            .2;
+        let config = Configuration::for_host(&plan, host);
+        let mut archive = CoreArchivePlan {
+            target: "aarch64-apple-ios".into(),
+            catalogue: "rust-native".into(),
+            piece: "session".into(),
             ..Default::default()
         };
-        let mut sources = Vec::new();
-        hooks.attach_optional_bridges(&crate::root(), false, &mut String::new(), &mut sources);
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        let pan = exact_core_plan::presentation::hears_pan(&plan);
-        let selected = selection || (reloadable && pan);
-        let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
-        let case = format!("{view}, reloadable={reloadable}");
-        assert_eq!(linked("AxisLayoutPan.swift"), axis, "{case}");
+        archive
+            .emit_links(&plan, false, Some(true), &mut Default::default())
+            .unwrap();
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(
-            links.contains("func scrollDirection("),
-            pan && !axis,
-            "{case}"
+            [
+                bindings.required_cfgs.contains(&CFG),
+                reads(&session_args),
+                config.rust_flags(host, false).contains(CFG),
+                reads(&args),
+                crate::build::origin_product::target_flags(&archive).contains(&CFG),
+            ],
+            [expected; 5],
+            "{pan}"
         );
-        assert_eq!(linked("PanSelection.swift"), selected, "{case}");
-        assert_eq!(
-            links.contains("typealias PanSelection = ScrollPolicyPan"),
-            pan && !selected,
-            "{case}"
+    }
+    let archive = CoreArchivePlan {
+        development: true,
+        ..Default::default()
+    };
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    let config = Configuration::for_host(&plan, host);
+    let app = tempfile::tempdir().unwrap();
+    let dev = SessionArchive::for_plan(&plan, true, Some(app.path())).unwrap_or_default();
+    let dev_args = dev
+        .recipe("out", "aarch64-apple-ios", "rust-native", "session")
+        .2;
+    let resident = Host::Resident(crate::build::ResidentKind::Canvas);
+    let shared = Configuration::for_host(&plan, resident);
+    assert_eq!(
+        [
+            reads(&dev_args),
+            config.rust_flags(host, true).contains(CFG),
+            shared.rust_flags(resident, false).contains(CFG),
+            crate::build::origin_product::target_flags(&archive).contains(&CFG)
+        ],
+        [true; 4]
+    );
+}
+
+#[test]
+fn only_live_hosts_need_bands_in_a_shared_archive() {
+    use crate::build::{archive_recipes, prebuilt::Recipe};
+    assert!(Recipe::LIVE
+        .rust_flags(true, None)
+        .contains("exact_layout_pan"));
+    for simulator in [false, true] {
+        for args in archive_recipes(simulator) {
+            assert!(!args.iter().any(|s| s.contains("exact_layout_pan")));
+        }
+    }
+}
+
+#[test]
+fn embedded_scroll_views_honor_directions_added_after_the_seed() {
+    for view in [
+        "view",
+        "column touch-action=\"pan-up\":\n      scroll height=80:\n        view height=240",
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let bindings = crate::build::native_session::Host::default()
+            .transform()
+            .scroll()
+            .appearance()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        assert!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|path| path.ends_with("GestureScroll.swift")),
+            "{view}"
         );
+        assert!(!bindings.swift.contains("func hasInnerScroll"));
     }
 }

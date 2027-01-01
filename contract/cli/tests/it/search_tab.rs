@@ -1,4 +1,5 @@
-//! The search tab's words (LLP 1141.002 D1): `rel="search"` on a root tab.
+//! The search tab's words (LLP 1141.002 D1): `rel="search"` on a root tab. And what stands
+//! between the pages and the tabs.
 
 use crate::warnings::{tabs, warned};
 
@@ -51,4 +52,134 @@ fn a_search_tab_is_written_last_and_once() {
         e.contains("keep `role=\"tab\"`; write `rel=\"search\"`"),
         "{e}"
     );
+}
+
+/// UIKit's tab bar covers a box between the pages and the tabs.
+#[test]
+fn a_row_between_the_pages_and_a_native_tab_bar_is_named() {
+    let app = |bar: &str, row: &str| {
+        let source = format!(
+            r#"routes nav:
+  tab home "/"
+  tab more "/more"
+style Floating:
+  position="absolute"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${{top(nav).id}}`:
+      row padding=8:
+        text "Above the pages"
+      column flex=1 navigationKey=`${{top(nav).id}}`:
+        text "Page"
+      if offline:
+        {row}
+      row role="tablist"{bar}:
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+"#
+        );
+        warned(&source)
+    };
+    let words = "row padding=8:\n          text \"No connection\"";
+    let named = [("lower-row-above-tabs".to_string(), 17)];
+    assert_eq!(app("", words), named);
+    assert_eq!(
+        warned(include_str!("../../../../apps/duo-lab/favorites.contract")),
+        []
+    );
+    // A bar that the app draws itself covers nothing.
+    assert_eq!(app(" appearance=\"none\"", words), []);
+    for quiet in [
+        "row padding=8 navigationTabAccessory=true:\n          text \"No connection\"",
+        "row class=Floating:\n          text \"No connection\"",
+        "column height=1",
+        "column popover=\"auto\" role=\"menu\":\n          button \"Settings\" press=pick(\"more\")",
+    ] {
+        assert_eq!(app("", quiet), [], "{quiet}");
+    }
+}
+
+/// Only iOS sets the search tab apart. Another platform takes a tab without the word.
+#[test]
+fn only_the_search_tab_of_an_ios_app_stands_apart() {
+    let path = std::path::Path::new("app.contract");
+    let app = |tab: &str| {
+        format!(
+            r#"type Page = {{ platform: string }}
+routes nav:
+  tab home "/"
+  tab find "/find"
+component App:
+  resource page = exactPage() as shape Page
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      row role="tablist":
+        button role="tab" aria-selected=(nav.tab == "home") press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        {tab}
+"#
+        )
+    };
+    let plain = r#"button "Find" role="tab" rel="search" aria-selected=(nav.tab == "find") press=pick("find")"#;
+    let separate = plain.replace("press", r#"tabPlacement="separate" press"#);
+    for role in ["TAB", "fallback tab"] {
+        let link = format!(
+            r#"link role="{role}" href="/find" rel="search" tabPlacement="separate":
+          image "symbol:search"
+          text "Find""#
+        );
+        let plan = contract::compile(&app(&link)).unwrap();
+        assert!(exact_core_link::plan_uses_native_tab_bar(&plan), "{role}");
+        let button = separate.replace(r#"role="tab""#, &format!(r#"role="{role}""#));
+        contract::compile(&app(&button)).unwrap();
+    }
+    let source = app(&separate);
+    let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        if host == "ios" {
+            contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+            saved.unwrap();
+            continue;
+        }
+        let built = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        let refusal = built.iter().find(|e| e.message.contains("tabPlacement"));
+        let refusal = refusal.unwrap_or_else(|| panic!("{host}: {built:?}"));
+        assert_eq!(refusal.span.line, 15);
+        assert_eq!(saved.unwrap_err()[0].message, refusal.message);
+    }
+    let arms = app(&format!(
+        "if page.platform == \"ios\":\n          {separate}\n        else:\n          {plain}"
+    ));
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, arms);
+    for host in ["ios", "android", "macos"] {
+        let admitted = session.check_target(path, Some(host), &mut Default::default());
+        assert!(admitted.is_ok(), "{host}: {:?}", admitted.err());
+    }
+    for (bad, reason) in [
+        (separate.replace(r#" rel="search""#, ""), "search tab"),
+        (separate.replace("search", "help"), "search tab"),
+        (
+            separate.replace(r#""separate""#, r#""apart""#),
+            r#"takes "separate""#,
+        ),
+        (
+            separate.replace(r#""separate""#, r#"(nav.tab == "home" ? "separate" : "")"#),
+            "literal",
+        ),
+    ] {
+        let error = contract::compile(&app(&bad)).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
 }

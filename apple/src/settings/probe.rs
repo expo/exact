@@ -46,19 +46,16 @@ pub extern "C" fn exact_mac_prepare_probe_settings() {
 pub(super) struct Probe(pub(super) Preferences, pub(super) PathBuf);
 
 impl Probe {
-    fn path(&self, plan: &Plan, id: SlotsId) -> Option<PathBuf> {
-        let key = self.0.key(plan, id)?;
+    fn path(&self, key: CFString) -> PathBuf {
         // Keep bundle and slot names distinct on case-insensitive volumes.
         let name = format!("{}\0{key}", self.0.bundle);
         let digest = exact_core::sha256(name.as_bytes());
         let file: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        Some(self.1.join(file))
+        self.1.join(file)
     }
-}
 
-impl RootSettings for Probe {
-    fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
-        let path = self.path(plan, id)?;
+    fn read(&self, key: CFString) -> Option<Vec<u8>> {
+        let path = self.path(key);
         let mut options = OpenOptions::new();
         options
             .read(true)
@@ -71,7 +68,7 @@ impl RootSettings for Probe {
             file.take(PERSIST_LIMIT as u64 + 1).read_to_end(&mut bytes)
         });
         match read {
-            Ok(n) if n <= PERSIST_LIMIT => decode(plan, plan.slot(id).ty, &bytes),
+            Ok(n) if n <= PERSIST_LIMIT => Some(bytes),
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 refuse(&format!(
                     "could not read {FLAG}, check the settings files ({e})"
@@ -81,23 +78,68 @@ impl RootSettings for Probe {
             _ => None,
         }
     }
+}
 
-    fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let Some(path) = self.path(plan, id) else {
+impl RootSettings for Probe {
+    fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
+        let bytes = self.read(self.0.key(plan, id)?)?;
+        restore_state(plan, id, &bytes, log)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let Some(key) = self.0.key(plan, id) else {
             return;
         };
-        let mut text = String::new();
-        encode(value, &mut text);
-        if text.len() > PERSIST_LIMIT {
-            refuse(&format!(
+        if let Err(e) = fs::remove_file(self.path(key)) {
+            if e.kind() != io::ErrorKind::NotFound {
+                refuse(&format!("could not remove a setting from {FLAG} ({e})"));
+            }
+        }
+    }
+
+    fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        let Some(key) = self.0.key(plan, id) else {
+            return;
+        };
+        let Some(text) = save(plan, plan.slot(id).ty, value) else {
+            return refuse(&format!(
                 "could not save {FLAG}, keep the value within {PERSIST_LIMIT} bytes"
             ));
-        } else if let Err(e) = replace(&path, text.as_bytes()) {
+        };
+        if let Err(e) = replace(&self.path(key), text.as_bytes()) {
             refuse(&format!(
                 "could not save {FLAG}, choose a writable directory ({e})"
             ));
         }
     }
+}
+
+// The menu bar opens before the session can restore its locale slot.
+fn chosen_language(app: &str) -> Option<String> {
+    let preferences = preferences()?;
+    let key = preferences.named_key(app, "#locale")?;
+    let bytes = match directory() {
+        Some(dir) => Probe(preferences, dir).read(key)?,
+        None => Preferences::read(key)?.into_bytes(),
+    };
+    if bytes.len() > PERSIST_LIMIT {
+        return None;
+    }
+    exact_plan_observe::decode_string(&bytes)
+        .filter(|tag| !tag.is_empty() && exact_plan::strings::valid_preference(tag))
+}
+
+/// # Safety
+/// The caller lends the app identifier for this call and owns the returned string.
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_copy_chosen_language(app: CFStringRef) -> CFStringRef {
+    // SAFETY: The Swift caller keeps the identifier alive until this function returns.
+    let app = unsafe { CFString::wrap_under_get_rule(app) };
+    let Some(tag) = chosen_language(&app.to_string()) else {
+        return std::ptr::null();
+    };
+    std::mem::ManuallyDrop::new(CFString::new(&tag)).as_concrete_TypeRef()
 }
 
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {

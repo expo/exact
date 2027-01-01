@@ -1,5 +1,10 @@
 //! Owned Vulkan handle wrappers, memory suballocation, and resource/descriptor creation.
 use super::*;
+mod address_space;
+pub(super) use address_space::AddressSpace;
+use address_space::{Reservation, Reserved};
+mod atlas;
+mod buffer_pages;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator};
 
 pub(super) struct MemoryPools {
@@ -102,14 +107,72 @@ impl Drop for Memory {
     }
 }
 
+pub(crate) struct Sparse<T> {
+    // The owning image or buffer drops its handle before releasing this charge.
+    _reservation: Reservation,
+    pub pages: RefCell<T>,
+    unmapped: Owned<vk::Semaphore>,
+    bound: Owned<vk::Semaphore>,
+    prior: Option<Owned<vk::Semaphore>>,
+}
+
+impl<H: Destroy> Reserved<Owned<H>> {
+    pub(super) fn with_pages<T>(self, pages: T) -> Result<(Owned<H>, Box<Sparse<T>>)> {
+        let cx = &self.handle.cx;
+        let sparse = Sparse {
+            pages: RefCell::new(pages),
+            unmapped: cx.binary()?,
+            bound: cx.binary()?,
+            prior: (cx.semaphore == vk::Semaphore::null())
+                .then(|| cx.binary())
+                .transpose()?,
+            _reservation: self.reservation,
+        };
+        Ok((self.handle, Box::new(sparse)))
+    }
+}
+
 pub(crate) struct Image {
-    handle: Owned<vk::Image>,
-    _memory: Memory,
+    pub(super) handle: Owned<vk::Image>,
+    pub(super) backing: Backing,
+    pub(super) shareable: Option<vk::MemoryRequirements>,
+    pub reused: bool,
+    pub pages: Option<Box<Sparse<crate::sparse::Pages>>>,
+}
+
+pub(super) enum Backing {
+    Own(Rc<Memory>),
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    Layer(#[allow(dead_code)] layer_memory::Imported),
 }
 
 impl Image {
+    fn owned_memory(&self) -> &Rc<Memory> {
+        match &self.backing {
+            Backing::Own(memory) => memory,
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            Backing::Layer(_) => {
+                unreachable!("imported images cannot supply placement or sparse storage")
+            }
+        }
+    }
+
     pub fn raw(&self) -> vk::Image {
         self.handle.raw
+    }
+
+    /// Whether both images are bound to one allocation.
+    pub fn shares_memory(&self, other: &Self) -> bool {
+        match (&self.backing, &other.backing) {
+            (Backing::Own(a), Backing::Own(b)) => Rc::ptr_eq(a, b),
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            _ => false,
+        }
+    }
+
+    /// Whether the window system reads it, between the frames that draw it.
+    pub fn is_shown(&self) -> bool {
+        !matches!(self.backing, Backing::Own(_))
     }
 }
 
@@ -135,7 +198,9 @@ create! {
 
 pub(crate) enum Descriptor {
     Buffer(vk::DescriptorBufferInfo),
+    Buffers(Vec<vk::DescriptorBufferInfo>),
     Image(vk::DescriptorImageInfo),
+    Heap(Box<[vk::DescriptorImageInfo]>),
 }
 
 impl Context {
@@ -175,20 +240,14 @@ impl Context {
         })
     }
 
-    pub fn buffer(
+    fn unbound_buffer(
         self: &Rc<Self>,
-        size: u64,
-        usage: vk::BufferUsageFlags,
-        location: MemoryLocation,
-    ) -> std::result::Result<Buffer, Error> {
-        let info = vk::BufferCreateInfo::default()
-            .size(size)
-            .usage(usage)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        info: &vk::BufferCreateInfo<'_>,
+    ) -> std::result::Result<(Owned<vk::Buffer>, vk::MemoryRequirements, bool), Error> {
         self.inject(Point::CreateBuffer)?;
         // SAFETY: Checked descriptor and supported usage. The handle is owned before any further work.
-        let (handle, needs, dedicated) = unsafe {
-            let handle = Owned::new(self.raw.create_buffer(&info, None)?, self);
+        Ok(unsafe {
+            let handle = Owned::new(self.raw.create_buffer(info, None)?, self);
             let mut dedicated = vk::MemoryDedicatedRequirements::default();
             let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
             self.raw.get_buffer_memory_requirements2(
@@ -200,7 +259,17 @@ impl Context {
                 needs.memory_requirements,
                 dedicated.requires_dedicated_allocation != 0,
             )
-        };
+        })
+    }
+
+    pub fn buffer(
+        self: &Rc<Self>,
+        size: u64,
+        usage: vk::BufferUsageFlags,
+        location: MemoryLocation,
+    ) -> std::result::Result<Buffer, Error> {
+        let info = vk::BufferCreateInfo::default().size(size).usage(usage);
+        let (handle, needs, dedicated) = self.unbound_buffer(&info)?;
         let scheme = if dedicated {
             AllocationScheme::DedicatedBuffer(handle.raw)
         } else {
@@ -224,6 +293,7 @@ impl Context {
                 .bind_buffer_memory(handle.raw, allocation.memory(), allocation.offset())
         }?;
         Ok(Buffer {
+            pages: None,
             handle,
             memory,
             size,
@@ -233,7 +303,38 @@ impl Context {
     pub fn image(
         self: &Rc<Self>,
         info: &vk::ImageCreateInfo<'_>,
+        placement: bool,
+        previous: Option<&Image>,
     ) -> std::result::Result<Image, Error> {
+        let mut info = *info;
+        if placement {
+            let flags = vk::ImageCreateFlags::ALIAS;
+            // SAFETY: Query the same device and descriptor used below before
+            // opting in to aliasing. Unsupported profiles keep ordinary images.
+            let limits = unsafe {
+                self.instance
+                    .raw
+                    .get_physical_device_image_format_properties(
+                        self.physical,
+                        info.format,
+                        info.image_type,
+                        info.tiling,
+                        info.usage,
+                        flags,
+                    )
+            };
+            if let Ok(l) = limits
+                && l.max_extent.width >= info.extent.width
+                && l.max_extent.height >= info.extent.height
+                && l.max_extent.depth >= info.extent.depth
+                && l.max_array_layers >= info.array_layers
+                && l.max_mip_levels >= info.mip_levels
+                && l.sample_counts.contains(info.samples)
+            {
+                info.flags = flags;
+            }
+        }
+        let info = &info;
         #[cfg(test)]
         crate::model::image(info);
         self.inject(Point::CreateImage)?;
@@ -257,17 +358,34 @@ impl Context {
         } else {
             AllocationScheme::GpuAllocatorManaged
         };
-        let memory = self.allocate(needs, MemoryLocation::GpuOnly, false, scheme)?;
+        let shareable =
+            (!dedicated && info.flags.contains(vk::ImageCreateFlags::ALIAS)).then_some(needs);
+        let shared = previous.filter(|image| {
+            shareable.is_some()
+                && image.shareable.is_some_and(|root| {
+                    root.size == needs.size
+                        && root.alignment == needs.alignment
+                        && root.memory_type_bits == needs.memory_type_bits
+                })
+        });
+        let memory = match shared {
+            Some(image) => image.owned_memory().clone(),
+            None => Rc::new(self.allocate(needs, MemoryLocation::GpuOnly, false, scheme)?),
+        };
         let allocation = memory.allocation.as_ref().unwrap();
         self.inject(Point::BindImage)?;
-        // SAFETY: This allocation was made for the image requirements and outlives the image handle.
+        // SAFETY: Aliases have identical requirements and retain the allocation.
+        // Dedicated images never share. Encoding orders the ownership change.
         unsafe {
             self.raw
                 .bind_image_memory(handle.raw, allocation.memory(), allocation.offset())
         }?;
         Ok(Image {
             handle,
-            _memory: memory,
+            backing: Backing::Own(memory),
+            shareable,
+            reused: shared.is_some(),
+            pages: None,
         })
     }
 
@@ -319,7 +437,9 @@ impl Context {
                         .dst_binding(*slot)
                         .descriptor_type(*kind);
                     match desc {
+                        Descriptor::Buffers(infos) => write.buffer_info(infos),
                         Descriptor::Buffer(info) => write.buffer_info(std::slice::from_ref(info)),
+                        Descriptor::Heap(images) => write.image_info(images),
                         Descriptor::Image(info) => write.image_info(std::slice::from_ref(info)),
                     }
                 })

@@ -264,8 +264,14 @@ fn publish_with_compiler(
     };
     let _lock =
         publish().map_err(|error| format!("lock {platform} catalogue publication: {error}"))?;
-    return_if!(catalogue.inputs.bypass.is_none() && catalogue.directory.exists() =>
-        catalogue.read(simulator));
+    if catalogue.inputs.bypass.is_none() {
+        return_if!(verify(&catalogue.directory, simulator, &catalogue.key).is_ok() =>
+            catalogue.read(simulator));
+        // No reader accepts it, and it holds the name this publication takes.
+        let stale = &catalogue.directory;
+        store::remove_if_present(stale)
+            .map_err(|error| format!("delete the stale {}: {error}", stale.display()))?;
+    }
     let jobs = jobs.map_or_else(recipe_runner::job_limit, Ok)?;
     let mut private = catalogue.inputs.bypass.is_some();
     let store = if let Some(reason) = catalogue.inputs.bypass {
@@ -279,8 +285,8 @@ fn publish_with_compiler(
             .ok()
     };
     let pending = catalogue.directory.with_extension("building");
-    store::remove_if_present(&pending).map_err(|e| e.to_string())?;
-    fs::create_dir(&pending).map_err(|e| e.to_string())?;
+    store::remove_if_present(&pending)?;
+    fs::create_dir(&pending)?;
     let _cleanup = prebuilt::Building(pending.clone());
     let scratch = &catalogue.scratch;
     // Cargo uses source mtimes for freshness. A catalogue with any changed inputs
@@ -300,7 +306,7 @@ fn publish_with_compiler(
             .strip_prefix(root().join(SKELIOS))
             .map_err(|e| e.to_string())?;
         let copy = pending.join(relative);
-        fs::create_dir_all(copy.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::create_dir_all(copy.parent().unwrap())?;
         let mut unkeyable = false;
         let build = || {
             eprintln!("Apple {platform} catalogue builds {}", relative.display());
@@ -400,7 +406,7 @@ fn publish_with_compiler(
     } else {
         &catalogue.key
     };
-    fs::write(pending.join("stamp"), stamp).map_err(|error| error.to_string())?;
+    fs::write(pending.join("stamp"), stamp)?;
     store::activate_catalogue(&pending, &publication)?;
     if let Ok(directories) = root().join(scratch).read_dir() {
         for directory in directories.flatten() {
@@ -1169,9 +1175,49 @@ pub(crate) fn device_cargo(
     snapshots: &Path,
     args: &mut Vec<String>,
 ) -> Result<Command> {
+    device_cargo_in(
+        || sysroot(workspace, tool_command("rustc")),
+        workspace,
+        snapshots,
+        args,
+    )
+}
+
+/// The folder of the toolchain that `rustc` belongs to in `folder`.
+pub(super) fn sysroot(folder: &Path, rustc: Command) -> Result<String> {
+    run_recipe_command(folder, rustc, "rustc", &strings(&["--print", "sysroot"]))
+}
+
+/// [`device_cargo`] for a build with the toolchain in `sysroot`.
+pub(super) fn device_cargo_in(
+    sysroot: impl FnOnce() -> Result<String>,
+    workspace: &Path,
+    snapshots: &Path,
+    args: &mut Vec<String>,
+) -> Result<Command> {
+    if builds_std(args) {
+        let sysroot = sysroot()?;
+        let library = std_sources(Path::new(&sysroot))?;
+        if args.iter().any(|arg| arg == "--offline") {
+            fetch_std_crates(workspace, &library)?;
+        }
+    }
     let bytes = DeviceWrapper::read(workspace)?;
     let wrapper = DeviceWrapper::publish(workspace, &workspace.join(snapshots), &bytes)?;
     archive_command(args, &wrapper, &wrapper.digest)
+}
+
+/// Downloads the crates that the standard library itself depends on. The toolchain's own lock file
+/// names them, so a fetch of the checkout leaves them out and an offline build finds none. With
+/// all of them in Cargo's home this uses no network.
+fn fetch_std_crates(workspace: &Path, library: &Path) -> Result<()> {
+    let manifest = library.join("Cargo.toml");
+    let manifest = manifest.to_str().ok_or("toolchain path is not UTF-8")?;
+    let mut cargo = tool_command("cargo");
+    // The library's manifests use features that the pinned stable Cargo takes only with this.
+    cargo.env("RUSTC_BOOTSTRAP", "1");
+    let args = strings(&["fetch", "--locked", "--manifest-path", manifest]);
+    run_recipe_command(workspace, cargo, "cargo", &args).map(drop)
 }
 
 /// What `input-check` reads: the acceptance examples and both catalogues, optimized for the
@@ -1196,8 +1242,7 @@ pub(super) fn host_commands(workspace: &Path, target: &str) -> Result<Vec<(Comma
 
 pub(super) fn host_recipes() -> Result<Vec<(Command, Vec<String>)>> {
     let metadata = strings(&["metadata", "--format-version=1", "--no-deps"]);
-    let metadata: serde_json::Value =
-        serde_json::from_str(&run("cargo", &metadata)?).map_err(|e| e.to_string())?;
+    let metadata: serde_json::Value = serde_json::from_str(&run("cargo", &metadata)?)?;
     let target = metadata["target_directory"].as_str();
     let target = target.ok_or("Cargo named no target directory")?;
     host_commands(&root(), target)
@@ -1298,6 +1343,10 @@ impl DeviceWrapper {
         cargo
             .env("RUSTC_WRAPPER", &self.path)
             .env("RUSTC_WORKSPACE_WRAPPER", "");
+        if builds_std(args) {
+            // The pinned stable Cargo takes `-Z` options only with this.
+            cargo.env("RUSTC_BOOTSTRAP", "1");
+        }
         Ok(())
     }
 }

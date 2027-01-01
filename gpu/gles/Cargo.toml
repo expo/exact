@@ -1,0 +1,19 @@
+[package]
+name = "exact-gpu-gles"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# The executor needs EGL, which it opens when it runs; elsewhere the crate is empty.
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+exact-gpu-device = { path = "../device" }
+exact-gpu-manifest = { path = "../manifest" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-bake = { path = "../bake" }
+
+[features]
+frame-pacing = ["dep:exact-gpu-vulkan"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+exact-gpu-vulkan = { path = "../vulkan", optional = true }

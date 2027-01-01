@@ -9,6 +9,19 @@ pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
     }
 }
 
+#[path = "alternatives.rs"]
+mod alternatives;
+pub(crate) use alternatives::select_template;
+
+/// Selects one form of each choice in turn.
+pub(crate) fn select(template: &str, choices: &[(&str, bool)]) -> String {
+    choices
+        .iter()
+        .fold(template.into(), |text: String, &(choice, selected)| {
+            select_template(&text, choice, selected)
+        })
+}
+
 pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
@@ -25,9 +38,56 @@ pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
     move |body| pick(enabled, body)
 }
 
+// Only controls inherit a fieldset's disabled state. Keep explicit disabled
+// attributes on other gesture owners, and specialize only static templates.
+pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
+    if fieldset {
+        return template.into();
+    }
+    template
+        .replace(":is([disabled],:disabled):not(fieldset)", "[disabled]")
+        .replace(":not(fieldset)", "")
+        .into()
+}
+
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
+/// Keeps the elements whose key a row has. The others leave before the first row is placed, so
+/// the cursor never stands on one, and the elements after it need no move. A key maps to 0
+/// until an element claims it, so of two elements with one key the second leaves.
+/// `RowHooks::remove` completes the statement.
+pub(crate) const CLAIM_ROWS: &str = "const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else ";
+/// The test in `CLAIM_ROWS`, for a condition that leaves an element alone.
+pub(crate) const CLAIM: &str = "if(old.get(node.dataset.k)===0)";
+/// Gives a patcher another way to claim its old elements. The new one gets the statement that
+/// removes an element.
+pub(crate) fn replace_claim(
+    source: &mut String,
+    claim: impl FnOnce(&str) -> String,
+) -> Result<(), String> {
+    let old = crate::events::unique_hook(source, CLAIM_ROWS)?;
+    let length = source[old.end..]
+        .find("let cursor=")
+        .ok_or("patch cursor")?;
+    let end = old.end + length;
+    let claim = claim(&source[old.end..end]);
+    source.replace_range(old.start..end, &claim);
+    Ok(())
+}
+
+pub(crate) fn walk_end(source: &str, placement: &str, after_patch: &str) -> Result<usize, String> {
+    let place = source.rfind(placement).ok_or("patch placement")?;
+    let end = source[place..].find(&format!("}}{after_patch}}}"));
+    Ok(place + end.ok_or("patch end")? + 1)
+}
+
+/// If the element after the cursor is next, the one at the cursor is the one that moves.
 pub(crate) const ROW_PLACEMENT: &str =
-    "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;";
+    "if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+/// A browser drops focus from a node that is moved. Leave the row that holds focus in
+/// place and move the others around it.
+pub(crate) const FOCUSED_PLACEMENT: &str =
+    "if(node===cursor||!fresh&&node.contains(focus??=document.activeElement)||node===cursor?.nextElementSibling&&!cursor.contains(focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+pub(crate) const FOCUSED_CURSOR: &str = "let cursor=parent.firstElementChild,focus;";
 pub(crate) const PAYLOAD: &str = if AUDIT {
     "e.target./*control*/value"
 } else {
@@ -49,6 +109,11 @@ pub(crate) const CONTROL: &str = if AUDIT {
     "e.target.type==='checkbox'?e.target.checked:e.target.type==='range'?Number(e.target.value):e.target.value"
 };
 
+/// Ends a composition where the browser sends no `compositionend`. Only a field that hears
+/// the start tells the app.
+pub(crate) const LOST_END: &str =
+    "if(n._starts)n._composition?.end({data:'',stopPropagation(){}});else n._composition=null";
+
 pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     if !AUDIT {
         return template.into();
@@ -69,10 +134,6 @@ pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     out.into()
 }
 
-pub(crate) fn routed_payload(index: u32, body: &str) -> String {
-    format!("{{const p{index}={PAYLOAD};{body}}}")
-}
-
 // A plain row needs its input guard and press handler even when no control is managed.
 macro_rules! row_hooks {
     ($($(#[$doc:meta])* $field:ident: $ty:ty = $plain:expr,)+) => {
@@ -91,8 +152,13 @@ macro_rules! row_hooks {
 }
 
 row_hooks! {
+    /// Adds a covered page's size to its styles.
+    hold: String = String::new(),
     attrs: String = String::new(),
     artwork: &'static str = "",
+    /// The page has an element that the browser fills, which its empty row must not empty.
+    filled: bool = false,
+    block_handles: bool = false,
     record: String = String::new(),
     binding: String = String::new(),
     rebind: Option<String> = None,
@@ -100,19 +166,73 @@ row_hooks! {
     retire: String = String::new(),
     retired_events: bool = false,
     root_capture: bool = false,
+    modal_keys: bool = false,
+    bound_dialog: bool = false,
+    press_keys: bool = false,
+    styled_markdown: bool = false,
+    focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    character: bool = false,
+    primary: bool = false,
+    /// The other fields of a pointer event that only an app that reads them has.
+    pointer_fields: String = String::new(),
+    /// A pointer action reads `isPrimary`.
+    every_pointer: bool = false,
+    /// An element that is no field hears `paste`.
+    paste_outside: bool = false,
+    paste_html: bool = false,
+    drag_record: bool = false,
+    cancel_drag_entry: bool = false,
+    drop_tokens: crate::events::drops::DropTokens = Default::default(),
+    hover_record: bool = false,
+    hover_pointer: bool = false,
+    /// Delivers the document's early media events, where no log of early presses does.
+    early_media: String = String::new(),
     layout_pan: bool = false,
+    inert: crate::control::Inert = Default::default(),
+    popover_toggles: bool = false,
+    /// A row hears its swipe actions open and close.
+    swipe_toggles: bool = false,
+    /// A layout pan starts only near one side of its box.
+    pan_start: bool = false,
+    /// A condition turns a layout pan on and off.
+    pan_switch: bool = false,
+    fieldset: bool = false,
+    source_selection: bool = false,
+    /// The page can stand in a shadow tree.
+    hosted: bool = false,
+    /// The page is a mount, which can put a prefix before each id.
+    embedded: bool = false,
+    /// A styled editor has a `select`.
+    formats: bool = false,
+    /// A `select multiple` has a `change`.
+    choices: bool = false,
+    /// A field sends the presses on its atoms.
+    field_press: bool = false,
+    /// A text that reports its selection can draw tables.
+    tables: bool = false,
+    /// A field gives ranges that a later edit takes back.
+    ranges: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
     window_items: bool = false,
     window_reach: bool = false,
+    window_across: bool = false,
+    window_leftward: bool = false,
+    window_snaps: bool = false,
     window_measured_reach: (bool, bool) = (false, false),
     window_scroll: bool = false,
+    /// Hears the document for what the window scrolls, and which elements that is.
+    page_events: Option<(String, String)> = None,
+    after_scroll: bool = false,
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
+    /// An element can leave a copy among the children of its parent.
+    exits: bool = false,
     row_input: bool = true,
+    file_input: bool = false,
     unbound_multi_input: bool = false,
     settle_cancelled_input: bool = false,
     text_input: bool = false,
@@ -122,6 +242,13 @@ row_hooks! {
     route_blur: bool = false,
     /// A removed row retires the managed controls inside it.
     control_drop: bool = false,
+    /// An element that leaves stays in the document until the patch is written (`leaving.rs`).
+    holds_leaving: bool = false,
+    /// The page has a select. It chooses among all its options as its value is written, so an
+    /// option leaves at once.
+    select: bool = false,
+    /// The page has an `optgroup`, which takes its options out of the select with it.
+    option_groups: bool = false,
     /// Page contains admitted native views that forward events by name into handlers.
     native_views: bool = false,
     after_patch: &'static str = "",
@@ -134,7 +261,7 @@ row_hooks! {
 impl RowHooks {
     pub(crate) fn placement(&self) -> &'static str {
         if self.stable_focus {
-            "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);"
+            FOCUSED_PLACEMENT
         } else {
             ROW_PLACEMENT
         }
@@ -145,15 +272,35 @@ impl RowHooks {
         pick(self.control_drop, "controlDrop(child);")
     }
 
+    /// What the walk does with an element that has no row.
     pub(crate) fn remove(&self) -> String {
-        if self.retire.is_empty() {
-            "for(const node of old.values())node.remove();".into()
+        let now = self.remove_now();
+        let remove = match (self.holds_leaving, self.select) {
+            (false, _) => now,
+            (true, false) => "gone.set(node,parent);".into(),
+            (true, true) => {
+                let choice = pick(self.option_groups, "||node.localName==='optgroup'");
+                format!("if(node.localName==='option'{choice}){now}else gone.set(node,parent);")
+            }
+        };
+        if self.block_handles {
+            format!("if(!node._blockHandle){remove}")
         } else {
-            format!(
-                "for(const node of old.values()){{{}node.remove();}}",
-                self.retire
-            )
+            remove
         }
+    }
+
+    pub(crate) fn remove_now(&self) -> String {
+        if self.retire.is_empty() {
+            "node.remove();".into()
+        } else {
+            format!("{{{}node.remove();}}", self.retire)
+        }
+    }
+
+    /// Where the patcher's walk over its rows ends.
+    pub(crate) fn walk_end(&self, source: &str) -> Result<usize, String> {
+        walk_end(source, self.placement(), self.after_patch)
     }
 
     pub(crate) fn runtime(&self, input: &str, click: &str, inert: &str) -> Result<String, String> {
@@ -163,8 +310,13 @@ impl RowHooks {
                 ("press", self.press),
                 ("input", input),
                 ("mount", self.mount),
+                ("hold", &self.hold),
                 ("attrs", &self.attrs),
                 ("artwork", self.artwork),
+                (
+                    "filled",
+                    pick(self.filled, "else if(row.tag==='selectedcontent'){}"),
+                ),
                 ("record", &self.record),
                 (
                     "native-view",
@@ -203,6 +355,16 @@ impl RowHooks {
     }
 }
 
+/// The parts of a runtime without their indentation and the empty lines that omitted parts leave.
+/// No string of a runtime spans lines.
+pub(crate) fn compact(runtime: &str) -> String {
+    let lines = runtime.lines().map(str::trim_start);
+    lines
+        .filter(|line| !line.is_empty())
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn row_runtime() -> String {
     RowHooks::plain()
@@ -214,8 +376,11 @@ pub(crate) fn row_runtime() -> String {
         .unwrap()
 }
 
-pub(crate) fn parts(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
-    let mut text = template.to_owned();
+pub(crate) fn parts(
+    template: impl Into<String>,
+    values: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut text = template.into();
     for (name, body) in values {
         text.patch(&format!("/*control.{name}*/"), body)?;
     }

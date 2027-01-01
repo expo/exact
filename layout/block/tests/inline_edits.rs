@@ -5,8 +5,7 @@
 //! only character of a text run, a decorated span and a nested span,
 //! inserted and deleted; a decoration added and removed; a width that moves
 //! the line count by one each way; an empty span added and removed.
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 #[derive(Clone)]
@@ -226,7 +225,7 @@ fn every_generated_inline_edit_equals_a_fresh_layout() {
         let mut job = session(document(base).tree);
         let before = run(&mut job, root, WIDTH, 64);
         let mut scene = SceneModel::default();
-        apply_receipt(&mut scene, &before.receipt).unwrap();
+        apply_receipt(&mut scene, job.arena(), &before.receipt).unwrap();
         {
             let (edit, keys) = (edit.clone(), keys.clone());
             assert_eq!(
@@ -235,7 +234,7 @@ fn every_generated_inline_edit_equals_a_fresh_layout() {
             );
         }
         let after = run(&mut job, root, width, 64);
-        apply_receipt(&mut scene, &after.receipt).unwrap();
+        apply_receipt(&mut scene, job.arena(), &after.receipt).unwrap();
         let mut fresh_tree = document(base).tree;
         fresh_tree.begin_turn();
         edit(&mut fresh_tree, &keys);

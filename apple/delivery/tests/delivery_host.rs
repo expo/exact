@@ -6,24 +6,33 @@ use exact_apple_delivery::{
     exact_delivery_mark_abnormal_exit, exact_delivery_mark_clean_exit,
     exact_delivery_mark_first_pixel, exact_delivery_mark_healthy, exact_delivery_open,
     exact_delivery_open_asset, exact_delivery_open_bootstrap, exact_delivery_open_with_prior,
-    exact_delivery_reject_launch, exact_delivery_report_unhealthy, exact_delivery_resume,
-    exact_delivery_stage_blob_file, exact_delivery_stage_metadata, exact_delivery_status,
-    exact_delivery_suspend, BootstrapTrust, HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
+    exact_delivery_read_active_asset, exact_delivery_reject_launch,
+    exact_delivery_report_unhealthy, exact_delivery_resume, exact_delivery_stage_blob_file,
+    exact_delivery_stage_metadata, exact_delivery_status, exact_delivery_suspend, BootstrapTrust,
+    HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
 };
 use exact_delivery::{encode_hex, BinaryEnvelope, Blob, BundleManifest, DeliveryBootstrap, Schema};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(target_os = "macos")]
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    time::Duration,
+};
+
+#[cfg(target_os = "macos")]
+#[path = "delivery_host/swift_host.rs"]
+mod swift_host;
 
 const DOMAIN: &str = "app.exact.apple";
 const CHANNEL: &str = "prod";
@@ -173,6 +182,7 @@ fn build_release(
         blobs.insert(encode_hex(sha256), bytes.to_vec());
     };
     add("app.plan", plan_bytes);
+    add("plan.bin", plan_bytes);
     if let Some(bytes) = bytecode {
         add("app.ibc", bytes);
     }
@@ -284,12 +294,14 @@ fn make_config(
     serde_json::to_vec(&cfg).unwrap()
 }
 
+#[cfg(target_os = "macos")]
 struct MockServer {
     base_url: String,
     stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
+#[cfg(target_os = "macos")]
 impl MockServer {
     fn start(routes: BTreeMap<String, (u16, Vec<u8>, Option<String>)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -298,6 +310,7 @@ impl MockServer {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
+            let mut published = false;
             while !stop_flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -311,6 +324,12 @@ impl MockServer {
                             .next()
                             .unwrap_or("");
                         let path = first.split_whitespace().nth(1).unwrap_or("/");
+                        let path =
+                            if path == "/live.json" && std::mem::replace(&mut published, true) {
+                                "/metadata.json"
+                            } else {
+                                path
+                            };
                         if let Some((status, body, location)) = routes.get(path) {
                             let loc_hdr = location
                                 .as_ref()
@@ -351,6 +370,7 @@ impl MockServer {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for MockServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -462,6 +482,50 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
             &mut p,
             &mut n
         ));
+        assert!(last_error_string(h).contains("null pointer"));
+
+        {
+            use exact_apple_delivery::exact_delivery_check_stage;
+            extern "C" fn accept(_: *const u8, _: usize, _: *const u8, _: usize) -> bool {
+                true
+            }
+            let failed = exact_delivery_open(std::ptr::null(), 0);
+            let reason = last_error_string(failed);
+            let digest = [b'0'; 64];
+            for handle in [std::ptr::null_mut(), failed] {
+                assert!(!exact_delivery_check_stage(
+                    handle,
+                    1,
+                    digest.as_ptr(),
+                    64,
+                    false,
+                    false,
+                    accept
+                ));
+            }
+            assert_eq!(last_error_string(failed), reason);
+            exact_delivery_close(failed);
+            assert!(!exact_delivery_check_stage(
+                h,
+                1,
+                digest.as_ptr(),
+                63,
+                false,
+                false,
+                accept
+            ));
+            assert!(last_error_string(h).contains("invalid manifest_sha256 hex"));
+        }
+
+        assert!(!exact_apple_delivery::exact_delivery_stage_bundle(
+            h,
+            std::ptr::null(),
+            4,
+            base_now,
+            &mut p,
+            &mut n
+        ));
+        assert!(p.is_null() && n == 0);
         assert!(last_error_string(h).contains("null pointer"));
 
         // Zero host clock must be loudly refused.
@@ -643,6 +707,13 @@ fn metadata_expiring_during_recovery_verification_is_refused_at_activation() {
     }
 }
 
+#[cfg(feature = "refusals")]
+unsafe fn refusal(h: *mut std::ffi::c_void, reason: &str, seq: u64) {
+    let (mut actual, mut n) = (0, 0);
+    let p = exact_apple_delivery::exact_delivery_refused(h, &mut actual, &mut n);
+    assert_eq!((read_c_bytes(p, n), actual), (reason.as_bytes(), seq));
+}
+
 #[test]
 fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
     let tmp = tempfile::tempdir().unwrap();
@@ -655,6 +726,22 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         base_now,
         b"plan-v1",
     );
+
+    #[cfg(feature = "refusals")]
+    let fail_write = |h| {
+        let path = tmp.path().join("delivery-store/refused.json");
+        let backup = path.with_extension("saved");
+        if path.exists() {
+            fs::rename(&path, &backup).unwrap();
+        }
+        fs::create_dir(&path).unwrap();
+        unsafe { exact_apple_delivery::exact_delivery_transfer_failed(h, 0, true, false) };
+        fs::remove_dir(&path).unwrap();
+        if backup.exists() {
+            fs::rename(backup, path).unwrap();
+        }
+        unsafe { refusal(h, "storage", 0) };
+    };
 
     // 1. Launch embedded -> verify embedded asset -> refuse genuine forged Ed25519 signature -> stage v2 via two-phase streaming.
     unsafe {
@@ -674,6 +761,20 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         ));
         assert_eq!(read_c_bytes(p, n), b"plan-v1");
 
+        #[cfg(feature = "refusals")]
+        {
+            refusal(h, "", 0);
+            fail_write(h);
+            assert!(exact_delivery_report_unhealthy(
+                h,
+                b"fault".as_ptr(),
+                5,
+                100,
+                &mut p,
+                &mut n
+            ));
+            refusal(h, "storage", 0);
+        }
         // W1 seeded refusal: flip one nibble in the 128-hex Ed25519 signature (keeping key_id intact & recomputing timestamp).
         let valid_v2 = build_signed_bundle(&keys, 2, base_now + 10, b"plan-forged");
         let forged = forge_bundle_signature(&keys, &valid_v2, 2, base_now + 10);
@@ -688,6 +789,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             "expected InsufficientSignatures refusal, got: {err}"
         );
 
+        #[cfg(feature = "refusals")]
+        refusal(h, "signature", 0);
         // Two-phase streaming update for v2: verify bounded metadata first, then stage missing blob, then activate.
         let v2 = build_signed_bundle(&keys, 2, base_now + 20, b"plan-v2");
         let meta = SignedUpdateMetadata {
@@ -727,6 +830,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
                 )
             };
             assert!(!stage(&path), "a truncated blob file must be refused");
+            #[cfg(feature = "refusals")]
+            refusal(h, "content", 2);
             assert!(!stage(""), "an empty blob path must be refused");
             fs::write(&file, &v2.blobs[digest]).unwrap();
             assert!(stage(&path), "{}", last_error_string(h));
@@ -798,6 +903,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             base_now + 30
         ));
 
+        #[cfg(feature = "refusals")]
+        refusal(h, "sequence", 1);
         // Stage signed v3.
         let v3 = build_signed_bundle(&keys, 3, base_now + 40, b"plan-v3-bad");
         let v3_json = serde_json::to_vec(&v3).unwrap();
@@ -849,6 +956,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         let status: serde_json::Value = serde_json::from_slice(read_c_bytes(p, n)).unwrap();
         assert_eq!(status["kind"], "staged");
         assert_eq!(status["sequence"], 2);
+        #[cfg(feature = "refusals")]
+        refusal(h, "boot", 3);
         let v4 = build_signed_bundle(&keys, 4, base_now + 50, b"plan-v4");
         let v4_json = serde_json::to_vec(&v4).unwrap();
         assert!(exact_delivery_apply_update(
@@ -866,7 +975,11 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         assert!(exact_delivery_mark_first_pixel(h, 1_000));
         assert!(exact_delivery_is_staged(h));
         assert!(exact_delivery_has_boot_attempt(h));
+        #[cfg(feature = "refusals")]
+        fail_write(h);
         assert!(!exact_delivery_reject_launch(h));
+        #[cfg(feature = "refusals")]
+        refusal(h, "storage", 0);
         let why = b"render-fault";
         assert!(exact_delivery_report_unhealthy(
             h,
@@ -878,6 +991,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         ));
         let demoted: serde_json::Value = serde_json::from_slice(read_c_bytes(p, n)).unwrap();
         assert_eq!(demoted["sequence"], 2);
+        #[cfg(feature = "refusals")]
+        refusal(h, "boot", 4);
 
         // Immediately after demotion, status_json and open_asset must reflect recovered v2!
         assert!(exact_delivery_status(h, &mut p, &mut n));
@@ -906,6 +1021,25 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             &mut n
         ));
         assert!(last_error_string(h).contains("stale"));
+        exact_delivery_close(h);
+    }
+
+    #[cfg(feature = "refusals")]
+    unsafe {
+        let h = exact_delivery_open(cfg.as_ptr(), cfg.len());
+        let v5 =
+            serde_json::to_vec(&build_signed_bundle(&keys, 5, base_now + 60, b"plan-v5")).unwrap();
+        assert!(exact_delivery_apply_update(
+            h,
+            v5.as_ptr(),
+            v5.len(),
+            base_now + 60
+        ));
+        exact_delivery_close(h);
+        let h = exact_delivery_open(cfg.as_ptr(), cfg.len());
+        fail_write(h);
+        assert!(exact_delivery_reject_launch(h));
+        refusal(h, "boot", 5);
         exact_delivery_close(h);
     }
 
@@ -1015,448 +1149,125 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         assert!(last_error_string(h).contains("InsufficientSignatures"));
         exact_delivery_close(h);
     }
-}
 
-#[cfg(target_os = "macos")]
-#[test]
-fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back() {
-    use std::ffi::{c_char, c_void, CString};
-    use std::process::Command;
-
-    extern "C" {
-        fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    }
-
-    type SwiftDeliveryVerify = unsafe extern "C" fn(
-        *const u8,
-        usize,
-        *const u8,
-        usize,
-        *const u8,
-        usize,
-        *const u8,
-        usize,
-        u64,
-        *mut u8,
-        usize,
-    ) -> isize;
-
-    let tmp = tempfile::tempdir().unwrap();
-    let keys = Keys::generate();
-    let base_now = current_unix_secs() - 120;
-    let cfg = make_config(
-        tmp.path(),
-        &tmp.path().join("embedded"),
-        &keys,
-        base_now,
-        b"swift-v1",
-    );
-    let v2 = build_signed_bundle(&keys, 2, base_now + 100, b"swift-v2");
-    let v2_meta = SignedUpdateMetadata {
-        root_chain: v2.root_chain.clone(),
-        timestamp: v2.timestamp.clone(),
-        targets: v2.targets.clone(),
-        manifest: v2.manifest.clone(),
-    };
-    let mut routes = BTreeMap::new();
-    routes.insert(
-        "/metadata.json".to_string(),
-        (200, serde_json::to_vec(&v2_meta).unwrap(), None),
-    );
-    for (digest, bytes) in &v2.blobs {
-        routes.insert(format!("/blobs/{digest}"), (200, bytes.clone(), None));
-    }
-    routes.insert(
-        "/redirect.json".to_string(),
-        (302, Vec::new(), Some("/metadata.json".to_string())),
-    );
-    let server = MockServer::start(routes);
-    let meta_url = format!("{}/metadata.json", server.base_url);
-    let redir_url = format!("{}/redirect.json", server.base_url);
-
-    // Genuine Ed25519 signature nibble flip with intact key_id and valid matching timestamp.
-    let signed_v3 = build_signed_bundle(&keys, 3, base_now + 110, b"swift-v3");
-    let forged = forge_bundle_signature(&keys, &signed_v3, 3, base_now + 110);
-    let forged_json = serde_json::to_vec(&forged).unwrap();
-
-    let dir = tmp.path().join("swift-build");
-    fs::create_dir_all(&dir).unwrap();
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let header = manifest.join("include/exact_delivery.h");
-    let harness = dir.join("Harness.swift");
-    let signed_v4 = build_signed_bundle(&keys, 4, base_now + 110, b"swift-v4");
-    let updates = [
-        signed_v3,
-        signed_v4,
-        build_signed_bundle(&keys, 5, base_now + 110, b"unlinked"),
-        build_release(&keys, 6, base_now + 110, b"linked", Some(b"good")),
-        build_release(&keys, 7, base_now + 110, b"unlinked", Some(b"new")),
-    ]
-    .map(|update| {
-        format!(
-            "Data(#\"{}\"#.utf8)",
-            serde_json::to_string(&update).unwrap()
-        )
-    });
-    fs::write(
-        &harness,
-        SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
-            + include_str!("../swift/SessionCheck.swift"),
-    )
-    .unwrap();
-
-    // A seed run names a mutated host (`seeded_swift_host_mutations_are_refused`).
-    let swift_host = std::env::var_os(SWIFT_SEED)
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| manifest.join("swift/DeliveryHost.swift"));
-    // Fail at the C boundary after the store commits a real demotion.
-    let source = fs::read_to_string(swift_host).unwrap();
-    let swift_host = dir.join("DeliveryHost.swift");
-    fs::write(
-        &swift_host,
-        source.replace("exact_delivery_report_unhealthy(", "reportWithReopenFault("),
-    )
-    .unwrap();
-    let cache = manifest.join("../../target/swift-cache");
-    let library = dir.join("delivery_host.dylib");
-    let s = |p: &Path| p.display().to_string();
-    let out = Command::new("xcrun")
-        .args([
-            "swiftc",
-            "-emit-library",
-            "-parse-as-library",
-            "-module-name",
-            "ExactDeliveryHostCheck",
-            "-Xlinker",
-            "-undefined",
-            "-Xlinker",
-            "dynamic_lookup",
-        ])
-        .args(["-import-objc-header", &s(&header)])
-        .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
-        .args([s(&swift_host), s(&harness)])
-        .output()
-        .expect("xcrun swiftc runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    let mut reply = vec![0u8; 64];
-    let n = unsafe {
-        let handle = dlopen(CString::new(s(&library)).unwrap().as_ptr(), 2);
-        assert!(!handle.is_null(), "Swift delivery dylib loads");
-        let sym = dlsym(
-            handle,
-            CString::new("exact_swift_verify_delivery")
-                .unwrap()
-                .as_ptr(),
-        );
-        assert!(!sym.is_null(), "Swift delivery entrypoint resolves");
-        let verify: SwiftDeliveryVerify = std::mem::transmute(sym);
-        verify(
-            cfg.as_ptr(),
-            cfg.len(),
-            meta_url.as_ptr(),
-            meta_url.len(),
-            redir_url.as_ptr(),
-            redir_url.len(),
-            forged_json.as_ptr(),
-            forged_json.len(),
-            base_now + 100,
-            reply.as_mut_ptr(),
-            reply.len(),
-        )
-    };
-    server.shutdown();
-    assert!(n > 0, "Swift DeliveryHost verification failed: {n}");
-    assert_eq!(&reply[..n as usize], b"swift-v1");
-}
-
-const SWIFT_SEED: &str = "EXACT_DELIVERY_SWIFT_SEED";
-
-/// Each mutation of the Swift host fails the harness above, run as a child so a trap ends only
-/// the child: deinit waiting on its own queue, a followed redirect, and a refused plan read
-/// that leaves its host attached.
-#[cfg(target_os = "macos")]
-#[test]
-fn seeded_swift_host_mutations_are_refused() {
-    use std::os::unix::process::ExitStatusExt;
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = fs::read_to_string(manifest.join("swift/DeliveryHost.swift")).unwrap();
-    let tmp = tempfile::tempdir().unwrap();
-    let redirect = "    failure = Self.err(\"delivery fetch refused HTTP redirect (\\(response.statusCode))\")\n    completionHandler(nil)\n    task.cancel()\n";
-    for (name, from, to, refused) in [
-        (
-            "deinit_waits_on_its_queue",
-            "  deinit {\n",
-            "  deinit {\n    close()\n",
-            None,
-        ),
-        (
-            "follows_redirects",
-            redirect,
-            "    completionHandler(request)\n",
-            Some(-23),
-        ),
-        (
-            "refused_plan_stays_attached",
-            "      detach(from: owner)\n      return nil\n    }\n  }\n\n  public func statusJSON",
-            "      return nil\n    }\n  }\n\n  public func statusJSON",
-            Some(-6),
-        ),
-        (
-            "origin_host_stays_with_the_startup",
-            "    attach(nil, to: owner)\n    attach(host, to: view)\n",
-            "    attach(host, to: view)\n",
-            Some(-10),
-        ),
-        (
-            "latches_first_pixel_on_failure",
-            "        self.firstPixelRequested = false\n        self.reportError(Self.lastErr(h))\n",
-            "        self.reportError(Self.lastErr(h))\n",
-            Some(-52),
-        ),
-        (
-            "skips_demotion_on_reopen_failure",
-            "if demoted { onDemoted?(result) }",
-            "if demoted && !result.isEmpty { onDemoted?(result) }",
-            Some(-56),
-        ),
-    ] {
-        assert_eq!(
-            source.matches(from).count(),
-            1,
-            "{name}: anchor the seed once"
-        );
-        let path = tmp.path().join(format!("{name}.swift"));
-        fs::write(&path, source.replacen(from, to, 1)).unwrap();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(SWIFT_SEED, &path)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-        assert!(
-            text.contains("running 1 test"),
-            "{name}: run the harness\n{text}"
-        );
-        match refused {
-            None => assert_eq!(out.status.signal(), Some(5), "{name}: trap\n{text}"),
-            Some(code) => assert!(
-                text.contains(&format!("verification failed: {code}")),
-                "{name}: refuse with {code}\n{text}"
-            ),
+    // 7. Headless read_active_asset returns embedded plan before updates, staged plan after
+    //    activation, and never records a UI boot attempt.
+    unsafe extern "C" fn capture(ctx: *mut std::ffi::c_void, ptr: *const u8, len: usize) {
+        let out = &mut *(ctx as *mut Vec<u8>);
+        out.clear();
+        if !ptr.is_null() && len > 0 {
+            out.extend_from_slice(std::slice::from_raw_parts(ptr, len));
         }
     }
-}
+    let bg_store = tmp.path().join("bg-active-store").display().to_string();
+    let read_active = |name: &[u8]| -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        let ok = unsafe {
+            exact_delivery_read_active_asset(
+                bs_json.as_ptr(),
+                bs_json.len(),
+                bg_store.as_ptr(),
+                bg_store.len(),
+                u_emb.as_ptr(),
+                u_emb.len(),
+                ea_json.as_ptr(),
+                ea_json.len(),
+                name.as_ptr(),
+                name.len(),
+                (&mut out as *mut Vec<u8>).cast(),
+                Some(capture),
+            )
+        };
+        ok.then_some(out)
+    };
+    assert_eq!(
+        read_active(b"hello.plan").as_deref(),
+        Some(&b"unified-plan-v1"[..])
+    );
 
-/// Drives the Swift host through the C ABI: forged and redirected updates refused, the
-/// post-first-pixel origin check streaming v2, a failed plan read falling back, deinit on the
-/// host's own queue, and two crash marks (one through a handle retained past close) rolling back.
-const SWIFT_HARNESS: &str = r#"import Foundation
-
-// A refused constructor returns a session carrying the diagnostic.
-func createAppSession(_ bytes: UnsafePointer<UInt8>?, _ count: Int, _ id: UInt64,
-  _ width: Float, _ height: Float, _ font: Float, _ open: Bool) -> Data? {
-  precondition(!open)
-  return Data(bytes: bytes!, count: count)
-}
-func exact_session_error(_ plan: Data, _ count: Int) -> String {
-  plan == Data("unlinked".utf8) ? "evaluator.body-unlinked" : ""
-}
-func stringBytes(_ read: (Int) -> String) -> String { read(0) }
-func exact_session_free(_ session: Data) {}
-
-final class Box: @unchecked Sendable {
-  var sequence: UInt64 = 0
-  var host: DeliveryHost?
-}
-
-func reportWithReopenFault(
-  _ h: UnsafeMutableRawPointer, _ reason: UnsafePointer<UInt8>?, _ count: Int,
-  _ time: UInt64, _ bytes: UnsafeMutablePointer<UnsafePointer<UInt8>?>, _ length: UnsafeMutablePointer<Int>
-) -> Bool {
-  let ok = exact_delivery_report_unhealthy(h, reason, count, time, bytes, length)
-  let message = String(decoding: UnsafeBufferPointer(start: reason, count: count), as: UTF8.self)
-  return ok && message != "failed reopen"
-}
-
-@_cdecl("exact_swift_verify_delivery")
-public func exactSwiftVerifyDelivery(
-  _ cfgPtr: UnsafePointer<UInt8>, _ cfgLen: Int,
-  _ urlPtr: UnsafePointer<UInt8>, _ urlLen: Int,
-  _ redirPtr: UnsafePointer<UInt8>, _ redirLen: Int,
-  _ forgedPtr: UnsafePointer<UInt8>, _ forgedLen: Int,
-  _ nowSec: UInt64,
-  _ outPtr: UnsafeMutablePointer<UInt8>, _ outCap: Int
-) -> Int {
-  let cfg = Data(bytes: cfgPtr, count: cfgLen)
-  let urlStr = String(decoding: UnsafeBufferPointer(start: urlPtr, count: urlLen), as: UTF8.self)
-  let redirStr = String(decoding: UnsafeBufferPointer(start: redirPtr, count: redirLen), as: UTF8.self)
-  let forged = Data(bytes: forgedPtr, count: forgedLen)
-  guard let url = URL(string: urlStr), let redir = URL(string: redirStr),
-    let host1 = try? DeliveryHost(configJSON: cfg, origin: url)
-  else { return -1 }
-  do { try host1.applyUpdate(bundleJSON: forged, nowUnixSeconds: nowSec); host1.close(); return -2 } catch {
-    if !error.localizedDescription.contains("InsufficientSignatures") { host1.close(); return -22 }
-  }
-  do { _ = try host1.fetchAndApplyUpdateSync(from: redir, nowUnixSeconds: nowSec); host1.close(); return -23 } catch {}
-  // First pixel starts one background check of the configured origin, which streams v2.
-  let box = Box()
-  let updated = DispatchSemaphore(value: 0)
-  host1.onUpdate = { result in
-    if case .success(let sequence) = result { box.sequence = sequence }
-    updated.signal()
-  }
-  host1.notifyFirstPixelAndScheduleHealth()
-  host1.notifyFirstPixelAndScheduleHealth()
-  guard updated.wait(timeout: .now() + 20) == .success, box.sequence == 2 else { host1.close(); return -3 }
-  host1.close()
-  // An origin start reads the active release's plan from a file before any view exists, and
-  // the view it mounts takes the host, reports first pixel and exits cleanly.
-  let startup = NSObject()
-  let mounted = NSObject()
-  guard
-    let originPlan = DeliveryHost.originPlanPath(
-      attachedTo: startup, name: "app.plan", open: { try? DeliveryHost(configJSON: cfg) }),
-    (try? String(contentsOfFile: originPlan, encoding: .utf8)) == "swift-v2",
-    let started = DeliveryHost.attached(to: startup)
-  else { return -9 }
-  DeliveryHost.transfer(from: startup, to: mounted)
-  guard DeliveryHost.attached(to: startup) == nil, DeliveryHost.attached(to: mounted) === started,
-    (try? started.markFirstPixel(nowMs: 100)) != nil, (try? started.markCleanExit()) != nil
-  else { return -10 }
-  DeliveryHost.detach(from: mounted)
-  // A refused plan read abandons, closes and detaches the view's host; the app runs its embedded plan.
-  let view = NSObject()
-  DeliveryHost.attach(try? DeliveryHost(configJSON: cfg), to: view)
-  guard DeliveryHost.attached(to: view) != nil,
-    DeliveryHost.loadPlan(attachedTo: view, name: "absent.plan") == nil,
-    DeliveryHost.attached(to: view) == nil
-  else { return -6 }
-  // A transient failure in `notifyFirstPixelAndScheduleHealth` (e.g. while suspended) must NOT
-  // latch `firstPixelRequested` forever: once resumed, a subsequent call marks first pixel.
-  if let retryHost = try? DeliveryHost(configJSON: cfg) {
-    let failed = DispatchSemaphore(value: 0)
-    retryHost.onError = { _ in failed.signal() }
-    guard (try? retryHost.suspend()) != nil else { retryHost.close(); return -49 }
-    retryHost.notifyFirstPixelAndScheduleHealth()
-    guard failed.wait(timeout: .now() + 5) == .success else { retryHost.close(); return -50 }
-    retryHost.onError = nil
-    guard (try? retryHost.resume()) != nil else { retryHost.close(); return -51 }
-    retryHost.notifyFirstPixelAndScheduleHealth()
-    guard let statusData = try? retryHost.statusJSON(),
-      let statusObj = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any],
-      statusObj["first_pixel_ms"] is NSNumber
-    else { retryHost.close(); return -52 }
-    _ = try? retryHost.markCleanExit()
-    retryHost.close()
-  } else { return -53 }
-  // Releasing the last reference from a block on the host's own queue must not wait on it.
-  let released = DispatchSemaphore(value: 0)
-  // Only `box` and that block hold the host, so the block's end runs deinit on the queue.
-  box.host = try? DeliveryHost(configJSON: cfg)
-  guard (try? box.host?.suspend()) != nil else { return -7 }
-  box.host?.onError = { _ in
-    box.host = nil
-    released.signal()
-  }
-  box.host?.notifyFirstPixelAndScheduleHealth()
-  guard released.wait(timeout: .now() + 5) == .success else { return -8 }
-  Thread.sleep(forTimeInterval: 0.2)
-  // Two post-first-pixel crashes, the second written after close through a retained handle.
-  for attempt in 0..<2 {
-    guard let h = try? DeliveryHost(configJSON: cfg),
-      let asset = try? h.openAsset("app.plan"),
-      String(decoding: asset, as: UTF8.self) == "swift-v2",
-      (try? h.markFirstPixel(nowMs: 100)) != nil
-    else { return -4 }
-    if attempt == 0 {
-      guard h.markCrashMarker(nowMs: 200), (try? h.abandon()) != nil else { h.close(); return -44 }
-      h.close()
-    } else {
-      guard let handle = h.retainCrashMarker() else { h.close(); return -45 }
-      h.close()
-      let marked = DeliveryHost.markCrashMarker(handle, nowMs: 200)
-      DeliveryHost.releaseCrashMarker(handle)
-      guard marked else { return -46 }
+    // Install and activate a signed update with a different hello.plan.
+    let v2_bytes = b"unified-plan-v2-updated";
+    let v2_sha = sha256(v2_bytes);
+    let v2_manifest = BundleManifest {
+        target: TARGET.to_string(),
+        runtime_abi: 1,
+        plan_format: 1,
+        grants: BTreeSet::new(),
+        linked_capabilities: BTreeSet::new(),
+        schema: Schema {
+            min_read: 1,
+            max_read: 2,
+            writes: 1,
+        },
+        assets: BTreeMap::from([(
+            "hello.plan".to_owned(),
+            Blob {
+                sha256: v2_sha,
+                bytes: v2_bytes.len() as u64,
+            },
+        )]),
+        plan_requirements: None,
+    };
+    let v2_manifest_json = serde_json::to_string(&v2_manifest).unwrap();
+    let v2_manifest_sha = encode_hex(sha256(v2_manifest_json.as_bytes()));
+    let v2_targets = sign_envelope(
+        &format!(
+            "exact-trust-v1:targets\ndomain {DOMAIN}\nchannel {CHANNEL}\nsequence 2\n\
+             issued_at {base_now}\nexpires_at {}\ntarget {TARGET}\ncommit {:040x}\n\
+             manifest_sha256 {v2_manifest_sha}\nmanifest_bytes {}",
+            base_now + 3_600,
+            2,
+            v2_manifest_json.len(),
+        ),
+        &keys.targets,
+    );
+    let v2_bundle = SignedUpdateBundle {
+        root_chain: Vec::new(),
+        timestamp: Some(build_timestamp(&keys, 2, base_now, &v2_targets)),
+        targets: v2_targets,
+        manifest: v2_manifest_json,
+        blobs: BTreeMap::from([(encode_hex(v2_sha), v2_bytes.to_vec())]),
+    };
+    let v2_json = serde_json::to_vec(&v2_bundle).unwrap();
+    unsafe {
+        let h = exact_delivery_open_bootstrap(
+            bs_json.as_ptr(),
+            bs_json.len(),
+            bg_store.as_ptr(),
+            bg_store.len(),
+            u_emb.as_ptr(),
+            u_emb.len(),
+            ea_json.as_ptr(),
+            ea_json.len(),
+            0,
+        );
+        assert!(
+            exact_delivery_apply_update(h, v2_json.as_ptr(), v2_json.len(), base_now + 60),
+            "{}",
+            last_error_string(h)
+        );
+        assert!(exact_delivery_mark_clean_exit(h));
+        exact_delivery_close(h);
     }
-  }
-  // Atomic pair read: missing `app.ibc` in the active generation fails closed, abandons, and detaches.
-  if let missingIbcHost = try? DeliveryHost(configJSON: cfg) {
-    let pairOwner = NSObject()
-    DeliveryHost.attach(missingIbcHost, to: pairOwner)
-    guard DeliveryHost.loadPlanAndAsset(attachedTo: pairOwner, planName: "app.plan", assetName: "app.ibc") == nil,
-      DeliveryHost.attached(to: pairOwner) == nil
-    else { return -47 }
-  } else { return -48 }
-  guard let recovered = try? DeliveryHost(configJSON: cfg),
-    let finalAsset = try? recovered.openAsset("app.plan"),
-    finalAsset.count <= outCap
-  else { return -5 }
-  recovered.close()
-  let updates: [Data] = SIGNED_UPDATES
-  for (reason, update) in zip(["rollback", "failed reopen"], updates) {
-    guard let host = try? DeliveryHost(configJSON: cfg),
-      (try? host.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) != nil
-    else { return -54 }
-    host.close()
-    guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
-    defer { release.close() }
-    var demotions: [Data] = []
-    release.onDemoted = { demotions.append($0) }
-    guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions.isEmpty,
-      (try? release.markFirstPixel(nowMs: 200)) != nil
-    else { return -56 }
-    let result = try? release.reportUnhealthy(reason, nowMs: 300)
-    if reason == "rollback" {
-      guard let result, !result.isEmpty, demotions == [result] else { return -57 }
-    } else {
-      guard result == nil, demotions == [Data()] else { return -56 }
+    // Headless reads see v2 repeatedly without demoting it.
+    for _ in 0..4 {
+        assert_eq!(read_active(b"hello.plan").as_deref(), Some(&v2_bytes[..]));
     }
-  }
-  // A constructor refusal must switch both files before either reaches a window.
-  for (index, update) in updates.dropFirst(2).enumerated() {
-    guard let host = try? DeliveryHost(configJSON: cfg),
-      (try? host.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) != nil
-    else { return -58 }
-    host.close()
-    let owner = NSObject()
-    guard let candidate = try? DeliveryHost(configJSON: cfg) else { return -59 }
-    DeliveryHost.attach(candidate, to: owner)
-    defer { DeliveryHost.detach(from: owner) }
-    if index == 0 {
-      guard DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == finalAsset,
-        DeliveryHost.attached(to: owner) === candidate
-      else { return -63 }
-      continue
+    // Subsequent UI launch still sees v2 staged with sequence 2 (not demoted by background wakes).
+    unsafe {
+        let h = exact_delivery_open_bootstrap(
+            bs_json.as_ptr(),
+            bs_json.len(),
+            bg_store.as_ptr(),
+            bg_store.len(),
+            u_emb.as_ptr(),
+            u_emb.len(),
+            ea_json.as_ptr(),
+            ea_json.len(),
+            0,
+        );
+        assert!(exact_delivery_is_staged(h));
+        assert_eq!(exact_delivery_launch_sequence(h), 2);
+        exact_delivery_close(h);
     }
-    guard let pair = DeliveryHost.loadPlanAndAsset(
-      attachedTo: owner, planName: "app.plan", assetName: "app.ibc"),
-      pair.plan == Data("linked".utf8), pair.asset == Data("good".utf8)
-    else { return -60 }
-    if index == 1 {
-      guard let path = DeliveryHost.originPlanPath(attachedTo: owner, name: "app.plan", withScript: true),
-        (try? Data(contentsOf: URL(fileURLWithPath: path))) == pair.plan,
-        (try? Data(contentsOf: URL(fileURLWithPath: path).deletingLastPathComponent()
-          .appendingPathComponent("app.ibc"))) == pair.asset
-      else { return -64 }
-      guard (try? candidate.markFirstPixel(nowMs: 1)) != nil,
-        (try? candidate.markHealthy(nowMs: 30001)) != nil else { return -61 }
-    } else {
-      guard (try? candidate.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) == nil
-      else { return -62 }
-    }
-  }
-  finalAsset.copyBytes(to: outPtr, count: finalAsset.count)
-  return finalAsset.count
 }
-"#;

@@ -1,6 +1,9 @@
 //! The tests as JSON for the driver (LLP 1012).
 
-use contract_syntax::{DuringOp, Expr, FetchCheck, LayoutOperand, Step, TapForm, TestDecl};
+use contract_syntax::{
+    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, MenuFrom, SocketAnswer, Step, TapForm,
+    TestDecl,
+};
 
 /// A JSON string.
 fn q(s: &str, out: &mut String) {
@@ -148,8 +151,19 @@ fn step_json(step: &Step, s: &mut String) {
                 TapForm::PressAt(x, y) => s.push_str(&format!("\"press\",\"at\":[{x},{y}]")),
                 TapForm::Hover => s.push_str("\"hover\""),
                 TapForm::Dblclick => s.push_str("\"dblclick\""),
-                TapForm::Contextmenu => s.push_str("\"contextmenu\""),
+                TapForm::Contextmenu(from) => {
+                    s.push_str("\"contextmenu\"");
+                    match from {
+                        MenuFrom::Middle => {}
+                        MenuFrom::Point(x, y) => s.push_str(&format!(",\"at\":[{x},{y}]")),
+                        MenuFrom::Keyboard => s.push_str(",\"keyboard\":true"),
+                    }
+                }
                 TapForm::History(delta) => s.push_str(&format!("\"history\",\"history\":{delta}")),
+                TapForm::Action(name) => {
+                    s.push_str("\"action\",\"name\":");
+                    q(name, s);
+                }
                 TapForm::Into(key) => {
                     s.push_str("\"into\",\"key\":");
                     q(key, s);
@@ -186,6 +200,7 @@ fn step_json(step: &Step, s: &mut String) {
             dy,
             to,
             from,
+            release,
             mouse,
             into,
             press,
@@ -210,6 +225,9 @@ fn step_json(step: &Step, s: &mut String) {
             }
             if let Some((x, y)) = from {
                 s.push_str(&format!(",\"from\":[{x},{y}]"));
+            }
+            if let Some((x, y)) = release {
+                s.push_str(&format!(",\"release\":[{x},{y}]"));
             }
             if *mouse {
                 s.push_str(",\"mouse\":true");
@@ -252,6 +270,13 @@ fn step_json(step: &Step, s: &mut String) {
             q(name, s);
             s.push_str(",\"value\":");
             s.push_str(value);
+        }
+        Step::StoredSecret { .. } | Step::ExpectStoredSecret { .. } => {
+            let (op, name) = step.secret_step().unwrap();
+            s.push_str(r#"{"op":"#);
+            q(op, s);
+            s.push_str(r#","name":"#);
+            q(name, s);
         }
         Step::Epoch { value, .. } => {
             s.push_str("{\"op\":\"epoch\",\"value\":");
@@ -310,21 +335,93 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Close { .. } => s.push_str("{\"op\":\"close\""),
         Step::Back { .. } => s.push_str("{\"op\":\"back\""),
         Step::BeforeData { .. } => s.push_str("{\"op\":\"before-data\""),
+        Step::AnswerSocket {
+            prefix,
+            answer: SocketAnswer::Convex(json),
+            ..
+        } => {
+            s.push_str("{\"op\":\"answer-socket\",\"prefix\":");
+            q(prefix, s);
+            s.push_str(",\"convex\":");
+            s.push_str(json);
+        }
+        Step::AnswerEvents {
+            resource: name,
+            events,
+            ..
+        }
+        | Step::AnswerSocket {
+            prefix: name,
+            answer: SocketAnswer::Schedule { events, .. },
+            ..
+        } => {
+            use contract_syntax::StreamEvent;
+            if let Step::AnswerSocket {
+                answer: SocketAnswer::Schedule { code, .. },
+                ..
+            } = step
+            {
+                s.push_str(&format!(
+                    "{{\"op\":\"answer-socket\",\"code\":{code},\"prefix\":"
+                ));
+            } else {
+                s.push_str("{\"op\":\"answer-events\",\"resource\":");
+            }
+            q(name, s);
+            s.push_str(",\"events\":[");
+            for (i, (at, event)) in events.iter().enumerate() {
+                if i > 0 {
+                    s.push(',');
+                }
+                s.push_str(&format!("{{\"at\":{at},"));
+                match event {
+                    StreamEvent::Value(body) => {
+                        s.push_str("\"body\":");
+                        q(body, s);
+                    }
+                    StreamEvent::Close => s.push_str("\"end\":\"close\""),
+                    StreamEvent::Error => s.push_str("\"end\":\"error\""),
+                }
+                s.push('}');
+            }
+            s.push(']');
+        }
         Step::AnswerFetch {
             prefix,
             method,
+            request,
             status,
             headers,
             body,
+            parts,
             ..
         } => {
             s.push_str("{\"op\":\"answer-fetch\",\"prefix\":");
             fetch_filter(prefix, method, s);
+            if let Some(request) = request {
+                s.push_str(&format!(",\"request\":{}", serde_json::json!(request)));
+            }
             s.push_str(",\"response\":");
-            s.push_str(
-                &serde_json::json!({ "status": status, "headers": headers, "body": body })
-                    .to_string(),
-            );
+            if let Some(parts) = parts {
+                use contract_syntax::StreamEvent;
+                let parts_json: Vec<serde_json::Value> = parts
+                    .iter()
+                    .map(|(at, ev)| match ev {
+                        StreamEvent::Value(chunk) => serde_json::json!({ "at": at, "body": chunk }),
+                        StreamEvent::Close => serde_json::json!({ "at": at, "end": "close" }),
+                        StreamEvent::Error => serde_json::json!({ "at": at, "end": "error" }),
+                    })
+                    .collect();
+                s.push_str(
+                    &serde_json::json!({ "status": status, "headers": headers, "parts": parts_json })
+                        .to_string(),
+                );
+            } else {
+                s.push_str(
+                    &serde_json::json!({ "status": status, "headers": headers, "body": body })
+                        .to_string(),
+                );
+            }
         }
         Step::FailFetch {
             prefix,
@@ -343,6 +440,40 @@ fn step_json(step: &Step, s: &mut String) {
                 None => s.push_str(",\"times\":null"),
             }
         }
+        Step::Capture {
+            id,
+            path,
+            clip,
+            width,
+            height,
+            error,
+            message,
+            ..
+        } => {
+            let op = if error.is_empty() {
+                "answer-capture"
+            } else {
+                "fail-capture"
+            };
+            let record = serde_json::json!({ "op": op, "line": line, "id": id, "path": path, "clip": clip,
+                "width": width, "height": height, "error": error, "message": message });
+            return s.push_str(&record.to_string());
+        }
+        Step::CallTool {
+            name,
+            arguments,
+            failed,
+            returns,
+            ..
+        } => {
+            s.push_str(r#"{"op":"call-tool","name":"#);
+            q(name, s);
+            s.push_str(&format!(r#","arguments":{arguments},"failed":{failed}"#));
+            if let Some(value) = returns {
+                s.push_str(r#","returns":"#);
+                s.push_str(value);
+            }
+        }
         Step::AnswerCall { source, body, .. } => {
             s.push_str("{\"op\":\"answer-call\",\"source\":");
             q(source, s);
@@ -358,8 +489,84 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"fail-call\",\"source\":");
             q(source, s);
             s.push_str(",\"kind\":");
-            q(kind.word(), s);
+            match kind {
+                contract_syntax::CallFailure::Kind(kind) => q(kind.word(), s),
+                contract_syntax::CallFailure::Error(code) => {
+                    s.push_str("\"error\",\"code\":");
+                    q(code, s);
+                }
+            }
             s.push_str(&format!(",\"times\":{times}"));
+        }
+        Step::FailSecret { name, .. } => {
+            s.push_str("{\"op\":\"fail-secret\",\"name\":");
+            q(name, s);
+        }
+        Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
+            let op = if matches!(step, Step::DeferSend { .. }) {
+                "defer-send"
+            } else {
+                "release-send"
+            };
+            s.push_str(&format!(r#"{{"op":"{op}","slot":"#));
+            q(slot, s);
+        }
+        Step::Emit {
+            target,
+            event,
+            payload,
+            held,
+            refused,
+            ..
+        } => {
+            let op = if held.is_some() { "defer-emit" } else { "emit" };
+            s.push_str(&format!(r#"{{"op":"{op}","target":"#));
+            q(target, s);
+            s.push_str(",\"event\":");
+            q(event, s);
+            for (key, text) in [("payload", payload), ("as", held)] {
+                if let Some(text) = text {
+                    s.push_str(&format!(",\"{key}\":"));
+                    q(text, s);
+                }
+            }
+            if *refused {
+                s.push_str(",\"expectRefusal\":true");
+            }
+        }
+        Step::ReleaseEmit { name, refused, .. } => {
+            s.push_str("{\"op\":\"release-emit\",\"as\":");
+            q(name, s);
+            if *refused {
+                s.push_str(",\"expectRefusal\":true");
+            }
+        }
+        Step::DeferFetch { prefix, method, .. } => {
+            s.push_str("{\"op\":\"defer-fetch\",\"prefix\":");
+            fetch_filter(prefix, method, s);
+        }
+        Step::ReleaseFetch {
+            prefix,
+            method,
+            times,
+            ..
+        } => {
+            s.push_str("{\"op\":\"release-fetch\",\"prefix\":");
+            fetch_filter(prefix, method, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
+        }
+        Step::DeferCall { source, .. } => {
+            s.push_str("{\"op\":\"defer-call\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseCall { source, times, .. } => {
+            s.push_str("{\"op\":\"release-call\",\"source\":");
+            q(source, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
         }
         Step::PassFetch { prefix, .. } => {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");
@@ -433,7 +640,12 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"for\":{ms}"));
             }
         }
-        Step::Pick { target, paths, .. } => {
+        Step::Pick {
+            target,
+            paths,
+            failed,
+            ..
+        } => {
             s.push_str("{\"op\":\"pick\",\"target\":");
             q(target, s);
             s.push_str(",\"paths\":[");
@@ -444,6 +656,9 @@ fn step_json(step: &Step, s: &mut String) {
                 q(path, s);
             }
             s.push(']');
+            if *failed {
+                s.push_str(",\"error\":true");
+            }
         }
         Step::Authorize { cancel, .. } => {
             s.push_str(&format!("{{\"op\":\"authorize\",\"cancel\":{cancel}"));
@@ -465,6 +680,30 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Screenshot { path, .. } => {
             s.push_str("{\"op\":\"screenshot\",\"path\":");
             q(path, s);
+        }
+        Step::ScreenshotRegion {
+            target,
+            rect,
+            name,
+            within,
+            except,
+            ..
+        } => {
+            let op = if within.is_some() {
+                "expect"
+            } else {
+                "remember"
+            };
+            s.push_str(&format!(r#"{{"op":"{op}-screenshot","target":"#));
+            q(target, s);
+            s.push_str(&format!(r#","rect":{rect:?},"name":"#));
+            q(name, s);
+            if let Some(n) = within {
+                s.push_str(&format!(r#","within":{n}"#));
+            }
+            if *except > 0 {
+                s.push_str(&format!(r#","except":{}"#, f64::from(*except) / 100.0));
+            }
         }
         Step::ExpectRefusal { target, .. } => {
             s.push_str("{\"op\":\"expect-refusal\",\"target\":");
@@ -488,6 +727,12 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"expect-focused\",\"target\":");
             q(target, s);
         }
+        Step::RememberLayout { target, name, .. } => {
+            s.push_str("{\"op\":\"remember-layout\",\"target\":");
+            q(target, s);
+            s.push_str(",\"name\":");
+            q(name, s);
+        }
         Step::ExpectLayout {
             target,
             dimension,
@@ -496,8 +741,8 @@ fn step_json(step: &Step, s: &mut String) {
             tolerance,
             ..
         } => {
-            s.push_str("{\"op\":\"expect-layout\",\"target\":");
-            q(target, s);
+            s.push_str("{\"op\":\"expect-layout\",");
+            layout_box(target, s);
             s.push_str(&format!(
                 ",\"dimension\":\"{dimension}\",\"comparison\":\"{}\",\"value\":",
                 comparison_name(*comparison)
@@ -509,8 +754,8 @@ fn step_json(step: &Step, s: &mut String) {
                     dimension,
                     offset,
                 } => {
-                    s.push_str("{\"target\":");
-                    q(target, s);
+                    s.push('{');
+                    layout_box(target, s);
                     s.push_str(",\"dimension\":");
                     q(dimension, s);
                     if let Some(offset) = offset {
@@ -604,6 +849,30 @@ fn step_json(step: &Step, s: &mut String) {
         }
         // @ref LLP 1125 §4 — the driver's `prefer midi.*` and `tap midi`, and `state.midi.sent`.
         Step::Midi { step, .. } => midi_step(step, s),
+        Step::DismissBrowser { .. } => s.push_str(r#"{"op":"dismiss-browser""#),
+        Step::Scroll { target, .. } => {
+            s.push_str(r#"{"op":"scroll","target":"#);
+            q(target, s);
+        }
+        Step::ExpectSocket { prefix, check, .. } => {
+            use contract_syntax::SocketCheck;
+            s.push_str(r#"{"op":"expect-socket","prefix":"#);
+            q(prefix, s);
+            match check {
+                SocketCheck::Times(times) => s.push_str(&format!(",\"times\":{times}")),
+                SocketCheck::Text(text) => {
+                    s.push_str(",\"text\":");
+                    q(text, s);
+                }
+                SocketCheck::Json(json) => s.push_str(&format!(",\"json\":{json}")),
+            }
+        }
+        Step::ExpectSent { path, value, .. } => {
+            s.push_str(r#"{"op":"expect-sent","path":"#);
+            q(path, s);
+            s.push_str(r#","value":"#);
+            state_literal(value, s);
+        }
         Step::ExpectState {
             name,
             comparison,
@@ -616,6 +885,14 @@ fn step_json(step: &Step, s: &mut String) {
             q(comparison_name(*comparison), s);
             s.push_str(",\"value\":");
             state_literal(value, s);
+        }
+        Step::On { hosts, steps, .. } => {
+            s.push_str(&format!(r#"{{"op":"on","hosts":{hosts:?},"steps":"#));
+            steps_json(steps, s);
+        }
+        Step::Burst { steps, .. } => {
+            s.push_str(r#"{"op":"burst","steps":"#);
+            steps_json(steps, s);
         }
         Step::Perf { steps, .. } => {
             s.push_str("{\"op\":\"perf\",\"steps\":");
@@ -649,7 +926,11 @@ fn step_json(step: &Step, s: &mut String) {
             }
         }
         Step::ExpectRequest {
-            method, url, body, ..
+            method,
+            url,
+            body,
+            file,
+            ..
         } => {
             s.push_str("{\"op\":\"expect-request\",\"method\":");
             q(method, s);
@@ -659,6 +940,13 @@ fn step_json(step: &Step, s: &mut String) {
             match body {
                 Some(b) => q(b, s),
                 None => s.push_str("null"),
+            }
+            if let Some(file) = file {
+                s.push_str(",\"file\":");
+                q(&file.path, s);
+                if let Some((start, end)) = file.range {
+                    s.push_str(&format!(",\"bytes\":[{start},{end}]"));
+                }
             }
         }
         Step::ExpectNoRequests { .. } => s.push_str("{\"op\":\"expect-no-requests\""),
@@ -851,9 +1139,19 @@ fn property_value(v: &contract_syntax::PropertyValue, s: &mut String) {
     }
 }
 
+fn layout_box(target: &LayoutBox, s: &mut String) {
+    let (key, value) = match target {
+        LayoutBox::Live(target) => ("target", target),
+        LayoutBox::Remembered(name) => ("remembered", name),
+    };
+    s.push_str(&format!("\"{key}\":"));
+    q(value, s);
+}
+
 fn comparison_name(comparison: contract_syntax::StateComparison) -> &'static str {
     match comparison {
         contract_syntax::StateComparison::Equal => "equal",
+        contract_syntax::StateComparison::NotEqual => "not-equal",
         contract_syntax::StateComparison::AtLeast => "at-least",
         contract_syntax::StateComparison::AtMost => "at-most",
         contract_syntax::StateComparison::In => "in",
@@ -864,6 +1162,11 @@ fn state_literal(value: &Expr, s: &mut String) {
         Expr::Number(n, _) => s.push_str(&format!("{n}")),
         Expr::Str(t, _) => q(t, s),
         Expr::Bool(b, _) => s.push_str(&format!("{b}")),
+        Expr::Ident(path, _) => {
+            s.push_str(r#"{"state":"#);
+            q(path, s);
+            s.push('}');
+        }
         Expr::Some(inner, _) => {
             s.push_str("{\"some\":");
             state_literal(inner, s);

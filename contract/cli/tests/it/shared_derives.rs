@@ -234,6 +234,30 @@ fn transitive_derives_share_without_a_direct_view_read() {
     );
 }
 
+/// The prop is computed from the caller's row, and the derive reads it inside a callback
+/// and once more outside it.
+#[test]
+fn a_row_childs_derive_with_a_computed_prop_has_one_body() {
+    let source = "component App:\n  state n = 1\n  view:\n    column:\n      for r in range(3) key=r:\n        Child(n=n + r)\ncomponent Child(n: number):\n  derive low = range(9).filter(k => k >= n).length + n\n  view:\n    column:\n      text `${low}`\n      for i in range(4) key=i:\n        text `${low + i} of ${n}`\n";
+    for input in ["n + r", "floor(n + r)"] {
+        let source = source.replace("n + r", input);
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+        let filters = |code: &[u8]| {
+            instructions(code)
+                .filter(|ins| ins.as_ref().unwrap().op == Opcode::Filter)
+                .count()
+        };
+        assert_eq!(filters(&plan.code), 1, "{input}");
+        let low = (plan.derives.iter())
+            .position(|d| d.unsettled && filters(plan.code(d.body)) == 1)
+            .expect("the view reads the derive's own row");
+        let reads = instructions(&plan.code)
+            .map(Result::unwrap)
+            .filter(|ins| ins.op == Opcode::LoadDerive && ins.args[0] as usize == low);
+        assert_eq!(reads.count(), 2);
+    }
+}
+
 #[test]
 fn equivalent_aliases_keep_their_style_on_the_runner() {
     let runner = Runner::boot(
@@ -343,4 +367,141 @@ fn executable_call_limit_names_the_load_instruction() {
         refusal.detail,
         format!("binding {text}: CallLimit {{ pc: {pc} }}")
     );
+}
+
+#[test]
+fn a_derive_too_deep_to_bind_its_props_compiles_until_the_view_reads_it() {
+    let source = |depth: usize, view: &str| {
+        let chain: String = (1..depth)
+            .map(|i| format!("  derive d{i} = d{} + 1\n", i - 1))
+            .collect();
+        format!(
+            "component App:\n  state m = 1\n  view:\n    Child(n=m * 2 + 1, a=m * 3, b=m * 4, c=m * 5)\n\ncomponent Child(n: number, a: number, b: number, c: number):\n  state out = 0\n  derive d0 = (n + n) + (a + a) + (b + b) + (c + c)\n{chain}  action read:\n    out = d{}\n  view:\n    column:\n      button \"Read\" press=read\n      text `${{{view}}}`\n",
+            depth - 1
+        )
+    };
+    // The compiler's main thread has room for this depth; a test thread does not.
+    let check = move || {
+        contract::compile(&source(94, "out")).unwrap();
+        let refusal = contract::compile(&source(94, "d93")).unwrap_err();
+        assert!(
+            format!("{refusal:?}").contains("syntax-derive-depth"),
+            "{refusal:?}"
+        );
+        contract::compile(&source(92, "d91")).unwrap();
+    };
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(check)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn one_binding_can_read_a_large_computed_prop_directly_and_through_a_derive() {
+    for label in ["count + values.length", "count + count", "count + after"] {
+        let source = format!(
+            "component App:\n  state n = 40000\n  view:\n    Child(values=range(n))\ncomponent Child(values: number[]):\n  derive count = values.length\n  derive after = values.length + 1\n  view:\n    text `${{{label}}}` testId=\"size\"\n"
+        );
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+        let runner = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let key = runner.kernel().find_by_test_id("size")[0];
+        let node = runner.kernel().node_by_key(key).unwrap();
+        let expected = if label.ends_with("after") {
+            "80001"
+        } else {
+            "80000"
+        };
+        assert_eq!(node.props.str(PropId::Text), Some(expected), "{label}");
+    }
+}
+
+/// An app whose child has a derive that fails until `arm`. `label` is the text of the child's
+/// three lines, and `members` are more of its members.
+fn armed_total(label: &str, members: &str) -> String {
+    let lines = format!("      text {label}\n").repeat(3);
+    format!(
+        "component App:
+  state on = false
+  state n = -1
+  action arm:
+    n = 3
+    on = true
+  view:
+    column:
+      button \"Arm\" press=arm
+      Total(on=on, n=n)
+
+component Total(on: bool, n: number):
+  state ticks = 0
+  derive sum = range(n).map(i => i * 3 + 1).filter(i => i > 2 && i != 7).length
+  action tick:
+    ticks = ticks + 1
+{members}  view:
+    column:
+{lines}"
+    )
+}
+
+const GUARDED: &str = "(on ? `${sum}` : \"off\")";
+
+#[test]
+fn a_build_admits_a_derive_whose_guard_keeps_it_from_failing() {
+    for members in [
+        "",
+        "  task poll when on && sum > 0:\n    every(1000, tick)\n",
+    ] {
+        let source = armed_total(GUARDED, members);
+        let plan = contract::compile(&source).unwrap();
+        assert!(plan.derives.iter().any(|d| d.unsettled));
+        let mut engine = from_plan_viewport(plan.clone(), 1, DEFAULT_VIEWPORT).unwrap();
+        engine.open("/").unwrap();
+        contract::check(&plan).unwrap();
+        contract::bake(plan, Empty).unwrap();
+    }
+}
+
+#[test]
+fn a_preview_admits_a_derive_whose_guard_keeps_it_from_failing() {
+    let source = armed_total(GUARDED, "") + "preview \"Off\":\n  App()\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
+    let report = contract::verify_previews_path_json(&path, None, Some(&source)).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+}
+
+#[test]
+fn a_scenario_admits_a_derive_whose_guard_keeps_it_from_failing() {
+    let scenario = "assert App():\n  expect on == false\n  do arm()\n  expect n == 3\n";
+    contract::compile(&(armed_total(GUARDED, "") + scenario)).unwrap();
+}
+
+#[test]
+fn a_build_refuses_a_failing_derive_that_is_read_at_the_start() {
+    let canvas = format!("{GUARDED}\n      canvas surface=chart(count=sum) width=10 height=10");
+    for (label, members) in [
+        (canvas.as_str(), ""),
+        ("`${sum}`", ""),
+        ("(on ? \"on\" : `${sum}`)", ""),
+        (
+            GUARDED,
+            "  task poll when sum > 0:\n    every(1000, tick)\n",
+        ),
+    ] {
+        let plan = contract::compile(&armed_total(label, members)).unwrap();
+        assert!(plan.derives.iter().any(|d| d.unsettled));
+        let checked = contract::check(&plan).expect_err(label);
+        let baked = contract::bake(plan, Empty).expect_err(label);
+        for error in [checked, baked] {
+            let error = error.to_string();
+            assert!(error.starts_with("Trap(RangeCount"), "{label}: {error}");
+        }
+    }
 }

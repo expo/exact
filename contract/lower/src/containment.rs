@@ -1,8 +1,8 @@
 //! Validation and wire lowering for web containment styles
 //! (`content-visibility` and `contain-intrinsic-height`).
-use crate::{err, values, LowerError};
-use contract_syntax::{Expr, Span};
-use exact_kernel_style::{StyleId, StyleProps, StyleValue};
+use crate::{err, tags, values, LowerError};
+use contract_syntax::{Attr, Expr, Span};
+use exact_kernel_style::{NodeType, StyleId, StyleProps, StyleValue};
 
 const WS: [char; 5] = ['\t', '\n', '\u{c}', '\r', ' '];
 
@@ -53,6 +53,9 @@ pub(crate) fn check_content_visibility(
                 check(some, name, some.span())?;
                 check(none, name, none.span())
             }
+            Expr::EnumMatch { arms, .. } => arms
+                .iter()
+                .try_for_each(|arm| check(&arm.body, name, arm.body.span())),
             Expr::Let { body, .. } => check(body, name, body.span()),
             _ => err(
                 "lower-attr-value",
@@ -64,6 +67,45 @@ pub(crate) fn check_content_visibility(
         }
     }
     check(value, name, attr_span)
+}
+
+/// The build decides which boxes choose among their children, and only a block has the
+/// containment that keeps its width independent of the choice (LLP 1186.009).
+pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Result<(), LowerError> {
+    let name = &a.name;
+    if name != "-exact-view-that-fits" {
+        return Ok(());
+    }
+    if !matches!(&a.value, Expr::Str(word, _) if StyleId::ViewThatFits.enum_from_name(word).is_some())
+    {
+        return err(
+            "lower-attr-value",
+            format!("`{name}` takes the literal \"horizontal\", \"vertical\", \"horizontal-group\" or \"none\""),
+            a.span,
+        );
+    }
+    if matches!(tag, "table" | "thead" | "tbody" | "tfoot" | "tr") {
+        return err(
+            "lower-attr-tag",
+            format!("`{name}` does not work on a `{tag}`; put it on a `view`, with a `table` of its own for each version"),
+            a.span,
+        );
+    }
+    let view = tags::tag(tag).is_some_and(|tag| tag.node_type == NodeType::View);
+    let display = attrs.iter().rfind(|a| a.name == "display");
+    let block = display.is_none_or(|a| {
+        crate::components_frames::style_results(&a.value)
+            .into_iter()
+            .all(|e| matches!(e, Expr::Str(word, _) if matches!(word.as_str(), "block" | "none")))
+    });
+    if view && block && tags::flex_container(tag, attrs).is_none() {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        format!("`{name}` works on a block only; put the versions in a `view` of their own, with no `display` but `block` or `none`"),
+        a.span,
+    )
 }
 
 /// Validate one leaf expression of authored `contain-intrinsic-height`
@@ -108,6 +150,23 @@ fn rewrite(e: &Expr, name: &str, span: Span) -> Result<Expr, LowerError> {
             none: Box::new(rewrite(none, name, none.span())?),
             span: *s,
         }),
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            span: s,
+        } => {
+            let mut arms = arms.clone();
+            for arm in &mut arms {
+                arm.body = rewrite(&arm.body, name, arm.body.span())?;
+            }
+            Ok(Expr::EnumMatch {
+                subject: subject.clone(),
+                outcome: outcome.clone(),
+                arms,
+                span: *s,
+            })
+        }
         Expr::Let {
             name: binding,
             value,

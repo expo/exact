@@ -1,14 +1,15 @@
 //! Navigation resolves actual compiler namespaces and original identifier ranges.
 
+use crate::folder::Folder;
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
-struct Fixture(PathBuf);
+mod refusals;
+
+struct Fixture(Folder);
 impl Fixture {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-symbols-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+    fn new() -> Self {
+        let path = Folder::new();
         Self(path)
     }
     fn write(&self, name: &str, source: &str) -> PathBuf {
@@ -29,11 +30,6 @@ impl Fixture {
             &contract::editor_symbols_json(&self.write("app.contract", source), None).unwrap(),
         )
         .unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
@@ -75,7 +71,7 @@ fn line(source: &str, text: &str) -> usize {
 #[test]
 fn bounded_lists_keep_the_element_shape_symbol() {
     let source = "type Item = {\n  label: string,\n}\ntype Props = {\n  rows: Item[2],\n}\ncomponent App:\n  view:\n    text \"Example\"\n";
-    let f = Fixture::new("bounded-list-element");
+    let f = Fixture::new();
     let graph = f.query(source);
     let reads = at_line(&graph, "Item", line(source, "rows: Item"));
     assert_eq!(reads.len(), 1, "{graph}");
@@ -92,7 +88,7 @@ fn bounded_lists_keep_the_element_shape_symbol() {
 #[test]
 fn a_bounded_lists_binders_read_the_element_shapes_fields() {
     let source = "type Row = {\n  id: string,\n}\ncomponent App:\n  state rows: Row[8] = []\n  resource details = detail(row.id) for row in rows key=row.id as shape string\n  view:\n    column:\n      for each in rows key=each.id:\n        text each.id\n      text rows.map((mapped) => mapped.id).join(\",\")\n";
-    let f = Fixture::new("bounded-list-binders");
+    let f = Fixture::new();
     let graph = f.query(source);
     let id = definition(&graph, "field", "id", Some("Row"));
     for (at, reads) in [
@@ -125,7 +121,7 @@ fn resource_context_references_resolve_at_their_original_source_ranges() {
   view
     text status
 "#;
-    let f = Fixture::new("resource-context");
+    let f = Fixture::new();
     let graph = f.query(source);
     for (name, kind) in [("car", "state"), ("sample", "derive"), ("minute", "state")] {
         let refs = at_line(&graph, name, line(source, "resource status"));
@@ -178,14 +174,17 @@ component Row:
     onPick: action
   inject:
     accent: string
+  slot:
+    tone = accent
   view:
     button press=onPick(item) background-color=accent:
       text label(item)
+      children
 "##;
 
 #[test]
 fn exact_ranges_cover_declarations_sources_locals_fields_and_ids() {
-    let f = Fixture::new("ranges");
+    let f = Fixture::new();
     let graph = f.query(SOURCE);
     for symbol in defs(&graph).iter().chain(refs(&graph)) {
         let actual = spelling(symbol);
@@ -205,6 +204,7 @@ fn exact_ranges_cover_declarations_sources_locals_fields_and_ids() {
         ("task", "ticker"),
         ("provide", "accent"),
         ("inject", "accent"),
+        ("slot", "tone"),
         ("id", "entry"),
         ("testId", "entry-test"),
     ] {
@@ -237,8 +237,23 @@ fn exact_ranges_cover_declarations_sources_locals_fields_and_ids() {
 }
 
 #[test]
+fn forget_names_the_state_even_when_a_parameter_shadows_it() {
+    let source = r#"component App:
+  state units = "C" persist
+  action reset(units: string):
+    forget units
+"#;
+    let f = Fixture::new();
+    let graph = f.editor_query(source);
+    let found = at_line(&graph, "units", line(source, "forget units"));
+    assert_eq!(found.len(), 1);
+    assert_eq!(target(&graph, found[0])["kind"], "state");
+    assert_eq!(spelling(found[0]), "units");
+}
+
+#[test]
 fn parameters_and_branch_bindings_shadow_reads_but_never_assignment_targets() {
-    let f = Fixture::new("shadow");
+    let f = Fixture::new();
     let graph = f.query(SOURCE);
     let both = at_line(&graph, "textValue", line(SOURCE, "textValue = textValue"));
     assert_eq!(both.len(), 2);
@@ -257,7 +272,7 @@ fn parameters_and_branch_bindings_shadow_reads_but_never_assignment_targets() {
 
 #[test]
 fn field_references_use_the_inferred_shape_and_component_arguments_name_props() {
-    let f = Fixture::new("fields");
+    let f = Fixture::new();
     let graph = f.query(SOURCE);
     for (function, shape) in [("fn label", "Item"), ("fn otherLabel", "Other")] {
         let reference = at_line(&graph, "label", line(SOURCE, function));
@@ -275,7 +290,7 @@ fn field_references_use_the_inferred_shape_and_component_arguments_name_props() 
 
 #[test]
 fn imported_definitions_are_canonical_and_imports_point_at_names() {
-    let f = Fixture::new("imports");
+    let f = Fixture::new();
     let row = f
         .write(
             "lib/row.contract",
@@ -305,7 +320,7 @@ fn imported_definitions_are_canonical_and_imports_point_at_names() {
 
 #[test]
 fn shape_and_function_only_modules_are_queryable_without_a_fake_app() {
-    let f = Fixture::new("module");
+    let f = Fixture::new();
     let graph=f.query("type Item = {\n  name: string,\n}\nfn title(item: Item) -> string = item.name\nstyle Card:\n  padding=8\n");
     definition(&graph, "shape", "Item", None);
     definition(&graph, "style", "Card", None);
@@ -317,7 +332,7 @@ fn shape_and_function_only_modules_are_queryable_without_a_fake_app() {
 
 #[test]
 fn duplicate_ids_report_all_authored_targets() {
-    let f = Fixture::new("ids");
+    let f = Fixture::new();
     let graph=f.query("component App\n  action focusEntry\n    focus(\"entry\")\n  action dismiss\n    blur(\"entry\")\n  view\n    column\n      input id=\"entry\"\n      input id=\"entry\"\n");
     let refs: Vec<_> = refs(&graph).iter().filter(|r| r["kind"] == "id").collect();
     assert_eq!(refs.len(), 4, "focus and blur each name both targets");
@@ -327,7 +342,7 @@ fn duplicate_ids_report_all_authored_targets() {
 
 #[test]
 fn font_families_resolve_literal_element_and_style_uses_with_exact_ranges() {
-    let f = Fixture::new("fonts");
+    let f = Fixture::new();
     let graph = f.query(
         r#"font "Élan \"Display\"" = "assets/display.otf"
 font "Body Face"
@@ -369,8 +384,37 @@ component App
 }
 
 #[test]
+fn compiler_generated_names_have_no_symbols() {
+    let f = Fixture::new();
+    for source in [
+        "component App:\n  state id = 1\n  view:\n    column:\n      Card() key=id\ncomponent Card:\n  view:\n    text \"a\"\n",
+        "component App:\n  view:\n    text(\"a\", opacity=1):\n      @media (min-width: 500px):\n        opacity=0.5\n",
+        "style A:\n  opacity=0.2\n  when env.reducedMotion:\n    opacity=0.6\ncomponent App:\n  view:\n    text(\"a\", class=A)\n",
+    ] {
+        for graph in [f.query(source), f.editor_query(source)] {
+            definition(&graph, "component", "App", None);
+            for symbol in defs(&graph).iter().chain(refs(&graph)) {
+                assert_eq!(spelling(symbol), symbol["name"], "{symbol}");
+            }
+        }
+    }
+}
+
+#[test]
+fn reusing_an_authored_viewport_keeps_only_the_written_width_read() {
+    let f = Fixture::new();
+    let source = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text(`${viewport.width}`, opacity=1):\n      @media (max-width: 500px):\n        opacity=0.5\n";
+    for graph in [f.query(source), f.editor_query(source)] {
+        let call = definition(&graph, "source", "exactViewport", None);
+        assert_eq!(spelling(call), "exactViewport");
+        let width = refs(&graph).iter().filter(|r| r["name"] == "width");
+        assert_eq!(width.map(spelling).collect::<Vec<_>>(), ["width"]);
+    }
+}
+
+#[test]
 fn imported_fonts_keep_their_declaration_and_use_locations() {
-    let f = Fixture::new("font-imports");
+    let f = Fixture::new();
     let font = f
         .write(
             "font.contract",
@@ -421,7 +465,7 @@ fn imported_fonts_keep_their_declaration_and_use_locations() {
 
 #[test]
 fn navigation_uses_build_import_refusals_including_cached_name_checks_and_cycles() {
-    let f = Fixture::new("refusals");
+    let f = Fixture::new();
     f.write("row.contract", "component Row\n  view\n    text \"row\"\n");
     for source in [
         "use Row from \"./row.contract\"\nuse Missing from \"./row.contract\"\ncomponent App\n  view\n    Row()\n",
@@ -438,7 +482,7 @@ fn navigation_uses_build_import_refusals_including_cached_name_checks_and_cycles
 
 #[test]
 fn exact_name_queries_preserve_ambiguous_definitions_and_reference_targets() {
-    let f = Fixture::new("named");
+    let f = Fixture::new();
     let root = f.write("app.contract", SOURCE);
     let full: Value = serde_json::from_str(&contract::symbols_json(&root, None).unwrap()).unwrap();
     for name in [
@@ -479,7 +523,7 @@ fn exact_name_queries_preserve_ambiguous_definitions_and_reference_targets() {
 
 #[test]
 fn cli_named_queries_accept_literal_names_and_keep_json_read_only() {
-    let f = Fixture::new("named-cli");
+    let f = Fixture::new();
     let source = "font \"Élan Display\" = \"assets/font.otf\"\ncomponent App\n  view\n    text \"font\" font-family=\"Élan Display\"\n    input id=\"--entry\"\n";
     let root = f.write("app.contract", source);
     for (name, definitions, references) in
@@ -530,7 +574,7 @@ fn cli_named_queries_accept_literal_names_and_keep_json_read_only() {
 
 #[test]
 fn cli_is_read_only_json_and_refuses_extra_arguments() {
-    let f = Fixture::new("cli");
+    let f = Fixture::new();
     let root = f.write("app.contract", SOURCE);
     let out = Command::new(env!("CARGO_BIN_EXE_contract"))
         .arg("symbols")
@@ -565,7 +609,7 @@ fn cli_is_read_only_json_and_refuses_extra_arguments() {
 
 #[test]
 fn built_in_type_names_do_not_resolve_to_unrelated_authored_shapes() {
-    let f = Fixture::new("primitive-types");
+    let f = Fixture::new();
     for ty in ["string", "number", "bool", "unit"] {
         let field = if ty == "string" { "number" } else { "string" };
         let source = format!(
@@ -579,7 +623,7 @@ fn built_in_type_names_do_not_resolve_to_unrelated_authored_shapes() {
 
 #[test]
 fn route_paths_and_router_slot_offsets_follow_the_type_checker() {
-    let f = Fixture::new("routes");
+    let f = Fixture::new();
     let graph = f.query("routes nav:\n  home \"/\"\n  item \"/item/:id\"\ntype Item = {\n  label: string,\n}\ncomponent App:\n  state selected = \"one\"\n  resource item = load() as shape Item\n  derive url = path(\"item\", selected)\n  view:\n    text `${nav.tab} ${item.label} ${url}`\n");
     let route = refs(&graph)
         .iter()
@@ -603,7 +647,7 @@ fn route_paths_and_router_slot_offsets_follow_the_type_checker() {
 
 #[test]
 fn each_definition_has_its_type_as_typescript_and_the_shapes_its_types_name() {
-    let f = Fixture::new("types");
+    let f = Fixture::new();
     let graph = f.editor_query(
         r#"routes nav:
   home "/"
@@ -706,7 +750,7 @@ component Row:
 /// declare different shapes of one name: each keeps its own.
 #[test]
 fn files_read_on_their_own_keep_their_own_shapes_of_one_name() {
-    let f = Fixture::new("alone-shapes");
+    let f = Fixture::new();
     let other = f.write(
         "other.contract",
         "type Item = {\n  title: string,\n}\nfn name(value: Item) -> string = value.title\n",
@@ -746,7 +790,7 @@ component App:
 
 #[test]
 fn a_shape_typescript_cannot_name_is_written_by_an_alias_no_shape_has() {
-    let f = Fixture::new("types-alias");
+    let f = Fixture::new();
     let graph = f.editor_query(
         r#"type A-B = {
   x: number,
@@ -781,7 +825,7 @@ component App:
 
 #[test]
 fn a_declaration_the_check_leaves_out_has_no_type_of_its_namesake() {
-    let f = Fixture::new("types-duplicate");
+    let f = Fixture::new();
     let path = f.write(
         "app.contract",
         r#"type Item = {
@@ -830,7 +874,7 @@ component App:
 
 #[test]
 fn a_refused_check_keeps_the_declared_types_of_shapes_and_fields_only() {
-    let f = Fixture::new("types-refused");
+    let f = Fixture::new();
     let path = f.write(
         "app.contract",
         "type Item = {\n  id: string,\n}\ncomponent App:\n  state count = 0\n  view:\n    text count.foo\n",
@@ -854,7 +898,7 @@ fn a_refused_check_keeps_the_declared_types_of_shapes_and_fields_only() {
 #[test]
 fn a_let_is_a_local_for_its_block_and_a_record_names_its_shape_and_fields() {
     // LLP 1035.005.000 D2 and D3.
-    let fixture = Fixture::new("let-records");
+    let fixture = Fixture::new();
     let graph = fixture.query(
         "type F = {\n  title: string,\n  done: bool,\n}\ncomponent App:\n  state f = F(title=\"a\", done=false)\n  action go:\n    let next = f with { done: true }\n    f = next\n  view:\n    text f.title\n",
     );
@@ -884,19 +928,20 @@ fn a_let_is_a_local_for_its_block_and_a_record_names_its_shape_and_fields() {
 fn a_call_refers_to_its_callee_and_the_caller_writes_what_it_writes() {
     // LLP 1089 D5: `symbols --name enter` answers what Enter touches.
     let source = r#"component App
-  state sel = 0
   state seen = 0
   state log = ""
-  action follow(v: number)
+  action Picked(v: number)
     seen = v
   action enter(next: number)
     log = "enter"
-    follow(next)
+    Picked(next)
+  provide
+    onPick = Picked(3)
   view
     column
       button press=enter(1) testId="enter"
         text "enter"
-      Row(go=follow)
+      Row(go=Picked)
 
 component Row
   props
@@ -909,13 +954,15 @@ component Row
     button press=tap testId="tap"
       text "tap"
 "#;
-    let f = Fixture::new("calls");
+    let f = Fixture::new();
     let graph = f.query(source);
     let enter = definition(&graph, "action", "enter", None);
     assert_eq!(enter["writes"], serde_json::json!(["seen", "log"]));
-    let call = at_line(&graph, "follow", line(source, "    follow(next)"));
-    assert_eq!(call.len(), 1);
-    assert_eq!(target(&graph, call[0])["kind"], "action");
+    for expr in ["Picked(next)", "onPick = Picked(3)"] {
+        let call = at_line(&graph, "Picked", line(source, expr));
+        assert_eq!(call.len(), 1, "{expr}");
+        assert_eq!(target(&graph, call[0])["kind"], "action");
+    }
     let prop = at_line(&graph, "go", line(source, "    go(2)"));
     assert_eq!(prop.len(), 1);
     assert_eq!(target(&graph, prop[0])["kind"], "prop");
@@ -928,7 +975,7 @@ component Row
 fn an_ambiguous_call_in_an_imported_component_is_refused_alike_with_its_declaration() {
     // LLP 1089 D1: build and navigation report the same refusal, its
     // related location in the imported file where the prop is declared.
-    let f = Fixture::new("ambiguous");
+    let f = Fixture::new();
     let viewer = f.write(
         "viewer.contract",
         "component Viewer\n  props\n    close: action\n  action swiped\n    close()\n  view\n    button press=swiped testId=\"swipe\"\n      text \"x\"\n",
@@ -988,42 +1035,6 @@ fn refused(root: &std::path::Path, hidden: &[&str]) -> Value {
     graph
 }
 
-#[test]
-fn a_syntax_refusal_in_one_file_keeps_the_symbols_of_what_parsed() {
-    let f = Fixture::new("partial-syntax");
-    let app = "use Row from \"./row.contract\"\ncomponent App\n  state count = 0\n  view\n    column\n      text `${count}`\n      Row(label=\"x\")\n";
-    let row = "component Row\n  props\n    label: string\n  state taps = 0\n  action tap\n    taps = = 1\n  action reset\n    taps = 0\n  view\n    button press=reset\n      text label\n";
-    f.write("row.contract", row);
-    let root = f.write("app.contract", app);
-    let graph = refused(&root, &["tap"]);
-    assert!(graph["errors"][0]["file"]
-        .as_str()
-        .unwrap()
-        .ends_with("row.contract"));
-    for (kind, name) in [
-        ("component", "App"),
-        ("state", "count"),
-        ("component", "Row"),
-        ("prop", "label"),
-        ("state", "taps"),
-        ("action", "reset"),
-    ] {
-        definition(&graph, kind, name, None);
-    }
-    let edges = |name: &str, line: usize| -> Vec<&str> {
-        at_line(&graph, name, line)
-            .iter()
-            .map(|r| target(&graph, r)["kind"].as_str().unwrap())
-            .collect()
-    };
-    assert_eq!(edges("count", 6), ["state"]);
-    assert_eq!(edges("Row", 7), ["component"]);
-    assert_eq!(edges("label", 7), ["prop"]);
-    assert_eq!(edges("taps", 8), ["state"]);
-    assert_eq!(edges("reset", 10), ["action"]);
-    assert_eq!(edges("label", 11), ["prop"]);
-}
-
 /// The kinds of the definitions each reference to `name` on `line` has an
 /// edge to.
 fn edges<'a>(graph: &'a Value, name: &str, line: usize) -> Vec<&'a str> {
@@ -1034,207 +1045,8 @@ fn edges<'a>(graph: &'a Value, name: &str, line: usize) -> Vec<&'a str> {
 }
 
 #[test]
-fn a_program_that_does_not_load_keeps_each_file_that_parsed() {
-    let f = Fixture::new("partial-load");
-    // A `use` that names no file: the root and its members file still read.
-    let more = f.write(
-        "more.contract",
-        "members App\n  derive doubled = 2\n  derive twice = doubled * 2\n",
-    );
-    let root = f.write(
-        "app.contract",
-        "use Row from \"./missing.contract\"\ncomponent App\n  state count = 0\n  members \"./more.contract\"\n  view\n    text `${count} ${doubled}`\n    Row()\n",
-    );
-    let graph = refused(&root, &[]);
-    assert_eq!(
-        graph["errors"][0]["id"], "contract-use-unreadable",
-        "{graph}"
-    );
-    definition(&graph, "component", "App", None);
-    assert_eq!(edges(&graph, "count", 6), ["state"]);
-    assert!(at_line(&graph, "Row", 7).is_empty());
-    // No edge leaves a file when the program does not load.
-    assert!(at_line(&graph, "doubled", 6).is_empty());
-    let more = more.canonicalize().unwrap();
-    let more = more.to_string_lossy();
-    let doubled = definition(&graph, "derive", "doubled", None);
-    assert_eq!(
-        (doubled["file"].as_str(), doubled["component"].as_str()),
-        (Some(more.as_ref()), Some("App"))
-    );
-    assert_eq!(edges(&graph, "doubled", 3), ["derive"]);
-    let components = defs(&graph).iter().filter(|d| d["kind"] == "component");
-    assert_eq!(components.count(), 1, "{graph}");
-
-    // An imported file whose first component's view is refused: it has no
-    // symbols, and the root and the files after it keep theirs.
-    let broken = f.write(
-        "row.contract",
-        "component Row\n  props\n    label: string\n  view\n    text = =\n",
-    );
-    let label = f.write("label.contract", "fn label(n: number) -> string = `${n}`\n");
-    let root = f.write(
-        "app.contract",
-        "use Row from \"./row.contract\"\nuse label from \"./label.contract\"\ncomponent App\n  state count = 0\n  view\n    text label(count)\n    Row(label=\"x\")\n",
-    );
-    let graph = refused(&root, &[]);
-    let broken = broken.canonicalize().unwrap();
-    assert!(defs(&graph)
-        .iter()
-        .chain(refs(&graph))
-        .all(|s| s["file"] != broken.to_string_lossy().as_ref()));
-    assert_eq!(edges(&graph, "count", 6), ["state"]);
-    assert!(at_line(&graph, "label", 6).is_empty());
-    assert!(at_line(&graph, "Row", 7).is_empty());
-    let function = definition(&graph, "fn", "label", None);
-    assert_eq!(
-        function["file"],
-        label.canonicalize().unwrap().to_string_lossy().as_ref()
-    );
-}
-
-#[test]
-fn a_name_declared_twice_in_one_scope_has_no_edge() {
-    let f = Fixture::new("partial-twice");
-    let source = "component App\n  state count = 0\n  state count = 1\n  state other = 0\n  derive shown = 1\n  action shown\n    other = 2\n  view\n    text `${count} ${shown} ${other}`\n";
-    let root = f.write("app.contract", source);
-    let graph = refused(&root, &[]);
-    let twice = defs(&graph).iter().filter(|d| d["name"] == "count").count();
-    assert_eq!(twice, 2, "{graph}");
-    definition(&graph, "derive", "shown", None);
-    definition(&graph, "action", "shown", None);
-    assert!(at_line(&graph, "count", 9).is_empty(), "{graph}");
-    assert!(at_line(&graph, "shown", 9).is_empty(), "{graph}");
-    assert_eq!(edges(&graph, "other", 9), ["state"]);
-    assert_eq!(edges(&graph, "other", 7), ["state"]);
-}
-
-#[test]
-fn a_refused_member_hides_its_name_in_its_own_component_only() {
-    let f = Fixture::new("partial-scope");
-    let source = "component App\n  state count = 0\n  view\n    text `${count}`\n    Row()\n\ncomponent Row\n  state count = 0\n  state taps = 0\n  action count\n    taps = = 1\n  action go\n    let count = 5\n    taps = count\n  view\n    button press=go\n      text `${count}`\n";
-    let root = f.write("app.contract", source);
-    let graph = refused(&root, &[]);
-    // Another component's member and a local keep their edges.
-    assert_eq!(edges(&graph, "count", 4), ["state"]);
-    assert_eq!(edges(&graph, "count", 14), ["local"]);
-    assert_eq!(edges(&graph, "go", 16), ["action"]);
-    // In Row, `count` may be the refused action.
-    assert!(at_line(&graph, "count", 17).is_empty(), "{graph}");
-}
-
-#[test]
-fn a_refused_shape_or_function_leaves_the_others_their_edges() {
-    let f = Fixture::new("partial-declarations");
-    let source = "type Good = {\n  x: number,\n}\ntype Bad = {\n  y: Missing,\n}\nfn add(a: number, b: number) -> number = a + b\nfn bad(a: number) -> string = a\ncomponent App:\n  derive sum = add(1, 2)\n  derive good = Good(x=1)\n  derive odd = bad(1)\n  view:\n    text `${sum}`\n";
-    let root = f.write("app.contract", source);
-    let graph = refused(&root, &[]);
-    assert_eq!(edges(&graph, "add", 10), ["fn"]);
-    assert_eq!(edges(&graph, "Good", 11), ["shape"]);
-    assert_eq!(edges(&graph, "x", 11), ["field"]);
-    assert!(at_line(&graph, "bad", 12).is_empty(), "{graph}");
-    definition(&graph, "fn", "bad", None);
-    definition(&graph, "shape", "Bad", None);
-}
-
-#[test]
-fn a_fn_that_calls_t_keeps_its_edges_when_something_else_is_refused() {
-    let f = Fixture::new("partial-strings");
-    f.write("strings/en.json", r#"{ "hi": "Hello" }"#);
-    let source = "fn greeting() -> string = t(\"hi\")\ncomponent App:\n  view:\n    text greeting()\n    text nope\n";
-    let root = f.write("app.contract", source);
-    let graph = refused(&root, &[]);
-    assert_eq!(edges(&graph, "greeting", 4), ["fn"], "{graph}");
-}
-
-#[test]
-fn a_type_refusal_keeps_what_names_alone_resolve() {
-    let f = Fixture::new("partial-types");
-    let source = "type Item = {\n  label: string,\n}\ncomponent App:\n  state count = 0\n  state item = Item(label=\"a\")\n  action bump:\n    count = \"many\"\n  view:\n    button press=bump:\n      text item.label\n";
-    let root = f.write("app.contract", source);
-    let graph = refused(&root, &[]);
-    assert!(graph["errors"][0]["id"]
-        .as_str()
-        .unwrap()
-        .starts_with("type-"));
-    let edges = |name: &str, line: usize| -> Vec<&str> {
-        at_line(&graph, name, line)
-            .iter()
-            .map(|r| target(&graph, r)["kind"].as_str().unwrap())
-            .collect()
-    };
-    definition(&graph, "action", "bump", None);
-    definition(&graph, "field", "label", Some("Item"));
-    assert_eq!(edges("Item", 6), ["shape"]);
-    assert_eq!(edges("label", 6), ["field"]);
-    assert_eq!(edges("count", 8), ["state"]);
-    assert_eq!(edges("bump", 10), ["action"]);
-    assert_eq!(edges("item", 11), ["state"]);
-    // A field read is resolved through the type the check inferred, which
-    // a refused check may have inferred wrongly: it has no edge.
-    assert_eq!(edges("label", 11), Vec::<&str>::new());
-}
-
-#[test]
-fn an_unresolved_name_has_no_reference_and_the_rest_resolve() {
-    let f = Fixture::new("partial-unknown");
-    let source = "component App\n  state label = \"a\"\n  derive broken = missing\n  view\n    text `${label} ${broken}`\n";
-    let root = f.write("app.contract", source);
-    let graph = refused(&root, &["missing"]);
-    assert!(graph["errors"][0]["message"]
-        .as_str()
-        .unwrap()
-        .contains("missing"));
-    assert_eq!(at_line(&graph, "label", 5).len(), 1);
-    assert_eq!(
-        target(&graph, at_line(&graph, "broken", 5)[0])["kind"],
-        "derive"
-    );
-}
-
-#[test]
-fn a_refusal_in_a_members_file_keeps_its_other_members() {
-    let f = Fixture::new("partial-members");
-    let more = f.write(
-        "more.contract",
-        "members App\n  derive doubled = count * 2\n  action broken\n    count = = 2\n",
-    );
-    let root = f.write(
-        "app.contract",
-        "component App\n  state count = 1\n  members \"./more.contract\"\n  view\n    text `${count} ${doubled}`\n",
-    );
-    let graph = refused(&root, &["broken"]);
-    let more = more.canonicalize().unwrap();
-    let more = more.to_string_lossy();
-    assert_eq!(graph["errors"][0]["file"], more.as_ref());
-    let doubled = definition(&graph, "derive", "doubled", None);
-    assert_eq!(doubled["file"], more.as_ref());
-    let read = refs(&graph)
-        .iter()
-        .find(|r| r["name"] == "count" && r["file"] == more.as_ref())
-        .unwrap_or_else(|| panic!("{graph}"));
-    assert_eq!(target(&graph, read)["line"], 2);
-    assert_eq!(target(&graph, at_line(&graph, "doubled", 5)[0]), doubled);
-}
-
-#[test]
-fn a_program_with_no_refusal_prints_exactly_its_definitions_and_references() {
-    let f = Fixture::new("whole");
-    let root = f.write("app.contract", SOURCE);
-    let (code, graph, stderr) = cli(&root);
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
-    let keys: Vec<_> = graph.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["definitions", "references"]);
-    assert!(defs(&graph).iter().all(|d| d.get("type").is_none()));
-    assert_eq!(
-        serde_json::to_string(&graph).unwrap(),
-        contract::symbols_json(&root, None).unwrap()
-    );
-}
-
-#[test]
 fn editor_adds_types_shapes_and_elements_and_changes_nothing_else() {
-    let f = Fixture::new("editor-cli");
+    let f = Fixture::new();
     let root = f.write("app.contract", SOURCE);
     let out = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(["symbols", "--editor", root.to_str().unwrap()])
@@ -1262,7 +1074,7 @@ fn editor_adds_types_shapes_and_elements_and_changes_nothing_else() {
 
 #[test]
 fn a_file_of_routes_alone_is_read_without_a_component() {
-    let f = Fixture::new("partial-routes");
+    let f = Fixture::new();
     let root = f.write("app.contract", "routes nav\n  home \"/\"\n");
     let graph = refused(&root, &[]);
     definition(&graph, "route", "home", None);
@@ -1282,7 +1094,7 @@ fn a_file_of_routes_alone_is_read_without_a_component() {
 
 #[test]
 fn a_refused_route_table_leaves_shapes_and_functions_their_edges() {
-    let f = Fixture::new("partial-route-table");
+    let f = Fixture::new();
     let table = "routes nav\n  home \"/posts\"\n";
     let declarations =
         "type Item = {\n  label: string,\n}\nfn add(a: number, b: number) -> number = a + b\n";
@@ -1310,7 +1122,7 @@ fn a_refused_route_table_leaves_shapes_and_functions_their_edges() {
 
 #[test]
 fn a_name_declared_twice_has_no_edge_whatever_reads_it() {
-    let f = Fixture::new("partial-twice-target");
+    let f = Fixture::new();
     let source = "component App\n  state count = 0\n  derive count = 1\n  action reset\n    count = 0\n  view\n    button press=reset\n      text \"x\"\n";
     let graph = refused(&f.write("app.contract", source), &[]);
     assert!(at_line(&graph, "count", 5).is_empty(), "{graph}");
@@ -1323,7 +1135,7 @@ fn a_name_declared_twice_has_no_edge_whatever_reads_it() {
 
 #[test]
 fn a_refused_name_is_hidden_in_its_own_file_and_component() {
-    let f = Fixture::new("partial-identity");
+    let f = Fixture::new();
     let good = f.write("good.contract", "fn label(n: number) -> string = `${n}`\n");
     f.write(
         "row.contract",
@@ -1355,8 +1167,8 @@ fn a_refused_name_is_hidden_in_its_own_file_and_component() {
 
 #[test]
 fn elements_report_their_tag_attribute_names_string_values_and_open_line_ends() {
-    let f = Fixture::new("elements");
-    let source = "component App:\n  state liked = false\n  action like:\n    liked = !liked\n  view:\n    main:\n      button press=like aria-label=(liked ? \"Unlike\" : \"Like\") testId=\"like\":\n        text (liked ? \"on\" : \"off\")\n      h2 \"Title\"\n      button \"Save\" press=like\n      box padding=8\n        -exact-fit=\"shrink\" // why\n";
+    let f = Fixture::new();
+    let source = "component App:\n  state liked = false\n  action like:\n    liked = !liked\n  view:\n    main:\n      button press=like aria-label=(liked ? \"Unlike\" : \"Like\") testId=\"like\":\n        text (liked ? \"on\" : \"off\")\n      h2 \"Title\"\n      button \"Save\" press=like\n      box padding=8\n        -exact-mode=\"dense\" // why\n";
     let graph = f.editor_query(source);
     let elements = graph["elements"].as_array().unwrap();
     let tags: Vec<_> = elements
@@ -1403,8 +1215,8 @@ fn elements_report_their_tag_attribute_names_string_values_and_open_line_ends() 
         "{graph}"
     );
     let box_ = &elements[5];
-    assert_eq!(box_["attrs"][1]["name"], "-exact-fit");
-    assert_eq!(spelling(&json_at(box_, &box_["attrs"][1])), "-exact-fit");
+    assert_eq!(box_["attrs"][1]["name"], "-exact-mode");
+    assert_eq!(spelling(&json_at(box_, &box_["attrs"][1])), "-exact-mode");
     // A name query has no elements.
     let named: Value = serde_json::from_str(
         &contract::editor_symbols_json(&f.0.join("app.contract"), Some("like")).unwrap(),
@@ -1435,7 +1247,7 @@ fn resource_gate_each_mutation_refreshes_and_sequence_references_resolve() {
   view
     text gated
 "#;
-    let f = Fixture::new("resource-gate-symbols");
+    let f = Fixture::new();
     let graph = f.query(source);
 
     let gate_refs = at_line(&graph, "flag", line(source, "resource gated"));
@@ -1460,4 +1272,131 @@ fn resource_gate_each_mutation_refreshes_and_sequence_references_resolve() {
     let seq_ended = at_line(&graph, "finished", line(source, "play([]"));
     assert_eq!(seq_ended.len(), 1, "{graph}");
     assert_eq!(target(&graph, seq_ended[0])["kind"], "action");
+}
+
+#[test]
+fn a_pan_with_a_condition_refers_to_its_action() {
+    let fixture = Fixture::new();
+    let source = "fn move(by: number) -> number = by\ncomponent App\n  state off = false\n  state n = move(1)\n  action move(by: number, dx: number, dy: number)\n    n = by * dx\n  view\n    column pan=(off ? none : move(n))\n      text `${n}`\n";
+    let graph = fixture.query(source);
+    let pan = line(source, "column pan");
+    let [action] = at_line(&graph, "move", pan)[..] else {
+        panic!("one reference to `move`: {graph}")
+    };
+    assert_eq!(target(&graph, action)["kind"], "action");
+    assert_eq!(at_line(&graph, "off", pan).len(), 1);
+    assert_eq!(at_line(&graph, "n", pan).len(), 1);
+}
+
+#[test]
+fn a_kept_mutation_keeps_its_authored_symbols() {
+    let src = "source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"\ncomponent App:\n  state accountId = \"account\"\n  mutation bought as shape string keep 5m for accountId closes close within 30d\n  derive reference = operation(bought)?.id ?? \"\"\n  view:\n    text reference\n";
+    let api = src.replace("source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"", "api shop:\n  url \"https://shop.example\"\n  source close() -> string?:\n    post \"/{operation}\"").replace("closes close", "closes shop.close");
+    for src in [src, api.as_str()] {
+        let fixture = Fixture::new();
+        for graph in [fixture.query(src), fixture.editor_query(src)] {
+            assert!(
+                !defs(&graph)
+                    .iter()
+                    .any(|d| d["name"].as_str().unwrap().starts_with("@operation:")),
+                "{graph}"
+            );
+            let used = at_line(&graph, "bought", line(src, "derive reference"));
+            assert_eq!(used.len(), 1, "{graph}");
+            assert_eq!(
+                target(&graph, used[0]),
+                definition(&graph, "mutation", "bought", None)
+            );
+            assert_eq!(spelling(used[0]), "bought");
+            for name in ["accountId", "close"] {
+                let used = at_line(&graph, name, line(src, "mutation bought"));
+                assert_eq!(used.len(), 1, "{name}: {graph}");
+                assert_eq!(spelling(used[0]), name);
+            }
+        }
+        let file = contract_syntax::parse(src).unwrap();
+        let query = contract::why_json(&file, "App");
+        assert_eq!(
+            query["matches"][0]["states"],
+            serde_json::json!(["accountId"])
+        );
+    }
+}
+
+#[test]
+fn a_status_read_refers_to_the_input() {
+    let src = "source load() -> string:\n  url \"https://notes.example/a\"\ncomponent App:\n  resource note = load() as shape string\n  view:\n    Status(value=note)\ncomponent Status(value: string):\n  view:\n    text (pending(value) ? \"a\" : \"b\")\n";
+    let f = Fixture::new();
+    for graph in [f.query(src), f.editor_query(src)] {
+        let used = at_line(&graph, "value", line(src, "pending(value)"));
+        assert_eq!(used.len(), 1, "{graph}");
+        assert_eq!(spelling(used[0]), "value");
+        assert_eq!(
+            target(&graph, used[0]),
+            definition(&graph, "prop", "value", None)
+        );
+    }
+}
+
+/// A second source adds only the reference to itself: the resource stays one definition, and
+/// what reads, refreshes or tests it refers to that one.
+#[test]
+fn a_second_source_leaves_one_resource() {
+    let sources = "source first() -> string:\n  url \"https://notes.example/first\"\nsource second() -> string:\n  url \"https://notes.example/second\"\n";
+    let owner = "  resource x = first() as shape string else second()\n  action again:\n    refresh x\n  view:\n    text (failed(x) ? \"\" : x)\n";
+    let screen = "routes nav:\n  home \"/\" Home\ncomponent App:\n  view:\n    main:\n      outlet\ncomponent Home:\n";
+    let f = Fixture::new();
+    for (place, refused) in [
+        ("component App:\n", ""),
+        (screen, ""),
+        // A file that does not load is read on its own.
+        (
+            "component App:\n",
+            "use Missing from \"./missing.contract\"\n",
+        ),
+    ] {
+        let with = format!("{refused}{sources}{place}{owner}");
+        let without = with.replace(" else second()", "");
+        let read = |source: &str| {
+            let path = f.write("app.contract", source);
+            let why = contract::why_path_json(&path, "x", None);
+            let json = match contract::editor_symbols_json(&path, None) {
+                Ok(json) => json,
+                Err(partial) if !refused.is_empty() => partial.json,
+                Err(partial) => panic!("{:?}", partial.errors),
+            };
+            let mut graph: Value = serde_json::from_str(&json).unwrap();
+            let all = graph["references"].as_array_mut().unwrap();
+            all.retain(|r| r["name"] != "second");
+            (graph, why)
+        };
+        assert_eq!(read(&with), read(&without), "{with}");
+        let graph = read(&with).0;
+        let x = definition(&graph, "resource", "x", None);
+        for (at, count) in [("refresh x", 1), ("text (failed", 2)] {
+            let found = at_line(&graph, "x", line(&with, at));
+            assert_eq!(found.len(), count, "{at}: {graph}");
+            assert!(found.iter().all(|r| target(&graph, r) == x));
+        }
+    }
+}
+
+#[test]
+fn refreshes_links_to_the_input_that_supplies_the_resource() {
+    let injected = include_str!("child_state_lifetime/parent-editor.contract");
+    let forwarded = injected.replace(
+        "  mutation saved",
+        "  view:\n    Save(entries=entries)\ncomponent Save(entries: string[]):\n  mutation saved",
+    );
+    let f = Fixture::new();
+    for (source, kind, component) in [(injected, "inject", "Editor"), (&forwarded, "prop", "Save")]
+    {
+        let graph = f.query(source);
+        let reads = at_line(&graph, "entries", line(source, "refreshes entries"));
+        assert_eq!(reads.len(), 1, "{graph}");
+        let input = target(&graph, reads[0]);
+        assert_eq!(input["kind"], kind);
+        assert_eq!(input["component"], component);
+        assert_eq!(spelling(reads[0]), "entries");
+    }
 }

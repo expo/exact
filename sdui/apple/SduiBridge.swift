@@ -14,7 +14,7 @@ private final class ArtifactJailNavigationDelegate: NSObject, WKNavigationDelega
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     if navigationAction.navigationType == .other,
-      navigationAction.request.url?.absoluteString == "about:blank"
+      navigationAction.request.url == ExactSduiSessionBridge.artifactAddress
     {
       decisionHandler(.allow)
     } else {
@@ -27,8 +27,25 @@ private final class ArtifactJailNavigationDelegate: NSObject, WKNavigationDelega
   }
 }
 
+private final class ArtifactSheet: UIViewController {
+  var onClosed: (() -> Void)?
+
+  /// Also when a person swipes the sheet away or the app dismisses it.
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isBeingDismissed { onClosed?() }
+  }
+}
+
 private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandler {
+  /// Whether the app may hear a text, by the rules of the host library.
+  var admits: ((_ text: String, _ tapped: Bool) -> Bool)?
   var onEvent: ((String) -> Void)?
+  private var start = 0.0
+  private var count = 0
+  private var lastClick = 0.0
+  /// A tap counts for five seconds, as in Chromium, or until it has let one event through.
+  private var tappedAt = -Double.infinity
 
   func userContentController(
     _ userContentController: WKUserContentController,
@@ -36,9 +53,21 @@ private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandl
   ) {
     guard message.name == ExactSduiSessionBridge.artifactBridgeName else { return }
     guard message.frameInfo.isMainFrame else { return }
-    guard let body = message.body as? String,
-      body.utf8.count <= ExactSduiSessionBridge.maxArtifactEventBytes
-    else { return }
+    let now = ProcessInfo.processInfo.systemUptime
+    if let click = message.body as? Double {
+      // A label passes a click on to its control. WebKit gives both the same time.
+      if click != lastClick { tappedAt = now }
+      lastClick = click
+      return
+    }
+    guard let body = message.body as? String else { return }
+    if now - start >= 1 {
+      start = now
+      count = 0
+    }
+    count += 1
+    guard count <= 64, admits?(body, now - tappedAt < 5) == true else { return }
+    tappedAt = -.infinity
     onEvent?(body)
   }
 }
@@ -71,22 +100,54 @@ public final class ExactSduiSessionBridge {
   public static let errQuarantined: Int32 = -6
 
   fileprivate static let artifactBridgeName = "exactArtifactBridge"
-  fileprivate static let maxArtifactEventBytes = 4096
+  /// WebKit would treat a sandboxed about:blank as secure and give the document more interfaces.
+  fileprivate static let artifactAddress = URL(string: "exact:document")!
   private static let artifactRuleListId = "exact-sdui-artifact-jail"
   private static let artifactContentWorld = WKContentWorld.world(name: "exact-sdui-artifact")
-  private static let artifactBlockRules =
-    #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+  /// The document has the same call as on Android and reaches no message handler. The call raises an
+  /// event, which `artifactListener` passes on from a world that the document cannot change.
+  private static let artifactCall = """
+    window.exactArtifactBridge = {
+      postMessage(text) {
+        dispatchEvent(new CustomEvent("exactArtifactBridge", { detail: text }));
+      },
+    };
+    """
+  /// It sends the time of each click by a person, also with a key or a screen reader. A click by the
+  /// document's own script is not trusted, and no listener of the document runs before this one.
+  ///
+  /// Its count keeps an endless sender from filling the app's memory. It is on `window` because this
+  /// script runs again after `document.open()`, which removes the listener. The handler counts too,
+  /// because a document can get a new window from a `javascript:` address.
+  private static let artifactListener = """
+    addEventListener("click", ({ isTrusted, timeStamp }) => {
+      if (isTrusted) webkit.messageHandlers.exactArtifactBridge.postMessage(timeStamp);
+    }, true);
+    window.sent ??= { start: -1000, count: 0 };
+    addEventListener("exactArtifactBridge", ({ detail: text }) => {
+      if (typeof text !== "string" || text.length > 4096) return;
+      const now = performance.now();
+      if (now - sent.start >= 1000) Object.assign(sent, { start: now, count: 0 });
+      if (++sent.count <= 64) webkit.messageHandlers.exactArtifactBridge.postMessage(text);
+    });
+    """
+  private static let artifactRules = #"""
+    [{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]
+    """#
   private static let artifactCsp =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    + "img-src data:image/png data:image/jpeg data:image/webp data:image/gif; "
+    + "img-src data:; "
     + "font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; "
-    + "base-uri 'none'; form-action 'none'"
+    + "base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms"
 
   private var raw: OpaquePointer?
   private let jailNavDelegate = ArtifactJailNavigationDelegate()
   private var scriptMessageHandler: ArtifactScriptMessageHandler?
   private weak var activeWebView: WKWebView?
   private weak var activeSheet: UIViewController?
+  /// The sheet that is going away, and the call that shows the one opened meanwhile.
+  private weak var closingSheet: UIViewController?
+  private var showNext: (() -> Void)?
 
   public init(sessionId: UInt64, envelopeDigest: UInt64, viewportHeight: CGFloat) {
     self.raw = exact_sdui_host_create(sessionId, envelopeDigest, Float(viewportHeight))
@@ -334,18 +395,53 @@ public final class ExactSduiSessionBridge {
     chartIndex: UInt32,
     size: CGSize
   ) throws -> VectorRecord {
+    let wire = try chartBytes(arenaId, chartIndex, size, withTargets: false)
+    return try VectorRecord.decodeRuntime(wire)
+  }
+
+  func lowerChartVectorWithTargets(
+    arenaId: UInt32, chartIndex: UInt32, size: CGSize
+  ) throws -> (record: VectorRecord, targets: [ChartScrubTarget]) {
+    let bytes = try chartBytes(arenaId, chartIndex, size, withTargets: true)
+    guard bytes.count >= 4 else { throw VectorRecordError.truncated }
+    let length = bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+    let end = 4 + Int(length)
+    guard end <= bytes.count, let rows = String(data: bytes[end...], encoding: .utf8) else {
+      throw VectorRecordError.truncated
+    }
+    let record = try VectorRecord.decodeRuntime(bytes[4..<end])
+    let targets = try rows.split(separator: "\n").map { row in
+      let fields = row.split(separator: "|", omittingEmptySubsequences: false)
+      guard fields.count == 7,
+        let x = Double(fields[0]), x.isFinite, let y = Double(fields[1]), y.isFinite,
+        let series = UInt32(fields[2]), let point = UInt32(fields[3]),
+        let rawX = Double(fields[5]), rawX.isFinite, let rawY = Double(fields[6]), rawY.isFinite
+      else { throw VectorRecordError.truncated }
+      return ChartScrubTarget(
+        x: x, y: y, seriesIdx: series, pointIdx: point, label: String(fields[4]),
+        dataPoint: CGPoint(x: rawX, y: rawY))
+    }
+    return (record, targets)
+  }
+
+  private func chartBytes(
+    _ arenaId: UInt32, _ index: UInt32, _ size: CGSize, withTargets: Bool
+  ) throws -> Data {
     guard let raw else { throw VectorRecordError.truncated }
-    let cap = 65_536
-    var out = Data(count: cap)
+    var out = Data(count: 65_536)
     var written = 0
     let rc = out.withUnsafeMutableBytes { buf in
       let ptr = buf.bindMemory(to: UInt8.self).baseAddress
-      return exact_sdui_widget_lower_chart(
-        raw, arenaId, chartIndex, Float(size.width), Float(size.height), ptr, cap, &written
-      )
+      let w = Float(size.width)
+      let h = Float(size.height)
+      if withTargets {
+        return exact_sdui_widget_lower_chart_scene(
+          raw, arenaId, index, w, h, ptr, buf.count, &written)
+      }
+      return exact_sdui_widget_lower_chart(raw, arenaId, index, w, h, ptr, buf.count, &written)
     }
     guard rc == 0 else { throw VectorRecordError.budgetExceeded }
-    return try VectorRecord.decodeRuntime(out.prefix(written))
+    return out.prefix(written)
   }
 
   public func copyLastTextsJson() -> Data? {
@@ -396,6 +492,9 @@ public final class ExactSduiSessionBridge {
 
   /// Present one ephemeral jailed `WKWebView` inside a `.medium()` / `.large()` detent sheet
   /// (`LLP 1020` §1–§2, `LLP 1210.000` D7). Never mounts live WebViews inside recycled chat rows.
+  ///
+  /// `onWidgetEvent` gets the JSON `{"action": text, "payload": object}` of the document, once for
+  /// each tap, and only for an action that `registerAction` names.
   public func presentArtifactSheet(
     from presenter: UIViewController,
     artifactId: String,
@@ -415,6 +514,7 @@ public final class ExactSduiSessionBridge {
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
 
     let handler = ArtifactScriptMessageHandler()
+    handler.admits = { [weak self] text, tapped in self?.admits(text, tapped) == true }
     handler.onEvent = onWidgetEvent
     scriptMessageHandler = handler
     config.userContentController.add(
@@ -422,14 +522,34 @@ public final class ExactSduiSessionBridge {
       contentWorld: Self.artifactContentWorld,
       name: Self.artifactBridgeName
     )
+    for (source, world) in [
+      (Self.artifactCall, WKContentWorld.page), (Self.artifactListener, Self.artifactContentWorld),
+    ] {
+      config.userContentController.addUserScript(
+        WKUserScript(
+          source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+    }
+
+    // Neither the content policy nor the blocking rules cover WebRTC. WebKit runs no such script in
+    // the first window of a child frame whose load is refused. The sandbox of the policy keeps the
+    // document out of every child frame.
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: "delete window.RTCPeerConnection", injectionTime: .atDocumentStart,
+        forMainFrameOnly: false))
 
     let webView = WKWebView(frame: .zero, configuration: config)
     webView.navigationDelegate = jailNavDelegate
     webView.allowsLinkPreview = false
     activeWebView = webView
 
-    let sheet = UIViewController()
+    let sheet = ArtifactSheet()
     sheet.view = webView
+    sheet.onClosed = { [weak self, weak sheet] in
+      guard let self, self.activeSheet === sheet else { return }
+      self.activeSheet = nil
+      self.dismissArtifactSheet()
+    }
     sheet.modalPresentationStyle = .pageSheet
     if let presentation = sheet.sheetPresentationController {
       presentation.detents = [.medium(), .large()]
@@ -441,12 +561,15 @@ public final class ExactSduiSessionBridge {
       self.quarantineSheet(sheet, message: "Artifact renderer stopped; preview quarantined.")
     }
     activeSheet = sheet
-    presenter.present(sheet, animated: true)
+    // UIKit drops a sheet that is presented while another is still on its way.
+    let show = { presenter.present(sheet, animated: true) }
+    if closingSheet == nil { show() } else { showNext = show }
 
-    let jailedHtml = Self.injectCspMeta(into: html)
+    // A fragment gets the layout of a whole document.
+    let page = html.range(of: "<head>", options: .caseInsensitive) == nil ? "<!doctype html>" : ""
     WKContentRuleListStore.default().compileContentRuleList(
       forIdentifier: Self.artifactRuleListId,
-      encodedContentRuleList: Self.artifactBlockRules
+      encodedContentRuleList: Self.artifactRules
     ) { [weak self, weak webView, weak sheet] ruleList, _ in
       guard let self, let webView, let sheet, self.activeWebView === webView else { return }
       guard let ruleList else {
@@ -454,17 +577,50 @@ public final class ExactSduiSessionBridge {
         return
       }
       webView.configuration.userContentController.add(ruleList)
-      webView.loadHTMLString(jailedHtml, baseURL: nil)
+      webView.loadSimulatedRequest(
+        URLRequest(url: Self.artifactAddress),
+        response: HTTPURLResponse(
+          url: Self.artifactAddress, statusCode: 200, httpVersion: nil,
+          headerFields: [
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": Self.artifactCsp,
+          ])!,
+        responseData: Data((page + html).utf8))
     }
   }
 
   public func dismissArtifactSheet() {
     detachArtifactWebView()
-    activeSheet?.dismiss(animated: true)
+    // The sheet's own `dismiss` would close only what the app presents on it, such as an alert.
+    if let sheet = activeSheet, let presenter = sheet.presentingViewController {
+      closingSheet = sheet
+      presenter.dismiss(animated: true) { [weak self] in
+        self?.closingSheet = nil
+        self?.showNext?()
+        self?.showNext = nil
+      }
+    }
+    showNext = nil
     activeSheet = nil
     if let raw {
       _ = exact_sdui_dismiss_artifact_sheet(raw)
     }
+  }
+
+  private func admits(_ text: String, _ tapped: Bool) -> Bool {
+    let status = withUtf8Bytes(text) { ptr, count in
+      exact_sdui_receive_artifact_event(raw, ptr, count, tapped)
+    }
+    let reason: String
+    switch status {
+    case Self.ok: return true
+    case Self.errProfileMismatch: reason = "no tap came before it"
+    case Self.errInvalidArg: reason = "registerAction does not name its action"
+    case Self.errBudgetExceeded: reason = "it is longer than 4096 bytes"
+    default: reason = #"it is not {"action": text, "payload": object}"#
+    }
+    NSLog("Dropped a text of the artifact: %@", reason)
+    return false
   }
 
   private func detachArtifactWebView() {
@@ -492,16 +648,6 @@ public final class ExactSduiSessionBridge {
     if let raw {
       _ = exact_sdui_dismiss_artifact_sheet(raw)
     }
-  }
-
-  private static func injectCspMeta(into html: String) -> String {
-    let meta = #"<meta http-equiv="Content-Security-Policy" content="\#(artifactCsp)">"#
-    if let range = html.range(of: "<head>", options: .caseInsensitive) {
-      var patched = html
-      patched.insert(contentsOf: meta, at: range.upperBound)
-      return patched
-    }
-    return "<!doctype html><head>\(meta)</head><body>\(html)</body>"
   }
 
   private func copyJsonBuffer(

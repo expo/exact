@@ -1,11 +1,12 @@
 //! Registered geometry buffers and per-view world geometry tracking.
 
-use crate::mirror::Mirror;
+use crate::gpu::{Gpu, Writer};
+use crate::mirror::{Dirty, GeometryMirror, Mirror};
 use crate::poses::{ScopeKey, ViewKey};
 use crate::renderer::{RenderCounters, RenderFault};
 use exact_game_core::data::{KeyMap, KeySet};
-use exact_gpu_device::VertexFormat;
-use std::cell::RefCell;
+use exact_gpu_device::{Buffer, BufferUsage, Handle, IndexFormat, Kind, VertexFormat};
+use std::cell::OnceCell;
 
 /// The bytes of one vertex attribute.
 pub(crate) fn bytes_of(format: VertexFormat) -> u64 {
@@ -318,16 +319,33 @@ pub(crate) struct Geometry {
     /// Overlay scopes with a batch that draws this geometry.
     pub scopes: KeySet<ScopeKey>,
     pub layout: Vec<VertexFormat>,
-    pub vertices: Mirror,
-    pub indices: Option<Mirror>,
+    pub vertices: GeometryMirror,
+    pub indices: Option<GeometryMirror>,
     /// Number of drawable indices or vertices, excluding any upload padding.
     pub elements: u32,
-    pub arrival: Option<Box<[crate::mirror::Dirty; 2]>>,
-    /// Bounds of drawn ranges, invalidated on an index write.
-    pub(crate) reaches: RefCell<KeyMap<(u32, u32), (u32, u32)>>,
+    pub arrival: Option<Box<[Dirty; 2]>>,
+    pub vertex: Option<(Handle<Buffer>, u64)>,
+    pub index: Option<(Handle<Buffer>, IndexFormat, u64)>,
+    /// Built during preparation or on the first draw with a base vertex.
+    extremes: OnceCell<Extremes>,
+}
+
+fn index_binding(indices: &GeometryMirror, elements: u32) -> (IndexFormat, u64) {
+    match indices.stride() {
+        2 => (IndexFormat::Uint16, u64::from(elements) * 2),
+        _ => (IndexFormat::Uint32, u64::from(elements) * 4),
+    }
 }
 
 impl Geometry {
+    pub fn stride(producer: &'static str, layout: &[VertexFormat]) -> u64 {
+        let stride = layout.iter().map(|format| bytes_of(*format)).sum::<u64>();
+        if stride > crate::gpu::IMAGE_BYTES as u64 {
+            crate::refusal::vertex_stride(producer, stride);
+        }
+        stride
+    }
+
     /// Refuses, with the fix, vertices that are not whole or indices past them.
     pub fn new(
         producer: &'static str,
@@ -335,10 +353,7 @@ impl Geometry {
         vertices: Vec<u8>,
         indices: Option<Vec<u32>>,
     ) -> Geometry {
-        let stride = layout.iter().map(|format| bytes_of(*format)).sum::<u64>() as usize;
-        if stride == 0 || vertices.is_empty() || !vertices.len().is_multiple_of(stride) {
-            crate::refusal::geometry_vertices(producer, vertices.len(), stride);
-        }
+        let stride = Self::checked_stride(producer, layout, &vertices);
         let count = (vertices.len() / stride) as u32;
         let elements = indices.as_ref().map_or(count, |v| v.len() as u32);
         let indices = indices.map(|indices| {
@@ -354,15 +369,123 @@ impl Geometry {
             pack(&mut bytes, width, &indices);
             Mirror::of(width, bytes)
         });
+        Self::from_buffers(layout, Mirror::of(stride, vertices), indices, elements)
+    }
+
+    fn checked_stride(producer: &'static str, layout: &[VertexFormat], vertices: &[u8]) -> usize {
+        let stride = Self::stride(producer, layout) as usize;
+        if stride == 0 || vertices.is_empty() || !vertices.len().is_multiple_of(stride) {
+            crate::refusal::geometry_vertices(producer, vertices.len(), stride);
+        }
+        stride
+    }
+
+    pub fn borrowed(
+        producer: &'static str,
+        layout: &[VertexFormat],
+        vertices: &'static [u8],
+        indices: Option<(IndexFormat, u32, &'static [u8])>,
+    ) -> Geometry {
+        let stride = Self::checked_stride(producer, layout, vertices);
+        if vertices.len() > u32::MAX as usize {
+            crate::refusal::static_buffer(producer, "vertex", vertices.len());
+        }
+        let count = (vertices.len() / stride) as u32;
+        let elements = indices.map_or(count, |(_, n, _)| n);
+        let indices = indices.map(|(format, n, bytes)| {
+            if n == 0 {
+                crate::refusal::geometry_empty_indices(producer);
+            }
+            let width = match format {
+                IndexFormat::Uint16 => 2,
+                IndexFormat::Uint32 => 4,
+            };
+            let size = (u64::from(n) * width).next_multiple_of(4);
+            if size > u64::from(u32::MAX) || size != bytes.len() as u64 {
+                crate::refusal::static_buffer(producer, "index", bytes.len());
+            }
+            let mirror = Mirror::of(width as usize, bytes);
+            let highest = index_range(&mirror, 0, n).1;
+            if highest >= count {
+                crate::refusal::geometry_index(producer, highest, count);
+            }
+            mirror
+        });
+        Self::from_buffers(layout, Mirror::of(stride, vertices), indices, elements)
+    }
+
+    fn from_buffers(
+        layout: &[VertexFormat],
+        vertices: GeometryMirror,
+        indices: Option<GeometryMirror>,
+        elements: u32,
+    ) -> Geometry {
         Geometry {
             scopes: KeySet::new(),
             layout: layout.to_vec(),
-            vertices: Mirror::of(stride, vertices),
+            vertices,
             indices,
             elements,
             arrival: None,
-            reaches: RefCell::new(KeyMap::new()),
+            vertex: None,
+            index: None,
+            extremes: OnceCell::new(),
         }
+    }
+
+    /// Build the range index on the worker so the first draw with a base
+    /// vertex never has to scan the full mesh.
+    pub fn prepare_indexed(&mut self) {
+        let indices = self.indices.as_ref().expect("prepare an indexed mesh");
+        self.extremes
+            .get_or_init(|| Extremes::of(indices, self.elements));
+        self.replay();
+    }
+
+    pub fn replay(&mut self) {
+        self.vertex = None;
+        self.index = None;
+        self.vertices.replay(self.arrival.as_ref().map(|a| &a[0]));
+        if let Some(indices) = &mut self.indices {
+            indices.replay(self.arrival.as_ref().map(|a| &a[1]));
+        }
+    }
+
+    pub fn allocate(&mut self, gpu: &mut Gpu, w: &mut Writer) {
+        if self.vertex.is_some() {
+            return;
+        }
+        let size = self.vertices.byte_len();
+        self.vertex = Some((gpu.buffer(w, size, BufferUsage::VERTEX), size));
+        self.index = self.indices.as_ref().map(|m| {
+            let handle = gpu.buffer(w, m.byte_len(), BufferUsage::INDEX);
+            let (format, bytes) = index_binding(m, self.elements);
+            (handle, format, bytes)
+        });
+    }
+
+    pub fn upload(&mut self, gpu: &mut Gpu, w: &mut Writer, limit: usize) -> bool {
+        let (mut vertex, size) = self.vertex.unwrap();
+        let wanted = self.vertices.byte_len();
+        if size != wanted {
+            w.destroy(Kind::Buffer, vertex);
+            vertex = gpu.buffer(w, wanted, BufferUsage::VERTEX);
+            self.vertex = Some((vertex, wanted));
+        }
+        if !self.vertices.upload_geometry(w, vertex, limit) {
+            return false;
+        }
+        let Some(m) = &mut self.indices else {
+            return true;
+        };
+        let (mut buffer, _, size) = self.index.unwrap();
+        let (format, bytes) = index_binding(m, self.elements);
+        if size.next_multiple_of(4) != m.byte_len() {
+            w.destroy(Kind::Buffer, buffer);
+            buffer = gpu.buffer(w, m.byte_len(), BufferUsage::INDEX);
+        }
+        self.index = Some((buffer, format, bytes));
+        m.upload_geometry(w, buffer, limit)
     }
 
     pub fn remember(&mut self, which: usize, first: u32, count: u32) {
@@ -377,18 +500,10 @@ impl Geometry {
         let Some(indices) = &self.indices else {
             return (first, (first + count).saturating_sub(1));
         };
-        let mut reaches = self.reaches.borrow_mut();
-        if let Some(&reach) = reaches.get((first, count)) {
-            return reach;
-        }
-        let bytes = indices.bytes(first, first + count);
-        let mut reach = (u32::MAX, 0);
-        for word in bytes.chunks_exact(indices.stride()) {
-            let index = unpack(word);
-            reach = (reach.0.min(index), reach.1.max(index));
-        }
-        reaches.set((first, count), reach);
-        reach
+        let extremes = self
+            .extremes
+            .get_or_init(|| Extremes::of(indices, self.elements));
+        extremes.reach(indices, first, first + count)
     }
 
     pub fn write_indices(&mut self, first: u32, values: &[u32]) -> u64 {
@@ -404,13 +519,13 @@ impl Geometry {
         if highest >= self.vertices.len() {
             crate::refusal::geometry_index("asset", highest, self.vertices.len());
         }
-        self.reaches.get_mut().clear();
         if m.stride() == 2 && highest > u16::MAX as u32 {
             let (words, _) = m.bytes(0, self.elements).as_chunks::<2>();
             let mut bytes: Vec<_> = words.iter().flat_map(|&[a, b]| [a, b, 0, 0]).collect();
             pack(&mut bytes[first as usize * 4..], 4, values);
             *m = Mirror::of(4, bytes);
             m.mark_all();
+            self.refresh(first, values.len() as u32);
             return u64::from(self.elements) * 4;
         }
         // A partial write shares a four-byte word with either neighbour.
@@ -418,16 +533,88 @@ impl Geometry {
         let align = (4 / width) as u32;
         let start = first - first % align;
         let end = (first + values.len() as u32).next_multiple_of(align);
-        m.write_run(start, end - start, |out| {
+        let marked = m.write_run(start, end - start, |out| {
             pack(&mut out[(first - start) as usize * width..], width, values);
-        })
+        });
+        self.refresh(first, values.len() as u32);
+        marked
+    }
+
+    fn refresh(&mut self, first: u32, count: u32) {
+        if let (Some(extremes), Some(indices)) = (self.extremes.get_mut(), &self.indices) {
+            extremes.refresh(indices, first, first + count);
+        }
     }
 }
 
-fn unpack(word: &[u8]) -> u32 {
-    let mut bytes = [0; 4];
-    bytes[..word.len()].copy_from_slice(word);
-    u32::from_le_bytes(bytes)
+/// The lowest and the highest index of each whole block of [`BLOCK`] indices. A
+/// range joins those of the blocks it covers and reads the indices only at its ends.
+struct Extremes {
+    blocks: Vec<(u32, u32)>,
+    /// How many indices were read.
+    #[cfg(test)]
+    read: std::cell::Cell<u64>,
+}
+
+const BLOCK: u32 = 128;
+/// The extremes of no index.
+const NONE: (u32, u32) = (u32::MAX, 0);
+
+fn join(a: (u32, u32), b: (u32, u32)) -> (u32, u32) {
+    (a.0.min(b.0), a.1.max(b.1))
+}
+
+fn index_range(indices: &GeometryMirror, start: u32, end: u32) -> (u32, u32) {
+    let bytes = indices.bytes(start, end);
+    let fold = |reach, index| join(reach, (index, index));
+    if indices.stride() == 2 {
+        let words = bytes.as_chunks().0.iter();
+        words
+            .map(|w| u16::from_le_bytes(*w).into())
+            .fold(NONE, fold)
+    } else {
+        let words = bytes.as_chunks().0.iter();
+        words.map(|w| u32::from_le_bytes(*w)).fold(NONE, fold)
+    }
+}
+
+impl Extremes {
+    /// `elements` leaves out the padding, which widening the indices drops.
+    fn of(indices: &GeometryMirror, elements: u32) -> Extremes {
+        let mut extremes = Extremes {
+            blocks: vec![NONE; (elements / BLOCK) as usize],
+            #[cfg(test)]
+            read: Default::default(),
+        };
+        extremes.refresh(indices, 0, elements);
+        extremes
+    }
+
+    fn scan(&self, indices: &GeometryMirror, start: u32, end: u32) -> (u32, u32) {
+        #[cfg(test)]
+        self.read.set(self.read.get() + u64::from(end - start));
+        index_range(indices, start, end)
+    }
+
+    fn reach(&self, indices: &GeometryMirror, start: u32, end: u32) -> (u32, u32) {
+        let (from, to) = (start.div_ceil(BLOCK), end / BLOCK);
+        if from >= to {
+            return self.scan(indices, start, end);
+        }
+        let head = self.scan(indices, start, from * BLOCK);
+        let ends = join(head, self.scan(indices, to * BLOCK, end));
+        let covered = &self.blocks[from as usize..to as usize];
+        covered.iter().copied().fold(ends, join)
+    }
+
+    /// Reads again the whole blocks that hold the indices `start..end`.
+    fn refresh(&mut self, indices: &GeometryMirror, start: u32, end: u32) {
+        let to = end.div_ceil(BLOCK).min(self.blocks.len() as u32);
+        for block in start / BLOCK..to {
+            let start = block * BLOCK;
+            self.blocks[block as usize] = self.scan(indices, start, start + BLOCK);
+        }
+    }
 }
 
 fn pack(mut out: &mut [u8], width: usize, values: &[u32]) {
@@ -437,3 +624,7 @@ fn pack(mut out: &mut [u8], width: usize, values: &[u32]) {
         out = rest;
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/extremes.rs"]
+mod tests;

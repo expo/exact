@@ -12,121 +12,145 @@ use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+#[cfg(feature = "hints")]
+pub use exact_core_engine::terminal_menus::Binding;
+use exact_core_engine::{Capability, CoreEngine, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
-use exact_core_plan::{Links, StyleColumn};
+use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
     Acknowledgement, CallFailureKind, Deadlines, Engine, Event, FailureKind, Reply, ScrollMotion,
     ScrollPosition, Verdict, Viewport,
 };
 use exact_plan::{Plan, Value};
-use exact_scene::{flag, ClipRect, Kind, Snapshot};
+use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(any(feature = "headless", feature = "frames"))]
+mod admit;
+#[cfg(feature = "artwork")]
+pub mod artwork;
+#[cfg(any(feature = "pages", feature = "reader"))]
+pub(crate) mod asks;
+mod calls;
+pub use calls::Calls;
+#[cfg(feature = "toggles")]
+pub mod choosing;
+#[cfg(feature = "text-cuts")]
+mod cuts;
+#[cfg(feature = "dialogs")]
+mod dialogs;
+#[cfg(feature = "drop-targets")]
+mod drops;
+#[cfg(feature = "native-fields")]
+mod fields;
+mod focus;
+pub(crate) use focus::displayed;
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
+pub(crate) use focus::opens_picker;
 mod follow;
+#[cfg(all(target_os = "linux", feature = "frames"))]
+pub mod frames;
+mod gestures;
+#[cfg(feature = "focus-groups")]
+mod groups;
+#[cfg(feature = "headless")]
+pub mod headless;
 pub mod height;
+mod http;
+pub use http::Http;
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+mod media;
+pub mod menus;
+#[cfg(feature = "motion")]
+pub mod motion;
+#[cfg(any(feature = "motion-ends", all(target_os = "linux", feature = "desktop")))]
+#[path = "host/motion/ends.rs"]
+pub(crate) mod motion_ends;
 mod mount;
+#[cfg(feature = "pointer-events")]
+mod mouse;
+#[cfg(feature = "pages")]
+pub mod pages;
+#[cfg(feature = "pointer-events")]
+mod pan;
+mod pictures;
+#[cfg(feature = "pointing")]
+pub mod pointing;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
+#[cfg(feature = "field-ranges")]
+pub mod ranges;
+#[cfg(feature = "scroll-rests")]
+mod rests;
+pub mod reveal;
+pub(crate) mod scroll;
+#[cfg(feature = "box-sizes")]
+mod sizes;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
-mod pointer;
+#[cfg(feature = "status-item")]
+pub mod bar;
+pub(crate) mod pointer;
+#[cfg(feature = "popover-actions")]
+pub(crate) mod popovers;
+#[cfg(feature = "share")]
+mod share;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
+#[cfg(feature = "custom-sidebar")]
+mod sidebar;
+#[cfg(feature = "share")]
+pub use share::{can_share, Share};
 mod stage;
+#[cfg(feature = "status-item")]
+pub mod status;
 use stage::Aim;
 mod typing;
+#[cfg(feature = "native-fields")]
+pub use typing::Offered;
+#[cfg(any(
+    feature = "contrast",
+    feature = "desktop",
+    feature = "frames",
+    feature = "full-screen",
+    feature = "kept-window",
+    feature = "motion",
+    feature = "place"
+))]
+mod window;
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) use media::{media_for, Media};
+#[cfg(feature = "motion")]
+pub use window::reduced_motion;
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
+pub use window::turn;
+#[cfg(any(feature = "desktop", feature = "frames"))]
+pub(crate) use window::WindowFacts;
 
+#[cfg(feature = "pointer-events")]
+pub use mouse::{Button, DRAG};
+#[cfg(feature = "pointer-events")]
+pub use pan::{Pace, Place};
+#[cfg(feature = "slider")]
+pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
 
-/// The app's own functions, which answer the sources its plan asks as calls.
-pub trait Calls {
-    /// A durable worker needs the final queued inputs and their replies before close.
-    fn durable() -> bool
-    where
-        Self: Sized,
-    {
-        false
-    }
-
-    /// A cancellable queue can withdraw a retired call before writing it.
-    fn cancellable() -> bool
-    where
-        Self: Sized,
-    {
-        false
-    }
-
-    fn cancel(&mut self, _key: u64) {}
-
-    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
-    fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
-        None
-    }
-
-    #[cfg(feature = "clipboard")]
-    fn write_text(&self, _text: &str) {}
-
-    /// Answer the call, here or by moving `answer` to the thread that does the work. A
-    /// function that would wait (for a device, a child process, the network) answers
-    /// later, so that the display keeps drawing and taking keys meanwhile.
-    fn call(&mut self, source: &str, arguments: &[Value], answer: Answer);
+/// What a press asks another application to open.
+#[cfg(feature = "web-links")]
+pub enum Launch<'a> {
+    Web(&'a str),
+    File {
+        path: &'a str,
+        title: &'a str,
+    },
+    #[cfg(feature = "share")]
+    Share(Box<Share>),
 }
-
-impl Calls for () {
-    fn call(&mut self, source: &str, _: &[Value], answer: Answer) {
-        answer.give(Err(format!(
-            "no function answers `{source}`; give the host the app's calls"
-        )));
-    }
-}
-
-/// What carries the plan's HTTP work.
-pub trait Http {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
-    fn documents(&self) -> Option<&crate::desktop::reader::Documents> {
-        None
-    }
-
-    #[cfg(all(target_os = "linux", feature = "showcase"))]
-    fn regions(&self) -> Option<&dyn crate::desktop::regions::Registry> {
-        None
-    }
-
-    #[cfg(all(target_os = "linux", feature = "desktop"))]
-    fn image(
-        &self,
-        _url: String,
-        _answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
-        false
-    }
-
-    /// A queued provider can check the live owner at dispatch without retaining the engine.
-    fn dispatch<'a>(
-        &mut self,
-        _owner: &dyn Fn(&Capability) -> Option<exact_core_engine::HttpOwner<'a>>,
-    ) {
-    }
-
-    fn finished(&mut self, _capability: &Capability) {}
-
-    #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
-    fn window_epoch(&mut self, _epoch: u64) {}
-
-    /// A device or network request can return its answer from another thread.
-    fn submit(&mut self, work: &exact_engine_api::Work<Capability>, answer: HttpAnswer) {
-        answer.give(self.fetch(&work.method, &work.url, &work.body));
-    }
-
-    fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> Reply {
-        Reply::Failed {
-            kind: FailureKind::Refused,
-            message: format!("no HTTP carrier is configured for {url}; give the host one"),
-        }
-    }
-}
-
-impl Http for () {}
 
 /// What the app does after a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,15 +195,39 @@ struct Editing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Aimed {
     Focus,
-    Reveal,
+    Reveal(reveal::Align),
+    /// Move a scroller by signed x and y distances, in finite float bits.
+    ScrollBy([u32; 2]),
+    /// Move a list as little as shows one of its rows, and the scrollers around the list.
+    #[cfg(feature = "list-seek")]
+    ScrollWithin(reveal::RowAim),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
+    /// Open the picker of a control.
+    #[cfg(feature = "commands")]
+    Picker,
 }
+
+/// Say in the log why a `format` changes nothing.
+#[cfg(feature = "commands")]
+pub(crate) fn unformatted(edit: &exact_core_engine::EditorCommand, why: &str) {
+    if let exact_core_engine::EditorCommand::Format(words) = edit {
+        eprintln!("`format` with {:?} changes nothing. {why}", words[0]);
+    }
+}
+
+/// Why a `format` with this id is dropped.
+#[cfg(feature = "commands")]
+pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for editing.";
 
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
-    feature = "range-text"
+    feature = "pages",
+    feature = "range-text",
+    feature = "native-fields",
+    feature = "reader",
+    feature = "videos"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
@@ -194,23 +242,6 @@ pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
 /// direction.
 pub type Search = fn(Direction, Rect, &[(u32, Rect)]) -> Option<u32>;
 
-#[cfg(all(target_os = "linux", feature = "desktop"))]
-pub(crate) type Media = (
-    Vec<exact_core_engine::ImageNodeRow>,
-    Vec<exact_core_engine::VectorNodeRow>,
-);
-
-#[cfg(all(target_os = "linux", feature = "desktop"))]
-pub(crate) fn media_for(plan: &exact_plan::Plan) -> Option<Box<Media>> {
-    plan.nodes
-        .iter()
-        .any(|node| {
-            use exact_core_plan::vocab::NodeType;
-            node.node_type == NodeType::Image as u8 || node.node_type == NodeType::Svg as u8
-        })
-        .then(Box::default)
-}
-
 /// A session's engine with the product's selections (`exact_core_engine::CoreEngine`).
 pub struct Host<
     C: Calls = (),
@@ -223,13 +254,30 @@ pub struct Host<
     pub(crate) engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     #[cfg(all(target_os = "linux", feature = "signed-live"))]
     pub(crate) delivery: Option<mount::Request>,
+    windowed: bool,
+    #[cfg(feature = "contrast")]
+    desktop: stage::WindowColours,
+    #[cfg(not(feature = "contrast"))]
+    design: Option<Box<[u32; 2]>>,
+    #[cfg(feature = "clear-ground")]
+    clear: bool,
+    /// A select whose list should open.
+    #[cfg(feature = "toggles")]
+    opened: Option<u32>,
+    #[cfg(feature = "place")]
+    place: Option<crate::place::Clock>,
     #[cfg(all(target_os = "linux", feature = "desktop", feature = "wall-clock"))]
     pub(crate) wall: Option<Box<crate::desktop::wall::Clock>>,
     #[cfg(all(target_os = "linux", feature = "activities"))]
     pub(crate) activities: Option<Box<crate::desktop::activity::Service>>,
-    calls: C,
+    pub(crate) calls: C,
     #[cfg(feature = "copy-output")]
     copy: Option<Box<dyn Fn(&str)>>,
+    #[cfg(feature = "web-links")]
+    browse: Option<Box<dyn Fn(Launch<'_>)>>,
+    /// The app's own choice, over the system's.
+    #[cfg(feature = "web-links")]
+    scheme: Option<bool>,
     #[cfg(feature = "text-export")]
     export: Option<Box<dyn Fn(&str, &str)>>,
     #[cfg(feature = "desktop-audio")]
@@ -237,8 +285,10 @@ pub struct Host<
     http: H,
     #[cfg(feature = "loopback")]
     loopback: Option<Box<crate::Loopback>>,
+    #[cfg(feature = "event-streams")]
+    pub(crate) streams: Option<Box<crate::event_streams::Connections>>,
     /// What reaches the session from other threads, until a pass delivers it.
-    mailbox: Arc<Mailbox>,
+    pub(crate) mailbox: Arc<Mailbox>,
     #[cfg(feature = "paired-arrows")]
     defer_replies: bool,
     /// The calls asked and not yet answered, by the number each answer carries.
@@ -251,16 +301,55 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    #[cfg(feature = "popover-actions")]
+    told: popovers::Told,
+    /// Where the fields draw their text, in an app that opens a popover at a range of it.
+    #[cfg(feature = "field-ranges")]
+    ranges: Option<Box<ranges::Ranges>>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
+    /// The buttons placed outside the page, in a plan that has one.
+    #[cfg(feature = "status-item")]
+    placed: Option<status::Placed>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
+    #[cfg(feature = "artwork")]
+    pub(crate) artwork: Option<Box<artwork::Artwork>>,
+    /// What the texts were told, in an app with a `truncationchange` action.
+    #[cfg(feature = "text-cuts")]
+    cuts: Option<Box<exact_core_engine::Cuts>>,
+    /// What the elements were told, in an app with a `resize` action.
+    #[cfg(feature = "box-sizes")]
+    sizes: Option<Box<exact_core_engine::Sizes>>,
+    /// The movement of the scrollers, in an app that hears it.
+    #[cfg(feature = "scroll-rests")]
+    rests: Option<Box<rests::Rests>>,
+    /// The pulls and signs of an app with `refresh` or `refreshing`.
+    #[cfg(feature = "pull-refresh")]
+    pulls: Option<Box<pull::Pulls>>,
     /// The revision applied and not yet presented.
-    unshown: Option<u64>,
+    unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
+    /// The texts of `postMessage` from the turns up to the applied revision.
+    #[cfg(feature = "surfaces")]
+    pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
+    #[cfg(feature = "surface-snapshots")]
+    captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
+    #[cfg(feature = "focus-groups")]
+    last_stops: groups::LastStops,
+    #[cfg(feature = "focus-groups")]
+    typed_label: groups::TypedLabel,
     scroll: HashMap<u32, f32>,
+    /// Each scroller's distance across from the start of its content. The engine reads one of the
+    /// two axes, which [`CoreEngine::reports_scroll_x`] tells.
+    #[cfg(feature = "pointing")]
+    across: HashMap<u32, f32>,
+    #[cfg(feature = "pointing")]
+    pointing: pointing::Pointing,
+    #[cfg(feature = "pointer-events")]
+    mouse: mouse::Mouse,
     #[cfg(feature = "follow-end")]
     follow: follow::Follow,
     typed: HashMap<u32, String>,
@@ -275,9 +364,34 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
-    editor: Option<Editing>,
+    /// What actions asked of an `iframe`, with its `id`.
+    #[cfg(any(feature = "pages", feature = "reader"))]
+    asks: Vec<(String, asks::Ask)>,
+    /// Where actions moved a video with `fastSeek`, with its `id`.
+    #[cfg(feature = "videos")]
+    seeks: Vec<(String, f64)>,
+    #[cfg(feature = "sound-turns")]
+    pub(crate) sounds: Box<crate::sounds::Sounds>,
+    /// The web addresses that presses asked the GTK window to open.
+    #[cfg(all(feature = "desktop", feature = "web-links"))]
+    pub(crate) links: Vec<String>,
+    #[cfg(feature = "pages")]
+    entry: pages::Entry,
+    editor: Option<Box<Editing>>,
     blur: Option<Editor>,
     closed: bool,
+    /// Whether an action called `removeAllRanges()`.
+    #[cfg(feature = "commands")]
+    unselected: bool,
+    /// Whether the app last asked to show its window or to hide it.
+    #[cfg(feature = "kept-window")]
+    asked_window: Option<bool>,
+    /// The page that replaces one which a reminder names and the app no longer has.
+    #[cfg(feature = "reminder-clicks")]
+    start: Box<str>,
+    /// Whether the app last asked to fill the display or to leave it.
+    #[cfg(feature = "full-screen")]
+    asked_screen: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -285,12 +399,14 @@ pub struct Host<
     search: Search,
     /// The app's pictures, and the one it last gave for each image source.
     pictures: Option<Pictures>,
+    #[cfg(feature = "web-reads")]
+    stills: bool,
     pub(crate) sampling: crate::frame::Sampling,
     given: HashMap<String, Picture>,
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
-    /// The field the system's keyboard is up for.
-    typing: Option<u32>,
+    /// The text the system's keyboard opened on, while it is up.
+    typing: Option<Box<typing::Asked>>,
     /// What the system does when Back has no step left.
     leave: Option<Leave>,
     /// Which keys the display's keyboard is, and the modifier keys held on it.
@@ -304,14 +420,21 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
+    #[cfg(feature = "places")]
+    places: bool,
+    #[cfg(feature = "dialogs")]
+    dialogs: Option<Box<dialogs::Dialogs>>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
+    #[cfg(feature = "custom-sidebar")]
+    sidebar: Option<Box<sidebar::State>>,
 }
 
 #[cfg(feature = "loopback")]
-impl<C: Calls> Host<C> {
+impl<C: Calls, H: Http> Host<C, H> {
     pub fn loopback_with(&mut self, plan: &Arc<Plan>) -> Result<(), String> {
         self.loopback = Some(Box::new(crate::Loopback::open(plan)?));
         Ok(())
@@ -333,7 +456,7 @@ impl<C: Calls> Host<C> {
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     pub(crate) fn size_document(
         &mut self,
         measurement: crate::desktop::reader::Measurement,
@@ -353,7 +476,7 @@ impl<C: Calls, H: Http> Host<C, H> {
         http: H,
         size: (u32, u32),
     ) -> Result<Self, String> {
-        let links = exact_core_link::dynamic_images(StyleColumn::Neutral);
+        let links = exact_core_link::dynamic_window(StyleColumn::Neutral, true);
         Self::boot_product(plan, url, calls, http, size, links)
     }
 }
@@ -366,8 +489,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn boot_product(
         plan: Plan,
@@ -377,7 +498,7 @@ where
         size: (u32, u32),
         links: Links,
     ) -> Result<Self, String> {
-        let platform = Box::new(font::Measurer);
+        let platform = font::platform(&plan)?;
         Self::boot_measured(plan, url, calls, http, size, links, platform)
     }
 
@@ -389,24 +510,40 @@ where
         http: H,
         size: (u32, u32),
         links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
-        let mut host = Self::open_measured(plan, url, calls, http, size, links, platform)?;
+        let mut host =
+            Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
         host.settle()?;
         Ok(host)
     }
 
-    /// A world supplies its first public record before taking the initial revision.
-    pub(crate) fn open_measured(
-        plan: Plan,
-        url: &str,
-        calls: C,
-        http: H,
-        size: (u32, u32),
-        links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
-    ) -> Result<Self, String> {
-        Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)
+    /// The arguments of each mounted canvas, with its colours resolved like box backgrounds.
+    #[cfg(feature = "app-surfaces")]
+    pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        self.engine
+            .shown_surfaces_with(|node, colour| self.palette_at(node).surface_colour(colour))
+    }
+
+    #[cfg(feature = "app-surfaces")]
+    pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
+        &mut self.engine
+    }
+
+    #[cfg(feature = "surface-snapshots")]
+    pub fn take_captures(&mut self) -> Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)> {
+        std::mem::take(&mut self.captures)
+    }
+
+    #[cfg(feature = "app-surfaces")]
+    pub fn surface_picture(&mut self, node: u32, generation: u32, picture: Option<Picture>) {
+        let key = crate::paint::canvas_source(node, generation);
+        if let Some(picture) = picture {
+            self.given.insert(key, picture);
+            self.stale = true;
+        } else {
+            self.stale |= self.given.remove(&key).is_some();
+        }
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -439,7 +576,13 @@ where
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
+        #[cfg(feature = "dialogs")]
+        self.start_tab_at(None);
         self.focus = node.filter(|&id| !self.inactive_pane(id));
+        #[cfg(feature = "pages")]
+        self.focus_moved(pages::At::Last);
         self.stale = true;
     }
 
@@ -456,6 +599,79 @@ where
     /// Whether a frame is due: the session changed since the last one was presented.
     pub fn stale(&self) -> bool {
         self.stale
+    }
+
+    /// Keep where each element is painted, while somebody reads the page.
+    #[cfg(feature = "places")]
+    pub fn keep_places(&mut self, keep: bool) {
+        self.stale |= keep && !self.places;
+        self.places = keep;
+    }
+
+    /// Bring an element into view.
+    #[cfg(feature = "places")]
+    pub fn show_node(&mut self, node: u32) {
+        self.reveal(node);
+    }
+
+    /// Whether a person can use this element now.
+    #[cfg(feature = "places")]
+    pub fn usable(&self, node: u32) -> bool {
+        self.enabled(node) && !self.inert(node)
+    }
+
+    /// Those of `nodes` that name buttons with `aria-actions`, with the mounted buttons.
+    #[cfg(feature = "places")]
+    pub fn access_actions(&self, nodes: impl Iterator<Item = u32>) -> Vec<(u32, Vec<u32>)> {
+        self.companion.access_actions(&self.engine, nodes)
+    }
+
+    /// Whether an element of the app has `aria-actions`.
+    #[cfg(feature = "places")]
+    pub fn has_access_actions(&self) -> bool {
+        exact_core_plan::access_actions(self.engine.plan())
+    }
+
+    /// Those of `nodes` that keep the focus while they name an active element.
+    #[cfg(feature = "places")]
+    pub fn active_descendants(
+        &self,
+        nodes: impl Iterator<Item = u32>,
+    ) -> Vec<exact_core_engine::ActiveDescendant> {
+        (self.companion).active_descendants(&self.snapshot, nodes)
+    }
+
+    /// Whether an element of the app has `aria-activedescendant`.
+    #[cfg(feature = "places")]
+    pub fn has_active_descendants(&self) -> bool {
+        exact_core_plan::active_descendants(self.engine.plan())
+    }
+
+    /// Open or close the list of a field with `role="combobox"`, by the keys that such a field takes
+    /// (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/). The focus alone can open it.
+    #[cfg(feature = "places")]
+    pub fn unfold(&mut self, node: u32, open: bool) -> Result<(), String> {
+        if open && self.focus() != Some(node) {
+            self.set_focus(Some(node));
+            return Ok(());
+        }
+        let key = if open { "ArrowDown" } else { "Escape" };
+        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+        Ok(())
+    }
+
+    /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
+    #[cfg(feature = "places")]
+    pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
+        let generation = self.live_generation(node);
+        exact_core_engine::spin_to(to, |key| {
+            if let Some(key) = key {
+                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+            }
+            // A frame can wait for the display, so `companion` may be behind.
+            let live = self.engine.node_generation(node) == generation && self.usable(node);
+            Ok(self.engine.spin_value(node).filter(|_| live))
+        })
     }
 
     /// The node an author named with `id` or `testId`, in the applied revision.
@@ -476,7 +692,7 @@ where
         self.engine.url()
     }
 
-    /// The size the session is laid out at, in pixels.
+    /// The size of the window in layout pixels, including any sidebar.
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
@@ -490,17 +706,23 @@ where
         if self.size != size {
             self.cancel_height()?;
         }
-        self.set_viewport(size, text_scale);
+        self.set_viewport(size, text_scale)?;
         self.settle()
     }
 
-    pub(crate) fn set_viewport(&mut self, size: (u32, u32), text_scale: f32) {
+    pub(crate) fn set_viewport(&mut self, size: (u32, u32), text_scale: f32) -> Result<(), String> {
         self.size = size;
+        self.stale = true;
+        let font = font::SIZE * text_scale;
+        #[cfg(feature = "custom-sidebar")]
+        if self.sidebar.is_some() {
+            return self.layout_sidebar(font);
+        }
         self.engine.resize(Viewport {
-            font: font::SIZE * text_scale,
+            font,
             ..viewport(size)
         });
-        self.stale = true;
+        Ok(())
     }
 
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
@@ -511,18 +733,38 @@ where
         self.settle_from(false)
     }
 
-    fn drain_input(&mut self) {
-        while self.engine.run() != Verdict::Idle {}
+    /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
+    /// makes another frame due, and a fast sender would never let the display return.
+    fn settle_shown(&mut self) -> Result<(), String> {
+        self.settle_with(false, false, 0)
     }
 
-    fn settle_from(&mut self, press: bool) -> Result<(), String> {
+    fn drain_input(&mut self) {
+        while self.engine.run() != Verdict::Idle {
+            if let Some(why) = self.engine.view_event_refusal() {
+                eprintln!("{why}");
+            }
+        }
+    }
+
+    pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
+        self.settle_with(press, true, 0)
+    }
+
+    fn settle_with(&mut self, press: bool, streams: bool, clicks: usize) -> Result<(), String> {
+        #[cfg(feature = "reminder-clicks")]
+        let mut clicks = clicks;
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
-        for turn in 0..64 {
+        let mut activated = press;
+        for turn in 0..64 + clicks {
+            let press = std::mem::take(&mut activated);
             self.drain_input();
+            #[cfg(feature = "picture-cache")]
+            self.observe_picture_account()?;
             // This display never replays old turns. Each can hold a whole field.
             self.engine.forget_turns(self.engine.next_turn_index());
-            let calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
+            let mut calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
             #[cfg(not(feature = "loopback-stream"))]
             let work = self.engine.take_work();
             #[cfg(feature = "loopback-stream")]
@@ -530,8 +772,15 @@ where
                 Some(s) => s.release(&mut self.engine),
                 None => self.engine.take_work(),
             };
-            if C::cancellable() {
+            // The engine stops a retired stream when it hands out the cancelled work.
+            #[cfg(feature = "event-streams")]
+            let streams_run = self.streams.is_some();
+            #[cfg(not(feature = "event-streams"))]
+            let streams_run = false;
+            if C::cancellable() || streams_run {
                 for retired in self.engine.take_cancelled() {
+                    // An action can cancel the call that it has just sent.
+                    calls.retain(|call| call.capability.ticket() != retired);
                     self.asked.retain(|key, capability| {
                         if capability.ticket() != retired {
                             return true;
@@ -541,8 +790,34 @@ where
                     });
                 }
             }
-            #[cfg(any(feature = "clipboard", feature = "copy-output"))]
-            if press && turn == 0 {
+            let called = !calls.is_empty();
+            #[cfg(feature = "data-actor")]
+            let called = self.run_actor(&mut calls, press, streams && turn == 0) || called;
+            // No display of this host has a motion sensor.
+            #[cfg(feature = "motion-answer")]
+            let called = {
+                let asked = self.engine.motion_target().is_some();
+                while self.engine.motion_target().is_some() {
+                    self.engine.answer_motion(Some(false));
+                }
+                asked || called
+            };
+            #[cfg(feature = "event-streams")]
+            let called = self.run_streams() || called;
+            #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
+            if press {
+                for write in self.engine.take_ordered_clipboard_writes() {
+                    for call in &write.take_earlier(&mut calls) {
+                        self.ask(call, true);
+                    }
+                    self.calls.write_text(&write.text);
+                }
+            }
+            #[cfg(any(
+                all(feature = "clipboard", not(feature = "clipboard-read")),
+                feature = "copy-output"
+            ))]
+            if press {
                 self.engine.take_clipboard_writes(|text| {
                     #[cfg(feature = "copy-output")]
                     if let Some(write) = &self.copy {
@@ -552,16 +827,36 @@ where
                     self.calls.write_text(text);
                 });
             }
+            #[cfg(feature = "sound-turns")]
+            self.take_sounds();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
-                self.ask(call, press && turn == 0);
+                self.ask(call, press);
             }
+            #[cfg(feature = "reminders")]
+            self.calls.flush_reminders();
+            #[cfg(feature = "app-code")]
+            self.calls.poll();
             // What a function answered at once is here already; the rest arrives later.
-            let mail = self.take_mail();
+            // A stream can send faster than the page settles, so each settling takes its
+            // values once.
+            let mail = self.take_mail(streams && (turn == 0 || clicks != 0));
+            // A reply can precede a launch click. Only clicks advance the first frame.
+            #[cfg(feature = "reminder-clicks")]
+            if clicks != 0 {
+                clicks = clicks.saturating_sub(Mail::launch_clicks(&mail));
+            }
             self.deliveries += mail.len() as u64;
-            let quiet =
-                calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
+            let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -570,26 +865,74 @@ where
                             _resume = s.deliver(&mut self.engine, batch);
                         }
                     }
+                    #[cfg(feature = "event-streams")]
+                    Mail::Streamed(id, heard) => self.hear_stream(id, heard),
                     Mail::Called(call, reply) => {
                         if let Some(capability) = self.asked.remove(&call) {
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
-                    Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    Mail::Typed(field, text) => {
-                        self.typing = None;
-                        if let Some(text) = text {
-                            self.type_text(field, text);
+                    #[cfg(feature = "app-code")]
+                    Mail::CalledTable(call, table) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
+                    }
+                    #[cfg(feature = "app-code")]
+                    Mail::Compiled(mail) => self.deliver_compiled(mail),
+                    #[cfg(feature = "services")]
+                    Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(feature = "services", feature = "script-worker"))]
+                    Mail::Read(call, read) => self.show_read(call, read),
+                    #[cfg(all(test, not(feature = "services")))]
+                    Mail::Sent(call, line) => drop((call, line)),
+                    #[cfg(all(test, not(feature = "services"), feature = "script-worker"))]
+                    Mail::Read(..) => {}
+                    Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
+                    #[cfg(any(feature = "queries", feature = "linked-queries"))]
+                    Mail::Reread => {
+                        self.engine.refresh_app_sources();
+                    }
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::Reminder(path) => self.open_reminder(path),
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::ReminderClick(event) => {
+                        self.asked_window = Some(true);
+                        crate::providers::reminders::run(&event, |package, name, decode| {
+                            let verdict = self.engine.module_activation(package, name, decode);
+                            activated = verdict == exact_engine_api::Verdict::Accepted;
+                            verdict
+                        });
+                    }
+                    Mail::Typed(text) => {
+                        self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
+                            asked.reply = Some(text);
+                            asked
+                        });
                     }
                 }
             }
             #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
-            let single = press && turn == 0 && work.len() == 1;
-            for item in work {
-                let answer = HttpAnswer::to(item.capability.clone(), &self.mailbox);
+            let single = press && work.len() == 1;
+            for mut item in work {
+                // Few workers send these requests, and a cancelled one keeps its worker. So no
+                // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
+                if (item.headers.last()).is_some_and(|(k, v)| k == "Prefer" && v == "wait=7") {
+                    item.headers.truncate(item.headers.len() - 2);
+                }
+                let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
+                #[cfg(feature = "picture-cache")]
+                if item.capability.picture.is_some() {
+                    if let Some(exact_core_engine::HttpOwner::Resource(source)) =
+                        self.engine.http_owner(&item.capability)
+                    {
+                        self.http.submit_picture(&item, answer, source);
+                    }
+                    continue;
+                }
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single
@@ -606,27 +949,62 @@ where
             }
             self.http.dispatch(&|cap| self.engine.http_owner(cap));
             #[cfg(feature = "text-export")]
-            if press && turn == 0 {
+            if press {
                 self.export_text(&commands);
             }
+            #[cfg(feature = "web-links")]
+            if press {
+                self.preview_file(&commands);
+                self.open_url(&commands);
+            }
+            #[cfg(feature = "share")]
+            self.share(&commands);
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
+            // The action after an answer.
+            self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
+            if cfg!(feature = "reminder-clicks") && clicks != 0 {
+                continue;
+            }
+            // `take` leaves later changes in the engine while a frame waits.
+            let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
+            if current {
+                self.type_reply();
+            }
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
-                    let open = self.engine.open_modals();
-                    if self.companion.open_modals != open {
-                        self.companion.open_modals = open;
-                        self.project_panes();
-                        self.stale = true;
+                    self.show_dialogs();
+                }
+                #[cfg(feature = "dialogs")]
+                {
+                    self.follow_dialogs();
+                    if let Some(dialogs) = &mut self.dialogs {
+                        dialogs.closed.clear();
                     }
+                }
+                #[cfg(feature = "popover-actions")]
+                if self.tell_popovers()? {
+                    continue;
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
                     self.focus = None;
                 }
                 self.refresh();
+                #[cfg(feature = "pull-refresh")]
+                self.follow_refreshing();
+                #[cfg(feature = "artwork")]
+                if self.report_artwork()? {
+                    continue;
+                }
                 return Ok(());
             }
         }
@@ -641,8 +1019,14 @@ where
         if self.unshown.is_some() || self.awaiting_display {
             return Ok(());
         }
+        let before = self.readings();
         self.engine
-            .prepare_list_viewports()
+            .prepare_list_viewports_at(|node| {
+                // Only a saved position beyond the old end needs restoring. A smaller
+                // offset after measurement can be the same row under a shorter prefix.
+                let list = before.iter().find(|list| list.node == node)?;
+                (list.saved > list.most).then_some(list.saved.into())
+            })
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
         // and metadata. A fallback takes a fresh companion in the same turn.
@@ -653,53 +1037,105 @@ where
                 .take_revision_with_display(Some(&self.companion))?
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
+        #[cfg(feature = "focus-groups")]
+        let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
+        #[cfg(feature = "dialogs")]
+        let spot = taken.as_ref().and_then(|_| self.keep_spots());
+        #[cfg(feature = "dialogs")]
+        let visit = self.navigation.visit;
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
                 .pressed
                 .filter(|&node| !self.click_canceled && self.button(node));
-            let generation = held
-                .and_then(|node| self.snapshot.item(node))
-                .map(|item| item.node.generation);
+            let tap = self.contact.and_then(|c| c.target);
+            let [click, touch] = [held, tap].map(|target| {
+                target.and_then(|node| {
+                    self.snapshot
+                        .item(node)
+                        .map(|item| (node, item.node.generation))
+                })
+            });
+            // Compare the displayed generation with the new one before applying the revision.
+            if let Some(next) = &companion {
+                self.typed.retain(|&node, _| {
+                    let Some(meta) = next.nodes.get(&node) else {
+                        return false;
+                    };
+                    meta.value.is_none()
+                        && self.snapshot.item(node).is_some_and(|old| {
+                            self.engine.node_generation(node) == Some(old.node.generation)
+                                && (Kind::of(old.node.kind) != Some(Kind::File)
+                                    || self.companion.node(node).and_then(|m| m.id.as_ref())
+                                        == meta.id.as_ref())
+                        })
+                });
+            }
             self.snapshot.apply(&revision)?;
-            #[cfg(feature = "follow-end")]
-            self.place_followers();
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
                 if let Some(media) = self.media.as_deref_mut() {
-                    *media = self.engine.image_and_vector_rows()?;
+                    media.read(&self.engine)?;
                 }
-                if let Some(node) = held {
-                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
-                        != generation
+                let replaced = |(node, generation)| {
+                    self.snapshot.item(node).map(|item| item.node.generation) != Some(generation)
                         || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
-                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                };
+                self.click_canceled |= click.is_some_and(replaced);
+                if let Some(contact) = &mut self.contact {
+                    contact.canceled |= touch.is_some_and(replaced);
                 }
                 self.companion = companion;
+                #[cfg(feature = "artwork")]
+                self.follow_artwork()?;
                 self.refresh_navigation();
             } else {
                 self.companion.revision = revision.header.revision;
             }
-            self.unshown = Some(revision.header.revision);
-            // What the engine now holds as a field's value replaces what was typed into it;
-            // drop entries for unmounted fields and scrollers.
-            let held = &self.companion.nodes;
-            self.typed
-                .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
-            self.scroll
-                .retain(|&node, _| self.snapshot.item(node).is_some());
-            #[cfg(feature = "list-seek")]
-            if self.native_aim.is_none() {
-                for (&node, offset) in &mut self.scroll {
-                    if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
-                    }
-                }
+            // Snapshot::apply accepts only a revision above the previous one, initially zero.
+            self.unshown = std::num::NonZeroU64::new(revision.header.revision);
+            #[cfg(feature = "custom-sidebar")]
+            if self.sync_custom_sidebar()? {
+                self.engine
+                    .acknowledge(self.acknowledgement(revision.header.revision));
+                self.unshown = None;
+                self.posted = true;
             }
+            self.follow_lists(&before);
+            // A pinned end belongs to this frame. The last report can still describe the old end.
+            #[cfg(feature = "follow-end")]
+            self.place_followers();
             self.stale = true;
+        } else {
+            #[cfg(feature = "artwork")]
+            self.repaint_artwork()?;
+            #[cfg(all(target_os = "linux", feature = "desktop"))]
+            {
+                self.stale |= Media::follow(&mut self.media, &self.engine)?;
+            }
         }
         self.apply_aims();
+        #[cfg(feature = "focus-groups")]
+        self.recover_stops(stops.unwrap_or_default());
+        #[cfg(feature = "dialogs")]
+        if let Some(spot) = spot {
+            self.fix_focus(spot);
+        }
+        #[cfg(feature = "dialogs")]
+        if self.navigation.visit != visit {
+            self.leave_places();
+        }
+        #[cfg(any(
+            feature = "commands",
+            feature = "surface-snapshots",
+            feature = "toggles"
+        ))]
+        {
+            let commands = self.engine.take_host_commands();
+            self.resolved_commands(commands);
+        }
         Ok(())
     }
 
@@ -708,11 +1144,21 @@ where
         self.calls_asked += 1;
         self.asked.insert(self.calls_asked, call.capability.clone());
         let answer = Answer::to(self.calls_asked, self.mailbox.clone());
-        #[cfg(any(test, feature = "providers"))]
+        #[cfg(feature = "share")]
+        if call.source == exact_plan::SHARE_SEND {
+            return self.send_share(&call.args, answer);
+        }
+        #[cfg(any(test, feature = "services"))]
         let answer = {
             let mut answer = answer;
             answer.activated = _activated;
             answer
+        };
+        #[cfg(feature = "script-worker")]
+        let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
+        #[cfg(feature = "app-code")]
+        let Some(answer) = self.calls.call_bytes(&call.source, &call.args, answer) else {
+            return;
         };
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
@@ -737,13 +1183,17 @@ where
             return;
         };
         #[cfg(feature = "providers")]
-        if let Some(cmd) = self.calls.view_command(&call.source, args) {
+        if let Some(mut cmd) = self.calls.view_command(&call.source, args) {
             if self.view_commands.len() >= 32 {
                 return answer.give(Err("too many pending Linux view commands".into()));
             }
+            let unit = cmd.hold(answer);
             self.view_commands.push(cmd);
             self.stale = true;
-            return answer.give(Ok(Value::Unit));
+            if let Some(answer) = unit {
+                answer.give(Ok(Value::Unit));
+            }
+            return;
         }
         self.calls.call(&call.source, args, answer);
     }
@@ -759,11 +1209,11 @@ where
         self.asked.len()
     }
 
-    fn acknowledgement(&self, revision: u64) -> Acknowledgement {
+    fn acknowledgement(&self, revision: impl Into<u64>) -> Acknowledgement {
         Acknowledgement {
             session: self.snapshot.header.session,
             generation: self.snapshot.header.generation,
-            revision,
+            revision: revision.into(),
         }
     }
 
@@ -786,10 +1236,12 @@ where
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
         if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat) {
+            #[cfg(feature = "popover-commands")]
+            self.settle_popovers()?;
             return Ok(self.after());
         }
         if let Some(name) = key.name() {
-            if self.heard(name, Held::default(), repeat, false)? {
+            if self.heard(name, Held::default(), repeat, false, 0)? {
                 return Ok(self.after());
             }
         }
@@ -818,25 +1270,6 @@ where
         Ok(self.after())
     }
 
-    /// A shortcut takes priority over keydown unless the focused field is typing.
-    fn heard(&mut self, name: &str, held: Held, repeat: bool, typed: bool) -> Result<bool, String> {
-        if let Some(button) = self.answers(name, held, typed) {
-            if !repeat && self.enabled(button) {
-                self.press(button)?;
-            }
-            return Ok(true);
-        }
-        self.prevented = false;
-        let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| self.find(id));
-        let focus = self.live_focus();
-        let modifiers = [held.shift, held.control, held.alt, held.meta];
-        self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)))?;
-        self.settle()?;
-        Ok(self.prevented || self.closed)
-    }
-
     fn after(&self) -> After {
         match self.closed {
             true => After::Close,
@@ -844,9 +1277,36 @@ where
         }
     }
 
+    /// Whether another page or tab hides what starts at this node.
+    pub fn hides(&self, node: u32) -> bool {
+        self.navigation.hidden.contains(&node)
+    }
+
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, buttons that
+    /// the system shows, and the sidebar.
+    pub fn apart(&self) -> Vec<u32> {
+        #[cfg(feature = "custom-sidebar")]
+        let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
+        #[cfg(not(feature = "custom-sidebar"))]
+        let sidebar = None;
+        apart(&self.companion, &self.navigation, sidebar)
+    }
+
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
-            || self.snapshot.authored_inert(node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
+            || self.menus.hidden(&self.snapshot, &self.companion, node)
+    }
+
+    /// As `inert`, for the picker of a control. The dialog of a file input opens also while its
+    /// `visibility` hides the input.
+    #[cfg(any(feature = "commands", feature = "toggles"))]
+    fn picker_inert(&self, node: u32) -> bool {
+        if self.kind(node) != Some(Kind::File) {
+            return self.inert(node);
+        }
+        self.navigation.buried(&self.snapshot, node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
 
@@ -860,7 +1320,8 @@ where
     pub fn submit(&mut self, node: u32) -> Result<(), String> {
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
-            self.settle()?;
+            // Enter sends a form as a press on its button does.
+            self.settle_from(true)?;
         }
         Ok(())
     }
@@ -869,8 +1330,11 @@ where
         &self,
         normalize: impl Fn(&str) -> Option<K>,
     ) -> Vec<exact_core_engine::DesktopCommand<K>> {
-        self.engine
-            .desktop_commands(&self.snapshot, |node| !self.inert(node), normalize)
+        self.engine.desktop_commands(
+            &self.snapshot,
+            |node| !self.inert(node) && !self.companion.unseen(&self.snapshot, node),
+            normalize,
+        )
     }
 
     pub fn region(
@@ -881,165 +1345,12 @@ where
         self.engine.terminal_region(node, sites)
     }
 
-    pub fn reorders(&self) -> Vec<exact_core_engine::ReorderPart> {
-        self.engine.terminal_reorders()
-    }
-
-    pub fn gesture(
-        &mut self,
-        node: u32,
-        generation: u32,
-        kind: exact_motion::gesture::GestureCommitKind,
-    ) -> Result<(), String> {
-        use exact_motion::gesture::GestureCommitKind::*;
-        if !kind.is_valid() {
-            return Ok(());
-        }
-        if self.companion.nodes.get(&node).is_some_and(|m| {
-            (m.has_gesture || matches!(kind, ReorderDrop(_))) && !m.pointer_ignored
-        }) && self.snapshot().item(node).is_some_and(|n| {
-            n.node.generation == generation && n.node.flags & exact_scene::flag::DISABLED == 0
-        }) && !self.inert(node)
-        {
-            if matches!(kind, ReorderDrop(_)) {
-                self.engine
-                    .terminal_reorder(node, generation, &kind.format_payload())?;
-                return self.settle();
-            }
-            use exact_plan::{EventKind as Event, Value::Number};
-            let (event, args): (_, &[exact_plan::Value]) = match kind {
-                SwipeLeft => (Event::Swipeleft, &[]),
-                SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap => (Event::Dblclick, &[]),
-                TransformRelease {
-                    x,
-                    y,
-                    scale,
-                    vx,
-                    vy,
-                    vscale,
-                } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
-                    (
-                        Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
-                    )
-                }
-                LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
-                HeightRelease { height, velocity } => {
-                    (Event::Heightrelease, &[Number(height), Number(velocity)])
-                }
-                DetentRelease { target, velocity } if (target as f32).is_finite() => {
-                    (Event::Detentrelease, &[Number(target), Number(velocity)])
-                }
-                _ => return Ok(()),
-            };
-            self.engine.terminal_gesture(node, event, args)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    pub fn hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        if self
-            .companion
-            .nodes
-            .get(&node)
-            .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && !self.inert(node)
-        {
-            self.engine.terminal_hover(node, entered)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal, target));
+            self.aimed
+                .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
-    }
-
-    fn menu_binding(&self, node: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion.menu_binding(&self.snapshot, node, |n| {
-            self.navigation.covered(&self.snapshot, n)
-        })
-    }
-
-    fn menu_back(&mut self, repeat: bool) -> bool {
-        let depth = self.menus.stack.len();
-        if depth > 0 && !repeat {
-            self.dismiss_menu(depth - 1);
-        }
-        depth > 0
-    }
-
-    pub(crate) fn dismiss_menu(&mut self, depth: usize) {
-        self.menus.dismiss(depth);
-        self.project_panes();
-        self.stale = true;
-    }
-
-    fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {
-        let Some(node) = self.find(id) else {
-            return Ok(());
-        };
-        if !self.companion.open_modals.iter().any(|s| s == id) {
-            return Ok(());
-        }
-        if request {
-            self.prevented = false;
-            self.engine.terminal_dialog_event(node, true)?;
-            self.settle()?;
-            if self.prevented {
-                return Ok(());
-            }
-        }
-        if self.engine.close_terminal_modal_silently(id) {
-            self.engine.terminal_dialog_event(node, false)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    /// A native editor sees the same outstanding draft as a painted field.
-    pub fn field_text(&self, node: u32) -> &str {
-        field_value(&self.snapshot, &self.companion, &self.typed, node)
-    }
-
-    /// Give the field `node` the text `text`, as typing it would.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.nodes.get(&field).is_some_and(read_only)
-        {
-            return;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.clone());
-        }
-        self.typed.insert(field, text.clone());
-        self.stale = true;
-        self.posted = true;
-        self.engine.post(Event::Text { node: field, text });
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -1058,37 +1369,6 @@ where
         Ok(())
     }
 
-    /// Use `pictures` as the app's pictures: each image the scene holds shows the picture
-    /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
-    /// when it has a new picture, and the session asks for it as it settles.
-    pub fn pictures_with(&mut self, pictures: Pictures) {
-        self.sampling = crate::frame::Sampling::Nearest;
-        self.pictures = Some(pictures);
-        self.refresh();
-    }
-
-    /// Ask the app for the picture of each image source the scene holds, and forget the
-    /// pictures of sources it no longer holds.
-    fn refresh(&mut self) {
-        let Some(pictures) = self.pictures.as_mut() else {
-            return;
-        };
-        let nodes = self.companion.nodes.values();
-        let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
-        held.sort_unstable();
-        held.dedup();
-        let before = self.given.len();
-        self.given
-            .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
-        self.stale |= self.given.len() != before;
-        for source in held {
-            if let Some(picture) = pictures(source) {
-                self.given.insert(source.to_string(), picture);
-                self.stale = true;
-            }
-        }
-    }
-
     /// Use `keyboard` as the system's keyboard: Ok on a field asks it for the field's text.
     pub fn keyboard_with(&mut self, keyboard: Keyboard) {
         self.keyboard = Some(keyboard);
@@ -1100,313 +1380,19 @@ where
         self.leave = Some(leave);
     }
 
-    /// Ok on the field `field`: put the system's keyboard up for it, titled with the
-    /// field's name. The keys are the keyboard's until it gives its text.
-    fn ask_keyboard(&mut self, field: u32) {
-        let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
-            return;
-        };
-        let title = self.snapshot.name(field).unwrap_or_default();
-        let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
-        self.typing = Some(field);
-        keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
-    }
-
-    fn focused_control(&self) -> Option<&Control> {
-        let focus = self.focus?;
-        let shown = self.presented.as_ref()?;
-        shown.controls.iter().find(|c| c.node == focus)
-    }
-
-    /// The focus, if the presented frame shows it and it is enabled: the control a key
-    /// acts on. A focus behind an open dialog, or one not yet shown, takes no key.
-    fn live_focus(&self) -> Option<u32> {
-        let node = self.focused_control()?.node;
-        self.enabled(node).then_some(node)
-    }
-
-    fn editable(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        item.is_some_and(|item| item.node.flags & flag::EDITABLE != 0)
-    }
-
-    fn enabled(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        item.is_some_and(|item| item.node.flags & flag::DISABLED == 0)
-    }
-
-    /// The first button presented whose `aria-keyshortcuts` names `key` with the
-    /// modifiers `held`, enabled or not: a disabled one still takes its key. Enter and
-    /// Space on a focused button are that button's.
-    fn answers(&self, key: &str, held: Held, typed: bool) -> Option<u32> {
-        let shown = self.presented.as_ref()?;
-        let presses = matches!(key, "Enter" | " ") && held.types();
-        if typed || (presses && self.focus.is_some_and(|focus| self.button(focus))) {
-            return None;
-        }
-        shown.controls.iter().find_map(|c| {
-            let meta = self.companion.nodes.get(&c.node)?;
-            let mut keys = meta.aria_keyshortcuts.as_ref()?.split_ascii_whitespace();
-            (self.button(c.node) && keys.any(|k| chord_matches(k, key, held))).then_some(c.node)
-        })
-    }
-
-    fn kind(&self, node: u32) -> Option<Kind> {
-        Kind::of(self.snapshot.item(node)?.node.kind)
-    }
-
-    /// A button, or a box an author made pressable.
-    fn button(&self, node: u32) -> bool {
-        matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
-    }
-
-    fn pressable(&self, node: u32) -> bool {
-        let item = self.snapshot.item(node);
-        let flagged = item.is_some_and(|item| item.node.flags & flag::PRESSABLE != 0);
-        flagged || self.companion.nodes.get(&node).is_some_and(|m| m.has_press)
-    }
-
-    /// A node that is focusable for its handlers alone: not a control, a field or a
-    /// pressable. One that holds a stop is no stop itself.
-    fn container(&self, node: u32) -> bool {
-        let plain = |kind: Kind| !kind.drawn_by_role() && kind != Kind::Pressable;
-        self.kind(node).is_some_and(plain) && !self.pressable(node)
-    }
-
-    fn inside(&self, node: u32, ancestor: u32) -> bool {
-        std::iter::successors(self.snapshot.parent(node), |&id| self.snapshot.parent(id))
-            .any(|id| id == ancestor)
-    }
-
-    /// A control a keypad reaches by a key of its own: its `aria-keyshortcuts` names a
-    /// key the keypad has, as a soft key's label does.
-    fn keyed(&self, chords: Option<&str>) -> bool {
-        let Keys::Keypad(keypad) = self.keys else {
-            return false;
-        };
-        let names = keypad.iter().filter_map(|(_, key)| key.name());
-        chords.unwrap_or("").split_ascii_whitespace().any(|chord| {
-            names
-                .clone()
-                .any(|name| chord_matches(chord, name, Held::default()))
-        })
-    }
-
-    /// The presented controls the focus stops at, in paint order, each with its box. On
-    /// a keypad a control with a key of its own is reached by that key and is no stop for
-    /// the arrows; `keyed` says whether such a control is a stop, as it is for Tab.
-    fn stops(&self, keyed: bool) -> Vec<(u32, Rect)> {
-        let Some(shown) = self.presented.as_ref() else {
-            return Vec::new();
-        };
-        let reachable = |node: u32| {
-            let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
-            let takes =
-                flags & flag::DISABLED == 0 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0;
-            takes
-                && self.companion.nodes.get(&node).is_none_or(|meta| {
-                    !meta.negative_tab_index
-                        && (keyed || !self.keyed(meta.aria_keyshortcuts.as_deref()))
-                })
-        };
-        let all: Vec<(u32, Rect)> = shown
-            .controls
-            .iter()
-            .filter(|control| reachable(control.node))
-            .map(|control| (control.node, control.rect))
-            .collect();
-        let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
-        let stop = |&(node, _): &(u32, Rect)| !(self.container(node) && holds(node));
-        all.iter().copied().filter(stop).collect()
-    }
-
-    /// An arrow: the focus moves to the nearest stop that way, which is scrolled into
-    /// view. From no focus it takes the first stop; from a container, the first stop in
-    /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
-    fn step(&mut self, direction: Direction) {
-        let mut stops = self.stops(false);
-        let next = if let Some(control) = self.focused_control() {
-            let focus = control.node;
-            if self.container(focus) {
-                if let Some(&(child, _)) = stops.iter().find(|&&(id, _)| self.inside(id, focus)) {
-                    return self.focus_by_key(child);
-                }
-            }
-            stops.retain(|stop| stop.0 != focus);
-            (self.search)(direction, control.rect, &stops)
-        } else {
-            stops.first().map(|stop| stop.0)
-        };
-        match (next, direction) {
-            (Some(next), _) => self.focus_by_key(next),
-            (None, Direction::Down) => self.scroll_by(|_| font::LINE as f32),
-            (None, Direction::Up) => self.scroll_by(|_| -(font::LINE as f32)),
-            (None, _) => {}
-        }
-    }
-
-    /// A key moved the focus to `node`: it is shown there and scrolled into view.
-    fn focus_by_key(&mut self, node: u32) {
-        self.focus = Some(node);
-        self.ring = true;
-        self.stale = true;
-        self.reveal(node);
-    }
-
-    /// Scroll each scroller above `node` the least that brings `node` into its port.
-    fn reveal(&mut self, node: u32) {
-        let Some((_, mut top, _, height)) = self.snapshot.window_frame(node) else {
-            return;
-        };
-        let mut at = self.snapshot.parent(node);
-        while let Some(scroller) = at {
-            at = self.snapshot.parent(scroller);
-            let Some((clip, most)) = self.port(scroller) else {
-                continue;
-            };
-            let Some((_, y, _, _)) = self.snapshot.window_frame(scroller) else {
-                continue;
-            };
-            let (within, offset) = (top - (y + clip.y), self.offset(scroller));
-            let wanted = if within < offset {
-                within
-            } else if within + height > offset + clip.height {
-                within + height - clip.height
-            } else {
-                offset
-            };
-            self.scroll_to(scroller, wanted, most);
-            top -= self.offset(scroller);
-        }
-    }
-
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
-    }
-
-    /// GTK keeps the live offset and reports only travel the engine observes.
-    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
-        self.engine.scroll_quiet_interval(node)
-    }
-
-    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
-        if self.has_scroller(node) && self.post_scroll(node, position) {
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    fn has_scroller(&self, node: u32) -> bool {
-        self.presented
-            .as_ref()
-            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
-    }
-
-    fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
-        // A queued offset can already be covered by the latest refill.
-        // A second, shorter step could otherwise retire visible rows.
-        if self
-            .scroll_quiet_interval(node)
-            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
-        {
-            return false;
-        }
-        self.engine.post(Event::Scroll {
-            node,
-            motion: ScrollMotion::Offset(position.offset),
-            position: Some(position),
-        });
-        true
-    }
-
-    /// Move the single root scroller to an absolute display position.
-    pub fn scroll_root(&mut self, offset: u32) -> Result<(), String> {
-        if let &[root] = self.snapshot.roots() {
-            if let Some((_, most)) = self.port(root) {
-                self.scroll_to(root, offset as f32, most);
-                return self.settle();
-            }
-        }
-        Ok(())
-    }
-
-    /// The scroller's inner clip and maximum offset.
-    fn port(&self, node: u32) -> Option<(&ClipRect, f32)> {
-        let item = self.snapshot.item(node)?;
-        if item.node.flags & flag::SCROLLS == 0 {
-            return None;
-        }
-        let (clip, _) = self.snapshot.row::<ClipRect>(node)?;
-        Some((clip, scroll_limit(&self.snapshot, &item.node)))
-    }
-
-    fn offset(&self, scroller: u32) -> f32 {
-        self.scroll.get(&scroller).copied().unwrap_or(0.0)
-    }
-
-    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) {
-        #[cfg(feature = "list-seek")]
-        self.aimed
-            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
-        let next = wanted.clamp(0.0, most);
-        if next == self.offset(scroller) {
-            return;
-        }
-        self.scroll.insert(scroller, next);
-        self.stale = true;
-        self.posted = true;
-        self.engine.post(Event::Scroll {
-            node: scroller,
-            motion: ScrollMotion::Offset(f64::from(next)),
-            position: Some(ScrollPosition {
-                offset: f64::from(next),
-                maximum: f64::from(most),
-            }),
-        });
-    }
-
-    fn scroll_step(&self, node: u32, by: impl FnOnce(f32) -> f32) -> Option<(f32, f32)> {
-        let (clip, most) = self.port(node)?;
-        let before = self.offset(node);
-        let next = (before + by(clip.height)).clamp(0.0, most);
-        (before != next).then_some((next, most))
-    }
-
-    fn room(&self, scroller: u32, by: f32) -> bool {
-        self.scroll_step(scroller, |_| by).is_some()
-    }
-
-    /// Move `scroller` by `by` pixels, as far as its content goes.
-    fn scroll_node(&mut self, scroller: u32, by: f32) {
-        if let Some((_, most)) = self.port(scroller) {
-            self.user_scroll(scroller, self.offset(scroller) + by, most);
-        }
-    }
-
-    /// Bubble a key from the focused pane toward the page. Without focus, use the first visible port.
-    fn scroll_by(&mut self, by: impl Fn(f32) -> f32) {
-        let focus = self.live_focus();
-        let mut ports = self.presented.iter().flat_map(|p| &p.scrollers);
-        while let Some(s) = match focus {
-            Some(_) => ports.next_back(),
-            None => ports.next(),
-        } {
-            let id = s.node;
-            let owns = focus.is_none_or(|f| f == id || self.inside(f, id));
-            if !owns || s.port.is_empty() || self.snapshot.inert(id) {
-                continue;
-            }
-            if let Some((next, most)) = self.scroll_step(id, &by) {
-                return self.user_scroll(id, next, most);
-            }
-        }
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the
     /// app has no step left to take.
     fn back(&mut self) -> Result<After, String> {
         if let Some(dialog) = self.companion.open_modals.last().cloned() {
+            #[cfg(feature = "dialogs")]
+            if !self.dismissible(&dialog, "closerequest") {
+                return Ok(self.after());
+            }
             self.close_dialog(&dialog, true)?;
             return Ok(self.after());
         }
@@ -1430,9 +1416,41 @@ where
         }
     }
 
+    /// Where the lent clock must read zero, when the app reads the date.
+    #[cfg(feature = "place")]
+    pub fn origin(&self) -> Option<std::time::Instant> {
+        self.place.as_ref().map(|clock| clock.origin())
+    }
+
+    /// Tell the app when the system's date, zone or locale has changed.
+    #[cfg(feature = "place")]
+    pub fn follow_place(&mut self, told: bool) -> Result<(), String> {
+        let Some(clock) = &mut self.place else {
+            return Ok(());
+        };
+        if clock.changed(told)? {
+            self.engine.update_host_facts(|facts| clock.apply(facts));
+            self.settle()?;
+        }
+        Ok(())
+    }
+
     /// When the session next needs a wake, on the lent clock; none while no timer is armed.
     pub fn deadline(&mut self) -> Option<f64> {
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
+    }
+
+    /// Whether any compiled `latest-value` stream has a buffered sample waiting for the next frame.
+    #[cfg(feature = "app-code")]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.calls.has_pending_latest_streams()
+    }
+
+    /// Flushes coalesced `latest-value` compiled stream samples on a display frame (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    pub fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.calls.poll_frame();
+        self.settle()
     }
 
     /// The lent clock reads `now_ms`: run the timer that is due, if one is.
@@ -1447,6 +1465,22 @@ where
         }
         Ok(())
     }
+}
+
+/// See [`Host::apart`].
+fn apart(
+    companion: &TerminalCompanion,
+    navigation: &crate::navigation::Navigation,
+    sidebar: Option<u32>,
+) -> Vec<u32> {
+    let nodes = companion.nodes.iter().filter(|(&node, meta)| {
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        meta.popover.is_some() && companion.menu_root(node)
+            || meta.semantic_tag.as_deref() == Some("dialog")
+            || navigation.hidden.contains(&node)
+            || sidebar == Some(node)
+    });
+    nodes.map(|(&node, _)| node).collect()
 }
 
 pub(crate) fn viewport(size: (u32, u32)) -> Viewport {

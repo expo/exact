@@ -2,6 +2,7 @@ package exact.android.images
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -45,14 +46,41 @@ class ImageDiskCache(
         },
     )
 
-    data class CachedEntry(
-        val meta: EntryMeta,
-        val bytes: ByteArray,
-    )
+    /** A stored image. Its bytes stay in the file until something reads them. */
+    class CachedEntry(val meta: EntryMeta, private val path: File) {
+        /** The file, at the first byte of the image, or null if the cache has dropped it since. */
+        fun open(unchanged: Boolean = false): RandomAccessFile? {
+            val file = try {
+                RandomAccessFile(path, "r")
+            } catch (_: IOException) {
+                return null
+            }
+            // A decoder can use the latest picture at this address. A 304 belongs to the entry it validated.
+            val found = try {
+                val current = readMeta(file)
+                if (unchanged) current == meta else current?.url == meta.url
+            } catch (_: IOException) {
+                false
+            }
+            if (found) return file
+            file.close()
+            return null
+        }
+
+        val isKept get() = path.isFile
+
+        fun read(unchanged: Boolean = false): ByteArray? = try {
+            open(unchanged)?.use { ByteArray((it.length() - it.filePointer).toInt()).also(it::readFully) }
+        } catch (_: IOException) {
+            null
+        }
+    }
 
     enum class Freshness { FRESH, STALE_WHILE_REVALIDATE, REVALIDATE, EXPIRED }
 
     private val dir: File
+    /** Next to the entries, so that whatever clears them clears it. */
+    private val first get() = File(dir, "first")
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ExactImageDiskCache").apply { isDaemon = true }
     }
@@ -71,13 +99,13 @@ class ImageDiskCache(
         val file = entryFile(url)
         if (!file.isFile) return null
         return try {
-            val entry = RandomAccessFile(file, "r").use { decodeExic(it) } ?: return null
-            if (entry.meta.url != url) return null
+            val meta = RandomAccessFile(file, "r").use(::readMeta) ?: return null
+            if (meta.url != url) return null
             val now = System.currentTimeMillis()
             if (now - file.lastModified() > 60_000L) {
                 file.setLastModified(now)
             }
-            entry
+            CachedEntry(meta, file)
         } catch (_: Throwable) {
             null
         }
@@ -123,7 +151,7 @@ class ImageDiskCache(
         if (closed.get() || encodedBytes.isEmpty() || encodedBytes.size > 16 * 1024 * 1024) return
         val meta = parseMeta(url, headers, encodedBytes.size, nowWallMs) ?: return
         executeIo {
-            writeAtomic(url, meta, encodedBytes)
+            writeAtomic(meta) { it.write(encodedBytes) }
             maybeSweepAfterWrite()
         }
     }
@@ -135,14 +163,47 @@ class ImageDiskCache(
         nowWallMs: Long = System.currentTimeMillis(),
     ) {
         if (closed.get()) return
-        val merged = parseMeta(url, notModifiedHeaders, existing.bytes.size, nowWallMs, existing.meta)
-        if (merged == null) {
-            executeIo { entryFile(url).delete() }
-            return
-        }
+        val merged = parseMeta(url, notModifiedHeaders, existing.meta.byteLen, nowWallMs, existing.meta)
         executeIo {
-            writeAtomic(url, merged, existing.bytes)
-            maybeSweepAfterWrite()
+            if (merged == null) {
+                publish(entryFile(url), null, existing.meta)
+                return@executeIo
+            }
+            existing.open(unchanged = true)?.use { source ->
+                writeAtomic(merged, existing.meta) { output ->
+                    var offset = source.filePointer
+                    val end = offset + merged.byteLen
+                    while (offset < end) {
+                        val count = source.channel.transferTo(offset, end - offset, output.channel)
+                        if (count == 0L) throw IOException("Incomplete image")
+                        offset += count
+                    }
+                }
+                maybeSweepAfterWrite()
+            }
+        }
+    }
+
+    /** The pictures of the last [keepFirst]. */
+    fun first(): List<ImageCacheKey> = try {
+        first.readLines().mapNotNull { line ->
+            val words = line.split(' ', limit = 4)
+            val numbers = words.take(3).mapNotNull(String::toIntOrNull)
+            if (words.size < 4 || numbers.size < 3) null else ImageCacheKey(words[3], numbers[0], numbers[1], numbers[2])
+        }
+    } catch (_: IOException) {
+        emptyList()
+    }
+
+    /** Keeps for [first] those of [pictures] that are assets of the app or stored here, where a file has the address. */
+    fun keepFirst(pictures: List<ImageCacheKey>) {
+        executeIo {
+            val kept = pictures.filter { isSafeExicField(it.url) && (!it.url.startsWith("http") || entryFile(it.url).isFile) }
+            try {
+                first.writeText(kept.joinToString("\n") { "${it.bucketW} ${it.bucketH} ${it.fit} ${it.url}" })
+            } catch (_: IOException) {
+                // Half a list only names fewer pictures.
+            }
         }
     }
 
@@ -182,46 +243,28 @@ class ImageDiskCache(
         // Sweep on the first write of each instance so short launches enforce the disk budget,
         // then every 32nd write thereafter.
         if (writeCount == 1 || writeCount % 32 == 0) {
-            evictIfNeeded()
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".exic") } ?: return
+            evictIfNeeded(files, maxBytes)
         }
     }
 
-    private fun writeAtomic(url: String, meta: EntryMeta, body: ByteArray) {
+    private inline fun writeAtomic(
+        meta: EntryMeta,
+        expected: EntryMeta? = null,
+        writeBody: (FileOutputStream) -> Unit,
+    ) {
+        val target = entryFile(meta.url)
+        val tmp = File(dir, "${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
         try {
             dir.mkdirs()
-            val header = encodeHeader(meta)
-            val target = entryFile(url)
-            val tmp = File(dir, "${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
             FileOutputStream(tmp).use {
-                it.write(header)
-                it.write(body)
+                it.write(encodeHeader(meta))
+                writeBody(it)
             }
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                }
-            }
+            if (publish(target, tmp, expected)) return
         } catch (_: Throwable) {
         }
-    }
-
-    private fun evictIfNeeded() {
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".exic") } ?: return
-        var total = 0L
-        for (f in files) {
-            total = saturatingAdd(total, f.length().coerceAtLeast(0L))
-        }
-        if (total <= maxBytes) return
-        val target = (maxBytes / 5L) * 4L + ((maxBytes % 5L) * 4L) / 5L
-        files.sortWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
-        for (f in files) {
-            if (total <= target) break
-            val len = f.length().coerceAtLeast(0L)
-            if (f.delete()) {
-                total = (total - len).coerceAtLeast(0L)
-            }
-        }
+        tmp.delete()
     }
 
     private fun entryFile(url: String): File = File(dir, "${sha256Hex(url)}.exic")
@@ -230,6 +273,37 @@ class ImageDiskCache(
         private const val MAGIC = 0x43495845 // EXIC, little endian
         private const val VERSION: Short = 1
         private const val MAX_DELTA_SECONDS = Long.MAX_VALUE / 1000L
+
+        @Synchronized
+        internal fun publish(target: File, replacement: File?, expected: EntryMeta?): Boolean {
+            if (expected != null) {
+                val current = try {
+                    RandomAccessFile(target, "r").use(::readMeta)
+                } catch (_: IOException) {
+                    return false
+                }
+                if (current != expected) return false
+            }
+            return replacement?.renameTo(target) ?: target.delete()
+        }
+
+        internal fun evictIfNeeded(files: Array<File>, maxBytes: Long) {
+            var total = 0L
+            for (f in files) {
+                total = saturatingAdd(total, f.length().coerceAtLeast(0L))
+            }
+            if (total <= maxBytes) return
+            val target = (maxBytes / 5L) * 4L + ((maxBytes % 5L) * 4L) / 5L
+            val dated = Array(files.size) { i -> files[i] to files[i].lastModified() }
+            dated.sortWith(compareBy({ it.second }, { it.first.name }))
+            for ((f, _) in dated) {
+                if (total <= target) break
+                val len = f.length().coerceAtLeast(0L)
+                if (f.delete()) {
+                    total = (total - len).coerceAtLeast(0L)
+                }
+            }
+        }
 
         fun sanitizePartition(raw: String): String {
             val clean = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.take(64)
@@ -255,10 +329,15 @@ class ImageDiskCache(
             return true
         }
 
-        internal fun noStore(headers: List<Pair<String, String>>): Boolean =
-            headers.any { (name, value) ->
-                name.equals("Cache-Control", true) && value.split(',').any { it.trim().equals("no-store", true) }
-            }
+        internal fun noStore(headers: List<Pair<String, String>>): Boolean = says(headers, "no-store")
+
+        /** Whether a server wants to be asked again before the file is used again, at once or after its time. */
+        internal fun asksAgain(headers: List<Pair<String, String>>) =
+            says(headers, "no-cache") || says(headers, "must-revalidate")
+
+        private fun says(headers: List<Pair<String, String>>, directive: String) = headers.any { (name, value) ->
+            name.equals("Cache-Control", true) && value.split(',').any { it.trim().equals(directive, true) }
+        }
 
         fun parseMeta(
             url: String,
@@ -416,7 +495,8 @@ class ImageDiskCache(
                 .putInt(MAGIC).putShort(VERSION).putInt(metaBytes.size).put(metaBytes).array()
         }
 
-        private fun decodeExic(file: RandomAccessFile): CachedEntry? {
+        /** Reads the header of a file, and leaves it at the first byte of the image. */
+        private fun readMeta(file: RandomAccessFile): EntryMeta? {
             val size = file.length()
             if (size < 10 || size > Int.MAX_VALUE) return null
             val buf = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
@@ -436,7 +516,7 @@ class ImageDiskCache(
             val policySwr = lines.getOrNull(8)?.toLongOrNull()?.coerceAtLeast(0L) ?: swr
             val staleRemaining = lines.getOrNull(9)?.toLongOrNull()?.coerceAtLeast(0L)
                 ?: if (swr > 0L) saturatingAdd(maxAge, swr) else 0L
-            val meta = EntryMeta(
+            return EntryMeta(
                 url = lines[0],
                 etag = lines[1].ifEmpty { null },
                 lastModified = lines[2].ifEmpty { null },
@@ -451,7 +531,6 @@ class ImageDiskCache(
                 policySwrMs = policySwr,
                 staleRemainingMs = staleRemaining,
             )
-            return CachedEntry(meta, ByteArray(meta.byteLen).also(file::readFully))
         }
     }
 }

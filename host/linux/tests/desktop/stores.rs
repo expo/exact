@@ -20,7 +20,7 @@ fn calls() -> (
     (mail, move |store, name, args| {
         store.call(name, &args, Answer::to(1, inbox.clone()));
         recv.recv_timeout(Duration::from_secs(5)).unwrap();
-        let Mail::Called(1, result) = inbox.take().pop().unwrap() else {
+        let Mail::Called(1, result) = inbox.take(true).pop().unwrap() else {
             panic!()
         };
         result
@@ -55,11 +55,12 @@ fn seeded_windows_keep_their_own_drafts_and_never_retry_conflicts() {
     .bytes;
     let library = tempfile::tempdir().unwrap();
     let window = || {
-        open(
+        open_linked(
             library.path().into(),
             plan.clone(),
             module.clone(),
             binding.clone(),
+            LIBRARIES,
         )
         .unwrap()
     };

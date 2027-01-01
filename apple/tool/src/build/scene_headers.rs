@@ -1,7 +1,23 @@
 //! Exhaustive selection of generated `Scene.h` / `Scene.swift` header pairs across
 //! feature catalogues (`LLP 1236.000` D3).
 
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
 impl super::core_product::Selected {
+    pub(super) fn select_scene_fields(&self, bridge: &mut String) {
+        if self.links.is_some() {
+            if !self.config.field_length {
+                *bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+            }
+            if !self.config.uikit.sheet_stops {
+                *bridge += "#define EXACT_NO_SHEET_STOPS\n";
+            }
+        }
+    }
+
     pub(super) fn scene_headers(
         &self,
         admission: bool,
@@ -12,18 +28,66 @@ impl super::core_product::Selected {
     ) -> (&'static str, &'static str) {
         use exact_scene::OptionalHeaders::{Native, Standalone};
         let tier2 = self.is_tier2();
-        let hatches = self.packages.has_hatches();
-        let audio = self.config.audio;
-        let keys = self.config.shortcut_rows;
-        let hints = self.config.button_hints;
+        let hatches = self.config.uikit.hatches;
+        let audio = self.config.playback.audio;
+        let keys = self.config.uikit.shortcut_rows;
+        let hints = self.config.button_hints || self.config.uikit.pointer_titles;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
-        } else if audio || hatches {
-            Native(audio, hatches, admission, vectors, images, tier2).headers()
+        } else if audio || hatches || self.config.field_decorations {
+            Native(
+                audio,
+                hatches,
+                self.config.field_decorations,
+                admission,
+                vectors,
+                images,
+                tier2,
+            )
+            .headers()
         } else {
             scene_headers(admission, vectors, native, typography, images, tier2)
         }
     }
+}
+
+/// Writes the scene's header and Swift, and the Swift of each optional wire that the app reads.
+pub(super) fn write(
+    out: &Path,
+    (header, scene): (&str, &str),
+    exgl: bool,
+    hooks: &super::swift_hooks::SwiftHooks,
+    sources: &mut Vec<PathBuf>,
+) -> crate::Result<()> {
+    fs::write(out.join("Scene.h"), header)?;
+    for (selected, name, text) in [
+        (exgl, "ExglWire.swift", exact_scene::EXGL_SWIFT),
+        (
+            hooks.box_shadow,
+            "ShadowWire.swift",
+            exact_scene::SHADOW_SWIFT,
+        ),
+        (
+            hooks.motion,
+            "MotionWire.swift",
+            super::motion::motion_wire(hooks.box_transforms, hooks.view_timelines),
+        ),
+        (true, "Scene.swift", scene),
+    ] {
+        if selected {
+            let file = out.join(name);
+            fs::write(&file, text)?;
+            sources.push(file);
+        }
+    }
+    Ok(())
+}
+
+/// Whether the dialog rows of a product hold a `::backdrop`. The fields change the size of the row,
+/// so the Rust archive and the Swift host of each product both take this answer. A `reloadable`
+/// host has the fields before it knows its plan.
+pub(super) fn holds_backdrops(plan: &exact_plan::Plan, reloadable: bool) -> bool {
+    reloadable || exact_core_plan::backdrops::has_backdrops(plan)
 }
 
 /// Select the generated C and Swift scene header pair for the build's active catalogue.
@@ -41,6 +105,20 @@ pub fn scene_headers(
         exact_scene::scene_headers
     };
     select(admission, vectors, native, typography, tier2)
+}
+
+#[cfg(test)]
+pub(super) fn panel(area: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"component App:
+  view:
+    column:
+      button "Word" anchor-name="--word" popovertarget="definition"
+      column id="definition" popover="auto" {area}:
+        text "Definition"
+"#
+    ))
+    .unwrap()
 }
 
 #[cfg(test)]

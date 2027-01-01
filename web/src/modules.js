@@ -3,33 +3,22 @@
 // `modules/web/index.js` ABI-1 modules (`abi === 1`, `roster`, `create`, `setProps`, `destroy`, `later`).
 // Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
 const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
+// Invalid provider data never enters a turn. Say so without printing the data.
+const dropped = (event, {message}) => console.error(`exact: dropped the view event ${event}: ${message}`);
 
-/*local{*/
-// Populate the browser module map with an integrity-checked response before
-// importing the exact same URL. No blob, eval, or mutable "latest" path.
-export function pinned(url, integrity) {
-  return new Promise((resolve, reject) => {
-    const link = document.createElement("link");
-    link.rel = "modulepreload";
-    if (!link.relList.supports("modulepreload")) return reject(new Error("modulepreload unavailable"));
-    link.integrity = integrity;
-    const asset = new URL(url, document.baseURI);
-    if (asset.origin !== location.origin || !/\/exact-pkg\/local\/[a-z0-9-]+\/[a-f0-9]{64}\.mjs$/.test(asset.pathname))
-      return reject(new Error("invalid provider URL"));
-    link.setAttribute("href", $href(asset.href));
-    link.onload = () => { link.remove(); resolve(import(link.href)); };
-    link.onerror = () => { link.remove(); reject(new Error("Provider missing or changed: " + url)); };
-    document.head.append(link);
-  });
-}
+/*streams{*/const standardStreams = {};
+/*}else{*//*}streams*//*local{*/
+/*pinned*/
 
 function mapFields(api, fields, value, encode) {
   return Object.fromEntries(Object.entries(fields).map(([name, type]) =>
     [name, convert(api, type, value?.[name], encode)]));
 }
 
-function convert(api, type, v, encode) {
+/*}else{*//*}local*//*typed{*/function convert(api, type, v, encode) {
   switch (type?.kind) {
+    case "float": if (!Number.isFinite(v)) throw Error("expected number"); break;
+    /*local{*/
     case "option": return v == null ? null : convert(api, type.inner, v, encode);
     case "named": return mapFields(api, api.types[type.name], v, encode);
     case "list":
@@ -37,7 +26,6 @@ function convert(api, type, v, encode) {
       return v.map(item => convert(api, type.item, item, encode));
     case "bool": if (typeof v !== "boolean") throw Error("expected boolean"); break;
     case "string": if (typeof v !== "string") throw Error("expected string"); break;
-    case "float": if (!Number.isFinite(v)) throw Error("expected number"); break;
     case "int": if (!Number.isSafeInteger(v)) throw Error("expected integer"); break;
     case "bytes":
       if (!encode) return Uint8Array.from(atob(v), c => c.charCodeAt(0));
@@ -45,6 +33,7 @@ function convert(api, type, v, encode) {
       let text = "";
       for (let i = 0; i < v.length; i += 16384) text += String.fromCharCode(...v.subarray(i, i + 16384));
       return btoa(text);
+    /*}else{*//*}local*/
   }
   return v;
 }
@@ -74,9 +63,10 @@ async function* liveValues(stream, signal) {
 // across the frame and yield to the browser even for an always-ready iterator.
 async function* latestValues(stream, clock, signal) {
   const reader = stream[Symbol.asyncIterator]();
-  let frame, wake, pending, done = false;
+  let frame, late, wake, pending, done = false;
   const cancel = () => {
     if (frame != null) clock.cancelAnimationFrame(frame);
+    clock.clearTimeout(late);
     frame = null;
     wake?.(null);
   };
@@ -88,7 +78,9 @@ async function* latestValues(stream, clock, signal) {
       let latest = step.value;
       const tick = new Promise(resolve => {
         wake = resolve;
-        frame = clock.requestAnimationFrame(() => { frame = null; resolve(null); });
+        frame = clock.requestAnimationFrame(cancel);
+        // A hidden page has no frames.
+        late = clock.setTimeout(cancel, 100);
       });
       for (let reads = 0; reads < 64 && !signal.aborted; reads++) {
         pending = reader.next();
@@ -109,7 +101,7 @@ async function* latestValues(stream, clock, signal) {
   }
 }
 
-/*}else{*//*}local*/
+/*}else{*//*}typed*/
 function viewProps(mod, name, raw) {
   /*local{*/
   const api = mod?.__exact, schema = api?.props[name];
@@ -126,26 +118,31 @@ function viewProps(mod, name, raw) {
 }
 
 export function modules(rows = {}, bound = {}, views = {}, events = {}, options = {}) {
-  let mountRoot = null, destroyed = false, callQueue = Promise.resolve(), nonce = 0;
+  /*write-queue{*/let queueOwner;
+  /*}else{*//*}write-queue*/let mountRoot = null, destroyed = false, callQueue = Promise.resolve(), nonce = 0;
   const instances = new Map(), loading = new Map(), mountedViews = new Map();
-  /*local{*/
+  /*typed{*/
   const calls = new Set();
-  let presenting = false;
-  /*}else{*//*}local*/
+  /*local{*/let presenting = false, idle;/*}else{*//*}local*/
+  /*}else{*//*}typed*/
   const configs = options.configs ?? {}, grants = options.grants ?? "";
   const onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
 
   function defineTag(tag) {
-    if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
+    /*embedded{*/const {customElements, HTMLElement} = mountRoot?.ownerDocument?.defaultView ?? globalThis;
+    /*}else{*//*}embedded*/if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
       try { customElements.define(tag, class extends HTMLElement {}); } catch {}
     }
   }
 
-  /*files{*/
+  /*crop{*/const crops = new Map();
+  /*}else{*//*}crop*//*files{*/
   const files = new Map();
   function temporaryFile(blob) {
-    const path = `app:/tmp/${crypto.randomUUID()}`;
-    files.set(path, blob);
+    const path = `app:/tmp/${Math.random().toString(36).slice(2)}`;
+    files.set(path, blob);/*clips{*/
+    // An `app:` path means nothing to a browser, so the page keeps an address for its players.
+    (mountRoot._picked ??= new Map()).set(path, URL.createObjectURL(blob));/*}else{*//*}clips*/
     return path;
   }
   function fileContext(extension, api) {
@@ -166,7 +163,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         },
         async rm(path) {
           lookup(path, "fs.write");
-          files.delete(path);
+          files.delete(path);/*clips{*/
+          URL.revokeObjectURL(mountRoot._picked?.get(path));
+          mountRoot._picked?.delete(path);/*}else{*//*}clips*/
         },
       };
       return {storage: {fs}};
@@ -176,8 +175,14 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   }
 
   /*}else{*//*}files*/function contextFor(extension, api) {
-    return {
-      /*files{*/...fileContext(extension, api),
+    /*embedded{*/const document = mountRoot?.ownerDocument ?? globalThis.document;
+    /*}else{*//*}embedded*/return {
+      /*crop{*/...(extension === "vision" && {
+        photo: id => instances.get("photos")?.impl.photo(id),
+        crops,
+        sources: () => bound.app && (options.pageSources ?? mounted.dataSources)(),
+      }),
+      /*}else{*//*}crop*//*files{*/...fileContext(extension, api),
       /*}else{*//*}files*/config: configs[extension] ?? {},
       grants: api ? grants.split("\n").filter(g => api.grants.some(s => s.name === g.split(/\s+/)[0])).join("\n") : grants,
       foreground: () => typeof document !== "object" || document.visibilityState !== "hidden",
@@ -212,7 +217,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         }
       }
       if (destroyed) return null;
-      /*login{*/if (login) {
+      /*crop-app{*/if (extension === "app" && bound.vision && mod.create) {
+        const build = mod.create;
+        const create = env => build({...env, temporary: path => crops.get(path)});
+        mod = options.login || options.pageSources ? {create} : await create({});
+      }
+      /*}else{*//*}crop-app*//*login{*/if (login) {
         login.signal.throwIfAborted();
         mod = await mod.create(login);
         login.signal.throwIfAborted();/*named{*/
@@ -247,11 +257,21 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*}else{*//*}login*/if (!extension.startsWith("local/") && !instances.has(extension) && !loading.has(extension)) void ensure(extension).catch(() => {});
     }
   }
-  function mounted(root) { mountRoot = root ?? null; prime(); }
+  function mounted(root) {
+    mountRoot = root ?? null; prime();/*local{*/
+    // A page can go offline before it first shows or calls one of the app's own modules.
+    function preload() {
+      idle = null;
+      Object.keys(bound).forEach(async id => {
+        if (id.startsWith("local/")) try { await bound[id](); } catch {}
+      });
+    }
+    idle = globalThis.requestIdleCallback?.(preload, {timeout: 2000}) ?? setTimeout(preload);/*}else{*//*}local*/
+  }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
-    /*local{*/
-    if (extension.startsWith("local/")) {
+    /*typed{*/
+    if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();
       calls.add(lease);
@@ -259,61 +279,135 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const cancelled = new Promise((_, reject) => {
         lease.signal.addEventListener("abort", () => reject(Error("module-cancelled")), {once:true});
       });
-      const result = localCall(extension, op, args[0], lease.signal, command, sample);
+      /*script-streams{*/if (op.startsWith("@stream ")) {
+        const close = () => {
+          signal?.removeEventListener("abort", cancel);
+          calls.delete(lease);
+          lease.abort();
+        };
+        const opening = localCall(extension, op.slice(8), args[0], lease.signal, command, {close});
+        return Promise.race([opening, cancelled]).catch(error => { close(); throw error; });
+      }
+      /*}else{*//*}script-streams*/const result = localCall(extension, op, args[0], lease.signal, command, sample);
       return Promise.race([result, cancelled]).finally(() => {
         signal?.removeEventListener("abort", cancel);
         calls.delete(lease);
       });
     }
-    /*}else{*//*}local*/
-    /*login{*/const login = extension === "app" && options.login?.();
-    /*}else{*//*}login*/const run = callQueue.then(async () => {
+    /*}else{*//*}typed*//*login{*/const login = options.login?.();/*}else{*//*}login*//*write-queue{*/
+    // Each login owns its queue and its temporary pictures.
+    if (login && login.signal !== queueOwner) {
+      login.signal.addEventListener("abort", () => {
+        instances.get("clipboard")?.impl.destroy();
+        instances.delete("clipboard");/*crop{*/
+        for (const id of ["photos", "vision"]) {
+          instances.get(id)?.impl.destroy();
+          instances.delete(id);
+        }/*}else{*//*}crop*/
+      }, {once:true});
+      queueOwner = login.signal;
+      callQueue = Promise.resolve();
+    }
+    /*}else{*//*}write-queue*//*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      /*login{*/login?.signal.throwIfAborted();
+      /*}else{*//*}login*/if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*/
+    // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
+    const turn = /*pastes{*/
+      // Safari reads a picture only in the task of the press, so this call takes no turn.
+      extension === "clipboard" && op === "readImage" ? Promise.resolve() : /*}else{*//*}pastes*/callQueue, run = turn.then(async () => {
+      // app.ts can give up on this call while it is queued, or while its package loads.
+      signal?.throwIfAborted();
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/const entry = await ensure(extension);
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/if (!entry || destroyed) throw new Error("module-destroyed");
       const fn = entry.impl?.[op];
       if (typeof fn !== "function") throw new Error(`module-operation-missing: ${extension}.${op}`);
-      return args.length <= 1 ? fn(args[0]) : fn(...args);
+      signal?.throwIfAborted();
+      return signal ? fn(args[0], signal) : fn(...args);
     });
-    callQueue = run.catch(() => {});
+    /*reads{*/
+    // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
+    if (extension === "clipboard" && op.startsWith("read")) return run;
+    /*}else{*//*}reads*/callQueue = turn.then(() => signal ? signal.aborted || Promise.race([run, new Promise(done => signal.addEventListener("abort", done, {once: true}))]) : run).catch(() => {});
     return run;
   };
-  /*local{*/
+  /*typed{*/
   async function localCall(extension, op, options = {}, signal, command, sample) {
     const doc = mountRoot?.ownerDocument;
-    const activated = doc && !doc.hidden && doc.defaultView?.navigator?.userActivation?.isActive;
+    /*local{*/const activated = doc && !doc.hidden && doc.defaultView?.navigator?.userActivation?.isActive;
     let target;
     if (command) {
       const matches = [...mountedViews].filter(([node, s]) => node.isConnected &&
         s.tag === command.tag && JSON.parse(s.propsJson)["@exact:id"] === options.target);
-      if (matches.length !== 1) throw Error("missing or ambiguous view command target");
+      if (matches.length !== 1) throw Error("missing or ambiguous view command target"/*answers{*/, {cause: "targetGone"}/*}else{*//*}answers*/);
       target = [...matches[0], matches[0][1].revision];
     }
-    const entry = await ensure(extension);
+    /*}else{*//*}local*/const entry = await ensure(extension);
     if (!entry || destroyed || signal?.aborted) throw Error("module-cancelled");
-    if (target) {
+    /*local{*/if (target) {
       const [node, s, revision] = target;
       if (revision !== s.revision || !s.ready || s.destroyed || mountedViews.get(node) !== s || !node.isConnected ||
           node.closest("[inert],[hidden],[aria-hidden=true]") || !node.getClientRects().length)
-        throw Error("view command target retired or hidden");
+        throw Error("view command target retired or hidden"/*answers{*/, {cause: "targetGone"}/*}else{*//*}answers*/);
       const {target: _, ...args} = options;
       const schema = s.mod.__exact.commands?.[s.viewName]?.[command.command];
       if (!schema) throw Error("unknown view command");
-      return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
+      /*answers{*/if (Array.isArray(schema)) {
+        const answer = await s.instance.command(command.command, mapFields(s.mod.__exact, schema[0], args, false));
+        // The view can go away while its command waits. Another one may stand in its place.
+        if (s.destroyed || mountedViews.get(node) !== s) throw Error("view command target retired", {cause: "targetGone"});
+        return convert(s.mod.__exact, schema[1], answer, true);
+      }
+      /*}else{*//*}answers*/return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
     }
-    const {impl, mod} = entry, api = mod.__exact;
-    const fn = impl?.[op], decl = api.ops[op];
+    /*}else{*//*}local*/const {impl, mod} = entry, api = mod.__exact/*streams{*/ ?? standardStreams[extension]/*}else{*//*}streams*/;
+    const fn = impl?.[op];
     if (Object.hasOwn(api.streams, op)) {
       if (!sample) throw Error("stream needs a resource");
-      const [type, delivery] = api.streams[op];
-      const stream = liveValues(fn.call(impl, Object.freeze({signal})), signal);
-      const values = delivery.kind === "latest-value" ? latestValues(stream, doc.defaultView, signal) : stream;
-      let seen = false, last;
+      const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal/*keyed{*/, ...(mod.__exact ? {} : {options})/*}else{*//*}keyed*/});
+      const stream = liveValues(/*local{*/fields ? fn.call(impl, mapFields(api, fields, options, false), context) : /*}else{*//*}local*/fn.call(impl, context), signal);
+      const values = delivery.kind === "latest-value" ? latestValues(stream, doc?.defaultView ?? globalThis, signal) : stream;
+      /*script-streams{*/if (sample.close) {
+        // While the script is between reads, abort must still release a suspended provider.
+        const reader = values[Symbol.asyncIterator]();
+        let closing;
+        const close = () => {
+          if (!closing) {
+            signal.removeEventListener("abort", retire);
+            sample.close();
+            closing = reader.return();
+          }
+          return closing;
+        };
+        const retire = () => { close().catch(() => {}); };
+        signal.addEventListener("abort", retire, {once:true});
+        return (async function* () {
+          try {
+            for (;;) {
+              if (signal.aborted) throw Error("module-cancelled");
+              const step = await reader.next();
+              if (signal.aborted) throw Error("module-cancelled");
+              if (step.done) return;
+              yield convert(api, type, step.value, true);
+            }
+          } finally {
+            await close();
+          }
+        })();
+      }
+      /*}else{*//*}script-streams*/let seen = false, last;
       // Ordered sources are backpressured by the synchronous commit.
       for await (const value of values) {
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
-        last = convert(api, type, value, true);
+        /*keyed{*/// This stream goes on after a failure, for the next file of its player.
+        if (value instanceof Error) { sample(value); continue; }
+        /*}else{*//*}keyed*/last = convert(api, type, value, true);
         sample(last);
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
         seen = true;
@@ -321,6 +415,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       if (!seen) throw Error("empty stream");
       return last;
     }
+    /*local{*/const decl = api.ops[op];
     if (Object.hasOwn(api.values, op)) {
       const value = typeof fn === "function" ? await fn.call(impl) : fn;
       return convert(api, api.values[op], value, true);
@@ -343,13 +438,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       // its slot until the original completion, even after cancellation.
       if (present) presenting = false;
     }
+    /*}else{*//*}local*/
   }
-  /*}else{*//*}local*/
-  mounted.command = (extension, op, args = []) => {
-    void mounted.call(extension, op, args).catch((error) => {
-      if (typeof options.onError === "function") options.onError(error);
-    });
-  };
+  /*}else{*//*}typed*/
+  mounted.command = (extension, op, args = []) => mounted.call(extension, op, args);
   mounted.later = (request) => mounted.call("app", "later", [request]);
 
   function normalizeProps(props) {
@@ -372,7 +464,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function failedMount(node, state, error) {
     if (!state || mountedViews.get(node) !== state || state.destroyed || destroyed) return null;
     mounted.unmountView(node);
-    options.onError?.(error);
+    (options.onError ?? console.error)(error);
     if (!node.isConnected || !node.ownerDocument) return null;
     const retry = node.ownerDocument.createElement("button");
     retry.textContent = "View unavailable. Retry";
@@ -393,6 +485,16 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     const state = mountedViews.get(node);
     return pending.catch(error => failedMount(node, state, error));
   };
+  // A view reports on its own, so another page over it does not stop the report. An `inert` that the
+  // app wrote does. The live patch keeps a cover in `row.inert` and the app's own in `row.attrs`.
+  function silenced(node, name) {
+    if (!/^(load$|message$|exact:event:)/.test(name)) return node.closest("[inert],[hidden],[aria-hidden=true]");
+    for (let at = node; at; at = /*modal{*/at.matches?.("dialog:modal") ? null : /*}else{*//*}modal*/at.parentElement) {
+      const row = at._row;
+      if (at.inert && (row ? row.attrs?.inert === "" : at.dataset?.routePane !== "")) return true;
+    }
+    return false;
+  }
   async function mount(node, tag, rawProps, emitViewEvent) {
     if (destroyed) return null;
     const spec = views[tag];
@@ -438,9 +540,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const name = typeof kind === "number" ? NATIVE_EVENT_NAMES[kind] : String(kind);
       if (!name) return;
       const value = payload === undefined ? null : payload;
-      const revision = state.revision;
+      // A prop update keeps the mount, so its reports still arrive (LLP 1172.008.003).
       queueMicrotask(() => {
-        if (!live() || revision !== state.revision || node.closest?.("[inert],[hidden],[aria-hidden=true]")) return;
+        if (!live() || silenced(node, name)) return;
         state.emit(name, value);
       });
     };
@@ -469,13 +571,16 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     }
     const namedEvents = Object.fromEntries(NATIVE_EVENT_NAMES.map((n, i) => [n, (p) => dispatchKind(i, p)]));
     namedEvents.emit = (name, ...args) => {
-      /*local{*/
+      /*finder{*/if (extension === "media") return dispatchKind("exact:event:" + name, args);
+      /*}else{*//*}finder*//*local{*/
       if (extension.startsWith("local/")) {
         const type = mod.__exact.events[viewName]?.[name];
-        if (!type || args.length !== (type.kind === "unit" ? 0 : 1)) return;
         try {
+          if (!type) throw Error("module.contract does not declare it");
+          const takes = type.kind === "unit" ? 0 : 1;
+          if (args.length !== takes) throw Error(`it takes ${takes} arguments, not ${args.length}`);
           dispatchKind("exact:event:" + name, args.map(v => convert(mod.__exact, type, v, true)));
-        } catch { /* Invalid provider data never enters a turn. */ }
+        } catch (error) { dropped(name, error); }
       }
       else /*}else{*//*}local*/if (NATIVE_EVENT_NAMES.includes(name)) dispatchKind(name, args.length <= 1 ? args[0] : args);
       else dispatchKind(8, JSON.stringify({ "exact:event": String(name), args }));
@@ -516,12 +621,14 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   };
   mounted.destroy = () => {
     if (destroyed) return;
-    destroyed = true;
-    /*files{*/files.clear();
-    /*}else{*//*}files*//*local{*/
+    destroyed = true;/*local{*/
+    if (idle != null) (globalThis.requestIdleCallback ? globalThis.cancelIdleCallback : clearTimeout)(idle);/*}else{*//*}local*/
+    /*files{*//*clips{*/for (const path of files.keys()) URL.revokeObjectURL(mountRoot?._picked?.get(path));
+    /*}else{*//*}clips*/files.clear();
+    /*}else{*//*}files*//*typed{*/
     for (const lease of calls) lease.abort();
     calls.clear();
-    /*}else{*//*}local*/
+    /*}else{*//*}typed*/
     for (const node of [...mountedViews.keys()]) mounted.unmountView(node);
     mountedViews.clear();
     for (const node of fallbacks.keys()) clearFallback(node);
@@ -548,10 +655,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     }
     throw new Error("invalid module value");
   }
-  mounted.decode = (args, shapes) => {
+  mounted.decode = (args, shapes, event) => {
     if (!Array.isArray(args) || args.length !== shapes.length) return null;
     try { return shapes.map((shape,i) => decode(args[i], shape)); }
-    catch { return null; }
+    catch (error) { dropped(event.slice("exact:event:".length), error); return null; }
   };
   mounted.rows = rows;
   mounted.views = views;

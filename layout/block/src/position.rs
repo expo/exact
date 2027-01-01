@@ -5,6 +5,9 @@ use crate::no_std_prelude::*;
 
 impl MeasuredBlockFrame {
     pub(super) fn position_step(&mut self, ctx: &StepContext<'_>) -> FrameStep {
+        if !OUT_OF_FLOW {
+            return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("position"));
+        }
         if !PositionedBox::waiting(&self.extras().position) {
             let Some(e) = self.extras().pending_oof.pop_front() else {
                 self.extras().position = None;
@@ -16,19 +19,27 @@ impl MeasuredBlockFrame {
             let contains = e.containing_block.is_some()
                 || self.space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != Position::Static && child.position != Position::Fixed);
+                || style.contains_positioned(child.position);
             // Column contents are a cut of the flow: the columns solver,
             // which knows the container's size, positions what they hold.
-            if !contains || self.column_content() || self.export_all_oof {
+            if !contains || self.column_content() {
                 self.extras().exported.push(e);
                 return FrameStep::Continue;
             }
-            let (cb, cl) = PositionedBox::containing_block(
+            let (mut cb, cl) = PositionedBox::containing_block(
                 e,
                 style,
                 style.padding_edge_inset(),
                 self.border_box_size(style.writing),
             );
+            // The viewport scrolls, except under a fixed box.
+            if ctx.tree.parent(ctx.node).is_none()
+                && e.containing_block.is_none()
+                && child.position != Position::Fixed
+            {
+                cb.scrolls
+                    .get_or_insert(style.writing.reversed_physical_axes());
+            }
             #[cfg(debug_assertions)]
             let e = self.seeded_static_entry(e, cb);
             match PositionedBox::new_with_clearance(
@@ -99,8 +110,7 @@ impl MeasuredBlockFrame {
         } else if !self.separate
             && !self.cleared_end_margin
             && self.metrics.can_collapse_end()
-            && (self.metrics.min[1] == self.metrics.edges[1]
-                || self.cursor.saturate_to_unit() >= self.metrics.min[1])
+            && self.metrics.ends_at(self.height, self.cursor)
         {
             self.pending
         } else {
@@ -130,14 +140,7 @@ impl MeasuredBlockFrame {
                 content.finish(style, size, reverse)
             });
             if scroll.is_none() {
-                self.include_overflow(
-                    LayoutRect {
-                        width: size.width,
-                        height: size.height,
-                        ..Default::default()
-                    },
-                    LayoutPoint::default(),
-                );
+                self.include_overflow(border_box(size), LayoutPoint::default());
             }
             let overflow = scroll
                 .as_deref()
@@ -169,15 +172,7 @@ impl MeasuredBlockFrame {
             end_margin_strut: end,
             exclusions_out: out,
             out_of_flow: exported.into(),
-            proof: if self.metrics.size[1].is_some_and(|h| h == self.height)
-                && self.metrics.definite[1]
-            {
-                HeightProof::Definite
-            } else if self.measured {
-                HeightProof::Measured
-            } else {
-                HeightProof::Unproved
-            },
+            proof: self.metrics.block_proof(self.height),
             provisional: ctx.provisional,
             ..Default::default()
         });

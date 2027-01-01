@@ -298,6 +298,12 @@ fn field_source(name: &str, fixture: &str) -> std::path::PathBuf {
     let dir = build::product_directory(&format!("{name}-field-fixture"));
     fs::create_dir_all(&dir).unwrap();
     fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
+    if fixture.contains("data-markdown-links") {
+        let path = dir.join("app.json");
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["data"] = json!(["markdown-links"]);
+        fs::write(path, manifest.to_string()).unwrap();
+    }
     let source = dir.join("app.contract");
     fs::write(&source, fixture).unwrap();
     source
@@ -1137,4 +1143,214 @@ fn check(case: Case, report: &Value, development: bool) -> std::result::Result<(
         }
     }
     Ok(())
+}
+
+#[test]
+#[ignore = "drives marked and ordinary edits in a mounted UIKit field"]
+fn uikit_composition() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "phase-field-composition",
+        &field_source("composition", include_str!("composition.contract")),
+    )?;
+    let mut device = Simulator::named("field-composition")?;
+    device.install(&product)?;
+    let _ = fs::remove_file(device.documents(&product)?.join("fields.json"));
+    let pid = device.start(&product, &["--fields-suite", "--composition"])?;
+    let row = device.tree(&product, "fields.json", pid)?;
+    device.stop(pid)?;
+    assert_eq!(row["failures"], json!([]), "{row}");
+    assert_eq!(row["comparisons"], 14);
+    Ok(())
+}
+
+#[test]
+#[ignore = "drives marked edits in mounted UIKit editors that hear their start"]
+fn a_composition_tells_uikit_its_start_once() -> Result<()> {
+    let suite = "composition-start";
+    let (mut device, app) = open_editors(suite, include_str!("composition-start.contract"))?;
+    let result = (|| -> Result<()> {
+        assert_eq!(check_editors(&mut device, &app, suite, "control")?, [""; 0]);
+        for (seed, fault) in [
+            ("restarts-composition", "Word over a selection"),
+            ("forgets-composed-draft", "Word over a selection"),
+            ("hides-end-from-disabled", "Word in Lock"),
+            ("composes-in-read-only", "Word in Hold"),
+            ("counts-rejected-start", "Word counted a rejected start"),
+            ("keeps-former-draft", "Word as another field"),
+        ] {
+            let told = check_editors(&mut device, &app, suite, seed)?;
+            assert!(told[0].starts_with(fault), "{seed}: {told:?}");
+        }
+        Ok(())
+    })();
+    device.delete()?;
+    result
+}
+
+/// Runs the checks of `suite` in a fixture with mounted editors.
+fn run_editors(suite: &str, fixture: &str) -> Result<Simulator> {
+    let (mut device, app) = open_editors(suite, fixture)?;
+    let failures = check_editors(&mut device, &app, suite, "control")?;
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(device)
+}
+
+fn open_editors(suite: &str, fixture: &str) -> Result<(Simulator, Product)> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "phase-field-composition",
+        &field_source(suite, fixture),
+    )?;
+    let device = if suite == "field-actions" {
+        Simulator::pad(suite)?
+    } else {
+        Simulator::named(&format!("field-{suite}"))?
+    };
+    device.install(&product)?;
+    Ok((device, product))
+}
+
+fn check_editors(
+    device: &mut Simulator,
+    app: &Product,
+    suite: &str,
+    seed: &str,
+) -> Result<Vec<String>> {
+    let _ = fs::remove_file(device.documents(app)?.join("fields.json"));
+    let suite = format!("--{suite}");
+    let pid = device.start(app, &["--fields-suite", &suite, "--applier-seed", seed])?;
+    let row = device.tree(app, "fields.json", pid)?;
+    device.stop(pid)?;
+    Ok(serde_json::from_value(row["failures"].clone()).unwrap())
+}
+
+#[test]
+#[ignore = "opens the selection menus of mounted UIKit editors"]
+fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
+    let mut device = run_editors("selection-menu", include_str!("selection-menu.contract"))?;
+    super::run_field_xctest(&device, "testSelectionMenu")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "asks mounted UIKit editors for a selection"]
+fn a_selection_answers_the_action_that_asked_for_it() -> Result<()> {
+    run_editors(
+        "selection-answers",
+        include_str!("selection-answers.contract"),
+    )?
+    .delete()
+}
+
+#[test]
+#[ignore = "replaces text ranges in mounted UIKit editors"]
+fn a_text_range_ends_with_the_text_it_was_taken_from() -> Result<()> {
+    run_editors("text-ranges", include_str!("text-ranges.contract"))?.delete()
+}
+
+#[test]
+#[ignore = "pastes, resizes and confirms marked text in a wrapping UIKit input"]
+fn vertical_input_edits() -> Result<()> {
+    run_editors("vertical-input", include_str!("vertical_input.contract"))?.delete()
+}
+
+#[test]
+#[ignore = "presses the shortcut bar of mounted iPad editors"]
+fn mounted_field_actions() -> Result<()> {
+    run_editors("field-actions", include_str!("field-actions.contract"))?.delete()
+}
+
+#[test]
+#[ignore = "delivers a camera result to mounted UIKit editors"]
+fn scan_text_reaches_only_its_editor() -> Result<()> {
+    run_editors("scan-text", include_str!("scan-text.contract"))?.delete()
+}
+
+#[test]
+#[ignore = "selects text in a mounted UIKit paragraph"]
+fn paragraph_selection() -> Result<()> {
+    // The mounted editor harness also exercises a field after the paragraph reports.
+    let fixture = include_str!("paragraph.contract").replace(
+        "  view:",
+        r#"  state draft = "field"
+  state clears = 0
+  action clear:
+    removeAllRanges()
+    clears = clears + 1
+  action moved(e: InputEvent):
+    reading = `field ${e.selectionStart}:${e.selectionEnd}`
+  view:"#,
+    );
+    let fixture = format!(
+        r##"atom badge link="badge:"
+{fixture}      button "Clear" press=clear retainFocus=true
+      text `clears ${{clears}}`
+      column user-select="text":
+        text "Grouped"
+        text "lines"
+      article user-select="text":
+        text "🌊é  B\nC" selectionchange=capture white-space="normal" width=240
+        button "Save phrase" press=save -exact-menu="selection"
+      text "By [Red](badge:1) now" markup="markdown" atoms="badge" atomFaces=[] user-select="text" selectionchange=capture width=240
+      button "Save label" press=save -exact-menu="selection"
+      text "# Heading\n\nA **bold** *word* `code` ~~gone~~ [link](https://example.test)" markup="markdown" user-select="text" selectionchange=capture data-markdown-links="true" width=300
+      button "Open" commandfor="sheet" command="show-modal"
+      dialog id="sheet" aria-label="Sheet" height=200:
+        button "Done" commandfor="sheet" command="close"
+"##
+    );
+    let field =
+        r#"      textarea bind=draft selectionchange=moved aria-label="Draft" width=240 height=40"#;
+    run_editors("a-edit-rotor", &format!("{fixture}{field}\n"))?.delete()
+}
+
+#[test]
+#[ignore = "clears a shaped label on the iOS simulator"]
+fn clear_shaped_selection() -> Result<()> {
+    run_editors(
+        "clear-shaped",
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Shaped" text-wrap-style="balance" color="red" width=200
+      button "Clear" press=clear
+"#,
+    )?
+    .delete()
+}
+
+#[test]
+#[ignore = "links a standalone iOS simulator app"]
+fn balanced_text_without_appearance_builds() -> Result<()> {
+    let source = field_source(
+        "balanced-default",
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Shaped" text-wrap-style="balance" width=200
+      button "Clear" press=clear
+      textarea value="Notes" aria-label="Notes" height=80
+"#,
+    );
+    build::build_simulator_app("balanced-default", &source)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "returns to a mounted editor after a route sheet closes"]
+fn route_selection() -> Result<()> {
+    run_editors("route-selection", include_str!("route-selection.contract"))?.delete()
 }

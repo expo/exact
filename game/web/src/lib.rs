@@ -6,6 +6,8 @@ mod bridge;
 #[doc(hidden)]
 pub mod devices;
 mod exports;
+#[doc(hidden)]
+pub mod models;
 #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
 mod reload;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,11 +19,14 @@ pub mod panic;
 
 use core::{data, Game, Identity, InputEvent, Sim, ViewId};
 use exact_game_session::Seed::{TimeTruncated, Unguarded};
-pub use exact_game_session::{core, Entry, Reader, Renderer, Unread, KEPT};
-use exact_game_session::{refusal, Origin, Refusal, CAP};
+pub use exact_game_session::{core, Adding, Entry, Origin, Reader, Renderer, Unread, KEPT};
+use exact_game_session::{refusal, CAP};
+pub use exact_game_session::{Refusal, Uploads};
+/// The session a page's shell holds, which [`export_models!`] hands to a game.
+pub type GameSession = exact_game_session::Session<()>;
 pub use exact_game_session::{DeliverySeed, Seed};
 pub use exact_gpu_device::Capabilities;
-use exact_gpu_device::{Command, Frame};
+use exact_gpu_device::{create_key, Frame};
 
 /// Supplies the game's drawing capabilities before the renderer first reads it.
 pub trait WebGame: Game {
@@ -67,7 +72,7 @@ pub struct Session {
     session: exact_game_session::Session<()>,
     inspect: fn(&Sim) -> String,
     arena: u32,
-    staged: bool,
+    staged: u8,
     pending_stamp: Option<f64>,
     queued: Vec<Queued>,
     clamped: u64,
@@ -96,7 +101,7 @@ impl Session {
             session: exact_game_session::Session::new_single(generation, identity),
             inspect: |_| "{}".into(),
             arena: 0,
-            staged: false,
+            staged: 0,
             pending_stamp: None,
             queued: vec![],
             clamped: 0,
@@ -253,24 +258,7 @@ impl Session {
     /// game's identity is asked for under the session's guard.
     #[inline]
     pub fn make<G: WebGame>(&mut self) -> u32 {
-        let bytes = &self.bytes;
-        let capabilities = self.session.capabilities();
-        let done = self.session.make_with(
-            || {
-                let at = bytes.len().checked_sub(8);
-                let at = at.ok_or_else(refusal::missing_seed)?;
-                let seed = u64::from_le_bytes(bytes[at..].try_into().expect("eight bytes"));
-                let args = bytes[..at].to_vec();
-                Ok(Origin::of::<G>(G::identity(), args, seed, G::producers))
-            },
-            |generation, lifetime| G::renderer(capabilities, generation, lifetime),
-        );
-        if done.is_ok() {
-            self.inspect = G::inspect;
-            self.queued.clear();
-            self.pending_stamp = None;
-        }
-        self.code(done)
+        self.start::<G>(Origin::of::<G>)
     }
 
     /// Adds the input bytes to the source the world's supplied content resolves
@@ -293,6 +281,14 @@ impl Session {
     /// beside its wasm and passes it here.
     #[inline]
     pub fn make_supplied<G: WebGame>(&mut self) -> u32 {
+        self.start::<G>(Origin::supplied::<G>)
+    }
+
+    #[inline]
+    fn start<G: WebGame>(
+        &mut self,
+        origin: impl FnOnce(Identity, Vec<u8>, u64, fn(&mut Renderer)) -> Origin,
+    ) -> u32 {
         let bytes = &self.bytes;
         let capabilities = self.session.capabilities();
         let done = self.session.make_with(
@@ -301,8 +297,7 @@ impl Session {
                 let at = at.ok_or_else(refusal::missing_seed)?;
                 let seed = u64::from_le_bytes(bytes[at..].try_into().expect("eight bytes"));
                 let args = bytes[..at].to_vec();
-                let identity = G::identity();
-                Ok(Origin::supplied::<G>(identity, args, seed, G::producers))
+                Ok(origin(G::identity(), args, seed, G::producers))
             },
             |generation, lifetime| G::renderer(capabilities, generation, lifetime),
         );
@@ -525,26 +520,8 @@ impl Session {
     /// live form when `live`, which is read only in the worker that made it.
     #[doc(hidden)]
     pub fn encode(&mut self, frame: Frame, live: bool) {
-        use Command::*;
         self.arena = frame.bytes.len() as u32;
-        self.staged = frame.commands.iter().any(|c| {
-            matches!(
-                c,
-                CreateBuffer(..)
-                    | CreateTexture(..)
-                    | CreateMipTexture(..)
-                    | CreateTextureView(..)
-                    | CreateTextureViewMip { .. }
-                    | CreateSampler(..)
-                    | CreateAnisotropicSampler(..)
-                    | CreateShaderModule(..)
-                    | CreateBindGroupLayout(..)
-                    | CreateBindGroup { .. }
-                    | CreatePipelineLayout(..)
-                    | CreateRenderPipeline(..)
-                    | CreateComputePipeline(..)
-            )
-        });
+        self.staged = frame.commands.iter().any(|c| create_key(c).is_some()) as u8;
         if live {
             frame.encode_live(&mut self.output);
         } else {
@@ -552,13 +529,11 @@ impl Session {
         }
     }
 
-    /// Encodes what was made since the last frame, then the frame, for the binding
-    /// to consume or own before it returns.
+    /// Encodes the next upload or draw. Submit the output and repeat the
+    /// same call while [`Self::staged`] returns two.
     #[inline]
     pub fn frame(&mut self, id: u32, phase: f32) -> u32 {
-        let done = self.session.frame(ViewId(id), phase);
-        let done = done.map(|(frame, _)| self.encode(frame, cfg!(target_arch = "wasm32")));
-        self.code(done)
+        self.frame_with(id, phase, |_, _| Ok(()))
     }
     /// Encodes a frame with a caller-supplied post-render hook before wire encoding,
     /// leaving `0` bytes of overhead on callers that use [`Self::frame`].
@@ -569,6 +544,17 @@ impl Session {
         phase: f32,
         mut post: impl FnMut(&mut exact_game_session::Session<()>, &mut Frame) -> Result<(), Refusal>,
     ) -> u32 {
+        if !self.session.arrived()
+            && !self.session.shelved()
+            && self.session.view(ViewId(id)).is_ok()
+            && (0.0..=1.0).contains(&phase)
+        {
+            let done = self.session.upload().map(|frame| {
+                self.encode(frame, cfg!(target_arch = "wasm32"));
+                self.staged = 2;
+            });
+            return self.code(done);
+        }
         let done = self
             .session
             .frame(ViewId(id), phase)
@@ -688,9 +674,11 @@ impl Session {
     pub fn arena_len(&self) -> u32 {
         self.arena
     }
+    /// Zero for an immediate draw, one for a staged draw and two for an
+    /// upload that must settle before the worker requests the draw again.
     #[inline]
     pub fn staged(&self) -> u32 {
-        self.staged as u32
+        u32::from(self.staged)
     }
 }
 
@@ -698,3 +686,75 @@ impl Session {
 #[cfg(exact_architecture)]
 #[doc(hidden)]
 pub use exact_game_scenario as scenario;
+
+/// Releases the loaded world's controls before the next live input.
+pub fn resume_live(session: &mut Session) -> u32 {
+    let done = session.shared().resume_live();
+    session.done(done)
+}
+
+#[cfg(exact_game_resume)]
+#[doc(hidden)]
+pub use export_resume as page_resume;
+
+type OriginFactory = fn(Identity, Vec<u8>, u64, fn(&mut Renderer)) -> Origin;
+/// Validates the page's payload and adds the producers that own it.
+pub type Prepare = fn(&mut Adding<'_>, Vec<u8>) -> Result<(), &'static str>;
+
+const PRESENTATION_REQUIRED: &str = "supply one nonempty presentation payload before make";
+
+impl Session {
+    /// Until startup there is no output. Lend that buffer to the handoff so
+    /// the next allocation can hold the arguments without copying the sheet.
+    #[doc(hidden)]
+    pub fn presentation(&mut self) -> u32 {
+        let done = self.session.healthy().and_then(|()| {
+            if self.session.sim().is_some() {
+                return Err(refusal::world_exists());
+            }
+            if !self.output.is_empty() || self.bytes.is_empty() {
+                return Err(refusal::registration(PRESENTATION_REQUIRED));
+            }
+            std::mem::swap(&mut self.bytes, &mut self.output);
+            Ok(())
+        });
+        self.code(done)
+    }
+
+    fn renderer<G: WebGame>(
+        &mut self,
+        prepare: Option<Prepare>,
+    ) -> impl FnOnce(u32, u64) -> Result<Renderer, Refusal> {
+        let capabilities = self.session.capabilities();
+        let pending = prepare.filter(|_| self.session.sim().is_none());
+        let payload = pending.map(|load| (load, std::mem::take(&mut self.output)));
+        move |generation, lifetime| {
+            let mut renderer = G::renderer(capabilities, generation, lifetime);
+            if let Some((load, bytes)) = payload {
+                if bytes.is_empty() {
+                    return Err(refusal::registration(PRESENTATION_REQUIRED));
+                }
+                load(&mut Adding::new(&mut renderer), bytes).map_err(refusal::registration)?;
+            }
+            Ok(renderer)
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn make_presented<G: WebGame>(&mut self, origin: OriginFactory, prepare: Prepare) -> u32 {
+        let renderer = self.renderer::<G>(Some(prepare));
+        let bytes = &self.bytes;
+        let done = self.session.make_using(|generation, lifetime| {
+            let (args, seed) = bytes.split_last_chunk().ok_or_else(refusal::missing_seed)?;
+            let seed = u64::from_le_bytes(*seed);
+            let origin = origin(G::identity(), args.to_vec(), seed, G::producers);
+            Ok((origin, renderer(generation, lifetime)?))
+        });
+        if done.is_ok() {
+            self.inspect = G::inspect;
+            self.queued.clear();
+            self.pending_stamp = None;
+        }
+        self.code(done)
+    }
+}

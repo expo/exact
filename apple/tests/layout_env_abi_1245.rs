@@ -143,7 +143,7 @@ fn duo_fold() -> ViewportFold {
 fn resize_with_sample_c_abi_applies_fractional_segments_regions_and_rolls_back_on_refusal_1245() {
     let src = r##"
 routes nav:
-  inbox "/" split Inbox width=240 minWidth=600 empty=Empty:
+  inbox "/" split Inbox width=240 minPane=200 maxPane=390 minWidth=600 empty=Empty:
     item "/item/:id: uint" Item
   notfound NotFound
 
@@ -221,6 +221,18 @@ component NotFound:
         let snap = exact_snapshot_create();
         assert!(sync_take(session, snap));
 
+        let mut cols = [ColumnRectC::default(); 2];
+        assert_eq!(
+            exact_apple_session::exact_session_set_split_width(session, 1, 500),
+            1
+        );
+        assert!(sync_take(session, snap));
+        assert_eq!(
+            exact_session_column_rects(session, cols.as_mut_ptr(), cols.len()),
+            2
+        );
+        assert_eq!((cols[0].width_px, cols[1].width_px), (390, 561));
+
         // 1. Null sample pointer is refused fail-closed (-1).
         assert_eq!(exact_session_resize_with_sample(session, ptr::null()), -1);
         let mut err_len = 0usize;
@@ -263,7 +275,11 @@ component NotFound:
         assert_eq!((*exact_snapshot_node(snap, detail)).width, 455.5);
         assert_eq!(read_text(snap, facts), "folded:2x1:2:18:291");
 
-        // Column rects reflect canonical Duo hinge split.
+        // The physical hinge takes precedence over a drag that began before the fold.
+        assert_eq!(
+            exact_apple_session::exact_session_set_split_width(session, 1, 300),
+            0
+        );
         let mut cols = [ColumnRectC::default(); 4];
         let count = exact_session_column_rects(session, cols.as_mut_ptr(), cols.len());
         assert_eq!(count, 2);
@@ -348,6 +364,49 @@ component App:
         assert_eq!((*exact_snapshot_node(snap, box_id)).width, 455.5);
         assert_eq!(read_text(snap, label_id), "folded:2");
 
+        exact_snapshot_free(snap);
+        exact_session_free(session);
+    }
+}
+
+#[test]
+fn display_corner_uses_the_fallback_until_the_window_reports_even_a_square_corner() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    view testId="box" width="env(-exact-display-corner-radius, 9px)" height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let session = exact_session_create(
+            plan.as_ptr(),
+            plan.len(),
+            99,
+            402.,
+            874.,
+            16.,
+            Some(fixed_measure),
+            ptr::null_mut(),
+        );
+        assert!(!session.is_null());
+        let snap = exact_snapshot_create();
+        assert!(sync_take(session, snap));
+        let id = find_node(session, "box");
+        assert_eq!((*exact_snapshot_node(snap, id)).width, 9.);
+        for radius in [62., 0., 32.] {
+            assert_eq!(
+                exact_apple_session::exact_session_display_corner(session, radius),
+                1
+            );
+            assert!(sync_take(session, snap));
+            assert_eq!((*exact_snapshot_node(snap, id)).width, radius);
+            assert_eq!(
+                exact_apple_session::exact_session_display_corner(session, radius),
+                0
+            );
+        }
         exact_snapshot_free(snap);
         exact_session_free(session);
     }

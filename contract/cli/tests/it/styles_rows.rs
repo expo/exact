@@ -4,6 +4,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::Color;
 use exact_plan::Value;
 
@@ -331,13 +332,18 @@ fn position_area_places_a_popover_in_the_admitted_subset_only() {
         "top right",
         "bottom left",
         "bottom right",
+        "block-start",
+        "block-end span-inline-end",
+        "block-start span-inline-start",
+        "inline-start",
+        "inline-end",
     ] {
         contract::compile(&popover(value)).unwrap_or_else(|e| panic!("{value}: {e}"));
     }
     for value in [
         "span-bottom right",
         "span-all top",
-        "block-start",
+        "span-inline-start",
         "nonsense",
     ] {
         let error = contract::compile(&popover(value)).unwrap_err().to_string();
@@ -784,6 +790,8 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
     flip = !flip
   view:
     view direction=(flip ? "rtl" : "ltr") width=160:
+      column margin-inline="1px 7px" padding-inline-start=3 padding-inline-end=5:
+        view testId="padded" height=8
       view testId="outer" position="relative" height=50:
         view testId="badge"
           position="absolute"
@@ -826,6 +834,11 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
                 .unwrap()
                 .frame
         };
+        let padded = frame("padded");
+        assert_eq!(
+            (padded.x, padded.width),
+            (if flipped { 12.0 } else { 4.0 }, 144.0)
+        );
         let (outer, inner, badge, other) = (
             frame("outer"),
             frame("inner"),
@@ -861,7 +874,7 @@ fn logical_insets_can_share_an_element_with_disjoint_physical_edges() {
     let vertical =
         contract::compile(&src("inset-inline-start=4 writing-mode=\"vertical-rl\"")).unwrap_err();
     assert!(
-        vertical.message.contains("horizontal writing only"),
+        vertical.message.contains("boxes flow horizontally"),
         "{vertical}"
     );
     for (logical, physical) in [
@@ -897,235 +910,8 @@ fn logical_insets_size_scrollports_and_empty_press_targets() {
     }
 }
 
-#[test]
-fn content_visibility_and_contain_intrinsic_height_lower_admitted_values() {
-    use exact_kernel_style::{ContentVisibility, Dimension, StyleId};
-    let source = r#"style FastRow:
-  content-visibility="auto"
-  contain-intrinsic-height="auto 36px"
-
-component App:
-  state active = true
-  action flip:
-    active = !active
-  view:
-    column:
-      view testId="cv-visible" content-visibility="visible" contain-intrinsic-height="none"
-      view testId="cv-auto" class=FastRow
-      view testId="cih-zero" contain-intrinsic-height="auto 0px"
-      view testId="cih-frac" contain-intrinsic-height="auto 36.5px"
-      view testId="cv-unset" content-visibility="unset" contain-intrinsic-height="unset"
-      view testId="bound"
-        content-visibility=(active ? "auto" : "visible")
-        contain-intrinsic-height=(active ? "auto 48px" : "none")
-"#;
-    let plan = contract::compile(source).unwrap();
-    let mut r = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let style_of = |r: &Runner<NoData>, id: &str| {
-        let k = r.kernel();
-        k.node_by_key(k.find_by_test_id(id)[0])
-            .unwrap()
-            .style
-            .clone()
-    };
-
-    let visible = style_of(&r, "cv-visible");
-    assert!(visible.mask.has(StyleId::ContentVisibility));
-    assert_eq!(visible.rare.content_visibility, ContentVisibility::Visible);
-    assert!(visible.mask.has(StyleId::ContainIntrinsicHeight));
-    assert_eq!(visible.rare.contain_intrinsic_height, Dimension::Auto);
-
-    let auto = style_of(&r, "cv-auto");
-    assert_eq!(auto.rare.content_visibility, ContentVisibility::Auto);
-    assert_eq!(auto.rare.contain_intrinsic_height, Dimension::Points(36.0));
-
-    let zero = style_of(&r, "cih-zero");
-    assert_eq!(zero.rare.contain_intrinsic_height, Dimension::Points(0.0));
-
-    let frac = style_of(&r, "cih-frac");
-    assert_eq!(frac.rare.contain_intrinsic_height, Dimension::Points(36.5));
-
-    let unset = style_of(&r, "cv-unset");
-    assert!(!unset.mask.has(StyleId::ContentVisibility));
-    assert!(!unset.mask.has(StyleId::ContainIntrinsicHeight));
-
-    let bound_on = style_of(&r, "bound");
-    assert_eq!(bound_on.rare.content_visibility, ContentVisibility::Auto);
-    assert_eq!(
-        bound_on.rare.contain_intrinsic_height,
-        Dimension::Points(48.0)
-    );
-
-    r.act("flip", vec![]).unwrap();
-    let bound_off = style_of(&r, "bound");
-    assert_eq!(
-        bound_off.rare.content_visibility,
-        ContentVisibility::Visible
-    );
-    assert_eq!(bound_off.rare.contain_intrinsic_height, Dimension::Auto);
-}
-
-#[test]
-fn content_visibility_and_contain_intrinsic_height_refusals_name_rule_and_location() {
-    for named_style in [false, true] {
-        let wrap = |decl: &str| {
-            if named_style {
-                format!("style Row\n  {decl}\ncomponent App\n  view\n    view class=Row\n")
-            } else {
-                format!("component App\n  view\n    view {decl}\n")
-            }
-        };
-        let line = if named_style { 2 } else { 3 };
-
-        for hidden_decl in [
-            "content-visibility=\"hidden\"",
-            "content-visibility=\"HIDDEN\"",
-        ] {
-            let hidden = contract::compile(&wrap(hidden_decl)).unwrap_err();
-            assert_eq!(hidden.id, "lower-attr-value", "{hidden_decl}");
-            assert_eq!(hidden.span.line, line, "{hidden_decl}");
-            assert!(
-                hidden.message.to_ascii_lowercase().contains("hidden"),
-                "{hidden}"
-            );
-            assert!(hidden.message.contains("find-in-page"), "{hidden}");
-            assert!(hidden.message.contains("accessibility tree"), "{hidden}");
-        }
-
-        let bogus = contract::compile(&wrap("content-visibility=\"bogus\"")).unwrap_err();
-        assert_eq!(bogus.id, "lower-attr-value");
-        assert_eq!(bogus.span.line, line);
-        assert!(
-            bogus.message.contains("\"visible\", \"auto\"") && !bogus.message.contains("hidden"),
-            "{bogus}"
-        );
-
-        for bare in [
-            "contain-intrinsic-height=\"36px\"",
-            "contain-intrinsic-height=36",
-            "contain-intrinsic-height=\"2rem\"",
-        ] {
-            let err = contract::compile(&wrap(bare)).unwrap_err();
-            assert_eq!(err.id, "lower-attr-value", "{bare}: {err}");
-            assert_eq!(err.span.line, line, "{bare}: {err}");
-            assert!(err.message.contains("auto <n>px"), "{bare}: {err}");
-            assert!(
-                err.message.contains("forgets a row's real height")
-                    && err.message.contains("scroll position"),
-                "{bare}: {err}"
-            );
-        }
-
-        for invalid in [
-            "contain-intrinsic-height=\"auto\"",
-            "contain-intrinsic-height=\"auto auto\"",
-            "contain-intrinsic-height=\"auto none\"",
-            "contain-intrinsic-height=\"auto -36px\"",
-            "contain-intrinsic-height=\"auto -1rem\"",
-            "contain-intrinsic-height=\"auto -10vh\"",
-            "contain-intrinsic-height=\"auto 50%\"",
-            "contain-intrinsic-height=\"auto calc(50% + 4px)\"",
-            "contain-intrinsic-height=\"auto 36px 48px\"",
-            "contain-intrinsic-height=\"36px 48px\"",
-        ] {
-            let err = contract::compile(&wrap(invalid)).unwrap_err();
-            assert_eq!(err.id, "lower-attr-value", "{invalid}: {err}");
-            assert_eq!(err.span.line, line, "{invalid}: {err}");
-        }
-
-        let size = contract::compile(&wrap("contain-intrinsic-size=\"auto 36px\"")).unwrap_err();
-        assert_eq!(size.id, "lower-unknown-attr");
-        assert_eq!(size.span.line, line);
-        assert!(
-            size.message.contains("contain-intrinsic-height") && size.message.contains("width"),
-            "{size}"
-        );
-
-        for sibling in [
-            "contain-intrinsic-width=\"auto 100px\"",
-            "contain-intrinsic-block-size=\"auto 36px\"",
-            "contain-intrinsic-inline-size=\"auto 100px\"",
-        ] {
-            let err = contract::compile(&wrap(sibling)).unwrap_err();
-            assert_eq!(err.id, "lower-unknown-attr", "{sibling}: {err}");
-            assert_eq!(err.span.line, line, "{sibling}: {err}");
-            assert!(
-                err.message.contains("contain-intrinsic-height"),
-                "{sibling}: {err}"
-            );
-        }
-    }
-
-    // Hidden inside an inactive ternary branch is still refused.
-    let branch_hidden = contract::compile(
-        "component App\n  state flag = false\n  view\n    view content-visibility=(flag ? \"hidden\" : \"auto\")\n",
-    )
-    .unwrap_err();
-    assert_eq!(branch_hidden.id, "lower-attr-value");
-    assert_eq!(branch_hidden.span.line, 4);
-    assert!(
-        branch_hidden.message.contains("accessibility tree"),
-        "{branch_hidden}"
-    );
-
-    // Non-literal bound expressions are refused by name.
-    for (decl, name) in [
-        ("content-visibility=v", "content-visibility"),
-        ("contain-intrinsic-height=v", "contain-intrinsic-height"),
-    ] {
-        let err = contract::compile(&format!(
-            "component App\n  state v = \"auto\"\n  view\n    view {decl}\n"
-        ))
-        .unwrap_err();
-        assert_eq!(err.id, "lower-attr-value", "{decl}: {err}");
-        assert_eq!(err.span.line, 4, "{decl}: {err}");
-        assert!(err.message.contains(name), "{decl}: {err}");
-    }
-}
-
-#[test]
-fn vocab_answers_for_content_visibility_and_contain_intrinsic_height() {
-    for (name, expected) in [
-        ("content-visibility", &["visible", "auto", "hidden"][..]),
-        (
-            "contain-intrinsic-height",
-            &["none", "auto <n>px", "default none"][..],
-        ),
-    ] {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-            .args(["vocab", name])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{name}: {:?}", out.status);
-        let text = String::from_utf8(out.stdout).unwrap();
-        for needle in expected {
-            assert!(
-                text.contains(needle),
-                "{name}: missing `{needle}` in:\n{text}"
-            );
-        }
-        if name == "contain-intrinsic-height" {
-            assert!(
-                !text.contains("default auto"),
-                "{name}: must not advertise wire default `auto`:\n{text}"
-            );
-        }
-    }
-    let json_out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args(["vocab", "--json", "contain-intrinsic-height"])
-        .output()
-        .unwrap();
-    assert!(json_out.status.success(), "{:?}", json_out.status);
-    let doc: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
-    assert_eq!(doc["attribute"]["rows"][0]["default"], "none", "{doc}");
-}
+#[path = "content_visibility.rs"]
+mod content_visibility;
 
 #[test]
 fn contain_intrinsic_height_malformed_utf8_and_empty_refuse_without_panic() {
@@ -1302,9 +1088,7 @@ fn contain_intrinsic_height_keeps_common_style_checks() {
     );
 
     // 4. Theme token check (Forma colour & length tokens).
-    let dir = std::env::temp_dir().join(format!("exact3-cih-theme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  space.row = 12px\n",
@@ -1320,7 +1104,6 @@ fn contain_intrinsic_height_keeps_common_style_checks() {
         let err = contract::compile_path(&path).unwrap_err();
         assert_eq!(err.id, "forma-kind", "{token}: {err}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1347,7 +1130,7 @@ fn containment_inherit_refusal_names_css_wide_keywords() {
 
 #[test]
 fn contract_fmt_resolves_imported_styles_in_both_modes() {
-    let app = super::diagnostics::App::new("format-imported-style");
+    let app = super::diagnostics::App::new();
     app.write(
         "styles.contract",
         "style Card:\n  padding=12\nstyle Private:\n  padding=8\n",
@@ -1395,5 +1178,227 @@ fn contract_fmt_resolves_imported_styles_in_both_modes() {
         let output = run(&standalone, canonical);
         assert!(!output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("[syntax-unknown-style]"));
+    }
+}
+
+#[test]
+fn position_fixed_lowers_and_sets_kernel_style() {
+    use super::styles::{boot, style_of};
+    let r = boot("component App\n  view\n    box position=\"fixed\" top=0 left=0 right=0 height=48 testId=\"bar\"\n");
+    assert_eq!(
+        style_of(&r, "bar").position_type,
+        exact_kernel_style::PositionType::Fixed
+    );
+}
+
+#[test]
+fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
+    let source = r#"component App:
+  view:
+    column:
+      row anchor-name="--field":
+        button "Open" popovertarget="calendar"
+      column id="calendar" popover="auto" position-anchor="--field":
+        text "Calendar"
+"#;
+    let check = |source: &str, host: &str| {
+        contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            source,
+            Some(host),
+        )
+    };
+    for host in ["web", "ios", "macos", "linux", "android", "windows"] {
+        assert!(check(source, host).ok, "{host}");
+    }
+    for (from, to, remedy) in [
+        ("--field", "field", "dashed name"),
+        ("--field", "--other", "anchor-name"),
+        ("popover=\"auto\"", "", "popover"),
+    ] {
+        let report = check(&source.replacen(from, to, 1), "web");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(remedy)),
+            "{from}"
+        );
+    }
+    let refuses = |source: &str, host: &str, why: &str| {
+        let report = check(source, host);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(why)),
+            "{host}: {source}"
+        );
+    };
+    refuses(source, "tvos", "anchor-name");
+    let popover = "popover=\"auto\"";
+    for (more, why) in [
+        ("position-area=(up ? \"top\" : \"bottom\")", "one literal"),
+        ("role=\"alertdialog\"", "system alert"),
+    ] {
+        let source = source.replacen("  view:", "  state up = true\n  view:", 1);
+        let source = source.replacen(popover, &format!("{popover} {more}"), 1);
+        refuses(&source, "android", why);
+    }
+}
+
+#[test]
+fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_out() {
+    const NAME: &str = "-exact-view-that-fits";
+    let compile = |head: &str, tag: &str| {
+        contract::compile(&format!(
+            "{head}component App\n  state on = true\n  view\n    {tag}\n      text \"Long\"\n      text \"L\"\n"
+        ))
+    };
+    let fits = "-exact-view-that-fits=\"horizontal\"";
+    let style = "style Fits\n  -exact-view-that-fits=\"horizontal\"\nstyle Plain\n  width=80\n";
+    for (head, tag) in [
+        ("", format!("view {fits}")),
+        ("", format!("section {fits}")),
+        ("", format!("view display=\"block\" {fits}")),
+        (
+            "",
+            format!("view display=(on ? \"block\" : \"none\") {fits}"),
+        ),
+        ("", "view -exact-view-that-fits=\"none\"".into()),
+        ("", "view -exact-view-that-fits=\"vertical\"".into()),
+        (style, "view class=Fits".into()),
+    ] {
+        let compiled = compile(head, &tag);
+        assert!(compiled.is_ok(), "{tag}: {:?}", compiled.err());
+    }
+    for (head, tag, says) in [
+        ("", format!("row {fits}"), "put the versions in a `view`"),
+        ("", format!("column {fits}"), "put the versions in a `view`"),
+        (
+            "",
+            format!("view display=\"flex\" {fits}"),
+            "no `display` but `block` or `none`",
+        ),
+        (
+            "",
+            format!("view display=(on ? \"grid\" : \"block\") {fits}"),
+            "no `display` but `block` or `none`",
+        ),
+        (
+            style,
+            "row class=Fits".into(),
+            "put the versions in a `view`",
+        ),
+        (
+            style,
+            "view class=(on ? Fits : Plain)".into(),
+            "takes the literal",
+        ),
+        (
+            "",
+            "view -exact-view-that-fits=(on ? \"horizontal\" : \"none\")".into(),
+            "takes the literal",
+        ),
+        (
+            "",
+            "view -exact-view-that-fits=\"both\"".into(),
+            "takes the literal",
+        ),
+        ("", "view view-that-fits=\"horizontal\"".into(), NAME),
+    ] {
+        let error = compile(head, &tag).unwrap_err();
+        assert!(error.message.contains(NAME), "{tag}: {error}");
+        assert!(error.message.contains(says), "{tag}: {error}");
+    }
+}
+
+#[test]
+fn a_table_shows_the_first_version_that_fits_only_inside_a_block() {
+    const FITS: &str = " -exact-view-that-fits=\"horizontal\"";
+    // The style on `tag`, in a block with two tables.
+    let compile = |tag: &str| {
+        let fits = |t| if t == tag { FITS } else { "" };
+        let mut source = format!("component App\n  view\n    view{}\n", fits("view"));
+        for words in ["Long", "L"] {
+            source += &format!("      table{}\n", fits("table"));
+            for part in ["thead", "tbody", "tfoot"] {
+                let [part_fits, row, cell] = [part, "tr", "td"].map(fits);
+                source += &format!("        {part}{part_fits}\n          tr{row}\n            td{cell}\n              text \"{words}\"\n");
+            }
+        }
+        contract::compile(&source)
+    };
+    for tag in ["view", "td"] {
+        let compiled = compile(tag);
+        assert!(compiled.is_ok(), "{tag}: {:?}", compiled.err());
+    }
+    for tag in ["table", "thead", "tbody", "tfoot", "tr"] {
+        let error = compile(tag).unwrap_err();
+        assert_eq!(error.id, "lower-attr-tag", "{tag}: {error}");
+        let says = format!("does not work on a `{tag}`; put it on a `view`");
+        assert!(error.message.contains(&says), "{tag}: {error}");
+    }
+}
+
+#[test]
+fn only_an_unsized_scroll_in_a_bounded_vertical_box_gets_its_height() {
+    for (axis, panel, scroll) in [
+        ("horizontal", " height=50", ""),
+        ("vertical", "", ""),
+        ("vertical", " height=50", " height=\"auto\""),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    view -exact-view-that-fits="{axis}"{panel}:
+      view height=100
+      scroll{scroll}:
+        view height=500
+"#
+        );
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "lower-scroll-unbounded",
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_flex_panel_only_sizes_its_scroll_in_a_bounded_column() {
+    let flex = "flex=1 min-height=0";
+    for (parent, panel, bounded) in [
+        ("column", flex, false),
+        ("view", flex, false),
+        ("row height=240", flex, false),
+        ("column height=240", "flex=1", false),
+        (
+            "column height=240",
+            "flex-grow=1 flex-shrink=0 min-height=0",
+            false,
+        ),
+        ("column height=240", flex, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    {parent}:
+      view -exact-view-that-fits="vertical" {panel}:
+        view height=300
+        scroll:
+          view height=500
+"#
+        );
+        let result = contract::compile(&source);
+        if bounded {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.err().map(|e| e.id).as_deref(),
+                Some("lower-scroll-unbounded"),
+                "{source}"
+            );
+        }
     }
 }

@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod desktop;
+pub mod identity;
 pub mod native;
 pub mod scheduler;
 #[cfg(test)]
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
-pub const PACKAGE_ID: &str = "@exact/background";
+pub use identity::PACKAGE_ID;
 pub const MIN_SYNC_INTERVAL_MS: i64 = 15_000;
 pub const MAX_SYNC_DURATION_MS: i64 = 365 * 24 * 60 * 60 * 1_000;
 pub const ANDROID_MIN_RECURRING_INTERVAL_MS: u64 = 900_000;
@@ -418,6 +419,10 @@ pub fn schema() -> ModuleSchema {
                     BundleContribution::AndroidPermission {
                         name: "android.permission.RECEIVE_BOOT_COMPLETED".into(),
                     },
+                    BundleContribution::AdapterSources {
+                        target: Target::Ios,
+                        paths: vec!["swift/BackgroundProvider.swift".into()],
+                    },
                 ],
                 required_config_keys: vec![],
                 doc: "Scheduled background sync registration (iOS Info.plist keys derive solely from app.json background_tasks).".into(),
@@ -483,6 +488,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Query this host's background scheduling lifetime and minimum recurring interval.".into(),
@@ -520,6 +526,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Request coalesced one-shot background execution for a declared task.".into(),
@@ -557,6 +564,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Idempotently register or update a recurring background task.".into(),
@@ -583,6 +591,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Remove a scheduled background sync task.".into(),
@@ -624,6 +633,7 @@ pub fn schema() -> ModuleSchema {
                     capability: "net.fetch".into(),
                     arg: "url".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Enqueue a crash-safe durable background transfer.".into(),
@@ -633,6 +643,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "transferProgress".into(),
             slice: "transfer".into(),
+            args: vec![],
             item: TypeRef::Float {
                 min: Some(0.0),
                 max: Some(1.0),

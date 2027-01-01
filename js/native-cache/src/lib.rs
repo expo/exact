@@ -9,11 +9,12 @@ use std::{
     time::SystemTime,
 };
 
+mod facts;
 mod publish;
 pub use publish::publish;
 pub mod swift;
 mod workspace;
-pub use workspace::workspace;
+pub use workspace::{hold, workspace};
 
 fn hex(key: [u8; 32]) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
@@ -77,7 +78,9 @@ impl Cache {
             dir.mode(0o700);
         }
         dir.recursive(true).create(&self.root)?;
+        // Windows locks no file that is open only for appending.
         let lock = File::options()
+            .read(true)
             .create(true)
             .append(true)
             .open(self.root.join(name))?;
@@ -170,6 +173,9 @@ impl Cache {
             }
             bytes += meta.len();
             files.push((meta.modified()?, entry.path(), meta.len()));
+        }
+        if mode == "prune" {
+            let _ = fs::remove_file(self.root.join(facts::RECORD));
         }
         let mut count = files.len();
         if mode == "trim" || mode == "prune" {

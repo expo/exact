@@ -30,13 +30,15 @@ object ImageDiskCacheTest {
     fun main(args: Array<String>) {
         test304PreservesOmittedNoCacheAndPositiveMaxAge()
         test304AllowsExplicitPolicyReplacementAndNoStoreDeletion()
+        testLate304LeavesAReplacementAlone()
         test304PreservesOriginalPolicyMaxAgeAcrossPriorAgeAndReopen()
         testReopenOneEntryPerInstanceEnforcesDiskBudget()
+        testEvictionReadsEachTimestampOnce()
         testLargeCacheDurationsSaturateWithoutWrapping()
         testAgeConsumesFreshnessAndStaleWhileRevalidateIndependently()
         testExicRejectsNewlineAndNulInjectionInUrlAndValidators()
         testDiskCacheOperationsAfterShutdownNeverThrowRejectedExecution()
-        println("ImageDiskCacheTest: all 8 cases passed")
+        println("ImageDiskCacheTest: all 10 cases passed")
     }
 
     private fun withTempDir(block: (File) -> Unit) {
@@ -82,8 +84,8 @@ object ImageDiskCacheTest {
                 val refreshed = requireNotNull(cache.get(noCacheUrl)) { "refreshed no-cache entry" }
                 requireEquals(true, refreshed.meta.noCache, "304 without Cache-Control keeps noCache")
                 requireEquals("\"v1\"", refreshed.meta.etag, "304 keeps ETag")
-                requireTrue(stored.bytes.contentEquals(bytes)) { "stored image differs" }
-                requireTrue(refreshed.bytes.contentEquals(bytes)) { "304 changed the image" }
+                requireTrue(stored.read().contentEquals(bytes)) { "stored image differs" }
+                requireTrue(refreshed.read().contentEquals(bytes)) { "304 changed the image" }
                 requireEquals(2_000L, refreshed.meta.storedAtWallMs, "304 updates storedAtWallMs")
                 requireEquals(
                     ImageDiskCache.Freshness.REVALIDATE,
@@ -114,6 +116,8 @@ object ImageDiskCacheTest {
                 requireTrue(cache.awaitIdle()) { "refreshMetadataAsync max-age timed out" }
                 val refreshedMax = requireNotNull(cache.get(maxAgeUrl)) { "refreshed max-age entry" }
                 requireEquals("\"m2\"", refreshedMax.meta.etag, "304 replaces ETag")
+                // The new header is longer than the one that the first entry was read with.
+                requireTrue(storedMax.read().contentEquals(bytes)) { "an entry from before the 304 reads other bytes" }
                 requireEquals(60_000L, refreshedMax.meta.maxAgeMs, "304 preserves positive max-age")
                 requireEquals(30_000L, refreshedMax.meta.swrMs, "304 preserves swr")
                 requireEquals(90_000L, refreshedMax.meta.staleRemainingMs, "304 preserves stale window")
@@ -183,8 +187,43 @@ object ImageDiskCacheTest {
                 )
                 requireTrue(cache.awaitIdle()) { "refreshMetadataAsync no-store timed out" }
                 requireEquals(null, cache.get(url), "304 with no-store deletes stored entry")
+                requireTrue(!replaced.isKept && replaced.read() == null) { "a deleted entry has no bytes" }
             } finally {
                 cache.shutdown()
+            }
+        }
+    }
+
+    private fun testLate304LeavesAReplacementAlone() {
+        withTempDir { root ->
+            val cache = ImageDiskCache(root)
+            val other = ImageDiskCache(root)
+            try {
+                val url = "https://cdn.example/cover.png"
+                cache.storeAsync(url, listOf("ETag" to "\"v1\""), byteArrayOf(1), 1000)
+                check(cache.awaitIdle())
+                val first = checkNotNull(cache.get(url))
+                val target = root.walkTopDown().single { it.extension == "exic" }
+                val pending = target.copyTo(File(root, "refresh.tmp"))
+                val bytes = byteArrayOf(2)
+                other.storeAsync(url, listOf("ETag" to "\"v2\""), bytes, 2000)
+                check(other.awaitIdle())
+                val replacement = checkNotNull(other.get(url))
+                check(first.read(unchanged = true) == null)
+                check(first.read().contentEquals(bytes))
+                check(!ImageDiskCache.publish(target, pending, first.meta)) {
+                    "a replacement saved during the copy was overwritten"
+                }
+                for (policy in listOf("max-age=600", "no-store")) {
+                    cache.refreshMetadataAsync(url, first, listOf("Cache-Control" to policy), 3000)
+                    check(cache.awaitIdle())
+                    val current = checkNotNull(other.get(url)) { "$policy deleted the replacement" }
+                    requireEquals(replacement.meta, current.meta, "$policy after a replacement")
+                    check(current.read().contentEquals(bytes))
+                }
+            } finally {
+                cache.shutdown()
+                other.shutdown()
             }
         }
     }
@@ -305,6 +344,27 @@ object ImageDiskCacheTest {
                 verifier.shutdown()
             }
         }
+    }
+
+    private fun testEvictionReadsEachTimestampOnce() {
+        val deleted = mutableListOf<String>()
+        class Entry(name: String, val time: Long) : File(name) {
+            var reads = 0
+            override fun length() = 20L
+            override fun lastModified(): Long {
+                reads++
+                return time
+            }
+            override fun delete() = deleted.add(name)
+        }
+
+        val entries = listOf(Entry("d", 2), Entry("a", 3), Entry("z", 1), Entry("b", 2), Entry("c", 2))
+        ImageDiskCache.evictIfNeeded(entries.toTypedArray(), maxBytes = 100)
+        requireTrue(entries.all { it.reads == 0 } && deleted.isEmpty()) { "sorted or evicted at budget" }
+
+        ImageDiskCache.evictIfNeeded(entries.toTypedArray(), maxBytes = 99)
+        requireEquals(listOf(1, 1, 1, 1, 1), entries.map { it.reads }, "timestamp reads")
+        requireEquals(listOf("z", "b"), deleted, "oldest first, then by name to meet the 79-byte target")
     }
 
     private fun testLargeCacheDurationsSaturateWithoutWrapping() {

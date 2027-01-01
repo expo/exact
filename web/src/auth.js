@@ -1,9 +1,7 @@
 const accountApp=/*account.app*/'',accountIssuer=/*account.issuer*/'',accountSession=/*account.session*/'',accountRows=/*account.rows*/[],accountScoped=/*account.scoped*/[],accountSignIn=/*account.sign-in*/-1,accountSignOut=/*account.sign-out*/-1;
 const accountOrigin=new URL(accountSession,location.href).origin;
 const accountBlank=resources.map(row=>row.value),accountUnsent=mutations.map(m=>m.value);
-// Names this tab and the request session. Outside a secure context `randomUUID` is missing.
-function accountId(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);}
-const accountTab=accountId();
+const accountTab=Math.random();
 // `accountLogin` is the session's generation (LLP 1172.009 E5, E15): 'none' signed out, null
 // until confirmed. It stays in this closure: never in storage, a URL, a message or a log.
 const initial=read(),loginHeader='Exact-Login',locks=navigator.locks;
@@ -34,7 +32,7 @@ function accountAcquire(logout){
       accountAsk();
       reader.ask=accountAsked;
     });
-  }):Promise.reject(Error('auth.web needs Web Locks'))).catch(error=>{
+  }):Promise.reject(Error('auth.web needs Web Locks: open this page over HTTPS'))).catch(error=>{
     if(reader!==accountLease)return;
     accountRelease();
     accountFenceTurn(error.message);
@@ -54,7 +52,7 @@ addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk()
 function accountGate(indices,blocked){
   for(const i of indices){
     const gate=resources[i].gate;
-    resources[i].gate=function(item){return !blocked()&&gate.call(this,item);};
+    resources[i].gate=function(...args){return !blocked()&&gate.apply(this,args);};
   }
 }
 accountGate(accountScoped,()=>accountHold);
@@ -141,15 +139,38 @@ function accountReaders(raw){
     for(const j of row.members||[])Object.assign(resources[j],state);
   }
 }
+/*views{*/
+// A change of login draws the page without waiting for a view. What waits for one belongs to the old
+// login: a press is dropped, and a link or a traversal opens its address again, as Back does.
+// The first answer of a document changes no login.
+function accountViews(){
+  turn.bare=true;
+  if(!accountGen||!turn.waits)return;
+  const arrived=turn.waits.arrival;
+  turn.waits=null;
+  if(arrived)queueMicrotask(()=>turn.receive({navigationType:'traverse'}));
+}
+// A row drawn without its view keeps its inputs when the view arrives.
+function accountRedraw(){
+  if(typeof bindingCache!=='undefined')for(const row of bindingCache.values())row.inputs=[Symbol()];
+  if(typeof regionCache!=='undefined')for(const row of regionCache.values())row.inputs=[Symbol()];
+}/*}else{*//*}views*/
 // A draft can copy any answer, so a fence resets state, visit locals and cached bindings with
 // the answers. A queued or outstanding send fails as login-changed and is never sent again.
 function accountFence(error=''){
   if(!accountHold){
     restore(initial);
-    if(typeof routeLocals!=='undefined')routeLocals.clear();
-    if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
+    if(typeof routeLocals!=='undefined')/*observers{*/{
+      // Keep the mutation indices until the view retires the arms that closed.
+      for(const [key,local] of routeLocals)if(local.mutation===undefined)routeLocals.delete(key);
+    }/*}else{*/routeLocals.clear();/*}observers*/
+    if(typeof $bv!=='undefined')$bv=$bv.map(v=>v+1);
   }
-  accountGen++;/*esm{*/
+  accountGen++;/*shown{*/
+  r._picked?.forEach(url=>URL.revokeObjectURL(url));
+  r._picked=null;/*}else{*//*}shown*//*views{*/
+  accountViews();/*}else{*//*}views*//*esm{*/
+  /*library{*/$appModP?.then(m=>m['exact:close']?.(),()=>{});/*}else{*//*}library*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
   if(accountLease)accountLease.logout=null;
@@ -158,23 +179,25 @@ function accountFence(error=''){
   if(typeof persistOpen==='function')persistOpen(null);/*}else{*//*}settings*/
   accountOpening=Promise.resolve(null);
   accountHold=true;
-  accountLogin=null;/*source-host{*/
+  accountLogin=null;/*module-login{*/
   accountSources?.abort();
-  accountSources=accountPartition=null;/*}else{*//*}source-host*/
+  accountSources=/*source-host{*/accountPartition=/*}else{*//*}source-host*/null;/*}else{*//*}module-login*/
   accountReaders({state:error?'error':'signed-out',subject:'',error});
   for(const i of accountScoped){
-    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null};/*esm{*/
+    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null/*current{*/,asked:null,answered:null/*}else{*//*}current*/};/*esm{*/
     if(row.appEsm||row.appMember){
-      Object.assign(blank,{seq:null,lastKey:null,signature:null,identity:null,answered:null,current:false});
+      Object.assign(blank,{seq:null,lastKey:null,signature:null});
     }/*}else{*//*}esm*/
     Object.assign(row,blank);
     for(const j of row.members||[])Object.assign(resources[j],blank,{value:row.initial()});
-  }
+  }/*answers{*/
+  $dropAnswers();/*}else{*//*}answers*/
   mutations.forEach((m,i)=>{
-    const cancelled=m.waiting?.length||m.active.length||m.failure?.[0]==='login-changed';
+    const cancelled=/*observers{*/mutationPending(m)/*}else{*/m.waiting?.length||m.active.length/*}observers*/||m.failure?.[0]==='login-changed';
     const failure=cancelled?['login-changed','login changed','']:null;
-    m.value=accountUnsent[i];
-    Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
+    m.value=accountUnsent[/*instances{*/m.base??/*}else{*//*}instances*/i];/*handlers{*/
+    if(m.completed)m.completed=[];/*}else{*//*}handlers*/
+    Object.assign(m,{pending:false,failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });
 }
 // A fence holds even when its turn cannot commit: the state is fenced without a view, every
@@ -222,7 +245,8 @@ function accountConfirm(request,raw,error){
   return result;
 }
 function accountSeen(raw,login/*settings{*/,partition/*}else{*//*}settings*/){
-  const moved=accountLogin!==login;
+  const moved=accountLogin!==login;/*views{*/
+  if(moved)accountViews();/*}else{*//*}views*/
   if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}
   accountReaders(raw);
   accountLogin=login;
@@ -312,7 +336,7 @@ function accountHeard(data){
 function accountReceive(entry,reply,apply){
   const answer=decodeReply(entry,reply),request=entry.request;
   if(request.check)return accountConfirm(request,answer.raw,answer.failure?.[1]);
-  const result=turn(apply(answer));
+  const result=/*kept.reply-open*/apply(answer)/*kept.reply-close*/;
   if(request.change){
     if(entry.source===accountSignIn&&!answer.failure){
       const next=accountContinue(answer.raw);
@@ -355,18 +379,19 @@ async function accountFile(name){
   accountStill(gen);
   return {gen,part};
 }
-/*source-host{*/let accountSources,accountPartition;
+/*module-login{*/let accountSources;/*source-host{*/
+let accountPartition;/*}else{*//*}source-host*/
 function accountSource(){
   if(accountHold)throw Error('login changed');
-  const {signal}=accountSources??=new AbortController();
+  const {signal}=accountSources??=new AbortController();/*source-host{*/
   const partition=accountPartition;
   return {signal,files:()=>{
     signal.throwIfAborted();
     if(!partition)throw Error('signed out');
     return partition;
-  }};
+  }};/*}else{*/return {signal};/*}source-host*/
 }
-/*}else{*//*}source-host*/r.exactAccount=Object.freeze({
+/*}else{*//*}module-login*/r.exactAccount=Object.freeze({
   partition:()=>accountPart&&accountPart.gen===accountGen?accountPart.name:null,
   async list(){
     const {gen,part}=await accountFile(),names=[];

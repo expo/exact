@@ -1,11 +1,8 @@
-//! Inline atoms: spans of the source a field draws and edits as one pill.
+//! A field draws and edits each recognized span as one pill (LLP 1045.000 D1, D2).
 //!
-//! @ref LLP 1045.000 D1, D2 — an app declares which spans are atoms by their
-//! source form (a link with a scheme it names, a relative link, a word after
-//! a prefix character) and supplies a face for each, keyed by the atom's whole
-//! source text. The styler recognizes the spans from the source on every call,
-//! so nothing is kept in step with the text: two spans with equal source are
-//! the same atom, and new text is a new key.
+//! An app declares a link scheme, relative links or a word prefix. Each face
+//! is keyed by the complete source of its span. Recognizing spans on each
+//! call lets equal spans share a face without tracking edits to the source.
 
 use crate::block::B;
 use crate::inline::Out;
@@ -23,7 +20,7 @@ pub enum AtomForm {
     /// between whitespace, when a face names it.
     Relative,
     /// One of these characters at the start of a word, then a bare run or a
-    /// quoted string, followed by whitespace, when a face names it.
+    /// quoted string that a face names.
     Prefix(Vec<char>),
 }
 
@@ -35,6 +32,8 @@ pub enum AtomRole {
     Button,
     /// A link.
     Link,
+    /// Read the label as part of the surrounding text.
+    None,
 }
 
 /// One declared `atom` kind.
@@ -100,6 +99,15 @@ pub struct Atom {
 }
 
 impl Atoms {
+    /// A shared empty table so a reader without atoms can omit the recognizer.
+    pub fn empty() -> &'static Self {
+        static EMPTY: Atoms = Atoms {
+            kinds: Vec::new(),
+            faces: BTreeMap::new(),
+        };
+        &EMPTY
+    }
+
     /// The kinds the compiler wrote (`atoms`, `[{"name", "link" | "prefix",
     /// "role"}, …]`) and the faces the app bound (`atomFaces`, `[{"source",
     /// "label", "icon", "title", "color", "backgroundColor", "direction",
@@ -123,6 +131,7 @@ impl Atoms {
             };
             let role = match role.as_deref() {
                 Some("link") => AtomRole::Link,
+                Some("none") => AtomRole::None,
                 _ => AtomRole::Button,
             };
             out.kinds.push(AtomKind {
@@ -240,8 +249,6 @@ fn space_before(source: &str, at: usize, line_start: bool) -> bool {
             .is_some_and(char::is_whitespace)
 }
 
-/// Followed by whitespace: a token at the very end of the source is not one
-/// (the reference's `composerInlineTokens.ts`, LLP 1045.000 D1).
 fn space_after(source: &str, at: usize) -> bool {
     source[at..].chars().next().is_some_and(char::is_whitespace)
 }
@@ -270,26 +277,18 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
             .iter()
             .any(|k| matches!(k.form, AtomForm::Prefix(_)));
     let is_line_start = |pos: usize| content.binary_search_by_key(&pos, |r| r.start).is_ok();
-    // The hidden markers inside a range, for a link's default label.
+    // `out.hidden` is in source order, so a label reads its own markers and the one that ends it.
     let label_of = |inner: &B| -> String {
-        if !out
-            .hidden
-            .iter()
-            .any(|(m, _)| m.start >= inner.start && m.end <= inner.end && !m.is_empty())
-        {
-            return source[inner.clone()].to_string();
-        }
-        let mut markers: Vec<&B> = out
-            .hidden
-            .iter()
-            .map(|(m, _)| m)
-            .filter(|m| m.start >= inner.start && m.end <= inner.end && !m.is_empty())
-            .collect();
-        markers.sort_unstable_by_key(|m| m.start);
+        let first = out.hidden.partition_point(|(m, _)| m.start < inner.start);
         let mut text = String::with_capacity(inner.len());
         let mut at = inner.start;
-        for m in markers {
-            if m.start >= at {
+        for (m, _) in &out.hidden[first..] {
+            #[cfg(test)]
+            tests::READ.set(tests::READ.get() + 1);
+            if m.start >= inner.end {
+                break;
+            }
+            if m.start >= at && m.end <= inner.end && !m.is_empty() {
                 text.push_str(&source[at..m.start]);
                 at = m.end;
             }
@@ -373,18 +372,12 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
                     if !space_before(source, at, i == 0) {
                         continue;
                     }
-                    let body = at + c.len_utf8();
-                    let Some((end, default)) = token(source, body, range.end, chars) else {
-                        continue;
-                    };
-                    let r = at..end;
-                    if !space_after(source, end)
-                        || overlaps(&r)
-                        || !atoms.faces.contains_key(&source[r.clone()])
-                    {
-                        continue;
+                    if let Some((len, label)) = token(&text[i..], c.len_utf8(), chars, atoms) {
+                        let r = at..at + len;
+                        if !overlaps(&r) {
+                            candidates.push((2, r, kind, String::new(), label.into_owned()));
+                        }
                     }
-                    candidates.push((2, r, kind, String::new(), default.into_owned()));
                 }
             }
         }
@@ -415,47 +408,83 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
     found
 }
 
-/// A token's end and default label from just after its prefix character:
-/// `"` … `"` with `\"` and `\\` escapes and no line break, or one or more
-/// code points that are not whitespace, a prefix character or `"`.
+/// The closing marks after which a space, the end of the line or another mark must come.
+const CLOSING: &str = ".,;:!?)]}\"'’”»›…،؛؟۔।॥";
+
+/// The closing marks of Chinese and Japanese, which the next word follows without a space.
+const FULL_WIDTH: &str = "、。〉》」』】〕〗〙〛〞〟！），．：；？］｝｠｡｣､";
+
+fn is_one_of(marks: &str, c: char) -> bool {
+    marks.chars().any(|mark| mark == c)
+}
+
+/// Whether a token can end before `rest`, the text after it (LLP 1045.000,
+/// "Prefix tokens").
+fn ends(rest: &str) -> bool {
+    let next = rest.chars().find(|&c| !is_one_of(CLOSING, c));
+    next.is_none_or(|c| c.is_whitespace() || is_one_of(FULL_WIDTH, c))
+}
+
+/// The length and the default label of the token with a face that `line` starts
+/// with, whose prefix character has `prefix` bytes. After it comes a quoted
+/// string, or one or more code points that are not whitespace, a prefix
+/// character or `"`. A bare token is the longest face.
 fn token<'a>(
-    source: &'a str,
-    body: usize,
-    line_end: usize,
+    line: &'a str,
+    prefix: usize,
     chars: &[char],
+    atoms: &Atoms,
 ) -> Option<(usize, Cow<'a, str>)> {
-    let rest = &source[body..line_end];
+    let faced = |end: usize| atoms.faces.contains_key(&line[..end]);
+    let rest = &line[prefix..];
     if let Some(quoted) = rest.strip_prefix('"') {
-        let mut it = quoted.char_indices();
-        let mut label = String::new();
-        let mut start = 0;
-        while let Some((i, c)) = it.next() {
-            match c {
-                '"' => {
-                    let end = body + i + 2;
-                    if start == 0 {
-                        return Some((end, Cow::Borrowed(&quoted[..i])));
-                    }
-                    label.push_str(&quoted[start..i]);
-                    return Some((end, Cow::Owned(label)));
-                }
-                '\n' | '\r' => return None,
-                '\\' => {
-                    if let (at, '"' | '\\') = it.next()? {
-                        label.push_str(&quoted[start..i]);
-                        start = at;
-                    }
-                }
-                _ => {}
-            }
-        }
-        return None;
+        let (len, label) = unquote(quoted)?;
+        let end = prefix + 1 + len;
+        return (ends(&line[end..]) && faced(end)).then_some((end, label));
     }
     let len = rest
-        .char_indices()
-        .find(|&(_, c)| c.is_whitespace() || c == '"' || chars.contains(&c))
-        .map_or(rest.len(), |(i, _)| i);
-    (len > 0).then(|| (body + len, Cow::Borrowed(&rest[..len])))
+        .find(|c: char| c.is_whitespace() || c == '"' || chars.contains(&c))
+        .unwrap_or(rest.len());
+    let run = &rest[..len];
+    // Whether the token can end after the characters not yet visited.
+    let mut ended = ends(&rest[len..]);
+    let mut end = len;
+    for (i, c) in run.char_indices().rev() {
+        if ended && faced(prefix + end) {
+            return Some((prefix + end, Cow::Borrowed(&run[..end])));
+        }
+        ended = is_one_of(FULL_WIDTH, c) || ended && is_one_of(CLOSING, c);
+        end = i;
+    }
+    None
+}
+
+/// The length and the text of a quoted string, from after its first `"` to after
+/// its last, with `\"` and `\\` escapes and no line break.
+fn unquote(quoted: &str) -> Option<(usize, Cow<'_, str>)> {
+    let mut it = quoted.char_indices();
+    let mut label = String::new();
+    let mut start = 0;
+    while let Some((i, c)) = it.next() {
+        match c {
+            '"' => {
+                if start == 0 {
+                    return Some((i + 1, Cow::Borrowed(&quoted[..i])));
+                }
+                label.push_str(&quoted[start..i]);
+                return Some((i + 1, Cow::Owned(label)));
+            }
+            '\n' | '\r' => return None,
+            '\\' => {
+                if let (at, '"' | '\\') = it.next()? {
+                    label.push_str(&quoted[start..i]);
+                    start = at;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 struct Reader<'a> {
@@ -683,6 +712,96 @@ impl<'a> Reader<'a> {
     }
 }
 
+impl Atoms {
+    /// An atom with its face's label, or its default one.
+    pub(crate) fn named(&self, source: &str, offsets: &crate::offsets::Offsets, a: Found) -> Atom {
+        let text = &source[a.range.clone()];
+        let label = self.face(text).map(|face| face.label.as_str());
+        Atom {
+            range: offsets.range16(&a.range),
+            kind: a.kind,
+            source: text.to_owned(),
+            href: a.href,
+            label: match label.filter(|label| !label.is_empty()) {
+                Some(label) => label.to_owned(),
+                None => a.default,
+            },
+        }
+    }
+
+    /// The atoms of a plain field, whose other characters are all literal.
+    pub fn in_plain_text(&self, source: &str) -> Vec<Atom> {
+        let all = 0..source.len();
+        let offsets = crate::offsets::Offsets::new(source);
+        recognize(source, std::slice::from_ref(&all), &Out::default(), self)
+            .into_iter()
+            .map(|a| self.named(source, &offsets, a))
+            .collect()
+    }
+
+    /// What a plain field draws the token of a face with, and nothing if no kind claims it.
+    pub fn token(&self, source: &str) -> crate::AtomPiece {
+        let found = self.in_plain_text(source);
+        match found.first() {
+            Some(atom) if atom.source == source => self.piece(atom.kind, source, ""),
+            _ => crate::AtomPiece::default(),
+        }
+    }
+
+    /// What an atom's box carries besides its label.
+    pub(crate) fn piece(&self, kind: usize, source: &str, href: &str) -> crate::AtomPiece {
+        let kind = &self.kinds[kind];
+        let face = self.face(source).cloned().unwrap_or_default();
+        crate::AtomPiece {
+            kind: kind.name.clone(),
+            role: kind.role,
+            icon: face.icon,
+            title: face.title,
+            href: href.to_owned(),
+            source: source.to_owned(),
+            color: face.color,
+            background_color: face.background_color,
+            direction: face.direction,
+            aria_label: face.aria_label,
+        }
+    }
+
+    /// Source ranges, kind indices and default labels for a plain field.
+    /// The caller looks up each display label by the complete source span.
+    #[inline]
+    pub fn plain_tokens(
+        &self,
+        source: &str,
+    ) -> impl Iterator<Item = (crate::Range, usize, String)> {
+        let all = 0..source.len();
+        let offsets = crate::offsets::Offsets::new(source);
+        recognize(source, std::slice::from_ref(&all), &Out::default(), self)
+            .into_iter()
+            .map(move |a| (offsets.range16(&a.range), a.kind, a.default))
+    }
+}
+
 #[cfg(test)]
 #[path = "atoms_tests.rs"]
 mod tests;
+
+#[test]
+fn plain_tokens_keep_utf16_offsets_inside_literal_markdown() {
+    let atoms = Atoms::parse(
+        r#"[{"name":"mention","prefix":"@","role":"none"}]"#,
+        r#"[{"source":"@雪","label":"Snow"}]"#,
+    );
+    let source = "🐈 ` @雪 ` @unknown @雪";
+    assert_eq!(atoms.kinds[0].role, AtomRole::None);
+    let tokens: Vec<_> = atoms.plain_tokens(source).collect();
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(
+        tokens[0],
+        (crate::Range { start: 5, end: 7 }, 0, "雪".into())
+    );
+    let last = crate::Range::new(19, 21);
+    assert_eq!(tokens[1], (last, 0, "雪".into()));
+    let styled = crate::style_with(source, None, &atoms);
+    assert_eq!(styled.atoms.len(), 1);
+    assert_eq!(styled.atoms[0].range, last);
+}

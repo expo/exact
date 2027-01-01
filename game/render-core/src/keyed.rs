@@ -45,7 +45,9 @@ impl Renderer {
         #[cfg(not(exact_baked_shaders))]
         {
             let slot = self.slots.iter().find(|slot| slot.shader.text == source)?;
-            let prelude = source.strip_suffix(&slot.registered.shader)?;
+            // Half precision changes the text and keeps every line in its place.
+            let portable = slot.registered.portable();
+            let prelude = portable.text.strip_suffix(&slot.registered.shader)?;
             Some((slot.shader.name, prelude.matches('\n').count()))
         }
         #[cfg(exact_baked_shaders)]
@@ -58,9 +60,10 @@ impl Renderer {
     /// Has every producer added from here on record what selects its shader's
     /// text (`Registrar::shader_part`), for a sink that asks: a game's build
     /// baking its bundle, or a host whose device compiles no source. A renderer
-    /// that never asks records nothing. Refused once a producer was added.
+    /// that never asks records nothing. The first request is refused once a
+    /// producer was added.
     pub fn record_selections(&mut self) -> Result<(), String> {
-        if !self.slots.is_empty() {
+        if !self.record && !self.slots.is_empty() {
             return Err(
                 "selections are recorded from before the first producer; fix: \
                         ask for them on a renderer with no producer"
@@ -86,7 +89,12 @@ impl Renderer {
         let mut found = Vec::with_capacity(self.slots.len());
         let mut refused = Vec::new();
         for slot in &self.slots {
-            match key_of(&keys, &slot.registered, &slot.shader.text) {
+            match key_of(
+                &keys,
+                &slot.registered,
+                &slot.shader.text,
+                self.capabilities,
+            ) {
                 Ok(key) => found.push(key),
                 Err(e) => refused.push(e),
             }
@@ -130,6 +138,18 @@ impl Renderer {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", exact_baked_shaders)))]
+impl crate::producer::Registered {
+    /// The whole shader at full precision.
+    pub(crate) fn portable(&self) -> crate::Shader {
+        let mut shader = crate::Shader::assemble(self.name, &self.shader);
+        if let Some(time) = self.time {
+            (time.shader)(&mut shader.text);
+        }
+        shader
+    }
+}
+
 /// The refusal of keys for a registration made with no selection recorded.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn unrecorded(name: &str) -> String {
@@ -166,6 +186,7 @@ pub(crate) fn key_of(
     keys: &crate::ShaderKeys,
     registered: &crate::producer::Registered,
     text: &str,
+    caps: exact_gpu_device::Capabilities,
 ) -> Result<exact_gpu_device::ShaderKey, String> {
     if !registered.record {
         return Err(crate::keyed::unrecorded(registered.name));
@@ -182,7 +203,22 @@ pub(crate) fn key_of(
         false => format!("{e} (its parts name {})", registered.named.join(", ")),
     };
     match selection(registered) {
-        Some(selection) => keys.key(&selection, text).map_err(named),
+        Some(selection) => {
+            if caps.contains(exact_gpu_device::Capabilities::SHADER_F16) {
+                let half = selection.half();
+                if keys.0.contains_key(&half) {
+                    return keys.key(&half, text).map_err(named);
+                }
+                // The bake keeps only the portable form of a shader that declares
+                // the alias and never uses it.
+                #[cfg(not(exact_baked_shaders))]
+                if keys.0.contains_key(&selection) {
+                    let portable = registered.portable().text;
+                    return keys.key(&selection, &portable).map_err(named);
+                }
+            }
+            keys.key(&selection, text).map_err(named)
+        }
         None => Err(crate::keys::undeclared(registered.name)),
     }
 }

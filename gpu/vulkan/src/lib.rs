@@ -24,13 +24,19 @@ mod convert;
 mod encode;
 mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
+#[cfg(target_os = "windows")]
+pub use ffi::OwnedWindow;
 #[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
 pub use ffi::VulkanBinding;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub use ffi::layer_memory::LayerMemory;
 #[cfg(target_os = "android")]
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
 #[cfg(feature = "runtime-creation")]
 pub use ffi::provider::VulkanProvider;
-pub use ffi::{VulkanAdapter, clock::monotonic_ns};
+mod mesh;
+pub use ffi::{NoAdapter, VulkanAdapter, clock::monotonic_ns};
+pub use mesh::{MeshArray, MeshProgram, MeshStage, MeshStorage, MeshWindow};
 mod generation;
 mod hazards;
 mod host;
@@ -47,9 +53,19 @@ mod presentation_mode;
 pub use present::SurfacePlatform;
 use presentation_mode::Mode;
 mod profile;
+mod ranges;
+mod rate;
+mod visibility;
+pub use visibility::{AtomicCapabilities, VisibilityReduction};
+mod storage;
+pub use storage::StorageLimits;
+mod atlas;
 mod render;
 mod resources;
 mod slots;
+mod sparse;
+mod sparse_buffer;
+pub use sparse_buffer::BufferPageUpdate;
 mod thread_join;
 mod timestamps;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
@@ -144,6 +160,7 @@ pub type PacedVulkanDevice = GraphicsQueue<presentation_mode::Paced>;
 pub struct GraphicsQueue<M: Mode> {
     cx: Rc<ffi::Context>,
     command_pools: M::PoolCache,
+    replay_state: ReplayState,
     table: ResourceTable,
     mode: M,
     surfaces: BTreeMap<u32, present::Surface>,
@@ -171,6 +188,9 @@ pub struct GraphicsQueue<M: Mode> {
     cache: PipelineCacheReport,
     /// The kept compile threads and what warms a thread.
     launch: resources::Launch<M::Warmth>,
+    /// The memory of each texture that a later frame creates in memory of its own.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    layer_memory: BTreeMap<u32, LayerMemory>,
 }
 
 impl VulkanDevice {
@@ -184,6 +204,11 @@ impl VulkanDevice {
         let mut device = Self::new(requested)?;
         device.belt = Belt::readback();
         Ok(device)
+    }
+
+    /// Prefer coherent host-cached staging from now on, as [`Self::for_readback`] does.
+    pub fn prefer_readback(&mut self) {
+        self.belt.readback = true;
     }
 
     /// Reserve one owned byte vector for the next texture completion with this ID.
@@ -251,6 +276,7 @@ impl<M: Mode> GraphicsQueue<M> {
             command_pools: Default::default(),
             cx,
             formats,
+            replay_state: ReplayState::default(),
             table: ResourceTable::new(1, requested).with_adapter(adapter),
             mode,
             surfaces: BTreeMap::new(),
@@ -277,6 +303,8 @@ impl<M: Mode> GraphicsQueue<M> {
             counters: Counters::default(),
             cache: Default::default(),
             launch,
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            layer_memory: BTreeMap::new(),
         })
     }
 
@@ -339,13 +367,60 @@ impl<M: Mode> GraphicsQueue<M> {
     /// Registers the call's records together, or none of them. A record is checked for
     /// corruption, shape and device limits before any driver call, and a key already
     /// registered, or named twice, with another record is refused.
-    fn register(&mut self, artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+    fn register(&mut self, mut artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+        if !self.capabilities().contains(Capabilities::SHADER_F16) {
+            preflight::omit_half_variants(&mut artifacts)?;
+        }
+        self.install(artifacts, None)
+    }
+
+    fn specialize(
+        &mut self,
+        mut artifact: BakedVulkanShader,
+        constants: &exact_gpu_manifest::PipelineConstants,
+    ) -> Result<(), String> {
+        artifact.verify()?;
+        artifact.reflection.key = constants.key(artifact.reflection.key);
+        artifact.manifest_sha256 = artifact.digest();
+        self.install(vec![artifact], resources::Specialization::new(constants))
+    }
+
+    fn install(
+        &mut self,
+        artifacts: Vec<BakedVulkanShader>,
+        constants: Option<std::sync::Arc<resources::Specialization>>,
+    ) -> Result<(), String> {
         self.surface_live()?;
         let limits = self.cx.properties.limits;
         let mut checked: BTreeMap<_, BakedVulkanShader> = BTreeMap::new();
         for artifact in artifacts {
             artifact.verify()?;
-            preflight::check_shader_capabilities(&artifact, self.capabilities())?;
+            if !self.cx.visibility.supports_image_atomic64()
+                && artifact
+                    .modules
+                    .iter()
+                    .any(|words| exact_gpu_manifest::vulkan::spirv_uses_image_atomic64(words))
+            {
+                return Err("Vulkan compute shader requires R64Uint image atomics. Select a buffer reduction.".into());
+            }
+            if !self.cx.visibility.supports_buffer_atomic64()
+                && artifact
+                    .modules
+                    .iter()
+                    .any(|words| exact_gpu_manifest::vulkan::spirv_uses_int64(words))
+            {
+                return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
+            }
+            preflight::check_shader_capabilities(
+                &artifact,
+                self.capabilities(),
+                self.cx.profile.half_buffers,
+            )?;
+            preflight::check_shader_images(
+                &artifact,
+                self.cx.extended_storage,
+                self.cx.sampled_indexing,
+            )?;
             let key = artifact.reflection.key;
             let previous = checked
                 .get(&key)
@@ -374,14 +449,14 @@ impl<M: Mode> GraphicsQueue<M> {
             if self.shaders.contains_key(&key) {
                 continue;
             }
-            let local_sizes = artifact
+            let compute_checks = artifact
                 .reflection
                 .entries
                 .iter()
                 .zip(&artifact.modules)
                 .map(|(entry, words)| {
                     if entry.stage == Stages::Compute {
-                        exact_gpu_manifest::vulkan::spirv_compute_local_size(words).map(Some)
+                        preflight::ComputeChecks::new(entry, words).map(Some)
                     } else {
                         Ok(None)
                     }
@@ -408,9 +483,22 @@ impl<M: Mode> GraphicsQueue<M> {
             staged.insert(
                 key,
                 Rc::new(Shader {
+                    constants: constants.clone(),
+                    mesh_modules: if let Some(program) =
+                        self.cx.mesh_selection().and_then(|s| s.draw(key))
+                        && artifact
+                            .reflection
+                            .entries
+                            .iter()
+                            .any(|e| e.stage == Stages::Vertex && e.name == program.vertex)
+                    {
+                        Some((program.vertex, self.cx.mesh_modules()?))
+                    } else {
+                        None
+                    },
                     artifact,
                     modules,
-                    local_sizes,
+                    compute_checks,
                 }),
             );
         }
@@ -423,8 +511,108 @@ impl<M: Mode> GraphicsQueue<M> {
         };
         let entries = staged.values().map(vertex);
         self.launch.registered(&self.cx, entries, self.cache.loaded);
+        if !staged.is_empty() {
+            self.replay_state.invalidate();
+        }
         self.shaders.extend(staged);
         Ok(())
+    }
+
+    /// Memory for a picture of this size that the window system shows, `alone` or in what an app's
+    /// canvas draws.
+    #[cfg(target_os = "android")]
+    pub fn layer_memory(
+        &self,
+        pixels: [u32; 2],
+        alone: bool,
+    ) -> std::result::Result<LayerMemory, String> {
+        self.cx.layer_memory(pixels, alone)
+    }
+
+    /// Memory for a picture of this size that the window system shows. `read` are the DRM modifiers
+    /// of `LayerMemory::FOURCC` that it reads, as `gdk_display_get_dmabuf_formats` or
+    /// `zwp_linux_dmabuf_v1` gives them.
+    #[cfg(target_os = "linux")]
+    pub fn layer_memory(
+        &self,
+        pixels: [u32; 2],
+        read: &[u64],
+    ) -> std::result::Result<LayerMemory, String> {
+        let made = self.cx.layer_memory(pixels, read);
+        made.map_err(crate::native_result::Error::reason)
+    }
+
+    /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
+    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment that shaders may
+    /// read. Each frame that draws into it clears it first, once nothing of the window system reads it.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
+        self.layer_memory.insert(texture.index, memory.clone());
+    }
+
+    /// Whether queue submissions, retirements or replies remain for Device::poll.
+    /// A lost queue retains its objects until recovery, not until another poll.
+    pub fn has_pending_work(&self) -> bool {
+        !self.replies.is_empty()
+            || (self.loss.is_none()
+                && (!self.flight.is_empty() || !self.retired.is_empty() || !self.faults.is_empty()))
+    }
+
+    /// Waits until the GPU has done every frame that was submitted, or the device is lost.
+    pub fn finish(&mut self) {
+        while self.loss.is_none() && !self.flight.is_empty() {
+            match self.wait_oldest() {
+                Ok(()) => self.settle(),
+                Err(reason) => self.mark_lost(reason),
+            }
+        }
+    }
+
+    /// Whether a native texture heap can use nonuniform indexing.
+    pub fn supports_texture_heap(&self) -> bool {
+        self.cx.sampled_indexing
+    }
+
+    /// Whether compute shaders may write R8Unorm and Rg16Float images.
+    /// Image creation still checks the actual format and usage combination.
+    pub fn supports_extended_storage_formats(&self) -> bool {
+        self.cx.extended_storage
+    }
+
+    /// Plan storage bindings before recording a frame. Recheck after recovery.
+    pub fn storage_limits(&self) -> crate::StorageLimits {
+        crate::StorageLimits::new(&self.cx.properties.limits, self.cx.max_buffer_size)
+    }
+
+    /// Select compatible compute kernels before shader registration.
+    pub fn atomic_capabilities(&self) -> crate::AtomicCapabilities {
+        self.cx.visibility.into()
+    }
+
+    /// Whether compute can use atomic operations on R32Uint storage textures.
+    pub fn supports_image_atomic32(&self) -> bool {
+        self.formats.supports_image_atomic32()
+    }
+
+    /// Query sparse geometry for the format and usages used at creation.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> Result<Size, AtlasFallback> {
+        self.cx.atlas_tile_size(format, usage)
+    }
+
+    /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
+    /// The extent, page budget, opaque mip tail or metadata can still require
+    /// dense storage. The result of create_depth_atlas is authoritative.
+    pub fn depth_atlas_tile_size(&self) -> Option<exact_gpu_device::Size> {
+        self.cx.sparse_depth
+    }
+
+    /// Recheck after device recovery before choosing the visibility shader.
+    pub fn visibility_reduction(&self) -> VisibilityReduction {
+        self.cx.visibility
     }
 
     pub fn profile(&self) -> Profile {
@@ -439,6 +627,11 @@ impl<M: Mode> GraphicsQueue<M> {
 
     pub fn adapter_identity(&self) -> AdapterIdentity {
         identity(&self.cx)
+    }
+
+    /// What the driver says of itself and of the GPU.
+    pub fn properties(&self) -> &ash::vk::PhysicalDeviceProperties {
+        &self.cx.properties
     }
 
     pub fn take_validation_messages(&self) -> Vec<String> {
@@ -463,6 +656,9 @@ impl<M: Mode> GraphicsQueue<M> {
             .cx
             .reopen::<M>(self.timeline, self.capabilities())
             .map_err(failed)?;
+        if self.cx.extended_storage && !cx.extended_storage {
+            return Err("recovered Vulkan device lacks R8Unorm and Rg16Float storage writes; fix: retry recover_device or open a new device".into());
+        }
         let mut next = Self::from_context(cx, self.capabilities(), self.validation, self.timeline)
             .map_err(failed)?;
         next.belt.readback = self.belt.readback;
@@ -471,15 +667,67 @@ impl<M: Mode> GraphicsQueue<M> {
             b.next = Some(next.cx.trace.clone());
             next.cx.trace.borrow_mut().boundary = Some(b.successor());
         }
-        next.register(self.shaders.values().map(|s| s.artifact.clone()).collect())
-            .map_err(|e| {
-                format!(
-                    "Vulkan recovery failed to restore shaders ({e}); fix: retry recover_device"
-                )
-            })?;
+        for shader in self.shaders.values() {
+            next.install(vec![shader.artifact.clone()], shader.constants.clone())
+                .map_err(|e| {
+                    format!(
+                        "Vulkan recovery failed to restore shaders ({e}); fix: retry recover_device"
+                    )
+                })?;
+        }
         Ok(next)
     }
 
+    /// Validate once. Recording, hazard tracking and completion remain per submission.
+    /// Pass `&frame` to retain the recording after the template is dropped.
+    /// Each call rechecks its handles against the current device generation.
+    pub fn prepare<'a>(
+        &'a mut self,
+        frame: impl Into<std::borrow::Cow<'a, Frame>>,
+    ) -> Result<CommandTemplate<'a, Self>, Refusal> {
+        let frame = frame.into();
+        self.heed();
+        self.check(&frame)?;
+        CommandTemplate::checked(self, frame, |device, id, frame| {
+            device.submit_prepared(id, frame, device.table.unchanged());
+        })
+    }
+
+    /// Retain validation while leaving the queue free for other submissions.
+    /// Replay on this queue and poll it for commits or refusals.
+    pub fn prepare_detached<'a>(
+        &mut self,
+        frame: impl Into<std::borrow::Cow<'a, Frame>>,
+    ) -> Result<PreparedCommands<'a, Self>, Refusal> {
+        let frame = frame.into();
+        self.heed();
+        self.check(&frame)?;
+        let mut stamp = self.replay_state.stamp(self.generation());
+        PreparedCommands::checked(frame, move |device: &mut Self, id, frame| {
+            device.heed();
+            // Atlas changes invalidate the stamp before another replay can write.
+            let mut changes = device.table.unchanged();
+            match stamp.check(&device.replay_state, device.generation(), || {
+                changes = device.check(frame)?;
+                Ok(())
+            }) {
+                Ok(()) => device.submit_prepared(id, frame, changes),
+                Err(refusal) => device.reply(id, ReplyBody::Refused(refusal)),
+            }
+        })
+    }
+
+    fn submit_prepared(&mut self, id: SubmissionId, frame: &Frame, changes: ResourceChanges) {
+        if let Err(refusal) = self.run(
+            id,
+            frame,
+            Some(changes),
+            #[cfg(feature = "borrowed-presentation")]
+            None,
+        ) {
+            self.reply(id, ReplyBody::Refused(refusal));
+        }
+    }
     fn check(&self, frame: &Frame) -> Result<ResourceChanges, Refusal> {
         self.surface_live().map_err(|reason| Refusal {
             command_index: 0,
@@ -583,6 +831,24 @@ impl<M: Mode> GraphicsQueue<M> {
         })
     }
 
+    // Sparse binds cannot be rolled back if the queue has no free slot.
+    fn reserve_submission(&mut self) -> Result<u64, String> {
+        if self.loss.is_none() && self.flight.len() == 3 {
+            match self.wait_oldest() {
+                Ok(()) => self.settle(),
+                Err(reason) => self.mark_lost(reason),
+            }
+            lap!(self.cx, Wait);
+        }
+        self.surface_live()?;
+        if self.flight.len() == 3 {
+            return Err("Vulkan queue unavailable; fix: advance or recover completion".into());
+        }
+        self.serial
+            .checked_add(1)
+            .ok_or_else(|| "Vulkan serial exhausted".into())
+    }
+
     /// Records and submits one frame's work. `Err((refusal, true))` means the work may have
     /// reached the queue, so what it uses must outlive it.
     fn submit_work(
@@ -603,7 +869,12 @@ impl<M: Mode> GraphicsQueue<M> {
                 false,
             )
         };
-        self.settle();
+        if !matches!(
+            work,
+            encode::Work::Atlas { .. } | encode::Work::BufferPages { .. }
+        ) {
+            self.settle();
+        }
         lap!(self.cx, Completion);
         let shown = self.mode.shown();
         if work == encode::Work::Surfaces {
@@ -614,23 +885,11 @@ impl<M: Mode> GraphicsQueue<M> {
                 self.acquire_surfaces(frame).map_err(|r| (r, false))
             };
         }
-        if self.loss.is_none() && self.flight.len() == 3 {
-            match self.wait_oldest() {
-                Ok(()) => self.settle(),
-                Err(reason) => self.mark_lost(reason),
-            }
-            lap!(self.cx, Wait);
-        }
-        self.surface_live().map_err(unavailable)?;
-        if self.flight.len() == 3 {
-            return Err(unavailable(
-                "Vulkan queue unavailable; fix: advance or recover completion".into(),
-            ));
-        }
-        let serial = self
-            .serial
-            .checked_add(1)
-            .ok_or_else(|| unavailable("Vulkan serial exhausted".into()))?;
+        let (serial, sparse_wait) = match work {
+            encode::Work::Atlas { serial, wait, .. }
+            | encode::Work::BufferPages { serial, wait, .. } => (serial, wait),
+            _ => (self.reserve_submission().map_err(unavailable)?, None),
+        };
         let mut batch = if self.surfaces.is_empty() && shown {
             present::Presentation::default()
         } else {
@@ -685,6 +944,7 @@ impl<M: Mode> GraphicsQueue<M> {
         };
         let recorded = recording.run(
             &encoder.commands,
+            &work,
             frame,
             &resources,
             &mut self.belt,
@@ -716,7 +976,10 @@ impl<M: Mode> GraphicsQueue<M> {
             self.belt.abort(transfers);
             return Err((self.stopped(index, e), false));
         }
-        match self.cx.submit(&encoder.commands, serial, &batch) {
+        match self
+            .cx
+            .submit(&encoder.commands, serial, &batch, sparse_wait)
+        {
             Ok(()) => {}
             Err(ffi::SubmitError::Queue(vk::Result::ERROR_DEVICE_LOST)) => {
                 // The submission counts as made: it is refused, and kept until lost-device
@@ -778,10 +1041,19 @@ impl<M: Mode> GraphicsQueue<M> {
         &mut self,
         id: SubmissionId,
         frame: &Frame,
+        prepared: Option<ResourceChanges>,
         #[cfg(feature = "borrowed-presentation")] target: Option<ffi::borrowed::Target>,
     ) -> Result<(), Refusal> {
         self.heed();
-        let changes = self.check(frame)?;
+        let changes = if let Some(changes) = prepared {
+            self.surface_live().map_err(|reason| Refusal {
+                command_index: 0,
+                reason,
+            })?;
+            changes
+        } else {
+            self.check(frame)?
+        };
         lap!(self.cx, Check);
         #[cfg(debug_assertions)]
         {
@@ -862,6 +1134,7 @@ impl<M: Mode> GraphicsQueue<M> {
         for c in &frame.commands {
             match c {
                 Command::Destroy(kind, h) => {
+                    self.replay_state.invalidate();
                     let object = self
                         .objects
                         .remove(&(*kind as u32, h.index))
@@ -934,6 +1207,7 @@ impl<M: Mode> Device for GraphicsQueue<M> {
         if let Err(refusal) = self.run(
             submission,
             frame,
+            None,
             #[cfg(feature = "borrowed-presentation")]
             None,
         ) {
@@ -978,6 +1252,9 @@ mod tests;
 #[path = "../tests/support/trace.rs"]
 mod trace;
 
+#[cfg(all(test, feature = "corpus"))]
+#[path = "../tests/support/bindings.rs"]
+mod bindings;
 #[cfg(all(test, feature = "corpus"))]
 #[path = "../tests/support/corpus.rs"]
 mod corpus;

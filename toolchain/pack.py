@@ -306,7 +306,7 @@ def build_web_bake(managed_rust, target, bootstrap, build, env):
     helper = products / target / BUILD_PROFILE / ("exact-web-bake" + suffix)
     return helper, libraries
 
-def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=None):
+def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=None, ts_tools=None):
     core_target, bootstrap_target = build_targets()
     executable, bootstrap = build_products(ROOT, core_target, bootstrap_target)
     build = ["cargo", "build", "--target-dir", str(ROOT / BUILD_DIRECTORY), "--locked", "--profile", BUILD_PROFILE]
@@ -323,9 +323,15 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
                     "-p", "exact-cli", "--bin", executable.stem], cwd=ROOT, env=host_env(core_target, env), check=True)
     subprocess.run([*build, "--target", bootstrap_target, *bootstrap_flags,
                     "-p", "exact-toolchain", "--bin", bootstrap.stem], cwd=ROOT, env=host_env(bootstrap_target, env), check=True)
-    subprocess.run(["cargo", "rustc", *build[2:], "--target", WASM_TARGET, "-p", "exact-web-motion",
-                    "--lib", "--crate-type", "cdylib"], cwd=ROOT, env=env, check=True)
-    motion_module = ROOT / BUILD_DIRECTORY / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
+    def build_motion(target, *features):
+        subprocess.run(["cargo", "rustc", "--target-dir", str(target), *build[4:], "--target", WASM_TARGET,
+                        "-p", "exact-web-motion", "--lib", "--crate-type", "cdylib", *features],
+                       cwd=ROOT, env=env, check=True)
+        return target / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
+    motion_modules = {"motion.wasm": build_motion(ROOT / BUILD_DIRECTORY)}
+    for features in ("tap-position", "pinch", "retune", "tap-position,retune", "pinch,retune"):
+        suffix = features.replace("tap-position", "tap").replace(",", "-")
+        motion_modules[f"motion-{suffix}.wasm"] = build_motion(ROOT / BUILD_DIRECTORY / features, "--features", features)
     web_bake = build_web_bake(managed_rust, core_target, bootstrap, build, env)
     clean()
     if commit != command("git", "rev-parse", "HEAD"):
@@ -340,27 +346,45 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             core_target,
             executable,
             bootstrap,
-            motion_module,
+            motion_modules,
             web_bake=web_bake,
             external_parts=external_parts,
             version=version,
             managed_rust=managed_rust,
+            ts_tools=ts_tools,
         )
 
 def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
-        "modules/AUTHORING.md", "apps/shop/app.contract",
+        "modules/AUTHORING.md", "modules/packages/calls/README.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/drill.contract",
+        "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/documents/editor.contract",
+        "modules/schema/src/local/install/documents/text.contract",
+        "modules/schema/src/local/install/fit-actions/Provider.swift",
+        "modules/schema/src/local/install/maps/metro.contract",
+        "modules/schema/src/local/install/microphone/clap-along.contract",
+        "modules/schema/src/local/install/microphone/clap-along.ts",
+        "modules/schema/src/local/install/midi/play-along.contract",
+        "modules/schema/src/local/install/reading-editor/readings.contract",
+        "modules/schema/src/local/install/reading-text/sentence.contract",
+        "modules/schema/src/local/install/speech/commands.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
-        "llp/1172.008.002-reusing-the-native-host.rfc.md",
+        "android/hybrid/tests/jvm/SupabaseTest.kt",
+        "llp/1172.008.002-reusing-the-native-host.rfc.md", "apple/embedding/SceneSurface.swift",
+        "apple/tool/tests/typography/MacSceneProbe.swift",
     }
     examples = (
-        "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
+        "apps/live-video/", "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
         "android/hybrid/tests/fixtures/scanner/",
         "android/hybrid/tests/fixtures/camera-scanner/",
         "android/hybrid/tests/fixtures/native-calls-demo/",
+        "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
+        "apple/tool/tests/fixtures/sleep-probe/",
+        "apple/tool/tests/native_views/projector/",
     )
     for name in sorted(tracked):
         if name in guides or name.startswith(examples):
@@ -373,9 +397,40 @@ def stage_mac_sources(core):
     for pattern in (
         "host/macos/swift/*.swift", "apple/include/*.h", "apple/swift/Clock.c",
         "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
-        "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
-        "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
+        "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/transport/RequestProof.swift",
+        "apple/transport/CarrierProtocol.swift", "apple/transport/ReplyProtocol.swift",
+        "apple/worker/CoreTextMeasure.swift",
+        "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
+        "apple/image-pipeline/ExactAppFiles.swift",
+        "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorLoops.swift",
+        "apple/vectors/swift/VectorRecord.swift",
+        "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
+        "modules/packages/webview/swift/BrowserProvider.swift",
+        "modules/packages/age-range/swift/*.swift",
+        "modules/packages/app-icon/swift/*.swift",
+        "modules/packages/barcode-scanner/swift/*.swift",
+        "modules/packages/maps/swift/*.swift",
+        "modules/packages/clipboard/swift/*.swift",
+        "modules/packages/clipboard/swift/include/*",
+        "modules/packages/contacts/swift/Contacts.swift",
+        "modules/packages/device/swift/*.swift",
+        "modules/packages/dictionary/swift/*.swift",
+        "modules/packages/login-item/swift/*.swift",
+        "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/language-model/swift/*.swift",
+        "modules/packages/local-auth/swift/*.swift",
+        "modules/packages/local-network/swift/LocalNetwork.swift",
+        "modules/packages/location/swift/Location.swift",
+        "modules/packages/media/swift/Viewfinder.swift",
+        "modules/packages/media/swift/ExactMedia.swift",
+        "modules/packages/media/swift/RecordingProvider.swift",
+        "modules/packages/media/swift/RecordingLevel.swift",
+        "modules/packages/notifications/swift/*.swift",
+        "modules/packages/passkeys/swift/*.swift",
+        "modules/packages/sign-in/swift/*.swift",
+        "modules/packages/photos/swift/*.swift",
+        "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
             dest = core / source.relative_to(ROOT)
@@ -411,15 +466,30 @@ def stage_mac_hosts(part, directory, executable):
     (part / "macos/index.json").write_text(json.dumps(sorted(index)))
 
 def stage_windows_android(core, builder, executable, kit):
-    """Build the host and its reference plan together, from the core's Hello example."""
-    if kit != "hello":
-        raise SystemExit("toolchain.android-kit: set EXACT_ANDROID_KIT=hello on Windows")
+    if kit not in ("hello", "plain"):
+        raise SystemExit("toolchain.android-kit: set EXACT_ANDROID_KIT=hello or plain on Windows")
+    examples = core / "examples"
+    recipes = core / "android"
+    stage_windows_host(examples / "hello", recipes, builder, executable)
+    if kit == "plain":
+        for name in ("counter", "card", "editor"):
+            app = examples / name
+            app.mkdir()
+            shutil.copyfile(examples / "hello/app.json", app / "app.json")
+            shutil.copyfile(ROOT / f"toolchain/android/{name}.contract", app / "app.contract")
+            if name == "card":
+                (app / "assets").mkdir()
+                shutil.copyfile(ROOT / "apps/apple-images/assets/sample.png", app / "assets/sample.png")
+            stage_windows_host(app, recipes / name, builder / name, executable)
+
+
+def stage_windows_host(app, recipes, builder, executable):
     builder.mkdir()
-    output = builder.parent / "hello-apk"
+    output = app.parents[2] / f"{app.name}-apk"
     env = dict(os.environ, EXACT_ANDROID_EXPORT=str(builder / "unstripped"))
     env.pop("EXACT_TOOLCHAIN_ROOT", None)
     subprocess.run([str(executable), "build", "android", "--out", str(output)],
-                   cwd=core / "examples/hello", env=env, check=True, stdout=sys.stderr)
+                   cwd=app, env=env, check=True, stdout=sys.stderr)
     dex = builder / "dex"
     dex.mkdir()
     with zipfile.ZipFile(output / "app.apk") as apk:
@@ -428,7 +498,7 @@ def stage_windows_android(core, builder, executable, kit):
                 (dex / name).write_bytes(apk.read(name))
         if not (dex / "classes.dex").is_file():
             raise SystemExit("toolchain.android-dex: rebuild the Windows Android host")
-        recipe = core / "android/unsigned.apk"
+        recipe = recipes / "unsigned.apk"
         recipe.parent.mkdir()
         with zipfile.ZipFile(recipe, "x") as archive:
             archive.writestr(zipfile.ZipInfo("assets/app.plan"), apk.read("assets/app.plan"))
@@ -454,8 +524,18 @@ def stage_android(core, directory, commit):
         if not re.fullmatch("[0-9a-f]{64}", recipe) or dest.exists():
             raise SystemExit("toolchain.android-recipe: invalid or duplicate host recipe")
         dest.mkdir(parents=True)
-        shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
-    for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+        # Only the kit of an app with sounds has the second library.
+        for library in kit.glob("libexact_*.so"):
+            shutil.copyfile(library, dest / library.name)
+    for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh", "android/hybrid/host-sources.sh",
+                 "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                 "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh", "android/hybrid/icons.sh",
+                 "android/hybrid/provider-flags.sh",
+                 "android/hybrid/consumer_rules.py",
+                 "android/hybrid/rust-modules.sh", "android/hybrid/abis.sh", "android/hybrid/rust-queries.sh",
+                 "android/hybrid/sounds.sh", "android/hybrid/widgets.sh", "android/hybrid/offline.sh",
+                 "android/hybrid/compile/compile-only.txt",
+                 "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):
         dest = core / name
@@ -467,8 +547,90 @@ def stage_android(core, directory, commit):
             dest = core / source.relative_to(ROOT)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
+    stage_app_library(core)
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, external_parts=None, version=None, managed_rust=None, web_bake=None):
+
+def stage_app_library(root):
+    """Stage the standalone compiled app-code SDK without workspace deps."""
+    replacements = {
+        "version.workspace = true": 'version = "0.1.0"',
+        "edition.workspace = true": 'edition = "2021"',
+        "license.workspace = true": 'license = "MIT"',
+    }
+    for rel in (
+        "app-library/abi",
+        "app-library/c",
+        "app-library/cpp",
+        "app-library/zig",
+        "app-library/laser",
+        "app-library/blood",
+        "app-library/sdk",
+        "app-library/slab",
+        "app-library/kotlin/src",
+    ):
+        for source in sorted((ROOT / rel).rglob("*")):
+            if not source.is_file():
+                continue
+            if source.suffix not in (".rs", ".h", ".hpp", ".zig", ".lsr", ".blood", ".kt", ".toml") and source.parent.name != "wasm_inc":
+                continue
+            if source.name == "Cargo.toml":
+                lines = []
+                skip_dev = False
+                for line in source.read_text(encoding="utf-8").splitlines():
+                    if line.strip() == "[dev-dependencies]":
+                        skip_dev = True
+                        continue
+                    if skip_dev and line.startswith("["):
+                        skip_dev = False
+                    if skip_dev or "exact-plan" in line or line.strip().startswith("plan ="):
+                        continue
+                    lines.append(replacements.get(line.strip(), line))
+                dest = root / source.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            else:
+                dest = root / source.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, dest)
+
+def typescript_libraries(directory):
+    # The first two lead to every library that a check of app.ts loads. Each library names
+    # the ones it needs, so the tools themselves give the expected list.
+    wanted = ["lib.d.ts", "lib.esnext.full.d.ts", *(path.name for path in directory.glob("lib*.d.ts"))]
+    libraries = set()
+    while wanted:
+        name = wanted.pop()
+        if name in libraries:
+            continue
+        libraries.add(name)
+        library = directory / name
+        if not library.is_file() or not library.stat().st_size:
+            raise SystemExit(f"toolchain.ts-tools-missing: install the complete lib/{name} under {directory.parent}")
+        text = library.read_text(encoding="utf-8")
+        named = re.findall(r"""^\s*///\s*<reference\s+lib=["']([\w.]+)["']""", text, re.M)
+        wanted += [f"lib.{part.lower()}.d.ts" for part in named]
+    return libraries
+
+def stage_typescript(stage, source, target):
+    # A developer cache can also contain node_modules and native build drivers.
+    suffix = ".exe" if target == WINDOWS_X64 else ""
+    for name in ("bin/esbuild", "lib/tsc"):
+        command = source / (name + suffix)
+        if not command.is_file():
+            raise SystemExit(f"toolchain.ts-tools-missing: install {name}{suffix} under {source}")
+        destination = stage / (name + suffix)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(command, destination, follow_symlinks=False)
+    for name in typescript_libraries(source / "lib"):
+        shutil.copyfile(source / "lib" / name, stage / "lib" / name, follow_symlinks=False)
+    for name in ("LICENSE", "NOTICE.txt"):
+        notice = source / "licenses" / name
+        if not notice.is_file() or not notice.stat().st_size:
+            raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
+    shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
+
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_modules,
+                external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
     bootstrap.chmod(0o755)
@@ -533,7 +695,8 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
                 raise SystemExit(error.returncode) from None
     motion = stage / "web-motion"
     motion.mkdir()
-    shutil.copyfile(motion_module, motion / "motion.wasm")
+    for name, module in motion_modules.items():
+        shutil.copyfile(module, motion / name)
     def component(root, name, parts):
         pins = stage / "parts.json"
         pins.write_text(json.dumps(parts))
@@ -545,6 +708,9 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
             raise SystemExit("toolchain.not-reproducible: two packs of the same prepared tree differ")
         return first
     inputs = {"javascript": javascript, "browser": browser, "web-motion": motion}
+    if ts_tools is not None:
+        inputs["typescript"] = stage / "typescript"
+        stage_typescript(inputs["typescript"], Path(ts_tools), target)
     if kit := os.environ.get("EXACT_ANDROID_KIT"):
         inputs["android-builder"] = stage / "android-builder"
         if core_target == WINDOWS_X64:
@@ -644,10 +810,11 @@ def retain(origin, keep):
 
 def parse_cli(argv):
     hourly = False
-    usage = "Use pack.py (LOCAL_ORIGIN_DIRECTORY | --hourly) [--external-parts DIR] [--managed-rust DIR] [--version SEMVER]"
+    usage = "Use pack.py (LOCAL_ORIGIN_DIRECTORY | --hourly) [--external-parts DIR] [--managed-rust DIR] [--ts-tools DIR] [--version SEMVER]"
     options = {
         "--external-parts": os.environ.get("EXACT_TOOLCHAIN_EXTERNAL_PARTS") or None,
         "--managed-rust": os.environ.get("EXACT_TOOLCHAIN_MANAGED_RUST") or None,
+        "--ts-tools": os.environ.get("EXACT_TOOLCHAIN_TS_TOOLS") or None,
         "--version": None,
     }
     positional = []
@@ -668,10 +835,10 @@ def parse_cli(argv):
     if len(positional) != (0 if hourly else 1):
         raise SystemExit(usage)
     selected = os.environ.get("EXACT_TOOLCHAIN_PACK_ORIGIN") if hourly else positional[0]
-    return hourly, selected, options["--external-parts"], version, options["--managed-rust"]
+    return hourly, selected, {flag.removeprefix("--").replace("-", "_"): value for flag, value in options.items()}
 
 def main():
-    hourly, selected, external_parts, version, managed_rust = parse_cli(sys.argv[1:])
+    hourly, selected, options = parse_cli(sys.argv[1:])
     if not selected:
         raise SystemExit("toolchain.origin-missing: set EXACT_TOOLCHAIN_PACK_ORIGIN under your home directory")
     origin = Path(selected).resolve()
@@ -686,7 +853,7 @@ def main():
         raise SystemExit("toolchain.retention-invalid: set EXACT_TOOLCHAIN_KEEP to a positive integer")
     origin.mkdir(parents=True, exist_ok=True)
     with locked_origin(origin):
-        packed = pack(origin, hourly, external_parts=external_parts, version=version, managed_rust=managed_rust)
+        packed = pack(origin, hourly, **options)
         retain(origin, keep)
     print(json.dumps(packed, indent=2))
 

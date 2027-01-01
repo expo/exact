@@ -17,7 +17,7 @@ let coldRequests = 0;
 beforeAll(async () => {
   temp = process.env.EXACT_TOKEN_EDIT_SITE ?? mkdtempSync(resolve(tmpdir(), 'exact-token-edits-'));
   if (!process.env.EXACT_TOKEN_EDIT_SITE) {
-    const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'token_edits'], {
+    const child = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all', 'token_edits::'], {
       env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_TOKEN_EDIT_PUBLICATIONS: temp },
       stdout: 'inherit',
       stderr: 'inherit',
@@ -413,7 +413,7 @@ async function coldResource(coldEdit, mutateHost = html => html) {
 test('an edit before open releases the first turn’s request exactly once',async()=>{
   await coldResource(true);
   await coldResource(false);
-  const firstTurn="const opened=hostOpen(hostURL());\n      if(opened.Err)throw Error(opened.Err.fix);";
+  const firstTurn='const opened=hostOpen(hostURL());if(opened.Err)throw Error(opened.Err.fix);';
   await expect(coldResource(true,html=>once(html,firstTurn,'prepared=view();commitView();')))
     .rejects.toThrow('cold edit releases the first turn request');
 });
@@ -636,7 +636,7 @@ test('an edit after a mode turn preserves native gates without touching child li
   await keepsGates();
   for (const cold of [true,false]) {
     await page('mode-edit','release-edited',async evaluate=>{
-      expect(await evaluate("document.querySelector('[data-testid=surface]').style.paddingTop")).toBe('16px');
+      expect(await evaluate("getComputedStyle(document.querySelector('[data-testid=surface]')).paddingTop")).toBe('16px');
       if (!cold) {
         await evaluate("document.querySelector('[data-testid=flip]').click()");
         expect(await evaluate('document.body.dataset.exactMode')).toBe('density=roomy');
@@ -865,7 +865,7 @@ test('a viewport edit preserves keyless nodes and row identity', async () => {
     });
     for (const cold of [true,false]) {
       await page(fixture,'release-edited',async evaluate=>{
-        expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>n.style.opacity)`))
+        expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>getComputedStyle(n).opacity)`))
           .toEqual(Array(size).fill('0.8'));
       },cold);
     }
@@ -941,8 +941,9 @@ async function mismatchedInspection(extra, seed = html => html) {
 
 test('cold inspection refuses reversed same-tag siblings',async()=>{
   await mismatchedInspection(false);
-  await expect(mismatchedInspection(false,html=>once(html,
-    "||node.dataset.testid!==row.attrs['data-testid']","")))
+  await expect(mismatchedInspection(false,html=>once(once(html,
+    "||node.dataset.testid!==row.attrs['data-testid']",""),
+    'if(node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key))','if(false)')))
     .rejects.toThrow('cold inspection refuses unverified server children');
 });
 test('cold inspection refuses an extra server sibling',async()=>{
@@ -986,8 +987,11 @@ async function cachedEdit(seed, check, breakReceipt) {
       const receipt='const decision=await decideEdit(id,accept);';
       source=once(source,receipt,seed==='held'?move+receipt:receipt+move);
     }
-    const back="await call('Page.navigateToHistoryEntry',{entryId:previous.id});";
+    const back="case 'back': {";
     source=once(source,back,back+`
+      const history=await call('Page.getNavigationHistory');
+      const previous=history.entries[history.currentIndex-1];
+      await call('Page.navigateToHistoryEntry',{entryId:previous.id});
       await ready("location.search===''&&sessionStorage.getItem('cached')==='true'&&!!document.body.sessionHost");
       await waitForLoad();
       await settleTraversal(previous.url);
@@ -1253,8 +1257,8 @@ test('hiding a subtree does not visit its style readers', async () => {
       },cold);
     }
   }
-  await expect(hideSubtree(64, html=>once(html,'for(const node of old.values())node.remove();',
-    'for(const node of old.values()){node.querySelectorAll("[data-site]");node.remove();}')))
+  await expect(hideSubtree(64, html=>once(html,'old.set(node.dataset.k,node);else node.remove();',
+    'old.set(node.dataset.k,node);else{node.querySelectorAll("[data-site]");node.remove();}')))
     .rejects.toThrow('hiding visits no removed style descendants');
 }, 30000);
 

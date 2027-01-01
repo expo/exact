@@ -142,11 +142,23 @@ pub fn operations() -> Vec<Operation> {
         scroll_extents: _,
         headings: _,
         typography: _,
+        sparse,
+    } = Sides::default();
+    let SparseSides {
         colour_roles: _,
         row_templates: _,
+        text_languages: _,
+        text_size_limits: _,
+        text_line_inks: _,
+        text_strokes: _,
+        scroll_clips: _,
+        hover_feedback: _,
+        scroll_zooms: _,
+        image_stand_ins: _,
+        meter_ranges: _,
         runtime_vectors: _,
         vector_hit_targets: _,
-    } = Sides::default();
+    } = sparse.take();
     let Item {
         node: _,
         children: _,
@@ -332,6 +344,7 @@ pub fn operations() -> Vec<Operation> {
         route: _,
         modal_group: _,
         column: _,
+        presented_stack: _,
     } = Entry::default();
     for action in [
         "push", "pop", "replace", "same-url", "pending", "realise", "inherit", "outlet", "order",
@@ -367,6 +380,7 @@ pub fn operations() -> Vec<Operation> {
                                 100
                             },
                             order: 1,
+                            presented_stack: u32::from(action == "same-url"),
                             ..Default::default()
                         },
                         if action == "same-url" {

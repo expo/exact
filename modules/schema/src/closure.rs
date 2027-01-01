@@ -188,7 +188,18 @@ pub struct EmbedClosure {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactRequirements {
+    pub artifact_kind: ArtifactKind,
+    pub artifact_id: String,
+    pub grants: BTreeSet<GrantSpec>,
+    pub contributions: BTreeSet<BundleContribution>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedClosure {
+    /// Build requirements in the same order as the native surfaces.
+    #[serde(default)]
+    pub artifact_requirements: Vec<ArtifactRequirements>,
     pub linked_slices: BTreeSet<LinkedSlice>,
     pub grants: BTreeSet<GrantSpec>,
     pub contributions: BTreeSet<BundleContribution>,
@@ -233,12 +244,15 @@ pub fn solve_closure(
     let mut all_contributions = BTreeSet::new();
     let mut activations = Vec::new();
     let mut artifact_surfaces = Vec::new();
+    let mut artifact_requirements = Vec::new();
 
     // Sort artifacts deterministically by `(artifact_kind, artifact_id)` (E14).
     let mut artifacts = plan.artifacts.clone();
     artifacts.sort_by(|a, b| (a.kind, &a.id).cmp(&(b.kind, &b.id)));
 
     for artifact in &artifacts {
+        let mut grants = BTreeSet::new();
+        let mut contributions = BTreeSet::new();
         // Track reached `(package_id, slice)` pairs for this artifact.
         let mut artifact_slices: BTreeSet<(String, String)> = BTreeSet::new();
 
@@ -258,25 +272,19 @@ pub fn solve_closure(
             let slice_name = match sym {
                 SymbolRef::Operation { name, .. } => {
                     schema.operations.iter().find(|o| o.name == *name).map(|o| {
-                        for g in &o.grants {
-                            all_grants.insert(g.clone());
-                        }
+                        grants.extend(o.grants.iter().cloned());
                         o.slice.clone()
                     })
                 }
                 SymbolRef::Stream { name, .. } => {
                     schema.streams.iter().find(|s| s.name == *name).map(|s| {
-                        for g in &s.grants {
-                            all_grants.insert(g.clone());
-                        }
+                        grants.extend(s.grants.iter().cloned());
                         s.slice.clone()
                     })
                 }
                 SymbolRef::View { name, .. } => {
                     schema.views.iter().find(|v| v.name == *name).map(|v| {
-                        for g in &v.grants {
-                            all_grants.insert(g.clone());
-                        }
+                        grants.extend(v.grants.iter().cloned());
                         v.slice.clone()
                     })
                 }
@@ -412,9 +420,9 @@ pub fn solve_closure(
             };
 
             let target_support = provider.targets.iter().find(|t| t.target == plan.target);
-            match target_support {
-                Some(ts) if ts.refusal_for_slice(slice_name).is_none() => {}
-                Some(ts) => {
+            match target_support.map(|ts| schema.slice_refusal(ts, slice_name)) {
+                Some(None) => {}
+                Some(Some(reason)) => {
                     errors.push(ClosureError {
                         code: "module.closure.declared-refusal",
                         subject: format!("{pkg}:{}:{}", provider.name, slice_name),
@@ -422,7 +430,7 @@ pub fn solve_closure(
                             "provider {:?} refuses target {}: {}",
                             provider.name,
                             plan.target.as_str(),
-                            ts.refusal_reason.as_deref().unwrap_or("unsupported")
+                            reason
                         ),
                         fix: "select a supported provider for this target or guard the call".into(),
                     });
@@ -465,10 +473,23 @@ pub fn solve_closure(
                 .iter()
                 .chain(provider.required_config_keys.iter())
             {
-                let present = pkg_cfg
+                let value = pkg_cfg
                     .and_then(|m| m.get(key))
-                    .is_some_and(|v| !v.trim().is_empty());
-                if !present {
+                    .filter(|v| !v.trim().is_empty());
+                if pkg == crate::local::NOTIFICATIONS && key == crate::local::WEB_VAPID {
+                    if plan.target != Target::Web {
+                        continue;
+                    }
+                    if value.is_some_and(|v| !crate::local::vapid_encoding(v)) {
+                        errors.push(ClosureError {
+                            code: "module.closure.invalid-config",
+                            subject: format!("{pkg}:{}:{key}", provider.name),
+                            message: "Invalid Web Push VAPID public key encoding".into(),
+                            fix: format!("Set {key} for {pkg} to {}.", crate::local::VAPID_FORMAT),
+                        });
+                    }
+                }
+                if value.is_none() {
                     errors.push(ClosureError {
                         code: "module.closure.missing-config",
                         subject: format!("{pkg}:{}:{key}", provider.name),
@@ -496,9 +517,7 @@ pub fn solve_closure(
                 target_schema_digest: digest.clone(),
             });
 
-            for g in &slice_decl.grants {
-                all_grants.insert(g.clone());
-            }
+            grants.extend(slice_decl.grants.iter().cloned());
             for c in slice_decl
                 .contributions
                 .iter()
@@ -519,7 +538,7 @@ pub fn solve_closure(
                         });
                     }
                 }
-                all_contributions.insert(c.clone());
+                contributions.insert(c.clone());
             }
 
             // Record EVERY symbol belonging to the linked capability-slice unit (E14).
@@ -573,6 +592,14 @@ pub fn solve_closure(
             }
         }
 
+        all_grants.extend(grants.iter().cloned());
+        all_contributions.extend(contributions.iter().cloned());
+        artifact_requirements.push(ArtifactRequirements {
+            artifact_kind: artifact.kind,
+            artifact_id: artifact.id.clone(),
+            grants,
+            contributions,
+        });
         let surface_bytes = serde_json::to_vec(&surface_entries).unwrap_or_default();
         let surface_digest = sha256_hex(&surface_bytes);
         artifact_surfaces.push(ArtifactSurfaceSet {
@@ -634,6 +661,7 @@ pub fn solve_closure(
     let release_compat_id = sha256_hex(compat_payload.as_bytes());
 
     Ok(ResolvedClosure {
+        artifact_requirements,
         linked_slices: all_linked_slices,
         grants: all_grants,
         contributions: all_contributions,

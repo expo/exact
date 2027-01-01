@@ -8,7 +8,14 @@ pub fn run_facts(provider: api::Provider) -> Result<(), String> {
     if dev && !app.dev {
         return Err("wrong Linux launch mode".into());
     }
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(());
+    };
+    #[cfg(all(feature = "commands", feature = "wall-clock"))]
+    if provider == api::Provider::TimedCommands {
+        return windows::run::<false, _>(app, plan, entry, dev, |_| Ok(()));
+    }
     let catalogue = vector::decode(&app)?;
     resource_window(app, plan, entry, dev, catalogue, ())
 }
@@ -21,7 +28,12 @@ pub(super) fn resource_window(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
 ) -> Result<(), String> {
+    let settings = settings::open(&plan, || data_dir(&app));
+    let before_unload = Rc::new(Cell::new(api::before_unload(&plan)));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
+    #[cfg(feature = "surfaces")]
+    let surfaces = surface::App::new(&app);
+    let window = Options::of(&plan);
     show(
         app,
         plan,
@@ -29,9 +41,13 @@ pub(super) fn resource_window(
         calls,
         installed,
         Options {
+            settings,
+            before_unload,
             entry,
             dev,
-            ..Default::default()
+            #[cfg(feature = "surfaces")]
+            surfaces,
+            ..window
         },
     )
 }
@@ -44,10 +60,13 @@ pub(super) fn show(
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
     options: Options,
 ) -> Result<(), String> {
+    let mut options = options.linked_motion(&plan);
+    options.hint_delays = app.hint_delays;
+    let reorder = options.reorder;
     window(app.name, options, move |font, channels| {
-        worker::work_session::<false, _>(
+        worker::work_session::<LINKED_MOTION, _>(
             plan,
-            false,
+            reorder,
             (calls, ()),
             catalogue,
             app.images,

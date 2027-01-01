@@ -1,10 +1,10 @@
 import {test, expect} from 'bun:test';
 import {chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {delimiter, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {cdpBrowser, chromiumSandboxArgs} from '../../tools/browser/launch.mjs';
-import {fixtureReady, fixtureDeadlineMs} from './support/browser.mjs';
+import {fixtureReady, fixtureDeadlineMs, turnBrowser} from './support/browser.mjs';
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
 const LAUNCH_PATH = resolve(REPO_ROOT, 'tools/browser/launch.mjs');
@@ -14,6 +14,27 @@ test('the browser sandbox follows the environment', () => {
   expect(chromiumSandboxArgs({})).toEqual([]);
   expect(chromiumSandboxArgs({CHROME_NO_SANDBOX:'1'})).toEqual(['--no-sandbox']);
   expect(() => chromiumSandboxArgs({CHROME_NO_SANDBOX:'yes'})).toThrow('CHROME_NO_SANDBOX');
+});
+
+test('each test process asks Cargo for the publisher once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-publisher-'));
+  try {
+    const calls = join(dir, 'calls'), cargo = join(dir, 'cargo'), built = join(dir, 'built');
+    const artifact = {reason:'compiler-artifact', target:{name:'exact'}, profile:{test:false}, executable:built};
+    writeFileSync(built, '');
+    writeFileSync(cargo, `#!/bin/sh\necho >> '${calls}'\necho '${JSON.stringify(artifact)}'\n`);
+    chmodSync(cargo, 0o755);
+    const helper = pathToFileURL(resolve(import.meta.dir, 'support/browser.mjs')).href;
+    const program = `import {webPublisher} from '${helper}'; console.log(webPublisher(), webPublisher(), webPublisher('given'));`;
+    const {EXACT_TEST_TOOLS, ...env} = {...process.env, PATH: dir + delimiter + process.env.PATH};
+    for (const count of [1, 2]) {
+      const run = Bun.spawnSync([process.execPath, '-e', program], {env});
+      expect(run.stdout.toString(), run.stderr.toString()).toBe(`${built} ${built} given\n`);
+      expect(readFileSync(calls, 'utf8')).toHaveLength(count);
+    }
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
 });
 
 test.concurrent('a real fixture signals readiness and a never-ready seed names its deadline', async () => {
@@ -545,3 +566,32 @@ console.log('EXACT_CDP_BAD_LAUNCH_CAUGHT');
     rmSync(scriptDir, {recursive: true, force: true});
   }
 }, 90000);
+
+test('the next turn case receives events after a DevTools pipe closes', async () => {
+  let seen;
+  const receive = event => {
+    if (event.method === 'Runtime.executionContextCreated') seen = event.sessionId;
+  };
+  // Browser.close must only reach this case's browser.
+  const browser = await turnBrowser({args:['--window-size=817,613']}, receive);
+  const lost = browser.cdp;
+  try {
+    await browser.page();
+    const closed = new Promise(resolve => lost.closeListeners.add(resolve));
+    await lost.send('Browser.close').catch(() => {});
+    await closed;
+    const {sessionId} = await browser.page();
+    await browser.cdp.send('Runtime.enable', {}, sessionId);
+    expect(seen).toBe(sessionId);
+    const listeners = browser.cdp.listeners;
+    expect(lost.listeners).not.toContain(receive);
+    await browser.close();
+    const other = () => {};
+    listeners.push(other);
+    await browser.close();
+    expect(listeners).toContain(other);
+    listeners.splice(listeners.indexOf(other), 1);
+  } finally {
+    await browser.close();
+  }
+}, 30000);

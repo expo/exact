@@ -1,5 +1,5 @@
 use super::warnings::warned;
-use std::path::PathBuf;
+use crate::folder::Folder;
 
 fn source(view: &str) -> String {
     let view: String = view.lines().map(|line| format!("    {line}\n")).collect();
@@ -8,16 +8,18 @@ fn source(view: &str) -> String {
 
 #[test]
 fn composite_roles_without_keys_warn_with_a_repair() {
-    for role in ["listbox", "tree", "treegrid", "grid", "toolbar", "menubar"] {
+    for role in ["listbox", "tree", "treegrid", "menubar"] {
         let src = source(&format!("column role=\"{role}\"\n  button \"One\""));
         assert_eq!(warned(&src), [("lower-role-keys".into(), 6)], "{role}");
         let (_, warnings) = contract::compile_warned(&src);
         let message = &warnings[0].message;
         assert!(
             message.contains(&format!("Exact supplies no keys for `role=\"{role}\"`"))
-                && message.contains("each member is its own Tab stop")
+                && message.contains("Give the group one Tab stop")
                 && message.contains("arrows do nothing")
-                && message.contains("`keydown` action on the group or its members"),
+                && message.contains("`tabindex=0` that follows the active member")
+                && message.contains("`aria-activedescendant` on the group")
+                && message.contains("write the keys in a `keydown` action."),
             "{message}"
         );
         assert_eq!(
@@ -39,15 +41,52 @@ fn handled_controlled_and_platform_composites_do_not_warn() {
         "column role=\"listbox\"\n  column\n    button \"One\" keydown=keys",
         "column role=\"listbox\"\n  button \"One\" keycapture=keys",
         "column\n  input aria-controls=\"choices\" aria-label=\"Field\"\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"",
-        "column\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"\n  input aria-controls=\"other choices\" aria-label=\"Field\"",
+        "column\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"\n  text \"Other\" id=\"other\"\n  input aria-controls=\"other choices\" aria-label=\"Field\"",
         "column role=\"tablist\"\n  button \"One\" role=\"tab\"",
         "row role=\"radiogroup\"\n  button \"One\" role=\"radio\"",
         "column role=\"menu\"\n  button \"One\" role=\"menuitem\"",
+        "row role=\"toolbar\"\n  button \"One\"",
+        "column role=\"grid\"\n  row role=\"row\"\n    text \"One\" role=\"gridcell\"",
+        "column role=\"grid\"\n  for n in [1, 2] key=n\n    row role=(count == 0 ? \"row\" : \"none\")\n      text \"One\" role=\"gridcell\"",
+        "column role=\"grid\" keydown=keys\n  button \"One\"",
         "row role=\"toolbar\" toolbarPlacement=\"window\"\n  button \"One\"",
         "column role=(count == 0 ? \"listbox\" : \"group\")\n  button \"One\"",
     ] {
         assert_eq!(warned(&source(view)), [], "{view}");
     }
+}
+
+/// A text field handles its own editing keys. One that moves through the group says so with
+/// `aria-activedescendant`.
+#[test]
+fn the_keys_of_a_text_field_are_not_those_of_the_group() {
+    for field in [
+        "input keydown=keys aria-label=\"Find\"",
+        "input type=\"search\" keycapture=keys aria-label=\"Find\"",
+        "textarea keydown=keys aria-label=\"Note\"",
+    ] {
+        let listbox = |field: &str| {
+            source(&format!(
+                "column role=\"listbox\"\n  button \"One\"\n  {field}"
+            ))
+        };
+        assert_eq!(
+            warned(&listbox(field)),
+            [("lower-role-keys".into(), 6)],
+            "{field}"
+        );
+        let moves = format!("{field} aria-activedescendant=\"one\"");
+        assert_eq!(warned(&listbox(&moves)), [], "{moves}");
+    }
+}
+
+#[test]
+fn a_grid_without_rows_warns() {
+    let src = source("column role=\"grid\"\n  button \"One\" role=\"gridcell\"");
+    assert_eq!(warned(&src), [("lower-role-keys".into(), 6)]);
+    let (_, warnings) = contract::compile_warned(&src);
+    let message = &warnings[0].message;
+    assert!(message.contains(r#"holds no `role="row"`"#), "{message}");
 }
 
 /// The role that applies is the first token ARIA names, in any case, as the
@@ -106,22 +145,12 @@ fn a_group_is_judged_by_what_its_uses_and_slots_draw() {
     assert_eq!(warned(&plain), [("lower-role-keys".into(), 6)], "{plain}");
 }
 
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// The warnings' ids of an app whose `app.contract` uses `Choices` from
 /// `choices.contract`, each file as given.
-fn across(name: &str, app: &str, choices: &str) -> Vec<String> {
-    let dir = std::env::temp_dir().join(format!("exact-role-keys-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = Dir(dir.canonicalize().unwrap());
-    std::fs::write(dir.0.join("choices.contract"), choices).unwrap();
-    let path = dir.0.join("app.contract");
+fn across(app: &str, choices: &str) -> Vec<String> {
+    let dir = Folder::new();
+    std::fs::write(dir.join("choices.contract"), choices).unwrap();
+    let path = dir.join("app.contract");
     std::fs::write(&path, app).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
     if let Err(all) = result {
@@ -139,13 +168,11 @@ fn an_aria_controls_in_another_file_names_the_group() {
         format!("use Choices from \"./choices.contract\"\n\ncomponent App\n  state q = \"\"\n  view\n    column\n      {field}\n      Choices()\n")
     };
     let named = across(
-        "named",
         &app("input value=q aria-label=\"Fruit\" aria-controls=\"choices\""),
         choices,
     );
     assert!(!named.iter().any(|id| id == "lower-role-keys"), "{named:?}");
     let other = across(
-        "other",
         &app("input value=q aria-label=\"Fruit\" aria-controls=\"elsewhere\""),
         choices,
     );
@@ -180,4 +207,92 @@ fn a_group_is_named_by_what_an_aria_controls_can_evaluate_to() {
         "column\n  for r in [\"a\", \"b\"] key=r\n    row\n      input aria-controls=`options-${r}` aria-label=\"Pick\"\n      column id=`options-${r}` role=\"listbox\"\n        button \"One\"",
     );
     assert_eq!(warned(&rows), [], "{rows}");
+}
+
+#[test]
+fn list_and_tree_keys_need_an_action_on_native_hosts() {
+    for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
+        for (element, action) in [
+            ("text \"Bold\"", ""),
+            ("text \"Bold\"", r#" press=keys("Bold")"#),
+            ("row aria-label=\"Bold\"", r#" press=keys("Bold")"#),
+            ("button \"Bold\"", ""),
+        ] {
+            let src = source(&format!(
+                "column role=\"{group}\"\n  {element} role=\"{item}\"{action}"
+            ));
+            for host in ["web", "ios", "macos", "android", "windows", "linux"] {
+                let report = contract::CompileSession::new().check_path_source_for_target(
+                    std::path::Path::new("app.contract"),
+                    &src,
+                    Some(host),
+                );
+                assert!(report.ok, "{:?}", report.diagnostics);
+                let warning = report
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.error.id == "lower-role-keys");
+                let text = element.starts_with("text");
+                let supplied = match host {
+                    "web" => true,
+                    // A text with `press` takes no focus there.
+                    "linux" => !text,
+                    _ => !text || !action.is_empty(),
+                };
+                assert_eq!(
+                    warning.is_none(),
+                    supplied,
+                    "{host} {group} {element} {action}"
+                );
+                if let Some(d) = warning {
+                    assert!(d.error.message.contains(host), "{}", d.error.message);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_web_list_or_tree_without_items_is_told_which_role_they_need() {
+    for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
+        for (member, warns) in [
+            ("text \"Bold\"".to_string(), true),
+            ("text \"Bold\" role=\"custom option\"".into(), true),
+            ("text \"Bold\" keydown=keys".into(), false),
+            (
+                format!("text \"Bold\" role=(count == 0 ? \"{item}\" : \"none\")"),
+                false,
+            ),
+        ] {
+            let report = contract::CompileSession::new().check_path_source_for_target(
+                std::path::Path::new("app.contract"),
+                &source(&format!("column role=\"{group}\"\n  {member}")),
+                Some("web"),
+            );
+            assert!(report.ok, "{:?}", report.diagnostics);
+            let warning = (report.diagnostics.iter()).find(|d| d.error.id == "lower-role-keys");
+            assert_eq!(warning.is_some(), warns, "{group} {member}");
+            if let Some(d) = warning {
+                let remedy = format!("Give each item the role `{item}`");
+                assert!(d.error.message.contains(&remedy), "{}", d.error.message);
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_virtualized_tree_lacks_keys_on_the_web() {
+    for virtualized in [true, false] {
+        let src = source(&format!(
+            "list virtualized={virtualized} role=\"tree\" height=96\n  for i in range(200) key=i\n    text i.toString() role=\"treeitem\""
+        ));
+        let report = contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            &src,
+            Some("web"),
+        );
+        assert!(report.ok, "{:?}", report.diagnostics);
+        let warned = (report.diagnostics.iter()).any(|d| d.error.id == "lower-role-keys");
+        assert_eq!(warned, virtualized);
+    }
 }

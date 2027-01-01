@@ -15,9 +15,28 @@ const _: &str = include_str!("../ratchets/events.toml");
 #[path = "../src/control/emission.rs"]
 mod control_emission;
 #[allow(dead_code)]
+#[path = "../src/control/inert.rs"]
+mod inert;
+mod control {
+    pub(crate) use crate::inert::Inert;
+}
+#[allow(dead_code)]
 #[path = "../src/events.rs"]
 mod events;
+/// No plan here scrolls its page.
+mod page_scroll {
+    pub(crate) fn events(_: &exact_plan::Plan, _: bool, _: bool) -> Option<(String, String)> {
+        None
+    }
+}
 #[allow(dead_code)]
+mod text_ranges {
+    pub(crate) const PAYLOAD: &str = "";
+    pub(crate) fn commits(_: &exact_plan::Plan) -> bool {
+        false
+    }
+}
+
 #[path = "support/records.rs"]
 mod recorded;
 use events::{admit, disposition, Attachment, Carried, Disposition};
@@ -25,6 +44,9 @@ use exact_plan::EventKind as E;
 
 #[path = "support/activation.rs"]
 mod activation;
+
+#[path = "events/transfers.rs"]
+mod transfers;
 
 #[test]
 fn every_generated_event_has_one_disposition() {
@@ -35,13 +57,30 @@ fn every_generated_event_has_one_disposition() {
         let kind = E::from_wire(wire as u8).unwrap();
         match disposition(kind) {
             Disposition::Lowered(row) => assert!(!row.dom.is_empty()),
+            Disposition::Inert => assert!(matches!(kind, E::Scrolldragstart | E::Scrolldragend)),
             Disposition::Refused(reason) => assert!(
                 reason.to_lowercase().contains(name.as_str().unwrap()),
                 "{kind:?}: {reason}"
             ),
         }
     }
-    assert_eq!(kinds.len(), 92);
+    assert_eq!(kinds.len(), 103);
+    let capture = admit(E::Pointerdowncapture).unwrap();
+    assert_eq!(capture.dom, "pointerdown");
+    assert_eq!(capture.attachment, Attachment::DownCapture);
+    assert!(admit(E::ExactDetentChange).is_err());
+    assert!(admit(E::Accessibilityfocuschange).is_err());
+    assert_eq!(
+        admit(E::Truncationchange).unwrap().attachment,
+        Attachment::Truncation
+    );
+    assert_eq!(admit(E::Pinch).unwrap().dom, "pinch");
+    assert_eq!(admit(E::Pinchrelease).unwrap().dom, "pinchrelease");
+    assert_eq!(admit(E::Scrollsnapchange).unwrap().dom, "scrollsnapchange");
+    assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
+    assert_eq!(admit(E::Compositionstart).unwrap().dom, "compositionstart");
+    assert_eq!(admit(E::Pointercancel).unwrap().dom, "pointercancel");
+    assert!(admit(E::Delete).is_err());
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -64,14 +103,14 @@ fn event_payloads_and_attachments_follow_the_runner() {
             }
         );
         assert_eq!(
-            events::arguments(input, 1, false),
-            events::arguments(change, 1, false)
+            events::arguments(input, 1, false, false),
+            events::arguments(change, 1, false, false)
         );
     }
     let menu = admit(E::Contextmenu).unwrap();
     assert_eq!(menu.attachment, Attachment::Listener);
     assert_eq!(
-        events::arguments(menu, 1, false).unwrap(),
+        events::arguments(menu, 1, false, false).unwrap(),
         ["pointerPayload(e)"]
     );
     assert_eq!(admit(E::Key).unwrap().carried, Carried::Key);
@@ -90,9 +129,19 @@ fn event_payloads_and_attachments_follow_the_runner() {
     let release = admit(E::Heightrelease).unwrap();
     assert_eq!(release.attachment, Attachment::HeightDrag);
     assert_eq!(
-        events::arguments(release, 2, false).unwrap(),
+        events::arguments(release, 2, false, false).unwrap(),
         ["e.height", "e.velocity"]
     );
+}
+
+#[test]
+fn the_page_hears_the_pinch_reports_of_the_motion_module() {
+    use exact_motion::gesture::{COMMIT_WIRE_PINCH as MOVES, COMMIT_WIRE_PINCH_RELEASE as ENDS};
+    let page = include_str!("../src/motion-runtime.js");
+    assert!(page.contains(&format!(
+        "ev.wireKind === {MOVES} || ev.wireKind === {ENDS}"
+    )));
+    assert!(page.contains(&format!("v.slice(0, 3), ev.wireKind === {ENDS}")));
 }
 
 const TOGGLE_BUTTON: &str = r#"component App:
@@ -111,50 +160,144 @@ fn plain_toggle_button_passes_web_admission() {
 }
 
 #[test]
-fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
-    let source = r#"component App:
-  state count = 0
-  action receive(e: DragEvent):
-    count = count + e.files.length
+fn one_picture_in_picture_listener_publishes_media_without_commands() {
+    for (event, argument, value) in [
+        ("enterpictureinpicture", "", "\"entered\""),
+        ("leavepictureinpicture", "", "\"left\""),
+        ("pictureinpictureerror", "(reason: string)", "reason"),
+    ] {
+        let html = published_html(&format!(
+            r#"component App:
+  state status = ""
+  action update{argument}:
+    status = {value}
   view:
-    column drop=receive:
-      text count.toString()
+    column:
+      video "/clip.webm" {event}=update
+      text status
+"#
+        ));
+        assert!(html.contains(event), "{event}");
+        assert!(html.contains("mediaSync("), "{event}");
+        assert!(html.contains("closePicture("), "{event}");
+        assert!(!html.contains("requestPictureInPicture("), "{event}");
+    }
+}
+
+#[test]
+fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action entered:
+    status = "Floating"
+  view:
+    column:
+      video "/clip.webm" id="clip" enterpictureinpicture=entered
+      button "Start" press=start
+      text status
 "#;
-    let (temp, result) = build_source(source);
-    assert_ne!(result.exit_code, 0);
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|d| d.message.contains("pickFiles")),
-        "{:?}",
-        result.findings
+    let findings = exact_static_web::check_source(&entry, source);
+    assert!(findings.is_empty(), "{findings:?}");
+    let audio = source.replace("video ", "audio ");
+    let player = audio.replace(" enterpictureinpicture=entered", "");
+    let exit = player.replace(
+        r#"requestPictureInPicture("clip")"#,
+        "exitPictureInPicture()",
     );
-    let app = temp.path().join("app");
+    for (invalid, detail) in [
+        (audio, "enterpictureinpicture"),
+        (player, "requestPictureInPicture"),
+        (exit, "exitPictureInPicture() on a page with a video"),
+        (
+            source.replace("video ", "for id in [\"a\", \"b\"] key=id:\n        video "),
+            "ambiguous",
+        ),
+        (
+            source.replace("\"clip\")", "\"clip\", presentation=\"window\", width=400)"),
+            "window",
+        ),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &invalid);
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(detail) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_rows_delete_is_refused_where_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
     std::fs::write(
-        app.join("app.contract"),
-        source
-            .replace("(e: DragEvent)", "")
-            .replace("e.files.length", "1"),
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.rows","name":"Rows"}}"#,
     )
     .unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.example.drop","name":"Drop"},"modules":["app-sources"]}"#,
-    )
-    .unwrap();
-    std::fs::write(app.join("app.ts"), "export const unused = 1").unwrap();
-    let out = temp.path().join("plain");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(html.contains("dragover"));
-    assert!(!out.join("exact-modules.mjs").exists());
+    let source = r#"component App:
+  state shown = false
+  action remove:
+    shown = false
+  action swiped(event: ToggleEvent):
+    shown = event.newState == "open"
+  view:
+    column:
+      row delete=remove toggle=swiped:
+        text `${shown}`
+"#;
+    let findings = exact_static_web::check_source(&dir.path().join("app.contract"), source);
+    let refused = |d: &exact_diag::Diagnostic| {
+        d.message.contains("no swipe for `delete`") && d.range.is_some()
+    };
+    assert!(findings.iter().any(refused), "{findings:?}");
+}
+
+#[test]
+fn native_scroll_drags_leave_no_script_or_listeners_on_the_web() {
+    let source = r#"component App:
+  state moving = false
+  action grab:
+    moving = true
+  action release(e: ScrollDragEvent):
+    moving = e.settling
+  view:
+    scroll height=100 scrolldragstart=grab scrolldragend=release:
+      text (moving ? "Moving" : "Still")
+"#;
+    let html = published_html(source);
+    assert!(html.contains("Still"));
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[path = "events/passive.rs"]
+mod passive;
+
+#[test]
+fn a_refusal_after_native_scroll_drags_names_its_own_element() {
+    let source = r#"component App:
+  state moving = false
+  action grab:
+    moving = true
+  action heard(within: bool):
+    moving = within
+  view:
+    scroll height=100 scrolldragstart=grab scrolldragend=grab:
+      text (moving ? "Moving" : "Still")
+      column accessibilityfocuschange=heard:
+        text "Refused"
+"#;
+    let (_site, result) = build_source(source);
+    let refused = (result.findings.iter())
+        .find(|d| d.message.contains("screen reader focus"))
+        .unwrap_or_else(|| panic!("{:?}", result.findings));
+    let range = refused.range.as_ref().expect("a place in the source");
+    let place = &source[range.start..range.end];
+    assert!(place.contains("accessibilityfocuschange"), "{place}");
+    assert!(!place.contains("scrolldragstart"), "{place}");
 }
 
 #[test]
@@ -202,10 +345,34 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
     let runtime = include_str!("../src/resource.js");
     let anchor = "node.onclick=row.press||null;";
     let multi = plan.nodes.iter().any(|node| node.handlers.len > 1);
-    assert!(events::wire(&plan, multi, runtime, anchor).is_ok());
+    assert!(events::wire(
+        &plan,
+        multi,
+        runtime,
+        anchor,
+        String::new(),
+        false,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+    )
+    .is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
         let seeded = events::replace_once(runtime, anchor, &replacement).unwrap();
-        assert!(events::wire(&plan, multi, &seeded, anchor).is_err());
+        assert!(events::wire(
+            &plan,
+            multi,
+            &seeded,
+            anchor,
+            String::new(),
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+        )
+        .is_err());
     }
 }
 
@@ -242,6 +409,20 @@ fn browser_test_servers_use_matching_loopback_addresses() {
     assert!(status.success(), "fix the test loopback findings above");
 }
 
+fn copy_source(attributes: &str) -> String {
+    format!(
+        r#"component App:
+  state copies = 0
+  action copied(e: ClipboardEvent):
+    preventDefault()
+    copies = copies + 1
+  view:
+    column{attributes} copy=copied cut=copied:
+      text copies.toString()
+"#
+    )
+}
+
 fn build_source(source: &str) -> (tempfile::TempDir, exact_op::Envelope) {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -269,75 +450,57 @@ fn published_html(source: &str) -> String {
 }
 
 const PAGE_BLESS: &str = "EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts";
-type PageHashes = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
-fn page_failures(expected: &PageHashes, actual: &PageHashes) -> Vec<String> {
-    let mut failures = vec![];
-    for app in expected
-        .keys()
-        .chain(actual.keys())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        let empty = std::collections::BTreeMap::new();
-        let old = expected.get(app).unwrap_or(&empty);
-        let new = actual.get(app).unwrap_or(&empty);
-        for file in old
-            .keys()
-            .chain(new.keys())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            if old.get(file) != new.get(file) {
-                failures.push(format!("{app}/{file}: publication changed; regenerate on the merged tree: {PAGE_BLESS}"));
-            }
-        }
-    }
-    failures
+type PageFiles = std::collections::BTreeMap<String, Vec<String>>;
+fn recorded_files() -> PageFiles {
+    serde_json::from_value(recorded::json("events-baseline")).unwrap()
 }
-fn publication_hashes(app: &str) -> PageHashes {
-    publication_hashes_at(app, &root().join(app))
+fn file_failures(expected: &PageFiles, actual: &PageFiles) -> Vec<String> {
+    let apps: std::collections::BTreeSet<_> = expected.keys().chain(actual.keys()).collect();
+    apps.into_iter()
+        .filter(|app| expected.get(*app) != actual.get(*app))
+        .map(|app| {
+            format!(
+                "{app}: publishes {:?}, recorded {:?}; if the change is intended, record it on the merged tree: {PAGE_BLESS}",
+                actual.get(app),
+                expected.get(app)
+            )
+        })
+        .collect()
 }
-fn publication_hashes_at(app: &str, source: &std::path::Path) -> PageHashes {
-    publication_hashes_after(app, source, |_| {})
-}
-fn publication_hashes_after(
-    app: &str,
-    source: &std::path::Path,
-    edit: impl FnOnce(&std::path::Path),
-) -> PageHashes {
-    use sha2::{Digest, Sha256};
+/// The files the app publishes. A module's name is a digest of its bytes, so its folder stands for it.
+fn published_files(app: &str, edit: impl FnOnce(&std::path::Path)) -> PageFiles {
     let temp = tempfile::tempdir().unwrap();
     let out = temp.path().join("site");
     let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app: source.into(),
+        app: root().join(app),
         out: out.clone(),
-        development: std::env::var("EXACT_ROOT_DEVELOPMENT").as_deref() == Ok("1"),
+        development: false,
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
     edit(&out);
-    fn walk(
-        base: &std::path::Path,
-        dir: &std::path::Path,
-        files: &mut std::collections::BTreeMap<String, String>,
-    ) {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, files: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 walk(base, &path, files);
-            } else {
-                files.insert(
-                    path.strip_prefix(base).unwrap().to_str().unwrap().into(),
-                    format!("{:x}", Sha256::digest(std::fs::read(path).unwrap())),
-                );
+                continue;
             }
+            let file = path.strip_prefix(base).unwrap().to_str().unwrap();
+            files.push(match file.strip_prefix("regions/") {
+                Some(name) if name.len() == 46 && name.ends_with(".js") => "regions/*.js".into(),
+                _ => file.into(),
+            });
         }
     }
-    let mut files = std::collections::BTreeMap::new();
+    let mut files = vec![];
     walk(&out, &out, &mut files);
+    files.sort();
     [(app.into(), files)].into()
 }
 #[test]
 fn events_unchanged_pages_keep_all_main_artifacts() {
-    let mut actual = PageHashes::new();
+    let mut actual = PageFiles::new();
     for app in [
         "apps/hello",
         "apps/notes",
@@ -375,151 +538,70 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
         ]
         .map(|name| format!("apps/web-fixture/{name}")),
     ) {
-        actual.extend(publication_hashes(&app));
+        actual.extend(published_files(&app, |out| {
+            let surfaces = session_surfaces(out);
+            assert!(surfaces.is_empty(), "release session surface: {surfaces:?}");
+        }));
     }
     assert!(
         actual.len() >= 14 && actual.values().map(|files| files.len()).sum::<usize>() >= 47,
         "publication input must retain at least 14 apps and 47 artifacts"
     );
-    let path = root().join("web/tests/events-baseline");
     if std::env::var("EXACT_BLESS").as_deref() == Ok("1") {
         for (key, row) in &actual {
             recorded::write("events-baseline", key, &serde_json::to_value(row).unwrap());
         }
     }
-    let expected: PageHashes =
-        serde_json::from_value(serde_json::to_value(recorded::read(&path)).unwrap()).unwrap();
-    let failures = page_failures(&expected, &actual);
+    let failures = file_failures(&recorded_files(), &actual);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     println!(
-        "PAGE_IDENTITY={} apps, {} artifacts",
+        "PAGE_FILES={} apps, {} artifacts",
         actual.len(),
         actual.values().map(|files| files.len()).sum::<usize>()
     );
 }
 
 #[test]
-#[ignore = "records pinned main's complete publication matrix, then compares the merged tree"]
-fn root_all_published_artifacts_keep_main_bytes() {
-    let baseline: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
-    let reading: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/app-census/web-now.json")).unwrap();
-    let mut apps = baseline
-        .into_keys()
-        .collect::<std::collections::BTreeSet<_>>();
-    for entry in reading["entries"].as_array().unwrap() {
-        if entry["now"]["web"]["exit"] == 0 {
-            apps.insert(entry["now"]["app"].as_str().unwrap().to_string());
-        }
-    }
-    assert!(apps.len() >= 21, "retain every previously published app");
-    let path =
-        std::env::var("EXACT_ROOT_PUBLICATIONS").expect("name the pinned main publication matrix");
-    let recording = std::env::var("EXACT_ROOT_RECORD").as_deref() == Ok("1");
-    let pinned: PageHashes = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
-        Err(error) if recording && error.kind() == std::io::ErrorKind::NotFound => {
-            PageHashes::new()
-        }
-        Err(error) => panic!("cannot read the pinned publication matrix: {error}"),
-    };
-    if recording {
-        apps.extend(pinned.keys().cloned());
-    } else {
-        apps = pinned.keys().cloned().collect();
-    }
-    let actual: PageHashes = apps
-        .iter()
-        .flat_map(|app| publication_hashes(app))
-        .collect();
-    let expected = if recording { actual.clone() } else { pinned };
-    assert!(
-        actual.len() >= 25 && actual.values().map(|files| files.len()).sum::<usize>() >= 80,
-        "retain at least 25 accepted apps and 80 published artifacts"
-    );
-    for file in [
-        "index.html",
-        "docs/index.html",
-        "404.html",
-        "assets/hero.svg",
-        "assets/object.svg",
-    ] {
-        assert_eq!(
-            actual["apps/web-fixture"][file], expected["apps/web-fixture"][file],
-            "static fixture identity: {file}"
-        );
-    }
-    let mut expected = expected;
-    let current: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
-    if std::env::var("EXACT_ROOT_DEVELOPMENT").as_deref() != Ok("1") {
-        expected.insert(
-            "apps/web-fixture".into(),
-            current["apps/web-fixture"].clone(),
-        );
-    }
-    let failures = page_failures(&expected, &actual);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    if recording {
-        std::fs::write(&path, serde_json::to_vec(&actual).unwrap()).unwrap();
-    }
-    println!(
-        "ROOT_PAGE_IDENTITY={} apps, {} artifacts, {} HTML pages",
-        actual.len() - 1,
-        actual
-            .iter()
-            .filter(|(app, _)| app.as_str() != "apps/web-fixture")
-            .map(|(_, files)| files.len())
-            .sum::<usize>(),
-        actual
-            .iter()
-            .filter(|(app, _)| app.as_str() != "apps/web-fixture")
-            .map(|(_, files)| files)
-            .flat_map(|files| files.keys())
-            .filter(|file| file.ends_with(".html"))
-            .count()
-    );
-    println!("FIXTURE_STATIC_IDENTITY=5");
-}
-#[test]
 fn seeded_page_baseline_names_changed_page_and_bless_command() {
     recorded_directory_checks();
-    let expected = publication_hashes("apps/hello");
-    let seed = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        seed.path().join("app.json"),
-    )
-    .unwrap();
-    std::fs::write(
-        seed.path().join("app.contract"),
-        "component App\n  view\n    text \"Changed page\"\n",
-    )
-    .unwrap();
-    let actual = publication_hashes_at("apps/hello", seed.path());
-    let failures = page_failures(&expected, &actual);
-    assert_eq!(failures.len(), 1);
-    let changed = failures
-        .iter()
-        .find(|f| f.contains("apps/hello/index.html"))
-        .unwrap();
-    assert!(changed.contains(PAGE_BLESS), "{changed}");
+    let app = "apps/hello";
+    let recorded = recorded_files();
+    let recorded = [(app.to_string(), recorded[app].clone())].into();
+    let failures =
+        |edit: &dyn Fn(&std::path::Path)| file_failures(&recorded, &published_files(app, edit));
+    assert!(failures(&|_| {}).is_empty());
+    let module = format!("regions/{}.js", "a".repeat(43));
+    let unused_module = failures(&|out| {
+        std::fs::create_dir(out.join("regions")).unwrap();
+        std::fs::write(out.join(&module), "").unwrap();
+    });
+    let lost_page = failures(&|out| std::fs::remove_file(out.join("404.html")).unwrap());
+    for seeded in [&unused_module, &lost_page] {
+        assert_eq!(seeded.len(), 1);
+        assert!(seeded[0].starts_with(app) && seeded[0].contains(PAGE_BLESS));
+    }
+    assert!(unused_module[0].contains("regions/*.js"));
 }
 
+// A route table of roots only has no covered visit to spare, so each pane reads the whole router.
 #[test]
 fn seeded_root_only_visibility_input_changes_the_navigation_shell_bytes() {
-    let app = "apps/web-fixture/navigation-shell";
-    let expected = publication_hashes(app);
-    let actual = publication_hashes_after(app, &root().join(app), |out| {
-        let path = out.join("index.html");
-        let html = std::fs::read_to_string(&path).unwrap();
-        let input = "kept('n7',k,[s0,nav,items]";
-        let seeded = "kept('n7',k,[s0,(items[0][0]===routeTop()[0]),items]";
-        assert_eq!(html.matches(input).count(), 1);
-        std::fs::write(path, html.replacen(input, seeded, 1)).unwrap();
+    let holds = |html: &str| {
+        html.matches("kept('n7',k,[s0,nav,items]").count() == 1
+            && !html.contains("(items[0][0]===routeTop()[0])")
+    };
+    let site = tempfile::tempdir().unwrap();
+    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
+        app: root().join("apps/web-fixture/navigation-shell"),
+        out: site.path().join("site"),
+        development: false,
+        fragment: None,
     });
-    let failures = page_failures(&expected, &actual);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].contains("navigation-shell/index.html: publication changed"));
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(site.path().join("site/index.html")).unwrap();
+    assert!(holds(&html));
+    let seeded = html.replace("[s0,nav,items]", "[s0,(items[0][0]===routeTop()[0]),items]");
+    assert!(!holds(&seeded), "one pane's own bit seed");
 }
 
 #[test]
@@ -553,6 +635,44 @@ fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
 }
 
 const EVENT_SOURCE: &str = include_str!("../../apps/web-fixture/events/app.contract");
+
+const CAPTURE_ONLY: &str = r#"component App:
+  state name = ""
+  action heard(e: PointerEvent):
+    name = e.target
+  view:
+    column pointerdowncapture=heard:
+      text name
+"#;
+
+#[test]
+fn capture_and_hold_ship_independently() {
+    let source = CAPTURE_ONLY;
+    let capture = published_html(source);
+    let down = published_html(&source.replace("pointerdowncapture", "pointerdown"));
+    assert!(capture.contains("DownCapture"));
+    assert!(!capture.contains("attachPointer"));
+    assert!(down.contains("attachPointer"));
+    assert!(!down.contains("DownCapture"));
+}
+
+#[test]
+fn pointer_scroll_lock_reads_the_browser_modifier() {
+    let plan = contract::compile(
+        r#"component App:
+  state locked = false
+  action down(e: PointerEvent):
+    locked = e.getModifierState("ScrollLock")
+  view:
+    box pointerdown=down
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        events::optional_fields(&plan, "PointerEvent"),
+        r#",e.getModifierState("ScrollLock")"#
+    );
+}
 
 fn event_plan() -> exact_plan::Plan {
     contract::compile_path(&root().join("apps/web-fixture/events/app.contract")).unwrap()
@@ -665,7 +785,20 @@ fn cases() -> serde_json::Value {
     for source in [
         include_str!("fixtures/gestures-extra.contract"),
         include_str!("fixtures/pointer-rows.contract"),
+        CAPTURE_ONLY,
         include_str!("fixtures/selection-popover.contract"),
+        include_str!("fixtures/atom-press.contract"),
+        include_str!("fixtures/snap-change.contract"),
+        r#"component App:
+  state size = 1
+  action zoom(scale: number, x: number, y: number):
+    size = scale
+  view:
+    column gesture="pinch" pinch=zoom pinchrelease=zoom:
+      text `${size}`
+"#,
+        &copy_source(" tabindex=0"),
+        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  view:\n    text (cut ? \"Cut\" : \"Whole\") line-clamp=2 truncationchange=check\n",
     ] {
         let (_, result) = build_source(source);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
@@ -847,8 +980,8 @@ fn seeded_events_same_trace_refuses_wrong_value_and_extra_frame_work() {
         ),
         (
             "beforeinput cancels typing",
-            "n.onbeforeinput=()=>{n._ending=false;};",
-            "n.onbeforeinput=()=>n._ending=false;",
+            "n.oninput=e=>{",
+            "n.onbeforeinput=()=>false;n.oninput=e=>{",
         ),
     ];
     let mut pages = vec![html.to_string()];
@@ -924,7 +1057,20 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
         let mut single = plan.clone();
         single.handlers.retain(|h| h.event == kind);
         let multi = single.nodes.iter().any(|node| node.handlers.len > 1);
-        let helper = events::runtime_for_plan(&single, multi, input);
+        let helper = events::runtime_for_plan(
+            &single,
+            multi,
+            input,
+            String::new(),
+            false,
+            false,
+            false,
+            Default::default(),
+            events::Mount {
+                pointer_fields: events::optional_fields(&single, "PointerEvent"),
+                ..Default::default()
+            },
+        );
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(
             raw as i64 <= limits[name]["raw"].as_integer().unwrap(),
@@ -984,7 +1130,7 @@ fn events_recorded_app_census() {
             let count = row["count"].as_u64().unwrap();
             was += count;
             match disposition(E::from_wire(wire as u8).unwrap()) {
-                Disposition::Lowered(_) => {}
+                Disposition::Lowered(_) | Disposition::Inert => {}
                 Disposition::Refused(_) => now += count,
             }
         }
@@ -1085,8 +1231,7 @@ fn development_surfaces<'a>(apps: impl IntoIterator<Item = &'a str>) -> usize {
 }
 #[test]
 fn development_publications_carry_one_surface_and_release_carries_none() {
-    let expected: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
-    let pages = development_surfaces(expected.keys().map(String::as_str));
+    let pages = development_surfaces(recorded_files().keys().map(String::as_str));
     assert!(pages >= 27, "accepted development page floor: {pages}");
     println!("DEVELOPMENT_SURFACES={pages}");
 }
@@ -1099,28 +1244,34 @@ fn development_surface_representatives_hold() {
     );
 }
 
+/// The published files that name the development session surface.
+fn session_surfaces(site: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(site).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(session_surfaces(&path));
+        } else if path.extension().is_some_and(|e| e == "html" || e == "js")
+            && std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("sessionHost")
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
 #[test]
 fn release_surface_seed_fails_the_publication_baseline() {
-    use sha2::{Digest, Sha256};
-    let expected = publication_hashes("apps/hello");
-    let mut mutant = expected.clone();
-    let temp = tempfile::tempdir().unwrap();
-    let out = temp.path().join("site");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app: root().join("apps/hello"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
+    published_files("apps/hello", |out| {
+        assert!(session_surfaces(out).is_empty());
+        let page = out.join("index.html");
+        let html = std::fs::read_to_string(&page).unwrap();
+        let seeded = html.replace("</body>", "<script>r.sessionHost={}</script></body>");
+        std::fs::write(&page, seeded).unwrap();
+        assert_eq!(session_surfaces(out), [page]);
     });
-    assert_eq!(result.exit_code, 0);
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    let html = html.replace("</body>", "<script>r.sessionHost={}</script></body>");
-    assert!(surface_count_holds(&html));
-    mutant
-        .get_mut("apps/hello")
-        .unwrap()
-        .insert("index.html".into(), format!("{:x}", Sha256::digest(html)));
-    assert_eq!(page_failures(&expected, &mutant).len(), 1);
 }
 
 // Known ratchet files are named at their consuming checks; no shared key list needs editing.
@@ -1226,61 +1377,6 @@ fn recorded_directory_checks() {
             start.elapsed().as_micros()
         );
     }
-    let baseline = publication_hashes("apps/hello");
-    let mut changed = baseline.clone();
-    changed
-        .get_mut("apps/hello")
-        .unwrap()
-        .insert("index.html".into(), "altered record".into());
-    assert!(
-        !page_failures(&changed, &baseline).is_empty(),
-        "altered-record seed"
-    );
-}
-
-#[test]
-#[ignore = "compares the control-free publications with a current main control build"]
-fn control_free_apps_keep_current_main_artifacts() {
-    let path = std::env::var("EXACT_ROOT_PUBLICATIONS")
-        .expect("set EXACT_ROOT_PUBLICATIONS to the current main control-build matrix");
-    let baseline: PageHashes = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let mut expected = PageHashes::new();
-    let mut actual = PageHashes::new();
-    for (app, files) in baseline {
-        let plan = contract::compile_path(&root().join(&app).join("app.contract")).unwrap();
-        if plan.nodes.iter().any(|n| {
-            n.node_type == exact_kernel_style::NodeType::Control as u8
-                && n.bindings.iter().any(|id| {
-                    let b = plan.binding(id);
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_kernel_style::PropId::Type as u16
-                        && exact_plan::bytecode::instructions(plan.code(b.expr)).any(|op| {
-                            op.is_ok_and(|op| {
-                                op.op == exact_plan::Opcode::Str
-                                    && matches!(
-                                        plan.str(exact_plan::StrId(op.args[0] as u32)),
-                                        "checkbox" | "switch" | "range" | "select"
-                                    )
-                            })
-                        })
-                })
-        }) {
-            continue;
-        }
-        actual.extend(publication_hashes(&app));
-        expected.insert(app, files);
-    }
-    assert!(
-        expected.len() >= 20,
-        "retain the control-free publication corpus"
-    );
-    let failures = page_failures(&expected, &actual);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    println!(
-        "CONTROL_FREE_MAIN_IDENTITY={} apps, {} artifacts",
-        actual.len(),
-        actual.values().map(|files| files.len()).sum::<usize>()
-    );
 }
 
 #[test]

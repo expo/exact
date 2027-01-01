@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.example.quick-actions", "name": "Quick Actions" },
+  "shortcuts": [{ "name": "New Deck", "url": "/decks/new" }]
+}

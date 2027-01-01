@@ -283,7 +283,7 @@ fn tiny_answers_keep_wide_unused_shapes_and_missing_envelopes_compatible() {
             }
         }
     }
-    // Exhausting the optional scan cannot hide a late duplicate field name.
+    // A late duplicate still needs the tree decoder.
     let mut fields: Vec<_> = (0..128)
         .map(|i| (format!("field{i}"), Shape::Number))
         .collect();
@@ -298,6 +298,23 @@ fn tiny_answers_keep_wide_unused_shapes_and_missing_envelopes_compatible() {
     );
     equal(from_json_text(&text, &shape), legacy(&text, &shape), &text);
     compare_reply(&format!(r#"{{"tag":0,"value":{text}}}"#), &shape);
+}
+
+#[test]
+fn wide_rows_keep_declared_order_and_the_last_value_for_each_name() {
+    let fields = (0..64)
+        .map(|i| (format!("field{i}"), Shape::Number))
+        .collect::<Vec<_>>();
+    let shape = Shape::list(Shape::record(fields));
+    let members = (0..64)
+        .rev()
+        .map(|i| format!(r#""field{i}":{i}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    for extra in [r#""field7":-0"#, r#""field7":true"#, r#""other":1"#] {
+        let text = format!(r#"[{{{members}}},{{{members},{extra}}}]"#);
+        equal(from_json_text(&text, &shape), legacy(&text, &shape), &text);
+    }
 }
 
 #[test]
@@ -350,7 +367,10 @@ fn shared_plan_type_dag_builds_each_type_row_once_and_shares_subshapes() {
                     collect_unique(inner, records, wrappers);
                 }
             }
-            Shape::Number | Shape::Bool | Shape::String | Shape::Unit => {}
+            Shape::Default(inner, _) | Shape::Skip(inner, _) | Shape::AtMost(inner, _) => {
+                collect_unique(inner, records, wrappers)
+            }
+            Shape::Number | Shape::Bool | Shape::String | Shape::Unit | Shape::OneOf(_) => {}
         }
     }
     let mut records = HashSet::new();
@@ -420,4 +440,62 @@ fn shared_plan_type_dag_builds_each_type_row_once_and_shares_subshapes() {
         err.contains("deeper than 64"),
         "expected depth limit refusal, got {err}"
     );
+}
+
+#[test]
+fn shape_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Shape>();
+}
+
+#[test]
+fn omitted_defaulted_fields_fill_their_defaults_and_required_fields_still_refuse() {
+    use exact_plan::{builder::PlanBuilder, FieldsId, TypeKind};
+    let mut b = PlanBuilder::new(0, 0);
+    let text = b.primitive(TypeKind::String);
+    let flag = b.primitive(TypeKind::Bool);
+    let number = b.primitive(TypeKind::Number);
+    let note = b.option(text);
+    let ty = b.record(
+        "Row",
+        &[
+            ("title", text),
+            ("done", flag),
+            ("count", number),
+            ("note", note),
+        ],
+    );
+    b.field_default(FieldsId(1), TypeKind::Bool, "false");
+    b.field_default(FieldsId(2), TypeKind::Number, "-1");
+    b.field_default(FieldsId(3), TypeKind::String, "new");
+    let shape = Shape::from_plan(&b.finish().unwrap(), ty).unwrap();
+    let expected = Value::record(vec![
+        Value::str("x"),
+        Value::Bool(false),
+        Value::Number(-1.0),
+        Value::some(Value::str("new")),
+    ]);
+    for decoder in [from_json_text, legacy] {
+        assert_eq!(decoder(r#"{"title":"x"}"#, &shape).unwrap(), expected);
+        assert_eq!(
+            decoder(r#"{"title":"x","done":true,"note":null}"#, &shape).unwrap(),
+            Value::record(vec![
+                Value::str("x"),
+                Value::Bool(true),
+                Value::Number(-1.0),
+                Value::NONE
+            ])
+        );
+        for (input, defect) in [
+            (r#"{"done":true}"#, "field `title` is missing"),
+            (r#"{"title":"x","count":null}"#, "field `count`"),
+            (
+                r#"{"title":"x","bogus":1}"#,
+                "field `bogus` is not in the shape",
+            ),
+        ] {
+            let error = decoder(input, &shape).unwrap_err();
+            assert!(error.contains(defect), "{error}");
+        }
+    }
 }

@@ -702,6 +702,7 @@ fn cargo_output_overrides_follow_directory_ownership() {
             ("", "--target-dir=target/private/keep/../equals", true),
             ("", "--config 'build.build-dir=\"target/private/build\"'", true),
             ("", "--config=\"build.build-dir='target/private/literal'\"", true),
+            ("", "--config 'resolver.lockfile-path=\"target/private/Cargo.lock\"'", true),
             ("CARGO_TARGET_DIR=target/private/env", "", true),
             ("CARGO_BUILD_BUILD_DIR=target/private/env-build", "", true),
             ("CARGO_BUILD_TARGET_DIR=target/private/env-target", "", true),
@@ -712,6 +713,8 @@ fn cargo_output_overrides_follow_directory_ownership() {
             ("", "--target-dir target/private/dangling/debug", false),
             ("", "--config 'build.build-dir=\"target/private/escape/debug\"'", false),
             ("", "--config 'build.build-dir=\"{workspace-root}/target/debug\"'", false),
+            ("", "--config 'resolver.lockfile-path=\"target/Cargo.lock\"'", false),
+            ("", "--config 'resolver.lockfile-path=\"target/private/escape/Cargo.lock\"'", false),
             ("CARGO_TARGET_DIR=target/private/../debug", "", false),
             ("CARGO_BUILD_BUILD_DIR=target/env-build", "", false),
             ("CARGO_BUILD_BUILD_DIR='{workspace-root}/target/env-template'", "", false),
@@ -1421,5 +1424,7 @@ fn dispatch_named_rows(names: &[&str]) -> Vec<super::Command> {
     commands
 }
 
+#[path = "archive_recipe_tests.rs"]
+mod archive_recipe_tests;
 #[path = "cargo_admission_tests.rs"]
 mod cargo_admission;

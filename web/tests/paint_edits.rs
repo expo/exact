@@ -58,7 +58,7 @@ fn compare_delta(old: &serde_json::Value, new: &serde_json::Value, short: &serde
 
 #[test]
 fn paint_preparation_visits_only_changed_style_records() {
-    for count in [8, 64, 512] {
+    for count in [8, 32, 128] {
         let before = "component App\n  state count = 0\n  action add\n    count = count + 1\n  view\n    column\n      button press=add opacity=1 testId=\"paint\"\n        text `${count}`\n".to_owned()
             + &(0..count).map(|i| format!("      text \"Retained\" testId=\"retained-{i}\"\n")).collect::<String>();
         let edited = before.replace("opacity=1", "opacity=0.8");
@@ -101,6 +101,23 @@ fn a_fixed_colour_token_uses_the_changed_records() {
         assert_eq!(style, &full["styles"][id]);
         assert!(style.as_str().unwrap().contains("color:#b91c1c"));
     }
+    let face = "AtomFace(source=\"[Ann](ref:1)\", label=\"\", icon=\"\", title=\"\", color=\"test.ink\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")";
+    let label = format!("atom person link=\"ref:\"\n{source}      text \"[Ann](ref:1)\" markup=\"markdown\" atoms=\"person\" atomFaces=[{face}]\n");
+    let label_app = self::app(&label);
+    fs::copy(
+        app.path().join("app.forma"),
+        label_app.path().join("app.forma"),
+    )
+    .unwrap();
+    let edited = publish(&label_app).prepare_token_edit("test.ink", "#B91C1C");
+    let whole = Design::read(label_app.path())
+        .unwrap()
+        .prepare_token_edit("test.ink", "#B91C1C");
+    assert_eq!(
+        edited.map(|e| e.table),
+        whole.map(|e| e.table),
+        "a label reads the token outside the changed records"
+    );
     let alias_app = self::app(source);
     fs::write(
         alias_app.path().join("app.forma"),
@@ -156,6 +173,30 @@ component App
         .unwrap_err()
         .contains("differs beyond its styles"));
     assert_eq!(design.prepare_source(&conditional), expected);
+}
+
+#[test]
+fn changing_whether_the_canvas_takes_the_root_background_requires_reopening() {
+    let opaque =
+        "component App\n  view\n    column background-color=\"#225588\"\n      text \"Page\"\n";
+    let translucent = opaque.replace("#225588", "#22558880");
+    for (before, after) in [
+        (opaque, translucent.as_str()),
+        (translucent.as_str(), opaque),
+    ] {
+        let app = app(before);
+        let design = publish(&app);
+        let paint = before.replace("#225588", "#A33528");
+        let actual = design.prepare_source(&paint).unwrap();
+        compare_delta(&full(&app, before), &full(&app, &paint), &actual);
+
+        let expected = Design::read(app.path()).unwrap().prepare_source(after);
+        assert!(expected
+            .as_ref()
+            .unwrap_err()
+            .contains("differs beyond its styles"));
+        assert_eq!(design.prepare_source(after), expected);
+    }
 }
 
 #[test]

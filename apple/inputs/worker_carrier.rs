@@ -1,7 +1,32 @@
 //! Worker transport and clock C FFI entries (`LLP 1250.001`).
 use super::*;
 
-type Request = Work<WorkerCapability>;
+// The worker may publish several turns between polls, including sign-out and
+// another login to the same account. Keep the clear even if the later ID wins.
+#[cfg(exact_picture_cache)]
+#[derive(Default)]
+pub(super) struct PictureAccount {
+    id: String,
+    pub version: u64,
+    clear: bool,
+    changed: bool,
+}
+
+#[cfg(exact_picture_cache)]
+impl PictureAccount {
+    pub fn update(&mut self, id: &str) -> bool {
+        if self.version != 0 && self.id == id {
+            return false;
+        }
+        self.clear |= id.is_empty();
+        id.clone_into(&mut self.id);
+        self.version += 1;
+        self.changed = true;
+        true
+    }
+}
+
+pub(super) type Request = exact_apple_session::CarrierRequest<Work<WorkerCapability>>;
 pub(super) type FixturesRx = Arc<(AtomicBool, Mutex<Option<Vec<u8>>>)>;
 
 pub(super) fn take_faults(rx: &FixturesRx) -> Option<Faults> {
@@ -85,7 +110,7 @@ impl WorkerSession {
 pub unsafe extern "C" fn exact_worker_carrier_poll(
     raw: *mut c_void,
     context: *mut c_void,
-    start: extern "C" fn(*mut c_void, *mut c_void),
+    start: extern "C" fn(*mut c_void, *mut c_void, u32),
     abort: extern "C" fn(*mut c_void, u64),
 ) {
     let s = &mut *raw.cast::<WorkerSession>();
@@ -93,14 +118,33 @@ pub unsafe extern "C" fn exact_worker_carrier_poll(
         let (work, cancelled) = worker.take_requests();
         s.receive_requests(work, cancelled);
     }
+    #[cfg(exact_picture_cache)]
+    {
+        let mut meta = s.meta.0.lock().unwrap();
+        let account = &mut meta.pictures;
+        if std::mem::take(&mut account.changed) {
+            exact_apple_session::picture_cache::observe(
+                context,
+                &account.id,
+                account.version,
+                std::mem::take(&mut account.clear),
+            );
+        }
+    }
     while let Some(ticket) = s.cancelled_queue.pop_front() {
         abort(context, ticket);
     }
     trim_deque(&mut s.cancelled_queue);
     while let Some(request) = s.work_queue.pop_front() {
-        start(context, Box::into_raw(Box::new(request)).cast());
+        let limit = request.capability.limit;
+        start(context, into_request(request), limit);
     }
     trim_deque(&mut s.work_queue);
+}
+
+pub(super) fn into_request(mut work: Work<WorkerCapability>) -> *mut c_void {
+    let request = exact_apple_session::CarrierRequest(work.capability.picture.take(), work);
+    Box::into_raw(Box::new(request)).cast()
 }
 
 #[no_mangle]
@@ -112,7 +156,7 @@ pub unsafe extern "C" fn exact_worker_carrier_release(raw: *mut c_void) {
 
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_carrier_ticket(raw: *const c_void) -> u64 {
-    (*raw.cast::<Request>()).capability.ticket
+    (&*raw.cast::<Request>()).capability.ticket
 }
 
 request_bytes!(Request, exact_worker_carrier_url, url);
@@ -121,7 +165,7 @@ request_bytes!(Request, exact_worker_carrier_request_body, body);
 
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_carrier_header_count(raw: *const c_void) -> usize {
-    (*raw.cast::<Request>()).headers.len()
+    (&*raw.cast::<Request>()).headers.len()
 }
 
 request_header!(Request, exact_worker_carrier_header_name, 0);
@@ -240,6 +284,19 @@ pub unsafe extern "C" fn exact_worker_live_clock(
 
 worker_ffi! {
     /// # Safety
+    /// `read` accepts `host` on any thread until `release` has run.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    unsafe fn exact_worker_read_ranges(
+        &session,
+        host: *mut c_void,
+        read: exact_apple_session::ReadRange,
+        release: unsafe extern "C" fn(*mut c_void),
+    ) {
+        let reader = exact_apple_session::ranges(host, read, release);
+        *session.ranges.lock().unwrap() = Some(Box::new(reader));
+    }
+
+    /// # Safety
     /// The caller exclusively owns this worker handle during the post.
     #[cfg(exact_wall_clock)]
     unsafe fn exact_worker_refresh_wall_clock(&mut session) -> bool {
@@ -250,6 +307,45 @@ worker_ffi! {
                 false
             }
         }
+    }
+
+    #[cfg(any(exact_frame_counts, test))]
+    unsafe fn exact_worker_frame_counts(&mut session, counts: *const exact_apple_session::FrameCounts) -> bool {
+        match session.queue_signal(WorkerSignal::FrameCounts((*counts).clone())) {
+            Ok(_) => true,
+            Err(error) => {
+                session.error = format!("frame counter refused ({error:?})");
+                false
+            }
+        }
+    }
+
+    /// The worker publishes what changes, so main has nothing to take yet.
+    ///
+    /// # Safety
+    /// The caller exclusively owns this worker handle during the post.
+    #[cfg(any(exact_page, test))]
+    unsafe fn exact_worker_window_visibility(&mut session, focused: bool, hidden: bool) -> i32 {
+        match session.queue_signal(WorkerSignal::Page {
+            focused,
+            hidden,
+            #[cfg(not(exact_core_product))]
+            stop_sequence: exact_apple_session::sounds::stop_sequence(hidden),
+        }) {
+            Ok(_) => 0,
+            Err(error) => {
+                session.error = format!("window visibility refused ({error:?})");
+                -1
+            }
+        }
+    }
+
+    unsafe fn exact_worker_clock_origin(&s) -> f64 {
+        s.clock.lock().unwrap().host_origin.unwrap_or_default()
+    }
+
+    unsafe fn exact_worker_present_frames(&s, interval_ms: f64) -> bool {
+        s.queue_signal(WorkerSignal::Frames(interval_ms)).is_ok()
     }
 
     unsafe fn exact_worker_deadline(
@@ -342,4 +438,24 @@ pub unsafe extern "C" fn exact_worker_image_sizes_try(
             0
         }
     }
+}
+
+/// # Safety
+/// The session handle is exclusive. The immutable snapshot transfers even on queue refusal.
+#[cfg(exact_button_metrics)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_button_metrics(
+    raw: *mut c_void,
+    generation: u64,
+    context: *mut c_void,
+    measure: exact_apple_session::button_metrics::Measure,
+    symbol: Option<exact_apple_session::button_metrics::Symbol>,
+    release: unsafe extern "C" fn(*mut c_void),
+) -> bool {
+    let snapshot = exact_apple_session::button_metrics::Snapshot::take(
+        generation, context, measure, symbol, release,
+    );
+    (*raw.cast::<WorkerSession>())
+        .queue_signal(WorkerSignal::Buttons(snapshot))
+        .is_ok()
 }

@@ -11,7 +11,7 @@ beforeAll(async()=>{
   mkdirSync(target,{recursive:true});
   temp=mkdtempSync(resolve(target,'sources-browser-'));
   const cases=resolve(temp,'cases.json');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','sources','sources_table_matches_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_SOURCES_CASES_OUT:cases},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','sources::sources_table_matches_engine','--','--include-ignored'],{cwd:root,env:{...process.env,EXACT_SOURCES_CASES_OUT:cases},stdout:'inherit',stderr:'inherit'});
   if(run.exitCode)throw Error('source comparison failed');
   data=JSON.parse(readFileSync(cases,'utf8'));
   browser=await suiteBrowser();
@@ -41,7 +41,7 @@ test('seeded source decoders are refused',async()=>{
   const seeds=[
     ["$scalar(v,'boolean')","String(v)",data.rows,data.engine],
     ["v==null?null:","v==null?'null':",data.rows,data.engine],
-    ["$scalar(v,'number')","v",'[{"number":"wrong"}]',{'failure':'load: field `number`: expected a number, got a string'}],
+    ["$scalar(v,'number')","v",'[{"number":"wrong"}]',{'failure':'load: the answer does not fit its type: field `number`: expected a number, got a string'}],
     ["source+': HTTP '+reply.status+' from '+origin","JSON.parse(reply.body).private",'{"private":"hidden"}',data.refusal,403],
   ];
   for(const [from,to,rows,want,code=200]of seeds){expect(data.html).toContain(from);const seen=await show(data.html.replaceAll(from,to),rows,code);expect(diff(want,seen).length,from).toBeGreaterThan(0)}

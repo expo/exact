@@ -116,3 +116,85 @@ fn data_bake_cannot_turn_a_viewport_declaration_into_a_store_reader() {
     assert_eq!(plan.resources[0], before);
     platform_row(&Plan::new(&plan), &plan.resources[0]).unwrap();
 }
+
+#[test]
+fn viewport_reads_by_resource_separates_declarations_and_matches_merged() {
+    let src = r#"type Size = { width: number }
+type Scheme = { prefersColorScheme: string }
+component App:
+  resource size = exactViewport() as shape Size
+  resource scheme = exactViewport() as shape Scheme
+  derive wide = size.width >= 800
+  view:
+    column
+      text (wide ? "wide" : "narrow")
+      text scheme.prefersColorScheme
+"#;
+    let compiled = contract::compile(src).unwrap();
+    let plan = Plan::new(&compiled);
+    let merged = plan.viewport_reads();
+    let by_res = plan.viewport_reads_by_resource();
+    assert_eq!(by_res.len(), 2);
+    let size_id = compiled
+        .resources
+        .iter()
+        .position(|r| compiled.str(r.name) == "size")
+        .map(|i| ResourcesId(i as u32))
+        .unwrap();
+    let scheme_id = compiled
+        .resources
+        .iter()
+        .position(|r| compiled.str(r.name) == "scheme")
+        .map(|i| ResourcesId(i as u32))
+        .unwrap();
+    let size_reads = &by_res[&size_id];
+    let scheme_reads = &by_res[&scheme_id];
+    let row = &compiled.resources[size_id.0 as usize];
+    assert!(std::ptr::eq(
+        declaration_reads(&plan, row).unwrap(),
+        size_reads
+    ));
+    let width = size_reads.comparisons_for("width").unwrap();
+    assert_eq!(width.len(), 1, "size.width >= 800 is its only comparison");
+    assert!(size_reads.media().is_some() && !size_reads.reads("prefersColorScheme"));
+    assert!(!scheme_reads.reads("width"));
+    assert!(
+        scheme_reads.media().is_none(),
+        "scheme.prefersColorScheme read directly is Whole"
+    );
+    assert!(
+        merged.media().is_none(),
+        "merged reads must preserve Whole from scheme"
+    );
+}
+
+#[test]
+fn a_page_answers_its_name_and_refuses_a_field_by_what_it_answers() {
+    let page = |field: &str, ty: &str, text: &str| {
+        crate::expr_tests::build(&format!(
+            "type Page = {{ platform: string, {field}: {ty} }}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${{page.platform}} ${{{text}}}`\n"
+        ))
+    };
+    assert!(page("name", "string", "page.name")
+        .unwrap()
+        .contains("window.name"));
+    assert!(page("screenCaptured", "bool", "(page.screenCaptured ? 1 : 0)").is_ok());
+    let refused = page("persisted", "bool", "(page.persisted ? 1 : 0)").unwrap_err();
+    assert!(refused.contains("exactPage().persisted"), "{refused}");
+    assert!(refused.contains("It answers platform, "), "{refused}");
+}
+
+#[test]
+fn geometry_admission_checks_a_shared_gate_without_printing_its_tree() {
+    let mut source = String::from("type Frame = { width: number }\ntype Reading = { frame: Frame? }\ncomponent App:\n  state g0 = true\n");
+    for i in 0..8 {
+        source.push_str(&format!("  derive g{} = g{i} || (g0 && g{i})\n", i + 1));
+    }
+    source.push_str("  resource box = exactGeometry(\"label\") when g8 as shape Reading\n  action toggle:\n    g0 = !g0\n  view:\n    button \"Size\" id=\"label\" press=toggle\n");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let row = &plan.resources[0];
+    let ordinary = gate(&plan, row, &Scope::default()).unwrap();
+    assert!(ordinary.len() >= 256, "{ordinary}");
+    assert!(gate(&plan, row, &Scope::gate_check()).unwrap().len() < 32);
+}

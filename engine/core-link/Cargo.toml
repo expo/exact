@@ -1,17 +1,25 @@
 [package]
 name = "exact-core-link"
+# Add new suites to tests/all.rs. Keep column, link_map and allocator suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+field-decorations = ["exact-core-plan/field-decorations"]
+frame-moves = ["desktop", "exact-core-plan/frame-moves"]
+desktop = ["exact-core-plan/full-screen", "exact-core-plan/kept-window", "exact-core-plan/pointer-events", "exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
+
 [dependencies]
 exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core = { path = "../core" }
-exact-kernel-style = { path = "../../kernel/style" }
+exact-kernel-style = { path = "../../kernel/style", features = ["decoration-styles"] }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
+exact-color = { path = "../../color" }
 exact-core-plan = { path = "../core-plan" }
 exact-core-eval = { path = "../core-eval" }
 exact-origin-state = { path = "../origin-state" }
@@ -26,4 +34,20 @@ contract = { path = "../../contract/cli" }
 exact-layout = { path = "../../layout/api" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_no_scene_colours)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_dynamic)', 'cfg(exact_core_product)', 'cfg(exact_field_decorations)', 'cfg(exact_inline_atoms)', 'cfg(exact_mac_table)', 'cfg(exact_native)', 'cfg(exact_no_scene_colours)', 'cfg(exact_font_smoothing)', 'cfg(exact_text_line_ink)', 'cfg(exact_host_appkit)', 'cfg(exact_popover_side)', 'cfg(exact_vectors)'] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "column"
+path = "tests/column.rs"
+
+[[test]]
+name = "link_map"
+path = "tests/link_map.rs"
+
+[[test]]
+name = "tier2_selected"
+path = "tests/tier2_selected.rs"

@@ -29,6 +29,7 @@
 //! - Each start leaks its catalog (a few hundred bytes), because `Start`'s schema is `'static`.
 
 use super::*;
+use crate::startup::SuiteBuild;
 use exact_collection_api::Descriptor;
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 use exact_engine_api::{
@@ -41,6 +42,7 @@ use exact_origin_start::{Launched, Progress, StartRefused, Started, Why};
 use exact_partition_writer::{NotPosted, Posted, ProjectedOrigin, Worker};
 use exact_plan::collection::CollectionPlan;
 use exact_store_api::Refusal as ByteRefusal;
+#[cfg(unix)]
 use exact_store_file_host::{collection_partition, NativeDirectory};
 
 pub(crate) mod observed;
@@ -210,7 +212,7 @@ impl exact_origin_start::Collection for Opened {
 type Report = exact_partition_writer::Report<CollectionCapability>;
 
 pub(super) struct PreparedCollection {
-    compiled: contract::CompiledCollection,
+    compiled: Arc<contract::CompiledCollection>,
     authored: bool,
     pub(super) offline_images: bool,
     app_id: String,
@@ -220,39 +222,34 @@ pub(super) struct PreparedCollection {
 
 impl PreparedCollection {
     pub(super) fn compile(app: &Path, data: Option<PathBuf>) -> Result<Self, String> {
-        Self::compile_in(app, data, CompileMode::Development)
+        Self::compile_in(app, data, CompileMode::Development, None)
     }
 
     pub(super) fn compile_in(
         app: &Path,
         data: Option<PathBuf>,
         mode: CompileMode,
+        shared: Option<Arc<contract::CompiledCollection>>,
     ) -> Result<Self, String> {
         let entry = app.join("app.contract");
-        let compiled = match mode {
-            CompileMode::Development | CompileMode::Authored => {
-                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?
-            }
-            CompileMode::Verification => {
-                let ported = contract::PortCompiled::captured(
-                    &entry,
-                    contract_lower::CaptureSites::Verification,
-                )
-                .map_err(|why| why.to_string())?;
+        let compiled = match shared {
+            Some(app) => app,
+            None => {
+                let ported = mode.compile_ported(&entry).map_err(|why| why.to_string())?;
                 let contract::PortCompiled::Collection(compiled) = ported else {
                     return Err("the app declares no origin collection; reopen it".into());
                 };
-                compiled
+                Arc::new(compiled)
             }
         };
         let mut prepared = Self::validate(app, compiled, data)?;
-        prepared.authored = matches!(mode, CompileMode::Authored);
+        prepared.authored = mode.is_authored();
         Ok(prepared)
     }
 
     pub(super) fn validate(
         app: &Path,
-        compiled: contract::CompiledCollection,
+        compiled: Arc<contract::CompiledCollection>,
         data: Option<PathBuf>,
     ) -> Result<Self, String> {
         let app_id = checked_app_id(app, &compiled)?.to_owned();
@@ -306,6 +303,10 @@ impl PreparedCollection {
         self.compiled.plan.plan()
     }
 
+    pub(super) fn source_map(&self) -> &contract::SourceMap {
+        &self.compiled.map
+    }
+
     fn has_app_sources(&self) -> bool {
         exact_core_plan::has_app_sources(self.compiled.plan.plan())
     }
@@ -326,19 +327,31 @@ fn dangling_link(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
-pub(super) type PrepareLink =
-    fn(&Path, Option<PathBuf>, CompileMode) -> Result<PreparedCollection, String>;
+pub(super) type PrepareLink = fn(
+    &Path,
+    Option<PathBuf>,
+    CompileMode,
+    Option<Arc<contract::CompiledCollection>>,
+) -> Result<PreparedCollection, String>;
 
 pub(super) type ProcessLink =
-    fn(&Begun, &Path, PreparedCollection, AppCarriers) -> Result<Live, String>;
+    fn(&Begun, &Path, PreparedCollection, AppCarriers, SuiteBuild) -> Result<Live, String>;
 
 pub(super) fn start(
     begun: &Begun,
     app: &Path,
     prepared: PreparedCollection,
     carriers: AppCarriers,
+    build: SuiteBuild,
 ) -> Result<Live, String> {
-    collection(begun, app, prepared, carriers, std::convert::identity)
+    collection(
+        begun,
+        app,
+        prepared,
+        carriers,
+        build,
+        std::convert::identity,
+    )
 }
 
 /// [`start`], the writer behind `door`.
@@ -365,6 +378,7 @@ pub(crate) fn start_with<D: Door + 'static>(
 /// Each fork owns its writer and directory until the engine has closed the store.
 pub fn verification_collection(
     app: &Path,
+    platform: Option<&'static str>,
     offline_images: bool,
 ) -> Result<impl Carries + Resolved + Provenance, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -372,7 +386,8 @@ pub fn verification_collection(
     let mut prepared = PreparedCollection::compile_in(
         app,
         Some(dir.path().join("data")),
-        CompileMode::Verification,
+        CompileMode::verification(platform),
+        None,
     )?;
     prepared.authored = true;
     prepared.offline_images = offline_images;
@@ -386,6 +401,7 @@ fn collection<D: Door + 'static>(
     app: &Path,
     prepared: PreparedCollection,
     carriers: AppCarriers,
+    build: SuiteBuild,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) -> Result<Live, String> {
     let carrier = if !prepared.has_app_sources() {
@@ -393,16 +409,31 @@ fn collection<D: Door + 'static>(
     } else if let Some(module) = carriers.module {
         Some(module(app, prepared.compiled.plan.plan())?)
     } else {
-        let starts = (carriers.process)(app)?;
-        Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
+        let (plan, map) = (prepared.plan(), &prepared.compiled.map);
+        let (faults, tell) = (begun.test_faults.as_ref(), begun.tell.clone());
+        match build.carrier(app, plan, map, faults, begun.compile_mode, tell)? {
+            Some(inline) => Some(inline),
+            None => {
+                let starts = (carriers.process)(app)?;
+                Some(carried::for_process(
+                    app,
+                    Ok(starts),
+                    faults,
+                    begun.compile_mode,
+                ))
+            }
+        }
     };
-    let engine = launch_prepared(
+    let mut engine = launch_prepared(
         begun.tell.clone(),
         app,
         prepared,
         || begun.prepare_dir(),
         door,
     )?;
+    if let Some(store) = &begun.test_window {
+        engine.keep_settings(store.clone());
+    }
     if let Some(carrier) = &carrier {
         carried::arm_session(carrier, begun.tell.clone());
     }
@@ -454,13 +485,21 @@ fn launch_in<D: Door>(
     prepare_session: impl FnOnce() -> Result<(), String>,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) -> Result<Collected<D>, String> {
-    let prepared = PreparedCollection::compile_in(app, data, mode)?;
+    let prepared = PreparedCollection::compile_in(app, data, mode, None)?;
     launch_prepared(tell, app, prepared, prepare_session, door)
 }
 
+#[cfg(unix)]
 pub(super) fn collection_directory(app_id: &str, name: &str) -> impl FnOnce() -> NativeDirectory {
     let partition = collection_partition(app_id, name);
     move || NativeDirectory::new(partition, Default::default())
+}
+
+// Windows tests reopen their own temporary store on reload. The native
+// file host needs Unix, so the same writer uses the portable reference store.
+#[cfg(windows)]
+fn collection_directory(_: &str, _: &str) -> impl FnOnce() -> exact_store_sqlite::SqliteDirectory {
+    || exact_store_sqlite::SqliteDirectory
 }
 
 /// The identity the compile read. The authored manifest must still state it.
@@ -513,7 +552,9 @@ pub(crate) fn launch_prepared<D: Door>(
             path.display()
         )
     };
+    #[cfg(unix)]
     let root = app.join(".exact");
+    #[cfg(unix)]
     if default_path
         || crate::canonical_destination(&path)
             .is_ok_and(|path| crate::under_session_root(app, &path))
@@ -704,13 +745,14 @@ pub(crate) fn rendered(app: &Path, app_id: &str, refused: StartRefused) -> Strin
 /// `.shells/app.json`, which the compile reads in its place, does not count.
 fn authored_id(app: &Path) -> Result<Option<String>, String> {
     let path = app.join("app.json");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+    let mut json: serde_json::Value = match std::fs::read(&path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let json: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    contract::apply_variant(&mut json)?;
     let id = json.pointer("/app/id").and_then(serde_json::Value::as_str);
     Ok(id.filter(|id| !id.is_empty()).map(str::to_owned))
 }
@@ -875,12 +917,107 @@ impl<D: Door> Engine for Collected<D> {
 /// Journal replay rebuilds an engine, which an origin session refuses ([`NO_REMAKE`]): its
 /// replay entries are reached only past that refusal, and refuse.
 impl<D: Door> Carries for Collected<D> {
+    fn test_stream(
+        &mut self,
+        cap: &Self::Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        self.dispatch(|engine| engine.stream_turn(cap, event))
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         self.dispatch(|engine| engine.test_clock(step))
     }
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.dispatch(|engine| engine.test_preference(name, value))
+    }
+
+    fn test_midi(&mut self, action: &api::TestMidi) -> Result<bool, String> {
+        use api::TestMidi::{Prefer, Receive, Sent};
+        match action {
+            Prefer {
+                state,
+                inputs,
+                outputs,
+            } => self.dispatch(|engine| {
+                engine.prefer_midi(state.as_deref(), inputs.as_deref(), outputs.as_deref())
+            })?,
+            Receive { input, packets } => {
+                self.dispatch(|engine| engine.deliver_midi(input, packets))?
+            }
+            Sent { output, data, at } => {
+                return self.engine.engine().sent_midi(output, data, *at);
+            }
+        }
+        Ok(true)
+    }
+
+    fn reread(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    fn refresh_sources(&mut self, sources: &[&str]) -> bool {
+        if sources.is_empty() {
+            self.dispatch(|engine| engine.refresh_app_sources())
+        } else {
+            self.dispatch(|engine| engine.refresh_terminal_sources(sources))
+        }
+    }
+
+    fn open_compiled_stream(&mut self, cap: &Self::Capability, lossless: bool) -> Verdict {
+        self.engine.open_stream_read(cap, lossless)
+    }
+
+    fn publish_compiled_stream_value(
+        &mut self,
+        cap: &Self::Capability,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Verdict {
+        self.engine.publish_stream_value_bytes(cap, sequence, bytes)
+    }
+
+    fn publish_compiled_stream_table(
+        &mut self,
+        cap: &Self::Capability,
+        sequence: u64,
+        table: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        self.engine.publish_stream_table(cap, sequence, table)
+    }
+
+    fn publish_compiled_stream_bytes(
+        &mut self,
+        cap: &Self::Capability,
+        sequence: u64,
+        bytes: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        self.engine.publish_stream_bytes(cap, sequence, bytes)
+    }
+
+    fn finish_compiled_stream(&mut self, cap: &Self::Capability) -> Verdict {
+        self.engine.finish_actor_read(cap)
+    }
+
+    fn keep_settings(&mut self, store: Arc<dyn exact_core_plan::RootSettings>) {
+        self.engine.set_root_settings(store);
+    }
+
+    fn reread_account(&mut self) -> bool {
+        self.dispatch(Collecting::refresh_account)
+    }
+
+    fn restore_window(&mut self, record: &str) {
+        let _ = self.dispatch(|engine| engine.restore_window_record(record));
+    }
+
+    fn settle_window(&mut self, writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>) {
+        self.dispatch(|engine| engine.settle_root_state(writes));
+    }
+
+    fn name_window_account(&mut self, account: &str) {
+        self.dispatch(|engine| engine.set_window_account(account));
     }
 
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {
@@ -926,6 +1063,9 @@ impl<D: Door> Carries for Collected<D> {
     }
     fn collected(&mut self) {
         self.pump();
+    }
+    fn collection_waits(&self) -> bool {
+        self.started.outstanding != 0
     }
     fn fixed(&self) -> Option<&'static str> {
         Some(NO_REMAKE)

@@ -1,4 +1,5 @@
 use super::*;
+use exact_module_schema::closure::SurfaceEntry;
 use resvg::tiny_skia::Pixmap;
 
 #[test]
@@ -18,10 +19,10 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
   state wide = false
   view:
     row:
-      image "assets/marks/path.svg" width=28 height=28
-      image (wide ? "./assets/marks/wide.svg" : "assets/marks/gradient.SVG") width=28 height=28
-      image "assets/marks/path.png"
-      image "assets/marks/raster.svg"
+      image "assets/marks/path.svg" width=28 height=28 alt=""
+      image (wide ? "./assets/marks/wide.svg" : "assets/marks/gradient.SVG") width=28 height=28 alt=""
+      image "assets/marks/path.png" alt=""
+      image "assets/marks/raster.svg" alt=""
       text "assets/marks/unused.svg"
 "#,
     )
@@ -90,15 +91,53 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
 }
 
 #[test]
+fn an_svg_load_uses_the_default_viewport_only_when_the_action_reads_it() {
+    let app = TempDir::new().unwrap();
+    let assets = app.path().join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(
+        assets.join("plain.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>"#,
+    )
+    .unwrap();
+    for (parameter, pixels) in [("", (27, 27)), ("(e: ImageLoadEvent)", (900, 450))] {
+        let source = format!(
+            r#"component App:
+  state ready = false
+  action loaded{parameter}:
+    ready = true
+  view:
+    image "assets/plain.svg" load=loaded
+"#
+        );
+        let (plan, map) =
+            contract::compile_path_source_mapped(&app.path().join("app.contract"), &source)
+                .unwrap();
+        exact_apple_stamp::stamp::bake_svg_images(app.path(), &plan, &map).unwrap();
+        let png = Pixmap::load_png(app.path().join("ExactImages/assets/plain.svg.3x.png")).unwrap();
+        assert_eq!((png.width(), png.height()), pixels);
+    }
+}
+
+#[test]
 fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     let app = TempDir::new().unwrap();
-    let (_, map) = contract::compile_path_source_mapped(
+    let (plan, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
-        r#"component App:
+        r#"data home: string = "assets/marks/home.svg"
+fn badge() -> string = "assets/marks/badge.svg"
+component App:
+  state picked = "symbol:star"
+  action pick(path: string):
+    picked = path
   state names = ["assets/marks/first.svg", "assets/marks/later.SVG", "assets/marks/bad.svg", "assets/marks/huge.svg"]
   view:
     column:
-      image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" })
+      button "Work" press=pick("assets/marks/work.svg")
+      image picked
+      image home alt=""
+      image badge() alt=""
+      image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" }) alt=""
       for file in ["assets/marks/row.svg"] key=file:
         image file
 "#,
@@ -107,14 +146,22 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     let bundle = TempDir::new().unwrap();
     let dir = bundle.path().join("assets/marks");
     fs::create_dir_all(&dir).unwrap();
-    let files = ["first.svg", "fallback.svg", "later.SVG", "row.svg"];
+    let files = [
+        "first.svg",
+        "fallback.svg",
+        "later.SVG",
+        "row.svg",
+        "work.svg",
+        "home.svg",
+        "badge.svg",
+    ];
     for name in files.into_iter().chain(["unrelated.svg"]) {
         fs::write(dir.join(name), include_str!("../marks/path.svg")).unwrap();
     }
     fs::write(dir.join("bad.svg"), "<svg bad").unwrap();
     let huge = include_str!("../marks/path.svg").replace("width=\"28\"", "width=\"4097\"");
     fs::write(dir.join("huge.svg"), huge).unwrap();
-    exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &map).unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &plan, &map).unwrap();
     let images = bundle.path().join("ExactImages/assets/marks");
     assert_eq!(fs::read_dir(&images).unwrap().count(), files.len());
     for name in files {
@@ -126,7 +173,7 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
 #[test]
 fn interpolated_names_do_not_select_other_staged_files() {
     let app = TempDir::new().unwrap();
-    let (_, map) = contract::compile_path_source_mapped(
+    let (plan, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
   view:
@@ -140,7 +187,7 @@ fn interpolated_names_do_not_select_other_staged_files() {
     fs::create_dir_all(&icons).unwrap();
     fs::write(icons.join("a.svg"), include_str!("../marks/path.svg")).unwrap();
     fs::write(icons.join("unrelated.svg"), "<svg bad").unwrap();
-    exact_apple_stamp::stamp::bake_svg_images(app.path(), &map).unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(app.path(), &plan, &map).unwrap();
     assert!(!app.path().join("ExactImages").exists());
 }
 
@@ -286,4 +333,83 @@ component W1:
         exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty(),
         "SVG stroke styles inside conditional arm must not be refused as UIKit styles"
     );
+}
+
+#[test]
+fn stock_dice_requires_the_features_linked_in_each_template() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.exact.dicecheck","name":"Dice"}}),
+    );
+    fs::write(app.path().join("app.contract"), r#"component App:
+  action roll:
+    haptic("success")
+  view:
+    column gesture="swipe(both, knee=64, commit=110, resistance=0.2)" swiperight=roll swipeleft=roll:
+      text "20" font-family="DejaVu Sans"
+      image "assets/sample.png" width=80 height=40 aria-label="Die"
+      svg width=64 height=64 viewBox="0 0 64 64":
+        path d="M4 4H28V28H4Z"
+"#).unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let current = HostPackManifest::default_for(sdk);
+        for (field, reason) in [
+            ("", ""),
+            ("gesture_bridge", "gesture_bridge_unsupported"),
+            ("svg_vectors", "svg_vectors_unsupported"),
+            ("images", "images_unsupported"),
+            ("custom_fonts", "custom_fonts_unsupported"),
+        ] {
+            let mut data = serde_json::to_value(&current).unwrap();
+            if !field.is_empty() {
+                data["hosts"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(field)
+                    .unwrap();
+            }
+            let manifest = serde_json::from_value(data).unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            let missing =
+                !field.is_empty() && (sdk == SdkTarget::Device || field == "gesture_bridge");
+            assert_eq!(
+                result.stampable, !missing,
+                "{sdk:?} without {field}: {:?}",
+                result.native_reasons
+            );
+            if missing {
+                assert!(result.native_reasons.iter().any(|r| r.kind == reason));
+            }
+            if sdk == SdkTarget::Device && field == "images" {
+                check_legacy_image_exports(app.path(), manifest);
+            }
+        }
+    }
+}
+
+fn check_legacy_image_exports(app: &Path, mut host: HostPackManifest) {
+    for (package, symbol, supported) in [
+        ("exact/images", "image", true),
+        ("exact/images", "other", false),
+        ("other/images", "image", false),
+    ] {
+        host.hosts[0].surface_set.entries = BTreeSet::from([SurfaceEntry {
+            package_id: package.into(),
+            provider: "ios".into(),
+            slice: "default".into(),
+            symbol_kind: "view".into(),
+            symbol_name: symbol.into(),
+            view_commands: vec![],
+            target_schema_digest: "0".repeat(64),
+        }]);
+        let result = classify_template(app, SdkTarget::Device, &host);
+        assert_eq!(result.stampable, supported, "{package} {symbol}");
+        if !supported {
+            assert!(result
+                .native_reasons
+                .iter()
+                .any(|r| r.kind == "images_unsupported"));
+        }
+    }
 }

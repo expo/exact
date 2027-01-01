@@ -17,22 +17,13 @@ use contract_syntax::tool::{Consequence, Tool};
 use contract_syntax::{Component, File, Span, Stmt};
 use contract_types::Ty;
 
-/// The commands a call's commit does not run: each moves the person's view
-/// (LLP 1111 D4a; the runner's `modules/calls.rs` skips them).
-pub const SKIPPED: &[&str] = &[
-    "focus",
-    "blur",
-    "scrollIntoView",
-    "selectText",
-    "setSelectionRange",
-    "fastSeek",
-    "load",
-    "haptic",
-];
+pub use exact_plan::TOOL_SKIPS as SKIPPED;
 /// The commands it runs as a press would.
 pub const RUN: &[&str] = &[
+    contract_syntax::inline::forget::FORGET,
     "postMessage",
     "sendGameMessage",
+    "motion",
     "stopSounds",
     "setSounds",
     "preventDefault",
@@ -47,7 +38,7 @@ impl Lowerer<'_> {
                 return Err(err_one(
                     "tool-root",
                     format!(
-                        "`tool {}` is in component `{}`: a tool names a root action, so only the root component declares one (LLP 1111 D2)",
+                        "`tool {}` is in component `{}`: a tool names a root action, so only the root component declares one",
                         t.name, c.name
                     ),
                     t.span,
@@ -64,7 +55,8 @@ impl Lowerer<'_> {
                 ));
             }
             let Some(a) = root.actions.iter().position(|x| x.name == t.action.0) else {
-                let names: Vec<&str> = root.actions.iter().map(|x| x.name.as_str()).collect();
+                let actions = root.actions.iter().filter(|x| x.is_authored());
+                let names: Vec<&str> = actions.map(|x| x.name.as_str()).collect();
                 return Err(err_one(
                     "tool-action",
                     format!(
@@ -87,7 +79,7 @@ impl Lowerer<'_> {
                     return Err(err_one(
                         "tool-condition-type",
                         format!(
-                            "`{clause} when` of `tool {}` is a condition, a bool; this is {ty:?}",
+                            "`{clause} when` of `tool {}` is a condition, a bool; this is `{ty}`",
                             t.name
                         ),
                         t.span,
@@ -115,7 +107,7 @@ impl Lowerer<'_> {
                 return Err(err_one(
                     "tool-command",
                     format!(
-                        "`tool {}` reaches `{name}`, which acts in the person's name, waits for them or reaches outside the app, and a caller is not the person (LLP 1111 D4a): write the tool's own action without it",
+                        "`tool {}` reaches `{name}`, which acts in the person's name, waits for them or reaches outside the app, and a caller is not the person: write the tool's own action without it",
                         t.name
                     ),
                     span,

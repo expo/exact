@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use super::swift_hooks::{create_app_session, launch_hooks, SwiftHooks};
 use super::*;
 
@@ -50,7 +51,7 @@ fn hatch_only_products_select_exact_hatches_and_revert_when_unprovided() {
         .iter()
         .any(|s| s.ends_with("native-views/HatchHost.swift")));
     let base_archive = base.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(!base_archive.hatches);
+    assert!(!base_archive.uikit.hatches);
     let base_args = core_archive_recipe("out", &base_archive, Some("links.rs")).unwrap();
     assert!(!base_args.iter().any(|a| a.contains("exact_hatches")));
     let (base_header, base_swift) = base.scene_headers(false, false, false, false, false);
@@ -86,7 +87,7 @@ fn hatch_only_products_select_exact_hatches_and_revert_when_unprovided() {
         .iter()
         .any(|s| s.ends_with("native-views/HatchHost.swift")));
     let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(archive.hatches);
+    assert!(archive.uikit.hatches);
     assert!(core_archive_recipe("out", &archive, None).is_err());
     let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
     assert!(args.iter().any(|a| a.contains("exact_hatches")));
@@ -158,28 +159,27 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         r#"component App:
   view:
     column hatch="marker":
-      select aria-label="Mood":
+      select appearance="-exact-wheel" aria-label="Mood":
         option "Calm" value="c"
 "#,
     )
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
 
-    // 1. Without provider: production selector picks SessionArchive and base native schema.
+    // A pop-up would select a dedicated archive for title measurements even without a hatch.
     let mut unprovided = Selected::of(&BuildAction::Link);
     unprovided
         .select_plan_providers(&plan, &serde_json::Value::Null, app, (false, false, false))
         .unwrap();
     let (plain_dedicated, plain_session) =
         unprovided.select_session_archive(Some(&plan), false, false, None);
-    assert!(!plain_dedicated && plain_session.is_some());
+    assert!(!plain_dedicated && plain_session.is_some_and(|archive| archive.select_control));
     let (_, plain_swift) = unprovided.scene_headers(false, false, true, true, false);
     let plain_version = swift_schema_version(plain_swift);
     let plain_children = swift_enum_value(plain_swift, "children");
     assert!(crate::admit_ios_plan(&plan, app, true).is_ok());
 
-    // 2. With legacy modules/apple/Hatch.swift: production selector promotes to Own::Core
-    // before SessionArchive, sets exact_hatches, shifts Children by +1, and sets schema bit 17.
+    // Adding the provider must select a dedicated archive with the hatch table.
     std::fs::create_dir_all(app.join("modules/apple")).unwrap();
     std::fs::write(
         app.join("modules/apple/Hatch.swift"),
@@ -196,7 +196,7 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         "hatch+select must bypass SessionArchive"
     );
     let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(archive.hatches);
+    assert!(archive.uikit.hatches);
     let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
     assert!(args.iter().any(|a| a.contains("exact_hatches")));
     let (header, swift) = own.scene_headers(false, false, true, true, false);
@@ -204,7 +204,7 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
     assert_eq!(swift_schema_version(swift), plain_version | (1 << 17));
     assert_eq!(swift_enum_value(swift, "children"), plain_children + 1);
 
-    // 3. Origin, resident, Canvas, and world products refuse provided hatches consistently.
+    // Origin, resident, Canvas and world products all refuse provided hatches.
     assert!(crate::admit_ios_plan(&plan, app, true).is_err());
     for (flags, worlds) in [
         ((true, false, false), false), // canvas
@@ -213,12 +213,14 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         ((false, false, false), true), // world
     ] {
         let mut blocked = Selected::of(&BuildAction::Link);
+        let mut manifest = serde_json::Value::Null;
         if worlds {
             blocked.set_worlds(true);
+            manifest = serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}});
         }
         assert!(
             blocked
-                .select_plan_providers(&plan, &serde_json::Value::Null, app, flags)
+                .select_plan_providers(&plan, &manifest, app, flags)
                 .is_err(),
             "non-standalone flags {flags:?} worlds={worlds} must refuse provided hatches"
         );
@@ -310,11 +312,11 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
         links += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
         links += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
         links += &create_app_session("exact_session_create", "measureText", false);
-        SwiftHooks::default().select_menus(&mut links, &mut Vec::new(), false, false, false, false);
+        SwiftHooks::default().select_menus(&mut links, &mut Vec::new(), false, false, false);
         if hatches {
             links += "@MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? { name == \"marker\" ? exactModule : nil }\n";
         }
-        SwiftHooks {
+        let hooks = SwiftHooks {
             appearance: true,
             visual_effects: true,
             colour_scopes,
@@ -328,8 +330,8 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             native_views: include_dual,
             hatches,
             ..Default::default()
-        }
-        .emit(&mut links);
+        };
+        hooks.emit(&mut links);
         if include_dual {
             links += "@MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? { exactModule.views[tag] != nil ? (exactModule, tag) : nil }\n";
         }
@@ -343,6 +345,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/Applier.swift"),
             r.join("apple/swift/ApplierTake.swift"),
             r.join("apple/swift/ApplierApply.swift"),
+            r.join("apple/swift/ApplierMount.swift"),
             r.join("apple/swift/Snapshot.swift"),
             r.join("apple/scene/SceneReads.swift"),
             r.join("apple/swift/Reports.swift"),
@@ -351,9 +354,12 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/Control.swift"),
             r.join("apple/swift/NativeAppearance.swift"),
             r.join("apple/swift/NativeInput.swift"),
-            r.join("apple/swift/KeyboardHost.swift"),
+            r.join("apple/keyboard/KeyboardHost.swift"),
             r.join("apple/tabs/TabBarHost.swift"),
+            r.join("apple/tabs/TabBarLayout.swift"),
+            r.join("apple/tabs/TabAccessory.swift"),
         ];
+        sources.applier_sources(&hooks, false);
         if colour_scopes {
             sources.push(r.join("apple/swift/ColourScopes.swift"));
         }
@@ -361,9 +367,11 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             let access_swift = dir.join("SceneAccessibility.swift");
             std::fs::write(&access_swift, exact_scene::ACCESSIBILITY_SWIFT).unwrap();
             sources.push(access_swift);
-            sources.push(r.join("apple/swift/Accessibility.swift"));
+            sources.push(r.join("apple/accessibility/Accessibility.swift"));
             sources.push(r.join("apple/swift/Dialogs.swift"));
-            sources.push(r.join("apple/swift/TestIdentifiers.swift"));
+            sources.push(r.join("apple/swift/DialogPresentation.swift"));
+            sources.push(r.join("apple/swift/AlertUpdate.swift"));
+            sources.push(r.join("apple/accessibility/TestIdentifiers.swift"));
             super::super::captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut bridge,
@@ -387,6 +395,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
         if hatches {
             sources.push(r.join("apple/native-views/HatchHost.swift"));
         }
+        super::super::link_moments(&dir, &mut sources).unwrap();
 
         let mut args: Vec<String> = vec![
             "--sdk",
@@ -499,4 +508,54 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             "removed legacy symbols must not exist ({tag})"
         );
     }
+}
+
+#[test]
+fn scroll_edge_bar_uses_a_hatch_without_an_app_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.json"),
+        r#"{"name":"Bars","app":{"id":"dev.exact.bars","name":"Bars"},"data":["edge"],"hatches":{"scroll-edge-bar":["ios"]}}"#).unwrap();
+    let entry = app.join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"keyframes away:
+  from opacity=1
+  to opacity=0
+routes nav:
+  home "/"
+component App:
+  action goBack:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="goBack":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationScroll="items" -exact-exit-animation="away 1s linear":
+          header:
+            text "Bars" role="heading" aria-level=2
+          scroll id="items" height=200:
+            text "Body"
+          row hatch="scroll-edge-bar" data-edge="top":
+            text "Filters"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let mut own = Selected::of(&BuildAction::Link);
+    own.select_plan_providers(&plan, &serde_json::Value::Null, app, (false, false, false))
+        .unwrap();
+    let mut sources = Vec::new();
+    swift_link::select_opt_in_hosts(&plan, app, false, false, false, &mut sources, &own).unwrap();
+    assert!(sources
+        .iter()
+        .any(|s| s.ends_with("motion/ShadowExit.swift")));
+    assert!(!own.packages.has_hatches());
+    assert!(own.is_core());
+    assert!(
+        own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true)
+            .uikit
+            .hatches
+    );
+    let (header, swift) = own.scene_headers(false, false, true, false, false);
+    assert!(header.contains("ExactSceneHatch") && swift.contains("case `hatch`"));
 }

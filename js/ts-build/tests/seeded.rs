@@ -6,15 +6,16 @@
 use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
-    admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, AdmitCounts,
-    BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
+    admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, factory_esm,
+    AdmitCounts, BuildMode, BuildRequest, BundleManifest, Factory, PublicEnv, Tools, CHECKER_ENV,
+    TOOLS_DIR_ENV,
 };
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 #[cfg(windows)]
 use std::os::windows::process::ExitStatusExt;
-use std::{cell::RefCell, env, fs, path::Path, process::Output, time::Instant};
+use std::{cell::RefCell, env, fs, path::Path, process::Command, process::Output, time::Instant};
 
 fn simple_sourcemap(sources: &[&str], line_source_indices: &[Option<usize>]) -> String {
     let mut mappings = String::new();
@@ -341,6 +342,90 @@ fn seeded_authored_strings_cannot_spoof_origin_or_intl() {
 }
 
 #[test]
+fn seeded_checker_variable_names_a_program_on_path() {
+    let driver = Path::new(env!("CARGO_BIN_EXE_exact-ts-build"));
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let suffix = env::consts::EXE_SUFFIX;
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    fs::write(dir.path().join(format!("bin/esbuild{suffix}")), b"").unwrap();
+    // The driver stands in for a Bun without `check`: it fails and prints only to stderr.
+    // Windows tools often report the suffix in capitals.
+    let name = format!("Bun{}", suffix.to_uppercase());
+    let programs = dir.path().join("programs");
+    fs::create_dir(&programs).unwrap();
+    fs::hard_link(driver, programs.join(&name)).unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.ts"), "export const x = 1;\n").unwrap();
+    let request = dir.path().join("request.json");
+    let json = serde_json::json!({
+        "app_dir": app, "contract_dts": "", "sources": [], "dev": false, "skip_typecheck": false
+    });
+    fs::write(&request, json.to_string()).unwrap();
+
+    let run = |checker: &str, bundler: &str| {
+        let out = Command::new(driver)
+            .env(TOOLS_DIR_ENV, dir.path())
+            .env(CHECKER_ENV, checker)
+            .env("EXACT_TS_BUNDLER", bundler)
+            .env("PATH", &programs)
+            .stdin(fs::File::open(&request).unwrap())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let invalid = run(&name, "Bun");
+    assert!(invalid.contains("Unknown TypeScript bundler"), "{invalid}");
+    assert!(invalid.contains(TOOLS_DIR_ENV), "{invalid}");
+    let found = run(&name, "");
+    assert!(found.contains("Bun 1.4.5 or later"), "{found}");
+    let missing = run("absent", "");
+    assert!(
+        missing.contains("no TypeScript checker at `absent`"),
+        "{missing}"
+    );
+}
+
+#[test]
+fn seeded_request_from_a_newer_exact_is_refused() {
+    let request = tempfile::NamedTempFile::new().unwrap();
+    let json = r#"{"app_dir":"","contract_dts":"","sources":[],"dev":false,"skip_typecheck":false,"later":1}"#;
+    fs::write(&request, json).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+        .stdin(fs::File::open(&request).unwrap())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let why = String::from_utf8(out.stderr).unwrap();
+    assert!(why.contains("unknown field `later`"), "{why}");
+}
+
+#[test]
+fn seeded_request_with_another_package_declaration_is_refused() {
+    use sha2::{Digest, Sha256};
+    let vision = include_bytes!("../../../modules/registry/declarations/vision.json");
+    let same = format!("{:x}", Sha256::digest(vision));
+    let run = |id: &str, hash: &str| {
+        let request = tempfile::NamedTempFile::new().unwrap();
+        let json = serde_json::json!({
+            "app_dir": "", "contract_dts": "", "sources": [], "dev": false,
+            "skip_typecheck": false, "packages": { id: hash }
+        });
+        fs::write(&request, json.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+            .stdin(fs::File::open(&request).unwrap())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let refused = |id: &str| format!("another declaration of {id}");
+    assert!(run("@exact/vision", "0").contains(&refused("@exact/vision")));
+    assert!(run("@exact/later", &same).contains(&refused("@exact/later")));
+    let why = run("@exact/vision", &same);
+    assert!(!why.contains("another declaration"), "{why}");
+}
+
+#[test]
 fn seeded_tools_missing_refusal_names_tool_directory() {
     let dir = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(dir.path()).unwrap_err();
@@ -360,6 +445,51 @@ fn seeded_tools_missing_refusal_names_tool_directory() {
     let err2 = Tools::resolve_in(dir.path()).unwrap_err();
     assert_eq!(err2.code(), "contract-ts-tools-missing");
     assert!(err2.to_string().contains("lib/tsc or bin/tsc"), "{err2}");
+}
+
+#[test]
+fn seeded_a_tool_that_cannot_start_is_no_fault_of_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, directory) = (dir.path().join("app"), dir.path().join("tools"));
+    let [bundler, checker] = ["bin/esbuild", "lib/tsc"].map(|name| {
+        let tool = directory
+            .join(name)
+            .with_extension(env::consts::EXE_EXTENSION);
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(tool, "no program").unwrap();
+        Path::new(name).file_name().unwrap().to_str().unwrap()
+    });
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.ts"), "export const f = () => 1;\n").unwrap();
+    let tools = Tools::resolve_in(&directory).unwrap();
+    let build = |skip_typecheck| {
+        let req = BuildRequest {
+            app_dir: &app,
+            entry_file: "app.ts",
+            contract_dts: "",
+            expected_sources: &["f".into()],
+            dep_root: None,
+            grants: GrantedCapabilities::default(),
+            mode: BuildMode::Development { skip_typecheck },
+        };
+        build_with_output(&tools, &req, &|command| command.output()).unwrap_err()
+    };
+    let account = factory_esm(
+        &tools,
+        Factory::Login,
+        "app.ts",
+        [("app.ts", &b"export {}"[..])],
+        None,
+    );
+    for (error, tool) in [
+        (build(false), checker),
+        (build(true), bundler),
+        (account.unwrap_err(), bundler),
+    ] {
+        assert_eq!(error.code(), "toolchain.execute", "{error}");
+        assert!(error.message.starts_with("Cannot start "), "{error}");
+        assert!(error.message.contains(tool), "{error}");
+    }
 }
 
 fn assert_admit_cost_law(
@@ -621,6 +751,94 @@ fn seeded_native_bundle_limit_precedes_dependency_admission() {
     assert!(err.message.contains(dep), "{err}");
 }
 
+/// The stand-in bundler reports each output that a build must refuse. The first case builds, so
+/// a refusal comes from the output it names.
+#[test]
+fn seeded_bundler_output_must_match_the_contract() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export function run() {}").unwrap();
+    let tools = fixture_tools(app.path());
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["run".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: true,
+        },
+    };
+    let build = |failed: bool, exports: &[&str], imports: &[&str], extra: &str| {
+        build_with_output(&tools, &req, &|cmd| {
+            let bundling = cmd.get_args().any(|arg| arg == "--bundle");
+            if bundling {
+                let stage = cmd.get_current_dir().unwrap();
+                let code = "function run() { return 1; }\nexport { run };\n";
+                fs::write(stage.join("app.bundle.mjs"), code)?;
+                let map = simple_sourcemap(&["app.ts"], &[Some(0), Some(0)]);
+                fs::write(stage.join("app.bundle.mjs.map"), map)?;
+                let imports: Vec<_> = imports
+                    .iter()
+                    .map(|path| serde_json::json!({"path": path, "external": true}))
+                    .collect();
+                let mut meta = serde_json::json!({
+                    "inputs": {"app.ts": {}},
+                    "outputs": {
+                        "app.bundle.mjs": {"imports": imports, "exports": exports,
+                            "inputs": {"app.ts": {"bytesInOutput": 28}}},
+                        "app.bundle.mjs.map": {}
+                    }
+                });
+                if !extra.is_empty() {
+                    meta["outputs"][extra] = serde_json::json!({});
+                }
+                fs::write(stage.join("meta.json"), meta.to_string())?;
+            }
+            Ok(Output {
+                status: std::process::ExitStatus::from_raw(if bundling && failed { 1 } else { 0 }),
+                stdout: b"1.0.0\n".to_vec(),
+                stderr: b"Could not resolve \"exact:fs\"".to_vec(),
+            })
+        })
+    };
+    assert_eq!(
+        build(false, &["run"], &[], "").unwrap().manifest.exports,
+        ["run"]
+    );
+    for (refusal, code, text) in [
+        (
+            build(false, &[], &[], ""),
+            "contract-ts-exports",
+            "missing required export(s): run",
+        ),
+        (
+            build(false, &["run", "helper"], &[], ""),
+            "contract-ts-exports",
+            "exports undeclared export(s): helper",
+        ),
+        (
+            build(false, &["run"], &[], "app.bundle.css"),
+            "contract-ts-bundle",
+            "app.bundle.css",
+        ),
+        (
+            build(false, &["run"], &["exact:fs"], ""),
+            "contract-ts-bundle",
+            "forbidden external/dynamic imports: [\"exact:fs\"]",
+        ),
+        (
+            build(true, &["run"], &[], ""),
+            "contract-ts-bundle",
+            "Could not resolve \"exact:fs\"",
+        ),
+    ] {
+        let err = refusal.expect_err(text);
+        assert_eq!(err.code(), code, "{err}");
+        assert!(err.message.contains(text), "{err}");
+    }
+}
+
 #[test]
 fn seeded_sqlite_grant_stops_native_and_standalone_builds() {
     let source = r#"export const grants = "sqlite.open app:/data/probe.db";
@@ -638,15 +856,18 @@ export function probe() { return "ready"; }"#;
         grants: Default::default(),
         mode: BuildMode::Release,
     };
+    // The grants are named first, even where no tool can start.
     let error = build_with_output(&tools, &request, &|_| {
-        panic!("ran a tool before checking grants")
+        Err(std::io::ErrorKind::NotFound.into())
     })
     .unwrap_err();
     assert_eq!(error.code(), "contract-ts-grants");
     assert!(error.message.contains("sqlite.open"));
     let standalone = exact_js_ibex_compile::compile_app_entry(source).unwrap_err();
     assert!(
-        standalone.to_string().contains(&error.message),
+        standalone
+            .to_string()
+            .contains(error.message.lines().next().unwrap()),
         "{standalone}"
     );
 }
@@ -893,4 +1114,118 @@ fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
             .contains("cannot identify source map comments in invalid module syntax"),
         "{err}"
     );
+}
+
+#[test]
+fn seeded_closed_helper_inputs_across_origins() {
+    let inputs = ["node_modules/pkg/index.mjs", "app.ts"];
+    let map = simple_sourcemap(&inputs, &[None, None, None, Some(0), Some(1)]);
+    let admit = |s: &str| admit_bundle_with_origins(s, &map, &inputs, Default::default());
+    let source = "var keys = Object.getOwnPropertyNames;\n\
+        var load = (fn, res) => () => fn && (res = (0, fn[keys(fn)[0]])(fn = 0));\n\
+        var bind = (t, a) => { for (var k in a) put(t, k, { get: a[k] }) };\n\
+        bind(out, { a: () => 1 }); load({ 'pkg.js'() {} });\n\
+        bind(app, { b: () => 2 });\n";
+    assert_eq!(admit(source).unwrap().0, source);
+    for (from, to) in [
+        ("a[k]", "a[input]"),
+        ("put(t", "k = input, put(t"),
+        ("a[k]", "a[k]()"),
+        ("var keys", "Object = other; var keys"),
+        ("var keys", "var Object = other, keys"),
+        ("for (", "mutate(a); for ("),
+        ("for (", "a = other; for ("),
+        ("in a", "in other"),
+        ("a: ()", "[key]: ()"),
+        ("a: ()", "...other, a: ()"),
+        ("a: ()", "__proto__: other, a: ()"),
+        ("bind(app", "alias(bind); bind(app"),
+        ("bind(app", "bind(...args); bind(app"),
+        ("b: ()", "require: ()"),
+        ("keys(fn)", "keys(other)"),
+        ("[0]", "[input]"),
+        ("Object.getOwnPropertyNames", "other"),
+        ("fn = 0", "fn = other"),
+        ("load({", "keys = fake; load({"),
+        ("'pkg.js'", "'constructor'"),
+    ] {
+        let changed = source.replace(from, to);
+        assert!(admit(&changed).is_err(), "{changed}");
+    }
+    let err = admit(&source.replace("a: ()", "[input]: ()")).unwrap_err();
+    assert!(
+        err.message
+            .contains("generated helper `bind` at bundle line 3"),
+        "{err}"
+    );
+    assert!(
+        err.message.contains("node_modules/pkg/index.mjs:1:1"),
+        "{err}"
+    );
+    assert_eq!(err.location.unwrap().line, 1);
+}
+
+#[test]
+fn seeded_method_keys_and_browser_bindings_cross_origins() {
+    let inputs = ["node_modules/pkg/index.mjs", "app.ts"];
+    let map = simple_sourcemap(&inputs, &[Some(1), Some(0), Some(1), Some(0)]);
+    let admit = |s: &str| admit_bundle_with_origins(s, &map, &inputs, Default::default());
+    let source = "const window = 1;\nconst x = {\nget process() { return window }, with() {}\n};";
+    assert_eq!(admit(source).unwrap().0, source);
+    let err = admit(&source.replace("const window = 1;", "{ const window = 1; }")).unwrap_err();
+    assert!(err.message.contains("`window` in app"), "{err}");
+}
+
+#[test]
+fn seeded_view_name_comparison_confines_the_constructor() {
+    let source = r#"function isBytes(a) { return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" }"#;
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let admit = |s: &str| admit_source(s, origin, Default::default());
+        assert!(admit(source).passed());
+        for changed in [
+            "a.constructor",
+            "a.constructor()",
+            "a.constructor.name",
+            "a.constructor.name() === 'Uint8Array'",
+            "a.constructor.constructor('return 1')()",
+            "a.constructor.name === input",
+            "b.constructor.name === 'Uint8Array'",
+            "a.constructor.name === 'Uint8Array' && a.constructor",
+        ] {
+            let code = source.replace("a.constructor.name === \"Uint8Array\"", changed);
+            assert!(!admit(&code).passed_after_trap_rewrite(), "{code}");
+        }
+        assert!(!admit(&source.replace("isView", "other")).passed());
+    }
+}
+
+#[test]
+fn seeded_crypto_probe_keeps_the_grant_at_the_call() {
+    let probe = r#"var c = typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0;"#;
+    let check = |tail: &str, grant| {
+        let src = format!("{probe} function f() {{ {tail} }}");
+        admit_source(
+            &src,
+            ModuleOrigin::AppAuthored,
+            GrantedCapabilities {
+                crypto_random: grant,
+                ..Default::default()
+            },
+        )
+    };
+    assert!(check("return c && typeof c.getRandomValues === 'function'", false).passed());
+    let call = "return c.getRandomValues(new Uint8Array(1))";
+    assert_eq!(
+        check(call, false).findings[0].symbol,
+        "crypto.getRandomValues"
+    );
+    assert_eq!(check(call, true).bridged_e14.len(), 1);
+    for escape in [
+        "return c",
+        "return c.getRandomValues",
+        "c = other",
+        "return c[method]()",
+    ] {
+        assert!(!check(escape, true).passed(), "{escape}");
+    }
 }

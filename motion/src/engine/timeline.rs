@@ -32,6 +32,8 @@ use crate::property::Property;
 pub enum NamedTimeline {
     /// The drag timeline this node's presented translate drives.
     Source(u64),
+    /// The same drag measured in signed percentages of its swipe threshold.
+    Knee(u64),
     /// A scroll or view timeline: this scroller's offset on `x` or `y`.
     Scroll {
         /// The scroller's node.
@@ -45,12 +47,38 @@ pub enum NamedTimeline {
     Missing,
 }
 
+/// The element whose drag a name means at `node`: the nearest one from there up that sets the name,
+/// or the only one inside the nearest `timeline-scope` that lists it (LLP 1057.003 D4). `Err` has
+/// what the name means without one. `setting` has every element that sets the name.
+pub fn named_drag(
+    node: u32,
+    up: impl Fn(u32) -> Option<u32>,
+    sets: impl Fn(u32) -> bool,
+    scopes: impl Fn(u32) -> bool,
+    setting: impl IntoIterator<Item = u32>,
+) -> Result<u32, NamedTimeline> {
+    let path = |from| core::iter::successors(Some(from), |&at| up(at));
+    let at = path(node)
+        .find(|&at| sets(at) || scopes(at))
+        .ok_or(NamedTimeline::Missing)?;
+    if sets(at) {
+        return Ok(at);
+    }
+    // The nearest scope of a name keeps it from those further out.
+    let mut inside = (setting.into_iter())
+        .filter(|&source| path(source).skip(1).find(|&outer| scopes(outer)) == Some(at));
+    match (inside.next(), inside.next()) {
+        (Some(only), None) => Ok(only),
+        _ => Err(NamedTimeline::Inactive),
+    }
+}
+
 /// The timelines, in declaration order. A page has a handful; a scan is
 /// cheaper, in code and time, than a map.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Timelines {
-    /// Each drag source node, and whether it reads the `x` axis.
-    sources: Vec<(u64, bool)>,
+    /// Each drag source node, its axis and its position in percent of the knee.
+    sources: Vec<(u64, bool, f64)>,
     /// Each consumer node, what its name resolved to, and its range in points.
     bound: Vec<(u64, NamedTimeline, [f64; 2])>,
     /// Each scroller a host has given an offset, and that offset.
@@ -85,15 +113,28 @@ impl Engine {
         let at = self.timelines.sources.iter().position(|s| s.0 == node);
         match (x, at) {
             (Some(x), Some(i)) => self.timelines.sources[i].1 = x,
-            (Some(x), None) => self.timelines.sources.push((node, x)),
+            (Some(x), None) => self.timelines.sources.push((node, x, 0.)),
             (None, Some(i)) => {
                 self.timelines.sources.remove(i);
             }
             (None, None) => return,
         }
         for i in 0..self.timelines.bound.len() {
-            if self.timelines.bound[i].1 == NamedTimeline::Source(node) {
+            if matches!(self.timelines.bound[i].1, NamedTimeline::Source(s) | NamedTimeline::Knee(s) if s == node)
+            {
                 self.seek_timeline(i);
+            }
+        }
+    }
+
+    /// Supply the swipe position alongside its presented translation.
+    pub fn set_swipe_percent(&mut self, node: u64, percent: f64) {
+        if let Some(source) = self.timelines.sources.iter_mut().find(|s| s.0 == node) {
+            source.2 = percent;
+            for i in 0..self.timelines.bound.len() {
+                if self.timelines.bound[i].1 == NamedTimeline::Knee(node) {
+                    self.seek_timeline(i);
+                }
             }
         }
     }
@@ -212,17 +253,22 @@ impl Engine {
         // the range; `None` for no timeline, NaN for an inactive one. A
         // source the engine has not heard of yet is no timeline until it is.
         let progress = match timeline {
-            NamedTimeline::Source(s) => self
+            NamedTimeline::Source(s) | NamedTimeline::Knee(s) => self
                 .timelines
                 .sources
                 .iter()
                 .find(|x| x.0 == s)
-                .and_then(|&(_, x)| Some((self.value(s, Property::Translate)?, x)))
-                .map(|(v, x)| {
+                .and_then(|&(_, x, percent)| {
+                    if timeline == NamedTimeline::Knee(s) {
+                        return Some(percent);
+                    }
+                    let v = self.value(s, Property::Translate)?;
+                    Some(if x { v.x } else { v.y })
+                })
+                .map(|at| {
                     // Unclamped: outside the range the animation is before or
                     // after its interval, and its fill decides, as on a CSS
                     // scroll timeline.
-                    let at = if x { v.x } else { v.y };
                     if a == b {
                         return step(at);
                     }

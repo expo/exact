@@ -30,7 +30,7 @@ interface ExactAppHost {
  * Default [Application] owning one shared native `ExactApp` handle and live `ExactActivity`
  * session registry per app instance (`LLP 1212.003` D3, `P12`).
  */
-open class ExactApplication : Application(), ExactAppHost {
+open class ExactApplication : LaunchingApplication(), ExactAppHost {
     private val appLock = Any()
     @Volatile
     private var appHandle: Long = 0L
@@ -90,6 +90,7 @@ open class ExactApplication : Application(), ExactAppHost {
             } catch (_: UnsatisfiedLinkError) {
                 0L
             }
+            if (KEPT_MUTATIONS && created != 0L) bindKeptMutations(created)
             appHandle = created
             return created
         }

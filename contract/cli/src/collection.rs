@@ -7,6 +7,49 @@
 use super::*;
 use exact_plan::collection::CollectionPlan;
 
+pub use exact_core_plan::lists::uses_tile_reorder as has_mounted_reorder;
+
+/// The hosts that move a tile in both directions.
+pub(crate) fn drags_tiles(target: &str) -> bool {
+    matches!(target, "ios" | "android" | "web")
+}
+
+pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerError {
+    let remedy = match target {
+        "windows" => "Use buttons to move tiles earlier or later",
+        "linux" => "Use a vertical `list virtualized=true` with a height and `box` handles",
+        _ => "Use a vertical `list virtualized=true` with a height and no grid or flex layout",
+    };
+    contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        span,
+        message: format!(
+            "`{target}` cannot drag tiles with `reorderdrop`. {remedy}, or target iOS, Android or web."
+        ),
+    }
+}
+
+/// The preview cannot reorder a mounted grid or a virtualized strip.
+pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<CompileError>> {
+    let (plan, map) = match &app {
+        PortCompiled::Ordinary(plan, map) => (plan, map),
+        PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
+    };
+    let (plan, full) = map.unpruned().map_or((plan, map), |(p, m)| (p, m));
+    let (sites, _) = full.parts();
+    let grids = sites.grid_reorder.iter();
+    let errors: Vec<_> = grids
+        .map(|&span| grid_refusal("preview", span).into())
+        .chain(crate::map::reorder_refusals(plan, "preview", Some(full)))
+        .map(|error| map.parts().1.resolve(error))
+        .collect();
+    if errors.is_empty() {
+        Ok(app)
+    } else {
+        Err(errors)
+    }
+}
+
 /// An app whose source declares an origin collection, compiled once with its development
 /// map: the envelope a collection engine opens, the plan and declaration it carries, and
 /// the map of the nodes it produces.
@@ -86,7 +129,11 @@ pub(crate) fn compile_in(
     )?;
     let map = map.expect("a mapped compile has a map");
     if let Some(target) = target {
-        map.check_host_support(target)?;
+        let plan = match &lowered {
+            contract_lower::LoweredPlan::Ordinary(plan) => plan,
+            contract_lower::LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
+        map.check_host_support(target, plan)?;
     }
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),
@@ -99,6 +146,27 @@ pub(crate) fn compile_in(
             })
         }
     })
+}
+
+/// Whether the Android host keeps this collection. It stores what the app writes itself.
+pub fn check_android_collection(app: &CollectionPlan) -> Result<(), String> {
+    let plan = app.plan();
+    let refused = if app.account_partition().is_some() {
+        "a collection per signed-in account. Remove `partition account keep-sealed`"
+    } else if app.declaration().authority != exact_plan::collection::ORIGIN {
+        "a collection that a source serves. Declare it `origin`"
+    } else if plan.app_id.is_empty() {
+        "a collection without the app's id. Set `app.id` in app.json"
+    } else if let Some(source) = plan.account_call() {
+        return Err(format!(
+            "An Android collection belongs to the installation. Remove `{source}` and other account calls, or build for a host with account partitions."
+        ));
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "Android does not support {refused}, or build for macOS or Linux."
+    ))
 }
 
 fn ported(

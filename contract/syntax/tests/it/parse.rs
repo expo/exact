@@ -221,6 +221,23 @@ fn a_task_fires_each_frame_with_every_frame() {
 }
 
 #[test]
+fn a_wrong_task_body_has_the_same_remedy_in_a_child() {
+    let task = "  task t mount\n    scrollIntoView(\"boats\")\n  view\n    text \"a\"\n";
+    let refusal = |src: String| {
+        let error = parse(&src).unwrap_err();
+        assert_eq!(error.id, "contract-task-body", "{}", error.message);
+        error.message
+    };
+    let body = "a task body is `every(ms, action)`";
+    let root = refusal(format!("component App\n{task}"));
+    assert!(root.starts_with(body), "{root}");
+    let child = refusal(format!(
+        "component App\n  view\n    Boats()\ncomponent Boats\n{task}"
+    ));
+    assert_eq!(child, root);
+}
+
+#[test]
 fn font_declarations_parse_in_shorthand_and_block_forms() {
     let file = parse(
         "font \"Body\" = \"assets/Body.ttf\"\nfont \"Display\"\n  400 = \"assets/Display.ttf\"\n  700 = \"assets/Display-Bold.otf\"\n  400 italic = \"assets/Display-Italic.ttf\"\n  100 900 = \"assets/Display-Variable.ttf\"\ncomponent App\n  view\n    text \"hello\"\n",
@@ -606,6 +623,36 @@ fn let_starts_a_statement_only_before_a_name_and_records_build_with_named_argume
 }
 
 #[test]
+fn only_a_record_field_can_start_with_a_dollar_sign() {
+    let app = |state: &str, action: &str| {
+        format!("type Item = {{ $type: string, _id: string }}\ncomponent A\n  state {state}\n  action go\n    {action}\n  view\n    text \"a\"\n")
+    };
+    let made = "item = Item($type=\"post\", _id=\"1\")";
+    let file = parse(&app(made, "item = item with { $type: item.$type }")).unwrap();
+    assert_eq!(file.shapes[0].fields[0].name, "$type");
+    let Stmt::Assign { expr, .. } = &file.components[0].actions[0].body[0] else {
+        panic!("{:?}", file.components[0].actions[0].body);
+    };
+    let read = format!("{expr:?}");
+    assert_eq!(read.matches("\"$type\"").count(), 2, "{read}");
+    parse(&app("item = none", "let next = item?.$type")).unwrap();
+
+    for (state, action) in [
+        ("$item = 1", "go()"),
+        ("item = 1", "let $next = 1"),
+        ("item = 1", "item = $type"),
+        ("item = 1", "item = $type(1)"),
+    ] {
+        let e = parse(&app(state, action)).unwrap_err();
+        assert_eq!(e.id, "syntax-expected-name", "{state} {action}: {e:?}");
+        assert!(e.message.contains("a field of a `type`"), "{e:?}");
+    }
+    for alone in ["$", "$1"] {
+        assert!(parse(&app("item = 1", &format!("item = {alone}"))).is_err());
+    }
+}
+
+#[test]
 fn template_text_decodes_the_escapes_a_string_does_and_escaped_interpolation_is_literal() {
     fn parts(template: &str) -> Vec<TemplatePart> {
         let src = format!("component A\n  state x = 1\n  view\n    text {template}\n");
@@ -671,7 +718,16 @@ fn template_text_decodes_the_escapes_a_string_does_and_escaped_interpolation_is_
     // A string's refusal names the escapes it accepts too.
     let e = parse("component A\n  view\n    text \"a\\rb\"\n").unwrap_err();
     assert_eq!(e.id, "syntax-bad-escape", "{e:?}");
-    assert_eq!(e.message, format!("unknown escape `\\r`; {accepted}"));
+    let hint = r"Write `\u000d` for a carriage return or `\\r` for a backslash followed by r.";
+    assert_eq!(
+        e.message,
+        format!(r"unknown escape `\r`; {accepted}. {hint}")
+    );
+    let e = parse("component A\n  view\n    text `a\\rb`\n").unwrap_err();
+    assert_eq!(e.id, "syntax-bad-escape");
+    assert!(e.message.ends_with(hint));
+    assert_eq!(text(r"`\u000d\n`"), "\r\n");
+    assert_eq!(text(r"`\\r`"), r"\r");
     // A `\` that ends the line (trailing spaces trimmed) escapes nothing.
     let e = parse("component A\n  view\n    text \"a\\  \n").unwrap_err();
     assert_eq!(e.id, "syntax-bad-escape", "{e:?}");
@@ -1029,6 +1085,31 @@ fn unsupported_numeric_spellings_do_not_compile_as_decimal_prefixes() {
 }
 
 #[test]
+fn event_offsets_include_zero_and_keep_wire_order() {
+    for schedule in [
+        "[at 5 1, at 4 2]",
+        "[at 0 1, at 1 2] close at 0",
+        "[at 1.5 true]",
+        "[at -1 false]",
+        "[] error at 4294967296",
+        "[] close",
+        "[at 1 {}] error at 1 close at 2",
+    ] {
+        let line = format!("answer events \"message\" with {schedule}\n");
+        assert!(parse(&line).is_err(), "{line}");
+    }
+    parse(
+        r#"answer events "message" with [
+  at 0 null,
+  at 0 {"text":"Hi"}
+] close at 0
+answer events "reading" with [] error at 1
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
 fn an_exact_2_stream_fixture_explains_how_to_run_independent_tests() {
     let source = r#"answer stream "/events" with 200
   event "first"
@@ -1040,10 +1121,9 @@ test "independent":
     assert_eq!(
         err.message,
         "The Exact 2 `answer stream` fixture prevents this file from running. \
-         Hostless tests cannot script streams. \
+         Use `answer events` to schedule values on a declared stream. \
          Use `answer fetch` to answer separate requests one at a time. \
-         Run an independent test in its own file with `exact test FILE`. \
-         Declared event streams run on the web."
+         Run an independent test in its own file with `exact test FILE`."
     );
     assert_eq!(err.id, "syntax-expected-step");
 }
@@ -1270,4 +1350,101 @@ fn nested_list_sections_normalize_to_the_view_limit_on_a_default_stack() {
         nodes = children;
     }
     assert_eq!(scrolls, 127);
+}
+
+#[test]
+fn a_task_takes_its_gate_and_key_in_either_order() {
+    let source = |gate: &str| {
+        format!("component App:\n  task t {gate}:\n    after(5, bump)\n  view:\n    text \"a\"\n")
+    };
+    let usual = parse(&source("when n > 0 key=n")).unwrap();
+    let swapped = parse(&source("key=n when n > 0")).unwrap();
+    let [usual, swapped] = [usual, swapped].map(|f| f.components[0].tasks[0].clone());
+    assert!(matches!(&swapped.key, Some(Expr::Ident(n, _)) if n == "n"));
+    assert!(matches!(&swapped.gate, Some(Expr::Binary(BinOp::Gt, ..))));
+    assert_eq!((usual.gate.is_some(), usual.key.is_some()), (true, true));
+    for repeated in ["key=n when n > 0 key=n", "when n > 0 when n > 1"] {
+        let e = parse(&source(repeated)).unwrap_err();
+        assert_eq!(e.id, "syntax-expected-newline");
+    }
+}
+
+#[test]
+fn a_presentation_after_the_screen_name_says_where_it_goes() {
+    let line = |rest: &str| {
+        let source = format!("routes nav:\n  home \"/\" Home\n  add \"/add\" {rest}\n");
+        parse(&source).map_err(|e| e.message)
+    };
+    for word in ["modal", "fullscreen", "split"] {
+        assert!(line(&format!("{word} Add")).is_ok());
+        let message = line(&format!("Add {word}")).unwrap_err();
+        assert!(
+            message.contains(&format!("as in `{word} Add`")),
+            "{message}"
+        );
+    }
+    let other = line("Add sheet").unwrap_err();
+    assert!(other.starts_with("unexpected positional"), "{other}");
+}
+
+#[test]
+fn a_namespace_use_names_each_member_that_the_file_calls() {
+    let file = parse(
+        "component App:
+  resource items = routes.load() as shape string
+  action go:
+    routes.open(routes.home())
+  view:
+    text(`${routes.title(\"a\")} ${routes.title(\"b\")}`)
+use * as routes from \"./routes.contract\"
+use * as unused from \"./unused.contract\"
+",
+    )
+    .unwrap();
+    let [routes, unused] = &file.uses[..] else {
+        panic!("two lines: {:?}", file.uses)
+    };
+    assert_eq!(routes.namespace.as_deref(), Some("routes"));
+    let names: Vec<_> = (routes.names.iter())
+        .map(|n| (n.name.as_str(), n.local(), n.span.line, n.span.col))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("load", "routes.load", 2, 27),
+            ("open", "routes.open", 4, 12),
+            ("home", "routes.home", 4, 24),
+            ("title", "routes.title", 6, 20),
+        ]
+    );
+    assert_eq!(unused.namespace.as_deref(), Some("unused"));
+    assert!(unused.names.is_empty());
+}
+
+#[test]
+fn a_disabled_namespace_use_leaves_its_alias_an_ordinary_name() {
+    let app = "component App:\n  state s = \" a \"\n  view:\n    text(s.trim())\n";
+    let file = parse(&format!("/- use * as s from \"./lib.contract\"\n{app}")).unwrap();
+    assert!(file.uses.is_empty());
+    let Node::Element { positional, .. } = &file.components[0].view[0] else {
+        panic!("{:?}", file.components[0].view)
+    };
+    assert!(
+        matches!(&positional[0], Expr::Call(name, ..) if name == "trim"),
+        "{positional:?}"
+    );
+}
+
+#[test]
+fn a_keyframe_percentage_has_no_space_before_its_sign() {
+    let source = |selector: &str| {
+        format!("keyframes Fade\n  {selector} opacity=0\ncomponent A\n  view\n    text \"a\"\n")
+    };
+    for selector in ["50 %", "0%, 50 %", "50  %, 100%"] {
+        let error = parse(&source(selector)).expect_err(selector);
+        assert_eq!(error.id, "syntax-keyframe-selector", "{selector}");
+    }
+    for selector in ["50%", "0% , 50.5%"] {
+        parse(&source(selector)).unwrap_or_else(|e| panic!("{selector}: {e}"));
+    }
 }

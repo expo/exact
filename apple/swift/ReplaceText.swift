@@ -1,11 +1,18 @@
 import UIKit
 
 extension SessionView {
+  // A plan with a Markdown editor and `format` links the concrete overload.
+  @inline(__always) private func formatMarkdown<T>(_: T) -> Bool { false }
+
   func replaceTextCommand(_ words: ArraySlice<(UInt32, UInt32)>) -> Bool {
     var pending: TextReplacement?
     var focused = false
     for (kind, argument) in words {
       TextReplacement.consume(&pending, kind, argument) { edit in
+        if edit.formats {
+          focused = formatMarkdown(edit) || focused
+          return
+        }
         guard let field = views[edit.node] as? any TextInputView,
           field.markedTextRange == nil, textInputPermitsEdit(field),
           let window,
@@ -14,7 +21,8 @@ extension SessionView {
           field.markedTextRange == nil, textInputPermitsEdit(field)
         else { return }
         focused = true
-        edit.normalized(singleLine: field is UITextField).apply(to: field)
+        guard let node = snapshot?.node(edit.node) else { return }
+        edit.normalized(singleLine: node.flags & SceneFlag.fieldMultiline == 0).apply(to: field)
       }
     }
     return focused

@@ -1,0 +1,37 @@
+use open, edit, Reload, restored from "local/lesson"
+
+routes nav:
+  home "/"
+  lesson "/lesson"
+
+component App:
+  action navigate:
+    nav = go(nav, "/lesson")
+  state body = ""
+  resource reload = restored() as shape Reload
+  task reflect key=reload.revision:
+    change(restore)
+  action restore:
+    body = reload.text
+  mutation opened as shape string then show
+  mutation edited as shape string
+  task start mount:
+    after(1, load)
+  action load:
+    send opened = open()
+  action show:
+    match opened:
+      some(text):
+        body = text
+      none:
+        body = ""
+  action type(text: string):
+    body = text
+    send edited = edit(text=text)
+  view:
+    column:
+      textarea value=body input=type aria-label="Text" width="20rem" height="8rem"
+      if failed(opened):
+        text "Refused" testId="refused"
+      button "Lesson" press=navigate testId="lesson"
+      button "Open" -exact-menu="file" testId="open" press=load

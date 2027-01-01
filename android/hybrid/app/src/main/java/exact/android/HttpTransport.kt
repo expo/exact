@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.os.Build
 import android.os.ext.SdkExtensions
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.ProtocolException
@@ -29,6 +28,8 @@ import javax.net.ssl.SSLException
 const val HTTP_FAIL_NETWORK = 0
 const val HTTP_FAIL_REFUSED = 1
 const val HTTP_FAIL_TIMEOUT = 2
+const val HTTP_FAIL_DECODE = 3
+const val HTTP_FAIL_UNSENT = 4
 
 const val HTTP_FAIL_CATEGORY_TIMEOUT = "timeout"
 const val HTTP_FAIL_CATEGORY_NETWORK = "network"
@@ -43,22 +44,36 @@ const val HTTP_FAIL_CATEGORY_UNKNOWN = "unknown"
 internal fun classifyHttpFailureCategory(t: Throwable?): String {
     var cur: Throwable? = t
     var depth = 0
+    var category: String? = null
     while (cur != null && depth < 8) {
-        when (cur) {
+        val current = when (cur) {
             is SocketTimeoutException, is TimeoutException -> return HTTP_FAIL_CATEGORY_TIMEOUT
-            is CancellationException -> return HTTP_FAIL_CATEGORY_CANCELLED
-            is SSLException -> return HTTP_FAIL_CATEGORY_TLS
-            is ProtocolException -> return HTTP_FAIL_CATEGORY_PROTOCOL
+            is CancellationException -> HTTP_FAIL_CATEGORY_CANCELLED
+            is SSLException -> HTTP_FAIL_CATEGORY_TLS
+            is ProtocolException -> HTTP_FAIL_CATEGORY_PROTOCOL
             is java.net.ConnectException,
             is java.net.UnknownHostException,
             is java.net.NoRouteToHostException,
             is java.net.SocketException,
-            -> return HTTP_FAIL_CATEGORY_NETWORK
+            -> HTTP_FAIL_CATEGORY_NETWORK
+            else -> null
         }
+        if (category == null) category = current
         cur = cur.cause
         depth++
     }
-    return if (t is IOException) HTTP_FAIL_CATEGORY_IO else HTTP_FAIL_CATEGORY_UNKNOWN
+    return category ?: if (t is IOException) HTTP_FAIL_CATEGORY_IO else HTTP_FAIL_CATEGORY_UNKNOWN
+}
+
+internal fun classifyUrlConnectionFailure(t: Throwable, unsentAllowed: Boolean): Pair<Int, String> {
+    val category = classifyHttpFailureCategory(t)
+    val kind = when {
+        category == HTTP_FAIL_CATEGORY_TIMEOUT -> HTTP_FAIL_TIMEOUT
+        unsentAllowed && (t is java.net.ConnectException || t is java.net.UnknownHostException ||
+            t is java.net.NoRouteToHostException) -> HTTP_FAIL_UNSENT
+        else -> HTTP_FAIL_NETWORK
+    }
+    return kind to category
 }
 
 /** Bound a failure category value so routine logs never carry raw exception text or URLs. */
@@ -76,6 +91,7 @@ internal fun boundedHttpFailureCategory(failureKind: Int, category: String?): St
         HTTP_FAIL_TIMEOUT -> HTTP_FAIL_CATEGORY_TIMEOUT
         HTTP_FAIL_REFUSED -> HTTP_FAIL_CATEGORY_REFUSED
         HTTP_FAIL_NETWORK -> HTTP_FAIL_CATEGORY_NETWORK
+        HTTP_FAIL_UNSENT -> HTTP_FAIL_CATEGORY_NETWORK
         else -> HTTP_FAIL_CATEGORY_UNKNOWN
     }
 }
@@ -149,57 +165,44 @@ internal class OwnerHttpCoordinator(
         body: ByteArray,
         maxBytes: Int = API_BODY_CEILING_BYTES,
         priority: Int = HTTP_PRIORITY_NORMAL,
+        limitMs: Int = 0,
+        writes: Boolean = false,
         scheduleOwner: (() -> Unit) -> Unit,
         onAfterReply: () -> Unit,
+        preload: CompletableFuture<HttpReply>? = null,
+        read: ((HttpReply, (HttpReply) -> Unit) -> Unit)? = null,
     ) {
         tracker.noteInitialHttp()
-        tracker.register(id)
-        try {
-            transport.execute(
-                id = id,
-                method = method,
-                url = url,
-                headers = headers,
-                body = body,
-                maxBytes = maxBytes,
-                priority = priority,
-            ) { reply ->
+        tracker.register(id, preload)
+        fun give(reply: HttpReply) {
+            scheduleOwner { if (deliverOnOwner(id, reply)) onAfterReply() }
+        }
+        // [read] can change the reply on a thread of its own.
+        fun deliver(reply: HttpReply) = if (read == null) give(reply) else read(reply, ::give)
+
+        if (preload == null) {
+            try {
+                transport.execute(id, method, url, headers, body, maxBytes, priority, limitMs, writes, ::deliver)
+            } catch (_: RuntimeException) {
+                deliver(refusedHttpRequest())
+            }
+            return
+        }
+
+        preload.whenComplete { answer, err ->
+            if (preload.isCancelled) {
+                // An abort already retired the ID. A failed send still owes the session a request.
                 scheduleOwner {
-                    if (deliverOnOwner(id, reply)) {
-                        onAfterReply()
+                    if (tracker.complete(id)) {
+                        dispatch(id, method, url, headers, body, maxBytes, priority, limitMs, writes, scheduleOwner, onAfterReply)
                     }
                 }
-            }
-        } catch (_: RuntimeException) {
-            val refused = refusedHttpRequest()
-            scheduleOwner {
-                if (deliverOnOwner(id, refused)) {
-                    onAfterReply()
-                }
-            }
-        }
-    }
-
-    fun dispatchPreloaded(
-        id: Long,
-        future: CompletableFuture<HttpReply>,
-        scheduleOwner: (() -> Unit) -> Unit,
-        onAfterReply: () -> Unit,
-    ) {
-        tracker.noteInitialHttp()
-        tracker.register(id, future)
-        future.whenComplete { answer, err ->
-            val reply = if (err != null || answer == null) {
+            } else if (err != null || answer == null) {
                 val category = classifyHttpFailureCategory(err)
                 val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
-                HttpReply(0, emptyList(), null, kind, category, category)
+                deliver(HttpReply(0, emptyList(), null, kind, category, category))
             } else {
-                answer
-            }
-            scheduleOwner {
-                if (deliverOnOwner(id, reply)) {
-                    onAfterReply()
-                }
+                deliver(answer)
             }
         }
     }
@@ -255,7 +258,29 @@ internal class DecodedHttpRequest(
     val url: String,
     val headers: List<Pair<String, String>>,
     val body: ByteArray,
+    val limitMs: Int,
+    /** A resource shows the reply as a picture (LLP 1162.003). */
+    val picture: Boolean = false,
+    /** A mutation sent it, so it goes out at most once. */
+    val writes: Boolean = false,
 )
+
+/** The body of a reply as it arrives. When [expected] is its length, it takes no array but one. */
+internal class ReplyBody(expected: Int) {
+    // A false length costs no more than this.
+    private var bytes = ByteArray(expected.coerceIn(16 * 1024, 4 * 1024 * 1024))
+    var size = 0
+        private set
+
+    fun add(from: ByteBuffer) {
+        val end = size + from.remaining()
+        if (end > bytes.size) bytes = bytes.copyOf(maxOf(end, bytes.size * 2))
+        from.get(bytes, size, end - size)
+        size = end
+    }
+
+    fun take(): ByteArray = if (size == bytes.size) bytes else bytes.copyOf(size)
+}
 
 class HttpReply(
     val status: Int,
@@ -264,6 +289,8 @@ class HttpReply(
     val failureKind: Int = HTTP_FAIL_NETWORK,
     val failureMessage: String? = null,
     val failureCategory: String? = null,
+    /** Where a refused redirect leads. */
+    val redirect: String? = null,
 ) {
     val ok: Boolean get() = body != null && failureMessage == null
 }
@@ -296,7 +323,39 @@ interface HttpBackend {
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle
 
+    /**
+     * As [execute], for a source whose `timeout` allows the request [limitMs], or 0. A backend
+     * with a shorter limit of its own waits that long. It sends a request that [writes] at most
+     * once, because a server may have taken a write whose connection closed before the reply. It
+     * asks [withdrawn] before it sends, because a cancel can come before the caller has the handle.
+     */
+    fun executeWithin(
+        limitMs: Int,
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+        writes: Boolean,
+        maxBytes: Int,
+        priority: Int,
+        withdrawn: () -> Boolean,
+        onDone: (HttpReply) -> Unit,
+    ): HttpCallHandle = execute(method, url, headers, body, maxBytes, priority, onDone)
+
     fun shutdown() {}
+}
+
+// Resolve the header on both backends. HttpEngine can turn a hostless https:///path into https://path/.
+internal fun redirectDestination(code: Int, base: String, location: String?): String? {
+    if (location == null) return null
+    return when (code) {
+        301, 302, 303, 307, 308 -> try {
+            URL(URL(base), location).takeUnless { it.host.isNullOrEmpty() }?.toString()
+        } catch (_: java.net.MalformedURLException) {
+            null
+        }
+        else -> null
+    }
 }
 
 /**
@@ -306,7 +365,9 @@ interface HttpBackend {
  * (`E18`), enforces streaming `maxBytes` (`E15`), and drains `errorStream` to keep HTTP/1.1
  * sockets reusable.
  */
-class PooledUrlConnectionBackend : HttpBackend {
+class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBackend {
+    constructor() : this(32)
+
     init {
         // Android's HttpURLConnection keep-alive pool defaults to 5 connections/host unless
         // raised before first use; lift to 32 for API 29-30 fallback parity with HttpEngine.
@@ -319,8 +380,8 @@ class PooledUrlConnectionBackend : HttpBackend {
     }
 
     private val pool: ExecutorService = ThreadPoolExecutor(
-        32,
-        32,
+        parallelism,
+        parallelism,
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(),
@@ -338,13 +399,26 @@ class PooledUrlConnectionBackend : HttpBackend {
         maxBytes: Int,
         priority: Int,
         onDone: (HttpReply) -> Unit,
+    ): HttpCallHandle = executeWithin(0, method, url, headers, body, false, maxBytes, priority, { false }, onDone)
+
+    override fun executeWithin(
+        limitMs: Int,
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+        writes: Boolean,
+        maxBytes: Int,
+        priority: Int,
+        withdrawn: () -> Boolean,
+        onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
         val cancelled = AtomicBoolean(false)
         val connRef = AtomicReference<HttpURLConnection?>(null)
         val futureRef = AtomicReference<Future<*>?>(null)
         val task = try {
             pool.submit {
-                val reply = runRequest(method, url, headers, body, maxBytes, cancelled, connRef)
+                val reply = runRequest(limitMs, method, url, headers, body, writes, maxBytes, { cancelled.get() || withdrawn() }, connRef)
                 if (!cancelled.get()) {
                     onDone(reply)
                 }
@@ -383,15 +457,20 @@ class PooledUrlConnectionBackend : HttpBackend {
     }
 
     private fun runRequest(
+        limitMs: Int,
         method: String,
         url: String,
         headers: List<Pair<String, String>>,
         body: ByteArray,
+        writes: Boolean,
         maxBytes: Int,
-        cancelled: AtomicBoolean,
+        cancelled: () -> Boolean,
         connRef: AtomicReference<HttpURLConnection?>,
     ): HttpReply {
         var conn: HttpURLConnection? = null
+        // Streaming disables automatic authentication and redirect attempts. Reads may repeat.
+        // https://developer.android.com/reference/java/net/HttpURLConnection#setFixedLengthStreamingMode(int)
+        var unsentAllowed = writes
         return try {
             val parsed = URL(url)
             val scheme = parsed.protocol.lowercase()
@@ -409,20 +488,26 @@ class PooledUrlConnectionBackend : HttpBackend {
             connRef.set(conn)
             conn.instanceFollowRedirects = false
             conn.requestMethod = method
-            conn.connectTimeout = 8000
-            conn.readTimeout = 10000
+            conn.connectTimeout = maxOf(8000, limitMs)
+            conn.readTimeout = maxOf(10000, limitMs)
             conn.useCaches = false
             for ((name, value) in headers) {
                 conn.addRequestProperty(name, value)
             }
-            if (body.isNotEmpty()) {
+            if (body.isNotEmpty() || writes) {
                 conn.doOutput = true
+                // The connection repeats a request unless it streams the body, even an empty one.
                 conn.setFixedLengthStreamingMode(body.size)
-                conn.outputStream.use { it.write(body) }
+                // disconnect() can have no effect until outputStream opens the connection.
+                if (cancelled()) return cancelledReply()
+                val output = conn.outputStream
+                // Opening the stream can send partial headers and try another connection, but
+                // no body leaves before this point. An empty write can now leave whole too.
+                unsentAllowed = false
+                output.use { it.write(body) }
             }
-            if (cancelled.get()) {
-                return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED)
-            }
+            unsentAllowed = false
+            if (cancelled()) return cancelledReply()
             val code = conn.responseCode
             if (code in 300..399 && code != 304) {
                 drainQuietly(conn)
@@ -433,6 +518,7 @@ class PooledUrlConnectionBackend : HttpBackend {
                     HTTP_FAIL_REFUSED,
                     "redirect-admission: the engine must admit the next hop before a redirect; request the destination explicitly",
                     HTTP_FAIL_CATEGORY_REFUSED,
+                    redirectDestination(code, url, conn.getHeaderField("Location")),
                 )
             }
             val respHeaders = ArrayList<Pair<String, String>>()
@@ -453,21 +539,12 @@ class PooledUrlConnectionBackend : HttpBackend {
             if (stream == null) {
                 return HttpReply(code, respHeaders, ByteArray(0))
             }
-            val out = ByteArrayOutputStream(16 * 1024)
+            val out = ReplyBody(conn.contentLength)
             val tmp = ByteArray(16 * 1024)
             var total = 0
             stream.use { input ->
                 while (true) {
-                    if (cancelled.get()) {
-                        return HttpReply(
-                            0,
-                            emptyList(),
-                            null,
-                            HTTP_FAIL_REFUSED,
-                            "cancelled",
-                            HTTP_FAIL_CATEGORY_CANCELLED,
-                        )
-                    }
+                    if (cancelled()) return cancelledReply()
                     val n = input.read(tmp)
                     if (n <= 0) break
                     total += n
@@ -481,15 +558,14 @@ class PooledUrlConnectionBackend : HttpBackend {
                             HTTP_FAIL_CATEGORY_REFUSED,
                         )
                     }
-                    out.write(tmp, 0, n)
+                    out.add(ByteBuffer.wrap(tmp, 0, n))
                 }
             }
-            HttpReply(code, respHeaders, out.toByteArray())
+            HttpReply(code, respHeaders, out.take())
         } catch (t: SocketTimeoutException) {
             HttpReply(0, emptyList(), null, HTTP_FAIL_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT)
         } catch (t: Throwable) {
-            val category = classifyHttpFailureCategory(t)
-            val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
+            val (kind, category) = classifyUrlConnectionFailure(t, unsentAllowed)
             HttpReply(0, emptyList(), null, kind, category, category)
         } finally {
             connRef.set(null)
@@ -499,6 +575,9 @@ class PooledUrlConnectionBackend : HttpBackend {
             }
         }
     }
+
+    private fun cancelledReply() =
+        HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED)
 
     private fun drainQuietly(conn: HttpURLConnection) {
         try {
@@ -528,7 +607,9 @@ class HttpTransport(
 ) {
     private class ActiveEntry {
         private var handle: HttpCallHandle? = null
-        private var cancelled = false
+        @Volatile
+        var cancelled = false
+            private set
         private var completed = false
 
         fun install(newHandle: HttpCallHandle): Boolean {
@@ -568,6 +649,8 @@ class HttpTransport(
     @Volatile
     private var backendInstance: HttpBackend? = null
     private val active = ConcurrentHashMap<Long, ActiveEntry>()
+    @Volatile
+    private var closed = false
 
     constructor(backend: HttpBackend, ownsBackend: Boolean) : this({ backend }, ownsBackend) {
         backendInstance = backend
@@ -595,6 +678,8 @@ class HttpTransport(
         body: ByteArray,
         maxBytes: Int = API_BODY_CEILING_BYTES,
         priority: Int = HTTP_PRIORITY_NORMAL,
+        limitMs: Int = 0,
+        writes: Boolean = false,
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
         val entry = if (id != 0L) {
@@ -604,14 +689,16 @@ class HttpTransport(
         } else {
             null
         }
+        val withdrawn = { closed || entry?.cancelled == true }
         val handle = try {
-            backend().execute(method, url, headers, body, maxBytes, priority) { reply ->
+            backend().executeWithin(limitMs, method, url, headers, body, writes, maxBytes, priority, withdrawn) { reply ->
                 if (entry != null) {
                     val deliver = entry.complete()
                     active.remove(id, entry)
-                    if (!deliver) return@execute
+                    if (!deliver) return@executeWithin
                 }
-                onDone(reply)
+                // Preloads and images have no entry to suppress a reply after shutdown.
+                if (!closed) onDone(reply)
             }
         } catch (t: Throwable) {
             if (entry != null) {
@@ -631,6 +718,7 @@ class HttpTransport(
     }
 
     fun shutdown() {
+        closed = true
         val entries = active.entries.toList()
         for ((id, entry) in entries) {
             active.remove(id, entry)
@@ -658,6 +746,8 @@ class HttpTransport(
             return PooledUrlConnectionBackend()
         }
 
+        private const val WRITE = 1 shl 30
+
         /** Decode the wire frame `encode_http_requests` writes whole before dispatching (P13). */
         internal fun decodeRequestsFrame(frame: ByteArray): List<DecodedHttpRequest> {
             val buf = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
@@ -675,13 +765,15 @@ class HttpTransport(
                 .toString()
             val out = ArrayList<DecodedHttpRequest>()
             repeat(length()) {
-                check(buf.remaining() >= 8) { "http frame truncated at ${buf.position()}" }
+                check(buf.remaining() >= 12) { "http frame truncated at ${buf.position()}" }
                 val id = buf.long
+                val limit = buf.int
                 val method = text()
                 val url = text()
                 val headers = ArrayList<Pair<String, String>>()
                 repeat(length()) { headers.add(text() to text()) }
-                out.add(DecodedHttpRequest(id, method, url, headers, bytes()))
+                val writes = limit and WRITE != 0
+                out.add(DecodedHttpRequest(id, method, url, headers, bytes(), limit and (WRITE - 1), limit < 0, writes))
             }
             check(buf.remaining() == 0) { "http frame has ${buf.remaining()} bytes past its last request" }
             return out
@@ -693,7 +785,6 @@ class HttpTransport(
             val encoded = ArrayList<Pair<ByteArray, ByteArray>>(headers.size)
             var total = 4
             for ((k, v) in headers) {
-                if (encoded.size >= 256) break
                 val kb = k.toByteArray(Charsets.UTF_8)
                 val vb = v.toByteArray(Charsets.UTF_8)
                 encoded.add(kb to vb)

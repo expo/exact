@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 mod envelope;
+mod models;
+pub use models::{ModelPictures, ModelReply, Models};
 #[cfg(feature = "dev-observer")]
 mod observer;
 mod publications;
@@ -65,6 +67,18 @@ const HOSTED_RATE_CEILING_HZ: u32 = 120;
 type HapticsFn = Box<dyn FnMut(&mut Session) -> Vec<WorldHaptic>>;
 /// Opt-in host-installed sink receiving drained haptic cues (`LLP 1226.002 D3`, 0 B when unused).
 type HapticSink = Box<dyn FnMut(&[WorldHaptic])>;
+#[derive(Default)]
+struct Hooks {
+    pressure_scale: Option<Box<dyn FnMut(Level, Level) -> RenderScale>>,
+    shake: Option<Shake>,
+    models: Option<Box<dyn models::ModelFrames>>,
+}
+
+/// Whether a binding names `Shake`, and who hears of a change.
+struct Shake {
+    wanted: bool,
+    listen: Box<dyn FnMut(bool)>,
+}
 /// Opt-in frame-thread sound batch sink (`LLP 1226.002 D4`, `LLP 1183 D10`): encodes
 /// `exact_game_audio::Batch` packets for `Player` without mixing PCM on the frame thread.
 type SoundSink = Box<dyn FnMut(&mut Session)>;
@@ -146,6 +160,7 @@ pub struct HostedWorld {
     pressure_hook: Option<PressureHook>,
     haptics_fn: Option<HapticsFn>,
     haptic_sink: Option<HapticSink>,
+    hooks: Option<Box<Hooks>>,
     sound_sink: Option<SoundSink>,
     frame_overlay: Option<Box<dyn FrameOverlay>>,
     os_text_bridge: Option<std::sync::Arc<dyn exact_game_host::OsTextBridge>>,
@@ -200,6 +215,7 @@ impl HostedWorld {
             pressure_hook: None,
             haptics_fn: None,
             haptic_sink: None,
+            hooks: None,
             sound_sink: None,
             frame_overlay: None,
             os_text_bridge: None,
@@ -295,6 +311,17 @@ impl HostedWorld {
         }
     }
 
+    /// Chooses the internal scale on each pressure notice from memory and thermal
+    /// levels, in that order. Defaults to [`RenderScale::from_thermal`].
+    /// The frame rate cap still applies and the pressure hook sees the chosen scale.
+    pub fn with_pressure_scale(
+        mut self,
+        choose: impl FnMut(Level, Level) -> RenderScale + 'static,
+    ) -> Self {
+        self.hooks.get_or_insert_default().pressure_scale = Some(Box::new(choose));
+        self
+    }
+
     /// Installs an opt-in pressure observer called on [`World::pressure`] after
     /// updating `max_hz` and internal [`RenderScale`] (`LLP 1226.002 D2`, `P9`).
     pub fn with_pressure_hook(
@@ -320,6 +347,37 @@ impl HostedWorld {
     pub fn set_haptic_sink(&mut self, sink: impl FnMut(&[WorldHaptic]) + 'static) {
         self.haptic_sink = Some(Box::new(sink));
         self.flush_haptics();
+    }
+
+    /// States that this host recognizes a shake of the device and sends it as
+    /// [`DeviceEvent::Shake`]. `listen` hears whether a binding names `Shake`, once
+    /// one does and at each change after. Without this call, a world whose bindings
+    /// name it is refused.
+    pub fn set_shake(&mut self, listen: impl FnMut(bool) + 'static) {
+        self.hooks.get_or_insert_with(Default::default).shake = Some(Shake {
+            wanted: false,
+            listen: Box::new(listen),
+        });
+    }
+
+    /// Refuses bindings that name `Shake` unless [`Self::set_shake`] was called.
+    fn state_shake(&mut self) -> Result<(), Refusal> {
+        self.session
+            .host_shake(
+                self.hooks
+                    .as_ref()
+                    .is_some_and(|hooks| hooks.shake.is_some()),
+            )
+            .map_err(session_refusal)
+    }
+
+    fn tell_shake(&mut self) {
+        if let Some(shake) = self.hooks.as_mut().and_then(|hooks| hooks.shake.as_mut()) {
+            let wanted = self.session.wants_shake();
+            if std::mem::replace(&mut shake.wanted, wanted) != wanted {
+                (shake.listen)(wanted);
+            }
+        }
     }
 
     /// Installs an opt-in frame-thread sound batch sink invoked after ticks advance
@@ -458,20 +516,38 @@ impl HostedWorld {
     where
         W: World<E> + 'static,
     {
-        if let Some(bytes) = kept {
-            if let Err(why) = self.load_on_mount(bytes, now) {
-                self.session.healthy().map_err(session_refusal)?;
-                return Ok(Made::SetAside {
-                    occupancy: self.queue.occupancy(),
-                    fresh: Box::new(wrap(self)),
-                    why,
-                });
-            }
+        self.state_shake()?;
+        let loaded = kept.map_or(Ok(()), |bytes| self.load_on_mount(bytes, now));
+        self.tell_shake();
+        if let Err(why) = loaded {
+            self.session.healthy().map_err(session_refusal)?;
+            return Ok(Made::SetAside {
+                occupancy: self.queue.occupancy(),
+                fresh: Box::new(wrap(self)),
+                why,
+            });
         }
         Ok(Made::Ready {
             occupancy: self.queue.occupancy(),
             world: Box::new(wrap(self)),
         })
+    }
+
+    /// Encode a recovery point between frames without releasing live input
+    /// or advancing the lifecycle clock. A cold mount releases saved holds.
+    pub fn capture(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
+        self.healthy()?;
+        let sim = self.session.save_whole().map_err(session_refusal)?;
+        let queue = self.queue.snapshot()?;
+        let settings = self.session.settings().encode();
+        let record = self.publications.snapshot()?;
+        envelope::write(
+            self.away.unwrap_or(at),
+            self.returning,
+            self.least_origin,
+            self.focused,
+            [&sim, &settings, &queue, &record],
+        )
     }
 
     fn healthy(&self) -> Result<(), Refusal> {
@@ -622,6 +698,8 @@ impl World<DeviceEvent> for HostedWorld {
         if self.shaders == Some(generation) {
             return Ok(());
         }
+        // A host that mounts the world without `into_made` states a shake here first.
+        self.state_shake()?;
         // Enforce complete-bundle digest pinning before decoding `EXGSKEY1` or
         // handing the manifest to the device, including across recovery (LLP 1225.000 D3).
         if let Some(expected) = self.expected_bundle_sha256 {
@@ -801,11 +879,20 @@ impl World<DeviceEvent> for HostedWorld {
         }
         if !self.session.arrived() {
             self.session.advance(0).map_err(session_refusal)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.session.reuse(std::mem::take(out));
             *out = self.session.upload().map_err(session_refusal)?;
             answer.next = Next::Frame;
             return Ok(answer);
         }
 
+        if let Some(driver) = self.hooks.as_mut().and_then(|hooks| hooks.models.as_mut()) {
+            if let Some(frame) = driver.restore(&mut self.session, self.lifecycle.generation())? {
+                *out = frame;
+                answer.next = Next::Frame;
+                return Ok(answer);
+            }
+        }
         let paused = self.session.sim().is_some_and(Sim::is_paused);
         let (ticks, phase) = if paused {
             self.clock.stop();
@@ -873,6 +960,7 @@ impl World<DeviceEvent> for HostedWorld {
             .run_until(c.began, self.hz, ticks as u8, tick, || pausing.get())?;
         answer.occupancy = self.queue.occupancy();
         self.flush_haptics();
+        self.tell_shake();
         if let Some(sink) = self.sound_sink.as_mut() {
             sink(&mut self.session);
         }
@@ -896,8 +984,14 @@ impl World<DeviceEvent> for HostedWorld {
             .as_deref()
             .is_some_and(FrameOverlay::wants_continuous_frames);
         let session = &mut self.session;
+        let mut models = self.hooks.as_mut().and_then(|hooks| hooks.models.as_mut());
+        self.owed |= models
+            .as_mut()
+            .is_some_and(|driver| driver.step(session, self.hz.get()));
         let wants = overlay_wants || session.wants_frame(VIEW).map_err(frame_refusal)?;
         if self.owed || wants {
+            #[cfg(not(target_arch = "wasm32"))]
+            session.reuse(std::mem::take(out));
             let (mut frame, _) = session.frame(VIEW, phase).map_err(frame_refusal)?;
             #[cfg(all(debug_assertions, feature = "dev-observer"))]
             self.dev.encoded();
@@ -935,7 +1029,11 @@ impl World<DeviceEvent> for HostedWorld {
         }
         let wait = self.clock.until_next().as_nanos() as u64;
         let paused_after = session.sim().is_some_and(Sim::is_paused);
-        answer.next = if paused_after || (!overlay_wants && session.rest(!self.queue.is_empty())) {
+        let loading =
+            answer.picture.is_some() && models.is_some_and(|driver| driver.drawn(c.began));
+        answer.next = if loading {
+            Next::Frame
+        } else if paused_after || (!overlay_wants && session.rest(!self.queue.is_empty())) {
             self.clock.stop();
             Next::Rest
         } else if !overlay_wants
@@ -1029,7 +1127,14 @@ impl World<DeviceEvent> for HostedWorld {
             thermal,
             NonZeroU32::new(HOSTED_RATE_CEILING_HZ).unwrap(),
         );
-        let scale = RenderScale::from_thermal(thermal);
+        let scale = match self
+            .hooks
+            .as_mut()
+            .and_then(|hooks| hooks.pressure_scale.as_mut())
+        {
+            Some(choose) => choose(memory, thermal),
+            None => RenderScale::from_thermal(thermal),
+        };
         self.set_render_scale(scale);
         if let Some(hook) = self.pressure_hook.as_mut() {
             hook(memory, thermal, scale);
@@ -1055,23 +1160,12 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
-        self.healthy()?;
         if self.last_save.is_some_and(|last| at.0 < last.0) {
             return Err(refusal(
                 "save predates the last capture; retain the newer envelope",
             ));
         }
-        let sim = self.session.save_whole().map_err(session_refusal)?;
-        let queue = self.queue.snapshot()?;
-        let settings = self.session.settings().encode();
-        let record = self.publications.snapshot()?;
-        let bytes = envelope::write(
-            self.away.unwrap_or(at),
-            self.returning,
-            self.least_origin,
-            self.focused,
-            [&sim, &settings, &queue, &record],
-        )?;
+        let bytes = self.capture(at)?;
         self.release()?;
         self.last_save = Some(at);
         Ok(bytes)

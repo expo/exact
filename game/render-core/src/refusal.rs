@@ -70,7 +70,9 @@ macro_rules! refusals {
 }
 
 refusals! {
-    mip_texture(binding: u32, width: u32, height: u32, levels: usize) = "E0612": "invalid mip texture at binding {binding} ({width}×{height}, {levels} levels). Supply a positive size and tightly packed RGBA8 levels from the base through at most 1×1, under 4 GiB per frame";
+    r8_texture(binding: u32, width: u32, height: u32, bytes: usize) = "E0613": "invalid R8 texture at binding {binding} ({width}×{height}, {bytes} bytes). Supply positive dimensions and one byte per texel in tightly packed rows. Keep each row at most 2 MiB and the image under 4 GiB";
+    texture(binding: u32, width: u32, height: u32) = "E0614": "invalid texture at binding {binding} ({width}×{height}). Supply positive dimensions and exactly four RGBA8 bytes per pixel, up to 2 MiB per row and under 4 GiB in total";
+    mip_texture(binding: u32, width: u32, height: u32, levels: usize) = "E0612": "invalid texture at binding {binding} ({width}×{height}, {levels} levels). Supply a positive size and tightly packed RGBA8 mip levels through at most 1×1, up to 2 MiB per row and under 4 GiB in total";
     frame_buffer() = "E0610": "invalid frame buffer declaration: use distinct nonzero bindings, aligned positive sizes and at most eight storage buffers per stage";
     frame_write() = "E0611": "invalid frame buffer write: use a declared binding and an aligned range inside its size";
     payload_run() = "E0603": "a payload run needs a positive length and a declared payload size: register the size and request at least one record";
@@ -87,6 +89,8 @@ refusals! {
     clip_invalid(producer: &'static str) = "E0219": "`{producer}` passed an invalid, stale, foreign, or still-referenced clip: allocate a finite non-negative clip with `Records::alloc_clip`, keep its owner and renderer, and remove referencing records before freeing";
     pose_rule() = "E0220": "pose ordering requires a rule; fix: call Registrar::pose_order before setting a subscribed record";
     pose_key() = "E0221": "pose ordering returned u64::MAX; fix: return a lower sort key";
+    static_buffer(name: &'static str, kind: &'static str, bytes: usize) = "E0617": "`{name}` registered an invalid static {kind} buffer of {bytes} bytes. Keep each buffer below 4 GiB and supply the declared index count in the chosen format with padding to four bytes";
+    vertex_stride(name: &'static str, stride: u64) = "E0615": "`{name}` registered {stride} bytes per vertex. Reduce the layout to at most 2 MiB per vertex so it fits in one upload";
     geometry_vertices(name: &'static str, bytes: usize, stride: usize) = "E0222": "`{name}` registered geometry of {bytes} bytes of vertices of {stride} bytes each: pass whole vertices of the layout, and at least one";
     geometry_empty_indices(name: &'static str) = "E0223": "`{name}` registered geometry of no index: pass `None` to draw the vertices in order";
     geometry_index(name: &'static str, highest: u32, count: u32) = "E0224": "`{name}` registered geometry of an index {highest} past its {count} vertices: index the vertices given";

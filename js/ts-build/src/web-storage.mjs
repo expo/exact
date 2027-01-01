@@ -56,12 +56,24 @@ function file(path) {
 }
 
 async function readFile(path) {
+  const bytes = await (await storedFile(path)).arrayBuffer();
+  /*login*/__exactLogin.signal.throwIfAborted();/*login*/
+  return bytes;
+}
+
+// The store holds a Blob, or the parts of one that the engine refused. Databases from before Blob
+// support hold ArrayBuffers.
+function blobOf(value) {
+  return value instanceof Blob ? value : new Blob(value.parts ?? [value], {type: value.type});
+}
+
+async function storedFile(path) {
   const key = file(path);
   return transact('readonly', store => {
     const request = store.get(key);
     return () => {
       if (request.result === undefined) throw new DOMException('File does not exist', 'NotFoundError');
-      return request.result;
+      return blobOf(request.result);
     };
   });
 }
@@ -80,32 +92,44 @@ async function rm(path) {
 }
 
 function snapshot(data) {
-  if (data instanceof Uint8Array) return new Uint8Array(data).buffer;
-  if (data instanceof ArrayBuffer) return data.slice(0);
-  throw new TypeError('Supply an ArrayBuffer or Uint8Array');
+  if (data instanceof Blob) return data;
+  if (data instanceof Uint8Array || data instanceof ArrayBuffer) return new Blob([data]);
+  throw new TypeError('Supply a Blob, ArrayBuffer or Uint8Array');
+}
+
+// Safari's engine cannot store a Blob in a private window. Bytes can be stored there.
+async function keep(data, write) {
+  const blob = snapshot(data);
+  try {
+    return await write(blob);
+  } catch (error) {
+    if (error?.name !== 'UnknownError') throw error;
+    return write({parts: [await blob.arrayBuffer()], type: blob.type});
+  }
 }
 
 async function writeFile(path, data) {
   const key = file(path);
-  const bytes = snapshot(data);
-  return transact('readwrite', store => { store.put(bytes, key); });
+  return keep(data, bytes => transact('readwrite', store => { store.put(bytes, key); }));
+}
+
+// The transaction would end while a Blob is read, so a Blob stays one of the parts.
+function join(head, tail) {
+  const parts = [head, tail].flatMap(value => value.parts ?? value);
+  return tail instanceof Blob ? new Blob(parts) : {parts};
 }
 
 async function appendFile(path, data) {
   const key = file(path);
-  const tail = snapshot(data);
-  return transact('readwrite', store => {
+  return keep(data, tail => transact('readwrite', store => {
     const previous = store.get(key);
     previous.onsuccess = () => {
-      const head = new Uint8Array(previous.result);
-      const bytes = new Uint8Array(head.length + tail.byteLength);
-      bytes.set(head);
-      bytes.set(new Uint8Array(tail), head.length);
-      store.put(bytes.buffer, key);
+      const head = previous.result;
+      store.put(head === undefined ? tail : join(head, tail), key);
     };
-  });
+  }));
 }
 
 const fs = Object.freeze({directories, readFile, writeFile, atomicWriteFile: writeFile, appendFile, readdir, rm});
 const storage = Object.freeze({fs});
-export { storage as 'import.meta.storage' };
+export { storage as 'import.meta.storage', storedFile as __exactStoredFile };

@@ -92,13 +92,18 @@ function legacy(id, profile) {
   const tabs = id !== 'scalar';
   const development = profile === 'development';
   // The archived no-scroller session is assembled with the same selections as these fixtures.
+  // An action calculates a router with routeNext and assigns it through routeStore. The archived
+  // session has one move, which captures the entry at once.
   const capture = `
+function routeNext(...move){return routeMove(...move);}
+function routeStore(next){return next;}
 function routeCapture(){if(!published||traversing||publishing)return;
 const focus=routePath(document.activeElement);if(focus.length)navigation.updateCurrentEntry({state:{...current(),focus,focusVisit:routeTop()[0],focusFrame:routeOwner(document.activeElement)}});}
 function routeHeading(node=r,within=false){if(node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}
 function routeRestore(){let node=routeNode(current().focus,current().focusVisit,current().focusFrame);if(!routeVisible(node)){node=routeHeading()||routeHeading(r,true);if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});}
 `;
-  let source = priorSession + capture + priorFocus + priorCommit + priorReceipt;
+  // The page around the session reads the current entry through this helper.
+  let source = 'const historyEntry=()=>navigation.currentEntry;' + priorSession + capture + priorFocus + priorCommit + priorReceipt;
   for (const [key, selected] of Object.entries({
     'tab-focus': tabs, 'path-params': false, ancestor: false, fallback: false,
     back: development || id === 'tabs', replace: true, tabs, 'private-visit': false, visit: !tabs,
@@ -120,7 +125,7 @@ function routeRestore(){let node=routeNode(current().focus,current().focusVisit,
 
 function instrument(source, id, profile, archived, seed) {
   if (archived) {
-    const start = id === 'scalar' ? 'const routeRoot=' : 'function routeShape(value)';
+    const start = id === 'scalar' ? 'const routeTop=' : 'function routeShape(value)';
     source = once(source, new RegExp(RegExp.escape(start) + '[\\s\\S]+?(?=let s0=)'), legacy(id, profile));
     if (id === 'scalar') {
       // The old visit runtime took the stamp's values directly and queried the native target.
@@ -139,7 +144,7 @@ function instrument(source, id, profile, archived, seed) {
   if (seed === 'memory') source = once(source, /requests\.delete\(key\);\s*(?=if\(active\))/, '');
   if (seed === 'always-push') source = once(source,
     'stamp(url,nav.tabs.some(([,stack])=>stack.some(e=>e===request.visit)));', 'stamp(url,true);');
-  if (seed === 'forward') source = once(source, 'routeRestore();', 'globalThis.dropForward();routeRestore();');
+  if (seed === 'forward') source = once(source, /routeRestore\((?:request)?\);/, 'globalThis.dropForward();$&');
   source = once(source, /function routeCommit\((?:visit)?\)\{publishing\+\+;try\{if\(publishing>1\)return;/,
     `globalThis.requestsRemembered=()=>typeof requests==='undefined'?Number(typeof pending!=='undefined'&&!!pending):requests.size;
      globalThis.routeVisits=()=>({
@@ -271,6 +276,7 @@ function countWalk(result, run, events) {
 
 async function walkSet(cases, factory, count, browser) {
   const results = {}, rows = [], failures = [], mismatches = [];
+  let seeds = 0;
   for (const profile of ['development','release']) {
     const previousTotal = results['previous/'+profile] = totals();
     const currentTotal = results['current/'+profile] = totals();
@@ -303,6 +309,7 @@ async function walkSet(cases, factory, count, browser) {
       const pushed = await walk(factory(fixture, profile, 'current', 'always-push'), events);
       assert.deepEqual(compareForward(pushed, previous, events), [], 'the replaced visit cannot excuse a corrective push');
       assert.equal(pushed.failures.forward, events.length - 1, 'an unconditional push loses the existing Forward entry');
+      seeds++;
     }
     if (browser) for (const [name, seed, laws] of [
       ['toolbar-control', 'toolbar', {person:2, agreement:2}],
@@ -316,6 +323,7 @@ async function walkSet(cases, factory, count, browser) {
       const seeded = await walk(factory(fixture,profile,'current',seed),events);
       if (seed === 'forward') assert.deepEqual(compareForward(seeded, control, events), [], 'plain Back owes Forward');
       assert.deepEqual(seeded.failures, laws, name + ' refuses the seed on its own invariant');
+      seeds++;
     }
   }
   for (const [name, result] of Object.entries(results)) {
@@ -323,7 +331,7 @@ async function walkSet(cases, factory, count, browser) {
     assert.ok(result.accepted >= count && result.accepted >= 0.9 * result.offered,
       `${name} accepts ${result.accepted} of ${result.offered} authored requests and edits`);
   }
-  return {results, rows, failures, mismatches};
+  return {results, rows, failures, mismatches, seeds};
 }
 
 export async function delivery(make) {
@@ -347,7 +355,7 @@ export async function delivery(make) {
   }
   const browserCases = [...browserNamed, ...Array.from({length:count}, (_, seed) => browserGenerated(seed))];
   const browser = await walkSet(browserCases, factory, count, true);
-  console.info('ROUTE_DELIVERY_BROWSER ' + JSON.stringify({...browser, seeds:8, ms:Math.round(performance.now()-started)}));
+  console.info('ROUTE_DELIVERY_BROWSER ' + JSON.stringify({...browser, ms:Math.round(performance.now()-started)}));
   if (length >= 3) {
     const informational = await walkSet(scriptCases(count, authored), factory, count, false);
     console.info('ROUTE_DELIVERY_PAGE_SCRIPT ' + JSON.stringify(informational));

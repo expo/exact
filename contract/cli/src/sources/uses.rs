@@ -9,10 +9,16 @@
 //! said: a name two files declare (which one is meant), a generated name
 //! (`Card__ui` is `Card`, named), a file no specifier reaches.
 
-use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader, Origin, Sources};
+use super::{
+    compiler_call, digest, helpers::source_outside_root, name_error, unknown, ByLocal, Import,
+    Loader, Origin, Sources,
+};
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
+use contract_syntax::UseDecl;
+use exact_module_schema::local::{maps, shader, standard_view, MAPS, MAPS_PROVIDER};
+use exact_plan_analysis::surface_record::SHADER;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -126,36 +132,39 @@ impl Loader<'_, '_> {
                 ));
             }
         }
+        // A name in a `by platform` line must be in each platform's file, so the fix adds none there.
+        let plain = |spec: &str| {
+            (unit.file.uses.iter())
+                .find(|u| u.path == spec && !u.by_platform && u.namespace.is_none())
+        };
         let lines: Vec<UseLine> = groups
             .into_iter()
-            .map(
-                |(spec, names)| match unit.file.uses.iter().find(|u| u.path == spec) {
-                    Some(u) => {
-                        let mut all: Vec<String> = u
-                            .names
-                            .iter()
-                            .map(|n| match &n.alias {
-                                Some(alias) => format!("{} as {alias}", n.name),
-                                None => n.name.clone(),
-                            })
-                            .collect();
-                        all.extend(names);
-                        UseLine {
-                            line: Some(u.span.line),
-                            text: format!("use {} from \"{spec}\"", all.join(", ")),
-                        }
+            .map(|(spec, names)| match plain(&spec) {
+                Some(u) => {
+                    let mut all: Vec<String> = u
+                        .names
+                        .iter()
+                        .map(|n| match &n.alias {
+                            Some(alias) => format!("{} as {alias}", n.name),
+                            None => n.name.clone(),
+                        })
+                        .collect();
+                    all.extend(names);
+                    UseLine {
+                        line: Some(u.span.line),
+                        text: format!("use {} from \"{spec}\"", all.join(", ")),
                     }
-                    None => UseLine {
-                        line: None,
-                        text: format!("use {} from \"{spec}\"", names.join(", ")),
-                    },
+                }
+                None => UseLine {
+                    line: None,
+                    text: format!("use {} from \"{spec}\"", names.join(", ")),
                 },
-            )
+            })
             .collect();
         let (first, elsewhere) = &misses[0];
         let others = seen.len() - 1;
         let mut message = format!(
-            "`{}` is a {} declared in `{}`, which this file does not name (LLP 1091 D1)",
+            "`{}` is a {} declared in `{}`, which this file does not name",
             first.name,
             first.kind.what(),
             elsewhere.file
@@ -198,6 +207,17 @@ impl Loader<'_, '_> {
                 }
             }
         }
+        // The module's operation keeps the built-in `share` from every file of the app.
+        let shares = |(m, e): &(Missing, Elsewhere)| {
+            m.name == "share"
+                && (self.units[e.unit].file.modules.iter()).any(|m| m.declared == "share")
+        };
+        if let Some((_, own)) = misses.iter().find(|miss| shares(miss)) {
+            message.push_str(&format!(
+                ". To send the built-in `share`, rename the operation in `{}`, which takes its place in the whole app",
+                own.file
+            ));
+        }
         // Each other name where it is first written.
         let mut related = Vec::new();
         let mut noted: Vec<&str> = vec![&first.name];
@@ -237,8 +257,11 @@ impl Loader<'_, '_> {
     /// A unit's path as a refusal shows it: from the app's root.
     pub(super) fn shown(&self, unit: usize) -> String {
         let path = &self.sources.paths[unit];
-        path.strip_prefix(self.app_root)
-            .unwrap_or(path)
+        let short = |path: &Path| path.strip_prefix(self.app_root).map(Path::to_path_buf).ok();
+        // The app's own file keeps the path it was given, which may lead through a link.
+        short(path)
+            .or_else(|| short(&path.canonicalize().ok()?))
+            .unwrap_or_else(|| path.clone())
             .display()
             .to_string()
     }
@@ -476,6 +499,8 @@ pub(crate) fn use_fixes(
 ) -> Result<Vec<UseFix>, Vec<CompileError>> {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut left_out: HashSet<PathBuf> = HashSet::new();
+    let design = super::design_path_in(cx, path).and_then(|at| super::read_design(cx, &at).ok());
+    let dial = crate::dials::runtime(design.as_deref());
     loop {
         let mut loader = root_loader(cx, app_root, path, &root_key, src);
         let resolve = |sources: &Sources, all: Vec<CompileError>| {
@@ -493,7 +518,7 @@ pub(crate) fn use_fixes(
         loader.check_collection_ports(loader.units.iter())?;
         let reached = loader.units.len();
         let beside = loader.load_beside(&root_key, &left_out);
-        match loader.scope() {
+        match loader.scope(dial) {
             Ok(_) => return Ok(Vec::new()),
             Err(all) => {
                 // A refusal in what only a neighbour brought: leave it out.
@@ -648,19 +673,44 @@ pub(crate) fn unreached(
 }
 
 type UniqueNames = Vec<HashMap<(Kind, String), String>>;
+
+/// The program-unique names of the components that take `style: sizing?`.
+pub(super) fn sized_components(
+    units: &[super::Unit],
+    unique: &[HashMap<(Kind, String), String>],
+) -> HashSet<String> {
+    let mut sized = HashSet::new();
+    for (unit, names) in units.iter().zip(unique) {
+        for component in contract_syntax::sized_components(&unit.file) {
+            let name = (Kind::Component, component.name.clone());
+            sized.extend(names.get(&name).cloned());
+        }
+    }
+    sized
+}
 pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 
 impl Loader<'_, '_> {
     pub(super) fn import_scopes(&mut self) -> Result<ImportScopes, Vec<CompileError>> {
         let mut unique = self.unique_names();
-        let mut shapes = HashMap::new();
+        let mut types = HashMap::new();
         for (index, names) in unique.iter_mut().enumerate() {
             let Origin::Pinned(id) = &self.sources.origins[index] else {
                 continue;
             };
-            if !id.starts_with("local/") {
-                continue;
-            }
+            let provider = match id.as_str() {
+                shader::PACKAGE_ID => {
+                    let surface = (Kind::Call, shader::SURFACE.to_owned());
+                    names.insert(surface, SHADER.to_owned());
+                    continue;
+                }
+                MAPS => MAPS_PROVIDER,
+                name if name.starts_with("local/") => name,
+                name => match standard_view(name) {
+                    Some(view) => view.provider,
+                    None => continue,
+                },
+            };
             let error = |why| {
                 vec![name_error(
                     "contract-use-declaration",
@@ -670,21 +720,32 @@ impl Loader<'_, '_> {
             };
             let declaration: serde_json::Value = serde_json::from_str(&self.sources.texts[index])
                 .map_err(|e| error(e.to_string()))?;
-            // One declaration per originating package and shape, even when
-            // two providers share a record through a type-only import.
-            for shape in &self.units[index].file.shapes {
-                let owner = declaration["shapeOrigins"][&shape.name]
-                    .as_str()
-                    .unwrap_or(id);
-                let key = (Kind::Call, shape.name.clone());
-                let name = shapes
-                    .entry((owner.to_owned(), shape.name.clone()))
+            // One declaration per originating package and type, even when
+            // two providers share it through a type-only import.
+            let file = &self.units[index].file;
+            let enums = file.names.vnext().into_iter();
+            let enums = enums.flat_map(|v| v.enum_vocabs.keys());
+            for declared in file.shapes.iter().map(|shape| &shape.name).chain(enums) {
+                let owner = declaration["shapeOrigins"][declared].as_str().unwrap_or(id);
+                let key = (Kind::Call, declared.clone());
+                let name = types
+                    .entry((owner.to_owned(), declared.clone()))
                     .or_insert_with(|| names[&key].clone());
                 names.insert(key, name.clone());
             }
-            for (declared, view) in
-                crate::package_views::local(id, &declaration, names).map_err(error)?
+            for (declared, mut view) in
+                crate::package_views::local(provider, &declaration, names).map_err(error)?
             {
+                // A view-only package has no operation row to carry its pinned schema.
+                if !crate::preflight::admits_source(id, "views", &declared) {
+                    continue;
+                }
+                let digest = &self.sources.digests[index];
+                if provider == MAPS_PROVIDER {
+                    view.extension = format!("{}{digest}", maps::CAMERA);
+                } else if let Some(standard) = standard_view(provider) {
+                    view.extension = standard.request(digest);
+                }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call
                         && name
@@ -709,6 +770,16 @@ impl Loader<'_, '_> {
             self.scope_of(index, &unique, &mut scopes, &mut by_local)
                 .map_err(|error| vec![error])?;
         }
+        // Every alias differs from its file's other names, so none of these is a field.
+        let uses = self.units.iter().flat_map(|unit| &unit.file.uses);
+        let uncalled: Vec<CompileError> = (uses.flat_map(|u| &u.uncalled))
+            .map(|error| error.clone().into())
+            .collect();
+        if self.keep_going {
+            self.edge_errors.extend(uncalled);
+        } else if !uncalled.is_empty() {
+            return Err(uncalled);
+        }
         Ok((
             unique,
             scopes
@@ -717,6 +788,22 @@ impl Loader<'_, '_> {
                 .collect(),
         ))
     }
+}
+
+/// What `app.ts` cannot do with a name of a module's schema that only Contract can use.
+pub(super) fn contract_only(m: &contract_syntax::ModuleDecl) -> Option<&'static str> {
+    if m.live {
+        Some("subscribe to a stream")
+    } else if m.kind == contract_syntax::ModuleKind::Source && m.request.starts_with("schema:") {
+        Some("read it")
+    } else {
+        None
+    }
+}
+
+/// Whether `m` is a stream of the app's own module, which some hosts let `app.ts` read.
+pub(super) fn streams(m: &contract_syntax::ModuleDecl) -> bool {
+    m.live && m.package.starts_with("local/")
 }
 
 impl Loader<'_, '_> {
@@ -740,8 +827,29 @@ impl Loader<'_, '_> {
                 self.scope_of(target, unique, scopes, by_local)?;
             }
         }
+        let refused = self.check_namespaces(index, &uses, unique)?;
         let mut names = unique[index].clone();
-        for (u, &target) in uses.iter().zip(&targets) {
+        let table = self.units[index]
+            .file
+            .routes
+            .as_ref()
+            .map(|r| r.span.source_id as usize);
+        for (line, (u, &target)) in uses.iter().zip(&targets).enumerate() {
+            if refused.contains(&line) {
+                continue;
+            }
+            // The router already occupies the root slot. It has no module binding.
+            if table == Some(target) {
+                if targets[..line].contains(&target) {
+                    return Err(name_error(
+                        "analyze-routes-not-root",
+                        "The app root already imports this route table. Remove the repeated import"
+                            .into(),
+                        u.span,
+                    ));
+                }
+                continue;
+            }
             // These imports read direct shape declarations, so reciprocal
             // interface/implementation imports need no recursive scope walk.
             let direct = self.declaration_shapes(index, target, u).then(|| Scope {
@@ -760,10 +868,21 @@ impl Loader<'_, '_> {
             for n in &u.names {
                 let mut imported = Vec::new();
                 let result = (|| {
-                    let found: Vec<_> = index_of_from
+                    let mut found: Vec<_> = index_of_from
                         .get(n.name.as_str())
                         .cloned()
                         .unwrap_or_default();
+                    if u.namespace.is_some() {
+                        let other = found.first().map(|(kind, _)| kind.what());
+                        found.retain(|(kind, _)| *kind == Kind::Call);
+                        if let Some(what) = other.filter(|_| found.is_empty()) {
+                            return Err(name_error(
+                                "contract-use-namespace",
+                                format!("`{}` is a {what}, and `use * as` reaches only what an expression or an action can call: import it by name, as in `use {} from \"{}\"`", n.local(), n.name, u.path),
+                                n.span,
+                            ));
+                        }
+                    }
                     if found.is_empty() {
                         if let Some(err) = unadmitted_refusal(&self.sources.texts[target], n) {
                             return Err(err);
@@ -780,25 +899,34 @@ impl Loader<'_, '_> {
                             n.span,
                         ));
                         }
+                        let mut sources = self.units[target].file.sources.iter();
+                        if let Some(s) = sources.find(|s| s.name == n.name) {
+                            return Err(source_outside_root(&s.name, n.span));
+                        }
                         return Err(unknown(u, n, from));
                     }
-                    if let Some(m) = self.data_only(unique, &found) {
+                    if let Some(m) = self.data_only(unique, &found).filter(|m| {
+                        !m.substitute.contains(r#""readerArguments":"#)
+                            || !self.units[index].file.authored_attributes().any(|word| {
+                                let a = word.attribute();
+                                a.name == "fetch" && matches!(&a.value, contract_syntax::Expr::Call(name, ..) if name == n.local())
+                            })
+                    }) {
                         // These declarations still identify the reached operation when
                         // admission reports its other refusals.
                         let error = if m.substitute.contains(r#""bytes":true"#) {
-                            name_error(
-                                "contract-module-bytes",
-                                format!(
-                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs (LLP 1133.006 D8)",
-                                    m.declared, m.package
-                                ),
-                                n.span,
-                            )
+                            let name = format!("`{}` of `{}`", m.declared, m.package);
+                            let message = match contract_only(m) {
+                                Some(_) if streams(m) => format!("{name} carries bytes, which Contract has none of: on iOS, macOS, Android, Linux, Windows and the web read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes"),
+                                Some(uses) => format!("{name} carries bytes, which Contract has none of, and `app.ts` cannot {uses}: change the provider to give Contract a type it can read, such as the path of a file with the bytes"),
+                                None => format!("{name} carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs"),
+                            };
+                            name_error("contract-module-bytes", message, n.span)
                         } else {
                             name_error(
                                 "module-name-data-only",
                                 format!(
-                                    "`{}` of `{}` is called from data code alone (LLP 1133.011 D12): its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
+                                    "`{}` of `{}` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
                                     m.declared, m.package
                                 ),
                                 n.span,
@@ -810,10 +938,15 @@ impl Loader<'_, '_> {
                         self.edge_errors.push(error);
                     }
                     for (kind, to) in found {
-                        if kind == Kind::Component
-                            && self.sources.views.contains_key(&to)
-                            && !contract_lower::is_module_tag(n.local())
-                        {
+                        let view = self
+                            .sources
+                            .views
+                            .get(&to)
+                            .filter(|_| kind == Kind::Component);
+                        let camera =
+                            n.alias.is_none() && view.is_some_and(|v| v.package == MAPS_PROVIDER);
+                        let local = if camera { "map" } else { n.local() };
+                        if view.is_some() && !camera && !contract_lower::is_module_tag(local) {
                             return Err(name_error(
                                 "contract-use-view-tag",
                                 format!(
@@ -823,7 +956,7 @@ impl Loader<'_, '_> {
                                 n.span,
                             ));
                         }
-                        if kind == Kind::Component && self.sources.views.contains_key(&to) {
+                        if view.is_some() {
                             for ((namespace, name), command) in &from.names {
                                 let Some((owner, member)) = name.split_once('.') else {
                                     continue;
@@ -836,7 +969,7 @@ impl Loader<'_, '_> {
                                 }
                             }
                         }
-                        let key = (kind, n.local().to_owned());
+                        let key = (kind, local.to_owned());
                         match names.get(&key) {
                         Some(prior) if *prior == to => {}
                         Some(_) if unique[index].contains_key(&key) => {
@@ -865,7 +998,7 @@ impl Loader<'_, '_> {
                             return Err(name_error(
                                 "contract-use-duplicate",
                                 format!(
-                                    "`use {}` brings the {} `{}` declared in {}, and another `use` already brought the one declared in {}: a declaration is its file's, however alike the two read (LLP 1091 D7); declare it once and `use` it from that file, or rename one with `as`",
+                                    "`use {}` brings the {} `{}` declared in {}, and another `use` already brought the one declared in {}: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`",
                                     n.name,
                                     kind.what(),
                                     n.local(),
@@ -910,6 +1043,65 @@ impl Loader<'_, '_> {
 }
 
 impl Loader<'_, '_> {
+    /// Refuse a `use * as alias` whose alias is another name of the file: the
+    /// parser reads every `alias.member(…)` as a call through the alias. While
+    /// `keep_going`, returns the refused lines, whose members may be another line's.
+    fn check_namespaces(
+        &mut self,
+        index: usize,
+        uses: &[UseDecl],
+        unique: &[HashMap<(Kind, String), String>],
+    ) -> Result<Vec<usize>, CompileError> {
+        let mut refused = Vec::new();
+        for (line, u) in uses.iter().enumerate() {
+            let Some(alias) = &u.namespace else { continue };
+            let file = &self.units[index].file;
+            let brought = uses.iter().enumerate().any(|(other, o)| {
+                other != line
+                    && match &o.namespace {
+                        Some(namespace) => namespace == alias,
+                        None => o.names.iter().any(|n| n.local() == alias),
+                    }
+            });
+            let declared = || {
+                let local = contract_syntax::scope::summary(file);
+                unique[index].keys().any(|(_, name)| name == alias)
+                    || local.bound.contains(alias)
+                    || local.members_bound.contains(alias)
+                    || (file.members.as_ref()).is_some_and(|block| block.members.binds(alias))
+                    || (file.components.iter()).any(|c| c.members.binds(alias))
+                    || file.routes.as_ref().is_some_and(|r| r.slot == *alias)
+                    || file.collections().iter().any(|c| c.name == *alias)
+                    || file.sources.iter().any(|s| s.name == *alias)
+                    || (file.vnext())
+                        .is_some_and(|v| v.api_aliases.keys().any(|(api, _)| api == alias))
+            };
+            let at = file.names.name(u.span);
+            let error = if brought {
+                name_error(
+                    "contract-use-duplicate",
+                    format!("`use * as {alias}` takes the name `{alias}`, which another `use` brings too; choose another alias"),
+                    at,
+                )
+            } else if declared() {
+                name_error(
+                    "contract-use-shadows",
+                    format!("`use * as {alias}` takes the name `{alias}`, which already has a meaning in this file; choose another alias"),
+                    at,
+                )
+            } else {
+                continue;
+            };
+            if !self.keep_going {
+                return Err(error);
+            }
+            self.edge_errors.push(error);
+            self.units[index].file.uses[line].uncalled.clear();
+            refused.push(line);
+        }
+        Ok(refused)
+    }
+
     pub(super) fn declaration_shapes(
         &self,
         from: usize,

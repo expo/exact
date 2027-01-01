@@ -11,10 +11,14 @@ pub mod document;
 pub mod door;
 pub mod journal;
 pub mod keyed;
+pub mod launch;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
+#[path = "../../../kernel/sort/src/sort.rs"]
+mod sort;
 pub use ordered::Ordered;
+pub use sort::{small_map, small_set, SmallSort};
 pub mod scene_delta;
 mod scene_delta_host;
 pub use scene_delta_host::HostPublication;
@@ -32,13 +36,14 @@ pub mod vm;
 pub mod window;
 pub mod window2d;
 
-use alloc::{collections::TryReserveError, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::TryReserveError, string::String, vec::Vec};
 use door::{CapabilityRecord, Completion, CompletionDoor, DoorVerdict};
 use journal::{
     DedupStamp, Limits, PreAdmissionReserve, Revision, TurnRecord, TurnScratch, Watermark, Write,
 };
 use scene_delta::{
-    owned_text, CoreCounters, Pending, PublishedRevision, ReaderProjection, Scene, Text, TextNode,
+    owned_text, CoreCounters, Pending, PropertyWrite, PublishedRevision, ReaderProjection, Scene,
+    Text, TextNode,
 };
 use shared::Pool;
 pub use slot::SlotId;
@@ -51,16 +56,18 @@ pub enum DialogTarget {
     Anchor,
 }
 use slot::{PagedColumn, SlotAllocator};
-use vm::{MiniPlan, OpcodeTable, PlanLoader, VmBudget};
 
 /// Mounted and staged navigation-split sites inspected pre-flush (`LLP 1212.003` D1).
 #[derive(Default, Debug, Clone)]
 pub struct SplitSites {
     /// `(slot, visit_id)` for every mounted or staged node with a numeric `NavigationKey`.
     pub keyed: Vec<(SlotId, u64)>,
+    /// The presentation of each of these nodes that has one.
     pub presentations: alloc::collections::BTreeMap<SlotId, Text>,
     /// Every mounted or staged node carrying `navigationSplit="placeholder"`.
     pub placeholders: Vec<SlotId>,
+    /// The width that each of these nodes asks for in `navigationSplit`, or 0 for "collapsed".
+    pub widths: alloc::collections::BTreeMap<SlotId, u32>,
     /// Every mounted or staged node carrying `NavigationBack`.
     pub outlets: Vec<SlotId>,
 }
@@ -72,10 +79,7 @@ pub enum CoreFault {
     InvalidPhase,
     StepBudgetExceeded,
     DepthBudgetExceeded,
-    InvalidOpcode,
-    UnsupportedOpcode,
     TypeMismatch,
-    StackUnderflow,
     OutOfBounds,
     AllocationRefused,
     ResourceExhausted,
@@ -87,6 +91,8 @@ pub enum CoreFault {
     StaleBase,
     BudgetExceeded,
     StaleScope,
+    /// A mutation has as many unanswered sends as it may have.
+    SendsWaiting,
     /// A solver refused the layout, by the key the author reads.
     LayoutRefused(layout_seam::LayoutRefusalKey),
 }
@@ -104,7 +110,6 @@ pub enum CoreVerdict {
     Door(DoorVerdict),
     ResourceExhausted,
     Refused(RefusalCause),
-    InvalidPlan(CoreFault),
 }
 
 const REMOVED_TEXT: usize = usize::MAX;
@@ -113,6 +118,8 @@ pub struct CoreSession {
     keyed: keyed::Collections,
     layout: layout_seam::LayoutSeam,
     layout_links: layout_seam::LayoutLinks,
+    /// The box refused in the last refused turn, if memory allows. Its row outlives the rollback.
+    pub refused_box: Option<Box<[(layout_seam::driver::RefusedBox, Option<keyed::KeyedRow>); 1]>>,
     demand: demand::DemandGraph,
     evaluation: demand::DemandTurn,
     door: CompletionDoor,
@@ -192,11 +199,12 @@ impl CoreSession {
     pub fn new(session_id: u64) -> Self {
         layout_seam::SessionInputs::from(session_id).session()
     }
-    fn with_borders(session_id: u64, borders: Option<layout_seam::BorderReader>) -> Self {
+    fn unlinked(session_id: u64) -> Self {
         Self {
             keyed: keyed::Collections::new(session_id),
             layout: layout_seam::LayoutSeam::default(),
-            layout_links: layout_seam::LayoutLinks::with_borders(borders),
+            layout_links: layout_seam::LayoutLinks::default(),
+            refused_box: None,
             demand: demand::DemandGraph::default(),
             evaluation: demand::DemandTurn::default(),
             door: CompletionDoor::new(session_id),
@@ -285,6 +293,21 @@ impl CoreSession {
     pub fn reader(&self) -> ReaderProjection {
         self.scene.reader.clone()
     }
+    /// Test the layout parents in the current reader, nearest first. Each borrowed
+    /// row supplies both the next link and the data for the predicate.
+    pub fn any_parent(&self, node: &TextNode, mut accepts: impl FnMut(&TextNode) -> bool) -> bool {
+        let mut parent = node.layout.and_then(|l| l.parent);
+        while let Some(id) = parent.take() {
+            if self.scene.reader.with_row(id, |row| {
+                parent = row.layout.and_then(|l| l.parent);
+                accepts(row)
+            }) == Some(true)
+            {
+                return true;
+            }
+        }
+        false
+    }
     /// The border paint and scroll bounds the reader's record of a node carries, where it
     /// has either.
     pub fn reader_extended(&self, id: SlotId) -> Option<layout_seam::Extended> {
@@ -325,52 +348,9 @@ impl CoreSession {
         self.table
             .count(|c| c.acknowledgement_visits += self.scene.reader.reclaims() - before);
         self.arena.advance_ack(epoch);
-        Ok(())
-    }
-    pub fn boot_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        self.turn(|turn| turn.execute(&plan, &table, VmBudget::default()))
-    }
-    /// Publish the mounted text-presence index in the same order as the layout sites.
-    pub fn boot_named(
-        &mut self,
-        bytes: &[u8],
-        mut shows: impl FnMut(usize) -> bool,
-    ) -> Result<scene_names::Names, CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        let mut names = scene_names::Names::default();
-        self.turn(|t| {
-            t.execute_mounted(&plan, &table, VmBudget::default(), |_, i, id| {
-                names.show(id, shows(i))
-            })
-        })?;
-        Ok(names)
-    }
-    /// Replace the mounted plan atomically. Only a successful replacement retires UI continuations.
-    pub fn reload_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        let generation = self
-            .door
-            .next_ui_generation()
-            .ok_or(CoreVerdict::ResourceExhausted)?;
-        let previous = self.reader();
-        self.turn(|t| {
-            for index in 0..previous.len() {
-                let node = previous.node_at(index).ok_or(CoreFault::StaleSlot)?;
-                let id = node.id;
-                // Removing a window also stages removal of every mounted member.
-                if t.session.keyed.window_owners.get(id.bits()).is_none()
-                    && (node.layout.is_none() || t.session.layout.output(id).is_some())
-                {
-                    t.remove(id)?;
-                }
-            }
-            t.execute(&plan, &table, VmBudget::default())
-        })?;
-        self.door.install_ui_generation(generation);
+        if let Some(driver) = self.layout_links.driver.as_mut() {
+            driver.settle();
+        }
         Ok(())
     }
     pub fn deliver<T>(
@@ -474,28 +454,59 @@ impl CoreSession {
                 Ok(value)
             }
             Err(fault) => {
-                let mut journal = core::mem::take(&mut self.scratch.journal);
-                let replayed = journal.replay(mark.records, self);
-                self.scratch.journal = journal;
-                self.layout.rollback(&mut self.layout_links.driver);
-                let fault = match replayed {
-                    Ok(_n) => {
-                        #[cfg(debug_assertions)]
-                        {
-                            self.counters.journal_replays += _n;
-                        }
-                        fault
-                    }
-                    Err(invalid) => invalid,
-                };
+                let own = |r: (_, _, _)| slot::try_box((r, self.repeated_row(r.0).cloned())).ok();
+                self.refused_box = self.layout_driver().and_then(|d| d.refused()).and_then(own);
+                let fault = self.take_back(mark).err().unwrap_or(fault);
                 drop((reader, pending));
-                self.evaluation.clear();
-                self.reset_writes(mark);
                 let cause = RefusalCause::Fault(fault);
                 self.finish(cap, Some(cause))?;
                 Err(CoreVerdict::Refused(cause))
             }
         }
+    }
+    /// Undo what the open turn staged since `mark`.
+    fn take_back(&mut self, mark: Watermark) -> Result<(), CoreFault> {
+        let mut journal = core::mem::take(&mut self.scratch.journal);
+        let replayed = journal.replay(mark.records, self);
+        self.scratch.journal = journal;
+        self.layout.rollback(&mut self.layout_links.driver);
+        self.evaluation.clear();
+        self.reset_writes(mark);
+        let _n = replayed?;
+        #[cfg(debug_assertions)]
+        {
+            self.counters.journal_replays += _n;
+        }
+        Ok(())
+    }
+    /// Answer a question with a turn that keeps nothing: what `ask` stages is taken back,
+    /// and neither the scene, its epoch nor the record of turns shows that it ran.
+    pub fn trial<T>(
+        &mut self,
+        ask: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
+    ) -> Result<T, CoreFault> {
+        if self.door.writer || self.scratch.document.is_some() {
+            return Err(CoreFault::InvalidPhase);
+        }
+        let revision = self.clocks().0;
+        let stamp = self.protocol.trial_stamp(self.limits)?;
+        self.evaluation.begin(revision, stamp);
+        self.door.writer = true;
+        self.scratch.journal.begin(stamp);
+        let mark = self.scratch.mark();
+        self.layout.begin(&mut self.layout_links.driver);
+        let mut turn = Turn {
+            session: self,
+            baked: None,
+            fault: None,
+            style_run: None,
+        };
+        let answer = ask(&mut turn);
+        let answer = turn.fault.map_or(answer, Err);
+        let restored = self.take_back(mark);
+        self.door.writer = false;
+        restored?;
+        answer
     }
     /// Step 2 writes the already reserved log entry and fixed-size cells.
     fn finish(
@@ -531,6 +542,10 @@ impl CoreSession {
             self.apply_splices(epoch, reader, pending)?;
         }
         let mut changed = false;
+        #[cfg(exact_positions)]
+        {
+            changed |= self.prepare_positions(reader, pending);
+        }
         let mut recent_props = scene_delta::RecentProperties::default();
         self.prepare_writes(
             mark.writes..self.scratch.writes.len(),
@@ -617,6 +632,10 @@ impl Turn<'_> {
     ) -> Option<style_ir::StyleValue> {
         self.baked?.get(declaration, property, written, value)
     }
+    /// Whether a write was refused. Such a turn refuses every later write and cannot publish.
+    pub fn refused(&self) -> bool {
+        self.fault.is_some()
+    }
     pub fn table_work(&self) -> &table_work::TableWork {
         &self.session.table
     }
@@ -689,10 +708,7 @@ impl Turn<'_> {
         }
         self.stage(|s| {
             let text = s.text(value)?;
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::String(kind, Some(text)),
-            ))
+            s.stage(Write::Property(id, PropertyWrite::String(kind, Some(text))))
         })
     }
     pub fn clear_string_property(
@@ -705,12 +721,7 @@ impl Turn<'_> {
         } else if kind == scene_delta::StringProperty::Href {
             self.pressable_link(id, false)?;
         }
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::String(kind, None),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::String(kind, None))))
     }
     pub fn set_style_choice(
         &mut self,
@@ -718,20 +729,10 @@ impl Turn<'_> {
         field: u16,
         choice: u32,
     ) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Choice(field, choice),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Choice(field, choice))))
     }
     pub fn clear_style_choice(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::ClearChoice(field),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ClearChoice(field))))
     }
     pub fn set_style_choice_pair(
         &mut self,
@@ -739,20 +740,10 @@ impl Turn<'_> {
         field: u16,
         pair: [u32; 2],
     ) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::ChoicePair(field, pair),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ChoicePair(field, pair))))
     }
     pub fn clear_style_choice_pair(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::ClearChoicePair(field),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ClearChoicePair(field))))
     }
     /// The journal line of each carried column this turn's writes cleared because its
     /// value was of another kind, in the order written and in the words of the link that
@@ -760,14 +751,14 @@ impl Turn<'_> {
     /// arm alike. Reached through the columns' link.
     pub fn unset_lines(&self, lines: &mut alloc::vec::Vec<alloc::string::String>) {
         for write in &self.session.scratch.writes {
-            if let Write::Property(_, scene_delta::PropertyWrite::Section(staged)) = write {
+            if let Write::Property(_, PropertyWrite::Section(staged)) = write {
                 lines.extend(staged.refused());
             }
         }
     }
     /// The last bar write wins, including a reset to the default appearance.
     pub fn staged_transparent_bar(&self, slot: SlotId) -> Option<bool> {
-        use scene_delta::{Properties, PropertyWrite, StringProperty};
+        use scene_delta::{Properties, StringProperty};
         self.session
             .scratch
             .writes
@@ -786,7 +777,7 @@ impl Turn<'_> {
             })
     }
     pub fn pane_requests_changed(&self, presentation: u16) -> bool {
-        use scene_delta::{PropertyWrite, StringProperty};
+        use scene_delta::StringProperty;
         self.session.scratch.writes.iter().any(|write| match write {
             Write::Remove(_)
             | Write::Property(_, PropertyWrite::String(StringProperty::NavigationKey, _)) => true,
@@ -796,10 +787,58 @@ impl Turn<'_> {
             _ => false,
         })
     }
+    /// Whether this open turn gives a node a navigation key, as a page that mounts does.
+    pub fn pane_mounted(&self) -> bool {
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(
+                write,
+                Write::Property(
+                    _,
+                    PropertyWrite::String(scene_delta::StringProperty::NavigationKey, Some(_))
+                )
+            )
+        })
+    }
     /// Whether `id` is live and has not been removed in this open turn.
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
     }
+    /// A format binding can describe a progress bar or a time label.
+    pub fn is_progress(&self, id: SlotId) -> bool {
+        self.session.layout.is_progress(id)
+    }
+    /// Read the final inputs to a discrete style transition before the turn commits.
+    pub fn transition_writes(
+        &self,
+        column: u16,
+        field: u16,
+        mut value: impl FnMut(SlotId, Option<&scene_delta::columns::Value>),
+        mut choice: impl FnMut(SlotId, Option<u32>),
+        mut create: impl FnMut(SlotId),
+        mut remove: impl FnMut(SlotId),
+    ) {
+        for write in &self.session.scratch.writes {
+            match write {
+                Write::Create(id, _) => create(*id),
+                Write::Remove(id) => remove(*id),
+                Write::Property(id, PropertyWrite::Section(part)) => {
+                    if let Some((key, v)) = part.column() {
+                        if key == column {
+                            value(*id, v);
+                        }
+                    }
+                }
+                Write::Property(id, PropertyWrite::Choice(key, index)) if *key == field => {
+                    choice(*id, Some(*index))
+                }
+                Write::Property(id, PropertyWrite::ClearChoice(key)) if *key == field => {
+                    choice(*id, None)
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Inspect staged time and interval bindings before publishing the turn.
     pub fn for_each_time_write(
         &self,
@@ -813,15 +852,12 @@ impl Turn<'_> {
                 Write::Remove(id) => f(*id, TimeWrite::Removed),
                 Write::Property(
                     id,
-                    scene_delta::PropertyWrite::String(
-                        scene_delta::StringProperty::SemanticTag,
-                        text,
-                    ),
+                    PropertyWrite::String(scene_delta::StringProperty::SemanticTag, text),
                 ) => match text {
                     Some(t) => t.with_str(|s| f(*id, TimeWrite::Tag(Some(s)))),
                     None => f(*id, TimeWrite::Tag(None)),
                 },
-                Write::Property(id, scene_delta::PropertyWrite::Section(staged)) => {
+                Write::Property(id, PropertyWrite::Section(staged)) => {
                     if let Some((col, value)) = staged.column() {
                         if col == datetime_col || col == start || col == end {
                             let dt = match value {
@@ -832,7 +868,7 @@ impl Turn<'_> {
                             };
                             if col == datetime_col {
                                 f(*id, TimeWrite::Datetime(dt));
-                            } else if self.session.layout.is_progress(*id) {
+                            } else if self.is_progress(*id) {
                                 f(
                                     *id,
                                     if col == start {
@@ -884,31 +920,18 @@ impl Turn<'_> {
                 refused: !held,
             };
             let staged = alloc::boxed::Box::new(staged);
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Section(staged),
-            ))?;
+            s.stage(Write::Property(id, PropertyWrite::Section(staged)))?;
             Ok(held)
         })
     }
     pub fn set_role(&mut self, id: SlotId, role: Option<u32>) -> Result<(), CoreFault> {
-        self.stage(|s| s.stage(Write::Property(id, scene_delta::PropertyWrite::Role(role))))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Role(role))))
     }
     pub fn clear_heading_level(&mut self, id: SlotId) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Heading(None),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Heading(None))))
     }
     pub fn set_heading_level(&mut self, id: SlotId, level: u32) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Heading(Some(level)),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Heading(Some(level)))))
     }
     pub fn remove(&mut self, id: SlotId) -> Result<(), CoreFault> {
         if self.session.keyed.window_owners.get(id.bits()).is_some() {
@@ -959,57 +982,6 @@ impl Turn<'_> {
             s.scratch.effects.push(effect);
             Ok(())
         })
-    }
-    pub fn execute(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-    ) -> Result<(), CoreFault> {
-        self.execute_mounted(plan, table, budget, |_, _, _| Ok(()))
-    }
-    /// Apply authored fields to a layout node in its creating turn.
-    pub fn execute_mounted(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-        mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
-    ) -> Result<(), CoreFault> {
-        self.stage(|_| Ok(()))?;
-        let result = self.execute_nodes(plan, table, budget, mount);
-        if let Err(fault) = result {
-            self.fault = Some(fault);
-        }
-        result
-    }
-    fn execute_nodes(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-        mut mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
-    ) -> Result<(), CoreFault> {
-        if plan.layout.is_empty() {
-            return plan
-                .execute(table, budget, &mut |text| self.create_text(text))
-                .map(|_| ());
-        }
-        let mut mounted = Vec::new();
-        mounted.try_reserve_exact(plan.layout.len())?;
-        mounted.resize(plan.layout.len(), None);
-        plan.execute_nodes(table, budget, &mut |index, text| {
-            let node = &plan.layout[index as usize];
-            let parent = node
-                .parent
-                .map(|p| mounted[p as usize].ok_or(CoreFault::InvalidPlan))
-                .transpose()?;
-            let id = self.layout_node(text, parent, node.kind, node.space, node.site.clone())?;
-            mount(self, index as usize, id)?;
-            mounted[index as usize] = Some(id);
-            Ok(id)
-        })
-        .map(|_| ())
     }
     /// A carrier arriving synchronously at an open turn uses the same door.
     pub fn deliver<T>(
@@ -1112,7 +1084,7 @@ impl CoreSession {
             exact_button_metrics,
             exact_canvas_images
         ))]
-        if let Write::Property(id, scene_delta::PropertyWrite::String(field, value)) = &write {
+        if let Write::Property(id, PropertyWrite::String(field, value)) = &write {
             self.project_control_content(*id, *field, value.as_ref())?;
         }
         match &write {
@@ -1125,7 +1097,7 @@ impl CoreSession {
             #[cfg(all(exact_select_control, not(exact_host_appkit)))]
             Write::Property(
                 id,
-                scene_delta::PropertyWrite::String(scene_delta::StringProperty::Value, value),
+                PropertyWrite::String(scene_delta::StringProperty::Value, value),
             ) => {
                 self.reserve_select_value(*id, value.as_ref())?;
             }

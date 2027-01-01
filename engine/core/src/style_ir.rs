@@ -1,462 +1,47 @@
 //! A plan supplies each subject's compiled rule set. One immutable program can
 //! be shared by all instances of a row template.
 const INHERITS_COLOR: u16 = 1;
+const INHERITS_MODE: u16 = if cfg!(exact_theme_modes) { 1 << 15 } else { 0 };
 const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
+// Only an in-flow percentage subscribes. The adjacent bit records the result.
+const INHERITS_IMAGE_HEIGHT: u16 = 1 << 13;
+const DEFINITE_IMAGE_HEIGHT: u16 = 1 << 14;
 
+mod border;
 mod compute;
+use crate::SmallSort;
+pub use border::BorderPaint;
 pub use compute::BorderGrid;
 mod controls;
+mod face;
 mod inline;
+mod language;
+#[cfg(exact_theme_modes)]
+pub(crate) mod modes;
 use inline::copy_slice;
 pub(crate) use inline::{InlineStyle, SelectorState};
+mod presentation;
+mod property;
 mod tokens;
 mod typography;
+mod value;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
+pub use face::{TextFace, TITLE_FAMILY};
+pub use language::{Language, TEXT_LANGUAGE};
+pub use presentation::TextPresentation;
+pub use property::StylePropId;
 pub use typography::{apply_text_transform, TypographyRows};
+use value::font_share;
+pub use value::{Align, CalcExpr, Direction, Display, FlexDirection, InsetLength, StyleValue};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct StylePropId(pub u16);
-impl StylePropId {
-    pub const WIDTH: Self = Self(1);
-    pub const HEIGHT: Self = Self(2);
-    pub const COLOR: Self = Self(3);
-    pub const FONT_SIZE: Self = Self(4);
-    pub const DIRECTION: Self = Self(5);
-    pub const DISPLAY: Self = Self(6);
-    pub const FLEX_DIRECTION: Self = Self(7);
-    pub const ALIGN: Self = Self(8);
-    pub const PADDING: Self = Self(9);
-    pub const GAP: Self = Self(10);
-    pub const BORDER: Self = Self(11);
-    pub const BOX_SIZING: Self = Self(12);
-    pub const SHRINK: Self = Self(13);
-    pub const POSITION: Self = Self(14);
-    pub const TEXT_ALIGN: Self = Self(15);
-    pub const WEIGHT: Self = Self(16);
-    pub const APPEARANCE: Self = Self(17);
-    pub const SHORTHAND: Self = Self(18);
-    pub const TOP: Self = Self(19);
-    pub const RIGHT: Self = Self(20);
-    pub const BOTTOM: Self = Self(21);
-    pub const LEFT: Self = Self(22);
-    pub const WRAP: Self = Self(23);
-    pub const ROW_GAP: Self = Self(24);
-    pub const COLUMN_GAP: Self = Self(25);
-    pub const JUSTIFY: Self = Self(26);
-    pub const ALIGN_CONTENT: Self = Self(27);
-    pub const PAD_TOP: Self = Self(28);
-    pub const PAD_RIGHT: Self = Self(29);
-    pub const PAD_BOTTOM: Self = Self(30);
-    pub const PAD_LEFT: Self = Self(31);
-    pub const BORDER_WIDTH_TOP: Self = Self(36);
-    pub const BORDER_WIDTH_RIGHT: Self = Self(37);
-    pub const BORDER_WIDTH_BOTTOM: Self = Self(38);
-    pub const BORDER_WIDTH_LEFT: Self = Self(39);
-    pub const BORDER_STYLE_TOP: Self = Self(40);
-    pub const BORDER_STYLE_RIGHT: Self = Self(41);
-    pub const BORDER_STYLE_BOTTOM: Self = Self(42);
-    pub const BORDER_STYLE_LEFT: Self = Self(43);
-    pub const MIN_WIDTH: Self = Self(32);
-    pub const MIN_HEIGHT: Self = Self(33);
-    pub const MAX_WIDTH: Self = Self(34);
-    pub const MAX_HEIGHT: Self = Self(35);
-    pub const ALIGN_SELF: Self = Self(44);
-    pub const OVERFLOW_X: Self = Self(45);
-    pub const OVERFLOW_Y: Self = Self(46);
-    pub const FLEX_GROW: Self = Self(47);
-    pub const FLEX_BASIS: Self = Self(48);
-    pub const MARGIN_TOP: Self = Self(49);
-    pub const MARGIN_RIGHT: Self = Self(50);
-    pub const MARGIN_BOTTOM: Self = Self(51);
-    pub const MARGIN_LEFT: Self = Self(52);
-    pub const LINE_HEIGHT: Self = Self(53);
-    pub const FONT_STYLE: Self = Self(54);
-    pub const FONT_VARIANT_NUMERIC: Self = Self(55);
-    pub const FONT_FAMILY: Self = Self(56);
-    pub const GRID_COLUMNS: Self = Self(57);
-    pub const LETTER_SPACING: Self = Self(58);
-    pub const LINE_CLAMP: Self = Self(59);
-    pub const WHITE_SPACE: Self = Self(60);
-    pub const TEXT_OVERFLOW: Self = Self(61);
-    pub const TEXT_DECORATION: Self = Self(62);
-    pub const TEXT_DECORATION_LINE: Self = Self::TEXT_DECORATION;
-    pub const POINTER_EVENTS: Self = Self(63);
-    pub const OPACITY: Self = Self(64);
-    pub const SCROLL_SNAP_TYPE: Self = Self(65);
-    pub const SCROLL_SNAP_ALIGN: Self = Self(66);
-    pub const ASPECT_RATIO: Self = Self(67);
-    pub const OVERFLOW_WRAP: Self = Self(68);
-    pub const HYPHENS: Self = Self(69);
-    pub const TEXT_WRAP_STYLE: Self = Self(70);
-    pub const TEXT_TRANSFORM: Self = Self(71);
-    pub const GRID_COLUMN: Self = Self(72);
-    pub const GRID_ROW: Self = Self(73);
-    pub const SAFE_AREA: Self = Self(74);
-    pub const SCROLLBAR_WIDTH: Self = Self(75);
-    pub const SCROLL_PADDING: [Self; 4] = [Self(76), Self(77), Self(78), Self(79)];
-    pub const SCROLL_MARGIN: [Self; 4] = [Self(80), Self(81), Self(82), Self(83)];
-    pub const JUSTIFY_ITEMS: Self = Self(84);
-    pub const TEXT_BOX_TRIM: Self = Self(85);
-    pub const TEXT_BOX_EDGE: Self = Self(86);
-    pub const FIELD_SIZING: Self = Self(87);
-    pub const SCROLL_SNAP_STOP: Self = Self(90);
-    const LAST: Self = Self::CONTROL_CORNER_STYLE;
-    pub fn font_math(self) -> bool {
-        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
-    }
-    pub fn scroll_spacing(self) -> bool {
-        (Self::SCROLL_PADDING[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
-    }
-    pub fn scroll_margin(self) -> bool {
-        (Self::SCROLL_MARGIN[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
-    }
-    pub fn margin_side(self) -> Option<usize> {
-        self.side(Self::MARGIN_TOP)
-    }
-    fn side(self, first: Self) -> Option<usize> {
-        self.0
-            .checked_sub(first.0)
-            .filter(|&n| n < 4)
-            .map(usize::from)
-    }
-    pub fn limit(self) -> Option<(usize, usize)> {
-        match self {
-            Self::MIN_WIDTH => Some((0, 0)),
-            Self::MIN_HEIGHT => Some((0, 1)),
-            Self::MAX_WIDTH => Some((1, 0)),
-            Self::MAX_HEIGHT => Some((1, 1)),
-            _ => None,
-        }
-    }
-    pub fn border_width_side(self) -> Option<usize> {
-        self.side(Self::BORDER_WIDTH_TOP)
-    }
-    pub fn border_style_side(self) -> Option<usize> {
-        self.side(Self::BORDER_STYLE_TOP)
-    }
+/// Whether the distances of SwiftUI's stacks are linked. A product without them says so.
+pub const SYSTEM_SPACING: bool = cfg!(all(target_vendor = "apple", not(exact_no_system_spacing)));
 
-    pub fn padding_side(self) -> Option<usize> {
-        self.side(Self::PAD_TOP)
-    }
-    pub fn admission_gap(self, value: StyleValue, control: bool) -> Option<&'static str> {
-        (control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
-            .then_some("layout.native-control-size")
-    }
-    pub fn custom(token: u16) -> Result<Self, CoreFault> {
-        if token >= 0x8000 {
-            return Err(MalformedStyle);
-        }
-        Ok(Self(token | 0x8000))
-    }
-    fn offset(self) -> bool {
-        matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT)
-    }
-    fn signed_inset(self) -> bool {
-        self.offset() || self.margin_side().is_some() || self.scroll_margin()
-    }
-    fn inset_length(self) -> bool {
-        self.signed_inset()
-            || self.scroll_spacing()
-            || self.padding_side().is_some()
-            || self.limit().is_some()
-            || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS)
-    }
-    /// Properties whose computed length can depend on the box's resolved font.
-    pub fn font_relative_length(self) -> bool {
-        self.inset_length()
-            || matches!(
-                self,
-                Self::ROW_GAP | Self::COLUMN_GAP | Self::LETTER_SPACING
-            )
-    }
-    /// Whether a font-relative or point length on this property admits `n`.
-    pub fn accepts_font_relative(self, n: f32) -> bool {
-        self.font_relative_length()
-            && n.is_finite()
-            && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
-    }
-    pub fn accepts_math_input(self) -> bool {
-        self.offset() || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FONT_SIZE)
-    }
-    fn accepts(self, v: StyleValue) -> bool {
-        use StyleValue::*;
-        if let MathPx(id, bits) = v {
-            return self.accepts_math_input() && id != 0 && f64::from_le_bytes(bits).is_finite();
-        }
-        if let LengthRamp(id) = v {
-            return self.font_relative_length() && named::valid_length(id);
-        }
-        if let (Self::FONT_SIZE, Points(bits))
-        | (Self::FONT_SIZE | Self::SHRINK | Self::FLEX_GROW, Factor(bits)) = (self, v)
-        {
-            let number = f32::from_bits(bits);
-            return number.is_finite() && number >= 0.;
-        }
-        if let Em(bits) | Points(bits) = v {
-            return self.accepts_font_relative(f32::from_bits(bits));
-        }
-        if let Inset(inset) = v {
-            return inset.edge < 4 && self.inset_length();
-        }
-        match self {
-            Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
-            Self::FONT_FAMILY => matches!(v, Keyword(_)),
-            Self::GRID_COLUMNS => matches!(v, GridColumns(1..)),
-            Self::GRID_COLUMN | Self::GRID_ROW => match v {
-                GridPlacement([start, end]) => {
-                    let valid = |code: u32| -> bool {
-                        match code >> 30 {
-                            0 => (code & 0x3fff_ffff) == 0,
-                            1 => {
-                                let line = (code & 0xffff) as i16;
-                                line != 0
-                            }
-                            2 => {
-                                let span = (code & 0xffff) as u16;
-                                span != 0
-                            }
-                            _ => false,
-                        }
-                    };
-                    valid(start) && valid(end)
-                }
-                _ => false,
-            },
-            Self::LETTER_SPACING => {
-                matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
-            }
-            Self::LINE_CLAMP => matches!(v, Integer(_)),
-            Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
-            Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
-            Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
-            Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
-            p if p.scroll_spacing() => {
-                matches!(v, Length(_) | Rem(_) | Auto | Calc(_))
-                    || (!p.scroll_margin() && matches!(v, Percent(_)))
-            }
-            Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
-            Self::SAFE_AREA => matches!(v, Keyword(0..=63)),
-            Self::SCROLL_SNAP_STOP => matches!(v, Keyword(0..=1)),
-            Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
-            Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
-                matches!(v, Keyword(0..=2))
-            }
-            Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
-            Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
-            Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
-            Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
-            Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
-            Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
-            Self::ASPECT_RATIO => match v {
-                Auto => true,
-                Ratio([w, h]) | AutoRatio([w, h]) => {
-                    let (w, h) = (f32::from_bits(w), f32::from_bits(h));
-                    w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0
-                }
-                _ => false,
-            },
-            Self::OPACITY => matches!(
-                v,
-                Factor(bits) if f32::from_bits(bits).is_finite()
-                    && (0.0..=1.0).contains(&f32::from_bits(bits))
-            ),
-            Self::LINE_HEIGHT => match v {
-                Length(n) => n >= 0,
-                Factor(bits) | Rem(bits) => {
-                    f32::from_bits(bits).is_finite() && f32::from_bits(bits) >= 0.
-                }
-                Auto | Math(1..) => true,
-                _ => false,
-            },
-            Self::PAD_LEFT | Self::PAD_RIGHT if matches!(v, ControllerPadding(0.., 0..)) => true,
-            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
-                if matches!(v, ControllerMargin(0..)) =>
-            {
-                true
-            }
-            p if p.margin_side().is_some() || p.offset() || p.limit().is_some() => {
-                matches!(
-                    v,
-                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
-                )
-            }
-            Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS => {
-                matches!(
-                    v,
-                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2) | Rem(_)
-                )
-            }
-            Self::FONT_SIZE if v.named_font().is_some() => true,
-            Self::GAP
-            | Self::ROW_GAP
-            | Self::COLUMN_GAP
-            | Self::PADDING
-            | Self::PAD_TOP
-            | Self::PAD_RIGHT
-            | Self::PAD_BOTTOM
-            | Self::PAD_LEFT => {
-                matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
-            }
-            Self::FONT_SIZE if matches!(v, Math(1..)) => true,
-            Self::BORDER | Self::FONT_SIZE => {
-                matches!(v, Length(_) | Percent(_) | Calc(_) | Rem(_))
-            }
-            Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
-            Self::DISPLAY => matches!(v, Display(_)),
-            Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
-            Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
-            p if p.border_width_side().is_some() => {
-                matches!(v, Hairline)
-                    || matches!(v, Factor(bits) | OverlayWidth(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
-            }
-            p if p.border_style_side().is_some() => matches!(v, Keyword(0..=5)),
-            Self::ALIGN_SELF => matches!(v, Keyword(0..=8)),
-            Self::JUSTIFY_ITEMS => matches!(v, Keyword(1..=8)),
-            Self::OVERFLOW_X | Self::OVERFLOW_Y => matches!(v, Keyword(0..=4)),
-            Self::WRAP => matches!(v, Keyword(0..=2)),
-            Self::ALIGN => matches!(v, Align(_)),
-            Self::DIRECTION => matches!(v, Direction(_)),
-            Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
-            Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
-            Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=3)),
-            Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
-            Self(id) => id >= 0x8000,
-        }
-    }
-}
+/// Whether CSS `order` is linked.
+pub const ITEM_ORDER: bool = cfg!(exact_item_order);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CalcExpr {
-    pub length: i32,
-    pub basis_points: i32,
-}
-impl CalcExpr {
-    /// Lengths use 1/64 px and 10,000 basis points equal 100%.
-    pub fn evaluate(self, basis: i32) -> Result<i32, CoreFault> {
-        i32::try_from(self.wide(basis)).map_err(|_| CoreFault::IntegerOverflow)
-    }
-    /// The value before it is held to 32 bits: no length and share overflow 64.
-    fn wide(self, basis: i32) -> i64 {
-        i64::from(self.length) + i64::from(basis) * i64::from(self.basis_points) / 10_000
-    }
-}
-fn font_share(points: f32, basis_points: i32) -> f64 {
-    f64::from(points) * f64::from(basis_points) / 10_000.
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Display {
-    Block,
-    Flex,
-    None,
-    Grid,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlexDirection {
-    Row,
-    Column,
-    RowReverse,
-    ColumnReverse,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Align {
-    Start,
-    Center,
-    End,
-    Stretch,
-    FlexStart,
-    FlexEnd,
-    Baseline,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Ltr,
-    Rtl,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InsetLength {
-    pub adjustment: i32,
-    pub edge: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StyleValue {
-    Length(i32),
-    /// A grouped list’s first-section or card margin with the column’s unmounted fallback.
-    ControllerMargin(i32),
-    /// Outer margin fallback and inner text inset in layout units.
-    ControllerPadding(i32, i32),
-    Percent(i32),
-    Auto,
-    Color(u32),
-    /// One plus the generated host colour-role ordinal.
-    ColorRole(u8),
-    ColorPair([u32; 2]),
-    Display(Display),
-    FlexDirection(FlexDirection),
-    Align(Align),
-    Direction(Direction),
-    Calc(CalcExpr),
-    Keyword(u16),
-    Factor(u32),
-    NamedFont(u16),
-    /// A named size capped in points (positive, finite f32 bits).
-    CappedFont(u16, u32),
-    HeadingWeight,
-    /// One physical pixel in the host display grid (LLP 1115.000 D10.3).
-    Hairline,
-    /// A separator painted inside the box without taking space from its children.
-    OverlayWidth(u32),
-    /// A template in the session layout driver’s selected table.
-    GridColumns(u32),
-    Integer(u32),
-    Inset(InsetLength),
-    Em(u32),
-    Points(u32),
-    Ratio([u32; 2]),
-    AutoRatio([u32; 2]),
-    /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
-    Math(u32),
-    /// A linked calculation with one finite px input (little-endian f64).
-    MathPx(u16, [u8; 8]),
-    /// Root-font-relative length (`rem`), stored as `f32` bits.
-    Rem(u32),
-    /// Index into the schema's lengths at each body size.
-    LengthRamp(u8),
-    /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
-    GridPlacement([u32; 2]),
-}
-impl StyleValue {
-    pub fn math_input(self) -> Option<(u32, f64)> {
-        match self {
-            Self::Math(id) => Some((id, 0.)),
-            Self::MathPx(id, bits) => Some((u32::from(id), f64::from_le_bytes(bits))),
-            _ => None,
-        }
-    }
-
-    pub fn length(self, basis: i32) -> Result<Option<i32>, CoreFault> {
-        match self {
-            Self::Auto => Ok(None),
-            Self::Length(x) => Ok(Some(x)),
-            Self::Points(bits) => {
-                let n = f32::from_bits(bits);
-                let units = crate::layout_seam::point_units(n.abs())?;
-                Ok(Some(if n.is_sign_negative() { -units } else { units }))
-            }
-            Self::Percent(p) => CalcExpr {
-                length: 0,
-                basis_points: p,
-            }
-            .evaluate(basis)
-            .map(Some),
-            Self::Calc(c) => c.evaluate(basis).map(Some),
-            _ => Err(MalformedStyle),
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {
     Value(StyleValue),
@@ -504,24 +89,6 @@ impl StyleRule {
         self.property.validate_operand(self.operand)
     }
 }
-impl StylePropId {
-    fn validate_operand(self, operand: StyleOperand) -> Result<(), CoreFault> {
-        if !(Self::WIDTH.0..=Self::LAST.0).contains(&self.0) && self.0 < 0x8000 {
-            return Err(MalformedStyle);
-        }
-        let value = match operand {
-            StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
-            StyleOperand::Var { token, fallback } => {
-                StylePropId::custom(token)?;
-                fallback
-            }
-        };
-        if value.is_some_and(|v| !self.accepts(v)) {
-            return Err(MalformedStyle);
-        }
-        Ok(())
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Input {
     Hover,
@@ -564,14 +131,21 @@ pub struct StyleIr {
 }
 impl StyleIr {
     pub fn compile(rules: &[StyleRule]) -> Result<Self, CoreFault> {
+        if cfg!(exact_text_root) {
+            if !rules.is_empty() && rules != [StyleRule::initial_content_box()] {
+                return Err(CoreFault::InvalidPlan);
+            }
+            return Ok(Self {
+                rules: copy_slice(rules)?,
+                subscriptions: Vec::new(),
+            });
+        }
         for rule in rules {
             rule.validate()?;
         }
-        let mut sorted = Vec::new();
-        sorted.try_reserve_exact(rules.len())?;
-        sorted.extend_from_slice(rules);
+        let mut sorted = copy_slice(rules)?;
         // Stable declaration order, including ties in a single declaration block.
-        sorted.sort_by_key(|r| (r.specificity, r.order));
+        sorted.small_sort_by_key(|r| (r.specificity, r.order));
         let mut subscriptions = Vec::new();
         for (i, rule) in sorted.iter().enumerate() {
             for input in rule.selector.inputs() {
@@ -579,7 +153,7 @@ impl StyleIr {
                 subscriptions.push((input, i));
             }
         }
-        subscriptions.sort_unstable();
+        subscriptions.small_sort();
         Ok(Self {
             rules: sorted,
             subscriptions,
@@ -661,208 +235,6 @@ impl TokenWork {
     }
 }
 
-/// A border as a host paints it, a side at a time from the top.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BorderPaint {
-    /// Each side's painted width as bits, zero where it is not painted.
-    pub widths: [u32; 4],
-    /// Each painted side's light and dark colour.
-    pub colours: [(u32, u32); 4],
-    /// The painted sides whose colour is a role, which a scene row cannot carry.
-    pub roles: u8,
-}
-impl BorderPaint {
-    pub fn painted(&self) -> bool {
-        self.widths != [0; 4]
-    }
-    /// Each side's width in points and its light and dark colour, as a host paints them;
-    /// `None` where no side is painted. A painted side whose colour is a role is refused,
-    /// because a paint row cannot carry a role; a product host whose platform carries roles
-    /// publishes such a side as a colour role beside the paint instead.
-    pub fn sides(&self) -> Result<Option<[(f32, u32, u32); 4]>, &'static str> {
-        if !self.painted() {
-            return Ok(None);
-        }
-        if self.roles != 0 {
-            return Err("border needs a scene colour role");
-        }
-        Ok(Some(core::array::from_fn(|i| {
-            let (light, dark) = self.colours[i];
-            (f32::from_bits(self.widths[i]), light, dark)
-        })))
-    }
-}
-
-/// Inherited presence and values used by the scene’s font and paragraph rows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TextPresentation {
-    pub face: TextFace,
-    presence: u8,
-    pub start: named::FontStart,
-    pub(crate) precise_size: u32,
-    /// The alignment a box computes, authored or not.
-    pub alignment: u8,
-    pub weight: u16,
-}
-mod face;
-pub use face::TextFace;
-const _: () = assert!(core::mem::size_of::<TextPresentation>() == 20);
-impl TextPresentation {
-    pub fn font(self) -> bool {
-        self.presence & 1 != 0
-    }
-    pub fn colour(self) -> bool {
-        self.presence & 2 != 0
-    }
-    pub fn ink(self, light: u32, dark: u32) -> [u32; 2] {
-        if self.role_ink() {
-            [0; 2]
-        } else if self.paired_ink() {
-            [light, dark]
-        } else {
-            [light; 2]
-        }
-    }
-    pub fn role_ink(self) -> bool {
-        self.presence & 16 != 0
-    }
-    pub fn paired_ink(self) -> bool {
-        self.presence & 32 != 0
-    }
-    pub(crate) fn ink_flags(self) -> u8 {
-        (self.presence & (16 | 32)) >> 1
-    }
-    pub fn directed(self) -> bool {
-        self.presence & 4 != 0
-    }
-    pub fn own_weight(self) -> bool {
-        self.presence & 8 != 0
-    }
-    pub fn aligned(self) -> bool {
-        self.presence & 64 != 0
-    }
-    /// Decide which text properties reach the scene. A compiler default can
-    /// affect presentation without counting as an authored override.
-    /// Native controls keep the platform's defaults for properties they omit.
-    fn author(
-        &mut self,
-        implied: u64,
-        written: u64,
-        kind: crate::layout_seam::LayoutKind,
-        appearance: u8,
-        inherits: &mut u16,
-    ) {
-        use crate::layout_seam::LayoutKind as K;
-        use StylePropId as P;
-        /// The keyword of `appearance: none`.
-        const PLAIN: u8 = 2;
-        let control = match kind {
-            K::Button => true,
-            K::Field | K::TextArea => appearance != PLAIN,
-            _ => false,
-        };
-        let bit = |p: StylePropId| 1u64 << (p.0 - 1);
-        let stopped = |p: StylePropId| control && written & bit(p) == 0;
-        let unauthored =
-            |p: StylePropId, bounded: bool| implied & bit(p) != 0 || (bounded && stopped(p));
-        // A label paints the resolved colour, including a grouped header's
-        // default. Only a native control needs to supply its own ink.
-        if stopped(P::COLOR) {
-            self.presence &= !(2 | 16 | 32);
-            *inherits &= !INHERITS_COLOR;
-        }
-        if unauthored(P::FONT_SIZE, true) {
-            self.presence &= !1;
-        }
-        if unauthored(P::WEIGHT, true) {
-            self.weight = 0;
-        }
-        if stopped(P::WEIGHT) {
-            self.start.weight = 0;
-            self.start.weight_said = false;
-            *inherits &= !32;
-        }
-        if written & bit(P::WEIGHT) == 0 {
-            self.presence &= !8;
-        }
-        if written & bit(P::TEXT_ALIGN) != 0
-            || (kind == K::ButtonBox && implied & bit(P::TEXT_ALIGN) != 0)
-        {
-            self.presence |= 64;
-        } else if unauthored(P::TEXT_ALIGN, true) {
-            self.presence &= !64;
-        }
-        if stopped(P::TEXT_ALIGN) {
-            self.alignment = 0;
-            *inherits &= !16;
-        }
-        if stopped(P::LINE_HEIGHT) {
-            self.start.leading = 0;
-            self.start.leading_kind = named::LeadingKind::Fallback;
-            *inherits &= !64;
-        }
-        if stopped(P::FONT_STYLE) {
-            self.face.slant = 0;
-            *inherits &= !(1 << 7);
-        }
-        if stopped(P::FONT_VARIANT_NUMERIC) {
-            self.face.numeric = 0;
-            *inherits &= !(1 << 8);
-        }
-        if stopped(P::FONT_FAMILY) {
-            self.face.family = 0;
-            *inherits &= !(1 << 9);
-        }
-        if unauthored(P::DIRECTION, false) {
-            self.presence &= !4;
-        }
-    }
-    pub fn size(self, fixed: i32) -> f32 {
-        range::points(fixed, self.precise_size)
-    }
-    pub fn scene_weight(self, heading: bool) -> u16 {
-        if heading {
-            0
-        } else if self.weight != 0 {
-            self.weight
-        } else if self.start.weight != 0 && self.start.weight != 400 {
-            self.start.weight
-        } else {
-            0
-        }
-    }
-    /// Resolve the scene's alignment against the text direction.
-    pub fn alignment(self, direction: Direction) -> u32 {
-        let rtl = direction == Direction::Rtl;
-        if !self.aligned() && !self.directed() {
-            return 0;
-        }
-        match self.alignment {
-            0 | 5 if self.directed() => {
-                if rtl {
-                    3
-                } else {
-                    1
-                }
-            }
-            6 => {
-                if rtl {
-                    1
-                } else {
-                    3
-                }
-            }
-            code => u32::from(code),
-        }
-    }
-    pub(crate) fn flags(self) -> u8 {
-        (self.presence & !(16 | 32))
-            | u8::from(self.start != Default::default()) << 4
-            | u8::from(self.precise_size != 0) << 5
-            | u8::from(self.face != TextFace::default() || self.ink_flags() != 0) << 7
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tokens(Option<Arc<Vec<(u16, Option<StyleValue>)>>>);
 
@@ -894,6 +266,12 @@ pub struct ComputedStyle {
     /// Literal RGBA or a one-based schema ordinal when the text has role ink.
     pub color: u32,
     pub dark: u32,
+    /// The modes in force on the box, packed as [`modes::Modes`] says.
+    #[cfg(exact_theme_modes)]
+    pub mode: u8,
+    /// The token `color` was read from, one-based, or zero for a colour no mode changes.
+    #[cfg(exact_theme_modes)]
+    pub(crate) ink: u16,
     pub font_size: i32,
     pub direction: Direction,
     pub display: Display,
@@ -914,6 +292,7 @@ pub struct ComputedStyle {
     /// Named styles and root-relative lengths read the body even under a fixed font.
     pub(crate) named: bool,
     inset_hidden: bool,
+    system_line: named::SystemLine,
     tokens: Tokens,
 }
 #[cfg(target_pointer_width = "64")]
@@ -937,6 +316,10 @@ impl Default for ComputedStyle {
             overlay_edges: 0,
             color: 0x000000ff,
             dark: 0,
+            #[cfg(exact_theme_modes)]
+            mode: 0,
+            #[cfg(exact_theme_modes)]
+            ink: 0,
             font_size: 16 * 64,
             direction: Direction::Ltr,
             display: Display::Block,
@@ -954,15 +337,19 @@ impl Default for ComputedStyle {
             text: Default::default(),
             appearance: 0,
             written: 0,
-            inherits: 4095,
+            inherits: 4095 | INHERITS_MODE,
             named: false,
             inset_hidden: false,
+            system_line: Default::default(),
             tokens: Tokens::default(),
         }
     }
 }
 const INSETS_READ: StylePropId = StylePropId(0x7fff);
 const GRID_REM: StylePropId = StylePropId(0x7ffe);
+
+pub const ANDROID_IMAGE_SIZES: bool =
+    cfg!(exact_android_image_sizes) || cfg!(all(exact_android_canvas, not(target_os = "android")));
 
 impl ComputedStyle {
     pub(crate) fn inset_readers(&self) -> u8 {
@@ -977,8 +364,17 @@ impl ComputedStyle {
         matches!(self.margin[0], ControllerMargin(_))
             || matches!(self.margin[1], ControllerMargin(_))
             || matches!(self.margin[3], ControllerMargin(_))
+            || matches!(self.padding[0], ControllerMargin(_))
             || matches!(self.padding[1], ControllerPadding(..))
             || matches!(self.padding[3], ControllerPadding(..))
+    }
+    /// Whether a side widens to the readable margin of the list around this box.
+    pub fn reads_list_margins(&self) -> bool {
+        [1, 3].into_iter().any(|side| {
+            [self.padding[side], self.margin[side]]
+                .iter()
+                .any(|v| matches!(v, StyleValue::ReadableInset(_)))
+        })
     }
     /// Padding that uses its own edge's window inset, in layout units.
     pub fn window_inset_padding(&self) -> [Option<i32>; 4] {
@@ -1035,6 +431,11 @@ impl ComputedStyle {
     /// ([`range::font_size`]), and a size outside it refuses the turn where it is made.
     fn set_font(&mut self, points: f64) -> Result<(), CoreFault> {
         let size = range::font_size(points)?;
+        self.system_line = Default::default();
+        #[cfg(exact_font_leading)]
+        {
+            self.text.start.source &= 1;
+        }
         self.font_size = size.units;
         self.text.presence |= 1;
         self.text.precise_size = size.precise;
@@ -1053,15 +454,18 @@ impl ComputedStyle {
     pub fn written(&self, property: StylePropId) -> bool {
         (1..=64).contains(&property.0) && self.written & (1 << (property.0 - 1)) != 0
     }
-    pub(crate) fn layout_equal(&self, other: &Self) -> bool {
-        // Properties whose authored-vs-implied presence changes default box sizing or
-        // scroll overflow even when their computed value equals the initial value.
-        const LAYOUT_WRITTEN: u64 = (1 << (StylePropId::WIDTH.0 - 1))
+    /// The bits of [`Self::written`] for the properties whose authored-vs-implied presence
+    /// changes default box sizing or scroll overflow even when their computed value equals the
+    /// initial value.
+    const fn layout_written_bits() -> u64 {
+        (1 << (StylePropId::WIDTH.0 - 1))
             | (1 << (StylePropId::HEIGHT.0 - 1))
             | (1 << (StylePropId::MIN_WIDTH.0 - 1))
             | (1 << (StylePropId::MAX_WIDTH.0 - 1))
             | (1 << (StylePropId::DISPLAY.0 - 1))
+            | (1 << (StylePropId::ALIGN.0 - 1))
             | (1 << (StylePropId::BOX_SIZING.0 - 1))
+            | (1 << (StylePropId::OVERFLOW_X.0 - 1))
             | (1 << (StylePropId::OVERFLOW_Y.0 - 1))
             | (1 << (StylePropId::PADDING.0 - 1))
             | (1 << (StylePropId::PAD_TOP.0 - 1))
@@ -1086,13 +490,48 @@ impl ComputedStyle {
                     | (1 << (StylePropId::LETTER_SPACING.0 - 1))
                     | (1 << (StylePropId::WHITE_SPACE.0 - 1))
                     | (1 << (StylePropId::LINE_CLAMP.0 - 1))
+            } else if crate::layout_seam::BUTTON_SUBTITLES {
+                1 << (StylePropId::FONT_SIZE.0 - 1)
             } else {
                 0
-            };
-        (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
+            }
+            | if cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                not(exact_core_product)
+            )) {
+                // A native button asks which of its title's styles writes them.
+                (1 << (StylePropId::WHITE_SPACE.0 - 1)) | (1 << (StylePropId::LINE_CLAMP.0 - 1))
+            } else {
+                0
+            }
+            | if cfg!(exact_host_appkit) {
+                // An AppKit button asks whether its title's font is the author's.
+                (1 << (StylePropId::FONT_SIZE.0 - 1))
+                    | (1 << (StylePropId::WEIGHT.0 - 1))
+                    | (1 << (StylePropId::FONT_STYLE.0 - 1))
+                    | (1 << (StylePropId::FONT_FAMILY.0 - 1))
+            } else {
+                0
+            }
+    }
+    /// [`Self::written`] for code that lays out by the answer: an edit reaches layout only where
+    /// [`Self::layout_equal`] compares the property too, which a debug build checks.
+    pub fn authored(&self, property: StylePropId) -> bool {
+        debug_assert!(
+            (1..=64).contains(&property.0)
+                && Self::layout_written_bits() & (1 << (property.0 - 1)) != 0,
+            "add {property:?} to `layout_written_bits`: layout reads whether it is written"
+        );
+        self.written(property)
+    }
+    pub(crate) fn layout_equal(&self, other: &Self) -> bool {
+        let changed = self.written ^ other.written;
+        changed & const { Self::layout_written_bits() } == 0
             && self.limits == other.limits
             && self.width == other.width
             && self.height == other.height
+            && (!ANDROID_IMAGE_SIZES || self.has_image_height() == other.has_image_height())
             && self.padding == other.padding
             && self.margin == other.margin
             && self.justify == other.justify
@@ -1107,6 +546,9 @@ impl ComputedStyle {
             && self.display == other.display
             && self.font_size == other.font_size
             && self.text.precise_size == other.text.precise_size
+            // Calculations and native controls read the reader's size below this limit.
+            && self.text_limit() == other.text_limit()
+            && self.system_line == other.system_line
             && self.text.weight == other.text.weight
             && self.text.face == other.text.face
             && self.text.start == other.text.start
@@ -1121,24 +563,30 @@ impl ComputedStyle {
             && self.insets == other.insets
             && self.wrap == other.wrap
             && self.align == other.align
-            && (match (&self.tokens.0, &other.tokens.0) {
-                (None, None) => true,
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                _ => false,
-            } || (self.extension(StylePropId::SAFE_AREA)
-                == other.extension(StylePropId::SAFE_AREA)
-                && (!cfg!(exact_button_metrics)
-                    || (self.button_configuration() == other.button_configuration()
-                        && self.control_corner_style() == other.control_corner_style()))
-                && self.content_sized_field() == other.content_sized_field()
-                && self.grid_columns() == other.grid_columns()
-                && self.justify_items() == other.justify_items()
-                && self.grid_column() == other.grid_column()
-                && self.grid_row() == other.grid_row()
-                && self.grid_rem().to_bits() == other.grid_rem().to_bits()
-                && self.extension(StylePropId::ASPECT_RATIO)
-                    == other.extension(StylePropId::ASPECT_RATIO)
-                && self.measurement_typography() == other.measurement_typography()))
+            // The look of a field on AppKit decides whether its height holds the system's border.
+            && (!cfg!(exact_host_appkit) || self.appearance == other.appearance)
+            && (self.tokens.0.as_ref().map(Arc::as_ptr) == other.tokens.0.as_ref().map(Arc::as_ptr)
+                || (self.extension(StylePropId::SAFE_AREA)
+                    == other.extension(StylePropId::SAFE_AREA)
+                    && (!(cfg!(any(exact_host_appkit, exact_button_metrics)) || crate::layout_seam::BUTTON_SUBTITLES)
+                        || (self.button_configuration() == other.button_configuration()
+                            && self.control_corner_style() == other.control_corner_style()))
+                    && self.extension(StylePropId::FIXED_CONTAINER)
+                        == other.extension(StylePropId::FIXED_CONTAINER)
+                    && self.content_sized_field() == other.content_sized_field()
+                    && self.view_that_fits() == other.view_that_fits()
+                    && self.fits_height() == other.fits_height()
+                    && self.fits_group() == other.fits_group()
+                    && self.grid_columns() == other.grid_columns()
+                    && self.grid_rows() == other.grid_rows()
+                    && self.justify_items() == other.justify_items()
+                    && self.order() == other.order()
+                    && self.grid_column() == other.grid_column()
+                    && self.grid_row() == other.grid_row()
+                    && self.grid_rem().to_bits() == other.grid_rem().to_bits()
+                    && self.extension(StylePropId::ASPECT_RATIO)
+                        == other.extension(StylePropId::ASPECT_RATIO)
+                    && self.measures_text_as(other)))
     }
     #[inline]
     pub(crate) fn has_custom_tokens(&self) -> bool {
@@ -1158,6 +606,35 @@ impl ComputedStyle {
         })
     }
 
+    /// Changes that need a new host row even when the fallback and frame are unchanged.
+    #[cfg(any(exact_native, exact_platform_paint))]
+    pub(crate) fn repaint(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+        use crate::layout_seam::LayoutKind;
+        if self.platform_ink_changed(old) || self.border_width != old.border_width {
+            return true;
+        }
+        if !cfg!(exact_native) {
+            return false;
+        }
+        if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
+            && (self.flex_direction != old.flex_direction
+                || self.display != old.display
+                || self.written(StylePropId::DISPLAY) != old.written(StylePropId::DISPLAY)
+                || self.written(StylePropId::FLEX_DIRECTION)
+                    != old.written(StylePropId::FLEX_DIRECTION))
+        {
+            return true;
+        }
+        let document = cfg!(any(
+            exact_reader_edges,
+            all(exact_host_appkit, not(exact_core_product))
+        )) && kind == crate::layout_seam::LayoutKind::WebView;
+        let spacing = [StylePropId::SCROLL_MARGIN, StylePropId::SCROLL_PADDING];
+        let mut edges = spacing.as_flattened().iter();
+        (document || self.snap() != 0)
+            && edges.any(|&edge| self.extension(edge) != old.extension(edge))
+    }
+
     /// Track stop changes even when the alignment and frame stay fixed.
     pub fn snap(&self) -> u8 {
         let keyword = |id| match self.extension(id) {
@@ -1171,15 +648,29 @@ impl ComputedStyle {
             | (align << 4)
     }
 
+    pub fn has_intrinsic_bounds(&self) -> bool {
+        self.limits
+            .as_flattened()
+            .iter()
+            .any(|v| matches!(v, StyleValue::Keyword(_)))
+    }
+
+    #[inline]
+    pub fn needs_image_size(&self) -> bool {
+        let ratio = self.extension(StylePropId::ASPECT_RATIO);
+        self.has_intrinsic_bounds()
+            || image_needs_measurement([
+                specifies_image_size(self.width),
+                self.has_image_height(),
+                ratio.is_some_and(specifies_image_size),
+            ])
+    }
+
     /// Authored CSS `aspect-ratio` (`(auto, ratio)`). Initial value is `(true, None)`.
     pub fn aspect_ratio(&self) -> (bool, Option<[f32; 2]>) {
         match self.extension(StylePropId::ASPECT_RATIO) {
-            Some(StyleValue::Ratio([w, h])) => {
-                (false, Some([f32::from_bits(w), f32::from_bits(h)]))
-            }
-            Some(StyleValue::AutoRatio([w, h])) => {
-                (true, Some([f32::from_bits(w), f32::from_bits(h)]))
-            }
+            Some(StyleValue::Ratio(pair)) => (false, Some(pair.map(f32::from_bits))),
+            Some(StyleValue::AutoRatio(pair)) => (true, Some(pair.map(f32::from_bits))),
             _ => (true, None),
         }
     }
@@ -1215,9 +706,20 @@ impl ComputedStyle {
             .ok()
             .and_then(|i| self.tokens[i].1)
     }
+    #[cfg(not(exact_theme_modes))]
+    #[inline(always)]
+    fn mode_changes(&self, _: &Self) -> u16 {
+        0
+    }
+    fn platform_ink_changed(&self, other: &Self) -> bool {
+        cfg!(any(not(exact_core_product), exact_platform_paint))
+            && self.extension(StylePropId::COLOR) != other.extension(StylePropId::COLOR)
+    }
+
     pub(crate) fn inherited_changes(&self, other: &Self) -> u16 {
         u16::from(
             self.color != other.color
+                || self.platform_ink_changed(other)
                 || self.dark != other.dark
                 || self.text.paired_ink() != other.text.paired_ink()
                 || self.text.role_ink() != other.text.role_ink()
@@ -1225,7 +727,11 @@ impl ComputedStyle {
         ) | u16::from(
             self.font_size != other.font_size
                 || self.text.precise_size != other.text.precise_size
-                || self.text.font() != other.text.font(),
+                || cfg!(exact_font_leading) && self.text.start.source >> 1 != other.text.start.source >> 1
+                || self.system_line != other.system_line
+                || self.text.font() != other.text.font()
+                // A box with a text limit inherits the size at another body.
+                || cfg!(exact_text_limit) && self.named != other.named,
         ) << 1
             | u16::from(
                 self.direction != other.direction || self.text.directed() != other.text.directed(),
@@ -1238,7 +744,7 @@ impl ComputedStyle {
             | u16::from(
                 self.text.weight != other.text.weight
                     || self.text.start.weight != other.text.start.weight
-                    || self.text.start.weight_said != other.text.start.weight_said,
+                    || self.text.start.weight_said() != other.text.start.weight_said(),
             ) << 5
             | u16::from(
                 self.text.start.leading != other.text.start.leading
@@ -1250,11 +756,17 @@ impl ComputedStyle {
             | u16::from(self.typography_changes(other)) << 10
             | u16::from((self.interactive() == Some(false)) != (other.interactive() == Some(false)))
                 << 11
+            | (if ANDROID_IMAGE_SIZES && self.has_image_height() != other.has_image_height() {
+                INHERITS_IMAGE_HEIGHT
+            } else {
+                0
+            })
             | (if self.inset_hidden != other.inset_hidden {
                 INHERITS_INSET_VISIBILITY
             } else {
                 0
             })
+            | self.mode_changes(other)
     }
     /// Geometry declarations used by both the admission proof and the retained style.
     pub(crate) fn apply_box(&mut self, p: StylePropId, v: StyleValue) -> bool {
@@ -1328,6 +840,10 @@ impl ComputedStyle {
             (P::COLOR, _) => {
                 self.text.presence |= 2;
                 self.inherits &= !INHERITS_COLOR;
+                #[cfg(exact_theme_modes)]
+                {
+                    self.ink = 0;
+                }
             }
             (P::TEXT_ALIGN, _) => self.inherits &= !16,
             (P::WEIGHT, _) => self.inherits &= !32,
@@ -1336,12 +852,14 @@ impl ComputedStyle {
             _ => {}
         }
         match (p, v) {
-            (P::TOP | P::RIGHT | P::BOTTOM | P::LEFT, value) => {
+            (p, value) if p.offset() => {
                 if matches!(value, StyleValue::Length(i32::MIN)) {
                     return Err(MalformedStyle);
                 }
                 self.insets[usize::from(p.0 - P::TOP.0)] = value;
             }
+            #[cfg(exact_theme_modes)]
+            (P::COLOR, StyleValue::ModeColor(token, _)) => self.ink = token,
             (P::COLOR, StyleValue::Color(c)) => {
                 self.color = c;
                 self.dark = 0;
@@ -1351,6 +869,13 @@ impl ComputedStyle {
                 self.color = role.into();
                 self.dark = 0;
                 self.text.presence = (self.text.presence & !32) | 16;
+            }
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            (P::COLOR, ink @ StyleValue::PlatformColor(_, [light, dark])) => {
+                self.set_extension(P::COLOR, ink)?;
+                self.color = light;
+                self.dark = dark;
+                self.text.presence = (self.text.presence & !16) | 32;
             }
             (P::COLOR, StyleValue::ColorPair([light, dark])) => {
                 self.color = light;
@@ -1366,17 +891,25 @@ impl ComputedStyle {
                 self.text.face.numeric = k as u8;
                 self.inherits &= !(1 << 8);
             }
+            // Explicit inheritance keeps both the parent's family and its dependency bit.
+            (P::FONT_FAMILY, StyleValue::Auto) => {}
+            // It stays dependent on the parent, whose family wins.
+            (P::FONT_FAMILY, StyleValue::Keyword(TITLE_FAMILY)) => {
+                if self.text.face.family == 0 {
+                    self.text.face.family = TITLE_FAMILY;
+                }
+            }
             (P::FONT_FAMILY, StyleValue::Keyword(k)) => {
                 self.text.face.family = k;
                 self.inherits &= !(1 << 9);
             }
             (P::LINE_HEIGHT, v) => {
-                self.text.start.set_leading(v)?;
+                self.text.set_leading(v)?;
                 self.inherits &= !64;
             }
             (P::WEIGHT, StyleValue::Keyword(k)) => {
                 self.text.weight = k;
-                self.text.start.weight_said = true;
+                self.text.start.set_weight_said(true);
                 self.text.start.weight = k;
                 self.text.presence |= 8;
             }
@@ -1384,6 +917,26 @@ impl ComputedStyle {
                 self.set_extension(p, v)?
             }
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
+            #[cfg(exact_text_fit)]
+            (P::TEXT_FIT, v) => self.set_extension(p, v)?,
+            #[cfg(exact_view_that_fits)]
+            (P::VIEW_THAT_FITS, v) => self.set_extension(p, v)?,
+            #[cfg(exact_theme_modes)]
+            (P::MODE, v) => self.set_extension(p, v)?,
+            #[cfg(exact_face_options)]
+            (P::FONT_VARIANT_CAPS | P::SYMBOL_VARIANT | P::ALLOWS_TIGHTENING, v) => {
+                self.set_extension(p, v)?
+            }
+            #[cfg(exact_text_limit)]
+            (P::MAX_TEXT_SIZE, v) => self.set_extension(p, v)?,
+            #[cfg(exact_numerals)]
+            (P::CONTENT_TRANSITION, v) => self.set_extension(p, v)?,
+            #[cfg(exact_decoration_ink)]
+            (P::TEXT_DECORATION_COLOR | P::TEXT_UNDERLINE_OFFSET, v) => self.set_extension(p, v)?,
+            #[cfg(exact_grid_rows)]
+            (P::GRID_ROWS, v) => self.set_extension(p, v)?,
+            #[cfg(exact_item_order)]
+            (P::ORDER, v) => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {
                 self.set_extension(p, StyleValue::Factor(bits))?;
@@ -1400,6 +953,7 @@ impl ComputedStyle {
                 | P::TEXT_DECORATION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SAFE_AREA
                 | P::SCROLL_SNAP_STOP
@@ -1408,10 +962,13 @@ impl ComputedStyle {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
+                | P::FIXED_CONTAINER
                 | P::FIELD_SIZING
-                | P::TEXT_TRANSFORM,
+                | P::TEXT_TRANSFORM
+                | P::LANGUAGE,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding
@@ -1436,6 +993,28 @@ impl ComputedStyle {
         }
         Ok(())
     }
+}
+
+/// Two specified values among width, height and ratio determine an image's box.
+#[inline]
+pub fn image_needs_measurement([width, height, ratio]: [bool; 3]) -> bool {
+    !(width && height || ratio && (width || height))
+}
+
+#[inline]
+pub fn specifies_image_size(value: StyleValue) -> bool {
+    match value {
+        StyleValue::Ratio(pair) => valid_aspect_ratio(pair.map(f32::from_bits)),
+        StyleValue::Auto | StyleValue::AutoRatio(_) | StyleValue::Keyword(_) => false,
+        _ => true,
+    }
+}
+
+/// A degenerate ratio behaves as `auto` (CSS Sizing 4 §4.1).
+#[inline]
+pub fn valid_aspect_ratio([w, h]: [f32; 2]) -> bool {
+    let r = w / h;
+    w > 0. && h > 0. && r.is_finite() && r > 0.
 }
 
 pub mod admitted;

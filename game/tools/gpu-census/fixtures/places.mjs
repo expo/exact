@@ -11,7 +11,11 @@ export const places = {
   'fixtures/belfry bin:exact-game-belfry': { 'native-belfry': 'belfry' },
   'fixtures/belfry example:migration_page': { 'belfry-migration': 'belfry' },
   'fixtures/bridge cdylib': { bridge: 'bridge' },
+  // Dice registers the one producer the bridge's case registers.
+  'fixtures/dice cdylib': { dice: 'bridge' },
   'fixtures/drift cdylib': { drift: 'drift' },
+  // UIKit draws this one, so it registers no producer.
+  'fixtures/drift example:drift_preview': { 'drift-preview': '' },
   'fixtures/easel cdylib': { easel: 'easel' },
   'fixtures/easel bin:exact-game-easel': { 'native-easel': 'easel' },
   'fixtures/lantern-isle cdylib': { 'lantern-isle': 'compare-cubes' },
@@ -31,7 +35,10 @@ export const places = {
   // Grey box: lit solids that glow, under the lit post.
   'fixtures/greybox cdylib': { greybox: 'greybox' },
   'fixtures/greybox bin:exact-game-greybox': { 'native-greybox': 'greybox' },
+  'fixtures/greybox example:platform_window': { 'native-greybox-platform': 'greybox' },
+  'fixtures/greybox example:virtual_controls': { 'greybox-virtual-controls': 'greybox' },
   'guide lib': { guide: 'guide', 'native-guide': 'guide' },
+  'native example:appkit_overlay_tracking': { 'native-overlay-tracking': '' },
   'native example:default-entry': { 'native-default-entry': 'bridge' },
   'native example:drift': { 'native-drift': 'drift' },
   'native example:drift-metal': { 'native-drift-metal': 'drift' },
@@ -41,11 +48,14 @@ export const places = {
   'native example:wharf-metal': { 'native-wharf-metal': 'bridge' },
   'native example:wharf-vulkan': { 'native-wharf-vulkan': 'bridge' },
   'native/sound example:sounding': { 'native-sounding': 'web-sounding' },
+  'script/stage cdylib': { stage: 'stage' },
   // The starter registers the one producer the bridge's case registers, on its page and in its window.
   'starter/2d cdylib': { 'starter-2d': 'bridge' },
   'starter/2d bin:exact-game-starter-2d': { 'native-starter-2d': 'bridge' },
   'starter/3d cdylib': { 'starter-3d': 'starter-3d' },
   'starter/3d bin:exact-game-starter-3d': { 'native-starter-3d': 'starter-3d' },
+  // The page draws with Canvas 2D.
+  'web example:canvas2d_wasm': { canvas2d: '' },
   'web/fixture cdylib': { 'web-fixture': 'web-fixture' },
   'web/sounding cdylib': { 'web-sounding': 'web-sounding' },
   'trials/compare bin:exact-game-compare': { 'compare-cubes': 'compare-cubes',
@@ -57,6 +67,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/belfry example:rollback', 'fixtures/belfry example:save_fixture',
   'fixtures/belfry example:schema', 'fixtures/belfry example:sounds',
   'fixtures/belfry example:wasm_drive', 'fixtures/bridge example:schema',
+  'fixtures/dice example:bake_shaders', 'fixtures/dice example:schema',
   'fixtures/drift example:hash', 'fixtures/drift example:playtest', 'fixtures/easel example:description',
   'fixtures/easel example:hostile', 'fixtures/easel example:schema',
   'fixtures/lantern-isle example:isle_save', 'fixtures/lantern-isle example:schema',
@@ -73,27 +84,35 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/wharf example:schema', 'fixtures/wharf example:wharf_hashes',
   'fixtures/wharf example:wharf_hashes_wasm', 'fixtures/cairn example:cairn_hashes',
   'fixtures/cairn example:cairn_hashes_wasm', 'fixtures/cairn example:schema',
-  'fixtures/greybox example:architecture_hash', 'fixtures/greybox example:held_drive',
-  'fixtures/greybox example:motion_hash',
+  'fixtures/greybox example:architecture_hash', 'fixtures/greybox example:bake_shaders',
+  'fixtures/greybox example:held_drive', 'fixtures/greybox example:motion_hash',
+  'fixtures/greybox example:platform_loop', 'fixtures/greybox example:playtest',
   'fixtures/greybox example:schema', 'fixtures/greybox example:sounds',
+  'native example:rejected-shader', 'script/stage example:schema', 'script/stage example:stock',
   'starter/2d example:drive', 'starter/2d example:schema',
   'starter/3d example:drive', 'starter/3d example:schema',
-  'web cdylib', 'web/fixture example:kept', 'web/fixture example:refusal_probes',
+  'web cdylib', 'web example:canvas2d_schema', 'web/fixture example:kept', 'web/fixture example:refusal_probes',
   'web/fixture example:schema', 'web/sounding example:kept', 'web/sounding example:rollback',
   'web/sounding example:schema', 'web/sounding example:sounds',
   'trials/compare/browser example:arguments'];
+// Windows whose producers are private to their example, so no guest can register them.
+export const unreachable = ['fixtures/greybox example:baths', 'fixtures/greybox example:dusk',
+  'native example:live-atlas'];
 // Engine and tool packages: their examples and binaries are pages of their own checks.
-export const engine = ['../android/shell', '../apple/world', 'fixtures/chronobounce', 'fixtures/plant-life-contract-web', 'fixtures/storm', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
-  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
-  'mesh', 'mesh-gen', 'mount', 'music', 'native/pictures', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
+// Chronobounce and Vector Swarm bake their own bundles with their `bake_shaders` examples,
+// so they are here with the pages and the Linux host that run them.
+export const engine = ['../android/shell', '../apple/world', '../apps/surface-meter', '../apps/surface-terminal', 'fixtures/chronobounce', 'fixtures/model-preview', 'fixtures/model-preview/animated', 'fixtures/plant-life-contract-web', 'fixtures/storm', 'fixtures/vector-swarm', 'fixtures/vector-swarm-contract-web', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
+  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'glb', 'glb/web', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
+  'mesh', 'mesh-gen', 'mount', 'music', 'native/pictures', 'os-text', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
   'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sky', 'sound', 'spatial',
-  'steer', 'store', 'terrain', 'tiles', 'tools/gpu-census', 'web/pictures', 'web/sound', 'web/store'];
+  'steer', 'store', 'surface', 'surface/linux', 'terrain', 'tiles', 'tools/gpu-census', 'trials/linux', 'web/pictures', 'web/sound', 'web/store'];
 
 
 /** Each census case's games, from `cargo metadata` of the game workspace at `root`. */
 export function classify(metadata, root) {
   const found = [];
-  const games = new Set(Object.keys(places).concat(notGames).map(p => p.split(' ')[0]));
+  const named = Object.keys(places).concat(notGames, unreachable).sort();
+  const games = new Set(named.map(p => p.split(' ')[0]));
   for (const p of metadata.packages) {
     const dir = relative(join(root, 'game'), dirname(p.manifest_path));
     if (engine.includes(dir)) continue;
@@ -106,7 +125,6 @@ export function classify(metadata, root) {
       if (kind) found.push(dir + ' ' + kind);
     }
   }
-  const named = Object.keys(places).concat(notGames).sort();
   if (found.sort().join('\n') !== named.join('\n')) {
     const missing = found.filter(f => !named.includes(f)), gone = named.filter(n => !found.includes(n));
     throw Error(`update the shader census's places: unnamed ${missing.join(', ') || 'none'}; ` +

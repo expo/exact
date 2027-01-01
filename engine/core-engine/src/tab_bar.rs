@@ -7,118 +7,269 @@
 //! fixtures, mixed/non-tab bars, vertical rails, and `appearance="none"` hand-drawn tab
 //! bars unchanged.
 
-use super::publication::{insert, side, Sites};
+use super::native::{NavUpdate, Navigation};
+use super::publication::{insert, side, Projection, Sites};
 use exact_core::{
-    scene_delta::{columns::Value, ReaderProjection, StringProperty},
-    scene_names::NodeNumbers,
+    scene_delta::{columns::Value, ReaderProjection, StringProperty, TextNode},
+    scene_names::{NodeNumbers, PublishedRows},
     style_ir::Display,
 };
-use exact_scene::{Covered, TabBar, TabBarAccessory, TabBarItem, Tables};
+use exact_core_plan::paint::Reader;
+use exact_scene::{
+    flag::AUTHOREDINERT, Covered, Sides, Snapshot, TabBar, TabBarAccessory, TabBarItem, Tables,
+};
 use exact_schema::PropId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+/// Marks an authored `aside toolbarPlacement="sidebar"` subtree hosted inside the native window
+/// sidebar split pane (`bar == 0`, distinct from iPadOS's 1024/2048/4096 tab-sidebar slots).
+#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+pub(crate) const CUSTOM_SIDEBAR_FLAG: u32 = 8192;
 
 impl<const SELECT: u32> Sites<SELECT> {
     pub(super) fn publish_tab_bars(
         &self,
-        reader: &ReaderProjection,
+        core: &exact_core::CoreSession,
         numbers: &NodeNumbers,
-        tables: &mut Tables,
+        projection: &mut Projection,
     ) {
-        publish(&self.plan, reader, numbers, tables, !self.drawn_bars);
+        if let Some(nav) = crate::native::with_bar::<SELECT, _>(projection.nav.as_ref()) {
+            let rows = TabRows {
+                reader: &core.reader(),
+                numbers,
+                positions: &projection.rows,
+            };
+            publish(
+                nav.tabbed,
+                &rows,
+                &mut projection.tables,
+                !self.drawn_bars(),
+            );
+        }
+        #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+        self.publish_custom_sidebar(core, numbers, projection);
+    }
+
+    #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+    fn publish_custom_sidebar(
+        &self,
+        core: &exact_core::CoreSession,
+        numbers: &NodeNumbers,
+        projection: &mut Projection,
+    ) {
+        if !self.custom_sidebar() || self.drawn_bars() {
+            return;
+        }
+        projection
+            .tables
+            .sides
+            .tab_bar_items
+            .retain(|_, (item, _)| item.flags != CUSTOM_SIDEBAR_FLAG);
+        if projection
+            .tables
+            .sides
+            .tab_bars
+            .values()
+            .any(|(bar, _)| bar.adaptive != 0 && bar.hidden == 0)
+        {
+            return;
+        }
+        if let Some(id) =
+            crate::viewport::owner::select_custom_sidebar_aside(core, numbers, projection)
+        {
+            side(
+                &mut projection.tables.sides,
+                TabBarItem::new(id, 0, 0, CUSTOM_SIDEBAR_FLAG),
+            );
+        }
+    }
+
+    /// A control outside native bars can change its disabled state without changing
+    /// a bar. Keep its updated properties for the next navigation.
+    pub(super) fn stage_bars(
+        &self,
+        core: &Reader<'_>,
+        numbers: &NodeNumbers,
+        last: &Projection,
+        updates: &[TextNode],
+        pushed: &BTreeSet<u64>,
+        scene: &Snapshot,
+    ) -> Option<Vec<(u32, NavUpdate)>> {
+        let mut staged = Vec::new();
+        if const { SELECT & exact_core_plan::NATIVE_BAR == 0 } {
+            return Some(staged);
+        }
+        let Some(nav) = &last.nav else {
+            return (!self.navigation).then_some(staged);
+        };
+        if nav.last_pushed != *pushed {
+            return None;
+        }
+        let reads = BarReads::new(nav, &last.tables.sides, scene);
+        for row in updates {
+            let node = numbers.held(row.id)?;
+            if reads.touch(node) {
+                return None;
+            }
+            let (_, site) = self.site(core, row.id)?;
+            let update = Navigation::extract(node, row, site, &self.plan).ok()?;
+            if !nav.same_row(node, &update) {
+                if !nav.only_disabled_changed(node, &update) {
+                    return None;
+                }
+                staged.push((node, update));
+            }
+        }
+        Some(staged)
     }
 }
 
-impl crate::native::Navigation {
-    /// True when a structural delta cannot alter `chrome`, `chrome_items`, `covered`,
-    /// `tab_bars`, or navigation coverage, allowing direct delta publication without cloning
-    /// the whole projection.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn unchanged(
+impl Navigation {
+    pub(super) fn keeps_routes(
         &self,
         removed: &[(usize, u32, u64)],
-        rebuilt: &[u32],
-        nav_updates: &[(u32, crate::native::NavUpdate)],
         pushed: &BTreeSet<u64>,
-        has_tab_routes: bool,
-        sides: &exact_scene::Sides,
-        scene: &exact_scene::Snapshot,
     ) -> bool {
-        let watched = |name: Option<&str>| name.is_some_and(|n| self.watched_names.contains(n));
-        if self.last_pushed != *pushed
-            || removed.iter().any(|&(_, node, _)| {
-                self.routes.contains_key(&node)
-                    || watched(self.nodes.get(&node).and_then(|n| n.props.name.as_deref()))
-            })
-            || nav_updates.iter().any(|(node, update)| {
-                update.route.is_some()
-                    || self.routes.contains_key(node)
-                    || self.nodes.get(node).map_or_else(
-                        || watched(update.props.name.as_deref()),
-                        |old| old.props != update.props,
-                    )
-            })
+        #[cfg(exact_route_flights)]
+        if removed
+            .iter()
+            .any(|&(_, node, _)| self.shared_name(node).is_some())
         {
             return false;
         }
-        rebuilt
-            .iter()
-            .all(|&node| !self.touches_chrome(node, has_tab_routes, sides, scene))
+        self.last_pushed == *pushed
+            && !removed.iter().any(|&(_, node, _)| {
+                self.routes.contains_key(&node)
+                    || self.watches(self.nodes.get(&node).and_then(|n| n.name.as_deref()))
+            })
     }
 
-    pub(super) fn touches_chrome(
-        &self,
-        node: u32,
-        has_tab_routes: bool,
-        sides: &exact_scene::Sides,
-        scene: &exact_scene::Snapshot,
-    ) -> bool {
-        let ancestor_of =
-            |tip: u32| core::iter::successors(Some(tip), |&n| scene.parent(n)).any(|n| n == node);
-        if self.routes.keys().any(|&r| ancestor_of(r))
-            || sides
-                .chrome
-                .values()
-                .any(|(c, _)| c.back != 0 && ancestor_of(c.back))
+    fn only_disabled_changed(&self, node: u32, update: &NavUpdate) -> bool {
+        let Some(held) = self.nodes.get(&node) else {
+            return false;
+        };
+        let mut check = update.clone();
+        check.props.keep_disabled(held);
+        self.same_row(node, &check)
+    }
+
+    fn watches(&self, name: Option<&str>) -> bool {
+        name.is_some_and(|n| self.watched_names.contains(n))
+    }
+
+    /// Whether a row says what it said when the bars were published, or is new and not named.
+    fn same_row(&self, node: u32, update: &NavUpdate) -> bool {
+        // An edit can give a row the name a later push will look for.
+        #[cfg(exact_route_flights)]
+        if self.shared_name(node) != update.shared.as_deref() {
+            return false;
+        }
+        update.route.as_ref() == self.routes.get(&node)
+            && self.nodes.get(&node).map_or_else(
+                || !self.watches(update.props.name.as_deref()),
+                |old| **old == update.props,
+            )
+    }
+}
+
+/// Where native bars read the published scene, found once for all rows of a change.
+pub(super) struct BarReads<'a> {
+    nav: &'a Navigation,
+    sides: &'a Sides,
+    scene: &'a Snapshot,
+    /// The visits, the back actions and every node above one.
+    above: BTreeSet<u32>,
+    /// The nodes of the entries. A tab bar reads only outside them.
+    entries: BTreeSet<u32>,
+}
+
+impl<'a> BarReads<'a> {
+    pub(super) fn new(nav: &'a Navigation, sides: &'a Sides, scene: &'a Snapshot) -> Self {
+        let mut above = BTreeSet::new();
+        let backs = sides.chrome.values().map(|(c, _)| c.back);
+        for tip in backs.filter(|&n| n != 0).chain(nav.bar_roots(scene)) {
+            let mut next = Some(tip);
+            while let Some(node) = next.filter(|&n| above.insert(n)) {
+                next = scene.parent(node);
+            }
+        }
+        let entries = match nav.tabbed {
+            true => sides.entries.values().map(|(e, _)| e.node).collect(),
+            false => BTreeSet::new(),
+        };
+        Self {
+            nav,
+            sides,
+            scene,
+            above,
+            entries,
+        }
+    }
+
+    /// A splice installs the updated control even when its bar can stay.
+    pub(super) fn keeps_update(&self, node: u32, update: &NavUpdate) -> bool {
+        self.nav.same_row(node, update)
+            || !self.touch(node) && self.nav.only_disabled_changed(node, update)
+    }
+
+    /// Whether a bar reads `node`, a node inside it or a node around it.
+    pub(super) fn touch(&self, node: u32) -> bool {
+        self.reads_change(node, || false)
+    }
+
+    /// A visit or its ancestors can resize when a descendant arrives. Check their
+    /// properties too: the bar reads navigationBackDisplay outside NavUpdate.
+    pub(super) fn reads_change(&self, node: u32, stable: impl FnOnce() -> bool) -> bool {
+        // A shared element can own a route source anywhere inside a page.
+        if self.above.contains(&node) && !stable()
+            || self.sides.route_sources.contains_key(&u64::from(node))
         {
             return true;
         }
         let (mut cur, mut in_entry) = (node, false);
         loop {
-            if self
-                .nodes
-                .get(&cur)
-                .is_some_and(|n| n.props.facts & exact_schema::bars::fact::HEADER != 0)
-                || sides.covered.contains_key(&u64::from(cur))
-                || sides.chrome_items.contains_key(&u64::from(cur))
+            if self.nav.nodes.get(&cur).is_some_and(|n| {
+                n.bottom_toolbar || n.facts & exact_schema::bars::fact::HEADER != 0
+            }) || self.sides.covered.contains_key(&u64::from(cur))
+                || self.sides.chrome_items.contains_key(&u64::from(cur))
             {
                 return true;
             }
-            if has_tab_routes && cur != node {
-                in_entry |= sides.entries.values().any(|(e, _)| e.node == cur);
-            }
-            let Some(p) = scene.parent(cur) else {
-                return has_tab_routes && !in_entry;
+            in_entry |= cur != node && self.entries.contains(&cur);
+            let Some(p) = self.scene.parent(cur) else {
+                return self.nav.tabbed && !in_entry;
             };
             cur = p;
         }
     }
 }
 
+/// Host numbers and slot positions belong to the projection being published.
+struct TabRows<'a> {
+    reader: &'a ReaderProjection,
+    numbers: &'a NodeNumbers,
+    positions: &'a PublishedRows,
+}
+
+impl TabRows<'_> {
+    fn index(&self, node: u32) -> Option<usize> {
+        self.positions.index(self.numbers.id(node)?)
+    }
+
+    fn get(&self, node: u32) -> Option<TextNode> {
+        self.reader.get(self.numbers.id(node)?)
+    }
+}
+
 /// Publish `Table::TabBar`, `Table::TabBarItem`, `Table::TabBarAccessory`, and `Table::Covered`
 /// for a qualifying horizontal root `role="tablist"` in a tabbed router plan.
-fn publish(
-    plan: &exact_plan::Plan,
-    reader: &ReaderProjection,
-    numbers: &NodeNumbers,
-    tables: &mut Tables,
-    emit_covered: bool,
-) {
+fn publish(tabbed: bool, rows: &TabRows<'_>, tables: &mut Tables, emit_covered: bool) {
     tables.sides.tab_bars.clear();
     tables.sides.tab_bar_items.clear();
     tables.sides.tab_bar_accessories.clear();
 
     // Only project native tab bar chrome for plans declaring >= 2 `tab` routes (`LLP 1212`).
-    if plan.routes.iter().filter(|r| r.tab).nth(1).is_none() {
+    if !tabbed {
         return;
     }
 
@@ -149,39 +300,43 @@ fn publish(
         return;
     }
 
-    let item_index: BTreeMap<u32, usize> = tables
-        .items
-        .iter()
-        .enumerate()
-        .map(|(i, item)| (item.node.node, i))
-        .collect();
-
-    // Walk root subtrees outside route content tracking ancestor `display: none` so a
-    // `display: none` wrapper marks the projected tab bar hidden.
-    let mut stack: Vec<(u32, Option<u32>, bool)> = tables
+    // Walk root subtrees outside route content tracking ancestor `display: none`. The first
+    // shown list is the native bar. With none shown, the first list stays published as hidden.
+    let mut unshown = None;
+    let mut stack: Vec<(u32, Option<u32>, bool, bool)> = tables
         .roots
         .iter()
         .rev()
-        .map(|&r| (r, None, false))
+        .map(|&r| (r, None, false, false))
         .collect();
-    let (tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, minimize) = loop {
-        let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() else {
-            return;
+    let (
+        tablist_node,
+        tablist_parent,
+        tablist_ancestor_hidden,
+        hidden,
+        parent_inert,
+        tabs,
+        [minimize, adaptive],
+    ) = loop {
+        let Some((node_id, parent_id, ancestor_hidden, inert)) = stack.pop() else {
+            match unshown {
+                Some(bar) => break bar,
+                None => return,
+            }
         };
         if route_nodes.contains(&node_id) {
             continue;
         }
-        let Some(&idx) = item_index.get(&node_id) else {
+        let Some(idx) = rows.index(node_id) else {
             continue;
         };
-        let Some(slot) = numbers.resolve(reader, node_id) else {
-            continue;
-        };
-        let Some(row) = reader.get(slot) else {
+        let Some(row) = rows.get(node_id) else {
             continue;
         };
         let self_hidden = row.layout.is_some_and(|l| l.display == Display::None);
         let hidden = ancestor_hidden || self_hidden;
+        let parent_inert = inert;
+        let inert = parent_inert || tables.items[idx].node.flags & AUTHOREDINERT != 0;
         let role = row
             .properties
             .owned(StringProperty::RoleTokens)
@@ -202,36 +357,57 @@ fn publish(
             if !authored_none && !vertical {
                 if let Some(tabs) = collect_tabs(
                     &tables.items[idx].children,
-                    reader,
-                    numbers,
-                    &item_index,
+                    inert,
+                    rows,
                     tables,
+                    #[cfg(exact_tab_images)]
+                    emit_covered,
                 ) {
                     if tabs.len() >= 2
                         && tabs
                             .iter()
                             .all(|t| !t.symbol.is_empty() && !t.title.is_empty())
                     {
-                        let minimize = match carried
+                        let word = |id: PropId, code: fn(&str) -> u32| match carried
                             .as_ref()
-                            .and_then(|c| c.get(PropId::TabBarMinimize as u16))
+                            .and_then(|c| c.get(id as u16))
                         {
-                            Some(Value::Str(s)) => s.with_str(|word| match word {
-                                "never" => 1,
-                                "on-scroll-down" => 2,
-                                "on-scroll-up" => 3,
-                                _ => 0,
-                            }),
+                            Some(Value::Str(s)) => s.with_str(code),
                             _ => 0,
                         };
-                        break (node_id, parent_id, ancestor_hidden, hidden, tabs, minimize);
+                        let minimize = word(PropId::TabBarMinimize, |word| match word {
+                            "never" => 1,
+                            "on-scroll-down" => 2,
+                            "on-scroll-up" => 3,
+                            _ => 0,
+                        });
+                        let adaptive = word(PropId::ToolbarPlacement, |word| match word {
+                            "sidebar-adaptable" => 1,
+                            #[cfg(any(not(exact_core_product), exact_tab_customization))]
+                            "sidebar-adaptable customizable" => 2,
+                            _ => 0,
+                        });
+                        let modes = [minimize, adaptive];
+                        let bar = (
+                            node_id,
+                            parent_id,
+                            ancestor_hidden,
+                            hidden,
+                            parent_inert,
+                            tabs,
+                            modes,
+                        );
+                        if !hidden {
+                            break bar;
+                        }
+                        unshown.get_or_insert(bar);
                     }
                 }
             }
             continue;
         }
         for &child in tables.items[idx].children.iter().rev() {
-            stack.push((child, Some(node_id), hidden));
+            stack.push((child, Some(node_id), hidden, inert));
         }
     };
 
@@ -239,15 +415,14 @@ fn publish(
         tablist_parent,
         tablist_ancestor_hidden,
         &route_nodes,
-        reader,
-        numbers,
-        &item_index,
+        rows,
         tables,
     );
 
     let selected_index = tabs.iter().position(|t| t.selected).unwrap_or(0) as u32;
 
-    if emit_covered {
+    // UIKit replaces every such row with a bar of its own, AppKit only one that asks for a sidebar.
+    if emit_covered && (adaptive != 0 || !cfg!(exact_host_appkit)) {
         side(&mut tables.sides, Covered::new(tablist_node, 1));
     }
     if accessory != 0 {
@@ -266,20 +441,97 @@ fn publish(
             selected_index,
             tabs.len() as u32,
             minimize,
+            u32::from(adaptive != 0),
         ),
     );
-    for (ordinal, tab) in tabs.into_iter().enumerate() {
+    if adaptive != 0
+        && emit_covered
+        && cfg!(any(
+            not(exact_host_appkit),
+            not(exact_core_product),
+            exact_mac_sidebar_sections
+        ))
+    {
+        if let Some(parent) = tablist_parent {
+            sidebar_sections(tablist_node, parent, parent_inert, rows, tables);
+        }
+    }
+    #[cfg(any(not(exact_core_product), exact_compact_tabs))]
+    let properties = |node| Some(rows.get(node)?.properties);
+    for (ordinal, tab) in tabs.iter().enumerate() {
+        #[cfg(exact_tab_images)]
+        if let Some(id) = tab.image {
+            side(&mut tables.sides, Covered::new(id, 1));
+        }
         let flags = u32::from(tab.selected)
             | (u32::from(tab.disabled) << 1)
             | (u32::from(tab.is_search) << 2)
-            | (u32::from(tab.untitled) << 3);
+            | (u32::from(tab.untitled) << 3)
+            | (u32::from(tab.inert) << 4);
+        #[cfg(any(not(exact_core_product), exact_tab_placement))]
+        let flags = flags | (u32::from(tab.separate) << 5);
+        #[cfg(any(not(exact_core_product), exact_compact_tabs))]
+        let flags = {
+            // Zero means visible. A one-based ordinal follows the published order even
+            // when an earlier sibling is hidden.
+            let parent = properties(tab.node)
+                .and_then(|p| crate::carried::owned_text(&p, PropId::ToolbarPlacement))
+                .and_then(|placement| {
+                    let id = exact_core_plan::compact_parent(&placement)?;
+                    tabs.iter().position(|other| {
+                        properties(other.node)
+                            .and_then(|p| p.string(StringProperty::Id))
+                            .is_some_and(|name| name == id)
+                    })
+                })
+                .and_then(|i| u16::try_from(i + 1).ok())
+                .unwrap_or(0);
+            flags | (u32::from(parent) << 16)
+        };
         let spec = encode_tab_spec(&tab.title, &tab.symbol, &tab.badge);
+        #[cfg(any(not(exact_core_product), exact_tab_customization))]
+        let spec = if adaptive == 2 {
+            let id = |node| {
+                rows.get(node)?
+                    .properties
+                    .owned(StringProperty::Id)
+                    .ok()
+                    .flatten()
+            };
+            let placement = rows.get(tab.node).and_then(|r| {
+                let carried = r.properties.carried()?;
+                match carried.get(PropId::ToolbarPlacement as u16) {
+                    Some(Value::Str(s)) => Some(s.with_str(|v| v.to_owned())),
+                    _ => None,
+                }
+            });
+            spec + &encode_tab_spec(
+                &id(tablist_node).unwrap_or_default(),
+                &id(tab.node).unwrap_or_default(),
+                &placement.unwrap_or_default(),
+            )
+        } else {
+            spec
+        };
         insert(
             &mut tables.sides,
             TabBarItem::new(tab.node, tablist_node, ordinal as u32, flags),
             spec,
         );
     }
+}
+
+/// A tab takes the result of its photo even while it is hidden or disabled. The resident
+/// companion assigns the Image kind only in the outer scene.
+#[cfg(exact_tab_images)]
+pub(super) fn owns_image(scene: &Snapshot, node: u32, kind: exact_scene::NativeEvent) -> bool {
+    use exact_scene::NativeEvent::{ImageError, Load};
+    let tab = || {
+        scene
+            .parent(node)
+            .and_then(|id| scene.row::<TabBarItem>(id))
+    };
+    matches!(kind, Load | ImageError) && scene.row::<Covered>(node).is_some() && tab().is_some()
 }
 
 /// Length-prefixed UTF-8 encoding (`<tlen>:<title><slen>:<symbol><blen>:<badge>`) matching
@@ -301,21 +553,26 @@ struct TabSpec {
     selected: bool,
     disabled: bool,
     is_search: bool,
+    #[cfg(any(not(exact_core_product), exact_tab_placement))]
+    separate: bool,
     untitled: bool,
+    inert: bool,
+    #[cfg(exact_tab_images)]
+    image: Option<u32>,
 }
 
 /// Collect visible `role="tab"` children. Returns `None` if any visible child is not a
 /// `role="tab"`, refusing partial projection that would drop authored non-tab controls (`LLP 1059`).
 fn collect_tabs(
     children: &[u32],
-    reader: &ReaderProjection,
-    numbers: &NodeNumbers,
-    item_index: &BTreeMap<u32, usize>,
+    inert: bool,
+    rows: &TabRows<'_>,
     tables: &Tables,
+    #[cfg(exact_tab_images)] photos: bool,
 ) -> Option<Vec<TabSpec>> {
     let mut out = Vec::new();
     for &cid in children {
-        let row = reader.get(numbers.resolve(reader, cid)?)?;
+        let row = rows.get(cid)?;
         if row.layout.is_some_and(|l| l.display == Display::None) {
             continue;
         }
@@ -340,8 +597,15 @@ fn collect_tabs(
             }))
         });
 
-        let (title, symbol, badge, untitled) =
-            extract_tab_parts(cid, reader, numbers, item_index, tables);
+        #[cfg(exact_tab_images)]
+        let mut image = None;
+        let (title, symbol, badge, untitled) = extract_tab_parts(
+            cid,
+            rows,
+            tables,
+            #[cfg(exact_tab_images)]
+            photos.then_some(&mut image),
+        );
         out.push(TabSpec {
             node: cid,
             title,
@@ -350,7 +614,12 @@ fn collect_tabs(
             selected,
             disabled,
             is_search,
+            #[cfg(any(not(exact_core_product), exact_tab_placement))]
+            separate: prop(PropId::TabPlacement).is_some(),
             untitled,
+            inert: inert || tables.items[rows.index(cid)?].node.flags & AUTHOREDINERT != 0,
+            #[cfg(exact_tab_images)]
+            image,
         });
     }
     Some(out)
@@ -358,41 +627,51 @@ fn collect_tabs(
 
 fn extract_tab_parts(
     tab_node: u32,
-    reader: &ReaderProjection,
-    numbers: &NodeNumbers,
-    item_index: &BTreeMap<u32, usize>,
+    rows: &TabRows<'_>,
     tables: &Tables,
+    #[cfg(exact_tab_images)] mut image: Option<&mut Option<u32>>,
 ) -> (String, String, String, bool) {
     let mut title = String::new();
     let mut symbol = String::new();
     let mut badge = String::new();
 
-    if let Some(&tab_idx) = item_index.get(&tab_node) {
+    if let Some(tab_idx) = rows.index(tab_node) {
         for &cid in &tables.items[tab_idx].children {
-            let Some(&cidx) = item_index.get(&cid) else {
+            let Some(cidx) = rows.index(cid) else {
                 continue;
             };
             let child_item = &tables.items[cidx];
-            if let Some(slot) = numbers.resolve(reader, cid) {
-                if let Some(crow) = reader.get(slot) {
-                    if crow.layout.is_some_and(|l| l.display == Display::None) {
-                        continue;
-                    }
-                    if let Some(src) = crow
-                        .properties
-                        .owned(StringProperty::ImageSource)
-                        .ok()
-                        .flatten()
-                    {
-                        if symbol.is_empty() {
-                            if let Some(rest) = src.strip_prefix("symbol:") {
-                                symbol = exact_schema::apple_symbol_name(rest).to_owned();
-                            } else if exact_core_plan::native_tables::bundled_tab_icon(&src) {
+            if let Some(crow) = rows.get(cid) {
+                if crow.layout.is_some_and(|l| l.display == Display::None) {
+                    continue;
+                }
+                if let Some(src) = crow
+                    .properties
+                    .owned(StringProperty::ImageSource)
+                    .ok()
+                    .flatten()
+                {
+                    if symbol.is_empty() {
+                        if let Some(rest) = src.strip_prefix("symbol:") {
+                            symbol = exact_schema::apple_symbol_name(rest).to_owned();
+                        } else if exact_core_plan::native_tables::bundled_tab_icon(&src) {
+                            symbol = src.to_owned();
+                        }
+                        #[cfg(exact_tab_images)]
+                        if let Some(id) = image.as_deref_mut() {
+                            let carried = crow.properties.carried();
+                            let loading =
+                                carried.as_ref().and_then(|c| c.get(PropId::Loading as u16));
+                            let cache_only = matches!(loading, Some(Value::Str(s))
+                                    if s.with_str(|w| w.eq_ignore_ascii_case("only-if-cached")));
+                            if !cache_only && exact_core_plan::native_tables::remote_tab_icon(&src)
+                            {
+                                *id = Some(cid);
                                 symbol = src.to_owned();
                             }
                         }
-                        continue;
                     }
+                    continue;
                 }
             }
             if let Some((_, text)) = tables.sides.texts.get(&u64::from(cid)) {
@@ -403,7 +682,7 @@ fn extract_tab_parts(
                 continue;
             }
             if !child_item.children.is_empty() && badge.is_empty() {
-                if let Some(b) = first_descendant_text(cid, reader, numbers, item_index, tables) {
+                if let Some(b) = first_descendant_text(cid, rows, tables) {
                     badge = b;
                 }
             }
@@ -419,18 +698,11 @@ fn extract_tab_parts(
     (title, symbol, badge, untitled)
 }
 
-fn first_descendant_text(
-    root: u32,
-    reader: &ReaderProjection,
-    numbers: &NodeNumbers,
-    item_index: &BTreeMap<u32, usize>,
-    tables: &Tables,
-) -> Option<String> {
+fn first_descendant_text(root: u32, rows: &TabRows<'_>, tables: &Tables) -> Option<String> {
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
-        if numbers
-            .resolve(reader, id)
-            .and_then(|slot| reader.get(slot))
+        if rows
+            .get(id)
             .is_some_and(|row| row.layout.is_some_and(|l| l.display == Display::None))
         {
             continue;
@@ -441,70 +713,170 @@ fn first_descendant_text(
                 return Some(trimmed.to_owned());
             }
         }
-        if let Some(&idx) = item_index.get(&id) {
+        if let Some(idx) = rows.index(id) {
             stack.extend(tables.items[idx].children.iter().rev().copied());
         }
     }
     None
 }
 
+// Sidebar rows share the bar's input policy. Their parent section supplies the cover.
+// Bits 6 and 7 mark a section and its initial collapse, 8 a child and 9 an action.
+fn sidebar_sections(
+    bar: u32,
+    parent: u32,
+    parent_inert: bool,
+    rows: &TabRows<'_>,
+    tables: &mut Tables,
+) {
+    let visible = |id| {
+        let row = rows.get(id)?;
+        (!row.layout.is_some_and(|l| l.display == Display::None)).then_some(row)
+    };
+    let placed = |id, word: &str| {
+        visible(id).is_some_and(|r| {
+            r.properties.carried().is_some_and(|c| {
+                matches!(
+                    c.get(PropId::ToolbarPlacement as u16),
+                    Some(Value::Str(s)) if s.with_str(|w| w == word)
+                )
+            })
+        })
+    };
+    let item = |id| &tables.items[rows.index(id).expect("published sidebar node")];
+    let Some(&column) = item(parent).children.iter().find(|&&id| {
+        placed(id, "sidebar")
+            && visible(id).is_some_and(|row| {
+                !row.properties
+                    .string(StringProperty::SemanticTag)
+                    .is_some_and(|tag| tag == "aside")
+            })
+    }) else {
+        return;
+    };
+    let column_inert = parent_inert || item(column).node.flags & AUTHOREDINERT != 0;
+    for (order, &section) in item(column).children.iter().enumerate() {
+        let Some(_row) = visible(section) else {
+            continue;
+        };
+        // Bits 10 through 12 identify whole scene subtrees. Their controls stay live
+        // in their own pane, so they do not share the section cover.
+        #[cfg(any(not(exact_core_product), exact_sidebar_content))]
+        {
+            let props = &_row.properties;
+            let slot = match props.string(StringProperty::SemanticTag) {
+                Some(tag) if tag == "header" => 1024,
+                Some(tag) if tag == "footer" => 2048,
+                _ if placed(section, "bottom") && props.has_role_token("toolbar") => 4096,
+                _ => 0,
+            };
+            if slot != 0 {
+                side(
+                    &mut tables.sides,
+                    TabBarItem::new(section, bar, order as u32, slot),
+                );
+                continue;
+            }
+        }
+        let Some((_, label)) = tables.sides.labels.get(&u64::from(section)) else {
+            continue;
+        };
+        let key = if cfg!(exact_host_appkit) {
+            _row.properties.owned(StringProperty::Id).ok().flatten()
+        } else {
+            None
+        };
+        let spec = encode_tab_spec(label, key.as_deref().unwrap_or_default(), "");
+        let inert = column_inert || item(section).node.flags & AUTHOREDINERT != 0;
+        let flags =
+            64 | (u32::from(inert) << 4) | (u32::from(placed(section, "sidebar-collapsed")) << 7);
+        side(&mut tables.sides, Covered::new(section, 1));
+        insert(
+            &mut tables.sides,
+            TabBarItem::new(section, bar, order as u32, flags),
+            spec,
+        );
+        for (order, &id) in item(section).children.iter().enumerate() {
+            let Some(row) = visible(id) else { continue };
+            let node = &item(id).node;
+            if node.flags & exact_scene::flag::PRESSABLE == 0 {
+                continue;
+            }
+            let href = tables.sides.hrefs.get(&u64::from(id));
+            let disabled = row
+                .properties
+                .carried()
+                .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
+            let inert = inert || node.flags & AUTHOREDINERT != 0;
+            let flags = 256
+                | (u32::from(inert) << 4)
+                | (u32::from(href.is_none()) << 9)
+                | (u32::from(disabled) << 1);
+            let title = first_descendant_text(id, rows, tables)
+                .or_else(|| {
+                    tables
+                        .sides
+                        .labels
+                        .get(&u64::from(id))
+                        .map(|(_, s)| s.clone())
+                })
+                .unwrap_or_default();
+            let spec = encode_tab_spec(&title, href.map_or("", |(_, s)| s.as_str()), "");
+            insert(
+                &mut tables.sides,
+                TabBarItem::new(id, bar, order as u32, flags),
+                spec,
+            );
+        }
+    }
+}
+
 fn find_accessory(
     tablist_parent: Option<u32>,
     tablist_ancestor_hidden: bool,
     route_nodes: &BTreeSet<u32>,
-    reader: &ReaderProjection,
-    numbers: &NodeNumbers,
-    item_index: &BTreeMap<u32, usize>,
+    rows: &TabRows<'_>,
     tables: &Tables,
 ) -> u32 {
-    let is_accessory = |node_id: u32| -> bool {
-        let Some(slot) = numbers.resolve(reader, node_id) else {
-            return false;
-        };
-        let Some(row) = reader.get(slot) else {
-            return false;
-        };
-        if row.layout.is_some_and(|l| l.display == Display::None) {
-            return false;
-        }
-        row.properties.carried().is_some_and(|c| {
-            matches!(
-                c.get(PropId::ToolbarPlacement as u16),
-                Some(Value::Str(s)) if s.with_str(|w| w == "tab-accessory")
-            )
-        })
+    let placement = |id| {
+        rows.get(id)
+            .map(|row| {
+                if row.layout.is_some_and(|l| l.display == Display::None) {
+                    return (true, false);
+                }
+                let accessory = row.properties.carried().is_some_and(|c| {
+                    matches!(
+                        c.get(PropId::ToolbarPlacement as u16),
+                        Some(Value::Str(s)) if s.with_str(|w| w == "tab-accessory")
+                    )
+                });
+                (false, accessory)
+            })
+            .unwrap_or_default()
     };
 
     if !tablist_ancestor_hidden {
-        if let Some(pid) = tablist_parent {
-            if let Some(&pidx) = item_index.get(&pid) {
-                for &sib in &tables.items[pidx].children {
-                    if is_accessory(sib) {
-                        return sib;
-                    }
+        if let Some(idx) = tablist_parent.and_then(|id| rows.index(id)) {
+            for &sib in &tables.items[idx].children {
+                if placement(sib).1 {
+                    return sib;
                 }
             }
         }
     }
 
-    let mut stack: Vec<(u32, bool)> = tables.roots.iter().rev().map(|&r| (r, false)).collect();
-    while let Some((node_id, ancestor_hidden)) = stack.pop() {
-        if route_nodes.contains(&node_id) {
+    let mut stack: Vec<_> = tables.roots.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
+        if route_nodes.contains(&id) {
             continue;
         }
-        let self_hidden = numbers
-            .resolve(reader, node_id)
-            .and_then(|slot| reader.get(slot))
-            .is_some_and(|row| row.layout.is_some_and(|l| l.display == Display::None));
-        if ancestor_hidden || self_hidden {
-            continue;
+        let (hidden, accessory) = placement(id);
+        if accessory {
+            return id;
         }
-        if is_accessory(node_id) {
-            return node_id;
-        }
-        if let Some(&idx) = item_index.get(&node_id) {
-            for &cid in tables.items[idx].children.iter().rev() {
-                stack.push((cid, false));
+        if !hidden {
+            if let Some(idx) = rows.index(id) {
+                stack.extend(tables.items[idx].children.iter().rev().copied());
             }
         }
     }

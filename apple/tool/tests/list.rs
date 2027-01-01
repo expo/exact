@@ -193,3 +193,188 @@ mod flick;
 
 #[path = "list/row_recycle.rs"]
 mod row_recycle;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs the shared observer against a UIKit scroll view on an iOS simulator"]
+fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
+    use exact_apple_tool::simulator::simctl;
+    use std::process::Command;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("Observer");
+    let header = tmp.path().join("Scene.h");
+    fs::write(
+        &header,
+        format!(
+            "#define EXACT_GEOMETRY_OBSERVERS 1\n{}",
+            exact_scene::NATIVE_C_HEADER
+        ),
+    )
+    .unwrap();
+    let apple = root().join("apple");
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let compiled = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-parse-as-library",
+            "-DCAPTURED_SHOWN",
+            "-DTYPOGRAPHY",
+            "-target",
+            &format!("{arch}-apple-ios17.0-simulator"),
+            "-import-objc-header",
+        ])
+        .arg(header)
+        .arg(apple.join("scene/GeometryObservers.swift"))
+        .arg(apple.join("swift/Intersections.swift"))
+        .arg(apple.join("tool/tests/list/IntersectionProbe.swift"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let owned;
+    let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
+        Ok(id) => id,
+        Err(_) => {
+            owned = Simulator::fresh_named("list-intersections").unwrap();
+            owned.id.clone()
+        }
+    };
+    let result = simctl(&["spawn", &id, binary.to_str().unwrap()]).unwrap();
+    assert!(result.contains("INTERSECTIONS_PASSED"), "{result}");
+}
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn intersect_follows_scroll_and_sheet_viewports() -> Result<()> {
+    observes(
+        "intersections",
+        "testIntersections",
+        include_str!("list/Intersections.swift"),
+    )
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn resize_reports_the_content_box_at_mount_and_at_each_change() -> Result<()> {
+    observes("resizes", "testResizes", include_str!("list/Resizes.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_list_reports_release_before_settlement() -> Result<()> {
+    observes("drag", "testDrag", include_str!("list/Drag.swift"))
+}
+
+#[test]
+#[ignore = "drags narrow cards and full-width pages in the release app on the iOS simulator"]
+fn snap_changes_on_uikit() -> Result<()> {
+    observes("shelf", "testShelf", include_str!("list/Shelf.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_text_says_when_it_is_cut_and_when_all_its_words_show() -> Result<()> {
+    observes(
+        "truncation",
+        "testTruncation",
+        include_str!("list/Truncation.swift"),
+    )
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_smooth_reveal_ends_at_its_row() -> Result<()> {
+    observes("reveal", "testReveal", include_str!("list/Reveal.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
+    observes("pages", "testPages", include_str!("list/Pages.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_row_that_unfolds_near_the_top_stays_there() -> Result<()> {
+    let app = "unfolded-row";
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let path = root().join("host/macos/tests/mail/unfolded-row.contract");
+    let source = include_str!("list/Unfolded.swift");
+    observe_fixture(&device, app, "testUnfolded", source, &path)
+}
+
+#[test]
+#[ignore = "drives the linked release app on an owned iPad simulator"]
+fn readable_rows_keep_their_text_to_the_guide_and_their_width_to_the_list() -> Result<()> {
+    let (app, name) = ("readable", format!("li-readable-{}", std::process::id()));
+    let mut device = Simulator::pad(&name)?;
+    let result = observes_on(
+        &device,
+        app,
+        "testReadable",
+        include_str!("list/Readable.swift"),
+    );
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+fn observes(app: &str, test: &str, source: &str) -> Result<()> {
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    observes_on(&device, app, test, source)
+}
+
+fn observes_on(device: &Simulator, app: &str, test: &str, source: &str) -> Result<()> {
+    let path = root().join(format!("apple/tool/tests/list/{app}.contract"));
+    observe_fixture(device, app, test, source, &path)
+}
+
+fn observe_fixture(
+    device: &Simulator,
+    app: &str,
+    test: &str,
+    source: &str,
+    path: &std::path::Path,
+) -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        app,
+        path,
+    )?;
+    let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
+    device.install(&product)?;
+    ui::run_xctest(device, test, &source)
+}
+
+#[test]
+#[ignore = "reads the measured keys in the release app on an iOS simulator"]
+fn visible_keys_follow_the_clip_and_collection() -> Result<()> {
+    let device =
+        Simulator::named_for_automation(&format!("li-visible-rest-{}", std::process::id()))?;
+    observe_fixture(
+        &device,
+        "visible",
+        "testVisibleKeys",
+        include_str!("list/VisibleKeys.swift"),
+        &root().join("apps/apple-list/visible.contract"),
+    )
+}

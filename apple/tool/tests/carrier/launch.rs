@@ -804,8 +804,8 @@ fn launch_races(
         "apple/swift/ApplierTake.swift",
         &[
             (
-                "  func take() {",
-                r#"  func take() {
+                "  func take(resizingDialog: Bool = false) {",
+                r#"  func take(resizingDialog: Bool = false) {
     if acknowledgement != nil && transport?.launch?.replyReady == true {
       logEvent(["event": "launch-held-ack"])
     }"#,
@@ -1193,7 +1193,10 @@ fn launch_at_detail_pumps_in_the_open_turn() -> Result<()> {
     eprintln!("eight-label launch: {row}");
 
     for (kind, node) in [
-        ("image", "image \"symbol:sf/star.fill\" width=24 height=24"),
+        (
+            "image",
+            "image \"symbol:sf/star.fill\" alt=\"\" width=24 height=24",
+        ),
         (
             "vector",
             "svg width=24 height=24 viewBox=\"0 0 24 24\":\n        circle cx=12 cy=12 r=6",

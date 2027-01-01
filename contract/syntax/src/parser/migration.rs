@@ -19,7 +19,7 @@ pub(crate) fn shorten_optional_types(src: String) -> String {
 }
 
 impl<'src> Parser<'src> {
-    pub(super) fn new(tokens: Vec<Token>) -> Self {
+    pub(super) fn new(tokens: Vec<Token<'src>>) -> Self {
         Self {
             source: "",
             lines: Vec::new(),
@@ -44,6 +44,7 @@ impl<'src> Parser<'src> {
             retired: Vec::new(),
             edits: Vec::new(),
             canonical_option_edits: None,
+            nested_optionals: Vec::new(),
             recover: false,
             recovered: Vec::new(),
             hidden: Vec::new(),
@@ -51,10 +52,11 @@ impl<'src> Parser<'src> {
             opt_seq: 0,
             cst: None,
             stop_before_strict_eq: false,
+            namespaces: BTreeMap::new(),
         }
     }
 
-    pub(super) fn for_file(tokens: Vec<Token>, source: &'src str) -> Self {
+    pub(super) fn for_file(tokens: Vec<Token<'src>>, source: &'src str) -> Self {
         Self {
             source,
             ..Self::new(tokens)
@@ -63,6 +65,12 @@ impl<'src> Parser<'src> {
 
     /// Read the authored digits for type suffixes, wire assertions and name diagnostics.
     pub(super) fn number_spelling(&mut self, span: Span) -> &'src str {
+        let line = self.authored_line(span).expect("a token has a line");
+        &line[span.col as usize - 1..span.end_col as usize - 1]
+    }
+
+    /// The authored line that `span` starts on.
+    pub(super) fn authored_line(&mut self, span: Span) -> Option<&'src str> {
         if self.lines.is_empty() {
             self.lines = self.source.lines().collect();
             #[cfg(test)]
@@ -70,7 +78,7 @@ impl<'src> Parser<'src> {
                 self.spelling_work.indexes += 1;
             }
         }
-        &self.lines[span.line as usize - 1][span.col as usize - 1..span.end_col as usize - 1]
+        self.lines.get(span.line as usize - 1).copied()
     }
 
     pub(super) fn retired_view(&mut self, span: Span, replacement: &str) {
@@ -214,9 +222,6 @@ pub(crate) fn parsed_with_edits_mode(
     };
     all.extend(parsed.into_iter().filter(|e| !bad.contains(&e.span.line)));
     all.sort_by_key(|e| (e.span.line, e.span.col));
-    if !all.iter().any(|e| crate::migrate::is_retired(e.id)) {
-        all.truncate(MAX_REFUSALS);
-    }
     let partial = Partial {
         file: None,
         errors: all,
@@ -227,7 +232,7 @@ pub(crate) fn parsed_with_edits_mode(
 
 /// The end of one already-parsed attribute value, including closing delimiters.
 /// Migration uses the expression grammar so following positionals remain on the node.
-pub(crate) fn attribute_value_end(tokens: &[Token], start: usize) -> R<Span> {
+pub(crate) fn attribute_value_end(tokens: &[Token<'_>], start: usize) -> R<Span> {
     let mut p = Parser::new(tokens.to_vec());
     p.pos = start + 2;
     p.attr_value()?;

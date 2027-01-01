@@ -56,7 +56,7 @@ fn check_snapshot(s: &Snapshot, output: &Read) -> Result<(), String> {
         if d.drawn_by_role != expected_role {
             return Err(format!("role drawing differs for {}", d.node));
         }
-        if d.heading != s.row::<Heading>(d.node).map(|(h, _)| *h) {
+        if d.heading.as_deref().copied() != s.row::<Heading>(d.node).map(|(h, _)| *h) {
             return Err("heading text style differs".into());
         }
     }
@@ -319,7 +319,16 @@ fn native_control_snapshot(kind: Kind) -> Snapshot {
     let tables = Tables {
         roots: vec![1],
         items: vec![Item {
-            node: Node::new(1, 1, kind as u32, kind.flags() | flag::DISABLED, 0., 0., 100., 34.),
+            node: Node::new(
+                1,
+                1,
+                kind as u32,
+                kind.flags() | flag::DISABLED,
+                0.,
+                0.,
+                100.,
+                34.,
+            ),
             children: vec![],
         }],
         ..Tables::default()
@@ -348,7 +357,9 @@ fn seeded_unmarked_native_control_is_refused() {
     let mut output = exact_painted::read(&s).unwrap();
     check_snapshot(&s, &output).unwrap();
     assert!(output.display[0].drawn_by_role.take().is_some());
-    assert!(check_snapshot(&s, &output).unwrap_err().contains("role drawing"));
+    assert!(check_snapshot(&s, &output)
+        .unwrap_err()
+        .contains("role drawing"));
 }
 
 #[test]
@@ -357,7 +368,9 @@ fn seeded_wrong_role_state_is_refused() {
     let mut output = exact_painted::read(&s).unwrap();
     check_snapshot(&s, &output).unwrap();
     output.display[0].drawn_by_role.as_mut().unwrap().flags &= !flag::DISABLED;
-    assert!(check_snapshot(&s, &output).unwrap_err().contains("role drawing"));
+    assert!(check_snapshot(&s, &output)
+        .unwrap_err()
+        .contains("role drawing"));
 }
 
 #[test]
@@ -391,6 +404,9 @@ fn seeded_empty_text_frame_is_refused() {
         assert!(exact_painted::read(&broken)
             .unwrap_err()
             .contains("publish text placement"));
+        // A host draws the rest of the page all the same.
+        let part = exact_painted::read_part(&broken, exact_painted::Part::default()).unwrap();
+        assert_eq!(part.display.len(), 1);
     }
 }
 

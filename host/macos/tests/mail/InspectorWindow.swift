@@ -24,6 +24,17 @@ extension ExactMacAppDelegate {
     resize(1024)
     press("enter")
     press("inspect")
+    if !expectsWorker {
+      // This block runs after the scene that opens the split and before any later one.
+      var fits: Bool?
+      DispatchQueue.main.async {
+        let page = view("panel")
+        let pane = page?.superview as? AppRoutePane
+        fits = pane != nil && abs(page!.frame.width - pane!.bounds.width) < 1
+      }
+      until("missing the first split scene") { fits != nil }
+      precondition(fits == true, "the first split frame kept the document width")
+    }
     func attached() -> Bool {
       guard let id = find("panel"), let panel = host.views[id], let detail = view("detail"),
         let entry = host.snapshot?.entries.first(where: { $0.node == id })
@@ -38,8 +49,80 @@ extension ExactMacAppDelegate {
     let panel = view("panel")!
     let pane = panel.superview!
     let native = NSSplitViewItem(inspectorWithViewController: NSViewController())
+    if checksWidths {
+      let split = (pane as! AppRoutePane).split!
+      let sidebar = view("home")!.bounds.width
+      precondition(abs(pane.bounds.width - 320) < 1)
+      for (requested, expected): (CGFloat, CGFloat) in [(500, 420), (200, 260), (285, 285)] {
+        let available = split.arrangedSubviews.reduce(CGFloat.zero) { $0 + $1.bounds.width }
+        split.setPosition(available - requested, ofDividerAt: 0)
+        window.layoutIfNeeded()
+        until("inspector width \(pane.bounds.width), expected \(expected)") {
+          abs(pane.bounds.width - expected) < 1 && view("home")?.bounds.width == sidebar
+        }
+      }
+      resize(900)
+      until("resize displaced inspector") {
+        pane.convert(pane.bounds, to: host).maxX == host.bounds.maxX && pane.bounds.width == 285
+      }
+      resize(sidebar + 280)
+      until("narrowing the window displaced the detail") {
+        attached() && pane.bounds.width >= 260 && pane.bounds.width < 280
+          && view("home")?.bounds.width == sidebar
+      }
+      press("close-panel")
+      until("detail lost on close") { view("panel") == nil && view("detail")?.window === window }
+      resize(900)
+      press("inspect")
+      until("inspector did not restore 285 points") {
+        attached() && view("panel")?.superview?.bounds.width == 285
+          && view("home")?.bounds.width == sidebar
+      }
+      resize(sidebar + 360)
+      let reopened = view("panel")!.superview as! AppRoutePane
+      let divider = reopened.split!
+      until("detail did not narrow") { divider.bounds.width == 360 }
+      divider.setPosition(1, ofDividerAt: 0)
+      window.layoutIfNeeded()
+      let dragged = reopened.bounds.width
+      precondition(dragged >= 358 && dragged <= 359)
+      press("close-panel")
+      until("panel stayed open") { view("panel") == nil }
+      resize(900)
+      press("inspect")
+      until("lost drag to the detail minimum") {
+        attached() && view("panel")?.superview?.bounds.width == dragged
+      }
+      resize(sidebar + 261 + divider.dividerThickness)
+      until("inspector left no space for detail") {
+        host.routeSheets.front != nil && !host.routeSheets.transitioning
+      }
+      resize(900)
+      until("lost width after sheet fallback") {
+        attached() && view("panel")?.superview?.bounds.width == dragged
+      }
+      resize(390, 430)
+      until("compact inspector did not use the large sheet") {
+        guard let sheet = host.routeSheets.front?.contentView else { return false }
+        return abs(sheet.bounds.width - host.bounds.width) < 1
+          && view("panel")?.window === sheet.window
+      }
+      return
+    }
     precondition(abs(pane.bounds.width - native.minimumThickness) < 1)
     pane.additionalSafeAreaInsets = NSEdgeInsets(top: 13, left: 7, bottom: 17, right: 11)
+    func checkArea(_ owner: NSView) {
+      guard checksChain else { return }
+      until("screen area did not follow the inspector") {
+        guard let w = owner.window, let screen = w.screen,
+          let readout = find("reported").flatMap({ host.snapshot?.text($0) })
+        else { return false }
+        guard let area = screen.auxiliaryTopLeftArea else { return readout.hasSuffix("/0,0") }
+        let rect = owner.convert(w.convertFromScreen(area), from: nil)
+        let top = owner.isFlipped ? rect.minY : owner.bounds.maxY - rect.maxY
+        return readout.hasSuffix("/\(Int((rect.minX * 2).rounded())),\(Int((top * 2).rounded()))")
+      }
+    }
     func checkPane() {
       window.layoutIfNeeded()
       until("inspector used document edges") {
@@ -53,12 +136,13 @@ extension ExactMacAppDelegate {
       if checksChain {
         until("native chain disagreed with inspector safe area") {
           let values = [pane.safeAreaInsets.top, window.contentView!.safeAreaInsets.top]
-          return host.snapshot?.text(find("reported")!)
-            == values.map { String(Int($0.rounded())) }.joined(separator: ",")
+          let expected = values.map { String(Int($0.rounded())) }.joined(separator: ",")
+          return host.snapshot?.text(find("reported")!).hasPrefix(expected + "/") == true
         }
       }
     }
     checkPane()
+    checkArea(pane)
     let toolbar = window.toolbar
     window.toolbar = NSToolbar(identifier: "Inspector")
     checkPane()
@@ -127,6 +211,7 @@ extension ExactMacAppDelegate {
     resize(390, 430)
     checkSheet(panel)
     let compactSheet = host.routeSheets.front!
+    checkArea(compactSheet.contentView!)
     for height: CGFloat in [635, 430] {
       resize(390, height)
       until("large inspector did not follow its presenter") {
@@ -139,6 +224,7 @@ extension ExactMacAppDelegate {
     chooseWithArrow(compactSheet, left: true)
     resize(1024)
     until("picker did not return", attached)
+    checkArea(panel.superview!)
     chooseWithArrow(window, left: false)
     guard let draft = (view("draft") as? SceneTextAreaScroll)?.textArea,
       window.makeFirstResponder(draft)
@@ -169,11 +255,12 @@ extension ExactMacAppDelegate {
     guard let title = view("title") as? NSTextField, window.makeFirstResponder(title),
       let editor = title.currentEditor() as? NSTextView
     else { fatalError("cannot focus inspector title") }
-    func checkTitle(_ owner: NSWindow, _ range: NSRange) {
-      until("lost inspector title or its selection") {
+    func checkTitle(_ owner: NSWindow, _ range: NSRange, _ text: String = "North") {
+      until("expected inspector title \(text) with selection \(range)") {
         guard let current = title.currentEditor() as? NSTextView else { return false }
         return owner.firstResponder === current && current.selectedRange() == range
-          && current.string == "North"
+          && current.string == text && !current.hasMarkedText()
+          && host.snapshot?.text(find("title")!) == text
       }
     }
     let span = NSRange(location: 1, length: 3)
@@ -186,6 +273,23 @@ extension ExactMacAppDelegate {
     resize(1024)
     until("title did not return", attached)
     checkTitle(window, caret)
+    // A single-line editor belongs to its window. Finish its composition
+    // before the next editor takes the field and its selected range.
+    let first = title.currentEditor() as! NSTextView
+    first.setMarkedText(
+      "かな", selectedRange: NSRange(location: 1, length: 1), replacementRange: span)
+    precondition(first.hasMarkedText())
+    resize(390, 430)
+    checkSheet(panel)
+    let middle = NSRange(location: 2, length: 1)
+    checkTitle(host.routeSheets.front!, middle, "Nかなh")
+    let second = title.currentEditor() as! NSTextView
+    second.setMarkedText(
+      "語", selectedRange: NSRange(location: 1, length: 0), replacementRange: second.selectedRange())
+    precondition(second.hasMarkedText())
+    resize(1024)
+    until("title did not return after composition", attached)
+    checkTitle(window, NSRange(location: 3, length: 0), "Nか語h")
     precondition(window.makeFirstResponder(host))
     func reader() -> SceneScrollView { view("reader") as! SceneScrollView }
     func move(_ offset: CGFloat) {

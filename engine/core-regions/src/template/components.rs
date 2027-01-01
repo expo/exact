@@ -1,5 +1,7 @@
 //! Component argument capture and entry shared by ordinary and tabbed renders.
 use super::*;
+use alloc::collections::BTreeSet;
+use exact_core::keyed::schedule::mark_visited;
 
 /// The frame holds the component's values. Only the outlet needs its caller's children.
 #[derive(Clone, Copy, Default)]
@@ -23,7 +25,7 @@ impl ComponentScope {
         self.slot_arm.map_or(0, |a| (a.0 + 1) << 1) | u32::from(self.captured)
     }
 
-    fn unpack(bits: u32) -> Self {
+    pub(super) fn unpack(bits: u32) -> Self {
         Self {
             captured: bits & 1 != 0,
             slot_arm: (bits >> 1).checked_sub(1).map(exact_plan::ArmsId),
@@ -164,6 +166,8 @@ impl Call {
             outer,
             track_owned,
             forward_siblings: false,
+            #[cfg(exact_shared_derives)]
+            shared: Default::default(),
         }
     }
 }
@@ -181,9 +185,7 @@ impl Forest {
         while let Some(group) = stack.pop() {
             match group {
                 Group::Node(id) if p.node(NodesId(id)).bindings.iter().any(&test) => return true,
-                Group::Arm(id) if !store::mark_bit(&mut seen, p.arms.len(), id as usize) => {
-                    continue
-                }
+                Group::Arm(id) if !mark_visited(&mut seen, p.arms.len(), id as usize) => continue,
                 _ => {}
             }
             for child in self.tree.children(group) {
@@ -206,6 +208,66 @@ impl Forest {
             }
         }
         false
+    }
+
+    /// The sites with a node under them that `test` picks, following the same definitions
+    /// and fills as rendering.
+    pub fn sites_over(&self, p: &Plan, test: impl Fn(u32) -> bool) -> BTreeSet<Site> {
+        let nodes = p.nodes.len();
+        let at = |group| match group {
+            Group::Node(id) => id as usize,
+            Group::Arm(id) => nodes + id as usize,
+        };
+        // Link each group to its parents. All fills of a definition lead to
+        // the same outlets, so they share the list of those outlets.
+        let outlets = nodes + p.arms.len();
+        let mut above = vec![None; outlets + p.component_defs.len()];
+        let mut extra = Vec::new();
+        let mut link = |child: usize, parent, site| {
+            let next = above[child].map(|prior| {
+                extra.push(prior);
+                extra.len() - 1
+            });
+            above[child] = Some((parent, site, next));
+        };
+        let groups = (0..nodes as u32).map(Group::Node);
+        for group in groups.chain((0..p.arms.len() as u32).map(Group::Arm)) {
+            for child in self.tree.children(group) {
+                let site = child.unpack();
+                let mut under = |below| link(at(below), at(group), Some(site));
+                match site {
+                    Site::Node(id) => under(Group::Node(id)),
+                    Site::Branch(id) => {
+                        let arms = p.regions[id as usize].arms.iter();
+                        arms.for_each(|arm| under(Group::Arm(arm.0)));
+                    }
+                    Site::Use(id) => {
+                        let def = p.component_uses[id as usize].def;
+                        under(Group::Arm(p.component_def(def).arm.0));
+                    }
+                    Site::Slot(id) => {
+                        let def = p.component_slots[id as usize].def;
+                        link(outlets + def.0 as usize, at(group), Some(site));
+                    }
+                }
+            }
+        }
+        for (call, &scope) in p.component_uses.iter().zip(&self.scopes) {
+            if let Some(fill) = ComponentScope::unpack(scope).slot_arm {
+                link(at(Group::Arm(fill.0)), outlets + call.def.0 as usize, None);
+            }
+        }
+        let mut sites = BTreeSet::new();
+        let mut stack: Vec<usize> = (0..nodes).filter(|&n| test(n as u32)).collect();
+        while let Some(group) = stack.pop() {
+            let mut edge = above[group].take();
+            while let Some((holder, site, next)) = edge {
+                sites.extend(site);
+                stack.push(holder);
+                edge = next.map(|i| extra[i]);
+            }
+        }
+        sites
     }
 
     pub(super) fn ensure_call(&self, p: &Plan, id: u32) -> Result<Rc<Call>, Trap> {
@@ -245,8 +307,7 @@ impl Forest {
         let path = address_tag(path, b'u', id);
         let call = self.ensure_call(p, id)?;
         let scope = call.scope;
-        let can_split =
-            !scope.captured || (call.args.is_empty() && self.arm_slots(def.arm.0).is_empty());
+        let can_split = !scope.captured || self.arm_slots(def.arm.0).is_empty();
         // Handlers and fills retain the props captured before slot initialization.
         let captured: Option<Rc<[Value]>> = if scope.captured {
             let mut eval = |arg: &ExecBody| arg.run_with(&mut run.scratch, p, caller.base);
@@ -281,7 +342,7 @@ impl Forest {
                 previous,
                 writes,
                 caller.context,
-                path.clone(),
+                &path,
                 frame.carrier_region,
                 id,
                 def.props.start,

@@ -2,6 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct ExactSceneDragOffer {
+  var moves: UInt32 = 0
   var drag_start: UInt32 = 0
   var drag_end: UInt32 = 0
   var plain_end: UInt32 = 3
@@ -19,7 +20,7 @@ enum SceneTable: UInt32 { case dragoffer, droptarget }
 typealias ExactSceneHeader = (session: UInt64, generation: UInt32, revision: UInt64)
 struct ExactSceneDropTarget {
   let node: UInt32
-  let type_end: UInt32 = 12
+  var type_end: UInt32 = 12
   let drag_enter = 0
   var drag_leave = 0
   var drag_over = 0
@@ -65,38 +66,51 @@ final class Snapshot {
   var offer: ExactSceneDragOffer? = ExactSceneDragOffer()
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneDragOffer? { offer }
   var observeDrops = false
+  var dropTargetReads = 0
   var dropBytes = Data("x-exact/test".utf8) as NSData
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneDropTarget? {
-    id == 9
+    dropTargetReads += 1
+    return id == 9
       ? ExactSceneDropTarget(
-        node: id, drag_leave: observeDrops ? 1 : 0, drag_over: observeDrops ? 1 : 0) : nil
+        node: id, drag_leave: observeDrops ? 1 : 0,
+        drag_over: observeDrops ? 1 : 0) : nil
   }
   func row(_ id: UInt32, _ table: Effect) -> ExactSceneEffect? { nil }
   var link = ExactSceneHref()
   var published = ExactSceneNode()
   var path = "/first"
   var covered = false
+  var pressable = true
   func row(_ id: UInt32, _ table: Table) -> ExactSceneHref? { link }
   func node(_ id: UInt32) -> ExactSceneNode? { published }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    id == published.node && generation == published.generation
+    pressable && id == published.node && generation == published.generation
   }
   func inert(_ id: UInt32) -> Bool { covered }
   func hrefValue(_ id: UInt32) -> String { path }
 }
 final class SessionView: UIView {
+  var tabs: TabBarHost?
+  var selection: URL?
   var pendingScroll: (() -> Void)?
   func flushReports() {
     let send = pendingScroll
     pendingScroll = nil
     send?()
   }
+  var reader = true
+  var refuseDrop = false
   var refuseStart = false
   var actions: [SceneNativeEvent] = []
   var lastValue = ""
-  func nativeInput(_ id: UInt32, _ kind: SceneNativeEvent, value: String = "") -> Bool {
+  var lastRequest: UInt64 = 0
+  func nativeInput(_ id: UInt32, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "")
+    -> Bool
+  {
     precondition(id == 9)
+    if refuseDrop && kind == .localdroppreviewed { return false }
     if refuseStart && kind == .dragstart { return false }
+    lastRequest = request
     lastValue = value
     actions.append(kind)
     return true
@@ -113,14 +127,19 @@ final class SessionView: UIView {
 
 final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   var localContext: Any?
-  var localDragSession: UIDragSession? { self }
+  var external = false
+  var localDragSession: UIDragSession? { external ? nil : self }
   var progressIndicatorStyle = UIDropSessionProgressIndicatorStyle.none
   let progress = Progress(totalUnitCount: 1)
-  let allowsMoveOperation = false
+  var allowsMoveOperation = false
   let isRestrictedToDraggingApplication = true
-  let items = [UIDragItem(itemProvider: NSItemProvider())]
+  var items = [UIDragItem(itemProvider: NSItemProvider())]
   var point = CGPoint(x: 70, y: 140)
-  func location(in view: UIView) -> CGPoint { point }
+  var locations = 0
+  func location(in view: UIView) -> CGPoint {
+    locations += 1
+    return point
+  }
   func hasItemsConforming(toTypeIdentifiers: [String]) -> Bool { false }
   func canLoadObjects(ofClass: NSItemProviderReading.Type) -> Bool { false }
   func loadObjects(
@@ -128,6 +147,322 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   ) -> Progress {
     fatalError("local release requested provider data")
   }
+}
+
+@MainActor final class TabBarHost: NSObject {
+  struct ItemSpec { let node: UInt32 }
+  let currentItems = [ItemSpec(node: 9)]
+  weak var sessionView: SessionView?
+  let tabController: UITabBarController? = UITabBarController()
+
+  static func attached(to host: SessionView) -> TabBarHost? { host.tabs }
+  func tab(at point: CGPoint) -> (ItemSpec, CGRect)? { (currentItems[0], .zero) }
+
+  init(_ host: SessionView) {
+    sessionView = host
+    super.init()
+    let view = tabController!.view!
+    view.isHidden = true
+    host.addSubview(view)
+  }
+}
+
+final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
+  var source: URL!
+  override func loadFileRepresentation(
+    forTypeIdentifier typeIdentifier: String,
+    completionHandler: @escaping @Sendable (URL?, Error?) -> Void
+  ) -> Progress {
+    completionHandler(source, nil)
+    completionHandler(nil, CocoaError(.fileReadUnknown))
+    return Progress(totalUnitCount: 1)
+  }
+}
+
+@MainActor func registerPickedFiles(
+  _ host: SessionView, _ directory: URL, _ paths: [(String, String)]
+) -> Bool {
+  if !host.reader { return false }
+  host.selection = directory
+  return true
+}
+@MainActor func forgetPickedFiles(_ host: SessionView, _ directory: URL) {
+  host.selection = nil
+}
+
+@MainActor func checkFileDrop(_ host: SessionView, _ destination: UIDropInteraction) {
+  let scene = host.snapshot!
+  let saved = scene.dropBytes
+  scene.pressable = false
+  scene.dropBytes = Data("x-exact/file".utf8) as NSData
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer {
+    try? FileManager.default.removeItem(at: root)
+    scene.dropBytes = saved
+    scene.pressable = true
+    host.actions.removeAll()
+  }
+  let drop = HeldDrop()
+  drop.external = true
+  var releaseFirst: (() -> Void)?
+  drop.items = ["first", "second"].map { name in
+    let url = root.appendingPathComponent(name + ".epub")
+    try! Data(name.utf8).write(to: url)
+    let provider = NSItemProvider()
+    provider.registerFileRepresentation(
+      forTypeIdentifier: "org.idpf.epub-container", fileOptions: [], visibility: .all
+    ) { done in
+      if name == "first" {
+        DispatchQueue.main.async { releaseFirst = { done(url, false, nil) } }
+      } else {
+        done(url, false, nil)
+      }
+      return nil
+    }
+    return UIDragItem(itemProvider: provider)
+  }
+  func external(_ items: [UIDragItem]) -> HeldDrop {
+    let session = HeldDrop()
+    session.external = true
+    session.items = items
+    return session
+  }
+  let text = UIDragItem(itemProvider: NSItemProvider(object: "note" as NSString))
+  let link = UIDragItem(
+    itemProvider: NSItemProvider(object: URL(string: "https://example.org")! as NSURL))
+  let html = UIDragItem(
+    itemProvider: NSItemProvider(
+      item: Data("<b>note</b>".utf8) as NSData, typeIdentifier: "public.html"))
+  for snippet in [text, html, link] {
+    precondition(!host.dropInteraction(destination, canHandle: external([snippet])), "snippet")
+  }
+  let suffixes = ["txt", "csv", "json", "md"]
+  let documents = suffixes.map { suffix in
+    let name = "books." + suffix
+    let url = root.appendingPathComponent(name)
+    try! Data(suffix.utf8).write(to: url)
+    let provider = NSItemProvider()
+    provider.suggestedName = name
+    provider.registerFileRepresentation(
+      forTypeIdentifier: UTType(filenameExtension: suffix)!.identifier,
+      fileOptions: [], visibility: .all
+    ) { done in
+      done(url, false, nil)
+      return nil
+    }
+    return UIDragItem(itemProvider: provider)
+  }
+  let named = external(documents)
+  precondition(host.dropInteraction(destination, canHandle: named), "named text files")
+  text.itemProvider.suggestedName = "note.txt"
+  text.itemProvider.preferredPresentationStyle = .inline
+  precondition(!host.dropInteraction(destination, canHandle: external([text])), "inline text")
+  let tab = external([drop.items[1]])
+  host.tabs = TabBarHost(host)
+  tab.point = CGPoint(x: -1, y: -1)
+  scene.observeDrops = true
+  let proposal = host.dropInteraction(destination, sessionDidUpdate: tab)
+  host.tabs?.tabController?.view.removeFromSuperview()
+  host.tabs = nil
+  precondition(proposal.operation == .forbidden && host.actions.isEmpty, "native tab")
+  scene.observeDrops = false
+
+  let changedDuringScroll = external([drop.items[1]])
+  host.pendingScroll = { changedDuringScroll.items = [text] }
+  host.dropInteraction(destination, performDrop: changedDuringScroll)
+  precondition(changedDuringScroll.locations == 0, "hit tested invalidated transfer")
+
+  let mixed = external([drop.items[1]])
+  let changed = FileDrop.transfer(mixed)!
+  mixed.items.append(text)
+  precondition(
+    host.dropInteraction(destination, sessionDidUpdate: mixed).operation == .forbidden, "mixed")
+  host.dropInteraction(destination, performDrop: mixed)
+  precondition(changed.item.ended, "changed selection")
+  let missed = external([drop.items[1]])
+  let missing = FileDrop.transfer(missed)!
+  host.pendingScroll = { missed.point = CGPoint(x: -1, y: -1) }
+  host.dropInteraction(destination, performDrop: missed)
+  precondition(missing.item.ended, "missing receiver")
+  scene.observeDrops = true
+  scene.dropBytes = Data("image/*,.CSV".utf8) as NSData
+  for items in [[documents[1], documents[2]], [documents[0]]] {
+    let wrong = external(items)
+    precondition(host.dropInteraction(destination, sessionDidUpdate: wrong).operation == .forbidden)
+    precondition(host.actions.isEmpty)
+  }
+  let csv = external([documents[1]])
+  precondition(host.dropInteraction(destination, sessionDidUpdate: csv).operation == .copy, "CSV")
+  host.dropInteraction(destination, sessionDidExit: csv)
+  host.actions.removeAll()
+  scene.dropBytes = Data(".epub, .json".utf8) as NSData
+  precondition(host.dropInteraction(destination, canHandle: drop), "external EPUBs refused")
+  precondition(host.dropInteraction(destination, sessionDidUpdate: drop).operation == .copy)
+  let active = FileDrop.transfer(drop)!
+  host.dropInteraction(destination, performDrop: drop)
+  host.dropInteraction(destination, sessionDidEnd: drop)
+  func wait(_ transfer: FileDrop, cleaned: Bool = false) {
+    let deadline = Date().addingTimeInterval(5)
+    let second = transfer.directory.appendingPathComponent("1")
+    while Date() < deadline
+      && (!transfer.item.ended
+        || (cleaned && FileManager.default.fileExists(atPath: transfer.directory.path)))
+    {
+      if let release = releaseFirst, FileManager.default.fileExists(atPath: second.path) {
+        precondition(
+          host.actions == (scene.observeDrops ? [.localover] : []) && host.selection == nil,
+          "pending preview")
+        releaseFirst = nil
+        release()
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(transfer.item.ended)
+  }
+  wait(active)
+  precondition(host.actions == [.localover, .localdroppreviewed], "drop order")
+  let dir = host.selection!
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let fields = host.lastValue.split(separator: "\n", maxSplits: 5)[5].split(separator: "\0")
+  precondition(fields.count == 8)
+  for (index, name) in ["first", "second"].enumerated() {
+    precondition(fields[index * 4] == "app:/tmp/picked/\(dir.lastPathComponent)/\(index)")
+    precondition(fields[index * 4 + 1] == name + ".epub")
+    let data = try! Data(contentsOf: dir.appendingPathComponent(String(index)))
+    precondition(data == Data(name.utf8))
+  }
+
+  host.actions.removeAll()
+  host.selection = nil
+  scene.dropBytes = Data("image/*,.CSV".utf8) as NSData
+  documents[2].itemProvider.suggestedName = "advertised.csv"
+  let disguised = external([documents[1], documents[2]])
+  let actual = FileDrop.transfer(disguised)!
+  precondition(host.dropInteraction(destination, sessionDidUpdate: disguised).operation == .copy)
+  host.dropInteraction(destination, performDrop: disguised)
+  wait(actual, cleaned: true)
+  documents[2].itemProvider.suggestedName = "books.json"
+  precondition(host.actions == [.localover, .localleave] && host.selection == nil)
+  precondition(!FileManager.default.fileExists(atPath: actual.directory.path))
+  host.actions.removeAll()
+  scene.dropBytes = Data("x-exact/file".utf8) as NSData
+  let copying = external([drop.items[1]])
+  let earlier = FileDrop.transfer(copying)!
+  _ = host.dropInteraction(destination, sessionDidUpdate: copying)
+  host.dropInteraction(destination, performDrop: copying)
+  let newer = external([drop.items[1]])
+  _ = host.dropInteraction(destination, sessionDidUpdate: newer)
+  precondition(host.actions == [.localover, .localleave, .localover], "overlapping previews")
+  wait(earlier)
+  precondition(host.actions.last == .localdrop && host.selection == earlier.directory)
+  host.dropInteraction(destination, sessionDidExit: newer)
+  precondition(host.actions.last == .localleave)
+  try! FileManager.default.removeItem(at: earlier.directory)
+  host.selection = nil
+  host.actions.removeAll()
+
+  let refused = external([drop.items[1]])
+  let rejected = FileDrop.transfer(refused)!
+  host.refuseDrop = true
+  _ = host.dropInteraction(destination, sessionDidUpdate: refused)
+  host.dropInteraction(destination, performDrop: refused)
+  wait(rejected, cleaned: true)
+  precondition(
+    host.actions == [.localover, .localleave] && host.selection == nil, "refused preview")
+  precondition(!FileManager.default.fileExists(atPath: rejected.directory.path), "refused cleanup")
+  host.actions.removeAll()
+  host.refuseDrop = false
+  scene.observeDrops = false
+
+  host.reader = false
+  let metadata = external([drop.items[1]])
+  let unowned = FileDrop.transfer(metadata)!
+  host.dropInteraction(destination, performDrop: metadata)
+  wait(unowned, cleaned: true)
+  precondition(host.actions == [.localdrop] && host.selection == nil, "metadata")
+  precondition(!FileManager.default.fileExists(atPath: unowned.directory.path), "metadata cleanup")
+  host.reader = true
+  host.actions.removeAll()
+
+  let url = root.appendingPathComponent("second.epub")
+  let textFiles = FileDrop.transfer(named)!
+  host.dropInteraction(destination, performDrop: named)
+  wait(textFiles)
+  precondition(host.selection == textFiles.directory && host.actions == [.localdrop])
+  for (index, suffix) in suffixes.enumerated() {
+    let data = try! Data(contentsOf: textFiles.directory.appendingPathComponent(String(index)))
+    precondition(host.lastValue.contains("books." + suffix) && data == Data(suffix.utf8))
+  }
+  try! FileManager.default.removeItem(at: textFiles.directory)
+  host.selection = nil
+  host.actions.removeAll()
+
+  let twice = RepeatingProvider(item: Data() as NSData, typeIdentifier: "public.data")
+  twice.source = url
+  let repeated = external([UIDragItem(itemProvider: twice), drop.items[1]])
+  let once = FileDrop.transfer(repeated)!
+  host.dropInteraction(destination, performDrop: repeated)
+  wait(once)
+  precondition(
+    host.selection == once.directory && host.actions == [.localdrop], "duplicate callback")
+  try! FileManager.default.removeItem(at: once.directory)
+  host.selection = nil
+  host.actions.removeAll()
+
+  let remote = URL(string: "file://example.org" + url.path)!
+  let foreign = external([
+    UIDragItem(
+      itemProvider: NSItemProvider(item: remote as NSURL, typeIdentifier: "public.file-url"))
+  ])
+  let denied = FileDrop.transfer(foreign)!
+  host.dropInteraction(destination, performDrop: foreign)
+  wait(denied, cleaned: true)
+  precondition(host.actions.isEmpty && host.selection == nil, "remote file")
+
+  let provider = NSItemProvider(item: url as NSURL, typeIdentifier: "public.file-url")
+  provider.registerDataRepresentation(forTypeIdentifier: "public.data", visibility: .all) { done in
+    done(Data("preview".utf8), nil)
+    return nil
+  }
+  let file = external([UIDragItem(itemProvider: provider)])
+  precondition(host.dropInteraction(destination, canHandle: file), "file URL")
+  let byURL = FileDrop.transfer(file)!
+  host.dropInteraction(destination, performDrop: file)
+  wait(byURL)
+  let bytes = try! Data(contentsOf: byURL.directory.appendingPathComponent("0"))
+  precondition(bytes == Data("second".utf8))
+  try! FileManager.default.removeItem(at: byURL.directory)
+  host.selection = nil
+  host.actions.removeAll()
+  let stale = external(drop.items)
+  let transfer = FileDrop.transfer(stale)!
+  host.dropInteraction(destination, performDrop: stale)
+  scene.published.generation += 1
+  wait(transfer)
+  scene.published.generation -= 1
+  precondition(host.actions.isEmpty && host.selection == nil)
+  precondition(!FileManager.default.fileExists(atPath: transfer.directory.path))
+
+  let unreadable = NSItemProvider()
+  unreadable.registerFileRepresentation(
+    forTypeIdentifier: "org.idpf.epub-container", fileOptions: [], visibility: .all
+  ) { done in
+    done(nil, false, CocoaError(.fileReadUnknown))
+    return nil
+  }
+  let failed = external([UIDragItem(itemProvider: unreadable), drop.items[1]])
+  let partial = FileDrop.transfer(failed)!
+  host.dropInteraction(destination, performDrop: failed)
+  wait(partial)
+  precondition(host.actions.isEmpty && host.selection == nil)
+  precondition(!FileManager.default.fileExists(atPath: partial.directory.path))
+}
+
+func namedLinkFiles(_ paths: [String], _ names: [String], _ resources: URL?) -> [LinkPhoto]? {
+  guard let resources else { return nil }
+  let storage = ExactAppFiles(home: resources.path, mac: nil)
+  return LinkPhoto.collection(paths, names, resources, storage)
 }
 
 @main
@@ -165,9 +500,23 @@ enum Probe {
       drop.point = card.convert(CGPoint(x: 35, y: 18), to: window)
     }
     func preview(_ expected: CGPoint) {
+      let scene = host.snapshot!
+      scene.dropTargetReads = 0
       precondition(host.dropInteraction(destination, sessionDidUpdate: drop).operation == .copy)
+      precondition(scene.dropTargetReads == 1, "one receiver took \(scene.dropTargetReads) reads")
       check(expected, .localover)
     }
+
+    let scene = host.snapshot!
+    let originalPolicy = scene.dropBytes
+    scene.dropBytes = Data("x-exact/*".utf8) as NSData
+    let bare = ExactSceneDropTarget(node: 9, type_end: UInt32(scene.dropBytes.length))
+    let cardItem = LocalLinkTransfer(type: "x-exact/card", data: "42", origin: (2, 3))
+    precondition(cardItem.accepted(by: bare, in: scene), "bare local receiver")
+    let other = LocalLinkTransfer(type: "x-exact/card", data: "42", origin: (1, 3))
+    precondition(!other.accepted(by: bare, in: scene), "other session")
+    precondition(FileDropFilter(bare, in: scene) == nil, "bare file receiver")
+    scene.dropBytes = originalPolicy
 
     // A split column and the other columns share one viewport.
     host.addSubview(content)
@@ -213,7 +562,6 @@ enum Probe {
     check(CGPoint(x: 43, y: 79), .localdroppreviewed)
 
     // A scroll can publish a new exclusion list before the sheet receives the drop.
-    let scene = host.snapshot!
     let original = scene.dropBytes
     defer { scene.dropBytes = original }
     host.actions.removeAll()
@@ -252,6 +600,7 @@ enum Probe {
     control.tag = 9
     let destination = UIDropInteraction(delegate: host)
     host.addInteraction(destination)
+    checkFileDrop(host, destination)
     let drop = HeldDrop()
     func offer() {
       drop.items[0].localObject = LocalLinkTransfer(type: "x-exact/test", data: "42")
@@ -340,6 +689,142 @@ enum Probe {
     bindLift()
     precondition(lift.isEnabled && lift.view === control)
     func item() -> UIDragItem? { host.linkDragItems(lift, at: point).first }
+    let saved = scene.bytes
+    scene.bytes = Data("x-exact/test42".utf8) as NSData
+    scene.offer = ExactSceneDragOffer(
+      moves: 1, drag_end: 2, plain_end: 0, html_end: 0,
+      type_end: 12, data_end: 14, assets_end: 14)
+    host.addInteraction(destination)
+    func beginDrag() -> HeldDrop {
+      let drag = HeldDrop()
+      drag.items = host.dragInteraction(lift, itemsForBeginning: drag)
+      drag.allowsMoveOperation = host.dragInteraction(lift, sessionAllowsMoveOperation: drag)
+      return drag
+    }
+    for allowed in [true, false] {
+      let drag = beginDrag()
+      precondition(drag.items.count == 1, "private lift")
+      precondition(drag.items[0].itemProvider.registeredTypeIdentifiers.isEmpty)
+      precondition(host.dragInteraction(lift, sessionIsRestrictedToDraggingApplication: drag))
+      precondition(drag.allowsMoveOperation)
+      let other = SessionView()
+      other.snapshot = scene
+      precondition(!other.dropInteraction(destination, canHandle: drag))
+      other.dropInteraction(destination, performDrop: drag)
+      scene.header.generation += 1
+      precondition(!host.dropInteraction(destination, canHandle: drag))
+      scene.header.generation -= 1
+      scene.dropBytes = Data("x-exact/test42\n".utf8) as NSData
+      precondition(
+        host.dropInteraction(destination, sessionDidUpdate: drag).operation == .forbidden)
+      scene.dropBytes = Data("x-exact/test".utf8) as NSData
+      host.dragInteraction(lift, sessionDidMove: drag)
+      drag.allowsMoveOperation = allowed
+      let proposal = host.dropInteraction(destination, sessionDidUpdate: drag)
+      precondition(proposal.operation == (allowed ? .move : .forbidden))
+      host.dropInteraction(destination, performDrop: drag)
+      host.dropInteraction(destination, performDrop: drag)
+      let result = allowed ? String(host.lastRequest) : "none"
+      if allowed {
+        precondition(host.lastRequest != 0 && host.lastValue.hasPrefix("move\nx-exact/test\n"))
+      }
+      host.dragInteraction(lift, session: drag, didEndWith: .move)
+      host.dragInteraction(lift, session: drag, didEndWith: .move)
+      precondition(host.actions == (allowed ? [.localdrop, .dragend] : [.dragend]))
+      precondition(host.lastValue == result + "\nx-exact/test")
+      host.actions.removeAll()
+    }
+    scene.observeDrops = true
+    if #available(iOS 18, *) {
+      let tabs = TabBarHost(host)
+      let controller = tabs.tabController!
+      defer { controller.view.removeFromSuperview() }
+      let tab = UITab(title: "Deck", image: nil, identifier: "deck") { _ in UIViewController() }
+      controller.tabs = [tab]
+      let drag = beginDrag()
+      func operation() -> UIDropOperation {
+        tabs.tabBarController(controller, tab: tab, operationForAcceptingItemsFrom: drag)
+      }
+      precondition(operation() == .move, "a tab must propose the private move")
+      drag.allowsMoveOperation = false
+      precondition(operation() == .cancel)
+      precondition(host.actions == [.localover, .localleave])
+      host.actions.removeAll()
+    }
+    enum Refusal { case update, exit, end, release }
+    for event in [Refusal.update, .exit, .end, .release] {
+      let drag = beginDrag()
+      let transfer = drag.items[0].localObject as! LocalLinkTransfer
+      precondition(host.dropInteraction(destination, sessionDidUpdate: drag).operation == .move)
+      drag.allowsMoveOperation = false
+      switch event {
+      case .update:
+        precondition(
+          host.dropInteraction(destination, sessionDidUpdate: drag).operation == .forbidden)
+      case .exit:
+        host.dropInteraction(destination, sessionDidExit: drag)
+      case .end:
+        host.dropInteraction(destination, sessionDidEnd: drag)
+      case .release:
+        host.dropInteraction(destination, performDrop: drag)
+        precondition(transfer.ended, "a refused release must be final")
+      }
+      precondition(transfer.preview == nil, "a refused move left a preview")
+      host.dragInteraction(lift, session: drag, didEndWith: .cancel)
+      precondition(
+        host.actions == [.localover, .localleave], "a refused move must close its preview")
+      host.actions.removeAll()
+    }
+    let staleSession = beginDrag()
+    let staleItem = staleSession.items[0].localObject as! LocalLinkTransfer
+    precondition(
+      host.dropInteraction(destination, sessionDidUpdate: staleSession).operation == .move)
+    scene.header.generation += 1
+    host.dropInteraction(destination, sessionDidExit: staleSession)
+    precondition(staleItem.preview == nil && host.actions == [.localover])
+    scene.header.generation -= 1
+    host.actions.removeAll()
+    scene.observeDrops = false
+    let staleDeck = beginDrag()
+    precondition(host.dropInteraction(destination, sessionDidUpdate: staleDeck).operation == .move)
+    host.pendingScroll = { scene.published.generation += 1 }
+    host.dropInteraction(destination, performDrop: staleDeck)
+    precondition(host.actions.isEmpty, "a replacement deck inherited the move")
+    scene.published.generation -= 1
+    scene.offer?.moves = 0
+    let cancelled = beginDrag()
+    host.dragInteraction(lift, sessionDidMove: cancelled)
+    precondition(!cancelled.allowsMoveOperation)
+    precondition(host.dropInteraction(destination, sessionDidUpdate: cancelled).operation == .copy)
+    host.dragInteraction(lift, session: cancelled, didEndWith: .cancel)
+    precondition(host.lastValue == "none\nx-exact/test")
+    host.actions.removeAll()
+    host.removeInteraction(destination)
+    scene.offer = ExactSceneDragOffer(drag_end: 2)
+    scene.bytes = saved
+    let exported = beginDrag()
+    host.dragInteraction(lift, sessionDidMove: exported)
+    host.dragInteraction(lift, session: exported, didEndWith: .copy)
+    precondition(host.actions == [.dragend] && host.lastValue == "copy\ntype")
+    host.actions.removeAll()
+    scene.bytes = Data("Hi!x-exact/test42".utf8) as NSData
+    scene.offer?.html_end = 3
+    let copy = beginDrag()
+    host.dragInteraction(lift, sessionDidMove: copy)
+    let publicItem = copy.items[0].localObject as! LocalLinkTransfer
+    let other = SessionView()
+    let receiver = Snapshot()
+    receiver.header.session += 1
+    other.snapshot = receiver
+    var path = DropPath()
+    path.include(9, receiver, publicItem, client: .zero, offset: { .zero })
+    precondition(publicItem.commit(path, on: other, scene: receiver))
+    precondition(other.actions == [.localdrop] && other.lastRequest == 0)
+    host.dragInteraction(lift, session: copy, didEndWith: .copy)
+    precondition(host.lastValue == "copy\nx-exact/test", "another session cannot return a receipt")
+    scene.bytes = saved
+    scene.offer = ExactSceneDragOffer()
+    host.actions.removeAll()
     let held = item()!
     let original = control.frame
     scene.offer?.lift_shape = 1
@@ -416,15 +901,19 @@ enum Probe {
     oldSession.finish()
     precondition(host.actions == [.dragstart])
     host.actions.removeAll()
-    let cancelled = actionPair()!
-    cancelled.finish()
+    // Items that nobody drags change nothing, also when a move arrives after the end.
+    let session = HeldDrop()
+    session.localContext = actionPair()!
+    host.dragInteraction(lift, session: session, didEndWith: .copy)
+    host.dragInteraction(lift, sessionDidMove: session)
+    host.dragInteraction(lift, session: session, didEndWith: .cancel)
     precondition(host.actions.isEmpty)
-    let actions = actionPair()!
-    actions.begin()
-    actions.begin()
+    session.localContext = actionPair()!
+    host.dragInteraction(lift, sessionDidMove: session)
+    host.dragInteraction(lift, sessionDidMove: session)
     scene.header.revision += 1
-    actions.finish()
-    actions.finish()
+    host.dragInteraction(lift, session: session, didEndWith: .cancel)
+    host.dragInteraction(lift, session: session, didEndWith: .cancel)
     precondition(host.actions == [.dragstart, .dragend])
     let stale = actionPair()!
     stale.begin()
@@ -492,10 +981,12 @@ enum Probe {
     sourceScene.offer?.has_pictures = 1
     let cardOffer = LinkOffer(sourceScene, 9, resources: folder)!
     precondition(cardOffer.localTransfer?.data == "42" && !cardOffer.files)
-    @MainActor func album(_ paths: String, _ names: String) -> LinkOffer? {
-      sourceScene.bytes = Data((paths + names).utf8) as NSData
+    @MainActor func album(_ paths: String, _ names: String, _ plain: String = "") -> LinkOffer? {
+      let end = UInt32(plain.utf8.count)
+      sourceScene.bytes = Data((plain + paths + names).utf8) as NSData
       sourceScene.offer = ExactSceneDragOffer(
-        plain_end: 0, html_end: 0, type_end: 0, data_end: 0, assets_end: UInt32(paths.utf8.count))
+        plain_end: end, html_end: end, type_end: end, data_end: end,
+        assets_end: end + UInt32(paths.utf8.count))
       return LinkOffer(sourceScene, 9, resources: folder)
     }
     let pair = picture + "assets%2Fa%20b.png\n"
@@ -507,6 +998,79 @@ enum Probe {
     precondition(album("assets%2F..%2Fother.jpg\n", "X\n") == nil)
     precondition(album("assets%2Fescape.jpg\n", "X\n") == nil)
     precondition(album("", "") == nil)
+    do {
+      let temp = folder.appendingPathComponent("tmp")
+      try! FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+      let downloaded = temp.appendingPathComponent("a81f.pdf")
+      try! firstBytes.write(to: downloaded)
+      let data = folder.appendingPathComponent("Library/Application Support/data")
+      let mail = data.appendingPathComponent("mail")
+      let sibling = data.appendingPathComponent("mailbox")
+      for dir in [mail, sibling] {
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try! firstBytes.write(to: dir.appendingPathComponent("a.pdf"))
+      }
+      let path = "app:/data/mail/a.pdf\n"
+      let name = "Report.pdf\n"
+      precondition(album(path, name) == nil)
+      try! JSONEncoder().encode(["app:/data/mail"]).write(
+        to: folder.appendingPathComponent("ExactDragReads.json"))
+      precondition(album(path, name)?.files == true)
+      try! FileManager.default.createSymbolicLink(
+        at: mail.appendingPathComponent("alias"), withDestinationURL: sibling)
+      for other in ["mailbox", "mail/../mailbox", "mail/alias"] {
+        precondition(album("app:/data/\(other)/a.pdf\n", name) == nil)
+      }
+      let address = "https://example.org/report"
+      let fileItems = album("app:/tmp/a81f.pdf\n" + path, name + "Other.pdf\n", address)!
+        .dragItems()
+      precondition(fileItems.count == 2)
+      let second = fileItems[1].itemProvider.registeredTypeIdentifiers
+      precondition(!second.contains(UTType.url.identifier))
+      precondition(!second.contains(UTType.plainText.identifier))
+      precondition(!fileItems[1].itemProvider.canLoadObject(ofClass: NSString.self))
+      let pictureProvider = album(pair, titles, "Peak")!.dragItems()[0].itemProvider
+      precondition(!pictureProvider.registeredTypeIdentifiers.contains(UTType.url.identifier))
+      let caption = album(path, name, "Report")!.dragItems()[0].itemProvider
+      precondition(!caption.registeredTypeIdentifiers.contains(UTType.url.identifier))
+      var pending = 3
+      for (item, expected) in [
+        (fileItems[0].itemProvider, address), (pictureProvider, "Peak"), (caption, "Report"),
+      ] {
+        item.loadObject(ofClass: NSString.self) { object, _ in
+          precondition(object as? String == expected, "Missing plain text: \(expected)")
+          DispatchQueue.main.async { pending -= 1 }
+        }
+      }
+      try! FileManager.default.removeItem(at: downloaded)
+      let local = HeldDrop()
+      local.items = fileItems
+      let drop = FileDrop.transfer(local)!
+      let provider = fileItems[0].itemProvider
+      precondition(provider.suggestedName == "Report.pdf")
+      var link: String?
+      provider.loadObject(ofClass: NSURL.self) { object, _ in
+        let value = (object as? URL)?.absoluteString
+        DispatchQueue.main.async { link = value }
+      }
+      sourceScene.dropBytes = Data("x-exact/file".utf8) as NSData
+      let filter = FileDropFilter(ExactSceneDropTarget(node: 9), in: sourceScene)!
+      var received: PickedFiles?
+      drop.load(local.items, filter: filter) { files in
+        received = files
+        return true
+      }
+      let deadline = Date(timeIntervalSinceNow: 5)
+      while (received == nil || link == nil || pending != 0) && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(pending == 0)
+      precondition(link == address, "Missing link")
+      precondition(received?.paths.count == 2, "Missing files")
+      let bytes = try! Data(contentsOf: drop.directory.appendingPathComponent("0"))
+      precondition(bytes == firstBytes)
+      try! FileManager.default.removeItem(at: drop.directory)
+    }
     let fileOffer = album(pair, titles)!
     precondition(fileOffer.files && fileOffer.photos.map(\.name) == ["山.jpg", "A%.png"])
     @MainActor func missing(_ title: String, _ body: String) -> LinkOffer? {

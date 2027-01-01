@@ -23,7 +23,20 @@ component App:
       button "Swap" press=swap
       image (on ? "assets/a.png" : "assets/b.png")
 "#;
-    for text in [source, choices] {
+    let guarded = r#"type Photo = { id: number, asset: string }
+component App:
+  state on = false
+  derive rows = [Photo(id=1, asset="assets/a.png"), Photo(id=2, asset="assets/b.png")]
+  action swap:
+    on = !on
+  view:
+    column:
+      button "Swap" press=swap
+      for row in rows key=row.id:
+        if on:
+          image row.asset
+"#;
+    for text in [source, guarded, choices] {
         let plan = contract::compile(text).unwrap();
         std::fs::copy(&sample, assets.join("a.png")).unwrap();
         assert!(describe(root.path(), &plan, false).is_err());
@@ -47,6 +60,78 @@ component App:
     std::fs::copy(&sample, assets.join("b.png")).unwrap();
     let dynamic = source.replace("derive rows =", "state rows: Photo[] =");
     assert!(describe(root.path(), &contract::compile(&dynamic).unwrap(), false).is_err());
+}
+
+#[test]
+fn seeded_a_camera_file_keeps_the_case_of_its_name() {
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode(&[90; 16 * 8 * 3], 16, 8, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    jpeg.extend(b"a camera's own records");
+    let png = std::fs::read(app("apple-images").0.join("assets/sample.png")).unwrap();
+    let svg = br##"<svg viewBox="0 0 8 8"><path d="M0 0H8V8Z" fill="#f00"/></svg>"##;
+    let heic = include_bytes!("../photos/quarters.heic");
+    let files: [(&str, &[u8]); 4] = [
+        ("DSC_0001.JPG", &jpeg),
+        ("IMG_0002.PNG", &png),
+        ("IMG_0003.HEIC", heic),
+        ("Logo.SVG", svg),
+    ];
+    let mut source = "component App:\n  view:\n    column:\n".to_owned();
+    for (name, bytes) in files {
+        std::fs::write(assets.join(name), bytes).unwrap();
+        source += &format!("      image \"assets/{name}\" alt=\"\"\n");
+    }
+    let plan = contract::compile(&source).unwrap();
+    let info = describe(root.path(), &plan, false).unwrap();
+    assert!(info.images.photos());
+    let (loaded, _) = decode(&encode(&info, &plan).unwrap()).unwrap();
+    let images = loaded.images.files;
+    assert!(images
+        .keys()
+        .eq(files.map(|(name, _)| format!("assets/{name}")).iter()));
+    let photo = exact_linux_api::png(&images["assets/DSC_0001.JPG"]).unwrap();
+    assert_eq!((photo.width, photo.height), (16, 8));
+    assert_eq!(images["assets/IMG_0003.HEIC"], heic);
+    assert!(exact_linux_api::illustration(&images["assets/Logo.SVG"]).is_ok());
+}
+
+#[test]
+fn seeded_label_images_are_known_in_a_shared_row() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let sample = app("apple-images").0.join("assets/sample.png");
+    std::fs::copy(&sample, root.path().join("assets/a.png")).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contract/reference/docs/patterns/dashboard/label_images.contract");
+    // Four calls are enough for the compiler to keep one row and give it each call's content.
+    for (calls, shared) in [(1, false), (4, true)] {
+        let calls = "      IconLabels(items=stats)\n".repeat(calls);
+        let source = format!(
+            r#"use IconLabel, IconLabels from "./parts.contract"
+
+component App:
+  derive stats = [IconLabel(symbol="symbol:book", title="Learned"), IconLabel(symbol="assets/a.png", title="Due")]
+  view:
+    column:
+{calls}"#
+        );
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(&path, source);
+        let plan = match session.check_target(&path, Some("linux"), &mut Default::default()) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+            Ok(_) => panic!("no collection"),
+            Err(errors) => panic!("{errors:?}"),
+        };
+        assert_eq!(!plan.component_use_frames.is_empty(), shared);
+        let info = describe(root.path(), &plan, false).unwrap();
+        assert!(info.images.files.contains_key("assets/a.png"));
+        assert!(!info.images.remote());
+    }
 }
 
 #[test]
@@ -429,5 +514,142 @@ fn seeded_png_expansion_keeps_row_and_pass_order() {
         let expected: Vec<_> = (1..=6).flat_map(|v| [v, v, v, 255]).collect();
         assert_eq!(image.rgba, expected);
         assert!(exact_linux_api::png(&file[..file.len() - 12]).is_err());
+    }
+}
+
+#[test]
+fn seeded_packaged_photo_keeps_its_file_and_its_limits() {
+    let photos = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/photos");
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let packs = |from: &str, to: &str| {
+        std::fs::copy(photos.join(from), assets.join(to)).unwrap();
+        let view = format!("component App:\n  view:\n    image \"assets/{to}\"\n");
+        let plan = contract::compile(&view).unwrap();
+        let app = describe(root.path(), &plan, false)?;
+        let (loaded, _) = decode(&encode(&app, &plan)?)?;
+        assert!(loaded.images.photos());
+        // The build has no decoder to rely on, so the file travels as it is.
+        let kept = &loaded.images.files[&format!("assets/{to}")];
+        assert!(*kept == std::fs::read(photos.join(from)).unwrap());
+        Ok::<_, String>(())
+    };
+    packs("quarters.heic", "a.heic").unwrap();
+    packs("quarters.heic", "a.heif").unwrap();
+    packs("quarters.avif", "a.avif").unwrap();
+    let large = packs("large.heic", "large.heic").unwrap_err();
+    assert!(
+        large.contains("assets/large.heic") && large.contains("6000 by 4000"),
+        "{large}"
+    );
+    let photo = std::fs::read(photos.join("quarters.heic")).unwrap();
+    let at = photo.windows(4).position(|w| w == b"ispe").unwrap();
+    let mut unsized_photo = photo.clone();
+    unsized_photo[at] = b'x';
+    let png = app("apple-images").0.join("assets/sample.png");
+    for bytes in [unsized_photo, std::fs::read(png).unwrap()] {
+        std::fs::write(assets.join("b.heic"), bytes).unwrap();
+        let plan = contract::compile("component App:\n  view:\n    image \"assets/b.heic\"\n");
+        assert!(describe(root.path(), &plan.unwrap(), false).is_err());
+    }
+}
+
+#[test]
+fn seeded_photo_is_known_by_its_brands_and_sized_by_its_meta_box() {
+    use exact_linux_api::{heif, heif_size};
+    let photo: &[u8] = include_bytes!("../photos/quarters.heic");
+    let size = Ok((128, 64));
+    assert_eq!(heif_size(photo), size);
+    let ispe = |version, side: u32| {
+        let side = side.to_be_bytes();
+        let head = [b"\0\0\0\x14ispe".as_slice(), &[version, 0, 0, 0]].concat();
+        [&head[..], &side, &side].concat()
+    };
+    let wrapped = |kind: &[u8], data: &[u8], wide: bool| {
+        let length = data.len() + if wide { 16 } else { 8 };
+        let mut file = if wide { 1 } else { length as u32 }.to_be_bytes().to_vec();
+        file.extend(kind);
+        if wide {
+            file.extend((length as u64).to_be_bytes());
+        }
+        file.extend(data);
+        file
+    };
+    let brand = u32::from_be_bytes(photo[..4].try_into().unwrap()) as usize;
+    let (head, rest) = photo.split_at(brand);
+    // Compressed data can spell a size box, before or after the real one.
+    for wide in [false, true] {
+        let data = wrapped(b"mdat", &ispe(0, 9000), wide);
+        assert_eq!(heif_size(&[head, &data, rest].concat()), size);
+        assert_eq!(heif_size(&[photo, &data].concat()), size);
+    }
+    let meta = |data: &[u8]| heif_size(&[head, &wrapped(b"meta", data, false)].concat());
+    assert_eq!(meta(&ispe(0, 64)), Ok((64, 64)));
+    assert!(meta(&ispe(0, 9000)).is_err());
+    assert!(
+        meta(&ispe(1, 64)).is_err(),
+        "an unknown version has no size"
+    );
+    for end in 0..photo.len() {
+        let _ = heif_size(&photo[..end]);
+    }
+    for length in [0u32, 1, 2, 7, u32::MAX] {
+        let _ = heif_size(&[head, &length.to_be_bytes(), b"free", &[0; 8]].concat());
+        let _ = heif_size(&[head, &length.to_be_bytes(), b"free", &[255; 8]].concat());
+    }
+
+    let brands = |major: &[u8], other: &[u8]| {
+        heif(&wrapped(
+            b"ftyp",
+            &[major, &[0; 4], b"mif1", other].concat(),
+            false,
+        ))
+    };
+    for codec in [b"heic", b"avif"] {
+        assert!(brands(b"miaf", codec) && brands(b"mif1", codec));
+        assert!(!brands(b"avis", codec) && !brands(b"mp42", codec));
+    }
+    assert!(!brands(b"miaf", b"jpeg"));
+}
+
+#[path = "../photos/large.rs"]
+mod large;
+
+#[test]
+fn seeded_a_large_photo_is_packed_reduced_with_the_size_of_its_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(tmp.path().join("assets")).unwrap();
+    let file = tmp.path().join("assets/a.jpg");
+    std::fs::write(&file, large::turned(&large::jpeg(4000, 3000), 6)).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    image \"assets/a.jpg\" alt=\"A\"\n")
+        .unwrap();
+    let info = describe(tmp.path(), &plan, false).unwrap();
+    let (loaded, _) = decode(&encode(&info, &plan).unwrap()).unwrap();
+    let images = &loaded.images;
+    let packed = exact_linux_api::png(&images.files["assets/a.jpg"]).unwrap();
+    assert_eq!((packed.width, packed.height), (1500, 2000));
+    assert_eq!(images.natural["assets/a.jpg"], (3000, 4000));
+    std::fs::write(&file, large::framed(&large::jpeg(64, 64), 0xc2, 4000, 3000)).unwrap();
+    let error = describe(tmp.path(), &plan, false).unwrap_err();
+    assert!(
+        error.contains("assets/a.jpg") && error.contains("4 megapixels"),
+        "{error}"
+    );
+}
+
+#[test]
+fn inline_symbols_have_art_even_when_a_theme_supplies_standalone_icons() {
+    let star = r#"image "symbol:star-fill" width=12 height=10 aria-label="Starred""#;
+    let component = format!("component Star:\n  view:\n    {star}\n");
+    let arm = format!("if on:\n        text:\n          {star}");
+    for (after, inside) in [("", star), (&component, "Star()"), ("", &arm)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  view:\n    text user-select=\"text\":\n      {inside}\n      text \" ready\"\n{after}"
+        ))
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let app = describe(root.path(), &plan, false).unwrap();
+        assert!(!app.images.files["symbol:star-fill"].is_empty(), "{inside}");
     }
 }

@@ -1,5 +1,5 @@
 //! The live text stays in a shared Document. Only the app receives its edits.
-use exact_windows_editor::{Document, Edit, Field, Refused};
+use exact_windows_editor::{AfterReplacement, Document, Edit, Field, Refused};
 use std::ops::Range;
 
 #[cfg(windows)]
@@ -27,6 +27,32 @@ impl Password {
 
     pub fn set_limit(&mut self, units: usize) {
         self.document.set_limit(units);
+    }
+
+    pub fn select_command(&mut self, offsets: [u32; 2]) -> Result<Range<usize>, Refused> {
+        // A bullet represents a whole grapheme. Expand a nonempty range
+        // to the bullets it touches and keep a caret at the leading edge.
+        let end = offsets[1] as usize;
+        let start = (offsets[0] as usize).min(end);
+        let mut range = 0..0;
+        for edge in self
+            .document
+            .grapheme_starts()
+            .chain([self.document.units()])
+        {
+            if edge <= start {
+                range.start = edge;
+            }
+            range.end = edge;
+            if edge >= end {
+                break;
+            }
+        }
+        if start == end {
+            range.end = range.start;
+        }
+        self.document.select(range)?;
+        Ok(self.mask().selection)
     }
 
     pub fn select(&mut self, at: Range<usize>) -> Result<(), Refused> {
@@ -90,6 +116,19 @@ impl Password {
             }
         }
         self.replace(at, "")
+    }
+
+    /// Run `setRangeText`. A text that cannot take it stays as it is.
+    pub fn replace_range(
+        &mut self,
+        offsets: Option<[u32; 2]>,
+        text: &str,
+        after: AfterReplacement,
+    ) -> Result<Option<Edit>, Refused> {
+        let (range, next) = self.document.replacement(offsets, text, after)?;
+        let edit = self.document.replace(range, text)?;
+        self.select_command([next.start as u32, next.end as u32])?;
+        Ok(edit)
     }
 
     fn replace(&mut self, at: Range<usize>, text: &str) -> Result<Option<Edit>, Refused> {

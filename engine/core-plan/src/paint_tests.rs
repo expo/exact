@@ -2,6 +2,9 @@ use super::*;
 use crate::{paint::Reader, vocab::StyleId};
 use exact_core::{style_ir::literal::Literal, CoreSession};
 
+#[path = "blur_tests.rs"]
+mod blur;
+
 fn plan(source: &str) -> Plan {
     Plan::decode(&contract::compile(source).unwrap().encode()).unwrap()
 }
@@ -15,304 +18,9 @@ fn reader<'a>(plan: &'a Plan, paint: &'a paint::PaintRows, core: &'a CoreSession
     Reader {
         plan,
         windows: None,
+        geometry: None,
         paint: Some(paint),
         core,
-    }
-}
-
-#[test]
-fn foreground_blur_checks_both_choices_with_the_selected_guard_reader() {
-    let source = r#"component App:
-  state query = " "
-  view:
-    text "Lake" filter=(query.trim().isEmpty() ? "none" : "blur(2px)")
-"#;
-    let guarded = plan(source);
-    let plain = plan(&source.replace("query.trim().isEmpty()", r#"query == " ""#));
-    assert_eq!(guard_calls(&plain), 0);
-    assert_eq!(guard_calls(&guarded), GUARD_CALLS);
-    let preview = plan(&source.replace("query.trim().isEmpty()", r#"query.includes("x")"#));
-    assert_eq!(guard_calls(&preview), 0);
-    let decorated = plan(&source.replace(" filter=", r##" background-color="#ff0000" filter="##));
-    let gap: Counts = [("style-binding.computed".into(), 1)].into();
-    let invalid =
-        ["blur(65px)", "brightness(2)"].map(|bad| plan(&source.replace("blur(2px)", bad)));
-    let regional = plan(
-        &source
-            .replace("    text", "    column:\n      if true:\n        text")
-            .replace("blur(2px)", "blur(65px)"),
-    );
-    for controls in [0, CONTROLS] {
-        let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-        links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-        links.property_mask |= controls;
-        assert!(links.admit(&guarded).unwrap().missing.is_empty());
-        assert!(links.admit(&preview).unwrap().missing.is_empty());
-        let projection = links.admit(&decorated).unwrap().missing;
-        assert_eq!(projection.get("value.style.filter"), Some(&1));
-        for p in [&guarded, &plain] {
-            let missing = links
-                .admit_linked::<true, { !MOUNTED_STYLE }>(p)
-                .unwrap()
-                .missing;
-            assert_eq!(missing, gap);
-        }
-        let without = |p| {
-            links
-                .admit_linked::<true, { !GUARD_CALLS }>(p)
-                .unwrap()
-                .missing
-        };
-        for p in &invalid {
-            assert_eq!(links.admit(p).unwrap().missing, gap);
-            assert_eq!(without(p), gap);
-        }
-        assert_eq!(links.admit(&regional).unwrap().missing, gap);
-        assert_eq!(without(&regional), gap);
-        let other = links.admit_appkit(&regional).unwrap().missing;
-        assert_eq!(other.get("regions.style-binding.computed"), Some(&1));
-        assert_eq!(without(&guarded), gap);
-        assert!(without(&plain).is_empty());
-        links.property_mask &= !GUARD_CALLS;
-        assert_eq!(links.admit(&guarded).unwrap().missing, gap);
-        assert!(links.admit(&plain).unwrap().missing.is_empty());
-    }
-}
-
-#[test]
-fn generated_product_rechecks_an_arm_owned_view_let() {
-    let plan = plan(
-        r#"component App:
-  state show = true
-  state query = " "
-  view:
-    column:
-      if show:
-        let cleaned = query.trim()
-        text "Lake" filter=(cleaned.isEmpty() ? "none" : "blur(2px)")
-"#,
-    );
-    let generated = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-    assert!(generated.contains("style_in_scope::<false, false>"));
-    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-    links.styles = Some(
-        &const {
-            StyleUnit {
-                display_scope: Some(style_in_scope::<false, false>),
-                ..*DYNAMIC.styles.unwrap()
-            }
-        },
-    );
-    assert!(links.admit(&plan).unwrap().missing.is_empty());
-}
-
-#[test]
-fn open_opacity_does_not_let_a_product_read_an_open_filter() {
-    let source = r#"component App:
-  state query = "Lake"
-  state x = 1
-  view:
-    column:
-      text "Lake" filter=(query.trim().isEmpty() ? "none" : "blur(2px)")
-      text (query.trim()) opacity=(x / 2)
-"#;
-    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-    let open = plan(&source.replace(
-        r#"query.trim().isEmpty() ? "none" : "blur(2px)""#,
-        "query.trim()",
-    ));
-    assert!(links.admit(&open).unwrap().missing.is_empty());
-    links.product = Some(&Product {
-        flex: true,
-        grid: false,
-        buttons: false,
-        bound_edges: &[],
-    });
-    let valid = links.admit(&plan(source)).unwrap().missing;
-    assert!(valid.is_empty(), "{valid:?}");
-    let missing = links.admit(&open).unwrap().missing;
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&1),
-        "{missing:?}"
-    );
-}
-
-#[test]
-fn foreground_blur_checks_inputs_where_the_condition_runs() {
-    let choice = r#"(query.trim().isEmpty() ? "none" : "blur(4px)")"#;
-    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-    let check = |p: &Plan, valid| {
-        let decoded = Plan::decode(&p.encode()).unwrap();
-        let gaps = links.admit(&decoded).unwrap().missing;
-        if valid {
-            assert!(gaps.is_empty(), "{gaps:?}");
-            boot_selected(
-                &decoded,
-                1,
-                Constraints::new(320 * 64, 640 * 64),
-                "/",
-                0.,
-                links,
-            )
-            .unwrap();
-        } else {
-            assert_eq!(gaps, [("style-binding.computed".into(), 1)].into());
-        }
-    };
-    for (derive, value) in [
-        (String::new(), choice),
-        (format!("derive effect = {choice}"), "effect"),
-    ] {
-        let p = plan(&format!(
-            r#"component App:
-  state flag = true
-  state query = " "
-  {derive}
-  view:
-    column:
-      text "Lake" filter={value}
-      if flag:
-        text "Peak"
-"#
-        ));
-        check(&p, true);
-        let mut scoped = p.clone();
-        scoped.slots[1].owner = p.regions[0].arms.iter().next();
-        check(&scoped, false);
-        let mut wrong = p.clone();
-        let b = p
-            .bindings
-            .iter()
-            .find(|b| b.is_style(StyleId::Filter))
-            .unwrap();
-        let expr = code::value_expr(&p, &b).unwrap();
-        assert_eq!(p.code(expr)[..2], [Opcode::LoadSlot as u8, 1]);
-        wrong.code.to_mut()[expr.offset as usize + 1] = 0;
-        check(&wrong, false);
-        let mut late = p;
-        late.slots[1].late = true;
-        check(&late, derive.is_empty());
-    }
-}
-
-#[test]
-fn a_hidden_row_needs_its_list_in_scope_before_blur_can_read_an_item() {
-    let mut p = contract::compile_at_tier(
-        r#"component App:
-  state shown = false
-  state raw: string[] = ["Lake"]
-  derive labels = raw
-  view:
-    column:
-      Panel()
-      Panel()
-      if shown:
-        for name in labels key=name:
-          text name filter=(name.trim().isEmpty() ? "none" : "blur(2px)")
-component Panel:
-  state active = true
-  view:
-    text "Panel"
-"#,
-        contract::ComponentTier::Frames,
-    )
-    .unwrap();
-    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-    links.property_mask |= COMPONENTS;
-    assert!(links.admit(&p).unwrap().missing.is_empty());
-    assert_eq!(p.derives.len(), 1);
-    p.derives[0].owner = Some(p.component_defs[0].arm);
-    p.derives[0].unsettled = true;
-    let decoded = Plan::decode(&p.encode()).unwrap();
-    let missing = links.admit(&decoded).unwrap().missing;
-    assert_eq!(
-        missing.get("style-binding.computed"),
-        Some(&1),
-        "{missing:?}"
-    );
-}
-
-#[test]
-fn foreground_blur_keeps_an_outer_item_scope_through_a_nested_if() {
-    let p = contract::compile(
-        r#"component App:
-  state shown = true
-  state raw: string[] = ["Lake"]
-  view:
-    column:
-      for name in raw key=name:
-        let cleaned = name.trim()
-        if shown:
-          text name filter=(cleaned.isEmpty() ? "none" : "blur(2px)")
-"#,
-    )
-    .unwrap();
-    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-    let missing = links.admit(&p).unwrap().missing;
-    assert!(missing.is_empty(), "{missing:?}");
-}
-
-#[test]
-fn foreground_blur_checks_each_callers_text_argument() {
-    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
-    links.property_mask |= COMPONENTS;
-    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
-    let check = |p: &Plan| {
-        let decoded = Plan::decode(&p.encode()).unwrap();
-        links.admit(&decoded).unwrap().missing
-    };
-    let gap: Counts = [("style-binding.computed".into(), 1)].into();
-    let check_callers = |[first, second]: [&str; 2], local: &str, filter: &str| {
-        let p = contract::compile_at_tier(
-            &format!(
-                r#"component App:
-  state term = "Lake"
-  state active = false
-  view:
-    column:
-      Panel(seed={first})
-      if active:
-        Panel(seed={second})
-component Panel(seed: string):
-  {local}
-  view:
-    text "Lake" filter={filter}
-"#
-            ),
-            contract::ComponentTier::Frames,
-        )
-        .unwrap();
-        assert_eq!(p.component_uses.len(), 2);
-        assert_eq!(check(&p), Counts::new(), "{local}");
-        for caller in &p.component_uses {
-            let mut wrong = p.clone();
-            wrong.args[caller.args.start as usize].expr = p.slots[1].init;
-            assert_eq!(check(&wrong), gap, "{local}");
-        }
-        let mut scoped = p;
-        scoped.slots[0].owner = Some(scoped.component_defs[0].arm);
-        assert_eq!(check(&scoped), gap);
-    };
-    for calls in [[r#"" ""#, "term"], ["term", r#"" ""#]] {
-        let choice = r#"(seed.trim().isEmpty() ? "none" : "blur(2px)")"#;
-        check_callers(calls, "", choice);
-        check_callers(
-            calls,
-            "state query = seed",
-            &choice.replace("seed", "query"),
-        );
-        check_callers(
-            calls,
-            "derive clean = seed.trim()",
-            &choice.replace("seed.trim()", "clean"),
-        );
-        check_callers(calls, &format!("derive effect = {choice}"), "effect");
     }
 }
 
@@ -330,16 +38,18 @@ fn preview_keeps_column_rotations_in_paint() {
     };
     let p = plan(
         r#"component App:
+  state angle = -12.5
   view:
     column rotate=0 testId="flat":
       column rotate="30deg" testId="turned":
         text "Hello" testId="hello"
+      column rotate=angle testId="tilted"
 "#,
     );
     let bounds = Constraints::new(320 * 64, 640 * 64);
     let session = boot_selected(&p, 1, bounds, "/", 0., preview).unwrap();
     assert!(session.target("hello").is_some());
-    for (name, degrees) in [("flat", 0.), ("turned", 30.)] {
+    for (name, degrees) in [("flat", 0.), ("turned", 30.), ("tilted", -12.5)] {
         let id = session.target(name).unwrap();
         let declaration = session.node_site(id).unwrap().0;
         let row = session.reader().get(id).unwrap();
@@ -355,11 +65,11 @@ fn preview_keeps_column_rotations_in_paint() {
     let ordinary = DYNAMIC
         .admit_on(AdmissionHost::Portable, &p, |_, _| {})
         .unwrap();
-    assert_eq!(ordinary.missing["style.rotate"], 2);
+    assert_eq!(ordinary.missing["style.rotate"], 3);
 
     for attr in ["rotate=angle", r#"gesture="pan" rotate="x 30deg""#] {
         let p = plan(&format!(
-            "component App:\n  state angle = 0\n  view:\n    column {attr}\n"
+            "component App:\n  state angle = \"0deg\"\n  view:\n    column {attr}\n"
         ));
         let report = preview.admit(&p).unwrap();
         assert!(report.missing.contains_key("value.style.rotate"), "{attr}");
@@ -387,7 +97,7 @@ fn paint_rows_isolate_choices_and_empty_declarations() {
     let [a, b] = sites.map(|site| core.reader().get(site).unwrap());
     let read = reader(&p, &paint, &core);
     let first = read.paint(1, &a, [0.; 2]).unwrap();
-    assert_eq!((first.scale, first.opacity), (Some(1.5), Some(0.25)));
+    assert_eq!((first.scale, first.opacity), (Some([1.5; 2]), Some(0.25)));
     assert_eq!(read.paint(66, &a, [0.; 2]).unwrap().opacity, Some(0.5));
     assert_eq!(read.paint(1, &b, [0.; 2]).unwrap().opacity, None);
     for id in [0, 2, 65, 130, u32::MAX] {
@@ -538,26 +248,18 @@ fn paint_rows_reuse_the_operation_range_for_repeated_guards() {
 }
 
 #[test]
-fn translation_borrows_the_plan_when_checking_for_paint() {
-    for (style, needs_session) in [("", false), (" opacity=0.5", true)] {
-        let mut p = plan(&format!("component App\n  view\n    view{style}\n"));
-        p.strings.push("x".repeat(128 * 1024));
-        let (_, bytes) = state::work_tests::allocation_work(|| {
-            let result = translate(&p, Constraints::new(640, 640), DYNAMIC);
-            if needs_session {
-                assert!(result.unwrap_err().contains("host style rows"));
-            } else {
-                result.unwrap();
-            }
-        });
-        assert!(bytes < 128 * 1024, "translation allocated {bytes} bytes");
-    }
-}
-
-#[test]
 fn layout_only_rows_do_not_call_the_paint_parser() {
     let p = plan(
-        "component App:\n  state wide = true\n  view:\n    view:\n      if wide:\n        view width=(wide ? 24 : 12) height=16\n",
+        r#"component App:
+  state wide = true
+  state size = "30%"
+  action resize(value: string):
+    size = value
+  view:
+    view:
+      if wide:
+        view width=(wide ? 24 : 12) height=size
+"#,
     );
     let unit = DYNAMIC.styles.unwrap();
     let parsed = (unit.paint.unwrap().prepare)(
@@ -569,7 +271,7 @@ fn layout_only_rows_do_not_call_the_paint_parser() {
     assert!(parsed.is_none());
     const LINKS: Links = Links {
         styles: Some(&StyleUnit {
-            parse: |_, _, _| panic!("scalar widths need no linked parser"),
+            parse: |_, _, _| panic!("numeric widths and open heights need no linked parser"),
             ..*DYNAMIC.styles.unwrap()
         }),
         ..DYNAMIC
@@ -739,7 +441,7 @@ fn fixed_scale_read_does_not_shift_dynamic_opacity_choice_index() {
         if read_fixed_first {
             let empty = core.reader().get(site).unwrap();
             let first = reader(&p, &paint, &core).paint(1, &empty, [0.; 2]).unwrap();
-            assert_eq!(first.scale.map(f32::to_bits), Some(1.5f32.to_bits()));
+            assert_eq!(first.scale, Some([1.5; 2]));
             assert_eq!(first.background, [0x112233ff; 2]);
             let third = reader(&p, &paint, &core).paint(3, &empty, [0.; 2]).unwrap();
             assert_eq!(third.opacity, None);
@@ -778,9 +480,9 @@ fn fixed_scale_read_does_not_shift_dynamic_opacity_choice_index() {
         let r2 = read.paint(2, &a, [0.; 2]).unwrap();
         let r3 = read.paint(3, &b, [0.; 2]).unwrap();
         (
-            r1.scale.map(f32::to_bits),
+            r1.scale.map(|v| v.map(f32::to_bits)),
             r1.background,
-            r2.scale.map(f32::to_bits),
+            r2.scale.map(|v| v.map(f32::to_bits)),
             r2.opacity.map(f32::to_bits),
             r3.opacity.map(f32::to_bits),
         )
@@ -791,9 +493,9 @@ fn fixed_scale_read_does_not_shift_dynamic_opacity_choice_index() {
     assert_eq!(
         read_first,
         (
-            Some(1.5f32.to_bits()),
+            Some([1.5f32.to_bits(); 2]),
             [0x112233ff; 2],
-            Some(2.0f32.to_bits()),
+            Some([2.0f32.to_bits(); 2]),
             Some(0.375f32.to_bits()),
             Some(0.625f32.to_bits()),
         )
@@ -849,6 +551,28 @@ fn dynamic_colour_hits_borrow_the_lookup_text() {
 }
 
 #[test]
+fn focus_and_hover_paint_need_no_resting_stacking_order() {
+    let p = plan(
+        r#"component App:
+  view:
+    button appearance="none":
+      :hover:
+        opacity=0.8
+      :focus-visible:
+        scale=1.02
+      text "Open card"
+"#,
+    );
+    let links = Links {
+        property_mask: DYNAMIC.property_mask & !PAINT_ORDER,
+        ..DYNAMIC
+    };
+    assert!(!needs_paint_order(&admit(&p).unwrap().used));
+    let missing = links.admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
 fn computed_position_checks_each_choice_before_selecting_stacking() {
     let nested = |parent: &str, badge: &str| {
         plan(&format!(
@@ -892,6 +616,10 @@ fn computed_position_checks_each_choice_before_selecting_stacking() {
             "{parent} {badge}"
         );
     }
+    let ordered = plan("component App:\n  view:\n    column:\n      view order=1\n");
+    assert!(needs_paint_order(&admit(&ordered).unwrap().used));
+    let refused = unlinked.admit(&ordered).unwrap().missing;
+    assert!(refused.contains_key("layout.positioned-paint-order-unlinked"));
 }
 
 #[test]
@@ -901,16 +629,12 @@ fn computed_position_checks_geometry_even_when_absolute_is_inactive() {
   state raised = false
   view:
     view max-height=240:
-      view position=(raised ? "absolute" : "static") align-self="end"
+      view position=(raised ? "absolute" : "static")
 "#,
     );
     let missing = admit(&p).unwrap().missing;
-    for key in [
-        "layout.positioned-viewport-geometry",
-        "layout.positioned-block-alignment",
-    ] {
-        assert_eq!(missing.get(key), Some(&1), "{missing:?}");
-    }
+    let key = "layout.positioned-viewport-geometry";
+    assert_eq!(missing.get(key), Some(&1), "{missing:?}");
 }
 
 #[test]
@@ -997,7 +721,7 @@ fn optional_display_and_computed_position_select_independent_readers() {
 }
 
 #[test]
-fn unreadable_paint_names_the_binding_at_open_and_on_a_later_mount() {
+fn unreadable_paint_is_left_unset_and_a_shown_style_names_its_binding() {
     let source = r#"keyframes wiggle:
   from rotate="0deg"
   to rotate="10deg"
@@ -1005,6 +729,7 @@ fn unreadable_paint_names_the_binding_at_open_and_on_a_later_mount() {
 component App:
   state open = false
   state delay = 1200
+  state prefix = "0."
   action show:
     open = true
   view:
@@ -1052,7 +777,7 @@ component App:
             "background-image=`linear-gradient(${delay}deg, red, blue)`",
             "background-image",
         ),
-        ("z-index=`0.${delay}`", "z-index"),
+        ("z-index=`${prefix}${delay}`", "z-index"),
         ("border-width=`0.${delay}`", "border-width-top"),
     ] {
         let source = source.replace("PAINT", attr);
@@ -1069,20 +794,100 @@ component App:
                     "{missing:?}"
                 );
             }
-            let prefix = format!("Invalid `{name}` binding ");
+            let line = format!(": invalid {name} value; unset");
+            let left_unset = |session: &Session| {
+                let lines = session.journal();
+                assert!(
+                    lines.iter().any(|l| l.ends_with(&line)),
+                    "{name}: {lines:?}"
+                );
+            };
             let visible = plan(&source.replace("open = false", "open = true"));
-            let reason = open(&visible).err().expect("first publication must fail");
-            assert!(reason.starts_with(&prefix), "{name}: {reason}");
+            left_unset(&open(&visible).unwrap());
             let mut session = open(&hidden).unwrap();
-            let epoch = session.reader().epoch();
-            for _ in 0..2 {
-                let error = session.action(exact_plan::ActionsId(0), &[]).unwrap_err();
-                let ActionError::MalformedStyle { binding } = error else {
-                    panic!("{name}: {error:?}")
-                };
-                assert!(style_refusal(&hidden, binding).starts_with(&prefix));
-                assert_eq!(session.reader().epoch(), epoch);
-            }
+            assert!(session.journal().is_empty());
+            session.action(exact_plan::ActionsId(0), &[]).unwrap();
+            left_unset(&session);
         }
     }
+    for (style, good, name) in [
+        ("z-index", "2", "z-index"),
+        ("border-width", "2px", "border-width-top"),
+    ] {
+        let shown = plan(&format!(
+            r#"component App:
+  state value = "{good}"
+  action spoil(next: string):
+    value = next
+  view:
+    main:
+      if true:
+        view {style}=value
+"#
+        ));
+        let mut session = open(&shown).unwrap();
+        let epoch = session.reader().epoch();
+        for _ in 0..2 {
+            let error = session
+                .action(exact_plan::ActionsId(0), &[Value::str("0.5")])
+                .unwrap_err();
+            let ActionError::MalformedStyle { binding } = error else {
+                panic!("{name}: {error:?}")
+            };
+            let refusal = style_refusal(&shown, binding);
+            assert!(refusal.starts_with(&format!("Invalid `{name}` binding ")));
+            assert_eq!(session.reader().epoch(), epoch);
+        }
+    }
+}
+
+#[test]
+fn a_slider_keeps_the_current_symbol_level_inline() {
+    let p = plan(
+        r#"component App:
+  state level = 0
+  action toggle:
+    level = 1 - level
+  view:
+    image "symbol:sf/wifi" alt="Wi-Fi" -exact-symbol-value=level
+"#,
+    );
+    let paint = rows(&p).unwrap();
+    let image = p
+        .nodes
+        .iter()
+        .position(|n| crate::sites::node_bindings(&p, &n).any(|b| b.is_style(StyleId::SymbolValue)))
+        .unwrap() as u32;
+    let choice = |value| paint.choice_index(&p, image, StyleId::SymbolValue as u16, &value);
+    for n in [0., 0.375, 1., -0.] {
+        assert_eq!(
+            choice(Value::Number(n)),
+            Some((n as f32).abs().to_bits() + 1)
+        );
+    }
+    assert_eq!(choice(Value::str("none")), Some(0));
+    for n in [-0.1, 1.1, f64::NAN] {
+        assert_eq!(choice(Value::Number(n)), None);
+    }
+}
+
+#[test]
+fn touch_callout_is_neither_shared_nor_painted() {
+    let p = plan("component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n");
+    assert!(rows(&p).is_none());
+    boot(&p, 1, Default::default()).unwrap();
+    let guarded = plan(
+        r#"component App:
+  state on = true
+  view:
+    column:
+      if on:
+        text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    );
+    boot(&guarded, 1, Default::default()).unwrap();
+    assert!(
+        crate::support::binding(exact_plan::BindingKind::Style, StyleId::TouchCallout as u16)
+            .is_none()
+    );
 }

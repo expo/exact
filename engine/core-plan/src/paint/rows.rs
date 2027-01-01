@@ -1,0 +1,428 @@
+//! The paint that each declaration prepares, and how its bound values reach the core.
+use super::{
+    corner_index, degrees, inline_kind, may_read_body, BodyReads, Literal, Op, PaintRows,
+    PaintValue, Source, PAGE_SIZE,
+};
+use crate::{paint_field::PaintField, Declaration};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
+#[cfg(not(exact_core_product))]
+use exact_core::SmallSort;
+use exact_core::{CoreFault, CoreSession, SlotId, Turn};
+use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
+
+impl PaintRows {
+    #[cfg(not(exact_core_product))]
+    pub(crate) fn inherit_filters(&self, plan: &Plan, previous: &Self) {
+        use crate::BindingKey;
+        let Some(old) = previous.filters.get() else {
+            return;
+        };
+        let Some(binding) = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(crate::vocab::StyleId::Filter))
+        else {
+            return;
+        };
+        // Mounted rows retain their choice indices. Resolve the original strings
+        // against this design without replaying a row's caller or item scope.
+        let old = old.choices.borrow();
+        let mut ordered: Vec<_> = old.iter().collect();
+        ordered.small_sort_by_key(|(_, index)| **index);
+        let next = self.filters.get_or_init(Default::default);
+        for (text, _) in ordered {
+            let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);
+            // Keep unused indices stable. A later write must still fail if the ink disappeared.
+            next.ops.push(op.unwrap_or(Op::InvalidFilter));
+        }
+        *next.choices.borrow_mut() = old.clone();
+    }
+
+    #[cfg(not(exact_core_product))]
+    pub(crate) fn invalid_mounted_filter(&self, plan: &Plan, declaration: u32, index: u32) -> bool {
+        // Closed choices have their own indices, independent of the preview strings.
+        if !self.invalid_filter(index) {
+            return false;
+        }
+        self.ensure(plan, declaration);
+        self.cache
+            .borrow()
+            .dynamic_bindings
+            .contains_key(&(declaration, crate::vocab::StyleId::Filter as u16))
+    }
+
+    #[cfg(not(exact_core_product))]
+    fn invalid_filter(&self, index: u32) -> bool {
+        matches!(
+            self.filters.get().and_then(|f| f.ops.get(index)),
+            Some(Op::InvalidFilter)
+        )
+    }
+
+    pub(super) fn ensure(&self, plan: &Plan, declaration: u32) -> u64 {
+        let cached = self.cache.borrow().tag(declaration);
+        if cached != 0 {
+            return cached;
+        }
+        if declaration as usize >= plan.nodes.len()
+            || plan.node(NodesId(declaration)).bindings.is_empty()
+        {
+            return 1;
+        }
+        let mut cache = self.cache.borrow_mut();
+        let tag = (self.prepare_node)(self, plan, &mut cache, declaration);
+        let page = declaration as usize / PAGE_SIZE;
+        if cache.pages.len() <= page {
+            cache.pages.resize_with(page + 1, || None);
+        }
+        cache.pages[page].get_or_insert_with(|| Box::new([0; PAGE_SIZE]))
+            [declaration as usize % PAGE_SIZE] = tag;
+        tag
+    }
+
+    pub(crate) fn warm(&self, plan: &Plan, order: &[NodesId]) {
+        for id in order {
+            self.ensure(plan, id.0);
+        }
+    }
+
+    #[cfg(any(test, not(exact_core_no_std)))]
+    pub(crate) fn reads_body(&self, plan: &Plan, id: u32) -> bool {
+        self.body_dependency(plan, id, &mut BodyReads::new())
+    }
+
+    fn body_dependency(&self, plan: &Plan, id: u32, cold: &mut BodyReads) -> bool {
+        if !self.has_corner || id as usize >= plan.nodes.len() {
+            return false;
+        }
+        let cache = self.cache.borrow();
+        let tag = cache.tag(id);
+        if tag != 0 {
+            let reads = |i| matches!(self.ops.get(i), Some(Op::RootScalar(_)));
+            return cache.slice(tag).is_some_and(|sources| {
+                sources.iter().any(|source| match *source {
+                    Source::Fixed(i) => reads(i),
+                    Source::Choice(_, at) => cache.choices[at as usize].ops.clone().any(reads),
+                    Source::Dynamic(ordinal) => corner_index(ordinal).is_some(),
+                    Source::Inline(..) => false,
+                })
+            });
+        }
+        drop(cache);
+        (self.reads_body_cold)(self, plan, id, cold)
+    }
+
+    pub(super) fn link_body_paint(&self, plan: &Plan, core: &mut CoreSession, order: &[NodesId]) {
+        // Repeated declarations share their operands. Keep just the dependency
+        // decision for this scan, so dormant nodes need no permanent paint rows.
+        let mut cold = BodyReads::new();
+        let declarations: Box<[u32]> = (0..plan.nodes.len() as u32)
+            .filter(|&id| {
+                plan.node(NodesId(id)).bindings.iter().any(|b| {
+                    let b = plan.binding(b);
+                    b.kind == BindingKind::Style && may_read_body(plan, b)
+                }) && self.body_dependency(plan, id, &mut cold)
+            })
+            .collect();
+        if declarations.is_empty() {
+            core.clear_body_paint();
+            return;
+        }
+        let slots: Box<[u32]> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                declarations
+                    .binary_search(&id.0)
+                    .is_ok()
+                    .then_some(i as u32)
+            })
+            .collect();
+        core.link_body_paint(move |slot, declaration| match declaration {
+            Some(id) => declarations.binary_search(&id).is_ok(),
+            None => slots.binary_search(&slot).is_ok(),
+        });
+    }
+
+    pub(crate) fn has_regional(&self) -> bool {
+        self.mounted || self.dynamic
+    }
+
+    pub(crate) fn regional_choice(
+        &self,
+        plan: &Plan,
+        declaration: u32,
+        ordinal: u16,
+        value: Literal<'_>,
+    ) -> Option<u32> {
+        let tag = self.ensure(plan, declaration);
+        let cache = self.cache.borrow();
+        if let Some(c) = cache.choice_for(tag, ordinal) {
+            return match value {
+                Literal::Number(n) => cache.keys.number(c, n),
+                Literal::Str(s) => cache.keys.string(c, s),
+                Literal::Bool(_) => None,
+            };
+        }
+        let binding = *cache.dynamic_bindings.get(&(declaration, ordinal))?;
+        drop(cache);
+        let val = match value {
+            Literal::Number(n) => Value::Number(n),
+            Literal::Str(s) => Value::str(s),
+            Literal::Bool(b) => Value::Bool(b),
+        };
+        self.intern_binding(plan, &binding, &val)
+    }
+
+    pub(super) fn intern_binding(
+        &self,
+        plan: &Plan,
+        binding: &BindingsRow,
+        value: &Value,
+    ) -> Option<u32> {
+        if !self.dynamic {
+            return None;
+        }
+        let (id, written) = (binding.id, binding.written);
+        // Unknown input from an open cursor expression clears the declaration.
+        // Do not intern arbitrary strings from the input.
+        #[cfg(all(feature = "windows-cursor", not(exact_host_appkit)))]
+        if id == crate::vocab::StyleId::Cursor as u16
+            && (self.parse)(plan, binding, value).is_none()
+        {
+            return Some(u32::MAX);
+        }
+        // A drag can change the angle or symbol level every frame. Keep its bits on the row
+        // so neither the intern table nor a design reload owns the sample.
+        if id == crate::vocab::StyleId::Rotate as u16 {
+            let Value::Number(n) = value else { return None };
+            return degrees(*n).map(f32::to_bits);
+        }
+        // Every start of a take would add a number to the intern table.
+        if id == crate::vocab::StyleId::AnimationStartTime as u16 {
+            return super::session_ms(value.as_number()?);
+        }
+        if id == crate::vocab::StyleId::SymbolValue as u16 {
+            return match value {
+                Value::Number(n) if (0.0..=1.0).contains(n) => Some(super::symbol_level(*n as f32)),
+                Value::Option(None) => Some(0),
+                _ if value.as_str()?.trim().eq_ignore_ascii_case("none") => Some(0),
+                _ => None,
+            };
+        }
+        #[cfg(not(exact_core_product))]
+        if id == crate::vocab::StyleId::Filter as u16 {
+            if matches!(value, Value::Option(None)) {
+                return Some(u32::MAX);
+            }
+            let text = value.as_str()?;
+            let filters = self.filters.get_or_init(Default::default);
+            let mut choices = filters.choices.borrow_mut();
+            if let Some(&index) = choices.get(text) {
+                return (!self.invalid_filter(index)).then_some(index);
+            }
+            let index = filters
+                .ops
+                .push(Op::from((self.parse)(plan, binding, value)?)?)?;
+            choices.insert(Box::from(text), index);
+            return Some(index);
+        }
+        let parse = || {
+            let decl = match value {
+                Value::Option(None) if id == crate::vocab::StyleId::Animation as u16 => {
+                    Declaration::EmptyAnim(false)
+                }
+                Value::Option(None) if id == crate::vocab::StyleId::ExitAnimation as u16 => {
+                    Declaration::EmptyAnim(true)
+                }
+                Value::Option(None) => Declaration::Clear,
+                _ => (self.parse)(plan, binding, value)?,
+            };
+            // A cleared style is one that the node has not set.
+            match decl {
+                Declaration::Clear => Some(u32::MAX),
+                decl => self.dynamic_ops.push(Op::from(decl)?),
+            }
+        };
+        let mut cache = self.cache.borrow_mut();
+        let scalar = match value {
+            Value::Option(None) => None,
+            Value::Number(n) => Some(n.to_bits()),
+            _ => {
+                let text = value.as_str()?;
+                let strings = cache.dynamic_strings.entry((id, written)).or_default();
+                if let Some(&idx) = strings.get(text) {
+                    return Some(idx);
+                }
+                let idx = parse()?;
+                strings.insert(Box::from(text), idx);
+                return Some(idx);
+            }
+        };
+        let key = (id, written, scalar);
+        if let Some(&idx) = cache.dynamic_scalars.get(&key) {
+            return Some(idx);
+        }
+        let idx = parse()?;
+        cache.dynamic_scalars.insert(key, idx);
+        Some(idx)
+    }
+
+    /// Whether a cleared style stores this choice. Most styles store `u32::MAX` instead.
+    pub(crate) fn cleared(&self, ordinal: u16, choice: u32) -> bool {
+        use crate::vocab::StyleId;
+        // The open reader of these hosts clears a border colour to a transparent one, so an
+        // authored `transparent` counts as cleared too.
+        #[cfg(any(target_os = "ios", exact_no_scene_colours))]
+        if [
+            StyleId::BorderColorTop,
+            StyleId::BorderColorRight,
+            StyleId::BorderColorBottom,
+            StyleId::BorderColorLeft,
+        ]
+        .map(|side| side as u16)
+        .contains(&ordinal)
+        {
+            let op = self.dynamic_ops.get(choice);
+            return matches!(op, Some(Op::Scalar(op)) if op.value == [0, 0]);
+        }
+        ordinal == StyleId::SymbolValue as u16 && choice == 0
+    }
+
+    pub(crate) fn publish_host_style(
+        &self,
+        plan: &Plan,
+        declaration: u32,
+        field: u16,
+        value: &Value,
+        turn: &mut Turn<'_>,
+        site: SlotId,
+    ) -> Result<(), CoreFault> {
+        if let Some(kind) = inline_kind(field) {
+            self.ensure(plan, declaration);
+            let cache = self.cache.borrow();
+            if let Some(b) = cache.dynamic_bindings.get(&(declaration, field)) {
+                return self.publish_inline(plan, b, field, kind, value, turn, site, None);
+            }
+        }
+        let idx = self
+            .choice_index(plan, declaration, field, value)
+            .ok_or(CoreFault::InvalidPlan)?;
+        turn.set_style_choice(site, field, idx)
+    }
+
+    pub(super) fn publish_inline(
+        &self,
+        plan: &Plan,
+        binding: &BindingsRow,
+        ordinal: u16,
+        kind: PaintField,
+        value: &Value,
+        turn: &mut Turn<'_>,
+        site: SlotId,
+        journal: Option<(&mut Vec<String>, u32)>,
+    ) -> Result<(), CoreFault> {
+        let clear = |turn: &mut Turn<'_>| {
+            if matches!(kind, PaintField::TranslateZ | PaintField::AnimationStart) {
+                turn.clear_style_choice(site, ordinal)
+            } else {
+                turn.clear_style_choice_pair(site, ordinal)
+            }
+        };
+        if matches!(value, Value::Option(None)) {
+            return clear(turn);
+        }
+        if kind == PaintField::AnimationStart {
+            let at = self
+                .intern_binding(plan, binding, value)
+                .ok_or(CoreFault::InvalidPlan)?;
+            return turn.set_style_choice(site, ordinal, at);
+        }
+        // A refreshed list gives each field its part of a `translate` in numbers.
+        match (kind, value) {
+            _ if !exact_core::keyed::tree::REFRESHES => {}
+            (PaintField::Translate, Value::Record(offset)) => {
+                let [Value::Number(x), Value::Number(y)] = **offset else {
+                    return Err(CoreFault::InvalidPlan);
+                };
+                let pair = [x as f32, y as f32].map(f32::to_bits);
+                return turn.set_style_choice_pair(site, ordinal, pair);
+            }
+            (PaintField::TranslatePercent, Value::Number(n)) => {
+                return turn.set_style_choice_pair(site, ordinal, [(*n as f32).to_bits(); 2]);
+            }
+            (PaintField::TranslateZ, Value::Number(z)) => {
+                return turn.set_style_choice(site, ordinal, (*z as f32).to_bits());
+            }
+            _ => {}
+        }
+        if let Some(text) = value.as_str() {
+            if text
+                .trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
+                .eq_ignore_ascii_case("none")
+            {
+                return clear(turn);
+            }
+            if kind == PaintField::Scale {
+                if let Some(pair) = exact_schema::scale::parse(text) {
+                    return turn.set_style_choice_pair(site, ordinal, pair.map(f32::to_bits));
+                }
+            } else if let Some((px, pct, z)) = crate::computed::parse_translate_parts_open(text) {
+                if kind == PaintField::TranslateZ {
+                    return turn.set_style_choice(site, ordinal, z.to_bits());
+                }
+                let pair = if kind == PaintField::Translate {
+                    px
+                } else {
+                    pct
+                };
+                return turn.set_style_choice_pair(site, ordinal, pair.map(f32::to_bits));
+            }
+        }
+        if !self.dynamic {
+            return Err(CoreFault::InvalidPlan);
+        }
+        let Some(decl) = (self.parse)(plan, binding, value) else {
+            value.as_str().ok_or(CoreFault::InvalidPlan)?;
+            let name = match kind {
+                PaintField::Translate => "translate",
+                PaintField::Scale => "scale",
+                _ => return clear(turn),
+            };
+            if let Some((journal, view)) = journal {
+                journal.push(format!("view {view}: invalid {name} value; unset"));
+            }
+            return clear(turn);
+        };
+        match decl {
+            Declaration::Clear => clear(turn),
+            Declaration::Paint(op) if op.field == kind => match op.value {
+                PaintValue::Pair(pair) if kind != PaintField::TranslateZ => {
+                    turn.set_style_choice_pair(site, ordinal, pair)
+                }
+                PaintValue::Points(z) if kind == PaintField::TranslateZ => {
+                    turn.set_style_choice(site, ordinal, z)
+                }
+                _ => Err(CoreFault::InvalidPlan),
+            },
+            _ => Err(CoreFault::InvalidPlan),
+        }
+    }
+
+    pub(crate) fn choice_index(
+        &self,
+        plan: &Plan,
+        declaration: u32,
+        field: u16,
+        value: &Value,
+    ) -> Option<u32> {
+        let tag = self.ensure(plan, declaration);
+        let cache = self.cache.borrow();
+        if let Some(choice) = cache.choice_for(tag, field) {
+            return cache.keys.index(choice, value);
+        }
+        let binding = *cache.dynamic_bindings.get(&(declaration, field))?;
+        drop(cache);
+        self.intern_binding(plan, &binding, value)
+    }
+}

@@ -3,6 +3,10 @@ use super::*;
 use crate::failure_tests::{grid_engine, sized, test_host};
 use std::time::Instant;
 
+#[cfg(exact_native)]
+mod dialogs;
+mod reveals;
+
 fn present_revision(host: &mut CoreEngine, session: u64) -> u64 {
     let h = host.take_revision().unwrap().unwrap().header;
     assert_eq!(
@@ -40,128 +44,6 @@ fn accept(reads: u64, expected: u64) -> Result<(), String> {
     }
 }
 
-#[cfg(any(exact_host_appkit, target_os = "ios"))]
-#[test]
-fn reveal_spacing_follows_the_new_style_and_stays_with_its_command() {
-    let plan = contract::compile(
-        r#"component App
-  state wide = false
-  action reveal
-    wide = true
-    scrollIntoView("target", block="nearest")
-    scrollIntoView("other", block="end")
-  task loaded mount
-    after(10, reveal)
-  view
-    scroll width=320 height=180 scroll-padding-top="10%"
-      column width=320 height=600
-        scroll width=200 height=100 scroll-padding-left=(wide ? 16 : 8)
-          column id="target" width=400 height=200 scroll-margin-bottom="-4px"
-        column id="other" height=100
-"#,
-    )
-    .unwrap();
-    let mut host = grid_engine(&plan, 7, 180.);
-    host.open("/").unwrap();
-    let h = host.take_revision().unwrap().unwrap().header;
-    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
-    assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
-    let commands = if let Some(frame) = host.take_revision().unwrap() {
-        let h = frame.header;
-        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-        assert_eq!(host.acknowledge(ack), Verdict::Accepted);
-        host.take_acknowledged_host_commands(ack)
-    } else {
-        host.take_host_commands()
-    };
-    use HostCommand::{Reveal, RevealInsets};
-    let [RevealInsets(target, [0, 0, -256, 0]), RevealInsets(inner, [0, 0, 0, 1024]), RevealInsets(outer, [1152, 0, 0, 0]), Reveal(first, _), RevealInsets(again, [1152, 0, 0, 0]), Reveal(second, _)] =
-        commands.as_slice()
-    else {
-        panic!("wrong reveal spacing: {commands:?}");
-    };
-    assert_eq!(target, first);
-    assert_eq!(outer, again);
-    assert_ne!(inner, outer);
-    assert_ne!(first, second);
-}
-
-#[cfg(any(exact_host_appkit, target_os = "ios"))]
-#[test]
-fn timed_list_reveal_publishes_its_row_before_the_host_command() {
-    let plan = contract::compile(r#"component App
-  action reveal
-    scrollIntoView("threads", 199, block="center", behavior="instant")
-  task loaded mount
-    after(10, reveal)
-  view
-    list id="threads" testId="rows" listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180 scroll-padding-top=72 scroll-padding-bottom=72
-      for i in range(200) key=i
-        view height=36 testId=`thread-${i}`
-          text `Subject ${i}`
-"#).unwrap();
-    let mut host = grid_engine(&plan, 7, 180.);
-    host.open("/").unwrap();
-    let h = host.take_revision().unwrap().unwrap().header;
-    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
-    assert!(host
-        .session
-        .as_ref()
-        .unwrap()
-        .target("thread-199")
-        .is_none());
-    #[cfg(exact_host_appkit)]
-    let reads = host.view.sites.repeated_reads.get();
-    assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
-    let next = host
-        .take_revision()
-        .unwrap()
-        .expect("mount the requested row");
-    assert!(host
-        .session
-        .as_ref()
-        .unwrap()
-        .target("thread-199")
-        .is_some());
-    assert!(host.take_host_commands().is_empty());
-    let h = next.header;
-    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
-    let commands = host.take_acknowledged_host_commands(ack);
-    let [HostCommand::RevealInsets(list, [4608, 0, 4608, 0]), HostCommand::Reveal(
-        id,
-        RevealPosition::Align {
-            block: 1,
-            inline: 3,
-            smooth: false,
-        },
-    )] = commands.as_slice()
-    else {
-        panic!("missing timed reveal: {commands:?}");
-    };
-    assert_ne!(list, id);
-    assert!(next.nodes.iter().any(|node| node.node == *id));
-    assert!(host.take_host_commands().is_empty());
-    #[cfg(exact_host_appkit)]
-    {
-        assert_eq!(
-            reads, 2,
-            "read each declaration once across the first window"
-        );
-        assert_eq!(
-            host.view.sites.repeated_reads.get(),
-            reads,
-            "reread declarations after the jump"
-        );
-        // Repeating the projection with a cold cache must read both again.
-        host.view.sites.repeated.get_mut().clear();
-        in_place_equals_rebuild(&mut host);
-        assert_eq!(host.view.sites.repeated_reads.get(), reads + 2);
-    }
-}
-
 #[cfg(any(exact_host_appkit, target_os = "linux"))]
 #[test]
 fn repeated_controls_read_the_role_of_each_mounted_row() {
@@ -181,71 +63,6 @@ fn repeated_controls_read_the_role_of_each_mounted_row() {
         assert_eq!(host.scene.item(id).unwrap().node.kind, kind as u32);
     }
     assert_eq!(host.engine.view.sites.repeated_reads.get(), 1);
-}
-
-#[cfg(all(exact_native, exact_host_appkit))]
-#[test]
-fn frame_reveals_leave_ordered_commands_on_the_worker() {
-    let plan = contract::compile("component App\n  view\n    text \"Row\"\n").unwrap();
-    let mut host = crate::failure_tests::grid_engine(&plan, 1, 180.);
-    let ack = Acknowledgement::new(1, 7, 3);
-    let align = |smooth| {
-        HostCommand::Reveal(
-            2,
-            RevealPosition::Align {
-                block: 1,
-                inline: 3,
-                smooth,
-            },
-        )
-    };
-    for commands in [
-        vec![align(true)],
-        vec![HostCommand::Reveal(2, RevealPosition::Offset(0))],
-        vec![HostCommand::Blur, align(false)],
-        vec![align(false), HostCommand::Focus(5)],
-    ] {
-        host.window.in_flight_host_commands = Some((ack, commands.clone()));
-        assert!(host.take_frame_reveals(ack).is_empty());
-        assert_eq!(host.take_acknowledged_host_commands(ack), commands);
-    }
-    let reveals = vec![HostCommand::RevealInsets(1, [64; 4]), align(false)];
-    host.window.in_flight_host_commands = Some((ack, reveals.clone()));
-    host.view.dialogs.in_flight = Some((
-        ack,
-        vec![DialogCommand {
-            target: 3,
-            popover: None,
-            action: DialogAction::Close,
-        }],
-    ));
-    assert!(host.take_frame_reveals(ack).is_empty());
-    host.view.dialogs.in_flight = None;
-    assert!(host
-        .take_frame_reveals(Acknowledgement::new(1, 6, 3))
-        .is_empty());
-    assert_eq!(host.take_frame_reveals(ack), reveals);
-    assert!(host.take_acknowledged_host_commands(ack).is_empty());
-}
-
-#[test]
-fn command_only_drain_waits_while_a_scene_is_in_flight() {
-    let plan = contract::compile("component App\n  view\n    text \"Inbox\"\n").unwrap();
-    let mut host = grid_engine(&plan, 7, 640.);
-    host.open("/").unwrap();
-    let h = host.take_revision().unwrap().unwrap().header;
-    // Another turn can finish after main takes a frame but before it acknowledges it.
-    host.window
-        .pending_host_commands
-        .push(state::PendingHostCommand::Blur);
-    assert!(host.take_revision().unwrap().is_none());
-    assert!(host.take_host_commands().is_empty());
-    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
-    assert!(host.take_acknowledged_host_commands(ack).is_empty());
-    assert!(host.take_revision().unwrap().is_none());
-    assert_eq!(host.take_host_commands(), [HostCommand::Blur]);
-    assert!(host.take_host_commands().is_empty());
 }
 
 #[test]
@@ -386,194 +203,6 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
             assert!(e.take_revision().unwrap().is_none());
         });
     }
-}
-
-#[cfg(exact_native)]
-#[test]
-fn dialog_commands_follow_action_order_across_closes_and_reopens() {
-    use crate::failure_tests::{Host, Op};
-    use exact_engine_api::{
-        DialogAction::{Close, ShowModal},
-        DialogCommands,
-    };
-
-    let plan = contract::compile(
-        r#"component App
-  action cycle
-    close("editor")
-    showModal("editor")
-    showModal("other")
-    close("other")
-    close("other")
-  view
-    column
-      button press=cycle testId="cycle"
-        text "Reopen"
-      dialog id="editor" testId="editor"
-        text "Edit"
-      dialog id="other" testId="other"
-        text "Details"
-"#,
-    )
-    .unwrap();
-    let mut host = Host::new(&plan);
-    assert!(host.engine.select_dialog_commands().unwrap());
-    host.apply(&Op::Open("/"));
-    assert!(host.apply(&Op::Present).starts_with("taken"));
-    let editor = host.node("editor");
-    let other = host.node("other");
-    for open in [true, false] {
-        host.engine.set_presented_dialogs(if open {
-            std::slice::from_ref(&editor)
-        } else {
-            &[]
-        });
-        host.apply(&Op::Press("cycle"));
-        let revision = host.engine.take_revision().unwrap().unwrap();
-        host.scene.apply(&revision).unwrap();
-        let h = revision.header;
-        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-        let commands = host.engine.acknowledge_dialogs(ack).unwrap();
-        let expected = [
-            (editor, Close),
-            (editor, ShowModal),
-            (other, ShowModal),
-            (other, Close),
-        ];
-        let actual: Vec<_> = commands.iter().map(|c| (c.target, c.action)).collect();
-        assert_eq!(actual, expected[usize::from(!open)..]);
-    }
-}
-
-#[cfg(all(exact_native, exact_host_appkit))]
-#[test]
-fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
-    use crate::failure_tests::{Host, Op};
-    let mut counts = Vec::new();
-    for retained in [8, 160] {
-        let plan = contract::compile(&format!(
-            r#"component App
-  state count = 0
-  state extra = false
-  state title = "Commands"
-  state details = false
-  state menu = true
-  action rename
-    title = "Help"
-  action expand
-    details = !details
-  action toggle
-    menu = !menu
-  action advance
-    count = count + 1
-  action swap
-    extra = !extra
-  action aim
-    count = 0
-  view
-    column
-      button press=advance testId="advance"
-        text "Next"
-      button press=swap testId="swap"
-        text "Toggle"
-      button press=rename testId="rename"
-        text "Rename"
-      button press=expand testId="expand"
-        text "Details"
-      button press=toggle testId="toggle"
-        text "Menu"
-      column width=200 height=40 contextmenu=aim contextPopover="menu"
-        if extra
-          row background-color="red"
-            text "Unread" color="white"
-            text "Today" color="yellow"
-      dialog id="help"
-        text title
-        if details
-          text "More commands"
-      if menu
-        column id="menu" popover="auto" role="menu"
-          button press=aim popovertarget="menu" popovertargetaction="hide"
-            text "Reset"
-{}      row contextmenu=aim contextPopover="menu" background-color=(count == 1 ? "red" : "blue")
-        text `Thread ${{count}}`
-      if extra
-        row contextmenu=aim contextPopover="menu"
-          text "Another thread"
-"#,
-            "      text \"retained\"\n".repeat(retained)
-        ))
-        .unwrap();
-        let mut expected = Vec::new();
-        for full in [true, false] {
-            let mut host = Host::new(&plan);
-            host.apply(&Op::Open("/"));
-            assert!(host.apply(&Op::Present).starts_with("taken"));
-            assert!(host.engine.view.sites.dialogs);
-            assert!(host.engine.view.scene.acknowledged_tables().is_none());
-            if full {
-                host.engine.tests.seed = Seed::FullProjection;
-            }
-            let mut work = Vec::new();
-            let steps = [
-                ("advance", 2),
-                ("swap", 3),
-                ("advance", 3),
-                ("swap", 2),
-                ("rename", 2),
-                ("expand", 2),
-                ("toggle", 0),
-                ("swap", 0),
-                ("toggle", 3),
-                ("swap", 2),
-            ];
-            for (index, (op, menus)) in steps.into_iter().enumerate() {
-                host.engine
-                    .view
-                    .last
-                    .as_mut()
-                    .unwrap()
-                    .dialogs
-                    .refuse_rebuild = !full && matches!(op, "advance" | "swap");
-                // A live design edit discards the projection before the next walk.
-                if !full && op == "rename" && retained == 8 {
-                    host.engine.view.last = None;
-                }
-                host.apply(&Op::Press(op));
-                let before = host.engine.table_work().unwrap();
-                let mut revision = host.engine.take_revision().unwrap().unwrap();
-                host.scene.apply(&revision).unwrap();
-                let h = revision.header;
-                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-                assert_eq!(host.engine.acknowledge(ack), Verdict::Accepted);
-                revision.header.generation = 0;
-                if full {
-                    expected.push(revision);
-                } else {
-                    assert_eq!(revision, expected[index]);
-                }
-                assert_eq!(host.scene.tables().sides.context_menus.len(), menus);
-                let after = host.engine.table_work().unwrap();
-                let compared = after.entries_compared - before.entries_compared;
-                println!("{op}, {retained} retained, full {full}: {compared} entries");
-                in_place_equals_rebuild(&mut host.engine);
-                if matches!(op, "advance" | "swap") {
-                    assert!(
-                        host.engine.view.scene.acknowledged_tables().is_none(),
-                        "{op} retained a second copy of the projection"
-                    );
-                    assert!(host.engine.view.scene.based());
-                    work.push(compared);
-                }
-            }
-            counts.push(work);
-        }
-    }
-    assert_ne!(
-        counts[0], counts[2],
-        "full comparisons must expose the extra rows"
-    );
-    assert_eq!(counts[1], counts[3], "unrelated rows entered the delta");
 }
 
 #[test]
@@ -1081,9 +710,9 @@ fn publication_visits_only_the_compositions_held() {
 }
 
 /// The receiver's refused revisions are bounded by their construction: one entry per
-/// refused publication of a submit plan, and a remount, which is a new construction,
-/// starts with none and refuses a Return carrying the earlier construction's identity
-/// before its list is read. No tighter bound holds: a target may name any revision at
+/// refused publication of a submit plan or a capturing host. A remount, which is a new
+/// construction, starts with none and refuses a Return carrying the earlier construction's
+/// identity before its list is read. No tighter bound holds: a target may name any revision at
 /// or below the held one (`styles::a_refused_revision_is_dropped_after_later_acknowledgements_and_a_remount`).
 #[cfg(exact_native)]
 #[test]
@@ -1235,11 +864,12 @@ fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
         });
         let mut engine = CoreEngine::new(&plan, 7, host).unwrap();
         engine.open("/").unwrap();
-        let (cap, reply) = if http {
+        let indices = [count / 2, count - 1];
+        let (caps, reply) = if http {
             let work = engine.take_work();
             assert_eq!(work.len(), count);
             (
-                work.into_iter().nth(count / 2).unwrap().capability,
+                indices.map(|i| work[i].capability.clone()),
                 Reply::Response {
                     status: 200,
                     headers: vec![],
@@ -1250,40 +880,40 @@ fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
             let calls = engine.take_calls();
             assert_eq!(calls.len(), count);
             (
-                calls.into_iter().nth(count / 2).unwrap().capability,
-                Reply::Called(Ok(exact_plan::Value::Number(7.).to_bytes())),
+                indices.map(|i| calls[i].capability.clone()),
+                Reply::Called(Ok(Value::Number(7.).to_bytes())),
             )
         };
-        let start = engine.next_turn_index();
-        let before = engine.session.as_ref().unwrap().member_work(0).unwrap();
-        assert_eq!(engine.deliver(&cap, reply), Verdict::Accepted);
-        let after = engine.session.as_ref().unwrap().member_work(0).unwrap();
-        let turns = engine.turns(start);
-        let [turn] = turns.as_slice() else {
-            panic!("one delivery turn")
-        };
-        let encoded = if http {
-            assert!(turn.writes.is_empty());
-            0
-        } else {
-            let [write] = turn.writes.as_slice() else {
-                panic!("one aggregate write")
+        let mut expected = vec![0u8; count];
+        for (index, cap) in indices.into_iter().zip(caps) {
+            let start = engine.next_turn_index();
+            let before = engine.session.as_ref().unwrap().member_work(0).unwrap();
+            assert_eq!(engine.deliver(&cap, reply.clone()), Verdict::Accepted);
+            let after = engine.session.as_ref().unwrap().member_work(0).unwrap();
+            let turns = engine.turns(start);
+            let [turn] = turns.as_slice() else {
+                panic!("one delivery turn")
             };
-            assert_eq!(write.slot, "answers");
-            let values: Vec<u8> = serde_json::from_str(&write.value).unwrap();
-            assert_eq!(values[count / 2], 7);
-            values.len()
-        };
-        let (reads, writes) = (after.0 - before.0, after.1 - before.1);
-        println!("{count} members, HTTP {http}: {reads} record reads, {writes} reply writes, {encoded} encoded elements");
-        assert_eq!(
-            (reads, writes, encoded),
+            let (reads, writes) = (after.0 - before.0, after.1 - before.1);
+            println!("{count} members, HTTP {http}, index {index}: {reads} record reads, {writes} reply writes");
+            assert_eq!(writes, 1);
             if http {
-                (2, 1, 0)
+                assert!(turn.writes.is_empty());
+                assert_eq!(reads, 2);
             } else {
-                (count + 1, 1, count)
+                let [write] = turn.writes.as_slice() else {
+                    panic!("one aggregate write")
+                };
+                assert_eq!(write.slot, "answers");
+                expected[index] = 7;
+                assert_eq!(write.value, serde_json::to_string(&expected).unwrap());
+                if index == count / 2 {
+                    assert_eq!(reads, count + 1);
+                } else {
+                    assert!(reads <= 17, "second reply read {reads} records");
+                }
             }
-        );
+        }
     }
 }
 
@@ -1394,6 +1024,100 @@ fn label_projection_shares_stacking_inputs_until_opacity_changes() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn repeated_rows_share_their_declarations_paint_classification() {
+    let plan = contract::compile(
+        r#"component App
+  state dim = true
+  view
+    column
+      for n in range(8) key=n
+        view opacity=(dim ? 0.5 : 1)
+        view opacity=0.5
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    let sites = &engine.view.sites;
+    let core = engine.session.as_ref().unwrap().core();
+    let rows = core.reader();
+    assert_eq!(rows.len(), 17);
+    for i in 1..rows.len() {
+        let row = rows.node_at(i).unwrap();
+        let (_, site) = sites.site(core, row.id).unwrap();
+        assert_eq!(site.dynamic_stacking, i % 2 == 1);
+    }
+    assert_eq!(sites.repeated_reads.get(), 2);
+}
+
+#[cfg(all(exact_native, debug_assertions))]
+#[test]
+fn ranking_reads_the_parent_only_for_order_or_an_unpositioned_z_index() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    row
+      view
+      view order=1
+      view z-index=0
+      view position="relative" z-index=2
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    let core = engine.session.as_ref().unwrap().style_reader();
+    let rows = core.reader();
+    for (at, expected) in [0, 1, 1, 0].into_iter().enumerate() {
+        let row = rows.node_at(at as u32 + 1).unwrap();
+        let (_, site) = engine.view.sites.site(&core, row.id).unwrap();
+        let before = core.counters().reader_row_reads;
+        crate::stacking::read(&core, &row, site, false, Default::default());
+        assert_eq!(core.counters().reader_row_reads - before, expected, "{at}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn changing_a_surface_runs_only_its_readers() {
+    let plan = contract::compile(
+        r#"type Item = { label: string }
+component App
+  resource shelf = exactSurface("shelf") as shape Item
+  resource item = exactSurface("item") as shape Item
+  view
+    text `${shelf.label}/${item.label}`
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    assert!(engine.host.facts.is_none());
+    let runs = |engine: &CoreEngine| engine.table_work().unwrap().bindings_run;
+    for record in [Some(r#"{"label":"A"}"#), Some(r#"{"label":"B"}"#), None] {
+        let before = runs(&engine);
+        assert_eq!(engine.set_surface_record("item", record), Verdict::Accepted);
+        // The item resource and the text binding. The shelf stays asleep.
+        assert_eq!(runs(&engine) - before, 2, "{record:?}");
+        present_revision(&mut engine, 7);
+        let before = runs(&engine);
+        assert!(!engine
+            .session
+            .as_mut()
+            .unwrap()
+            .set_surface_record("item", record)
+            .unwrap());
+        assert_eq!(engine.set_surface_record("item", record), Verdict::Accepted);
+        assert_eq!(runs(&engine), before);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+}
+
 /// The page of the scrolls below: a list in the first entry's panel of each of two declared
 /// tabs, or of none, with `rows` nodes beside the panels.
 #[cfg(not(exact_native))]
@@ -1405,13 +1129,9 @@ fn panels(tab: &str, rows: usize) -> Plan {
     contract::compile(&source).unwrap()
 }
 
-/// The entries a clean scroll reads, at 1, 8 and 64 visits. The list of the selected tab's
-/// one visit reads its own, whatever another tab holds; the list under pushed pages reads
-/// its own and the one over it; and a router with no declared tab reads none. Seed: the
-/// visits of every tab in one order are the scene's, and no entry is read.
 #[cfg(not(exact_native))]
 #[test]
-fn a_clean_scroll_reads_the_same_entries_whatever_was_visited() {
+fn a_clean_scroll_reuses_coverage_of_the_published_scene() {
     use crate::failure_tests::{Host, Op};
     let run = |tab: &str, away: bool, visits: usize, seed: Seed| {
         let mut h = Host::new(&panels(tab, 1));
@@ -1428,51 +1148,160 @@ fn a_clean_scroll_reads_the_same_entries_whatever_was_visited() {
         }
         while h.apply(&Op::Present).starts_with("taken") {}
         h.engine.tests.seed = seed;
-        let before = h.engine.tests.entries_read.get();
+        let before = h.engine.table_work().unwrap().pending_projected;
         let said = h.apply(&Op::Scroll("first"));
         assert_eq!(
             said.contains("Dropped"),
-            !away || seed == Seed::FlatTabs,
+            (!away && visits != 0) || seed == Seed::FlatTabs,
             "{said}"
         );
-        h.engine.tests.entries_read.get() - before
+        h.engine.table_work().unwrap().pending_projected - before
     };
-    for visits in [1, 8, 64] {
-        assert_eq!(run("tab ", true, visits, Seed::None), 1, "{visits} visits");
-        assert_eq!(run("tab ", false, visits, Seed::None), 2, "{visits} visits");
-        assert_eq!(run("", false, visits, Seed::None), 0, "{visits} visits");
-        assert_eq!(
-            run("tab ", true, visits, Seed::FlatTabs),
-            0,
-            "{visits} visits"
-        );
+    for visits in [0, 1, 8, 64] {
+        for (tab, away) in [("", false), ("tab ", false), ("tab ", true)] {
+            assert_eq!(run(tab, away, visits, Seed::None), 0, "{visits} visits");
+            assert_ne!(run(tab, away, visits, Seed::RepeatedCoverage), 0);
+        }
+        run("tab ", true, visits, Seed::FlatTabs);
     }
 }
 
-/// The route declarations a clean scroll reads. A routed plan with no declared tab reads
-/// none, at 1, 8 and 64 visits: its links hold no choice between tabs. One with tabs reads to
-/// the first declaration of its selected tab. Seed: the plan with no tab reads every
-/// declaration to learn that.
-#[cfg(not(exact_native))]
 #[test]
-fn a_clean_scroll_with_no_tab_reads_no_declaration() {
+fn picture_lifetime_follows_each_resource_through_a_scroll() {
     use crate::failure_tests::{Host, Op};
-    let run = |tab: &str, visits: usize, seed: Seed| {
-        let mut h = Host::new(&panels(tab, 1));
-        h.engine.tests.seed = seed;
-        h.engine.open("/").unwrap();
-        for _ in 1..visits {
-            h.apply(&Op::Press("open"));
+    use std::sync::Arc;
+
+    let plan = contract::compile(
+        r#"source thumb(id: number) -> Image
+  url "https://photos.example/{id}"
+  header "Accept" "image/png"
+
+component App
+  state top = 0
+  derive shown = range(top < 200 ? 10 : 0).map(i => top + i)
+  resource pictures = thumb(m) for m in shown key=m
+  resource cover = thumb(201) when top < 200
+  action next
+    top = top + 10
+  view
+    column
+      button "Next" testId="next" press=next
+      text (pictures.at(0)?.src ?? "")
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    let live = Arc::new(());
+    for page in 0..20 {
+        let work = host.engine.take_work();
+        assert_eq!(work.len(), if page == 0 { 11 } else { 10 });
+        for w in &work {
+            assert!(!w.cacheable, "a retired address must never be served again");
+            let held = live.clone();
+            w.capability
+                .picture
+                .as_ref()
+                .unwrap()
+                .on_release(move || drop(held));
+
+            let reply = Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: format!(
+                    r#"{{"src":"picture:{}","width":2,"height":3}}"#,
+                    w.capability.ticket()
+                )
+                .into_bytes(),
+            };
+            assert_eq!(host.engine.deliver(&w.capability, reply), Verdict::Accepted);
         }
-        while h.apply(&Op::Present).starts_with("taken") {}
-        let before = h.engine.tests.declarations_read.get();
-        let said = h.apply(&Op::Scroll("first"));
-        assert_eq!(said.contains("Dropped"), visits > 1, "{said}");
-        h.engine.tests.declarations_read.get() - before
-    };
-    for visits in [1, 8, 64] {
-        assert_eq!(run("", visits, Seed::None), 0, "{visits} visits");
-        assert_eq!(run("tab ", visits, Seed::None), 1, "{visits} visits");
-        assert_eq!(run("", visits, Seed::ScannedRoutes), 4, "{visits} visits");
+        assert_eq!(Arc::strong_count(&live) - 1, 11);
+        host.apply(&Op::Present);
+        host.apply(&Op::Press("next"));
+        assert_eq!(Arc::strong_count(&live) - 1, usize::from(page < 19));
     }
+}
+
+#[test]
+fn picture_refresh_keeps_the_old_answer_until_commit_and_releases_a_late_one() {
+    use crate::failure_tests::{Host, Op};
+    use std::sync::Arc;
+
+    let plan = contract::compile(
+        r#"source thumb(id: number) -> Image
+  url "https://photos.example/{id}"
+
+component App
+  state id = 0
+  resource cover = thumb(id) when id < 3
+  action next
+    id = id + 1
+  view
+    column
+      button "Next" testId="next" press=next
+      text cover.src
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    let mut live = Vec::new();
+    for id in 0..3 {
+        let cap = host.engine.take_work().pop().unwrap().capability;
+        if id == 2 {
+            host.apply(&Op::Present);
+            host.apply(&Op::Press("next"));
+        }
+        let entry = Arc::new(());
+        live.push(Arc::downgrade(&entry));
+        cap.picture
+            .as_ref()
+            .unwrap()
+            .on_release(move || drop(entry));
+        if id == 2 {
+            assert!(live.iter().all(|key| key.upgrade().is_none()));
+            return;
+        }
+        assert!(live.iter().all(|key| key.upgrade().is_some()));
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: format!(r#"{{"src":"picture:{id}","width":2,"height":3}}"#).into_bytes(),
+        };
+        assert_eq!(host.engine.deliver(&cap, reply), Verdict::Accepted);
+        assert!(live[..id].iter().all(|key| key.upgrade().is_none()));
+        assert!(live[id].upgrade().is_some());
+        host.apply(&Op::Present);
+        host.apply(&Op::Press("next"));
+    }
+}
+
+#[test]
+fn shared_reply_bytes_still_need_the_declared_type() {
+    let plan = contract::compile(
+        r#"component App:
+  resource a = firstRows() as shape number[] else empty()
+  resource b = nextRows() as shape number[] else empty()
+  resource c = labels() as shape string[] else empty()
+  view:
+    text `${a.length} ${b.length} ${c.length}`
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    let calls = engine.take_calls();
+    let cap = |name| &calls.iter().find(|c| c.source == name).unwrap().capability;
+    let reply = Reply::Called(Ok(Value::list(vec![Value::Number(7.); 256]).to_bytes()));
+    for name in ["firstRows", "nextRows"] {
+        assert_eq!(engine.deliver(cap(name), reply.clone()), Verdict::Accepted);
+    }
+    let list = |name| match engine.resource_by_name(name).unwrap() {
+        Value::List(rows) => rows,
+        _ => panic!("expected rows"),
+    };
+    assert!(exact_plan::Items::ptr_eq(list("a"), list("b")));
+    assert_eq!(engine.deliver(cap("labels"), reply), Verdict::ReplyRefused);
+    assert!(engine.call_refusal(cap("labels").ticket()).is_some());
 }

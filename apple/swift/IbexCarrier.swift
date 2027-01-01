@@ -2,38 +2,35 @@ import Dispatch
 import Foundation
 import ObjectiveC
 
-extension Data {
-  fileprivate func withCarrierBytes<T>(_ body: (UnsafePointer<UInt8>?, Int) -> T) -> T {
-    withUnsafeBytes { body($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
-  }
-}
-
 /// One app worker per session. Only the owner can deliver its replies (LLP 1208, P14).
-public final class IbexCarrierHost: @unchecked Sendable {
+public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   // Delivery can replace the worker off main. Never lend its pointer across the lock.
   private let lock = NSLock()
-  private var worker: UnsafeMutableRawPointer?
-  private var wake: Wake?
+  private var worker: AppWorker?
+  private var app: (@MainActor () -> UnsafeMutableRawPointer?)?
+
+  // Delivery may replace a registered carrier before the screen attaches it.
+  private var replaced = false
+
+  func useWindowPlan(_ current: @escaping @MainActor () -> UnsafeMutableRawPointer?) {
+    lock.withLock {
+      if !replaced { app = current }
+    }
+  }
   private weak var owner: SessionView?
 
-  private final class Wake: @unchecked Sendable {
-    weak var carrier: IbexCarrierHost?
+  var servicesPresenter: AnyObject? { owner }
 
-    func schedule(_ refused: Bool) {
-      DispatchQueue.main.async { [self] in
-        guard let carrier, let owner = carrier.owner,
-          IbexCarrierHost.attached(to: owner) === carrier
-        else { return }
-        let pending = carrier.lock.withLock { () -> Bool? in
-          guard carrier.wake === self else { return nil }
-          return !refused && owner.transferIbexImports(carrier.worker)
-        }
-        guard let pending else { return }
-        if refused { return owner.refuse("Cannot run the bundled app bytecode") }
-        if pending { owner.dispatchIbexImports() }
-        owner.take()
-      }
+  @MainActor func workerDidWake(_ wake: AppWorker.Wake, refused: Bool) {
+    guard let owner, Self.attached(to: owner) === self else { return }
+    let pending = lock.withLock { () -> Bool? in
+      guard let worker, worker.wake === wake else { return nil }
+      return !refused && owner.transferIbexImports(worker.raw)
     }
+    guard let pending else { return }
+    if refused { return owner.refuse("Cannot run the bundled app bytecode") }
+    if pending { owner.dispatchIbexImports() }
+    owner.take()
   }
 
   private static let key = unsafeBitCast(IbexCarrierHost.self, to: UnsafeRawPointer.self)
@@ -57,37 +54,45 @@ public final class IbexCarrierHost: @unchecked Sendable {
   }
 
   public static func loadBundled(plan: Data) -> IbexCarrierHost? {
-    guard let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
+    if let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
       let ibc = try? Data(contentsOf: url)
-    else { return nil }
-    return IbexCarrierHost(plan: plan, ibc: ibc)
+    {
+      return IbexCarrierHost(plan: plan, ibc: ibc)
+    }
+    return hasAppCode ? IbexCarrierHost(plan: plan, ibc: Data()) : nil
   }
 
   @MainActor func pump(_ session: UnsafeMutableRawPointer) -> Bool {
-    lock.withLock {
-      if worker == nil, let source { startWorker(source.plan, source.ibc) }
-      guard let worker else { return false }
-      return exact_mac_calls_pump(worker, session)
-    }
+    withWorker(start: true) { worker in
+      let ok = exact_mac_calls_pump(worker.raw, session)
+      if ok {
+        worker.scheduleStreamFrame { [weak self] in
+          guard let self, let owner = self.owner, Self.attached(to: owner) === self,
+            let session = owner.session
+          else { return false }
+          let outcome = self.withWorker(start: false) { w -> (Bool, Bool) in
+            let flushed = pumpLibraryStreamFrame(w.raw, session)
+            return (flushed, flushed && hasPendingLibraryLatestStream(w.raw))
+          }
+          guard let (flushed, more) = outcome, flushed else { return false }
+          owner.take()
+          return more
+            || (self.withWorker(start: false) { hasPendingLibraryLatestStream($0.raw) } ?? false)
+        }
+      }
+      return ok
+    } ?? false
   }
 
-  private func startWorker(_ plan: Data, _ ibc: Data) {
-    let wake = Wake()
-    wake.carrier = self
-    self.wake = wake
-    worker = plan.withCarrierBytes { planBytes, planCount in
-      ibc.withCarrierBytes {
-        exact_mac_calls_start(
-          planBytes, planCount, $0, $1, nil, Unmanaged.passRetained(wake).toOpaque(),
-          { context, refused in
-            if let context {
-              Unmanaged<Wake>.fromOpaque(context).takeUnretainedValue().schedule(refused)
-            }
-          },
-          { context in
-            if let context { Unmanaged<Wake>.fromOpaque(context).release() }
-          })
+  // After a reload a prompt can be the first use. Its completion must never start a worker.
+  @MainActor func withWorker<T>(start: Bool = false, _ body: (AppWorker) -> T?) -> T? {
+    lock.withLock {
+      if start, worker == nil, let source {
+        worker = source.plan.withUnsafeBytes {
+          AppWorker(owner: self, app: app?(), plan: $0.bindMemory(to: UInt8.self), ibc: source.ibc)
+        }
       }
+      return worker.flatMap(body)
     }
   }
 
@@ -98,20 +103,23 @@ public final class IbexCarrierHost: @unchecked Sendable {
   public func close() { replace(nil) }
 
   private func replace(_ next: (Data, Data)?) {
+    var retired: AppWorker?
     queue.sync {
       lock.withLock {
-        if let worker { exact_mac_calls_close(worker) }
+        retired = worker
         worker = nil
-        wake = nil
+        replaced = true
+        app = nil
         source = next
       }
       if let raw { exact_ibex_carrier_free(raw) }
       raw = nil
     }
+    // Closing the worker can invalidate a pending authentication context.
+    withExtendedLifetime(retired) {}
   }
 
   deinit {
-    if let worker { exact_mac_calls_close(worker) }
     if let raw { exact_ibex_carrier_free(raw) }
   }
 

@@ -4,7 +4,8 @@ The optional notes fixture carrier loads GET replies from `fixtures.toml` withou
 any URL in Swift. Scripted checks supply replies individually to control their order.
 
 The build selects the Core product and its optional links from the compiled
-plan (`apple/tool/src/build.rs` and `selection.rs`). The generated `Links.swift`
+plan (`apple/tool/src/build.rs`, `apple/tool/src/build/product_build.rs` and
+`apple/tool/src/selection.rs`). The generated `Links.swift`
 registry and C declarations carry that choice into the host. Check the selected
 product to see which capabilities an app ships.
 
@@ -25,8 +26,9 @@ accessibility. A scroll node makes a `UIScrollView`; its content extent is
 recomputed through every node in its content space, stopping before a nested scroller's content. The platform owns live scroll offsets: in an app with a list, each
 scroll view's newest offset is posted as a scroll observation at most once a frame, before
 the run loop sleeps (`Reports.swift`), and the engine's list decides its window and edges
-from it. In an app with a timer, the session clock is the device's monotonic clock and one
-`DispatchSourceTimer` is armed for the engine's next deadline, or none (`Wake.swift`); its
+from it. In an app with a timer, the session clock is the device's monotonic clock, which counts
+the time asleep, and one `DispatchSourceTimer` is armed for the engine's next deadline, or none
+(`Wake.swift`). That timer stops during sleep, so it is armed again when the app returns. Its
 leeway is the timers' declared tolerance or a tenth of the wait. The development host keeps
 a seek clock that only `clock` moves, and carries the wake unarmed.
 
@@ -38,10 +40,14 @@ apply the measured layout to that frame. The destination can show new data
 and run field commands while its bar moves.
 For a noninteractive sheet presentation UIKit targets the navigation
 controller. Apply its top page’s measured layout on the same path. The
-presenting bar can move with that sheet during the update.
+presenting bar can move with that sheet during the update. A layout that
+changes the size, safe area or margins of the window, a page or a pane
+acknowledges the waiting revision and takes the next one inside that layout.
 
 The observer acknowledges Back once the outgoing bar items disappear, which
-can happen after UIKit calls `didShow`. Other visible bars must also settle.
+can happen after UIKit calls `didShow`. Other bars in a transition must also
+settle. Outside a transition, only a fade or a transform delays it. A bar
+that moves because the window resized does not delay it.
 `barsMoving()` skips refresh controls and live session views hosted in the bar,
 even during finite fades. For other layers, an animation that repeats forever
 exempts only that layer. The observer still checks its children.
@@ -57,7 +63,38 @@ places content in their safe area and resizes the engine to that content rectang
 ## Styles and handles shared with web
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
-measurement and drawing. A single `corner-shape="squircle"` or
+measurement and drawing. The development host measures and wraps it with the
+native label, so write a literal value on the outermost `text`.
+
+On a standalone selectable label, UIKit uses each run’s measured font. An
+emoji can use a fallback font without changing the text beside it. Copy
+preserves the displayed text after whitespace processing and adds no line
+breaks where the label wraps.
+
+```contract
+text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"
+```
+
+With `anywhere`, a long token can shrink to a single character at minimum
+width. With `break-word`, the token can still wrap but contributes its
+unbroken width to the minimum.
+
+Use `visibility="hidden"` on a passive measurement box to keep its
+frame and the frames of its direct text children. Leave paint and
+transform styles off those nodes. They can add code to the app even
+though the hidden box draws nothing.
+
+For a recording halo, blur a solid, childless box. Give it a literal
+filter and one fixed radius for all four corners. A percentage can draw
+an ellipse on a rectangular box and is refused. Set margins and
+positioning on the parent. A parent with
+`overflow="hidden"` clips the blur.
+
+```contract
+column width=30 height=30 background-color="#ff0000" border-radius=15 filter="blur(10px)" aria-hidden=true
+```
+
+A single `corner-shape="squircle"` or
 `corner-shape="-exact-continuous"` uses UIKit’s continuous corner curve with
 the authored radius. Use `round` for circular arcs. The continuous curve
 approximates a CSS squircle.
@@ -82,14 +119,21 @@ lists inside the handle start at their adjusted top. Cancelling restores the
 starting height. For a sheet with fixed snap points, `detents(..., scroll=handoff)`
 can transfer the same contact between the list and the sheet.
 
+If a class moves, scales or fades a box with a gesture, removing that
+class restores the underlying style. For example, if the class was the
+only source of `translate`, the box returns to its original position.
+
 For a photo, place the moving box inside a clipping box. Give the moving
 box a literal id and put a handle with `transformDragFor` naming that id
 inside it. Bind both actions on the handle. `transformgeometry` receives
 clip width, clip height, photo width and photo height on mount and resize.
 `transformrelease` receives x, y, scale and the three corresponding velocities.
 The handle looks up its own ancestors, so another visit with the same id
-cannot receive the drag. For release alone, use `gesture="photo-transform()"`
-on the moving element. A two-finger twist can also rotate the photo.
+cannot receive the drag. The photo follows the finger without a transition
+and keeps following it during a fade or a change in height.
+
+For release alone, use `gesture="photo-transform()"` on the moving
+element. A two-finger twist can also rotate the photo.
 To return it upright after release, set `rotate=0` on that element.
 The release action receives no angle. Resetting only scale and translation
 leaves an unbound angle in place.
@@ -110,7 +154,7 @@ An iOS app can bind haptic cues to custom AHAP files under `apple.haptics` in
 ## Two-finger game input
 
 A world surface can read two independent contacts in one UIKit view. See
-[Two-finger input on iOS](../game/guide/TWO-FINGER.md).
+[Two-finger and multi-touch input](../game/guide/TWO-FINGER.md).
 
 ## Build and checks
 
@@ -160,7 +204,8 @@ Both `core_product` test commands compile the Contract CLI, whose target checks
 need `AndroidHybrid`. Keep `exact_android_placement` local to those commands.
 
 ```sh
-RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement' \
+RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement
+  --cfg exact_key_routes --cfg exact_app_library' \
   cargo test --locked -p exact-apple-session --features ibex-carrier --test core_product
 ```
 
@@ -226,6 +271,14 @@ a missing back item, a wrong title, reversed stack order and an extra controller
 after a pop.
 The successful `wrong-base` run uses the ordinary refusal/recovery path.
 
+To check bar clearance on the iOS simulator, run
+`cargo test -p exact-apple-tool --test s1_fold_host -- --nocapture --test-threads=1`.
+In `ShortPages.swift`, a 64-point bar appears over pages with 120 and 800 points
+of content. On both pages, `contentOffset.y` must equal `-adjustedContentInset.top`
+before and after the fitted sheet mounts. `S1_FOLD_HOST_SIM_PASSED` covers the
+unmodified host. Wait for the test result to confirm that each seeded fault
+failed at the expected check.
+
 `cargo test -p exact-apple-tool --test simulator -- --ignored applier_fixtures`
 runs the named boundary cases and actual renderer, input and Back mutations.
 Both outlet pop mutations reach their completion assertions. Each submitted name
@@ -273,16 +326,14 @@ captures also wait up to 30 seconds for two identical consecutive external image
 animation can continue beyond the app's own display callbacks. The unchanged
 pixel check still refuses an incorrect settled image.
 
-See `pieces.toml` for Apple source ceilings and `apple/ratchets.toml` for
-the measured product limits.
+See `pieces.toml` for Apple source ceilings, `apple/ratchets.toml` for the limits on
+Swift lines and `apple/ledger.toml` for the measured product limits.
 Release builds retain unwind information and omit unused Swift reflection metadata
 and the function-start debug index. Development builds retain those indices.
 A route-free plan omits the navigation source, entry-work scopes and common hooks at build time.
 The build derives this selection from the same engine admission as the link selection.
 Authored appearance is selected from the plan bindings and kernel style table.
 Heading projection is selected for a role binding or the router's not-found page.
-`applier-measurements.toml` records the common instrument: selection counts 58 and 156
-choose A. Its applier is retained in `swift/`; there is one production implementation.
 Hello omits its source; native paths and layers project backgrounds, borders,
 radii, clips and paint ranks without allocating full-size paint bitmaps.
 The release device build strips the executable, leaves it unsigned and retains the
@@ -295,6 +346,63 @@ products which select a feature keep its required symbols.
 
 ```sh
 cargo test -p exact-apple-tool --test ratchets current_device_products_stay_within_their_ceilings -- --ignored
+```
+
+### Image callbacks in a fixed iPhone build
+
+Build the sample with `cargo run -p exact-apple-tool -- build device core --app apps/apple-images/app.contract`.
+Its bundled picture runs `loaded` and its failed request passes `"error"` to
+`failed`. Neither action needs the native controls catalogue. A load action
+that takes an `ImageLoadEvent` also selects the source dimensions. With the
+sample's 40 by 20 pixel PNG, this label reads `PHOTO 40 × 20` even though the
+image is displayed at twice that size.
+
+```contract
+component App:
+  state size = "Loading"
+  action loaded(e: ImageLoadEvent):
+    size = `photo ${e.naturalWidth} × ${e.naturalHeight}`
+  view:
+    column:
+      image "assets/sample.png" alt="" width=80 height=40 load=loaded
+      text size text-transform="uppercase"
+```
+
+To put a symbol on a button face, nest it inside the button. A sibling
+image uses its own image view. A fixed iOS build includes the button
+symbol reader for any image that can appear inside a button, regardless
+of image source or button appearance. This includes conditional images
+and a button’s `progress` spinner. Embedded and reloadable hosts keep
+the reader for later buttons.
+
+Before adding the first such image or spinner in an update, ship a binary
+with the reader. For older builds that did not record the reader, the
+publisher checks whether the recovery plan already used it.
+
+```contract
+component App:
+  state shown = true
+  view:
+    column:
+      button:
+        text "Play"
+        if shown:
+          image "symbol:play-fill" -exact-symbol-effect="replace"
+```
+
+The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`
+builds the sample and a control with empty boxes in place of its images.
+Both use keyed rows and load data without an account. Their link maps must
+omit account setup, the tab stack dependency check, component entry and
+pane queries. To see what selects a pane query, change the row's
+`width=280` to `width="calc(50cqw + 8px)"` and rebuild. The width now
+depends on the nearest pane. Builds that accept replacement plans keep the
+pane, tab and component readers. Run the comparison on the original source
+from the repository root and read the stripped bytes by crate in
+`target/image-size/products.json`.
+
+```sh
+cargo test -p exact-apple-tool --test images feature_bytes_follow_the_image_plan -- --ignored
 ```
 
 ## Boundary calls
@@ -323,6 +431,9 @@ node ID. Zero and `UInt32.max` remain node IDs. Reading order for
 text queries includes covered entries, while the accessibility order excludes them.
 `exact_session_error` consumes a reported refusal and lends its bytes until the
 next output, so a later quiet take cannot report it as a failed apply.
+Look for `Exact refused` in the app log. A development host also shows the
+diagnostic on screen. A release app keeps the current page visible. If the
+first page fails to open, it asks the user to open the app again.
 
 ## Interface gaps and later passes
 
@@ -374,6 +485,29 @@ frames to zero. Every mutation must fail its corresponding comparison.
 
 ## Launch
 
+A shared Core window on iOS or macOS can pass its decoded plan to the
+TypeScript worker. Keep the app source and its call in the same release.
+For example, this resource calls the function in the adjacent `app.ts`.
+
+```contract
+component Notes
+  state body = "hi"
+  resource out = formatNote(body) as shape string else empty()
+  view
+    text out
+```
+
+```ts
+export function formatNote(body: string): string {
+  return body;
+}
+```
+
+The worker keeps its own runtime. A reload or a start without a shared
+app decodes the supplied plan. Run
+`cargo test -p exact-apple-session --features ibex-carrier --lib worker_uses_the_windows_decode`
+to check plan identity and refusal of truncated replacement bytes.
+
 `launchProxy` reads kernel process start to the target time of the first
 post-commit display-link callback. It estimates a display opportunity; an
 outside observation is needed to establish presentation. Simulator checks
@@ -391,6 +525,21 @@ observed pair below; a notes development build compiles that file without the de
 for its geometry helper. An app observed so and launched with `--tree <name>` writes the
 three to `Documents/<name>` no sooner than its third display-link callback. The build
 refuses any other device executable that holds the observer's log subsystem.
+
+In both the app and the reference, `--tree` writes `sessions[i].traits` beside
+`viewport`. Each capture reads the mounted `SessionView`'s `traitCollection`.
+Two sessions in one window can differ. A descendant can override these values
+locally without changing the session sample.
+
+| Field | UIKit value |
+|---|---|
+| `userInterfaceStyle` | `light`, `dark` or `unspecified` |
+| `preferredContentSizeCategory` | The raw category string, such as `UICTContentSizeCategoryL` for Large or `UICTContentSizeCategoryAccessibilityM` for Accessibility 1 |
+| `accessibilityContrast` | `normal`, `high` or `unspecified` |
+| `layoutDirection` | `leftToRight`, `rightToLeft` or `unspecified` |
+
+An unrecognized style, contrast or direction reads as `unknown`. Check the
+sample against the intended settings before comparing screenshots.
 
 The tool builds device products (`prebuild device`, then `build device` with
 `development`, `reference`, `core` or `core-seed`) and reads their bytes. They are

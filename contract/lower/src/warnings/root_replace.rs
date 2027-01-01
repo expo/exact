@@ -1,7 +1,7 @@
 //! `lower-replace-root`: a `replace` that the router refuses on the screen a launch
 //! opens. A launch at `/` opens one root route, `T`, as the only visit of its stack,
-//! and while `T` is alone the router keeps the stack's root route: a location matching
-//! any other route is refused ("replace cannot change the tab's root route",
+//! and while `T` is alone only another root of its tab can replace it. A location
+//! matching any other route is refused ("replace cannot change the tab's root route",
 //! `exact_route::replace`), the value is returned unchanged and only the log says so. A
 //! welcome screen at `/` whose Continue button replaces it with a main-list route
 //! therefore leaves that button doing nothing. The claim: if the app boots and draws
@@ -33,27 +33,142 @@
 //!   that the router or `path()` calls.
 //!
 //! Tabs and every other form are the benefit of the
-//! doubt, and a hidden or disabled button is left alone as plainly unused. The file's
-//! other warning is the router's too: [`select_after_push`].
+//! doubt, and a hidden or disabled button is left alone as plainly unused.
 
 use crate::LowerError;
-use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, Stmt, TemplatePart};
+use contract_syntax::{
+    inline::routes::asks_guards, Attr, BinOp, Component, Expr, Node, Span, Stmt, TemplatePart,
+};
 use contract_types::Checked;
 use exact_route::Table;
 use std::collections::BTreeSet;
 
-/// The router's warnings: [`root_replace`]'s, [`select_after_push`]'s, and
-/// `warn-open-window-activation` (`LLP 1212.002` D3).
 pub(super) fn router(checked: &Checked<'_>) -> Vec<LowerError> {
     let mut out = root_replace(checked);
     out.extend(select_after_push(checked));
     out.extend(open_window_activation(checked));
+    empty_path_parameters(checked, &mut out);
     out
+}
+
+/// The routes for which a test of the top route or the current entry of a stack loop holds. Routes
+/// that share an arm of an `outlet` are joined by `||`.
+fn routes_named<'e>(cond: &'e Expr, slot: &str, entry: Option<&str>) -> Option<Vec<&'e str>> {
+    let (a, b) = match cond {
+        Expr::Binary(BinOp::Eq, a, b, _) => (a, b),
+        Expr::Binary(BinOp::Or, a, b, _) => {
+            let mut routes = routes_named(a, slot, entry)?;
+            routes.extend(routes_named(b, slot, entry)?);
+            return Some(routes);
+        }
+        _ => return None,
+    };
+    let named = |visit: &Expr, value: &'e Expr| match (visit, value) {
+        (Expr::Member(base, field, _), Expr::Str(route, _)) if field == "name" => {
+            let visit = match &**base {
+                Expr::Ident(e, _) => Some(e.as_str()) == entry,
+                Expr::Call(top, args, _) => {
+                    top == "top" && matches!(args.as_slice(), [Expr::Ident(n, _)] if n == slot)
+                }
+                _ => false,
+            };
+            visit.then_some(route.as_str())
+        }
+        _ => None,
+    };
+    named(a, b).or_else(|| named(b, a)).map(|route| vec![route])
+}
+
+/// A route can open directly with the root's initial state. Other conditions
+/// and repeated rows can delay the link until the state has changed.
+fn empty_path_parameters(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+    let (Some(routes), Some(root)) = (&checked.file.routes, checked.file.components.first()) else {
+        return;
+    };
+    let fns = &checked.types.shapes.fns;
+    if fns.contains_key("path") {
+        return;
+    }
+    let empty: BTreeSet<_> = root
+        .states
+        .iter()
+        .filter(|s| {
+            let mut init = &s.expr;
+            while let Expr::Typed(inner, ..) = init {
+                init = inner;
+            }
+            matches!(init, Expr::Str(value, _) if value.is_empty())
+        })
+        .map(|s| s.name.as_str())
+        .collect();
+    if empty.is_empty() {
+        return;
+    }
+    let mut stack: Vec<_> = root.view.iter().rev().collect();
+    while let Some(node) = stack.pop() {
+        let attrs = match node {
+            Node::Element {
+                attrs, children, ..
+            } => {
+                stack.extend(children.iter().rev());
+                attrs
+            }
+            // A checked view let cannot shadow a state (LLP 1223.001 D5).
+            Node::Let { body, .. } | Node::WithStyle { body, .. } => {
+                stack.extend(body.iter().rev());
+                continue;
+            }
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } if !fns.contains_key("top") && routes_named(cond, &routes.slot, None).is_some() => {
+                stack.extend(otherwise.iter().rev());
+                stack.extend(then.iter().rev());
+                continue;
+            }
+            _ => continue,
+        };
+        let Some((route, args)) = link_path(attrs) else {
+            continue;
+        };
+        for arg in args {
+            // Named query arguments can be empty.
+            let Expr::Ident(name, span) = arg else {
+                continue;
+            };
+            if empty.contains(name.as_str()) {
+                out.push(LowerError {
+                    id: "lower-empty-path-parameter",
+                    message: format!(
+                        "`{name}` starts empty. The view cannot open while `path` uses that empty segment for `{route}`. Put the link inside `if {name} != \"\":`."
+                    ),
+                    span: *span,
+                });
+            }
+        }
+    }
+}
+
+fn link_path(attrs: &[Attr]) -> Option<(&str, &[Expr])> {
+    let href = attrs.iter().rev().find(|a| a.name == "href")?;
+    let mut base = &href.value;
+    while let Expr::Binary(BinOp::Add, left, ..) = base {
+        base = left;
+    }
+    let Expr::Call(function, args, _) = base else {
+        return None;
+    };
+    match args.as_slice() {
+        [Expr::Str(route, _), rest @ ..] if function == "path" => Some((route, rest)),
+        _ => None,
+    }
 }
 
 /// `warn-open-window-activation`: `openWindow(...)` reached from a `task` timer
 /// or `mutation ... then` completion action runs outside user activation, where
-/// browsers block popups (`LLP 1212.002` D3).
+/// browsers block popups (`LLP 1212.002` D3). One for each such action, at its first call.
 fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
     if checked.file.routes.is_none() {
         return Vec::new();
@@ -130,17 +245,21 @@ fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
         let mut visited = BTreeSet::from([action_name]);
         let mut found = Vec::new();
         walk_stmts(&action.body, &actions, &mut visited, &mut found);
-        for span in found {
-            if seen.insert((span.source_id, span.line, span.col)) {
-                out.push(LowerError {
-                    id: "warn-open-window-activation",
-                    message: format!(
-                        "`openWindow(...)` is called from {kind_label} (`{action_name}`), outside direct user activation; browsers block popups opened asynchronously"
-                    ),
-                    span,
-                });
-            }
-        }
+        found.retain(|span| seen.insert((span.source_id, span.line, span.col)));
+        let Some(&span) = found.first() else {
+            continue;
+        };
+        let calls = match found.len() {
+            1 => String::new(),
+            n => format!(" in {n} calls"),
+        };
+        out.push(LowerError {
+            id: "warn-open-window-activation",
+            message: format!(
+                "`openWindow(...)` is called from {kind_label} (`{action_name}`){calls}, outside direct user activation; browsers block popups opened asynchronously"
+            ),
+            span,
+        });
     }
     out
 }
@@ -171,6 +290,7 @@ fn root_replace(checked: &Checked<'_>) -> Vec<LowerError> {
         slot: &decl.slot,
         table,
         launched: &launched.name,
+        tab: &launched.tab,
     };
     let Some((navigation, routes)) = app.navigation_root() else {
         return Vec::new();
@@ -250,7 +370,7 @@ fn pushed_block<'a>(body: &'a [Stmt], nav: &str, scope: &mut Bound<'a>, out: &mu
             }
             Stmt::Assign { expr, .. } => selects(expr, nav, scope, out),
             Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                for a in args {
+                for a in args.iter().chain(s.send_key()) {
                     selects(a, nav, scope, out);
                 }
             }
@@ -348,7 +468,7 @@ fn selects<'a>(e: &'a Expr, nav: &str, scope: &mut Bound<'a>, out: &mut Vec<Lowe
                     };
                     out.push(LowerError {
                         id: "lower-select-after-push",
-                        message: format!("this `select` does not land the visit on {tab}: {why}. To open a location on its route's declared tab, write `open({nav}, url)`, which puts the route's declared chain in place of that tab's stack (docs/recipes/tabs.md)"),
+                        message: format!("this `select` does not land the visit on {tab}: {why}. To open a location on its route's declared tab, write `open({nav}, url)`, which puts the route's declared chain in place of that tab's stack (`contract vocab tabs`)"),
                         span: *span,
                     });
                 }
@@ -386,6 +506,7 @@ struct App<'a> {
     table: &'a Table,
     /// The root route a launch at `/` opens alone.
     launched: &'a str,
+    tab: &'a str,
 }
 
 /// An element that may be hidden, or not pressable, while it holds this
@@ -539,8 +660,12 @@ impl App<'_> {
             else {
                 continue;
             };
-            match self.route_named(cond, entry) {
-                Some(route) if route == self.launched => {
+            match routes_named(cond, self.slot, Some(entry)) {
+                Some(routes) if routes.contains(&self.launched) => {
+                    let then = match &then[..] {
+                        [Node::When { then: page, .. }] if asks_guards(then) => page,
+                        _ => then,
+                    };
                     for node in then {
                         let Node::Element { attrs, .. } = node else {
                             continue;
@@ -554,28 +679,6 @@ impl App<'_> {
                 None => {}
             }
         }
-    }
-
-    /// The route a condition chooses the visit of: `e.name == "<route>"`
-    /// for the stack's visit, or `top(nav).name == "<route>"`.
-    fn route_named<'e>(&self, cond: &'e Expr, entry: &str) -> Option<&'e str> {
-        let Expr::Binary(BinOp::Eq, a, b, _) = cond else {
-            return None;
-        };
-        let named = |visit: &Expr, value: &'e Expr| match (visit, value) {
-            (Expr::Member(base, field, _), Expr::Str(route, _)) if field == "name" => {
-                let visit = match &**base {
-                    Expr::Ident(e, _) => e == entry,
-                    Expr::Call(top, args, _) => {
-                        top == "top" && matches!(args.as_slice(), [a] if self.is_slot(a))
-                    }
-                    _ => false,
-                };
-                visit.then_some(route.as_str())
-            }
-            _ => None,
-        };
-        named(a, b).or_else(|| named(b, a))
     }
 
     /// The `press` of each `button` reached through elements only, none of
@@ -643,7 +746,7 @@ impl App<'_> {
                 let values = rest
                     .iter()
                     .map(|a| match a {
-                        Expr::Str(v, _) => Some(v.as_str()),
+                        Expr::Str(v, _) | Expr::EnumVariant { variant: v, .. } => Some(v.as_str()),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -652,7 +755,7 @@ impl App<'_> {
             _ => return None,
         };
         let to = self.table.matches(&url)?.name;
-        (to != self.launched).then_some(to)
+        (to != self.launched && !self.table.is_tab_root(self.tab, &to)).then_some(to)
     }
 
     /// The route a pressed action's `replace` names, and where, when the
@@ -695,7 +798,7 @@ impl App<'_> {
 
     fn message(&self, to: &str) -> String {
         let (nav, launched) = (self.slot, self.launched);
-        format!("if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `{to}` does not open: a launch at `/` opens `{launched}` as the only screen of its stack, where the router keeps the stack's root route and returns `{nav}` unchanged (the log says \"replace cannot change the tab's root route\"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `{launched}` shows inside it (docs/recipes/first-launch.md). To open `{to}` over `{launched}`, with a Back to it, write `push`")
+        format!("if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `{to}` does not open: a launch at `/` opens `{launched}` as the only screen of its stack, where the router keeps the stack's root route and returns `{nav}` unchanged (the log says \"replace cannot change the tab's root route\"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `{launched}` shows inside it (`contract vocab first-launch`). To open `{to}` over `{launched}`, with a Back to it, write `push`")
     }
 }
 

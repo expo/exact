@@ -4,7 +4,8 @@
 extern crate alloc;
 
 #[cfg(exact_core_no_std)]
-pub(crate) mod no_std_prelude {
+#[doc(hidden)]
+pub mod no_std_prelude {
     pub use alloc::{
         borrow::ToOwned,
         boxed::Box,
@@ -75,6 +76,13 @@ mod calculation;
 mod canonical;
 mod canonical_bytes;
 pub mod child_list;
+mod cold_absolute;
+mod cold_child;
+pub use cold_absolute::{AbsoluteBox, AbsoluteParent};
+pub use cold_child::{
+    border_box, childless_needs_tracks, has_tracks, leaf_baseline, rect_fits_in_box,
+    sized_by_tracks, ChildSummary,
+};
 pub mod fragment;
 mod host;
 pub use host::{HostAxis, HostBlock};
@@ -100,6 +108,7 @@ mod positioned;
 mod ratio;
 pub mod receipt;
 mod scroll;
+mod settled;
 pub mod shaper;
 pub mod space;
 mod sticky;
@@ -116,7 +125,7 @@ pub use incremental::*;
 pub use interim::*;
 pub use job::*;
 pub use lanes::{
-    LaneCheckpoint, LaneItemList, LaneItemRecord, LanesRecord, LANE_CHECKPOINT_STRIDE,
+    LaneCheckpoint, LaneItemList, LaneItemRecord, LanesRecord, LanesShape, LANE_CHECKPOINT_STRIDE,
     LANE_CHUNK_SIZE,
 };
 pub use leaf::*;
@@ -125,6 +134,7 @@ pub use positioned::*;
 pub use ratio::*;
 pub use receipt::*;
 pub use scroll::*;
+pub use settled::*;
 pub use shaper::*;
 pub use space::*;
 pub use sticky::*;

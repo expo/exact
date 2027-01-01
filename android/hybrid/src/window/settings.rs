@@ -1,7 +1,7 @@
 //! Settings belong to the standalone app's private preferences domain.
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
+use exact_plan_observe::{not_saved, restore_state, save};
 
 pub(crate) struct Preferences<F>(pub(crate) F);
 
@@ -9,17 +9,22 @@ impl<F: Fn(&str, Option<&str>) -> Option<String> + Send + Sync> RootSettings for
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let slot = plan.slot(id);
         let text = (self.0)(plan.str(slot.name), None)?;
-        if text.len() > PERSIST_LIMIT {
-            return None;
-        }
-        decode(plan, slot.ty, text.as_bytes())
+        restore_state(plan, id, text.as_bytes(), |why| {
+            crate::log_warning(Some(why.into()))
+        })
+    }
+
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        // None reads. Empty text cannot encode a JSON value, even an empty string.
+        (self.0)(plan.str(plan.slot(id).name), Some(""));
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let mut text = String::new();
-        encode(value, &mut text);
-        if text.len() <= PERSIST_LIMIT {
-            (self.0)(plan.str(plan.slot(id).name), Some(&text));
-        }
+        let slot = plan.slot(id);
+        let Some(text) = save(plan, slot.ty, value) else {
+            return crate::log_warning(Some(not_saved(plan.str(slot.name))));
+        };
+        (self.0)(plan.str(slot.name), Some(&text));
     }
 }

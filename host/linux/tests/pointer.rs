@@ -100,7 +100,7 @@ fn port(host: &Host, name: &str) -> exact_linux::paint::Scroller {
 fn ringed(host: &Host, name: &str) -> bool {
     let rect = shown(host, name);
     let frame = &host.presented().unwrap().frame;
-    frame.pixel(rect.x + 3, rect.y + 3) == Some(0xff00_0000)
+    frame.pixel(rect.x + 3, rect.y + 3).unwrap() & 0xff < 0x10
 }
 
 #[test]
@@ -170,6 +170,15 @@ fn seeded_a_held_button_needs_the_same_id_until_release() {
         host.frame().unwrap();
     }
     host.pointer_up(x, y).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "count"), "2");
+
+    host.touch_down(1, x, y);
+    for key in ["ArrowDown", "ArrowUp"] {
+        host.stroke(key, Default::default(), false).unwrap();
+        host.frame().unwrap();
+    }
+    host.touch_up(1).unwrap();
     host.frame().unwrap();
     assert_eq!(text(&host, "count"), "2");
 }
@@ -337,6 +346,19 @@ fn a_tap_that_drifts_inside_the_slop_still_presses_at_its_lift() {
         ("under;", "under")
     );
     assert!(!ringed(&host, "under"));
+}
+
+#[test]
+fn a_tap_cannot_press_a_button_that_scrolled_away() {
+    let mut host = boot();
+    let (x, y) = centre(&host, "row1");
+    host.touch_down(1, x, y);
+    host.wheel(x, y, 80.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (0., 80.));
+    host.touch_up(1).unwrap();
+    assert_eq!(text(&host, "log"), "");
+    assert_eq!(host.focus(), None);
 }
 
 #[test]
@@ -535,6 +557,63 @@ fn wheel_pan_and_keys_chain_to_ancestors_not_overlapping_siblings() {
     }
 }
 
+#[test]
+fn wheel_starts_at_the_visible_position_after_resize() {
+    let mut host = support::boot(
+        r#"component App
+  view
+    scroll testId="port" width=100 height="100%"
+      text "Rows" height=200
+"#,
+        (100, 100),
+    );
+    host.wheel(5., 5., 48.).unwrap();
+    for (height, shown) in [(100, 48.), (180, 20.), (100, 48.), (180, 20.)] {
+        host.resize((100, height)).unwrap();
+        host.frame().unwrap();
+        assert_eq!(port(&host, "port").offset, shown);
+    }
+    host.wheel(5., 5., -12.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(port(&host, "port").offset, 8.);
+}
+
+#[test]
+fn focus_keys_and_pan_use_the_visible_inner_offset_after_resize() {
+    let mut host = support::boot(
+        r#"component App
+  view
+    scroll testId="outer" width=100 height="100%"
+      text "Header" height=60
+      scroll testId="inner" height="100%"
+        text "Before" height=130
+        button "Target" testId="target" height=30
+        text "After" height=40
+"#,
+        (100, 100),
+    );
+    host.wheel(5., 70., 48.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (48., 0.));
+    host.resize((100, 180)).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 0.));
+    host.wheel(5., 70., 10.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 10.));
+
+    // The button ends at 200 in the outer content. Tab reveals the last 10 pixels.
+    host.stroke("Tab", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(focused(&host), "target");
+    assert_eq!(nested(&host), (20., 20.));
+    host.stroke("ArrowDown", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 38.));
+    finger(&mut host, (5., 70.), &[(5., 80.), (5., 92.)]);
+    assert_eq!(nested(&host), (8., 38.));
+}
+
 fn split() -> Host {
     support::boot(include_str!("split.contract"), (667, 200))
 }
@@ -669,4 +748,604 @@ fn split_placeholder_loses_focus_and_keeps_its_state_while_collapsed() {
     assert!(host.snapshot().reading_order().contains(&add));
     click_on(&mut host, "add");
     assert_eq!(text(&host, "total"), "Total 2");
+}
+
+#[cfg(feature = "drag-source")]
+#[test]
+fn seeded_lift_owns_one_visible_press_and_keeps_the_original_text() {
+    let mut host = support::boot(
+        r##"component App:
+  state name = "朝 ☕"
+  state clicked = false
+  action edit:
+    name = "New text"
+  action open:
+    clicked = true
+  view:
+    column:
+      link href="#detail" testId="card" id=name press=open draggable=true dataTransfer=DataTransfer(text=name) width=160 height=32:
+        text name
+      button "Edit" testId="edit" press=edit height=32
+      if clicked:
+        text "Reader" testId="opened"
+"##,
+        (320, 240),
+    );
+    let at = centre(&host, "card");
+    let other = centre(&host, "edit");
+    let down = |host: &mut Host| {
+        host.pointer_down(at.0, at.1).unwrap();
+        host.frame().unwrap();
+    };
+    let up = |host: &mut Host| {
+        host.pointer_up(at.0, at.1).unwrap();
+        host.frame().unwrap();
+    };
+    assert!(host.take_drag_source(at).is_none());
+    host.pointer_down(at.0, f32::NAN).unwrap();
+    up(&mut host);
+    assert!(host.find("opened").is_none());
+    down(&mut host);
+    assert!(host.take_drag_source(other).is_none());
+    assert!(host.take_drag_source((f32::NAN, at.1)).is_none());
+    host.pointer_leave();
+    assert!(host.take_drag_source(at).is_none());
+    down(&mut host);
+    let held = host.take_drag_source(at).unwrap();
+    assert!(host.take_drag_source(at).is_none());
+    up(&mut host);
+    assert!(host.find("opened").is_none());
+    down(&mut host);
+    host.press(host.find("edit").unwrap()).unwrap();
+    assert!(host.take_drag_source(at).is_none());
+    host.frame().unwrap();
+    assert!(host.take_drag_source(at).is_none());
+    assert_eq!(held.text(), "朝 ☕");
+    down(&mut host);
+    assert_eq!(host.take_drag_source(at).unwrap().text(), "New text");
+    down(&mut host);
+    up(&mut host);
+    assert!(host.find("opened").is_some());
+}
+
+#[test]
+fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.detail} ${e.offsetX} ${e.offsetY}`
+  view:
+    column:
+      button "Chart" appearance="none" height=48 margin-left=8 press=pick testId="chart"
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let rect = shown(&host, "chart");
+    let (x, y) = (rect.x as f32 + 10., rect.y as f32 + 15.);
+    let start = std::time::Instant::now();
+    for (time, count) in [(100, 1), (250, 2), (1250, 1)] {
+        let at = start + std::time::Duration::from_millis(time);
+        host.pointer_down_at(x, y, at).unwrap();
+        host.pointer_up(x, y).unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "result"), format!("{count} 10 15"), "at {time}");
+    }
+    host.touch_down(7, x, y);
+    host.touch_move(7, x + 2., y + 3.).unwrap();
+    host.touch_up(7).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "1 12 18");
+    finger(&mut host, (x, y), &[]);
+    assert_eq!(text(&host, "result"), "1 10 15");
+    host.pointer_down_at(x, y, start + std::time::Duration::from_millis(1300))
+        .unwrap();
+    host.pointer_up(x, y).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "1 10 15");
+}
+
+/// A display has no lock keys, so they are off.
+#[test]
+fn a_press_names_its_element_and_its_pointer() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.target} ${e.pointerType}${e.getModifierState("CapsLock") ? " caps" : ""}`
+  view:
+    column:
+      button press=pick testId="save" id="save" appearance="none" height=48 width=200:
+        text "Save" id="label" width=80 height=30
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let save = shown(&host, "save");
+    let edge = (save.x as f32 + 1., save.y as f32 + 1.);
+    let label = (save.x as f32 + 20., save.y as f32 + 24.);
+    click(&mut host, label);
+    assert_eq!(text(&host, "result"), "label mouse");
+    finger(&mut host, label, &[]);
+    assert_eq!(text(&host, "result"), "label touch");
+    click(&mut host, edge);
+    assert_eq!(text(&host, "result"), "save mouse");
+    host.press(host.find("save").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "save ");
+}
+
+#[cfg(feature = "dialogs")]
+#[test]
+fn seeded_click_uses_the_centered_dialog() {
+    let source = PAGE.replace(
+        "action press(which: string)\n    log = `${log}${which};`",
+        "action press(which: string, e: MouseEvent)\n    log = `${e.offsetX} ${e.offsetY}`",
+    );
+    let mut host = support::boot(&source, (400, 480));
+    click_on(&mut host, "ask");
+    let r = shown(&host, "yes");
+    click(&mut host, ((r.x + 5) as f32, (r.y + 6) as f32));
+    assert_eq!(text(&host, "log"), "5 6");
+}
+
+#[test]
+fn a_backdrop_covers_the_page_in_the_scheme_of_its_dialog() {
+    let source = |scheme: &str, rows: &str, id: &str| {
+        format!(
+            r##"theme:
+  veil="light-dark(#0000ff80, #00ff0080)"
+component App:
+  view:
+    column width="100%" height="100%" background-color="#ff0000":
+      button "Ask" command="show-modal" commandfor="{id}" testId="ask"
+      dialog id="sure" closedby="any" width=100 height=60 {scheme} aria-label="Sure":
+{rows}        text "Sure?" testId="sure-text"
+      dialog id="plain" width=100 height=60 aria-label="Plain":
+        text "Plain"
+"##
+        )
+    };
+    let block = |rows: &str| format!("        ::backdrop:\n          {rows}\n");
+    let color = block("background-color=\"veil\"");
+    let blur = block("backdrop-filter=\"blur(8px)\"");
+    // The page is red. What covers it is half blue, half green, or the 30% black of the host.
+    let (blue, green) = (0xff7f_0080, 0xff7f_8000);
+    let host_dim = if cfg!(feature = "dialogs") {
+        0xffb2_0000
+    } else {
+        0xffff_bfbf
+    };
+    for (scheme, rows, id, light, dark) in [
+        ("", color.as_str(), "sure", blue, green),
+        ("color-scheme=\"dark\"", &color, "sure", green, green),
+        ("color-scheme=\"light\"", &color, "sure", blue, blue),
+        ("", &blur, "sure", host_dim, host_dim),
+        ("", &color, "plain", host_dim, host_dim),
+    ] {
+        let mut host = support::boot(&source(scheme, rows, id), (300, 200));
+        let corner = |host: &mut Host| *host.stage().frame.pixels.last().unwrap();
+        assert_eq!(
+            corner(&mut host),
+            0xffff_0000,
+            "a closed dialog covers nothing"
+        );
+        click_on(&mut host, "ask");
+        assert_eq!(corner(&mut host), light, "{scheme} {rows} {id}");
+        host.set_dark(true);
+        host.frame().unwrap();
+        assert_eq!(corner(&mut host), dark, "{scheme} {rows} {id}, dark");
+    }
+}
+
+fn right_to_left_rail(snap: &str) -> Host {
+    let source = format!(
+        r#"component App
+  view
+    column direction="rtl" width=320
+      scroll display="flex" flex-direction="row" width=160 height=50 overflow-x="auto" overflow-y="hidden" scroll-snap-type="{snap}"
+        for i in range(4) key=i
+          button `Card ${{i}}` appearance="none" width=100 height=50 flex-shrink=0 scroll-snap-align="start" testId=`card-${{i}}`
+"#
+    );
+    support::boot(&source, (320, 200))
+}
+
+#[test]
+fn a_right_to_left_rail_starts_at_its_right_edge() {
+    let host = right_to_left_rail("none");
+    // The port ends at 320, and its content continues to the left.
+    assert_eq!(shown(&host, "card-0").x, 220);
+    assert_eq!(shown(&host, "card-1").x, 120);
+}
+
+#[cfg(feature = "pointing")]
+#[test]
+fn a_right_to_left_rail_scrolls_to_its_last_card() {
+    use exact_linux::bars::Axis;
+    let mut host = right_to_left_rail("none");
+    host.wheel_turn(240., 20., Axis::Across, -45.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-0").x, 265);
+    host.wheel_turn(240., 20., Axis::Across, -900.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-3").x, 160);
+
+    // A card rests with its right edge at the right of the port.
+    let mut host = right_to_left_rail("x mandatory");
+    host.wheel_turn(240., 20., Axis::Across, -120.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-1").x, 220);
+}
+
+#[cfg(feature = "pointing")]
+#[test]
+fn seeded_click_after_scrolling_sideways() {
+    let mut host = support::boot(
+        r#"component App
+  state log = ""
+  action pick(e: MouseEvent)
+    log = `${e.clientX} ${e.offsetX}`
+  view
+    column
+      scroll width=160 height=80
+        button "Chart" appearance="none" width=400 height=50 press=pick testId="chart"
+      text log testId="log"
+"#,
+        (320, 200),
+    );
+    host.wheel_turn(40., 20., exact_linux::bars::Axis::Across, 45.)
+        .unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "chart").x, -45);
+    click(&mut host, (30., 20.));
+    assert_eq!(text(&host, "log"), "30 75");
+}
+
+/// A painted slider marks what a GTK slider marks: each enabled suggestion that it can hold,
+/// under the place of its thumb, while the marks have room.
+#[cfg(feature = "slider")]
+#[test]
+fn a_painted_slider_marks_its_suggestions() {
+    let source = |max: i32, list: &str, width, rtl| {
+        let goal = max - 10;
+        let turn = if rtl { r#" direction="rtl""# } else { "" };
+        format!(
+            r##"component App:
+  state goal = {goal}
+  view:
+    column width=320 height=60 background-color="#ffffff"{turn}:
+      input type="range" min=5 max={max} step=5 bind=goal testId="goal" aria-label="Minutes" width={width} height=40{list}
+      datalist id="goals":
+        option "5"
+        option "10" disabled=true
+        option "12"
+        option "20"
+        option "25"
+        option "900"
+"##
+        )
+    };
+    // The columns below the rail that the slider paints outside its thumb.
+    let marks = |source: String| {
+        let plan = contract::compile(&source).unwrap();
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 60)).unwrap();
+        host.frame().unwrap();
+        let slider = shown(&host, "goal");
+        // Half a thumb is left free at each end of the rail.
+        let (start, y) = (slider.x + 12, slider.y + slider.h / 2 + 6);
+        let frame = &host.presented().unwrap().frame;
+        let ink = |x: &i32| frame.pixel(*x, y) != frame.pixel(319, 59);
+        let columns: Vec<_> = (0..320).filter(ink).map(|x| x - start).collect();
+        (columns, slider.w - 24)
+    };
+    let list = r#" list="goals""#;
+    let thumb = |at: i32| move |x: &i32| (x - at).abs() > 9;
+    let (columns, w) = marks(source(25, list, 224, false));
+    assert_eq!(w, 200);
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 149, 150, 199, 200]);
+    let (columns, _) = marks(source(25, list, 224, true));
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 49, 50, 199, 200]);
+    // Two marks would be closer than 8 pixels, and a slider without `list` has none.
+    for (max, list, at) in [(500, list, 196), (25, "", 100)] {
+        let (columns, _) = marks(source(max, list, 224, false));
+        let seen: Vec<_> = columns.into_iter().filter(thumb(at)).collect();
+        assert_eq!(seen, [0; 0], "{max}");
+    }
+}
+
+/// A slider that sets a dial of the design draws the page in the colour of its value.
+#[cfg(feature = "slider")]
+#[test]
+fn a_dragged_slider_moves_the_colours_that_follow_its_dial() {
+    let boot = |plan| {
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 100)).unwrap();
+        host.frame().unwrap();
+        host
+    };
+    let page = |host: &Host| host.presented().unwrap().frame.pixel(310, 90);
+    let mut host = boot(support::dial::app());
+    assert_eq!(page(&host), page(&boot(support::dial::fixed(295))));
+    for (part, hue) in [(0.5, 180), (1., 360), (0., 0)] {
+        let track = shown(&host, "hue");
+        let y = track.y as f32 + track.h as f32 / 2.;
+        // The press starts elsewhere on the track, and the release past its end counts as the end.
+        host.pointer_down(track.x as f32 + track.w as f32 * 0.25, y)
+            .unwrap();
+        let x = track.x as f32 + track.w as f32 * part;
+        host.pointer_up(x, y).unwrap();
+        host.frame().unwrap();
+        assert_eq!(page(&host), page(&boot(support::dial::fixed(hue))), "{hue}");
+    }
+}
+
+/// A slider in an open dialog follows the pointer when an element before the dialog has the
+/// dialog's `id` as its `testId`.
+#[cfg(feature = "slider")]
+#[test]
+fn a_slider_moves_in_a_dialog_that_shares_its_name() {
+    let source = r#"component App:
+  state level = 0
+  action pick(value: number):
+    level = value
+  view:
+    column:
+      text "Label" testId="sound"
+      text `${level}` testId="level"
+      button "Open" command="show-modal" commandfor="sound" testId="open"
+      dialog id="sound" width=220 height=60 aria-label="Sound":
+        input type="range" min=0 max=100 value=level input=pick aria-label="Level" testId="range" width=200 height=20
+"#;
+    let mut host = support::boot(source, (320, 200));
+    host.press(host.find("open").unwrap()).unwrap();
+    host.frame().unwrap();
+    let track = shown(&host, "range");
+    let y = track.y as f32 + track.h as f32 / 2.;
+    host.pointer_down(track.x as f32 + track.w as f32 / 2., y)
+        .unwrap();
+    host.pointer_up((track.x + track.w) as f32, y).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "level"), "100");
+}
+
+/// Each control and each paint in the design's accent has it at the value of the dial, in a light
+/// and a dark window: the frame is the one of an app that names the two colours.
+#[cfg(feature = "slider")]
+#[test]
+fn controls_take_the_accent_that_follows_a_dial() {
+    let boot = |plan, dark| {
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 400)).unwrap();
+        host.set_dark(dark);
+        host.frame().unwrap();
+        host
+    };
+    let slide = |host: &mut Host, part: f32| {
+        let track = shown(host, "hue");
+        let y = track.y as f32 + track.h as f32 / 2.;
+        host.pointer_down(track.x as f32 + track.w as f32 * 0.25, y)
+            .unwrap();
+        host.pointer_up(track.x as f32 + track.w as f32 * part, y)
+            .unwrap();
+        host.frame().unwrap();
+    };
+    let frame = |host: &Host| host.presented().unwrap().frame.clone();
+    for dark in [false, true] {
+        let mut host = boot(support::dial::accents(None), dark);
+        for (part, hue) in [(0.5, 180), (1., 360)] {
+            let mut twin = boot(support::dial::accents(Some(hue)), dark);
+            slide(&mut host, part);
+            slide(&mut twin, part);
+            let [ours, theirs] = [&host, &twin].map(frame);
+            let same = ours.pixels.iter().zip(&theirs.pixels);
+            let differ = same.filter(|(a, b)| a != b).count();
+            assert_eq!(differ, 0, "pixels at {hue}, dark {dark}");
+        }
+        // A design that no dial changes gives its controls the accent too.
+        let [designed, named] = [
+            support::dial::designed(180),
+            support::dial::accents(Some(180)),
+        ];
+        let [designed, named] = [designed, named].map(|plan| frame(&boot(plan, dark)).pixels);
+        assert!(designed == named, "a fixed accent, dark {dark}");
+    }
+}
+
+fn windows_host(source: &str) -> Host {
+    const LINKS: exact_core_plan::Links =
+        exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+    let links = exact_core_plan::Links {
+        native: Some(&const { LINKS.native.unwrap().with_windows_display(false) }),
+        ..LINKS.with_windows_events()
+    };
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot_product(plan, "/", (), (), (320, 240), links).unwrap();
+    host.frame().unwrap();
+    host
+}
+
+#[test]
+fn windows_parent_can_cancel_a_popover_button_without_a_handler() {
+    let mut host = windows_host(
+        r#"component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        button "Open" popovertarget="menu" testId="open"
+      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" testId="choice" height=44
+      text `${calls}` testId="calls"
+"#,
+    );
+    let choice = host.find("choice").unwrap();
+    for (calls, visible) in [("1", false), ("2", true)] {
+        click_on(&mut host, "open");
+        let shown = host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .any(|c| c.node == choice);
+        assert_eq!(
+            (host.text("calls").as_deref(), shown),
+            (Some(calls), visible)
+        );
+    }
+}
+
+#[test]
+fn windows_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal() {
+    let mut host = windows_host(
+        r#"component App:
+  state picks = 0
+  action pick:
+    picks = picks + 1
+  action review:
+    showModal("menu")
+  view:
+    column:
+      button "Open" popovertarget="menu" testId="open"
+      button "Review" press=review testId="review"
+      text `Picked ${picks}` testId="picks"
+      dialog id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" testId="choice" height=44 press=pick popovertarget="menu" popovertargetaction="hide"
+        button "Toggle" role="menuitem" testId="toggle" height=44 popovertarget="menu"
+        button "Done" role="menuitem" testId="done" height=44 commandfor="menu" command="close"
+"#,
+    );
+    let [open, choice] = ["open", "choice"].map(|id| host.find(id).unwrap());
+    // Whether a press reaches the page and the choice.
+    let shown = |host: &Host| {
+        let controls = &host.presented().unwrap().controls;
+        [open, choice].map(|node| controls.iter().any(|c| c.node == node))
+    };
+    assert_eq!(shown(&host), [true, false]);
+    click_on(&mut host, "open");
+    assert_eq!(shown(&host), [true, true]);
+    click_on(&mut host, "done");
+    assert_eq!(shown(&host), [true, true]);
+    click_on(&mut host, "choice");
+    assert_eq!(text(&host, "picks"), "Picked 1");
+    assert_eq!(shown(&host), [true, false]);
+    click_on(&mut host, "review");
+    assert_eq!(shown(&host), [false, true]);
+    // A popover command leaves an open modal dialog.
+    click_on(&mut host, "choice");
+    assert_eq!(shown(&host), [false, true]);
+    assert_eq!(text(&host, "picks"), "Picked 2");
+    assert!(!host.stale());
+    host.press(host.find("toggle").unwrap()).unwrap();
+    assert!(
+        !host.stale(),
+        "a popover command on a modal changed the frame"
+    );
+    click_on(&mut host, "done");
+    assert_eq!(shown(&host), [true, false]);
+}
+
+#[test]
+fn windows_parent_can_cancel_a_link_without_a_handler() {
+    let mut host = windows_host(
+        r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        link "Next" href="/item" testId="next"
+      text `${calls}` testId="calls"
+"#,
+    );
+    for (calls, url) in [("1", "/"), ("2", "/item")] {
+        click_on(&mut host, "next");
+        assert_eq!(
+            (host.text("calls").as_deref(), host.url().as_str()),
+            (Some(calls), url)
+        );
+    }
+}
+
+#[test]
+fn a_box_with_a_press_takes_a_click_and_the_keys() {
+    let source = r#"component App
+  state n = 0
+  action press
+    n = n + 1
+  action inner
+    n = n + 100
+  view
+    column width=160
+      row role="option" press=press testId="song" width=160 height=40
+        text "Song" width=60
+        button "Share" press=inner testId="share" width=60 height=40
+      text `${n}` testId="count"
+"#;
+    let mut host = support::boot(source, (160, 100));
+    click(&mut host, (10., 10.));
+    assert_eq!(text(&host, "count"), "1");
+    assert_eq!(focused(&host), "song");
+    host.key(exact_linux::Key::Ok).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "count"), "2");
+    click_on(&mut host, "share");
+    assert_eq!(text(&host, "count"), "102");
+}
+
+#[test]
+fn seeded_space_presses_no_link() {
+    let source = r#"component App
+  state n = 0
+  action press
+    n = n + 1
+  view
+    column width=160
+      row role="link" press=press testId="album" width=160 height=30
+        text "Album"
+      text "Artist" role="link" press=press testId="artist" height=20
+      a "Site" href="https://example.com" press=press testId="site" height=20
+      row role="button" press=press testId="play" width=160 height=30
+        text "Play"
+      text "Next" role="button" press=press testId="next" height=20
+      text `${n}` testId="count"
+"#;
+    let mut host = support::boot(source, (160, 200));
+    // With `text-links`, as on Windows, Space presses a link too.
+    let space = i32::from(cfg!(feature = "text-links"));
+    for (key, focus, count) in [
+        ("Tab", "album", 0),
+        (" ", "album", space),
+        ("Enter", "album", space + 1),
+        ("Tab", "artist", space + 1),
+        (" ", "artist", 2 * space + 1),
+        ("Enter", "artist", 2 * space + 2),
+        ("Tab", "site", 2 * space + 2),
+        (" ", "site", 3 * space + 2),
+        ("Enter", "site", 3 * space + 3),
+        ("Tab", "play", 3 * space + 3),
+        (" ", "play", 3 * space + 4),
+        ("Tab", "next", 3 * space + 4),
+        (" ", "next", 3 * space + 5),
+    ] {
+        host.stroke(key, Default::default(), false).unwrap();
+        host.frame().unwrap();
+        assert_eq!(focused(&host), focus, "{key:?}");
+        assert_eq!(
+            text(&host, "count"),
+            count.to_string(),
+            "{key:?} on {focus}"
+        );
+    }
 }

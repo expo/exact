@@ -6,6 +6,12 @@ import java.io.File;
 public abstract class Context {
     public abstract File getCacheDir();
     public abstract File getFilesDir();
+    public abstract Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter);
+    public abstract void unregisterReceiver(BroadcastReceiver receiver);
+
+    public ContentResolver getContentResolver() {
+        return null;
+    }
 
     public AssetManager getAssets() {
         return new AssetManager(getCacheDir());

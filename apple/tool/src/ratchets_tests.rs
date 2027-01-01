@@ -116,7 +116,8 @@ fn a_proxy_far_above_earlier_readings_passes_and_remains_in_the_result() {
             "ledger": {(ledger::UNOWNED): 1},
         });
     }
-    check(&mut evidence, &["hello", "reference"]).unwrap();
+    let files = LINKED.map(|name| (name.to_owned(), String::new())).into();
+    check_with_sources(&mut evidence, &["hello", "reference"], &files).unwrap();
     assert_eq!(evidence["ratchets"]["pass"], true);
     let outcome = crate::qualification_outcome(evidence, vec![]);
     assert!(outcome.findings.is_empty());
@@ -131,8 +132,7 @@ fn interim_hello_records_its_owed_ceiling() {
 
 #[test]
 fn removing_owed_seed_is_refused_while_engine_is_interim() {
-    let limits: Ratchets =
-        toml::from_str("applier_lines = 6500\nswift_lines = 8500\n[device.hello]").unwrap();
+    let limits: Ratchets = toml::from_str("applier_lines = 6500\n[device.hello]").unwrap();
     assert!(byte_debt(limits.device.hello.owed, true, 4118864)
         .unwrap_err()
         .contains("restore the M0 ceiling"));
@@ -143,15 +143,12 @@ fn removing_owed_seed_is_refused_while_engine_is_interim() {
 }
 
 /// Crates the Rust distribution links into a product; `Cargo.lock` names none of them.
+/// A shipping build compiles `std` without its symbolizer, so those crates are not here (LLP 1190 C8).
 const DISTRIBUTED: &[&str] = &[
     "___rust",
-    "addr2line",
     "alloc",
     "compiler_builtins",
     "core",
-    "gimli",
-    "object",
-    "rustc_demangle",
     "std",
     "std_detect",
 ];
@@ -162,7 +159,10 @@ fn rows_for_absent_crates(limits: &BTreeMap<String, ProductLimit>, lock: &str) -
     let held: Vec<String> = lock
         .lines()
         .filter_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
-        .map(|name| name.replace('-', "_"))
+        .map(|package| match package {
+            "tz-rs" => "tz".to_owned(),
+            _ => package.replace('-', "_"),
+        })
         .collect();
     let mut absent = Vec::new();
     for (app, limit) in limits {
@@ -187,10 +187,21 @@ fn ledger_rows_name_crates_the_lock_holds() {
         recorded.is_empty(),
         "remove from apple/ledger.toml: {recorded:?}"
     );
-    let seeded = "[hello]\nexecutable_bytes = 32768\nbundle_bytes = 36864\n\"rust:core\" = 4096\n\"rust:deleted_crate\" = 4096\n";
+    let seeded = r#"
+[hello]
+executable_bytes = 32768
+bundle_bytes = 36864
+"rust:core" = 4096
+"rust:deleted_crate" = 4096
+"rust:tz" = 4096
+"#;
     let seeded = parse_device_limits(seeded).unwrap();
     assert_eq!(
-        rows_for_absent_crates(&seeded, lock),
+        rows_for_absent_crates(&seeded, r#"name = "tz-rs""#),
         ["hello rust:deleted_crate"]
+    );
+    assert_eq!(
+        rows_for_absent_crates(&seeded, ""),
+        ["hello rust:deleted_crate", "hello rust:tz"]
     );
 }

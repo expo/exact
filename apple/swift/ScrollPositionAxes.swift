@@ -26,17 +26,29 @@ struct ScrollPositionWrites {
       guard var row: ExactSceneScrollPosition = snapshot.row(id, .scrollposition) else {
         return nil
       }
-      if let old, old.axes & 1 != 0 && old.left == row.left { row.axes &= ~1 }
-      if let old, old.axes & 2 != 0 && old.top == row.top { row.axes &= ~2 }
-      return row.axes == 0 ? nil : row
+      let smooth = row.smooth && old != nil
+      row.axes = row.requestedAxes
+      if let old, old.requestedAxes & 1 != 0 && old.left == row.left { row.axes &= ~1 }
+      if let old, old.requestedAxes & 2 != 0 && old.top == row.top { row.axes &= ~2 }
+      guard row.axes != 0 else { return nil }
+      if smooth { row.axes += 3 }
+      return row
     }
   }
 }
 
 extension ExactSceneScrollPosition {
-  func target(from current: CGPoint, in range: CGRect) -> CGPoint {
+  var smooth: Bool { axes > 3 }
+  var requestedAxes: UInt32 { smooth ? axes - 3 : axes }
+
+  /// `leftward` content starts at the right end of the range and counts down from 0.
+  func target(from current: CGPoint, in range: CGRect, leftward: Bool = false) -> CGPoint {
+    let axes = requestedAxes
     var point = current
-    if axes & 1 != 0 { point.x = range.minX + min(range.width, max(0, CGFloat(left))) }
+    if axes & 1 != 0 {
+      let start = leftward ? range.maxX : range.minX
+      point.x = min(range.maxX, max(range.minX, start + CGFloat(left)))
+    }
     if axes & 2 != 0 { point.y = range.minY + min(range.height, max(0, CGFloat(top))) }
     return point
   }

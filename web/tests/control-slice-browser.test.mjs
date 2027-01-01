@@ -2,17 +2,16 @@ import {beforeAll,afterAll,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,selectByTyping} from './support/browser.mjs';
+import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,site,assetGate,activationCode,optionRequests=0;
 const seedFailures=[];
 function once(s,a,b){const count=s.split(a).length-1;if(count!==1){seedFailures.push({anchor:a,count});throw Error('seed needs one anchor: '+a)}return s.replace(a,b)}
 beforeAll(async()=>{
  temp=mkdtempSync(resolve(tmpdir(),'exact-control-slice-'));
- const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','control_slice'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
+ const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','control_slice::'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
  expect(await child.exited).toBe(0);
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{const path=new URL(request.url).pathname;if(path==='/options')return Response.json([{id:'a'+(++optionRequests),value:'a'},{id:'b'+optionRequests,value:'b'}]);if(path==='/typing-choices')return Response.json([{name:'Choice'}]);if(path==='/leave')return new Response('<!doctype html><title>Away</title>',{headers:{'content-type':'text/html'}});if(path==='/activation.js'){if(assetGate)await assetGate;return new Response(activationCode,{headers:{'content-type':'text/javascript'}})}if(path.endsWith('.js'))return new Response(Bun.file(resolve(site,'.'+path)),{headers:{'content-type':'text/javascript'}});return new Response(html,{headers:{'content-type':'text/html'}})}});
- browser=await cdpBrowser({needs:['bfcache']});
+ browser=await turnBrowser({needs:['bfcache']});
 },120000);
 afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true});expect(seedFailures).toEqual([])});
 async function page(name,mode,check,mutate=s=>s,ready=`document.readyState==='complete'`,base=temp){
@@ -58,40 +57,52 @@ async function typing(e, send, {paste = false} = {}) {
  await e(`{
    const n = ${field};
    globalThis.offeredEdits = [];
+   globalThis.pastes = [];
+   n.addEventListener('paste', e => pastes.push([e.isTrusted, e.clipboardData.files.length, e.defaultPrevented]));
    n.addEventListener('beforeinput', event => offeredEdits.push([event.inputType, event.isTrusted]));
    n.focus();
    n.setSelectionRange(n.value.length, n.value.length);
  }`);
- const initial = 'Initial';
- expect(await read()).toEqual([initial,initial]);
- const actual = [];
- const values = [];
+ async function expectDraft(value) {
+   expect(await read(), 'typed field and published value').toEqual([value,value]);
+ }
+ let draft = 'Initial';
+ await expectDraft(draft);
  for (const letter of 'abc') {
    const upper = letter.toUpperCase();
    const params = {key:letter, code:'Key'+upper, windowsVirtualKeyCode:upper.charCodeAt(0)};
    await send('Input.dispatchKeyEvent', {type:'keyDown', ...params, text:letter});
    await send('Input.dispatchKeyEvent', {type:'keyUp', ...params});
-   actual.push(await read());
-   values.push((values.at(-1) ?? initial) + letter);
+   draft += letter;
+   await expectDraft(draft);
  }
  const edits = ['insertText', 'insertText', 'insertText'];
  if (paste) {
    await key(send, 'Backspace', 'Backspace', 8);
-   actual.push(await read());
+   await expectDraft('Initialab');
+   edits.push('deleteContentBackward');
    await browser.cdp.send('Browser.grantPermissions', {origin:server.url.origin, browserContextId:browser.browserContextId, permissions:['clipboardReadWrite','clipboardSanitizedWrite']});
-   await e("navigator.clipboard.writeText(' pasted')");
-   // Execute the platform paste command so it reads the clipboard and emits insertFromPaste.
+   await e(`${field}.setSelectionRange(7,9)`);
+   const png = "new Promise(done => document.createElement('canvas').toBlob(done))";
    const params = {key:'v', code:'KeyV', windowsVirtualKeyCode:86, modifiers:process.platform==='darwin'?4:2};
-   await send('Input.dispatchKeyEvent', {type:'rawKeyDown', ...params, commands:['Paste']});
-   await send('Input.dispatchKeyEvent', {type:'keyUp', ...params});
-   await fixtureReady({evaluate:e}, 'clipboard paste',
-     "offeredEdits.some(([type]) => type === 'insertFromPaste')");
-   actual.push(await read());
-   values.push(initial+'ab', initial+'ab pasted');
-   edits.push('deleteContentBackward', 'insertFromPaste');
+   async function pasteItem(contents, count) {
+     await e(`navigator.clipboard.write([new ClipboardItem(${contents})])`);
+     await send('Input.dispatchKeyEvent', {type:'rawKeyDown', ...params, commands:['Paste']});
+     await send('Input.dispatchKeyEvent', {type:'keyUp', ...params});
+     await fixtureReady({evaluate:e}, 'clipboard paste', `pastes.length >= ${count}`);
+   }
+   await pasteItem(`{'image/png':${png}}`, 1);
+   expect(await e('pastes'), 'file-only paste is cancelled').toEqual([[true,1,true]]);
+   await expectDraft('Initialab');
+   expect(await e(`[${field}.selectionStart,${field}.selectionEnd]`)).toEqual([7,9]);
+   await pasteItem(`{'image/png':${png},'text/plain':'xy'}`, 2);
+   await expectDraft('Initialxy');
+   await pasteItem("{'text/plain':' pasted'}", 3);
+   await expectDraft('Initialxy pasted');
+   expect(await e('pastes.slice(1)')).toEqual([[true,1,false],[true,0,false]]);
+   edits.push('insertFromPaste', 'insertFromPaste');
  }
  expect(await e('offeredEdits')).toEqual(edits.map(type => [type,true]));
- expect(actual, 'typed field and published value').toEqual(values.map(value => [value,value]));
 }
 for (const mode of ['release', 'development']) {
  for (const count of ['single', 'shared']) {
@@ -112,13 +123,28 @@ for (const mode of ['release', 'development']) {
 // editor; two fields on one slot are outside admission and publish the ordinary editor.
 const cancellations = {
  single: ['n.oninput=e=>{if(n.composing&&!e.isComposing)return finish(e);', anchor => 'n.onbeforeinput=()=>false;' + anchor],
- shared: ['n.onbeforeinput=()=>{n._ending=false;};', () => 'n.onbeforeinput=()=>n._ending=false;'],
+ shared: ['n.onbeforeinput??=()=>{n._ending=null;};', () => 'n.onbeforeinput??=()=>{n._ending=null;return false;};'],
 };
 for (const count of ['single', 'shared']) {
+ test(`release typing-${count} detects a missing paste guard`, async () => {
+   const unguarded = html => once(html, "data?.files.length&&!data.getData('text/plain')", 'false');
+   await expect(page(`typing-${count}-alone`, 'release', (e, send) => typing(e, send, {paste:true}), unguarded))
+     .rejects.toThrow('file-only paste is cancelled');
+ });
  test(`release typing-${count} refuses the cancellation seed`, async () => {
    const [anchor, seeded] = cancellations[count];
    const cancel = html => once(html, anchor, seeded(anchor));
-   await expect(page(`typing-${count}-alone`, 'release', typing, cancel))
+   async function afterComposition(e, send) {
+     await e(`{
+       const field = document.querySelector('[data-testid=typed]');
+       field.focus();
+       field.dispatchEvent(new CompositionEvent('compositionstart'));
+       field.dispatchEvent(new CompositionEvent('compositionend'));
+     }`);
+     await typing(e, send);
+   }
+   await page(`typing-${count}-alone`, 'release', afterComposition);
+   await expect(page(`typing-${count}-alone`, 'release', afterComposition, cancel))
      .rejects.toThrow('typed field and published value');
  });
 }
@@ -172,7 +198,7 @@ for(const mode of ['release','development']){
  test(`${mode} a wrong live min fails range parity`,async()=>{await expect(page('range-base',mode,async e=>{expect(await e(`Number(document.querySelector('input').value)`)).toBe(3)},s=>once(s,'min:0,','min:2,'))).rejects.toThrow()});
 }
 for(const mode of ['release','development'])for(const kind of ['checkbox','switch','range','select'])test(`${mode} lone press on ${kind} is one click and paints the model`,()=>page('click-'+kind,mode,async(e,send)=>{const selector=kind==='select'?'select':'input';await pointer(e,send,selector,.8);if(kind==='select')await key(send,'Escape','Escape',27);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1');expect(await e(`(()=>{const n=document.querySelector('${selector}');return n.type==='checkbox'?n.checked:n.value})()`)).toBe(kind==='range'?'2':kind==='select'?'b':false);await e(`document.querySelector('${selector}').dispatchEvent(new Event('input',{bubbles:true}))`);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1')}));
-for(const mode of ['release','development'])for(const kind of ['checkbox','switch','range','select'])test(`${mode} missing click metadata fails ${kind} press delivery`,async()=>{await expect(page('click-'+kind,mode,async(e,send)=>{const selector=kind==='select'?'select':'input';await pointer(e,send,selector,.8);if(kind==='select')await key(send,'Escape','Escape',27);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1');await e(`document.querySelector('${selector}').dispatchEvent(new Event('input',{bubbles:true}))`);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1')},s=>once(s,',event:["click","Listener"]',''))).rejects.toThrow()});
+for(const mode of ['release','development'])for(const kind of ['checkbox','switch','range','select'])test(`${mode} missing click metadata fails ${kind} press delivery`,async()=>{await expect(page('click-'+kind,mode,async(e,send)=>{const selector=kind==='select'?'select':'input';await pointer(e,send,selector,.8);if(kind==='select')await key(send,'Escape','Escape',27);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1');await e(`document.querySelector('${selector}').dispatchEvent(new Event('input',{bubbles:true}))`);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1')},s=>once(s,',event:["click"]',''))).rejects.toThrow()});
 // Counts belong to the acceptance document; emitted release artifacts contain none.
 function workProbe(s,seed=''){
  if(seed==='double')s=once(s,'n.selectedIndex=i;n._shown=null;','n.selectedIndex=i;n.selectedIndex=i;n._shown=null;');

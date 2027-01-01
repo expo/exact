@@ -1,5 +1,7 @@
 import AppKit
 
+@inline(__always) private func reportWindowButtons<T>(_: NSWindow, _: inout T) {}
+
 struct WindowSample: Equatable {
   var content, screen: SIMD4<Float>?
   var frames: Frames?
@@ -9,6 +11,8 @@ struct WindowSample: Equatable {
   struct Frames: Equatable {
     let session, content, display: CGRect
     let safe: SIMD4<Float>
+    var left = CGRect.zero
+    var right = CGRect.zero
   }
 
   func edges(_ value: SIMD4<Float>?) -> ExactSafeAreaInsets {
@@ -28,7 +32,8 @@ struct WindowSample: Equatable {
     guard let frames else { return send(session, width, height, font, insets, nil) }
     var sample = ExactWindowFrames(
       session: rect(frames.session), content: rect(frames.content),
-      display: rect(frames.display), content_safe: edges(frames.safe), page_zoom: pageZoom)
+      display: rect(frames.display), content_safe: edges(frames.safe), page_zoom: pageZoom,
+      auxiliary: (rect(frames.left), rect(frames.right)), reads_auxiliary: readsAuxiliary)
     return send(session, width, height, font, insets, &sample)
   }
 }
@@ -39,9 +44,16 @@ final class WindowSource: NSObject {
   private weak var window: NSWindow?
   private weak var view: NSView?
   private var observation: NSKeyValueObservation?
+  private var fullscreen = false
 
   @objc private func changed(_ notification: Notification) {
     view?.needsLayout = true
+  }
+
+  // The style mask already changes while the window moves to its Space.
+  @objc private func changedScreen(_ notification: Notification) {
+    fullscreen = notification.name == NSWindow.didEnterFullScreenNotification
+    changed(notification)
   }
 
   private func observe(_ host: NSView) {
@@ -56,13 +68,20 @@ final class WindowSource: NSObject {
         host?.needsLayout = true
       }
     }
-    func listen(_ name: Notification.Name, on object: NSWindow?) {
-      center.addObserver(self, selector: #selector(changed), name: name, object: object)
+    func listen(
+      _ name: Notification.Name, on object: NSWindow?, _ act: Selector = #selector(changed)
+    ) {
+      center.addObserver(self, selector: act, name: name, object: object)
     }
     if readsNativeChain { listen(NSWindow.didMoveNotification, on: window) }
-    if readsScreen {
+    if readsScreen || readsOrientation {
       listen(NSWindow.didChangeScreenNotification, on: window)
       listen(NSApplication.didChangeScreenParametersNotification, on: nil)
+    }
+    if readsFullscreen {
+      fullscreen = window.styleMask.contains(.fullScreen)
+      listen(NSWindow.didEnterFullScreenNotification, on: window, #selector(changedScreen))
+      listen(NSWindow.didExitFullScreenNotification, on: window, #selector(changedScreen))
     }
   }
 
@@ -83,16 +102,22 @@ final class WindowSource: NSObject {
     if window !== host.window { observe(host) }
     var result = WindowSample(scheme: scheme.reading)
     guard let window else { return result }
+    result.scheme.read(fullscreen: fullscreen)
+    sampleSidebarSize(host, &result.scheme)
+    previewPreferences(host, &result.scheme)
+    sampleOrientation(window, &result.scheme)
+    reportWindowButtons(window, &result.scheme)
     // A hierarchy report carries raw edges and the scale for layout together.
     let zoom = readsNativeChain ? MacPageZoom() : pageZoom
     let display = readsScreen ? window.screen : nil
     if readsWindowContent, let content = window.contentView {
       let root = frame(content)
+      let page = macPageBeside(window).map(frame) ?? root
       let rect = window.contentLayoutRect
       let safe = zoom.insets(
         NSEdgeInsets(
-          top: max(0, root.maxY - rect.maxY), left: max(0, rect.minX - root.minX),
-          bottom: max(0, rect.minY - root.minY), right: max(0, root.maxX - rect.maxX)))
+          top: max(0, page.maxY - rect.maxY), left: max(0, rect.minX - page.minX),
+          bottom: max(0, rect.minY - page.minY), right: max(0, page.maxX - rect.maxX)))
       result.content = SIMD4(
         Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left))
       if readsNativeChain {
@@ -100,12 +125,23 @@ final class WindowSource: NSObject {
           content === host ? hostSafe : (macSessionInsets(content) ?? content.safeAreaInsets)
         let bounds = topDown(root, in: window)
         result.pageZoom = pageZoom.factor
-        result.frames = WindowSample.Frames(
-          session: content === host ? bounds : topDown(frame(host), in: window),
+        let session = content === host ? bounds : topDown(frame(host), in: window)
+        var frames = WindowSample.Frames(
+          session: session,
           content: bounds,
           display: display.map { topDown(window.convertFromScreen($0.frame), in: window) }
             ?? .zero,
           safe: SIMD4(Float(edges.top), Float(edges.right), Float(edges.bottom), Float(edges.left)))
+        if readsAuxiliary, let display {
+          func local(_ area: CGRect?) -> CGRect {
+            guard let area else { return .zero }
+            return topDown(window.convertFromScreen(area), in: window)
+              .offsetBy(dx: -session.minX, dy: -session.minY)
+          }
+          frames.left = local(display.auxiliaryTopLeftArea)
+          frames.right = local(display.auxiliaryTopRightArea)
+        }
+        result.frames = frames
       }
     }
     if let display {
@@ -116,3 +152,12 @@ final class WindowSource: NSObject {
     return result
   }
 }
+
+// An app whose tabs can be a sidebar links the concrete overload.
+@inline(__always) private func macPageBeside<T>(_: T) -> NSView? { nil }
+
+@inline(__always) private func previewPreferences<T>(_: NSView, _: inout T) {}
+
+@inline(__always) private func sampleOrientation<T>(_: NSWindow, _: inout T) {}
+
+@inline(__always) private func sampleSidebarSize<T>(_ host: NSView, _ reading: inout T) {}

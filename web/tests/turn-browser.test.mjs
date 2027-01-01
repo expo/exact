@@ -2,10 +2,9 @@ import {beforeAll,afterAll,describe,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {turnFailures} from './turn-laws.mjs';
 import {inlineDevelopment} from './support/route-scripts.mjs';
-import {fixtureReady} from './support/browser.mjs';
+import {turnBrowser,fixtureReady} from './support/browser.mjs';
 describe('counted turn work',()=>{
 let browser,server,temp,html,releaseHTML;
 function once(s,a,b){if(s.split(a).length!==2)throw Error('counter or seed requires one hook: '+a);return s.replace(a,b)}
@@ -28,14 +27,14 @@ async function shownRows(evaluate,n){
 }
 beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-turn-'));
-  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
+  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','turn::'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
   expect(await child.exited).toBe(0);
   html=inlineDevelopment(resolve(temp,'dev'),readFileSync(resolve(temp,'dev/index.html'),'utf8'));releaseHTML=readFileSync(resolve(temp,'release/index.html'),'utf8');
   html=once(html,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){$work.cacheReads++;');
   html=once(html,'const cacheEqual=(a,b)=>Object.is(a,b)||','const cacheEqual=(a,b)=>(($work.compares++),Object.is(a,b))||');
-  html=once(html,'let cursor=parent.firstElementChild;for(const row of rows){','let cursor=parent.firstElementChild;for(const row of rows){$work.patchRows++;');
+  html=once(html,',focus;for(const row of rows){',',focus;for(const row of rows){$work.patchRows++;');
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
-  browser=await cdpBrowser();
+  browser=await turnBrowser();
 },120000);
 afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true})});
 async function outcomes(evaluate,n,query,count){
@@ -150,12 +149,11 @@ test('removing the own-history guard restores the repeated native turn',async()=
 },30000);
 
 test('cold adoption refuses a map that discards duplicate server keys',async()=>{
-  const from='const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);';
   for (const source of [html, releaseHTML]) {
     const [row] = source.match(/<div data-k="[^"]+" data-testid="count">0<\/div>/) ?? [];
     expect(row, 'server renders the counter row').toBeDefined();
     const duplicate = once(source, row, row + row);
-    const mutated = once(duplicate, from, 'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));');
+    const mutated = once(duplicate, 'old.get(key)===0', 'old.has(key)');
     expect(await run(0, () => duplicate, {cold:true})).toEqual(['0']);
     expect(await run(0, () => mutated, {cold:true})).toEqual(['0','0']);
   }
@@ -202,8 +200,7 @@ test('release script times exclude development recording and retain presented ou
 },120000);
 
 test('a wrong search result is refused by the counted outcome check',async()=>{
-  const source='["Alpha","Beta","Gamma","Delta"].filter((a0,a1)=>a0.includes(s3))';
-  const mutated=once(html,source,source+'.slice(0,0)');
+  const filter='$each(["Alpha","Beta","Gamma","Delta"],true,(a0,a1)=>',mutated=once(html,filter,filter+'!');
   await expect(run(64,()=>mutated)).rejects.toThrow('Presented search results');
   console.info('TURN_SEED_REFUSED=wrong search result with unchanged evaluation counts');
 },30000);
@@ -221,6 +218,8 @@ import './control-slice-browser.test.mjs';
 
 import "./covered-members-browser.test.mjs";
 import './keyed-stack-browser.test.mjs';
+import './row-moves-browser.test.mjs';
 
 import "./turn-push-browser.test.mjs";
+import './large-presses-browser.test.mjs';
 import './turn-reply-browser.test.mjs';

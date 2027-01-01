@@ -1,14 +1,14 @@
-//! Bundled video playback, controls and row retirement on AppKit.
+//! Saved and bundled video playback, controls and row retirement on AppKit.
 use super::exercise_list_fixture;
 
 #[test]
-#[ignore = "plays and retires bundled video in a worker list"]
+#[ignore = "plays and retires saved and bundled video in a worker list"]
 fn list_video_on_appkit() {
     exercise_list_video(true);
 }
 
 #[test]
-#[ignore = "plays and retires bundled video with the worker disabled"]
+#[ignore = "plays and retires saved and bundled video with the worker disabled"]
 fn list_video_on_main() {
     exercise_list_video(false);
 }
@@ -25,10 +25,68 @@ fn exercise_list_video(worker: bool) {
 #[test]
 #[ignore = "shows, toggles and retires AVKit playback controls on bundled video"]
 fn video_controls_on_appkit() {
+    playlist::check(|base| {
+        let check = include_str!("../../../../apple/tool/tests/video/Playlist.swift")
+            .replace("PLAYLIST_BASE", base);
+        let fixture = include_str!("VideoControlsWindow.swift");
+        exercise_list_fixture(
+            true,
+            "VideoControls",
+            &include_str!("video_controls.contract").replace("PLAYLIST_BASE", base),
+            &format!("{fixture}\n{check}"),
+        );
+    });
+}
+
+#[test]
+#[ignore = "opens the system's floating video window on an unlocked screen"]
+fn a_video_floats_above_other_apps() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoPicture",
+            include_str!("video_picture.contract"),
+            include_str!("VideoPictureWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "plays, moves, loops and breaks a video that reports its playback"]
+fn a_video_reports_what_its_player_does() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoReports",
+            include_str!("video_reports.contract"),
+            include_str!("VideoReportsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "plays parts of a video whose frames show their numbers"]
+fn a_video_plays_one_part_of_its_file_and_then_the_next() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoPart",
+            include_str!("video_part.contract"),
+            include_str!("VideoPartWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "plays a bundled tone and a saved chapter in a Mac window"]
+fn audio_follows_its_controls_and_outlives_focus() {
     exercise_list_fixture(
         true,
-        "VideoControls",
-        include_str!("video_controls.contract"),
-        include_str!("VideoControlsWindow.swift"),
+        "Audio",
+        include_str!("audio.contract"),
+        include_str!("AudioWindow.swift"),
     );
 }
+
+#[path = "../../../../apple/tool/tests/video/playlist.rs"]
+mod playlist;

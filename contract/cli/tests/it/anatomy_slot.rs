@@ -6,29 +6,9 @@
 //! package's that isn't a library (not private, no design), is not held to
 //! it.
 
+use crate::folder::Folder;
 use contract::CompileError;
-use std::path::{Path, PathBuf};
-
-struct Dir(PathBuf);
-impl Dir {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("exact-slot-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use std::path::Path;
 
 const DESIGN: &str =
     "forma lib\n\ntheme\n  lib.pad = 4px\n  lib.op = 1\n    when density=tight: 0\n";
@@ -37,8 +17,12 @@ const APP_DESIGN: &str = "forma app\n\naxes\n  density = roomy | tight\n";
 /// The errors of an app that uses `Card` from a package `@acme/lib` whose
 /// entry is `card` (a `Card` component's source); `private` and `design`
 /// say whether it is a library.
-fn build(name: &str, card: &str, private: bool, design: bool) -> Vec<CompileError> {
-    let dir = Dir::new(name);
+fn build(card: &str, private: bool, design: bool) -> Vec<CompileError> {
+    build_call(card, private, design, "Card()")
+}
+
+fn build_call(card: &str, private: bool, design: bool, call: &str) -> Vec<CompileError> {
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -53,7 +37,7 @@ fn build(name: &str, card: &str, private: bool, design: bool) -> Vec<CompileErro
     dir.write("app/app.forma", APP_DESIGN);
     let app = dir.write(
         "app/app.contract",
-        "use Card from \"@acme/lib\"\n\ncomponent App\n  view\n    Card()\n      text \"fill\"\n",
+        &format!("use Card from \"@acme/lib\"\n\ncomponent App\n  view\n    {call}\n      text \"fill\"\n"),
     );
     let src = std::fs::read_to_string(&app).unwrap();
     match contract::compile_path_source_all(Path::new(&app), &src, false) {
@@ -66,6 +50,10 @@ fn card(body: &str) -> String {
     format!("component Card\n  slot\n  view\n{body}")
 }
 
+fn bound_card(body: &str) -> String {
+    format!("component Card:\n  slot:\n    tone = 1\n  view:\n{body}")
+}
+
 fn with<'e>(all: &'e [CompileError], id: &str) -> Vec<&'e CompileError> {
     all.iter().filter(|e| e.id == id).collect()
 }
@@ -73,12 +61,30 @@ fn with<'e>(all: &'e [CompileError], id: &str) -> Vec<&'e CompileError> {
 #[test]
 fn a_library_slot_placed_once_and_shown_compiles() {
     let all = build(
-        "ok",
         &card("    column padding=\"lib.pad\" opacity=1\n      children\n"),
         true,
         true,
     );
     assert!(all.is_empty(), "{all:?}");
+}
+
+#[test]
+fn slot_bindings_require_a_visible_place_for_children() {
+    for (name, body, id) in [
+        (
+            "bound-absent",
+            "    column\n",
+            "lower-anatomy-slot-placement",
+        ),
+        (
+            "bound-hidden",
+            "    column opacity=0:\n      children\n",
+            "lower-anatomy-slot",
+        ),
+    ] {
+        let all = build(&bound_card(body), true, true);
+        assert!(!with(&all, id).is_empty(), "{name}: {all:?}");
+    }
 }
 
 #[test]
@@ -114,13 +120,21 @@ fn the_slot_is_placed_once_unconditionally_never_forwarded() {
             "inside a `match`",
         ),
         (
+            "keyed",
+            "    column\n      Box() key=1\n        children\n\ncomponent Box\n  slot\n  view\n    column\n      children\n",
+            "key=",
+        ),
+        (
             "forwarded",
             "    column\n      Box()\n        children\n\ncomponent Box\n  slot\n  view\n    column\n      children\n",
             "another component's slot",
         ),
     ] {
-        let all = build(&format!("place-{name}"), &card(body), true, true);
+        let all = build(&card(body), true, true);
         let got = with(&all, id);
+        if matches!(name, "if" | "match" | "forwarded") {
+            assert!(got.iter().any(|e| e.message.contains("@content: view")), "{name}: {all:?}");
+        }
         assert!(
             got.iter().any(|e| e.message.contains(said)),
             "{name}: {all:?}"
@@ -160,13 +174,12 @@ fn no_node_of_the_chain_hides_the_fill() {
                 format!("    column\n      column {row}\n        children\n"),
             ),
         ] {
-            let all = build(&format!("deny-{name}-{at}"), &card(&body), true, true);
+            let all = build(&card(&body), true, true);
             assert!(!with(&all, id).is_empty(), "{name} on the {at}: {all:?}");
         }
     }
     // A node off the chain may hide itself.
     let all = build(
-        "off-chain",
         &card("    column\n      text \"x\" opacity=0\n      column\n        children\n"),
         true,
         true,
@@ -179,7 +192,6 @@ fn a_class_branch_a_state_layer_and_a_token_tuple_count() {
     let id = "lower-anatomy-slot";
     // A conditional class's other branch.
     let all = build(
-        "class",
         &(card("    column class=(true ? Shown : Gone)\n      children\n")
             + "\nstyle Shown\n  opacity = \"1\"\n\nstyle Gone\n  display = \"none\"\n"),
         true,
@@ -188,7 +200,6 @@ fn a_class_branch_a_state_layer_and_a_token_tuple_count() {
     assert!(!with(&all, id).is_empty(), "{all:?}");
     // A state layer.
     let all = build(
-        "state",
         &(card("    button class=Dim appearance=\"none\"\n      children\n")
             + "\nstyle Dim\n  :disabled\n    opacity = \"0\"\n"),
         true,
@@ -197,7 +208,6 @@ fn a_class_branch_a_state_layer_and_a_token_tuple_count() {
     assert!(!with(&all, id).is_empty(), "{all:?}");
     // A token that is 0 in one tuple (density=tight).
     let all = build(
-        "token",
         &card("    column opacity=\"lib.op\"\n      children\n"),
         true,
         true,
@@ -206,7 +216,6 @@ fn a_class_branch_a_state_layer_and_a_token_tuple_count() {
     assert!(got.iter().any(|e| e.message.contains("lib.op")), "{all:?}");
     // A value the check can't fold.
     let all = build(
-        "computed",
         &card("    column opacity=(true ? 1 : 0.5) width=(\"1\" + \"0px\")\n      children\n"),
         true,
         true,
@@ -223,14 +232,14 @@ fn only_an_exported_library_component_is_held_to_it() {
     let hidden = card("    column opacity=0\n      children\n");
     // Not private, or no design: not a library.
     for (name, private, design) in [("public", false, true), ("nodesign", true, false)] {
-        let all = build(name, &hidden, private, design);
+        let all = build(&hidden, private, design);
         assert!(
             with(&all, "lower-anatomy-slot").is_empty(),
             "{name}: {all:?}"
         );
     }
     // A library's internal helper, which its entry neither declares nor re-exports.
-    let dir = Dir::new("helper");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -260,7 +269,7 @@ fn only_an_exported_library_component_is_held_to_it() {
 /// element's collapsing `transform` on the chain count too.
 #[test]
 fn a_re_export_font_and_svg_transform_count() {
-    let dir = Dir::new("reexport");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -300,25 +309,48 @@ fn a_re_export_font_and_svg_transform_count() {
 /// server asks the one checker of on a candidate fold (LLP 1139 D4, D5).
 #[test]
 fn the_ir_records_the_slot_chain() {
-    let dir = Dir::new("ir");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
         r#"{"name":"@acme/lib","version":"1.0.0","private":true,"exports":{".":"./index.contract"}}"#,
     );
+    let card = bound_card(
+        r#"    column opacity="lib.op" padding="lib.pad":
+      column hidden=false:
+        children
+"#,
+    );
+    // Both views contain `children`. Only Card declares an unnamed slot.
+    let titled = "component Titled:
+  slot title
+  view:
+    column hidden=false:
+      @title
+      children
+";
     dir.write(
         &format!("{at}/index.contract"),
-        &card("    column opacity=\"lib.op\" padding=\"lib.pad\"\n      column hidden=false\n        children\n"),
+        &format!("{card}\n{titled}"),
     );
     dir.write(&format!("{at}/lib.forma"), DESIGN);
     dir.write("app/app.forma", APP_DESIGN);
     let app = dir.write(
         "app/app.contract",
-        "use Card from \"@acme/lib\"\n\ncomponent App\n  view\n    Card()\n      text \"fill\"\n",
+        r#"use Card, Titled from "@acme/lib"
+component App:
+  view:
+    column:
+      Card():
+        text "fill"
+      Titled()
+"#,
     );
     let params = contract::forma_params::params_of(&app);
     let design = exact_forma::parse(APP_DESIGN).unwrap();
     let ir = contract::forma_params::library(&params, Some(&design));
+    assert_eq!(ir[1]["identity"], "@acme/lib/index.contract#Titled", "{ir}");
+    assert_eq!(ir[1]["chain"], serde_json::json!([]), "{ir}");
     assert_eq!(ir[0]["identity"], "@acme/lib/index.contract#Card", "{ir}");
     assert_eq!(
         ir[0]["chain"],
@@ -338,7 +370,7 @@ fn the_ir_records_the_slot_chain() {
 fn values() {
     let id = "lower-anatomy-slot";
     let param = "component Card\n  slot\n  params\n    fade: number = \"lib.op\"\n  view\n    column opacity=\"param.fade\"\n      children\n";
-    let all = build("param", param, true, true);
+    let all = build(param, true, true);
     assert!(
         with(&all, id).iter().any(|e| e.message.contains("vanish")),
         "{all:?}"
@@ -351,7 +383,6 @@ fn values() {
         ("leading", "font=\"16px/0 system-ui\""),
     ] {
         let all = build(
-            &format!("value-{name}"),
             &card(&format!("    column {row}\n      children\n")),
             true,
             true,
@@ -360,7 +391,6 @@ fn values() {
     }
     // The node's own row wins in its layer: no refusal.
     let all = build(
-        "override",
         &(card("    column class=Gone display=\"flex\"\n      children\n")
             + "\nstyle Gone\n  display = \"none\"\n"),
         true,
@@ -374,6 +404,7 @@ fn values() {
         ("aria-hidden", "true"),
         ("popover", "auto"),
         ("transform", "scaleX(0)"),
+        ("scale", "1 0"),
         ("transform", "translate(1,1), SCALE(0)"),
         ("opacity", UNFOLDED),
         ("width", "lib.gap"),
@@ -384,6 +415,7 @@ fn values() {
         ("hidden", "false"),
         ("width", "auto"),
         ("transform", "scale(2)"),
+        ("scale", "1 0.5"),
         ("opacity", "1e-9"),
     ] {
         assert!(denied(row, value).is_none(), "{row}: {value}");
@@ -395,7 +427,7 @@ fn values() {
 /// library's.
 #[test]
 fn exports() {
-    let dir = Dir::new("barrel");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -445,8 +477,8 @@ fn exports() {
 #[test]
 fn slot_chains_check_base_overrides_svg_and_package_exports() {
     let id = "lower-anatomy-slot";
-    let dir_build = |name: &str, card: &str, app_design: &str| {
-        let dir = Dir::new(name);
+    let dir_build = |card: &str, app_design: &str| {
+        let dir = Folder::new();
         let at = "app/node_modules/@acme/lib";
         dir.write(
             &format!("{at}/package.json"),
@@ -466,19 +498,16 @@ fn slot_chains_check_base_overrides_svg_and_package_exports() {
         }
     };
     let all = dir_build(
-        "set-zero",
         &card("    column width=\"space.md\"\n      children\n"),
         "forma app\n\naxes\n  density = roomy | tight\n\ntheme\n  space.md = 0px\n",
     );
     assert!(!with(&all, id).is_empty(), "{all:?}");
     let all = dir_build(
-        "set-radius",
         &card("    column width=\"radius.sm\"\n      children\n"),
         "forma app\n\naxes\n  density = roomy | tight\n\ntheme\n  radius.sm = 8px\n",
     );
     assert!(with(&all, id).is_empty(), "{all:?}");
     let all = dir_build(
-        "svg-text",
         &card("    svg viewBox=\"0 0 10 10\" width=10 height=10\n      text transform=\"scale(0)\"\n        children\n"),
         APP_DESIGN,
     );
@@ -496,7 +525,7 @@ fn slot_chains_check_base_overrides_svg_and_package_exports() {
     assert!(denied("display", "inline-flex").is_none());
     // Exports: the package's own name with a subpath, and an entry under
     // `src/` whose `use` is relative to it.
-    let dir = Dir::new("self-import");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -539,7 +568,7 @@ fn slot_chains_check_base_overrides_svg_and_package_exports() {
 #[test]
 fn check_slots_judges_a_candidate_fold() {
     use contract_lower::anatomy::slot::{check_slots, SlotChains};
-    let dir = Dir::new("check-slots");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -588,7 +617,7 @@ fn check_slots_judges_a_candidate_fold() {
 #[test]
 fn check_slots_touched_reaches_through_aliases() {
     use contract_lower::anatomy::slot::{check_slots, SlotChains};
-    let dir = Dir::new("check-slots-alias");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -640,7 +669,7 @@ fn check_slots_touched_reaches_through_aliases() {
 #[test]
 fn check_slots_reads_a_bare_base_name() {
     use contract_lower::anatomy::slot::{check_slots, SlotChains};
-    let dir = Dir::new("check-slots-base");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -704,7 +733,7 @@ fn check_slots_says_a_removed_override_at_its_line() {
         ("alias", "lib.w", "  lib.w = radius.sm\n"),
         ("expr", "calc(radius.sm * 2)", ""),
     ] {
-        let dir = Dir::new(&format!("check-slots-removed-{name}"));
+        let dir = Folder::new();
         let at = "app/node_modules/@acme/lib";
         dir.write(
             &format!("{at}/package.json"),
@@ -749,7 +778,7 @@ fn check_slots_says_a_removed_override_at_its_line() {
 #[test]
 fn check_slots_judges_an_expression_as_the_compiler_does() {
     use contract_lower::anatomy::slot::{check_slots, SlotChains};
-    let dir = Dir::new("check-slots-expr");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -828,7 +857,7 @@ fn check_slots_and_the_build_refuse_in_the_same_words() {
             "forma app\n\ntheme\n  lib.w = 0px\n",
         ),
     ] {
-        let dir = Dir::new(&format!("check-slots-same-{name}"));
+        let dir = Folder::new();
         let at = "app/node_modules/@acme/lib";
         dir.write(
             &format!("{at}/package.json"),
@@ -886,7 +915,7 @@ fn check_slots_and_the_build_refuse_in_the_same_words() {
 /// not.
 #[test]
 fn the_source_map_names_a_library_nodes_identity() {
-    let dir = Dir::new("map-library");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -922,7 +951,7 @@ fn the_source_map_names_a_library_nodes_identity() {
 /// naming a type token whose leading is 0 stays checked whatever longhands the node sets.
 #[test]
 fn slot_chains_follow_export_maps_and_type_token_leading() {
-    let dir = Dir::new("exports-map");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -949,7 +978,7 @@ fn slot_chains_follow_export_maps_and_type_token_leading() {
     };
     assert!(!with(&all, "lower-anatomy-slot").is_empty(), "{all:?}");
     // The type token's leading.
-    let dir = Dir::new("font-token");
+    let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
         &format!("{at}/package.json"),
@@ -979,4 +1008,108 @@ fn slot_chains_follow_export_maps_and_type_token_leading() {
             .any(|e| e.message.contains("line-height")),
         "{all:?}"
     );
+}
+
+#[test]
+fn a_slot_transform_must_leave_visible_area() {
+    for (turn, hidden) in [
+        ("scale(0)", true),
+        ("translateX(30%) scale(0)", true),
+        ("translateX(30%) scale(50%)", false),
+        ("matrix(1, 2, 2, 4, 0, 0)", true),
+        ("perspective(800px) rotateY(6deg)", false),
+        ("perspective(0px) rotateY(6deg)", false),
+        ("rotateX(89.99deg)", false),
+        ("perspective(800px) rotateX(90deg)", true),
+        ("rotateY(89.99deg)", false),
+        ("rotateY(1.5707963rad)", true),
+        ("rotateY(-1.5707964rad)", true),
+        ("rotateY(90deg)", true),
+        ("rotateY(-270deg)", true),
+    ] {
+        let errors = build(
+            &card(&format!(
+                "    column transform=\"{turn}\"\n      children\n"
+            )),
+            true,
+            true,
+        );
+        assert_eq!(!errors.is_empty(), hidden, "{turn}: {errors:?}");
+        if hidden {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("collapses its area")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn slot_transforms_are_checked_after_prop_substitution() {
+    let source = r#"component Card
+  props
+    turn: TYPE
+  slot
+  view
+    column transform=turn
+      children
+"#;
+    for ty in [
+        r#"enum<"rotateY(90deg)", "rotateY(6deg)", "scale(0)", "scale(2)">"#,
+        "string",
+    ] {
+        let card = source.replace("TYPE", ty);
+        for (value, hidden) in [
+            ("rotateY(90deg)", true),
+            ("rotateY(6deg)", false),
+            ("scale(0)", true),
+            ("scale(2)", false),
+        ] {
+            let call = format!(r#"Card(turn="{value}")"#);
+            let errors = build_call(&card, true, true, &call);
+            assert_eq!(!errors.is_empty(), hidden, "{ty} {call} {errors:?}");
+            if hidden {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.contains("collapses its area")),
+                    "{errors:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_slot_transform_can_choose_between_a_prop_and_a_literal() {
+    for (prop, literal, hidden) in [
+        ("scale(2)", "none", false),
+        ("scale(0)", "none", true),
+        ("scale(2)", "scale(0)", true),
+    ] {
+        let card = format!(
+            r#"component Card
+  props
+    enabled: bool
+    turn: string
+  slot
+  view
+    column transform=(enabled ? turn : "{literal}")
+      children
+"#
+        );
+        let call = format!(r#"Card(enabled=true, turn="{prop}")"#);
+        let errors = build_call(&card, true, true, &call);
+        assert_eq!(!errors.is_empty(), hidden, "{errors:?}");
+        if hidden {
+            assert!(
+                with(&errors, "lower-anatomy-slot")
+                    .iter()
+                    .any(|e| e.message.contains("scale(0)")),
+                "{errors:?}"
+            );
+        }
+    }
 }

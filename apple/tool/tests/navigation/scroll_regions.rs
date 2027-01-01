@@ -6,9 +6,8 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
 
     let apple = root().join("apple");
     let app_src = fs::read_to_string(apple.join("swift/App.swift")).unwrap();
-    let fold_src = fs::read_to_string(apple.join("swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(apple.join("fold/FoldHost.swift")).unwrap();
     let viewport_src = fs::read_to_string(apple.join("swift/Viewport.swift")).unwrap();
-    let applier_src = fs::read_to_string(apple.join("swift/Applier.swift")).unwrap();
 
     // P9: viewLayoutMarginsDidChange must stay guarded inside #if VIEWPORT.
     let vp_block = &app_src[app_src.find("  #if VIEWPORT\n").unwrap()..];
@@ -16,13 +15,11 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         .find("    override func viewLayoutMarginsDidChange()")
         .unwrap()..];
     let (margin_method, _) = margin_method
-        .split_once("\n    override func viewWillTransition(")
+        .split_once("\n\n    func fitViewport(")
         .unwrap();
 
-    let extents = &applier_src[applier_src.find("    func preGrowScrollExtents").unwrap()..];
-    let (extents, after_extents) = extents.split_once("\n  #endif\n}").unwrap();
-    let refit_end = after_extents.find("\n#endif\n").unwrap();
-    let refit = &after_extents[..refit_end + "\n#endif\n".len()];
+    let extents = include_str!("../../../scroll/ScrollExtents.swift");
+    let dismissal = super::applier_helpers::keyboard_dismissal();
 
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
@@ -37,13 +34,12 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         "x86_64"
     };
     let target = format!("{arch}-apple-ios26.0-macabi");
-    let fold_continuous = apple.join("swift/FoldContinuous.swift");
+    let fold_continuous = apple.join("fold/FoldContinuous.swift");
 
     let run_variant = |name: &str,
                        fold: &str,
                        viewport: &str,
                        ext: &str,
-                       rf: &str,
                        margin_cb: &str|
      -> (bool, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -57,7 +53,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         fs::write(
             &ext_path,
             format!(
-                "import UIKit\nclass ScreenController: UIViewController {{\n  func fitViewport(_: SessionView, cover _: Bool) {{}}\n  #if VIEWPORT\n{margin_cb}\n  #endif\n}}\nextension SessionView {{\n  #if SCROLL\n{ext}\n  #endif\n}}\n{rf}"
+                "import UIKit\nclass ScreenController: UIViewController {{\n  func fitViewport(_: SessionView, cover _: Bool) {{}}\n  #if VIEWPORT\n{margin_cb}\n  #endif\n}}\n{ext}\n{dismissal}"
             ),
         )
         .unwrap();
@@ -66,6 +62,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             [
                 include_str!("ScrollRegionsProbe.swift"),
                 include_str!("ViewportTypes.swift"),
+                "@MainActor func scrollsLeft(_: SessionView, _: UInt32) -> Bool { false }\n",
             ]
             .concat(),
         )
@@ -124,8 +121,8 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     assert_ne!(seed_app_margin, margin_method);
 
     let seed_fractional_clipped = extents.replacen(
-        "guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id), width <= owner.frame.width",
-        "guard scroll.maximumZoomScale == 1, rowWidth == 0, let owner = snapshot.node(id), width <= owner.frame.width",
+        "guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),",
+        "guard scroll.maximumZoomScale == 1, rowWidth == 0, let owner = snapshot.node(id),",
         1,
     );
     assert_ne!(seed_fractional_clipped, extents);
@@ -144,13 +141,58 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     );
     assert_ne!(seed_late_plain, viewport_src);
 
-    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 7] = [
+    let origin = extents.replace("inset: scrollBorder(scroll)", "inset: 0");
+    let outer = extents.replace(
+        "owner.frame.width - 2 * scrollBorder(scroll)",
+        "owner.frame.width",
+    );
+    let growth = extents.replace("let edges = 2 * scrollBorder(scroll)", "let edges = 0.0");
+    let overlap = viewport_src.replace("overlap.bottom - border", "overlap.bottom");
+    let keyboard = viewport_src.replace("terms.reach.bottom - border", "terms.reach.bottom");
+    let strip = viewport_src.replace("if scrollBorder(self) > 0 { return rect }", "");
+    let border = |name, viewport, extent, failure| {
+        (
+            name,
+            fold_src.as_str(),
+            viewport,
+            extent,
+            margin_method,
+            false,
+            failure,
+        )
+    };
+    let variants: [(&str, &str, &str, &str, &str, bool, &str); 13] = [
+        border(
+            "origin",
+            viewport_src.as_str(),
+            origin.as_str(),
+            "bordered extent",
+        ),
+        border("outer_width", &viewport_src, &outer, "bordered extent"),
+        border("growth", &viewport_src, &growth, "bordered pre-growth"),
+        border(
+            "safe_border",
+            &overlap,
+            extents,
+            "bordered safe padding counted twice",
+        ),
+        border(
+            "keyboard_border",
+            &keyboard,
+            extents,
+            "bordered keyboard clearance counted twice",
+        ),
+        border(
+            "strip_border",
+            &strip,
+            extents,
+            "bordered strip mounted with stale sides",
+        ),
         (
             "clean",
             &fold_src,
             &viewport_src,
             extents,
-            refit,
             margin_method,
             true,
             "SCROLL_WIDTH_AND_REGIONS_OK",
@@ -160,7 +202,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &seed_fold,
             &viewport_src,
             extents,
-            refit,
             margin_method,
             false,
             "controller document margins lost",
@@ -170,7 +211,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &seed_unread,
             &viewport_src,
             extents,
-            refit,
             margin_method,
             false,
             "safe-area-only session sampled document regions",
@@ -180,7 +220,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             extents,
-            refit,
             &seed_app_margin,
             false,
             "viewLayoutMarginsDidChange did not schedule layout",
@@ -190,7 +229,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             &seed_fractional_clipped,
-            refit,
             margin_method,
             false,
             "clipped fractional width exceeded port",
@@ -200,7 +238,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             &seed_authored_margin,
-            refit,
             margin_method,
             false,
             "authored D5.1 margins lost horizontal travel",
@@ -210,7 +247,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &seed_late_plain,
             extents,
-            refit,
             margin_method,
             false,
             "late plain side inset gained sideways travel",
@@ -221,13 +257,13 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     std::thread::scope(|scope| {
         let handles: Vec<_> = variants
             .iter()
-            .map(|&(name, fold, vp, ext, rf, mcb, expect_ok, needle)| {
+            .map(|&(name, fold, vp, ext, mcb, expect_ok, needle)| {
                 scope.spawn(move || {
                     (
                         name,
                         expect_ok,
                         needle,
-                        run_variant(name, fold, vp, ext, rf, mcb),
+                        run_variant(name, fold, vp, ext, mcb),
                     )
                 })
             })

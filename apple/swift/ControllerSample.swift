@@ -1,7 +1,11 @@
 import UIKit
 
 extension SessionView {
-  private func ownerKeyboardDepth(_ content: UIView) -> CGFloat {
+  func ownerKeyboardDepth(_ content: UIView) -> CGFloat {
+    guard usesOwnerKeyboard(self) else {
+      let sheet = (content.next as? UIViewController)?.inPresentedSheet == true
+      return sheet ? sheetKeyboardDepth(self, content.bounds, in: content) : 0
+    }
     // Test docking against the window host before intersecting a narrow pane.
     guard let window = content.window else { return 0 }
     let host = superview.flatMap { $0.window === window ? $0 : nil } ?? window
@@ -11,19 +15,25 @@ extension SessionView {
 
   func submitControllerSample(
     _ controller: UIViewController, _ content: UIView, _ node: UInt32, _ generation: UInt32,
-    _ session: UnsafeMutableRawPointer, guide: UIEdgeInsets? = nil, cover: Bool
+    _ session: UnsafeMutableRawPointer, safe: UIEdgeInsets, guide: CGRect? = nil, cover: Bool
   ) -> Int32? {
     let bounds = content.bounds
-    let safe = guide ?? content.safeAreaInsets
     guard safe.top + safe.bottom < bounds.height, safe.left + safe.right < bounds.width else {
       return nil
     }
     let id = ExactContentOwnerId(node: node, generation: generation)
+    let raw = ExactSafeAreaInsets(
+      top: Float(safe.top), right: Float(safe.right), bottom: Float(safe.bottom),
+      left: Float(safe.left))
     var report = ExactOwnerSample(
-      width: Float(bounds.width), height: Float(bounds.height),
-      safe_area: ExactSafeAreaInsets(
-        top: Float(safe.top), right: Float(safe.right), bottom: Float(safe.bottom),
-        left: Float(safe.left)), cover: cover ? 1 : 0)
+      width: Float(bounds.width), height: Float(bounds.height), safe_area: raw, cover: cover ? 1 : 0
+    )
+    if let rect = guide?.intersection(bounds) {
+      guard !rect.isEmpty else { return nil }
+      report.safe_area = ExactSafeAreaInsets(
+        top: Float(rect.minY - bounds.minY), right: Float(bounds.maxX - rect.maxX),
+        bottom: Float(bounds.maxY - rect.maxY), left: Float(rect.minX - bounds.minX))
+    }
     // The root view’s layout margins already include safe-area clearance.
     let minimum =
       controller.viewRespectsSystemMinimumLayoutMargins
@@ -31,7 +41,6 @@ extension SessionView {
     let rtl = content.effectiveUserInterfaceLayoutDirection == .rightToLeft
     let left = Float(rtl ? minimum.trailing : minimum.leading)
     let right = Float(rtl ? minimum.leading : minimum.trailing)
-    let raw = guide == nil ? report.safe_area : nil
     func submit(_ keyboard: UnsafePointer<Float>?) -> Int32 {
       if var regions = ownerRegions(self, content) {
         return reportController(
@@ -40,8 +49,12 @@ extension SessionView {
       return reportController(
         self, controller, session, id, &report, left, right, keyboard, nil, raw)
     }
-    guard usesOwnerKeyboard(self) else { return submit(nil) }
     var depth = Float(ownerKeyboardDepth(content))
+    guard usesOwnerKeyboard(self) else {
+      report.height -= depth
+      report.safe_area.bottom = max(0, report.safe_area.bottom - depth)
+      return submit(nil)
+    }
     return submit(&depth)
   }
 }
@@ -60,9 +73,7 @@ func controllerMargins(_ controller: UIViewController, _ left: Float, _ right: F
       return margins
     }
     if !nav.isNavigationBarHidden {
-      if #available(iOS 27.1, *), controller.traitCollection.verticalBarEdge != .unspecified {
-        return margins
-      }
+      if hasVerticalBar(controller) { return margins }
       if nav.navigationBar.prefersLargeTitles,
         nav.navigationBar.traitCollection.verticalSizeClass != .compact
       {
@@ -83,6 +94,9 @@ func controllerMargins(_ controller: UIViewController, _ left: Float, _ right: F
   margins.first_section_top = 35
   return margins
 }
+
+// Builds with an SDK before iOS 27.1 omit ControllerBar.swift and use this fallback.
+@inline(__always) private func hasVerticalBar(_: some UIViewController) -> Bool { false }
 
 @MainActor
 private func reportController<T: UIView>(

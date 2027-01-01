@@ -53,6 +53,7 @@ impl<C> Default for Published<C> {
 pub enum WindowEvent {
     Page {
         focused: bool,
+        hidden: bool,
         kept: bool,
         restores: u16,
     },
@@ -66,6 +67,10 @@ pub enum WindowEvent {
     Sheet(ContentOwnerId, OwnerSample, Box<SheetGeometry>),
     #[cfg(any(exact_host_appkit, test))]
     Inspector(u64, ContentOwnerId, bool),
+    #[cfg(exact_mac_split_resize)]
+    SplitWidth(u32, u32),
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    AnswerDeparture(u64, DepartureAnswer),
     #[cfg(any(exact_host_appkit, test))]
     Column(
         ContentOwnerId,
@@ -74,11 +79,13 @@ pub enum WindowEvent {
     ),
     #[cfg(exact_host_appkit)]
     TextScale(f32),
+    #[cfg(any(exact_host_appkit, test))]
+    WindowCorners([f32; 4], [f32; 4]),
     /// The host applies list placement requests, at this many points per
     /// physical pixel (LLP 1172.002.001).
     #[cfg(exact_host_appkit)]
     PlaceLists(f64),
-    PresentedDialogs(Vec<Node>),
+    PresentedDialogs(Vec<Node>, Vec<(Node, u32)>),
 }
 enum Call<C> {
     Post(Event, Option<Arrival>),
@@ -100,7 +107,7 @@ enum Admission {
     CoalesceScroll,
     ReserveOrWake,
     CoalescePointer,
-    #[cfg(any(test, exact_geometry_observers))]
+    #[cfg(any(test, exact_geometry_observers, exact_native))]
     BeforeRevision,
 }
 
@@ -109,6 +116,13 @@ type WheelRun = ();
 type Motion = (Observation, WheelRun);
 
 impl<C> Call<C> {
+    #[cfg(all(exact_native, exact_host_appkit, exact_snap_changes))]
+    fn snap_change(&self) -> bool {
+        matches!(self, Self::Post(Event::Shown { input, .. }, _)
+            | Self::ReservedEnd(Event::Shown { input, .. }, _)
+            if matches!(**input, Event::Native { kind: NativeEvent::ScrollSnapChange, .. }))
+    }
+
     fn scroll(&self) -> Option<&Observation> {
         let (Self::Post(Event::Observed { record, .. }, _)
         | Self::ReservedEnd(Event::Observed { record, .. }, _)) = self
@@ -240,6 +254,13 @@ impl<C> Call<C> {
             }
             #[cfg(exact_native)]
             Admission::CoalescePointer => {
+                if let (Self::Post(edit, _), Some((_, Self::Post(held, _)))) =
+                    (&*self, queue.back())
+                {
+                    if queue.len() >= WAITING_EDITS && edit.replaces_edit(held) {
+                        return Some(queue.len() - 1);
+                    }
+                }
                 pointer = Some(self.pointer(&mut run)?);
                 None
             }
@@ -299,6 +320,8 @@ struct State<C> {
     capacity: usize,
     reserved_ends: usize,
     reserved_swipes: usize,
+    #[cfg(all(exact_native, exact_host_appkit, exact_snap_changes))]
+    reserved_snaps: usize,
     next: Sequence,
     active: Option<Sequence>,
     activity: Activity,
@@ -318,6 +341,8 @@ struct State<C> {
 impl<C> State<C> {
     fn reserve_count(&mut self, call: &Call<C>) -> &mut usize {
         match call {
+            #[cfg(all(exact_native, exact_host_appkit, exact_snap_changes))]
+            call if call.snap_change() => &mut self.reserved_snaps,
             Call::ReservedEnd(Event::Shown { .. }, _) => &mut self.reserved_swipes,
             _ => &mut self.reserved_ends,
         }
@@ -333,8 +358,10 @@ impl<C> State<C> {
 
     fn full(&self, reserve: bool) -> bool {
         let reserved = usize::from(reserve) + usize::from(reserve && self.active.is_some());
-        let full = self.queue.len() - self.reserved_ends - self.reserved_swipes + reserved
-            >= self.capacity;
+        let used = self.queue.len() - self.reserved_ends - self.reserved_swipes;
+        #[cfg(all(exact_native, exact_host_appkit, exact_snap_changes))]
+        let used = used - self.reserved_snaps;
+        let full = used + reserved >= self.capacity;
         #[cfg(test)]
         let full = full && self.seed != tests::Seed::Unbounded;
         full
@@ -595,6 +622,8 @@ where
                 capacity,
                 reserved_ends: 0,
                 reserved_swipes: 0,
+                #[cfg(all(exact_native, exact_host_appkit, exact_snap_changes))]
+                reserved_snaps: 0,
                 next: 0,
                 active: None,
                 activity: Activity::Running,
@@ -790,10 +819,12 @@ where
         if s.stopping {
             return Err(Verdict::Ended);
         }
-        #[cfg(any(test, exact_geometry_observers))]
+        #[cfg(any(test, exact_geometry_observers, exact_native))]
         if admission == Admission::BeforeRevision
             && (s.activity == Activity::Taking || !matches!(s.published.revision, Ok(None)))
         {
+            // A take that finds no revision wakes nobody by itself.
+            s.waiting_to_deliver |= s.activity == Activity::Taking;
             return Err(Verdict::Dropped);
         }
         let replace = call.replacement(&admission, &mut s.queue);
@@ -801,6 +832,11 @@ where
             // An accepted swipe owes one terminal even when scroll completions
             // fill their reserve. Both remain bounded and keep their FIFO order.
             let end = match &call {
+                // A snap change precedes its completed offset. Neither may spend the other's slot.
+                #[cfg(all(exact_native, exact_host_appkit, exact_snap_changes))]
+                call if call.snap_change() => {
+                    s.reserved_snaps < s.capacity && s.reserved_ends < s.capacity
+                }
                 #[cfg(all(exact_native, exact_host_appkit))]
                 Call::Post(Event::Shown { input, .. }, _) => {
                     use exact_scene::wheel_payload::HistorySwipePayload;
@@ -833,6 +869,13 @@ where
         if let Some(i) = replace {
             // Only replace after validating the clock. The queued call already has a wake.
             let (seq, tail) = &mut s.queue[i];
+            // A change of layout can follow a step of the reader into the same report.
+            #[cfg(any(exact_host_appkit, test))]
+            if let (Some(held), Call::Post(Event::Observed { record, .. }, _)) =
+                (tail.changed_scroll(), &mut call)
+            {
+                record.interaction |= held.interaction;
+            }
             *tail = call;
             return Ok((*seq, true));
         }
@@ -860,7 +903,7 @@ where
     }
     /// Reserve settlement and enqueue before the next take. A take in progress
     /// or an unread revision returns Dropped so the host can sample again.
-    #[cfg(any(test, exact_geometry_observers))]
+    #[cfg(any(test, exact_geometry_observers, exact_native))]
     pub fn post_before_revision(&self, event: Event) -> Enqueued {
         self.enqueue(Call::Post(event, None), Admission::BeforeRevision)
     }
@@ -918,9 +961,16 @@ where
         }
         Ok(())
     }
-    pub fn set_window_page(&self, focused: bool, kept: bool, restores: u16) -> Enqueued {
+    pub fn set_window_page(
+        &self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Enqueued {
         let page = WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         };
@@ -930,7 +980,10 @@ where
         self.enqueue(Call::Window(event), admission)
     }
     pub fn set_presented_dialogs(&self, open: Vec<Node>) -> Enqueued {
-        let event = WindowEvent::PresentedDialogs(open);
+        self.present_dialogs(open, Vec::new())
+    }
+    pub fn present_dialogs(&self, open: Vec<Node>, panels: Vec<(Node, u32)>) -> Enqueued {
+        let event = WindowEvent::PresentedDialogs(open, panels);
         self.window(event, Admission::ReserveSettlement)
     }
     #[cfg(exact_host_appkit)]
@@ -971,6 +1024,22 @@ where
         self.window(event, Admission::ReserveOrWake)
     }
 
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    pub fn answer_departure(&self, ticket: u64, answer: DepartureAnswer) -> Enqueued {
+        self.window(
+            WindowEvent::AnswerDeparture(ticket, answer),
+            Admission::ReserveSettlement,
+        )
+    }
+
+    #[cfg(exact_mac_split_resize)]
+    pub fn set_split_width(&self, route: u32, width: u32) -> Enqueued {
+        self.window(
+            WindowEvent::SplitWidth(route, width),
+            Admission::ReserveOrWake,
+        )
+    }
+
     #[cfg(any(exact_host_appkit, test))]
     pub fn attach_inspector(&self, visit: u64, owner: ContentOwnerId, attached: bool) -> Enqueued {
         let event = WindowEvent::Inspector(visit, owner, attached);
@@ -987,6 +1056,14 @@ where
     ) -> Enqueued {
         let event = WindowEvent::Column(owner, sample, Box::new((geometry, frames)));
         self.window(event, Admission::ReserveOrWake)
+    }
+
+    #[cfg(any(exact_host_appkit, test))]
+    pub fn set_window_corners(&self, frame: [f32; 4], radii: [f32; 4]) -> Enqueued {
+        self.window(
+            WindowEvent::WindowCorners(frame, radii),
+            Admission::ReserveSettlement,
+        )
     }
 
     pub fn resize_with_insets(&self, viewport: Viewport, insets: SafeAreaInsets) -> Enqueued {
@@ -1013,6 +1090,11 @@ where
     }
     pub fn open(&self, url: impl Into<String>) -> Enqueued {
         self.enqueue(Call::Open(url.into()), Admission::Ordinary)
+    }
+    /// A protocol open can wait for input capacity. Leave room for frame settlement
+    /// and wake the presenter when it can retry, even after a quiet turn.
+    pub fn open_or_wake(&self, url: &str) -> Enqueued {
+        self.enqueue(Call::Open(url.into()), Admission::ReserveOrWake)
     }
     /// Waits behind all earlier calls. Presenters must not call this on a thread that must stay live.
     pub fn sync(&self, question: Question) -> Result<Answered, Verdict> {
@@ -1104,6 +1186,8 @@ fn publish<'a, E: Engine>(
     s.active = None;
     s.activity = Activity::Idle;
     let retry = !s.full(true) && mem::take(&mut s.waiting_to_deliver);
+    #[cfg(test)]
+    let retry = retry && s.seed != tests::Seed::LostRetry;
     let available = retry
         || !matches!(revision, Ok(None))
         || !work.is_empty()

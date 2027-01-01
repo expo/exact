@@ -9,6 +9,198 @@ unsafe fn settle_ack(s: *mut c_void) {
     session.worker.as_ref().unwrap().turns(0).unwrap();
 }
 
+#[test]
+fn a_full_worker_wakes_protocol_delivery_after_a_quiet_turn() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\" width=\"100%\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        wait_revision(s, &wake);
+        settle_ack(s);
+        let (hold, _) = hold_full_queue(s, &wake);
+        let before = *hold;
+        let open = |out| exact_worker_protocol_open(s, b"/".as_ptr(), 1, out);
+        let mut waiting = 0;
+        let full = open(&mut waiting);
+        drop(hold);
+        settle_ack(s);
+        let wakes = *wake.count.lock().unwrap() - before;
+        assert_eq!(full, 0, "an open used the acknowledgement slot");
+        assert!(wakes >= 2, "missing retry wake after the held resize");
+        assert!(exact_worker_take(s).is_null());
+        assert_eq!(open(&mut waiting), 1);
+        assert_ne!(waiting, 0);
+        settle_ack(s);
+        let mut accepted = false;
+        assert!(exact_worker_take_protocol(s, &mut waiting, &mut accepted).is_null());
+        assert!(accepted && waiting == 0);
+    }
+}
+
+#[cfg(all(exact_mac_reader, exact_reader_links))]
+#[test]
+fn reader_link_retries_only_for_the_current_document() {
+    use exact_scene::NativeEvent;
+    let plan = contract::compile(
+        r#"component App
+  state message = "data:text/html,First"
+  state last = ""
+  action replace
+    message = "data:text/html,Next"
+  action went(e: FrameNavigation)
+    last = e.destination
+  view
+    column
+      button "Next" press=replace
+      iframe src=message sandbox="" navigate=went width=240
+      text last
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let first = wait_revision(s, &wake);
+        let button = node(&first, exact_scene::flag::PRESSABLE);
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        let page = first
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let shown = visible(s).shown.unwrap();
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        wait_revision(s, &wake);
+        let send = |target, kind: NativeEvent, request, value: &str| {
+            let mut queued = true;
+            let ok = exact_worker_native(
+                s,
+                &target,
+                &shown,
+                kind as u32,
+                request,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            );
+            (ok, queued)
+        };
+        let post = |target, kind, value: &str| {
+            let (ok, queued) = send(target, kind, 1, value);
+            assert_eq!(ok, queued);
+            ok
+        };
+        let reader = |rev| Target::new(rev, page.node, page.generation);
+        assert!(post(
+            reader(first.header.revision),
+            NativeEvent::Navigate,
+            "https://example.com/old"
+        ));
+        settle_ack(s);
+        assert!(exact_worker_take(s).is_null());
+
+        let (hold, revision) = hold_full_queue(s, &wake);
+        let current = reader(revision);
+        let url = "https://example.com/new";
+        let link = || post(current, NativeEvent::Navigate, url);
+        let page_request = || send(current, NativeEvent::Navigate, 1 << 63, url);
+        let full = page_request();
+        let deferred = !link();
+        let error = take_worker_error(s);
+        let other = [NativeEvent::Load, NativeEvent::Message, NativeEvent::Close]
+            .map(|kind| (post(current, kind, ""), take_worker_error(s)));
+        let button = Target::new(revision, button.node, button.generation);
+        let unrelated = post(button, NativeEvent::Navigate, url);
+        let blocked = !link();
+        let prior = take_worker_error(s);
+        drop(hold);
+        assert!(deferred && blocked && !unrelated);
+        assert_eq!(error, "");
+        assert!(
+            other.iter().all(|(ok, err)| !ok && err.is_empty()),
+            "{other:?}"
+        );
+        assert_eq!(prior, "worker input QueueFull");
+        settle_ack(s);
+        let session = s.cast::<WorkerSession>();
+        let worker = (*session).worker.take();
+        let closed = page_request();
+        (*session).worker = worker;
+        assert_eq!(closed, (false, false));
+        assert_eq!(full, (true, false));
+        assert!(link());
+        assert!(revision_texts(&wait_revision(s, &wake)).contains(&url.to_owned()));
+    }
+}
+
+#[cfg(all(exact_mac_reader, exact_reader_place))]
+#[test]
+fn a_document_reports_its_place_only_while_it_is_the_current_one() {
+    use exact_scene::NativeEvent;
+    let plan = contract::compile(
+        r#"component App
+  state chapter = "data:text/html,First"
+  state place = 0
+  action next
+    chapter = "data:text/html,Next"
+    place = 7
+  action moved(left: number, top: number)
+    place = top
+  view
+    column
+      button "Next" press=next
+      iframe src=chapter sandbox="" scrollTop=place scroll=moved width=240 height=100
+      text `${place}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let first = wait_revision(s, &wake);
+        let button = node(&first, exact_scene::flag::PRESSABLE);
+        let page = *first
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let shown = visible(s).shown.unwrap();
+        let moved = |revision, place: &str| {
+            let target = Target::new(revision, page.node, page.generation);
+            assert!(exact_worker_native(
+                s,
+                &target,
+                &shown,
+                NativeEvent::DocumentScroll as u32,
+                0,
+                place.as_ptr(),
+                place.len(),
+                &mut true,
+            ));
+        };
+        moved(first.header.revision, "0 40");
+        let second = wait_revision(s, &wake);
+        assert!(revision_texts(&second).contains(&"40".to_owned()));
+
+        let target = Target::new(second.header.revision, button.node, button.generation);
+        let shown = visible(s).shown.unwrap();
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        let third = wait_revision(s, &wake);
+        assert!(revision_texts(&third).contains(&"7".to_owned()));
+        // The first document reports late. The place belongs to the next one.
+        moved(second.header.revision, "0 90");
+        settle_ack(s);
+        assert!(exact_worker_take(s).is_null());
+    }
+}
+
 #[cfg(all(exact_host_appkit, exact_native))]
 #[test]
 fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {
@@ -40,6 +232,46 @@ fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {
         press();
         settle_ack(s);
         assert_eq!(early + exact_worker_take_dropped_presses(s, false), 1);
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native))]
+#[test]
+fn a_refused_timer_does_not_count_a_committed_press_as_dropped() {
+    let plan = contract::compile(
+        r#"component App
+  state divisor = 1
+  state sent = false
+  action fail
+    divisor = 1 / (divisor - divisor)
+  task alarm mount
+    after(5000, fail)
+  action send
+    sent = true
+  view
+    button (sent ? "Sent" : "Send") press=send
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 14, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = wait_revision(s, &wake);
+        settle_ack(s);
+        let session = &*s.cast::<WorkerSession>();
+        let arm = session.meta.0.lock().unwrap().armed_deadline.unwrap();
+        session.clock.lock().unwrap().last_ms = arm.time.at_ms;
+        let button = node(&frame, exact_scene::flag::PRESSABLE);
+        let target = Target::new(frame.header.revision, button.node, button.generation);
+        let shown = visible(s).shown.unwrap();
+        assert_eq!(exact_worker_take_dropped_presses(s, true), 0);
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        settle_ack(s);
+        assert_eq!(exact_worker_take_dropped_presses(s, false), 0);
+        let update = take_unsettled(s, &wake);
+        assert!(revision_texts(&update).contains(&"Sent".to_owned()));
     }
 }
 
@@ -89,6 +321,7 @@ fn seeded_dialog_worker_drains_updates_without_inspecting_replacements() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         unsafe {
             let drain = &mut *ctx.cast::<Drain>();
@@ -144,6 +377,7 @@ fn range_commands_keep_one_displayed_revision_across_worker_turns() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         if kind == 65 && mode <= 3 {
             unsafe { *ctx.cast::<usize>() += 1 };
@@ -235,6 +469,7 @@ fn command_only_edits_settle_before_their_window_updates() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         unsafe { (*ctx.cast::<Vec<(u32, u32)>>()).push((kind, arg)) };
     }
@@ -318,6 +553,114 @@ fn command_only_edits_settle_before_their_window_updates() {
         assert_eq!(commands(), selection);
         assert!(settled());
         assert!(exact_worker_take(s).is_null());
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native, exact_select_control))]
+#[test]
+fn only_a_select_wakes_the_window_after_a_change_without_a_frame() {
+    use exact_scene::Kind;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input type="checkbox" aria-label="Ripe"
+      select value="Apple" aria-label="Fruit":
+        option "Apple"
+        option "Pear"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 18, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = wait_revision(s, &wake);
+        settle_ack(s);
+        for (kind, value) in [(Kind::Checkbox, "true"), (Kind::Select, "Pear")] {
+            let row = frame.nodes.iter().find(|n| n.kind == kind as u32).unwrap();
+            let target = Target::new(frame.header.revision, row.node, row.generation);
+            let before = *wake.count.lock().unwrap();
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                ptr::null(),
+                exact_scene::NativeEvent::ControlChange as u32,
+                u64::from(row.kind),
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            ));
+            settle_ack(s);
+            assert!(queued && exact_worker_take(s).is_null());
+            assert!(exact_worker_field_settled(s, row.node, row.generation));
+            assert_eq!(
+                *wake.count.lock().unwrap() - before,
+                usize::from(kind == Kind::Select),
+                "{kind:?}"
+            );
+        }
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native, exact_composition))]
+#[test]
+fn composition_waits_for_its_projection_even_without_a_new_frame() {
+    let plan = contract::compile(
+        r#"component App:
+  state word = "server"
+  action accept(value: string):
+    word = value
+  view:
+    input value=word input=accept compositionend=accept aria-label="Word"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 17, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = take_unsettled(s, &wake);
+        let field = node(&frame, exact_scene::flag::FIELDINPUT);
+        let settled = || exact_worker_field_settled(s, field.node, field.generation);
+        let post = |frame: &Revision, kind, request, value: &str| {
+            let target = Target::new(frame.header.revision, field.node, field.generation);
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                ptr::null(),
+                kind as u32,
+                request,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            ));
+            settle_ack(s);
+            assert!(queued && !settled(), "the editor must retain its candidate");
+            assert!(exact_worker_acknowledge(s, &receipt(frame)));
+        };
+        post(&frame, exact_scene::NativeEvent::MarkedInput, 0, "かな");
+        let updated = take_unsettled(s, &wake);
+        assert!(revision_texts(&updated).contains(&"かな".into()));
+        assert!(settled());
+        settle_ack(s);
+        let before = *wake.count.lock().unwrap();
+        post(
+            &updated,
+            exact_scene::NativeEvent::CompositionEnd,
+            12,
+            "かなかな",
+        );
+        settle_ack(s);
+        assert!(
+            *wake.count.lock().unwrap() > before,
+            "release the held write"
+        );
+        assert!(settled() && exact_worker_take(s).is_null());
     }
 }
 
@@ -527,5 +870,63 @@ fn virtual_list_steady_scroll_reuses_quiet_table_and_skips_unchanged_identifiers
         }
         exact_apple_session::identifiers::exact_identifier_cursor_free(cursor.cast());
         exact_worker_free(s);
+    }
+}
+
+#[cfg(all(exact_mac_reader, exact_reader_links))]
+#[test]
+fn reader_page_decisions_reach_the_window_without_a_scene_change() {
+    use exact_scene::NativeEvent;
+    let plan = contract::compile(
+        r#"component App
+  action went(e: FrameNavigation)
+    if e.navigationType == "redirect"
+      preventDefault()
+  view
+    iframe src="https://example.com/" sandbox="" height=200 navigate=went
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = wait_revision(s, &wake);
+        let page = frame
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let target = Target::new(frame.header.revision, page.node, page.generation);
+        let shown = visible(s).shown.unwrap();
+        for (i, kind) in ["redirect", "push"].iter().enumerate() {
+            let value = format!("{kind}\nhttps://example.com/\nhttps://example.com/end");
+            let request = (1 << 63) + i as u64;
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                &shown,
+                NativeEvent::Navigate as u32,
+                request,
+                value.as_ptr(),
+                value.len(),
+                &mut queued
+            ));
+            assert!(queued);
+            settle_ack(s);
+            let session = &*s.cast::<WorkerSession>();
+            let mut meta = session.meta.0.lock().unwrap();
+            let updates = &mut meta.appkit.updates;
+            let [mac::WindowUpdate::Decision(d)] = &updates[..] else {
+                panic!("expected one page decision")
+            };
+            assert_eq!(
+                (d.node, d.generation, d.request, d.allowed),
+                (page.node, page.generation, request, i as u32)
+            );
+            updates.clear();
+        }
     }
 }

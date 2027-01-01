@@ -4,10 +4,18 @@ use crate::control_emission::optional;
 use crate::events::Template;
 
 const RUNTIME: &str = include_str!("sources-pages.js");
+pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
+#[cfg(test)]
 pub(crate) fn page_helpers(app: bool) -> String {
+    page_runtime(app, false)
+}
+
+fn page_runtime(app: bool, streams: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
-    let runtime = crate::routes::select_template(RUNTIME, "page-app", app);
+    let runtime = crate::routes::select_template(RUNTIME, "page-stream", streams);
+    let runtime = crate::routes::select_template(&runtime, "page-app", app)
+        .replace("/*page.scalar*/", SCALAR);
     let measure = crate::expr::Helper::measure_value();
     let equality = crate::bindings::EQUALITY;
     format!(
@@ -52,9 +60,21 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     let checks = projection_checks(plan, page.resource);
     let query = request_expr(plan, page.query_key_expr)?;
     let next = request_expr(plan, page.next_expr)?;
-    let app = crate::app_data::esm::resource(plan, row);
-    let (request, origin, selected) = if app {
-        let args = crate::app_data::esm::arguments(plan, row)?;
+    let inputs = arguments(plan, row)?;
+    let (request, origin, selected) = if crate::modules::resource(plan, row) {
+        if plan.module_named(name).is_some_and(|m| m.live) {
+            return Err(format!(
+                "{name} is a stream. Use a one-shot read for pages."
+            ));
+        }
+        (
+            crate::modules::local::request(plan, row, true)?,
+            "module",
+            "v".into(),
+        )
+    } else if crate::app_data::esm::resource(plan, row) {
+        let indexed = esm::request_arguments(plan, row, true)?;
+        let args = esm::source_arguments(plan, name, &indexed)?;
         let generation = pick(crate::admission::auth::declared(plan), "gen:accountGen,");
         (
             format!("({{{generation}pageArgs:[{args}]}})"),
@@ -64,17 +84,24 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     } else {
         let source = fetch_index(plan, name).ok_or("paginated resource needs a declared source")?;
         let fetch = &plan.fetches[source];
-        let args = arguments(plan, row)?;
         (
-            format!("pageRequest({source},[{args}])"),
+            format!("requestFor({source},args)"),
             plan.str(fetch.origin),
             super::selected(plan, fetch.pointer, "v"),
         )
     };
-    let decode = decode_reply(plan, elem, &selected, Some(plan.str(row.name)), true)?;
+    let decode = decode_reply(
+        plan,
+        elem,
+        &selected,
+        Some(plan.str(row.name)),
+        true,
+        super::app_reply(plan, row),
+        super::Marks::of(plan, plan.str(row.source)),
+    )?;
     let decode = format!("pageDecoder((v,charge,text)=>{decode})");
     Ok(format!(
-        "pages({{{checks}pageLimit:{},source:{},origin:{},gate:()=>{gate},query:()=>{query},request:p0=>{request},next:(p0,p1)=>{next},decode:{decode}}})",
+        "pages({{{checks}pageLimit:{},source:{},origin:{},gate:()=>{gate},query:()=>{query},request:p0=>pageRequest([{inputs}],args=>{request}),next:(p0,p1)=>{next},decode:{decode}}})",
         page.max_pages, quote(name), quote(origin)
     ))
 }
@@ -97,7 +124,13 @@ pub(super) fn members(gates: &mut String, app_families: bool) -> Checked<()> {
     }
 }
 
-pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -> Checked<String> {
+pub(super) fn wire(
+    mut runtime: String,
+    keyed: bool,
+    app: bool,
+    streams: bool,
+    account: bool,
+) -> Checked<String> {
     if keyed {
         runtime.patch("if(!f.entries)return;",
             concat!(
@@ -139,7 +172,7 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -
         scalar,
         &format!("if(row.pageLimit)pageAnswer(row,entry,answer);else{{{scalar}}}"),
     )?;
-    let mut helpers = page_helpers(app);
+    let mut helpers = page_runtime(app, streams);
     if app {
         let login = pick(account, "entry.request.gen===accountGen&&");
         helpers.patch("/*page.login*/", login)?;

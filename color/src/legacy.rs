@@ -125,12 +125,18 @@ pub(super) enum Arg {
     Angle(f64),
 }
 
+/// Split off an angle unit and return the numeric token and its scale in degrees.
 #[inline]
-fn strip_suffix_ascii_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
-    let start = s.len().checked_sub(suffix.len())?;
-    s.as_bytes()[start..]
-        .eq_ignore_ascii_case(suffix.as_bytes())
-        .then(|| &s[..start])
+pub fn angle_unit(t: &str) -> Option<(&str, f64)> {
+    let (unit, scale) = match *t.as_bytes().last()? | 0x20 {
+        b'g' => ("deg", 1.0),
+        b'd' if t.len() >= 4 && (t.as_bytes()[t.len() - 4] | 0x20) == b'g' => ("grad", 0.9),
+        b'd' => ("rad", 180.0 / core::f64::consts::PI),
+        b'n' => ("turn", 360.0),
+        _ => return None,
+    };
+    let (value, suffix) = t.split_at_checked(t.len().checked_sub(unit.len())?)?;
+    suffix.eq_ignore_ascii_case(unit).then_some((value, scale))
 }
 
 pub(super) fn component(t: &str) -> Option<Arg> {
@@ -142,15 +148,8 @@ pub(super) fn component(t: &str) -> Option<Arg> {
         if t.len() == 4 && t.eq_ignore_ascii_case("none") {
             return Some(Arg::None);
         }
-        let (unit, per_degree) = match last | 0x20 {
-            b'g' => ("deg", 1.0),
-            b'd' if t.len() >= 4 && (t.as_bytes()[t.len() - 4] | 0x20) == b'g' => ("grad", 0.9),
-            b'd' => ("rad", 180.0 / core::f64::consts::PI),
-            b'n' => ("turn", 360.0),
-            _ => return None,
-        };
-        let v = strip_suffix_ascii_ci(t, unit)?;
-        return css_number(v).map(|v| Arg::Angle(v * per_degree));
+        let (value, scale) = angle_unit(t)?;
+        return css_number(value).map(|v| Arg::Angle(v * scale));
     }
     css_number(t).map(Arg::Num)
 }
@@ -161,7 +160,7 @@ pub(super) fn component(t: &str) -> Option<Arg> {
 pub(super) const SPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
 
 #[inline]
-const fn is_css_space(b: u8) -> bool {
+pub(super) const fn is_css_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
 }
 
@@ -274,12 +273,13 @@ pub(super) fn function(
     name: &str,
     body: &str,
 ) -> Option<(Rgba8, [f64; 3], [bool; 4], LegacySpace)> {
-    function_key(ascii_key(name, &mut [0; 4])?, body)
+    function_key(ascii_key(name, &mut [0; 4])?, body, false)
 }
 
 pub(super) fn function_key(
     name: &[u8],
     body: &str,
+    computed: bool,
 ) -> Option<(Rgba8, [f64; 3], [bool; 4], LegacySpace)> {
     let space = match name {
         b"rgb" | b"rgba" => LegacySpace::Srgb,
@@ -334,11 +334,20 @@ pub(super) fn function_key(
                 Arg::Num(h) | Arg::Angle(h) => h,
                 Arg::Pct(_) => return None,
             };
-            // hsl() clamps its saturation and lightness to 100%; hwb()'s
-            // whiteness and blackness have no upper bound, `hwb()` scaling a
-            // sum over 100% down (CSS Color 4 §7, §8).
+            // Chrome caps both percentages only on its fast path: the comma
+            // syntax, or literal percentages after a hue with a number alpha.
+            // A number, a `none`, a percentage alpha or a computed value
+            // converts to RGB before clipping; CSS Color 4 §7.1 sets no upper
+            // bound.
             let is_hwb = space == LegacySpace::Hwb;
-            let top = if is_hwb { f64::INFINITY } else { 1.0 };
+            let fast = matches!(c, [Arg::Num(_) | Arg::Angle(_), Arg::Pct(_), Arg::Pct(_)])
+                && !alpha_missing
+                && !alpha.is_some_and(|a| a.ends_with('%'));
+            let top = if is_hwb || !(legacy || fast && !computed) {
+                f64::INFINITY
+            } else {
+                1.0
+            };
             let frac = |x: Arg| match x {
                 Arg::None => Some(0.0),
                 Arg::Pct(p) => Some((p / 100.0).clamp(0.0, top)),

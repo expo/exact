@@ -124,9 +124,135 @@ fn regular_native_button_size_uses_the_existing_medium_operand() {
     let size = |name| style_of(&boot(&app(name)), "face").control_size;
     assert_eq!(size("regular"), size("medium"));
     assert_ne!(size("regular"), size("small"));
+    assert_ne!(size("extra-large"), size("large"));
+    let lint = |size| contract_lower::lint(&contract_syntax::parse(&app(size)).unwrap());
+    assert!(lint("regular").is_empty(), "{:?}", lint("regular"));
+    assert_eq!(lint("oversized").len(), 1);
+    let error = contract::compile(&app("extraLarge")).err().unwrap();
+    assert!(error.to_string().contains("extra-large"), "{error}");
+    let color = r#"component App:
+  view:
+    input type="color" aria-label="Ink" -exact-control-size="small"
+"#;
+    let error = contract::compile(color).err().unwrap();
+    assert!(error.to_string().contains("-exact-control-size"), "{error}");
     let sheet = "style Face\n  -exact-control-size=\"regular\"\n\ncomponent App\n  view\n    button appearance=\"auto\" class=Face testId=\"face\"\n      text \"Done\"\n";
     assert_eq!(style_of(&boot(sheet), "face").control_size, size("medium"));
     assert!(contract::compile(&app("oversized")).is_err());
+}
+
+#[test]
+fn only_a_native_button_with_a_text_title_names_its_other_titles() {
+    let compile = |element: &str| {
+        contract::compile(&format!(
+            "component App\n  state n = 1\n  state all = [\"Hide\"]\n  state pick: option<string> = none\n  view\n    {element}\n"
+        ))
+    };
+    for titles in [
+        "[]",
+        r#"["Hide", "Show"]"#,
+        "all",
+        r#"[n > 1 ? "Hide" : "Show"]"#,
+    ] {
+        compile(&format!("button \"Show\" -exact-sizing-titles={titles}")).unwrap();
+    }
+    let beside = |symbol: &str| {
+        format!("button -exact-sizing-titles=[\"Hide\"]\n      {symbol}\n      if n > 1\n        text \"Show\"\n      else\n        text \"Hide\"")
+    };
+    compile(&beside("image \"symbol:forward-chevron\"")).unwrap();
+    // A symbol that comes, goes or changes with the title gives each title another width.
+    for symbol in [
+        "if n > 1\n        image \"symbol:forward-chevron\"",
+        "image (n > 1 ? \"symbol:forward-chevron\" : \"symbol:close\")",
+    ] {
+        let error = compile(&beside(symbol)).unwrap_err();
+        assert_eq!(error.id, "lower-button-style-attr", "{symbol}: {error}");
+        assert!(
+            error.message.contains("one symbol that stays the same"),
+            "{error}"
+        );
+    }
+    let (kind, face) = ("lower-attr-type", "lower-button-style-attr");
+    for (element, id) in [
+        (r#"button "Show" -exact-sizing-titles="Hide""#, kind),
+        (r#"button "Show" -exact-sizing-titles=[1, 2]"#, kind),
+        (r#"button "Show" -exact-sizing-titles=["Hide\nit"]"#, kind),
+        (r#"button "Show" -exact-sizing-titles=[`Hide\nit`]"#, kind),
+        (r#"button "Show" -exact-sizing-titles=["Hide\u000dit", `${n}`]"#, kind),
+        (r#"text "Show" -exact-sizing-titles=["Hide"]"#, face),
+        (r#"button "Show" appearance="none" -exact-sizing-titles=["Hide"]"#, face),
+        (
+            "button aria-label=\"Show\" -exact-sizing-titles=[\"Hide\"]\n      image \"symbol:forward-chevron\"",
+            face,
+        ),
+        (
+            "button role=\"tab\" aria-controls=\"panel\" -exact-sizing-titles=[\"Hide\"]\n      text \"Show\"\n      row background-color=\"red\"\n        text \"3\"",
+            face,
+        ),
+        (
+            "button -exact-sizing-titles=[\"Hide\"]\n      match pick\n        case some(title)\n          text title\n        case none\n          text \"Show\"",
+            face,
+        ),
+        (
+            "button -exact-sizing-titles=[\"Hide\"]\n      text \"Show\"\n      with style(color=\"red\")\n        text \"it\"",
+            face,
+        ),
+    ] {
+        let error = compile(element).unwrap_err();
+        assert_eq!(error.id, id, "{element}: {error}");
+        assert!(error.message.contains("-exact-sizing-titles"), "{error}");
+    }
+}
+
+/// Beside a `buttonStyle` too, the refusal stands at `-exact-sizing-titles`, says what to write,
+/// and the button it describes compiles.
+#[test]
+fn a_styled_button_that_cannot_keep_its_width_is_told_what_to_write() {
+    let app = |face: &str| {
+        format!("enum Mode = Play | Pause\n\ncomponent App\n  state n = 1\n  state mode: Mode = Mode.Play\n  state pick: option<string> = none\n  view\n    button buttonStyle=\"filled\" -exact-sizing-titles=[\"Hide\"]\n{face}")
+    };
+    for (face, says, fixed) in [
+        (
+            "      if n > 1\n        image \"symbol:close\"\n      text \"Show\"\n",
+            "write one `image`, outside every `if` and `match`, with one literal source",
+            "      image \"symbol:close\"\n      text \"Show\"\n",
+        ),
+        (
+            "      image (n > 1 ? \"symbol:close\" : \"symbol:add\")\n      text \"Show\"\n",
+            "write one `image`, outside every `if` and `match`, with one literal source",
+            "      image \"symbol:add\"\n      text \"Show\"\n",
+        ),
+        (
+            "      match pick\n        case some(title)\n          text title\n        case none\n          text \"Show\"\n",
+            "write one `text` that takes its value, such as `text (match",
+            "      text (match pick { case some(title) => title, case none => \"Show\" })\n",
+        ),
+        (
+            "      match mode\n        case Play\n          text \"Show\"\n        case Pause\n          text \"Hide\"\n",
+            "write one `text` that takes its value, such as `text (match",
+            "      text (match mode { case Play => \"Show\", case Pause => \"Hide\" })\n",
+        ),
+        (
+            "      text \"Show\"\n      text \"more\"\n",
+            "write one `text` that is never empty",
+            "      text \"Show\"\n",
+        ),
+    ] {
+        let source = app(face);
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-button-style-attr", "{face}: {error}");
+        let line = source.lines().nth(error.span.line as usize - 1).unwrap();
+        let at = &line[error.span.col as usize - 1..];
+        assert!(at.starts_with("-exact-sizing-titles"), "{face}: {error}");
+        assert!(error.message.contains(says), "{face}: {error}");
+        contract::compile(&app(fixed)).unwrap_or_else(|e| panic!("{fixed}: {e}"));
+    }
+    // A face no native button shows keeps its refusal at `buttonStyle`, whose custom face
+    // takes neither attribute.
+    let error = contract::compile(&app("      row\n        text \"Show\"\n")).unwrap_err();
+    assert_eq!(error.id, "lower-button-style", "{error}");
+    let custom = "remove `buttonStyle` and `-exact-sizing-titles`";
+    assert!(error.message.contains(custom), "{error}");
 }
 
 #[test]
@@ -153,25 +279,28 @@ fn native_buttons_accept_touch_feedback_and_distinguish_action_outcomes() {
     }
 }
 
-/// A cancelled pointer is a `pointerup` on every host, and the refusal of
-/// `pointercancel` says so.
+/// The refusal of the names that a browser also has for a cancelled press.
 #[test]
-fn pointercancel_names_the_pointerup_that_ends_a_hold() {
-    let e = contract::compile(
-        "component App\n  state held = false\n  action up\n    held = false\n  view\n    button pointerup=up pointercancel=up\n      text \"Hold\"\n",
-    )
-    .unwrap_err();
-    assert_eq!(e.id, "lower-unknown-attr");
-    assert!(
-        e.message
-            .contains("a cancelled pointer ends with `pointerup` (its `buttons` 0)"),
-        "{e}"
-    );
+fn a_cancelled_press_has_one_handler() {
+    let compile = |name: &str| {
+        contract::compile(&format!(
+            "component App\n  state x = 0\n  action end(e: PointerEvent)\n    x = e.clientX\n  view\n    button pointerup=end {name}=end\n      text \"Hold\"\n",
+        ))
+    };
+    compile("pointercancel").unwrap();
+    for name in ["touchcancel", "lostpointercapture"] {
+        let e = compile(name).unwrap_err();
+        assert_eq!(e.id, "lower-unknown-attr");
+        assert!(
+            e.message
+                .contains("a cancelled pointer ends with `pointercancel`"),
+            "{e}"
+        );
+    }
 }
 
-/// An agent who knows CSS writes `animationend=`: the refusal names the timer.
 #[test]
-fn a_motion_end_handler_names_the_gated_timer() {
+fn a_motion_end_handler_names_the_action_and_supported_hosts() {
     for name in ["animationend", "transitionend"] {
         let e = contract::compile(&format!(
             "component App\n  state shown = true\n  action hide\n    shown = false\n  view\n    view {name}=hide\n      text \"Toast\"\n",
@@ -179,7 +308,10 @@ fn a_motion_end_handler_names_the_gated_timer() {
         .unwrap_err();
         assert_eq!(e.id, "lower-unknown-attr");
         assert!(
-            e.message.contains("a gated task's `after(ms, action)`"),
+            e.message.contains(r#"motion("card", then=advance)"#)
+                && e.message
+                    .contains("web, on Android, on Linux and in standalone iOS and macOS apps")
+                && !e.message.contains("after("),
             "{e}"
         );
     }
@@ -209,4 +341,145 @@ fn a_rolling_number_uses_the_numerals_capability() {
     assert!(crate::exact_runner::uses(&rolls).has(Capability::Numerals));
     let still = contract::compile("component A\n  view\n    text \"1,234\"\n").unwrap();
     assert!(!crate::exact_runner::uses(&still).has(Capability::Numerals));
+}
+
+#[test]
+fn native_control_sizes_follow_the_nearest_container() {
+    let r = boot(
+        r#"style Compact
+  -exact-control-size="mini"
+
+component App:
+  view:
+    column:
+      row class=Compact:
+        Edit()
+        button "Done" testId="done" -exact-control-size="regular"
+      button "Outside" testId="outside"
+      button "Mini" testId="mini" -exact-control-size="mini"
+
+component Edit:
+  view:
+    button "Edit" testId="edit"
+"#,
+    );
+    let size = |id| style_of(&r, id).control_size;
+    assert_eq!(size("edit"), size("mini"));
+    assert_ne!(size("edit"), size("done"));
+    assert_eq!(size("done"), size("outside"));
+}
+
+#[test]
+fn control_size_ranges_clamp_only_the_inherited_choice() {
+    let source = r#"component App:
+  state compact = true
+  view:
+    column -exact-control-size=(compact ? "mini" : "large"):
+      Actions()
+      input testId="field" aria-label="Title"
+      select testId="menu" aria-label="Status" -exact-control-size="small regular":
+        option "Open"
+      row -exact-control-size="extra-large":
+        button "Clamp" testId="clamp" -exact-control-size="small regular"
+      button "Small" testId="small" -exact-control-size="small"
+      button "Regular" testId="regular" -exact-control-size="regular"
+
+component Actions:
+  view:
+    row -exact-control-size="small regular":
+      button "Edit" testId="edit"
+      button "Done" testId="done" -exact-control-size="large"
+"#;
+    let r = boot(source);
+    let size = |id| style_of(&r, id).control_size;
+    assert_eq!(size("edit"), size("small"));
+    assert_eq!(size("menu"), size("small"));
+    assert_eq!(size("clamp"), size("regular"));
+    assert_eq!(size("field"), exact_kernel_style::ControlSize::Mini);
+    assert_eq!(size("done"), exact_kernel_style::ControlSize::Large);
+    for bad in ["regular small", "bogus"] {
+        let error = refused(&format!(r#"-exact-control-size="{bad}""#));
+        assert!(error.to_string().contains("-exact-control-size"), "{error}");
+    }
+}
+
+#[test]
+fn control_size_missing_arm_inherits() {
+    let r = boot(
+        r#"style Compact:
+  -exact-control-size="mini"
+component App:
+  state compact = false
+  view:
+    column -exact-control-size="large":
+      button "A" testId="a" class=(compact ? Compact : none)
+      row class=(compact ? Compact : none):
+        button "B" testId="b"
+"#,
+    );
+    for id in ["a", "b"] {
+        assert_eq!(
+            style_of(&r, id).control_size,
+            exact_kernel_style::ControlSize::Large
+        );
+    }
+}
+
+#[test]
+fn control_size_checks_unused_enum_arms() {
+    let error = contract::compile(
+        r#"enum Mode = Edit | View
+component App:
+  state mode: Mode = Mode.Edit
+  view:
+    row -exact-control-size=(match mode { case Edit => "bogus", case View => "mini" }):
+      text "Title"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "lower-attr-value", "{error}");
+}
+
+#[test]
+fn control_size_from_a_keyed_caller_needs_its_state() {
+    let error = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state compact = true
+  view:
+    row -exact-control-size=(compact ? "mini" : "large"):
+      with style(color="red"):
+        Edit() key=2
+component Edit:
+  view:
+    button "Edit"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "lower-component-style", "{error}");
+}
+
+#[test]
+fn control_size_keyed_call_uses_the_resolved_override() {
+    let r = boot(
+        r#"style Compact:
+  -exact-control-size="mini"
+component App:
+  state wide = false
+  view:
+    row class=Compact -exact-control-size=(wide ? some("large") : none):
+      with style(color="red"):
+        Edit() key=1
+component Edit:
+  view:
+    button "Edit" testId="edit"
+"#,
+    );
+    assert_eq!(
+        style_of(&r, "edit").control_size,
+        exact_kernel_style::ControlSize::Mini
+    );
 }

@@ -1,6 +1,8 @@
 import Foundation
 
 // One acknowledged command owns the whole edit. Discard an unfinished batch.
+// Mode 4 carries a Markdown command, a newline and its argument in place of new text.
+// Mode 5 is a range commit: a selection that begins at the end of the range keeps its text.
 struct TextReplacement {
   let node: UInt32
   private var start: Int?
@@ -8,6 +10,14 @@ struct TextReplacement {
   private(set) var text = ""
   private var mode: UInt32 = 0
   private var complete: Bool { start == nil || end != nil }
+  var formats: Bool { mode == 4 }
+
+  init(node: UInt32) { self.node = node }
+
+  init(node: UInt32, range: NSRange, text: String, mode: UInt32) {
+    (self.node, start, end) = (node, range.location, NSMaxRange(range))
+    (self.text, self.mode) = (text, mode)
+  }
 
   @discardableResult static func consume(
     _ pending: inout Self?, _ kind: UInt32, _ argument: UInt32,
@@ -26,7 +36,7 @@ struct TextReplacement {
       } else {
         pending = nil
       }
-    case 65 where pending?.complete == true && argument < 4:
+    case 65 where pending?.complete == true && argument < 5:
       pending?.mode = argument
       if let edit = pending { apply(edit) }
       pending = nil
@@ -69,7 +79,8 @@ struct TextReplacement {
         if index > upper { return index + after - upper }
         return index > lower ? inside : index
       }
-      let first = move(selected.location, inside: lower)
+      let beside = mode == 5 && selected.location == upper
+      let first = beside ? after : move(selected.location, inside: lower)
       let last = move(NSMaxRange(selected), inside: after)
       next = NSRange(first..<last)
     }

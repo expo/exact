@@ -48,14 +48,7 @@ pub(crate) fn edit_design_token_in(
         res
     };
     if let Some(before) = cx.design_text(&path) {
-        let op = exact_forma::Op::SetToken {
-            name: name.into(),
-            value: value.into(),
-            when: vec![],
-            at: None,
-            comment: None,
-        };
-        let edited = exact_forma::apply_all_with(&before, &[op], &vocab, &folds)
+        let edited = exact_forma::set_token_text(&before, name, value, &vocab, &folds)
             .map_err(|errors| format!("{errors:?}"))?;
         let (plan, map) = check_with(cx, &edited.text)?;
         publish(plan, map)?;
@@ -671,7 +664,7 @@ pub fn components(
                 let values: Option<Value> = folding.as_ref().and_then(|f| match q.param.kind.as_str() {
                     "icon" => {
                         let i = folded_icons.get(q.token.as_str())?;
-                        let one = json!({"sf": i.sf, "material": i.material, "svg": i.svg});
+                        let one = json!({"sf": i.sf, "material": i.material, "svg": i.svg, "role": i.role});
                         Some(json!(vec![one; f.tuples]))
                     }
                     _ => {

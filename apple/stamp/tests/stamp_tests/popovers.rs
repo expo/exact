@@ -19,6 +19,7 @@ fn inspect_app(sdk: SdkTarget) -> impl Fn(&str) -> exact_apple_stamp::classify::
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap()
     }
@@ -52,20 +53,46 @@ component App:
 "#;
     for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
         let inspect = inspect_app(sdk);
-        for source in [menu, panel] {
+        let body = menu.replace("header:", "column:");
+        let show = menu.replace(
+            r#"button "Add""#,
+            r#"button "Add" popovertargetaction="show""#,
+        );
+        for source in [menu, panel, &body, &show] {
             let valid = inspect(source);
             assert!(valid.stampable, "{sdk:?} {:?}", valid.native_reasons);
         }
-        let body = menu.replace("header:", "column:");
         for invalid in [
+            r#"component App:
+  state value = 0
+  action add:
+    value = value + 1
+  view:
+    button "Add" contextPreview=true press=add
+"#
+            .to_owned(),
             body.replace(
                 "button \"Add\" popovertarget",
                 "button \"Add\" press=pick contextmenu=pick contextPopover",
             ),
-            body,
             menu.replace("action=\"hide\"", "action=\"show\""),
         ] {
             let result = inspect(&invalid);
+            if invalid.contains("action=\"show\"") {
+                let reason = result
+                    .native_reasons
+                    .iter()
+                    .find(|r| r.kind == "uikit_popover_unsupported")
+                    .unwrap();
+                for token in [
+                    "app.contract:16",
+                    "App button",
+                    "cannot show its own menu",
+                    "hide",
+                ] {
+                    assert!(reason.detail.contains(token), "{reason:?}");
+                }
+            }
             assert!(
                 !result.stampable && !result.module_link,
                 "{sdk:?} {invalid}"
@@ -79,6 +106,82 @@ component App:
                 result.native_reasons
             );
         }
+    }
+}
+
+#[test]
+fn a_page_button_with_its_own_face_opens_a_menu() {
+    let page = r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    main:
+      row:
+        button "Add" FACE popovertarget="picker"
+        column id="picker" popover="auto" role="menu":
+          button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+"#;
+    let inspect = inspect_app(SdkTarget::Simulator);
+    for face in [
+        "appearance=\"none\"",
+        "background-color=\"#eee\" border-radius=12",
+        "backgroundMaterial=\"glass\"",
+    ] {
+        let source = page.replace("FACE", face);
+        let another = source.replace(
+            "        column id=",
+            "        button \"More\" popovertarget=\"picker\"\n        column id=",
+        );
+        for source in [&source, &another] {
+            let valid = inspect(source);
+            assert!(valid.stampable, "{source} {:?}", valid.native_reasons);
+        }
+        let invalid = source.replace("button \"Add\"", "button \"Add\" press=pick");
+        assert!(!inspect(&invalid).stampable, "{invalid}");
+    }
+}
+
+#[test]
+fn a_native_bar_refuses_a_menu_button_with_its_own_face() {
+    let page = r#"routes nav:
+  home "/"
+component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`BAR:
+          text "Lake"
+          OUTER:
+            INNER:
+              h1 "Trips"
+              button "Add" appearance="none" popovertarget="picker"
+              column id="picker" popover="auto" role="menu":
+                button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+"#;
+    let inspect = inspect_app(SdkTarget::Simulator);
+    let hidden = " navigationBar=\"none\"";
+    let toolbar = "row role=\"toolbar\" toolbarPlacement=\"bottom\"";
+    for (bar, outer, inner, stampable) in [
+        ("", "header", "row", false),
+        (hidden, "header", "row", true),
+        ("", "header appearance=\"none\"", "row", true),
+        ("", "column", "header", true),
+        ("", toolbar, "row", false),
+    ] {
+        let page = page
+            .replace("BAR", bar)
+            .replace("OUTER", outer)
+            .replace("INNER", inner);
+        let found = inspect(&page);
+        assert_eq!(
+            found.stampable, stampable,
+            "{page} {:?}",
+            found.native_reasons
+        );
     }
 }
 
@@ -158,4 +261,140 @@ fn dynamic_ids_without_popover_commands_do_not_require_a_native_build() {
 "#,
     );
     assert!(result.stampable, "{:?}", result.native_reasons);
+}
+
+#[test]
+fn only_the_targets_popovers_and_their_placement_enter_the_stamp() {
+    let inspect = inspect_app(SdkTarget::Simulator);
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      text "Home"
+      if page.platform == "android":
+        column id="android-panel" popover="manual" position-area="bottom":
+          text "Android"
+      if page.platform == "web":
+        column id="web-panel" popover="manual" position-area="top":
+          text "Web"
+"#;
+    let hidden = inspect(source);
+    assert!(hidden.stampable, "{:?}", hidden.native_reasons);
+    let visible = inspect(&source.replace("\"web\"", "\"ios\""));
+    assert!(!visible.stampable);
+    assert!(
+        visible
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "uikit_popover_unsupported"),
+        "{:?}",
+        visible.native_reasons
+    );
+}
+
+#[test]
+fn a_named_header_symbol_opens_a_menu() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggle:
+    favorite = !favorite
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            button press=toggle aria-label="Favorite":
+              image "symbol:star" width=16 height=16 aria-hidden=true
+            h2 "Event"
+            button popovertarget="actions" popovertargetaction="show" aria-label="More":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+          column id="actions" popover="auto" role="menu":
+            button "Favorite" role="menuitem" press=toggle popovertarget="actions" popovertargetaction="hide"
+"#;
+    for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+        let inspect = inspect_app(sdk);
+        let result = inspect(source);
+        assert!(result.stampable, "{:?}", result.native_reasons);
+        let grouped = source.replace(
+            r#"button "Favorite""#,
+            r#"column role="group":
+              button "Favorite""#,
+        );
+        assert!(inspect(&grouped).stampable);
+        let panel = source
+            .split_once(r#"role="menu""#)
+            .unwrap()
+            .0
+            .replace(r#"action="show""#, r#"action="show" press=toggle"#)
+            + "role=\"group\":\n            text \"Panel\"\n";
+        let panel = inspect(&panel);
+        assert!(
+            !panel.stampable
+                && !panel
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.detail.contains("Remove `press`")),
+            "{:?}",
+            panel.native_reasons
+        );
+        let nested = source.replace(
+            r#"button "Favorite" role="menuitem" press=toggle popovertarget="actions""#,
+            r#"button "More" role="menuitem" popovertarget="sub"
+          column id="sub" popover="auto" role="menu":
+            button "Favorite" role="menuitem" press=toggle popovertarget="sub""#,
+        );
+        assert!(inspect(&nested).stampable);
+        let boxed = inspect(&nested.replace("width=24", "width=20"));
+        assert!(
+            boxed
+                .native_reasons
+                .iter()
+                .any(|r| r.detail.contains("`width`")),
+            "{:?}",
+            boxed.native_reasons
+        );
+        for action in ["", r#" popovertargetaction="toggle""#] {
+            let result = inspect(&grouped.replace(r#" popovertargetaction="hide""#, action));
+            assert!(
+                result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.detail.contains(r#"Set `popovertargetaction="hide"`"#)),
+                "{action}: {:?}",
+                result.native_reasons
+            );
+        }
+        for (from, to, token) in [
+            ("height=24", "height=20", "width"),
+            ("width=24 height=24", "color=\"red\"", "color"),
+            (
+                "height=24 aria-hidden=true",
+                "height=24 aria-hidden=false alt=\"Menu\"",
+                "aria-hidden",
+            ),
+            ("press=toggle popovertarget", "popovertarget", "press"),
+            (
+                r#"button "Favorite" role="menuitem" press=toggle"#,
+                r#"column role="group":
+              button "Favorite" role="menuitem""#,
+                "press",
+            ),
+            ("action=\"show\"", "action=\"hide\"", "popovertargetaction"),
+            ("action=\"show\"", "action=\"show\" press=toggle", "press"),
+        ] {
+            let result = inspect(&source.replace(from, to));
+            assert!(
+                !result.stampable
+                    && result
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.detail.contains(&format!("`{token}`"))),
+                "{to}: {:?}",
+                result.native_reasons
+            );
+        }
+    }
 }

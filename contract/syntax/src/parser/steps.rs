@@ -1,11 +1,11 @@
 //! Font declarations and authored test steps.
 
 use super::*;
-use crate::{CallFailure, FetchFailure};
 
 /// The hosts a test's `on` names, as the driver names them.
-const TEST_HOSTS: [&str; 7] = ["web", "macos", "ios", "tvos", "linux", "windows", "android"];
-const EXPECT_READS: &str = "`expect` reads `tree`, `text`, `name`, `drag`, `layout`, `state`, `disabled`, `enabled`, `focused`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `perf`, `fetch`, `request`, `no requests`, or `no failures`";
+pub(super) const TEST_HOSTS: [&str; 7] =
+    ["web", "macos", "ios", "tvos", "linux", "windows", "android"];
+const EXPECT_READS: &str = "`expect` reads `screenshot`, `tree`, `text`, `name`, `drag`, `layout`, `state`, `sent`, `disabled`, `enabled`, `focused`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `perf`, `fetch`, `request`, `stored secret`, `no requests`, or `no failures`";
 
 impl Parser<'_> {
     /// `font "Name" = "path.ttf"`, or a block of `weight [weight] [italic] =
@@ -115,51 +115,38 @@ impl Parser<'_> {
         let hosts = self.test_hosts()?;
         self.eat_block_colon_newline()?;
         let steps = self.block(|p| p.step())?;
-        let (launch, rest) = Step::split_launch(&steps);
-        // Faults and preferences may also change between steps.
-        let late = rest.iter().find(|s| {
-            is_launch(s)
-                && !matches!(
-                    s,
-                    Step::AnswerFetch { .. }
-                        | Step::FailFetch { .. }
-                        | Step::AnswerCall { .. }
-                        | Step::FailCall { .. }
-                        | Step::Prefer { .. }
-                )
-        });
-        if let Some(late) = late {
-            return Err(SyntaxError {
-                id: "syntax-expected-step",
-                message: format!(
-                    "`{}` leads a test's steps: its session opens with it, before any other step",
-                    launch_word(late)
-                ),
-                span: late.span(),
-            });
-        }
-        for (i, a) in launch.iter().enumerate() {
-            if let Some(first) = launch[..i].iter().find(|b| same_launch(a, b)) {
-                return duplicate("launch line", launch_word(a), a.span(), first.span());
-            }
-        }
-        if let Some(Step::ExpectPerf { span, .. }) = steps
-            .iter()
-            .take_while(|s| !matches!(s, Step::Perf { .. }))
-            .find(|s| matches!(s, Step::ExpectPerf { .. }))
-        {
-            return Err(SyntaxError {
-                id: "syntax-expected-step",
-                message: "`expect perf` reads the counts of a `perf` block before it, and this test has none yet".into(),
-                span: *span,
-            });
-        }
+        super::on_block::check(&hosts, &steps)?;
         Ok(TestDecl {
             name,
             hosts,
             steps,
+            skipped: vec![],
             span,
         })
+    }
+
+    fn burst(&mut self, span: Span) -> R<Step> {
+        self.eat_block_colon_newline()?;
+        let steps = self.required_block(span, "burst", |p| {
+            let at = p.peek().span;
+            let error = || SyntaxError {
+                id: "syntax-expected-step",
+                message: "`burst` takes only plain `tap`, `type`, `type … key` and `emit` steps. Put waits and checks after the block.".into(),
+                span: at,
+            };
+            if !["tap", "type", "emit"].iter().any(|word| p.at_ident(word)) {
+                return Err(error());
+            }
+            let step = p.step()?;
+            match &step {
+                Step::Tap { form: TapForm::Press, modifiers, .. } if modifiers.is_empty() => Ok(step),
+                Step::Type { .. }
+                | Step::Key { phase: None, duration: None, .. }
+                | Step::Emit { refused: false, .. } => Ok(step),
+                _ => Err(error()),
+            }
+        })?;
+        Ok(Step::Burst { steps, span })
     }
 
     /// `perf` and its indented steps (LLP 1146 D3). The counts repeat only on
@@ -169,7 +156,9 @@ impl Parser<'_> {
         let steps = self.required_block(span, "`perf`", |p| p.step())?;
         for step in &steps {
             let refused = match step {
+                Step::ScreenshotRegion { .. } => Some("measure the work in `perf` and compare screenshots outside the block".into()),
                 Step::Perf { .. } | Step::ExpectPerf { .. } => Some("a `perf` block measures steps; its `expect perf` lines follow it, and blocks do not nest".to_string()),
+                Step::On { .. } => Some("put the `on` block around `perf`, not inside it".into()),
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::AwaitKeyboard { .. } => Some("`await keyboard` waits on the wall clock, so it cannot run in a `perf` block".to_string()),
@@ -200,7 +189,7 @@ impl Parser<'_> {
     /// `expect perf query <resource>|built "<name>"|evaluated "<name>" ==|<= n`.
     fn expect_perf(&mut self, span: Span) -> R<Step> {
         let subject = match self.peek_kind() {
-            TokenKind::Ident(w) if ["query", "built", "evaluated"].contains(&w.as_str()) => w.clone(),
+            TokenKind::Ident(w) if ["query", "built", "evaluated"].contains(&w.as_ref()) => w.to_string(),
             other => {
                 return self.err(
                     "syntax-expected-step",
@@ -246,14 +235,19 @@ impl Parser<'_> {
 
     /// `on web, macos` after a test's name: the hosts the driver runs it on.
     fn test_hosts(&mut self) -> R<Vec<String>> {
-        let mut hosts = Vec::new();
         if !self.at_ident("on") {
-            return Ok(hosts);
+            return Ok(vec![]);
         }
         self.next();
+        self.host_names()
+    }
+
+    /// A list of hosts, each named once.
+    pub(super) fn host_names(&mut self) -> R<Vec<String>> {
+        let mut hosts = Vec::new();
         loop {
             let host = match self.peek_kind() {
-                TokenKind::Ident(w) if TEST_HOSTS.contains(&w.as_str()) => w.clone(),
+                TokenKind::Ident(w) if TEST_HOSTS.contains(&w.as_ref()) => w.to_string(),
                 other => {
                     return self.err(
                         "syntax-expected",
@@ -280,84 +274,6 @@ impl Parser<'_> {
         }
     }
 
-    fn fault_step(&mut self, word: &str, span: Span) -> R<Step> {
-        if word == "fail" && self.at_ident("call") {
-            self.next();
-            let source = self.launch_str("fail call", "the declared app source's name")?;
-            self.expect_word("as")?;
-            let kind = self.failure_kind(CallFailure::WORDS, CallFailure::named)?;
-            let times = self.fault_count("fail call")?;
-            return Ok(Step::FailCall {
-                source,
-                kind,
-                times,
-                span,
-            });
-        }
-        if !self.at_ident("fetch") {
-            let families = if word == "fail" {
-                "`fetch` or `call`"
-            } else {
-                "`fetch`"
-            };
-            return self.err("syntax-expected-step", format!("`{word}` takes {families}"));
-        }
-        self.next();
-        let prefix = self.launch_str(
-            &format!("{word} fetch"),
-            "the URL prefix a fetch starts with",
-        )?;
-        if word == "pass" {
-            return Ok(Step::PassFetch { prefix, span });
-        }
-        let kind = if self.at_ident("as") {
-            self.next();
-            Some(self.failure_kind(FetchFailure::WORDS, FetchFailure::named)?)
-        } else {
-            None
-        };
-        let times = if kind.is_some() || self.at_ident("times") {
-            Some(self.fault_count("fail fetch")?)
-        } else {
-            None
-        };
-        Ok(Step::FailFetch {
-            prefix,
-            kind,
-            times,
-            span,
-        })
-    }
-
-    fn failure_kind<T>(&mut self, allowed: &str, named: impl FnOnce(&str) -> Option<T>) -> R<T> {
-        let next = self.peek();
-        if let TokenKind::Ident(word) = &next.kind {
-            if let Some(kind) = named(word) {
-                self.next();
-                return Ok(kind);
-            }
-        }
-        self.err(
-            "syntax-expected-step",
-            format!(
-                "unknown failure kind {}; choose {allowed}",
-                describe(&next.kind)
-            ),
-        )
-    }
-
-    fn fault_count(&mut self, word: &str) -> R<u32> {
-        self.expect_word("times")?;
-        let n = self.step_number("how many releases fail, a positive whole number")?;
-        if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
-            return self.err(
-                "syntax-expected-step",
-                format!("`{word} … times` takes a positive whole number"),
-            );
-        }
-        Ok(n as u32)
-    }
-
     /// A launch line's quoted value.
     pub(super) fn launch_str(&mut self, word: &str, what: &str) -> R<String> {
         match self.peek_kind().clone() {
@@ -373,6 +289,57 @@ impl Parser<'_> {
                 ),
             ),
         }
+    }
+
+    fn capture_step(&mut self, word: &str, span: Span) -> R<Step> {
+        self.next();
+        let id = self.launch_str(word, "the canvas or iframe id")?;
+        let path = self.launch_str(word, "the requested file path")?;
+        let clip = if self.at_ident("clip") {
+            self.next();
+            let mut rect = [0.; 4];
+            for side in &mut rect {
+                *side = self.step_number("the clip's x, y, width and height")?;
+                if !(*side as f32).is_finite() {
+                    return self.err("syntax-expected-step", "use finite clip coordinates");
+                }
+            }
+            Some(rect)
+        } else {
+            None
+        };
+        self.expect_word("with")?;
+        let (width, height, error, message) = if word == "answer" {
+            let (width, height) = self.viewport("answer capture")?;
+            if width > u32::MAX as f64 {
+                return self.err("syntax-expected-step", "use a pixel width up to 4294967295");
+            }
+            (width as u32, height as u32, String::new(), String::new())
+        } else {
+            let error = self.launch_str("fail capture", "an error name")?;
+            if error.is_empty() {
+                return self.err(
+                    "syntax-expected-step",
+                    "give fail capture a nonempty error name",
+                );
+            }
+            let message = if matches!(self.peek_kind(), TokenKind::Str(_)) {
+                self.launch_str("fail capture", "the error message")?
+            } else {
+                String::new()
+            };
+            (0, 0, error, message)
+        };
+        Ok(Step::Capture {
+            id,
+            path,
+            clip,
+            width,
+            height,
+            error,
+            message,
+            span,
+        })
     }
 
     /// A viewport, `1200x800` (the lexer reads `1200` and then the word
@@ -403,6 +370,22 @@ impl Parser<'_> {
         Ok((width, height))
     }
 
+    /// How a `contextmenu` step asks: `at x y`, `keyboard`, or in the middle.
+    fn menu_from(&mut self) -> R<MenuFrom> {
+        if self.at_ident("keyboard") {
+            self.next();
+            return Ok(MenuFrom::Keyboard);
+        }
+        if !self.at_ident("at") {
+            return Ok(MenuFrom::Middle);
+        }
+        self.next();
+        Ok(MenuFrom::Point(
+            self.step_number("the click's x in the target box")?,
+            self.step_number("the click's y in the target box")?,
+        ))
+    }
+
     /// A step's number, a leading `-` included (a drag's offsets).
     pub(super) fn step_number(&mut self, what: &str) -> R<f64> {
         let negative = self.eat_punct("-");
@@ -416,98 +399,6 @@ impl Parser<'_> {
                 format!("expected {what}, found {}", describe(&other)),
             ),
         }
-    }
-
-    pub(super) fn request_method(&mut self) -> R<String> {
-        match self.peek_kind().clone() {
-            TokenKind::Ident(m)
-                if matches!(m.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") =>
-            {
-                self.next();
-                Ok(m)
-            }
-            other => self.err(
-                "syntax-expected-step",
-                format!(
-                    "a request takes a method (GET, POST, PUT, PATCH or DELETE), found {}",
-                    describe(&other)
-                ),
-            ),
-        }
-    }
-
-    /// `request METHOD "/path" [json] [as persona]` (LLP 1116.006 D8): a
-    /// write through the app's server as another person, by the driver.
-    fn request_step(&mut self, span: Span) -> R<Step> {
-        let method = self.request_method()?;
-        let path = self.launch_str("request", "a path under the app's server, as \"/items\",")?;
-        if !(path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://")) {
-            return Err(SyntaxError {
-                id: "syntax-expected-step",
-                message: format!("`request` takes a path under the app's server, starting with `/` (\"/items\"), or a whole URL, not {path:?}"),
-                span,
-            });
-        }
-        // Any JSON value; `as` and `expect`, the only other words after the
-        // path, are not JSON.
-        let body = match self.peek_kind() {
-            TokenKind::Punct("{" | "[" | "-") | TokenKind::Str(_) | TokenKind::Number(_) => {
-                Some(self.json_value(false)?)
-            }
-            TokenKind::Ident(w) if matches!(w.as_str(), "true" | "false" | "null") => {
-                Some(self.json_value(false)?)
-            }
-            _ => None,
-        };
-        let persona = if self.at_ident("as") {
-            self.next();
-            match self.peek_kind().clone() {
-                TokenKind::Ident(w) | TokenKind::Str(w) if !w.is_empty() => {
-                    self.next();
-                    Some(w)
-                }
-                other => {
-                    return self.err(
-                        "syntax-expected-step",
-                        format!(
-                            "`as` takes the persona whose token the request carries, as `as grace` (`as \"token-grace\"`), found {}",
-                            describe(&other)
-                        ),
-                    )
-                }
-            }
-        } else {
-            None
-        };
-        // LLP 1116.010 D3: `expect 409`, the status a refusal answers.
-        let status = if self.at_ident("expect") {
-            self.next();
-            match self.peek_kind().clone() {
-                TokenKind::Number(n) if n.fract() == 0.0 && (100.0..=599.0).contains(&n) => {
-                    self.next();
-                    Some(n as u16)
-                }
-                other => {
-                    return self.err(
-                        "syntax-expected-step",
-                        format!(
-                            "`expect` takes the status the server must answer, as `expect 409`, found {}",
-                            describe(&other)
-                        ),
-                    )
-                }
-            }
-        } else {
-            None
-        };
-        Ok(Step::Request {
-            method,
-            path,
-            body,
-            persona,
-            status,
-            span,
-        })
     }
 
     /// A state's name, then fields and list indexes at any depth, joined by
@@ -539,8 +430,7 @@ impl Parser<'_> {
     }
 
     /// `clock until state <path> == <literal> within <ms>`, after `until`:
-    /// the driver's own words, the
-    /// literal as JSON text.
+    /// keep the literal as JSON text.
     fn clock_until(&mut self) -> R<String> {
         if !self.at_ident("state") {
             return self.err(
@@ -551,26 +441,7 @@ impl Parser<'_> {
         self.next();
         let path = self.state_path()?;
         self.expect_punct("==")?;
-        let token = self.next();
-        let value = match token.kind {
-            TokenKind::Str(s) => super::json::json_string(&s),
-            // A number too large for a double is no JSON the driver reads back.
-            TokenKind::Number(n) if n.is_finite() => format!("{n}"),
-            TokenKind::Punct("-") if matches!(self.peek_kind(), TokenKind::Number(n) if n.is_finite()) => {
-                format!("-{}", self.step_number("a number")?)
-            }
-            TokenKind::Ident(w) if w == "true" || w == "false" || w == "null" => w,
-            other => {
-                return Err(SyntaxError {
-                    id: "syntax-expected-step",
-                    message: format!(
-                        "`clock until state {path} ==` takes a string, a number, true, false or null, not {}",
-                        describe(&other)
-                    ),
-                    span: token.span,
-                })
-            }
-        };
+        let value = self.clock_literal()?;
         if !self.at_ident("within") {
             let found = describe(&self.peek_kind().clone());
             return self.err(
@@ -596,14 +467,14 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `call tool`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
             }
         };
         self.next();
-        let step = match word.as_str() {
+        let step = match word.as_ref() {
             "tap" if self.at_ident("midi") => return self.tap_midi(span),
             "prefer" if self.at_ident("midi") => return self.prefer_midi(span),
             "prefer" => {
@@ -614,7 +485,8 @@ impl Parser<'_> {
                     name.push_str(&self.ident()?.0);
                 }
                 let value = match self.next() {
-                    Token { kind: TokenKind::Ident(value) | TokenKind::Str(value), .. } => value,
+                    Token { kind: TokenKind::Ident(value), .. } => value.into_owned(),
+                    Token { kind: TokenKind::Str(value), .. } => value,
                     token => return Err(SyntaxError {
                         id: "syntax-expected-step",
                         message: "`prefer` takes a preference, `root-font-size` or a module's permission and its value, as `prefer prefers-color-scheme dark`, `prefer root-font-size \"24\"` or `prefer permission.notifications granted`".into(),
@@ -623,8 +495,17 @@ impl Parser<'_> {
                 };
                 Step::Prefer { name, value, span }
             }
+            "scroll" => Step::Scroll {
+                target: self.str_lit("a testId")?,
+                span,
+            },
             "tap" => {
                 let target = self.str_lit("a testId")?;
+                if target == "@browser" && self.at_ident("dismissed") {
+                    self.next();
+                    self.newline()?;
+                    return Ok(Step::DismissBrowser { span });
+                }
                 if self.at_ident("drag") {
                     return self.drag_step(target,span);
                 }
@@ -634,10 +515,10 @@ impl Parser<'_> {
                 let form = match self.peek_kind().clone() {
                     TokenKind::Ident(w) if w == "hover" || w == "dblclick" || w == "contextmenu" || w == "into" || w == "pinch" || w == "wheel" => {
                         self.next();
-                        match w.as_str() {
+                        match w.as_ref() {
                             "hover" => TapForm::Hover,
                             "dblclick" => TapForm::Dblclick,
-                            "contextmenu" => TapForm::Contextmenu,
+                            "contextmenu" => TapForm::Contextmenu(self.menu_from()?),
                             "pinch" => {
                                 // `tap "id" pinch <scale> [at x y]` (stocks: the agent op, refused as a newline).
                                 let scale = self.step_number("the pinch's scale, a number greater than 0")?;
@@ -671,6 +552,19 @@ impl Parser<'_> {
                         }
                     }
                     TokenKind::Ident(w) if w == "mediasession" => self.tap_media_session()?,
+                    TokenKind::Ident(w) if w == "action" => {
+                        self.next();
+                        let at = self.peek().span;
+                        let name = self.str_lit("the action's name, as a screen reader speaks it")?;
+                        if name.trim().is_empty() {
+                            return Err(SyntaxError {
+                                id: "syntax-expected-step",
+                                message: "`action` takes the nonblank name that a screen reader speaks, as `tap \"qty\" action \"Reset quantity\"`".into(),
+                                span: at,
+                            });
+                        }
+                        TapForm::Action(name)
+                    }
                     TokenKind::Ident(w) if w == "history" => {
                         self.next();
                         let delta = self.step_number("the history delta, a nonzero integer")?;
@@ -753,14 +647,15 @@ impl Parser<'_> {
                     }
                 }
             }
-            // `pick "id" "path"…` or `pick "id" cancel`.
+            // `pick "id" "path"…`, `pick "id" cancel` or `pick "id" error`.
             "pick" => {
                 let target = self.str_lit("the picker's node id, or its capability")?;
                 let mut paths = Vec::new();
-                if self.at_ident("cancel") {
+                let failed = self.at_ident("error");
+                if failed || self.at_ident("cancel") {
                     self.next();
                 } else {
-                    paths.push(self.str_lit("a path to choose, or `cancel`")?);
+                    paths.push(self.str_lit("a path to choose, `cancel` or `error`")?);
                     while let TokenKind::Str(path) = self.peek_kind().clone() {
                         self.next();
                         paths.push(path);
@@ -769,6 +664,7 @@ impl Parser<'_> {
                 Step::Pick {
                     target,
                     paths,
+                    failed,
                     span,
                 }
             }
@@ -790,7 +686,7 @@ impl Parser<'_> {
                 let arg = match self.peek_kind().clone() {
                     TokenKind::Ident(w) if w == "settle" || w == "data" => {
                         self.next();
-                        w
+                        w.into_owned()
                     }
                     // `clock held [<resource>…] [<n>s|<n>ms]`: real time passes, the
                     // clock frozen, until each held request (LLP 1016.000 D9), or
@@ -798,7 +694,7 @@ impl Parser<'_> {
                     // `clock held`, 20 s unless given).
                     TokenKind::Ident(w) if w == "held" => {
                         self.next();
-                        let mut arg = w;
+                        let mut arg = w.into_owned();
                         while let TokenKind::Ident(name) = self.peek_kind().clone() {
                             self.next();
                             arg.push(' ');
@@ -928,6 +824,21 @@ impl Parser<'_> {
                     span,
                 }
             }
+            // A persisted setting named `secret` still takes one JSON value.
+            "stored" if self.at_ident("secret") && matches!(self.peek2(), TokenKind::Str(_))
+                && matches!(self.tokens.get(self.pos + 2).map(|t| &t.kind), Some(TokenKind::Str(_))) => {
+                self.next();
+                let name = self.str_lit("the declared secret name")?;
+                let value = self.str_lit("a synthetic secret value")?;
+                if value.len() > 64 * 1024 {
+                    return self.err("syntax-expected-step", "use a synthetic secret of at most 64 KiB");
+                }
+                Step::StoredSecret {
+                    name,
+                    value: crate::SecretValue(value),
+                    span,
+                }
+            }
             "stored" => Step::Stored {
                 name: self.ident()?.0,
                 value: self.json_value(true)?,
@@ -949,7 +860,7 @@ impl Parser<'_> {
                     }
                     TokenKind::Ident(w) if w == "now" => {
                         self.next();
-                        w
+                        w.into_owned()
                     }
                     other => {
                         return self.err(
@@ -972,12 +883,12 @@ impl Parser<'_> {
                 span,
             },
             // @ref LLP 1153 D5 — `at "/item/7#moves"`: where the app opens.
-            "at" => {
-                let location = self.launch_str("at", "a location, as \"/item/7#moves\",")?;
+            "at" | "open" => {
+                let location = self.launch_str(&word, "a location, as \"/item/7#moves\",")?;
                 if !location.starts_with('/') {
                     return self.err(
                         "syntax-expected-step",
-                        format!("`at` takes a path that starts with `/`, as \"/item/7#moves\", found {location:?}"),
+                        format!("`{word}` takes a path that starts with `/`, as \"/item/7#moves\", found {location:?}"),
                     );
                 }
                 Step::At { location, span }
@@ -1013,20 +924,46 @@ impl Parser<'_> {
                 self.next();
                 Step::BeforeData { span }
             }
+            "answer" | "fail" if self.at_ident("capture") => self.capture_step(&word, span)?,
             "answer" if self.at_ident("source") || self.at_ident("call") => {
                 self.next();
                 let source = self.launch_str("answer call", "the declared source or module operation")?;
                 self.expect_word("with")?;
                 let body = self.json_value(false)?;
-                if body.len() > 65536 {
-                    return self.err("syntax-expected-step", "answer call takes at most 64 KiB of JSON");
+                if body.len() > super::json::MAX_REPLY {
+                    return self.err("syntax-expected-step", "answer call takes at most 8 MiB of JSON");
                 }
                 Step::AnswerCall { source, body, span }
             }
+            "answer" if self.at_ident("events") => self.answer_events(span)?,
+            "answer" if self.at_ident("socket") => self.answer_socket(span)?,
             "answer" => self.answer_fetch(span)?,
+            "defer" | "release" => self.defer_step(&word, span)?,
+            "emit" => self.emit_step(false, span)?,
             "fail" | "pass" => self.fault_step(&word, span)?,
             // @ref LLP 1116.006 D8 — `request POST "/items" {"title": "Bread"} as grace`.
             "request" => self.request_step(span)?,
+            "call" => {
+                self.expect_word("tool")?;
+                let name = self.launch_str("call tool", "the declared tool name")?;
+                self.expect_word("with")?;
+                if !self.at_punct("{") {
+                    return self.err("syntax-expected-step", "give the tool arguments as a JSON object, or `{}` for no arguments");
+                }
+                let arguments = self.json_value(true)?;
+                let failed = self.at_ident("expect");
+                if failed {
+                    self.next();
+                    self.expect_word("failure")?;
+                }
+                let returns = if self.at_ident("returns") {
+                    self.next();
+                    Some(self.json_value(true)?)
+                } else {
+                    None
+                };
+                Step::CallTool { name, arguments, failed, returns, span }
+            }
             "reload" => Step::Reload { span },
             "close" => Step::Close { span },
             // @ref LLP 1116.006 D4 — the platform's Back from what is on top: it names no target.
@@ -1039,7 +976,20 @@ impl Parser<'_> {
                 }
                 Step::Back { span }
             }
+            "on" => return self.on_block(span),
+            "burst" => return self.burst(span),
             "perf" => return self.perf_block(span),
+            "remember" => {
+                if self.at_ident("layout") {
+                    self.next();
+                    self.remember_layout(span)?
+                } else if self.at_ident("screenshot") {
+                    self.next();
+                    self.screenshot_region(span, false)?
+                } else {
+                    return self.err("syntax-expected-step", "`remember` takes `layout` or `screenshot`");
+                }
+            }
             "screenshot" => Step::Screenshot {
                 path: self.str_lit("a file name")?,
                 span,
@@ -1049,7 +999,7 @@ impl Parser<'_> {
                 let what = match self.peek_kind().clone() {
                     TokenKind::Ident(w) => {
                         self.next();
-                        w
+                        w.into_owned()
                     }
                     other => {
                         return self.err(
@@ -1061,7 +1011,8 @@ impl Parser<'_> {
                         )
                     }
                 };
-                match what.as_str() {
+                match what.as_ref() {
+                    "screenshot" => self.screenshot_region(span, true)?,
                     "drag" => {
                         let target = self.str_lit("a drag source testId")?;
                         let present = self.at_ident("has");
@@ -1096,7 +1047,7 @@ impl Parser<'_> {
                             // `lacks`, `contains`, `not has`: the rewrite, not only the
                             // forms.
                             let found = match self.peek_kind() {
-                                TokenKind::Ident(w) => w.clone(),
+                                TokenKind::Ident(w) => w.to_string(),
                                 _ => String::new(),
                             };
                             let hint = match found.as_str() {
@@ -1154,7 +1105,7 @@ impl Parser<'_> {
                     "text" => {
                         let target = self.str_lit("a testId")?;
                         let other = match self.peek_kind() {
-                            TokenKind::Ident(w) if ["contains", "includes", "has", "matches", "startsWith"].contains(&w.as_str()) => Some(w.clone()),
+                            TokenKind::Ident(w) if ["contains", "includes", "has", "matches", "startsWith"].contains(&w.as_ref()) => Some(w.to_string()),
                             TokenKind::Punct(p) if *p != "==" => Some(p.to_string()),
                             _ => None,
                         };
@@ -1190,15 +1141,28 @@ impl Parser<'_> {
                     "midi" => self.expect_midi(span)?,
                     "mediasession" => self.expect_media_session(span)?,
                     "perf" => self.expect_perf(span)?,
+                    "stored" => {
+                        self.expect_word("secret")?;
+                        let name = self.str_lit("the declared secret name")?;
+                        self.expect_word("none")?;
+                        Step::ExpectStoredSecret { name, span }
+                    }
                     "fetch" => self.expect_fetch(span)?,
                     "request" => {
                         let method = self.request_method()?;
                         let url = self.str_lit("the full request URL")?;
+                        let file = self.sent_file()?;
                         let body = match self.peek_kind() {
                             TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof => None,
+                            _ if file.is_some() => {
+                                return self.err(
+                                    "syntax-expected-step",
+                                    "end the line after the file, or after `bytes START END`",
+                                );
+                            }
                             _ => Some(self.json_value(true)?),
                         };
-                        Step::ExpectRequest { method, url, body, span }
+                        Step::ExpectRequest { method, url, body, file, span }
                     }
                     "no" if self.at_ident("requests") => {
                         self.next();
@@ -1208,10 +1172,22 @@ impl Parser<'_> {
                         self.expect_word("failures")?;
                         Step::ExpectNoFailures { span }
                     }
+                    "sent" if matches!(self.peek_kind(), TokenKind::Str(_)) => self.sent_to_socket(span)?,
+                    "sent" => {
+                        let path = self.state_path()?;
+                        if !path.contains('.') {
+                            self.expect_word("times")?;
+                        }
+                        self.expect_punct("==")?;
+                        let value = self.state_literal()?;
+                        Step::ExpectSent { path, value, span }
+                    }
                     "state" => {
                         let name = self.state_path()?;
                         let comparison = if self.eat_punct("==") {
                             StateComparison::Equal
+                        } else if self.eat_punct("!=") {
+                            StateComparison::NotEqual
                         } else if self.eat_punct(">=") {
                             StateComparison::AtLeast
                         } else if self.eat_punct("<=") {
@@ -1222,7 +1198,7 @@ impl Parser<'_> {
                         } else {
                             return self.err(
                                 "syntax-expected-step",
-                                "`expect state` takes `==`, `>=`, `<=`, or `in`",
+                                "`expect state` takes `==`, `!=`, `>=`, `<=`, or `in`",
                             );
                         };
                         let start = self.pos;
@@ -1238,9 +1214,13 @@ impl Parser<'_> {
                                 ) {
                                     values.push(self.state_literal()?);
                                 }
-                                Expr::List(values, span)
+                                Expr::List(values.into(), span)
                             }
-                            StateComparison::Equal => self.state_literal()?,
+                            StateComparison::Equal | StateComparison::NotEqual if self.at_ident("state") => {
+                                let at = self.next().span;
+                                Expr::Ident(self.state_path()?, at)
+                            }
+                            StateComparison::Equal | StateComparison::NotEqual => self.state_literal()?,
                         };
                         if !matches!(
                             self.peek_kind(),
@@ -1248,7 +1228,7 @@ impl Parser<'_> {
                         ) {
                             return self.err(
                                 "syntax-expected-step",
-                                "`expect state` compares literals, not expressions",
+                                "compare with a literal or use `== state <path>`",
                             );
                         }
                         self.record_expression(start, &mut value);
@@ -1279,7 +1259,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `call tool`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })
@@ -1290,11 +1270,13 @@ impl Parser<'_> {
     }
 }
 
-/// The words of a test's launch lines, which a test file may also write at
+/// The words of a test's launch lines and of a block of them, which a test file may also write at
 /// its top level for every test in it.
-pub(super) const LAUNCH: [&str; 12] = [
+pub(super) const LAUNCH: [&str; 14] = [
+    "on",
     "size",
     "at",
+    "open",
     "stored",
     "epoch",
     "time-zone",
@@ -1314,32 +1296,42 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::Size { .. } => "size",
         Step::At { .. } => "at",
         Step::Stored { .. } => "stored",
+        Step::StoredSecret { .. } => "stored secret",
         Step::Epoch { .. } => "epoch",
         Step::TimeZone { .. } => "time-zone",
         Step::Locale { .. } => "locale",
         Step::Seed { .. } => "seed",
         Step::Fresh { .. } => "fresh",
         Step::BeforeData { .. } => "before data",
+        Step::AnswerEvents { .. } => "answer events",
+        Step::AnswerSocket { .. } => "answer socket",
         Step::AnswerFetch { .. } => "answer fetch",
         Step::FailFetch { .. } => "fail fetch",
         Step::AnswerCall { .. } => "answer call",
         Step::FailCall { .. } => "fail call",
+        Step::FailSecret { .. } => "fail secret",
         _ => "",
     }
 }
 
-/// Whether a step is a launch line where it leads a test's steps.
+/// Whether a step, or each step of an `on` block, is a launch line where it leads a test's
+/// steps.
 pub fn is_launch(step: &Step) -> bool {
-    !launch_word(step).is_empty()
+    step.flat().iter().all(|s| !launch_word(s).is_empty())
 }
 
 /// Whether two launch lines set the same fact, including the selector for a fault
 /// or the feature name for a media preference.
 pub fn same_launch(a: &Step, b: &Step) -> bool {
-    fn fetch_selector(step: &Step) -> Option<(&str, Option<&str>)> {
+    fn fetch_selector(step: &Step) -> Option<(&str, Option<&str>, Option<&str>)> {
         match step {
-            Step::AnswerFetch { prefix, method, .. } => Some((prefix.as_str(), method.as_deref())),
-            Step::FailFetch { prefix, .. } => Some((prefix.as_str(), None)),
+            Step::AnswerFetch {
+                prefix,
+                method,
+                request,
+                ..
+            } => Some((prefix, method.as_deref(), request.as_deref())),
+            Step::FailFetch { prefix, .. } => Some((prefix, None, None)),
             _ => None,
         }
     }
@@ -1352,10 +1344,16 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
             _ => None,
         }
     }
+    if let (Step::FailSecret { name: x, .. }, Step::FailSecret { name: y, .. }) = (a, b) {
+        return x == y;
+    }
     if let (Some(x), Some(y)) = (call_selector(a), call_selector(b)) {
         return x == y;
     }
     if let (Step::Prefer { name: x, .. }, Step::Prefer { name: y, .. })
+    | (Step::StoredSecret { name: x, .. }, Step::StoredSecret { name: y, .. })
+    | (Step::AnswerEvents { resource: x, .. }, Step::AnswerEvents { resource: y, .. })
+    | (Step::AnswerSocket { prefix: x, .. }, Step::AnswerSocket { prefix: y, .. })
     | (Step::Stored { name: x, .. }, Step::Stored { name: y, .. }) = (a, b)
     {
         return x == y;
@@ -1379,7 +1377,7 @@ fn iso_date(s: &str) -> bool {
 }
 
 impl Parser<'_> {
-    fn expect_refusal_suffix(&mut self) -> R<bool> {
+    pub(super) fn expect_refusal_suffix(&mut self) -> R<bool> {
         if !self.at_ident("expect") {
             return Ok(false);
         }
@@ -1391,3 +1389,5 @@ impl Parser<'_> {
         Ok(true)
     }
 }
+
+mod requests;

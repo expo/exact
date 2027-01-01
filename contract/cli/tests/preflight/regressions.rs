@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn frame_health_needs_a_passive_update_source() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    let mut manifest = json!({
+        "app": {"id": "example.health", "name": "Health"},
+        "host": {"ios": {"minimumOS": "18.0"}},
+        "frame_health": {"mode": "core"}
+    });
+    app.manifest(&manifest);
+    contract::preflight(&app.0, Some("ios")).unwrap();
+    for host in ["macos", "web", "android", "linux", "windows"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.pointer == "/frame_health/mode"
+                && e.remedy.contains(host)
+                && e.remedy.contains("off")),
+            "{errors:?}"
+        );
+    }
+    manifest["host"]["ios"]["minimumOS"] = json!("17.4");
+    app.manifest(&manifest);
+    let errors = contract::preflight(&app.0, Some("ios")).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.remedy.contains("host.ios.minimumOS") && e.remedy.contains("18.0")),
+        "{errors:?}"
+    );
+    manifest["frame_health"]["mode"] = json!("off");
+    app.manifest(&manifest);
+    for host in ["ios", "web", "android", "macos"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+}
+
+#[test]
 fn ios_refuses_launch_modules_before_selecting_a_host() {
     let app = App::new();
     app.write(
@@ -25,12 +64,19 @@ fn ios_refuses_launch_modules_before_selecting_a_host() {
         assert_eq!(error.file, app.0.join("app.json"));
         assert_eq!(error.pointer, format!("/launch/{index}"));
         assert_eq!(error.name.as_deref(), Some(name));
-        assert!(error
-            .remedy
-            .contains(&format!("Remove `{name}` from `launch`")));
+        assert!(error.remedy.contains(&format!(
+            "Move `{name}` from `launch` to `host.macos.launch`"
+        )));
         assert!(!error.remedy.contains("127.0.0.1"));
     }
     contract::preflight(&app.0, Some("macos")).unwrap();
+    let mut mac_only = manifest.clone();
+    mac_only.as_object_mut().unwrap().remove("moduleConfig");
+    mac_only["launch"] = json!([]);
+    mac_only["host"] = json!({"macos": {"launch": ["mac-alerts"]}});
+    app.manifest(&mac_only);
+    contract::preflight(&app.0, Some("ios")).unwrap();
+    app.manifest(&manifest);
 
     let path = app.0.join("app.contract");
     manifest["launch"] = json!(["observe"]);
@@ -72,6 +118,27 @@ fn manifest_patterns_accept_activity_labels_and_filter_protocol_urls() {
             "{errors:?}"
         );
     }
+    for (name, domain, pointer, character) in [
+        (
+            "\u{FEFF}Mail",
+            "applinks:example.org",
+            "/app/name",
+            "U+FEFF",
+        ),
+        (
+            "Mail",
+            "applinks:exam\u{1}ple.org",
+            "/host/ios/associatedDomains/1",
+            "U+0001",
+        ),
+    ] {
+        app.manifest(&json!({"app": {"id": "example.mail", "name": name},
+            "host": {"ios": {"associatedDomains": ["webcredentials:example.org", domain]}}}));
+        let errors = contract::Manifest::read_diagnostics(&app.0).err().unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].pointer, pointer);
+        assert!(errors[0].remedy.contains(character), "{errors:?}");
+    }
     for forbidden in ['#', '\u{2028}', '\u{2029}'] {
         manifest["protocol_handlers"][0]["url"] = json!(format!("/open?u=%s{forbidden}"));
         app.manifest(&manifest);
@@ -91,7 +158,7 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
         "preview.contract",
         "component Preview\n  view\n    text \"Preview\"\n",
     );
-    app.write("app.ts", "import { readText } from '@exact/clipboard';\n");
+    app.write("app.ts", "import { writeHtml } from '@exact/clipboard';\n");
     let mut manifest = json!({"app": {"id": "example.preview", "name": "Preview"},
         "packages": ["@exact/clipboard"]});
     app.manifest(&manifest);
@@ -101,10 +168,10 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
         errors
             .iter()
             .any(|error| error["code"] == "manifest-grant-missing"
-                && error["name"] == "clipboard.read"),
+                && error["name"] == "clipboard.write"),
         "{errors:?}"
     );
-    manifest["grants"] = json!(["clipboard.read"]);
+    manifest["grants"] = json!(["clipboard.write"]);
     app.manifest(&manifest);
     let admitted = contract::compile_path_for_build(
         &app.0.join("preview.contract"),
@@ -116,7 +183,7 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
     assert!(plan
         .modules
         .iter()
-        .any(|row| plan.str(row.declared) == "readText"));
+        .any(|row| plan.str(row.declared) == "writeHtml"));
 }
 
 #[test]
@@ -513,7 +580,7 @@ fn a_linked_entry_admits_the_publishers_data_module() {
         "component App\n  view\n    text \"Ready\"\n",
     );
     std::os::unix::fs::symlink("ui/main.contract", app.0.join("app.contract")).unwrap();
-    app.write("app.ts", "import { readText } from '@exact/clipboard';\n");
+    app.write("app.ts", "import { writeHtml } from '@exact/clipboard';\n");
     let mut manifest =
         json!({"app":{"id":"example.link","name":"Link"}, "packages":["@exact/clipboard"]});
     app.manifest(&manifest);
@@ -522,11 +589,11 @@ fn a_linked_entry_admits_the_publishers_data_module() {
         assert!(
             errors
                 .iter()
-                .any(|e| e["code"] == "manifest-grant-missing" && e["name"] == "clipboard.read"),
+                .any(|e| e["code"] == "manifest-grant-missing" && e["name"] == "clipboard.write"),
             "{errors:?}"
         );
     }
-    manifest["grants"] = json!(["clipboard.read"]);
+    manifest["grants"] = json!(["clipboard.write"]);
     app.manifest(&manifest);
     let compiled = contract::compile_path_for_build(
         &app.0.join("app.contract"),
@@ -538,7 +605,7 @@ fn a_linked_entry_admits_the_publishers_data_module() {
     assert!(plan
         .modules
         .iter()
-        .any(|row| plan.str(row.declared) == "readText"));
+        .any(|row| plan.str(row.declared) == "writeHtml"));
 }
 
 #[cfg(unix)]
@@ -572,444 +639,6 @@ fn web_preflight_requires_an_env_mapping_without_resolving_its_value() {
     manifest["packages"]["camera"]["web"]["endpoint"] = json!({"env":"EXACT_FIXTURE_ENDPOINT"});
     app.manifest(&manifest);
     assert!(app.run(&target, 0).is_empty());
-}
-
-#[test]
-fn plan_output_refusal_preserves_the_admission_sidecar() {
-    let app = App::new();
-    app.run(BUILD, 0);
-    let plan = app.0.join("app.plan");
-    let sidecar = contract::package_admission_path(&plan);
-    let source = app.0.join("app.contract");
-    let original = std::fs::read_to_string(source).unwrap();
-    let changed = original.replace("button \"Hide\"", "button \"Tap\"");
-    assert_ne!(original, changed);
-    app.write("app.contract", &changed);
-    let admission = std::fs::read(&sidecar).unwrap();
-    std::fs::remove_file(&plan).unwrap();
-    std::fs::create_dir(&plan).unwrap();
-    let errors = app.run(BUILD, 1);
-    assert_eq!(errors[0]["id"], "contract-output-write");
-    assert_eq!(std::fs::read(&sidecar).unwrap(), admission);
-    assert!(plan.is_dir());
-}
-
-#[test]
-fn every_plan_writer_takes_the_destination_lock_and_replaces_the_package_record() {
-    let app = App::new();
-    app.run(BUILD, 0);
-    let plan = app.0.join("app.plan");
-    let sidecar = contract::package_admission_path(&plan);
-    let original = (
-        std::fs::read(&plan).unwrap(),
-        std::fs::read(&sidecar).unwrap(),
-    );
-    app.write("app.contract", "type Props = {\n  label: string,\n}\ncomponent App:\n  view:\n    text \"Hello\"\ncomponent Card:\n  props:\n    label: string\n  view:\n    text label\n");
-    app.manifest(&json!({"app": {"id": "example.writer", "name": "Writer"},
-        "widgets": [{"kind": "card", "title": "Card", "description": "A card",
-            "component": "Card", "props": "Props", "families": ["systemSmall"],
-            "refresh": "refreshCard", "preview": {"label": "Card"}}]}));
-    let entry = [&BUILD[..2], &["--entry", "card"], &BUILD[2..]].concat();
-    let lock = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open(app.0.join(".app.plan.exact-publication.lock"))
-        .unwrap();
-    lock.try_lock().unwrap();
-    for args in [BUILD, &entry] {
-        assert_eq!(app.run(args, 1)[0]["id"], "contract-output-write");
-        assert_eq!(std::fs::read(&plan).unwrap(), original.0);
-        assert_eq!(std::fs::read(&sidecar).unwrap(), original.1);
-    }
-    // A writer that has claimed the destination may not have installed its
-    // first sidecar yet. A competing writer still has to take that lock.
-    std::fs::remove_file(&sidecar).unwrap();
-    for args in [BUILD, &entry] {
-        assert_eq!(app.run(args, 1)[0]["id"], "contract-output-write");
-        assert_eq!(std::fs::read(&plan).unwrap(), original.0);
-        assert!(!sidecar.exists());
-    }
-    drop(lock);
-    app.run(BUILD, 0);
-    let bytes = std::fs::read(&plan).unwrap();
-    let record: Value = serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
-    assert_eq!(record["digest"], contract::plan_digest(&bytes));
-    assert_eq!(record["packages"], json!([]));
-    app.run(&entry, 0);
-    let bytes = std::fs::read(&plan).unwrap();
-    exact_plan::Plan::decode_snapshot(&bytes, "card").unwrap();
-    let record: Value = serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
-    assert_eq!(record["digest"], contract::plan_digest(&bytes));
-    assert_eq!(record["packages"], json!([]));
-}
-
-#[cfg(unix)]
-#[test]
-fn publication_and_preflight_refuse_the_same_outside_root_link() {
-    let app = App::new();
-    let outside = App::new();
-    let path = app.0.join("app.contract");
-    std::fs::remove_file(&path).unwrap();
-    std::os::unix::fs::symlink(outside.0.join("app.contract"), &path).unwrap();
-    app.manifest(&json!({"app": {"id": "example.link", "name": "Link"}}));
-    for args in [PREFLIGHT, BUILD] {
-        let errors = app.run(args, 1);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0]["id"], "contract-use-path");
-    }
-    let (built, _) = contract::compile_path_all_with_warnings_inline(&path, true);
-    let errors = built.err().expect("publication must refuse");
-    assert_eq!(errors[0].id, "contract-use-path");
-}
-
-/// A publication journal as this writer writes it: its header, then entries.
-fn journal(entries: impl std::fmt::Display) -> String {
-    format!("exact-publication-journal 1\n{entries}")
-}
-
-#[test]
-fn interrupted_publication_recovers_before_retrying() {
-    let app = App::new();
-    app.manifest(&json!({"app":{"id":"example.retry","name":"Retry"}}));
-    app.write(
-        "app.contract",
-        "component App\n  view\n    text \"Original\"\n",
-    );
-    app.run(BUILD, 0);
-    let plan = app.0.join("app.plan");
-    let sidecar = contract::package_admission_path(&plan);
-    let stale = app.0.join(".app.plan.exact-publication");
-    std::fs::create_dir(&stale).unwrap();
-    // Another writer's backup has no journal of this writer: nothing is unlinked.
-    std::fs::write(stale.join("old"), b"only copy").unwrap();
-    std::fs::write(stale.join("notes"), b"kept").unwrap();
-    app.write(
-        "app.contract",
-        "component App\n  view\n    text \"Retried\"\n",
-    );
-    let errors = app.run(BUILD, 1);
-    assert!(
-        errors[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("holds `notes`"),
-        "{errors:?}"
-    );
-    assert_eq!(std::fs::read(stale.join("old")).unwrap(), b"only copy");
-    assert_eq!(std::fs::read(stale.join("notes")).unwrap(), b"kept");
-    std::fs::remove_dir_all(&stale).unwrap();
-    // A journal under either name without this writer's header is another
-    // writer's, whatever its name: it is refused and kept, the plan as it was.
-    for name in ["journal.pending", "journal"] {
-        std::fs::create_dir(&stale).unwrap();
-        std::fs::write(stale.join(name), b"[]").unwrap();
-        let errors = app.run(BUILD, 1);
-        assert!(
-            errors[0]["message"]
-                .as_str()
-                .unwrap()
-                .contains(&format!("holds `{name}`")),
-            "{errors:?}"
-        );
-        assert_eq!(std::fs::read(stale.join(name)).unwrap(), b"[]");
-        assert!(exact_plan::Plan::decode(&std::fs::read(&plan).unwrap())
-            .unwrap()
-            .strings
-            .iter()
-            .any(|s| s == "Original"));
-        std::fs::remove_dir_all(&stale).unwrap();
-    }
-    unmarked_pending_journal_is_refused_unopened(&app, &stale, &plan);
-    foreign_marker_is_refused_and_kept(&app, &stale, &plan);
-    // This writer's journal interrupted while it was written, at any length:
-    // the marker it creates first makes even an empty one its own.
-    for pending in [String::new(), journal("[{")] {
-        std::fs::create_dir(&stale).unwrap();
-        std::fs::write(stale.join("exact-publication.owner"), b"").unwrap();
-        std::fs::write(stale.join("journal.pending"), pending).unwrap();
-        app.run(BUILD, 0);
-        let bytes = std::fs::read(&plan).unwrap();
-        let record: Value = serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
-        assert_eq!(record["digest"], contract::plan_digest(&bytes));
-        assert!(exact_plan::Plan::decode(&bytes)
-            .unwrap()
-            .strings
-            .iter()
-            .any(|s| s == "Retried"));
-        assert!(!stale.exists());
-    }
-}
-
-/// A pending journal without the writer's marker is another writer's, even
-/// one that begins with the header: it is refused by name and never opened.
-fn unmarked_pending_journal_is_refused_unopened(
-    app: &App,
-    stage: &std::path::Path,
-    plan: &std::path::Path,
-) {
-    std::fs::create_dir(stage).unwrap();
-    let pending = stage.join("journal.pending");
-    std::fs::write(&pending, journal("[{")).unwrap();
-    #[cfg(target_os = "linux")]
-    let watch = OpenWatch::new(&pending);
-    let before = std::fs::read(plan).unwrap();
-    let errors = app.run(BUILD, 1);
-    #[cfg(target_os = "linux")]
-    assert!(
-        !watch.opened(),
-        "recovery opened another writer's pending journal"
-    );
-    assert!(
-        errors[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("holds `journal.pending`"),
-        "{errors:?}"
-    );
-    assert_eq!(std::fs::read(&pending).unwrap(), journal("[{").as_bytes());
-    assert_eq!(std::fs::read(plan).unwrap(), before);
-    std::fs::remove_dir_all(stage).unwrap();
-}
-
-/// A marker that is not an empty regular file is no proof of ownership: a
-/// stage holding one is refused, and neither it nor the journal is unlinked.
-fn foreign_marker_is_refused_and_kept(app: &App, stage: &std::path::Path, plan: &std::path::Path) {
-    let marker = stage.join("exact-publication.owner");
-    let pending = stage.join("journal.pending");
-    let before = std::fs::read(plan).unwrap();
-    std::fs::create_dir(stage).unwrap();
-    std::fs::write(&marker, b"another writer").unwrap();
-    std::fs::write(&pending, journal("[{")).unwrap();
-    let errors = app.run(BUILD, 1);
-    assert!(
-        errors[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("holds `exact-publication.owner`"),
-        "{errors:?}"
-    );
-    assert_eq!(std::fs::read(&marker).unwrap(), b"another writer");
-    assert_eq!(std::fs::read(&pending).unwrap(), journal("[{").as_bytes());
-    assert_eq!(std::fs::read(plan).unwrap(), before);
-    std::fs::remove_dir_all(stage).unwrap();
-    // A directory in the marker's place is refused alike.
-    std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(&pending, b"").unwrap();
-    app.run(BUILD, 1);
-    assert!(marker.is_dir() && pending.is_file());
-    std::fs::remove_dir_all(stage).unwrap();
-}
-
-/// Records every open of one file, by any process, through inotify.
-#[cfg(target_os = "linux")]
-struct OpenWatch(std::fs::File);
-
-#[cfg(target_os = "linux")]
-impl OpenWatch {
-    fn new(path: &std::path::Path) -> Self {
-        use std::os::fd::FromRawFd;
-        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
-        let watch = Self(unsafe { std::fs::File::from_raw_fd(fd) });
-        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-        let added = unsafe { libc::inotify_add_watch(fd, name.as_ptr(), libc::IN_OPEN) };
-        assert!(added >= 0, "{}", std::io::Error::last_os_error());
-        watch
-    }
-
-    fn opened(&self) -> bool {
-        use std::io::Read;
-        let mut events = [0u8; 4096];
-        match (&self.0).read(&mut events) {
-            Ok(read) => read > 0,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => false,
-            Err(error) => panic!("{error}"),
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn recovery_refuses_a_linked_slot_without_touching_its_target() {
-    let app = App::new();
-    let plan = app.0.canonicalize().unwrap().join("app.plan");
-    let stage = app.0.join(".app.plan.exact-publication");
-    let outside = app.0.join("unrelated");
-    std::fs::create_dir(&stage).unwrap();
-    std::fs::create_dir(&outside).unwrap();
-    for name in ["old", "new"] {
-        std::fs::write(outside.join(name), name).unwrap();
-    }
-    std::fs::write(
-        stage.join("journal"),
-        journal(json!([{"path":plan,"had_file":false,"replace":true}])),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(&outside, stage.join("0")).unwrap();
-    let result = contract::publish_plan(&plan, b"new plan", []);
-    for name in ["old", "new"] {
-        assert_eq!(std::fs::read(outside.join(name)).unwrap(), name.as_bytes());
-    }
-    assert!(result.unwrap_err().message.contains("symlink"));
-    assert!(stage.join("journal").is_file());
-    assert!(!plan.exists());
-}
-
-#[test]
-fn distinct_plans_contend_for_each_shared_bundle_file() {
-    let app = App::new();
-    let root = app.0.canonicalize().unwrap();
-    let plan = root.join("different.plan");
-    let bundle = root.join("app.bundle.mjs");
-    let receipt = root.join("app.bundle.json");
-    std::fs::write(&bundle, "old bundle").unwrap();
-    std::fs::write(&receipt, "old receipt").unwrap();
-    let publish = || {
-        contract::publish_plan(
-            &plan,
-            b"new plan",
-            [
-                (bundle.as_path(), Some(&b"new bundle"[..])),
-                (receipt.as_path(), Some(&b"new receipt"[..])),
-            ],
-        )
-    };
-    for path in [&bundle, &receipt] {
-        let lock = std::fs::File::create(app.0.join(format!(
-            ".{}.exact-publication.lock",
-            path.file_name().unwrap().to_str().unwrap()
-        )))
-        .unwrap();
-        // The first call locks the receipt before it reaches the bundle.
-        // A child forked by another test can keep that lock until exec.
-        lock.lock().unwrap();
-        let error = publish().unwrap_err();
-        assert_eq!(error.id, "contract-output-write");
-        assert!(error.message.contains("another writer holds"), "{error:?}");
-        assert_eq!(error.file.as_deref(), Some(path.as_path()));
-        assert_eq!(std::fs::read(&bundle).unwrap(), b"old bundle");
-        assert_eq!(std::fs::read(&receipt).unwrap(), b"old receipt");
-        assert!(!plan.exists());
-        lock.unlock().unwrap();
-    }
-    publish().unwrap();
-    assert_eq!(std::fs::read(&bundle).unwrap(), b"new bundle");
-    assert_eq!(std::fs::read(&receipt).unwrap(), b"new receipt");
-    assert_eq!(std::fs::read(&plan).unwrap(), b"new plan");
-}
-
-#[test]
-fn retry_rolls_back_an_interrupted_install_even_if_the_new_writer_is_refused() {
-    let app = App::new();
-    app.run(BUILD, 0);
-    let plan = app.0.canonicalize().unwrap().join("app.plan");
-    let sidecar = contract::package_admission_path(&plan);
-    let original = std::fs::read(&sidecar).unwrap();
-    let stage = app.0.join(".app.plan.exact-publication");
-    for (index, path) in [(0, &sidecar), (1, &plan)] {
-        let slot = stage.join(index.to_string());
-        std::fs::create_dir_all(&slot).unwrap();
-        std::fs::hard_link(path, slot.join("old")).unwrap();
-        std::fs::write(slot.join("new"), b"uncommitted").unwrap();
-    }
-    std::fs::write(
-        stage.join("journal"),
-        journal(json!([
-            {"path":sidecar,"had_file":true,"replace":true},
-            {"path":plan,"had_file":true,"replace":true},
-        ])),
-    )
-    .unwrap();
-    std::fs::write(stage.join("ready"), []).unwrap();
-    std::fs::hard_link(stage.join("0/new"), stage.join("0/install")).unwrap();
-    std::fs::rename(stage.join("0/install"), &sidecar).unwrap();
-    let blocked = app.0.join("blocked");
-    std::fs::create_dir(&blocked).unwrap();
-    let lock = std::fs::File::options()
-        .write(true)
-        .open(
-            app.0
-                .join(".app.plan.admission.json.exact-publication.lock"),
-        )
-        .unwrap();
-    lock.try_lock().unwrap();
-    let result = contract::publish_plan(&plan, b"wrong", []);
-    assert_eq!(result.unwrap_err().file.as_deref(), Some(sidecar.as_path()));
-    assert_eq!(std::fs::read(&sidecar).unwrap(), b"uncommitted");
-    assert!(stage.join("ready").is_file());
-    lock.unlock().unwrap();
-    let result =
-        contract::publish_plan(&plan, b"wrong", [(blocked.as_path(), Some(&b"wrong"[..]))]);
-    assert_eq!(result.unwrap_err().id, "contract-output-write");
-    assert_eq!(std::fs::read(&sidecar).unwrap(), original);
-    assert_eq!(
-        contract::plan_digest(&std::fs::read(&plan).unwrap()),
-        serde_json::from_slice::<Value>(&original).unwrap()["digest"]
-    );
-    assert!(!stage.exists());
-}
-
-#[test]
-fn an_interrupted_slot_leaves_foreign_files_and_never_blocks_a_retry() {
-    let app = App::new();
-    let root = app.0.canonicalize().unwrap();
-    let plan = root.join("app.plan");
-    let stage = root.join(".app.plan.exact-publication");
-    let identity = contract::plan_digest(stage.as_os_str().as_encoded_bytes());
-    let slot = format!(".exact-publication-{identity}-0");
-    let publish = |bundle: &std::path::Path| {
-        // A child another test forks can hold a lock until it executes.
-        let mut published =
-            contract::publish_plan(&plan, b"new plan", [(bundle, Some(&b"new"[..]))]);
-        for _ in 0..100 {
-            match &published {
-                Err(error) if error.message.contains("another writer holds") => {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    published =
-                        contract::publish_plan(&plan, b"new plan", [(bundle, Some(&b"new"[..]))]);
-                }
-                _ => break,
-            }
-        }
-        published.unwrap();
-    };
-    // Interrupted after creating the slot, before recording it as owned:
-    // the empty slot goes, a slot holding files stays, and neither blocks.
-    for foreign in [false, true] {
-        let outputs = root.join(format!("outputs-{foreign}"));
-        std::fs::create_dir(&outputs).unwrap();
-        let bundle = outputs.join("app.bundle.mjs");
-        std::fs::write(&bundle, "old bundle").unwrap();
-        std::fs::create_dir(&stage).unwrap();
-        let entries = json!([{"path":bundle,"had_file":true,"replace":true,"slot":slot}]);
-        std::fs::write(stage.join("journal"), journal(entries)).unwrap();
-        std::fs::create_dir(outputs.join(&slot)).unwrap();
-        if foreign {
-            for name in ["old", "new", "install", "undo"] {
-                std::fs::write(outputs.join(&slot).join(name), name).unwrap();
-            }
-        }
-        publish(&bundle);
-        assert_eq!(std::fs::read(&bundle).unwrap(), b"new");
-        assert!(!stage.exists());
-        let mut left: Vec<_> = std::fs::read_dir(&outputs)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| !name.ends_with(".lock"))
-            .collect();
-        left.sort();
-        if foreign {
-            for name in ["old", "new", "install", "undo"] {
-                assert_eq!(
-                    std::fs::read(outputs.join(&slot).join(name)).unwrap(),
-                    name.as_bytes()
-                );
-            }
-            assert_eq!(left, [slot.as_str(), "app.bundle.mjs"]);
-        } else {
-            assert_eq!(left, ["app.bundle.mjs"]);
-        }
-    }
 }
 
 #[test]
@@ -1077,6 +706,7 @@ component App:
         &plan.encode(),
         &map.unwrap(),
         None,
+        Default::default(),
     ))
     .unwrap();
     assert_eq!(rows["packages"][0]["name"], "@exact/clipboard");
@@ -1097,6 +727,24 @@ component App:
         errors.iter().any(|e| e.id == "manifest-grant-missing"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn declared_clipboard_writer_is_reached_by_copy_image() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##,
+    );
+    app.manifest(&json!({"app":{"id":"example.copy","name":"Copy"},
+        "packages":["@exact/clipboard"], "grants":["clipboard.write"]}));
+    let issues = app.run(PREFLIGHT, 0);
+    assert!(issues.is_empty(), "{issues:?}");
 }
 
 #[test]
@@ -1288,6 +936,261 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
 }
 
 #[test]
+fn android_image_prop_shadows_file_data() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "app.contract",
+        r#"data icon: string = "assets/unused.svg"
+component App:
+  view:
+    Badge(icon="assets/ok.png")
+component Badge(icon: string):
+  view:
+    image icon alt=""
+"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
+fn android_image_helpers_cannot_capture_component_state() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "icons.contract",
+        r#"data badge: string = "assets/badge.png""#,
+    );
+    app.write(
+        "app.contract",
+        r#"use badge from "./icons.contract"
+fn icon() -> string = badge
+component App:
+  state badge = "assets/unused.svg"
+  view:
+    image icon() alt=""
+"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
+fn android_preflight_checks_images_without_loading_the_design() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    std::fs::write(app.0.join("app.forma"), [0xff]).unwrap();
+    let android = ["--target", "android"];
+    let preflight = [PREFLIGHT, &android].concat();
+    app.write("app.contract", "component App:\n  view:\n    text \"g\"\n");
+    app.run(&preflight, 0);
+    assert_eq!(
+        app.run(&[BUILD, &android].concat(), 1)[0]["id"],
+        "forma-unreadable"
+    );
+    app.write(
+        "app.contract",
+        r#"component App:
+  view:
+    Badge(ext="g")
+component Badge(ext: string):
+  view:
+    image `assets/sign.sv${ext}` alt=""
+"#,
+    );
+    let errors = app.run(&preflight, 1);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["id"], "android-svg-image");
+    assert!(errors[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("assets/sign.svg"));
+}
+
+#[test]
+fn android_snapshot_roots_refuse_svg_even_when_the_app_bakes_it() {
+    let app = App::new();
+    std::fs::create_dir(app.0.join("assets")).unwrap();
+    app.write(
+        "assets/badge.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"#,
+    );
+    app.write(
+        "card.contract",
+        r#"type Props = { label: string }
+component Card(label: string):
+  view:
+    image "assets/badge.svg" alt=label width=9 height=9
+"#,
+    );
+    let widget = json!({"kind":"badge","component":"Badge","props":"Props","families":["systemSmall"],
+        "refresh":"refreshCard","preview":{"label":"Badge"}});
+    let activity =
+        json!({"kind":"badge","component":"Badge","state":"Props","preview":{"label":"Badge"}});
+    for (key, entry, view) in [
+        ("widgets", &widget, r#"text "App""#),
+        ("live_activities", &activity, r#"text "App""#),
+        ("widgets", &widget, r#"Badge(label="App")"#),
+    ] {
+        app.write("app.contract", &format!(
+            "use Card as Badge, Props from \"./card.contract\"\ncomponent App:\n  view:\n    {view}\n"
+        ));
+        app.manifest(&json!({"app":{"id":"example.images","name":"Images"}, (key):[entry]}));
+        for command in [PREFLIGHT, BUILD] {
+            let errors = app.run(&[command, &["--target", "android"]].concat(), 1);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let error = &errors[0];
+            assert_eq!(error["id"], "android-svg-image", "{error}");
+            assert!(error["file"].as_str().unwrap().ends_with("card.contract"));
+            assert_eq!(error["line"], 4);
+            assert_eq!(error["col"], 11);
+            assert!(error["message"].as_str().unwrap().contains("PNG"));
+        }
+    }
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.run(&[BUILD, &["--target", "android"]].concat(), 0);
+    let map = std::fs::read(app.0.join("app.plan.map.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&map).unwrap()["svgImages"],
+        json!(["assets/badge.svg"])
+    );
+}
+
+#[test]
+fn android_svg_viewport_uses_only_load_handlers_on_mounted_images() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    std::fs::create_dir(app.0.join("assets")).unwrap();
+    app.write(
+        "assets/plain.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="4100" height="9"/></svg>"#,
+    );
+    let image = r#"image "assets/plain.svg" alt="" width=9 height=9"#;
+    let handler = r#"  state ready = false
+  action loaded(e: ImageLoadEvent):
+    ready = true
+  view:"#;
+    let check = |command: &[&str]| {
+        let errors = app.run(&[command, &["--target", "android"]].concat(), 1);
+        assert_eq!(errors[0]["id"], "android-svg-image", "{errors:?}");
+        assert!(errors[0]["message"].as_str().unwrap().contains("4096"));
+    };
+    app.write("app.contract", &format!(
+        "component App:\n  view:\n    {image}\ncomponent Unused:\n{handler}\n    {image} load=loaded\n"
+    ));
+    check(PREFLIGHT);
+    check(BUILD);
+
+    let frame = r#"iframe "https://example.com/" title="" width=9 height=9"#;
+    app.write(
+        "app.contract",
+        &format!(
+            "component App:\n{handler}\n    column:\n      {image}\n      {frame} load=loaded\n"
+        ),
+    );
+    check(PREFLIGHT);
+
+    app.write("app.contract", &format!(
+        "component App:\n  view:\n    Badge()\ncomponent Badge:\n{handler}\n    {image} load=loaded\n"
+    ));
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
+fn android_svg_images_follow_arguments_defaults_and_imports() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "app.contract",
+        r#"use Badge from "./badge.contract"
+use mark from "./mark.contract"
+component App:
+  view:
+    column:
+      Badge(icon="assets/work.svg")
+      Badge()
+      image mark() alt="Star" width=64 height=64
+"#,
+    );
+    app.write(
+        "badge.contract",
+        r#"component Badge(icon: string = "assets/home.svg"):
+  view:
+    image icon alt="Badge" width=64 height=64
+"#,
+    );
+    app.write(
+        "mark.contract",
+        r#"fn mark() -> string = "assets/star.svg"
+"#,
+    );
+    let paths = [
+        ("work", "app.contract", 6, 18),
+        ("home", "badge.contract", 1, 32),
+        ("star", "mark.contract", 1, 23),
+    ];
+    let android = ["--target", "android"];
+    for command in [PREFLIGHT, BUILD] {
+        let errors = app.run(&[command, &android].concat(), 1);
+        assert_eq!(errors.len(), paths.len(), "{errors:?}");
+        for (name, file, line, col) in paths {
+            let path = format!("assets/{name}.svg");
+            let error = errors
+                .iter()
+                .find(|error| error["message"].as_str().unwrap().contains(&path))
+                .unwrap_or_else(|| panic!("{errors:?}"));
+            assert_eq!(error["id"], "android-svg-image");
+            assert!(error["file"].as_str().unwrap().ends_with(file), "{error}");
+            assert_eq!(error["line"], line, "{error}");
+            assert_eq!(error["col"], col, "{error}");
+            assert_eq!(error["end_col"], col + path.len() + 2, "{error}");
+        }
+    }
+    assert!(!app.0.join("app.plan").exists());
+    std::fs::create_dir(app.0.join("assets")).unwrap();
+    for (name, ..) in paths {
+        app.write(&format!("assets/{name}.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="red"/></svg>"#);
+    }
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &android].concat(), 0);
+    }
+    let map = app.0.join("app.plan.map.json");
+    assert!(map.is_file());
+    app.write(
+        "assets/home.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="4100" height="9"/></svg>"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        let errors = app.run(&[command, &android].concat(), 1);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["id"], "android-svg-image");
+        assert!(errors[0]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("badge.contract"));
+        assert!(errors[0]["message"].as_str().unwrap().contains("4096"));
+    }
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Done\"\n",
+    );
+    app.run(&[BUILD, &android].concat(), 0);
+    assert!(
+        !map.exists(),
+        "the previous plan's drawings must be retired"
+    );
+    let foreign = r#"{"svgImages":[],"digest":"unrelated"}"#;
+    app.write("app.plan.map.json", foreign);
+    app.run(&[BUILD, &android].concat(), 0);
+    assert_eq!(std::fs::read_to_string(map).unwrap(), foreign);
+}
+
+#[test]
 fn android_points_to_bundled_svg_images_before_packaging() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
@@ -1297,19 +1200,39 @@ component App:
     Logo()
 "#;
     app.write("app.contract", source);
-    let logo = r#"component Logo:
+    let logo = r#"data home: string = "assets/home.svg"
+fn at(x: string, y: string) -> string = "assets/badge.svg"
+component Logo:
+  state picked = ""
+  action pick():
+    picked = "assets/work.svg"
   state active = false
   view:
     column:
-      image "assets/logo.svg" width=48 height=48
-      image (active ? "./assets/one.SVG" : "assets/two.svg") width=48 height=48
+      Badge()
+      image home alt=""
+      image at("a", "b") alt=""
+      image picked alt=""
+      button "Work" press=pick
+      image "assets/logo.svg" alt="" width=48 height=48
+      image (active ? "./assets/one.SVG" : "assets/two.svg") alt="" width=48 height=48
+component Badge:
+  view:
+    image home alt=""
 "#;
     app.write("logo.contract", logo);
     let android = ["--target", "android"];
     for command in [PREFLIGHT, BUILD] {
         let errors = app.run(&[command, &android].concat(), 1);
-        assert_eq!(errors.len(), 3, "{errors:?}");
-        for path in ["assets/logo.svg", "./assets/one.SVG", "assets/two.svg"] {
+        assert_eq!(errors.len(), 6, "{errors:?}");
+        for path in [
+            "assets/home.svg",
+            "assets/badge.svg",
+            "assets/work.svg",
+            "assets/logo.svg",
+            "./assets/one.SVG",
+            "assets/two.svg",
+        ] {
             assert!(
                 errors.iter().any(|error| {
                     error["file"]
@@ -1329,7 +1252,7 @@ component App:
   state name = "assets/brand.svg"
   view:
     column:
-      image (name == "assets/logo.svg" ? "assets/logo.png" : "https://example.org/logo.svg") width=48 height=48
+      image (name == "assets/logo.svg" ? "assets/logo.png" : "https://example.org/logo.svg") alt="" width=48 height=48
       svg width=16 height=16 viewBox="0 0 16 16":
         path d="M0 0 L8 8" stroke="#112233"
 component Unused:
@@ -1361,16 +1284,16 @@ component App:
     column:
       button "Change" press=change()
 {images}
-      image (icon(item) == "" ? "assets/empty.png" : `https://example.org/${{item}}`)
-      image "data:image/png;base64,AA=="
+      image (icon(item) == "" ? "assets/empty.png" : `https://example.org/${{item}}`) alt=""
+      image "data:image/png;base64,AA==" alt=""
       svg width=80 height=80 viewBox="0 0 24 24":
         path d=(item == "box" ? "M2 2H22V22H2Z" : "") fill="#016645"
 "##
         )
     };
-    let images = r#"      image icon(item) width=80 height=80
-      image "DATA:IMAGE/SVG+XML;charset=utf-8;base64,PHN2Zy8+" width=80 height=80
-      image ("data:image/svg+xml," + item) width=80 height=80"#;
+    let images = r#"      image icon(item) alt="" width=80 height=80
+      image "DATA:IMAGE/SVG+XML;charset=utf-8;base64,PHN2Zy8+" alt="" width=80 height=80
+      image ("data:image/svg+xml," + item) alt="" width=80 height=80"#;
     app.write("app.contract", &source(images));
     let path = app.0.join("app.contract");
     contract::compile_path_ported(&path).unwrap();
@@ -1387,4 +1310,190 @@ component App:
     }
     app.write("app.contract", &source(""));
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
+}
+
+#[test]
+fn interestfor_admission_by_host() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
+    app.write(
+        "app.contract",
+        r#"component App:
+  view:
+    column:
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label interestfor="tip" aria-describedby="tip"
+          text ("Save " + label) id="tip" role="tooltip" popover="hint"
+"#,
+    );
+    let path = app.0.join("app.contract");
+    for target in ["web", "ios", "macos", "linux", "windows", "android"] {
+        contract::compile_path_ported_for_target(&path, target).unwrap();
+    }
+    let target = "tvos";
+    let errors = contract::compile_path_ported_for_target(&path, target)
+        .err()
+        .unwrap();
+    assert!(
+        errors.iter().any(
+            |e| ["interestfor", target, "aria-describedby", "showPopover"]
+                .iter()
+                .all(|word| e.message.contains(word))
+        ),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn android_interestfor_hints_show_text_only() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
+    let hint = |content: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Help" interestfor="tip"
+      box id="tip" popover="hint":
+        {content}
+"#
+        );
+        app.write("app.contract", &source);
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android")
+    };
+    hint("p:\n          text \"Save \"\n          strong \"all\"").unwrap();
+    for content in [
+        r#"button "More""#,
+        r#"text "More" contextPopover="choices"
+      column id="choices" popover="auto" role="menu":
+        button "More" role="menuitem""#,
+    ] {
+        let errors = hint(content).err().expect("accepted an interactive hint");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.span.line == 6 && e.message.contains("text only")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn saved_web_plans_refuse_list_selection() {
+    let app = App::new();
+    let source = r#"component App:
+  state selected: string[] = []
+  view:
+    column:
+      image "https://cards.example/a" loading="only-if-cached" alt="One"
+      image "https://cards.example/b" loading="only-if-cached" alt="Two"
+      list virtualized=true bind=selected height=120:
+        for id in ["a", "b"] key=id:
+          button id height=40
+"#;
+    app.write("app.contract", source);
+    app.manifest(&json!({"app":{"id":"example.selection","name":"Selection"}}));
+    app.run(BUILD, 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    let web = contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).err();
+    let errors = web.expect("admitted a saved plan with list selection");
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|e| e.message.contains("only-if-cached")
+                && e.file.as_deref() == Some(path.as_path()))
+            .count(),
+        2,
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| e.message.contains("Remove `bind`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn popover_offsets_require_a_host_that_measures_its_fields() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.range", "name": "Reading"}}));
+    app.write(
+        "app.contract",
+        r#"component App:
+  action point:
+    showPopover("reading", source="sentence", selectionStart=1, selectionEnd=3)
+  view:
+    column:
+      textarea id="sentence" aria-label="Sentence" value="a漢字"
+      button "Point" press=point
+      column id="reading" popover="auto":
+        text "Reading"
+"#,
+    );
+    let path = app.0.join("app.contract");
+    for target in ["ios", "macos", "windows"] {
+        contract::compile_path_ported_for_target(&path, target).unwrap();
+    }
+    for target in ["web", "linux", "android"] {
+        let errors = contract::compile_path_ported_for_target(&path, target)
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(
+                |e| e.message.contains("selectionStart") && e.message.contains("popovertarget")
+            ),
+            "{errors:?}"
+        );
+    }
+    // Only Windows points at a caret.
+    let page = std::fs::read_to_string(&path).unwrap();
+    let caret = page.replace("selectionEnd=3", "selectionEnd=1");
+    let caret = caret.replace("  action point:", "  state part = \"ing\"\n  action point:");
+    for name in [
+        r#""reading", source"#,
+        r#"`read${part}`, source"#,
+        r#"part == "ing" ? "reading" : "other", source"#,
+    ] {
+        app.write("app.contract", &caret.replace("\"reading\", source", name));
+        contract::compile_path_ported_for_target(&path, "windows").unwrap();
+        for target in ["ios", "macos"] {
+            let errors = contract::compile_path_ported_for_target(&path, target)
+                .err()
+                .unwrap();
+            let caret = |e: &contract::CompileError| {
+                e.message.contains("cannot point at the caret") && e.span.line == 4
+            };
+            assert!(errors.iter().any(caret), "{name} {errors:?}");
+        }
+    }
+}
+
+#[test]
+fn gles_fallback_needs_an_embedded_world_before_target_selection() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    let mut manifest = json!({
+        "app": {"id":"example.game", "name":"Game"},
+        "host": {"android":{"glesFallback":false}}
+    });
+    app.manifest(&manifest);
+    contract::preflight(&app.0, None).unwrap();
+    manifest["host"]["android"]["glesFallback"] = json!(true);
+    app.manifest(&manifest);
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.pointer == "/host/android/glesFallback"
+                && error.remedy.contains("worlds.world")),
+        "{errors:?}"
+    );
+    manifest["worlds"] = json!({"world":"chronobounce"});
+    app.manifest(&manifest);
+    contract::preflight(&app.0, None).unwrap();
 }

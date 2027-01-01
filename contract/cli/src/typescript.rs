@@ -40,39 +40,14 @@ pub fn typescript_exporting(
     // First-party storage declaration source; compiler needs no native runtime.
     out.push_str(include_str!("../../../data/storage.d.ts"));
     out.push('\n');
-    for (i, row) in plan.types.iter().enumerate() {
-        write!(out, "type T{i} = ").unwrap();
-        match row.kind {
-            TypeKind::Number => out.push_str("number"),
-            TypeKind::Bool => out.push_str("boolean"),
-            TypeKind::String => out.push_str(&string_type(plan, row)),
-            TypeKind::Unit => out.push_str("null"),
-            TypeKind::Option | TypeKind::List => {
-                let elem = row.elem.ok_or_else(|| format!("type {i} has no element"))?;
-                write!(
-                    out,
-                    "T{}{}",
-                    elem.0,
-                    if row.kind == TypeKind::Option {
-                        " | null"
-                    } else {
-                        "[]"
-                    }
-                )
-                .unwrap();
-            }
-            TypeKind::Record => {
-                out.push_str("{ ");
-                for field in &plan.fields
-                    [row.fields.start as usize..row.fields.start as usize + row.fields.len as usize]
-                {
-                    write!(out, "{}: T{}; ", quoted(plan.str(field.name)), field.ty.0).unwrap();
-                }
-                out.push('}');
-            }
-        }
-        out.push_str(";\n");
-    }
+    emit_type_rows(plan, "T", false, &mut out)?;
+    // Named record exports can include A0. The compiler reserves names starting with __.
+    let answer = if !plan.declared_defaults().is_empty() {
+        emit_type_rows(plan, "__A", true, &mut out)?;
+        "__A"
+    } else {
+        "T"
+    };
     emit_named_record_exports(plan, &mut out);
     let mutation_sources: BTreeSet<_> = plan
         .actions
@@ -122,15 +97,8 @@ pub fn typescript_exporting(
     )
     .unwrap();
     out.push_str("\nexport interface SourceMap {\n");
-    for row in &plan.sources {
+    for row in plan.app_sources() {
         let name = plan.str(row.name);
-        // Only sources implemented by the app belong in its data-module interface.
-        if exact_plan::host_owned_source(name)
-            || plan.module_named(name).is_some()
-            || plan.fetch_named(name).is_some()
-        {
-            continue;
-        }
         write!(out, "  {}: {{ args: [", quoted(name)).unwrap();
         for (i, param) in plan.source_params
             [row.params.start as usize..row.params.start as usize + row.params.len as usize]
@@ -142,7 +110,12 @@ pub fn typescript_exporting(
             }
             write!(out, "T{}", param.ty.0).unwrap();
         }
-        writeln!(out, "]; result: T{} }};", row.ty.0).unwrap();
+        let id = row.ty.0;
+        if answer == "T" {
+            writeln!(out, "]; result: T{id} }};").unwrap();
+        } else {
+            writeln!(out, "]; result: {answer}{id}; settled: T{id} }};").unwrap();
+        }
     }
     out.push_str(
         "}\n\n\
@@ -178,8 +151,6 @@ pub fn typescript_exporting(
            function openAuthSession(url: string, options: { callback: string; state: string; ephemeral?: boolean; message?: string }): Promise<string>;\n\
            /** This carrier's auth callback, known before PAR (LLP 1069.006 D2). */\n\
            function authCallback(): string;\n\
-           /** The kept bitmap of the one mounted 2D canvas of `surface`, what its host has drawn, written as an sRGB image at device pixels to the `app:/` file `path` under `fs.write` (LLP 1056 D9). `type` and `quality` are `toBlob`'s: a straight-alpha PNG by default, `image/jpeg` on every host (over opaque black, `quality` 0 to 1, 0.92 by default), another type where the host's system encoder writes it, else a PNG; `type` in the answer is the one written. Rejects with a DOMException: `NotFoundError` (none mounted), `InvalidStateError` (several, or its size refused), `IndexSizeError` (no bitmap), `QuotaExceededError` (over 8192² px), `NotSupportedError` (`display-p3` or `float16`, or a host that cannot), `NotAllowedError` (the path), `EncodingError`. */\n\
-           function captureCanvas(surface: string, path: string, type?: string, quality?: number): Promise<{ readonly path: string; readonly width: number; readonly height: number; readonly scale: number; readonly type: string }>;\n\
          }\n\
          export interface NativeModule { readonly available: boolean; call(request: Record<string, unknown>): Record<string, unknown>; later(request: Record<string, unknown>): Promise<Record<string, unknown>>; watch(topic: string): void }\n\
          /** A resource-owned WebSocket, for TypeScript on the web JS target and native hosts (LLP 1016.000 D7). Methods are synchronous-mutation-only; refresh or disposal invalidates it. */\n\
@@ -194,7 +165,7 @@ pub fn typescript_exporting(
          }\n\
          export interface StreamEvent { readonly type: string; readonly data: string | ArrayBuffer; readonly lastEventId: string; readonly coalesced: number; readonly protocol?: string; readonly kind?: string; readonly message?: string; readonly status?: number; readonly code?: number; readonly reason?: string; readonly wasClean?: boolean; /** An upload's `progress`: the body's bytes sent so far, of `total`. */ readonly loaded?: number; readonly total?: number; readonly lengthComputable?: boolean }\n\
          declare global {\n\
-           interface RequestInit { /** Checked on every host; the request is made as written. No host holds its reply yet. */ exactPrefetch?: boolean; /** Take this preload when method and URL agree; a name matching ^[a-z][a-z0-9-]*$. Accepted and ignored on the web. */ exactPreload?: string; exactProtocols?: string[]; cache?: \"default\" | \"no-store\" | \"reload\" | \"no-cache\" | \"force-cache\" | \"only-if-cached\"; exactStream?: (event: StreamEvent, socket?: StreamSocket) => unknown; exactIndependentHttp?: { maxResponseBytes: number }; /** A deadline for the whole exchange, 1 to 3600000 ms: the request is cancelled and the fetch rejects with a FetchError whose `kind` is \"Timeout\". Not with `exactStream`, but for an upload (`exactUploadProgress`). */ exactTimeout?: number; /** With `exactStream` on a `ws:` or `wss:` URL: the socket ends when nothing has arrived for this long, 1 to 3600000 ms of real time, its opening and each message counting; the mapper gets one `error` event whose `kind` is \"Timeout\". Reopening is the app's: refresh the resource. */ exactIdleTimeout?: number; /** The body is this app file (`app:/…`), read by the host when it sends the request, under `fs.read`, at most 64 MiB; its bytes never enter JavaScript. Not with `body`, nor on a GET or HEAD; no Content-Type is added. */ exactBodyFrom?: string; /** A 2xx reply's body is written to this app file (`app:/…`) by the host as it arrives, under `fs.write`, at most `exactIndependentHttp.maxResponseBytes` or 1 GiB; its bytes never enter JavaScript. The file appears whole or not at all, and the response's `exactBodyTo` names the bytes written. A reply that is not 2xx leaves the file untouched and is read as usual. Not with `exactStream`, nor on a HEAD. */ exactBodyTo?: string; /** The server may hold the reply until something changes (a long poll): no clock waits on it (a jump, `clock settle`, `clock data`), and each reply that leaves it out names it. Its answer must be safe to supersede. Not with `exactStream`. */ exactHeld?: boolean; /** With `exactStream`, an upload: as its body (`body` or `exactBodyFrom`) goes out the mapper gets `progress` events (`loaded` of `total` bytes sent), then `load` with the reply's `status` and `data`, whatever the status, which ends it. It is in flight until that reply, for `pending` and every clock. Not on a GET or HEAD, a WebSocket or a long poll; it follows its redirects. */ exactUploadProgress?: false; /** With `exactStream`, a long poll: the host asks again and again, one GET at a time, each JSON reply an event whose `lastEventId` is its cursor (the reply's field `from`, `a` or `a.b`), asked with next in the query parameter `cursor`; a heartbeat (204, 304, an empty body, or by default the same cursor) is asked again with no event; the network, 408, 429, 502, 503 or 504 after `Retry-After` or a backoff of 1 s doubling to 30 s. */ exactLongPoll?: { cursor: string; from: string; sameCursor?: \"heartbeat\" | \"event\" } }\n\
+           interface RequestInit { /** Checked on every host; the request is made as written. No host holds its reply yet. */ exactPrefetch?: boolean; /** Take this preload when method and URL agree; a name matching ^[a-z][a-z0-9-]*$. Accepted and ignored on the web. */ exactPreload?: string; exactProtocols?: string[]; cache?: \"default\" | \"no-store\" | \"reload\" | \"no-cache\" | \"force-cache\" | \"only-if-cached\"; exactStream?: (event: StreamEvent, socket?: StreamSocket) => unknown; exactIndependentHttp?: { maxResponseBytes: number }; /** A deadline for the whole exchange, 1 to 3600000 ms: the request is cancelled and the fetch rejects with a FetchError whose `kind` is \"Timeout\". Not with `exactStream`, but for an upload (`exactUploadProgress`). */ exactTimeout?: number; /** With `exactStream` on a `ws:` or `wss:` URL: the socket ends when nothing has arrived for this long, 1 to 3600000 ms of real time, its opening and each message counting; the mapper gets one `error` event whose `kind` is \"Timeout\". Reopening is the app's: refresh the resource. */ exactIdleTimeout?: number; /** The body is this app file (`app:/…`), or its bytes from `start` (0) up to `end` (the end of the file), read by the host while it sends them, under `fs.read`; they never enter JavaScript. A range past the end of the file sends nothing. Not with `body`, nor on a GET or HEAD; no Content-Type is added. */ exactBodyFrom?: string | { path: string; start?: number; end?: number }; /** A 2xx reply's body is written to this app file (`app:/…`) by the host as it arrives, under `fs.write`, at most `exactIndependentHttp.maxResponseBytes` or 1 GiB; its bytes never enter JavaScript. The file appears whole or not at all, and the response's `exactBodyTo` names the bytes written. A reply that is not 2xx leaves the file untouched and is read as usual. Not with `exactStream`, nor on a HEAD. */ exactBodyTo?: string; /** The server may hold the reply until something changes (a long poll): no clock waits on it (a jump, `clock settle`, `clock data`), and each reply that leaves it out names it. Its answer must be safe to supersede. Not with `exactStream`. */ exactHeld?: boolean; /** With `exactStream`, an upload: as its body (`body` or `exactBodyFrom`) goes out the mapper gets `progress` events (`loaded` of `total` bytes sent), then `load` with the reply's `status` and `data`, whatever the status, which ends it. It is in flight until that reply, for `pending` and every clock. Not on a GET or HEAD, a WebSocket or a long poll; it follows its redirects. */ exactUploadProgress?: false; /** With `exactStream`, a long poll: the host asks again and again, one GET at a time, each JSON reply an event whose `lastEventId` is its cursor (the reply's field `from`, `a` or `a.b`), asked with next in the query parameter `cursor`; a heartbeat (204, 304, an empty body, or by default the same cursor) is asked again with no event; the network, 408, 429, 502, 503 or 504 after `Retry-After` or a backoff of 1 s doubling to 30 s. */ exactLongPoll?: { cursor: string; from: string; sameCursor?: \"heartbeat\" | \"event\" } }\n\
            /** `{path, bytes}` when `exactBodyTo` wrote the body to its file (its `text()` and `arrayBuffer()` are then empty); absent or `null` otherwise. */\n\
            interface Response { readonly exactBodyTo?: { readonly path: string; readonly bytes: number } | null }\n\
            /** An answer that keeps coming: `exactStream` maps each event, and the end, to the answer. */\n\
@@ -203,6 +174,9 @@ pub fn typescript_exporting(
          export type Sources = { [S in Source]: (...args: Args<S>) => Result<S> | Promise<Result<S>> };\n\
          export type Answer = <S extends Source>(source: S, ...args: Args<S>) => Result<S> | Promise<Result<S>>;\n",
     );
+    if answer != "T" {
+        out.push_str("export type Settled<S extends Source> = SourceMap[S]['settled'];\n");
+    }
     let rust: BTreeSet<_> = rust_sources.iter().map(|s| quoted(s)).collect();
     writeln!(
         out,
@@ -246,6 +220,18 @@ fn language_model_tools(plan: &Plan, out: &mut String) {
     out.push_str(concat!(
         "type SchemaInput<S, D = S extends { $defs: infer Defs } ? Defs : {}> =\n",
         "    S extends { $ref: `#/$defs/${infer N}` } ? N extends keyof D ? SchemaInput<D[N], D> : any\n",
+    ));
+    fn nullable(schema: &serde_json::Value) -> bool {
+        schema["type"].is_array()
+            || schema.get("items").is_some_and(nullable)
+            || schema["properties"]
+                .as_object()
+                .is_some_and(|p| p.values().any(nullable))
+    }
+    if tools.iter().any(|tool| nullable(&tool["inputSchema"])) {
+        out.push_str("  : S extends { type: readonly [infer T, 'null'] } ? SchemaInput<Omit<S, 'type'> & { type: T }, D> | null\n");
+    }
+    out.push_str(concat!(
         "  : S extends { enum: readonly (infer E)[] } ? E\n",
         "  : S extends { type: 'string' } ? string\n",
         "  : S extends { type: 'number' | 'integer' } ? number\n",
@@ -337,15 +323,8 @@ fn tokens(plan: &Plan, exports: Option<&[String]>, out: &mut String) {
 /// arguments and answer, then each named shape those carry, as TypeScript types; comments only.
 fn summary(plan: &Plan, rust_sources: &[String], out: &mut String) {
     let sources: Vec<_> = plan
-        .sources
-        .iter()
-        .filter(|row| {
-            let name = plan.str(row.name);
-            !exact_plan::host_owned_source(name)
-                && plan.module_named(name).is_none()
-                && plan.fetch_named(name).is_none()
-                && !rust_sources.iter().any(|source| source == name)
-        })
+        .app_sources()
+        .filter(|row| !rust_sources.iter().any(|name| name == plan.str(row.name)))
         .collect();
     if sources.is_empty() {
         return;
@@ -478,6 +457,59 @@ fn string_type(plan: &Plan, row: &TypesRow) -> String {
         .map(|f| plan.str(plan.field(f).name))
         .collect();
     string_union(&values)
+}
+
+fn emit_type_rows(
+    plan: &Plan,
+    prefix: &str,
+    optional_defaults: bool,
+    out: &mut String,
+) -> Result<(), String> {
+    let quoted = |s: &str| serde_json::to_string(s).expect("a string is JSON");
+    for (i, row) in plan.types.iter().enumerate() {
+        write!(out, "type {prefix}{i} = ").unwrap();
+        match row.kind {
+            TypeKind::Number => out.push_str("number"),
+            TypeKind::Bool => out.push_str("boolean"),
+            TypeKind::String => out.push_str(&string_type(plan, row)),
+            TypeKind::Unit => out.push_str("null"),
+            TypeKind::Option | TypeKind::List => {
+                let elem = row.elem.ok_or_else(|| format!("type {i} has no element"))?;
+                write!(
+                    out,
+                    "{prefix}{}{}",
+                    elem.0,
+                    if row.kind == TypeKind::Option {
+                        " | null"
+                    } else {
+                        "[]"
+                    }
+                )
+                .unwrap();
+            }
+            TypeKind::Record => {
+                out.push_str("{ ");
+                for id in row.fields.iter() {
+                    let field = plan.field(id);
+                    let opt = if optional_defaults && plan.default_for(id).is_some() {
+                        "?"
+                    } else {
+                        ""
+                    };
+                    write!(
+                        out,
+                        "{}{opt}: {prefix}{}; ",
+                        quoted(plan.str(field.name)),
+                        field.ty.0
+                    )
+                    .unwrap();
+                }
+                out.push('}');
+            }
+        }
+        out.push_str(";\n");
+    }
+    Ok(())
 }
 
 fn string_union(values: &[&str]) -> String {
@@ -615,6 +647,10 @@ pub(crate) fn parameter(name: &str) -> Option<String> {
     (key(name) == name && !RESERVED.contains(&name)).then(|| name.into())
 }
 
+pub(crate) fn binding_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('@')
+}
+
 /// Export `export type <Name> = T<id>;` for every uniquely named `TypeKind::Record` in
 /// `plan.types` that does not collide with reserved `app.d.ts` or TypeScript identifiers
 /// (`LLP 1259.005`).
@@ -709,11 +745,11 @@ fn emit_named_record_exports(plan: &Plan, out: &mut String) {
             continue;
         }
         let name = plan.str(row.name);
-        if name.is_empty()
-            || name.starts_with('@')
+        if !binding_name(name)
             || name.starts_with("__")
             || counts.get(name).copied().unwrap_or(0) != 1
             || BUILTIN_EXPORTS.contains(&name)
+            || (name == "Settled" && !plan.declared_defaults().is_empty())
             || parameter(name).is_none()
             || (name.starts_with('T')
                 && name.len() > 1
@@ -742,5 +778,30 @@ pub(crate) fn key(name: &str) -> String {
         name.to_string()
     } else {
         serde_json::to_string(name).expect("a string is JSON")
+    }
+}
+
+impl crate::Manifest {
+    /// The sources of `dataActor` whose resources can show each value of an async iterator.
+    pub fn declare_actor_reads(&self, _plan: &Plan, text: &mut String) {
+        declare_reads(self.data_actor(), text);
+    }
+}
+
+/// The sources whose resources can show each value of an async iterator while `app.ts` reads a
+/// module's stream.
+pub(crate) fn declare_stream_reads(plan: &Plan, text: &mut String) {
+    declare_reads(exact_core_plan::app_sources(plan), text);
+}
+
+/// A source used for a send must always return one result.
+fn declare_reads(sources: Vec<String>, text: &mut String) {
+    let keys: Vec<_> = sources
+        .into_iter()
+        .map(|name| serde_json::json!(name).to_string())
+        .collect();
+    if !keys.is_empty() {
+        let names = keys.join(" | ");
+        writeln!(text, "\nexport interface __ActorReads extends Record<Exclude<ResourceSource & ({names}), MutationSource>, true> {{}}").unwrap();
     }
 }

@@ -3,6 +3,11 @@ import Foundation
 
 // Products with a synchronous session constructor supply the concrete hook in Links.swift.
 @inline(__always) private func deliverySessionRefusal<T>(_ plan: T) -> String? { nil }
+@inline(__always) func deliveryScriptRefusal<T>(_ plan: T, _ script: () -> Data?) -> String? { nil }
+@inline(__always) private func deliveryAdmitsStage<T>(
+  _ host: T, _ sequence: UInt64, _ digest: UnsafeBufferPointer<UInt8>
+) -> Bool { true }
+@inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
 private final class DeliveryCancelGate: @unchecked Sendable {
@@ -89,6 +94,10 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     return true
   }
 
+  static func isLoopback(_ url: URL) -> Bool {
+    url.host == "127.0.0.1" || url.host == "::1"
+  }
+
   static func validateOriginURL(_ url: URL) throws {
     guard let scheme = url.scheme, let host = url.host, !host.isEmpty else {
       throw Self.err("invalid delivery origin URL")
@@ -99,7 +108,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     if asciiEquals(scheme, "https") {
       return
     }
-    if asciiEquals(scheme, "http") && (host == "127.0.0.1" || host == "::1") {
+    if asciiEquals(scheme, "http") && isLoopback(url) {
       return
     }
     throw Self.err("delivery URL must use HTTPS (or literal loopback HTTP for local testing)")
@@ -121,7 +130,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     cancelGate: DeliveryCancelGate? = nil
   ) throws {
     guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
-      throw Self.err("cannot create delivery download at \(file.path)")
+      throw Self.err("cannot create delivery download at \(file.path)", code: 4)
     }
     let handle = try FileHandle(forWritingTo: file)
     _ = try run(
@@ -208,7 +217,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
       return
     }
     if response.expectedContentLength > Int64(maxBytes) {
-      failure = Self.err("delivery response exceeds declared byte limit (\(maxBytes))")
+      failure = Self.err("delivery response exceeds declared byte limit (\(maxBytes))", code: 3)
       completionHandler(.cancel)
       return
     }
@@ -221,7 +230,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     guard failure == nil else { return }
     if received + data.count > maxBytes {
-      failure = Self.err("delivery response body exceeded byte limit (\(maxBytes))")
+      failure = Self.err("delivery response body exceeded byte limit (\(maxBytes))", code: 3)
       dataTask.cancel()
       return
     }
@@ -239,7 +248,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     do {
       try sink.write(contentsOf: data)
     } catch {
-      failure = Self.err("delivery download write failed: \(error.localizedDescription)")
+      failure = Self.err("delivery download write failed: \(error.localizedDescription)", code: 4)
       dataTask.cancel()
     }
   }
@@ -254,8 +263,8 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     }
   }
 
-  private static func err(_ msg: String) -> NSError {
-    NSError(domain: "ExactDelivery", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
+  private static func err(_ msg: String, code: Int = 2) -> NSError {
+    NSError(domain: "ExactDelivery", code: code, userInfo: [NSLocalizedDescriptionKey: msg])
   }
 }
 
@@ -275,16 +284,29 @@ public final class DeliveryHost: @unchecked Sendable {
   /// This host's own crash-marker handle; it never refers to `raw`, so a fault path writes it
   /// without the queue, and it is released only when the host is deinitialized.
   private let marker: UnsafeMutableRawPointer?
-  /// The configured update origin, checked once after first pixel.
+  /// The configured update origin, first checked after first pixel.
   public let origin: URL?
   enum CheckStatus: Sendable { case idle, checking, current, selected, failed }
-  typealias Report = @MainActor @Sendable (CheckStatus, UInt64, Bool) -> Void
+  #if EXACT_UPDATE_REFUSALS
+    struct Snapshot: Sendable {
+      let status: CheckStatus
+      let refusal: (String, UInt64)
+    }
+    typealias Report = @MainActor @Sendable (Snapshot, UInt64, Bool) -> Void
+  #else
+    typealias Report = @MainActor @Sendable (CheckStatus, UInt64, Bool) -> Void
+  #endif
   private var observers: [ObjectIdentifier: Report] = [:]
   private var status = CheckStatus.idle
   private var staged = false
   private var checkedLaunch = false
+  /// The files that the plan of release `sequence` points into, none for the embedded release.
+  private var planFiles: (sequence: UInt64, files: [String: Data]) = (0, [:])
   private var originDirectories = [URL]()
   private var firstPixelRequested = false
+  #if os(macOS)
+    private var schedule: MacDeliverySchedule?
+  #endif
   private var healthTimer: DispatchWorkItem?
   public var onError: ((Error) -> Void)?
   /// Called on the transfer queue with each background update check's result.
@@ -343,9 +365,9 @@ public final class DeliveryHost: @unchecked Sendable {
     return (h, exact_delivery_crash_marker_retain(h))
   }
 
-  /// Opens the bundled `delivery.json` with the asset digests the build recorded in
-  /// `delivery-assets.json`, so launch reads no plan bytes to hash them. Throws on any refusal.
-  public static func loadBundled(priorOsBootId: UInt64 = 0) throws -> DeliveryHost {
+  private static func bundledBootstrap() throws -> (
+    bootstrapJSON: Data, storeRoot: URL, embeddedDir: URL, embeddedAssetsJSON: Data
+  ) {
     guard let configURL = Bundle.main.url(forResource: "delivery", withExtension: "json") else {
       throw Self.err("delivery.json missing from application bundle")
     }
@@ -367,17 +389,77 @@ public final class DeliveryHost: @unchecked Sendable {
     #endif
     let storeRoot = container.appendingPathComponent("ExactDelivery", isDirectory: true)
     try FileManager.default.createDirectory(at: storeRoot, withIntermediateDirectories: true)
-    let config = try JSONSerialization.jsonObject(with: bootstrapJSON) as? [String: Any]
+    return (
+      bootstrapJSON, storeRoot, Bundle.main.resourceURL ?? Bundle.main.bundleURL,
+      try Data(contentsOf: assetsURL)
+    )
+  }
+
+  /// Reads and verifies `name` from the active delivery release without recording a UI boot
+  /// attempt or arming a crash marker, for headless compiled background wakes (`LLP 1266.003` D2).
+  public static func activeAsset(
+    bootstrapJSON: Data,
+    storeRoot: URL,
+    embeddedDir: URL,
+    embeddedAssetsJSON: Data,
+    name: String = "hello.plan"
+  ) -> Data? {
+    final class Box { var bytes = Data() }
+    let box = Box()
+    let ctx = Unmanaged.passUnretained(box).toOpaque()
+    var storePath = storeRoot.path
+    var embPath = embeddedDir.path
+    var assetName = name
+    let ok = bootstrapJSON.withUnsafeBytes { bs in
+      storePath.withUTF8 { st in
+        embPath.withUTF8 { em in
+          embeddedAssetsJSON.withUnsafeBytes { ea in
+            assetName.withUTF8 { nm in
+              exact_delivery_read_active_asset(
+                bs.bindMemory(to: UInt8.self).baseAddress, bs.count, st.baseAddress, st.count,
+                em.baseAddress, em.count, ea.bindMemory(to: UInt8.self).baseAddress, ea.count,
+                nm.baseAddress, nm.count, ctx
+              ) { raw, ptr, len in
+                guard let raw, let ptr, len > 0 else { return }
+                Unmanaged<Box>.fromOpaque(raw).takeUnretainedValue().bytes = Data(
+                  bytes: ptr, count: len)
+              }
+            }
+          }
+        }
+      }
+    }
+    return ok && !box.bytes.isEmpty ? box.bytes : nil
+  }
+
+  /// Reads the active delivery release's plan from the app bundle's delivery store without
+  /// recording a UI boot attempt, returning nil so callers can fall back to the embedded plan.
+  public static func activePlan(name: String = "hello.plan") -> Data? {
+    guard let bundled = try? bundledBootstrap() else { return nil }
+    return activeAsset(
+      bootstrapJSON: bundled.bootstrapJSON,
+      storeRoot: bundled.storeRoot,
+      embeddedDir: bundled.embeddedDir,
+      embeddedAssetsJSON: bundled.embeddedAssetsJSON,
+      name: name
+    )
+  }
+
+  /// Opens the bundled `delivery.json` with the asset digests the build recorded in
+  /// `delivery-assets.json`, so launch reads no plan bytes to hash them. Throws on any refusal.
+  public static func loadBundled(priorOsBootId: UInt64 = 0) throws -> DeliveryHost {
+    let bundled = try bundledBootstrap()
+    let config = try JSONSerialization.jsonObject(with: bundled.bootstrapJSON) as? [String: Any]
     guard let originText = config?["origin"] as? String, let origin = URL(string: originText)
     else {
       throw Self.err("delivery.json has no origin URL")
     }
     try BoundedDeliveryFetcher.validateOriginURL(origin)
     return try DeliveryHost(
-      bootstrapJSON: bootstrapJSON,
-      storeRoot: storeRoot,
-      embeddedDir: Bundle.main.resourceURL ?? Bundle.main.bundleURL,
-      embeddedAssetsJSON: try Data(contentsOf: assetsURL),
+      bootstrapJSON: bundled.bootstrapJSON,
+      storeRoot: bundled.storeRoot,
+      embeddedDir: bundled.embeddedDir,
+      embeddedAssetsJSON: bundled.embeddedAssetsJSON,
       priorOsBootId: priorOsBootId,
       origin: origin
     )
@@ -485,6 +567,28 @@ public final class DeliveryHost: @unchecked Sendable {
     return (plan, asset)
   }
 
+  /// A file that the numbers in the running plan point into, or nil when the plan is the
+  /// embedded one, whose files the app bundles.
+  public static func planFile(_ name: String, attachedTo owner: AnyObject) -> Data? {
+    guard let host = attached(to: owner) else { return nil }
+    return host.queue.sync { host.planFiles.files[name] }
+  }
+
+  /// Reads these files with the plan, so a later rollback cannot pair the plan with the files of
+  /// another release.
+  private func pinPlanFiles(_ h: UnsafeMutableRawPointer) throws {
+    let sequence = exact_delivery_launch_sequence(h)
+    guard sequence != planFiles.sequence else { return }
+    let names = sequence == 0 ? [] : deliveryPlanFiles(self)
+    planFiles = (sequence, try Self.readAssets(h, names))
+  }
+
+  /// A binary can find a release that an earlier one selected, and that brought no such file.
+  private func planFilesRefusal(_ h: UnsafeMutableRawPointer) -> String? {
+    do { try pinPlanFiles(h) } catch { return error.localizedDescription }
+    return nil
+  }
+
   private static func launchAssets(
     _ owner: AnyObject, plan: String, names: [String]
   ) -> [String: Data]? {
@@ -494,14 +598,23 @@ public final class DeliveryHost: @unchecked Sendable {
         guard let h = host.raw else { throw Self.err("delivery host is closed") }
         var files = try readAssets(h, names)
         // Transport, the view and the carrier can all request this launch.
-        if host.checkedLaunch { return files }
+        if host.checkedLaunch {
+          try host.pinPlanFiles(h)
+          return files
+        }
         while exact_delivery_is_staged(h), let data = files[plan],
-          let refusal = deliverySessionRefusal(data)
+          let refusal = host.planFilesRefusal(h) ?? deliverySessionRefusal(data)
+            ?? deliveryScriptRefusal(
+              data,
+              {
+                files["app.ibc"] ?? (try? readAssets(h, ["app.ibc"]))?["app.ibc"]
+              })
         {
           NSLog("ExactDelivery: session refused the update: %@", refusal)
           guard exact_delivery_reject_launch(h) else { throw Self.lastErr(h) }
           files = try readAssets(h, names)
         }
+        try host.pinPlanFiles(h)
         host.checkedLaunch = true
         return files
       }
@@ -652,19 +765,22 @@ public final class DeliveryHost: @unchecked Sendable {
     var m = manifestSha256
     try runBool { h in
       m.withUTF8 { mp in
-        exact_delivery_activate(h, sequence, mp.baseAddress, mp.count)
+        deliveryAdmitsStage(h, sequence, mp)
+          && exact_delivery_activate(h, sequence, mp.baseAddress, mp.count)
       }
     }
   }
 
   public func applyUpdate(bundleJSON: Data, nowUnixSeconds: UInt64) throws {
-    try runBool { h in
+    let reply = try runBytes { h, p, n in
       bundleJSON.withUnsafeBytes {
-        exact_delivery_apply_update(
-          h, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, nowUnixSeconds
+        exact_delivery_stage_bundle(
+          h, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, nowUnixSeconds, p, n
         )
       }
     }
+    let (sequence, digest, _) = try Self.stageIdentity(reply)
+    try activate(sequence: sequence, manifestSha256: digest)
   }
 
   /// Two-phase bounded update on the transfer queue: verifies bounded signed metadata before
@@ -718,14 +834,26 @@ public final class DeliveryHost: @unchecked Sendable {
 
   private func publish(_ report: @escaping Report, _ h: UnsafeMutableRawPointer) {
     let sequence = exact_delivery_launch_sequence(h)
-    DispatchQueue.main.async { [status, staged] in report(status, sequence, staged) }
+    #if EXACT_UPDATE_REFUSALS
+      let snapshot = Snapshot(status: status, refusal: Self.refusal(h))
+    #else
+      let snapshot = status
+    #endif
+    DispatchQueue.main.async { [staged] in report(snapshot, sequence, staged) }
+  }
+
+  func readStaged(_ reply: @escaping @MainActor @Sendable (Bool) -> Void) {
+    queue.async { [weak self] in
+      guard let self else { return }
+      DispatchQueue.main.async { [staged] in reply(staged) }
+    }
   }
 
   func checkForUpdate() {
     queue.async { [weak self] in self?.beginCheck() }
   }
 
-  // The first pixel and manual requests share this latch on the delivery queue.
+  // Scheduled and manual requests share this latch on the delivery queue.
   private func beginCheck() {
     guard firstPixelRequested, status != .checking, let h = raw, let origin else { return }
     status = .checking
@@ -749,10 +877,8 @@ public final class DeliveryHost: @unchecked Sendable {
     }
   }
 
-  /// Marks first pixel once, schedules the 30-second stability mark, and starts one
-  /// background update check from the configured origin. Later calls return at once while
-  /// a request is in flight or after first pixel has been recorded; a transient failure
-  /// clears the latch so a subsequent call retries cleanly.
+  /// First pixel starts the 30-second stability timer and update checks once per launch.
+  /// A failed first-pixel mark leaves the next call free to retry.
   public func notifyFirstPixelAndScheduleHealth() {
     let nowMs = DispatchTime.now().uptimeNanoseconds / 1_000_000
     queue.async { [weak self] in
@@ -772,7 +898,15 @@ public final class DeliveryHost: @unchecked Sendable {
       }
       self.healthTimer = work
       self.queue.asyncAfter(deadline: .now() + Self.stabilityDelaySeconds, execute: work)
-      self.beginCheck()
+      #if os(macOS)
+        if let origin = self.origin {
+          self.schedule = MacDeliverySchedule(queue: self.queue, origin: origin) { [weak self] in
+            self?.beginCheck()
+          }
+        }
+      #else
+        self.beginCheck()
+      #endif
     }
   }
 
@@ -781,6 +915,9 @@ public final class DeliveryHost: @unchecked Sendable {
     queue.sync {
       healthTimer?.cancel()
       healthTimer = nil
+      #if os(macOS)
+        schedule = nil
+      #endif
       guard let h = raw else { return }
       raw = nil
       exact_delivery_close(h)
@@ -797,10 +934,56 @@ public final class DeliveryHost: @unchecked Sendable {
     if let marker { exact_delivery_crash_marker_release(marker) }
   }
 
+  #if EXACT_UPDATE_REFUSALS
+    func refusal() -> (String, UInt64) {
+      queue.sync { raw.map(Self.refusal) ?? ("", 0) }
+    }
+
+    private static func refusal(_ raw: UnsafeMutableRawPointer) -> (String, UInt64) {
+      var seq: UInt64 = 0
+      var count = 0
+      guard let bytes = exact_delivery_refused(raw, &seq, &count) else { return ("", 0) }
+      return (String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self), seq)
+    }
+  #endif
+
   private func fetchAndApply(
     metadataURL: URL,
     blobsBaseURL: URL?,
     nowClock: () -> UInt64
+  ) throws -> UInt64 {
+    var verified: UInt64 = 0
+    do {
+      return try transfer(metadataURL, blobsBaseURL, nowClock, &verified)
+    } catch {
+      #if EXACT_UPDATE_REFUSALS
+        let failure = error as NSError
+        // The verifier has already recorded its own failures with the trusted sequence.
+        if !(error is BoundedDeliveryFetcher.NoMetadata)
+          && !(failure.domain == "ExactDelivery" && failure.code == 1)
+        {
+          queue.sync {
+            guard let raw else { return }
+            let storage = failure.domain != "ExactDelivery" || failure.code == 4
+            exact_delivery_transfer_failed(raw, verified, storage, failure.code == 3)
+          }
+        }
+      #endif
+      throw error
+    }
+  }
+
+  private static func stageIdentity(_ reply: Data) throws -> (UInt64, String, [String: Any]) {
+    guard
+      let obj = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
+      let seq = (obj["sequence"] as? NSNumber)?.uint64Value,
+      let digest = obj["manifest_sha256"] as? String
+    else { throw Self.err("malformed delivery stage reply") }
+    return (seq, digest, obj)
+  }
+
+  private func transfer(
+    _ metadataURL: URL, _ blobsBaseURL: URL?, _ nowClock: () -> UInt64, _ verified: inout UInt64
   ) throws -> UInt64 {
     guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     let metaBytes = try BoundedDeliveryFetcher.fetch(
@@ -808,14 +991,11 @@ public final class DeliveryHost: @unchecked Sendable {
     )
     guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     let replyData = try stageMetadata(metadataJSON: metaBytes, nowUnixSeconds: nowClock())
-    guard
-      let obj = try JSONSerialization.jsonObject(with: replyData) as? [String: Any],
-      let seq = (obj["sequence"] as? NSNumber)?.uint64Value,
-      let manifestSha = obj["manifest_sha256"] as? String,
-      let missing = obj["missing_blobs"] as? [[String: Any]]
-    else {
+    let (seq, manifestSha, obj) = try Self.stageIdentity(replyData)
+    guard let missing = obj["missing_blobs"] as? [[String: Any]] else {
       throw Self.err("malformed stage_metadata reply")
     }
+    verified = seq
     if !missing.isEmpty {
       let base =
         blobsBaseURL ?? metadataURL.deletingLastPathComponent().appendingPathComponent("blobs")
@@ -895,3 +1075,68 @@ public final class DeliveryHost: @unchecked Sendable {
     NSError(domain: "ExactDelivery", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
   }
 }
+
+#if os(macOS)
+  import AppKit
+  import Network
+
+  // All events enter the launch's delivery queue. A blocked schedule has no timer deadline.
+  private final class MacDeliverySchedule: @unchecked Sendable {
+    private let path = NWPathMonitor()
+    private let timer: DispatchSourceTimer
+    private let check: @Sendable () -> Void
+    private var online = false
+    private var lowPower = false
+    private var wake: NSObjectProtocol?
+    private var power: NSObjectProtocol?
+
+    init(queue: DispatchQueue, origin: URL, check: @escaping @Sendable () -> Void) {
+      self.check = check
+      timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.setEventHandler { [weak self] in self?.tick() }
+      timer.activate()
+      wake = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+      ) { [weak self] _ in
+        queue.async { [weak self] in self?.tick() }
+      }
+      power = NotificationCenter.default.addObserver(
+        forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil
+      ) { [weak self] _ in
+        queue.async { [weak self] in self?.tick(powerNotification: true) }
+      }
+      if BoundedDeliveryFetcher.isLoopback(origin) {
+        online = true
+        tick()
+        return
+      }
+      path.pathUpdateHandler = { [weak self] path in
+        guard let self else { return }
+        let available = path.status == .satisfied
+        guard self.online != available else { return }
+        self.online = available
+        self.tick()
+      }
+      path.start(queue: queue)
+    }
+
+    private func tick(powerNotification: Bool = false) {
+      let limited = ProcessInfo.processInfo.isLowPowerModeEnabled
+      if powerNotification && limited == lowPower { return }
+      lowPower = limited
+      guard online, !lowPower else {
+        timer.schedule(deadline: .distantFuture)
+        return
+      }
+      timer.schedule(deadline: .now() + .seconds(Int.random(in: 810...990)))
+      check()
+    }
+
+    deinit {
+      path.cancel()
+      timer.cancel()
+      if let wake { NSWorkspace.shared.notificationCenter.removeObserver(wake) }
+      if let power { NotificationCenter.default.removeObserver(power) }
+    }
+  }
+#endif

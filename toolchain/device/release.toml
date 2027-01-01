@@ -4,7 +4,13 @@ rustc-wrapper = "device/remap-rustc"
 # Cargo's fingerprint does not see the wrapper's arguments. The second entry is inert (the
 # wrapper's later mappings win) and names the standard library's virtual path, so a catalogue
 # built before the wrapper mapped rust-src there is rebuilt.
-rustflags = ["--remap-path-prefix=.=exact3", "--remap-path-prefix=/rustc/=/rustc/"]
+# LLVM copies a function marked `#[inline]` into its caller up to a cost of 325 by default. At 100
+# the shipped code is smaller, and the engine retires no more instructions (LLP 1277 D6).
+rustflags = [
+    "--remap-path-prefix=.=exact3",
+    "--remap-path-prefix=/rustc/=/rustc/",
+    "-Cllvm-args=-inlinehint-threshold=100",
+]
 
 # The catalogue and host link proxy use the device's size profile.
 [profile.release]
@@ -12,12 +18,16 @@ lto = "fat"
 opt-level = "z"
 strip = false
 
-# Speed up engine work, layout and UTF-8 validation in app replies.
+# Speed up engine work, layout, text and UTF-8 validation in app replies.
 [profile.release.package.exact-core]
 opt-level = 3
 [profile.release.package.exact-core-plan]
 opt-level = 3
+[profile.release.package.exact-list-index]
+opt-level = 3
 [profile.release.package.exact-core-eval]
+opt-level = 3
+[profile.release.package.exact-core-fetch]
 opt-level = 3
 [profile.release.package.exact-core-regions]
 opt-level = 3
@@ -27,9 +37,22 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.exact-layout]
 opt-level = 3
+[profile.release.package.exact-layout-block]
+opt-level = 3
 [profile.release.package.exact-layout-flex]
 opt-level = 3
-[profile.release.package.exact-layout-block]
+[profile.release.package.exact-layout-grid]
+opt-level = 3
+[profile.release.package.exact-text]
 opt-level = 3
 [profile.release.package.simdutf8]
 opt-level = 3
+
+# An iOS or Mac release and an Android release compile the standard library too. The lines name
+# the place in a crash report from inside it. The shipped file holds none of them.
+[profile.release.package.core]
+debug = "line-tables-only"
+[profile.release.package.alloc]
+debug = "line-tables-only"
+[profile.release.package.std]
+debug = "line-tables-only"

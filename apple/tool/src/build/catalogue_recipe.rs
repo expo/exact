@@ -1,5 +1,35 @@
 pub(super) const RELEASE_CONFIG: &str = "toolchain/device/release.toml";
 pub(super) const REMAP_WRAPPER: &str = "toolchain/device/remap-rustc";
+/// Cargo's options for a standard library built from source, without its default `backtrace`. Its
+/// crates keep the opt-level of the shipped library: at "s" and "z" a reply that changes one row
+/// runs 2 and 4 % more instructions (LLP 1190 C8). The last option keeps the unwind tables of all
+/// Rust code, which a crash reporter walks the stack by. Without it `panic = "abort"` drops them.
+/// They describe a function at its calls. Tables for every instruction (LLP 1190 C8) take more
+/// than the own library saves.
+pub(super) const OWN_STD: [&str; 10] = [
+    "-Zbuild-std=std,panic_abort",
+    "-Zbuild-std-features=",
+    "--config",
+    "profile.release.package.core.opt-level=3",
+    "--config",
+    "profile.release.package.alloc.opt-level=3",
+    "--config",
+    "profile.release.package.std.opt-level=3",
+    "--config",
+    "build.rustflags=['-Cforce-unwind-tables=yes','-Zuse-sync-unwind=yes']",
+];
+
+pub(super) fn builds_std(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == OWN_STD[0])
+}
+
+/// The sources of the standard library that `rustc` of this checkout belongs to.
+pub(super) fn std_sources(sysroot: &Path) -> Result<PathBuf> {
+    let library = sysroot.join("lib/rustlib/src/rust/library");
+    let toolchain = sysroot.file_name().unwrap_or_default().to_string_lossy();
+    exact_toolchain_api::rust_src::check(&library, &toolchain).map_err(Failure::environment)?;
+    Ok(library)
+}
 
 pub(super) fn names(simulator: bool) -> (&'static str, &'static str, &'static str) {
     if simulator {
@@ -17,7 +47,7 @@ pub(super) fn target(simulator: bool) -> &'static str {
     }
 }
 
-pub(super) fn declared_build_environment(name: &str) -> bool {
+fn declared_build_environment(name: &str) -> bool {
     // The build-script output records for the catalogue's Cargo units.
     matches!(
         name,
@@ -25,6 +55,7 @@ pub(super) fn declared_build_environment(name: &str) -> bool {
             | "EXACT_ORIGIN_CODE"
             | "ICU4X_DATA_DIR"
             | "LIBC_BUILD_VERBOSE"
+            | "LIBM_BUILD_VERBOSE"
             | "RUSTC_BOOTSTRAP"
             | "RUST_LIBC_UNSTABLE_FREEBSD_VERSION"
     )
@@ -68,6 +99,82 @@ pub(super) fn frame(hash: &mut sha2::Sha256, value: &[u8]) {
     hash.update(value);
 }
 
+pub(super) fn metadata_args(manifest: Option<&str>) -> Vec<String> {
+    // The workspace graph can include packages that building the CLI did not cache.
+    let mut args = strings(&["metadata", "--locked", "--format-version", "1"]);
+    if let Some(manifest) = manifest {
+        args.extend(strings(&["--manifest-path", manifest]));
+    }
+    args
+}
+
+pub(super) fn metadata_failure(error: Failure) -> Failure {
+    let_or_return!(Failure::Internal(message) = error => error);
+    // Cargo reports dependency failures on stderr, even with JSON metadata.
+    let fetch_failed = message.contains("offline mode")
+        || message.contains("failed to download")
+        || message.contains("download of ")
+        || message.contains("failed to fetch")
+        || message.contains("network failure");
+    return_if!(!fetch_failed => Failure::Internal(message));
+    Failure::environment(format!(
+        "{message}\nIf packages are missing, run `cargo fetch --locked` online from the Exact checkout."
+    ))
+}
+
+pub(super) fn source_args<'a>(
+    workspace: &Path,
+    roots: impl IntoIterator<Item = &'a Path>,
+) -> Vec<String> {
+    let mut args = strings(&[
+        "-C",
+        &workspace.to_string_lossy(),
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+    ]);
+    args.extend(roots.into_iter().map(|p| p.display().to_string()));
+    args
+}
+
+pub(super) fn hash_cargo_config(
+    hash: &mut sha2::Sha256,
+    workspace: &Path,
+    cargo_home: Option<&Path>,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+    allow_non_directory: bool,
+    mut inspect: impl FnMut(&[u8]),
+) -> Result<()> {
+    for (depth, dir) in workspace
+        .ancestors()
+        .enumerate()
+        .map(|(d, p)| (Some(d), p.join(".cargo")))
+        .filter(|(_, p)| Some(p.as_path()) != cargo_home)
+        .chain(cargo_home.map(|p| (None, p.to_path_buf())))
+    {
+        for file in ["config", "config.toml"] {
+            match read(&dir.join(file)) {
+                Ok(bytes) => {
+                    match depth {
+                        Some(d) => frame(hash, &(d as u64).to_le_bytes()),
+                        None => frame(hash, b"user"),
+                    }
+                    frame(hash, file.as_bytes());
+                    frame(hash, &bytes);
+                    inspect(&bytes);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if allow_non_directory && e.kind() == std::io::ErrorKind::NotADirectory => {}
+                Err(e) => return Err(format!("read Cargo configuration: {e}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What `input-check` reads, where Cargo's records of the host recipes put it.
 #[derive(Debug, PartialEq)]
 pub struct HostInputs {
@@ -92,20 +199,12 @@ fn run_recipe_output(
     program: &str,
     args: &[String],
 ) -> Result<std::process::Output> {
-    let output = command
-        .current_dir(workspace)
-        .args(args)
-        .output()
-        .map_err(|error| {
-            Failure::environment(format!(
-                "cannot start {program}: {error}; check the pinned toolchain"
-            ))
-        })?;
-    reject_if!(!output.status.success() =>
-        "{program} {} refused ({}):\n{}\n{}",
-        args.join(" "),
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr));
+    command.current_dir(workspace).args(args);
+    let output = crate::stage("compiling the engine", || command.output()).map_err(|error| {
+        Failure::environment(format!(
+            "cannot start {program}: {error}; check the pinned toolchain"
+        ))
+    })?;
+    reject_if!(!output.status.success() => crate::refused_step(program, args, &output));
     Ok(output)
 }

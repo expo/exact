@@ -15,10 +15,8 @@ pub(super) fn installed(id: &str) -> PathBuf {
     Path::new("/usr/lib").join(id).join("app")
 }
 
-fn package(path: &Path) -> Result<(api::App, exact_plan::Plan), String> {
-    let bytes =
-        fs::read(path.with_file_name("app.exact")).map_err(|_| "Missing Linux account package")?;
-    package_api::decode_with_plan(&bytes)
+fn bytes(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path.with_file_name("app.exact")).map_err(|_| "Missing Linux account package".into())
 }
 
 fn owned(path: &Path) -> bool {
@@ -28,7 +26,14 @@ fn owned(path: &Path) -> bool {
             .is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0)
 }
 
-pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Result<(), String> {
+/// Reads a package as this presenter does.
+pub(super) type Read = fn(&[u8]) -> Result<api::App, String>;
+
+pub(super) fn verify_install(
+    id: &str,
+    login: &package_api::AuthConfig,
+    read: Read,
+) -> Result<(), String> {
     let path = installed(id);
     if !owned(path.parent().unwrap()) || !owned(&path) || !owned(&path.with_file_name("app.exact"))
     {
@@ -36,69 +41,200 @@ pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Resul
             "Install the {id} Debian package to enable browser sign-in."
         ));
     }
-    let (app, _) = package(&path)?;
-    if app.id != id || app.dev || &package_api::get(&app)?.auth != login {
-        return Err(format!(
-            "Rebuild and reinstall {id} with the matching sign-in settings."
-        ));
-    }
-    Ok(())
+    signs_in_alike(&bytes(&path)?, id, login, read)
 }
 
-pub fn run(commands: bool) -> Result<(), String> {
-    let provider = api::Provider::account(commands && cfg!(feature = "commands"));
-    run_with(provider, commands)
+pub(super) fn signs_in_alike(
+    installed: &[u8],
+    id: &str,
+    login: &package_api::AuthConfig,
+    read: Read,
+) -> Result<(), String> {
+    // This build cannot read the record of one that links other features.
+    let app = read(installed).ok();
+    let alike = app.is_some_and(|app| {
+        let account = package_api::get(&app);
+        app.id == id && !app.dev && account.is_ok_and(|account| &account.auth == login)
+    });
+    alike.then_some(()).ok_or_else(|| {
+        format!("Rebuild and reinstall {id} with the features and sign-in settings of this build.")
+    })
+}
+
+/// `MOTION` is for an app whose boxes move.
+pub fn run<const MOTION: bool>(commands: bool) -> Result<(), String> {
+    let provider = match MOTION {
+        true => api::MotionWindow::Account.presenter(true),
+        false => api::Provider::account(commands && cfg!(feature = "commands")),
+    };
+    run_with::<MOTION>(
+        provider,
+        commands,
+        #[cfg(feature = "providers")]
+        None,
+    )
 }
 
 #[cfg(feature = "script")]
-pub fn run_script() -> Result<(), String> {
-    run_with(api::Provider::AccountScript, true)
+pub fn run_script<const MOTION: bool>() -> Result<(), String> {
+    run_with::<MOTION>(
+        api::MotionWindow::AccountScript.presenter(MOTION),
+        true,
+        #[cfg(feature = "providers")]
+        None,
+    )
 }
 
-fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+#[cfg(feature = "app-code")]
+pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
+    let provider = if cfg!(feature = "script") {
+        #[cfg(feature = "script")]
+        {
+            api::Provider::AccountScript
+        }
+        #[cfg(not(feature = "script"))]
+        unreachable!()
+    } else {
+        api::Provider::account(commands && cfg!(feature = "commands"))
+    };
+    let _ = HTTP;
+    run_with::<false>(
+        provider,
+        commands,
+        #[cfg(feature = "providers")]
+        None,
+    )
+}
+
+/// The program that an app with the clipboard or the login item builds for itself. `identity` is
+/// the digest of its package.
+#[cfg(feature = "providers")]
+pub(in crate::desktop) fn run_linked(
+    identity: [u8; 32],
+    linked: start::Linked,
+) -> Result<(), String> {
+    run_with::<false>(api::Provider::Providers, true, Some((identity, linked)))
+}
+
+/// Where the app opens, and a flag or the answer of the browser.
+pub(super) fn arguments(
+    args: Vec<std::ffi::OsString>,
+) -> Result<(super::LaunchUrl, Option<String>), String> {
     let (entry, args) = super::LaunchUrl::split(&args)?;
     let arg = match args {
         [] => None,
         [one] => Some(one.to_str().ok_or("Invalid Linux account argument")?),
         _ => return Err("Unexpected Linux account arguments".into()),
     };
+    Ok((entry, arg.map(str::to_owned)))
+}
+
+fn run_with<const MOTION: bool>(
+    provider: api::Provider,
+    commands: bool,
+    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
+) -> Result<(), String> {
+    let (entry, arg) = arguments(std::env::args_os().skip(1).collect())?;
+    let arg = arg.as_deref();
     if arg == Some("--protocol") {
-        println!("{}", provider.protocol());
+        entry::print_protocol(provider);
         return Ok(());
     }
     let path = std::env::current_exe().map_err(|e| e.to_string())?;
-    let (app, plan) = package(&path)?;
+    let bytes = bytes(&path)?;
+    #[cfg(feature = "providers")]
+    if let Some((identity, _)) = &linked {
+        api::providers::check_identity(&bytes, *identity)?;
+    }
+    let read: Read = |bytes| package_api::decode_with_plan::<MOTION>(bytes).map(|(app, _)| app);
+    let (mut app, plan) = package_api::decode_with_plan::<MOTION>(&bytes)?;
     if app.provider(&plan) != provider {
         return Err("wrong Linux account presenter".into());
     }
     entry.check(&plan)?;
+    #[cfg(feature = "providers")]
+    let connected = linked
+        .map(|(_, linked)| start::connect(&app, &plan, linked))
+        .transpose()?;
+    #[cfg(feature = "app-code")]
+    let app_code = if let Some(code) = &app.app_code {
+        let lib = path.with_file_name(api::app_code::FILE);
+        code.check(&lib)?;
+        Some((
+            plan.clone(),
+            lib,
+            code.digest_bytes()?,
+            cfg!(feature = "app-code-http") && code.http,
+            crate::app_code::AppIdentity::new(&app.id, app.dev),
+        ))
+    } else {
+        None
+    };
     if arg == Some("--verify") {
         return Ok(());
     }
+    super::fonts::load(&plan)?;
     let dev = arg == Some("--dev");
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
-    let options = Options::collection(commands, &plan, dev);
     let callback = arg.filter(|_| !dev);
+    // The browser starts a process with its answer, which goes to the copy that asked.
+    let entry = match callback {
+        Some(_) => entry,
+        None => match entry.first(&plan, dev)? {
+            Some(entry) => entry,
+            None => return Ok(()),
+        },
+    };
+    let turns = exact_core_plan::plan_reads_orientation(&plan);
+    let mut options = Options::collection(&app.id, commands, &plan, dev);
+    options.entry = entry.clone();
+    options.hint_delays = app.hint_delays;
+    if MOTION {
+        options.play(&plan);
+    }
+    #[cfg(feature = "event-streams")]
+    options.streams.clone_from(&app.streams);
     let system = installed(&app.id) == path;
     if !system && callback.is_some() {
         return Err("Only the installed app receives browser links".into());
     }
     let record = package_api::get(&app)?;
     if system {
-        verify_install(&app.id, &record.auth)?;
+        verify_install(&app.id, &record.auth, read)?;
     }
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
+    let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
-    let Some(api::Payload::Account(record)) = app.payload else {
+    let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };
     #[cfg(feature = "script")]
     let script = record.module.map(|module| (plan, module));
+    #[cfg(feature = "providers")]
+    let services = connected.map(|connected| {
+        options.editors = connected.editors;
+        connected.calls
+    });
+    let (id, name) = (app.id.clone(), app.name.clone());
+    let folder = namespace.clone();
+    let answers = Answers {
+        images: app.images.clone(),
+        catalogue: vector::decode(&app)?,
+        shows: false,
+        pictures: pictures.then(|| -> super::pictures::Open {
+            Box::new(move || super::account_reads(&app, &folder, super::cache_root))
+        }),
+        #[cfg(feature = "script")]
+        script,
+        #[cfg(feature = "app-code")]
+        app_code,
+        #[cfg(feature = "providers")]
+        services,
+    };
     let package_api::Account { auth, envelope, .. } = *record;
-    browser::launch(&app.id, auth.clone(), callback, move |browser| {
+    browser::launch(&id, auth.clone(), callback, read, move |browser| {
         let root = data_root()?.join("accounts");
         let config = DoorConfig {
             second_client: None,
@@ -131,14 +267,6 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
                 other => other.to_string(),
             })
         };
-        present(
-            config,
-            open,
-            browser,
-            app.name,
-            options,
-            #[cfg(feature = "script")]
-            script,
-        )
+        present::<MOTION>(config, open, browser, name, options, answers, turns)
     })
 }

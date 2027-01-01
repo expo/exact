@@ -1,0 +1,29 @@
+[package]
+name = "exact-apple-keychain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The Apple Keychain layer: the Security calls behind one generic-password item, the owner-only lease files kept beside them, and the store of the secrets an app.ts keeps (LLP 1172.009.000 D3 to D5). It names no sign-in code, so an app that keeps a secret links it without the sign-in unit (LLP 1172.009 P9)"
+
+[lib]
+# The crate has no doc tests; its checks are its unit and integration tests.
+doctest = false
+
+[features]
+# The kept secrets of a Rust data source (LLP 1172.005 E20).
+live-queries = ["dep:exact-engine-carrier"]
+# Full Keychain options and Secure Enclave hardware keys for compiled app code (LLP 1279 step 5).
+native-services = ["dep:exact-service-secrets"]
+
+[dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", optional = true }
+exact-grants = { path = "../../grants" }
+exact-service-secrets = { path = "../../services/secrets", optional = true }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+# The tests also cover the secrets of a Rust data source.
+exact-apple-keychain = { path = ".", features = ["live-queries"] }
+exact-engine-carrier = { path = "../../engine/carrier" }

@@ -1,11 +1,17 @@
 //! The seam's own tests, and the driver double other modules' tests mount.
 use super::*;
 use crate::{CoreFault, CoreSession, CoreVerdict, RefusalCause};
+use core::ops::Range;
+
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
+mod markdown_fragments;
+mod moves;
 
 /// Every box is 100 points wide at its declared height; a scroll box's port is inset
 /// by its layout border.
 #[derive(Default)]
 pub(crate) struct MockDriver {
+    paragraphs: Vec<alloc::string::String>,
     staged: Vec<(SlotId, i32, Option<i32>)>,
     committed: Vec<(SlotId, i32, Option<i32>)>,
 }
@@ -63,6 +69,34 @@ impl LayoutDriver for MockDriver {
     fn set_text(&mut self, _: SlotId, _: &str) -> Result<bool, CoreFault> {
         Ok(true)
     }
+    fn set_text_runs(
+        &mut self,
+        _: SlotId,
+        runs: Option<Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        self.paragraphs.push(
+            runs.as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect(),
+        );
+        Ok(())
+    }
+    fn run_fragments(
+        &self,
+        _: SlotId,
+        runs: &[(SlotId, Range<usize>)],
+    ) -> Result<driver::PlacedRuns, CoreFault> {
+        let part = |texts: &Range<usize>| driver::RunFragment {
+            x: texts.start as f32,
+            width: texts.len() as f32,
+            ..Default::default()
+        };
+        Ok((runs.iter())
+            .map(|(id, texts)| (*id, alloc::vec![part(texts)]))
+            .collect())
+    }
     fn set_kind(&mut self, _: SlotId, _: LayoutKind) -> Result<(), CoreFault> {
         Ok(())
     }
@@ -86,6 +120,8 @@ impl LayoutDriver for MockDriver {
                     },
                     baseline: h,
                     first_line: 0,
+                    #[cfg(exact_text_fit)]
+                    shrunk: 0,
                     participates: true,
                     interior: border.map(|b| {
                         LayoutInterior::Scroll(ScrollBounds {
@@ -104,6 +140,27 @@ impl LayoutDriver for MockDriver {
             Ok(DriverStats::default())
         })
     }
+}
+
+#[test]
+fn a_paragraph_reaches_the_driver_once_per_layout_read() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(Box::<MockDriver>::default()));
+    s.turn(|t| {
+        let kind = LayoutKind::Text;
+        let space = Constraints::default();
+        let root = t.layout_node("", None, kind, space, StyleSite::default())?;
+        let a = t.layout_node("a", Some(root), kind, space, StyleSite::default())?;
+        let b = t.layout_node("b", Some(root), kind, space, StyleSite::default())?;
+        t.layout_rect(root)?;
+        t.set_text(a, "c")?;
+        t.set_text(b, "d")?;
+        t.set_text_runs(root, None)
+    })
+    .unwrap();
+    let driver: &dyn core::any::Any = s.layout_driver().unwrap();
+    let sent = &driver.downcast_ref::<MockDriver>().unwrap().paragraphs;
+    assert_eq!(sent, &["ab", "cd", ""]);
 }
 
 #[test]
@@ -177,6 +234,12 @@ fn refusal_observer_rejects_skipped_layout_replay() {
     }
 }
 
+impl LayoutSeam {
+    fn kept_styles(&self) -> impl Iterator<Item = &KeptStyle> {
+        self.styles.iter().flat_map(|s| s.iter().flatten())
+    }
+}
+
 /// A refused turn leaves the styles last shared as the turn before left them: its own
 /// are gone and none it replaced is lost, so the next box styled like a kept one holds
 /// that one's allocation. Seed: a rollback that skips the kept styles' records keeps the
@@ -206,7 +269,10 @@ fn a_refused_turn_restores_the_kept_styles() {
                 (1024..).take(KEPT).map(mount).collect()
             })
             .unwrap();
-        let (kept, oldest) = (s.layout.styles.clone(), s.layout.oldest);
+        let (kept, oldest) = (
+            s.layout.kept_styles().cloned().collect::<Vec<_>>(),
+            s.layout.oldest,
+        );
         assert_eq!(kept.len(), KEPT);
         s.limits().committed_effects = 0;
         let verdict = s.turn(|t| {
@@ -219,8 +285,7 @@ fn a_refused_turn_restores_the_kept_styles() {
             t.into_view(|q| {
                 let seam = &mut q.turn.session.layout;
                 assert!(seam
-                    .styles
-                    .iter()
+                    .kept_styles()
                     .zip(&kept)
                     .all(|(a, b)| !a.style.0.identical(&b.style.0)));
                 if skip {
@@ -236,8 +301,8 @@ fn a_refused_turn_restores_the_kept_styles() {
             )))
         );
         let restored = s.layout.oldest == oldest
-            && s.layout.styles.len() == kept.len()
-            && (s.layout.styles.iter().zip(&kept)).all(|(a, b)| a.style.0.identical(&b.style.0));
+            && s.layout.kept_styles().count() == kept.len()
+            && (s.layout.kept_styles().zip(&kept)).all(|(a, b)| a.style.0.identical(&b.style.0));
         assert_eq!(restored, !skip);
         let like_first = s
             .turn(|t| t.layout_node("b", None, LayoutKind::Text, space, site(1024)))
@@ -355,6 +420,7 @@ fn a_named_style_in_the_last_slot_is_marked() {
 fn select_control_accepts_option_children_while_other_form_controls_stay_leaves() {
     assert!(LayoutKind::Select.accepts_child(LayoutKind::Container));
     assert!(LayoutKind::Select.accepts_child(LayoutKind::Text));
+    assert!(LayoutKind::Video.accepts_child(LayoutKind::Container));
     assert!(!LayoutKind::Checkbox.accepts_child(LayoutKind::Text));
     assert!(!LayoutKind::Range.accepts_child(LayoutKind::Container));
 }
@@ -646,171 +712,9 @@ fn rendered(s: &CoreSession, p: SlotId) -> Vec<SlotId> {
     (0..order.len()).map(|i| order.get(i).unwrap()).collect()
 }
 
-fn declared_branches() -> (CoreSession, SlotId, SlotId, SlotId) {
-    use crate::keyed::{instances::Instances, text::Row, tree, KeyedEdit, KeyedReceipt};
-    use alloc::{string::String, vec};
-
-    let node = |children: Vec<tree::Node<String>>| tree::Node {
-        row: Row {
-            key: "same".into(),
-            text: None,
-            test_id: None,
-        },
-        declaration: 0,
-        kind: LayoutKind::Container,
-        fields: vec![],
-        children,
-    };
-    let mut s = CoreSession::new(31);
-    s.set_layout_driver(Some(Box::new(MockDriver::default())));
-    let parent = s
-        .turn(|t| {
-            let p = t.layout_node(
-                "",
-                None,
-                LayoutKind::Container,
-                Constraints::new(64000, 64000),
-                StyleSite::default(),
-            )?;
-            tree::attach(t, p)?;
-            let branch = node((0..40).map(|_| node(vec![node(vec![])])).collect());
-            tree::reconcile(
-                t,
-                p,
-                vec![branch, node(vec![])],
-                &Instances::default(),
-                &mut Instances::default(),
-                String::as_str,
-                String::eq,
-                |_, _, _, _| unreachable!(),
-            )?;
-            Ok(p)
-        })
-        .unwrap();
-    let revision = s.take_revision().unwrap();
-    s.acknowledge(revision.epoch).unwrap();
-    let roots = rows(&s, parent);
-    // A pending move and a static sibling change the order to clear before the next take.
-    let first = rows(&s, roots[0])[0];
-    let sibling = s
-        .turn(|t| {
-            let layout = &t.session.layout;
-            let before = layout.output_reads.get();
-            assert_eq!(t.declaration(first), Some(0));
-            assert_eq!(t.document_order(first)?, [0, 0]);
-            assert_eq!(
-                layout.output_reads.get(),
-                before,
-                "read style for row identity"
-            );
-            assert_eq!(layout.output(first).unwrap().parent, Some(roots[0]));
-            assert_eq!(layout.output_reads.get(), before + 1);
-            t.apply_keyed(KeyedReceipt {
-                base: t.collection(roots[0]).unwrap().base(),
-                edits: vec![KeyedEdit::Move {
-                    id: first,
-                    dest_after_removal: 39,
-                }],
-            })?;
-            t.layout_node(
-                "kept",
-                Some(roots[0]),
-                LayoutKind::Text,
-                Constraints::default(),
-                StyleSite::default(),
-            )
-        })
-        .unwrap();
-    (s, parent, first, sibling)
-}
-
-#[test]
-fn retiring_a_declared_branch_visits_its_children_without_matching_their_keys() {
-    use crate::keyed::{KeyedEdit, KeyedReceipt};
-    use alloc::vec;
-    let (mut s, parent, first, sibling) = declared_branches();
-    let roots = rows(&s, parent);
-    let children = rows(&s, roots[0]);
-    assert_eq!(children.last(), Some(&first));
-    let leaves: Vec<_> = children.iter().map(|&id| rows(&s, id)[0]).collect();
-    s.turn(|t| t.set_local_count(parent, roots[1], 23)).unwrap();
-    let delete = KeyedReceipt {
-        base: s.collection(parent).unwrap().base(),
-        edits: vec![KeyedEdit::Delete(roots[0])],
-    };
-    let refused = s.turn(|t| {
-        t.apply_keyed(delete.clone())?;
-        t.apply_keyed(delete.clone())
-    });
-    assert_eq!(
-        refused,
-        Err(CoreVerdict::Refused(RefusalCause::Fault(
-            CoreFault::StaleBase
-        )))
-    );
-    assert_eq!(rendered(&s, parent), roots);
-    let mut mixed = children.clone();
-    mixed.push(sibling);
-    assert_eq!(rendered(&s, roots[0]), mixed);
-    assert_eq!(rows(&s, parent), roots);
-    assert_eq!(rows(&s, roots[0]), children);
-    for (&child, &leaf) in children.iter().zip(&leaves) {
-        assert_eq!(rows(&s, child), [leaf]);
-        assert!(s.reader().get(leaf).is_some());
-    }
-    let before = s.table_work().read().keys_compared;
-    s.turn(|t| {
-        let before = t.session.layout.output_reads.get();
-        t.apply_keyed(delete)?;
-        assert_eq!(t.declaration(first), None);
-        assert_eq!(t.document_order(first), Err(CoreFault::StaleSlot));
-        assert_eq!(
-            t.session.layout.output_reads.get(),
-            before,
-            "read style for row retirement"
-        );
-        let scratch = &t.session.scratch;
-        let retired = scratch.writes.iter().filter_map(|w| match w {
-            crate::journal::Write::Remove(id) => Some(*id),
-            _ => None,
-        });
-        let branch = children
-            .iter()
-            .zip(&leaves)
-            .flat_map(|(&child, &leaf)| [child, leaf]);
-        assert!(retired.eq([roots[0]].into_iter().chain(branch)));
-        let edits: Vec<_> = scratch
-            .splices
-            .iter()
-            .filter(|b| b.parent == roots[0])
-            .flat_map(|b| &b.edits)
-            .collect();
-        assert_eq!(edits.len(), 1, "the retiring parent needs one child splice");
-        assert!(matches!(edits[0], crate::splices::SpliceEdit::Replace {
-            index: 0, remove: 41, insert
-        } if insert.is_empty()));
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(s.reader().get(sibling).unwrap().text, "kept");
-    assert!(rendered(&s, roots[0]).is_empty());
-    assert_eq!(rendered(&s, parent), [roots[1]]);
-    assert_eq!(rows(&s, parent), [roots[1]]);
-    assert_eq!(
-        s.collection(parent)
-            .unwrap()
-            .row(roots[1])
-            .unwrap()
-            .local_count,
-        23
-    );
-    assert!(s.reader().get(roots[1]).is_some());
-    for id in [roots[0]].into_iter().chain(children).chain(leaves) {
-        assert!(s.reader().get(id).is_none());
-        assert!(s.collection(id).is_none());
-    }
-    assert_eq!(s.table_work().read().keys_compared - before, 0);
-}
+#[path = "branches_tests.rs"]
+mod branches;
+use branches::declared_branches;
 
 #[test]
 fn nested_row_deletions_check_each_slot_and_cut_only_contiguous_runs() {
@@ -876,72 +780,6 @@ fn nested_row_deletions_check_each_slot_and_cut_only_contiguous_runs() {
 }
 
 #[test]
-fn retained_offsets_match_full_cascades_and_restore_on_refusal() {
-    let mut s = CoreSession::new(17);
-    s.set_layout_driver(Some(Box::new(MockDriver::default())));
-    let id = s
-        .turn(|t| {
-            t.layout_node(
-                "",
-                None,
-                LayoutKind::Container,
-                Constraints::new(6400, 6400),
-                StyleSite::default(),
-            )
-        })
-        .unwrap();
-    let px = |v| Some(StyleOperand::Value(StyleValue::Length(v)));
-    let move_to = |t: &mut crate::Turn<'_>, x, y| {
-        t.with_style_run(id, None, 2, |t| {
-            t.set_style_value(id, StylePropId::LEFT, px(x))?;
-            t.set_style_value(id, StylePropId::TOP, px(y))
-        })
-    };
-    s.turn(|t| move_to(t, 90, 25)).unwrap();
-    let initial = s.layout.style(id).unwrap().clone();
-    let before = s.layout.recomputed;
-    s.turn(|t| move_to(t, -31, 17)).unwrap();
-    let retained = s.layout.style(id).unwrap().clone();
-    assert_ne!(initial, retained);
-    assert_eq!(s.layout.recomputed, before);
-    // Seed the same edit outside the block. Each setter runs the full cascade.
-    s.turn(|t| {
-        t.set_style_value(id, StylePropId::LEFT, px(90))?;
-        t.set_style_value(id, StylePropId::TOP, px(25))
-    })
-    .unwrap();
-    assert_eq!(*s.layout.style(id).unwrap(), initial);
-    assert_eq!(s.layout.recomputed, before + 2);
-    s.turn(|t| {
-        t.set_style_value(id, StylePropId::LEFT, px(-31))?;
-        t.set_style_value(id, StylePropId::TOP, px(17))
-    })
-    .unwrap();
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    assert!(s.turn(|t| move_to(t, 32, i32::MIN)).is_err());
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    let refused = s.turn(|t| {
-        move_to(t, 7, 22)?;
-        Err::<(), _>(CoreFault::BudgetExceeded)
-    });
-    assert!(refused.is_err());
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    let before = s.layout.recomputed;
-    s.turn(|t| {
-        t.with_style_run(id, None, 3, |t| {
-            t.set_style_value(id, StylePropId::LEFT, None)?;
-            t.set_style_value(id, StylePropId::TOP, px(50))?;
-            t.set_style_value(id, StylePropId::WIDTH, px(37))
-        })
-    })
-    .unwrap();
-    assert_eq!(s.layout.recomputed, before + 1);
-    let final_style = s.layout.style(id).unwrap();
-    assert_eq!(final_style.insets[3], StyleValue::Auto);
-    assert_eq!(final_style.width, StyleValue::Length(37));
-}
-
-#[test]
 fn retaining_a_driver_copy_requires_the_complete_style() {
     use alloc::rc::Rc;
 
@@ -981,6 +819,34 @@ fn platform_text_preserves_run_order_across_the_inline_limit() {
         };
         let (answer, _) = platform.unwrapped("", font, i32::MAX).unwrap();
         assert_eq!(answer.width, n as i32 * 64);
+    }
+}
+
+/// A host can report less than no width for a letter with a large negative letter spacing.
+#[test]
+fn a_host_width_below_zero_is_zero_and_one_that_is_no_number_is_refused() {
+    let refused = Err(CoreFault::OutOfBounds);
+    for (width, expected) in [
+        (-5., Ok((0, 0.))),
+        (5., Ok((5 * 64, 5.))),
+        (f32::NAN, refused),
+        (f32::INFINITY, refused),
+        (f32::NEG_INFINITY, refused),
+    ] {
+        let platform = points::PlatformText(alloc::rc::Rc::new(move |_| [width, 20., 15.]));
+        let font = MeasureFont {
+            size: font_size(LayoutKind::Text, &ComputedStyle::default()),
+            typography: None,
+            runs: None,
+        };
+        let reply = platform.unwrapped("a", font, i32::MAX);
+        assert_eq!(
+            reply.map(|(m, p)| (m.width, p.unwrap()[0])),
+            expected,
+            "{width}"
+        );
+        let least = platform.min_content("a", font);
+        assert_eq!(least.map(|m| m.width), expected.map(|e| e.0), "{width}");
     }
 }
 
@@ -1059,6 +925,37 @@ fn compact_inline_sharing_and_compact_slot_preserve_semantics() {
 }
 
 #[test]
+fn a_resize_keeps_the_mount_memo_where_no_style_reads_the_viewport() {
+    let mut session = crate::CoreSession::new(72);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    enable_insets(&mut session, [0; 4]);
+    session
+        .turn(|t| {
+            t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::new(400 * 64, 800 * 64),
+                Default::default(),
+            )?;
+            let kept = |t: &crate::Turn<'_>| {
+                let styles = t.session.layout.kept_styles();
+                styles.filter(|entry| entry.memo.is_some()).count()
+            };
+            assert_eq!(kept(t), 1);
+            t.set_font_viewport([400., 500.])?;
+            assert_eq!(kept(t), 1);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(session.viewport(), None);
+
+    session.link_viewport(None, [400., 500.]);
+    session.turn(|t| t.set_font_viewport([400., 900.])).unwrap();
+    assert_eq!(session.viewport(), Some([400., 900.]));
+}
+
+#[test]
 fn mount_memo_tracks_insets_and_invalidates_on_env_change_and_rollback() {
     let mut session = crate::CoreSession::new(72);
     session.set_layout_driver(Some(Box::new(MockDriver::default())));
@@ -1100,7 +997,7 @@ fn mount_memo_tracks_insets_and_invalidates_on_env_change_and_rollback() {
                 Constraints::default(),
                 inset_site.clone(),
             )?;
-            assert!(t.session.layout.styles.iter().any(|entry| {
+            assert!(t.session.layout.kept_styles().any(|entry| {
                 entry
                     .memo
                     .is_some_and(|key| key.site == inset_site.ptr_key())
@@ -1201,7 +1098,11 @@ fn check_prepared_mounts(prepend: bool) {
                 format!("row{at}"),
                 1,
                 40,
-                vec![node("inner".into(), 2, height(at), vec![])],
+                vec![
+                    node("inner".into(), 2, height(at), vec![]),
+                    node("tail".into(), 3, 9, vec![]),
+                    node("copy".into(), 2, height(at), vec![]),
+                ],
             ),
         })
         .collect();
@@ -1227,16 +1128,24 @@ fn check_prepared_mounts(prepend: bool) {
         .unwrap();
     assert_eq!(ids.len(), 24);
     for (i, &id) in ids.iter().enumerate() {
-        let child = s.collection(id).unwrap().iter().next().unwrap();
+        let mut children = s.collection(id).unwrap().iter();
+        let child = children.next().unwrap();
+        let tail = children.next().unwrap();
+        let copy = children.next().unwrap();
+        assert_eq!(
+            s.layout.row(copy).unwrap().rect.height,
+            height(i as u32) * 64
+        );
+        assert_eq!(s.layout.row(tail).unwrap().rect.height, 9 * 64);
         assert_eq!(s.layout.row(id).unwrap().rect.height, 40 * 64);
         assert_eq!(
             s.layout.row(child).unwrap().rect.height,
             height(i as u32) * 64
         );
     }
-    // One wrapper, the first child, the different height and its reversal.
-    assert_eq!(s.layout.mount_cascades - before, 4);
-    assert_eq!(reads.get(), 4);
+    // One wrapper, two child styles, the different height and its reversal.
+    assert_eq!(s.layout.mount_cascades - before, 5);
+    assert_eq!(reads.get(), 5);
 
     let first = rows(&s, ids[0])[0];
     let second = rows(&s, ids[1])[0];
@@ -1260,4 +1169,330 @@ fn check_prepared_mounts(prepend: bool) {
         .unwrap();
     assert_eq!(s.layout.row(first).unwrap().rect.height, 31 * 64);
     assert_eq!(s.layout.row(second).unwrap().rect.height, 18 * 64);
+}
+
+#[test]
+fn a_text_only_undo_survives_promotion_and_refusal() {
+    for style_first in [false, true] {
+        let mut session = CoreSession::new(1);
+        session.set_layout_driver(Some(Box::new(MockDriver::default())));
+        let id = session
+            .turn(|t| {
+                t.layout_node(
+                    "old",
+                    None,
+                    LayoutKind::Text,
+                    Constraints::new(6400, 6400),
+                    StyleSite::default(),
+                )
+            })
+            .unwrap();
+        let before = session.layout.row(id).unwrap().clone();
+        let old = session.reader().get(id).unwrap();
+        let site = StyleSite::new(
+            StyleIr::compile(&[StyleRule {
+                selector: Selector::default(),
+                specificity: 1,
+                order: 0,
+                property: StylePropId::HEIGHT,
+                operand: StyleOperand::Value(StyleValue::Length(4096)),
+            }])
+            .unwrap(),
+        );
+        session.limits().committed_effects = 0;
+        let verdict = session.turn(|t| {
+            t.propose_effect(1)?;
+            if style_first {
+                t.set_layout_style(id, site.clone())?;
+            }
+            t.set_text(id, "changed")?;
+            if !style_first {
+                assert_eq!(
+                    t.session.scratch.journal.layout_rows_len(),
+                    0,
+                    "text copied the whole box"
+                );
+            }
+            let records = t.session.scratch.journal.records_len();
+            t.set_text(id, "second")?;
+            assert_eq!(t.session.scratch.journal.records_len(), records);
+            if !style_first {
+                t.set_layout_style(id, site)?;
+            }
+            t.set_text(id, "third")?;
+            t.into_view(|q| {
+                assert_eq!(q.layout(id)?.rect.height, 4096);
+                Ok(())
+            })
+        });
+        assert_eq!(
+            verdict,
+            Err(CoreVerdict::Refused(RefusalCause::Fault(
+                CoreFault::AllocationRefused
+            )))
+        );
+        assert_eq!(session.layout.row(id).unwrap(), &before);
+        assert_eq!(session.reader().get(id).unwrap(), old);
+        session.turn(|t| t.set_text(id, "next")).unwrap();
+        assert_eq!(session.layout.row(id).unwrap().text, "next");
+        assert_eq!(session.reader().get(id).unwrap().text, "next");
+    }
+}
+
+#[test]
+fn text_and_box_undo_rearm_at_nested_savepoints() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = s
+        .turn(|t| {
+            t.layout_node(
+                "start",
+                None,
+                LayoutKind::Text,
+                Constraints::new(6400, 6400),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let before = s.layout.row(id).unwrap().clone();
+    let outer = s.text("outer").unwrap();
+    let inner = s.text("inner").unwrap();
+    let mut journal = core::mem::take(&mut s.scratch.journal);
+    journal.begin(crate::journal::DedupStamp(99));
+    s.layout
+        .set_text(id, &outer, &mut journal, &mut None)
+        .unwrap();
+    let saved = s.layout.row(id).unwrap().clone();
+    s.scratch.journal = journal;
+    let checkpoint = s.scratch.mark();
+    let mut journal = core::mem::take(&mut s.scratch.journal);
+    for _ in 0..2 {
+        s.layout
+            .set_text(id, &inner, &mut journal, &mut None)
+            .unwrap();
+        s.layout.edit(id, &mut journal).unwrap().rect.height = 8192;
+        journal.replay(checkpoint.records, &mut s).unwrap();
+        assert_eq!(s.layout.row(id).unwrap(), &saved);
+        assert_eq!(journal.layout_rows_len(), 0);
+    }
+    s.scratch.journal = journal;
+    s.scratch.reset(checkpoint);
+    let mut journal = core::mem::take(&mut s.scratch.journal);
+    journal.replay(0, &mut s).unwrap();
+    assert_eq!(s.layout.row(id).unwrap(), &before);
+}
+
+#[test]
+fn text_settlement_keeps_the_accepted_box_until_a_layout_write() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            t.layout_node(
+                "start",
+                None,
+                LayoutKind::Text,
+                Constraints::new(6400, 6400),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let held = session.reader();
+    let flight = session.take_revision().unwrap();
+    let reads = session.layout.output_reads.get();
+    session.turn(|t| t.set_text(id, "later")).unwrap();
+    let other = session.reader().get(id).unwrap();
+    assert_eq!(other.text, "later");
+    assert_eq!(other.layout, held.get(id).unwrap().layout);
+    assert_eq!(
+        session.layout.output_reads.get(),
+        reads,
+        "projected an unchanged box"
+    );
+
+    let site = StyleSite::new(
+        StyleIr::compile(&[StyleRule {
+            selector: Selector::default(),
+            specificity: 1,
+            order: 0,
+            property: StylePropId::HEIGHT,
+            operand: StyleOperand::Value(StyleValue::Length(4096)),
+        }])
+        .unwrap(),
+    );
+    let change = |t: &mut crate::Turn<'_>| {
+        t.set_text(id, "last")?;
+        t.set_layout_style(id, site.clone())
+    };
+    session.limits().committed_effects = 0;
+    let rejected = session.turn(|t| {
+        t.propose_effect(1)?;
+        change(t)
+    });
+    assert_eq!(
+        rejected,
+        Err(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::AllocationRefused
+        )))
+    );
+    assert_eq!(session.reader().get(id).unwrap(), other);
+    session.turn(change).unwrap();
+    let last = session.reader().get(id).unwrap();
+    assert_eq!(last.text, "last");
+    assert_eq!(last.layout.unwrap().rect.height, 4096);
+    assert_eq!(held.get(id).unwrap().text, "start");
+    assert_ne!(held.get(id).unwrap().layout, last.layout);
+    session.acknowledge(flight.epoch).unwrap();
+    assert!(session.take_revision().is_some());
+}
+
+/// A refused turn is undone in parts, and can be dropped between any two of them.
+#[test]
+fn a_refused_turn_dropped_at_any_poll_is_undone() {
+    use core::{future::Future, task};
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let [one, two] = [1, 2].map(|px: i32| {
+        let rule = StyleRule {
+            selector: Default::default(),
+            specificity: 1,
+            order: 0,
+            property: StylePropId::PAD_TOP,
+            operand: StyleOperand::Value(StyleValue::Length(px * 64)),
+        };
+        StyleSite::new(StyleIr::compile(&[rule]).unwrap())
+    });
+    let nodes = session.turn(|t| {
+        let (kind, space) = (LayoutKind::Container, Constraints::new(64, 64));
+        let node = |_| t.layout_node("", None, kind, space, one.clone());
+        (0..100).map(node).collect::<Result<Vec<_>, _>>()
+    });
+    let nodes = nodes.unwrap();
+    for polls in 1.. {
+        let ended = {
+            let mut turn = core::pin::pin!(session.turn_async::<(), _>(async |t| {
+                for &node in &nodes {
+                    t.set_layout_style(node, two.clone())?;
+                }
+                Err(CoreFault::InvalidPlan)
+            }));
+            let mut cx = task::Context::from_waker(task::Waker::noop());
+            (0..polls).any(|_| turn.as_mut().poll(&mut cx).is_ready())
+        };
+        for &node in &nodes {
+            let padding = session.computed_style(node).unwrap().padding[0];
+            assert_eq!(padding, StyleValue::Length(64), "after {polls} polls");
+        }
+        if ended {
+            assert!(polls > 2, "undone in one part");
+            return;
+        }
+    }
+}
+
+/// A step asks only the boxes whose paint can read a dial that changed, and a refused turn
+/// leaves each box with the dials it had.
+#[cfg(exact_dials)]
+#[test]
+fn a_step_asks_the_readers_of_its_own_dial() {
+    let mut s = CoreSession::new(4);
+    s.set_layout_driver(Some(Box::new(MockDriver::default())));
+    s.link_dial_paint(Some(Box::new(|slot, _| Some((slot, 0)))));
+    let space = Constraints::new(6400, 6400);
+    let ids: Vec<_> = s
+        .turn(|t| {
+            let mount = |_| t.layout_node("a", None, LayoutKind::Text, space, StyleSite::default());
+            (0..100).map(mount).collect()
+        })
+        .unwrap();
+    let last = *ids.last().unwrap();
+    // The first dial paints the last box, and the second one all the others.
+    s.turn(|t| {
+        let mut boxes = ids.iter();
+        boxes.try_for_each(|&id| t.set_dial_paint(id, if id == last { 1 } else { 2 }))
+    })
+    .unwrap();
+    s.limits().committed_effects = 0;
+    s.turn(|t| {
+        t.propose_effect(99)?;
+        t.set_dial_paint(last, 2)
+    })
+    .unwrap_err();
+    let asked = core::cell::RefCell::new(Vec::new());
+    s.turn(|t| {
+        let paints = |slot, _: &_, _| {
+            asked.borrow_mut().push(slot);
+            true
+        };
+        t.set_dials(Modes::default(), dial_set(0), |_| false, paints)
+    })
+    .unwrap();
+    assert_eq!(asked.into_inner(), [last.slot]);
+}
+
+#[cfg(exact_text_fit)]
+#[test]
+fn shrinking_plain_text_needs_no_extra_layout_record() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            let id = t.layout_node(
+                "Title",
+                None,
+                LayoutKind::Text,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            let limit = StyleValue::Factor(75_f32.to_bits());
+            t.set_style_value(id, StylePropId::TEXT_FIT, Some(StyleOperand::Value(limit)))?;
+            Ok(id)
+        })
+        .unwrap();
+    assert_eq!(session.layout.style(id).unwrap().text_fit(), Some(75.));
+    assert_eq!(session.reader().extended(id), None);
+}
+
+#[test]
+fn report_axis_changes_with_overflow_at_fixed_bounds() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            t.layout_node(
+                "",
+                None,
+                LayoutKind::Scroll,
+                Constraints::new(200 * 64, 50 * 64),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let port = session.scroll_port(id).unwrap();
+    assert_eq!(
+        session.scroll_travel(id),
+        Some((port.horizontal_maximum, port.maximum))
+    );
+    let mut row = session.layout.row(id).unwrap().clone();
+    row.interior = Some(Box::new([LayoutInterior::Scroll(ScrollBounds {
+        width: 200 * 64,
+        height: 50 * 64,
+        overflow_width: 320 * 64,
+        overflow_height: 50 * 64,
+        ..Default::default()
+    })]));
+    let mut style = ComputedStyle::default();
+    style.display = crate::style_ir::Display::Flex;
+    style.flex_direction = crate::style_ir::FlexDirection::Column;
+    let projected = [3, 4, 3].map(|x| {
+        style.overflow = [x, 3];
+        row.extended_with_style(&style, None, &session.layout)
+            .unwrap()
+    });
+    assert_ne!(projected[0], projected[1]);
+    assert_eq!(projected[0], projected[2]);
+    assert_eq!(
+        projected.map(|e| e.horizontal_scroll()),
+        [true, false, true]
+    );
 }

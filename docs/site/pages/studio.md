@@ -2,6 +2,8 @@
 
 Exact Studio keeps a board of scenarios. Each scenario describes one state of your app with a URL to open, the inputs that lead to the state, answers for its network requests and the values to read back. You can open a few scenarios side by side, change a design token on all of them at once, and refresh the others in the background. Use `exact studio show` to read the whole board as JSON after an edit or refresh.
 
+Studio does not read the `preview` blocks in a Contract file. To check one component with fixed props, see [Preview a component](testing.md#preview-a-component).
+
 The commands need an app session, which runs on macOS and Linux. On Windows, every `exact studio` command refuses.
 
 ## Write a scenarios file
@@ -11,7 +13,7 @@ A scenarios file is a JSON array with one object per scenario. Save the example 
 | Key | Required | Value |
 | --- | --- | --- |
 | `name` | Yes | A name that no other scenario on the board uses. |
-| `host` | Yes | `engine` runs the app in the session's engine, with no window. `web` opens it in Chrome, and `ios` in the iOS Simulator. |
+| `host` | Yes | `engine` runs the app in the session's engine, with no window. `web` opens it in Chrome, `ios` in the iOS Simulator and `macos` in an AppKit window on a Mac. |
 | `url` | Yes | The route to open first, such as `/`. |
 | `prefix` | Yes | The inputs to replay after the route opens: `{"press": "<testId>"}`, `{"type": {"test_id": "<testId>", "text": "<text>"}}` or `"back"`. Use `[]` for none. |
 | `fixture` | Yes | Answers for the app's network requests, each with `method`, `url` and `reply`. A reply is `{"response": {"status": 200, "body": "<text>"}}` or `{"failed": "<message>"}`. Use `[]` for none. |
@@ -59,6 +61,19 @@ The [Notes example](../../@main/apps/notes/app.contract) loads its notes from `h
 ```
 
 A `web` scenario opens the page in Chrome. Set `CHROME` to the Chrome executable before the session starts: a session started without it cannot launch a `web` copy, and setting it later in another shell does not reach the session.
+
+On a Mac with Xcode and an iOS Simulator runtime, try this board in a copy of [Apple Navigation](../../@main/apps/apple-navigation/app.contract).
+
+```json
+[
+  {"name":"mac","host":"macos","url":"/","prefix":[{"press":"sheet"}],"fixture":[],"reads":[]},
+  {"name":"phone","host":"ios","url":"/","prefix":[{"press":"sheet"}],"fixture":[],"reads":[]}
+]
+```
+
+Run `exact studio declare board.json --live 2`, then `exact studio select mac` and `exact studio select phone`. Press Escape in the Mac sheet. The sheet stays open on the phone. Run `exact studio deselect mac` to close just the Mac copy or `exact close` to end the session.
+
+The Mac copy runs the full development app. Use empty `fixture` and `reads` arrays on Mac, or `select` refuses the scenario with `studio.not-reproduced`. For a scenario that needs replies or reads, use another `host`, such as `engine`. Studio records the URL when it previews the window. A token edit rebuilds the Mac copy and replays the opening URL and Studio inputs. Changes made directly in the window, including keyboard focus, do not replay.
 
 ## Declare the board
 
@@ -128,7 +143,9 @@ exact studio tick --wait 3000
 
 The session refreshes nothing by itself: only `tick` starts a refresh. A scenario whose refresh failed at the current design is not tried again until the design changes.
 
-Make design changes with `exact studio edit` while a board is open. The board does not see other changes to `app.forma`, such as an edit in your editor, and keeps showing the old value as current.
+You can also save `app.forma` or `app.contract` in your editor while a board is open. Every `exact studio` command reads both files again, so `exact studio show` then marks the older previews `current: false`, and `tick` refreshes the scenarios that are not live. If the app does not launch with the saved files, the last good preview stays on the board and `refused` says why. Correct the file and run `tick` again.
+
+A live copy keeps the files it was launched with, and `tick` leaves it alone. Run `deselect` and then `select` to launch it again. Only `exact studio edit` changes a token in a copy that is running. If you save `app.forma` in your editor after an `exact studio edit`, the next `edit` refuses. Run `exact close` and declare the board again to continue.
 
 ## Save and close the board
 
@@ -145,7 +162,7 @@ Make design changes with `exact studio edit` while a board is open. The board do
 | `studio.unknown` | No scenario on the board has that name. |
 | `studio.no-host` | The session cannot launch the scenario's `host`. |
 | `studio.live-bound` | A `select` or `input` would make more copies live than `--live` allows. |
-| `studio.not-reproduced` | The copy did not launch, an input in the prefix found no element with that test ID, or the fixture answered 64 requests without settling. |
+| `studio.not-reproduced` | The copy did not launch, an input in the prefix found no element with that test ID, the fixture answered 64 requests without settling, or a [`macos` scenario](#write-a-scenarios-file) has a `fixture` or `reads` that is not `[]`. |
 | `studio.edit` | `edit` names a token that `app.forma` does not have, gives a value of the wrong kind or outside a dial's range, or every live copy refused the edit. |
 
 `exact explain <id>` prints the rule for each.

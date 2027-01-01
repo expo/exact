@@ -194,12 +194,6 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
-        path: &["exact_core_plan", "computed", "control_ancestors"],
-        named: &[],
-        users: &["colour", "panel"],
-        bound: None,
-    },
-    Family {
         path: &["exact_core_plan", "baked", "mount_operands"],
         named: &[],
         users: &["style", "colour", "unread", "panel"],
@@ -240,7 +234,7 @@ const FAMILIES: &[Family] = &[
         bound: Some(112_000),
     },
     Family {
-        path: &["exact_core_data", "lower"],
+        path: &["exact_core_data", "link", "lower"],
         named: &[],
         users: &["source", "fetch", "send", "queued"],
         bound: Some(32_768),
@@ -347,6 +341,20 @@ const FAMILIES: &[Family] = &[
         users: &[],
         bound: None,
     },
+    // `normalize`, `foldAccents` and `isIdeographic` read their data by the call, and no
+    // product here makes one.
+    Family {
+        path: &["icu_normalizer"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
+        path: &["icu_properties"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
     // A plan whose only solver is grid links grid, and neither flex nor the button
     // frame: each is linked where a display form or a button box names it.
     Family {
@@ -404,7 +412,7 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
-        path: &["exact_core_plan", "sites", "clip_axes"],
+        path: &["exact_core_plan", "sites", "scroll", "clip_axes"],
         named: &[],
         users: &["scroll"],
         bound: None,
@@ -615,6 +623,43 @@ fn workspace() -> PathBuf {
 #[path = "../../../tools/browser/cargo.rs"]
 mod cargo_artifacts;
 
+/// The plan's table groups have hundreds of combinations, each with a whole validator. A
+/// library that compiles them all spends minutes on code that every product then discards.
+#[test]
+#[ignore = "runs a nested build; the hourly row runs it"]
+fn libraries_compile_only_the_validators_that_a_constant_chooses() {
+    let run = |command: &mut Command| {
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{command:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let build = run(Command::new(env!("CARGO")).current_dir(workspace()).args([
+        "build",
+        "-p",
+        "exact-core-link",
+        "--message-format=json",
+    ]));
+    let count = |library: &str| {
+        let row = build
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == library)
+            .unwrap_or_else(|| panic!("Cargo did not report {library}"));
+        let files = row["filenames"].as_array().unwrap().iter();
+        let mut files = files.filter_map(|file| file.as_str());
+        let rlib = files.find(|file| file.ends_with(".rlib")).unwrap();
+        let symbols = run(Command::new("nm").args(["--defined-only", rlib]));
+        let validators = |line: &&str| line.contains("20validate_admitted_in");
+        symbols.lines().filter(validators).count()
+    };
+    let (plan, core_plan) = (count("exact_plan"), count("exact_core_plan"));
+    assert!(plan > 0, "exact-plan decodes every table for tools");
+    assert!(
+        plan + core_plan < 8,
+        "{plan} in exact-plan, {core_plan} in exact-core-plan"
+    );
+}
+
 /// Relink one example with a link map, run it on its plan and read the map.
 fn product(example: &str, plan: &[u8]) -> Map {
     product_in("exact-core-link", example, plan)
@@ -697,10 +742,15 @@ fn named_styles(map: &Map) -> u64 {
 }
 
 /// By the paths the symbol resolves to, a back-reference read as what it stands for: the
-/// bytes of a name need not spell a module it names.
+/// bytes of a name need not spell a module it names. A closure's call shim also spells the
+/// types of the arguments it passes on, and is judged by its closure.
 fn names_a_named_style(s: &Section) -> bool {
     let module = ["exact_core", "style_ir", "named"];
-    s.of(&module) || resolved::names(&s.name, &module)
+    let name = match s.name.split_once("8function6FnOnce") {
+        Some((closure, _)) if closure.contains("_RNvY") => closure,
+        _ => &s.name,
+    };
+    s.of(&module) || resolved::names(name, &module)
 }
 
 /// Destructors can be emitted in the product's object under a generic owner.
@@ -863,6 +913,29 @@ fn step_held(map: &Map, step: &call_steps::Step) -> bool {
     step.modules().iter().any(held)
 }
 
+#[test]
+#[ignore = "builds release products; the hourly row runs it"]
+fn regions_link_the_literal_parser_only_with_styles() {
+    let mut mismatches = Vec::new();
+    for product_plan in &PRODUCTS {
+        let plan = plan(product_plan.contract);
+        if plan.regions.is_empty() {
+            continue;
+        }
+        let name = product_plan.name;
+        let map = product(&format!("product_{name}"), &plan.encode());
+        let bytes = map.family(&["exact_core", "style_ir", "literal", "value_in"]);
+        let styled = exact_core_link::linked_styles(&plan).is_some();
+        if (bytes != 0) != styled {
+            mismatches.push((name, styled, bytes));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "product, styled, parser bytes: {mismatches:?}"
+    );
+}
+
 /// The public keyed link brings both kept rows and the unread style predicate
 /// into a conditional plan. Refuse both even if the template fits its byte bound.
 #[test]
@@ -994,7 +1067,7 @@ fn the_state_product_with_the_clip_lowering_is_refused() {
     assert!(
         refused
             .iter()
-            .any(|r| r.contains("exact_core_plan::sites::clip_axes")),
+            .any(|r| r.contains("exact_core_plan::sites::scroll::clip_axes")),
         "{refused:#?}"
     );
 }
@@ -1008,7 +1081,7 @@ fn unused_source_lowering_and_http_are_refused() {
             "seed_state_source",
             PRODUCTS[0].contract,
             "state",
-            "exact_core_data::lower",
+            "exact_core_data::link::lower",
         ),
         (
             "seed_source_fetch",
@@ -1046,7 +1119,7 @@ fn a_family_over_its_bound_is_refused() {
         ("flex", "exact_layout_flex", 67_183),
         ("style", "exact_layout_block", 48_796),
         ("source", "exact_core_data", 112_000),
-        ("source", "exact_core_data::lower", 32_768),
+        ("source", "exact_core_data::link::lower", 32_768),
         ("source", "exact_core_plan::state::data", 24_576),
         ("fetch", "exact_core_fetch", 61_304 + 1_384),
         ("fetch", "exact_core_http", 16_000),
@@ -1063,6 +1136,23 @@ fn a_family_over_its_bound_is_refused() {
             "{refused:#?}"
         );
     }
+}
+
+#[test]
+fn a_call_shim_is_judged_by_its_closure() {
+    let shim = |module: &str| {
+        let name = format!(
+            "NvYNCNvNtNtCsdLyPKf7R32t_10exact_core8style_ir{module}3row0INtNtNtCsiNekjdl96nZ_4core3ops8function6FnOnceTRNtNtNtCsdLyPKf7R32t_10exact_core8style_ir5named11NamedStylesEE9call_onceCskqOILf5HKuX_5hello"
+        );
+        names_a_named_style(&Section {
+            path: Vec::new(),
+            object: "hello".into(),
+            name: format!(".text._R{name}"),
+            size: 1,
+        })
+    };
+    assert!(shim("5named"));
+    assert!(!shim("5range"));
 }
 
 /// Every product must reject all three bound symbols while allowing the methods

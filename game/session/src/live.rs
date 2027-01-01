@@ -74,6 +74,17 @@ impl<V: ViewStorage> Session<V> {
         Ok(())
     }
 
+    /// No finger holds the contacts of a loaded world.
+    #[cfg(exact_game_multi_touch)]
+    pub(crate) fn release_contacts(&mut self, _: Vec<InputEvent>) -> Result<(), Refusal> {
+        if !self.supplied {
+            for cancel in self.sim_mut().contact_cancellations() {
+                self.queue(cancel)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Starts a live host from a loaded save. It queues releases for the save's
     /// held controls before later input.
     pub fn resume_live(&mut self) -> Result<(), Refusal> {
@@ -200,6 +211,31 @@ impl<V: ViewStorage> Session<V> {
         })
     }
 
+    /// Select the producers to time in held frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn profile_producers(&mut self, names: &[String], supported: bool) -> Result<(), String> {
+        self.renderer
+            .as_mut()
+            .ok_or("no renderer; fix: make the session first")?
+            .profile_producers(names, supported)
+    }
+
+    /// Selected draw ranges in the last frame, in submission order.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_producer_ranges(&mut self) -> Vec<exact_game_render_core::ProducerRange> {
+        self.renderer
+            .as_mut()
+            .map_or_else(Vec::new, Renderer::take_producer_ranges)
+    }
+
+    /// Start recording render pass names, or read the last frame's names by pass id.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_pass_names(&mut self) -> Vec<std::borrow::Cow<'static, str>> {
+        self.renderer
+            .as_mut()
+            .map_or_else(Vec::new, Renderer::take_pass_names)
+    }
+
     /// The frame that draws view `id` at `phase` between the last two ticks, after
     /// what was made or retired since the last frame (its first `made` commands),
     /// for one submission; a refusal changes nothing.
@@ -231,12 +267,23 @@ impl<V: ViewStorage> Session<V> {
             {
                 slots.dirty(at);
             }
+            if s.pending.is_empty() {
+                return Ok((drawn, 0));
+            }
             let mut commands = std::mem::take(&mut s.pending);
             let made = commands.len();
             commands.extend(drawn.commands);
             let bytes = drawn.bytes;
             Ok((Frame { commands, bytes }, made))
         })
+    }
+
+    /// Takes back a submitted frame's storage for the next one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reuse(&mut self, frame: Frame) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.reuse(frame);
+        }
     }
 
     /// What view `id` would draw at `phase`, as numbers; draws nothing.

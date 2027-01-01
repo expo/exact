@@ -1,0 +1,13 @@
+# Reading every level again after accumulating widths exceeds the bound at 131,072 characters.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture a_right_to_left_paragraph
+# expect: right to left at 
+--- a/text/engine/src/lines/prepare.rs
++++ b/text/engine/src/lines/prepare.rs
+@@ -784,6 +784,7 @@ impl Prepared {
+                 && !boxes
+                 && !flow.has_non_text
+                 && all_at_base
++                && (resolved_default_base == 0 || (0..cells).all(|i| merged.level(i) == Some(1)))
+                 && bases.is_empty()
+                 && plain_measure
+                 && !flow.has_paint_positions

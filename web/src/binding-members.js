@@ -1,2 +1,25 @@
-function scopeCovered(identity,old,version,members){if(!old||!members)return old;const inputs=version();if(inputs.length===old.memberInputs.length&&inputs.every((v,i)=>cacheEqual(v,old.memberInputs[i])))return old;const next=members(),live=new Set(next),removed=old.members.filter(key=>!live.has(key));const entry={...old,memberInputs:inputs,members:next,invalid:old.invalid||removed.length>0,scope:removed.length?scopePrune(old.scope,removed):old.scope};regionCache.set(identity,entry);return entry;}
-function scopePrune(scope,removed){if(!scope)return scope;const paths=new Set(),locals=new Set(),owner=k=>k.slice(k.indexOf(',')+1,-1),path=k=>k.slice(k.indexOf('|')+1);for(const k of removed)(k[0]==='p'?paths:locals).add(k.slice(2));const cache=new Set(paths);for(const k of locals)cache.add(owner(k));function within(k,set){while(!set.has(k)){const i=k.lastIndexOf('],');if(i<0)return;k=k.slice(0,i+1)+']';}return true;}function prune(old){const next=scopeNew();let changed=false;for(const key of old.locals)if(!locals.has(key)&&!within(owner(key),paths))next.locals.add(key);for(const key of old.entries)if(!within(path(path(key)),cache))next.entries.add(key);for(const [id,child]of old.children)if(!within(path(id),paths)){const kept=prune(child);next.children.set(id,kept);if(kept!==child){changed=true;if(id.startsWith('n'))next.entries.delete('b|'+id);else{const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});}}}return changed||next.locals.size!==old.locals.size||next.entries.size!==old.entries.size||next.children.size!==old.children.size?next:old;}return prune(scope);}
+function scopeCovered(identity,old,version,members/*flat{*/,site,key/*}else{*//*}flat*/){if(!old)return old;const inputs=version(/*flat{*/site,key/*narrow{*/,true/*}else{*//*}narrow*//*}else{*//*narrow{*/true/*}else{*//*}narrow*//*}flat*/);if(/*flat{*/shapeSameInputs(inputs,old.memberInputs/*narrow{*/.slice(old.memberInputs.length-inputs.length)/*}else{*//*}narrow*/)/*}else{*//*narrow{*/inputs.every((v,i)=>cacheEqual(v,old.memberInputs[old.memberInputs.length-inputs.length+i]))/*}else{*/cacheEqual(inputs,old.memberInputs)/*}narrow*//*}flat*/)/*narrow{*/{cacheMembership(old,inputs);return old;}/*}else{*/return old;/*}narrow*/const next=members(/*flat{*/site,key/*}else{*//*}flat*/),live=new Set(next),removed=old.members.filter(key=>!live.has(key));const entry={...old,memberInputs:inputs,members:next,invalid:old.invalid||removed.length>0,scope:removed.length&&old.scope?scopePrune(old.scope,removed):old.scope};regionCache.set(identity,entry);return entry;}
+function scopePrune(scope,removed){/*locals{*/const paths=new Set(),locals=new Set(),path=k=>k.slice(k.indexOf('|')+1),owner=k=>k.slice(k.indexOf(',')+1,-1);for(const k of removed)(k.startsWith('p')?paths:locals).add(path(k));const cache=new Set(paths);for(const k of locals)cache.add(owner(k));/*}else{*/
+const paths=new Set(),path=k=>k.slice(k.indexOf('|')+1);
+for(const k of removed)paths.add(path(k));
+/*}locals*/function within(k,set){while(!set.has(k)){const i=k.lastIndexOf('],');if(i<0)return;k=k.slice(0,i+1)+']';}return true;}
+const rows=new Map();
+function prune(a){
+const b=scopeNew();
+let changed=false;
+/*locals{*/if(a.locals)for(const k of a.locals)if(locals.has(k)||within(owner(k),paths))changed=true;else(b.locals??=new Set()).add(k);
+/*}else{*//*}locals*/if(a.entries)for(const k of a.entries){
+const p=path(path(k));
+if(!rows.has(p))rows.set(p,within(p,/*locals{*/cache/*}else{*/paths/*}locals*/));
+if(rows.get(p))changed=true;else(b.entries??=new Set()).add(k);
+}
+if(a.children)for(const [id,child]of a.children){
+if(within(path(id),paths)){changed=true;continue;}
+const kept=prune(child);
+(b.children??=new Map()).set(id,kept);
+if(kept!==child){changed=true;/*viewport-members{*/const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});else{b.entries?.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}}/*}else{*/if(id.startsWith('n'))b.entries?.delete('b|'+id);else{const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});}/*}viewport-members*/}
+}
+return changed?b:a;
+}
+return prune(scope);}
+/*narrow{*/function cacheMembership(entry,inputs){const previous=entry.memberInputs;if(previous.length===inputs.length&&inputs.every((v,i)=>v===previous[i]))return;cacheUndo?.push([Object.assign,entry,{memberInputs:previous}]);entry.memberInputs=inputs;}/*}else{*//*}narrow*/

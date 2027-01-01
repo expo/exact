@@ -5,9 +5,9 @@
 //! `present` exposes one, so a size, a safe area, an anchor or a camera cannot
 //! reach saved state.
 
-use crate::looks::{Delta, Looks, Owner, RowKey};
+use crate::looks::{Delta, Looks, Owner};
 use crate::math::{Pose, Vec2};
-use crate::present::{Instance, Key, Run};
+use crate::present::{Instance, Key, Overlay, Run};
 use crate::registry::Look;
 use crate::{Lifetime, Read, Revision, Settings, Sim, Tick};
 use exact_game_store::Entity;
@@ -58,7 +58,11 @@ pub struct Insets {
 pub enum Lens {
     /// Parallel rays: `height` world units fill the view's height.
     #[non_exhaustive]
-    Orthographic { height: f32, shift: Vec2 },
+    Orthographic {
+        height: f32,
+        half_depth: f32,
+        shift: Vec2,
+    },
     /// Rays from a point: `fov_y` is the vertical field of view in radians, and
     /// `near` the distance of the nearest thing drawn.
     #[non_exhaustive]
@@ -66,12 +70,31 @@ pub enum Lens {
 }
 
 impl Lens {
+    /// Default distance from the camera plane to each orthographic clip plane.
+    pub const ORTHOGRAPHIC_DEPTH: f32 = 1000.0;
+
     /// Parallel rays: `height` world units fill the view's height.
+    /// By default the lens draws 1,000 units on either side of the camera plane.
+    /// Use [`Self::with_half_depth`] to fit a larger tilted view.
     pub fn orthographic(height: f32) -> Lens {
         Lens::Orthographic {
             height,
+            half_depth: Self::ORTHOGRAPHIC_DEPTH,
             shift: Vec2::ZERO,
         }
+    }
+
+    /// Sets both orthographic clip planes to `value` world units from the camera
+    /// plane. A wider range reduces depth precision for closely spaced layers.
+    /// Panics for a perspective lens or if the distance is not positive and finite
+    /// or its depth scale (`0.5 / value`) overflows.
+    pub fn with_half_depth(mut self, value: f32) -> Self {
+        let Self::Orthographic { half_depth, .. } = &mut self else {
+            panic!("use Lens::orthographic before setting half_depth");
+        };
+        *half_depth = value;
+        self.validate();
+        self
     }
 
     /// Rays from a point, with a vertical field of view of `fov_y` radians, that
@@ -110,7 +133,17 @@ impl Lens {
             }
         };
         let shift = match *self {
-            Self::Orthographic { height, shift } => {
+            Self::Orthographic {
+                height,
+                half_depth,
+                shift,
+            } => {
+                field(
+                    "half_depth",
+                    half_depth,
+                    half_depth > 0. && (0.5 / half_depth).is_finite(),
+                    "a positive finite half_depth with a finite depth scale",
+                );
                 field("height", height, height > 0., "a finite height > 0");
                 shift
             }
@@ -134,6 +167,23 @@ impl Lens {
             Self::Orthographic { shift, .. } | Self::Perspective { shift, .. } => *shift,
         }
     }
+}
+
+#[test]
+fn half_depth_requires_a_positive_finite_orthographic_distance() {
+    for value in [
+        0.,
+        -1.,
+        f32::from_bits(1),
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| Lens::orthographic(10.).with_half_depth(value)).is_err()
+        );
+    }
+    assert!(std::panic::catch_unwind(|| Lens::perspective(1., 0.1).with_half_depth(10.)).is_err());
 }
 
 /// A view's camera at one tick: where it is and how it projects. It belongs to the
@@ -392,7 +442,7 @@ pub struct View {
     anchors: Vec<(String, Rect)>,
     anchor_revision: Option<AnchorRevision>,
     looks: Looks,
-    rows: Vec<RowKey>,
+    overlay: Option<Box<Overlay>>,
     /// Set while a run's declarations are applied. An application that a panic
     /// unwound out of leaves it set, and the one after it starts the overlay over.
     unfinished: bool,
@@ -698,13 +748,18 @@ impl View {
     }
 
     pub(crate) fn tick(&mut self) -> ViewTick<'_> {
+        let run = self
+            .overlay
+            .as_deref_mut()
+            .unwrap_or(&mut Overlay::default())
+            .begin();
         ViewTick {
             #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
             bake: None,
             #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
             look_rows: None,
             view: self,
-            run: Run::new((u32::MAX, u32::MAX)),
+            run,
             ordered: 0,
             camera: None,
             cut: false,
@@ -715,14 +770,22 @@ impl View {
     pub(crate) fn apply(&mut self, run: Run, forget: bool, keeps: bool) -> ViewReport {
         if std::mem::replace(&mut self.unfinished, true) && !keeps {
             self.looks.clear();
-            self.rows.clear();
+            self.overlay = None;
         }
         if forget {
             self.kept.before = None;
         }
         let mut delta = Delta::default();
         self.looks.begin(Vec::new());
-        self.rows = self.looks.apply(&self.rows, run.rows, &mut delta, false);
+        if run.used != 0 {
+            self.overlay.get_or_insert_with(Default::default).apply(
+                &mut self.looks,
+                run,
+                &mut delta,
+            );
+        } else if let Some(mut overlay) = self.overlay.take() {
+            overlay.apply(&mut self.looks, run, &mut delta);
+        }
         self.unfinished = false;
         let Delta {
             added,
@@ -1144,74 +1207,4 @@ mod machine_tests {
 }
 
 #[cfg(test)]
-mod ordered_tests {
-    use super::*;
-    use crate::Data;
-
-    use crate::components;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Data)]
-    struct A(u32);
-    #[derive(Clone, Copy, Debug, PartialEq, Data)]
-    struct B(u32);
-    components! { looks: [A, B], }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    fn overlay_publication_visits_only_its_current_bands() {
-        fn highlight(view: &mut View, band: Option<u32>) -> u64 {
-            let before = view.looks.committed_band_visits();
-            let mut tick = view.tick();
-            if let Some(band) = band {
-                tick.look(
-                    Entity {
-                        index: band * 256,
-                        generation: 0,
-                    },
-                    A(1),
-                );
-            }
-            let run = tick.run;
-            view.apply(run, false, false);
-            view.looks.committed_band_visits() - before
-        }
-        for bands in [8, 64] {
-            for delayed in [true, false] {
-                let mut view = View::default();
-                view.looks.delay_overlay_settle = delayed;
-                for band in 0..bands {
-                    highlight(&mut view, Some(band));
-                }
-                highlight(&mut view, None);
-                let empty = highlight(&mut view, None);
-                let one = highlight(&mut view, Some(0));
-                eprintln!("{bands} bands, delayed={delayed}: empty={empty}, one={one}");
-                assert_eq!((empty, one) == (0, 1), !delayed);
-            }
-        }
-    }
-
-    fn declare(view: &mut View, reversed: bool) -> ViewReport {
-        let mut tick = view.tick();
-        if reversed {
-            tick.ordered_instance("post").look(B(2));
-            tick.ordered_instance("post").look(A(1));
-        } else {
-            tick.ordered_instance("post").look(A(1));
-            tick.ordered_instance("post").look(A(2));
-        }
-        let run = tick.run;
-        view.apply(run, false, false)
-    }
-
-    #[test]
-    fn ordered_declarations_keep_repeated_types_and_publish_reordering() {
-        let mut view = View::default();
-        assert_eq!(declare(&mut view, false).added, 2);
-        assert_eq!(view.looks.instances::<A>().count(), 2);
-        let report = declare(&mut view, true);
-        assert_eq!((report.added, report.removed), (1, 1));
-        assert_eq!(view.looks.instances::<A>().count(), 1);
-        assert_eq!(view.looks.instances::<B>().count(), 1);
-    }
-}
+mod ordered_tests;

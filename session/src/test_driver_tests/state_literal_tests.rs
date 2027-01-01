@@ -59,3 +59,155 @@ fn state_literals_check_list_order_and_explicit_options() {
     assert!(messages[5].contains("expected == some(4), got some(5)"));
     assert!(messages[6].contains("index 0: expected -2, got some(-2)"));
 }
+
+#[test]
+fn seeded_committed_sends_include_the_queue_but_exclude_refused_actions() {
+    let rows = super::expect_no_failures_tests::reported(
+        r#"type Receipt = { saved: bool }
+source save(value: string, qty: number) -> Receipt:
+  url "https://example.org/items"
+  method "POST"
+  body json
+component App:
+  mutation saved as shape Receipt queue
+  state n = 0.5
+  state label = ""
+  action refuse:
+    send saved = save("Water", 3)
+    label = range(n).join(",")
+  action store:
+    send saved = save("Coffee", 1)
+    send saved = save("Tea", 2)
+  view:
+    column:
+      button "Save" press=store testId="save"
+      button "Refuse" press=refuse testId="refuse"
+"#,
+        r#"test "queued":
+  tap "refuse" expect refusal
+  expect sent save times == 0
+  tap "save"
+  expect fetch "https://example.org/items" times == 1
+  expect sent save times == 2
+  expect sent save.0 == "Tea"
+  expect sent save.1 == 2
+  expect sent save.0 == "Coffee"
+  expect sent save.1 == "2"
+  reload
+  expect sent save times == 0
+"#,
+    );
+    let errors = &rows[0].1;
+    assert_eq!(errors.len(), 2, "{rows:?}");
+    assert!(errors[0].contains("Tea") && errors[0].contains("Coffee"));
+    assert!(errors[1].contains(r#""2""#) && errors[1].contains("got 2"));
+}
+
+#[test]
+fn seeded_committed_state_paths_require_two_present_scalars() {
+    let rows = super::expect_no_failures_tests::reported(
+        r#"component App:
+  state rows = [1, 2, 1]
+  view:
+    text "List"
+"#,
+        r#"test "compare":
+  expect state rows.0 == state rows.2
+  expect state rows.0 == state rows.1
+  expect state rows.3 == state rows.4
+  expect state rows == state rows
+"#,
+    );
+    let errors = &rows[0].1;
+    assert_eq!(errors.len(), 3, "{rows:?}");
+    assert!(errors[0].contains("rows.0 (1)") && errors[0].contains("rows.1 (2)"));
+    assert!(errors[1].contains("outside list"));
+    assert!(errors[2].contains("scalar"));
+}
+
+#[test]
+fn seeded_committed_state_path_ignores_data_in_an_imported_file() {
+    let dir = Dir::fresh().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.0.join(name), text).unwrap();
+    write("data.json", "3");
+    write(
+        "helper.contract",
+        r#"data foo: number from "./data.json"
+fn label() -> string = "Sample"
+"#,
+    );
+    write(
+        "app.contract",
+        r#"use label from "./helper.contract"
+component App:
+  state foo = 1
+  state a = 1
+  view:
+    text label()
+test "compare":
+  expect state a == state foo
+"#,
+    );
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn a_tool_reads_its_result_and_failure_after_the_mutation_reply() {
+    let out = run_fixture(
+        r#"type Room = {name:string}
+api store:
+  url "https://api.example.com"
+  source join(name: string) -> Room:
+    post "/rooms"
+    body json
+component App:
+  state draft = ""
+  mutation joined as shape Room then finish
+  tool joinRoom writes "Join a room" = join
+    returns joined?.name ?? ""
+    fails when failed(joined)
+  action join(name: string):
+    setSelectionRange("app", 0, 1)
+    send joined = store.join(name)
+  action finish:
+    setSelectionRange("app", 1, 2)
+    draft = "done"
+  action press:
+    send joined = store.join("Tea")
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      input value=draft input=edit aria-label="Name" testId="app"
+      button "Join" press=press testId="join"
+"#,
+        r#"test "receive a room":
+  answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
+  type "app" "General"
+  expect state draft == "General"
+  call tool "joinRoom" with {"name":"Tea"} returns "Tea"
+  expect sent store__join times == 1
+  expect state draft == "done"
+test "delayed":
+  answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
+  defer fetch "https://api.example.com/rooms"
+  call tool "joinRoom" with {"name":"Tea"} returns ""
+  release fetch "https://api.example.com/rooms"
+  expect state draft == "done"
+test "refused":
+  answer fetch "https://api.example.com/rooms" method POST with 400 {}
+  call tool "joinRoom" with {"name":"Tea"} expect failure
+test "a press still needs a presenter":
+  answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
+  tap "join"
+"#,
+    );
+    assert_eq!(
+        out.text, "4 tests, 0 failed, 1 unknown",
+        "{:?}",
+        out.findings
+    );
+    let why = out.result["tests"][3]["unknown"].as_str().unwrap();
+    assert!(why.contains("setSelectionRange"), "{why}");
+}

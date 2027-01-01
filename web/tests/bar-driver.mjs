@@ -846,8 +846,8 @@ export async function run({site=resolve(root,'target/wbar-site'),lab=false,recor
         const closure=closureFiles(files,documentFor(table,route.entry_url).document,new URL(route.entry_url,server.url).href,names);
         const value={route:route.name,files:closure,...measureBytes(files,closure)};result.bytes.push(value);
         if(route.name==='counter'&&value.script_brotli>bar.measures.script.counter_target)result.findings.push(`counter: ${value.script_brotli} Brotli script bytes > target ${bar.measures.script.counter_target}`);
-        result.failures.push(...byteFailures(route.name,value,(()=>{const c=limits.fixture_root_routes[documentFor(table,route.entry_url).document];return {raw:c?.closure_raw,brotli:c?.closure_brotli,script:route.stateful_regions.length?c?.script:0,script_brotli:route.stateful_regions.length?c?.script_brotli:0};})()));
-        if(route.stateful_regions.length===0&&value.script)result.findings.push(`${route.name}: static route delivers ${value.script} raw / ${value.script_brotli} Brotli script bytes`);
+        result.failures.push(...byteFailures(route.name,value,(()=>{const c=limits.fixture_root_routes[documentFor(table,route.entry_url).document];return {raw:c?.closure_raw,brotli:c?.closure_brotli,script:c?.script,script_brotli:c?.script_brotli};})()));
+        if(route.stateful_regions.length===0&&value.script_brotli>bar.measures.script.static_max)result.findings.push(`${route.name}: static route delivers ${value.script} raw / ${value.script_brotli} Brotli script bytes`);
       }
       writeFileSync(output,JSON.stringify(result,null,2));
     }
@@ -880,7 +880,7 @@ export async function run({site=resolve(root,'target/wbar-site'),lab=false,recor
 export async function buildPublication() {
   mkdirSync(resolve(root,'target'),{recursive:true});
   const parent=mkdtempSync(resolve(root,'target/wbar-build-')),site=resolve(parent,'site');
-  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','bar','--','--exact','bar_publication'],{cwd:root,env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_BAR_SITE:site},stdout:'inherit',stderr:'inherit'});
+  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','bar::bar_publication','--','--exact'],{cwd:root,env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_BAR_SITE:site},stdout:'inherit',stderr:'inherit'});
   if(await child.exited!==0){rmSync(parent,{recursive:true,force:true});throw Error('The bar publication failed; fix its compiler or emitter diagnostic');}
   return {site,close:()=>rmSync(parent,{recursive:true,force:true})};
 }

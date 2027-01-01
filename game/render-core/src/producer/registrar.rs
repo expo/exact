@@ -1,12 +1,13 @@
 //! Producer registration: what a capability declares once when added to a renderer.
 
 use super::{Array, GeometryId, Pipeline, PipelineId, Registered, Role};
-use crate::gpu::{Gpu, Image};
+use crate::gpu::{Image, Pixels, IMAGE_BYTES};
 use crate::pixel::{install_pixel, PixelConfig, UniformWrite};
 use crate::records::Geometry;
 use exact_game_core::math::Pose;
 use exact_game_core::Look;
 use exact_gpu_device::{Format, VertexFormat};
+use std::borrow::Cow;
 
 /// What a producer declares, once.
 ///
@@ -138,33 +139,111 @@ impl Registrar<'_> {
         self.registered.payload = bytes;
     }
 
-    /// A texture the producer samples, at a binding of its group: `rgba` is its
-    /// pixels, four bytes each, row by row from the top.
-    #[inline]
-    pub fn texture(&mut self, binding: u32, size: [u32; 2], rgba: Vec<u8>) {
+    /// RGBA8 pixels in tightly packed rows from the top. Pass a
+    /// `Vec<u8>` or a static slice such as `include_bytes!("atlas.rgba")`.
+    /// The renderer keeps the source for recovery without copying it.
+    ///
+    /// # Panics
+    /// If either side is zero, the byte count differs from the extent, a row
+    /// exceeds 2 MiB or the image exceeds the 32-bit byte range.
+    pub fn texture(&mut self, binding: u32, size: [u32; 2], rgba: impl Into<Cow<'static, [u8]>>) {
+        self.image(binding, size, Pixels::Bytes(rgba.into()));
+    }
+
+    /// Like [`Self::texture`], generating each row directly into staging.
+    /// Fill the whole slice with RGBA8 pixels for the zero-based row from the
+    /// top. Device loss restarts at row zero, even after a partial upload.
+    /// The same row must produce identical bytes on every call.
+    ///
+    /// # Panics
+    /// If either side is zero, a row exceeds 2 MiB or the total reaches
+    /// 4 GiB. Only the staged rows need to fit in a slice, even on wasm32.
+    pub fn texture_rows(
+        &mut self,
+        binding: u32,
+        size: [u32; 2],
+        generate: impl Fn(u32, &mut [u8]) + 'static,
+    ) {
+        let fill = move |first: u32, len: usize, bytes: &mut Vec<u8>| {
+            let start = bytes.len();
+            bytes.resize(start + len, 0);
+            let pitch = size[0] as usize * 4;
+            for (y, row) in (first..).zip(bytes[start..].chunks_exact_mut(pitch)) {
+                generate(y, row);
+            }
+        };
+        self.image(binding, size, Pixels::Rows(Box::new(fill)));
+    }
+
+    fn image(&mut self, binding: u32, size: [u32; 2], rgba: Pixels) {
+        let [width, height] = size;
+        let length = width.checked_mul(4).and_then(|p| p.checked_mul(height));
+        if size.contains(&0)
+            || width > IMAGE_BYTES as u32 / 4
+            || length.is_none()
+            || matches!(&rgba, Pixels::Bytes(bytes) if Some(bytes.len()) != length.map(|n| n as usize))
+        {
+            crate::refusal::texture(binding, width, height);
+        }
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba,
+            pixels: rgba,
             levels: 1,
-            make: Gpu::immutable::<false>,
+            texture: None,
+            dirty: false,
+            write: |image, gpu, w, at, limit| {
+                image.write::<false>(gpu, w, at, limit, Format::Rgba8Unorm)
+            },
         });
     }
 
-    /// An immutable `texture_2d<f32>` in the same RGBA8 format as [`Self::texture`].
+    /// An `R8Unorm` texture. Supply one byte per texel in tightly packed
+    /// rows, top first. Sample the red channel of a `texture_2d<f32>` with
+    /// `textureSample(mask, mask_sampler, uv).r` to get a value in [0, 1].
+    /// The renderer retains the latest bytes for device recovery.
+    ///
+    /// # Panics
+    /// If either side is zero, the byte count differs from width × height,
+    /// a row exceeds 2 MiB or the image reaches 4 GiB.
+    pub fn r8_texture(&mut self, binding: u32, size: [u32; 2], pixels: Vec<u8>) {
+        let [width, height] = size;
+        let expected = width.checked_mul(height).map(|n| n as usize);
+        if size.contains(&0) || width as usize > IMAGE_BYTES || expected != Some(pixels.len()) {
+            crate::refusal::r8_texture(binding, width, height, pixels.len());
+        }
+        self.registered.textures.push(Image {
+            binding,
+            size,
+            pixels: Pixels::Bytes(pixels.into()),
+            levels: 1,
+            texture: None,
+            dirty: false,
+            write: |image, gpu, w, at, limit| {
+                image.write::<false>(gpu, w, at, limit, Format::R8Unorm)
+            },
+        });
+    }
+
+    /// A `texture_2d<f32>` in the same RGBA8 format as [`Self::texture`].
     /// Supply tightly packed rows, top first, for each level starting at `size`.
     /// Each side halves, rounding down to at least one. The chain may stop early.
-    /// The renderer keeps the pixels and uploads them once per device generation.
+    /// The renderer keeps the pixels for device recovery.
     ///
     /// # Panics
     /// If a side is zero, the chain is empty or extends past 1×1, a level has
-    /// the wrong byte length, or the chain exceeds the frame's 32-bit byte range.
+    /// the wrong byte length, a row exceeds 2 MiB or the chain exceeds the
+    /// frame's 32-bit byte range.
     #[inline(never)]
     pub fn mip_texture(&mut self, binding: u32, size: [u32; 2], levels: Vec<Vec<u8>>) {
         let refuse =
             || -> ! { crate::refusal::mip_texture(binding, size[0], size[1], levels.len()) };
         let max_levels = u32::BITS - size[0].max(size[1]).leading_zeros();
-        if size.contains(&0) || levels.is_empty() || levels.len() > max_levels as usize {
+        if size.contains(&0)
+            || size[0] > IMAGE_BYTES as u32 / 4
+            || levels.is_empty()
+            || levels.len() > max_levels as usize
+        {
             refuse();
         }
         let mut total = 0;
@@ -190,9 +269,13 @@ impl Registrar<'_> {
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba,
+            pixels: Pixels::Bytes(rgba.into()),
             levels: count,
-            make: Gpu::immutable::<true>,
+            texture: None,
+            dirty: false,
+            write: |image, gpu, w, at, limit| {
+                image.write::<true>(gpu, w, at, limit, Format::Rgba8Unorm)
+            },
         });
     }
 
@@ -275,12 +358,12 @@ impl Registrar<'_> {
     /// fits, including 65,535. Larger indices use 32 bits. Upload padding is
     /// outside the drawable range.
     ///
-    /// Geometry lives with its producer. The counts are fixed, and
-    /// [`Records::vertices`] rewrites a range without changing the id.
+    /// [`Records::vertices`] rewrites a range. [`Records::replace_mesh`] can
+    /// change the counts of indexed geometry without changing its id.
     ///
     /// # Panics
-    /// When the bytes are not whole vertices of the layout, there is no vertex
-    /// or no index, or an index is past the vertices.
+    /// When a vertex exceeds 2 MiB, the bytes do not form whole vertices,
+    /// there is no vertex or no index, or an index is past the vertices.
     pub fn geometry(
         &mut self,
         layout: &[VertexFormat],
@@ -288,6 +371,28 @@ impl Registrar<'_> {
         indices: Option<Vec<u32>>,
     ) -> GeometryId {
         let geometry = Geometry::new(self.registered.name, layout, vertices, indices);
+        self.register_geometry(geometry)
+    }
+
+    /// Borrows upload-ready vertices and optional indices through device loss.
+    /// Pass the index format, drawable count and little-endian bytes, including
+    /// two padding bytes after an odd number of 16-bit indices. The first edit
+    /// copies only the buffer it changes. Pass `None` to draw in vertex order.
+    ///
+    /// # Panics
+    /// For invalid vertices or indices as in [`Self::geometry`], a buffer of
+    /// 4 GiB or more, or a byte length inconsistent with the format and count.
+    pub fn static_geometry(
+        &mut self,
+        layout: &[VertexFormat],
+        vertices: &'static [u8],
+        indices: Option<(crate::IndexFormat, u32, &'static [u8])>,
+    ) -> GeometryId {
+        let geometry = Geometry::borrowed(self.registered.name, layout, vertices, indices);
+        self.register_geometry(geometry)
+    }
+
+    fn register_geometry(&mut self, geometry: Geometry) -> GeometryId {
         self.registered.geometry.push(geometry);
         GeometryId(
             self.registered.geometry.len() as u32 - 1,

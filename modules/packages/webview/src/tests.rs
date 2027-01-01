@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -364,15 +365,14 @@ fn native_webview_trace_parity_partition_isolation_sign_out_and_web_admin_refusa
         None
     );
     // Settling the holder runs the first queued call exactly once.
-    let elsewhere = host_real
-        .settle_through_door(
-            &mut door_real,
-            &mut coords_real,
-            &grants,
-            held_ctx.request_id,
-            &Ok(Json::Null),
-        )
-        .unwrap();
+    let (accepted, elsewhere) = host_real.settle_through_door(
+        &mut door_real,
+        &mut coords_real,
+        &grants,
+        held_ctx.request_id,
+        &Ok(Json::Null),
+    );
+    accepted.unwrap();
     assert!(elsewhere.is_empty());
     assert_eq!(host_real.take_resumed(), vec![(queued_id, Ok(Json::Null))]);
     assert!(host_real.take_resumed().is_empty());
@@ -674,12 +674,33 @@ fn a_waiter_cancelled_or_destroyed_after_its_lease_is_granted_frees_the_lease() 
     door.deliver_reply(&mut coords, third, &Ok(Json::Null))
         .unwrap();
 
+    // A refused holder still passes the grant to the other host.
+    use exact_module_schema::{PredicateOp, PredicateTerm, ResponsePredicate};
+    door.register_response_predicates(
+        PACKAGE_ID,
+        vec![ResponsePredicate {
+            name: "partition".into(),
+            operation: "deletePartition".into(),
+            lhs: PredicateTerm::RequestField {
+                field: "partitionId".into(),
+            },
+            op: PredicateOp::Ne,
+            rhs: PredicateTerm::StrLit {
+                value: "holder-4".into(),
+            },
+            admission: true,
+        }],
+    );
     let (holder, _) = admit(&mut door, &mut coords, "holder-4");
-    queue(&mut first, &mut door, &mut coords, "destroyed-4");
+    let waiter = queue(&mut first, &mut door, &mut coords, "destroyed-4");
     let successor = queue(&mut second, &mut door, &mut coords, "successor-4");
-    let woken = door
-        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
-        .unwrap();
+    let (result, woken) =
+        second.settle_through_door(&mut door, &mut coords, &grants, holder, &Ok(Json::Null));
+    assert!(matches!(
+        result,
+        Err(exact_module_door::DoorError::ProtocolViolation { .. })
+    ));
+    assert_eq!(ids(&woken), [waiter]);
     let elsewhere = first.destroy_through_door(&mut door, &mut coords);
     assert_eq!(ids(&elsewhere), vec![successor]);
     assert!(first
@@ -916,15 +937,17 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_webview
             .status,
         DeclaredSupportStatus::Supported { .. }
     ));
-    assert_eq!(
-        table
-            .lookup(PACKAGE_ID, "default", "partitioned", Target::Web)
+    for slice in ["partitioned", "browser"] {
+        let status = &table
+            .lookup(PACKAGE_ID, "default", slice, Target::Web)
             .unwrap()
-            .status,
-        DeclaredSupportStatus::DeclaredRefusal {
-            reason: WEB_PARTITIONED_REFUSAL.into()
-        }
-    );
+            .status;
+        assert!(
+            matches!(status, DeclaredSupportStatus::DeclaredRefusal { reason }
+                if reason.starts_with(WEB_PARTITIONED_REFUSAL) && reason.contains("browser panel")),
+            "{slice}: {status:?}"
+        );
+    }
     let mut grants = SessionGrants::default();
     grants.allow_capability(GRANT_ATTACH);
     grants.allow_capability(GRANT_ADMIN);
@@ -1089,6 +1112,24 @@ fn typecheck_swift6_against_generated_stub(stub_src: &str, adapter_rels: &[&str]
 }
 
 #[test]
+fn documents_allow_data_pictures_and_only_the_reader_has_a_provider() {
+    use crate::artifact_jail::*;
+
+    assert!(ARTIFACT_SANDBOX_CSP.contains("; img-src data:;"));
+    assert!(READER_IMAGE_POLICY.contains("; img-src data: exact-reader://DOCUMENT;"));
+    let block = serde_json::json!({"trigger":{"url-filter":".*"},"action":{"type":"block"}});
+    let parse = |rules| serde_json::from_str::<serde_json::Value>(rules).unwrap();
+    assert_eq!(parse(WEBKIT_DOCUMENT_RULES), serde_json::json!([block]));
+    assert_eq!(
+        parse(READER_IMAGE_RULES),
+        serde_json::json!([block, {
+            "trigger":{"url-filter":"^exact-reader://DOCUMENT/", "resource-type":["image"]},
+            "action":{"type":"ignore-previous-rules"}
+        }])
+    );
+}
+
+#[test]
 fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_webviews() {
     use crate::artifact_jail::*;
 
@@ -1104,7 +1145,7 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     let mut web_jail =
         WebIframeJailConfig::hardened("https://app.example", "https://sandbox.app.example")
             .unwrap();
-    assert!(!web_jail.csp.contains("svg+xml"));
+    assert!(web_jail.csp.contains("img-src data:;"));
     assert_eq!(
         web_jail.verify_post_message(false),
         Err(ArtifactJailError::SpoofedMessageSource)
@@ -1116,13 +1157,13 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
         Err(ArtifactJailError::ForbiddenSandboxToken(_))
     ));
 
-    // 2. iOS WKWebView jail: nonPersistent + null baseURL + block-all rule list + about:blank only +
+    // 2. iOS WKWebView jail: nonPersistent + block-all rule list + the document's own address only +
     //    isMainFrame + crash quarantine.
     let mut ios = IosWkWebViewJail::hardened();
-    assert!(ios.non_persistent_data_store && ios.base_url_is_nil && !ios.js_can_open_windows);
+    assert!(ios.non_persistent_data_store && !ios.js_can_open_windows);
     assert!(!ios.allows_link_preview && !ios.inline_media_enabled);
     assert!(ios.content_rule_list_json.contains("\".*\""));
-    assert!(ios.decide_policy_for_navigation("about:blank").is_ok());
+    assert!(ios.decide_policy_for_navigation("exact:document").is_ok());
     assert!(ios
         .decide_policy_for_navigation("https://evil.example/steal")
         .is_err());
@@ -1132,9 +1173,14 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     assert!(ios
         .allow_subresource("https://evil.example/pixel.png")
         .is_err());
-    assert!(ios
-        .allow_subresource("data:image/svg+xml;base64,PHN2Zz4=")
-        .is_err());
+    for url in [
+        "data:image/svg+xml;base64,PHN2Zz4=",
+        "data:image/svg+xml,%3Csvg/%3E",
+    ] {
+        assert!(ios.allow_subresource(url).is_ok());
+        assert!(ios.decide_policy_for_navigation(url).is_err());
+    }
+    assert!(ios.allow_subresource("data:text/html,").is_err());
     assert!(ios
         .allow_subresource("data:image/png;base64,iVBORw0K")
         .is_ok());
@@ -1145,12 +1191,12 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     assert!(ios.verify_script_message(true).is_ok());
     ios.on_web_content_process_terminated();
     assert_eq!(
-        ios.decide_policy_for_navigation("about:blank"),
+        ios.decide_policy_for_navigation("exact:document"),
         Err(ArtifactJailError::QuarantinedAfterCrash)
     );
 
     // 3. Android WebView jail: synthetic origin + 403 interceptor + zero @JavascriptInterface +
-    //    disabled file/content/DOM-storage/DB/geo/multi-window + scoped WebMessageListener.
+    //    disabled file/content/DOM-storage/DB/geo/multi-window + WebMessageListener for the main frame.
     let mut android = AndroidWebViewJail::hardened("nonce-9a8b").unwrap();
     assert!(android.validate_settings().is_ok());
     assert_eq!(android.should_intercept_request(&android.document_url), 200);
@@ -1165,16 +1211,10 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     );
     assert!(android.should_override_url_loading("https://evil.example/x"));
     assert_eq!(
-        android.verify_web_message_origin("about:blank"),
-        Err(ArtifactJailError::SpoofedMessageSource)
+        android.verify_web_message(false),
+        Err(ArtifactJailError::NonMainFrameRefused)
     );
-    assert_eq!(
-        android.verify_web_message_origin("https://evil.example"),
-        Err(ArtifactJailError::SpoofedMessageSource)
-    );
-    assert!(android
-        .verify_web_message_origin(&android.synthetic_origin)
-        .is_ok());
+    assert!(android.verify_web_message(true).is_ok());
     android.dom_storage_enabled = true;
     assert_eq!(
         android.validate_settings(),
@@ -1187,7 +1227,7 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     assert_eq!(android.should_intercept_request(&android.document_url), 403);
 
     // 4. Mobile presentation & shared bridge: 0 live WebViews during chat list fling,
-    //    preview card -> detent sheet, Forma CSS var guard, resize clamp/debounce, gesture/4 KiB/rate limit.
+    //    preview card -> detent sheet, Forma CSS var guard, resize clamp/debounce.
     let mut ctl = ArtifactSessionController::new(1000.0, ["export_result".to_string()]);
     assert_eq!(ctl.live_in_row_webviews(), 0);
     assert_eq!(
@@ -1209,20 +1249,59 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
         Err(ArtifactJailError::ResizeLoopSuppressed)
     );
     assert_eq!(ctl.handle_resize_request(300.0, 1150), Ok(300.0));
-    assert_eq!(
-        ctl.receive_widget_event("export_result", "{}", false),
-        Err(ArtifactJailError::MissingUserGesture)
-    );
-    let oversized = "a".repeat(MAX_ARTIFACT_EVENT_BYTES + 1);
-    assert_eq!(
-        ctl.receive_widget_event("export_result", &oversized, true),
-        Err(ArtifactJailError::PayloadTooLarge)
-    );
-    assert!(ctl
-        .receive_widget_event("export_result", "{\"ok\":1}", true)
-        .is_ok());
     ctl.dismiss_sheet();
     assert!(ctl.active_sheet_artifact_id.is_none());
+}
+
+#[test]
+fn seeded_only_a_registered_event_after_a_gesture_leaves_an_artifact() {
+    use crate::artifact_jail::*;
+    let ctl = ArtifactSessionController::new(1000.0, ["export".to_string()]);
+    let event = r#"{"action":"export","payload":{"ok":1}}"#;
+    for text in [event, r#" { "payload": {}, "action": "export" } "#] {
+        assert_eq!(ctl.receive_widget_event(text, true), Ok(()), "{text}");
+        assert_eq!(
+            ctl.receive_widget_event(text, false),
+            Err(ArtifactJailError::MissingUserGesture)
+        );
+    }
+    for text in [
+        "",
+        "export",
+        r#""export""#,
+        "{'action':'export','payload':{}}",
+        r#"{"action":"export","payload":{}"#,
+        r#"{"action":"export","payload":{}} {}"#,
+        r#"["export",{}]"#,
+        r#"{"action":"export"}"#,
+        r#"{"payload":{}}"#,
+        r#"{"action":1,"payload":{}}"#,
+        r#"{"action":"export","payload":1}"#,
+        r#"{"action":"export","payload":null}"#,
+        r#"{"action":"export","payload":{},"more":1}"#,
+        r#"{"action":"other","action":"export","payload":{}}"#,
+    ] {
+        assert_eq!(
+            ctl.receive_widget_event(text, true),
+            Err(ArtifactJailError::MalformedEvent),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        ctl.receive_widget_event(r#"{"action":"other","payload":{}}"#, true),
+        Err(ArtifactJailError::DisallowedAction("other".into()))
+    );
+    // The limit counts bytes, not characters.
+    let sized = |fill: String| format!(r#"{{"action":"export","payload":{{"x":"{fill}"}}}}"#);
+    let room = MAX_ARTIFACT_EVENT_BYTES - sized(String::new()).len();
+    assert_eq!(
+        ctl.receive_widget_event(&sized("a".repeat(room)), true),
+        Ok(())
+    );
+    assert_eq!(
+        ctl.receive_widget_event(&sized("é".repeat(room / 2 + 1)), true),
+        Err(ArtifactJailError::PayloadTooLarge)
+    );
 }
 
 #[test]
@@ -1348,7 +1427,7 @@ fn regression_segment_dot_rejection_symlink_clear_stale_origin_and_hardened_jail
     );
     let mut jail =
         WebIframeJailConfig::hardened("https://app.example", "https://sandbox.example").unwrap();
-    jail.csp = format!("{}; img-src data:image/SVG+XML", ARTIFACT_SANDBOX_CSP);
+    jail.csp = ARTIFACT_SANDBOX_CSP.replace("img-src data:", "img-src https:");
     assert!(matches!(
         jail.validate(),
         Err(ArtifactJailError::NetworkEgressBlocked(_))

@@ -66,7 +66,9 @@ fn card_worker(origin: f64) -> WorkerCore {
         requests: Default::default(),
         recovery: mac::Recovery::Ready,
         last_frame: None,
-        deadline_changed: false,
+        #[cfg(any(exact_sounds, not(exact_core_product)))]
+        voices: Default::default(),
+        wake_pending: false,
         #[cfg(exact_mac_modules)]
         modules: Default::default(),
         live_scroll_nodes: Default::default(),
@@ -139,7 +141,7 @@ fn worker_session_publishes_26_replies_with_errors_kept_answers_and_followup() {
     struct PollState {
         started: Vec<*mut c_void>,
     }
-    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void) {
+    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void, _: u32) {
         unsafe { (*ctx.cast::<PollState>()).started.push(req) };
     }
     extern "C" fn on_abort(_: *mut c_void, _: u64) {}
@@ -403,4 +405,305 @@ fn worker_session_preserves_two_step_hover_and_scroll_action_order() {
         );
         crate::captured::exact_shown_identity_release(id_ptr);
     }
+}
+
+#[cfg(exact_mac_modules)]
+#[test]
+fn a_timer_can_close_a_queued_stream_without_refusing_the_window() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::{exact_worker_app_modules_live, exact_worker_app_modules_publish};
+
+    let source = r#"
+component App:
+  state open = true
+  resource reading = weight() when open as shape number else empty()
+  task limit when reading > 0:
+    after(2000, close)
+  action close:
+    open = false
+  view:
+    text (open ? "open" : "closed")
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    plan.module(
+        SourcesId(0),
+        ("scale", "local/scale"),
+        "weight",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    let bytes = plan.finish().unwrap().encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 213, 16.));
+        let raw = guard.0;
+        let wake = attach_wake(raw);
+        let first = wait_revision(raw, &wake);
+        assert_eq!(revision_texts(&first), ["open"]);
+        let ticket = 1;
+        let worker = raw.cast::<WorkerSession>();
+        (*worker).error = "previous error".into();
+        let mut take = false;
+        assert!(!exact_worker_app_modules_publish(
+            raw,
+            ticket,
+            ptr::null(),
+            0,
+            &mut take
+        ));
+        assert!(!take);
+        assert_eq!(take_worker_error(raw), "previous error");
+        let deadline = || (&*worker).meta.0.lock().unwrap().armed_deadline;
+        (*worker)
+            .clock
+            .lock()
+            .unwrap()
+            .set_host(test_fixed_uptime)
+            .unwrap();
+        (*worker).clock.lock().unwrap().last_ms = 3000.;
+        let publish = |body: &[u8]| {
+            assert!(exact_worker_app_modules_live(raw, ticket));
+            let mut take = true;
+            assert!(exact_worker_app_modules_publish(
+                raw,
+                ticket,
+                body.as_ptr(),
+                body.len(),
+                &mut take
+            ));
+            assert!(!take);
+            (*worker).worker.as_ref().unwrap().turns(0).unwrap();
+            let revision = (*worker).drain_mailbox();
+            assert_eq!(take_worker_error(raw), "");
+            revision
+        };
+        assert!(deadline().is_none());
+        let before = *wake.count.lock().unwrap();
+        assert!(publish(b"1").is_none());
+        let arm = deadline().expect("a wake without a scene change");
+        assert_eq!(arm.time.at_ms, 5000.);
+        assert!(*wake.count.lock().unwrap() > before);
+        (*worker).clock.lock().unwrap().last_ms = arm.time.at_ms;
+        // Queue admission precedes decoding. Only the valid sample can run the timer.
+        assert!(publish(br#""heavy""#).is_none());
+        let before = *wake.count.lock().unwrap();
+        let closed = publish(b"2").expect("closing timer revision");
+        assert!(*wake.count.lock().unwrap() > before);
+        assert_eq!(revision_texts(&closed), ["closed"]);
+        assert!(!exact_worker_app_modules_live(raw, ticket));
+    }
+}
+
+#[cfg(exact_mac_modules)]
+#[test]
+fn a_reader_that_joins_a_stream_shows_its_latest_value_without_another_event() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::exact_worker_app_modules_publish;
+
+    let source = r#"
+component App:
+  resource reading = weight() as shape number else empty()
+  resource second = weight() when reading > 6 as shape number else empty()
+  view:
+    text `${reading} and ${second}`
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let stream = r#"{"stream":{"kind":"latest-value"}}"#;
+    let name = ("scale", "local/scale");
+    plan.module(SourcesId(0), name, "weight", false, true, "", "", stream);
+    let bytes = plan.finish().unwrap().encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 214, 16.));
+        let raw = guard.0;
+        let wake = attach_wake(raw);
+        wait_revision(raw, &wake);
+        let (body, mut take) = (b"7", false);
+        assert!(exact_worker_app_modules_publish(
+            raw,
+            1,
+            body.as_ptr(),
+            body.len(),
+            &mut take
+        ));
+        assert_eq!(revision_texts(&wait_revision(raw, &wake)), ["7 and 7"]);
+    }
+}
+
+#[cfg(exact_mac_modules)]
+#[test]
+fn a_call_that_arrives_between_the_calls_and_the_frame_wakes_main_again() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::{exact_worker_app_modules_publish, exact_worker_app_modules_take};
+
+    #[allow(clippy::too_many_arguments)]
+    extern "C" fn receive(
+        started: *mut c_void,
+        id: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: bool,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        unsafe { (*started.cast::<Vec<u64>>()).push(id) };
+    }
+    extern "C" fn cancel(_: *mut c_void, _: u64) {}
+
+    let source = r#"
+component App:
+  resource reading = weight() as shape number else empty()
+  resource second = height() when reading > 6 as shape number else empty()
+  view:
+    text `${second}`
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    for (index, name) in ["weight", "height"].into_iter().enumerate() {
+        let package = ("scale", "local/scale");
+        plan.module(
+            SourcesId(index as u32),
+            package,
+            name,
+            false,
+            true,
+            "",
+            "",
+            "",
+        );
+    }
+    let bytes = plan.finish().unwrap().encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 215, 16.));
+        let raw = guard.0;
+        let session = raw.cast::<WorkerSession>();
+        let settle = || {
+            (*session).worker.as_ref().unwrap().turns(0).unwrap();
+        };
+        let calls = || {
+            let mut started = Vec::<u64>::new();
+            let owner = ptr::from_mut(&mut started).cast();
+            exact_worker_app_modules_take(raw, owner, false, receive, cancel);
+            started
+        };
+        let wake = attach_wake(raw);
+        let wakes = || *wake.count.lock().unwrap();
+        settle();
+        // Main has taken the first call and not yet the frame when the next call arrives.
+        assert_eq!(calls(), [1]);
+        let body = b"7";
+        let mut take = false;
+        assert!(exact_worker_app_modules_publish(
+            raw,
+            1,
+            body.as_ptr(),
+            body.len(),
+            &mut take
+        ));
+        settle();
+        let before = wakes();
+        (*session).drain_mailbox();
+        assert_eq!(wakes(), before + 1, "nothing brings main back for the call");
+        assert_eq!(calls(), [2]);
+        (*session).drain_mailbox();
+        assert_eq!(wakes(), before + 1, "main has every call");
+    }
+}
+
+#[cfg(all(exact_mac_view_commands, exact_host_appkit, exact_native))]
+#[test]
+fn view_commands_wait_for_their_frame_and_survive_a_delta_retry() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::exact_worker_app_modules_through;
+
+    let source = r#"component App:
+  state count = 0
+  mutation result as shape number
+  action tap:
+    count = count + 1
+    send result = undo()
+  view:
+    button press=tap:
+      text (count < 2 ? `step ${count}` : "active")
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let package = ("ink", "local/ink");
+    plan.module(
+        SourcesId(0),
+        package,
+        "ink-view.undo",
+        true,
+        false,
+        "",
+        "",
+        "",
+    );
+    let bytes = plan.finish().unwrap().encode();
+    let exercise = |second_press: bool| unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 217, 16.));
+        let raw = guard.0;
+        let wake = attach_wake(raw);
+        let first = take_unsettled(raw, &wake);
+        let button = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let worker = || (&*raw.cast::<WorkerSession>()).worker.as_ref().unwrap();
+        let press = || {
+            worker().post(Event::Press { node: button.node }).unwrap();
+            worker().turns(0).unwrap();
+        };
+        let released = || exact_worker_app_modules_through(raw, true);
+        press();
+        assert_eq!(released(), 0);
+        assert!(exact_worker_acknowledge(raw, &receipt(&first)));
+        if second_press {
+            // Wait for the delta to publish before issuing the next command.
+            worker().turns(0).unwrap();
+            press();
+        }
+        let delta = take_unsettled(raw, &wake);
+        assert_eq!(delta.header.whole, 0);
+        assert_eq!(revision_texts(&delta), ["step 1"]);
+        assert_eq!(exact_worker_app_modules_through(raw, false), 1);
+        assert_eq!(released(), 0);
+        assert!(exact_worker_refuse(raw, &receipt(&delta)));
+        let retry = take_unsettled(raw, &wake);
+        assert_ne!(retry.header.whole, 0);
+        let through = if second_press { 2 } else { 1 };
+        assert_eq!(
+            revision_texts(&retry),
+            [if second_press { "active" } else { "step 1" }]
+        );
+        assert_eq!(exact_worker_app_modules_through(raw, false), through);
+        press();
+        assert_eq!(released(), 0);
+        assert_eq!(exact_worker_app_modules_through(raw, false), through);
+        assert!(exact_worker_acknowledge(raw, &receipt(&retry)));
+        worker().turns(0).unwrap();
+        if !second_press {
+            let next = take_unsettled(raw, &wake);
+            assert_eq!(released(), 1);
+            assert!(exact_worker_acknowledge(raw, &receipt(&next)));
+            worker().turns(0).unwrap();
+        }
+        assert_eq!(released(), through + 1);
+        press();
+        assert_eq!(released(), through + 2);
+    };
+    exercise(false);
+    exercise(true);
+}
+
+// These plans use the fixed measurer and never request AppKit control sizes.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+extern "C" fn exact_mac_control_metrics(_: u32, _: u32, _: &mut f32, _: &mut f32, _: &mut f32) {
+    unreachable!()
 }

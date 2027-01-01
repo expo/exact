@@ -3,18 +3,23 @@ use crate::plan::Plan;
 use exact_kernel_style::PropId;
 use exact_plan::{
     bytecode::{instructions, MAX_VALUE_DEPTH},
-    ActionsId, ArmsId, BindingKind, Code, ComponentUseActionsId, ComponentUsesId, HandlersId,
-    NodesId, Opcode, RegionKind, Stdlib, StrId, TypesId, Value,
+    ActionsId, ArmsId, BindingKind, BindingsId, BindingsRow, Code, ComponentUseActionsId,
+    ComponentUsesId, HandlersId, NodesId, NodesRow, Opcode, RegionKind, Stdlib, StrId, TypesId,
+    Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
+    sync::OnceLock,
 };
 
 #[path = "app_head.rs"]
 mod head;
+#[path = "image_paths.rs"]
+pub(crate) mod image_paths;
 
 pub(crate) type FileKey = (u64, u64, i64, i64);
 
@@ -60,9 +65,22 @@ impl Stamp {
 pub(crate) struct Fingerprint {
     stamp: Stamp,
     pub digest: String,
-    woff2_digest: Option<String>,
-    pub published_path: String,
+    /// What the site has for it: one file, or the pieces of a font that is split by script.
+    pub files: Vec<Published>,
+    font: bool,
     pub dims: Option<Option<(u32, u32)>>,
+    /// The file was an icon of the app when it was read.
+    icon: bool,
+    // A cached stylesheet can be published again without reading its bytes.
+    scroll_padding: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Published {
+    pub path: String,
+    pub digest: String,
+    /// The `unicode-range` of a piece of a font. Empty for a whole file.
+    pub range: String,
     emitted: Option<Emitted>,
 }
 
@@ -74,10 +92,13 @@ struct Emitted {
 }
 
 impl Fingerprint {
-    pub fn published_digest(&self) -> &str {
-        self.woff2_digest.as_deref().unwrap_or(&self.digest)
+    /// The file that stands for the asset. Of a font, it has the common characters.
+    pub fn published_path(&self) -> &String {
+        &self.files[0].path
     }
+}
 
+impl Published {
     pub fn reuse(&self, to: &Path) -> std::io::Result<(u64, Option<usize>)> {
         let emitted = self
             .emitted
@@ -107,12 +128,96 @@ impl Fingerprint {
 
 pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 
+pub(crate) fn published(assets: &Cache) -> impl Iterator<Item = &Published> + Clone {
+    assets.values().flat_map(|asset| &asset.files)
+}
+
+/// The fonts that one build encoded, by the digest of the source. A build that emits its page
+/// twice encodes each font once.
+pub(crate) struct Faces {
+    quality: brotlic::Quality,
+    jobs: crate::CheckJobs,
+    encoded: BTreeMap<String, Vec<Encoded>>,
+}
+
+/// One WOFF2 file: a font, or a piece of it.
+#[derive(Clone)]
+struct Encoded {
+    piece: &'static str,
+    range: String,
+    digest: String,
+    file: Vec<u8>,
+}
+
+impl Faces {
+    /// Only a published site needs the smallest files, which take much longer to make.
+    pub fn new(published: bool, jobs: crate::CheckJobs) -> Self {
+        let quality = if published {
+            brotlic::Quality::best()
+        } else {
+            brotlic::Quality::worst()
+        };
+        Self {
+            quality,
+            jobs,
+            encoded: BTreeMap::new(),
+        }
+    }
+
+    /// Encodes the fonts that this build has not encoded yet, several at a time. Returns how
+    /// many bytes that gave.
+    fn encode(&mut self, fonts: &[(&str, Fingerprint, Vec<u8>)]) -> Result<usize, String> {
+        let known = |font: &Fingerprint| self.encoded.contains_key(&font.digest);
+        let new: Vec<_> = fonts.iter().filter(|(_, font, _)| !known(font)).collect();
+        let mut pieces = Vec::new();
+        for (name, font, bytes) in new {
+            let whole = || {
+                vec![crate::font_pieces::Piece {
+                    name: "",
+                    range: String::new(),
+                    sfnt: bytes.clone(),
+                }]
+            };
+            let split = crate::font_pieces::split(bytes).unwrap_or_else(whole);
+            pieces.extend(split.into_iter().map(|piece| (name, &font.digest, piece)));
+        }
+        let encoded = crate::output_measure::in_parallel(
+            &pieces,
+            &self.jobs,
+            |(_, _, piece)| piece.sfnt.len(),
+            |(_, _, piece)| {
+                let file = crate::woff2::encode(&piece.sfnt, self.quality)?;
+                Ok::<_, String>((format!("{:x}", Sha256::digest(&file)), file))
+            },
+        );
+        let mut size = 0;
+        let mut fonts = BTreeMap::<_, Vec<_>>::new();
+        for ((name, source, piece), file) in pieces.into_iter().zip(encoded) {
+            let (digest, file) = file.map_err(|why| {
+                format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
+            })?;
+            size += file.len();
+            fonts.entry(source.clone()).or_default().push(Encoded {
+                piece: piece.name,
+                range: piece.range,
+                digest,
+                file,
+            });
+        }
+        self.encoded.extend(fonts);
+        Ok(size)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Collected {
     pub head: String,
+    pub site_head: head::SiteHead,
+    pub head_sources: crate::chunk_api::HeadSources,
     pub warnings: Vec<exact_diag::Diagnostic>,
     pub files: BTreeMap<String, Vec<u8>>,
     pub fingerprints: Cache,
+    pub templates: BTreeMap<String, crate::projection::props::artwork::Symbol>,
     pub reads: usize,
     pub hashed: usize,
 }
@@ -128,7 +233,7 @@ impl Collected {
     pub(crate) fn urls(&self) -> BTreeMap<String, String> {
         self.fingerprints
             .iter()
-            .map(|(name, fp)| (name.clone(), fp.published_path.clone()))
+            .map(|(name, fp)| (name.clone(), fp.published_path().clone()))
             .collect()
     }
 }
@@ -146,8 +251,11 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-fn local_asset(source: &str) -> Option<(&str, &str)> {
-    let path = source.strip_prefix('/').unwrap_or(source);
+pub(crate) fn local_asset(source: &str) -> Option<(&str, &str)> {
+    let path = source
+        .strip_prefix('/')
+        .unwrap_or(source)
+        .trim_start_matches("./");
     path.starts_with("assets/").then_some(())?;
     Some(path.split_at(path.find(['?', '#']).unwrap_or(path.len())))
 }
@@ -193,8 +301,9 @@ struct Projection {
 
 #[derive(Clone, Default)]
 struct AssetFlow {
-    /// Local `assets/...` string literals that may appear in this value (or inside a list/record/option
-    /// built from it), excluding literals consumed by `Concat` or comparison/predicate operations.
+    /// String literals that may appear in this value (or inside a list/record/option built from it),
+    /// excluding literals consumed by comparison/predicate operations. A `Concat` that starts
+    /// with a local path leaves only `assets/`.
     strings: BTreeSet<String>,
     /// True when this expression represents a query/fragment suffix (starting with `?` or `#`, or
     /// a concatenation starting with one), used to preserve `lhs` across `lhs + "?v=..."`.
@@ -211,11 +320,11 @@ struct AssetFlow {
 }
 
 impl AssetFlow {
-    fn source(source: Source) -> Self {
-        Self {
+    fn source(source: Source) -> Rc<Self> {
+        Rc::new(Self {
             sources: BTreeSet::from([(source, Projection::default())]),
             ..Self::default()
-        }
+        })
     }
 
     fn extend_from(&mut self, other: &Self) {
@@ -248,19 +357,14 @@ impl AssetFlow {
     }
 
     fn has_any_source(&self) -> bool {
-        !self.strings.is_empty() || !self.sources.is_empty()
+        !self.sources.is_empty() || self.strings.iter().any(|s| local_asset_literal(s))
     }
 
     fn apply_case(&mut self, case: CaseTransform) {
         if case == CaseTransform::Identity {
             return;
         }
-        self.strings = self
-            .strings
-            .iter()
-            .map(|s| case.apply(s))
-            .filter(|s| local_asset_literal(s))
-            .collect();
+        self.strings = self.strings.iter().map(|s| case.apply(s)).collect();
         self.sources = std::mem::take(&mut self.sources)
             .into_iter()
             .map(|(source, mut projection)| {
@@ -289,20 +393,34 @@ impl AssetFlow {
     }
 }
 
-fn stdlib_preserves_asset_strings(f: Stdlib) -> Option<bool> {
+fn call_assets(f: Stdlib, stack: &mut Vec<Rc<AssetFlow>>) -> AssetFlow {
+    let arity = f.arity();
+    let mut args = stack.drain(stack.len().saturating_sub(arity)..);
+    // Missing operands precede the values on the stack.
+    let mut result = if args.len() == arity {
+        args.next().map(Rc::unwrap_or_clone).unwrap_or_default()
+    } else {
+        AssetFlow::default()
+    };
     match f {
+        Stdlib::ToLowerCase => result.apply_case(CaseTransform::Lower),
+        Stdlib::ToUpperCase => result.apply_case(CaseTransform::Upper),
+        Stdlib::ToString => {}
+        Stdlib::Concat => {
+            for arg in args {
+                result.extend_from(&arg);
+            }
+            result.clear_url_flags();
+        }
         Stdlib::Slice
         | Stdlib::First
         | Stdlib::At
         | Stdlib::SortBy
         | Stdlib::Trim
-        | Stdlib::ToString
-        | Stdlib::ToLowerCase
-        | Stdlib::ToUpperCase
-        | Stdlib::Flat => Some(false),
-        Stdlib::Concat => Some(true),
-        _ => None,
+        | Stdlib::Flat => result.clear_url_flags(),
+        _ => return AssetFlow::default(),
     }
+    result
 }
 
 fn collect_value_assets(
@@ -312,29 +430,18 @@ fn collect_value_assets(
     out: &mut Vec<String>,
 ) {
     match value {
-        Value::HeapStr(_) | Value::InlineStr(_) if field_path.is_empty() => {
-            if let Some(s) = value.as_str() {
-                let candidate = case.apply(s);
-                if local_asset_literal(&candidate) {
-                    out.push(candidate);
-                }
-            }
+        exact_plan::str_value!() if field_path.is_empty() => {
+            out.push(case.apply(value.text()));
         }
         Value::Option(Some(inner)) => collect_value_assets(inner, field_path, case, out),
-        Value::List(items) => {
-            for item in items.iter() {
-                collect_value_assets(item, field_path, case, out);
+        Value::Record(fields) if !field_path.is_empty() => {
+            if let Some(field) = fields.get(field_path[0] as usize) {
+                collect_value_assets(field, &field_path[1..], case, out);
             }
         }
-        Value::Record(fields) => {
-            if let Some((&idx, rest)) = field_path.split_first() {
-                if let Some(field) = fields.get(idx as usize) {
-                    collect_value_assets(field, rest, case, out);
-                }
-            } else {
-                for field in fields.iter() {
-                    collect_value_assets(field, &[], case, out);
-                }
+        Value::List(items) | Value::Record(items) => {
+            for item in items.iter() {
+                collect_value_assets(item, field_path, case, out);
             }
         }
         _ => {}
@@ -360,16 +467,28 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
         .map(|(i, ins)| (ins.pc, i))
         .collect();
     let mut stored: BTreeMap<Output, AssetFlow> = BTreeMap::new();
-    let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), &[], &mut stored);
+    let returned = analyze_flow_range(
+        plan,
+        &insns,
+        &pc_map,
+        0,
+        insns.len(),
+        Vec::new(),
+        &mut stored,
+    );
     Some(BodyFlow { returned, stored })
 }
 
-fn join_flow_vec(cur: &mut Vec<AssetFlow>, incoming: &[AssetFlow]) {
-    if cur.len() < incoming.len() {
-        cur.resize_with(incoming.len(), AssetFlow::default);
+// Branches share the stack prefix and enclosing locals. Joining a value
+// with itself cannot add a source, even for a deeply nested record.
+fn join_flow_vec(cur: &mut Vec<Rc<AssetFlow>>, incoming: &[Rc<AssetFlow>]) {
+    for (old, new) in cur.iter_mut().zip(incoming) {
+        if !Rc::ptr_eq(old, new) {
+            Rc::make_mut(old).extend_from(new);
+        }
     }
-    for (c, i) in cur.iter_mut().zip(incoming) {
-        c.extend_from(i);
+    if cur.len() < incoming.len() {
+        cur.extend_from_slice(&incoming[cur.len()..]);
     }
 }
 
@@ -379,7 +498,7 @@ fn analyze_flow_range(
     pc_map: &BTreeMap<usize, usize>,
     start: usize,
     end: usize,
-    init_locals: &[AssetFlow],
+    init_locals: Vec<Rc<AssetFlow>>,
     stored: &mut BTreeMap<Output, AssetFlow>,
 ) -> AssetFlow {
     #[cfg(test)]
@@ -389,11 +508,11 @@ fn analyze_flow_range(
     }
     // Plan jumps only go forward. Visit targets in instruction order so every
     // predecessor contributes before we run the shared tail, then drop the join.
-    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals.to_vec()))]);
+    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals))]);
     let mut returned = AssetFlow::default();
     while let Some((mut idx, (mut stack, mut locals))) = pending.pop_first() {
         while idx < end {
-            let mut enqueue = |target, stack: Vec<AssetFlow>, locals: Vec<AssetFlow>| {
+            let mut enqueue = |target, stack: Vec<Rc<AssetFlow>>, locals: Vec<Rc<AssetFlow>>| {
                 if target == end {
                     if let Some(top) = stack.last() {
                         returned.extend_from(top);
@@ -417,24 +536,22 @@ fn analyze_flow_range(
                 Opcode::Str => {
                     let mut f = AssetFlow::default();
                     let s = plan.str(StrId(a0 as u32));
+                    f.strings.insert(s.to_owned());
                     if local_asset_literal(s) {
-                        f.strings.insert(s.to_owned());
-                        if s.contains(['?', '#']) {
-                            f.has_query_or_fragment = true;
-                        }
+                        f.has_query_or_fragment = s.contains(['?', '#']);
                     } else if s.starts_with('?') || s.starts_with('#') {
                         f.url_suffix = true;
                     }
-                    stack.push(f);
+                    stack.push(Rc::new(f));
                 }
                 Opcode::Some | Opcode::Unwrap => {
                     let mut v = stack.pop().unwrap_or_default();
-                    v.clear_url_flags();
+                    Rc::make_mut(&mut v).clear_url_flags();
                     stack.push(v);
                 }
                 Opcode::Field => {
-                    let v = stack.pop().unwrap_or_default();
-                    stack.push(v.select_field(a0 as u16));
+                    let v = stack.pop().map(Rc::unwrap_or_clone).unwrap_or_default();
+                    stack.push(Rc::new(v.select_field(a0 as u16)));
                 }
                 Opcode::LoadSlot => stack.push(AssetFlow::source(Source::Slot(a0 as u32))),
                 Opcode::LoadDerive => stack.push(AssetFlow::source(Source::Derive(a0 as u32))),
@@ -452,25 +569,25 @@ fn analyze_flow_range(
                     let count = plan.type_(TypesId(a0 as u32)).fields.len as usize;
                     let mut fields = BTreeMap::new();
                     for fi in (0..count).rev() {
-                        if let Some(mut v) = stack.pop() {
+                        if let Some(mut v) = stack.pop().map(Rc::unwrap_or_clone) {
                             v.clear_url_flags();
                             fields.insert(fi as u16, v);
                         }
                     }
-                    stack.push(AssetFlow {
+                    stack.push(Rc::new(AssetFlow {
                         fields,
                         ..AssetFlow::default()
-                    });
+                    }));
                 }
                 Opcode::List => {
                     let mut merged = AssetFlow::default();
                     for _ in 0..(a0 as usize) {
-                        if let Some(mut v) = stack.pop() {
-                            v.clear_url_flags();
+                        if let Some(v) = stack.pop() {
                             merged.extend_from(&v);
                         }
                     }
-                    stack.push(merged);
+                    merged.clear_url_flags();
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
@@ -478,16 +595,21 @@ fn analyze_flow_range(
                     // A joined value can be both a suffix on one branch and a
                     // complete asset URL on another. Keep both possibilities.
                     if lhs.has_query_or_fragment || (rhs.url_suffix && lhs.has_any_source()) {
-                        lhs.has_query_or_fragment = true;
+                        Rc::make_mut(&mut lhs).has_query_or_fragment = true;
                         stack.push(lhs);
                     } else if lhs.url_suffix {
                         // `"?v=" + version` remains a URL suffix for an outer `${icon}${suffix}`.
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             url_suffix: true,
                             ..AssetFlow::default()
-                        });
+                        }));
                     } else {
-                        stack.push(AssetFlow::default());
+                        // Keep the folder of a joined path. It names no file to collect.
+                        let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
+                        stack.push(Rc::new(AssetFlow {
+                            strings: local.then(|| "assets/".into()).into_iter().collect(),
+                            ..AssetFlow::default()
+                        }));
                     }
                 }
                 Opcode::StoreSlot => {
@@ -539,63 +661,40 @@ fn analyze_flow_range(
                     let cb_end = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
                     let mut cb_locals = locals.clone();
                     cb_locals.push(list_flow.clone());
-                    cb_locals.push(AssetFlow::default());
-                    let cb_out = analyze_flow_range(
-                        plan,
-                        insns,
-                        pc_map,
-                        idx + 1,
-                        cb_end,
-                        &cb_locals,
-                        stored,
-                    );
+                    cb_locals.push(Rc::default());
+                    let cb_out =
+                        analyze_flow_range(plan, insns, pc_map, idx + 1, cb_end, cb_locals, stored);
                     stack.push(if ins.op == Opcode::Filter {
                         list_flow
                     } else {
-                        cb_out
+                        Rc::new(cb_out)
                     });
                     next_idx = Some(cb_end);
                 }
+                // Each pair is a name and its value.
+                Opcode::NativeProps => {
+                    let mut merged = AssetFlow::default();
+                    for _ in 0..a0 as usize {
+                        merged.extend_from(&stack.pop().unwrap_or_default());
+                        stack.pop();
+                    }
+                    merged.clear_url_flags();
+                    stack.push(Rc::new(merged));
+                }
                 Opcode::Call => {
                     let Some(f) = Stdlib::from_wire(a0 as u8) else {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                         idx += 1;
                         continue;
                     };
-                    let arity = f.arity();
-                    let mut args = Vec::with_capacity(arity);
-                    for _ in 0..arity {
-                        args.push(stack.pop().unwrap_or_default());
-                    }
-                    args.reverse();
-                    let mut out = AssetFlow::default();
-                    if let Some(all_args) = stdlib_preserves_asset_strings(f) {
-                        if all_args {
-                            for arg in &args {
-                                out.extend_from(arg);
-                            }
-                        } else if let Some(first) = args.first() {
-                            out.extend_from(first);
-                        }
-                    }
-                    match f {
-                        Stdlib::ToLowerCase => out.apply_case(CaseTransform::Lower),
-                        Stdlib::ToUpperCase => out.apply_case(CaseTransform::Upper),
-                        _ => {}
-                    }
-                    if !matches!(
-                        f,
-                        Stdlib::ToString | Stdlib::ToLowerCase | Stdlib::ToUpperCase
-                    ) {
-                        out.clear_url_flags();
-                    }
-                    stack.push(out);
+                    let out = call_assets(f, &mut stack);
+                    stack.push(Rc::new(out));
                 }
                 _ => {
                     let (pop, produces) = plan.stack_effect(&ins).expect("calls handled above");
                     stack.truncate(stack.len().saturating_sub(pop));
                     if produces {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                     }
                 }
             }
@@ -622,22 +721,73 @@ fn analyze_flow_range(
     returned
 }
 
+type ActionStores = OnceLock<BTreeMap<Output, AssetFlow>>;
+
+#[derive(Default)]
+pub(crate) struct SourceIndex {
+    writers: BTreeMap<Output, Vec<u32>>,
+    // Different image and colour bindings can read the same action. Only
+    // the field selection and the caller depend on the binding.
+    stores: OnceLock<Box<[ActionStores]>>,
+    handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
+    slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
+    uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
+}
+
+impl SourceIndex {
+    fn new(plan: &Plan) -> Self {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.asset_indexes);
+        let mut index = Self::default();
+        for (aid, action) in plan.actions.iter().enumerate() {
+            let mut record = |output| index.writers.entry(output).or_default().push(aid as u32);
+            for w in action.writes.iter() {
+                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
+            }
+            let code = plan.code(action.body);
+            let implicit = action.writes.is_empty();
+            if !implicit && !code.contains(&(Opcode::CallActionProp as u8)) {
+                continue;
+            }
+            for ins in instructions(code).flatten() {
+                let id = ins.args[0] as u32;
+                if ins.op == Opcode::StoreSlot && implicit {
+                    record(Output::Slot(id));
+                } else if ins.op == Opcode::CallActionProp {
+                    for arg in 0..ins.args[1] as u16 {
+                        record(Output::Argument(ActionsId(id), arg));
+                    }
+                }
+            }
+        }
+        for (site, node) in plan.view_nodes() {
+            for hid in node.handlers.iter() {
+                let entry = index.handlers.entry(plan.handler(hid).action);
+                entry.or_default().push((NodesId(site as u32), hid));
+            }
+        }
+        for uf in &plan.component_use_frames {
+            for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
+                let action = plan.component_use_action(act_id).target;
+                let entry = index.slots.entry(action);
+                entry.or_default().push((uf.use_id, slot_idx, act_id));
+            }
+        }
+        for (idx, u) in plan.component_uses.iter().enumerate() {
+            let uses = index.uses.entry(u.def).or_default();
+            uses.push(ComponentUsesId(idx as u32));
+        }
+        index
+    }
+}
+
+type Visit<T> = (T, Option<ArmsId>, Option<ComponentUsesId>, Projection);
+
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
-    slot_owners: BTreeMap<exact_plan::RegionsId, ComponentUsesId>,
-    writers: BTreeMap<Output, Vec<u32>>,
-    action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
-    action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
-    def_uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
-    action_flows: BTreeMap<u32, Option<BodyFlow>>,
+    sources: &'a SourceIndex,
     out: Vec<String>,
-    seen_code: BTreeSet<(
-        u32,
-        u32,
-        Option<ArmsId>,
-        Option<ComponentUsesId>,
-        Projection,
-    )>,
+    seen_code: BTreeSet<Visit<(u32, u32)>>,
     seen_slots: BTreeSet<(u32, Projection)>,
     seen_derives: BTreeSet<(u32, Option<ComponentUsesId>, Projection)>,
     seen_resources: BTreeSet<(u32, Projection)>,
@@ -645,70 +795,15 @@ struct AssetWalker<'a, 'b> {
     seen_action_params: BTreeSet<(u32, u16, Option<ComponentUsesId>, Projection)>,
     #[cfg(test)]
     visits: tests::Visits,
-    queue: Vec<(Code, Option<ArmsId>, Option<ComponentUsesId>, Projection)>,
+    queue: Vec<Visit<Code>>,
 }
 
 impl<'a, 'b> AssetWalker<'a, 'b> {
     fn new(plan: &'a Plan<'b>, seeds: &[(Code, Option<ArmsId>)]) -> Self {
-        let mut writers: BTreeMap<Output, Vec<u32>> = BTreeMap::new();
-        for (aid, action) in plan.actions.iter().enumerate() {
-            let mut record = |output| writers.entry(output).or_default().push(aid as u32);
-            for w in action.writes.iter() {
-                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
-            }
-            if !action.writes.is_empty() && plan.component_use_actions.is_empty() {
-                continue;
-            }
-            let code = plan.code(action.body);
-            if action.writes.is_empty()
-                || (!plan.component_use_actions.is_empty()
-                    && code.contains(&(Opcode::CallActionProp as u8)))
-            {
-                for ins in instructions(code).flatten() {
-                    let id = ins.args[0] as u32;
-                    if ins.op == Opcode::StoreSlot && action.writes.is_empty() {
-                        record(Output::Slot(id));
-                    } else if ins.op == Opcode::CallActionProp {
-                        for arg in 0..ins.args[1] as u16 {
-                            record(Output::Argument(ActionsId(id), arg));
-                        }
-                    }
-                }
-            }
-        }
-        let mut action_handlers: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (site, node) in plan.view_nodes() {
-            for hid in node.handlers.iter() {
-                let entry = action_handlers.entry(plan.handler(hid).action);
-                entry.or_default().push((NodesId(site as u32), hid));
-            }
-        }
-        let mut slot_owners = BTreeMap::new();
-        let mut action_slots: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for uf in &plan.component_use_frames {
-            if let Some(arm) = uf.slot_arm {
-                slot_owners.insert(plan.arm(arm).region, uf.use_id);
-            }
-            for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
-                let entry = action_slots.entry(plan.component_use_action(act_id).target);
-                entry.or_default().push((uf.use_id, slot_idx, act_id));
-            }
-        }
-        let mut def_uses: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (idx, u) in plan.component_uses.iter().enumerate() {
-            def_uses
-                .entry(u.def)
-                .or_default()
-                .push(ComponentUsesId(idx as u32));
-        }
+        let sources = &plan.facts.view.asset_sources;
         Self {
             plan,
-            slot_owners,
-            writers,
-            action_handlers,
-            action_slots,
-            def_uses,
-            action_flows: BTreeMap::new(),
+            sources: sources.get_or_init(|| SourceIndex::new(plan)),
             out: Vec::new(),
             seen_code: BTreeSet::new(),
             seen_slots: BTreeSet::new(),
@@ -726,28 +821,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
     }
 
     /// Slot fills inherit the caller's scope. Only lexical regions consume depth.
-    fn scope_region(
-        &self,
-        mut arm: Option<ArmsId>,
-        mut depth: u16,
-    ) -> Option<exact_plan::RegionsId> {
-        let mut hops = 0;
-        while let Some(id) = arm {
-            let rid = self.plan.arm(id).region;
-            if let Some(&uid) = self.slot_owners.get(&rid) {
-                hops += 1;
-                (hops <= self.plan.component_use_frames.len()).then_some(())?;
-                let u = self.plan.component_use(uid);
-                arm = self.plan.caller_arm(u);
-            } else if depth == 0 {
-                return Some(rid);
-            } else {
-                depth -= 1;
-                hops = 0;
-                arm = self.plan.region(rid).arm;
-            }
-        }
-        None
+    fn scope_region(&self, arm: Option<ArmsId>, depth: u16) -> Option<exact_plan::RegionsId> {
+        self.plan
+            .lexical_arms(arm)
+            .get(depth as usize)
+            .map(|&(_, rid)| rid)
     }
 
     fn enqueue_action_param(
@@ -757,12 +835,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         projection: &Projection,
         flows: &mut Vec<(AssetFlow, Option<ArmsId>, Option<ComponentUsesId>)>,
     ) {
+        let sources = self.sources;
         let mut pending = vec![(action_id, param_idx, None, projection.clone())];
         while let Some((aid, pidx, active_use, projection)) = pending.pop() {
-            if !self
-                .seen_action_params
-                .insert((aid.0, pidx, active_use, projection.clone()))
-            {
+            let key = (aid.0, pidx, active_use, projection.clone());
+            if !self.seen_action_params.insert(key) {
                 continue;
             }
             for (caller, flow) in self.outputs(Output::Argument(aid, pidx), &projection) {
@@ -773,7 +850,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 }
                 flows.push((flow, None, active_use));
             }
-            for &(site, hid) in self.action_handlers.get(&aid).into_iter().flatten() {
+            for &(site, hid) in sources.handlers.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
                 {
                     self.visits.handlers += 1;
@@ -787,7 +864,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                     ));
                 }
             }
-            for &(use_id, slot_idx, act_id) in self.action_slots.get(&aid).into_iter().flatten() {
+            for &(use_id, slot_idx, act_id) in sources.slots.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
                 {
                     self.visits.action_slots += 1;
@@ -829,7 +906,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         if let Some((def, index)) = prop {
             let uses = match &context {
                 Some(uid) => std::slice::from_ref(uid),
-                None => self.def_uses.get(&def).map_or(&[][..], Vec::as_slice),
+                None => self.sources.uses.get(&def).map_or(&[][..], Vec::as_slice),
             };
             for &uid in uses {
                 #[cfg(test)]
@@ -867,18 +944,26 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
     }
 
-    fn outputs(&mut self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
+    fn outputs(&self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
         let plan = self.plan;
-        self.writers
+        self.sources
+            .writers
             .get(&output)
             .into_iter()
             .flatten()
             .filter_map(|&aid| {
-                let body = self
-                    .action_flows
-                    .entry(aid)
-                    .or_insert_with(|| analyze_flow(plan, plan.actions[aid as usize].body));
-                let flow = body.as_ref()?.stored.get(&output)?;
+                let actions = self
+                    .sources
+                    .stores
+                    .get_or_init(|| (0..plan.actions.len()).map(|_| OnceLock::new()).collect());
+                let stores = actions[aid as usize].get_or_init(|| {
+                    #[cfg(test)]
+                    crate::census::record_visit(&plan.facts.publication_work.asset_writers);
+                    analyze_flow(plan, plan.actions[aid as usize].body)
+                        .map(|body| body.stored)
+                        .unwrap_or_default()
+                });
+                let flow = stores.get(&output)?;
                 Some((ActionsId(aid), flow.clone().project(projection)))
             })
             .collect()
@@ -939,7 +1024,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 
     fn run(&mut self) -> Vec<String> {
         while let Some((code, arm, context, projection)) = self.queue.pop() {
-            let key = (code.offset, code.len, arm, context, projection.clone());
+            let key = ((code.offset, code.len), arm, context, projection.clone());
             if code.len != 0 && self.seen_code.insert(key) {
                 if let Some(body) = analyze_flow(self.plan, code) {
                     self.follow(body.returned.project(&projection), arm, context);
@@ -956,58 +1041,243 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 /// unrelated UI text in `plan.strings` or treating template-concatenation fragments
 /// (like `"/assets/product/"` in `` `${base}/assets/product/${id}` ``) as standalone local files.
 fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<String> {
-    AssetWalker::new(plan, seeds).run()
+    let mut sources = AssetWalker::new(plan, seeds).run();
+    sources.retain(|s| local_asset_literal(s));
+    sources
+}
+
+/// Whether the binding is the source of a player, or of a `source` in it.
+fn media_source(node: &NodesRow, binding: &BindingsRow) -> bool {
+    binding.id == PropId::Src as u16
+        && node.node_type != exact_kernel_style::NodeType::WebView as u8
+}
+
+/// The files under `assets/` that the pictures and players of a plan name, each with the node
+/// and the binding that names it.
+pub fn named_files(plan: &exact_plan::Plan) -> Vec<(NodesId, BindingsId, String)> {
+    let plan = &Plan::new(plan);
+    let mut files = Vec::new();
+    for (id, node) in (0..).map(NodesId).zip(plan.nodes.iter()) {
+        for at in node.bindings.iter() {
+            let binding = plan.binding(at);
+            let shown = [
+                PropId::ImageSource,
+                PropId::ImagePlaceholder,
+                PropId::Poster,
+                PropId::MediaArtwork,
+            ];
+            if binding.kind != BindingKind::Prop
+                || !(shown.iter().any(|&prop| binding.id == prop as u16)
+                    || media_source(&node, &binding))
+            {
+                continue;
+            }
+            let names = dynamic_asset_sources(plan, &[(binding.expr, node.arm)]);
+            let names = names.iter().filter_map(|name| Some(local_asset(name)?.0));
+            files.extend(
+                BTreeSet::from_iter(names)
+                    .into_iter()
+                    .map(|name| (id, at, name.into())),
+            );
+        }
+    }
+    files
+}
+
+/// Every string literal that can become the value of an expression read in `arm`.
+pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet<String> {
+    AssetWalker::new(plan, &[(code, arm)])
+        .run()
+        .into_iter()
+        .collect()
+}
+
+/// The file of a source that names a picture which `writeImage` can copy.
+pub(crate) fn picture(source: &str) -> Option<&str> {
+    let (name, _) = local_asset(source)?;
+    let (_, kind) = name.rsplit_once('.')?;
+    let kinds = ["png", "jpg", "jpeg", "webp", "gif", "avif"];
+    kinds
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(kind))
+        .then_some(name)
+}
+
+/// Follow only AtomFace.icon through list literals, state and action writes.
+pub(crate) fn atom_icons(plan: &Plan) -> BTreeSet<String> {
+    let seeds: Vec<_> = plan
+        .view_nodes()
+        .filter_map(|(_, node)| {
+            let faces = crate::plan::first_prop(plan, &node, PropId::AtomFaces)?;
+            if !crate::regions::emitted_node(plan, &node) {
+                return None;
+            }
+            Some((faces.expr, node.arm))
+        })
+        .collect();
+    if seeds.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut walker = AssetWalker::new(plan, &seeds);
+    let icon = exact_kernel_style::decorations::ATOM_FACE_FIELDS
+        .iter()
+        .position(|name| *name == "icon")
+        .expect("AtomFace has an icon field");
+    for (_, _, _, projection) in &mut walker.queue {
+        projection.path.push(icon as u16);
+    }
+    walker.run().into_iter().filter(|s| !s.is_empty()).collect()
+}
+
+/// The images that the markers of a map can show.
+pub(crate) fn map_images(plan: &Plan) -> Vec<String> {
+    let map = |node: &_| crate::modules::native_view_tag(plan, node) == Some("exact-map");
+    let nodes = plan.view_nodes().filter(|(_, node)| map(node));
+    let seeds: Vec<_> = nodes
+        .filter_map(|(_, node)| {
+            let props = crate::plan::first_prop(plan, &node, PropId::NativeViewProps)?;
+            Some((props.expr, node.arm))
+        })
+        .collect();
+    let mut images = AssetWalker::new(plan, &seeds).run();
+    images.retain(|s| s.starts_with("symbol:sf/") || local_asset_literal(s));
+    images
 }
 
 pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
     manifest: Option<&serde_json::Value>,
+    templates: &serde_json::Value,
     installed: Option<&Cache>,
     emit: bool,
+    faces: &mut Faces,
     resolve: &mut crate::ResolveInput,
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
-    let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
+    // An image or atom can read a template name that looks like a path. Image choices are
+    // walked apart from those of a video.
+    let template = |source: &str| templates.get(source).is_some();
+    let mut computed = BTreeSet::new();
+    let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
-            let is_media_src = binding.id == PropId::Src as u16
-                && node.node_type == exact_kernel_style::NodeType::Video as u8;
+            let is_media_src = media_source(&node, &binding);
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
+                    || binding.id == PropId::HeadImage as u16 && manifest.is_some()
                     || binding.id == PropId::Poster as u16
+                    || binding.id == PropId::ImagePlaceholder as u16
+                    || binding.id == PropId::MediaArtwork as u16
                     || is_media_src)
             {
                 continue;
             }
+            let named = templates.is_object() && binding.id == PropId::ImageSource as u16;
             match crate::lowering::text(plan, binding.expr) {
+                Ok(Some(source)) if named && template(&source) => {}
                 Ok(Some(source)) => sources.push(source),
-                _ => dynamic_seeds.push((binding.expr, node.arm)),
+                _ => {
+                    dynamic_seeds[usize::from(named)].push((binding.expr, node.arm));
+                    if is_media_src {
+                        continue;
+                    }
+                    let value = crate::bindings::initial(plan, binding.expr);
+                    if let Some((name, _)) = value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .filter(|source| !named || !template(source))
+                        .and_then(local_asset)
+                    {
+                        computed.insert(name.to_owned());
+                    }
+                }
             }
         }
     }
-    if !dynamic_seeds.is_empty() {
-        sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
+    for (named, seeds) in dynamic_seeds.iter().enumerate() {
+        if !seeds.is_empty() {
+            // A path can carry a query that the walk leaves out, so a file of that name counts.
+            sources.extend(
+                dynamic_asset_sources(plan, seeds)
+                    .into_iter()
+                    .filter(|source| {
+                        named == 0
+                            || !template(source)
+                            || local_asset(source)
+                                .is_some_and(|(name, _)| resolve(&app.join(name)).is_ok())
+                    }),
+            );
+        }
+    }
+    sources.extend(
+        plan.facts
+            .replies
+            .icons
+            .iter()
+            .filter(|s| !template(s) && local_asset_literal(s))
+            .cloned(),
+    );
+    for image in map_images(plan) {
+        if image.starts_with("symbol:") {
+            return Err(format!(
+                "{image} is an SF Symbol, which only a map on iOS and macOS draws; give the marker an image under assets/ on the web"
+            ));
+        }
+        sources.push(image);
+    }
+    if crate::modules::copies_pictures(plan) {
+        // `writeImage` takes a computed name too, so each picture that the app names in full counts.
+        let named = plan.strings.iter().filter_map(|s| picture(s));
+        computed.extend(named.map(str::to_owned));
+        let listed = manifest.map(|_| contract::Manifest::read(app)?.assets(app, "web"));
+        computed.extend(
+            listed
+                .transpose()?
+                .into_iter()
+                .flatten()
+                .filter(|s| picture(s).is_some()),
+        );
     }
     let fonts: BTreeSet<_> = plan
         .faces
         .iter()
         .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
         .collect();
-    let mut add = |result: &mut Collected, name: &str| -> Result<(), String> {
+    let icons: BTreeSet<_> = manifest
+        .and_then(|m| m["icons"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|icon| local_asset(icon["src"].as_str()?))
+        .map(|(name, _)| name)
+        .collect();
+    // The fingerprint and the bytes of a file, unless the site already has it.
+    let mut read = |result: &mut Collected, name: &str, required: bool| {
         if result.fingerprints.contains_key(name) {
-            return Ok(());
+            return Ok(None);
         }
         if name
             .split('/')
             .any(|p| p.is_empty() || p == "." || p == "..")
         {
+            if !required {
+                return Ok(None);
+            }
             return Err(format!(
                 "Local asset {name} needs a path without empty or dot segments"
             ));
         }
-        let path = resolve(&app.join(name)).map_err(|e| {
+        let path = resolve(&app.join(name));
+        // A computed URL may instead reach a published file through a redirect.
+        if !required
+            && path
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(None);
+        }
+        let path = path.map_err(|e| {
             format!("Cannot open local asset {name}: {e}; add it to the app or correct its source")
         })?;
         if !path.starts_with(app) {
@@ -1019,15 +1289,21 @@ pub(crate) fn collect(
             format!("Cannot read local asset {name}: {error}; restore its readable bytes")
         };
         let stamp = Stamp::read(&path, true).map_err(refused)?;
-        let font = fonts.contains(name);
+        let (font, icon) = (fonts.contains(name), icons.contains(name));
         let prior = installed
             .and_then(|assets| assets.get(name))
-            .filter(|asset| asset.woff2_digest.is_some() == font);
+            .filter(|asset| asset.font == font);
         if let Some(previous) = prior.filter(|asset| {
-            asset.stamp == stamp && asset.dims.is_some() && (!emit || asset.emitted.is_some())
+            let kept = |file: &Published| file.emitted.as_ref().is_some_and(|e| e.path.exists());
+            // The icons are decoded only after a read, so an image that becomes one is read again.
+            let checked = asset.icon || !icon;
+            asset.stamp == stamp
+                && asset.dims.is_some()
+                && checked
+                && (!emit || asset.files.iter().all(kept))
         }) {
             result.fingerprints.insert(name.into(), previous.clone());
-            return Ok(());
+            return Ok(None);
         }
         let bytes = fs::read(&path).map_err(refused)?;
         if Stamp::read(&path, true).map_err(refused)? != stamp {
@@ -1038,57 +1314,111 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let dims = Some(crate::img_dims::decode(&bytes));
-        // The build record tracks the source. The URL and artifact identify the served bytes.
-        let (published_path, woff2_digest, bytes) = if font {
-            let encoded = crate::woff2::encode(&bytes).map_err(|why| {
-                format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
-            })?;
-            result.hashed += encoded.len();
-            let hash = format!("{:x}", Sha256::digest(&encoded));
-            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            (
-                hashed_path(&format!("{stem}.woff2"), &hash),
-                Some(hash),
-                encoded,
-            )
-        } else {
-            (hashed_path(name, &digest), None, bytes)
-        };
-        let emitted = prior
-            .filter(|asset| asset.digest == digest)
-            .and_then(|asset| asset.emitted.clone());
-        result.fingerprints.insert(
-            name.into(),
-            Fingerprint {
-                stamp,
-                digest,
-                woff2_digest,
-                published_path: published_path.clone(),
-                dims,
-                emitted,
+        let same = prior.filter(|asset| asset.digest == digest);
+        let files = same.map_or_else(
+            || {
+                vec![Published {
+                    path: hashed_path(name, &digest),
+                    digest: digest.clone(),
+                    range: String::new(),
+                    emitted: None,
+                }]
             },
+            |asset| asset.files.clone(),
         );
-        if emit {
-            result.files.insert(published_path, bytes);
-        }
-        Ok(())
+        let file = Fingerprint {
+            stamp,
+            digest,
+            files,
+            font,
+            dims: Some(crate::img_dims::decode(&bytes)),
+            icon,
+            scroll_padding: name.ends_with(".css")
+                && head::scroll_padding(&String::from_utf8_lossy(&bytes).to_ascii_lowercase()),
+        };
+        Ok(Some((file, bytes)))
     };
+    let publish = |result: &mut Collected, name: &str, file: Fingerprint, bytes: Vec<Vec<u8>>| {
+        if emit {
+            let files = file.files.iter().map(|file| file.path.clone());
+            result.files.extend(files.zip(bytes));
+        }
+        result.fingerprints.insert(name.into(), file);
+    };
+    let mut pending = Vec::new();
+    for name in &fonts {
+        let font = read(&mut result, name, true)?;
+        pending.extend(font.map(|(file, bytes)| (*name, file, bytes)));
+    }
+    result.hashed += faces.encode(&pending)?;
+    for (name, mut font, _) in pending {
+        // The build record tracks the source. The URL and artifact identify the served bytes.
+        let encoded = &faces.encoded[&font.digest];
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let installed = std::mem::take(&mut font.files);
+        let files = encoded.iter().map(|encoded| {
+            let piece = if encoded.piece.is_empty() { "" } else { "." };
+            let file = format!("{stem}{piece}{}.woff2", encoded.piece);
+            let path = hashed_path(&file, &encoded.digest);
+            let before = installed.iter().find(|file| file.path == path);
+            Published {
+                emitted: before.and_then(|file| file.emitted.clone()),
+                path,
+                digest: encoded.digest.clone(),
+                range: encoded.range.clone(),
+            }
+        });
+        font.files = files.collect();
+        let bytes = encoded.iter().map(|encoded| encoded.file.clone());
+        publish(&mut result, name, font, bytes.collect());
+    }
+    let mut collect = |result: &mut Collected, name: &str, required: bool| {
+        if let Some((file, bytes)) = read(result, name, required)? {
+            publish(result, name, file, vec![bytes]);
+        }
+        Ok::<_, String>(())
+    };
+    let mut add = |result: &mut Collected, name: &str| collect(result, name, true);
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
-    for row in &plan.icons {
-        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
-            add(&mut result, &file)?;
-        }
+    for (name, value) in templates.as_object().into_iter().flatten() {
+        let file = value
+            .as_str()
+            .expect("the manifest admits local template paths");
+        add(&mut result, file)?;
+        let asset = &result.fingerprints[file];
+        let dims = asset
+            .dims
+            .flatten()
+            .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
+        let url = format!(
+            "{}{}",
+            crate::embed_build::root(plan),
+            asset.published_path()
+        );
+        let art = crate::projection::props::artwork::template(&url, dims);
+        result.templates.insert(name.clone(), art);
+    }
+    for file in icon_files(plan) {
+        add(&mut result, &file)?;
     }
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
     }
-    for name in &fonts {
-        add(&mut result, name)?;
+    for sound in crate::commands::played_sounds(plan) {
+        add(&mut result, plan.str(sound.src))?;
+    }
+    for name in &computed {
+        collect(&mut result, name, false)?;
     }
     Ok(result)
+}
+
+pub(crate) fn icon_files(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
+    plan.icons
+        .iter()
+        .filter_map(move |row| exact_core_plan::icons::icon_of(plan, row).and_then(icon_file))
 }
 
 pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {
@@ -1108,10 +1438,17 @@ pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap
     }
 }
 
+pub(crate) fn encoded_path(path: &str) -> String {
+    url::form_urlencoded::byte_serialize(path.as_bytes())
+        .collect::<String>()
+        .replace("%2F", "/")
+        .replace('+', "%20")
+}
+
 /// Collected asset names are relative to the publication, independent of route depth.
 pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
-    if source.starts_with("assets/") {
-        format!("/{source}").into()
+    if let Some((name, suffix)) = local_asset(source) {
+        format!("/{name}{suffix}").into()
     } else {
         source.into()
     }
@@ -1122,7 +1459,8 @@ pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
 pub(crate) fn url_for<'a>(plan: &Plan, source: &'a str) -> std::borrow::Cow<'a, str> {
     if let Some((name, suffix)) = local_asset(source) {
         if let Some(published) = plan.facts.asset_urls.get(name) {
-            return format!("/{published}{suffix}").into();
+            let root = crate::embed_build::root(plan);
+            return format!("{root}{published}{suffix}").into();
         }
     }
     url(source)

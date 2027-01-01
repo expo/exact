@@ -12,6 +12,9 @@ func capturedInputChecks(_ container: UIView, frame: CGRect) async {
         "text", in: container, frame: frame, failures: &failures, observations: &observations)
     #endif
     #if CLOCK
+      try await checkTap(in: container, frame: frame, failures: &failures)
+      try await checkRefusedBack(in: container, frame: frame, failures: &failures)
+      try await checkLinkMenu(in: container, frame: frame, failures: &failures)
       try await checkClock(
         in: container, frame: frame, failures: &failures, observations: &observations)
       try await checkLiveClock(
@@ -144,7 +147,7 @@ private func checkShown(
   if before.turns != after.turns || before.revision != after.revision {
     failures.append("reopened \(kind) delivered the old callback")
   }
-  if current.failure?.superview != nil { failures.append("reopened \(kind) displayed a refusal") }
+  if current.failure != nil { failures.append("reopened \(kind) displayed a refusal") }
   #if CLOCK
     if current.wake.arm !== held { failures.append("reopened \(kind) replaced the current arm") }
   #endif
@@ -170,7 +173,7 @@ private func checkShown(
     recovered.turns - after.turns, Int(recovered.revision) - Int(after.revision),
   ]
   if recovered.turns != after.turns + 1 || recovered.revision != after.revision + 1
-    || current.failure?.superview != nil
+    || current.failure != nil
   {
     failures.append(
       "current \(kind) did not publish exactly once in the session that refused the stale callback")
@@ -195,11 +198,144 @@ private func checkShown(
 }
 
 #if CLOCK
+  private let fixtureUptime = TaskLocal<Double>(wrappedValue: 1_000_000_000_000)
+
+  @MainActor
+  private func checkRefusedBack(in container: UIView, frame: CGRect, failures: inout [String])
+    async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    var press = try target(host, kind: "press")
+    guard let session = host.session, let shown = host.snapshot?.shown(press) else {
+      throw NSError(domain: "missing press target", code: 1)
+    }
+    var first: Bool?
+    for slot in 0..<16 {
+      var queued = false
+      guard exact_session_press(session, &press, shown.authority.raw, &queued), queued else {
+        throw NSError(domain: "press did not enter the queue", code: 1)
+      }
+      host.runPosted(shown: true) { if slot == 0 { first = $0 } }
+    }
+    host.postBack(0)
+    if host.failure?.text?.contains("QueueFull") != true || host.postedRuns != 16 {
+      failures.append("a refused Back scheduled a turn")
+    }
+    try await settle(host)
+    if first != true || host.views.values.contains(where: { $0 is UITextField }) {
+      failures.append("a refused Back took the first press's turn")
+    }
+  }
+
+  @MainActor
+  private func checkLinkMenu(in container: UIView, frame: CGRect, failures: inout [String])
+    async throws
+  {
+    let launch = SessionView(frame: .zero, identity: 2, openAtCreation: false)
+    // A missing plan leaves no session to resize at first layout.
+    let session = launch.session
+    launch.session = nil
+    let message = "turn CommitRefused"
+    launch.refuse(message)
+    #if DEVELOPMENT
+      let expected = message
+    #else
+      let expected = "Please try opening the app again."
+    #endif
+    for size in [frame.size, CGSize(width: frame.height, height: frame.width)] {
+      launch.frame.size = size
+      launch.layoutIfNeeded()
+      let labels = launch.subviews.compactMap { $0 as? UILabel }
+      if labels.map(\.text) != [expected] || labels.first?.frame != launch.bounds {
+        failures.append("launch refusal in \(launch.bounds) showed \(labels)")
+      }
+    }
+    launch.session = session
+    launch.dispose()
+
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    guard let raw = host.session,
+      let menu = host.views.values.flatMap(\.interactions).compactMap({ $0 as? LinkMenu }).first,
+      exact_session_live_clock(raw, { fixtureUptime.get() })
+    else { throw NSError(domain: "missing link menu or live clock", code: 1) }
+
+    var titles: [[String]] = []
+    func open() async throws {
+      guard let opening = menu.opening(host, .zero) else {
+        throw NSError(domain: "link menu lost its provider", code: 1)
+      }
+      opening.provider { titles.append($0.map(\.title)) }
+      try await settle(host)
+    }
+    try await open()
+    let applied = try state(host)
+    try await open()
+    let repeated = try state(host)
+    if titles != [["After"], ["After"]] || repeated.revision != applied.revision
+      || repeated.turns != applied.turns + 1 || host.failure != nil
+    {
+      failures.append("unchanged menu returned \(titles)")
+    }
+
+    for transform in [false, true] {
+      titles.removeAll()
+      let before = try state(host)
+      let prior = host.subviews
+      try await open()
+      let failed = try state(host)
+      if titles != [[]] || failed.revision != before.revision
+        || failed.turns != before.turns + 1 || host.failure?.text?.contains("relative") != true
+      {
+        failures.append("refused menu returned \(titles) at revision \(failed.revision)")
+      }
+      let added = host.subviews.filter { !prior.contains($0) }.compactMap { $0 as? UILabel }
+      #if DEVELOPMENT
+        if added.count != 1 || added.first?.text != host.failure?.text {
+          failures.append("missing menu diagnostic")
+        }
+      #else
+        if !added.isEmpty { failures.append("menu refusal covered the page with \(added)") }
+      #endif
+      let other = transform ? "unrelated refusal" : nil
+      if let other { host.refuse(other) }
+      guard let arm = host.wake.arm else {
+        throw NSError(domain: "menu recovery did not arm", code: 1)
+      }
+      fixtureUptime.withValue(arm.due) { host.wake.fire(host, arm, now: arm.due) }
+      try await settle(host)
+      let repaired = try state(host)
+      if repaired.revision != failed.revision + (transform ? 1 : 0)
+        || repaired.turns != failed.turns + 1 || host.failure?.text != other
+      {
+        failures.append(
+          "menu repair at revision \(repaired.revision) left \(host.failure?.text ?? "unexpected work"), transform \(transform)"
+        )
+      }
+      try await open()
+      let recovered = try state(host)
+      if titles != [[], ["After"]] || recovered.turns != repaired.turns + 1
+        || recovered.revision != repaired.revision || host.failure?.text != other
+      {
+        failures.append("repaired menu returned \(titles)")
+      }
+    }
+  }
+
   @MainActor
   private func arm(_ host: SessionView) async throws -> WakeArm {
     let fieldTarget = try target(host, kind: "text")
     guard let session = host.session, let field = host.views[fieldTarget.node] as? UITextField,
-      exact_session_live_clock(session, { 1_000_000_000_000 })
+      exact_session_live_clock(session, { fixtureUptime.get() })
     else {
       throw NSError(domain: "the clock fixture needs a live search field", code: 1)
     }
@@ -226,7 +362,7 @@ private func checkShown(
     let old = try await arm(host)
     guard let session = host.session, let oldSource = host.wake.timer,
       let oldHandler = host.wake.installedHandler,
-      exact_session_live_clock(session, { 1_000_000_000_000 })
+      exact_session_live_clock(session, { fixtureUptime.get() })
     else {
       throw NSError(domain: "the clock fixture could not retire the first source", code: 1)
     }
@@ -260,8 +396,11 @@ private func checkShown(
       failures.append("equal-time re-arm delivered the old wake")
       return
     }
-    if host.failure?.superview != nil { failures.append("the stale wake displayed a refusal") }
+    if host.failure != nil { failures.append("the stale wake displayed a refusal") }
 
+    // Drain the first edit synchronously, then queue another before either callback runs.
+    var receipts: [Bool] = []
+    host.runPosted(shown: true) { receipts.append($0) }
     var ran = false
     guard exact_session_run_shown(session, &ran), ran,
       try state(host).turns == stale.turns + 1
@@ -269,14 +408,25 @@ private func checkShown(
       throw NSError(
         domain: "the edit did not remain in the queue after the retired callback", code: 1)
     }
+    queued = false
+    let next = Array("arm".utf8).withUnsafeBufferPointer {
+      exact_session_text(session, &aimed, shown.authority.raw, $0.baseAddress, $0.count, &queued)
+    }
+    guard next, queued else { throw NSError(domain: "the second edit was not queued", code: 1) }
+    host.runPosted(shown: true) { receipts.append($0) }
+    try await settle(host)
+    if receipts != [false, true] {
+      failures.append("the drained edit took the next edit's receipt: \(receipts)")
+    }
     // A recorded edit can retire its engine arm. Read the new authority before firing.
-    host.take()
     guard let currentArm = host.wake.arm else {
       throw NSError(domain: "the pending deadline disappeared after the edit", code: 1)
     }
     let beforeWake = try state(host)
-    host.wake.fire(host, currentArm, now: currentArm.due)
-    host.wake.fire(host, currentArm, now: currentArm.due)
+    fixtureUptime.withValue(currentArm.due) {
+      host.wake.fire(host, currentArm, now: currentArm.due)
+      host.wake.fire(host, currentArm, now: currentArm.due)
+    }
     let current = try state(host)
     observations["current-wake"] = host.wake.wakes - wakes
     if current.turns != beforeWake.turns + 1 || host.wake.wakes != wakes + 1 {
@@ -311,9 +461,52 @@ private func checkShown(
     let after = try state(host)
     observations["live-wake"] = host.wake.wakes - wakes
     if host.wake.wakes != wakes + 1 || after.turns != before.turns + 2
-      || host.wake.timer != nil || host.failure?.superview != nil
+      || host.wake.timer != nil || host.failure != nil
     {
       failures.append("the platform clock did not run a single wake after the edit")
     }
+  }
+
+  @MainActor
+  private func checkTap(in container: UIView, frame: CGRect, failures: inout [String]) async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    let id = try target(host, kind: "press").node
+    guard let raw = host.session, let control = host.views[id] as? UIControl,
+      let motion = MotionHost.attached(to: host)
+    else { throw NSError(domain: "missing tap fixture", code: 1) }
+    motion.reduceMotionOverride = false
+    let layer = motion.paintLayerFor(id, on: host) ?? control.layer
+    let key = "exact.press.backgroundColor"
+    control.sendActions(for: .touchDown)
+    control.sendActions(for: .touchUpInside)
+    host.take()
+    if exact_session_pending_inputs(raw) != 1 || layer.animation(forKey: key)?.speed != 0 {
+      failures.append("an empty take released a queued press")
+    }
+    // Drain before the posted callback, as a layout turn can do.
+    var ran = false
+    guard exact_session_run_shown(raw, &ran), ran else {
+      throw NSError(domain: "the button did not post a press", code: 1)
+    }
+    host.take()
+    if exact_session_pending_inputs(raw) != 0 || layer.animation(forKey: key)?.speed != 1 {
+      failures.append("the consuming take did not release the button")
+    }
+    try await settle(host)
+    for _ in 0..<32 {
+      if !exact_session_back(raw) {
+        let before = tapPosition(host)
+        host.postBack(0)
+        if tapPosition(host) != before { failures.append("a refused back counted as a post") }
+        return
+      }
+    }
+    failures.append("back posts did not reach the queue limit")
   }
 #endif

@@ -79,7 +79,7 @@ fn snapshots_refuse_wrong_order_session_and_generation() {
         Snapshot { header, ..Snapshot::default() }.apply(r).is_ok()
     };
     let change = Revision { header, ..Revision::default() };
-    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=286) {
+    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=302) {
         // Keep the optional audio and hatch tables in the old reader too.
         let schema = schema | (SCHEMA & !0xffff);
         let old = Revision { header: Header { schema, ..header }, ..Revision::default() };
@@ -111,6 +111,30 @@ fn text(text: &str) -> Tables {
 
 fn ack(revision: u64) -> Acknowledgement {
     Acknowledgement { session: 1, generation: 1, revision }
+}
+
+#[test]
+fn fixed_label_font_only_changes_have_the_same_delta_in_both_publishers() {
+    let label = |size| {
+        let mut t = Tables::default();
+        t.roots.push(1);
+        t.items.push(Item {
+            node: Node { node: 1, generation: 1, ..Node::default() },
+            children: Vec::new(),
+        });
+        t.sides.texts.insert(1, (Text::new(1), "Label".into()));
+        t.sides.fonts.insert(1, (Font::new(1, size), String::new()));
+        t
+    };
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.next(label(16.)).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let delta = producer.next(label(22.)).unwrap().unwrap();
+    assert!(delta.nodes.is_empty());
+    assert_eq!(delta.fonts, [Font::new(1, 22.)]);
+    let compared =
+        Revision::compare_label(delta.header, &label(16.), &label(22.), true).unwrap().unwrap();
+    assert_eq!(delta, compared);
 }
 
 #[test]
@@ -225,28 +249,39 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
 
 #[test]
 fn appkit_inherits_native_controls_and_adds_desktop_controls() {
-    assert!(!Kind::Checkbox.presented(Host::Uikit));
     for host in [Host::Uikit, Host::Appkit] {
         assert!(Role::Switch.presented(host));
         assert!(Role::Checkbox.presented(host));
+        assert_eq!(Kind::Checkbox.presented(host), Kind::Switch.presented(host));
         assert_eq!(Kind::Switch.presented(host), Kind::Select.presented(host));
         assert_eq!(Kind::Range.presented(host), Kind::Select.presented(host));
         assert_eq!(Role::Slider.presented(host), Kind::Range.presented(host));
     }
-    assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
-    assert!(!Kind::WebView.presented(Host::Uikit));
-    assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
-    assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
-    assert!(Role::Listbox.presented(Host::Appkit));
-    assert!(!Role::Listbox.presented(Host::Uikit));
+    for host in [Host::Uikit, Host::Appkit] {
+        assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));
+    }
     assert!(Role::Listbox.contains().contains(&Role::Option));
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
+    assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Toolbar, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
+    }
+    for role in [
+        Role::Dialog,
+        Role::Grid,
+        Role::Gridcell,
+        Role::Tree,
+        Role::Treeitem,
+        Role::Listbox,
+        Role::Log,
+        Role::Search,
+        Role::Searchbox,
+    ] {
+        assert!(role.presented(Host::Appkit) && role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
     for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {
@@ -260,6 +295,8 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     let layers = vec![
         ShadowLayer {
             inset: false,
+            drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 4.0,
             blur: 12.0,
@@ -269,6 +306,8 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
         },
         ShadowLayer {
             inset: true,
+            drop: false,
+            glyph: false,
             offset_x: 1.5,
             offset_y: 2.0,
             blur: 6.0,
@@ -293,8 +332,20 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     bad_ver[4] = 99;
     assert!(crate::shadow::decode_bytes(&bad_ver).is_err());
     let mut bad_flags = crate::shadow::encode_bytes(&layers).unwrap();
-    bad_flags[6] = 0x02;
+    bad_flags[6] = 0x08;
     assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
+    bad_flags[6] = 0x03;
+    assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
+    let drop = ShadowLayer { inset: false, drop: true, spread: 0., ..layers[0] };
+    let glyph = ShadowLayer { glyph: true, ..drop };
+    assert!(encode_base64_wire(&[glyph; 2]).is_err());
+    assert!(encode_base64_wire(&[drop; 9]).is_err());
+    let drop_layer = [[layers[0]; 8].as_slice(), &[glyph], &[drop; 8]].concat();
+    let mut mixed = crate::shadow::encode_bytes(&drop_layer).unwrap();
+    mixed[6] = 2;
+    assert!(crate::shadow::decode_bytes(&mixed).is_err());
+    let drop_wire = encode_base64_wire(&drop_layer).expect("encode drop shadow");
+    assert_eq!(decode_base64_wire(&drop_wire).expect("decode drop shadow"), drop_layer);
 }
 
 #[test]
@@ -494,7 +545,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         easing: None,
         opacity: Some(offset),
         translate: Some([0.0, 12.0, 0.0, 0.0]),
-        scale: Some(0.95),
+        scale: Some([0.95; 2]),
         rotate: Some(-4.0),
         background: Some([0x1122_33ff, 0x4455_66ff]),
     };
@@ -542,7 +593,8 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         ],
     }];
     let b64 = encode_base64_wire(&valid_enter, &valid_exit).expect("encode EXKA");
-    let (dec_enter, dec_exit) = decode_base64_wire(&b64).expect("decode EXKA");
+    let crate::motion::WireMotion { enter: dec_enter, exit: dec_exit, timeline, .. } =
+        decode_base64_wire(&b64).expect("decode EXKA");
     assert_eq!(dec_enter, valid_enter);
     assert_eq!(dec_exit, valid_exit);
 
@@ -584,17 +636,104 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     // Too many animations (>8):
     assert!(encode_wire(&vec![valid_enter[0].clone(); 9], &[]).is_err());
 
+    // A second factor follows the first only where the two differ.
+    let mut shrink = valid_exit[0].clone();
+    shrink.name = String::new();
+    shrink.stops.truncate(1);
+    shrink.stops[0].opacity = None;
+    let mut last_bytes = |scale: [f32; 2]| {
+        shrink.stops[0].scale = Some(scale);
+        let raw = encode_wire(&[], &[shrink.clone()]).unwrap();
+        assert_eq!(decode_wire(&raw).unwrap().exit, [shrink.clone()]);
+        raw[raw.len() - 9..].to_vec()
+    };
+    let [x, y] = [0.4f32, 0.55].map(f32::to_le_bytes);
+    assert_eq!(last_bytes([0.4; 2])[4..], [&[4][..], &x].concat());
+    let pair = last_bytes([0.4, 0.55]);
+    assert_eq!(pair, [&[36][..], &x, &y].concat());
+    let mut alone = encode_wire(&[], &[shrink]).unwrap();
+    let mask = alone.len() - 9;
+    alone[mask] = 32;
+    assert_eq!(decode_wire(&alone).err(), Some("second keyframe scale without a first"));
+
     // Decoder rejects corrupted raw bytes fail-closed:
     let raw = encode_wire(&valid_enter, &[]).unwrap();
     let mut bad_magic = raw.clone();
     bad_magic[0] = b'Z';
     assert!(decode_wire(&bad_magic).is_err());
     let mut bad_ver = raw.clone();
-    bad_ver[4] = 2;
+    bad_ver[4] = 3;
     assert!(decode_wire(&bad_ver).is_err());
     let mut trailing = raw.clone();
     trailing.push(0);
     assert!(decode_wire(&trailing).is_err());
+    assert!(timeline.is_none());
+    let mut turn = valid_enter[0].clone();
+    turn.easing = WireEasing::Steps { count: 9, position: 1 };
+    let mut stepped = encode_wire(&[turn.clone()], &[]).unwrap();
+    assert_eq!(decode_wire(&stepped).unwrap().enter, [turn.clone()]);
+    // The step position follows the easing tag and the two-byte count.
+    assert_eq!(&stepped[36..40], &[7, 9, 0, 1]);
+    stepped[39] = 4;
+    assert!(decode_wire(&stepped).is_err());
+    for (count, position) in [(0, 1), (1, 2), (9, 4), (crate::motion::MAX_STEPS + 1, 0)] {
+        turn.easing = WireEasing::Steps { count, position };
+        assert!(encode_wire(&[turn.clone()], &[]).is_err());
+    }
+    let mut scroll = valid_enter[0].clone();
+    scroll.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
+    let entries = vec![scroll; crate::motion::MAX_ANIMS];
+    let mut binding = crate::motion::WireTimeline {
+        view: None,
+        source: 3,
+        consumer: 4,
+        horizontal: true,
+        drag: false,
+        percent_mask: 2,
+        range: [16., 80.],
+        scope: vec![3, 4],
+    };
+    let encoded = crate::motion::encode_motion(&entries, &[], Some(&binding)).unwrap();
+    let decoded = decode_wire(&encoded).unwrap();
+    assert_eq!(decoded.timeline.as_ref(), Some(&binding));
+    assert_eq!(decoded.enter, entries);
+    assert!(decoded.exit.is_empty());
+    assert_eq!(decoded.exit_address, None);
+    let address = b"site:2:a/";
+    let keyed = crate::motion::encode_base64_addressed(
+        &entries,
+        &valid_exit,
+        Some(&binding),
+        Some(address),
+    )
+    .unwrap();
+    let restored = decode_base64_wire(&keyed).unwrap();
+    assert_eq!(restored.exit_address.as_deref(), Some(address.as_slice()));
+    assert_eq!(restored.timeline.as_ref(), Some(&binding));
+    assert_eq!(restored.exit, valid_exit);
+    assert!(decode_base64_wire(&keyed[..keyed.len() - 4]).is_err());
+    for (horizontal, drag) in [(false, true), (true, true)] {
+        let moved = crate::motion::WireTimeline { horizontal, drag, ..binding.clone() };
+        let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();
+        assert_eq!(decode_wire(&wire).unwrap().timeline, Some(moved));
+    }
+    for (index, invalid) in [(15, 8), (16, 255), (27, 0)] {
+        let mut broken = encoded.clone();
+        broken[index] = invalid;
+        assert!(decode_wire(&broken).is_err(), "accepted byte {index}");
+    }
+    binding.view = Some(crate::motion::WireViewSource {
+        name: 7,
+        horizontal: false,
+        percent_mask: 1,
+        inset: [10., -5.],
+    });
+    binding.percent_mask = 107;
+    let wire = crate::motion::encode_motion(&[], &[], Some(&binding)).unwrap();
+    assert_eq!(decode_wire(&wire).unwrap().timeline.as_ref(), Some(&binding));
+    assert!(decode_wire(&wire[..wire.len() - 1]).is_err());
+    binding.range[1] = f32::NAN;
+    assert!(crate::motion::encode_motion(&entries, &[], Some(&binding)).is_err());
     // Unknown entry flags (bit 2 = 0x04):
     // Header(7) + name_len(2) + "onboardingIn"(12) + dur(4) + delay(4) + iters(4) + dir(1) + fill(1) = offset 35
     let mut bad_entry_flags = raw.clone();
@@ -608,10 +747,10 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     let mut bad_fill = raw.clone();
     bad_fill[34] = 4;
     assert!(decode_wire(&bad_fill).is_err());
-    // Unknown property mask bit (0x20) on stop 0:
+    // Unknown property mask bit (0x40) on stop 0:
     // After entry_flags(35): easing kind=5 (1) + 4*f32(16) + stop_count(1) + offset(4) + has_easing(1) = offset 58
     let mut bad_mask = raw.clone();
-    bad_mask[58] |= 0x20;
+    bad_mask[58] |= 0x40;
     assert!(decode_wire(&bad_mask).is_err());
     // Base64 empty / invalid:
     assert!(decode_base64_wire("").is_err());
@@ -681,38 +820,40 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         };
         encode(header, &[1], &refs, sides, vec![]).unwrap()
     };
-    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>15)
+    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>65535)
     for pf in [
         PressFeedback::new(1, f32::NAN, 1.0, 0, 0, 1),
         PressFeedback::new(1, 1.5, 1.0, 0, 0, 1),
         PressFeedback::new(1, 0.8, -0.5, 0, 0, 4),
         PressFeedback::new(1, 0.8, f32::INFINITY, 0, 0, 4),
-        PressFeedback::new(1, 0.8, 0.95, 0, 0, 16),
+        PressFeedback::new(1, 0.8, 0.95, 0, 0, 65536),
     ] {
         let mut sides = Sides::default();
         sides.press_feedback.insert(1, (pf, String::new()));
         let mut snap = Snapshot::default();
         assert!(snap.apply(&make_rev(&sides)).is_err(), "expected refusal for {pf:?}");
     }
-    // Invalid KeyframeAnim: flags > 3, corrupt EXKA wire, flags/wire mismatch
+    // Invalid KeyframeAnim: flags > 7, corrupt EXKA wire, flags/wire mismatch
     let mut bad_flags = Sides::default();
     bad_flags
         .keyframe_anims
-        .insert(1, (KeyframeAnim::new(1, 4), encode_base64_wire(&[], &[]).unwrap()));
+        .insert(1, (KeyframeAnim::new(1, 8, 0), encode_base64_wire(&[], &[]).unwrap()));
     assert!(Snapshot::default().apply(&make_rev(&bad_flags)).is_err());
 
     let mut bad_wire = Sides::default();
-    bad_wire.keyframe_anims.insert(1, (KeyframeAnim::new(1, anim_flag::HAS_ENTER), "AAAA".into()));
+    bad_wire
+        .keyframe_anims
+        .insert(1, (KeyframeAnim::new(1, anim_flag::HAS_ENTER, 0), "AAAA".into()));
     assert!(Snapshot::default().apply(&make_rev(&bad_wire)).is_err());
 
     let mut mismatch = Sides::default();
     mismatch.keyframe_anims.insert(
         1,
-        (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&[], &[]).unwrap()),
+        (KeyframeAnim::new(1, anim_flag::HAS_ENTER, 0), encode_base64_wire(&[], &[]).unwrap()),
     );
     assert!(Snapshot::default().apply(&make_rev(&mismatch)).is_err());
 
-    // Valid KeyframeAnim passes Snapshot::apply
+    // A valid row still requires its codec in this product.
     let enter = vec![WireAnim {
         name: "ok".into(),
         duration_ms: 200.0,
@@ -728,9 +869,9 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
     let mut ok = Sides::default();
     ok.keyframe_anims.insert(
         1,
-        (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&enter, &[]).unwrap()),
+        (KeyframeAnim::new(1, anim_flag::HAS_ENTER, 0), encode_base64_wire(&enter, &[]).unwrap()),
     );
-    assert!(Snapshot::default().apply(&make_rev(&ok)).is_ok());
+    assert_eq!(Snapshot::default().apply(&make_rev(&ok)).is_ok(), motion::KEYFRAME_WIRE);
 }
 
 #[test]
@@ -778,7 +919,12 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("Hatch"), 71);
     assert_eq!(pos("ParagraphLinks"), 72);
     assert_eq!(pos("ButtonFace"), 73);
-    assert_eq!(pos("ColourRoles"), 74);
+    assert_eq!(pos("FieldDecorations"), 74);
+    assert_eq!(pos("RouteSource"), 75);
+    assert_eq!(pos("AccessActions"), 76);
+    assert_eq!(pos("AccessDetails"), 77);
+    assert_eq!(pos("AccessSet"), 78);
+    assert_eq!(pos("ColourRoles"), 79);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -799,7 +945,9 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
                 "vectorpaint" => paint,
                 "glyphlines" => glyphs,
                 "audioplayback" => cfg!(exact_audio),
+                "fielddecorations" => cfg!(exact_field_decorations),
                 "hatch" => cfg!(exact_hatches),
+                "accessset" => cfg!(exact_access_sets),
                 _ => true,
             };
             if !included {
@@ -816,7 +964,7 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
 fn image_role_is_shared_but_the_trait_needs_artwork_or_the_accessibility_presenter() {
     assert_eq!(Role::authored("unknown IMG heading"), Ok(Some(Role::Image)));
     assert!(Role::Image.presented(Host::Uikit));
-    assert_eq!(Role::Image.presented(Host::Appkit), cfg!(any(exact_vectors, exact_canvas_images)));
+    assert!(Role::Image.presented(Host::Appkit));
     assert!(exact_scene_images::Role::Image.presented(exact_scene_images::Host::Appkit));
     assert!(!Role::Image.control() && !Role::Image.from_content());
     assert_eq!(Role::SPELLINGS, exact_scene_images::Role::SPELLINGS);
@@ -842,4 +990,53 @@ fn switch_role_uses_optional_accessibility_traits_without_growing_core_traits() 
     assert!(
         ACCESSIBILITY_SWIFT.contains("if #available(iOS 17.0, *) { t.formUnion([.toggleButton]) }")
     );
+}
+
+/// A container is no element, so what it holds stays reachable. Only `modal` hides the page beside it.
+#[test]
+fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
+    let group = "element: false, traits: [], container: .semanticGroup, named: true";
+    for (role, access) in [
+        ("dialog", group),
+        ("grid", group),
+        ("toolbar", group),
+        ("row", "element: false, traits: [], container: .none, named: false"),
+        ("treegrid", "element: false, traits: [], container: .semanticGroup, named: false"),
+        ("tree", "element: false, traits: [], container: .list, named: false"),
+        ("treeitem", "element: true, traits: [], container: .none, named: false"),
+        ("gridcell", "element: true, traits: [], container: .none, named: false"),
+        ("option", "element: true, traits: [], container: .none, named: false"),
+        ("log", group),
+        ("listbox", "element: false, traits: [], container: .list, named: false"),
+        ("search", "element: false, traits: [], container: .landmark, named: true"),
+        ("searchbox", "element: true, traits: [.searchField], container: .none, named: false"),
+    ] {
+        let case = format!(
+            "\n        case .`{role}`: return SceneAccess({access}, modal: false, percent: false)\n"
+        );
+        assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
+    }
+}
+
+#[test]
+fn in_place_publication_installs_the_staged_text_buffer() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.walked(text("old")).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let staged = text("new").sides;
+    let buffer = staged.texts[&2].1.as_ptr();
+    let delta = producer
+        .publish_delta_in_place(
+            &[1],
+            &[],
+            staged,
+            vec![],
+            |_, _| {},
+            |tables, rows| tables.sides.texts.extend(rows.texts),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(delta.utf8, b"new");
+    producer.acknowledge(&ack(2)).unwrap();
+    assert_eq!(producer.acknowledged_tables().unwrap().sides.texts[&2].1.as_ptr(), buffer);
 }

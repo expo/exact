@@ -373,6 +373,20 @@ impl Engine {
             .push(now_s, value);
     }
 
+    pub(super) fn finish_returns(&mut self) {
+        self.running.retain(|key| {
+            let slot = self.slots.get_mut(key).expect("running slot");
+            if !matches!(slot.owner(), Some(Owner::Returning(_))) {
+                return true;
+            }
+            *slot = super::Slot::settled(slot.target);
+            self.pending.remove(key);
+            self.slots.compact(key);
+            self.dirty.insert(*key);
+            false
+        });
+    }
+
     /// Release to the newest authored target using the newest transition.
     /// Cancel uses zero velocity. Without a matching transition this snaps.
     /// A zero-distance spring still inherits nonzero release velocity.
@@ -388,8 +402,10 @@ impl Engine {
         (self.links.end_hold)(self, token, now_s, end)
     }
 
-    /// Like [`Engine::end_hold`], using `fallback_spring` when the node has no
-    /// matching starting transition for `token.property` (LLP 1215.001 D2).
+    /// Like [`Engine::end_hold`], using `fallback_spring` when no transition of
+    /// the node covers `token.property` (LLP 1215.001 D2). One that covers it
+    /// without a duration releases at once. `none` and a sole `all 0s` cover
+    /// nothing here.
     /// Honors session-scoped stillness (`is_still()`).
     pub fn end_hold_with_fallback(
         &mut self,
@@ -447,12 +463,12 @@ impl Engine {
             self.transitions
                 .get(&token.node)
                 .and_then(|transitions| transitions.matching(token.property))
-                .filter(|transition| transition.starts())
                 .or(fallback_decl.as_ref())
                 .filter(|transition| {
-                    from != slot.target
-                        || (velocity != Value::ZERO
-                            && matches!(transition.timing, TimingFunction::Spring(_)))
+                    transition.starts()
+                        && (from != slot.target
+                            || (velocity != Value::ZERO
+                                && matches!(transition.timing, TimingFunction::Spring(_))))
                 })
         };
         // Do not use observe: its unchanged-target fast path deliberately
@@ -601,7 +617,7 @@ mod tests {
             e.begin_transform_hold_with_counter(
                 7,
                 0.1,
-                Some([Value::ZERO, Value::new(2.0, 1.0)]),
+                Some([Value::ZERO, Value::four(2.0, 1.0, 1.0, 0.0)]),
                 &counter
             ),
             Err(EngineError::InvalidValueShape)

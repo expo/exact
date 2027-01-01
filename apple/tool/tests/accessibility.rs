@@ -1,11 +1,20 @@
 //! The product screen's roles and states, read through UIKit's accessibility on a simulator,
 //! equal a hand-built UIKit screen of the same content before and after each state change.
+#[path = "accessibility/banner.rs"]
+mod banner;
+#[path = "accessibility/combobox.rs"]
+mod combobox;
+#[cfg(target_os = "macos")]
+#[path = "accessibility/control_keys.rs"]
+mod control_keys;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "accessibility/status.rs"]
 mod status;
+#[path = "accessibility/switch_touch.rs"]
+mod switch_touch;
 use exact_apple_tool::{
     build::{self, Options},
     root, run,
@@ -14,8 +23,111 @@ use exact_apple_tool::{
 };
 use std::fs;
 
+#[path = "accessibility/group_press.rs"]
+mod group_press;
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
+#[path = "accessibility/press_point.rs"]
+mod press_point;
+#[path = "accessibility/reused_modals.rs"]
+mod reused_modals;
+
+#[test]
+#[ignore = "checks the ink and touch target of a standalone text button on the simulator"]
+fn text_buttons_draw_and_press_with_and_without_inline_links() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = out.path().join("app.contract");
+    let mut observe = include_str!("accessibility/TextButton.swift").to_owned();
+    let mut device =
+        Simulator::named_for_automation(&format!("text-button-{}", std::process::id()))?;
+    let body = r##"component App:
+  state count = 0
+  action increment:
+    count = count + 1
+  view:
+    column padding=32 gap=24 background-color="#FFFFFF" font-size=20:
+      text `Press ${count}` role="button" press=increment color="#C2185B" testId="action"
+"##;
+    let linked = r#"      text:
+        text "Or "
+        text "read" href="https://example.com/""#;
+    for (app, sentence) in [("plain-text-button", ""), ("linked-text-button", linked)] {
+        fs::write(&source, format!("{body}{sentence}\n")).map_err(|e| e.to_string())?;
+        let product = build::build_app_core_from(
+            Options {
+                simulator: true,
+                development: false,
+                reference: false,
+            },
+            app,
+            &source,
+        )?;
+        inline_observer::install(&device.id, &product.bundle)?;
+        observe = observe.replace(app, &product.identifier);
+    }
+    inline_observer::observe(&device.id, out.path(), &observe, "TextButton")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "toggles button titles in two languages and text sizes on a simulator"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/sizing-titles.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "sizing-titles", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("sizing-titles-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/SizingTitles.swift")
+        .replace("sizing-titles", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "SizingTitles")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "holds a row on a simulator and looks at the children that it names"]
+fn a_held_row_shows_the_press_of_the_children_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/child-press.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "child-press", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("child-press-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe =
+        include_str!("accessibility/ChildPress.swift").replace("child-press", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "ChildPress")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "compares stacked buttons with UIKit's own on a simulator"]
+fn a_native_button_that_stacks_two_texts_shows_uikits_subtitle() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/subtitle.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "button-subtitle", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("button-subtitle-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/Subtitle.swift")
+        .replace("button-subtitle", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "Subtitle")?;
+    device.delete()
+}
 
 #[test]
 #[ignore = "samples UIKit controls in light and dark appearances on a simulator"]
@@ -39,31 +151,623 @@ fn forma_accent_tints_native_controls() -> Result<()> {
     device.delete()
 }
 
+// LLP 1172.020 E3
+#[test]
+#[ignore = "drags a slider and samples the controls that it recolours on a simulator"]
+fn an_accent_that_follows_a_dial_tints_native_controls() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = root().join("apple/tool/tests/accessibility/accent_dial/app.contract");
+    let product = build::build_app_core_from(options, "accent-dial", &source)?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("accent-dial-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/accent_dial/Observe.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "AccentDial")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "taps a grouped setting through its label and its UIKit control"]
+fn setting_labels_activate_native_controls() -> Result<()> {
+    observe_controls(
+        "setting-labels",
+        "apps/navigation-forms/app.contract",
+        false,
+        include_str!("accessibility/SettingLabels.swift"),
+        "Settings",
+    )
+}
+
+#[test]
+#[ignore = "focuses an unstyled field from its title through XCTest"]
+fn a_plain_label_focuses_its_field() -> Result<()> {
+    observe_controls(
+        "plain-label",
+        "apple/tool/tests/accessibility/plain-label.contract",
+        false,
+        include_str!("accessibility/PlainLabel.swift"),
+        "PlainLabel",
+    )
+}
+
+#[test]
+#[ignore = "reads list rows whose source label is drawn above the title through XCTest"]
+fn a_row_reads_its_title_before_the_label_drawn_above_it() -> Result<()> {
+    observe_controls(
+        "title-first",
+        "apple/tool/tests/accessibility/title-first.contract",
+        false,
+        include_str!("accessibility/TitleFirst.swift"),
+        "TitleFirst",
+    )
+}
+
+#[test]
+#[ignore = "taps around the bounds of UIKit switches through XCTest"]
+fn a_switch_takes_a_tap_in_its_44_points() -> Result<()> {
+    observe_controls(
+        "switch-target",
+        "apple/tool/tests/accessibility/switch-target.contract",
+        true,
+        include_str!("accessibility/SwitchTarget.swift"),
+        "SwitchTarget",
+    )
+}
+
+#[test]
+#[ignore = "taps around a UIKit switch in an app without appearance styles through XCTest"]
+fn a_plain_app_gives_its_switch_the_same_target() -> Result<()> {
+    observe_controls(
+        "plain-switch",
+        "apple/tool/tests/accessibility/plain-switch.contract",
+        false,
+        include_str!("accessibility/PlainSwitch.swift"),
+        "PlainSwitch",
+    )
+}
+
+#[test]
+#[ignore = "moves the controls of a signed-out account app through XCTest"]
+fn an_account_app_hears_its_native_controls() -> Result<()> {
+    let name = "account-controls";
+    let source = root().join("apple/tool/tests/accessibility/account-controls/app.contract");
+    let observer = include_str!("accessibility/AccountControls.swift");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_from(options, name, &source)?;
+    observe_product(name, &product, observer, "AccountControls")
+}
+
+#[test]
+#[ignore = "scrolls from the title of a grouped control through XCTest"]
+fn scrolling_a_label_cancels_its_press() -> Result<()> {
+    observe_controls(
+        "label-scroll",
+        "apple/tool/tests/accessibility/label-scroll.contract",
+        false,
+        include_str!("accessibility/LabelScroll.swift"),
+        "LabelScroll",
+    )
+}
+
+#[test]
+#[ignore = "holds hardware keys through XCTest"]
+fn a_page_hears_the_release_of_the_key_it_heard() -> Result<()> {
+    observe_controls(
+        "key-release",
+        "apple/tool/tests/accessibility/key-release.contract",
+        false,
+        include_str!("accessibility/KeyRelease.swift"),
+        "KeyRelease",
+    )
+}
+
+#[test]
+#[ignore = "pinches and drags a canvas that Rust draws through XCTest"]
+fn a_surface_hears_fingers_and_reads_as_one_element() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let meter = root().join("apps/surface-meter");
+    let manifest = format!(
+        "[package]\nname = \"surface-access\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [lib]\npath = \"lib.rs\"\n[dependencies]\nmeter-view = {{ path = {meter:?} }}\n"
+    );
+    let config = r#"{ "app": { "id": "org.example.surface.access", "name": "Surface" }, "surfaces": { "meter": "meter_view::Meter" } }"#;
+    for (name, text) in [
+        ("lib.rs", ""),
+        ("Cargo.toml", &manifest),
+        ("app.json", config),
+        (
+            "app.contract",
+            include_str!("accessibility/surface.contract"),
+        ),
+    ] {
+        fs::write(app.path().join(name), text).map_err(|error| error.to_string())?;
+    }
+    observe_controls(
+        "surface-access",
+        app.path().join("app.contract").to_str().unwrap(),
+        true,
+        include_str!("accessibility/Surface.swift"),
+        "Surface",
+    )
+}
+
+#[test]
+#[ignore = "presses the corners of a rounded UIKit button through XCTest"]
+fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
+    observe_controls(
+        "hit-shape",
+        "apple/tool/tests/accessibility/hit-shape.contract",
+        false,
+        include_str!("accessibility/HitShape.swift"),
+        "HitShape",
+    )
+}
+
+#[test]
+#[ignore = "reads and taps UIKit buttons that show a spinner or have a hit slop through XCTest"]
+fn a_native_button_shows_a_spinner_and_takes_taps_in_its_slop() -> Result<()> {
+    observe_controls(
+        "button-states",
+        "apple/tool/tests/accessibility/button-states.contract",
+        false,
+        include_str!("accessibility/ButtonStates.swift"),
+        "ButtonStates",
+    )
+}
+
+#[test]
+#[ignore = "compares buttons too narrow for their title with UIKit's own at three text sizes"]
+fn a_button_too_narrow_for_its_title_grows_to_the_lines_it_needs() -> Result<()> {
+    observe_controls(
+        "wrapped-title",
+        "apple/tool/tests/accessibility/wrapped-title.contract",
+        false,
+        include_str!("accessibility/WrappedTitle.swift"),
+        "WrappedTitle",
+    )
+}
+
+#[test]
+#[ignore = "reads the pixels of narrow UIKit buttons and taps them through XCTest"]
+fn a_title_shrinks_to_its_limit_and_grows_back() -> Result<()> {
+    observe_controls(
+        "title-fit",
+        "apple/tool/tests/accessibility/title-fit.contract",
+        false,
+        include_str!("accessibility/TitleFit.swift"),
+        "TitleFit",
+    )
+}
+
+#[test]
+#[ignore = "turns a UIKit page from left to right while a field has the focus"]
+fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() -> Result<()> {
+    observe_controls(
+        "turned",
+        "apple/tool/tests/accessibility/turned.contract",
+        false,
+        include_str!("accessibility/Turned.swift"),
+        "Turned",
+    )
+}
+
+#[test]
+#[ignore = "drags UIKit sliders and reads the pixels of controls in both directions"]
+fn controls_begin_at_the_side_at_which_lines_begin() -> Result<()> {
+    observe_controls(
+        "mirrored",
+        "apple/tool/tests/accessibility/mirrored.contract",
+        false,
+        include_str!("accessibility/Mirrored.swift"),
+        "Mirrored",
+    )
+}
+
+#[test]
+#[ignore = "types in a search field and presses controls in a list box, log, grid and dialog through XCTest"]
+fn search_and_widget_roles_name_their_groups_and_keep_their_controls() -> Result<()> {
+    observe_controls(
+        "widget-roles",
+        "apple/tool/tests/accessibility/widget-roles.contract",
+        false,
+        include_str!("accessibility/WidgetRoles.swift"),
+        "WidgetRoles",
+    )
+}
+
+#[test]
+#[ignore = "opens the menu of a UIKit select through XCTest"]
+fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
+    observe_controls(
+        "select-options",
+        "apple/tool/tests/accessibility/select-options.contract",
+        false,
+        include_str!("accessibility/SelectOptions.swift"),
+        "SelectOptions",
+    )
+}
+
 #[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
+    observe_controls(
+        "radio-access",
+        "apple/tool/tests/accessibility/radio.contract",
+        true,
+        include_str!("accessibility/RadioSnapshot.swift"),
+        "Radio",
+    )
+}
+
+fn observe_controls(
+    name: &str,
+    entry: &str,
+    development: bool,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development,
+            reference: false,
+        },
+        name,
+        &root().join(entry),
+    )?;
+    observe_product(name, &product, observer, prefix)
+}
+
+fn observe_product(
+    name: &str,
+    product: &build::Product,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let observe = observer.replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, prefix)?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "reads the fields owned by a search bar and an alert on a simulator"]
+fn native_editors_keep_their_descriptions() -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: true,
             reference: false,
         },
-        "radio-access",
-        &root().join("apple/tool/tests/accessibility/radio.contract"),
+        "editor-hints",
+        &root().join("apple/tool/tests/accessibility/editor-hints.contract"),
     )?;
-    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut device =
-        Simulator::named_for_automation(&format!("radio-access-{}", std::process::id()))?;
-    let result = (|| -> Result<()> {
-        inline_observer::install(&device.id, &product.bundle)?;
-        let observe = include_str!("accessibility/RadioSnapshot.swift")
-            .replace("BUNDLE_ID", &product.identifier);
-        inline_observer::observe(&device.id, out.path(), &observe, "Radio")?;
-        Ok(())
-    })();
-    let deleted = device.delete();
-    result?;
-    deleted
+        Simulator::named_for_automation(&format!("editor-hints-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--editor-hints"],
+    )?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        report["steps"],
+        serde_json::json!([
+            {"text": "Bags", "hint": "Find products"},
+            {"text": "Blue", "hint": "Enter a color"}
+        ])
+    );
+    device.delete()
+}
+
+#[test]
+#[ignore = "searches UIKit's custom rotor on a simulator"]
+fn rotor_follows_current_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor")?,
+        serde_json::json!([
+            {"next":"B","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_without_scroll_handlers() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-quiet")?,
+        serde_json::json!([{"overscan":true,"distant":true,"tail":true,"previous":true,"clamped":true}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_unmounted_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-window")?,
+        serde_json::json!([
+            {"next":"C","previous":"B","state":"Presses 0 picked none count 2000"},
+            {"previousWon":true,"superseded":true},
+            {"moved":true,"cancelled":true},
+            {"removed":true,"state":"Presses 0 picked none count 1999"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches from a pushed page and a presented sheet on a simulator"]
+fn rotor_follows_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-pages")?,
+        serde_json::json!([
+            {"name":"\nPage %","next":true,"previous":true},
+            {"name":"Sheet","next":true,"previous":true},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs VoiceOver list actions and answers native alerts on a simulator"]
+fn list_actions_return_to_the_surviving_row() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("list-menu")?,
+        serde_json::json!([{"focus":"B"}, {"focus":"C"}, {"focus":"C"}, {"focus":"C"}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "asks the native scroll delegate for the status on the iOS simulator"]
+fn scroll_status_follows_the_destination() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("scroll-status")?,
+        serde_json::json!([{"statuses": ["", "March 2027", "February", ""], "row": "July"}])
+    );
+    Ok(())
+}
+
+/// Runs the checks of one fixture in its app, and gives what they recorded.
+fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join(if app == "a-rotor" {
+            "apps/apple-list/a-rotor.contract".to_owned()
+        } else if app == "list-menu" {
+            "apple/tool/tests/gestures/list-menu/app.contract".to_owned()
+        } else {
+            format!("apple/tool/tests/accessibility/{app}.contract")
+        }),
+    )?;
+    let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let report = device.install(&product).and_then(|()| {
+        let arguments = ["--accessibility-suite", &format!("--{app}")];
+        if app == "collection-items" {
+            let seed = [arguments, ["--applier-seed", "tab-without-selected"]].concat();
+            let without_selection = device.launch_once(&product, "accessibility.json", &seed)?;
+            assert_eq!(
+                without_selection["steps"][0]["selected"],
+                serde_json::json!([])
+            );
+        }
+        device.launch_once(&product, "accessibility.json", &arguments)
+    });
+    device.delete()?;
+    let report = report?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    Ok(report["steps"].clone())
+}
+
+#[test]
+#[ignore = "resizes a native radio picker on the simulator"]
+fn radio_picker_keeps_its_selection_and_control_when_resized() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("radio-size")?.as_array().unwrap().len(),
+        5
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "activates a list box option through UIKit on a simulator"]
+fn collection_items_expose_their_names_states_and_press() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("collection-items")?,
+        serde_json::json!([{"selected":["Banana"]}, {"selected":["Cherry"]}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "asks UIKit for the next page and reads its selectable paragraphs on a simulator"]
+fn reading_turns_once_and_stops_at_the_last_page() -> Result<()> {
+    let page = |n: u32, next: bool| {
+        let resume =
+            serde_json::json!({"first": format!("Page {n}"), "scrolled": true, "settled": true});
+        serde_json::json!({
+            "resumed": if n == 1 { vec![] } else { vec![resume] },
+            "paragraphs": [format!("Page {n}"), format!("Last line of page {n}")],
+            "hidden": [n == 3, n == 3, n < 3, n < 3],
+            "turns": [false, next], "accepted": next, "presses": u32::from(next),
+        })
+    };
+    assert_eq!(
+        accessibility_steps("page-turn")?,
+        serde_json::json!([page(1, true), page(2, true), page(3, false)])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "taps Next without asking UIKit for a fresh tree on a simulator"]
+fn reading_keeps_the_mark_current_after_a_tap() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("page-turn-manual")?,
+        serde_json::json!([
+            {"last":"Last line of page 1", "marked":true},
+            {"last":"Last line of page 2", "marked":true},
+            {"last":"Last line of page 3", "marked":false},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "turns from a pushed page and an undimmed sheet on a simulator"]
+fn reading_turns_in_the_front_page() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("page-turn-routes")?,
+        serde_json::json!([
+            {"first":"Reader 2", "scrolled":true, "settled":true},
+            {"first":"Sheet 2", "scrolled":true, "settled":true},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "loads a page while a clock updates the scene on a simulator"]
+fn reading_waits_for_the_page_through_a_clock_tick() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("page-turn-delay")?,
+        serde_json::json!([
+            {"first":"Page 2", "scrolled":true, "settled":true},
+            {"first":"Page 3", "scrolled":true, "settled":true},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "resolves Magic Tap and Escape in a presented UIKit stack"]
+fn system_actions_follow_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("system-actions")?,
+        serde_json::json!([
+            {"magic": false}, {"magic": false}, {"magic": true}, {"magic": false},
+            {"magic": false}, {"magic": false}, {"escape": false}, {"escape": false},
+            {"magic": true}, {"escape": true}, {"escape": false}, {"magic": false},
+            {"magic": false}, {"magic": true}, {"magic": true}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "sends UIKit's accessibility focus notification on a simulator"]
+fn a_group_hears_when_voiceover_comes_and_goes() -> Result<()> {
+    let step = |heard: &str| serde_json::json!({"heard": heard, "editing": true, "selected": 9});
+    assert_eq!(
+        accessibility_steps("access-focus")?,
+        serde_json::json!([
+            step(""),
+            step("reader+ bar+ "),
+            step("reader+ bar+ bar- "),
+            step("reader+ bar+ bar- bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ bar- reader- "),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads the names that Voice Control takes for a button on a simulator"]
+fn a_button_takes_other_spoken_names() -> Result<()> {
+    let step = |names: &[&str], voice: &str, text: &str| {
+        serde_json::json!({
+            "names": [names, ["Plain names"], []],
+            "voice": voice, "hint": "Word audio", "bare": true, "text": text,
+        })
+    };
+    let first = ["Play pronunciation", "Listen, now: 100%", "もう一度"];
+    assert_eq!(
+        accessibility_steps("input-labels")?,
+        serde_json::json!([
+            step(&first, "Play pronunciation", "0 presses"),
+            step(&["Stop"], "Stop", "1 presses"),
+            step(&[], "Stop", "1 presses"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads the value of a button beside its name on a simulator"]
+fn a_button_has_a_value_beside_its_name() -> Result<()> {
+    let step = |edit: &str, meaning: &str, save: &str| {
+        serde_json::json!({
+            "values": [edit, meaning, save, "none", edit],
+            "names": ["Edit reading for 生", "Edit meaning", "Save", "Next", "Preview"],
+        })
+    };
+    assert_eq!(
+        accessibility_steps("button-value")?,
+        serde_json::json!([
+            step("せい", "raw", "Draft"),
+            step("なま, 100%", "none", "Draft"),
+            step("none", "none", "Draft"),
+            // The words of the spinner stand in for the value until it stops.
+            step("none", "none", "Saving"),
+            step("none", "none", "Draft"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads where VoiceOver's touch starts in a control on a simulator"]
+fn a_control_places_the_touch_of_voiceover() -> Result<()> {
+    let step = |share: u32, width: u32, text: &str| {
+        // The place in the plain text is later no point, so the touch returns to the middle.
+        let take = if share > 50 { [0, 20] } else { [50, 10] };
+        serde_json::json!({
+            "points": [[share, 24], [100, 8], take, [50, 22]],
+            "width": width, "text": text, "route": [true, true],
+        })
+    };
+    assert_eq!(
+        accessibility_steps("activation-point")?,
+        serde_json::json!([
+            step(80, 240, "0 presses, detail -1"),
+            // The press has no pointer, so its detail is zero.
+            step(80, 240, "1 presses, detail 0"),
+            step(25, 240, "1 presses, detail 0"),
+            step(25, 120, "1 presses, detail 0"),
+        ])
+    );
+    Ok(())
 }
 
 #[test]
@@ -84,18 +788,117 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         Simulator::named_for_automation(&format!("inline-access-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         inline_observer::install(&device.id, &product.bundle)?;
-        let path = device.documents(&product)?.join("accessibility.json");
-        let _ = fs::remove_file(path);
-        let pid = device.start(&product, &["--accessibility-suite", "--inline-controls"])?;
-        let report = device.tree(&product, "accessibility.json", pid);
-        device.stop(pid)?;
-        let report = report?;
+        let mut read = |seed: &str| -> Result<serde_json::Value> {
+            let path = device.documents(&product)?.join("accessibility.json");
+            let _ = fs::remove_file(path);
+            let arguments = [
+                "--accessibility-suite",
+                "--inline-controls",
+                "--applier-seed",
+                seed,
+            ];
+            let pid = device.start(&product, &arguments)?;
+            let report = device.tree(&product, "accessibility.json", pid);
+            device.stop(pid)?;
+            report
+        };
+        let report = read("control")?;
         eprintln!("{report}");
         assert_eq!(report["failures"], serde_json::json!([]), "{report}");
-        assert_eq!(report["steps"].as_array().unwrap().len(), 2, "{report}");
+        assert_eq!(report["steps"].as_array().unwrap().len(), 3, "{report}");
+        // The third step replaces the button that the sentence names.
+        let stale = read("keeps-first-action-button")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"Message offers ["Unpin"] at step 2"#,
+                r#"Move a offers ["Move down"] at step 2"#,
+                "actions [[], []] at step 2"
+            ])
+        );
+        let stale = read("keeps-first-spoken")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"the card reads 猫, Cat with ["Seen: 12 times"] at step 1"#,
+                "the box reads <Say cat> at step 1"
+            ])
+        );
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "taps the displayed words of shaped paragraphs through XCTest"]
+fn a_shaped_paragraph_keeps_the_controls_among_its_words() -> Result<()> {
+    // One balanced text gives every paragraph of the app the shaped renderer.
+    let source = include_str!("accessibility/inline.contract").replace(
+        "    column padding=32 gap=16:\n",
+        "    column padding=32 gap=16:\n      text \"Balanced\" text-wrap=\"balance\"\n",
+    );
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let fixture = out.path().join("app.contract");
+    fs::write(&fixture, source).map_err(|error| error.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "inline-shaped", &fixture)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("inline-shaped-{}", std::process::id()))?;
+    let observe = include_str!("accessibility/InlineSnapshot.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    let result = inline_observer::install(&device.id, &product.bundle)
+        .and_then(|()| inline_observer::observe(&device.id, out.path(), &observe, "Inline"));
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "opens a disclosure in UIKit and through XCTest's taps on a simulator"]
+fn a_disclosure_speaks_its_state_and_gives_up_the_keyboard() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "disclosure-access",
+        &root().join("apple/tool/tests/accessibility/disclosure.contract"),
+    )?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("disclosure-access-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &["--accessibility-suite", "--disclosure"],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+        let step = |label: i32| {
+            serde_json::json!({
+                "states": [label, 2, label, 0],
+                "traits": true,
+                "trails": [true, true],
+                "mirrored": [false, true],
+                "inset": true
+            })
+        };
+        assert_eq!(report["steps"], serde_json::json!([step(2), step(1)]));
+        let observe = include_str!("accessibility/Disclosure.swift")
+            .replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, "Disclosure")?;
         Ok(())
     })();
     let deleted = device.delete();
@@ -292,7 +1095,6 @@ fn open_resident(_pid: i32, fixture: &str) -> Result<std::os::unix::net::UnixStr
 #[test]
 #[ignore = "presents an image inside a tab panel in release and in the shared development host"]
 fn images_and_accessibility_share_the_published_state() -> Result<()> {
-    hourly::catalogue(true)?;
     let source = mixed_source()?;
     let release = build::build_app_from(
         Options {
@@ -543,690 +1345,134 @@ fn a_hidden_viewless_row_keeps_its_leaves_out_of_automation() -> Result<()> {
 }
 
 #[test]
-#[ignore = "exercises Accessibility.swift and TestIdentifiers.swift on an iOS simulator for reused views/elements and nested inline modals"]
-fn reused_accessibility_and_nested_inline_modals() -> Result<()> {
-    let dir = root()
-        .join("target/accessibility-reuse-modal-probe")
-        .join(format!("{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let bundle = dir.join("AccessProbe.app");
-    fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
-    fs::write(dir.join("Scene.h"), exact_scene::ADMISSION_HEADERS[0].0)
-        .map_err(|e| e.to_string())?;
-    fs::write(dir.join("Scene.swift"), exact_scene::ADMISSION_HEADERS[0].1)
-        .map_err(|e| e.to_string())?;
-    fs::write(
-        dir.join("SceneAccessibility.swift"),
-        exact_scene::ACCESSIBILITY_SWIFT,
-    )
-    .map_err(|e| e.to_string())?;
-
-    let bridge_h = r#"#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include "Scene.h"
-struct ExactIdentifierCursor;
-typedef void (*ExactIdentifierCallback)(void *, uint32_t, uint32_t, const uint8_t *, size_t);
-struct ExactIdentifierCursor *exact_session_identifiers(void *session, struct ExactIdentifierCursor *cursor, void *context, ExactIdentifierCallback cb);
-"#;
-    let stubs_c = r#"#include "AccessProbe.h"
-struct ExactIdentifierCursor *exact_session_identifiers(void *session, struct ExactIdentifierCursor *cursor, void *context, ExactIdentifierCallback cb) {
-    (void)session; (void)context; (void)cb;
-    return cursor;
-}
-"#;
-    let id = "org.exact.accessibility-reuse-modal-probe".to_string();
-    let plist = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>AccessProbe</string>
-<key>CFBundleIdentifier</key><string>{id}</string>
-<key>CFBundleName</key><string>AccessProbe</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
-<key>UILaunchScreen</key><dict/>
-<key>UIApplicationSceneManifest</key><dict>
-  <key>UIApplicationSupportsMultipleScenes</key><false/>
-  <key>UISceneConfigurations</key><dict>
-    <key>UIWindowSceneSessionRoleApplication</key><array><dict>
-      <key>UISceneConfigurationName</key><string>Exact</string>
-      <key>UISceneClassName</key><string>UIWindowScene</string>
-      <key>UISceneDelegateClassName</key><string>AccessProbe.SceneDelegate</string>
-    </dict></array>
-  </dict>
-</dict>
-</dict></plist>"#
-    );
-    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
-    fs::write(dir.join("AccessProbe.h"), bridge_h).map_err(|e| e.to_string())?;
-    fs::write(dir.join("stubs.c"), stubs_c).map_err(|e| e.to_string())?;
-
-    let probe_swift = r#"import UIKit
-
-func argument(_ name: String) -> String? { nil }
-
-final class Revision {
-    var nodes: [ExactSceneNode] = []
-    var roles: [ExactSceneAuthored] = []
-    var texts: [ExactSceneText] = []
-    var removals: [ExactSceneRemoval] = []
-}
-
-final class Snapshot {
-    var nodesMap: [UInt32: ExactSceneNode] = [:]
-    var parents: [UInt32: Int64] = [:]
-    var childrenMap: [UInt32: [UInt32]] = [:]
-    var rolesMap: [UInt32: SceneRole] = [:]
-    var namesMap: [UInt32: String] = [:]
-    var textsMap: [UInt32: String] = [:]
-    var authoredMap: [UInt32: ExactSceneAuthored] = [:]
-    var inertSet: Set<UInt32> = []
-    var orderList: [UInt32] = []
-
-    var all: [UInt32] { orderList }
-    var order: [UInt32] { orderList }
-    var hasModal: Bool { rolesMap.values.contains { $0.access?.modal == true } }
-    func node(_ id: UInt32) -> ExactSceneNode? { nodesMap[id] }
-    func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
-    func children(_ id: UInt32) -> [UInt32] { childrenMap[id] ?? [] }
-    func place(_ id: UInt32) -> Int? { orderList.firstIndex(of: id) }
-    func role(_ id: UInt32) -> SceneRole { rolesMap[id] ?? .none }
-    func name(_ id: UInt32) -> String { namesMap[id] ?? "" }
-    func text(_ id: UInt32) -> String { textsMap[id] ?? "" }
-    func inert(_ id: UInt32) -> Bool { inertSet.contains(id) }
-    func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-        guard table == .authored else { return nil }
-        return authoredMap[id] as? T
-    }
-    func subtree(_ roots: [UInt32]) -> [UInt32] {
-        var stack = Array(roots.reversed()), seen = Set<UInt32>(), out: [UInt32] = []
-        while let id = stack.popLast() {
-            if nodesMap[id] != nil && seen.insert(id).inserted {
-                out.append(id)
-                stack.append(contentsOf: children(id).reversed())
-            }
-        }
-        return out
-    }
-    func add(_ id: UInt32, parent: Int64, role: SceneRole, name: String = "", text: String = "",
-             state: UInt32 = 0, value: UInt32 = 0, kind: SceneKind = .box, gen: UInt32 = 1) {
-        nodesMap[id] = ExactSceneNode(node: id, generation: gen, kind: kind.rawValue, flags: 0,
-                                      x: 0, y: Float(id * 20), width: 200, height: 40,
-                                      children_offset: 0, children_count: 0)
-        parents[id] = parent
-        if parent >= 0 { childrenMap[UInt32(parent), default: []].append(id) }
-        rolesMap[id] = role
-        namesMap[id] = name
-        textsMap[id] = text
-        if state != 0 || value != 0 || role != .none {
-            authoredMap[id] = ExactSceneAuthored(node: id, role: role.rawValue, state: state, value: value)
-        }
-        orderList.append(id)
-    }
-}
-
-final class SessionView: UIView {
-    var snapshot: Snapshot?
-    var views: [UInt32: UIView] = [:]
-    var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
-    var presentedStates: [UInt32: UInt32] = [:]
-    var containerAccess = Set<ObjectIdentifier>()
-    var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
-    var openModal: UInt32?
-    var announcements: [[String: Any]] = []
-    var testIdentifiers = TestIdentifiers()
-    var activeSeed = ""
-
-    func seeded(_ name: String) -> Bool { activeSeed == name }
-    func placement(_ id: UInt32) -> (UIView, CGRect)? {
-        snapshot?.node(id).map { (self, $0.frame) }
-    }
-}
-
-// UIKit may return accessibilityElements in place of the assigned automation children.
-final class ReusedView: UIView {
-    var assignedAutomation: [Any]?
-    @available(iOS 17.0, *)
-    override var automationElements: [Any]? {
-        get { super.automationElements }
-        set {
-            assignedAutomation = newValue
-            super.automationElements = newValue
-        }
-    }
-}
-
-func runChecks(_ rootView: UIView) -> [String] {
-    var failures: [String] = []
-    func check(_ cond: Bool, _ msg: String) { if !cond { failures.append(msg) } }
-
-    func checkAutomation(_ owner: NSObject, _ expected: [NSObject], _ context: String) {
-        if #available(iOS 17.0, *) {
-            func matches(_ children: [Any]?) -> Bool {
-                (children ?? []).elementsEqual(expected) { ($0 as? NSObject) === $1 }
-            }
-            check(matches(owner.automationElements), "\(context): unexpected automation children")
-            if let view = owner as? ReusedView {
-                check(matches(view.assignedAutomation), "\(context): unexpected assigned automation children")
-            }
-        }
-    }
-
-    // A text heading keeps the label trait and the heading rotor entry.
-    do {
-        let host = SessionView(frame: rootView.bounds)
-        rootView.addSubview(host)
-        let s = Snapshot()
-        s.add(1, parent: -1, role: .none)
-        s.add(2, parent: 1, role: .heading, name: "Asia", text: "Asia", kind: .text)
-        s.add(3, parent: 1, role: .heading, name: "Region")
-        host.snapshot = s
-        let label = UILabel()
-        let expected: UIAccessibilityTraits = [.staticText, .header]
-        host.presentAccess(label, 2)
-        check(label.accessibilityTraits == expected, "mounted heading lost its text trait")
-        _ = host.accessibleTree(nil)
-        check(host.accessObjects[2]?.1.accessibilityTraits == expected,
-              "viewless heading lost its text trait")
-        check(host.accessObjects[3]?.1.accessibilityTraits == .header, "group became static text")
-        s.rolesMap[2] = .button
-        host.presentAccess(label, 2)
-        _ = host.accessibleTree(nil, forAutomation: true)
-        check(label.accessibilityTraits == .button && host.accessObjects[2]?.1.accessibilityTraits == .button,
-              "button retained heading traits on reuse")
-        host.removeFromSuperview()
-    }
-
-    // --- Case A: Reused UIView across role transitions ---
-    do {
-        let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
-        rootView.addSubview(host)
-        let s = Snapshot()
-        s.add(1, parent: -1, role: .none)
-        s.add(2, parent: 1, role: .button, name: "Outside", kind: .button)
-        s.add(3, parent: 1, role: .alertdialog, name: "Confirm?")
-        s.add(4, parent: 3, role: .text, name: "Detail", text: "Detail", kind: .text)
-        host.snapshot = s
-
-        let outside = UIButton(type: .system)
-        outside.accessibilityLabel = "Outside"; outside.isAccessibilityElement = true
-        let target = ReusedView(frame: CGRect(x: 0, y: 60, width: 200, height: 80))
-        target.accessibilityLabel = "Confirm?"
-        let child = UILabel(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
-        child.accessibilityLabel = "Detail"; child.isAccessibilityElement = true
-        host.views = [2: outside, 3: target, 4: child]
-        host.testIdentifiers.names[3] = (1, "box-id")
-
-        host.presentAccess(target, 3)
-        let modalVO = host.accessibleTree(nil)
-        let modalAuto = host.accessibleTree(nil, forAutomation: true)
-        check(target.accessibilityViewIsModal, "A1 setup: target should be modal")
-        check(target.accessibilityContainerType == .semanticGroup, "A1 setup: semanticGroup")
-        check(target.accessibilityElements?.count == 1, "A1 setup: accessibilityElements populated")
-        check(modalVO.count == 1 && (modalVO.first as? UIView) === target, "A1 setup: modal isolates tree")
-        check(modalAuto.count == 1 && (modalAuto.first as? UIView) === target, "A1 setup: modal isolates automation")
-        checkAutomation(target, [child], "A1 setup")
-
-        // A1: alertdialog -> status on same reused UIView.
-        s.rolesMap[3] = .status; s.namesMap[3] = "Ready"
-        target.accessibilityLabel = "Ready"; target.isAccessibilityElement = true
-        host.presentAccess(target, 3)
-        check(!target.accessibilityViewIsModal, "A1: alertdialog -> status kept accessibilityViewIsModal")
-        check(target.accessibilityContainerType == .none, "A1: alertdialog -> status kept containerType")
-        check(target.accessibilityElements == nil, "A1: alertdialog -> status kept accessibilityElements")
-        checkAutomation(target, [], "A1: alertdialog -> status")
-        let statusVO = host.accessibleTree(nil).compactMap { $0 as? NSObject }
-        check(statusVO.contains(where: { $0 === outside }) && statusVO.contains(where: { $0 === target }),
-              "A1: alertdialog -> status blacked out siblings (\(statusVO.count))")
-
-        // A2: alertdialog -> role="" (.none) with testId on same reused UIView.
-        s.rolesMap[3] = .alertdialog; s.namesMap[3] = "Again?"
-        target.accessibilityLabel = "Again?"; host.presentAccess(target, 3)
-        _ = host.accessibleTree(nil); _ = host.accessibleTree(nil, forAutomation: true)
-        checkAutomation(target, [child], "A2 setup")
-        s.rolesMap[3] = SceneRole.none; s.namesMap[3] = ""
-        target.accessibilityLabel = ""; target.isAccessibilityElement = false
-        host.presentAccess(target, 3)
-        check(!target.accessibilityViewIsModal, "A2: alertdialog -> none kept accessibilityViewIsModal")
-        check(target.accessibilityContainerType == .none, "A2: alertdialog -> none kept containerType")
-        check(target.accessibilityElements == nil, "A2: alertdialog -> none kept accessibilityElements")
-        checkAutomation(target, [], "A2: alertdialog -> none")
-        let noneAuto = host.accessibleTree(nil, forAutomation: true).compactMap { $0 as? NSObject }
-        check(noneAuto.contains(where: { $0 === outside }) && noneAuto.contains(where: { $0 === child }),
-              "A2: alertdialog -> none blacked out automation tree")
-
-        // A3: named group -> unnamed group, and region -> tabpanel -> none.
-        s.rolesMap[3] = .group; s.namesMap[3] = "Options"
-        target.accessibilityLabel = "Options"; host.presentAccess(target, 3)
-        _ = host.accessibleTree(nil); _ = host.accessibleTree(nil, forAutomation: true)
-        check(target.accessibilityContainerType == .semanticGroup, "A3 setup: group container")
-        checkAutomation(target, [child], "A3 group setup")
-        s.namesMap[3] = ""; target.accessibilityLabel = ""; target.isAccessibilityElement = true
-        host.presentAccess(target, 3)
-        check(!target.isAccessibilityElement, "A3: unnamed group should not be an accessibility element")
-        check(target.accessibilityContainerType == .none, "A3: unnamed group kept containerType")
-        check(target.accessibilityElements == nil, "A3: unnamed group kept accessibilityElements")
-        checkAutomation(target, [], "A3: unnamed group")
-
-        s.rolesMap[3] = .region; s.namesMap[3] = "Main"
-        target.accessibilityLabel = "Main"; host.presentAccess(target, 3)
-        _ = host.accessibleTree(nil); _ = host.accessibleTree(nil, forAutomation: true)
-        check(target.accessibilityContainerType == .landmark, "A3 setup: region landmark")
-        checkAutomation(target, [child], "A3 region setup")
-        s.rolesMap[3] = .tabpanel; s.namesMap[3] = ""
-        target.accessibilityLabel = ""; host.presentAccess(target, 3)
-        check(target.accessibilityContainerType == .none, "A3: region -> tabpanel kept landmark")
-        check(target.accessibilityElements == nil, "A3: region -> tabpanel kept accessibilityElements")
-        checkAutomation(target, [], "A3: region -> tabpanel")
-        host.removeFromSuperview()
-    }
-
-    // --- Case B: Reused viewless UIAccessibilityElement ---
-    do {
-        let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
-        rootView.addSubview(host)
-        let s = Snapshot()
-        s.add(1, parent: -1, role: .none)
-        s.add(2, parent: 1, role: .button, name: "Sibling", kind: .button)
-        s.add(5, parent: 1, role: .progressbar, name: "Upload", state: SceneState.valued, value: 500_000)
-        s.add(6, parent: 5, role: .text, name: "Body", text: "Body", kind: .text)
-        host.snapshot = s
-
-        let sibling = UIButton(type: .system)
-        sibling.accessibilityLabel = "Sibling"; sibling.isAccessibilityElement = true
-        let body = UILabel(); body.accessibilityLabel = "Body"; body.isAccessibilityElement = true
-        host.views = [2: sibling, 6: body]
-
-        _ = host.accessibleTree(nil)
-        guard let elem = host.accessObjects[5]?.1 else {
-            check(false, "B setup: missing viewless progressbar element")
-            return failures
-        }
-        check(elem.accessibilityValue?.contains("50") == true,
-              "B1 setup: expected 50% value, got \(String(describing: elem.accessibilityValue))")
-
-        // B1: progressbar valued -> indeterminate clears accessibilityValue.
-        s.authoredMap[5] = ExactSceneAuthored(node: 5, role: SceneRole.progressbar.rawValue, state: 0, value: 0)
-        _ = host.accessibleTree(nil)
-        check(host.accessObjects[5]?.1 === elem, "B1: element was not reused")
-        check(elem.accessibilityValue == nil,
-              "B1: indeterminate progressbar retained value \(String(describing: elem.accessibilityValue))")
-
-        // B2: valued progressbar -> alertdialog clears value and sets modal/container/children.
-        s.authoredMap[5] = ExactSceneAuthored(node: 5, role: SceneRole.progressbar.rawValue, state: SceneState.valued, value: 500_000)
-        _ = host.accessibleTree(nil)
-        s.rolesMap[5] = .alertdialog; s.namesMap[5] = "Confirm?"
-        s.authoredMap[5] = ExactSceneAuthored(node: 5, role: SceneRole.alertdialog.rawValue, state: 0, value: 0)
-        _ = host.accessibleTree(nil); _ = host.accessibleTree(nil, forAutomation: true)
-        check(host.accessObjects[5]?.1 === elem, "B2: element was not reused")
-        check(elem.accessibilityValue == nil, "B2: progressbar -> alertdialog retained accessibilityValue")
-        check(elem.accessibilityViewIsModal && elem.accessibilityContainerType == .semanticGroup,
-              "B2 setup: alertdialog modal/container missing")
-        checkAutomation(elem, [body], "B2 setup")
-
-        // B3: alertdialog -> status clears modal, containerType, accessibilityElements, automationElements.
-        s.rolesMap[5] = .status; s.namesMap[5] = "Saved"
-        s.authoredMap[5] = ExactSceneAuthored(node: 5, role: SceneRole.status.rawValue, state: 0, value: 0)
-        let afterStatus = host.accessibleTree(nil).compactMap { $0 as? NSObject }
-        check(host.accessObjects[5]?.1 === elem, "B3: element was not reused")
-        check(!elem.accessibilityViewIsModal, "B3: alertdialog -> status kept accessibilityViewIsModal")
-        check(elem.accessibilityContainerType == .none, "B3: alertdialog -> status kept containerType")
-        check(elem.accessibilityElements == nil, "B3: alertdialog -> status kept accessibilityElements")
-        checkAutomation(elem, [], "B3: alertdialog -> status")
-        check(afterStatus.contains(where: { $0 === sibling }) && afterStatus.contains(where: { $0 === elem }),
-              "B3: viewless alertdialog -> status blacked out siblings")
-
-        // B4: alertdialog / progressbar -> identifiedContainer (role=.none + testId) clears all stale fields.
-        s.rolesMap[5] = .progressbar; s.namesMap[5] = "Upload"
-        s.authoredMap[5] = ExactSceneAuthored(node: 5, role: SceneRole.progressbar.rawValue, state: SceneState.valued, value: 750_000)
-        _ = host.accessibleTree(nil)
-        s.rolesMap[5] = .alertdialog; s.namesMap[5] = "Confirm?"
-        s.authoredMap[5] = ExactSceneAuthored(node: 5, role: SceneRole.alertdialog.rawValue, state: 0, value: 0)
-        _ = host.accessibleTree(nil); _ = host.accessibleTree(nil, forAutomation: true)
-        checkAutomation(elem, [body], "B4 setup")
-        s.rolesMap[5] = SceneRole.none; s.namesMap[5] = ""; s.authoredMap[5] = nil
-        host.testIdentifiers.names[5] = (2, "viewless-id")
-        if #available(iOS 17.0, *) {
-            let afterId = host.accessibleTree(nil, forAutomation: true).compactMap { $0 as? NSObject }
-            check(host.accessObjects[5]?.1 === elem, "B4: element was not reused")
-            check(!elem.accessibilityViewIsModal, "B4: identifiedContainer kept accessibilityViewIsModal")
-            check(elem.accessibilityContainerType == .none, "B4: identifiedContainer kept containerType")
-            check(elem.accessibilityElements == nil, "B4: identifiedContainer kept accessibilityElements")
-            checkAutomation(elem, [], "B4: identifiedContainer")
-            check(elem.accessibilityValue == nil, "B4: identifiedContainer kept accessibilityValue")
-            check(elem.accessibilityTraits.isEmpty, "B4: identifiedContainer kept traits")
-            check(afterId.contains(where: { $0 === sibling }) && afterId.contains(where: { $0 === elem }),
-                  "B4: identifiedContainer blacked out automation siblings")
-        }
-        host.removeFromSuperview()
-    }
-
-    // --- Case C1: Nested inline alertdialog inside named containers ---
-    for containerRole in [SceneRole.region, .group, .radiogroup, .tablist] {
-        for dialogHasView in [false, true] {
-            for containerHasView in [false, true] {
-                let tag = "C1(\(containerRole), dlgView=\(dialogHasView), ctrView=\(containerHasView))"
-                let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
-                rootView.addSubview(host)
-                let s = Snapshot()
-                s.add(1, parent: -1, role: .none)
-                s.add(2, parent: 1, role: .button, name: "Header", kind: .button)
-                s.add(3, parent: 1, role: containerRole, name: "Section")
-                s.add(4, parent: 3, role: .button, name: "Inside Before", kind: .button)
-                s.add(5, parent: 3, role: .alertdialog, name: "Delete item?")
-                s.add(6, parent: 5, role: .text, name: "Cannot undo", text: "Cannot undo", kind: .text)
-                s.add(7, parent: 5, role: .button, name: "Cancel", kind: .button)
-                s.add(8, parent: 3, role: .button, name: "Inside After", kind: .button)
-                s.add(9, parent: 1, role: .button, name: "Footer", kind: .button)
-                host.snapshot = s
-
-                let header = UIButton(type: .system); header.accessibilityLabel = "Header"; header.isAccessibilityElement = true
-                let insideBefore = UIButton(type: .system); insideBefore.accessibilityLabel = "Inside Before"; insideBefore.isAccessibilityElement = true
-                let msg = UILabel(); msg.accessibilityLabel = "Cannot undo"; msg.isAccessibilityElement = true
-                let cancel = UIButton(type: .system); cancel.accessibilityLabel = "Cancel"; cancel.isAccessibilityElement = true
-                let insideAfter = UIButton(type: .system); insideAfter.accessibilityLabel = "Inside After"; insideAfter.isAccessibilityElement = true
-                let footer = UIButton(type: .system); footer.accessibilityLabel = "Footer"; footer.isAccessibilityElement = true
-                host.views = [2: header, 4: insideBefore, 6: msg, 7: cancel, 8: insideAfter, 9: footer]
-                if containerHasView {
-                    let cv = UIView(); cv.accessibilityLabel = "Section"
-                    host.views[3] = cv; host.presentAccess(cv, 3)
-                }
-                if dialogHasView {
-                    let dv = UIView(); dv.accessibilityLabel = "Delete item?"
-                    host.views[5] = dv; host.presentAccess(dv, 5)
-                }
-
-                host.announceModal()
-                check(host.openModal == 5, "\(tag): openModal expected 5, got \(String(describing: host.openModal))")
-                check(host.announcements.count == 1 && (host.announcements.first?["label"] as? String) == "Delete item?",
-                      "\(tag): announceModal posted \(host.announcements)")
-
-                let vo = host.accessibleTree(nil)
-                let expectedModal: NSObject? = dialogHasView ? host.views[5] : host.accessObjects[5]?.1
-                check(vo.count == 1 && (vo.first as? NSObject) === expectedModal,
-                      "\(tag): VoiceOver tree exposed \(vo.count) roots instead of only modal")
-
-                let auto = host.accessibleTree(nil, forAutomation: true)
-                check(auto.count == 1 && (auto.first as? NSObject) === expectedModal,
-                      "\(tag): automation tree exposed \(auto.count) roots instead of only modal")
-
-                let containerObj: NSObject? = containerHasView ? host.views[3] : host.accessObjects[3]?.1
-                let containerKids = containerObj?.accessibilityElements ?? []
-                check(containerKids.count == 1 && (containerKids.first as? NSObject) === expectedModal,
-                      "\(tag): enclosing container kept same-container siblings (\(containerKids.count))")
-
-                // Seeded regression: dialog-behind-reachable still exposes background controls.
-                host.activeSeed = "dialog-behind-reachable"
-                if let dv = host.views[5] { host.presentAccess(dv, 5) }
-                let seededTree = host.accessibleTree(nil)
-                check(seededTree.count == 3, "\(tag): dialog-behind-reachable seed expected 3 roots, got \(seededTree.count)")
-                host.removeFromSuperview()
-            }
-        }
-    }
-
-    // --- Case C2: Inline alertdialog inside aria-hidden ancestor ---
-    do {
-        let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
-        rootView.addSubview(host)
-        let s = Snapshot()
-        s.add(1, parent: -1, role: .none)
-        s.add(2, parent: 1, role: .button, name: "Header", kind: .button)
-        s.add(3, parent: 1, role: .none, state: SceneState.hidden)
-        s.add(4, parent: 3, role: .alertdialog, name: "Hidden modal?")
-        s.add(5, parent: 4, role: .button, name: "Close", kind: .button)
-        host.snapshot = s
-
-        let header = UIButton(type: .system); header.accessibilityLabel = "Header"; header.isAccessibilityElement = true
-        let close = UIButton(type: .system); close.accessibilityLabel = "Close"; close.isAccessibilityElement = true
-        host.views = [2: header, 5: close]
-
-        // Step 1: Hidden ancestor suppresses modal isolation and announcement.
-        host.announceModal()
-        check(host.openModal == nil, "C2 step1: openModal set while ancestor aria-hidden=true")
-        check(host.announcements.isEmpty, "C2 step1: posted announcement while ancestor hidden: \(host.announcements)")
-        let treeHidden = host.accessibleTree(nil)
-        check(treeHidden.count == 1 && (treeHidden.first as? UIView) === header,
-              "C2 step1: expected only Header while modal ancestor hidden")
-
-        // Step 2: Revealing ancestor announces modal and isolates tree.
-        s.authoredMap[3] = nil
-        host.announceModal()
-        check(host.openModal == 4, "C2 step2: openModal not updated on reveal")
-        check(host.announcements.count == 1 && (host.announcements[0]["label"] as? String) == "Hidden modal?",
-              "C2 step2: modal not announced on reveal: \(host.announcements)")
-        let treeShown = host.accessibleTree(nil)
-        check(treeShown.count == 1 && (treeShown.first as? NSObject)?.accessibilityLabel == "Hidden modal?",
-              "C2 step2: modal did not isolate tree on reveal")
-
-        // Step 3: Hiding ancestor again clears openModal and posts dismissal.
-        s.authoredMap[3] = ExactSceneAuthored(node: 3, role: SceneRole.none.rawValue, state: SceneState.hidden, value: 0)
-        host.announceModal()
-        check(host.openModal == nil, "C2 step3: openModal not cleared when ancestor re-hidden")
-        check(host.announcements.count == 2 && (host.announcements[1]["label"] as? String) == "",
-              "C2 step3: dismissal announcement missing: \(host.announcements)")
-        let treeRehidden = host.accessibleTree(nil)
-        check(treeRehidden.count == 1 && (treeRehidden.first as? UIView) === header,
-              "C2 step3: Header not restored when ancestor re-hidden")
-        host.removeFromSuperview()
-    }
-
-    // --- Case D: role="switch" pressable, button, and viewless element toggle checked state ---
-    do {
-        let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
-        rootView.addSubview(host)
-        let s = Snapshot()
-        s.add(1, parent: -1, role: .none)
-        s.add(2, parent: 1, role: .`switch`, name: "Enabled", kind: .button)
-        s.add(3, parent: 1, role: .`switch`, name: "Silent", state: SceneState.checked)
-        s.add(4, parent: 1, role: .`switch`, name: "Wi-Fi", kind: .pressable)
-        host.snapshot = s
-
-        let toggle = UIButton(type: .system)
-        toggle.accessibilityLabel = "Enabled"; toggle.isAccessibilityElement = true
-        let pressable = UIControl(frame: CGRect(x: 0, y: 80, width: 200, height: 40))
-        pressable.accessibilityLabel = "Wi-Fi"; pressable.isAccessibilityElement = true
-        host.views = [2: toggle, 4: pressable]
-
-        host.presentAccess(toggle, 2)
-        check(toggle.accessibilityTraits.contains(.button), "D1: switch button missing .button trait")
-        if #available(iOS 17.0, *) {
-            check(toggle.accessibilityTraits.contains(.toggleButton), "D1: switch button missing .toggleButton trait")
-        }
-        check(!toggle.accessibilityTraits.contains(.selected) && !toggle.isSelected, "D1: unchecked switch selected")
-
-        s.authoredMap[2] = ExactSceneAuthored(node: 2, role: SceneRole.`switch`.rawValue, state: SceneState.checked, value: 0)
-        host.presentAccess(toggle, 2)
-        check(toggle.accessibilityTraits.contains(.button), "D2: checked switch missing .button trait")
-        if #available(iOS 17.0, *) {
-            check(toggle.accessibilityTraits.contains(.toggleButton), "D2: checked switch missing .toggleButton trait")
-        }
-        check(toggle.accessibilityTraits.contains(.selected) && toggle.isSelected, "D2: checked switch not selected")
-
-        s.nodesMap[2]?.flags = SceneFlag.disabled
-        host.presentAccess(toggle, 2)
-        check(toggle.accessibilityTraits.contains(.notEnabled) && toggle.isSelected, "D3: disabled switch lost traits")
-
-        s.nodesMap[2]?.flags = 0
-        s.rolesMap[2] = .button
-        s.authoredMap[2] = nil
-        host.presentAccess(toggle, 2)
-        check(!toggle.isSelected && !toggle.accessibilityTraits.contains(.selected), "D4: switch -> button kept selection")
-        if #available(iOS 17.0, *) {
-            check(!toggle.accessibilityTraits.contains(.toggleButton), "D4: switch -> button kept .toggleButton")
-        }
-
-        host.presentAccess(pressable, 4)
-        check(pressable.accessibilityTraits.contains(.button) && !pressable.accessibilityTraits.contains(.selected),
-              "D5: unchecked pressable switch traits")
-        if #available(iOS 17.0, *) {
-            check(pressable.accessibilityTraits.contains(.toggleButton), "D5: pressable switch missing .toggleButton")
-        }
-        s.authoredMap[4] = ExactSceneAuthored(node: 4, role: SceneRole.`switch`.rawValue, state: SceneState.checked, value: 0)
-        host.presentAccess(pressable, 4)
-        check(pressable.accessibilityTraits.contains(.button) && pressable.accessibilityTraits.contains(.selected),
-              "D6: checked pressable switch traits")
-
-        s.rolesMap[4] = .checkbox
-        for checked in [false, true, false] {
-            s.authoredMap[4] = ExactSceneAuthored(node: 4, role: SceneRole.checkbox.rawValue,
-                state: checked ? SceneState.checked : 0, value: 0)
-            host.presentAccess(pressable, 4)
-            check(pressable.accessibilityTraits.contains(.selected) == checked, "Checkbox selection went stale")
-            if #available(iOS 17.0, *) {
-                check(pressable.accessibilityTraits.contains(.toggleButton), "Checkbox missing toggle trait")
-            }
-        }
-
-        _ = host.accessibleTree(nil)
-        if let elem = host.accessObjects[3]?.1 {
-            check(elem.accessibilityTraits.contains(.button) && elem.accessibilityTraits.contains(.selected),
-                  "D7: viewless checked switch missing .button/.selected")
-            if #available(iOS 17.0, *) {
-                check(elem.accessibilityTraits.contains(.toggleButton), "D7: viewless switch missing .toggleButton")
-            }
-        } else {
-            check(false, "D7: missing viewless switch element")
-        }
-        host.removeFromSuperview()
-    }
-
-    return failures
-}
-
-@main final class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ app: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let cfg = UISceneConfiguration(name: "Exact", sessionRole: s.role)
-        cfg.delegateClass = SceneDelegate.self
-        return cfg
-    }
-}
-final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
-    var window: UIWindow?
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-        guard let ws = scene as? UIWindowScene else { return }
-        let vc = UIViewController()
-        vc.view.backgroundColor = .systemBackground
-        let w = UIWindow(windowScene: ws)
-        w.rootViewController = vc
-        self.window = w
-        w.makeKeyAndVisible()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            let failures = runChecks(vc.view)
-            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let data = try! JSONSerialization.data(withJSONObject: ["failures": failures])
-            try! data.write(to: docs.appendingPathComponent("result.json"), options: .atomic)
-        }
-    }
-}
-"#;
-    fs::write(dir.join("ProbeApp.swift"), probe_swift).map_err(|e| e.to_string())?;
-
-    let sdk = exact_apple_tool::sdk_tool(
-        "xcrun",
-        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+#[ignore = "checks independent section disclosures in an iPad split"]
+fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "sidebar-disclosure",
+        &root().join("apps/apple-list/disclosure.contract"),
     )?;
-    let triple = "arm64-apple-ios16.0-simulator";
-    let stub_obj = dir.join("stubs.o");
-    run(
-        "xcrun",
-        &[
-            "clang".into(),
-            "-isysroot".into(),
-            sdk.clone(),
-            "-target".into(),
-            triple.into(),
-            "-c".into(),
-            dir.join("stubs.c").display().to_string(),
-            "-I".into(),
-            dir.display().to_string(),
-            "-o".into(),
-            stub_obj.display().to_string(),
-        ],
-    )?;
-
-    let executable = bundle.join("AccessProbe");
-    exact_apple_tool::run_swift(
-        &[
-            "swiftc".into(),
-            "-sdk".into(),
-            sdk,
-            "-target".into(),
-            triple.into(),
-            "-swift-version".into(),
-            "5".into(),
-            "-module-name".into(),
-            "AccessProbe".into(),
-            "-D".into(),
-            "ACCESSIBILITY".into(),
-            "-D".into(),
-            "LANDMARKS".into(),
-            "-D".into(),
-            "TEST_IDENTIFIERS".into(),
-            "-D".into(),
-            "STATUS_ANNOUNCEMENTS".into(),
-            "-D".into(),
-            "DEVELOPMENT".into(),
-            "-import-objc-header".into(),
-            dir.join("AccessProbe.h").display().to_string(),
-            dir.join("Scene.swift").display().to_string(),
-            dir.join("SceneAccessibility.swift").display().to_string(),
-            build::seed_patches::stage_file(
-                &root().join("apple/swift/Accessibility.swift"),
-                &dir.join("seeded_swift"),
-                build::seed_patches::SeedSelection::All,
-            )?
-            .display()
-            .to_string(),
-            root()
-                .join("apple/swift/TestIdentifiers.swift")
-                .display()
-                .to_string(),
-            dir.join("ProbeApp.swift").display().to_string(),
-            stub_obj.display().to_string(),
-            "-o".into(),
-            executable.display().to_string(),
-        ],
-        &dir,
-    )?;
-    run(
-        "/usr/bin/codesign",
-        &[
-            "--force".into(),
-            "--sign".into(),
-            "-".into(),
-            bundle.display().to_string(),
-        ],
-    )?;
-
-    let product = build::Product {
-        bundle: bundle.clone(),
-        executable,
-        identifier: id,
-        executable_bytes: 0,
-        bundle_bytes: 0,
-        ledger: Default::default(),
-    };
-    let mut device = Simulator::named(&format!("access-probe-{}", std::process::id()))?;
-    let outcome = (|| -> Result<()> {
-        device.install(&product)?;
-        let _ = fs::remove_file(device.documents(&product)?.join("result.json"));
-        let pid = device.start(&product, &[])?;
-        let record = device.tree(&product, "result.json", pid);
-        device.stop(pid)?;
-        let record = record?;
-        let failures = record["failures"].as_array().ok_or("missing failures")?;
-        assert!(
-            failures.is_empty(),
-            "accessibility reuse/modal probe failed: {failures:#?}"
-        );
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device = Simulator::pad(&format!("b-disclosure-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &["--accessibility-suite", "--sidebar-disclosure"],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+        let observe = include_str!("accessibility/SidebarDisclosure.swift")
+            .replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, "Sidebar")?;
         Ok(())
     })();
     let deleted = device.delete();
-    let _ = fs::remove_dir_all(&dir);
-    outcome?;
+    result?;
     deleted
+}
+
+#[test]
+#[ignore = "sends hardware keys to focused controls in a release app on an iPad simulator"]
+fn focused_button_keys_on_ipad() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "button-keys",
+        &root().join("apple/tool/tests/accessibility/button-keys.contract"),
+    )?;
+    let mut device = Simulator::pad("f3-ipad-space-activates-button")?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let test =
+        include_str!("accessibility/ButtonKeys.swift").replace("BUNDLE_ID", &product.identifier);
+    let out = tempfile::tempdir()?;
+    inline_observer::observe(&device.id, out.path(), &test, "ButtonKeys")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "reads UIKit keyboard focus on a dedicated iPad simulator"]
+fn keyboard_focus_on_ipad() -> Result<()> {
+    let app = "keyboard-focus";
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join("apple/tool/tests/accessibility/keyboard-focus.contract"),
+    )?;
+    let mut device = Simulator::pad("f4-toolbar-keys-ipad-focus")?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--keyboard-focus"],
+    )?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]));
+    assert_eq!(report["steps"].as_array().unwrap().len(), 65);
+    assert_eq!(report["steps"][0]["focused"], "Code");
+    assert_eq!(report["announcements"], serde_json::json!([]));
+    Ok(())
+}
+
+// The simulator can report a nil cursor even after a direct screenChanged post.
+#[test]
+fn keyboard_recovery_does_not_post_to_voiceover() {
+    for source in [
+        include_str!("../../keyboard/ControlFocus.swift"),
+        include_str!("../../keyboard/GridKeys.swift"),
+        include_str!("../../keyboard/ToolbarKeys.swift"),
+        include_str!("../../keyboard/ToolbarGates.swift"),
+    ] {
+        assert!(!source.contains("UIAccessibility"));
+        assert!(!source.contains("AccessibilityNotification"));
+    }
+}
+
+#[test]
+#[ignore = "checks the accessibility tree and taps the same point twice in a release app"]
+fn bound_visibility_keeps_space_and_passes_presses_through() -> Result<()> {
+    observe_controls(
+        "bound-visibility",
+        "apple/tool/tests/accessibility/visibility.contract",
+        false,
+        include_str!("accessibility/BoundVisibility.swift"),
+        "BoundVisibility",
+    )
+}
+
+#[test]
+#[ignore = "observes the drawer in a stamped development app"]
+fn bound_visibility_on_the_resident_host() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let source = app.path().join("app.contract");
+    fs::copy(
+        root().join("apple/tool/tests/accessibility/visibility.contract"),
+        &source,
+    )
+    .map_err(|error| error.to_string())?;
+    fs::copy(
+        root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .map_err(|error| error.to_string())?;
+    let product = build::build_resident_from("visibility", &app.path().join("stamp"), &source)?;
+    observe_product(
+        "resident-visibility",
+        &product,
+        include_str!("accessibility/BoundVisibility.swift"),
+        "BoundVisibility",
+    )
 }

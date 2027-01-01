@@ -74,13 +74,13 @@ pub enum SourceWord {
 }
 impl SourceWord {
     /// Join a literal or resolved API base to a relative endpoint.
-    pub fn api_url(base: &str, path: Option<&str>) -> Self {
+    pub fn api_url(base: &str, path: Option<&str>) -> String {
         let base = base.trim_end_matches('/');
-        Self::Quoted(match path {
+        match path {
             None => base.to_owned(),
             Some(path) if base.is_empty() || path.starts_with('/') => format!("{base}{path}"),
             Some(path) => format!("{base}/{path}"),
-        })
+        }
     }
 }
 
@@ -92,39 +92,114 @@ impl crate::spans::VisitSpans for SourceWord {
     }
 }
 
+impl super::SourceDecl {
+    /// The reserved operation marker is available only without a parameter of that name.
+    pub fn uses_operation(&self) -> bool {
+        !self.params.iter().any(|p| p.name == "operation")
+            && self.lines.iter().any(|line| {
+                matches!(line.key.as_str(), "url" | "header")
+                    && line.words.iter().any(|w| matches!(w, SourceWord::Quoted(t) | SourceWord::Bare(t) if t.contains("{operation}")))
+            })
+    }
+
+    /// A message names the source of the connection, independent of its URL.
+    pub fn socket_target(&self) -> Option<&str> {
+        let line = self
+            .lines
+            .iter()
+            .find(|line| line.key == SourceForm::Socket.word())?;
+        match line.words.as_slice() {
+            [SourceWord::Bare(name)] => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether a WebSocket supplies the answers (LLP 1016.000).
+    pub fn is_socket(&self) -> bool {
+        self.lines.iter().any(|line| {
+            line.key == "url"
+                && matches!(line.words.as_slice(), [SourceWord::Quoted(url)]
+                if url.split_once("://").is_some_and(|(scheme, _)|
+                    scheme.eq_ignore_ascii_case("ws") || scheme.eq_ignore_ascii_case("wss")))
+        })
+    }
+}
+
 impl super::SourceLine {
     /// Check API defaults before merging so an override cannot hide a bad declaration.
     pub fn refusal_field(&self, api: bool) -> Result<Option<&str>, &'static str> {
         match self.words.as_slice() {
             [SourceWord::Bare(word)] if !api && word == "none" => Ok(None),
             [SourceWord::Quoted(name)] => match name.as_str() {
-                "reason" => Err("Remove `refusal \"reason\"`. Exact checks `reason` first. Use `refusal none` on a source to clear a default."),
+                "reason" | "/reason" => Err("Remove this `refusal` line. Exact checks `reason` first. Use `refusal none` on a source to clear a default."),
                 "constructor" | "__proto__" | "prototype" => Err("This member is reserved. Choose another refusal field."),
                 _ if name.trim().is_empty() || name.len() > 128 || name.bytes().any(|b| b.is_ascii_control()) =>
                     Err("Use a nonblank refusal field of at most 128 UTF-8 bytes without control characters."),
-                _ if name.contains(['/', '.']) => Err("Use a top-level refusal field without dots or slashes. A JSON Pointer selects successful replies only."),
+                _ if name.starts_with('/') => pointer_ok(name).then_some(Some(name.as_str()))
+                    .ok_or("Write `~` as `~0` and a `/` inside a key as `~1` in the `refusal` JSON Pointer (RFC 6901)."),
+                _ if name.contains(['/', '.']) => Err("Start a `refusal` path with a slash, as in `refusal \"/error/code\"`. The name of a top-level member has no dots or slashes."),
                 _ => Ok(Some(name)),
             },
-            _ => Err("Use one quoted top-level member name, such as `refusal \"error\"`."),
+            _ => Err("Use one quoted member name or JSON Pointer, such as `refusal \"error\"` or `refusal \"/error/code\"`."),
         }
     }
 }
 
-/// Optional forms of a declared HTTP source.
+/// RFC 6901: empty, or `/` and reference tokens in which `~` is `~0` or `~1`.
+pub fn pointer_ok(p: &str) -> bool {
+    (p.is_empty() || p.starts_with('/'))
+        && p.match_indices('~')
+            .all(|(i, _)| matches!(p.as_bytes().get(i + 1), Some(b'0' | b'1')))
+}
+
+/// The largest delay a browser timer takes, about 24.8 days.
+const MAX_TIMEOUT_MS: u64 = i32::MAX as u64;
+
+impl super::SourceLine {
+    /// The limit a `timeout` line sets, in milliseconds; none for `timeout none`.
+    pub fn timeout_ms(&self, api: bool) -> Result<Option<u32>, &'static str> {
+        let ms = match self.words.as_slice() {
+            [SourceWord::Bare(word)] if !api && word == "none" => return Ok(None),
+            [SourceWord::Bare(word)] if word == "none" => {
+                return Err("Remove `timeout none` from the `api`. Without a `timeout` line its sources have no limit of their own.")
+            }
+            [SourceWord::Number(n)] => n.replace('_', "").parse::<u64>().ok(),
+            _ => None,
+        };
+        match ms {
+            Some(ms @ 100..) => Ok(Some(ms.min(MAX_TIMEOUT_MS) as u32)),
+            _ => Err("`timeout` takes a whole number of milliseconds, at least 100, such as `timeout 20000` for 20 seconds."),
+        }
+    }
+}
+
+/// Optional forms of a declared source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceForm {
+    /// `socket` names the connection that accepts a JSON message.
+    Socket,
     /// `next` selects a cursor pointer or a Link header.
     Paged,
     /// The fallback member of an HTTP error body.
     Refusal,
+    /// `live` keeps the answer on screen up to date (LLP 1016.004).
+    Live,
+    /// `timeout` limits one whole request (LLP 1162.002).
+    Timeout,
+    /// `readonly` says that a `POST` is safe to repeat and asks for no change (LLP 1162.000 D2).
+    Readonly,
 }
 
 impl SourceForm {
     /// The word the source's admission reads.
     pub const fn word(self) -> &'static str {
         match self {
+            Self::Socket => "socket",
             Self::Paged => "next",
             Self::Refusal => "refusal",
+            Self::Live => "live",
+            Self::Timeout => "timeout",
+            Self::Readonly => "readonly",
         }
     }
 
@@ -133,6 +208,16 @@ impl SourceForm {
         match self {
             Self::Refusal => {
                 "source get() -> string:\n  url \"https://example.com/item\"\n  refusal \"error\"\n"
+            }
+            Self::Socket => {
+                "source subscribe(topic: string) -> bool:\n  socket book\n  body json\n"
+            }
+            Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
+            Self::Timeout => {
+                "source get() -> string:\n  url \"https://example.com/item\"\n  timeout 20000\n"
+            }
+            Self::Readonly => {
+                "source find(text: string) -> string:\n  url \"https://example.com/find\"\n  method \"POST\"\n  body json\n  readonly\n"
             }
             Self::Paged => {
                 "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"
@@ -287,6 +372,11 @@ impl NameSpans {
 }
 
 impl File {
+    /// A separately compiled view receives props without the app's collection port.
+    pub fn clear_collections(&mut self) {
+        self.names.collections = None;
+    }
+
     /// The collections declared by the file, in source order.
     pub fn collections(&self) -> &[CollectionDecl] {
         self.names

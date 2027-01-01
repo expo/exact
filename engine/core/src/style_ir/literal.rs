@@ -30,6 +30,10 @@ pub fn clears(text: &str) -> bool {
 
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
+    fn contains_fixed(&self, _declaration: u32) -> bool {
+        false
+    }
+
     fn get(
         &self,
         declaration: Option<u32>,
@@ -73,6 +77,13 @@ pub fn pixel_line_height(px: f32) -> Option<V> {
     crate::layout_seam::point_units(px).ok().map(V::Length)
 }
 
+/// `px` of room between lines that keep their height. It is a length less than zero, the
+/// complement of its 1/64 px, so that no room also leaves the lines alone.
+pub fn line_gap(px: f32) -> Option<V> {
+    let room = crate::layout_seam::point_units(px).ok()?;
+    (room <= super::named::MAX_ROOM).then_some(V::Length(!room))
+}
+
 fn text_number(number: &str) -> Option<f32> {
     // Rust accepts a trailing decimal point, including before an exponent. CSS requires a digit.
     if number.split(['e', 'E']).next()?.ends_with('.') {
@@ -103,6 +114,28 @@ fn letter_spacing(text: &str) -> Option<V> {
         }
     }
     None
+}
+
+/// A bound distance of an underline. A percentage has a reader of its own.
+#[cfg(exact_decoration_ink)]
+fn underline_offset(value: Literal<'_>) -> Option<V> {
+    let points = |n| length(P::TEXT_UNDERLINE_OFFSET, n, true);
+    let text = match value {
+        Literal::Number(n) => return points(n),
+        Literal::Str(text) => text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']),
+        Literal::Bool(_) => return None,
+    };
+    if text.eq_ignore_ascii_case("auto") {
+        return Some(V::Auto);
+    }
+    if text_number(text) == Some(0.) {
+        return points(0.);
+    }
+    // It takes the units of a letter spacing.
+    match letter_spacing(text).filter(|_| !text.eq_ignore_ascii_case("normal"))? {
+        V::Factor(px) => points(f32::from_bits(px).into()),
+        relative => Some(relative),
+    }
 }
 
 fn literal_colour(s: &str) -> Option<u32> {
@@ -159,6 +192,34 @@ fn keyword(s: &str, words: &[&str]) -> Option<V> {
         .map(|i| V::Keyword(i as u16))
 }
 
+/// An alignment position after `safe` or `unsafe`. The words add 16 and 32 to a keyword.
+fn overflow_position(property: P, s: &str) -> Option<V> {
+    let (word, position) = s.split_once(' ')?;
+    let safe = match word {
+        "safe" => true,
+        "unsafe" => false,
+        _ => return None,
+    };
+    if !matches!(
+        position,
+        "start" | "center" | "end" | "flex-start" | "flex-end"
+    ) {
+        return None;
+    }
+    Some(match value_in(property, Literal::Str(position), None)? {
+        V::Keyword(i) => V::Keyword(i + if safe { 16 } else { 32 }),
+        V::Align(align) if safe => V::Align(match align {
+            Align::Center => Align::SafeCenter,
+            Align::End => Align::SafeEnd,
+            Align::FlexStart => Align::SafeFlexStart,
+            Align::FlexEnd => Align::SafeFlexEnd,
+            align => align,
+        }),
+        // Items of a flex container or a grid overflow unless they are `safe`.
+        align => align,
+    })
+}
+
 /// A literal's value where every link is held: what reads a plan to generate a
 /// product's links, and no product, asks this.
 pub fn value(property: P, value: Literal<'_>) -> Option<V> {
@@ -189,19 +250,18 @@ pub fn value_in(
         let n = match value {
             Literal::Number(n) => n,
             Literal::Str("-exact-hairline") => return Some(V::Hairline),
-            Literal::Str(s) if s.ends_with("rem") => {
-                let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
-                return n.is_finite().then_some(V::Rem(n.to_bits()));
+            Literal::Str(s) if !s.trim().eq_ignore_ascii_case("normal") => {
+                return letter_spacing(s).filter(|v| match v {
+                    V::Factor(bits) | V::Em(bits) | V::Rem(bits) => f32::from_bits(*bits) >= 0.,
+                    _ => false,
+                });
             }
-            Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             _ => return None,
         };
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));
     }
-    let signed = property.margin_side().is_some()
-        || matches!(property, P::LEFT | P::RIGHT | P::TOP | P::BOTTOM);
-    let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
-    let sizing = intrinsic || property.limit().is_some();
+    let signed = property.margin_side().is_some() || property.offset();
+    let sizing = property.sizing();
     let padding = property == P::PADDING || property.padding_side().is_some();
     match (property, value) {
         (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
@@ -239,15 +299,22 @@ pub fn value_in(
         }
         (P::POSITION, Literal::Str("absolute")) => Some(V::Keyword(2)),
         (P::POSITION, Literal::Str("sticky")) => Some(V::Keyword(3)),
+        (P::POSITION, Literal::Str("fixed")) => Some(V::Keyword(4)),
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }
-        (P::SHRINK | P::FLEX_GROW, Literal::Number(n))
-            if n == 0. || (1. / 1048576. ..=1048576.).contains(&n) =>
-        {
+        (P::ORDER, Literal::Number(n)) if cfg!(exact_item_order) && n == f64::from(n as i32) => {
+            Some(V::Integer(n as i32 as u32))
+        }
+        (P::SHRINK | P::FLEX_GROW, Literal::Number(n)) if n >= 0. && (n as f32).is_finite() => {
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),
+        (P::GAP | P::ROW_GAP | P::COLUMN_GAP, Literal::Str("-exact-system"))
+            if super::SYSTEM_SPACING =>
+        {
+            Some(V::SYSTEM_GAP)
+        }
         (_, value)
             if signed
                 || sizing
@@ -267,10 +334,16 @@ pub fn value_in(
                     let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
                     (n.is_finite() && (signed || n >= 0.)).then_some(V::Rem(n.to_bits()))
                 }
-                Literal::Str(s) if intrinsic && !s.ends_with("px") => {
+                Literal::Str(s) if sizing && !s.ends_with("px") => {
+                    let s = s.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+                    if matches!(property, P::MAX_WIDTH | P::MAX_HEIGHT)
+                        && s.eq_ignore_ascii_case("none")
+                    {
+                        return Some(V::Auto);
+                    }
                     ["min-content", "max-content", "fit-content"]
                         .iter()
-                        .position(|w| s.trim().eq_ignore_ascii_case(w))
+                        .position(|w| s.eq_ignore_ascii_case(w))
                         .map(|i| V::Keyword(i as u16))
                 }
                 Literal::Str(s) => length(property, s.strip_suffix("px")?.parse().ok()?, signed),
@@ -281,6 +354,8 @@ pub fn value_in(
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LETTER_SPACING, Literal::Str(s)) => letter_spacing(s),
+        #[cfg(exact_decoration_ink)]
+        (P::TEXT_UNDERLINE_OFFSET, value) => underline_offset(value),
         (P::COLOR, Literal::Str(s)) => {
             if let Some(c) = literal_colour(s) {
                 return Some(V::Color(c));
@@ -307,6 +382,10 @@ pub fn value_in(
             "rtl" => Direction::Rtl,
             _ => return None,
         })),
+        (
+            P::JUSTIFY | P::ALIGN_CONTENT | P::ALIGN | P::ALIGN_SELF | P::JUSTIFY_ITEMS,
+            Literal::Str(s),
+        ) if cfg!(exact_safe_alignment) && s.contains(' ') => overflow_position(property, s),
         (P::JUSTIFY | P::ALIGN_CONTENT, Literal::Str(s)) => keyword(
             s,
             &[
@@ -354,7 +433,40 @@ pub fn value_in(
         (P::WHITE_SPACE, Literal::Str(s)) => {
             keyword(s, &["normal", "pre-wrap", "nowrap", "pre-line", "pre"])
         }
-        (P::TEXT_OVERFLOW, Literal::Str(s)) => keyword(s, &["clip", "ellipsis"]),
+        #[cfg(exact_text_fit)]
+        (P::TEXT_FIT, Literal::Str(s)) => text_fit(s),
+        #[cfg(exact_view_that_fits)]
+        (P::VIEW_THAT_FITS, Literal::Str(s)) => {
+            keyword(s, &["none", "horizontal", "vertical", "horizontal-group"])
+        }
+        #[cfg(exact_face_options)]
+        (P::FONT_VARIANT_CAPS, Literal::Str(s)) => {
+            keyword(s, &["normal", "small-caps", "all-small-caps"])
+        }
+        #[cfg(exact_face_options)]
+        (P::SYMBOL_VARIANT, Literal::Str(s)) => keyword(s, &["none", "fill"]),
+        #[cfg(exact_face_options)]
+        (P::ALLOWS_TIGHTENING, Literal::Str(s)) => keyword(s, &["auto", "false", "true"]),
+        #[cfg(exact_text_limit)]
+        (P::MAX_TEXT_SIZE, Literal::Str(s)) => keyword(
+            s,
+            &[
+                "none",
+                "x-small",
+                "small",
+                "medium",
+                "large",
+                "x-large",
+                "xx-large",
+                "xxx-large",
+                "accessibility-1",
+                "accessibility-2",
+                "accessibility-3",
+                "accessibility-4",
+                "accessibility-5",
+            ],
+        ),
+        (P::TEXT_OVERFLOW, Literal::Str(s)) => keyword(s, &["clip", "ellipsis", "-exact-middle"]),
         (P::TEXT_DECORATION_LINE, Literal::Str(s)) => match s {
             "none" => Some(V::Keyword(0)),
             "underline" => Some(V::Keyword(1)),
@@ -375,16 +487,18 @@ pub fn value_in(
             // Named state and derives keep their authored strings.
             "medium" | "regular" => 3,
             "large" => 4,
+            "extra-large" => 5,
             _ => return None,
         })),
         (P::CONTROL_CORNER_STYLE, Literal::Str(s)) => {
-            ["dynamic", "small", "medium", "large", "capsule"]
+            ["dynamic", "small", "medium", "large", "capsule", "circle"]
                 .iter()
                 .position(|&word| word == s)
                 .map(|i| V::Keyword(i as u16 + 1))
         }
         (P::FIELD_SIZING, Literal::Str(s)) => keyword(s, &["fixed", "content"]),
         (P::SCROLLBAR_WIDTH, Literal::Str(s)) => scrollbar_width(s).map(V::Keyword),
+        (P::OVERSCROLL_BEHAVIOR_Y, Literal::Str(s)) => keyword(s, &["auto", "contain", "none"]),
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
         (P::SCROLL_SNAP_STOP, Literal::Str(s)) => keyword(s, &["normal", "always"]),
         (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),
@@ -394,6 +508,10 @@ pub fn value_in(
         (P::ASPECT_RATIO, Literal::Str(s)) => aspect_ratio(s),
         (P::OVERFLOW_WRAP, Literal::Str(s)) => keyword(s, &["normal", "break-word", "anywhere"]),
         (P::HYPHENS, Literal::Str(s)) => keyword(s, &["none", "manual", "auto"]),
+        #[cfg(exact_numerals)]
+        (P::CONTENT_TRANSITION, Literal::Str(s)) => {
+            keyword(s, &["none", "numeric", "numeric-countdown"])
+        }
         (P::TEXT_BOX_TRIM, Literal::Str(s)) => {
             keyword(s, &["none", "trim-start", "trim-end", "trim-both"])
         }
@@ -409,9 +527,14 @@ pub fn value_in(
                 "ex-alphabetic",
             ],
         ),
-        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance"]),
+        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance", "pretty"]),
+        (P::WRITING_MODE, Literal::Str(s)) => keyword(s, &["horizontal-tb", "vertical-rl"]),
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])
+        }
+        // Lowering alone writes it.
+        (P::FONT_FAMILY, Literal::Str("-exact-title")) => {
+            Some(super::StyleValue::Keyword(super::TITLE_FAMILY))
         }
         (P::FONT_FAMILY, Literal::Str(s)) => keyword(
             s.trim(),
@@ -509,6 +632,22 @@ fn ratio_bits(w: f64, h: f64) -> [u32; 2] {
         }
     }
     original.map(f32::to_bits)
+}
+
+/// `text-fit`: `none`, or `shrink` and the smallest size to draw at, in percent.
+#[cfg(exact_text_fit)]
+fn text_fit(css: &str) -> Option<V> {
+    let mut words = css.split_ascii_whitespace();
+    match (words.next()?, words.next(), words.next()) {
+        (none, None, None) if none.eq_ignore_ascii_case("none") => {
+            Some(V::Factor(100_f32.to_bits()))
+        }
+        (shrink, Some(limit), None) if shrink.eq_ignore_ascii_case("shrink") => {
+            let limit: f32 = limit.strip_suffix('%')?.parse().ok()?;
+            (limit > 0. && limit <= 100.).then(|| V::Factor(limit.to_bits()))
+        }
+        _ => None,
+    }
 }
 
 /// CSS Box Sizing 4 `aspect-ratio`: `auto || <ratio>`.

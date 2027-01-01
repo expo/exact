@@ -6,6 +6,9 @@
 #[cfg(all(exact_native, exact_native_views))]
 #[path = "jvm/tools.rs"]
 mod tools;
+#[cfg(all(exact_native, exact_native_views))]
+#[path = "jvm/video_playback.rs"]
+mod video_playback;
 mod wire;
 
 fn compile_module_app(manifest_json: &str, source: &str) -> Vec<u8> {
@@ -36,180 +39,12 @@ fn viewport() -> exact_engine_api::Viewport {
 }
 
 #[cfg(all(exact_native, exact_local_calls))]
-mod native_call_tests {
-    use super::{viewport, wire::Mirror};
-    use exact_android::{FixedMeasure, Session};
-    use exact_engine_api::SafeAreaInsets;
-    use std::path::PathBuf;
+#[path = "native_views/calls.rs"]
+mod native_call_tests;
 
-    #[test]
-    fn android_account_refreshes_after_sign_in_and_sign_out() {
-        use exact_plan::Value;
-        let source =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/account/app.contract");
-        let plan = contract::compile_path(&source).unwrap();
-        let mut session = Session::boot(
-            &plan.encode(),
-            71,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-        )
-        .unwrap();
-        let mut mirror = Mirror::default();
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        let mut tick = 0;
-        for (press, operation, subject) in [
-            ("", "", ""),
-            ("login", "exactSignIn", "reader"),
-            ("logout", "exactSignOut", ""),
-        ] {
-            let mut answer = |session: &mut Session, operation: &str, subject: &str| {
-                let (ticket, activation) = super::wire::local_call(
-                    &session.take_local_calls(),
-                    "exact/account",
-                    operation,
-                    Value::list(vec![]),
-                );
-                assert_eq!(activation != 0, operation != "exactAccount");
-                let row = plan
-                    .sources
-                    .iter()
-                    .find(|r| plan.str(r.name) == operation)
-                    .unwrap();
-                let value = Value::record(
-                    plan.type_(row.ty)
-                        .fields
-                        .iter()
-                        .map(|field| match plan.str(plan.field(field).name) {
-                            "state" => Value::str(if subject.is_empty() {
-                                "signed-out"
-                            } else {
-                                "signed-in"
-                            }),
-                            "subject" => Value::str(subject),
-                            "ok" => Value::Bool(true),
-                            "code" => Value::str("ok"),
-                            _ => panic!(),
-                        })
-                        .collect(),
-                );
-                tick += 10;
-                assert!(session.complete_local_call(ticket, Some(value.to_bytes()), tick));
-                assert!(!session.complete_local_call(ticket, None, tick));
-            };
-            if !press.is_empty() {
-                let node = mirror.by_test_id(press).unwrap();
-                assert!(session.press(
-                    mirror.revision,
-                    node,
-                    mirror.nodes[&node].generation,
-                    if press == "login" { 12 } else { 32 }
-                ));
-                answer(&mut session, operation, "");
-            }
-            answer(&mut session, "exactAccount", subject);
-            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-            let state = mirror.by_test_id("state").unwrap();
-            assert_eq!(
-                mirror.nodes[&state].text,
-                if subject.is_empty() {
-                    "signed-out"
-                } else {
-                    "signed-in"
-                }
-            );
-        }
-    }
-
-    #[cfg(feature = "app-modules")]
-    #[test]
-    fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_samples() {
-        use exact_plan::Value;
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/native-calls-demo/app.contract");
-        let plan = contract::compile_path(&source).unwrap();
-        let mut session = Session::boot(
-            &plan.encode(),
-            73,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-        )
-        .unwrap();
-        let mut mirror = Mirror::default();
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        let toggle = mirror.by_test_id("stream").unwrap();
-        assert!(session.press(
-            mirror.revision,
-            toggle,
-            mirror.nodes[&toggle].generation,
-            10
-        ));
-        let frame = session.take_local_calls();
-        let ticket = u64::from_le_bytes(frame[4..12].try_into().unwrap());
-        assert_eq!(
-            u64::from_le_bytes(frame[12..20].try_into().unwrap()),
-            0,
-            "a resource remains unactivated when a press reveals it"
-        );
-        let first = Value::from("First").to_bytes();
-        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes()));
-        assert!(!session.publish_local_sample(ticket, 2, &first));
-        assert!(session.publish_local_sample(ticket, 1, &first));
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        let node = mirror.by_test_id("sample").unwrap();
-        assert_eq!(mirror.nodes[&node].text, "First");
-        assert!(!session.publish_local_sample(ticket, 1, &first));
-        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes()));
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        assert_eq!(mirror.nodes[&node].text, "Second");
-        assert!(session.press(
-            mirror.revision,
-            toggle,
-            mirror.nodes[&toggle].generation,
-            20
-        ));
-        let revoke = session.take_local_calls();
-        assert_eq!(
-            i64::from_le_bytes(revoke[4..12].try_into().unwrap()),
-            -(ticket as i64)
-        );
-        assert!(!session.publish_local_sample(ticket, 3, &first));
-        assert!(!session.complete_local_call(ticket, Some(first), 30));
-    }
-
-    #[test]
-    fn local_presentation_activation_belongs_to_one_accepted_input() {
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/native-calls-demo/app.contract");
-        let plan = contract::compile_path(&source).unwrap();
-        let mut session = Session::boot(
-            &plan.encode(),
-            75,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-        )
-        .unwrap();
-        let mut mirror = Mirror::default();
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        let open = mirror.by_test_id("open").unwrap();
-        let generation = mirror.nodes[&open].generation;
-        assert!(!session.press(mirror.revision, open, generation + 1, 15));
-        assert!(session.take_local_calls().is_empty());
-        assert!(session.press(mirror.revision, open, generation, 20));
-        let frame = session.take_local_calls();
-        assert_ne!(u64::from_le_bytes(frame[12..20].try_into().unwrap()), 0);
-        let ticket = u64::from_le_bytes(frame[4..12].try_into().unwrap());
-        assert!(session.complete_local_call(
-            ticket,
-            Some(exact_plan::Value::from("done").to_bytes()),
-            30
-        ));
-        assert!(!session.complete_local_call(ticket, None, 38));
-    }
-}
+#[cfg(all(exact_native, exact_native_views))]
+#[path = "native_views/slots.rs"]
+mod slot_tests;
 
 #[cfg(all(exact_native, exact_native_views))]
 mod native_view_tests {
@@ -328,7 +163,71 @@ mod native_view_tests {
             mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             let status = mirror.by_test_id("status").unwrap();
             assert_eq!(mirror.nodes[&status].text, "Loads:1 Msg:tap:1");
+            for (event, error) in [
+                (r#"{"exact:event":"unheard","args":[]}"#, ""),
+                (
+                    r#"{"exact:event":"changed","args":[7]}"#,
+                    "event changed does not match its declaration",
+                ),
+            ] {
+                session.native_event(
+                    mirror.revision,
+                    node,
+                    gen,
+                    NativeEvent::Message as u32,
+                    event.into(),
+                    40,
+                );
+                assert_eq!(session.last_error(), error, "{event}");
+            }
         }
+    }
+
+    /// A view gets the scheme and the accent of its place, and again only when they change.
+    #[test]
+    fn native_views_follow_the_colours_of_the_page() {
+        let source = r##"component App:
+  state warm = false
+  action turn:
+    warm = !warm
+  view:
+    column width=300 height=300:
+      column color-scheme="light" accent-color=(warm ? "#cc3300" : "#336699"):
+        map-box city="kept" level=1 width=100 height=80 testId="forced"
+      map-box city="free" level=1 width=100 height=80 testId="free"
+      button press=turn testId="turn":
+        text "Turn"
+"##;
+        let bytes = compile_module_app(MANIFEST, source);
+        let mut session = Session::boot(
+            &bytes,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let [forced, free, turn] =
+            ["forced", "free", "turn"].map(|id| mirror.by_test_id(id).unwrap());
+        assert_eq!(
+            mirror.native_colours,
+            [(forced, false, Some(0xff33_6699)), (free, false, None)]
+        );
+
+        session.set_dark(true);
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(mirror.native_colours.contains(&(free, true, None)));
+        assert!(!mirror
+            .native_colours
+            .contains(&(forced, true, Some(0xff33_6699))));
+
+        let generation = mirror.nodes[&turn].generation;
+        assert!(session.press(mirror.revision, turn, generation, 1));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.native_colours, [(forced, false, Some(0xffcc_3300))]);
+        assert!(mirror.native_views.is_none(), "new colours are no props");
     }
 
     #[test]
@@ -1046,7 +945,38 @@ component NotFound:
             &stub_kt,
             r#"package exact.android
 class TextMeasurer
-class CanvasPrimitives
+class ExactActivity
+class LaunchQueueActivity
+class ExactFieldHost {
+    internal fun settle() {}
+    class ExactEditText(context: android.content.Context) : android.widget.EditText(context) {
+        var port = 0
+        var portX = 0f
+        var portY = 0f
+        var portScale = 1f
+        var portScaleY = 1f
+        val drawInPort get() = port != 0
+        val drawnBounds = android.graphics.RectF()
+        var viewportClip: android.graphics.Rect? = null
+    }
+    class FieldBinding
+    val scene = SceneState()
+}
+// ShortcutsStub.kt names them.
+open class AudioActivity : android.app.Activity()
+class ExactDialogHost
+typealias LabelPaint = android.text.TextPaint
+internal const val FONT_LINES = false
+internal inline val android.widget.TextView.linePitchPx: Int get() = lineHeight
+internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
+class CanvasPrimitives {
+    val themeState = this
+    fun surfaceArgb(dark: Boolean) = if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    fun leading(node: SceneNode, paint: LabelPaint) = 0f
+    var clipContent: (android.graphics.Canvas, SceneNode, Float, Float) -> Unit = { _, _, _, _ -> }
+}
+class OwnerGate { fun post(block: Runnable) = false }
+internal enum class DrainOutcome { IDLE, WITHHELD, DELTA }
 class Tier2Host {
     fun clear() {}
     fun removeNode(id: Int) {}
@@ -1054,31 +984,33 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
-class GestureController {
-    class TransformState {
-        var tx: Float = 0f
-        var ty: Float = 0f
-        var scale: Float = 1f
-        var rotateDeg: Float = 0f
-        var opacity: Float = 1f
-        var heightOverride: Float = Float.NaN
-        fun hasNonIdentity(): Boolean =
-            kotlin.math.abs(tx) > 0.01f || kotlin.math.abs(ty) > 0.01f ||
-                kotlin.math.abs(scale - 1f) > 0.0005f ||
-                kotlin.math.abs(rotateDeg) > 0.01f ||
-                kotlin.math.abs(opacity - 1f) > 0.002f
-    }
+internal const val PAGE_KEYFRAMES = false
+internal typealias PageParts = Any
+internal fun SceneState.readPageMotion(buf: java.nio.ByteBuffer) = Unit
+internal const val ROUTE_ZOOM = false
+internal fun SceneState.readRouteSources(buf: java.nio.ByteBuffer) = Unit
+internal const val GESTURE_TRANSFORMS = true
+class GestureController : CanvasGestureState() {
+    var scene = SceneState()
+    var canvasRoot = 0
+    var density = 1f
+    var onCommit: (Int, Int, String) -> Unit = { _, _, _ -> }
+    class TransformState : GestureTransform()
     var hiddenReorderRowId: Int = 0
     var testTransforms: Map<Int, TransformState> = emptyMap()
     fun transformFor(id: Int): TransformState? = testTransforms[id]
     fun reorderAvailableActions(id: Int): Array<String>? = null
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
 }
-internal fun GestureController.TransformState?.heightOr(layoutHeight: Float): Float {
-    val sampled = this?.heightOverride ?: return layoutHeight
-    return if (sampled.isFinite() && sampled >= 0f) sampled else layoutHeight
-}
-class ExactCanvasView(context: android.content.Context) : android.view.View(context) {
+internal const val APP_SURFACES = false
+internal const val SURFACE_KEYBOARD = false
+internal fun SurfaceCanvas.blurSurface(id: Int) {}
+internal typealias CanvasOwner = MotionOwner
+internal fun SceneState.isSurface(node: SceneNode) = false
+typealias SurfaceCanvas = android.view.View
+class ExactCanvasView(context: android.content.Context) : InterestCanvas(context) {
+    internal fun hasSurface(node: SceneNode) = false
+    internal fun describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.isFocusable = true
@@ -1086,7 +1018,23 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     class ScrollAxisLock(val nodeId: Int, val axis: Int)
     class ScrollStepResult(val nextX: Float, val nextY: Float)
     var renderRootOverride: Int = 0
+    internal val scene = SceneState()
+    internal var fieldHost: ExactFieldHost? = null
+    internal val edges = ScrollEdges(context)
+    val touchSlop = 16
+    internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
+    val density = 2f
+    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?, origin: Int = 0) =
+        if (origin == 0) fieldTouch(event, hit) else nativeTouch(origin, event)
+    override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
+    internal fun oldPageTakes(event: android.view.MotionEvent) = false
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
+    val primitives = CanvasPrimitives()
+    var isDarkMode = false
+    fun becomeGround() {}
+    var passThroughUnclaimedTouches = false
+    internal var videoPaint: VideoPaint? = null
+    internal var filmShows: ((Int) -> Boolean)? = null
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
     var nativeViewSpecAncestorCheck: ((Int) -> Boolean)? = null
@@ -1094,29 +1042,31 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var nativeViewPunchClipOut: ((android.graphics.Canvas, Int, Float, Float, Float) -> Int)? = null
     var hasVisibleNativeViewAt: ((Float, Float) -> Boolean)? = null
     var hardwareLayerAcquireCount: Int = 0
-    var invalidateCount: Int = 0
     var exposedIdsForTest: Set<Int> = emptySet()
-    override fun invalidate() { invalidateCount++ }
-    fun gestureTransform(id: Int): GestureController.TransformState? = null
-    fun hasActiveGestureTransforms(): Boolean = false
+    var samples = emptyMap<Int, GestureController.TransformState>()
+    var pressed = emptyMap<Int, GestureController.TransformState>()
+    fun restingTransform(id: Int): GestureController.TransformState? = samples[id]
+    fun gestureTransform(id: Int): GestureController.TransformState? = pressed[id] ?: samples[id]
+    fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
     fun hiddenReorderRowId(): Int = 0
     fun setNativeViewTransformListener(listener: (() -> Unit)?) {}
+    val inputs = ArrayList<String>()
+    fun commitGesture(id: Int, kind: Int, payload: String) { inputs += "$id $kind $payload" }
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
-    fun dispatchNativeViewHandoffTouch(event: android.view.MotionEvent): Boolean = false
-    internal fun handleNativeGenericMotion(event: android.view.MotionEvent): Boolean = false
+    internal val ax by lazy {
+        CanvasAccessibility(this, scene, GestureController(), { _, _, _ -> }, { _, _ -> })
+    }
+    var nativeTouch: (Int, android.view.MotionEvent) -> Boolean = { _, _ -> false }
+    fun dispatchNativeViewHandoffTouch(origin: Int, event: android.view.MotionEvent) = nativeTouch(origin, event)
     companion object {
-        fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
-            quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY
         const val PUNCH_SKIP_HIDDEN = -2
         const val SCROLL_AXIS_NONE = 0
         const val SCROLL_AXIS_Y = 1
         const val SCROLL_AXIS_X = 2
         fun exceededTouchSlop(totalDxPx: Float, totalDyPx: Float, touchSlopPx: Float): Boolean =
             totalDxPx * totalDxPx + totalDyPx * totalDyPx > touchSlopPx * touchSlopPx
-        fun pickScrollAxisLock(scene: SceneState, scrollChain: IntArray, fallbackScrollId: Int, dx: Float, dy: Float): ScrollAxisLock =
-            pickCanvasScrollAxisLock(scene, scrollChain, fallbackScrollId, dx, dy)
         fun accessibilityScrollAxis(node: SceneNode, forward: Boolean, preferredAxis: Int = SCROLL_AXIS_NONE): Int =
             computeCanvasAccessibilityScrollAxis(node, forward, preferredAxis)
         fun computeAccessibilityScrollStep(node: SceneNode, forward: Boolean, preferredAxis: Int = SCROLL_AXIS_NONE): ScrollStepResult? =
@@ -1127,6 +1077,14 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         )
         .unwrap();
 
+        // The renderer's stub names the picture type, whose own file needs the image store.
+        let picture = scratch.0.join("Decoded.kt");
+        std::fs::write(
+            &picture,
+            "package exact.android.images\n\ninternal typealias Decoded = android.graphics.Bitmap\n",
+        )
+        .unwrap();
+
         // 1. Compile production Kotlin sources strictly against the real Android SDK android.jar.
         let status = kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
@@ -1134,33 +1092,130 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg("-d")
             .arg(&prod_classes)
             .arg(&stub_kt)
+            .arg(&picture)
             .arg(root.join("app/src/main/java/exact/android/Scene.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
+            .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
+            .arg(root.join("app/src/main/java/exact/android/order/NodeViews.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactControlsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactPredictiveBackStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextLineInkStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/NativeSlotsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScrollClipStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextGroupsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ContextPressStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PointerInputStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ListStripStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PullRefreshStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScrollZoomStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SwipeRowsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BorderPatternStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ImageBlurStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ImageFadeStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeyframesStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/HoverLookStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/press/ElementActions.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/AccessSets.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/ButtonValue.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/StateWords.kt"))
+            .arg(root.join("app/src/main/java/exact/android/InterestStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DescriptionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/HintSizeStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/GrowingFieldStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
+            .arg(root.join("app/src/main/java/exact/android/GestureTransform.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
+            .arg(root.join("app/src/main/java/exact/android/RtlStripStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CornerRadii.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/VideoCutsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/VideoPartStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/VideoPosterStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactFrameHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
+            .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BoxListsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ListTransitionsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/AtomsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/LineRoomStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldDecorationsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldToolbarStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/MarkdownFieldStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactBackdropBlurStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CanvasEffects.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SharedElementsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/MotionResultsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/MotionTransactionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExitMotionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeyboardMotionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScrollDragsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TileReorderStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SnapChangesStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PinchesStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/EventFactsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ChoiceKeysStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FocusGroupsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FocusPairsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FocusStopsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScreenTurnStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PointersStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
+            .arg(root.join("app/src/main/java/exact/android/UniformStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FileDropsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FilePickerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/RevealResultsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DisclosureStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/geometry/VirtualHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasAccessibility.kt"))
+            .arg(root.join("app/src/main/java/exact/android/links/LinkRole.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
+            .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeContainer.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewWire.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativePlacement.kt"))
             .arg(root.join("app/src/main/java/exact/android/scroll/SceneOverflow.kt"))
+            .arg(root.join("app/src/main/java/exact/android/scroll/RoundedClips.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewGeometry.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewHost.kt"))
+            .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeAccessibility.kt"))
+            .arg(root.join("app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"))
             .output()
             .expect("invoke kotlinc for prod sources");
         assert!(
@@ -1171,7 +1226,15 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         );
 
         // 2. Compile JVM framework shims (Matrix + View/FrameLayout/Canvas/Accessibility stubs).
-        let mut java_stubs = vec![root.join("tests/jvm/stubs/android/graphics/Matrix.java")];
+        let mut java_stubs = [
+            "graphics/Matrix",
+            "widget/CompoundButton",
+            "widget/CheckBox",
+            "widget/RadioButton",
+            "widget/Switch",
+        ]
+        .map(|name| root.join(format!("tests/jvm/stubs/android/{name}.java")))
+        .to_vec();
         fn collect_java_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let p = entry.unwrap().path();
@@ -1183,16 +1246,15 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             }
         }
         collect_java_files(&root.join("tests/jvm/nv_stubs"), &mut java_stubs);
+        collect_java_files(&root.join("tests/jvm/stubs/android/os"), &mut java_stubs);
         java_stubs.sort();
         let mut javac = jdk.command("javac");
         javac
             .args(["--release", "17", "-cp"])
             .arg(&android_jar)
             .arg("-d")
-            .arg(&stub_classes);
-        for s in &java_stubs {
-            javac.arg(s);
-        }
+            .arg(&stub_classes)
+            .args(&java_stubs);
         let stub_out = javac.output().expect("invoke javac for JVM stubs");
         assert!(
             stub_out.status.success(),
@@ -1212,9 +1274,27 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg("-d")
             .arg(&test_classes)
             .arg(root.join("tests/jvm/NativeViewHostTest.kt"))
+            .arg(root.join("tests/jvm/NativeModuleContextTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
+            .arg(root.join("tests/jvm/NativeOcclusionTest.kt"))
+            .arg(root.join("tests/jvm/NativeViewImages.kt"))
+            .arg(root.join("app/src/main/java/exact/android/images/ImageResults.kt"))
+            .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
+            .arg(root.join("tests/jvm/NativeViewCoverTest.kt"))
+            .arg(root.join("tests/jvm/NativeServiceTest.kt"))
+            .arg(root.join("tests/jvm/Activity.kt"))
+            .arg(root.join("tests/jvm/NativeStretchTest.kt"))
+            .arg(root.join("tests/jvm/NativeHoleTest.kt"))
+            .arg(root.join("tests/jvm/NamedGroupTest.kt"))
+            .arg(root.join("tests/jvm/ReturnFocusTest.kt"))
+            .arg(root.join("tests/jvm/SvgNameTest.kt"))
+            .arg(root.join("tests/jvm/ToggleStateTest.kt"))
+            .arg(root.join("tests/jvm/ElementActionsTest.kt"))
+            .arg(root.join("tests/jvm/AccessSetsTest.kt"))
+            .arg(root.join("tests/jvm/SpinbuttonTest.kt"))
+            .arg(root.join("tests/jvm/ButtonValueTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(
@@ -1226,6 +1306,11 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
 
         std::fs::remove_file(prod_classes.join("exact/android/ExactGradientsStubKt.class"))
             .unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/AtomsStubKt.class")).unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/FieldDecorationsStubKt.class"))
+            .unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/FieldToolbarStubKt.class")).unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/MarkdownFieldStubKt.class")).unwrap();
         // D8 keeps field reads even when every backdrop has a null gradient.
         let plan = jdk
             .command("javap")
@@ -1240,6 +1325,52 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
                 && !code.contains("BackdropLayer.gradient:"),
             "the solid backdrop must not read a gradient"
         );
+        // A keep rule for the setters of every view keeps a method that nothing calls. R8 drops
+        // the unused private ones, and javap without -p leaves private code out.
+        let mut calls = jdk.command("javap");
+        calls.arg("-c");
+        for entry in std::fs::read_dir(prod_classes.join("exact/android")).unwrap() {
+            let class = entry.unwrap().path();
+            if class.extension().is_some_and(|ext| ext == "class") {
+                calls.arg(class);
+            }
+        }
+        let calls = calls
+            .output()
+            .expect("inspect the calls of the native host");
+        assert!(
+            calls.status.success(),
+            "{}",
+            tools::diagnostic(&calls.stderr)
+        );
+        let calls = tools::diagnostic(&calls.stdout);
+        assert!(calls.contains("Compiled from \"ExactNativeViewWire.kt\""));
+        let removed = |class: &str| {
+            let build = concat!(
+                include_str!("../build.sh"),
+                include_str!("../host-sources.sh")
+            );
+            [" ", "/"]
+                .iter()
+                .any(|before| build.contains(&format!("{before}{class}.class")))
+        };
+        let mut source = "";
+        for line in calls.lines() {
+            if let Some(file) = line.strip_prefix("Compiled from ") {
+                source = file.trim_matches('"').trim_end_matches(".kt");
+            }
+            // A comment names the method, field or class that an instruction uses.
+            let used = line
+                .split_once("// ")
+                .and_then(|(_, used)| used.split(' ').nth(1));
+            if let Some(used) = used.and_then(|used| used.strip_prefix("exact/android/")) {
+                let class = used.split(['.', ':']).next().unwrap();
+                assert!(
+                    !removed(class) || removed(&format!("{source}Kt")),
+                    "{source} uses {used}, which build.sh removes before R8 runs"
+                );
+            }
+        }
         let cp = std::env::join_paths([
             &test_classes,
             &prod_classes,
@@ -1299,158 +1430,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             "NativeViewHostTest did not finish all suites:\nstdout: {stdout}\nstderr: {}",
             tools::diagnostic(&run.stderr)
         );
+        super::video_playback::check(&kotlinc, &jdk, &scratch.0, &test_cp, &prod_classes);
     }
 }
 
-#[test]
-fn kotlin_native_event_wire_ordinals_and_kind_match_scene_schema_p3_p11() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let api_kt = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"),
-    )
-    .expect("read ExactNativeApi.kt");
-    let scene_kt = std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt"))
-        .expect("read Scene.kt");
-    assert!(
-        scene_kt
-            .lines()
-            .any(|line| line.trim() == "const val KIND_NATIVE_VIEW = 9"),
-        "Scene.kt must keep KIND_NATIVE_VIEW == 9"
-    );
-    let schema_raw = std::fs::read_to_string(root.join("../../scene/tables/scene.json"))
-        .expect("read scene/tables/scene.json");
-    let schema: serde_json::Value =
-        serde_json::from_str(&schema_raw).expect("parse scene/tables/scene.json");
-    let entries = schema["native_events"]
-        .as_array()
-        .expect("scene.json native_events array");
-    let mut ordinals = std::collections::BTreeMap::<String, u64>::new();
-    for pair in entries {
-        let arr = pair.as_array().expect("native_events [name, id] pair");
-        let name = arr[0].as_str().expect("event name").to_owned();
-        let id = arr[1].as_u64().expect("event ordinal");
-        ordinals.insert(name, id);
-    }
-    for (kt_const, schema_key) in [
-        ("WIRE_ACTIVATE", "activate"),
-        ("WIRE_FOCUS", "focus"),
-        ("WIRE_BLUR", "blur"),
-        ("WIRE_KEY", "key"),
-        ("WIRE_HOVER_ENTER", "hover-enter"),
-        ("WIRE_HOVER_LEAVE", "hover-leave"),
-        ("WIRE_CONTROL_CHANGE", "control-change"),
-        ("WIRE_LOAD", "load"),
-        ("WIRE_MESSAGE", "message"),
-        ("WIRE_SUBMIT", "submit"),
-    ] {
-        let expected = *ordinals
-            .get(schema_key)
-            .unwrap_or_else(|| panic!("scene.json missing native_events.{schema_key}"));
-        let decl = format!("const val {kt_const} = {expected}");
-        assert!(
-            api_kt.lines().any(|line| line.trim() == decl),
-            "ExactNativeApi.kt missing exact line `{decl}` matching scene/tables/scene.json"
-        );
-    }
-    #[cfg(exact_native)]
-    {
-        assert_eq!(
-            ordinals["activate"],
-            exact_scene::NativeEvent::Activate as u64
-        );
-        assert_eq!(ordinals["focus"], exact_scene::NativeEvent::Focus as u64);
-        assert_eq!(ordinals["blur"], exact_scene::NativeEvent::Blur as u64);
-        assert_eq!(ordinals["key"], exact_scene::NativeEvent::Key as u64);
-        assert_eq!(
-            ordinals["hover-enter"],
-            exact_scene::NativeEvent::HoverEnter as u64
-        );
-        assert_eq!(
-            ordinals["hover-leave"],
-            exact_scene::NativeEvent::HoverLeave as u64
-        );
-        assert_eq!(
-            ordinals["control-change"],
-            exact_scene::NativeEvent::ControlChange as u64
-        );
-        assert_eq!(ordinals["load"], exact_scene::NativeEvent::Load as u64);
-        assert_eq!(
-            ordinals["message"],
-            exact_scene::NativeEvent::Message as u64
-        );
-        assert_eq!(ordinals["submit"], exact_scene::NativeEvent::Submit as u64);
-    }
-}
-
-#[cfg(not(all(exact_native, exact_native_views)))]
-#[test]
-fn seeded_unlinked_native_view_plan_fails_closed_without_exact_native_views_cfg() {
-    let manifest = r#"{"name":"MapDemo","app":{"id":"dev.exact.mapdemo","name":"MapDemo"},"modules":["map-box"]}"#;
-    let source = r#"component App:
-  view:
-    column width="100%" height="100%":
-      map-box city="sf" width=240 height=160
-"#;
-    let plan = compile_module_app(manifest, source);
-    let err = exact_android::Session::boot(
-        &plan,
-        1,
-        exact_engine_api::Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        exact_engine_api::SafeAreaInsets::default(),
-        exact_android::FixedMeasure,
-    )
-    .err()
-    .expect("plan with NativeView must fail closed without --cfg exact_native_views");
-    assert!(err.contains("exact_native_views"), "{err}");
-}
-
-#[test]
-fn plain_plan_does_not_enable_native_views() {
-    let plain = contract::compile(
-        r#"component App:
-  view:
-    column width="100%" height="100%":
-      text "Hello"
-"#,
-    )
-    .unwrap();
-    assert!(!exact_core_link::plan_uses_native_views(&plain));
-}
-
-#[test]
-fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_omits_companion() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
-    assert!(
-        !build_sh.contains("kt_sources"),
-        "build.sh must append every optional Kotlin source via `set -- \"$@\"`, never dead $kt_sources"
-    );
-    for required in [
-        "ibex/ExactIbexBoot.kt",
-        "transforms/ExactTransforms.kt",
-        "gradients/ExactGradients.kt",
-        "links/ExactExternalLink.kt",
-        "colours/ExactDynamicPalette.kt",
-        "vectors/ExactVectorRenderer.kt",
-    ] {
-        let needle = format!(
-            "set -- \"$@\" \"$root/android/hybrid/app/src/main/java/exact/android/{required}\""
-        );
-        assert!(
-            build_sh.contains(&needle),
-            "build.sh missing positional append for {required}"
-        );
-    }
-    let stub = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/ExactNativeViewHostStub.kt"),
-    )
-    .unwrap();
-    assert!(
-        !stub.contains("class ") && !stub.contains("object ") && !stub.contains("= {"),
-        "ExactNativeViewHostStub.kt must declare only inline functions (zero stub classes or lambdas) so D8 fallback builds emit zero native-view classes"
-    );
-}
+#[path = "native_views/contracts.rs"]
+mod contracts;

@@ -1,6 +1,7 @@
 //! A sweep visits root derives, declared resources, then the member rows that
 //! existed at its start. Each read is of a value settled in this turn.
 use super::*;
+use exact_core::SmallSort;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Row {
@@ -15,7 +16,9 @@ impl<
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
+        const W: usize,
+        const OWNERS: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
     fn producer<'a>(
         &self,
@@ -41,20 +44,11 @@ impl<
         } else {
             let start = pages_end + self.failure_readers.len() + plan.mutations.len() * 2;
             // From here on a cell is a derive's or one that no root binding reads, such as a
-            // landing's: the map below names the derives.
+            // landing's. Only a bound derive has a producer here.
             if offset < start {
                 return None;
             }
-            let derives = self.derive_cells.get_or_init(|| {
-                (0..)
-                    .map_while(roots)
-                    .enumerate()
-                    .filter_map(|(binding, root)| {
-                        root.derive.map(|(cell, index)| (cell, (index, binding)))
-                    })
-                    .collect()
-            });
-            let &(index, binding) = derives.get(&cell)?;
+            let (index, binding) = self.derive_binding(cell, roots)?;
             return Some((binding, Row::Derive(index)));
         };
         Some((self.resources[index].binding, Row::Resource(index)))
@@ -68,8 +62,10 @@ pub(super) fn order<
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
+    const OWNERS: usize,
 >(
-    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F>,
+    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>,
     plan: &Plan,
     edits: &mut [(usize, Box<Edit>)],
     roots: &dyn Fn(usize) -> Option<RootReads<'a>>,
@@ -92,7 +88,7 @@ pub(super) fn order<
         .filter(|(_, edit)| appends(&edit.live))
         .map(|(i, _)| (data.resources[*i].binding, Row::Resource(*i)))
         .collect();
-    let candidates: BTreeMap<_, _> = edits.iter().map(|(i, e)| (*i, &e.live)).collect();
+    let candidates = exact_core::small_map(edits.iter().map(|(i, e)| (*i, &e.live)));
     let mut bindings = BTreeMap::new();
     while let Some((binding, row)) = needed.pop() {
         if bindings.insert(binding, row).is_none() {
@@ -133,5 +129,5 @@ pub(super) fn order<
         };
         settled.insert(binding, sweep);
     }
-    edits.sort_unstable_by_key(|(index, _)| (joins.get(index).copied().unwrap_or(0), *index));
+    edits.small_sort_by_key(|(index, _)| (joins.get(index).copied().unwrap_or(0), *index));
 }

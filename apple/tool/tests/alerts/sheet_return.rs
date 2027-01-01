@@ -21,14 +21,16 @@ fn list_opener_after_dismissal() -> exact_apple_tool::Result<()> {
         &[
             &doubles,
             &swift.join("Dialogs.swift"),
+            &swift.join("DialogPresentation.swift"),
+            &repo_root().join("apple/swift/AlertUpdate.swift"),
             &swift.join("SheetReturn.swift"),
             &repo_root().join("apple/tool/tests/alerts/SheetReturnProbe.swift"),
         ],
     )?;
     let mut device = TestSim::acquire(&format!("sheet-return-target-{}", std::process::id()))?;
-    // All 29 cases together can exceed the per-launch deadline on a cold simulator.
+    // All cases together can exceed the per-launch deadline on a cold simulator.
     let mut failures = Vec::new();
-    for group in ["--rows", "--transitions"] {
+    for group in ["--rows", "--headings", "--transitions"] {
         failures.extend(run_probe(&mut device, &app, "sheet-return.json", &[group])?.0);
     }
     device.delete()?;

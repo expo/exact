@@ -3,11 +3,8 @@ use super::*;
 const NO_FAILURES: &str = "expected no failures, but ";
 
 /// The failures each test in `tests` reports against `app`, by name.
-fn reported(app: &str, tests: &str) -> Vec<(String, Vec<String>)> {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+pub(super) fn reported(app: &str, tests: &str) -> Vec<(String, Vec<String>)> {
+    let outcome = run_fixture(app, tests);
     let rows = failures(&outcome);
     assert!(!rows.is_empty(), "{:?}", outcome.findings);
     rows
@@ -180,9 +177,9 @@ component App:
 }
 
 /// Builds the app module of a test here from its `items.ts`.
-const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
+pub(super) const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
     typescript: items,
-    rust: |_, _| Ok(None),
+    web: |_, _, _| false,
 };
 
 fn items(input: crate::cli::TypeScriptInput) -> Result<Vec<u8>, String> {
@@ -414,6 +411,13 @@ component App:
   answer call "normalize" with "BAZ"
   tap "run"
   expect text "result" == "BAZ"
+  answer call "normalize" with "LATE"
+  defer call "normalize"
+  tap "run"
+  clock settle
+  expect text "result" == "BAZ"
+  release call "normalize"
+  expect text "result" == "LATE"
   expect no failures
 "#;
     write("app.test.contract", steps);
@@ -460,4 +464,84 @@ fn account_collection_tests_answer_the_account_in_an_isolated_partition() {
         assert_eq!(rows[0].1.is_empty(), pass, "{rows:?}");
         assert!(!dir.0.join(".exact/data").exists());
     }
+}
+
+#[test]
+fn seeded_committed_browser_dismissal_spends_one_live_call() {
+    let dir = Dir::fresh().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.0.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.browser","name":"Browser"}}"#,
+    );
+    write("app.ts", "export { openBrowser } from './items';");
+    write(
+        "items.ts",
+        r#"export function openBrowser(url: string) { return {action:"opened"} }"#,
+    );
+    write(
+        "app.contract",
+        r#"type BrowserResult = { action: string }
+component App:
+  mutation browser as shape BrowserResult
+  mutation other as shape BrowserResult
+  action second:
+    send other = openBrowser("https://example.org/other")
+  action launch:
+    send browser = openBrowser("https://example.org")
+  view:
+    column:
+      button "Open" press=launch testId="open"
+      button "Second" press=second testId="second"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "dismiss":
+  tap "open"
+  expect sent openBrowser.0 == "https://example.org"
+  clock data
+  expect state browser == none
+  tap "@browser" dismissed
+  expect state browser.action == "dismissed"
+  tap "@browser" dismissed
+test "ordinary":
+  tap "open"
+  expect state browser.action == "opened"
+test "closed":
+  tap "@browser" dismissed
+test "two pending":
+  tap "open"
+  tap "second"
+  tap "@browser" dismissed
+  expect state browser == none
+  expect state other == none
+test "answer wins":
+  answer call "openBrowser" with {"action":"arranged"}
+  tap "open"
+  expect state browser.action == "arranged"
+  tap "@browser" dismissed
+"#,
+    );
+    let out = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), ITEMS);
+    let rows = failures(&out);
+    assert_eq!(rows.len(), 5, "{:?}", out.findings);
+    assert_eq!(rows[0].1, ["no open browser to dismiss"]);
+    assert!(rows[1].1.is_empty(), "{rows:?}");
+    assert_eq!(rows[2].1, rows[0].1);
+    assert_eq!(rows[3].1, ["dismissal needs exactly one open browser"]);
+    assert_eq!(rows[4].1, rows[0].1);
+
+    let app = std::fs::read_to_string(dir.0.join("app.contract")).unwrap();
+    write("app.contract", &app.replace("BrowserResult", "OtherResult"));
+    write(
+        "app.test.contract",
+        r#"test "same name":
+  tap "open"
+  expect state browser.action == "opened"
+  tap "@browser" dismissed
+"#,
+    );
+    let out = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), ITEMS);
+    assert_eq!(failures(&out)[0].1, rows[0].1);
 }

@@ -32,6 +32,7 @@ impl Render {
         entry: &Placement,
         state: &Value,
         clock: Option<Box<super::wall::Clock>>,
+        hours: Option<super::language::Hours>,
     ) -> Result<Render, String> {
         if !state.conforms(&entry.plan, entry.state) {
             return Err("wrong activity state".into());
@@ -42,6 +43,9 @@ impl Render {
             (1, "/", |engine| {
                 if let Some(c) = &clock {
                     c.boot(engine);
+                }
+                if hours.is_some() {
+                    super::language::follow(engine, hours);
                 }
             }),
             (),
@@ -174,6 +178,8 @@ pub(crate) struct Service {
     #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
     feeds: BTreeMap<String, remote::Feed>,
     revision: u64,
+    /// The clock that the person chose.
+    pub hours: Option<super::language::Hours>,
 }
 
 impl Service {
@@ -190,6 +196,7 @@ impl Service {
             #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
             feeds: BTreeMap::new(),
             revision: 0,
+            hours: None,
         }
     }
 
@@ -244,7 +251,7 @@ impl Service {
             return Err("activity is busy".into());
         }
         let clock = super::wall::Clock::new(&entry.plan)?;
-        let render = Render::new(entry, state, clock)?;
+        let render = Render::new(entry, state, clock, self.hours)?;
         let next = Active {
             entry: entry.clone(),
             state: state_json,
@@ -434,8 +441,40 @@ pub fn installed() -> Result<(), String> {
         return Ok(());
     };
     let local = bundle.decode(api::activity::decode)?;
-    entry.check(&local.plan)?;
+    entry.admit(&local.plan)?;
     show(local, entry, dev, ())
+}
+
+#[cfg(feature = "app-code")]
+pub fn installed_app_code<const HTTP: bool>() -> Result<(), String> {
+    let Some((bundle, dev, entry)) = super::package_for::<false>(api::Provider::Activities)? else {
+        return Ok(());
+    };
+    let local = bundle.decode(api::activity::decode_app_code)?;
+    let code = local
+        .app_code
+        .as_ref()
+        .ok_or("Missing compiled app code metadata")?;
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(api::app_code::FILE);
+    code.check(&path)?;
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--verify")
+    {
+        return Ok(());
+    }
+    entry.admit(&local.plan)?;
+    let digest = code.digest_bytes()?;
+    let app_code = crate::app_code::AppCode::open_file(
+        &path,
+        Some(digest),
+        &local.plan,
+        HTTP && code.http,
+        crate::app_code::AppIdentity::new(&local.id, local.dev),
+    )?;
+    show(local, entry, dev, app_code)
 }
 
 #[cfg(feature = "activity-queries")]
@@ -462,8 +501,9 @@ pub fn installed_queries() -> Result<(), String> {
         .with_file_name(api::live::FILE);
     let (worker, pinned) = pin(&path)?;
     let local = bundle.decode(|data| api::activity::decode_queries(data, &pinned))?;
-    entry.check(&local.plan)?;
-    let (calls, supervisor) = crate::live::Queries::start(pinned)?;
+    entry.admit(&local.plan)?;
+    let (calls, supervisor) =
+        crate::live::Queries::start(pinned, Box::new(exact_engine_carrier::Nothing))?;
     let result = show(local, entry, dev, calls);
     supervisor
         .join()
@@ -526,9 +566,11 @@ pub(super) fn next_deadline(service: Option<&mut Service>, due: Option<f64>) -> 
     }
 }
 
-fn show(
+pub(super) fn show(
     Local {
+        dev: development,
         name,
+        hint_delays,
         images,
         plan,
         placements,
@@ -541,15 +583,19 @@ fn show(
 ) -> Result<(), String> {
     let (display, service) = connect(placements);
     let options = super::Options {
+        settings: crate::settings::open(&plan, || super::app_dir(&plan.app_id, development)),
         entry,
         dev,
         activities: Some(display),
-        ..Default::default()
-    };
+        hint_delays,
+        ..super::Options::of(&plan)
+    }
+    .linked_motion(&plan);
+    let reorder = options.reorder;
     super::window(name, options, move |font, channels| {
-        super::worker::work_session::<false, _>(
+        super::worker::work_session::<{ super::LINKED_MOTION }, _>(
             plan,
-            false,
+            reorder,
             (calls, ()),
             Default::default(),
             images,

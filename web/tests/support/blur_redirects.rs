@@ -20,10 +20,12 @@ pub(super) fn deferred_fields(source: &str) {
         home,
         &format!("{shared}\n{home}"),
     );
+    // Arm on navigation. Typing alone would leave the same deadline in place
+    // and the clock would never see the refusal installed before the click.
     let timed = replace_fixture(
         &source,
         "  action toggleFaq:",
-        r#"  task later when vipEmail != "":
+        r#"  task later when vipEmail != "" && current.name == "order":
     after(300, toggleFaq)
   action toggleFaq:"#,
     );
@@ -370,7 +372,13 @@ pub(super) fn publish_redirects(source: &str, redirect: &str) {
     let guard = guarded(&cold, "    nav = push(nav, \"/redirect\")\n", "/redirect");
     publish("blur-guard-cold-release", &guard, false);
     let session = include_str!("../fixtures/turn-blur-guard.contract");
-    publish("blur-guard-session", session, true);
+    // Opening the login page brings its parent. Replacing the refused page would not.
+    let nested = replace_fixture(
+        session,
+        "  login \"/login\" Login\n",
+        "  welcome \"/welcome\" Home:\n    login \"/welcome/login\" Login\n",
+    );
+    publish("blur-guard-session", &nested, true);
     let controlled = replace_fixture(
         session,
         "  action signOut:",
@@ -488,10 +496,12 @@ pub(super) fn publish_redirects(source: &str, redirect: &str) {
         let suspended =
             replace_fixture(&suspended, "blurred = blurred + 1", "blurred = 1 / divisor");
         publish(&format!("blur-change-{layout}-release"), &suspended, false);
+        // A page without a heading publishes no code that could restore focus to one.
         let focus = replace_fixture(
             first,
-            "focus=receive autofocus",
-            "focus=pushDetail autofocus",
+            "        input focus=receive autofocus",
+            r#"        text "Caption" role="heading" aria-level=2 testId="caption"
+        input focus=pushDetail autofocus"#,
         );
         publish(&format!("blur-focus-{layout}-release"), &focus, false);
         let replace = replace_fixture(&focus, "focus=pushDetail", "focus=replaceDetail");

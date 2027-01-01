@@ -2,9 +2,11 @@
 pub use exact_apple_inputs::captured;
 pub use exact_apple_inputs::{entries as inputs, transport};
 use exact_apple_session::captured_session::{read, Session};
-use exact_apple_session::{return_if, CoreEngine, Measure, SessionLoader, StyledMeasure};
 #[cfg(exact_native)]
-use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit};
+use exact_apple_session::let_or_return;
+use exact_apple_session::{return_if, CoreEngine, Measure, ParkedInput, StyledMeasure};
+#[cfg(exact_native)]
+use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, LIST_STRIP, SECTION_REORDER};
 pub use exact_core_scene::Target;
 use exact_engine_api::*;
 use exact_scene as scene;
@@ -21,6 +23,78 @@ pub mod revision {
 mod observation {
     include!(concat!(env!("OUT_DIR"), "/observation.rs"));
 }
+#[cfg(exact_inset_clip)]
+mod inset_clip {
+    include!(concat!(env!("OUT_DIR"), "/inset_clip.rs"));
+}
+#[cfg(any(test, exact_scroll_clip))]
+mod scroll_clip {
+    include!(concat!(env!("OUT_DIR"), "/scroll_clip.rs"));
+}
+#[cfg(any(test, exact_hover_look))]
+mod hover_look {
+    include!(concat!(env!("OUT_DIR"), "/hover_look.rs"));
+}
+#[cfg(exact_focus_look)]
+mod focus_look {
+    include!(concat!(env!("OUT_DIR"), "/focus_look.rs"));
+}
+#[cfg(any(test, exact_scroll_zoom))]
+mod scroll_zoom {
+    include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
+}
+#[cfg(exact_image_fade)]
+mod image_fade {
+    include!(concat!(env!("OUT_DIR"), "/image_fade.rs"));
+}
+#[cfg(exact_box_edges)]
+mod box_edges {
+    include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));
+}
+#[cfg(exact_text_language)]
+mod language {
+    include!(concat!(env!("OUT_DIR"), "/language.rs"));
+}
+#[cfg(all(exact_native, exact_slider_limits))]
+mod sliders {
+    include!(concat!(env!("OUT_DIR"), "/sliders.rs"));
+}
+#[cfg(all(exact_native, exact_keyboard_context))]
+mod keyboard_context {
+    include!(concat!(env!("OUT_DIR"), "/keyboard_context.rs"));
+}
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions {
+    include!(concat!(env!("OUT_DIR"), "/glass_unions.rs"));
+}
+#[cfg(exact_mac_combobox)]
+mod combobox {
+    include!(concat!(env!("OUT_DIR"), "/combobox.rs"));
+}
+#[cfg(all(exact_native, exact_list_rotors))]
+mod list_rotors {
+    include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));
+}
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion {
+    include!(concat!(env!("OUT_DIR"), "/route_motion.rs"));
+}
+#[cfg(exact_motion_transaction)]
+mod motion_transaction {
+    include!(concat!(env!("OUT_DIR"), "/motion_transaction.rs"));
+}
+#[cfg(all(exact_native, exact_suggestions))]
+mod suggestions {
+    include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));
+}
+#[cfg(exact_text_line_ink)]
+mod line_ink {
+    include!(concat!(env!("OUT_DIR"), "/line_ink.rs"));
+}
+#[cfg(exact_text_size_limit)]
+mod text_sizes {
+    include!(concat!(env!("OUT_DIR"), "/text_sizes.rs"));
+}
 use captured::run_captured;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -35,9 +109,39 @@ struct ImageSession {
     unpublished_edits: BTreeSet<(Node, u32)>,
 }
 
+const _: () = assert!(core::mem::offset_of!(ImageSession, base) == 0);
+
 enum Pending {
-    Engine(Event),
-    Shown(ShownIdentity, Target, Event, #[cfg(exact_native)] bool),
+    Engine(ParkedInput),
+    /// The image scene judges the target of this press or edit when its turn comes.
+    Shown(ShownIdentity, Target, ParkedInput),
+}
+
+impl Pending {
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
+    fn input(&mut self) -> &mut ParkedInput {
+        let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
+        input
+    }
+
+    fn event(&self) -> &Event {
+        let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
+        input.event()
+    }
+
+    /// The field, with its generation, that a shown input edits.
+    fn edited(&self) -> Option<(Node, u32)> {
+        let (event, generation) = match self {
+            Self::Shown(_, target, input) => (input.event(), target.generation),
+            Self::Engine(input) => match input.event() {
+                Event::Shown {
+                    generation, input, ..
+                } => (&**input, *generation),
+                _ => return None,
+            },
+        };
+        Some((event.text_edit_node()?, generation))
+    }
 }
 
 #[path = "../../src/image_sizes.rs"]
@@ -48,18 +152,18 @@ impl ImageSession {
         id: u64,
         engine: impl FnOnce() -> Result<CoreEngine, String>,
     ) -> Result<Self, String> {
-        Self::build_with_open(id, engine, OPEN.then_some(true))
+        Self::build_with_open(id, engine, OPEN)
     }
 
     fn build_with_open(
         id: u64,
         engine: impl FnOnce() -> Result<CoreEngine, String>,
-        open: Option<bool>,
+        open: bool,
     ) -> Result<Self, String> {
-        let base = match engine().and_then(|engine| Session::prepare(engine, open == Some(true))) {
-            Err(error) if open.is_some() => Session::failed(error),
-            result => result?,
-        };
+        // The screen reads the reason from a session whose engine did not start.
+        let base = engine()
+            .and_then(|engine| Session::prepare(engine, open))
+            .unwrap_or_else(Session::failed);
         Ok(Self {
             base,
             images: ImageScene::new(id)?,
@@ -85,16 +189,33 @@ impl ImageSession {
         return_if!(self.shown != Some(shown) => true);
         return_if!(!SKIP_TARGET && !self.accepts_shown_target(target) => true);
         #[cfg(exact_native)]
-        let secure = field && self.shown_field_secure(target);
-        *queued = self.post_pending(event, |event| {
-            Pending::Shown(
-                shown,
-                target,
-                event,
-                #[cfg(exact_native)]
-                secure,
-            )
-        });
+        if field && self.shown_field_secure(target) {
+            return self.post_judged(shown, target, event, true, queued);
+        }
+        *queued = self.post_pending(event, |input| Pending::Shown(shown, target, input));
+        *queued
+    }
+
+    /// Post an input that the engine itself judges, at the engine's own revision of `target`.
+    #[cfg(exact_native)]
+    fn post_judged(
+        &mut self,
+        shown: ShownIdentity,
+        target: Target,
+        event: Event,
+        secure: bool,
+        queued: &mut bool,
+    ) -> bool {
+        if self.images.inner_revision(target.revision).is_some() {
+            retire_waiting_edit(&mut self.pending, &event, Pending::event);
+        }
+        let input = self.images.shown_input(target, event, secure);
+        let_or_return!(Some((revision, input)) = input => true);
+        let result = self.enqueue_pending(
+            |engine| engine.post_shown(shown, revision, target.generation, input),
+            Pending::Engine,
+        );
+        *queued = self.base.record(result);
         *queued
     }
 
@@ -112,100 +233,81 @@ impl ImageSession {
     fn accepts_shown_target(&mut self, target: Target) -> bool {
         let held = scene::Target::new(target.revision, target.node, target.generation);
         self.images.producer.snapshot().resolve(&held).is_ok()
-            && self.base.engine().is_ok_and(|engine| {
-                engine.engine.node_generation(target.node) == Some(target.generation)
-            })
+            && self.live(target.node, target.generation)
     }
 
-    fn post_pending(&mut self, event: Event, pending: impl FnOnce(Event) -> Pending) -> bool {
-        let engine = match self.base.engine() {
-            Ok(engine) => engine,
-            Err(error) => return self.base.record(Err(error)),
+    fn live(&mut self, node: u32, generation: u32) -> bool {
+        self.base
+            .engine()
+            .is_ok_and(|e| e.engine.node_generation(node) == Some(generation))
+    }
+
+    fn post_pending(&mut self, event: Event, pending: impl FnOnce(ParkedInput) -> Pending) -> bool {
+        retire_waiting_edit(&mut self.pending, &event, Pending::event);
+        let result = self.enqueue_pending(|engine| engine.post(event), pending);
+        self.base.record(result)
+    }
+
+    fn enqueue_pending(
+        &mut self,
+        post: impl FnOnce(&mut CoreEngine) -> Verdict,
+        pending: impl FnOnce(ParkedInput) -> Pending,
+    ) -> Result<(), String> {
+        let engine = &mut self.base.engine()?.engine;
+        let room = engine.has_room_beside(self.pending.len());
+        let verdict = if room {
+            post(engine)
+        } else {
+            Verdict::QueueFull
         };
-        // Reserve an ordinary queue position before moving any of the earlier records.
-        let verdict = reserve_input(engine, self.pending.len(), event);
         if verdict != Verdict::Queued {
-            return self.base.record(Err(post_error(verdict)));
+            return Err(post_error(verdict));
         }
-        let mut posted = engine.engine.take_posted_events();
-        let event = posted.pop().expect("queued input was appended");
-        self.pending.extend(posted.into_iter().map(Pending::Engine));
-        self.pending.push_back(pending(event));
-        self.base.record(Ok(()))
+        // Earlier inputs in the engine's queue run before this one.
+        for _ in 1..engine.posted_len() {
+            self.pending
+                .extend(engine.park_input().map(Pending::Engine));
+        }
+        self.pending.extend(engine.park_input().map(pending));
+        Ok(())
     }
 
-    fn run_next<const SEED: u8>(&mut self) -> Result<(Verdict, bool), String> {
-        let Some(pending) = self.pending.front() else {
-            return run_captured(&mut self.base, Engine::run);
-        };
-        let engine = self.base.engine()?;
-        // Records arriving after the current front stay parked while it runs.
-        let ordered = !cfg!(test) || SEED != POP_THEN_POST;
-        #[allow(unused_mut)]
-        let mut later = ordered.then(|| engine.engine.take_posted_events());
-        let result = match pending {
-            Pending::Engine(event) => {
-                let verdict = engine.post(event.clone());
-                if verdict == Verdict::Queued {
-                    run_captured(&mut self.base, Engine::run)
-                } else {
-                    Err(post_error(verdict))
-                }
-            }
-            Pending::Shown(shown, target, event, ..) => {
-                let (shown, target, event) = (*shown, *target, event.clone());
-                #[cfg(exact_native)]
-                let Pending::Shown(_, _, _, secure) = pending
-                else {
-                    unreachable!("a shown record carries its field's privacy");
-                };
-                #[cfg(test)]
-                if SEED == POP_THEN_POST {
-                    let verdict = engine.post(event);
-                    return_if!(verdict != Verdict::Queued => Err(post_error(verdict)));
-                    self.pending.pop_front();
-                    return run_captured(&mut self.base, Engine::run);
-                }
-                #[cfg(test)]
-                if SEED == DUPLICATE_INPUT {
-                    later
-                        .get_or_insert_with(Default::default)
-                        .insert(0, event.clone());
-                }
-                let images = &self.images;
-                run_captured(&mut self.base, |loaded| {
-                    images.dispatch_shown(
-                        &mut loaded.engine,
-                        shown,
-                        target,
-                        event,
-                        #[cfg(exact_native)]
-                        *secure,
-                    )
-                })
-            }
-        };
-        if let Some(mut later) = later {
-            let extra = self.base.engine()?.engine.take_posted_events();
-            later.extend(extra);
-            self.base.engine()?.engine.restore_posted_events(later);
-        }
-        if let Ok((verdict, _)) = result {
-            if let (Verdict::Accepted, Pending::Shown(_, target, Event::Text { .. }, ..)) =
-                (verdict, pending)
-            {
-                self.unpublished_edits
-                    .insert((target.node, target.generation));
-            }
-            if verdict != Verdict::OutOfOrder {
-                self.pending.pop_front();
-            }
+    /// Report the dialogs on screen, also to the inputs that wait here.
+    #[cfg(exact_native)]
+    fn present_dialogs(&mut self, open: &[Node], panels: &[(u32, u32)]) {
+        let loaded = self.base.engine();
+        let engine = &mut loaded
+            .expect("report dialogs to a live image session")
+            .engine;
+        engine.report_modal_panels(panels);
+        engine.present_dialogs(open, self.pending.iter_mut().map(Pending::input));
+    }
+
+    fn run_next(&mut self, delivered: &mut bool) -> Result<(Verdict, bool), String> {
+        let pending = self.pending.pop_front();
+        let edited = pending.as_ref().and_then(Pending::edited);
+        let images = &self.images;
+        *delivered = false;
+        let result = run_captured(&mut self.base, |loaded| {
+            let (result, input) =
+                captured::run_posted(&mut loaded.engine, |engine| match pending {
+                    None => engine.run(),
+                    Some(Pending::Engine(input)) => engine.run_parked(input),
+                    Some(Pending::Shown(shown, target, input)) => {
+                        images.run_shown(engine, shown, target, input)
+                    }
+                });
+            *delivered = input == Verdict::Accepted;
+            result
+        });
+        if *delivered {
+            self.unpublished_edits.extend(edited);
         }
         result
     }
 
-    fn run<const SEED: u8>(&mut self, ran: &mut bool) -> Result<Verdict, String> {
-        let (verdict, recorded) = self.run_next::<SEED>()?;
+    fn run(&mut self, ran: &mut bool, delivered: &mut bool) -> Result<Verdict, String> {
+        let (verdict, recorded) = self.run_next(delivered)?;
         *ran |= recorded;
         match verdict {
             Verdict::Accepted
@@ -213,20 +315,39 @@ impl ImageSession {
             | Verdict::Dropped
             | Verdict::WrongSession
             | Verdict::StaleGeneration => Ok(verdict),
+            v if recorded => Err(self.base.engine()?.engine.turn_error(v)),
             v => Err(format!("turn {v:?}; inspect the image input and queue")),
         }
     }
 
-    #[cfg(any(not(feature = "shown-archive"), feature = "reports", test))]
-    fn drain<const SEED: u8>(&mut self, ran: &mut bool) -> Result<(), String> {
+    fn drain(&mut self, ran: &mut bool) -> Result<(), String> {
         while !self.pending.is_empty() || self.base.engine()?.engine.posted_len() != 0 {
-            self.run::<SEED>(ran)?;
+            self.run(ran, &mut false)?;
         }
         Ok(())
     }
 
-    fn run_shown(&mut self, ran: &mut bool) -> bool {
-        match self.run::<0>(ran) {
+    fn record(&mut self, result: Result<(), String>) -> bool {
+        self.base.record(result)
+    }
+
+    fn report_layout(&mut self, report: impl FnOnce(&mut CoreEngine) -> Verdict) -> i32 {
+        // A sample can retire the target before the scheduled run of its press.
+        let mut ran = false;
+        if !self.pending.is_empty() {
+            if let Err(error) = self.drain(&mut ran) {
+                self.base.record(Err(error));
+                return -1;
+            }
+        }
+        match self.base.report_layout(report) {
+            0 if ran => 1,
+            result => result,
+        }
+    }
+
+    fn run_shown(&mut self, ran: &mut bool, delivered: &mut bool) -> bool {
+        match self.run(ran, delivered) {
             Ok(Verdict::WrongSession | Verdict::StaleGeneration | Verdict::Dropped) => true,
             result => self.base.record(result.map(|_| ())),
         }
@@ -376,9 +497,6 @@ const KERNEL_SLOT_ONLY: u8 = 2;
 const REFUSE_DROPPED_SCROLL: u8 = 3;
 #[cfg(any(feature = "reports", test))]
 const ALLOW_OLD_SCROLL: u8 = 4;
-const POP_THEN_POST: u8 = 5;
-#[cfg(test)]
-const DUPLICATE_INPUT: u8 = 6;
 
 #[cfg(any(feature = "reports", test))]
 unsafe fn scroll_input<const SEED: u8>(
@@ -398,7 +516,7 @@ unsafe fn scroll_input<const SEED: u8>(
         ));
     }
     if SEED != SKIP_EARLIER_INPUT {
-        if let Err(error) = s.drain::<SEED>(&mut false) {
+        if let Err(error) = s.drain(&mut false) {
             return s.base.record(Err(error));
         }
     }
@@ -442,117 +560,40 @@ pub use entries::selected::*;
 #[path = "../tests/scroll/check.rs"]
 mod scroll_tests;
 
-#[cfg(exact_native)]
-impl ImageSession {
-    fn post_native(
-        &mut self,
-        shown: ShownIdentity,
-        target: Target,
-        event: Event,
-        queued: &mut bool,
-    ) -> bool {
-        *queued = false;
-        return_if!(self.shown != Some(shown) => true);
-        let result = (|| {
-            let Event::Native { kind, value, .. } = &event else {
-                return Err("native queue requires a native input".to_string());
-            };
-            let engine = self.base.engine()?;
-            let key = *kind == exact_core_scene::NativeEvent::Key;
-            if let Some(bound) = engine.engine.key_payload_bound() {
-                bound(*kind, value.len())?;
-            }
-            let verdict = reserve_input(
-                engine,
-                self.pending.len(),
-                Event::Press { node: target.node },
-            );
-            return_if!(verdict != Verdict::Queued => Err(post_error(verdict)));
-            let mut queue = engine.engine.take_posted_events();
-            queue.pop().expect("the native reservation was appended");
-            self.pending.extend(queue.into_iter().map(Pending::Engine));
-            let secure = key && self.shown_field_secure(target);
-            self.pending
-                .push_back(Pending::Shown(shown, target, event, secure));
-            Ok(())
-        })();
-        match result {
-            Ok(()) => {
-                *queued = true;
-                true
-            }
-            Err(error) => self.base.record(Err(error)),
-        }
-    }
-}
-
-#[cfg(exact_native)]
-fn reserve_input(engine: &mut SessionLoader<CoreEngine>, held: usize, event: Event) -> Verdict {
-    return_if!(held == 0 => engine.post(event));
-    let posted = engine.engine.posted_len();
-    // Account for earlier companion records using the engine's queue limit.
-    // The temporary entries never leave this borrow or reach dispatch.
-    for _ in 0..held {
-        if engine.post(Event::Back) != Verdict::Queued {
-            break;
-        }
-    }
-    let verdict = engine.post(event);
-    let mut queue = engine.engine.take_posted_events();
-    let input =
-        (verdict == Verdict::Queued).then(|| queue.pop().expect("the reserved input was appended"));
-    queue.truncate(posted);
-    queue.extend(input);
-    engine.engine.restore_posted_events(queue);
-    verdict
-}
-
-#[cfg(not(exact_native))]
-#[inline(always)]
-fn reserve_input(engine: &mut SessionLoader<CoreEngine>, _held: usize, event: Event) -> Verdict {
-    engine.post(event)
-}
-
 #[cfg(all(test, exact_native, not(feature = "reports")))]
 mod input_order_tests;
 
 impl ImageSession {
     fn field_edit_queued(&mut self, target: Target) -> bool {
         use exact_core_scene::{Observed, Phase};
+        let edited = (target.node, target.generation);
         self.pending.iter().any(|pending| match pending {
-            Pending::Shown(_, shown, Event::Text { .. }, ..) => {
-                shown.node == target.node && shown.generation == target.generation
-            }
-            Pending::Engine(Event::Text { node, .. }) if *node == target.node => {
-                self.base.engine().is_ok_and(|loaded| {
-                    loaded
-                        .engine
-                        .node_generation(*node)
-                        .is_none_or(|generation| generation == target.generation)
-                })
-            }
-            Pending::Engine(Event::Shown {
-                generation, input, ..
-            }) => {
-                *generation == target.generation
-                    && matches!(input.as_ref(), Event::Text { node, .. } if *node == target.node)
-            }
-            Pending::Engine(Event::Observed { record, .. }) => {
-                record.session == self.images.producer.snapshot().header.session
-                    && record.node == target.node
-                    && record.node_generation == target.generation
-                    && matches!(
-                        (Observed::of(record.kind), Phase::of(record.phase)),
-                        (
-                            Some(Observed::Value),
-                            Some(Phase::Began | Phase::Changed | Phase::Completed)
-                        ) | (Some(Observed::Composition), Some(Phase::Completed))
-                    )
-            }
+            pending if pending.edited().is_some() => pending.edited() == Some(edited),
+            Pending::Engine(input) => match input.event() {
+                Event::Text { node, .. } if *node == target.node => {
+                    self.base.engine().is_ok_and(|loaded| {
+                        loaded
+                            .engine
+                            .node_generation(*node)
+                            .is_none_or(|generation| generation == target.generation)
+                    })
+                }
+                Event::Observed { record, .. } => {
+                    record.session == self.images.producer.snapshot().header.session
+                        && record.node == target.node
+                        && record.node_generation == target.generation
+                        && matches!(
+                            (Observed::of(record.kind), Phase::of(record.phase)),
+                            (
+                                Some(Observed::Value),
+                                Some(Phase::Began | Phase::Changed | Phase::Completed)
+                            ) | (Some(Observed::Composition), Some(Phase::Completed))
+                        )
+                }
+                _ => false,
+            },
             _ => false,
-        }) || self
-            .unpublished_edits
-            .contains(&(target.node, target.generation))
+        }) || self.unpublished_edits.contains(&edited)
             || self.base.field_edit_queued(target)
     }
 }

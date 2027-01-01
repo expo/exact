@@ -17,12 +17,18 @@ pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
     let field = matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
     let ws = style.white_space().min(4);
     let to = style.text_overflow().min(1);
+    let bare = field && without_system_border(style);
     FontSize {
         units: style.font_size,
         point_bits: points.to_bits(),
         direction: style.direction,
         alignment: style.text.alignment,
-        flags: u8::from(field) | (ws << 1) | (to << 4) | (u8::from(kind == LayoutKind::Field) << 5),
+        transform: 0,
+        flags: u8::from(field)
+            | (ws << 1)
+            | (to << 4)
+            | (u8::from(kind == LayoutKind::Field && !bare) << 5)
+            | (u8::from(bare) << 7),
         weight: match (style.text.weight, start.weight) {
             (0, 0) => 400,
             (0, start) => start,
@@ -33,19 +39,22 @@ pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
     }
 }
 
-/// One styled run inside a multi-run Tier-1 `TextRequest` (LLP 1186.005 D1).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TextRunSpan<'a> {
-    pub text: &'a str,
-    pub size: f32,
-    pub weight: u16,
-    pub face: crate::style_ir::TextFace,
-    pub leading: Option<f32>,
-    pub letter_spacing: f32,
-    /// Optional packed `0xRRGGBBAA` ink color (`0` = inherit paragraph ink).
-    pub color_rgba: u32,
-    /// Optional decoration bitmask (`1` = underline, `2` = line-through).
-    pub decorations: u8,
+/// AppKit draws its border around a field and a text area. An author's own look replaces it, and
+/// an editor that grows with its text has none.
+fn without_system_border(style: &ComputedStyle) -> bool {
+    const PLAIN: u8 = 2;
+    cfg!(exact_host_appkit) && (style.appearance == PLAIN || style.content_sized_field())
+}
+
+/// An element in a paragraph with room at its left and right.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunElement {
+    pub runs: core::ops::Range<usize>,
+    pub room: [f32; 2],
+    /// It goes from right to left.
+    pub turned: bool,
+    /// The runs whose `placed` has the room at its start and at its end.
+    pub at: [usize; 2],
 }
 
 /// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
@@ -59,18 +68,71 @@ pub struct OwnedTextRun {
     pub face: crate::style_ir::TextFace,
     pub leading: Option<f32>,
     pub letter_spacing: f32,
+    pub overflow_wrap: u8,
     /// Optional packed `0xRRGGBBAA` ink color (`0` = inherit paragraph ink).
     pub color_rgba: u32,
     /// Optional decoration bitmask (`1` = underline, `2` = line-through).
     pub decorations: u8,
+    pub language: crate::style_ir::Language,
+    /// Points before and after the text, which the padding of the elements around it adds.
+    pub room: [f32; 2],
+    /// `room` in Exact's own lines.
+    pub placed: [f32; 2],
+    /// `placed` begins at the right.
+    pub turned: bool,
+    /// The elements that start with this run and have room beside them.
+    pub elements: alloc::vec::Vec<RunElement>,
+    /// An image, with its width and height, for the lines that Exact breaks. `room` has the width
+    /// too, for a host that measures the image as a letter.
+    pub image: Option<(SlotId, [f32; 2])>,
+    /// An element without any text in it. Only the lines that Exact breaks have its room.
+    pub textless: bool,
+    /// The size in 1/64 px and the line height it was authored with, for a paragraph that shrinks.
+    #[cfg(exact_text_fit)]
+    pub own: (i32, crate::style_ir::named::FontStart),
+}
+
+#[cfg(exact_text_fit)]
+impl OwnedTextRun {
+    /// The run in a paragraph whose own size `from` shrank to `to`, both in 1/64 px.
+    pub fn shrunk(&self, to: i32, from: i32) -> Self {
+        let (units, start) = self.own;
+        let size = shrunk_size(units, to, from) as f32 / 64.;
+        Self {
+            size,
+            leading: start.line_height(size),
+            ..self.clone()
+        }
+    }
+}
+
+/// The size of a run where its paragraph shrank from one size to another, in 1/64 px.
+#[cfg(exact_text_fit)]
+pub(super) fn shrunk_size(units: i32, to: i32, from: i32) -> i32 {
+    (i64::from(units) * i64::from(to) / i64::from(from.max(1))) as i32
+}
+
+/// Whether `text` is empty once its white space collapses, all of it at the start of a line
+/// (CSS Text 3 §4.1.2). A no-break space does not collapse.
+pub fn collapses(text: &str, white_space: u8) -> bool {
+    let kept = match white_space {
+        // `pre-wrap` and `pre`, then `pre-line`.
+        1 | 4 => !text.is_empty(),
+        3 => text.contains('\n'),
+        _ => false,
+    };
+    !kept && text.trim_ascii().is_empty()
 }
 
 /// What a point-space host measures: the text, its resolved style and the offered width,
 /// infinite for an unwrapped measurement. When `runs` is non-empty, each entry carries an
-/// inline run's text and style override over the paragraph defaults.
+/// inline run's style over the paragraph defaults, and [`TextRequest::run_text`] its text.
+#[cfg_attr(any(not(exact_core_product), exact_host_appkit), derive(Default))]
 pub struct TextRequest<'a> {
     pub text: &'a str,
-    pub runs: &'a [TextRunSpan<'a>],
+    pub runs: &'a [OwnedTextRun],
+    /// The texts of the runs as the host lays them out. Empty where they are the runs' own.
+    pub displayed: &'a [alloc::string::String],
     pub size: f32,
     pub weight: u16,
     pub direction: Direction,
@@ -78,7 +140,12 @@ pub struct TextRequest<'a> {
     pub alignment: u8,
     pub field: bool,
     pub single_line_field: bool,
+    /// A field or text area on AppKit that does not have the system's border.
+    pub bare_field: bool,
     pub markdown: bool,
+    /// The `text-transform` that a Markdown reader applies to the words it shows. Every other
+    /// text arrives transformed.
+    pub transform: u8,
     pub white_space: u8,
     pub text_overflow: u8,
     pub face: crate::style_ir::TextFace,
@@ -86,6 +153,18 @@ pub struct TextRequest<'a> {
     pub leading: Option<f32>,
     pub width: f32,
     pub min_content: bool,
+    /// Ask for the size of the platform's slider instead of a text's. Its height is 0 where the
+    /// platform keeps the size of the control table.
+    #[cfg(not(exact_core_product))]
+    pub slider: bool,
+    #[cfg(exact_host_appkit)]
+    pub control: Option<(LayoutKind, u32)>,
+}
+impl TextRequest<'_> {
+    /// The text of `run`, which is the one at `at` in `runs`.
+    pub fn run_text<'r>(&'r self, at: usize, run: &'r OwnedTextRun) -> &'r str {
+        self.displayed.get(at).unwrap_or(&run.text)
+    }
 }
 pub type MeasurePoints = Rc<dyn Fn(&TextRequest<'_>) -> [f32; 3]>;
 
@@ -96,6 +175,14 @@ impl TextMeasurer for PlatformText {
     }
     fn point_geometry(&self) -> bool {
         true
+    }
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> Option<i32> {
+        let [_, height, _] = (self.0)(&TextRequest {
+            slider: true,
+            ..Default::default()
+        });
+        point_units(height).ok().filter(|&height| height > 0)
     }
     fn receipt(
         &self,
@@ -135,45 +222,45 @@ impl PlatformText {
         let runs = font.runs.unwrap_or_default();
         #[cfg(exact_host_appkit)]
         let (typography, displayed) = runs::mac_measure_text(runs, typography);
+        #[cfg(exact_host_appkit)]
+        let displayed = &displayed[..];
         #[cfg(not(exact_host_appkit))]
         let displayed: &[alloc::string::String] = &[];
-        fn span<'a>(
-            r: &'a OwnedTextRun,
-            displayed: &'a [alloc::string::String],
-            i: usize,
-        ) -> TextRunSpan<'a> {
-            TextRunSpan {
-                text: displayed.get(i).unwrap_or(&r.text).as_str(),
-                size: r.size,
-                weight: r.weight,
-                face: r.face,
-                leading: r.leading,
-                letter_spacing: r.letter_spacing,
-                color_rgba: r.color_rgba,
-                decorations: r.decorations,
-            }
-        }
-        let (mut inline, mut heap) = ([TextRunSpan::default(); 8], Vec::new());
-        let run_spans: &[TextRunSpan<'_>] = if runs.len() <= inline.len() {
-            for (i, (dst, r)) in inline.iter_mut().zip(runs).enumerate() {
-                *dst = span(r, &displayed, i);
-            }
-            &inline[..runs.len()]
+        #[cfg(exact_run_room)]
+        let with_room: Vec<alloc::string::String>;
+        // Every question looks through all pieces of its paragraph.
+        #[cfg(exact_run_room)]
+        let room = (runs.iter()).fold(0, |any, r| any | r.room[0].to_bits() | r.room[1].to_bits());
+        #[cfg(exact_run_room)]
+        let displayed: &[alloc::string::String] = if room != 0 {
+            let no_words = runs.iter().all(|r| collapses(&r.text, r.whitespace));
+            let shown = |(i, r): (usize, &OwnedTextRun)| {
+                let text = displayed.get(i).unwrap_or(&r.text);
+                let text = if no_words { "" } else { text };
+                if r.room == [0.; 2] || text.is_empty() && !no_words {
+                    text.into()
+                } else {
+                    runs::with_room(r.room, text)
+                }
+            };
+            with_room = runs.iter().enumerate().map(shown).collect();
+            &with_room
         } else {
-            heap.try_reserve_exact(runs.len())?;
-            heap.extend(runs.iter().enumerate().map(|(i, r)| span(r, &displayed, i)));
-            &heap
+            displayed
         };
-        let p = (self.0)(&TextRequest {
+        let mut p = (self.0)(&TextRequest {
             text,
-            runs: run_spans,
+            runs,
+            displayed,
             size: size.points(),
             weight: size.weight,
             direction: size.direction,
             alignment: size.alignment,
             field: size.field(),
             single_line_field: size.flags & 32 != 0,
+            bare_field: size.is_bare_field(),
             markdown: size.is_markdown(),
+            transform: size.transform,
             white_space: size.white_space(),
             text_overflow: size.text_overflow(),
             leading: size.leading(),
@@ -181,7 +268,16 @@ impl PlatformText {
             typography,
             width: offer,
             min_content,
+            #[cfg(not(exact_core_product))]
+            slider: false,
+            #[cfg(exact_host_appkit)]
+            control: None,
         });
+        // A negative letter spacing can be larger than the letters it follows. NaN and the
+        // infinities stay refused.
+        if (f32::MIN..0.).contains(&p[0]) {
+            p[0] = 0.;
+        }
         if p[2] > p[1] {
             return Err(CoreFault::OutOfBounds);
         }

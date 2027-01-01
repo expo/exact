@@ -47,6 +47,11 @@ pub use test_kernel::{
     first_scene, Frame, Kernel, Mono, NodeRef, Offer, SortedMap, TestKernel, TestNodeRef, ViewId,
 };
 
+const REGION_ROWS: u32 = exact_core_plan::UNREAD_ROWS
+    | exact_core_plan::GUARD_CALLS
+    | exact_core_plan::IMAGES
+    | exact_core_plan::CONTROLS;
+
 pub fn from_plan_viewport(
     plan: Plan,
     session: u64,
@@ -73,7 +78,7 @@ fn build_engine(
     }
     let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
-    if native.is_none() && !plan.keyframes.is_empty() {
+    if native.is_none() && inspect_styles {
         links.styles = Some(test_kernel::snapshot_styles(column));
     }
     links.native = native.or(if inspect_styles {
@@ -86,15 +91,9 @@ fn build_engine(
         | exact_core_plan::IMAGES
         | exact_core_plan::CONTROLS;
     links.regions = Some(exact_core_plan::delivering(
-        exact_core_plan::tab_regions_with::<
-            {
-                exact_core_plan::UNREAD_ROWS
-                    | exact_core_plan::GUARD_CALLS
-                    | exact_core_plan::IMAGES
-                    | exact_core_plan::CONTROLS
-            },
-        >()
-        .with_descriptions(),
+        exact_core_plan::tab_regions_with::<REGION_ROWS>()
+            .with_paragraphs::<{ REGION_ROWS | exact_core_plan::COMPONENTS }>()
+            .with_descriptions(),
         |program, p, region, scope, kept| {
             exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
                 exact_core_plan::delivered_regions(p)
@@ -927,7 +926,10 @@ impl<D: DataSource> Runner<D> {
     fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
         if let Some(n) = self.kernel.node(view) {
             match exact_kernel_style::control::control_kind(n.node_type, n.props) {
-                Some(exact_kernel_style::ControlKind::Range) => {
+                Some(
+                    exact_kernel_style::ControlKind::Range
+                    | exact_kernel_style::ControlKind::Stepper,
+                ) => {
                     let range = exact_kernel_style::Range::of(n.props);
                     let num = match &v {
                         ControlValue::Number(x) => *x,

@@ -1,5 +1,26 @@
 import UIKit
 
+// The old container is sometimes reused before UIKit moves the row. Check
+// the insertion order even when the pool happens to return a different view.
+private final class MaterialSibling: UIView {
+  weak var row: UIView?
+  weak var destination: UIView?
+  var movedInOrder: Bool?
+  var detached = false
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil, movedInOrder != nil { detached = true }
+  }
+
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    if superview != nil, movedInOrder == nil, let row {
+      movedInOrder = row.superview === destination
+    }
+  }
+}
+
 final class SceneAdmissionObserver {
   private var deliveryRevision: UInt64?
   private var rotating = false
@@ -12,6 +33,16 @@ final class SceneAdmissionObserver {
   private var headOrder: [String] = []
   private var backTitles: [[String]] = []
   private var firstHeadDepths: [Int] = []
+  private var materialViews: [UInt32: UIView] = [:]
+  private var materialChanges = 0
+  private var pairSteps = 0
+  #if BUTTON
+    private var glassUnion: AnyObject?
+  #endif
+  private var windowCorners = [[CGFloat]]()
+  private var cornerRescheduled: Bool?
+  private var groupReads = 0
+  private var innerHits = [Bool]()
   private var openedAlert = false
   private var settledScope = false
   private var showingPlain = false
@@ -49,6 +80,29 @@ final class SceneAdmissionObserver {
     }
     guard CommandLine.arguments.contains("--scene-admission") else { return false }
     guard let window = controller.view.window else { return true }
+    if #available(iOS 17, *), CommandLine.arguments.contains("--session-traits"),
+      let session = controller.sessions.first
+    {
+      window.traitOverrides.userInterfaceStyle = .light
+      window.traitOverrides.preferredContentSizeCategory = .large
+      window.traitOverrides.accessibilityContrast = .normal
+      window.traitOverrides.layoutDirection = .leftToRight
+      session.traitOverrides.userInterfaceStyle = .dark
+      session.traitOverrides.preferredContentSizeCategory = .accessibilityMedium
+      session.traitOverrides.accessibilityContrast = .high
+      session.traitOverrides.layoutDirection = .rightToLeft
+      window.updateTraitsIfNeeded()
+      observer.write(name, controller)
+
+      session.traitOverrides.remove(UITraitUserInterfaceStyle.self)
+      session.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+      session.traitOverrides.remove(UITraitAccessibilityContrast.self)
+      session.traitOverrides.remove(UITraitLayoutDirection.self)
+      session.updateTraitsIfNeeded()
+      observer.write(name + "-cleared", controller)
+      observer.link?.invalidate()
+      return true
+    }
     #if VIEWPORT
       if CommandLine.arguments.contains("--refused-embed"), !embedded,
         let current = controller.sessions.first
@@ -71,6 +125,192 @@ final class SceneAdmissionObserver {
         if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
       }
     #endif
+    if #available(iOS 26, *), CommandLine.arguments.contains("--window-corners"),
+      let session = controller.sessions.first, let move = control("Move", in: session),
+      let glass = session.views.values.lazy.flatMap({ $0.subviews }).compactMap({
+        $0 as? UIVisualEffectView
+      }).first(where: { $0.effect is UIGlassEffect }), let panel = glass.superview
+    {
+      let frame = glass.convert(glass.bounds, to: window)
+      let gap = window.bounds.maxY - frame.maxY
+      guard abs(gap - (windowCorners.count == 1 ? 96 : 8)) < 0.5 else { return true }
+      let reference = UIView(frame: frame)
+      reference.cornerConfiguration = .corners(radius: .containerConcentric(minimum: 24))
+      reference.isHidden = true
+      window.addSubview(reference)
+      reference.layoutIfNeeded()
+      let radius = reference.effectiveRadius(corner: .bottomLeft)
+      reference.removeFromSuperview()
+      let clip = panel.layer
+      let matches: Bool
+      if let path = (clip.mask as? CAShapeLayer)?.path {
+        let h = panel.bounds.height
+        matches =
+          !path.contains(CGPoint(x: radius * 0.25, y: h - radius * 0.25))
+          && path.contains(CGPoint(x: radius * 0.35, y: h - radius * 0.35))
+      } else {
+        matches = clip.masksToBounds && clip.cornerRadius == radius
+      }
+      windowCorners.append([
+        radius, glass.effectiveRadius(corner: .bottomLeft), glass.effectiveRadius(corner: .topLeft),
+        matches ? 1 : 0,
+      ])
+      if windowCorners.count < 3 {
+        move.sendActions(for: .touchUpInside)
+      } else {
+        #if VIEWPORT
+          // A synchronous resize reads the new radii during the pending pass.
+          session.bounds.size.width -= 100
+          session.publishingLayout = true
+          session.viewportUpdatePending = true
+          session.publishPendingViewport()
+          session.publishingLayout = false
+          cornerRescheduled = session.viewportUpdatePending
+        #endif
+        observer.write(name, controller)
+        observer.link?.invalidate()
+      }
+      return true
+    }
+    #if BUTTON
+      if CommandLine.arguments.contains("--glass-union"),
+        let session = controller.sessions.first
+      {
+        let probe = (glassUnion as? GlassUnionProbe) ?? GlassUnionProbe()
+        glassUnion = probe
+        guard probe.advance(session, window, { self.control($0, in: session) }) else { return true }
+        observer.write(name, controller)
+        observer.link?.invalidate()
+        return true
+      }
+      if #available(iOS 26, *), CommandLine.arguments.contains("--glass-pair"),
+        let session = controller.sessions.first, let prev = control("Previous", in: session),
+        let next = control("Next", in: session), let more = control("More", in: session)
+      {
+        func glass(_ view: UIView) -> UIVisualEffectView? {
+          view.subviews.compactMap { $0 as? UIVisualEffectView }.first {
+            $0.effect is UIGlassEffect
+          }
+        }
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+        let mode = pairSteps / 3 % 4
+        let vertical = mode % 2 == 1
+        func gap(_ a: UIView, _ b: UIView) -> CGFloat {
+          vertical ? frame(b).minY - frame(a).maxY : frame(b).minX - frame(a).maxX
+        }
+        let spacing: CGFloat = mode < 2 ? 8 : 12
+        guard prev.isEnabled == (pairSteps % 3 == 1),
+          abs(gap(prev, next) - spacing) < 1, abs(gap(next, more) - spacing) < 1
+        else { return true }
+        let buttons = [next, prev, more]
+        if let pair = session.views.values.compactMap(glass).first(where: {
+          prev.isDescendant(of: $0.contentView) && next.isDescendant(of: $0.contentView)
+        }), !more.isDescendant(of: pair),
+          buttons.map({ ($0 as? SceneButton)?.faceSignature?.face?.style }) == [1, 1, 9],
+          buttons.allSatisfy({
+            $0.isAccessibilityElement && $0.accessibilityTraits.contains(.button)
+          }),
+          prev.accessibilityTraits.contains(.notEnabled) == !prev.isEnabled,
+          pairSteps < 12
+        {
+          let button = buttons[pairSteps % 3]
+          let rect = frame(button)
+          if let hit = window.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil) as? UIControl,
+            hit === button
+          {
+            hit.isHighlighted = true
+            hit.sendActions(for: .touchDown)
+            precondition(buttons.filter { $0.isHighlighted } == [button])
+            hit.isHighlighted = false
+            pairSteps += 1
+            hit.sendActions(for: .touchUpInside)
+            return true
+          }
+        }
+        observer.write(name, controller)
+        observer.link?.invalidate()
+        return true
+      }
+    #endif
+    if #available(iOS 26, *), CommandLine.arguments.contains("--glass-group"),
+      let session = controller.sessions.first, let button = control("Toggle", in: session)
+    {
+      let views = session.views
+      let open = groupReads % 2 == 1
+      guard (views[12] != nil) == open else { return true }
+      func effect(_ id: UInt32) -> UIVisualEffectView? {
+        views[id]?.subviews.first { $0 is UIVisualEffectView } as? UIVisualEffectView
+      }
+      func hit(_ view: UIView) -> UIView? {
+        let point = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        return window.hitTest(view.convert(point, to: window), with: nil)
+      }
+      let spacing: [CGFloat] = [8, 4, 4, 4, 5, 4, 8, 5]
+      // Box 7 can be recycled as 12 while row 8 still contains the group.
+      if let group = effect(11),
+        observer.glassSpacing(group.effect) == spacing[groupReads % spacing.count],
+        views[8]?.superview === views[open ? 5 : 7],
+        group.contentView.subviews.map(\.tag) == (open ? [12, 13, 16] : [13, 16]),
+        let inner = views[14], inner.superview === effect(13)?.contentView, hit(inner) === inner,
+        let other = views[16], let target = effect(16)?.contentView.subviews.first as? UIControl,
+        hit(other) === target, !target.isAccessibilityElement,
+        groupReads == 0 || [8, 11, 13, 14, 16].allSatisfy({ views[$0] === materialViews[$0] })
+      {
+        if groupReads == 0 { materialViews = views }
+        groupReads += 1
+        if groupReads <= 16 * spacing.count {
+          (open ? button : target).sendActions(for: .touchUpInside)
+          return true
+        }
+      }
+      observer.write(name, controller)
+      observer.link?.invalidate()
+      return true
+    }
+    if CommandLine.arguments.contains("--material-row"), let session = controller.sessions.first,
+      let scroll = session.views[4] as? UIScrollView, let button = control("Toggle", in: session),
+      let inner = session.views[15] as? UIControl
+    {
+      let open = !materialViews.isEmpty && materialChanges == 0
+      guard (session.views[12] != nil) == open else { return true }
+      let point = CGPoint(x: inner.bounds.midX, y: inner.bounds.midY)
+      let hit = window.hitTest(inner.convert(point, to: window), with: nil)
+      let glass =
+        session.views[14]?.subviews.first { $0 is UIVisualEffectView } as? UIVisualEffectView
+      innerHits.append(hit === inner && (glass != nil) == open)
+      if materialViews.isEmpty {
+        scroll.contentOffset.y = 48
+        let sibling = MaterialSibling()
+        sibling.tag = 13
+        session.views[13]?.removeFromSuperview()
+        session.views[11]?.addSubview(sibling)
+        session.views[13] = sibling
+        sibling.row = session.views[8]
+        sibling.destination = session.views[5]
+      } else {
+        let views = session.views
+        let effect = views[11]?.subviews.first { $0 is UIVisualEffectView } as? UIVisualEffectView
+        let content = effect?.contentView ?? views[11]
+        let valid =
+          (effect != nil) == open && (views[7] == nil) == open
+          && views[5]?.subviews.map(\.tag) == (open ? [6, 8] : [6, 7])
+          && views[8]?.superview === views[open ? 5 : 7] && views[10]?.superview === views[8]
+          && views[11]?.superview === views[10]
+          && content?.subviews.map(\.tag) == (open ? [12, 13] : [13])
+          && [4, 5, 6, 8, 10, 11, 13, 14, 15, 17].allSatisfy({ views[$0] === materialViews[$0] })
+          && (views[17] as? UILabel)?.text == "Row" && scroll.contentOffset.y == 48
+          && (views[13] as? MaterialSibling)?.movedInOrder == true
+        if valid { materialChanges += 1 }
+        if !valid || !open {
+          observer.write(name, controller)
+          observer.link?.invalidate()
+          return true
+        }
+      }
+      materialViews = session.views
+      button.sendActions(for: .touchUpInside)
+      return true
+    }
     if CommandLine.arguments.contains("--head-order"), let session = controller.sessions.first {
       let buttons = ["Remove title", "Push detail", "Pop detail", "Clear title"]
       let step = headOrder.count
@@ -299,6 +539,24 @@ final class SceneAdmissionObserver {
     var row: [String: Any] = [
       "admission": session.admissionObservation(window), "rotationError": rotationError as Any,
     ]
+    if !windowCorners.isEmpty {
+      row["windowCorners"] = windowCorners
+      row["cornerRescheduled"] = cornerRescheduled
+    } else if CommandLine.arguments.contains("--glass-pair") {
+      row["pairSteps"] = pairSteps
+    } else if CommandLine.arguments.contains("--glass-group") {
+      row["groupChanges"] = groupReads - 1
+    } else if !materialViews.isEmpty {
+      row["materialChanges"] = materialChanges
+      row["innerHits"] = innerHits
+      row["detached"] = (session.views[13] as? MaterialSibling)?.detached
+    }
+    #if BUTTON
+      if let probe = glassUnion as? GlassUnionProbe {
+        row["unionSteps"] = probe.step
+        row["unionFailure"] = probe.failure
+      }
+    #endif
     if CommandLine.arguments.contains("--safe-area-check"),
       let scroll = session.views.values.first(where: { $0 is UIScrollView }) as? UIScrollView,
       let marker = session.views.first(where: { $0.value.accessibilityLabel == "Scroll content" })?
@@ -707,10 +965,19 @@ extension SessionView {
     func nodes(_ objects: [Any]?) -> [[String: Any]] {
       (objects ?? []).compactMap {
         guard let object = $0 as? NSObject else { return nil }
+        // UIKit takes a scroller's list as a block and exposes no getter for it.
+        // Ask the same provider for the rows that VoiceOver reads on demand.
+        let children: [Any]?
+        if let scroll = object as? UIScrollView, containerAccess.contains(ObjectIdentifier(scroll))
+        {
+          children = accessibleContent(UInt32(scroll.tag), inside: true)
+        } else {
+          children = object.accessibilityElements
+        }
         return [
           "name": object.accessibilityLabel ?? "", "element": object.isAccessibilityElement,
           "type": object.accessibilityContainerType.rawValue,
-          "children": nodes(object.accessibilityElements),
+          "children": nodes(children),
         ]
       }
     }
@@ -719,7 +986,7 @@ extension SessionView {
       if names[name] == nil || view is UIButton { names[name] = view }
     }
     let ids = snapshot?.all.filter { snapshot?.node($0)?.kind == SceneKind.head.rawValue } ?? []
-    let labels = ["Dark ink", "Light ink"]
+    let labels = views.values.compactMap { $0 as? UILabel }
     var access = accessibilityElements
     #if ALERTS && ACCESSIBILITY
       if CommandLine.arguments.contains("--with-alert") { access = accessibleTree(nil) }
@@ -757,8 +1024,8 @@ extension SessionView {
       "windowStyle": window.traitCollection.userInterfaceStyle.rawValue,
       "styles": byName.mapValues { $0.traitCollection.userInterfaceStyle.rawValue },
       "ink": Dictionary(
-        uniqueKeysWithValues: labels.compactMap { name in
-          (byName[name] as? UILabel).map { (name, rgba($0.textColor, on: $0)) }
+        uniqueKeysWithValues: ["Dark ink", "Light ink"].compactMap { name in
+          labels.first { $0.text == name }.map { (name, rgba($0.textColor, on: $0)) }
         }),
     ]
     return appearance.merging(safeAreaGeometry(window)) { kept, _ in kept }

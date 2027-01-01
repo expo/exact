@@ -6,7 +6,7 @@ extern crate alloc;
 mod boot_bytes;
 #[doc(hidden)]
 pub use boot_bytes::BootBytes;
-#[cfg(feature = "clipboard-writer")]
+#[cfg(feature = "clipboard-html")]
 extern crate exact_pkg_clipboard;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -31,6 +31,11 @@ use exact_loader::Exchange;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
+mod running;
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub use running::running_ms;
+#[cfg(not(exact_core_no_std))]
 mod text;
 #[cfg(not(exact_core_no_std))]
 pub use exact_image_api::ImageSize;
@@ -43,6 +48,16 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(all(target_vendor = "apple", exact_kept_mutations, not(exact_core_no_std)))]
+pub mod kept_folder;
+#[cfg(any(
+    exact_text_language,
+    all(
+        target_os = "macos",
+        not(any(exact_core_product, exact_no_scene_colours))
+    )
+))]
+mod language;
 #[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod links;
@@ -53,16 +68,121 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", exact_root_settings, not(exact_core_product)))]
+pub use settings::account_settings;
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
+#[doc(hidden)]
+pub use settings::store as root_settings;
+#[cfg(exact_box_edges)]
+mod box_edges;
+#[cfg(exact_mac_combobox)]
+mod combobox;
+#[cfg(exact_focus_look)]
+mod focus_look;
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions;
+#[cfg(exact_platform_paint)]
+mod gradient;
+#[cfg(exact_hover_look)]
+mod hover_look;
+#[cfg(exact_image_fade)]
+mod image_fade;
+#[cfg(exact_inset_clip)]
+mod inset_clip;
+#[cfg(all(exact_native, exact_keyboard_context))]
+mod keyboard_context;
+#[cfg(exact_text_line_ink)]
+mod line_ink;
+#[cfg(all(exact_native, exact_list_rotors))]
+mod list_rotors;
+#[cfg(exact_mac_meter)]
+mod meter;
+#[cfg(exact_motion_transaction)]
+mod motion_transaction;
+#[cfg(exact_picture_cache)]
+pub mod picture_cache;
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion;
+#[cfg(exact_scroll_clip)]
+mod scroll_clip;
+#[cfg(exact_scroll_zoom)]
+mod scroll_zoom;
+#[cfg(all(exact_native, exact_slider_limits))]
+mod sliders;
 mod snapshot;
+#[cfg(all(exact_native, exact_suggestions))]
+mod suggestions;
+#[cfg(exact_text_size_limit)]
+mod text_sizes;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_clock;
+#[cfg(all(
+    target_vendor = "apple",
+    any(
+        exact_watch_state,
+        all(not(exact_core_product), any(test, not(feature = "captured-archive")))
+    )
+))]
+mod watch_state;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod widget;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
+pub use exact_core_engine::Picture;
 pub use exact_core_plan::NativeBand;
 pub use revision::*;
 pub use snapshot::*;
 #[cfg(not(exact_core_no_std))]
 pub use {drive::*, window::*};
+
+/// The ordinary, worker and account carriers each lend Swift this prefix while a
+/// request is in flight. Only the resource owns its picture.
+#[repr(C)]
+pub struct CarrierRequest<T>(pub Option<Picture>, pub T);
+
+impl<T> core::ops::Deref for CarrierRequest<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.1
+    }
+}
+
+/// # Safety
+/// `raw` borrows a live CarrierRequest. For a picture, a non-null context transfers
+/// to the resource and `release` must accept it once on any thread, even immediately.
+#[no_mangle]
+pub unsafe extern "C" fn exact_request_picture(
+    raw: *const c_void,
+    context: *mut c_void,
+    release: extern "C" fn(*mut c_void),
+) -> bool {
+    let Some(picture) = &*raw.cast::<Option<Picture>>() else {
+        return false;
+    };
+    if !context.is_null() {
+        let address = context as usize;
+        picture.on_release(move || release(address as *mut c_void));
+    }
+    true
+}
+
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
+
+/// The milliseconds the source of request `x` allows, or 0.
+pub fn request_limit(loaded: &SessionLoader<CoreEngine>, x: &exact_loader::Exchange) -> u32 {
+    let asker = loaded.loader.asker(x);
+    let limit = asker.and_then(|cap| loaded.engine.request_limit(cap));
+    limit.unwrap_or(0)
+}
 #[derive(Clone, Copy)]
 enum TurnRetention {
     Forgetting,
@@ -103,6 +223,9 @@ pub mod app_modules;
 pub struct SessionState<E: Engine> {
     #[cfg(feature = "app-modules")]
     modules: Option<app_modules::Pending<E::Capability>>,
+    /// The sends that ActivityKit has not answered.
+    #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+    activity_sends: Vec<(u64, E::Capability)>,
     engine: Option<SessionLoader<E>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
@@ -111,9 +234,10 @@ pub struct SessionState<E: Engine> {
     #[cfg(not(exact_core_no_std))]
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
-    clock_origin: Option<std::time::Instant>,
-    #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
+    clock_origin: Option<f64>,
     uptime_at_zero: Option<f64>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: sounds::Voices,
     output: String,
     settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
@@ -127,7 +251,8 @@ pub type Session = SessionState<Interim>;
 /// URLs in schemes it registers (`exact3`, its own `exact3-<slug>`, and those it declares), so
 /// every scheme but http and https names this app, and `location_of` reads what follows it with
 /// an authority as the first segment: `lab://links?from=sim` opens `/links?from=sim`. A web URL
-/// and a location without a scheme stay as they are.
+/// (a Universal Link) and a location without a scheme stay as they are: the engine admits the
+/// first by the web's rule and the second strictly.
 pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
     match original.split_once(':') {
         Some((scheme, _))
@@ -141,6 +266,23 @@ pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
     }
 }
 
+#[cfg(not(exact_apple_canvas))]
+impl SessionState<CoreEngine> {
+    pub fn fonts_changed(&mut self) -> bool {
+        self.engine()
+            .is_ok_and(|s| s.engine.fonts_changed(exact_core_layout::refresh_fonts))
+    }
+
+    /// NaN stands for an answer that [`CoreEngine::measure_view`] does not have.
+    pub fn measure(&mut self, width: f32) -> f32 {
+        let answer = |s: &mut SessionLoader<CoreEngine>| {
+            s.engine
+                .measure_view(width, exact_core_layout::root_margins)
+        };
+        self.engine().ok().and_then(answer).unwrap_or(f32::NAN)
+    }
+}
+
 /// Validate a host monotonic clock reading before mutating session state (P13).
 #[inline]
 pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
@@ -148,6 +290,25 @@ pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
         .is_finite()
         .then_some(sample)
         .ok_or("live clock returned a non-finite timestamp; supply finite monotonic milliseconds")
+}
+
+/// Send engine refusals to the development host's log.
+pub fn log_limits(_engine: &mut impl Engine) {
+    // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
+    #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
+    while let Some(why) = _engine.next_limit() {
+        eprintln!("exact-macos refusal: {why}");
+    }
+    // `exact dev ios` shows this log.
+    #[cfg(exact_ios_development)]
+    while let Some(why) = _engine.next_limit() {
+        unsafe extern "C" {
+            fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
+        }
+        let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
+        // SAFETY: Both strings end in a zero byte and outlive the call.
+        unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+    }
 }
 
 impl<E: Engine> SessionState<E> {
@@ -164,7 +325,7 @@ impl<E: Engine> SessionState<E> {
     fn new(
         engine: Option<SessionLoader<E>>,
         error: String,
-        #[cfg(not(exact_core_no_std))] clock_origin: Option<std::time::Instant>,
+        #[cfg(not(exact_core_no_std))] clock_origin: Option<f64>,
     ) -> Self {
         Self {
             engine,
@@ -173,12 +334,15 @@ impl<E: Engine> SessionState<E> {
             carried: BTreeMap::new(),
             #[cfg(feature = "app-modules")]
             modules: None,
+            #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+            activity_sends: Vec::new(),
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
             clock_origin,
-            #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
             uptime_at_zero: None,
+            #[cfg(any(exact_sounds, not(exact_core_product)))]
+            sounds: Default::default(),
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -190,7 +354,7 @@ impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn prepare_with_url(engine: E, open_url: Option<&str>) -> Result<Self, String> {
         #[cfg(not(exact_core_no_std))]
-        let clock_origin = cfg!(feature = "ibex-carrier").then(std::time::Instant::now);
+        let clock_origin = cfg!(feature = "ibex-carrier").then(running_ms);
         let mut engine: SessionLoader<E> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize
@@ -217,7 +381,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     /// Borrow the loaded engine without mutating it.
-    #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) fn engine_ref(&self) -> Option<&SessionLoader<E>> {
         self.engine.as_ref()
     }
@@ -244,68 +408,54 @@ impl<E: Engine> SessionState<E> {
     #[cfg(not(exact_core_no_std))]
     #[doc(hidden)]
     pub fn advance_live_clock(&mut self) {
-        let origin = *self
-            .clock_origin
-            .get_or_insert_with(std::time::Instant::now);
+        let origin = *self.clock_origin.get_or_insert_with(running_ms);
         if let Some(engine) = self.engine.as_mut() {
-            engine.set_now(origin.elapsed().as_millis() as u64);
+            engine.set_now((running_ms() - origin) as u64);
         }
     }
 
-    /// Apple schedules timers against uptime. Bundled app time starts near zero
-    /// because its wall clock already includes all time before launch.
+    /// Apple's clock of `performanceNow()` counts from the device's start. The
+    /// session's clock counts from the launch, as `performanceNow()` does on every host: from
+    /// the session's creation where that was recorded, or else from the first clock lent.
     #[inline]
     pub fn resolve_uptime_anchor(
         &self,
-        _sample: impl FnOnce() -> f64,
-        _engine_now: f64,
+        sample: impl FnOnce() -> f64,
+        engine_now: f64,
     ) -> Result<f64, String> {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            let sample = validate_live_clock_sample(_sample())?;
-            if let Some(base) = self.uptime_at_zero {
-                return Ok(base);
-            }
-            let elapsed = self
-                .clock_origin
-                .map_or(0., |origin| origin.elapsed().as_secs_f64() * 1000.)
-                .max(if _engine_now.is_finite() {
-                    _engine_now
-                } else {
-                    0.
-                });
-            Ok(sample - elapsed)
+        let sample = validate_live_clock_sample(sample())?;
+        if let Some(base) = self.uptime_at_zero {
+            return Ok(base);
         }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            Ok(0.)
-        }
+        let elapsed = if engine_now.is_finite() {
+            engine_now
+        } else {
+            0.
+        };
+        #[cfg(not(exact_core_no_std))]
+        let elapsed = self
+            .clock_origin
+            .map_or(elapsed, |origin| elapsed.max(running_ms() - origin));
+        Ok(sample - elapsed)
     }
 
     #[inline]
-    pub fn commit_uptime_anchor(&mut self, _base: f64) {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.clock_origin
-                .get_or_insert_with(std::time::Instant::now);
-            self.uptime_at_zero.get_or_insert(_base);
-        }
+    pub fn commit_uptime_anchor(&mut self, base: f64) {
+        #[cfg(not(exact_core_no_std))]
+        self.clock_origin.get_or_insert_with(running_ms);
+        self.uptime_at_zero.get_or_insert(base);
     }
 
     #[inline]
     pub fn uptime_at_zero(&self) -> f64 {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.uptime_at_zero.unwrap_or(0.)
-        }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            0.
-        }
+        self.uptime_at_zero.unwrap_or(0.)
     }
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
+        if let Some(loaded) = self.engine.as_mut() {
+            log_limits(&mut loaded.engine);
+        }
         self.engine.as_mut().ok_or_else(|| {
             if self.error.is_empty() {
                 "session did not boot; recreate it with a valid plan".into()
@@ -315,7 +465,12 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
+    #[cfg(any(
+        exact_mac_store,
+        exact_live_queries,
+        exact_app_library,
+        feature = "ibex-carrier"
+    ))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -444,13 +599,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[doc(hidden)]
-    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
-        #[cfg(not(exact_core_product))]
-        if count > 1 {
-            return (0..count).all(|_| self.post(Event::Back));
-        }
-        #[cfg(exact_core_product)]
-        let _ = count;
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, _count: u32) -> bool {
         self.post(Event::DismissModal { modal_root_visit })
     }
 
@@ -479,153 +628,10 @@ impl<E: Engine> SessionState<E> {
     }
 }
 
-// Both measurers use the same registry ownership, seek check and initial navigation.
-// Only the plain callback is nullable at the C boundary.
-macro_rules! session_constructors {
-    ($trait:ident, $core_engine:ident,
-     $boot:ident, $boot_inputs:ident, $boot_core:ident, $boot_selected:ident,
-     $create:ident, $callback:ty, |$measure:ident| $platform:expr) => {
-        impl Session {
-            #[cfg(not(exact_core_product))]
-            pub fn $boot<const OPEN: bool>(
-                bytes: &[u8],
-                id: u64,
-                width: f32,
-                height: f32,
-                font: f32,
-                measure: Box<dyn $trait>,
-            ) -> Result<Self, String> {
-                Self::$boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure)
-            }
-            #[cfg(not(exact_core_product))]
-            pub fn $boot_inputs<const OPEN: bool, const INPUTS: bool>(
-                bytes: &[u8],
-                id: u64,
-                width: f32,
-                height: f32,
-                font: f32,
-                measure: Box<dyn $trait>,
-            ) -> Result<Self, String> {
-                #[cfg(exact_apple_canvas)]
-                {
-                    let _ = (bytes, id, width, height, font, measure);
-                    Err("create this product with its selected canvas constructor".into())
-                }
-                #[cfg(not(exact_apple_canvas))]
-                Self::$boot_core(bytes, id, host_viewport(width, height, font), measure, OPEN)
-            }
-
-            /// Use the product’s engine and host style column. The host can defer opening the root.
-            #[cfg(not(exact_apple_canvas))]
-            #[doc(hidden)]
-            pub fn $boot_core(
-                bytes: &[u8],
-                id: u64,
-                viewport: Viewport,
-                measure: Box<dyn $trait>,
-                open: bool,
-            ) -> Result<Self, String> {
-                let engine = core_product::engine(bytes, id, measure, viewport, false)?;
-                Self::prepare(engine, open)
-            }
-
-            #[cfg(not(exact_core_product))]
-            pub(crate) fn $boot_selected<const INPUTS: bool>(
-                bytes: &[u8],
-                id: u64,
-                viewport: Viewport,
-                measure: Box<dyn $trait>,
-                links: crate::links::Registry,
-            ) -> Result<Self, String> {
-                #[cfg(exact_apple_canvas)]
-                {
-                    let _ = (bytes, id, viewport, measure, links);
-                    Err("create this product with its selected canvas constructor".into())
-                }
-                #[cfg(not(exact_apple_canvas))]
-                {
-                    #[allow(unused_mut)]
-                    let mut engine =
-                        core_product::engine(bytes, id, measure, viewport, !links.list_seek)?;
-                    #[cfg(not(target_os = "android"))]
-                    links.configure::<true>(&mut engine);
-                    Self::prepare(engine, links.open_at_creation)
-                }
-            }
-        }
-
-        /// # Safety
-        /// The plan is readable for len bytes. The callback borrows its inputs and stays live until free.
-        /// Transfer the selection from exact_links_create exactly once.
-        pub unsafe fn $create<const INPUTS: bool>(
-            (bytes, len): (*const u8, usize),
-            id: u64,
-            width: f32,
-            height: f32,
-            font: f32,
-            $measure: $callback,
-            links: *mut c_void,
-        ) -> *mut c_void {
-            // Core products compile links into the engine. A null handle asks us to open
-            // the root here. Any other value leaves the first open to the host.
-            #[cfg(exact_core_product)]
-            let open = links.is_null();
-            #[cfg(not(exact_core_product))]
-            let links = links::Registry::take(links);
-            let result = if bytes.is_null() || len == 0 {
-                Err("empty plan; embed a compiled plan".into())
-            } else if let Some(platform) = $platform {
-                let plan = slice::from_raw_parts(bytes, len);
-                let viewport = host_viewport(width, height, font);
-                #[cfg(exact_core_product)]
-                {
-                    Session::$boot_core(plan, id, viewport, Box::new(platform), open)
-                }
-                #[cfg(not(exact_core_product))]
-                Session::$boot_selected::<INPUTS>(plan, id, viewport, Box::new(platform), links)
-            } else {
-                Err("missing text measurer; supply the platform callback".into())
-            };
-            Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
-        }
-
-        #[cfg(not(exact_core_no_std))]
-        #[doc(hidden)]
-        pub fn $core_engine(
-            bytes: &[u8],
-            id: u64,
-            measure: Box<dyn $trait>,
-            viewport: Viewport,
-        ) -> Result<CoreEngine, String> {
-            core_product::engine(bytes, id, measure, viewport, false)
-        }
-    };
-}
-
-session_constructors!(
-    Platform,
-    core_engine,
-    boot,
-    boot_inputs,
-    boot_core,
-    boot_selected,
-    create,
-    Option<Measure>,
-    |measure| measure.map(PlatformMeasure)
-);
-
+mod constructors;
+pub use constructors::create;
 #[cfg(not(exact_core_no_std))]
-session_constructors!(
-    StyledPlatform,
-    core_styled_engine,
-    boot_styled,
-    boot_styled_inputs,
-    boot_core_styled,
-    boot_styled_selected,
-    create_styled,
-    StyledMeasure,
-    |measure| Some(PlatformStyledMeasure(measure))
-);
+pub use constructors::{core_engine, core_styled_engine, create_styled};
 
 unsafe fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     if len == 0 {
@@ -680,12 +686,14 @@ pub unsafe extern "C" fn exact_session_take_delivery_check(raw: *mut Session) ->
         .is_some_and(|s| s.engine.take_delivery_check())
 }
 
+pub use exact_core_plan::host_facts::DeliveryStatus;
+
 /// # Safety
 /// The session is live and exclusive for this call.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_delivery_checked(
     raw: *mut Session,
-    status: u8,
+    status: DeliveryStatus,
     seq: u64,
     staged: bool,
 ) -> bool {
@@ -701,7 +709,21 @@ pub unsafe extern "C" fn exact_session_delivery_checked(
     session.record(result)
 }
 
-pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize)>;
+/// A null text pointer identifies an image of the specified node generation.
+pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize, u32, u32)>;
+
+pub fn emit_clipboard(
+    emit: ClipboardEmit,
+    context: *mut c_void,
+    text: Option<&str>,
+    node: u32,
+    generation: u32,
+) {
+    if let Some(emit) = emit {
+        let bytes = text.map_or(core::ptr::null(), str::as_ptr);
+        emit(context, bytes, text.map_or(0, str::len), node, generation);
+    }
+}
 
 /// # Safety
 /// The session is live and exclusive. Text belongs to the call; the receiver
@@ -713,49 +735,17 @@ pub unsafe extern "C" fn exact_session_take_clipboard(
     context: *mut c_void,
     emit: ClipboardEmit,
 ) {
-    if let (Some(loaded), Some(emit)) = (raw.as_mut().and_then(|s| s.engine.as_mut()), emit) {
+    if let Some(loaded) = raw.as_mut().and_then(|s| s.engine.as_mut()) {
         loaded
             .engine
-            .take_clipboard_writes(|s| emit(context, s.as_ptr(), s.len()));
+            .take_clipboard_items(|text, node, generation| {
+                emit_clipboard(emit, context, text, node, generation)
+            });
     }
 }
 
-/// The session's committed wake result, which an Apple host reads after each take
-/// (LLP 1172.008.001 D2). `incarnation` and `revision` order deliveries, so the host can
-/// skip intermediate ones and drop stale or repeated ones.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WakeRecord {
-    pub incarnation: u64,
-    pub revision: u64,
-    pub held: bool,
-}
-
-#[cfg(all(any(exact_wakelock, test), not(exact_apple_canvas)))]
-impl WakeRecord {
-    pub fn read(engine: &CoreEngine) -> Self {
-        let state = engine.wakelock();
-        Self {
-            incarnation: state.incarnation,
-            revision: state.revision,
-            held: state.held,
-        }
-    }
-}
-
-/// # Safety
-/// The session is live and `out` is writable. Returns false, leaving `out` as it was,
-/// where the session has no engine.
-#[cfg(all(any(exact_wakelock, test), not(exact_apple_canvas)))]
-#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
-pub unsafe extern "C" fn exact_session_wakelock(raw: *const Session, out: *mut WakeRecord) -> bool {
-    let (Some(loaded), Some(out)) = (raw.as_ref().and_then(|s| s.engine.as_ref()), out.as_mut())
-    else {
-        return false;
-    };
-    *out = WakeRecord::read(&loaded.engine);
-    true
-}
+mod window_requests;
+pub use window_requests::*;
 
 /// A scene supplies its allowed directions and actual interface orientation together.
 /// Zero is an unknown observation. All masks use the plan's orientation bit order.
@@ -795,6 +785,16 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     *out = state;
     true
 }
+
+#[cfg(any(exact_event_streams, feature = "event-streams", test))]
+pub mod streams;
+#[cfg(any(exact_event_streams, feature = "event-streams", test))]
+pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[path = "sounds.rs"]
+pub mod sounds;
+#[cfg(all(any(exact_sounds, not(exact_core_product)), not(exact_apple_canvas)))]
+pub use sounds::exact_session_take_sounds;
 
 /// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
 pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
@@ -857,9 +857,21 @@ macro_rules! session_entries {
             exact_session_open(url: *const u8, len: usize) -> bool => "open", open_bytes(url, len);
             /// Call only after a completed platform pop.
             exact_session_back() -> bool => "back", post(Event::Back);
+            #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+            exact_session_traverse(shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool
+                => "traverse", post(Event::Traverse { shown, outlet, source, destination });
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
+            /// Refresh text measurements after the host registers a font.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_fonts_changed() -> bool => "fonts_changed", fonts_changed();
+            /// The height of the content at a positive `width`, its least width for 0 or its ideal
+            /// width for infinity. NaN before the session shows content.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_measure(width: f32) -> f32 => "measure", measure(width);
+            /// The reading of the lent clock where the session reads zero.
+            exact_session_clock_origin() -> f64 => "clock_origin", uptime_at_zero();
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.
@@ -916,8 +928,65 @@ session_entries!(
     any(not(feature = "captured-archive"), exact_apple_canvas)
 );
 
+/// # Safety
+/// The calling window owns the live session.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_departure(raw: *mut c_void) -> u64 {
+    let session = &*raw.cast::<SessionState<CoreEngine>>();
+    session
+        .engine
+        .as_ref()
+        .and_then(|s| s.engine.departure_ticket())
+        .unwrap_or(0)
+}
+
+/// # Safety
+/// The calling window owns the live session exclusively.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_answer_departure(
+    raw: *mut c_void,
+    ticket: u64,
+    discard: bool,
+    #[cfg(exact_host_appkit)] saved: bool,
+) -> bool {
+    #[cfg(not(exact_host_appkit))]
+    let saved = false;
+    let answer = departure_answer(discard, saved);
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let settle = session.settler();
+    let result = session.engine().and_then(|s| {
+        let verdict = s.engine.answer_departure(ticket, answer);
+        if verdict == Verdict::Dropped {
+            return Ok(());
+        }
+        settle(s);
+        match verdict {
+            Verdict::Accepted => Ok(()),
+            other => Err(s.engine.turn_error(other)),
+        }
+    });
+    session.record(result)
+}
+
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
+    match (discard, saved) {
+        (true, false) => DepartureAnswer::Discard,
+        (false, true) => DepartureAnswer::Saved,
+        _ => DepartureAnswer::KeepEditing,
+    }
+}
+
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(all(test, exact_app_library, any(exact_app_http, exact_app_sockets)))]
+mod swift_test_library;
+/// Held by a test that opens hundreds of connections, and by one that a late network event would
+/// fail: Network.framework starts every connection of a process on one thread.
+#[cfg(all(test, target_os = "macos", any(exact_app_http, exact_app_sockets)))]
+static MANY_CONNECTIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // The current engine's sessions, made through its link registry.
 #[cfg(all(test, not(exact_core_product)))]
 mod tests;
@@ -984,6 +1053,7 @@ input_constructors!(exact_session_create, false);
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 #[path = "../inset_readers.rs"]
 pub mod inset_readers;
+mod list_entries;
 #[cfg(all(
     any(exact_host_appkit, target_os = "ios", test),
     not(exact_core_no_std)
@@ -991,21 +1061,44 @@ pub mod inset_readers;
 mod mac_markdown;
 #[cfg(exact_native)]
 mod native;
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+mod ranges;
 mod viewport;
 pub use exact_engine_api::{
     ContentOwnerId, ControllerMargins, LayoutRegions, NavigationClearance, OwnerSample,
     ScrollClearance, ScrollMeasurement, ScrollTerms, ViewportSample,
 };
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+#[doc(hidden)]
+pub use ranges::*;
 pub use viewport::*;
 
 #[cfg(exact_button_metrics)]
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(exact_native_measure)]
+pub mod native_destination;
+#[cfg(any(
+    test,
+    all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
+))]
+mod session_dates;
+#[cfg(all(exact_native_measure, not(exact_core_product)))]
+pub use core_product::measure_native;
+#[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
+pub use core_product::prepare_buttons;
+#[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+#[doc(hidden)]
+pub mod display;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
-#[cfg(all(target_os = "macos", not(exact_core_product)))]
-pub use core_product::clock_place::device as device_place;
+#[cfg(all(target_vendor = "apple", exact_bundle_version))]
+pub use core_product::bundle_delivery;
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
+pub use core_product::clock_place::{collection_place, device as device_place};
+#[cfg(all(target_vendor = "apple", exact_wall_clock, not(exact_core_product)))]
+pub use core_product::wall_clock;
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -1021,6 +1114,7 @@ use canvas as exact_engine_selected;
 pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
     #[cfg(any(
         all(test, not(exact_core_product)),
+        exact_bundled_plan,
         all(exact_host_appkit, exact_core_product, not(exact_core_no_std))
     ))]
     {
@@ -1041,8 +1135,108 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+pub use core_product::LAUNCH_TABLES;
+pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
+/// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
+/// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.
+#[cfg(any(
+    exact_activities,
+    exact_widget_values,
+    all(test, not(exact_core_product))
+))]
+fn take_facts<T>(
+    session: &mut Session,
+    given: Result<T, String>,
+    update: impl FnOnce(&mut exact_core_plan::host_facts::HostFacts, T),
+) -> i32 {
+    let result = given.and_then(|given| {
+        let engine = &mut session.engine()?.engine;
+        let changed = engine.try_update_host_facts(|facts| {
+            update(facts, given);
+            Ok(())
+        });
+        Ok(changed? && engine.is_open())
+    });
+    let changed = result == Ok(true);
+    if session.record(result.map(drop)) && (!changed || session.run()) {
+        changed.into()
+    } else {
+        -1
+    }
+}
+#[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+mod activities;
+#[cfg(any(exact_page, exact_scene_capture, all(test, not(exact_core_product))))]
+mod page;
+#[cfg(any(exact_frame_counts, not(exact_core_product)))]
+pub use exact_core_plan::host_facts::FrameCounts;
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_widget_values, all(test, not(exact_core_product)))
+))]
+pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
+
+/// Returns the trackpad threshold, or a negative value for a gesture without a pinch.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_pinch_threshold(bytes: *const u8, len: usize) -> f64 {
+    read(bytes, len)
+        .ok()
+        .and_then(exact_core_plan::presentation::pinch_threshold)
+        .unwrap_or(-1.)
+}
+
+/// Whether a gesture row in a pinch app also tracks the primary mouse button.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -> bool {
+    read(bytes, len).is_ok_and(|spec| {
+        exact_core_plan::presentation::appkit_clauses(spec) != (false, false, false)
+    })
+}
+
+/// # Safety
+/// `cells` holds `count` records and `out` has space for `capacity` indices.
+/// Returns 0 and writes nothing when there are no cells or the order does not fit.
+#[cfg(any(
+    all(target_os = "ios", any(not(exact_core_product), exact_control_focus)),
+    all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups))
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_recovery_order(
+    cells: *const exact_core_engine::recovery::FocusCell,
+    count: usize,
+    focused: usize,
+    out: *mut usize,
+    capacity: usize,
+) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let cells = core::slice::from_raw_parts(cells, count);
+    let order = exact_core_engine::recovery::recovery_order(cells, focused);
+    if order.len() > capacity {
+        return 0;
+    }
+    core::ptr::copy_nonoverlapping(order.as_ptr(), out, order.len());
+    order.len()
+}
 
 /// # Safety
 /// The caller owns the live AppKit session exclusively for this turn.
@@ -1069,12 +1263,16 @@ pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i
 pub unsafe extern "C" fn exact_mac_window_page(
     raw: *mut c_void,
     focused: bool,
+    hidden: bool,
     kept: bool,
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let result = session.engine().and_then(|loaded| {
-        match loaded.engine.set_window_page(focused, kept, restores) {
+        match loaded
+            .engine
+            .set_window_page(focused, hidden, kept, restores)
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!("window page refused ({v:?})")),
         }
@@ -1084,9 +1282,14 @@ pub unsafe extern "C" fn exact_mac_window_page(
 #[cfg(not(target_os = "android"))]
 #[doc(hidden)]
 pub use exact_core_engine::RowPairConfig;
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[doc(hidden)]
+pub use exact_core_engine::{ends_held_state, GONE};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub use exact_core_engine::{ImageNodeRow, ListAnchor, VectorNodeRow};
+pub use exact_core_engine::{
+    ImageNodeRow, ListAnchor, ListDestination, ParkedInput, VectorNodeRow,
+};
 
 /// Default Apple list row-pair matcher callback (`LLP 1251.000`).
 #[cfg(not(target_os = "android"))]
@@ -1152,6 +1355,8 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
+#[cfg(exact_native)]
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]
@@ -1194,14 +1399,67 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(any(
+    feature = "actor-sockets",
+    all(feature = "data-actor", any(exact_app_socket, test))
+))]
+#[path = "mac_calls/sockets.rs"]
+pub mod actor_sockets;
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+))]
+pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
+mod http_cookies;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
-#[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
+#[cfg(exact_app_secrets)]
+pub mod kept_secrets;
+#[cfg(any(test, exact_app_library))]
+mod library_factory;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod library_http;
+#[cfg(any(
+    test,
+    all(
+        exact_app_library,
+        any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
+        )
+    )
+))]
+pub mod library_services;
+#[cfg(all(exact_app_library, exact_app_sockets))]
+mod library_sockets;
+#[cfg(any(
+    exact_mac_store,
+    exact_live_queries,
+    exact_app_library,
+    feature = "ibex-carrier"
+))]
 pub mod mac_calls;
-#[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+#[cfg(any(test, feature = "share-handler"))]
+mod share_handler;
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(exact_update_script)]
+pub mod update_script;
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+mod url_session;
 
 macro_rules! selected_session {
     ($engine:ty) => {

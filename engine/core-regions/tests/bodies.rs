@@ -1,13 +1,17 @@
 //! Count allocations during lowering and reuse of mounted bodies.
-use exact_core_eval::{handler, lower, lower_linked};
-use exact_core_regions::mounted::Bodies;
-use exact_plan::{asm::Asm, Code, Opcode, Plan, StrId};
+use exact_core::layout_seam::LayoutKind;
+use exact_core_eval::{handler, lower, lower_linked, Scope, Trap};
+use exact_core_regions::{mounted::Bodies, template};
+use exact_plan::{
+    asm::Asm, builder::PlanBuilder, Code, Opcode, Plan, RegionKind, SlotsId, StrId, TypeKind, Value,
+};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::rc::Rc;
 
 thread_local! {
     static CALLS: Cell<usize> = const { Cell::new(0) };
+    static BYTES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[global_allocator]
@@ -18,6 +22,7 @@ struct Counting;
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        let _ = BYTES.try_with(|b| b.set(b.get().saturating_add(layout.size())));
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -25,6 +30,7 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        let _ = BYTES.try_with(|b| b.set(b.get().saturating_add(size)));
         unsafe { System.realloc(ptr, layout, size) }
     }
 }
@@ -125,4 +131,92 @@ fn duplicate_spans_share_one_lowered_slice() {
     assert!(Rc::ptr_eq(&a, &c));
     assert!(!Rc::ptr_eq(&a, &b));
     assert_eq!(LOWERED.get(), 2);
+}
+
+fn forest(p: &Plan) -> template::Forest {
+    template::Template::declared(
+        p,
+        Vec::new(),
+        None,
+        |_, _| Some(LayoutKind::Container),
+        |_, _| Ok(None),
+    )
+    .unwrap()
+    .lower_forest(p, lower)
+    .unwrap()
+}
+
+#[test]
+fn refused_first_key_does_not_reserve_for_remaining_rows() {
+    struct ListScope(Value);
+    impl Scope for ListScope {
+        fn slot(&mut self, _: SlotsId, _: usize) -> Result<Value, Trap> {
+            Ok(self.0.clone())
+        }
+        fn executable(&self, _: u32) -> Option<Rc<[exact_core_eval::Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            None
+        }
+    }
+
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let ty = b.primitive(TypeKind::Unit);
+    let init = b.constant(&Value::Unit);
+    let slot = b.slot("items", ty, init);
+    let mut subject = Asm::new();
+    subject.load_slot(slot);
+    let subject = b.code(subject);
+    let mut key = Asm::new();
+    key.number(1.0).load_item(0).simple(Opcode::Div);
+    let key = b.code(key);
+    let (region, _) = b.region(RegionKind::Each, Some(root), None, 0, subject, key, 1);
+    let p = b.finish().unwrap();
+
+    let forest = forest(&p);
+    let mut scope = ListScope(Value::list(
+        (0..1_000_000).map(|i| Value::Number(i as f64)).collect(),
+    ));
+
+    let before = BYTES.get();
+    let err = forest
+        .occurrences(region.0, &p, &mut scope, &template::Fresh(0))
+        .err()
+        .expect("1 / 0 must refuse with NonFiniteKey");
+    let allocated = BYTES.get() - before;
+
+    assert!(
+        matches!(
+            err,
+            Trap::Reader { ref cause, .. } if matches!(**cause, Trap::NonFiniteKey { .. })
+        ),
+        "expected NonFiniteKey, got {err:?}"
+    );
+    assert!(
+        allocated < 64 * 1024,
+        "refused first key reserved room for remaining rows ({allocated} bytes allocated)"
+    );
+}
+
+#[test]
+fn finding_the_ancestors_of_one_tab_does_not_allocate_per_sibling() {
+    use exact_core::keyed::schedule::Site;
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let yes = b.constant(&Value::Bool(true));
+    let (when, arms) = b.region(RegionKind::When, Some(root), None, 0, yes, yes, 2);
+    for i in 0..256 {
+        b.node(0, None, Some(arms[0]), i, &[], &[], None);
+    }
+    let selected = b.node(0, None, Some(arms[1]), 0, &[], &[], None);
+    let p = b.finish().unwrap();
+    let forest = forest(&p);
+
+    let before = CALLS.get();
+    let sites = forest.sites_over(&p, |id| id == selected.0);
+    let calls = CALLS.get() - before;
+    assert!(sites == [Site::Branch(when.0), Site::Node(selected.0)].into());
+    assert!(calls < 16, "{calls} allocations for one path");
 }

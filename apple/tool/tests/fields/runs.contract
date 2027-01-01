@@ -1,0 +1,75 @@
+component App:
+  state presses = 0
+  state words = ["npm", "run", "check"]
+  action tap:
+    presses = presses + 1
+  state over = ""
+  action hear(inside: bool, e: HoverEvent):
+    over = `${inside},${e.x},${e.y},${e.width},${e.height},${e.pointerType}`
+  state pointer = ""
+  action point(inside: bool, e: PointerEvent):
+    pointer = `${inside} ${e.target} ${e.pointerType} ${e.shiftKey} ${e.offsetX} ${e.offsetY} ${e.clientX} ${e.clientY} ${e.buttons} ${e.pressure} ${e.characterRange?.start ?? -1} ${e.samples.length}`
+  action inspect(e: PointerEvent):
+    presses = e.characterRange?.start ?? 0
+  view:
+    column gap=12 padding=20 padding-top=80 align-items="flex-start" background-color="#ffffff" color="#000000" font-size=14 line-height="22px":
+      text testId="bare":
+        text "Run "
+        text "npm run check" font-family="monospace" font-size=13
+        text " now"
+      text testId="room" contextmenu=inspect:
+        text "Run "
+        Command(press=tap)
+        text " now"
+      text testId="wrapped" width=140:
+        text "Run "
+        Command(press=tap)
+        text " now"
+      text testId="cut" width=150 line-clamp=1 text-overflow="ellipsis" overflow="hidden":
+        text "Run "
+        Command(press=tap)
+        text " now"
+        image "symbol:star" testId="lost" width=12 height=10 aria-hidden=true
+      text testId="outer":
+        text "👩‍💻 "
+        text padding-left=8 padding-right=4 background-color="#ff0000":
+          text "npm run " font-family="monospace" font-size=13 padding-left=2
+          text "check" font-family="monospace" font-size=13
+      column testId="group" user-select="text":
+        text testId="grouped":
+          text "Run "
+          Command(press=tap)
+          text " now" id="word" hover=point background-color="#0000ff" border="3px solid black" border-top-width=24
+      text testId="selected" width=150 user-select="text":
+        text "Run "
+        for word in words key=word:
+          text (word == "npm" ? word : ` ${word}`) font-family="monospace" font-size=13
+        if presses < 100:
+          text " or "
+        Command(press=tap)
+      text "One line, a second line and a third line of the same text" testId="lines" width=120 line-height="30px"
+      text "One line, a second line and a third line of the same text" testId="lines-selected" width=120 line-height="30px" user-select="text"
+      text testId="edged" width=150:
+        text "Run "
+        text "exact check and build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 hover=hear
+        text " now"
+      text testId="link" width=150:
+        text "Run "
+        text "exact check and build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 id="command" role="button" press=tap hover=point
+        text " now"
+      text testId="icon":
+        text "Uses "
+        text background-color="#ff0000" padding="0 4px":
+          image "symbol:star" testId="star" width=12 height=10 color=(over == "" ? "#0000ff" : "#008000") aria-label="Star"
+          text "chip"
+        text " now"
+      text over testId="over"
+      text presses testId="presses"
+      box id="pad" testId="pad" hover=point width=100 height=40 border="4px solid black"
+      text pointer testId="pointer"
+      list id="rows" testId="rows" width=120 height=48 hover=point:
+        for word in words key=word:
+          text word height=40
+component Command(press: action()):
+  view:
+    text "npm run check" font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4 padding-left=6 padding-right=10 role="button" press=press

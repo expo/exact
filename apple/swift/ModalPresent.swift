@@ -1,7 +1,8 @@
 import UIKit
 
-#if BACK_GUARDS && !NAV_CHROME
+#if !NAV_CHROME
   extension UINavigationItem {
+    var leadingButtons: [UIBarButtonItem]? { leftBarButtonItems }
     var routeBackAction: UIAction? {
       get { backAction }
       set { backAction = newValue }
@@ -9,13 +10,21 @@ import UIKit
   }
 #endif
 
+extension UINavigationItem {
+  var allowsPopGesture: Bool {
+    routeBackAction == nil && (!hidesBackButton || leadingButtons?.first?.isEnabled == true)
+  }
+}
+
 #if BACK_GUARDS
-  class GuardedNavigationController: UINavigationController {
+  private func backIdentifierBar<T: UIView>(_: T.Type) -> UINavigationBar.Type? { nil }
+
+  class GuardedNavigationController: RouteStack {
     let outlet: UInt32
 
     init(outlet: UInt32) {
       self.outlet = outlet
-      super.init(nibName: nil, bundle: nil)
+      super.init(navigationBarClass: backIdentifierBar(SessionView.self), toolbarClass: nil)
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -56,6 +65,11 @@ import UIKit
     }
   }
 
+  // Changing Back does not lay out the navigation view, so the guard needs its own update.
+  @MainActor func refreshPopGuard(_ controller: UIViewController) {
+    (controller.navigationController as? GuardedNavigationController)?.updatePopGuard()
+  }
+
   private final class PopGuard: NSObject, UIGestureRecognizerDelegate {
     private weak var platform: UIGestureRecognizerDelegate?
 
@@ -75,8 +89,7 @@ import UIKit
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       guard let nav = stack, nav.needsPopDelegate,
         nav.transitionCoordinator == nil, nav.presentedViewController == nil,
-        let item = nav.topViewController?.navigationItem, item.routeBackAction == nil,
-        !item.hidesBackButton || item.leftBarButtonItem?.isEnabled == true
+        nav.topViewController?.navigationItem.allowsPopGesture == true
       else { return false }
       if gestureRecognizer === nav.interactivePopGestureRecognizer { return true }
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {
@@ -151,19 +164,20 @@ import UIKit
   var navigation: [UInt32: UINavigationController] = [:]
   var outlets: [UInt32: UInt32] = [:]
   var order: [UInt32] = []
+  var inspectorEdit: (body: UIView, root: UIView, finish: () -> Void)?
+
+  func holdsEditor(_ body: UIView, under root: UIView) -> Bool {
+    inspectorEdit?.body === body && inspectorEdit?.root === root
+  }
+
   var inspectorFills: (owner: ObjectIdentifier?, route: UInt32, scroll: UInt32) = (nil, 0, 0)
   var reportedBounds: [UInt32: CGSize] = [:]
   var boundsUpdatePending = false
-  var resizingSheet = false
-  weak var heldSheetLayout: UIView?
   var dismissalOwners: [UInt32: (visit: UInt64, node: UInt32, generation: UInt32)] = [:]
 
   /// A fullscreen presentation detaches the presenter's view from its window.
   var presentedWindow: UIWindow? {
-    for group in order.reversed() {
-      if let window = navigation[group]?.viewIfLoaded?.window { return window }
-    }
-    return nil
+    order.reversed().lazy.compactMap { self.navigation[$0]?.viewIfLoaded?.window }.first
   }
   var pendingAnimated = false
   var needsEntryReconcile = false
@@ -175,13 +189,19 @@ import UIKit
     navigation.first { $0.value === controller }?.key
   }
 
+  // An undimmed sheet can leave the presenter or a lower sheet interactive.
+  func reorderView(_ layer: CALayer?) -> UIView? {
+    guard let layer else { return nil }
+    return navigation.values.first { nav in
+      guard let view = nav.viewIfLoaded, view.window != nil, !view.isHidden else { return false }
+      return sequence(first: layer, next: \.superlayer).contains(view.layer) && !isRetiring(nav)
+    }?.viewIfLoaded
+  }
+
   /// The topmost visible window-attached modal view across active, retiring, and displaced chains.
   var windowedView: UIView? {
-    let isVisible: (UIView?) -> Bool = { $0?.window != nil && $0?.isHidden == false }
-    return order.last { isVisible(navigation[$0]?.viewIfLoaded) }
-      .flatMap { navigation[$0]?.viewIfLoaded }
-      ?? retiring.last { isVisible($0.viewIfLoaded) }?.viewIfLoaded
-      ?? displaced.last { isVisible($0.nav.viewIfLoaded) }?.nav.viewIfLoaded
+    let navs = displaced.map(\.nav) + retiring + order.compactMap { navigation[$0] }
+    return navs.compactMap(\.viewIfLoaded).last { $0.window != nil && !$0.isHidden }
   }
 
   /// Whether `controller` or an ancestor is a retiring or displaced modal waiting to dismiss.
@@ -204,26 +224,34 @@ import UIKit
   /// dismissal while shouldProceed() still holds.
   private func dismissWhenReady(
     _ nav: UINavigationController, animated: Bool,
-    attemptsLeft: Int = modalRetryLimit,
     shouldProceed: @escaping @MainActor () -> Bool,
-    beforeSyncDismiss: (@MainActor () -> Void)? = nil,
     afterDismiss: @escaping @MainActor () -> Void
   ) {
-    guard shouldProceed() else { return }
-    var finished = false
-    let finishOnce: @MainActor () -> Void = {
-      guard !finished else { return }
-      finished = true
-      afterDismiss()
+    // A late completion from a refused attempt can follow the retry.
+    var pending: (@MainActor () -> Void)? = afterDismiss
+    attemptDismissal(
+      nav, animated: animated, attemptsLeft: modalRetryLimit,
+      shouldProceed: { pending != nil && shouldProceed() }
+    ) {
+      let action = pending
+      pending = nil
+      action?()
     }
+  }
+
+  private func attemptDismissal(
+    _ nav: UINavigationController, animated: Bool, attemptsLeft: Int,
+    shouldProceed: @escaping @MainActor () -> Bool,
+    finishOnce: @escaping @MainActor () -> Void
+  ) {
+    guard shouldProceed() else { return }
     guard let presenter = nav.presentingViewController else { return finishOnce() }
     let chain = Array(sequence(first: nav as UIViewController, next: \.presentedViewController))
     let step: @MainActor (Int) -> Void = { [weak self, weak nav] left in
-      guard let self, let nav, !finished, shouldProceed() else { return }
-      guard nav.presentingViewController != nil else { return finishOnce() }
-      self.dismissWhenReady(
+      guard let self, let nav else { return }
+      self.attemptDismissal(
         nav, animated: animated, attemptsLeft: left, shouldProceed: shouldProceed,
-        beforeSyncDismiss: beforeSyncDismiss, afterDismiss: afterDismiss)
+        finishOnce: finishOnce)
     }
     func waitAndRetry(_ coordinator: UIViewControllerTransitionCoordinator?) {
       waitForTransitionRetry(
@@ -231,7 +259,6 @@ import UIKit
         operation: "modal dismissal transition",
         onExhausted: {
           guard let presenter = nav.presentingViewController else { return finishOnce() }
-          if !nav.isBeingDismissed { beforeSyncDismiss?() }
           presenter.dismiss(animated: false, completion: finishOnce)
           if nav.presentingViewController != nil { finishOnce() }
         },
@@ -271,7 +298,6 @@ import UIKit
       guard fullScreen.presentingViewController != nil, !fullScreen.isBeingDismissed else { return }
       return waitAndRetry(fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
     }
-    if !animate { beforeSyncDismiss?() }
     // Dismissing through the presenter removes the group as well as its children.
     withAnimationsEnabled(animate) {
       presenter.dismiss(animated: animate) { finishOnce() }
@@ -288,7 +314,6 @@ import UIKit
     let active = Array(navigation.values) + retiring + displaced.map(\.nav)
     (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])
     (retiring, displaced) = ([], [])
-    heldSheetLayout = nil
     (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)
     dismissDetached(active)
   }
@@ -309,11 +334,10 @@ import UIKit
     retiring.append(contentsOf: retiredNavs.filter { $0.presentingViewController != nil })
     let retiringSet = Set(retiring.map(ObjectIdentifier.init))
     displaced.removeAll { retiringSet.contains(ObjectIdentifier($0.nav)) }
-    func subtree(_ nav: UIViewController) -> Set<ObjectIdentifier> {
-      Set(sequence(first: nav, next: \.presentedViewController).map(ObjectIdentifier.init))
-    }
     let clearRetired: @MainActor (UINavigationController) -> Void = { [weak self] root in
-      let settled = subtree(root)
+      let settled = Set(
+        sequence(first: root as UIViewController, next: \.presentedViewController)
+          .map(ObjectIdentifier.init))
       guard let self else {
         if root.presentingViewController == nil { root.setViewControllers([], animated: false) }
         return
@@ -343,13 +367,6 @@ import UIKit
           guard let self, let nav else { return false }
           return self.group(of: nav) == nil && self.retiring.contains { $0 === nav }
         },
-        beforeSyncDismiss: { [weak self, weak nav] in
-          guard let self, let nav else { return }
-          let ids = subtree(nav)
-          for retired in self.retiring where ids.contains(ObjectIdentifier(retired)) {
-            retired.setViewControllers([], animated: false)
-          }
-        },
         afterDismiss: {
           clearRetired(nav)
           onSettled?()
@@ -378,6 +395,7 @@ import UIKit
     _ desired: [(group: UInt32, outlet: UInt32)], above presenter: UIViewController?,
     animated: Bool = false,
     make: (Int, UINavigationController?) -> UINavigationController,
+    onPresented: () -> Void = {},
     onDisplaced: (@MainActor (UInt32, UINavigationController) -> Void)? = nil,
     onSettled: (@MainActor () -> Void)? = nil,
     retry: @escaping @MainActor () -> Void
@@ -449,6 +467,7 @@ import UIKit
           desired[index...].map(\.group).forEach(keep)
           break
         }
+        onPresented()
       }
       navigation[item.group] = nav
       outlets[item.group] = item.outlet

@@ -21,6 +21,8 @@ pub(super) enum Kind {
 pub(super) struct State {
     revision: u64,
     text: Rope,
+    #[cfg(feature = "decorations")]
+    runs: Option<std::sync::Arc<Vec<crate::Decoration>>>,
     selection: Range<usize>,
     style: TS_SELECTIONSTYLE,
     trailing: bool,
@@ -31,6 +33,8 @@ impl State {
         Self {
             revision: doc.revision(),
             text: doc.text.clone(),
+            #[cfg(feature = "decorations")]
+            runs: doc.runs.clone(),
             selection: doc.selection(),
             style: store.style.get(),
             trailing: store.trailing.get(),
@@ -178,10 +182,14 @@ impl History {
         self.push(change, after, kind);
     }
 
-    fn push(&mut self, change: Change, after: State, kind: Kind) {
+    fn forget_redo(&mut self) {
         while self.groups.len() > self.cursor {
             self.units -= self.groups.pop_back().unwrap().cost();
         }
+    }
+
+    fn push(&mut self, change: Change, after: State, kind: Kind) {
+        self.forget_redo();
         self.keep = change.before.revision;
         let group = Group { change, after };
         self.units += group.cost();
@@ -245,6 +253,19 @@ impl Store {
         self.replay(true)
     }
 
+    /// Undo the newest edit, which the app refused. Nothing is left to redo, and no update
+    /// goes to the app. Drain the edits first.
+    pub fn take_back(&self) -> Result<bool> {
+        let undone = self.undo()?;
+        if undone {
+            self.take_updates();
+            if let Some(history) = self.history.borrow_mut().as_mut() {
+                history.forget_redo();
+            }
+        }
+        Ok(undone)
+    }
+
     fn replay(&self, redo: bool) -> Result<bool> {
         self.begin_host_action()?;
         if self.is_composing() {
@@ -273,6 +294,10 @@ impl Store {
             let text = span.to_string();
             let revision = doc.revision();
             let edit = doc.replace(at, &text).map_err(position)?;
+            #[cfg(feature = "decorations")]
+            {
+                doc.runs.clone_from(&target.runs);
+            }
             history.keep = revision;
             doc.select(target.selection.clone()).map_err(position)?;
             self.place_caret(target.style);

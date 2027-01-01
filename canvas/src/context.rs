@@ -28,6 +28,18 @@ mod text;
 pub use image::{images_in, CanvasPattern, ColorSpace, ImageData, ImageSlot, ImageTable, Images};
 use text::TextState;
 
+type ColorParser = fn(&str, Rgba) -> Option<Parsed>;
+
+// Select at the call site so a drawer using only hex or named literals
+// can link without the expression parser. A function ends in ')' or space.
+#[inline(always)]
+fn color_parser(text: &str) -> ColorParser {
+    match text.as_bytes() {
+        [.., b')' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c'] => color::parse_with_current,
+        _ => |s, _| color::parse_exact(s),
+    }
+}
+
 /// A thrown `DOMException` (or `TypeError`, by name).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomException {
@@ -118,7 +130,9 @@ impl Env {
             return c.operands();
         }
         let p3 = match text.and_then(exact_color::parse) {
-            Some(exact_color::Parsed::Wide(w)) => w.display_p3_8(),
+            Some(exact_color::Parsed::Wide(w) | exact_color::Parsed::Legacy(_, w)) => {
+                w.display_p3_8()
+            }
             _ => exact_color::srgb8_to_p3(exact_color::Rgba8 {
                 r: c.r,
                 g: c.g,
@@ -128,6 +142,18 @@ impl Env {
         };
         [p3.r as f64, p3.g as f64, p3.b as f64, c.a]
     }
+}
+
+/// Round only on readback. Display P3 drawing needs the full precision.
+fn shown(text: &str) -> String {
+    let Some(exact_color::Parsed::Wide(mut w) | exact_color::Parsed::Legacy(_, mut w)) =
+        exact_color::parse(text)
+    else {
+        return text.to_string();
+    };
+    // Chrome omits alpha if it is opaque before decimal rounding.
+    w.alpha = f64::from(w.alpha as f32);
+    w.css_with(|v, out| crate::font::push_number(out, v))
 }
 
 /// `DOMMatrix`'s 2D members, detached: what `get_transform` returns.
@@ -223,8 +249,8 @@ pub(crate) struct Inner {
     notes: Vec<String>,
     /// The last few colour strings a style was set to, parsed: a draw that
     /// cycles through a palette parses each string once (F2 sets one of six
-    /// colours 3,000 times a frame). `currentColor` is not kept: it follows
-    /// the node.
+    /// colours 3,000 times a frame). A change in the node's colour expires
+    /// any expression that used `currentColor`.
     colors: Vec<(Box<str>, Rgba, Option<Arc<str>>)>,
     /// The last few parsed font strings, so repeated `font = ...` assignments reuse `Arc<Font>`.
     fonts: Vec<(Box<str>, Arc<Font>)>,
@@ -387,16 +413,17 @@ impl Inner {
     }
 
     /// A colour assignment's value, with `currentColor` resolved.
-    pub(crate) fn color(&mut self, v: &str) -> Option<(Rgba, Option<Arc<str>>)> {
+    fn color(&mut self, v: &str, parse: ColorParser) -> Option<(Rgba, Option<Arc<str>>)> {
         if let Some(idx) = self.colors.iter().rposition(|(k, ..)| &**k == v) {
             promote(&mut self.colors, idx);
             let (_, c, text) = self.colors.last().unwrap();
             return Some((*c, text.clone()));
         }
-        let (c, text) = match color::parse(v)? {
+        let current = self.env.current_color.unwrap_or(Rgba::BLACK);
+        let (c, text) = match parse(v, current)? {
             Parsed::Color(c) => (c, None),
             Parsed::Wide(c, text) => (c, Some(Arc::<str>::from(text))),
-            Parsed::Current => return Some((self.env.current_color.unwrap_or(Rgba::BLACK), None)),
+            Parsed::Current => return Some((current, None)),
         };
         if self.colors.len() == COLOR_CACHE {
             self.colors.remove(0);
@@ -464,12 +491,18 @@ impl CanvasGradient {
     /// `addColorStop(offset, color)`: `IndexSizeError` outside [0, 1],
     /// `SyntaxError` for a colour that does not parse. `currentColor` is
     /// opaque black here, as the spec parses a stop with no element.
+    #[inline(always)]
     pub fn add_color_stop(&self, offset: f32, color: &str) -> Result<(), DomException> {
         self.add_color_stop_f64(offset as f64, color)
     }
 
     /// [`add_color_stop`](Self::add_color_stop) with a double offset.
+    #[inline(always)]
     pub fn add_color_stop_f64(&self, offset: f64, color: &str) -> Result<(), DomException> {
+        self.add_stop(offset, color, color_parser(color))
+    }
+
+    fn add_stop(&self, offset: f64, color: &str, parse: ColorParser) -> Result<(), DomException> {
         if !offset.is_finite() {
             return throw("TypeError", "The provided double value is non-finite.");
         }
@@ -479,7 +512,7 @@ impl CanvasGradient {
                 format!("The provided value ({offset}) is outside the range (0.0, 1.0)."),
             );
         }
-        let (c, text) = match color::parse(color) {
+        let (c, text) = match parse(color, Rgba::BLACK) {
             Some(Parsed::Color(c)) => (c, None),
             Some(Parsed::Wide(c, text)) => (c, Some(text)),
             Some(Parsed::Current) => (Rgba::BLACK, None),
@@ -554,7 +587,12 @@ impl Context2d {
 
     /// Where this context draws: set by the runner before each draw.
     pub fn set_env(&self, env: Env) {
-        self.g().env = env;
+        let mut g = self.g();
+        // A `color-mix()` over `currentColor` was parsed with the old one.
+        if g.env.current_color != env.current_color {
+            g.colors.clear();
+        }
+        g.env = env;
     }
 
     /// The environment's text engine, for a seam that measures on the
@@ -715,14 +753,11 @@ impl Context2d {
         Ok(())
     }
 
-    /// `setTransform(DOMMatrix2DInit)`: the matrix, already validated
-    /// finite by the caller's init dictionary (a non-finite entry throws
-    /// `TypeError`, as the dictionary conversion does).
+    /// `setTransform(DOMMatrix2DInit)` ignores a matrix with a non-finite entry.
     pub fn set_transform_with_dom_matrix_2d_init(&self, m: &DomMatrix) -> Result<(), DomException> {
-        if !m.operands().iter().all(|v| v.is_finite()) {
-            return throw("TypeError", "The matrix has non-finite entries.");
+        if m.operands().iter().all(|v| v.is_finite()) {
+            self.g().replace_transform(*m);
         }
-        self.g().replace_transform(*m);
         Ok(())
     }
 
@@ -902,17 +937,17 @@ impl Context2d {
         radius: f64,
     ) -> Result<(), DomException> {
         finite_ok!(x1, y1, x2, y2, radius);
-        let mut g = self.g();
-        if !g.paints() {
-            return Ok(());
-        }
-        g.ensure(x1, y1);
         if radius < 0.0 {
             return throw(
                 "IndexSizeError",
                 format!("The radius provided ({radius}) is negative."),
             );
         }
+        let mut g = self.g();
+        if !g.paints() {
+            return Ok(());
+        }
+        g.ensure(x1, y1);
         let last = g.subpath.map(|s| s.1).unwrap_or((0.0, 0.0));
         let inv = g.state.transform.invert().unwrap_or_default();
         let p0 = inv.apply(last.0, last.1);
@@ -953,7 +988,6 @@ impl Context2d {
         h: f64,
         radii: &[Radius],
     ) -> Result<(), DomException> {
-        finite_ok!(x, y, w, h);
         if radii.is_empty() || radii.len() > 4 {
             return throw(
                 "RangeError",
@@ -963,6 +997,7 @@ impl Context2d {
                 ),
             );
         }
+        finite_ok!(x, y, w, h);
         for r in radii {
             finite_ok!(r.x, r.y);
             if r.x < 0.0 || r.y < 0.0 {
@@ -1166,10 +1201,10 @@ impl Context2d {
 
     // --- Fill and stroke styles ----------------------------------------
 
-    fn set_style_str(&self, fill: bool, v: &str) {
+    fn set_style_str(&self, fill: bool, v: &str, parse: ColorParser) {
         let mut g = self.g();
         let p3 = g.env.p3;
-        let Some((c, text)) = g.color(v) else {
+        let Some((c, text)) = g.color(v, parse) else {
             return;
         };
         let p = Paint::Color(c, text);
@@ -1208,7 +1243,7 @@ impl Context2d {
     fn style(&self, fill: bool) -> Style {
         let g = self.g();
         match if fill { &g.state.fill } else { &g.state.stroke } {
-            Paint::Color(_, Some(text)) => Style::Color(text.to_string()),
+            Paint::Color(_, Some(text)) => Style::Color(shown(text)),
             Paint::Color(c, None) => Style::Color(c.serialize()),
             Paint::Gradient(id) => Style::Gradient(CanvasGradient {
                 id: *id,
@@ -1222,8 +1257,9 @@ impl Context2d {
     }
 
     /// `fillStyle = "…"`: an unparseable colour is ignored.
+    #[inline(always)]
     pub fn set_fill_style_str(&self, v: &str) {
-        self.set_style_str(true, v)
+        self.set_style_str(true, v, color_parser(v))
     }
 
     /// `fillStyle = gradient`.
@@ -1237,8 +1273,9 @@ impl Context2d {
     }
 
     /// `strokeStyle = "…"`: an unparseable colour is ignored.
+    #[inline(always)]
     pub fn set_stroke_style_str(&self, v: &str) {
-        self.set_style_str(false, v)
+        self.set_style_str(false, v, color_parser(v))
     }
 
     /// `strokeStyle = gradient`.
@@ -1355,9 +1392,14 @@ impl Context2d {
     // --- Shadows -------------------------------------------------------
 
     /// `shadowColor = v`: an unparseable colour is ignored.
+    #[inline(always)]
     pub fn set_shadow_color(&self, v: &str) {
+        self.set_shadow(v, color_parser(v));
+    }
+
+    fn set_shadow(&self, v: &str, parse: ColorParser) {
         let mut g = self.g();
-        let Some((c, text)) = g.color(v) else {
+        let Some((c, text)) = g.color(v, parse) else {
             return;
         };
         if g.state.shadow_color.0 != c || g.state.shadow_color.1 != text {
@@ -1371,7 +1413,7 @@ impl Context2d {
     pub fn shadow_color(&self) -> String {
         let g = self.g();
         match &g.state.shadow_color {
-            (_, Some(text)) => text.to_string(),
+            (_, Some(text)) => shown(text),
             (c, None) => c.serialize(),
         }
     }

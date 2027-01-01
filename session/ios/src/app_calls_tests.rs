@@ -3,6 +3,9 @@ use exact_apple_tool::calls_wire::{AppCallCause, AppCallExchange, AppCallRequest
 use exact_engine_api::{Cause, Reply, Verdict};
 use serde_json::json;
 
+#[path = "live_calls_tests.rs"]
+mod live;
+
 fn calls(host: &mut Ios, delivery: Option<(&CapabilityInfo, Reply)>) -> AppCallExchange {
     let request = match delivery {
         Some((capability, reply)) => AppCallRequest::Deliver {
@@ -49,6 +52,18 @@ fn resident_app_calls() {
         (
             "idle_carrier_presents_without_input",
             idle_carrier_presents_without_input,
+        ),
+        (
+            "live_timer_calls_arrive_without_input",
+            live::live_timer_calls_arrive_without_input,
+        ),
+        (
+            "retry_a_failed_timer_notice",
+            live::retry_a_failed_timer_notice,
+        ),
+        (
+            "a_live_read_arms_a_timer_from_a_cached_reply",
+            live::a_live_read_arms_a_timer_from_a_cached_reply,
         ),
         (
             "relaunch_refuses_replies_to_reused_tickets",
@@ -119,7 +134,10 @@ fn ordered_answers(host: &mut Ios, _scratch: &caltrain::Scratch) {
     };
     let selection = build.publication.unwrap().selection;
     assert_eq!(selection["catalogue"], "rust-app-calls");
-    assert_eq!(selection["rust features"], "app-calls");
+    assert_eq!(
+        selection["rust features"],
+        "app-calls,exact-apple-session/gestures"
+    );
     assert!(selection["swift flag selection"].contains("-D APP_CALLS"));
     shown(host, "first", "Waiting");
     shown(host, "next", "Finding nearest");
@@ -239,6 +257,15 @@ impl CallsSession {
         };
         serde_json::from_value(answer).unwrap()
     }
+
+    /// The host is busy until its open handle is done.
+    fn opened(&self, handle: String, within_ms: u64) {
+        let opened = self.client.call(Op::WaitHandle { handle, within_ms });
+        assert!(
+            matches!(&opened, Ok(Said::OpenDone(done)) if done.findings.is_empty()),
+            "{opened:?}"
+        );
+    }
 }
 
 impl Drop for CallsSession {
@@ -312,18 +339,14 @@ fn idle_carrier_presents_without_input(device: &str) {
             elapsed >= Duration::from_secs(3) && elapsed <= BOUND,
             "{elapsed:?}"
         );
-        let seen = session.send(Record::Texts("next".into()));
-        assert!(matches!(seen.result, Ok(Answered::Texts(texts)) if texts == [expected]));
         if let Some(handle) = handle {
-            let opened = session
-                .client
-                .call(Op::WaitHandle {
-                    handle,
-                    within_ms: 0,
-                })
-                .unwrap();
-            assert!(matches!(opened, Said::OpenDone(done) if done.findings.is_empty()));
+            session.opened(handle, 5_000);
         }
+        let seen = session.send(Record::Texts("next".into()));
+        assert!(
+            matches!(&seen.result, Ok(Answered::Texts(texts)) if texts == &[expected]),
+            "{seen:?}"
+        );
         let wakes = probe.wakes.load(Relaxed) - before;
         if retained == 2 || retained == 16 {
             eprintln!("{retained} retained replies: two presented deliveries, {wakes} owner wakes, {elapsed:?}");
@@ -729,7 +752,11 @@ fn restart_carrier(host: &mut Ios, _scratch: &caltrain::Scratch) {
         "{records:?}"
     );
     assert!(matches!(
-        host.send(Record::Press("replace".into())).result,
+        host.send(Record::Action {
+            test_id: "stop".into(),
+            name: "Replace".into(),
+        })
+        .result,
         Ok(Answered::Input {
             verdict: Verdict::Accepted,
             ..
@@ -865,6 +892,10 @@ fn check_listener_work(host: &mut Ios, _scratch: &caltrain::Scratch) {
     host.seed = "app-calls-scan-history".into();
     host.restart(None).unwrap();
     changed_calls(host, "First", true);
+    // The seed visits every retained call, so retain more than any bound admits.
+    for name in ["Replacement", "First"].into_iter().cycle().take(8) {
+        changed_calls(host, name, false);
+    }
     let before = inspect(host);
     let started = Instant::now();
     let seeded = changed_calls(host, "Replacement", false);

@@ -1,11 +1,223 @@
 package exact.android
 
 import android.content.res.AssetManager
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.os.Build
+import android.text.Layout
+import android.text.Spannable
+import android.text.Spanned
+import android.text.SpannableString
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.LineHeightSpan
+import android.text.style.UpdateLayout
+import android.widget.EditText
+import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+internal const val FONT_LINES = true
+
+class LabelPaint(flags: Int) : TextPaint(flags) {
+    private var line = -1f
+
+    // Android leaves a font's line gap out of its lines. Labels in such a font
+    // use this height in place of an authored one. Other fonts have no value (0).
+    internal fun normalLine(density: Float): Float {
+        if (line < 0f) line = if (hasLineGap) lineBox(density).run { above + below }.toFloat() else 0f
+        return line
+    }
+}
+
+/** The dp above and below the baseline that a line needs without a `line-height` (CSS Inline 3 §4.1). */
+internal class LineBox(val above: Int, val below: Int)
+
+internal val TextPaint.hasLineGap: Boolean get() = fontMetrics.leading > 0f
+
+/** The rounded ascent and descent, and half of the rounded line gap on each side, the smaller half above. */
+internal fun TextPaint.lineBox(density: Float): LineBox {
+    val metrics = fontMetrics
+    fun dp(px: Float) = (px / density).roundToInt()
+    val gap = dp(metrics.leading)
+    return LineBox(dp(-metrics.ascent) + gap / 2, dp(metrics.descent) + (gap + 1) / 2)
+}
+
+/**
+ * Gives each line the box of the fonts on it and of [strut], the text's own, up to the offset
+ * [end] of the text that shows. The edges of the lines round to pixels from the start of the text.
+ */
+internal class LineBoxes(
+    private val strut: TextPaint, private val density: Float, private val end: Int,
+) : LineHeightSpan {
+    private val own = strut.lineBox(density)
+    var baseline = 0
+        private set
+    var bottom = 0
+        private set
+
+    override fun chooseHeight(
+        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
+    ) {
+        var (above, below) = own.above to own.below
+        // `fm` can still hold the box of the line before, so the fonts themselves say what the glyphs need.
+        fun fit(paint: TextPaint, from: Int, to: Int) {
+            val glyphs = paint.tallGlyphs(text, from, to) ?: return
+            above = maxOf(above, (-glyphs.ascent / density).roundToInt())
+            below = maxOf(below, (glyphs.descent / density).roundToInt())
+        }
+        val shown = minOf(end, this.end)
+        val hasRuns = text.visitInlinePaints(start, shown) { paint, from, to ->
+            val box = paint.lineBox(density)
+            above = maxOf(above, box.above)
+            below = maxOf(below, box.below)
+            fit(paint, from, to)
+        }
+        if (!hasRuns) fit(strut, start, shown)
+        val top = if (start == 0) 0 else bottom
+        if (start == 0) baseline = above
+        bottom = top + above + below
+        val base = ((top + above) * density).roundToInt()
+        fm.ascent = (top * density).roundToInt() - base
+        fm.descent = (bottom * density).roundToInt() - base
+        fm.top = fm.ascent
+        fm.bottom = fm.descent
+    }
+}
+
+internal fun Layout.placedLines(): LineBoxes? =
+    (text as? Spanned)?.getSpans(0, text.length, LineBoxes::class.java)?.firstOrNull()
+
+/** Gives the lines of a text the height of their fonts, if one of these has a line gap. Returns whether it has. */
+internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int): Boolean {
+    if (!paint.hasLineGap && !text.hasInlineGap()) return false
+    text.setSpan(LineBoxes(paint, density, end()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    return true
+}
+
+/** The px between the baselines of an editor's lines, without the gap that `lineHeight` counts. */
+internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt.leading
+
+/**
+ * Makes an editor's line higher for a glyph of a taller font. The other lines keep the platform's
+ * own height, and with it the caret. [box] is the line of the editor's font, [above] the px that
+ * the editor has over its first line, and [room] the px between the box and the platform's line.
+ */
+internal class TallLines(
+    val paint: TextPaint, val box: LineBox, val density: Float, val above: Int, val room: Int,
+) : LineHeightSpan, UpdateLayout {
+    private var raisedEnd = -1
+    private var ascent = 0
+    private var descent = 0
+
+    override fun chooseHeight(
+        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
+    ) {
+        // Android hands the metrics of a line on to the next one in the paragraph.
+        if (start == raisedEnd && text[start - 1] != '\n') set(fm, ascent, descent)
+        raisedEnd = -1
+        val glyphs = paint.tallGlyphs(text, start, end) ?: return
+        fun px(own: Int, glyph: Int) = (maxOf(own, (glyph / density).roundToInt()) * density).roundToInt()
+        raisedEnd = end
+        ascent = fm.ascent
+        descent = fm.descent
+        // Android adds the room after every line but the last.
+        val after = if (end == text.length && text[end - 1] != '\n') 0 else room - above
+        set(fm, minOf(ascent, above - px(box.above, -glyphs.ascent)), maxOf(descent, px(box.below, glyphs.descent) - after))
+    }
+
+    private fun set(fm: Paint.FontMetricsInt, ascent: Int, descent: Int) {
+        fm.ascent = ascent
+        fm.descent = descent
+        fm.top = ascent
+        fm.bottom = descent
+    }
+}
+
+/**
+ * The px that a taller glyph adds to the last line of [layout] for the room that Android leaves out there. The lines
+ * round one by one and their measured height once, so these can be more than the frame has.
+ */
+internal fun TextView.lastLineRoom(layout: Layout): Int {
+    val text = text as? Spanned ?: return 0
+    val lines = text.getSpans(0, text.length, TallLines::class.java).firstOrNull() ?: return 0
+    val raised = layout.getLineDescent(layout.lineCount - 1) - paint.fontMetricsInt.descent
+    return raised.coerceIn(0, lines.room - lines.above)
+}
+
+internal inline fun EditText.keepTallLines(change: () -> Unit) {
+    val lines = text?.getSpans(0, length(), TallLines::class.java)?.firstOrNull()
+    change()
+    if (lines == null) return
+    syncTallLines(lines)
+    // A content-sized editor decides in its layout whether the higher lines scroll.
+    requestLayout()
+}
+
+internal fun TextView.syncTallLines(next: TallLines?) {
+    val text = text as? Spannable ?: return
+    val old = text.getSpans(0, text.length, TallLines::class.java).firstOrNull()
+    if (next != null && old != null && old.paint === next.paint && old.density == next.density &&
+        old.above == next.above && old.room == next.room && old.box.above == next.box.above &&
+        old.box.below == next.box.below && text.getSpanStart(old) == 0 && text.getSpanEnd(old) == text.length
+    ) return
+    if (old != null) text.removeSpan(old)
+    if (next != null) text.setSpan(next, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+}
+
+/**
+ * Gives the lines of a multiline editor the normal height of its font, and returns the px to add
+ * above them. Room between the lines leaves the caret and the selection the editor's own.
+ */
+internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room: Int): Int {
+    val grows = node.growsWithContent
+    val line = lineOf(node.lineHeight)
+    if (if (grows) line > 0f else !node.isFieldMultiline) {
+        edit.syncTallLines(null)
+        return 0
+    }
+    val lines = if (line == 0f && edit.paint.hasLineGap) edit.paint.editorLines(density) else null
+    val fallbacks = lines == null && line == 0f
+    if (!grows && edit.isFallbackLineSpacing != fallbacks) edit.isFallbackLineSpacing = fallbacks
+    val add = (lines?.room ?: edit.paint.fixedLineSpacing(line, density)) + room
+    if (edit.lineSpacingExtra != add.toFloat()) edit.setLineSpacing(add.toFloat(), 1f)
+    edit.syncTallLines(lines)
+    return lines?.above ?: 0
+}
+
+internal fun TextPaint.editorGap(density: Float): Pair<Int, Int> =
+    editorLines(density).run { above to room }
+
+private fun TextPaint.editorLines(density: Float): TallLines {
+    val natural = fontMetricsInt
+    val box = lineBox(density)
+    val pitch = ((box.above + box.below) * density).roundToInt()
+    val room = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0)
+    val above = ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, room)
+    return TallLines(this, box, density, above, room)
+}
+
+/** DynamicLayout rounds the spacing after each line. Use its span and spacing for the frame too. */
+internal fun measureEditor(
+    text: CharSequence, paint: TextPaint, density: Float, width: Int, gap: Float, out: FloatArray,
+) {
+    val lines = paint.editorLines(density)
+    val content = SpannableString(text)
+    content.setSpan(lines, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    val layout = StaticLayout.Builder.obtain(content, 0, content.length, paint, width.coerceAtLeast(1))
+        .setIncludePad(false)
+        .setLineSpacing((lines.room + roomPx(gap, density)).toFloat(), 1f)
+        .build()
+    var widest = 0f
+    for (i in 0 until layout.lineCount) widest = maxOf(widest, layout.getLineWidth(i))
+    val normal = (lines.box.above + lines.box.below) * layout.lineCount + gap * (layout.lineCount - 1)
+    out[0] = ceil(widest / density)
+    out[1] = maxOf(normal, (layout.height + lines.above) / density)
+    out[2] = (layout.getLineBaseline(0) + lines.above) / density
+}
 
 /**
  * Session-scoped bundled font loader and custom font-stack resolver for Android (`LLP 1019`, `P9`).
@@ -19,18 +231,30 @@ import java.util.concurrent.ConcurrentHashMap
  * non-font APKs link `ExactFontRegistryStub.kt` (zero asset I/O and minimal DEX).
  */
 class ExactFontRegistry(private val assets: AssetManager) {
-    private data class DeclaredFace(
+    internal class FontAsset(
         val assetPath: String,
-        val weight: Int,
-        val weightMax: Int,
-        val italic: Boolean,
-    )
+        val weight: Int = 400,
+        val weightMax: Int = weight,
+        val italic: Boolean = false,
+        /** The text sizes that the file has drawings for, in CSS pixels. Empty for one drawing for every size. */
+        private val optical: IntRange = IntRange.EMPTY,
+    ) {
+        // Even 400 needs an explicit axis when the file defaults to another weight.
+        fun weightAxisFor(requested: Int): String? =
+            if (weightMax > weight) "'wght' ${requested.coerceIn(weight, weightMax)}" else null
+
+        /** `font-optical-sizing: auto`. */
+        fun opticalAxisFor(size: Int): String? = if (optical.isEmpty()) null else "'opsz' ${size.coerceIn(optical)}"
+
+        fun glyphAxes(requested: Int, shaped: String): String = shaped.ifEmpty {
+            weightAxisFor(requested) ?: if (requested != 400) "'wght' $requested" else ""
+        }
+    }
 
     private val stacks = HashMap<Int, List<String>>()
     // Normalized declared family name -> face records from `plan.faces`
-    private val declaredFaces = HashMap<String, List<DeclaredFace>>()
-    // Normalized family/stem -> relative APK asset path under `app_assets/...` (deterministic order)
-    private val fontPaths = LinkedHashMap<String, String>()
+    private val declaredFaces = HashMap<String, List<FontAsset>>()
+    private val scannedFonts = LinkedHashMap<String, FontAsset>()
     private val typefaceCache = ConcurrentHashMap<String, Typeface>()
     private val api31FontCache = ConcurrentHashMap<String, Font>()
 
@@ -66,7 +290,7 @@ class ExactFontRegistry(private val assets: AssetManager) {
                 while (fKeys.hasNext()) {
                     val famName = fKeys.next()
                     val arr = facesObj.optJSONArray(famName) ?: continue
-                    val list = ArrayList<DeclaredFace>(arr.length())
+                    val list = ArrayList<FontAsset>(arr.length())
                     for (i in 0 until arr.length()) {
                         val f = arr.optJSONObject(i) ?: continue
                         val rawSource = f.optString("source", "").trim()
@@ -79,7 +303,8 @@ class ExactFontRegistry(private val assets: AssetManager) {
                         val w = f.optInt("weight", 400)
                         val wMax = f.optInt("weightMax", w)
                         val it = f.optBoolean("italic", false)
-                        list.add(DeclaredFace(assetPath, w, wMax, it))
+                        val optical = f.optInt("optical", 1)..f.optInt("opticalMax", 0)
+                        list.add(FontAsset(assetPath, w, wMax, it, optical))
                     }
                     if (list.isNotEmpty()) {
                         declaredFaces[normalize(famName)] = list
@@ -102,29 +327,27 @@ class ExactFontRegistry(private val assets: AssetManager) {
             val lower = name.lowercase()
             if (lower.endsWith(".ttf") || lower.endsWith(".otf")) {
                 val stem = name.substring(0, name.lastIndexOf('.'))
-                registerAssetPath(stem, path)
-                // Also register normalized base before first hyphen/underscore suffix if unique.
+                val asset = FontAsset(path)
+                registerAssetPath(stem, asset)
                 val base = stem.substringBefore('-')
-                if (base.isNotEmpty() && base != stem) {
-                    val normBase = normalize(base)
-                    if (!fontPaths.containsKey(normBase)) {
-                        fontPaths[normBase] = path
-                    }
-                }
+                if (base != stem) registerAssetPath(base, asset)
             } else {
                 scanAssetFonts(path)
             }
         }
     }
 
-    private fun registerAssetPath(name: String, assetPath: String) {
+    private fun registerAssetPath(name: String, asset: FontAsset) {
         val norm = normalize(name)
-        if (norm.isNotEmpty() && !fontPaths.containsKey(norm)) {
-            fontPaths[norm] = assetPath
+        if (norm.isNotEmpty() && !scannedFonts.containsKey(norm)) {
+            scannedFonts[norm] = asset
         }
     }
 
-    fun assetPathForFamily(familyName: String, weight: Int = 400, italic: Boolean = false): String? {
+    fun assetPathForFamily(familyName: String, weight: Int = 400, italic: Boolean = false): String? =
+        assetForFamily(familyName, weight, italic)?.assetPath
+
+    private fun assetForFamily(familyName: String, weight: Int, italic: Boolean): FontAsset? {
         val norm = normalize(familyName)
         if (norm.isEmpty()) return null
         declaredFaces[norm]?.let { faces ->
@@ -137,11 +360,11 @@ class ExactFontRegistry(private val assets: AssetManager) {
                 }
                 slantPen + dist
             }
-            if (best != null) return best.assetPath
+            if (best != null) return best
         }
-        fontPaths[norm]?.let { return it }
+        scannedFonts[norm]?.let { return it }
         // Prefix fallback only for weight/style suffixes (e.g. `customheavyregular`) in deterministic order.
-        for ((k, v) in fontPaths) {
+        for ((k, v) in scannedFonts) {
             if (k.startsWith(norm) && isStyleSuffix(k.substring(norm.length))) {
                 return v
             }
@@ -156,13 +379,13 @@ class ExactFontRegistry(private val assets: AssetManager) {
         )
     }
 
-    fun resolveTypeface(fontFamily: Int, weight: Int, italic: Boolean): Typeface {
+    fun resolveTypeface(fontFamily: Int, weight: Int, italic: Boolean, size: Int): Typeface {
         val clamped = weight.coerceIn(100, 900)
-        val cacheKey = "$fontFamily:$clamped:$italic"
+        val cacheKey = "$fontFamily:$clamped:$italic:$size"
         typefaceCache[cacheKey]?.let { return it }
 
         val resolved = when {
-            fontFamily >= 8 -> resolveStackTypeface(stacks[fontFamily], clamped, italic)
+            fontFamily >= 8 -> resolveStackTypeface(stacks[fontFamily], clamped, italic, size)
             fontFamily == 3 || fontFamily == 4 -> createSystem(Typeface.SERIF, clamped, italic)
             fontFamily == 5 || fontFamily == 6 -> createSystem(Typeface.MONOSPACE, clamped, italic)
             else -> createSystem(Typeface.SANS_SERIF, clamped, italic)
@@ -171,27 +394,28 @@ class ExactFontRegistry(private val assets: AssetManager) {
         return resolved
     }
 
-    fun resolveTypefaceByName(familyName: String, weight: Int, italic: Boolean): Typeface? {
+    /** Without a size, a font with optical sizes keeps the one that its file defaults to. */
+    fun resolveTypefaceByName(familyName: String, weight: Int, italic: Boolean, size: Int? = null): Typeface? {
         val clamped = weight.coerceIn(100, 900)
-        val path = assetPathForFamily(familyName, clamped, italic)
-        if (path != null) {
-            return loadAssetTypeface(path, clamped, italic)
+        val asset = assetForFamily(familyName, clamped, italic)
+        if (asset != null) {
+            return loadAssetTypeface(asset, clamped, italic, size)
         }
         return resolveInstalledTypeface(familyName, clamped, italic)
     }
 
     /** Resolve an ordered comma-separated or `|`-separated stack key for Tier-2 shaping. */
-    fun resolveStackKeyTypeface(stackKey: String, weight: Int, italic: Boolean): Typeface? {
+    fun resolveStackKeyTypeface(stackKey: String, weight: Int, italic: Boolean, size: Int): Typeface? {
         val rawMembers = stackKey.removePrefix("stack:").substringBefore(':')
         val members = rawMembers.split('|').filter { it.isNotEmpty() }
         if (members.isEmpty()) return null
-        return resolveStackTypeface(members, weight.coerceIn(100, 900), italic)
+        return resolveStackTypeface(members, weight.coerceIn(100, 900), italic, size)
     }
 
-    internal fun resolveStackAssetPath(members: List<String>, weight: Int, italic: Boolean): String? {
+    internal fun resolveStackAssetPath(members: List<String>, weight: Int, italic: Boolean): FontAsset? {
         return resolveStackAssetPathWith(
             members = members,
-            lookupAsset = { name -> assetPathForFamily(name, weight, italic) },
+            lookupAsset = { name -> assetForFamily(name, weight, italic) },
             isInstalled = ::isInstalledSystemFont,
         )
     }
@@ -215,11 +439,11 @@ class ExactFontRegistry(private val assets: AssetManager) {
         val wantWeight = Regex(":w(\\d+)").find(baseKey)?.groupValues?.get(1)?.toIntOrNull()
             ?: if (baseKey.contains(":bold")) 700 else 400
         val wantItalic = baseKey.contains(":italic")
-        val path = when {
-            baseKey.startsWith("asset:") -> baseKey.removePrefix("asset:").substringBefore(':')
+        val asset = when {
+            baseKey.startsWith("asset:") -> FontAsset(baseKey.removePrefix("asset:").substringBefore(':'))
             baseKey.startsWith("family:") -> {
                 val rawName = baseKey.removePrefix("family:").substringBefore(':')
-                assetPathForFamily(rawName, wantWeight, wantItalic)
+                assetForFamily(rawName, wantWeight, wantItalic)
             }
             baseKey.startsWith("stack:") -> {
                 val members = baseKey.removePrefix("stack:").substringBefore(':').split('|')
@@ -227,7 +451,8 @@ class ExactFontRegistry(private val assets: AssetManager) {
             }
             else -> null
         } ?: return null
-        val effectiveAxes = axesSpec.ifEmpty { if (wantWeight != 400) "'wght' $wantWeight" else "" }
+        val path = asset.assetPath
+        val effectiveAxes = asset.glyphAxes(wantWeight, axesSpec)
         val cacheKey = "$path#$ttcIndex?$effectiveAxes:$wantItalic"
         api31FontCache[cacheKey]?.let { return it }
         val built = try {
@@ -252,7 +477,7 @@ class ExactFontRegistry(private val assets: AssetManager) {
         return built
     }
 
-    private fun resolveStackTypeface(members: List<String>?, weight: Int, italic: Boolean): Typeface {
+    private fun resolveStackTypeface(members: List<String>?, weight: Int, italic: Boolean, size: Int): Typeface {
         if (members != null) {
             for (member in members) {
                 when (member.lowercase()) {
@@ -263,9 +488,9 @@ class ExactFontRegistry(private val assets: AssetManager) {
                     "ui-monospace", "monospace" ->
                         return createSystem(Typeface.MONOSPACE, weight, italic)
                     else -> {
-                        val assetPath = assetPathForFamily(member, weight, italic)
-                        if (assetPath != null) {
-                            loadAssetTypeface(assetPath, weight, italic)?.let { return it }
+                        val asset = assetForFamily(member, weight, italic)
+                        if (asset != null) {
+                            loadAssetTypeface(asset, weight, italic, size)?.let { return it }
                         }
                         resolveInstalledTypeface(member, weight, italic)?.let { return it }
                     }
@@ -281,19 +506,25 @@ class ExactFontRegistry(private val assets: AssetManager) {
         return createSystem(base, weight, italic)
     }
 
-    private fun loadAssetTypeface(assetPath: String, weight: Int, italic: Boolean): Typeface? {
+    private fun loadAssetTypeface(asset: FontAsset, weight: Int, italic: Boolean, size: Int?): Typeface? {
+        val assetPath = asset.assetPath
+        val weightAxis = asset.weightAxisFor(weight)
+        val axes = listOfNotNull(weightAxis, size?.let(asset::opticalAxisFor)).joinToString(",")
         val base = try {
-            typefaceCache.computeIfAbsent("asset:$assetPath") {
-                Typeface.createFromAsset(assets, assetPath)
+            typefaceCache.computeIfAbsent("asset:$assetPath?$axes") {
+                if (axes.isEmpty()) {
+                    Typeface.createFromAsset(assets, assetPath)
+                } else {
+                    checkNotNull(Typeface.Builder(assets, assetPath).setFontVariationSettings(axes).build())
+                }
             }
         } catch (_: Throwable) {
             return null
         }
-        return if (Build.VERSION.SDK_INT >= 28 && (italic || weight != 400)) {
-            Typeface.create(base, weight, italic)
-        } else {
-            base
-        }
+        if (Build.VERSION.SDK_INT < 28) return base
+        // Reapplying the requested weight can add synthetic bold beyond the face's range.
+        if (weightAxis != null) return if (italic) Typeface.create(base, base.weight, true) else base
+        return if (italic || weight != 400) Typeface.create(base, weight, italic) else base
     }
 
     private fun createSystem(family: Typeface, weight: Int, italic: Boolean): Typeface {
@@ -314,17 +545,16 @@ class ExactFontRegistry(private val assets: AssetManager) {
     companion object {
         internal fun resolveStackAssetPathWith(
             members: List<String>,
-            lookupAsset: (String) -> String?,
+            lookupAsset: (String) -> FontAsset?,
             isInstalled: (String) -> Boolean,
-        ): String? {
+        ): FontAsset? {
             for (member in members) {
                 when (member.lowercase()) {
                     "system-ui", "-apple-system", "ui-sans-serif", "sans-serif", "ui-rounded",
                     "ui-serif", "serif", "ui-monospace", "monospace",
                     -> return null
                     else -> {
-                        val assetPath = lookupAsset(member)
-                        if (assetPath != null) return assetPath
+                        lookupAsset(member)?.let { return it }
                         if (isInstalled(member)) return null
                     }
                 }

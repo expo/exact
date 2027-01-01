@@ -47,6 +47,7 @@ fn group(bindings: &[BindingLayout]) -> String {
             StorageReadWrite => "rw",
             Texture => "t",
             TextureArray => "a",
+            TextureArrayUnfilterable => "au",
             DepthTexture => "d",
             Sampler => "p",
             ComparisonSampler => "c",
@@ -55,6 +56,24 @@ fn group(bindings: &[BindingLayout]) -> String {
             StorageTextureWriteRgba8Unorm => "st8u",
             TextureUnfilterable => "tu",
             TextureUint => "ti",
+            #[cfg(not(target_arch = "wasm32"))]
+            StorageTextureAtomicR64Uint => "atomic64",
+            #[cfg(not(target_arch = "wasm32"))]
+            StorageTextureAtomicR32Uint => "atomic32",
+            Texture3d => "t3",
+            Texture3dUnfilterable => "t3u",
+            StorageTexture3dWriteRgba16Float => "st3d16f",
+            StorageTexture3dWriteR32Float => "st3d32f",
+            StorageTexture3dWriteRgba8Unorm => "st3d8u",
+            StorageTextureArrayWriteRgba16Float => "sta16f",
+            StorageTextureArrayWriteR32Float => "sta32f",
+            StorageTextureArrayWriteRgba8Unorm => "sta8u",
+            TextureHeap => "heap",
+            #[cfg(not(target_arch = "wasm32"))]
+            TextureHeap8 => "heap8",
+            StorageTextureWriteR32Uint => "st32ui",
+            StorageTextureWriteRg16Float => "stg16f",
+            StorageTextureWriteR8Unorm => "str8u",
         };
         let stages = match b.visibility {
             Stages::Vertex => "v",
@@ -145,7 +164,6 @@ impl Census {
         // Each pipeline set under each mount format it is recorded for.
         let mut recorded_for = BTreeSet::new();
         let mut shaders = String::new();
-        let effects = sources::effects_recipes(self);
         for (digest, m) in &self.0 {
             let mut by_mount = BTreeMap::<&str, BTreeMap<String, Vec<String>>>::new();
             let mut requests = Vec::new();
@@ -191,10 +209,7 @@ impl Census {
                     sets.push(set);
                 }
             }
-            let paths = sources::paths(m, &effects)
-                .split('+')
-                .map(str::to_owned)
-                .collect();
+            let paths = sources::paths(m).into_iter().map(str::to_owned).collect();
             requests.sort();
             shaders.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\tsources {}\tpipelines {}\t{}\n",

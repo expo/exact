@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn a_document_scroller_is_packaged_as_a_box() {
+    let page = "component App:\n  view:\n    scroll document height=90:\n      text \"Long\"\n";
+    let (dir, _) = app("hello");
+    describe(&dir, &contract::compile(page).unwrap(), false).unwrap();
+}
+
+#[test]
+fn a_list_of_each_style_is_packaged() {
+    let (dir, _) = app("hello");
+    for style in ["plain", "grouped", "inset-grouped"] {
+        let list = format!(
+            "component App:\n  view:\n    list listStyle=\"{style}\" height=90:\n      section:\n        row:\n          text \"Row\"\n"
+        );
+        let plan = contract::compile(&list).unwrap();
+        describe(&dir, &plan, false).unwrap_or_else(|e| panic!("{style}: {e}"));
+    }
+}
+
+#[test]
 fn seeded_scroll_ports_keep_their_own_extents() {
     let plan = contract::compile(include_str!("../../trials/gtk/scroll.contract")).unwrap();
     let (dir, _) = app("hello");
@@ -56,7 +75,10 @@ fn seeded_scroll_ports_keep_their_own_extents() {
     h.press(h.find("jump").unwrap()).unwrap();
     assert_eq!(
         h.take_native_aim(),
-        vec![(h.find("book-1").unwrap(), exact_linux::host::Aimed::Reveal)]
+        vec![(
+            h.find("book-1").unwrap(),
+            exact_linux::host::Aimed::Reveal(exact_linux::host::reveal::Align::FRAGMENT)
+        )]
     );
     assert!(h.take_native_aim().is_empty());
 }

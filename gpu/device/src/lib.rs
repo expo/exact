@@ -1,7 +1,15 @@
 //! Session GPU commands are owned data. Validation precedes execution on every backend.
 #![forbid(unsafe_code)]
+mod atlas;
+pub use atlas::*;
 mod lifecycle;
+mod offsets;
+pub use offsets::*;
 mod pacing;
+mod placement;
+pub use placement::*;
+mod record;
+pub use record::*;
 mod shader;
 mod types;
 mod validate;
@@ -28,6 +36,15 @@ record!(Refusal {
 /// Caller identity, retained unchanged on every reply. Zero names unsolicited device events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubmissionId(pub u64);
+/// Native timing diagnostics observed before submitting a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimestampPool {
+    pub busy_slots: usize,
+    pub slot_capacity: usize,
+    /// Greatest timed submission known complete in this generation.
+    pub completed_submission: Option<u64>,
+}
+
 record!(Reply {
     submission: SubmissionId,
     generation: u32,

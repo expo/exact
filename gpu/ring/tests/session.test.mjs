@@ -27,11 +27,15 @@ const seeds = {
   privacy: ['#staged', 'staged'],
   publish: ['      if(work.resume)work.resume(work.frame.bytes,work.id,work);', '      for(const [kind,entries] of work.objects)for(const [index,entry] of entries)this.#insert(this.#objects,kind,index,entry);\n      if(work.resume)work.resume(work.frame.bytes,work.id,work);'],
   surfaces: ['if(this.#staged||this.#waiting.length)throw', 'if(false)throw'],
+  alphaMode: ['width,height,s.alphaMode', 'width,height'],
   recoveryFree: ['this.#live();if(this.#recovery!==attempt)', 'if(false)'],
   recoveryOverlap: ['if(this.#recovery)throw', 'if(false)throw'],
   resize: ['!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0', '!width||!height'],
   pending: ['||this.#replies.length', ''],
   destroy: ['entry.value?.destroy?.();entry.value=null', 'entry.value=null'],
+  earlyDepth: ["replace(/@\\s*early_depth_test\\s*\\(\\s*(force|(less|greater)_equal|unchanged)\\s*\\)/g,", "replace('@early_depth_test(force)',"],
+  earlyDepthModes: ['(force|(less|greater)_equal|unchanged)', '\\w+', 'earlyDepth'],
+  earlyDepthOffsets: ["m=>m.replace(/\\S/g,' ')", "''", 'earlyDepth'],
   transient: ['globalThis.GPUTextureUsage', '{...globalThis.GPUTextureUsage,TRANSIENT_ATTACHMENT:32}'],
   transientMapping: ['usage:textureUsage(d.usage,globalThis.GPUTextureUsage)', 'usage:textureUsage(d.usage,globalThis.GPUTextureUsage)&~32', 'transient'],
   abandon: ['abandon();throw e;', 'throw e;', 'publish'],
@@ -132,6 +136,13 @@ const reasons = replies => replies.map(r => r.body.reason ?? r.body.refusal?.rea
 const canvas = () => ({ width: 4, height: 4, getContext: () => ({ configure() {}, unconfigure() {} }) });
 const checks = {
   ...uploadChecks({ RingDevice, testAccess }),
+  async earlyDepth() {
+    const g = gpu(), d = new RingDevice(g.raw);
+    const source = '@fragment@early_depth_test(force)fn a() {}\n@ early_depth_test (\n less_equal ) @fragment fn b() {}\n@early_depth_test(1) @early_depth_test(FORCE) @early_depth_test(forced)';
+    d.submit_bytes(1n, shade([{ ...shadingCommands[0], source: { offset: 0, length: source.length } }], source));
+    await settle(d);
+    assert.deepEqual(g.calls, [{ code: `@fragment${' '.repeat(24)}fn a() {}\n${' '.repeat(20)}\n${' '.repeat(13)} @fragment fn b() {}\n@early_depth_test(1) @early_depth_test(FORCE) @early_depth_test(forced)` }]);
+  },
   async warmup() {
     const g = gpu(), d = new RingDevice(g.raw);
     const next = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -214,7 +225,7 @@ const checks = {
   },
   async privacy() {
     const g = gpu(), d = new ReleaseDevice(g.raw);
-    const allowed = ['constructor', 'encode_fixture', 'submit_encoded', 'submit_bytes', 'submit', 'generation', 'capabilities', 'adapter', 'lost', 'pending', 'settled', 'poll', 'attach', 'resize', 'detach', 'recover', 'hold', 'prewarm', 'free'].sort();
+    const allowed = ['constructor', 'encode_fixture', 'submit_encoded', 'submit_bytes', 'submit', 'generation', 'capabilities', 'supportsStorageWrite', 'adapter', 'lost', 'pending', 'settled', 'poll', 'attach', 'resize', 'detach', 'recover', 'hold', 'prewarm', 'free'].sort();
     assert.deepEqual([...Reflect.ownKeys(d), ...Reflect.ownKeys(Object.getPrototypeOf(d))].sort(), allowed, 'session public surface');
     assert(!/testAccess|mutate_encoded/.test(source), 'release has no test access'); d.free();
   },
@@ -307,6 +318,13 @@ const checks = {
       await assert.rejects(async () => edit === 'attach' ? d.attach(1, canvas()) : edit === 'resize' ? d.resize(0, 8, 8) : d.detach(0), /surface busy.*fix: poll/);
       assert.equal(c.width, 4); assert.equal(c.height, 4); await drain(d); d.free();
     }
+  },
+  async alphaMode() {
+    const old = gpu(), next = gpu(), modes = [], d = new RingDevice(old.raw, { request: async () => next.raw });
+    const c = { width: 4, height: 4, getContext: () => ({ configure: ({ alphaMode }) => modes.push(alphaMode), unconfigure() {} }) };
+    await d.attach(0, c, 'premultiplied'); await d.resize(0, 8, 8); old.raw.destroy(); await d.lost(); await d.recover();
+    await d.attach(1, c); d.free();
+    assert.deepEqual(modes, ['premultiplied', 'premultiplied', 'premultiplied', 'opaque'], 'a surface keeps its alpha mode, and is opaque without one');
   },
   async recoveryFree() {
     const old = gpu(), next = gpu(), request = deferred(), d = new RingDevice(old.raw, { request: () => request.promise });

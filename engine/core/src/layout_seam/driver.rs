@@ -3,7 +3,35 @@
 //! relayout boundaries and transactional rollback to a per-session `LayoutDriver`.
 use super::{Constraints, LayoutKind, OwnedTextRun, Rect, TextSource};
 use crate::{style_ir::ComputedStyle, CoreFault, SlotId};
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
+use core::ops::Range;
+
+/// The part of a run on one line, in CSS pixels from the top left corner of its paragraph's
+/// border box. Its height is that of the run's own font, whatever the line's is, and white space
+/// that hangs past the end of a line is not in it. The run's padding at its start and end is in
+/// it, and what stands beside the elements in the run. The run's own border is around it.
+///
+/// Not yet: padding above and below has no effect. A run that an ellipsis cuts goes on to the edge of
+/// the paragraph's content. A right-to-left line that ends in one and is centred or
+/// aligned to the left can stand up to a letter beside its words. A text with `text-fit`, and a
+/// line with its ellipsis in the middle, have no parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RunFragment {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Whether the run's start or end is on this part (`box-decoration-break: slice`). By the
+    /// run's own `direction`, a run from left to right starts at the left of its leftmost part on
+    /// its first line and ends at the right of its rightmost part on its last. One from right to
+    /// left starts at the right and ends at the left (CSS 2.2 §8.6).
+    pub start: bool,
+    pub end: bool,
+}
+
+/// Runs in tree order, each with its parts line by line and from left to right. Text in two
+/// directions can give a run several parts on one line.
+pub type PlacedRuns = Vec<(SlotId, Vec<RunFragment>)>;
 
 /// Margins, corner-adapted margins, readable content and its corner variant
 /// in target coordinates. Each group of four bits selects physical edges.
@@ -14,6 +42,9 @@ pub struct ViewRegions {
     pub measured_edges: u16,
     pub generation: u32,
     pub measured: Option<alloc::rc::Rc<[[i32; 4]; 4]>>,
+    /// Whether rows keep to the readable content guide of this view, and the insets of the guide.
+    pub reads_guide: bool,
+    pub guide: Option<[i32; 4]>,
 }
 
 /// A mounted measurement can wait for publication while the style changes.
@@ -22,6 +53,7 @@ pub struct ViewReport {
     pub generation: u32,
     pub edges: u16,
     pub bands: Option<[[i32; 4]; 4]>,
+    pub guide: Option<[i32; 4]>,
 }
 
 impl ViewRegions {
@@ -59,6 +91,69 @@ pub struct OwnerBlock {
     pub grouped_card_floor: Option<i32>,
     /// Physical regions for this allocation, in the document region order.
     pub regions: Option<[[i32; 4]; 5]>,
+}
+
+/// Distances from one reader to the reserving boxes between it and its
+/// controller or scroll view. An ordinary path allocates nothing.
+#[derive(Default)]
+pub struct PaddingPath(alloc::vec::Vec<([i64; 2], Constraints, [i32; 4])>);
+
+impl PaddingPath {
+    pub fn push(&mut self, offset: [i64; 2], width: i32, height: i32, edges: [i32; 4]) {
+        self.0.push((offset, Constraints { width, height }, edges));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// A scroll surface consumes the outer band. A reservation below
+    /// that surface still contributes to its own descendants.
+    pub fn observed(
+        self,
+        owner: Option<OwnerBlock>,
+        consumed: bool,
+        [x, y, w, h]: [i64; 4],
+    ) -> Option<[i32; 4]> {
+        let outer = owner.filter(|_| !consumed).map(|o| (o, x, y));
+        self.resolve(outer)
+            .map(|(local, left, top)| local.overlap(left, top, w, h))
+            .or_else(|| owner.map(|_| [0; 4]))
+    }
+
+    /// The most that the bands of `resolve` can become, wherever the layout puts these boxes.
+    pub fn most(&self, outer: Option<(OwnerBlock, i64, i64)>) -> [i32; 4] {
+        let mut most = outer.map_or([0; 4], |(owner, ..)| owner.band);
+        for (_, _, edges) in self.0.iter().rev() {
+            for (depth, edge) in most.iter_mut().zip(edges) {
+                *depth = depth.saturating_add(*edge).max(0);
+            }
+        }
+        most
+    }
+
+    /// Project incoming bands into each box before adding its own reservation.
+    /// The reader keeps its controller coordinates for geometry and native guides.
+    pub fn resolve(self, outer: Option<(OwnerBlock, i64, i64)>) -> Option<(OwnerBlock, i64, i64)> {
+        let mut result = outer;
+        for ([x, y], size, edges) in self.0.into_iter().rev() {
+            let mut band = result.map_or([0; 4], |(owner, left, top)| {
+                let (w, h) = (i64::from(size.width), i64::from(size.height));
+                owner.overlap(left - x, top - y, w, h)
+            });
+            for (depth, edge) in band.iter_mut().zip(edges) {
+                *depth = depth.saturating_add(edge).max(0);
+            }
+            let local = OwnerBlock {
+                size,
+                band,
+                reserved: 15,
+                ..Default::default()
+            };
+            result = Some((local, x, y));
+        }
+        result
+    }
 }
 
 impl OwnerBlock {
@@ -102,6 +197,34 @@ impl OwnerBlock {
         let height = self.size.height - self.reserved_depth(0, 0);
         let keyboard = self.keyboard.unwrap_or_default().min(height);
         core::array::from_fn(|i| self.depth(i, 0, keyboard))
+    }
+
+    /// The port reaches back through clearance paid to the controller.
+    /// Padding internal to a descendant leaves the keyboard gap unchanged.
+    pub fn port_terms(
+        &self,
+        [x, y, w, h]: [i64; 4],
+        mut overlap: [i32; 4],
+        ignored: u8,
+        consumed: bool,
+    ) -> ([i32; 4], [i32; 4], i64, Option<i32>) {
+        for (edge, depth) in overlap.iter_mut().enumerate() {
+            if ignored & (1 << edge) != 0 {
+                *depth = 0;
+            }
+        }
+        if consumed {
+            return (overlap, [0; 4], i64::MAX, None);
+        }
+        let gaps = self.gaps(x, y, w, h);
+        let mut reach = [0; 4];
+        for (i, gap) in gaps.into_iter().enumerate() {
+            if !self.cover && gap == i64::from(self.band[i]) {
+                reach[i] = self.band[i];
+            }
+        }
+        let gap = (gaps[2] - i64::from(reach[2])).max(0);
+        (overlap, reach, gap, self.keyboard)
     }
 
     pub fn gaps(&self, x: i64, y: i64, width: i64, height: i64) -> [i64; 4] {
@@ -157,7 +280,6 @@ impl OwnerBlock {
 pub enum LayoutRefusalKey {
     GridTrackLimit,
     WritingMode,
-    PositionedBlockAlignment,
     UnlinkedFlex,
     UnlinkedGrid,
     UnlinkedInline,
@@ -171,15 +293,34 @@ pub enum LayoutRefusalKey {
     /// A font size outside its range, or an `em` length past the coordinates.
     FontRange,
     ReverseScroll,
+    /// It refuses nothing: development builds warn of a box whose own insets move it.
+    #[cfg(exact_layout_diagnostics)]
+    UnstableInsets,
 }
 impl LayoutRefusalKey {
-    const KEYS: [(Self, &'static str); 15] = [
+    /// What the author does about the refusal.
+    pub fn fix(self) -> &'static str {
+        match self {
+            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
+            Self::ReverseScroll => "put the reversed row or column inside the scroll container",
+            #[cfg(exact_layout_diagnostics)]
+            Self::UnstableInsets => "Layout did not settle. If a local inset moves the box that reads it, use the inset as padding on a stationary parent.",
+            Self::FontRange => "keep each font size at or under 3,355,443 points",
+            _ => "repair the plan or launch URL, or regenerate its evaluator links",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        Self::KEYS[self as usize].1
+    }
+    /// The refusal a key names.
+    pub fn named(key: &str) -> Option<Self> {
+        Self::KEYS.iter().find(|&&(_, s)| s == key).map(|&(k, _)| k)
+    }
+
+    const KEYS: &'static [(Self, &'static str)] = &[
         (Self::GridTrackLimit, "layout.grid-track-limit"),
         (Self::WritingMode, "layout.writing-mode"),
-        (
-            Self::PositionedBlockAlignment,
-            "layout.positioned-block-alignment",
-        ),
         (Self::UnlinkedFlex, "layout.solver.flex"),
         (Self::UnlinkedGrid, "layout.solver.grid"),
         (Self::UnlinkedInline, "layout.solver.inline"),
@@ -192,23 +333,9 @@ impl LayoutRefusalKey {
         (Self::Node, "layout.node"),
         (Self::FontRange, "layout.font-range"),
         (Self::ReverseScroll, "layout.reverse-scroll"),
+        #[cfg(exact_layout_diagnostics)]
+        (Self::UnstableInsets, "layout.unstable-insets"),
     ];
-    pub fn key(self) -> &'static str {
-        Self::KEYS[self as usize].1
-    }
-    /// What the author does about the refusal.
-    pub fn fix(self) -> &'static str {
-        match self {
-            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
-            Self::ReverseScroll => "put the reversed row or column inside the scroll container",
-            Self::FontRange => "keep each font size at or under 3,355,443 points",
-            _ => "repair the plan or launch URL, or regenerate its evaluator links",
-        }
-    }
-    /// The refusal a key names.
-    pub fn named(key: &str) -> Option<Self> {
-        Self::KEYS.iter().find(|&&(_, s)| s == key).map(|&(k, _)| k)
-    }
 }
 
 /// Scrollport and scrollable extent in 1/64 px units from the solver's `ScrollGeometry`.
@@ -226,21 +353,30 @@ pub struct ScrollBounds {
 }
 
 impl super::LayoutRow {
-    pub(super) fn scroll_flags(&self) -> u8 {
-        let present = matches!(
-            self.interior.as_deref(),
-            Some([super::LayoutInterior::Scroll(_)])
-        );
-        let mut flags = u8::from(present) << 1;
-        if self.kind == LayoutKind::Scroll {
-            use crate::style_ir::{StylePropId, StyleValue};
-            if self.style.get().horizontal_scroll() {
+    pub(super) fn scroll_bounds(&self) -> Option<ScrollBounds> {
+        match self.interior.as_deref() {
+            Some([super::LayoutInterior::Scroll(bounds)]) => Some(*bounds),
+            _ => None,
+        }
+    }
+
+    pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
+        use crate::style_ir::{StylePropId, StyleValue};
+        let bounds = self.scroll_bounds();
+        let mut flags = u8::from(bounds.is_some()) << 1;
+        if self.kind.is_scroll() {
+            if style.report_across(bounds.map_or((0., 0.), ScrollBounds::travel)) {
                 flags |= super::HORIZONTAL_SCROLL;
             }
-            if let Some(StyleValue::Keyword(width)) =
-                self.style.get().extension(StylePropId::SCROLLBAR_WIDTH)
+            if let Some(StyleValue::Keyword(width)) = style.extension(StylePropId::SCROLLBAR_WIDTH)
             {
                 flags |= (width as u8) << 4;
+            }
+            #[cfg(any(exact_host_appkit, target_os = "linux"))]
+            if let Some(StyleValue::Keyword(value)) =
+                style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
+            {
+                flags |= (value as u8) << 2;
             }
         }
         flags
@@ -250,7 +386,7 @@ impl super::LayoutRow {
 impl super::Extended {
     /// A box without its own scroll geometry is its own port.
     pub fn scroll(&self) -> Option<ScrollBounds> {
-        (self.scroll_flags & 2 != 0).then_some(self.bounds)
+        (self.edge_flags & 2 != 0).then_some(self.bounds)
     }
 
     pub(super) fn field_margin_units(&self) -> [i32; 2] {
@@ -265,23 +401,30 @@ impl super::Extended {
         self.field_margin_units().map(super::points)
     }
 
+    /// The top, right, bottom and left distances from a box to its content. They can all be zero
+    /// for a field with a written padding, in a window whose fields have margins of their own.
     pub fn content_insets(&self) -> Option<[f32; 4]> {
         let edges = self.bounds.padding;
-        (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
+        let written = super::output::FIELD_MARGINS && self.bounds.left != 0;
+        (self.scroll().is_none() && (written || edges != [0; 4])).then(|| edges.map(super::points))
+    }
+
+    pub fn overscroll_y(&self) -> u8 {
+        (self.edge_flags & super::OVERSCROLL_Y) >> 2
     }
 
     pub fn scrollbar_width(&self) -> u8 {
-        (self.scroll_flags >> 4) & 3
+        (self.edge_flags >> 4) & 3
     }
 
     pub fn horizontal_scroll(&self) -> bool {
-        self.scroll_flags & super::HORIZONTAL_SCROLL != 0
+        self.edge_flags & super::HORIZONTAL_SCROLL != 0
     }
 
     #[cfg(test)]
     pub(crate) fn clear_scroll(&mut self) {
         if self.scroll().is_some() {
-            self.scroll_flags &= !2;
+            self.edge_flags &= !2;
             self.bounds = ScrollBounds::default();
         }
     }
@@ -306,6 +449,10 @@ pub enum LayoutInterior {
     FieldInsets([i32; 4]),
 }
 
+/// The baseline, 1 point above its box, of a box that holds boxes, and of a text whose host was not
+/// asked for one. `LayoutDriver::text_baseline` asks.
+pub const BASELINE_NOT_KNOWN: i32 = -64;
+
 /// One node's settled geometry emitted by `LayoutDriver::flush` when it changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutDelta {
@@ -313,8 +460,12 @@ pub struct LayoutDelta {
     pub rect: Rect,
     pub baseline: i32,
     /// A measured leaf's first baseline from its content top, as the host measured
-    /// it; zero for any other box. The box's `baseline` is held inside its height.
+    /// it; zero for any other box. The box's `baseline` is held inside its height. Either can be
+    /// `BASELINE_NOT_KNOWN`.
     pub first_line: i32,
+    /// The size a text shrank to in its box (`text-fit`), in 1/64 px; zero at its own size.
+    #[cfg(exact_text_fit)]
+    pub shrunk: i32,
     pub participates: bool,
     pub interior: Option<LayoutInterior>,
 }
@@ -340,12 +491,50 @@ pub type LayoutFlush<'a> =
 /// A closing host keeps polling this queue until it reports that storage is empty.
 pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 
+/// A reader, the edge it reads, the clearance it has there and the smaller one that it measures with
+/// it, in layout units. The edges are top, right, bottom, left and the keyboard.
+pub type InsetChange = (SlotId, usize, i32, i32);
+
+/// The box whose solver refused last, its refusal, and the solver's words if it has any.
+pub type RefusedBox = (SlotId, CoreFault, &'static str);
+
+// The session, driver and host share the core's diagnostic selection.
+#[cfg(exact_layout_diagnostics)]
+#[derive(Default)]
+pub struct InsetChanges {
+    pub reads: u8,
+    pub changes: alloc::vec::Vec<InsetChange>,
+}
+#[cfg(not(exact_layout_diagnostics))]
+pub type InsetChanges = ();
+
+#[cfg(exact_layout_diagnostics)]
+#[macro_export]
+macro_rules! layout_diagnostics {
+    ($($body:tt)*) => { $($body)* };
+}
+#[cfg(not(exact_layout_diagnostics))]
+#[macro_export]
+macro_rules! layout_diagnostics {
+    ($($body:tt)*) => {};
+}
+
 /// Per-session persistent layout driver. All mutations and flushes between `begin`
 /// and `commit`/`rollback` are transactional (LLP 1190 C5).
 pub trait LayoutDriver: core::any::Any {
+    #[cfg(exact_layout_diagnostics)]
+    fn inset_changes(&self) -> &[InsetChange] {
+        &[]
+    }
+    fn refused(&self) -> Option<RefusedBox> {
+        None
+    }
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
     fn set_text_source(&mut self, source: &TextSource);
+    /// Record what a first layout left out, between turns (LLP 1186.006 D3). The
+    /// session calls it when the host acknowledges a revision.
+    fn settle(&mut self) {}
     fn begin(&mut self);
     #[must_use]
     fn commit(&mut self) -> bool;
@@ -377,6 +566,14 @@ pub trait LayoutDriver: core::any::Any {
         before: Option<SlotId>,
     ) -> Result<(), CoreFault>;
 
+    #[cfg(target_os = "macos")]
+    fn scroll_gutters(&self, _id: SlotId) -> [u8; 2] {
+        [0; 2]
+    }
+    #[cfg(target_os = "macos")]
+    fn set_scroll_gutters(&mut self, _id: SlotId, _gutters: [u8; 2]) -> Result<(), CoreFault> {
+        Err(CoreFault::InvalidPlan)
+    }
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault>;
     /// Apply the same update as `set_style` and optionally lend the retained
     /// value to the session. Never allocate a copy just to return it here.
@@ -387,6 +584,16 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<Option<alloc::rc::Rc<ComputedStyle>>, CoreFault> {
         self.set_style(id, style)?;
         Ok(None)
+    }
+    /// Share `to`, which differs from `from` only in its insets, and move the box. `from` is the
+    /// value the session holds. `false` changes nothing: the box needs `set_and_retain_style`.
+    fn move_box(
+        &mut self,
+        _id: SlotId,
+        _from: &ComputedStyle,
+        _to: &alloc::rc::Rc<ComputedStyle>,
+    ) -> Result<bool, CoreFault> {
+        Ok(false)
     }
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
@@ -426,6 +633,23 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update or clear the first baseline that a native view reported with its size, in points
+    /// from its top.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    fn set_native_baseline(
+        &mut self,
+        _id: SlotId,
+        _baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    fn set_hint_size(&mut self, _id: SlotId, _size: Option<u8>) -> Result<(), CoreFault> {
+        Err(CoreFault::InvalidPlan)
+    }
     /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
     fn set_text_reservation(
         &mut self,
@@ -464,6 +688,10 @@ pub trait LayoutDriver: core::any::Any {
     fn set_env(&mut self, env: &super::LayoutEnv) -> Result<(), CoreFault> {
         env.safe_area_units().map_or(Ok(()), |u| self.set_insets(u))
     }
+    /// Fixed content axes of this pane in layout units, before descendant layout.
+    fn pane_size(&self, _id: SlotId) -> Option<(i32, Option<i32>)> {
+        None
+    }
     /// The physical allocation supplies insets. The pane's fixed content axes
     /// after clearance supply container lengths, including before a host report.
     fn set_owner(
@@ -476,6 +704,11 @@ pub trait LayoutDriver: core::any::Any {
     /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout without
     /// changing its authored `ComputedStyle`.
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {
+        Ok(())
+    }
+    /// Take a page that another covers out of the flow, in the box the last layout gave it, or
+    /// put it back. Its authored `ComputedStyle` stays.
+    fn set_aside(&mut self, _page: SlotId, _aside: bool) -> Result<(), CoreFault> {
         Ok(())
     }
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1). Off by default so
@@ -527,9 +760,36 @@ pub trait LayoutDriver: core::any::Any {
         self.glyph_lines(id)
     }
 
+    /// Where runs of a paragraph stand on the lines of the inline engine. Each comes with the
+    /// numbers of its texts among those of `set_text_runs`.
+    fn run_fragments(
+        &self,
+        _paragraph: SlotId,
+        _runs: &[(SlotId, Range<usize>)],
+    ) -> Result<PlacedRuns, CoreFault> {
+        Ok(PlacedRuns::new())
+    }
+
+    /// Whether a line limit or an ellipsis leaves out part of this text in its settled box.
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn cuts_text(&self, _id: SlotId) -> bool {
+        false
+    }
+
+    /// The first baseline of a measured text from the top of its box, in 1/64 points. The host is
+    /// asked where layout did not, and the text keeps the answer.
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn text_baseline(&self, _id: SlotId) -> Option<i32> {
+        None
+    }
+
+    /// The texts answer in this environment revision from now on. Called before the turn that sets
+    /// it, so that no layout of an earlier one is laid out again as that turn begins.
+    fn expect_env_revision(&mut self, _rev: u64) {}
+
     /// Update the host font/typography environment revision so cached Tier-2
     /// `PreparedCore` and layout fragments re-measure on Dynamic Type / Bold Text
-    /// / locale / font changes (`LLP 1186.004` D3).
+    /// / locale / font changes (`LLP 1186.004` D3). A revision never comes back.
     fn set_env_revision(&mut self, _rev: u64) {}
 
     /// Exact shrink-wrap width (in 1/64 px) preserving the line count at `max_width`

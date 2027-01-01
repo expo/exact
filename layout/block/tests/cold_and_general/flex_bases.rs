@@ -1,0 +1,613 @@
+//! Flex base sizes, against the browsers' boxes.
+use super::implicit_column::box_of;
+use super::*;
+
+/// A percentage minimum is no part of an item's flex base size. The first item is held at its
+/// minimum before the others shrink, so the label and the last item share the overflow. The
+/// numbers are Chromium's and Firefox's.
+#[test]
+fn a_percentage_minimum_height_is_not_an_items_base() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.size[1] = px(93.);
+    let mut held = style(Display::Block);
+    held.min_size[1] = LengthValue::Percent(1.);
+    let mut label = style(Display::Block);
+    label.padding = [px(6.), px(0.), px(6.), px(0.)];
+    let mut clipped = style(Display::Block);
+    clipped.flex_shrink = 0.5;
+    clipped.margin[0] = px(7.);
+    clipped.overflow = [Overflow::Hidden; 2];
+    let mut content = style(Display::Block);
+    content.size[1] = px(48.);
+    assert_boxes(
+        node(
+            column,
+            vec![
+                node(held, vec![]),
+                text(label),
+                node(clipped, vec![node(content, vec![])]),
+            ],
+        ),
+        &[
+            [0., 0., 320., 93.],
+            [0., 0., 320., 93.],
+            [0., 93., 320., 28.],
+            [0., 128., 320., 0.],
+            [0., 0., 320., 48.],
+        ],
+    );
+}
+
+/// The margin leaves a column as tall as its content 80px to share out, in halves from bases of
+/// zero. From bases of `content`, the items would be 55px and 25px tall. The numbers are Chromium's
+/// and Firefox's.
+#[test]
+fn items_share_the_room_that_a_negative_margin_leaves_from_a_basis_of_zero() {
+    let growing = |margin: f32, height: f32| {
+        let mut s = style(Display::Flex);
+        s.flex_direction = FlexDirection::Column;
+        (s.flex_grow, s.flex_basis) = (1., px(0.));
+        s.margin[0] = px(margin);
+        let mut content = style(Display::Block);
+        content.size[1] = px(height);
+        content.flex_shrink = 0.;
+        node(s, vec![node(content, vec![])])
+    };
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    assert_boxes(
+        node(column, vec![growing(-80., 40.), growing(0., 10.)]),
+        &[
+            [0., 0., 320., 0.],
+            [0., -80., 320., 40.],
+            [0., 0., 320., 40.],
+            [0., -40., 320., 40.],
+            [0., 0., 320., 10.],
+        ],
+    );
+}
+
+/// The inner item is as low as its padding, whatever its negative margin takes from its content, and
+/// the outer one as tall as both items in it: 30px and 4px. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_negative_margin_makes_a_growing_item_no_lower_than_its_padding() {
+    let tall = |margin: f32, height: f32| {
+        let mut s = style(Display::Block);
+        (s.margin[0], s.size[1], s.flex_shrink) = (px(margin), px(height), 0.);
+        node(s, vec![])
+    };
+    let growing = |display, basis, padding: f32, items: Vec<Node>| {
+        let mut s = style(display);
+        s.flex_direction = FlexDirection::Column;
+        (s.flex_grow, s.flex_basis, s.flex_shrink) = (1., basis, 0.);
+        s.padding[2] = px(padding);
+        node(s, items)
+    };
+    for display in [Display::Flex, Display::Block] {
+        for basis in [px(0.), LengthValue::Percent(0.), LengthValue::Auto] {
+            let inner = growing(display, basis, 4., vec![tall(-50., 10.)]);
+            let outer = growing(Display::Flex, basis, 0., vec![tall(0., 30.), inner]);
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.size[1] = px(20.);
+            assert_boxes(
+                node(column, vec![outer]),
+                &[
+                    [0., 0., 320., 20.],
+                    [0., 0., 320., 34.],
+                    [0., 0., 320., 30.],
+                    [0., 30., 320., 4.],
+                    [0., -50., 320., 10.],
+                ],
+            );
+        }
+    }
+}
+
+/// A percentage limit counts no repeated rows in a grid's flex base size, and one in pixels does.
+/// The numbers are Chromium's, and for the percentages Firefox's too.
+#[test]
+fn a_percentage_limit_repeats_no_rows_in_an_items_base() {
+    let rows = |limit: fn(&mut BoxStyle), height: f32, item: f32| {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.size[1] = px(154.);
+        let mut grid = style(Display::Grid);
+        limit(&mut grid);
+        grid.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(20.))],
+            fit: false,
+        });
+        let mut spanning = style(Display::Block);
+        spanning.grid_item.placement[1][0] = GridLine::Span(2);
+        assert_boxes(
+            node(column, vec![node(grid, vec![node(spanning, vec![])])]),
+            &[
+                [0., 0., 320., 154.],
+                [0., 0., 320., height],
+                [0., 0., 320., item],
+            ],
+        );
+    };
+    rows(
+        |grid| grid.max_size[1] = LengthValue::Percent(0.25),
+        20.,
+        20.,
+    );
+    rows(
+        |grid| grid.max_size[1] = LengthValue::Percent(0.5),
+        20.,
+        20.,
+    );
+    rows(
+        |grid| grid.min_size[1] = LengthValue::Percent(0.5),
+        77.,
+        40.,
+    );
+    rows(|grid| grid.max_size[1] = px(50.), 40., 40.);
+    rows(|grid| grid.min_size[1] = px(77.), 80., 40.);
+}
+
+/// The item measured for its automatic minimum has the height it was given, which a
+/// percentage of a child reads, as in Chromium. Firefox reads it as `auto` there, which gives
+/// the second pair 80 and 20.
+#[test]
+fn a_percentage_height_reads_an_orthogonal_items_own_height() {
+    for (part, item, child) in [(0.5, 80., 10.), (1., 100., 40.)] {
+        let mut row = style(Display::Flex);
+        row.writing.mode = WritingMode::VerticalRl;
+        row.size = [px(100.), px(200.)];
+        row.align_items = AlignItems::Baseline;
+        let mut block = style(Display::Block);
+        block.size = [px(160.), px(40.)];
+        block.margin = [LengthValue::Percent(0.1); 4];
+        block.padding = [LengthValue::Percent(0.3); 4];
+        let mut inner = style(Display::Block);
+        inner.size = [px(10.), LengthValue::Percent(part)];
+        let block = node(block, vec![node(inner, vec![])]);
+        assert_boxes(
+            node(style(Display::Block), vec![node(row, vec![block])]),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 200., 100.],
+                [-30., 10., 220., item],
+                [30., 30., 10., child],
+            ],
+        );
+    }
+}
+
+/// In a column the same percentage counts as `auto`. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_percentage_height_counts_as_auto_in_a_columns_item() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.size = [px(200.), px(100.)];
+    let mut block = style(Display::Block);
+    block.size[1] = px(40.);
+    block.margin = [px(20.), px(0.), px(20.), px(0.)];
+    block.padding = [px(30.), px(0.), px(30.), px(0.)];
+    let mut inner = style(Display::Block);
+    inner.size = [px(10.), LengthValue::Percent(1.)];
+    let block = node(block, vec![node(inner, vec![])]);
+    assert_boxes(
+        node(style(Display::Block), vec![node(column, vec![block])]),
+        &[
+            [0., 0., 320., 100.],
+            [0., 0., 200., 100.],
+            [0., 20., 200., 60.],
+            [0., 30., 10., 0.],
+        ],
+    );
+}
+
+/// An empty box that declares columns is as wide as they and their gap. The width is that of Chromium and
+/// Firefox.
+#[test]
+fn an_empty_box_supplies_the_width_of_its_columns() {
+    let mut columns = style(Display::Block);
+    columns.padding[3] = px(1.);
+    let declared = columns.column_style_mut();
+    declared.count = std::num::NonZeroU16::new(2);
+    declared.width = Some(units(49));
+    declared.gap = px(10.);
+    let block = node(style(Display::Block), vec![node(columns, vec![])]);
+    assert_boxes(
+        node(style(Display::Flex), vec![block]),
+        &[[0., 0., 320., 0.], [0., 0., 109., 0.], [0., 0., 109., 0.]],
+    );
+}
+
+/// The lines of a wrapping column break by the heights of its items. While the column's width
+/// is found, an item with a percentage width is as wide as with `width: auto`: by its height
+/// and ratio, but at least its longest word (CSS Sizing 3 §5.2.1).
+#[test]
+fn a_ratio_with_a_percentage_width_keeps_its_line_in_a_wrapping_column() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut wrapping = column.clone();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    column.align_items = AlignItems::FlexStart;
+    let auto = LengthValue::Auto;
+    // With a height of its own, the column shrinks to the 70px around it.
+    for (around, height, max, high, item_high) in [
+        (auto, auto, px(100.), 54., 44.),
+        (px(70.), px(100.), auto, 70., 24.),
+    ] {
+        column.size[1] = around;
+        wrapping.size[1] = height;
+        wrapping.max_size[1] = max;
+        let mut item = style(Display::Block);
+        item.size = [LengthValue::Percent(0.5), px(24.)];
+        item.flex_basis = LengthValue::Percent(0.3);
+        item.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let items = vec![
+            box_of(44., 10.),
+            node(item, vec![text(style(Display::Block))]),
+        ];
+        assert_boxes(
+            node(column.clone(), vec![node(wrapping.clone(), items)]),
+            &[
+                [0., 0., 320., high],
+                [0., 0., 44., high],
+                [0., 0., 44., 10.],
+                [0., 10., 22., item_high],
+                [0., 0., 22., 80.],
+            ],
+        );
+    }
+}
+
+/// An item whose flex base size reaches its maximum has no automatic minimum to raise it. A
+/// percentage is such a maximum only where it resolves: not while an absolute box finds its
+/// width, nor in a column of automatic height. The boxes are Chromium's.
+#[test]
+fn a_maximum_that_the_base_reaches_leaves_the_minimum_out() {
+    let percent = LengthValue::Percent;
+    let flexed = |direction| BoxStyle {
+        flex_direction: direction,
+        ..style(Display::Flex)
+    };
+    let (row, column) = (FlexDirection::Row, FlexDirection::Column);
+    // The basis and the maximum of an item are the same share.
+    let item = |axis: usize, share: f32| {
+        let mut item = style(Display::Block);
+        item.flex_basis = percent(share);
+        item.max_size[axis] = percent(share);
+        item.flex_shrink = 0.;
+        item
+    };
+    let shares = || [item(0, 0.583333), item(0, 0.416667)];
+    let boxes = |container: BoxStyle, items: [BoxStyle; 2], boxes: [[f32; 4]; 3]| {
+        let [container_box, first, last] = boxes;
+        assert_boxes(
+            node(
+                style(Display::Block),
+                vec![node(container, items.map(text).into())],
+            ),
+            &[[0., 0., 320., container_box[3]], container_box, first, last],
+        );
+    };
+    let mut wrapping = flexed(row);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    boxes(
+        wrapping.clone(),
+        shares(),
+        [
+            [0., 0., 320., 32.],
+            [0., 0., 186.65625, 32.],
+            [186.65625, 0., 133.328125, 32.],
+        ],
+    );
+    let padded = |mut item: BoxStyle| {
+        item.padding = [px(0.), px(5.), px(0.), px(5.)];
+        item
+    };
+    boxes(
+        wrapping.clone(),
+        shares().map(padded),
+        [
+            [0., 0., 320., 64.],
+            [0., 0., 196.65625, 32.],
+            [0., 32., 143.328125, 32.],
+        ],
+    );
+    let [mut wide, narrow] = shares();
+    wide.min_size[0] = px(200.);
+    boxes(
+        wrapping.clone(),
+        [wide, narrow],
+        [
+            [0., 0., 320., 48.],
+            [0., 0., 200., 16.],
+            [0., 16., 133.328125, 32.],
+        ],
+    );
+    let shrinking = |axis, share| BoxStyle {
+        flex_shrink: 1.,
+        ..item(axis, share)
+    };
+    boxes(
+        flexed(row),
+        [shrinking(0, 0.8), shrinking(0, 0.8)],
+        [
+            [0., 0., 320., 32.],
+            [0., 0., 160., 32.],
+            [160., 0., 160., 32.],
+        ],
+    );
+    let halves = || [item(1, 0.5), shrinking(1, 0.5)];
+    let mut tall = flexed(column);
+    tall.size[1] = px(100.);
+    boxes(
+        tall,
+        halves(),
+        [
+            [0., 0., 320., 100.],
+            [0., 0., 320., 50.],
+            [0., 50., 320., 50.],
+        ],
+    );
+    boxes(
+        flexed(column),
+        halves(),
+        [
+            [0., 0., 320., 32.],
+            [0., 0., 320., 16.],
+            [0., 16., 320., 16.],
+        ],
+    );
+    let mut around = style(Display::Block);
+    around.position = Position::Absolute;
+    let [first, last] = shares().map(text);
+    assert_boxes(
+        node(
+            BoxStyle {
+                position: Position::Relative,
+                ..style(Display::Block)
+            },
+            vec![node(around, vec![node(wrapping, vec![first, last])])],
+        ),
+        &[
+            [0., 0., 320., 0.],
+            [0., 0., 320., 32.],
+            [0., 0., 320., 32.],
+            [0., 0., 186.65625, 32.],
+            [186.65625, 0., 133.328125, 32.],
+        ],
+    );
+}
+
+/// The first item's content is exactly as wide as its maximum, so it takes part in the shares of a
+/// free space of a few 1/64px (CSS Flexbox 1 §9.7), and another item gets what rounds to nothing for it.
+#[test]
+fn an_item_exactly_at_its_maximum_takes_part_in_a_few_units() {
+    let unit = 1. / 64.;
+    for (grow, free, shares) in [(1., 1., [1., 0.]), (1., 2., [1., 1.]), (0.25, 3., [1., 1.])] {
+        let item = |least: f32, most: LengthValue| {
+            let mut item = style(Display::Flex);
+            item.flex_grow = grow;
+            item.min_size[0] = px(least);
+            item.max_size[0] = most;
+            node(item, vec![text(style(Display::Block))])
+        };
+        let mut row = style(Display::Flex);
+        row.size[0] = px(600. + free * unit);
+        let items = vec![
+            item(20., px(200.)),
+            item(20., LengthValue::Auto),
+            item(20., LengthValue::Auto),
+        ];
+        let [second, third] = shares.map(|share| 200. + share * unit);
+        let at = 200. + second;
+        assert_boxes(
+            node(style(Display::Block), vec![node(row, items)]),
+            &[
+                [0., 0., 320., 16.],
+                [0., 0., 600. + free * unit, 16.],
+                [0., 0., 200., 16.],
+                [0., 0., 200., 16.],
+                [200., 0., second, 16.],
+                [0., 0., 200., 16.],
+                [at, 0., third, 16.],
+                [0., 0., 200., 16.],
+            ],
+        );
+    }
+}
+
+/// An item is taller than its basis of zero, so it does not shrink and its factor does not count:
+/// the first item gives up a quarter of the 86px that overflow, and not all it can. The numbers are
+/// Chromium's.
+#[test]
+fn the_factor_of_an_item_over_its_basis_of_zero_does_not_count() {
+    for (shrink, content, height) in [(1., 16., 78.5), (0.25, 16., 78.5), (0.25, 0., 65.)] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.max_size[1] = px(30.);
+        let mut first = style(Display::Block);
+        (first.flex_basis, first.min_size[1]) = (px(100.), px(50.));
+        first.flex_shrink = 0.25;
+        let mut second = style(Display::Block);
+        (second.flex_basis, second.flex_shrink) = (px(0.), shrink);
+        let second = node(second, vec![box_of(20., content)]);
+        assert_boxes(
+            node(column, vec![node(first, vec![]), second]),
+            &[
+                [0., 0., 320., 30.],
+                [0., 0., 320., height],
+                [0., height, 320., content],
+                [0., 0., 20., content],
+            ],
+        );
+    }
+}
+
+/// The text shrinks from its basis to its lines, as the empty box beside it asks for the whole
+/// height of the inner column. That column is no lower than its content (CSS Flexbox 1 §4.5), where
+/// the text has its basis and the box, its basis then `content`, no height. The sizes are those of
+/// browsers.
+#[test]
+fn a_column_is_no_lower_than_content_that_shrinks_beside_a_percentage_basis() {
+    let column = |height| {
+        let mut s = style(Display::Flex);
+        (s.flex_direction, s.size[1]) = (FlexDirection::Column, height);
+        s
+    };
+    let filling = |mut s: BoxStyle| {
+        (s.flex_grow, s.flex_basis) = (1., LengthValue::Percent(1.));
+        s
+    };
+    let mut words = style(Display::Block);
+    (words.flex_basis, words.padding[0]) = (px(64.), px(40.));
+    let mut empty = filling(style(Display::Block));
+    empty.margin[0] = px(-20.);
+    for (given, height, text_height, end) in [
+        (64., 84., 72., 32.),
+        (84., 84., 72., 32.),
+        (100., 100., 72., 48.),
+    ] {
+        for depth in [1, 2] {
+            let mut root = column(px(given));
+            root.size[0] = px(160.);
+            let items = vec![text(words.clone()), node(empty.clone(), vec![])];
+            let page = (0..depth).fold(items, |items, _| {
+                vec![node(filling(column(LengthValue::Auto)), items)]
+            });
+            let mut expected = vec![[0., 0., 160., given]];
+            expected.extend(vec![[0., 0., 160., height]; depth]);
+            expected.push([0., 0., 160., text_height]);
+            expected.push([0., text_height - 20., 160., end]);
+            assert_boxes(node(root, page), &expected);
+        }
+    }
+}
+
+/// The item is no lower than its content, but its maximum, half of the column that a row has
+/// stretched, is lower. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_percentage_maximum_holds_an_item_below_its_content() {
+    use super::implicit_column::{assert_cold_with_blocks, box_of};
+    for basis in [0., 1.] {
+        let mut item = style(Display::Block);
+        item.flex_basis = LengthValue::Percent(basis);
+        item.max_size[1] = LengthValue::Percent(0.5);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let mut row = style(Display::Flex);
+        row.size[0] = px(300.);
+        let tree = node(
+            row,
+            vec![node(column, vec![node(item, vec![box_of(50., 20.)])])],
+        );
+        assert_cold_with_blocks(&tree);
+        assert_boxes(
+            tree,
+            &[
+                [0., 0., 300., 20.],
+                [0., 0., 50., 20.],
+                [0., 0., 50., 10.],
+                [0., 0., 50., 20.],
+            ],
+        );
+    }
+}
+
+/// A row stretches a column to `tall` or to its content, and an item with a percentage basis in it
+/// is no lower than its own content. The fast path answers alone. The boxes are those of Chromium
+/// and Firefox.
+#[test]
+fn a_percentage_basis_in_a_stretched_column_keeps_the_height_of_its_content() {
+    use super::implicit_column::{assert_cold_with_blocks, box_of};
+    let still = |width: f32, height: f32| {
+        let mut item = style(Display::Block);
+        item.size = [px(width), px(height)];
+        item.flex_shrink = 0.;
+        node(item, vec![])
+    };
+    for tall in [0., 60., 200.] {
+        for flex_grow in [0., 1.] {
+            for basis in [1., 0.5, 0.] {
+                for max in [LengthValue::Auto, px(30.)] {
+                    let mut item = style(Display::Block);
+                    item.flex_basis = LengthValue::Percent(basis);
+                    item.flex_grow = flex_grow;
+                    item.max_size[1] = max;
+                    item.padding = [3., 0., 3., 0.].map(px);
+                    let mut column = style(Display::Flex);
+                    column.flex_direction = FlexDirection::Column;
+                    column.min_size[0] = px(0.);
+                    column.flex_basis = px(0.);
+                    column.flex_grow = 1.;
+                    let mut row = style(Display::Flex);
+                    row.size[0] = px(300.);
+                    let item = node(item, vec![box_of(50., 30.), box_of(50., 50.)]);
+                    let column = node(column, vec![item, still(20., 20.)]);
+                    let tree = node(row, vec![column, still(40., tall)]);
+                    assert_cold_with_blocks(&tree);
+                    let (natural, share) = (86., if flex_grow > 0. { 1. } else { basis });
+                    let (height, item) = if max == px(30.) {
+                        (tall.max(56.), 36.)
+                    } else {
+                        let height = tall.max(natural + 20.);
+                        // The padding of 6px is not in the basis.
+                        (height, (height * share + 6.).min(height - 20.).max(natural))
+                    };
+                    assert_boxes(
+                        tree,
+                        &[
+                            [0., 0., 300., height],
+                            [0., 0., 260., height],
+                            [0., 0., 260., item],
+                            [0., 3., 50., 30.],
+                            [0., 33., 50., 50.],
+                            [0., item, 20., 20.],
+                            [260., 0., 40., tall],
+                        ],
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// At the height of its content, an item with a percentage basis in a stretched column has a
+/// definite height, which a percentage in it takes. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_percentage_height_reads_the_height_that_content_gave_to_an_item() {
+    use super::implicit_column::{assert_cold_with_blocks, box_of};
+    for flex_grow in [0., 1.] {
+        for (tall, item) in [
+            (0f32, 30f32),
+            (200., if flex_grow > 0. { 200. } else { 100. }),
+        ] {
+            let mut half = style(Display::Block);
+            half.size = [px(20.), LengthValue::Percent(0.5)];
+            let mut read = style(Display::Block);
+            read.flex_basis = LengthValue::Percent(0.5);
+            read.flex_grow = flex_grow;
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.flex_basis = px(0.);
+            column.flex_grow = 1.;
+            let mut row = style(Display::Flex);
+            row.size[0] = px(300.);
+            let read = node(read, vec![box_of(50., 30.), node(half, vec![])]);
+            let tree = node(row, vec![node(column, vec![read]), box_of(40., tall)]);
+            assert_cold_with_blocks(&tree);
+            assert_boxes(
+                tree,
+                &[
+                    [0., 0., 300., item.max(tall)],
+                    [0., 0., 260., item.max(tall)],
+                    [0., 0., 260., item],
+                    [0., 0., 50., 30.],
+                    [0., 30., 20., item / 2.],
+                    [260., 0., 40., tall],
+                ],
+            );
+        }
+    }
+}

@@ -3,7 +3,6 @@
 use exact_engine_api::FailureKind;
 use exact_loader::{Exchange, Request, Transport};
 use exact_plan::launch_set::LaunchSet;
-use exact_plan::Plan;
 use std::collections::BTreeMap;
 
 /// Outbound HTTP request emitted by the engine loader for Android's transport, with the
@@ -11,6 +10,13 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingHttp {
     pub id: u64,
+    /// The milliseconds the source allows, or 0. The session fills it in when the host asks.
+    pub limit: u32,
+    /// The reply is a picture, which the host keeps (LLP 1162.003 D2). Also filled in then.
+    pub picture: bool,
+    /// A mutation sent it with a method other than GET, so the host must not repeat it. Also
+    /// filled in then.
+    pub write: bool,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -21,8 +27,16 @@ pub(crate) struct QueueTransport {
     next_id: u64,
     pub(crate) exchanges: BTreeMap<u64, Exchange>,
     pub(crate) started: Vec<PendingHttp>,
+    #[cfg(exact_picture_cache)]
+    pub(crate) picture_account: Option<Box<str>>,
     pub(crate) aborted: Vec<u64>,
+    /// The requests whose picture no resource holds any more.
+    #[cfg(any(exact_source_pictures, not(target_os = "android")))]
+    pub(crate) released: Released,
 }
+
+#[cfg(any(exact_source_pictures, not(target_os = "android")))]
+pub(crate) type Released = std::sync::Arc<std::sync::Mutex<Vec<u64>>>;
 
 impl QueueTransport {
     pub(crate) fn new() -> Self {
@@ -30,7 +44,11 @@ impl QueueTransport {
             next_id: 1,
             exchanges: BTreeMap::new(),
             started: Vec::new(),
+            #[cfg(exact_picture_cache)]
+            picture_account: None,
             aborted: Vec::new(),
+            #[cfg(any(exact_source_pictures, not(target_os = "android")))]
+            released: Released::default(),
         }
     }
 }
@@ -42,6 +60,9 @@ impl Transport for QueueTransport {
         self.exchanges.insert(id, exchange);
         self.started.push(PendingHttp {
             id,
+            limit: 0,
+            picture: false,
+            write: false,
             method: request.method.clone(),
             url: request.url.clone(),
             headers: request.headers.clone(),
@@ -77,10 +98,14 @@ fn push_u64(buf: &mut Vec<u8>, v: u64) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
+const PICTURE: u32 = 1 << 31;
+const WRITE: u32 = 1 << 30;
+
 /// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
-/// then per request its id, method, URL, headers and body, little-endian, strings and the
-/// body each prefixed with their byte length. A count or length past `u32` is refused by
-/// name, never truncated.
+/// then per request its id, limit, method, URL, headers and body, little-endian, strings and the
+/// body each prefixed with their byte length. The top bit of the limit marks a picture and the
+/// next one a write, so a limit past 12 days is sent as 12 days. A count or length past `u32` is
+/// refused by name, never truncated.
 pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
     fn framed(buf: &mut Vec<u8>, what: &str, len: usize) -> Result<(), String> {
         let n = u32::try_from(len).map_err(|_| format!("http.frame-overflow: {what} is {len}"))?;
@@ -91,6 +116,9 @@ pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String>
     framed(&mut buf, "the request count", requests.len())?;
     for r in requests {
         push_u64(&mut buf, r.id);
+        let picture = if r.picture { PICTURE } else { 0 };
+        let write = if r.write { WRITE } else { 0 };
+        push_u32(&mut buf, r.limit.min(WRITE - 1) | picture | write);
         for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
             framed(&mut buf, what, text.len())?;
             buf.extend_from_slice(text.as_bytes());
@@ -133,9 +161,10 @@ pub fn decode_http_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, String
             .map_err(|_| "http.header-frame: invalid UTF-8".to_owned())
     };
     let count = read_u32(&mut at)? as usize;
-    if count > 256 {
+    let remaining = bytes.len().saturating_sub(at);
+    if count > remaining / 8 {
         return Err(format!(
-            "http.header-frame: header count {count} exceeds 256"
+            "http.header-frame: header count {count} exceeds frame capacity"
         ));
     }
     let mut out = Vec::with_capacity(count);
@@ -167,19 +196,20 @@ pub fn encode_http_headers(headers: &[(String, String)]) -> Result<Vec<u8>, Stri
     Ok(buf)
 }
 
-/// Map JNI failure kind integer (`0 = Network`, `1 = Refused`, `2 = Timeout`) matching Apple's
-/// `exact_carrier_failure` (`LLP 1240.001` D4).
+/// Map JNI failure kind integer (`0 = Network`, `1 = Refused`, `2 = Timeout`, `3 = Decode`, `4 = Unsent`)
+/// matching Apple's `exact_carrier_failure` (`LLP 1240.001` D4).
 pub fn failure_kind_from_wire(kind: u32) -> FailureKind {
     match kind {
         1 => FailureKind::Refused,
         2 => FailureKind::Timeout,
+        3 => FailureKind::Decode,
+        4 => FailureKind::Unsent,
         _ => FailureKind::Network,
     }
 }
 
 /// Whether a bare preload stands in for a request: a GET whose only header is the
-/// `Accept: application/json` every bare-URL preload sends. Retained for legacy callers;
-/// full header/body-preserving preloads use [`launch_requests`].
+/// `Accept: application/json` every bare-URL preload sends. Retained for legacy callers.
 pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
     let accept = |(name, value): &(String, String)| {
         name.eq_ignore_ascii_case("accept") && value == "application/json"
@@ -189,13 +219,14 @@ pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
 
 /// Derive bare unconditional launch `GET` URLs directly from a compiled plan before boot.
 pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
+    let Ok(input) = crate::core_engine::decode(plan_bytes) else {
         return Vec::new();
     };
-    let set = LaunchSet::derive(&plan);
+    let plan = input.plan();
+    let set = LaunchSet::derive(plan);
     let mut out = Vec::new();
     for row in &set.rows {
-        if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
+        if let Some(req) = exact_loader::launch::resolve(plan, row, url) {
             if req.body.is_empty()
                 && preload_stands_in(&req.method, &req.headers)
                 && !out.contains(&req.url)
@@ -203,28 +234,6 @@ pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
                 out.push(req.url);
             }
         }
-    }
-    out
-}
-
-/// Derive full header- and body-preserving launch requests (`GET` and verified read-only GraphQL
-/// `POST`, honoring route guards) from an encoded plan (`LLP 1240.002` D1–D2).
-pub fn launch_requests(plan_bytes: &[u8], url: &str) -> Vec<PendingHttp> {
-    let mut out = Vec::new();
-    for (idx, req) in exact_loader::launch::requests(plan_bytes, url)
-        .into_iter()
-        .enumerate()
-    {
-        if req.method != "GET" && req.method != "POST" {
-            continue;
-        }
-        out.push(PendingHttp {
-            id: (idx + 1) as u64,
-            method: req.method,
-            url: req.url,
-            headers: req.headers,
-            body: req.body,
-        });
     }
     out
 }

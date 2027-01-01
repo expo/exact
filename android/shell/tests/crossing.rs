@@ -636,6 +636,31 @@ fn holder_pixels_round_trip_and_safe_area_is_per_side_union() {
     .is_none());
 }
 
+/// A shader canvas reports its buffer's size with the density times `renderScale`.
+#[test]
+fn a_scaled_buffer_keeps_its_pixels_and_the_points_of_its_view() {
+    for (density, scale) in [(3.0, 0.25), (2.625, 0.3), (2.625, 0.1), (3.5, 1.0 / 3.0)] {
+        for side in 1..=8192_u32 {
+            let pixels = ((side as f32 * scale).round() as u32).max(1);
+            let facts = RawViewFacts {
+                width_px: pixels,
+                height_px: pixels,
+                density: density * scale,
+                ..raw(1)
+            };
+            let facts = facts
+                .derive()
+                .unwrap_or_else(|| panic!("{side} at {density} x {scale}"));
+            assert_eq!(facts.pixels, [pixels; 2]);
+            let drift = (facts.points[0] - side as f32 / density).abs() * density * scale;
+            assert!(
+                pixels == 1 || drift < 0.51,
+                "{side} at {density} x {scale}: {drift}"
+            );
+        }
+    }
+}
+
 #[test]
 fn seeded_wrong_points_break_the_round_trip_at_8192_pixels() {
     let mismatch = holder_pixel_round_trip(|mut fact| {
@@ -801,6 +826,32 @@ fn holder_can_report_surface_destroyed_after_activity_destroy() {
         assert_eq!(waiter.join().unwrap(), WaitOutcome::Completed);
         assert_eq!(dropped.try_recv().unwrap(), 1);
     });
+}
+
+#[test]
+fn a_shake_needs_focus_and_leaves_room_for_the_releases_owed() {
+    let (main, mut frame) = ShellCrossing::<()>::new().split();
+    let shake = Input::Shake { at_ns: 3 };
+    assert!(!main.input(shake), "a shake before focus");
+    focus(&main);
+    frame.drain();
+    assert!(main.input(shake));
+    assert_eq!(frame.drain().inputs, [shake]);
+    let axis = Input::PadAxis(PadAxisSample {
+        device: 7,
+        axis: 0,
+        value: 0.75,
+        at_ns: 3,
+    });
+    assert!(main.input(axis));
+    while main.input(shake) {}
+    let still = Input::PadRemoved {
+        device: 7,
+        at_ns: 4,
+    };
+    assert!(main.input(still), "a shake took the removal's slot");
+    // The removal frees the axis's own release.
+    assert_eq!(frame.drain().inputs.len(), INPUT_CAPACITY - 1);
 }
 
 #[test]

@@ -1,0 +1,16 @@
+use readImage, ClipboardImage from "@exact/clipboard"
+
+component App:
+  mutation pasted as shape ClipboardImage
+  derive path = match pasted { case some(c) => c.path ?? "", case none => "" }
+  derive size = match pasted { case some(c) => `${c.width ?? 0} by ${c.height ?? 0}`, case none => "Ready" }
+  derive status = pending(pasted) ? "Reading" : failed(pasted) ? "Refused" : size
+  action paste:
+    send pasted = readImage()
+  view:
+    column padding=40 gap=16:
+      button "Paste a picture" press=paste testId="paste"
+      text status testId="status"
+      text (failure(pasted)?.code ?? "") testId="code"
+      if path != "":
+        image path alt="Pasted picture" width=160 height=160 object-fit="contain" testId="picture"

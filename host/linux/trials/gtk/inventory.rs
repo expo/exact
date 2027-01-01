@@ -288,6 +288,9 @@ mod trial {
         let plan = contract::compile(source).map_err(error)?;
         let app = exact_linux_api::App {
             world: None,
+            surfaces: None,
+            streams: String::new(),
+            drag_reads: String::new(),
             regions: None,
             name: if name == "studio" {
                 "Studio trial"
@@ -302,6 +305,9 @@ mod trial {
             payload: None,
             images: Default::default(),
             vectors: Default::default(),
+            hint_delays: Default::default(),
+            uniform: false,
+            updated_ranges: false,
         };
         desktop::present(app, plan, false, move |_| {
             let (tx, rx) = mpsc::sync_channel::<Job>(16);

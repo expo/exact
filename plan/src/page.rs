@@ -13,10 +13,127 @@
 //! device's GPU tier, which an app reads as `exactViewport().gpuTier`.
 //! @ref LLP 1069.000 D2; LLP 1069.003 D5; LLP 1069.010 D2, D8; LLP 1125 D12
 
-use crate::Value;
+use crate::{Plan, PlanError, ResourcesRow, Value};
+
+/// The platform names in hatch mask order.
+pub const PLATFORMS: [&str; 8] = [
+    "ios", "tvos", "macos", "web", "linux", "windows", "android", "watchos",
+];
+
+/// The product host, including on targets built without the standard library.
+pub const HOST_PLATFORM: &str = if cfg!(target_arch = "wasm32") {
+    "web"
+} else {
+    env!("EXACT_PLAN_OS")
+};
+
+impl Plan {
+    /// The publication target shared by all page projections.
+    pub fn page_platform(&self) -> Option<&str> {
+        #[cfg(exact_no_page)]
+        return None;
+        #[cfg(not(exact_no_page))]
+        self.page_targets.first().map(|row| self.str(row.platform))
+    }
+
+    /// Reject a plan published for a different host. Portable plans have no binding.
+    pub fn check_page_target(&self, target: &str) -> Result<(), &'static str> {
+        if self.page_platform().is_some_and(|known| known != target) {
+            return Err("Rebuild the plan for this target to read exactPage().platform");
+        }
+        Ok(())
+    }
+
+    fn page_platform_types(&self) -> impl Iterator<Item = crate::TypesId> + '_ {
+        self.resources
+            .iter()
+            .filter(|row| self.str(row.source) == SOURCE)
+            .flat_map(|row| self.type_(row.ty).fields.iter())
+            .map(|id| self.field(id))
+            .filter(|field| self.str(field.name) == "platform")
+            .map(|field| field.ty)
+    }
+
+    pub(crate) fn needs_page_target(&self) -> bool {
+        self.page_platform().is_none() && self.page_platform_types().next().is_some()
+    }
+
+    #[cfg(not(exact_no_page))]
+    fn accepts_page_target(&self, target: &str) -> bool {
+        let mut fields = self.page_platform_types().peekable();
+        PLATFORMS.contains(&target)
+            && fields.peek().is_some()
+            && fields.all(|ty| Value::str(target).conforms(self, ty))
+    }
+
+    /// Bind a portable page or refuse a publication for another host.
+    pub fn bind_page_target(&mut self, target: &str) -> Result<(), &'static str> {
+        self.check_page_target(target)?;
+        if self.needs_page_target() {
+            #[cfg(exact_no_page)]
+            return Err("This host does not link exactPage()");
+            #[cfg(not(exact_no_page))]
+            {
+                if !PLATFORMS.contains(&target) {
+                    return Err("Choose a supported target to read exactPage().platform");
+                }
+                if !self.accepts_page_target(target) {
+                    return Err("Include this target in the exactPage().platform enum or declare the field as string");
+                }
+                let platform = self.intern(target);
+                self.page_targets.push(crate::PageTargetsRow { platform });
+            }
+        }
+        Ok(())
+    }
+
+    /// Drop the binding after the last resource with a `platform` field has gone.
+    #[cfg(not(exact_no_page))]
+    pub fn unbind_unread_page_target(&mut self) {
+        if self.page_platform_types().next().is_none() {
+            self.page_targets.clear();
+        }
+    }
+
+    pub(super) fn validate_page_target(&self) -> Result<(), PlanError> {
+        #[cfg(not(exact_no_page))]
+        if let Some(target) = self.page_platform() {
+            if self.page_targets.len() != 1 || !self.accepts_page_target(target) {
+                return Err(PlanError::BadReference {
+                    table: "page_targets",
+                    row: 0,
+                    field: "platform",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep a stale bake's other fields and an authored stand-in's entire value.
+    pub fn page_default(&self, row: &ResourcesRow, value: Value, baked: bool) -> Value {
+        let Some(target) = self.page_platform() else {
+            return value;
+        };
+        if self.str(row.source) == SOURCE
+            && (baked || row.placeholder.is_none() && row.placeholder_value.len == 0)
+        {
+            if let (Some(i), Value::Record(fields)) = (self.field_index(row.ty, "platform"), &value)
+            {
+                if fields.get(i).is_some_and(|v| v.as_str() != Some(target)) {
+                    let mut values = fields.to_vec();
+                    values[i] = Value::str(target);
+                    return Value::record(values);
+                }
+            }
+        }
+        value
+    }
+}
 
 /// Reserved resource source, answered before the app data seam.
 pub const SOURCE: &str = "exactPage";
+/// Compiler-only page projection for shortcut labels.
+pub const KEYBOARD: &str = "#keyboard";
 /// Fields an app may declare, filled by name.
 pub const FIELDS: &[&str] = &[
     "platform",
@@ -27,6 +144,8 @@ pub const FIELDS: &[&str] = &[
     "canShareFiles",
     "canSharePictures",
     "canOpenFiles",
+    "pictureInPictureEnabled",
+    "screenCaptured",
     "hasFocus",
     "navigationType",
     "persisted",
@@ -62,7 +181,7 @@ pub struct Page {
     pub on_line: bool,
     /// `typeof navigator.share === "function"` (LLP 1069.003 D5).
     pub can_share: bool,
-    /// `share(files=[…])` takes `app:/` files: Apple's sheets, and a
+    /// `share(files=[…])` takes `app:/` files: the native sheets, and a
     /// browser whose `navigator.canShare({files})` is true (LLP 1125 D12).
     pub can_share_files: bool,
     /// `share(files=["#id"])` takes an element's picture: iOS and macOS,
@@ -205,6 +324,7 @@ impl Page {
         match name {
             // Browser and static page answers are independent of the build machine.
             "platform" => Some(Value::str("web")),
+            KEYBOARD => Some(Value::str("")),
             "visibilityState" => Some(Value::str(self.visibility_state())),
             "frozen" => Some(Value::Bool(self.frozen)),
             "onLine" => Some(Value::Bool(self.on_line)),
@@ -212,6 +332,8 @@ impl Page {
             "canShareFiles" => Some(Value::Bool(self.can_share_files)),
             "canSharePictures" => Some(Value::Bool(self.can_share_pictures)),
             "canOpenFiles" => Some(Value::Bool(self.can_open_files)),
+            // A live browser samples its document. A native host answers for itself.
+            "pictureInPictureEnabled" | "screenCaptured" => Some(Value::Bool(false)),
             "hasFocus" => Some(Value::Bool(self.has_focus)),
             "navigationType" => Some(Value::str(self.navigation_type())),
             "persisted" => Some(Value::Bool(self.persisted)),

@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn only_a_date_button_needs_a_date_snapshot() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let mut old = serde_json::to_value(&host).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("date_metrics");
+        let old = serde_json::from_value(old).unwrap();
+        for (attributes, needs_metrics) in [
+            (r#"type="date" lang="de""#, true),
+            (r#"type="date" multiple=true"#, false),
+            (r#"type="time""#, false),
+        ] {
+            fs::write(
+                app.path().join("app.contract"),
+                format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
+            )
+            .unwrap();
+            let report = classify_template(app.path(), sdk, &host);
+            assert!(
+                report.stampable,
+                "{sdk:?} {attributes}: {:?}",
+                report.native_reasons
+            );
+            let prior = classify_template(app.path(), sdk, &old);
+            assert_eq!(
+                prior
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "date_metrics_required"),
+                needs_metrics,
+                "{sdk:?} {attributes}"
+            );
+        }
+        fs::write(
+            app.path().join("app.contract"),
+            r#"component App:
+  view:
+    column:
+      input type="date" aria-label="When"
+      button "Go" appearance="auto" -exact-control-size="large"
+"#,
+        )
+        .unwrap();
+        let report = classify_template(app.path(), sdk, &host);
+        let reasons: Vec<_> = report
+            .native_reasons
+            .iter()
+            .map(|r| r.kind.as_str())
+            .collect();
+        assert_eq!(reasons, ["button_metrics_required"]);
+    }
+}
+
+#[test]
 fn a_hidden_label_must_have_its_own_frame_at_every_call() {
     use exact_apple_stamp::classify::uikit_style_refusals;
     use exact_schema::NodeType;
@@ -31,7 +92,7 @@ component Reserved:
 }
 
 #[test]
-fn seeded_unpresented_kinds_block_both_uikit_templates() {
+fn controls_needing_source_builds_block_both_uikit_templates() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
@@ -49,10 +110,28 @@ fn seeded_unpresented_kinds_block_both_uikit_templates() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
-        for (view, name) in [
-            (r#"iframe "data:text/html,Hello" sandbox="""#, "iframe"),
-            (r#"input type="checkbox" aria-label="Agree""#, "checkbox"),
+        for (view, kind, name) in [
+            (
+                r#"column:
+      textarea id="body" aria-label="Body" -exact-find=true
+      button "Find" press=search
+  action search:
+    openFind("body")"#,
+                "reader_unlinked",
+                "openFind",
+            ),
+            (
+                r#"iframe "data:text/html,Hello" sandbox="""#,
+                "reader_unlinked",
+                "iframe",
+            ),
+            (
+                r#"input type="checkbox" aria-label="Agree""#,
+                "form_metrics_required",
+                "checkbox",
+            ),
             (
                 r#"column
       Panel(shown=false)
@@ -62,6 +141,7 @@ component Panel(shown: bool)
       input type="checkbox" aria-label="Agree"
     else:
       text "Ready""#,
+                "form_metrics_required",
                 "checkbox",
             ),
         ] {
@@ -76,7 +156,7 @@ component Panel(shown: bool)
                 result
                     .native_reasons
                     .iter()
-                    .any(|r| r.kind == "uikit_kind_unsupported" && r.detail.contains(name)),
+                    .any(|r| r.kind == kind && r.detail.contains(name)),
                 "{:?}",
                 result.native_reasons
             );
@@ -119,5 +199,221 @@ fn uikit_text_fields_admit_only_a_literal_outline_reset() {
                 "{node}"
             );
         }
+    }
+}
+
+#[test]
+fn url_results_need_a_host_that_can_reply() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/companion");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let mut pack = HostPackManifest::default_for(sdk);
+        let plan = classify_template(&app, sdk, &pack);
+        assert!(plan.stampable, "{plan:?}");
+        pack.hosts[0].url_results = false;
+        let plan = classify_template(&app, sdk, &pack);
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "url_results_unlinked"));
+    }
+}
+
+#[test]
+fn show_picker_needs_a_host_that_routes_the_command() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.pick","name":"Pick"}}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  action pick:
+    showPicker("file")
+  view:
+    column:
+      button "Pick" press=pick
+      input type="file" id="file" aria-label="File"
+"#,
+    )
+    .unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let current = HostPackManifest::default_for(sdk);
+        let plan = classify_template(app.path(), sdk, &current);
+        assert!(plan.stampable, "{plan:?}");
+        let mut old = serde_json::to_value(current).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("show_picker");
+        let plan = classify_template(app.path(), sdk, &serde_json::from_value(old).unwrap());
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "show_picker_unlinked"));
+    }
+}
+
+#[test]
+fn scroll_features_require_a_capable_host_pack() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.scroll","name":"Scroll"}}),
+    );
+    let sdk = SdkTarget::Simulator;
+    let current = HostPackManifest::default_for(sdk);
+    let mut old = serde_json::to_value(&current).unwrap();
+    old["hosts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("scroll_phase_and_flash");
+    let old = serde_json::from_value(old).unwrap();
+    for source in [
+        r#"component App:
+  action hint:
+    flashScrollIndicators("card")
+  view:
+    scroll id="card" height=100:
+      button "Hint" press=hint
+"#,
+        r#"type Port = { phase: string }
+type Card = { scroll: Port? }
+component App:
+  resource card = exactGeometry("card") as shape Card
+  view:
+    scroll id="card" height=160:
+      text (card.scroll?.phase ?? "none")
+"#,
+    ] {
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let plan = classify_template(app.path(), sdk, &current);
+        assert!(plan.stampable, "{plan:?}");
+        let plan = classify_template(app.path(), sdk, &old);
+        assert!(
+            !plan.stampable
+                && !plan.module_link
+                && plan
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "scroll_features_unlinked"),
+            "{plan:?}"
+        );
+    }
+}
+
+#[test]
+fn writing_mode_stamps_only_supported_vertical_paragraphs() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.book","name":"Book"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let classify = |pack: &HostPackManifest, style: &str| {
+            let source = format!(
+                r#"component App:
+  view:
+    text "今日" height=130 writing-mode="vertical-rl" {style}
+"#
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            classify_template(app.path(), sdk, pack)
+        };
+        let select = r#"user-select="text""#;
+        for style in ["", select] {
+            let plan = classify(&host, style);
+            assert!(plan.stampable, "{sdk:?} {:?}", plan.native_reasons);
+        }
+        let plan = classify(&host, r#"text-decoration="underline""#);
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(
+            plan.native_reasons
+                .iter()
+                .any(|r| r.detail.contains("text-decoration") && r.detail.contains("Remove")),
+            "{plan:?}"
+        );
+        let mut old = serde_json::to_value(host).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("vertical_selection");
+        let display_only = serde_json::from_value(old.clone()).unwrap();
+        assert!(classify(&display_only, "").stampable);
+        assert!(classify(&display_only, select)
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "vertical_selection_unlinked"));
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("vertical_text");
+        let legacy = classify(&serde_json::from_value(old).unwrap(), "");
+        assert!(!legacy.stampable && !legacy.module_link);
+        assert!(legacy
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "vertical_text_unlinked"));
+    }
+}
+
+#[test]
+fn a_list_that_opens_at_its_end_needs_a_host_pack_that_places_lists() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.end","name":"End"}}),
+    );
+    let source = r#"component App:
+  view:
+    list virtualized=true height=200 scroll-start="end":
+      for i in range(40) key=i:
+        text `${i}` height=40
+"#;
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let current = HostPackManifest::default_for(sdk);
+        let plan = classify_template(app.path(), sdk, &current);
+        assert!(plan.stampable, "{plan:?}");
+        let mut old = serde_json::to_value(current).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("list_placement");
+        let plan = classify_template(app.path(), sdk, &serde_json::from_value(old).unwrap());
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "list_placement_unlinked"));
+    }
+}
+
+#[test]
+fn a_drawer_with_bound_visibility_can_be_stamped() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      button "Close" press=toggle
+"#,
+    )
+    .unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let report = classify_template(app.path(), sdk, &host);
+        assert!(report.stampable, "{sdk:?} {:?}", report.native_reasons);
     }
 }

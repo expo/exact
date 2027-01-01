@@ -1,6 +1,7 @@
 //! Interval timers (`after` / `every`, gated and keyed) settled inside each core turn.
 use super::*;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 
 const FRAME_MS: f64 = 1000.0 / 60.0;
 
@@ -22,6 +23,9 @@ pub(super) fn virtual_frame(base: f64, k: u64) -> f64 {
 
 #[derive(Clone)]
 pub(super) struct TimerSlot {
+    /// The interval that a computed delay had when the timer armed.
+    #[cfg(not(exact_literal_timers))]
+    computed_ms: f64,
     gate: Vec<Step>,
     key: Vec<Step>,
     pub(super) armed: bool,
@@ -35,8 +39,20 @@ pub(super) struct TimerSlot {
     pub(super) rearmed_live: bool,
 }
 
+impl TimerSlot {
+    fn interval(&self, row: &exact_plan::TimersRow) -> f64 {
+        #[cfg(not(exact_literal_timers))]
+        if row.interval_ms == 0 && !row.frame {
+            return self.computed_ms;
+        }
+        row_interval(row)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct TimerUpdate {
+    #[cfg(not(exact_literal_timers))]
+    computed_ms: f64,
     index: usize,
     armed: bool,
     key: Option<Value>,
@@ -66,6 +82,8 @@ pub(super) fn init<const DATA: bool>(
     for row in root {
         let immediate = !(row.gated || row.keyed || row.change);
         slots.push(TimerSlot {
+            #[cfg(not(exact_literal_timers))]
+            computed_ms: 0.0,
             gate: expression(row.gated, row.gate)?,
             key: expression(row.keyed, row.key)?,
             armed: immediate,
@@ -160,6 +178,8 @@ pub(super) fn transition<const DATA: bool>(
     if slot.armed == on && slot.current_key == key {
         return Ok(None);
     }
+    #[cfg(not(exact_literal_timers))]
+    let mut computed_ms = 0.0;
     let next_ms = if !on {
         f64::INFINITY
     } else if row.change && row.interval_ms == 0 {
@@ -180,19 +200,22 @@ pub(super) fn transition<const DATA: bool>(
             let Value::Number(ms) = run(&delay, p, scope).map_err(ActionError::Trap)? else {
                 return Err(ActionError::TaskInterval);
             };
-            if !ms.is_finite()
-                || !(1.0..=u32::MAX as f64).contains(&ms)
-                || ms != crate::vocab::float::floor(ms)
-            {
+            // Rounding up keeps a timer from firing early. A one-shot below 1 is a deadline
+            // that has passed. An interval below 1 is a fault (LLP 1172.013 step 7).
+            let whole = crate::vocab::float::ceil(ms).max(1.0);
+            if !ms.is_finite() || whole > u32::MAX as f64 || !row.once && ms < 1.0 {
                 return Err(ActionError::TaskInterval);
             }
-            ms
+            computed_ms = whole;
+            whole
         } else {
             interval
         };
         now_ms + interval
     };
     Ok(Some(TimerUpdate {
+        #[cfg(not(exact_literal_timers))]
+        computed_ms,
         index,
         armed: on,
         key,
@@ -208,6 +231,10 @@ pub(super) fn apply(timers: &mut [TimerSlot], updates: Vec<TimerUpdate>) {
 }
 
 fn apply_update(slot: &mut TimerSlot, u: TimerUpdate) {
+    #[cfg(not(exact_literal_timers))]
+    {
+        slot.computed_ms = u.computed_ms;
+    }
     slot.armed = u.armed;
     slot.current_key = u.key;
     slot.next_ms = u.next_ms;
@@ -267,7 +294,12 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     let (key, context) = if index >= state.timers.len() {
         let Some((address, t)) = (state.instance_timers.iter())
             .filter(|((i, _), t)| *i == index && t.slot.armed && t.slot.next_ms.is_finite())
-            .min_by(|(ka, a), (kb, b)| a.slot.next_ms.total_cmp(&b.slot.next_ms).then(ka.cmp(kb)))
+            .min_by(|(_, a), (_, b)| {
+                a.slot
+                    .next_ms
+                    .total_cmp(&b.slot.next_ms)
+                    .then(a.order.cmp(&b.order))
+            })
             .map(|((_, address), t)| (address.clone(), t))
         else {
             return Ok(Vec::new());
@@ -277,15 +309,11 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         ((index, None), Context::default())
     };
     let row = &session.plan.timers[index];
-    let (once, is_frame, interval, action) = (
-        row.once || row.change,
-        row.frame,
-        row_interval(row),
-        row.action,
-    );
+    let (once, is_frame, action) = (row.once || row.change, row.frame, row.action);
     let old_change_key = state.change_key;
     let slot = slot_mut(state, &key).ok_or(ActionError::MissingRouter)?;
     let nominal = slot.next_ms;
+    let interval = slot.interval(row);
     let old_key = slot.current_key.clone();
     let next_k = slot.frame_k.saturating_add(1);
     let next_ms = if once {
@@ -323,7 +351,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                     slot.next_ms = beat_after(nominal, interval, done.max(cutoff));
                 } else {
                     slot.rearmed_live = true;
-                    slot.next_ms = done + interval;
+                    // A changed key can bring another interval.
+                    slot.next_ms = done + slot.interval(&session.plan.timers[index]);
                 }
             }
         }
@@ -331,20 +360,38 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     result
 }
 
+/// `frame_ms` is the display's frame, or zero while no display paces the frame timers.
 pub(super) fn reschedule_live(
     row: &exact_plan::TimersRow,
     slot: &mut TimerSlot,
     nominal: f64,
     done: f64,
     cutoff: f64,
+    frame_ms: f64,
 ) {
     if !(row.once || row.change) && slot.armed {
-        let interval = row_interval(row);
-        slot.next_ms = if slot.rearmed_live {
+        let interval = slot.interval(row);
+        slot.next_ms = if row.frame && frame_ms > 0. {
+            // The frame it ran in began the next beat, however long its action took.
+            cutoff + frame_ms
+        } else if slot.rearmed_live {
             done + interval
         } else {
             beat_after(nominal, interval, done.max(cutoff))
         };
+    }
+}
+
+/// Bring each frame timer that beats within `reach` after `at` forward to `at`, the frame that
+/// the display is presenting. Displays and clocks jitter, and a beat just ahead would wait a
+/// whole frame.
+pub(super) fn meet_frame(state: &mut State, plan: &Plan, at: f64, reach: f64) {
+    let root = state.timers.iter_mut().enumerate();
+    let mounted = (state.instance_timers.iter_mut()).map(|((i, _), t)| (*i, &mut t.slot));
+    for (_, slot) in root.chain(mounted).filter(|(i, _)| plan.timers[*i].frame) {
+        if slot.next_ms > at && slot.next_ms <= at + reach {
+            slot.next_ms = at;
+        }
     }
 }
 
@@ -354,12 +401,114 @@ pub(super) fn reschedule_live(
 pub(super) struct Instance {
     pub(super) slot: TimerSlot,
     pub(super) context: Context<Value>,
+    pub(super) order: u64,
     /// The nominal time of a live firing that the host's completion sample reschedules.
     pub(super) fired: Option<f64>,
 }
 
 /// Each mounted instance's timers, by timer index and instance address.
 pub(super) type Instances = BTreeMap<(usize, Rc<str>), Instance>;
+
+/// The instances of the mounted region and of each of its windows, as `change` leaves
+/// them, or as they stand.
+pub(super) fn instance_lives<'a, const SELECT: u32>(
+    state: &'a State,
+    change: Option<&'a RegionChange>,
+) -> Vec<&'a exact_core::keyed::instances::Instances<Value>> {
+    let Some(region) = state.region.as_ref() else {
+        return Vec::new();
+    };
+    let (outer, windows) = match change {
+        Some(RegionChange::WithWindows(change)) if const { SELECT & crate::WINDOWS != 0 } => {
+            let (outer, windows) = change
+                .downcast_ref::<(Option<RegionChange>, list::forest::Changes)>()
+                .expect("window changes");
+            (outer.as_ref(), Some(windows))
+        }
+        other => (other, None),
+    };
+    staged_lives::<SELECT>(region, outer, windows)
+}
+
+pub(super) fn staged_lives<'a, const SELECT: u32>(
+    region: &'a MountedRegion,
+    outer: Option<&'a RegionChange>,
+    windows: Option<&'a list::forest::Changes>,
+) -> Vec<&'a exact_core::keyed::instances::Instances<Value>> {
+    let mut live = vec![match outer {
+        Some(RegionChange::Whole { live, .. }) => live,
+        Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
+            .and_then(|(kept, _)| (kept.fns.staged)(patch.as_ref()))
+            .unwrap_or(&region.live),
+        _ => &region.live,
+    }];
+    if const { SELECT & crate::WINDOWS != 0 } {
+        if let Some(lists) = region.windows() {
+            live.extend(lists.lives(windows));
+        }
+    }
+    live
+}
+
+/// Arm each mounted framed instance's timers at boot, as [`init`] arms the root's.
+pub(super) fn boot_instances<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &mut State,
+    questions: &BTreeMap<usize, exact_core_data::Question>,
+) -> Result<(), ActionError> {
+    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
+        return Ok(());
+    }
+    let lives = instance_lives::<SELECT>(state, None);
+    state.instance_timers = mount::<DATA>(plan, state, &lives, Some(questions))?;
+    Ok(())
+}
+
+/// Boot and scrolling mount frames without writing state.
+pub(super) fn mount<const DATA: bool>(
+    p: &Plan,
+    state: &State,
+    live: &[&exact_core::keyed::instances::Instances<Value>],
+    questions: Option<&BTreeMap<usize, exact_core_data::Question>>,
+) -> Result<Instances, ActionError> {
+    reconcile::<DATA>(
+        p,
+        state,
+        live,
+        &BTreeMap::new(),
+        &LocalWrites::new(),
+        questions,
+        state.now_ms,
+    )
+}
+
+// A region and a call use separate ID spaces. Their sibling orders share
+// one space, including the ordinary elements enclosing either site.
+fn mount_path(p: &Plan, context: &Context<Value>) -> Vec<(u32, usize)> {
+    use exact_core::keyed::schedule::Site;
+    let mut path = Vec::new();
+    for (site, index) in context.mount_sites() {
+        let (mut parent, order) = match site {
+            Site::Use(i) => {
+                let site = &p.component_uses[i as usize];
+                (site.parent, site.order)
+            }
+            Site::Branch(i) => {
+                let site = &p.regions[i as usize];
+                (site.parent, site.order)
+            }
+            _ => unreachable!(),
+        };
+        path.push((order, index));
+        while let Some(id) = parent {
+            let node = p.node(id);
+            path.push((node.order, 0));
+            parent = node.parent;
+        }
+    }
+    path.reverse();
+    path
+}
 
 /// The instance timers a turn leaves, staged inside it as [`gate_step`] stages the root's:
 /// an instance that mounts arms its def's timers (from `now_ms`, as the root's arm at
@@ -375,27 +524,44 @@ pub(super) fn reconcile<const DATA: bool>(
     now_ms: f64,
 ) -> Result<Instances, ActionError> {
     let mut next = Instances::new();
+    let mut mounted = Vec::new();
+    let mut last = 0;
     let malformed = |_| ActionError::Trap(Trap::Malformed { pc: 0 });
+    let timers = |use_id| {
+        let def = p.component_use(exact_plan::ComponentUsesId(use_id)).def;
+        let rows = &p.component_def_timers;
+        let at = rows.binary_search_by_key(&def.0, |row| row.def.0).ok()?;
+        let row = &rows[at];
+        let reads = !locals.is_empty()
+            && row.timers.iter().any(|id| {
+                let timer = &p.timers[id.0 as usize];
+                timer.gated || timer.keyed
+            });
+        Some((row, reads))
+    };
     for instances in live {
-        for (address, use_id, context) in instances.component_uses(locals) {
-            let def = p.component_use(exact_plan::ComponentUsesId(use_id)).def;
-            let Some(row) = p.component_def_timers.iter().find(|r| r.def == def) else {
-                continue;
-            };
+        for (address, row, context) in instances.component_uses(locals, timers) {
             for index in row.timers.start..row.timers.start + row.timers.len {
                 let index = index as usize;
-                let key = (index, Rc::<str>::from(address));
+                let key = (index, address.clone());
                 let t = &p.timers[index];
                 let mut timer = match state.instance_timers.get(&key) {
-                    Some(old) => old.clone(),
+                    Some(old) => {
+                        last = last.max(old.order);
+                        old.clone()
+                    }
                     None => {
                         let code = |on, code| match on {
                             true => state.bodies.resolve(p, code).map(|s| s.to_vec()),
                             false => Ok(Vec::new()),
                         };
                         let immediate = !(t.gated || t.keyed || t.change);
+                        mounted.push((mount_path(p, &context), key.clone()));
                         Instance {
+                            order: 0,
                             slot: TimerSlot {
+                                #[cfg(not(exact_literal_timers))]
+                                computed_ms: 0.0,
                                 gate: code(t.gated, t.gate).map_err(malformed)?,
                                 key: code(t.keyed, t.key).map_err(malformed)?,
                                 armed: immediate,
@@ -429,6 +595,13 @@ pub(super) fn reconcile<const DATA: bool>(
             }
         }
     }
+    // Addresses sort by key. Assign a position only on mount so moving a row
+    // never changes the order of simultaneous callbacks.
+    mounted.small_sort();
+    for (_, key) in mounted {
+        last += 1;
+        next.get_mut(&key).unwrap().order = last;
+    }
     Ok(next)
 }
 
@@ -438,8 +611,9 @@ pub(super) fn instance_due(timers: &Instances, plan: &Plan, pending: bool) -> Op
         .iter()
         .filter(|(_, t)| t.slot.armed && t.slot.next_ms.is_finite())
         .filter(|((i, _), _)| !pending || plan.timers[*i].wait != 2)
-        .map(|((i, _), t)| (t.slot.next_ms, *i))
-        .min_by(|(a, ia), (b, ib)| a.total_cmp(b).then(ia.cmp(ib)))
+        .map(|((i, _), t)| (t.slot.next_ms, t.order, *i))
+        .min_by(|(a, ia, _), (b, ib, _)| a.total_cmp(b).then(ia.cmp(ib)))
+        .map(|(at, _, index)| (at, index))
 }
 
 #[cfg(test)]

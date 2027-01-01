@@ -73,6 +73,9 @@ inductive Instr where
   /-- `current(x)` (LLP 1161.001 D1): whether resource `r` shows an answer
   to its current call arguments. -/
   | currentResource (r : Nat)
+  /-- A compiled-once function's body with the top `arity` values as its
+  first locals (`VmRows` runs it). -/
+  | callFn (f : Nat)
   deriving Repr, BEq, Inhabited, DecidableEq
 
 abbrev Code := List Instr
@@ -106,6 +109,21 @@ structure Frame where
   bound : Option Value := .none
   deriving Inhabited
 
+/-- How a call runs a function's body, and the kind of the value it leaves. -/
+inductive FunctionForm where
+  /-- Number operators on number parameters. -/
+  | arithmetic
+  /-- Any steps that leave a number. -/
+  | number
+  /-- Any steps that leave a bool. -/
+  | bool
+  deriving Inhabited, BEq
+
+def FunctionForm.leaves : FunctionForm → Value → Bool
+  | .bool, .bool _ => true
+  | .arithmetic, .num _ | .number, .num _ => true
+  | _, _ => false
+
 /-- Everything a body may read, by index, as the runner's `Env` holds it. -/
 structure Env where
   /-- Slots by index. `none`: an owned slot with no instance in force. -/
@@ -138,6 +156,8 @@ structure Env where
   routes : Route.Table := []
   /-- The strings tables `t` reads (the plan's `locales`). -/
   strings : Format.Tables := []
+  /-- The plan's functions, (form, arity, body), by index. -/
+  functions : List (FunctionForm × Nat × List Instr) := []
   deriving Inhabited
 
 /-- What a body asks for, in execution order. -/
@@ -429,6 +449,7 @@ def exec (size : Nat) (env : Env) (i : Instr) (m : Machine) : Out :=
     if !m.cbs.isEmpty then .error .malformed
     else .ok (.done (m.stack.head?.getD .unit) m.fx)
   | .nativeProps _ => .error (.unsupported "NativeProps")
+  | .callFn _ => .error (.unsupported "CallFn")
   | .map off | .filter off =>
     let stop := m.pc + 1 + off
     if stop > size then .error .badJump else do
@@ -522,10 +543,10 @@ def opcodes : List (String × List Operand) :=
    ("PendingResource", [.idx]), ("PendingMutation", [.idx]), ("FailedResource", [.idx]),
    ("NativeProps", [.u32]), ("LoadIndex", [.u16]), ("Map", [.u32]), ("Filter", [.u32]),
    ("FailureResource", [.idx]), ("FailedMutation", [.idx]), ("FailureMutation", [.idx]),
-   ("CurrentResource", [.idx]), ("MoreResource", [.idx]), ("RetryResource", [.idx]),
+   ("CurrentResource", [.idx]), ("CallActionProp", [.idx, .u16]), ("MoreResource", [.idx]), ("RetryResource", [.idx]),
    ("HasMoreResource", [.idx]), ("CappedResource", [.idx]), ("PendingMoreResource", [.idx]),
    ("FailedMoreResource", [.idx]), ("FailureMoreResource", [.idx]),
-   ("CallActionProp", [.idx, .u16])]
+   ("CallFn", [.idx]), ("CountScalars", [])]
 
 /-- What decoding needs from the plan besides the bytes: its string pool,
 each type's (name, field count), and the roster in wire order with each
@@ -640,6 +661,8 @@ def decode (pool : Pool) (bs : ByteArray) : Except String Code := do
       | "FailedMutation" => pure (.failedMutation a0)
       | "FailureMutation" => pure (.failureMutation a0)
       | "CurrentResource" => pure (.currentResource a0)
+      | "CallFn" => pure (.callFn a0)
+      | "CountScalars" => pure (.call "Array.from(...).length" 1)
       | "NativeProps" => pure (.nativeProps a0)
       | "Map" => do pure (.map (← off a0))
       | "Filter" => do pure (.filter (← off a0))
@@ -676,5 +699,6 @@ def Instr.text : Instr → String
   | .failedMutation m => s!"FailedMutation {m}"
   | .failureMutation m => s!"FailureMutation {m}"
   | .currentResource r => s!"CurrentResource {r}"
+  | .callFn f => s!"CallFn {f}"
 
 end Contract.Vm

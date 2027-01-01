@@ -2,6 +2,7 @@
 use super::super::{array_index, json_kind, scalar_kind, Counts, Got, Reader, Selection};
 use super::{spelled_number, Checked, Numbers};
 use exact_core::CoreFault::{self, MalformedRecord as Bad};
+use exact_core::SmallSort;
 use exact_js_value::Shape;
 use exact_plan::Value;
 
@@ -36,7 +37,7 @@ struct Mapped<'a> {
 }
 
 fn scalar(shape: &Shape) -> &Shape {
-    match shape {
+    match shape.without_default() {
         Shape::Option(inner) => inner,
         shape => shape,
     }
@@ -89,9 +90,12 @@ impl Numbers for Mapped<'_> {
             values.try_reserve(fields.len())?;
             for (slot, (value, (_, shape))) in found.into_iter().zip(fields).enumerate() {
                 let (value, actual) = value.unwrap_or((None, "missing"));
-                match (value, shape, actual) {
+                match (value, shape.without_default(), actual) {
                     (Some(v), Shape::Option(_), _) => values.push(Value::some(v)),
                     (Some(v), _, _) => values.push(v),
+                    (None, _, "missing") if shape.has_default() => {
+                        values.push(shape.spelled_default().ok_or(Bad)?);
+                    }
                     (None, Shape::Option(_), "missing" | "null") => values.push(Value::NONE),
                     _ => {
                         let expected = scalar_kind(shape);
@@ -213,7 +217,7 @@ pub(crate) fn select_mapped_by(
             slot,
         });
     }
-    paths.sort_by(|a, b| a.path.cmp(&b.path));
+    paths.small_sort_by(|a, b| a.path.cmp(&b.path));
     if paths.is_empty()
         || paths.windows(2).any(|p| {
             p[1].path.starts_with(&p[0].path)

@@ -6,20 +6,34 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Builds the carrier of an app. The carrier itself and the hosts on a device leave it out.
+build = ["dep:exact-plan", "dep:exact-core-plan", "dep:exact-module-schema", "dep:sha2", "dep:toml", "dep:syn"]
+
+# Serves the files of an app to its data source.
+files = ["dep:exact-fs", "dep:exact-grants"]
+
 [dependencies]
+exact-fs = { path = "../../fs", optional = true }
+exact-grants = { path = "../../grants", optional = true }
+exact-plan = { path = "../../plan", optional = true }
+exact-core-plan = { path = "../core-plan", optional = true }
 exact-data-seam = { path = "../../data/seam" }
 exact-engine-api = { path = "../api" }
 exact-logic-abi = { path = "../../logic/abi" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "1"
-sha2 = "0.10"
+exact-module-schema = { path = "../../modules/schema", optional = true }
+sha2 = { version = "0.10", optional = true }
+toml = { version = "1", optional = true }
+syn = { version = "2", features = ["full"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4"
 miow = "0.6.1"
 
 [dev-dependencies]
+exact-engine-carrier = { path = ".", features = ["build", "files"] }
 tempfile = "3"
 exact-canvas-fixture = { path = "tests/fixtures/rectangle" }
 serde_json = "1"

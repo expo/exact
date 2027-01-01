@@ -3,6 +3,9 @@ use exact_plan::{bytecode::instructions, Code, Opcode, Plan};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
+
 const FEED: &str = r#"
 type Page = {
   items: number[4],
@@ -63,7 +66,7 @@ fn baking_leaves_page_zero_for_launch() {
 }
 
 #[test]
-fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_parameters() {
+fn paginated_query_key_reads_arguments_and_continuation_but_not_gate_or_private_parameters() {
     let plan = contract::compile(FEED).unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     let [page] = plan.resource_pages.as_slice() else {
@@ -76,9 +79,8 @@ fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_param
         ops(&plan, page.query_key_expr),
         [
             (Opcode::LoadSlot, 0),
-            (Opcode::LoadSlot, 1),
             (Opcode::LoadSlot, 2),
-            (Opcode::List, 3),
+            (Opcode::List, 2),
             (Opcode::Return, 0),
         ]
     );
@@ -147,10 +149,11 @@ fn admission_requires_the_exact_page_query_tuple() {
     let mut builder = PlanBuilder::from_plan(plan);
     for (slots, wrap) in [
         (&[][..], false),
-        (&[0, 1], false),
-        (&[0, 2, 1], false),
-        (&[0, 1, 0, 2], false),
-        (&[0, 1, 2], true),
+        (&[0], false),
+        (&[2, 0], false),
+        (&[0, 0, 2], false),
+        (&[0, 1, 2], false),
+        (&[0, 2], true),
     ] {
         let mut key = Asm::new();
         for &slot in slots {
@@ -306,17 +309,10 @@ fn plain_plans_keep_their_wire_image() {
     let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     let plan = contract::compile_path(&hello).unwrap();
     assert!(plan.resource_pages.is_empty());
-    let mut bytes = plan.encode();
+    let bytes = plan.encode();
     assert_eq!(bytes.len(), 257);
-    // The two tables can change independently of Hello's plan layout.
-    assert_eq!(bytes[8..16], exact_plan::FORMAT_DIGEST.to_le_bytes());
     assert_eq!(
-        bytes[16..24],
-        exact_kernel_style::SCHEMA_DIGEST.to_le_bytes()
-    );
-    bytes[8..24].fill(0);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(bytes)),
+        format!("{:x}", Sha256::digest(digests::without_digests(bytes))),
         "704a97aefb46bbfb39633930a38a976f02832643a709b145840b8ad4094b6638"
     );
 }

@@ -288,6 +288,12 @@ impl CallHostState {
         self.console_lines.push(line);
     }
 
+    /// Add a warning of the host's own.
+    #[cfg(exact_skipped_lists)]
+    pub(crate) fn warn(&mut self, message: &str) {
+        self.record_console_line("warn", format!("[warn] {message}"), message.len());
+    }
+
     /// Record that a line passed what is left of the call's console bytes, as
     /// `record_console` does for a line too long to keep.
     fn console_overflow(&mut self) {
@@ -531,6 +537,8 @@ fn make_subtle_digest_cb() -> CapCallback {
             Sha::Sha384
         } else if alg_str.eq_ignore_ascii_case("SHA-512") {
             Sha::Sha512
+        } else if alg_str.eq_ignore_ascii_case("SHA-1") {
+            Sha::Sha1
         } else {
             let err_msg = format!(
                 "unsupported digest algorithm: {}",
@@ -566,15 +574,19 @@ fn make_subtle_digest_cb() -> CapCallback {
 pub(crate) fn prelude_callbacks(
     state: Rc<RefCell<CallHostState>>,
     grants: StatelessGrants,
-    fixed: impl Fn() -> Option<i64> + 'static,
+    system_clock: impl Fn() -> bool + 'static,
 ) -> [CapCallback; PRELUDE_CAP_COUNT] {
     let deny = || -> CapCallback { Box::new(|vm, _, _| Err(vm.make_type_error(RANDOM_DENIED))) };
-    let now = crate::clock::now(grants.clock, fixed, state.borrow().counters.clone());
+    let now = crate::clock::now(grants.clock, system_clock, state.borrow().counters.clone());
     let [values, uuid, digest] = if grants.crypto_random {
         [
             make_get_random_values_cb(state.clone()),
             make_random_uuid_cb(state.clone()),
-            make_subtle_digest_cb(),
+            if exact_plan::IBEX_DIGEST {
+                make_subtle_digest_cb()
+            } else {
+                deny()
+            },
         ]
     } else {
         [deny(), deny(), deny()]
@@ -676,6 +688,9 @@ pub(crate) fn install_prelude_globals(
     scope.vm().print_sink = Some(Box::new(|_| {}));
     exact_plan::link_ibex_url! {
         crate::web_events::url::install(scope.vm()).map_err(|_| VmError::OutOfMemory)?;
+    }
+    exact_plan::link_ibex_normalize! {
+        ibex_vm::web_apis::normalize::install(scope.vm()).map_err(|_| VmError::OutOfMemory)?;
     }
     Ok(slots)
 }

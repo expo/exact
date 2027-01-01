@@ -4,7 +4,6 @@ use super::*;
 use std::time::Instant;
 
 const SIZES: [u32; 3] = [100, 1_000, 8_000];
-#[cfg(exact_native)]
 const SELECT_TOP_READS: usize = 4;
 
 fn assert_growth(counts: [usize; 3], bound: usize) -> Refusal {
@@ -45,18 +44,13 @@ fn apply_edit(
 
 #[test]
 fn navigation_url_and_first_inert_edits_read_only_changed_rows() {
-    #[cfg(exact_native)]
-    let selections = [false, true];
-    #[cfg(not(exact_native))]
-    let selections = [false];
-    for selected in selections {
+    for selected in [false, true] {
         let mut urls = [0; 3];
         let mut inert = [0; 3];
         let mut outlet = [0; 3];
         let mut seeded_outlet = [0; 3];
         let mut seeded_urls = [0; 3];
         let mut seeded_inert = [0; 3];
-        #[cfg(exact_native)]
         let (mut select_top, mut seeded_select) = ([0; 3], [0; 3]);
         for (i, visits) in SIZES.into_iter().enumerate() {
             let root = node_item(1, 1, 0., 0, (2..2 + visits).collect());
@@ -66,12 +60,7 @@ fn navigation_url_and_first_inert_edits_read_only_changed_rows() {
             for id in 2..2 + visits {
                 let mut entry =
                     Entry::new(u64::from(id), id, 1, id, Presentation::Push as u32, 0, 0, 0);
-                #[cfg(exact_native)]
-                {
-                    entry.presented_stack = u32::from(selected);
-                }
-                #[cfg(not(exact_native))]
-                let _ = (&mut entry, selected);
+                entry.presented_stack = u32::from(selected);
                 sides.entries.insert(entry.visit, (entry, format!("/visit/{id}")));
             }
             let items: Vec<_> = std::iter::once(&root).chain(&leaves).collect();
@@ -99,20 +88,22 @@ fn navigation_url_and_first_inert_edits_read_only_changed_rows() {
             inert[i] = work.entry_reads;
             assert!(after_inert.inert(leaf.node.node));
             assert_eq!(after_inert.covered, base.covered);
-            let mut rows = Sides::default();
-            let mut former_top = sides.entries[&visit].0;
-            former_top.order = 0;
-            rows.entries.insert(visit, (former_top, "/moved".into()));
-            let reorder = encode(header(2, 0), &[1], &[], &rows, vec![]).unwrap();
-            let (after_order, work) = apply_edit(&base, &reorder, ApplySeed::None);
-            outlet[i] = work.entry_reads;
-            assert!(after_order.navigation_covered(visit as u32));
-            assert!(!after_order.navigation_covered(visit as u32 - 1));
-            assert_eq!(after_order.covered.len(), visits as usize - 1);
-            seeded_outlet[i] =
-                apply_edit(&base, &reorder, ApplySeed::RebuildCoverage).1.entry_reads;
+            // Reordering the top or deselecting its tab exposes the same row.
+            let top = sides.entries[&visit].0;
+            let edits = [Entry { order: 0, ..top }, Entry { presented_stack: 0, ..top }];
+            for former_top in edits.into_iter().take(if selected { 2 } else { 1 }) {
+                let mut rows = Sides::default();
+                rows.entries.insert(visit, (former_top, "/moved".into()));
+                let reorder = encode(header(2, 0), &[1], &[], &rows, vec![]).unwrap();
+                let (after_order, work) = apply_edit(&base, &reorder, ApplySeed::None);
+                outlet[i] = outlet[i].max(work.entry_reads);
+                assert!(after_order.navigation_covered(visit as u32));
+                assert!(!after_order.navigation_covered(visit as u32 - 1));
+                assert_eq!(after_order.covered.len(), visits as usize - 1);
+                seeded_outlet[i] = seeded_outlet[i]
+                    .max(apply_edit(&base, &reorder, ApplySeed::RebuildCoverage).1.entry_reads);
+            }
             // Select the visible top: a tab appears, and every other entry stays covered.
-            #[cfg(exact_native)]
             if !selected {
                 let mut chosen = sides.entries[&visit].clone();
                 chosen.0.presented_stack = 1;
@@ -142,15 +133,14 @@ fn navigation_url_and_first_inert_edits_read_only_changed_rows() {
             let refusal = assert_growth(seeded_outlet, 4).unwrap_err();
             assert!(refusal.contains("exceed bound"));
             println!("outlet rebuild refused: {refusal}");
-        }
-        // Selecting the visible top reads the changed row twice (validation and shape), then
-        // the two outlet tops the mode change reevaluates.
-        #[cfg(exact_native)]
-        if !selected {
-            assert_growth(select_top, SELECT_TOP_READS).unwrap();
-            let refusal = assert_growth(seeded_select, SELECT_TOP_READS).unwrap_err();
-            assert!(refusal.contains("exceed bound"));
-            println!("selection rebuild refused: {refusal}");
+            // Selecting the visible top reads the changed row twice (validation and shape), then
+            // the two outlet tops the mode change reevaluates.
+            if !selected {
+                assert_growth(select_top, SELECT_TOP_READS).unwrap();
+                let refusal = assert_growth(seeded_select, SELECT_TOP_READS).unwrap_err();
+                assert!(refusal.contains("exceed bound"));
+                println!("selection rebuild refused: {refusal}");
+            }
         }
         let url_refusal = assert_growth(seeded_urls, 2).unwrap_err();
         let inert_refusal = assert_growth(seeded_inert, 0).unwrap_err();
@@ -295,6 +285,31 @@ fn nested_list_rows_share_the_walk_to_the_root() {
         assert_eq!(after.tables(), walk.tables());
         reads[i] = work.parent_reads;
         assert!(extra.parent_reads > depth as usize);
+
+        // Move each leaf under the next row and give it a child. The rows
+        // still share one path through unchanged ancestors.
+        let mut moved = Vec::new();
+        for i in 0..32 {
+            let row = depth + 2 + i * 2;
+            let leaf = depth + 3 + ((i + 31) % 32) * 2;
+            let child = row + 64;
+            moved.push(node_item(row, 1, 0., 0, vec![leaf]));
+            moved.push(node_item(leaf, 1, 0., 0, vec![child]));
+            moved.push(node_item(child, 1, 0., 0, vec![]));
+        }
+        let rows = moved.iter().collect::<Vec<_>>();
+        let delta = encode(header(3, 0), &[1], &rows, &Sides::default(), vec![]).unwrap();
+        let (next, work) = apply_edit(&after, &delta, ApplySeed::None);
+        assert_eq!(next.parent(depth + 3), Some(depth + 4));
+        assert!(work.parent_reads <= depth as usize + 128);
+
+        // A single walk has no shared path to remember.
+        let from = node_item(depth + 4, 1, 0., 0, vec![]);
+        let to = node_item(depth + 2, 1, 0., 0, vec![depth + 65, depth + 3]);
+        let items = [&from, &to, next.item(depth + 3).unwrap()];
+        let delta = encode(header(4, 0), &[1], &items, &Sides::default(), vec![]).unwrap();
+        let (_, work) = apply_edit(&next, &delta, ApplySeed::None);
+        assert_eq!(work.listings, 4);
     }
     assert_growth(reads, 100).unwrap();
 }
@@ -329,6 +344,40 @@ fn moving_a_root_under_its_grandchild_refuses_the_first_live_node() {
         assert_eq!(scene.parents, base.parents);
         assert_eq!(scene.header, base.header);
     }
+}
+
+#[test]
+fn a_replaced_branch_and_a_moved_leaf_still_check_their_new_ancestors() {
+    let item = |id, children| node_item(id, 1, 0., 0, children);
+    let root = item(1, vec![2, 5]);
+    let branch = item(2, vec![3]);
+    let middle = item(3, vec![4]);
+    let leaf = item(4, vec![]);
+    let other = item(5, vec![]);
+    let sides = Sides::default();
+    let whole =
+        encode(header(1, 1), &[1], &[&root, &branch, &middle, &leaf, &other], &sides, vec![])
+            .unwrap();
+    let mut scene = Snapshot::default();
+    scene.apply(&whole).unwrap();
+    let root = item(1, vec![5]);
+    let replaced = node_item(2, 2, 0., 0, vec![3]);
+    let gone = Removal::new(branch.node.key(), Table::Node as u32);
+    let closes = item(4, vec![2]);
+    let cycle =
+        encode(header(2, 0), &[1], &[&root, &replaced, &closes], &sides, vec![gone]).unwrap();
+    assert!(scene.apply(&cycle).unwrap_err().contains("own ancestor"));
+    assert_eq!(scene.item(2).unwrap().node.generation, 1);
+
+    // Move the leaf to the other branch before putting its old ancestor under it.
+    let other = item(5, vec![4]);
+    let middle = item(3, vec![]);
+    let delta =
+        encode(header(2, 0), &[1], &[&root, &other, &closes, &branch, &middle], &sides, vec![])
+            .unwrap();
+    scene.apply(&delta).unwrap();
+    assert_eq!(scene.parent(4), Some(5));
+    assert_eq!(scene.parent(2), Some(4));
 }
 
 #[test]

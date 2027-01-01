@@ -4,9 +4,11 @@
 //! a `class=` style, or from the tag itself. [`lower_all`](crate::lower_all)
 //! returns it beside the plan; the plan's bytes never carry any of it.
 
-use contract_syntax::{Component, Expanded, Instance, Node, Span};
+use contract_syntax::{Component, Expanded, Expr, Instance, Node, Span};
+use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,13 +56,101 @@ pub struct BindingSpans {
     pub events: std::collections::BTreeMap<(u32, u32), Span>,
 }
 
-/// Where every row the map describes came from, in plan order.
+/// Host-dependent fields by qualified name, shared by admission and web publication.
+pub type EventFields = std::collections::BTreeMap<&'static str, EventField>;
+
+/// The functions expanded in place, by the code body that holds them.
+pub type Expansions = std::collections::BTreeMap<Vec<u8>, Vec<exact_plan::asm::Expansion>>;
+
+/// Reads of one event field.
 #[derive(Debug, Clone)]
+pub struct EventField {
+    /// First source location for the host diagnostic.
+    pub first: Span,
+    /// Handlers that read the field, including through a component action.
+    pub actions: std::collections::BTreeSet<exact_plan::ActionsId>,
+    /// Actions that need the field only if one of these callback slots reads it.
+    pub forwarded:
+        std::collections::BTreeMap<exact_plan::ActionsId, std::collections::BTreeSet<u32>>,
+}
+
+/// A path in `files=` that the source gives in full or, before its first `${…}`, in part.
+#[derive(Clone, Debug)]
+pub struct DragPath {
+    /// The path, or its literal start.
+    pub text: String,
+    /// Whether `text` is the full path.
+    pub whole: bool,
+    /// Where it is written.
+    pub span: Span,
+}
+
+/// The `::backdrop` rows of a dialog.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Backdrop {
+    /// The first of them.
+    pub span: Span,
+    /// The colour as written.
+    pub color: Option<(Span, String)>,
+    /// Where the block asks for a blur.
+    pub blur: Option<Span>,
+    /// The dialog is always an alert.
+    pub alert: bool,
+    /// The dialog can also open as a popover.
+    pub popover: bool,
+    /// UIKit can place a painted panel over the document.
+    pub painted_panel: bool,
+}
+
+// UIKit selects a panel if either scheme has visible paint. A computed
+// colour can select a panel even when its value is unknown at check time.
+fn panel_background(value: &Expr) -> bool {
+    crate::shorthands::literals(value).is_none_or(|choices| {
+        choices.into_iter().any(|(text, _)| {
+            exact_kernel_style::StyleValue::Text(text.into())
+                .color_value(StyleId::BackgroundColor)
+                .is_ok_and(|c| c.resolve(false).a() != 0 || c.resolve(true).a() != 0)
+        })
+    })
+}
+
+impl Backdrop {
+    pub(crate) fn of(attrs: &[contract_syntax::Attr]) -> Option<Self> {
+        use contract_syntax::Expr;
+        // A later row replaces an earlier one, as in the plan.
+        let last = |name: &str| attrs.iter().rfind(|a| a.name == name);
+        let color = last("::backdrop background-color").and_then(|a| match &a.value {
+            Expr::Str(text, _) => Some((a.span, text.clone())),
+            _ => None,
+        });
+        let blur = last("::backdrop backdrop-filter").map(|a| a.span);
+        let spans = color.iter().map(|(span, _)| *span).chain(blur);
+        Some(Self {
+            span: spans.min()?,
+            color,
+            blur,
+            alert: last("role")
+                .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
+            popover: last("popover").is_some(),
+            painted_panel: last("background-color").is_some_and(|a| panel_background(&a.value))
+                && last("navigationDetent").is_none()
+                && last("navigationGrabber")
+                    .is_none_or(|a| matches!(&a.value, Expr::Str(s, _) if s == "auto")),
+        })
+    }
+}
+
+/// Where every row the map describes came from, in plan order.
+#[derive(Default, Debug, Clone)]
 pub struct Sites {
+    /// The compiler's checked design for source links, shared by copies of the map.
+    pub design: Option<std::sync::Arc<SiteDesign>>,
     pub(crate) capture_omissions: bool,
     pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
     pub surface_signatures: Option<std::collections::BTreeMap<u32, Vec<crate::SurfaceType>>>,
+    /// Whether a surface call whose argument types are unknown is refused.
+    pub(crate) needs_signatures: bool,
     /// Declaration choices, compiled separately from the release plan.
     pub selections: Vec<crate::Selection>,
     /// The development evaluator's plan, absent when no choice needs it.
@@ -81,6 +171,8 @@ pub struct Sites {
     pub instances: Vec<Instance>,
     /// Calls finish after their slot fills. Keep the plan ID beside each call site.
     pub component_uses: Vec<(Span, exact_plan::ComponentUsesId)>,
+    /// Radio rows whose development presenter must report a fallback.
+    pub required_segments: Vec<(u32, Span)>,
     /// The declaring instance of each plan region.
     pub regions: Vec<u32>,
     /// Each plan region's `if`, `for` or `match` declaration: its first token and its last.
@@ -98,26 +190,235 @@ pub struct Sites {
     pub resources: Vec<Declared>,
     /// The plan's actions, a child's lifted `name#N` included.
     pub actions: Vec<Declared>,
+    /// Only root tasks have spans here. Component timers follow them in the plan.
     pub(crate) timers: Vec<Span>,
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
     pub binding_spans: Option<BindingSpans>,
     /// Names of root tool declarations, in plan order, for host admission.
     pub tool_names: Box<[Span]>,
-    /// Authored sheet heights on modal routes, for host admission.
-    pub modal_detents: Box<[Span]>,
-    /// First read of the click count, for hosts that cannot supply it.
-    pub mouse_detail: Option<Span>,
-    /// Literal file paths in share requests, once per authored entry.
-    pub share_paths: std::collections::BTreeSet<Span>,
-    /// First applied dialog backdrop declaration.
-    pub backdrop: Option<Span>,
+    /// Drop handlers on fully mounted tile grids.
+    pub grid_reorder: std::collections::BTreeSet<Span>,
+    /// Reads of host-dependent fields, keyed by qualified name.
+    pub event_fields: EventFields,
+    /// For the web, which writes a repeated function once.
+    pub expansions: Expansions,
+    pub(crate) current_action: Option<exact_plan::ActionsId>,
+    pub(crate) event_stores: BTreeMap<&'static str, BTreeSet<exact_plan::ActionsId>>,
+    saved_fields: BTreeSet<&'static str>,
+    /// Suppression checkboxes, once per declaration.
+    pub alert_checkboxes: std::collections::BTreeSet<Span>,
+    /// First button receiving an ordered snapshot of row keys.
+    pub list_action: Option<Span>,
+    /// First keyed list selection binding.
+    pub list_selection: Option<Span>,
+    /// First dialog bound to an item.
+    pub dialog_bind: Option<Span>,
+    /// First query of a split decision.
+    pub split_read: Option<Span>,
+    /// First task or request that asks whether its page is on screen.
+    pub visit_visible: Option<Span>,
+    /// First use of a component on a page that owns a task.
+    pub page_task: Option<Span>,
+    /// First use of the choice to hide a split's pane, and its spelling.
+    pub pane_choice: Option<(String, Span)>,
+    /// First width or bound on an inspector column.
+    pub inspector_width: Option<Span>,
+    /// First preferred width requested by a form sheet.
+    pub form_width: Option<Span>,
+    /// First explicit placement on a sheet route.
+    pub sheet_placement: Option<Span>,
+    /// First call that copies a mounted picture.
+    pub copy_image: Option<Span>,
+    /// The literal canvas argument of each motion request, independent of its mutation key.
+    pub motion_canvases: std::collections::BTreeMap<(exact_plan::ActionsId, usize), String>,
+    /// Calls that can share app files. A computed list has no literal entries.
+    pub share_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
+    /// The first `"#id"` in the `files=` of each share, keyed the same way.
+    pub share_pictures: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The `preview=` of each share, keyed the same way.
+    pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The path of each showFile call, with its value when literal.
+    pub shown_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
+    /// A grip that offers both copy and move.
+    pub reorder_copy: Option<Span>,
+    /// Each file list and the optional public field offered with it.
+    pub drag_files: Vec<(Span, Option<&'static str>)>,
+    /// What the source says about the paths in them.
+    pub drag_paths: Vec<DragPath>,
+    /// The rows that a press gives a named child, for the hosts that leave them out.
+    pub pressed_children: Vec<(Span, String)>,
+    /// First node with inline atoms, for host admission.
+    pub atoms: Option<Span>,
+    /// First node whose atoms no native host draws: those without `atomFaces`.
+    pub undrawn_atoms: Option<Span>,
+    /// First field whose decorations change its font, with the name of one and its property.
+    pub decoration_font: Option<(Span, String, &'static str)>,
+    /// The `::backdrop` of each dialog that has one, for host admission.
+    pub backdrops: std::collections::BTreeSet<Backdrop>,
+    /// First route that says how it enters or leaves, for host admission.
+    pub page_motion: Option<Span>,
+    /// First drop that needs a host with section-local row positions.
+    pub section_reorder: Option<Span>,
+    /// First keyboard dismissal request on a multiline editor.
+    pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
+    /// First text that says how a screen reader reads its words.
+    pub speak_as: Option<Span>,
+    /// First element whose details a screen reader offers on demand.
+    pub access_details: Option<Span>,
+    /// First `list` on a range, whose suggestions a host marks along the track.
+    pub slider_marks: Option<Span>,
+    /// First `list` on a text field.
+    pub field_suggestions: Option<Span>,
+    /// First date picker with a list.
+    pub date_suggestions: Option<Span>,
+    /// First date picker with multiple selection.
+    pub multiple_dates: Option<Span>,
+    /// First file input that takes a folder.
+    pub folder_input: Option<Span>,
+    /// First file input whose `accept` the app computes.
+    pub computed_accept: Option<Span>,
+    /// First named group that always opens a menu.
+    pub compact_group: Option<Span>,
+    /// First editable navigation title.
+    pub title_editor: Option<Span>,
+    /// First command in the navigation title's menu.
+    pub title_menu: Option<Span>,
+    /// First header with a user arrangement.
+    pub bar_customization: Option<Span>,
+    /// First button reserved for a navigation item’s trailing edge or overflow.
+    pub bar_placement: Option<Span>,
+    /// First priority on a button in the iOS bottom toolbar.
+    pub bottom_priority: Option<Span>,
+    /// First bar button with a visibility preference.
+    pub visibility_priority: Option<Span>,
+    /// First bar button with an axis preference.
+    pub bar_axis: Option<Span>,
+    /// First routed editor with a departure condition.
+    pub confirm_leave: Option<Span>,
+    /// First route or navigation root that chooses how Back looks.
+    pub back_display: Option<Span>,
+    /// First search tab that stands apart.
+    pub tab_placement: Option<Span>,
+    /// First element that defers a system gesture.
+    pub gesture_edges: Option<Span>,
+    /// First request for Android navigation button contrast.
+    pub navigation_icons: Option<Span>,
+    /// First date picker that limits selection to listed days.
+    pub list_only: Option<Span>,
+    /// First `list` on a time, date and time or colour picker.
+    pub picker_suggestions: Option<Span>,
+    /// First element that says where VoiceOver's touch starts.
+    pub activation_point: Option<Span>,
+    /// First element naming drag destinations for VoiceOver.
+    pub drop_points: Option<Span>,
+    /// First element naming drag sources for VoiceOver.
+    pub drag_points: Option<Span>,
+    /// First button designated for Magic Tap.
+    pub magic_tap: Option<Span>,
+    /// First button designated for accessibility Escape.
+    pub escape_action: Option<Span>,
+    /// First button that turns a page for continuous reading.
+    pub page_next: Option<Span>,
+    /// First list offering a VoiceOver rotor.
+    pub list_rotors: Option<Span>,
+    /// First button that shares its glass with others.
+    pub glass_unions: Option<Span>,
+    /// First button with other spoken names.
+    pub input_labels: Option<Span>,
+    /// First button with a spoken value.
+    pub button_value: Option<Span>,
+    /// First colour input that edits opacity.
+    pub color_alpha: Option<Span>,
+    /// First slider whose fill starts at a neutral value.
+    pub neutral_value: Option<Span>,
+    /// First select that shows a wheel.
+    pub select_wheel: Option<Span>,
+    /// First range that can hide its thumb.
+    pub slider_thumbless: Option<Span>,
+    /// First slider with a limit on selectable values.
+    pub slider_limits: Option<Span>,
+    /// First range drawn as a stepper.
+    pub stepper: Option<Span>,
+    /// Authored uses of each inline SVG filter element, before component reuse.
+    pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First explicit default button in a header or alert.
+    pub return_default: Option<Span>,
+    /// First header button with a system role.
+    pub button_role: Option<Span>,
+    /// First native button that shows a spinner.
+    pub button_spinner: Option<Span>,
+    /// First alert with an explicit Quit policy.
+    pub alert_quit: Option<Span>,
+    /// First alert with a severity.
+    pub severity: Option<Span>,
+    /// First picture in an alert.
+    pub alert_icon: Option<Span>,
+    /// First button with a window activation policy.
+    pub accepts_first_click: Option<Span>,
+    /// First box that moves the window.
+    pub app_region: Option<Span>,
+    /// Native buttons outside a menu that can stack two texts, for host admission.
+    pub button_subtitles: std::collections::BTreeSet<Span>,
+    /// First keyframe with independent horizontal and vertical scale.
+    pub scale_pair: Option<Span>,
+    /// First `transform` list on a box that no row expresses,
+    /// and its first function that has no row, for host admission.
+    pub transform: Option<(Span, Option<String>)>,
+    /// The first list in keyframes, for a diagnostic at the animated function.
+    pub animated_transform: Option<(Span, Option<String>)>,
+    /// First request for the distances of SwiftUI, for host admission.
+    pub system_spacing: Option<Span>,
+    /// First Markdown field with a block handle.
+    pub block_handles: Option<Span>,
+    /// First layout pan that starts only near one side of its box.
+    pub pan_start: Option<Span>,
+    /// First layout pan that a condition turns on and off.
+    pub pan_switch: Option<Span>,
+    /// Explicit iframe sizing declarations, including the default `auto`.
+    pub frame_sizing: std::collections::BTreeSet<Span>,
+    /// First tooltip invoker for host admission.
+    pub interest: Option<Span>,
+    /// First `aria-actions`, for host admission.
+    pub access_actions: Option<Span>,
+    /// First `lang`, for host admission.
+    pub text_language: Option<Span>,
+    /// First bottom bar that reserves room on a named scroller.
+    pub bottom_bar: Option<Span>,
+    /// First `-exact-scroller-style`, for host admission.
+    pub scroller_style: Option<Span>,
+    /// First `-exact-scroll-clip-margin`, for host admission.
+    pub scroll_clip_margin: Option<Span>,
+    /// First `-exact-max-zoom`, for host admission.
+    pub max_zoom: Option<Span>,
+    /// First `placeholder` or `fadeDuration` of an `image`, for host admission.
+    pub image_fade: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
+    /// The instance whose action wrote each `showModal` and `close`, keyed as `commands`. Another
+    /// component's action can contain the call.
+    pub dialog_commands: std::collections::BTreeMap<(exact_plan::ActionsId, usize), u32>,
+    /// The instance of the called action whose body is lowered.
+    pub(crate) callee: Option<u32>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
+}
+
+/// Layout facts kept only in the development map. The live route selects its bar.
+#[derive(Clone, Copy, Debug)]
+pub enum Presentation {
+    /// Two direct labels or the first departure from that layout.
+    Grouped(Result<&'static str, (Span, &'static str)>, &'static str),
+    /// The mounted route decides whether this header projects.
+    Header,
+    /// A `listStyle` with a word after the style.
+    List(&'static str),
 }
 
 /// One plan node's declaration.
@@ -147,6 +448,8 @@ pub struct NodeSite {
     pub looks: Vec<(&'static str, Vec<(StyleId, Origin)>)>,
     /// The button's compile-time appearance decision, absent on other tags.
     pub button: Option<ButtonSite>,
+    /// Grouped row or header to explain at inspection time.
+    pub presentation: Option<Presentation>,
     /// The part its element is named as (LLP 1139 D2, D5): what the
     /// selection report's `library` joins, since `part=` reaches no host.
     pub part: Option<String>,
@@ -249,7 +552,158 @@ impl Origin {
     }
 }
 
+/// A state write, a comparison or a source can carry the event inside another value.
+pub(crate) fn carries(event: &str, ty: &Ty, shapes: &Shapes) -> bool {
+    fn visit<'a>(
+        event: &str,
+        ty: &'a Ty,
+        shapes: &'a Shapes,
+        seen: &mut BTreeSet<&'a str>,
+    ) -> bool {
+        match ty {
+            Ty::List(t) | Ty::BoundedList(t, _) | Ty::Option(t) => visit(event, t, shapes, seen),
+            Ty::Record(name) if name == event => true,
+            Ty::Record(name) if seen.insert(name) => shapes
+                .map
+                .get(name)
+                .is_some_and(|fields| fields.iter().any(|(_, t)| visit(event, t, shapes, seen))),
+            Ty::TaggedEnum(name) if seen.insert(name) => shapes.tagged_enums[name]
+                .iter()
+                .any(|(_, fields)| fields.iter().any(|(_, t)| visit(event, t, shapes, seen))),
+            _ => false,
+        }
+    }
+    visit(event, ty, shapes, &mut BTreeSet::new())
+}
+
+/// Compact the plan's strings. The bytes of a body name its strings by id, so the functions
+/// expanded in it move to the new bytes.
+pub(crate) fn compact_strings(plan: &mut exact_plan::Plan, sites: Option<&mut Sites>) {
+    let mut none = Expansions::new();
+    let expansions = sites.map_or(&mut none, |sites| &mut sites.expansions);
+    let mut held = Vec::new();
+    if !expansions.is_empty() {
+        plan.each_code(&mut |code| {
+            if let Some(functions) = expansions.remove(plan.code(code)) {
+                held.push((code, functions));
+            }
+        });
+    }
+    plan.compact_strings();
+    for (code, functions) in held {
+        expansions.insert(plan.code(code).to_vec(), functions);
+    }
+}
+
+#[test]
+fn compact_strings_keeps_the_functions_expanded_in_a_body() {
+    use exact_plan::{asm, builder::PlanBuilder, TypeKind};
+    let mut b = PlanBuilder::new(1, 0);
+    let ty = b.primitive(TypeKind::String);
+    b.str("dead");
+    let mut body = asm::Asm::new();
+    body.str(b.str("live"));
+    let function = asm::Expansion {
+        start: 0,
+        end: body.position(),
+        locals: 0,
+        params: Vec::new(),
+        result: TypeKind::String,
+    };
+    body.expansions.push(function.clone());
+    let init = b.code(body);
+    b.slot("title", ty, init);
+    let mut sites = Sites {
+        expansions: std::mem::take(&mut b.expansions),
+        ..Sites::default()
+    };
+    let mut plan = b.finish().unwrap();
+    let before = plan.code(init).to_vec();
+    compact_strings(&mut plan, Some(&mut sites));
+    assert_ne!(plan.code(init), before);
+    let expected = Expansions::from([(plan.code(init).to_vec(), vec![function])]);
+    assert_eq!(sites.expansions, expected);
+}
+
 impl Sites {
+    pub(crate) fn compare_events(&mut self, a: &Ty, b: &Ty, shapes: &Shapes, span: Span) {
+        // Comparing an option with none never inspects its payload.
+        if carries("FocusEvent", a, shapes) && carries("FocusEvent", b, shapes) {
+            self.read_event_field("FocusEvent", "within", span, None);
+        }
+    }
+
+    pub(crate) fn read_event_field(
+        &mut self,
+        shape: &str,
+        field: &str,
+        span: Span,
+        source: Option<(&Expr, &Scope)>,
+    ) {
+        let name = match (shape, field) {
+            ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
+            ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
+            ("MouseEvent", "detail") => "MouseEvent.detail",
+            ("FocusEvent", "within") => "FocusEvent.within",
+            _ => match contract_types::optional_field(shape, field) {
+                Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
+                None => return,
+            },
+        };
+        if matches!(shape, "FocusEvent" | "PointerEvent")
+            && !matches!(source, Some((Expr::Ident(name, _), scope))
+                if matches!(scope.lookup(name), Some((Ref::Param(_), _))))
+        {
+            self.saved_fields.insert(name);
+        }
+        let read = self.event_fields.entry(name).or_insert_with(|| EventField {
+            first: span,
+            actions: Default::default(),
+            forwarded: Default::default(),
+        });
+        if let Some(action) = self.current_action {
+            read.actions.insert(action);
+        }
+    }
+
+    pub(crate) fn connect_saved_events(&mut self, plan: &exact_plan::Plan) {
+        for (&name, read) in &mut self.event_fields {
+            let (record, _) = name.split_once('.').expect("qualified event field");
+            let Some(stores) = self.event_stores.get(record) else {
+                continue;
+            };
+            // A parameter can also receive a saved event through an authored
+            // argument or a component callback. A direct listener alone cannot.
+            if self.saved_fields.contains(name)
+                || plan.handlers.iter().any(|h| {
+                    read.actions.contains(&h.action)
+                        && plan
+                            .action(h.action)
+                            .params
+                            .iter()
+                            .take(h.args.len as usize)
+                            .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == record)
+                })
+                || plan
+                    .component_use_actions
+                    .iter()
+                    .any(|a| read.actions.contains(&a.target))
+            {
+                read.actions.extend(stores);
+            }
+        }
+    }
+
+    pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
+        use exact_kernel_style::{NodeType, PropId};
+        let name = match (tag.node_type, tag.fixed_props) {
+            (NodeType::SvgFilter, _) => "filter",
+            (NodeType::SvgFe, [(PropId::Fe, name)]) => *name,
+            _ => return,
+        };
+        self.svg_filters.entry(name).or_default().insert(span);
+    }
+
     pub(crate) fn record_bindings(
         &mut self,
         node: exact_plan::NodesId,
@@ -264,6 +718,8 @@ impl Sites {
         for (binding, origin) in bindings.iter().zip(origins) {
             if binding.kind == BindingKind::Prop
                 && (spans.literal_props
+                    // Web checks the radius against its material even for a literal.
+                    || binding.id == exact_kernel_style::PropId::ProgressiveBlurRadius as u16
                     || !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
             {
                 if let Some(written) = origin.written() {
@@ -293,6 +749,7 @@ impl Sites {
             self.instances.push(Instance {
                 component: body.name.clone(),
                 parent: None,
+                call: body.span,
                 span: None,
             });
             let capture = self.capture_uses;
@@ -304,6 +761,7 @@ impl Sites {
                     Some(Instance {
                         component: name.clone(),
                         parent: Some(base),
+                        call: *span,
                         span: capture.then_some(*span),
                     })
                 }));
@@ -350,6 +808,7 @@ impl Sites {
     pub(crate) fn declared(
         file: &contract_syntax::File,
         ex: &Expanded,
+        page_task: Option<Span>,
         capture: CaptureSites,
     ) -> Sites {
         let root = &ex.root;
@@ -367,6 +826,10 @@ impl Sites {
                 .map(|(_, component)| component.to_string());
             site
         };
+        let for_host = matches!(
+            capture,
+            CaptureSites::Admission | CaptureSites::Publication { .. }
+        );
         Sites {
             capture_omissions: matches!(
                 capture,
@@ -376,13 +839,10 @@ impl Sites {
                     | CaptureSites::Publication { omissions: true }
             ),
             capture_uses: capture != CaptureSites::Verification,
-            surface_signatures: matches!(capture, CaptureSites::Publication { .. })
+            surface_signatures: (for_host || capture == CaptureSites::WithOmissions)
                 .then(Default::default),
-            binding_spans: matches!(
-                capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
-            )
-            .then(|| BindingSpans {
+            needs_signatures: matches!(capture, CaptureSites::Publication { .. }),
+            binding_spans: for_host.then(|| BindingSpans {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()
             }),
@@ -394,49 +854,19 @@ impl Sites {
             } else {
                 Box::default()
             },
-            modal_detents: if capture == CaptureSites::Admission {
-                file.routes
-                    .iter()
-                    .flat_map(|routes| &routes.rows)
-                    .filter(|row| {
-                        matches!(
-                            row.presentation.as_deref(),
-                            Some("modal" | "modal-on-compact")
-                        )
-                    })
-                    .flat_map(|row| &row.fields)
-                    .filter(|field| field.name == "detents")
-                    .map(|field| field.span)
-                    .collect()
-            } else {
-                Box::default()
-            },
-            mouse_detail: None,
-            share_paths: Default::default(),
-            backdrop: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
+                CaptureSites::WithOmissions
+                    | CaptureSites::Admission
+                    | CaptureSites::Publication { .. }
             )
             .then(Default::default),
-            selections: Vec::new(),
-            selection_program: None,
-            unpruned: None,
-            attribute_arms: Vec::new(),
-            arm_program: Vec::new(),
-            pending: Vec::new(),
-            #[cfg(test)]
-            authored_attribute_entries: 0,
             extents: file.names.extents.clone(),
             instances: ex.instances.clone(),
-            component_uses: Vec::new(),
-            regions: Vec::new(),
-            region_spans: Vec::new(),
             region_tags: ex.region_instances.clone(),
-            nodes: Vec::new(),
-            scroll_boxes: Vec::new(),
-            writes: Vec::new(),
+            visit_visible: ex.visit_visible,
+            page_task,
             timers: root.tasks.iter().map(|task| task.span).collect(),
             sequences: root
                 .sequences
@@ -448,7 +878,14 @@ impl Sites {
                 .iter()
                 .zip(&ex.state_instances)
                 .map(|(s, i)| declared(&s.name, s.span, *i))
-                .chain(root.mutations.iter().map(|m| declared(&m.name, m.span, 0)))
+                .chain(root.mutations.iter().flat_map(|m| {
+                    let count = if ex.instance_mutations.contains(&m.name) {
+                        3
+                    } else {
+                        1
+                    };
+                    std::iter::repeat_n(declared(&m.name, m.span, 0), count)
+                }))
                 .collect(),
             derives: root
                 .derives
@@ -472,6 +909,7 @@ impl Sites {
                 .zip(&ex.action_instances)
                 .map(|(a, i)| declared(&a.name, a.span, *i))
                 .collect(),
+            ..Self::default()
         }
     }
 }
@@ -498,6 +936,7 @@ pub(crate) fn node_site(
         omitted: Vec::new(),
         looks,
         button,
+        presentation: None,
         part: None,
         library: None,
     }
@@ -516,3 +955,28 @@ pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(S
 #[cfg(test)]
 #[path = "sites/region_tests.rs"]
 mod region_tests;
+
+/// The app and package design that produced this plan's theme.
+#[derive(Debug)]
+pub struct SiteDesign {
+    /// Values and references from the fold that supplied the plan.
+    pub folded: exact_forma::Folding,
+    pub(crate) app: Option<u32>,
+    pub(crate) packages: Vec<u32>,
+}
+
+impl SiteDesign {
+    /// Translate a merged declaration line back to its design file.
+    pub fn location(&self, line: u32) -> Result<(usize, u32), String> {
+        if let Some(span) = crate::theme::packages::span(&self.packages, line, 1) {
+            return Ok((span.source_id as usize, span.line));
+        }
+        let source = self.app.ok_or("missing design source")?;
+        Ok((source as usize, line))
+    }
+
+    /// Inline entries, component defaults and synthetic expressions have no design line.
+    pub fn authored(&self, line: u32) -> bool {
+        line < crate::params::LINE && (self.app.is_some() || crate::package_line(line).is_some())
+    }
+}

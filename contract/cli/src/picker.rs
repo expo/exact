@@ -1,75 +1,7 @@
-//! The picker's bound (LLP 1069.002 D1): a specific `input type="file"`'s
-//! `accept` names media (`image/*`, `video/*`, one image or video subtype)
-//! or a MIME type or extension the manifest's `file_handlers` declares
-//! (LLP 1069.010). Lowering
-//! refuses a bound `accept` and `capture`; missing, empty and `*/*` accept
-//! any file. Specific types are checked here, where the manifest is read. A plan
-//! compiled without an app (a text, a test) admits media and unrestricted input.
+//! Literal picker targets and incoming share routes.
 
 use super::{CompileError, Manifest};
 use contract_syntax::{Expr, File, Node, Span, Stmt};
-
-/// The `accept` lists in `file`, with where each is written.
-fn accepts(file: &File) -> Vec<(String, Span)> {
-    fn walk(nodes: &[Node], out: &mut Vec<(String, Span)>) {
-        for n in nodes {
-            match n {
-                Node::Element {
-                    tag,
-                    attrs,
-                    children,
-                    ..
-                } => {
-                    if contract_syntax::input_control(tag, attrs) == Some("file") {
-                        for a in attrs.iter().filter(|a| a.name == "accept") {
-                            if let Expr::Str(list, _) = &a.value {
-                                out.push((list.clone(), a.span));
-                            }
-                        }
-                    }
-                    walk(children, out);
-                }
-                node => {
-                    for list in node.child_lists() {
-                        walk(list, out);
-                    }
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for c in &file.components {
-        walk(&c.view, &mut out);
-    }
-    out
-}
-
-/// The MIME types and extensions `file_handlers` declares, lowercased.
-pub fn handled(manifest: &Manifest) -> Vec<String> {
-    let mut out = Vec::new();
-    for handler in manifest
-        .json
-        .get("file_handlers")
-        .and_then(|h| h.as_array())
-        .into_iter()
-        .flatten()
-    {
-        for (mime, extensions) in handler
-            .get("accept")
-            .and_then(|a| a.as_object())
-            .into_iter()
-            .flatten()
-        {
-            out.push(mime.to_ascii_lowercase());
-            for e in extensions.as_array().into_iter().flatten() {
-                if let Some(e) = e.as_str() {
-                    out.push(e.to_ascii_lowercase());
-                }
-            }
-        }
-    }
-    out
-}
 
 /// Why the manifest's `share_target.action` cannot be delivered (LLP
 /// 1133.024 D1): a share arrives as that location, so its path must be one
@@ -111,45 +43,17 @@ fn share_target_route(file: &File, manifest: &Manifest) -> Option<String> {
     Some(format!("share_target.action `{action}` matches none of the app's routes ({routes}): a share arrives as that location{hint}"))
 }
 
-/// Every file input's `accept` in `file` against the app at `app_root`
-/// (media alone when there is none).
 pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec<CompileError>> {
-    let used = accepts(file);
-    let refusal = |id: &str, message: String, span: Span| CompileError {
-        pass: "bake",
-        id: id.into(),
-        message,
-        span,
-        file: None,
-        related: Box::new([]),
-    };
-    let declared = handled(manifest);
     let mut errors = missing_targets(file);
     if let Some(message) = share_target_route(file, manifest) {
-        errors.push(refusal("bake-share-target", message, Span::default()));
-    }
-    for (list, span) in used {
-        for token in contract_lower::controls::accept_tokens(&list) {
-            if token == "*/*"
-                || contract_lower::controls::media_accept(&token)
-                || declared.contains(&token)
-            {
-                continue;
-            }
-            let listed = if declared.is_empty() {
-                "the app's `file_handlers` declares no types".to_owned()
-            } else {
-                format!("its `file_handlers` declares {}", declared.join(", "))
-            };
-            errors.push(refusal(
-                "bake-picker-accept",
-                format!(
-                    "`accept` names `{token}`, which is neither an image or video type nor one the app opens ({listed}): {}",
-                    contract_lower::controls::PICKER_ADMISSION
-                ),
-                span,
-            ));
-        }
+        errors.push(CompileError {
+            pass: "bake",
+            id: "bake-share-target".into(),
+            message,
+            span: Span::default(),
+            file: None,
+            related: Box::new([]),
+        });
     }
     if errors.is_empty() {
         Ok(())
@@ -158,7 +62,7 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
     }
 }
 
-// A literal target is provably absent only when no file input has a dynamic
+// A literal target is provably absent only when no picker has a dynamic
 // id. Conditional inputs can exist later; this checks declarations, not life.
 fn missing_targets(file: &File) -> Vec<CompileError> {
     fn ids(nodes: &[Node], found: &mut Vec<String>, dynamic: &mut bool) {
@@ -170,7 +74,13 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
                     children,
                     ..
                 } => {
-                    if contract_syntax::input_control(tag, attrs) == Some("file") {
+                    let picker = matches!(
+                        contract_syntax::input_control(tag, attrs),
+                        Some("file" | "date" | "time" | "datetime-local" | "select")
+                    ) || tag == "input" && attrs.iter().any(|a| {
+                        a.name == "type" && matches!(&a.value, Expr::Str(s, _) if s.eq_ignore_ascii_case("color"))
+                    });
+                    if picker {
                         if let Some(id) = attrs.iter().find(|a| a.name == "id") {
                             match &id.value {
                                 Expr::Str(id, _) => found.push(id.clone()),
@@ -195,7 +105,7 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
                     if let Some(Expr::Str(id, _)) = args.first() {
                         if !found.contains(id) {
                             errors.push(CompileError { pass: "bake", id: "bake-picker-id".into(),
-                                message: format!("showPicker(\"{id}\") names no file input id: give input type=\"file\" id=\"{id}\"; testId is a separate identifier used by tests"),
+                                message: format!("showPicker(\"{id}\") names no picker. Give a file, date, time, datetime-local or color input or a select the id \"{id}\". Tests use testId separately."),
                                 span: *span, file: None, related: Box::new([]) });
                         }
                     }

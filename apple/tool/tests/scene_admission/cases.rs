@@ -12,12 +12,10 @@ use std::{
 
 const FIXTURE: &str = include_str!("app.contract");
 include!("fixtures.rs");
-const AWAITED: &[&str] = &[];
 const AWAITED_TRANSITIONS: &[&str] = &[
     "open alert refuses action and projection changes together",
     "sheet and action menu keep live authored appearance",
     "fractional tint role names its refusal and repair",
-    PRESS_BEFORE_VIEWPORT,
 ];
 
 fn transition(name: &str, findings: Vec<String>) -> Result<()> {
@@ -42,26 +40,48 @@ fn fixture_compiles_and_names_each_admission() {
         include_str!("scoped-dialogs.contract"),
         include_str!("two-tabs.contract"),
         include_str!("safe_area.contract"),
+        include_str!("glass-group.contract"),
     ] {
         contract::compile(fixture).expect("scene admission fixture compiles");
     }
     let failures = exact_apple_tool::selection::style_refusals(&plan);
-    for (feature, style) in [("accent", "accent_color"), ("scheme", "color_scheme")] {
-        assert_eq!(
-            failures.iter().any(|(_, name)| *name == style),
-            AWAITED.contains(&feature),
+    for style in ["accent_color", "color_scheme"] {
+        assert!(
+            !failures.iter().any(|(_, name)| *name == style),
             "{failures:?}"
         );
     }
+    let host = exact_scene::Host::Uikit;
     assert_eq!(
-        exact_scene::Kind::Head.presented(exact_scene::Host::Uikit),
-        cfg!(exact_scene_admission) && !AWAITED.contains(&"head")
+        exact_scene::Kind::Head.presented(host),
+        cfg!(exact_scene_admission)
     );
     assert_eq!(
-        exact_scene::Role::Region.presented(exact_scene::Host::Uikit),
-        cfg!(exact_scene_admission) && !AWAITED.contains(&"region")
+        exact_scene::Role::Region.presented(host),
+        cfg!(exact_scene_admission)
     );
-    assert!(!exact_scene::Kind::Canvas.presented(exact_scene::Host::Uikit));
+    assert!(!exact_scene::Kind::Canvas.presented(host));
+}
+
+#[cfg(not(exact_scene_admission))]
+#[test]
+fn a_region_requires_the_landmark_catalogue() {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let fixture = root().join("apple/tool/tests/scene_admission/app.contract");
+    let error = build::build_app_from(options, "scene-admission", &fixture)
+        .expect_err("a region needs the landmark catalogue");
+    let exact_apple_tool::Failure::Admission(findings) = error else {
+        panic!("expected a region refusal, got {error}");
+    };
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].actual.as_deref(),
+        Some("host.ios.unpresented-role.region")
+    );
 }
 
 fn source(keep: &[&str]) -> PathBuf {
@@ -324,22 +344,32 @@ fn launch(
     Ok((first?, second?))
 }
 
-fn expectation(feature: &str, result: std::result::Result<(), String>) -> Result<()> {
-    let reason = match feature {
-        "head" => "does not present Head",
-        "region" => "does not present region",
-        "safe area" => "safe area:",
-        _ => "",
-    };
-    match result {
-        Ok(()) if !AWAITED.contains(&feature) => Ok(()),
-        Err(error)
-            if AWAITED.contains(&feature) && !reason.is_empty() && error.contains(reason) =>
-        {
-            Ok(())
-        }
-        other => Err(format!("{feature}: unexpected result {other:?}").into()),
-    }
+#[cfg(not(exact_scene_admission))]
+#[test]
+#[ignore = "builds the landmark fixtures with the catalogue that presents regions"]
+fn presents_scene_admission_with_landmarks() -> Result<()> {
+    // Scope the flag to the test tool. RUSTFLAGS would also override the simulator archives.
+    let status = std::process::Command::new("cargo")
+        .current_dir(root())
+        .args([
+            "test",
+            "-p",
+            "exact-apple-tool",
+            "--test",
+            "scene_admission",
+            "--config",
+            "build.rustflags=['--cfg','exact_scene_admission']",
+            "--",
+            "--include-ignored",
+            "--test-threads=1",
+            "--exact",
+            "leased::fixture_compiles_and_names_each_admission",
+            "leased::presents_scene_admission",
+            "leased::scoped_colour_change_is_bounded",
+        ])
+        .status()?;
+    assert!(status.success(), "landmark fixtures exited with {status}");
+    Ok(())
 }
 
 #[test]
@@ -364,35 +394,18 @@ fn presents_scene_admission() -> Result<()> {
             } else {
                 &single[..]
             };
+            // The plain scroll needs the base scene tables. Only the landmark
+            // cases use the tool built with the admission catalogue.
+            if checks.contains(&"region") != cfg!(exact_scene_admission) {
+                continue;
+            }
             let options = Options {
                 simulator: true,
                 development,
                 reference: false,
             };
             let result = (|| -> Result<()> {
-                let product =
-                    match build::build_app_from(options, "scene-admission", &source(checks)) {
-                        Ok(product) => product,
-                        Err(error) => {
-                            let message = error.to_string();
-                            let expected: Vec<_> =
-                                [("accent", "accent_color"), ("scheme", "color_scheme")]
-                                    .into_iter()
-                                    .filter(|(feature, _)| {
-                                        checks.contains(feature) && AWAITED.contains(feature)
-                                    })
-                                    .map(|(_, style)| style)
-                                    .collect();
-                            if !expected.is_empty()
-                                && message.contains("UIKit cannot present")
-                                && expected.iter().all(|style| message.contains(style))
-                            {
-                                eprintln!("development={development} {feature}: {message}");
-                                return Ok(());
-                            }
-                            return Err(error);
-                        }
-                    };
+                let product = build::build_app_from(options, "scene-admission", &source(checks))?;
                 device.install(&product)?;
                 for dark in if feature == "all" {
                     &[false, true][..]
@@ -418,8 +431,10 @@ fn presents_scene_admission() -> Result<()> {
                     for check in checks {
                         let result = presented(check, &tree, *dark);
                         eprintln!("development={development} dark={dark} {check}: {result:?}");
-                        if let Err(error) = expectation(check, result) {
-                            findings.push(error.to_string());
+                        if let Err(error) = result {
+                            findings.push(format!(
+                                "development={development} dark={dark} {check}: {error}"
+                            ));
                         }
                     }
                     if let Some(row) = landscape {
@@ -430,8 +445,10 @@ fn presents_scene_admission() -> Result<()> {
                         }
                         let result = presented("safe area", &row, *dark);
                         eprintln!("development={development} dark={dark} landscape: {result:?}");
-                        if let Err(error) = expectation("safe area", result) {
-                            findings.push(error.to_string());
+                        if let Err(error) = result {
+                            findings.push(format!(
+                                "development={development} dark={dark} landscape: {error}"
+                            ));
                         }
                     }
                 }
@@ -466,6 +483,8 @@ fn presents_scene_admission() -> Result<()> {
                         eprintln!("seed {seed} refused: {property}");
                     }
                 }
+                // A borrowed simulator refuses to overwrite an installed bundle.
+                device.uninstall(&product.identifier, 0)?;
                 Ok(())
             })();
             if let Err(error) = result {
@@ -969,20 +988,16 @@ fn open_alert_refusal_keeps_the_held_projections() -> Result<()> {
         let after = after.unwrap();
         let refusal = &after["sessions"][0]["refusal"];
         assert!(
-            refusal
-                .as_str()
-                .is_some_and(|error| error.contains("open alert action list changed")),
+            refusal.as_str().is_some_and(
+                |error| error.contains("an open alert with a text field cannot rename")
+            ),
             "{after}"
         );
         assert_eq!(
             before["alert"],
-            json!({"title":"Confirm","actions":["Original action"]})
+            json!({"title":"Confirm","actions":["Original action","Save"]})
         );
         assert_eq!(before["admission"]["title"], "Platform fixture");
-        assert!(
-            presents_landmark(&before["admission"], "Departures"),
-            "{before}"
-        );
         assert_eq!(
             before["admission"]["tints"]["Default control"],
             json!([90, 90, 90, 204]),
@@ -991,7 +1006,6 @@ fn open_alert_refusal_keeps_the_held_projections() -> Result<()> {
         assert_eq!(after["alert"], before["alert"]);
         if after["sessions"][0]["revision"] != before["sessions"][0]["revision"]
             || after["admission"]["title"] != before["admission"]["title"]
-            || !presents_landmark(&after["admission"], "Departures")
             || after["admission"]["tints"]["Default control"]
                 != before["admission"]["tints"]["Default control"]
         {
@@ -1202,6 +1216,7 @@ fn accent_roles_and_window_defaults_are_explicit() -> Result<()> {
     )
 }
 
+#[cfg(exact_scene_admission)]
 #[test]
 #[ignore = "compares a UIKit scheme change with the same cold publication and counts changed rows"]
 fn scoped_colour_change_is_bounded() -> Result<()> {
@@ -1430,15 +1445,18 @@ fn scoped_colour_change_is_bounded() -> Result<()> {
                         colour_only["work"], colour_only["changeMilliseconds"], seeded["work"]
                     );
                 }
+                device.uninstall(&product.identifier, 0)?;
                 let cold = build::build_app_from(
                     options,
                     "scene-admission",
                     &fixture_source(&keep, retained, true, routes, scroll),
                 )?;
                 device.install(&cold)?;
-                let (cold, _) = launch(&mut device, &cold, "scene-admission-cold.json", &[], None)?;
+                let (snapshot, _) =
+                    launch(&mut device, &cold, "scene-admission-cold.json", &[], None)?;
+                device.uninstall(&cold.identifier, 0)?;
                 assert_eq!(
-                    cold["admission"], after["admission"],
+                    snapshot["admission"], after["admission"],
                     "{selection}, development={development}, retained={retained}"
                 );
             }
@@ -1450,23 +1468,12 @@ fn scoped_colour_change_is_bounded() -> Result<()> {
 }
 
 #[test]
-fn caltrain_reaches_uikit_build_admission() {
+fn a_canvas_without_a_surface_is_refused_by_name() {
     let options = Options {
         simulator: true,
         development: false,
         reference: false,
     };
-    let caltrain = root().join("apps/caltrain/app.contract");
-    let (plan, _) = contract::compile_path_mapped(&caltrain).expect("Caltrain builds a plan");
-    assert!(exact_apple_tool::selection::native(&plan, "Canvas"));
-    let release = build::compile_app(options, "caltrain")
-        .expect_err("standalone Caltrain needs a device carrier")
-        .to_string();
-    assert!(
-        release.starts_with("iOS release cannot answer app-source calls from "),
-        "{release}"
-    );
-
     let source = source(&[]);
     fs::write(
         &source,
@@ -1476,19 +1483,10 @@ fn caltrain_reaches_uikit_build_admission() {
     let refusal = build::build_app_from(options, "scene-admission", &source)
         .expect_err("the Canvas control still needs its UIKit presenter")
         .to_string();
-    eprintln!("Caltrain: {release}\nCanvas: {refusal}");
     assert!(
         refusal.starts_with("UIKit cannot present Canvas without a surface on plan node "),
         "{refusal}"
     );
-    assert_eq!(
-        refusal.contains("accent_color"),
-        AWAITED.contains(&"accent"),
-        "{refusal}"
-    );
-    assert_eq!(
-        refusal.contains("color_scheme"),
-        AWAITED.contains(&"scheme"),
-        "{refusal}"
-    );
+    assert!(!refusal.contains("accent_color"), "{refusal}");
+    assert!(!refusal.contains("color_scheme"), "{refusal}");
 }

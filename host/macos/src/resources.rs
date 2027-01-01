@@ -1,5 +1,8 @@
 //! App-local files declared in `host.macos.resources`.
-use exact_apple_tool::reject_if;
+use exact_apple_tool::{
+    build::{mac_store::Package, CoreArchivePlan},
+    reject_if,
+};
 use serde::Deserialize;
 use std::{
     borrow::Cow,
@@ -12,54 +15,138 @@ const FIELD: &str = "host.macos.resources";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Binary {
+    bin: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Mapping {
     from: String,
     to: String,
+}
+
+impl Mapping {
+    fn helper(&self) -> Option<&str> {
+        self.to.strip_prefix("Helpers/")
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Resources {
     app: PathBuf,
     rows: Vec<(Mapping, Tree)>,
+    binary: Option<(Binary, Package)>,
 }
 
-pub(crate) fn plan(app_dir: &Path) -> Result<Resources, String> {
+#[derive(Default)]
+struct Mappings {
+    files: Vec<(usize, Mapping)>,
+    binary: Option<Binary>,
+}
+
+fn mappings(app_dir: &Path, allow_prebuilt: bool) -> Result<Mappings, String> {
     let path = app_dir.join("app.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Resources::default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Mappings::default()),
         Err(e) => return Err(format!("read {}: {e}", path.display())),
     };
     let manifest: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
     let Some(value) = manifest.pointer("/host/macos/resources") else {
-        return Ok(Resources::default());
+        return Ok(Mappings::default());
     };
     let rows = value
         .as_array()
-        .ok_or_else(|| format!("{FIELD} must be an array of from/to objects"))?;
-    if rows.is_empty() {
-        return Ok(Resources::default());
-    }
-    let app = app_dir
-        .canonicalize()
-        .map_err(|e| format!("resolve {}: {e}", app_dir.display()))?;
-    let mut planned = Vec::with_capacity(rows.len());
+        .ok_or_else(|| format!("{FIELD} must be an array of resource mappings"))?;
+    let mut mappings = Mappings::default();
     let mut destinations = BTreeMap::new();
+    let mut helper = false;
     for (index, row) in rows.iter().enumerate() {
         let field = format!("{FIELD}[{index}]");
-        reject_if!(!row.is_object() => "{field} must be an object with from and to paths");
-        let mapping = Mapping::deserialize(row).map_err(|e| format!("{field}: {e}"))?;
-        let from = &mapping.from;
-        for name in from.split('/') {
-            source_name(name).map_err(|e| format!("{field}.from {from:?}: {e}"))?;
+        reject_if!(!row.is_object() => "{field} must be an object with to and either from or bin");
+        let to = row["to"]
+            .as_str()
+            .ok_or_else(|| format!("{field}.to must be a path"))?;
+        if let Some(name) = to.strip_prefix("Helpers/") {
+            reject_if!(!allow_prebuilt && row.get("bin").is_none() => crate::build::HELPER_SIGNING.into());
+            reject_if!(helper || name.starts_with('.') || name.contains('/') || component(name).is_err() =>
+                "{field}.to {:?}: use one flat Helpers/<name> destination", to);
+            reject_if!(Path::new(crate::package::MCP_RELAY).ends_with(folded(name).as_ref()) =>
+                "{field}.to {:?}: choose another name, host.macos.mcpRelay uses this one", to);
+            helper = true;
+        } else {
+            reject_if!(row.get("bin").is_some() => "{field}.bin requires a Helpers/<name> destination");
+            reserve(to, &mut destinations).map_err(|e| format!("{field}.to {to:?}: {e}"))?;
         }
-        reserve(&mapping.to, &mut destinations)
-            .map_err(|e| format!("{field}.to {:?}: {e}", mapping.to))?;
-        let tree = inspect(&app, from).map_err(|e| format!("{field}.from {from:?}: {e}"))?;
+        if row.get("bin").is_some() {
+            mappings.binary = Some(Binary::deserialize(row).map_err(|e| format!("{field}: {e}"))?);
+        } else {
+            let mapping = Mapping::deserialize(row).map_err(|e| format!("{field}: {e}"))?;
+            for name in mapping.from.split('/') {
+                source_name(name).map_err(|e| format!("{field}.from {:?}: {e}", mapping.from))?;
+            }
+            mappings.files.push((index, mapping));
+        }
+    }
+    Ok(mappings)
+}
+
+fn package_name(app: &Path) -> Result<String, String> {
+    crate::MacosAppConfig::load(app)?
+        .rust_package
+        .ok_or_else(|| {
+            format!("Set rust.module.package to the package that supplies {FIELD}[].bin.")
+        })
+}
+
+fn package(app: &Path, binary: &Binary) -> Result<Package, String> {
+    let name = package_name(app)?;
+    Ok(Package::resolve_targets(app, &name, Some(&binary.bin))?)
+}
+
+pub(crate) fn helper_blocker(
+    app: &Path,
+    signed_direct: bool,
+    release: bool,
+    use_pack: bool,
+) -> Result<Option<&'static str>, String> {
+    let rows = mappings(app, true)?;
+    if rows.binary.is_some() {
+        reject_if!(use_pack => "host.macos.resources[].bin needs a source build. Omit --host-pack and --export-host-pack.");
+        if !signed_direct {
+            return Ok(Some("host.macos.resources[].bin requires a signed build. Omit --unsigned and use the direct profile."));
+        }
+        package_name(app)?;
+    }
+    let prebuilt = rows.files.iter().any(|(_, m)| m.helper().is_some());
+    Ok((prebuilt && !(signed_direct && release)).then_some(crate::build::HELPER_SIGNING))
+}
+
+pub(crate) fn plan(app_dir: &Path, allow_prebuilt: bool) -> Result<Resources, String> {
+    let rows = mappings(app_dir, allow_prebuilt)?;
+    if rows.files.is_empty() && rows.binary.is_none() {
+        return Ok(Resources::default());
+    }
+    let app = crate::build::resolve(app_dir)?;
+    let binary = rows
+        .binary
+        .map(|b| package(&app, &b).map(|pkg| (b, pkg)))
+        .transpose()?;
+    let mut planned = Vec::with_capacity(rows.files.len());
+    for (index, mapping) in rows.files {
+        let from = &mapping.from;
+        let tree = inspect(&app, &app, from, mapping.helper().is_some())
+            .map_err(|e| format!("{FIELD}[{index}].from {from:?}: {e}"))?;
         planned.push((mapping, tree));
     }
-    Ok(Resources { app, rows: planned })
+    Ok(Resources {
+        app,
+        rows: planned,
+        binary,
+    })
 }
 
 // Compare names the same way as static route outputs, including on case-sensitive volumes.
@@ -101,12 +188,12 @@ fn source_name(name: &str) -> Result<(), &'static str> {
 fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(), &'static str> {
     let tail = to
         .strip_prefix("Resources/")
-        .ok_or("choose a path under Resources/")?;
+        .ok_or("choose a path under Resources/ or one executable at Helpers/<name>")?;
     let root = folded(tail.split('/').next().unwrap());
     const RESERVED: &str = "choose a name outside the host's reserved bundle resources";
     reject_if!(root.ends_with(".lproj") || matches!(root.as_ref(),
-        "plan.bin" | "origin.plan" | "app.ibc" | "vectors.bin" | "font-stacks.json"
-        | "assets" | "webviews" | "delivery.json" | "delivery-assets.json"
+        "plan.bin" | "preview.now" | "origin.plan" | "app.ibc" | "exactappicon.icns" | "vectors.bin" | "font-stacks.json" | "exactdragreads.json" | "exactsharereads.json"
+        | "assets" | "exactimages" | "webviews" | "delivery.json" | "delivery-assets.json"
         | "info.plist" | "infoplist.strings" | "coderesources" | "_codesignature") => RESERVED);
     tail.split('/').try_for_each(component)?;
     const OVERLAP: &str = "choose distinct, non-overlapping destinations with consistent spelling";
@@ -124,8 +211,47 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
 }
 
 impl Resources {
+    pub(crate) fn helper(&self) -> Option<&Path> {
+        if let Some((bin, _)) = &self.binary {
+            return Some(Path::new(&bin.to));
+        }
+        self.rows
+            .iter()
+            .find_map(|(row, _)| row.helper().map(|_| Path::new(&row.to)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.binary.is_none()
+    }
+
+    pub(crate) fn stage_binary(
+        &self,
+        work: &Path,
+        plan: &CoreArchivePlan,
+        contents: &Path,
+    ) -> Result<Option<PathBuf>, String> {
+        let Some((bin, package)) = &self.binary else {
+            return Ok(None);
+        };
+        let package = plan.mac_store_package.as_ref().unwrap_or(package);
+        let artifact = package.build_binary(work, plan, &bin.bin)?;
+        // Cargo can hard-link an executable into deps. Inspect and sign a private copy.
+        let copy = tempfile::tempdir_in(work).map_err(|e| e.to_string())?;
+        let from = "helper";
+        fs::copy(artifact, copy.path().join(from)).map_err(|e| e.to_string())?;
+        let tree = inspect(&self.app, copy.path(), from, true)
+            .map_err(|e| format!("{FIELD} binary {:?}: {e}", bin.bin))?;
+        let row = Mapping {
+            from: from.into(),
+            to: bin.to.clone(),
+        };
+        Resources {
+            app: copy.path().into(),
+            rows: vec![(row, tree)],
+            binary: None,
+        }
+        .stage(contents)?;
+        Ok(Some(contents.join(&bin.to)))
     }
 
     #[cfg(not(unix))]
@@ -149,7 +275,7 @@ impl Resources {
 type Tree = std::convert::Infallible;
 
 #[cfg(not(unix))]
-fn inspect(_: &Path, _: &str) -> io::Result<Tree> {
+fn inspect(_: &Path, _: &Path, _: &str, _: bool) -> io::Result<Tree> {
     Err(io::Error::other("check bundle resources on a Unix host"))
 }
 
@@ -223,27 +349,65 @@ mod files {
     pub(super) struct Tree {
         id: Identity,
         children: Vec<(String, Tree)>,
+        pub(super) header: Option<Box<[u8]>>,
     }
 
-    pub(super) fn inspect(app: &Path, from: &str) -> io::Result<Tree> {
-        Tree::inspect(resolve(app, from)?)
+    pub(super) fn inspect(app: &Path, root: &Path, from: &str, helper: bool) -> io::Result<Tree> {
+        use exact_toolchain_api::macho::{verify_slice, MachoPolicy, CPU_TYPE_ARM64};
+        use io::Error;
+        let file = resolve(root, from)?;
+        let mut tree = Tree::inspect(&file, helper)?;
+        if helper {
+            let config = crate::MacosAppConfig::load(app).map_err(Error::other)?;
+            let minimum_os = config.deployment_target().map_err(Error::other)?;
+            let bytes = tree.helper_header(&file)?;
+            let policy = MachoPolicy::MacHelper {
+                minimum_os,
+                file_len: tree.id.3,
+            };
+            verify_slice(CPU_TYPE_ARM64, &bytes, from, policy).map_err(|e| {
+                let detail = e
+                    .reason
+                    .strip_prefix(&format!("{from}: "))
+                    .unwrap_or(&e.reason);
+                Error::other(format!(
+                    "{detail}. To use a self-contained arm64 macOS executable, {}",
+                    e.remedy.unwrap_or_default()
+                ))
+            })?;
+            tree.header = Some(bytes.into_boxed_slice());
+        }
+        Ok(tree)
     }
 
     impl Tree {
-        fn inspect(file: File) -> io::Result<Self> {
+        pub(super) fn helper_header(&self, file: &File) -> io::Result<Vec<u8>> {
+            let bytes = exact_toolchain_api::macho::mac_helper_header(file)?;
+            reject_if!(identity(&file.metadata()?) != self.id =>
+                io::Error::other("helper source changed, rebuild with stable inputs"));
+            Ok(bytes)
+        }
+
+        fn inspect(file: &File, helper: bool) -> io::Result<Self> {
             let metadata = file.metadata()?;
+            reject_if!(helper && (!metadata.is_file() || metadata.mode() & 0o100 == 0) =>
+                io::Error::other("supply one executable file for Helpers/<name>"));
             let mut children = Vec::new();
             if metadata.is_dir() {
-                for name in names(&file)?.into_values() {
+                for name in names(file)?.into_values() {
                     source_name(&name).map_err(|e| io::Error::other(format!("{name:?}: {e}")))?;
-                    let child = Self::inspect(source(&file, &name)?)?;
+                    let child = Self::inspect(&source(file, &name)?, false)?;
                     children.push((name, child));
                 }
             } else if !metadata.is_file() || metadata.nlink() != 1 {
                 return Err(io::Error::other("use ordinary files without hard links"));
             }
             let id = identity(&metadata);
-            Ok(Self { id, children })
+            Ok(Self {
+                id,
+                children,
+                header: None,
+            })
         }
 
         fn copy(&self, mut input: File, parent: &File, name: &str) -> io::Result<()> {
@@ -262,7 +426,16 @@ mod files {
             } else {
                 let flags = OPEN | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
                 let mut out = File::from(openat(parent, name, flags, Mode::RUSR | Mode::WUSR)?);
-                reject_if!(io::copy(&mut input, &mut out)? != current.len() => changed());
+                // Pin the validated commands even if a same-size rewrite shares a timestamp.
+                let prefix = if let Some(header) = self.header.as_deref() {
+                    use io::Write;
+                    reject_if!(self.helper_header(&input)? != header => changed());
+                    out.write_all(header)?;
+                    header.len() as u64
+                } else {
+                    0
+                };
+                reject_if!(prefix + io::copy(&mut input, &mut out)? != current.len() => changed());
                 out.set_permissions(fs::Permissions::from_mode(current.mode() & 0o777))?;
             }
             reject_if!(identity(&input.metadata()?) != self.id => changed());
@@ -297,7 +470,7 @@ mod files {
             let contents = File::from(open(contents, DIR, Mode::empty())?);
             let resources = directory(&contents, "Resources", false)?;
             let existing = names(&resources)?;
-            for (row, _) in &self.rows {
+            for (row, _) in self.rows.iter().filter(|(row, _)| row.helper().is_none()) {
                 let root = row.to.split('/').nth(1).unwrap();
                 reject_if!(existing.contains_key(folded(root).as_ref()) => io::Error::other(
                     format!("choose a new destination, Resources/{root} already exists")));
@@ -305,7 +478,13 @@ mod files {
             let mut parents = BTreeSet::new();
             for (row, tree) in &self.rows {
                 let (prefix, name) = row.to.rsplit_once('/').unwrap();
-                let mut parent = resources.try_clone()?;
+                let mut parent = if row.helper().is_some() {
+                    // The MCP relay may already be there.
+                    let create = !names(&contents)?.contains_key("helpers");
+                    directory(&contents, "Helpers", create)?
+                } else {
+                    resources.try_clone()?
+                };
                 let mut path = PathBuf::new();
                 for dir in prefix.split('/').skip(1) {
                     path.push(dir);

@@ -657,6 +657,7 @@ fn option_record_field_access_and_placeholder_zero_give_actionable_hints() {
     assert!(
         errs.iter().any(|e| e.id == "type-not-a-record"
             && e.message.contains("`option<Reply>` has no fields")
+            && e.message.contains("`<expr>?.orderId`")
             && e.message.contains("case some(v): v.orderId")),
         "{errs:?}"
     );
@@ -813,8 +814,8 @@ fn unrelated_enum_errors_survive_an_unknown_type() {
 }
 
 #[test]
-fn provider_error_survives_the_held_action_limit() {
-    for count in [1, crate::MAX_REFUSALS] {
+fn provider_error_leads_the_held_actions() {
+    for count in [1, 20] {
         let bindings: String = (0..count)
             .map(|i| format!("  derive x{i} = bump\n"))
             .collect();
@@ -823,7 +824,7 @@ fn provider_error_survives_the_held_action_limit() {
         let errors = crate::check_all(&file, false, |_| false, None)
             .err()
             .unwrap();
-        assert_eq!(errors.len(), (count + 1).min(crate::MAX_REFUSALS));
+        assert_eq!(errors.len(), count + 1);
         assert_eq!(errors[0].id, "type-action-provide-shape");
         assert!(errors[1..].iter().all(|e| e.id == "type-action-held"));
     }
@@ -874,4 +875,282 @@ fn equality_with_an_unresolved_payload_still_checks_the_action() {
         ""
     )
     .is_empty());
+}
+
+/// The branch of a guarded page repeats the condition of its guard and of the guards around it.
+#[test]
+fn a_guard_with_a_wrong_condition_has_one_error() {
+    for (outer, inner, id, line) in [
+        ("count", "ready", "type-route-guard-bool", 4),
+        ("ready", "count", "type-route-guard-bool", 6),
+        ("ready && count", "ready", "type-operand", 4),
+        ("ready", "ready && count", "type-operand", 6),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  login "/login" Page
+  home "/" Page:
+    when {outer} else redirect login
+    item "/item" Page:
+      when {inner} else redirect login
+component App:
+  state ready = true
+  state count = 1
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        let errors = errors.unwrap_or_default();
+        let found: Vec<_> = errors.iter().map(|e| (e.id, e.span.line)).collect();
+        assert_eq!(found, [(id, line)], "{source}\n{errors:?}");
+    }
+}
+
+const SPLIT_FNS: &str = r#"fn single(r: Router) -> bool = splitCollapsed(r, "home")
+fn narrow(r: Router) -> bool = single(r)"#;
+
+fn split_scope(functions: &str, bindings: &str, guard: &str, expected: &[&str]) {
+    for read in ["splitCollapsed", "paneHidden"] {
+        let [functions, bindings, guard] =
+            [functions, bindings, guard].map(|code| code.replace("splitCollapsed", read));
+        split_read_scope(read, &functions, &bindings, &guard, expected);
+    }
+}
+
+fn split_read_scope(read: &str, functions: &str, bindings: &str, guard: &str, expected: &[&str]) {
+    let source = format!(
+        r#"{functions}
+routes nav:
+  home "/" split Page:
+    when {guard} else redirect login
+    item "/item" Page
+  login "/login" Page
+component App:
+  {bindings}
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+"#
+    );
+    let file = contract_syntax::parse(&source).unwrap();
+    let errors = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .unwrap_or_default();
+    let ids: Vec<_> = errors.iter().map(|e| e.id).collect();
+    assert_eq!(ids, expected, "{source}\n{errors:?}");
+    for error in errors {
+        let line = source.lines().nth(error.span.line as usize - 1).unwrap();
+        let token = &line[error.span.col as usize - 1..error.span.end_col as usize - 1];
+        assert_eq!(token, read, "{error}");
+        for hint in [read, "view", "derive", "no route guard"] {
+            assert!(error.message.contains(hint), "{error}");
+        }
+    }
+}
+
+#[test]
+fn split_read_in_a_root_initializer() {
+    let error = &["type-initializer-scope"];
+    let init = r#"state initial = splitCollapsed(nav, "home")"#;
+    split_scope("", init, "initial", error);
+    split_scope(SPLIT_FNS, "state initial = narrow(nav)", "true", error);
+}
+
+#[test]
+fn split_read_in_a_route_guard() {
+    let error = &["type-route-guard-scope"];
+    split_scope("", "", r#"splitCollapsed(nav, "home")"#, error);
+    split_scope(SPLIT_FNS, "", "narrow(nav)", error);
+}
+
+#[test]
+fn split_read_in_a_derive_used_by_a_guard() {
+    let error = &["type-route-guard-scope"];
+    let derives = "derive allowed = visible\n  derive visible = narrow(nav)";
+    split_scope(SPLIT_FNS, derives, "allowed", error);
+    let local = "[true].some(allowed => allowed)";
+    split_scope(SPLIT_FNS, derives, local, &[]);
+}
+
+#[test]
+fn split_read_respects_function_shadowing() {
+    let shadow = "fn splitCollapsed(r: Router, name: string) -> bool = true";
+    let call = r#"splitCollapsed(nav, "home")"#;
+    split_scope(shadow, &format!("state initial = {call}"), call, &[]);
+}
+
+/// The choice to hide a pane names a split that the app declares, so a refusal lists them.
+#[test]
+fn a_pane_is_the_literal_name_of_a_declared_split() {
+    let app = |split: &str, action: &str, view: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/"{split} Page:
+    item "/item" Page
+component App:
+  state which = "home"
+  action pick:
+    {action}
+  view:
+    column:
+      button "Pick" press=pick
+      text `${{{view}}}`
+      outlet
+component Page:
+  view:
+    text "Page"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        let errors = errors.unwrap_or_default();
+        errors
+            .into_iter()
+            .map(|e| (e.id, e.span.line, e.message))
+            .collect::<Vec<_>>()
+    };
+    let (hide, read) = (r#"hidePane("home")"#, r#"paneHidden(nav, "home")"#);
+    assert_eq!(app(" split", hide, read), []);
+    assert_eq!(app(" split", r#"showPane("home")"#, "which"), []);
+    let some = "The app declares `home`.";
+    let none = "Declare one with `split` on a route's line.";
+    for (split, action, view, line, call, declared) in [
+        (" split", r#"hidePane("item")"#, read, 7, "hidePane", some),
+        (" split", "showPane(which)", read, 7, "showPane", some),
+        (
+            " split",
+            hide,
+            r#"paneHidden(nav, "item")"#,
+            11,
+            "paneHidden",
+            some,
+        ),
+        (
+            " split",
+            hide,
+            "paneHidden(nav, which)",
+            11,
+            "paneHidden",
+            some,
+        ),
+        ("", hide, "which", 7, "hidePane", none),
+    ] {
+        let message = format!("{call} takes the literal name of a declared split. {declared}");
+        assert_eq!(app(split, action, view), [("type-argument", line, message)]);
+    }
+    for (action, view) in [
+        ("hidePane()", read),
+        (hide, "paneHidden(nav)"),
+        (hide, "paneHidden(which, \"home\")"),
+    ] {
+        let found = app(" split", action, view);
+        assert!(
+            matches!(&found[..], [("type-argument", ..)]),
+            "{action} {view}: {found:?}"
+        );
+    }
+}
+
+/// The component in `empty=` reads the router, and leaves writing it to a route's own component.
+#[test]
+fn a_placeholder_reads_the_router_and_does_not_assign_it() {
+    let app = |router: &str, action: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/" split Page empty=Nothing:
+    item "/item" Page
+component App:
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+component Nothing:
+  action open:
+    {action}
+  view:
+    button (splitCollapsed({router}, "home") ? "One" : "Two") press=open
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        errors
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.id, e.span.line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(app("nav", r#"showPane("home")"#), []);
+    let other = app("other", r#"showPane("home")"#);
+    assert_eq!(other, [("type-unknown-name", 14)]);
+    let written = app("nav", r#"nav = push(nav, "/item")"#);
+    assert_eq!(written, [("type-assign-not-state", 12)]);
+}
+
+#[test]
+fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
+    use contract_syntax::{BinOp, Expr, Span};
+    let mut scope = Scope::default();
+    scope.push(vec![
+        ("counter".into(), Ref::Slot(0), Ty::Number),
+        ("place".into(), Ref::Slot(1), Ty::Record("Place".into())),
+        ("size".into(), Ref::Slot(2), Ty::Enum(vec!["Small".into()])),
+        (
+            "pick".into(),
+            Ref::Action(0),
+            Ty::Action(Some(vec![Ty::Enum(vec!["night".into()])])),
+        ),
+    ]);
+    let mut shapes = crate::Shapes::default();
+    shapes
+        .map
+        .insert("Place".into(), vec![("city".into(), Ty::String)]);
+    let span = Span::at(5, 6, 11, 1);
+    let name = |id: &str| Expr::Ident(id.into(), span);
+    let probe = scope.clone().for_probe();
+    for expr in [
+        name("countr"),
+        Expr::Member(Box::new(name("place")), "ciy".into(), span),
+        Expr::Binary(
+            BinOp::Eq,
+            Box::new(name("size")),
+            Box::new(Expr::Str("Smll".into(), span)),
+            span,
+        ),
+        Expr::Call(
+            "pick".into(),
+            vec![Expr::Str("nigth".into(), span)].into(),
+            span,
+        ),
+    ] {
+        let missed = crate::infer(&expr, &probe, &shapes).unwrap_err();
+        let report = crate::infer(&expr, &scope, &shapes).unwrap_err();
+        assert!(report.message.contains("did you mean"), "{report:?}");
+        assert!(!missed.message.contains("did you mean"));
+        assert_eq!((missed.id, missed.span), (report.id, span));
+        assert_eq!(scope.probe(&expr, &shapes), Err((report.id, span)));
+        assert_eq!(crate::infer(&expr, &scope, &shapes).unwrap_err(), report);
+    }
+}
+
+#[test]
+fn a_defaulted_input_keeps_its_site_when_styles_share_checks() {
+    use contract_syntax::{Expr, Span};
+    let mut shapes = crate::Shapes::default();
+    let site = Span::at(2, 4, 10, 1);
+    shapes.defaulted_inputs.insert(site, Ty::Number);
+    let value = Expr::Str(String::new(), site);
+    let literal = Expr::Str(String::new(), Span::at(3, 4, 10, 1));
+    let scope = Scope::default();
+    assert_eq!(scope.probe(&value, &shapes), Ok(Ty::Number));
+    assert_eq!(scope.probe(&literal, &shapes), Ok(Ty::String));
+    assert!(!shapes.site_independent(&value));
+    assert!(shapes.site_independent(&literal));
 }

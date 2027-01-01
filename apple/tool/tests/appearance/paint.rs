@@ -236,6 +236,15 @@ fn window_appearance_repaints_inherited_layers_and_respects_a_pinned_scope() -> 
 }
 
 #[test]
+#[ignore = "checks the mounted reader and a smooth date change on an iOS simulator"]
+fn a_selectable_label_fits_its_lines_and_the_date_strip_animates() -> Result<()> {
+    check_paint_colours(include_str!("reader.contract"), "--reader", |row| {
+        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+        assert_eq!(row["offsets"].as_array().unwrap().last().unwrap(), 300);
+    })
+}
+
+#[test]
 #[ignore = "checks UIKit inline runs, gradients and inset shadows across updates"]
 fn inline_runs_keep_spacing_weight_and_ink_on_the_owning_label() -> Result<()> {
     fn check(row: &Value) {
@@ -247,6 +256,15 @@ fn inline_runs_keep_spacing_weight_and_ink_on_the_owning_label() -> Result<()> {
     // Without the hidden run the product uses the flat accessibility traversal.
     let flat = source.replace("        text \"decoration\" aria-hidden=true\n", "");
     assert_ne!(flat, source);
+    // Here the element around the run has the background, and that of the run is transparent.
+    let fill = r##" background-color=(stage == 0 ? "#ffdd00" : "transparent") border-radius=4"##;
+    let flat = flat.replace(fill, "").replace(
+        "        text:\n          text (stage",
+        &format!("        text{fill}:\n          text (stage"),
+    );
+    assert!(flat.contains("border-radius=4:"));
+    let clear = r##"testId="word" background-color="light-dark(transparent, #112233)""##;
+    let flat = flat.replace(r#"testId="word""#, clear);
     check_paint_colours(&flat, "--paint-runs", check)?;
     // Static products can link dynamic shadows without the colour-scope presenter.
     let inherited = source.replace(r#" color-scheme=(stage == 2 ? "dark" : "light")"#, "");
@@ -289,6 +307,7 @@ fn shaped_search_match_loses_its_highlight_when_only_the_background_changes() ->
       text "Control" text-wrap="balance"
       text testId="runs" font-size=20:
         text "Café "
+        text "longer than every shown run" display="none"
         text "Match" background-color=(stage == 0 ? "#ffdd00" : "transparent")
         text " Three"
       button press=advance:
@@ -297,6 +316,15 @@ fn shaped_search_match_loses_its_highlight_when_only_the_background_changes() ->
     check_paint_colours(source, "--paint-glyphs", |row| {
         assert_eq!(row["failures"], serde_json::json!([]), "{row}");
         assert_eq!(row["comparisons"], 4, "{row}");
+    })
+}
+
+#[test]
+#[ignore = "reads the colours of a shaped line in both appearances on an iOS simulator"]
+fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() -> Result<()> {
+    check_paint_colours(include_str!("glyph-inks.contract"), "--paint-inks", |row| {
+        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+        assert_eq!(row["comparisons"], 6, "{row}");
     })
 }
 

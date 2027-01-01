@@ -9,6 +9,7 @@ use crate::{
 };
 use backend::{Backend, Surface};
 use exact_core_engine::{
+    terminal_menus::{Binding, Menus},
     CanvasBinding, CoreDrawing, CoreEngine, DrawingCapability, HostInputs, TerminalCompanion,
 };
 use exact_engine_api::{
@@ -26,6 +27,10 @@ use std::{
 #[cfg(feature = "vulkan-canvas")]
 #[path = "../../src/desktop/vulkan.rs"]
 mod vulkan;
+
+#[path = "field_key.rs"]
+mod field_key;
+use field_key::field_key;
 
 #[path = "artwork.rs"]
 mod artwork;
@@ -72,7 +77,7 @@ impl Http for Pages {
 #[path = "activation.rs"]
 mod activation;
 
-struct Session<P> {
+struct Session<P, C = crate::live::Queries> {
     #[cfg(all(
         feature = "signed-live",
         feature = "signed-network",
@@ -90,7 +95,7 @@ struct Session<P> {
     size: (u32, u32),
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
     probe: Option<crate::live::Probe>,
-    queries: crate::live::Queries,
+    queries: C,
     pending: HashMap<u64, DrawingCapability>,
     mail: Arc<Mailbox>,
     worker: DrawCarrier<DrawingCapability>,
@@ -102,6 +107,9 @@ struct Session<P> {
     display: TerminalCompanion,
     media: Option<Box<crate::host::Media>>,
     nav: Navigation,
+    menus: Menus,
+    /// The menu to open or close once the scene that its button's action leaves is applied.
+    asked: Option<Binding>,
     fields: FieldEvents,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -267,6 +275,7 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         dev: false,
         name,
         plan,
+        hint_delays: Default::default(),
         file,
         drawers: roster,
         providers,
@@ -287,6 +296,8 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         installed: None,
         #[cfg(feature = "drawing-activities")]
         commands: None,
+        #[cfg(feature = "app-code")]
+        app_code: None,
     };
     present(
         ready,
@@ -306,6 +317,7 @@ struct Ready {
     dev: bool,
     name: String,
     plan: exact_plan::Plan,
+    hint_delays: [Option<u16>; 2],
     file: PathBuf,
     drawers: Vec<(String, usize)>,
     providers: BTreeSet<String>,
@@ -324,6 +336,8 @@ struct Ready {
     active: Option<updates::live::drawing::Active>,
     #[cfg(feature = "drawing-activities")]
     commands: Option<commands::Policy>,
+    #[cfg(feature = "app-code")]
+    app_code: Option<(PathBuf, [u8; 32], bool, crate::app_code::AppIdentity)>,
 }
 
 #[cfg(feature = "drawing-activities")]
@@ -473,6 +487,118 @@ pub fn installed_vulkan_page_with_hosts<
     )
 }
 
+#[cfg(all(feature = "vulkan-canvas", feature = "app-code"))]
+pub fn installed_vulkan_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    installed_vulkan_app_code_with_hosts(checksum, scale, buttons(make))
+}
+
+#[cfg(all(feature = "vulkan-canvas", feature = "app-code"))]
+pub fn installed_vulkan_app_code_with_hosts<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Hosts<P>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    installed_with_app_code(
+        checksum,
+        scale.into(),
+        make,
+        api::activity::Drawing::decode_app_code,
+        vulkan::factory,
+    )
+}
+
+#[cfg(all(feature = "page-activities", feature = "app-code"))]
+pub fn installed_vulkan_page_app_code<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    installed_vulkan_page_app_code_with_hosts(checksum, scale, buttons(make))
+}
+
+#[cfg(all(feature = "page-activities", feature = "app-code"))]
+pub fn installed_vulkan_page_app_code_with_hosts<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Hosts<P>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    installed_with_app_code(
+        checksum,
+        scale.into(),
+        make,
+        api::activity::Drawing::decode_page_app_code,
+        vulkan::factory,
+    )
+}
+
+#[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+fn installed_with_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    checksum: &[u8; 32],
+    scale: BackingScale,
+    make: impl Fn() -> (D, Hosts<P>),
+    decode: fn(&api::activity::Drawing, &[u8], &[u8; 32]) -> Result<api::activity::Local, String>,
+    painter: impl Fn() -> Result<Factory, String> + Send + Copy + 'static,
+) -> Result<(), String> {
+    if super::try_headless_background()? {
+        return Ok(());
+    }
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (entry, args) = LaunchUrl::split(&args)?;
+    let (verify, dev) = match args {
+        [] => (false, false),
+        [arg] if arg == "--verify" => (true, false),
+        [arg] if arg == "--dev" && cfg!(debug_assertions) => (false, true),
+        [arg] if arg == "--protocol" => {
+            println!("{}", api::Provider::DrawingActivities.protocol());
+            return Ok(());
+        }
+        _ => return Err("expected --protocol, --verify or no arguments".into()),
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(exe.with_file_name("app.exact")).map_err(|e| e.to_string())?;
+    let lib_path = exe.with_file_name(api::app_code::FILE);
+    loop {
+        let (data, hosts) = make();
+        let drawing = roster(&data, &hosts);
+        let local = decode(&drawing, &bytes, checksum)?;
+        if local.plan.app_id != data.app_id() {
+            return Err("the drawing source belongs to another app".into());
+        }
+        let code = local
+            .app_code
+            .as_ref()
+            .ok_or("missing compiled app code metadata")?;
+        code.check(&lib_path)?;
+        let digest = code.digest_bytes()?;
+        let http = cfg!(feature = "app-code-http") && code.http;
+        if verify {
+            return Ok(());
+        }
+        entry.admit(&local.plan)?;
+        let identity = crate::app_code::AppIdentity::new(&local.id, local.dev);
+        let mut ready = installed_ready(local, drawing, PathBuf::new(), entry.clone(), dev)?;
+        ready.app_code = Some((lib_path.clone(), digest, http, identity));
+        if present(ready, data, scale, painter, hosts)? == Exit::Closed {
+            return Ok(());
+        }
+    }
+}
+
 #[cfg(feature = "drawing-activities")]
 fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     checksum: &[u8; 32],
@@ -511,7 +637,7 @@ fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         if verify {
             return Ok(());
         }
-        entry.check(&local.plan)?;
+        entry.admit(&local.plan)?;
         let ready = installed_ready(local, drawing, file.clone(), entry.clone(), dev)?;
         if present(ready, data, scale, painter, hosts)? == Exit::Closed {
             return Ok(());
@@ -562,6 +688,7 @@ fn installed_ready(
         commands: Some(commands::Policy::read(&local.plan)),
         name: local.name,
         plan: local.plan,
+        hint_delays: local.hint_delays,
         file,
         drawers: drawing.drawers,
         providers: drawing
@@ -581,6 +708,8 @@ fn installed_ready(
             feature = "vulkan-canvas"
         ))]
         active: None,
+        #[cfg(feature = "app-code")]
+        app_code: None,
     })
 }
 
@@ -650,257 +779,9 @@ pub fn updated_vulkan_with_hosts<D: DrawingSource + Send + 'static, P: Into<Moti
     )
 }
 
-fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
-    ready: Ready,
-    data: D,
-    scale: BackingScale,
-    painter: impl FnOnce() -> Result<Factory, String> + Send + 'static,
-    hosts: Hosts<P>,
-) -> Result<Exit, String> {
-    let Ready {
-        images,
-        entry,
-        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-        mut witness,
-        #[cfg(all(
-            feature = "signed-live",
-            feature = "signed-network",
-            feature = "vulkan-canvas"
-        ))]
-        active,
-        dev,
-        name,
-        plan,
-        file,
-        drawers,
-        providers,
-        pages,
-        #[cfg(feature = "activity-queries")]
-        placements,
-        #[cfg(feature = "drawing-activities")]
-        installed,
-        #[cfg(feature = "drawing-activities")]
-        commands,
-    } = ready;
-    let exit = Rc::new(Cell::new(Exit::Closed));
-    #[cfg(feature = "activity-queries")]
-    let (activities, service) = placements.map(activity::connect).unzip();
-    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-    let cancel = witness.as_ref().map(updates::Witness::cancel_on_close);
-    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-    let probe = witness
-        .as_mut()
-        .map(|w| w.probe.insert(crate::live::Probe::default()).clone());
-    #[cfg(all(
-        feature = "signed-live",
-        feature = "signed-network",
-        feature = "vulkan-canvas"
-    ))]
-    let live = active
-        .as_ref()
-        .map(|_| Arc::new(std::sync::atomic::AtomicBool::new(false)));
-    #[cfg(all(
-        feature = "signed-network",
-        feature = "signed-live",
-        feature = "vulkan-canvas"
-    ))]
-    let probe = probe.or_else(|| active.as_ref().map(|_| crate::live::Probe::default()));
-    let options = Options {
-        #[cfg(all(
-            feature = "signed-live",
-            feature = "signed-network",
-            feature = "vulkan-canvas"
-        ))]
-        live: live.clone(),
-        #[cfg(all(
-            feature = "signed-network",
-            feature = "signed-live",
-            feature = "vulkan-canvas"
-        ))]
-        live_queries: active.as_ref().and(probe.clone()),
-        entry,
-        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-        witness,
-        dev,
-        canvas_exit: Some(exit.clone()),
-        follow_canvas_scale: matches!(scale, BackingScale::Window),
-        #[cfg(feature = "drawing-activities")]
-        commands,
-        #[cfg(feature = "activity-queries")]
-        activities,
-        ..Default::default()
-    };
-    let (queries, supervisor) = {
-        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-        let observed = probe
-            .clone()
-            .map(|p| crate::live::Queries::observed(file.clone(), p));
-        #[cfg(not(all(feature = "signed-network", feature = "vulkan-canvas")))]
-        let observed = None;
-        observed.unwrap_or_else(|| crate::live::Queries::start(file))?
-    };
-    let result = window(name, options, move |font, channels| {
-        let (size, scale) = match (scale, channels.events.recv()) {
-            (BackingScale::Fixed(s), Ok(Action::Size(w, h))) => (worker::dimensions(w, h)?, s),
-            (BackingScale::Window, Ok(Action::CanvasSize(sample))) => {
-                (worker::dimensions(sample.w, sample.h)?, sample.scale)
-            }
-            _ => return Ok(()),
-        };
-        let clock = wall::Clock::new(&plan)?;
-        let origin = clock.as_ref().map_or_else(Instant::now, |c| c.poll.origin);
-        let inputs = HostInputs {
-            viewport: viewport(size),
-            platform: Box::new(font.measurer()),
-            column: exact_core_plan::StyleColumn::Neutral,
-        };
-        let media = crate::host::media_for(&plan);
-        let routed = plan.router.is_some();
-        let links = api::desktop_links();
-        #[cfg(all(
-            feature = "signed-live",
-            feature = "signed-network",
-            feature = "vulkan-canvas"
-        ))]
-        let links = if active.is_some() {
-            api::delivery::live_links()
-        } else {
-            links
-        };
-        let mut core: CoreEngine = CoreEngine::product(plan, 1, inputs, links)?;
-        #[cfg(feature = "drawing-activities")]
-        if let Some(identity) = installed {
-            core.set_delivery(identity);
-        }
-        if let Some(c) = clock.as_ref() {
-            c.boot(&mut core);
-        }
-        #[cfg(feature = "activity-queries")]
-        let activities = if let Some(make) = service {
-            let mut service = make();
-            service.origin = origin;
-            #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
-            service.subscribe(channels.input.clone());
-            if core.set_activities(true, None) != Verdict::Accepted {
-                return Err("cannot link the activity display".into());
-            }
-            Some(service)
-        } else {
-            None
-        };
-        let drawers = drawers.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>();
-        let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &drawers, scale)?;
-        engine
-            .open(channels.entry.url())
-            .map_err(|e| format!("{e:?}"))?;
-        if engine.live_clock(Box::new(move || origin.elapsed().as_secs_f64() * 1000.))
-            != Verdict::Accepted
-        {
-            return Err("cannot install the canvas clock".into());
-        }
-        let wake = || {
-            let input = channels.input.clone();
-            move || {
-                let _ = input.send(Action::Wake);
-            }
-        };
-        let mail = Arc::new(Mailbox::default());
-        mail.wake_with(Box::new(wake()));
-        let (done, results) = mpsc::channel();
-        let notify = wake();
-        let worker = DrawCarrier::start_checked(
-            move || data,
-            |_| Ok(()),
-            move |cap, reply| {
-                if done.send((cap, reply)).is_ok() {
-                    notify();
-                }
-            },
-            wake(),
-        )?;
-        let mut session = Session {
-            #[cfg(all(
-                feature = "signed-live",
-                feature = "signed-network",
-                feature = "vulkan-canvas"
-            ))]
-            attempt: active.as_ref().map(|_| activation::Attempt::default()),
-            pages,
-            #[cfg(feature = "activity-queries")]
-            activities,
-            engine,
-            hosts,
-            providers,
-            bindings: Vec::new(),
-            #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-            probe,
-            queries,
-            clock,
-            size,
-            mail,
-            worker,
-            results,
-            painter: painter()?,
-            pending: HashMap::new(),
-            retire: VecDeque::new(),
-            backings: HashMap::new(),
-            scene: Default::default(),
-            display: Default::default(),
-            media,
-            nav: Default::default(),
-            fields: FieldEvents::default(),
-            typed: HashMap::new(),
-            scroll: HashMap::new(),
-            pictures: HashMap::new(),
-            ack: None,
-            shown: None,
-            dirty: false,
-        };
-        session.settle()?;
-        #[cfg(all(
-            feature = "signed-live",
-            feature = "signed-network",
-            feature = "vulkan-canvas"
-        ))]
-        if let (Some(active), Some(cancelled)) = (active, live) {
-            return active.control(channels.input.clone(), cancelled, |control| {
-                worker::drive::<false, _>(
-                    session,
-                    worker::Interactions {
-                        routed,
-                        ..Default::default()
-                    },
-                    Default::default(),
-                    images,
-                    font.row,
-                    origin,
-                    channels,
-                    Some(control),
-                )
-            });
-        }
-        worker::drive::<false, _>(
-            session,
-            worker::Interactions {
-                routed,
-                ..Default::default()
-            },
-            Default::default(),
-            images,
-            font.row,
-            origin,
-            channels,
-            #[cfg(feature = "signed-live")]
-            None,
-        )
-    });
-    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-    if let Some(stop) = cancel {
-        stop();
-    }
-    supervisor.join().map_err(|_| "query supervisor failed")?;
-    result.map(|()| exit.get())
-}
+#[path = "canvas_present.rs"]
+mod present;
+use present::present;
 
 type Backings = HashMap<(u32, u32), (Render, Arc<api::Raster>)>;
 
@@ -960,7 +841,7 @@ fn run_turns(engine: &mut CoreDrawing) -> Result<(), String> {
     Ok(())
 }
 
-impl<P: Into<Motion> + 'static> Session<P> {
+impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
     fn resize(&mut self, w: i32, h: i32) -> Result<(), String> {
         let size = worker::dimensions(w, h)?;
         if size != self.size {
@@ -980,8 +861,10 @@ impl<P: Into<Motion> + 'static> Session<P> {
     }
 
     fn pump(&mut self) -> Result<(), String> {
+        #[cfg(feature = "app-code")]
+        self.queries.poll();
         run_turns(&mut self.engine)?;
-        for entry in self.mail.take() {
+        for entry in self.mail.take(true) {
             if let Mail::Called(key, value) = entry {
                 if let Some(cap) = self.pending.remove(&key) {
                     #[cfg(all(
@@ -1049,6 +932,10 @@ impl<P: Into<Motion> + 'static> Session<P> {
             if let Some(attempt) = &mut self.attempt {
                 attempt.issued(key, &call.source);
             }
+            #[cfg(feature = "app-code")]
+            let Some(answer) = self.queries.call_bytes(&call.source, &call.args, answer) else {
+                continue;
+            };
             self.queries.call(&call.source, &args, answer);
         }
         self.retire.extend(self.engine.take_draw_retirements());
@@ -1084,11 +971,18 @@ impl<P: Into<Motion> + 'static> Session<P> {
             self.engine.take_canvas_with_display(&mut self.display)?
         };
         let Some(frame) = frame else {
+            self.dirty |= crate::host::Media::follow(&mut self.media, &self.engine)?;
+            if !self.engine.image_scene_pending() {
+                self.show_asked();
+            }
             return Ok(());
         };
         self.scene.apply(&frame.scene)?;
+        let nodes = &self.display.nodes;
+        self.typed
+            .retain(|node, _| nodes.get(node).is_some_and(|m| m.value.is_none()));
         if let Some(media) = self.media.as_deref_mut() {
-            *media = self.engine.image_and_vector_rows()?;
+            media.read(&self.engine)?;
         }
         self.backings.retain(|&(node, generation), _| {
             self.scene
@@ -1119,10 +1013,65 @@ impl<P: Into<Motion> + 'static> Session<P> {
         if let Some(attempt) = &mut self.attempt {
             attempt.drawn |= !frame.drawings.is_empty();
         }
-        self.nav = Navigation::read(&self.scene, &self.display, None);
+        let nav = Navigation::read(&self.scene, &self.display, Default::default());
+        if (nav.visit, &nav.panels) != (self.nav.visit, &self.nav.panels) {
+            self.menus.dismiss(0);
+            self.menus.hint = None;
+        }
+        self.nav = nav;
+        self.menus.refresh(&self.scene, &self.display, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        self.show_asked();
         self.ack = Some(frame.acknowledgement);
         self.dirty = true;
         Ok(())
+    }
+
+    /// Press a button. A menu that it names waits for the scene that the button's action leaves.
+    fn press(&mut self, t: Target, event: Event) {
+        let meta = self.display.nodes.get(&t.node);
+        let Some(meta) = meta.filter(|m| m.popover.is_some()) else {
+            return self.post(t, event);
+        };
+        let acts = meta.has_press;
+        let open = &self.menus.stack;
+        let menu = self.display.menu_binding(&self.scene, t.node, open, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        let Some(menu) = menu else {
+            return;
+        };
+        if !acts {
+            return self.activate(menu);
+        }
+        let _ = self.engine.take_prevented();
+        self.post(t, event);
+        if self.engine.run() == Verdict::Accepted && !self.engine.take_prevented() {
+            self.asked = Some(menu);
+        }
+    }
+
+    /// Open or close the menu asked for, if its button still names it.
+    fn show_asked(&mut self) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let open = &self.menus.stack;
+        let next = self.display.rebind(&self.scene, &asked, open, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        if let Some(menu) = next.filter(|next| next.same_menu(&asked)) {
+            self.activate(menu);
+        }
+    }
+
+    /// Do what the button of `menu` says to its menu. One that only shows it leaves it open.
+    fn activate(&mut self, menu: Binding) {
+        if self.menus.open(&menu).is_none() || !self.display.only_shows(menu.opener.node) {
+            self.menus.activate(menu);
+            self.dirty = true;
+        }
     }
 }
 
@@ -1140,20 +1089,27 @@ fn projection_canvas<'a>(
     Ok((!nav.covered(scene, binding.node)).then_some(canvas))
 }
 
-impl<P: Into<Motion> + 'static> Backend for Session<P> {
+impl<P: Into<Motion> + 'static, C: Calls> Backend for Session<P, C> {
     fn surface(&self) -> Surface<'_> {
         Surface {
             view: View {
+                plan: self.engine.plan(),
                 snapshot: &self.scene,
                 companion: &self.display,
-                menus: None,
+                menus: Some(&self.menus),
                 scroll: &self.scroll,
                 focus: None,
                 caret: None,
                 typed: &self.typed,
                 pictures: &self.pictures,
                 size: self.size,
+                #[cfg(feature = "custom-sidebar")]
+                sidebar_host: None,
             },
+            sampling: Default::default(),
+            joins_press: false,
+            #[cfg(all(feature = "commands", feature = "origin"))]
+            collection_modal: None,
             nav: &self.nav,
             media: self.media.as_deref(),
             engine: &self.engine,
@@ -1309,7 +1265,16 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         self.publish()?;
         Ok(None)
     }
+    #[cfg(feature = "commands")]
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
+        let delivered = self.engine.pick_files(target.node, wire)?;
+        if delivered {
+            self.settle()?;
+        }
+        Ok(delivered)
+    }
     fn input(&mut self, action: Action) -> Result<(), String> {
+        let resized = matches!(action, Action::Resize(_));
         match action {
             #[cfg(feature = "activity-queries")]
             Action::Activity(event) => {
@@ -1328,8 +1293,23 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Press(t) => {
-                self.post(t, Event::Press { node: t.node });
+            Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
+                self.press(t, release.press(t.node));
+            }
+            Action::Press(t) | Action::Menu(t, _, None) => {
+                self.press(t, Event::Press { node: t.node });
+            }
+            Action::Dismiss(_, _, depth) => {
+                self.menus.dismiss(depth);
+                self.dirty = true;
+            }
+            Action::Hint(opener) => {
+                let hint = opener.and_then(|t| {
+                    self.display
+                        .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
+                });
+                self.menus.hint = hint.map(Box::new);
+                self.dirty = true;
             }
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
@@ -1339,14 +1319,26 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
                 });
             }
             Action::Edit(t, _, text) => {
+                self.fields.edited(t, &text);
+                self.typed.insert(t.node, text.clone());
                 self.post(t, Event::Text { node: t.node, text });
             }
             Action::Back(_) => {
                 self.engine.post(Event::Back);
             }
-            other => self.fields.apply(&mut self.engine, &self.display, other)?,
+            other => {
+                let (scene, typed) = (&self.scene, &self.typed);
+                let said = |display: &_, node| {
+                    crate::paint::field_value(scene, display, typed, node).to_owned()
+                };
+                self.fields
+                    .apply(&mut self.engine, &self.display, said, other)?;
+            }
         }
-        self.settle()
+        self.settle()?;
+        // The next element hears its size when the frame with this change is on screen.
+        self.dirty |= resized && self.engine.image_scene_pending();
+        Ok(())
     }
     fn deadline(&mut self) -> Option<f64> {
         let due = self.engine.armed_deadline().map(|a| a.time.at_ms);
@@ -1384,54 +1376,84 @@ use projection::Buttons;
 pub(super) use projection::{Display, Layer};
 pub use projection::{Motion, Placement, Projector};
 
+struct Editing {
+    field: Target,
+    serial: u64,
+    /// What the field said before the edits, if its `change` waits for the focus to leave.
+    initial: Option<String>,
+    text: Option<String>,
+}
+
 #[derive(Default)]
 struct FieldEvents {
-    active: Option<(Target, u64)>,
+    active: Option<Editing>,
 }
 
 impl FieldEvents {
+    fn edited(&mut self, field: Target, text: &str) {
+        let edit = self.active.as_mut().filter(|e| e.field == field);
+        if let Some(edit) = edit.filter(|e| e.initial.is_some()) {
+            edit.text = Some(text.to_owned());
+        }
+    }
+
     fn apply(
         &mut self,
         engine: &mut CoreEngine,
         display: &TerminalCompanion,
+        said: impl FnOnce(&TerminalCompanion, u32) -> String,
         action: Action,
     ) -> Result<(), String> {
         let current = |t: Target| engine.node_generation(t.node) == Some(t.generation);
         match action {
-            Action::Editor(t, serial, entered) if current(t) => {
+            Action::Editor(t, serial, entered, other) if current(t) => {
                 if entered {
-                    if self.active.is_some_and(|(_, n)| n >= serial) {
+                    if self.active.as_ref().is_some_and(|e| e.serial >= serial) {
                         return Ok(());
                     }
-                    self.active = Some((t, serial));
+                    let commits = engine.terminal_needs_commit(t.node);
+                    self.active = Some(Editing {
+                        field: t,
+                        serial,
+                        initial: commits.then(|| said(display, t.node)),
+                        text: None,
+                    });
                 } else {
-                    if self.active != Some((t, serial)) {
+                    let ends = |e: &mut Editing| (e.field, e.serial) == (t, serial);
+                    let Some(edit) = self.active.take_if(ends) else {
                         return Ok(());
+                    };
+                    if let Some(text) = edit.text.filter(|v| Some(v) != edit.initial.as_ref()) {
+                        engine.terminal_change(t.node, &text)?;
                     }
-                    self.active = None;
                 }
-                engine.terminal_focus(t.node, entered)?;
+                engine.terminal_focus(t.node, entered, other)?;
             }
-            Action::FieldKey(t, key)
+            Action::FieldKey(t, key, locks)
                 if current(t)
-                    && self.active.is_some_and(|(active, _)| active == t)
+                    && self.active.as_ref().is_some_and(|e| e.field == t)
                     && display
                         .nodes
                         .get(&t.node)
                         .is_some_and(|m| m.has_key && !m.secure) =>
             {
-                engine.dispatch_terminal_key(Some(t.node), None, &key)?;
+                engine.dispatch_display_key(Some(t.node), None, &key, None, locks)?;
             }
-            Action::Hover(t, over)
+            Action::Hover(t, over, mouse)
                 if current(t)
                     && display
                         .nodes
                         .get(&t.node)
                         .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
-                engine.terminal_hover(t.node, over)?;
+                engine.terminal_hover(t.node, over, mouse.as_deref())?;
+            }
+            Action::Intersect(t, seen) if current(t) => {
+                engine.terminal_intersect(t.node, seen.inside, seen.ratio)?;
             }
             Action::Submit(t, _) if current(t) => engine.terminal_submit(t.node)?,
+            Action::Resize(t) if current(t) => engine.terminal_resize(t.node)?,
+            Action::Truncation(t) if current(t) => engine.terminal_truncation(t.node)?,
             _ => {}
         }
         Ok(())
@@ -1447,41 +1469,15 @@ impl Display {
         let tx = input.clone();
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        keys.connect_key_pressed(move |_, key, _, mods| {
+        keys.connect_key_pressed(move |keys, key, _, mods| {
             if let Some(name) = field_key(key, mods) {
-                let _ = tx.send(Action::FieldKey(target, name));
+                let locks = keys
+                    .current_event()
+                    .map_or(0, |event| native::aim::locks(event.seat()));
+                let _ = tx.send(Action::FieldKey(target, name, locks));
             }
             glib::Propagation::Proceed
         });
         widget.add_controller(keys);
     }
-}
-
-fn field_key(key: gdk::Key, mods: gdk::ModifierType) -> Option<String> {
-    use gdk::{Key as K, ModifierType as M};
-    if mods.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK | M::HYPER_MASK)
-    {
-        return None;
-    }
-    let name = match key {
-        K::Return | K::KP_Enter => "Enter",
-        K::BackSpace => "Backspace",
-        K::Delete | K::KP_Delete => "Delete",
-        K::Tab | K::ISO_Left_Tab => "Tab",
-        K::Up | K::KP_Up => "ArrowUp",
-        K::Down | K::KP_Down => "ArrowDown",
-        K::Left | K::KP_Left => "ArrowLeft",
-        K::Right | K::KP_Right => "ArrowRight",
-        K::Home | K::KP_Home => "Home",
-        K::End | K::KP_End => "End",
-        K::Page_Up | K::KP_Page_Up => "PageUp",
-        K::Page_Down | K::KP_Page_Down => "PageDown",
-        _ => {
-            return key
-                .to_unicode()
-                .filter(|c| !c.is_control())
-                .map(|c| c.to_string())
-        }
-    };
-    Some(name.into())
 }

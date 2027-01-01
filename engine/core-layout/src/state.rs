@@ -2,6 +2,7 @@
 //! before and after a turn that is rolled back (LLP 1190 C5).
 use super::*;
 use core::fmt::Write;
+use exact_core::SmallSort;
 
 impl CoreLayoutDriver {
     /// The solver box for a mounted slot, for comparing its accepted layout with a fresh job.
@@ -11,7 +12,7 @@ impl CoreLayoutDriver {
 
     /// Every member of the driver, each named here so that a member added later is
     /// written or stated before this compiles: every box's record, the roots in order,
-    /// the boxes placed outside their parent, the button rules, the slots by key, the
+    /// the boxes placed outside their parent, the slots by key, the
     /// shared styles and the turn's own state; then the job. Not written: the text
     /// source and the count of host questions, each set anew by every flush.
     pub fn state_text(&self) -> String {
@@ -20,13 +21,15 @@ impl CoreLayoutDriver {
             key_to_slot,
             nodes,
             roots,
+            top_layer: _, // Read from the boxes, and one that has left stays until a commit.
             abs_nodes,
-            buttons,
             measurer: _,
             asked: _,
             txn_active,
             rollback_count: _,
             releafed,
+            refixed: _,    // Read by the next flush.
+            root_specs: _, // Empty between flushes.
             undo,
             meta_saved,
             text_saved,
@@ -36,15 +39,22 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            face_rooms,
+            names_titles: _,
             viewport_space,
             viewport_space_before,
             safe_area: _,
             safe_area_before: _,
             env: _,
             env_before: _,
-            covered: _,
+            covered,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing,
+            asides,
             math,
             math_slot: _,
+            inset_changes: _,
+            refused_style: _, // Read after the rollback, for the message of the turn.
             observations: _,
             observations_before: _,
             tables,
@@ -52,8 +62,9 @@ impl CoreLayoutDriver {
             terminal_tables: _,
             native_button_sizing: _,
             dirty_buttons: _,
+            title_insets: _,
             unmounting: _, // Complete before any other call.
-            columns: _,
+            tracks: _,
             typography: _,
             text_edit: _,
             text_runs,
@@ -69,7 +80,7 @@ impl CoreLayoutDriver {
             .iter()
             .map(|(bits, value)| (slot(bits), value))
             .collect();
-        nodes.sort_by_key(|(slot, _)| *slot);
+        nodes.small_sort_by_key(|(slot, _)| *slot);
         for (slot, n) in nodes {
             // The leaf's own cell holds its last measurement, kept or not: the box's
             // record holds the one a flush read.
@@ -80,7 +91,7 @@ impl CoreLayoutDriver {
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,
-                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} interior {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
+                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} interior {:?} participates {} first line {first_line:?} reported {:?} published {:?}\n  {:?}",
                 n.key,
                 n.parent,
                 n.kind,
@@ -95,6 +106,7 @@ impl CoreLayoutDriver {
                 n.baseline,
                 n.interior,
                 n.participates,
+                n.native_baseline,
                 n.last_delta.as_ref().map(|d| d.to_delta(slot)),
                 n.style,
             );
@@ -111,22 +123,17 @@ impl CoreLayoutDriver {
                 )
             })
             .collect();
-        slots.sort();
-        let mut rules = Vec::new();
-        if let Some(map) = buttons {
-            rules.extend(map.borrow().iter().map(|(key, rule)| (*key, *rule)));
-        }
-        rules.sort_by_key(|(key, _)| *key);
+        slots.small_sort();
         let _ = writeln!(
             out,
-            "roots {roots:?}\noutside parent {abs_nodes:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
+            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
             undo.len(),
             meta_saved.len(),
             text_saved.len(),
         );
         let _ = writeln!(
             out,
-            "intrinsic {intrinsic:?} reservations {reservations:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
+            "intrinsic {intrinsic:?} reservations {reservations:?} faces {face_rooms:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
             viewport_space_before.is_some(),
             tables_before.is_some(),
             text_runs.len(),
@@ -145,6 +152,12 @@ impl CoreLayoutDriver {
                 "lines {:?} runs {:?}",
                 inline.lines, inline.run_children
             );
+        }
+        system_spacing! {
+            // A refused turn can leave the empty table of a column that is gone again.
+            if let Some(spacing) = spacing.as_ref().filter(|s| !s.taken.is_empty()) {
+                let _ = writeln!(out, "spaced {:?}", spacing.taken);
+            }
         }
         for (kind, computed, solved) in styled {
             let _ = writeln!(out, "styled {kind:?} {computed:?}\n  {solved:?}");
@@ -187,23 +200,17 @@ impl Drop for FlushMarks {
     }
 }
 
-pub(crate) struct Receipts(
-    pub(crate) Vec<(NodeKey, bool, LayoutReceipt)>,
-    pub(crate) FragmentArena,
-);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
-    }
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PublishedDelta {
     pub(crate) rect: Rect,
     pub(crate) baseline: i32,
     pub(crate) first_line: i32,
+    #[cfg(exact_text_fit)]
+    pub(crate) shrunk: i32,
     pub(crate) interior: Option<Rc<LayoutInterior>>,
     pub(crate) participates: bool,
+    /// Whether the children were published moved by `NodeMeta::travel_left`.
+    pub(crate) left: bool,
 }
 
 const _: () = assert!(core::mem::size_of::<Option<PublishedDelta>>() <= 40);
@@ -215,6 +222,8 @@ impl PublishedDelta {
             rect: self.rect,
             baseline: self.baseline,
             first_line: self.first_line,
+            #[cfg(exact_text_fit)]
+            shrunk: self.shrunk,
             participates: self.participates,
             interior: self.interior.as_deref().copied(),
         }
@@ -223,23 +232,64 @@ impl PublishedDelta {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RootMeta {
+    /// The top of an unassigned child in the fallback column.
+    #[cfg(exact_native_slots)]
+    pub(crate) slot_top: Option<LayoutUnit>,
     pub(crate) space: Option<Constraints>,
     /// A root's viewport: the box the solvers place it in, which no slot names.
     pub(crate) viewport: Option<NodeKey>,
 }
 
 impl super::NodeMeta {
+    /// How far a scroll view's content continues to the left of its start, in 1/64 px. A box that
+    /// no host scrolls keeps its start in view.
+    pub(crate) fn travel_left(&self) -> Option<i32> {
+        let Some(LayoutInterior::Scroll(bounds)) = self.interior.as_deref() else {
+            return None;
+        };
+        let travel = bounds.overflow_width.saturating_sub(bounds.width);
+        let scrolls = self.kind.is_scroll() && self.style.scrolls_left();
+        (travel > 0 && scrolls).then_some(travel)
+    }
+    /// Where a scroll view that moves its content sideways shows it: the distance from the
+    /// view's left side and the width, in 1/64 px.
+    pub(crate) fn sideways(&self) -> Option<(i64, i64)> {
+        let Some(LayoutInterior::Scroll(port)) = self.interior.as_deref() else {
+            return None;
+        };
+        let across = port.overflow_width > port.width;
+        let down = port.overflow_height > port.height;
+        let sideways = if across == down {
+            self.style.horizontal_scroll()
+        } else {
+            across
+        };
+        (self.kind.is_scroll() && sideways).then_some((port.left.into(), port.width.into()))
+    }
     pub(crate) fn root(
         space: Option<Constraints>,
         viewport: Option<NodeKey>,
+        _slotted: bool,
     ) -> Option<Box<RootMeta>> {
-        (space.is_some() || viewport.is_some()).then(|| Box::new(RootMeta { space, viewport }))
+        (space.is_some() || viewport.is_some()).then(|| {
+            Box::new(RootMeta {
+                space,
+                viewport,
+                #[cfg(exact_native_slots)]
+                slot_top: _slotted.then_some(LayoutUnit::ZERO),
+            })
+        })
     }
     pub(crate) fn root_space(&self) -> Option<Constraints> {
         self.root.as_ref().and_then(|root| root.space)
     }
     pub(crate) fn viewport(&self) -> Option<NodeKey> {
         self.root.as_ref().and_then(|root| root.viewport)
+    }
+
+    /// Whether this box is in the top layer: a root that still has a parent.
+    pub(crate) fn in_top_layer(&self) -> bool {
+        self.parent.is_some() && self.viewport().is_some()
     }
     pub(crate) fn root_mut(&mut self) -> &mut RootMeta {
         self.root.get_or_insert_with(Default::default)

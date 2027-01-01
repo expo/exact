@@ -4,13 +4,15 @@ use exact_core::{
     style_ir::{StyleOperand, StylePropId, StyleValue},
 };
 
+mod replacements;
+
 impl CoreLeaf {
     pub(crate) fn new(
         kind: LayoutKind,
         text: DriverText,
         font: FontSize,
         measurer: Rc<RefCell<TextSource>>,
-        asked: Rc<Cell<u64>>,
+        asked: Rc<Asked>,
     ) -> Self {
         Self::with_natural(kind, text, None, font, None, None, measurer, asked)
     }
@@ -181,7 +183,7 @@ fn multi_run_tier1_leaf_measures_distinct_runs_and_rolls_back() {
     // Seeded refusal: invalid run size fails loudly and rolls back cleanly to prior runs.
     let bad_runs = vec![OwnedTextRun {
         text: "bad".into(),
-        size: 0.,
+        size: -1.,
         weight: 400,
         face: TextFace::default(),
         leading: None,
@@ -274,6 +276,10 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
                 StylePropId::SHRINK,
                 Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
             )?;
+            for axis in [StylePropId::OVERFLOW_X, StylePropId::OVERFLOW_Y] {
+                let hidden = StyleOperand::Value(StyleValue::Keyword(1));
+                turn.set_style_value(text_id, axis, Some(hidden))?;
+            }
             turn.set_text(text_id, "100")?;
             Ok(())
         })
@@ -300,32 +306,65 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
     assert!(seen.borrow().len() > calls_after_mount);
     assert_eq!(seen.borrow().last().map(String::as_str), Some("200"));
 
-    // Restoring fixed width and updating to multiline invalidates and measures.
+    // Nor does any other text of this size: the box clips its lines, and nobody reads their
+    // baseline. Without the width the latest text is measured.
+    let fixed = StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()));
+    for latest in ["line1\nline2", "300", ""] {
+        session
+            .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, Some(fixed.clone())))
+            .unwrap();
+        let before = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, latest)).unwrap();
+        assert_eq!(seen.borrow().len(), before);
+        assert_eq!(
+            session.layout_output(text_id).unwrap().rect,
+            initial_out.rect
+        );
+        session
+            .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, None))
+            .unwrap();
+        // A text without words has nothing to measure.
+        let measured = if latest.is_empty() { "300" } else { latest };
+        assert_eq!(seen.borrow().last().map(String::as_str), Some(measured));
+    }
+    // Spaces are measured only while they are kept.
+    session.turn(|turn| turn.set_text(text_id, "  ")).unwrap();
+    for (keyword, measured) in [(1, "  "), (0, "400")] {
+        session
+            .turn(|turn| {
+                let kept = StyleOperand::Value(StyleValue::Keyword(keyword));
+                turn.set_style_value(text_id, StylePropId::WHITE_SPACE, Some(kept))
+            })
+            .unwrap();
+        if keyword == 0 {
+            session.turn(|turn| turn.set_text(text_id, "400")).unwrap();
+            session.turn(|turn| turn.set_text(text_id, " ")).unwrap();
+        }
+        assert_eq!(seen.borrow().last().map(String::as_str), Some(measured));
+    }
+    session
+        .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, Some(fixed)))
+        .unwrap();
+
+    // A definite width still depends on the text when its minimum is intrinsic.
     session
         .turn(|turn| {
+            turn.set_text(text_id, "short")?;
             turn.set_style_value(
                 text_id,
-                StylePropId::WIDTH,
-                Some(StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()))),
+                StylePropId::MIN_WIDTH,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
             )
         })
         .unwrap();
-    let before_multiline = seen.borrow().len();
+    assert_eq!(session.layout_output(text_id).unwrap().rect.width, 80 * 64);
     session
-        .turn(|turn| turn.set_text(text_id, "line1\nline2"))
+        .turn(|turn| turn.set_text(text_id, "long label"))
         .unwrap();
-    assert!(seen.borrow().len() > before_multiline);
-    assert_eq!(
-        seen.borrow().last().map(String::as_str),
-        Some("line1\nline2")
-    );
-
-    // Updating back to single-line, then empty invalidates and measures.
-    session.turn(|turn| turn.set_text(text_id, "300")).unwrap();
-    let before_empty = seen.borrow().len();
-    session.turn(|turn| turn.set_text(text_id, "")).unwrap();
-    assert!(seen.borrow().len() > before_empty);
-    assert_eq!(seen.borrow().last().map(String::as_str), Some(""));
+    assert_eq!(session.layout_output(text_id).unwrap().rect.width, 100 * 64);
+    session
+        .turn(|turn| turn.set_style_value(text_id, StylePropId::MIN_WIDTH, None))
+        .unwrap();
 
     // Parent switching to baseline alignment invalidates a stale fixed-text child.
     session.turn(|turn| turn.set_text(text_id, "400")).unwrap();
@@ -480,6 +519,7 @@ fn native_button_caption_sizing_fits_label_when_policy_enabled_and_preserves_def
     let (long, short) = widths(true, 0, None);
     assert!(long > 160 * 64 && short < long, "{long} -> {short}");
     assert_eq!(widths(true, 63, None), (long, short));
+    assert_eq!(widths(true, 256, None), (long, short));
 
     // A 41.4 pt title draws at 41⅔ pt on a 3× screen. Both button edges
     // can round independently, so keep enough room even when centered.
@@ -557,6 +597,143 @@ fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
 }
 
 #[test]
+fn a_native_view_moves_the_line_of_its_row_when_only_its_baseline_changes() {
+    use exact_core::style_ir::{Align, Display, Selector, StyleIr, StyleRule, StyleSite};
+    let mut session = SessionInputs {
+        measure: Some(Rc::new(|_: &TextRequest<'_>| [32., 20., 15.])),
+        ..SessionInputs::from(1)
+    }
+    .session();
+    session.set_layout_driver(Some(crate::driver_all_without_inline()));
+    let row = StyleSite::new(
+        StyleIr::compile(
+            &[
+                (StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                (StylePropId::ALIGN, StyleValue::Align(Align::Baseline)),
+            ]
+            .map(|(property, value)| StyleRule {
+                selector: Selector::default(),
+                specificity: 1,
+                order: 0,
+                property,
+                operand: StyleOperand::Value(value),
+            }),
+        )
+        .unwrap(),
+    );
+    let (native, text) = session
+        .turn(|turn| {
+            let space = Constraints::new(300 * 64, 100 * 64);
+            let root = turn.layout_node("", None, LayoutKind::Container, space, row)?;
+            let mut child = |kind| {
+                let none = Constraints::default();
+                turn.layout_node("", Some(root), kind, none, StyleSite::default())
+            };
+            let nodes = (child(LayoutKind::NativeView)?, child(LayoutKind::Text)?);
+            turn.set_text(nodes.1, "suffix")?;
+            Ok(nodes)
+        })
+        .unwrap();
+    // The text's own baseline is 15 below its top. Without one, the view stands on its bottom edge.
+    for (baseline, line) in [
+        (None, 48.),
+        (Some(25.08), 25.08),
+        (Some(30.36), 30.36),
+        (Some(48.), 48.),
+        (Some(30.36), 30.36),
+        (None, 48.),
+    ] {
+        session
+            .turn(|turn| turn.set_native_measurement(native, Some((64., 48.)), baseline))
+            .unwrap();
+        let view = session.layout_output(native).unwrap().rect;
+        assert_eq!((view.y, view.width, view.height), (0, 64 * 64, 48 * 64));
+        let top = session.layout_output(text).unwrap().rect.y;
+        let expected = ((line - 15.) * 64_f64).round() as i32;
+        assert_eq!(top, expected, "{baseline:?}");
+    }
+    // A box shorter than the reported line holds the baseline at its bottom.
+    session
+        .turn(|turn| {
+            turn.set_native_measurement(native, Some((64., 48.)), Some(30.36))?;
+            let height = StyleOperand::Value(StyleValue::Length(20 * 64));
+            turn.set_style_value(native, StylePropId::HEIGHT, Some(height))
+        })
+        .unwrap();
+    assert_eq!(session.layout_output(text).unwrap().rect.y, 5 * 64);
+
+    for invalid in [f32::NAN, f32::INFINITY, -1.] {
+        let refused = session
+            .turn(|turn| turn.set_native_measurement(native, Some((64., 48.)), Some(invalid)));
+        assert!(refused.is_err(), "{invalid}");
+    }
+    assert!(session
+        .turn(|turn| turn.set_native_measurement(text, None, Some(1.)))
+        .is_err());
+}
+
+#[test]
+fn a_rolled_back_baseline_leaves_the_driver_as_it_was() {
+    let mut driver = crate::inspectable_driver();
+    let [root, native] = [0, 1].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    let space = Some(Constraints::new(6400, 6400));
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (root, None, LayoutKind::Container, space),
+        (native, Some(root), LayoutKind::NativeView, None),
+    ] {
+        driver.mount(id, parent, kind, &style, "", space).unwrap();
+    }
+    driver.set_intrinsic_size(native, Some((64., 48.))).unwrap();
+    driver.set_native_baseline(native, Some(25.)).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while !driver.commit() {}
+    driver.settle();
+    let before = driver.state_text();
+    for reported in [Some(Some(30.)), Some(None), None] {
+        driver.begin();
+        match reported {
+            Some(baseline) => driver.set_native_baseline(native, baseline).unwrap(),
+            None => while !driver.unmount(native).unwrap() {},
+        }
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+        assert_ne!(driver.state_text(), before);
+        while driver.rollback().is_none() {}
+        assert_eq!(driver.state_text(), before);
+    }
+}
+
+#[test]
+fn buttons_look_for_titles_only_after_a_caption_names_some() {
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, label, button, caption] = [0, 1, 2, 3].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (
+            root,
+            None,
+            LayoutKind::Container,
+            Some(Constraints::new(6400, 6400)),
+        ),
+        (label, Some(root), LayoutKind::Text, None),
+        (button, Some(root), LayoutKind::Button, None),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver.mount(id, parent, kind, &style, "A", space).unwrap();
+    }
+    driver.set_text_reservation(label, Some("ABC")).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert!(!driver.looks_for_titles());
+    driver.set_text_reservation(caption, Some("ABC")).unwrap();
+    assert!(driver.looks_for_titles());
+}
+
+#[test]
 fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     let mut driver = crate::inspectable_driver();
     driver.set_native_button_sizing(true);
@@ -603,10 +780,11 @@ fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     driver.set_covered(label, true).unwrap();
     driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
     while !driver.commit() {}
+    driver.settle();
     let before = driver.state_text();
     let references = |d: &crate::CoreLayoutDriver| {
         (
-            Rc::strong_count(&d.reservations[&other]),
+            Rc::strong_count(&d.reservations[&other].text),
             Rc::strong_count(&d.text_runs[&other]),
         )
     };
@@ -632,340 +810,142 @@ fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     assert_eq!(driver.state_text(), before);
 }
 
+/// The numbers are UIKit's own, on iOS 27, for every kind of button configuration.
 #[test]
-fn text_replacements_save_only_the_old_label_until_another_property_changes() {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    registry.register_measured_leaves();
-    let mut driver = crate::CoreLayoutDriver::new(registry, None);
-    let id = SlotId::initial(0);
-    driver.begin();
-    assert!(driver
-        .mount(
-            id,
-            None,
-            LayoutKind::Text,
-            &ComputedStyle::default(),
-            "before",
-            Some(Constraints::new(6400, 6400)),
-        )
-        .unwrap());
-    while !driver.commit() {}
-    // Start with a fixed label waiting for its next measurement.
-    let key = crate::slot_key(id);
-    driver.nodes.find_mut(&key).unwrap().leaf_stale = true;
-    let before = driver.state_text();
-    driver.begin();
-    for text in ["first", "", "last"] {
-        assert!(driver.set_text(id, text).unwrap());
-    }
-    assert!(
-        driver.meta_saved.is_empty(),
-        "a text edit cloned the whole box"
-    );
-    assert_eq!(driver.undo.len(), 1);
-    assert!(!driver.nodes.find(&key).unwrap().leaf_stale);
-    driver.set_kind(id, LayoutKind::AbsentText).unwrap();
-    assert!(driver.set_text(id, "after kind change").unwrap());
-    assert_eq!(driver.undo.len(), 2);
-    while driver.rollback().is_none() {}
-    assert_eq!(driver.state_text(), before);
-    assert!(driver.nodes.find(&key).unwrap().leaf_stale);
+fn button_titles_keep_uikits_distance_at_every_text_size() {
+    use crate::flush::title_insets;
+    let bodies = [14., 15., 16., 17., 19., 21., 23., 28., 33., 40., 47., 53.];
+    let sides = [12, 12, 12, 12, 12, 12, 12, 14, 16, 18, 20, 22];
+    assert_eq!(bodies.map(title_insets), sides.map(|side| 2 * side * 64));
 
-    driver.begin();
-    driver.set_kind(id, LayoutKind::AbsentText).unwrap();
-    assert!(driver.set_text(id, "covered by the box").unwrap());
-    assert_eq!(driver.undo.len(), 1);
-    while driver.rollback().is_none() {}
-    assert_eq!(driver.state_text(), before);
-}
-
-#[test]
-fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
-    for hide_parent in [false, true] {
-        let attempts = Rc::new(Cell::new(0));
-        let errors = attempts.clone();
-        let measure = Rc::new(move |r: &TextRequest<'_>| {
-            if r.text == "hidden" {
-                return [0., f32::NAN, 0.];
-            }
-            if r.text == "refuse once" {
-                let n = errors.get();
-                errors.set(n + 1);
-                if n == 0 {
-                    return [0., f32::NAN, 0.];
-                }
-            }
-            let height = match r.text {
-                "second" if r.width < 70. => 32.,
-                "taller" => 24.,
-                _ => 16.,
-            };
-            let baseline = if r.text == "raised" { 12. } else { 14. };
-            [r.text.len() as f32 * 10., height, baseline]
-        });
-        let mut session = SessionInputs {
-            measure: Some(measure),
-            ..SessionInputs::from(1)
-        }
-        .session();
-        session.set_layout_driver(Some(crate::driver_block_without_inline()));
-        let mut root = SlotId::initial(0);
-        let mut text = SlotId::initial(0);
-        session
-            .turn(|turn| {
-                root = turn.layout_node(
-                    "root",
-                    None,
-                    LayoutKind::Container,
-                    Constraints::new(200 * 64, 100 * 64),
-                    Default::default(),
-                )?;
-                text = turn.layout_node(
-                    "text",
-                    Some(root),
-                    LayoutKind::Text,
-                    Constraints::default(),
-                    Default::default(),
-                )?;
-                turn.set_text(text, "first")
-            })
-            .unwrap();
-        let before = session.layout_output(text).unwrap();
-        session.turn(|turn| turn.set_text(text, "second")).unwrap();
-        assert_eq!(session.layout_output(text).unwrap(), before);
-        assert_eq!(session.layout_counters().host_measurements, 1);
-        assert_eq!(
-            session.layout_counters().solver_work,
-            0,
-            "matched text repeated its solve"
-        );
-        assert!(session
-            .turn(|turn| turn.set_text(text, "refuse once"))
-            .is_err());
-        assert_eq!(attempts.get(), 1);
-        assert_eq!(session.layout_output(text).unwrap(), before);
-
-        // The previous replacement must still be installed after rollback.
-        for (width, height) in [(60, 32), (200, 16)] {
-            session
-                .turn(|turn| turn.constrain_root(root, Constraints::new(width * 64, 100 * 64)))
-                .unwrap();
-            let out = session.layout_output(text).unwrap();
-            assert_eq!(out.rect.width, width * 64);
-            assert_eq!(out.rect.height, height * 64);
-        }
-        session.turn(|turn| turn.set_text(text, "raised")).unwrap();
-        assert_eq!(session.layout_output(text).unwrap().baseline, 12 * 64);
-        // The fresh source has a single offer again. A baseline change alone
-        // needs a new fragment, even at the same width and height.
-        session.turn(|turn| turn.set_text(text, "normal")).unwrap();
-        assert!(session.layout_counters().solver_work > 0);
-        assert_eq!(session.layout_output(text).unwrap().baseline, 14 * 64);
-        session.turn(|turn| turn.set_text(text, "taller")).unwrap();
-        assert_eq!(session.layout_output(text).unwrap().rect.height, 24 * 64);
-
-        session.turn(|turn| turn.set_text(text, "first")).unwrap();
-        // The old width would fit the next label on one line. A changed
-        // constraint in the same turn gives the label a different offer.
-        session
-            .turn(|turn| {
-                turn.set_text(text, "second")?;
-                turn.constrain_root(root, Constraints::new(60 * 64, 100 * 64))
-            })
-            .unwrap();
-        assert_eq!(session.layout_output(text).unwrap().rect.height, 32 * 64);
-
-        // Once a node leaves the accepted layout, its old offer is stale.
-        session
-            .turn(|turn| {
-                turn.set_style_value(
-                    if hide_parent { root } else { text },
-                    StylePropId::DISPLAY,
-                    Some(StyleOperand::Value(StyleValue::Display(
-                        exact_core::style_ir::Display::None,
-                    ))),
-                )
-            })
-            .unwrap();
-        session.turn(|turn| turn.set_text(text, "hidden")).unwrap();
-        assert_eq!(session.layout_counters().host_measurements, 0);
-    }
-}
-
-#[test]
-fn a_second_width_or_intrinsic_answer_disqualifies_a_text_offer() {
-    let u = |n| LayoutUnit::from_raw(n * 64);
-    for second in [Some(u(90)), None] {
-        let leaf = CoreLeaf::new(
-            LayoutKind::Text,
-            DriverText::from_owned("a b c".into()),
-            font_size(LayoutKind::Text, &ComputedStyle::default()),
-            Default::default(),
-            Default::default(),
-        );
-        assert!(leaf.text_offer(None).unwrap().is_none());
-        let width = Some(u(100));
-        let natural = leaf.measure([width, None]).unwrap();
-        leaf.measure([width, Some(u(1))]).unwrap();
-        let offer = leaf.text_offer(None).unwrap().unwrap();
-        assert_eq!(offer, [u(100), natural.size[1], natural.baseline.unwrap()]);
-        leaf.measure([second, None]).unwrap();
-        leaf.measure([width, None]).unwrap();
-        assert!(leaf.text_offer(None).unwrap().is_none());
-    }
-}
-
-#[test]
-fn text_offers_cannot_alias_saved_rows_across_flushes() {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    registry.register_measured_leaves();
-    let mut driver = crate::CoreLayoutDriver::new(registry, None);
-    let [root, a, b] = [0, 1, 2].map(SlotId::initial);
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, button, caption] = [0, 1, 2].map(SlotId::initial);
+    let style = ComputedStyle::default();
     let source = TextSource::default();
-    driver.begin();
-    driver
-        .mount(
-            root,
-            None,
-            LayoutKind::Container,
-            &ComputedStyle::default(),
-            "",
-            Some(Constraints::new(6400, 6400)),
-        )
-        .unwrap();
-    let mut label = ComputedStyle::default();
-    label.width = StyleValue::Length(100 * 64);
-    for (id, text) in [(a, "A"), (b, "B\nB")] {
+    let space = Some(Constraints::new(6400 * 64, 6400 * 64));
+    let width = |driver: &crate::CoreLayoutDriver| {
         driver
-            .mount(id, Some(root), LayoutKind::Text, &label, text, None)
+            .nodes
+            .find(&crate::slot_key(button))
+            .unwrap()
+            .size
+            .width
+            .raw()
+    };
+    let commit = |driver: &mut crate::CoreLayoutDriver| {
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+        while !driver.commit() {}
+        driver.settle();
+    };
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (root, None, LayoutKind::Container, space),
+        (button, Some(root), LayoutKind::Button, space),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver
+            .mount(id, parent, kind, &style, "A long title", space)
             .unwrap();
     }
+    commit(&mut driver);
+    let before = width(&driver);
+
+    // The title keeps its size, and the button still grows with the text size.
+    driver.begin();
+    assert!(driver.set_title_insets(title_insets(53.)));
+    assert!(!driver.set_title_insets(title_insets(53.)));
     driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
-    while !driver.commit() {}
-    let post = |driver: &mut crate::CoreLayoutDriver, id, text: &str| {
-        let (_, key) = driver.solver_box(id).unwrap();
-        let leaf = CoreLeaf::new(
-            LayoutKind::Text,
-            DriverText::from_owned(text.into()),
-            font_size(LayoutKind::Text, &label),
-            driver.measurer.clone(),
-            driver.asked.clone(),
-        );
-        driver.job.txn_set_leaf(key, Some(Rc::new(leaf)));
-    };
-    let before = driver.state_text();
-    for repeat in [false, true] {
+    assert_eq!(width(&driver), before + 20 * 64);
+    while driver.rollback().is_none() {}
+    assert_eq!(width(&driver), before);
+    driver.begin();
+    driver.set_text(caption, "A long titl!").unwrap();
+    commit(&mut driver);
+    assert_eq!(width(&driver), before);
+
+    driver.begin();
+    driver.set_title_insets(title_insets(28.));
+    commit(&mut driver);
+    assert_eq!(width(&driver), before + 4 * 64);
+}
+
+/// A title of 42 points at the largest text size, in a group limited to a category.
+#[test]
+fn a_text_size_limit_holds_the_distance_beside_a_title() {
+    use exact_core::style_ir::{BodyFont, StyleIr, StyleRule, StyleSite};
+    let width = |category| {
+        let mut inputs = SessionInputs::from(1);
+        inputs.native_button_sizing = true;
+        inputs.body = BodyFont::from_points(53.).unwrap();
+        inputs.measure = Some(Rc::new(|_| [42., 20., 16.]));
+        let mut driver = crate::inspectable_driver();
         driver.begin();
-        post(&mut driver, a, "first");
-        if !repeat {
-            post(&mut driver, b, "two\nlines");
-            let stats = driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
-            assert_eq!(stats.solver_work, 0);
-        }
-        post(&mut driver, b, "one");
-        if repeat {
-            post(&mut driver, a, "last");
-        }
-        let mut deltas = Vec::new();
-        let stats = driver
-            .flush_sync(&source, &mut |delta| {
-                deltas.push(delta);
-                Ok(())
+        driver.set_title_insets(crate::flush::title_insets(53.));
+        while !driver.commit() {}
+        let mut session = inputs.session();
+        session.set_layout_driver(Some(Box::new(driver)));
+        let limit = StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 0,
+            property: StylePropId::MAX_TEXT_SIZE,
+            operand: StyleOperand::Value(StyleValue::Keyword(category)),
+        };
+        let limit = StyleSite::new(StyleIr::compile(&[limit]).unwrap());
+        let space = Constraints::new(600 * 64, 200 * 64);
+        let button = session
+            .turn(|t| {
+                let root = t.layout_node("", None, LayoutKind::Container, space, limit)?;
+                let none = Constraints::default();
+                let site = StyleSite::default;
+                let button = t.layout_node("", Some(root), LayoutKind::Button, none, site())?;
+                t.layout_node("Skip", Some(button), LayoutKind::Text, none, site())?;
+                Ok(button)
             })
             .unwrap();
-        assert!(stats.solver_work > 0);
-        assert!(deltas.iter().any(|d| d.id == b));
-        while driver.rollback().is_none() {}
-        assert_eq!(driver.state_text(), before);
-    }
+        session.layout_output(button).unwrap().rect.width / 64
+    };
+    assert_eq!([0, 12, 8, 7].map(width), [86, 86, 70, 66]);
 }
 
 #[test]
-fn a_fitting_flex_label_defers_its_minimum_until_shrink() {
-    let requests = Rc::new(RefCell::new(Vec::new()));
-    let seen = requests.clone();
-    let mut session = SessionInputs {
-        measure: Some(Rc::new(move |r: &TextRequest<'_>| {
-            seen.borrow_mut().push((r.min_content, r.width));
-            if r.text == "invalid" && r.min_content {
-                [f32::NAN, 40., 15.]
-            } else if r.min_content || r.width < 96. {
-                [48., 40., 15.]
-            } else {
-                [96., 20., 15.]
-            }
-        })),
-        ..SessionInputs::from(1)
-    }
-    .session();
-    session.set_layout_driver(Some(Box::new(crate::inspectable_driver())));
-    let mut row = SlotId::initial(0);
-    let mut text = row;
-    let width = |n: f32| Some(StyleOperand::Value(StyleValue::Points(n.to_bits())));
-    session
-        .turn(|t| {
-            row = t.layout_node(
-                "row",
-                None,
-                LayoutKind::ButtonBox,
-                Constraints::new(240 * 64, 80 * 64),
-                Default::default(),
-            )?;
-            t.set_style_value(
-                row,
-                StylePropId::DISPLAY,
-                Some(StyleOperand::Value(StyleValue::Display(
-                    exact_core::style_ir::Display::Flex,
-                ))),
-            )?;
-            t.set_style_value(row, StylePropId::WIDTH, width(200.))?;
-            text = t.layout_node(
-                "text",
-                Some(row),
-                LayoutKind::Text,
-                Constraints::default(),
-                Default::default(),
-            )?;
-            t.set_text(text, "word word")
-        })
-        .unwrap();
-    assert_eq!(session.layout_output(text).unwrap().rect.width, 96 * 64);
-    assert_eq!(*requests.borrow(), [(false, f32::INFINITY)]);
-    session
-        .turn(|t| t.set_style_value(row, StylePropId::WIDTH, width(30.)))
-        .unwrap();
-    assert_eq!(session.layout_output(text).unwrap().rect.width, 48 * 64);
-    assert_eq!(session.layout_output(text).unwrap().rect.height, 40 * 64);
-    assert!(requests.borrow().iter().any(|request| request.0));
-    assert_eq!(
-        requests
-            .borrow()
-            .iter()
-            .filter(|request| request.1.is_infinite())
-            .count(),
-        1
-    );
-    session
-        .turn(|t| t.set_style_value(row, StylePropId::WIDTH, width(200.)))
-        .unwrap();
-    assert_eq!(session.layout_output(text).unwrap().rect.width, 96 * 64);
-    session
-        .turn(|t| t.set_style_value(text, StylePropId::MAX_WIDTH, width(70.)))
-        .unwrap();
-    assert_eq!(session.layout_output(text).unwrap().rect.width, 70 * 64);
-    session
-        .turn(|t| t.set_style_value(text, StylePropId::MIN_WIDTH, width(100.)))
-        .unwrap();
-    let prior = session.layout_output(text).unwrap();
-    assert_eq!(prior.rect.width, 100 * 64);
-    let result = session.turn(|t| {
-        t.set_style_value(text, StylePropId::MIN_WIDTH, None)?;
-        t.set_style_value(text, StylePropId::MAX_WIDTH, None)?;
-        t.set_style_value(row, StylePropId::WIDTH, width(30.))?;
-        t.set_text(text, "invalid")
-    });
-    assert!(result.is_err());
-    assert_eq!(session.layout_output(text).unwrap(), prior);
+fn a_button_is_as_high_as_the_lines_of_its_title() {
+    use exact_core::style_ir::{Display, FlexDirection};
+    let mut column = ComputedStyle::default();
+    (column.display, column.flex_direction) = (Display::Flex, FlexDirection::Column);
+    let size = |room: i32| {
+        let mut driver = crate::inspectable_driver();
+        driver.set_native_button_sizing(true);
+        let [root, button, caption] = [0, 1, 2].map(SlotId::initial);
+        let style = ComputedStyle::default();
+        let space = Some(Constraints::new(room * 64, 6400 * 64));
+        driver.begin();
+        for (id, parent, kind, style, space) in [
+            (root, None, LayoutKind::Container, &column, space),
+            (button, Some(root), LayoutKind::Button, &style, space),
+            (caption, Some(button), LayoutKind::Text, &style, None),
+        ] {
+            driver
+                .mount(id, parent, kind, style, "Show item counts", space)
+                .unwrap();
+        }
+        driver
+            .flush_sync(&TextSource::default(), &mut |_| Ok(()))
+            .unwrap();
+        while !driver.commit() {}
+        driver.settle();
+        let node = driver.nodes.find(&crate::slot_key(button)).unwrap();
+        [node.size.width.raw() / 64, node.size.height.raw() / 64]
+    };
+    // Sixteen letters of 8 points and 12 points on each side.
+    let [width, height] = size(152);
+    assert_eq!([width, height], [152, size(6400)[1]]);
+    let [narrow, lines] = size(151);
+    assert_eq!(narrow, 151);
+    // AppKit keeps the title on one line.
+    let grows = !cfg!(exact_host_appkit);
+    assert_eq!(lines > height, grows, "{lines} and {height}");
 }
 
 fn symbol_button(
@@ -1093,6 +1073,96 @@ fn pending_button_symbols_keep_their_estimated_size() {
         [size(true, 20.), size(false, 20.), size(false, 36.)],
         [[120, 34], [44, 34], [60, 48]].map(|pair| pair.map(|px| px * 64))
     );
+}
+
+/// The image's rectangle in a column or row of 400 × 60 that stretches its items.
+fn stretched_image(
+    column: bool,
+    source: &str,
+    given: &[(StylePropId, StyleValue)],
+) -> (exact_core::CoreSession, SlotId) {
+    use exact_core::{scene_delta::StringProperty::ImageSource, style_ir::FlexDirection};
+    let mut s = SessionInputs::from(1).session();
+    s.set_layout_driver(Some(crate::driver_all_without_inline()));
+    let img = s
+        .turn(|t| {
+            let space = Constraints::new(400 * 64, 60 * 64);
+            let root = t.layout_node("", None, LayoutKind::Container, space, Default::default())?;
+            let none = Constraints::default();
+            let parent = t.layout_node(
+                "",
+                Some(root),
+                LayoutKind::Container,
+                none,
+                Default::default(),
+            )?;
+            let img = t.layout_node(
+                "",
+                Some(parent),
+                LayoutKind::Image,
+                none,
+                Default::default(),
+            )?;
+            let direction = if column {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            };
+            for (id, prop, value) in [
+                (
+                    parent,
+                    StylePropId::DISPLAY,
+                    StyleValue::Display(exact_core::style_ir::Display::Flex),
+                ),
+                (
+                    parent,
+                    StylePropId::FLEX_DIRECTION,
+                    StyleValue::FlexDirection(direction),
+                ),
+                (parent, StylePropId::WIDTH, StyleValue::Length(400 * 64)),
+                (parent, StylePropId::HEIGHT, StyleValue::Length(60 * 64)),
+            ] {
+                t.set_style_value(id, prop, Some(StyleOperand::Value(value)))?;
+            }
+            for (prop, value) in given {
+                t.set_style_value(img, *prop, Some(StyleOperand::Value(*value)))?;
+            }
+            t.set_string_property(img, ImageSource, source)?;
+            Ok(img)
+        })
+        .unwrap();
+    s.turn(|t| t.set_intrinsic_size(img, Some((12., 16.))))
+        .unwrap();
+    (s, img)
+}
+
+#[test]
+fn a_symbol_keeps_its_size_where_its_container_stretches() {
+    use exact_core::scene_delta::StringProperty::ImageSource;
+    let size = |s: &exact_core::CoreSession, id| {
+        let r = s.layout_output(id).unwrap().rect;
+        (r.width / 64, r.height / 64)
+    };
+    for column in [true, false] {
+        let (mut s, img) = stretched_image(column, "symbol:back", &[]);
+        assert_eq!(size(&s, img), (12, 16), "column {column}");
+        let picture = if column { (400, 533) } else { (45, 60) };
+        s.turn(|t| t.set_string_property(img, ImageSource, "/a.png"))
+            .unwrap();
+        assert_eq!(size(&s, img), picture, "column {column}");
+        s.turn(|t| t.set_string_property(img, ImageSource, "symbol:back"))
+            .unwrap();
+        assert_eq!(size(&s, img), (12, 16), "column {column}");
+    }
+    let grow = StyleValue::Factor(1f32.to_bits());
+    let (s, img) = stretched_image(false, "symbol:back", &[(StylePropId::FLEX_GROW, grow)]);
+    assert_eq!(size(&s, img), (400, 60));
+    let width = StyleValue::Length(24 * 64);
+    let (s, img) = stretched_image(false, "symbol:back", &[(StylePropId::WIDTH, width)]);
+    assert_eq!(size(&s, img), (24, 32));
+    let edge = StyleValue::Length(8 * 64);
+    let (s, img) = stretched_image(false, "symbol:back", &[(StylePropId::PADDING, edge)]);
+    assert_eq!(size(&s, img), (28, 32));
 }
 
 #[cfg(exact_host_appkit)]

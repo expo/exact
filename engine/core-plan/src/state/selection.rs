@@ -1,31 +1,7 @@
 use alloc::{boxed::Box, string::String};
 use exact_core::layout_seam::LayoutDriver;
+pub use exact_plan::bytecode::direct;
 use exact_plan::{Opcode, Plan};
-
-pub(super) fn event_args(
-    kind: exact_plan::EventKind,
-    args: &[exact_plan::Value],
-    remaining: usize,
-) -> &[exact_plan::Value] {
-    use exact_plan::EventKind::*;
-    // Component arguments are bound first. Reorder always supplies item and neighbour.
-    let count = match kind {
-        Pointerdown | Pointermove | Pointerup | Wheel | Historyswipe if remaining == 0 => 0,
-        #[cfg(exact_geometry_observers)]
-        Resize | Intersect => remaining,
-        Input | Change | Selectionchange => remaining,
-        Reorderdrop => remaining.max(2),
-        _ => args.len(),
-    };
-    &args[..args.len().min(count)]
-}
-
-pub fn direct(body: &[u8], load: Opcode) -> Option<u32> {
-    let [op, a, b, c, d, ret] = *body else {
-        return None;
-    };
-    (op == load as u8 && ret == Opcode::Return as u8).then(|| u32::from_le_bytes([a, b, c, d]))
-}
 
 fn session_tables(p: &Plan) -> bool {
     !p.regions.is_empty()
@@ -36,13 +12,15 @@ fn session_tables(p: &Plan) -> bool {
         || !p.actions.is_empty()
         || !p.derives.is_empty()
         || !p.timers.is_empty()
+        // A drawer needs its mounted declaration even when every argument is constant.
+        || !p.surfaces.is_empty()
 }
 
 /// Admission and the link generator use the same proof. The only box
 /// must be a text leaf with no authored style or changing content.
 pub fn plain_text_root(p: &Plan) -> bool {
     use crate::vocab::{NodeType, PropId};
-    if p.nodes.len() != 1 || session_tables(p) || p.router.is_some() {
+    if p.nodes.len() != 1 || p.bindings.len() != 1 || session_tables(p) || p.router.is_some() {
         return false;
     }
     let root = p.node(exact_plan::NodesId(0));

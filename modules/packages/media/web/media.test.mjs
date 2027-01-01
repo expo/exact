@@ -83,6 +83,8 @@ function makeMediaEnv(clockRef, { delayGetUserMedia = false, delayPhoto = false,
     releaseGetUserMedia() {
       if (releaseGUM) releaseGUM();
     },
+    /** The answer to the latest request alone, for a test with several. */
+    takeRelease: () => releaseGUM,
     releasePhoto() {
       if (releasePhoto) releasePhoto();
     },
@@ -215,6 +217,45 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     expect(harness.tracks[2].stopped).toBe(true);
   });
 
+  test("a cancelled photo frees the session at once and closes its late camera", async () => {
+    const harness = makeMediaEnv({ now: 0 }, { delayGetUserMedia: true });
+    const { takePhoto, destroy } = createMediaSession(harness.env), call = new AbortController();
+    const first = takePhoto({}, call.signal), releaseFirst = harness.takeRelease();
+    call.abort();
+    const next = takePhoto({}, new AbortController().signal);
+    releaseFirst();
+    await expect(first).rejects.toMatchObject({ code: "Cancelled" });
+    expect(harness.tracks[0].stopped).toBe(true);
+    await expect(Promise.race([takePhoto(), Bun.sleep(500)])).rejects.toMatchObject({ code: "Busy" });
+    harness.releaseGetUserMedia();
+    await next;
+    expect(harness.createdUrls).toHaveLength(1);
+    destroy();
+  });
+
+  test("a photo from a view settles as soon as it is cancelled", async () => {
+    const camera = createCameraMediaSession(makeMediaEnv({ now: 0 }).env), call = new AbortController();
+    // The browser is asking for the camera.
+    camera.finders.add({ visible: () => true, photo: () => new Promise(() => {}) });
+    const photo = camera.takePhoto({}, call.signal).catch((error) => error.code);
+    call.abort();
+    expect(await Promise.race([photo, Bun.sleep(100)])).toBe("Cancelled");
+    camera.destroy();
+  });
+
+  test("a photo cancelled while the camera delivers it closes the camera and leaves no URL", async () => {
+    const harness = makeMediaEnv({ now: 0 }, { delayPhoto: true });
+    const camera = createCameraMediaSession(harness.env), call = new AbortController();
+    const photo = camera.takePhoto({}, call.signal);
+    await new Promise((r) => setTimeout(r, 0));
+    call.abort();
+    expect(harness.tracks[0].stopped).toBe(true);
+    harness.releasePhoto();
+    await expect(photo).rejects.toMatchObject({ code: "Cancelled" });
+    expect(harness.createdUrls).toEqual([]);
+    camera.destroy();
+  });
+
   test("camera destroy() during pending takePhoto capture stops the capture stream's tracks at once", async () => {
     const clock = { now: 1_000 };
     const harness = makeMediaEnv(clock, { delayPhoto: true });
@@ -263,10 +304,13 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     honestCamera.destroy();
   });
 
-  test("a camera the browser refuses or cannot find is CameraUnavailable, and a later photo still works", async () => {
+  test.each([
+    ["camera", createCameraMediaSession, "takePhoto", "CameraUnavailable"],
+    ["microphone", createAudioMediaSession, "startAudioRecording", "Unavailable"],
+  ])("a refused %s is PermissionDenied, a missing one is not, and a later call still works", async (_, create, call, missing) => {
     const { env, tracks } = makeMediaEnv({ now: 0 });
-    let refusal = "NotAllowedError";
-    const camera = createCameraMediaSession({
+    let refusal;
+    const session = create({
       ...env,
       mediaDevices: {
         async getUserMedia(constraints) {
@@ -275,11 +319,29 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
         },
       },
     });
-    await expect(camera.takePhoto()).rejects.toMatchObject({ code: "CameraUnavailable" });
-    refusal = "NotFoundError";
-    await expect(camera.takePhoto()).rejects.toMatchObject({ code: "CameraUnavailable" });
+    for (const [name, code] of [
+      ["NotAllowedError", "PermissionDenied"],
+      ["NotFoundError", missing],
+      ["NotReadableError", missing],
+      ["NotAllowedError", "PermissionDenied"],
+    ]) {
+      refusal = name;
+      await expect(session[call](), name).rejects.toMatchObject({ code });
+    }
     refusal = null;
-    expect(await camera.takePhoto()).toStartWith("blob:");
+    await session[call]();
+    expect(tracks).toHaveLength(1);
+    session.destroy();
+    expect(tracks[0].stopped).toBe(true);
+  });
+
+  test("a video element that may not play is not a refused camera", async () => {
+    const { env, tracks } = makeMediaEnv({ now: 0 });
+    const play = async () => { throw new DOMException("no gesture", "NotAllowedError"); };
+    const camera = createCameraMediaSession({
+      ...env, ImageCapture: undefined, document: { createElement: () => ({ play }) },
+    });
+    await expect(camera.takePhoto()).rejects.toMatchObject({ code: "CameraUnavailable" });
     expect(tracks[0].stopped).toBe(true);
     camera.destroy();
   });
@@ -415,4 +477,102 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     expect(errRec).not.toBeNull();
     s3.destroy();
   });
+});
+
+test("audioLevel observes one recorder, coalesces peaks and retires old ticks", async () => {
+  const {env, recorders} = makeMediaEnv({now: 0});
+  const ticks = new Set();
+  let read = 0, closed = 0;
+  env.AudioContext = class {
+    createMediaStreamSource(stream) {
+      expect(stream).toBe(recorders.at(-1).stream);
+      return {connect() {}, disconnect() {}};
+    }
+    createAnalyser() {
+      return {getFloatTimeDomainData(values) { values[0] = read; }};
+    }
+    async close() { closed++; }
+  };
+  env.setInterval = (tick, ms) => {
+    expect(ms).toBe(60);
+    ticks.add(tick);
+    return tick;
+  };
+  env.clearInterval = tick => ticks.delete(tick);
+  const session = createMediaSession(env);
+  const reader = session.audioLevel({signal: new AbortController().signal});
+  expect((await reader.next()).value).toBe(0);
+  expect(ticks.size).toBe(0);
+  await session.startAudioRecording();
+  const [old] = ticks;
+  read = -0.5;
+  old();
+  expect((await reader.next()).value).toBe(0.5);
+  old();
+  read = 2;
+  old();
+  expect((await reader.next()).value).toBe(1);
+  const stopped = session.stopAudioRecording();
+  expect((await reader.next()).value).toBe(0);
+  expect(ticks.size).toBe(0);
+  await session.startAudioRecording();
+  await stopped;
+  const [current] = ticks;
+  read = 0.25;
+  current();
+  read = 1;
+  old();
+  expect((await reader.next()).value).toBe(0.25);
+  const abort = new AbortController();
+  const second = session.audioLevel({signal: abort.signal});
+  await second.next();
+  const pending = second.next();
+  await reader.return();
+  expect(ticks.size).toBe(1);
+  abort.abort();
+  expect(await pending).toEqual({done: true});
+  expect(ticks.size).toBe(0);
+  expect(closed).toBe(2);
+  expect(recorders[1].state).toBe("recording");
+  const active = session.audioLevel({signal: new AbortController().signal});
+  const [last] = ticks;
+  last();
+  recorders[1].state = "inactive";
+  recorders[1].onstop();
+  expect(ticks.size).toBe(0);
+  expect((await active.next()).value).toBe(0);
+  const late = session.audioLevel({signal: new AbortController().signal});
+  expect((await late.next()).value).toBe(0);
+  expect(ticks.size).toBe(0);
+  session.destroy();
+});
+
+test("an unavailable analyser fails the meter and leaves the recorder running", async () => {
+  for (const blocked of ["context", "source", "resume"]) {
+    const {env, recorders, tracks} = makeMediaEnv({now: 0});
+    env.AudioContext = class {
+      constructor() {
+        if (blocked === "context") throw Error("AudioContext blocked");
+      }
+      state = "suspended";
+      createMediaStreamSource() {
+        if (blocked === "source") throw Error("Cannot attach analyser");
+        return {connect() {}, disconnect() {}};
+      }
+      createAnalyser() { return {}; }
+      async resume() { throw Error("Cannot resume audio"); }
+      async close() { throw Error("Already closed"); }
+    };
+    const session = createAudioMediaSession(env);
+    const reader = session.audioLevel({signal: new AbortController().signal});
+    expect((await reader.next()).value).toBe(0);
+    const failed = reader.next();
+    await session.startAudioRecording();
+    await expect(failed).rejects.toMatchObject({code: "Unavailable"});
+    expect(recorders[0].state).toBe("recording");
+    expect(tracks[0].stopped).toBe(false);
+    await session.stopAudioRecording();
+    expect(tracks[0].stopped).toBe(true);
+    session.destroy();
+  }
 });

@@ -1,16 +1,17 @@
 use super::*;
+use exact_apple_tool::ledger;
 
 pub(super) fn geometry(row: &Value) -> Vec<String> {
     let mut errors = vec![];
     for (actual, expected) in [
-        ("kernelHeight", "expectedHeight"),
-        ("labelHeight", "expectedHeight"),
-        ("frameHeight", "expectedFrameHeight"),
-        ("kernelBaseline", "expectedBaseline"),
-        ("labelBaseline", "expectedBaseline"),
-        ("lineCount", "expectedLineCount"),
+        ("kernelHeight", &row["expectedHeight"]),
+        ("labelHeight", &row["expectedGeometry"]["labelHeight"]),
+        ("frameHeight", &row["expectedFrameHeight"]),
+        ("kernelBaseline", &row["expectedBaseline"]),
+        ("labelBaseline", &row["expectedBaseline"]),
+        ("lineCount", &row["expectedLineCount"]),
     ] {
-        if !matches!((row[actual].as_f64(),row[expected].as_f64()),(Some(a),Some(b)) if a.is_finite() && b.is_finite() && (a-b).abs() <= WIDTH_TOLERANCE)
+        if !matches!((row[actual].as_f64(), expected.as_f64()), (Some(a), Some(b)) if a.is_finite() && b.is_finite() && (a-b).abs() <= WIDTH_TOLERANCE)
         {
             errors.push(actual.to_string());
         }
@@ -28,11 +29,13 @@ pub(super) fn geometry(row: &Value) -> Vec<String> {
 #[test]
 fn line_height_readback_refuses_measure_only_and_draw_only_seeds() {
     let good = json!({"kernelHeight":96.,"labelHeight":96.,"frameHeight":96.,"expectedFrameHeight":96.,"expectedHeight":96.,
+        "expectedGeometry":{"labelHeight":96.},
         "kernelBaseline":23.,"labelBaseline":23.,"expectedBaseline":23.,"lineCount":3,"expectedLineCount":3,
         "baselines":[23.,55.,87.],"expectedBaselines":[23.,55.,87.],"pixels":"ink","expectedPixels":"ink"});
     assert!(geometry(&good).is_empty());
     for (field, value) in [
         ("kernelHeight", json!(80.)),
+        ("labelHeight", json!(95.5)),
         ("frameHeight", json!(95.5)),
         ("pixels", json!("wrong")),
         ("labelBaseline", json!(25.)),
@@ -135,7 +138,8 @@ fn line_height_presented() -> Result<()> {
                                 },
                                 Some((
                                     &reference,
-                                    json!({"text":vec!["Ag 12";lines].join("\n"),"size":24,"weight":weight,"alignment":4,"lineHeight":height,"geometry":true}),
+                                    json!({"text":vec!["Ag 12";lines].join("\n"),"size":24,"weight":weight,"alignment":4,
+                                        "lineHeight":height,"geometry":true,"intrinsicLine":lines == 1}),
                                 )),
                             )?;
                             let row = &answer["textStyle"];
@@ -179,8 +183,61 @@ fn line_height_presented() -> Result<()> {
     result
 }
 
+/// A floor in lines is as high as the lines, in the reader's body style, in a font without a line
+/// height and with a declared one.
 #[test]
-#[ignore = "links the admitted line-height fixture and records every device byte"]
+#[ignore = "creates and deletes a simulator; compares the heights of presented labels"]
+fn a_floor_of_two_lines_is_as_high_as_two_lines() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = app.path().join("app.contract");
+    let fonts = [
+        r#"font="-exact-body""#,
+        "font-size=18",
+        "font-size=18 line-height=1.5",
+    ];
+    let mut text = String::from("component App:\n  view:\n    column align-items=\"start\":\n");
+    for (i, font) in fonts.iter().enumerate() {
+        let width = 200 + 2 * i;
+        text += &format!("      text \"\" {font} width={width} min-height=\"2lh\"\n");
+        text += &format!(
+            "      text \"A\\nB\" {font} width={} white-space=\"pre-line\"\n",
+            width + 1
+        );
+    }
+    fs::write(&source, text).map_err(|e| e.to_string())?;
+    fs::copy(
+        root().join("apps/notes/app.json"),
+        app.path().join("app.json"),
+    )
+    .map_err(|e| e.to_string())?;
+    build::prebuild_resident()?;
+    let product = build::build_resident_from("line-floor", &app.path().join("product"), &source)?;
+    let mut device = Simulator::fresh_named("line-floor")?;
+    device.install(&product)?;
+    let (tree, pid) = device.launch(&product, "line-floor.json", &[])?;
+    device.stop(pid)?;
+    let nodes = tree["sessions"][0]["nodes"].as_array().unwrap();
+    let height = |width: usize| {
+        let frames = nodes.iter().map(|node| &node["sceneFrame"]);
+        let found = frames
+            .into_iter()
+            .find(|f| f[2].as_f64() == Some(width as f64));
+        found.unwrap()[3].as_f64().unwrap()
+    };
+    let heights = [0, 1, 2].map(|i| [height(200 + 2 * i), height(201 + 2 * i)]);
+    // Each measured line is rounded up to a pixel, and two lines of a text once.
+    assert!(
+        heights
+            .iter()
+            .all(|[floor, lines]| (floor - lines).abs() < 0.7),
+        "{heights:?}"
+    );
+    assert_eq!([heights[0][0], heights[2][0]], [44., 54.]);
+    device.delete()
+}
+
+#[test]
+#[ignore = "checks the device bytes of the line-height fixture built for the store"]
 fn line_height_device_bytes() -> Result<()> {
     let name = "text-line-height";
     let dir = root().join("target/line-height-device");
@@ -188,7 +245,7 @@ fn line_height_device_bytes() -> Result<()> {
     fs::write(dir.join("app.contract"), line_fixture()).map_err(|e| e.to_string())?;
     fs::copy(root().join("apps/notes/app.json"), dir.join("app.json"))
         .map_err(|e| e.to_string())?;
-    let product = build::build_app_from(
+    let product = build::build_app_core_from(
         build::Options {
             simulator: false,
             development: false,
@@ -205,6 +262,17 @@ fn line_height_device_bytes() -> Result<()> {
     eprintln!(
         "line-height fixture: executable {} bytes; bundle {} bytes",
         product.executable_bytes, product.bundle_bytes
+    );
+    // The device ratchets' List product shows that this name still finds the collection window.
+    let map = ledger::product_link_map(&product)?;
+    let windows: Vec<_> = ledger::live_symbols(&map)?
+        .into_iter()
+        .map(String::from_utf8_lossy)
+        .filter(|symbol| symbol.contains("measure_window"))
+        .collect();
+    assert!(
+        windows.is_empty(),
+        "{name} has no list and links the collection window: {windows:?}"
     );
     exact_apple_tool::ratchets::check_product(name, &product)
 }

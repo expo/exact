@@ -1,3 +1,4 @@
+// The tests that open a `cdpBrowser` run in Chromium only.
 import {test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -5,13 +6,15 @@ import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {seed as replaceOnce} from './sources-seeds.mjs';
+import {once} from './support/differential.mjs';
+import {exerciseSource} from './support/exercise-source.mjs';
 
 test('finite style leaves follow state and keyed rows in Chrome, with a swapped-leaf seed',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-finite-'));
  let browser,server;
  try{
   const output=resolve(temp,'page.html');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','finite_values','--','--include-ignored'],{env:{...process.env,EXACT_FINITE_PAGE:output},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','finite_values::','--','--include-ignored'],{env:{...process.env,EXACT_FINITE_PAGE:output},stdout:'inherit',stderr:'inherit'});
   expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');
   let html=original;
@@ -39,7 +42,7 @@ test('finite and keyed aria-controls resolve to their elements, with an unresolv
  const temp=mkdtempSync(resolve(tmpdir(),'exact-controls-'));let browser,server;
  try{
   const output=resolve(temp,'page.html');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','dynamic_controls','--','--include-ignored'],{env:{...process.env,EXACT_CONTROLS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','dynamic_controls::','--','--include-ignored'],{env:{...process.env,EXACT_CONTROLS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){if(new URL(request.url).pathname==='/rows')return Response.json([{id:1},{id:2}]);return new Response(html.replaceAll('https://controls.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -61,8 +64,8 @@ test('activation inputs match the runner through refresh and retirement over nat
  const temp=mkdtempSync(resolve(tmpdir(),'exact-initializers-'));let browser,server;
  try{
   const output=resolve(temp,'page.html'),expectedPath=resolve(temp,'expected.json');
-  for(const [target,filter]of [['state_inputs',null],['source_state','initializer_activation']]){
-   const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test',target,...(filter?[filter]:[]),'--','--include-ignored'],{env:{...process.env,EXACT_INITIALIZERS_PAGE:output,EXACT_INITIALIZERS_EXPECTED:expectedPath},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  for(const filter of ['state_inputs::','source_state::initializer_activation']){
+   const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all',filter,'--','--include-ignored'],{env:{...process.env,EXACT_INITIALIZERS_PAGE:output,EXACT_INITIALIZERS_EXPECTED:expectedPath},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   }
   const html=readFileSync(output,'utf8'),expected=JSON.parse(readFileSync(expectedPath,'utf8'));let requests=0;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){if(new URL(request.url).pathname==='/rows'){requests++;return Response.json([{id:1,title:requests===1?'A':'C'},{id:2,title:'B'}]);}return new Response(html.replaceAll('https://initializers.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
@@ -84,7 +87,7 @@ test('activation inputs match the runner through refresh and retirement over nat
 test('font markers and percentage offsets match literal browser CSS, with value seeds',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-projections-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','value_projections'],{env:{...process.env,EXACT_PROJECTIONS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','value_projections::'],{env:{...process.env,EXACT_PROJECTIONS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -103,7 +106,7 @@ test('font markers and percentage offsets match literal browser CSS, with value 
 test('dialog effects use the native method after acceptance and the native close command',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-commands-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','dialog_commands','--','--include-ignored'],{env:{...process.env,EXACT_COMMANDS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','dialog_commands::','--','--include-ignored'],{env:{...process.env,EXACT_COMMANDS_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -127,7 +130,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
  const temp=mkdtempSync(resolve(tmpdir(),'exact-routed-items-'));let browser,server;
  try{
   const output=resolve(temp,'page.html'),releaseOutput=resolve(temp,'release.html');
-  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','routed_items','--','--include-ignored'],{env:{...process.env,EXACT_ROUTED_ITEMS_PAGE:output,EXACT_ROUTED_ITEMS_RELEASE_PAGE:releaseOutput},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','routed_items::','--','--include-ignored'],{env:{...process.env,EXACT_ROUTED_ITEMS_PAGE:output,EXACT_ROUTED_ITEMS_RELEASE_PAGE:releaseOutput},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8'),release=readFileSync(releaseOutput,'utf8');let html,requests=[],replies=[];
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){const url=new URL(request.url);if(url.pathname==='/info'){requests.push(url.pathname);return new Promise(resolve=>replies.push(()=>resolve(Response.json({value:'Info'}))));}if(url.pathname.startsWith('/read/')){requests.push(url.pathname);const value=url.pathname.endsWith('/a')?'A':requests.length>3?'B2':'B';return new Promise(resolve=>replies.push(()=>resolve(Response.json({value}))));}return new Response(html.replaceAll('https://routed-items.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();let targetId,sessionId;
@@ -169,7 +172,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
    await fixtureReady({evaluate},'routed item refresh',`${nodeText('answers')}==='B2'`);
    expect(requests).toEqual(['/info','/read/a','/read/b','/read/b']);
 
-   const bound='items[1][0]';expect(document.split(bound).length-1).toBe(1);
+   const bound='items[2][0]';expect(document.split(bound).length-1).toBe(1);
    await load(mode+' wrong-binding',document.replace(bound,'items[0][0]'),development);
    if(development)expect(await evaluate(open)).toEqual({Ok:'/'});
    await reply(3);
@@ -192,8 +195,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
   const openFailure=`(()=>{try{${open};return null;}catch(error){return error.message;}})()`;
   await load('wrong-gates',original.replace(prepare,';routeGates();'));
   expect(await evaluate(openFailure)).toContain('undefined');
-  const derive='const v=items[0];return derived(1,k,';expect(original.split(derive).length-1).toBe(1);
-  await load('derive-frame',original.replace(derive,'return derived(1,k,'));
+  await load('derive-frame',once(original,'$concat(items[0][0],"!"','$concat(v[0],"!"'));
   expect(await evaluate(openFailure)).toBe('v is not defined');
   console.info('routed item sources: two initial effects and one remaining-member refresh, with real arguments');
  }finally{await browser?.close();server?.stop();rmSync(temp,{recursive:true,force:true});}
@@ -203,7 +205,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
 test('navigation-only shells pass native input to the selected visit',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-shell-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','routed_items','navigation_only_shell','--','--include-ignored'],{env:{...process.env,EXACT_SHELL_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','routed_items::navigation_only_shell','--','--include-ignored'],{env:{...process.env,EXACT_SHELL_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();
@@ -232,21 +234,21 @@ test('navigation-only shells pass native input to the selected visit',async()=>{
   const accepted={hit:'press-first',counts:['1']};
   expect(await press('original',original)).toEqual(accepted);
   expect(await press('plain',original,{plain:true})).toEqual(accepted);
-  const covered=replaceOnce(original,'children.every(row=>row.inert===true)','false');
+  const covered=once(original,/inert:children\.every\(row=>[^)]*\)/,'inert:false');
   expect(await press('covered',covered,{plain:true})).toEqual({hit:'panel-second',counts:['0']});
 
-  // Retain the shared launch and activation script so adoption fails. Collapsing duplicate keys leaves a stale button.
+  // Retain the shared launch and activation script so adoption fails. Without the removal, the published button stays on top of the new one.
   const retained=replaceOnce(original,'launchScript.remove();','');
   const unadopted=replaceOnce(retained,'document.currentScript.remove();','');
-  const duplicate=replaceOnce(unadopted,'old.has(n.dataset.k)?Symbol():n.dataset.k','n.dataset.k');
-  expect(await press('adoption',duplicate)).toEqual({hit:'press-first',counts:['0','0']});
+  const stale=replaceOnce(unadopted,'old.set(node.dataset.k,node);else node.remove();','old.set(node.dataset.k,node);');
+  expect(await press('adoption',stale)).toEqual({hit:'press-first',counts:['0','0']});
  }finally{await browser?.close();server?.stop();rmSync(temp,{recursive:true,force:true});}
 },120000);
 
 test('a list defaults to native vertical overflow and scrolls through the platform',async()=>{
  const temp=mkdtempSync(resolve(tmpdir(),'exact-list-'));let browser,server;
  try{
-  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','routed_items','list_default','--','--include-ignored'],{env:{...process.env,EXACT_LIST_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
+  const output=resolve(temp,'page.html');const run=Bun.spawnSync(['cargo','test','-q','-p','exact-static-web','--test','all','routed_items::list_default','--','--include-ignored'],{env:{...process.env,EXACT_LIST_PAGE:output},stdout:'inherit',stderr:'inherit'});expect(run.exitCode).toBe(0);
   const original=readFileSync(output,'utf8');let html=original;
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){if(new URL(request.url).pathname==='/rows')return Response.json(Array.from({length:8},(_,i)=>({id:String(i)})));return new Response(html.replaceAll('https://list-default.example',`http://127.0.0.1:${server.port}`),{headers:{'Content-Type':'text/html'}});}});
   browser=await cdpBrowser();const {sessionId}=await browser.page('about:blank');const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
@@ -268,3 +270,227 @@ test('a list defaults to native vertical overflow and scrolls through the platfo
   console.info('A native wheel moves the list and scroll port. The overflow seed is refused.');
  }finally{await browser?.close();server?.stop();rmSync(temp,{recursive:true,force:true});}
 },120000);
+
+test('a split route refuses non-finite arithmetic after a reply and in a timer', async () => {
+  // `Settled` marks the end of each refused turn.
+  const source = `routes nav:
+  home "/" render=build
+  profile "/profile" render=build
+source save(title: string) -> bool:
+  url "https://save.example/write"
+  header "X-Title" "{title}"
+component App:
+  state total = 4
+  state count = 0
+  state average = 1
+  state started = false
+  state settled = 0
+  mutation saved as shape bool then divide
+  mutation marker as shape bool then settle
+  action divide:
+    average = total / count
+  action settle:
+    settled = settled + 1
+  action submit:
+    send saved = save("title")
+    send marker = save("title")
+  action start:
+    started = true
+  task later when started:
+    after(1, divide)
+  task after when started:
+    after(2, settle)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      link "Profile" href="/profile"
+      if top(nav).name == "home":
+        button "Save" press=submit
+        button "Start" press=start
+        text average.toString() testId="average"
+        text \`Settled \${settled}\`
+      if top(nav).name == "profile":
+        text "${'x'.repeat(1250)}"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    const headers = {'Access-Control-Allow-Origin':'*', 'Access-Control-Allow-Headers':'*'};
+    await page.route('https://save.example/**', route => route.fulfill({json:true, headers}));
+    await page.goto('https://app.test/');
+    for (const [i, button] of ['Save', 'Start'].entries()) {
+      await click(button);
+      await show(`Settled ${i + 1}`);
+      expect(await page.getByTestId('average').textContent(), button).toBe('1');
+    }
+  });
+}, 30000);
+
+const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
+
+test('an action that joins lists refuses work past the step limit', async () => {
+  const component = `component App:
+  state samples: number[] = []
+  state n = 10000
+  action add:
+    samples = samples.concat(range(n).map(i => i * 2).filter(i => i >= 0))
+  view:
+    column:
+      button "Add" press=add
+      text \`\${samples.length}\` testId="count"
+`;
+  for (const [source, flags] of [component, routes + component].flatMap(s => [[s, []], [s, ['--dev']]])) {
+    await exerciseSource(source, [flags], async (page, {click}) => {
+      const errors = [];
+      // Firefox leaves the message of an error out of the text of its console entry.
+      page.on('console', message => errors.push(Promise.all(message.args().map(value => value.evaluate(v => String(v))))));
+      await page.goto('https://app.test/');
+      const counts = [];
+      for (let i = 0; i < 5; i++) {
+        await click('Add');
+        counts.push(await page.getByTestId('count').textContent());
+      }
+      // A press costs 10,000 steps for each call besides concat, which costs both its lengths.
+      expect(counts).toEqual(['10000', '20000', '30000', '30000', '30000']);
+      // Only a development page reports a refused turn.
+      const refusals = (await Promise.all(errors)).filter(values => values.join().includes('IterationLimit'));
+      expect(refusals.length).toBe(flags.length ? 2 : 0);
+    });
+  }
+}, 60000);
+
+test('an action that joins lists counts the steps to match selected rows', async () => {
+  const source = `component App:
+  state samples: number[] = []
+  state selected = [0, 1]
+  state count = 0
+  state n = 10000
+  action add:
+    count = samples.filter(x => selected.includes(x)).length
+    samples = samples.concat(range(n))
+  view:
+    column:
+      button "Add" press=add
+      text \`\${samples.length} \${count}\` testId="result"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    // The third press costs 60,002 steps, including one scan of both selected rows.
+    for (const result of ['10000 0', '20000 2', '30000 4', '30000 4']) {
+      await click('Add');
+      expect(await page.getByTestId('result').textContent()).toBe(result);
+    }
+  });
+}, 30000);
+
+test('a cold route refuses a derive that lengthens text past the limit', async () => {
+  const source = `routes nav:
+  home "/" render=build
+  other "/other" render=request
+  notfound render=build
+component App:
+  state text = "a"
+  derive wide = text.replaceAll("a", text)
+  action grow:
+    text = "${'a'.repeat(8200)}"
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      link "Other" href="/other"
+      if top(nav).name == "home":
+        button "Grow" press=grow
+        text \`\${text.length} \${wide.length}\` testId="lengths"
+      if top(nav).name == "other":
+        text "Other"
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    await click('Grow');
+    expect(await page.getByTestId('lengths').textContent()).toBe('1 1');
+  });
+}, 30000);
+
+test('a derive refuses text that a call lengthens past the limit', async () => {
+  const component = `component App:
+  state text = "${'a'.repeat(4096)}"
+  derive wide = text.replaceAll("a", text)
+  action grow:
+    text = text + text
+  view:
+    column:
+      button "Grow" press=grow
+      text \`\${text.length} \${wide.length}\` testId="lengths"
+`;
+  for (const source of [component, routes + component]) {
+    await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+      await page.goto('https://app.test/');
+      for (let i = 0; i < 2; i++) {
+        await click('Grow');
+        // The second press would make 256 MiB, past the limit of 64 MiB.
+        expect(await page.getByTestId('lengths').textContent()).toBe('8192 67108864');
+      }
+    });
+  }
+}, 60000);
+
+test('a page refuses an infinite sum and an infinite number inside a derived record', async () => {
+  const page = (declaration, value) => `type Share = { part: number, label: string }
+component App:
+  state total = 1
+  state parts = [1]
+${declaration}
+  action change:
+    total = 0
+    parts = [1${'0'.repeat(308)}, 1${'0'.repeat(308)}]
+  view:
+    column:
+      button "Change" press=change
+      text \`\${total} \${${value}}\` testId="value"
+`;
+  for (const component of [
+    page('  derive all = sum(parts)', 'all'),
+    page('  derive share = Share(part=1 / total, label="x")', 'share.part'),
+    page('  derive shares = [Share(part=1 / total, label="x")]', 'shares.map(s => s.part.toString()).join("")'),
+  ]) {
+    for (const source of [component, routes + component]) {
+      await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+        await page.goto('https://app.test/');
+        await click('Change');
+        expect(await page.getByTestId('value').textContent()).toBe('1 1');
+      });
+    }
+  }
+}, 60000);
+
+test('a child checks a derived record when it stores it', async () => {
+  const source = `type Share = { part: number, label: string }
+component App:
+  state total = 1
+  action zero:
+    total = 0
+  view:
+    column:
+      button "Zero" press=zero
+      text total.toString() testId="total"
+      Child(total=total)
+component Child(total: number):
+  state kept = Share(part=5, label="y")
+  derive share = Share(part=1 / total, label="x")
+  action keep:
+    kept = share
+  view:
+    column:
+      text share.label
+      text kept.part.toString() testId="kept"
+      button "Keep" press=keep
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    await click('Keep');
+    expect(await page.getByTestId('kept').textContent()).toBe('1');
+    await click('Zero');
+    expect(await page.getByTestId('total').textContent()).toBe('0');
+    await click('Keep');
+    expect(await page.getByTestId('kept').textContent()).toBe('1');
+  });
+}, 30000);

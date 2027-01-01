@@ -6,7 +6,7 @@ import Foundation
 final class MacTransportHost {
   let carrier = URLCarrier(queue: .main)
   private var persistKept = false
-  private let keptQueue = DispatchQueue(label: "exact.macos.kept.io", qos: .utility)
+  fileprivate let keptQueue = DispatchQueue(label: "exact.macos.kept.io", qos: .utility)
 
   func attach(session: UnsafeMutableRawPointer, host: SessionView, persistKept: Bool = false) {
     self.persistKept = persistKept
@@ -16,11 +16,11 @@ final class MacTransportHost {
         carrier.origin = args[idx + 1]
       }
     #endif
-    carrier.attach(session: session) { [weak host, weak self] in
+    carrier.attach(session: session) { [weak host] in
       guard !macCoreOffMain else { return }
       host?.take()
-      self?.flushKept()
     }
+    carrier.pumped = { [weak self] in self?.flushKept() }
     if !macCoreOffMain { carrier.install() }
   }
 
@@ -29,7 +29,7 @@ final class MacTransportHost {
     let clean = rawId.lowercased().filter {
       ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-" || $0 == "_"
     }
-    let dirName = clean.isEmpty ? "exact-macos" : String(clean.prefix(64))
+    let dirName = clean.isEmpty ? "exact-macos" : clean
     return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
       .appendingPathComponent("exact-macos-kept", isDirectory: true)
       .appendingPathComponent(dirName, isDirectory: true)
@@ -53,11 +53,11 @@ final class MacTransportHost {
 
   func pump() {
     carrier.pump()
-    if macCoreOffMain { flushKept() }
   }
 
+  /// No bytes mean that a `reset` ended every kept answer, so any window writes them.
   private func flushKept() {
-    guard persistKept, let data = carrier.takeKept(), !data.isEmpty, let target = Self.keptURL()
+    guard let data = carrier.takeKept(), persistKept || data.isEmpty, let target = Self.keptURL()
     else { return }
     let parent = target.deletingLastPathComponent()
     let tmp = target.appendingPathExtension("tmp.\(UUID().uuidString)")
@@ -75,7 +75,7 @@ final class MacTransportHost {
   func probeMetrics() -> [String: Any]? {
     #if DEVELOPMENT
       return [
-        "released": carrier.released.count,
+        "released": carrier.sent,
         "delivered": carrier.delivered,
         "deliveries": carrier.deliveries,
         "answers": carrier.answers,
@@ -90,4 +90,10 @@ final class MacTransportHost {
   deinit {
     carrier.close()
   }
+}
+
+@MainActor func answerCache(_ view: SessionView) -> (DispatchQueue, URL)? {
+  guard let owner = view.transportStorage as? MacTransportHost, let url = MacTransportHost.keptURL()
+  else { return nil }
+  return (owner.keptQueue, url)
 }

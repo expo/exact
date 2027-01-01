@@ -1,6 +1,7 @@
 //! Android Tier-1 styled text measurement trait, session-local cache, and fallback double (`P12`).
+use exact_core::style_ir::named::line_and_room;
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
-use exact_scene::text::{AxisOffer, ResolvedStyle, WhiteSpace};
+use exact_scene::text::{AxisOffer, OverflowWrap, ResolvedStyle, WhiteSpace};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -8,8 +9,13 @@ use std::hash::{Hash, Hasher};
 
 /// Maximum cached styled text measurement entries per session.
 const MEASURE_CACHE_CAP: usize = 4096;
+const LANGUAGE: bool = cfg!(any(exact_text_language, not(exact_native)));
 const LENGTH_SHIFT: u32 = 33 + cfg!(any(exact_text_box, not(exact_native))) as u32;
 const ALPHABETIC_END: u32 = 1 << 31;
+// An unclamped text area asks for the editor's pixel rounding. Reserve the largest
+// positive JNI limit for it, leaving the sign bit for the alphabetic edge.
+const EDITOR: u32 = i32::MAX as u32;
+const FIELD_SIZING: bool = cfg!(any(exact_field_sizing, not(exact_native)));
 // The requests kept at capacity leave at least three quarters of the table free.
 const RECENT: u32 = MEASURE_CACHE_CAP as u32 / 4;
 
@@ -75,9 +81,10 @@ pub trait AndroidMeasure: 'static {
         let alphabetic_end = max_lines & ALPHABETIC_END != 0;
         let max_lines = max_lines & !ALPHABETIC_END;
         let mut metrics = self.measure_paragraph(text, style, runs, max_width);
-        if max_lines > 1 || alphabetic_end {
+        let clamps = max_lines > 1 || max_lines == 1 && max_width.is_finite();
+        if clamps || alphabetic_end {
             let line = self.measure_paragraph("M", style, &[], f32::INFINITY);
-            if max_lines > 1 {
+            if clamps {
                 metrics.height = metrics.height.min(line.height * max_lines as f32);
             }
             if alphabetic_end {
@@ -123,7 +130,17 @@ impl AndroidMeasure for FixedMeasure {
 pub(crate) fn line_limit(whitespace: u32, clamp: u32) -> u32 {
     (whitespace == WhiteSpace::Nowrap as u32)
         .then_some(1)
-        .unwrap_or_else(|| clamp.min(i32::MAX as u32))
+        .unwrap_or_else(|| clamp.min(EDITOR - u32::from(FIELD_SIZING)))
+}
+
+/// `text-overflow: -exact-middle` in the wire.
+pub(crate) const CUTS_MIDDLE: u32 = 2;
+
+/// Whether a clamp to one line hides words that wrap to the next. Other text of one line runs on
+/// behind its ellipsis, and one cut in the middle shows its end.
+pub(crate) fn wraps_into_one_line(whitespace: u32, clamp: u32, overflow: u32) -> bool {
+    let runs_on = [WhiteSpace::Nowrap as u32, WhiteSpace::Pre as u32].contains(&whitespace);
+    clamp == 1 && !runs_on && overflow != CUTS_MIDDLE
 }
 
 #[derive(PartialEq, Eq)]
@@ -177,9 +194,17 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 
     fn cached(&self, r: &Measurement<'_>, max_width: f32, max_lines: u32) -> Metrics {
         let mut runs = Vec::new();
+        // A pill's run starts with this character, also when it is the whole text.
+        let styled = r.runs.len() > 1
+            || cfg!(exact_inline_atoms)
+                && r.runs.iter().any(|run| run.text.starts_with('\u{FFFC}'));
         let (mut combined, style) =
-            if cfg!(any(feature = "inline-text", not(exact_native))) && r.runs.len() > 1 {
-                let mut combined = String::new();
+            if cfg!(any(feature = "inline-text", not(exact_native))) && styled {
+                let bytes = r.runs.iter().map(|run| run.text.len()).sum();
+                let mut combined = String::with_capacity(bytes);
+                // A run carries its UTF-16 end and style, plus an optional 11-byte language tag.
+                let stride = if LANGUAGE { 29 } else { 18 };
+                runs = Vec::with_capacity(r.runs.len() * stride);
                 let mut end = 0u32;
                 for run in r.runs {
                     combined.push_str(&run.text);
@@ -194,6 +219,9 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
                     runs.push(style.font_style as u8);
                     runs.push(style.font_variant_numeric & 1);
                     runs.extend_from_slice(&style.letter_spacing.to_le_bytes());
+                    if LANGUAGE {
+                        runs.extend_from_slice(&style.language.bytes());
+                    }
                 }
                 (Cow::Owned(combined), r.paragraph.strut)
             } else if let Some(run) = r.runs.first() {
@@ -201,6 +229,10 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
             } else {
                 (Cow::Borrowed(""), r.paragraph.strut)
             };
+        // A record of a language alone gives it to a text without runs.
+        if LANGUAGE && runs.is_empty() && !style.language.tag().is_empty() {
+            runs.extend_from_slice(&style.language.bytes());
+        }
         // Preserve the UTF-16 offsets already recorded for inline runs.
         if max_lines == 1 && combined.contains(['\n', '\r']) {
             combined = Cow::Owned(combined.replace(['\n', '\r'], " "));
@@ -266,18 +298,56 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 }
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
+    fn measure_single_line_field(&self, r: &Measurement<'_>) -> Metrics {
+        self.measure(r)
+    }
+
+    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
+        if FIELD_SIZING
+            && line_limit(r.paragraph.white_space as u32, r.paragraph.line_clamp) == 0
+            && r.runs.iter().any(|run| !run.text.is_empty())
+            && line_and_room(r.paragraph.strut.line_height.unwrap_or_default())
+                .0
+                .is_none_or(|line| line == 0.)
+        {
+            if let AxisOffer::Definite(width) = r.width {
+                return self.cached(r, width, EDITOR);
+            }
+        }
+        self.measure(r)
+    }
+
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        // Without characters there is no line, as in CSS. Android would give one the height of its font.
+        if r.runs.iter().all(|run| run.text.is_empty()) {
+            return Metrics::new(0.0, 0.0, 0.0);
+        }
         // A clamp limits the displayed lines but leaves min-content breakable.
         let p = &r.paragraph;
         let limit = line_limit(p.white_space as u32, p.line_clamp);
-        let nowrap = p.white_space == WhiteSpace::Nowrap;
+        let wraps = !matches!(p.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+        // -0 asks for the longest word, and 0 for the letter that `anywhere` gives (CSS Text 3 §5.5).
+        let min = [-0., 0.][usize::from(p.overflow_wrap == OverflowWrap::Anywhere)];
         match r.width {
-            AxisOffer::MinContent if !nowrap => self.cached(r, 0., 0),
+            AxisOffer::MinContent if wraps => self.cached(r, min, 0),
             AxisOffer::Definite(w) if limit != 1 => self.cached(r, w, limit),
             AxisOffer::Definite(w) => {
-                let mut line = self.cached(r, f32::INFINITY, 1);
-                line.width = line.width.min(w.max(0.0));
-                line
+                let line = self.cached(r, f32::INFINITY, 1);
+                let width = line.width.min(w.max(0.0));
+                // Only another font behind the ellipsis can change the height of the line.
+                let mixed = r.runs.len() > 1 || r.runs.iter().any(|run| !run.text.is_ascii());
+                let natural = (p.strut.line_height)
+                    .and_then(|height| line_and_room(height).0)
+                    .is_none_or(|line| line <= 0.0);
+                let hides = line.width > w && w > 0.0 && natural && mixed;
+                let wraps =
+                    wraps_into_one_line(p.white_space as u32, p.line_clamp, p.text_overflow as u32);
+                let shown = if hides && wraps {
+                    self.cached(r, w, 1)
+                } else {
+                    line
+                };
+                Metrics::new(width, shown.height, shown.baseline)
             }
             _ => self.cached(r, f32::INFINITY, limit),
         }

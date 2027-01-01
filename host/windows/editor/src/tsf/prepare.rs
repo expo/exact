@@ -1,6 +1,6 @@
 // Attach every effect before measurement. Adding a brush later
 // makes DirectWrite measure the paragraph again on the window thread.
-use super::{caret, Decoration};
+use super::{caret, format::Format, Decoration};
 use ropey::Rope;
 use std::{
     cell::{Cell, RefCell},
@@ -26,7 +26,7 @@ type Shape = (IDWriteTextLayout, f32, Effects);
 
 pub(super) fn layout(
     factory: &IDWriteFactory,
-    format: &IDWriteTextFormat,
+    format: &Format,
     width: f32,
     text: &[u16],
     effects: Effects,
@@ -35,25 +35,14 @@ pub(super) fn layout(
 ) -> Result<Shape> {
     let boundary = |i| i <= text.len() && !matches!(text.get(i), Some(0xdc00..=0xdfff));
     unsafe {
-        let layout = factory.CreateTextLayout(text, format, width, f32::MAX)?;
+        let layout = factory.CreateTextLayout(text, &format.text, width, f32::MAX)?;
+        format.finish(factory, &layout, text)?;
         for (span, brush) in effects.as_deref().unwrap_or_default() {
             if span.range.is_empty() || !boundary(span.range.start) || !boundary(span.range.end) {
                 return Err(E_INVALIDARG.into());
             }
-            let range = DWRITE_TEXT_RANGE {
-                startPosition: span.range.start as u32,
-                length: span.range.len() as u32,
-            };
-            layout.SetDrawingEffect(brush, range)?;
-            if span.bold {
-                layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
-            }
-            if span.strike {
-                layout.SetStrikethrough(true, range)?;
-            }
-            if span.italic {
-                layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
-            }
+            layout.SetDrawingEffect(brush, span.text_range())?;
+            span.apply_style(factory, &layout)?;
         }
         let sample = if interactive { text } else { &[] };
         let metrics = super::fallback::measure(factory, &layout, sample, stop)?;
@@ -76,7 +65,7 @@ pub(super) struct Request {
     pub key: Key,
     pub number: usize,
     pub text: Rope,
-    pub format: IDWriteTextFormat,
+    pub format: Format,
     pub effects: Effects,
 }
 

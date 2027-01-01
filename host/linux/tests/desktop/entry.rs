@@ -33,6 +33,107 @@ fn seeded_entry_requires_a_single_local_path() {
 }
 
 #[test]
+fn only_an_app_that_opens_at_login_takes_the_argument_of_its_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.exact");
+    std::fs::write(&path, b"app").unwrap();
+    let opens = |args: &[&str]| {
+        let args = args.iter().map(OsString::from).collect();
+        match package_at::<false>(api::Provider::Plain, args, path.clone()) {
+            Ok(opened) => matches!(opened, Some((_, false, _))),
+            Err(e) => {
+                assert_eq!(e, "unexpected Linux host arguments");
+                false
+            }
+        }
+    };
+    assert!(opens(&[]));
+    assert_eq!(opens(&["--exact-login"]), cfg!(feature = "login-item"));
+    for other in ["--verify", "--dev", "--dbus", "--exact-login"] {
+        assert!(!opens(&["--exact-login", other]), "{other}");
+    }
+}
+
+#[test]
+fn seeded_the_protocol_names_context_menus_if_the_build_has_them() {
+    let named = protocol(api::Provider::Commands).contains(api::CONTEXT);
+    assert_eq!(named, cfg!(feature = "context-menus"));
+}
+
+#[cfg(feature = "script-actor")]
+#[test]
+fn a_presenter_names_the_parts_that_it_keeps_beside_the_client() {
+    use api::Provider::{Documents, Script, ScriptActor};
+    let transfers = cfg!(feature = "transfers");
+    for (provider, drags, keeps) in [
+        (Some(Script), false, false),
+        (Some(ScriptActor), transfers, false),
+        (Some(Documents), false, true),
+        // The update presenter.
+        (None, transfers, true),
+    ] {
+        let named = linked(String::new(), provider);
+        assert_eq!(named.contains(api::TRANSFERS), drags, "{provider:?}");
+        assert_eq!(named.contains(api::CLIENT), keeps, "{provider:?}");
+    }
+}
+
+/// The build looks for these parts before it copies the presenter.
+#[cfg(feature = "query-clock")]
+#[test]
+fn only_the_window_of_live_queries_names_its_requests_and_motion() {
+    for (part, linked) in [
+        (api::live::READS, cfg!(feature = "reads")),
+        (api::live::SENDS, cfg!(feature = "sends")),
+        (api::TRANSFERS, cfg!(feature = "transfers")),
+        (api::live::MOTION, cfg!(feature = "query-motion")),
+    ] {
+        let named = |provider| protocol(provider).contains(part);
+        assert_eq!(named(api::Provider::QueryCommands), linked, "{part}");
+        assert!(!named(api::Provider::TimedQueries), "{part}");
+    }
+}
+
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+#[test]
+fn verify_refuses_live_queries_whose_requests_the_presenter_cannot_send() {
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    let named = r#"{"app":{"id":"org.example.team","name":"Team"}}"#;
+    std::fs::write(path("app.json"), named).unwrap();
+    std::fs::write(path(api::live::FILE), b"worker").unwrap();
+    let load = |method: &str| {
+        format!("source load() -> string:\n  url \"https://team.example/a\"\n{method}")
+    };
+    let app = |call: &str, shown: &str| {
+        format!("component App:\n  resource two = twice(1) as shape number\n{call}  view:\n    column pointerdown=go:\n      text two.toString()\n{shown}")
+    };
+    let go = "  action go:\n    preventDefault()\n";
+    let read = format!("  resource names = load() as shape string\n{go}");
+    let send = "  mutation names as shape string\n  action go:\n    send names = load()\n";
+    let picture = "      image \"https://team.example/a.png\" width=8 height=8 alt=\"A\"\n";
+    for (source, linked) in [
+        (app(go, ""), true),
+        (app(go, picture), cfg!(feature = "reads")),
+        (load("") + &app(&read, ""), cfg!(feature = "reads")),
+        (
+            load("  method \"POST\"\n") + &app(send, ""),
+            cfg!(feature = "sends"),
+        ),
+    ] {
+        std::fs::write(path("app.contract"), &source).unwrap();
+        let plan = contract::compile_path(&path("app.contract")).unwrap();
+        let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+        api::live::seal(&mut app, &plan, &path(api::live::FILE)).unwrap();
+        let bytes = api::encode(&app, &plan).unwrap();
+        let provider = app.provider(&plan);
+        assert_eq!(provider, api::Provider::QueryCommands);
+        let opens = verify_queries(&bytes, &path(api::live::FILE), provider);
+        assert_eq!(opens.is_ok(), linked, "{source}{opens:?}");
+    }
+}
+
+#[test]
 fn seeded_entry_checks_the_router_before_opening_the_first_frame() {
     let source = r#"routes nav:
   home "/":
@@ -197,6 +298,58 @@ fn seeded_large_package_prepares_the_display_on_the_caller() {
         .unwrap();
 }
 
+#[cfg(feature = "wayland-desktop")]
+#[test]
+#[ignore = "requires a named Wayland display and no GTK display"]
+fn seeded_large_direct_package_opens_without_gtk() {
+    let dir = tempfile::tempdir().unwrap();
+    let caption = "x".repeat(1 << 20);
+    let source = format!("component App:\n  view:\n    text \"{caption}\"\n");
+    let plan = contract::compile(&source).unwrap();
+    let app = api::describe(dir.path(), &plan, false).unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    assert!(bytes.len() >= 1 << 20);
+    let entry = LaunchUrl::default();
+    let (opened, _) = Package(bytes.clone())
+        .open::<false>(api::Provider::Plain, false, &entry)
+        .unwrap();
+    assert_eq!(opened.id, app.id);
+
+    let error = Package(bytes)
+        .open::<false>(api::Provider::Plain, true, &entry)
+        .err();
+    assert_eq!(error.as_deref(), Some("wrong Linux host or launch mode"));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_only_the_package_that_opens_loads_its_fonts() {
+    use super::super::fonts::width;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("assets/fonts")).unwrap();
+    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+    std::fs::write(dir.path().join("assets/fonts/Square.ttf"), font).unwrap();
+    // A package this large is read beside the display's start.
+    let caption = "x".repeat(1 << 20);
+    let source = format!("font \"Square\" = \"assets/fonts/Square.ttf\"\ncomponent App:\n  view:\n    text \"{caption}\" font-family=\"Square, monospace\"\n");
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let app = api::describe(dir.path(), &plan, false).unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    let entry = LaunchUrl::default();
+    // The list of the `text`. The font file is not beside the test program.
+    let list = crate::shaped::stack(9).unwrap();
+    let unknown = width(&list);
+    assert_ne!(unknown, width("monospace"));
+    entry.check(&plan).unwrap();
+    Package::read::<false>(&bytes, api::Provider::Plain, false, &entry).unwrap();
+    assert_eq!(width(&list), unknown);
+    let opened = Package(bytes).open::<false>(api::Provider::Plain, false, &entry);
+    assert!(opened.is_ok());
+    assert_eq!(width(&list), width("monospace"));
+}
+
 #[test]
 fn seeded_large_package_reports_the_package_error_first() {
     let run = |result: Result<u32, String>| {
@@ -240,8 +393,8 @@ fn seeded_window_skips_theme_probes_only_for_literal_pictures() {
 fn seeded_window_measures_the_theme_unless_only_boxes_are_possible() {
     use super::super::{text, Options};
 
-    let row = text::theme_row(false);
-    assert!(row > 0.);
+    let [row, edges] = text::theme_row(false);
+    assert!(row > 0. && edges > 0.);
     for (child, expected) in [
         ("view(width=10, height=10)", 0.),
         (r#"text("Ready")"#, row),
@@ -256,6 +409,10 @@ fn seeded_window_measures_the_theme_unless_only_boxes_are_possible() {
         let dir = tempfile::tempdir().unwrap();
         let app = api::describe(dir.path(), &plan, false).unwrap();
         let options = Options::single(&app, &plan, LaunchUrl::default(), false);
-        assert_eq!(text::theme_row(options.skip_theme_row), expected, "{child}");
+        assert_eq!(
+            text::theme_row(options.skip_theme_row)[0],
+            expected,
+            "{child}"
+        );
     }
 }

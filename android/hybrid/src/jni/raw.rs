@@ -1,9 +1,9 @@
 //! Exceptions and byte arrays at the JNI boundary. A call that leaves a Java exception
 //! pending ends the native method: nothing else reaches the VM until it returns.
 
-#[cfg(any(exact_dynamic_colours, exact_material_type))]
-use super::JIntArray;
-use super::{delete_local_ref, env_fn, JBoolean, JByte, JByteArray, JClass, JInt, JNIEnv, JSize};
+use super::{
+    delete_local_ref, env_fn, JBoolean, JByte, JByteArray, JClass, JInt, JIntArray, JNIEnv, JSize,
+};
 use std::ffi::{c_char, CString};
 use std::{ptr, slice};
 
@@ -25,6 +25,22 @@ pub(super) unsafe fn find_class(env: JNIEnv, name: &[u8]) -> JClass {
     f(env, name.as_ptr().cast())
 }
 
+/// Whether the system animators are off. The session reads this before it opens.
+#[cfg(exact_reduced_motion)]
+pub(super) unsafe fn reduced_motion(env: JNIEnv) -> bool {
+    const FN_GET_STATIC_METHOD_ID: usize = 113;
+    const FN_CALL_STATIC_BOOLEAN_METHOD_A: usize = 119;
+    type Method = *mut std::ffi::c_void;
+    let find: extern "C" fn(JNIEnv, JClass, *const c_char, *const c_char) -> Method =
+        std::mem::transmute(env_fn(env, FN_GET_STATIC_METHOD_ID));
+    let call: extern "C" fn(JNIEnv, JClass, Method, *const std::ffi::c_void) -> JBoolean =
+        std::mem::transmute(env_fn(env, FN_CALL_STATIC_BOOLEAN_METHOD_A));
+    let animator = find_class(env, b"android/animation/ValueAnimator\0");
+    let name = b"areAnimatorsEnabled\0".as_ptr().cast();
+    let enabled = find(env, animator, name, b"()Z\0".as_ptr().cast());
+    call(env, animator, enabled, ptr::null()) == 0
+}
+
 /// Whether a Java exception is pending in this thread.
 pub(super) unsafe fn exception_pending(env: JNIEnv) -> bool {
     let f: extern "C" fn(JNIEnv) -> JBoolean = std::mem::transmute(env_fn(env, FN_EXCEPTION_CHECK));
@@ -39,7 +55,7 @@ pub(super) unsafe fn throw_refusal(env: JNIEnv, message: &str) {
         return;
     }
     #[cfg(exact_android_diagnostics)]
-    crate::warn_style("launch", message);
+    crate::log_warning(crate::style_warning("launch", message));
     let cls = find_class(env, b"java/lang/IllegalStateException\0");
     if cls.is_null() {
         return;
@@ -104,6 +120,26 @@ pub(super) unsafe fn new_byte_array(env: JNIEnv, data: &[u8]) -> JByteArray {
     let arr = mk(env, len);
     if !arr.is_null() && len > 0 {
         set(env, arr, 0, len, data.as_ptr().cast());
+    }
+    arr
+}
+
+/// A new `int[]` holding `data`, or null with an exception pending.
+#[cfg(any(
+    exact_focus_groups,
+    not(exact_no_gestures),
+    all(exact_native, exact_markdown_field)
+))]
+pub(super) unsafe fn new_int_array(env: JNIEnv, data: &[JInt]) -> JIntArray {
+    const FN_NEW_INT_ARRAY: usize = 179;
+    const FN_SET_INT_ARRAY_REGION: usize = 211;
+    let mk: extern "C" fn(JNIEnv, JSize) -> JIntArray =
+        std::mem::transmute(env_fn(env, FN_NEW_INT_ARRAY));
+    let arr = mk(env, data.len() as JSize);
+    if !arr.is_null() {
+        let set: extern "C" fn(JNIEnv, JIntArray, JSize, JSize, *const JInt) =
+            std::mem::transmute(env_fn(env, FN_SET_INT_ARRAY_REGION));
+        set(env, arr, 0, data.len() as JSize, data.as_ptr());
     }
     arr
 }

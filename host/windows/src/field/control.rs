@@ -1,11 +1,13 @@
 mod access;
 mod menu;
+#[cfg(feature = "field-drop")]
+pub(super) mod receive;
 use super::{Face, Keyboard};
 use crate::clipboard;
 #[cfg(feature = "field-markdown")]
 use exact_windows_editor::Format;
 use exact_windows_editor::{
-    tsf::{Binding, EditTarget, Line, Motion, Store},
+    tsf::{Binding, EditTarget, HintFace, Line, Motion, Store},
     Document, Edit, Field, Refused,
 };
 use exact_windows_password::{Element, Focus, Password};
@@ -47,6 +49,32 @@ pub unsafe fn wheel_lines(remainder: &Cell<i32>, w: WPARAM, page: i32) -> Result
 /// The window owns focus traversal, presentation and the ordered edit queue.
 pub trait FieldHost {
     fn closing(&self) -> bool;
+    /// Whether the Paste command has text to insert.
+    fn can_paste(&self) -> bool {
+        clipboard::has_text()
+    }
+    /// Maximum document bytes after insertion. Refuse while the host
+    /// cannot accept an edit or the field is no longer mounted.
+    #[cfg(feature = "field-drop")]
+    fn text_drop_limit(&self, _field: &Control) -> Option<usize> {
+        None
+    }
+    fn composition_start(&self, _field: Field) -> Result<()> {
+        Ok(())
+    }
+    /// Set for a field that hears `paste`: whether its action reads the HTML.
+    #[cfg(feature = "forms")]
+    fn hears_paste(&self) -> Option<bool> {
+        None
+    }
+    /// The next edit is a paste of this.
+    #[cfg(feature = "forms")]
+    fn pasting(&self, _copied: super::Copied) {}
+    /// The paste is over, also when it made no edit.
+    #[cfg(feature = "forms")]
+    fn pasted(&self, _field: Field) -> Result<()> {
+        Ok(())
+    }
     fn edit(&self, edit: Edit) -> Result<()>;
     fn submit(&self, field: Field, displayed: u64, revision: u64) -> Result<()>;
     unsafe fn focused(&self, hwnd: HWND) -> Result<()>;
@@ -73,6 +101,7 @@ const HORIZONTAL_PADDING: i32 = 10;
 struct Private {
     password: RefCell<Password>,
     access: Element,
+    read_only: bool,
 }
 
 enum Active {
@@ -175,7 +204,7 @@ pub struct Control {
     private: Option<Private>,
     access: Option<access::Access>,
     store: RefCell<ComObject<Store>>,
-    multiline: bool,
+    pub multiline: bool,
     submit: bool,
     spellcheck: bool,
     pending: Cell<Option<Pending>>,
@@ -183,6 +212,8 @@ pub struct Control {
     drag_point: Cell<Option<LPARAM>>,
     drag_timer: Cell<usize>,
     gesture: Cell<Option<Drag>>,
+    #[cfg(feature = "field-drop")]
+    marker: Cell<Option<RECT>>,
     pub line: Line,
 }
 
@@ -213,7 +244,8 @@ impl Control {
                 Password::new(face.field, revision, "", i32::MAX as usize).map_err(|_| E_FAIL)?;
             Some(Private {
                 password: RefCell::new(password),
-                access: Element::new(hwnd, face.label.clone()),
+                access: Element::new(hwnd, face.label.clone(), face.read_only),
+                read_only: face.read_only,
             })
         } else {
             None
@@ -265,8 +297,15 @@ impl Control {
             drag_point: Cell::default(),
             drag_timer: Cell::default(),
             gesture: Cell::default(),
+            #[cfg(feature = "field-drop")]
+            marker: Cell::default(),
             line: match &face.placeholder {
-                Some((text, color)) if !face.secure => line.with_placeholder(text, *color)?,
+                Some(hint) => {
+                    let line = line.with_placeholder(&hint.text, hint.colour)?;
+                    let plain = |size: u8| HintFace::plain(size.into(), face.multiline);
+                    line.set_hint_face(hint.size.map(plain));
+                    line
+                }
                 _ => line,
             },
         })
@@ -315,11 +354,28 @@ impl Control {
         Ok(())
     }
 
-    #[cfg(feature = "range-text")]
+    #[cfg(feature = "forms")]
+    pub(crate) unsafe fn select_range(&self, offsets: [u32; 2], backward: bool) -> Result<()> {
+        if !self.writable() {
+            return Ok(());
+        }
+        let store = self.store();
+        if let Some(private) = &self.private {
+            let Ok(range) = private.password.borrow_mut().select_command(offsets) else {
+                return Ok(());
+            };
+            store.select_directed(range, backward)?;
+        } else {
+            store.select_command(offsets, backward)?;
+        }
+        self.paint()
+    }
+
+    #[cfg(any(feature = "forms", feature = "range-text"))]
     pub(crate) unsafe fn replace_range(
         &self,
         window: &dyn FieldHost,
-        revision: u64,
+        revision: Option<u64>,
         edit: &display::TextReplacement,
     ) -> Result<bool> {
         use display::ReplacementSelection;
@@ -331,11 +387,41 @@ impl Control {
             ReplacementSelection::Select => AfterReplacement::Select,
             ReplacementSelection::Preserve => AfterReplacement::Preserve,
         };
-        if self.private.is_some()
-            || !self
-                .store()
-                .replace_range(revision, edit.range, &edit.text, mode)?
-        {
+        if let Some(private) = &self.private {
+            if private.read_only {
+                return Ok(false);
+            }
+            let Ok(change) = private
+                .password
+                .borrow_mut()
+                .replace_range(edit.range, &edit.text, mode)
+            else {
+                return Ok(false);
+            };
+            self.show_change(window, private, change)?;
+            self.paint()?;
+            return Ok(true);
+        }
+        let store = self.store();
+        let Some((_, live)) = store.command_target() else {
+            return Ok(false);
+        };
+        if !store.replace_range(revision.unwrap_or(live), edit.range, &edit.text, mode)? {
+            return Ok(false);
+        }
+        self.flush(window)?;
+        self.paint()?;
+        Ok(true)
+    }
+
+    #[cfg(all(feature = "forms", feature = "field-markdown"))]
+    pub(crate) unsafe fn toolbar(
+        &self,
+        window: &dyn FieldHost,
+        [name, argument]: &[String; 2],
+    ) -> Result<bool> {
+        self.resume(window, true)?;
+        if !self.store().toolbar(name, argument)? {
             return Ok(false);
         }
         self.flush(window)?;
@@ -345,10 +431,16 @@ impl Control {
 
     fn flush(&self, window: &dyn FieldHost) -> Result<()> {
         let store = self.store();
-        let edits = store.take_edits();
-        let changed = !edits.is_empty();
-        for edit in edits {
-            self.post(window, edit)?;
+        use exact_windows_editor::tsf::Update;
+        let mut changed = false;
+        for update in store.take_updates() {
+            match update {
+                Update::Start => window.composition_start(self.id)?,
+                Update::Edit(edit) => {
+                    self.post(window, edit)?;
+                    changed = true;
+                }
+            }
         }
         if let Some(access) = &self.access {
             access.composition(&store);
@@ -365,17 +457,92 @@ impl Control {
         private: &Private,
         apply: impl FnOnce(&mut Password) -> std::result::Result<Option<Edit>, Refused>,
     ) -> Result<()> {
+        if private.read_only {
+            return Ok(());
+        }
         let edit = match apply(&mut private.password.borrow_mut()) {
             Err(Refused::TooLong) => return Ok(()),
             other => other.map_err(|_| E_INVALIDARG)?,
         };
+        self.show_change(window, private, edit)
+    }
+
+    fn show_change(
+        &self,
+        window: &dyn FieldHost,
+        private: &Private,
+        edit: Option<Edit>,
+    ) -> Result<()> {
         if let Some(edit) = edit {
             self.post(window, edit)?;
         }
         let display = private.password.borrow().display(self.hwnd)?;
+        self.mirror(display)
+    }
+
+    fn mirror(&self, display: ComObject<Store>) -> Result<()> {
         display.set_text_scale(self.store().text_scale())?;
+        display.set_typeface(self.store().typeface())?;
         self.store.replace(display);
         Ok(())
+    }
+
+    /// Whether no text service is changing the text.
+    #[cfg(feature = "forms")]
+    pub fn writable(&self) -> bool {
+        let store = self.store();
+        store.edit_target().is_some() && !store.has_pending_edits()
+    }
+
+    /// Restore the two bullet positions saved when the password field lost focus.
+    #[cfg(feature = "forms")]
+    pub fn restore_mask(&self, range: std::ops::Range<usize>) -> Result<()> {
+        let private = self.private.as_ref().ok_or(E_UNEXPECTED)?;
+        private
+            .password
+            .borrow_mut()
+            .select_mask(range.clone())
+            .map_err(|_| E_INVALIDARG)?;
+        self.store().select_span(range)
+    }
+
+    /// Take out a paste that the app refused. The text before it comes back with its selection
+    /// and its undo history. Check `writable` first.
+    #[cfg(feature = "forms")]
+    pub unsafe fn take_back(&self, text: &str, selection: std::ops::Range<usize>) -> Result<()> {
+        let store = self.store();
+        if !store.take_back()? || store.value()? != text {
+            store.rewrite(text, selection.end)?;
+            store.select_span(selection)?;
+        }
+        if let Some(access) = &self.access {
+            access.changed();
+        }
+        self.paint()
+    }
+
+    /// Show the app's text in place of the person's. Check `writable` first,
+    /// and set the limit again afterwards.
+    #[cfg(feature = "forms")]
+    pub unsafe fn rewrite(&self, text: &str, caret: usize) -> Result<()> {
+        if let Some(private) = &self.private {
+            let mut password = Password::new(self.id, self.revision.get(), text, i32::MAX as usize)
+                .map_err(|_| E_INVALIDARG)?;
+            // A caret inside a grapheme stays at the end.
+            let _ = password.select(caret..caret);
+            let display = match private.read_only {
+                true => Store::read_only(self.hwnd, password.bullets()?, false),
+                false => password.display(self.hwnd)?,
+            };
+            private.password.replace(password);
+            self.mirror(display)?;
+        } else {
+            self.store().rewrite(text, caret)?;
+        }
+        if let Some(access) = &self.access {
+            access.changed();
+        }
+        self.paint()
     }
 
     unsafe fn take_pending(&self, store: &Store) -> Option<Pending> {
@@ -525,7 +692,10 @@ impl Control {
         let mut retried = None;
         while !Self::try_move(&store, motion, extend, &mut count)? {
             if retried == Some(count) {
-                return Err(TS_E_NOLAYOUT.into());
+                return match self.has_room()? {
+                    true => Err(TS_E_NOLAYOUT.into()),
+                    false => Ok(()),
+                };
             }
             retried = Some(count);
             self.draw(Draw::Navigate(motion))?;
@@ -544,12 +714,8 @@ impl Control {
         self.draw(Draw::Text)
     }
 
-    unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
-        let mut rect = RECT::default();
-        GetClientRect(self.hwnd, &mut rect)?;
-        if rect.right <= 0 || rect.bottom <= 0 {
-            return self.store().clear_caret();
-        }
+    /// The edges of the text in the client area `rect`, with the window's dots an inch.
+    unsafe fn content(&self, rect: RECT) -> (RECT, u32) {
         let dpi = GetDpiForWindow(self.hwnd);
         let unit = |n: i32| (n * dpi as i32 + 48) / 96;
         let mut content = rect;
@@ -564,6 +730,31 @@ impl Control {
         };
         content.right -= unit(HORIZONTAL_PADDING);
         content.bottom -= if self.multiline { content.top } else { 2 };
+        if store.typeface().is_some() {
+            // The page draws the border and padding around this window.
+            content = rect;
+        }
+        (content, dpi)
+    }
+
+    /// Whether any text can show. Without that nothing is laid out, and no point has a place in the text.
+    unsafe fn has_room(&self) -> Result<bool> {
+        let mut rect = RECT::default();
+        GetClientRect(self.hwnd, &mut rect)?;
+        let (content, _) = self.content(rect);
+        Ok(content.right > content.left && content.bottom > content.top)
+    }
+
+    unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
+        #[cfg(feature = "field-drop")]
+        self.marker.set(None);
+        let mut rect = RECT::default();
+        GetClientRect(self.hwnd, &mut rect)?;
+        if rect.right <= 0 || rect.bottom <= 0 {
+            return self.store().clear_caret();
+        }
+        let (content, dpi) = self.content(rect);
+        let store = self.store();
         let visible = content.right > content.left && content.bottom > content.top;
         if matches!(request, Draw::Full) {
             let dc = GetDC(Some(self.hwnd));
@@ -633,6 +824,9 @@ impl Control {
     }
 
     unsafe fn point(&self, at: LPARAM, msg: u32, extend: bool) -> Result<()> {
+        if !self.has_room()? {
+            return Ok(());
+        }
         let store = self.store();
         let mut word = match self.gesture.take() {
             Some(d) if store.edit_target().as_ref() != Some(&d.target) => return ReleaseCapture(),
@@ -709,9 +903,57 @@ impl Control {
     }
 
     unsafe fn transfer(&self, window: &dyn FieldHost, command: u32) -> Result<()> {
+        #[cfg(feature = "forms")]
+        if let Some(html) = window.hears_paste().filter(|_| command == WM_PASTE) {
+            return self.paste(window, html);
+        }
         self.transfer_with(window, command, |store| {
             clipboard::replacement(self.hwnd, store, command, self.multiline)
         })
+    }
+
+    #[cfg(feature = "forms")]
+    unsafe fn paste(&self, window: &dyn FieldHost, html: bool) -> Result<()> {
+        self.paste_with(window, || clipboard::copied(self.hwnd, html))
+    }
+
+    #[cfg(feature = "forms")]
+    unsafe fn paste_with(
+        &self,
+        window: &dyn FieldHost,
+        read: impl FnOnce() -> Result<Option<super::Copied>>,
+    ) -> Result<()> {
+        self.transfer_with(window, WM_PASTE, |store| {
+            store.stop_group();
+            // An earlier edit goes out alone, so that the next one is the paste.
+            self.flush(window)?;
+            let place = self.active.borrow().clone().zip(store.edit_target());
+            let Some(copied) = read()? else {
+                return Ok(None);
+            };
+            // The app that copied can hold up the read. If the focus or the text changed
+            // meanwhile, nothing is pasted and the action does not run.
+            if !place.is_some_and(|(active, target)| self.stands(&active, store, &target)) {
+                return Ok(None);
+            }
+            let mut text = copied.text.clone();
+            if !self.multiline {
+                text.retain(|c| c != '\n');
+            }
+            window.pasting(copied);
+            Ok((!text.is_empty()).then_some(text))
+        })?;
+        window.pasted(self.id)
+    }
+
+    /// Whether the field still has the focus and this place for a paste.
+    unsafe fn stands(&self, active: &Rc<Active>, store: &Store, target: &EditTarget) -> bool {
+        let current = self.store();
+        let current: &Store = &current;
+        GetFocus() == self.hwnd
+            && self.still_active(active)
+            && std::ptr::eq(current, store)
+            && store.edit_target().as_ref() == Some(target)
     }
 
     pub unsafe fn transfer_with(
@@ -752,11 +994,7 @@ impl Control {
                 return Ok(());
             }
         };
-        if GetFocus() != self.hwnd
-            || !self.still_active(&active)
-            || !std::ptr::eq(self.store().as_ref(), store.as_ref())
-            || store.edit_target() != Some(target)
-        {
+        if !self.stands(&active, &store, &target) {
             return Ok(());
         }
         if let Some(private) = &self.private {
@@ -888,6 +1126,15 @@ impl Control {
         Ok(true)
     }
 
+    /// Whether an input method takes this key before the field does.
+    #[cfg(feature = "forms")]
+    pub unsafe fn claimed(&self, w: WPARAM, l: LPARAM) -> Result<bool> {
+        match self.active.borrow().clone().as_deref() {
+            Some(Active::Plain(binding)) => binding.claims(w, l),
+            _ => Ok(false),
+        }
+    }
+
     pub unsafe fn key(&self, window: &dyn FieldHost, msg: &MSG) -> Result<bool> {
         if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP) {
             return Ok(false);
@@ -927,6 +1174,7 @@ impl Control {
         if let Some(style) = match (ctrl, shift, key) {
             (true, false, VK_B) => Some(Format::Bold),
             (true, false, VK_I) => Some(Format::Italic),
+            (true, false, VK_K) => Some(Format::Link),
             (true, true, VK_T) => Some(Format::Task),
             (true, true, VK_RETURN) => Some(Format::ToggleTask),
             _ => None,

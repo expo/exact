@@ -1,6 +1,8 @@
 use super::*;
+use crate::{Due, PAGINATED, SCHEDULED, TIMERS};
 use exact_core_data::{
-    cell, Capability, Events, Issued, IssuedHttp, MutationEffects, Question, TicketState,
+    cell, Answer, Book, Capability, Events, Failure, Issued, IssuedHttp, MutationEffects, Question,
+    RootReads, TicketState, PAGE_CELLS,
 };
 use exact_core_eval::ResourcePart::{self, Current, Failed, Pending};
 
@@ -79,13 +81,128 @@ impl State {
         let index = self.data.as_ref().unwrap().cell(i, ResourcePart::Value);
         &self.graph.slots[index].value
     }
+
+    // Rendering cells beyond the clock stand for record fields. Two records of the
+    // same type can wake one another's field readers.
+    pub(super) fn changed_fields(
+        &self,
+        p: &Plan,
+        changes: &BTreeMap<usize, Value>,
+        changed: &mut BTreeSet<usize>,
+        observed: impl Fn(usize) -> bool,
+    ) {
+        let base = self.graph.clock_source() + 1;
+        for (&cell, current) in changes {
+            let Some(ty) = exact_core_data::projection::resource_at(p.slots.len(), cell)
+                .and_then(|id| p.resources.get(id))
+                .map(|row| row.ty)
+                .or_else(|| {
+                    if cell < self.mutation_start + p.mutations.len() * 2 {
+                        return None;
+                    }
+                    let (id, _) = self
+                        .data
+                        .as_ref()?
+                        .derive_binding(cell, &|i| root_reads(&self.graph, None, i))?;
+                    Some(p.derives[id].ty)
+                })
+            else {
+                continue;
+            };
+            let fields = p.type_(ty).fields;
+            if fields.len <= 1 {
+                continue;
+            }
+            let records = match (&self.graph.slots[cell].value, current) {
+                (Value::Record(old), Value::Record(new)) => Some((old, new)),
+                _ => None,
+            };
+            for (i, field) in fields.iter().enumerate() {
+                let id = base + field.0 as usize;
+                if let Some((a, b)) = records.and_then(|(old, new)| old.get(i).zip(new.get(i))) {
+                    // Newly mounted sites read the candidate value directly.
+                    // Check for existing readers before walking a rebuilt list.
+                    if exact_core_eval::same(a, b)
+                        || !observed(id)
+                        || exact_core_eval::equivalent(a, b)
+                    {
+                        continue;
+                    }
+                }
+                changed.insert(id);
+            }
+        }
+    }
+}
+
+impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
+    pub(super) fn read_derived_projection(
+        &mut self,
+        id: u32,
+        field: u16,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        if DATA && self.project_fields {
+            if let Some(Some(Derived { slot, alias: None })) = self.state.derives.get(id as usize) {
+                let p = self.state.plan.as_ref().expect("mounted plan");
+                let fields = p.type_(p.derives[id as usize].ty).fields;
+                return self.project_field(slot.0 as usize, fields, field, |s| s.derive(id, pc));
+            }
+        }
+        self.derive(id, pc)
+    }
+
+    pub(super) fn read_projection(
+        &mut self,
+        id: u32,
+        field: u16,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        let Some(p) = self
+            .state
+            .plan
+            .as_ref()
+            .filter(|_| DATA && self.project_fields)
+        else {
+            return self.resource(id, ResourcePart::Value, pc);
+        };
+        let source = cell(p, id as usize, ResourcePart::Value);
+        let fields = p.type_(p.resources[id as usize].ty).fields;
+        self.project_field(source, fields, field, |s| {
+            s.resource(id, ResourcePart::Value, pc)
+        })
+    }
+
+    fn project_field(
+        &mut self,
+        source: usize,
+        fields: exact_plan::FieldsRange,
+        field: u16,
+        read: impl FnOnce(&mut Self) -> Result<Value, Trap>,
+    ) -> Result<Value, Trap> {
+        // Whole reads in the same scope must keep their subscription.
+        let whole = self.reads.contains(&source);
+        let value = read(self)?;
+        // A sole field changes with its record and keeps that record's subscription.
+        if !whole
+            && matches!(value, Value::Record(_))
+            && fields.len > 1
+            && u32::from(field) < fields.len
+        {
+            self.reads.remove(&source);
+            self.reads.insert(
+                self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,
+            );
+        }
+        Ok(value)
+    }
 }
 
 pub(super) fn root_reads<'a>(
     graph: &'a Bindings<Value, (), Destination>,
     candidate: Option<&'a Candidate<Value>>,
     index: usize,
-) -> Option<exact_core_data::RootReads<'a>> {
+) -> Option<RootReads<'a>> {
     let binding = graph.bindings.get(index)?;
     let derive = match binding.target {
         Destination::Derive(slot, _, id) => Some((slot.0 as usize, id.0 as usize)),
@@ -94,7 +211,7 @@ pub(super) fn root_reads<'a>(
     };
     let cells = candidate.map_or(&binding.reads, |c| c.reads(graph, index));
     let clock = graph.clock_source();
-    Some(exact_core_data::RootReads {
+    Some(RootReads {
         cells,
         derive,
         after_alias: derive.is_some() && graph.slots.len() < clock && cells.contains(&(clock - 1)),
@@ -141,9 +258,9 @@ pub(super) fn sources<const SELECT: u32>(
                 source(Value::Bool(false))?;
             }
         }
-        if SELECT & crate::PAGINATED != 0 {
+        if SELECT & PAGINATED != 0 {
             for _ in 0..pages {
-                for _ in 1..exact_core_data::PAGE_CELLS {
+                for _ in 1..PAGE_CELLS {
                     source(Value::Bool(false))?;
                 }
                 source(Value::NONE)?;
@@ -171,23 +288,54 @@ pub(super) fn ask(
     scope: &mut dyn Scope,
     demand: Demand,
     prior: Option<&Question>,
+    edits: Option<visits::Edits<'_>>,
 ) -> Result<Option<Question>, Trap> {
     let data = state.data.as_ref().ok_or(Trap::Malformed { pc: 0 })?;
-    data.ask(
-        resource,
-        plan,
-        state.run.ok_or(Trap::Malformed { pc: 0 })?,
-        scope,
-        demand,
-        prior,
-        state.geometry.as_ref().and_then(|g| g.answer(resource)),
-    )
+    let run = state.run.ok_or(Trap::Malformed { pc: 0 })?;
+    let ask = |scope: &mut dyn Scope| {
+        data.ask(
+            resource,
+            plan,
+            run,
+            scope,
+            demand,
+            prior,
+            state.geometry.as_ref().and_then(|g| g.answer(resource)),
+        )
+    };
+    if let Some(frame) = state.visit_inputs {
+        let start = plan
+            .visit_inputs
+            .partition_point(|v| (v.resource.0 as usize) < resource);
+        let rows = &plan.visit_inputs[start..];
+        let count = rows.partition_point(|v| v.resource.0 as usize == resource);
+        if count > 0 {
+            return ask(&mut *frame(
+                plan,
+                &rows[..count],
+                scope,
+                edits,
+                &state.bodies,
+                run,
+            ));
+        }
+    }
+    ask(scope)
 }
 
-fn tail_flags<const SELECT: u32>(
-    question: &Question,
-) -> Option<[Value; exact_core_data::PAGE_CELLS]> {
-    if SELECT & crate::PAGINATED != 0 {
+/// Start a changed question from the answer that another resource showed before this turn.
+#[cfg(exact_shared_answers)]
+pub(super) fn take_answers(plan: &Plan, state: &State, resource: usize, question: &mut Question) {
+    let Some(data) = &state.data else { return };
+    data.resources()
+        .take_answers(plan, resource, question, &|peer| {
+            let failed = &state.graph.slots[cell(plan, peer, Failed)].value;
+            (*failed != Value::Bool(true)).then(|| state.resource_cell(peer).clone())
+        });
+}
+
+fn tail_flags<const SELECT: u32>(question: &Question) -> Option<[Value; PAGE_CELLS]> {
+    if SELECT & PAGINATED != 0 {
         question.page_flags()
     } else {
         None
@@ -203,8 +351,16 @@ pub(super) fn boot_question<const SELECT: u32>(
 ) -> Result<(), String> {
     let mut scope = Image::<true>::new(state, changes);
     scope.questions = Some(questions);
-    let question = ask(plan, state, resource, &mut scope, Demand::Observe, None)
-        .map_err(|e| format!("resource {resource}: {e:?}"))?;
+    let question = ask(
+        plan,
+        state,
+        resource,
+        &mut scope,
+        Demand::Observe,
+        None,
+        None,
+    )
+    .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
         if let Question::Sample(value) | Question::Baked { value, .. } | Question::Unmount(value) =
@@ -224,8 +380,11 @@ pub(super) fn boot_question<const SELECT: u32>(
             }
         }
         if let Some(index) = state.failure_cell(resource) {
-            state.graph.slots[index].value =
-                exact_core_data::Failure::option(data.cause(resource, &question));
+            state.graph.slots[index].value = Failure::option(data.cause(resource, &question));
+        }
+        #[cfg(exact_visit_status)]
+        for (slot, visits) in state.visit_status(resource, &question) {
+            state.graph.slots[slot.0 as usize].value = visits;
         }
         if !state.route_guards.is_empty()
             && matches!(
@@ -233,7 +392,7 @@ pub(super) fn boot_question<const SELECT: u32>(
                 Question::Sample(_) | Question::Baked { .. } | Question::Rejected { .. }
             )
         {
-            state.settled_guard_resources.insert(resource);
+            state.settled.resources.insert(resource);
         }
         questions.insert(resource, question);
     }
@@ -257,9 +416,67 @@ pub(super) struct Staging<'a> {
     pub candidate: Candidate<Value>,
     pub affected: BTreeSet<usize>,
     pub questions: BTreeMap<usize, Question>,
+    /// The resources whose answers from before this turn no longer count.
+    pub restarted: BTreeSet<usize>,
+    /// See [`visits::Edits::opened`].
+    #[cfg(exact_list_selection)]
+    pub opened: Vec<Context<Value>>,
 }
 
 impl Staging<'_> {
+    /// A `reset` can end a person's use of the app, so every resource restarts. A `fenced` window
+    /// restarts most of them after it has read the saved settings (`end_kept`). With `guards`, the
+    /// resources of the route guards show their first value until `ask_guards` has asked for them.
+    pub fn reset<const SELECT: u32>(
+        &mut self,
+        turn: &mut Turn<'_>,
+        demands: &mut BTreeMap<usize, Demand>,
+        fenced: bool,
+        guards: bool,
+    ) -> Result<(), CoreFault> {
+        let Some(data) = &self.state.data else {
+            return Ok(());
+        };
+        for resource in 0..self.plan.resources.len() {
+            let source = self.plan.str(self.plan.resources[resource].source);
+            if exact_plan::host_owned_source(source) {
+                continue;
+            }
+            let guard = self.state.guards_read(resource);
+            // The actor of an open iterator ends with the reset.
+            if data.resources().is_actor_read(resource)
+                || !guard && !fenced
+                || guard && guards && demands.contains_key(&resource)
+            {
+                demands.insert(resource, Demand::Restart);
+            } else if guard && guards {
+                let first = data.stand_in(resource).clone();
+                self.question::<SELECT>(turn, resource, Question::Unmount(first))?;
+                self.flags(turn, resource, true, false, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Show the first value of each resource that restarts. A keyed or paged one clears itself.
+    pub fn restart(
+        &mut self,
+        turn: &mut Turn<'_>,
+        demands: &BTreeMap<usize, Demand>,
+    ) -> Result<(), CoreFault> {
+        let restarted = demands.iter().filter(|(_, d)| **d == Demand::Restart);
+        let Some(data) = &self.state.data else {
+            return Ok(());
+        };
+        for (&resource, _) in restarted {
+            self.affected.insert(data.binding(resource));
+            if self.restarted.insert(resource) && !data.resources().is_list(resource) {
+                self.value(turn, resource, data.stand_in(resource).clone())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn stage(
         &mut self,
         turn: &mut Turn<'_>,
@@ -276,16 +493,53 @@ impl Staging<'_> {
         )
     }
 
-    pub fn mutations(
+    /// Ask again for each visit's resources that read one of these slots.
+    pub(super) fn ask_visits(&mut self, edited: impl Fn(u32) -> bool) -> Result<(), CoreFault> {
+        for input in &self.plan.visit_inputs {
+            if !input.initial_only && edited(input.slot.0) {
+                let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                let resource = input.resource.0 as usize;
+                self.affected.insert(data.binding(resource));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn mutations<const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
         mutations: &MutationEffects,
+        observing: &[(usize, alloc::rc::Weak<str>)],
+        context: &Context<Value>,
+        locals: &mut LocalWrites<Value>,
     ) -> Result<(), CoreFault> {
         for (index, pending, failure) in &mutations.flags {
-            for (is_failed, value) in [
-                (false, Value::Bool(*pending)),
-                (true, exact_core_data::Failure::option(failure.as_ref())),
-            ] {
+            let pending = Value::Bool(*pending);
+            #[cfg(exact_send_keys)]
+            let pending = (mutations.keys.iter().find(|(i, _)| i == index))
+                .map_or(pending, |(_, keys)| keys.clone());
+            if const { SELECT & crate::MUTATION_OWNERS != 0 } {
+                let id = self.state.data.as_ref().unwrap().declaration(*index);
+                if let Some([busy, error]) = self.plan.mutation_status(id) {
+                    let owner = self.state.mutation_context::<SELECT>(*index);
+                    let Some(owner) = owner
+                        .as_ref()
+                        .or_else(|| observing.iter().any(|(i, _)| i == index).then_some(context))
+                    else {
+                        continue;
+                    };
+                    owner.stage(locals, busy.0, pending, exact_core_eval::equivalent)?;
+                    owner.stage(
+                        locals,
+                        error.0,
+                        Failure::option(failure.as_ref()),
+                        exact_core_eval::equivalent,
+                    )?;
+                    continue;
+                }
+            }
+            for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
+            {
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }
@@ -293,7 +547,7 @@ impl Staging<'_> {
         Ok(())
     }
 
-    fn flags(
+    pub fn flags(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
@@ -324,7 +578,9 @@ impl Staging<'_> {
         question: Question,
     ) -> Result<(), CoreFault> {
         let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
-        let current = data.question_current(resource, &question);
+        let restarted = self.restarted.contains(&resource) && !data.resources().is_list(resource);
+        let current = data.question_current(resource, &question)
+            && !(restarted && matches!(question, Question::Ask { .. } | Question::Rejected { .. }));
         self.flags(
             turn,
             resource,
@@ -339,14 +595,20 @@ impl Staging<'_> {
             }
         }
         if let Some(index) = self.state.failure_cell(resource) {
-            let cause = exact_core_data::Failure::option(data.cause(resource, &question));
+            let cause = Failure::option(data.cause(resource, &question));
             self.stage(turn, index, cause)?;
+        }
+        #[cfg(exact_visit_status)]
+        for (slot, visits) in self.state.visit_status(resource, &question) {
+            self.stage(turn, slot.0 as usize, visits)?;
         }
         let value = match &question {
             Question::Sample(v) | Question::Baked { value: v, .. } | Question::Unmount(v) => {
                 Some(v.clone())
             }
-            Question::Ask { args, .. } if !data.is_current(resource) => self
+            #[cfg(exact_shared_answers)]
+            Question::Ask { taken: Some(t), .. } => Some(t.value.clone()),
+            Question::Ask { args, .. } if !restarted && !data.is_current(resource) => self
                 .state
                 .kept_seed
                 .as_deref()
@@ -358,7 +620,7 @@ impl Staging<'_> {
         }
         if question.list_changed() {
             let index = cell(self.plan, resource, ResourcePart::Value);
-            let lengths = if const { SELECT & crate::PAGINATED != 0 } {
+            let lengths = if const { SELECT & PAGINATED != 0 } {
                 question.page_lengths()
             } else {
                 None
@@ -383,28 +645,131 @@ impl Staging<'_> {
         Ok(())
     }
 
+    #[cfg(feature = "app-modules")]
+    pub(super) fn sample<const SELECT: u32>(
+        &mut self,
+        turn: &mut Turn<'_>,
+        resource: usize,
+        sample: Sample,
+        _settled: &mut guards::Settled,
+    ) -> Result<(), CoreFault> {
+        #[cfg(any(not(exact_core_product), exact_event_streams, exact_data_actor))]
+        let data = self.state.data.as_ref();
+        match sample {
+            Sample::Value(ticket, value) => {
+                // A guard can decide on an actor's answer while the ticket stays open.
+                #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                if !self.state.route_guards.is_empty()
+                    && !self.state.guards_ask
+                    && data.is_some_and(|d| d.resources().is_actor_read(resource))
+                {
+                    _settled.resources.insert(resource);
+                }
+                if SELECT & PAGINATED != 0
+                    && self
+                        .plan
+                        .pagination(exact_plan::ResourcesId(resource as u32))
+                        .is_some()
+                {
+                    return self.page::<SELECT>(turn, resource, ticket, Ok(value), true, |_| {
+                        CoreFault::InvalidPlan
+                    });
+                }
+                self.reply(turn, resource, Ok(value))
+            }
+            // A guard cannot read a resource with members.
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            Sample::Member(id, value) => {
+                let data = data.ok_or(CoreFault::InvalidPlan)?;
+                let prior = self.questions.remove(&resource);
+                let question = data.member_answer(resource, id, Ok(value), prior);
+                self.question::<SELECT>(turn, resource, question)
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::Clear => {
+                if let Some(book) = data {
+                    self.value(turn, resource, book.stand_in(resource).clone())?;
+                }
+                Ok(())
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::Lost => {
+                let current = data.is_some_and(|d| d.is_current(resource));
+                self.flags(turn, resource, true, false, current)
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::End { failure, current } => {
+                self.flags(turn, resource, false, failure.is_some(), current)?;
+                if let Some(index) = self.state.failure_cell(resource) {
+                    self.stage(turn, index, Failure::option(failure.as_ref()))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub fn reply(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
-        answer: exact_core_data::Answer,
+        answer: Answer,
     ) -> Result<(), CoreFault> {
+        let data = self.state.data.as_ref();
+        let refused = matches!(answer, Err(ref cause) if cause.1);
         let current = answer.is_ok()
-            || self
-                .state
-                .data
-                .as_ref()
-                .is_some_and(|d| d.is_current(resource));
-        self.flags(turn, resource, false, answer.is_err(), current)?;
+            || data.filter(|_| !refused).is_some_and(|d| {
+                #[cfg(feature = "app-modules")]
+                if d.stream_sequence(resource).is_some() {
+                    return false;
+                }
+                d.is_current(resource)
+            });
+        #[cfg(exact_rereads)]
+        let reread = if let Some(question) = data.and_then(|d| d.resources().follow_up(resource)) {
+            self.questions.insert(resource, question);
+            true
+        } else {
+            false
+        };
+        #[cfg(not(exact_rereads))]
+        let reread = false;
+        self.flags(turn, resource, reread, !reread && answer.is_err(), current)?;
         if let Some(index) = self.state.failure_cell(resource) {
-            let cause = exact_core_data::Failure::option(answer.as_ref().err());
+            let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));
             self.stage(turn, index, cause)?;
         }
-        if let Ok(value) = answer {
+        let first = data.filter(|_| refused);
+        let first = first.and_then(|d| d.resources().stand_ins().nth(resource));
+        if let Some(value) = answer.ok().or(first.cloned()) {
             self.value(turn, resource, value)?;
         }
         Ok(())
     }
+}
+
+/// What takes a sample, its request and the number of the sample.
+#[cfg(feature = "app-modules")]
+type Reader = (crate::WorkTarget, Capability, u64);
+
+/// What a turn commits to a subscription that it does not spend.
+#[cfg(feature = "app-modules")]
+#[derive(Clone)]
+pub(super) enum Sample {
+    Value(u64, Value),
+    /// A value of one member.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    Member(usize, Value),
+    /// Show the placeholder. The request stays pending.
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
+    Clear,
+    /// Wait for another connection and keep the last value.
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
+    Lost,
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
+    End {
+        failure: Option<Failure>,
+        current: bool,
+    },
 }
 
 /// The committed writes at the carrier boundary. A continuation is a second turn and can
@@ -417,7 +782,7 @@ pub struct Delivered {
     pub refused: Option<(Option<ActionsId>, ActionError)>,
 }
 
-impl<const SELECT: u32> Session<true, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn retained_work(&self) -> Option<String> {
@@ -430,15 +795,97 @@ impl<const SELECT: u32> Session<true, SELECT> {
         self.data()?.member_work(family)
     }
 
-    /// The aggregate recorded by a successful member call, while no member is failed.
-    pub fn member_call_write(&self, family: usize) -> Option<&Value> {
-        let data = self.data()?;
-        (!data.failed_family(family)).then(|| data.aggregate(family, None))?
+    /// Record the full array for a successful member call while no member is failed.
+    pub fn member_call_write(&mut self, family: usize, out: &mut String) -> bool {
+        self.data_mut()
+            .is_some_and(|data| data.member_call_write(family, out))
     }
 
     /// The canonical asked arguments currently held for root resource `index`, if any.
     pub fn resource_asked(&self, index: usize) -> Option<&[Value]> {
         self.data()?.resource_asked(index)
+    }
+    /// After the server refused resource `index` to this person, no earlier answer comes back.
+    pub fn drop_kept(&mut self, index: usize) {
+        if let Some(data) = self.data_mut() {
+            data.forget_answer(index);
+        }
+    }
+    /// A gate that opens later in this launch does not show the launch's answer of resource
+    /// `index` again.
+    pub fn drop_seed(&mut self, index: usize) {
+        let state = self.state.as_mut();
+        if let Some(seed) = state.and_then(|state| state.kept_seed.as_deref_mut()) {
+            seed.remove_resource(&self.plan, index);
+        }
+    }
+    /// The resources that a window which hears of a `reset` restarts once it has read the saved
+    /// settings, since the requests carry them. The turn of a fence has restarted the actor's
+    /// reads, and a guard asks for its own.
+    pub fn resources_to_restart(&self, _fenced: bool) -> Vec<usize> {
+        let Some(state) = self.state.as_ref() else {
+            return Vec::new();
+        };
+        let mut rows: Vec<_> = (0..self.plan.resources.len()).collect();
+        rows.retain(|&i| {
+            !exact_plan::host_owned_source(self.plan.str(self.plan.resources[i].source))
+                && !state.guards_read(i)
+        });
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        if let (true, Some(data)) = (_fenced, self.data()) {
+            let resources = data.resources();
+            rows.retain(|&i| !resources.is_actor_read(i));
+        }
+        rows
+    }
+
+    /// Another window called `reset`. Restart every resource that the fence did not. Sign-out may
+    /// still be in flight, so do not keep answers to these requests.
+    pub fn end_kept(&mut self, remaining: Option<Vec<usize>>) -> Result<Vec<SlotsId>, ActionError> {
+        let rows = remaining.unwrap_or_else(|| {
+            if let Some(state) = self.state.as_mut() {
+                state.end_kept();
+                state.settled.clean = None;
+                state.settled.end_answers(&self.plan);
+            }
+            self.resources_to_restart(false)
+        });
+        if !DATA || rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let changed = self.settle_intents(ActionIntents {
+            demands: exact_core::small_map(rows.into_iter().map(|i| (i, Demand::Restart))),
+            ..Default::default()
+        })?;
+        let next = self.data().map_or(0, |data| data.next_ticket());
+        if let Some(state) = self.state.as_mut() {
+            state.kept_from = next;
+        }
+        Ok(changed)
+    }
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn send_count(&self) -> u64 {
+        self.data().map_or(0, |book| book.send_count())
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn sends_pending(&self, after: u64, through: u64) -> bool {
+        self.data()
+            .is_some_and(|book| book.sends_pending(after, through))
+    }
+
+    /// The ticket of the next request. Tickets count up.
+    pub fn next_ticket(&self) -> u64 {
+        self.data().map_or(0, |data| data.next_ticket())
+    }
+    /// Whether the answer to `cap` may be kept: no `reset` came after its request.
+    pub fn keeps(&self, cap: Capability) -> bool {
+        (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.kept_from)
+    }
+    /// Whether `cap` was issued by the turn of the last `reset` or after it.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn follows_reset(&self, cap: Capability) -> bool {
+        (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.reset_at)
     }
     pub fn work_state(&self, cap: Capability) -> TicketState {
         self.data().map_or(TicketState::Unknown, |d| d.state(cap))
@@ -448,7 +895,15 @@ impl<const SELECT: u32> Session<true, SELECT> {
         self.data_mut().map_or_else(Vec::new, |d| d.take_calls())
     }
 
+    /// The calls to a source that the engine itself carries to the host.
+    pub fn take_calls_to(&mut self, source: &str) -> Vec<Issued> {
+        self.data_mut()
+            .map_or_else(Vec::new, |d| d.take_calls_to(source))
+    }
+
     pub fn take_http(&mut self) -> Vec<IssuedHttp> {
+        #[cfg(exact_live_reads)]
+        self.pause_feeds();
         self.data_mut().map_or_else(Vec::new, |d| d.take_http())
     }
 
@@ -480,8 +935,11 @@ impl<const SELECT: u32> Session<true, SELECT> {
             .map_or_else(Vec::new, |d| d.take_cancelled())
     }
 
-    pub fn work_events(&mut self) -> Events {
-        self.take_work_events()
+    /// The capability of the request `ticket` if its limit ends it now.
+    #[cfg(exact_timeouts)]
+    pub fn time_out(&mut self, ticket: u64, running: bool) -> Option<Capability> {
+        let now = self.now_ms;
+        self.data_mut()?.time_out(ticket, now, running)
     }
 
     /// The result type from the issuing record of a live app call.
@@ -494,7 +952,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
     /// A live module call can fill only the space left by the retained pages.
     #[inline]
     pub fn call_page_budget(&self, cap: Capability) -> Option<(u64, usize)> {
-        (SELECT & crate::PAGINATED != 0).then(|| self.data()?.page_budget(cap))?
+        (SELECT & PAGINATED != 0).then(|| self.data()?.page_budget(cap))?
     }
 
     /// Waiting sends exclude the in-flight head.
@@ -511,11 +969,8 @@ impl<const SELECT: u32> Session<true, SELECT> {
         cap: Capability,
         value: Option<Value>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        let receipt = self.settle_reply(
-            cap,
-            value.ok_or_else(exact_core_data::Failure::unspecified),
-            |_, _| Ok(()),
-        )?;
+        let receipt =
+            self.settle_reply(cap, value.ok_or_else(Failure::unspecified), |_, _| Ok(()))?;
         receipt.refused.map_or(Ok(receipt.writes), |(_, e)| Err(e))
     }
 
@@ -527,20 +982,16 @@ impl<const SELECT: u32> Session<true, SELECT> {
         value: Option<Value>,
         now: Option<f64>,
     ) -> Result<Delivered, ActionError> {
-        self.deliver_answer_at(
-            cap,
-            value.ok_or_else(exact_core_data::Failure::unspecified),
-            now,
-        )
+        self.deliver_answer_at(cap, value.ok_or_else(Failure::unspecified), now)
     }
 
     pub fn deliver_answer_at(
         &mut self,
         cap: Capability,
-        value: exact_core_data::Answer,
+        value: Answer,
         now: Option<f64>,
     ) -> Result<Delivered, ActionError> {
-        if SELECT & crate::SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
+        if SELECT & SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
             return scheduled::deliver(self, cap, value, now);
         }
         self.deliver_answer_unlanded(cap, value, now)
@@ -551,7 +1002,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
     pub fn deliver_answer_unlanded(
         &mut self,
         cap: Capability,
-        value: exact_core_data::Answer,
+        value: Answer,
         now: Option<f64>,
     ) -> Result<Delivered, ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
@@ -578,14 +1029,20 @@ impl<const SELECT: u32> Session<true, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.settle_with_reply(
             &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
+            |_, _, _| Ok(ActionIntents::default()),
             |_, _| Ok(()),
             None,
             false,
             values,
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         )
+    }
+
+    /// The number of the next value for the resource or the member that `cap` belongs to.
+    #[cfg(feature = "app-modules")]
+    pub fn next_sample(&self, cap: Capability) -> Option<u64> {
+        self.data()?.sample_sequence(cap)?.checked_add(1)
     }
 
     /// Commit one subscription value without spending the resource's end token.
@@ -595,47 +1052,102 @@ impl<const SELECT: u32> Session<true, SELECT> {
         &mut self,
         cap: Capability,
         value: Value,
+        now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+        let reader = self.sample_reader(cap, &value)?;
+        self.commit_sample(&[reader], value, now)
+    }
+
+    /// Commit one value of a shared subscription for all its readers in one turn, or for none.
+    #[cfg(feature = "app-modules")]
+    pub fn publish_shared_value(
+        &mut self,
+        readers: &[Capability],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let readers = readers
+            .iter()
+            .map(|&cap| self.sample_reader(cap, &value))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.commit_sample(&readers, value, now)
+    }
+
+    /// The resource or the member that takes `value`, with the position the value gets there.
+    #[cfg(feature = "app-modules")]
+    fn sample_reader(&self, cap: Capability, value: &Value) -> Result<Reader, ActionError> {
+        let (Some(target), Some(sequence)) = (self.work_target(cap), self.next_sample(cap)) else {
             return Err(ActionError::MissingRouter);
         };
-        let row = &self.plan.resources[index];
-        if !matches!(self.work_state(cap), TicketState::Live)
-            || !self
-                .plan
-                .module_named(self.plan.str(row.source))
-                .is_some_and(|m| m.live && self.plan.str(m.package).starts_with("local/"))
-            || !value.conforms(&self.plan, row.ty)
-        {
+        let conforms = self
+            .call_type(cap)
+            .is_some_and(|ty| value.conforms(&self.plan, ty));
+        if !conforms {
             return Err(ActionError::MissingRouter);
         }
-        self.settle_with_reply(
-            &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
-            |_, _| Ok(()),
-            None,
-            false,
-            [],
-            Some((index, value)),
-        )
+        Ok((target, cap, sequence))
+    }
+
+    #[cfg(feature = "app-modules")]
+    fn commit_sample(
+        &mut self,
+        readers: &[Reader],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        // The last reader takes the value itself, so a single one costs no copy.
+        let values = core::iter::repeat_n(value, readers.len());
+        let mut samples = readers
+            .iter()
+            .zip(values)
+            .filter_map(|((target, cap, ..), value)| {
+                Some(match *target {
+                    crate::WorkTarget::Resource(index) => {
+                        (index, Sample::Value(cap.ticket(), value))
+                    }
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                    crate::WorkTarget::Member { family, id } => (family, Sample::Member(id, value)),
+                    _ => return None,
+                })
+            });
+        let writes = self.sampled(now, ActionError::MissingRouter, |s| {
+            s.settle_with_reply(
+                &Context::default(),
+                |_, _, _| Ok(ActionIntents::default()),
+                |_, _| Ok(()),
+                None,
+                false,
+                [],
+                &mut samples,
+            )
+        })?;
+        if let Some(data) = self.data_mut() {
+            // A member counts its values as they land.
+            for &(target, cap, sequence) in readers {
+                if let crate::WorkTarget::Resource(index) = target {
+                    data.confirm_sample(index, cap, sequence);
+                }
+            }
+        }
+        Ok(writes)
     }
 
     pub(super) fn settle_reply(
         &mut self,
         cap: Capability,
-        mut value: exact_core_data::Answer,
+        mut value: Answer,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Delivered, ActionError> {
         let (before, landed) = self.show(cap, &mut value);
         let result = self.settle_with_reply(
             &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
+            |_, _, _| Ok(ActionIntents::default()),
             before_settlement,
             Some((cap, value)),
             landed,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         );
         match result {
             Ok(writes) => Ok(Delivered {
@@ -652,7 +1164,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
                 // A second refusal leaves the spent ticket's failure pending for a later turn.
                 let Ok(writes) = self.settle(
                     &Context::default(),
-                    |_, _| Ok(ActionIntents::default()),
+                    |_, _, _| Ok(ActionIntents::default()),
                     |_, _| Ok(()),
                 ) else {
                     return Err(error);
@@ -668,16 +1180,21 @@ impl<const SELECT: u32> Session<true, SELECT> {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    pub(super) fn data(&self) -> Option<&dyn exact_core_data::Book> {
+    pub(super) fn data(&self) -> Option<&dyn Book> {
         DATA.then(|| self.state.as_ref()?.data.as_deref()).flatten()
     }
-    pub(super) fn data_mut(&mut self) -> Option<&mut dyn exact_core_data::Book> {
+    pub(super) fn data_mut(&mut self) -> Option<&mut dyn Book> {
         DATA.then(|| self.state.as_mut()?.data.as_deref_mut())
             .flatten()
     }
     /// Whether root resource `index` currently holds a live-confirmed answer (`current(r)`).
     pub fn is_resource_current(&self, index: usize) -> bool {
         self.data().is_some_and(|d| d.is_current(index))
+    }
+
+    /// The current request, including one the host has yet to take.
+    pub fn resource_ticket(&self, index: usize) -> Option<u64> {
+        self.data()?.resources().active_ticket(index)
     }
 
     pub fn resource_value(&self, index: usize) -> Option<&Value> {
@@ -717,31 +1234,50 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    pub fn due(&self) -> Option<(f64, crate::Due)> {
+    pub fn due(&self) -> Option<(f64, Due)> {
         self.due_for_clock(false)
     }
 
     /// A live update wait joins an outstanding publication. A virtual clock
     /// has no presenter and observes the timer's nominal beat.
-    pub fn due_for_clock(&self, live: bool) -> Option<(f64, crate::Due)> {
+    pub fn due_for_clock(&self, live: bool) -> Option<(f64, Due)> {
         let live_time = self
             .state
             .as_ref()?
             .live_times
             .as_deref()
             .and_then(|lt| lt.due())
-            .map(|at| (at, crate::Due::LiveTime));
+            .map(|at| (at, Due::LiveTime));
         [self.task_due(live), live_time]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
     }
 
+    /// A lossless delivery may run changes even when a mutation owns the next clock wake.
+    #[cfg(feature = "app-modules")]
+    pub fn immediate_change(&self) -> Option<usize> {
+        let state = self.state.as_ref()?;
+        let roots = state.timers.iter().enumerate();
+        let instances = state
+            .instance_timers
+            .iter()
+            .map(|((i, _), t)| (*i, &t.slot));
+        roots
+            .chain(instances)
+            .filter(|(i, slot)| {
+                let row = &self.plan.timers[*i];
+                slot.armed && slot.next_ms <= self.now_ms && row.change && row.interval_ms == 0
+            })
+            .min_by(|(i, a), (j, b)| a.next_ms.total_cmp(&b.next_ms).then(i.cmp(j)))
+            .map(|(i, _)| i)
+    }
+
     /// First deadline that can run application work during a seek.
-    pub fn task_due(&self, live: bool) -> Option<(f64, crate::Due)> {
+    pub fn task_due(&self, live: bool) -> Option<(f64, Due)> {
         let state = self.state.as_ref()?;
         let data = self.data().and_then(|d| d.due());
-        let timer = if const { SELECT & crate::TIMERS != 0 } {
+        let timer = if const { SELECT & TIMERS != 0 } {
             let pending = live && self.core.awaiting_presentation();
             let root = timers::due(&state.timers, &self.plan, pending);
             // An instance's timer is due as its row: the step runs the earliest instance.
@@ -750,7 +1286,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .into_iter()
                 .flatten()
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-                .map(|(at, i)| (at, crate::Due::Timer(i)))
+                .map(|(at, i)| (at, Due::Timer(i)))
         } else {
             None
         };
@@ -765,22 +1301,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn visit_due(
         &mut self,
         through: f64,
-        visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
+        visit: impl FnMut(&mut Self, f64, Due) -> bool,
     ) -> bool {
-        self.visit_due_bounded(through, true, visit)
+        self.visit_clock_due(through, true, false, visit)
     }
 
-    /// Like [`Self::visit_due`], capping either total fires (`limit_total = true`, live clock)
-    /// or consecutive fires at the same timestamp (`limit_total = false`, seek clock).
-    pub fn visit_due_bounded(
-        &mut self,
-        through: f64,
-        limit_total: bool,
-        visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
-    ) -> bool {
-        self.visit_clock_due(through, limit_total, false, visit)
-    }
-
+    /// Cap total fires for a live clock or consecutive fires at one timestamp for a seek.
     /// Recheck publication after each action. Even a timer in this batch
     /// can create a new update before the next timer is considered.
     pub fn visit_clock_due(
@@ -788,26 +1314,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         through: f64,
         limit_total: bool,
         live: bool,
-        mut visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
+        mut visit: impl FnMut(&mut Self, f64, Due) -> bool,
     ) -> bool {
-        self.visit_clock_batch(through, limit_total, live, 0, |session, at, due, _| {
-            visit(session, at, due)
-        })
+        Self::visit_clock_batch_on(
+            self,
+            |s| s,
+            through,
+            limit_total,
+            live,
+            0,
+            |session, at, due, _| visit(session, at, due),
+        )
     }
 
     /// A host can shorten the cutoff to finish the current deadline, then
     /// resume with the fires already charged to the same advance.
-    pub fn visit_clock_batch(
-        &mut self,
-        through: f64,
-        limit_total: bool,
-        live: bool,
-        fires: usize,
-        visit: impl FnMut(&mut Self, f64, crate::Due, &mut f64) -> bool,
-    ) -> bool {
-        Self::visit_clock_batch_on(self, |s| s, through, limit_total, live, fires, visit)
-    }
-
     /// Lend the caller its entire engine between firings so it can present
     /// each turn and deliver the layout observations the next action reads.
     pub fn visit_clock_batch_on<T>(
@@ -817,7 +1338,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         limit_total: bool,
         live: bool,
         mut fires: usize,
-        mut visit: impl FnMut(&mut T, f64, crate::Due, &mut f64) -> bool,
+        mut visit: impl FnMut(&mut T, f64, Due, &mut f64) -> bool,
     ) -> bool {
         let mut deferred = Vec::new();
         let mut last_at = None;
@@ -837,9 +1358,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             fires += 1;
             if !visit(owner, at, due, &mut through) {
                 match due {
-                    crate::Due::Queue(i) | crate::Due::Then(i) | crate::Due::Completion(i, _)
-                        if DATA =>
-                    {
+                    Due::Queue(i) | Due::Then(i) | Due::Completion(i, _) if DATA => {
                         if session(owner).defer_due_mutation(i, true) {
                             deferred.push(i);
                         }
@@ -893,17 +1412,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.run_due_at(false, self.now_ms)
     }
 
+    /// Fire the row selected by immediate_change without advancing the clock.
+    #[cfg(feature = "app-modules")]
+    pub fn run_stream_change(&mut self, index: usize) -> Result<Vec<SlotsId>, ActionError> {
+        timers::step(self, index, false, self.now_ms)
+    }
+
     /// Run the first due action, queue head, or timer with explicit live-clock parameters.
     pub fn run_due_at(&mut self, live: bool, cutoff: f64) -> Result<Vec<SlotsId>, ActionError> {
         let Some((at, due)) = self.due_for_clock(live) else {
             return Ok(vec![]);
         };
         match due {
-            crate::Due::LiveTime => self.tick_live_times(),
-            crate::Due::Timer(index) if const { SELECT & crate::TIMERS != 0 } => {
+            Due::LiveTime => self.tick_live_times(),
+            Due::Timer(index) if const { SELECT & TIMERS != 0 } => {
                 timers::step(self, index, live, cutoff)
             }
-            crate::Due::Poll(index) if DATA => {
+            Due::Poll(index) if DATA => {
                 let (old_key, resource) = {
                     let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
                     let old_key = state.change_key;
@@ -921,8 +1446,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 res
             }
+            #[cfg(exact_live_reads)]
+            Due::Feed(index) if DATA => self.ask_feed(index),
             due if DATA
-                && SELECT & crate::SCHEDULED != 0
+                && SELECT & SCHEDULED != 0
                 && self.state.as_ref().is_some_and(|s| s.schedule) =>
             {
                 scheduled::step(self, at, due)
@@ -934,7 +1461,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Drained work events for turn records; empty on products without data links.
-    pub fn take_work_events(&mut self) -> Events {
+    pub fn work_events(&mut self) -> Events {
         self.data_mut()
             .map_or_else(Events::default, |d| d.take_events())
     }

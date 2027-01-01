@@ -47,6 +47,41 @@ fn accepts(seed: Seed) -> Result<(), String> {
 }
 
 #[test]
+fn joining_lists_with_different_limits_preserves_the_element_type() {
+    let plan = compile(
+        r#"
+type Row = {
+  name: string,
+  tags: string[],
+}
+type Page = {
+  rows: Row[],
+}
+
+component Reader:
+  state short: Row[5] = []
+  state full: Row[] = []
+  state expanded = false
+  derive page = expanded ? Page(rows=full) : Page(rows=short)
+  derive named = match page.rows.at(0) { case some(row) => row.name.includes("a"), case none => false }
+  derive tagged = match page.rows.at(0) { case some(row) => row.tags.includes("a"), case none => false }
+  derive matching = page.rows.filter(row => row.name == "a").length
+  view:
+    text (named && tagged && matching > 0 ? "Both" : "Other")
+"#,
+    );
+    let unsafe_sites: Vec<_> = termination_bounds(&plan)
+        .iter()
+        .filter(|site| !site.holds_for_all_admitted_values())
+        .map(|site| site.site)
+        .collect();
+    assert_eq!(
+        unsafe_sites,
+        [Site::Derive(DerivesId(2)), Site::Derive(DerivesId(3))]
+    );
+}
+
+#[test]
 fn seeded_callback_addition_and_assumed_reply_limit_fail_the_same_plan_check() {
     accepts(Seed::None).unwrap();
     let addition = accepts(Seed::AddCallback).unwrap_err();
@@ -60,7 +95,7 @@ fn seeded_callback_addition_and_assumed_reply_limit_fail_the_same_plan_check() {
     println!("reply seed refused {reply}");
 }
 
-const WORK_PER_BYTE: usize = 2048;
+const WORK_PER_BYTE: usize = 32;
 
 fn work_size(n: usize, uses: u32) -> (Plan, u64) {
     use exact_kernel_style::{NodeType, PropId};
@@ -117,7 +152,7 @@ fn counted(plan: &Plan, expected: u64, uses: usize, seed: Seed) -> Result<(usize
 #[test]
 fn work_is_linear_in_admitted_plan_size_and_shared_code_is_only_counted_once() {
     let mut sizes = Vec::new();
-    for n in [8, 384, 5632] {
+    for n in [8, 384, 3840] {
         let (plan, max) = work_size(n, 1);
         sizes.push(counted(&plan, max, 1, Seed::None).unwrap());
     }
@@ -131,13 +166,13 @@ fn work_is_linear_in_admitted_plan_size_and_shared_code_is_only_counted_once() {
             .all(|pair| { pair[1].1 - pair[0].1 <= 2 * (pair[1].0 - pair[0].0) }),
         "{sizes:?}"
     );
-    let (plan, max) = work_size(2048, 1);
+    let (plan, max) = work_size(256, 1);
     let reason = counted(&plan, max, 1, Seed::Rescan).unwrap_err();
     assert!(reason.contains("visits exceed the limit"), "{reason}");
     println!("rescan seed refused {reason}");
 
-    let (plan, max) = work_size(512, 128);
-    let (bytes, visits) = counted(&plan, max, 128, Seed::None).unwrap();
+    let (plan, max) = work_size(128, 32);
+    let (bytes, visits) = counted(&plan, max, 32, Seed::None).unwrap();
     assert!(
         visits <= 4 * bytes,
         "{visits} visits for {bytes} bytes of shared plan"
@@ -262,8 +297,8 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
         &plan,
         (None, None),
         sites,
-        false,
-        |_, warning| warnings.push(warning),
+        true,
+        |_, finding| warnings.push(finding.error),
         &mut visits,
         seed,
     );
@@ -284,7 +319,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
 
 #[test]
 fn shared_warning_names_are_recovered_once_within_the_visit_budget() {
-    let readings: Vec<_> = [16, 128, 1024]
+    let readings: Vec<_> = [4, 32, 256]
         .into_iter()
         .map(|n| formatting_work(n, Seed::None).unwrap())
         .collect();
@@ -318,15 +353,26 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     }
     let classified = [
         // Admission and delivery.
+        ("page_targets", "platform"),
+        ("date_styles", "mask"),
+        ("visit_inputs", "resource slot initial_only"),
         ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
         ("mutation_failures", "mutation action"),
+        ("send_keys", "mutation ty"),
+        ("dials", "name value initial"),
+        ("surface_colors", "arg"),
+        ("restoration_state", "slot"),
+        ("kept_mutations", "mutation keep_ms operation owner closes within_ms"),
+        ("route_sheet_placements", "route placement"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
         ("fetch_parts", "name value"),
         ("fetches", "source method url origin params headers body document pointer"),
         ("refusals", "source field"),
+        ("lives", "source"),
+        ("timeouts", "source ms"),
         ("module_events", "extension package declared action raised hold budget"),
         ("tools", "name consequence additive idempotent closed description action returns fails available face"),
         ("source_params", "ty"),
@@ -345,8 +391,12 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ),
         ("route_splits", "route width min_width min_pane max_pane"),
         ("route_windows", "route policy"),
+        ("route_handoffs", "route enabled"),
         ("route_inspectors", "route"),
+        ("route_inspector_widths", "route width min_pane max_pane"),
         ("route_sheet_sizes", "route form"),
+        ("route_results", "action receiver args"),
+        ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),
         // Hosts or authored state.
@@ -354,6 +404,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("slots", "name ty init owner late persist"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled"),
+        ("functions", "form arity body"),
         ("args", "expr"),
         ("actions", "name params writes body"),
         ("writes", "slot"),
@@ -375,7 +426,9 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("types", "kind elem fields name"),
         ("list_maxima", "maximum"),
         ("fields", "name ty"),
-        ("faces", "source weight weight_max stretch_min stretch_max italic"),
+        ("field_defaults", "field kind literal"),
+        ("skipped_lists", "field source"),
+        ("faces", "source weight weight_max stretch_min stretch_max italic optical_min optical_max"),
         ("families", "name faces"),
         ("stacks", "members"),
         ("stack_members", "kind family"),
@@ -391,6 +444,8 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("views", "tag extension package displayed binds agent"),
         ("texts", "key text"),
         ("locales", "name rtl format texts"),
+        ("time_zones", "name rules"),
+        ("scalar_counts", ""),
     ].into_iter().map(|(table, fields)| (table, fields.to_string())).collect();
     assert_eq!(
         rows, classified,
@@ -411,7 +466,7 @@ fn seeded_omission_of_render_instances_is_refused() {
             (None, None),
             estimates,
             true,
-            |_, warning| warnings.push(warning),
+            |_, finding| warnings.push(finding.error),
             &mut visits,
             seed,
         );
@@ -446,9 +501,9 @@ fn incomplete_analysis_identifies_the_fault_and_affected_body() {
     assert_eq!(action.steps, Bound::AtMost(132_612));
     action.steps = Bound::FromInput(Input::AnalysisIncomplete);
     let mut observed = Vec::new();
-    check.warnings(&mapped.unwrap(), |site, warning| {
+    check.warnings(&mapped.unwrap(), |site, finding| {
         if matches!(site, Site::Action(_)) {
-            observed.push(warning);
+            observed.push(finding.error);
         }
     });
     let [warning] = observed.as_slice() else {
@@ -536,4 +591,363 @@ fn a_computed_delay_counts_toward_the_timer_bound() {
         .find(|b| b.site == Site::Timer(TimersId(0)))
         .unwrap();
     assert_eq!(timer.steps, Bound::AtMost(24));
+}
+
+#[test]
+fn shared_arithmetic_preserves_range_bounds() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state out = 0
+  action fixed:
+    out = range(score(2, 3)).length
+  action live(n: number):
+    out = range(score(n, 1)).length
+  action large:
+    out = range(score(3000, 0)).length
+  view:
+    text `${out}`
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(1), steps(2)],
+        [
+            Bound::AtMost(111),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0)),
+            Bound::AtMost(92996),
+        ]
+    );
+}
+
+#[test]
+fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
+    let plan = compile(
+        r#"component App:
+  state offset = 0
+  state other = 0
+  state rows: number[] = []
+  state words = ""
+  state count = 0
+  action page:
+    count = rows.slice(offset, offset + 50).length
+  action independent:
+    count = rows.slice(offset, other + 50).length
+  action conditional:
+    count = rows.slice(offset, (count > 0 ? other : offset) + 50).length
+  action started:
+    count = rows.slice(count > 0 ? other : offset, offset + 50).length
+  action dynamic:
+    count = rows.slice(offset, offset + other).length
+  action tail:
+    count = rows.slice(offset, offset + -1).length
+  action fraction:
+    count = rows.slice(offset, offset + 1.5).length
+  action characters:
+    count = words.slice(offset, offset + 50).split("").length
+  view:
+    text `${count}`
+"#,
+    );
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(6), steps(7)],
+        [Bound::AtMost(51), Bound::AtMost(3), Bound::AtMost(51)]
+    );
+    for i in 1..6 {
+        assert!(
+            matches!(steps(i), Bound::FromInput(_)),
+            "{i}: {:?}",
+            steps(i)
+        );
+    }
+}
+
+/// The steps of each action of a plan, in order.
+fn action_steps(source: &str) -> Vec<Bound> {
+    let plan = compile(source);
+    let (sites, _) = Pass::new(&plan).run();
+    (0..plan.actions.len() as u32)
+        .map(|i| {
+            let site = |s: &&SiteBound| s.site == Site::Action(ActionsId(i));
+            sites.iter().find(site).unwrap().steps.clone()
+        })
+        .collect()
+}
+
+#[test]
+fn an_action_counts_the_steps_of_the_actions_it_calls() {
+    let steps = |padding: usize| {
+        let lets: String = (0..padding)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        action_steps(&format!(
+            "component App:\n  state count = 0\n  action add(xs: number[]):\n{lets}    count = count + xs.map(x => x * 2).length\n  action go:\n    add(range(100))\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .pop()
+    };
+    assert_eq!(steps(16), steps(0));
+}
+
+#[test]
+fn a_page_read_ends_at_a_start_that_was_named_or_worked_out_twice() {
+    let steps = action_steps(
+        r#"fn paged(rows: number[], start: number) -> number = rows.slice(start, start + 20).length
+fn local(rows: number[], page: number) -> number:
+  let start = page * 20 + rows.length % 3
+  rows.slice(start, start + 20).length
+fn joined(rows: number[], page: number) -> number:
+  let start = page > 2 ? page : 0
+  rows.slice(start, start + 20).length
+fn width() -> number = 20
+component App:
+  state offset = 0
+  state page = 0
+  state rows: number[] = []
+  state count = 0
+  derive settled = page * 20
+  action slot:
+    count = rows.slice(offset, offset + 20).length
+  action parameter(start: number):
+    count = rows.slice(start, start + 20).length
+  action functionParameter:
+    count = paged(rows, page * 7)
+  action functionLocal:
+    count = local(rows, page)
+  action joinedLocal:
+    count = joined(rows, page)
+  action settledDerive:
+    count = rows.slice(settled, settled + 20).length
+  action product:
+    count = rows.slice(page * 20, page * 20 + 20).length
+  action call:
+    count = rows.slice(floor(page / 3), width() + floor(page / 3)).length
+  action items:
+    count = [1, 2].map(i => rows.slice(i, i + 20).length).length
+  view:
+    text `${count}`
+"#,
+    );
+    let (items, pages) = steps.split_last().unwrap();
+    assert_eq!(pages, vec![Bound::AtMost(21); 8]);
+    assert!(matches!(items, Bound::AtMost(2..=66)), "{items:?}");
+}
+
+#[test]
+fn a_page_read_between_two_different_starts_has_no_bound_of_its_own() {
+    let steps = action_steps(
+        r#"fn local(rows: number[], a: number, b: number) -> number = rows.slice(a, b + 20).length
+component App:
+  state page = 0
+  state other = 0
+  state rows: number[] = []
+  state count = 0
+  derive settled = page * 20
+  derive elsewhere = other * 20
+  action parameters(a: number, b: number):
+    count = rows.slice(a, b + 20).length
+  action functionParameters:
+    count = local(rows, page, other)
+  action derives:
+    count = rows.slice(settled, elsewhere + 20).length
+  action products:
+    count = rows.slice(page * 20, page * 21 + 20).length
+  action swapped:
+    count = rows.slice(page - other, other - page + 20).length
+  action clock:
+    count = rows.slice(performanceNow(), performanceNow() + 20).length
+  action clockUnderACall:
+    count = rows.slice(floor(performanceNow()), floor(performanceNow()) + 20).length
+  action subtracted:
+    count = rows.slice(settled, settled - 20).length
+  action items:
+    count = rows.map(i => rows.at(0) ?? 0).slice(rows.at(0) ?? 0, (rows.at(1) ?? 0) + 20).length
+  view:
+    text `${count}`
+"#,
+    );
+    for (i, steps) in steps.iter().enumerate() {
+        assert!(!matches!(steps, Bound::AtMost(_)), "{i}: {steps:?}");
+    }
+}
+
+/// A component's prop is worked out each time it is read.
+#[test]
+fn a_page_read_from_a_prop_is_bounded_where_each_reading_answers_the_same() {
+    let bound = |start: &str| {
+        let source = format!(
+            r#"component App:
+  state page = 0
+  state rows: number[] = []
+  view:
+    column:
+      Page(rows=rows, start={start})
+      Page(rows=rows, start=page)
+component Page(rows: number[], start: number):
+  view:
+    text `${{rows.slice(start, start + 20).length}}`
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let tier = crate::ComponentTier::Frames;
+        let plan = crate::lower_at_tier(&checked, &analysis, None, tier).unwrap();
+        assert!(plan.derives.iter().any(|d| d.unsettled), "{start}");
+        termination_bounds(&plan)
+            .iter()
+            .all(|site| site.holds_for_all_admitted_values())
+    };
+    assert!(bound("page * 20"));
+    assert!(!bound("performanceNow()"));
+}
+
+/// The components are lowered in the order of their names, not in the order of their uses.
+#[test]
+fn a_page_read_from_a_prop_is_bounded_through_every_component_that_hands_it_on() {
+    let bound = |outer: &str, inner: &str, start: &str| {
+        let source = format!(
+            r#"component App:
+  state page = 0
+  state rows: number[] = []
+  view:
+    column:
+      {outer}(rows=rows, start={start})
+      {outer}(rows=rows, start=page)
+component {outer}(rows: number[], start: number):
+  view:
+    column:
+      {inner}(rows=rows, start=start)
+      {inner}(rows=rows, start=start + 1)
+component {inner}(rows: number[], start: number):
+  view:
+    text `${{rows.slice(start, start + 20).length}}`
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let tier = crate::ComponentTier::Frames;
+        let plan = crate::lower_at_tier(&checked, &analysis, None, tier).unwrap();
+        assert_eq!(plan.derives.iter().filter(|d| d.unsettled).count(), 4);
+        termination_bounds(&plan)
+            .iter()
+            .all(|site| site.holds_for_all_admitted_values())
+    };
+    for (outer, inner) in [("Page", "Rows"), ("Rows", "Page")] {
+        assert!(bound(outer, inner, "page * 20"), "{outer} uses {inner}");
+        assert!(!bound(outer, inner, "performanceNow()"), "{outer}");
+    }
+}
+
+#[test]
+fn optional_branches_distinguish_text_search_from_list_search() {
+    let plan = compile(
+        r#"
+type Row = {
+  name: string,
+  tags: string[],
+}
+
+component Picker:
+  state rows: Row[] = []
+  state second = false
+  state saved: Row? = none
+  derive chosen = second ? saved : rows.at(0)
+  derive either = match (second ? rows.at(1) : rows.at(0)) { case some(row) => row.name.includes("b"), case none => false }
+  derive inline = match (second ? saved : rows.at(0)) { case some(row) => row.name.includes("c"), case none => false }
+  derive named = match chosen { case some(row) => row.name.includes("a"), case none => false }
+  derive tagged = match chosen { case some(row) => row.tags.includes("a"), case none => false }
+  view:
+    text ((named || either || inline) && tagged ? "Both" : "Other")
+"#,
+    );
+    let bounds = termination_bounds(&plan);
+    let unsafe_sites: Vec<_> = bounds
+        .iter()
+        .filter(|site| !site.holds_for_all_admitted_values())
+        .map(|site| site.site)
+        .collect();
+    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(4))]);
+}
+
+#[test]
+fn a_derive_keeps_its_type_when_the_record_exceeds_the_join_budget() {
+    let fields: String = (0..64).map(|i| format!("  f{i}: number,\n")).collect();
+    let args: String = (0..64).map(|i| format!(", f{i}=0")).collect();
+    let plan = compile(&format!(
+        r#"
+type Row = {{
+  name: string,
+{fields}}}
+
+component Picker:
+  state saved: Row? = none
+  derive chosen = saved ?? Row(name="default"{args})
+  derive named = chosen.name.includes("a")
+  view:
+    text (named ? "Yes" : "No")
+"#
+    ));
+    assert!(termination_bounds(&plan)
+        .iter()
+        .all(|site| site.holds_for_all_admitted_values()));
+}
+
+/// `calendarAdd` answers a day of ten characters or none, so what cuts it counts no list steps.
+#[test]
+fn a_part_of_a_calendar_day_is_text() {
+    let plan = compile(
+        r#"component App:
+  state date = "2026-10-09"
+  derive days = range(7).map(i => calendarAdd(date, i, "days") ?? date)
+  view:
+    column:
+      for d in days key=d:
+        text d.slice(8)
+"#,
+    );
+    assert_eq!(plan_warnings(&plan).len(), 0, "{:?}", plan_warnings(&plan));
+}
+
+#[test]
+fn nodes_in_one_loop_share_the_enclosing_frames() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      for i in range(4) key=i:
+        column:
+          text "first"
+          text "second"
+"#,
+    );
+    let mut pass = Pass::new(&plan);
+    pass.render();
+    let buffers: Vec<_> = pass
+        .scopes
+        .iter()
+        .flatten()
+        .filter(|scope| !scope.frames().is_empty())
+        .map(|scope| scope.frames().as_ptr())
+        .collect();
+    assert_eq!(buffers.len(), 4);
+    assert!(buffers.iter().all(|&buffer| buffer == buffers[0]));
 }

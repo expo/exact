@@ -4,6 +4,9 @@ use exact_apple_session::ibex_carrier::{
     exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
     exact_ibex_carrier_free, exact_ibex_carrier_pump_session, AppleIbexCarrier,
 };
+#[path = "ibex_carrier/update.rs"]
+mod update;
+
 use exact_engine_api::Reply;
 use exact_js_api::EngineConfig;
 use exact_js_ibex_compile::compile_module;
@@ -122,7 +125,7 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
 #[test]
 fn ibex_carrier_pumps_session_app_calls_end_to_end() {
     use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
-    use exact_engine_api::Platform;
+    use exact_engine_api::{Engine, Platform};
     use exact_scene::Metrics;
 
     struct Fixed;
@@ -151,6 +154,8 @@ fn ibex_carrier_pumps_session_app_calls_end_to_end() {
             (&mut carrier as *mut AppleIbexCarrier).cast(),
         )
     };
+    let engine = &mut session.engine().unwrap().engine;
+    assert_eq!(engine.turns(0).len(), 1, "retain only the latest turn");
     assert!(delivered, "expected initial app-source call to be pumped");
     assert!(
         !unsafe {
@@ -216,26 +221,29 @@ fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
     fs::write(
         &header,
         "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
+bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n\
 void *exact_ibex_carrier_create(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len);\n\
 bool exact_ibex_carrier_call(void *handle, const uint8_t *source, size_t source_len, const uint8_t *args, size_t args_len, const uint8_t **out_ptr, size_t *out_len);\n\
 const uint8_t *exact_ibex_carrier_error(void *handle, size_t *out_len);\n\
 void exact_ibex_carrier_free(void *handle);\n\
-void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
-bool exact_mac_calls_pump(void *, void *);\n\
-void exact_mac_calls_close(void *);\n",
+static inline void *exact_mac_calls_start_in_app(void *app, const uint8_t *p, size_t n, const uint8_t *code, size_t len, const char *lib, void *ctx, void (*wake)(void *, bool), void (*release)(void *)) {
+  release(ctx);
+  // A staged plan must never reach startup when the window has its own plan.
+  if (n && *p == 'E') return NULL;
+  return app ? app : n ? (void *)(uintptr_t)*p : NULL;
+}
+bool exact_mac_calls_pump(void *, void *);
+static inline void exact_mac_calls_close(void *worker) {}
+",
     )
     .unwrap();
     let harness = dir.join("Harness.swift");
     fs::write(
         &harness,
-        "import Foundation\n\
-final class SessionView: NSObject {\n\
-  func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
-  func dispatchIbexImports() {}\n\
-  func refuse(_: String) {}\n\
-  func take() {}\n\
-}\n\
-@_cdecl(\"exact_swift_verify_ibex_carrier\")\n\
+        concat!(
+            "import Foundation\n\
+private let deliveryNativeSources = \"\"\n\
+@MainActor @_cdecl(\"exact_swift_verify_ibex_carrier\")\n\
 public func exactSwiftVerifyIbexCarrier(\n\
   _ planPtr: UnsafePointer<UInt8>, _ planLen: Int,\n\
   _ ibcPtr: UnsafePointer<UInt8>, _ ibcLen: Int,\n\
@@ -244,6 +252,9 @@ public func exactSwiftVerifyIbexCarrier(\n\
 ) -> Int {\n\
   let plan = Data(bytes: planPtr, count: planLen)\n\
   let ibc = Data(bytes: ibcPtr, count: ibcLen)\n\
+  if let reason = deliveryScriptRefusal(plan, { ibc }) { return reason.contains(\"broken module\") ? -8 : -9 }\n\
+  let status = verifyWorkerPlans()
+  if status != 0 { return status }
   let host = IbexCarrierHost(plan: plan, ibc: ibc)\n\
   let args = Data(bytes: argsPtr, count: argsLen)\n\
   guard let first = try? host.callSync(\"formatNote\", args: args),\n\
@@ -264,11 +275,15 @@ public func exactSwiftVerifyIbexCarrier(\n\
   first.copyBytes(to: outPtr, count: first.count)\n\
   return first.count\n\
 }\n",
+            include_str!("swift/WorkerPlans.swift"),
+            include_str!("../delivery/swift/ScriptCheck.swift")
+        ),
     )
     .unwrap();
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let swift_host = manifest.join("swift/IbexCarrier.swift");
+    let worker = manifest.join("native-views/AppWorker.swift");
     let cache = manifest.join("../target/swift-cache");
     let library = dir.join("ibex_host.dylib");
     let s = |p: &Path| p.display().to_string();
@@ -286,7 +301,8 @@ public func exactSwiftVerifyIbexCarrier(\n\
         ])
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
-        .args([s(&swift_host), s(&harness)])
+        .args([s(&worker), s(&swift_host), s(&harness)])
+        .arg(manifest.join("../host/macos/swift/Calls.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(
@@ -316,6 +332,24 @@ public func exactSwiftVerifyIbexCarrier(\n\
         );
         assert!(!sym.is_null(), "Swift ibex entrypoint resolves");
         let verify: SwiftVerify = std::mem::transmute(sym);
+        let bad = compile_module(
+            "app.ts",
+            "throw new Error('broken module'); export function formatNote() {}",
+        )
+        .unwrap();
+        assert_eq!(
+            verify(
+                plan_bytes.as_ptr(),
+                plan_bytes.len(),
+                bad.bytes.as_ptr(),
+                bad.bytes.len(),
+                args.as_ptr(),
+                args.len(),
+                reply.as_mut_ptr(),
+                reply.len(),
+            ),
+            -8
+        );
         verify(
             plan_bytes.as_ptr(),
             plan_bytes.len(),
@@ -463,11 +497,11 @@ export function formatCount(count: number): { label: string } {
     ))
     .unwrap();
     let take_body = applier_take
-        .split("func take() {")
+        .split("func take(")
         .nth(1)
         .expect("func take()");
     let guard_pos = take_body
-        .find("guard acknowledgement == nil, let session = session else")
+        .find("guard acknowledgement == nil, let session, !deferForSheetLayout(self) else")
         .expect("take() must guard acknowledgement and session");
     let pump_pos = take_body
         .find("pumpIbexCarrier(self)")
@@ -612,6 +646,8 @@ mod native {
         _: u64,
         _: u64,
         _: bool,
+        _: u32,
+        _: u32,
         target: *const u8,
         len: usize,
         _: *const u8,
@@ -660,9 +696,23 @@ component App:
     );
     let plan = plan.finish().unwrap().encode();
     let generic = "native provider declined the request";
+    let linked = cfg!(feature = "clipboard-html");
+    let clipboard = |code| (code, if linked { code } else { "error" }, generic);
     for (body, code, message) in [
         ("busy", "busy", generic),
         ("invalidArgument", "invalidArgument", generic),
+        ("PermissionDenied", "PermissionDenied", generic),
+        ("Cancelled", "Cancelled", generic),
+        ("MissingEntitlement", "MissingEntitlement", generic),
+        ("AccountUnavailable", "AccountUnavailable", generic),
+        clipboard("INVALID_IMAGE"),
+        clipboard("UNREADABLE_SOURCE"),
+        clipboard("INVALID_PNG"),
+        clipboard("PAYLOAD_TOO_LARGE"),
+        ("UNKNOWN_CODE", "error", generic),
+        ("INVALID_IMAGE: private", "error", generic),
+        ("INVALID_PNG: private", "error", generic),
+        ("MissingEntitlement: private", "error", generic),
         ("busy: private", "error", generic),
         ("unsafeInteger", "error", generic),
         ("unsafeInteger\0Field rows[].id", "error", "Field rows[].id"),
@@ -702,9 +752,154 @@ component App:
 
 #[cfg(feature = "app-modules")]
 #[test]
+fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
+    use exact_apple_session::app_modules::exact_app_modules_publish;
+    use exact_engine_api::{Acknowledgement, Deadlines, Engine, Verdict};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use std::{cell::Cell, rc::Rc};
+
+    let source = r#"
+component App:
+  state open = true
+  state status = "weighing"
+  resource now = weight() when open as shape number else empty()
+  task hold when now >= 1:
+    after(2000, held)
+  task limit mount:
+    after(4500, close)
+  action held:
+    status = "held"
+  action close:
+    open = false
+    status = "closed"
+  view:
+    text status testId="status"
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    plan.module(
+        SourcesId(0),
+        ("scale", "local/scale"),
+        "weight",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    let plan = plan.finish().unwrap().encode();
+    let mut session = worker_session(&plan);
+    let clock = Rc::new(Cell::new(0.));
+    let read = clock.clone();
+    let engine = &mut session.engine().unwrap().engine;
+    assert_eq!(
+        engine.live_clock(Box::new(move || read.get())),
+        Verdict::Accepted
+    );
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(session.acknowledge_revision(Acknowledgement {
+        session: revision.header.session,
+        revision: revision.header.revision,
+        generation: revision.header.generation,
+    }));
+    let [(ticket, target)] = native::take(&mut session).try_into().unwrap();
+    assert_eq!(target, b"local/scale.weight");
+    let publish = |session: &mut _, at, body: &str| {
+        clock.set(at);
+        let mut take = false;
+        let accepted = unsafe {
+            exact_app_modules_publish(
+                native::raw(session),
+                ticket,
+                body.as_ptr(),
+                body.len(),
+                &mut take,
+            )
+        };
+        (accepted, take)
+    };
+    assert_eq!(publish(&mut session, 1000., "1"), (true, true));
+    let deadline = |session: &mut exact_apple_session::Session| {
+        let engine = &session.engine().unwrap().engine;
+        engine.deadline().map(|due| due.at_ms)
+    };
+    assert_eq!(deadline(&mut session), Some(3000.));
+    let turns = session.engine().unwrap().next_turn_index();
+    assert_eq!(publish(&mut session, 1500., "\"heavy\""), (false, false));
+    assert_eq!(publish(&mut session, 1500., ""), (false, false));
+    assert_eq!(session.engine().unwrap().next_turn_index(), turns);
+    assert_eq!(publish(&mut session, 2000., "0"), (true, true));
+    // The closing timer runs first. The sample is refused and the timer is still shown.
+    assert_eq!(publish(&mut session, 4600., "1"), (false, true));
+    let engine = session.engine().unwrap();
+    assert_eq!(engine.next_turn_index(), turns + 1);
+    // Settling leaves only the newest record.
+    assert_eq!(engine.turns(0).len(), 1);
+    scene.apply(&session.take().unwrap()).unwrap();
+    let texts = &scene.tables().sides.texts;
+    assert!(texts.values().any(|(_, s)| s == "closed"), "{texts:?}");
+    assert_eq!(deadline(&mut session), None);
+    assert_eq!(publish(&mut session, 4700., "1"), (false, false));
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn a_refresh_ends_the_shared_call_of_a_stream_as_it_starts_the_next() {
+    use exact_apple_session::app_modules::exact_app_modules_publish;
+    use exact_engine_api::{Acknowledgement, Deadlines, Verdict};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use std::{cell::Cell, rc::Rc};
+
+    let source = r#"
+component App:
+  resource first = weight() as shape number else empty()
+  resource second = weight() as shape number else empty()
+  task later mount:
+    after(1000, again)
+  action again:
+    refresh second
+  view:
+    text `${first} ${second}`
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let stream = r#"{"stream":{"kind":"latest-value"}}"#;
+    let name = ("scale", "local/scale");
+    plan.module(SourcesId(0), name, "weight", false, true, "", "", stream);
+    let mut session = worker_session(&plan.finish().unwrap().encode());
+    let clock = Rc::new(Cell::new(0.));
+    let read = clock.clone();
+    let engine = &mut session.engine().unwrap().engine;
+    let live = engine.live_clock(Box::new(move || read.get()));
+    assert_eq!(live, Verdict::Accepted);
+    let revision = session.take().unwrap();
+    assert!(session.acknowledge_revision(Acknowledgement {
+        session: revision.header.session,
+        revision: revision.header.revision,
+        generation: revision.header.generation,
+    }));
+    let weight = b"local/scale.weight".to_vec();
+    assert_eq!(native::take(&mut session), [(1, weight.clone())]);
+    let publish = |session: &mut _, ticket| {
+        let (body, mut take) = ("5", false);
+        let raw = native::raw(session);
+        unsafe { exact_app_modules_publish(raw, ticket, body.as_ptr(), body.len(), &mut take) }
+    };
+    // The timer runs before the sample, and the next take hears of its refresh.
+    clock.set(1500.);
+    assert!(publish(&mut session, 1));
+    let expected = [(1, b"cancelled".to_vec()), (2, weight)];
+    assert_eq!(native::take(&mut session), expected);
+    assert!(!publish(&mut session, 1));
+    assert!(publish(&mut session, 2));
+    assert_eq!(native::take(&mut session), []);
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
 fn nested_imports_finish_while_the_scene_and_ordinary_replies_wait() {
     use exact_apple_session::{
-        app_modules::{exact_app_modules_live, exact_app_modules_reply},
+        app_modules::{exact_app_modules_live, exact_app_modules_reply, exact_app_modules_settled},
         mac_calls::{
             exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump,
             exact_mac_calls_start, exact_mac_calls_transfer,
@@ -807,11 +1002,13 @@ export async function write() {
         };
         assert_eq!(target, b"local/probe.stamp");
         assert!(unsafe { exact_app_modules_live(raw(&mut session), *id) });
+        assert!(!unsafe { exact_app_modules_settled(raw(&mut session)) });
         let body = value.to_string();
         assert!(!unsafe {
             exact_app_modules_reply(raw(&mut session), *id, true, body.as_ptr(), body.len())
         });
         assert!(!unsafe { exact_app_modules_live(raw(&mut session), *id) });
+        assert!(unsafe { exact_app_modules_settled(raw(&mut session)) });
         assert_eq!(session.engine().unwrap().next_turn_index(), before);
     }
     wait();
@@ -857,13 +1054,13 @@ fn background_local_calls_support_concurrent_promises_errors_and_cancellation() 
     let contract = r#"
 component App:
   resource r1 = bgConcurrent() as shape bool else empty()
-  resource r2 = bgCatchError() as shape bool else empty()
+  resource r2 = bgCatchError() as shape string else empty()
   resource r3 = bgBadReply() as shape bool else empty()
   resource r4 = bgWrongType() as shape bool else empty()
   resource r5 = bgExpire() as shape bool else empty()
   resource r6 = bgUncaught() as shape bool else empty()
   view:
-    text `${r1 ? "1" : "0"}${r2 ? "1" : "0"}${r3 ? "1" : "0"}${r4 ? "1" : "0"}${r5 ? "1" : "0"}${r6 ? "1" : "0"}`
+    text `${r1 ? "1" : "0"}${r2}${r3 ? "1" : "0"}${r4 ? "1" : "0"}${r5 ? "1" : "0"}${r6 ? "1" : "0"}`
 "#;
     let mut builder = PlanBuilder::from_plan(contract::compile(contract).unwrap());
     let str_ty = builder.primitive(TypeKind::String);
@@ -909,14 +1106,16 @@ export async function bgConcurrent() {
   return a === "val-a" && b === "val-b";
 }
 export async function bgCatchError() {
-  for (const key of ["fail", "busy", "invalidArgument"]) {
-    try { await fetchLocal({ key }); return false; }
+  const codes = [];
+  for (const key of ["fail", "busy", "invalidArgument", "PermissionDenied",
+                     "UNREADABLE_SOURCE", "INVALID_IMAGE", "UNKNOWN_CODE"]) {
+    try { await fetchLocal({ key }); return "unexpected success"; }
     catch (e) {
       if (e.message !== "native provider declined the request") throw e;
-      if (e.code !== (key === "fail" ? undefined : key)) return false;
+      codes.push(e.code === undefined ? "none" : e.code);
     }
   }
-  return true;
+  return codes.join(",");
 }
 export async function bgUncaught() {
   await fetchLocal({ key: "fail" });
@@ -988,10 +1187,10 @@ export async function bgExpire() {
                 let _ = tx.send(id);
             }
         } else {
-            let body: &[u8] = match args.as_str() {
-                r#"{"key":"busy"}"# => b"busy",
-                r#"{"key":"invalidArgument"}"# => b"invalidArgument",
-                _ => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL",
+            let fields: serde_json::Value = serde_json::from_str(&args).unwrap();
+            let body = match fields["key"].as_str().unwrap() {
+                "fail" => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL".as_slice(),
+                code => code.as_bytes(),
             };
             exact_ibex_local_bridge_complete(bridge, id, false, body.as_ptr(), body.len());
         }
@@ -1096,7 +1295,12 @@ export async function bgExpire() {
 
         let (ok, bytes, err, _, _) = run("bgCatchError", false, false);
         assert!(ok, "caught provider error failed: {err}");
-        assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::Bool(true));
+        let expected = if cfg!(feature = "clipboard-html") {
+            "none,busy,invalidArgument,PermissionDenied,UNREADABLE_SOURCE,INVALID_IMAGE,none"
+        } else {
+            "none,busy,invalidArgument,PermissionDenied,none,none,none"
+        };
+        assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::str(expected));
 
         let (ok, _, err, started, _) = run("bgBadReply", false, false);
         assert!(!ok, "malformed JSON reply must fail");
@@ -1128,3 +1332,158 @@ export async function bgExpire() {
         exact_ibex_carrier_free(handle);
     }
 }
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn identical_activations_reach_only_the_bound_session() {
+    use exact_apple_session::app_modules::exact_app_module_activation;
+    use exact_engine_api::Engine;
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/clicks/app.contract");
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    let bytes = plan.encode();
+    let mut session = worker_session(&bytes);
+    let mut peer = worker_session(&bytes);
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
+    let null = std::ptr::null();
+    let click = c"notificationclick".as_ptr();
+    for (pkg, name, len) in [
+        (null, click, 0),
+        (package.as_ptr(), null, 0),
+        (package.as_ptr(), click, 0),
+        (package.as_ptr(), click, 1),
+    ] {
+        assert!(!unsafe {
+            exact_app_module_activation(native::raw(&mut session), pkg, name, null.cast(), len)
+        });
+    }
+    let mut send = |name: &std::ffi::CStr, body: &str| unsafe {
+        exact_app_module_activation(
+            native::raw(&mut session),
+            package.as_ptr(),
+            name.as_ptr(),
+            body.as_ptr(),
+            body.len(),
+        )
+    };
+    let answer = r#"{"id":"gate","title":"Visitor","body":"Here","action":"reply","reply":"yes","data":"{}"}"#;
+    assert!(!send(c"other", answer));
+    assert!(!send(
+        c"notificationclick",
+        r#"{"id":"gate","title":"Visitor","body":"Here","action":5,"reply":"yes","data":"{}"}"#
+    ));
+    assert!(send(c"notificationclick", answer));
+    assert!(send(c"notificationclick", answer));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}"));
+    assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
+
+    // A handler that ignores the event needs no payload.
+    let post = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "post")
+        .unwrap();
+    plan.module_events[0].action = exact_plan::ActionsId(post as u32);
+    let mut no_arg = worker_session(&plan.encode());
+    assert!(unsafe {
+        exact_app_module_activation(
+            native::raw(&mut no_arg),
+            package.as_ptr(),
+            click,
+            null.cast(),
+            0,
+        )
+    });
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
+    use exact_apple_session::app_modules::{exact_app_module_activation, exact_app_module_emit};
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/shows/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let mut session = worker_session(&plan.encode());
+    let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    use exact_engine_api::Engine;
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
+    let body =
+        br#"{"id":"gate","title":"Visitor","body":"Here","action":"","reply":"","data":"{}"}"#;
+    let send = |session: &mut _, activation| unsafe {
+        let deliver = if activation {
+            exact_app_module_activation
+        } else {
+            exact_app_module_emit
+        };
+        deliver(
+            native::raw(session),
+            package.as_ptr(),
+            c"notificationshow".as_ptr(),
+            body.as_ptr(),
+            body.len(),
+        )
+    };
+    assert!(!send(&mut session, true));
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .set_window_visibility(false, true)
+        .unwrap();
+    assert!(!send(&mut session, false));
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .set_window_visibility(true, false)
+        .unwrap();
+    assert!(send(&mut session, false));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHere{}"));
+}
+
+#[cfg(feature = "app-modules")]
+#[path = "ibex_carrier/push.rs"]
+mod push;
+
+#[cfg(feature = "script-streams")]
+#[path = "ibex_carrier/streams.rs"]
+mod streams;

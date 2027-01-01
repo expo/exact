@@ -21,7 +21,11 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await page.waitForURL('**/docs/agents');
     expect(await page.getByTestId('toc').isVisible()).toBe(true);
     await page.getByTestId('page-previous').click();
-    await page.waitForURL('**/docs/migrate');
+    await page.waitForURL('**/docs/examples/caltrain');
+    await page.getByTestId('page-previous').click();
+    await page.waitForURL('**/docs/examples/badge');
+    await page.getByTestId('page-next').click();
+    await page.waitForURL('**/docs/examples/caltrain');
     await page.getByTestId('page-next').click();
     await page.waitForURL('**/docs/agents');
     await page.getByTestId('page-next').click();
@@ -29,6 +33,21 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     expect(await page.getByTestId('page-next').count()).toBe(0);
     await page.getByTestId('page-previous').click();
     await page.waitForURL('**/docs/agents');
+  }));
+
+  test('the Recipes sidebar group starts collapsed in Home and expands on click or on a recipe page', () => withPage({}, async page => {
+    await visit(page, '/docs/start');
+    const toggle = page.getByTestId('nav-toggle-recipes');
+    const tabsLink = page.getByTestId('nav-recipeTabs');
+    expect(await toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(await tabsLink.isVisible()).toBe(false);
+    await toggle.click();
+    expect(await toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(await tabsLink.isVisible()).toBe(true);
+    await tabsLink.click();
+    await page.waitForURL('**/docs/recipes/tabs');
+    expect(await page.getByTestId('nav-toggle-recipes').getAttribute('aria-expanded')).toBe('true');
+    expect(await page.getByTestId('nav-recipeTabs').getAttribute('aria-current')).toBe('page');
   }));
 
   test('a chapter opens its guide group and its breadcrumb leads back to the overview', () => withPage({}, async page => {
@@ -67,6 +86,19 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await visit(page, '/missing-website');
     await page.getByTestId('not-found').waitFor();
     await page.getByTestId('suggestions').locator('a[href="/docs/start-site"]').waitFor();
+  }));
+
+  test('an unknown path suggests pages of its own version first and names the archived version of a page', () => withPage({}, async page => {
+    for (const [path, first] of [['/docs/layout', false], ['/docs/recipes/keyboard', false], ['/docs/exact2/layout', true]]) {
+      await visit(page, path);
+      const links = page.getByTestId('suggestions').getByRole('link');
+      await links.first().waitFor();
+      const shown = await links.evaluateAll(all => all.map(a => [a.pathname.startsWith('/docs/exact2/'), a.textContent]));
+      const archived = shown.map(([old]) => old);
+      expect(archived, path).toEqual([...archived.filter(old => old === first), ...archived.filter(old => old !== first)]);
+      expect(archived[0], path).toBe(first);
+      for (const [old, title] of shown) expect(title.endsWith(' (Exact 2)'), title).toBe(old);
+    }
   }));
 
   test('a negative vote offers the page issue link and a positive vote only thanks the reader', () => withPage({}, async page => {
@@ -112,11 +144,14 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['/start-here', '/docs/start'],
       ['/start', '/docs/start'],
       ['/recipes/website', '/docs/start-site'],
+      ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ]) {
       await visit(page, from);
       await page.getByTestId('redirected').waitFor();
-      expect([from, new URL(page.url()).pathname]).toEqual([from, to]);
+      const { pathname, hash } = new URL(page.url());
+      expect([from, pathname + hash]).toEqual([from, to]);
       expect(await page.getByTestId('redirected').innerText()).toContain(from);
+      if (hash) await headingInView(page, `h-${hash.slice(1)}`);
     }
   }));
 
@@ -125,8 +160,9 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['cli', 'check', '/check-format-and-fix'],
       ['cli', 'studio-edit', '/studio-scenarios'],
       ['diagnostics', 'sessionno-target', '/sessions'],
-      ['compiler-diagnostics', 'type-unknown-name', '/types'],
+      ['compiler-diagnostics', 'type-unknown-name', '/types-s-to-z'],
       ['cli', 'build-for-the-web', ''],
+      ['web', 'box-shadows', '/lengths-and-paint'],
     ]) {
       const path = `/docs/reference/${guide}`;
       const suffix = `?source=bookmark#${anchor}`;
@@ -134,6 +170,45 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       const { pathname, search, hash } = new URL(page.url());
       expect(pathname + search + hash).toBe(path + group + suffix);
       await headingInView(page, `h-${anchor}`);
+    }
+  }));
+
+  for (const fallback of ['static', 'not-found']) {
+    test(`the ${fallback} redirect keeps a bookmark to a split compiler section`, () => withPage({}, async page => {
+      const guide = '/docs/reference/compiler-diagnostics';
+      const old = guide + '/types';
+      if (fallback === 'not-found') {
+        const response = await page.request.get(getOrigin() + '/404.html');
+        await page.route(getOrigin() + old, route => route.fulfill({ response, status: 404 }));
+      }
+      await visit(page, old + '#type-unknown-name');
+      await page.waitForURL(url => url.pathname === guide + '/types-s-to-z');
+      expect(new URL(page.url()).hash).toBe('#type-unknown-name');
+      await headingInView(page, 'h-type-unknown-name');
+    }));
+  }
+
+  test('the not-found redirect puts the query before a redirect target fragment', () => withPage({}, async page => {
+    const old = '/docs/recipes/persisted-setting';
+    const response = await page.request.get(getOrigin() + '/404.html');
+    await page.route(getOrigin() + old, route => route.fulfill({ response, status: 404 }));
+    await visit(page, old);
+    await page.waitForURL(url => url.pathname === '/docs/learn/data' && url.hash === '#save-a-small-value');
+    expect(new URL(page.url()).searchParams.get('from')).toBe(old);
+    await page.getByTestId('redirected').waitFor();
+    await headingInView(page, 'h-save-a-small-value');
+  }));
+
+  test('a bookmark to a section that became a page opens that page and keeps the query', () => withPage({}, async page => {
+    for (const [guide, anchor, section] of [
+      ['learn/games', '14-a-page', 'a-page'],
+      ['learn/games-3d', 'light-a-native-view', 'light-a-native-view'],
+      ['modules', 'build-a-widget', 'build-a-widget'],
+      ['reference/web', 'refusals', 'refusals'],
+    ]) {
+      await visit(page, `/docs/${guide}?source=bookmark#${anchor}`);
+      await page.waitForURL(`**/docs/${guide}/${section}?source=bookmark`);
+      expect(new URL(page.url()).hash).toBe('');
     }
   }));
 
@@ -152,27 +227,34 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     const origin = getOrigin();
     expect((await call('get_page_markdown', { path: '/recipes/website', section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
     expect((await call('get_page_markdown', { path: `${site.origin || origin}/recipes/website.md`, section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
+    expect((await call('get_page_markdown', { path: '/docs/recipes/foldables', section: 'foldables' })).value).toStartWith('# Styles, fonts and icons\n## Foldables');
     expect((await call('get_page_markdown', { path: '/docs', section: '' })).value).toStartWith('# Exact Documentation');
     expect(JSON.parse((await call('get_page_info', { path: '/recipes/website' })).value)).toMatchObject({
       path: '/docs/start-site',
       title: 'Build a website',
     });
+    expect(JSON.parse((await call('get_page_info', { path: '/docs/recipes/foldables' })).value)).toMatchObject({
+      path: '/docs/learn/styles',
+      title: 'Styles, fonts and icons',
+    });
     expect(JSON.parse((await call('get_page_info', { path: '/docs/' })).value)).toMatchObject({
       path: '/docs',
       title: 'Exact Documentation',
     });
-    for (const [given, value, location] of [
-      ['/docs', 'Opened /docs.', '/docs'],
-      ['/start', 'Opened /docs/start.', '/docs/start'],
-      ['/recipes/website#routes-with-parameters', 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters'],
-      [`${site.origin || origin}/recipes/website.md#routes-with-parameters`, 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters'],
+    for (const [given, value, location, heading] of [
+      ['/docs', 'Opened /docs.', '/docs', ''],
+      ['/start', 'Opened /docs/start.', '/docs/start', ''],
+      ['/docs/recipes/persisted-setting', 'Opened /docs/learn/data.', '/docs/learn/data#save-a-small-value', 'h-save-a-small-value'],
+      ['/docs/recipes/persisted-setting?utm=1', 'Opened /docs/learn/data.', '/docs/learn/data?utm=1#save-a-small-value', 'h-save-a-small-value'],
+      ['/recipes/website#routes-with-parameters', 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters', 'h-routes-with-parameters'],
+      [`${site.origin || origin}/recipes/website.md#routes-with-parameters`, 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters', 'h-routes-with-parameters'],
     ]) {
       expect([given, await call('navigate_page', { path: given })]).toMatchObject([given, { outcome: 'ok', value }]);
       await page.waitForURL(origin + location);
       await page.waitForSelector('html[data-boot-ms]');
       await page.waitForFunction(() => window.offered.length === 6);
+      if (heading) await headingInView(page, heading);
     }
-    await headingInView(page);
   }));
 
   test('landing GitHub stars load once, remain cached for an hour and stay beside the release', () => withPage({}, async page => {
@@ -249,6 +331,68 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await page.locator('#landing-stars[aria-busy="false"]').waitFor();
     expect(await page.getByRole('link', { name: '0 GitHub stars for expo/exact', exact: true }).innerText()).toBe('0');
     expect(requests).toBe(2);
+  }));
+
+  const chart = page => page.locator('#results tr').evaluateAll(rows =>
+    rows.map(row => [row.cells[0].textContent.trim(), row.cells[2].textContent.trim()]));
+  const medians = [['Home', '76 ms'], ['Article', '168 ms']];
+  const reportPath = '/assets/landing/conduit-current.md';
+  const runDetails = [
+    'December 17, 2026', 'cb6896b', '15 cold loads per page', 'Chrome 159', 'Apple M4 Pro',
+    '40 ms', 'Computed Brotli size', '111,983 bytes',
+  ];
+
+  test('landing keeps the dated Conduit results and docs link without JavaScript', () => withPage({ javaScriptEnabled: false }, async page => {
+    await visit(page, '/', false);
+    expect(await chart(page)).toEqual(medians);
+    expect(await page.getByRole('radio').count()).toBe(0);
+    const text = await page.locator('.benchmarks').innerText();
+    for (const detail of runDetails) expect(text).toContain(detail);
+    expect(await page.getByRole('link', { name: 'View the Conduit report' }).getAttribute('href')).toBe(reportPath);
+    const report = await page.request.get(new URL(reportPath, page.url()).href);
+    expect(report.ok()).toBe(true);
+    const reportText = await report.text();
+    expect(reportText).toContain('# Exact Conduit measurements');
+    expect(reportText).toContain('[Linux samples](conduit-linux.json)');
+    const linux = await page.request.get(new URL('conduit-linux.json', report.url()).href);
+    expect((await linux.json()).config.compilerRevision).toStartWith('03d4403');
+    const samples = await page.request.get(new URL('conduit-current.json', report.url()).href);
+    expect((await samples.json()).samples).toHaveLength(66);
+    await page.getByRole('link', { name: 'Docs', exact: true }).click();
+    await page.getByTestId('home-page').waitFor();
+  }));
+
+  test('landing Markdown gives the same LCP measurements, size and report link', async () => {
+    const markdown = await Bun.file(new URL('../dist/index.md', import.meta.url)).text();
+    for (const detail of runDetails) expect(markdown).toContain(detail);
+    expect(markdown).toContain('| Home | 76 ms | 64 ms | 76 ms |');
+    expect(markdown).toContain('| Article | 168 ms | 164 ms | 176 ms |');
+    expect(markdown).toContain(`[View the Conduit report](${site.origin}${reportPath})`);
+  });
+
+  test('landing chart keyboard controls, theme and mobile layout keep the recorded results accessible', () => withPage({
+    viewport: { width: 320, height: 800 }, colorScheme: 'dark', reducedMotion: 'reduce',
+  }, async page => {
+    await visit(page, '/');
+    expect(await chart(page)).toEqual(medians);
+    await page.getByRole('link', { name: 'Learn more' }).click();
+    await page.waitForURL('**/#design-principles');
+    await headingInView(page, 'h-design-principles');
+    const median = page.getByRole('radio', { name: 'Median' });
+    expect(await median.isChecked()).toBe(true);
+    const bars = page.locator('#results .bar');
+    const homeWidth = await bars.first().evaluate(bar => bar.getBoundingClientRect().width);
+    await median.focus();
+    await page.keyboard.press('ArrowRight');
+    expect(await page.getByRole('radio', { name: 'Minimum' }).isChecked()).toBe(true);
+    expect(await chart(page)).toEqual([['Home', '64 ms'], ['Article', '164 ms']]);
+    await page.getByRole('radio', { name: 'Maximum' }).check();
+    expect(await chart(page)).toEqual([['Home', '76 ms'], ['Article', '176 ms']]);
+    const widths = await bars.evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().width));
+    expect(widths[0]).toBeCloseTo(homeWidth, 2);
+    expect(widths[1]).toBeGreaterThan(0);
+    expect(widths[0] / widths[1]).toBeCloseTo(76 / 176, 2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }));
 
   test('the landing page remembers its theme', () => withPage({ reducedMotion: 'reduce', colorScheme: 'light' }, async page => {

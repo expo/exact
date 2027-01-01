@@ -1,0 +1,570 @@
+use exact_macos::{
+    build::{emit_links, select_for_plan},
+    MacosAppConfig,
+};
+
+#[test]
+fn macos_selection_links_follow_the_owner() {
+    for (node, command, field, reader) in [
+        (
+            r#"input id="item" aria-label="Edit" selectionchange=edited"#,
+            r#"setSelectionRange("item", 1, 3, "backward")"#,
+            true,
+            false,
+        ),
+        (
+            r#"textarea id="item" aria-label="Edit""#,
+            r#"setRangeText("item", "é", 1, 3, "select")"#,
+            false,
+            false,
+        ),
+        (
+            r#"text "Read" user-select="text" selectionchange=read"#,
+            "removeAllRanges()",
+            false,
+            true,
+        ),
+        (r#"text "Hello""#, "at = 1", false, false),
+    ] {
+        let source = format!(
+            r#"component App:
+  state at = 0
+  action apply:
+    {command}
+  view:
+    column:
+      button press=apply:
+        text at
+      {node}
+"#
+        );
+        let actions = if node.contains("edited") {
+            "  action edited(e: InputEvent):\n    at = rangeFrame(\"item\", e.selectionStart, e.selectionEnd).width\n"
+        } else if reader {
+            "  action read(e: Selection):\n    at = e.end\n"
+        } else {
+            ""
+        };
+        let plan =
+            contract::compile(&source.replace("  view:", &format!("{actions}  view:"))).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Selection"), true);
+        exact_core_link::emit_appkit(
+            &plan,
+            false,
+            selected.archive_plan.tier2,
+            selected.native_hints,
+            selected.scene_admission,
+        )
+        .unwrap();
+        assert_eq!(selected.range_frame, node.contains("edited"));
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("struct MacFieldCommand {"), field);
+        assert_eq!(swift.contains("MacSelections"), field || reader);
+        assert_eq!(swift.contains("let macSelectsDocuments = true"), reader);
+        assert_eq!(swift.contains("class MacParagraph"), reader);
+        // The host's field types compile only into an app with a field.
+        if reader {
+            assert!(!swift.contains("MacTextDraft"));
+        }
+        let replace = command.starts_with("setRangeText");
+        assert_eq!(
+            swift.matches("struct TextReplacement {").count(),
+            usize::from(replace)
+        );
+        if replace || reader {
+            exact_core_link::admit_ios(&plan, false).unwrap();
+        }
+        if field {
+            assert!(exact_core_link::admit_ios(&plan, false).is_err());
+        }
+    }
+}
+
+#[test]
+fn macos_answers_a_selection_only_for_a_plan_that_names_an_action() {
+    let dir = tempfile::tempdir().unwrap();
+    for (then, linked) in [("", false), (", then=picked", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action picked(outcome: string, start: number, end: number):
+    last = outcome
+  action apply:
+    setSelectionRange("item", 1, 2{then})
+    scrollIntoView("item")
+  view:
+    scroll height=100:
+      button press=apply:
+        text last
+      input id="item" value="text" aria-label="Edit"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Selection"), true);
+        assert_eq!(selected.archive_plan.reveal_results, linked);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.matches("func answerMacSelection(").count(), 1);
+        assert_eq!(swift.contains("enum SelectionResult"), linked);
+        // The answer to a reveal is another matter.
+        assert!(selected.scroll && selected.reveal);
+        assert!(!swift.contains("final class RevealResults"));
+        let refused = |origin| {
+            exact_macos::admit_plan(&plan, dir.path(), origin).is_err_and(|refusals| {
+                let key = Some("command.setSelectionRange.then");
+                refusals.iter().any(|r| r.key.as_deref() == key)
+            })
+        };
+        assert!(!refused(false));
+        assert_eq!(refused(true), linked);
+    }
+    // No field could answer.
+    let plan = contract::compile(
+        r#"component App:
+  state last = ""
+  action picked(outcome: string, start: number, end: number):
+    last = outcome
+  action apply:
+    setSelectionRange("item", 1, 2, then=picked)
+  view:
+    button press=apply:
+      text last
+"#,
+    )
+    .unwrap();
+    let refusals = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+    assert!(refusals
+        .iter()
+        .any(|r| r.message.contains("needs an `input` or a `textarea`")));
+}
+
+#[test]
+fn macos_paragraph_selection_requires_a_selectable_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    for (style, enabled) in [("", false), (r#" user-select="text""#, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state offset = 0
+  action read(e: Selection):
+    offset = e.end
+  view:
+    text "Read" selectionchange=read{style}
+"#
+        ))
+        .unwrap();
+        let result = exact_macos::admit_plan(&plan, dir.path(), false);
+        if enabled {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().iter().any(|r| {
+                r.key.as_deref() == Some("handlers.event.selectionchange")
+                    && !r.sites.is_empty()
+                    && r.guidance
+                        .as_deref()
+                        .is_some_and(|s| s.contains("user-select"))
+            }));
+        }
+    }
+}
+
+#[test]
+fn macos_multiline_input_links_only_for_a_textarea_record() {
+    for (params, record) in [
+        ("value: string", false),
+        ("value: string, e: InputEvent", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  action edit(index: number, {params}):
+    draft = value
+  action editLine(value: string, e: InputEvent):
+    draft = value
+  view:
+    column:
+      input input=editLine aria-label="Title"
+      input value=draft input=editLine aria-label="URL" -exact-text-axis="vertical" field-sizing="content"
+      textarea value=draft input=edit(1) aria-label="Draft"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Edit"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class MacInputArea:"), record);
+        assert_eq!(selected.archive_plan.selection_events, record);
+        assert!(
+            !selected.field_selection && !selected.document_selection && !selected.replace_text
+        );
+    }
+}
+
+#[test]
+fn macos_replacement_input_links_only_for_a_trailing_record() {
+    for (params, record) in [
+        ("value: string", false),
+        ("value: string, e: InputEvent", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = "ab"
+  action edit(index: number, {params}):
+    draft = value
+  action replace:
+    setRangeText("draft", "x", 0, 1, "select")
+  view:
+    column:
+      input id="draft" value=draft input=edit(1) aria-label="Draft"
+      button "Replace" press=replace
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Replace"), true);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("struct TextReplacement {"));
+        assert_eq!(swift.contains(".rangereplacement, record"), record);
+        assert!(!selected.range_frame && !selected.document_selection);
+    }
+}
+
+#[test]
+fn macos_range_commits_link_only_for_a_plan_that_sends_one() {
+    for (parameter, send, linked) in [
+        (
+            "range: TextRange",
+            "send result = commitTextRange(range=range, replacement=none)",
+            true,
+        ),
+        ("e: InputEvent", "draft = e.value", false),
+    ] {
+        let mutation = if linked {
+            "  mutation result as shape RangeResult\n"
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = "text"
+{mutation}  action keep({parameter}):
+    {send}
+  view:
+    textarea aria-label="Note" bind=draft selectionchange=keep
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Ranges"), true);
+        assert_eq!(selected.archive_plan.text_ranges, linked);
+        let (_, swift) = emit_links(&selected);
+        for part in [
+            "final class EditorText",
+            "struct RangeCommit ",
+            "rangecommit",
+        ] {
+            assert_eq!(swift.contains(part), linked, "{part}");
+        }
+        assert_eq!(swift.matches("struct MacRangeCommits").count(), 1);
+    }
+}
+
+#[test]
+fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
+    for (markup, command, formats, moves) in [
+        (
+            r#" markup="markdown""#,
+            r#"format("draft", "bold")"#,
+            true,
+            false,
+        ),
+        (
+            r#" markup="markdown""#,
+            r#"setRangeText("draft", "bold")"#,
+            false,
+            false,
+        ),
+        (
+            r#" markup="markdown""#,
+            r#"format("draft", "moveBlockUp")"#,
+            true,
+            true,
+        ),
+        (
+            r#" markup="markdown" -exact-block-handles=true"#,
+            r#"format("draft", "bold")"#,
+            true,
+            true,
+        ),
+        ("", r#"format("draft", "moveBlockUp")"#, false, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = "ab"
+  action apply:
+    {command}
+  view:
+    column:
+      textarea id="draft" bind=draft aria-label="Draft"{markup}
+      button "Apply" press=apply
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Blocks"), true);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("struct TextReplacement {"));
+        assert!(!swift.contains(".rangereplacement, record"));
+        let refuses = "func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }";
+        assert_eq!(swift.contains(refuses), !formats, "{command}{markup}");
+        assert_eq!(swift.contains("class WaitingFormats"), formats);
+        assert_eq!(
+            swift.contains("struct BlockMove"),
+            moves,
+            "{command}{markup}"
+        );
+        let handles = markup.contains("handles");
+        assert_eq!(swift.contains("class MacBlockHandle"), handles, "{markup}");
+    }
+}
+
+#[test]
+fn macos_workers_link_the_publication_hold_only_for_replacements() {
+    check_worker(include_str!("../mail/replacement.contract"), true, true);
+    let field = r#"input id="draft" aria-label="Draft""#;
+    let dialog = "dialog id=\"details\":\n        text \"Details\"";
+    for (command, target, selection, replacements) in [
+        (r#"showModal("details")"#, dialog, false, false),
+        (
+            r#"setSelectionRange("draft", 0, 1, "forward")"#,
+            field,
+            true,
+            false,
+        ),
+        (
+            r#"setRangeText("draft", "x", 0, 1, "select")"#,
+            field,
+            false,
+            true,
+        ),
+        (r#"format("draft", "bold")"#, field, false, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  action apply:
+    {command}
+  view:
+    column:
+      button "Apply" press=apply
+      {target}
+      list virtualized=true width="100%" height=240 estimated-item-height=48:
+        for i in range(12) key=i:
+          text `Row ${{i}}` height=48
+"#
+        );
+        check_worker(&source, selection, replacements);
+    }
+}
+
+fn check_worker(source: &str, selection: bool, replacements: bool) {
+    let config = MacosAppConfig::defaults_for("Worker");
+    let plan = contract::compile(source).unwrap();
+    let (selected, args) = exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+    assert!(selected.worker_engine);
+    assert_eq!(selected.dialogs, !selection && !replacements);
+    assert_eq!(selected.field, selection || replacements);
+    let (header, links) = emit_links(&selected);
+    assert!(header.contains("exact_worker_take_window_updates"));
+    assert_eq!(
+        header.contains("exact_worker_finish_window_updates"),
+        replacements
+    );
+    assert_eq!(links.contains("exact_worker_hold_revisions"), replacements);
+    let enabled = |cfg: &str| args.iter().any(|arg| arg.contains(cfg));
+    assert_eq!(enabled("exact_selection_events"), selection);
+    assert_eq!(enabled("exact_mac_selection"), selection);
+    assert_eq!(enabled("exact_mac_replacements"), replacements);
+}
+
+#[test]
+fn macos_prompt_links_only_for_a_field_inside_an_alert() {
+    let config = MacosAppConfig::defaults_for("Prompt");
+    let prompt = include_str!("../mail/rename.contract");
+    let fields = prompt.find(r#"button "Check""#).unwrap();
+    let archive = prompt.find(r#"button "Archive…""#).unwrap();
+    let only_prompt = prompt[..archive]
+        .lines()
+        .filter(|line| !line.contains(r#"type="checkbox""#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let only_archive = format!("{}{}", &prompt[..fields], &prompt[archive..]);
+    let separate = r#"component App:
+  view:
+    column:
+      input aria-label="Name"
+      input type="checkbox" aria-label="Remember"
+      dialog id="notice" role="alertdialog" aria-label="Notice":
+        text "Saved"
+        button "OK" command="close" commandfor="notice"
+"#;
+    for (source, field, checkbox) in [
+        (prompt, true, true),
+        (only_prompt.as_str(), true, false),
+        (only_archive.as_str(), false, true),
+        (separate, false, false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.dialogs);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(links.contains(".accessoryView = "), field);
+        assert_eq!(links.contains(".showsSuppressionButton = "), checkbox);
+    }
+}
+
+#[test]
+fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
+    let source = r#"component App:
+  state marked = false
+  action key(name: string):
+    marked = name == "x"
+  action aim:
+    marked = true
+  view:
+    text "Read" user-select="text" contextmenu=aim
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let inherited = source.replace(
+        r#"text "Read" user-select="text" contextmenu=aim"#,
+        "column user-select=\"text\":\n      text \"Read\" contextmenu=aim",
+    );
+    for (app, paired) in [
+        (inherited.clone(), true),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column contextPopover=\"actions\":\n      row user-select=\"text\":\n        text \"Read\"",
+            ),
+            true,
+        ),
+        (source.to_owned(), true),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "row contextmenu=aim:\n      text \"Read\" user-select=\"text\"",
+            ),
+            true,
+        ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column:\n      text \"Read\" user-select=\"text\"\n      row contextmenu=aim:\n        text \"Other\"",
+            ),
+            false,
+        ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                r#"row contextPopover="actions":
+      Reader()
+component Reader:
+  view:
+    text "Read" user-select="text""#,
+            ),
+            true,
+        ),
+        (source.replace(" user-select=\"text\"", ""), false),
+        (source.replace(" contextmenu=aim", ""), false),
+        (source.replace("marked = true", "preventDefault()"), true),
+    ] {
+        let plan = contract::compile(&app).unwrap();
+        for origin in [false, true] {
+            exact_macos::admit_plan(&plan, dir.path(), origin).unwrap();
+        }
+        let config = MacosAppConfig::defaults_for("Reader");
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            assert_eq!(selected.archive_plan.mac_paragraph_menus, paired);
+            assert_eq!(
+                emit_links(&selected).1.contains("class MacParagraphBase:"),
+                paired
+            );
+        }
+    }
+    for extra in ["pointerdown=aim", "keydown=key", "href=\"/read\""] {
+        let plan = contract::compile(
+            &source.replace("contextmenu=aim", &format!("contextmenu=aim {extra}")),
+        )
+        .unwrap();
+        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        assert!(
+            report.missing.contains_key("value.style.user_select"),
+            "{extra}"
+        );
+    }
+    for app in [source, &inherited] {
+        let conditional = app.replace("marked = true", "if marked:\n      preventDefault()");
+        let plan = contract::compile(&conditional).unwrap();
+        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        assert!(report
+            .missing
+            .contains_key("handlers.contextmenu-conditional"));
+        let refusals = exact_macos::admit_plan(&plan, dir.path(), true).expect_err(&conditional);
+        assert!(refusals.iter().any(|r| {
+            r.key.as_deref() == Some("handlers.contextmenu-conditional") && !r.sites.is_empty()
+        }));
+    }
+}
+
+#[test]
+fn inherited_reader_handles_its_own_text_menu() {
+    for (style, needs_hit_test) in [(r#"user-select="text""#, false), ("", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = false
+  action inspect:
+    seen = true
+  view:
+    column {style}:
+      text "Read" contextmenu=inspect
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reader"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            swift.contains("return appContextText(host, text) != nil"),
+            needs_hit_test
+        );
+    }
+}
+
+#[test]
+fn paragraph_menu_veto_uses_the_callers_action() {
+    let source = r#"component App:
+  state marked = false
+  action block:
+    preventDefault()
+  action allow:
+    marked = true
+  view:
+    column:
+      Reader(onMenu=block)
+      Reader(onMenu=allow)
+component Reader(onMenu: action()):
+  view:
+    text "Book" user-select="text" contextmenu=onMenu
+"#;
+    let plan = contract::compile(source).unwrap();
+    let vetoes: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter(|n| exact_core_plan::paragraph_context_menu(&plan, n))
+        .map(|n| exact_core_plan::paragraph_menu_veto(&plan, &n))
+        .collect();
+    assert_eq!(vetoes, [Some(true), Some(false)]);
+    for style in ["", " user-select=\"none\""] {
+        let plain = contract::compile(&source.replace(" user-select=\"text\"", style)).unwrap();
+        assert_eq!(plain.component_uses.len(), 2, "{style}");
+    }
+    let conditional = source.replace("preventDefault()", "if marked:\n      preventDefault()");
+    let plan = contract::compile(&conditional).unwrap();
+    let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+    assert!(report
+        .missing
+        .contains_key("handlers.contextmenu-conditional"));
+}

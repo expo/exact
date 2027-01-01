@@ -18,7 +18,7 @@ the fixture that attached a pixel view. An unnamed module is refused.
 | Renderer | What defines it in the engine | How the census holds it |
 |---|---|---|
 | Solids, cascades | `Solids::shadows` accepts one to three cascades | swept from one to the first count the engine refuses |
-| Solids, model pools | `exact_game_asset::model_picture::CLASSES` and a border of 0 or 1 | enumerated from `CLASSES`; a side outside it and a border of 2 are asserted refused |
+| Solids, model pools | `exact_game_asset::model_picture::CLASSES` and a border of 0 or 1 | enumerated from `CLASSES`; a side of 2,048, which a game asks for, records a selection of its own (`selections/solids.rs`); a side outside it and a border of 2 are asserted refused |
 | Solids, lights and panes | `Solids::lamps`, `Solids::panes` | swept |
 | Post | `Post::builtins()` | the census's effects are asserted to assemble the text of `builtins()`; every ordering of them, with and without `lit` |
 | Sprites | `Sprites::KINDS` (shapes, numbers, text, pixel placement, particles), each with its builder method | every subset of the listed kinds, nine layer and kept-atlas choices, and the cutout registration; a listed kind the sweep does not apply is refused |
@@ -27,7 +27,7 @@ the fixture that attached a pixel view. An unnamed module is refused.
 | Pixel clear | `PixelArt::attach` | each sprite selection with pixel placement attaches a view |
 
 Each renderer type's public methods are held to the list in `tests/corpus/axes.rs`, each
-classified: swept, probed, data, asset, query or development. A method the engine adds,
+classified: swept, probed, data, asset, unrecorded, query or development. A method the engine adds,
 or one it removes, fails every census row until it is classified. A method classified as
 data is asserted in the sweep to leave the assembled text unchanged where it can be: a
 cascade's side, a layer array's count and size, a glyph set, particle options, the particle
@@ -38,9 +38,12 @@ follow a game's catalogue, so they are captured from each game.
 
 `fixtures/places.mjs` classifies every bin, example and page target of the game workspace
 from `cargo metadata`: each place names the games it builds and the census case that
-registers their producers, or builds no game. A package or target the table does not name
-is refused. Games' labels in the ledgers come from that table. Engine packages' examples
-and binaries are pages of those crates' own checks.
+registers their producers, or builds no game. A game whose producers are private to its
+example is named in `unreachable` and gets no bundle. A package or target the table does
+not name is refused. Games' labels in the ledgers come from that table.
+The `platform_window` example uses the hosted Greybox producers,
+so its `native-greybox-platform` bundle uses the same case as `native-greybox`.
+Engine packages' examples and binaries are pages of those crates' own checks.
 
 Easel and Plant Life are baked as their windows are: each game's `description` example,
 then the scene check, into the temporary directory. Plant Life's art is written by its
@@ -179,6 +182,8 @@ development files:
   `reading.tsv` and writes its fixture, which the Vulkan executor's probe replays on a
   phone: the module's bundle, its text, and a frame for each recorded pipeline, in the
   census's order, then for one draw of the entry pair parity's priority ranks first.
+  Where the line names a game, its fixture holds only the pipelines that game's launch
+  asks for, since games that share a module may ask it for different ones.
   It checks the recorded membership on every run, including the complete Plant Life
   launch in `shaders.tsv`. It bakes only an admitted record and only when an output
   directory is set.
@@ -187,8 +192,8 @@ development files:
   `preflight.tsv`: each process created the census's pipelines for its module by count and
   place, every create was accepted, each row parses, and each module of the set was read
   on both executors. A game's lines are held to be every module `shaders.tsv` names the
-  game for, each recorded pipeline of them one the game's launch asks for, and their rows
-  to end with the game's name, so that a game's `sum` rows add up to its launch. Its seeds
+  game for, their pipelines those the game's launch asks for, and their rows to
+  end with the game's name, so that a game's `sum` rows add up to its launch. Its seeds
   are each refused, with or without a file.
 - `game_shader_metal`, on a Mac with Xcode: compiles every repository game's Metal
   libraries through `bake_game`, decodes each manifest, holds its entries to the game's
@@ -228,6 +233,21 @@ engine method, a widened probe bound, a missing or extra module, the awaited rec
 launch that makes another mount's pipeline, and a descriptor in the other mount's set.
 
 ## A game's shader bundle
+
+To run Drift on a Mac with Xcode's Metal toolchain and the pinned Bun, start
+at the repository root. The first command writes all the verified bundles
+beside the debug examples, including `drift.shaders` for `drift-metal`.
+
+```sh
+EXACT_GAME_BUNDLES="$PWD/game/target/debug/examples" \
+  cargo test --locked --manifest-path game/Cargo.toml -p exact-gpu-census \
+  --test census game_shader_keyed_bundles -- --ignored --exact --nocapture
+cargo run --locked --manifest-path game/Cargo.toml -p exact-game-native --example drift-metal
+```
+
+If you use a different Cargo target directory, set `EXACT_GAME_BUNDLES` to
+the absolute path of its `debug/examples` directory. For a release build,
+pass `--release` to both Cargo commands and use `release/examples`.
 
 A native executor compiles no WGSL (LLP 1187 D3). A renderer asked to
 (`Renderer::record_selections`) has each producer registration record its selection:
@@ -290,7 +310,19 @@ What the census refuses, every row at once, until it is classified:
   on a Rgba8Unorm mount makes a pipeline for Bgra8Unorm`;
 - a colour target no mount states that is not the linear format: `<case>: a pipeline
   draws to R8Unorm, neither a mount's format nor the linear one; fix: say in
-  game/tools/gpu-census/tests/corpus/mounts.rs whether a mount states it`.
+  game/tools/gpu-census/tests/corpus/mounts.rs whether a mount states it`;
+- a renderer with no source files: `identify shader sources for <renderer>`.
+
+**A source file.** In `tests/corpus/sources.rs`, `base` lists the files each renderer
+always uses. For an optional part, add a line to `PIECES` with text unique to that part,
+the file that supplies it and any files that assemble it. For example, the line
+`fn ao_eval( | post/src/ao.wgsl post/src/ao.rs` adds both files to the source set in
+`sets.tsv` whenever the assembled shader defines that function. New games and cases
+that use the same parts need no new entries.
+
+Run `cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census corpus::sources`
+to check for missing files, stale or ambiguous markers and unlisted WGSL files anywhere
+under `game/3d/src` and `game/post/src`.
 
 **A method.** Add `("name", "<class>")` under its type in `tests/corpus/axes.rs`, with the
 class the comment there defines. A method that selects text is `swept` (add its choices to
@@ -310,9 +342,9 @@ A new case needs two lines: an entry `<cfg>: '<case>'` in `fixtures` in
 against it as `game`, and a `#[cfg(<cfg>)]` call of the game's producers in
 `fixtures/guest.rs` through its public path (for a page game, `WebGame::producers`). The
 labels and cases come from the table and the package from the case; the producers' path
-is the part no metadata holds. A game whose producers are not public cannot be driven; it
-waits on the engine making them public. A game whose producers read baked assets bakes
-them as Easel's and Plant Life's are, in `fixtures/record.mjs`.
+is the part no metadata holds. If a game's producers are private to its example,
+name its target in `unreachable`. A game whose producers read baked assets bakes them
+as Easel's and Plant Life's are, in `fixtures/record.mjs`.
 
 **A mount format.** Capture each case once more on a mount that states it: `record` in
 `fixtures/frame.rs` writes a launch's frame and its `.mount`, and `read` in
@@ -335,6 +367,7 @@ A game that selects only modules other games select changes `shaders.tsv`'s line
 modules (cases, games and requests), adds its lines to `bundles.tsv` and
 `metal-bundles.tsv`, and changes nothing else. A new module or pipeline also changes
 `pipelines.tsv`, `layouts.tsv`, `sets.tsv` and both platforms' preflight and parity. The
-hourly rows `gpu-game-shader-census`, `-bake`, `-bundles` and `-parity` then pass on Linux,
-and `gpu-game-shader-metal`, `-metal-parity` and `-metal-pairs` on a Mac once its two
-commands have refreshed the Metal ledgers.
+hourly rows `gpu-game-shader-bake`, `-bundles` and `-parity` then pass on Linux. The rows
+`gpu-game-shader-metal`, `-metal-parity` and `-metal-pairs` on a Mac, and
+`gpu-game-shader-census` everywhere, pass once the Mac's two commands have refreshed the
+Metal ledgers.

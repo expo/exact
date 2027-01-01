@@ -66,12 +66,24 @@ impl Engine for Panics {
 }
 
 impl exact_session::Carries for Panics {
+    fn test_stream(
+        &mut self,
+        cap: &Self::Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        self.0.test_stream(cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         self.0.test_clock(step)
     }
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.0.test_preference(name, value)
+    }
+
+    fn reread(&mut self) -> bool {
+        self.0.reread()
     }
 
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {

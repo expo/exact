@@ -1,23 +1,37 @@
 //! Linux builds stamp a host or link the app's providers (LLP 1231.000).
+mod actor;
+mod app_code;
 mod drawing;
+mod images;
 mod live;
+mod models;
+mod package;
+mod programs;
 mod providers;
+mod surface;
 #[cfg(test)]
 mod tests;
 mod updates;
-use super::dev::watch::InputWatch;
+use super::{dev::watch::InputWatch, stage};
 use exact_diag::{ids, Diagnostic};
+use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
+use images::compact_pngs;
+#[cfg(test)]
+use images::refilter_png;
+#[cfg(test)]
+use package::recommends;
+use package::{debian, debian_dependencies};
 use serde_json::json;
 use std::{
+    cell::RefCell,
+    collections::BTreeSet,
     fs,
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    thread,
+    process::{Child, Command},
     time::Duration,
 };
 
@@ -28,34 +42,146 @@ fn platform() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn probe(provider: api::Provider) -> Result<PathBuf, String> {
-    probe_runner(provider.runner(), &provider.protocol())
+/// Find a presenter, with the optional parts that the app needs.
+pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, String> {
+    probe_runner(provider.runner(), &provider.protocol(), needs)
 }
 
-fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
-    let path = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name(runner);
-    let remedy = || {
-        format!(
-            "install the matching Linux toolchain and GTK 4 for {}",
-            path.display()
-        )
+fn probe_runner(runner: &str, protocol: &str, needs: &[Part]) -> Result<PathBuf, String> {
+    let (path, answer) = stage::installed(runner);
+    let linked = answer.as_deref().and_then(|a| a.strip_prefix(protocol));
+    let Some(linked) = linked.filter(|parts| parts.is_empty() || parts.starts_with('+')) else {
+        return Err(absent(&path));
     };
-    let output = Command::new(&path)
-        .arg("--protocol")
-        .output()
-        .map_err(|_| remedy())?;
-    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != protocol {
-        return Err(remedy());
+    match needs.iter().find(|(part, _)| !linked.contains(part)) {
+        Some((_, repair)) => Err(format!("{}: {repair}", path.display())),
+        None => Ok(path),
     }
-    Ok(path)
+}
+
+/// The end of a protocol that names an optional part, and how to get it.
+type Part = (&'static str, &'static str);
+
+fn ranges(app: &api::App, plan: &exact_plan::Plan) -> Option<Part> {
+    let drawn = app.draws_ranges(plan);
+    drawn.then_some((api::DECORATIONS, api::DECORATIONS_REPAIR))
+}
+
+/// The Cargo feature of a part, which its repair names last.
+fn feature(&(_, repair): &Part) -> &'static str {
+    repair.rsplit('`').nth(1).unwrap_or_default()
+}
+
+fn player(plan: &exact_plan::Plan) -> Option<Part> {
+    api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR))
+}
+
+fn sounds(plan: &exact_plan::Plan) -> Option<Part> {
+    api::sounds::used(plan).then_some((api::sounds::PART, api::sounds::REPAIR))
+}
+
+fn pulls(plan: &exact_plan::Plan) -> Option<Part> {
+    let pulls = exact_core_link::plan_uses_refresh(plan);
+    pulls.then_some((api::REFRESH, api::REFRESH_REPAIR))
+}
+
+/// The program that an app is copied from, its protocol, and the optional parts that the app
+/// needs. An app with signed updates opens in the update presenter.
+fn presenter(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    signed: bool,
+) -> (&'static str, String, Vec<Part>) {
+    if signed {
+        let runner = api::Provider::Live.runner();
+        let protocol = api::delivery::package::protocol();
+        let client = app.provider(plan) == api::Provider::ScriptActor;
+        let needs = match client {
+            // The client first, because its feature brings others.
+            true => std::iter::once((api::CLIENT, api::CLIENT_REPAIR))
+                .chain(parts(app, plan))
+                .collect(),
+            false => player(plan)
+                .into_iter()
+                .chain(ranges(app, plan))
+                .chain(pulls(plan))
+                .collect(),
+        };
+        return (runner, protocol, needs);
+    }
+    let provider = app.provider(plan);
+    (provider.runner(), provider.protocol(), parts(app, plan))
+}
+
+fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
+    let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
+    let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
+    let links = api::opens_browser(plan).then_some((api::LINKS, api::LINKS_REPAIR));
+    let turns = exact_core_plan::plan_reads_orientation(plan);
+    let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
+    let surface = app.surfaces.is_some();
+    let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let streams = !app.streams.is_empty();
+    let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let sockets = api::sockets(&app.streams);
+    let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
+    let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
+    let context = api::context_part(app, plan);
+    let context = context.then_some((api::CONTEXT, api::CONTEXT_REPAIR));
+    let popovers = api::popover_actions(plan);
+    let popovers = popovers.then_some((api::POPOVERS, api::POPOVERS_REPAIR));
+    let secrets = api::live::keeps_secrets(app);
+    let secrets = secrets.then_some((api::live::SECRETS, api::live::SECRETS_REPAIR));
+    let files = api::live::keeps_files(app);
+    let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
+    let kept = api::keeps_pictures(app);
+    let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
+    let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
+    let drags = app.provider(plan) == api::Provider::ScriptActor
+        && exact_core_plan::native_tables::plan_uses_transfers(plan);
+    let drags = drags.then_some((api::TRANSFERS, api::TRANSFERS_REPAIR));
+    let documents = app.provider(plan).base() == api::Provider::Documents;
+    let client = documents && !app.data_actor.is_empty();
+    let client = client.then_some((api::CLIENT, api::CLIENT_REPAIR));
+    // The first missing part is named, and the feature of `popovers` brings `context` too.
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    parts
+        .chain(popovers)
+        .chain(context)
+        .chain(sidebar)
+        .chain(links)
+        .chain(turns)
+        .chain(pulls(plan))
+        .chain(player(plan))
+        .chain(sounds(plan))
+        .chain(streams)
+        .chain(sockets)
+        .chain(clock)
+        .chain(secrets)
+        .chain(files)
+        .chain(kept)
+        .chain(ranges(app, plan))
+        .chain(api::live::window_parts(app, plan))
+        .chain(drags)
+        .chain(client)
+        .collect()
+}
+
+fn absent(path: &Path) -> String {
+    format!(
+        "install the matching Linux toolchain and GTK 4 for {}",
+        path.display()
+    )
 }
 
 struct Product {
     dir: tempfile::TempDir,
-    package: Option<PathBuf>,
+    /// The Debian package and the packages that it depends on.
+    package: Option<(PathBuf, String)>,
     provider: api::Provider,
+    keeps: bool,
+    /// The files that only the build could tell are its inputs.
+    read: BTreeSet<PathBuf>,
 }
 impl Product {
     fn executable(&self) -> PathBuf {
@@ -63,21 +189,62 @@ impl Product {
     }
 }
 
-pub(super) fn collection(
+const KEPT_REFUSAL: &str = "Name the sources of app.ts that use a secret in `dataActor` in app.json, or use app.ts without secrets in a Linux device collection.";
+
+fn collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
     plan: &exact_plan::collection::CollectionPlan,
     dev: bool,
     release: bool,
-) -> Result<(api::App, exact_plan::Plan), String> {
-    let root = map.compiled_app_root();
-    if drawing::setting(root)?.is_some() {
-        return Err("Linux drawings need an ordinary Contract app.".into());
+) -> Result<(api::App, exact_plan::Plan), api::Refusals> {
+    let declaration = plan.declaration();
+    if declaration.authority == exact_plan::collection::SERVED {
+        return Err(format!(
+            "Linux cannot load the served collection `{}`. Use a device-local `origin` collection or target macOS.",
+            declaration.name
+        ).into());
     }
-    if updates::setting(root)?.is_some() {
+    if exact_core_plan::native_tables::plan_uses_transfers(plan.plan()) {
+        return Err(format!(
+            "A Linux window with the collection `{}` cannot drag. Remove the drag sources and drop targets from the Linux entry, and move the item with a button.",
+            declaration.name
+        ).into());
+    }
+    let root = map.compiled_app_root();
+    models::check(root, plan.plan())?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
+    let actor = actor::sources(root, plan.plan())?;
+    let used_code = app_code.as_ref().filter(|c| c.used);
+    let manifest = contract::Manifest::read(root)?;
+    let streams = match plan.account_partition() {
+        Some(_) => manifest.stream_rows(plan.plan(), dev)?,
+        None => manifest.native_streams(plan.plan(), false, false)?,
+    };
+    if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
-    let script = root.join("app.ts").exists();
+    let drawing = drawing::setting(root)?;
+    let reminders = api::providers::reminders(plan.plan());
+    if reminders {
+        providers::check_settings(plan.plan(), drawing.is_some())?;
+    }
+    if drawing.is_some() {
+        return Err("Linux drawings need an ordinary Contract app.".into());
+    }
+    let account = plan.account_partition().is_some();
+    if reminders && account {
+        return Err("Use @exact/notifications with a device-local collection on Linux. Omit the account partition.".into());
+    }
+    let packages = api::providers::beside_collection(plan.plan());
+    if packages && !account {
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), used_code)?;
+        return Ok((app, plan.plan().clone()));
+    }
+    let script = match used_code {
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
+        None => root.join("app.ts").exists(),
+    };
     if script
         && (root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
@@ -88,19 +255,45 @@ pub(super) fn collection(
             "Use app.ts without bundled bytecode or a Rust worker in a Linux collection.".into(),
         );
     }
-    if plan.account_partition().is_none() {
+    if !account {
+        if let Some(code) = used_code {
+            if script && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+                return Err(KEPT_REFUSAL.into());
+            }
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
+            let module = match (actor.is_empty(), script) {
+                (false, _) => Some(actor::compile(
+                    map,
+                    plan.plan(),
+                    &actor,
+                    None,
+                    Some(code),
+                    release,
+                )?),
+                (true, true) => {
+                    app_code::collection_inputs(root, map, plan.plan(), code, true, release)?.1
+                }
+                (true, false) => None,
+            };
+            return api::origin::describe_app_code(root, bytes, dev, meta, module);
+        }
         if !script {
             return api::origin::describe(root, bytes, dev);
         }
-        if !contract::kept_secret_names(root).is_empty() {
-            return Err("Use app.ts without secrets in a Linux device collection.".into());
+        if !actor.is_empty() {
+            let module = actor::compile(map, plan.plan(), &actor, None, None, release)?;
+            return api::origin::describe_script(root, bytes, dev, module);
         }
-        let module = compile_script(map, plan.plan(), &[], release)?;
+        if !contract::kept_secret_names(root).is_empty() {
+            return Err(KEPT_REFUSAL.into());
+        }
+        let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?
-        .auth()?
-        .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
+    let auth = manifest.auth()?.ok_or(
+        "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
+    )?;
     let kept = contract::kept_secret_names(root);
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
@@ -109,6 +302,10 @@ pub(super) fn collection(
         return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
+        grant: match auth.password {
+            true => api::account::Grant::Password,
+            false => api::account::Grant::Code,
+        },
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -116,25 +313,70 @@ pub(super) fn collection(
         scopes: auth.scopes,
         callback_uri: auth.callback,
         access_secret: auth.secret,
+        token_request: auth
+            .token_request
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
-    let module = script
-        .then(|| compile_script(map, plan.plan(), &[], release))
+    let linked = packages
+        .then(|| providers::input(root, plan.plan()))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module)
+    if let Some(code) = used_code {
+        let (meta, module) =
+            app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
+        return api::account::prepare_with_app_code(
+            root, bytes, config, dev, module, linked, &streams, meta,
+        );
+    }
+    let module = script
+        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
+        .transpose()?;
+    api::account::prepare(root, bytes, config, dev, module, linked, &streams)
+}
+
+pub(super) fn check_collection(
+    map: &contract::SourceMap,
+    bytes: Vec<u8>,
+    plan: &exact_plan::collection::CollectionPlan,
+) -> Result<(), api::Refusals> {
+    let (app, plan) = collection(map, bytes, plan, false, false)?;
+    surface::library(map, &plan, &app)?;
+    Ok(draws(map.compiled_app_root(), &app)?)
+}
+
+/// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18).
+fn draws(root: &Path, app: &api::App) -> Result<(), String> {
+    let draws_itself = app.world.is_some() || api::live::drawing(app).is_some();
+    if !draws_itself || !providers::uniform(root)? {
+        return Ok(());
+    }
+    Err("The uniform renderer draws no Linux game and no app with `host.linux.drawing` yet. Remove `renderer` from app.json.".into())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
-    map.select_scroll_views(plan, |p| check(map, p).err());
+    map.select_scroll_views(plan, |p| check(map, p).err().map(String::from));
 }
 
 pub(super) fn check(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
-) -> Result<api::App, String> {
-    if let Some(setting) = updates::setting(map.compiled_app_root())? {
-        return setting.prepare(map, plan, None).map(|(app, _)| app);
+) -> Result<api::App, api::Refusals> {
+    stage::check_app_code(
+        map.compiled_app_root(),
+        exact_library_build::Host::Linux,
+        plan,
+    )?;
+    models::check(map.compiled_app_root(), plan)?;
+    if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
+        let (app, _) = setting.prepare(map, plan, None)?;
+        draws(map.compiled_app_root(), &app)?;
+        return Ok(app);
     }
-    ordinary(map, plan, false, None).map(|(app, _)| app)
+    let (app, _) = ordinary(map, plan, false, None)?;
+    surface::library(map, plan, &app)?;
+    draws(map.compiled_app_root(), &app)?;
+    Ok(app)
 }
 
 fn ordinary(
@@ -142,11 +384,112 @@ fn ordinary(
     plan: &exact_plan::Plan,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
-) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
+    let (mut app, folded) = described(map, plan, dev, release)?;
+    declare(map, plan, dev, &mut app)?;
+    live::pin(map.compiled_app_root(), &mut app)?;
+    Ok((app, folded))
+}
+
+/// Gives `app` the streams that app.json declares and the files that its links drag.
+fn declare(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    app: &mut api::App,
+) -> Result<(), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    app.streams = manifest.native_streams(plan, true, dev)?;
+    app.drag_reads = drag_reads(map, plan, app)?;
+    Ok(())
+}
+
+/// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
+fn drag_reads(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &api::App,
+) -> Result<String, String> {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    use exact_grants::{Grant, GrantSet, Operation};
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TransferFiles))
+    {
+        return Ok(String::new());
+    }
+    let saves = app.provider(plan).drags_app_files();
+    let lines = if saves {
+        let source = super::check_admit::read_entry(map.compiled_app_root());
+        let source = source.map_err(|e| format!("app.ts: {e}"))?;
+        let export = exact_js_ts_build::check_app_grants(&source).map_err(|e| e.message)?;
+        export.map_or(String::new(), |e| e.files.join("\n"))
+    } else {
+        String::new()
+    };
+    let grants = GrantSet::parse(&lines)?;
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:") {
+            continue;
+        }
+        if !saves {
+            return Err(format!(
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http` or has a `dataActor`, which can save a reply there."
+            ));
+        }
+        let granted = match path.whole {
+            true => grants.permits(&Operation::FsRead { path: name.clone() }),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
+        };
+        if !granted {
+            return Err(format!(
+                "A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+fn described(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
+    let used_code = app_code.as_ref().filter(|c| c.used);
+    let actor = actor::sources(root, plan)?;
+    let drawing = drawing::setting(root)?;
+    if api::providers::reminders(plan) {
+        providers::check_settings(plan, drawing.is_some())?;
+        return Ok((
+            providers::window(map, plan, dev, release.is_some(), None, used_code)?,
+            None,
+        ));
+    }
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
-    if let Some(drawing) = drawing::setting(root)? {
+    if let Some(drawing) = drawing {
+        if let Some(code) = used_code {
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
+            let app = drawing.prepare_app_code(root, plan, meta, release)?;
+            return Ok((app, None));
+        }
         let name = package
             .as_deref()
             .ok_or("A Linux drawing needs rust.module.package.")?;
@@ -154,6 +497,12 @@ fn ordinary(
         return Ok((app, None));
     }
     if api::services::sends(plan) {
+        if let Some(code) = used_code {
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
+            let app = api::activity::product_with_app_code(root, plan, dev, meta, release)?;
+            return Ok((app, None));
+        }
         if let Some(name) = &package {
             live::selection(root, name)?;
         }
@@ -170,10 +519,82 @@ fn ordinary(
             .iter()
             .any(|v| plan.str(v.package).starts_with("local/"))
     {
-        if package.is_some() {
-            return Err("Linux module calls cannot be combined with a Rust query worker".into());
+        let app = providers::describe(
+            map,
+            plan,
+            dev,
+            release.is_some(),
+            package.as_deref(),
+            used_code,
+        )?;
+        return Ok((app, None));
+    }
+    if !actor.is_empty() {
+        let store = api::documents::read(root, plan)?;
+        let release = release.is_some();
+        let bytes = actor::compile(map, plan, &actor, store.as_ref(), used_code, release)?;
+        let app = match used_code {
+            Some(code) => {
+                let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names());
+                match store {
+                    Some(store) => {
+                        api::app_code::describe_documents(root, plan, dev, meta, store, bytes)?
+                    }
+                    None => api::app_code::describe_script(root, plan, dev, meta, bytes)?,
+                }
+            }
+            None => api::script::prepared(root, plan, dev, bytes, store)?,
+        };
+        return Ok((app, None));
+    }
+    if let Some(code) = used_code {
+        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+            .with_services(code.service_names());
+        if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
+            live::selection(root, package)?;
+            return Ok((
+                api::live::product_with_app_code(root, plan, dev, package, meta, release)?,
+                None,
+            ));
         }
-        return Ok((providers::describe(root, plan, dev)?, None));
+        if let Some(store) = api::documents::read(root, plan)? {
+            let bytes = if code.script_sources.is_empty() {
+                Vec::new()
+            } else {
+                let mut native = store.sources.clone();
+                native.extend(code.owned.iter().cloned());
+                let direct = stage::direct_surface(root, code.uses_direct)?;
+                compile_script_with_direct(
+                    calls::compile_with_direct,
+                    map,
+                    plan,
+                    &native,
+                    direct.as_ref(),
+                    release.is_some(),
+                )?
+            };
+            return Ok((
+                api::app_code::describe_documents(root, plan, dev, meta, store, bytes)?,
+                None,
+            ));
+        }
+        if code.script_sources.is_empty() {
+            return Ok((api::app_code::describe(root, plan, dev, meta)?, None));
+        }
+        let direct = stage::direct_surface(root, code.uses_direct)?;
+        let bytes = compile_script_with_direct(
+            calls::compile_with_direct,
+            map,
+            plan,
+            &code.owned,
+            direct.as_ref(),
+            release.is_some(),
+        )?;
+        return Ok((
+            api::app_code::describe_script(root, plan, dev, meta, bytes)?,
+            None,
+        ));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {
@@ -205,55 +626,125 @@ fn ordinary(
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
-    let bytes = compile_script(map, plan, native, release.is_some())?;
+    let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
 }
 
-fn compile_script(
+pub(super) fn compile_script(
+    compile: impl Fn(&Path, &str, &[String], bool, &PublicEnv) -> Result<Vec<u8>, String>,
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     native: &[String],
+    release: bool,
+) -> Result<Vec<u8>, String> {
+    compile_script_with_direct(
+        |dir, decls, sources, rel, env, _| compile(dir, decls, sources, rel, env),
+        map,
+        plan,
+        native,
+        None,
+        release,
+    )
+}
+
+pub(super) fn compile_script_with_direct(
+    compile: impl Fn(
+        &Path,
+        &str,
+        &[String],
+        bool,
+        &PublicEnv,
+        Option<&exact_js_ts_build::direct::DirectSurface>,
+    ) -> Result<Vec<u8>, String>,
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    native: &[String],
+    direct: Option<&exact_js_ts_build::direct::DirectSurface>,
     release: bool,
 ) -> Result<Vec<u8>, String> {
     let sources = calls::partition(exact_core_plan::app_sources(plan), native)?;
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
     }
-    let declarations = contract::typescript_exporting(plan, None, native)?;
+    let mut declarations = contract::typescript_exporting(plan, None, native)?;
+    map.declare_stream_reads(plan, &mut declarations, false);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-    calls::compile(
+    compile(
         map.compiled_app_root(),
         &declarations,
         &sources,
         release,
         &env,
+        direct,
     )
+}
+
+/// What a build adds to the presenter and the package.
+#[derive(Default)]
+struct Extras {
+    updates: Option<updates::Package>,
+    surfaces: Option<surface::Library>,
 }
 
 fn compile(
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
-) -> Result<(api::App, exact_plan::Plan, Option<updates::Package>), String> {
-    let compiled = contract::CompileSession::new()
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    compile_in(&mut contract::CompileSession::new(), root, dev, release)
+}
+
+/// As [`compile`], in a session that lasts from one save to the next.
+fn compile_in(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let (app, plan, extras) = compiled(session, root, dev, release)?;
+    draws(root, &app)?;
+    Ok((app, plan, extras))
+}
+
+fn compiled(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let compiled = session
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
-            if let Some(setting) = updates::setting(root)? {
+            stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
+            models::check(root, &plan)?;
+            if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
                 }
                 let (app, package) = setting.prepare(&map, &plan, release)?;
-                return Ok((app, plan, Some(package)));
+                let extras = Extras {
+                    updates: Some(package),
+                    ..Default::default()
+                };
+                return Ok((app, plan, extras));
             }
             let (app, folded) = ordinary(&map, &plan, dev, release)?;
-            Ok((app, folded.unwrap_or(plan), None))
+            let extras = Extras {
+                surfaces: surface::library(&map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
-            collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
-                .map(|(app, plan)| (app, plan, None))
+            let (app, plan) = collection(&c.map, c.envelope, &c.plan, dev, release.is_some())?;
+            let extras = Extras {
+                surfaces: surface::library(&c.map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, plan, extras))
         }
     }
 }
@@ -264,15 +755,65 @@ fn can_prelaunch(provider: api::Provider) -> bool {
     let base = provider.base();
     base.is_facts()
         || base.has_activities()
-        || matches!(base, World(_) | Regions | Script | Queries | TimedQueries)
+        || matches!(
+            base,
+            World(_) | Regions | Script | AppCode | ScriptAppCode | Queries | TimedQueries
+        )
 }
 
 fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript)
+        || matches!(
+            provider,
+            OriginCommands
+                | OriginScript
+                | OriginScriptHttp
+                | OriginScriptActor
+                | MotionWindow(api::MotionWindow::Origin)
+        )
         || (provider == Origin && extended_origin)
+}
+
+/// Whether the plan uses what an installed presenter of the same protocol may not know.
+fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    api::field_groups(plan)
+        || api::keydown(plan)
+        || exact_core_plan::lists::uses_pins(plan)
+        || plan.bindings.iter().any(|b| b.is_prop(PropId::TabIndex))
+        || plan.reads_focus_pairs()
+        || plan.reads_event_facts()
+        || api::names_client(plan)
+        || api::asks_by_post(plan)
+        || api::opens_browser(plan)
+        || api::videos::used(plan)
+        || api::sounds::used(plan)
+        || api::reads_with_headers(plan)
+        || api::reads_formats(plan)
+        || plan.takes_event_record(exact_plan::EventKind::Contextmenu, 0)
+        || exact_core_plan::uses_motion_results(plan)
+}
+
+/// Whether the running copy holds what the next one opens.
+fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
+    // The store of its submissions.
+    let submits =
+        app.provider(plan).query_window() && api::transport(app, plan) == api::Transport::Sends;
+    submits
+        || api::keeps_pictures(app)
+        || plan.root_settings_required()
+        || plan.has_kept_mutations()
+        || (app.app_code.is_some() && plan.router.is_some())
+}
+
+/// The program of an app.
+enum Host {
+    /// A copy of an installed presenter.
+    Installed(PathBuf),
+    /// The same presenter linked with the uniform renderer and the parts that the app needs.
+    Linked(&'static str, Vec<Part>),
 }
 
 fn stamp(
@@ -281,46 +822,93 @@ fn stamp(
     app: &api::App,
     plan: &exact_plan::Plan,
     release: Option<(&str, &str)>,
-    updates: Option<&mut updates::Package>,
+    Extras { updates, surfaces }: &mut Extras,
 ) -> Result<Product, String> {
+    let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
-    let linked = drawing || provider == api::Provider::Providers;
     let signed = updates.is_some();
-    let host = if signed && !drawing {
-        Some(probe_runner(
-            api::Provider::Live.runner(),
-            &api::delivery::package::protocol(),
-        )?)
+    let app_code_linked = app_code::links(app, plan, signed);
+    let updated = signed && !drawing && !app_code_linked;
+    let (runner, protocol, needs) = presenter(app, plan, updated);
+    let own = drawing || provider == api::Provider::Providers || app_code_linked;
+    let host = if own && !updated {
+        None
+    } else if providers::uniform(root)? {
+        Some(Host::Linked(runner, needs))
     } else {
-        (!linked).then(|| probe(provider)).transpose()?
+        Some(Host::Installed(probe_runner(runner, &protocol, &needs)?))
     };
+    let installed = matches!(host, Some(Host::Installed(_)));
     let worker = if drawing {
         None
     } else {
-        live::build(root, app)?
+        live::build(root, app, release.is_some())?
     };
+    let mut read = worker.as_deref().map(others_of).unwrap_or_default();
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
+        let mut drawn;
+        let app = if let Some(surfaces) = surfaces {
+            drawn = app.clone();
+            let sources = surfaces.build(root, dir.path(), &mut drawn);
+            read.extend(sources.map_err(std::io::Error::other)?);
+            &drawn
+        } else {
+            app
+        };
+        let seal = |app: &api::App| -> std::io::Result<Option<api::App>> {
+            let Some(worker) = &worker else {
+                return Ok(None);
+            };
+            let sibling = dir.path().join(api::live::FILE);
+            fs::copy(worker, &sibling)?;
+            let mut bound = app.clone();
+            api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
+            Ok(Some(bound))
+        };
         let Some(host) = host else {
             if drawing {
                 let signed = updates
                     .zip(release)
                     .map(|(updates, (version, _))| (updates, version));
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
+                    .map(|others| read = others)
+            } else if app_code_linked {
+                let bound = seal(app)?;
+                let app = bound.as_ref().unwrap_or(app);
+                app_code::link_app_code_host(
+                    root,
+                    app,
+                    plan,
+                    release.is_some(),
+                    dir.path(),
+                    updates,
+                )
+                .map(|others| read.extend(others))
             } else {
+                let bound = seal(app)?;
+                let app = bound.as_ref().unwrap_or(app);
                 providers::link(root, app, plan, release.is_some(), dir.path())
+                    .map(|others| read.extend(others))
             }
             .map_err(std::io::Error::other)?;
             return Ok(dir);
         };
-        fs::copy(&host, dir.path().join("app"))?;
+        match &host {
+            Host::Installed(path) => fs::copy(path, dir.path().join("app")).map(drop),
+            Host::Linked(runner, parts) => {
+                let parts = parts.iter().map(feature);
+                programs::link_runner(root, plan, runner, parts, release.is_some(), dir.path())
+                    .map_err(std::io::Error::other)
+            }
+        }?;
         if let Some(package) = updates {
             package.write(dir.path())?;
             return Ok(dir);
         }
-        if let Some(world) = app.world {
+        if let (Some(world), Host::Installed(host)) = (app.world, &host) {
             let files = host.with_extension("files");
             for name in world.files() {
                 fs::copy(files.join(name), dir.path().join(name)).map_err(|e| {
@@ -334,13 +922,26 @@ fn stamp(
                 serde_json::to_vec_pretty(&profile.report())?,
             )?;
         }
-        let mut bound;
-        let app = if let Some(worker) = worker {
-            let sibling = dir.path().join(api::live::FILE);
-            fs::copy(worker, &sibling)?;
-            bound = app.clone();
-            api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
-            &bound
+        let bound = seal(app)?;
+        let app = bound.as_ref().unwrap_or(app);
+        let mut with_code;
+        let app = if app.app_code.is_some() {
+            with_code = app.clone();
+            let lib_path = dir.path().join(api::app_code::FILE);
+            let sources = stage::build_app_code(
+                root,
+                &root.join("target/exact-linux/app-code"),
+                exact_library_build::Host::Linux,
+                plan,
+                release.is_some(),
+                &lib_path,
+            )
+            .map_err(std::io::Error::other)?;
+            read.extend(sources);
+            if let Some(code) = &mut with_code.app_code {
+                code.seal(&lib_path).map_err(std::io::Error::other)?;
+            }
+            &with_code
         } else {
             app
         };
@@ -349,9 +950,18 @@ fn stamp(
         Ok(dir)
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
+    copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
+    copy_media(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    if signed || needs_verification(provider, extended_origin) || api::field_groups(plan) {
+    let keeps = keeps(app, plan);
+    if signed
+        || keeps
+        || app.images.photos()
+        || app.surfaces.is_some()
+        || needs_verification(provider, extended_origin)
+        || plan_needs_verification(plan)
+    {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -363,231 +973,143 @@ fn stamp(
             ));
         }
     }
+    // An installed presenter links these libraries whether or not this app keeps a secret, has a
+    // video or plays a sound.
+    let links = |part| {
+        let parts = installed.then(|| stage::installed(runner).1).flatten();
+        parts.is_some_and(|parts| parts.contains(part))
+    };
+    let mut library = String::new();
+    let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
+    let client = app.data_actor.is_empty() && links(api::CLIENT);
+    if client || queries && links(api::live::SECRETS) {
+        library.push_str(", libsecret-1-0");
+    }
+    let plays = api::videos::used(plan) || api::sounds::used(plan);
+    if release.is_some() && !plays && (links(api::videos::PART) || links(api::sounds::PART)) {
+        library.push_str(", libgstreamer-plugins-base1.0-0");
+    }
     let package = release
-        .map(|(version, depends)| debian(dir.path(), app, version, depends))
+        .map(|(version, depends)| {
+            let depends = format!("{depends}{library}");
+            Ok((debian(dir.path(), app, version, &depends, plan)?, depends))
+        })
         .transpose()
-        .map_err(|e| format!("Debian package: {e}"))?;
+        .map_err(|e: std::io::Error| format!("Debian package: {e}"))?;
     Ok(Product {
+        read,
         dir,
         package,
         provider,
+        keeps,
     })
 }
 
-fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
-    use exact_plan::{BindingKind, Opcode, StrId};
-    let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
-    if camera {
-        packages.extend([
-            "xdg-desktop-portal",
-            "gstreamer1.0-pipewire",
-            "gstreamer1.0-plugins-base",
-            "gstreamer1.0-plugins-good",
-            "gstreamer1.0-plugins-bad",
-        ]);
+/// Copies the files of the plan's fonts below another folder.
+fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Result<()> {
+    for face in &plan.faces {
+        let source = Path::new(plan.str(face.source));
+        let file = to.join(source);
+        fs::create_dir_all(file.parent().unwrap_or(to))?;
+        fs::write(&file, fs::read(from.join(source))?)?;
     }
-    let world = app.world;
-    if app.provider(plan).base() == api::Provider::Account {
-        packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
-    }
-    if let Some((_, page)) = api::live::drawing(app) {
-        packages.extend(["libvulkan1", "libgl1"]);
-        if page {
-            packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
-        }
-    }
-    if world.is_some() {
-        packages.push("libvulkan1");
-    }
-    if world == Some(api::World::PlantLife) {
-        packages.push("libasound2t64");
-    }
-    // GTK reads symbolic theme icons as SVG. A dynamic row can choose one at runtime.
-    if plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && b.id == exact_schema::PropId::ImageSource as u16
-            && exact_core_plan::direct(plan.code(b.expr), Opcode::Str)
-                .is_none_or(|id| api::symbol(plan.str(StrId(id))).is_some())
-    }) {
-        packages.extend(["adwaita-icon-theme", "librsvg2-common"]);
-    }
-    packages.join(", ")
+    Ok(())
 }
 
-fn debian(
-    dir: &Path,
-    app: &api::App,
-    version: &str,
-    dependencies: &str,
-) -> std::io::Result<PathBuf> {
-    let temp = tempfile::tempdir_in(dir)?;
-    let root = temp.path();
-    let id = &app.id;
-    let (name, category) = if app.world.is_some() {
-        (format!("{} (Linux game trial)", app.name), "Game")
-    } else {
-        (app.name.clone(), "Utility")
-    };
-    let control = root.join("DEBIAN");
-    let lib = root.join("usr/lib").join(id);
-    let menu = root.join("usr/share/applications");
-    for path in [&control, &lib, &menu] {
-        fs::create_dir_all(path)?
+/// Copies the files of the plan's videos and sounds below another folder.
+fn copy_media(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), String> {
+    let sounds = api::sounds::files(plan).map(String::from);
+    for name in api::videos::files(plan).into_iter().chain(sounds) {
+        let file = to.join(&name);
+        fs::create_dir_all(file.parent().unwrap_or(to))
+            .and_then(|()| fs::copy(from.join(&name), &file))
+            .map_err(|e| format!("bundled file {name}: {e}"))?;
     }
-    let resources = app.world.map(api::World::files).unwrap_or_default();
-    for file in ["app", "app.exact"].iter().chain(resources) {
-        fs::copy(dir.join(file), lib.join(file))?;
-    }
-    if dir.join("evolution.json").is_file() {
-        fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
-    }
-    if api::live::receipt(app).is_some() {
-        fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
-    }
-    let (details, comment) = if let Some(profile) = app.regions {
-        fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
-        let summary = profile.summary();
-        (format!("\n {summary}"), format!("Comment={summary}\n"))
-    } else {
-        Default::default()
-    };
-    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\nDescription: {name}{details}\n"))?;
-    let handler = if matches!(app.payload, Some(api::Payload::Account(_))) {
-        format!(" %u\nMimeType=x-scheme-handler/{id};")
-    } else {
-        String::new()
-    };
-    fs::write(menu.join(format!("{id}.desktop")),format!("[Desktop Entry]\nType=Application\nName={name}\n{comment}Exec=/usr/lib/{id}/app{handler}\nTerminal=false\nCategories={category};\n"))?;
-    #[cfg(unix)]
-    if !handler.is_empty() {
-        use std::os::unix::fs::PermissionsExt;
-        for (item, mode) in [
-            (lib.clone(), 0o755),
-            (lib.join("app"), 0o755),
-            (lib.join("app.exact"), 0o644),
-            (menu.join(format!("{id}.desktop")), 0o644),
-        ] {
-            fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
-        }
-    }
-    let dest = dir.join(format!("{id}_{version}_amd64.deb"));
-    let result = Command::new("dpkg-deb")
-        .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
-        .arg(root)
-        .arg(&dest)
-        .output()?;
-    if !result.status.success() {
-        return Err(std::io::Error::other(
-            String::from_utf8_lossy(&result.stderr).into_owned(),
-        ));
-    }
-    Ok(dest)
+    Ok(())
 }
 
 pub(super) fn build(request: &Request) -> Outcome {
-    match build_inner(request) {
-        Ok(out) => out,
-        Err(error) => Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Linux build: {error}"),
-        )]),
+    let mut findings = Vec::new();
+    match build_inner(request, &mut findings) {
+        Ok(mut out) => {
+            out.findings.extend(findings);
+            out
+        }
+        Err(error) => Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
+        )
+        .unwrap_or_else(|| build_refusal(&error))]),
     }
 }
 
-// Linux admission has already validated each image and bounded its decoded size.
-fn refilter_png(data: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().ok()?;
-    let mut pixels = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut pixels).ok()?;
-    reader.finish().ok()?;
-    let info = reader.info();
-    if info.srgb.is_some()
-        || info.source_gamma.is_some()
-        || info.source_chromaticities.is_some()
-        || info.icc_profile.is_some()
-        || info.exif_metadata.is_some()
-    {
-        return None;
-    }
-    let mut packed = Vec::new();
-    let mut output = png::Encoder::new(&mut packed, frame.width, frame.height);
-    output.set_color(frame.color_type);
-    output.set_compression(png::Compression::High);
-    output.set_filter(png::Filter::Sub);
-    let mut writer = output.write_header().ok()?;
-    if frame.width * frame.height < 64 * 1024 {
-        writer.write_image_data(&pixels).ok()?;
-    } else {
-        // PNG Sub subtracts the same channel of the pixel to the left.
-        let stride = frame.color_type.samples();
-        let mut rows = Vec::with_capacity(frame.buffer_size() + frame.height as usize);
-        for row in pixels[..frame.buffer_size()].chunks_exact(frame.line_size) {
-            rows.push(1);
-            rows.extend_from_slice(&row[..stride]);
-            for (&value, &left) in row[stride..].iter().zip(row) {
-                rows.push(value.wrapping_sub(left));
-            }
-        }
-        pixels.resize(data.len(), 0);
-        let (body, status) =
-            zlib_rs::compress_slice(&mut pixels, &rows, zlib_rs::DeflateConfig::new(8));
-        if status != zlib_rs::ReturnCode::Ok {
-            return None;
-        }
-        writer.write_chunk(png::chunk::IDAT, body).ok()?;
-    }
-    writer.finish().ok()?;
-    (packed.len() < data.len()).then_some(packed)
+/// What the options of a Linux build have wrong by themselves.
+pub(super) fn refused_options(r: &Request) -> Option<Outcome> {
+    let why = check_options(r).err()?;
+    Some(Outcome::refused(vec![build_refusal(&why)]))
 }
 
-fn compact_pngs(images: &mut api::Images) {
-    let mut files: Vec<_> = images
-        .files
-        .iter_mut()
-        .filter(|(path, _)| path.ends_with(".png"))
-        .collect();
-    files.sort_unstable_by(|(_, a), (_, b)| (a.len(), a).cmp(&(b.len(), b)));
-    let mut groups: Vec<_> = files.chunk_by_mut(|a, b| a.1 == b.1).collect();
-    let batch = groups.len().div_ceil(4).max(1);
-    std::thread::scope(|scope| {
-        for groups in groups.chunks_mut(batch) {
-            scope.spawn(move || {
-                for group in groups {
-                    if let Some(packed) = refilter_png(group[0].1) {
-                        for (_, bytes) in group.iter_mut() {
-                            bytes.clone_from(&packed);
-                        }
-                    }
-                }
-            });
-        }
-    });
+fn build_refusal(why: &str) -> Diagnostic {
+    Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {why}"))
 }
 
-fn build_inner(r: &Request) -> Result<Outcome, String> {
-    let release = r.flag("release");
+const BUILD_NUMBER: &str =
+    "use --release --build-number with an app that reads exactDelivery.buildNumber";
+
+fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
-            v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
+            v.is_some()
+                && !matches!(
+                    k,
+                    "profile"
+                        | "out"
+                        | "variant"
+                        | "version"
+                        | "build-number"
+                        | "max-sites"
+                        | "max-memory"
+                )
         })
         || ["allow-unpinned-host-pack", "export-host-pack", "dmg"]
             .iter()
             .any(|key| r.flag(key))
     {
         return Err(
-            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --version and --build-number"
+            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version, --build-number, --max-sites and --max-memory"
                 .into(),
         );
     }
-    let version = r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"));
-    if (!release && r.string("version").is_some()) || !api::delivery::numeric(version) {
+    if (!r.flag("release") && r.string("version").is_some()) || !api::delivery::numeric(version(r))
+    {
         return Err("use --release --version with a dotted numeric Debian version".into());
     }
+    if !r.flag("release") && r.string("build-number").is_some() {
+        return Err(BUILD_NUMBER.into());
+    }
+    Ok(())
+}
+
+fn version(r: &Request) -> &str {
+    r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+pub(super) fn platform_refusal() -> Option<Diagnostic> {
+    platform().err().map(|why| build_refusal(&why))
+}
+
+pub(super) fn release_manifest(root: &Path) -> Option<Diagnostic> {
+    (!root.join("app.json").is_file())
+        .then(|| build_refusal("set a unique app id in app.json before making a Debian package"))
+}
+
+fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, String> {
+    let release = r.flag("release");
+    let version = version(r);
     let build_number = r.string("build-number");
     platform()?;
-    let (mut app, plan, mut updates) = compile(
+    let (mut app, plan, mut extras) = compile(
         &r.cwd,
         false,
         release.then_some(api::delivery::Release {
@@ -595,27 +1117,33 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             build_number,
         }),
     )?;
+    let left = app.images.photos.left_out().iter();
+    findings.extend(left.map(|why| Diagnostic::new(ids::CHECK_WARNING, why)));
+    let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
-    if build_number.is_some() && (!release || installed.and_then(|id| id.build_number()).is_none())
-    {
-        return Err(
-            "use --release --build-number with an app that reads exactDelivery.buildNumber".into(),
-        );
+    if build_number.is_some() && installed.and_then(|id| id.build_number()).is_none() {
+        return Err(BUILD_NUMBER.into());
     }
-    if release && !r.cwd.join("app.json").is_file() {
-        return Err("set a unique app id in app.json before making a Debian package".into());
+    if release {
+        if let Some(error) = release_manifest(&r.cwd) {
+            return Ok(Outcome::refused(vec![error]));
+        }
     }
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if updates.is_some() {
+    let uniform = providers::uniform(&r.cwd)?;
+    if uniform {
+        depends.push_str(", libvulkan1, mesa-vulkan-drivers | vulkan-icd");
+    }
+    if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
     let mut result = json!({
         "target": "linux",
         "release": release,
         "profile": "direct",
-        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) {"local-cargo"} else {"local-stamp"},
+        "build_mode": if uniform || matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() || app.app_code.is_some() {"local-cargo"} else {"local-stamp"},
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,
@@ -631,7 +1159,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             "registration": if r.flag("plan") { "declared" } else { "verified" },
         });
     }
-    if let Some(package) = &updates {
+    if let Some(package) = updates {
         if provider != api::Provider::DrawingActivities {
             result["host"]["runner"] = json!(api::Provider::Live.runner());
             result["host"]["protocol"] = json!(api::delivery::package::protocol());
@@ -640,12 +1168,18 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         }
         result["host"]["updates"] = package.report();
     }
+    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.app_lock.as_ref()) {
+        result["host"]["app_lock"] = json!(lock);
+    }
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);
     }
-    let notice = if provider.base() == api::Provider::Account {
-        let requires = "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts.";
-        let callback = &api::account::get(&app)?.auth.callback_uri;
+    let notice = if let Some(api::Payload::Account(account)) = &app.payload {
+        let auth = &account.auth;
+        let (callback, requires) = match auth.grant {
+            api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
+            api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),
+        };
         result["account"] = json!({"callback": callback, "requires": requires});
         Some(requires)
     } else if provider.has_activities() {
@@ -665,8 +1199,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         let text = notice.unwrap_or("Linux x86-64 plan admitted");
         return Ok(Outcome::new(result, text));
     }
-    let output = r.string("out").unwrap_or("target/exact-linux/build");
-    let dir = r.cwd.join(output);
+    let default = format!("target/exact-linux/{}", contract::for_variant("build"));
+    let dir = r.cwd.join(r.string("out").unwrap_or(&default));
     if provider == api::Provider::DrawingActivities {
         if let Some((package, bytes)) = updates
             .as_ref()
@@ -705,9 +1239,9 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         &app,
         &plan,
         release.then_some((version, depends.as_str())),
-        updates.as_mut(),
+        &mut extras,
     )?;
-    if let Some(package) = &updates {
+    if let Some(package) = &extras.updates {
         result["host"]["updates"] = package.report();
     }
     let executable = product.executable();
@@ -715,7 +1249,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     if let Some(message) = notice {
         text.push_str(&format!("\n{message}"));
     }
-    if let Some(package) = product.package {
+    if let Some((package, depends)) = product.package {
+        result["host"]["debian_depends"] = json!(depends);
         text.push_str(&format!("\nInstall {}", package.display()));
         result["debian_package"] = json!(package);
     }
@@ -733,7 +1268,8 @@ pub(super) fn dev(r: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&r.cwd, &e, &r.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 
@@ -748,127 +1284,64 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     platform()?;
     let root = &r.cwd;
+    let session = RefCell::new(contract::CompileSession::new());
     let build = || {
-        let (app, plan, mut updates) = compile(root, true, None)?;
+        let (app, plan, mut extras) = compile_in(&mut session.borrow_mut(), root, true, None)?;
+        for why in app.images.photos.left_out() {
+            eprintln!("exact dev (linux): {why}");
+        }
         stamp(
             root,
             &root.join("target/exact-linux/dev"),
             &app,
             &plan,
             None,
-            updates.as_mut(),
+            &mut extras,
         )
     };
-    let mut inputs = InputWatch::new(root);
-    inputs.watch_typescript();
-    let mut current = build()?;
+    let inputs = watch(root);
+    let current = build()?;
     if r.flag("once") {
         return Ok((1, Some(current.dir.keep().join("app"))));
     }
-    let launch = |app: &Product| launch(app, root);
-    let mut child = launch(&current)?;
-    let mut count = 1;
-    loop {
-        thread::sleep(Duration::from_millis(180));
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            return if status.success() {
-                Ok((count, None))
-            } else {
-                Err(format!("Linux host exited {status}"))
-            };
-        }
-        let mut changed = false;
-        inputs.rebuild(false, |_| changed = true);
-        if !changed {
-            continue;
-        }
-        let next = match build() {
-            Ok(next) => next,
-            Err(e) => {
-                eprintln!("{e}");
-                continue;
-            }
-        };
-        if current.provider.base() == api::Provider::Documents
-            || next.provider.base() == api::Provider::Documents
-        {
-            eprintln!("Document windows remain open to preserve drafts. Close them and run exact dev linux to load this build.");
-            continue;
-        }
-        let candidate = if can_prelaunch(next.provider) {
-            match launch(&next) {
-                Ok(opened) => Some(opened),
-                Err(e) => {
-                    eprintln!("{e}");
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-        drop(child.stdin.take());
-        let status = child.wait().map_err(|e| e.to_string())?;
-        if !status.success() {
-            if let Some(mut opened) = candidate {
-                drop(opened.stdin.take());
-                let _ = opened.wait();
-            }
-            return Err(format!(
-                "Linux host exited {status} while closing the previous session"
-            ));
-        }
-        match candidate.map_or_else(|| launch(&next), Ok) {
-            Ok(replacement) => {
-                child = replacement;
-                current = next;
-                count += 1;
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                child = launch(&current)?;
-            }
-        }
-    }
+    Ok((stage::develop(root, "Linux", inputs, current, build)?, None))
 }
 
-fn launch(app: &Product, root: &Path) -> Result<Child, String> {
-    let mut command = Command::new(app.executable());
-    if app.provider.base() == api::Provider::Documents {
-        command.current_dir(root);
-    }
-    if app.provider == api::Provider::Regions {
-        command.env("XDG_DATA_HOME", app.dir.path().join("dev-data"));
-    }
-    let mut child = command
-        .arg("--dev")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().unwrap();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        let mut line = String::new();
-        let mut reader = BufReader::new(stdout);
-        let _ = reader.read_line(&mut line);
-        let _ = sender.send(line);
-        // An in-process reload can report another first frame.
-        let _ = std::io::copy(&mut reader, &mut std::io::sink());
+/// The files whose edits build the app again.
+fn watch(root: &Path) -> InputWatch {
+    let mut inputs = InputWatch::new(root);
+    inputs.watch_typescript();
+    inputs.watch_data(|app| {
+        let mut files = super::providers::query_files(app)?;
+        files.extend(stage::watch_app_code_files(app));
+        Ok(files)
     });
-    if receiver
-        .recv_timeout(Duration::from_secs(
-            if matches!(app.provider, api::Provider::World(_)) {
-                40
-            } else {
-                15
-            },
-        ))
-        .is_ok_and(|s| s.trim() == "ready")
-    {
-        Ok(child)
-    } else {
-        let _ = child.kill();
-        let _ = child.wait();
-        Err("Linux desktop did not present its first frame".into())
+    inputs
+}
+
+impl stage::Product for Product {
+    fn read(&self) -> BTreeSet<PathBuf> {
+        self.read.clone()
+    }
+
+    fn launch(&self, root: &Path) -> Result<Child, String> {
+        let mut command = Command::new(self.executable());
+        if self.provider.base() == api::Provider::Documents {
+            command.current_dir(root);
+        }
+        if self.provider == api::Provider::Regions {
+            command.env("XDG_DATA_HOME", self.dir.path().join("dev-data"));
+        }
+        let world = matches!(self.provider, api::Provider::World(_));
+        let limit = Duration::from_secs(if world { 40 } else { 15 });
+        stage::launch(command.arg("--dev"), limit, "Linux")
+    }
+
+    fn overlaps(&self) -> bool {
+        can_prelaunch(self.provider) && !self.keeps
+    }
+
+    fn held(&self) -> Option<&'static str> {
+        (self.provider.base() == api::Provider::Documents).then_some("Document windows remain open to preserve drafts. Close them and run exact dev linux to load this build.")
     }
 }

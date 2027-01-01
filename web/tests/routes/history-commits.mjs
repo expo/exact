@@ -169,7 +169,7 @@ function initialize({strip, noApi, seed, countWindow, countRetry, mode}, countRe
     const Observer = window.MutationObserver;
     window.MutationObserver = class extends Observer {
       constructor(callback) {
-        const tracked = String(callback).includes('routeScrollWaiting');
+        const tracked = callback.name === 'retryScroll';
         super(tracked ? (...args)=>{work.batches++;callback(...args);} : callback);
       }
     };
@@ -1236,7 +1236,7 @@ export function historyCommitTests({test, tab, afterAll}) {
       const {leg,fixture}=options;
       if (['recreated','link','reselect-abort'].includes(leg)) return open(page=>mountedFallback(page,leg,scrollActions));
       await open(page=>mountedFinding(page,leg,scrollActions));
-      if (leg==='stack-only-publication') assertStackPublication(join(root,mode,fixture),mode);
+      if (leg==='stack-only-publication') assertStackPublication(join(root,mode,fixture),join(root,mode,'mounted-ready'));
       return;
     }
     if (recoveryNames.includes(name)) return scrollRecovery(open,name,scrollActions);

@@ -287,32 +287,21 @@ fn app_data_projects_settled_status_and_leaves_authored_text_alone() {
     }
 }
 
+fn rust_fixture_source() -> &'static Path {
+    Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../apps/web-fixture/data-rust"
+    ))
+}
+
 fn rust_fixture(app: &Path) {
-    copy_fixture(app, RESOURCE);
-    for path in ["rust", "rust/src"] {
-        fs::create_dir(app.join(path)).unwrap();
+    fs::create_dir(app).unwrap();
+    for file in ["app.contract", "app.json", "app.rs"] {
+        fs::copy(rust_fixture_source().join(file), app.join(file)).unwrap();
     }
-    let file = "rust/src/lib.rs";
-    fs::copy(fixture().join(file), app.join(file)).unwrap();
-    let package = fixture().join("rust");
-    let manifest = fs::read_to_string(package.join("Cargo.toml")).unwrap();
-    let mut manifest: toml::Table = manifest.parse().unwrap();
-    for (_, row) in manifest["dependencies"].as_table_mut().unwrap().iter_mut() {
-        let path = package
-            .join(row["path"].as_str().unwrap())
-            .canonicalize()
-            .unwrap();
-        row.as_table_mut()
-            .unwrap()
-            .insert("path".into(), path.to_str().unwrap().into());
-    }
-    fs::write(app.join("rust/Cargo.toml"), manifest.to_string()).unwrap();
-    fs::copy(fixture().join("app.rust.json"), app.join("app.json")).unwrap();
-    fs::remove_file(app.join("app.ts")).unwrap();
 }
 
 #[test]
-#[ignore = "requires the optional exact-web-bake executable"]
 fn rust_app_data_publishes_the_typescript_content_in_both_modes() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("data");
@@ -321,19 +310,17 @@ fn rust_app_data_publishes_the_typescript_content_in_both_modes() {
     for development in [false, true] {
         let mode = usize::from(development);
         let ts = temp.path().join(format!("ts-{mode}"));
-        let wasm = temp.path().join(format!("wasm-{mode}"));
+        let rust = temp.path().join(format!("rust-{mode}"));
         let reference = publish(fixture(), &ts, development);
         assert_eq!(reference.exit_code, 0, "{:?}", reference.findings);
-        let result = publish(&app, &wasm, development);
+        let result = publish(&app, &rust, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         for file in ["index.html", "404.html", "answer/index.html"] {
             let expected = fs::read(ts.join(file)).unwrap();
-            assert_eq!(fs::read(wasm.join(file)).unwrap(), expected, "{file}");
+            assert_eq!(fs::read(rust.join(file)).unwrap(), expected, "{file}");
         }
-        let receipt = &result.receipt.input["app_data_wasm_sha256"];
-        assert_eq!(receipt.as_str().map(str::len), Some(64), "{receipt}");
         if !development {
-            assert!(!fs::read_to_string(wasm.join("answer/index.html"))
+            assert!(!fs::read_to_string(rust.join("answer/index.html"))
                 .unwrap()
                 .contains("<script"));
         }
@@ -346,73 +333,58 @@ fn replace_one(text: &str, anchor: &str, replacement: &str) -> String {
 }
 
 #[test]
-#[ignore = "requires the optional exact-web-bake executable"]
-fn seeded_rust_app_data_refuses_requests_snapshots_history_and_type_mismatch() {
+fn seeded_rust_app_data_refuses_requests_clock_history_and_type_mismatch() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("data");
     rust_fixture(&app);
-    let source = app.join("rust/src/lib.rs");
+    let source = app.join("app.rs");
     let entry = app.join("app.contract");
     let original_rust = fs::read_to_string(&source).unwrap();
     let original_contract = fs::read_to_string(&entry).unwrap();
-    let implementation = "impl DataSource for Letters {";
-    let answer = |store: &str, body: &str| {
-        format!(
-            "{implementation}\nfn answer(&mut self, {store}: &mut exact_data_seam::Store, _source: &str, _args: &[Value]) -> Result<exact_data_seam::request::Answer, DataError> {{ {body} }}"
-        )
-    };
-    let request = replace_one(
-        &original_rust,
-        implementation,
-        &answer(
-            "_store",
-            "Ok(exact_data_seam::request::Answer::Later(exact_data_seam::request::Request::get(\"https://example.test/rows\")))",
-        ),
-    );
-    let snapshot = replace_one(
-        &original_rust,
-        implementation,
-        &answer(
-            "store",
-            "Ok(Value::Number(if store.get(\"seen\").is_some() { 1.0 } else { 0.0 }).into())",
-        ),
-    );
-    let counter = replace_one(
-        &original_rust,
-        "count(args, 97)",
-        "{ use std::sync::atomic::{AtomicU32, Ordering}; static PRIVATE: AtomicU32 = AtomicU32::new(0); Ok(Value::Number(f64::from(PRIVATE.fetch_add(1, Ordering::Relaxed)))) }",
-    );
-    for (name, rust, shape, id, reason) in [
-        (
-            "makeRequest",
-            request.as_str(),
-            "number",
-            "web.rust-bake-dispatch",
-            "return host requests",
-        ),
-        (
-            "readSnapshot",
-            snapshot.as_str(),
-            "number",
-            "web.rust-bake-dispatch",
-            "take a store snapshot",
-        ),
-        (
-            "privateCounter",
-            counter.as_str(),
-            "number",
-            "web.rust-bake-history",
-            "Fresh and retained instance replies differ",
-        ),
-        (
-            "wrongType",
-            original_rust.as_str(),
-            "string",
-            "web.rust-bake-type",
-            "string: a String was declared, and 6 answered",
-        ),
+
+    let request = r#"use exact_app::{http, Error};
+exact_app::export!(Letters: makeRequest);
+#[derive(Default)]
+struct Letters;
+impl Letters {
+    async fn make_request(&self, _text: String) -> Result<f64, Error> {
+        let _ = http::get("https://example.test/rows").send().await;
+        Ok(0.0)
+    }
+}
+"#;
+    let clock = r#"use exact_app::Error;
+exact_app::export!(Letters: readClock);
+#[derive(Default)]
+struct Letters;
+impl Letters {
+    async fn read_clock(&self, _text: String) -> Result<f64, Error> {
+        let _ = std::time::SystemTime::now();
+        Ok(0.0)
+    }
+}
+"#;
+    let counter = r#"use exact_app::Error;
+use std::cell::Cell;
+exact_app::export!(Letters: privateCounter);
+#[derive(Default)]
+struct Letters {
+    seen: Cell<u32>,
+}
+impl Letters {
+    async fn private_counter(&self, _text: String) -> Result<f64, Error> {
+        let n = self.seen.get();
+        self.seen.set(n + 1);
+        Ok(f64::from(n))
+    }
+}
+"#;
+    for (name, rust, shape, reason) in [
+        ("makeRequest", request, "number", "request"),
+        ("readClock", clock, "number", "clock"),
+        ("privateCounter", counter, "number", "state"),
     ] {
-        fs::write(&source, replace_one(rust, "countLetters", name)).unwrap();
+        fs::write(&source, rust).unwrap();
         let declaration = format!("resource answer = {name}(\"aaaaaabc\") as shape {shape}");
         fs::write(
             &entry,
@@ -422,13 +394,16 @@ fn seeded_rust_app_data_refuses_requests_snapshots_history_and_type_mismatch() {
         for development in [false, true] {
             let out = temp.path().join("refused");
             let result = publish(&app, &out, development);
-            refused(&result, id, &format!("App source {name}:"), &out);
+            assert_ne!(result.exit_code, 0, "{name}");
+            assert!(!out.exists(), "{name}");
             assert!(
-                result.findings.iter().any(|d| d.message.contains(reason)),
-                "{:?}",
+                result
+                    .findings
+                    .iter()
+                    .any(|d| d.message.to_ascii_lowercase().contains(reason)),
+                "{name}: {:?}",
                 result.findings
             );
-            println!("{id}: {}", result.findings[0].message);
         }
     }
 
@@ -439,12 +414,15 @@ fn seeded_rust_app_data_refuses_requests_snapshots_history_and_type_mismatch() {
     assert_eq!(original.exit_code, 0, "{:?}", original.findings);
     let files = ["answer/index.html", "index.html", "404.html"];
     let before = files.map(|name| fs::read(out.join(name)).unwrap());
-    fs::write(&source, counter).unwrap();
+    fs::write(
+        &source,
+        counter
+            .replace("privateCounter", "countLetters")
+            .replace("private_counter", "count_letters"),
+    )
+    .unwrap();
     let refused = publish(&app, &out, false);
-    assert!(refused
-        .findings
-        .iter()
-        .any(|d| d.id == "web.rust-bake-history"));
+    assert_ne!(refused.exit_code, 0);
     assert_eq!(files.map(|name| fs::read(out.join(name)).unwrap()), before);
 
     fs::write(&source, &original_rust).unwrap();
@@ -488,7 +466,6 @@ fn seeded_literal_bake_matches_the_runner_plan_bytes() {
 }
 
 #[test]
-#[ignore = "requires the optional exact-web-bake executable"]
 fn rust_app_data_second_export_matches_the_same_typescript_form() {
     let temp = tempfile::tempdir().unwrap();
     let ts = temp.path().join("ts");
@@ -537,7 +514,7 @@ fn app_sources_bundle_app_ts_without_unused_exports() {
     fs::write(&entry, &source).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE"]}"#,
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE","SHARE_BASE"]}"#,
     )
     .unwrap();
     fs::write(
@@ -566,6 +543,10 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         "export const letter = () => import.meta.env.TEST_COUNT_LETTER ?? 'LAZY_CHUNK_MARKER'",
     )
     .unwrap();
+    fs::write(app.join("share.ts"), "export * from './shared'").unwrap();
+    let reader = app.join("shared.ts");
+    let read = "export const base = import.meta.env.SHARE_BASE";
+    fs::write(&reader, read).unwrap();
     let options = |name: &str| Build {
         app: app.clone(),
         out: temp.path().join(name),
@@ -578,7 +559,8 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         let (result, paths) = session.build_observed(&options);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         assert_eq!(session.bundle_builds(), builds);
-        let index = fs::read_to_string(options.out.join("exact-app-modules/index.mjs")).unwrap();
+        let index = crate::tests::addressed(&options.out, "exact-app-modules/*/index.mjs");
+        let index = fs::read_to_string(index.unwrap()).unwrap();
         (paths, index)
     };
     let (paths, index) = rebuild("out", 1);
@@ -589,7 +571,9 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
             "missing watch for {input}"
         );
     }
-    let modules = temp.path().join("out/exact-app-modules");
+    let entry_file =
+        crate::tests::addressed(&temp.path().join("out"), "exact-app-modules/*/index.mjs");
+    let modules = entry_file.unwrap().parent().unwrap().to_owned();
     assert!(index.contains("countLetters") && index.contains("import("));
     let mut chunks = 0;
     for file in fs::read_dir(&modules).unwrap() {
@@ -632,6 +616,26 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
     fs::write(app.join(".env.local"), "TEST_COUNT_LETTER=b").unwrap();
     let (_, configured) = rebuild("configured", 3);
     assert_ne!(configured, changed, "the lazy chunk must change");
+
+    // A change outside the browser bundle can leave a public setting unused.
+    fs::write(&reader, "export const base = ''").unwrap();
+    let (result, watched) = session.build_observed(&options("unused"));
+    assert_ne!(result.exit_code, 0);
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("Remove unused SHARE_BASE")),
+        "{:?}",
+        result.findings
+    );
+    for input in ["share.ts", "shared.ts"] {
+        assert!(
+            paths.contains(&root.join(input)) && watched.contains(&root.join(input)),
+            "{input}"
+        );
+    }
+    fs::write(reader, read).unwrap();
 
     fs::write(&entry, replace_one(&source, "shape number", "shape string")).unwrap();
     let (result, _) = session.build_observed(&options("invalid"));
@@ -691,6 +695,79 @@ fn app_sources_watch_missing_packages_after_type_errors() {
     .unwrap();
     let (repaired, _) = session.build_observed(&options);
     assert_eq!(repaired.exit_code, 0, "{:?}", repaired.findings);
+}
+
+#[test]
+fn rust_sources_watch_a_workspace_above_the_app() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    copy_fixture(&app, RESOURCE);
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"rust":{"module":{"package":"letters"}}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), "export {}").unwrap();
+    fs::create_dir_all(app.join("logic/src")).unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app/logic\"]\nresolver = \"2\"\n",
+    );
+    write("app/logic/Cargo.toml", "[package]\nname = \"letters\"\n");
+    write("app/logic/src/lib.rs", "compile_error!(\"not yet\");");
+    let options = Build {
+        app,
+        out: root.join("out"),
+        development: true,
+        fragment: None,
+    };
+    let (error, paths) = crate::DevSession::default().build_observed(&options);
+    let mut found = error.findings.iter();
+    assert!(
+        found.any(|d| d.message.contains("not yet")),
+        "{:?}",
+        error.findings
+    );
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        assert!(paths.contains(&root.join(file)), "missing watch for {file}");
+    }
+}
+
+#[test]
+fn a_preload_needs_an_app_ts_that_the_page_bundles() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    let out = temp.path().join("out");
+    let publish_with = |modules: &str| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.exact.fixture.data","name":"Letter count"}},{modules}"web_module_preload":["./letter"]}}"#
+        );
+        fs::write(app.join("app.json"), manifest).unwrap();
+        publish(&app, &out, false)
+    };
+    let refused = |modules: &str| {
+        let result = publish_with(modules);
+        let message = &result.findings[0].message;
+        let names = message.contains("web_module_preload") && message.contains("app-sources");
+        assert!(result.exit_code != 0 && names, "{message}");
+        assert!(!out.exists());
+    };
+    let trusted = r#""modules":["app-sources"],"#;
+    refused("");
+    let entry = app.join("modules/web/index.mjs");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, "export const countLetters = () => 3").unwrap();
+    refused(trusted);
+
+    fs::remove_dir_all(app.join("modules")).unwrap();
+    fs::write(app.join("letter.ts"), "export const letter = 'a'").unwrap();
+    let source = "export async function countLetters(text: string) { return text.split((await import('./letter')).letter).length }";
+    fs::write(app.join("app.ts"), source).unwrap();
+    let result = publish_with(trusted);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
 
 #[test]
@@ -761,7 +838,8 @@ fn seeded_app_sources_reject_unchecked_inputs_before_publication() {
     let result = publish(&app, &out, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     assert_eq!(
-        fs::read_to_string(out.join("exact-app-modules/index.mjs")).unwrap(),
+        fs::read_to_string(crate::tests::addressed(&out, "exact-app-modules/*/index.mjs").unwrap())
+            .unwrap(),
         entry
     );
 }
@@ -813,4 +891,47 @@ export function countLetters(value: string) {{ return stamp() + value.length }}
     fs::write(app.join("time.ts"), helper).unwrap();
     let result = publish(&app, &temp.path().join("accepted"), false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}
+
+#[test]
+fn a_read_of_the_environment_names_the_module_that_it_needs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    for source in [
+        "const env = import.meta.env;\nexport function countLetters(value: string) { return value.length }\n",
+        "export function countLetters(value: string) { return (import.meta.env.TEST_COUNT_LETTER ?? value).length }\n",
+    ] {
+        fs::write(app.join("app.ts"), source).unwrap();
+        let result = publish(&app, &temp.path().join("out"), false);
+        let message = &result.findings[0].message;
+        assert!(message.contains("`import.meta`") && message.contains("app-sources"), "{message}");
+    }
+}
+
+#[test]
+fn a_typescript_package_names_the_module_that_it_needs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    use exact_js_ts_build::CONVEX;
+    let upload = format!("{CONVEX}/upload");
+    for (import, package) in [
+        ("import { convex } from", CONVEX),
+        ("export type { Connection } from", CONVEX),
+        ("import { convexUpload } from", &upload),
+    ] {
+        let source = format!(
+            "{import} \"{package}\";
+export function countLetters(value: string) {{ return value.length }}
+"
+        );
+        fs::write(app.join("app.ts"), source).unwrap();
+        let result = publish(&app, &temp.path().join("out"), false);
+        let message = &result.findings[0].message;
+        assert!(
+            message.contains(CONVEX) && message.contains("app-sources"),
+            "{message}"
+        );
+    }
 }

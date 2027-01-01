@@ -2,6 +2,7 @@ use super::*;
 use exact_engine_api::{Measurement, Metrics, DEFAULT_VIEWPORT};
 use exact_origin_start::Progress;
 use exact_store_api::StoreDirectory;
+use exact_store_file_host::NativeDirectory;
 use std::{path::Path, sync::mpsc};
 
 pub(crate) fn notebook_app() -> contract::CompiledCollection {
@@ -147,13 +148,14 @@ type Start = fn(
     Duration,
     Box<dyn Fn() + Send + Sync>,
     Box<dyn FnOnce() -> Product>,
-) -> Result<Starting<OriginEngine>, StartRefused>;
+) -> Result<Starting<Boot>, StartRefused>;
 
 #[cfg(not(feature = "startup-probe"))]
 fn started_with(
     start: Start,
     envelope: &[u8],
     registry: fn() -> OriginRegistry,
+    ready: impl FnOnce(exact_origin_start::Started<Boot>),
 ) -> (Option<StartRefused>, bool) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("notebook");
@@ -182,7 +184,7 @@ fn started_with(
         match starting.pump() {
             Progress::Waiting(next) => starting = next,
             Progress::Ready(live) => {
-                drop(live);
+                ready(live);
                 return (None, path.exists());
             }
             Progress::Refused(why) => panic!("{}", why.message()),
@@ -194,7 +196,7 @@ fn started_with(
 /// Start `envelope` in a fresh directory with `start`, returning the refusal or pumping the
 /// start to ready; the directory exists afterwards only when the writer took its lease.
 fn started(start: Start, envelope: &[u8]) -> (Option<StartRefused>, bool) {
-    started_with(start, envelope, listing)
+    started_with(start, envelope, listing, drop)
 }
 
 #[cfg(not(feature = "startup-probe"))]
@@ -257,7 +259,7 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
         (projected, &eligible, lists_only as fn() -> OriginRegistry),
         (stamped, &ineligible, listing as fn() -> OriginRegistry),
     ] {
-        let (refused, leased) = started_with(start, &app.envelope, registry);
+        let (refused, leased) = started_with(start, &app.envelope, registry, drop);
         let refused = refused.expect("mismatched stamp links were accepted");
         assert_eq!(refused.name, "notes");
         assert!(
@@ -550,16 +552,46 @@ component App:
             text n.id
 "#;
 
+#[test]
+fn a_second_window_reopens_the_same_cursor_resources_as_the_first() {
+    for projected in [false, true] {
+        let mut source = CLOCK_FIXTURE.replace(
+            "resource wall = exactTime() as shape Clock",
+            "resource rows = read(c) pages c: string next p => some(p) limit 2 as shape string",
+        );
+        if !projected {
+            source = source.replace("order (updatedAt desc)", "order (id)");
+        }
+        let app = clock_fixture(&source);
+        let mut product = Product::flat(listing(), ClockEntries::for_plan(&app.plan), false);
+        if projected {
+            product.select_projected(CollectionLinks::FLAT.with_projected_order());
+        }
+        let first = (product.read)(&app.envelope, Admission::Open).unwrap();
+        let second = product
+            .product_links
+            .collection
+            .decode(&app.envelope, Admission::Open)
+            .unwrap();
+        assert_eq!(first.plan().resource_pages.len(), 1);
+        assert_eq!(first.plan(), second.plan());
+    }
+}
+
 pub(crate) fn clock_fixture(source: &str) -> contract::CompiledCollection {
+    let dir = clock_app(source);
+    contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap()
+}
+
+fn clock_app(source: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let source_path = dir.path().join("app.contract");
-    std::fs::write(&source_path, source).unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local/app.json"),
         dir.path().join("app.json"),
     )
     .unwrap();
-    contract::compile_path_collection_mapped(&source_path).unwrap()
+    dir
 }
 
 fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
@@ -606,11 +638,11 @@ fn clocked_origin_open_uses_the_first_supplied_exact_time_answer() {
         ..Launch::NONE
     };
     launching_with(facts, || {
-        clock::open_clocked(
+        clock::open_live(
             &mut engine,
             "/",
             clock::monotonic(),
-            std::time::SystemTime::now,
+            clock::with_wall(std::time::SystemTime::now),
             None,
         )
     })
@@ -626,6 +658,50 @@ fn clocked_origin_open_uses_the_first_supplied_exact_time_answer() {
 }
 
 #[test]
+fn a_localized_clock_without_a_time_resource_follows_regional_changes() {
+    use exact_plan::Value;
+    let source = CLOCK_FIXTURE
+        .replace(
+            "resource wall = exactTime() as shape Clock",
+            r#"derive time = formatTime(46800000, 0, "short")"#,
+        )
+        .replace("      button", "      text time\n      button");
+    let dir = clock_app(&source);
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    for tag in ["en", "de"] {
+        std::fs::write(strings.join(format!("{tag}.json")), "{}").unwrap();
+    }
+    let app = contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap();
+    assert!(app.plan.plan().texts.is_empty());
+    assert!(ClockEntries::for_plan(&app.plan).wall);
+    let mut engine = clock_engine(&app);
+    clock::open_wall(&mut engine, "/", || (std::time::SystemTime::now(), 0.)).unwrap();
+    for (tag, format, expected) in [
+        ("de", "en-US-u-hc-h23", "13:00"),
+        ("en", "en-US-u-hc-h12", "1:00 PM"),
+    ] {
+        clock::refresh_wall(
+            &mut engine,
+            std::time::SystemTime::now,
+            "UTC".into(),
+            Some((
+                "fr-CA".into(),
+                format.into(),
+                vec!["fr-CA".into(), tag.into()],
+            )),
+        )
+        .unwrap();
+        assert_eq!(engine.slot("#locale"), Some(&Value::str(tag)));
+        assert_eq!(
+            engine.derive("time"),
+            Some(&Value::str(expected)),
+            "{format}"
+        );
+    }
+}
+
+#[test]
 fn fallback_wall_sample_excludes_the_pause_since_elapsed_start() {
     use exact_engine_api::{Answered, Engine, Event, Question};
     use exact_plan::Value;
@@ -634,14 +710,14 @@ fn fallback_wall_sample_excludes_the_pause_since_elapsed_start() {
     let mut engine = clock_engine(&clock_fixture(CLOCK_FIXTURE));
     let elapsed = Rc::new(Cell::new(0.));
     let sample = elapsed.clone();
-    clock::open_clocked(
+    clock::open_live(
         &mut engine,
         "/",
         move || sample.get(),
-        || {
+        clock::with_wall(|| {
             elapsed.set(80.);
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(10)
-        },
+        }),
         None,
     )
     .unwrap();
@@ -674,7 +750,7 @@ fn bracketed_wall_sample_retries_a_stall_between_wall_and_elapsed() {
     let live_elapsed = Rc::new(Cell::new(0.));
     let live_for_sample = live_elapsed.clone();
     let wall_calls = Cell::new(0usize);
-    clock::open_clocked(
+    clock::open_live(
         &mut engine,
         "/",
         move || {
@@ -686,12 +762,12 @@ fn bracketed_wall_sample_retries_a_stall_between_wall_and_elapsed() {
                 _ => live_for_sample.get(),
             }
         },
-        || {
+        clock::with_wall(|| {
             let call = wall_calls.get();
             wall_calls.set(call + 1);
             let ms = if call == 0 { 10_000 } else { 10_080 };
             std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)
-        },
+        }),
         None,
     )
     .unwrap();
@@ -765,7 +841,7 @@ fn elapsed_only_origin_open_samples_the_live_clock_on_each_action() {
     let mut engine = clock_engine(&app);
     let sample = Rc::new(Cell::new(0.));
     let clock = sample.clone();
-    clock::open_monotonic(&mut engine, "/", move || clock.get(), None).unwrap();
+    clock::open_live(&mut engine, "/", move || clock.get(), clock::no_wall, None).unwrap();
     assert_eq!(engine.wall_time(), WallTime::default());
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
         test_id: "sample".into(),
@@ -780,7 +856,7 @@ fn elapsed_only_origin_open_samples_the_live_clock_on_each_action() {
     }
     // The production sampler also reaches the same action.
     let mut real = clock_engine(&app);
-    clock::open_monotonic(&mut real, "/", clock::monotonic(), None).unwrap();
+    clock::open_live(&mut real, "/", clock::monotonic(), clock::no_wall, None).unwrap();
     let Ok(Answered::Node(Some(node))) = real.sync(Question::Find {
         test_id: "sample".into(),
     }) else {
@@ -843,11 +919,11 @@ fn wall_correction_reaches_the_next_tick_without_moving_its_deadline() {
     let mut engine = clock_engine(&clock_fixture(&source));
     let now = Rc::new(Cell::new(0.));
     let elapsed = now.clone();
-    clock::open_clocked(
+    clock::open_live(
         &mut engine,
         "/",
         move || elapsed.get(),
-        || UNIX_EPOCH + std::time::Duration::from_secs(10),
+        clock::with_wall(|| UNIX_EPOCH + std::time::Duration::from_secs(10)),
         None,
     )
     .unwrap();
@@ -855,7 +931,7 @@ fn wall_correction_reaches_the_next_tick_without_moving_its_deadline() {
     now.set(500.);
     let corrected = 10_000. + 86_400_000.;
     let date = UNIX_EPOCH + std::time::Duration::from_millis(86_410_500);
-    clock::refresh_wall(&mut engine, || date, "America/Vancouver".into()).unwrap();
+    clock::refresh_wall(&mut engine, || date, "America/Vancouver".into(), None).unwrap();
     assert_eq!(engine.now_ms(), 0.);
     assert_eq!(
         engine.resource("wall"),
@@ -888,4 +964,88 @@ fn wall_correction_reaches_the_next_tick_without_moving_its_deadline() {
         engine.slot("sampled"),
         Some(&Value::Number(corrected + 1000.))
     );
+}
+
+#[cfg(all(
+    exact_native_measure,
+    not(any(feature = "windows", feature = "startup-probe"))
+))]
+#[path = "../tests/support/destination.rs"]
+mod destination;
+
+#[cfg(all(exact_native_measure, not(feature = "windows")))]
+#[test]
+fn a_local_collection_measures_native_views() {
+    use exact_engine_api::Engine as _;
+    #[no_mangle]
+    extern "C" fn exact_measure_native(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        width: f32,
+        _: *mut f32,
+    ) -> f32 {
+        width * 2.
+    }
+    let source = CLOCK_FIXTURE.replace(
+        "      button",
+        "      wrap-field width=45 min-height=1\n      button",
+    );
+    let dir = clock_app(&source);
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"},"modules":["wrap-field"]}"#,
+    )
+    .unwrap();
+    let app = contract::compile_path_collection_mapped(&entry).unwrap();
+    let launch = Launched {
+        app_id: app.plan.plan().app_id.clone(),
+        epoch: 1,
+    };
+    let links = CollectionLinks::for_admitted_plan(&app.plan);
+    let mut session = open_styled(
+        links.select(app.plan).unwrap(),
+        1,
+        Box::new(Styled),
+        DEFAULT_VIEWPORT,
+        launch,
+        None,
+    )
+    .unwrap()
+    .0;
+    session.open("/").unwrap();
+    let revision = session.take_revision().unwrap().unwrap();
+    let field = revision
+        .nodes
+        .iter()
+        .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+        .unwrap();
+    assert_eq!((field.width, field.height), (45., 90.));
+
+    #[cfg(not(feature = "startup-probe"))]
+    {
+        use crate::presentation::*;
+        let projected: Start = |e, p, s, pl, v, si, w, r| {
+            collection::projected(collection::PROJECTED, e, p, s, pl, v, si, w, r)
+        };
+        let (refused, _) = started_with(projected, &app.envelope, listing, |live| unsafe {
+            let raw = Presentation::new(live);
+            let host = destination::sizing_destination();
+            assert!(!exact_origin_view_native_destination(raw, &host));
+            assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+            let frame = exact_origin_view_take(raw).cast::<exact_scene::Revision>();
+            assert!(!frame.is_null());
+            let frame = Box::from_raw(frame);
+            exact_origin_view_free(raw);
+            let field = frame
+                .nodes
+                .iter()
+                .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+                .unwrap();
+            assert_eq!((field.width, field.height), (45., 22.5));
+        });
+        assert!(refused.is_none());
+    }
 }

@@ -1,4 +1,6 @@
 //! Integration tests share their scene builders and each owns its renderer.
+#![allow(clippy::duplicate_mod)]
+
 use socket_scene::animation_scene;
 #[path = "animation_scene/reference.rs"]
 mod animation_reference;
@@ -46,6 +48,8 @@ mod arch;
 mod arch_heightfield;
 #[path = "cascades.rs"]
 mod cascades;
+#[path = "caster_ranges.rs"]
+mod caster_ranges;
 #[path = "cinematic_hooks.rs"]
 mod cinematic_hooks;
 #[path = "cluster_bounds.rs"]
@@ -70,6 +74,9 @@ mod cluster_slices;
 mod clusters;
 #[path = "compressed_models.rs"]
 mod compressed_models;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "converted_models.rs"]
+mod converted_models;
 #[path = "cover.rs"]
 mod cover;
 #[path = "culling.rs"]
@@ -82,12 +89,23 @@ mod effects_and_particles;
 mod example;
 #[path = "flip.rs"]
 mod flip;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "gles.rs"]
+mod gles;
 #[path = "glossy.rs"]
 mod glossy;
 #[path = "glow.rs"]
 mod glow;
 #[path = "ibl_and_surface_fx.rs"]
 mod ibl_and_surface_fx;
+#[path = "joint_turns.rs"]
+mod joint_turns;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "large_pictures.rs"]
+mod large_pictures;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "late_models.rs"]
+mod late_models;
 #[path = "light.rs"]
 mod light;
 #[path = "lobe.rs"]
@@ -110,6 +128,8 @@ mod model_lifecycle;
 mod model_measure;
 #[path = "model_setup.rs"]
 mod model_setup;
+#[path = "morphs.rs"]
+mod morphs;
 #[path = "overrides.rs"]
 mod overrides;
 #[path = "palette_timing.rs"]
@@ -148,6 +168,9 @@ mod sockets;
 mod stand_ins;
 #[path = "steady.rs"]
 mod steady;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "surface.rs"]
+mod surface;
 #[path = "wave0_effects_and_particles.rs"]
 mod wave0_effects_and_particles;
 #[path = "windings.rs"]

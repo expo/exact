@@ -79,6 +79,100 @@ struct Probe {
     let shared = ExactMediaAudioSessions(activation: activation)
     let a = Holder()
     let b = Holder()
+    let audio = AVAudioSession.sharedInstance()
+    do {
+      try audio.setCategory(.ambient)
+      let recorder = ExactMediaAudioSessions.process
+      try recorder.acquire(holder: ObjectIdentifier(a))
+      do {
+        _ = try ExactAudioHold(.voicePrompt)
+        checks.that(false, "prompt replaced recording")
+      } catch ModuleCallError.busy {
+        checks.that(audio.category == .playAndRecord, "busy prompt changed recording")
+      }
+      recorder.release(holder: ObjectIdentifier(a))
+      checks.that(audio.category == .ambient, "recording left autoplay above ambient")
+
+      let first = try ExactAudioHold(.voicePrompt)
+      let second = try ExactAudioHold(.voicePrompt)
+      first.end()
+      first.end()
+      checks.that(
+        audio.category == .playback && audio.mode == .voicePrompt
+          && audio.categoryOptions.contains([.duckOthers, .interruptSpokenAudioAndMixWithOthers]),
+        "late cancellation silenced the next prompt")
+      do {
+        try recorder.acquire(holder: ObjectIdentifier(b))
+        recorder.release(holder: ObjectIdentifier(b))
+        checks.that(false, "recording replaced a prompt")
+      } catch ModuleCallError.busy {
+        checks.that(recorder.holderCount == 0, "busy recording kept a hold")
+      }
+
+      let control = ControlAudio()
+      control.end.withLock { $0 = {} }
+      do {
+        try control.activate()
+        checks.that(false, "control replaced a prompt")
+      } catch ModuleCallError.busy {
+        checks.that(audio.mode == .voicePrompt, "busy control changed the prompt")
+      }
+      second.end()
+      checks.that(audio.category == .ambient, "last prompt left autoplay above ambient")
+
+      try control.activate()
+      checks.that(
+        audio.category == .playAndRecord && audio.categoryOptions.contains(.mixWithOthers),
+        "control lost its mixing policy")
+      let peer = try ExactAudioHold(.controlRecording)
+      control.deactivate()
+      checks.that(audio.category == .playAndRecord, "control ended another recording")
+      peer.end()
+      checks.that(audio.category == .ambient, "control left recording active")
+
+      let system = ExactMediaSystemAudioSession()
+      try system.activate()
+      try system.activate()
+      do {
+        try system.activate(.controlRecording)
+        checks.that(false, "second activation accepted a different policy")
+      } catch ModuleCallError.busy {
+        checks.that(
+          audio.categoryOptions.contains(.defaultToSpeaker), "second activation changed route")
+      }
+      system.deactivate()
+
+      let prompt = try ExactAudioHold(.voicePrompt)
+      try audio.setCategory(.soloAmbient, mode: .default)
+      prompt.end()
+      checks.that(audio.category == .soloAmbient, "release overwrote an external category")
+
+      // The probe refuses activation from soloAmbient after the new settings are applied.
+      do {
+        _ = try ExactAudioHold(.voicePrompt)
+        checks.that(false, "activation did not fail")
+      } catch CocoaError.featureUnsupported {
+        checks.that(
+          audio.category == .soloAmbient && audio.mode == .default && audio.categoryOptions.isEmpty,
+          "failed activation lost prior settings")
+      }
+      try audio.setCategory(.ambient)
+      _ = try ExactAudioHold(.voicePrompt)
+      checks.that(audio.category == .ambient, "dropped prompt did not restore ambient")
+
+      try audio.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
+      let autoplay = try ExactAudioHold(.ambient)
+      checks.that(audio.category == .ambient, "autoplay ignored silent mode")
+      autoplay.end()
+      checks.that(
+        audio.category == .playback && audio.mode == .moviePlayback
+          && audio.categoryOptions == .mixWithOthers,
+        "autoplay lost prior settings")
+      try audio.setCategory(.ambient)
+    } catch {
+      checks.that(false, "audio policy failed \(error)")
+    }
+
     try? shared.acquire(holder: ObjectIdentifier(a))
     try? shared.acquire(holder: ObjectIdentifier(b))
     checks.that(activation.counts == (1, 0), "a second holder activated the audio session again")
@@ -91,7 +185,7 @@ struct Probe {
     shared.release(holder: ObjectIdentifier(a))
     checks.that(activation.counts == (1, 1), "the last release did not deactivate")
 
-    // A start whose activation fails rolls back: no hold, no file, not recording.
+    // A refused activation leaves the process audio session alone.
     let failing = Activation()
     failing.fail = true
     let failingSessions = ExactMediaAudioSessions(activation: failing)
@@ -106,6 +200,7 @@ struct Probe {
     checks.that(
       first is CocoaError,
       "a refused activation did not fail the start: \(String(describing: first))")
+    checks.that(failing.counts == (0, 0), "a failed activation deactivated the audio session")
     checks.that(failingSessions.holderCount == 0, "a failed start kept its audio session hold")
     checks.that(files(dir).isEmpty, "a failed start left a file: \(files(dir))")
     var second: Error?
@@ -139,10 +234,10 @@ struct Probe {
       _ = try await recording.stopAudioRecording(
         context: context(), args: ExactMedia_StopAudioRecordingArgs())
     } catch {}
-    await recording.destroy(sessionId: 1)
     checks.that(
-      platformSessions.holderCount == 0 && platform.counts.0 == platform.counts.1,
-      "a recording session left the audio session held after destroy")
+      platformSessions.holderCount == 0 && platform.counts == (1, 1),
+      "the recorder did not release its successful activation before destroy")
+    await recording.destroy(sessionId: 1)
     checks.that(files(recDir).isEmpty, "destroy left a recording file: \(files(recDir))")
 
     // A destroyed session refuses to start.
@@ -152,11 +247,9 @@ struct Probe {
         context: context(), args: ExactMedia_StartAudioRecordingArgs())
     } catch { afterDestroy = error }
     checks.that(
-      (afterDestroy as? ModuleCallError).map {
-        if case .custom(let code, _) = $0 { return code == "SESSION_DESTROYED" }
-        return false
-      } ?? false,
-      "a destroyed session started a recording")
+      afterDestroy as? ModuleCallError
+        == .custom(code: "SESSION_DESTROYED", message: "@exact/media session is destroyed"),
+      "a start after teardown did not report SESSION_DESTROYED")
 
     // A `destroy()` while activation is held open ends the start before the recorder exists
     // (a spawned process has no microphone grant, so a recorder would refuse to start) and
@@ -199,7 +292,7 @@ struct Probe {
     // The output's length is bounded, and its framing is read from the file the platform
     // writes with the recorder's settings: one `moov`, no `moof`.
     let bounded = ExactMediaSession.recordedOutput(
-      startedNs: 0, stoppedNs: UInt64(ExactMediaSession.maxRecordingDurationMs + 5_000) * 1_000_000,
+      durationMs: Double(ExactMediaSession.maxRecordingDurationMs + 5_000),
       file: nil)
     checks.that(
       bounded.durationMs == ExactMediaSession.maxRecordingDurationMs,
@@ -212,7 +305,7 @@ struct Probe {
     checks.that(
       boxes.first == "ftyp" && boxes.filter { $0 == "moov" }.count == 1 && !boxes.contains("moof"),
       "the recorder's file has unexpected top-level boxes \(boxes)")
-    let output = ExactMediaSession.recordedOutput(startedNs: 0, stoppedNs: 1_000_000_000, file: m4a)
+    let output = ExactMediaSession.recordedOutput(durationMs: 1000, file: m4a)
     checks.that(!output.fragmentedMp4, "an MPEG-4 recording claimed fragmented MP4 framing")
     // A file with movie fragments reads as fragmented.
     let fragmentedUrl = root.appendingPathComponent("fragmented.mp4")
@@ -223,7 +316,7 @@ struct Probe {
     }
     try? fragmented.write(to: fragmentedUrl)
     checks.that(
-      ExactMediaSession.recordedOutput(startedNs: 0, stoppedNs: 0, file: fragmentedUrl)
+      ExactMediaSession.recordedOutput(durationMs: 0, file: fragmentedUrl)
         .fragmentedMp4,
       "a file with movie fragments did not read as fragmented")
 

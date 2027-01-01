@@ -2,11 +2,12 @@
 //! and a CSS pixel size, and a face Core Text substitutes joins the catalogue
 //! by its PostScript name.
 use crate::{
-    certify::{cmap_ascii_mask, cmap_gid, FaceCert},
+    certify::{cmap_ascii_mask, cmap_gid, follow, follow::Rules, FaceCert},
     ffi::*,
     FastHashMap,
 };
 use exact_layout::{FontId, FontMetrics, Lang};
+use std::rc::Rc;
 
 struct Face {
     name: String,
@@ -18,6 +19,8 @@ struct Face {
     cmap: Option<Option<CfData>>,
     /// Lazily parsed 128-bit coverage mask for printable ASCII (`0x20..=0x7E`).
     ascii_cmap: Option<Option<[u64; 2]>>,
+    /// What the face's default rules do to Latin text, once read.
+    rules: Option<Option<Rc<Rules>>>,
 }
 
 impl Face {
@@ -28,6 +31,7 @@ impl Face {
             cert: None,
             cmap: None,
             ascii_cmap: None,
+            rules: None,
         }
     }
 }
@@ -40,6 +44,17 @@ fn weight_trait(css: u16) -> f64 {
     let i = p as usize;
     let from = f64::from(STOPS[i]);
     from + (f64::from(STOPS[(i + 1).min(8)]) - from) * p.fract()
+}
+
+// The Mac system face uses 510 for medium and 590 for semibold.
+// Select the design and slant before setting the requested axis value.
+fn system_font(base: &CtFont, weight: u16, italic: bool) -> CtFont {
+    let face = base.with_weight(FontWeight::System(weight_trait(weight), italic));
+    if cfg!(target_os = "macos") && (401..700).contains(&weight) {
+        face.with_weight(FontWeight::Axis(weight))
+    } else {
+        face
+    }
 }
 
 /// One bundled font face declared on a custom family (`LLP 1019`, `Wave 5a B6`).
@@ -60,12 +75,19 @@ pub enum StackMember {
     Generic(u8),
 }
 
+/// The rounded font of the system in the weight and slant of the one given.
+pub type Rounded = fn(&CtFont) -> Option<CtFont>;
+
 pub struct Fonts {
     faces: Vec<Face>,
     /// System faces keyed by CSS weight and italic. Regular upright is face zero.
     system_faces: FastHashMap<(u16, bool), u32>,
     /// Lazily interned generic `(family: 0..4, italic: 0..2, bold: 0..2)` face indices.
     generic_faces: [Option<u32>; 16],
+    /// AppKit and UIKit have the system's rounded font and Core Text does not, so a host lends it.
+    pub rounded: Option<Rounded>,
+    /// Rounded faces by CSS weight and italic.
+    rounded_faces: FastHashMap<(u16, bool), u32>,
     /// Custom font stacks keyed by plan stack index (`>= 8`).
     custom_stacks: FastHashMap<u16, Vec<StackMember>>,
     /// Bundled font face sources keyed by declared family alias name (`Wave 5a B6`).
@@ -76,6 +98,8 @@ pub struct Fonts {
     variations: FastHashMap<(u32, u16), u32>,
     /// Lazily resolved `(stack_idx, italic, weight)` face indices for custom stacks.
     custom_resolved: FastHashMap<(u16, bool, u16), u32>,
+    /// Faces with small capitals, by the face and whether its capitals are small too.
+    capitals: FastHashMap<(u32, bool), u32>,
     sized: FastHashMap<FontId, CtFont>,
     /// Cached Core Text attribute dictionaries keyed by `(FontId, Lang)`.
     attrs_cache: FastHashMap<(FontId, Lang), CfDictionary>,
@@ -101,11 +125,14 @@ impl Fonts {
             faces: vec![Face::new(name, font)],
             system_faces: FastHashMap::default(),
             generic_faces: [None; 16],
+            rounded: None,
+            rounded_faces: FastHashMap::default(),
             custom_stacks: FastHashMap::default(),
             bundled_families: FastHashMap::default(),
             bundled_face_ids: FastHashMap::default(),
             variations: FastHashMap::default(),
             custom_resolved: FastHashMap::default(),
+            capitals: FastHashMap::default(),
             sized: FastHashMap::default(),
             attrs_cache: FastHashMap::default(),
             metrics_cache: FastHashMap::default(),
@@ -265,12 +292,28 @@ impl Fonts {
         if let Some(&index) = self.system_faces.get(&(weight, italic)) {
             return FontId(index);
         }
-        let font = self.faces[0]
-            .font
-            .with_weight(FontWeight::System(weight_trait(weight), italic));
-        let id = self.intern(&font);
+        let font = system_font(&self.faces[0].font, weight, italic);
+        // Adjacent weights can share a PostScript name. Keep each
+        // system instance under its own weight and slant key.
+        let id = if cfg!(target_os = "macos") {
+            self.push(font.postscript_name(), font)
+        } else {
+            self.intern(&font)
+        };
         self.system_faces.insert((weight, italic), id.0);
         id
+    }
+
+    fn rounded_face(&mut self, weight: u16, italic: bool) -> Option<FontId> {
+        let key = (weight.clamp(100, 900), italic);
+        if let Some(&index) = self.rounded_faces.get(&key) {
+            return Some(FontId(index));
+        }
+        let style = FontWeight::System(weight_trait(key.0), italic);
+        let font = self.rounded?(&self.faces[0].font.with_weight(style))?;
+        let id = self.push(font.postscript_name(), font);
+        self.rounded_faces.insert(key, id.0);
+        Some(id)
     }
 
     /// Resolve a portable face or a registered stack before measuring and painting.
@@ -302,6 +345,11 @@ impl Fonts {
             if family == 0 {
                 return self.system_face(weight, italic).at_size(size);
             }
+            if family == 3 {
+                if let Some(id) = self.rounded_face(weight, italic) {
+                    return id.at_size(size);
+                }
+            }
             let fam = (family as usize).min(3);
             let slot = (fam << 2) | (usize::from(italic) << 1) | usize::from(bold);
             if let Some(idx) = self.generic_faces[slot] {
@@ -329,6 +377,26 @@ impl Fonts {
         }
         base.at_size(size)
     }
+    /// A face whose lowercase letters are small capitals, and with `all` its capitals too. A font
+    /// without them has its ordinary letters.
+    pub(crate) fn small_capitals(&mut self, id: FontId, all: bool) -> FontId {
+        let id = self.concrete_id(id);
+        let index = match self.capitals.get(&(id.0, all)) {
+            Some(&index) => index,
+            None => {
+                let face = &self.faces[id.0 as usize];
+                // A run of the plain face is found by the name of the font, which is the same.
+                let name = format!("{} small capitals {all}", face.name);
+                let font = face.font.with_small_capitals(all);
+                let index = self.push(name, font).0;
+                // They are for the letters without the feature.
+                self.faces[index as usize].rules = Some(None);
+                self.capitals.insert((id.0, all), index);
+                index
+            }
+        };
+        FontId(index).at_size(id.size())
+    }
     /// Clears cached sized handles, attribute dictionaries, and metrics on host
     /// typography environment changes (Dynamic Type, Bold Text, locale, fonts).
     pub(crate) fn clear_environment_caches(&mut self) {
@@ -337,10 +405,12 @@ impl Fonts {
         self.metrics_cache = FastHashMap::default();
         self.met = FastHashMap::default();
         self.generic_faces = [None; 16];
+        self.rounded_faces = FastHashMap::default();
         self.custom_resolved = FastHashMap::default();
+        self.capitals = FastHashMap::default();
         let sys = CtFont::system(16.);
         for (&(weight, italic), &idx) in &self.system_faces {
-            let font = sys.with_weight(FontWeight::System(weight_trait(weight), italic));
+            let font = system_font(&sys, weight, italic);
             self.faces[idx as usize] = Face::new(font.postscript_name(), font);
         }
         self.faces[0] = Face::new(sys.postscript_name(), sys);
@@ -446,6 +516,23 @@ impl Fonts {
             ));
         }
         (face.cert.as_mut().unwrap(), font)
+    }
+    /// What the face's default rules do to Latin text, or `None` for a face
+    /// that no pair table can describe.
+    pub(crate) fn rules(&mut self, id: FontId) -> Option<Rc<Rules>> {
+        let id = self.concrete_id(id);
+        let face = self.faces.get_mut(id.0 as usize)?;
+        let font = &face.font;
+        face.rules
+            .get_or_insert_with(|| follow::face(font).map(Rc::new))
+            .clone()
+    }
+    /// Core Text contradicted the reading of this face's rules.
+    pub(crate) fn refute_rules(&mut self, id: FontId) {
+        let id = self.concrete_id(id);
+        if let Some(face) = self.faces.get_mut(id.0 as usize) {
+            face.rules = Some(None);
+        }
     }
     pub fn metrics(&mut self, id: FontId) -> FontMetrics {
         let id = self.concrete_id(id);

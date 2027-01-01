@@ -12,6 +12,7 @@
 //! design's `exports`.
 
 mod bind;
+pub(crate) mod dials;
 mod inherit;
 pub(crate) use inherit::unsaid_kind;
 pub(crate) mod packages;
@@ -46,6 +47,9 @@ pub(crate) struct ThemeEntry {
     pub value: String,
     /// Its text for every full app tuple (LLP 1121 D5) when it varies.
     pub slices: Vec<String>,
+    /// The canonical text for every full app tuple of a colour that follows a
+    /// run-time dial, whose `value` and `slices` are at the dial's default.
+    pub open: Vec<String>,
     /// Its kind (D3).
     pub kind: forma::Kind,
     /// Where the token was declared, including its design file.
@@ -269,9 +273,10 @@ impl Lowerer<'_> {
         targets: Vec<crate::icons::Target>,
     ) -> exact_kernel_style::style::theme::ThemeScope {
         crate::var_tokens::note(&mut self.cx, file);
+        self.sharing.properties = crate::var_tokens::Properties::new(file);
         crate::icons::clear(&mut self.cx, targets);
         self.cx.roles.clear();
-        crate::control_roles::note_accent(&mut self.cx, None);
+        crate::control_roles::note_accent(&mut self.cx, None, None);
         self.cx.axes.clear();
         self.cx.candidates.clear();
         self.cx.rows.clear();
@@ -303,7 +308,7 @@ impl Lowerer<'_> {
             if t.name.value.starts_with(crate::params::PREFIX) {
                 self.push(LowerError {
                     id: "forma-param-name",
-                    message: format!("`{}`: a token named `param.…` is a component's param, which its component's `params` section declares (D15); name this token otherwise", t.name.value),
+                    message: format!("`{}`: a token named `param.…` is a component's param, which its component's `params` section declares; name this token otherwise", t.name.value),
                     span: self.token_span(&origin, t.name.line, t.name.col),
                 });
             }
@@ -355,10 +360,16 @@ impl Lowerer<'_> {
             self.push(LowerError { span, ..e });
         }
         crate::params::add_to(&mut design, &kinded, &identities);
-        let declared = std::sync::Arc::new(rows::Declared::new(
-            self.declared_fonts.clone(),
-            self.font_files.clone(),
-        ));
+        let mut declared =
+            rows::Declared::new(self.declared_fonts.clone(), self.font_files.clone());
+        if self.cx.keep_design_scan && !self.declared_fonts.is_empty() {
+            declared.helpers = self
+                .fns
+                .keys()
+                .filter_map(|name| Some((name.to_string(), self.string_body(name)?.clone())))
+                .collect();
+        }
+        let declared = std::sync::Arc::new(declared);
         let mut said = retained::scan(
             &mut self.cx,
             file,
@@ -372,6 +383,14 @@ impl Lowerer<'_> {
             &self.declaration_arms,
             self.carried_rows,
         );
+        // A scoped read can fall through to a token at run time.
+        for t in &design.tokens {
+            let name = &t.name.value;
+            if self.sharing.properties.references.contains(name) {
+                self.sharing.properties.design.insert(name.clone());
+                said.words.insert(name.clone());
+            }
+        }
         // D7's retention, left for the design server before the design is
         // folded, as it does not depend on the fold.
         // A component that isn't Contract reads its params outside the views:
@@ -415,9 +434,24 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
-        let folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
-            refused.push((d.clone(), synthetic.to_vec()))
-        });
+        let capture =
+            self.sites.is_some() && (file.design.is_some() || !file.package_designs.is_empty());
+        let trace = capture && design.tokens.iter().any(|t| !t.whens.is_empty());
+        let mut check = || {
+            fold(&design, &mut said.synthetic, &mut |d, synthetic| {
+                refused.push((d.clone(), synthetic.to_vec()))
+            })
+        };
+        let mut folding = if trace { forma::traced(check) } else { check() };
+        let named =
+            |(d, _): &(forma::Diagnostic, _)| d.line >= SYNTHETIC || d.id == "forma-name-reserved";
+        if folding.is_none() && refused.iter().all(named) {
+            // Bind the other tokens, so that their uses are not refused too. A use of the reserved
+            // name is the CSS word.
+            let at: Vec<_> = refused.iter().map(|(d, _)| (d.line, d.col)).collect();
+            (design.tokens).retain(|t| !at.contains(&(t.name.line, t.name.col)));
+            folding = fold(&design, &mut said.synthetic, &mut |_, _| {});
+        }
         for (d, synthetic) in &refused {
             self.design_refusal(d, &origin, synthetic);
         }
@@ -427,14 +461,15 @@ impl Lowerer<'_> {
                 &mut self.cx,
                 design.icons.iter().map(|t| t.name.value.clone()),
             );
-            return exact_kernel_style::style::theme::declarations([]);
+            return declared_colours(file.theme.as_ref());
         };
         if self.package_references(&folding, file) {
             return exact_kernel_style::style::theme::declarations([]);
         }
         crate::control_roles::note_accent(
             &mut self.cx,
-            forma::white_over(&folding.tokens, "AccentColor"),
+            forma::white_over(&folding, "AccentColor"),
+            forma::accent_as_text(&folding),
         );
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
             self.push(e);
@@ -470,6 +505,13 @@ impl Lowerer<'_> {
         let (entries, scope) = bind(&mut sink, &folding, &synthetic, &profiled, &origin);
         self.inherited_dials = inherit::dials(&entries);
         self.theme = entries;
+        if let Some(sites) = self.sites.as_mut().filter(|_| capture) {
+            sites.design = Some(std::sync::Arc::new(crate::SiteDesign {
+                folded: folding,
+                app: file.design.as_ref().map(|d| d.source_id),
+                packages: package_sources,
+            }));
+        }
         scope
     }
 
@@ -479,7 +521,7 @@ impl Lowerer<'_> {
         if let (Some(_), Some(theme)) = (&file.design, &file.theme) {
             self.errors.push(LowerError {
                 id: "forma-two-sources",
-                message: "this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block (LLP 1121 D2)".into(),
+                message: "this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block".into(),
                 span: theme.span,
             });
         }
@@ -730,7 +772,39 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
 /// The design and its packages folded for admission and linting before lowering.
 pub fn lint_folding(file: &File) -> Option<forma::Folding> {
     let mut params = crate::params::tokens(file);
-    let unkinded = crate::params::declared(&params).1;
+    try_folding(file, &mut params).ok()?
+}
+
+/// Why the app's design file does not fold, each reason where it is written. Empty when it does,
+/// and when no reason is in that file.
+pub fn design_refusals(file: &File) -> Vec<LowerError> {
+    let (Some(source), None) = (&file.design, &file.theme) else {
+        return Vec::new();
+    };
+    let mut params = crate::params::tokens(file);
+    let Err(all) = try_folding(file, &mut params) else {
+        return Vec::new();
+    };
+    let packages: Vec<u32> = file.package_designs.iter().map(|d| d.source_id).collect();
+    let origin = Origin::File(source.source_id);
+    let refusal = |d: forma::Diagnostic| LowerError {
+        id: d.id,
+        message: crate::params::shown(&packages::unband(&d.message), &params),
+        span: token_span_in(&packages, &params, &origin, d.line, d.col),
+    };
+    let all: Vec<LowerError> = all.into_iter().map(refusal).collect();
+    match all.iter().any(|e| e.span.source_id == source.source_id) {
+        true => all,
+        false => Vec::new(),
+    }
+}
+
+/// `None` without a design. Leaves in `params` those of a kind, as the folding numbers them.
+fn try_folding(
+    file: &File,
+    params: &mut Vec<crate::params::ParamToken>,
+) -> Result<Option<forma::Folding>, Vec<forma::Diagnostic>> {
+    let unkinded = crate::params::declared(params).1;
     let mut i = 0;
     params.retain(|_| {
         i += 1;
@@ -738,20 +812,18 @@ pub fn lint_folding(file: &File) -> Option<forma::Folding> {
     });
     let design = match (&file.theme, &file.design) {
         (Some(theme), _) => Some(inline_design(theme)),
-        (None, Some(source)) => forma::parse(&source.text).ok(),
+        (None, Some(source)) => Some(forma::parse(&source.text)?),
         _ => (!params.is_empty()).then(forma::Design::default),
     };
     // Its packages' tokens too, which their views name (D11); what the
     // build refuses of them is the build's to say.
-    let design = match (design, file.design.is_some() && file.theme.is_none()) {
-        (None, true) => None,
-        (design, _) => packages::merge(design, &file.package_designs).0,
+    let Some(mut d) = packages::merge(design, &file.package_designs).0 else {
+        return Ok(None);
     };
-    design.and_then(|mut d| {
-        crate::params::add_to(&mut d, &params, &crate::params::identities(file));
-        stand_in_profiles(&mut d);
-        forma::check_design(d, vocab_ref()).ok()
-    })
+    crate::params::add_to(&mut d, params, &crate::params::identities(file));
+    let _profiles = crate::color_profile::lint_scope(file);
+    stand_in_profiles(&mut d);
+    forma::check_design(d, vocab_ref()).map(Some)
 }
 
 /// Bind default token values and the kinds and tuple values style checks read.
@@ -763,6 +835,18 @@ pub(crate) fn lint_scope(
     Vec<(String, forma::Kind)>,
 ) {
     lint_scope_folded(cx, file, lint_folding(file).as_ref())
+}
+
+/// Keep a refused theme's names in scope so a use doesn't get a second error.
+fn declared_colours(
+    theme: Option<&contract_syntax::ThemeDecl>,
+) -> exact_kernel_style::style::theme::ThemeScope {
+    exact_kernel_style::style::theme::declarations(
+        theme
+            .into_iter()
+            .flat_map(|t| &t.entries)
+            .map(|e| (e.name.as_str(), "transparent", false)),
+    )
 }
 
 /// [`lint_scope`] of a design already folded by [`lint_folding`].
@@ -778,18 +862,7 @@ pub(crate) fn lint_scope_folded(
         // No design: no measures or scale either.
         cx.measures.clear();
         crate::scale::declare(cx, Vec::new());
-        let theme = theme_decl(file);
-        let entries: Vec<String> = theme
-            .iter()
-            .flat_map(|t| &t.entries)
-            .map(|e| e.name.clone())
-            .collect();
-        return (
-            exact_kernel_style::style::theme::declarations(
-                entries.iter().map(|n| (n.as_str(), "transparent", false)),
-            ),
-            Vec::new(),
-        );
+        return (declared_colours(theme_decl(file).as_ref()), Vec::new());
     };
     crate::scale::declare(cx, folding.tokens.iter().map(|t| t.name.clone()).collect());
     cx.measures = folding
@@ -1145,7 +1218,7 @@ pub(crate) fn measure_row(
             if measure_written(cx, text).is_some_and(|(_, written)| written.len() > 1)
                 && rows.iter().any(|r| r.inherited())
             {
-                return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value (LLP 1121 D7)", a.name, a.name));
+                return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value", a.name, a.name));
             }
             continue;
         };

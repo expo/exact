@@ -25,6 +25,22 @@ fn authored_refusals_name_the_fix() {
         "type-initializer-scope",
         "The initializers for `a` and `b` depend on each other, directly or through other states. Start one from a value and write it in an action",
     );
+    for (mode, fix) in [
+        (
+            "",
+            "Write its answer into `busy` from the mutation's `then` action",
+        ),
+        (
+            " parallel",
+            "Read `saved` in the view, or make `busy` a derive",
+        ),
+    ] {
+        says(
+            &format!("component App:\n  mutation saved as shape number{mode}\n  state busy = pending(saved)\n  view:\n    text \"a\"\n"),
+            "type-initializer-scope",
+            &format!("`saved` is a mutation. {reads}. {fix}"),
+        );
+    }
     // A row's state is held to the same scope in its component.
     says(
         "component App\n  view\n    Row(n=1)\ncomponent Row\n  props\n    n: number\n  derive twice = n * 2\n  state x = twice\n  view\n    text \"a\"\n",
@@ -69,18 +85,27 @@ fn authored_refusals_name_the_fix() {
         "type-match-subject",
         "exhaustive `match` needs a declared `enum`, string `enum<...>`, `string`, or `resource`/`mutation` outcome, given `number`",
     );
-    let not_a_switch = |found: &str| {
-        format!("a `match` case is `some(x)` or `none`, found {found}: `match` takes an option; to choose by a value, compare it: `if x == \"a\"` in a view or an action, `x == \"a\" ? a : b` in an expression")
-    };
     says(
         "component App\n  state f = 1\n  view\n    match f\n      case 1\n        text \"one\"\n      case none\n        text \"none\"\n",
         "syntax-expected",
-        &not_a_switch("number 1"),
+        "expected a `match` case, found number 1: write `some(x)` or `none` for an option, a name for an enum or a resource, a quoted string, or `_`. Compare a number or a bool instead: `if n == -1:` in an action or a view, `n == -1 ? a : b` in an expression",
     );
     says(
         "component App\n  state f = \"a\"\n  state n = 0\n  action go\n    match f\n      case some(x)\n        n = 1\n      case _\n        n = 2\n  view\n    button \"go\" press=go\n",
+        "type-match-subject",
+        "`match` needs an option, given `string`",
+    );
+    for case in ["_", "\"a\"", "Some(x)"] {
+        says(
+            &format!("component App:\n  state f: string? = none\n  view:\n    column:\n      match f:\n        {case}:\n          text \"a\"\n"),
+            "type-match-subject",
+            "`match` on `option<string>` needs `case some(x)` or `case none`",
+        );
+    }
+    says(
+        "component App:\n  state f: string? = none\n  derive d = match f { case some(x) => x, case \"a\" | \"b\" => \"c\" }\n  view:\n    text(d)\n",
         "syntax-expected",
-        &not_a_switch("`_`"),
+        "this `match` reads an option, whose cases are `some(x)`, `none` and `_`, found `\"a\" | \"b\"`",
     );
     let idiom = |call: &str| {
         refused(&format!("component App\n  state s = \"a\"\n  state xs = []\n  action go\n    xs = {call}\n  view\n    text s\n"))
@@ -92,10 +117,10 @@ fn authored_refusals_name_the_fix() {
             "write `s.replaceAll(find, with)`",
         ),
         ("substring(s, 1)", "write `s.slice(start, end)`"),
-        ("padStart(s, 2, \"0\")", "LLP 1088 D2 defers it"),
+        ("padStart(s, 2, \"0\")", "`padStart` is not in Contract"),
         ("parseInt(s)", "write `parseNumber(s)` for `parseInt`"),
         ("Number(s)", "`none` for anything else"),
-        ("random()", "random-rolls.md"),
+        ("random()", "contract vocab random-rolls"),
     ] {
         let (id, message) = idiom(call);
         assert_eq!(id, "type-refused-idiom", "{call}: {message}");

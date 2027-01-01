@@ -1,34 +1,32 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
-use super::solve_child_container;
+use super::patch::solve_child_container;
 use super::support::{
-    all_zero_edges, prebuilt_info, resolve_border_axis, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
-    ALLOW_LEAF,
+    allowed_solvers, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
 };
+use crate::alignment::{static_cross, Packing};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
-#[inline]
+/// Out of line: most containers have no absolute child.
+#[inline(never)]
 pub(super) fn abs_child_is_simple(
     tree: &dyn LayoutTree,
     ch: NodeKey,
     cinfo: &NodeInfo<'_>,
-    depth: u8,
     allowed: u8,
-) -> SubtreeCheck {
+) -> bool {
     let cs = cinfo.style;
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
     if (!matches!(cs.display, Display::Block | Display::Flex) && !(is_grid && has_kids))
         || !cs.has_simple_absolute_sizing()
         || cinfo.has_text
-        || (cs.inset[3] == LengthValue::Auto && cs.inset[1] == LengthValue::Auto)
-        || (cs.inset[0] == LengthValue::Auto && cs.inset[2] == LengthValue::Auto)
         || cinfo.deps.nan_lengths != 0
     {
-        return SubtreeCheck::No;
+        return false;
     }
     if has_kids {
         let solver_ok = match cs.display {
@@ -38,558 +36,290 @@ pub(super) fn abs_child_is_simple(
         };
         if !solver_ok
             || cinfo.has_leaf
-            || !non_scrolling_overflow(cs)
-            || (cs.size[0] == LengthValue::Auto
-                && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto))
+            || !cs.has_no_gutter()
+            || is_grid && !non_scrolling_overflow(cs)
         {
-            return SubtreeCheck::No;
+            return false;
         }
-        if depth == 0 {
-            SubtreeCheck::TooDeep
-        } else {
-            SubtreeCheck::Yes(1)
-        }
-    } else if cinfo.has_leaf {
-        if (allowed & ALLOW_LEAF) != 0
-            && !cs.is_scroll_container()
-            && matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-            && matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
-            && tree.text_style(ch).properties.is_none()
-            && !cs.leaf_sizing.is_replaced()
-            && !matches!(cs.leaf_sizing, LeafSizing::Block { .. })
-            && tree
-                .leaf_source(ch)
-                .flatten()
-                .is_some_and(|src| src.natural_block_is_final())
-        {
-            SubtreeCheck::Yes(0)
-        } else {
-            SubtreeCheck::No
-        }
-    } else if (cs.display != Display::Block || (allowed & ALLOW_BLOCK) != 0)
-        && !cs.is_scroll_container()
-        && matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-        && matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
-    {
-        SubtreeCheck::Yes(0)
+        true
     } else {
-        SubtreeCheck::No
+        simple_childless_box(tree, ch, cinfo, allowed)
+            || cinfo.has_leaf
+                && allowed & ALLOW_LEAF != 0
+                && cs.has_no_gutter()
+                && tree.text_style(ch).properties.is_none()
+                && (tree.leaf_source(ch).flatten())
+                    .is_some_and(|source| is_simple_absolute_image(cs, source.as_ref()))
     }
 }
 
-/// Resolves and places simple `position: absolute` empty/leaf/container children
-/// relative to a containing block's padding box, matching `PositionedBox` and `leaf::answer`.
+/// Lays out and places the absolute boxes that the container contains: its children that
+/// `abs_child_is_simple` admitted and, where `handed_up`, those that its items leave to it. A
+/// container that contains none of them returns them instead, for a box around it.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn place_simple_abs_children(
-    parent_node: NodeKey,
-    parent_run: u64,
-    parent: &BoxStyle,
-    env: EnvRevision,
+pub(super) fn place_absolute_boxes(
+    (parent_node, parent_run): (NodeKey, u64),
+    (parent, kids): (&BoxStyle, &[NodeKey]),
+    space: &ConstraintSpace,
     parent_size: LayoutSize,
-    parent_border: LayoutSides,
-    kids: &[NodeKey],
-    provisional: Option<EstimateRevision>,
+    parent_padding: LayoutSides,
+    handed_up: bool,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
-    placed: &mut ChildList,
+    placed: &mut PlacedChildren<'_>,
     bounds: &mut ScrollContent,
-) -> Option<()> {
+) -> Option<OutOfFlows> {
+    if !OUT_OF_FLOW {
+        return None;
+    }
     let tree = ctx.tree;
-    let calc = tree.calc_table();
-    let scrolling = parent.is_scroll_container();
-    let port = scrolling.then(|| parent.scrollport(parent_size));
-    let cb = LayoutRect {
-        x: parent_border.left,
-        y: parent_border.top,
-        width: parent_size.width - parent_border.left - parent_border.right,
-        height: parent_size.height - parent_border.top - parent_border.bottom,
+    let port = parent
+        .is_scroll_container()
+        .then(|| parent.scrollport(parent_size));
+    let run = (Solver::Flex, (parent_run, false));
+    let containing = AbsoluteParent::new((parent_node, parent), run, space.env, parent_size);
+    let cb = containing.containing_block;
+    let content = LayoutRect {
+        x: cb.x + parent_padding.left,
+        y: cb.y + parent_padding.top,
+        width: cb.width - parent_padding.left - parent_padding.right,
+        height: cb.height - parent_padding.top - parent_padding.bottom,
     };
-    let basis = [Some(cb.width), Some(cb.height)];
-    let inset_basis = [
-        Some(cb.height),
-        Some(cb.width),
-        Some(cb.height),
-        Some(cb.width),
-    ];
     let prev = cold.prev;
-    let abs_start = placed.len();
-    let mut abs_idx = 0usize;
-
-    for &ch in kids {
-        let cinfo = tree.node_info(ch);
-        let cs = cinfo.style;
-        if cs.display == Display::None || cs.position != Position::Absolute {
-            continue;
-        }
-        let child_slot = abs_start + abs_idx;
-        abs_idx += 1;
-        let insets = resolve_lengths(cs.inset, inset_basis, calc).ok()?;
-        if (insets[3].is_none() && insets[1].is_none())
-            || (insets[0].is_none() && insets[2].is_none())
-        {
+    let contains = parent.contains_positioned(Position::Absolute);
+    let mut listed = Vec::new();
+    if handed_up || !contains {
+        if !contains && (tree.parent(parent_node).is_none() || space.layout_root) {
             return None;
         }
-        let margin = if all_zero_edges(&cs.margin) {
-            [ZERO; 4]
-        } else {
-            resolve_signed_edges(&cs.margin, basis[0], calc).ok()?
-        };
-        let pad = if all_zero_edges(&cs.padding) {
-            [ZERO; 4]
-        } else {
-            resolve_nonneg_edges(&cs.padding, basis[0], calc).ok()?
-        };
-        let border = cs.border;
-        let edges = [
-            pad[3] + pad[1] + border.left + border.right,
-            pad[0] + pad[2] + border.top + border.bottom,
-        ];
-        let mut min = edges;
-        let mut max = [None; 2];
-        let mut size = [None; 2];
-        for axis in 0..2 {
-            if cs.min_size[axis] != LengthValue::Auto && !cs.min_size[axis].is_zero_px() {
-                min[axis] = resolve_border_axis(
-                    cs.min_size[axis],
-                    basis[axis],
-                    cs.box_sizing,
-                    edges[axis],
-                    calc,
-                )?
-                .unwrap_or(edges[axis]);
-            }
-            if cs.max_size[axis] != LengthValue::Auto {
-                max[axis] = resolve_border_axis(
-                    cs.max_size[axis],
-                    basis[axis],
-                    cs.box_sizing,
-                    edges[axis],
-                    calc,
-                )?;
-            }
-            if cs.size[axis] != LengthValue::Auto {
-                size[axis] = resolve_border_axis(
-                    cs.size[axis],
-                    basis[axis],
-                    cs.box_sizing,
-                    edges[axis],
-                    calc,
-                )?;
-            }
+        listed = gather_absolute_boxes((parent, kids), content, placed, ctx)?;
+        if !contains {
+            return Some(listed.into());
         }
-        let clamp = |axis: usize, v: U| v.min(max[axis].unwrap_or(U::MAX)).max(min[axis]);
-
-        let room = simple_positioned_room(cb, insets, margin);
-        let [stretch_x, stretch_y] = [0, 1].map(|axis| {
-            let [lo, hi] = [[3, 1], [0, 2]][axis];
-            (cs.size[axis] == LengthValue::Auto && insets[lo].is_some() && insets[hi].is_some())
-                .then(|| clamp(axis, room[axis]))
-        });
-        let mut child_space = ConstraintSpace {
-            available: room.map(Available::Definite),
-            fixed: [stretch_x, stretch_y].map(|size| size.map(|v| (v, Definite(true)))),
-            percent_basis: basis,
-            new_formatting_context: true,
-            env,
-            writing: Writing::default(),
-            ..Default::default()
-        };
-
-        if !cinfo.children.is_empty() {
-            if size[0].is_none() && stretch_x.is_none() {
-                return None;
-            }
-            let csolver = cs.display.child_solver();
-            let reused = if cold.has_patched(ch) {
-                None
-            } else {
-                prev.and_then(|pf| {
-                    ctx.arena.reuse_child_if_matches(
-                        pf,
-                        child_slot,
-                        ch,
-                        cinfo.epoch,
-                        &child_space,
-                        cinfo.deps,
-                        cinfo.hints,
-                    )
-                })
-            }
-            .or_else(|| {
-                cold.lookup_cached(
-                    ctx.arena,
-                    ch,
-                    csolver,
-                    &child_space,
-                    cinfo.deps,
-                    cinfo.hints,
-                    cinfo.epoch,
-                )
-            });
-            let (cid, child_run) = if let Some(id) = reused {
-                (id, None)
-            } else {
-                let child_prev = prev
-                    .and_then(|pf| ctx.arena.prev_child_at(pf, child_slot, ch))
-                    .map(|(id, _)| id);
-                let id = solve_child_container(
-                    ch,
-                    cs.display,
-                    &child_space,
-                    provisional,
-                    ctx,
-                    cold,
-                    child_prev,
-                    budget,
-                    depth,
-                    false,
-                )?;
-                let crun = cold
-                    .recording_obs()
-                    .then(|| cold.last_serial())
-                    .filter(|&v| v != 0);
-                (id, crun)
-            };
-            let (sz, ov, _, _, oof_empty) = prebuilt_info(ctx.arena, cid, cs);
-            if !oof_empty {
-                ctx.arena.release(cid);
-                return None;
-            }
-            let [w, h] = sz;
-            let x = match (insets[3], insets[1]) {
-                (Some(lo), _) => cb.x + lo + margin[3],
-                (None, Some(hi)) => cb.x + cb.width - hi - w - margin[1],
-                (None, None) => {
-                    ctx.arena.release(cid);
-                    return None;
-                }
-            };
-            let y = match (insets[0], insets[2]) {
-                (Some(lo), _) => cb.y + lo + margin[0],
-                (None, Some(hi)) => cb.y + cb.height - hi - h - margin[2],
-                (None, None) => {
-                    ctx.arena.release(cid);
-                    return None;
-                }
-            };
-            let offset = LayoutPoint { x, y };
-            if cold.recording_obs() {
-                let sp_id = ctx.arena.with(cid, |f| f.key.0);
-                cold.record_obs(ColdObs {
-                    parent: parent_node,
-                    parent_solver: Solver::Flex,
-                    parent_run,
-                    child: ch,
-                    child_solver: csolver,
-                    child_run,
-                    fragment: cid,
-                    space: sp_id,
-                    ineligible: false,
-                    measure_unconstrained_block: false,
-                    intrinsic_sizes: None,
-                    max_content_only: false,
-                });
-            }
-            let child_size = LayoutSize {
-                width: w,
-                height: h,
-            };
-            placed.push_retained(
-                ctx.arena,
-                PlacedChild {
-                    offset,
-                    fragment: cid,
-                },
-            );
-            if let Some(port) = port {
-                bounds.include_positioned(ov, offset, child_size, port, [false, false]);
-            } else {
-                bounds.include(ov, offset);
-            }
-            continue;
-        }
-
-        let is_leaf = cinfo.has_leaf;
-        let (w, h, child_bl, cproof) = if is_leaf {
-            let src = tree.leaf_source(ch).flatten()?;
-            let min_c = [0, 1].map(|a| (min[a] - edges[a]).max(ZERO));
-            let max_c = [0, 1].map(|a| max[a].map_or(U::MAX, |v| (v - edges[a]).max(ZERO)));
-            let clamp_c = |a: usize, v: U| v.min(max_c[a]).max(min_c[a]);
-            let known_w = size[0]
-                .or(stretch_x)
-                .map(|v| clamp_c(0, (v - edges[0]).max(ZERO)));
-            let known_h = stretch_y
-                .or(size[1])
-                .map(|v| clamp_c(1, (v - edges[1]).max(ZERO)));
-
-            let (w_c, h_c, bl) = if let Some(kw) = known_w {
-                let (_, _, nat_h, bl) = measure_leaf_cached(
-                    tree,
-                    ch,
-                    src.as_ref(),
-                    env,
-                    [Some(kw), known_h],
-                    cold.leaf_memos,
-                )?;
-                let h_c = known_h.unwrap_or_else(|| clamp_c(1, nat_h));
-                let bl = if known_h.is_none() && h_c != nat_h {
-                    measure_leaf_cached(
-                        tree,
-                        ch,
-                        src.as_ref(),
-                        env,
-                        [Some(kw), Some(h_c)],
-                        cold.leaf_memos,
-                    )?
-                    .3
-                } else {
-                    bl
-                };
-                (kw, h_c, bl)
-            } else {
-                let (min_w, max_w, nat_h, bl) = measure_leaf_cached(
-                    tree,
-                    ch,
-                    src.as_ref(),
-                    env,
-                    [None, known_h],
-                    cold.leaf_memos,
-                )?;
-                let v_min = clamp_c(0, min_w) + edges[0];
-                let v_max = clamp_c(0, max_w) + edges[0];
-                child_space.available[0] = Available::Definite(v_max.min(room[0]).max(v_min));
-                let w_c = clamp_c(0, max_w);
-                let (h_c, bl) = if w_c != max_w {
-                    let (_, _, h2, bl2) = measure_leaf_cached(
-                        tree,
-                        ch,
-                        src.as_ref(),
-                        env,
-                        [Some(w_c), known_h],
-                        cold.leaf_memos,
-                    )?;
-                    let h_c = known_h.unwrap_or_else(|| clamp_c(1, h2));
-                    let bl = if known_h.is_none() && h_c != h2 {
-                        measure_leaf_cached(
-                            tree,
-                            ch,
-                            src.as_ref(),
-                            env,
-                            [Some(w_c), Some(h_c)],
-                            cold.leaf_memos,
-                        )?
-                        .3
-                    } else {
-                        bl2
-                    };
-                    (h_c, bl)
-                } else {
-                    let h_c = known_h.unwrap_or_else(|| clamp_c(1, nat_h));
-                    let bl = if known_h.is_none() && h_c != nat_h {
-                        measure_leaf_cached(
-                            tree,
-                            ch,
-                            src.as_ref(),
-                            env,
-                            [Some(w_c), Some(h_c)],
-                            cold.leaf_memos,
-                        )?
-                        .3
-                    } else {
-                        bl
-                    };
-                    (h_c, bl)
-                };
-                (w_c, h_c, bl)
-            };
-            let bl_box = bl.map(|b| b + pad[0] + border.top);
-            let proof = if known_h.is_some() {
-                HeightProof::Definite
-            } else {
-                HeightProof::Measured
-            };
-            (w_c + edges[0], h_c + edges[1], bl_box, proof)
-        } else {
-            let w = size[0]
-                .map(|v| clamp(0, v))
-                .or(stretch_x)
-                .unwrap_or_else(|| {
-                    let shrunk = clamp(0, edges[0]);
-                    child_space.available[0] = Available::Definite(shrunk);
-                    shrunk
-                });
-            let h = stretch_y
-                .or_else(|| size[1].map(|v| clamp(1, v)))
-                .unwrap_or_else(|| clamp(1, edges[1]));
-            let proof = if stretch_y.is_some() || size[1].is_some() {
-                HeightProof::Definite
-            } else {
-                HeightProof::Measured
-            };
-            (w, h, None, proof)
-        };
-
-        let x = match (insets[3], insets[1]) {
-            (Some(lo), _) => cb.x + lo + margin[3],
-            (None, Some(hi)) => cb.x + cb.width - hi - w - margin[1],
-            (None, None) => return None,
-        };
-        let y = match (insets[0], insets[2]) {
-            (Some(lo), _) => cb.y + lo + margin[0],
-            (None, Some(hi)) => cb.y + cb.height - hi - h - margin[2],
-            (None, None) => return None,
-        };
-        let offset = LayoutPoint { x, y };
-        let bls = Baselines {
-            first: child_bl,
-            last: child_bl,
-        };
-        let child_size = LayoutSize {
-            width: w,
-            height: h,
-        };
-        let cid = ctx.arena.insert_leaf_in_space(
-            &child_space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-            ch,
-            child_size,
-            physical_sides(pad),
-            border,
-            bls,
-            (!is_leaf && cs.display == Display::Block).then_some(ZERO),
-            cproof,
-        );
-        if cold.recording_obs() {
-            let sp_id = ctx.arena.with(cid, |f| f.key.0);
-            let crun = cold.alloc_serial();
-            cold.record_obs(ColdObs {
-                parent: parent_node,
-                parent_solver: Solver::Flex,
-                parent_run,
-                child: ch,
-                child_solver: cs.display.child_solver(),
-                child_run: Some(crun),
-                fragment: cid,
-                space: sp_id,
-                ineligible: size[0].is_none() && stretch_x.is_none(),
-                measure_unconstrained_block: false,
-                intrinsic_sizes: None,
-                max_content_only: false,
-            });
-        }
-        placed.push_retained(
-            ctx.arena,
-            PlacedChild {
-                offset,
-                fragment: cid,
-            },
-        );
-        let child_ov = LayoutRect {
-            width: w,
-            height: h,
-            ..Default::default()
-        };
-        if let Some(port) = port {
-            bounds.include_positioned(child_ov, offset, child_size, port, [false, false]);
-        } else {
-            bounds.include(child_ov, offset);
+        let allowed = allowed_solvers(cold);
+        let simple = |ch| abs_child_is_simple(tree, ch, &tree.node_info(ch), allowed);
+        if !listed.iter().all(|entry| simple(entry.node)) {
+            return None;
         }
     }
-    Some(())
+
+    let count = if listed.is_empty() {
+        kids.len()
+    } else {
+        listed.len()
+    };
+    for i in 0..count {
+        let entry = listed.get(i);
+        let ch = entry.map_or_else(|| kids[i], |entry| entry.node);
+        let cinfo = tree.node_info(ch);
+        let cs = cinfo.style;
+        if !is_absolute(cs) {
+            continue;
+        }
+        let auto = |low: usize, high: usize| cs.inset[low].is_auto() && cs.inset[high].is_auto();
+        // An edit leaves the parent to the general solver, whose records of its children let
+        // later edits stop at more of them.
+        if cs.margin.contains(&LengthValue::Auto) && cold.edits() {
+            return None;
+        }
+        // Each entry is built where it is passed: moving one costs more than the call.
+        let resolve = |entry| containing.resolve(cs, entry, tree.calc_table());
+        let mut abs = match entry {
+            Some(entry) => resolve(*entry),
+            None if auto(0, 2) || auto(1, 3) => resolve(static_entry(parent, ch, cs, content)),
+            None => resolve(OutOfFlow::default()),
+        };
+        let abs = abs.as_mut()?;
+        let solver = cs.display.child_solver();
+        let (id, child_run, child) = if cinfo.children.is_empty() {
+            cold.solve_childless_absolute(ctx, (ch, &cinfo), abs)?
+        } else {
+            if abs.shrinks {
+                let used = cold.depth() - depth;
+                cold.shrink_absolute(ctx, (ch, &cinfo), abs, used, budget)?;
+            }
+            let slot = prev.map(|pf| (pf, placed.len()));
+            let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
+            let (id, child_run) = match reused {
+                Ok((id, _)) => (id, 0),
+                Err(earlier) => {
+                    let solved = solve_child_container(
+                        (ch, &cinfo),
+                        cs.display,
+                        &abs.space,
+                        ctx,
+                        cold,
+                        earlier,
+                        budget,
+                        depth,
+                        None,
+                    );
+                    // The width offered is final, though not fixed.
+                    let solved = solved.map(|id| (id, cold.last_serial()));
+                    let used = cold.depth() - depth;
+                    // Its container can stand at a width that is not given. Its own is known.
+                    let held = core::mem::replace(&mut cold.general_held, false);
+                    let solved = cold.or_general((ch, &cinfo), &abs.space, solved, used, budget);
+                    cold.general_held = held;
+                    solved?
+                }
+            };
+            (id, child_run, ctx.arena.read_child(id, cs)?)
+        };
+        let answer = (id, child_run, false);
+        let item = cold.place_absolute(&containing, (ch, solver), abs, answer, child.size);
+        placed.push_retained(item);
+        if let Some(port) = port {
+            bounds.include_reachable(child.overflow, item.offset, port, scroll_axes(parent));
+        } else {
+            bounds.include(child.overflow, item.offset);
+        }
+    }
+    Some(OutOfFlows::default())
 }
 
-/// Fast path for a simple `position != static` flex container with zero in-flow items
+fn is_absolute(s: &BoxStyle) -> bool {
+    s.display != Display::None && s.position == Position::Absolute
+}
+
+/// Lists the boxes that the items leave to their container, and then its own absolute children:
+/// the order in which the container places them.
+#[cold]
+#[inline(never)]
+fn gather_absolute_boxes(
+    (parent, kids): (&BoxStyle, &[NodeKey]),
+    content: LayoutRect,
+    placed: &PlacedChildren<'_>,
+    ctx: &StepContext<'_>,
+) -> Option<Vec<OutOfFlow>> {
+    let mut list = Vec::new();
+    for item in placed.iter() {
+        ctx.arena.take_handed_up(ctx.tree, *item, &mut list)?;
+    }
+    let own = kids.iter().map(|&ch| (ch, ctx.tree.style(ch)));
+    let own = own.filter(|(_, cs)| is_absolute(cs));
+    list.extend(own.map(|(ch, cs)| static_entry(parent, ch, cs, content)));
+    Some(list)
+}
+
+/// Fast path for a simple flex container with zero in-flow items
 /// and only simple `position: absolute` empty/leaf/container children.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_abs_only_flex(
-    node: NodeKey,
-    s: &BoxStyle,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
-    kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
-    let tree = ctx.tree;
-    let c = Container::new(s, space, tree.calc_table()).ok()?;
-    let w_inner = c.used_inner(0, ZERO);
-    let h_inner = c.used_inner(1, ZERO);
-    let size = LayoutSize {
-        width: w_inner + c.metrics.edges[0],
-        height: h_inner + c.metrics.edges[1],
+    let (s, kids) = (info.style, info.children);
+    let calc = ctx.tree.calc_table();
+    let (size, padding, proof) = match space.fixed {
+        // Nothing but the edges is read of its style, which has no gutter.
+        [Some((width, _)), Some((height, definite))] if info.deps.nan_lengths == 0 => {
+            let basis = space.padding_basis();
+            let (padding, edges) = pad_and_edges(&s.padding, s.border, basis, calc).ok()?;
+            let size = LayoutSize {
+                width: width.max(edges[0]),
+                height: height.max(edges[1]),
+            };
+            (size, physical_sides(padding), height_proof(definite.0))
+        }
+        _ => {
+            let c = Container::new(s, space, calc).ok()?;
+            let h_inner = c.used_inner(1, ZERO);
+            let size = LayoutSize {
+                width: c.used_inner(0, ZERO) + c.metrics.edges[0],
+                height: h_inner + c.metrics.edges[1],
+            };
+            let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
+            let proof = height_proof(definite && c.inner[1] == Some(h_inner));
+            (size, c.metrics.padding, proof)
+        }
     };
     let rec_obs = cold.recording_obs();
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
-    let mut placed = ChildList::with_hint(abs_count);
+    let mut placed = PlacedChildren::with_hint(ctx.arena, abs_count);
     let mut bounds = ScrollContent::default();
-    place_simple_abs_children(
-        node,
-        my_serial,
-        s,
-        space.env,
-        size,
-        c.metrics.border,
-        kids,
-        provisional,
-        ctx,
-        cold,
-        budget,
-        depth,
-        &mut placed,
-        &mut bounds,
-    )?;
+    let mut out_of_flow = OutOfFlows::default();
+    if abs_count != 0 {
+        out_of_flow = place_absolute_boxes(
+            (node, my_serial),
+            (s, kids),
+            space,
+            size,
+            padding,
+            false,
+            ctx,
+            cold,
+            budget,
+            depth,
+            &mut placed,
+            &mut bounds,
+        )?;
+    }
     budget.charge((abs_count as u32) * 3 + 3);
     #[cfg(debug_assertions)]
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, [false, false]);
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
-    let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
-    let proof = if definite && c.inner[1] == Some(h_inner) {
-        HeightProof::Definite
-    } else {
-        HeightProof::Measured
-    };
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let frag = Fragment {
         node,
-        key: key.unwrap_or_default(),
+        out_of_flow,
         size,
         overflow,
         scroll,
         proof,
-        padding: c.metrics.padding,
+        padding,
         border: s.border,
-        children: placed,
-        provisional,
+        children: placed.finish(),
         ..Default::default()
     };
-    let id = if key.is_some() {
-        ctx.arena.insert(frag)
-    } else {
-        ctx.arena.insert_in_space(
-            space,
-            tree.deps(node),
-            tree.hints(node),
-            tree.epoch(node),
-            frag,
-        )
-    };
+    let id = ctx.arena.insert_box(key, space, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
     }
     Some(id)
+}
+
+fn height_proof(definite: bool) -> HeightProof {
+    if definite {
+        HeightProof::Definite
+    } else {
+        HeightProof::Measured
+    }
+}
+
+/// The static position of a box with both insets of an axis automatic: the sole item of
+/// its flex container, aligned in the content box (CSS Flexbox 1 §4.1).
+fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: LayoutRect) -> OutOfFlow {
+    let a = usize::from(parent.flex_direction.is_column());
+    let reversed = parent.flex_direction.is_reverse();
+    let mut align = [StaticAlignment::Near; 2];
+    align[a] =
+        Packing::justify(parent.justify_content, reversed).static_alignment(reversed, reversed);
+    align[1 - a] = static_cross(cs, parent, false, false);
+    OutOfFlow {
+        node,
+        static_position: LayoutPoint {
+            x: content.x,
+            y: content.y,
+        },
+        static_rect: Some(StaticPositionRect {
+            size: LayoutSize {
+                width: content.width,
+                height: content.height,
+            },
+            align,
+        }),
+        ..Default::default()
+    }
 }

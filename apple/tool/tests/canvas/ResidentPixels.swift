@@ -1,5 +1,9 @@
 import UIKit
 
+#if CLOCK
+  private let canvasClock = TaskLocal<Double>(wrappedValue: 1_000_000_000_000)
+#endif
+
 final class ResidentCanvasPixels {
   private weak var host: SessionView?
   private let url: URL?
@@ -24,6 +28,7 @@ final class ResidentCanvasPixels {
   private var phase = "mount"
   private var rows: [String: [String: Any]] = [:]
   private var scheduled = false
+  private var waits = 0
   private var seeded = false
   #if CLOCK
     private var savedWake: (() -> Void)?
@@ -35,6 +40,7 @@ final class ResidentCanvasPixels {
     }
   #endif
   #if CANVAS_FIELD_EVENTS
+    private var mountOrigin: NativeTarget?
     private var fieldOrigin: NativeTarget?
     private var fieldBefore: (turns: Int, revision: UInt64)?
     private var inputTurns: Int?
@@ -148,6 +154,17 @@ final class ResidentCanvasPixels {
     }
   }
 
+  /// Samples again until `ready`. After five seconds the phase records what it finds.
+  private func shows(_ ready: Bool) -> Bool {
+    if ready || waits == 100 {
+      waits = 0
+      return true
+    }
+    waits += 1
+    published()
+    return false
+  }
+
   private func sample() {
     guard let host, let window = host.window else { return }
     #if CLOCK
@@ -193,7 +210,8 @@ final class ResidentCanvasPixels {
         }
         witness["revision"] = snapshot.header.revision
         witness["imageRevision"] =
-          host.imageSource(snapshot, image) == "assets/picture.png" ? snapshot.header.revision : 0
+          host.currentImageSource(snapshot, image) == "assets/picture.png"
+          ? snapshot.header.revision : 0
         witness["imageHeight"] = node.height
         witness["imageLoaded"] = view.image != nil
         #if DEVELOPMENT
@@ -260,41 +278,62 @@ final class ResidentCanvasPixels {
         let input = find("input-status", session), let inputLabel = host.views[input] as? UILabel,
         let drawing = canvas("drawing", host), !drawing.drawing.bounds.isEmpty
       else { return }
+      guard host.postedRuns == 0, host.acknowledgement == nil else {
+        published()
+        return
+      }
       switch phase {
       case "mount":
         #if CANVAS_FIELD_EVENTS
-          fieldOrigin = host.snapshot?.nativeTarget(id)
+          mountOrigin = host.snapshot?.nativeTarget(id)
         #endif
         guard field.becomeFirstResponder() else { return finish("UIKit refused first responder") }
         phase = "focus"
         published()
       case "focus":
+        guard shows(label.text == "focused") else { return }
         rows["focus"] = ["text": label.text ?? "", "firstResponder": field.isFirstResponder]
+        #if CANVAS_FIELD_EVENTS
+          fieldOrigin = host.snapshot?.nativeTarget(id)
+        #endif
         guard field.resignFirstResponder() else { return finish("UIKit retained first responder") }
         phase = "blur"
         published()
       case "blur":
+        guard shows(label.text == "blurred") else { return }
         rows["blur"] = ["text": label.text ?? "", "firstResponder": field.isFirstResponder]
         #if CANVAS_FIELD_EVENTS
-          guard let origin = fieldOrigin, let revision = host.snapshot?.header.revision,
+          guard let mount = mountOrigin, let origin = fieldOrigin,
+            mount.target.revision < origin.target.revision,
+            let revision = host.snapshot?.header.revision,
             origin.target.revision < revision, let turns = fieldTurns(session)
           else {
             return finish("field witness needs a replaced publication and its held callback")
           }
           fieldBefore = (turns, revision)
-          host.nativeInput(origin, .focus)
-          phase = "stale-field"
+          var stale = origin
+          stale.target.generation += 1
+          host.nativeInput(stale, .focus)
+          host.nativeInput(mount, .blur)
+          phase = "stale"
           published()
         #endif
-      case "stale-field":
+      case "stale", "held":
         #if CANVAS_FIELD_EVENTS
           guard let before = fieldBefore, let revision = host.snapshot?.header.revision,
-            let turns = fieldTurns(session)
+            let origin = fieldOrigin, let turns = fieldTurns(session)
           else { return finish("field witness lost the turn record") }
-          rows["stale"] = [
+          guard phase == "stale" || shows(turns > before.turns) else { return }
+          rows[phase] = [
             "text": label.text ?? "", "firstResponder": field.isFirstResponder,
             "turns": turns - before.turns, "publications": revision - before.revision,
           ]
+          if phase == "stale" {
+            host.nativeInput(origin, .blur)
+            phase = "held"
+            published()
+            return
+          }
         #endif
         guard let id = find("field-press", session), let button = host.views[id] as? UIButton else {
           return finish("field witness needs a mounted button")
@@ -303,12 +342,14 @@ final class ResidentCanvasPixels {
         phase = "field-press"
         published()
       case "field-press":
+        guard shows(inputLabel.text == "pressed") else { return }
         rows["press"] = ["text": inputLabel.text ?? ""]
         field.text = "Palo"
         field.sendActions(for: .editingChanged)
         phase = "field-edit"
         published()
       case "field-edit":
+        guard shows(inputLabel.text == "Palo") else { return }
         rows["edit"] = ["text": inputLabel.text ?? ""]
         #if DEVELOPMENT
           host.seedOverride = "field-drops-authored-focus"
@@ -477,7 +518,7 @@ final class ResidentCanvasPixels {
       switch phase {
       case "mount":
         if CommandLine.arguments.contains("--check-same-deadline-canvas-wake") {
-          guard let session = host.session, exact_session_live_clock(session, { 1_000_000_000_000 })
+          guard let session = host.session, exact_session_live_clock(session, { canvasClock.get() })
           else {
             return finish("the Canvas fixture could not lend its fixed clock")
           }
@@ -540,7 +581,9 @@ final class ResidentCanvasPixels {
         else {
           return finish("the Canvas replacement did not publish at the same deadline")
         }
-        savedWake()
+        // Lending a different clock would retire the arm under test.
+        let now = due + 1
+        canvasClock.withValue(now) { savedWake() }
         guard let after = turns(session) else {
           return finish("the Canvas session lost its turn record")
         }
@@ -558,7 +601,7 @@ final class ResidentCanvasPixels {
           guard let token = host.wake.arm else {
             return finish("the replacement Canvas timer has no arm")
           }
-          host.wake.fire(host, token, now: due)
+          canvasClock.withValue(now) { host.wake.fire(host, token, now: now) }
           phase = "replacement-wake"
           wakeDeadline = hostNow() + 3_000
           published()

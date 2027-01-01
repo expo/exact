@@ -3,7 +3,9 @@
 //! native-view symbols into apps that declare no `NativeView` nodes (`P9`, `P12`).
 pub mod calls;
 mod frameworks;
-pub use frameworks::sign_frameworks;
+pub(super) use frameworks::{embed as embed_frameworks, link_with_runtime};
+pub use frameworks::{framework_signing_order, sign_frameworks};
+pub(super) mod library;
 pub mod local;
 pub mod reuse;
 mod routes;
@@ -12,6 +14,16 @@ mod views;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Only measuring factories select the main-actor destination and its change observers.
+pub fn emit_destination(origin: Option<&str>, header: &mut String, swift: &mut String) {
+    let prefix = origin.unwrap_or("exact_session_");
+    header.push_str("typedef struct { void *owner; float (*fit)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, float, float *); bool (*changed)(void *, uint64_t); void (*retire)(void *, uint64_t); void (*release)(void *); } ExactNativeDestination;\n");
+    *header +=
+        &format!("bool {prefix}native_destination(void *, const ExactNativeDestination *);\n");
+    *swift += &format!("let updateNativeDestination = {prefix}native_destination\n");
+    *swift += include_str!("../../../native-views/NativeDestination.swift");
+}
 
 /// Loaded providers can decorate a title with or without an app-owned view.
 pub const NAVIGATION_ITEM_HOOK: &str = "@MainActor func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewController) {\n\
@@ -33,9 +45,9 @@ pub const NATIVE_VIEW_HOOKS: &str = "\
   do { try view.syncNativeViewFace(id) }\n\
   catch { view.refuse(String(describing: error)) }\n\
 }\n\
+@MainActor @inline(__always) func nativeViewAnimations(_ view: SessionView, _ enabled: Bool) { AppModuleHost.attached(to: view)?.animatesUpdates = enabled && UIView.inheritedAnimationDuration == 0 }\n\
 @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
-@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
-@MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeViewChild(child) }\n\
+@MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView, keepingDisplay: Bool) { view.retireNativeViewChild(child, keepingDisplay: keepingDisplay) }\n\
 @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeViewChild(child) }\n\
 @MainActor @inline(__always) func syncNativeAccessoryMaskHook(_: SessionView, _ view: UIView, _ adopted: Bool) -> Bool { guard let box = view as? SceneNativeViewContainer else { return false }; box.setAccessoryAdopted(adopted); return true }\n";

@@ -54,7 +54,7 @@ pub(crate) struct Inputs<'a> {
 fn product_workspace(product: Product) -> Result<PathBuf> {
     // A standalone reference build uses the source location only to protect it from writes.
     if cfg!(windows) && matches!(product, Product::Reference) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         return resolve(&root, "resolve the reference build location");
     }
     crate::workspace()
@@ -108,8 +108,31 @@ pub(crate) fn build_with(
 /// new development key, giving the signed APK.
 pub(crate) fn sign(sdk: &Sdk, stage: &Path, files: &[&str]) -> Result<PathBuf> {
     let key = stage.join("development.p12");
-    development_key(sdk, &key, "365")?;
+    development_key(sdk, &key, "365", "development")?;
     sign_with(sdk, stage, files, &key)
+}
+
+// Put small stored entries in space that zipalign would pad before the
+// first library. Keep the original order if they might push it to a later page.
+pub(crate) fn archive_order<'a>(stage: &Path, files: &[&'a str]) -> Result<Vec<&'a str>> {
+    let mut order = files.to_vec();
+    if !files.iter().any(|name| name.ends_with(".so")) {
+        return Ok(order);
+    }
+    let size = |name: &str| io(fs::metadata(stage.join(name)), "size APK input").map(|m| m.len());
+    // The existing directory overestimates the start of the appended files.
+    // zip -X adds a 30-byte local header and the name. Ordinary entries align to four.
+    let mut end = size("unsigned.apk")?;
+    for name in files {
+        end += 30 + name.len() as u64;
+        if !name.ends_with(".so") {
+            end += 3 + size(name)?;
+        }
+    }
+    if end <= PAGE {
+        order.sort_by_key(|name| name.ends_with(".so"));
+    }
+    Ok(order)
 }
 
 /// Stores, aligns and signs as `sign` does, with the development key in `key`.
@@ -122,19 +145,28 @@ pub(crate) fn sign_with(sdk: &Sdk, stage: &Path, files: &[&str], key: &Path) -> 
         archive.args(["-q", "-0", "-X"]);
     }
     run(
-        archive.current_dir(stage).arg("unsigned.apk").args(files),
+        archive
+            .current_dir(stage)
+            .arg("unsigned.apk")
+            .args(archive_order(stage, files)?),
         "store APK entries",
     )?;
     align(sdk, stage)?;
-    sign_aligned(sdk, stage, key)
+    sign_aligned(sdk, stage, key, None)
 }
 
-pub(crate) fn sign_aligned(sdk: &Sdk, stage: &Path, key: &Path) -> Result<PathBuf> {
+pub(crate) fn sign_aligned(
+    sdk: &Sdk,
+    stage: &Path,
+    key: &Path,
+    alias: Option<&str>,
+) -> Result<PathBuf> {
     let signed = stage.join("signed.apk");
     run(
         sdk.command(&sdk.apksigner)
             .args(["sign", "--ks"])
             .arg(key)
+            .args(alias.into_iter().flat_map(|name| ["--ks-key-alias", name]))
             .args([
                 "--ks-pass",
                 &format!("pass:{DEVELOPMENT_PASSWORD}"),
@@ -287,7 +319,8 @@ pub(crate) fn link_hello(
     plan: &Path,
     delivery: bool,
 ) -> Result<(PathBuf, String)> {
-    let mut command = staged_hello_command(|| cargo(workspace, sdk), workspace, &sdk.clang, plan)?;
+    let cargo = || cargo(workspace, sdk);
+    let mut command = staged_hello_command(cargo, workspace, &sdk.clang, plan)?;
     if delivery {
         command
             .env("CC_aarch64_linux_android", &sdk.clang)
@@ -323,6 +356,7 @@ pub(crate) fn only<T>(items: Vec<T>, error: &str) -> Result<T> {
     }
 }
 
+/// A replacement plan must fit the driver selected for the embedded plan.
 pub(crate) fn staged_hello_command(
     cargo: impl Fn() -> Command,
     workspace: &Path,
@@ -332,7 +366,19 @@ pub(crate) fn staged_hello_command(
     let bytes = io(fs::read(plan), "read the compiled Hello plan")?;
     let cache = link_cache(cargo())?;
     let cached = link_input(&cache, "hello-plan", &bytes, 0o444)?;
-    hello_link_command(cargo, workspace, &cache, clang, &cached)
+    let plan = exact_plan::Plan::decode(&bytes)
+        .map_err(|e| format!("decode the staged Android plan: {e}"))?;
+    let selection: &[&str] = if crate::plan::is_fixed_text(&plan) {
+        &FIXED_TEXT
+    } else {
+        &[]
+    };
+    let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached, selection)?;
+    // Hello uses paged code and generates its registry inside the Cargo build.
+    let mut code = exact_core_link::archive_code(&plan);
+    code.paged = true;
+    command.env("EXACT_ORIGIN_CODE", code.to_string());
+    Ok(command)
 }
 
 pub(crate) fn link_cache(mut cargo: Command) -> Result<PathBuf> {
@@ -429,12 +475,15 @@ pub(crate) fn export_hello(
         .map_err(|error| error.to_string())
 }
 
+pub(crate) const FIXED_TEXT: [&str; 2] = ["--cfg=exact_core_product", "--cfg=exact_text_root"];
+
 pub(crate) fn hello_link_command(
     cargo: impl Fn() -> Command,
     workspace: &Path,
     cache: &Path,
     clang: &Path,
     plan: &Path,
+    selection: &[&str],
 ) -> Result<Command> {
     #[derive(serde::Deserialize)]
     struct Release {
@@ -483,9 +532,10 @@ pub(crate) fn hello_link_command(
         format!("--remap-path-prefix=/exact-wrapper/{wrapper_name}=/exact-wrapper/{wrapper_name}"),
         "-Cforce-unwind-tables=no".into(),
         format!(
-            "-Clink-arg=-Wl,--gc-sections,--pack-dyn-relocs=android+relr,-z,max-page-size={PAGE}"
+            "-Clink-arg=-Wl,--gc-sections,--icf=all,--pack-dyn-relocs=android+relr,-z,max-page-size={PAGE}"
         ),
     ]);
+    flags.extend(selection.iter().copied().map(String::from));
     let mut command = cargo();
     command
         .env("RUSTC_WRAPPER", wrapper)
@@ -614,8 +664,44 @@ pub(crate) fn artifact_paths<'a>(
         .filter_map(|file| file.as_str().map(Path::new))
 }
 
+#[cfg(windows)]
+pub(crate) mod key_access;
+
+/// Publish a complete key without replacing one that a concurrent build kept first.
+pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = keystore.parent().ok_or("Missing keystore directory")?;
+    #[cfg(unix)]
+    let made = io(
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent),
+        "stage the development key",
+    )?;
+    #[cfg(windows)]
+    let made = key_access::stage(parent)?;
+    // GetShortPathNameW needs the directory that exists before keytool runs.
+    let key = crate::sdk::tool_path(made.path())?.join("development.p12");
+    make(&key)?;
+    #[cfg(windows)]
+    key_access::protect_key(&key)?;
+    #[cfg(unix)]
+    io(
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)),
+        "restrict the development key to its owner",
+    )?;
+    match fs::hard_link(&key, keystore) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(format!("keep the development key: {error}"))
+        }
+        _ => Ok(keystore.to_path_buf()),
+    }
+}
+
 /// Makes a development key valid for `days` in the keystore `key`.
-pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
+pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str, alias: &str) -> Result<()> {
     run(
         sdk.command(&sdk.keytool)
             .arg("-genkeypair")
@@ -625,7 +711,7 @@ pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
                 "-storepass",
                 DEVELOPMENT_PASSWORD,
                 "-alias",
-                "development",
+                alias,
                 "-keyalg",
                 "RSA",
                 "-validity",

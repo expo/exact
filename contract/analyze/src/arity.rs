@@ -23,12 +23,15 @@ struct Need {
     high: Origin,
     /// The event's optional record, the slot past `min` (`handler_accepts`).
     record: Option<&'static str>,
+    list_action: bool,
+    alternate: Option<&'static str>,
 }
 impl Need {
     fn shifted(&self, bound: usize) -> Self {
         Self {
             min: self.min + bound,
             max: self.max + bound,
+            list_action: self.list_action && bound == 0,
             ..self.clone()
         }
     }
@@ -153,12 +156,16 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         let Target::Action { name, params } = &binding.target else {
             unreachable!()
         };
+        if need.list_action && binding.bound == 0 && Ty::list_action(params) {
+            continue;
+        }
         let arity = params.len();
         let remaining = arity.checked_sub(binding.bound);
         // The record's slot takes the record (`handler_accepts`).
         let record = |n: usize| match need.record {
             Some(record) if n == need.max && need.min < need.max => {
-                matches!(params.last(), Some(Ty::Record(r)) if r == record)
+                matches!(params.last(), Some(Ty::Record(r))
+                    if r == record || need.alternate == Some(r.as_str()))
                     || matches!(params.last(), Some(Ty::Unknown))
             }
             _ => true,
@@ -328,7 +335,13 @@ impl Graph<'_> {
                 max: agreed[agreed.len() - 1],
                 ..need
             };
-            if need.min <= old.min && need.max >= old.max {
+            let narrowed = old.list_action && !need.list_action
+                || old.alternate.is_some() && old.alternate != need.alternate;
+            old.list_action &= need.list_action;
+            if old.alternate != need.alternate {
+                old.alternate = None;
+            }
+            if !narrowed && need.min <= old.min && need.max >= old.max {
                 return Ok(());
             }
             if need.min > old.min {
@@ -411,7 +424,8 @@ impl Graph<'_> {
                             continue;
                         }
                         let event = contract_syntax::typed_event(&attr.name, control);
-                        let (name, given) = match &attr.value {
+                        let action = contract_syntax::switched_handler(&attr.name, &attr.value).0;
+                        let (name, given) = match action {
                             Expr::Ident(name, _) => (name, 0),
                             Expr::Call(name, args, _) => (name, args.len()),
                             _ => continue,
@@ -447,6 +461,8 @@ impl Graph<'_> {
                                 min: *range.start(),
                                 max: *range.end(),
                                 record: contract_types::event_record(event),
+                                list_action: given == 0 && matches!(event, "press" | "delete"),
+                                alternate: contract_types::alternate_event_record(event),
                                 low: origin.clone(),
                                 high: origin,
                             },
@@ -461,9 +477,30 @@ impl Graph<'_> {
                     children,
                     ..
                 } => {
-                    // Slot fills are expanded in the caller's lexical/provider scope.
-                    self.nodes(ci, children, scope, providers)?;
                     let target = self.component_ids[name.as_str()];
+                    let receiver = &self.file.components[target];
+                    if receiver.exposes.is_empty() || children.is_empty() {
+                        self.nodes(ci, children, scope, providers)?;
+                    } else {
+                        let group = self
+                            .types
+                            .component_scope(receiver, &self.types.components[target]);
+                        let mut fill = providers.clone();
+                        for b in &receiver.exposes {
+                            fill.insert(
+                                b.name.clone(),
+                                self.binding(target, &b.expr, &group, b.span),
+                            );
+                        }
+                        for child in children {
+                            let active = if matches!(child, Node::Section { .. }) {
+                                providers
+                            } else {
+                                &fill
+                            };
+                            self.nodes(ci, std::slice::from_ref(child), scope, active)?;
+                        }
+                    }
                     for (i, p) in self.file.components[target].props.iter().enumerate() {
                         let Some(id) = self.params[target][i] else {
                             continue;

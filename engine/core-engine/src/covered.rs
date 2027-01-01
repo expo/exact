@@ -11,10 +11,8 @@
 //! coverage through ordinary row edits. Their scroll and target checks share a snapshot
 //! only for the same reader epoch and router state.
 use super::*;
-use alloc::collections::BTreeSet;
-use exact_core::scene_delta::{PendingItem, StringProperty as Sp, TextNode};
-use exact_core::SlotId;
-use exact_core_plan::vocab::{NodeType, PropId};
+use exact_core::scene_delta::{PendingItem, StringProperty as Sp};
+use exact_core::SmallSort;
 use exact_scene::{flag, Kind};
 
 /// What the pending delta changes of the rows that coverage is read from: nothing, or the
@@ -31,12 +29,19 @@ fn number(id: SlotId) -> u64 {
     u64::from(id.generation) << 32 | u64::from(id.slot)
 }
 
+#[derive(Clone, Copy)]
+enum Preserved {
+    All,
+    Outside(u32),
+    None,
+}
+
 #[derive(Default)]
 pub(super) struct Covered {
-    /// Selected tab range, change length and contents, then covered node numbers.
+    /// Change length and contents, then covered node numbers.
     held: core::cell::Cell<Vec<u64>>,
-    /// Whether the pending delta at this epoch preserves published input and coverage.
-    preserved: core::cell::Cell<Option<(u64, bool)>>,
+    /// Where the pending delta at this epoch preserves published input and coverage.
+    preserved: core::cell::Cell<Option<(u64, Preserved)>>,
     #[cfg(exact_native)]
     input: core::cell::Cell<Option<(u64, Box<Producer>)>>,
 }
@@ -56,42 +61,28 @@ impl Covered {
         self.preserved.set(None);
         #[cfg(exact_native)]
         self.input.take();
-        held.truncate(2);
+        held.clear();
         if held.capacity() > 64 {
             held.shrink_to(16);
         }
         self.held.set(held);
     }
 
-    /// The selected tab's orders, read once of a router.
-    #[cfg(not(exact_native))]
-    fn seat(&self, read: impl FnOnce() -> core::ops::Range<u32>) -> core::ops::Range<u32> {
-        let mut held = self.held.take();
-        if held.is_empty() {
-            let seat = read();
-            held.extend([seat.start, seat.end].map(u64::from));
-        }
-        let seat = held[0] as u32..held[1] as u32;
-        self.held.set(held);
-        seat
-    }
-
     fn hold(&self, moved: &[u64], nodes: &BTreeSet<SlotId>) {
         let mut held = self.held.take();
-        held.resize(2, 0);
+        held.clear();
         held.push(moved.len() as u64);
         held.extend(moved);
         let start = held.len();
         held.extend(nodes.iter().copied().map(number));
-        held[start..].sort_unstable();
+        held[start..].small_sort();
         self.held.set(held);
     }
 
     /// What `read` finds in the covered nodes held under `moved`, or nothing.
     fn read<T>(&self, moved: &[u64], read: impl FnOnce(&[u64]) -> T) -> Option<T> {
         let held = self.held.take();
-        let found = held.get(2..).and_then(|of| {
-            let (&width, rest) = of.split_first()?;
+        let found = held.split_first().and_then(|(&width, rest)| {
             let (change, nodes) = rest.split_at(width as usize);
             (change == moved).then(|| read(nodes))
         });
@@ -100,53 +91,8 @@ impl Covered {
     }
 }
 
-/// The nodes of the entries that are covered: each not on the selected stack, where a
-/// declared tab is selected, and each that is not its outlet's top among those that are. An
-/// entry not mounted keeps the outlet of the entry under it.
-#[cfg(not(exact_native))]
-fn covered<'a>(
-    entries: impl Iterator<Item = &'a (exact_scene::Entry, String)>,
-    selected: Option<&core::ops::Range<u32>>,
-) -> Vec<u32> {
-    let mut entries: Vec<_> = entries.map(|(entry, _)| entry).collect();
-    entries.sort_by_key(|entry| entry.stack_order());
-    let on =
-        |entry: &&&exact_scene::Entry| selected.is_none_or(|s| s.contains(&entry.stack_order()));
-    let partition = |entry: &exact_scene::Entry, outlet| {
-        if entry.presenter_live() {
-            (entry.modal_group, u32::MAX)
-        } else {
-            (outlet, entry.column)
-        }
-    };
-    let (mut top, mut outlet) = (alloc::collections::BTreeMap::new(), 0);
-    let mut modal_top = None;
-    for entry in entries.iter().filter(on) {
-        if entry.node != 0 {
-            outlet = entry.outlet;
-        }
-        if entry.modal_group != 0 && !entry.presenter_live() {
-            modal_top = Some((entry.modal_group, entry.stack_order()));
-        } else {
-            top.insert(partition(entry, outlet), entry.stack_order());
-        }
-    }
-    let takes = |entry: &&&exact_scene::Entry| {
-        if let Some((group, order)) = modal_top.filter(|(g, _)| entry.modal_group <= *g) {
-            (entry.modal_group, entry.stack_order()) == (group, order)
-        } else {
-            top.get(&partition(entry, entry.outlet)) == Some(&entry.stack_order())
-        }
-    };
-    let shown = entries.iter().filter(|entry| entry.node != 0);
-    let covered = shown.filter(|entry| !(on(entry) && takes(entry)));
-    covered.map(|entry| entry.node).collect()
-}
-
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Whether a covered entry holds a scroller, given its slot and its host node.
     pub(super) fn covers(&self, id: SlotId, node: u32) -> bool {
@@ -167,12 +113,13 @@ where
         covered
     }
 
-    /// Whether the pending core delta since the published scene leaves every
-    /// input-eligibility and coverage fact of the published snapshot intact.
+    /// A single target reads its own eligibility and its ancestors' coverage.
+    /// A reader of the whole scene needs every input fact to stand.
     pub(super) fn pending_preserves_published_input(
         &self,
         session: &Session<DATA, SELECT>,
         head: u64,
+        target: Option<u32>,
     ) -> bool {
         #[cfg(test)]
         if self.tests.seed == Seed::FullProjection {
@@ -181,9 +128,17 @@ where
         if self.view.status.routed() || self.view.status.recovering() {
             return false;
         }
+        let scene = &self.view.scene.snapshot();
+        let applies = |preserved| match preserved {
+            Preserved::All => true,
+            Preserved::None => false,
+            Preserved::Outside(root) => target.is_some_and(|node| {
+                !core::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| id == root)
+            }),
+        };
         if let Some((epoch, preserved)) = self.view.covered.preserved.get() {
             if epoch == head {
-                return preserved;
+                return applies(preserved);
             }
         }
         let Some(last) = self.view.last.as_ref() else {
@@ -194,25 +149,37 @@ where
             return false;
         }
         let core = session.style_reader();
-        let guard = PendingInput {
+        let mut guard = PendingInput {
             view: &self.view,
             core: &core,
             last,
-            scene: &self.view.scene.snapshot(),
+            scene,
+            preserved: Preserved::All,
             dup_keys: core::cell::OnceCell::new(),
             #[cfg(exact_native)]
-            tab_routes: last.nav.is_some()
-                && self.plan.routes.iter().filter(|r| r.tab).nth(1).is_some(),
+            bars: core::cell::OnceCell::new(),
         };
-        let preserved = core.visit_pending(|item| guard.preserves(item).is_some()) == Some(true);
+        let preserved = match core.visit_pending(|item| guard.preserves(item).is_some()) {
+            Some(true) => guard.preserved,
+            _ => Preserved::None,
+        };
         self.view.covered.preserved.set(Some((head, preserved)));
-        preserved
+        applies(preserved)
     }
 
     /// Scroll and target checks share one projection per reader epoch and router state.
     #[cfg(exact_native)]
     pub(super) fn with_input_scene<T>(
         &self,
+        read: impl FnOnce(&exact_scene::Snapshot) -> T,
+    ) -> Option<T> {
+        self.with_input_scene_for(None, read)
+    }
+
+    #[cfg(exact_native)]
+    fn with_input_scene_for<T>(
+        &self,
+        target: Option<u32>,
         read: impl FnOnce(&exact_scene::Snapshot) -> T,
     ) -> Option<T> {
         let view = &self.view;
@@ -222,7 +189,7 @@ where
             && !view.status.recovering()
             && view.last.is_some()
             && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                || self.pending_preserves_published_input(session, base.head))
+                || self.pending_preserves_published_input(session, base.head, target))
         {
             return Some(read(view.scene.snapshot()));
         }
@@ -244,14 +211,93 @@ where
         scene
             .walk_projection(None, alloc::borrow::Cow::Borrowed(&tables))
             .ok()?;
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        scene.inherit_modal_panels(view.scene.snapshot());
         let result = read(scene.snapshot());
         cache.set(Some((base.head, scene)));
         Some(result)
     }
 
+    pub(super) fn slot_inert(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        slot: SlotId,
+    ) -> bool {
+        if SELECT & exact_core_plan::CARRIED == 0 {
+            return false;
+        }
+        // Visibility stops inheriting at the nearest declaration. Inertness
+        // still applies through an explicitly visible child.
+        let mut visible = (!self.view.sites.projects_visibility()).then_some(true);
+        let mut inert = false;
+        let mut current = Some(slot);
+        while let Some(id) = current {
+            current = reader
+                .with_row(id, |row| {
+                    visible =
+                        visible.or_else(|| publication::visibility::declared(&row.properties));
+                    inert = visible == Some(false)
+                        || row.properties.flag(PropId::Inert as u16) == Some(true)
+                        || self.view.sites.canvas_hidden(row);
+                    if inert {
+                        return None;
+                    }
+                    #[cfg(exact_native)]
+                    if self.view.sites.has_dialogs()
+                        && self
+                            .view
+                            .numbers
+                            .held(id)
+                            .is_some_and(|node| self.view.scene.snapshot().modal_dialog(node))
+                    {
+                        return None;
+                    }
+                    if self
+                        .view
+                        .active_modal(id, || row.properties.navigation_key())
+                    {
+                        return None;
+                    }
+                    #[cfg(not(exact_core_product))]
+                    if self.owns_input(row) {
+                        return None;
+                    }
+                    row.layout.and_then(|l| l.parent)
+                })
+                .flatten();
+        }
+        inert
+    }
+
+    /// Whether this row is the open dialog that owns input.
+    #[cfg(not(exact_core_product))]
+    fn owns_input(&self, row: &TextNode) -> bool {
+        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
+        top.is_some_and(|top| matches!(crate::screen::dialog(row, Some(top)), Some((_, true))))
+    }
+
+    /// Whether a cover or authored inertness keeps `node` from input. A scene without native
+    /// dialogs does not say which one is open, so the session does. Linux and Windows present
+    /// dialogs themselves, so theirs is such a scene even in a build with native views.
+    pub(super) fn scene_inert(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
+        #[cfg(all(exact_native, not(exact_core_product)))]
+        if self.view.sites.has_dialogs() {
+            return scene.inert(node);
+        }
+        #[cfg(not(exact_core_product))]
+        if scene.inert(node) && !scene.navigation_covered(node) {
+            let reader = self.session.as_ref().map(|s| s.reader());
+            return scene.authored_inert_with(node, |at| {
+                let row = reader.as_ref().and_then(|r| r.get(r.resolve(at)?));
+                row.is_some_and(|row| self.owns_input(&row))
+            });
+        }
+        scene.inert(node)
+    }
+
     fn judged(&self, id: SlotId, node: u32) -> bool {
         if !self.navigates() {
-            return self.view.scene.snapshot().inert(node);
+            return self.scene_inert(&self.view.scene.snapshot(), node);
         }
         if self.view.last.is_some()
             && self
@@ -259,35 +305,44 @@ where
                 .as_ref()
                 .is_some_and(|s| self.view.status.offset_only(s.core()))
         {
-            return self.published_covers(id, node);
+            return self.published_covers(id, node, true);
         }
         #[cfg(test)]
         if self.tests.seed == Seed::PresentedScroll {
             return self.view.scene.snapshot().inert(node);
         }
         #[cfg(exact_native)]
-        if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
+        if self.view.status.dirty() && (self.view.sites.has_dialogs() || self.view.sites.navigation)
+        {
+            // An unpublished node can borrow coverage from its nearest published parent.
+            let target = self
+                .view
+                .numbers
+                .held(id)
+                .filter(|&n| n == node && self.view.scene.snapshot().item(n).is_some());
             return self
-                .with_input_scene(|scene| self.published_covers_in(scene, id, node))
+                .with_input_scene_for(target, |scene| {
+                    self.scene_inert(scene, self.published_node(scene, id, node))
+                })
                 .unwrap_or(true);
         }
-        let moved = match self.view.status.dirty() {
+        // Authored inertness follows the live state. A clean scene already has it.
+        let session = self.session.as_ref().expect("a mounted scroller");
+        let dirty = self.view.status.dirty();
+        if dirty && self.slot_inert(&session.reader(), id) {
+            return true;
+        }
+        let moved = match dirty {
             true => self.moved(),
             false => Moved::default(),
         };
-        #[cfg(test)]
-        let moved = match self.tests.seed {
-            Seed::BlindCoverage => Moved::default(),
-            _ => moved,
-        };
         if !self.view.status.routed() && moved.is_empty() {
-            return self.published_covers(id, node);
+            return self.published_covers(id, node, !dirty);
         }
         #[cfg(test)]
         if self.tests.seed == Seed::RepeatedCoverage {
             self.view.covered.forget();
         }
-        let session = self.session.as_ref().expect("a mounted scroller");
         let covers = |nodes: &[u64]| {
             let covered = |at| nodes.binary_search(&number(at)).is_ok();
             session.reader().ancestor(id, covered).is_some()
@@ -315,27 +370,31 @@ where
         ROUTES && self.plan.router.is_some()
     }
 
-    /// The orders of the selected tab's visits, or none where the tab is not declared.
-    #[cfg(not(exact_native))]
-    fn seated(&self) -> Option<core::ops::Range<u32>> {
-        #[cfg(test)]
-        if self.tests.seed == Seed::FlatTabs {
-            return None;
+    /// What the published scene covers, with its authored inertness if `authored`.
+    fn published_covers(&self, id: SlotId, node: u32, authored: bool) -> bool {
+        #[cfg(all(test, not(exact_native)))]
+        if matches!(self.tests.seed, Seed::FlatTabs | Seed::RepeatedCoverage) {
+            return self.live_coverage().is_none_or(|nodes| {
+                self.session
+                    .as_ref()
+                    .unwrap()
+                    .reader()
+                    .ancestor(id, |n| nodes.contains(&n))
+                    .is_some()
+            });
         }
-        let session = self.session.as_ref()?;
-        let seat = self.view.covered.seat(|| routing::seat(session));
-        (!seat.is_empty()).then_some(seat)
+        let scene = &self.view.scene.snapshot();
+        let target = self.published_node(scene, id, node);
+        match authored {
+            true => self.scene_inert(scene, target),
+            false => scene.navigation_covered(target),
+        }
     }
 
-    /// The same, by the published scene: its own rule, but that the stack of a declared tab
-    /// is the one selected. A node newly mounted while a revision is held is not yet in the
+    /// A node newly mounted while a revision is held is not yet in the
     /// published scene, so its nearest published ancestor stands for it.
-    fn published_covers(&self, id: SlotId, node: u32) -> bool {
-        self.published_covers_in(&self.view.scene.snapshot(), id, node)
-    }
-
-    fn published_covers_in(&self, scene: &exact_scene::Snapshot, id: SlotId, node: u32) -> bool {
-        let target = if scene.item(node).is_some() {
+    fn published_node(&self, scene: &exact_scene::Snapshot, id: SlotId, node: u32) -> u32 {
+        if scene.item(node).is_some() {
             node
         } else if let Some(session) = self.session.as_ref() {
             let reader = session.reader();
@@ -355,71 +414,7 @@ where
             found
         } else {
             node
-        };
-        #[cfg(not(exact_native))]
-        if let Some(last) = &self.view.last {
-            return self.covered_in(scene, last, target);
         }
-        scene.inert(target)
-    }
-
-    /// Whether a covered entry holds a node of `scene`, whose projection is `last`. Where a
-    /// declared tab is selected, the entries of its stack are covered by the entries over
-    /// them there, and every other entry is; an entry not mounted keeps the outlet of the
-    /// one under it. The scene's own rule, which numbers the visits of every tab in one
-    /// order, stands for a router with none, and is asked at once where the product's links
-    /// select no tab.
-    #[cfg(not(exact_native))]
-    fn covered_in(
-        &self,
-        scene: &exact_scene::Snapshot,
-        last: &publication::Projection,
-        node: u32,
-    ) -> bool {
-        let tabs = SELECT & self.links.property_mask & exact_core_plan::TABS != 0;
-        #[cfg(test)]
-        let tabs = tabs || self.tests.seed == Seed::ScannedRoutes;
-        if !tabs {
-            return scene.inert(node);
-        }
-        let route = self.session.as_ref().and_then(Session::route);
-        let read = || {
-            #[cfg(test)]
-            self.tests
-                .declarations_read
-                .set(self.tests.declarations_read.get() + 1);
-        };
-        let selected = route.and_then(|(routes, value)| routes.selected(value, read));
-        #[cfg(test)]
-        let selected = selected.filter(|_| self.tests.seed != Seed::FlatTabs);
-        let Some(selected) = selected else {
-            return scene.inert(node);
-        };
-        let entry = |visit: u64| {
-            #[cfg(test)]
-            self.tests
-                .entries_read
-                .set(self.tests.entries_read.get() + 1);
-            Some(last.tables.sides.entries.get(&visit)?.0)
-        };
-        let covered = |node: u32| {
-            let keyed = last.keyed.nodes.get(&node);
-            let held = keyed.and_then(|(visit, _)| entry(*visit));
-            let Some(held) = held.filter(|held| held.node == node) else {
-                return false;
-            };
-            let Some(mut over) = selected.over(held.order) else {
-                return true;
-            };
-            let mut outlet = held.outlet;
-            over.any(|visit| {
-                if let Some(over) = entry(visit).filter(|over| over.node != 0) {
-                    outlet = over.outlet;
-                }
-                outlet == held.outlet
-            })
-        };
-        core::iter::successors(Some(node), |node| scene.parent(*node)).any(covered)
     }
 
     /// The change the pending delta makes to the rows coverage is read from.
@@ -444,10 +439,7 @@ where
         };
         // What a row says: its key, where it has an outlet, and whether it is one itself.
         let says = |row: &TextNode| {
-            let key = row
-                .properties
-                .string(Sp::NavigationKey)
-                .and_then(|s| s.with_str(|s| s.parse::<u64>().ok()));
+            let key = row.properties.navigation_key();
             (key.filter(|_| outlet(row)), back(row).is_some())
         };
         let said = |number: u32| {
@@ -486,7 +478,7 @@ where
             let mut repeated = last.keyed.by_key.values().any(|nodes| nodes.len() > 1)
                 || made.iter().any(|key| last.keyed.by_key.contains_key(key));
             if !repeated && made.len() > 1 {
-                made.sort_unstable();
+                made.small_sort();
                 repeated = made.windows(2).any(|w| w[0] == w[1]);
             }
             if repeated {
@@ -505,7 +497,17 @@ where
         core.table_work()
             .count(|c| c.pending_projected += tables.items.len() as u64);
         #[cfg(not(exact_native))]
-        let nodes = covered(tables.sides.entries.values(), self.seated().as_ref());
+        let nodes = {
+            let entries = tables.sides.entries.values().map(|&(e, _)| e);
+            #[cfg(test)]
+            let entries = entries.map(|mut e| {
+                if self.tests.seed == Seed::FlatTabs {
+                    e.presented_stack = 0;
+                }
+                e
+            });
+            exact_scene::Snapshot::covered_entry_roots(entries)
+        };
         #[cfg(exact_native)]
         let nodes = {
             let mut producer =
@@ -529,9 +531,10 @@ struct PendingInput<'a, const SELECT: u32> {
     core: &'a exact_core_plan::paint::Reader<'a>,
     last: &'a publication::Projection,
     scene: &'a exact_scene::Snapshot,
+    preserved: Preserved,
     dup_keys: core::cell::OnceCell<bool>,
     #[cfg(exact_native)]
-    tab_routes: bool,
+    bars: core::cell::OnceCell<super::tab_bar::BarReads<'a>>,
 }
 
 impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
@@ -541,13 +544,11 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return true;
         }
         #[cfg(exact_native)]
-        if row.properties.string(Sp::Href).is_some_and(|h| {
-            h.with_str(|s| {
-                !s.is_empty()
-                    && (!s.starts_with('/') || s.starts_with("//"))
-                    && !valid_href_scheme(s)
-            })
-        }) {
+        if row
+            .properties
+            .string(Sp::Href)
+            .is_some_and(|h| !h.with_str(exact_core_plan::href))
+        {
             return true;
         }
         site.node_type == NodeType::Head as u8
@@ -557,22 +558,26 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
     }
 
     // A missing site, parent or published row needs the same walk as a changed input fact.
-    fn preserves(&self, item: PendingItem<'_>) -> Option<()> {
+    fn preserves(&mut self, item: PendingItem<'_>) -> Option<()> {
         match item {
             PendingItem::Created(row) => self.row(row, true),
             PendingItem::Updated(row) => self.row(row, false),
             PendingItem::Parent(id) => {
-                self.independent(id)?;
+                self.independent(id, None)?;
+                #[cfg(all(exact_native, exact_invokers))]
+                if self.last.dialogs.repeated_ids() {
+                    return None;
+                }
                 let dup = self
                     .dup_keys
                     .get_or_init(|| self.last.keyed.by_key.values().any(|nodes| nodes.len() > 1));
                 (!*dup).then_some(())
             }
             PendingItem::Removed(id) => {
-                let node = self.independent(id)?;
+                let node = self.independent(id, None)?;
                 #[cfg(exact_native)]
-                if let Some(nav) = &self.last.nav {
-                    let name = nav.nodes.get(&node)?.props.name.as_deref();
+                if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
+                    let name = nav.nodes.get(&node)?.name.as_deref();
                     if name.is_some_and(|s| nav.watched_names.contains(s))
                         || self
                             .scene
@@ -588,41 +593,54 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         }
     }
 
-    fn independent(&self, id: SlotId) -> Option<u32> {
+    fn independent(&self, id: SlotId, _update: Option<&TextNode>) -> Option<u32> {
         let node = self.view.numbers.held(id)?;
         if self.scene.item(node)?.node.kind == Kind::Head as u32 {
             return None;
         }
         #[cfg(exact_native)]
-        if self.last.nav.as_ref().is_some_and(|nav| {
-            nav.touches_chrome(node, self.tab_routes, &self.last.tables.sides, self.scene)
-        }) || (self.view.sites.dialogs
-            && (self.last.dialogs.has_dialog_binding(node)
-                || self.last.dialogs.in_dialog(self.scene, node)))
+        if const { SELECT & exact_core_plan::NATIVE_BAR != 0 }
+            && self.last.nav.as_ref().is_some_and(|nav| {
+                let reads =
+                    || super::tab_bar::BarReads::new(nav, &self.last.tables.sides, self.scene);
+                self.bars.get_or_init(reads).touch(node)
+            })
+            || (self.view.sites.has_dialogs()
+                && (self.last.dialogs.touches_dialog_binding(node, _update)
+                    || self.last.dialogs.in_dialog(self.scene, node)))
         {
             return None;
         }
         Some(node)
     }
 
-    fn row(&self, row: &TextNode, created: bool) -> Option<()> {
+    fn row(&mut self, row: &TextNode, created: bool) -> Option<()> {
         let sites = &self.view.sites;
+        if sites.projects_visibility() && publication::visibility::changed(self.core, row.id) {
+            return None;
+        }
         let (kind, site) = sites.site(self.core, row.id)?;
         let p = &row.properties;
         if publication::navigates(row) || self.row_error(row, site) {
             return None;
         }
         #[cfg(exact_native)]
-        if sites.dialogs && row_touches_dialogs(p) {
+        if sites.has_dialogs()
+            && (row_touches_dialogs(p)
+                || created
+                    && p.string(Sp::Id)
+                        .is_some_and(|id| id.with_str(|id| self.last.dialogs.names(id))))
+        {
             return None;
         }
         let carried = SELECT & exact_core_plan::CARRIED != 0;
-        let inert = carried && p.flag(PropId::Inert as u16) == Some(true);
+        let inert =
+            carried && (p.flag(PropId::Inert as u16) == Some(true) || sites.canvas_hidden(row));
         let parent = row.layout.and_then(|l| l.parent);
         if created {
             // The parent splice checks where the new subtree attaches.
             #[cfg(exact_native)]
-            if let Some(nav) = &self.last.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 if p.string(Sp::NavigationBar).is_some()
                     || p.string(Sp::NavigationScroll).is_some()
                     || p.string(Sp::SemanticTag).is_some_and(|s| s == "header")
@@ -634,21 +652,34 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             return (!inert && parent.is_some()).then_some(());
         }
-        let node = self.independent(row.id)?;
+        let node = self.independent(row.id, Some(row))?;
         let published = &self.scene.item(node)?.node;
-        let hidden = publication::hidden_label(kind, site);
-        let disabled = carried && p.flag(PropId::Disabled as u16) == Some(true);
+        let hidden = site.hidden;
+        let disabled = carried
+            && (p.flag(PropId::Disabled as u16) == Some(true)
+                || !cfg!(exact_android_canvas) && publication::helpers::read_only_picker(kind, p));
         if self.last.keyed.holds(node)
             || parent.map(|p| self.view.numbers.held(p)) != self.scene.parent(node).map(Some)
-            || (inert || hidden) != (published.flags & flag::AUTHOREDINERT != 0)
-            || disabled != (published.flags & flag::DISABLED != 0)
         {
             return None;
         }
+        if (inert || hidden) != (published.flags & flag::AUTHOREDINERT != 0)
+            || disabled != (published.flags & flag::DISABLED != 0)
+        {
+            // One changed subtree fits in the epoch cache. More changes need the live scene.
+            if !matches!(self.preserved, Preserved::All) {
+                return None;
+            }
+            self.preserved = Preserved::Outside(node);
+        }
         if site.node_type == NodeType::Control as u8 {
-            let (current, _) =
-                publication::Sites::<SELECT>::kind(&sites.plan, site, Some(row), sites.hidden_text)
-                    .ok()?;
+            let (current, _) = publication::Sites::<SELECT>::kind(
+                &sites.plan,
+                site,
+                Some(row),
+                sites.hidden_text(),
+            )
+            .ok()?;
             if current as u32 != published.kind {
                 return None;
             }
@@ -672,23 +703,12 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             if !same_href || interactive != effect.is_none_or(|(r, _)| r.interactive != 0) {
                 return None;
             }
-            #[cfg(target_os = "ios")]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && kind == Kind::Text
-                && site.press
-                && (p.role() == Some(exact_scene::Role::Button as u32)
-                    && parent
-                        .and_then(|id| sites.site(self.core, id))
-                        .is_some_and(|(k, _)| k == Kind::Text))
-                    != (published.flags & flag::PRESSABLE != 0)
-            {
-                return None;
-            }
-            if let Some(nav) = &self.last.nav {
-                let update =
-                    crate::native::Navigation::extract(node, row, (kind, site), &sites.plan, None)
-                        .ok()?;
-                if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
+                let mut update =
+                    crate::native::Navigation::extract(node, row, site, &sites.plan).ok()?;
+                let held = nav.nodes.get(&node)?;
+                update.props.keep_disabled(held);
+                if update.route.is_some() || update.props != **held {
                     return None;
                 }
             }
@@ -702,16 +722,5 @@ fn row_touches_dialogs(p: &exact_core::scene_delta::Properties) -> bool {
     p.string(Sp::SemanticTag).is_some_and(|s| s == "dialog")
         || p.string(Sp::RoleTokens)
             .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role))
-        || p.string(Sp::Id).is_some()
         || crate::native::has_dialog_prop(p)
-}
-
-#[cfg(exact_native)]
-pub(crate) fn valid_href_scheme(href: &str) -> bool {
-    href.split_once(':').is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && scheme.chars().enumerate().all(|(i, c)| {
-                c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
-            })
-    })
 }

@@ -1,9 +1,9 @@
 # LLP 1105: The status bar's style, declared from state
 
 **Type:** RFC
-**Status:** Implemented for linked UIKit apps
+**Status:** Implemented for linked UIKit apps and system bar icon contrast on Android
 **Related:** LLP 1172.023.000, LLP 1242
-**Governs:** `apple/system-bars/SystemBars.swift`, `apple/tool/tests/navigation/system_bars.contract`
+**Governs:** `apple/system-bars/SystemBars.swift`, `apple/tool/tests/navigation/system_bars.contract`, `android/hybrid/app/src/main/java/exact/android/window/StatusBar.kt`
 
 ## 1. Declarations
 
@@ -25,6 +25,12 @@ An explicit false requests visibility. UIKit decides whether to honor a
 request. The declaration leaves navigation bars, tab bars and scroll indicator
 insets under their existing owners.
 
+On iOS, `-exact-defer-system-gestures="bottom"` asks UIKit to let a stroke
+start at the bottom edge. The literal names distinct physical edges
+(`top`, `left`, `bottom`, `right`) separated by spaces. `none` cancels an
+ancestor's request. UIKit decides when a repeated swipe invokes Home.
+The preference leaves the home indicator and status bar alone.
+
 ## 2. Controller scope
 
 The window and each presented navigation stack hold separate preferences.
@@ -36,7 +42,7 @@ Inspect the retained declarations and their view ancestors at the end of
 each scene application. Check again in the navigation controller's
 `didShow` callback because UIKit can attach the revealed page after the
 revision that popped the detail page. Skip missing placements, hidden branches and branches
-with zero opacity. Resolve style and visibility separately. A descendant
+with zero opacity. Resolve style, visibility and the set of deferred edges separately. A descendant
 wins over its ancestor. Between branches, compare layer depth at the split,
 then scene order. Removing the winner reveals the next preference. Without
 one, use the controller's normal behavior.
@@ -48,8 +54,8 @@ no extra layout pass in the engine.
 
 ## 3. Scope and checks
 
-The Apple build selects the controller source for a plan with a style
-or visibility declaration and for a reloadable host with native hints.
+The Apple build selects the controller source for a plan with a style,
+visibility or gesture declaration and for a reloadable host with native hints.
 An animation alone does not select the source. Both development templates
 advertise the linked controller preferences as `system_bars` (LLP 1242 D2).
 Check that withholding that capability still admits animation alone, scroll
@@ -59,6 +65,9 @@ The linked app uses controller-based status bar appearance. The manifest's
 fixed `host.ios.statusBarHidden` option opts out of controller control on
 systems that honor it. Other hosts do not consume these UIKit preferences.
 
+Run `cargo test -p exact-apple-tool --test navigation_phase fullscreen_defers -- --ignored`
+to check the bottom edge on a full-screen controller and the unchanged
+presenter before, during and after the presentation.
 Run `cargo test -p exact-apple-tool --lib status_bar_declarations` to check
 link selection with and without a declaration. Run
 `cargo test -p exact-apple-tool --test navigation_phase system_bars_follow -- --ignored`
@@ -91,3 +100,44 @@ it unchanged. The control must follow the sampled guide within half a point
 at every observation. The last sample must reach the settled guide. Run
 `cargo test -p exact-apple-tool --test navigation_phase status_bar_samples`
 to reject a missing sample, a stale endpoint or a control that moves late.
+
+## 4. Android system bar icons
+
+A page may have a pale header and a dark footer. Resolve `status-bar-style`
+and `-exact-navigation-bar-style` independently. Each takes `light-content`,
+`dark-content` or `auto`. Only Android accepts the navigation preference.
+
+For each bar the last declaration in canvas paint order that intersects
+the bar chooses its icons. When the window reserves an inset, use the
+adjacent content pixel. Navigation can be at the bottom or on either side.
+Measure the canvas in window coordinates. If a native tab bar separates
+the canvas from the navigation inset, the buttons follow the system theme.
+Apply the displayed transform, height, scroll position and ancestor clips
+before testing the intersection.
+A covered page, closed dialog or transparent branch cannot win.
+A branch fading in or out can win at half the visible endpoint's opacity
+or above. Include gesture opacity in the sample. Reversing the fade keeps
+the same threshold. A transition between two visible opacities keeps the
+icons. If a fade to zero interrupts it, measure from the last drawn opacity.
+`thePageChoosesTheStatusIconsAndTheThemeTheButtons` and `stylePlayback`
+check the threshold and the interruption.
+A dialog with its own canvas uses its root status declaration in its
+own window. A sheet chooses its navigation icons from the surface under
+the buttons. The page keeps its choices while the dialog is open.
+
+`auto` follows the local colour scheme. Without a visible declaration
+for a bar, the system theme chooses its icons. Seed both bars from the
+theme before the first frame.
+Keep the last choice throughout predictive Back, even without a preview.
+Sample the settled scene on completion, cancellation or callback removal.
+Use the decor view flags on Android 10 and the window insets controller
+on later versions. Android does not animate or hide the bars on request.
+
+`checkStatusBars` in the canvas probe checks both bars during predictive
+Back, opposite styles on a full page and the theme after a preference is
+removed. It checks reserved insets and gaps on all three navigation
+edges and a parent offset at the bottom.
+
+In the Android canvas probe, moving the badge out of a rounded corner
+must change the winning declaration. Scrolling it past the top edge must
+restore the parent. Removing that parent’s preference leaves no override.

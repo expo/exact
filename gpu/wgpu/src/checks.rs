@@ -1,115 +1,4 @@
 use super::*;
-#[test]
-fn texture_creation_uses_dimensions_and_readback_uses_buffer_limit() {
-    let device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
-    let texture = Handle::new(0, 1);
-    let mut frame = Frame {
-        commands: vec![Command::CreateTexture(
-            texture,
-            TextureDesc {
-                size: Size {
-                    width: 16,
-                    height: 16,
-                },
-                format: Format::Rgba16Float,
-                usage: TextureUsage::COPY_SRC,
-                samples: SampleCount::One,
-                layers: 0,
-            },
-        )],
-        bytes: vec![],
-    };
-    let limits = wgpu::Limits {
-        max_texture_dimension_2d: 32,
-        max_buffer_size: 1024,
-        ..Default::default()
-    };
-    assert!(device.check_limits(&frame, &limits).is_ok());
-    frame
-        .commands
-        .push(Command::ReadTexture { texture, into: 0 });
-    assert_eq!(
-        device
-            .check_limits(&frame, &limits)
-            .unwrap_err()
-            .command_index,
-        1
-    );
-    frame.commands.pop();
-    if let Command::CreateTexture(_, d) = &mut frame.commands[0] {
-        d.size.width = 33;
-    }
-    assert_eq!(
-        device
-            .check_limits(&frame, &limits)
-            .unwrap_err()
-            .command_index,
-        0
-    );
-}
-#[cfg(debug_assertions)]
-fn steady_uploads(replace_belt: bool) -> u64 {
-    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
-    device.submit(
-        SubmissionId(1),
-        &Frame {
-            commands: vec![Command::CreateBuffer(
-                Handle::new(0, 1),
-                BufferDesc {
-                    size: 65536,
-                    usage: BufferUsage::COPY_DST,
-                },
-            )],
-            bytes: vec![],
-        },
-    );
-    let frame = Frame {
-        commands: vec![Command::WriteBuffer {
-            buffer: Handle::new(0, 1),
-            offset: 0,
-            bytes: ByteRange {
-                offset: 0,
-                length: 65536,
-            },
-        }],
-        bytes: vec![0; 65536],
-    };
-    let mut allocations = 0;
-    for i in 0..101 {
-        if replace_belt {
-            device.uploads = UploadBelt::new();
-        }
-        let before = device.staging_allocations();
-        device.submit(SubmissionId(i + 2), &frame);
-        if i > 0 {
-            allocations += device.staging_allocations() - before;
-        }
-        device
-            .raw
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
-        assert!(
-            device
-                .poll()
-                .iter()
-                .all(|r| !matches!(r.body, ReplyBody::Fault { .. } | ReplyBody::Refused(_)))
-        );
-    }
-    eprintln!(
-        "STAGING steady_frames=100 bytes_per_frame=65536 replace_belt={replace_belt} allocations={allocations}"
-    );
-    allocations
-}
-#[cfg(debug_assertions)]
-#[test]
-fn steady_uploads_allocate_zero_after_first_frame() {
-    assert_eq!(steady_uploads(false), 0);
-}
-#[cfg(debug_assertions)]
-#[test]
-fn seeded_upload_replaces_belt_each_frame() {
-    assert_ne!(steady_uploads(true), 0);
-}
 fn creation(source: &[u8]) -> Frame {
     Frame {
         commands: vec![
@@ -312,6 +201,72 @@ fn generation_acceptance(reuse: bool) -> bool {
         .any(|r| matches!(&r.body,ReplyBody::Refused(e) if e.reason.contains("stale generation")))
 }
 #[test]
+fn storage_grants_do_not_extend_render_target_features() {
+    let device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let check = |frame: &Frame| device.check_limits(frame, &device.raw.limits());
+    let mut frame = exact_gpu_web_fixture::scene(1);
+    let index = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::CreateRenderPipeline(..)))
+        .unwrap();
+    let component = BlendComponent {
+        src: BlendFactor::One,
+        dst: BlendFactor::One,
+        operation: BlendOp::Add,
+    };
+    for (format, samples, blend, reason) in [
+        (Format::R32Float, SampleCount::One, true, "blending"),
+        (Format::R32Uint, SampleCount::Four, false, "multisampling"),
+    ] {
+        let Command::CreateRenderPipeline(_, d) = &mut frame.commands[index] else {
+            unreachable!()
+        };
+        d.samples = samples;
+        d.targets[0].format = format;
+        d.targets[0].blend = blend.then(|| BlendState {
+            color: component.clone(),
+            alpha: component.clone(),
+        });
+        let error = check(&frame).unwrap_err();
+        assert_eq!(error.command_index, index as u32);
+        assert!(error.reason.contains(reason));
+    }
+    frame.commands = vec![Command::CreateTexture(
+        Handle::new(0, 1),
+        TextureDesc {
+            size: Size {
+                width: 4,
+                height: 4,
+            },
+            format: Format::R32Uint,
+            layers: 0,
+            samples: SampleCount::Four,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+        },
+    )];
+    assert!(check(&frame).unwrap_err().reason.contains("multisampling"));
+    let Command::CreateTexture(_, d) = &mut frame.commands[0] else {
+        unreachable!()
+    };
+    d.samples = SampleCount::One;
+    check(&frame).unwrap();
+}
+
+#[test]
+fn recovery_preserves_each_storage_format_grant() {
+    for (index, name) in ["R8Unorm", "Rg16Float"].into_iter().enumerate() {
+        let mut partial = [true; 2];
+        partial[index] = false;
+        let error = check_storage_recovery([true; 2], partial).unwrap_err();
+        assert!(error.contains(name), "{error}");
+        check_storage_recovery(partial, partial).unwrap();
+        check_storage_recovery(partial, [true; 2]).unwrap();
+    }
+    check_storage_recovery([false; 2], [false; 2]).unwrap();
+}
+
+#[test]
 fn old_handles_are_refused_after_recovery() {
     assert!(generation_acceptance(false));
 }
@@ -346,74 +301,6 @@ fn seeded_creation_uses_readback_limit() {
     assert!(device.check_limits(&frame, &limits).is_ok());
     device.limit_create_by_readback = true;
     assert!(!device.check_limits(&frame, &limits).is_ok());
-}
-#[test]
-fn timestamp_conversion_handles_period_order_and_invalid_inputs() {
-    type Convert = fn(u64, u64, f32) -> Option<u64>;
-    let check = |f: Convert| -> Result<(), String> {
-        if f(100, 100, 1.0) != Some(0) {
-            return Err("equal ticks must yield 0 ns".into());
-        }
-        if f(0, u64::MAX, 1.0) != Some(u64::MAX) {
-            return Err(format!(
-                "unit period u64::MAX gave {:?}",
-                f(0, u64::MAX, 1.0)
-            ));
-        }
-        if f(100, 200, 41.666_668) != Some(4_167) {
-            return Err(format!("scaled ticks gave {:?}", f(100, 200, 41.666_668)));
-        }
-        if f(200, 100, 1.0).is_some() {
-            return Err("inverted ticks must yield None".into());
-        }
-        if f(0, 1 << 63, 2.0).is_some() || f(0, u64::MAX, 2.0).is_some() {
-            return Err("overflowing ticks must yield None".into());
-        }
-        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            if f(10, 20, bad).is_some() {
-                return Err(format!("invalid period {bad} must yield None"));
-            }
-        }
-        Ok(())
-    };
-    check(execute::ticks_to_nanos).unwrap();
-    let seeded_saturating: Convert = |start, end, period| {
-        if !period.is_finite() || period <= 0.0 {
-            return None;
-        }
-        if period == 1.0 {
-            return Some(end.saturating_sub(start));
-        }
-        let rounded = ((end.saturating_sub(start) as f64) * f64::from(period)).round();
-        (rounded.is_finite() && rounded < 18_446_744_073_709_551_616.0).then_some(rounded as u64)
-    };
-    assert!(
-        check(seeded_saturating)
-            .expect_err("inverted tick seed not refused")
-            .contains("inverted ticks")
-    );
-    let seeded_overflow_le: Convert = |start, end, period| {
-        if !period.is_finite() || period <= 0.0 {
-            return None;
-        }
-        let delta = end.checked_sub(start)?;
-        if period == 1.0 {
-            return Some(delta);
-        }
-        let nanos = (delta as f64) * f64::from(period);
-        (nanos.is_finite() && nanos <= u64::MAX as f64).then_some(nanos.round() as u64)
-    };
-    assert!(
-        check(seeded_overflow_le)
-            .expect_err("2^64 overflow seed not refused")
-            .contains("overflowing ticks")
-    );
-    let seeded_unscaled: Convert = |start, end, _| end.checked_sub(start);
-    assert!(
-        check(seeded_unscaled)
-            .expect_err("unscaled tick seed not refused")
-            .contains("scaled ticks")
-    );
 }
 #[test]
 fn seeded_capability_gate_grants_unsupported_work() {
@@ -633,4 +520,47 @@ fn zero_size_buffer_binding_is_refused_before_commit() {
         ));
         assert!(device.resources.buffers.is_empty());
     }
+}
+
+#[test]
+fn a_device_without_early_depth_tests_compiles_the_shader_at_the_same_offsets() {
+    use crate::execute::without_early_depth;
+    let source = "// early_depth_test(force)\n@fragment @early_depth_test(force) fn a() {}\n@ early_depth_test\n( less_equal ) @fragment fn b() {}\nfn early_depth_test(x: f32) {}";
+    let out = without_early_depth(source);
+    assert_eq!(out.len(), source.len());
+    assert_eq!(
+        out,
+        source
+            .replace("@early_depth_test(force)", &" ".repeat(24))
+            .replace(
+                "@ early_depth_test\n( less_equal )",
+                &format!("{}\n{}", " ".repeat(18), " ".repeat(14))
+            )
+    );
+    let plain = "@fragment fn a() {}";
+    assert!(matches!(without_early_depth(plain), std::borrow::Cow::Borrowed(p) if p == plain));
+    let empty = "@fragment @early_depth_test() fn a() {}";
+    assert_eq!(without_early_depth(empty), empty);
+    for refused in ["1", "FORCE", "forced", "\u{2028}force"] {
+        let source = format!("@fragment @early_depth_test({refused}) fn a() {{}}");
+        assert_eq!(without_early_depth(&source), source);
+    }
+
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let offered = device.physical.features();
+    assert_eq!(
+        device.early_depth_tests(),
+        offered.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
+    );
+    let bare = wgpu::DeviceDescriptor::default();
+    (device.raw, device.queue) = pollster::block_on(device.physical.request_device(&bare)).unwrap();
+    device.callbacks();
+    assert!(!device.early_depth_tests());
+    let mut submit = |id, source: &str| {
+        device.submit(SubmissionId(id), &creation(source.as_bytes()));
+        device.poll()
+    };
+    let committed = |r: &Reply| matches!(r.body, ReplyBody::Committed);
+    assert!(!submit(1, empty).iter().any(committed));
+    assert!(submit(2, source).iter().any(committed));
 }

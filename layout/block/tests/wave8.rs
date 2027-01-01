@@ -5,7 +5,7 @@
 //! `IntrinsicInput` caching, flex single-line definite-cross skip, and single-pass
 //! non-destructive inline min/max intrinsics.
 #![forbid(unsafe_code)]
-mod common;
+use crate::common;
 use common::{block, finish, px as u_px, registry, run, space};
 use exact_layout::*;
 use std::rc::Rc;
@@ -32,9 +32,7 @@ impl MeasureLeaf for FixedTextLeaf {
         let char_w = 8;
         let max_w = (self.chars as i32) * char_w;
         let min_w = char_w * 4;
-        let used_w = known[0]
-            .map_or(max_w, |w| (w.raw() / 64).max(min_w))
-            .max(min_w);
+        let used_w = known[0].map_or(max_w, |w| w.raw() / 64).max(min_w);
         let lines = ((max_w + used_w - 1) / used_w).max(1);
         let h = lines * self.line_h;
         let nat_h = known[1].unwrap_or_else(|| u(h));
@@ -42,6 +40,7 @@ impl MeasureLeaf for FixedTextLeaf {
         Ok(LeafMetrics {
             size: [used_u, nat_h],
             has_natural_size: true,
+            compresses: false,
             contributions: [
                 MinMaxSizes {
                     min_content: u(min_w),
@@ -53,6 +52,7 @@ impl MeasureLeaf for FixedTextLeaf {
                 },
             ],
             ratio: None,
+            widest_line: LayoutUnit::ZERO,
             baseline: Some(u(self.line_h - 4)),
         })
     }
@@ -220,6 +220,14 @@ fn txn_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (Fragm
     txn_run_in(job, root, space(w), solver)
 }
 
+/// A first layout, its observations recorded as between turns: the fragments a later
+/// turn can reuse.
+fn settled_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> FragmentId {
+    txn_run(job, root, w, solver);
+    job.settle();
+    job.accepted_root().expect("accepted root")
+}
+
 fn txn_run_in(
     job: &mut LayoutJob,
     root: NodeKey,
@@ -376,20 +384,22 @@ fn an_edited_table_cell_changes_the_intrinsic_width_of_its_parent() {
 fn the_fieldset_repositions_its_legend_when_only_text_alignment_changes() {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, block());
-    let legend = tree.insert(
-        Some(root),
-        BoxStyle {
-            rendered_legend: true,
-            ..common::sized(30., 10.)
-        },
-    );
+    let mut style = common::sized(30., 10.);
+    style.part = Some(BoxPart::RenderedLegend);
+    let legend = tree.insert(Some(root), style.clone());
     let mut job = new_session(tree);
-    for (text_align, x) in [
-        (TextAlign::Start, 0),
-        (TextAlign::Center, 35),
-        (TextAlign::Right, 70),
+    for (text_align, legacy, x) in [
+        (TextAlign::Start, false, 0),
+        (TextAlign::Center, false, 35),
+        (TextAlign::Right, false, 70),
+        (TextAlign::Right, true, 0),
+        (TextAlign::Right, false, 70),
     ] {
         job.begin_txn();
+        if style.grid_container.legacy_text_align != legacy {
+            style.grid_container.legacy_text_align = legacy;
+            job.txn_set_style(legend, style.clone());
+        }
         job.txn_set_text_style(
             legend,
             TextStyle {
@@ -411,7 +421,7 @@ fn a_fieldset_patch_never_exports_baselines_from_an_unchanged_legend() {
         let legend = tree.insert(
             Some(root),
             BoxStyle {
-                rendered_legend: true,
+                part: Some(BoxPart::RenderedLegend),
                 padding: [lpx(2.); 4],
                 ..common::sized(40., 30.)
             },
@@ -690,7 +700,7 @@ fn placement_only_inset_edit_reuses_child_fragment_and_rolls_back() {
     );
 
     let mut job = new_session(t);
-    let (r0, _) = txn_run(&mut job, root, 400, Solver::Block);
+    let r0 = settled_run(&mut job, root, 400, Solver::Block);
     let rel_ep0 = job.tree().epoch(rel_box);
     let abs_ep0 = job.tree().epoch(abs_box);
     let rel_f0 = job
@@ -933,12 +943,14 @@ fn recycled_children_start_with_the_same_layout_work_as_appended_children() {
         let (changed, _) = txn_run(&mut job, root, 600, Solver::Block);
         assert_eq!(job.arena().get(changed).size.height, u(660));
         while !job.commit_txn(&mut Budget::new(1)) {}
+        job.settle();
+        let kept = job.accepted_root();
         job.begin_txn();
         job.txn_set_style(children[12], common::sized(100., 20.));
         let (edited, _) = txn_run(&mut job, root, 600, Solver::Block);
         assert_eq!(job.arena().get(edited).size.height, u(650));
         while job.rollback_txn(&mut Budget::new(1)).is_none() {}
-        assert_eq!(job.accepted_root(), Some(changed));
+        assert_eq!(job.accepted_root(), kept);
         assert_eq!(job.tree().style(children[12]).size[1], lpx(30.));
         charges
     }
@@ -965,7 +977,7 @@ fn a_flex_item_keeps_its_parent_for_intrinsic_sizing_on_later_edits() {
     let item = tree.insert(Some(root), style);
     tree.insert(Some(item), common::sized(40., 12.));
     let mut job = new_session(tree);
-    let (before, _) = txn_run(&mut job, root, 600, Solver::Flex);
+    let before = settled_run(&mut job, root, 600, Solver::Flex);
     assert_eq!(job.arena().get(before).size.height, u(12));
     job.begin_txn();
     job.txn_insert(Some(item), common::sized(60., 20.));
@@ -1058,7 +1070,7 @@ fn sticky_items_keep_their_natural_height_in_flex_and_grid() {
             let mut job = new_session(tree);
             let style = job.tree().style(item);
             let reuse = match solver {
-                Solver::Grid => natural_grid_item(job.tree(), item, style),
+                Solver::Grid => natural_grid_item(job.tree(), job.arena(), item, style),
                 _ => natural_height_item(job.tree(), job.arena(), item, style),
             };
             assert_eq!(reuse, top == lpx(0.));

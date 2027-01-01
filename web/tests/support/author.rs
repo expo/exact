@@ -120,12 +120,23 @@ fn admission() -> String {
         let mut printed: Vec<_> = targets
             .iter()
             .map(|id| match styles::disposition(*id) {
+                _ if *id == StyleId::PlaceholderColor => "Color of the field’s `::placeholder`".into(),
                 _ if styles::part(*id).is_some() => {
-                    "Literal color on the control’s CSS state or part".into()
+                    "Literal value on the control’s CSS state or part".into()
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
+                _ if *id == StyleId::DragTimeline => "Names the drag of an element, for the animations that follow it".into(),
+                styles::Disposition::AnimationStart => "Starts the element’s animations at a time of `performanceNow()`".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
-                styles::Disposition::IgnoredMotion => "Accepted on ordinary elements without playback. Removal and layout changes are immediate".into(),
+                styles::Disposition::Behaviour(why) if !nodes::keep_style("div", *id as u16, true) => {
+                    format!("Accepted without effect ({why})")
+                }
+                _ if matches!(id, StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ) => {
+                    "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
+                }
+                styles::Disposition::Attribute => "Shows the first child that fits the width (`horizontal`), the height after wrapping (`vertical`) or each sibling control’s available width together (`horizontal-group`)".into(),
+                styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover".into(),
+                styles::Disposition::RemovalOrLayout => "Plays when an ordinary element takes another place or size. A dialog or popover changes immediately".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {
@@ -155,18 +166,32 @@ fn admission() -> String {
                 .push(format!("`{}`", id.name()));
         }
     }
-    let mut table = String::from("\n| Contract element | Web projection |\n|---|---|\n");
+    let mut table =
+        String::from("\n## Elements\n\n| Contract element | Web projection |\n|---|---|\n");
     rows(&mut table, elements);
-    table.push_str("\n| Contract style | Web projection |\n|---|---|\n");
+    table.push_str("\n## Styles\n\n| Contract style | Web projection |\n|---|---|\n");
     rows(&mut table, attributes);
     table
+}
+
+fn within_guide_budget(text: &str) -> bool {
+    text.lines().count() <= 202
+}
+
+#[test]
+fn seeded_author_guide_over_budget() {
+    assert!(within_guide_budget(&"line\n".repeat(202)));
+    assert!(!within_guide_budget(&"line\n".repeat(203)));
 }
 
 #[test]
 fn author_admission_is_current() {
     let guide = guide();
-    let lines = guide.lines().count();
-    assert!(lines <= 202, "Website guide takes {lines} lines");
+    assert!(
+        within_guide_budget(&guide),
+        "Website guide takes {} lines. Move details to a linked reference to stay within 202.",
+        guide.lines().count()
+    );
     assert!(guide.contains(&format!("]({REFERENCE})")));
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE);
     let reference = fs::read_to_string(&path).unwrap();
@@ -179,7 +204,7 @@ fn author_admission_is_current() {
     } else {
         assert!(
             generated == expected,
-            "Run EXACT_BLESS=1 cargo test -p exact-static-web --lib author_admission_is_current"
+            "{REFERENCE} is generated. Edit its sentences in web/tests/support/author.rs, then run EXACT_BLESS=1 cargo test -p exact-static-web --lib author_admission_is_current"
         );
     }
 }
@@ -357,18 +382,65 @@ fn author_examples_publish() {
 }
 
 #[test]
-fn author_inline_link_example_publishes() {
+fn author_static_translate_requires_a_zero_z_offset() {
+    let markdown = guide();
+    let manifest = blocks(&markdown, "json")[0];
+    let source = r#"component App:
+  view:
+    text "Moved" translate="5% 3px 0px"
+"#;
+    let work = checked_site(manifest, source, false).unwrap();
+    let site = work.path().join("site");
+    contains(&site, "index.html", &["translate:5% 3px;"]).unwrap();
+    let refusal = checked_site(manifest, &source.replace("0px", "1px"), false).unwrap_err();
+    assert!(refusal
+        .iter()
+        .any(|d| d.id == "web.static-required" && d.message.contains("translate_z")));
+}
+
+#[test]
+fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [example] = blocks(&reference, "contract")
+    let [link, list, photos, listbox, label, disclosure] = blocks(&reference, "contract")
         .try_into()
-        .expect("inline-link example in the element reference");
+        .expect("the link, list, photo list, listbox, label and disclosure examples in the element reference");
+    let markdown = guide();
+    let manifest = blocks(&markdown, "json")[0];
+    let rows = checked_site(manifest, list, false).unwrap();
+    contains(
+        &rows.path().join("site"),
+        "index.html",
+        &[">Save<", ">Bread<"],
+    )
+    .unwrap();
+    let pictures = checked_site(manifest, photos, false).unwrap();
+    contains(
+        &pictures.path().join("site"),
+        "index.html",
+        &[r#"src="/photos/0.jpg""#, ">Photo 1<"],
+    )
+    .unwrap();
+    checked_site(manifest, label, false).unwrap();
+    let section = checked_site(manifest, disclosure, false).unwrap();
+    contains(
+        &section.path().join("site"),
+        "index.html",
+        &["<details", "<summary", r#"data-exact-open="false""#],
+    )
+    .unwrap();
+    let options = checked_site(manifest, listbox, false).unwrap();
+    contains(
+        &options.path().join("site"),
+        "index.html",
+        &[r#"role="option""#, r#"aria-setsize="200""#],
+    )
+    .unwrap();
     let mut source = String::from("component App:\n  view:\n    main:\n");
-    for line in example.lines() {
+    for line in link.lines() {
         source.push_str(&format!("      {line}\n"));
     }
-    let markdown = guide();
-    let work = checked_site(blocks(&markdown, "json")[0], &source, false).unwrap();
+    let work = checked_site(manifest, &source, false).unwrap();
     let html = fs::read_to_string(work.path().join("site/index.html")).unwrap();
     let (_, anchor) = html
         .split_once(r#"See </span><a href="https://example.org/details""#)

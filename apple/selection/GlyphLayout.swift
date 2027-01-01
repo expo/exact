@@ -3,13 +3,13 @@ import Foundation
 
 // Visual order can differ from source order. Keep the original UTF-8 cluster
 // bounds even when the advance is negative.
-private struct GlyphSpan {
+struct GlyphSpan {
   let left, right: CGFloat
   let start, end: Int
 }
 
 extension ExglWire.DecodedLine {
-  fileprivate func visitSpans(_ visit: (GlyphSpan) -> Void) {
+  func visitSpans(_ visit: (GlyphSpan) -> Void) {
     for run in runs {
       let count = min(
         run.positions.count, run.advances.count, run.sourceStarts.count, run.sourceEnds.count)
@@ -29,7 +29,9 @@ extension ExglWire.DecodedLine {
 extension ExglWire.DecodedDocument {
   static let empty = Self(version: 0, lines: [], sourceText: "", isRTL: false)
 
-  func hitTestCharacter(at point: CGPoint, clampVertical: Bool = true) -> Int? {
+  func hitTestCharacter(at point: CGPoint, clampVertical: Bool = true, cluster: Bool = false)
+    -> Int?
+  {
     guard !sourceText.isEmpty, let first = lines.first else { return nil }
     let inside = lines.first { point.y >= $0.originY && point.y <= $0.originY + $0.height }
     let outside = point.y < first.originY ? first : lines.last
@@ -41,6 +43,7 @@ extension ExglWire.DecodedDocument {
 
     func edge(_ i: Int, right: Bool) -> Int {
       let span = spans[i]
+      if cluster { return span.start }
       let rtl: Bool
       if i + 1 < spans.count && spans[i + 1].start != span.start {
         rtl = spans[i + 1].start < span.start
@@ -104,10 +107,53 @@ extension ExglWire.DecodedDocument {
   }
 }
 
+// Products without coloured lines keep no line colours in their glyph runs.
+struct PlainLineInk: Equatable {
+  mutating func resolve<T, U>(_: T, _: U, _: UInt32) {}
+  func colour(strike: Bool, dark: Bool) -> UInt32? { nil }
+}
+private func initialLineInk<T>(_: T.Type) -> PlainLineInk { .init() }
+
 extension ExglWire {
+  /// The colours of a part of the text, by its UTF-8 range. A run in the wire has only the light one.
+  struct Ink: Equatable {
+    var bytes: Range<Int>
+    let light: UInt32
+    let dark: UInt32
+    /// The lines that it has besides those of its run.
+    var decorations: UInt8 = 0
+    var lines = initialLineInk(CGColor.self)
+    var inheritsInk = false
+  }
+
+  /// The glyphs of a run by their ink. The wire joins neighbours that differ only in the dark colour.
+  private static func parts(_ run: GlyphRun, _ inks: [Ink]) -> [(glyphs: Range<Int>, ink: Ink?)] {
+    guard !inks.isEmpty, run.sourceStarts.count == run.glyphs.count else {
+      return [(0..<run.glyphs.count, nil)]
+    }
+    var parts: [(glyphs: Range<Int>, ink: Ink?)] = []
+    func find(_ i: Int) -> Ink? {
+      let (start, end) = (run.sourceStarts[i], run.sourceEnds[i])
+      // An ellipsis stands for no text and takes the ink beside it.
+      if start == end { return parts.last?.ink ?? (i + 1 < run.glyphs.count ? find(i + 1) : nil) }
+      if let last = parts.last?.ink, last.bytes.contains(start) { return last }
+      return inks.first { $0.bytes.contains(start) }
+    }
+    for i in run.glyphs.indices {
+      let ink = find(i)
+      if let last = parts.last, last.ink == ink {
+        parts[parts.count - 1].glyphs = last.glyphs.lowerBound..<i + 1
+      } else {
+        parts.append((i..<i + 1, ink))
+      }
+    }
+    return parts
+  }
+
   static func draw(
     _ lines: [DecodedLine], in ctx: CGContext, origin: CGPoint, height: CGFloat,
-    font: (UInt32, UInt32) -> UnsafeRawPointer?, ink: (UInt32) -> CGColor
+    font: (UInt32, UInt32) -> UnsafeRawPointer?, ink: CGColor, inks: [Ink], dark: Bool,
+    color: (UInt32) -> CGColor
   ) {
     ctx.saveGState()
     ctx.translateBy(x: 0, y: height)
@@ -118,30 +164,48 @@ extension ExglWire {
       for run in line.runs where !run.glyphs.isEmpty {
         guard let ref = font(run.faceIndex, run.sizeBits) else { continue }
         let face = Unmanaged<CTFont>.fromOpaque(ref).takeUnretainedValue()
-        ctx.setFillColor(ink(run.colorRgba))
         positions.removeAll(keepingCapacity: true)
         positions.reserveCapacity(run.positions.count)
         for p in run.positions {
           positions.append(CGPoint(x: origin.x + p.x, y: height - (origin.y + p.y)))
         }
-        CTFontDrawGlyphs(face, run.glyphs, positions, run.glyphs.count, ctx)
-        guard run.decorations != 0 else { continue }
-        var left = CGFloat.greatestFiniteMagnitude
-        var right = -CGFloat.greatestFiniteMagnitude
-        for (i, p) in positions.enumerated() {
-          let end = p.x + (i < run.advances.count ? run.advances[i] : 0)
-          left = min(left, p.x, end)
-          right = max(right, p.x, end)
+        for part in parts(run, inks) {
+          let foreground =
+            part.ink.flatMap { $0.inheritsInk ? nil : color(dark ? $0.dark : $0.light) }
+            ?? (run.colorRgba == 0 ? ink : color(run.colorRgba))
+          ctx.setFillColor(foreground)
+          run.glyphs.withUnsafeBufferPointer { glyphs in
+            positions.withUnsafeBufferPointer {
+              CTFontDrawGlyphs(
+                face, glyphs.baseAddress! + part.glyphs.lowerBound,
+                $0.baseAddress! + part.glyphs.lowerBound, part.glyphs.count, ctx)
+            }
+          }
+          let decorations = run.decorations | (part.ink?.decorations ?? 0)
+          guard decorations != 0 else { continue }
+          var left = CGFloat.greatestFiniteMagnitude
+          var right = -CGFloat.greatestFiniteMagnitude
+          for i in part.glyphs {
+            let p = positions[i]
+            let end = p.x + (i < run.advances.count ? run.advances[i] : 0)
+            left = min(left, p.x, end)
+            right = max(right, p.x, end)
+          }
+          guard right > left else { continue }
+          let size = CGFloat(Float(bitPattern: run.sizeBits))
+          let thickness = max(1, (size / 16).rounded())
+          let baseline = height - (origin.y + line.originY + line.baseline)
+          func rule(_ y: CGFloat, strike: Bool) {
+            let line = part.ink?.lines.colour(strike: strike, dark: dark)
+            ctx.setFillColor(line.map(color) ?? foreground)
+            ctx.fill(
+              CGRect(x: left, y: y - thickness * 0.5, width: right - left, height: thickness))
+          }
+          if decorations & decoUnderline != 0 {
+            rule(baseline - max(1.8, size * 0.12), strike: false)
+          }
+          if decorations & decoLineThrough != 0 { rule(baseline + size * 0.30, strike: true) }
         }
-        guard right > left else { continue }
-        let size = CGFloat(Float(bitPattern: run.sizeBits))
-        let thickness = max(1, (size / 16).rounded())
-        let baseline = height - (origin.y + line.originY + line.baseline)
-        func rule(_ y: CGFloat) {
-          ctx.fill(CGRect(x: left, y: y - thickness * 0.5, width: right - left, height: thickness))
-        }
-        if run.decorations & decoUnderline != 0 { rule(baseline - max(1.8, size * 0.12)) }
-        if run.decorations & decoLineThrough != 0 { rule(baseline + size * 0.30) }
       }
     }
     ctx.restoreGState()

@@ -30,6 +30,9 @@ pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     /// Keyed by node: removing the node removes its row.
     const BY_NODE: bool;
     const HAS_TEXT: bool;
+    /// One of the tables that few scenes fill. The first [`Side::of_mut`] allocates them all, so
+    /// a visitor asks [`Side::unused`] first.
+    const SPARSE: bool;
     fn key(&self) -> u64;
     /// Validate the constraints declared on this record.
     fn validate(&self) -> Refusal;
@@ -42,6 +45,9 @@ pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     fn rows_mut(r: &mut Revision) -> &mut Vec<Self>;
     fn of(s: &Sides) -> &Rows<Self>;
     fn of_mut(s: &mut Sides) -> &mut Rows<Self>;
+    fn unused(s: &Sides) -> bool {
+        Self::SPARSE && Self::of(s).is_empty()
+    }
 }
 
 /// An operation over every side table ([`each_side`]).
@@ -80,6 +86,32 @@ pub struct Tables {
 }
 
 impl Tables {
+    /// A scene's node items and side rows, and the bytes they hold: what comparing or copying
+    /// it visits. Development builds read it for the table-work counters.
+    #[cfg(debug_assertions)]
+    pub fn extent(&self) -> (u64, u64) {
+        struct Rows<'a>(&'a crate::Sides, u64, u64);
+        impl crate::Visit for Rows<'_> {
+            fn side<R: crate::Side>(&mut self) {
+                for (_, text) in R::of(self.0).values() {
+                    self.1 += 1;
+                    self.2 += (core::mem::size_of::<(u64, R, String)>() + text.len()) as u64;
+                }
+            }
+        }
+        let mut rows = Rows(&self.sides, 0, 0);
+        crate::each_side(&mut rows);
+        let items = self.items.len() as u64;
+        let children: usize = self.items.iter().map(|i| i.children.len()).sum();
+        let bytes = items * core::mem::size_of::<Item>() as u64 + 4 * children as u64;
+        (items + rows.1, bytes + rows.2)
+    }
+
+    #[cfg(not(debug_assertions))]
+    pub fn extent(&self) -> (u64, u64) {
+        (0, 0)
+    }
+
     /// The tables a whole snapshot carries.
     pub fn of(whole: &Revision) -> Refused<Self> {
         if whole.header.whole == 0 {
@@ -154,6 +186,8 @@ pub fn encode_iter<'a>(
     let mut feed = sides::Feed(&mut r, sides, Ok(()));
     if cfg!(exact_text_root) {
         feed.side::<Text>();
+        #[cfg(exact_android_canvas)]
+        feed.side::<Font>();
     } else {
         each_side(&mut feed);
     }
@@ -173,6 +207,13 @@ fn encode(
 }
 
 impl Entry {
+    /// In a tabbed router's revision, a nonzero `presented_stack` names the selected
+    /// stack and `order` orders its rows. A zero marks a retained, unpresented visit.
+    /// Untabbed routers use zero throughout and group entries by their explicit outlet.
+    pub fn stack(&self) -> Option<u32> {
+        (self.presented_stack != 0).then_some(self.presented_stack)
+    }
+
     /// Nonzero modal presentation group id for a modal root and its pushed descendants;
     /// `None` for non-modal entries. Distinct from `presented_stack`, which owns tab-stack selection.
     pub fn modal_group_id(&self) -> Option<u32> {

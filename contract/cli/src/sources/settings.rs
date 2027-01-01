@@ -2,14 +2,21 @@
 use super::{name_error, Loader};
 use crate::workspace_policy::{read_bounded_under, ActivePolicy};
 use crate::CompileError;
-use contract_syntax::SourceWord;
+use contract_syntax::{File, SourceWord, Span};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 const FILES: [&str; 2] = [".env.local", ".env"];
 
-fn declared(manifest: &Value) -> Result<BTreeMap<&str, bool>, String> {
+/// A setting of `env` in `app.json`.
+struct Setting<'a> {
+    launch: bool,
+    /// The value that the chosen variant gives it.
+    value: Option<&'a str>,
+}
+
+fn declared(manifest: &Value) -> Result<BTreeMap<&str, Setting<'_>>, String> {
     let mut keys = BTreeMap::new();
     let Some(env) = manifest.get("env") else {
         return Ok(keys);
@@ -23,12 +30,13 @@ fn declared(manifest: &Value) -> Result<BTreeMap<&str, bool>, String> {
             .or_else(|| entry["name"].as_str())
             .ok_or("Give each app.json env entry a name")?;
         let launch = entry["launch"] == true;
+        let value = entry["value"].as_str();
         if !name.starts_with(|c: char| c.is_ascii_uppercase())
             || !name
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
             || (launch && name.starts_with("EXACT_"))
-            || keys.insert(name, launch).is_some()
+            || keys.insert(name, Setting { launch, value }).is_some()
         {
             return Err(format!("Invalid or duplicate app.json env name {name:?}"));
         }
@@ -36,18 +44,33 @@ fn declared(manifest: &Value) -> Result<BTreeMap<&str, bool>, String> {
     Ok(keys)
 }
 
+/// The settings the app in `root` declares, as this process's environment or the chosen variant has them. An
+/// unreadable manifest has none here: compiling the app reports it.
+pub fn environment_settings(root: &Path) -> BTreeMap<String, Option<String>> {
+    crate::Manifest::read(root)
+        .and_then(|manifest| {
+            let settings = declared(&manifest.json)?.into_iter();
+            let own = |setting: Setting<'_>| setting.value.map(str::to_owned);
+            Ok(settings
+                .map(|(name, s)| (name.to_owned(), std::env::var(name).ok().or(own(s))))
+                .collect())
+        })
+        .unwrap_or_default()
+}
+
+/// The environment comes first, then the chosen variant, then the files.
 fn resolve<'a>(
     app: &Path,
-    keys: impl Iterator<Item = &'a str>,
+    keys: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     mut policy: Option<&mut ActivePolicy>,
 ) -> Result<BTreeMap<String, Option<String>>, String> {
     let mut values = BTreeMap::new();
-    for name in keys {
+    for (name, own) in keys {
         let value = std::env::var_os(name)
             .map(|v| v.into_string())
             .transpose()
             .map_err(|_| format!("Set {name} to UTF-8 text"))?;
-        values.insert(name.to_owned(), value);
+        values.insert(name.to_owned(), value.or(own.map(str::to_owned)));
     }
     for file in FILES {
         if values.values().all(Option::is_some) {
@@ -91,11 +114,24 @@ impl crate::SourceMap {
         let bases = self.api_bases();
         let mut values = resolve(
             self.compiled_app_root(),
-            keys.into_keys().filter(|key| !bases.contains_key(*key)),
+            keys.into_iter()
+                .filter(|(key, _)| !bases.contains_key(*key))
+                .map(|(key, setting)| (key, setting.value)),
             None,
         )?;
         values.extend(bases.iter().map(|(k, v)| (k.clone(), Some(v.clone()))));
         Ok(values)
+    }
+}
+
+impl crate::Manifest {
+    /// The declared settings and their values, without compiling the app.
+    pub fn app_settings(&self, app: &Path) -> Result<BTreeMap<String, Option<String>>, String> {
+        let app = app
+            .canonicalize()
+            .map_err(|e| format!("Cannot read {}: {e}", app.display()))?;
+        let keys = declared(&self.json)?.into_iter();
+        resolve(&app, keys.map(|(key, setting)| (key, setting.value)), None)
     }
 }
 
@@ -111,25 +147,96 @@ fn valid_base(value: &str) -> bool {
         && exact_grants::origin_of(value).is_ok()
 }
 
+fn refused(span: Span) -> impl Fn(String) -> CompileError {
+    move |message| name_error("source-line", message, span)
+}
+
+/// Each setting `reads` names, with where it is read first, as an API base.
+fn read_bases(
+    root: &Path,
+    manifest: &Value,
+    reads: &BTreeMap<String, Span>,
+    policy: Option<&mut ActivePolicy>,
+) -> Result<BTreeMap<String, String>, CompileError> {
+    let Some(&span) = reads.values().next() else {
+        return Ok(BTreeMap::new());
+    };
+    let keys = declared(manifest).map_err(refused(span))?;
+    for (key, &at) in reads {
+        let message = match keys.get(key.as_str()).map(|setting| setting.launch) {
+            Some(false) => continue,
+            Some(true) => {
+                format!("Remove launch from {key} in app.json to fix the API base at build time")
+            }
+            None => format!("Declare {key} in app.json env"),
+        };
+        return Err(refused(at)(message));
+    }
+    let reads_with_values = reads
+        .keys()
+        .map(|key| (key.as_str(), keys[key.as_str()].value));
+    resolve(root, reads_with_values, policy)
+        .map_err(refused(span))?
+        .into_iter()
+        .map(|(key, value)| match value.filter(|s| valid_base(s)) {
+            Some(value) => Ok((key, value)),
+            None => Err(refused(reads[&key])(format!(
+                "Set {key} to an absolute HTTP(S) API base with an optional path prefix"
+            ))),
+        })
+        .collect()
+}
+
+/// The setting that starts a test's address, and the path after it.
+fn leading_setting(address: &str) -> Option<(&str, Option<&str>)> {
+    let (name, path) = address.strip_prefix("{env:")?.split_once('}')?;
+    let plain = !name.contains('{') && !path.contains("{env:");
+    plain.then_some((name, Some(path).filter(|p| !p.is_empty())))
+}
+
+/// Join the paths in the tests' request addresses to the API bases of the app in `root`.
+pub(crate) fn resolve_test_addresses(file: &mut File, root: &Path) -> Result<(), CompileError> {
+    let steps = file.tests.iter_mut().flat_map(|test| &mut test.steps);
+    let mut addresses = Vec::new();
+    let mut reads = BTreeMap::new();
+    for step in file.launch.iter_mut().chain(steps) {
+        let span = step.span();
+        let Some(address) = step.address_mut().filter(|a| a.contains("{env:")) else {
+            continue;
+        };
+        let Some((name, _)) = leading_setting(address) else {
+            return Err(refused(span)(format!(
+                "start the address with `{{env:NAME}}` and write its path after it in place of `{address}`"
+            )));
+        };
+        reads.entry(name.to_owned()).or_insert(span);
+        addresses.push(address);
+    }
+    let Some(&span) = reads.values().next() else {
+        return Ok(());
+    };
+    let manifest = crate::Manifest::read(root).map_err(refused(span))?;
+    let bases = read_bases(root, &manifest.json, &reads, None)?;
+    for address in addresses {
+        if let Some((name, path)) = leading_setting(address) {
+            *address = SourceWord::api_url(&bases[name], path);
+        }
+    }
+    Ok(())
+}
+
 impl Loader<'_, '_> {
     pub(super) fn load_api_bases(&mut self) -> Result<(), Vec<CompileError>> {
         let mut reads = BTreeMap::new();
         for unit in &self.units {
             if let Some(v) = unit.file.vnext() {
                 for (key, span) in &v.api_settings {
-                    reads.entry(key.as_str()).or_insert(*span);
+                    reads.entry(key.clone()).or_insert(*span);
                 }
             }
         }
-        let Some((&first, &span)) = reads.first_key_value() else {
+        let Some(&span) = reads.values().next() else {
             return Ok(());
-        };
-        let fail = |message: String| {
-            vec![name_error(
-                "source-line",
-                format!("{first}: {message}"),
-                span,
-            )]
         };
         let root = self.manifest_root;
         let manifest = match &self.sources.manifest {
@@ -137,38 +244,16 @@ impl Loader<'_, '_> {
             None => {
                 let (m, bytes) =
                     crate::Manifest::read_with_source_in(root, self.cx.policy.as_mut())
-                        .map_err(fail)?;
+                        .map_err(|message| vec![refused(span)(message)])?;
                 self.sources.manifest_bytes = bytes;
                 self.sources.manifest.insert(m)
             }
         };
-        let keys = declared(&manifest.json).map_err(fail)?;
-        for (&key, &at) in &reads {
-            let message = match keys.get(key) {
-                Some(false) => continue,
-                Some(true) => format!(
-                    "Remove launch from {key} in app.json to fix the API base at build time"
-                ),
-                None => format!("Declare {key} in app.json env"),
-            };
-            return Err(vec![name_error("source-line", message, at)]);
-        }
         if let Some(paths) = &mut self.cx.observed_paths {
             paths.extend(FILES.map(|file| root.join(file)));
         }
-        let values = resolve(root, reads.keys().copied(), self.cx.policy.as_mut()).map_err(fail)?;
-        for (key, value) in values {
-            let Some(value) = value.filter(|s| valid_base(s)) else {
-                return Err(vec![name_error(
-                    "source-line",
-                    format!(
-                        "Set {key} to an absolute HTTP(S) API base with an optional path prefix"
-                    ),
-                    reads[key.as_str()],
-                )]);
-            };
-            self.sources.api_bases.insert(key, value);
-        }
+        self.sources.api_bases = read_bases(root, &manifest.json, &reads, self.cx.policy.as_mut())
+            .map_err(|error| vec![error])?;
         for unit in &mut self.units {
             for line in unit.file.sources.iter_mut().flat_map(|s| &mut s.lines) {
                 let (key, path) = match line.words.as_slice() {
@@ -178,7 +263,8 @@ impl Loader<'_, '_> {
                     }
                     _ => continue,
                 };
-                line.words = vec![SourceWord::api_url(&self.sources.api_bases[key], path)];
+                let url = SourceWord::api_url(&self.sources.api_bases[key], path);
+                line.words = vec![SourceWord::Quoted(url)];
             }
         }
         Ok(())

@@ -5,19 +5,19 @@
 **Scope:** Demand-driven paginated resources for collection and search in `apps/shop` (`P1`, `P9`, `P11`, `P12`, `P13`, `P14`, `P17`, `P18`).
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `plan/`, `engine/core-data/`, `engine/core-engine/`, `web/`
 **Related:** LLP 0000, LLP 1016.001, LLP 1017.000, LLP 1054.000.006, LLP 1161.001, LLP 1161.002, LLP 1172 (P1, P9, P11, P12, P13, P14, P17, P18), LLP 1190 C6, LLP 1248, LLP 1259.002
-**Governs:** `contract/syntax/src/ast.rs`, `contract/types/src/pages.rs`, `contract/lower/src/pages.rs`, `plan/tables/format.json`, `engine/core-data/src/pages.rs`, `engine/core-plan/src/state/append.rs`, `web/src/sources.rs`, `web/src/sources-pages.js`, `apps/shop/app.contract`
+**Governs:** `contract/syntax/src/ast.rs`, `contract/types/src/pages.rs`, `contract/lower/src/pages.rs`, `plan/tables/format.json`, `engine/core-data/src/pages.rs`, `engine/core-plan/src/state/append.rs`, `web/src/sources.rs`, `web/src/sources_platform.rs`, `web/src/sources-pages.js`, `apps/shop/app.contract`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1262/demand-driven-first-page-only` | Launching or changing the compiled non-cursor query identity of a paginated resource fetches only page 0; subsequent pages are dispatched exclusively on `more <name>` when the tail is idle and `hasMore(<name>)` holds (`P1`, `P9`). | `cargo test -p exact-core-engine --test all pages_engine::` | holds |
-| `1262/compile-time-query-identity-and-cancel` | The compiler extracts the non-cursor reactive input tuple at build time (`P18`); changing any query input or `when` becoming false increments the generation (`P14`), aborts in-flight requests where the transport supports cancellation, drops stale replies, and clears committed pages immediately (`P12`, `P14`). | `cargo test -p exact-core-engine --test all pages_engine::` | holds |
+| `1262/compile-time-query-identity-and-cancel` | The compiler extracts the tuple of non-cursor reactive inputs of the request and the continuation at build time (`P18`); changing any query input or `when` becoming false increments the generation (`P14`), aborts in-flight requests where the transport supports cancellation, drops stale replies, and clears committed pages immediately (`P12`, `P14`). | `cargo test -p exact-core-engine --test all pages_engine::` | holds |
 | `1262/exact-page-bound-and-unambiguous-cursor` | Every paginated resource yields `Page[maxPages]` bounded at build time in whole pages (`P13`, `P18`), enforces a non-optional continuation token type `C` (eliminating `Option<Option<C>>` stop-vs-initial ambiguity), and fails loudly if `next` repeats the cursor just requested (`P13`). | `cargo test -p exact-core-engine --test all pages_engine::` | holds |
 | `1262/orthogonal-head-and-tail-status` | Existing `pending(r)`, `failed(r)`, `failure(r)`, and `current(r)` track the head lifecycle (page 0 / `refresh r`) without wiping committed pages on tail load or failure; tail loading, failure, exhaustion, and page-cap status are surfaced explicitly without conflating exhaustion and cap (`P11`, `P13`). | `cargo test -p exact-core-engine --test all pages_engine::` | holds |
 | `1262/safe-reachend-and-explicit-retry` | `more r` advances only from a healthy idle tail (no-op while pending, failed, exhausted, or capped, making `reachend` safe against retry storms by construction); retrying a failed head or tail request uses an explicit `retry r` statement (`P13`, `P17`). | `cargo test -p exact-core-engine --test all pages_engine::` | holds |
 | `1262/zero-cost-when-unused` | Plans without paginated resources omit the sparse `resource_pages` Format-7 extension table and link zero pagination runtime code on Web and native hosts (`0 B` of growth on `apps/hello`, `P9`). | `cargo test -p contract --test all pages::plain_plans_keep_their_wire_image` | holds |
-| `1262/cross-host-demand` | Static Web and CoreEngine agree on the sequence of requests, aborts and rendered states for the same events and replies (P11). | `cargo test -p exact-static-web --test sources-requests paginated_requests_match_core_engine` | holds |
+| `1262/cross-host-demand` | Static Web and CoreEngine agree on the sequence of requests, aborts and rendered states for the same events and replies (P11). | `cargo test -p exact-static-web --test all paginated_requests_match_core_engine` | holds |
 | `1262/keyed-append` | A virtualized feed with the projection and keys in §4 visits only the appended items and the mounted window on each new page (P1). | `cargo test -p exact-core-plan --lib page_tests` | holds |
 
 ## 1. Problem
@@ -72,31 +72,52 @@ Key rules (`P13`, `P17`, `P18`):
 1. **Private cursor scope (`P12`):** `pages <ident>: <C>` binds `<ident>` *only* inside `source(args...)` and optionally as the second parameter of `next (page, prev) => ...`. It is **not** in scope in `when`, other resources, derives, or the view — so advancing a page never perturbs unrelated reactive graphs (`P1`).
 2. **Cursor type (`P13`).** The compiler requires a non-optional scalar or record type `C`. The source argument and the second parameter of `next` receive an `option<C>`, with `none` for page zero and `some(token)` for each subsequent request. The result of `next` is also an `option<C>`. Returning `none` ends the chain.
 3. **Progress guard (`P13`):** On page `k > 0`, if `next` returns `some(t)` where `t == prev` (the cursor just dispatched for page `k`), the runtime refuses to advance and marks the tail failed (`non-advancing pagination cursor`), preventing runaway loops against buggy servers.
-4. **Refused combinations (`P13`):** `pages` cannot be combined with `for x in list` (`syntax-resource-pages-for`), `else` (`syntax-resource-pages-else` — an unloaded paginated resource is `[]`), `with` (`syntax-resource-pages-with` — request context is outside the query identity in LLP 1027.005), or `keep` (`syntax-resource-pages-keep`). On Web, `event_streams` cannot select a paginated resource. Each page request needs exactly one reply. A separate resource can receive live events (LLP 1016.000).
+4. **Refused combinations (`P13`):** `pages` cannot be combined with `for x in list` (`syntax-resource-pages-for`), `else` (`syntax-resource-pages-else` — an unloaded paginated resource is `[]`), `with` (`syntax-resource-pages-with` — request context is outside the query identity in LLP 1027.005), or `keep` (`syntax-resource-pages-keep`). On Web, `event_streams` cannot select a paginated resource. A separate resource can receive live HTTP events (LLP 1016.000).
 
 ### 2.3 Compile-Time Query Identity & Dual-Generation State Machine (`P12`, `P14`, `P18`)
 
 Because the cursor variable may appear nested inside a record constructor (such as `CollectionVariables(..., after=cursor)`), query identity cannot be defined as "source args excluding one top-level arg."
 
-Instead, at compile time (`P18`), lowering extracts the **query-identity tuple** of every non-cursor reactive input read by `source(args...)`, `when`, and any reactive captures inside `next`. Lowering emits each distinct reactive read once, in first-use order across the request, gate and continuation. A derive contributes its value. The key has no parameters. The request reads the optional cursor as parameter 0. The continuation reads the page and the optional cursor as parameters 0 and 1. Both hosts compare the tuple structurally and distinguish positive and negative zero, since a request expression can distinguish them by division (`P11`). The cursor progress check uses ordinary Contract equality.
+Instead, at compile time (`P18`), lowering extracts the **query-identity tuple** of every non-cursor reactive input read by `source(args...)` and any reactive captures inside `next`. Lowering emits each distinct reactive read once, in first-use order across the request and the continuation. A derive contributes its value, and a read of a resource or a slot contributes the whole value, whichever field the expression takes. The gate contributes nothing: a gate that closes clears the pages by itself, and a gate that stays true while a live answer it reads changes must not restart the chain. The key has no parameters. The request reads the optional cursor as parameter 0. The continuation reads the page and the optional cursor as parameters 0 and 1. Both hosts compare the tuple structurally and distinguish positive and negative zero, since a request expression can distinguish them by division (`P11`). The cursor progress check uses ordinary Contract equality.
 
 Each paginated resource maintains a small **dual-generation state machine**:
 
 - `committed: { gen: u64, pages: Page[], nextCursor: Option<C> }` — the visible snapshot returned when reading `r`.
 - `headOp: { gen: u64, status: Idle | Pending | Failed(Failure) }` — tracks page 0 (initial load or `refresh r`).
-- `tailOp: { gen: u64, pageIndex: u32, cursor: C, status: Idle | Pending | Failed(Failure) | Exhausted | Capped }` — tracks page `k > 0` (`more r`).
+- `tailOp: { gen: u64, pageIndex: u32, cursor: C, status: Idle | Waiting | Pending | Failed(Failure) | Exhausted | Capped }` — tracks page `k > 0` (`more r`).
+
+An `app.ts` call that returns an async iterator keeps its ticket after its first
+reply. Each page has a separate sequence. A later yield replaces that page and
+invalidates the flattened view. If the next token is unchanged, later tickets
+stay open. Otherwise retire them at commit. With no next token, remove their
+pages. With a new token, request the suffix in order up to the previous demand,
+keeping each old page visible until its replacement lands. Only one request
+at a time waits for a first value, including a retry. A `more` that arrives
+during a retry of the first page waits for any replacements to finish. It
+then uses the last page's new cursor if the chain can still grow.
+
+A failed iterator leaves its last value in place. Once a chain has opened an
+iterator, each failure names its page from 1, even if the request fails before
+the next iterator opens. The head and the earliest failed tail expose their
+own failures. A refused yield ends the reader even if the view also refuses
+the failure.
+Retry uses the failed page's original cursor. Refresh, reset and gate closure
+retire every iterator. Check this with
+`cargo test -p exact-core-engine --features app-modules --test all streamed_pages`
+and `bun test web/tests/local-read-browser.test.mjs -t 'streamed pages'`.
 
 Transitions:
 
 1. **Query-identity change or `when` -> `false`:** Increment `gen`, cancel/abort any in-flight `headOp` and `tailOp` request (`P14`), clear `committed.pages` to `[]`, reset `tailOp` to `Idle`, and if `when` holds start `headOp` for page 0 with `cursor = none`. Any late reply from an older `gen` is dropped.
-2. **Page 0 lands (matching `headOp.gen`):** Atomically replace `committed` with `{ gen: headOp.gen, pages: [page0], nextCursor: eval_next(page0, none) }`, set `headOp = Idle`, and set `tailOp` to `Exhausted` if `nextCursor == none`, `Capped` if `maxPages == 1`, else `Idle`.
+2. **Page 0 lands (matching `headOp.gen`):** Atomically replace `committed` with `{ gen: headOp.gen, pages: [page0], nextCursor: eval_next(page0, none) }`, set `headOp = Idle`, and set `tailOp` to `Exhausted` if `nextCursor == none`, `Capped` if `maxPages == 1`, else `Idle`. A `tailOp` that was `Waiting` and has a next page dispatches it in the same turn.
 3. **`more r` (action statement):**
    - Only acts when `when` holds, `committed.pages` is non-empty, `headOp` is `Idle`, and `tailOp` is `Idle` (with `committed.nextCursor == some(c)` and `committed.pages.len() < maxPages`).
    - Dispatches page `k = committed.pages.len()` with `cursor = some(c)` tagged with `(resource, committed.gen, k, c)` (`P14`).
-   - If `headOp` or `tailOp` is `Pending`, `Failed`, `Exhausted`, or `Capped`: deterministic no-op (`P1`). Consequently, wiring `list virtualized=true reachend=loadMore:` with `more r` can **never** spin in a retry storm on a failing endpoint (`P13`).
+   - If a refresh is in flight (`headOp` is `Pending` over committed pages) and there is a next page, `tailOp` becomes `Waiting`. A demand dropped here would leave an app that asks once for each page without the rest of its list.
+   - Otherwise, if `headOp` or `tailOp` is `Pending`, `Failed`, `Exhausted`, or `Capped`: deterministic no-op (`P1`). Consequently, wiring `list virtualized=true reachend=loadMore:` with `more r` can **never** spin in a retry storm on a failing endpoint (`P13`).
 4. **Page `k > 0` lands (matching `committed.gen` and `tailOp.pageIndex`):** Check the aggregate size, then evaluate `next(page_k, some(c))` before committing. A repeated cursor fails the tail and leaves the prefix and retry cursor intact. Otherwise append `page_k` and update `tailOp` to `Exhausted` (`none`), `Capped` (`pages.len() >= maxPages`), or `Idle`.
 5. **Page `k > 0` fails:** Keep `committed.pages` (`0..k`) and `committed.nextCursor` intact; set `tailOp.status = Failed(err)`.
-6. **`refresh r` (existing general resource action statement):** Re-fetches page 0 for the *same* query identity under `gen + 1` in `headOp`, **keeping `committed.pages` visible until the new page 0 lands** (preventing pull-to-refresh flicker and preserving cached pages if the refresh fails offline). In-flight `tailOp` for the old generation is cancelled, and `more r` is a no-op while `headOp` is `Pending`. When the new page 0 lands, `committed` swaps atomically.
+6. **`refresh r` (existing general resource action statement):** Re-fetches page 0 for the *same* query identity under `gen + 1` in `headOp`, **keeping `committed.pages` visible until the new page 0 lands** (preventing pull-to-refresh flicker and preserving cached pages if the refresh fails offline). An in-flight `tailOp` of the old generation is cancelled and becomes `Waiting`. If the refresh fails, a `Waiting` tail becomes `Idle`, so a failing endpoint cannot start a retry storm. In a turn that carries both `more r` and `refresh r`, the refresh wins. When the new page 0 lands, `committed` swaps atomically.
 7. **`retry r` (general resource action statement across all resource forms):**
    - On a single-shot resource, the compiler emits a `refresh` guarded by `failed(r)` so the plan requires no pagination opcodes.
    - On a paginated resource: if `headOp` is `Failed`, retries page 0 (preserving `committed` if a refresh failed); else if `tailOp` is `Failed`, retries page `k` with the same `committed.nextCursor` keeping `0..k` intact; else no-op.
@@ -110,7 +131,7 @@ Transitions:
 - **Tail predicates** use the same intrinsic name resolution as head predicates. The compiler requires a paginated resource.
   - `hasMore(r) -> bool`: true iff `committed.pages` is non-empty, `committed.nextCursor` is `some(_)`, and `committed.pages.len() < maxPages` (stays true when `tailOp` is `Failed` so retry UI knows more pages exist, and false when `Exhausted` or `Capped`).
   - `capped(r) -> bool`: true iff `tailOp` is `Capped` (`committed.pages.len() == maxPages` while `committed.nextCursor` was `some(_)`), letting UI distinguish *"reached local limit"* from *"end of server results"*.
-  - `pendingMore(r) -> bool`: true iff `tailOp` is `Pending`.
+  - `pendingMore(r) -> bool`: true iff `tailOp` is `Pending` or `Waiting`.
   - `failedMore(r) -> bool` / `failureMore(r) -> option<Failure>`: reflects `tailOp` failure for an inline footer retry control without touching the mounted list.
 
 ### 2.5 Format-7 Plan & Host Lowering (`P9`, `P11`, `P18`)
@@ -134,7 +155,7 @@ Hello uses no page table. Its encoded plan stays at 257 bytes. The wire image te
 
 ## 3. Implementation
 
-1. The compiler extracts the query key and gives the termination check the declared page bound. Plan admission checks the key against the request, gate and continuation.
+1. The compiler extracts the query key and gives the termination check the declared page bound. Plan admission checks the key against the request and continuation, and the gate for reads that a page cannot make.
 2. CoreEngine stages the current reply and any change of generation in one turn. A successful append publishes a new chunk. A refused turn leaves the committed chunks intact.
 3. Static Web emits the page runtime only for a plan with page resources. Its differential tests replay the same events and replies through CoreEngine and compare requests, cancellations and rendered states.
 
@@ -158,4 +179,13 @@ For `apps/hello`, `cargo test -p contract --test all pages::plain_plans_keep_the
 
 Build `apps/hello` with the same toolchain on both sides of the pagination change. Compare `index.html` and `404.html` from the static Web build byte for byte. For Apple, compare `executable_bytes` from `cargo run --locked -p exact-apple-tool -- build device core`. The Web files must match exactly and the Apple executable must not grow. Verify that the generated links omit data and fetch handlers. Use the link map to account for changes in segment alignment.
 
-In `apps/shop`, two 16-page resources replace eight slots, two pagination mutations and eight action bodies. Four event handlers issue `more` or `retry`. Shop uses ordinary derives to read first-page metadata and transform the full card list. Its loading indicator sits outside the keyed rows so an append retains the previous last key. An empty page or a card that fills the previous row adds no key to trigger the next reach. If the page carries a continuation, a Load more button lets the reader advance. A collection with no products shows an empty state when the server runs out of pages. Both feeds also show an empty state after 16 empty pages. The Shop tests check these cases and traverse four catalogue pages per feed, including recovery from a failed tail.
+In `apps/shop`, each of two feeds admits 16 pages of 24 products. Shop reads
+first-page metadata and indexes the cards in the combined list. A missing
+collection offers a retry. A collection with no products shows an empty state
+when the server runs out of pages or the feed reaches its limit.
+
+The loading indicator sits outside the keyed rows so an append retains the
+previous last key. An empty page or a card that fills the previous row adds no
+key to trigger the next reach. If the page carries a continuation, a Load more
+button lets the reader advance. The Shop tests check these cases and traverse
+four catalogue pages per feed, including recovery from a failed tail.

@@ -23,7 +23,7 @@ import java.util.Map;
  * LLP 1225.004 D1/D4). Meets libexact_surface.so strictly across JNI and serializes
  * native handle access against teardown.
  */
-public final class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
+public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
     public static final int POST_ACCEPTED = 0;
     public static final int POST_FULL = 1;
     public static final int POST_OVERSIZED = 2;
@@ -33,19 +33,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         void onReady();
         void onFailure(String message);
         void onRecord(String json);
-    }
-
-    private static volatile boolean libraryLoaded = false;
-
-    private static void ensureLibrary() {
-        if (!libraryLoaded) {
-            synchronized (ExactWorldSurface.class) {
-                if (!libraryLoaded) {
-                    System.loadLibrary("exact_surface");
-                    libraryLoaded = true;
-                }
-            }
-        }
+        default void onTouch(MotionEvent event) {}
     }
 
     private static native long nativeOpen(
@@ -68,6 +56,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private static native boolean nativeKey(long handle, KeyEvent event);
     private static native boolean nativeGenericMotion(long handle, MotionEvent event);
     private static native void nativePadRemoved(long handle, int deviceId);
+    private static native void nativeShake(long handle);
     private static native int nativeTakeHaptics(
             long handle, byte[] kinds, float[] intensities, float[] sharpnesses);
 
@@ -83,13 +72,14 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private final Activity activity;
     private final Listener listener;
     private final InputManager inputs;
-    private final Object handleLock = new Object();
-    private final Map<SurfaceHolder, Long> holders = new IdentityHashMap<>();
+    private final ExactShake shake;
+    final Object handleLock = new Object();
+    private final Map<Object, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
-    private long handle = 0;
-    private volatile boolean ready = false;
-    private volatile boolean destroyed = false;
-    private boolean terminalFailureReported = false;
+    long handle = 0;
+    volatile boolean ready = false;
+    volatile boolean destroyed = false;
+    private volatile boolean terminalFailureReported = false;
     private volatile long lastSurfaceDestroyMs = -1;
     private SurfaceView view;
     private final byte[] hapticKinds = new byte[MAX_PENDING_HAPTICS];
@@ -99,27 +89,64 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private volatile ExactWorldGlyphs glyphs;
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
+        this(activity, listener);
+        open(game);
+    }
+
+    /** Keep the original game's saves when a page adds another canvas. */
+    public ExactWorldSurface(Activity activity, String game, String canvas, Listener listener) {
+        this(activity, listener);
+        java.io.File files = activity.getFilesDir();
+        if (!canvas.equals("world")) {
+            String key = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(canvas.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            files = new java.io.File(files, "canvas-" + key);
+        }
+        open(game, files);
+    }
+
+    ExactWorldSurface(Activity activity, Listener listener) {
         this.activity = activity;
         this.listener = listener;
         inputs = activity.getSystemService(InputManager.class);
-        ensureLibrary();
+        shake = new ExactShake(activity, this::shaken);
+        System.loadLibrary("exact_surface");
+    }
+
+    final void open(String game) {
+        open(game, activity.getFilesDir());
+    }
+
+    private void open(String game, java.io.File files) {
         synchronized (handleLock) {
             this.handle = nativeOpen(
-                    this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+                    this, game, activity.getAssets(), files.getAbsolutePath());
             if (handle != 0) inputs.registerInputDeviceListener(this, null);
         }
     }
 
     public SurfaceView attachTo(FrameLayout parent) {
+        return attachTo(parent, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+    }
+
+    public SurfaceView attachTo(FrameLayout parent, int width, int height) {
         view = new SurfaceView(activity);
+        android.graphics.Rect clip = new android.graphics.Rect();
         view.getHolder().addCallback(this);
         view.setOnTouchListener((surface, event) -> {
             if (destroyed || activity.isDestroyed() || activity.isFinishing()) {
                 return false;
             }
-            synchronized (handleLock) {
-                return !destroyed && ready && handle != 0 && nativeTouch(handle, event);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && surface.getClipBounds(clip)
+                    && (event.getX() < clip.left || event.getX() >= clip.right
+                            || event.getY() < clip.top || event.getY() >= clip.bottom)) {
+                return false;
             }
+            synchronized (handleLock) {
+                if (destroyed || !ready || handle == 0 || !nativeTouch(handle, event)) return false;
+            }
+            listener.onTouch(event);
+            return true;
         });
         if (Build.VERSION.SDK_INT >= 30) {
             view.setOnApplyWindowInsetsListener((surface, insets) -> {
@@ -141,14 +168,17 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
                 return insets;
             });
         }
-        parent.addView(
-                view,
-                0,
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
+        parent.addView(view, 0, new FrameLayout.LayoutParams(width, height));
         return view;
     }
+
+    /** The owner may check for hardware without starting a subscription on main. */
+    public Boolean accelerometerAvailable() {
+        if (!ready || destroyed) return null;
+        return ExactShake.accelerometer(activity.getSystemService(android.hardware.SensorManager.class)) != null;
+    }
+
+    public boolean failed() { return terminalFailureReported; }
 
     public int postMessage(String text) {
         if (text == null) {
@@ -177,6 +207,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
                 listener.onReady();
             } else {
                 ready = false;
+                shake.close();
                 if (terminalFailureReported) return;
                 terminalFailureReported = true;
                 Log.e("ExactWorldSurface", "world refusal: " + failure);
@@ -188,6 +219,16 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private void onNativeRecord(String json) {
         if (json != null) {
             listener.onRecord(json);
+        }
+    }
+
+    private void onNativeShakeWanted(boolean wanted) {
+        activity.getMainExecutor().execute(() -> shake.want(wanted));
+    }
+
+    private void shaken() {
+        synchronized (handleLock) {
+            if (ready && handle != 0) nativeShake(handle);
         }
     }
 
@@ -262,33 +303,54 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         }
     }
 
-    private float density() {
+    /** Pixels of the window for each point of the page. */
+    float density() {
         return activity.getResources().getDisplayMetrics().density;
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
+        windowCreated(holder, holder.getSurface());
+    }
+
+    final void canvasInsets(Insets none) {
+        synchronized (handleLock) {
+            if (handle != 0) nativeInsets(handle, none, none, none, none, density());
+        }
+    }
+
+    final void windowCreated(Object holder, Surface surface) {
         synchronized (handleLock) {
             if (handle == 0 || holders.containsKey(holder)) return;
             long token = ++nextHolder;
             holders.put(holder, token);
-            nativeSurfaceCreated(handle, token, holder.getSurface());
+            nativeSurfaceCreated(handle, token, surface);
         }
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        windowChanged(holder, format, width, height);
+    }
+
+    /** Whether the renderer took the size. */
+    final boolean windowChanged(Object holder, int format, int width, int height) {
         synchronized (handleLock) {
             Long token = holders.get(holder);
+            if (handle == 0 || token == null) return false;
             try {
-                if (handle != 0 && token != null) {
-                    nativeSurfaceChanged(handle, token, format, width, height, density());
-                }
+                nativeSurfaceChanged(handle, token, format, width, height, density());
+                return true;
             } catch (IllegalStateException refused) {
                 Log.w("ExactWorldSurface", refused.getMessage());
+                return false;
             }
         }
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        windowDestroyed(holder);
+    }
+
+    final void windowDestroyed(Object holder) {
         synchronized (handleLock) {
             Long token = holders.remove(holder);
             if (handle != 0 && token != null) {
@@ -314,6 +376,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     }
 
     public void onPause() {
+        shake.resumed(false);
         synchronized (handleLock) {
             if (handle != 0) nativePause(handle);
         }
@@ -323,11 +386,13 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         synchronized (handleLock) {
             if (handle != 0) nativeResume(handle);
         }
+        shake.resumed(true);
     }
 
     public void onDestroy() {
         destroyed = true;
         ready = false;
+        shake.close();
         inputs.unregisterInputDeviceListener(this);
         if (view != null) {
             view.setOnApplyWindowInsetsListener(null);
@@ -343,6 +408,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         synchronized (handleLock) {
             if (handle != 0) nativeWindowFocus(handle, focused);
         }
+        shake.focused(focused);
     }
 
     public void onTrimMemory(int level) {

@@ -1,8 +1,10 @@
 //! Live time and interval progress share a session's presentation clock (LLP 1190 C4).
 use crate::vocab::{float, PropId};
+use crate::AdmissionHost;
 use alloc::borrow::{Cow, ToOwned};
 use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use exact_core::scene_delta::StringProperty;
+use exact_core::SmallSort;
 use exact_core::{CoreFault, Ordered, SlotId, TimeWrite, Turn};
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
 use exact_schema::bars::TIME_FORMATS;
@@ -30,7 +32,7 @@ struct TimeRequest<'a> {
 }
 
 /// Contract dates have Gregorian years 1 through 9999.
-pub(crate) fn instant(n: f64) -> bool {
+pub fn instant(n: f64) -> bool {
     n.is_finite() && (-62_135_596_800_000.0..=253_402_300_799_999.0).contains(&n)
 }
 
@@ -84,17 +86,25 @@ fn relative_delay(datetime: f64, now: f64) -> f64 {
     60_000.0 - f64_rem_euclid(now - datetime, 60_000.0) + f64::from(lo - 1) * 60_000.0
 }
 
+fn duration(r: &TimeRequest<'_>, host: AdmissionHost) -> String {
+    let s = seconds(r);
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else if r.format == "countdown"
+        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+    {
+        format!("{}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
 fn english(r: &TimeRequest<'_>) -> Option<String> {
     if !instant(r.datetime) || !TIME_FORMATS.contains(&r.format) {
         return None;
     }
     if matches!(r.format, "timer" | "countdown") {
-        let s = seconds(r);
-        return Some(if s >= 3600 {
-            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-        } else {
-            format!("{:02}:{:02}", s / 60, s % 60)
-        });
+        return Some(duration(r, AdmissionHost::CURRENT));
     }
     if r.format == "relative" {
         let (n, unit) = relative(r.datetime - r.now);
@@ -243,6 +253,7 @@ fn format_index(format: &str) -> u8 {
 
 #[derive(Clone, Default)]
 struct Interval {
+    countdown: bool,
     start: Option<f64>,
     end: Option<f64>,
     value: Option<f64>,
@@ -263,12 +274,21 @@ impl Interval {
             .start
             .zip(self.end)
             .filter(|&(a, b)| instant(a) && instant(b) && b > a);
-        let value = range.map(|(a, b)| ((now - a) / (b - a)).clamp(0., 1.));
+        let value = range.map(|(start, end)| {
+            let part = if self.countdown {
+                end - now
+            } else {
+                now - start
+            };
+            (part / (end - start)).clamp(0., 1.)
+        });
         self.due = range.and_then(|(start, end)| {
             if now < start {
                 Some(start - epoch)
             } else if now < end {
-                Some((now_ms + 1000. - f64_rem_euclid(now - start, 1000.)).min(end - epoch))
+                // A countdown shares the label's second boundaries even for a partial second.
+                let anchor = if self.countdown { end } else { start };
+                Some((now_ms + 1000. - f64_rem_euclid(now - anchor, 1000.)).min(end - epoch))
             } else {
                 None
             }
@@ -308,15 +328,22 @@ impl Interval {
     }
 }
 
+#[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+mod panels;
+
 /// Staged with the turn so a refusal preserves the committed presentation and deadlines.
 #[derive(Clone)]
 pub(crate) struct LiveTimes {
+    #[cfg(any(test, exact_preview_clock))]
+    preview_now: Option<f64>,
     pub(crate) context: Rc<TimeContext>,
     pub(crate) context_changed: bool,
     columns: &'static crate::ColumnLink,
     nodes: Ordered<SlotId, LiveNode>,
     intervals: Rc<BTreeMap<SlotId, Interval>>,
     next_due: Option<f64>,
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    panels: Option<alloc::boxed::Box<panels::Panels>>,
 }
 
 impl LiveTimes {
@@ -326,16 +353,74 @@ impl LiveTimes {
     ) -> Self {
         let context = facts.map(TimeContext::from_host_facts).unwrap_or_default();
         Self {
+            #[cfg(exact_preview_clock)]
+            preview_now: facts.and_then(|facts| facts.preview_now),
+            #[cfg(all(test, not(exact_preview_clock)))]
+            preview_now: None,
             context_changed: false,
             context: Rc::new(context),
             columns,
             nodes: Ordered::default(),
             intervals: Rc::new(BTreeMap::new()),
             next_due: None,
+            #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+            panels: None,
         }
     }
 
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    pub(crate) fn with_panels(
+        mut self,
+        p: &exact_plan::Plan,
+        order: &[exact_plan::NodesId],
+        paint: Option<&crate::paint::PaintRows>,
+    ) -> Result<Self, &'static str> {
+        self.panels = Some(alloc::boxed::Box::new(panels::Panels::new(
+            p, order, paint,
+        )?));
+        Ok(self)
+    }
+
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    pub(crate) fn preferences(&mut self, bits: u32) -> u32 {
+        self.panels.as_mut().map_or(0, |panels| {
+            u32::from(core::mem::replace(&mut panels.reduced, bits & 1 != 0))
+        })
+    }
+
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    pub(crate) fn finish_reduced(
+        &self,
+        turn: &mut Turn<'_>,
+        now: f64,
+    ) -> Result<Option<Self>, CoreFault> {
+        if !self
+            .panels
+            .as_ref()
+            .is_some_and(|p| p.reduced && p.due().is_some())
+        {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        if let Some(panels) = &mut next.panels {
+            panels.stage(turn, self.columns, now, false)?;
+        }
+        Ok(Some(next))
+    }
+
     pub(crate) fn due(&self) -> Option<f64> {
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+        if let Some(at) = self.panels.as_ref().and_then(|panels| panels.due()) {
+            return Some(self.text_due().map_or(at, |other| at.min(other)));
+        }
+        self.text_due()
+    }
+
+    fn text_due(&self) -> Option<f64> {
+        #[cfg(any(test, exact_preview_clock))]
+        if self.preview_now.is_some() {
+            return None;
+        }
         self.next_due
     }
 
@@ -348,6 +433,22 @@ impl LiveTimes {
         self.nodes.get(&id).is_some_and(|v| v.text.is_some())
     }
 
+    /// The instant and the format of a `time`.
+    pub(crate) fn shown(&self, id: SlotId) -> Option<(f64, &'static str)> {
+        let node = self.nodes.get(&id).filter(|node| node.is_time)?;
+        let format = node
+            .format
+            .map_or(Some(&"date-medium"), |i| TIME_FORMATS.get(i as usize));
+        Some((node.datetime?, format?))
+    }
+
+    pub(crate) fn interval(&self, id: SlotId) -> Option<(f64, f64, bool)> {
+        let interval = self.intervals.get(&id)?;
+        // An invalid pair keeps its inputs for a later edit but publishes no value.
+        interval.value?;
+        Some((interval.start?, interval.end?, interval.countdown))
+    }
+
     pub(crate) fn stage(
         &self,
         turn: &mut Turn<'_>,
@@ -355,7 +456,30 @@ impl LiveTimes {
         now_ms: f64,
         context: &TimeContext,
     ) -> Result<(Self, bool), CoreFault> {
+        self.stage_update(turn, names, now_ms, context, false)
+    }
+
+    pub(crate) fn stage_update(
+        &self,
+        turn: &mut Turn<'_>,
+        names: &mut exact_core::scene_names::Names,
+        now_ms: f64,
+        context: &TimeContext,
+        _still: bool,
+    ) -> Result<(Self, bool), CoreFault> {
+        if !cfg!(exact_live_time) {
+            return Err(CoreFault::InvalidPlan);
+        }
         let mut next = self.clone();
+        let mut mutated = false;
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+        if let Some(panels) = &mut next.panels {
+            mutated = panels.stage(turn, self.columns, now_ms, _still)?;
+        }
+        #[cfg(any(test, exact_preview_clock))]
+        let now_ms = self
+            .preview_now
+            .map_or(now_ms, |now| now - context.epoch_at_zero);
         let replace_context = *self.context != *context;
         let reset = self.context_changed || replace_context;
         next.context_changed = false;
@@ -373,6 +497,11 @@ impl LiveTimes {
                     if next.intervals.contains_key(&id) {
                         Rc::make_mut(&mut next.intervals).remove(&id);
                     }
+                }
+                TimeWrite::Format(format) if turn.is_progress(id) => {
+                    let interval = Rc::make_mut(&mut next.intervals).entry(id).or_default();
+                    interval.countdown = format == Some("countdown");
+                    interval.due = Some(now_ms);
                 }
                 TimeWrite::Start(value) | TimeWrite::End(value) => {
                     let interval = Rc::make_mut(&mut next.intervals).entry(id).or_default();
@@ -400,7 +529,6 @@ impl LiveTimes {
             },
         );
 
-        let mut mutated = false;
         let needs_refresh =
             |id, due: Option<f64>| reset || !turn.is_live(id) || due.is_some_and(|at| at <= now_ms);
         let intervals_need_work = reset
@@ -416,7 +544,7 @@ impl LiveTimes {
         });
         let nodes_written = !next.nodes.ptr_eq(&self.nodes);
         if !intervals_need_work && !nodes_written && dirty.is_empty() {
-            return Ok((next, false));
+            return Ok((next, mutated));
         }
         if intervals_need_work {
             let intervals = Rc::make_mut(&mut next.intervals);
@@ -428,7 +556,7 @@ impl LiveTimes {
                 }
             }
         }
-        dirty.sort_unstable();
+        dirty.small_sort();
         dirty.dedup();
         let now = context.epoch_at_zero + now_ms;
         for id in dirty {

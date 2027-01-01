@@ -7,11 +7,13 @@ import ObjectiveC
   extension SessionView {
     fileprivate var imageResultsReady: Bool { acknowledgement == nil }
 
-    fileprivate func postImageResult(_ applied: Snapshot, _ id: UInt32, _ event: SceneNativeEvent)
+    fileprivate func postImageResult(
+      _ applied: Snapshot, _ id: UInt32, _ result: ImageLoadResult
+    )
       -> Bool
     {
       guard let target = applied.nativeTarget(id) else { return false }
-      return nativeInput(target, event)
+      return nativeInput(target, result.event, value: result.value)
     }
   }
 #endif
@@ -29,7 +31,7 @@ private struct ImageLoadIdentity: Equatable {
 
 private struct PendingImageLoad {
   let identity: ImageLoadIdentity
-  let event: SceneNativeEvent
+  let result: ImageLoadResult
   let requiresView: Bool
   weak var view: AnyObject?
 }
@@ -38,14 +40,16 @@ private struct PendingImageLoad {
 /// Linked only when a plan binds `load` or `error` on an `Image` node.
 @MainActor
 final class ImageLoadHost {
-  private var delivered: [UInt32: ImageLoadIdentity] = [:]
+  private var delivered:
+    [UInt32: (
+      identity: ImageLoadIdentity, event: CacheOnlyField<SceneNativeEvent>
+    )] = [:]
   private var pending: [UInt32: PendingImageLoad] = [:]
   private var flushPosted = false
   private enum Phase { case applying, accepted, refused }
   private var phase = Phase.accepted
 
-  private static let token = NSObject()
-  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  private static let key = unsafeBitCast(ImageLoadHost.self, to: UnsafeRawPointer.self)
 
   private static func attached(to view: SessionView) -> ImageLoadHost? {
     objc_getAssociatedObject(view, key) as? ImageLoadHost
@@ -68,13 +72,15 @@ final class ImageLoadHost {
   ) {
     guard let host = attached(to: view) else { return }
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
-    if host.delivered[id] != identity { host.delivered[id] = nil }
+    if host.delivered[id]?.identity != identity { host.delivered[id] = nil }
     if host.pending[id]?.identity != identity { host.pending[id] = nil }
   }
 
-  static func reset(_ view: SessionView, id: UInt32) {
+  /// Forgets what the view of an element loaded. An element that stays hears of the same picture once,
+  /// also from its next view.
+  static func reset(_ view: SessionView, id: UInt32, stays: Bool = false) {
     guard let host = attached(to: view) else { return }
-    host.delivered.removeValue(forKey: id)
+    if !stays { host.delivered.removeValue(forKey: id) }
     host.pending.removeValue(forKey: id)
   }
 
@@ -85,16 +91,25 @@ final class ImageLoadHost {
     kind: UInt32,
     source: String,
     view: AnyObject?,
-    event: SceneNativeEvent
+    result: ImageLoadResult
   ) {
     guard !source.isEmpty else { return }
     let host = ensure(on: sessionView)
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
-    guard host.phase != .refused, host.delivered[id] != identity,
-      host.pending[id]?.identity != identity
-    else { return }
+    guard host.phase != .refused else { return }
+    // A resize can turn a cached thumbnail into a miss, or restore it.
+    if cacheOnlyImage(kind), host.pending[id]?.result.event != result.event {
+      host.pending[id] = nil
+    }
+    if let last = host.delivered[id], last.identity == identity,
+      !cacheOnlyImage(kind) || last.event.value == result.event
+    {
+      return
+    }
+    guard host.pending[id]?.identity != identity else { return }
     host.pending[id] = PendingImageLoad(
-      identity: identity, event: event, requiresView: view != nil, view: view)
+      identity: identity, result: result, requiresView: view != nil,
+      view: view)
     host.schedule(sessionView)
   }
 
@@ -133,12 +148,12 @@ final class ImageLoadHost {
         source: sessionView.currentImageSource(applied, id))
       guard current == entry.identity else { continue }
       // The action can synchronously apply a new source, retiring this identity.
-      delivered[id] = entry.identity
-      if sessionView.postImageResult(applied, id, entry.event) {
+      delivered[id] = (entry.identity, CacheOnlyField(entry.result.event))
+      if sessionView.postImageResult(applied, id, entry.result) {
         schedule(sessionView)
         return
       }
-      if delivered[id] == entry.identity { delivered.removeValue(forKey: id) }
+      if delivered[id]?.identity == entry.identity { delivered.removeValue(forKey: id) }
     }
   }
 }

@@ -11,12 +11,12 @@ fn seeded_control_hooks_require_each_anchor_exactly_once() {
     let mut hooks = Hooks::for_plan(&plan, &plan, false, false);
     // A `for` holds the checkbox, so a removal retires it.
     assert!(hooks.removable);
-    let rows = hooks.rows("dropPins(node);", false);
+    let rows = hooks.rows("dropPins(node);");
     assert!(rows
         .remove()
         .contains("controlDrop(node);dropPins(node);node.remove();"));
     hooks.removable = false;
-    let rows = hooks.rows("dropPins(node);", false);
+    let rows = hooks.rows("dropPins(node);");
     assert!(rows.remove().contains("dropPins(node);node.remove();"));
     assert!(!rows.remove().contains("controlDrop("));
     for template in ["before", "/*control.visit*//*control.visit*/"] {
@@ -38,12 +38,8 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
         format!("component App\n{state}{actions}  view\n    column\n{view}"),
     )
     .unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result =
+        crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let needs = result.result["control_needs"]["index.html"]["union"]
         .as_array()
@@ -56,6 +52,99 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
         .unwrap_or_default();
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     (html, needs)
+}
+
+#[test]
+fn seeded_login_form_needs_both_roles_and_a_password_submit() {
+    let fields = r#"      input autocomplete="username" aria-label="User"
+      input type="password" autocomplete="current-password" submit=send aria-label="Password"
+      text count.toString()
+"#;
+    let check = |view: &str, paired| {
+        let (html, _) = published(
+            "  state count = 0\n",
+            "  action send\n    count = count + 1\n",
+            view,
+        );
+        assert_eq!(html.contains(" form=\""), paired, "{view}");
+        assert_eq!(html.contains("<button"), paired, "{view}");
+        assert_eq!(
+            html.contains("getRootNode().activeElement"),
+            paired,
+            "{view}"
+        );
+    };
+    check(fields, true);
+    check(&fields.replace("username", "email"), true);
+    check(
+        &fields.replace("input autocomplete", "input submit=send autocomplete"),
+        true,
+    );
+    check(
+        &fields.replace("input type", "column\n        input type"),
+        true,
+    );
+    let between = |field: &str| {
+        fields.replace(
+            "input type",
+            &format!("input {field} aria-label=\"Other\"\n      input type"),
+        )
+    };
+    check(&between(r#"autocomplete="organization""#), true);
+    for unrelated in [
+        between(r#"type="password" autocomplete="new-password""#),
+        between(r#"autocomplete="section-other username""#),
+        fields.replace("type=\"password\"", "type=\"text\""),
+        fields.replace("username", "off"),
+        fields.replace("current-password", "new-password"),
+        fields.replace("username", "section-other username"),
+        fields.replace("input type", "if count == 0\n        input type"),
+        fields.replace(" submit=send", ""),
+    ] {
+        check(&unrelated, false);
+    }
+}
+
+#[test]
+fn snapshot_without_login_ships_no_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.login", "name": "Login"},
+        "web": {"url_states": ["/", "/counter", "/login"], "snapshots": {}}
+    });
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+  login "/login" render=build
+  counter "/counter" render=build
+component App:
+  state count = 0
+  action send:
+    count = count + 1
+  view:
+    column:
+      if top(nav).name == "login":
+        input autocomplete="username" aria-label="User"
+        input type="password" autocomplete="current-password" submit=send aria-label="Password"
+        text count.toString()
+      elif top(nav).name == "counter":
+        button "Add" press=send
+        text count.toString()
+      else:
+        text "Home"
+"#,
+    )
+    .unwrap();
+    let out = app.join("site");
+    let result = crate::build_unmeasured(&crate::tests::options(app, &out));
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = |path: &str| std::fs::read_to_string(out.join(path)).unwrap();
+    assert!(html("login/index.html").contains(" form=\""));
+    assert!(!html("index.html").contains("<script"));
+    assert!(!html("counter/index.html").contains("getRootNode().activeElement"));
 }
 
 /// The control writer is linked by a control that writes and by nothing else
@@ -114,6 +203,81 @@ fn seeded_writer_is_linked_only_by_a_control_that_writes() {
     assert!(needs.iter().any(|p| p == "readonly"), "{needs:?}");
 }
 
+/// A bound sibling links the writer. Only a reader or a binding on the first
+/// field gives that field a record (LLP 1172.011.000 §1).
+#[test]
+fn seeded_constant_text_nothing_reads_is_not_managed() {
+    let states = "  state draft = \"kept\"\n  state last = \"\"\n";
+    let actions = "  action note(text: string)\n    last = text\n";
+    for tag in ["input", "textarea"] {
+        let managed = |field: &str| {
+            let (html, needs) = published(
+                states,
+                actions,
+                &format!(
+                    "      {tag} {field} aria-label=\"Field\"\n      input value=draft aria-label=\"Bound\"\n      text last\n"
+                ),
+            );
+            assert!(html.contains("function controlRepair("), "{html}");
+            // The row writer marks a managed field in its row, the direct writer on its node.
+            let marked = html.contains(&format!("{{tag:'{tag}',control:2,key:'n1'"))
+                || html.contains("n1._control=2");
+            assert_eq!(needs.iter().any(|p| p == "settle"), marked, "{tag} {field}");
+            marked
+        };
+        assert!(!managed("value=\"set\" keydown=note"));
+        assert!(managed("value=\"set\" input=note"));
+        assert!(managed("value=\"set\" change=note"));
+        assert!(managed("value=draft keydown=note"));
+    }
+}
+
+/// Only the first control has a handler. Its sibling always links the writer,
+/// so the report must follow the first control's own row (LLP 1172.011.000 §7).
+#[test]
+fn seeded_settle_is_reported_only_for_a_managed_choice() {
+    let states = "  state draft = \"2024-02-29T12:30\"\n  state on = false\n  state pick = \"a\"\n  state last = \"\"\n";
+    let actions = "  action note(text: string)\n    last = text\n  action bump\n    last = \"p\"\n";
+    let options = ":\n        option \"a\" value=\"a\"\n        option \"b\" value=\"b\"";
+    for (tag, kind, constant, bound, body) in [
+        (
+            "input",
+            " type=\"checkbox\"",
+            "checked=true",
+            "checked=on",
+            "",
+        ),
+        ("select", "", "value=\"b\"", "value=pick", options),
+        (
+            "input",
+            " type=\"datetime-local\"",
+            "value=\"2024-02-29T12:30\"",
+            "value=draft",
+            "",
+        ),
+    ] {
+        let settles = |field: &str| {
+            let (html, needs) = published(
+                states,
+                actions,
+                &format!(
+                    "      {tag}{kind} {field} aria-label=\"Choice\"{body}\n      input value=draft aria-label=\"Bound\"\n      text last\n"
+                ),
+            );
+            assert!(html.contains("function controlRepair("), "{html}");
+            let marked = html.contains(&format!("{{tag:'{tag}',control:1,key:'n1'"))
+                || html.contains("n1._control=1");
+            let settles = needs.iter().any(|part| part == "settle");
+            assert_eq!(settles, marked, "{tag}{kind} {field}");
+            settles
+        };
+        assert!(!settles("keydown=note"));
+        assert!(!settles(&format!("{constant} keydown=note blur=bump")));
+        assert!(settles(&format!("{constant} press=bump")));
+        assert!(settles(&format!("{bound} keydown=note")));
+    }
+}
+
 #[test]
 fn single_line_writer_follows_managed_controls() {
     let actions = "  state draft = \"\"\n  action edit(v: string)\n    draft = v\n";
@@ -164,8 +328,7 @@ const REFERENCE: &Gated = &[
             &["controlDrop(node);"],
             &["controlDrop(child);"],
             &["function controlDrop("],
-            &["if(n._retired)return 'Dropped';"],
-            &["if(!n.isConnected||!r.contains(n))return 'Dropped';"],
+            &["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';"],
             &[
                 "if(r.contains(n))controlRepair(n);",
                 "if(r.contains(n)&&!(n._offer&&!run))controlRepair(n);",
@@ -190,7 +353,7 @@ const REFERENCE: &Gated = &[
         "many",
         &[
             &["const active=document.activeElement,pending=[];let last;"],
-            &["if(n===active)last=item;else pending.push(item);"],
+            &["if(n===active)last=[n,p];else pending.push([n,p]);"],
             &["if(last)pending.push(last);"],
         ],
     ),
@@ -256,7 +419,7 @@ const ADMITTED: &[Site] = &[
     (REMOVABLE, "controlDrop(child);", |_| true),
     (REMOVABLE, "function controlDrop(", |_| true),
     (REMOVABLE, "if(n._retired||!r.isConnected||!r.contains(n))return 'Dropped';", line),
-    (REMOVABLE, "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
+    (REMOVABLE, "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
     (REMOVABLE, "finally{if(!n._retired)controlRepair(n);}", line),
     (REMOVABLE, "if(r.contains(n))controlRepair(n);", |r| r.carrier == Multi),
     (REMOVABLE, "n._hold=false;if(!n._retired)controlRepair(n);}", line),
@@ -302,7 +465,7 @@ const ADMITTED: &[Site] = &[
     (MANY, "rows.push([n,p]);", |r| r.carrier == Line),
     (MANY, "rows.sort(([a],[b])=>(a===active)-(b===active))", |r| r.carrier == Line),
     (MANY, "const active=document.activeElement,pending=[];let last;", snapshot),
-    (MANY, "if(n===active)last=item;else pending.push(item);", snapshot),
+    (MANY, "if(n===active)last=[n,p];else pending.push([n,p]);", snapshot),
     (MANY, "if(last)pending.push(last);", snapshot),
 ];
 
@@ -348,12 +511,7 @@ fn fixture(name: &str) -> (String, exact_plan::Plan) {
         .join("../apps/web-fixture")
         .join(name);
     let dir = tempfile::tempdir().unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
@@ -363,7 +521,7 @@ fn fixture(name: &str) -> (String, exact_plan::Plan) {
 /// What a page outside admission links for its controls under `hooks`: the reference writer,
 /// its history return and its rows.
 fn writer(hooks: &Hooks) -> String {
-    let rows = hooks.rows("", false);
+    let rows = hooks.rows("");
     [
         hooks.activation().unwrap(),
         hooks.bootstrap(true, false).unwrap(),
@@ -405,12 +563,24 @@ fn admitted(plan: &Plan, render: Render) -> Hooks {
 /// What an admitted page of `plan` links for its controls in one rendering: the recorder and
 /// the drain, the writer, its history return and its rows, which all take the same facts.
 fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
-    let rows = hooks.rows("", false);
+    let rows = hooks.rows("");
     let mut recorder = String::new();
     let mut cold = ColdControls::default();
     (cold.press, cold.reader) = (render.press, true);
     cold.cut(plan, hooks);
-    cold_doors(&mut recorder, cold, &[], true, false);
+    cold_doors(
+        &mut recorder,
+        cold,
+        &Default::default(),
+        &[],
+        "",
+        "",
+        "",
+        true,
+        false,
+        false,
+        None,
+    );
     [
         recorder,
         cold.activation(),
@@ -606,7 +776,19 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
     let mut cold = ColdControls::default();
     (cold.press, cold.reader) = (true, true);
     let mut uncut = String::new();
-    cold_doors(&mut uncut, cold, &[], true, false);
+    cold_doors(
+        &mut uncut,
+        cold,
+        &Default::default(),
+        &[],
+        "",
+        "",
+        "",
+        true,
+        false,
+        false,
+        None,
+    );
     assert_eq!(sampled(&uncut), format!("{NOT_TEXT},textarea"));
     assert!(
         uncut.contains("if(n===active)last=n;else edit(n);"),
@@ -814,220 +996,313 @@ fn adopts(script: &str) -> Vec<&'static str> {
     linked.copied().collect()
 }
 
-/// A page outside admission links activation's adoption exactly where its cold document mounts
-/// a managed control (LLP 1172.011.000 §9): a control mounted later is mounted fresh, and
-/// adoption takes only what the first turn finds in the markup. The repeated field puts each
-/// page outside admission. One document mounts the fields; its twin holds them under a
-/// condition false at the start; a third mounts only a checkbox beside the held fields, which
-/// adoption still takes; a fourth holds fields read at `change` as well, whose writer tests the
-/// hold only where activation can set it. Seeds of the publisher, each refused by what the
-/// page's script links: the fact forced the other way on each page's own hooks, so a mounting
-/// page mounts none and a holding page mounts one; then an unknown document and one that
-/// mounts a read control, which keep adoption. An admitted page keeps reading its own fact.
+#[path = "input_writes_tests.rs"]
+mod input_writes;
+
+/// A routed release runs a lone `input=` handler as a press. Its action still takes the value
+/// of its control: a boolean from a checkbox, a number from a slider. A list makes the page
+/// print its rows in a flat view.
 #[test]
-fn seeded_reference_writer_adopts_only_what_its_cold_document_mounts() {
-    let state = "  state draft = \"A\"\n  state shown = false\n  state on = false\n";
-    let actions = "  action edit(v: string)\n    draft = v\n  action show\n    shown = true\n  action flip(v: bool)\n    on = v\n";
-    let show = "      button press=show\n        text \"Show\"\n";
-    let fields = |indent: &str| format!("{indent}for i in [1, 2] key=i\n{indent}  {FIELD}\n");
-    let held = format!("      if shown\n{}", fields("        "));
-    let checkbox = "      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n";
-    let plan = |view: &str| {
-        let source = format!("component App\n{state}{actions}  view\n    column\n{view}");
-        contract::compile(&source).unwrap()
-    };
-    let linked = |plan: &Plan, ordinary: bool, known: bool, mounted: bool, mounted_reader: bool| {
-        let mut hooks = Hooks::for_plan(plan, plan, false, false);
-        assert!(hooks.ordinary, "the page is outside admission");
-        hooks.ordinary = ordinary;
-        let mut cold = ColdControls::default();
-        (cold.mounted, cold.mounted_reader) = (mounted, mounted_reader);
-        hooks.fresh_only(known, cold);
-        let script = writer(&hooks) + &hooks.rows("", false).record;
-        (hooks.activates_early(), adopts(&script))
-    };
-    let both = held.replace("input=edit", "input=edit change=edit");
-    let mut refused = 0;
-    for (name, view, mounts) in [
-        ("mounted", format!("{}{show}", fields("      ")), true),
-        ("held", format!("{held}{show}"), false),
-        ("beside a checkbox", format!("{checkbox}{held}{show}"), true),
-        ("held, read at change", format!("{both}{show}"), false),
-    ] {
-        let (html, _) = published(state, actions, &view);
-        let compiled = plan(&view);
-        let plan = Plan::new(&compiled);
-        assert!(admission::outside(&plan), "{name}");
-        assert!(html.contains("function controlRun("), "{name}: {html}");
-        assert_eq!(html.contains("<input data-k"), mounts, "{name}: {html}");
-        let expected = if mounts { ADOPTION.to_vec() } else { vec![] };
-        assert_eq!(adopts(&html), expected, "{name}");
-        // The page's own fact gives the script the page was published with; forced the
-        // other way it gives the other script, which the line above refuses.
-        assert_eq!(
-            linked(&plan, true, true, mounts, false),
-            (mounts, expected.clone()),
-            "{name}"
+fn a_lowered_input_hands_over_the_value_of_its_control() {
+    let page = concat!(
+        "routes nav\n  tab home \"/\"\n  tab other \"/other\"\n\n",
+        "component App\n",
+        "  state on = false\n",
+        "  state level = 1\n",
+        "  action flip(v: bool)\n    on = v\n",
+        "  action slide(v: number)\n    level = v\n",
+        "  view\n",
+        "    column\n",
+        "      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n",
+        "      input type=\"range\" value=level min=0 max=9 input=slide aria-label=\"Level\"\n",
+    );
+    let list = "      for n in [1, 2] key=n\n        text `${n}`\n";
+    let manifest = r#"{"name":"Controls","app":{"id":"test.controls","name":"Controls"}}"#;
+    for source in [page.to_owned(), format!("{page}{list}")] {
+        let compiled = contract::compile(&source).unwrap();
+        let lowered = crate::routes::lowered_inputs(&Plan::new(&compiled), false);
+        assert_eq!(lowered.len(), 2);
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        for payload in [
+            "const p0=e.target.checked;",
+            "const p0=controlNumber(e.target.value,e.target.step,e.target.min,e.target.max);",
+        ] {
+            assert_eq!(html.matches(payload).count(), 1, "{payload}: {html}");
+        }
+    }
+}
+
+fn keeps_focus(source: &str, development: bool) -> bool {
+    keeps_focus_in(None, source, development)
+}
+
+fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bool {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = development;
+    request.fragment = fragment.map(str::to_owned);
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let mut placement = crate::control_emission::FOCUSED_PLACEMENT.to_owned();
+    if fragment.is_some() {
+        placement = placement.replace("document.activeElement", "focusHere()");
+    }
+    // The walk of a page that can drop the field steps over what leaves (`leaving.rs`).
+    let holds = placement
+        .replace(
+            "cursor=node.nextElementSibling",
+            "cursor=stay(node.nextElementSibling)",
+        )
+        .replace(
+            "cursor?.nextElementSibling",
+            "stay(cursor?.nextElementSibling)",
         );
-        let seeded = linked(&plan, true, true, !mounts, false);
-        assert_ne!(seeded.1, expected, "{name}");
-        assert_eq!(seeded.0, !mounts, "{name}");
-        refused += 1;
-    }
-    assert!(both.contains("change=edit"));
-    let compiled = plan(&format!("{held}{show}"));
-    let plan = Plan::new(&compiled);
-    for (known, mounted, mounted_reader) in [(false, false, false), (true, true, true)] {
-        let seeded = linked(&plan, true, known, mounted, mounted_reader);
-        assert_eq!(seeded, (true, ADOPTION.to_vec()), "{known} {mounted}");
-        refused += 1;
-    }
-    // An admitted page adopts a text field that is read, and no other control.
-    assert!(!linked(&plan, false, true, true, false).0);
-    assert!(linked(&plan, false, true, true, true).0);
-    assert_eq!(refused, 6);
-}
-
-/// Over every app under `apps/` that publishes, a page that links the control writer but not its
-/// retirement has no managed control a conditional construct holds, by this test's own walk of
-/// the plan. The walk counts the pages it judged and fails under a floor.
-#[test]
-#[ignore = "hourly: every app's control retirement (publishes each app with a writer)"]
-fn every_page_without_retirement_holds_its_controls_unconditionally() {
-    let apps = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps")).unwrap();
-    let mut manifests = vec![];
-    let mut dirs = vec![apps];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() && path.file_name().is_some_and(|n| n != "node_modules") {
-                dirs.push(path);
-            } else if path.file_name().is_some_and(|n| n == "app.json")
-                && dir.join("app.contract").exists()
-            {
-                manifests.push(dir.clone());
-            }
-        }
-    }
-    manifests.sort();
-    let (mut published, mut judged, mut kept, mut wrong) = (0, 0, 0, vec![]);
-    let out = tempfile::tempdir().unwrap();
-    for app in &manifests {
-        let mut census = crate::census::Census::default();
-        let Ok(checked) = crate::compile_publication(&app.join("app.contract"), &mut census) else {
-            continue;
-        };
-        let plan = Plan::new(&checked.0);
-        if !crate::projection::nodes::controlled(&plan) {
-            continue;
-        }
-        let options = crate::Build {
-            app: app.clone(),
-            out: out.path().join("site"),
-            development: false,
-            fragment: None,
-        };
-        let Ok(site) = crate::prepare_checked(&options, &mut census, Some(&checked)) else {
-            continue;
-        };
-        published += 1;
-        for (name, bytes) in &site.files {
-            if !name.ends_with(".html") {
-                continue;
-            }
-            let html = std::str::from_utf8(bytes).unwrap();
-            let verdict = retired(&plan, html).or_else(|| {
-                // A split document can link its writer through the shared continuation.
-                let regions = site.regions.as_ref()?;
-                regions["entries"].get(name)?;
-                let path = regions["continuation"].as_str()?.trim_start_matches('/');
-                retired(&plan, std::str::from_utf8(&site.files[path]).unwrap())
-            });
-            match verdict {
-                None => continue,
-                Some(Ok(retires)) => kept += usize::from(retires),
-                Some(Err(())) => wrong.push(format!("{} {name}", app.display())),
-            }
-            judged += 1;
-        }
-    }
-    eprintln!("apps {} with a writer published {published}, pages judged {judged}, with retirement {kept}", manifests.len());
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(
-        published >= 15 && judged >= 40 && kept >= 30,
-        "{published} {judged} {kept}"
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let html = html.replace(
+        "placeRow(parent,node,cursor)",
+        "parent.insertBefore(node,cursor)",
     );
-}
-
-/// Bound single-line `<input>` controls link `writeTextarea` with a selectable-type guard so
-/// controlled updates preserve the caret without throwing on `email`/`number`/`date` (LLP 1245).
-#[test]
-fn single_line_controlled_input_links_caret_preserving_writer() {
-    let state = "  state draft = \"abcdef\"\n";
-    let actions =
-        "  action edit(v: string)\n    draft = v\n  action rewrite\n    draft = \"abcXYZdef\"\n";
-    let view = "      input value=draft input=edit aria-label=\"Draft\"\n      button press=rewrite\n        text \"Rewrite\"\n";
-    let (html, _) = published(state, actions, view);
-    assert!(
-        html.contains("function writeTextarea(") && html.contains("writeTextarea(n,n.model);"),
-        "controlled single-line <input> must use writeTextarea: {html}"
-    );
-    assert!(
-        html.contains("/^(text|search|url|tel|password)$/.test(n.type)"),
-        "writeTextarea must guard selection APIs to selectable input types"
-    );
+    html.contains(&placement) || html.contains(&holds)
 }
 
 #[test]
-fn routed_range_input_does_not_emit_click_event_metadata() {
+fn only_a_changing_list_pays_to_keep_focus_in_place() {
+    let publish_in = |fragment, view: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n{view}      text `${{n}}`\n      text `${{rows.length}}`\n"
+        );
+        [false, true].map(|development| keeps_focus_in(fragment, &source, development))
+    };
+    let publish = |view: &str| publish_in(None, view);
+    let input = "input keydown=press aria-label=\"Name\"";
+    let list = |rows: &str| format!("      for row in {rows} key=row:\n        text `${{row}}`\n");
+    let after = |rows: &str| publish(&format!("{}      {input}\n", list(rows)));
+    assert_eq!(after("rows"), [true; 2]);
+    assert_eq!(after("[\"a\", \"b\"]"), [false; 2]);
+    assert_eq!(after("range(3)"), [false; 2]);
+    // No row is drawn before the field, beside it or beside the column around it.
+    let rows = list("rows");
+    assert_eq!(publish(&format!("      {input}\n{rows}")), [false; 2]);
+    let nested = format!("      column:\n        {input}\n");
+    assert_eq!(publish(&format!("{nested}{rows}")), [false; 2]);
+    // The style sheet of a fragment stands before the root.
+    let fragment = publish_in(Some("part"), &format!("{nested}{rows}"));
+    assert_eq!(fragment, [true; 2]);
+    assert_eq!(publish(&format!("{rows}{nested}")), [true; 2]);
+    let row = |element: &str| {
+        publish(&format!(
+            "      for row in rows key=row:\n        {element}\n"
+        ))
+    };
+    assert_eq!(row(input), [true; 2]);
+    // The page gives a box that takes presses a tab stop if its role is a control's.
+    for (role, stops) in [
+        ("\"button\"", true),
+        ("(n > 0 ? \"button\" : \"row\")", true),
+        ("\"row\"", false),
+    ] {
+        let pressed = format!("box role={role} press=press(\"c\"):\n          text \"Add\"");
+        assert_eq!(row(&pressed), [stops; 2], "{role}");
+    }
+    // The button before the rows changes them and keeps its own place.
+    for (text, holds) in [("[Help](https://example.org)", true), ("Help", false)] {
+        let markup = if holds { " markup=\"markdown\"" } else { "" };
+        let page = format!(
+            "      button \"Add\" press=press(\"c\")\n      for row in rows key=row:\n        text \"{text}\"{markup}\n"
+        );
+        assert_eq!(publish(&page), [holds; 2], "{text}");
+    }
+    // The first update puts a place holder for the head before the field.
+    let head = format!("      head title=`${{n}}`\n      {input}\n{rows}");
+    assert_eq!(publish(&head), [true; 2]);
+}
+
+#[test]
+fn focus_placement_follows_the_argument_that_controls_each_shared_row() {
+    let source = r#"component App:
+  state shown = true
+  action hide(key: string):
+    shown = false
+  view:
+    column:
+      Card(visible=true, marked=shown)
+      Card(visible=false, marked=false)
+      input aria-label="Name" keydown=hide
+component Card(visible: bool, marked: bool):
+  view:
+    column:
+      if visible:
+        text (marked ? "Marked" : "Plain")
+"#;
+    for dev in [false, true] {
+        assert!(!keeps_focus(source, dev));
+        assert!(keeps_focus(
+            &source.replace("visible=false", "visible=shown"),
+            dev
+        ));
+    }
+}
+
+#[test]
+fn focus_placement_skips_display_only_pages() {
+    let source = include_str!("../tests/fixtures/viewport/presence.contract");
+    for dev in [false, true] {
+        assert!(!keeps_focus(source, dev));
+        for target in [
+            "column tabindex=0",
+            "column overflow-y=\"auto\"",
+            "scroll",
+            "scroll scroll-restoration=\"manual\"",
+            "button \"Keep\"",
+            "link href=\"https://example.org/\":\n        text \"Home\"",
+            "text \"[Home](https://example.org/)\" markup=\"markdown\"",
+        ] {
+            let page = source.replace(
+                "      column:\n        text \"Content\" testId=\"content\"",
+                &format!("      {target}"),
+            );
+            assert!(keeps_focus(&page, dev), "{target}");
+        }
+    }
+}
+
+#[test]
+fn a_page_that_only_its_address_changes_keeps_focus_where_something_takes_it() {
     let source = r#"routes nav:
-  home "/":
-    detail "/detail"
+  tab home "/"
 
 component App:
-  state level = 50
-  action setLevel(v: number):
-    level = v
-  action go:
-    nav = push(nav, path("detail"))
-  action goBack:
-    nav = back(nav)
+  derive order = fragment(top(nav)) == "turned" ? ["b", "a"] : ["a", "b"]
   view:
-    main navigationKey=`${top(nav).id}` navigationBack="back":
-      for entry in stack(nav) key=entry.id:
-        column navigationKey=`${entry.id}`:
-          if entry.name == "home":
-            input type="range" min=0 max=100 value=level input=setLevel aria-label="Level" testId="level-slider"
-            button press=go:
-              text `${level}`
-          if entry.name == "detail":
-            button id="back" press=goBack:
-              text "Back"
+    column:
+      for name in order key=name:
+        column:
+          text name
 "#;
-    let out = tempfile::tempdir().unwrap();
-    let app = out.path().join("app");
-    std::fs::create_dir_all(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.routed-range","name":"Routed Range"}}"#,
-    )
-    .unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: out.path().join("site"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(out.path().join("site/index.html")).unwrap();
-    assert!(!html.contains("node.selectionEnd"), "a range has no caret");
-    let slider = html
-        .find("level-slider\",value:")
-        .expect("routed range vnode must be emitted");
-    let slice = &html[slider..html.len().min(slider + 300)];
-    assert!(
-        !slice.contains(r#"event:["click","Listener"]"#),
-        "routed range input must not emit click event metadata: {slice}"
+    assert!(!keeps_focus(source, false));
+    let row = "        column:";
+    let target = source.replace(row, "        column tabindex=0:");
+    assert!(keeps_focus(&target, false));
+}
+
+#[test]
+fn only_a_page_that_can_hold_a_dialog_in_an_inert_part_looks_for_the_dialog() {
+    let page = |view: &str| {
+        let source = format!("component App:\n  state locked = true\n  view:\n    column:\n{view}");
+        Inert::for_plan(&Plan::new(&contract::compile(&source).unwrap()))
+    };
+    let dialog = "dialog aria-label=\"Panel\":\n";
+    let text = "text \"Hi\"\n";
+    let inside = page(&format!(
+        "      column inert=locked:\n        column:\n          {dialog}            {text}"
+    ));
+    assert_eq!(inside, Inert::Modal(None));
+    let beside = format!("      column inert=locked:\n        {text}      {dialog}        {text}");
+    let own = format!("      dialog inert=locked aria-label=\"Panel\":\n        {text}");
+    let open = format!("      {dialog}        {text}");
+    for view in [beside, own, open] {
+        assert_eq!(page(&view), Inert::Ancestors, "{view}");
+    }
+}
+
+#[test]
+fn a_component_does_not_move_a_dialog_into_an_inert_part_unless_it_holds_its_children() {
+    let page = |view: &str| {
+        let source = format!(
+            r#"component App:
+  state locked = true
+  view:
+    column:
+      Card():
+        text "First"
+      Card():
+        text "Second"
+{view}
+component Panel:
+  view:
+    column:
+      dialog aria-label="Panel":
+        text "Hi"
+
+component Card:
+  slot
+  view:
+    column:
+      text "Card"
+      children
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(!plan.component_defs.is_empty(), "{view}");
+        Inert::for_plan(&Plan::new(&plan))
+    };
+    let locked = "      column inert=locked:\n        text \"Locked\"\n";
+    let twice = "      Panel()\n      Panel()\n";
+    assert_eq!(page(&format!("{locked}{twice}")), Inert::Ancestors);
+    for inside in [
+        format!("{locked}        Panel()\n{twice}"),
+        format!("{locked}        if locked:\n          Panel()\n"),
+        format!("{locked}      Card():\n        Panel()\n"),
+    ] {
+        assert_eq!(page(&inside), Inert::Modal(None), "{inside}");
+    }
+}
+
+#[test]
+fn a_media_event_leaves_a_checkbox_open_in_a_dialog_that_escapes_an_inert_part() {
+    let log = |inert| {
+        let cold = ColdControls {
+            choice_reader: true,
+            checked_reader: true,
+            media: true,
+            media_log: true,
+            inert,
+            ..Default::default()
+        };
+        let script = cold.activation();
+        let (_, rest) = script.split_once("if(e===0)p.open=!").unwrap();
+        rest.split_once(';').unwrap().0.to_owned()
+    };
+    assert_eq!(
+        log(Inert::Ancestors),
+        "n.matches(':disabled,[inert],[inert] *')"
     );
+    assert_eq!(
+        log(Inert::Modal(None)),
+        "(n.matches(':disabled')||n.closest('[inert],dialog:modal')?.matches('[inert]'))"
+    );
+}
+
+#[test]
+fn covering_a_pane_seeks_only_pending_edits_in_document_order() {
+    let hooks = Hooks {
+        selected: true,
+        change: true,
+        routed: true,
+        ..Hooks::default()
+    };
+    crate::tests::run_js(&format!(
+        r#"{}
+const assert = require("node:assert/strict");
+const controlOffers = new Set(), ended = [];
+const a = {{id:1}}, b = {{id:2}};
+let scans = 0;
+const pane = {{querySelectorAll() {{scans++; return [a, {{}}, b]}}}};
+const end = n => {{ended.push(n); controlOffers.delete(n)}};
+controlInside(pane, end);
+assert.equal(scans, 0);
+pane._offer = true;
+controlOffers.add(pane);
+controlInside(pane, end);
+assert.equal(scans, 0);
+pane._offer = false;
+a._offer = b._offer = true;
+controlOffers.add(b).add(a);
+controlInside(pane, end);
+assert.equal(scans, 1);
+assert.deepEqual(ended, [pane, a, b]);
+"#,
+        hooks.rows("").listeners
+    ));
 }

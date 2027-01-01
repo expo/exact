@@ -24,11 +24,11 @@ test.skipIf(!process.env.EXACT_WEB_PAGES_ACCEPTANCE)('pages publication prerequi
 
 async function fixtureBinary(){
   if(process.env.EXACT_WEB_TEST_BINARY)return process.env.EXACT_WEB_TEST_BINARY;
-  const build=Bun.spawn(['cargo','test','-p','exact-static-web','--test','browser_fixture','--no-run','--message-format=json'],{cwd:root,stdout:'pipe',stderr:'inherit'});
+  const build=Bun.spawn(['cargo','test','-p','exact-static-web','--test','all','--no-run','--message-format=json'],{cwd:root,stdout:'pipe',stderr:'inherit'});
   const output=await new Response(build.stdout).text();
   expect(await build.exited,output).toBe(0);
-  const artifact=output.trim().split('\n').map(line=>JSON.parse(line)).find(row=>row.reason==='compiler-artifact'&&row.target.name==='browser_fixture'&&row.executable);
-  if(!artifact)throw Error('browser_fixture build supplied no executable');
+  const artifact=output.trim().split('\n').map(line=>JSON.parse(line)).find(row=>row.reason==='compiler-artifact'&&row.target.name==='all'&&row.executable);
+  if(!artifact)throw Error('The web test build supplied no executable');
   return artifact.executable;
 }
 
@@ -36,7 +36,10 @@ async function fixtureAddress(file,child) {
   let timer,active=true;
   const reading=(async()=>{
     while(active){
-      try{return (await Bun.file(file).text()).trim();}
+      try{
+        const address=(await Bun.file(file).text()).trim();
+        if(address)return address;
+      }
       catch(error){if(error.code!=='ENOENT')throw error;}
       if(child.exitCode!==null)throw Error(`browser_fixture exited before readiness: ${child.exitCode}`);
       await new Promise(resolve=>setTimeout(resolve,10));
@@ -47,7 +50,7 @@ async function fixtureAddress(file,child) {
 }
 
 test('a client hangs up mid-response and the next request is answered',async()=>{
-  const seed=Bun.spawn([fixtureExecutable,'--exact','seeded_client_hangup_keeps_the_next_request_alive','--nocapture'],{cwd:root,stdout:'pipe',stderr:'inherit'});
+  const seed=Bun.spawn([fixtureExecutable,'--exact','browser_fixture::seeded_client_hangup_keeps_the_next_request_alive','--nocapture'],{cwd:root,stdout:'pipe',stderr:'inherit'});
   const output=await new Response(seed.stdout).text();expect(await seed.exited,output).toBe(0);expect(output).toContain('1 passed');
 });
 
@@ -83,7 +86,7 @@ beforeAll(async () => {
   fixtureTemp=mkdtempSync(resolve(tmpdir(),'exact-fixture-ready-'));
   const ready=resolve(fixtureTemp,'address');
   fixtureExecutable=await fixtureBinary();
-  server = Bun.spawn([fixtureExecutable, 'std_site', '--ignored', '--nocapture'],
+  server = Bun.spawn([fixtureExecutable, 'browser_fixture::std_site', '--ignored', '--nocapture'],
     { cwd: root, env:{...process.env,EXACT_WEB_READY:ready}, stdout:'inherit', stderr:'inherit' });
   serverExit = server.exited;
   site = await fixtureAddress(ready,server);
@@ -294,8 +297,9 @@ for (const mode of ['release', 'development']) {
         embedWidth: element('embed-button').getBoundingClientRect().width,
         authored: [css('spaced').marginBlockStart, css('spaced').marginBlockEnd],
         ordinary: parseFloat(getComputedStyle(document.querySelector('#ordinary')).marginBlockStart),
-        displayRows: ['hidden', 'native'].map(id =>
-          [...(element(id).getAttribute('style') || '').matchAll(/display:([^;]+);/g)].map(m => m[1])),
+        // The column is flex. A button with a single caption uses its native layout.
+        displayRows: [element('hidden'), element('native'), element('native').parentElement].map(node =>
+          [...(node.getAttribute('style') || '').matchAll(/display:([^;]+);/g)].map(m => m[1])),
       };
     })()`);
     const check = ({embedMargin, embedBox, embedWidth, authored, ordinary, displayRows}) => [
@@ -303,7 +307,7 @@ for (const mode of ['release', 'development']) {
       ...(embedBox === 'border-box' && embedWidth === 80 ? [] : ['embedding button box']),
       ...(authored.join(',') === '7px,9px' ? [] : ['authored heading margin']),
       ...(ordinary > 0 ? [] : ['ordinary HTML heading margin']),
-      ...(JSON.stringify(displayRows) === '[["none"],["flex"]]' ? [] : ['superseded display declaration']),
+      ...(JSON.stringify(displayRows) === '[["none"],[],["flex"]]' ? [] : ['superseded display declaration']),
     ];
     try {
       await page.navigate(url('/embed'));
@@ -314,6 +318,7 @@ for (const mode of ['release', 'development']) {
         ['[data-testid=spaced]', 'node.style.marginBlock="0"', 'authored heading margin'],
         ['#ordinary', 'node.style.marginBlock="0"', 'ordinary HTML heading margin'],
         ['[data-testid=hidden]', 'node.setAttribute("style","display:block;"+node.getAttribute("style"))', 'superseded display declaration'],
+        ['[data-testid=native]', 'node.style.display="flex"', 'superseded display declaration'],
       ]) {
         await page.evaluate(`{const node=document.querySelector(${JSON.stringify(target)});${mutation}}`);
         expect(check(await read())).toEqual([error]);
@@ -493,8 +498,11 @@ async function productsSteps(page, origin = site) {
   for (const step of slice.step) {
     if (step.open) await page.navigate(`${origin}${step.open}`);
     for (const event of step.events ?? []) {
-      if (event.back) await page.evaluate('history.back()');
-      else {
+      if (event.back) {
+        // The browser's own Back answers when the page that would run `history.back()` is gone.
+        const {currentIndex,entries} = await page.call('Page.getNavigationHistory');
+        await page.call('Page.navigateToHistoryEntry', {entryId:entries[currentIndex-1].id});
+      } else {
         const box = await page.evaluate(`(()=>{const e=document.querySelector('[data-testid="${event.press}"]');if(e.tagName!=='A')throw Error('filter must be an anchor');const b=e.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
         await page.call('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...box});
         await page.call('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...box});

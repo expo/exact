@@ -1,10 +1,5 @@
 import ImageIO
 
-extension NSAttributedString.Key {
-  // Keep the source and its line height while drawing a divider over the markers.
-  static let markdownRule = NSAttributedString.Key("ExactMarkdownRule")
-}
-
 // TextKit edits one object character. Only the committed document contains the data URL.
 private final class MacInlineImage: NSTextAttachment {
   let markdown: String
@@ -78,7 +73,7 @@ private func remapImageSelection(_ selection: inout NSRange, _ old: NSRange, _ l
   selection = NSRange(location: start, length: move(NSMaxRange(selection)) - start)
 }
 
-final class MacMarkdownArea: SceneTextAreaView {
+class MacMarkdownArea: SceneTextAreaView {
   // AppKit may finish composing before it sends insertNewline for the same key.
   private(set) var editingKey: (marked: Bool, shifted: Bool)?
   override func keyDown(with event: NSEvent) {
@@ -98,6 +93,20 @@ final class MacMarkdownArea: SceneTextAreaView {
     let last = content.offset(from: content.documentRange.location, to: viewport.endLocation)
     guard first >= 0, first < last, last <= storage.length else { return }
     let inset = container.lineFragmentPadding
+    storage.enumerateAttribute(.markdownCode, in: NSRange(first..<last)) { value, range, _ in
+      guard value != nil,
+        let start = content.location(content.documentRange.location, offsetBy: range.location),
+        let end = content.location(start, offsetBy: range.length - 1),
+        let top = layout.textLayoutFragment(for: start)?.layoutFragmentFrame.minY,
+        let bottom = layout.textLayoutFragment(for: end)?.layoutFragmentFrame.maxY
+      else { return }
+      let panel = NSRect(
+        x: textContainerOrigin.x + inset, y: textContainerOrigin.y + top,
+        width: container.size.width - 2 * inset, height: bottom - top)
+      guard panel.intersects(rect) else { return }
+      NSColor.labelColor.withAlphaComponent(0.07).setFill()
+      panel.fill()
+    }
     storage.enumerateAttribute(.markdownRule, in: NSRange(first..<last)) { value, range, _ in
       guard value != nil,
         let start = content.location(content.documentRange.location, offsetBy: range.location),
@@ -113,7 +122,7 @@ final class MacMarkdownArea: SceneTextAreaView {
     }
   }
 
-  private func expanded(_ text: NSAttributedString, selection: inout NSRange) -> String {
+  fileprivate func expanded(_ text: NSAttributedString, selection: inout NSRange) -> String {
     let all = NSRange(location: 0, length: text.length)
     guard text.containsAttachments(in: all) else { return text.string }
     let source = text.string as NSString
@@ -158,7 +167,7 @@ final class MacMarkdownArea: SceneTextAreaView {
     }
     scan.append(text.substring(from: cursor))
     if let replacing { scan.append((string as NSString).substring(from: NSMaxRange(replacing))) }
-    guard let style = MacMarkdownStyle(scan as String, nil) else { return nil }
+    guard let style = MarkdownStyle(scan as String, nil) else { return nil }
     let images = Set(style.spans.compactMap { $0.1 & 32 != 0 ? $0.0.location : nil })
     let result = NSMutableAttributedString()
     cursor = 0
@@ -220,10 +229,32 @@ final class MacMarkdownArea: SceneTextAreaView {
       var unused = NSRange()
       if formatting != nil, let text = compacted(newValue, selection: &unused) {
         textStorage?.setAttributedString(text)
-      } else {
+      } else if formatting == nil || !replaceChange(newValue) {
         string = newValue
       }
     }
+  }
+
+  /// Text that stays keeps its style until the parser has read the new value. Assigning `string`
+  /// gives all of it the style of its first character, which can be a hidden marker.
+  private func replaceChange(_ value: String) -> Bool {
+    guard let storage = textStorage, let (font, color) = authoredStyle,
+      !string.contains("\u{FFFC}")
+    else { return false }
+    let (old, new) = (Array(string.unicodeScalars), Array(value.unicodeScalars))
+    let head = zip(old, new).prefix { $0 == $1 }.count
+    let tail = zip(old[head...].reversed(), new[head...].reversed()).prefix { $0 == $1 }.count
+    func text(_ part: ArraySlice<Unicode.Scalar>) -> String {
+      String(String.UnicodeScalarView(part))
+    }
+    let start = text(old[..<head]).utf16.count
+    let length = text(old[head..<old.count - tail]).utf16.count
+    storage.replaceCharacters(
+      in: NSRange(location: start, length: length),
+      with: NSAttributedString(
+        string: text(new[head..<new.count - tail]),
+        attributes: [.font: font, .foregroundColor: color]))
+    return true
   }
 
   func expandImages() {
@@ -256,9 +287,14 @@ final class MacMarkdownArea: SceneTextAreaView {
       as? MacInlineImage
   }
 
+  // The name AppKit uses for plain text when it asks for a service's selection.
+  private static let serviceText = NSPasteboard.PasteboardType("NSStringPboardType")
+
   override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
     guard formatting != nil, selectedRanges.count == 1 else { return super.writablePasteboardTypes }
-    let types: [NSPasteboard.PasteboardType] = [MacMarkdownPaste.markdown, .string, .html]
+    let types: [NSPasteboard.PasteboardType] = [
+      MacMarkdownPaste.markdown, .string, .html, Self.serviceText,
+    ]
     return imageSelection?.png == nil ? types : [.png] + types
   }
 
@@ -267,9 +303,9 @@ final class MacMarkdownArea: SceneTextAreaView {
     if type == .html, let renderer = formatting as? MacMarkdownEditor,
       let selection = renderer.renderedSelection(selectedRange())
     {
-      return board.setString(macMarkdownHTML(selection), forType: .html)
+      return board.setString(macMarkdownHTML(copiedLabels(selection)), forType: .html)
     }
-    if type == .string || type == MacMarkdownPaste.markdown, formatting != nil,
+    if [.string, Self.serviceText, MacMarkdownPaste.markdown].contains(type), formatting != nil,
       let storage = textStorage, selectedRanges.count == 1
     {
       var unused = NSRange()
@@ -319,6 +355,15 @@ final class MacMarkdownArea: SceneTextAreaView {
       super.insertText(value, replacementRange: replacementRange)
     }
   }
+}
+
+/// The text a Markdown editor pastes from a board without a plain string, which AppKit also
+/// derives from RTF. HTML beside a picture only names the picture.
+@MainActor func macMarkdownText(_ editor: NSTextView, _ board: NSPasteboard) -> String? {
+  guard (editor as? MacMarkdownArea)?.formatting != nil else { return nil }
+  let picture = board.availableType(from: [.png, .tiff]) != nil
+  let types = [MacMarkdownPaste.markdown] + (picture ? [] : [.html])
+  return board.availableType(from: types).flatMap { MacMarkdownPaste.read(board, type: $0) }
 }
 
 // Never ask a document importer to load resources from the text being copied.
@@ -394,3 +439,10 @@ final class MacMarkdownArea: SceneTextAreaView {
   html.append("</div>")
   return html
 }
+
+@MainActor func copiedWords(_ area: MacMarkdownArea, _ text: NSAttributedString) -> String {
+  var unused = NSRange()
+  return area.expanded(text, selection: &unused)
+}
+
+@inline(__always) private func copiedLabels<T>(_ text: T) -> T { text }

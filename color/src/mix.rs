@@ -1,6 +1,7 @@
 //! Colour interpolation (CSS Color 4 §12).
 
-use crate::{linear_to_srgb, srgb_to_linear, Space, Wide};
+use crate::{linear_to_srgb, srgb_to_linear, wrap, Space, Wide};
+use alloc::string::String;
 
 /// A `<color-interpolation-method>` space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,7 +117,7 @@ impl MixSpace {
         }
     }
 
-    fn from_name(name: &str) -> Option<MixSpace> {
+    pub(crate) fn from_name(name: &str) -> Option<MixSpace> {
         Some(match crate::legacy::ascii_key(name, &mut [0; 20])? {
             b"srgb" => MixSpace::Srgb,
             b"srgb-linear" => MixSpace::SrgbLinear,
@@ -234,7 +235,7 @@ impl MixSpace {
 
 /// a/b to chroma/hue (degrees).
 fn polar([l, a, b]: [f64; 3]) -> [f64; 3] {
-    let h = libm::atan2(b, a).to_degrees().rem_euclid(360.0);
+    let h = wrap(libm::atan2(b, a).to_degrees(), 360.0);
     [l, libm::sqrt(a * a + b * b), h]
 }
 
@@ -246,7 +247,7 @@ fn rgb_extrema_hue([r, g, b]: [f64; 3]) -> (f64, f64, f64, f64) {
     let h = if d == 0.0 {
         0.0
     } else if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
+        60.0 * wrap((g - b) / d, 6.0)
     } else if max == g {
         60.0 * ((b - r) / d + 2.0)
     } else {
@@ -258,15 +259,17 @@ fn rgb_extrema_hue([r, g, b]: [f64; 3]) -> (f64, f64, f64, f64) {
 fn rgb_to_hsl_with_chroma(rgb: [f64; 3]) -> ([f64; 3], f64) {
     let (min, max, d, h) = rgb_extrema_hue(rgb);
     let l = (max + min) * 0.5;
-    let s = if d == 0.0 || l == 0.0 || l == 1.0 {
+    // Zero at black and white, and where rounding cannot tell them apart.
+    let span = 1.0 - (2.0 * l - 1.0).abs();
+    let s = if d == 0.0 || span == 0.0 {
         0.0
     } else {
-        d / (1.0 - (2.0 * l - 1.0).abs())
+        d / span
     };
     // A lightness outside 0 to 1 gives a negative saturation: the opposite
     // hue with a positive one is the same colour (CSS Color 4 §7.2).
     let out = if s < 0.0 {
-        [(h + 180.0).rem_euclid(360.0), -s * 100.0, l * 100.0]
+        [wrap(h + 180.0, 360.0), -s * 100.0, l * 100.0]
     } else {
         [h, s * 100.0, l * 100.0]
     };
@@ -320,6 +323,20 @@ struct End {
     /// The components as written: §12 converts a colour only when it is not
     /// already in the space.
     written: bool,
+}
+
+/// `w` in `space`'s components. A missing one stays missing where the two
+/// spaces have it in common, and so does a powerless hue (§12.2).
+pub(crate) fn convert(w: &Wide, space: MixSpace) -> Wide {
+    let End {
+        c, alpha, missing, ..
+    } = endpoint(w, space);
+    Wide {
+        space: space.own(),
+        c,
+        alpha,
+        missing,
+    }
 }
 
 fn endpoint(w: &Wide, space: MixSpace) -> End {
@@ -416,6 +433,13 @@ pub fn hue_arc(h1: f64, h2: f64, method: HueMethod, written: bool) -> f64 {
 /// linear sRGB and alpha. A component missing from one colour takes the
 /// other's; missing from both, it stays 0 (CSS Color 4 §12.4).
 pub fn mix(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> ([f64; 3], f64) {
+    let w = interpolate(a, b, t, how);
+    (how.space.to_linear_srgb(w.c), w.alpha)
+}
+
+/// [`mix`], in the interpolation's space. What is missing from both colours is
+/// missing from the result.
+pub(crate) fn interpolate(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> Wide {
     let space = how.space;
     let (mut a, mut b) = (endpoint(a, space), endpoint(b, space));
     for i in 0..4 {
@@ -433,27 +457,29 @@ pub fn mix(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> ([f64; 3], f64) {
             (false, false) => {}
         }
     }
+    let missing = [0, 1, 2, 3].map(|i| a.missing[i] && b.missing[i]);
     let polar = space.is_polar();
     let hi = space.hue_index();
-    if polar {
+    if polar && !missing[hi] {
         b.c[hi] = hue_arc(a.c[hi], b.c[hi], how.hue, a.written && b.written);
     }
-    let (c, alpha) = if a.alpha == 1.0 && b.alpha == 1.0 {
+    // A missing alpha premultiplies nothing (§12.3).
+    let (c, alpha) = if missing[3] || (a.alpha == 1.0 && b.alpha == 1.0) {
         let mut c = [
             a.c[0] + (b.c[0] - a.c[0]) * t,
             a.c[1] + (b.c[1] - a.c[1]) * t,
             a.c[2] + (b.c[2] - a.c[2]) * t,
         ];
         if polar {
-            c[hi] = c[hi].rem_euclid(360.0);
+            c[hi] = wrap(c[hi], 360.0);
         }
-        (c, 1.0)
+        (c, a.alpha)
     } else {
         let alpha = a.alpha + (b.alpha - a.alpha) * t;
         let mut c = [0.0; 3];
         for i in 0..3 {
             if polar && i == hi {
-                c[i] = (a.c[i] + (b.c[i] - a.c[i]) * t).rem_euclid(360.0);
+                c[i] = wrap(a.c[i] + (b.c[i] - a.c[i]) * t, 360.0);
             } else {
                 let pa = a.c[i] * a.alpha;
                 let pb = b.c[i] * b.alpha;
@@ -463,5 +489,10 @@ pub fn mix(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> ([f64; 3], f64) {
         }
         (c, alpha)
     };
-    (space.to_linear_srgb(c), alpha)
+    Wide {
+        space: space.own(),
+        c,
+        alpha,
+        missing,
+    }
 }

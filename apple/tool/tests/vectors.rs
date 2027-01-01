@@ -402,7 +402,7 @@ fn vector_and_image_catalogue_keeps_image_symbols() -> Result<()> {
     let source = root().join("target/parameterized-vector-image");
     fs::create_dir_all(&source).unwrap();
     let mut text = fs::read_to_string(root().join("apps/apple-vectors/app.contract")).unwrap();
-    text.push_str("      image \"symbol:sf/star.fill\" width=24 height=24\n");
+    text.push_str("      image \"symbol:sf/star.fill\" alt=\"\" width=24 height=24\n");
     fs::write(source.join("app.contract"), text).unwrap();
     fs::copy(
         root().join("apps/apple-vectors/app.json"),
@@ -473,6 +473,9 @@ precondition(record.rows.map { $0.what } == [3, 5, 6, 0, 4])
 let payload = try Data(contentsOf: URL(fileURLWithPath: "path"))
 let outline = try VectorRecord.decodeRuntime(payload)
 precondition(outline.nodes[0].shape?.path.currentPoint == CGPoint(x: 100, y: 100))
+for flags in [8, 16, 32, 64, 128] as [UInt8] {
+  precondition((try? VectorRecord.decodeRuntime(Data([flags, 0, 0, 0, 0, 0]))) == nil)
+}
 "#,
     );
     std::fs::write(dir.path().join("main.swift"), swift).unwrap();
@@ -493,3 +496,18 @@ precondition(outline.nodes[0].shape?.path.currentPoint == CGPoint(x: 100, y: 100
     )
     .unwrap();
 }
+
+#[path = "vectors/clips.rs"]
+mod clips;
+
+#[path = "vectors/gradients.rs"]
+mod gradients;
+
+#[path = "vectors/motion.rs"]
+mod motion;
+
+#[path = "vectors/dashes.rs"]
+mod dashes;
+
+#[path = "vectors/loops.rs"]
+mod loops;

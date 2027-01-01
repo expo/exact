@@ -1,10 +1,44 @@
 import UIKit
 
+@MainActor func groupedSheetGround(_ host: SessionView, _ id: UInt32) -> UIColor? {
+  guard let site: ExactSceneSite = host.snapshot?.row(id, .site), site.grouped_edges & 32 != 0
+  else { return nil }
+  return GroupedLines.pageColour
+}
+
+@MainActor func groupedPageColour(_: SessionView) -> UIColor {
+  GroupedLines.pageColour
+}
+
+// An inspector or sidebar can hand its ground back to the controller.
+@MainActor func groupedColours(_ host: SessionView, _ id: UInt32, _ paint: ExactScenePaint) -> (
+  UIColor?, UIColor?
+) {
+  guard let site: ExactSceneSite = host.snapshot?.row(id, .site) else { return (nil, nil) }
+  let fill: UIColor?
+  if paint.background_light == 0 && paint.background_dark == 0 {
+    fill = nil
+  } else if site.grouped_edges & 32 != 0 {
+    fill =
+      (host.entryByNode[id]?.modal_group ?? 0) == 0
+      ? .systemGroupedBackground : GroupedLines.pageColour
+  } else {
+    fill = site.grouped_edges & 64 != 0 ? .secondarySystemGroupedBackground : nil
+  }
+  return (fill, site.grouped_edges & 128 != 0 ? .separator : nil)
+}
+
 // The card's background and its separator path share one coordinate system.
 // Moving the scroll view or its adjusted edge never moves individual lines.
 @MainActor final class GroupedLines {
+  // A medium sheet can replace the system colour with material. Give its controller
+  // and page the same opaque pixels while following changes in their own traits.
+  static let pageColour = UIColor { traits in
+    UIColor(cgColor: UIColor.systemGroupedBackground.resolvedColor(with: traits).cgColor)
+  }
+
   let sidebars = SidebarLists()
-  private var shapes: [UInt32: CAShapeLayer] = [:]
+  private(set) var shapes: [UInt32: CAShapeLayer] = [:]
 
   func retire(_ id: UInt32, _ departing: Bool) {
     let old = shapes.removeValue(forKey: id)
@@ -26,8 +60,10 @@ import UIKit
     shape.fillColor = UIColor.separator.resolvedColor(with: owner.traitCollection).cgColor
   }
 
+  /// A border that only hides a line changes no box and no paint, so its row is in `sites` alone.
   func apply(
-    _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
+    _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>,
+    _ revision: SceneRevision
   ) {
     var cards = Set<UInt32>()
     func changed(_ id: UInt32) {
@@ -40,11 +76,16 @@ import UIKit
     }
     for id in touched { changed(id) }
     for id in ancestors where !touched.contains(id) { changed(id) }
-    updateSidebars(host, touched, ancestors)
+    for site in revision.sites { changed(site.node) }
+    updateSidebars(host, touched, ancestors, revision)
     draw(host, snapshot, cards)
   }
 
   func draw(_ host: SessionView, _ snapshot: Snapshot, _ cards: Set<UInt32>) {
+    // The uniform renderer draws the lines itself.
+    #if UNIFORM
+      let cards = Set<UInt32>()
+    #endif
     for card in cards {
       if sidebarCard(host, card) {
         retire(card, false)
@@ -69,9 +110,12 @@ import UIKit
         #endif
         let frame = row.frame
         let rtl = row.flags & SceneFlag.layoutRtl != 0
-        let lead = contentEdge(row, snapshot, rtl)
-        let left = frame.minX + (rtl ? groupedSeparatorEnd : lead)
-        let right = frame.maxX - (rtl ? lead : groupedSeparatorEnd)
+        let (cell, end) =
+          site.grouped_edges & 8 == 0
+          ? (row, groupedSeparatorEnd) : readableLine(host, snapshot, card, row, rtl)
+        let lead = contentEdge(groupedCell(snapshot, cell), snapshot, rtl)
+        let left = frame.minX + (rtl ? end : lead)
+        let right = frame.maxX - (rtl ? lead : end)
         guard right > left else { continue }
         let line = CGRect(x: left, y: frame.maxY - 1, width: right - left, height: 1)
         pending = snapshot.pixelRect(line, in: Int64(card))
@@ -88,9 +132,13 @@ import UIKit
     }
   }
 
-  // Follow the first content box after a leading symbol. Its position includes
-  // the current text size, the row's gap and any padding the author supplied.
+  // Follow the title that the compiler marked, or else the first content box after a leading
+  // symbol. Its position includes the current text size, the row's gap and any padding the author
+  // supplied.
   private func contentEdge(_ row: ExactSceneNode, _ snapshot: Snapshot, _ rtl: Bool) -> CGFloat {
+    if let title = groupedTitle(snapshot, row.node, width: row.frame.width) {
+      return rtl ? row.frame.width - title.maxX : title.minX
+    }
     for id in snapshot.children(row.node) {
       guard let child = snapshot.node(id), !child.frame.isEmpty,
         !groupedSymbol(snapshot, child)
@@ -115,4 +163,10 @@ import UIKit
 }
 
 @inline(__always) private func sidebarCard<T: UIView>(_: T, _: UInt32) -> Bool { false }
-@inline(__always) private func updateSidebars<T: UIView>(_: T, _: Set<UInt32>, _: Set<UInt32>) {}
+@inline(__always) private func updateSidebars<T: UIView>(
+  _: T, _: Set<UInt32>, _: Set<UInt32>, _: SceneRevision
+) {}
+@inline(__always) private func groupedCell<T>(_: Snapshot, _ row: T) -> T { row }
+@inline(__always) private func readableLine<T: UIView>(
+  _: T, _: Snapshot, _: UInt32, _ row: ExactSceneNode, _: Bool
+) -> (ExactSceneNode, CGFloat) { (row, groupedSeparatorEnd) }

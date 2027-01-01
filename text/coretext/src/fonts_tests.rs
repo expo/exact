@@ -54,3 +54,50 @@ fn a_variable_face_takes_each_weight_on_its_wght_axis() {
         shaper.reset_session_caches();
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_text_uses_the_css_weight_on_the_variable_axis() {
+    let mut fonts = Fonts::new();
+    let width = |font: &CtFont| {
+        let attrs = CfDictionary::text_attributes(font, None);
+        CtLine::from_attributed(&CfAttributedString::new(
+            &CfString::of("Scroll to end"),
+            &attrs,
+        ))
+        .width()
+    };
+    for size in [11., 12., 13., 14., 16.] {
+        for weight in [400, 401, 425, 500, 501, 502, 525, 550, 600, 650, 699, 700] {
+            let id = fonts.resolve_font(FontId(0), size, weight);
+            let expected = CtFont::system(size.into()).with_weight(FontWeight::Axis(weight));
+            assert!(
+                (width(fonts.font(id)) - width(&expected)).abs() < 0.01,
+                "{size}pt {weight}"
+            );
+        }
+        fonts.clear_environment_caches();
+    }
+}
+
+#[test]
+fn a_host_lends_the_rounded_font() {
+    let rounded = FontId::generic(3, false);
+    let mut fonts = Fonts::new();
+    let without = fonts.resolve_font(rounded, 16., 400);
+    fonts.rounded = Some(|font| CtFont::named(&CfString::of("Menlo-Regular"), font.size()));
+    let name = |fonts: &mut Fonts, id| fonts.font(id).postscript_name();
+    assert_ne!(name(&mut fonts, without), "Menlo-Regular");
+    let regular = fonts.resolve_font(rounded, 16., 400);
+    let bold = fonts.resolve_font(rounded, 16., 700);
+    assert_eq!(name(&mut fonts, regular), "Menlo-Regular");
+    assert_eq!(name(&mut fonts, bold), "Menlo-Regular");
+    assert_ne!(regular, bold);
+    assert_eq!(fonts.resolve_font(rounded, 16., 400), regular);
+    let system = fonts.resolve_font(FontId(0), 16., 400);
+    assert_eq!(system.at_size(0.), FontId(0).at_size(0.));
+
+    fonts.rounded = Some(|_| None);
+    fonts.clear_environment_caches();
+    assert_eq!(fonts.resolve_font(rounded, 16., 400), without);
+}

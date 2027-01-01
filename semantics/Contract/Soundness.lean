@@ -119,6 +119,12 @@ theorem stdlib_unsupported {env : Env} {p : Program} {name : String} {vs : List 
     subst h
     rcases hn with rfl | rfl <;> simp only [stdlib] <;> exact formatting_good
   rw [ite_neg hn] at h
+  by_cases hn : name = "formatShortcut"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h
+    subst h
+    simp only [stdlib]; exact formatting_good
+  rw [ite_neg hn] at h
   by_cases hn : name = "formatDay"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h
@@ -136,6 +142,9 @@ theorem stdlib_unsupported {env : Env} {p : Program} {name : String} {vs : List 
   rw [ite_neg hn] at h
   by_cases hn : name = "toLowerCase" ∨ name = "toUpperCase"
   · rcases hn with rfl | rfl <;> simp [stdlib, routing, GoodR, Legit]
+  rw [ite_neg hn] at h
+  by_cases hn : name = "firstGraphemes"
+  · subst hn; simp [stdlib, routing, GoodR, Legit]
   rw [ite_neg hn] at h
   by_cases hn : name = "elementFromPoint"
   · subst hn; simp [stdlib, routing, GoodR, Legit]
@@ -245,6 +254,19 @@ theorem routing_good {env : Env} {p : Program} {name : String} {vs : List Value}
     have H := hshape hw
     subst hp
     rcases hn with rfl | rfl | rfl | rfl | rfl <;> simp only [routing] <;> exact verb_good H hw
+  rw [ite_neg hn] at h
+  by_cases hn : name = "replaceCovered"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h
+    next r =>
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨w', ws', rfl, hw', hws'⟩ := hws.cons_inv
+    obtain ⟨w'', ws'', rfl, hw'', hws''⟩ := hws'.cons_inv; rw [hws''.nil_inv]
+    obtain ⟨_, rfl⟩ := hw'.num_inv; obtain ⟨_, rfl⟩ := hw''.str_inv
+    have H := hshape hw
+    subst hp
+    simp only [routing]; exact verb_good H hw
   rw [ite_neg hn] at h
   by_cases hn : name = "back"
   · subst hn; rw [ite_pos rfl] at h
@@ -397,6 +419,13 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h; subst h; rw [hv.nil_inv]; simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
+  by_cases hn : name = "Array.from(...).length"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h; subst h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨_, rfl⟩ := hw.str_inv
+    rw [hws.nil_inv]; simp [stdlib, GoodR, ValTy]
+  rw [ite_neg hn] at h
   by_cases hn : name = "length"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h <;> subst h
@@ -426,12 +455,13 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
     obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv; rw [hws.nil_inv]
     obtain ⟨_, rfl⟩ := hw.num_inv; simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
-  by_cases hn : name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos"
+  by_cases hn : name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "sqrt"
+    ∨ name = "cbrt" ∨ name = "log" ∨ name = "exp"
   · rw [ite_pos hn] at h
     split at h <;> simp at h; subst h
     obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv; rw [hws.nil_inv]
     obtain ⟨_, rfl⟩ := hw.num_inv
-    rcases hn with rfl | rfl | rfl | rfl <;> simp [stdlib, GoodR, ValTy]
+    rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
   by_cases hn : name = "sum"
   · subst hn; rw [ite_pos rfl] at h
@@ -473,13 +503,25 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
     · split <;> simp [GoodR, ValTy]
     · simp [GoodR, Legit]
   rw [ite_neg hn] at h
-  by_cases hn : name = "max" ∨ name = "min"
+  by_cases hn : name = "calendarAdd"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h; subst h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨w', ws', rfl, hw', hws'⟩ := hws.cons_inv
+    obtain ⟨w'', ws'', rfl, hw'', hws''⟩ := hws'.cons_inv; rw [hws''.nil_inv]
+    obtain ⟨_, rfl⟩ := hw.str_inv; obtain ⟨_, rfl⟩ := hw'.num_inv; obtain ⟨u, rfl⟩ := hw''.str_inv
+    simp only [stdlib]
+    split
+    · split <;> simp [GoodR, ValTy]
+    · simp [GoodR, Legit]
+  rw [ite_neg hn] at h
+  by_cases hn : name = "max" ∨ name = "min" ∨ name = "atan2" ∨ name = "pow"
   · rw [ite_pos hn] at h
     split at h <;> simp at h; subst h
     obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
     obtain ⟨w', ws', rfl, hw', hws'⟩ := hws.cons_inv; rw [hws'.nil_inv]
     obtain ⟨_, rfl⟩ := hw.num_inv; obtain ⟨_, rfl⟩ := hw'.num_inv
-    rcases hn with rfl | rfl <;> simp [stdlib, GoodR, ValTy]
+    rcases hn with rfl | rfl | rfl | rfl <;> simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
   by_cases hn : name = "first"
   · subst hn; rw [ite_pos rfl] at h
@@ -840,11 +882,6 @@ theorem binop_good {p : Program} {op : BinOp} {va vb : Value} {ta tb t : Ty}
 theorem ListTy.length {p : Program} {G Γ} : ∀ {es ts}, ListTy p G Γ es ts → es.length = ts.length
   | _, _, .nil => rfl
   | _, _, .cons _ h => by simp [ListTy.length h]
-
-theorem ValTyL.length {p : Program} : ∀ {vs : List Value} {ts : List Ty}, ValTyL p vs ts → vs.length = ts.length
-  | [], [], _ => rfl
-  | _ :: _, _ :: _, h => by simp only [ValTyL] at h; simp [ValTyL.length h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp [ValTyL] at h
 
 theorem ValTyL.mem {p : Program} : ∀ {vs : List Value} {ts : List Ty} {P : Ty → Prop},
     ValTyL p vs ts → (∀ t ∈ ts, P t) → ∀ v ∈ vs, ∃ t, P t ∧ ValTy p v t

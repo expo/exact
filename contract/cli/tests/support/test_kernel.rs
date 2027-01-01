@@ -15,21 +15,26 @@ pub type SortedMap<K, V> = BTreeMap<K, V>;
 pub type Kernel = TestKernel;
 pub type NodeRef<'a> = TestNodeRef<'a>;
 
-// The snapshot presents the full keyframes. When they cannot be sent to the
-// native compositor, validate them here and leave the native track empty.
+// The snapshot resolves motion from the original binding. Validate values
+// outside the native compositor's subset and leave its track empty.
 fn snapshot_animation(
     plan: &exact_plan::Plan,
     binding: &exact_plan::BindingsRow,
     value: &exact_plan::Value,
 ) -> Option<exact_core_plan::Declaration> {
-    if binding.id != StyleId::Animation as u16 {
+    if binding.id == StyleId::Transition as u16 {
+        exact_motion::Transitions::parse(value.as_str()?).ok()?;
+        return Some(exact_core_plan::Declaration::Clear);
+    }
+    let exit = binding.id == StyleId::ExitAnimation as u16;
+    if !exit && binding.id != StyleId::Animation as u16 {
         return None;
     }
     let mut animations = exact_motion::Animations::parse(value.as_str()?).ok()?;
     super::bridge::keyframes(plan)
         .resolve(&mut animations)
         .is_empty()
-        .then_some(exact_core_plan::Declaration::EmptyAnim(false))
+        .then_some(exact_core_plan::Declaration::EmptyAnim(exit))
 }
 
 pub(super) fn snapshot_styles(

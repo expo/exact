@@ -74,7 +74,8 @@ export function createPhotosSession({
   const boundedMax = Math.min(maxCount, MAX_SCHEMA_SELECTION);
   let destroyed = false;
   const objectUrls = new Set();
-  const staged = [];
+  let staged = 0;
+  /*crop{*/const pictures = new Map();/*}else{*//*}crop*/
 
   const ensureAlive = () => {
     if (destroyed) {
@@ -86,21 +87,26 @@ export function createPhotosSession({
 
   let pending = null;
 
+  const cancelled = () => Object.assign(new Error("Cancelled"), { code: "Cancelled" });
+
   // Resolves with the files the user chose, or none on `cancel`; listeners leave on settle.
-  const awaitSelection = (input) =>
+  const awaitSelection = (input, signal) =>
     new Promise((resolve, reject) => {
       const settle = (complete, value) => {
         input.removeEventListener("change", onChange);
         input.removeEventListener("cancel", onCancel);
+        signal?.removeEventListener("abort", onAbort);
         pending = null;
         input.remove?.();
         complete(value);
       };
       const onChange = () => settle(resolve, Array.from(input.files ?? []));
       const onCancel = () => settle(resolve, []);
+      const onAbort = () => settle(reject, cancelled());
       pending = (error) => settle(reject, error);
       input.addEventListener("change", onChange);
       input.addEventListener("cancel", onCancel);
+      signal?.addEventListener("abort", onAbort, { once: true });
       try {
         // Unlike click(), showPicker() reports a missing user gesture.
         if (input.showPicker) input.showPicker();
@@ -110,7 +116,7 @@ export function createPhotosSession({
       }
     });
 
-  const pickMedia = async ({ userActivation = true, foreground = true } = {}) => {
+  const pickMedia = async ({ userActivation = true, foreground = true } = {}, signal) => {
     ensureAlive();
     if (!userActivation || !foreground) {
       throw new Error("pickMedia requires foreground user activation");
@@ -126,10 +132,10 @@ export function createPhotosSession({
     input.accept = accept;
     input.multiple = boundedMax > 1;
 
-    const files = await awaitSelection(input);
+    const files = await awaitSelection(input, signal);
     ensureAlive();
     if (files.length === 0) {
-      throw Object.assign(new Error("Cancelled"), { code: "Cancelled" });
+      throw cancelled();
     }
     if (files.length > boundedMax) {
       throw new Error(`selection count ${files.length} exceeds limit ${boundedMax}`);
@@ -148,7 +154,7 @@ export function createPhotosSession({
         const url = createObjectURL(file);
         urls.push(url);
         items.push({
-          id: `web-${sessionId}-${generation}-${staged.length + items.length + 1}`,
+          id: `web-${sessionId}-${generation}-${staged + items.length + 1}`,
           kind,
           mimeType,
           byteLength: file.size,
@@ -164,7 +170,8 @@ export function createPhotosSession({
     for (const url of urls) {
       objectUrls.add(url);
     }
-    staged.push(...items);
+    staged += items.length;
+    /*crop{*/for (let i = 0; i < items.length; i++) pictures.set(items[i].id, files[i]);/*}else{*//*}crop*/
     return items;
   };
 
@@ -175,7 +182,8 @@ export function createPhotosSession({
       revokeObjectURL(url);
     }
     objectUrls.clear();
-    staged.length = 0;
+    staged = 0;
+    /*crop{*/pictures.clear();/*}else{*//*}crop*/
   };
 
   return {
@@ -185,7 +193,8 @@ export function createPhotosSession({
     generation,
     accept,
     pickMedia,
-    stagedCount: () => staged.length,
+    /*crop{*/photo: id => pictures.get(id),
+    /*}else{*//*}crop*/stagedCount: () => staged,
     isDestroyed: () => destroyed,
     destroy,
   };
@@ -229,7 +238,8 @@ export function implementation(context = {}) {
     ...(revokeObjectURL ? { revokeObjectURL } : {}),
   });
   return {
-    pickMedia: (args) => session.pickMedia(args),
+    /*crop{*/photo: session.photo,
+    /*}else{*//*}crop*/pickMedia: (args, signal) => session.pickMedia(args, signal),
     destroy: () => session.destroy(),
   };
 }

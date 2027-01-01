@@ -100,6 +100,46 @@ impl ShapePost for Posting {
     }
 }
 
+impl JobState {
+    fn reset_frame_shaping(&self, frame: &mut ActiveFrame, cap: usize) {
+        if frame.shaping.len() <= 8 {
+            frame.shaping.clear();
+        } else {
+            self.arena
+                .retire_values(core::mem::take(&mut frame.shaping));
+        }
+        frame.shaping.reserve(cap);
+    }
+
+    /// Resolve a `FrameStep::Shape` synchronously through the session-local shaper.
+    /// Returns `false` when no shaper is linked so callers emit `UnlinkedSolver("shaping")`.
+    pub(crate) fn shape_sync(&mut self, w: &mut Work, inputs: Vec<(NodeKey, ShapeInput)>) -> bool {
+        if self.shaper.is_none() {
+            return false;
+        }
+        let frame = w.stack.last_mut().unwrap();
+        self.reset_frame_shaping(frame, inputs.len());
+        let shaper = self.shaper.as_mut().unwrap();
+        let serial = self.serial;
+        for (_, input) in inputs {
+            let req = input.request();
+            let result = if !req.is_valid() {
+                Err(ShapeFailure::InvalidReply)
+            } else {
+                let run = shaper.shape(&req);
+                req.accepts(&run)
+                    .then(|| Rc::new(run))
+                    .ok_or(ShapeFailure::InvalidReply)
+            };
+            if result.is_err() {
+                frame.provisional = Some(EstimateRevision::new(serial));
+            }
+            frame.shaping.push(result);
+        }
+        true
+    }
+}
+
 impl<T: LayoutTree> LayoutJob<T> {
     /// Attach a session-local synchronous shaper used by transactional revalidation
     /// when a Tier-2 inline frame requests glyph shaping (`LLP 1186.003` D4).
@@ -113,48 +153,9 @@ impl<T: LayoutTree> LayoutJob<T> {
         self.state.arena.with_lines(id, read)
     }
 
-    fn reset_frame_shaping(&self, frame: &mut ActiveFrame, cap: usize) {
-        if frame.shaping.len() <= 8 {
-            frame.shaping.clear();
-        } else {
-            self.state
-                .arena
-                .retire_values(core::mem::take(&mut frame.shaping));
-        }
-        frame.shaping.reserve(cap);
-    }
-
-    /// Resolve a `FrameStep::Shape` synchronously through the session-local shaper.
-    /// Returns `false` when no shaper is linked so callers emit `UnlinkedSolver("shaping")`.
-    pub(crate) fn shape_sync(&mut self, w: &mut Work, inputs: Vec<(NodeKey, ShapeInput)>) -> bool {
-        if self.state.shaper.is_none() {
-            return false;
-        }
-        let frame = w.stack.last_mut().unwrap();
-        self.reset_frame_shaping(frame, inputs.len());
-        let shaper = self.state.shaper.as_mut().unwrap();
-        let serial = self.state.serial;
-        for (_, input) in inputs {
-            let req = input.request();
-            let result = if !req.is_valid() {
-                Err(ShapeFailure::InvalidReply)
-            } else {
-                let run = shaper.shape(&req);
-                req.accepts(&run)
-                    .then(|| Rc::new(run))
-                    .ok_or(ShapeFailure::InvalidReply)
-            };
-            if result.is_err() {
-                frame.provisional = Some(EstimateRevision(serial));
-            }
-            frame.shaping.push(result);
-        }
-        true
-    }
-
     pub(super) fn start_post(&mut self, w: &mut Work, inputs: Vec<(NodeKey, ShapeInput)>) {
         let frame = w.stack.last_mut().unwrap();
-        self.reset_frame_shaping(frame, inputs.len());
+        self.state.reset_frame_shaping(frame, inputs.len());
         w.requested = inputs.len();
         w.received = 0;
         w.posting = Some(Box::new(Posting {
@@ -192,7 +193,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             if comparing.is_none() {
                 if !input.request().is_valid() {
                     shaping.push(Err(ShapeFailure::InvalidReply));
-                    frame.provisional = Some(EstimateRevision(self.state.serial));
+                    frame.provisional = Some(EstimateRevision::new(self.state.serial));
                     w.received += 1;
                     continue;
                 }
@@ -274,7 +275,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             .is_empty()
             .then(|| w.posting.take().unwrap().finish(self.state.serial, tables))
     }
-    /// Public for tests and the corpus: no product lays out outside a turn.
+    /// For the build-time bake, tests and the corpus: a running product lays out in turns.
     pub fn deliver_shaping(
         &mut self,
         ticket: ShapeTicket,
@@ -417,7 +418,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 .last_mut()
                 .unwrap();
             if result.is_err() {
-                frame.provisional = Some(EstimateRevision(self.state.serial));
+                frame.provisional = Some(EstimateRevision::new(self.state.serial));
             }
             frame.shaping[index] = result;
         }
@@ -443,13 +444,15 @@ impl JobState {
         {
             self.caches_peak = live;
             if let Some(work) = &mut self.spare_work {
-                work.dirty_prev.shrink_to(32);
                 work.stack.shrink_to(16);
-                work.cold_obs.records.shrink_to(64);
-                work.cold_obs.bookmarks.shrink_to(32);
+                work.cold_obs.release();
                 work.frame_pool = Default::default();
+                work.intrinsic_memos.retire(&self.arena);
             }
+            self.txn.scratch_answers = Default::default();
+            self.txn.scratch_heap = Default::default();
             core::mem::take(&mut self.leaf_memos).retire(&self.arena);
+            self.memos_from = Epoch(u64::MAX);
             self.trim_idle_shaping();
             return true;
         }

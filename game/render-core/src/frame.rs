@@ -22,10 +22,23 @@ use plan::{check_colour_reads, depth_ops, has_draws};
 pub use report::{EffectReport, LookReport, ParameterReport, Totals};
 use std::borrow::Cow;
 
+/// An arena of up to four times this is kept whatever the frames hold.
+#[cfg(not(target_arch = "wasm32"))]
+const SPARE_BYTES: usize = 64 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Spare {
+    frame: Frame,
+    /// Last draw large enough to keep the shared arena, across all views.
+    last_use: Tick,
+}
+
 /// A frame being written.
 #[derive(Default)]
 pub(crate) struct Writer {
     pub commands: Vec<Command>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub starts: Option<Vec<(usize, usize)>>,
     pub bytes: Vec<u8>,
     /// Bytes written to buffers and textures.
     pub written: u64,
@@ -129,6 +142,13 @@ pub(crate) struct Facts {
     before: Option<Camera>,
 }
 
+pub(crate) fn can_sort(pass: &ScheduledPass, plans: &[Plan]) -> bool {
+    !matches!(pass.camera, PassCamera::Screen)
+        && plans
+            .iter()
+            .all(|p| p.batches.iter().all(|b| b.clips.is_empty()))
+}
+
 impl Renderer {
     /// The scopes a view draws: the world's records, then its own overlay's.
     fn scopes<'a>(&self, current: &'a [Scope]) -> Cow<'a, [Scope]> {
@@ -192,17 +212,28 @@ impl Renderer {
         .mirrored(self.fault(RenderFault::ViewMirrored))
     }
 
+    /// Start recording on the first call. Subsequent calls return the last
+    /// frame's merged schedule, indexed by the pass id sent to the device.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_pass_names(&mut self) -> Vec<Cow<'static, str>> {
+        std::mem::take(self.pass_names.get_or_insert_default())
+    }
+
     /// One view's frame at a phase in `0..=1` between the last two presented
     /// ticks, in the fixed schedule: one colour pass, then present. The frame
     /// carries what syncs marked since the last frame, so frames are submitted in
     /// the order they are made.
     ///
     /// The host supplies a render attachment of the view's pixel size in
-    /// [`Renderer::target_format`].
+    /// [`Renderer::target_format`]. Before drawing, submit [`Self::upload`]
+    /// while [`Self::uploading_images`] is true, including after a rebuild.
+    /// A host that skips uploads can still draw large geometry inline when
+    /// the images fit. Once uploads start, finish them before drawing.
     ///
     /// # Panics
     /// When the simulation presented or the view ran since the last sync, when
-    /// `phase` is outside `0..=1`, and when the view has no size or no camera.
+    /// `phase` is outside `0..=1`, the view has no size or no camera, or
+    /// a required upload is unfinished.
     pub fn frame(&mut self, sim: &Sim, view: &View, phase: f32, target: PresentTarget) -> Frame {
         if let Some((_, hooks)) = self.post {
             (hooks.frame)(self, sim, view, phase, target)
@@ -272,6 +303,10 @@ impl Renderer {
         passes: &[ScheduledPass],
         lit: bool,
     ) -> Frame {
+        assert!(
+            !self.uploading_images() || !self.gpu.must_finish_upload(),
+            "submit Renderer::upload while Renderer::uploading_images before drawing"
+        );
         let passes = if FIXED { &SCHEDULE } else { passes };
         if !(0.0..=1.0).contains(&phase) {
             crate::refusal::frame_phase(phase);
@@ -384,10 +419,17 @@ impl Renderer {
                 .extend((self as *const Renderer as usize as u64).to_le_bytes());
         }
         let now = self.poses.now();
-        if let Some(prepare) = self.gpu.zero_base.prepare {
-            prepare(&mut self.gpu, &mut w, &self.slots, &planned, now);
+        let phase_draw = self.blended.as_ref().filter(|_| LIT && lit).map(|b| b.0);
+        if let Some(hooks) = self.gpu.zero_base.hooks {
+            let schedule = phase_draw.map(|_| passes);
+            (hooks.prepare)(&mut self.gpu, &mut w, &self.slots, &planned, now, schedule);
         } else if self.gpu.zero_base.has_groups() {
             self.gpu.zero_base.release_groups(&mut w);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(profile) = &mut self.profile {
+            profile.begin_frame(passes.len());
+            w.starts = Some(Vec::new());
         }
         let mut scene_pixels = facts.pixels;
         // Each texture a pass of this frame drew, and the matrix it drew through.
@@ -666,6 +708,8 @@ impl Renderer {
                 reads,
                 pass: n as u32,
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            let begin = w.commands.len();
             if let Some([x, y, width, height]) = pass.tile.filter(|_| !FIXED) {
                 w.push(Command::BeginRenderPass(desc));
                 if !self.fault(RenderFault::TileViewportSkipped) {
@@ -696,17 +740,7 @@ impl Renderer {
             } else {
                 w.push(Command::BeginRenderPass(desc));
             }
-            // A blended phase is a scheduled frame's: an ordinary frame draws
-            // every batch in its order.
-            let has_clips = planned[n]
-                .iter()
-                .any(|plan| plan.batches.iter().any(|batch| !batch.clips.is_empty()));
-            if let Some(draw) = self
-                .blended
-                .as_ref()
-                .filter(|_| LIT && lit && !has_clips && !matches!(pass.camera, PassCamera::Screen))
-                .map(|b| b.0)
-            {
+            if let Some(draw) = phase_draw.filter(|_| can_sort(pass, &planned[n])) {
                 draw(
                     self,
                     &mut w,
@@ -726,7 +760,9 @@ impl Renderer {
                 for plan in &planned[n] {
                     let store = &self.slots[plan.producer].store;
                     let clip_hooks = store.clip_hooks;
-                    let mut emit = self.gpu.emit(&mut w, id.0, plan.producer, now, alternate);
+                    let mut emit =
+                        self.gpu
+                            .emit(&mut w, id.0, &self.slots[plan.producer], now, alternate);
                     let mut current_clip = 0u16;
                     for batch in &plan.batches {
                         if let Some(hooks) = clip_hooks.filter(|_| !batch.clips.is_empty()) {
@@ -770,6 +806,17 @@ impl Renderer {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(profile) = &mut self.profile {
+                profile.finish_pass(
+                    &mut w,
+                    begin,
+                    n as u32,
+                    samples,
+                    pass.tile.is_some(),
+                    integer_grid.is_some(),
+                );
+            }
             w.push(Command::EndRenderPass);
             self.counters.passes += 1;
             if !FIXED {
@@ -797,6 +844,31 @@ impl Renderer {
         }
         let key = Gpu::key(&target).0;
         w.push(Command::Present { target });
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(names) = &mut self.pass_names {
+            names.clear();
+            for (pass, plans) in passes.iter().zip(&planned) {
+                // All full-screen effects share one schedule name. The selected
+                // fragment identifies the effect step even for a baked pipeline.
+                let stage = pass.post.and_then(|_| {
+                    let post = self.post?.0;
+                    let plan = plans.iter().find(|plan| plan.producer == post)?;
+                    let pipeline = plan.batches.first()?.pipeline;
+                    self.slots[post].registered.pipelines[pipeline as usize]
+                        .fragment
+                        .as_deref()
+                });
+                names.push(match stage {
+                    Some(stage) => match pass.target {
+                        PassTarget::Linear(target, _) if pass.color_only => {
+                            Cow::Owned(format!("{stage}.{target}"))
+                        }
+                        _ => Cow::Owned(stage.to_owned()),
+                    },
+                    None => Cow::Borrowed(pass.name),
+                });
+            }
+        }
         self.counters.frame_bytes += w.written;
         let post_moving = self
             .post
@@ -814,6 +886,12 @@ impl Renderer {
             target: key,
         });
         seat.arena = w.bytes.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(spare) = &mut self.spare {
+            if w.bytes.len() >= w.bytes.capacity() / 4 {
+                spare.last_use = self.tick;
+            }
+        }
         if self.fault(RenderFault::ArenaShared) {
             let arena = w.bytes.len();
             self.seats.for_each_mut(|_, seat| seat.arena = arena);
@@ -827,15 +905,77 @@ impl Renderer {
 
     /// A writer whose byte arena holds `reserve`, what the view's last frame
     /// wrote, so a steady frame never reallocates it.
-    fn writer(&self, reserve: usize) -> Writer {
+    pub(crate) fn writer(&mut self, reserve: usize) -> Writer {
         let reserve = match self.fault(RenderFault::ArenaUnreserved) {
             true => 0,
             false => reserve,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Frame {
+                mut commands,
+                mut bytes,
+            } = self
+                .spare
+                .as_mut()
+                .map(|spare| std::mem::take(&mut spare.frame))
+                .unwrap_or_default();
+            commands.clear();
+            bytes.clear();
+            // Views take turns with one arena. A burst's is released once every view's
+            // last frame is under a quarter of it.
+            let quarter = bytes.capacity() / 4;
+            if bytes.capacity() < reserve
+                || (quarter > reserve.max(SPARE_BYTES)
+                    && self.seats.iter().all(|(_, seat)| seat.arena < quarter))
+            {
+                bytes = Vec::with_capacity(reserve);
+            }
+            Writer {
+                commands,
+                bytes,
+                ..Writer::default()
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
         Writer {
             bytes: Vec::with_capacity(reserve),
             ..Writer::default()
         }
+    }
+
+    /// Takes back the storage of a submitted frame for the next one. A large arena
+    /// allocated for each frame costs a page fault for every page written.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reuse(&mut self, frame: Frame) {
+        match &mut self.spare {
+            Some(spare) => spare.frame = frame,
+            None => {
+                self.spare = Some(Box::new(Spare {
+                    frame,
+                    last_use: self.tick,
+                }))
+            }
+        }
+    }
+
+    /// A view can stop drawing while its host keeps syncing it. Expire the
+    /// arena on the simulation clock so no further draw is needed to free it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn expire_spare(&mut self, now: Tick) {
+        const IDLE_TICKS: u64 = 8;
+        let Some(spare) = &mut self.spare else { return };
+        let quarter = spare.frame.bytes.capacity() / 4;
+        if quarter <= SPARE_BYTES || now.0.wrapping_sub(spare.last_use.0) < IDLE_TICKS {
+            return;
+        }
+        spare.frame.bytes = Vec::new();
+        // A stale reservation would allocate the burst again on resume.
+        self.seats.for_each_mut(|_, seat| {
+            if seat.arena >= quarter {
+                seat.arena = 0;
+            }
+        });
     }
 }
 
@@ -845,7 +985,7 @@ fn single_sample_pipelines_keep_only_the_binding_handles() {
     let (pipeline, producer) = gpu::pipeline_sizes();
     assert_eq!(pipeline, 20);
     if cfg!(target_pointer_width = "64") {
-        assert_eq!(producer, 208);
+        assert_eq!(producer, 184);
     }
     eprintln!("MadePipeline {pipeline} B, Made {producer} B");
 }

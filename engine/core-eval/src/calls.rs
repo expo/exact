@@ -5,8 +5,8 @@
 //! its trap. The function itself is the body the current engine runs: a leaf crate's
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
-use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
-use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use super::{format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
+use alloc::{borrow::ToOwned, rc::Rc, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
 use exact_plan::{strings::MAX_STRING, Opcode, Stdlib, Value};
@@ -18,7 +18,7 @@ struct Args<'a> {
     values: &'a [Value],
     scope: &'a mut dyn super::Scope,
     pc: usize,
-    steps: &'a mut usize,
+    fuel: &'a mut super::Fuel,
 }
 impl Args<'_> {
     fn mismatch(&self) -> Trap {
@@ -41,8 +41,8 @@ impl Args<'_> {
         }
     }
     fn step(&mut self, n: usize) -> Result<(), Trap> {
-        *self.steps = self.steps.saturating_add(n);
-        if *self.steps > 65536 {
+        self.fuel.lists = self.fuel.lists.saturating_add(n);
+        if self.fuel.lists > MAX_LISTS {
             Err(Trap::IterationLimit { pc: self.pc })
         } else {
             Ok(())
@@ -82,7 +82,7 @@ macro_rules! roster {
         $(pub fn $name(f: &mut Frame<'_>, step: &Step) -> Result<(), Trap> {
             let n = Stdlib::$id.arity();
             let at = f.arguments(n).ok_or(Trap::Arity { pc: step.pc, expected: n })?;
-            let value = Args { plan: f.plan, scope: f.scope, values: &f.stack[at..], pc: step.pc, steps: &mut f.fuel.lists }.$name()?;
+            let value = Args { plan: f.plan, scope: f.scope, values: &f.stack[at..], pc: step.pc, fuel: f.fuel }.$name()?;
             if n > 0 {
                 f.stack[at] = value;
                 f.stack.truncate(at + 1);
@@ -93,7 +93,8 @@ macro_rules! roster {
         })+
     };
 }
-fn text_of(v: &Value) -> Option<Value> {
+/// The plan's scalar ToString conversion, also used for fixed templates.
+pub fn text_of(v: &Value) -> Option<Value> {
     Some(match v {
         Value::Number(n) => {
             if n.is_finite() && *n >= -9_999_999.0 && *n <= 9_999_999.0 {
@@ -122,11 +123,23 @@ fn text_of(v: &Value) -> Option<Value> {
         _ => return None,
     })
 }
-fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
-    let v = Value::list(items);
-    bounds::check(&v, pc)?;
-    Ok(v)
+
+#[cfg(exact_time_zones)]
+fn zone_seconds(plan: &exact_plan::Plan, epoch_ms: f64, name: &str) -> Option<i32> {
+    let epoch_ms = exact_stdlib::time::wall_ms(epoch_ms, 0.0)? as i64;
+    let index = plan
+        .time_zones
+        .binary_search_by(|row| {
+            plan.str(row.name)
+                .bytes()
+                .cmp(name.bytes().map(|b| b.to_ascii_lowercase()))
+        })
+        .ok()?;
+    let zone = tz::TimeZone::from_tz_data(plan.bytes(plan.time_zones[index].rules)).ok()?;
+    let local = zone.find_local_time_type(epoch_ms.div_euclid(1000)).ok()?;
+    Some(local.ut_offset())
 }
+
 roster! {
     pure {
         ToFixed => to_fixed, FormatTime => format_time,
@@ -160,36 +173,58 @@ roster! {
         Sum => sum,
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
+        FirstGraphemes => first_graphemes,
+        CanonicalLocale => canonical_locale,
+        Normalize => normalize,
+        FoldAccents => fold_accents,
+        FoldLatinAccents => fold_latin_accents,
+        Graphemes => graphemes,
+        IsIdeographic => is_ideographic,
         Sin => sin,
         Cos => cos,
+        Sqrt => sqrt,
+        Cbrt => cbrt,
+        Atan2 => atan2,
+        Exp => exp,
+        Log => log,
+        Pow => pow,
         CalendarDiff => calendar_diff,
+        CalendarAdd => calendar_add,
+        UtcOffsetAt => utc_offset_at,
+        TimestampAt => timestamp_at,
         FormatDecimal => format_decimal,
+        FormatShortcut => format_shortcut,
         FormatDate => format_date,
+        FormatDateRange => format_date_range,
         FormatNumber => format_number,
         FormatDay => format_day,
+        FormatDuration => format_duration,
+        RelativeTime => relative_time,
     }
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
+    ReplaceCovered => replace_covered,
     PerformanceNow => performance_now,
     Depth => depth,
     Params => params,
     Fragment => fragment,
     Frame => frame,
     RangeFrame => range_frame,
+    ScrollMetrics => scroll_metrics,
+    ElementFromPoint => element_from_point,
+    ElementsFromPoint => elements_from_point,
     Measure => measure,
+    LangOf => lang_of,
     T => t,
 }
-
-// Only hosts with a point reader link this step through lower_linked.
-roster!(@steps ElementFromPoint => element_from_point);
 
 impl Args<'_> {
     fn routing(&self) -> Result<&super::routes::Routes, Trap> {
         self.scope.routes().ok_or_else(|| self.mismatch())
     }
-    fn router(&self) -> Result<exact_route::Router, Trap> {
+    fn router(&self) -> Result<Rc<exact_route::Router>, Trap> {
         self.routing()?
-            .router(&self.values[0])
+            .router_rc(&self.values[0])
             .ok_or_else(|| self.mismatch())
     }
     fn top(&self) -> Result<Value, Trap> {
@@ -197,15 +232,21 @@ impl Args<'_> {
         let entry = exact_route::top(&r).ok_or_else(|| self.mismatch())?;
         Ok(self.routing()?.entry_value(entry))
     }
-    fn stack(&self) -> Result<Value, Trap> {
+    fn keep_list(&mut self, items: Vec<Value>) -> Result<Value, Trap> {
+        self.checked_list(Value::list(items))
+    }
+    fn checked_list(&mut self, v: Value) -> Result<Value, Trap> {
+        self.fuel.sizes.check(&v, self.pc)?;
+        Ok(v)
+    }
+    fn stack(&mut self) -> Result<Value, Trap> {
         let r = self.router()?;
         let routes = self.routing()?;
-        keep_list(
+        self.keep_list(
             exact_route::stack(&r)
                 .iter()
                 .map(|e| routes.entry_value(e))
                 .collect(),
-            self.pc,
         )
     }
     fn entry(&self) -> Result<exact_route::Entry, Trap> {
@@ -229,13 +270,16 @@ impl Args<'_> {
         ) -> (exact_route::Router, Option<exact_route::Refusal>),
     ) -> Result<Value, Trap> {
         let routes = self.routing()?;
-        let (new, refusal) = change(&routes.table, self.router()?);
+        let router = routes
+            .router(&self.values[0])
+            .ok_or_else(|| self.mismatch())?;
+        let (new, refusal) = change(&routes.table, router);
         if let Some(refusal) = refusal {
             self.scope.refuse(intent, &refusal.message);
             return Ok(self.values[0].clone());
         }
         let value = self.routing()?.value(&new);
-        bounds::check(&value, self.pc)?;
+        self.fuel.sizes.check(&value, self.pc)?;
         Ok(value)
     }
     fn back(&mut self) -> Result<Value, Trap> {
@@ -272,6 +316,26 @@ impl Args<'_> {
             exact_route::replace_entity(table, router, &arg, &refs)
         })
     }
+    fn replace_covered(&mut self) -> Result<Value, Trap> {
+        let id = self.number(1)?;
+        // No visit has the id `u64::MAX`.
+        let visit = if id as u64 as f64 == id {
+            id as u64
+        } else {
+            u64::MAX
+        };
+        let routes = self.routing()?;
+        // The commit checks only the top, which stays in place.
+        let url = routes.canonical_url(self.text(2)?);
+        let id_queries = routes.identity_queries().to_vec();
+        self.verb("replaceCovered", |table, router| match url {
+            Ok(url) => {
+                let refs: Vec<&str> = id_queries.iter().map(String::as_str).collect();
+                exact_route::replace_covered(table, router, visit, &url, &refs)
+            }
+            Err(message) => (router, Some(exact_route::Refusal { message })),
+        })
+    }
     fn reset(&mut self) -> Result<Value, Trap> {
         let arg = self.routing()?.resolve_redirect(self.text(1)?);
         let mut ok = false;
@@ -301,20 +365,23 @@ impl Args<'_> {
     fn measure(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::Measure, self.values, self.pc)
     }
+    fn scroll_metrics(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ScrollMetrics, self.values, self.pc)
+    }
+    fn lang_of(&mut self) -> Result<Value, Trap> {
+        self.scope.geometry(Stdlib::LangOf, self.values, self.pc)
+    }
     fn element_from_point(&mut self) -> Result<Value, Trap> {
         self.scope
             .geometry(Stdlib::ElementFromPoint, self.values, self.pc)
     }
+    fn elements_from_point(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ElementsFromPoint, self.values, self.pc)
+    }
     fn formatted(&self, value: Option<Value>) -> Result<Value, Trap> {
         value.ok_or_else(|| self.mismatch())
-    }
-    /// A localized entry's last argument is its format locale, and the core evaluates
-    /// `en-US`, which the compiler writes as `""`.
-    fn en_us(&self) -> Result<&[Value], Trap> {
-        match self.values.split_last() {
-            Some((locale, _)) if locale.as_str() == Some("") => Ok(self.values),
-            _ => Err(self.mismatch()),
-        }
     }
     fn to_fixed(&self) -> Result<Value, Trap> {
         self.formatted(format::fixed(self.values))
@@ -322,31 +389,84 @@ impl Args<'_> {
     fn format_decimal(&self) -> Result<Value, Trap> {
         self.formatted(format::decimal(self.values))
     }
+    #[inline(always)]
+    fn localized_format(&self, function: Stdlib) -> Result<Value, Trap> {
+        self.formatted(format::formatting(function, self.values, self.plan))
+    }
+    fn format_shortcut(&self) -> Result<Value, Trap> {
+        Ok(Value::str(&exact_stdlib::shortcut::label(
+            self.text(0)?,
+            self.text(1)?,
+        )))
+    }
     fn format_date(&self) -> Result<Value, Trap> {
-        self.formatted(format::format_date(self.en_us()?))
+        self.localized_format(Stdlib::FormatDate)
+    }
+    fn format_date_range(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::FormatDateRange)
     }
     fn format_number(&self) -> Result<Value, Trap> {
-        self.formatted(format::format_number(self.en_us()?))
+        self.localized_format(Stdlib::FormatNumber)
     }
     fn format_day(&self) -> Result<Value, Trap> {
-        self.formatted(format::format_day(self.en_us()?))
+        self.localized_format(Stdlib::FormatDay)
+    }
+    fn format_duration(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::FormatDuration)
+    }
+    fn relative_time(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::RelativeTime)
     }
     fn format_time(&self) -> Result<Value, Trap> {
-        let two_digit = match (self.text(2)?, self.text(3)?) {
-            ("2-digit", "") => true,
-            ("short", "") => false,
-            _ => return Err(self.mismatch()),
-        };
-        let text = exact_stdlib::time::format_time(self.number(0)?, self.number(1)?, two_digit);
-        Ok(Value::str(&text))
+        self.localized_format(Stdlib::FormatTime)
+    }
+    fn calendar_unit(&self) -> Result<exact_stdlib::time::CalendarUnit, Trap> {
+        use exact_stdlib::time::CalendarUnit::*;
+        match self.text(2)? {
+            "years" => Ok(Years),
+            "months" => Ok(Months),
+            "days" => Ok(Days),
+            _ => Err(self.mismatch()),
+        }
+    }
+    fn calendar_add(&self) -> Result<Value, Trap> {
+        use exact_stdlib::time::calendar_add;
+        let key = calendar_add(self.text(0)?, self.number(1)?, self.calendar_unit()?);
+        Ok(key.map_or(Value::NONE, |s| Value::some(s.into())))
+    }
+    #[cfg(not(exact_time_zones))]
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc: self.pc,
+            capability: "utcOffsetAt",
+        })
+    }
+    #[cfg(exact_time_zones)]
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        let seconds = zone_seconds(self.plan, self.number(0)?, self.text(1)?);
+        Ok(seconds.map_or(Value::NONE, |n| {
+            Value::some(Value::Number(f64::from(n) / 60.0))
+        }))
+    }
+    #[cfg(not(exact_time_zones))]
+    fn timestamp_at(&self) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc: self.pc,
+            capability: "timestampAt",
+        })
+    }
+    #[cfg(exact_time_zones)]
+    fn timestamp_at(&self) -> Result<Value, Trap> {
+        let zone = self.text(2)?;
+        let offset = |at: i64| zone_seconds(self.plan, at as f64 * 1000.0, zone).map(i64::from);
+        let at = exact_stdlib::time::timestamp_at(self.text(0)?, self.text(1)?, offset);
+        Ok(at.map_or(Value::NONE, |n| {
+            Value::some(Value::Number(n as f64 * 1000.0))
+        }))
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
-        let months = match self.text(2)? {
-            "years" => false,
-            "months" => true,
-            _ => return Err(self.mismatch()),
-        };
-        let n = exact_stdlib::time::calendar_diff(self.text(0)?, self.text(1)?, months);
+        use exact_stdlib::time::calendar_diff;
+        let n = calendar_diff(self.text(0)?, self.text(1)?, self.calendar_unit()?);
         Ok(n.map_or(Value::NONE, |n| Value::some(Value::Number(n as f64))))
     }
     /// A mapping that changes nothing answers with its argument, as the current engine does.
@@ -404,13 +524,31 @@ impl Args<'_> {
     fn cos(&self) -> Result<Value, Trap> {
         Ok(Value::Number(math::cos(self.number(0)?)))
     }
-    fn depth(&self) -> Result<Value, Trap> {
-        Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
+    fn sqrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::sqrt(self.number(0)?)))
     }
-    fn params(&self) -> Result<Value, Trap> {
+    fn cbrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::cbrt(self.number(0)?)))
+    }
+    fn atan2(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::atan2(self.number(0)?, self.number(1)?)))
+    }
+    fn exp(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::exp(self.number(0)?)))
+    }
+    fn log(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::log(self.number(0)?)))
+    }
+    fn pow(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::pow(self.number(0)?, self.number(1)?)))
+    }
+    fn depth(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(exact_route::depth(&*self.router()?) as f64))
+    }
+    fn params(&mut self) -> Result<Value, Trap> {
         let r = self.router()?;
         let values = exact_route::params(&r, self.text(1)?);
-        keep_list(values.into_iter().map(Value::str).collect(), self.pc)
+        self.keep_list(values.into_iter().map(Value::str).collect())
     }
     fn fragment(&self) -> Result<Value, Trap> {
         Ok(Value::str(&self.entry()?.fragment))
@@ -421,10 +559,7 @@ impl Args<'_> {
     fn length(&mut self) -> Result<Value, Trap> {
         let n = match &self.values[0] {
             Value::List(xs) => xs.len(),
-            _ => match self.text(0)? {
-                t if t.is_ascii() => t.len(),
-                t => exact_stdlib::text::length(t),
-            },
+            _ => exact_stdlib::text::length(self.text(0)?),
         };
         Ok(Value::Number(n as f64))
     }
@@ -468,22 +603,17 @@ impl Args<'_> {
         if let Value::List(xs) = &self.values[0] {
             let kept = lists::slice(xs, start, end);
             self.step(kept.len())?;
-            keep_list(kept.to_vec(), self.pc)
+            if kept.len() == xs.len() {
+                return self.checked_list(self.values[0].clone());
+            }
+            self.keep_list(kept.to_vec())
         } else {
             let text = self.text(0)?;
-            if !text.is_ascii() {
-                return Ok(Value::str(&strings::slice(text, start, end)));
-            }
-            let (from, to) = (
-                strings::clamp(start, text.len()),
-                strings::clamp(end, text.len()),
-            );
-            Ok(if from >= to {
-                Value::str("")
-            } else if from == 0 && to == text.len() {
+            let part = strings::slice_view(text, start, end);
+            Ok(if part.len() == text.len() {
                 self.values[0].clone()
             } else {
-                Value::str(&text[from..to])
+                Value::str(&part)
             })
         }
     }
@@ -501,8 +631,15 @@ impl Args<'_> {
         Ok(parsed.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn concat(&mut self) -> Result<Value, Trap> {
-        self.step(self.items(0)?.len() + self.items(1)?.len())?;
-        keep_list(lists::concat(self.items(0)?, self.items(1)?), self.pc)
+        let (left, right) = (self.items(0)?.len(), self.items(1)?.len());
+        self.step(left + right)?;
+        if right == 0 {
+            return self.checked_list(self.values[0].clone());
+        }
+        if left == 0 {
+            return self.checked_list(self.values[1].clone());
+        }
+        self.keep_list(lists::concat(self.items(0)?, self.items(1)?))
     }
     fn at(&mut self) -> Result<Value, Trap> {
         let xs = self.items(0)?;
@@ -518,12 +655,66 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn trim(&mut self) -> Result<Value, Trap> {
-        let text = self.text(0)?;
-        let trimmed = exact_stdlib::text::trim(text);
-        Ok(if trimmed.len() == text.len() {
+        self.part(exact_stdlib::text::trim(self.text(0)?))
+    }
+    fn first_graphemes(&mut self) -> Result<Value, Trap> {
+        let count = self.number(1)?;
+        self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    fn canonical_locale(&mut self) -> Result<Value, Trap> {
+        let tag = exact_stdlib::locale::canonical(self.text(0)?).unwrap_or_default();
+        Ok(Value::str(&tag))
+    }
+    fn normalize(&mut self) -> Result<Value, Trap> {
+        use exact_stdlib::unicode::{normalize, Form};
+        let form = Form::from_name(self.text(1)?).ok_or_else(|| self.mismatch())?;
+        self.same_or(normalize(self.text(0)?, form, MAX_STRING))
+    }
+    fn fold_accents(&mut self) -> Result<Value, Trap> {
+        self.same_or(exact_stdlib::unicode::fold_accents(
+            self.text(0)?,
+            MAX_STRING,
+        ))
+    }
+    fn fold_latin_accents(&mut self) -> Result<Value, Trap> {
+        self.same_or(exact_stdlib::unicode::fold_latin_accents(
+            self.text(0)?,
+            MAX_STRING,
+        ))
+    }
+    fn graphemes(&mut self) -> Result<Value, Trap> {
+        // Read from `values` and not `self`, which the steps change.
+        let values = self.values;
+        let text = values[0].as_str().ok_or_else(|| self.mismatch())?;
+        let (mut index, mut segments) = (0, Vec::new());
+        for segment in exact_stdlib::text::graphemes(text) {
+            self.step(1)?;
+            let at = Value::Number(index as f64);
+            segments.push(Value::record(alloc::vec![Value::str(segment), at]));
+            index += segment.encode_utf16().count();
+        }
+        self.keep_list(segments)
+    }
+    fn is_ideographic(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Bool(exact_stdlib::unicode::is_ideographic(
+            self.text(0)?,
+        )))
+    }
+    /// Text made from the first argument within `MAX_STRING`. An equal text keeps its storage.
+    fn same_or(&self, made: Option<alloc::borrow::Cow<'_, str>>) -> Result<Value, Trap> {
+        let made = made.ok_or(Trap::StringTooLong { pc: self.pc })?;
+        Ok(if made == self.text(0)? {
             self.values[0].clone()
         } else {
-            Value::str(trimmed)
+            Value::str(&made)
+        })
+    }
+    /// Part of the first argument. The whole of it keeps its storage.
+    fn part(&self, part: &str) -> Result<Value, Trap> {
+        Ok(if part.len() == self.text(0)?.len() {
+            self.values[0].clone()
+        } else {
+            Value::str(part)
         })
     }
     fn min(&mut self) -> Result<Value, Trap> {
@@ -580,17 +771,17 @@ impl Args<'_> {
         let descending = self.values[2].as_bool().ok_or_else(|| self.mismatch())?;
         let xs = lists::sort_by(self.items(0)?, self.items(1)?, descending)
             .ok_or_else(|| self.mismatch())?;
-        keep_list(xs, self.pc)
+        self.keep_list(xs)
     }
     fn split(&mut self) -> Result<Value, Trap> {
-        self.step(strings::pieces(self.text(0)?, self.text(1)?))?;
-        keep_list(
-            strings::split(self.text(0)?, self.text(1)?)
-                .into_iter()
-                .map(Value::from)
-                .collect(),
-            self.pc,
-        )
+        let count = strings::pieces(self.text(0)?, self.text(1)?);
+        self.step(count)?;
+        let values = if count == 1 {
+            alloc::vec![self.values[0].clone()]
+        } else {
+            strings::split(self.text(0)?, self.text(1)?, count)
+        };
+        self.keep_list(values)
     }
     fn encode_uri_component(&mut self) -> Result<Value, Trap> {
         self.bounded(exact_route::encode_uri_component(self.text(0)?))
@@ -602,7 +793,10 @@ impl Args<'_> {
         let xs = self.items(0)?;
         let n = lists::flat_len(xs).ok_or_else(|| self.mismatch())?;
         self.step(xs.len().saturating_add(n))?;
-        keep_list(lists::flat_with_cap(self.items(0)?, n), self.pc)
+        if let [only] = self.items(0)? {
+            return self.checked_list(only.clone());
+        }
+        self.keep_list(lists::flat_with_cap(self.items(0)?, n))
     }
     fn sum(&mut self) -> Result<Value, Trap> {
         self.step(self.items(0)?.len())?;
@@ -616,15 +810,21 @@ impl Args<'_> {
         let (locale, key, pairs) = (self.text(0)?, self.text(1)?, self.items(2)?);
         let text = self
             .plan
-            .localized(locale, key)
+            .checked_localized(locale, key)
+            .map_err(|tag| Trap::InvalidCatalog(tag.to_owned()))?
             .ok_or_else(|| self.mismatch())?;
-        let value = |name: &str| {
-            pairs
-                .chunks_exact(2)
-                .find(|p| p[0].as_str() == Some(name))?[1]
-                .as_str()
-        };
-        let filled = exact_plan::strings::fill(text, value, MAX_STRING)
+        let mut values = alloc::collections::BTreeMap::new();
+        for pair in pairs.chunks(2) {
+            let [name, value] = pair else {
+                return Err(self.mismatch());
+            };
+            let name = name.as_str().ok_or_else(|| self.mismatch())?;
+            let value = value.as_str().ok_or_else(|| self.mismatch())?;
+            if values.insert(name, value).is_some() {
+                return Err(self.mismatch());
+            }
+        }
+        let filled = exact_plan::strings::fill(text, |name| values.get(name).copied(), MAX_STRING)
             .ok_or(Trap::StringTooLong { pc: self.pc })?;
         Ok(Value::str(&filled))
     }

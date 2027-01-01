@@ -4,15 +4,19 @@ package exact.android
 import java.nio.ByteBuffer
 
 internal const val LIST_PLACEMENT = false
-typealias PlacementOwner = ScrollSnapHost
+typealias PlacementOwner = KeyboardOwner
 @Suppress("NOTHING_TO_INLINE")
-internal inline fun SceneState.shownScrollY(node: SceneNode) = node.scrollY
+internal inline fun SceneState.shownScrollY(node: SceneNode) = keyboardMotion.shownScrollY(node, node.scrollY)
 internal val SceneState.placements get() = PlacementStub
+internal fun SceneState.reportLists(above: List<Int>) {}
 internal object PlacementStub {
     fun read(scene: SceneState, buf: ByteBuffer, renewed: IntArray) {}
     fun resetOnDecodeFailure() {}
     fun owns(node: SceneNode) = false
-    fun gestureMaxY(node: SceneNode) = node.maxScrollY
+    fun remember(scene: SceneState, node: SceneNode, retiring: Boolean = false) {}
+    fun shown(scene: SceneState, node: SceneNode, offset: Float) = offset
+    fun gestureMin(node: SceneNode) = 0f
+    fun gestureMax(node: SceneNode) = node.maxScrollY
     fun commit(scene: SceneState) {}
     fun begin(scene: SceneState, id: Int, gesture: Any) {}
     fun rest(scene: SceneState, id: Int, gesture: Any?) {}
@@ -21,7 +25,8 @@ internal object PlacementStub {
     val live get() = false
     val resting get() = false
     val sequence: Int? get() = null
-    fun delivered(scene: SceneState, report: PlacementStub) {}
+    fun quiet(h: Long, outcome: DrainOutcome): FloatArray? = null
+    fun delivered(scene: SceneState, report: PlacementStub, quiet: FloatArray? = null) {}
     fun attach(deliver: (PlacementStub) -> Unit, invalidate: (SceneNode) -> Unit) {}
 }
 internal object PlacementNative {

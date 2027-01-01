@@ -23,6 +23,18 @@ and refuses colour drift, a reload reported as kept, and a read from the
 emitted table instead of the presented node. This surface ships only in
 development. Release publications retain their bytes.
 
+When `exact dev` splits a client shell (LLP 1243.001 D6), the views bring their
+own rows of the style table. The positions of the elements in the source are a
+file of their own, `$sites` among the views, which the page reads when a call to
+`sessionHost` first needs one. Sessions, `exact test` and `exact open` build the
+page whole, and only they replace the style table.
+
+Each view of a route has free rows in the plan in these builds, so the number in
+`data-site` can skip some, and the plan has filler rows that no page includes.
+The session also keeps the parsed scripts of the last split. A change to how
+`regions/data_library.rs` reads a script must also hold for `regions/kept.rs`,
+which joins the reading of an edited part with the rest.
+
 `build(&Build)` returns `exact_op::Envelope`. The verdict and exit status
 come from `exact-diag` findings. The builder measures Brotli at quality 11
 and window 22. Tests measure the same files with the `brotli` dev dependency.
@@ -189,7 +201,7 @@ hand-written equivalent before generated rules replace it.
 
 ## Resource comparison
 
-`cargo test -p exact-static-web --test feed` runs the shared slice through
+`cargo test -p exact-static-web --test all feed::` runs the shared slice through
 `exact-engine-slice`, checks first paint and byte ceilings, and runs the engine's
 blocking domain: 12 generated schedules and 23 checkpoints in under a second.
 The normal browser suite includes that same domain and retained mutations.
@@ -240,6 +252,39 @@ The listener comparison measures both complete scripts, including the
 selection display, and retains per-row listeners when they cost fewer bytes.
 The repeated-handler path keeps its existing emitted bytes.
 
+The patcher removes the elements without a row before it places a row, so a
+removal moves no other element. If one element changes places, only that one
+moves, unless it holds the focus. A range in a viewport list moves with all its
+elements. A moved element loses state that no row describes: an open popover, a
+scroll position, a loaded frame. `CLAIM_ROWS` and the placements in
+`control/emission.rs` hold the rule; a form with its own claim (viewport lists,
+ordered ranges, large pages, pages with one request) must keep it.
+`web/tests/row-moves-browser.test.mjs` counts the moves in each.
+
+If an element that can leave holds a text field, a select, a scroller, a popover,
+a dialog, a video or a native or web view, the walk leaves it in the document and
+steps over it. The outermost patch removes all of them once it has written every
+row and the head, media and pane steps have run (`leaving.rs`). These
+steps pass over what leaves (`isLeaving`). If a write or a step throws, none has
+been removed, so they keep the draft, focus, selection and scroll position they
+had. A page with routes holds them until the browser has taken the new address.
+On a page with exits the hold ends with the patch, because the copies that play
+an exit take their places after the walk. An option leaves its select at once,
+because the select chooses among all its options when its value is written.
+An element of a shared component can leave with any arm around one of its calls.
+
+A windowed list patches its slots inside that patch and adds the slots that leave
+to the same hold. After a refusal it draws the rows it had again in the next
+frame. A page without such an element ships none of this. The page and the route
+files of a split share a session, so there one route with such an element
+selects it for all. `web/tests/commit-windows/leaving.mjs` refuses a patch in
+each form of the walk.
+
+An accepted turn can move the focused row out of the drawn rows. The row stays in
+the document, as it does when the list scrolls (`windowPatchBand`). A text
+selection in such a row is lost, because the browser drops it when the row takes
+its new place.
+
 ## Generated resource cases
 
 The widened resource product crosses four key patterns (distinct, adjacent
@@ -280,7 +325,7 @@ draft retain byte-identical outputs across all fourteen files.
 The saves product has 39,250 schedules. It retains the engine's mode, send,
 assignment, reply-order and landing axes and the input, refresh and lifetime
 cross. A continuation-presence axis admits real parallel source with no `then`;
-parallel with `then` is outside the public language. The reverse-order coordinate applies to independent mutations and parallel
+the product does not generate a parallel `then`, whose action must take the reply. The reverse-order coordinate applies to independent mutations and parallel
 sends; one serialized queue has no second request to reverse. Deferred queue histories
 retain waiting sends instead of forcing a landing. Executed histories witness
 that distinction and automatic scheduling, rather than counting scenario names.
@@ -359,8 +404,11 @@ title, and saving a loaded, unedited note sends the title the server returned.
 
 `web/tests/notes-refusals.json` records the build refusals encountered in order.
 `web/tests/notes-bytes/` bounds each production document in raw and Brotli
-bytes. The authored not-found document answers 404 (LLP 1172.011 E3) and opens the
-runner's state for its location, the not-found visit beneath the root.
+bytes. This check and `routes-bytes/` write the same letters for each module
+name, and zeros for the plan digest in the saved-reply key. Other letters there
+move the Brotli size of an equal page. The module with that key is listed as
+`kept`. The authored not-found document answers 404 (LLP 1172.011 E3) and opens
+the runner's state for its location, the not-found visit beneath the root.
 Hello, counter, products, draft, feed, saves and routes retain byte-identical
 production and development publications. This join adds no runtime module.
 
@@ -371,7 +419,7 @@ seeds (hourly).
 
 ## Route histories
 
-The route-history product (23 operations, words up to length four) runs against
+The route-history product (24 operations, words up to length four) runs against
 the emitted publication through the one comparison, described in
 `apps/web-fixture/routes/README.md`.
 
@@ -454,10 +502,9 @@ retain their bytes. Notes drops unused finite-value machinery. The only raised
 route ceiling buys synchronous continuation verdicts: 33 Brotli bytes on the
 empty route, with raw bytes unchanged.
 
-The scalar shape-message difference remains named in `DIFFERENCES`. Adding its
-articles costs 34 Brotli bytes on saves; five alternative expressions also fail
-the under-10-byte limit across the measured documents. The three required
-refusals are strict tests. Retained seeds omit derive validation, change text
+On a page that reads a failure's message, the validator uses the engine's
+words. Any other page keeps shorter words, which it cannot show. The three
+required refusals are strict tests. Retained seeds omit derive validation, change text
 after a refusal, report a refused continuation accepted, reuse a consumed reply
 and release a refused turn's request. The automatic-progress seed disables the
 landing boundary, which covers both direct delivery and scheduled progress.
@@ -469,20 +516,27 @@ ceiling increase buys the refusal preflight and transaction boundaries above.
 
 ## Publication checks
 
-Published artifact hashes live in `web/tests/events-baseline/`, one file per app
-with paths sorted inside each record. After merging page changes, regenerate
-them on the merged tree with:
+`web/tests/events-baseline/` lists the files each app publishes, one record per
+app. A module's name is a digest of its bytes, so the list holds it as
+`regions/*.js`. When a change adds or drops a published file on purpose, record
+the new list on the merged tree:
 
 ```sh
 EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts
 ```
 
-The owning test builds every listed app and records the complete publication,
-including non-HTML artifacts. Without `EXACT_BLESS=1`, added, removed and changed
-artifacts fail with their page path and that command. The clock, node, route and
-source hash copies are redundant and removed. `notes-bytes/`,
-`routes-bytes/` and `sources-spent/` remain independent size ceilings;
-blessing hashes never raises them.
+The test builds every listed app and names each app whose list differs. The list
+holds no bytes: `notes-bytes/`, `routes-bytes/` and `sources-spent/` limit sizes.
+
+No record holds the bytes of whole pages, since any change of the shared runtime
+changes them all. To show that one change keeps every byte of every app, export
+the digests from the tree before it and compare on the tree with it. A failure
+names each file that differs and its two sizes:
+
+```sh
+EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test all omitted::release_publications
+EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test all omitted::release_publications
+```
 
 The mechanism records in `tests/mechanisms/` declare each selected web
 mechanism, its selection site and its smallest app. It generates every single
@@ -496,7 +550,7 @@ make 1,770 pairs and 1,830 publication attempts, exceeding the blocking budget.
 The existing hourly turn browser unit imports the matrix and modal checks.
 
 ```sh
-cargo test -p exact-static-web --test mechanism_matrix -- --nocapture
+cargo test -p exact-static-web --test all mechanism_matrix:: -- --nocapture
 CHROME_NO_SANDBOX=1 bun test web/tests/turn-browser.test.mjs
 ```
 
@@ -586,7 +640,6 @@ Mechanism files retain their order field so emitted fixture identities stay stab
 Independent Rust mechanism rows use these data files in the existing matrix test.
 The gate selects directories with the same input scope as the corresponding records.
 Changing record storage preserves every value and every published app and fixture byte.
-After merging, run `EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts`; it writes only the keys your change touches.
 
 ## Box shadows
 
@@ -609,7 +662,7 @@ Complete release document and script bytes are recorded independently in
 `ratchets/shadow_constant.toml` and `ratchets/shadow_live.toml`:
 
 ```sh
-EXACT_SHADOW_RECORD=1 cargo test -p exact-static-web --test shadow shadow_bytes_and_helpers -- --nocapture
+EXACT_SHADOW_RECORD=1 cargo test -p exact-static-web --test all shadow::shadow_bytes_and_helpers -- --nocapture
 ```
 
 The acceptance holds each raw and Brotli ceiling independently with a one-byte

@@ -47,6 +47,8 @@ component App
     (engine, scene)
 }
 
+// AppKit shows a sheet in a window of its own and reports it with `update_sheet`.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn caltrain_cover_and_sheet_clear_once() {
     let (mut engine, mut scene) = routed_owners();
@@ -132,7 +134,7 @@ fn caltrain_cover_and_sheet_clear_once() {
     engine.post(exact_engine_api::Event::Press { node: close.node });
     assert_eq!(
         engine.update_owner(sheet, Some(report)),
-        Verdict::AppRefused
+        Verdict::StaleGeneration
     );
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(engine.local_safe_area(bleed), None);
@@ -246,7 +248,7 @@ component App
 }
 
 #[test]
-fn self_moving_local_inset_refuses_without_publishing_intermediate_positions() {
+fn a_self_moving_local_inset_settles_without_publishing_intermediate_positions() {
     let plan = compile(
         r#"
 routes nav
@@ -256,9 +258,9 @@ component App
     main width="100%" height="100%"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column position="relative" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
           scroll width="100%" height=200 testId="port" padding-left="var(--exact-safe-area-inset-left, 0px)"
             column height=900
-          column position="absolute" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
 "#,
     );
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
@@ -280,14 +282,14 @@ component App
     assert_eq!(engine.scroll_padding(revision, port).unwrap().left, 16.);
     report.safe_area.left = 42.;
     report.safe_area.top = 62.;
-    // A cover box alternates between top=0 (62 exposed) and top=62 (0 exposed).
-    assert_eq!(
-        engine.update_owner(id, Some(report)),
-        Verdict::CommitRefused
-    );
+    // The box alternates between top=0 (62 exposed) and top=62 (0 exposed), and keeps the latter.
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
     assert!(engine.take_revision().unwrap().is_none());
-    assert_eq!(engine.local_safe_area(id).unwrap().left, 16.);
-    assert_eq!(engine.scroll_padding(revision, port).unwrap().left, 16.);
+    assert_eq!(node_frame(&mut engine, &scene, "moving").1, 62.);
+    assert_eq!(engine.local_safe_area(id).unwrap().left, 42.);
+    let revision = scene.header.revision;
+    assert_eq!(engine.scroll_padding(revision, port).unwrap().left, 42.);
     assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(engine.local_safe_area(id), None);
@@ -304,6 +306,112 @@ component App
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(node_frame(&mut engine, &scene, "moving").1, 0.);
     assert_eq!(node_frame(&mut engine, &scene, "owner").1, 62.);
+}
+
+/// A side inset is known only once the resized page is laid out, so the padding that reads it is
+/// a second layout of the same turn. The boxes are what a page opened at that size has.
+#[test]
+fn a_side_inset_is_applied_in_the_turn_of_a_resize_after_a_refused_one() {
+    let plan = compile(
+        r#"
+component App
+  view
+    main viewport-fit="cover" width="100%"
+      row testId="row"
+        view display="grid" testId="grid"
+          view
+            view aspect-ratio="1" testId="square"
+        view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
+          text "wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww" testId="words"
+      view position="absolute" top=0 display="grid" width="calc(3000px - 100 * var(--exact-safe-area-inset-top, 0px))" grid-template-columns="repeat(auto-fill, 1px)"
+        view grid-column="-3000 / 2000"
+"#,
+    );
+    let sample = |width, left, top| {
+        let mut sample = sample_at(width, 874.);
+        (sample.safe_area.left, sample.safe_area.top) = (left, top);
+        sample
+    };
+    let open = |sample: ViewportSample| {
+        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+        engine.open("/").unwrap();
+        engine.resize_with_sample(sample);
+        (engine, Snapshot::default())
+    };
+    let frames = |(engine, scene): &mut (CoreEngine, Snapshot)| {
+        sync_snapshot(engine, scene);
+        ["row", "grid", "square", "padded", "words"].map(|id| node_frame(engine, scene, id))
+    };
+    let mut page = open(sample(320., 0., 0.));
+    frames(&mut page);
+    let wide = sample(874., 0., 0.);
+    assert_eq!(page.0.resize_with_sample(wide), Verdict::Accepted);
+    frames(&mut page);
+    // The top inset takes the last grid's width, and its item then needs more tracks than a grid has.
+    let refused = sample(402., 0., 62.);
+    assert_eq!(page.0.resize_with_sample(refused), Verdict::CommitRefused);
+    let last = sample(437., 62., 0.);
+    assert_eq!(page.0.resize_with_sample(last), Verdict::Accepted);
+    let shown = frames(&mut page);
+    assert_eq!(shown[4].2, 437. - 62., "the text keeps clear of the side");
+    assert_eq!(shown, frames(&mut open(last)));
+}
+
+/// A refused resize takes back what its turn recorded of the resize before it, of which a text's
+/// edit had recorded a part. The rows that are as wide in the next windows keep their layouts.
+#[test]
+fn a_resize_after_an_edit_and_a_refused_one_keeps_the_rows_that_stay_as_wide() {
+    let plan = compile(
+        r#"
+component App
+  state words = "wwww"
+  action change:
+    words = (words == "w" ? "wwww" : "w")
+  view
+    main viewport-fit="cover" width="100%"
+      view width="50%" max-width=120
+        row flex-wrap="wrap-reverse"
+          text "wwww"
+      for n in [1, 2, 3, 4, 5] key=n
+        view width="50%" max-width=120
+          view
+            text "wwww"
+            text "wwww"
+          text "wwww"
+          text "wwww"
+        view
+          view
+            text `${n == 3 ? words : "wwww"}`
+            text "wwww"
+          text "wwww"
+          text "wwww"
+      view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
+        text "wwww wwww wwww wwww"
+      view position="absolute" top=0 display="grid" width="calc(3000px - 100 * var(--exact-safe-area-inset-top, 0px))" grid-template-columns="repeat(auto-fill, 1px)"
+        view grid-column="-3000 / 2000"
+      button "Change" testId="change" position="absolute" press=change
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(100., 300.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let resize = |engine: &mut CoreEngine, scene: &mut Snapshot, width| {
+        let verdict = engine.resize_with_sample(sample_at(width, 300.));
+        assert_eq!(verdict, Verdict::Accepted);
+        sync_snapshot(engine, scene);
+    };
+    resize(&mut engine, &mut scene, 250.);
+    resize(&mut engine, &mut scene, 261.);
+    super::inspector::press(&mut engine, &mut scene, "change");
+    // The top inset takes the last grid's width, and its item then needs more tracks than a grid has.
+    let mut refused = sample_at(200., 300.);
+    (refused.safe_area.left, refused.safe_area.top) = (20., 62.);
+    assert_eq!(engine.resize_with_sample(refused), Verdict::CommitRefused);
+    resize(&mut engine, &mut scene, 270.);
+    resize(&mut engine, &mut scene, 290.);
+    super::inspector::press(&mut engine, &mut scene, "change");
+    assert_eq!(node_frame(&mut engine, &scene, "padded").2, 290.);
 }
 
 #[test]
@@ -420,10 +528,11 @@ component App
     }
 }
 
+// AppKit takes no heights for a sheet of a route.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn fit_sheet_measures_children_while_owner_updates_edges_and_width() {
-    let plan = compile(
-        r#"
+    let source = r#"
 routes nav
   home "/"
     edit "/edit" modal detents="fit-content,large"
@@ -445,9 +554,21 @@ component App
           column navigationKey=`${e.id}` width="100%" position="absolute" left=0 top=0 testId="fit"
             column height=extent padding-top="var(--exact-safe-area-inset-top)"
               button "Grow" press=expand testId="grow"
-"#,
-    );
-    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+"#;
+    let page = source
+        .replace(r#"modal detents="fit-content,large""#, "")
+        .replace(
+            "left=0 top=0",
+            r#"navigationPresentation="modal" navigationDetent="fit-content large" inset=0"#,
+        );
+    for source in [source, &page] {
+        check_fitted_owner(&compile(source));
+    }
+}
+
+#[cfg(not(exact_host_appkit))]
+fn check_fitted_owner(plan: &Plan) {
+    let mut engine = CoreEngine::new(plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
@@ -696,7 +817,7 @@ component App
         column width=227 height=250
           column height=30
           for e in stack(nav) key=e.id
-            column navigationKey=`${e.id}` width="100%" height=180 testId="owner"
+            column navigationKey=`${e.id}` width="100%" flex="1 1 0px" min-height=0 testId="owner"
               scroll flex=1 testId="list"
                 text "A row whose text must wrap when its available width becomes narrower." testId="row"
                 column height=1200
@@ -716,7 +837,7 @@ component App
         sync_snapshot(&mut engine, &mut scene);
         let id = mounted(&mut engine, &scene, "owner");
         let flow = ["owner", "after", "row"].map(|id| node_frame(&mut engine, &scene, id));
-        assert_eq!(flow[0], (0., 30., 227., 180.));
+        assert_eq!(flow[0], (0., 30., 227., 210.));
         let mut report = OwnerSample {
             width: 466.,
             height: 678.,
@@ -934,193 +1055,6 @@ component App
     }
 }
 
-#[test]
-fn scroll_padding_credits_only_the_matching_window_edge() {
-    for (top, credit) in [
-        ("env(safe-area-inset-top)", 32.),
-        ("calc(env(safe-area-inset-top) + 8px)", 32.),
-        ("calc(env(safe-area-inset-top) - 8px)", 24.),
-        ("env(safe-area-inset-bottom)", 0.),
-        ("32px", 0.),
-    ] {
-        let plan = compile(&r#"
-component App
-  view
-    main viewport-fit="cover" width="100%" height="100%" testId="root"
-      scroll height="100%" testId="port" padding-top="VALUE" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left=12
-        column height=1200
-"#.replace("VALUE",top));
-        let mut sample = sample_at(402., 874.);
-        sample.safe_area.top = 32.;
-        sample.safe_area.right = 17.;
-        sample.safe_area.bottom = 32.;
-        sample.safe_area.left = 12.;
-        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-        engine.open("/").unwrap();
-        let mut scene = Snapshot::default();
-        sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-        let port = node_id(&mut engine, "port");
-        let root = node_id(&mut engine, "root");
-        let revision = scene.header.revision;
-        assert!(engine.scroll_padding(revision, root).is_none());
-        assert!(engine.scroll_padding(revision + 1, port).is_none());
-        let read = engine.scroll_padding(revision, port).unwrap();
-        assert_eq!(
-            [read.top, read.right, read.bottom, read.left],
-            [credit, 17., 32., 0.],
-            "{top}"
-        );
-    }
-}
-
-#[test]
-fn scroll_padding_uses_the_settled_port_and_its_own_controller() {
-    let plan = compile(
-        r#"
-routes nav
-  home "/"
-component App
-  view
-    main viewport-fit="cover" width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
-          scroll width="100%" height=220 margin-top=12 testId="port" box-sizing="border-box" padding-top="max(16px, var(--exact-safe-area-inset-top, 0px))" padding-left="min(20%, var(--exact-safe-area-inset-left, 0px))" padding-right="var(--exact-safe-area-inset-left, 0px)"
-            column height=900 testId="row" padding-top="var(--exact-safe-area-inset-top, 0px)"
-              column height=10 testId="inside"
-"#,
-    );
-    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    let id = mounted(&mut engine, &scene, "owner");
-    let port = node_id(&mut engine, "port");
-    for (width, top, expected_left, expected_top) in [
-        (200., 62., 40., 50.),
-        (140., 22., 28., 10.),
-        (360., 12., 60., 0.),
-        (200., 62., 40., 50.),
-    ] {
-        let mut report = OwnerSample {
-            width,
-            height: 800.,
-            cover: 1,
-            ..Default::default()
-        };
-        report.safe_area.top = top;
-        report.safe_area.left = 60.;
-        report.safe_area.right = 60.;
-        assert_eq!(
-            engine.update_owner(id, Some(report)),
-            Verdict::Accepted,
-            "width {width}"
-        );
-        sync_snapshot(&mut engine, &mut scene);
-        let row = node_frame(&mut engine, &scene, "row");
-        assert_eq!(row.0, expected_left);
-        assert_eq!(row.1, f32::max(16., expected_top));
-        assert_eq!(node_frame(&mut engine, &scene, "inside").1, 0.);
-        let paid = engine.scroll_padding(scene.header.revision, port).unwrap();
-        assert_eq!(
-            [paid.top, paid.right, paid.bottom, paid.left],
-            [expected_top, 0., 0., expected_left]
-        );
-    }
-    assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(
-        engine.scroll_padding(scene.header.revision, port),
-        Some(SafeAreaInsets::default())
-    );
-}
-
-#[test]
-fn scroll_padding_matches_math_edges_and_keyboard_without_cross_credit() {
-    let plan = compile(
-        r#"
-component App
-  view
-    main viewport-fit="cover" interactive-widget="resizes-visual" width="100%" height="100%"
-      scroll width="100%" height="100%" box-sizing="border-box" testId="port" padding-top="clamp(16px, env(safe-area-inset-top), 24px)" padding-left="max(32px, env(safe-area-inset-left))" padding-right="max(32px, env(safe-area-inset-left))" padding-bottom="max(var(--exact-safe-area-inset-bottom, 0px), var(--exact-keyboard-inset-bottom, 0px))"
-        column height=1200 testId="row"
-"#,
-    );
-    let mut sample = sample_at(402., 874.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    let port = node_id(&mut engine, "port");
-    sample.safe_area.top = 62.;
-    sample.safe_area.left = 16.;
-    sample.safe_area.right = 16.;
-    sample.safe_area.bottom = 34.;
-    for height in [0., 280., 0.] {
-        sample.keyboard_height = height;
-        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-        let paid = engine.scroll_padding(scene.header.revision, port).unwrap();
-        assert_eq!(
-            [paid.top, paid.right, paid.bottom, paid.left],
-            [24., 0., height.max(34.), 16.]
-        );
-    }
-}
-
-#[test]
-fn scroll_padding_rechecks_the_source_when_the_used_length_stays_equal() {
-    let plan = compile(
-        r#"
-component App
-  state paid = false
-  action toggle
-    paid = !paid
-  view
-    main viewport-fit="cover" width="100%" height="100%"
-      scroll testId="port" width="100%" height=200 padding-top=(paid ? "max(16px, var(--exact-safe-area-inset-top, 0px))" : "max(16px, env(safe-area-inset-bottom))")
-        column height=900 testId="content"
-          button press=toggle testId="toggle"
-            text "Change padding"
-"#,
-    );
-    let mut sample = sample_at(402., 874.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    sample.safe_area.top = 32.;
-    sample.safe_area.bottom = 32.;
-    assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
-    let port = node_id(&mut engine, "port");
-    for (i, expected) in [0., 32., 0., 32.].into_iter().enumerate() {
-        let before = scene.header.revision;
-        sync_snapshot(&mut engine, &mut scene);
-        if i != 0 {
-            assert_eq!(scene.header.revision, before);
-        }
-        assert_eq!(node_frame(&mut engine, &scene, "content").1, 32.);
-        let measured = engine
-            .scroll_clearance(scene.header.revision, port)
-            .unwrap();
-        assert_eq!(measured.padding.top, 32.);
-        assert_eq!(measured.credit.top, expected);
-        assert_eq!(
-            engine
-                .scroll_padding(scene.header.revision, port)
-                .unwrap()
-                .top,
-            expected
-        );
-        let node = node_id(&mut engine, "toggle");
-        engine.post(exact_engine_api::Event::Press { node });
-        assert_eq!(engine.run(), Verdict::Accepted);
-    }
-}
-
-// The document and controller keep their allocation. A route clears only the
-// regions it retains, with the greater depth winning where two regions meet.
 #[test]
 fn route_ignores_only_the_requested_region() {
     for (policy, top, down, up, keyboard) in [
@@ -1492,4 +1426,73 @@ component App
             );
         }
     }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn unreported_dialog_and_popover_ports_use_their_presentation_coordinates() {
+    let plan = compile(
+        r#"component App:
+  view:
+    main width="100%" height="100%" interactive-widget="resizes-visual":
+      scroll testId="page" height=400:
+        button "Sheet" commandfor="sheet" command="show-modal"
+        button "More" popovertarget="more"
+        button "List" popovertarget="list"
+        button "Banner" popovertarget="banner"
+        button "Cover" commandfor="cover" command="show-modal"
+      dialog id="sheet" width="100%" testId="sheet" aria-label="Numbers":
+        column -exact-safe-area-padding="12px 0 0":
+          scroll testId="sheet-port" margin-top=-12 height=874:
+            text "One"
+      scroll id="list" popover="auto" testId="list" height=300:
+        text "One"
+      dialog id="cover" position="absolute" inset=0 background-color="white" aria-label="Cover":
+        scroll testId="cover-port" height=874:
+          text "One"
+      column id="banner" popover="manual" position="absolute" top=0 width=240 background-color="white":
+        scroll testId="banner-port" height=300:
+          text "One"
+      column id="more" popover="auto" width=240:
+        scroll testId="popover-port" height=300:
+          text "One"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 86.;
+    sample.keyboard_height = 280.;
+    let mut engine = grouped::uikit(&plan, host(sample.viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    engine.resize_with_sample(sample);
+    sync_snapshot(&mut engine, &mut scene);
+    let terms = |engine: &mut CoreEngine, scene: &Snapshot, name| {
+        let id = node_id(engine, name);
+        let terms = engine.scroll_terms(scene.header.revision, id).unwrap();
+        (terms.overlap.top, terms.keyboard.bottom)
+    };
+    assert_eq!(terms(&mut engine, &scene, "page"), (86., 0.));
+    assert_eq!(terms(&mut engine, &scene, "cover-port"), (86., 280.));
+    assert_eq!(terms(&mut engine, &scene, "banner-port"), (86., 0.));
+    assert_eq!(terms(&mut engine, &scene, "popover-port"), (0., 0.));
+    assert_eq!(terms(&mut engine, &scene, "list"), (0., 0.));
+    // The negative margin puts the port inside the entire local reservation.
+    assert_eq!(terms(&mut engine, &scene, "sheet-port"), (12., 0.));
+
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let report = OwnerSample {
+        width: 402.,
+        height: 874.,
+        safe_area: SafeAreaInsets {
+            top: 24.,
+            ..Default::default()
+        },
+        cover: 1,
+    };
+    assert!(matches!(
+        engine.update_owner_with_keyboard(sheet, Some(report), 120.),
+        Verdict::Accepted | Verdict::Idle
+    ));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(terms(&mut engine, &scene, "sheet-port"), (36., 120.));
 }

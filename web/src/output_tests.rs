@@ -1,4 +1,35 @@
 #[test]
+fn a_publication_resolves_its_own_colors_in_reused_plan_buffers() {
+    use exact_kernel_style::style::theme;
+    use exact_plan_kernel_helpers::bridge;
+
+    let (_temp, request) = crate::regressions_tests::fixture(
+        "component App\n  view\n    text \"Token\" color=\"matrix.mode\"\n",
+    );
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma matrix\naxes\n  mode = normal | compact\ntheme\n  matrix.mode = #123456 scheme=fixed\n    when mode=compact: #654321\n",
+    )
+    .unwrap();
+    let (mut plan, map) =
+        contract::compile_path_mapped_with_omissions(&request.app.join("app.contract"), false)
+            .unwrap();
+    // Seed both cached modes at the same addresses without relying on allocator reuse.
+    let name = plan.theme[0].name.0 as usize;
+    plan.strings.set(name, "matrix.ink");
+    for tuple in [0, 1] {
+        bridge::theme_table_at(&plan, tuple);
+    }
+    plan.strings.set(name, "matrix.mode");
+    crate::lower_plan(&mut plan, map.admitted_manifest().unwrap().0, true).unwrap();
+    for (tuple, expected) in [(0, "#123456ff"), (1, "#654321ff")] {
+        let _scope = theme::bind(&bridge::theme_table_at(&plan, tuple));
+        assert_eq!(theme::declared("matrix.mode").as_deref(), Some(expected));
+        assert_eq!(theme::declared("matrix.ink"), None);
+    }
+}
+
+#[test]
 fn cold_viewport_answers_only_open_gates() {
     let source = include_str!("../tests/fixtures/viewport/gated.contract");
     for (threshold, expected) in [("640", "0"), ("390", "390")] {
@@ -55,6 +86,31 @@ fn only_unnamed_symbols_in_controls_are_decorative_by_default() {
     assert!(symbol("visible").contains(r#"aria-hidden="false""#));
     assert!(symbol("named").contains(r#"role="img""#));
     assert!(symbol("named").contains(r#"aria-label="Add""#));
+}
+
+#[test]
+fn a_symbol_alias_in_data_draws_its_role() {
+    let source = r#"component App:
+  derive icons = ["symbol:mic", "symbol:heart"]
+  view:
+    column:
+      for i in icons key=i:
+        image i alt=""
+"#;
+    let drawn = |source: &str| -> Vec<String> {
+        let html = crate::expr_tests::build(source).unwrap();
+        let markup = html.split("<script").next().unwrap();
+        let svgs = markup.split("<svg ").skip(1);
+        svgs.map(|svg| svg.split_once("</svg>").unwrap().0.into())
+            .collect()
+    };
+    let alias = drawn(source);
+    assert_eq!(alias.len(), 2);
+    assert!(alias.iter().all(|svg| svg.contains("<path d=")));
+    assert_eq!(
+        alias,
+        drawn(&source.replace("symbol:mic", "symbol:microphone"))
+    );
 }
 
 #[test]
@@ -320,93 +376,58 @@ fn unicode_case_aliases_cannot_replace_referenced_assets() {
 }
 
 fn refuse_asset_overlap(name: &str, route: &str, alias: Option<&str>, reason: &str) {
+    let extra = alias.map_or_else(String::new, |name| {
+        format!("      image \"assets/{name}\" alt=\"Alias\"\n")
+    });
+    let view = format!(
+        r#"    column
+      image "assets/{name}" alt="Item"
+      text top(nav).url
+{extra}"#
+    );
+    check_overlap(&format!("assets/{name}"), alias, route, &view, reason);
+}
+
+fn refuse_asset_overlapping_a_route(path: &str) {
+    check_overlap(
+        path,
+        None,
+        "  item \"/Assets/item\" render=build\n",
+        &format!("    image \"{path}\" alt=\"Item\"\n"),
+        &format!("Generated document overlaps referenced asset {path}"),
+    );
+}
+
+fn check_overlap(path: &str, alias: Option<&str>, route: &str, view: &str, reason: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
-    let asset = app.join("assets").join(name);
+    let asset = app.join(path);
     std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
     std::fs::write(&asset, "referenced bytes").unwrap();
-    let extra_view = alias.map_or_else(String::new, |alias| {
+    if let Some(alias) = alias {
         std::fs::write(app.join("assets").join(alias), "referenced bytes").unwrap();
-        format!("      image \"assets/{alias}\" alt=\"Alias\"\n")
-    });
+    }
     std::fs::write(
         app.join("app.json"),
         r#"{"name":"Collision","app":{"id":"dev.exact.collision","name":"Collision"}}"#,
     )
     .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        format!(
-            r#"routes nav
+    let source = format!(
+        r#"routes nav
   home "/" render=build
 {route}component App
   view
-    column
-      image "assets/{name}" alt="Item"
-      text top(nav).url
-{extra_view}"#
-        ),
-    )
-    .unwrap();
+{view}"#
+    );
+    std::fs::write(app.join("app.contract"), source).unwrap();
     let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build(&crate::tests::options(&app, &out));
     assert_eq!(result.exit_code, 1, "{:?}", result.findings);
     assert!(
         result
             .findings
             .iter()
             .any(|finding| finding.message.contains(reason)),
-        "{:?}",
-        result.findings
-    );
-    assert!(!out.parent().unwrap().exists());
-    assert_eq!(std::fs::read_to_string(asset).unwrap(), "referenced bytes");
-}
-
-fn refuse_asset_overlapping_a_route(path: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    let asset = app.join(path);
-    std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
-    std::fs::write(&asset, "referenced bytes").unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Collision","app":{"id":"dev.exact.collision","name":"Collision"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        format!(
-            r#"routes nav
-  home "/" render=build
-  item "/Assets/item" render=build
-component App
-  view
-    image "{path}" alt="Item"
-"#
-        ),
-    )
-    .unwrap();
-    let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|finding| finding.message.contains(&format!(
-                "Generated document overlaps referenced asset {path}"
-            ))),
         "{:?}",
         result.findings
     );
@@ -475,12 +496,18 @@ component App:
     for (url, prefix) in [
         ("/regions/app.js", "/regions/"),
         ("/assets/:id", "/assets/"),
+        ("/routes/0.html", "/routes/"),
+        ("/routes/0", "/routes/"),
     ] {
         check(&format!(r#"item "{url}""#), url, prefix);
     }
     for (url, prefix) in [
         ("/exact-pkg/old", "/exact-pkg/"),
         ("/routes.json", "/routes.json"),
+        (
+            "/exact-modules.0123456789ab.mjs",
+            "/exact-modules.0123456789ab.mjs",
+        ),
     ] {
         check(&format!(r#"redirect "{url}" -> home"#), url, prefix);
     }
@@ -621,7 +648,7 @@ fn seeded_static_host_canonicalizes_like_route_admission() {
         .iter()
         .map(|raw| (raw, exact_route::canonical(raw)))
         .collect();
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"
 import {{canonical}} from './serve/route-pattern.js';
 for (const [raw, rust] of {}) {{
@@ -630,11 +657,6 @@ for (const [raw, rust] of {}) {{
 "#,
         serde_json::to_string(&pairs).unwrap()
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// The reviewed cases and the first generated rows of the differential check;
@@ -701,8 +723,7 @@ fn seeded_external_paths_skip_only_sibling_markdown_links_in_discovery() {
     let page = crate::projection::project_plan(
         plan,
         &runner,
-        &map,
-        &request.app,
+        Some((&map, &request.app)),
         &[],
         &mut census,
         (false, false),
@@ -832,13 +853,8 @@ if ({browser}) {{
         serde_json::json!(paths.exact),
         serde_json::to_string(&cases).unwrap()
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("{}", String::from_utf8_lossy(&output.stdout));
+    let output = crate::tests::run_js(&script);
+    println!("{}", String::from_utf8_lossy(&output));
 }
 
 #[path = "refusal_tests.rs"]
@@ -965,7 +981,8 @@ component App:
         );
         let catalog = read(regions["templates"]["catalog"].as_str().unwrap());
         if helpers.is_empty() {
-            assert!(!read("catalog/index.html").contains("<script"));
+            let catalog = read("catalog/index.html").replace(crate::native_route::RELOAD, "");
+            assert!(!catalog.contains("<script"));
         }
         assert!(!home.contains("Refresh"));
         assert!(home.contains(r"/*\u003ctx.art>*/"));
@@ -1061,12 +1078,7 @@ const out={}, serve=staticPublication(out);
 "#,
         serde_json::json!(dir.path().join("out"))
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
@@ -1154,6 +1166,11 @@ component App:
     for (url, owner) in cases {
         let index = plan.route_pattern(url);
         assert_eq!(index.map(|i| plan.str(plan.routes[i].name)), owner, "{url}");
+        let location = crate::routes::address(&plan, url.split('?').next().unwrap());
+        assert_eq!(location.is_ok(), owner.is_some(), "{url}: {location:?}");
+        if let Ok(canonical) = location {
+            assert_eq!(plan.route_pattern(&canonical), index, "{url}: {canonical}");
+        }
     }
     let js = format!(
         r#"
@@ -1281,18 +1298,15 @@ fn seeded_embed_keeps_quoted_document_apis() {
 }
 
 #[test]
-fn seeded_css_slots_in_manifest_text_preserve_shared_styles() {
-    let source = format!(
-        "component App:\n  view:\n    column:\n{}",
-        "      text \"Card\" padding=12 font-size=16 color=\"#1c1917\"\n".repeat(8)
-    );
-    let (_dir, mut build) = crate::regressions_tests::fixture(&source);
+fn seeded_css_slots_in_a_title_preserve_shared_styles() {
+    let (_dir, mut build) = crate::regressions_tests::fixture("");
     build.development = false;
     let publish = |title: &str| {
-        let manifest = serde_json::json!({
-            "name": title, "app": {"id": "test.cards", "name": "Cards"}
-        });
-        std::fs::write(build.app.join("app.json"), manifest.to_string()).unwrap();
+        let source = format!(
+            "component App:\n  view:\n    column:\n      head title=\"{title}\"\n{}",
+            "      text \"Card\" padding=12 font-size=16 color=\"#1c1917\"\n".repeat(8)
+        );
+        std::fs::write(build.app.join("app.contract"), source).unwrap();
         let mut site = crate::prepare(&build).unwrap();
         String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
     };
@@ -1334,7 +1348,7 @@ component App:
 }
 
 #[test]
-fn seeded_sdui_style_updates_cover_initial_and_continuation_scripts() {
+fn seeded_sdui_documents_guard_style_updates_and_have_one_import_map() {
     let source = r#"routes nav:
   home "/" render=build:
     other "/other" render=request
@@ -1378,15 +1392,10 @@ component App:
         let site = crate::prepare(&req).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(check_script(html), "{render} initial activation");
-        let mut continuation = false;
-        for (path, bytes) in &site.files {
-            if path.starts_with("regions/") && path.ends_with(".js") {
-                continuation |= check_script(std::str::from_utf8(bytes).unwrap());
-            }
-        }
-        if render == "request" {
-            assert!(continuation, "missing continuation writer");
-        }
+        // Firefox before 162 reads only the first import map of a page.
+        let maps = html.matches("<script type=\"importmap\">").count();
+        assert_eq!(maps, 1, "{render} import maps");
+        assert!(site.regions.is_none(), "{render} records one policy");
     }
 }
 

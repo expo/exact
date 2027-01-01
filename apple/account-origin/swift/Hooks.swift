@@ -26,19 +26,7 @@ let exact_session_take_renewed = exact_account_view_take_renewed
 /// The manifest's sign-in record: issuer, endpoints, client, callback, secret, scopes, grants.
 func accountOriginRecord() -> String { "com.example.app:/record" }
 
-func accountOriginAuthorize(
-  _ view: SessionView, _ url: String, _ callback: String,
-  _ done: @escaping AccountOriginHost.SheetDone
-) {
-  guard let request = URL(string: url) else { return done(2, nil) }
-  startAuthSignIn(view, requestUrl: request, callbackUri: callback) {
-    switch $0 {
-    case .callback(let returned): done(0, returned)
-    case .cancelled: done(1, nil)
-    case .refused, .failed: done(2, nil)
-    }
-  }
-}
+private func accountLeaseRoot<T>(_ bundle: T) -> String? { nil }
 
 extension AccountOriginEntries {
   /// The linked origin's entries, with the build's sign-in record.
@@ -46,10 +34,14 @@ extension AccountOriginEntries {
     record: String, support: String, appId: String, viewport: (Float, Float, Float),
     measure: @escaping ExactMeasure
   ) -> AccountOriginEntries {
-    AccountOriginEntries(
+    var entries = AccountOriginEntries(
       begin: { host, plan in
-        exact_account_origin_begin(
-          plan, record, support, appId, viewport.0, viewport.1, viewport.2, measure, host)!
+        let origin = exact_account_origin_begin(
+          plan, record, support, appId, accountLeaseRoot(Bundle.main), viewport.0, viewport.1,
+          viewport.2, measure, host)!
+        installIbexSockets(origin)
+        installAccountAppCode(origin)
+        return origin
       },
       pump: { exact_account_origin_pump($0) },
       mount: { exact_account_origin_mount($0) },
@@ -73,5 +65,14 @@ extension AccountOriginEntries {
         }
       },
       bodyCeiling: exact_account_origin_body_ceiling())
+    linkAccountPictures(&entries)
+    linkAccountRefresh(&entries)
+    return entries
   }
 }
+
+private func installIbexSockets<T>(_ origin: T) {}
+
+private func installAccountAppCode<T>(_ origin: T) {}
+private func linkAccountRefresh<T>(_ entries: inout T) {}
+private func linkAccountPictures<T>(_ entries: inout T) {}

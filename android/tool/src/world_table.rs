@@ -4,11 +4,13 @@
 //! Ensures an Android hybrid APK links only the single world crate declared by
 //! `app.json`'s `"worlds": {"world": "<package>"}` (zero cross-world `drift` or
 //! `greybox` leakage in `apps/plant-life`) and fails closed on missing `"world"`
-//! keys, extra world keys, or malformed `worlds` declarations.
+//! keys, different packages, or malformed `worlds` declarations.
 
 use crate::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+pub mod surfaces;
 
 /// Reserved crate name for the generated Android world table.
 pub const TABLE_PACKAGE: &str = "exact-android-world-table";
@@ -20,6 +22,9 @@ pub struct WorldSpec {
     pub package: String,
     /// Canonical Android world stem and shader asset stem (e.g. `"plant-life"`).
     pub stem: String,
+    /// Whether `app.json` names the surface in `multiTouchWorlds`.
+    pub multi_touch: bool,
+    pub gles_fallback: bool,
 }
 
 /// Generated per-app Android world-table crate location and resolved world spec.
@@ -45,6 +50,7 @@ pub(crate) struct WorldPackage {
     pub baker: Baker,
     pub dependencies: Vec<String>,
     capabilities: bool,
+    models: bool,
 }
 
 impl WorldPackage {
@@ -54,10 +60,15 @@ impl WorldPackage {
         shaders: &Path,
         assets: Option<&Path>,
     ) {
+        let target = if shaders.to_string_lossy().ends_with(".gles.shaders") {
+            "gles"
+        } else {
+            "vulkan"
+        };
         cmd.args(["run", "--offline", "--locked", "--manifest-path"])
             .arg(self.dir.join("Cargo.toml"))
             .args(["-p", &self.spec.package])
-            .args(["--example", "bake_shaders", "--", "--verify", "vulkan"])
+            .args(["--example", "bake_shaders", "--", "--verify", target])
             .arg(shaders);
         if let Some(path) = assets {
             cmd.arg("--assets").arg(path);
@@ -88,13 +99,18 @@ fn valid_cargo_package(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Parse an app's `app.json` `"worlds"` section with strict fail-closed semantics:
-/// - Absent, `null`, or `{}` -> `Ok(None)` (UI-only app, 0 B world cost).
-/// - Single entry `{"world": "<package>"}` -> `Ok(Some(WorldSpec))`.
-/// - Any non-object value, non-`"world"` key, multiple entries, empty string,
-///   or non-string value -> `Err(...)`.
+/// An absent, null or empty `worlds` map selects no game.
+/// A second canvas can run another instance of the same game.
 pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>> {
+    let gles_fallback = match value.pointer("/host/android/glesFallback") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or("Set host.android.glesFallback to true or false.")?,
+    };
     let worlds = &value["worlds"];
+    reject_if!(gles_fallback && worlds.get("world").is_none() =>
+        "host.android.glesFallback needs an embedded game. Declare worlds.world or remove glesFallback.");
     if worlds.is_null() {
         return Ok(None);
     }
@@ -106,18 +122,12 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
     if map.is_empty() {
         return Ok(None);
     }
-    if map.len() > 1 {
-        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    let Some(raw_val) = map.get("world") else {
         bail!(
-            "Android embedded apps support at most one surface named \"world\" (rules/DEFERRED.md); found worlds keys {keys:?}"
+            "Android needs a game under worlds.world. Found {:?}",
+            map.keys().collect::<Vec<_>>()
         );
-    }
-    let (key, raw_val) = map.iter().next().expect("non-empty map");
-    if key != "world" {
-        bail!(
-            "unsupported Android worlds key {key:?}; Android embedded apps require sole surface key \"world\""
-        );
-    }
+    };
     let Some(package) = raw_val.as_str() else {
         bail!("app.json `worlds.world` must be a package name string, got {raw_val}");
     };
@@ -125,10 +135,22 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
     if trimmed.is_empty() {
         return Err("app.json `worlds.world` must not be empty".into());
     }
+    reject_if!(map.keys().any(|key| key.is_empty() || key.trim() != key) =>
+        "Use a nonempty canvas name without leading or trailing whitespace in worlds.");
+    reject_if!(map.len() > 2 || map.values().any(|v| v.as_str().map(str::trim) != Some(trimmed)) =>
+        "Android supports world and one other named canvas running the same game. Use the same package for both.");
     let stem = world_stem(trimmed)?;
+    let multi_touch = value["multiTouchWorlds"].as_array().is_some_and(|names| {
+        names
+            .iter()
+            .filter_map(|name| name.as_str())
+            .any(|name| map.contains_key(name))
+    });
     Ok(Some(WorldSpec {
         package: trimmed.to_string(),
         stem,
+        multi_touch,
+        gles_fallback,
     }))
 }
 
@@ -143,7 +165,10 @@ pub fn parse_app_worlds(app_dir: &Path) -> Result<Option<WorldSpec>> {
 
 pub(crate) fn read_app_json(path: &Path) -> Result<serde_json::Value> {
     let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+    let mut json =
+        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    contract::apply_variant(&mut json)?;
+    Ok(json)
 }
 
 fn read_toml(path: &Path) -> Result<toml::Value> {
@@ -250,6 +275,8 @@ pub(crate) fn resolve_world(
     };
     // Drift's specification lives in the standalone Android host.
     let baker = if world.is_none() && dir == workspace.join("game/fixtures/drift") {
+        reject_if!(spec.gles_fallback =>
+            "The standalone Drift baker supports only Vulkan. Remove host.android.glesFallback or choose a world with its own bake_shaders example.");
         Baker::Standalone
     } else {
         let renderer = world.and_then(|w| text(w, "renderer"));
@@ -274,34 +301,92 @@ pub(crate) fn resolve_world(
         .map(|(name, _)| name.to_owned())
         .collect();
     let capabilities = flag("capabilities")?;
+    let models = flag("models")?;
     Ok(WorldPackage {
         spec,
         dir,
         baker,
         dependencies,
         capabilities,
+        models,
     })
 }
 
-/// Generate the per-app surface library for the single declared world.
+/// Refuses the declared world or surfaces that the build would. An installed
+/// toolchain has no `game` workspace to look in, so only a checkout is checked.
+pub(crate) fn check_world(app_dir: &Path, plan: &exact_plan::Plan) -> Result<()> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = workspace.join("game/Cargo.toml").is_file();
+    surfaces::check(source.then_some(&*workspace), app_dir, plan)?;
+    let spec = parse_app_worlds(app_dir)?.filter(|_| source);
+    spec.map_or(Ok(()), |spec| {
+        let world = resolve_world(&valid_workspace(&workspace)?, Some(app_dir), spec)?;
+        check_models(&world, sends_models(plan)?)
+    })
+}
+
+fn valid_workspace(workspace: &Path) -> Result<PathBuf> {
+    workspace
+        .canonicalize()
+        .map_err(|e| format!("canonicalize workspace {}: {e}", workspace.display()))
+}
+
+pub(crate) fn sends_models(plan: &exact_plan::Plan) -> Result<bool> {
+    Ok(model_call(plan, None)?.is_some())
+}
+
+pub(crate) fn downloads_models(plan: &exact_plan::Plan) -> Result<bool> {
+    Ok(model_call(plan, None)? == Some(exact_plan::LOAD_MODEL_SEND))
+}
+
+fn model_call<'a>(
+    plan: &'a exact_plan::Plan,
+    app: Option<&serde_json::Value>,
+) -> Result<Option<&'a str>> {
+    exact_plan_analysis::arguments::model_call(plan, "android", |name, target| {
+        if app.is_some_and(|app| app["worlds"].get(target).is_none()) {
+            return Err(format!(
+                r#"Android cannot send {name} to {target:?}. Declare {target:?} under worlds in app.json with the same package as worlds.world."#
+            ));
+        }
+        Ok(())
+    })
+}
+
+fn check_models(world: &WorldPackage, requested: bool) -> Result<()> {
+    reject_if!(requested && !world.models =>
+        "World {} has no model places for loadModel or unloadModel. Export places and set models = true in [package.metadata.exact.world], or remove the sends.", world.spec.package);
+    Ok(())
+}
+
+/// Generate the per-app surface library for a world without Contract sends.
 pub fn generate_world_table(
     workspace: &Path,
     app_dir: &Path,
     out_dir: &Path,
 ) -> Result<Option<GeneratedWorldTable>> {
+    generate(workspace, app_dir, out_dir, false)
+}
+
+pub(crate) fn generate(
+    workspace: &Path,
+    app_dir: &Path,
+    out_dir: &Path,
+    models: bool,
+) -> Result<Option<GeneratedWorldTable>> {
     let Some(spec) = parse_app_worlds(app_dir)? else {
         return Ok(None);
     };
-    let ws_canon = workspace
-        .canonicalize()
-        .map_err(|e| format!("canonicalize workspace {}: {e}", workspace.display()))?;
+    let ws_canon = valid_workspace(workspace)?;
+    let world = resolve_world(&ws_canon, Some(app_dir), spec)?;
+    check_models(&world, models)?;
     let WorldPackage {
         spec,
         dir: package_dir,
         baker,
         capabilities,
         ..
-    } = resolve_world(&ws_canon, Some(app_dir), spec)?;
+    } = world;
     let crate_ident = spec.package.replace('-', "_");
     let stem_lit =
         serde_json::to_string(&spec.stem).map_err(|e| format!("format stem literal: {e}"))?;
@@ -310,6 +395,32 @@ pub fn generate_world_table(
     fs::create_dir_all(&src_dir).map_err(|e| format!("create {}: {e}", src_dir.display()))?;
 
     let dependency = |path: &str| ws_canon.join(path).display().to_string();
+    let (features, fallback) = if spec.gles_fallback {
+        (
+            r#", features = ["gles-fallback"]"#,
+            r#"
+    const GLES: Option<(Option<&'static str>, fn(&str))> = {
+        #[cfg(exact_baked_shaders)]
+        let pin = Some(env!("EXACT_GLES_BUNDLE_SHA256"));
+        #[cfg(not(exact_baked_shaders))]
+        let pin = option_env!("EXACT_GLES_BUNDLE_SHA256");
+        Some((pin, exact_game_android_surface_ffi::log_renderer))
+    };
+"#,
+        )
+    } else {
+        ("", "")
+    };
+    let (android_features, places) = if models {
+        let enabled = if spec.gles_fallback {
+            r#", features = ["gles-fallback", "models"]"#
+        } else {
+            r#", features = ["models"]"#
+        };
+        (enabled, format!("\n    const PLACES: Option<exact_game_android::Places> = Some({crate_ident}::places);"))
+    } else {
+        (features, String::new())
+    };
     let cargo_toml = format!(
         r#"[workspace]
 
@@ -324,8 +435,8 @@ name = "exact_surface"
 crate-type = ["cdylib"]
 
 [dependencies]
-exact-game-android = {{ path = {game_android:?} }}
-exact-game-android-surface-ffi = {{ path = {surface_ffi:?} }}
+exact-game-android = {{ path = {game_android:?}{android_features} }}
+exact-game-android-surface-ffi = {{ path = {surface_ffi:?}{features} }}
 exact-game-host = {{ path = {game_host:?} }}
 exact-gpu-vulkan = {{ path = {gpu_vulkan:?}, features = ["frame-pacing"] }}
 {pkg} = {{ path = {pkg_dir:?} }}
@@ -373,7 +484,7 @@ const BUNDLE_SHA256: Option<&'static str> = option_env!("EXACT_VULKAN_BUNDLE_SHA
 
 pub struct AppWorld;
 
-impl Library for AppWorld {{
+impl Library for AppWorld {{{fallback}{places}
     const GAMES: &'static [Registered] = &[Registered {{
         name: {stem_lit},
         hosted: {crate_ident}::hosted_world,
@@ -424,7 +535,7 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut RawJavaVm, _: *mut c_void) -> 
         .into_iter()
         .find(|path| path.is_file())
     {
-        fs::copy(&src, out_dir.join("Cargo.lock"))
+        exact_surface_build::refresh_lock(&src, out_dir)
             .map_err(|e| format!("copy {} -> Cargo.lock: {e}", src.display()))?;
     }
 

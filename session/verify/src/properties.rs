@@ -1,7 +1,7 @@
 //! Property certification and dynamic walk evaluation (`LLP 1196` D3a, D3b).
 //!
-//! Evaluates inline `Component.properties` and sidecar `OnlyWrites` / `Expr`
-//! properties from `app.test.contract`:
+//! Every inline `Component.properties` entry and every property of `app.test.contract` has a
+//! claim:
 //! 1. `OnlyWrites` / `writes none` -> static `EffectFootprint` + `contract-certify-validator`
 //!    (`Evidence::Checked(Validation::frame())`).
 //! 2. `always` / `after` `expect <expr>` -> attempts binary64 linear certification via
@@ -9,6 +9,8 @@
 //! 3. The walk checks uncertified `always` expressions once per state and `after` expressions
 //!    on each matching input, including those merged into a known state. A fresh session
 //!    replays each counterexample before the verifier reports `Outcome::False`.
+//! 4. `never refuses`, `command` and `expect state` lines are not evaluated. Their observation
+//!    format distinguishes `some(1)` from `1` and `-0` from `0`, and the walk's values do not.
 use crate::api::{Claim, Counterexample, Evidence, Outcome, Validation};
 use crate::facts::Replay;
 use crate::walk::{Input, Walk};
@@ -20,7 +22,7 @@ use contract_syntax::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Read `OnlyWrites` and `Expr` sidecar properties from `app.test.contract`, if present.
+/// Read the properties of `app.test.contract`, if present.
 pub fn read_sidecar(app: &Path) -> Result<Vec<PropertyDecl>, String> {
     let file = app.join("app.test.contract");
     let text = match std::fs::read_to_string(file) {
@@ -28,16 +30,7 @@ pub fn read_sidecar(app: &Path) -> Result<Vec<PropertyDecl>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(format!("app.test.contract: {e}")),
     };
-    let parsed = contract::properties(&text).map_err(|e| format!("app.test.contract: {e}"))?;
-    Ok(parsed
-        .into_iter()
-        .filter(|p| {
-            !p.lines.is_empty()
-                && p.lines
-                    .iter()
-                    .all(|l| matches!(l.form, PropertyForm::OnlyWrites(_) | PropertyForm::Expr(_)))
-        })
-        .collect())
+    contract::properties(&text).map_err(|e| format!("app.test.contract: {e}"))
 }
 
 pub fn declarations<'a>(
@@ -46,7 +39,7 @@ pub fn declarations<'a>(
     sidecar: &'a [PropertyDecl],
 ) -> impl Iterator<Item = (&'a Component, &'a PropertyDecl)> {
     std::iter::once(&expanded.root)
-        .chain(&file.components)
+        .chain(file.components.iter().filter(|c| c.name != expanded.root.name))
         .flat_map(|comp| comp.properties.iter().map(move |p| (comp, p)))
         .chain(sidecar.iter().map(|p| (&expanded.root, p)))
 }
@@ -60,15 +53,27 @@ pub fn check_all(
     replay: Replay,
 ) -> Vec<Claim<String>> {
     let footprints = compute_footprints(file, expanded);
-    let mut seen_names = BTreeSet::new();
     declarations(file, expanded, sidecar)
-        .filter(|(comp, prop)| seen_names.insert((&comp.name, &prop.name)))
         .map(|(comp, prop)| check_one(file, expanded, comp, prop, &footprints, walk, replay))
         .collect()
 }
 
 fn unknown(prop: &PropertyDecl, obligation: String, detail: &str) -> Claim<String> {
     Claim::authored(prop.name.clone(), Outcome::Unknown { obligation }, detail.into())
+}
+
+fn unchecked_forms(prop: &PropertyDecl) -> Option<&'static str> {
+    if prop.kind == PropertyKind::NeverRefuses {
+        return Some("`never refuses`");
+    }
+    let command = prop.lines.iter().any(|l| matches!(l.form, PropertyForm::Command { .. }));
+    let state = prop.lines.iter().any(|l| matches!(l.form, PropertyForm::Hold { .. }));
+    match (command, state) {
+        (true, true) => Some("`command` and `expect state`"),
+        (true, false) => Some("`command`"),
+        (false, true) => Some("`expect state`"),
+        (false, false) => None,
+    }
 }
 
 fn check_one(
@@ -80,6 +85,37 @@ fn check_one(
     walk: &Walk,
     replay: Replay,
 ) -> Claim<String> {
+    if let Some(forms) = unchecked_forms(prop) {
+        let mut rest = prop.clone();
+        rest.lines
+            .retain(|l| matches!(l.form, PropertyForm::OnlyWrites(_) | PropertyForm::Expr(_)));
+        let mut detail = "no line of this property was checked";
+        if !rest.lines.is_empty() {
+            let claim = check_one(file, expanded, comp, &rest, footprints, walk, replay);
+            if !matches!(claim.outcome(), Outcome::Held { .. }) {
+                return claim;
+            }
+            detail = "the other lines of this property held";
+        }
+        // `contract verify` reads only the properties of `app.test.contract`.
+        let inline = comp.properties.iter().any(|p| std::ptr::eq(p, prop));
+        let outcome = if inline {
+            let obligation =
+                format!("move {forms} to `app.test.contract` and run `contract verify`");
+            Outcome::Unknown { obligation }
+        } else {
+            let reason = format!("`exact verify` does not check {forms}. Run `contract verify`");
+            Outcome::NotProven { reason }
+        };
+        return Claim::authored(prop.name.clone(), outcome, detail.into());
+    }
+    if prop.lines.is_empty() {
+        return unknown(
+            prop,
+            "write a line that states the rule".into(),
+            "the property has no lines",
+        );
+    }
     let all_frame = prop.lines.iter().all(|l| matches!(l.form, PropertyForm::OnlyWrites(_)));
 
     match certify_property(file, expanded, comp, prop, &BTreeSet::new()) {
@@ -124,14 +160,14 @@ fn check_one(
         }
         CertVerdict::Unknown { reason, .. } => {
             let exprs: Vec<_> = expressions(prop).collect();
-            if exprs.is_empty() || exprs.len() != prop.lines.len() {
+            if exprs.len() != prop.lines.len() {
                 return unknown(
                     prop,
                     reason,
                     "property requires static certification or unsupported form",
                 );
             }
-            eval_over_walk(comp, prop, &exprs, footprints, walk, replay, &reason)
+            eval_over_walk(expanded, comp, prop, &exprs, footprints, walk, replay, &reason)
         }
     }
 }
@@ -158,6 +194,7 @@ fn locality_note(
 }
 
 fn eval_over_walk(
+    expanded: &Expanded,
     comp: &Component,
     prop: &PropertyDecl,
     exprs: &[&Expr],
@@ -167,7 +204,7 @@ fn eval_over_walk(
     cert_reason: &str,
 ) -> Claim<String> {
     let assumes: Vec<_> = locality_note(comp, prop, footprints).into_iter().collect();
-    let targets: Vec<_> = match prop.kind {
+    let mut targets: Vec<_> = match prop.kind {
         PropertyKind::Always => walk.states.iter().map(|s| (s, None)).collect(),
         PropertyKind::After(_) | PropertyKind::Clock => walk
             .arrivals
@@ -183,6 +220,40 @@ fn eval_over_walk(
             )
         }
     };
+    let mut scopes = BTreeMap::new();
+    for (i, instance) in expanded.instances.iter().enumerate() {
+        if instance.component == comp.name {
+            scopes.insert(i as u32, Vec::new());
+        }
+    }
+    if scopes.is_empty() {
+        return unknown(prop, cert_reason.into(), "no instance of the component was reached");
+    }
+    if let PropertyKind::After(name) = &prop.kind {
+        if scopes.len() > 1 {
+            return unknown(
+                prop,
+                format!(
+                    "use `{}` once, or move `after \"{name}\"` to a component that is used once",
+                    comp.name
+                ),
+                &format!(
+                    "`{}` checks `after \"{name}\"` in `{}`, which is used {} times. The walk cannot tell which use ran the action",
+                    prop.name, comp.name, scopes.len()
+                ),
+            );
+        }
+        let shared = format!("{}::{name}", comp.name);
+        let own: BTreeSet<_> = expanded
+            .component_actions()
+            .filter(|(instance, _)| instance.component == comp.name)
+            .map(|(_, action)| action)
+            .filter(|action| action.split('#').next() == Some(name))
+            .chain([shared.as_str()])
+            .collect();
+        targets
+            .retain(|(_, arrival)| arrival.is_some_and(|a| a.ran(|action| own.contains(action))));
+    }
     if targets.is_empty() {
         return unknown(
             prop,
@@ -192,9 +263,16 @@ fn eval_over_walk(
             "no reached state triggered this property",
         );
     }
-    for &(state, arrival) in &targets {
-        let cur = slot_env(comp, &state.writes);
-        let old = arrival.map(|a| slot_env(comp, &walk.states[a.parent].writes));
+    for (slot, owner) in expanded.root.states.iter().zip(&expanded.state_instances) {
+        if let Some(scope) = scopes.get_mut(owner) {
+            scope.push(slot.name.as_str());
+        }
+    }
+    for (&(state, arrival), scope) in
+        targets.iter().flat_map(|t| scopes.values().map(move |s| (t, s)))
+    {
+        let cur = slot_env(scope, &state.writes);
+        let old = arrival.map(|a| slot_env(scope, &walk.states[a.parent].writes));
         for expr in exprs {
             match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
                 Ok(Val::Bool(true)) => {}
@@ -266,38 +344,17 @@ enum Val {
     None,
 }
 
-fn slot_env(comp: &Component, writes: &BTreeMap<String, String>) -> BTreeMap<String, Val> {
-    let mut env = BTreeMap::new();
-    for s in &comp.states {
-        if let Ok(v) = eval_literal(&s.expr) {
-            env.insert(s.name.clone(), v);
-        }
-    }
-    for (slot, raw) in writes {
-        let short = slot.rsplit('.').next().unwrap_or(slot.as_str());
-        let val = parse_written(raw);
-        env.insert(slot.clone(), val.clone());
-        env.insert(short.to_string(), val);
-    }
-    env
-}
-
-fn eval_literal(expr: &Expr) -> Result<Val, String> {
-    match expr {
-        Expr::Number(n, _) => Ok(Val::Num(*n)),
-        Expr::Bool(b, _) => Ok(Val::Bool(*b)),
-        Expr::Str(s, _) => Ok(Val::Str(s.clone())),
-        Expr::None(_) => Ok(Val::None),
-        Expr::EnumVariant { enum_name, variant, .. } => {
-            Ok(Val::Str(format!("{enum_name}.{variant}")))
-        }
-        Expr::Unary(UnOp::Neg, x, _) => match eval_literal(x)? {
-            Val::Num(n) => Ok(Val::Num(-n)),
-            _ => Err("non-numeric literal".into()),
-        },
-        Expr::Typed(inner, ..) => eval_literal(inner),
-        _ => Err("non-literal state initializer".into()),
-    }
+/// The states the walk has recorded. A property that reads one it has not recorded is
+/// unknown, never judged on the initial value.
+fn slot_env(scope: &[&str], writes: &BTreeMap<String, String>) -> BTreeMap<String, Val> {
+    scope
+        .iter()
+        .filter_map(|&slot| {
+            let raw = writes.get(slot)?;
+            let name = slot.split_once('#').map_or(slot, |(name, _)| name);
+            Some((name.to_owned(), parse_written(raw)))
+        })
+        .collect()
 }
 
 fn parse_written(raw: &str) -> Val {
@@ -348,9 +405,9 @@ fn eval_expr(
         Expr::Bool(b, _) => Ok(Val::Bool(*b)),
         Expr::Str(s, _) => Ok(Val::Str(s.clone())),
         Expr::None(_) => Ok(Val::None),
-        Expr::EnumVariant { enum_name, variant, .. } => {
-            Ok(Val::Str(format!("{enum_name}.{variant}")))
-        }
+        // The walk holds an enum in the engine's stored form, which no text
+        // spelling of the variant equals: say unknown, never a wrong verdict.
+        Expr::EnumVariant { .. } => Err("an enum value, which properties do not compare".into()),
         Expr::Typed(inner, ..) => eval_expr(inner, comp, env, old, depth + 1),
         Expr::Ident(name, _) => {
             if let Some(v) = env.get(name) {

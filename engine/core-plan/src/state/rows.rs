@@ -8,6 +8,7 @@
 //! windows render separately.
 use super::*;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 
 pub(in crate::state) mod readers;
 #[cfg(test)]
@@ -16,19 +17,38 @@ use exact_core::keyed::tree::{Node, Placed};
 use exact_core_eval::equivalent;
 pub(super) use exact_core_eval::same as identical;
 use exact_core_regions::template::{
-    Enclosing, Forest, Fresh, Keyed, Occurrence, Occurrences, Rendered, Sole, SoleSite,
+    address as prefix, Enclosing, Forest, Fresh, Keyed, Occurrence, Occurrences, Rendered, Sole,
+    SoleSite,
 };
 
 /// A staged order shares the existing index until it changes a position.
 type PositionMap = exact_core::Ordered<Rc<str>, usize>;
 
-/// A keyed region kept inside an occurrence: the path of the node it fills, the frames
-/// that enclose it from the outermost, its rows and the node's slot once placed.
+/// A keyed region kept inside an occurrence: the path of the node its rows stand in, the
+/// frames that enclose it from the outermost, its rows and the node's slot once placed.
 pub(crate) struct Nested {
     node: String,
     frames: Vec<Enclosing>,
     rows: Rows,
     parent: Option<SlotId>,
+}
+
+impl Nested {
+    /// Whether the write at `address` is under one of the rows.
+    fn owns(&self, address: &str) -> bool {
+        address
+            .strip_prefix(self.rows.path.as_str())
+            .is_some_and(|rest| rest.starts_with(':'))
+    }
+
+    fn writes(&self, writes: &LocalWrites<Value>) -> LocalWrites<Value> {
+        exact_core::small_map(
+            writes
+                .iter()
+                .filter(|(address, _)| self.owns(address))
+                .map(|(address, write)| (address.clone(), write.clone())),
+        )
+    }
 }
 
 /// What an occurrence rendered from, and where its rows are.
@@ -49,8 +69,14 @@ pub(crate) struct Kept {
 /// The kept occurrences of a keyed region.
 #[derive(Default)]
 pub(crate) struct Rows {
+    #[cfg(exact_positions)]
+    column: Option<Box<positions::Column>>,
     projection: Option<Box<leaves::Projection>>,
     region: u32,
+    /// The children of the same node that stand before the rows. Only a render of the
+    /// enclosing occurrence changes their number.
+    before: u32,
+    depth: u16,
     /// The region's site, which prefixes its frame addresses, and its enclosing context.
     path: String,
     context: Context<Value>,
@@ -68,8 +94,6 @@ pub(crate) struct Rows {
     positions: bool,
     /// Whether any kept occurrence carries a numbered duplicate identity (`d<n>:...`).
     duplicates: bool,
-    /// Whether the occurrences keep the regions nested in them.
-    nest: bool,
     /// The most bytes the region may charge; a unit test lowers it.
     limit: usize,
     /// Seed: each replacement is checked against the limit while later rows' superseded
@@ -110,6 +134,18 @@ pub(crate) struct Patch {
     all_replaced: bool,
 }
 
+impl Patch {
+    fn appends_to(&self, kept: &[Kept]) -> bool {
+        let len = kept.len();
+        if let Some(runs) = &self.runs {
+            return runs.len > len && runs.runs == [(0, 0, len)];
+        }
+        self.order.as_ref().is_some_and(|order| {
+            order.len() > len && order[..len].iter().eq(kept.iter().map(|k| &k.identity))
+        })
+    }
+}
+
 pub(crate) enum Failure {
     Trap(Trap),
     Fault(CoreFault),
@@ -137,11 +173,11 @@ pub(crate) struct Program<'a> {
         &'a BTreeMap<usize, exact_core_data::Question>,
     )>,
     pub page_append: Option<append::Link>,
-    pub theme: Option<crate::ThemeLink>,
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
     /// The publisher of a row's field.
     pub publish: &'a crate::Repeated<'a>,
+    pub literals: Option<exact_core::keyed::tree::StyleOf<Value>>,
     pub hook: Option<&'a dyn WindowHook>,
     pub enclosing: &'a [Enclosing],
 }
@@ -156,10 +192,12 @@ pub(crate) trait Placement: Sole {
     fn released(&mut self, ids: &[SlotId]);
     /// Whether kept regions wait to be visited in document order.
     fn schedules(&self) -> bool;
+    /// Prepare the windows that come before `node`, or before its child at `child`.
     fn before_kept(
         &mut self,
         plan: &Plan,
         node: SlotId,
+        child: Option<u32>,
         scope: &mut dyn Scope,
         turn: &Turn<'_>,
     ) -> Result<(), Trap>;
@@ -174,11 +212,6 @@ impl<S: Placement> WindowHook for core::cell::RefCell<S> {
     fn borrow(&self) -> core::cell::RefMut<'_, dyn Placement + '_> {
         self.borrow_mut()
     }
-}
-
-/// The frame address of an occurrence of the region at `path`, as its render names it.
-fn prefix(path: &str, identity: &str) -> String {
-    exact_core_regions::template::address(path, identity)
 }
 
 /// The occurrence identity and the remaining path below it. Keys may contain delimiters.
@@ -196,10 +229,13 @@ fn owner<'a>(path: &str, address: &'a str) -> Option<(&'a str, &'a str)> {
 /// without a keyed region links none of this module's code.
 #[derive(Clone, Copy)]
 pub(crate) struct Fns {
+    /// Whether other content stands around the rows. The region then renders through its
+    /// root's sites, whose reads its subscriptions hold.
+    pub around: bool,
     pub whole: Whole,
     pub placed: fn(&mut dyn Any, &Turn<'_>, SlotId),
     pub turn: TurnFn,
-    pub install: fn(&mut dyn Any, Box<dyn Any>, &mut Instances<Value>),
+    pub install: Install,
     /// The instances a patch leaves, when they differ from those that stand.
     pub staged: fn(&dyn Any) -> Option<&Instances<Value>>,
     pub reads_any: fn(&dyn Any, &BTreeSet<usize>) -> bool,
@@ -211,6 +247,12 @@ pub(crate) struct Fns {
     pub describe: fn(&dyn Any, &mut String),
 }
 
+pub(crate) type Install = fn(
+    &mut dyn Any,
+    Box<dyn Any>,
+    &mut Instances<Value>,
+    &mut exact_core::keyed::tree::Subscriptions<Value>,
+);
 pub(crate) type Whole = fn(
     &Program<'_>,
     &Plan,
@@ -239,30 +281,21 @@ fn rows_mut(kept: &mut dyn Any) -> &mut Rows {
     kept.downcast_mut().expect("kept rows")
 }
 pub(crate) const FNS: Fns = Fns {
+    around: false,
     whole: |program, p, region, scope, previous, writes, live| {
-        let root = Context::default();
-        let at = (region, "/0", &root);
-        let (nodes, rows) = program.whole(
-            p,
-            at,
-            true,
-            scope,
-            previous,
-            writes,
-            live,
-            program.positions,
-        )?;
+        let at = (region, "/0".into(), Context::default(), 0, 0);
+        let (nodes, rows) = program.whole(p, at, scope, previous, writes, live)?;
         Ok((nodes, Box::new(rows)))
     },
-    placed: |kept, turn, parent| rows_mut(kept).placed(turn, parent, None),
+    placed: |kept, turn, parent| rows_mut(kept).placed(turn, parent),
     turn: |kept, program, p, turn, parent, scope, changed, previous, writes| {
         let patch = rows(kept).turn(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(patch.map(|mut patch| {
-            rows(kept).prepare_install(&mut patch, previous);
+            rows(kept).prepare_install(&mut patch, previous, true);
             Box::new(patch) as Box<dyn Any>
         }))
     },
-    install: |kept, patch, live| {
+    install: |kept, patch, live, _| {
         let patch = *patch.downcast::<Patch>().expect("a kept-rows patch");
         rows_mut(kept).install(patch, live)
     },
@@ -274,23 +307,45 @@ pub(crate) const FNS: Fns = Fns {
     describe: |kept, out| rows(kept).describe(out, 0),
 };
 
-/// Keeps each keyed region an occurrence's render meets as a node's only content.
+/// Keeps the keyed regions that an occurrence's render meets among its nodes' children.
 struct Nest<'a> {
     program: &'a Program<'a>,
     previous: &'a Instances<Value>,
     writes: &'a LocalWrites<Value>,
     found: Vec<Nested>,
-    nest: bool,
+    /// In a render of the root, its lists that are not kept (see `beside`).
+    split: Option<&'a mut BTreeSet<u32>>,
 }
 impl Sole for Nest<'_> {
-    fn keeps(&self, _: &Plan, region: u32, needs_parent: bool) -> bool {
-        self.nest && !needs_parent || self.keeps_window(region)
+    fn keeps(&self, p: &Plan, region: u32, needs_parent: bool) -> bool {
+        if let Some(split) = &self.split {
+            if split.contains(&region) || beside::pages(p, region) || beside::in_row(p, region) {
+                return false;
+            }
+        }
+        !needs_parent || self.keeps_window(region)
+    }
+
+    fn roots(&self) -> Option<usize> {
+        self.split.as_ref().map(|_| beside::LEAST)
+    }
+
+    fn retain(&mut self, _: &str, _: usize) -> bool {
+        self.split.is_some()
+    }
+
+    fn beside(&self, region: u32) -> bool {
+        !self.keeps_window(region)
     }
 
     fn keeps_window(&self, region: u32) -> bool {
         self.program
             .hook
             .is_some_and(|hook| hook.borrow().keeps_window(region))
+    }
+
+    fn windows(&self) -> bool {
+        self.program.hook.is_some()
     }
 
     fn tracks_owned(&self) -> bool {
@@ -339,27 +394,34 @@ impl Sole for Nest<'_> {
         }
         // The nested region's reads are its own, not its occurrence's.
         let earlier = scope.reads().map(core::mem::take);
-        let at = (site.region, site.path.as_str(), &site.context);
+        let at = (
+            site.region,
+            site.path,
+            site.context,
+            site.depth,
+            site.charged,
+        );
         let enclosing = self.program.window_frames(&site.frames);
         let program = Program {
             enclosing: &enclosing,
             ..*self.program
         };
-        let result = program.whole(
-            p,
-            at,
-            true,
-            scope,
-            self.previous,
-            self.writes,
-            live,
-            self.program.positions,
-        );
+        let result = program.whole(p, at, scope, self.previous, self.writes, live);
         if let (Some(now), Some(earlier)) = (scope.reads(), earlier) {
             *now = earlier;
         }
-        let (nodes, rows) = result?;
+        let (nodes, mut rows) = result?;
+        rows.before = site.before;
         let bytes = rows.bytes;
+        if let Some(split) = &mut self.split {
+            if rows.width.is_none() && !rows.kept.is_empty() {
+                split.insert(site.region);
+                if let Some(reads) = scope.reads() {
+                    rows.cells(None, reads);
+                }
+                return Ok((nodes, bytes));
+            }
+        }
         self.found.push(Nested {
             node: site.node,
             frames: site.frames,
@@ -368,14 +430,6 @@ impl Sole for Nest<'_> {
         });
         Ok((nodes, bytes))
     }
-}
-
-fn charge(total: usize, bytes: usize) -> Result<usize, Trap> {
-    let total = total.saturating_add(bytes);
-    if total > exact_plan::strings::MAX_STRING {
-        return Err(Trap::ValueTooLarge { pc: 0 });
-    }
-    Ok(total)
 }
 
 /// Run `f` with the scope's reads recorded apart; returns what `f` read, which the scope
@@ -399,7 +453,11 @@ fn reading_with<T>(
 }
 
 impl<'a> Program<'a> {
-    pub(super) fn new(
+    pub(super) fn forest(&self) -> Option<&Forest> {
+        crate::tabs::forest(crate::lists::cells::authored(self.program)).ok()
+    }
+
+    pub(super) fn new<const SELECT: u32>(
         state: &'a State,
         links: crate::KeptLinks,
         program: &'a dyn Any,
@@ -411,8 +469,8 @@ impl<'a> Program<'a> {
             program,
             positions,
             publish,
+            literals: state.row_literals::<SELECT>(),
             bodies: &state.bodies,
-            theme: state.theme,
             member_questions: None,
             page_append: None,
             hook: None,
@@ -439,7 +497,7 @@ impl<'a> Program<'a> {
         if let Some(h) = &mut hook {
             h.replaced(replaced);
         }
-        exact_core::keyed::tree::place_with(
+        exact_core::keyed::tree::place_prepared(
             turn,
             parent,
             edits,
@@ -450,73 +508,69 @@ impl<'a> Program<'a> {
             self.publish,
             hook.as_mut()
                 .map(|h| move |key: &str, id| h.placed(key, id)),
+            self.literals,
         )
     }
 
-    /// One occurrence of `rows`' region; a region that is a node's only content inside
-    /// it is kept when `nest` is set, and returned with it.
+    /// Render one occurrence and keep its nested regions.
     #[allow(clippy::too_many_arguments)]
     fn render(
         &self,
         p: &Plan,
-        at: (u32, &str, &Context<Value>),
+        rows: &Rows,
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
         keyed: &Keyed,
         index: usize,
-        nest: bool,
+        charged: usize,
     ) -> Result<(Rendered, Vec<Nested>), Trap> {
         let row = Occurrence {
             plan: p,
-            at,
+            at: (rows.region, &rows.path, &rows.context),
+            depth: rows.depth,
             previous,
             writes,
             keyed,
             index,
+            charged,
         };
         let mut hook = Nest {
             program: self,
             previous,
             writes,
             found: Vec::new(),
-            nest,
+            split: None,
         };
-        let mut sole: exact_core_regions::template::Hook<'_> =
-            (nest || self.hook.is_some()).then_some(&mut hook as _);
-        let mut r = (self.links.occurrence)(self.program, &row, scope, live, &mut sole)?;
-        drop(sole);
-        if let Some(theme) = self.theme {
-            (theme.rows)(p, &mut r.nodes);
-        }
+        let r = (self.links.occurrence)(self.program, &row, scope, live, &mut Some(&mut hook))?;
         Ok((r, hook.found))
     }
 
     /// Render every occurrence, as a whole render does, and keep each; the rows' slots
     /// are kept by [`Rows::placed`] once the nodes are reconciled.
-    #[allow(clippy::too_many_arguments)]
-    pub fn whole(
+    fn whole(
         &self,
         p: &Plan,
-        at: (u32, &str, &Context<Value>),
-        nest: bool,
+        at: (u32, String, Context<Value>, u16, usize),
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
-        positions: bool,
     ) -> Result<(Vec<Node<Value>>, Rows), Trap> {
-        let (region, path, context) = at;
-        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &Fresh))?;
+        let (region, path, context, depth, mut charged) = at;
+        let fresh = Fresh(charged);
+        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &fresh))?;
+        // Every key counts before the first row renders.
+        charged += items.keyed.iter().map(|(_, row)| row.bytes).sum::<usize>();
         let mut rows = Rows {
             region,
-            path: path.into(),
-            context: context.clone(),
+            path,
+            context,
+            depth,
             kept: Vec::with_capacity(items.len),
             subject,
-            positions,
-            nest,
+            positions: self.positions,
             limit: exact_plan::strings::MAX_STRING,
             ..Rows::default()
         };
@@ -527,16 +581,21 @@ impl<'a> Program<'a> {
         let mut inner = readers::Edits::default();
         let mut prev_reads = None;
         for (index, keyed) in items.keyed {
-            let (r, nested) =
-                self.render(p, at, scope, previous, writes, live, &keyed, index, nest)?;
-            rows.bytes = charge(rows.bytes, r.bytes)
-                .map_err(|e| e.at(exact_core_eval::ReadSite::Region(rows.region)))?;
+            // The row counts its key itself.
+            charged -= keyed.bytes;
+            let (r, nested) = self.render(
+                p, &rows, scope, previous, writes, live, &keyed, index, charged,
+            )?;
+            charged += r.bytes;
+            rows.bytes += r.bytes;
             let width = r.nodes.len();
             widths = Some(widths.map_or(Some(width), |w| w.filter(|&w| w == width)));
             nodes.extend(r.nodes);
-            let identity: Rc<str> = Rc::from(keyed.identity);
+            let identity = keyed.identity;
             readers.change(&identity, &BTreeSet::new(), &r.reads);
-            inner.change(&identity, &BTreeSet::new(), &nested_cells(&nested));
+            if !nested.is_empty() {
+                inner.change(&identity, &BTreeSet::new(), &nested_cells(&nested));
+            }
             let reads = share_reads(&mut prev_reads, r.reads);
             rows.duplicates |= identity.starts_with('d');
             rows.at.insert(identity.clone(), index);
@@ -606,7 +665,7 @@ impl Kept {
 
     fn with_item(&self, replacement: Option<&Value>) -> Keyed {
         Keyed {
-            identity: String::from(&*self.identity),
+            identity: self.identity.clone(),
             key: self.key.clone(),
             item: replacement.unwrap_or(&self.item).clone(),
             bytes: self.key_bytes,
@@ -644,14 +703,15 @@ impl Rows {
     }
 
     /// Keep each occurrence's row slots after a whole render was reconciled at `parent`.
-    pub fn placed(&mut self, turn: &Turn<'_>, parent: SlotId, widths: Option<usize>) {
+    pub fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let Some(c) = turn.collection(parent) else {
             return;
         };
-        let mut slots = c.iter();
-        let width = widths.or(self.width).unwrap_or(0);
+        let mut slots = c.iter().skip(self.before as usize);
+        let width = self.width.unwrap_or(0);
         for kept in &mut self.kept {
-            kept.slots = slots.by_ref().take(width).collect();
+            kept.slots.clear();
+            kept.slots.extend(slots.by_ref().take(width));
             nested_placed(turn, parent, &kept.slots, &mut kept.nested);
         }
     }
@@ -697,21 +757,52 @@ impl Rows {
         let Some(width) = self.width else {
             return Ok(None);
         };
-        let all_readers_dirty = !self.kept.is_empty()
+        let subject_changed = !self.subject.is_disjoint(changed);
+        let selected = (!self.duplicates && !subject_changed && self.projection.is_none())
+            .then(|| program.forest()?.selected_keys(p, self.region, scope))
+            .flatten();
+        let all_readers_dirty = selected.is_none()
+            && !self.kept.is_empty()
             && changed
                 .iter()
                 .any(|&cell| self.readers.count(cell) == self.kept.len());
+        let mut patch = Patch {
+            bytes: self.bytes,
+            ..Patch::default()
+        };
+        #[cfg(exact_positions)]
+        if let Some(column) = &self.column {
+            let stationary = !subject_changed && writes.is_empty() && program.hook.is_none();
+            let next = (stationary && all_readers_dirty)
+                .then(|| column.refresh(self, program, p, scope))
+                .flatten();
+            return Ok(next.map(|values| {
+                turn.stage_positions(&column.base, values);
+                patch
+            }));
+        }
         let mut dirty = BTreeSet::new();
         // Occurrences whose nested regions a change reaches, with the writes under them.
         let mut inner: BTreeMap<&str, LocalWrites<Value>> = BTreeMap::new();
-        for &cell in changed {
-            if !all_readers_dirty {
-                dirty.extend(self.readers.ids(cell));
+        if let Some(keys) = selected {
+            for row in keys.iter().filter_map(|key| self.get(key)) {
+                if !row.reads.is_disjoint(changed) {
+                    dirty.insert(&*row.identity);
+                } else if !row.nested.is_empty() {
+                    inner.entry(&row.identity).or_default();
+                }
             }
-            for id in self.inner.ids(cell) {
-                inner.entry(id).or_default();
+        } else {
+            for &cell in changed {
+                if !all_readers_dirty {
+                    dirty.extend(self.readers.ids(cell));
+                }
+                for id in self.inner.ids(cell) {
+                    inner.entry(id).or_default();
+                }
             }
         }
+        let mut direct = 0..0;
         for (address, write) in writes {
             let Some((id, &idx)) =
                 owner(&self.path, address).and_then(|(id, _)| Some((id, self.at.get(id)?)))
@@ -719,36 +810,31 @@ impl Rows {
                 return Ok(None);
             };
             let kept = &self.kept[idx];
-            let under = |n: &Nested| {
-                address
-                    .strip_prefix(n.rows.path.as_str())
-                    .is_some_and(|t| t.starts_with(':'))
-            };
-            if kept.nested.iter().any(under) {
+            if kept.nested.iter().any(|n| n.owns(address)) {
                 let at = inner.entry(id).or_default();
                 at.insert(address.clone(), write.clone());
+            } else if writes.len() == 1
+                && !subject_changed
+                && !all_readers_dirty
+                && dirty.is_empty()
+                && inner.is_empty()
+                && program.hook.is_none()
+            {
+                // A lone write already located the only row that needs to render.
+                direct = idx..idx + 1;
             } else {
                 dirty.insert(id);
             }
         }
-        let mut patch = Patch {
-            bytes: self.bytes,
-            ..Patch::default()
-        };
         // Which occurrences render again, move or go is decided before any nested region
         // turns, so that a nested region of an occurrence rebuilt or removed is not placed.
-        let mut render: Vec<(Keyed, usize)> = Vec::new();
-        // The occurrences whose nested regions alone a change reaches, as they stay.
-        let mut staying: BTreeMap<String, (Keyed, usize)> = BTreeMap::new();
-        let mut schedule = |keyed: Keyed, index, render_row| {
-            if render_row {
-                render.push((keyed, index));
-            } else if inner.contains_key(keyed.identity.as_str()) {
-                staying.insert(keyed.identity.clone(), (keyed, index));
+        let mut pending = Vec::new();
+        let mut schedule = |keyed: Keyed, index, render_row: bool| {
+            if render_row || inner.contains_key(&*keyed.identity) {
+                pending.push(((keyed, index), !render_row));
             }
         };
         let (mut first, mut order_edits) = (Vec::new(), Vec::new());
-        let subject_changed = changed.iter().any(|c| self.subject.contains(c));
         let items = program.member_questions.and_then(|(data, questions)| {
             if subject_changed {
                 data.indexed_changes(p, self.region, questions)
@@ -768,7 +854,8 @@ impl Rows {
             let items = items.unwrap_or_default();
             // Stable membership lets one direct leaf keep its layout fields.
             // A host-only update can also skip the layout publisher.
-            if stationary
+            if cfg!(exact_leaf_refresh)
+                && stationary
                 && width == 1
                 && (all_readers_dirty || !dirty.is_empty())
                 && !self.kept.is_empty()
@@ -778,19 +865,17 @@ impl Rows {
                         if let Some(updates) =
                             self.retained_styles(forest, p, turn, scope, previous)?
                         {
-                            if let Some(offsets) = self.offsets(&updates) {
-                                patch.staged.offsets = Some(offsets);
-                            } else {
-                                self.publish_styles(updates, turn, previous, program, &mut patch)?;
+                            match updates {
+                                leaves::Update::Offsets(offsets) => {
+                                    patch.staged.offsets = Some(offsets)
+                                }
+                                leaves::Update::Fields(fields) => self
+                                    .publish_styles(fields, turn, previous, program, &mut patch)?,
                             }
                             return Ok(Some(patch));
                         }
                     }
-                    if whole
-                        && previous.len() == 0
-                        && program.theme.is_none()
-                        && program.enclosing.is_empty()
-                    {
+                    if whole && previous.len() == 0 && program.enclosing.is_empty() {
                         if let Some(labels) =
                             self.labels(program, forest, p, turn, parent, scope, previous)?
                         {
@@ -812,16 +897,18 @@ impl Rows {
                 }
             }
             if !whole {
-                let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
+                // An indexed change and a direct write both render the row. A nested
+                // write only turns the inner region unless the row already renders.
                 for index in items.keys().copied() {
-                    ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
+                    dirty.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
                 }
-                for id in ids {
+                for &id in &dirty {
                     let index = self.position(id);
-                    let kept = &self.kept[index];
-                    let item = items.get(&index);
-                    let keyed = kept.with_item(item);
-                    schedule(keyed, index, item.is_some() || dirty.contains(id));
+                    schedule(self.kept[index].with_item(items.get(&index)), index, true);
+                }
+                for &id in inner.keys().filter(|id| !dirty.contains(**id)) {
+                    let index = self.position(id);
+                    schedule(self.kept[index].keyed(), index, false);
                 }
             }
         } else {
@@ -845,8 +932,11 @@ impl Rows {
                     &mut patch,
                 );
                 let run_patch = patch.runs.as_ref().expect("runs patch");
-                for id in dirty.iter().chain(inner.keys()) {
-                    if items.keyed.iter().any(|(_, k)| k.identity == *id) {
+                for id in dirty
+                    .iter()
+                    .chain(inner.keys().filter(|id| !dirty.contains(**id)))
+                {
+                    if items.keyed.iter().any(|(_, k)| &*k.identity == *id) {
                         continue;
                     }
                     let old_idx = self.position(id);
@@ -856,20 +946,19 @@ impl Rows {
                     schedule(self.kept[old_idx].keyed(), new_idx, dirty.contains(*id));
                 }
                 for (index, keyed) in items.keyed {
-                    let changed = dirty.contains(keyed.identity.as_str())
+                    let changed = dirty.contains(&*keyed.identity)
                         || self
                             .get(&keyed.identity)
                             .is_none_or(|old| !equivalent(&old.item, &keyed.item));
                     schedule(keyed, index, changed);
                 }
-                render.sort_unstable_by_key(|&(_, idx)| idx);
                 turn.table_work().count(|c| c.rows_visited += kept.1.take());
             } else {
                 let same = items.len == self.kept.len()
                     && items
                         .keyed
                         .iter()
-                        .all(|(i, k)| k.identity.as_str() == &*self.kept[*i].identity);
+                        .all(|(i, k)| &*k.identity == &*self.kept[*i].identity);
                 if same {
                     // An occurrence whose key stands is its kept item; it renders when a change
                     // it read or a write under it reaches it.
@@ -883,7 +972,7 @@ impl Rows {
                         reached.insert(index, keyed);
                     }
                     for (index, keyed) in reached {
-                        let changed = dirty.contains(keyed.identity.as_str())
+                        let changed = dirty.contains(&*keyed.identity)
                             || !equivalent(&self.kept[index].item, &keyed.item);
                         schedule(keyed, index, changed);
                     }
@@ -898,7 +987,7 @@ impl Rows {
                         self.structure(turn, &items, previous.len() != 0, &mut patch);
                     for (index, (keyed, old_idx)) in items.into_iter().zip(survivors).enumerate() {
                         let changed = old_idx.is_none_or(|old| {
-                            dirty.contains(keyed.identity.as_str())
+                            dirty.contains(&*keyed.identity)
                                 || (self.positions && old != index)
                                 || !equivalent(compared(&kept, &self.kept[old]), &keyed.item)
                         });
@@ -910,14 +999,21 @@ impl Rows {
                 }
             }
         }
+        pending.small_sort_by_key(|((_, index), _)| *index);
+        let mut before_append = None;
         if let Some(hook) = program.hook {
-            // A changed order leaves the kept windows' document positions stale: the whole
-            // render visits each window in the new order.
+            // Only an append preserves every kept window's document position.
             if (patch.order.is_some() || patch.runs.is_some()) && hook.borrow().schedules() {
-                return Ok(None);
+                if !patch.appends_to(&self.kept) {
+                    return Ok(None);
+                }
+                before_append = Some(hook);
             }
             let mut under = Vec::new();
-            for (keyed, index) in &render {
+            let render = pending
+                .iter()
+                .filter_map(|(row, nested_only)| (!nested_only).then_some(row));
+            for (keyed, index) in render.clone() {
                 let old = self.get_at(*index, &keyed.identity);
                 for &id in old.into_iter().flat_map(|k| &k.slots) {
                     subtree(turn, id, &mut under);
@@ -926,7 +1022,7 @@ impl Rows {
             let mut hook = hook.borrow();
             hook.released(&under);
             hook.retiring(&patch.dropped);
-            let replaced = render.iter().map(|(keyed, _)| keyed.identity.as_str());
+            let replaced = render.map(|(keyed, _)| &*keyed.identity);
             let dropped = patch.kept.iter().map(|(id, _)| &**id);
             let bytes = replaced
                 .chain(dropped)
@@ -935,15 +1031,11 @@ impl Rows {
                 .sum();
             hook.release_outer(bytes);
         }
-        // Without a window hook observing releases, visit the whole group in place
-        // order directly. Its identities would only be looked up and sorted back.
-        let mut pending: Vec<_> = render
-            .into_iter()
-            .map(|row| (row, false))
-            .chain(staying.into_values().map(|row| (row, true)))
-            .collect();
-        pending.sort_unstable_by_key(|((_, index), _)| *index);
-        let group = if whole { self.kept.as_slice() } else { &[] };
+        // Without a window hook observing releases, a whole group can also
+        // render directly in place order.
+        if whole {
+            direct = 0..self.kept.len();
+        }
         let mut empty_guard = if whole && program.enclosing.is_empty() {
             crate::links::forest(program.program)
                 .ok()
@@ -951,10 +1043,8 @@ impl Rows {
         } else {
             None
         };
-        let ordered = group
-            .iter()
-            .enumerate()
-            .map(|(index, kept)| ((kept.keyed(), index), false))
+        let ordered = direct
+            .map(|index| ((self.kept[index].keyed(), index), false))
             .chain(pending);
         // Inserted occurrences are placed in index order among the order edits; changed
         // ones are updated in place by slot.
@@ -989,7 +1079,7 @@ impl Rows {
                     scope,
                     changed,
                     previous,
-                    &inner[keyed.identity.as_str()],
+                    &inner[&*keyed.identity],
                     &keyed.identity,
                     &mut patch,
                 )? {
@@ -1001,19 +1091,23 @@ impl Rows {
             }
             if let Some((hook, slot)) = program.hook.zip(old.and_then(|k| k.slots.first().copied()))
             {
-                hook.borrow().before_kept(p, slot, scope, turn)?;
+                hook.borrow().before_kept(p, slot, None, scope, turn)?;
+            } else if let Some(hook) = before_append.take() {
+                // The first new row has no slot yet. Charge earlier windows before its body runs.
+                let at = self.before + index as u32;
+                hook.borrow()
+                    .before_kept(p, parent, Some(at), scope, turn)?;
             }
-            let at = (self.region, self.path.as_str(), &self.context);
             let (r, nested) = program.render(
                 p,
-                at,
+                self,
                 scope,
                 previous,
                 writes,
                 &mut patch.live,
                 &keyed,
                 index,
-                self.nest,
+                0,
             )?;
             #[cfg(test)]
             {
@@ -1101,7 +1195,7 @@ impl Rows {
                     }
                     for node in r.nodes {
                         edits.push(Placed::Insert {
-                            at: index as u32,
+                            at: self.before + index as u32,
                             node,
                         });
                     }
@@ -1110,14 +1204,18 @@ impl Rows {
                         .as_ref()
                         .and_then(|o| o.get(index))
                         .cloned()
-                        .unwrap_or_else(|| Rc::from(keyed.identity));
+                        .unwrap_or(keyed.identity);
                     let kept = make_record(id.clone(), Vec::new());
                     inserted.push((id, kept));
                 }
             }
         }
         edits.extend(moves.map(|(_, e)| e));
-        edits.extend(updated);
+        if edits.is_empty() {
+            edits = updated;
+        } else {
+            edits.extend(updated);
+        }
         self.charged(&mut patch, &inserted)?;
         if edits.is_empty() && patch.order.is_none() && patch.runs.is_none() {
             return Ok(Some(patch));
@@ -1178,8 +1276,8 @@ impl Rows {
         let pad = "  ".repeat(depth);
         let _ = writeln!(
             out,
-            "{pad}rows {} at {:?} bytes {} width {:?}",
-            self.region, self.path, self.bytes, self.width
+            "{pad}rows {} at {:?} after {} bytes {} width {:?}",
+            self.region, self.path, self.before, self.bytes, self.width
         );
         let _ = writeln!(out, "{pad}subject {:?}", self.subject);
         let _ = writeln!(out, "{pad}readers {:?}", ordered_readers(&self.readers));
@@ -1228,7 +1326,7 @@ fn nested_placed(turn: &Turn<'_>, parent: SlotId, slots: &[SlotId], nested: &mut
     for n in nested {
         n.parent = find(turn, parent, slots, &n.node);
         if let Some(at) = n.parent {
-            n.rows.placed(turn, at, None);
+            n.rows.placed(turn, at);
         }
     }
 }
@@ -1287,8 +1385,11 @@ fn subtree(turn: &Turn<'_>, id: SlotId, out: &mut Vec<SlotId>) {
     }
 }
 
+pub(crate) mod beside;
 mod install;
 mod leaves;
+#[cfg(exact_positions)]
+mod positions;
 mod remade;
 mod runs;
 #[cfg(test)]

@@ -1,12 +1,16 @@
 //! Selected Canvas 2D engine wrapper over [`CoreEngine`].
 #![cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
 
+include!("../../api/src/forward.rs");
+include!("../../api/src/wrap.rs");
+
 pub use super::draw_records::CanvasBinding;
 use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
 use super::draw_resources::Resources;
+use super::submit::GONE;
 use super::*;
-use std::collections::BTreeSet;
+use exact_core::SmallSort;
 
 /// Inert until the owner commits the verified drawing release.
 pub struct DrawingPresentation<const DATA: bool, const SELECT: u32> {
@@ -83,7 +87,6 @@ struct SurfacePlanCache {
 
 impl SurfacePlanCache {
     fn new(plan: &Plan, drawers: &BTreeSet<String>) -> Self {
-        use exact_core_plan::vocab::NodeType;
         let (mut canvas_decls, mut in_component) = (Vec::new(), false);
         for (idx, node) in plan.nodes.iter().enumerate() {
             if node.node_type != NodeType::Canvas as u8
@@ -158,7 +161,7 @@ impl SurfacePlanCache {
                 }
             }
         }
-        deps.sort_unstable();
+        deps.small_sort();
         deps.dedup();
         Some(deps)
     }
@@ -179,7 +182,8 @@ pub struct CoreDrawing<
     scene: Option<SceneHead>,
     issued: u64,
     shown: Option<PublicationStamp>,
-    #[cfg(exact_native)]
+    /// The canvas shown before `shown`. Every build keeps it, because a press or an edit from that
+    /// canvas can wait in the queue on every host while the host displays the next one.
     previous: Option<PublicationStamp>,
     flight: Option<Flight>,
     whole: bool,
@@ -216,8 +220,6 @@ fn check_scale(scale: f64) -> Result<(), String> {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Check the complete candidate without disturbing the current frame or its work.
     pub fn prepare_presentation(
@@ -225,12 +227,13 @@ where
         plan: Plan,
     ) -> Result<DrawingPresentation<DATA, SELECT>, String> {
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.core.links)?;
-        let sites = publication::Sites::new(shared.clone(), admitted.used(), self.core.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.core.admitted.links())?;
+        let sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.core.admitted.links())?;
         let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
             self.core.plan.clone(),
             shared,
-            self.core.links,
+            *self.core.admitted.links(),
         )?;
         let session = self.core.session_id();
         Ok(DrawingPresentation {
@@ -253,9 +256,13 @@ where
         core.session
             .as_mut()
             .ok_or("Open the drawing first.")?
-            .apply_presentation(prepared.edit, core.links, &core.view.sites.roots)?;
+            .apply_presentation(
+                prepared.edit,
+                *core.admitted.links(),
+                &core.view.sites.roots,
+            )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
-        prepared.sites.drawn_bars = core.view.sites.drawn_bars;
+        prepared.sites.set_drawn_bars(core.view.sites.drawn_bars());
         #[cfg(exact_canvas_images)]
         {
             prepared.sites.portable_symbols = core.view.sites.portable_symbols;
@@ -319,7 +326,6 @@ where
             scene: None,
             issued: 0,
             shown: None,
-            #[cfg(exact_native)]
             previous: None,
             flight: None,
             whole: false,
@@ -472,12 +478,15 @@ where
             .scene
             .map_or_else(|| Ok(T::default()), |scene| settle(&mut self.core, scene))?;
         self.flight = None;
-        #[cfg(exact_native)]
-        {
-            self.previous = self.shown;
-        }
+        self.previous = self.shown;
         self.shown = Some(flight.stamp);
         Ok(result)
+    }
+
+    /// The core's receipt for the canvas on the screen, which has a revision of its own.
+    pub fn core_receipt(&self, shown: Acknowledgement) -> Acknowledgement {
+        let revision = self.shown.map_or(shown.revision, |s| s.inner);
+        Acknowledgement { revision, ..shown }
     }
 
     fn current_stamp(&self) -> Option<CoreStamp> {
@@ -538,12 +547,52 @@ where
         }
     }
 
-    fn wrap_ordinary(&mut self, cap: Capability, target: &str) -> DrawingCapability {
+    fn wrap_ordinary(&mut self, cap: Capability, _target: &str) -> DrawingCapability {
         #[cfg(exact_app_calls)]
-        self.resources.issued(cap.info().ticket, target);
-        #[cfg(not(exact_app_calls))]
-        let _ = target;
+        self.resources.issued(cap.ticket(), _target);
         DrawingCapability(Door::Ordinary(cap, self.incarnation.stamp().clone()))
+    }
+
+    /// The sends of [`CoreEngine::take_activity_sends`], with the authority of this drawing.
+    #[cfg(any(not(exact_core_product), exact_activities))]
+    pub fn take_activity_sends(&mut self) -> Vec<ActivitySend<DrawingCapability>> {
+        let sends = self.core.take_activity_sends().into_iter();
+        sends
+            .map(|send| {
+                let name = send.name;
+                send.wrap(|cap| self.wrap_ordinary(cap, name))
+            })
+            .collect()
+    }
+
+    /// An app call belongs to both its drawing instance and the underlying Core session.
+    pub fn accepts_reply(&self, capability: &DrawingCapability) -> bool {
+        matches!(&capability.0, Door::Ordinary(cap, stamp)
+            if stamp == self.incarnation.stamp() && self.core.check_reply_admitted(cap).is_ok())
+    }
+
+    /// The decoded plan this drawing session runs.
+    pub fn plan(&self) -> &exact_plan::Plan {
+        self.core.plan()
+    }
+
+    /// Synchronize with sibling auth fences before dequeuing input or landing async replies.
+    pub fn sync_auth_fence(&mut self) -> bool {
+        self.core.sync_auth_fence()
+    }
+
+    /// A reset is local unless the app broadcasts an authentication fence.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
+    pub fn navigation_epoch(&self) -> u64 {
+        self.core.navigation_epoch()
+    }
+
+    /// Return the active 32-hex-digit header seal when account mode is enabled.
+    pub fn account_seal(&self) -> Option<&str> {
+        self.core.account_seal()
     }
 
     fn committed_inputs(&mut self) {
@@ -626,10 +675,16 @@ where
         let core = session.core();
         let row = session.reader().get(slot)?;
         let layout = row.layout?;
+        #[cfg(exact_accent_roles)]
+        let layout = (engine
+            .view
+            .sites
+            .accent(&session.style_reader(), &row, None))
+        .map_or(Some(layout), |accented| accented.row.layout)?;
         let [_, _, width, height] = core.host_frame(&row);
         use exact_core_plan::paint::ScopeColor;
         let role = layout.text.role_ink()
-            && engine.links.style_column == Some(exact_core_plan::StyleColumn::Neutral);
+            && engine.admitted.links().style_column == Some(exact_core_plan::StyleColumn::Neutral);
         let (mut scheme, mut accent) = (None, ScopeColor::Inherit);
         let styles = session.style_reader();
         if styles.has_canvas_colour_scopes() && (layout.text.paired_ink() || role) {
@@ -664,17 +719,18 @@ where
             }
             #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
             {
+                let role = exact_scene::ColourRole::of(layout.color)?;
                 let accent = match accent {
                     ScopeColor::Pair(pair) => Some(pair[usize::from(dark)]),
-                    ScopeColor::Auto => system_accent,
-                    ScopeColor::Inherit => None,
+                    ScopeColor::Auto | ScopeColor::Role(_) => system_accent,
+                    // `AccentColor` is the system's unless the design has its own.
+                    ScopeColor::Inherit => system_accent.filter(|_| {
+                        use exact_scene::ColourRole::{AccentColor, AccentColorText};
+                        matches!(role, AccentColor | AccentColorText)
+                            && !exact_core_plan::designs_accent(&engine.plan)
+                    }),
                 };
-                TerminalCompanion::neutral_role(
-                    exact_scene::ColourRole::of(layout.color)?,
-                    dark,
-                    accent,
-                )
-                .map(u32::to_be_bytes)
+                TerminalCompanion::neutral_role(role, dark, accent).map(u32::to_be_bytes)
             }
         } else if layout.text.paired_ink() {
             Some(if dark { layout.dark } else { layout.color }.to_be_bytes())
@@ -689,7 +745,6 @@ where
             .site(core, slot)
             .and_then(|(_, s)| engine.plan.nodes.get(s.declaration as usize))
             .is_some_and(|node| {
-                use exact_core_plan::vocab::PropId;
                 use exact_plan::{BindingKind, Opcode, StrId};
                 let plan = &engine.plan;
                 node.bindings.iter().any(|b_id| {
@@ -705,7 +760,7 @@ where
                         && plan.str(StrId(u32::from_le_bytes([b0, b1, b2, b3]))) == "display-p3"
                 })
             });
-        let rtl = layout.direction == exact_core_plan::Direction::Rtl;
+        let rtl = layout.direction() == exact_core_plan::Direction::Rtl;
         Some((
             DrawBox {
                 x: 0.,
@@ -730,11 +785,7 @@ where
         } else {
             self.wake_ready();
         }
-        #[cfg(debug_assertions)]
-        let force_layout = self.draws.seed_scan;
-        #[cfg(not(debug_assertions))]
-        let force_layout = false;
-        if force_layout || !self.observe.laid_out {
+        if !self.observe.laid_out {
             let core = &self.core;
             self.draws.laid_out(core.platform_dark(), |key| {
                 Self::drawing_inputs_for(core, key, self.platform_accent)
@@ -763,7 +814,12 @@ where
         let inputs = Self::drawing_inputs_for(&self.core, key, self.platform_accent);
         self.draws.check_layout(key, inputs)?;
         #[cfg(exact_app_calls)]
-        self.draws.check_resources(key, &self.resources)?;
+        {
+            if let Some(session) = &self.core.session {
+                self.resources.observe(session);
+            }
+            self.draws.check_resources(key, &self.resources)?;
+        }
         Ok(())
     }
 
@@ -795,16 +851,6 @@ where
         self.draws.counts
     }
 
-    #[cfg(debug_assertions)]
-    pub fn draw_visits(&self) -> [usize; 3] {
-        self.draws.visits
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn seed_retained_draw_scan(&mut self) {
-        self.draws.seed_scan = true;
-    }
-
     /// Apply native placement before drawing the committed frame.
     pub fn resize_placed(&mut self, sample: exact_engine_api::ViewportSample, gap: f32) -> Verdict {
         self.update_viewport(|core| core.resize_placed(sample, gap))
@@ -826,6 +872,14 @@ where
         bands: exact_core_plan::NativeReport<'_>,
     ) -> Verdict {
         self.update_viewport(|core| core.resize_native(sample, gap, bands))
+    }
+
+    pub fn set_window_corners(&mut self, frame: [f32; 4], radii: [f32; 4]) -> Verdict {
+        self.update_viewport(|core| core.set_window_corners(frame, radii))
+    }
+
+    pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
+        self.update_viewport(|core| core.set_display_corner(radius))
     }
 
     pub fn keyboard_settled(&mut self, height: f32) -> Verdict {
@@ -884,7 +938,7 @@ where
         if let Some(frame) = &frame {
             let revision = frame.scene.header.revision;
             if whole {
-                *display = self.core.extract_terminal_companion::<true>(revision);
+                *display = self.core.extract_terminal_companion::<true>(revision, None);
             } else {
                 display.revision = revision;
             }
@@ -1006,8 +1060,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Engine
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     type Capability = DrawingCapability;
 
@@ -1024,20 +1076,25 @@ where
         }
     }
 
-    fn post(&mut self, event: Event) -> Verdict {
-        self.core.post(event)
-    }
-
-    fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event> {
-        self.core.post_worker(event, arrival)
+    forward_engine!(history CoreDrawing);
+    forward_methods! { CoreDrawing;
+        fn post(&mut self, event: Event) -> Verdict;
+        fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event>;
     }
 
     fn run(&mut self) -> Verdict {
-        let translate = |outer: u64| {
+        // The canvas counts its revisions apart from the core, so the number of a canvas that was
+        // refused or is no longer shown could be a valid core revision.
+        let now = |outer: u64| {
             self.shown
                 .filter(|s| s.outer == outer)
                 .or_else(|| self.flight.map(|f| f.stamp).filter(|s| s.outer == outer))
-                .map(|s| s.inner)
+                .map_or(GONE, |s| s.inner)
+        };
+        // The host can display the next canvas between an input and its turn.
+        let recent = |outer: u64| {
+            let previous = self.previous.filter(|s| s.outer == outer);
+            previous.map_or_else(|| now(outer), |s| s.inner)
         };
         let session = self.core.view.scene.session();
         let generation = self.scene_generation();
@@ -1049,46 +1106,23 @@ where
                     input,
                     ..
                 } => {
-                    let inner = translate(*revision);
+                    let outer = core::mem::replace(revision, recent(*revision));
                     #[cfg(exact_native)]
-                    let inner = if let Event::Submit { target } = input.as_mut() {
-                        // Text and Return can share a stamp even after the host displays the text.
-                        let previous = self.previous.filter(|s| s.outer == *revision);
-                        let stamp = inner.or_else(|| previous.map(|s| s.inner));
-                        let Some(inner) = stamp.filter(|_| target.revision == *revision) else {
-                            self.core.queue.pop_front();
-                            #[cfg(exact_back_fence_active)]
-                            let _ = self.core.advance_back_fence_on_pop();
-                            return Verdict::Dropped;
-                        };
-                        target.revision = inner;
-                        Some(inner)
-                    } else {
-                        inner
-                    };
-                    if let Some(inner) = inner {
-                        *revision = inner;
-                        #[cfg(exact_native)]
-                        if let Event::Native { target, .. } = input.as_mut() {
-                            if translate(target.revision) == Some(inner) {
-                                target.revision = inner;
-                            }
-                        }
+                    if let Event::Native { target, .. } | Event::Submit { target } = input.as_mut()
+                    {
+                        let same = target.revision == outer;
+                        target.revision = if same { *revision } else { 0 };
                     }
                 }
+                #[cfg(any(exact_native, target_os = "ios"))]
+                Event::Traverse { shown, .. } => shown.revision = now(shown.revision),
                 Event::Observed { record, .. }
                     if record.session == session && record.generation == generation =>
                 {
-                    if let Some(inner) = translate(record.revision) {
-                        record.revision = inner;
-                    }
+                    record.revision = now(record.revision);
                 }
                 #[cfg(exact_native)]
-                Event::Native { target, .. } => {
-                    if let Some(inner) = translate(target.revision) {
-                        target.revision = inner;
-                    }
-                }
+                Event::Native { target, .. } => target.revision = recent(target.revision),
                 _ => {}
             }
         }
@@ -1119,13 +1153,11 @@ where
                 if cap.info().session == self.core.view.scene.session()
                     && incarnation != self.incarnation.stamp()
                 {
-                    return self
-                        .core
-                        .record_external_delivery(cap.info().ticket, Verdict::StaleGeneration);
+                    return self.record_external_delivery(cap.ticket(), Verdict::StaleGeneration);
                 }
                 let verdict = self.core.deliver(cap, reply);
                 #[cfg(exact_app_calls)]
-                self.resources.settled(cap.info().ticket);
+                self.resources.settled(cap.ticket());
                 self.committed_inputs();
                 verdict
             }
@@ -1136,16 +1168,7 @@ where
         self.core
             .take_work()
             .into_iter()
-            .map(|work| Work {
-                capability: self.wrap_ordinary(work.capability, &work.target),
-                target: work.target,
-                method: work.method,
-                url: work.url,
-                headers: work.headers,
-                body: work.body,
-                forced: work.forced,
-                cacheable: work.cacheable,
-            })
+            .map(wrap_work(|cap, target| self.wrap_ordinary(cap, target)))
             .collect()
     }
 
@@ -1185,29 +1208,11 @@ where
         self.committed_inputs();
         Ok(canonical)
     }
-
-    fn url(&self) -> String {
-        self.core.url()
-    }
-
-    fn turns(&self, from: u64) -> Vec<Turn> {
-        self.core.turns(from)
-    }
-
-    fn next_turn_index(&self) -> u64 {
-        self.core.next_turn_index()
-    }
-
-    fn forget_turns(&mut self, before: u64) {
-        self.core.forget_turns(before);
-    }
 }
 
 #[cfg(exact_native)]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> InsetViewport
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
         self.update_viewport(|core| core.resize_with_insets(viewport, insets))
@@ -1226,8 +1231,6 @@ where
 #[cfg(exact_native)]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     exact_engine_api::EnvViewport for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_sample(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
         self.resize_placed(sample, 0.)
@@ -1236,10 +1239,12 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Draws
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
+        #[cfg(exact_app_calls)]
+        if let Some(session) = &self.core.session {
+            self.resources.observe(session);
+        }
         self.refresh();
         let Some(session) = &self.core.session else {
             return Ok(vec![]);
@@ -1304,81 +1309,38 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
         self.core
             .take_calls()
             .into_iter()
-            .map(|call| Call {
-                capability: self.wrap_ordinary(call.capability, &call.target),
-                target: call.target,
-                source: call.source,
-                args: call.args,
-            })
+            .map(wrap_call(|cap, target| self.wrap_ordinary(cap, target)))
             .collect()
     }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Deadlines
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict {
-        self.core.live_clock(now_ms)
-    }
-
-    fn deadline(&self) -> Option<Deadline> {
-        self.core.deadline()
-    }
-
-    fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
-        self.core.armed_deadline()
-    }
-
-    fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict {
-        self.core.post_deadline(arm, now_ms)
+    forward_methods! { CoreDrawing;
+        fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
+        fn present_frames(&mut self, interval_ms: f64) -> Verdict;
+        fn deadline(&self) -> Option<Deadline>;
+        fn armed_deadline(&mut self) -> Option<ArmedDeadline>;
+        fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict;
     }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> ShownInputs
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    fn shown_identity(&mut self) -> ShownIdentity {
-        self.core.shown_identity()
-    }
-
-    fn post_shown(
-        &mut self,
-        shown: ShownIdentity,
-        revision: u64,
-        generation: u32,
-        input: impl Into<ShownInput>,
-    ) -> Verdict {
-        self.core.post_shown(shown, revision, generation, input)
-    }
+    forward_engine!(shown CoreDrawing);
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     lifecycle::CoreLifecycle for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    fn lifecycle_session(&self) -> u64 {
-        self.core.session_id()
-    }
-
-    fn lifecycle_posted_len(&self) -> usize {
-        self.core.posted_len()
-    }
-
-    fn lifecycle_clock_selected(&self) -> bool {
-        self.core.clock_selected()
-    }
-
-    fn lifecycle_queued_wake_owner(&self) -> Option<u64> {
-        self.core.queued_wake_owner()
-    }
-
-    fn lifecycle_turns_from_mut(&mut self, from: u64) -> &mut [Turn] {
-        self.core.turns_from_mut(from)
+    forward_methods! { CoreDrawing;
+        fn lifecycle_session(&self) -> u64;
+        fn lifecycle_posted_len(&self) -> usize;
+        fn lifecycle_clock_selected(&self) -> bool;
+        fn lifecycle_queued_wake_owner(&self) -> Option<u64>;
+        fn lifecycle_turns_from_mut(&mut self, from: u64) -> &mut [Turn];
     }
 
     fn apply_posted_viewport(&mut self, viewport: Viewport) -> Verdict {
@@ -1389,8 +1351,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Draws
     for Lifecycle<CoreDrawing<DATA, EDITS, ROUTES, SELECT>>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
         if self.is_suspended() {
@@ -1427,8 +1387,6 @@ where
 #[cfg(exact_native)]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     Lifecycle<CoreDrawing<DATA, EDITS, ROUTES, SELECT>>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn acknowledge_canvas_dialogs(
         &mut self,

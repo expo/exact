@@ -124,6 +124,7 @@ fn platform_colours() {
         "-exact-platform-color()",
         "-exact-platform-color(#000)",
         "-exact-platform-color(ios teal, #000)",
+        "-Exact-Platform-Color(ios systemTelColor, #000)",
         "-exact-platform-color(android x, #000)",
         "-exact-platform-color(ios systemTealColor, oklch(0.7 0.1 200))",
     ] {
@@ -148,6 +149,40 @@ fn sixty_four_tuples_are_accepted_and_sixty_five_are_not() {
         check(&over, &common::vocab()).unwrap_err()[0].id,
         "forma-tuples"
     );
+}
+
+#[test]
+fn a_selected_value_can_read_a_token_on_another_axis() {
+    let src = "forma t
+axes
+  mood = quiet | vivid
+  size = small | large
+theme
+  gap = 2px
+    when size=large: 4px
+  padding = 1px
+    when mood=vivid: calc(gap * 2)
+";
+    let design = check(src, &common::vocab()).unwrap();
+    let padding = [0, 1, 2, 3].map(|i| design.value("padding", i).unwrap().css());
+    assert_eq!(padding, ["1px", "1px", "4px", "8px"]);
+}
+
+/// `explain` reads which value each tuple chose, also where a later axis changes nothing.
+#[test]
+fn a_trace_records_the_selection_of_every_tuple() {
+    let src = "forma t
+axes
+  mood = quiet | vivid
+  size = small | large
+theme
+  gap = 2px
+    when mood=vivid: 4px
+";
+    let design = exact_forma::traced(|| check(src, &common::vocab())).unwrap();
+    let selected = &design.tokens[0].by_tuple.selected;
+    assert_eq!(selected[..2], [[None; 2]; 2]);
+    assert_eq!(selected[2..], [[Some(0); 2]; 2]);
 }
 
 /// A hue written on a gray mixes as normal (CSS Color 4 §4.4.1), and is a
@@ -228,4 +263,39 @@ fn when_allows_unicode_whitespace_around_equals() {
     let src = "forma t\naxes\n  tone = dim | bright\ntheme\n  ink = #000\n    when tone\u{a0}=\u{2009}bright: #fff\n";
     let folded = check(src, &common::vocab()).unwrap();
     assert_eq!(folded.value("ink", 1).unwrap().css(), "#ffffffff");
+}
+
+#[test]
+fn a_mix_that_overflows_is_refused_like_a_relative_colour() {
+    let vocab = common::vocab();
+    for value in [
+        "color-mix(in hsl, color(srgb 1e200 0 0), red)",
+        "color-mix(in hwb, color(srgb 1e200 0 0), red)",
+        "color-mix(in lch, lab(50 1e200 0), red)",
+        "color-mix(in oklab, lab(50 1e110 0), red)",
+        "color-mix(in oklch, oklab(0.5 1e103 0), red)",
+        "color-mix(in lab, oklab(0.5 1e103 0), red)",
+        "color-mix(in srgb, color(xyz 1e308 0 0), red)",
+        "color-mix(in xyz, color(srgb 1e200 0 0), red)",
+        "color-mix(in srgb, red, color(xyz 1e308 0 0), blue)",
+        "hsl(from color(srgb 1e200 0 0) h s l)",
+        // The difference between two finite channels overflows during interpolation.
+        "color-mix(in srgb, color(srgb 0 0 1e308), color(srgb 0 0 -1e308))",
+        // Only the final conversion to sRGB overflows.
+        "color-mix(in hsl, color(srgb 1e125 0 0), color(srgb 1 -0.999999 0))",
+        "hsl(from red h 1e200 l)",
+        "hwb(from red h -1e200 b)",
+    ] {
+        let src = format!("forma t\n\ntheme\n  t = {value}\n");
+        let errors = check(&src, &vocab).unwrap_err();
+        assert_eq!(errors[0].id, "forma-syntax", "{value}");
+        assert_eq!(
+            errors[0].message, "a component that is not finite",
+            "{value}"
+        );
+    }
+    assert_eq!(
+        fold("color-mix(in srgb, color(srgb 1e30 0 0), color(srgb 0 0 0))").0,
+        "color(srgb 5e+29 0 0)"
+    );
 }

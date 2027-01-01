@@ -3,6 +3,7 @@
 //! host would refuse or ignore at run time; each names its repair, fails no
 //! build, and what the compiler cannot see through is given the benefit.
 
+use crate::folder::Folder;
 /// The ids and lines of the warnings `src` earns, after checking that it
 /// still compiles.
 fn warned(src: &str) -> Vec<(String, u32)> {
@@ -60,7 +61,7 @@ fn a_swipe_action_outside_its_scroll_is_named_with_its_repair() {
     assert!(
         m.contains("`swipeTrailing` names `delete-${i}`, but no element inside this `scroll` has that `id`")
             && m.contains("Put the button inside this `scroll`")
-            && m.contains("docs/recipes/list-rows.md"),
+            && m.contains("contract vocab list-rows"),
         "{m}"
     );
     // A literal list, one name wrong, and the content's own name.
@@ -246,19 +247,20 @@ fn a_navigation_key_that_never_meets_its_route_is_named_with_its_repair() {
     let m = &messages(&src)[0];
     assert!(
         m.contains("the navigation root's `navigationKey` is the literal \"rooms\"")
-            && m.contains("its routes are keyed by their entry's id (`${e.id}`)")
-            && m.contains("navigationKey=`${top(nav).id}`"),
+            && m.contains("a route uses its visit ID (`${e.id}`)")
+            && m.contains("navigationKey=`${top(nav).id}`")
+            && m.contains("https://exact.expo.dev/docs/recipes/navigation-stack"),
         "{m}"
     );
-    // The same app's final wiring: a root of the visit's id over a route keyed by a
-    // word, which the root never names ("0" at the stack's root; agent-pitfalls).
+    // A word cannot match a numeric visit ID.
     let src = stack("`${top(nav).id}`", "\"rooms\"", "`${e.id}`");
     assert_eq!(warned(&src), [(KEY.to_string(), 9)]);
     let m = &messages(&src)[0];
     assert!(
         m.contains("this route's `navigationKey` is the literal \"rooms\"")
             && m.contains("`navigationKey \"0\" matches no route`")
-            && m.contains("Key every route `navigationKey=`${e.id}``"),
+            && m.contains("navigationKey=`${e.id}`")
+            && m.contains("https://exact.expo.dev/docs/reference/pitfalls/native-presentation-and-navigation-ios"),
         "{m}"
     );
 }
@@ -288,6 +290,79 @@ fn navigation_keys_that_meet_or_that_the_compiler_cannot_read_are_not_named() {
         let src = stack(root, home, pushed).replace("(e0)", "`${top(nav).name}`");
         assert_eq!(warned(&src), [], "{case}\n{src}");
     }
+}
+
+/// An `outlet` keys its screens by their visits, so its root is keyed by the visit on top whatever
+/// key the author gives it. That key is checked all the same.
+#[test]
+fn an_outlets_root_is_keyed_by_the_visit_on_top() {
+    let app = |key: &str| {
+        format!("routes nav\n  rooms \"/\" Rooms\n    far \"/far\" Far\ncomponent App\n  view\n    main navigationKey={key}\n      outlet\ncomponent Rooms\n  view\n    text \"Rooms\"\ncomponent Far\n  view\n    text \"Far\"\n")
+    };
+    // The plans differ only in whether the author wrote the key.
+    let plan = |key: &str| {
+        format!("{:?}", contract::compile(&app(key)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let by_visit = plan("`${top(nav).id}`");
+    for key in [
+        "top(nav).url",
+        "`${top(nav).url}-${top(nav).name}`",
+        "\"rooms\"",
+    ] {
+        assert_eq!(warned(&app(key)), [], "{key}");
+        assert_eq!(plan(key), by_visit, "{key}");
+    }
+    for (key, message) in [
+        ("nope(3)", "`nope`"),
+        ("true", "takes a string; this expression is `bool`"),
+        ("[\"a\"]", "takes a string; this expression is `string[]`"),
+    ] {
+        let refused = contract::compile(&app(key))
+            .map(|_| ())
+            .expect_err(key)
+            .to_string();
+        assert!(refused.contains(message), "{key}: {refused}");
+    }
+}
+
+/// A screen's own key matches no root that names a visit, so an `outlet` keys that screen by its
+/// visit too. Keys on every screen change nothing: a root that names the tab, say, would keep a
+/// pushed page out of sight.
+#[test]
+fn an_outlet_keys_a_page_by_its_visit_whatever_the_author_writes() {
+    let app = |root: &str, home: &str, far: &str| {
+        format!("routes nav\n  home \"/\" Home\n    far \"/far\" Far\ncomponent App\n  view\n    main{root}\n      outlet\ncomponent Home\n  view\n    column{home}\n      text \"Home\"\ncomponent Far\n  view\n    column{far}\n      text \"Far\"\n")
+    };
+    let plan = |root: &str, home: &str, far: &str| {
+        format!("{:?}", contract::compile(&app(root, home, far)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let (id, url) = (
+        " navigationKey=`${top(nav).id}`",
+        " navigationKey=top(nav).url",
+    );
+    let (home, far) = (" navigationKey=\"/\"", " navigationKey=\"/far\"");
+    let by_visit = plan(id, "", "");
+    for (root, home, far) in [
+        (url, home, ""),
+        (url, "", far),
+        (id, home, far),
+        (home, home, ""),
+        (url, home, far),
+        (" navigationKey=nav.tab", home, far),
+        (
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+        ),
+    ] {
+        assert_eq!(warned(&app(root, home, far)), [], "{root}{home}{far}");
+        assert_eq!(plan(root, home, far), by_visit, "{root}{home}{far}");
+    }
+    let refused = contract::compile(&app(url, " navigationKey=true", ""));
+    let refused = refused.map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("this expression is `bool`"), "{refused}");
 }
 
 const SPLIT: &str = "lower-navigation-split";
@@ -323,14 +398,11 @@ fn a_navigation_split_where_no_host_reads_it_is_named_with_its_repair() {
 const IMAGE: &str = "lower-image-source";
 
 /// The warnings of a file that uses a package part (`exact:content`), as a build prints them.
-fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
-    let dir = std::env::temp_dir().join(format!("exact-miswiring-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn warned_file(src: &str) -> Vec<(String, u32, String)> {
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, src).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
-    let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = result {
         panic!("a warning never fails a build: {e:?}\n{src}");
     }
@@ -344,8 +416,8 @@ fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
 fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair() {
     // habit-tracker, `EmptyState(symbol="sparkles")` drew a blank, and event-rsvp's
     // `symbol="calendar"` the same; the warning points at the call's own line.
-    let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\"\n      image \"banner\"\n";
-    let got = warned_file("blank", src);
+    let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\" alt=\"\"\n      image \"banner\" alt=\"\"\n";
+    let got = warned_file(src);
     assert_eq!(
         got.iter()
             .map(|(id, line, _)| (id.as_str(), *line))
@@ -362,7 +434,7 @@ fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair(
         "{got:?}"
     );
     // A role, an Apple name, a file, a URL, a computed source: all drawn.
-    let fine = "component App\n  state s = \"x\"\n  view\n    column\n      image \"symbol:heart\"\n      image \"symbol:sf/heart.text.square\"\n      image \"logo.png\"\n      image \"/img/logo\"\n      image \"https://example.com/a\"\n      image s\n";
+    let fine = "component App\n  state s = \"x\"\n  view\n    column\n      image \"symbol:heart\" alt=\"\"\n      image \"symbol:sf/heart.text.square\" alt=\"\"\n      image \"logo.png\" alt=\"\"\n      image \"/img/logo\" alt=\"\"\n      image \"https://example.com/a\" alt=\"\"\n      image s alt=\"\"\n";
     assert_eq!(warned(fine), []);
 }
 
@@ -391,6 +463,13 @@ fn beside(extra: &str) -> String {
     first_screen(LEAVE, WELCOME).replace(BUTTON, &format!("{BUTTON}{extra}"))
 }
 
+/// The welcome at `/` drawn by an `outlet`, with `guard` under its route.
+fn outlet(guard: &str) -> String {
+    format!(
+        "routes nav\n  welcome \"/\" Welcome{guard}\n  habits \"/habits\" Habits\ncomponent App\n  state ready = true\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      outlet\ncomponent Welcome\n  action begin\n{LEAVE}  view\n    column\n      button press=begin testId=\"continue\"\n        text \"Continue\"\ncomponent Habits\n  view\n    text \"Habits\"\n"
+    )
+}
+
 #[test]
 fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
     // The welcome app: Continue replaced the root with the main list, which the router
@@ -402,7 +481,7 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         m.contains("if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `habits` does not open")
             && m.contains("a launch at `/` opens `welcome` as the only screen of its stack")
             && m.contains("the log says \"replace cannot change the tab's root route\"")
-            && m.contains("show what `welcome` shows inside it (docs/recipes/first-launch.md)")
+            && m.contains("show what `welcome` shows inside it (`contract vocab first-launch`)")
             && m.contains("write `push`"),
         "{m}"
     );
@@ -419,6 +498,7 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
     for (case, src) in [
         ("a literal", first_screen("    nav = replace(nav, \"/habits?from=welcome\")\n", WELCOME)),
         ("a path", first_screen("    haptic(\"success\")\n    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME)),
+        ("a path with an enum", format!("enum Size = Small | Large\n{}", first_screen("    nav = replace(nav, path(\"habit\", Size.Small))\n", WELCOME).replace(":id\"", ":id: Size\""))),
         ("an app-defined segment encoder", format!("fn encodeRouteSegment(value: string) -> string = \"..?done=1\"\n{}", first_screen("    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME))),
         ("the top", first_screen(LEAVE, "top(nav).name == \"welcome\"")),
         ("a call", first_screen("    leave()\n  action leave\n    nav = replace(nav, path(\"habits\"))\n", WELCOME)),
@@ -428,6 +508,9 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         // A list, which a wide window shows beside a pushed screen: none is
         // pushed before the press.
         ("a split", beside("            list\n              text \"Rows\"\n")),
+        ("an outlet", outlet("")),
+        ("an outlet whose launch screen has a second route", outlet("\n  welcomeAgain \"/again\" Welcome")),
+        ("an outlet with a guarded launch screen", outlet("\n    when ready else redirect habits")),
         ("a task that is refused", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, resume)\n  action resume\n    if welcomed\n      nav = replace(nav, path(\"habits\"))\n  action begin\n")),
     ] {
         let named = warned(&src).into_iter().filter(|(id, _)| id == ROOT).count();
@@ -476,6 +559,10 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         // The navigation stack recipe's swap of a detail, guarded by the top.
         ("a guard on the top", first_screen("    nav = top(nav).name == \"habit\" ? replace(nav, path(\"habit\", \"8\")) : push(nav, path(\"habit\", \"8\"))\n", WELCOME)),
         ("a guard in the action", first_screen(&format!("    if depth(nav) > 1\n  {LEAVE}"), WELCOME)),
+        ("a peer of the root", first_screen(LEAVE, WELCOME).replace(
+            "  welcome \"/\"\n  habits \"/habits\"\n    habit",
+            "  tab welcome \"/\"\n    habits \"/habits\" peer\n    habit",
+        )),
         // The root itself, by its route or with a query: the replace succeeds.
         ("the root", first_screen("    nav = replace(nav, path(\"welcome\"))\n", WELCOME)),
         ("the root's query", first_screen("    nav = replace(nav, \"/?filter=done\")\n", WELCOME)),
@@ -498,7 +585,7 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
     }
     // A launch at `/` that opens no root alone (here `notfound` over the first
     // tab's root), and tabs, whose panels are made as the tablist selects them.
-    let src = "routes nav\n  tab welcome \"/a b/one\"\n  section \"/a%20b/:id\"\n  notfound\ncomponent App\n  action begin\n    nav = replace(nav, path(\"section\", \"one\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"welcome\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            button press=begin\n              text \"Continue\"\n";
+    let src = "routes nav\n  tab welcome \"/a b/one\"\n  section \"/a%20b/:id\"\n  notfound\ncomponent App\n  action begin\n    nav = replace(nav, path(\"section\", \"two\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"welcome\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            button press=begin\n              text \"Continue\"\n";
     assert_eq!(warned(src), [], "{src}");
     let src = "routes nav\n  tab today \"/\"\n  tab history \"/history\"\ncomponent App\n  action see\n    nav = replace(nav, path(\"history\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\"\n      column\n        for t in nav.tabs key=t.name\n          column role=\"tabpanel\" id=`panel-${t.name}`\n            for e in t.stack key=e.id\n              column navigationKey=`${e.id}`\n                if e.name == \"today\"\n                  button press=see\n                    text \"History\"\n      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"panel-today\" aria-selected=(nav.tab == \"today\")\n          text \"Today\"\n        button role=\"tab\" aria-controls=\"panel-history\" aria-selected=(nav.tab == \"history\")\n          text \"History\"\n";
     assert_eq!(warned(src), [], "{src}");
@@ -647,6 +734,14 @@ fn a_template_location_names_its_path() {
             "{location}: {e}"
         );
     }
+    // A computed route: each address is a call with the route's name.
+    let e = refusal("`/${k}/${k}`");
+    assert_eq!(e.id, "route-template", "{e}");
+    assert!(e.message.contains("To choose between routes"), "{e}");
+    contract::compile(&app(
+        "match k { case \"day\" => path(\"day\", k), case _ => path(\"home\") }",
+    ))
+    .unwrap();
 }
 
 const GEOMETRY: &str = "lower-geometry-id";
@@ -692,7 +787,25 @@ fn a_geometry_read_of_an_id_no_element_has_is_named() {
     assert!(messages(&src)[0].contains("did you mean `frame(\"bay\")`?"));
     // Nothing near: the repair alone.
     let src = geometry("frame(\"nowhere\")", "column id=\"bay\"");
-    assert!(messages(&src)[0].ends_with("give the element to read `id=\"nowhere\"`"));
+    assert!(messages(&src)[0].ends_with("give the element `id=\"nowhere\"`"));
+}
+
+#[test]
+fn a_language_read_of_an_id_no_element_has_names_what_it_answers() {
+    let app = |id: &str| {
+        let read = format!("  state lang = \"\"\n  action look\n    lang = langOf(\"{id}\")\n");
+        let view = "  view\n    column lang=\"ja\" id=\"quote\"\n      button \"Look\" press=look\n        text lang\n";
+        format!("component App\n{read}{view}")
+    };
+    assert_eq!(warned(&app("quote")), []);
+    let src = app("quotes");
+    assert_eq!(warned(&src), [(GEOMETRY.to_string(), 4)]);
+    let m = &messages(&src)[0];
+    assert!(
+        m.contains("the read answers the page's language on every host"),
+        "{m}"
+    );
+    assert!(m.contains("did you mean `langOf(\"quote\")`?"), "{m}");
 }
 
 /// What the compiler cannot see through is given the benefit of the doubt: a
@@ -733,6 +846,152 @@ fn a_geometry_read_in_a_child_is_checked_against_the_whole_view() {
     let src = app("frame(\"pane\")");
     assert_eq!(warned(&src), [(GEOMETRY.to_string(), 13)]);
     assert!(messages(&src)[0].contains("did you mean `frame(\"panel\")`?"));
+}
+
+const COMMAND: &str = "lower-command-id";
+
+/// A command whose literal id no element has does nothing, whatever its name.
+#[test]
+fn a_command_to_an_id_no_element_has_is_named() {
+    let app = |command: &str, attr: &str| {
+        format!("component App\n  action act\n    {command}\n  view\n    column\n      dialog {attr} aria-label=\"Ask\"\n        text \"Ask\"\n      button press=act\n        text \"Act\"\n")
+    };
+    for command in [
+        "scrollIntoView(\"ask\", block=\"end\", behavior=\"smooth\")",
+        "scrollBy(\"ask\", 0, 40)",
+        "focus(\"ask\")",
+        "showModal(\"ask\")",
+        "close(\"ask\")",
+    ] {
+        let src = app(command, "testId=\"ask\"");
+        assert_eq!(warned(&src), [(COMMAND.to_string(), 3)], "{command}");
+        let m = &messages(&src)[0];
+        assert!(
+            m.contains("so the command does nothing, except that Linux and Windows"),
+            "{m}"
+        );
+        assert!(
+            m.contains("`testId=\"ask\"` names an element for tests"),
+            "{m}"
+        );
+        for there in ["id=\"ask\"", "id=\"ask\" testId=\"other\"", "id=`a${1}`"] {
+            assert_eq!(warned(&app(command, there)), [], "{command} {there}");
+        }
+    }
+    // No element's id: a scroll of the page, a text and a computed name.
+    for command in ["scrollBy(0, 40)", "copyText(\"ask\")", "focus(`a${1}`)"] {
+        assert_eq!(warned(&app(command, "id=\"b\"")), [], "{command}");
+    }
+}
+
+/// `then=` runs its action also when the id is missing, so the warning names what it gets.
+#[test]
+fn a_command_with_then_to_an_id_no_element_has_names_the_outcome() {
+    let app = |command: &str, view: &str| {
+        format!("component App\n  state said = \"\"\n  action selected(outcome: string, start: number, end: number)\n    said = outcome\n  action finished(outcome: string)\n    said = outcome\n  action act\n    {command}\n  view\n    column\n      textarea {view} aria-label=\"Draft\"\n      button press=act\n        text said\n")
+    };
+    for (call, then, outcome) in [
+        (
+            "setSelectionRange(\"draft\", 1, 2",
+            ", then=selected)",
+            "so nothing is selected and `then=` runs its action with `\"unavailable\"`; give",
+        ),
+        (
+            "scrollIntoView(\"draft\"",
+            ", then=finished)",
+            "so nothing scrolls and `then=` runs its action with `\"removed\"`; give",
+        ),
+    ] {
+        for (command, so) in [
+            (format!("{call}{then}"), outcome),
+            (format!("{call})"), "so the command does nothing, except"),
+        ] {
+            let src = app(&command, "id=\"note\"");
+            assert_eq!(warned(&src), [(COMMAND.to_string(), 8)], "{command}");
+            let m = &messages(&src)[0];
+            assert!(m.contains(so), "{m}");
+            assert_eq!(warned(&app(&command, "id=\"draft\"")), [], "{command}");
+        }
+    }
+}
+
+/// The panels of `tabs` have an `id` that the compiler writes, `panel-${name}`.
+#[test]
+fn a_computed_id_is_only_a_name_that_its_text_allows() {
+    let app = |id: &str, attr: &str| {
+        format!("component App\n  action act\n    focus(\"{id}\")\n  view\n    column\n      button \"Act\" press=act\n      for n in [1, 2] key=n\n        text \"Row\" {attr}\n")
+    };
+    for (id, attr, named) in [
+        ("save", "id=`panel-${n}`", true),
+        ("panel-3", "id=`panel-${n}`", false),
+        ("save", "id=`${n}-row`", true),
+        ("9-row", "id=`${n}-row`", false),
+        ("save", "id=`${n}`", false),
+    ] {
+        assert_eq!(!warned(&app(id, attr)).is_empty(), named, "{id} {attr}");
+    }
+}
+
+/// An attribute that acts on another element by its literal id does nothing without one.
+#[test]
+fn an_attribute_that_names_a_missing_element_is_named_with_the_nearest_id() {
+    let app = |attr: &str, id: &str| {
+        format!("component App\n  state n = 1\n  view\n    column\n      button {attr}\n        text \"Act\"\n      if n > 1\n        column {id} popover=\"auto\" role=\"menu\"\n          text \"Body\"\n")
+    };
+    for (attr, so) in [
+        (
+            "command=\"toggle-popover\" commandfor",
+            "so the button's command does nothing",
+        ),
+        ("popovertarget", "so the button controls no popover"),
+        (
+            "contextPopover",
+            "so a long press or a right click opens no menu",
+        ),
+        (
+            "aria-controls",
+            "so the element controls nothing by that id",
+        ),
+    ] {
+        let name = attr.split_whitespace().last().unwrap();
+        let src = app(&format!("{attr}=\"dialgo\""), "id=\"dialog\"");
+        assert_eq!(warned(&src), [(COMMAND.to_string(), 5)], "{src}");
+        let m = &messages(&src)[0];
+        assert!(
+            m.starts_with(&format!("`{name}=\"dialgo\"` names no element")),
+            "{m}"
+        );
+        assert!(m.contains(so), "{m}");
+        assert!(
+            m.contains(&format!("did you mean `{name}=\"dialog\"`?")),
+            "{m}"
+        );
+        // The popover is in another branch, an id is computed or the name is empty.
+        for (value, id) in [
+            ("\"dialog\"", "id=\"dialog\""),
+            ("`dialgo${n}`", "id=\"dialog\""),
+            ("(n > 1 ? \"dialgo\" : \"dialog\")", "id=\"dialog\""),
+            ("\"dialog-1\"", "id=`dialog-${n}`"),
+            ("\"\"", "id=\"dialog\""),
+        ] {
+            let src = app(&format!("{attr}={value}"), id);
+            let named = warned(&src).into_iter().any(|(id, _)| id == COMMAND);
+            assert!(!named, "{src}");
+        }
+    }
+}
+
+/// `aria-controls` is a list of ids, and each one is looked up.
+#[test]
+fn each_missing_id_of_aria_controls_is_named_once() {
+    let src = "component App\n  view\n    column\n      Pick()\n      Pick()\n      text \"One\" id=\"one\"\ncomponent Pick\n  view\n    button aria-controls=\"one  tow two\" aria-label=\"Pick\" disabled=true\n      text \"Pick\"\n";
+    assert_eq!(
+        warned(src),
+        [(COMMAND.to_string(), 9), (COMMAND.to_string(), 9)]
+    );
+    let found = messages(src);
+    assert!(found[0].contains("`id=\"tow\"`"), "{found:?}");
+    assert!(found[1].contains("`id=\"two\"`"), "{found:?}");
 }
 
 const NAVIGATION_BACK: &str = "lower-navigation-back-id";
@@ -844,4 +1103,77 @@ fn navigation_back_checks_only_provably_missing_controls() {
     assert_eq!(back_warnings(src), []);
     let src = src.replace(" id=\"close\"", "");
     assert_eq!(back_warnings(&src), [(NAVIGATION_BACK.to_string(), 3)]);
+}
+
+const SHARED: &str = "lower-shared-twice";
+
+/// Two elements that show together and have one `sharedElement` name are named once, with both
+/// places.
+#[test]
+fn a_shared_element_name_on_two_elements_that_show_together_is_named() {
+    let app = |view: &str| {
+        let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
+        format!("component App\n  state open = false\n  action flip\n    open = !open\n  view\n    column\n{view}      button \"Flip\" press=flip\n")
+    };
+    for (view, line, places) in [
+        ("text \"A\" sharedElement=\"label\"\ntext \"B\" sharedElement=\"label\"", 7, "line 8, "),
+        (
+            "row\n  text \"A\" sharedElement=\"label\"\ncolumn\n  text \"B\" sharedElement=\"label\"\ntext \"C\" sharedElement=\"label\"",
+            8,
+            "line 10 and line 11, ",
+        ),
+        // One arm shows both of its elements.
+        (
+            "if open\n  text \"A\" sharedElement=\"label\"\n  text \"B\" sharedElement=\"label\"",
+            8,
+            "line 9, ",
+        ),
+    ] {
+        let src = app(view);
+        assert_eq!(warned(&src), [(SHARED.to_string(), line)], "{src}");
+        let m = &messages(&src)[0];
+        assert!(m.contains(&format!("is also on the element at {places}")), "{m}");
+        // The repair silences it.
+        let mut names = 0..;
+        let repaired: String = src
+            .split_inclusive("sharedElement=\"label")
+            .map(|part| match part.ends_with("label") {
+                true => format!("{part}-{}", names.next().unwrap()),
+                false => part.into(),
+            })
+            .collect();
+        assert_eq!(warned(&repaired), [], "{repaired}");
+    }
+    let twice =
+        app("Tag()\nTag()") + "component Tag\n  view\n    text \"A\" sharedElement=\"label\"\n";
+    assert_eq!(warned(&twice), [(SHARED.to_string(), 12)], "{twice}");
+    assert!(
+        messages(&twice)[0].contains("because its component is"),
+        "{twice}"
+    );
+}
+
+/// A name on two arms or two screens is how an element moves, and a computed name is unknown.
+#[test]
+fn a_shared_element_name_that_may_move_is_not_named() {
+    for view in [
+        "if open\n  text \"A\" sharedElement=\"label\"\nelse\n  text \"B\" sharedElement=\"label\"",
+        "if open\n  text \"A\" sharedElement=\"label\"\nif !open\n  text \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=\"label\"\nif open\n  text \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=(open ? \"label\" : \"\")\ntext \"B\" sharedElement=(open ? \"\" : \"label\")",
+        "text \"A\" sharedElement=\"\"\ntext \"B\" sharedElement=\"\"",
+        "text \"A\" sharedElement=\"label\" display=(open ? \"none\" : \"block\")\ntext \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=\"label\" class=Wide\ntext \"B\" sharedElement=\"label\"",
+        "for n in [1, 2] key=n\n  text \"Row\" sharedElement=`label-${n}`",
+        "column display=\"none\"\n  text \"A\" sharedElement=\"label\"\n  text \"B\" sharedElement=\"label\"",
+        "column navigationKey=\"home\"\n  text \"A\" sharedElement=\"label\"\ncolumn navigationKey=\"detail\"\n  text \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=\"label\"\ndialog id=\"ask\" aria-label=\"Ask\"\n  text \"B\" sharedElement=\"label\"",
+    ] {
+        let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
+        let src = format!("style Wide:\n  color=\"CanvasText\"\n  @media (max-width: 600px):\n    display=\"none\"\n\ncomponent App\n  state open = false\n  action flip\n    open = !open\n  view\n    column\n{view}      button \"Flip\" press=flip\n");
+        let named: Vec<_> = (warned(&src).into_iter())
+            .filter(|(id, _)| id == SHARED)
+            .collect();
+        assert_eq!(named, [], "{src}");
+    }
 }

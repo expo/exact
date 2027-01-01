@@ -12,6 +12,7 @@ use exact_layout::{
     AlignItems, FlexDirection, FlexWrap, LayoutRefusal, LayoutUnit, LeafMetrics, MeasureLeaf,
     NodeKey, Question, SolverFactory, SolverFrame,
 };
+use exact_layout_block::CheckedButton;
 use std::rc::Rc;
 
 fn pixel(value: &str) -> bool {
@@ -106,6 +107,19 @@ pub(crate) fn select_size(multiple: bool, size: u16) -> Result<[LayoutUnit; 2], 
     Ok([LayoutUnit::ZERO, parity::unit(16. * f32::from(rows))])
 }
 
+fn native_select(node: &DomNode) -> Result<[LayoutUnit; 2], String> {
+    let size = node.size_or_cols().ok_or("select size")?;
+    select_size(node.attrs.contains_key("multiple"), size)
+}
+
+pub(super) fn contained_select(node: &DomNode, style: &mut super::BoxStyle) -> Result<(), String> {
+    let native = native_select(node)?;
+    let axes = style.size_containment_mut();
+    axes.inline.get_or_insert(native[0]);
+    axes.block.get_or_insert(native[1]);
+    Ok(())
+}
+
 pub(super) fn selects(
     doc: &Document<'_>,
     styles: &[Resolved],
@@ -152,14 +166,10 @@ pub(super) fn selects(
         {
             return Err("select context".into());
         }
-        let size = node.size_or_cols().ok_or("select size")?;
-        let natural = select_size(node.attrs.contains_key("multiple"), size)?;
         if styles[i].size_containment.is_some() {
-            let axes = computed[i].style.size_containment_mut();
-            axes.inline.get_or_insert(natural[0]);
-            axes.block.get_or_insert(natural[1]);
+            contained_select(node, &mut computed[i].style)?;
         } else {
-            leaves[i] = Some(Rc::new(LeafMetrics::fixed(natural)));
+            leaves[i] = Some(Rc::new(LeafMetrics::fixed(native_select(node)?)));
         }
     }
     Ok(BTreeSet::from([body]))
@@ -371,15 +381,13 @@ pub(super) fn validate_box_sizing_edits(
 }
 
 pub(super) fn frame(
-    buttons: &BTreeMap<NodeKey, bool>,
+    buttons: &BTreeSet<NodeKey>,
     question: &Question,
     factory: SolverFactory,
 ) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
     let node = question.node;
-    let fits = *buttons.get(&node)?;
-    Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-        &question.kind,
-        fits,
-        move |kind| factory(node, kind),
-    ))))
+    let frame = buttons
+        .contains(&node)
+        .then(|| factory(node, &question.kind))?;
+    Some(frame.map(|frame| CheckedButton::around(frame, false)))
 }

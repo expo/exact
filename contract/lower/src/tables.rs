@@ -112,9 +112,14 @@ pub(crate) fn check(
     }
     if let Some((parent, (allowed, list))) = parent.and_then(|p| Some((p, holds(p)?))) {
         if !allowed.contains(&tag) {
+            let remedy = if (parent, tag) == ("dl", "link") {
+                ": put the `link` around a `dl` of its own"
+            } else {
+                ""
+            };
             return err(
                 content_id(parent),
-                format!("a `{parent}` holds {list}, not `{tag}`"),
+                format!("a `{parent}` holds {list}, not `{tag}`{remedy}"),
                 span,
             );
         }
@@ -201,7 +206,7 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
         tag: "tbody".into(),
         positional: Vec::new(),
         attrs: Vec::new(),
-        children: run,
+        children: run.into(),
         span,
         instance,
     };
@@ -226,8 +231,8 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
             } => Node::When {
                 tag: *tag,
                 cond: cond.clone(),
-                then: inner(then),
-                otherwise: inner(otherwise),
+                then: inner(then).into(),
+                otherwise: inner(otherwise).into(),
                 span: *span,
             },
             Node::Each {
@@ -244,7 +249,7 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
                 index: index.clone(),
                 list: list.clone(),
                 key: key.clone(),
-                body: inner(body),
+                body: inner(body).into(),
                 span: *span,
             },
             Node::Match {
@@ -256,8 +261,8 @@ fn bodies(children: &[Node], span: Span, instance: u32) -> Vec<Node> {
             } => Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), inner(&some.1)),
-                none: inner(none),
+                some: (some.0.clone(), inner(&some.1).into()),
+                none: inner(none).into(),
                 span: *span,
             },
             _ => c.clone(),

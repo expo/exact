@@ -15,7 +15,14 @@
 //! `k + 1` pumps. Each pump is charged [`PUMP_FUEL`] units and checks the deadline before it
 //! runs, so a pump that always returns `true` ends the turn with `TurnTimeout` within the
 //! turn's fuel or deadline. Each host request is one capability call and one reply string.
+//!
+//! A host with [`Arrays`] also takes byte arrays without making them text. After the request
+//! `@open`, `__exact_turn_host("@give", bytes)` returns a place for the next request's text, and
+//! `__exact_turn_host("@take", place)` returns the `ArrayBuffer` at a place in the last reply.
+//! Any other host refuses `@open`, so a script can ask before it makes its request.
 
+use crate::capsec::{http_bytes, http_headroom};
+use crate::carrier::arrays::Arrays;
 use crate::host::borrow_vm_str;
 use crate::is_callable;
 use ibex_heap::{CellHeader, CellKind, PromiseCell};
@@ -23,6 +30,7 @@ use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::{CapCallback, CapSlot};
 use ibex_vm::object::get_prop_result;
 use ibex_vm::promise::PROMISE_PENDING;
+use ibex_vm::typed_array::alloc_array_buffer_from_box;
 use ibex_vm::{Vm, VmError};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -40,6 +48,19 @@ pub trait TurnHost {
     /// The reply text for request `op` with payload `text`, or the message of the
     /// `TypeError` the guest sees.
     fn request(&mut self, op: &str, text: &str) -> Result<String, String>;
+
+    /// The arrays that cross beside the text, or `None` if the host takes only text.
+    fn arrays(&mut self) -> Option<&mut Arrays>;
+
+    /// The calls of a session actor, or `None` for a call without one.
+    fn actor(&mut self) -> Option<&mut dyn ActorCalls> {
+        None
+    }
+}
+
+/// Answers `__exact_turn_host("@actor.…", …)`, whose arguments cross as they are.
+pub trait ActorCalls {
+    fn call(&mut self, vm: &mut Vm, name: &str, args: &[JsValue]) -> Result<JsValue, JsValue>;
 }
 
 /// One call answered through a [`TurnHost`].
@@ -90,6 +111,20 @@ impl HostBinding {
                     "this call has no turn host; make it with call_with_turn_host",
                 ));
             };
+            let name = string_arg(vm, args, 0).filter(|name| name.starts_with("@actor."));
+            if let Some(name) = name.map(Cow::into_owned) {
+                // `undefined` tells the guest that this call has no actor.
+                return match host.try_borrow_mut() {
+                    Ok(mut host) => match host.actor() {
+                        Some(actor) => actor.call(vm, &name, &args[1..]),
+                        None => Ok(JsValue::UNDEFINED),
+                    },
+                    Err(_) => Err(vm.make_type_error("the turn host is busy")),
+                };
+            }
+            if let Some(crossed) = cross_array(vm, &host, args) {
+                return crossed;
+            }
             let reply = {
                 let (Some(op), Some(text)) = (string_arg(vm, args, 0), string_arg(vm, args, 1))
                 else {
@@ -117,6 +152,62 @@ impl HostBinding {
             }
         })
     }
+}
+
+/// Answers `@give` and `@take`. `None` leaves any other request, and each of a host without
+/// arrays, to the host's text.
+fn cross_array(
+    vm: &mut Vm,
+    host: &RefCell<dyn TurnHost>,
+    args: &[JsValue],
+) -> Option<Result<JsValue, JsValue>> {
+    let give = match &*string_arg(vm, args, 0)? {
+        "@give" => true,
+        "@take" => false,
+        _ => return None,
+    };
+    let mut host = host.try_borrow_mut().ok()?;
+    let arrays = host.arrays()?;
+    let reply = if give {
+        // The host's copies have the bound of an upload: what the realm could still hold.
+        let room = http_headroom(vm).saturating_sub(arrays.given_bytes());
+        match http_bytes(vm, *args.get(1)?) {
+            Some(bytes) if bytes.len() > room => {
+                let size = bytes.len();
+                return Some(Err(no_room(vm, size)));
+            }
+            Some(bytes) => arrays
+                .give(bytes)
+                .map(|place| vm.alloc_str(&place).map(JsValue::from_string)),
+            None => Err("@give takes an attached byte array".into()),
+        }
+    } else {
+        match arrays.take(&string_arg(vm, args, 1)?) {
+            Ok(bytes) => {
+                // An allocation that fails ends the call before the script can name the size.
+                if bytes.len() > http_headroom(vm) {
+                    let _ = vm.collect_major_at_safepoint();
+                }
+                if bytes.len() > http_headroom(vm) {
+                    return Some(Err(no_room(vm, bytes.len())));
+                }
+                let buffer = alloc_array_buffer_from_box(vm, bytes.into_boxed_slice());
+                Ok(buffer.map(JsValue::from_object))
+            }
+            Err(message) => Err(message),
+        }
+    };
+    Some(match reply {
+        Ok(value) => value.map_err(|_| vm.make_range_error("out of memory")),
+        Err(message) => Err(vm.make_type_error(&message)),
+    })
+}
+
+fn no_room(vm: &mut Vm, bytes: usize) -> JsValue {
+    let limit = vm.heap.max_heap_bytes >> 20;
+    vm.make_range_error(&format!(
+        "app.ts has {limit} MiB of memory, which has no room for these {bytes} bytes"
+    ))
 }
 
 fn string_arg<'a>(vm: &'a Vm, args: &[JsValue], index: usize) -> Option<Cow<'a, str>> {

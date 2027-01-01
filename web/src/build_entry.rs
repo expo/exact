@@ -66,19 +66,79 @@ pub struct DevSession {
 struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
+    app_code: crate::app_data::code::Cache,
+    site: crate::module_edit::Cache,
+    /// The last client shell had no view worth a file of its own, so the next build does not try
+    /// to split it first.
+    whole_shell: bool,
+    split: crate::regions::kept::Kept,
+    surfaces: Option<crate::world::Compile>,
 }
 
 impl DevSession {
+    /// A session whose builds compile the types under `surfaces` in `app.json`.
+    pub fn with_surfaces(compile: crate::world::Compile) -> Self {
+        let mut session = Self::default();
+        session.cache.surfaces = Some(compile);
+        session
+    }
+
     #[cfg(test)]
     pub(crate) fn bundle_builds(&self) -> usize {
         self.cache.app_bundle.builds()
     }
 
+    #[cfg(test)]
+    pub(crate) fn sites_reused(&self) -> usize {
+        self.cache.site.reused
+    }
+
+    #[cfg(test)]
+    pub(crate) fn app_code_builds(&self) -> usize {
+        self.cache.app_code.builds()
+    }
+
+    /// Publish into a new generation when the watcher reports exactly one changed input.
+    /// The caller supplies the site of the last successful observed build.
+    pub fn publish_translation(
+        &mut self,
+        old: &Path,
+        out: &Path,
+        path: &Path,
+    ) -> Option<(String, Vec<PathBuf>)> {
+        if std::env::var_os("EXACT_EMIT_PLAN").is_some() {
+            return None;
+        }
+        let mut edit = self.cache.site.translation.take()?;
+        let tag = edit.publish(old, out, path, &self.cache.assets)?;
+        let paths = edit.paths.clone();
+        self.cache.site.translation = Some(edit);
+        Some((tag, paths))
+    }
+
+    /// Call this when the last build is not published. The next edit then needs a whole build.
+    pub fn forget_translation(&mut self) {
+        self.cache.site.translation = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publication_work(&self) -> (usize, usize) {
+        (self.cache.site.compilations, self.cache.site.projections)
+    }
+
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
-        self.compiler.observe_source_paths(|session| {
+        self.cache.site.translation = None;
+        let result = self.compiler.observe_source_paths(|session| {
             build_cached(options, session, Measure::RawOnly, Some(&mut self.cache))
-        })
+        });
+        if result.0.exit_code != 0 {
+            self.cache.site.translation = None;
+        }
+        if let Some(edit) = &mut self.cache.site.translation {
+            edit.paths.clone_from(&result.1);
+        }
+        result
     }
 }
 
@@ -88,6 +148,21 @@ pub fn build_dev(options: &Build, dev: &mut DevSession) -> Envelope {
         &mut dev.compiler,
         Measure::RawOnly,
         Some(&mut dev.cache),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn build_dev_with_census(
+    options: &Build,
+    dev: &mut DevSession,
+    census: &mut census::Census,
+) -> Envelope {
+    build_cached_in(
+        options,
+        &mut dev.compiler,
+        Measure::RawOnly,
+        Some(&mut dev.cache),
+        census,
     )
 }
 
@@ -105,28 +180,57 @@ fn build_cached(
     options: &Build,
     session: &mut contract::CompileSession,
     measure: Measure,
-    mut cache: Option<&mut DevCache>,
+    cache: Option<&mut DevCache>,
 ) -> Envelope {
     let mut census = census::Census::default();
+    build_cached_in(options, session, measure, cache, &mut census)
+}
+
+fn build_cached_in(
+    options: &Build,
+    session: &mut contract::CompileSession,
+    measure: Measure,
+    mut cache: Option<&mut DevCache>,
+    census: &mut census::Census,
+) -> Envelope {
+    // All builds of the session number the elements alike, also those of a shell that stays whole.
+    session.spaced_views = options.development && cache.is_some();
     if let Some(cache) = &mut cache {
+        census.dev_previews = true;
+        census.dev_split = options.development && !cache.whole_shell;
+        census.kept_split = (census.dev_split).then(|| std::mem::take(&mut cache.split));
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
+        census.app_code = Some(std::mem::take(&mut cache.app_code));
+        // Only a development build may keep its documents (LLP 1243.001 D5).
+        census.dev_site = (options.development).then(|| std::mem::take(&mut cache.site));
+        census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
     let prepared = prepare_for(
         options,
-        &mut census,
+        census,
         None,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
         None,
         Some(session),
-        &mut Path::canonicalize,
+        &mut |path| {
+            // Most of the names that a resolver looks up have no file.
+            path.symlink_metadata()?;
+            path.canonicalize()
+        },
     );
-    let result = publish(options, &mut census, measure, start, prepared);
-    if let Some(cache) = cache.filter(|_| result.exit_code == 0) {
-        cache.assets = census.asset_cache.unwrap_or_default();
-        cache.app_bundle = census.app_bundle.unwrap_or_default();
+    let result = publish(options, census, measure, start, prepared);
+    if let Some(cache) = cache {
+        cache.split = census.kept_split.take().unwrap_or_default();
+        cache.app_code = census.app_code.take().unwrap_or_default();
+        cache.site = census.dev_site.take().unwrap_or_default();
+        cache.app_bundle = census.app_bundle.take().unwrap_or_default();
+        if result.exit_code == 0 {
+            cache.whole_shell = !census.dev_split;
+            cache.assets = census.asset_cache.take().unwrap_or_default();
+        }
     }
     result
 }
@@ -187,6 +291,8 @@ pub(crate) fn build_for(
     census: &mut census::Census,
 ) -> Envelope {
     let start = Instant::now();
+    census.offline = true;
+    census.surfaces = crate::world::Compiler::new(recording.and_then(|r| r.surfaces));
     let prepared = prepare_for(
         options,
         census,
@@ -209,14 +315,40 @@ fn publish(
 ) -> Envelope {
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
-            match output::publish_recorded(
-                &options.out,
-                prepared.files,
-                prepared.receipt,
-                &mut prepared.assets,
-                measure,
-            ) {
+            #[cfg(test)]
+            crate::unbound_tests::check(&prepared.files);
+            let packing = contract_syntax::progress::phase("web_assets", || {
+                [
+                    ("files", prepared.files.len()),
+                    ("assets", prepared.assets.len()),
+                ]
+            });
+            let server = prepared
+                .server
+                .map(|server| server.archive(census, &prepared.plan))
+                .transpose();
+            let published = server.and_then(|server| {
+                output::emit_plan(&options.out, &prepared.plan)?;
+                output::publish_recorded(
+                    &options.out,
+                    prepared.files,
+                    prepared.receipt,
+                    &mut prepared.assets,
+                    measure,
+                    server,
+                )
+            });
+            match published {
                 Ok(mut outcome) => {
+                    packing.end(|| {
+                        [
+                            ("files", outcome.artifacts.len()),
+                            (
+                                "bytes",
+                                outcome.artifacts.iter().map(|a| a.bytes as usize).sum(),
+                            ),
+                        ]
+                    });
                     if census.asset_cache.is_some() || census.paint.is_some() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
                     }
@@ -234,15 +366,15 @@ fn publish(
                     }
                     outcome.findings = prepared.warnings;
                     if !prepared.control_needs.is_empty() {
-                        outcome.text += &control::admission::notes(
+                        outcome.text += &control::large_presses::notes(
                             prepared.control_needs.iter().filter_map(|(file, needs)| {
-                                Some((
-                                    file.as_str(),
-                                    needs.early_input.as_ref()?,
-                                    needs.early_input_source.as_ref(),
-                                ))
+                                Some((file.as_str(), needs.early_presses.as_ref()?))
                             }),
                         );
+                        outcome.text +=
+                            &control::admission::notes(prepared.control_needs.iter().filter_map(
+                                |(file, needs)| Some((file.as_str(), needs.early_input.as_ref()?)),
+                            ));
                         outcome.result["control_needs"] = json!(prepared.control_needs);
                     }
                     if !prepared.layout_warnings.is_empty() {
@@ -255,15 +387,38 @@ fn publish(
                         outcome.result["static_route_reasons"] =
                             json!(prepared.static_route_reasons);
                     }
+                    if let Some(loading) = &prepared.route_loading {
+                        let carried: Vec<&str> = loading.carried().collect();
+                        if !carried.is_empty() {
+                            outcome.text.push_str(&format!(
+                                "\nOther pages carry the views of: {}. See route_loading in --json",
+                                carried.join(", ")
+                            ));
+                        }
+                        outcome.result["route_loading"] = json!(loading);
+                    }
                     list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
                     if let Some(regions) = prepared.regions {
                         outcome.result["regions"] = regions;
                     }
-                    if let Some((policies, worker)) = prepared.reader_policies {
+                    if let Some(policies) = prepared.head_policies {
+                        outcome.result["head_policies"] = policies;
+                    }
+                    if let Some(policy) = prepared.permissions_policy {
+                        outcome.result["permissions_policy"] = policy.into();
+                    }
+                    if prepared.local_workers {
+                        outcome.result["local_workers"] = true.into();
+                    }
+                    if let Some((policies, worker, reader_wasm)) = prepared.reader_policies {
                         if let Some(name) = worker {
                             outcome.result["reader_worker"] = name.into();
+                            outcome.result["reader_wasm"] = reader_wasm.into();
                         }
                         outcome.result["reader_policies"] = policies;
+                    }
+                    if let Some(previews) = prepared.previews {
+                        previews.record(&mut outcome.result);
                     }
                     if !prepared.statuses.is_empty() {
                         outcome.result["statuses"] = json!(prepared.statuses);
@@ -344,15 +499,18 @@ pub(super) fn compile_publication_warned(
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
+    #[cfg(test)]
+    if let Some(cache) = &mut census.dev_site {
+        cache.compilations += 1;
+    }
     let mut lowered_warnings = Vec::new();
-    let source = match (session, census.compile_session.as_mut()) {
-        (Some(dev), _) => dev.compile_path_mapped_with_omissions(entry, development)?,
-        (None, Some(session)) => session.compile_path_mapped_with_omissions_and_warnings(
+    let source = match session.or(census.compile_session.as_mut()) {
+        Some(session) => session.compile_path_mapped_with_omissions_and_warnings(
             entry,
             development,
             &mut lowered_warnings,
         )?,
-        (None, None) => contract::compile_path_mapped_with_omissions_and_warnings(
+        None => contract::compile_path_mapped_with_omissions_and_warnings(
             entry,
             development,
             &mut lowered_warnings,
@@ -362,9 +520,14 @@ pub(super) fn compile_publication_warned(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("app.contract");
-    let layout_warnings = lowered_warnings
+    let (layout, others): (Vec<_>, Vec<_>) = lowered_warnings.into_iter().partition(|w| {
+        matches!(
+            w.id.as_str(),
+            "lower-width-padding" | "lower-visible-ellipsis"
+        )
+    });
+    let mut layout_warnings: Vec<_> = layout
         .into_iter()
-        .filter(|w| w.id == "lower-width-padding")
         .map(|w| {
             format!(
                 "{file}:{}:{}: [{}] {}",
@@ -372,6 +535,12 @@ pub(super) fn compile_publication_warned(
             )
         })
         .collect();
+    if !others.is_empty() {
+        let (n, s) = (others.len(), if others.len() == 1 { "" } else { "s" });
+        layout_warnings.push(format!(
+            "run `exact check web` to read {n} compiler warning{s}"
+        ));
+    }
     #[cfg(test)]
     {
         census.omitted_records += source.1.omitted_style_record_count();

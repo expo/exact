@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {chromium, chromiumSandboxArgs} from '../../tools/browser/launch.mjs';
 import {tool} from '../../tools/browser/paths.mjs';
+import {inlineDevelopment} from './support/route-scripts.mjs';
 import {
   assertExecutableFile,
   assertExpectedTranscript,
@@ -90,28 +91,16 @@ component App:
 `;
 
 function mutatePublicationHtml(html, seed, mode) {
-  if (!seed) return html;
   const isChromeExpr = '/\\b(?:Headless)?Chrome\\//.test(navigator.userAgent)';
-  if (seed === 'android-platform-divergence') {
-    return replaceOnce(html, 'function routeCapture(){',
-      `function routeCapture(){if(/\\bAndroid\\b/.test(navigator.userAgent)&&${isChromeExpr})return;`,
-      `${seed} (${mode})`);
-  }
-  if (seed === SEED_NAME) {
-    return replaceOnce(
-      html,
-      'function routeCapture(){',
-      `function routeCapture(){if(${isChromeExpr})return;`,
-      `${seed} (${mode})`,
-    );
-  }
-  if (seed === 'peer-platform-divergence') {
-    return replaceOnce(
-      html,
-      'function routeCapture(){',
-      `function routeCapture(){if(!${isChromeExpr})return;`,
-      `${seed} (${mode})`,
-    );
+  const skipped = {
+    'android-platform-divergence': `/\\bAndroid\\b/.test(navigator.userAgent)&&${isChromeExpr}`,
+    [SEED_NAME]: isChromeExpr,
+    'peer-platform-divergence': `!${isChromeExpr}`,
+  }[seed];
+  if (skipped) {
+    // A page that adopts its first visit takes the event of a navigation here.
+    const capture = html.match(/function routeCapture\(\w*\)\{/)?.[0] ?? 'function routeCapture(';
+    return replaceOnce(html, capture, `${capture}if(${skipped})return;`, `${seed} (${mode})`);
   }
   if (seed === 'chrome-geometry-divergence') {
     const patch = `<script>if(${isChromeExpr}){const s=document.createElement('style');s.textContent='[data-testid="card-b"]{height:72px!important}';document.head.append(s);}</script></head>`;
@@ -231,7 +220,10 @@ function servePublication(outDir, mode) {
       const filePath = join(outDir, rel);
       if (!existsSync(filePath)) return new Response('not found', {status: 404});
       if (filePath.endsWith('.html')) {
-        const html = mutatePublicationHtml(readFileSync(filePath, 'utf8'), activeSeed, mode);
+        const published = readFileSync(filePath, 'utf8');
+        const html = activeSeed
+          ? mutatePublicationHtml(inlineDevelopment(outDir, published), activeSeed, mode)
+          : published;
         return new Response(html, {headers: {'content-type': 'text/html; charset=utf-8'}});
       }
       const contentType = filePath.endsWith('.js')
@@ -346,6 +338,13 @@ async function assertKeyboardControl(page, testId, label, {focus = false, requir
 
 async function focusKeyboardReachable(page, testId, label) {
   await assertKeyboardControl(page, testId, label, {focus: true});
+}
+
+// Tab stops only at the selected tab of a tab list. The arrow keys reach the others.
+async function arrowTo(page, from, key, to, label) {
+  await focusKeyboardReachable(page, from, `${label} ${from}`);
+  await page.keyboard.press(key);
+  await assertKeyboardControl(page, to, `${label} ${to}`, {requireFocused: true});
 }
 
 async function snapshotStep(page, stepName, initialHistoryLength) {
@@ -629,14 +628,14 @@ async function drivePage(context, origin, engineLabel, mode, {disableNavigationA
     }, backTimeoutMs);
     await record('back-home');
 
-    await focusKeyboardReachable(page, 'tab-other', `${engineLabel} tab-other`);
+    await arrowTo(page, 'tab-home', 'ArrowRight', 'tab-other', engineLabel);
     await page.keyboard.press('Enter');
     await wait('select /other', () => location.pathname === '/other'
       && document.querySelector('[data-testid="tab-other"]')?.getAttribute('aria-selected') === 'true'
       && document.getElementById('panel-other')?.inert === false);
     await record('switched-other');
 
-    await focusKeyboardReachable(page, 'tab-home', `${engineLabel} tab-home`);
+    await arrowTo(page, 'tab-other', 'ArrowLeft', 'tab-home', engineLabel);
     await page.keyboard.press('Enter');
     await wait('select /', () => {
       const heading = document.querySelector('[data-testid="home-heading"]');
@@ -844,7 +843,7 @@ beforeAll(async () => {
     const built = Bun.spawnSync([publisher, ...args], {cwd: ROOT});
     expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
     const html = readFileSync(join(outDir, 'index.html'), 'utf8');
-    await assertPublicationModeSurface(scriptExtractor, html, mode);
+    await assertPublicationModeSurface(scriptExtractor, inlineDevelopment(outDir, html), mode);
     indexHtmls[mode] = html;
     servers.set(mode, servePublication(outDir, mode));
   }

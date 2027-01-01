@@ -18,6 +18,13 @@ fn findings(dir: &Path, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// The findings of `check android`, without what this machine lacks for the build.
+fn android(dir: &Path) -> Vec<String> {
+    let mut found = findings(dir, &["check", "android"]);
+    found.retain(|m| !m.starts_with("An Android build of this app will stop."));
+    found
+}
+
 fn refused(dir: &Path, host: &str, reason: &str) {
     let check = findings(dir, &["check", host]);
     let build = findings(dir, &["build", host, "--plan"]);
@@ -27,6 +34,180 @@ fn refused(dir: &Path, host: &str, reason: &str) {
             .any(|s| s.contains(reason) && build.contains(s)),
         "{host} expected {reason:?}, check {check:?}, build {build:?}"
     );
+}
+
+#[cfg(windows)]
+fn windows_actor() -> TempDir {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let manifest = json!({
+        "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":{"scope":"session-reset","sources":["count"]}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    root
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_refuses_before_compiling_typescript() {
+    let root = windows_actor();
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
+
+    for command in ["build ios", "build ios --profile Direct"] {
+        let build = mobile(dir, command, false);
+        let finding = &build["findings"][0];
+        assert_eq!(build["findings"].as_array().unwrap().len(), 1, "{build}");
+        assert_eq!(finding["id"], "build.host-unavailable", "{build}");
+        assert!(finding["message"]
+            .as_str()
+            .unwrap()
+            .contains("macOS with Xcode"));
+    }
+    let release = mobile(dir, "build ios --release", false);
+    let reason = release["findings"][0]["message"].as_str().unwrap();
+    assert!(reason.contains("physical iPhone"), "{release}");
+
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let plan = mobile(dir, "build ios --plan", false);
+    let findings = &plan["findings"];
+    assert_eq!(findings[0]["id"], "build.host-unavailable", "{plan}");
+    let host = findings[0]["message"].as_str().unwrap();
+    let tools = findings[1]["message"].as_str().unwrap();
+    assert!(host.contains("macOS with Xcode"), "{plan}");
+    assert!(tools.contains("[contract-ts-tools-missing]"), "{plan}");
+    assert!(tools.contains("EXACT_TS_TOOLS_DIR"), "{plan}");
+    assert_eq!(plan["exit_code"], 3, "{plan}");
+
+    for (options, reason) in [
+        ("--host-pack pack", "standalone development"),
+        ("--export-host-pack", "standalone development"),
+        ("--allow-unpinned-host-pack", "standalone development"),
+        ("--sdk device", "--unsigned"),
+        ("--sdk invalid", "simulator"),
+        ("--dmg", "app.json identity"),
+    ] {
+        for mode in ["--plan", "--profile Direct"] {
+            let out = mobile(dir, &format!("build ios {options} {mode}"), false);
+            assert_eq!(out["exit_code"], 1, "{options} {mode} {out}");
+            let message = out["findings"][0]["message"].as_str().unwrap();
+            assert!(message.contains(reason), "{out}");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_keeps_source_errors_without_tools() {
+    let root = windows_actor();
+    let dir = root.path();
+    let check = |command, reason: &str| {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], 1, "{out}");
+        let finding = &out["findings"][0];
+        assert_eq!(finding["id"], "check.finding", "{out}");
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{out}");
+        out
+    };
+    check("build ios", "app.ts");
+    check("build ios --plan", "app.ts");
+    let entry = dir.join("app.ts");
+    let grant = r#"export const grants = "sqlite.open app:/data/probe.db";
+export function count() { return 1 }"#;
+    fs::write(&entry, grant).unwrap();
+    for command in [
+        "build ios --dmg",
+        "build ios --plan --dmg",
+        "build ios --plan",
+    ] {
+        let out = check(command, "sqlite.open");
+        assert_eq!(out["findings"].as_array().unwrap().len(), 1, "{out}");
+    }
+    fs::write(entry, "export function count() { return 1 }").unwrap();
+
+    let path = dir.join("app.json");
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(&path, manifest.replace("session-reset", "session")).unwrap();
+    check("build ios", "/dataActor/scope");
+    let mut valid: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    valid["env"] = json!(["EXACT_TEST_ACTOR_START"]);
+    fs::write(path, valid.to_string()).unwrap();
+
+    fs::write(dir.join("app.contract"), "component").unwrap();
+    check("build ios --plan", "[syntax-expected-name]");
+    check("build ios --plan --dmg", "[syntax-expected-name]");
+    fs::write(dir.join("app.contract"), APP).unwrap();
+
+    fs::write(dir.join(".env"), [0xff]).unwrap();
+    check("build ios --plan", ".env");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_keeps_warnings_without_tools() {
+    let root = windows_actor();
+    let dir = root.path();
+    let path = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["apple"] = json!({"permissions":{"NSCameraUsageDescription":"Take a picture."}});
+    fs::write(path, manifest.to_string()).unwrap();
+    let entry = r#"export const grants = "net.fetch https://api.example.test";
+export function count() { return 1 }"#;
+    fs::write(dir.join("app.ts"), entry).unwrap();
+
+    let strict = mobile(dir, "build ios --plan --strict", false);
+    assert_eq!(strict["exit_code"], 1, "{strict}");
+    let warnings = strict["findings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2, "{strict}");
+    assert!(
+        warnings.iter().all(|d| d["id"] == "check.warning"),
+        "{strict}"
+    );
+    for (command, code, first) in [
+        ("build ios", 3, "build.host-unavailable"),
+        ("build ios --plan", 3, "build.host-unavailable"),
+        ("build ios --dmg", 1, "check.finding"),
+        ("build ios --plan --dmg", 1, "check.finding"),
+    ] {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], code, "{out}");
+        assert_eq!(out["findings"][0]["id"], first, "{out}");
+        let all = out["findings"].as_array().unwrap();
+        assert!(all.ends_with(warnings), "{out}");
+    }
+}
+
+#[test]
+fn ios_check_without_typescript_tools_warns_unless_the_app_needs_an_actor() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let check = |command, code| {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], code, "{out}");
+        let [finding] = out["findings"].as_array().unwrap().as_slice() else {
+            panic!("{out}");
+        };
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains("EXACT_TS_TOOLS_DIR"), "{message}");
+        finding.clone()
+    };
+    for warning in [check("check ios", 0), check("check ios --strict", 1)] {
+        assert_eq!(warning["id"], "check.warning");
+        assert_eq!(warning["actual"], "contract-ts-tools-missing");
+    }
+
+    let manifest = json!({
+        "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":{"scope":"session-reset","sources":["count"]}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    assert_eq!(check("check ios", 1)["id"], "check.finding");
 }
 
 #[test]
@@ -55,16 +236,60 @@ fn seeded_data_actor_admission() {
         json!({"sources":["count"]}),
         json!({"scope":"session-reset","sources":[]}),
         json!({"scope":"session-reset","sources":["count","other"]}),
-        json!({"scope":"session-reset","sources":["count","count"]}),
         json!({"scope":"session-reset","sources":["missing"]}),
     ] {
         manifest(bad);
         refused(dir, "ios", "dataActor");
     }
+    manifest(json!({"scope":"session-reset","sources":["count","count"]}));
+    refused(dir, "ios", "duplicate");
     manifest(actor.clone());
-    for host in ["android", "web", "linux"] {
-        refused(dir, host, "standalone");
+    write(
+        "app.ts",
+        r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  return (await fetch("https://api.example.test/", { method: "GET" })).status;
+}"#,
+    );
+    if cfg!(windows) {
+        refused(dir, "android", "source checkout");
+    } else {
+        assert_eq!(android(dir), [""; 0]);
+        write(
+            "app.ts",
+            r#"import { fetch } from "exact:fetch";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  const reply = await fetch("https://api.example.test/");
+  await reply.body.cancel();
+  return reply.status;
+}"#,
+        );
+        assert_eq!(android(dir), [""; 0]);
     }
+    write(
+        "app.ts",
+        r#"export const grants = "secret.keep token"
+export function count() { return 1 }"#,
+    );
+    refused(dir, "android", "secret.keep");
+    write(
+        "app.ts",
+        r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return 1 }"#,
+    );
+    assert!(findings(dir, &["check", "android"])
+        .iter()
+        .any(|s| s.contains("net.websocket")));
+    write("app.ts", "export function count() { return 1 }");
+    assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
+    // Another system refuses a release build before it reads the app.
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert_eq!(findings(dir, &["check", "linux", "--release"]), [""; 0]);
+    }
+    let web = findings(dir, &["check", "web"]);
+    assert!(!web.iter().any(|s| s.contains("dataActor")), "{web:?}");
     write(
         "app.contract",
         &APP.replace("home \"/\"", "home \"/\" render=build"),
@@ -96,25 +321,80 @@ fn seeded_data_actor_admission() {
         &format!("use count from \"local/localdata\"\n{APP}"),
     );
     refused(dir, "ios", "app source");
-    manifest(actor.clone());
+    write(
+        "modules/localdata/module.contract",
+        "module:\n  async read() -> number\n",
+    );
     write("app.contract", APP);
+    write("app.ts", "import {read} from 'local/localdata'; export async function count() { return await read() }");
+    fs::create_dir_all(dir.join("modules/localdata/android")).unwrap();
+    write(
+        "modules/localdata/android/Localdata.kt",
+        "package exact.local.localdata\n\nsuspend fun read(): Double = 1.0\n",
+    );
+    // `exact check` also warns on a machine without the compiler of Android builds.
+    let mut android = findings(dir, &["check", "android"]);
+    android.retain(|s| !s.contains("exact-ts-build"));
+    assert_eq!(android, [""; 0]);
+    manifest(actor.clone());
     fs::remove_file(dir.join("app.ts")).unwrap();
     write("app.ibc", "stale");
     refused(dir, "ios", "app.ts");
+    write("app.ts", "export function count() { return 1 }");
+    manifest(json!({"scope":"session-reset","sources":["count","other"]}));
+    write(
+        "app.contract",
+        &APP.replace(
+            "  view:",
+            "  resource b = other() as shape number else empty()\n  view:",
+        ),
+    );
+    refused(dir, "ios", "other");
+    write(
+        "app.ts",
+        "let n = 0; export function count() { return ++n } export function other() { return ++n }",
+    );
+    for host in ["ios", "macos"] {
+        assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
+        assert_eq!(
+            findings(dir, &["build", host, "--plan"]),
+            Vec::<String>::new()
+        );
+    }
+    manifest(actor.clone());
+    write("app.contract", APP);
     write("app.ts", "export function count() { return 1 }");
     let resident =
         exact_apple_tool::build::resident::Resident::preflight("actor", dir).unwrap_err();
     assert!(resident.outcome().findings[0]
         .message
         .contains("standalone"));
-    write("app.json", &json!({
-        "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
-        "dataActor":actor, "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
-    }).to_string());
-    write("app.contract", &APP.replace("shape number", "shape string"));
-    write("app.ts", "export function count() { return 'ready' }");
-    for host in ["ios", "macos"] {
-        refused(dir, host, "separate background handler");
+    write(
+        "app.ts",
+        "export function count() { return 'ready' } export function other() { return 'ready' }",
+    );
+    let strings = APP.replace("shape number", "shape string");
+    let both = strings.replace(
+        "  view:",
+        "  resource b = other() as shape string else empty()\n  view:",
+    );
+    for (sources, app) in [
+        (json!(["count"]), &strings),
+        (json!(["other", "count"]), &both),
+    ] {
+        write(
+            "app.json",
+            &json!({
+                "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
+                "dataActor":{"scope":"session-reset","sources":sources},
+                "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
+            })
+            .to_string(),
+        );
+        write("app.contract", app);
+        for host in ["ios", "macos"] {
+            refused(dir, host, "separate background handler");
+        }
     }
     write("app.ts", "export function count() { return 1 }");
     let account = include_str!("../../../contract/tests/fixtures/account/app.contract");
@@ -131,7 +411,18 @@ fn seeded_data_actor_admission() {
             "  resource a = count() as shape number else empty()\n  resource account",
         ),
     );
-    refused(dir, "ios", "standalone");
+    refused(dir, "macos", "bundled `app.ibc`");
+    fs::remove_file(dir.join("app.ibc")).unwrap();
+    assert_eq!(findings(dir, &["check"]), Vec::<String>::new());
+    for host in ["ios", "macos"] {
+        assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
+        let errors = findings(dir, &["check", host, "--release"]);
+        if host == "macos" {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert!(errors.iter().any(|s| s.contains("dataActor")), "{errors:?}");
+        }
+    }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
     write("app.contract", APP);
@@ -141,21 +432,29 @@ fn seeded_data_actor_admission() {
         for mode in [
             &["--release"][..],
             &["--host-pack", "pack"],
-            &["--profile", "app-store"],
+            &["--release", "--profile", "app-store"],
             &["--profile", "app-drop"],
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
+            if host == "macos" && mode[0] == "--release" {
+                assert!(check.is_empty() && build.is_empty(), "{check:?} {build:?}");
+                continue;
+            }
             assert!(
-                check.iter().any(|s| s.contains("physical iPhone")
-                    && s.contains("exact build ios --sdk simulator")
-                    && build.contains(s)),
+                check
+                    .iter()
+                    .any(|s| s.contains("exact build ios --sdk device --unsigned")
+                        && s.contains("exact build ios --sdk simulator")
+                        && build.contains(s)),
                 "{check:?} {build:?}"
             );
         }
     }
     let default = exact_cli::run(&["build", "ios", "--plan"].map(String::from), dir);
     assert_eq!(default.result["sdk"], "simulator");
+    #[cfg(windows)]
+    assert_eq!(default.result["state"], "blocked");
     for mode in [
         &["--sdk", "device"][..],
         &["--sdk", "simulator", "--unsigned"],
@@ -170,7 +469,7 @@ fn seeded_data_actor_admission() {
         );
     }
     for mode in [
-        &["--sdk", "simulator"][..],
+        &["--sdk", "simulator", "--profile", "Direct"][..],
         &["--sdk", "device", "--unsigned"],
     ] {
         assert!(findings(dir, &[&["check", "ios"][..], mode].concat()).is_empty());
@@ -206,8 +505,8 @@ fn seeded_data_actor_admission() {
         .any(|s| s.contains("count")));
     for expr in [
         "fetch('/')",
-        "new WebSocket('/')",
         "new EventSource('/')",
+        "new WebSocket('wss://a.example.test')",
         "setTimeout(()=>1,0)",
         "setInterval(()=>1,0)",
         "clearTimeout(0)",
@@ -217,16 +516,17 @@ fn seeded_data_actor_admission() {
             "app.ts",
             &format!("export function count() {{ {expr}; return 1 }}"),
         );
-        refused(
-            dir,
-            "ios",
-            expr.trim_start_matches("new ").split('(').next().unwrap(),
-        );
+        let name = expr.trim_start_matches("new ").split('(').next().unwrap();
+        if ["fetch", "EventSource"].contains(&name) {
+            refused(dir, "ios", name);
+        } else {
+            assert_eq!(findings(dir, &["check", "ios"]), [""; 0], "{expr}");
+        }
     }
 }
 
 #[test]
-fn seeded_data_actor_hostless_rejects_stateless_execution() {
+fn seeded_data_actor_keeps_its_module_in_a_test() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
     fs::write(
@@ -267,10 +567,25 @@ component App:
         "dataActor":{"scope":"session-reset","sources":["count"]}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    let reasons = findings(dir, &["test"]);
+    let again = "clock settle\n  expect text \"answer\" == \"Count 1\"\n";
+    let test = fs::read_to_string(dir.join("app.test.contract")).unwrap();
+    let (first, _) = test.rsplit_once(again).unwrap();
+    let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
+    fs::write(dir.join("app.test.contract"), kept).unwrap();
+    assert!(findings(dir, &["test"]).is_empty());
+    let run = |args: &[&str]| {
+        let mut command = Command::new(exact_bin());
+        command.args(args).current_dir(dir).output().unwrap()
+    };
+    let verify = run(&["verify", ".", "--json"]);
+    // The session that `verify` starts outlives the command and its refusal.
+    assert!(run(&["close"]).status.success());
+    let said = String::from_utf8_lossy(&verify.stdout);
+    let refusal =
+        "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
     assert!(
-        reasons.iter().any(|s| s.contains("dataActor")),
-        "{reasons:?}"
+        said.contains(refusal) && said.contains("exact build android"),
+        "{said}"
     );
 }
 
@@ -299,6 +614,7 @@ fn seeded_data_actor_product_admission() {
         host_target: Target::parse(TARGET).unwrap(),
         host_env: Default::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap_err();
     assert!(stamp.message.contains("dataActor"), "{stamp:?}");
@@ -330,7 +646,7 @@ fn seeded_data_actor_product_admission() {
             ..Default::default()
         };
         let why = exact_macos::build_app(dir, &options).unwrap_err();
-        assert!(why.contains("dataActor"), "{why}");
+        assert!(why.contains("app.ts"), "{why}");
     }
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     manifest["worlds"] = json!({"world":"exact-game-vector-swarm"});
@@ -367,4 +683,186 @@ fn seeded_data_actor_product_admission() {
     .unwrap();
     fs::write(dir.join("app.ts"), "export function other() { return 1 }").unwrap();
     refused(dir, "macos", "native provider");
+}
+
+#[test]
+fn android_actor_requires_a_source_apk() {
+    let root = actor_socket_app("wss://a.example.test", false);
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    for args in [
+        &["check", "android", "--profile", "play"][..],
+        &["check", "android", "--host-pack", "pack"],
+        &[
+            "build",
+            "android",
+            "--profile",
+            "play",
+            "--release",
+            "--plan",
+        ],
+    ] {
+        let issues = findings(dir, args);
+        assert!(
+            issues
+                .iter()
+                .any(|s| s.contains("Android dataActor") && s.contains("standalone APK")),
+            "{args:?} {issues:?}"
+        );
+    }
+    let installed = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .args(["check", "android", "--json"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&installed.stdout);
+    assert!(said.contains("source checkout"), "{said}");
+}
+
+#[test]
+fn seeded_data_actor_delivery() {
+    let root = actor_socket_app("wss://a.example.test", true);
+    fs::write(root.path().join("delivery.json"), "{}").unwrap();
+    for host in ["ios", "macos", "android"] {
+        refused(root.path(), host, "delivery.json or dataActor");
+    }
+}
+
+fn actor_socket_app(grant: &str, active: bool) -> TempDir {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        json!({
+            "app":{"id":"com.example.counter","name":"Counter"},
+            "dataActor":{"scope":"session-reset","sources":["count"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let value = match (active, grant) {
+        (false, _) => "1",
+        (_, "wss://a.example.test") => r#"new WebSocket("wss://a.example.test").readyState"#,
+        _ => r#"new WebSocket("ws://a.example.test").readyState"#,
+    };
+    fs::write(
+        dir.join("app.ts"),
+        format!(
+            r#"export const grants = "net.websocket {grant}"
+export function count() {{ return {value} }}"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+#[test]
+fn seeded_data_actor_socket() {
+    for (grant, active) in [
+        ("ws://a.example.test", true),
+        ("ws://*.example.test", true),
+        ("ws:", true),
+        ("local-network", true),
+        ("wss://a.example.test", true),
+        ("ws://a.example.test", false),
+    ] {
+        let secure = grant.starts_with("wss:");
+        let root = actor_socket_app(grant, active);
+        let dir = root.path();
+        let origin = active && grant.ends_with("://a.example.test");
+        if origin {
+            assert!(findings(dir, &["check", "macos"]).is_empty(), "{grant}");
+        }
+        let commands = [
+            &["check", "macos", "--release"][..],
+            &["build", "macos", "--release", "--plan"],
+            &[
+                "build",
+                "macos",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-store",
+            ],
+        ];
+        for args in &commands[..if origin { commands.len() } else { 1 }] {
+            let out = exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), dir);
+            if !secure {
+                assert!(
+                    out.findings.iter().any(
+                        |d| d.message.contains("net.websocket") && d.message.contains("wss://")
+                    ),
+                    "{args:?} {grant} active={active}: {:?}",
+                    out.findings
+                );
+            } else {
+                assert!(out.findings.is_empty(), "{:?}", out.findings);
+                if args.contains(&"app-store") {
+                    let plan = &out.result;
+                    assert!(
+                        plan["entitlements"]
+                            .as_str()
+                            .unwrap()
+                            .contains("com.apple.security.network.client"),
+                        "{plan}"
+                    );
+                    let blockers = plan["blockers"].to_string();
+                    assert!(
+                        blockers.contains("categories")
+                            && blockers.contains("--installer-identity"),
+                        "{blockers}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn android_actor_refuses_direct_imports() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Counter","id":"dev.exact.counter"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#,
+    );
+    write(
+        "app.contract",
+        &APP.replace(
+            "component App:",
+            "component App:\n  resource b = banner() as shape string else empty()",
+        ),
+    );
+    write(
+        "app.rs",
+        r#"#[derive(Default)]
+struct Mixed;
+exact_app::export!(Mixed: banner; scale);
+impl Mixed {
+    async fn banner(&self) -> Result<String, exact_app::Error> { Ok("hello".into()) }
+}
+fn scale(x: f64) -> f64 { x * 10.0 }
+"#,
+    );
+    for (module, name, value) in [
+        ("exact:app", "scale", "scale(1)"),
+        ("exact:table", "table", "table ? 1 : 0"),
+    ] {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ {name} }} from "{module}";
+export function count() {{ return {value} }}"#
+            ),
+        );
+        refused(
+            dir,
+            "android",
+            &format!("Android dataActor cannot import {module}"),
+        );
+    }
 }

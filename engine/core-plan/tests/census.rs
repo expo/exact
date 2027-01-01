@@ -2,8 +2,8 @@
 mod audit;
 
 use exact_core::layout_seam::Constraints;
-use exact_core_link::{admit, boot};
-use exact_core_plan::{Admission, Counts};
+use exact_core_link::{admit, boot, PostStream};
+use exact_core_plan::{Admission, Counts, PlanRef};
 use exact_plan::Plan;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -114,6 +114,20 @@ fn named(root: &Path, dirs: &mut Vec<PathBuf>) {
     }
 }
 
+fn compile_app(app: &str, dir: &Path, manifest: &contract::Manifest) -> Result<Plan, String> {
+    let path = dir.join("app.contract");
+    if app != "local-chat" {
+        return contract::compile_path(&path).map_err(|e| e.to_string());
+    }
+
+    // Windows binds the POST stream after compiling the UI (LLP 1016.000 D5).
+    let source = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let plan = PlanRef::new(contract::compile(&source).map_err(|e| e.to_string())?);
+    PostStream::from_manifest(&plan, &manifest.json.to_string())?
+        .ok_or("declare the Local Chat POST stream in app.json")?;
+    Ok(PlanRef::unwrap_or_clone(plan))
+}
+
 fn census() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
     let schema = serde_json::from_str(include_str!("../../../plan/tables/format.json")).unwrap();
@@ -125,7 +139,13 @@ fn census() {
     let mut expected = BTreeSet::new();
     let mut failures = Vec::new();
     for dir in &dirs {
-        let app = dir.strip_prefix(&root).unwrap().to_str().unwrap();
+        // Match the slash-separated keys in entries.tsv on every host.
+        let app = &dir
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/");
         let manifest = contract::Manifest::read(dir).unwrap();
         let primary = (app.to_owned(), "app".to_owned());
         expected.insert(primary.clone());
@@ -145,7 +165,7 @@ fn census() {
         {
             assert!(expected.insert((app.to_owned(), kind)));
         }
-        match contract::compile_path(&dir.join("app.contract")) {
+        match compile_app(app, dir, &manifest) {
             Ok(p) => {
                 corpus.insert(primary, p);
             }
@@ -326,6 +346,24 @@ fn app_and_declared_fixture_plans() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn the_audit_reads_a_plan_that_shares_bodies() {
+    let mut source = String::from("component App:\n  state n = 0\n");
+    for i in 0..60 {
+        let arms: String = (0..60).map(|arm| format!("n == {arm} ? {i} : ")).collect();
+        source += &format!("  derive d{i} = {arms}0\n");
+    }
+    source += "  view:\n    column\n";
+    for i in 0..60 {
+        source += &format!("      text `${{d{i}}}`\n");
+    }
+    let mut plan = contract::compile(&source).unwrap();
+    plan.share_code_shapes();
+    assert!(plan.shares_code_shapes());
+    let schema = serde_json::from_str(include_str!("../../../plan/tables/format.json")).unwrap();
+    audit::check(&plan, &plan.encode(), &admit(&plan).unwrap().used, &schema);
 }
 
 #[cfg(feature = "desktop-audio")]

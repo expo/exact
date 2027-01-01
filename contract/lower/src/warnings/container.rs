@@ -12,11 +12,21 @@
 //! children's default `justify-self`, which Chrome draws), so neither is named; nor are
 //! `justify-content` and the gaps on a multi-column box, which lay out its columns (CSS
 //! Multi-column 2, Box Alignment 3).
+//!
+//! `lower-button-stacks`: an icon and a label directly in such a button, with nothing said
+//! about their layout. An HTML author expects them side by side. Contract's `text` is a block,
+//! so the icon takes a line of its own. The native hosts lay an `svg` out as a block at the
+//! left edge, and the web leaves it inline, where the button's `text-align` centres it. A `width`
+//! on the icon is enough to make the button a box. iOS draws the tabs of a tab bar itself.
+//!
+//! `lower-align-self-on-block`: `align-self` on a child of such a block. It places a flex or grid
+//! item, or a box that `position` takes out of the flow (CSS Box Alignment 3 §6.2).
 
-use super::width::{last, rows};
+use super::width::{from_style, last, rows, StyleIndex};
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The properties of a flex container, then a grid container's, then those
 /// both share.
@@ -78,7 +88,10 @@ fn multicol(rows: &[&Attr]) -> bool {
                     Ok(Expr::Number(n, _)) if n == 0.0);
             }
             "column-width" => width = !matches!(&row.value, Expr::Str(v, _) if auto_width(v)),
-            "column-count" => count = !matches!(&row.value, Expr::Str(v, _) if v.trim() == "auto"),
+            "column-count" => {
+                count = !matches!(crate::shorthands::component(&row.value, "column-count", 0),
+                    Ok(Expr::Number(n, _)) if n == 0.0);
+            }
             _ => {}
         }
     }
@@ -92,17 +105,51 @@ fn block_tag(tag: &str) -> bool {
         || matches!(tag, "scroll" | "button" | "link")
 }
 
-pub(super) fn flex_on_block(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    let mut seen = BTreeSet::new();
-    walk(view, styles, &mut seen, out);
-}
-
-fn walk(
-    nodes: &[Node],
+/// `ios`: the warnings are for iOS alone.
+pub(super) fn flex_on_block(
+    view: &[Node],
     styles: &[StyleDecl],
-    seen: &mut BTreeSet<(u32, u32, u32, u32)>,
+    ios: bool,
+    repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
+    let mut seen = BTreeSet::new();
+    let mut once = Once::new(repeats);
+    let mut aligned = Aligned::new();
+    walk(
+        view,
+        styles,
+        ios,
+        None,
+        &mut once,
+        &mut seen,
+        &mut aligned,
+        out,
+    );
+    // A component can be a flex item in one use and a block's child in another.
+    for (row, parent) in aligned.into_values() {
+        out.extend(parent.and_then(|parent| align_self(row, parent)));
+    }
+}
+
+/// Each written `align-self`, with the tag of the block that is around it in every use.
+type Aligned<'a> = BTreeMap<(u32, u32, u32), (&'a Attr, Option<&'a str>)>;
+
+/// `block` is the tag of the block box around `nodes`.
+#[allow(clippy::too_many_arguments)]
+fn walk<'a>(
+    nodes: &'a [Node],
+    styles: &'a [StyleDecl],
+    ios: bool,
+    block: Option<&'a str>,
+    once: &mut Once<Option<&'a str>>,
+    seen: &mut BTreeSet<(u32, u32, u32, u32)>,
+    aligned: &mut Aligned<'a>,
+    out: &mut Vec<LowerError>,
+) {
+    if !once.first(nodes, || block) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -112,58 +159,159 @@ fn walk(
                 span,
                 ..
             } => {
+                let mut inner = None;
                 if let Some(all) = rows(attrs, styles) {
-                    check(tag, &all, *span, seen, out);
+                    check(tag, &all, attrs, styles, *span, seen, out);
+                    if let Some(row) = last(&all, "align-self").filter(|a| a.written) {
+                        let at = (row.span.source_id, row.span.line, row.span.col);
+                        let parent = block.filter(|_| in_flow(&all));
+                        let (_, known) = aligned.entry(at).or_insert((row, parent));
+                        *known = known.and(parent);
+                    }
+                    inner = block_display(tag, &all).map(|_| &**tag);
+                    let own = !is(&all, "appearance", "auto") && !(ios && is(&all, "role", "tab"));
+                    if tag == "button" && own && stacks(&all, children, styles) {
+                        stacked(*span, seen, out);
+                    }
                 }
-                walk(children, styles, seen, out);
+                walk(children, styles, ios, inner, once, seen, aligned, out);
             }
             node => {
                 for list in node.child_lists() {
-                    walk(list, styles, seen, out);
+                    walk(list, styles, ios, block, once, seen, aligned, out);
                 }
             }
         }
     }
 }
 
+/// The written `display` of a box that is certainly a block, or `None` in it for its tag's.
+fn block_display<'a>(tag: &str, rows: &[&'a Attr]) -> Option<Option<&'a str>> {
+    if !block_tag(tag) || tag == "button" && !bare(rows) {
+        return None;
+    }
+    match last(rows, "display").map(|a| &a.value) {
+        None => Some(None),
+        Some(Expr::Str(v, _)) if v.trim() == "block" => Some(Some("block")),
+        Some(_) => None,
+    }
+}
+
+fn in_flow(rows: &[&Attr]) -> bool {
+    match last(rows, "position").map(|a| &a.value) {
+        None => true,
+        Some(Expr::Str(v, _)) => matches!(v.trim(), "static" | "relative" | "sticky"),
+        Some(_) => false,
+    }
+}
+
+fn align_self(row: &Attr, parent: &str) -> Option<LowerError> {
+    let Expr::Str(value, _) = &row.value else {
+        return None;
+    };
+    let position = value.trim();
+    let fix = match position.rsplit(' ').next().unwrap_or(position) {
+        "auto" | "normal" | "stretch" => return None,
+        "center" => "To center this box, write `margin-left=\"auto\" margin-right=\"auto\"`",
+        "end" | "flex-end" | "self-end" => {
+            "To put this box at the end, write `margin-left=\"auto\"`"
+        }
+        _ => "To make this box only as wide as its content, write `width=\"fit-content\"`",
+    };
+    Some(LowerError {
+        id: "lower-align-self-on-block",
+        message: format!("`align-self` does nothing here: the `{parent}` around this box is `display: block`, as in CSS, and `align-self` places a child of a `row`, a `column` or a grid only. {fix} in place of `align-self`"),
+        span: row.span,
+    })
+}
+
 fn check(
     tag: &str,
     rows: &[&Attr],
+    attrs: &[Attr],
+    styles: &[StyleDecl],
     span: Span,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
 ) {
-    if !block_tag(tag) || tag == "button" && !bare(rows) {
+    let Some(display) = block_display(tag, rows) else {
         return;
-    }
-    let display = match last(rows, "display") {
-        None => None,
-        Some(Attr {
-            value: Expr::Str(v, _),
-            ..
-        }) => Some(v.trim()),
-        Some(_) => return,
     };
-    if !matches!(display, None | Some("block")) {
-        return;
-    }
     let columns = multicol(rows);
-    let mut named: Vec<&str> = Vec::new();
+    let mut found: Vec<&Attr> = Vec::new();
     for a in rows.iter().filter(|a| a.written) {
         let name = a.name.as_str();
         let container = FLEX.contains(&name) || GRID.contains(&name) || BOTH.contains(&name);
         let multicol =
             columns && matches!(name, "gap" | "column-gap" | "row-gap" | "justify-content");
-        if container && !multicol && !named.contains(&name) {
-            named.push(name);
+        if container && !multicol && !found.iter().any(|a| a.name == name) {
+            found.push(a);
         }
     }
-    if named.is_empty() || !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
+    if found.is_empty() || !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
+        return;
+    }
+    let named: Vec<&str> = found.iter().map(|a| a.name.as_str()).collect();
+    let style = from_style(&found, attrs, span, &StyleIndex::Slice(styles));
+    out.push(LowerError {
+        id: "lower-flex-on-block",
+        message: message(tag, display, &named) + &style,
+        span,
+    });
+}
+
+fn is(rows: &[&Attr], name: &str, value: &str) -> bool {
+    last(rows, name).is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == value))
+}
+
+/// Whether a block button holds just an icon and a label. Only literal children are read, and
+/// an icon the author has placed is left alone.
+fn stacks(button: &[&Attr], children: &[Node], styles: &[StyleDecl]) -> bool {
+    let said = [
+        "display",
+        "text-align",
+        "columns",
+        "column-count",
+        "column-width",
+    ];
+    if said.iter().any(|name| last(button, name).is_some()) {
+        return false;
+    }
+    let (mut icon, mut label) = (false, false);
+    for child in children {
+        let Node::Element { tag, attrs, .. } = child else {
+            return false;
+        };
+        let Some(own) = rows(attrs, styles) else {
+            return false;
+        };
+        let placed = own.iter().any(|a| {
+            matches!(&*a.name, "position" | "display" | "float")
+                || a.name.starts_with("margin")
+                || a.name.starts_with("inset")
+        });
+        // A picture as wide as the button has no edge to stand at.
+        let sized = matches!(
+            last(&own, "width").map(|a| &a.value),
+            Some(Expr::Number(..))
+        );
+        match tag.as_str() {
+            _ if placed => return false,
+            "svg" | "image" if sized => icon = true,
+            "text" => label = true,
+            _ => return false,
+        }
+    }
+    icon && label
+}
+
+fn stacked(span: Span, seen: &mut BTreeSet<(u32, u32, u32, u32)>, out: &mut Vec<LowerError>) {
+    if !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
         return;
     }
     out.push(LowerError {
-        id: "lower-flex-on-block",
-        message: message(tag, display, &named),
+        id: "lower-button-stacks",
+        message: "this `button` stacks its children, so the icon is on a line of its own and not beside the text; the native hosts put it at the left edge. Write `display=\"flex\" align-items=\"center\" justify-content=\"center\" gap=8` on the `button` to put them side by side, and `flex-direction=\"column\"` as well to centre the icon over the text".into(),
         span,
     });
 }

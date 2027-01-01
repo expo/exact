@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn an_app_with_a_dialog_backdrop_passes_every_admission() {
+    let source = r##"component App:
+  view:
+    dialog id="sure" aria-label="Sure":
+      ::backdrop:
+        background-color="light-dark(#00000066, #00000099)"
+        backdrop-filter="blur(8px)"
+      text "Sure?"
+"##;
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.exact.fixture.backdrop","name":"Backdrop"}}"#;
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let info = describe(dir.path(), &plan, false).unwrap();
+    decode(&encode(&info, &plan).unwrap()).unwrap();
+    let data = r##"{"exact-backdrop-color":"#00000066"}"##;
+    exact_linux_api::check_dataset(data, false).unwrap();
+    let unknown = data.replace("color", "other");
+    assert!(exact_linux_api::check_dataset(&unknown, false).is_err());
+}
+
+#[test]
 fn seeded_metadata_cannot_claim_a_gesture_or_a_native_view() {
     let swipe = r#"{"exact-gesture":"swipe(left)"}"#;
     assert!(exact_linux_api::check_dataset_for::<true>(swipe, true).is_ok());
@@ -178,5 +202,119 @@ fn seeded_focus_guide_keeps_the_same_controls_in_order() {
         host.press(buttons[1]).unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("status").as_deref(), Some("Chosen"));
+    }
+}
+
+#[test]
+fn the_desktop_draws_a_line_at_the_size_that_fits() {
+    let width = exact_linux::font::width("Wednesday");
+    let text = |id: &str, height: &str, fit: &str| {
+        format!("      text \"Wednesday\" testId=\"{id}\" width={width} font-size=32 white-space=\"nowrap\" line-height={height} text-fit=\"{fit}\"\n")
+    };
+    let source = String::from("component App:\n  view:\n    column:\n")
+        + &text("full", "1.5", "none")
+        + &text("fits", "1.5", "shrink 25%")
+        + &text("limit", "\"40px\"", "shrink 75%");
+    let plan = contract::compile(&source).unwrap();
+    let h: exact_linux::Host = exact_linux::Host::boot(plan, "/", (), (), (540, 480)).unwrap();
+    // The bitmap font is as wide as the box below 24 px and twice as wide from there.
+    for (id, size, height) in [
+        ("full", 32., 48.),
+        ("fits", 24. - 1. / 64., 36. - 1.5 / 64.),
+        ("limit", 24., 40.),
+    ] {
+        let drawn = h.companion().nodes[&h.find(id).unwrap()].paragraph.unwrap();
+        assert_eq!(
+            (drawn.size, drawn.line_height),
+            (size, Some(height)),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn desktop_keys_reach_a_tab_stop() {
+    fn refuse_without(mut bytes: Vec<u8>, marker: &[u8]) {
+        use sha2::{Digest, Sha256};
+        let at = bytes
+            .windows(marker.len())
+            .position(|w| w == marker)
+            .unwrap();
+        bytes.drain(at..at + marker.len());
+        let digest = Sha256::digest(&bytes[32..]);
+        bytes[..32].copy_from_slice(&digest);
+        assert_eq!(
+            decode(&bytes).err().as_deref(),
+            Some("incompatible Linux application")
+        );
+    }
+
+    let source = r#"component App:
+  state last = "none"
+  action key(k: string):
+    if k == "j":
+      last = "j"
+      preventDefault()
+  view:
+    column tabindex=0 keydown=key:
+      text last
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let child = source
+        .replace(" tabindex=0", "")
+        .replace("text last", "button \"Open\"\n      text last");
+    let marker = br#""keydown":true,"#;
+    let marked = |bytes: &[u8]| bytes.windows(marker.len()).position(|w| w == marker);
+    let plain = contract::compile(&source.replace(" keydown=key", "")).unwrap();
+    let info = describe(dir.path(), &plain, false).unwrap();
+    assert_eq!(marked(&encode(&info, &plain).unwrap()), None);
+    for (page, index) in [(source, Some(0)), (child.as_str(), None)] {
+        let plan = contract::compile(page).unwrap();
+        let info = describe(dir.path(), &plan, false).unwrap();
+        let bytes = encode(&info, &plan).unwrap();
+        let (_, plan) = decode(&bytes).unwrap();
+        let mut host = boot(plan, (360, 240));
+        host.frame().unwrap();
+        host.tab(false);
+        host.frame().unwrap();
+        let node = host.focus().expect("a stop on the page");
+        let stop = host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .find(|c| c.node == node)
+            .unwrap();
+        assert!(!stop.rect.is_empty(), "{stop:?}");
+        assert_eq!(host.companion().node(node).and_then(|m| m.tab_index), index);
+        host.stroke("j", exact_linux::Held::default(), false)
+            .unwrap();
+        assert!(host
+            .snapshot()
+            .rows::<exact_scene::Text>()
+            .values()
+            .any(|(_, text)| text == "j"));
+
+        refuse_without(bytes, marker);
+    }
+    // A presenter that sends only `keydown` refuses the other two.
+    for (event, routes) in [("keydown", false), ("keyup", true), ("keycapture", true)] {
+        let plan = contract::compile(&source.replace("keydown", event)).unwrap();
+        let info = describe(dir.path(), &plan, false).unwrap();
+        let bytes = encode(&info, &plan).unwrap();
+        assert!(marked(&bytes).is_some(), "{event}");
+        let marker = br#""key_routes":true,"#;
+        let found = bytes.windows(marker.len()).any(|w| w == marker);
+        assert_eq!(found, routes, "{event}");
+        decode(&bytes).unwrap();
+        if routes {
+            refuse_without(bytes, marker);
+        }
+    }
+    for value in ["-1", "1", "(last == \"j\" ? 0 : -1)"] {
+        let plan =
+            contract::compile(&source.replace("index=0", &format!("index={value}"))).unwrap();
+        let why = describe(dir.path(), &plan, false).unwrap_err();
+        assert!(why.contains("tabindex=0"), "{why}");
     }
 }

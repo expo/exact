@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const MAC_HOST_CASE: &str = "an_update_needing_an_unlinked_host_feature_is_refused_before_staging";
+const HOST_FILES_CASE: &str = "an_android_update_brings_the_files_its_features_need";
 
 const SEEDS: &[(&str, &str, &str)] = &[
     (
@@ -29,6 +30,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "seeded_admits_mac_update_without_host_list",
         MAC_HOST_CASE,
         "capability host.macos.v1 : ReleaseId",
+    ),
+    (
+        "seeded_admits_an_update_without_its_files",
+        HOST_FILES_CASE,
+        "without app.plan",
     ),
     (
         "seeded_prunes_fallback_blobs",
@@ -378,6 +384,26 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::confirmed_os_terminations_do_not_quarantine_a_release",
         "confirmed OS termination must not quarantine",
     ),
+    (
+        "seeded_ignores_recorded_crashes",
+        "repair::a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window",
+        "a recorded crash at 29000 ms",
+    ),
+    (
+        "seeded_keeps_an_update_across_a_new_apk",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "a new APK must start with the release it embeds",
+    ),
+    (
+        "seeded_ignores_a_raised_targets_floor",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "an APK must refuse an update that its own release replaces",
+    ),
+    (
+        "seeded_raises_the_floor_of_a_kept_update",
+        "repair::a_new_binary_that_keeps_its_update_can_repair_it",
+        "a kept update must stay repairable",
+    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",
@@ -457,6 +483,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "launch must read the boot record once",
     ),
     (
+        "seeded_retires_across_incompatible_schema",
+        "host_session::retirement_respects_the_healthy_updates_writes",
+        "keep incompatible stream",
+    ),
+    (
         "seeded_host_keeps_stale_activation_epoch",
         "host_session::report_unhealthy_then_suspend_and_resume_keep_the_recovered_release",
         "resume must accept the recovered launch's activation epoch",
@@ -505,6 +536,71 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "seeded_skips_unparsed_earlier_roots",
         "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
         "3 served [garbage 3 4]: expected Malformed",
+    ),
+    (
+        "seeded_opens_every_sequence_to_a_root",
+        "stolen_key::a_recovery_release_replaces_the_thief_and_never_falls_back_to_it",
+        "root 1 must refuse",
+    ),
+    (
+        "seeded_opens_the_range_of_the_stored_floor",
+        "stolen_key::a_binary_that_names_higher_numbers_keeps_its_stream_open",
+        "the stored floor must open nothing",
+    ),
+    (
+        "seeded_falls_back_to_another_range",
+        "stolen_key::a_recovery_release_replaces_the_thief_and_never_falls_back_to_it",
+        "the thief's release must not come back",
+    ),
+    (
+        "seeded_keeps_a_stored_fallback_of_another_range",
+        "stolen_key::a_thief_kept_as_the_fallback_by_an_older_host_is_dropped",
+        "a stored fallback of another range must not come back",
+    ),
+    (
+        "seeded_refuses_a_recovery_for_its_range",
+        "stolen_key::a_recovery_release_is_not_refused_because_only_the_thief_reads_the_data",
+        "the range alone must not refuse the recovery release",
+    ),
+    (
+        "seeded_checks_the_files_of_an_older_range",
+        "stolen_key::a_lost_file_of_an_older_range_does_not_lock_the_recovery_release_out",
+        "nobody can repair the old range",
+    ),
+    (
+        "seeded_counts_an_unproven_release_as_recovery",
+        "stolen_key::a_thief_that_never_becomes_healthy_is_no_reason_to_go_without_a_recovery",
+        "an unproven release must not count as a recovery",
+    ),
+    (
+        "seeded_locks_out_the_fix_of_a_failed_recovery",
+        "stolen_key::a_release_that_fails_without_a_recovery_gives_way_in_its_third_launch",
+        "launch 3",
+    ),
+    (
+        "seeded_lowers_the_targets_floor_with_the_keys",
+        "stolen_key::a_release_key_that_returns_brings_none_of_its_old_releases_back",
+        "the release floor must outlive a change of keys",
+    ),
+    (
+        "seeded_joins_disjoint_timestamp_keys",
+        "stolen_key::new_timestamp_keys_start_again_below_the_highest_timestamp",
+        "new timestamp keys must restart, in a new binary: true",
+    ),
+    (
+        "seeded_keeps_the_timestamp_floor_of_old_keys",
+        "stolen_key::new_timestamp_keys_start_again_below_the_highest_timestamp",
+        "new timestamp keys must restart, in a new binary: false",
+    ),
+    (
+        "seeded_activates_a_sequence_beyond_the_range",
+        "stolen_key::a_stage_of_an_older_binary_is_refused_again_when_it_is_activated",
+        "an activation must check the range again",
+    ),
+    (
+        "seeded_raises_the_boot_floor_before_trust",
+        "store::tests::a_recovery_after_a_stolen_key_survives_a_stop_after_each_write",
+        "writes must allow a second try",
     ),
 ];
 
@@ -581,7 +677,7 @@ fn seeded_delivery_behavior() {
         match filter {
             Some(case) if case.starts_with("store::") => cargo.arg("--lib"),
             Some(case) if case.starts_with("host_session::") => cargo.args(["--test", "host"]),
-            Some(MAC_HOST_CASE) => cargo.args(["--test", "mac_host"]),
+            Some(MAC_HOST_CASE | HOST_FILES_CASE) => cargo.args(["--test", "mac_host"]),
             Some(
                 "blob_checkpoint_reads_large_multikey_trust_once"
                 | "clock_floor_raise_launches_without_reading_trust",

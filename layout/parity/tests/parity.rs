@@ -34,6 +34,8 @@ mod document;
 mod engine;
 #[path = "suite/extent_edge.rs"]
 mod extent_edge;
+#[path = "../../api/tests/support/fast_path.rs"]
+mod fast_path;
 #[path = "suite/fixture_geometry.rs"]
 mod fixture_geometry;
 #[path = "suite/floor.rs"]
@@ -119,6 +121,8 @@ struct Case {
     kernel_publication: bool,
     fractional_font_metrics: bool,
     inherit_button_font: bool,
+    /// The block solver lays out the text of each button, as Tier 2 does.
+    inline_button_labels: bool,
     recording_clamp: bool,
     input_encoding: replaced_inputs::Encoding,
     disabled_paragraph_limit: Option<u32>,
@@ -149,6 +153,7 @@ impl Default for Case {
             kernel_publication: false,
             fractional_font_metrics: false,
             inherit_button_font: false,
+            inline_button_labels: false,
             recording_clamp: false,
             input_encoding: Default::default(),
             disabled_paragraph_limit: None,

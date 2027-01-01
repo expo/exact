@@ -41,6 +41,9 @@ private class TestGradientRow(
     val ex: Float,
     val ey: Float,
     val stops: List<Pair<Float, Int>>,
+    val radial: Boolean = false,
+    /** The layer over this one. */
+    val above: TestGradientRow? = null,
 )
 
 private class TestBoxSpec(
@@ -52,6 +55,7 @@ private class TestBoxSpec(
     val rTR: Float = 0f,
     val rBR: Float = 0f,
     val rBL: Float = 0f,
+    val flags: Int = 0,
 )
 
 private fun writeLeInt(out: ByteArrayOutputStream, v: Int) {
@@ -83,14 +87,13 @@ private fun encodeExgrTail(
     writeLeInt(out, upserts.size)
     for (row in upserts) {
         writeLeInt(out, row.id)
-        writeLeFloat(out, row.sx)
-        writeLeFloat(out, row.sy)
-        writeLeFloat(out, row.ex)
-        writeLeFloat(out, row.ey)
-        out.write(row.stops.size and 0xFF)
-        for ((at, argb) in row.stops) {
-            writeLeFloat(out, at)
-            writeLeInt(out, argb)
+        for (layer in generateSequence(row) { it.above }) {
+            for (v in listOf(layer.sx, layer.sy, layer.ex, layer.ey)) writeLeFloat(out, v)
+            out.write(layer.stops.size or (if (layer.radial) 0x80 else 0) or (if (layer.above != null) 0x40 else 0))
+            for ((at, argb) in layer.stops) {
+                writeLeFloat(out, at)
+                writeLeInt(out, argb)
+            }
         }
     }
     return out.toByteArray()
@@ -121,7 +124,7 @@ private fun buildDeltaFrame(
         writeLeInt(out, 1) // gen
         out.write(KIND_BOX)
         out.write(ROLE_NONE)
-        writeLeInt(out, 0) // flags
+        writeLeInt(out, b.flags)
         writeLeInt(out, 0) // parentId
         writeLeFloat(out, 0f)
         writeLeFloat(out, 0f)
@@ -152,6 +155,8 @@ private fun buildDeltaFrame(
  * 5. Zero per-frame `LinearGradient` `Shader` allocation when size/spec are unchanged, and clean
  *    reallocation on resize or stop change.
  * 6. Incremental `none` removal, node removal cleanup, and fail-closed rejection of malformed `EXGR`.
+ * 7. Tinted glass fallback, paint replacement and accessibility values in the same delta.
+ * 8. An ellipse and a line over each other, in both orders.
  */
 object GradientCanvasTest {
     private val primitives = CanvasPrimitives(
@@ -161,9 +166,12 @@ object GradientCanvasTest {
     private fun renderBox(scene: SceneState, id: Int): Bitmap {
         val node = scene.nodes.getValue(id)
         val bmp = Bitmap.createBitmap(node.width.toInt(), node.height.toInt(), Bitmap.Config.ARGB_8888)
-        if (!primitives.isInvisibleLeaf(node, scene)) {
+        val canvas = Canvas(bmp)
+        if (!primitives.isInvisibleLeaf(node, scene) &&
+            !primitives.tryDrawSimpleLeaf(canvas, scene, node, 0f, 0f, node.width, node.height)
+        ) {
             val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
-            primitives.drawBackground(Canvas(bmp), scene, node, node.width, node.height, hasRadius)
+            primitives.drawBackground(canvas, scene, node, node.width, node.height, hasRadius)
         }
         return bmp
     }
@@ -176,7 +184,51 @@ object GradientCanvasTest {
         testBorderRadiusClipping()
         testZeroPerFrameShaderAllocation()
         testRemovalsAndMalformedExgrFailClosed()
-        println("GradientCanvasTest: all 6 suites passed")
+        testTintedGlass()
+        testLayers()
+        println("GradientCanvasTest: all 8 suites passed")
+    }
+
+    private fun testLayers() {
+        val red = 0xFFFF0000.toInt()
+        val half = 0x800000FF.toInt()
+        val clear = 0x000000FF
+        fun ellipse(id: Int, above: TestGradientRow? = null) =
+            TestGradientRow(id, 0.5f, 0.5f, 0.9f, 0.7f, listOf(0f to red, 0.5f to red, 0.5f to 0x00FF0000, 1f to 0x00FF0000), true, above)
+        fun line(id: Int, above: TestGradientRow? = null) =
+            TestGradientRow(id, 0f, 0.5f, 1f, 0.5f, listOf(0f to half, 0.75f to half, 0.75f to clear, 1f to clear), above = above)
+        val scene = SceneState()
+        scene.applyDelta(buildDeltaFrame(
+            1L, true, intArrayOf(1, 2, 3), (1..3).map { TestBoxSpec(it, 100f, 100f) },
+            tail = encodeExgrTail(true, upserts = listOf(ellipse(1), ellipse(2, line(2)), line(3, ellipse(3)))),
+        ))
+        for (id in 1..3) requireTrue(!scene.gradients.isOpaque(id) && scene.gradients.isPainted(id)) { "coverage of $id" }
+        // The ellipse shows half its radii: 20 across and 10 down. The line covers the left three quarters.
+        for ((x, y, colors) in listOf(
+            Triple(50, 50, listOf(red, 0xFF7F0080.toInt(), red)),
+            Triple(66, 50, listOf(red, 0xFF7F0080.toInt(), red)),
+            Triple(50, 66, listOf(0, half, half)),
+            Triple(90, 50, listOf(0, 0, 0)),
+        )) {
+            for (id in 1..3) requireChannelNear(colors[id - 1], renderBox(scene, id).getPixel(x, y), 2, "$id at ($x, $y)")
+        }
+        val shader = scene.gradients.paintFor(2, 100f, 100f)!!.shader
+        requireTrue(shader === scene.gradients.paintFor(2, 100f, 100f)!!.shader) { "layers keep their shader" }
+
+        fun solid(argb: Int, above: TestGradientRow? = null) =
+            TestGradientRow(1, 0.5f, 0f, 0.5f, 1f, listOf(0f to argb, 1f to argb), above = above)
+        val glow = TestGradientRow(1, 0.5f, 1f, 1f, 2f, listOf(0f to half, 1f to clear), true)
+        scene.applyDelta(buildDeltaFrame(2L, false, scene.roots, emptyList(), tail = encodeExgrTail(false, upserts = listOf(solid(red, glow)))))
+        requireTrue(scene.gradients.isOpaque(1)) { "an opaque layer under a clear one" }
+        requireChannelNear(0xFF7F0080.toInt(), scene.gradients.bottomColor(1, 0), 2, "colour at the bottom")
+        requireChannelNear(red, scene.gradients.topColor(1, 0), 2, "colour at the top")
+        val empty = TestGradientRow(1, 5f, 0.5f, 5f, 0.5f, listOf(0f to red, 1f to half), true)
+        scene.applyDelta(buildDeltaFrame(3L, false, scene.roots, emptyList(), tail = encodeExgrTail(false, upserts = listOf(empty))))
+        requireChannelNear(half, renderBox(scene, 1).getPixel(50, 50), 2, "an ellipse without an area")
+        val five = solid(red, solid(red, solid(red, solid(red, solid(red)))))
+        requireThrows("five layers") {
+            scene.applyDelta(buildDeltaFrame(4L, false, scene.roots, emptyList(), tail = encodeExgrTail(false, upserts = listOf(five))))
+        }
     }
 
     private fun testLinearDirectionsAndMultiStops() {
@@ -226,6 +278,86 @@ object GradientCanvasTest {
         requireChannelNear(0xFF808080.toInt(), bmpDiag.getPixel(50, 50), 4, "135deg center")
         requireChannelNear(0xFF808080.toInt(), bmpDiag.getPixel(99, 0), 4, "135deg top-right perpendicular")
         requireChannelNear(0xFFFFFFFF.toInt(), bmpDiag.getPixel(99, 99), 4, "135deg bottom-right")
+
+        // A sheet shows a handle above its page and a strip behind the navigation bar below it.
+        val card = Bitmap.createBitmap(100, 140, Bitmap.Config.ARGB_8888)
+        val sheet = Canvas(card).apply { translate(0f, 20f) }
+        fun beyond(id: Int, above: Int, end: Int) =
+            scene.gradients.drawBeyond(sheet, scene.nodes.getValue(id), 1f, above, end)
+        for (id in 1..3) beyond(id, 0, 100)
+        requireEquals(0, card.getPixel(50, 120), "nothing beyond a page that fills its card")
+        for ((id, left, right) in listOf(
+            Triple(1, 0xFF0000FF.toInt(), 0xFF0000FF.toInt()),
+            Triple(2, 0xFFFF0000.toInt(), 0xFF0000FF.toInt()),
+            Triple(3, 0xFF8C8C8C.toInt(), 0xFFFFFFFF.toInt()),
+        )) {
+            beyond(id, 0, 120)
+            requireEquals(0, card.getPixel(50, 10), "$id: no handle")
+            requireEquals(0, card.getPixel(50, 110), "$id: the page keeps its own rows")
+            requireChannelNear(left, card.getPixel(0, 130), 4, "$id: left below the page")
+            requireChannelNear(right, card.getPixel(99, 130), 4, "$id: right below the page")
+        }
+        beyond(1, 20, 100)
+        requireChannelNear(0xFFFF0000.toInt(), card.getPixel(50, 10), 4, "behind the handle")
+        requireEquals(0, card.getPixel(50, 30), "the page below the handle keeps its own rows")
+
+        val page = scene.nodes.getValue(1)
+        page.radiusTR = 10f
+        page.radiusBL = 10f
+        page.radiiY = floatArrayOf(0f, 30f, 0f, 30f)
+        beyond(1, 20, 120)
+        requireEquals(255, card.getPixel(99, 35) ushr 24, "under the tall upper corner")
+        requireEquals(255, card.getPixel(0, 105) ushr 24, "under the tall lower corner")
+    }
+
+    private fun testTintedGlass() {
+        val scene = SceneState()
+        val tint = 0xccb4c9d3.toInt()
+        val panel = TestBoxSpec(1, 36f, 20f, tint, 8f, 8f, 8f, 8f)
+        fun frame(revision: Long, tail: ByteArray) =
+            buildDeltaFrame(revision, revision == 1L, intArrayOf(1), listOf(panel), tail = tail)
+        fun record(magic: Int, bits: Int) = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(magic).putInt(1).putInt(1).putInt(bits).array()
+        val blur = record(0x52554c42, 20f.toBits()) + byteArrayOf(0x33, 0x44, 0x55, -1)
+        val value = record(AX_VALUE_TAIL_MAGIC, 500_000)
+        val progress = TestBoxSpec(1, 36f, 20f, tint, flags = FLAG_AX_VALUED)
+        scene.applyDelta(buildDeltaFrame(1, true, intArrayOf(1), listOf(progress), tail = value + blur))
+        requireEquals(500_000, scene.nodes.getValue(1).axValue, "accessibility value before glass")
+        requireTrue(scene.nodes.getValue(1).backdrop != null) { "glass after accessibility value" }
+
+        scene.applyDelta(frame(1, blur))
+        val fallback = renderBox(scene, 1)
+        requireEquals(0xff554433.toInt(), fallback.getPixel(18, 10), "software glass stays solid")
+        requireEquals(0, fallback.getPixel(0, 0), "software glass keeps rounded corners")
+        val node = scene.nodes.getValue(1)
+        fun checkCover(opaque: Boolean) {
+            scene.nodes[2] = SceneNode(2).apply {
+                flags = FLAG_PRESSABLE
+                width = 36f
+                height = 20f
+            }
+            scene.roots = intArrayOf(2, 1)
+            val covered = scene.coveredByLaterSibling(2, 10f, 8f, 24f, 12f)
+            val hit = CanvasAccessibility.hitVirtualAt(scene, 18f, 10f, 36f, 20f)
+            requireTrue(covered == opaque && hit == (if (opaque) -1 else 2)) {
+                "glass opaque=$opaque, covered=$covered, accessibility hit=$hit"
+            }
+        }
+        checkCover(true)
+        node.renderDirty = false
+        scene.applyDelta(frame(2, byteArrayOf()))
+        checkCover(false)
+        requireTrue(node.renderDirty) { "clearing blur must invalidate the display list" }
+        requireEquals(tint, renderBox(scene, 1).getPixel(18, 10), "ordinary alpha fill with same tint")
+        val duplicate = ByteBuffer.wrap(blur + blur.copyOfRange(8, blur.size)).order(ByteOrder.LITTLE_ENDIAN)
+        duplicate.putInt(4, 2)
+        val invalid = ByteBuffer.wrap(blur.copyOf()).order(ByteOrder.LITTLE_ENDIAN).putFloat(12, Float.NaN)
+        for (tail in listOf(blur.copyOf(16), blur.copyOf().apply { this[19] = 0 }, duplicate.array(), invalid.array())) {
+            requireThrows("invalid blur") { SceneState().applyDelta(frame(1, tail)) }
+        }
+        requireThrows("stale blur") {
+            scene.applyDelta(buildDeltaFrame(3, false, intArrayOf(1), emptyList(), tail = blur))
+        }
     }
 
     private fun testTranslucentCompositeAndOcclusion() {
@@ -267,6 +399,13 @@ object GradientCanvasTest {
         )
         requireTrue(!scene.gradients.isOpaque(2)) { "translucent scrim gradient must report isOpaque=false" }
         requireTrue(scene.gradients.isOpaque(3)) { "all-opaque gradient must report isOpaque=true" }
+        val white = 0xFFFFFFFF.toInt()
+        for ((id, surface, ground) in listOf(
+            Triple(2, white, 0xFF333333.toInt()),
+            Triple(2, 0, 0),
+            Triple(9, white, white),
+        )) requireEquals(ground, scene.gradients.bottomColor(id, surface), "ground of the bar's icons: $id")
+        requireEquals(0xFF112233.toInt(), scene.gradients.topColor(3, 0), "ground of the status icons")
 
         val bmp = renderBox(scene, 2)
         // Bottom pixel: 0xCC (204/255 = 0.8) black over white -> 0x33 gray.
@@ -296,6 +435,10 @@ object GradientCanvasTest {
         }
         fun skipsParentFill() = isNodeOccludedByOpaqueChild(scene, parent, false, 0, false) { null }
         requireTrue(skipsParentFill()) { "an opaque child gradient covers the parent fill" }
+        val moved = GestureController.TransformState().apply { tx = 40f }
+        requireTrue(!isNodeOccludedByOpaqueChild(scene, parent, false, 0, false) { moved }) {
+            "a moving gradient leaves its parent's background visible"
+        }
         checkHit(-1)
         scene.trackNativeViews = true
         val before = scene.nativeViewLayoutSeq

@@ -9,17 +9,17 @@
 //! Only what is certain is named. The scroller is a `scroll`, or a box with `overflow`
 //! or `overflow-y` of `auto` or `scroll`, that grows (`flex` or `flex-grow` above zero)
 //! and shrinks (`flex-shrink` above zero: one that cannot is content-tall whatever its
-//! wrapper's minimum) from a basis that is not a length, with no `height` or
-//! `max-height`. Its wrappers are the unbroken run of flex columns above it that pass
-//! their content's height up: neither a scroll container, and none writes `height`,
-//! `max-height`, `aspect-ratio`, `overflow`, `position` or `navigationKey` (a host
+//! wrapper's minimum) from a basis that is not a length, with no height or maximum
+//! that limits growth. Its wrappers are the unbroken run of flex columns that pass
+//! their content's height up. An intrinsic height or maximum still lets them grow. They have
+//! no fixed height or cap, `aspect-ratio`, `overflow`, `position` or `navigationKey` (a host
 //! sizes a route). A wrapper with a zero minimum and a definite flex basis
 //! contributes that basis when its parent sizes to content. A percentage basis
 //! still measures content in an indefinite column (CSS Flexbox §9.2).
 //! A wrapper that cannot shrink keeps its content height and ends the run. So does
 //! one whose `min-height` is computed: whether its content's height passes through it
 //! is unknown, and a wrapper above it would be named for a fix it may block. A wrapper
-//! is named when its parent is a flex column and it writes no `min-height`, and only
+//! is named when its parent is a flex column and its minimum is content-based, and only
 //! when the box above the run is proven to bound its height: a length `height` or
 //! `max-height` (the viewport's units included), a percentage of a definite height, a
 //! `top` and a `bottom` that are both lengths in a definite containing block, or a flex
@@ -28,18 +28,28 @@
 //! definite; a `navigationKey` alone bounds nothing. With no such box the page grows as
 //! a whole, and `min-height=0` would change nothing. Whatever the walk cannot prove (a
 //! computed value, an `auto`, a `class` it cannot see through) is silence.
+//!
+//! `lower-view-no-height`: a module's view with `flex=1` in a column which is certainly as
+//! tall as its content. There is no free space to grow into, and a native view has no content
+//! that layout can measure, so it is 0 high until its module reports a size. A `height` beside
+//! `flex=1` changes nothing: its basis is a percentage, which is `content` here.
 
 use super::width::{last, rows};
 use super::BOXES;
+use crate::overflow::Overflow;
+use crate::repeats::Repeats;
+use crate::scroll_bounds::{has_height_limit, is_keyword};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use std::collections::BTreeSet;
+use exact_kernel_style::style::IntrinsicSize;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One wrapper of the run: where it is, its tag, and whether it is named.
 type Wrapper<'a> = (Span, &'a str, bool);
 
 /// What the walk knows about the element whose children it visits.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Parent<'a> {
     /// It is certainly a flex column and not a scroll container.
     column: bool,
@@ -58,6 +68,9 @@ struct Parent<'a> {
     wrappers: Vec<Wrapper<'a>>,
     /// Whether the box above that run bounds its height.
     run_bounded: bool,
+    /// Its children in flow have no height to fill: it is the window, which is a block, or a
+    /// flex column that is certainly as tall as its content.
+    unfilled: bool,
 }
 
 impl Parent<'_> {
@@ -71,12 +84,22 @@ impl Parent<'_> {
             nav: None,
             wrappers: Vec::new(),
             run_bounded: false,
+            unfilled: false,
         }
     }
 }
 
-/// `lower-scroll-grows` over the whole view.
-pub(super) fn scroll_grows(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+/// `lower-scroll-grows` and `lower-view-no-height` over the whole view.
+pub(super) fn scroll_grows(
+    view: &[Node],
+    styles: &[StyleDecl],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
+    let mut read = Read {
+        repeats,
+        under: BTreeMap::new(),
+    };
     let mut seen = BTreeSet::new();
     // The view's roots sit in the window, whose height is definite and
     // which contains what is absolutely positioned at the root.
@@ -84,18 +107,57 @@ pub(super) fn scroll_grows(view: &[Node], styles: &[StyleDecl], out: &mut Vec<Lo
         definite: true,
         bounded: true,
         positioned: true,
+        unfilled: true,
         ..Parent::unknown()
     };
-    walk(view, &window, styles, &mut seen, out);
+    walk(view, &window, styles, &mut read, &mut seen, out);
+}
+
+/// What was around each list that several places hold, and the wrappers that it was read in.
+struct Read<'a> {
+    repeats: &'a Repeats,
+    under: BTreeMap<(*const Node, bool, Parent<'a>), BTreeSet<Wrapper<'a>>>,
+}
+
+impl<'a> Read<'a> {
+    /// Whether `nodes` can say something new below `parent`. A scroller names each wrapper by
+    /// itself, so wrappers that were all around the list before, in any run, add nothing.
+    fn first(&mut self, nodes: &[Node], parent: &Parent<'a>) -> bool {
+        if !self.repeats.hold(nodes) {
+            return true;
+        }
+        let mut around = parent.clone();
+        let mut wrappers = std::mem::take(&mut around.wrappers);
+        let key = (nodes.as_ptr(), wrappers.is_empty(), around);
+        if !parent.run_bounded {
+            wrappers.clear();
+        }
+        match self.under.entry(key) {
+            Entry::Vacant(new) => {
+                new.insert(wrappers.into_iter().collect());
+                true
+            }
+            Entry::Occupied(known) => {
+                let known = known.into_mut();
+                // Not `any`, which would leave out the wrappers after the first new one.
+                let new = wrappers.into_iter().filter(|w| known.insert(*w)).count();
+                new > 0
+            }
+        }
+    }
 }
 
 fn walk<'a>(
     nodes: &'a [Node],
     parent: &Parent<'a>,
     styles: &[StyleDecl],
+    read: &mut Read<'a>,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
 ) {
+    if !read.first(nodes, parent) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -106,7 +168,7 @@ fn walk<'a>(
                 ..
             } => {
                 let Some(all) = rows(attrs, styles) else {
-                    walk(children, &Parent::unknown(), styles, seen, out);
+                    walk(children, &Parent::unknown(), styles, read, seen, out);
                     continue;
                 };
                 let scrolls = scroll_container(tag, &all);
@@ -119,7 +181,19 @@ fn walk<'a>(
                 }
                 let flex = flex_of(&all);
                 let min = min_height(&all);
-                let min_auto = min == Some(true);
+                let content_min = min == Some(true);
+                let least = last(&all, "min-height").map(|a| &a.value);
+                let content_tall = |rows: &[&Attr]| {
+                    parent.unfilled
+                        && passes_content(rows)
+                        && (content_min || matches!(least, Some(Expr::Number(n, _)) if *n == 0.0))
+                };
+                if crate::native::is_module_tag(tag) && fills(&all) {
+                    let rest: Vec<_> = all.iter().copied().filter(|a| a.name != "height").collect();
+                    if content_tall(&rest) {
+                        no_height(*span, seen, out);
+                    }
+                }
                 let column = scrolls == Some(false) && flex_column(tag, &all);
                 let zero_min = min == Some(false) || scrolls == Some(true);
                 // A route of a navigation root: iOS lays it out in its
@@ -144,7 +218,7 @@ fn walk<'a>(
                 let (wrappers, run_bounded) =
                     if column && passes_content(&all) && !caps && shrinks && min.is_some() {
                         let mut run = parent.wrappers.clone();
-                        let named = parent.column && min_auto;
+                        let named = parent.column && content_min;
                         run.push((*span, tag.as_str(), named));
                         // A run's first wrapper is bounded only as a flex item:
                         // in a block it is as tall as its content.
@@ -165,13 +239,16 @@ fn walk<'a>(
                     nav,
                     wrappers,
                     run_bounded,
+                    unfilled: column && content_tall(&all),
                 };
-                walk(children, &next, styles, seen, out);
+                walk(children, &next, styles, read, seen, out);
             }
-            Node::Use { children, .. } => walk(children, &Parent::unknown(), styles, seen, out),
+            Node::Use { children, .. } => {
+                walk(children, &Parent::unknown(), styles, read, seen, out)
+            }
             node => {
                 for list in node.child_lists() {
-                    walk(list, parent, styles, seen, out);
+                    walk(list, parent, styles, read, seen, out);
                 }
             }
         }
@@ -263,10 +340,6 @@ fn definite(
 ) -> bool {
     let position = word(rows, "position");
     let positioned = matches!(position, Some(Some("absolute" | "fixed")));
-    let in_flow = matches!(
-        position,
-        Some(None | Some("static" | "relative" | "sticky"))
-    );
     // An absolutely positioned box's containing block: a route's is its
     // host's; another's is its parent when the parent says it is one.
     let block = route.unwrap_or(parent.positioned && parent.definite);
@@ -281,7 +354,7 @@ fn definite(
         || (route.is_none()
             && parent.column
             && parent.bounded
-            && in_flow
+            && in_flow(rows)
             && zero_min
             && flex.shrink.is_some_and(|s| s > 0.0))
 }
@@ -317,23 +390,10 @@ fn word<'a>(rows: &[&'a Attr], name: &str) -> Option<Option<&'a str>> {
     }
 }
 
-/// Whether the element scrolls on y: `Some(true)` certainly, `Some(false)`
-/// certainly not (no `overflow` row of any kind), `None` unknown.
+/// Whether the element scrolls on y, or `None` if that is unknown.
 fn scroll_container(tag: &str, rows: &[&Attr]) -> Option<bool> {
-    let y = match (word(rows, "overflow-y")?, word(rows, "overflow")?) {
-        (Some(_), Some(_)) => return None,
-        // `overflow: <x> <y>`.
-        (y, both) => y.or(both.and_then(|v| v.split_whitespace().last())),
-    };
-    let x_visible = matches!(word(rows, "overflow-x")?, None | Some("visible"));
-    match y {
-        Some("auto" | "scroll") => Some(true),
-        Some("hidden" | "clip") => Some(false),
-        None if tag == "scroll" => Some(true),
-        // A visible y beside a scrolling x computes to `auto` (CSS Overflow 3 §3).
-        None | Some("visible") if tag != "scroll" && x_visible => Some(false),
-        _ => None,
-    }
+    let y = if tag == "scroll" { "scroll" } else { "visible" };
+    Overflow::of(rows.iter().copied(), y).scrolls_y()
 }
 
 /// Whether the element is certainly a plain box laid out as a flex column.
@@ -357,31 +417,37 @@ fn flex_column(tag: &str, rows: &[&Attr]) -> bool {
 }
 
 /// Whether a wrapper's content height is certainly its own min-content
-/// height: a box in flow that writes nothing that bounds it.
+/// height: a box in flow whose last rows leave nothing that bounds it.
 fn passes_content(rows: &[&Attr]) -> bool {
-    let bounds = rows.iter().any(|a| match a.name.as_str() {
-        "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
-        "max-height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "none"),
-        "aspect-ratio" | "navigationKey" | "popover" | "overflow" | "overflow-x"
-        | "overflow-y" => true,
-        "position" => {
-            !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
-        }
-        _ => false,
-    });
-    !bounds
+    let sets = |name: &str, initial: &str| {
+        last(rows, name).is_some_and(|a| !is_keyword(&a.value, initial))
+    };
+    in_flow(rows)
+        && !has_height_limit(rows.iter().copied())
+        && !sets("aspect-ratio", "auto")
+        && Overflow::of(rows.iter().copied(), "visible").stays_visible()
+        && !["navigationKey", "popover"]
+            .iter()
+            .any(|name| last(rows, name).is_some())
 }
 
-/// Whether a flex item's minimum height is its content's: `Some(true)` when
-/// it writes no `min-height`, or `auto`; `Some(false)` when it writes another
-/// literal; `None` when the value is computed.
+/// Whether the last `position` certainly keeps the element in flow.
+fn in_flow(rows: &[&Attr]) -> bool {
+    matches!(
+        word(rows, "position"),
+        Some(None | Some("static" | "relative" | "sticky"))
+    )
+}
+
+/// Automatic and intrinsic minima follow the wrapper's content.
+/// A computed minimum leaves that dependency unknown.
 fn min_height(rows: &[&Attr]) -> Option<bool> {
     match last(rows, "min-height") {
         None => Some(true),
         Some(Attr {
             value: Expr::Str(v, _),
             ..
-        }) => Some(v.trim() == "auto"),
+        }) => Some(v.trim().eq_ignore_ascii_case("auto") || IntrinsicSize::parse(v).is_some()),
         Some(Attr {
             value: Expr::Number(..),
             ..
@@ -395,14 +461,10 @@ fn min_height(rows: &[&Attr]) -> Option<bool> {
 /// does not have), shrinks from it (a scroller that cannot is content-tall
 /// whatever its wrapper's minimum), and has nothing else bounding its height.
 fn grows_unbounded(rows: &[&Attr]) -> bool {
-    let bounded = rows.iter().any(|a| match a.name.as_str() {
-        "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
-        "max-height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "none"),
-        "position" => {
-            !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
-        }
-        _ => false,
-    });
+    let least = last(rows, "min-height").map(|a| &a.value);
+    let bounded = !in_flow(rows)
+        || has_height_limit(rows.iter().copied())
+        || matches!(least, Some(Expr::Str(v, _)) if IntrinsicSize::parse(v).is_some());
     let flex = flex_of(rows);
     !bounded
         && flex.grow.is_some_and(|g| g > 0.0)
@@ -458,11 +520,28 @@ fn flex_of(rows: &[&Attr]) -> Flex {
     f
 }
 
+/// Whether its last `flex` grows from a percentage, as `flex=1` does.
+fn fills(rows: &[&Attr]) -> bool {
+    last(rows, "flex")
+        .and_then(|a| crate::values::flex_longhands(&a.value))
+        .is_some_and(|(grow, _, basis)| grow > 0.0 && basis.trim().ends_with('%'))
+}
+
 /// A flex basis that resolves to the item's content in a parent of no
 /// definite height (CSS Flexbox §9.2 3: a percentage there is `content`).
 fn content_basis(basis: &str) -> bool {
-    let basis = basis.trim();
-    matches!(basis, "auto" | "content") || basis.ends_with('%')
+    let basis = basis.trim().to_ascii_lowercase();
+    matches!(basis.as_str(), "auto" | "content") || basis.ends_with('%')
+}
+
+fn no_height(span: Span, seen: &mut BTreeSet<(u32, u32, u32, u32)>, out: &mut Vec<LowerError>) {
+    if seen.insert((span.source_id, span.line, span.col, span.end_col)) {
+        out.push(LowerError {
+            id: "lower-view-no-height",
+            message: "this module's view grows in a parent that is as tall as its content, so there is no space to fill and nothing shows unless the module reports a size. Write a `height` in place of `flex`, or give each box around it a height, such as `height=\"100%\"`".into(),
+            span,
+        });
+    }
 }
 
 fn flag(

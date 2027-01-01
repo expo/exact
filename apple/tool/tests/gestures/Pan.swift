@@ -1,8 +1,54 @@
+import PencilKit
+
+enum SceneNativeEvent {
+  case activate, controlchange, hoverenter, hoverleave, focus, blur, key, submit, load, message
+}
+
+final class SessionView: UIView {
+  var views: [UInt32: UIView] = [:]
+  var snapshot: SessionView? { self }
+  var header: SessionView { self }
+  let revision = 1
+  let generation: UInt32 = 1
+  func node(_: UInt32) -> SessionView? { self }
+  func hiddenInScene(_: UInt32) -> Bool { false }
+  func postNativeSize(_: UInt32, _: String, _: (Bool) -> Void) {}
+  func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {}
+}
+
+private func searchCovers(_: SessionView, _: UIView) -> Bool { false }
+
+private final class Drawing: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    ["ink": ExactNativeFactory(for: Drawing.self) { _, _, events in Ink(events: events) }]
+  }
+}
+
+@MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {
+  (Drawing.self, tag)
+}
+
+private final class Ink: ExactNativeInstance {
+  let canvas = PKCanvasView()
+  var starts = 0
+  override var view: UIView { canvas }
+}
+
+extension Ink: ExactTouchOwner {
+  func claims(_ touch: UITouch) -> Bool {
+    starts += 1
+    return touch.type == .pencil
+      || (touch.type == .direct && canvas.drawingPolicy == .anyInput)
+  }
+}
+
 private final class PanTouch: UITouch {
+  var kind: UITouch.TouchType = .direct
+  override var type: UITouch.TouchType { kind }
   var point = CGPoint(x: 83, y: 170)
   weak var target: UIView?
   override var view: UIView? { target }
-  override func location(in view: UIView?) -> CGPoint { point }
+  override func location(in view: UIView?) -> CGPoint { view?.convert(point, from: nil) ?? point }
 }
 
 private final class TestPan: LayoutPan {
@@ -16,6 +62,17 @@ private final class TestPan: LayoutPan {
   override func velocity(in view: UIView?) -> CGPoint {
     policy & 3 == 2 ? CGPoint(x: 600, y: 1) : CGPoint(x: 1, y: 600)
   }
+}
+
+private final class SurfaceView: UIView {
+  var pans: UInt32 = 0
+  @objc func wheel(_ pan: UIPanGestureRecognizer) {}
+  // SurfaceView.leaves
+}
+
+private final class TestSurfacePan: SurfacePan {
+  var delta = CGPoint.zero
+  override func translation(in view: UIView?) -> CGPoint { delta }
 }
 
 @main struct PanProbe {
@@ -74,6 +131,75 @@ private final class TestPan: LayoutPan {
 
   @MainActor static func checkScrollPolicy() {
     let event = UIEvent()
+    for (side, point) in [
+      CGPoint(x: 20, y: 50), CGPoint(x: 80, y: 50),
+      CGPoint(x: 50, y: 20), CGPoint(x: 50, y: 80),
+    ].enumerated() {
+      for p in [point, CGPoint(x: 50, y: 50), CGPoint(x: -0.25, y: 10)] {
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let pan = TestPan { _ in fatalError("touch-down sent a sample") }
+        box.addGestureRecognizer(pan)
+        pan.policy = (Float(20).bitPattern << 1) | (UInt32(side) << 6) | 4
+        pan.touch.point = p
+        pan.touchesBegan([pan.touch], with: event)
+        precondition(pan.refused == (p != point))
+      }
+    }
+    // `-exact-pan-start="none"` on a box keeps a contact inside it from the pan around it.
+    let (panel, box, button) = (UIView(), UIView(), UIView())
+    panel.addSubview(box)
+    box.addSubview(button)
+    let stop = ScrollPolicyPan(target: nil, action: nil)
+    box.addGestureRecognizer(stop)
+    for (policy, target, starts) in [
+      (UInt32(64), button, false), (64 | 257, box, false), (64, panel, true), (0, button, true),
+    ] {
+      stop.policy = policy
+      for axis in [UInt32(0), 3] {
+        let pan = TestPan { _ in fatalError("a stopped pan sent a sample") }
+        panel.addGestureRecognizer(pan)
+        pan.policy = axis | 4 | 8
+        pan.touch.target = target
+        pan.touchesBegan([pan.touch], with: event)
+        // With `touch-action`, a stopped pan still keeps its scroll policy.
+        precondition(pan.refused == (!starts && axis == 0), "pan from \(policy), axis \(axis)")
+        precondition(pan.cancelsTouchesInView == (starts || axis == 0))
+        if !starts, axis != 0 { pan.track(.began, translation: .zero, velocity: .zero) }
+        panel.removeGestureRecognizer(pan)
+      }
+    }
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    scroll.contentSize = CGSize(width: 100, height: 500)
+    let window = UIWindow(frame: scroll.bounds)
+    window.addSubview(scroll)
+    let scaled = UIView(frame: scroll.bounds)
+    scroll.addSubview(scaled)
+    scaled.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+    let gate = TestPan { _ in fatalError("outside pull sent a sample") }
+    scaled.addGestureRecognizer(gate)
+    gate.touch.target = scaled
+    gate.policy = (Float(20).bitPattern << 1) | 4
+    gate.touch.point = CGPoint(x: 40, y: 50)
+    gate.touchesBegan([gate.touch], with: event)
+    let inside = !gate.refused
+    gate.reset()
+    gate.refused = false
+    scaled.transform = scaled.transform.rotated(by: .pi / 2)
+    gate.touchesBegan([gate.touch], with: event)
+    precondition(!gate.refused, "rotation keeps the left band on the screen's left")
+    gate.reset()
+    gate.policy |= 1
+    gate.touch.point.x = 51
+    gate.touchesBegan([gate.touch], with: event)
+    let blocks =
+      !gate.refused && gate.gestureRecognizerShouldBegin(gate)
+      && gate.canPrevent(scroll.panGestureRecognizer)
+    precondition(inside && blocks, "scaled band \(inside), none inside scroller \(blocks)")
+    let parent = TestPan { _ in }
+    scroll.addGestureRecognizer(parent)
+    precondition(!parent.gestureRecognizer(parent, shouldRequireFailureOf: gate))
+    gate.track(.began, translation: .zero, velocity: .zero)
+    gate.track(.ended, translation: CGPoint(x: 0, y: 30), velocity: .zero)
     for axis: UInt32 in [2, 3] {
       let handle = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
       handle.contentSize = CGSize(width: 600, height: 600)
@@ -149,10 +275,150 @@ private final class TestPan: LayoutPan {
     drag(from: 140, by: -12, bounces: false)
   }
 
+  @MainActor static func checkDirections() {
+    let gate = ScrollPolicyPan(target: nil, action: nil)
+    let card = UIView()
+    let strip = UIScrollView(frame: CGRect(x: 0, y: 0, width: 150, height: 80))
+    let hit = UIView()
+    strip.addSubview(hit)
+    card.addSubview(strip)
+    let pan = TestPan { _ in }
+    card.addGestureRecognizer(pan)
+    let ways = [
+      CGPoint(x: 30, y: 2), CGPoint(x: -30, y: 2),
+      CGPoint(x: 2, y: 30), CGPoint(x: 2, y: -30),
+    ]
+    // The order of the bits is left, right, up, down in page coordinates.
+    let policies: [UInt32] = [
+      1, 257, 258, 2, 513, 769, 770, 514, 515, 771, 768, 512, 3, 259, 256, 0,
+    ]
+    let canvas = SurfaceView()
+    let finger = TestSurfacePan(canvas)
+    for (open, policy) in policies.enumerated() {
+      canvas.pans = UInt32(open)
+      gate.policy = policy
+      for (index, way) in ways.enumerated() {
+        let blocked = open & (1 << index) == 0
+        precondition(gate.accepts(way) == blocked, "policy \(policy) for \(way)")
+        finger.delta = way
+        precondition(
+          finger.gestureRecognizerShouldBegin(finger) == blocked, "canvas \(open) for \(way)")
+        guard policy & 0x300 != 0 else { continue }
+        pan.policy = policy | 4
+        pan.touchDown(.zero, on: hit)
+        pan.touch.point = way
+        precondition(pan.gestureRecognizerShouldBegin(pan) == blocked)
+        pan.reset()
+      }
+    }
+    strip.contentSize.width = 300
+    pan.policy = 257 | 4
+    pan.touchDown(.zero, on: hit)
+    pan.touch.point = ways[1]
+    precondition(!pan.gestureRecognizerShouldBegin(pan), "inner strip owns horizontal moves")
+    pan.touch.point = ways[3]
+    precondition(pan.gestureRecognizerShouldBegin(pan), "the card still gates vertical moves")
+  }
+
+  @MainActor static func checkInk() {
+    let card = UIView()
+    let box = SceneNativeViewContainer()
+    let session = SessionView()
+    session.views[1] = box
+    card.addSubview(box)
+    try! box.configure(nodeId: 1, payload: "ink\0{}", sessionView: session, accepted: true)
+    let ink = box.instance as! Ink
+    let hit = UIView()
+    ink.canvas.addSubview(hit)
+    let pan = TestPan { _ in }
+    card.addGestureRecognizer(pan)
+    pan.delegate = pan
+    let touch = pan.touch
+    func receives(_ view: UIView) -> Bool {
+      touch.target = view
+      return pan.delegate!.gestureRecognizer?(pan, shouldReceive: touch) ?? true
+    }
+    for policy in [PKCanvasViewDrawingPolicy.pencilOnly, .anyInput] {
+      ink.canvas.drawingPolicy = policy
+      for kind in [UITouch.TouchType.pencil, .direct] {
+        touch.kind = kind
+        precondition(receives(card))
+        let allowed = kind == .direct && policy == .pencilOnly
+        guard receives(hit) == allowed else {
+          print("wrong ink decision")
+          exit(2)
+        }
+      }
+    }
+    precondition(ink.starts == 4)
+    ink.canvas.drawingPolicy = .pencilOnly
+    ink.canvas.isScrollEnabled = false
+    touch.kind = .direct
+    pan.policy = 259 | 4
+    precondition(receives(hit))
+    pan.touchDown(.zero, on: hit)
+    touch.point = CGPoint(x: -40, y: 0)
+    precondition(pan.gestureRecognizerShouldBegin(pan))
+    touch.point.x = 40
+    precondition(!pan.gestureRecognizerShouldBegin(pan))
+    pan.reset()
+    pan.policy = 4
+    touch.point = .zero
+    precondition(receives(card))
+    pan.touchDown(.zero, on: card)
+    touch.point = CGPoint(x: 200, y: 0)
+    touch.target = hit
+    precondition(pan.accepts(touch.point) && ink.starts == 5)
+    box.addGestureRecognizer(pan)
+    precondition(receives(hit) && receives(box))
+    ink.canvas.addGestureRecognizer(pan)
+    precondition(receives(hit))
+    card.addGestureRecognizer(pan)
+    box.removeFromSuperview()
+    precondition(receives(hit) && ink.starts == 5)
+    card.addSubview(box)
+    box.teardown()
+    precondition(receives(box))
+    precondition(receives(hit))
+  }
+
   @MainActor static func main() {
+    checkInk()
+    checkDirections()
     checkVerticalCard()
     checkScrollPolicy()
     checkSelection()
+    if #available(iOS 17, *) {
+      let surface = InkSurface()
+      surface.show("A")
+      let first = surface.sheet!
+      precondition(first.isAccessibilityElement && first.accessibilityLabel == "Draw A")
+      precondition(first.accessibilityTraits.contains(.allowsDirectInteraction))
+      precondition(first.accessibilityDirectTouchOptions == [.requiresActivation])
+      precondition(first.strokes.isEmpty)
+      surface.show("A")
+      precondition(surface.sheet === first)
+      final class Stroke: UIPanGestureRecognizer {
+        override var state: UIGestureRecognizer.State {
+          get { .began }
+          set {}
+        }
+      }
+      first.drawStroke(Stroke())
+      precondition(first.strokes.count == 1)
+      first.undoStroke()
+      precondition(first.strokes.isEmpty)
+      first.drawStroke(Stroke())
+      first.clear()
+      precondition(first.strokes.isEmpty)
+      first.drawStroke(Stroke())
+      surface.show("B")
+      precondition(first.superview == nil && !first.isAccessibilityElement)
+      precondition(!first.accessibilityTraits.contains(.allowsDirectInteraction))
+      precondition(surface.sheet!.strokes.isEmpty && surface.sheet!.accessibilityLabel == "Draw B")
+      surface.retire()
+      precondition(surface.subviews.isEmpty)
+    }
     var moves: [CGPoint] = []
     var releases: [CGPoint] = []
     var cancellations = 0
@@ -180,6 +446,9 @@ private final class TestPan: LayoutPan {
     handle.addGestureRecognizer(gate)
     gate.touchDown(CGPoint(x: 84, y: 155), on: handle)
     sample(.began, 86, 170)
+    let narrow = gate.policy | (Float(1).bitPattern << 1)
+    precondition(!ScrollPolicyPan.interruptsContact(gate.policy, narrow))
+    gate.policy = narrow
     sample(.changed, 88, 173)
     sample(.ended, 87, 177)
     gate.reset()
@@ -231,6 +500,14 @@ private final class TestPan: LayoutPan {
     gate.touchDown(.zero, on: row)
     precondition(gate.accepts(down))
     precondition(!gate.accepts(CGPoint(x: 0, y: -20)), "the list owns an upward drag at its top")
+    let refresh = UIRefreshControl()
+    inner.refreshControl = refresh
+    precondition(!gate.accepts(down), "pan took a pull from the refresh control")
+    gate.reset()
+    gate.touchDown(.zero, on: row)
+    refresh.isEnabled = false
+    precondition(gate.accepts(down))
+    inner.refreshControl = nil
     outer.contentOffset.y = 0
     precondition(!gate.accepts(down), "the outer list still has content above the row")
     outer.isScrollEnabled = false
@@ -252,6 +529,36 @@ private final class TestPan: LayoutPan {
     gate.retire()
     sample(.ended, 4, 3)
     precondition(moves.count == 6 && releases.count == 3)
+    for policy: UInt32 in [4 | 8 | 16, 4 | 8] {
+      for began in [false, true] {
+        var events: [String] = []
+        let card = UIView()
+        let button = UIButton()
+        card.addSubview(button)
+        var recognizer: LayoutPan!
+        recognizer = LayoutPan { sample in
+          switch sample {
+          case .move: events.append("move")
+          case .cancel:
+            events.append("cancel")
+            recognizer.track(.ended, translation: .zero, velocity: sideways)
+          case .release(let velocity):
+            precondition(velocity == .zero)
+            events.append("zero")
+          }
+        }
+        recognizer.policy = policy
+        card.addGestureRecognizer(recognizer)
+        recognizer.touchDown(.zero, on: button)
+        if began { recognizer.track(.began, translation: sideways, velocity: sideways) }
+        let interrupt = recognizer.retire()
+        card.removeGestureRecognizer(recognizer)
+        interrupt?()
+        recognizer.track(.ended, translation: sideways, velocity: sideways)
+        precondition(events == (began ? ["move", policy & 16 != 0 ? "cancel" : "zero"] : []))
+        precondition(card.subviews.first === button && button.isUserInteractionEnabled)
+      }
+    }
     print("incremental pan passed")
   }
 }

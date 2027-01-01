@@ -23,17 +23,35 @@ const CORE: &[u8] = b"#!/bin/sh\nprintf 'target fixture ran\\n'\n";
 
 #[cfg(unix)]
 #[test]
-fn seeded_store_signing_checks_the_linked_keychain_group() {
+#[ignore = "the unit toolchain-mobile-products runs it"]
+fn seeded_mobile_products_check_source_and_signing_inputs() {
     assert!(Command::new("python3")
         .args([
             "-IB",
             "tests/mobile_products.py",
+            "Products.test_exact_build_archives_only_the_selected_gpu_crates",
+            "Products.test_exact_build_follows_paths_needed_for_the_gpu_lock",
             "Products.test_store_keychain_groups",
+            "Products.test_store_app_groups",
+            "Products.test_store_mail_client",
+            "Products.test_a_passkey_app_is_signed_for_its_domain",
             "Products.test_pinned_apple_profile_has_exact_grants_and_one_identity",
             "Products.test_worker_checks_copied_files_against_the_device_receipt",
+            "Products.test_build_activity_archive_from_device_product",
+            "Products.test_ios_repack_build_archive_and_update",
+            "Products.test_activity_repack_preserves_the_approved_device_pair",
+            "Products.test_android_debug_metadata_matches_functions_and_line_tables",
+            "Products.test_android_debug_metadata_uses_one_approved_path_per_library",
+            "Products.test_play_carries_the_library_of_each_module_in_rust",
+            "Products.test_play_checks_kotlin_files_and_service_classes",
+            "Products.test_play_shows_link_errors_only_for_aapt2",
+            "Products.test_play_links_the_tv_banner_beside_the_distribution_icon",
+            "Products.test_play_links_the_resources_of_libraries_with_the_ids_of_their_code",
+            "Products.test_play_tv_listing_matches_the_approved_app",
             "Products.test_import_checks_embedded_profile_and_signed_grants_separately",
             "Products.test_store_sign_in_requires_a_linked_provider_app_grant_and_profile",
             "Products.test_unsigned_archive_has_its_own_inspection_and_cannot_sign_a_rehearsal",
+            "Products.test_archive_keeps_the_device_families_of_the_linked_app",
         ])
         .status()
         .unwrap()

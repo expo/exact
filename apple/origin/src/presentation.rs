@@ -1,4 +1,5 @@
 //! The origin's selected entries feed the same revision applier as any other product.
+use self::Presentation as View;
 #[cfg(test)]
 use super::clock::Seed;
 use crate::attempt::Certified;
@@ -10,6 +11,7 @@ use exact_apple_session::identifiers::{self, Cursor, Receive};
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
 #[cfg(exact_native)]
 use exact_engine_api::{ShownIdentity, ShownInputs};
+use exact_engine_origin::Collecting as ViewEngine;
 use exact_scene::{Acknowledgement, Observation, Target};
 #[cfg(any(test, feature = "timer"))]
 use std::collections::VecDeque;
@@ -24,8 +26,10 @@ pub(super) struct Presentation {
     started: exact_origin_start::Started<OriginEngine, EditDoor>,
     #[cfg(exact_native)]
     identity: ShownIdentity,
+    #[cfg(feature = "app-modules")]
+    modules: Box<Modules>,
     error: String,
-    output: String,
+    output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
     clock: HostClock,
     #[cfg(feature = "startup-probe")]
@@ -57,6 +61,7 @@ enum Arrival {
         target: Target,
         input: Event,
     },
+    Navigation(f64, Event),
     /// A scroll report that arrived behind waiting input.
     Scroll {
         at: f64,
@@ -73,10 +78,11 @@ enum Arrival {
 
 impl Presentation {
     pub(super) fn new(
-        started: Certified,
+        started: impl Into<Certified>,
         #[cfg(feature = "startup-probe")] probe: Arc<Probe>,
         #[cfg(feature = "startup-probe")] probe_wake: ProbeWake,
     ) -> *mut c_void {
+        let started = started.into();
         #[cfg(feature = "startup-probe")]
         let started = {
             let answers = started.answers();
@@ -88,8 +94,10 @@ impl Presentation {
             #[cfg(exact_native)]
             identity: started.engine.0.shown_identity(),
             started,
+            #[cfg(feature = "app-modules")]
+            modules: Box::default(),
             error: String::new(),
-            output: String::new(),
+            output: Vec::new(),
             #[cfg(any(test, feature = "timer"))]
             clock: HostClock::default(),
             #[cfg(feature = "startup-probe")]
@@ -112,8 +120,28 @@ impl Presentation {
         Ok((0., super::clock::monotonic()))
     }
 
-    /// Keep the host reading where an opened session's clock reads zero.
-    fn opened(&mut self, opened: Option<(f64, Option<f64>)>) -> bool {
+    fn open_live<W: FnMut() -> std::time::SystemTime>(
+        &mut self,
+        url: *const u8,
+        len: usize,
+        wall: impl FnOnce() -> Option<W>,
+    ) -> bool {
+        let sampled = self.sampler();
+        #[cfg(test)]
+        let seed = self.clock.seed;
+        let opened = self.call(|engine| {
+            let (zero, sampler) = sampled?;
+            let opened = super::clock::open_live(
+                engine,
+                &location(url, len)?,
+                sampler,
+                wall,
+                #[cfg(test)]
+                seed,
+            )?;
+            Ok((zero, opened.1))
+        });
+        // Keep the host reading where an opened session's clock reads zero.
         #[cfg(any(test, feature = "timer"))]
         if let Some((zero, Some(offset))) = opened {
             self.clock.base = zero - offset;
@@ -137,7 +165,7 @@ impl Presentation {
     #[cfg(any(test, feature = "timer"))]
     fn settle(&mut self) -> bool {
         if self.clock.waiting.is_empty() {
-            return self.run();
+            return self.run_engine();
         }
         let mut settled = true;
         let mut first_error = None;
@@ -162,16 +190,20 @@ impl Presentation {
     #[cfg(any(test, feature = "timer"))]
     fn arrive(&mut self, arrival: Arrival) -> bool {
         let clocked = match &arrival {
-            Arrival::Input { at, .. } | Arrival::Scroll { at, .. } | Arrival::Wake(at) => {
-                self.clock_to(*at)
-            }
+            Arrival::Input { at, .. }
+            | Arrival::Scroll { at, .. }
+            | Arrival::Navigation(at, _)
+            | Arrival::Wake(at) => self.clock_to(*at),
             #[cfg(test)]
             Arrival::Interval(by_ms) => self.post_clock(*by_ms),
         };
         let error = std::mem::take(&mut self.error);
         let posted = match arrival {
-            Arrival::Input { target, input, .. } => self.post_input(target, input) && self.run(),
+            Arrival::Input { target, input, .. } => {
+                self.post_input(target, input) && self.run_engine()
+            }
             Arrival::Scroll { record, value, .. } => self.post_scroll(record, value),
+            Arrival::Navigation(_, event) => self.post_navigation(event) && self.run_engine(),
             Arrival::Wake(_) => true,
             #[cfg(test)]
             Arrival::Interval(_) => true,
@@ -186,8 +218,8 @@ impl Presentation {
     #[cfg(any(test, feature = "timer"))]
     fn holds_text(&self, node: u32, generation: u32) -> bool {
         self.clock.waiting.iter().any(|arrival| {
-            matches!(arrival, Arrival::Input { target, input: Event::Text { .. }, .. }
-                if target.node == node && target.generation == generation)
+            matches!(arrival, Arrival::Input { target, input, .. }
+                if input.text_edit_node().is_some() && target.node == node && target.generation == generation)
         })
     }
 
@@ -225,7 +257,7 @@ impl Presentation {
             |engine| engine.post(Event::Clock { by_ms: Some(by_ms) }),
             &[Verdict::Queued],
         );
-        sent && self.run()
+        sent && self.run_engine()
     }
 
     pub(super) fn pump(&mut self) {
@@ -256,6 +288,23 @@ impl Presentation {
         self.post_input(target, input)
     }
 
+    fn navigate(&mut self, event: Event) -> bool {
+        #[cfg(any(test, feature = "timer"))]
+        if let Some(at) = self.arrival() {
+            self.clock.waiting.push_back(Arrival::Navigation(at, event));
+            return true;
+        }
+        self.post_navigation(event)
+    }
+
+    fn post_navigation(&mut self, event: Event) -> bool {
+        self.verdict(
+            "navigate in this window",
+            |engine| engine.post(event),
+            &[Verdict::Queued],
+        )
+    }
+
     fn post_input(&mut self, target: Target, input: Event) -> bool {
         #[cfg(exact_native)]
         let identity = self.identity;
@@ -277,13 +326,28 @@ impl Presentation {
     }
 
     #[cfg(feature = "startup-probe")]
-    pub(crate) fn probe_engine(&self) -> &exact_engine_origin::Collecting {
+    pub(crate) fn probe_engine(&self) -> &ViewEngine {
         &self.started.engine.0
     }
 
     #[cfg(feature = "startup-probe")]
     pub(crate) fn probe_door(&self) -> &EditDoor {
         self.started.door()
+    }
+
+    fn scrolled(&mut self, record: Observation, value: Vec<u8>) -> bool {
+        // A timed origin's scroll waits behind waiting input; alone, it runs after the clock
+        // reaches its arrival.
+        #[cfg(any(test, feature = "timer"))]
+        if let Some(at) = self.arrival() {
+            let scroll = Arrival::Scroll { at, record, value };
+            if self.clock.waiting.is_empty() {
+                return self.arrive(scroll);
+            }
+            self.clock.waiting.push_back(scroll);
+            return true;
+        }
+        self.post_scroll(record, value)
     }
 
     fn post_scroll(&mut self, record: Observation, value: Vec<u8>) -> bool {
@@ -297,67 +361,36 @@ impl Presentation {
             self.error = format!("{verdict:?}; check the displayed scroll target");
             return false;
         }
-        self.run()
-    }
-
-    fn run(&mut self) -> bool {
-        let ran = self.verdict(
-            "inspect the engine record",
-            Engine::run,
-            &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped],
-        );
-        self.prune();
-        ran
+        self.run_engine()
     }
 
     fn prune(&mut self) {
         let engine = &mut self.started.engine.0;
+        #[cfg(all(feature = "app-modules", exact_host_appkit))]
+        self.modules.input_tickets.record(engine.engine());
         engine.forget_turns(engine.next_turn_index());
     }
 
-    fn call<T>(
-        &mut self,
-        f: impl FnOnce(&mut exact_engine_origin::Collecting) -> Result<T, String>,
-    ) -> Option<T> {
-        let result = f(&mut self.started.engine.0);
+    #[cfg(any(test, exact_restoration_state))]
+    fn can_save_window(&self) -> bool {
+        true
+    }
+
+    fn shown(&mut self) -> Result<&mut ViewEngine, String> {
+        Ok(&mut self.started.engine.0)
+    }
+
+    fn call<T>(&mut self, f: impl FnOnce(&mut ViewEngine) -> Result<T, String>) -> Option<T> {
+        let result = self.shown().and_then(f);
         self.post_released();
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.error = error;
-                None
-            }
-        }
+        self.remember(result)
     }
-
-    fn verdict(
-        &mut self,
-        remedy: &str,
-        f: impl FnOnce(&mut exact_engine_origin::Collecting) -> Verdict,
-        accepted: &[Verdict],
-    ) -> bool {
-        self.call(|engine| {
-            let verdict = f(engine);
-            accepted
-                .contains(&verdict)
-                .then_some(())
-                .ok_or_else(|| format!("{verdict:?}; {remedy}"))
-        })
-        .is_some()
-    }
-}
-
-fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
-    let bytes = if len == 0 {
-        &[]
-    } else {
-        // The applier lends this buffer for the duration of the entry.
-        unsafe { slice::from_raw_parts(bytes, len) }
-    };
-    std::str::from_utf8(bytes).map_err(|e| format!("{e}; supply UTF-8"))
 }
 
 macro_rules! entry {
+    ($origin:ident | $account:ident $args:tt -> $out:ty $body:block) => {
+        entry!($origin $args -> $out $body);
+    };
     ($name:ident($owner:ident $(, $argument:ident : $type:ty)*) -> $out:ty $body:block) => {
         // The applier calls on main with a live, exclusive session and readable inputs.
         #[no_mangle]
@@ -368,20 +401,273 @@ macro_rules! entry {
     };
 }
 
-fn location<'a>(url: *const u8, len: usize) -> Result<std::borrow::Cow<'a, str>, String> {
-    let url = read(url, len)?;
-    Ok(exact_apple_session::strip_app_scheme(url))
+#[cfg(feature = "app-modules")]
+type ModuleCalls = exact_apple_session::app_modules::Pending<
+    <exact_apple_session::CoreEngine as Engine>::Capability,
+>;
+
+#[cfg(feature = "app-modules")]
+#[derive(Default)]
+struct Modules {
+    pending: ModuleCalls,
+    #[cfg(exact_host_appkit)]
+    input_tickets: exact_apple_session::app_modules::InputTickets,
 }
+
+#[cfg(feature = "app-modules")]
+mod modules {
+    use super::*;
+    use exact_apple_session::app_modules::{provider_reply, Cancel, Receive};
+
+    impl Presentation {
+        // A sample can write rows, and a timer can commit even when it cancels
+        // the sample. Settle those turns before taking more calls.
+        fn module_turn<T>(
+            &mut self,
+            run: impl FnOnce(&mut ModuleCalls, &mut exact_apple_session::CoreEngine) -> T,
+        ) -> (T, bool) {
+            let engine = &mut self.started.engine.0;
+            let before = engine.next_turn_index();
+            let result = run(&mut self.modules.pending, engine.engine_mut());
+            engine.settle(before);
+            let changed = before != engine.next_turn_index();
+            self.post_released();
+            self.prune();
+            (result, changed)
+        }
+    }
+
+    entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
+        let opening = s.started.engine.0.collection_opening();
+        #[cfg(exact_host_appkit)]
+        let tickets = s.modules.input_tickets.take(activated, opening);
+        if opening {
+            return;
+        }
+        let (notices, _) = s.module_turn(|calls, engine| {
+            #[cfg(exact_host_appkit)]
+            return calls.collect_input(engine, &tickets);
+            #[cfg(not(exact_host_appkit))]
+            calls.collect(engine, activated)
+        });
+        for notice in notices {
+            notice.send(owner, receive, cancel);
+        }
+    });
+
+    entry!(exact_origin_modules_live(s, ticket: u64) -> bool {
+        s.modules.pending.accepts(s.started.engine.0.engine(), ticket)
+    });
+
+    entry!(exact_origin_modules_issuer(s, ticket: u64, len: &mut usize) -> *const u8 {
+        let name = s.modules.pending.issuer(s.started.engine.0.engine(), ticket);
+        *len = name.map_or(0, str::len);
+        name.map_or(ptr::null(), str::as_ptr)
+    });
+
+    #[cfg(not(exact_host_appkit))]
+    entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
+        s.module_turn(|calls, engine| calls.retire(engine, ticket)).0
+    });
+
+    entry!(exact_origin_modules_publish(s, ticket: u64, bytes: *const u8, len: usize, take: &mut bool) -> bool {
+        let (accepted, changed) = s.module_turn(|calls, engine| {
+            !bytes.is_null() && calls.publish(engine, ticket, slice::from_raw_parts(bytes, len)) == Verdict::Accepted
+        });
+        *take = accepted || changed;
+        accepted
+    });
+
+    entry!(exact_origin_modules_reply(s, ticket: u64, success: bool, bytes: *const u8, len: usize) -> bool {
+        let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, len) };
+        s.module_turn(|calls, engine| calls.complete(engine, ticket, provider_reply(success, body))).1
+    });
+}
+
+// The collection envelope has already been decoded when the view mounts.
+#[cfg(any(exact_app_library, feature = "script"))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_calls_start(
+    raw: *mut c_void,
+    plan: *const u8,
+    len: usize,
+    input: *const u8,
+    input_len: usize,
+    library: *const std::ffi::c_char,
+    context: *mut c_void,
+    notify: unsafe extern "C" fn(*mut c_void, bool),
+    release: unsafe extern "C" fn(*mut c_void),
+) -> *mut c_void {
+    let shared = raw
+        .cast::<Presentation>()
+        .as_ref()
+        .map(|s| s.started.engine.0.engine().shared_plan());
+    exact_apple_session::mac_calls::start_with_plan(
+        shared, plan, len, input, input_len, library, context, notify, release,
+    )
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_app_calls_pump(
+    worker: *mut c_void,
+    raw: *mut c_void,
+) -> bool {
+    let Some(s) = raw.cast::<Presentation>().as_mut() else {
+        return false;
+    };
+    #[cfg(feature = "app-modules")]
+    exact_apple_session::mac_calls::take_worker_modules(worker, |take| {
+        let mut inbox = exact_apple_session::app_modules::Inbox::default();
+        take(&mut inbox);
+        s.modules.pending.append(&mut inbox);
+    });
+    let plan = s.started.engine.0.engine().shared_plan();
+    let result = exact_apple_session::mac_calls::exchange_origin_calls(
+        worker,
+        &plan,
+        s,
+        |s, cap| s.started.engine.0.engine().accepts_reply(cap),
+        |s, answers| {
+            let engine = &mut s.started.engine.0;
+            let before = engine.next_turn_index();
+            for (cap, reply) in answers {
+                let _ = engine.engine_mut().deliver(&cap, reply);
+            }
+            engine.settle(before);
+            s.post_released();
+            s.prune();
+            #[cfg(feature = "app-modules")]
+            {
+                if s.started.engine.0.collection_opening() {
+                    return Ok(Vec::new());
+                }
+                Ok(s.modules.pending.take_ordinary())
+            }
+            #[cfg(not(feature = "app-modules"))]
+            {
+                Ok(exact_engine_api::Calls::take_calls(
+                    s.started.engine.0.engine_mut(),
+                ))
+            }
+        },
+    );
+    result.is_ok()
+}
+
+include!("../../src/origin_view.rs");
+
+#[cfg(exact_host_appkit)]
+entry!(exact_origin_view_take_clipboard(v, context: *mut c_void, emit: exact_apple_session::ClipboardEmit) -> () {
+    v.call(|view| {
+        view.engine_mut().take_clipboard_items(|text, node, generation| {
+            exact_apple_session::emit_clipboard(emit, context, text, node, generation)
+        });
+        Ok(())
+    });
+});
+
+#[cfg(exact_widget_values)]
+entry!(exact_origin_view_widget_values(s, names: *const u8, len: usize, text: *mut *const u8, size: *mut usize) -> i32 {
+    let (Ok(names), Ok(view)) = (read(names, len), s.engine()) else {
+        return 0;
+    };
+    match exact_apple_session::widget_values::snapshot(view.engine, names) {
+        Ok(value) => s.output = value.into_bytes(),
+        Err(status) => return status,
+    }
+    (*text, *size) = (s.output.as_ptr(), s.output.len());
+    1
+});
+
+measured_entries!("exact_origin_view_");
+
+#[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+mod windows {
+    use super::*;
+
+    entry!(exact_origin_view_join(s, id: u64, width: f32, height: f32, font: f32, measure: exact_apple_session::StyledMeasure) -> *mut c_void {
+        let viewport = exact_apple_session::host_viewport(width, height, font);
+        let joined = s.started.join(id, viewport, measure);
+        s.remember(joined).map_or(ptr::null_mut(), Presentation::new)
+    });
+
+    entry!(exact_origin_view_epoch(s) -> u64 { s.started.epoch() });
+
+    #[cfg(exact_host_appkit)]
+    entry!(exact_origin_view_protocol_window(s, bytes: *const u8, len: usize, candidates: *const exact_apple_session::window::ExactWindowCandidate, count: usize, recipient: *mut u64) -> bool {
+        exact_apple_session::window::protocol_window(s.started.app(), bytes, len, candidates, count, recipient)
+    });
+
+    #[cfg(exact_host_appkit)]
+    entry!(exact_origin_view_unnamed(s) -> () {
+        s.started.engine.0.engine_mut().set_window_name(String::new());
+    });
+
+    entry!(exact_origin_view_matches_target(s, bytes: *const u8, len: usize) -> bool {
+        read(bytes, len).is_ok_and(|target| {
+            s.started.engine.0.engine().window_target_id(Some(true)).as_deref() == Some(target)
+        })
+    });
+
+    entry!(exact_origin_view_take_window_intent(s, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
+        let intent = s.started.engine.0.pop_window_intent();
+        exact_apple_session::window::write_window_intent_out(&mut s.started.io, intent, url, url_len, target, target_len, reuse, epoch)
+    });
+}
+
+entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
+    s.output = s.started.engine.0.engine().url().into_bytes();
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_attach_inspector(s, visit: u64, owner: exact_apple_session::ContentOwnerId, attached: bool) -> i32 {
+    s.report_layout(|engine| engine.attach_inspector(visit, owner, attached))
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_traverse(s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool {
+    s.navigate(Event::Traverse { shown, outlet, source, destination })
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_dismiss_modal(s, modal_root_visit: u64, _count: u32) -> bool {
+    s.navigate(Event::DismissModal { modal_root_visit })
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_set_modal_bounds(s, group: u32, width: f32, height: f32) -> i32 {
+    match s.call(|engine| Ok(engine.set_modal_bounds(group, width, height))) {
+        Some(Verdict::Accepted) => 1,
+        Some(Verdict::Idle | Verdict::Dropped) => 0,
+        _ => {
+            s.error = "Report valid bounds for a current modal".into();
+            -1
+        }
+    }
+});
 
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
     s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
 });
 
+// A refused publication can leave the engine opening with no more answers due.
+#[cfg(target_os = "macos")]
+entry!(exact_origin_view_waiting_for_records(s) -> bool {
+    #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+    let waiting = s.started.waiting_for_read();
+    #[cfg(any(not(feature = "windows"), feature = "startup-probe"))]
+    let waiting = s.started.outstanding != 0;
+    waiting && s.started.engine.0.collection_opening()
+});
+
 #[cfg(target_os = "macos")]
 entry!(exact_origin_view_refresh_wall_clock(s) -> bool {
     s.call(|engine| {
-        let (zone, _) = exact_apple_session::device_place();
-        super::clock::refresh_wall(engine, std::time::SystemTime::now, zone)
+        let (zone, locales) = exact_apple_session::collection_place();
+        super::clock::refresh_wall(engine, std::time::SystemTime::now, zone, locales)
     }).is_some()
 });
 
@@ -393,41 +679,11 @@ entry!(exact_origin_view_open_wall(s, url: *const u8, len: usize) -> bool {
 });
 
 entry!(exact_origin_view_open_clocked(s, url: *const u8, len: usize) -> bool {
-    let sampled = s.sampler();
-    #[cfg(test)]
-    let seed = s.clock.seed;
-    let opened = s.call(|engine| {
-        let (zero, sampler) = sampled?;
-        let wall = std::time::SystemTime::now;
-        let opened = super::clock::open_clocked(
-            engine,
-            &location(url, len)?,
-            sampler,
-            wall,
-            #[cfg(test)]
-            seed,
-        )?;
-        Ok((zero, opened.1))
-    });
-    s.opened(opened)
+    s.open_live(url, len, super::clock::with_wall(std::time::SystemTime::now))
 });
 
 entry!(exact_origin_view_open_monotonic(s, url: *const u8, len: usize) -> bool {
-    let sampled = s.sampler();
-    #[cfg(test)]
-    let seed = s.clock.seed;
-    let opened = s.call(|engine| {
-        let (zero, sampler) = sampled?;
-        let opened = super::clock::open_monotonic(
-            engine,
-            &location(url, len)?,
-            sampler,
-            #[cfg(test)]
-            seed,
-        )?;
-        Ok((zero, opened.1))
-    });
-    s.opened(opened)
+    s.open_live(url, len, super::clock::no_wall)
 });
 
 #[cfg(any(test, feature = "timer"))]
@@ -446,6 +702,9 @@ entry!(exact_origin_view_live_clock(s, now: extern "C" fn() -> f64) -> bool {
         &[Verdict::Accepted],
     )
 });
+
+#[cfg(any(test, feature = "timer"))]
+entry!(exact_origin_view_clock_origin(view) -> f64 { view.clock.base });
 
 #[cfg(any(test, feature = "timer"))]
 entry!(exact_origin_view_deadline(s, now: f64, at: *mut f64, leeway: *mut f64) -> bool {
@@ -476,32 +735,16 @@ entry!(exact_origin_view_wake(s, now: f64) -> bool {
     true
 });
 
-entry!(exact_origin_view_resize(s, width: f32, height: f32, font: f32) -> bool {
-    s.verdict(
-        "supply positive finite viewport and body font",
-        |engine| engine.resize(Viewport { width, height, font }),
-        &[Verdict::Accepted],
-    )
-});
-
 #[cfg(any(test, feature = "timer"))]
 entry!(exact_origin_view_run(s) -> bool { s.settle() });
 
 #[cfg(not(any(test, feature = "timer")))]
-entry!(exact_origin_view_run(s) -> bool { s.run() });
+entry!(exact_origin_view_run(s) -> bool { s.run_engine() });
 
-entry!(exact_origin_view_take(s) -> *mut c_void {
-    s.call(Engine::take_revision)
-        .flatten()
-        .map_or(ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
-});
+entry!(exact_origin_view_back(s) -> bool { s.navigate(Event::Back) });
 
 entry!(exact_origin_view_take_delivery_check(s) -> bool {
     s.started.engine.0.take_delivery_check()
-});
-
-entry!(exact_origin_view_delivery_checked(s, status: u8, seq: u64, staged: bool) -> bool {
-    s.verdict("check the delivery state", |engine| engine.delivery_checked(status, seq, staged), &[Verdict::Accepted])
 });
 
 entry!(exact_origin_view_take_haptics(s, context: *mut c_void, emit: exact_apple_session::HapticEmit) -> () {
@@ -513,21 +756,10 @@ entry!(exact_origin_view_take_haptics(s, context: *mut c_void, emit: exact_apple
 entry!(exact_origin_view_identifiers(s, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
     let engine = &s.started.engine.0;
     if engine.is_open() {
-        identifiers::read_test_identifiers(
-            |since, emit| engine.engine().test_identifiers(since, |s, i, n| emit(s, i, n)),
-            cursor,
-            context,
-            receive,
-        )
+        identifiers::read(engine.engine(), cursor, context, receive)
     } else {
         cursor
     }
-});
-
-entry!(exact_origin_view_error(s, len: *mut usize) -> *const u8 {
-    s.output = std::mem::take(&mut s.error);
-    *len = s.output.len();
-    s.output.as_ptr()
 });
 
 entry!(exact_origin_view_acknowledge(s, ack: *const Acknowledgement) -> bool {
@@ -536,6 +768,12 @@ entry!(exact_origin_view_acknowledge(s, ack: *const Acknowledgement) -> bool {
 
 entry!(exact_origin_view_refuse(s, ack: *const Acknowledgement) -> bool {
     s.verdict("refuse the revision in flight", |engine| engine.refuse(*ack), &[Verdict::Accepted])
+});
+
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+entry!(exact_origin_view_read_ranges(s, host: *mut c_void, read: exact_apple_session::ReadRange, release: unsafe extern "C" fn(*mut c_void)) -> () {
+    let reader = exact_apple_session::range_reader(host, read, release);
+    s.started.engine.0.read_ranges(reader);
 });
 
 entry!(exact_origin_view_scroll_quiet(s, node: u32, min: *mut f64, max: *mut f64) -> bool {
@@ -550,48 +788,15 @@ entry!(exact_origin_view_scroll_quiet(s, node: u32, min: *mut f64, max: *mut f64
     true
 });
 
-// As on the account path, this core neither distinguishes interactive reports
-// nor rebinds a row in place. Keep both callbacks on the origin session.
-entry!(exact_origin_view_scroll_interactive(s, active: bool) -> () {
-    let _ = (s, active);
-});
-
-entry!(exact_origin_view_take_renewed(s, context: *mut c_void, emit: extern "C" fn(*mut c_void, u32)) -> () {
-    let _ = (s, context, emit);
-});
-
 entry!(exact_origin_view_scrolled(s, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
     let (record, value) =
         exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
-    // A timed origin's scroll waits behind waiting input; alone, it runs after the clock
-    // reaches its arrival.
-    #[cfg(any(test, feature = "timer"))]
-    if let Some(at) = s.arrival() {
-        let scroll = Arrival::Scroll { at, record, value };
-        if s.clock.waiting.is_empty() {
-            return s.arrive(scroll);
-        }
-        s.clock.waiting.push_back(scroll);
-        return true;
-    }
-    s.post_scroll(record, value)
+    s.scrolled(record, value)
 });
 
-entry!(exact_origin_view_press(s, target: *const Target) -> bool {
-    let target = *target;
-    s.input(target, Event::Press { node: target.node })
-});
-
-entry!(exact_origin_view_text(s, target: *const Target, bytes: *const u8, len: usize) -> bool {
-    let target = *target;
-    match read(bytes, len) {
-        Ok(text) => s.input(target, Event::Text { node: target.node, text: text.into() }),
-        Err(error) => {
-            s.error = error;
-            false
-        }
-    }
-});
+#[cfg(exact_native)]
+exact_apple_session::list_entries!("exact_origin_view_", Presentation, |s, record, value| s
+    .scrolled(record, value));
 
 entry!(exact_origin_view_field_edit_queued(s, node: u32, generation: u32) -> bool {
     #[cfg(any(test, feature = "timer"))]
@@ -599,38 +804,6 @@ entry!(exact_origin_view_field_edit_queued(s, node: u32, generation: u32) -> boo
         return true;
     }
     s.started.engine.0.engine().field_edit_queued(Target::new(0, node, generation))
-});
-
-#[cfg(exact_native)]
-entry!(exact_origin_view_native(
-    s,
-    target: *const Target,
-    kind: u32,
-    request: u64,
-    bytes: *const u8,
-    len: usize
-) -> bool {
-    let target = *target;
-    let Some(kind) = exact_scene::NativeEvent::of(kind) else {
-        s.error = format!("unknown native event kind {kind}");
-        return false;
-    };
-    let value = match read(bytes, len) {
-        Ok(text) => text.to_owned(),
-        Err(error) => {
-            s.error = error;
-            return false;
-        }
-    };
-    s.input(
-        target,
-        Event::Native {
-            target,
-            kind,
-            request,
-            value,
-        },
-    )
 });
 
 #[cfg(exact_native)]
@@ -643,26 +816,13 @@ entry!(exact_origin_view_native_decision(s, out: *mut exact_scene::NativeDecisio
 });
 
 #[cfg(exact_native)]
-entry!(exact_origin_view_acknowledge_dialogs(
-    s,
-    ack: *const Acknowledgement,
-    context: *mut c_void,
-    receive: exact_apple_session::captured_session::DialogReceiver
-) -> bool {
-    s.call(|engine| {
-        let commands = engine.acknowledge_dialogs(*ack)
-            .map_err(|v| format!("dialog acknowledgement {v:?}; acknowledge the applied revision"))?;
-        exact_apple_session::captured_session::deliver_dialog_commands(commands, context, receive)
-    }).is_some()
-});
-
-#[cfg(exact_native)]
-entry!(exact_origin_view_set_presented_dialogs(s, nodes: *const u32, count: usize) -> () {
+entry!(exact_origin_view_set_presented_dialogs(s, nodes: *const u32, count: usize, snapshot: *const c_void) -> () {
     let open = if count == 0 || nodes.is_null() {
         &[]
     } else {
         slice::from_raw_parts(nodes, count)
     };
+    s.started.engine.0.report_modal_panels(exact_apple_session::modal_panels(snapshot));
     s.started.engine.0.set_presented_dialogs(open);
 });
 
@@ -677,12 +837,9 @@ entry!(exact_origin_view_image_sizes(
     if n == 0 {
         return true;
     }
-    let decoded = match exact_apple_session::decode_image_sizes(records, n, arena, len) {
-        Ok(sizes) => sizes,
-        Err(message) => {
-            s.error = message.into();
-            return false;
-        }
+    let result = exact_apple_session::decode_image_sizes(records, n, arena, len);
+    let Some(decoded) = s.remember(result) else {
+        return false;
     };
     s.verdict(
         "report natural image sizes against an open origin session",
@@ -705,3 +862,12 @@ mod identifier_tests;
 #[cfg(all(test, not(feature = "startup-probe")))]
 #[path = "../tests/support/timer.rs"]
 mod timer_tests;
+
+#[cfg(all(
+    test,
+    feature = "script",
+    feature = "app-modules",
+    not(feature = "startup-probe")
+))]
+#[path = "../tests/support/script.rs"]
+mod script_tests;

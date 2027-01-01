@@ -67,10 +67,12 @@ fn activity() -> Activity {
         description: None,
         push: true,
         frequent: false,
+        press: None,
+        android: None,
     }
 }
 
-fn source(leaf: &str) -> String {
+pub(super) fn source(leaf: &str) -> String {
     format!("type State = {{\n  title: string\n}}\ntype Size = {{\n  width: number\n  height: number\n}}\ncomponent App:\n  view:\n    text \"app\"\ncomponent Activity:\n  props:\n    title: string\n  inject:\n    snapshot_viewport: Size\n  view:\n    view slot=\"lockScreen\":\n      {leaf}\n    view slot=\"compactLeading\":\n      text title\n    view slot=\"compactTrailing\":\n      text title\n    view slot=\"minimal\":\n      text title\n    view slot=\"expanded\":\n      view slot=\"leading\":\n        text title\n      view slot=\"trailing\":\n        text title\n      view slot=\"center\":\n        text title\n      view slot=\"bottom\":\n        text snapshot_viewport.width.toString()\n")
 }
 
@@ -114,6 +116,7 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
         "train".into(),
         Entry {
             admission: None,
+            public: [false; 8],
             declaration: Declaration::Activity(activity()),
             plan: p,
         },
@@ -181,6 +184,54 @@ fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
 }
 
 #[test]
+fn a_button_carries_its_name_and_value_where_ios_runs_one() {
+    let pressed = Activity {
+        press: Some("answer".into()),
+        ..activity()
+    };
+    let button = "button name=\"stop\" value=title padding=8:\n        text title";
+    let plan = compile_activity(&source(button), &pressed).unwrap();
+    assert!(
+        plan.actions.is_empty(),
+        "no action of the app enters the plan"
+    );
+    assert!(plan.strings.iter().any(|s| s == &format!("{PRESS}stop/")));
+    let refused = |src: &str, edit: &str| {
+        let errors = compile_activity(src, &pressed).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.id == "snapshot-handler"
+                && e.message.contains(edit)
+                && e.span != contract_syntax::Span::default()),
+            "{errors:?}"
+        );
+    };
+    refused(
+        &source("button value=title:\n        text title"),
+        "literal `name`",
+    );
+    refused(
+        &source("button name=title:\n        text title"),
+        "literal `name`",
+    );
+    let minimal = "view slot=\"minimal\":\n      ";
+    let small = source("text title").replace(
+        &format!("{minimal}text title"),
+        &format!("{minimal}button name=\"stop\":\n        text title"),
+    );
+    refused(&small, "`minimal`");
+    let route = source("text title").replace(
+        &format!("{minimal}text title"),
+        &format!("{minimal}link title href=`/-exact-press/open/${{title}}`"),
+    );
+    compile_activity(&route, &pressed).unwrap();
+    // A component of the placement hides no button.
+    let used = source("text title")
+        .replace(&format!("{minimal}text title"), &format!("{minimal}Stop()"))
+        + "component Stop:\n  view:\n    button name=\"stop\":\n      text \"Stop\"\n";
+    refused(&used, "`minimal`");
+}
+
+#[test]
 fn activity_slots_keep_snapshot_edits_and_require_known_unique_slots() {
     for (leaf, id, edit) in [
         (
@@ -190,6 +241,11 @@ fn activity_slots_keep_snapshot_edits_and_require_known_unique_slots() {
         ),
         ("button title press=go", "snapshot-handler", "link href"),
         ("input value=title", "snapshot-tag", "replace it"),
+        (
+            "button name=\"stop\":\n        text title",
+            "snapshot-handler",
+            "set `press` of activity train",
+        ),
     ] {
         let src = source(leaf).replace(
             "  view:\n    view slot=",
@@ -310,8 +366,9 @@ fn caltrain_activities_bake_with_state_schemas_and_unchanged_app_plan() {
         .unwrap()
         .encode();
     let all = compile_entries(&app, &manifest).unwrap();
-    // A widget, two activities and the watch entry (LLP 1126.002 D4).
+    // A widget, two activities and the watch companion.
     assert_eq!(all.len(), 4);
+    assert!(all.contains_key(crate::manifest::WATCH_KIND));
     for a in manifest.live_activities().unwrap() {
         let plan = &all[&a.kind].plan;
         assert_eq!(plan.activity_slots.len(), 8);

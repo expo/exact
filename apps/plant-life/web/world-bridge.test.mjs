@@ -152,6 +152,21 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
           appendChild(child) {
             return this.insertBefore(child, null);
           },
+          append(...nodes) {
+            for (const node of nodes) this.appendChild(node);
+          },
+          replaceChildren(...nodes) {
+            this.children.length = 0;
+            this.append(...nodes);
+          },
+          get childNodes() {
+            return this.children;
+          },
+          cloneNode() {
+            const copy = makeEl(tag);
+            copy.append(...this.children.map((child) => child.cloneNode()));
+            return copy;
+          },
           remove() {
             if (!this.parentElement) return;
             const i = this.parentElement.children.indexOf(this);
@@ -198,6 +213,7 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
         activeElement: null,
         createElement: (tag) => makeEl(tag),
         createElementNS: (_ns, tag) => makeEl(tag),
+        createDocumentFragment: () => makeEl('fragment'),
         querySelector: (sel) => body.querySelector(sel),
         querySelectorAll: () => [],
         addEventListener() {},
@@ -328,6 +344,24 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
     });
     expect(await handle.ready).toBe(false);
     expect(mountCalls).toBe(0);
+  });
+
+  test('W1 mount lifecycle: close after mount and before ready closes the handle exactly once', async () => {
+    let resolveReady;
+    let closed = 0;
+    const mounted = Promise.withResolvers();
+    const lazy = createLazyMount(async () => ({
+      mount() {
+        mounted.resolve();
+        return { ready: new Promise((r) => { resolveReady = r; }), post: () => true, close: () => { closed += 1; } };
+      },
+    }));
+    const handle = lazy({}, {});
+    await mounted.promise;
+    handle.close();
+    resolveReady(true);
+    expect(await handle.ready).toBe(false);
+    expect(closed).toBe(1);
   });
 
   test('W1 mount lifecycle: close during async open() closes late handle exactly once and isolates replacement mount on same view ID', async () => {

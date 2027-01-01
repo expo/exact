@@ -1,151 +1,3 @@
-let macosHasSnap = true
-
-let macosHasVisualEffects = false
-final class MacRowImages { var active = false }
-final class SceneTextView: NSView {}
-struct MacPointerTarget {
-  let listens = false
-}
-func macClippedRowImage(_ view: NSView) -> Bool { false }
-final class SceneBoxView: NSView {
-  var visits = 0
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    visits += 1
-    return super.hitTest(point)
-  }
-  var headerFace = MacHeaderFace()
-  let isPressable = false, isFocusableNode = false, listensKey = false
-  let pointerTarget = MacPointerTarget()
-  let hitSlop = NSEdgeInsets()
-}
-let macCoreOffMain = true
-typealias ExactSceneNode = (
-  flags: UInt32, generation: UInt32, frame: CGRect, x: CGFloat, y: CGFloat
-)
-struct ExactScenePaint { var background_light: UInt32 = 0, background_dark: UInt32 = 0 }
-struct ExactSceneScrollPlacement {
-  var node, sequence, input_epoch, kind, run: UInt32
-  var total: Float
-}
-func macViewIsDark(_ view: NSView) -> Bool { false }
-struct PixelGrid {
-  func snap(_ v: CGFloat) -> CGFloat { v.rounded() }
-}
-func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] {
-  host.shadows[id] ?? []
-}
-enum SceneFlag {
-  static let stickyTopHeader: UInt32 = 1 << 30
-  static let nativeHover: UInt32 = 1, disabled: UInt32 = 2, scrollCompletion: UInt32 = 4
-}
-final class Snapshot {
-  var entries: [InspectorEntry] = []
-  var header = (revision: UInt64(1), session: UInt64(1), generation: UInt32(1))
-  var generation: UInt32 = 1
-  var frames: [UInt32: CGRect] = [:]
-  var parents: [UInt32: Int] = [:]
-  var childIds: [UInt32: [UInt32]] = [:]
-  func children(_ id: UInt32) -> [UInt32] { childIds[id] ?? [] }
-  func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
-  func parent(_ id: UInt32) -> Int { parents[id] ?? -1 }
-  /// Each row belongs to the node generation that published it: a new mount has its own planner.
-  var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
-  var refresh: ExactSceneRefresh?
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .refresh { return refresh as? T }
-    if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
-    guard table == .scrollplacement, let held = placements[id], held.generation == generation
-    else { return nil }
-    return held.row as? T
-  }
-  func node(_ id: UInt32) -> ExactSceneNode? {
-    let rect = frames[id] ?? .zero
-    if id == 34 { return (SceneFlag.nativeHover, generation, rect, rect.minX, rect.minY) }
-    return (
-      id == 23 ? SceneFlag.stickyTopHeader : (id == 5 || id == 8 ? 0 : SceneFlag.scrollCompletion),
-      generation, rect, rect.minX, rect.minY
-    )
-  }
-  func place(_ id: UInt32) -> Int? { Int(id) }
-  func inert(_ id: UInt32) -> Bool { false }
-}
-func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {
-  snapshot?.row(id, .scrollplacement)
-}
-func appListRows(
-  _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ endSlack: UnsafeMutablePointer<Double>?
-) -> Int {
-  let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
-  endSlack?.pointee = host.endSlack
-  return host.rowCount
-}
-struct AppEditorIdle {
-  var inputs = 0
-  mutating func activity() { inputs += 1 }
-}
-final class SessionView: NSView {
-  var pageZoom = MacPageZoom()
-  override var isFlipped: Bool { true }
-  var scrollActivity: [Bool] = []
-  var reportInteractive = false
-  var reportModes: [Bool] = []
-  let routeOwners = TestRouteOwners()
-  var full = false
-  var rowCount = 0
-  var endSlack = 0.0
-  /// Core's keyed displacement of list 8, published as its placement request. Each node
-  /// generation starts a run from the shift at its first edit.
-  var anchorShift = 0.0 {
-    didSet {
-      if shiftGeneration != snapshot?.generation {
-        (shiftGeneration, shiftBase, run) = (snapshot?.generation, oldValue, run + 1)
-      }
-      publish(8, kind: 1, total: anchorShift - shiftBase)
-    }
-  }
-  var shiftGeneration: UInt32?
-  var shiftBase = 0.0
-  var run: UInt32 = 0
-  var sequence: UInt32 = 0
-  var placed: [MacPlaced] = []
-  /// The worker queue has no slot for a placement answer or notice.
-  var placedFull = false
-  /// Answers and reports in the order the session received them.
-  var wire: [String] = []
-  var editorIdle = AppEditorIdle()
-  var rowRecycleAllowed = false
-  var scrollReportsStorage: AnyObject?
-  var deferredWrites = MacDeferredWrites()
-  let scrollGeometry = RecordingScrollGeometry()
-  var hoveredNode: UInt32?
-  var snapshot: Snapshot? = Snapshot()
-  var testWindow: NSWindow?
-  override var window: NSWindow? { super.window ?? testWindow }
-  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
-  var views: [UInt32: NSView] = [:]
-  var shadows: [UInt32: [NSView]] = [:]
-  func placement(_ id: UInt32, in snapshot: Snapshot) -> (NSView, CGRect, CGPoint, PixelGrid) {
-    (views[id]!, snapshot.frames[id] ?? .zero, .zero, PixelGrid())
-  }
-  var ends: [Double] = []
-  var changes: [Double] = []
-  var lastStrip: (Double, Double)?
-  static func sortMacSubviews(_ parent: NSView, _ desired: [NSView]) {}
-  var workerBusy = false
-  var settleChecks = 0
-  var onTake: (() -> Void)?
-  func take() { onTake?() }
-  func refreshPointerTarget() {}
-}
-
-func macInputWindow(_ host: SessionView) -> NSWindow? { host.window }
-
-func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ point: CGPoint)
-  -> CGPoint
-{
-  CGPoint(x: 0, y: 100)
-}
-
 @MainActor private func checkMovingRowHits() {
   let host = SessionView()
   host.rowRecycleAllowed = true
@@ -158,6 +10,8 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
       SceneBoxView(frame: NSMakeRect(0, CGFloat(index * 32), 160, 30))
     }
     doc.setFrameSize(NSSize(width: 200, height: count * 32))
+    rows[1].childContainer = NSView(frame: rows[1].bounds)
+    rows[1].addSubview(rows[1].childContainer!)
     for row in rows.reversed() {
       row.wantsLayer = true
       doc.addSubview(row)
@@ -207,9 +61,11 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   let section = SceneBoxView(frame: NSMakeRect(0, 50, 320, 500))
   let heading = SceneBoxView(frame: NSMakeRect(0, 0, 320, 32))
   let shadow = NSView(frame: heading.frame.insetBy(dx: -4, dy: -4))
+  let content = NSView(frame: section.bounds)
   a.flippedDoc.addSubview(section)
-  section.addSubview(shadow)
-  section.addSubview(heading)
+  section.addSubview(content)
+  content.addSubview(shadow)
+  content.addSubview(heading)
   host.views[22] = section
   host.views[23] = heading
   host.shadows[23] = [shadow]
@@ -228,183 +84,6 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   precondition(
     heading.frame.minY == 110 && shadow.frame.minY == 106,
     "transfer failed at \(heading.frame.minY)")
-}
-
-@MainActor private func checkRoundedScrollClip(_ root: NSView) {
-  let scroll = SceneScrollView(nodeId: 101)
-  let border = NSEdgeInsets(top: 2, left: 3, bottom: 4, right: 5)
-  scroll.applyRoundedClip(radius: 16, border: border)
-  root.addSubview(scroll)
-  defer { scroll.removeFromSuperview() }
-  func hit(_ x: CGFloat, _ y: CGFloat) -> Bool {
-    scroll.hitTest(scroll.convert(CGPoint(x: x, y: y), to: root)) != nil
-  }
-  guard let mask = scroll.layer?.mask as? CAShapeLayer else { fatalError("missing scroll clip") }
-  for size in [NSMakeSize(180, 120), NSMakeSize(300, 180), NSMakeSize(94, 72)] {
-    scroll.frame = NSRect(origin: CGPoint(x: 31, y: 26), size: size)
-    root.layoutSubtreeIfNeeded()
-    let inset = NSMakeRect(3, 2, size.width - 8, size.height - 6)
-    guard mask.frame == scroll.bounds, let path = mask.path, path.boundingBox == inset else {
-      fatalError("scroll clip missed placement at \(size)")
-    }
-    precondition(mask.contentsScale == root.window!.backingScaleFactor)
-    precondition(hit(size.width / 2, size.height / 2))
-    guard !hit(4, 3), !hit(1, 32) else { fatalError("clipped scroll area captured a hit") }
-    scroll.updateExtent(NSMakeSize(size.width, 800))
-    scroll.contentView.scrollToPosition(NSMakePoint(0, 64))
-    scroll.applyRoundedClip(radius: 16, border: border)
-    scroll.needsLayout = true
-    root.layoutSubtreeIfNeeded()
-    precondition(mask.path === path, "stationary clip rebuilt while scrolling")
-  }
-  scroll.applyRoundedClip(radius: 1, border: border)
-  precondition(hit(4, 3) && !hit(1, 32))
-  scroll.applyRoundedClip(radius: 2, border: NSEdgeInsets())
-  precondition(hit(1, 32))
-  scroll.fill = (0xff00_00ff, 0xff00_00ff)
-  scroll.resetForRecycle(oldId: 101, newId: 102, host: nil)
-  precondition(scroll.layer?.mask == nil && scroll.fill == (0, 0) && hit(1, 1))
-}
-
-@MainActor private func checkNestedWheels(in root: NSView) {
-  final class CountingClip: NSClipView {
-    var rangeReads = 0
-    override var documentRect: NSRect {
-      rangeReads += 1
-      return super.documentRect
-    }
-  }
-  let bounds = NSRect(x: 0, y: 0, width: 200, height: 100)
-  let first = SceneScrollView(nodeId: 30, frame: bounds)
-  let second = SceneScrollView(nodeId: 31, frame: bounds)
-  let strip = SceneScrollView(nodeId: 32, frame: bounds)
-  let clip = CountingClip(frame: bounds)
-  strip.contentView = clip
-  strip.documentView = strip.flippedDoc
-  for list in [first, second] {
-    root.addSubview(list)
-    list.updateExtent(CGSize(width: 200, height: 600))
-  }
-  defer {
-    first.removeFromSuperview()
-    second.removeFromSuperview()
-  }
-  first.flippedDoc.addSubview(strip)
-  strip.updateExtent(CGSize(width: 600, height: 100))
-  root.layoutSubtreeIfNeeded()
-
-  func wheel(
-    _ phase: CGScrollPhase?, x: Int32 = 0, y: Int32 = 0, momentum: CGMomentumScrollPhase = .none
-  ) {
-    let raw = CGEvent(
-      scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-      wheel1: y, wheel2: x, wheel3: 0)!
-    raw.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
-    raw.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
-    strip.scrollWheel(with: NSEvent(cgEvent: raw)!)
-  }
-
-  wheel(.began)
-  wheel(.changed)
-  precondition(strip.wheelState.pendingBeganDecision)
-  precondition(first.wheels.isEmpty && strip.wheels.isEmpty)
-  wheel(.changed, y: -12)
-  precondition(first.wheelState.latchedToSelf && strip.wheelState.momentumChained)
-  clip.rangeReads = 0
-  wheel(.changed, x: -30)
-  precondition(clip.rangeReads == 0, "a latched drag measured the strip again")
-  second.flippedDoc.addSubview(strip)
-  wheel(.ended)
-  precondition(!first.wheelState.latchedToSelf, "scroll end missed the original list")
-  precondition(!second.wheelState.momentumChained, "scroll end moved to the new list")
-  clip.rangeReads = 0
-  wheel(nil, x: -12, momentum: .begin)
-  // Core Graphics uses 2 for kCGMomentumScrollPhaseContinue.
-  let continuing = CGMomentumScrollPhase(rawValue: 2)!
-  for _ in 0..<32 { wheel(nil, x: -8, momentum: continuing) }
-  wheel(nil, momentum: .end)
-  precondition(clip.rangeReads == 0 && !strip.wheelState.momentumChained)
-  precondition(first.wheels.prefix(4).map(\.phase) == [.began, .changed, .changed, .ended])
-  precondition(first.wheels[1].scrollingDeltaY == -12 && first.wheels[2].scrollingDeltaX == -30)
-  precondition(first.wheels.count == 38 && first.wheels[4].momentumPhase == .began)
-  precondition(first.wheels[5...36].allSatisfy { $0.momentumPhase == .changed })
-  precondition(first.wheels.last?.momentumPhase == .ended)
-  precondition(second.wheels.isEmpty && strip.wheels.isEmpty)
-
-  wheel(.began)
-  wheel(nil, y: -10)
-  precondition(strip.wheelState.pendingBeganDecision, "wheel input discarded the held start")
-  wheel(.changed, x: -20)
-  precondition(strip.wheelState.latchedToSelf, "horizontal movement escaped the strip")
-  precondition(strip.wheels.map(\.phase) == [.began, .changed])
-  precondition(second.wheels.count == 1 && second.wheels[0].phase.isEmpty)
-  wheel(.ended)
-  wheel(.began, y: -12)
-  precondition(second.wheelState.latchedToSelf)
-  wheel(.ended)
-  wheel(nil, x: -10)
-  precondition(strip.wheelState.momentumChained, "wheel input broke momentum routing")
-  wheel(nil, y: -10, momentum: .begin)
-  wheel(nil, momentum: .end)
-  precondition(!strip.wheelState.momentumChained)
-
-  wheel(.began, y: -12)
-  let beforeReuse = second.wheels.count
-  second.resetForRecycle(oldId: 31, newId: 33, host: nil)
-  wheel(.changed, y: -12)
-  precondition(
-    !second.wheelState.latchedToSelf && !second.wheelState.momentumChained,
-    "gesture reached a recycled list")
-  wheel(.ended)
-  wheel(nil, y: -12, momentum: .begin)
-  wheel(nil, momentum: .end)
-  precondition(second.wheels.count == beforeReuse, "momentum reached a recycled list")
-  wheel(.began)
-  wheel(.cancelled)
-  precondition(!strip.wheelState.pendingBeganDecision && !strip.wheelState.momentumChained)
-
-  // A release need not have a momentum tail. After a move between lists,
-  // the next drag can reach the strip without a start.
-  wheel(.began, y: -14)
-  wheel(.ended)
-  let released = second.wheels.count
-  first.flippedDoc.addSubview(strip)
-  let local = strip.wheels.count
-  wheel(.changed, x: -12)
-  guard strip.wheels.count == local + 1 && second.wheels.count == released else {
-    fatalError("a horizontal drag went to the previous list after release")
-  }
-  wheel(.ended)
-  wheel(.began, y: -14)
-  wheel(.ended)
-  let former = first.wheels.count
-  second.flippedDoc.addSubview(strip)
-  wheel(.changed)
-  wheel(.changed, y: -16)
-  guard second.wheels.count == released + 1 && first.wheels.count == former else {
-    fatalError("a vertical drag missed the new enclosing list after release")
-  }
-  wheel(.cancelled)
-
-  wheel(.began, y: -12)
-  wheel(.ended)
-  let afterRelease = second.wheels.count
-  wheel(.cancelled)
-  precondition(
-    !strip.wheelState.momentumChained && second.wheels.count == afterRelease,
-    "a cancelled new gesture kept the previous destination")
-
-  // A view that starts receiving events mid-gesture has no saved start.
-  wheel(.changed, y: -12)
-  precondition(second.wheelState.latchedToSelf, "first movement missed the enclosing list")
-  wheel(.cancelled)
-  precondition(!second.wheelState.latchedToSelf && !strip.wheelState.momentumChained)
-  wheel(.began, x: -20)
-  precondition(strip.wheelState.latchedToSelf)
-  wheel(.changed, y: -14)
-  precondition(strip.wheelState.latchedToSelf && !second.wheelState.latchedToSelf)
-  wheel(.cancelled)
-  precondition(!strip.wheelState.latchedToSelf)
 }
 
 @MainActor func checkPrimaryListPadding(_ root: NSView, _ bar: CGFloat) {
@@ -579,7 +258,7 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
     height += 20
     host.anchorShift += shift
     padding(gap, height: height)
-    precondition(list.mainAxis().offset == pinned)
+    precondition(list.mainAxis().offset == pinned + (shift > 0 ? 20 : 0))
     NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
     precondition(list.mainAxis().offset == pinned + 20, "release missed the new end after \(shift)")
     list.snapAxis = 0
@@ -717,8 +396,9 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   host.anchorShift = 120
   grow(2600)
   grow(2600)
-  precondition(list.mainAxis().offset == 300, "a keyed edit interrupted a gesture")
-  move(280)
+  precondition(list.mainAxis().offset == 420, "a keyed edit moved the rows during a gesture")
+  precondition(list.contentView.bounds.minY == 300, "a keyed edit interrupted a gesture")
+  move(400)
   host.anchorShift += 40
   grow(2640)
   list.finishScrollSettle()
@@ -741,7 +421,8 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   grow(2800)
   host.snapshot?.generation += 1
   list.finishScrollSettle()
-  precondition(list.mainAxis().offset == 360, "a replacement inherited the old correction")
+  precondition(list.mainAxis().offset == 440, "a replacement repeated the old correction")
+  move(360)
   host.snapshot?.childIds[8] = [111]
   func padding(_ top: CGFloat) {
     host.snapshot?.frames[111] = NSMakeRect(0, top, 320, 40)
@@ -755,7 +436,7 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   move(354)
   host.anchorShift += 80
   padding(88)
-  precondition(list.mainAxis().offset == 354, "padding interrupted a gesture")
+  precondition(list.mainAxis().offset == 454, "padding interrupted a gesture")
   list.finishScrollSettle()
   precondition(list.mainAxis().offset == 474, "lost padding or keyed movement at release")
   move(12)
@@ -822,7 +503,8 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   owner.enqueueMacScroll(pane, allowQuiet: false, interactive: false)
   owner.flushMacScrollReports()
   owner.views[34] = row
-  owner.hoveredNode = 34
+  owner.snapshot!.parents[34] = 33
+  owner.hoverPath = [ExactSceneTarget(revision: 1, node: 34, generation: 1)]
   check(CGSize(width: 500, height: 500))
   owner.flushMacScrollReports()
   precondition(owner.lastStrip?.1 == 100 + bar)
@@ -981,6 +663,58 @@ MainActor.assumeIsolated {
   window.contentView = root
   window.setFrame(window.frameRect(forContentRect: frame), display: false)
   checkRoundedScrollClip(root)
+  let system = NSScroller.preferredScrollerStyle
+  let alternateStyle: NSScroller.Style = system == .legacy ? .overlay : .legacy
+  let compact = SceneScrollView(nodeId: 97, frame: root.bounds)
+  root.addSubview(compact)
+  compact.setScrollerStyle(overlay: false, launch: nil)
+  precondition(compact.scrollerStyle == system)
+  compact.scrollerStyle = alternateStyle
+  precondition(compact.scrollerStyle == alternateStyle)
+  compact.setScrollerStyle(overlay: true, launch: nil)
+  compact.scrollerStyle = .legacy
+  precondition(compact.scrollerStyle == .overlay)
+  compact.resetForRecycle(oldId: 97, newId: 98, host: nil)
+  compact.scrollerStyle = .legacy
+  precondition(compact.scrollerStyle == .legacy, "recycled overlay")
+  let option = "--exact-scroller-style"
+  let follow = macScrollerLaunch([option, "system"])
+  compact.setScrollerStyle(overlay: true, launch: follow)
+  precondition(compact.scrollerStyle == system)
+  compact.scrollerStyle = alternateStyle
+  precondition(compact.scrollerStyle == alternateStyle)
+  compact.setScrollerStyle(overlay: false, launch: macScrollerLaunch([option, "overlay"]))
+  let another = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+  let legacy = macScrollerLaunch([option, "legacy"])
+  precondition(macScrollerLaunch(["--exact-snapshot-png", "frame.png"]) == nil)
+  for width: CGFloat in [420, 900] {
+    let port = SceneScrollView(nodeId: 99, frame: NSMakeRect(0, 0, width, 200))
+    let container = width == 420 ? root : another.contentView!
+    container.addSubview(port)
+    port.setScrollerStyle(overlay: true, launch: legacy)
+    port.scrollerStyle = .overlay
+    compact.scrollerStyle = .legacy
+    precondition(port.scrollerStyle == .legacy && compact.scrollerStyle == .overlay)
+    port.updateExtent(CGSize(width: width, height: 800))
+    container.layoutSubtreeIfNeeded()
+    let clip = port.contentView
+    let gutter = width - clip.bounds.width
+    precondition(gutter > 0 && clip.scrollRange.width == gutter, "outer width seed")
+    for _ in 0..<2 {
+      let measured = port.tiledGutters
+      let available = width - CGFloat(measured.x) / 2
+      port.updateExtent(CGSize(width: available, height: 800))
+      container.layoutSubtreeIfNeeded()
+    }
+    precondition(port.bounds.width == width && clip.scrollRange.width == 0)
+    precondition(port.tiledGutters.y == 0 && port.flippedDoc.frame.width == clip.bounds.width)
+    port.updateExtent(CGSize(width: 1200, height: 800))
+    container.layoutSubtreeIfNeeded()
+    precondition(clip.scrollRange.width == 1200 - clip.bounds.width)
+    precondition(CGFloat(port.tiledGutters.y) / 2 == port.bounds.height - clip.bounds.height)
+    port.removeFromSuperview()
+  }
+  compact.removeFromSuperview()
   let scroll = SceneScrollView(nodeId: 3, frame: root.bounds)
   let host = SessionView()
   scroll.host = host
@@ -1056,6 +790,7 @@ MainActor.assumeIsolated {
   func checkIndicators(hidden: Bool, thin: Bool) {
     let bounds = scroll.contentView.bounds
     let indicators = scroll.scrollerInsets
+    scroll.setScrollerStyle(overlay: true, launch: nil)
     scroll.scrollerStyle = .legacy
     scroll.setIndicators(hidden: hidden, thin: thin)
     root.layoutSubtreeIfNeeded()
@@ -1432,7 +1167,7 @@ MainActor.assumeIsolated {
   guard host.scrollReports.pending[5]?.offset == 150 else {
     fatalError("lost scroll under worker pressure")
   }
-  precondition(host.scrollReports.observer == nil && host.scrollReports.needsFlushAfterDrain)
+  precondition(!host.scrollReports.armed && host.scrollReports.needsFlushAfterDrain)
   other.contentView.scrollToPosition(CGPoint(x: 0, y: 180))
   host.flushMacScrollReports()
   host.full = false
@@ -1496,5 +1231,6 @@ MainActor.assumeIsolated {
   precondition(heading.frame == retired)
   checkHeaderTransfer()
   checkNestedWheels(in: root)
-  checkRefresh(in: root)
+  checkLineWheel()
+  checkRowGestures(in: root)
 }

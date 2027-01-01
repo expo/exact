@@ -5,19 +5,25 @@
 //! declared source signatures, and [`IbexEngine`] with zero process-wide mutable state and
 //! zero compile-time/Oxc dependencies.
 
-use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
+use crate::{verify_ibc_bytes, CachedEntry, IbexEngine, JsHttpTransport};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
-use exact_plan::{Plan, TypesId};
+use exact_plan::{Plan, TypesId, Value};
+use exact_service_authority::CapSecSession;
+use exact_service_http::download::NO_REPLY_FILES;
+use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
+pub mod arrays;
 pub(crate) mod local;
-pub use local::{LocalCall, LocalRequest};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use local::HostlessCarrier;
+pub use local::{LocalCall, LocalRequest, CLOSE, NEXT};
 
 struct SourceSpec {
     params: Vec<TypesId>,
@@ -25,12 +31,60 @@ struct SourceSpec {
 }
 
 // Keep the resolver out of hosts that only run local operations.
-type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
-type LocalAllowedMap = BTreeMap<String, (Option<Shape>, Shape)>;
+pub(crate) struct InstallHttp {
+    pub(crate) session: CapSecSession,
+    /// What the transport does with `exactBodyTo`.
+    pub(crate) replies: Result<crate::download::Read, &'static str>,
+    stateless: Box<dyn Fn(&mut IbexEngine)>,
+    /// Whether the module may send `exact:http` requests. A module that only keeps secrets
+    /// installs its services too, and sends nothing.
+    pub(crate) fetches: bool,
+    /// The store and the `secret.keep` lines that reach it.
+    keeps: Option<(crate::capsec_secrets::Bind, Vec<String>)>,
+    /// Direct functions (`exact:app`) and tables (`exact:table`) shared with compiled app code.
+    #[cfg(feature = "direct")]
+    pub(crate) direct: Option<(
+        Option<crate::capsec_direct::Mint>,
+        Option<crate::capsec_direct::Mint>,
+    )>,
+}
+
+impl InstallHttp {
+    /// `exact:secrets` for one instance of a session actor. Its timers and sockets change the
+    /// store too, so no `send` gates a write (LLP 1172.009.000 D3).
+    pub(crate) fn actor_secrets(
+        &self,
+    ) -> Option<(
+        crate::capsec_secrets::Mint,
+        std::sync::Arc<dyn crate::capsec_secrets::Watch>,
+    )> {
+        let (bind, lines) = self.keeps.as_ref()?;
+        let writes = std::sync::Arc::new(true.into());
+        Some(bind(&self.session, lines, writes))
+    }
+}
+
+/// The host services the app's capabilities reach.
+#[cfg(feature = "direct")]
+enum DirectBinding {
+    Libraries(Vec<exact_library_carrier::Library>),
+    Stub,
+}
+
+#[derive(Default)]
+struct Services {
+    http: Option<std::sync::Arc<dyn JsHttpTransport>>,
+    secrets: Option<crate::capsec_secrets::Bind>,
+    #[cfg(feature = "direct")]
+    direct: Option<DirectBinding>,
+}
+
+/// By import and operation: the package the plan links, the options and the reply.
+type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
 pub struct IbexAppCarrier {
-    plan: Plan,
+    plan: exact_plan::input::PlanRef,
     pub(crate) bytecode: Rc<CompiledModule>,
     sources: BTreeMap<String, SourceSpec>,
     engine: IbexEngine,
@@ -41,13 +95,17 @@ pub struct IbexAppCarrier {
     local_allowed: OnceCell<Rc<LocalAllowedMap>>,
     local_shell: OnceCell<Rc<RefCell<Option<ibex_vm::Vm>>>>,
     retire_replacements: usize,
-    install_http: Option<InstallHttp>,
+    pub(crate) install_http: Option<Box<InstallHttp>>,
+    services: Services,
+    arrays: bool,
+    /// See [`IbexAppCarrier::with_local_streams`].
+    streams: Option<local::Streams>,
 }
 
 /// A resource can call the same source as a mutation. Match both operands of each
 /// `send` to distinguish them (LLP 1209.001 D1).
-fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
-    let mut sends: Vec<(String, String)> = plan
+fn sent_operations(plan: &Plan) -> Vec<(Option<String>, String)> {
+    let mut sends: Vec<(Option<String>, String)> = plan
         .actions
         .iter()
         .flat_map(|row| {
@@ -57,7 +115,7 @@ fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
                 .filter_map(|ins| {
                     let mutation = plan.mutations.get(ins.args[0] as usize)?;
                     let source = plan.str(exact_plan::StrId(ins.args[1] as u32));
-                    Some((plan.str(mutation.name).to_owned(), source.to_owned()))
+                    Some((Some(plan.str(mutation.name).to_owned()), source.to_owned()))
                 })
         })
         .collect();
@@ -66,11 +124,56 @@ fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
     sends
 }
 
+/// Loading a module sends no request, so a check of one needs no network.
+struct Unsent;
+
+impl HttpTransport for Unsent {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+        Err("a check sends nothing".into())
+    }
+
+    fn send_hop(
+        &self,
+        _: &HttpRequest,
+        _: std::net::IpAddr,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        Err(CarrierError::Transport("a check sends nothing".into()))
+    }
+}
+
+impl JsHttpTransport for Unsent {}
+
+struct Unkept;
+
+impl exact_service_secrets::SecretStore for Unkept {
+    fn read(&self, _: &str) -> Result<Option<String>, String> {
+        Err("a check reads no secret".into())
+    }
+
+    fn write(&self, _: &str, _: Option<Option<&str>>, _: Option<&str>) -> Result<bool, String> {
+        Err("a check keeps no secret".into())
+    }
+}
+
 // A durable replay can have the same mutation and source as a one-shot send.
 fn one_shot(target: Option<(&str, Kind)>) -> Option<&str> {
     match target {
         Some((name, Kind::OneShot)) => Some(name),
         _ => None,
+    }
+}
+
+/// Send a reply of the wrong shape on as a value its declared type refuses. The engine then
+/// spends the ticket and prints the value, which says what was wrong.
+fn refused_reply(declared: Option<&Shape>, why: String) -> Vec<u8> {
+    let why = Value::from(why);
+    // Only a declared string accepts a bare string, and none accepts a present option.
+    match declared {
+        Some(shape) if matches!(shape.without_default(), Shape::String) => {
+            Value::some(why).to_bytes()
+        }
+        _ => why.to_bytes(),
     }
 }
 
@@ -87,17 +190,21 @@ impl IbexAppCarrier {
 
     /// Open a carrier from a decoded [`Plan`] and precompiled `ibc_bytes`.
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
+        Self::from_shared_plan(plan.into(), ibc_bytes, config)
+    }
+
+    /// Bind a fresh runtime to the same immutable plan as its window.
+    pub fn from_shared_plan(
+        plan: exact_plan::input::PlanRef,
+        ibc_bytes: Vec<u8>,
+        config: EngineConfig,
+    ) -> Result<Self, String> {
+        crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
-        let mut shapes = PlanShapes::new(&plan);
-        for row in &plan.sources {
+        let mut shapes = PlanShapes::answers(&plan);
+        for row in plan.app_sources() {
             let name = plan.str(row.name);
-            if exact_plan::host_owned_source(name)
-                || plan.module_named(name).is_some()
-                || plan.fetch_named(name).is_some()
-            {
-                continue;
-            }
             let start = row.params.start as usize;
             let end = start + row.params.len as usize;
             let params: Vec<_> = plan
@@ -111,7 +218,7 @@ impl IbexAppCarrier {
                 .iter()
                 .map(|&ty| shapes.shape(ty))
                 .collect::<Result<Vec<_>, _>>()?;
-            let result = Some(shapes.shape(row.ty)?);
+            let result = Some(shapes.answer(row)?);
             sources.insert(
                 name.to_owned(),
                 SourceSpec {
@@ -136,7 +243,64 @@ impl IbexAppCarrier {
             local_shell: OnceCell::new(),
             retire_replacements: 0,
             install_http: None,
+            services: Services::default(),
+            arrays: false,
+            streams: None,
         })
+    }
+
+    /// Bytes of a local call cross beside its plan value, in the encoding of [`arrays`]. The
+    /// host's module providers must read it and answer in it.
+    pub fn with_local_arrays(self) -> Self {
+        Self {
+            arrays: true,
+            ..self
+        }
+    }
+
+    /// A call can read the streams of the app's modules. The host answers the requests that
+    /// [`LocalRequest`] describes. It also shows each value of the async iterator that a function
+    /// returns, which [`LocalCall::take_value`] gives.
+    pub fn with_local_streams(self) -> Self {
+        Self {
+            streams: Some(local::Streams::new()),
+            ..self
+        }
+    }
+
+    /// Evaluate a staged module without invoking any source or permitting external effects.
+    /// The empty plan requires no exports, including ones supplied by native code.
+    /// Bind only the services the installed carrier can supply.
+    pub fn verify_update_load<const HTTP: bool, const SECRETS: bool>(
+        ibc_bytes: &[u8],
+    ) -> Result<(), String> {
+        Self::verify_update_pair::<HTTP, SECRETS, false>(Plan::default(), ibc_bytes, &[])
+    }
+
+    /// Load the module with the installed services disabled and check the staged plan's
+    /// callable exports. Compiled app code owns the names in `native`.
+    pub fn verify_update_pair<const HTTP: bool, const SECRETS: bool, const DIRECT: bool>(
+        plan: Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+    ) -> Result<(), String> {
+        let mut carrier = Self::from_plan(plan, ibc_bytes.to_vec(), EngineConfig::default())?;
+        if HTTP {
+            carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
+        }
+        if SECRETS {
+            carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+        }
+        #[cfg(not(feature = "direct"))]
+        if DIRECT {
+            return Err("Rebuild with compiled app code support.".into());
+        }
+        #[cfg(feature = "direct")]
+        if DIRECT {
+            carrier.services.direct = Some(DirectBinding::Stub);
+            carrier.install_services(None)?;
+        }
+        carrier.verify_exports(native)
     }
 
     /// Verify bytecode structure, plan source shapes, and that `ibc_bytes` exports every
@@ -151,8 +315,47 @@ impl IbexAppCarrier {
         ibc_bytes: &[u8],
         native: &[String],
     ) -> Result<(), String> {
-        let mut carrier =
-            Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
+        Self::verify_update_pair::<false, false, false>(plan.clone(), ibc_bytes, native)
+    }
+
+    /// As [`Self::verify_partition`], for a host that gives `exact:http` a transport.
+    pub fn verify_sending(plan: &Plan, ibc_bytes: &[u8], native: &[String]) -> Result<(), String> {
+        Self::verify_update_pair::<true, false, false>(plan.clone(), ibc_bytes, native)
+    }
+
+    /// As [`Self::verify_partition`], for a host that gives `exact:secrets` a store and
+    /// `exact:http` no transport.
+    pub fn verify_keeping(plan: &Plan, ibc_bytes: &[u8], native: &[String]) -> Result<(), String> {
+        Self::verify_update_pair::<false, true, false>(plan.clone(), ibc_bytes, native)
+    }
+
+    /// As [`Self::verify_sending`], for a host that also gives `exact:secrets` a store.
+    pub fn verify_sending_and_keeping(
+        plan: &Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+    ) -> Result<(), String> {
+        Self::verify_update_pair::<true, true, false>(plan.clone(), ibc_bytes, native)
+    }
+
+    /// As [`Self::verify_sending_and_keeping`], for a host with compiled app code (`exact:app` and
+    /// `exact:table`) whose target library cannot be loaded on the build host.
+    #[cfg(feature = "direct")]
+    pub fn verify_sending_with_direct(
+        plan: &Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+        keeps: bool,
+    ) -> Result<(), String> {
+        if keeps {
+            Self::verify_update_pair::<true, true, true>(plan.clone(), ibc_bytes, native)
+        } else {
+            Self::verify_update_pair::<true, false, true>(plan.clone(), ibc_bytes, native)
+        }
+    }
+
+    fn verify_exports(self, native: &[String]) -> Result<(), String> {
+        let mut carrier = self;
         for name in native {
             if carrier.sources.remove(name).is_none() {
                 return Err(format!("Unknown or repeated native source {name}"));
@@ -170,12 +373,85 @@ impl IbexAppCarrier {
     /// sees it. A module without those lines gets no HTTP capability.
     pub fn with_http_transport(
         mut self,
-        transport: std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>,
+        transport: std::sync::Arc<dyn JsHttpTransport>,
     ) -> Result<Self, String> {
-        let lines = crate::fetch_grants(&self.bytecode.bytes).map_err(|e| e.to_string())?;
-        if lines.is_empty() {
-            return Ok(self);
+        self.services.http = Some(transport);
+        self.install_services(None)?;
+        Ok(self)
+    }
+
+    /// Let the app's `exact:secrets` import reach `store`, limited to the `secret.keep` lines
+    /// its bytecode carries. Without a store, a module that carries those lines is refused.
+    pub fn with_secret_store(
+        mut self,
+        store: std::sync::Arc<dyn exact_service_secrets::SecretStore>,
+    ) -> Result<Self, String> {
+        self.services.secrets = Some(crate::capsec_secrets::bind(store));
+        self.install_services(None)?;
+        Ok(self)
+    }
+
+    /// Install on a fresh carrier for one declared background handler, after the secret store.
+    /// The handler may send under the bundle's grants but cannot change kept secrets.
+    pub fn with_wake_http(
+        mut self,
+        handler: &str,
+        transport: std::sync::Arc<dyn JsHttpTransport>,
+    ) -> Result<Self, String> {
+        self.services.http = Some(transport);
+        self.install_services(Some(handler))?;
+        Ok(self)
+    }
+
+    /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
+    /// libraries, verifying every required direct function's SHA-256 type digest immediately.
+    #[cfg(feature = "direct")]
+    pub fn with_direct_libraries(
+        mut self,
+        libraries: Vec<exact_library_carrier::Library>,
+    ) -> Result<Self, String> {
+        self.services.direct = Some(DirectBinding::Libraries(libraries));
+        self.install_services(None)?;
+        Ok(self)
+    }
+
+    fn install_services(&mut self, wake: Option<&str>) -> Result<(), String> {
+        let module = crate::verified_module(&self.bytecode.bytes).map_err(|e| e.to_string())?;
+        let fetch = if self.services.http.is_some() {
+            module.fetch
+        } else {
+            Vec::new()
+        };
+        let secrets = if self.services.secrets.is_some() {
+            module.secrets
+        } else {
+            Vec::new()
+        };
+        #[cfg(feature = "direct")]
+        let direct_mints = if let Some(binding) = &self.services.direct {
+            if module.direct.is_empty() {
+                None
+            } else {
+                let trailer = exact_js_api::direct::DirectTrailer::decode(&module.direct)
+                    .ok_or_else(|| {
+                        "Invalid direct-function metadata in app.ibc. Rebuild the app.".to_owned()
+                    })?;
+                Some(match binding {
+                    DirectBinding::Libraries(libs) => crate::capsec_direct::bind(&trailer, libs)?,
+                    DirectBinding::Stub => crate::capsec_direct::bind_stub(&trailer),
+                })
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "direct"))]
+        let has_direct = false;
+        #[cfg(feature = "direct")]
+        let has_direct = direct_mints.is_some();
+        if fetch.is_empty() && secrets.is_empty() && !has_direct {
+            return Ok(());
         }
+        let lines = fetch.iter().chain(&secrets).cloned().collect::<Vec<_>>();
         let app = exact_grants::GrantSet::parse(&lines.join("\n"))?;
         let policy = exact_grants::policy::AppGrantPolicy {
             app,
@@ -183,28 +459,75 @@ impl IbexAppCarrier {
         }
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
-        let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
-        let operations = std::sync::Arc::new(crate::HttpOperations {
-            sends: sent_operations(&self.plan),
+        let session = CapSecSession::new(std::sync::Arc::new(policy));
+        let gate = crate::CallGate {
+            sends: match wake {
+                Some(handler) => [(None, handler.to_owned())].into(),
+                None => sent_operations(&self.plan).into(),
+            },
             armed: Default::default(),
-        });
-        let resolver = crate::CapSecResolver::new(session)
-            .with_gated_http(transport, operations.armed.clone());
+            secrets: None,
+        };
+        let mut resolver = crate::CapSecResolver::new(session.clone());
+        if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
+            resolver = resolver.with_gated_http(transport, gate.armed.clone());
+        }
+        #[cfg(feature = "direct")]
+        let actor_direct = direct_mints.clone();
+        #[cfg(feature = "direct")]
+        if let Some((app_mint, table_mint)) = direct_mints {
+            if let Some(mint) = app_mint {
+                resolver = resolver.with_direct_app(mint);
+            }
+            if let Some(mint) = table_mint {
+                resolver = resolver.with_direct_table(mint);
+            }
+        }
+        let bind = self.services.secrets.clone();
+        let bind = bind.filter(|_| !secrets.is_empty());
+        let keeps = bind.map(|bind| (bind, secrets));
+        let kept = keeps.clone();
+        let owner = session.clone();
+        let fetches = !fetch.is_empty();
+        let background = wake.is_some();
         let install = move |engine: &mut IbexEngine| {
-            engine.allow_fetch_profile();
-            engine.set_capability_resolver(resolver.clone());
-            engine.set_http_operations(operations.clone());
+            if fetches {
+                engine.allow_fetch_profile();
+            }
+            let (mut gate, mut resolver) = (gate.clone(), resolver.clone());
+            if let Some((bind, lines)) = &kept {
+                let writes = if background {
+                    Default::default()
+                } else {
+                    gate.armed.clone()
+                };
+                let (mint, watch) = bind(&owner, lines, writes);
+                resolver = resolver.with_secrets(mint);
+                gate.secrets = Some(watch);
+            }
+            engine.set_capability_resolver(resolver);
+            engine.set_call_gate(gate);
         };
         install(self.engine_mut());
-        self.install_http = Some(Box::new(install));
-        Ok(self)
+        let http = self.services.http.as_ref();
+        self.install_http = Some(Box::new(InstallHttp {
+            session,
+            replies: http.map_or(Err(NO_REPLY_FILES), |to| to.file_replies()),
+            stateless: Box::new(install),
+            fetches,
+            keeps,
+            #[cfg(feature = "direct")]
+            direct: actor_direct,
+        }));
+        Ok(())
     }
 
-    /// Local calls have private realms and share the ordinary carrier's HTTP policy.
+    /// Local calls have private realms and share the ordinary carrier's clock and HTTP policy.
     pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
         let mut engine = IbexEngine::new(config)?;
+        engine.clock = self.engine.clock.clone();
         if let Some(install) = &self.install_http {
-            install(&mut engine);
+            (install.stateless)(&mut engine);
         }
         Ok(engine)
     }
@@ -250,6 +573,23 @@ impl IbexAppCarrier {
         &self.plan
     }
 
+    /// The precompiled module behind this carrier.
+    pub fn bytecode(&self) -> &[u8] {
+        &self.bytecode.bytes
+    }
+
+    /// Whether an action sends this call, so that it may send `exact:http` requests.
+    pub fn sends<C>(&self, call: &Call<C>, kind: Kind) -> bool {
+        self.install_http.as_ref().is_some_and(|http| http.fetches)
+            && one_shot(Some((&call.target, kind))).is_some_and(|target| {
+                sent_operations(&self.plan)
+                    .iter()
+                    .any(|(mutation, source)| {
+                        mutation.as_deref() == Some(target) && *source == call.source
+                    })
+            })
+    }
+
     /// Execute one app source call from canonical encoded `exact_plan::Value::List` bytes.
     /// Returns `(reply_bytes, replaced_retired_runtime)`.
     pub fn invoke_bytes(
@@ -278,13 +618,12 @@ impl IbexAppCarrier {
         if replaced {
             self.retire_replacements += 1;
         }
-        // A shape failure reaches the session door as an invalid plan value so it spends the ticket.
         let outcome = self.engine.exec_rooted(
             crate::ModuleRef::Carrier(&self.bytecode),
             source_name,
             crate::ArgsInput::ValidatedBytes(args_bytes),
             Some(&source.signature),
-            |_| Ok(Vec::new()),
+            |why| Ok(refused_reply(source.signature.result.as_ref(), why)),
             None,
             target,
         )?;
@@ -406,7 +745,7 @@ mod tests {
     use super::*;
     use exact_js_api::{CallSignature, JsEngine};
     use exact_js_value::Shape;
-    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    use exact_plan::{builder::PlanBuilder, TypeKind};
 
     #[test]
     fn carrier_bound_cache_isolates_foreign_stateless_calls() {

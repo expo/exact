@@ -1,0 +1,140 @@
+//! An app that goes on while its window is hidden (LLP 1271.005 D6).
+use super::{shell, Port};
+use crate::Input;
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+
+const HIDE: u32 = WM_APP + 46;
+const SHOW: u32 = WM_APP + 47;
+const FILL: u32 = WM_APP + 53;
+
+/// The window thread publishes visibility and the 16-bit return count together.
+#[derive(Default)]
+pub(crate) struct Kept(AtomicU32);
+
+const HIDDEN: u32 = 1 << 16;
+const MAXIMIZE: u32 = 1 << 17;
+
+impl Kept {
+    pub(super) fn now(&self) -> (bool, u16) {
+        let state = self.0.load(Ordering::Acquire);
+        (state & HIDDEN != 0, state as u16)
+    }
+
+    /// A saved maximized placement waits for the first explicit open.
+    pub(super) fn maximize(&self) -> bool {
+        self.0.load(Ordering::Acquire) & MAXIMIZE != 0
+    }
+
+    pub(super) fn hide(&self, maximized: bool) {
+        let flags = HIDDEN | if maximized { MAXIMIZE } else { 0 };
+        self.0.fetch_or(flags, Ordering::Release);
+    }
+
+    fn show(&self, restores: u16) {
+        self.0
+            .store(restores.wrapping_add(1).into(), Ordering::Release);
+    }
+}
+
+/// Read the launcher's request before restoring the saved placement can show the window.
+pub(super) unsafe fn starts_hidden<C: crate::Sources>(app: &super::App<C>) -> bool {
+    use windows_sys::Win32::System::Threading::{
+        GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW,
+    };
+    let keeps = app.shell.as_ref().is_some_and(|s| s.keep);
+    #[cfg(feature = "tray")]
+    let keeps = keeps || app.program.tray.is_some();
+    if !keeps {
+        return false;
+    }
+    let mut startup = STARTUPINFOW::default();
+    GetStartupInfoW(&mut startup);
+    startup.dwFlags & STARTF_USESHOWWINDOW != 0 && startup.wShowWindow == SW_HIDE as u16
+}
+
+/// Pass on what the app asked for. The window's thread carries it out.
+pub(super) fn ask(window: usize, show: bool) {
+    let message = if show { SHOW } else { HIDE };
+    unsafe { PostMessageW(window as HWND, message, 0, 0) };
+}
+
+/// Pass on that the app wants its window to fill the monitor, or to have it back.
+pub(super) fn fill(window: usize, full: bool) {
+    unsafe { PostMessageW(window as HWND, FILL, full.into(), 0) };
+}
+
+/// As in a browser, Escape leaves the full screen before anything on the page hears it.
+pub(super) fn escape(look: &super::appearance::Look, window: HWND, repeat: bool) -> bool {
+    // A drag ends first.
+    let leaves = unsafe { super::GetCapture() } != window && look.leaves(repeat);
+    if leaves && !repeat {
+        fill(window as usize, false);
+    }
+    leaves
+}
+
+/// Whether the app goes on without its window.
+fn stays(port: &Port) -> bool {
+    #[cfg(feature = "tray")]
+    if port.tray.as_ref().is_some_and(|tray| tray.placed()) {
+        return true;
+    }
+    port.keep
+}
+
+pub(super) unsafe fn handle(port: &Port, message: u32, w: usize) -> Option<isize> {
+    let (hwnd, kept) = (port.hwnd, &port.targets.look.kept);
+    let (hidden, restores) = kept.now();
+    match message {
+        // `Window::close` sends another number and ends the app.
+        HIDE | WM_CLOSE if w == 0 && stays(port) => {
+            if !hidden {
+                EndMenu();
+                kept.hide(false);
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        SHOW => {
+            let maximize = kept.maximize();
+            if hidden {
+                kept.show(restores);
+            }
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else if maximize {
+                ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+            } else if hidden {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            if matches!(port.kind, Some(shell::WindowKind::Overlay)) {
+                let _ = shell::cover(hwnd);
+            }
+            SetForegroundWindow(hwnd);
+        }
+        FILL => {
+            if let Some(screen) = &port.screen {
+                screen.show(port, w != 0);
+            }
+        }
+        _ => return None,
+    }
+    // A full queue already has a turn waiting, which reads the new state.
+    let _ = port.tx.try_send(port.targets.capture(Input::Tick));
+    Some((message == SHOW).into())
+}
+
+/// Bring the window of another process forward, hidden or not. False when that
+/// process has no window that answers: it is about to open or to finish.
+pub fn raise(process: u32) -> bool {
+    let Some(hwnd) = super::window_of(process) else {
+        return false;
+    };
+    unsafe {
+        // The person started this program, so it may hand on the right to come to the front.
+        AllowSetForegroundWindow(process);
+        let mut shown = 0;
+        SendMessageTimeoutW(hwnd, SHOW, 0, 0, SMTO_ABORTIFHUNG, 1000, &mut shown);
+        shown == 1
+    }
+}

@@ -2,7 +2,7 @@ use crate::delivery::ASSET;
 use crate::sdk::{run, Sdk};
 use crate::{Product, Result, Sizes, LIBRARY, MIN_SDK, PAGE, PLAN, TARGET_SDK};
 use std::collections::HashSet;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -56,38 +56,52 @@ pub(crate) fn attribute<'a>(tree: &'a str, element: &str, name: &str) -> Option<
 fn badging(output: &str, product: Product) -> Result<()> {
     let package = product.package();
     let activity = format!("{package}.MainActivity");
-    launchable(output, package, MIN_SDK, TARGET_SDK, &activity)
+    launchable(output, package, MIN_SDK, TARGET_SDK, Some(&activity))?;
+    debuggable(output, false)
+}
+
+/// Whether the badging says that a debugger may open the app is `expected`. The shell can then
+/// also write into the app's private storage.
+pub(crate) fn debuggable(output: &str, expected: bool) -> Result<()> {
+    match output.lines().any(|line| line == "application-debuggable") {
+        true if !expected => Err("release APK is debuggable; rebuild the release manifest".into()),
+        false if expected => {
+            Err("an APK that takes edited app code must be debuggable; rebuild the APK".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Checks the badging names `package`, its least API, the API it targets and the one
-/// launchable `activity`, and is not debuggable.
+/// launchable `activity`. The badging names no launcher alias, so an APK
+/// that has only aliases has no such `activity`.
 pub(crate) fn launchable(
     output: &str,
     package: &str,
     min: u32,
     target: u32,
-    activity: &str,
+    activity: Option<&str>,
 ) -> Result<()> {
     for (prefix, value, name) in [
-        ("package: name=", package.to_owned(), "package"),
-        ("minSdkVersion:", min.to_string(), "minSdk"),
-        ("targetSdkVersion:", target.to_string(), "targetSdk"),
+        ("package: name=", Some(package.to_owned()), "package"),
+        ("minSdkVersion:", Some(min.to_string()), "minSdk"),
+        ("targetSdkVersion:", Some(target.to_string()), "targetSdk"),
         (
             "launchable-activity: name=",
-            activity.into(),
+            activity.map(Into::into),
             "launchable Activity",
         ),
     ] {
         let mut actual = output.lines().filter_map(|line| line.strip_prefix(prefix));
-        let first = actual
-            .next()
-            .and_then(|line| line.strip_prefix('\'')?.split_once('\''));
-        if first.map(|(v, _)| v) != Some(value.as_str()) || actual.next().is_some() {
+        let line = actual.next();
+        let first = line.and_then(|line| line.strip_prefix('\'')?.split_once('\''));
+        if first.map(|(v, _)| v) != value.as_deref()
+            || line.is_some() != value.is_some()
+            || actual.next().is_some()
+        {
+            let value = value.as_deref().unwrap_or("absent");
             bail!("{name} must be {value}; rebuild the manifest");
         }
-    }
-    if output.lines().any(|line| line == "application-debuggable") {
-        return Err("release APK is debuggable; rebuild the release manifest".into());
     }
     Ok(())
 }
@@ -150,11 +164,29 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
 pub(crate) struct Entry<'a> {
     pub(crate) name: &'a str,
     pub(crate) method: u16,
+    pub(crate) crc: u32,
     pub(crate) uncompressed_len: usize,
     pub(crate) data: &'a [u8],
 }
 
 impl<'a> Entry<'a> {
+    pub(crate) fn extract(&self, out: &mut impl Write) -> Result<()> {
+        let mut writer = flate2::CrcWriter::new(out);
+        if self.method == 8 {
+            let mut data =
+                flate2::read::DeflateDecoder::new(self.data).take(self.uncompressed_len as u64 + 1);
+            std::io::copy(&mut data, &mut writer).map(drop)
+        } else {
+            writer.write_all(self.data)
+        }
+        .map_err(|e| format!("{}: {e}.", self.name))?;
+        let crc = writer.crc();
+        if crc.sum() != self.crc || crc.amount() as usize != self.uncompressed_len {
+            bail!("Bad CRC-32 for file '{}'.", self.name);
+        }
+        Ok(())
+    }
+
     pub(crate) fn require_stored(&self, command: &str) -> Result<()> {
         if self.method != 0 {
             bail!("{} must be stored uncompressed ({command})", self.name);
@@ -175,11 +207,7 @@ impl<'a> Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
-    directory_in_range(bytes, 3, 6)
-}
-
-pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
-    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
+    zip_directory(Cursor::new(bytes)).filter(|dir| (3..=6).contains(&dir.count))
 }
 
 pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
@@ -187,19 +215,29 @@ pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
     let end = apk.seek(SeekFrom::End(-(record.len() as i64))).ok()?;
     let end = usize::try_from(end).ok()?;
     apk.read_exact(record).ok()?;
+    directory_record(record, end, false)
+}
+
+fn directory_record(record: &[u8], end: usize, aar: bool) -> Option<Directory> {
     let offset = word(record, 16) as usize;
     let size = word(record, 12) as usize;
     let count = half(record, 10) as usize;
     (record.starts_with(b"PK\x05\x06\0\0\0\0")
         && half(record, 8) as usize == count
-        && half(record, 20) == 0
+        && half(record, 20) as usize == record.len() - 22
         && offset.checked_add(size)? == end
         // Each central directory entry needs at least its 46-byte fixed header.
         && count * 46 <= size)
-        .then_some(Directory { end, offset, count })
+        .then_some(Directory {
+            end,
+            offset,
+            count,
+            aar,
+        })
 }
 
 pub(crate) struct Directory {
+    aar: bool,
     end: usize,
     offset: usize,
     pub(crate) count: usize,
@@ -227,10 +265,10 @@ impl Directory {
         signed: Option<(usize, &'static str)>,
         invalid: &'static str,
     ) -> impl Iterator<Item = Result<Entry<'a>>> {
-        let &Self { end, offset, count } = self;
-        let mut index = offset;
+        let mut index = self.offset;
+        let (end, count, aar) = (self.end, self.count, self.aar);
         let (signature, descriptor_error) = signed.unzip();
-        let payload_end = offset - signature.unwrap_or_default();
+        let payload = &bytes[..self.offset - signature.unwrap_or_default()];
         (0..=count).map_while(move |number| {
             if number == count {
                 return (index != end).then(|| Err(invalid.into()));
@@ -244,7 +282,7 @@ impl Directory {
             if let Some(error) = descriptor_error.filter(|_| half(row, 8) & 8 != 0) {
                 return Some(Err(error.into()));
             }
-            let Some((item, length)) = entry(bytes, payload_end, row) else {
+            let Some((item, length)) = entry(payload, row, aar) else {
                 return Some(Err(invalid.into()));
             };
             index += length;
@@ -253,11 +291,11 @@ impl Directory {
     }
 }
 
-fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(Entry<'a>, usize)> {
+fn entry<'a>(bytes: &'a [u8], central: &'a [u8], aar: bool) -> Option<(Entry<'a>, usize)> {
     let name_len = half(central, 28) as usize;
     let name_end = 46 + name_len;
     let next = name_end + half(central, 30) as usize + half(central, 32) as usize;
-    let local = bytes.get(word(central, 42) as usize..payload_end)?;
+    let local = bytes.get(word(central, 42) as usize..)?;
     if local.len() < 30 || !local.starts_with(b"PK\x03\x04") || next > central.len() {
         return None;
     }
@@ -271,7 +309,7 @@ fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(
         || method == 0 && len != uncompressed_len
         || half(local, 6) != flags
         || half(local, 8) != method
-        || local[14..26] != central[16..28]
+        || !(aar && flags & 8 != 0) && local[14..26] != central[16..28]
         || half(local, 26) as usize != name_len
         || local.get(30..30 + name_len)? != name
     {
@@ -282,6 +320,7 @@ fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(
         Entry {
             name: std::str::from_utf8(name).ok()?,
             method,
+            crc: word(central, 16),
             uncompressed_len,
             data: local.get(start..start.checked_add(len)?)?,
         },
@@ -289,42 +328,93 @@ fn entry<'a>(bytes: &'a [u8], payload_end: usize, central: &'a [u8]) -> Option<(
     ))
 }
 
+pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<&str, Entry<'_>>> {
+    let invalid = "File is not a zip file. Supply a valid JAR or AAR.";
+    // Unlike the SDK's APKs, library ZIPs can carry a comment and data descriptors.
+    let end = bytes
+        .windows(22)
+        .rposition(|r| r.starts_with(b"PK\x05\x06"))
+        .ok_or(invalid)?;
+    let dir = directory_record(&bytes[end..], end, true).ok_or(invalid)?;
+    let entries = dir
+        .entries(bytes, None, invalid)
+        .map(|item| item.map(|e| (e.name, e)))
+        .collect::<Result<std::collections::HashMap<_, _>>>()?;
+    if entries.len() != dir.count {
+        bail!("expected unique Android library entries. Supply a valid JAR or AAR.");
+    }
+    Ok(entries)
+}
+
 /// Return the checked program header table for callers that also need ELF notes.
 pub(crate) fn elf(bytes: &[u8]) -> Result<&[u8]> {
-    let invalid = "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang";
-    if bytes.len() < 64
-        || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
+    arm_elf(bytes, false)
+}
+
+pub(crate) fn arm_elf(bytes: &[u8], arm32: bool) -> Result<&[u8]> {
+    let (class, machine, header, stride, page, invalid) = if arm32 {
+        (
+            1,
+            40,
+            52,
+            32,
+            4096,
+            "armeabi-v7a requires an ELF32 ARM shared object",
+        )
+    } else {
+        (
+            2,
+            183,
+            64,
+            56,
+            PAGE,
+            "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang",
+        )
+    };
+    if bytes.len() < header
+        || !bytes.starts_with(b"\x7fELF")
+        || bytes[4..7] != [class, 1, 1]
         || half(bytes, 16) != 3
-        || half(bytes, 18) != 183
-        || half(bytes, 54) != 56
+        || half(bytes, 18) != machine
+        || half(bytes, header - 10) as usize != stride
     {
         return Err(invalid.into());
     }
-    let count = half(bytes, 56) as usize;
-    let offset = usize::try_from(wide(bytes, 32)).map_err(|_| invalid)?;
-    let end = offset.checked_add(count * 56).ok_or(invalid)?;
+    let count = half(bytes, header - 8) as usize;
+    let offset = if arm32 {
+        word(bytes, 28) as usize
+    } else {
+        usize::try_from(wide(bytes, 32)).map_err(|_| invalid)?
+    };
+    let end = offset.checked_add(count * stride).ok_or(invalid)?;
     let headers = bytes.get(offset..end).ok_or(invalid)?;
     let mut loads = 0;
-    for (index, header) in headers.chunks_exact(56).enumerate() {
+    for (index, header) in headers.chunks_exact(stride).enumerate() {
         if word(header, 0) != 1 {
             continue;
         }
         loads += 1;
-        let (offset, address, file, memory, alignment) = (
-            wide(header, 8),
-            wide(header, 16),
-            wide(header, 32),
-            wide(header, 40),
-            wide(header, 48),
-        );
-        if alignment < PAGE
+        let (offset, address, file, memory, alignment) = if arm32 {
+            let field = |at| u64::from(word(header, at));
+            (field(4), field(8), field(16), field(20), field(28))
+        } else {
+            (
+                wide(header, 8),
+                wide(header, 16),
+                wide(header, 32),
+                wide(header, 40),
+                wide(header, 48),
+            )
+        };
+        if alignment < page
             || !alignment.is_power_of_two()
             || offset % alignment != address % alignment
             || file > memory
             || offset.saturating_add(file) > bytes.len() as u64
         {
             bail!(
-                "PT_LOAD #{index} has invalid bounds or 16 KiB alignment; relink with -Wl,-z,max-page-size={PAGE}"
+                "PT_LOAD #{index} has invalid bounds or {} KiB alignment; relink with -Wl,-z,max-page-size={page}",
+                page / 1024
             );
         }
     }

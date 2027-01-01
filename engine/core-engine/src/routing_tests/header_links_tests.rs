@@ -324,7 +324,7 @@ component App:
           column navigationKey=`${e.id}` navigationBar="auto":
             header:
               link href=path("home") testId="brand":
-                h1 "Brand"
+                h1 "Brand" text-align="left"
               link href=path("detail") testId="add":
                 text "Add"
             text "Home"
@@ -342,7 +342,7 @@ component App:
         .find_map(|id| h.scene.row::<Chrome>(id).map(|(r, t)| (*r, t.clone())))
         .expect("home Chrome row");
     assert_eq!(title, "Brand");
-    assert_eq!(chrome.large, 1);
+    assert_eq!(chrome.title_mode, 1);
 
     let items: Vec<_> = h
         .scene
@@ -550,7 +550,7 @@ component App:
   action change:
     warning = !warning
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` navigationBar="auto" color="#3388ff":
           header:
@@ -586,7 +586,8 @@ component App:
                 .row::<exact_scene::TextColour>(id)
                 .map(|(v, _)| (v.light, v.dark));
             if spec.ends_with("Delete") {
-                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+                // AppKit gets the pair of the role. Only its drawings keep the role itself.
+                #[cfg(not(any(target_os = "ios", exact_host_appkit, exact_no_scene_colours)))]
                 if turn != 1 {
                     let role = h.scene.row::<exact_scene::ColourRoles>(id).unwrap().0.text;
                     assert_eq!(role, exact_scene::ColourRole::SystemRed);
@@ -724,7 +725,7 @@ component App:
     hits = hits + 1
 
   view:
-    main width="100%" height="100%":
+    main navigationBack="back" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}` navigationBar="auto":

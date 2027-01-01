@@ -13,9 +13,18 @@ fn contract_source(name: &str, contract: &str) -> Result<PathBuf> {
 fn fixture_products(
     name: &str,
     source: &Path,
-    mut check: impl FnMut(&mut pool::Device, &Product) -> Result<()>,
+    check: impl FnMut(&mut pool::Device, &Product) -> Result<()>,
 ) -> Result<()> {
     build::prebuild(true)?;
+    check_products(name, source, build::build_app_from, check)
+}
+
+fn check_products(
+    name: &str,
+    source: &Path,
+    build_product: fn(Options, &str, &Path) -> Result<Product>,
+    mut check: impl FnMut(&mut pool::Device, &Product) -> Result<()>,
+) -> Result<()> {
     let mut device = pool::Device::lease(
         Holder::current(name, source.parent().unwrap())?,
         "org.exact.skeleton.scene-admission.release",
@@ -24,7 +33,7 @@ fn fixture_products(
     )?;
     let mut failures = Vec::new();
     for development in [false, true] {
-        let product = build::build_app_from(
+        let product = build_product(
             Options {
                 simulator: true,
                 development,
@@ -135,7 +144,11 @@ fn literal_fixture_refuses_a_role_revision() -> Result<()> {
                 background: ColourRole::Fill,
                 ..ColourRoles::default()
             };
-            tables.sides.colour_roles.insert(1, (row, String::new()));
+            tables
+                .sides
+                .sparse
+                .colour_roles
+                .insert(1, (row, String::new()));
         }
         Producer::new(1, 1).unwrap().next(tables).unwrap().unwrap()
     };
@@ -251,4 +264,185 @@ fn move_row_before_reusing_its_container() -> Result<()> {
         assert_eq!(result["control"], json!([9, 8]), "{result}");
         Ok(())
     })
+}
+
+#[test]
+#[ignore = "changes a material and recycles its ancestor on UIKit"]
+fn material_children_follow_recycled_containers() -> Result<()> {
+    let source = contract_source(
+        "material-row",
+        concat!(
+            include_str!("material-row.contract"),
+            r#"      button appearance="none" press=toggle width=200 height=80 backgroundMaterial=(open ? "glass" : "none"):
+        button "Inner" press=toggle width=100 height=44
+"#
+        ),
+    )?;
+    check_products(
+        "material-row",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(
+                device,
+                product,
+                "material-row.json",
+                &["--material-row"],
+                None,
+            )?;
+            let hits = &tree["innerHits"];
+            let detached = &tree["detached"];
+            if *hits != json!([true, true, true]) || *detached != false {
+                return Err(format!("inner hits {hits}, detached sibling {detached}").into());
+            }
+            let changes = &tree["materialChanges"];
+            if *changes != 2 {
+                return Err(format!("verified {changes} of two material changes").into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+#[ignore = "remounts two glass controls inside a retained UIKit group"]
+fn glass_group_survives_recycled_ancestors() -> Result<()> {
+    let source = contract_source("glass-group", include_str!("glass-group.contract"))?;
+    check_products(
+        "glass-group",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(
+                device,
+                product,
+                "glass-group.json",
+                &["--glass-group"],
+                None,
+            )?;
+            let changes = &tree["groupChanges"];
+            if *changes != 128 {
+                return Err(format!("verified {changes} of 128 glass group changes").into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+#[ignore = "reads two mounted sessions on the iOS simulator"]
+fn tree_samples_live_traits_per_session() -> Result<()> {
+    let source = contract_source("session-traits", include_str!("session-traits.contract"))?;
+    check_products(
+        "session-traits",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (overridden, cleared) = launch(
+                device,
+                product,
+                "session-traits",
+                &["--two", "--session-traits"],
+                Some("cleared"),
+            )?;
+            let cleared = cleared.unwrap();
+            let inherited = json!({
+                "userInterfaceStyle": "light",
+                "preferredContentSizeCategory": "UICTContentSizeCategoryL",
+                "accessibilityContrast": "normal",
+                "layoutDirection": "leftToRight",
+            });
+            let local = json!({
+                "userInterfaceStyle": "dark",
+                "preferredContentSizeCategory": "UICTContentSizeCategoryAccessibilityM",
+                "accessibilityContrast": "high",
+                "layoutDirection": "rightToLeft",
+            });
+            for (tree, first) in [(&overridden, &local), (&cleared, &inherited)] {
+                for (i, expected) in [first, &inherited].into_iter().enumerate() {
+                    let session = &tree["sessions"][i];
+                    assert!(session["nodes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|n| n["text"] == "Grouped row"));
+                    assert_eq!(&session["traits"], expected, "session {i}");
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+#[ignore = "presses a pair of buttons on one UIKit glass background"]
+fn glass_pair_keeps_separate_actions() -> Result<()> {
+    let source = contract_source("glass-pair", include_str!("glass-pair.contract"))?;
+    check_products(
+        "glass-pair",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(device, product, "glass-pair.json", &["--glass-pair"], None)?;
+            if tree["pairSteps"] != 12 {
+                return Err(format!("glass pair stopped at step {}", tree["pairSteps"]).into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+#[ignore = "disables, removes and moves the buttons of one glass union in UIKit"]
+fn named_buttons_keep_one_glass() -> Result<()> {
+    let source = contract_source("glass-union", include_str!("glass-union.contract"))?;
+    check_products(
+        "glass-union",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(device, product, "union.json", &["--glass-union"], None)?;
+            if tree["unionSteps"] != 8 || !tree["unionFailure"].is_null() {
+                return Err(format!(
+                    "stopped after {} steps: {}",
+                    tree["unionSteps"], tree["unionFailure"]
+                )
+                .into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+#[ignore = "compares glass and the child clip with UIKit on a rounded display"]
+fn glass_panel_follows_the_window_corners() -> Result<()> {
+    let source = contract_source("window-corners", include_str!("window-corners.contract"))?;
+    check_products(
+        "window-corners",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(device, product, "corners.json", &["--window-corners"], None)?;
+            if tree["cornerRescheduled"] != false {
+                return Err("sampling the resized window scheduled another viewport pass".into());
+            }
+            let corners = &tree["windowCorners"];
+            let radius = &corners[0][0];
+            if radius.as_f64().unwrap_or_default() <= 24.
+                || corners
+                    != &json!([
+                        [radius, radius, 24, 1],
+                        [24, 24, 24, 1],
+                        [radius, radius, 24, 1]
+                    ])
+            {
+                return Err(format!(
+                    "system, glass, top and clip at the edge, away and back: {corners}"
+                )
+                .into());
+            }
+            Ok(())
+        },
+    )
 }

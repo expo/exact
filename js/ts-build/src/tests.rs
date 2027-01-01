@@ -96,7 +96,7 @@ fn seeded_installed_typescript_package_checks_with_its_platform_binary() {
             })
         };
         let work = Default::default();
-        check::types(&tools.checker, &stage, &req, "", &runner, None, &work)
+        check::types(&tools.checker, &stage, &req, "", &runner, None, &work, None)
     };
     let digest = check(lib_dirs[0]).unwrap();
     assert_eq!(digest.version, "7.0.2");
@@ -111,6 +111,140 @@ fn seeded_installed_typescript_package_checks_with_its_platform_binary() {
         Tools::resolve_in(tools_dir.path()).unwrap().checker(),
         pinned
     );
+}
+
+#[test]
+fn tools_are_found_from_the_folder_that_holds_the_versioned_one() {
+    let root = tempfile::tempdir().unwrap();
+    let versioned = root.path().join(TOOLS_CACHE_SUBDIR);
+    let error = Tools::resolve_in(root.path()).unwrap_err();
+    assert!(error.message.contains(TOOLS_CACHE_SUBDIR), "{error}");
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let tool = versioned.join(name);
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(tool.with_extension(env::consts::EXE_EXTENSION), name).unwrap();
+    }
+    let direct = Tools::resolve_in(&versioned).unwrap();
+    assert_eq!(Tools::resolve_in(root.path()).unwrap(), direct);
+}
+
+#[test]
+fn seeded_bun_checker_confines_inputs_and_maps_diagnostics() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    let tools_dir = tempfile::tempdir().unwrap();
+    for name in ["bin/esbuild", "lib/tsc", "bun", "tsc-7.0.2"] {
+        let mut tool = tools_dir.path().join(name).into_os_string();
+        tool.push(env::consts::EXE_SUFFIX);
+        fs::create_dir_all(Path::new(&tool).parent().unwrap()).unwrap();
+        fs::write(tool, format!("fake {name}")).unwrap();
+    }
+    let named = |name: &str| {
+        let file = format!("{name}{}", env::consts::EXE_SUFFIX);
+        let tools = Tools::resolve_in(tools_dir.path()).unwrap();
+        (
+            tools_dir.path().join(&file),
+            tools.with_checker(&tools_dir.path().join(file)),
+        )
+    };
+    let (path, versioned) = named("tsc-7.0.2");
+    assert_eq!(versioned.unwrap().checker(), path.canonicalize().unwrap());
+    #[cfg(unix)]
+    for (link, name, followed) in [
+        ("links/bun", "bun", false),
+        ("links/tsc", "tsc-7.0.2", true),
+    ] {
+        let link = tools_dir.path().join(link);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let target = tools_dir.path().canonicalize().unwrap().join(name);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let tools = Tools::resolve_in(tools_dir.path()).unwrap();
+        let expected = if followed { &target } else { &link };
+        assert_eq!(tools.with_checker(&link).unwrap().checker(), expected);
+    }
+    let missing = named("absent").1.unwrap_err();
+    assert_eq!(missing.code, "contract-ts-tools-missing");
+    assert!(missing.message.contains(CHECKER_ENV), "{missing}");
+    let (bun, tools) = named("bun");
+    let tools = tools.unwrap();
+    assert_eq!(tools.checker(), bun);
+
+    let app = tempfile::tempdir().unwrap();
+    let stage = app.path().canonicalize().unwrap();
+    fs::write(stage.join("app.ts"), "export const x: number = 'bad';\n").unwrap();
+    let outside = tools_dir.path().join("index.d.ts");
+    fs::write(&outside, "").unwrap();
+    let req = BuildRequest {
+        app_dir: &stage,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let check = |code: i32, stdout: &str, stderr: &str| {
+        let runner = |cmd: &mut Command| {
+            assert_eq!(cmd.get_program(), bun.as_os_str());
+            let args: Vec<_> = cmd.get_args().collect();
+            let (code, stdout) = if args == ["--version"] {
+                (0, "1.4.5\n")
+            } else {
+                assert_eq!(args[..3], ["check", "--no-script", "--all"]);
+                assert!(args.contains(&"--listFiles".as_ref()));
+                (code, stdout)
+            };
+            Ok(ProcessOutput {
+                // Unix keeps the exit code in the high byte of the wait status.
+                status: ExitStatusExt::from_raw(if cfg!(unix) { code << 8 } else { code } as _),
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            })
+        };
+        check::types(
+            tools.checker(),
+            &stage,
+            &req,
+            "",
+            &runner,
+            None,
+            &Default::default(),
+            None,
+        )
+    };
+    let library = "bundled:///libs/lib.es5.d.ts\n";
+    let listed = format!("{library}{}\n", stage.join("app.ts").display());
+
+    let digest = check(0, &listed, "").unwrap();
+    assert_eq!(
+        (digest.name.as_str(), digest.version.as_str()),
+        ("bun", "1.4.5")
+    );
+    assert_eq!(digest.sha256, sha256_hex(b"fake bun"));
+
+    let err = check(0, &format!("{listed}{}\n", outside.display()), "").unwrap_err();
+    assert!(err.message.contains("outside the staged sources"), "{err}");
+
+    // Bun carries its library, so a file beside it that looks like one is an input like any other.
+    let beside = tools_dir.path().join("lib.other.d.ts");
+    fs::write(&beside, "").unwrap();
+    let err = check(0, &format!("{listed}{}\n", beside.display()), "").unwrap_err();
+    assert!(err.message.contains("outside the staged sources"), "{err}");
+
+    let row = "app.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.";
+    let err = check(1, &format!("{row}\n{listed}"), "Found 1 error in 1 file\n").unwrap_err();
+    assert_eq!(err.code, "contract-ts-typecheck");
+    assert_eq!(err.message.lines().count(), 2, "{err}");
+    assert!(err.message.contains("TS2322"), "{err}");
+    let loc = err.location.expect("mapped diagnostic location");
+    assert_eq!((loc.file, loc.line, loc.col), (stage.join("app.ts"), 1, 14));
+
+    let err = check(1, "", "error: Script not found \"check\"\n").unwrap_err();
+    assert_eq!(err.code, "toolchain.execute");
+    assert!(err.message.contains("Bun 1.4.5 or later"), "{err}");
 }
 
 #[test]
@@ -177,6 +311,8 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         &["app.ts"],
         GrantedCapabilities::default(),
         &Default::default(),
+        native::Publication::Shared,
+        false,
     )
     .unwrap();
     let export_range = bundle_mjs.export().map(|c| c.range.clone());
@@ -188,6 +324,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         modules: vec![],
         uses_intl,
         defined_env: vec![],
+        runtime_keys: Default::default(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: ToolDigest {
@@ -201,6 +338,11 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
     BuiltBundle {
         grants: Default::default(),
         fetch: None,
+        secrets: None,
+        sockets: None,
+        direct_app: false,
+        direct_table: false,
+        direct_trailer: Default::default(),
         bundle_mjs,
         manifest,
         manifest_json: "{}".into(),
@@ -569,6 +711,7 @@ fn seeded_checker_paths_stay_inside_the_snapshot() {
             &runner,
             None,
             &Default::default(),
+            None,
         )
         .unwrap_err()
     };
@@ -751,7 +894,7 @@ fn seeded_checker_uses_the_reachable_graph_and_rechecks_a_changed_dependency() {
             Err(std::io::Error::other("stop at checker"))
         })
         .unwrap_err();
-        assert_eq!(err.message, "stop at checker");
+        assert_eq!(err.message, "Cannot start tsc. stop at checker");
     }
 }
 
@@ -774,7 +917,16 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let env = PublicEnv::for_app(BTreeMap::from([("TEST_BASE".into(), None)]), []);
+    let refusal = |source: &str| {
+        fs::write(root.join("app.ts"), source).unwrap();
+        let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
+        env.check(root, "app.ts", &snapshot.work.env_reads)
+            .expect_err(source)
+            .message
+    };
     for expr in [
+        "import.meta.env",
+        "import.meta.env['TEST_BASE']",
         "import.meta['env'].TEST_BASE",
         "import.meta.env?.TEST_BASE",
         "import.meta?.env.TEST_BASE",
@@ -782,15 +934,535 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         "delete import.meta.env.TEST_BASE",
         "import.meta.env.TEST_BASE++",
     ] {
+        let message = refusal(&format!("const a = import.meta.env.TEST_BASE; {expr};"));
+        assert!(
+            message.contains("import.meta.env.NAME"),
+            "{expr}: {message}"
+        );
+    }
+    let unknown = refusal("const a = import.meta.env.TEST_BASE + import.meta.env.UNKNOWN;");
+    assert!(
+        unknown.contains("Declare UNKNOWN in app.json env"),
+        "{unknown}"
+    );
+    let unused = refusal("export {};");
+    assert!(
+        unused.contains("Remove unused TEST_BASE from app.json env"),
+        "{unused}"
+    );
+    let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
+    for entry in ["share.ts", "watchos.ts"] {
+        let path = root.join(entry);
+        fs::write(&path, "export const base = import.meta.env.TEST_BASE;").unwrap();
+        assert!(
+            env.check(root, "app.ts", &snapshot.work.env_reads).is_ok(),
+            "a setting that only {entry} reads is used"
+        );
+        fs::write(&path, "export const = ;\n//# sourceMappingURL=x").unwrap();
+        let broken = env
+            .check(root, "app.ts", &snapshot.work.env_reads)
+            .unwrap_err();
+        assert!(broken.message.starts_with(entry), "{broken}");
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn only_the_staged_share_source_can_read_a_setting_for_its_build() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let path = root.join("share.ts");
+    fs::write(&path, "export {}").unwrap();
+    let snapshot = snapshot::stage(root, "share.ts", None, None, None).unwrap();
+    fs::write(path, "export const base = import.meta.env.LATE").unwrap();
+    let env = PublicEnv::for_app(BTreeMap::from([("LATE".into(), None)]), []);
+    let error = env
+        .check(root, "share.ts", &snapshot.work.env_reads)
+        .unwrap_err();
+    assert!(error.message.contains("Remove unused LATE"), "{error}");
+}
+
+#[test]
+fn filter_native_fetch_grants_drops_web_only_self() {
+    let kept = filter_native_fetch_grants(vec![
+        "net.fetch self".into(),
+        "  net.fetch   self  ".into(),
+        "net.fetch\tself".into(),
+        "net.fetch https://api.example.test".into(),
+        "net.fetch https://cdn.example.test".into(),
+        "net.fetch self extra".into(),
+    ]);
+    assert_eq!(
+        kept,
+        vec![
+            "net.fetch https://api.example.test",
+            "net.fetch https://cdn.example.test",
+            "net.fetch self extra",
+        ]
+    );
+    assert!(filter_native_fetch_grants(vec!["net.fetch self".into()]).is_empty());
+}
+
+#[test]
+fn a_type_only_import_keeps_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeps = |text: &str| {
+        fs::write(dir.path().join("app.ts"), text).unwrap();
+        calls::imports_secrets(dir.path())
+    };
+    let types = "import type { read } from \"exact:secrets\";\n";
+    assert!(!keeps(types));
+    for value in [
+        "import { read } from \"exact:secrets\";",
+        "export { read } from \"exact:secrets\";",
+        "export const later = () => import(\"exact:secrets\");",
+    ] {
+        assert!(keeps(value), "{value}");
+        assert!(keeps(&format!("{types}{value}")), "{value}");
+    }
+}
+
+#[test]
+fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
+    use sha2::{Digest, Sha256};
+    fn hash_tree(root: &Path) -> BTreeMap<PathBuf, [u8; 32]> {
+        let mut out = BTreeMap::new();
+        let mut pending = vec![PathBuf::new()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(root.join(&dir)).unwrap() {
+                let entry = entry.unwrap();
+                let path = dir.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(path);
+                } else {
+                    let hash: [u8; 32] = Sha256::digest(fs::read(entry.path()).unwrap()).into();
+                    out.insert(path, hash);
+                }
+            }
+        }
+        out
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("package.json"), r#"{"name":"stage-cache-test"}"#).unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 2);\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("math.ts"),
+        "export const add = (a: number, b: number) => a + b;\n//# sourceMappingURL=math.js.map\n",
+    )
+    .unwrap();
+    fs::write(app.join("data.json"), r#"{"a":1}"#).unwrap();
+
+    let mut cache = snapshot::StageCache::default();
+    let first = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
+    assert_eq!(cache.stats(), (0, 2));
+    assert!(crate::local::enabled(first.path()));
+    assert_eq!(first.digests, hash_tree(first.path()));
+
+    // Editing only app.ts hits the scan cache for unchanged math.ts and updates app.ts digest.
+    fs::write(
+        app.join("app.ts"),
+        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 3);\n",
+    )
+    .unwrap();
+    let second = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
+    assert_eq!(cache.stats(), (1, 3));
+    assert_ne!(
+        first.digests[Path::new("app.ts")],
+        second.digests[Path::new("app.ts")]
+    );
+    assert_eq!(
+        first.digests[Path::new("math.ts")],
+        second.digests[Path::new("math.ts")]
+    );
+    assert_eq!(second.digests, hash_tree(second.path()));
+
+    // Same-length edit on math.ts must invalidate the content-addressed cache entry.
+    fs::write(
+        app.join("math.ts"),
+        "export const add = (a: number, b: number) => a - b;\n//# sourceMappingURL=math.js.map\n",
+    )
+    .unwrap();
+    let third = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
+    assert_eq!(cache.stats(), (2, 4));
+    assert_eq!(
+        second.digests[Path::new("app.ts")],
+        third.digests[Path::new("app.ts")]
+    );
+    assert_ne!(
+        second.digests[Path::new("math.ts")],
+        third.digests[Path::new("math.ts")]
+    );
+    assert_eq!(third.digests, hash_tree(third.path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_cache_respects_the_language_of_a_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("source.ts"),
+        "export const n: number = 1;\n//# sourceMappingURL=source.map\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("source.ts", app.join("alias.js")).unwrap();
+    let mut cache = snapshot::StageCache::default();
+    snapshot::stage_cached(app, "source.ts", None, None, Some(&mut cache)).unwrap();
+    let cold = snapshot::stage(app, "alias.js", None, None, None).unwrap_err();
+    let warm = snapshot::stage_cached(app, "alias.js", None, None, Some(&mut cache)).unwrap_err();
+    assert_eq!(warm.to_string(), cold.to_string());
+}
+
+#[test]
+fn the_convex_package_names_what_the_app_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = "import { convex } from '@exact/convex'\nexport const { connection } = convex('https://a.example.test')";
+    fs::write(app.join("app.ts"), source).unwrap();
+    let req = BuildRequest {
+        app_dir: app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let refusal = |actor| {
+        native_product(&req, &Default::default(), actor)
+            .unwrap_err()
+            .message
+    };
+    let missing = refusal(true);
+    assert!(missing.contains("Run `bun add convex`"), "{missing}");
+    let inputs = snapshot::watch_hoisted_inputs(app, "app.ts");
+    let watched = |path: &PathBuf| path.ends_with("node_modules/convex");
+    assert!(inputs.iter().any(watched), "{inputs:?}");
+
+    fs::create_dir_all(app.join("node_modules/convex")).unwrap();
+    let stateless = refusal(false);
+    assert!(stateless.contains("`dataActor`"), "{stateless}");
+
+    let package = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./browser.js","./server":"./browser.js","./values":"./browser.js"}}"#;
+    let write = |name: &str, text: &str| {
+        fs::write(app.join("node_modules/convex").join(name), text).unwrap();
+    };
+    write("package.json", package);
+    write(
+        "browser.js",
+        "export class ConvexClient {}\nexport const convexToJson = 0",
+    );
+    write("browser.d.ts", "export class ConvexClient {}");
+    let misfit = refusal(true);
+    assert!(misfit.contains("Run `bun add convex`"), "{misfit}");
+    assert!(misfit.contains("\n@exact/convex("), "{misfit}");
+    assert!(!misfit.contains("node_modules/@exact"), "{misfit}");
+}
+
+#[test]
+fn seeded_bun_validates_each_pass_before_using_its_imports() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export {}").unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let snapshot = snapshot::copy(&req).unwrap();
+    let tools = Tools {
+        bundler: "bun".into(),
+        checker: "bun".into(),
+    };
+    let run = |snapshot: &snapshot::Snapshot, source: &str, extra: &str, map: bool| {
+        let output = |cmd: &mut Command| {
+            let stage = cmd.get_current_dir().unwrap();
+            let mut meta = serde_json::json!({
+                "inputs": {"app.ts": {}},
+                "outputs": {"./app.bundle.mjs": {"imports": [], "exports": [], "inputs": {}}}
+            });
+            if !extra.is_empty() {
+                meta["outputs"][extra] = serde_json::json!({});
+            }
+            fs::write(stage.join("meta.json"), meta.to_string())?;
+            fs::write(stage.join(BUNDLE_FILENAME), source)?;
+            if map {
+                fs::write(stage.join(MAP), "{}")?;
+            }
+            Ok(ProcessOutput {
+                status: Default::default(),
+                stdout: vec![],
+                stderr: vec![],
+            })
+        };
+        run_bundler(
+            &tools,
+            snapshot,
+            &req,
+            req.entry_file,
+            &PublicEnv::default(),
+            &output,
+            Target::Native {
+                allow_direct: false,
+            },
+        )
+        .map(|_| ())
+    };
+    run(&snapshot, "export {}", "", true).unwrap();
+    for (source, extra, map, reason) in [
+        ("export {}", "", false, "source map"),
+        ("export {}", BUNDLE_FILENAME, true, "duplicate"),
+        ("export {}", "app.css", true, "expected only"),
+        ("import('x')", "", true, "dynamic import"),
+        ("import 'x'", "", true, "forbidden external"),
+        ("export {", "", true, "invalid JavaScript"),
+    ] {
+        let error = run(&snapshot, source, extra, map).unwrap_err();
+        assert!(error.message.contains(reason), "{reason}: {error}");
+    }
+}
+
+#[test]
+fn an_import_that_the_checker_names_is_left_out_of_buns_errors() {
+    let block =
+        |at: &str| format!("1 | import \"gone\";\nerror: Could not resolve: \"gone\"\n    at {at}");
+    let checked = "/stage/src/app.ts(1,8) TS2307: Cannot find module 'gone'";
+    for at in ["/stage/src/app.ts:1:8", r"C:\stage\src\app.ts:1:8"] {
+        assert!(unnamed(bundle_error(block(at)), checked).is_none(), "{at}");
+        let both = format!("{}\n\n{}", block(at), block("/stage/src/b.ts:2:8"));
+        let kept = unnamed(bundle_error(both), checked).unwrap().message;
+        assert!(kept.contains("b.ts") && !kept.contains("app.ts"), "{kept}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn seeded_workspace_link_respects_mounts_and_member_boundaries() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("apps/demo");
+    let env = root.join("common/env");
+    let helpers = root.join("common/helpers");
+    let scope = root.join("node_modules/@workspace");
+    for dir in [&app, &helpers, &scope, &env.join(".generated")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(app.join("app.ts"), "import './helpers/price'").unwrap();
+    fs::write(
+        helpers.join("price.ts"),
+        "import { PRICE_TIERS } from '@workspace/env/.generated/pricing.generated'",
+    )
+    .unwrap();
+    let exports =
+        r#"{"exports":{"./.generated/pricing.generated":"./.generated/pricing.generated.ts"}}"#;
+    fs::write(env.join("package.json"), exports).unwrap();
+    symlink("../../common/env", scope.join("env")).unwrap();
+    let table = env.join(".generated/pricing.generated.ts");
+    fs::write(&table, "export const PRICE_TIERS = [19]").unwrap();
+    let mount = |extra: &str| {
         fs::write(
-            root.join("app.ts"),
-            format!("const a = import.meta.env.TEST_BASE; {expr};"),
+            app.join("app.json"),
+            format!(
+                r#"{{"typescript":{{"sources":{{"helpers":"../../common/helpers"{extra}}}}}}}"#
+            ),
         )
         .unwrap();
-        let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-        assert!(
-            env.declarations(&snapshot.work.env_reads, "").is_err(),
-            "{expr}"
-        );
+    };
+    let stage = || snapshot::stage(&app, "app.ts", None, Some(&mut Default::default()), None);
+    let refused = || {
+        assert!(stage()
+            .unwrap_err()
+            .message
+            .contains("escapes its source root"))
+    };
+    mount("");
+    refused();
+    mount(r#","tables":"../../common/env/.generated""#);
+    let rel = "node_modules/@workspace/env/.generated/pricing.generated.ts";
+    let staged = stage().unwrap();
+    assert!(staged.path().join(rel).is_file());
+    let package = staged.path().join("node_modules/@workspace/env");
+    assert_eq!(
+        fs::read_to_string(package.join("package.json")).unwrap(),
+        exports
+    );
+
+    fs::write(helpers.join("other.ts"), "export {}").unwrap();
+    symlink("../helpers/other.ts", env.join("other.ts")).unwrap();
+    fs::write(&table, "import '../other'").unwrap();
+    refused();
+    fs::write(env.join("private.ts"), "export {}").unwrap();
+    fs::write(&table, "import '../private'").unwrap();
+    refused();
+
+    mount("");
+    let manifest = root.join("package.json");
+    fs::write(&manifest, r#"{"workspaces":["common/*","!common/env"]}"#).unwrap();
+    refused();
+    fs::write(&manifest, r#"{"workspaces":["common/*"]}"#).unwrap();
+    assert!(stage().unwrap().path().join(rel).is_file());
+    assert!(watch_hoisted_inputs(&app, "app.ts").contains(&manifest));
+    fs::write(root.join("outside.ts"), "export {}").unwrap();
+    symlink("../../outside.ts", env.join("outside.ts")).unwrap();
+    fs::write(&table, "import '../outside'").unwrap();
+    refused();
+}
+
+#[test]
+fn a_kept_stage_has_the_files_of_a_new_one() {
+    fn tree(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                tree(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_owned();
+                out.insert(rel, fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| {
+        fs::create_dir_all(app.join(name).parent().unwrap()).unwrap();
+        fs::write(app.join(name), text).unwrap();
+    };
+    let mut cache = snapshot::StageCache::default();
+    let mut stage = || {
+        let fresh = snapshot::stage(app, "app.ts", None, None, None).unwrap();
+        let kept = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
+        let [mut expected, mut found] = [BTreeMap::new(), BTreeMap::new()];
+        tree(fresh.path(), fresh.path(), &mut expected);
+        tree(kept.path(), kept.path(), &mut found);
+        assert_eq!(found, expected);
+        // What the tools leave must not reach the next build.
+        fs::create_dir(kept.path().join("__exact_web")).unwrap();
+        fs::write(kept.path().join("__exact_web/index.mjs"), "").unwrap();
+        let path = kept.path().to_owned();
+        let files = kept.digests.clone();
+        cache.keep(kept, files);
+        path
+    };
+    write(
+        "app.ts",
+        "export { word } from './word';\nimport './data.json';\n",
+    );
+    write("word.js", "export const word = 'one';\n");
+    write("data.json", "{}");
+    let path = stage();
+    let written = |name: &str| fs::metadata(path.join(name)).unwrap().modified().unwrap();
+    let before = written("data.json");
+    write("word.js", "export const word = 'two';\n");
+    assert_eq!(stage(), path);
+    assert_eq!(written("data.json"), before, "an unchanged file stays");
+    // This source now answers the import in place of the other.
+    write("word.ts", "export const word = 'three';\n");
+    stage();
+    fs::remove_file(app.join("word.js")).unwrap();
+    stage();
+    // The system cleared its folder for temporary files.
+    fs::remove_file(path.join("word.ts")).unwrap();
+    assert_eq!(stage(), path);
+    // A file system can take both names for one file.
+    fs::rename(app.join("word.ts"), app.join("Word.ts")).unwrap();
+    write("app.ts", "export { word } from './Word';\n");
+    stage();
+    // A folder takes the name of a file.
+    write("lib", "");
+    write("app.ts", "import './lib';\n");
+    stage();
+    fs::remove_file(app.join("lib")).unwrap();
+    write("lib/index.ts", "export {};\n");
+    stage();
+}
+
+/// Another caller's runner can answer for the same program, so no record stands in for it.
+#[test]
+#[cfg(unix)]
+fn a_callers_runner_is_asked_for_each_version() {
+    use std::os::unix::process::ExitStatusExt;
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export const a = 1;").unwrap();
+    // A program that has not changed for long, as an installed tool.
+    let tools = Tools {
+        bundler: "/bin/sh".into(),
+        checker: "/bin/sh".into(),
+    };
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["a".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: false,
+        },
+    };
+    for version in ["1.0.0", "2.0.0"] {
+        let built = build_with_output(&tools, &req, &|cmd| {
+            let stdout = if cmd.get_args().any(|arg| arg == "--version") {
+                version.into()
+            } else {
+                Vec::new()
+            };
+            if cmd.get_args().any(|arg| arg == "--bundle") {
+                let stage = cmd.get_current_dir().unwrap();
+                fs::write(stage.join(BUNDLE_FILENAME), "const a = 1;\nexport { a };\n")?;
+                let map = r#"{"version":3,"sources":["app.ts"],"names":[],"mappings":"AAAA;AAAA"}"#;
+                fs::write(stage.join(MAP), map)?;
+                let meta = serde_json::json!({
+                    "inputs": {"app.ts": {}},
+                    "outputs": {
+                        "app.bundle.mjs": {"imports": [], "exports": ["a"],
+                            "inputs": {"app.ts": {"bytesInOutput": 12}}},
+                        "app.bundle.mjs.map": {}
+                    }
+                });
+                fs::write(stage.join("meta.json"), meta.to_string())?;
+            }
+            Ok(ProcessOutput {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+        })
+        .unwrap();
+        let used = built.manifest.tools;
+        assert_eq!(used.bundler.version, version);
+        assert_eq!(used.checker.unwrap().version, version);
+    }
+}
+
+#[test]
+fn the_names_that_a_function_returns_are_told_only_when_its_text_has_them_all() {
+    let names = |source| check::returned_names(source, "implementation").map(|n| n.join(" "));
+    for told in [
+        "export function implementation() { const b = 1; return { a() {}, b, 'c': 2 }; }",
+        "export const implementation = () => ({ a: async () => 1, b: 2, c: 3 });",
+        "export const implementation = context => { return { a: 1, b: 2, c: 3 }; };",
+        "export const implementation = function () { return { a: 1, b: 2, c: 3 }; };",
+    ] {
+        assert_eq!(names(told).as_deref(), Some("a b c"), "{told}");
+    }
+    for untold in [
+        "export function implementation() { return { a: 1, ...rest }; }",
+        "export function implementation() { return { [name]: 1 }; }",
+        "export function implementation() { const all = { a: 1 }; return all; }",
+        "export function implementation() { if (old) return { a: 1 }; return { b: 1 }; }",
+        "export { implementation } from './other.mjs';",
+        "function implementation() { return { a: 1 }; }",
+    ] {
+        assert_eq!(names(untold), None, "{untold}");
     }
 }

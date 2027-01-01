@@ -1,0 +1,43 @@
+routes nav:
+  home "/" split width=320 minWidth=600 render=build:
+    detail "/detail" render=build
+    next "/next" render=build
+    sheet "/sheet" render=build
+  notfound render=build
+component App:
+  state filter = ""
+  state saved = 0
+  action edit(value: string):
+    filter = value
+  action save:
+    saved = saved + 1
+  action next:
+    nav = push(nav, "/next")
+  action startDraft:
+    if filter == "reply":
+      focus(`reply-${top(nav).id}`)
+  action submit:
+    nav = push(nav, top(nav).name == "detail" ? "/sheet" : "/detail")
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" width="100%" height=400:
+      column popover="manual":
+        text "Suggestions"
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="list":
+            input autofocus=((saved == 0 || filter != "off") && (filter != "route" || top(nav).name == "home")) value=filter input=edit submit=submit blur=save aria-label="Filter"
+            text `${saved}` testId="saved"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail":
+            if filter == "route":
+              input autofocus=true submit=next blur=save aria-label="Draft"
+            else:
+              input autofocus=(filter == "edit" || filter == "reply" || filter == "hidden") visibility=(filter == "hidden" ? "hidden" : "visible") focus=startDraft aria-label="Draft"
+            input id=`reply-${visit.id}` aria-label="Reply"
+            button "Next" press=next
+        if visit.name == "next":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="next":
+            input autofocus=(filter == "route") aria-label="Next field"
+        if visit.name == "sheet":
+          column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0 testId="sheet":
+            text "Sheet"

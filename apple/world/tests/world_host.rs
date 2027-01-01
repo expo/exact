@@ -398,6 +398,7 @@ fn a_suspension_save_restores_progress_in_the_next_mount() {
         record_reaching(&session, r#"{"value":3,"taps":0}"#).as_deref(),
         Some(r#"{"value":3,"taps":0}"#)
     );
+    assert!(session.saved().is_none(), "the game did not opt in");
     assert!(session.set_suspended(true));
     let saved = until(|| session.saved()).expect("the suspension saved");
     let last = session.close().expect("the final save");
@@ -708,10 +709,12 @@ fn a_world_table_mounts_the_named_row_with_an_empty_argument_object() {
         WorldRow {
             surface: "first",
             make: make_first,
+            saves: true,
         },
         WorldRow {
             surface: "second",
             make: make_second,
+            saves: true,
         },
     ];
     let counters = Counters::new();
@@ -916,6 +919,7 @@ fn mount_and_close_return_while_the_world_is_still_being_made() {
     let table = [WorldRow {
         surface: "slow",
         make: make_slow,
+        saves: true,
     }];
     let counters = Counters::new();
     let started = Instant::now();
@@ -1153,6 +1157,7 @@ fn c_abi_a_refusal_after_the_mount_returned_ends_the_world_with_its_reason() {
     let table = [WorldRow {
         surface: "refused",
         make: refuses,
+        saves: true,
     }];
     let counters = Counters::new();
     let handle = unsafe {
@@ -1297,6 +1302,7 @@ fn panicking_tick_ends_world_reports_refusal_and_notifies_fault_sink() {
     let row = WorldRow {
         surface: "panic-tick",
         make: panicking_tick_make,
+        saves: true,
     };
     let session = WorldSession::start_row_with(
         &row,
@@ -1335,12 +1341,40 @@ fn panicking_tick_ends_world_reports_refusal_and_notifies_fault_sink() {
 }
 
 #[test]
+fn a_world_that_ended_after_mount_is_no_longer_ready_for_input() {
+    let row = WorldRow {
+        surface: "panic-frame",
+        make: panicking_frame_make,
+        saves: false,
+    };
+    // SAFETY: The headless mount retains no callbacks and we close its handle once.
+    unsafe {
+        let handle = mount_in(
+            &[row],
+            Some("panic-frame"),
+            None,
+            std::ptr::null_mut(),
+            [64; 2],
+            1.,
+            0,
+            None,
+            None,
+        );
+        until(|| exact_world_ended(handle).then_some(())).expect("frame panic");
+        let ready = exact_apple_world::ffi::exact_world_gamepad_ready(handle, &mut false);
+        exact_world_close(handle);
+        assert!(!ready);
+    }
+}
+
+#[test]
 fn panicking_frame_retires_mount_and_keeps_host_alive() {
     let wake_count = Arc::new(AtomicUsize::new(0));
     let w = Arc::clone(&wake_count);
     let row = WorldRow {
         surface: "panic-frame",
         make: panicking_frame_make,
+        saves: true,
     };
     let session = WorldSession::start_row_with(
         &row,
@@ -1367,5 +1401,89 @@ fn panicking_frame_retires_mount_and_keeps_host_alive() {
         refusal.0
     );
     assert!(wake_count.load(Ordering::SeqCst) >= 1);
+    session.close();
+}
+
+#[test]
+fn foreground_exit() {
+    let Ok(path) = std::env::var("EXACT_TURN_PATH") else {
+        let dir = scratch("foreground");
+        for count in 0..=2 {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "foreground_exit"])
+                .env("EXACT_TURN_PATH", &dir)
+                .env("EXACT_TURN_COUNT", count.to_string())
+                .status()
+                .unwrap()
+                .success());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        return;
+    };
+    let count = std::env::var("EXACT_TURN_COUNT").unwrap();
+    let dir = Path::new(&path);
+    let file = dir.join("world.save");
+    let before = std::fs::read(&file).ok();
+    let counters = Counters::new();
+    let handle = mount_kept(b"world", Some(dir), [64, 64], 1., &counters);
+    let first = until(|| take_record(handle)).unwrap();
+    assert!(
+        first.ends_with(&format!(r#""messages":{count}}}"#)),
+        "{first}"
+    );
+    if count == "2" {
+        unsafe { exact_world_close(handle) };
+        return;
+    }
+    post(handle, "turn");
+    until(|| take_record(handle)).unwrap();
+    until(|| {
+        std::fs::read(&file)
+            .ok()
+            .filter(|b| Some(b) != before.as_ref())
+    })
+    .expect("the committed turn reached disk while active");
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn plant_life_captures_a_sale() {
+    let row = WorldRow {
+        surface: "garden",
+        make: exact_game_plant_life::apple_world,
+        saves: true,
+    };
+    let session = WorldSession::start_row(
+        &row,
+        AppleWindow::Headless,
+        exact_game_host::ViewFacts {
+            points: [390., 844.],
+            scale: 2.,
+            safe: [0.; 4],
+        },
+        Arc::new(|| {}),
+        None,
+    )
+    .unwrap();
+    until(|| session.take_record()).unwrap_or_else(|| panic!("{:?}", session.refusal()));
+    for command in ["act", "water", "away 20", "act"] {
+        session.post_message(command).unwrap();
+    }
+    let harvest = until(|| session.take_record().filter(|r| r.contains(r#""bag":1"#)));
+    assert!(harvest.is_some(), "{:?}", session.refusal());
+    assert!(session.saved().is_none());
+    session.post_message("sell_all").unwrap();
+    let bytes = until(|| session.saved()).unwrap();
+    let mut restored = exact_game_plant_life::hosted_world("{}", None).unwrap();
+    restored.load_on_mount(&bytes, WallTime(1)).unwrap();
+    let farm = *restored
+        .session()
+        .sim()
+        .unwrap()
+        .world()
+        .resource::<exact_game_plant_life::Farm>();
+    assert!(farm.earned > 0);
+    assert_eq!(farm.bag, 0);
     session.close();
 }

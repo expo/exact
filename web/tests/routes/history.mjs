@@ -20,7 +20,7 @@ export function historyTests({test,tab,afterAll}){
   temp=mkdtempSync(join(tmpdir(),'exact-history-'));
   const child=Bun.spawn(['cargo','test','-q','-p','exact-web-routes-check','publish_history_fixture','--','--ignored'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_HISTORY_CASES:temp},stdout:'inherit',stderr:'inherit'});
   assert.equal(await child.exited,0);
-  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release'].map(mode=>[mode,join(temp,mode)]));
+  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release','paned-dev','paned-release'].map(mode=>[mode,join(temp,mode)]));
  }
  async function run(check,mutate,mode='dev',cache=false){
   const directories=await (sites??=publish());
@@ -233,7 +233,7 @@ export function historyTests({test,tab,afterAll}){
   ['typed destination excludes a persistent search','active route header',
    s=>once(s,/const pane=((?:\$c\.)?r)\.querySelector\(`/,'const pane=$1.firstElementChild||$1.querySelector(`')],
   ['destination autofocus wins','browser focuses the inserted field',
-   s=>once(s,'function routeArrive(visit){','function routeArrive(visit){const requestAnimationFrame=task=>queueMicrotask(task);')],
+   s=>once(s,eligibility,'false')],
   ['browser entry keeps the opener across reload','outgoing browser entry stores the opener',
    s=>once(s,'let fields=focus.length?','let fields=false?')],
   ['selected tab focus yields to Back','Back restores the opener instead of the selected tab',
@@ -244,18 +244,18 @@ export function historyTests({test,tab,afterAll}){
   ['popped pane releases its DOM','retired pane can be collected',
    s=>once(s,'const heading=pane?.querySelector','document.body.heldPane=pane;const heading=pane?.querySelector')],
   ['a delivered action selects an existing tab without landing','delivered tab selection leaves focus with the browser',
-   s=>once(s,'!tabChanged&&traversing!==true&&now.length>=old.length&&',
-    'traversing!==true&&(tabChanged||now.length>=old.length)&&')],
+   s=>once(s,'!tabChanged&&traversing!==true&&now.length>=old.length',
+    'traversing!==true&&(tabChanged||now.length>=old.length)')],
   ['a surviving editor owns focus','surviving editor keeps focus and selection',
    s=>once(s,eligibility,'false')],
   ['destination effect and user focus win','focus set after commit stays with the editor',
    s=>once(s,eligibility,'false')],
   ['open dialog and popover hold focus','displayed popover can own the interaction',
-   s=>once(s,"||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)","")],
+   s=>once(s,"||[...r.querySelectorAll(':is(dialog[open],:popover-open),[role=menu]:not([popover])')].some(routeVisible)","")],
   ['new navigation supersedes a queued landing','only the winning visit lands',
    s=>once(once(s,visitCheck,''),eligibility,'false')],
   ['query and fragment keep the current focus','same-visit query does no landing',
-   s=>once(s,"(prev[0]!==top[0]||prev[2].split('?')[0]!==url.split('?')[0])",'true')],
+   s=>once(s,'if(published&&moved&&!tabChanged','if(published&&changed&&!tabChanged')],
   ['refusal and abort preserve the restored target','refusal preserves Forward focus',
    s=>once(s,'let node=routeNode(record.focus',`
     if(window.seenFocusRefusal&&location.pathname==='/products/a')
@@ -334,6 +334,8 @@ export function historyTests({test,tab,afterAll}){
   assert.deepEqual(await p.evaluate('({id:document.activeElement.dataset.testid,text:document.activeElement.textContent})'),{id:'heading',text:'search'},'missing opener falls back to route heading');
  }
  acceptance('focus',focus);
+ acceptance('focus in panes',focus,'paned-dev');
+ acceptance('focus in panes release',focus,'paned-release');
  async function globalFocus(p){
   await click(p,'push-product');
   const id=await p.evaluate(`(()=>{
@@ -353,7 +355,8 @@ export function historyTests({test,tab,afterAll}){
   const opener=cases['browser entry keeps the opener across reload'];
   for(const fault of [
    "if(row.key.includes('['))node.dataset.k=row.key;",
-   "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
+   // Whether the page reads its address decides the condition.
+   /if\(!aw(?:&&\([^;]+\))?\)wake\(\);/,
   ]){
    await assert.rejects(()=>run(opener,s=>once(s,fault,''),'release'),
     e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('Back after reload restores the opener'));
@@ -367,6 +370,11 @@ export function historyTests({test,tab,afterAll}){
   await assert.rejects(()=>run(frame,s=>once(s,
    "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",''),'release'),
    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+  for(const mode of ['paned-dev','paned-release']){
+   await run(frame,undefined,mode);
+   await assert.rejects(()=>run(frame,s=>once(s,"node.closest('[data-route-pane]')","false"),mode),
+    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+  }
  },120000);
  test('routed history focus refuses missing restoration and hidden targets',async()=>{
   await assert.rejects(()=>run(focus,s=>once(s,'node?.focus({preventScroll:true});','void node;')),
@@ -376,7 +384,7 @@ export function historyTests({test,tab,afterAll}){
    await p.evaluate(`(()=>{const n=[...document.querySelectorAll('[data-testid=heading],[data-testid$=-title]')].find(n=>n.textContent==='search').parentElement.querySelector('[data-testid=push-product]');n.setAttribute('${attribute}','true')})()`);
    await traverse(p,-1);assert.equal(await p.evaluate('document.activeElement.dataset.testid'),'heading','hidden opener gets heading');
   });
-  await assert.rejects(()=>run(globalFocus,s=>once(once(s,'frame!==null&&visit!==undefined','visit!==undefined'),'p[0]===frame&&','')),
+  await assert.rejects(()=>run(globalFocus,s=>once(once(s,'frame!=null&&visit','visit'),'key.replace(pair(visit),pair(routeTop()[0]))',`key.replace(visit+':0',routeTop()[0]+':0')`)),
    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('a global row key is independent'));
   await run(focus,undefined,'release');console.info('HISTORY_SEED_REFUSED=focus restoration');
  },120000);
@@ -429,7 +437,7 @@ export function historyTests({test,tab,afterAll}){
  }
  acceptance('window-scroll',windowScroll,'window');
  test('routed history refuses a missing document navigation reset',async()=>{
-  await assert.rejects(()=>run(windowScroll,s=>once(s,"if(published&&changed&&!traversing&&!target)scrollTo({left:0,top:0,behavior:'instant'});",''),'window'),e=>e.code==='ERR_ASSERTION');
+  await assert.rejects(()=>run(windowScroll,s=>once(s,"if(published&&moved&&traversing!==true&&!target)scrollTo({left:0,top:0,behavior:'instant'});",''),'window'),e=>e.code==='ERR_ASSERTION');
  },120000);
  const lateScrollAfter=input=>async p=>{
   await dom(p,"node('scroller').scrollTop=230");
@@ -476,7 +484,7 @@ export function historyTests({test,tab,afterAll}){
   }
   for(const mode of ['dev','release']){
    await run(supersedingTab,undefined,mode);
-   await assert.rejects(()=>run(supersedingTab,s=>once(s,"if(!traversing&&place)routeScrollRestore(!published&&!foreign)","if(!traversing&&place&&!published)routeScrollRestore(!foreign)"),mode),
+   await assert.rejects(()=>run(supersedingTab,s=>once(s,"if(place)routeScrollRestore(!published&&!foreign)","if(place&&!published)routeScrollRestore(!foreign)"),mode),
     e=>e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]==='the superseding tab settles at the top');
   }
   console.info('HISTORY_SEED_REFUSED=scroll restoration and superseding tab');
@@ -493,7 +501,7 @@ export function historyTests({test,tab,afterAll}){
     const query = Element.prototype.querySelectorAll;
     Element.prototype.querySelectorAll = function (selector) {
       const nodes = query.call(this, selector);
-      if (new Error().stack.includes('routeScrollers')) {
+      if (/routeScrollers|routeHeading/.test(new Error().stack)) {
         body.historyVisits += 1 + nodes.length;
         if (${scan}) {
           for (const row of query.call(body, '[data-testid=retained]')) {
@@ -504,11 +512,6 @@ export function historyTests({test,tab,afterAll}){
       }
       return nodes;
     };
-    const inert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert');
-    Object.defineProperty(HTMLElement.prototype, 'inert', {...inert, get() {
-      if (new Error().stack.includes('routeHeading')) body.historyVisits++;
-      return inert.get.call(this);
-    }});
   })()`);
   assert.equal(await p.evaluate(`document.body.historyVisits=0;document.querySelector('[data-testid=expand]').click();document.body.historyVisits`),0,'an unrelated action never captures route scrollers');
   await p.evaluate(`(()=>{globalThis.historyDOM=0;new MutationObserver(rows=>historyDOM+=rows.length).observe(document.body,{subtree:true,attributes:true,childList:true,characterData:true});for(const key of ['scrollTop','scrollLeft']){const d=Object.getOwnPropertyDescriptor(Element.prototype,key);Object.defineProperty(Element.prototype,key,{...d,set(v){historyDOM++;d.set.call(this,v)}})}const elementScroll=Element.prototype.scrollTo;Element.prototype.scrollTo=function(...args){historyDOM++;elementScroll.apply(this,args)};const scroll=scrollTo;globalThis.scrollTo=(...args)=>{historyDOM++;scroll(...args)};})()`);

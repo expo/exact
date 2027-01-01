@@ -511,7 +511,7 @@ fn an_entry_excuses_only_a_run_that_shows_its_cause() {
 struct Drive {
     instructions: u64,
     charges: u64,
-    accepted: Vec<(Vec<u8>, Vec<u8>)>,
+    accepted: Vec<(CanonicalTree, Vec<u8>)>,
 }
 
 impl Drive {
@@ -523,6 +523,22 @@ impl Drive {
         self.instructions += cost.instructions;
         result
     }
+}
+
+/// The layout under `root`, without the space each box was asked in. Steps of one unit leave
+/// every box to the general solvers, and those and the fast path may ask for a box in spaces
+/// that differ and mean the same: at its content height, or at that same height given to it.
+/// Whether a height is proved as definite or as measured follows from that space and moves no box.
+fn layout_under(arena: &FragmentArena, root: FragmentId) -> CanonicalTree {
+    let mut tree = canonicalize_fragment_tree(arena, root);
+    for fragment in &mut tree.fragments {
+        fragment.key.0 = SpaceId::default();
+        if fragment.proof == HeightProof::Definite {
+            fragment.proof = HeightProof::Measured;
+        }
+    }
+    tree.spaces.clear();
+    tree
 }
 
 fn drive(tree: Tree, slice: u32, widths: [i32; 2], cancel_at: Option<u64>, capture: bool) -> Drive {
@@ -543,10 +559,7 @@ fn drive(tree: Tree, slice: u32, widths: [i32; 2], cancel_at: Option<u64>, captu
                 drive.call(timed, || job.cancel());
                 if capture {
                     let held = job.accepted_root().expect("the first accepted layout");
-                    assert_eq!(
-                        canonicalize_fragment_tree(job.arena(), held).to_bytes(),
-                        drive.accepted[0].0
-                    );
+                    assert!(layout_under(job.arena(), held) == drive.accepted[0].0);
                     drive
                         .call(timed, || job.start(root, space(width), solver))
                         .unwrap();
@@ -565,9 +578,24 @@ fn drive(tree: Tree, slice: u32, widths: [i32; 2], cancel_at: Option<u64>, captu
                 Poll::Done(accepted) => {
                     assert!(left.is_none(), "the cancellation must interrupt a layout");
                     if capture {
-                        let bytes =
-                            canonicalize_fragment_tree(job.arena(), accepted.root).to_bytes();
-                        drive.accepted.push((bytes, accepted.receipt.to_bytes()));
+                        let layout = layout_under(job.arena(), accepted.root);
+                        // Its receipt, with its layouts numbered as they come: which freed
+                        // numbers a layout takes again depends on the steps before it.
+                        let mut receipt = accepted.receipt;
+                        receipt.new_root = FragmentId(0);
+                        receipt.base_root = receipt.base_root.map(|_| FragmentId(0));
+                        let mut numbers = BTreeMap::new();
+                        for op in &mut receipt.ops {
+                            if let ReceiptOp::Insert { shown, .. }
+                            | ReceiptOp::Update { shown, .. } = op
+                            {
+                                let next = numbers.len();
+                                shown.layout = *numbers
+                                    .entry(shown.layout)
+                                    .or_insert(FragmentId(next as u32));
+                            }
+                        }
+                        drive.accepted.push((layout, receipt.to_bytes()));
                     }
                     break;
                 }
@@ -620,7 +648,7 @@ fn uninterrupted_job_cost_and_every_checkpoint_agree() {
         let whole = drive(tree, u32::MAX, widths, cancelled, true);
         assert!(
             small.accepted == whole.accepted,
-            "{tree:?}: layout bytes or receipt differ"
+            "{tree:?}: layout or receipt differ"
         );
         let best = (0..3)
             .map(|_| drive(tree, u32::MAX, widths, cancelled, false).instructions)

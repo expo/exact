@@ -1,7 +1,438 @@
+import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {fixtureReady} from './browser.mjs';
 import {expect, test} from 'bun:test';
 
-export function registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch}) {
+async function fullscreenChange(p, action) {
+  await p.evaluate(`window.changed = new Promise(done => document.addEventListener(
+    'fullscreenchange', () => done(), {capture:true, once:true})); void 0`);
+  await action();
+  await p.evaluate('changed');
+}
+
+export function registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch}) {
+  for (const tag of ['textarea', 'input']) {
+    test(`${mode} ${tag} keeps rewritten text when the reader types again`, async () => {
+      const replacement = 'red 👍🏽 kite';
+      await page(mode, editorSource(tag, true, {replacement}), async p => {
+        for (const [text, selected, range, typed] of [
+          ['redkite', [0, 3], [0, 3], '! 👍🏽 kite'],
+          ['redkite', [3, 7], [9, 13], 'red 👍🏽 !'],
+          ['big 👍🏽 kite', [0, 3], [3, 3], 'red! 👍🏽 kite'],
+          ['red 👍 kite', [4, 6], [8, 8], 'red 👍🏽! kite'],
+          ['red 👍 kite', [6, 6], [8, 8], 'red 👍🏽! kite'],
+          ['red 👍 kite', [0, 11], [13, 13], 'red 👍🏽 kite!'],
+        ]) {
+          await press(p, '#entry');
+          await p.evaluate('document.getElementById("entry").select()');
+          await p.send('Input.insertText', {text});
+          expect((await read(p)).draft).toBe(text);
+          await p.evaluate(`document.getElementById('entry').setSelectionRange(${selected}, 'backward')`);
+          await press(p, '[data-testid=rewrite]');
+          const after = await read(p);
+          await key(p, '!', 'Digit1', 49, 8);
+          expect(await read(p)).toMatchObject({value:typed, draft:typed});
+          expect(after).toMatchObject({active:'entry', value:replacement});
+          expect(after.selection.slice(0, 2)).toEqual(range);
+          if (range[0] < range[1]) expect(after.selection[2]).toBe('backward');
+        }
+      });
+    });
+  }
+
+  test(`${mode} focus within follows each listener across unnamed buttons`, async () => {
+    const source = `component App
+  state events = ""
+  action note(tag: string, e: FocusEvent)
+    events = events + tag + (e.within ? "+" : "-")
+  view
+    column
+      column focusout=note("outer") focusin=note("in")
+        column focusout=note("inner")
+          button "First" focus=note("focus") blur=note("blur")
+        button "Second"
+      button "Outside"
+      text events testId="events"
+`;
+    const move = async p => {
+      expect(await p.evaluate("Array.from(document.querySelectorAll('button'), b => b.id)")).toEqual(['', '', '']);
+      await press(p, 'button');
+      const tab = () => key(p, 'Tab', 'Tab', 9);
+      await tab();
+      const inside = (await read(p)).events;
+      await tab();
+      const outside = (await read(p)).events.slice(inside.length);
+      await key(p, 'Tab', 'Tab', 9, 8);
+      const before = (await read(p)).events;
+      await press(p, '[data-testid=events]');
+      return [inside, outside, (await read(p)).events.slice(before.length)];
+    };
+    const expected = ['focus-in-blur-inner-outer+in+', 'outer-', 'outer-'];
+    expect(await page(mode, source, move)).toEqual(expected);
+    const contains = 'e.currentTarget.contains(e.relatedTarget)';
+    for (const wrong of ['e.target.id===e.relatedTarget?.id', 'e.target.contains(e.relatedTarget)']) {
+      const seed = html => html.replaceAll(contains, wrong);
+      expect((await page(mode, source, move, {seed}))[0]).not.toBe(expected[0]);
+    }
+  });
+
+  test(`${mode} focus within survives storage by an enclosing listener`, async () => {
+    const source = `component App
+  state last: FocusEvent? = none
+  state outside = false
+  action left(e: FocusEvent)
+    last = some(e)
+  action clear
+    last = none
+  action other(e: FocusEvent)
+    outside = !e.within
+  view
+    column
+      column focusout=left
+        button "First" focusout=clear
+        button "Second"
+      button "Outside" blur=other
+      text (match last { case some(saved) => (saved.within ? "in" : "out"), case none => "-" }) testId="events"
+`;
+    await page(mode, source, async p => {
+      await press(p, 'button');
+      for (const answer of ['in', 'out']) {
+        await key(p, 'Tab', 'Tab', 9);
+        expect((await read(p)).events).toBe(answer);
+      }
+    });
+    const ids = await publish(mode, source.replace('(saved.within ? "in" : "out")', 'saved.target'));
+    expect(ids.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
+  });
+
+  test(`${mode} focus within distinguishes otherwise equal events`, async () => {
+    const source = `component App
+  state last: FocusEvent? = none
+  state events = ""
+  action save(e: FocusEvent)
+    last = some(e)
+  action compare(e: FocusEvent)
+    events = events + (last == some(e) ? "=" : "!")
+  view
+    column
+      column focusout=save
+        button "Start"
+      column focusout=compare
+        button "First"
+        button "Second"
+      button "Outside"
+      text events testId="events"
+`;
+    await page(mode, source, async p => {
+      await press(p, 'button');
+      for (let i = 0; i < 3; i++) await key(p, 'Tab', 'Tab', 9);
+      expect((await read(p)).events).toBe('!=');
+    });
+  });
+
+  test(`${mode} focus within keeps unrelated listeners local`, async () => {
+    const source = `component App
+  state events = ""
+  action mark(tag: string)
+    events = events + tag
+  action left(e: FocusEvent)
+    events = events + (e.within ? "+" : "-")
+  action named(e: FocusEvent)
+    events = events + "n" + e.target
+  view
+    column
+      column focusin=mark("outer") focusout=left
+        Pair(mark=mark, leave=left)
+      column focusin=mark("other") focusout=mark("other")
+        Pair(mark=mark, leave=named)
+      button "End" blur=left
+      text events testId="events"
+
+component Pair(mark: action(string), leave: action(FocusEvent))
+  action forward(e: FocusEvent)
+    leave(e)
+  view
+    column focusin=mark("i") focusout=forward
+      button "First"
+      button "Second"
+`;
+    await page(mode, source, async p => {
+      await p.evaluate(`{
+        const group = document.querySelectorAll('button')[2].parentElement;
+        group.contains = () => { throw Error('unused within'); };
+      }`);
+      await press(p, 'button');
+      for (let i = 0; i < 4; i++) await key(p, 'Tab', 'Tab', 9);
+      expect((await read(p)).events).toBe('i++i--inin');
+    });
+  });
+
+  test(`${mode} focus within survives a deferred turn and focused removal`, async () => {
+    const source = `component App
+  state events = ""
+  state shown = true
+  action note(tag: string, e: FocusEvent)
+    events = events + tag + (e.within ? "+" : "-")
+  action hide
+    shown = false
+  action hover(inside: bool)
+    shown = inside
+  view
+    column
+      button "Hide" press=hide hover=hover
+      if shown
+        column focusout=note("out")
+          Fields(note=note)
+      text events testId="events"
+
+component Fields(note: action(string, FocusEvent))
+  view
+    column focusout=note("inner")
+      input aria-label="First" blur=note("blur")
+      input aria-label="Second" blur=note("blur")
+`;
+    const product = await publish(mode, source);
+    expect(product.html).toContain('retireEvents');
+    const move = p => p.evaluate(`(async () => {
+      const [first, second] = document.querySelectorAll('input');
+      const log = document.querySelector('[data-testid=events]');
+      first.focus();
+      window.move = () => { delete window.move; second.focus(); };
+      document.querySelector('button').click();
+      const sync = log.textContent;
+      await Promise.resolve();
+      return [sync, log.textContent];
+    })()`);
+    const during = patch('patching++;', 'patching++;window.move?.();');
+    const expected = ['', 'blur-inner+out+blur-inner-out-'];
+    expect(await page(mode, product, move, {seed:during})).toEqual(expected);
+    const late = html => during(html).replaceAll(/(const p\d+=\[e\.target\.id[^;]+;(?:if\([^;]+;)?)(turn\(\(\)=>\{)/g, '$2$1');
+    expect(await page(mode, product, move, {seed:late})).toEqual(['', 'blur-inner-out-']);
+  });
+
+  test(`${mode} direct focus within follows a child into the top layer`, async () => {
+    const source = `component App
+  state events = ""
+  action note(tag: string, e: FocusEvent)
+    events = events + tag + (e.within ? "+" : "-")
+  view
+    column
+      column tabindex=0 focus=note("focus") blur=note("blur") testId="group"
+        column popover="manual"
+          button "Child"
+      text events testId="events"
+`;
+    await page(mode, source, async p => {
+      await p.evaluate("document.querySelector('[popover]').showPopover()");
+      for (const selector of ['[data-testid=group]', 'button', '[data-testid=group]']) {
+        await p.evaluate(`document.querySelector('${selector}').focus()`);
+      }
+      expect((await read(p)).events).toBe('focus-blur+focus+');
+    });
+  });
+
+  test(`${mode} routed popup checks focus within only at the listener that needs it`, async () => {
+    const source = `routes nav
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+component App
+  state open = true
+  state label = ""
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  action named(e: FocusEvent)
+    label = e.target
+  view
+    column
+      if top(nav).name == "home"
+        if open
+          Popup(left=left, named=named)
+        button "Outside"
+      text label testId="events"
+
+component Popup(left: action(FocusEvent), named: action(FocusEvent))
+  action forward(e: FocusEvent)
+    left(e)
+  view
+    column focusout=forward
+      button "Edit"
+      button "Delete" id="delete" focusout=named
+`;
+    const product = await publish(mode, source);
+    await page(mode, product, async p => {
+      await press(p, 'button');
+      await key(p, 'Tab', 'Tab', 9);
+      expect(await p.evaluate("document.activeElement.textContent")).toBe('Delete');
+      await key(p, 'Tab', 'Tab', 9);
+      expect((await read(p)).events).toBe('delete');
+      expect(await p.evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)")).toEqual(['Outside']);
+    });
+    expect(product.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
+  });
+
+  if (mode === 'release') test('focusout asks whether focus stays inside only for a within read', async () => {
+    for (const [value, asks] of [['"left"', 0], ['e.target', 0], ['e.within ? "in" : "out"', 1]]) {
+      const {html} = await publish(mode, `component App
+  state label = ""
+  action left(e: FocusEvent)
+    label = ${value}
+  view
+    column
+      column focusout=left
+        button "Inside"
+      button "Outside"
+      text label
+`);
+      expect(html.split('currentTarget.contains(e.relatedTarget)').length - 1).toBe(asks);
+    }
+  });
+
+  async function enterFromPage(p, selector) {
+    await p.evaluate(`document.querySelector('${selector}').addEventListener('click',
+      e => e.currentTarget.requestFullscreen(), {once:true})`);
+    await fullscreenChange(p, () => press(p, selector));
+  }
+
+  test(`${mode} full screen follows the requested element and browser exit`, async () => {
+    const source = target => `component App:
+  state full = false
+  action changed(active: bool):
+    full = active
+  action toggle(id: string):
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen(id)
+  view:
+    column id="player"${target === 'player' ? ' fullscreenchange=changed' : ''}:
+      video id="clip" src="/clip.webm" width=160 height=90${target === 'clip' ? ' fullscreenchange=changed' : ''}
+      button (full ? "Exit" : "Enter") id="toggle" press=toggle("player")
+      button "Video" id="video" press=toggle("clip")
+`;
+    const media = {onRequest: path => path === '/clip.webm' ? new Response(null, {status:204}) : null};
+    async function change(p, action, id, label) {
+      await fullscreenChange(p, action);
+      expect(await p.evaluate('[document.fullscreenElement?.id ?? null, document.getElementById("toggle").textContent]'))
+        .toEqual([id, label]);
+    }
+    await page(mode, source('player'), async p => {
+      // A scripted click has no user activation. A real press must still work afterwards.
+      expect(await p.evaluate(`new Promise(done => {
+        addEventListener('unhandledrejection', e => pageErrors.push(String(e.reason)));
+        const button = document.getElementById('toggle');
+        document.addEventListener('fullscreenerror', () => done([document.fullscreenElement, button.textContent]), {once:true});
+        button.click();
+      })`)).toEqual([null, 'Enter']);
+      const toggle = () => press(p, '#toggle');
+      await change(p, toggle, 'player', 'Exit');
+      await change(p, toggle, null, 'Enter');
+      await change(p, () => press(p, '#video'), 'clip', 'Enter');
+      await change(p, () => p.evaluate('document.exitFullscreen()'), null, 'Enter');
+    }, media);
+    await page(mode, source('clip'), async p => {
+      await change(p, () => press(p, '#video'), 'clip', 'Exit');
+      await change(p, () => p.evaluate('document.exitFullscreen()'), null, 'Enter');
+    }, media);
+  });
+
+  test(`${mode} the page enters and leaves full screen`, async () => {
+    const product = await publish(mode, `type Window = { fullscreen: bool }
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button (view.fullscreen ? "Leave" : "Full screen") id="toggle" aria-keyshortcuts="F" press=toggle
+`, undefined, {shortcuts: {}});
+    expect(product.html).not.toMatch(/requestFullscreenById|focusById/);
+    await page(mode, product, async p => {
+      const state = () => p.evaluate(`new Promise(done => requestAnimationFrame(() => setTimeout(() => done(
+        [document.fullscreenElement === document.documentElement, document.getElementById("toggle").textContent]))))`);
+      const toggle = () => press(p, '#toggle');
+      // A scripted click has no user activation.
+      await p.evaluate(`new Promise(done => {
+        document.addEventListener('fullscreenerror', () => done(), {once:true});
+        document.getElementById('toggle').click();
+      })`);
+      expect(await state()).toEqual([false, 'Full screen']);
+      const f = () => key(p, 'f', 'KeyF', 70);
+      for (const [enter, leave] of [[toggle, f], [f, () => p.evaluate('document.exitFullscreen()')]]) {
+        await fullscreenChange(p, enter);
+        expect(await state()).toEqual([true, 'Leave']);
+        await fullscreenChange(p, leave);
+        expect(await state()).toEqual([false, 'Full screen']);
+      }
+    });
+  });
+
+  test(`${mode} full screen changes reach a container without media or commands`, async () => {
+    const product = await publish(mode, `component App:
+  state full = false
+  action changed(active: bool):
+    full = active
+  view:
+    column id="player" fullscreenchange=changed:
+      text (full ? "Full screen" : "In page") id="status"
+`);
+    expect(product.html).not.toMatch(/requestFullscreenById|leaveFullscreen/);
+    await page(mode, product, async p => {
+      const label = () => p.evaluate('document.getElementById("status").textContent');
+      await enterFromPage(p, '#player');
+      expect(await label()).toBe('Full screen');
+      await fullscreenChange(p, () => p.evaluate('document.exitFullscreen()'));
+      expect(await label()).toBe('In page');
+    });
+  });
+
+  test(`${mode} full screen requests select their row once and another mount cannot exit`, async () => {
+    const list = await publish(mode, `component App:
+  action enter:
+    requestFullscreen("player")
+  view:
+    column:
+      for item in ["a", "b"] key=item:
+        column id="player" testId=item:
+          button "Enter" press=enter
+`, undefined, {fragment:'list'});
+    const other = await publish(mode, `component App:
+  action leave:
+    exitFullscreen()
+  view:
+    button "Exit" press=leave
+`, undefined, {fragment:'other'});
+    expect(list.html).not.toContain('leaveFullscreen');
+    expect(other.html).not.toMatch(/requestFullscreenById|focusById/);
+    const html = `<!doctype html><div id="list">${list.html}</div><div id="other">${other.html}</div>`;
+    await page(mode, {html}, async p => {
+      await p.evaluate(`{
+        window.calls = [];
+        const request = Element.prototype.requestFullscreen;
+        Element.prototype.requestFullscreen = function() {
+          calls.push(this.dataset.testid);
+          return request.call(this);
+        };
+        const exit = document.exitFullscreen.bind(document);
+        document.exitFullscreen = () => { calls.push('exit'); return exit(); };
+      }`);
+      const enter = () => press(p, '[data-testid=b] button');
+      await fullscreenChange(p, async () => {
+        await enter();
+        expect(await p.evaluate('calls')).toEqual(['b']);
+      });
+      await enter();
+      await p.evaluate('document.querySelector("#other button").click()');
+      expect(await p.evaluate('[calls, document.fullscreenElement?.dataset.testid]')).toEqual([['b'], 'b']);
+      await fullscreenChange(p, () => p.evaluate('document.exitFullscreen()'));
+      await enterFromPage(p, '#other button');
+      await fullscreenChange(p, () => press(p, '#other button'));
+      expect(await p.evaluate('document.fullscreenElement')).toBeNull();
+    });
+  });
+
   const editor = binding => app + `  state shown = true
   state events = ""
   state draft = ""
@@ -118,6 +549,353 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       expect(await p.evaluate('pane.scrollTop')).toBeGreaterThan(1800);
     });
   }, 30000);
+
+  {
+    const row = 'x'.repeat(24) + '\n';
+    const text = row.repeat(18) + 'end';
+    const source = editorSource('textarea', true, {text});
+    const caret = 8 * row.length + 1;
+    const visible = (scroll, y) => scroll <= y && scroll + 100 >= y + 18;
+    const run = async ({evaluate, send}) => {
+      const resize = width => evaluate(`new Promise(done => {
+        document.querySelector('#editor-size').sheet.cssRules[0].style.width = ${width} + 'ch';
+        requestAnimationFrame(() => requestAnimationFrame(() => done(entry.scrollTop)));
+      })`);
+      // Widen the field, scroll it, then narrow it. Browsers can move the text as they wrap it anew.
+      const narrow = async (top, together = '') => {
+        await evaluate('entry.style.width = ""');
+        await resize(32);
+        await evaluate(`entry.scrollTop = ${top}`);
+        await resize(32);
+        await evaluate(`entry.style.width = "16ch"; ${together}`);
+        return resize(16);
+      };
+      await evaluate(`{
+        const style = document.createElement('style');
+        style.id = 'editor-size';
+        style.textContent = '#entry{width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere}';
+        document.head.append(style);
+        entry.focus();
+        entry.setSelectionRange(${caret}, ${caret});
+      }`);
+      const kept = {};
+      await send('Input.insertText', {text:'a'});
+      kept.typing = visible(await narrow(120), 320);
+      await evaluate('entry.scrollTop = 240');
+      await resize(16);
+      await evaluate('entry.style.width = ""');
+      kept.widened = visible(await resize(32), 160);
+      await send('Input.imeSetComposition', {text:'e', selectionStart:1, selectionEnd:1});
+      kept.composing = visible(await narrow(120), 320);
+      await send('Input.insertText', {text:'é'});
+      expect(await evaluate('[document.activeElement === entry,entry.value,entry.selectionStart,entry.selectionEnd]'))
+        .toEqual([true, text.slice(0, caret) + 'aé' + text.slice(caret), caret + 2, caret + 2]);
+      const anchor = caret + 4 * row.length;
+      await evaluate(`entry.setSelectionRange(${caret}, ${anchor}, 'backward')`);
+      kept.selection = visible(await narrow(120), 320);
+      expect(await evaluate('[entry.selectionStart,entry.selectionEnd,entry.selectionDirection]'))
+        .toEqual([caret, anchor, 'backward']);
+      await evaluate(`entry.setSelectionRange(${caret}, ${caret})`);
+      kept.away = await narrow(0) === 0;
+      // Only the first few pixels of the caret line are in the viewport.
+      kept.sliver = await narrow(68) === 68;
+      kept.moved = visible(await narrow(120, 'entry.scrollTop = 140'), 320);
+      await evaluate('entry.readOnly = true');
+      kept.readonly = await narrow(120) === 120;
+      await evaluate('entry.readOnly = false');
+      // Only the text gets narrower.
+      kept.padded = visible(await narrow(120, 'entry.style.width = ""; entry.style.paddingRight = "16ch"'), 320);
+      await evaluate('entry.style.paddingRight = ""');
+      // The height changes and the caret line stays in view.
+      await evaluate('entry.style.width = ""');
+      await resize(32);
+      await evaluate('entry.scrollTop = 160');
+      await resize(32);
+      await evaluate('entry.style.height = "60px"');
+      kept.still = await resize(32) === 160;
+      await evaluate('entry.style.height = ""');
+      // The focus narrows the field before the first frame.
+      await evaluate('entry.blur()');
+      await evaluate('entry.scrollTop = 120');
+      await resize(32);
+      await evaluate('entry.focus(); entry.style.width = "16ch"');
+      kept.focused = visible(await resize(16), 320);
+      // A taller line moves the caret without resizing the field.
+      await evaluate('entry.style.width = ""');
+      await resize(32);
+      await evaluate('entry.style.lineHeight = "32px"');
+      kept.taller = visible(await narrow(220), 512);
+      await evaluate('entry.style.lineHeight = ""; entry.blur(); entry.focus()');
+      // The second width comes before a smooth scroll to the first could end.
+      await narrow(120, 'entry.style.scrollBehavior = "smooth"');
+      await evaluate('entry.style.width = "10ch"');
+      kept.smooth = visible(await resize(16), 480);
+      return kept;
+    };
+    const all = {typing:true, widened:true, composing:true, selection:true, away:true, sliver:true,
+      moved:true, padded:true, smooth:true, readonly:true, still:true, focused:true, taller:true};
+    test(`${mode} a textarea keeps the visible caret line when it resizes`, async () => {
+      expect(await page(mode, source, run)).toEqual(all);
+    }, 30000);
+    const resizeProbe = body => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      ${body}
+    })()`));
+    const exactRow = 'width:24ch;height:100px;font:16px/20px monospace;padding:0;border:0;scrollbar-width:none;overflow-wrap:anywhere';
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      test(`${mode} ${engine} a bordered textarea keeps the active end in view`, async () => {
+        const {html} = await publish(mode, source);
+        const host = await suiteBrowser(engine);
+        try {
+          const p = await host.newPage();
+          await p.setContent(html);
+          const results = await p.locator('#entry').evaluate(async (field, style) => {
+            const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const resize = async (box, width) => {
+              field.style.cssText = style + box;
+              field.focus();
+              const end = field.value.length;
+              field.setSelectionRange(end - 2, end, 'backward');
+              field.scrollTop = field.scrollHeight;
+              await frame();
+              field.style.width = width;
+              await frame();
+              const gap = field.scrollHeight - field.clientHeight - field.scrollTop;
+              field.blur();
+              return [gap, field.selectionStart, field.selectionEnd, field.selectionDirection];
+            };
+            return [
+              await resize(';box-sizing:content-box;border:1px solid', '16ch'),
+              // Missing the right border would leave room for the last letter.
+              await resize(';box-sizing:border-box;border:1px solid;border-right-width:12px;width:calc(24ch + 13px)', 'calc(23ch + 13px)'),
+            ];
+          }, exactRow);
+          for (const result of results) {
+            expect(result.slice(1)).toEqual([text.length - 2, text.length, 'backward']);
+            expect(result[0]).toBeLessThanOrEqual(4);
+          }
+        } finally {
+          await host.close();
+        }
+      });
+    }
+    test(`${mode} a textarea measures through the active line and skips later paragraphs`, async () => {
+      const {copies, gap, away} = await resizeProbe(`
+        const copies = [];
+        new MutationObserver(records => {
+          for (const record of records) for (const node of record.addedNodes) {
+            if (node.style?.visibility === 'hidden') copies.push(node.textContent.length);
+          }
+        }).observe(document.body, {childList:true, subtree:true});
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;white-space:pre-wrap';
+        entry.setSelectionRange(${caret}, entry.value.length, 'backward');
+        entry.scrollTop = 120;
+        entry.focus();
+        entry.style.width = '16ch';
+        await frame();
+        // Offscreen at the end. Only the old width needs measuring.
+        entry.setSelectionRange(${caret}, entry.value.length, 'forward');
+        entry.scrollTop = 0;
+        await frame();
+        // A row fits exactly in 24ch. Rounding that width down can wrap every row in a copy.
+        entry.style.cssText = '${exactRow}';
+        await frame();
+        const away = entry.scrollTop;
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        const gap = entry.scrollHeight - entry.scrollTop - entry.clientHeight;
+        entry.setSelectionRange(entry.value.length - 2, entry.value.length, 'backward');
+        entry.style.width = '24ch';
+        await frame();
+        return {copies, gap, away};
+      `);
+      // At the end only the marker is needed. Inside "end", copy those three letters too.
+      const throughLine = 9 * row.length + 1;
+      expect({away, visible:gap <= 4, copies}).toEqual({away:0, visible:true, copies:[throughLine, throughLine, 1, 1, 1, 4, 4]});
+    });
+    test(`${mode} a resize checks whether an edit moved the end offscreen without a scroll`, async () => {
+      const {gap, moved} = await resizeProbe(`
+        entry.style.cssText = '${exactRow}';
+        entry.focus();
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        // Another letter still fits. The copy must use the old field's fractional width.
+        entry.value += '!';
+        entry.style.width = '16ch';
+        await frame();
+        const gap = entry.scrollHeight - entry.scrollTop - entry.clientHeight;
+        const top = entry.scrollTop;
+        // Same length, many more rows. The old scroll height belongs to the previous text.
+        entry.value = entry.value.replaceAll('xx', 'x\\n');
+        entry.setSelectionRange(entry.value.length, entry.value.length);
+        entry.style.width = '12ch';
+        await frame();
+        return {gap, moved:entry.scrollTop - top};
+      `);
+      expect(gap).toBeLessThanOrEqual(4);
+      expect(moved).toBe(0);
+    });
+    // The zoom turns 0.4px into a border of a third of a pixel. The outer and client widths then round to the same number.
+    const keepsEdges = seed => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const sheet = document.createElement('style');
+      sheet.textContent = '#entry.bar::-webkit-scrollbar{width:15px}';
+      document.head.append(sheet);
+      const kept = {};
+      // With an exact fit, rounding the content width down wraps each preceding row twice.
+      for (const [name, box] of [
+        ['content', 'box-sizing:content-box'],
+        ['padded', 'box-sizing:border-box;width:calc(24ch + 10px);padding:4px'],
+        ['track', 'box-sizing:border-box;width:calc(24ch + 17px);scrollbar-width:auto'],
+      ]) {
+        entry.className = name === 'track' ? 'bar' : '';
+        entry.style.cssText = '${exactRow};border:1px solid;' + box;
+        entry.setSelectionRange(${caret}, entry.value.length, 'backward');
+        entry.scrollTop = 120;
+        entry.focus();
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        kept[name] = [entry.selectionDirection, entry.scrollTop <= 320 && entry.scrollTop + entry.clientHeight >= 338];
+        entry.blur();
+      }
+      document.body.style.zoom = '3';
+      for (const [name, edge] of [['hairline', 'border:0.4px solid;scrollbar-width:none'], ['scrollbar', 'border:0']]) {
+        entry.className = name === 'scrollbar' ? 'bar' : '';
+        // A row fits exactly without the edge and wraps with it.
+        entry.style.cssText = 'box-sizing:border-box;width:24ch;height:100px;font:16px/20px monospace;padding:0;overflow-wrap:anywhere;' + edge;
+        entry.focus();
+        // Keep one more paragraph below the caret so it is measured from the top.
+        entry.setSelectionRange(${text.length - 5}, ${text.length - 5});
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        const taken = entry.offsetWidth - entry.clientWidth;
+        entry.style.width = '12ch';
+        await frame();
+        kept[name] = [taken, entry.scrollHeight - entry.scrollTop - entry.clientHeight <= 24];
+        entry.blur();
+      }
+      return kept;
+    })()`), seed && {seed});
+    test(`${mode} a resized textarea keeps the caret beside a border or a scrollbar`, async () => {
+      expect(await keepsEdges()).toEqual({content:['backward', true], padded:['backward', true], track:['backward', true],
+        hairline:[0, true], scrollbar:[15, true]});
+    });
+    for (const [name, part, change, lost] of [
+      ['fraction of the width', 'px(s.width)', 'parseInt(s.width)', ['content', 'padded', 'track', 'hairline']],
+      ['border', '-px(s.borderLeftWidth)-px(s.borderRightWidth)', '0', ['hairline']],
+      ['scrollbar', 'Math.round(inner-width)', '0', ['scrollbar']],
+    ]) test(`${mode} seed: a copy that ignores the ${name}`, async () => {
+      const kept = await keepsEdges(patch(part, change));
+      expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual(lost);
+    });
+    test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
+      const lines = 2048;
+      const scroll = await resizeProbe(`
+        document.body.style.zoom = '0.9';
+        entry.value = ${JSON.stringify(row)}.repeat(${lines + 50});
+        entry.dispatchEvent(new Event('input', {bubbles:true}));
+        entry.focus();
+        entry.style.cssText = 'width:320px;height:48px;padding:0;border:0;font:16px/20px monospace;overflow-wrap:anywhere';
+        entry.setSelectionRange(${lines * row.length + 1}, ${lines * row.length + 1});
+        await frame();
+        entry.scrollTop = ${lines * 20 - 28};
+        await frame();
+        entry.style.width = '160px';
+        await frame();
+        return entry.scrollTop;
+      `);
+      expect(scroll).toBeGreaterThanOrEqual(lines * 40 + 18 - 48);
+      expect(scroll).toBeLessThanOrEqual(lines * 40);
+    });
+    // Each caret line starts at the bottom of the field. Narrowing it moves the line down.
+    const places = {
+      word: ['aaaaaaaaaa bbbbbbbb\n' + row.repeat(9), 13],
+      rtl: ['שלום עולם שלום עולם שלום עולם שלום עולם\n' + row.repeat(9), 27],
+      end: ['end', 3],
+      empty: ['', 0],
+    };
+    const keepsPlaces = seed => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      // Lay out the whole text and read the character at the caret.
+      const top = at => {
+        const copy = document.createElement('div');
+        copy.style.cssText = entry.style.cssText + ';height:auto;white-space:pre-wrap';
+        copy.style.width = entry.clientWidth + 'px';
+        copy.textContent = entry.value + '\\u200b';
+        document.body.append(copy);
+        const range = document.createRange();
+        range.setStart(copy.firstChild, at);
+        range.setEnd(copy.firstChild, at + 1);
+        const y = range.getClientRects()[0].top - copy.getBoundingClientRect().top;
+        copy.remove();
+        return y;
+      };
+      const kept = {};
+      for (const [name, [tail, offset]] of Object.entries(${JSON.stringify(places)})) {
+        const before = ${JSON.stringify(row)}.repeat(10), at = before.length + offset;
+        entry.value = before + tail;
+        entry.dispatchEvent(new Event('input', {bubbles:true}));
+        // Development writes the style again with the text.
+        await frame();
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere;direction:' + (name === 'rtl' ? 'rtl' : 'ltr');
+        entry.focus();
+        entry.setSelectionRange(at, at);
+        entry.scrollTop = top(at) - 80;
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        const y = top(at);
+        kept[name] = entry.scrollTop <= y + 1 && y + 17 <= entry.scrollTop + 100
+          && entry.selectionStart === at && entry.selectionEnd === at;
+        entry.blur();
+      }
+      return kept;
+    })()`), seed && {seed});
+    test(`${mode} a resized textarea keeps the caret in a wrapped word, in right-to-left text and at the end`, async () => {
+      expect(await keepsPlaces()).toEqual({word:true, rtl:true, end:true, empty:true});
+    });
+    test(`${mode} seed: a caret line measured without the rest of its paragraph`, async () => {
+      expect(await keepsPlaces(patch("n.value.slice(at).split('\\n',1)[0]", "''"))).toMatchObject({word:false, end:true, empty:true});
+    });
+    for (const [name, anchor, change, lost] of [
+      ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
+        ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
+      ['that ignores the viewport', 'middle>=0&&middle<seen.height&&', '', ['away','sliver']],
+      ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
+        'if(seen)', ['moved']],
+      ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],
+      ['that scrolls smoothly', "line[0]+line[1]-view.height)),behavior:'instant'",
+        "line[0]+line[1]-view.height)),behavior:'auto'", ['smooth']],
+      ['in a read-only field', '&&!n.readOnly', '', ['readonly']],
+      ['that follows the wrong end', "n.selectionDirection==='backward'?n.selectionStart:", '', ['selection']],
+      ['that starts at the first resize', 'const start=()=>{n._caret=caretView(n);', 'const start=()=>{', ['focused']],
+      ['with stale styles', 'seen.height===n.clientHeight)n._caret=caretView(n);',
+        'seen.height===n.clientHeight)seen.top=n.scrollTop;', ['taller']],
+    ]) test(`${mode} seed: a caret line ${name}`, async () => {
+      expect(await page(mode, source, run, {seed: patch(anchor, change)}))
+        .toEqual({...all, ...Object.fromEntries(lost.map(key => [key, false]))});
+    }, 30000);
+  }
+
+  test(`${mode} a page ships the caret watcher only for a textarea that can take input`, async () => {
+    const ships = async source => {
+      let found;
+      await page(mode, source, () => {}, {seed: html => {
+        found = html.includes('watchCaret');
+        return html;
+      }});
+      return found;
+    };
+    const source = editorSource('textarea', true);
+    expect(await ships(source)).toBe(true);
+    const locked = source.replace('  state draft', '  state locked = true\n  state draft');
+    for (const attributes of ['readonly=true', 'input=write readonly=true', 'input=write disabled=true', 'input=write readonly=locked'])
+      expect(await ships(locked.replace('input=write', attributes)), attributes).toBe(false);
+    expect(await ships(editorSource('input', true))).toBe(false);
+  });
 
   test(`${mode} selection geometry leaves the field alone until its range command commits`, async () => {
     const source = `component App:
@@ -253,4 +1031,89 @@ ${column}      if events != "removed":
       });
     }
   }, 20000);
+
+  test(`${mode} a reply removing a loading message preserves the selected text below it`, async () => {
+    const source = `source answer() -> number:
+  url "https://focus.example/answer"
+component App:
+  resource value = answer() as shape number else empty()
+  view:
+    column:
+      if pending(value):
+        text "Loading" testId="loading"
+      input aria-label="Draft"
+      text \`\${value}\` testId="result"
+`;
+    const seed = patch('<head>', `<head><script>
+      window.fetch = () => new Promise(resolve => window.reply = () => resolve(Response.json(7)));
+    </script>`);
+    await page(mode, source, async p => {
+      await fixtureReady(p, 'pending reply', 'window.reply && document.querySelector("[data-testid=loading]") !== null');
+      await p.evaluate("window.draft = document.querySelector('input'); draft.focus()");
+      await p.send('Input.insertText', {text:'abcd'});
+      await p.evaluate("draft.setSelectionRange(1, 3, 'backward'); reply()");
+      await fixtureReady(p, 'accepted reply', "document.querySelector('[data-testid=result]').textContent === '7'");
+      expect(await p.evaluate(`[document.querySelector('[data-testid=loading]'), document.activeElement === draft,
+        draft.selectionStart, draft.selectionEnd, draft.selectionDirection]`)).toEqual([null, true, 1, 3, 'backward']);
+      await key(p, 'x', 'KeyX', 88);
+      expect(await p.evaluate('draft.value')).toBe('axd');
+    }, {seed});
+  });
+
+  test(`${mode} a focused row keeps focus when the rows around it move or leave`, async () => {
+    const viewport = '  resource viewport = exactViewport() as shape Window\n';
+    const field = item => `input keydown=pressed aria-label=${item} testId=${item}`;
+    const cases = {
+      reorder: {row: field('item')},
+      bound: {row: 'input value=draft input=write keydown=pressed aria-label=item testId=item'},
+      viewport: {row: field('item'), resource: viewport},
+      'nested ranges': {row: `for part in [item] key=part:\n          ${field('part')}`, resource: viewport},
+      route: {
+        row: field('item'), routes: 'routes nav:\n  home "/"\n  notfound render=build\n',
+        items: 'derive items = searchParam(top(nav), "order") == "ba" ? ["b", "a"] : ["a", "b"]',
+        change: 'nav = replace(nav, (n % 2 == 0 ? "/?order=ba" : "/"))',
+      },
+      'many rows': {row: field('item'), after: 'for line in range(60) key=line:\n        text `${line}`'},
+      push: {
+        row: field('item'), routes: 'routes nav:\n  home "/" render=build\n  other "/other" render=build\n  notfound render=build\n',
+        items: 'derive items = top(nav).name == "other" ? ["b", "a"] : ["a", "b"]',
+        change: 'nav = push(nav, (n % 2 == 0 ? "/other" : "/"))',
+      },
+      removal: {row: field('item'), change: 'items = ["b"]', fields: ['b']},
+      'removal above': {row: 'text item', change: 'items = ["b"]', fields: ['after'], after: field('"after"')},
+      'key change above': {row: 'text item', loop: '["a"] key=`${item}${n}`', fields: ['after'], after: field('"after"')},
+    };
+    for (const [name, {
+      row, resource = '', routes = '', items = 'state items = ["a", "b"]', loop = 'items key=item',
+      change = 'items = (n % 2 == 0 ? ["b", "a"] : ["a", "b"])', fields = ['a', 'b'], after,
+    }] of Object.entries(cases)) {
+      const source = `${routes}${resource && 'type Window = {\n  width: number,\n}\n'}component App:
+  ${items}
+  state n = 0
+  state draft = ""
+${resource}  action write(value: string):
+    draft = value
+  action pressed(key: string):
+    ${change}
+    n = n + 1
+  view:
+    column:
+      for item in ${loop}:
+        ${row}
+${after ? `      ${after}\n` : ''}      text \`\${n}\` testId="n"
+${resource && '      text `${viewport.width}`\n'}`;
+      for (const id of fields) await page(mode, source, async p => {
+        await p.evaluate(`document.querySelector('[data-testid=${id}]').focus()`);
+        for (const [index, letter] of ['x', 'y', 'z'].entries()) {
+          await key(p, letter, `Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt());
+          expect(await p.evaluate(`(() => {
+            const field = document.activeElement;
+            return [field.dataset.testid, field.value, field.selectionStart, document.querySelector('[data-testid=n]').textContent,
+              [...document.querySelectorAll('[data-testid]')].map(node => node.dataset.testid).join()];
+          })()`), `${name} ${id}`).toEqual([id, 'xyz'.slice(0, index + 1), index + 1, String(index + 1),
+            fields.length === 1 ? `${id},n` : index % 2 ? 'a,b,n' : 'b,a,n']);
+        }
+      });
+    }
+  }, 60000);
 }

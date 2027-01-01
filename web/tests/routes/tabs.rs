@@ -111,13 +111,10 @@ fn comparison(browser: bool) {
         ),
         (
             "resurrects-state",
-            vec![
-                ("routeLocals.delete(key);", "void key;"),
-                (
-                    "nav=routeMove('go',nav,routeAddress(),undefined,current().router);",
-                    "nav=routeShape(current().router);",
-                ),
-            ],
+            vec![(
+                "nav=routeMove('go',nav,routeAddress(),undefined,current().router);",
+                "nav=routeShape(current().router);",
+            )],
         ),
         (
             "survives-visit",
@@ -133,14 +130,16 @@ fn comparison(browser: bool) {
     ] {
         seeds[name] = tabs_seed(&site, &built.result["files"], dir.path(), name, &changes);
     }
-    seeds
-        .as_object_mut()
-        .unwrap()
-        .extend(kept_seeds(&site, &built.result["files"], dir.path()));
+    seeds.as_object_mut().unwrap().extend(kept_seeds(
+        &site,
+        &built.result["files"],
+        dir.path(),
+        false,
+    ));
     let release = if browser {
         let site = dir.path().join("release");
         let built = super::publish(TABS, &site, false);
-        json!({"site":site,"seeds":kept_seeds(&site, &built.result["files"], &site),
+        json!({"site":site,"seeds":kept_seeds(&site, &built.result["files"], &site, true),
             "reloads":["covered-reloads","background-reloads"]})
     } else {
         json!(null)
@@ -175,7 +174,14 @@ fn kept_seeds(
     site: &std::path::Path,
     files: &serde_json::Value,
     root: &std::path::Path,
+    release: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
+    // The release pages of one site share these two functions.
+    let reload = if release {
+        "if(nav===start.router)for(const [id] of (0,$.keptVisits)())(0,$.keptLoad)(id);"
+    } else {
+        "if(nav===start.router)for(const [id] of keptVisits())keptLoad(id);"
+    };
     [
         (
             "redo-initializes",
@@ -185,13 +191,7 @@ fn kept_seeds(
             "fallback-initializes",
             vec![("keptLoad(visit[0],saved[0]);", "void visit;")],
         ),
-        (
-            "reload-initializes",
-            vec![(
-                "if(nav===start.router)for(const [id] of keptVisits())keptLoad(id);",
-                "",
-            )],
-        ),
+        ("reload-initializes", vec![(reload, "")]),
         (
             "reload-keeps-root",
             vec![
@@ -330,7 +330,7 @@ fn routes_tabs_named_refusals() {
     for (name,text,message) in [
         ("resource-independent",no_record,""),
         ("captured-input-mutation",source.replace("  state count = 0","  state count = 0\n  mutation saved as shape Product"),""),
-        ("owned-request",source.replace("  state draft = \"\"","  state draft = \"\"\n  resource local = read(\"a\") as shape Product else empty()").replace("  view:\n    input", "  view:\n    text local.title\n    input"),"`Draft` owns a request"),
+        ("owned-request",source.replace("  state draft = \"\"","  state draft = \"\"\n  resource local = read(\"a\") as shape Product else empty()").replace("  view:\n    input", "  view:\n    text local.title\n    input"),"`Draft` cannot own a read"),
     ] {
         let dir=tempfile::tempdir().unwrap();let app=dir.path().join(name);generate::variant(&app,TABS,&text);
         let r=exact_static_web::build(&exact_static_web::Build{app,out:dir.path().join("site"),development:true,fragment:None});

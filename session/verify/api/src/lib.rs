@@ -16,9 +16,11 @@
 //! ```
 #![forbid(unsafe_code)]
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
 
-/// The facts every app gets without writing them (LLP 1172.024 V4), in V4's order.
+/// Receipt facts. `ALL` lists the facts every app gets (LLP 1172.024 V4).
+/// `KeptInterruptions` occurs only for an app with kept mutations (LLP 1283.000 D5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fact {
@@ -28,6 +30,7 @@ pub enum Fact {
     Reachability,
     Controls,
     Requests,
+    KeptInterruptions,
     SingleResults,
 }
 
@@ -50,6 +53,7 @@ impl Fact {
             Fact::Reachability => "reachability",
             Fact::Controls => "controls",
             Fact::Requests => "requests",
+            Fact::KeptInterruptions => "kept-interruptions",
             Fact::SingleResults => "single-results",
         }
     }
@@ -241,12 +245,15 @@ pub enum Outcome {
     Held { evidence: Evidence },
     False { evidence: Evidence, counterexample: Replayed },
     Unknown { obligation: String },
+    NotProven { reason: String },
 }
 
 /// One fact's claim.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Claim<F = Fact> {
     fact: F,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation: Option<String>,
     #[serde(flatten)]
     outcome: Outcome,
     /// What was found, in a sentence.
@@ -256,7 +263,7 @@ pub struct Claim<F = Fact> {
 
 impl Claim {
     pub fn held(fact: Fact, evidence: Evidence, detail: String, assumes: Vec<String>) -> Claim {
-        Claim { fact, outcome: Outcome::Held { evidence }, detail, assumes }
+        Claim { fact, mutation: None, outcome: Outcome::Held { evidence }, detail, assumes }
     }
 
     pub fn refuted(
@@ -267,25 +274,51 @@ impl Claim {
         assumes: Vec<String>,
     ) -> Claim {
         let outcome = Outcome::False { evidence, counterexample };
-        Claim { fact, outcome, detail, assumes }
+        Claim { fact, mutation: None, outcome, detail, assumes }
     }
 
     pub fn unknown(fact: Fact, obligation: String, detail: String) -> Claim {
-        Claim { fact, outcome: Outcome::Unknown { obligation }, detail, assumes: vec![] }
+        Claim {
+            fact,
+            mutation: None,
+            outcome: Outcome::Unknown { obligation },
+            detail,
+            assumes: vec![],
+        }
+    }
+
+    /// The analysis cannot decide the fact, and no edit of the app can change that.
+    pub fn not_proven(fact: Fact, reason: String, detail: String) -> Claim {
+        Claim {
+            fact,
+            mutation: None,
+            outcome: Outcome::NotProven { reason },
+            detail,
+            assumes: vec![],
+        }
     }
 
     pub fn fact(&self) -> Fact {
         self.fact
     }
+
+    pub fn for_mutation(mut self, mutation: String) -> Self {
+        self.mutation = Some(mutation);
+        self
+    }
 }
 
 impl Claim<String> {
     pub fn authored(name: String, outcome: Outcome, detail: String) -> Self {
-        Self { fact: name, outcome, detail, assumes: vec![] }
+        Self { fact: name, mutation: None, outcome, detail, assumes: vec![] }
     }
 }
 
 impl<F> Claim<F> {
+    pub fn mutation(&self) -> Option<&str> {
+        self.mutation.as_deref()
+    }
+
     /// Further limits or scope assumptions used by this claim.
     pub fn assuming(mut self, assumptions: &[String]) -> Self {
         self.assumes.extend_from_slice(assumptions);
@@ -309,6 +342,7 @@ impl<F> Claim<F> {
             Outcome::Held { .. } => "held",
             Outcome::False { .. } => "false",
             Outcome::Unknown { .. } => "unknown",
+            Outcome::NotProven { .. } => "not-proven",
         }
     }
 }
@@ -377,7 +411,8 @@ pub enum ExecutionOutcome {
 }
 
 /// Orthogonal coverage outcome over all declared in-scope claims (LLP 1194 D2.1).
-/// Complete means every in-scope obligation has V13 evidence (held or falsified).
+/// Complete means every in-scope obligation has V13 evidence (held or falsified), or is one
+/// that no edit of the app can settle, which the receipt names as not proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CoverageOutcome {
@@ -388,6 +423,9 @@ pub enum CoverageOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Receipt {
     app: String,
+    /// The platform whose files the claims are about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
     scope: Scope,
     execution: ExecutionOutcome,
     coverage: CoverageOutcome,
@@ -416,6 +454,11 @@ impl Receipt {
         Self::with_scope(app, Scope::Hostless, world, claims, properties, vec![])
     }
 
+    /// The receipt of an app that ran as `platform` when it names one.
+    pub fn on(self, platform: Option<&str>) -> Receipt {
+        Receipt { platform: platform.map(str::to_owned), ..self }
+    }
+
     /// Builds a fail-closed `LLP 1194` D2 receipt for any declared [`Scope`] (`LLP 1209.007` D1–D3).
     pub fn with_scope(
         app: String,
@@ -430,6 +473,21 @@ impl Receipt {
             let n = claims.iter().filter(|c| c.fact == fact).count();
             if n != 1 {
                 return Err(format!("the receipt has {n} claims of `{}`; a receipt states every fact once, unknown where it is not checked", fact.name()));
+            }
+        }
+        let mut mutations = BTreeSet::new();
+        for claim in &claims {
+            match (claim.fact, claim.mutation()) {
+                (Fact::KeptInterruptions, Some(name)) if !name.is_empty() => {
+                    if !mutations.insert(name) {
+                        return Err(format!("the receipt repeats `kept-interruptions` for {name}"));
+                    }
+                }
+                (Fact::KeptInterruptions, _) => {
+                    return Err("kept-interruptions needs a mutation name".into())
+                }
+                (_, Some(_)) => return Err("only kept-interruptions names a mutation".into()),
+                _ => {}
             }
         }
         let count = |v| {
@@ -452,10 +510,15 @@ impl Receipt {
             (ExecutionOutcome::Failed, CoverageOutcome::Incomplete) => "not verified, incomplete",
         };
         let scope_name = scope.as_str();
-        let verdict =
+        let mut verdict =
             format!("{word} ({scope_name}): {held} held, {falsified} false, {unknown} unknown");
+        let not_proven = count("not-proven");
+        if not_proven > 0 {
+            verdict += &format!(", {not_proven} not proven");
+        }
         Ok(Receipt {
             app,
+            platform: None,
             scope,
             execution,
             coverage,
@@ -580,7 +643,7 @@ impl Receipt {
         self.coverage
     }
 
-    /// Exit 0 only when zero defects occurred and every in-scope claim held (LLP 1194 D2.1).
+    /// Exit 0 only when zero defects occurred and no in-scope claim is unknown (LLP 1194 D2.1).
     pub fn exit_ok(&self) -> bool {
         self.execution == ExecutionOutcome::ZeroDefects
             && self.coverage == CoverageOutcome::Complete
@@ -593,6 +656,12 @@ impl Receipt {
     pub fn claim(&self, fact: Fact) -> &Claim {
         let mut of = self.claims.iter().filter(|c| c.fact == fact);
         of.next().expect("a receipt holds every fact")
+    }
+
+    pub fn kept_claim(&self, mutation: &str) -> Option<&Claim> {
+        self.claims
+            .iter()
+            .find(|c| c.fact == Fact::KeptInterruptions && c.mutation() == Some(mutation))
     }
 
     pub fn verdict(&self) -> &str {
@@ -650,7 +719,10 @@ impl Display for Fact {
 
 impl<F: Display> Display for Claim<F> {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let name = &self.fact;
+        let name = self
+            .mutation
+            .as_ref()
+            .map_or_else(|| self.fact.to_string(), |m| format!("{}[{m}]", self.fact));
         let verdict = self.verdict();
         let walk = |e: &Evidence| match e {
             Evidence::Exhaustive(w) | Evidence::Tested(w) => w.to_string(),
@@ -673,6 +745,7 @@ impl<F: Display> Display for Claim<F> {
                 c.checkpoint,
             )?,
             Outcome::Unknown { obligation } => write!(f, "{name}: {verdict}; needs {obligation}")?,
+            Outcome::NotProven { reason } => write!(f, "{name}: not proven; {reason}")?,
         }
         write!(f, "; {}", self.detail)?;
         if !self.assumes.is_empty() {
@@ -689,7 +762,11 @@ impl<F: Display> Display for Claim<F> {
 
 impl Display for Receipt {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        writeln!(f, "verify {}: {}", self.app, self.verdict)?;
+        write!(f, "verify {}", self.app)?;
+        if let Some(platform) = &self.platform {
+            write!(f, " as {platform}")?;
+        }
+        writeln!(f, ": {}", self.verdict)?;
         writeln!(f, "world: {}", self.world.join("; "))?;
         for claim in &self.claims {
             writeln!(f, "{claim}")?;
@@ -731,6 +808,7 @@ mod receipt_quadrant_tests {
             .into_iter()
             .map(|fact| Claim {
                 fact,
+                mutation: None,
                 outcome: Outcome::Held { evidence: Evidence::Exhaustive(walked()) },
                 detail: "checked".into(),
                 assumes: vec![],
@@ -739,55 +817,70 @@ mod receipt_quadrant_tests {
     }
 
     #[test]
+    fn kept_interruptions_are_optional_and_occur_once_per_mutation() {
+        let old = Receipt::new("app".into(), vec![], all_held()).unwrap();
+        assert_eq!(old.claims().len(), 7);
+        assert!(old.verdict().contains("7 held, 0 false, 0 unknown"));
+        let kept =
+            Claim::unknown(Fact::KeptInterruptions, "a reachable press".into(), "0 cells".into())
+                .for_mutation("bought".into());
+        let mut claims = all_held();
+        claims.push(kept.clone());
+        let receipt = Receipt::new("app".into(), vec![], claims.clone()).unwrap();
+        assert_eq!(receipt.claims()[5].fact(), Fact::Requests);
+        assert_eq!(receipt.claims()[6].fact(), Fact::KeptInterruptions);
+        assert_eq!(receipt.coverage(), CoverageOutcome::Incomplete);
+        assert_eq!(receipt.kept_claim("bought").unwrap().mutation(), Some("bought"));
+        let mut two = claims.clone();
+        two.push(
+            Claim::unknown(Fact::KeptInterruptions, "a press".into(), "0 cells".into())
+                .for_mutation("other".into()),
+        );
+        let two = Receipt::new("app".into(), vec![], two).unwrap();
+        assert_eq!(two.claims().len(), 9);
+        assert!(two.kept_claim("other").is_some());
+        claims.push(kept);
+        assert!(Receipt::new("app".into(), vec![], claims).is_err());
+    }
+
+    #[test]
     fn orthogonal_execution_by_coverage_quadrants_obey_honesty_and_exit_law() {
-        // 1. (ZeroDefects, Complete) -> verified, exit_ok == true
-        let r1 = Receipt::new("app".into(), vec!["hostless".into()], all_held()).unwrap();
-        assert_eq!(r1.execution(), ExecutionOutcome::ZeroDefects);
-        assert_eq!(r1.coverage(), CoverageOutcome::Complete);
-        assert!(r1.exit_ok());
-        assert!(r1.verdict().starts_with("verified "));
+        use CoverageOutcome::{Complete, Incomplete};
+        use ExecutionOutcome::{Failed, ZeroDefects};
 
-        // 2. (ZeroDefects, Incomplete) -> incomplete (NEVER "verified"), exit_ok == false
-        let mut c2 = all_held();
-        c2[0].outcome = Outcome::Unknown { obligation: "fold runtime absent".into() };
-        let r2 = Receipt::new("app".into(), vec!["hostless".into()], c2).unwrap();
-        assert_eq!(r2.execution(), ExecutionOutcome::ZeroDefects);
-        assert_eq!(r2.coverage(), CoverageOutcome::Incomplete);
-        assert!(!r2.exit_ok());
-        assert!(!r2.verdict().contains("verified"));
-        assert!(r2.verdict().starts_with("incomplete "));
-
-        // 3. (Failed, Complete) -> not verified, exit_ok == false
-        let mut c3 = all_held();
-        c3[0].outcome = Outcome::False {
-            evidence: Evidence::Tested(walked()),
-            counterexample: Replayed {
-                inputs: vec!["press a".into()],
-                checkpoint: "cp1".into(),
-                test_contract: None,
-            },
-        };
-        let r3 = Receipt::new("app".into(), vec!["hostless".into()], c3).unwrap();
-        assert_eq!(r3.execution(), ExecutionOutcome::Failed);
-        assert_eq!(r3.coverage(), CoverageOutcome::Complete);
-        assert!(!r3.exit_ok());
-        assert!(r3.verdict().starts_with("not verified "));
-
-        // 4. (Failed, Incomplete) -> not verified, incomplete, exit_ok == false
-        let mut c4 = all_held();
-        c4[0].outcome = Outcome::False {
-            evidence: Evidence::Tested(walked()),
-            counterexample: Replayed {
-                inputs: vec!["press a".into()],
-                checkpoint: "cp1".into(),
-                test_contract: None,
-            },
-        };
-        c4[1].outcome = Outcome::Unknown { obligation: "unbounded loop".into() };
-        let r4 = Receipt::new("app".into(), vec!["hostless".into()], c4).unwrap();
-        assert_eq!(r4.execution(), ExecutionOutcome::Failed);
-        assert_eq!(r4.coverage(), CoverageOutcome::Incomplete);
-        assert!(!r4.exit_ok());
-        assert!(r4.verdict().starts_with("not verified, incomplete "));
+        let cases = [
+            (ZeroDefects, Complete, "verified "),
+            (ZeroDefects, Incomplete, "incomplete "),
+            (Failed, Complete, "not verified "),
+            (Failed, Incomplete, "not verified, incomplete "),
+        ];
+        for (execution, coverage, prefix) in cases {
+            let mut claims = all_held();
+            if execution == Failed {
+                claims[0].outcome = Outcome::False {
+                    evidence: Evidence::Tested(walked()),
+                    counterexample: Replayed {
+                        inputs: vec!["press a".into()],
+                        checkpoint: "cp1".into(),
+                        test_contract: None,
+                    },
+                };
+            }
+            if coverage == Incomplete {
+                let (index, reason) = match execution {
+                    ZeroDefects => (0, "fold runtime absent"),
+                    Failed => (1, "unbounded loop"),
+                };
+                claims[index].outcome = Outcome::Unknown { obligation: reason.into() };
+            }
+            let receipt = Receipt::new("app".into(), vec!["hostless".into()], claims).unwrap();
+            assert_eq!(receipt.execution(), execution);
+            assert_eq!(receipt.coverage(), coverage);
+            assert_eq!(receipt.exit_ok(), prefix == "verified ");
+            assert!(receipt.verdict().starts_with(prefix), "{receipt}");
+            if prefix == "incomplete " {
+                assert!(!receipt.verdict().contains("verified"));
+            }
+        }
     }
 }

@@ -27,6 +27,17 @@ extension Snapshot {
   }
 }
 
+extension SceneNativeEvent {
+  /// Whether a press, a key or a choice ends in this event. A captured session decides by the
+  /// input itself.
+  fileprivate var followsAPerson: Bool {
+    switch self {
+    case .activate, .submit, .controlchange, .doubletap, .swipeleft, .swiperight: return true
+    default: return false
+    }
+  }
+}
+
 extension SessionView {
   @discardableResult func nativeInput(
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0,
@@ -34,11 +45,7 @@ extension SessionView {
   ) -> Bool {
     guard postNativeInput(input, kind, request: request, value: value, reportError: reportError)
     else { return false }
-    #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      runPosted(shown: true, activation: kind == .submit)
-    #else
-      runPosted(activation: kind == .submit)
-    #endif
+    runPosted(shown: true, activation: kind.followsAPerson)
     return true
   }
 
@@ -46,6 +53,7 @@ extension SessionView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0,
     value: String = "", reportError: Bool = true
   ) -> Bool {
+    settleFocusLoss(self)
     guard let session else { return false }
     var target = input.target
     let bytes = Array(value.utf8)
@@ -65,8 +73,11 @@ extension SessionView {
     if !accepted && reportError { refuse(sessionError()) }
     guard queued else { return false }
     #if RESIDENT
-      hostWitness.delivered()
+      // Images can finish loading during a press. Their results are not additional user inputs.
+      if kind != .load && kind != .imageerror { hostWitness.delivered() }
     #endif
     return true
   }
 }
+
+@inline(__always) private func settleFocusLoss<T>(_: T) {}

@@ -4,6 +4,7 @@ use super::{literal, Document};
 use crate::control_emission::pick;
 use crate::events::Template;
 use crate::routes::codec::{emit_codec, CodecSpec, RouteSpec};
+use crate::routes::{peer_tab, stack_parent, tab_contexts};
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::Opcode;
@@ -79,10 +80,10 @@ impl Map {
         (!integrity.is_empty()).then(|| Self::new(integrity, None))
     }
 
-    pub(super) fn new(integrity: impl serde::Serialize, url_module: Option<&str>) -> Self {
+    pub(super) fn new(integrity: impl serde::Serialize, alias: Option<(&str, &str)>) -> Self {
         let mut imports = serde_json::json!({"regions/": "/regions/"});
-        if let Some(module) = url_module {
-            imports["regions/url"] = format!("/{module}").into();
+        if let Some((name, module)) = alias {
+            imports[name] = format!("/{module}").into();
         }
         let map = serde_json::json!({"imports": imports, "integrity": integrity}).to_string();
         let map = crate::sanitize::escape_inline_script(&map);
@@ -125,6 +126,7 @@ impl ColdScript {
         map: &Map,
         shared_url: Option<&str>,
         press: Option<&str>,
+        map_in_head: bool,
     ) {
         let press = press.map_or_else(String::new, |path| {
             format!("const {PRESS}={};", resource::quote(path))
@@ -142,7 +144,8 @@ impl ColdScript {
                     .chain(press.bytes())
                     .chain(VERIFY.bytes())
                     .chain(load.bytes())
-                    .chain("const regionScript=document.querySelector('body > script[data-exact-region-boot]');regionScript.previousElementSibling.remove();".bytes())
+                    .chain("const regionScript=document.querySelector('body > script[data-exact-region-boot]');".bytes())
+                    .chain(pick(!map_in_head, "regionScript.previousElementSibling.remove();").bytes())
                     .chain(self.code.bytes())
                     .chain(close.bytes()),
             );
@@ -233,35 +236,13 @@ pub(super) fn attach_stack(
     Ok(())
 }
 
-fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
-    let row = &plan.routes[index];
-    let mut next = if row.notfound {
-        plan.routes
-            .iter()
-            .position(|r| !r.notfound && r.parent.is_none())
-    } else {
-        row.parent.map(|id| id.0 as usize)
-    };
-    let mut chain = Vec::new();
-    while let Some(i) = next {
-        chain.push(i);
-        next = plan.routes[i].parent.map(|id| id.0 as usize);
-    }
-    chain
+/// The pages below a page that opens on its own, nearest first.
+pub(crate) fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
+    super::opened_stack(plan, index).skip(1).collect()
 }
 
 fn captured(plan: &Plan, index: usize) -> bool {
-    plan.str(plan.routes[index].pattern)
-        .split('/')
-        .any(|p| p.starts_with(':'))
-}
-
-fn tab_contexts(plan: &Plan) -> bool {
-    plan.routes
-        .iter()
-        .filter(|r| !r.notfound && r.tab)
-        .nth(1)
-        .is_some()
+    crate::routes::codec::parameterized(plan.str(plan.routes[index].pattern))
 }
 
 pub(super) fn capture(plan: &Plan) -> Result<String, String> {
@@ -271,10 +252,11 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     let mut script = format!("const scopeKey={};", resource::quote(&key));
     let tabs = expanded(plan);
     if tabs {
+        let parent = stack_parent(plan);
         let roots: Vec<_> = plan
             .routes
             .iter()
-            .filter(|r| !r.notfound && r.parent.is_none())
+            .filter(|r| !r.notfound && parent(r).is_none())
             .map(|r| {
                 (
                     plan.str(r.name),
@@ -285,27 +267,46 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
         let rows = crate::sanitize::escape_inline_script(&serde_json::json!(roots).to_string());
         script.push_str(&format!("const regionRoots={rows};"));
     }
+    let peers: Vec<_> = plan
+        .routes
+        .iter()
+        .filter_map(|row| {
+            let tab = peer_tab(row)?;
+            Some((plan.str(row.name), plan.str(plan.routes[tab].name)))
+        })
+        .collect();
+    if !peers.is_empty() {
+        let rows = crate::sanitize::escape_inline_script(&serde_json::json!(peers).to_string());
+        script.push_str(&format!("const regionPeers=new Map({rows});"));
+    }
     let kinds = scroll_kinds(plan);
-    if !kinds.is_empty() {
-        let selector = resource::quote(&scroll_selector(plan, &kinds, true));
+    let places = crate::route_scroll::places(plan);
+    let (nodes, inert, _) = crate::route_scroll::capture_nodes(
+        plan,
+        &kinds,
+        Some("r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)"),
+        "[routePath(n),n.scrollLeft,n.scrollTop,null]",
+        false,
+    );
+    if places {
+        let mut selector = scroll_selector(plan, &kinds, !inert);
+        if inert {
+            let blocked = crate::route_scroll::CAPTURE_BLOCKED;
+            selector = crate::route_scroll::within_page(&selector, blocked);
+        }
+        let selector = resource::quote(&selector);
         script.push_str(&format!("const regionScrollers={selector};"));
     }
     let private = private_paths(plan).then(|| private_pattern(plan)).flatten();
     if let Some(pattern) = &private {
         script.push_str(&format!("const privateKey={pattern};"));
     }
-    let nodes = crate::route_scroll::capture_nodes(
-        plan,
-        &kinds,
-        "r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)",
-        "[routePath(n),n.scrollLeft,n.scrollTop,null]",
-        false,
-    );
     let capture = crate::control_emission::parts(
         include_str!("region-capture.js"),
         &[("capture-nodes", &nodes)],
     )?;
-    let capture = select_template(&capture, "scroll", !kinds.is_empty());
+    let capture = select_template(&capture, "peers", !peers.is_empty());
+    let capture = select_template(&capture, "scroll", places);
     let capture = select_template(&capture, "private", private.is_some());
     let capture = crate::events::replace_once(
         &capture,
@@ -378,7 +379,18 @@ impl Prelude {
         codec
             + OPEN_URL
             + &entry
-            + "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,''];let nav;"
+            + &format!(
+                "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,{}];let nav;",
+                fragment(plan)
+            )
+    }
+}
+
+/// The fragment in the projection of the open page, if the app reads it.
+pub(crate) fn fragment(plan: &Plan) -> &'static str {
+    match plan.facts.route_options.stack_hash {
+        true => "location.hash.slice(1)",
+        false => "''",
     }
 }
 
@@ -399,11 +411,6 @@ pub(super) fn dynamic(
 ) -> Result<(ColdScript, bool), String> {
     let mut cold_plan = plan.select_timers(timers);
     crate::control::admission::hand(plan, &cold_plan);
-    cold_plan.facts.route_arms = plan.facts.route_arms.clone();
-    cold_plan
-        .facts
-        .authored_tab_keys
-        .clone_from(&plan.facts.authored_tab_keys);
     cold_plan.facts.cold_region = Some(crate::plan::ColdRegion {
         prelude: String::new(),
         has_url: dynamic_url || census.literal_regions,
@@ -451,7 +458,7 @@ pub(super) fn dynamic(
                     .clone()
             };
             prelude.push_str(OPEN_URL);
-            prelude.push_str("const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];let nav;");
+            prelude.push_str(&format!("const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{}];let nav;", fragment(plan)));
             prelude
         }
     } else {
@@ -461,6 +468,7 @@ pub(super) fn dynamic(
         )?
     };
     prelude.push_str(&crate::admission::clock::cold_origin(plan, timers));
+    let follows = reads_url && super::reads_entry_fragment(&cold_plan, lowered.clone());
     let reached = active::walk(&cold_plan, lowered)
         .into_iter()
         .filter(|i| matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot))
@@ -472,21 +480,15 @@ pub(super) fn dynamic(
     cold.has_url = has_url || census.literal_regions;
     cold.module_url = module_url;
     cold.slots = reached.into_iter().collect();
-    let mut local = Census::default();
-    #[cfg(test)]
-    {
-        local.publication_work = census.publication_work.clone();
-    }
-    local.length_stops = census.length_stops.clone();
+    let mut local = census.region_view();
     local.title.clone_from(&census.title);
     local.literal_regions = census.literal_regions;
-    local.sdui_document = census.sdui_document;
     // Both openings share the continuation, so empty route guards have no cold work.
     local.shared_region_url = shared_route.is_some() && reads_url;
-    local.row_markup.clone_from(&census.row_markup);
-    local.scheme_cookie.clone_from(&census.scheme_cookie);
     let mut page = projection::Page::default();
     page.cold = document.cold;
+    page.stamp_keys = document.stamp_keys;
+    page.window_baked = document.window_baked;
     page.deferred_href = document.deferred_href;
     crate::routes::script(&cold_plan, &mut page, &mut local)?;
     crate::control::activate(&cold_plan, &mut page)?;
@@ -509,9 +511,16 @@ pub(super) fn dynamic(
             format!("Object.defineProperty(regionState.slots,{target},{{get:()=>s{i}}});")
         })
         .collect::<String>();
+    let texts = crate::texts::loads(&cold_plan) && crate::texts::files(&cold_plan);
+    bridge.push_if(texts, "regionState.texts=$texts;");
+    // `routeTop` reads the fragment from the address. Kept rows and derives compare `nav`.
+    bridge.push_if(
+        follows,
+        "addEventListener('hashchange',()=>turn(()=>{nav=location.hash;}));",
+    );
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
-        bridge.push_str(&crate::admission::clock::handoff(timers));
+        bridge.push_str(&crate::admission::clock::handoff(plan, timers));
         retire.push_str(crate::admission::clock::retire(
             timers.iter().any(|&i| plan.timers[i].frame),
         ));
@@ -519,6 +528,10 @@ pub(super) fn dynamic(
     if let Some(hooks) = &page.control_hooks {
         retire.push_str(hooks.retire());
     }
+    // Keep each edge queue's armed state. Its next frame must see the new list.
+    bridge.push_if(local.list_windows.reach, "regionState.windows=windowLists;");
+    // The continuation adopts each list, so only its own runtime may answer a scroll.
+    retire.push_if(local.list_windows.enabled(), "windowDropTree(r);");
     if crate::control::admission::outside(&cold_plan)
         || handlers(&cold_plan).contains(&exact_plan::EventKind::Submit)
     {
@@ -535,4 +548,55 @@ pub(super) fn dynamic(
         script,
         local_url.is_some() && (page.route_href || cold_plan.facts.route_href.get()),
     ))
+}
+
+#[test]
+fn peer_opening_stacks() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer:
+      detail "/feed/new/detail"
+component App:
+  view:
+    text top(nav).url
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let ordinary = contract::compile(&source.replace(" peer", "")).unwrap();
+    let init =
+        crate::tx_opt::cold_nav_init(&plan, "detail", "/feed/new/detail", &mut Default::default())
+            .unwrap();
+    let capture = capture(&plan).unwrap();
+    let mut dynamic = ColdScript::inline(String::new());
+    attach_stack(&plan, 3, None, &mut dynamic, true, false).unwrap();
+    let attach = dynamic.code;
+    let js = format!(
+        r#"
+const assert=require('node:assert/strict');
+const regionState={{stack:[[2,'newest','/feed/new','feed',[],'']]}};
+const routeAddress=()=>'/feed/new/detail',routeShape=x=>x;
+const cold={init};
+const expected=[[2,'newest','/feed/new','feed',[],''],[3,'detail','/feed/new/detail','feed',[],'']];
+assert.deepEqual(cold.tabs[1],['feed',expected]);
+assert.equal(cold.next,4);
+function captured(){{
+  {capture}
+  return initial;
+}}
+assert.deepEqual(captured().stack,expected.slice(0,1));
+const d={{}},routeTop=()=>[0,'detail','/feed/new/detail','',[],''];
+{attach}
+assert.deepEqual(captured().stack,expected);
+"#
+    );
+    let status = std::process::Command::new("node")
+        .args(["-e", &js])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_ne!(
+        crate::routes::scope_key(&plan).unwrap(),
+        crate::routes::scope_key(&Plan::new(&ordinary)).unwrap()
+    );
 }

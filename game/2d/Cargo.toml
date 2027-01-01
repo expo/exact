@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-2d"
+# Add new suites to tests/all.rs. Keep suites that open one device at a time separate.
+autotests = false
 description = "Sprites: a look drawn as an instanced quad from an atlas the crate owns."
 edition.workspace = true
 version.workspace = true
@@ -48,3 +50,11 @@ crate-type = ["cdylib"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "meshes"
+path = "tests/meshes.rs"

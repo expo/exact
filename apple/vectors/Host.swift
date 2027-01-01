@@ -1,7 +1,10 @@
-import ExactVectors
 // The app owns its baked records. A session decodes each reached record once;
 // repeated list rows share CGPaths and keep one small layer set per view.
 import UIKit
+
+#if canImport(ExactVectors)
+  import ExactVectors
+#endif
 
 final class VectorCatalogue {
   private(set) var records: [UInt32: VectorRecord] = [:]
@@ -68,6 +71,7 @@ final class VectorCatalogue {
     guard at == data.count else { throw VectorRecordError.truncated }
   }
 }
+
 final class SceneVectorView: UIView {
   struct RuntimeOverlayKey: Equatable {
     let gradTop: UInt32
@@ -101,9 +105,14 @@ final class SceneVectorView: UIView {
     paints.removeAll(keepingCapacity: true)
   }
 }
+
+/// An app with signed updates overrides this with the file of the release that runs.
+@inline(__always) private func deliveredVectors(_: some UIView) -> Data? { nil }
+
 #if IMAGES
   extension VectorCatalogue {
     @MainActor func templateImage(_ key: String, points: CGFloat, scale: CGFloat) -> UIImage? {
+      let key = plainSymbol(key)
       guard let record = templates[key], let bounds = record.viewBox else { return nil }
       let pixels = max(1, min(2048, ceil(points * scale)))
       let cacheKey = "\(pixels)/\(scale)/\(key)" as NSString
@@ -135,10 +144,14 @@ extension SessionView {
     if vectorCatalogue == nil { try loadVectors() }
   }
   func loadVectors() throws {
+    vectorCatalogue = try VectorCatalogue(vectorData())
+  }
+  func vectorData() throws -> Data {
+    if let delivered = deliveredVectors(self) { return delivered }
     guard let url = Bundle.main.url(forResource: "vectors", withExtension: "bin") else {
       throw NSError(domain: "embed the baked vector catalogue; rebuild the app", code: 1)
     }
-    vectorCatalogue = try VectorCatalogue(Data(contentsOf: url))
+    return try Data(contentsOf: url)
   }
   func vectorRoots(_ ids: [UInt32]) -> Set<UInt32> {
     guard let snapshot = snapshot else { return [] }
@@ -165,10 +178,14 @@ extension SessionView {
       let vector = VectorView(record: record)
       (vector.isUserInteractionEnabled, vector.isAccessibilityElement) = (false, false)
       vector.accessibilityElementsHidden = true
+      #if VECTOR_MOTION
+        vector.animation = ExactSceneTransitionTiming.animation
+      #endif
       view.addSubview(vector)
       (view.vector, view.site, vector.frame) = (vector, row.site, view.bounds)
     }
     guard let vector = view.vector else { return }
+    updateVectorAnimation(self, vector)
     #if VECTOR_ACCEPTANCE
       if seeded("vector-extra-work") {
         vector.textColor = .magenta
@@ -180,48 +197,76 @@ extension SessionView {
       view.current = current
       vector.textColor = row.current == 0 ? .label : vectorColour(row.light, row.dark)
     }
-    guard !record.rows.isEmpty else { return }
-    var values: [UInt32: ExactSceneVectorPaint] = [:]
-    values.reserveCapacity(record.rows.count)
-    for n in snapshot.subtree([id]) {
-      if let v: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) {
-        values[v.site - row.site] = v
-      }
-    }
-    for (index, binding) in record.rows.enumerated() {
-      guard let value = values[binding.site] else {
-        preconditionFailure("a vector row has no instance; publish its static subtree")
-      }
-      if let node = record.boundShapes[index] {
+    func set(_ index: Int, _ what: UInt8, _ shape: Int?, _ value: ExactSceneVectorPaint) {
+      if let node = shape {
         if index == view.paints.count { view.paints.append((0, 0, 0)) }
-        if binding.what == 3 {
-          let wire = stringBytes {
+        if what == 3 || what == 8 {
+          let text = stringBytes {
             exact_snapshot_side_text(
               snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(value.node), $0)
           }
-          vector.setPath(node, wire: wire)
+          #if VECTOR_MOTION
+            if what == 8 { return vector.setDashes(node, text) }
+          #endif
+          vector.setPath(node, wire: text)
         } else {
           let scalar =
-            binding.what == 4
-            ? value.radius : (binding.what == 5 ? value.stroke_width : value.stroke_opacity)
+            switch what {
+            case 4: value.radius
+            case 5: value.stroke_width
+            case 6: value.stroke_opacity
+            default: value.dash_offset
+            }
           vector.setMetric(index, value: CGFloat(scalar))
         }
-        continue
+        return
       }
       let paint =
-        binding.what == 0
+        what == 0
         ? (value.fill, value.fill_light, value.fill_dark)
-        : binding.what == 1
+        : what == 1
           ? (value.stroke, value.stroke_light, value.stroke_dark)
           : (value.current, value.light, value.dark)
-      if index < view.paints.count, view.paints[index] == paint { continue }
+      if index < view.paints.count, view.paints[index] == paint { return }
       if index == view.paints.count {
         view.paints.append(paint)
       } else {
         view.paints[index] = paint
       }
-      vector.setRow(index, color: paint.0 == 0 ? .label : vectorColour(paint.1, paint.2))
+      vector.setRow(index, color: VectorView.paintColour(paint.0, paint.1, paint.2))
     }
+    #if VECTOR_LOOPS
+      guard record.hasLoops || !record.rows.isEmpty else { return }
+      var (scene, values) = ([VectorPart](), [UInt32: ExactSceneVectorPaint]())
+      for n in snapshot.subtree([id]) {
+        guard let v: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) else { continue }
+        scene.append(VectorPart(id: n, parent: snapshot.parent(n), site: v.site - row.site))
+        values[n] = v
+      }
+      vector.follow(scene) { supply in
+        // No paint has these numbers, so the first value of a row is always set.
+        let none = (UInt32.max, UInt32.max, UInt32.max)
+        while view.paints.count <= supply.row { view.paints.append(none) }
+        if supply.isNew { view.paints[supply.row] = none }
+        guard let value = values[supply.part] else { return }
+        set(supply.row, supply.what, supply.shape, value)
+      }
+    #else
+      guard !record.rows.isEmpty else { return }
+      var values: [UInt32: ExactSceneVectorPaint] = [:]
+      values.reserveCapacity(record.rows.count)
+      for n in snapshot.subtree([id]) {
+        if let v: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) {
+          values[v.site - row.site] = v
+        }
+      }
+      for (index, binding) in record.rows.enumerated() {
+        guard let value = values[binding.site] else {
+          preconditionFailure("a vector row has no instance; publish its static subtree")
+        }
+        set(index, binding.what, record.boundShapes[index], value)
+      }
+    #endif
   }
   func runtimeVectorFace(
     _ id: UInt32,
@@ -262,12 +307,7 @@ extension SessionView {
     }
   }
   func vectorColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
-    UIColor { traits in
-      let value = traits.userInterfaceStyle == .dark ? dark : light
-      return UIColor(
-        red: CGFloat(value >> 24 & 255) / 255, green: CGFloat(value >> 16 & 255) / 255,
-        blue: CGFloat(value >> 8 & 255) / 255, alpha: CGFloat(value & 255) / 255)
-    }
+    VectorView.paintColour(1, light, dark)
   }
 }
 #if VECTOR_ACCEPTANCE
@@ -281,3 +321,5 @@ extension SessionView {
     }
   }
 #endif
+
+@inline(__always) private func updateVectorAnimation(_: some UIView, _: VectorView) {}

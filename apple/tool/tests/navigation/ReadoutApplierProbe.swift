@@ -33,6 +33,7 @@ enum SceneKind: UInt32 {
   case date = 11
   case time = 12
   case select = 13
+  case pressable = 14
 }
 struct RoleAccess {
   var element: Bool = true
@@ -53,6 +54,8 @@ enum SceneRole: UInt32 {
   case button = 7
   case group = 8
   case image = 9
+  case spinbutton = 10
+  case option = 11
   var control: Bool { self == .button }
   var traits: UIAccessibilityTraits {
     switch self {
@@ -131,7 +134,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -169,12 +172,17 @@ struct ExactScenePaint {
 struct ExactSceneText { var node: UInt32 }
 
 typealias Revision = SceneRevision
+func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }
+func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}
+
 final class SceneRevision {
+  let scroll_extents: [ExactSceneNode] = []
   var header = ExactSceneHeader()
   var nodes: [ExactSceneNode] = []
   var children: [UInt32] = []
   var entries: [ExactSceneEntry] = []
   var roles: [ExactSceneAuthored] = []
+  var labels: [ExactSceneAuthored] = []
   var presented: [UInt32] = []
   var removals: [ExactSceneRemoval] = []
   var chrome: [ExactSceneChrome] = []
@@ -345,9 +353,11 @@ final class Snapshot {
 
 final class ModalState {
   var navigation: [UInt32: UINavigationController] = [:]
+  func holdsEditor(_ body: UIView, under root: UIView) -> Bool { false }
 }
 final class PlatformBox: UIView {}
 final class PlatformLabel: UILabel {}
+@MainActor func nativeViewType(_: SessionView) -> UIView.Type? { UIView.self }
 final class PlatformControl: UIControl {}
 final class PlatformScroll: UIScrollView {}
 final class SceneProgressView: UIProgressView {}
@@ -355,6 +365,7 @@ final class SceneActivityIndicator: UIActivityIndicatorView {}
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
 typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -380,14 +391,19 @@ typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 @MainActor func applyTextSelection(
   _ host: SessionView, _ id: UInt32, _ view: UIView, _ enabled: Bool
 ) {}
-@MainActor func refreshFitDetents(_ host: SessionView, _ geometry: [UInt32]) {}
+@MainActor func refreshFitDetents(
+  _ host: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>
+) {}
 @MainActor func addVectorTouched(_ touched: inout Set<UInt32>, _ rev: Revision, _ snap: Snapshot) {}
 @MainActor func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ rev: Revision) {}
 @MainActor func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
+@MainActor func refreshButtonMenus(_ host: SessionView) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
+@MainActor func holdLeavingField(_: SessionView, _: Bool, _: [UInt32], _: [UInt32]) {}
+@MainActor func keepsLeavingField(_: SessionView, _: UIView) -> Bool { false }
 
 struct ScrollPositionWrites {
   init(_ revision: Revision, _ snapshot: Snapshot, replacing ids: [UInt32]) {}
@@ -400,6 +416,12 @@ struct ScrollPositionWrites {
 }
 
 final class SessionView: UIView {
+  #if SCROLL
+    var scrollInsets = ViewportScrollInsets()
+    var viewportCover = true
+    var bindPane: (() -> Bool)?
+  #endif
+  func pointerGates(_: SceneRevision, _: Snapshot, _: inout Set<UInt32>) {}
   var onProjection: ((UIViewController) -> Void)?
   var onAppearance: (() -> Void)?
   var finishedLayout = false
@@ -422,12 +444,14 @@ final class SessionView: UIView {
   var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
   var presentedStates: [UInt32: UInt32] = [:]
   var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+  var liveRegionHeld: Set<UInt32> = []
   var containerAccess: Set<ObjectIdentifier> = []
   var openModal: UInt32?
   var failure: UIView?
   var bodyFont: UIFont?
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+  var applyingRevision = false, joinsLayout = false
   var pooledViews: [UIView] = []
   var announced: [String] = []
   var viewportOutlet: UInt32? = 1
@@ -450,7 +474,15 @@ final class SessionView: UIView {
   func finishPendingPops() {}
   func retireNavigationView(_ view: UIView) -> Bool { false }
   func presentedEntries(_ entries: [ExactSceneEntry]) -> [ExactSceneEntry] { entries }
-  func presentEntries(animatePush: Bool) throws {}
+  func presentEntries(animatePush: Bool) throws {
+    if snapshot?.node(UInt32(29)) != nil && views[29] == nil {
+      UIView.performWithoutAnimation { update(29) }
+    }
+  }
+  func needsColourScopes(_ revision: Revision) -> Bool { true }
+  func presentColourScopes(_ revision: Revision, mounted: [UInt32]) {
+    if mounted.contains(29) { views[29]?.overrideUserInterfaceStyle = .dark }
+  }
   func layoutEntries() {}
   func retainDepartingLayers(
     _ removed: Set<UInt64>, replacing: [ExactSceneEntry], with: Snapshot, animated: Bool
@@ -458,7 +490,9 @@ final class SessionView: UIView {
   func worked(_ kind: String, _ id: UInt32) {}
   func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {}
   func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? { nil }
-  func packedColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .clear }
+  func packedColour(_ light: UInt32, _ dark: UInt32, in _: UITraitCollection? = nil) -> UIColor {
+    .clear
+  }
   func clearDepartingLayers() {}
   func prepareRowRecycle(_ scene: Snapshot, _ rev: SceneRevision, _ removed: [UInt32])
     -> RowRecyclePlan
@@ -476,15 +510,16 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
-  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
-  func applyButtonHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32], _: Bool, _: [UInt32]) {}
+  func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
+  func applyControlHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() { finishedLayout = true }
-  func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
-  func canvasViewType() -> UIView.Type? { nil }
+  func baseAccessibility(_ root: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
@@ -498,6 +533,9 @@ final class SessionView: UIView {
   func glyphTextFace(_ id: UInt32) {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
   func locateScrollInset(_ id: UInt32, under target: UIView) {}
+  func isStructure(_ id: UInt32) -> Bool { false }
+  func scroller(_ id: UInt32) -> UIScrollView? { nil }
+  func listScroller(_ view: UIScrollView, _ id: UInt32) {}
   @objc func press(_ sender: UIControl) {}
 }
 
@@ -511,6 +549,9 @@ struct ReadoutApplierProbeMain {
   static func main() {
     var failures: [String] = []
     func check(_ ok: Bool, _ msg: String) { if !ok { failures.append(msg) } }
+    #if SCROLL
+      checkFirstBar(check)
+    #endif
 
     do {
       let host = SessionView(frame: .zero)
@@ -576,7 +617,17 @@ struct ReadoutApplierProbeMain {
     ]
     r1.nextSpec = [27: "0:0:7:Loading", 28: "4:Live0:0:", 23: "4:Done0:0:"]
     r1.nextText = [28: "Live"]
+    #if COLOUR_SCOPES
+      // The scene retained this node while its page had no mounted views.
+      snap.nodes[29] = ExactSceneNode(node: 29, kind: SceneKind.nativeview.rawValue)
+      r1.nodes.append(ExactSceneNode(node: 29, kind: SceneKind.nativeview.rawValue))
+      r1.nodeChildren[20]?.append(29)
+    #endif
     _ = try! host.apply(r1)
+    #if COLOUR_SCOPES
+      check(
+        host.views[29]?.overrideUserInterfaceStyle == .dark, "early view missed its colour scope")
+    #endif
     window.layoutIfNeeded()
     nav.view.layoutIfNeeded()
     nav.navigationBar.layoutIfNeeded()

@@ -10,7 +10,7 @@ fn only_demand_advances_the_live_chain() {
 }
 
 #[test]
-fn window_changes_restart_only_the_feed_that_reads_the_changed_field() {
+fn window_changes_restart_only_the_feed_that_asks_with_the_changed_field() {
     let plan = contract::compile(
         r#"
 type Window = { hasFocus: bool }
@@ -24,6 +24,7 @@ component App:
     pages cursor: string
     next p => some(p)
     limit 3
+    when window.hasFocus || history.restores < 9
   resource local = load(window.hasFocus ? "active" : "inactive", cursor ?? "first")
     pages cursor: string
     next p => some(p)
@@ -83,12 +84,18 @@ component App:
     assert_eq!(next.len(), 1);
     assert!(next[0].url.ends_with("/all/last"));
 
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert_eq!(engine.take_cancelled(), [next[0].capability.ticket()]);
     let restored = engine.take_work();
     assert_eq!(restored.len(), 1);
     assert!(restored[0].url.ends_with("/restored/first"));
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert!(engine.take_work().is_empty());
     assert!(engine.take_cancelled().is_empty());
 }
@@ -200,11 +207,57 @@ component App:
 }
 
 #[test]
-fn page_share_support_survives_a_focus_change() {
+fn a_page_of_the_wrong_type_is_refused_as_such_without_room_for_it() {
+    use exact_engine_api::Calls;
+    use exact_plan::{bytecode::MAX_STRING, Value};
+
+    let page = |text: &str, tags: &[&str]| {
+        let tags = tags.iter().copied().map(Value::str).collect();
+        Value::record(vec![Value::str(text), Value::list(tags)])
+    };
+    let first = page(&"x".repeat(MAX_STRING - 4), &[]);
+    for (reply, verdict) in [
+        (page("large", &[]), Verdict::CommitRefused),
+        // Too many tags as well. The page limit is the reason that stands.
+        (page("", &["private", "private"]), Verdict::CommitRefused),
+        (
+            Value::list(vec![Value::str("private")]),
+            Verdict::CommitRefused,
+        ),
+        (Value::str("large"), Verdict::ReplyRefused),
+        (Value::some(Value::str("large")), Verdict::ReplyRefused),
+    ] {
+        let mut engine = boot(
+            r#"
+type Page = { text: string, tags: string[1] }
+component App:
+  resource feed = fetch(cursor) pages cursor: string next p => some("next") limit 3 as shape Page
+  action advance:
+    more feed
+  view:
+    column:
+      text `${feed.length} ${failedMore(feed)}`
+      button "More" press=advance testId="more"
+"#,
+        );
+        assert!(present(&mut engine));
+        for (page, verdict) in [(&first, Verdict::Accepted), (&reply, verdict)] {
+            let [call] = engine.take_calls().try_into().ok().expect("one call");
+            assert_eq!(
+                engine.deliver(&call.capability, Reply::Called(Ok(page.to_bytes()))),
+                verdict
+            );
+            press(&mut engine, "more");
+        }
+    }
+}
+
+#[test]
+fn page_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
         r#"
-type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool }
+type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool, pictureInPictureEnabled: bool }
 component App:
   resource page = exactPage() as shape PageFacts
   view:
@@ -218,10 +271,21 @@ component App:
         let Some(Value::Record(page)) = engine.resource_by_name("page") else {
             panic!("missing page facts");
         };
-        let available = cfg!(any(exact_host_appkit, target_os = "ios"));
+        let available = cfg!(any(
+            exact_host_appkit,
+            exact_android_share,
+            target_os = "ios"
+        ));
         assert_eq!(page[0], Value::Bool(available));
         assert_eq!(page[1], Value::Bool(false));
         assert_eq!(page[2], Value::Bool(focused));
+        let pictures = cfg!(any(
+            exact_host_appkit,
+            exact_android_share_pictures,
+            target_os = "ios"
+        ));
+        assert_eq!(page[3], Value::Bool(pictures));
+        assert_eq!(page[4], Value::Bool(cfg!(exact_video_picture)));
     }
 }
 
@@ -246,4 +310,329 @@ component App:
     let commands = engine.take_host_commands();
     assert!(matches!(&commands[..], [HostCommand::Share(Some(request))]
         if request.url.as_deref() == Some("https://example.com/")));
+}
+
+#[test]
+fn preview_page_platform_survives_decode_and_refresh() {
+    use exact_core_plan::StyleColumn;
+    use exact_engine_api::{Answered, Question};
+    use exact_plan::{Plan, Value};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/hello/app.contract")
+        .canonicalize()
+        .unwrap();
+    let mut compiler = contract::CompileSession::new();
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.platform testId="platform"
+"#;
+    let mobile = format!(
+        "enum Mobile = *\"ios\" | \"android\"\n{}",
+        source.replace("platform: string", "platform: Mobile")
+    );
+    for program in [source, &mobile] {
+        compiler.set_contract_overlay(&path, program);
+        for (target, column) in [
+            ("ios", StyleColumn::Web),
+            ("ios", StyleColumn::Ios),
+            ("android", StyleColumn::Material),
+        ] {
+            let contract::PortCompiled::Ordinary(plan, _) = compiler
+                .compile_path_ported_for_target(&path, target)
+                .unwrap()
+            else {
+                panic!()
+            };
+            let plan = Plan::decode(&plan.encode()).unwrap();
+            let mut host = pages::host();
+            host.column = column;
+            let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host).unwrap();
+            engine.open("/").unwrap();
+            assert!(present(&mut engine));
+            let Answered::Node(Some(node)) = engine
+                .sync(Question::Find {
+                    test_id: "platform".into(),
+                })
+                .unwrap()
+            else {
+                panic!()
+            };
+            let Answered::Texts(values) = engine.sync(Question::Text { node }).unwrap() else {
+                panic!()
+            };
+            assert_eq!(values.join(""), target);
+            #[cfg(feature = "development")]
+            engine.replace_design_plan(&engine.plan().encode()).unwrap();
+            assert_eq!(engine.set_window_focus(false), Verdict::Accepted);
+            present(&mut engine);
+            assert_eq!(
+                engine.resource_by_name("page"),
+                Some(&Value::record(vec![Value::str(target)]))
+            );
+        }
+    }
+    for result in [
+        compiler.compile_path_ported_for_target(&path, "web"),
+        compiler.compile_path_ported(&path),
+    ] {
+        let Err(errors) = result else {
+            panic!("accepted an unsupported platform")
+        };
+        assert_eq!(errors[0].id, "bake-page-field");
+    }
+    assert!(contract::compile(source).unwrap().page_platform().is_none());
+}
+
+#[cfg(feature = "ssr")]
+#[test]
+fn preview_page_platform_keeps_other_baked_fields_and_placeholder_status() {
+    use exact_plan::{builder::PlanBuilder, ResourcesId, Value};
+    let source = r#"type Page = { platform: string, hasFocus: bool }
+component App:
+  state active = false
+  resource page = exactPage() as shape Page
+  resource other = exactPage() when active as shape Page
+  view:
+    text `${page.platform}/${other.platform}`
+"#;
+    let mut builder = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let facts =
+        |platform: &str, focus| Value::record(vec![Value::str(platform), Value::Bool(focus)]);
+    builder.set_resource_initial(ResourcesId(0), &facts("web", true));
+    builder.set_resource_initial_args(ResourcesId(0), &[]);
+    let mut plan = builder.finish().unwrap();
+    plan.bind_page_target("ios").unwrap();
+    for active in [true, false] {
+        let view =
+            exact_core_engine::project_static_snapshot(&plan, &[("active", Value::Bool(active))])
+                .unwrap();
+        assert_eq!(view.resource("page"), Some(&facts("ios", true)));
+        assert!(!view.resource_is_placeholder("page"));
+        assert_eq!(view.resource("other"), Some(&facts("ios", false)));
+        assert!(view.resource_is_placeholder("other"));
+    }
+}
+
+#[test]
+fn preview_page_platform_survives_token_edits_and_collection_finalization() {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    let mut compiler = contract::CompileSession::new();
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"enum Mobile = *"ios" | "android"
+type Page = { platform: Mobile }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.platform color="ink"
+"#,
+    )
+    .unwrap();
+    let design = dir.path().join("app.forma");
+    std::fs::write(&design, "forma app\n\ntheme\n  ink = #111111\n").unwrap();
+    compiler
+        .edit_design_token_for_target(&entry, "ink", "#222222", Some("ios"), false, |plan, _| {
+            assert_eq!(plan.page_platform(), Some("ios"));
+            Ok(())
+        })
+        .unwrap();
+
+    let notes = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/notes/fixtures/local/app.contract")
+        .canonicalize()
+        .unwrap();
+    let source=std::fs::read_to_string(&notes).unwrap().replace("component Notebook:", "type Page = { platform: string }\ncomponent Notebook:\n  resource page = exactPage() as shape Page");
+    compiler.set_contract_overlay(&notes, source);
+    let contract::PortCompiled::Collection(app) = compiler
+        .compile_path_ported_for_target(&notes, "ios")
+        .unwrap()
+    else {
+        panic!()
+    };
+    let decoded = CollectionPlan::decode(&app.envelope, Admission::Open).unwrap();
+    assert_eq!(decoded.plan().page_platform(), Some("ios"));
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn streamed_pages_follow_their_own_cursors() {
+    use exact_core_engine::{Capability, CoreEngine};
+    use exact_engine_api::{Answered, CallFailure, CallFailureKind, Calls, Question};
+    use exact_plan::Value;
+
+    fn token(cursor: Option<&str>) -> Value {
+        cursor.map_or(Value::NONE, |c| Value::some(Value::str(c)))
+    }
+
+    fn open(engine: &mut CoreEngine, cursor: Option<&str>) -> Capability {
+        let [call] = engine.take_calls().try_into().ok().expect("one call");
+        assert_eq!(
+            Value::from_bytes(&call.args).unwrap(),
+            Value::list(vec![token(cursor)])
+        );
+        assert_eq!(
+            engine.open_stream_read(&call.capability, true),
+            Verdict::Accepted
+        );
+        call.capability
+    }
+
+    fn send(engine: &mut CoreEngine, cap: &Capability, n: u64, label: &str, next: Option<&str>) {
+        let page = Value::record(vec![Value::list(vec![Value::str(label)]), token(next)]);
+        assert_eq!(
+            engine.publish_module_value(cap, n, page),
+            Verdict::Accepted,
+            "{label}"
+        );
+    }
+
+    fn shows(engine: &mut CoreEngine, expected: &str, active: &[&Capability]) {
+        present(engine);
+        let Answered::Node(Some(node)) = engine
+            .sync(Question::Find {
+                test_id: "state".into(),
+            })
+            .unwrap()
+        else {
+            panic!("state")
+        };
+        let Answered::Texts(text) = engine.sync(Question::Text { node }).unwrap() else {
+            panic!("text")
+        };
+        assert_eq!(text.join(""), expected);
+        assert!(engine.take_calls().is_empty());
+        assert!(active.iter().all(|cap| engine.accepts_reply(cap)));
+    }
+
+    let mut e = boot(
+        r#"
+type Page = { items: string[], token: string? }
+component App:
+  state enabled = true
+  resource feed = batch(cursor)
+    pages cursor: string
+    next p => p.token
+    limit 3
+    when enabled
+    as shape Page
+  derive items = feed.map(p => p.items).flat()
+  derive error = match failureMore(feed) { case some(f) => "/" + f.message, case none => "" }
+  action advance:
+    more feed
+  action again:
+    retry feed
+  action stop:
+    enabled = false
+  view:
+    column:
+      text `${items.join("")} ${pendingMore(feed)} ${failed(feed)} ${failedMore(feed)}${error}` testId="state"
+      button "More" press=advance testId="more"
+      button "Retry" press=again testId="retry"
+      button "Stop" press=stop testId="stop"
+"#,
+    );
+    let failure = || {
+        Reply::Called(Err(CallFailure::new(
+            CallFailureKind::Unavailable,
+            "offline",
+        )))
+    };
+    let a = open(&mut e, None);
+    send(&mut e, &a, 1, "D", Some("e"));
+    shows(&mut e, "D false false false", &[&a]);
+    press(&mut e, "more");
+    let old = open(&mut e, Some("e"));
+    send(&mut e, &old, 1, "E", Some("f"));
+    assert_eq!(e.deliver(&a, failure()), Verdict::Accepted);
+    press(&mut e, "retry");
+    let a = open(&mut e, None);
+    press(&mut e, "more");
+    shows(&mut e, "DE true false false", &[&old, &a]);
+    send(&mut e, &a, 1, "D", Some("e"));
+    let pending = open(&mut e, Some("f"));
+    send(&mut e, &a, 2, "A", Some("b"));
+    assert_eq!(e.take_cancelled(), [old.ticket(), pending.ticket()]);
+    let b = open(&mut e, Some("b"));
+    shows(&mut e, "AE true false false", &[&a, &b]);
+    send(&mut e, &b, 1, "B", Some("c"));
+    let c = open(&mut e, Some("c"));
+    shows(&mut e, "AB true false false", &[&a, &b, &c]);
+    send(&mut e, &c, 1, "C", None);
+    send(&mut e, &b, 2, "X", Some("c"));
+    shows(&mut e, "AXC false false false", &[&a, &b, &c]);
+    assert!(e.take_cancelled().is_empty());
+    send(&mut e, &a, 3, "D", Some("e"));
+    assert_eq!(e.take_cancelled(), [b.ticket(), c.ticket()]);
+    assert_eq!(e.deliver(&c, failure()), Verdict::Cancelled);
+    let second = open(&mut e, Some("e"));
+    shows(&mut e, "DXC true false false", &[&a, &second]);
+    send(&mut e, &second, 1, "E", Some("f"));
+    let third = open(&mut e, Some("f"));
+    shows(&mut e, "DEC true false false", &[&a, &second, &third]);
+    send(&mut e, &third, 1, "F", None);
+    shows(&mut e, "DEF false false false", &[&a, &second, &third]);
+    assert_eq!(e.deliver(&second, failure()), Verdict::Accepted);
+    assert!(!e.accepts_reply(&second));
+    send(&mut e, &third, 2, "G", None);
+    shows(
+        &mut e,
+        "DEG false false true/page 2: offline",
+        &[&a, &third],
+    );
+    assert_eq!(e.deliver(&third, failure()), Verdict::Accepted);
+    shows(&mut e, "DEG false false true/page 2: offline", &[&a]);
+    press(&mut e, "retry");
+    // The source can fail before returning an iterator.
+    let [call] = e.take_calls().try_into().ok().expect("one retry");
+    assert_eq!(e.deliver(&call.capability, failure()), Verdict::Accepted);
+    shows(&mut e, "DEG false false true/page 2: offline", &[&a]);
+    press(&mut e, "retry");
+    let retry = open(&mut e, Some("e"));
+    send(&mut e, &retry, 1, "H", Some("f"));
+    shows(
+        &mut e,
+        "DHG false false true/page 3: offline",
+        &[&a, &retry],
+    );
+    press(&mut e, "retry");
+    let third = open(&mut e, Some("f"));
+    send(&mut e, &third, 1, "G", None);
+    shows(&mut e, "DHG false false false", &[&a, &retry, &third]);
+    assert_eq!(e.deliver(&a, failure()), Verdict::Accepted);
+    shows(&mut e, "DHG false true false", &[&retry, &third]);
+    press(&mut e, "retry");
+    let a = open(&mut e, None);
+    send(&mut e, &retry, 2, "J", Some("k"));
+    assert_eq!(e.take_cancelled(), [third.ticket()]);
+    shows(&mut e, "DJG true false false", &[&a, &retry]);
+    send(&mut e, &a, 1, "D", Some("e"));
+    let pending = open(&mut e, Some("k"));
+    send(&mut e, &a, 2, "I", None);
+    assert_eq!(e.take_cancelled(), [retry.ticket(), pending.ticket()]);
+    assert!(!e.accepts_reply(&pending));
+    shows(&mut e, "I false false false", &[&a]);
+    send(&mut e, &a, 3, "A", Some("b"));
+    press(&mut e, "more");
+    let b = open(&mut e, Some("b"));
+    send(&mut e, &b, 1, "B", None);
+    send(&mut e, &b, 2, "X", Some("b"));
+    shows(
+        &mut e,
+        "AB false false true/page 2: non-advancing pagination cursor",
+        &[&a],
+    );
+    assert_eq!(e.take_cancelled(), [b.ticket()]);
+    press(&mut e, "retry");
+    let retry = open(&mut e, Some("b"));
+    send(&mut e, &retry, 1, "C", None);
+    assert_eq!(e.finish_actor_read(&retry), Verdict::Accepted);
+    assert!(!e.accepts_reply(&retry));
+    shows(&mut e, "AC false false false", &[&a]);
+    press(&mut e, "stop");
+    assert_eq!(e.take_cancelled(), [a.ticket()]);
+    shows(&mut e, " false false false", &[]);
 }

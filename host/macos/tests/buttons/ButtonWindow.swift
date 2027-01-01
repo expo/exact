@@ -60,6 +60,23 @@ extension ExactMacAppDelegate {
       else { fatalError("caption mounted a second accessible label or image") }
       return view
     }
+    let largest: NSControl.ControlSize
+    if #available(macOS 26, *) { largest = .extraLarge } else { largest = .large }
+    precondition(face(auto).cell.controlSize == .regular)
+    let aligned = face(control("aligned"))
+    precondition(aligned.cell.controlSize == .mini)
+    precondition(abs(aligned.bounds.width - aligned.cell.cellSize.width) <= 1)
+    for name in ["largest", "next"] {
+      let view = face(control(name))
+      let cell = view.cell
+      precondition(cell.controlSize == largest && cell.title == "Continue")
+      precondition((cell.image != nil) == (name == "next"))
+      precondition(cell.font?.pointSize == NSFont.systemFontSize(for: largest))
+      let fit = cell.cellSize
+      precondition(
+        abs(view.bounds.width - fit.width) <= 1 && abs(view.bounds.height - fit.height) <= 1,
+        "\(name): \(view.bounds) should fit \(fit)")
+    }
     func checkTitleHeight(_ cell: NSButtonCell) {
       let bezel = NSRect(origin: .zero, size: cell.cellSize)
       let title = cell.titleRect(forBounds: bezel)
@@ -240,6 +257,172 @@ extension ExactMacAppDelegate {
       precondition(checked ? indigo > 15 : indigo == 0, "activity palette pixels \(indigo)")
     }
     let badgeFace = face(badge)
+    let playerId = host.testIds.first { $0.value == "player" }!.key
+    let player = host.views[playerId] as! SceneImageView
+    func glyph(_ parent: NSView) -> NSImageView {
+      let images = parent.subviews.compactMap { $0 as? NSImageView }
+      precondition(images.count == 1 && images[0].frame.intersects(parent.bounds))
+      precondition(!images[0].isAccessibilityElement() && images[0].hitTest(.zero) == nil)
+      return images[0]
+    }
+    // The extension copies the image's own layer, so this symbol changes at once.
+    let edged = host.views[host.testIds.first { $0.value == "edged" }!.key] as! SceneImageView
+    guard edged.hasPicture, !edged.subviews.contains(where: { $0 is NSImageView }) else {
+      fatalError("a symbol left its extended edges")
+    }
+    let icon = glyph(badgeFace)
+    let playing = glyph(player)
+    var transitions = 0
+    var reducesMotion = false
+    // AppKit's own methods count the transitions. The shipped sources stay as they are.
+    for name in [
+      "setSymbolImage:withContentTransition:", "setSymbolImage:withContentTransition:options:",
+    ] {
+      let method = class_getInstanceMethod(NSImageView.self, NSSelectorFromString(name))!
+      let show: @convention(block) (NSImageView, NSImage) -> Void = { view, image in
+        guard !view.isHidden else { fatalError("a hidden symbol moved") }
+        transitions += 1
+        view.image = image
+      }
+      method_setImplementation(method, imp_implementationWithBlock(show))
+    }
+    let motion = class_getInstanceMethod(
+      NSWorkspace.self, #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion))!
+    let reads: @convention(block) (NSWorkspace) -> Bool = { _ in reducesMotion }
+    method_setImplementation(motion, imp_implementationWithBlock(reads))
+    func checkReplacement(
+      _ change: Bool, press: @MainActor () -> Bool = badge.accessibilityPerformPress
+    ) {
+      transitions = 0
+      let before = [icon.image!, playing.image!]
+      if change {
+        precondition(press())
+      } else {
+        host.refreshAllAppearances()
+      }
+      window.layoutIfNeeded()
+      precondition(icon === glyph(face(control("badge"))) && playing === glyph(player))
+      guard (icon.image !== before[0]) == change, (playing.image !== before[1]) == change else {
+        fatalError(change ? "a symbol did not change" : "a refresh assigned a symbol again")
+      }
+      guard transitions == (change && !reducesMotion ? 3 : 0) else {
+        fatalError("\(transitions) symbol transitions")
+      }
+      // The glyph has its room before the first draw.
+      for button in [badge, control("titled")] {
+        let face = face(button)
+        let (frame, room) = (glyph(face).frame, face.cell.imageRect(forBounds: face.bounds))
+        guard frame == room else {
+          fatalError("the symbol of \(button.axIdentifier) is at \(frame), its room is \(room)")
+        }
+      }
+    }
+    checkReplacement(false)
+    // Another size or a missing symbol starts no transition.
+    let whole = player.frame
+    for side in [30, 50] as [CGFloat] {
+      transitions = 0
+      player.frame.size = CGSize(width: side, height: side)
+      window.layoutIfNeeded()
+      guard transitions == 0, playing === glyph(player), playing.frame.width > side / 2 else {
+        fatalError("a new size moved the symbol")
+      }
+    }
+    player.frame = whole
+    func checkMissing() {
+      let box = SceneImageView(nodeId: 900, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+      host.addSubview(box)
+      defer { box.removeFromSuperview() }
+      transitions = 0
+      for name in ["sf/exact.unavailable", "sf/play.fill", "sf/exact.unavailable", "sf/pause.fill"]
+      {
+        box.configure(
+          source: name, kind: 2, fit: 0, tint: nil, label: "", replace: true, scale: 2,
+          loader: macWindowImages(host).loader, onNatural: nil)
+        let shows = name != "sf/exact.unavailable"
+        guard box.hasPicture == shows, box.subviews.isEmpty == !shows, transitions == 0 else {
+          fatalError("\(name) shows \(box.hasPicture) after \(transitions) transitions")
+        }
+      }
+    }
+    checkMissing()
+    func checkGlyphInk() {
+      let glyphs = [
+        ("square.fill", .init(pointSize: 14, weight: .regular)),
+        ("square.fill", .init(paletteColors: [.systemRed])),
+        ("largecircle.fill.circle", .init(paletteColors: [.systemRed, .systemBlue])),
+        ("largecircle.fill.circle", .init(hierarchicalColor: .systemRed)),
+        ("heart.fill", .preferringMulticolor()),
+      ].map { (name: String, paint: NSImage.SymbolConfiguration) in
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)!
+          .withSymbolConfiguration(paint)!
+      }
+      let font = NSFont.systemFont(ofSize: 14)
+      let room = NSRect(x: 0, y: 0, width: 80, height: 40)
+      func ink(
+        _ glyph: NSImage, replaces: Bool, _ bezel: Bool, _ style: UInt32, _ color: NSColor?,
+        pressed: Bool,
+        disabled: Bool, _ look: NSAppearance.Name
+      ) -> [CGFloat] {
+        let owner = NSWindow(
+          contentRect: room, styleMask: [.titled], backing: .buffered, defer: false)
+        owner.appearance = NSAppearance(named: look)
+        let button = SceneControlView(nodeId: 0, frame: room)
+        owner.contentView = button
+        defer { owner.contentView = nil }
+        func apply() -> MacButtonFace {
+          button.applyNativeButton(
+            title: "", font: font, ink: nil, drawBezel: bezel, bezels: MacButtonBezels(),
+            spec: MacButtonFaceSpec(style: style), disabled: disabled)
+        }
+        let face = apply()
+        face.cell.imagePosition = .imageOnly
+        face.cell.image = glyph
+        if let color {
+          let tinted = NSButton()
+          tinted.cell = face.cell
+          tinted.bezelColor = color
+        }
+        if replaces {
+          precondition(
+            macReplacingSymbol(face, face.cell, glyph, "square.fill", 1, 1, nil))
+        }
+        button.setPressed(pressed)
+        _ = apply()
+        owner.layoutIfNeeded()
+        let capture = button.bitmapImageRepForCachingDisplay(in: room)!
+        button.cacheDisplay(in: room, to: capture)
+        face.layer!.displayIfNeeded()
+        guard !face.layer!.needsDisplay() else { fatalError("drawing a symbol asked to draw it") }
+        let pixel = srgb(capture).colorAt(x: capture.pixelsWide / 2, y: capture.pixelsHigh / 2)!
+        return [
+          pixel.redComponent, pixel.greenComponent, pixel.blueComponent, pixel.alphaComponent,
+        ]
+      }
+      for look in [NSAppearance.Name.aqua, .darkAqua] {
+        for (bezel, style, color) in [
+          (false, 0, nil), (true, 0, nil), (true, 8, nil), (true, 8, .systemYellow),
+        ] as [(Bool, UInt32, NSColor?)] {
+          for (pressed, disabled) in [(false, false), (true, false), (false, true)] {
+            for (index, glyph) in glyphs.enumerated() {
+              func pixel(replaces: Bool) -> [CGFloat] {
+                ink(
+                  glyph, replaces: replaces, bezel, style, color, pressed: pressed,
+                  disabled: disabled, look)
+              }
+              let (native, shown) = (pixel(replaces: false), pixel(replaces: true))
+              guard zip(native, shown).allSatisfy({ abs($0 - $1) < 0.03 }) else {
+                fatalError(
+                  "glyph \(index) ink \(shown), AppKit draws \(native): \(look), bezel \(bezel), "
+                    + "style \(style), color \(color as Any), pressed \(pressed), "
+                    + "disabled \(disabled)")
+              }
+            }
+          }
+        }
+      }
+    }
+    checkGlyphInk()
     let split = control("split")
     let spelling = control("spelling")
     func intrinsicWidth(_ cell: NSButtonCell) -> CGFloat {
@@ -328,7 +511,7 @@ extension ExactMacAppDelegate {
     let badgeHeight = control("largeBadge").bounds.height
     func capture(_ path: String) {
       host.layer?.backgroundColor = (host.isDarkAppearance ? NSColor.black : NSColor.white).cgColor
-      let rect = CGRect(x: 0, y: 0, width: 440, height: 420)
+      let rect = CGRect(x: 0, y: 0, width: 440, height: 570)
       let pixels = host.bitmapImageRepForCachingDisplay(in: rect)!
       host.cacheDisplay(in: rect, to: pixels)
       try! pixels.representation(using: .png, properties: [:])!.write(
@@ -383,8 +566,21 @@ extension ExactMacAppDelegate {
     precondition(!macImagesPending(host) && host.snapshot!.header.revision == revision)
     capture("dark.png")
     let bezels = host.buttonBezels
+    precondition(window.makeFirstResponder(badge))
+    let hit = badge.convert(
+      NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: badge.superview)
     for open in [true, false] {
-      precondition(badge.accessibilityPerformPress())
+      reducesMotion = !open
+      checkReplacement(true) {
+        badge.mouseDown(with: mouse(.leftMouseDown, at: pt))
+        badge.updateLayer()
+        badgeFace.updateLayer()
+        guard icon.isHidden else { fatalError("two symbols in a pressed button") }
+        badge.mouseUp(with: mouse(.leftMouseUp, at: pt))
+        return true
+      }
+      checkReplacement(false)
+      precondition(window.firstResponder === badge && badge.hitTest(hit) === badge)
       precondition(
         badge === control("badge") && trail === control("trail") && park === control("park"))
       precondition(badge.accessibilityLabel() == (open ? "Close" : "Badges"))
@@ -400,6 +596,128 @@ extension ExactMacAppDelegate {
       checkActivity(open)
       checkInk(true, !open)
       if open { capture("open.png") }
+    }
+    func checkProminence() {
+      let review = control("review")
+      let later = control("later")
+      let save = control("save")
+      let send = control("send")
+      let edit = control("edit")
+      let swatch = control("swatch")
+      let primary = face(review)
+      let secondary = face(later)
+      let reference = NSButton(title: "", target: nil, action: nil)
+      reference.bezelStyle = .push
+      reference.setAccessibilityElement(false)
+      host.addSubview(reference)
+      defer { reference.removeFromSuperview() }
+
+      @discardableResult func compare(
+        _ view: MacButtonFace, _ title: String, accent: Bool, pressed: Bool = false,
+        disabled: Bool = false
+      ) -> Data {
+        reference.title = title
+        reference.bezelColor = accent && !disabled ? .controlAccentColor : nil
+        reference.isEnabled = !disabled
+        reference.highlight(pressed)
+        reference.frame = NSRect(origin: NSPoint(x: -300, y: 0), size: view.bounds.size)
+        window.layoutIfNeeded()
+        let natural = reference.intrinsicContentSize
+        let description =
+          "\(title), \(window.effectiveAppearance.name), highlighted \(pressed), disabled \(disabled)"
+        // The layout rounds a title's width up to a whole point. So does AppKit on macOS 27.3,
+        // but on 27.2 it rounds up to a pixel.
+        guard view.cell.cellSize == natural, view.bounds.width == ceil(natural.width),
+          view.bounds.height >= natural.height, view.superview?.alphaValue == 1
+        else {
+          fatalError(
+            "\(description) expected \(natural), got \(view.cell.cellSize) in \(view.bounds)")
+        }
+        view.updateLayer()
+        let image = view.layer!.contents as! CGImage
+        let expected = macDrawBitmap(reference.bounds.size, window.backingScaleFactor) { context in
+          if reference.isFlipped {
+            context.translateBy(x: 0, y: reference.bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+          }
+          reference.effectiveAppearance.performAsCurrentDrawingAppearance {
+            reference.cell!.draw(withFrame: reference.bounds, in: reference)
+          }
+        }!
+        let actual = image.dataProvider!.data! as Data
+        let native = expected.dataProvider!.data! as Data
+        guard actual == native else {
+          fatalError("\(description) differs from the native push button")
+        }
+        return actual
+      }
+      if !window.isKeyWindow { window.becomeKey() }
+      func key(_ target: SceneControlView, _ text: String, _ code: UInt16) {
+        precondition(window.makeFirstResponder(target))
+        window.sendEvent(
+          NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+            keyCode: code)!)
+      }
+      let count = host.testIds.first { $0.value == "reviews" }!.key
+      precondition(window.defaultButtonCell == nil)
+      key(review, "\r", 36)
+      precondition(host.snapshot?.text(count) == "0")
+      key(review, " ", 49)
+      precondition(host.snapshot?.text(count) == "1")
+      let point = review.convert(NSPoint(x: review.bounds.midX, y: review.bounds.midY), to: nil)
+      for scheme in [NSAppearance.Name.aqua, .darkAqua] {
+        window.appearance = NSAppearance(named: scheme)
+        let pixels = compare(primary, "Review now", accent: true)
+        if scheme == .aqua {
+          try! pixels.write(to: URL(fileURLWithPath: "review.pixels"))
+        }
+        compare(secondary, "Later", accent: false)
+        review.mouseDown(with: mouse(.leftMouseDown, at: point))
+        review.updateLayer()
+        compare(primary, "Review now", accent: true, pressed: true)
+        review.mouseUp(with: mouse(.leftMouseUp, at: NSPoint(x: -1, y: -1)))
+        review.updateLayer()
+        key(later, "\r", 36)
+        precondition(review.isDisabled && !review.accessibilityPerformPress())
+        compare(primary, "Review now", accent: true, disabled: true)
+        compare(face(save), "Save", accent: true, disabled: true)
+        compare(secondary, "Later", accent: true)
+        later.updateLayer()
+        precondition(later.isAccessibilitySelected() && later.layer?.borderWidth == 2)
+        precondition(send.isDisabled && abs(send.alphaValue - 0.6) < 0.001)
+        precondition(face(send).cell.isBordered && face(send).cell.isEnabled)
+        precondition(!swatch.subviews.contains { $0 is MacButtonFace })
+        precondition(swatch.isDisabled && swatch.alphaValue == 0.45)
+        let painted = control("painted")
+        precondition(
+          painted.isDisabled && painted.alphaValue == 1, "the author's disabled colour was faded")
+        let borderless = NSButton()
+        borderless.cell = face(edit).cell.copy() as! NSButtonCell
+        precondition(!borderless.isBordered && borderless.bezelColor == nil)
+        key(later, "\r", 36)
+        precondition(!review.isDisabled && primary === face(review) && secondary === face(later))
+        precondition(!swatch.isDisabled && swatch.alphaValue == 1)
+        compare(primary, "Review now", accent: true)
+        compare(secondary, "Later", accent: false)
+        later.updateLayer()
+        precondition(!later.isAccessibilitySelected() && later.layer?.borderWidth == 0)
+        compare(face(save), "Save", accent: true)
+        compare(face(edit), "Edit", accent: true)
+      }
+      precondition(host.snapshot?.text(count) == "1")
+    }
+    checkProminence()
+    // A recycled view shows the symbol of another node.
+    (transitions, reducesMotion) = (0, false)
+    let next = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)!
+    let reused = face(control("badge"))
+    for (generation, name) in [(1_000, "star"), (1_001, "star.fill")] as [(UInt32, String)] {
+      precondition(macReplacingSymbol(reused, reused.cell, next, name, playerId, generation, nil))
+      guard transitions == 0 else { fatalError("a recycled view moved its symbol") }
     }
   }
 }

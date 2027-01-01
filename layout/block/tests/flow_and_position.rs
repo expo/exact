@@ -1,7 +1,6 @@
 //! Block flow and positioned boxes against recorded browser geometry.
 #![forbid(unsafe_code)]
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 fn px_f(n: f32) -> LengthValue {
@@ -425,6 +424,19 @@ fn a_display_none_root_has_an_empty_fragment() {
     let f = job.arena().get(id);
     assert_eq!((f.size.width, f.size.height), (px(0), px(0)));
     assert_eq!((f.children.iter().count(), f.border.left), (0, px(0)));
+}
+
+/// An empty absolute box with one horizontal inset fits its content (CSS
+/// Positioned Layout 3 §4.2).
+#[test]
+fn an_empty_absolute_box_with_one_horizontal_inset_shrinks_to_fit() {
+    let mut t = SimpleTree::default();
+    let mut root = sized(100., 100.);
+    root.position = Position::Relative;
+    let root = t.insert(None, root);
+    t.insert(Some(root), sized(10., 10.));
+    t.insert(Some(root), absolute(|s| s.inset[..2].fill(px_f(10.))));
+    assert_eq!(boxes(t, root, 400)[2].0.x, px(90));
 }
 
 /// An over-constrained absolute box ignores the inset at the containing

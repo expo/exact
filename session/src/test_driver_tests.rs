@@ -1,5 +1,4 @@
 use super::*;
-use crate::api::Range;
 use crate::test_faults::Release;
 use exact_engine_api::{FailureKind, Reply};
 use std::path::PathBuf;
@@ -18,6 +17,12 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/account_tests.rs"]
+mod account_tests;
+#[path = "test_driver_tests/activities_tests.rs"]
+mod activities_tests;
+#[path = "test_driver_tests/burst_tests.rs"]
+mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
 mod clock_budget_tests;
 #[path = "test_driver_tests/clock_real_tests.rs"]
@@ -26,31 +31,102 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_fetch_tests.rs"]
+mod defer_fetch_tests;
+
+#[path = "test_driver_tests/date_input_tests.rs"]
+mod date_input_tests;
+#[path = "test_driver_tests/defer_send_tests.rs"]
+mod defer_send_tests;
+#[path = "test_driver_tests/dialog_close_tests.rs"]
+mod dialog_close_tests;
+#[path = "test_driver_tests/element_action_tests.rs"]
+mod element_action_tests;
+#[path = "test_driver_tests/emit_tests.rs"]
+mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/focus_tests.rs"]
+mod focus_tests;
+#[path = "test_driver_tests/host_styles_tests.rs"]
+mod host_styles_tests;
+#[path = "test_driver_tests/hostless_tests.rs"]
+mod hostless_tests;
+#[path = "test_driver_tests/inert_dialog_tests.rs"]
+mod inert_dialog_tests;
+#[path = "test_driver_tests/live_read_tests.rs"]
+mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/motion_tests.rs"]
+mod motion_tests;
+#[path = "test_driver_tests/mutation_guide_tests.rs"]
+mod mutation_guide_tests;
+#[path = "test_driver_tests/off_screen_tests.rs"]
+mod off_screen_tests;
+#[path = "test_driver_tests/opened_http_tests.rs"]
+mod opened_http_tests;
+#[path = "test_driver_tests/script_actor_screen_tests.rs"]
+mod script_actor_screen_tests;
+#[path = "test_driver_tests/script_actor_tests.rs"]
+mod script_actor_tests;
+#[path = "test_driver_tests/script_http_tests.rs"]
+mod script_http_tests;
+#[path = "test_driver_tests/script_secrets_tests.rs"]
+mod script_secrets_tests;
+#[path = "test_driver_tests/shared_stream_tests.rs"]
+mod shared_stream_tests;
+#[path = "test_driver_tests/sound_tests.rs"]
+mod sound_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
 mod state_literal_tests;
+#[path = "test_driver_tests/step_limit_tests.rs"]
+mod step_limit_tests;
+#[path = "test_driver_tests/stream_tests.rs"]
+mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
+#[path = "test_driver_tests/unusable_reply_tests.rs"]
+mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
+#[path = "test_driver_tests/own_file_tests.rs"]
+mod own_file_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
+#[path = "test_driver_tests/remember_layout_tests.rs"]
+mod remember_layout_tests;
+#[path = "test_driver_tests/reminder_tests.rs"]
+mod reminder_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
 
+#[path = "test_driver_tests/answer_body_tests.rs"]
+mod answer_body_tests;
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
+#[path = "test_driver_tests/file_input_tests.rs"]
+mod file_input_tests;
+#[path = "test_driver_tests/long_reply_tests.rs"]
+mod long_reply_tests;
+#[path = "test_driver_tests/picture_tests.rs"]
+mod picture_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/sequence_tests.rs"]
+mod sequence_tests;
+#[path = "test_driver_tests/setting_address_tests.rs"]
+mod setting_address_tests;
+#[path = "test_driver_tests/target_tests.rs"]
+mod target_tests;
+#[path = "test_driver_tests/timeout_tests.rs"]
+mod timeout_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
 mod toggle_tap_tests;
 
@@ -109,6 +185,14 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, check).unwrap(),
         Answer::TestMatches(Err(_))
     ));
+    let mount = Op::TestViewMount {
+        node: find(&client, "add").unwrap().unwrap(),
+        event: "press".into(),
+    };
+    let Answer::TestViewMount(Err(why)) = call(&client, mount).unwrap() else {
+        panic!("a replay must refuse a view's mount");
+    };
+    assert!(why.contains("requires an authored test session"), "{why}");
     let wait = Step::Clock {
         arg: "until state draft == null within 1".into(),
         span: Default::default(),
@@ -126,7 +210,7 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));
-    let sources = crate::authored::Sources::read(&app).unwrap();
+    let sources = crate::authored::Sources::read(&app, None).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
         .call(Op::MountedAtRevision {
@@ -200,40 +284,6 @@ fn text_assertions_keep_only_authored_spaces_between_runs() {
 }
 
 #[test]
-fn collection_tests_mount_selectable_text() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"type Note = { id: string, title: string }
-collection notes: Note key id origin:
-  order (id)
-component Notes:
-  view:
-    column:
-      text "Notes" user-select="text" testId="heading"
-      list virtualized=true height=200 estimated-item-height=40:
-        for n in notes:
-          text n.title
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "read the heading":
-  expect text "heading" == "Notes"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
-}
-
-#[test]
 fn shared_fetch_responses_reach_each_fresh_session() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.contract"), APP).unwrap();
@@ -279,9 +329,7 @@ test "fresh":
 
 #[test]
 fn data_wait_does_not_advance_the_virtual_clock() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"component App:
   state phase = "ready"
   action finish:
@@ -291,10 +339,6 @@ fn data_wait_does_not_advance_the_virtual_clock() {
   view:
     text phase testId="phase"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "wait without firing the timer":
   clock data
   clock +99
@@ -302,9 +346,7 @@ fn data_wait_does_not_advance_the_virtual_clock() {
   clock +1
   expect text "phase" == "done"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "1 tests, 0 failed");
 }
@@ -384,23 +426,22 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let suite = crate::startup::SuitePlan::new(true, None);
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Development).unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
     for (index, test) in tests.iter().enumerate() {
-        run_case(
-            (&dir.0, &dir.0),
-            crate::built_carrier(),
-            test,
-            CompileMode::Development,
-            Some(&suite),
-            |_, run| {
-                assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
-                assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
-                if index == 0 {
-                    assert!(run.failures[0].contains("matched no release"), "{run:?}");
-                }
-                Ok(())
-            },
-        )
+        app.run(test, CompileMode::Development, |_, run| {
+            assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
+            assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
+            if index == 0 {
+                assert!(run.failures[0].1.contains("matched no release"), "{run:?}");
+            }
+            Ok(())
+        })
         .unwrap();
         // An edit between cases belongs to the next invocation, not this suite.
         std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
@@ -431,19 +472,21 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply| {
-                let mut foreign = work.capability.clone();
-                foreign.session += 1;
-                let verdict = call(
-                    client,
-                    Op::Answer {
-                        capability: foreign,
-                        reply,
-                    },
-                )?;
-                assert!(matches!(verdict, Answer::Verdict(Verdict::WrongSession)));
-                Err("wrong session".into())
-            }));
+            assert!(
+                table.deliver(Release::Fetch(&work), work.capability.ticket, |reply, _| {
+                    let mut foreign = work.capability.clone();
+                    foreign.session += 1;
+                    let verdict = call(
+                        client,
+                        Op::Answer {
+                            capability: foreign,
+                            reply,
+                        },
+                    )?;
+                    assert!(matches!(verdict, Answer::Verdict(Verdict::WrongSession)));
+                    Err("wrong session".into())
+                })
+            );
             assert_eq!(client.checkpoint(), before);
             assert_eq!(table.unmet().len(), 1);
             assert!(table.hits.is_empty());
@@ -475,11 +518,11 @@ fn an_aborted_test_reports_its_unused_failure() {
         |client, result| {
             assert_eq!(result.failures.len(), 2, "{result:?}");
             assert!(
-                result.failures[0].contains("matched no release"),
+                result.failures[0].1.contains("matched no release"),
                 "{result:?}"
             );
             assert!(
-                result.failures[1].contains("no control \"missing\""),
+                result.failures[1].1.contains("no control \"missing\""),
                 "{result:?}"
             );
             assert!(
@@ -584,6 +627,10 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
     };
     check(CompileMode::Development, 2);
     check(mode, 0);
+    let authored = CompileMode::Authored;
+    let site = |client: &mut Client, _| call(client, Op::PublishedSite("a".into()));
+    let (site, _) = run(&dir.0, crate::built_carrier(), &tests[0], authored, site).unwrap();
+    assert!(matches!(site, Answer::PublishedSite(Ok(_))), "{site:?}");
 }
 
 /// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
@@ -638,8 +685,9 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         verb: "test",
         host: None,
         target: Some(file.into()),
+        more: vec![],
         flags: Default::default(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: vec![],
         cwd: cwd.into(),
     }
@@ -647,6 +695,19 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
 
 fn exact_test(cwd: &Path, file: &str) -> exact_op::Outcome {
     crate::cli::authored_test(&request(cwd, file))
+}
+
+fn run_fixture(app: &str, tests: &str) -> exact_op::Outcome {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+    exact_test(&dir.0, "app.test.contract")
+}
+
+fn run_inline(app: &str) -> exact_op::Outcome {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    exact_test(&dir.0, "app.contract")
 }
 
 fn card_app(card: &str) -> Dir {
@@ -659,11 +720,10 @@ fn card_app(card: &str) -> Dir {
 
 /// The failures of each test the outcome reports, by name.
 fn failures(outcome: &exact_op::Outcome) -> Vec<(String, Vec<String>)> {
-    let rows = outcome.result["tests"]
+    outcome.result["tests"]
         .as_array()
-        .cloned()
-        .unwrap_or_default();
-    (rows.iter())
+        .into_iter()
+        .flatten()
         .map(|row| {
             let failed = row["failures"].as_array().unwrap().iter();
             let failed = failed.map(|f| f.as_str().unwrap().to_owned());
@@ -776,11 +836,7 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
             "components/Card.contract",
             "`Card` takes props (`id`)",
         ),
-        (
-            broken.as_str(),
-            "components/Card.contract",
-            "components/Card.contract: ",
-        ),
+        (broken.as_str(), "components/Card.contract", "[syntax-"),
         (
             CARD,
             "components/Gone.contract",
@@ -792,11 +848,12 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
         let outcome = exact_test(&dir.0, file);
         assert!(outcome.result.is_null(), "{file}: {:?}", outcome.result);
         let finding = &outcome.findings[0];
-        assert_eq!(
-            finding.id,
-            exact_diag::ids::SESSION_REFUSED.name,
-            "{says}: {finding:?}"
-        );
+        if card == broken {
+            assert_eq!(finding.id, "check.finding");
+            assert_eq!(finding.range.as_ref().unwrap().file, file);
+        } else {
+            assert_eq!(finding.id, "session.refused");
+        }
         assert!(
             finding.message.contains(says),
             "{says:?}: {}",
@@ -853,7 +910,9 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "4 tests, 0 failed");
+    let source = std::fs::read_to_string(notes.join("app.test.contract")).unwrap();
+    let tests = source.lines().filter(|l| l.starts_with("test ")).count();
+    assert_eq!(outcome.text, format!("{tests} tests, 0 failed"));
 }
 
 #[test]
@@ -949,13 +1008,12 @@ component App:
                 assert_eq!(observed.assertions.len(), 1, "{condition}: {observed:?}");
                 if condition == "visits == \"1\"" {
                     assert_eq!(
-                        observed.assertions[0],
+                        observed.assertions[0].1,
                         r#"state visits: expected == "1", got 1"#
                     );
                 }
-                assert!(
-                    observed.assertions[0].contains(condition.split_whitespace().next().unwrap())
-                );
+                let path = condition.split_whitespace().next().unwrap();
+                assert!(observed.assertions[0].1.contains(path));
                 Ok(())
             },
         )
@@ -1018,7 +1076,7 @@ component App:
         |_, observed| {
             assert!(observed.failures.is_empty(), "{observed:?}");
             assert_eq!(
-                observed.assertions,
+                messages(observed.assertions),
                 [
                     "state rows.length: expected == 3, got 2",
                     r#"state rows.length: expected == "2", got 2"#,
@@ -1112,7 +1170,7 @@ test "a container supplies no text baseline":
             assert!(result.failures.is_empty(), "{result:?}");
             if let Some(expected) = expected {
                 assert_eq!(result.assertions.len(), 1, "{result:?}");
-                assert!(result.assertions[0].contains(expected), "{result:?}");
+                assert!(result.assertions[0].1.contains(expected), "{result:?}");
             } else {
                 assert!(result.assertions.is_empty(), "{result:?}");
             }
@@ -1218,28 +1276,27 @@ test "second"
     }
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
-        rust: |_, _| Ok(None),
+        web: |_, _, _| false,
     };
-    let suite = crate::startup::SuitePlan::new(true, Some(build));
     let mode = CompileMode::Authored;
+    let plan = crate::startup::suite_source(&dir.0, mode).unwrap();
+    let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
     for (index, test) in tests.iter().enumerate() {
-        run_case(
-            (&dir.0, &dir.0),
-            crate::built_carrier(),
-            test,
-            mode,
-            Some(&suite),
-            |_, result| {
-                assert!(
-                    result.failures.is_empty() && result.assertions.is_empty(),
-                    "{result:?}"
-                );
-                assert_eq!(result.carrier_asks, 1);
-                Ok(())
-            },
-        )
+        app.run(test, mode, |_, result| {
+            assert!(
+                result.failures.is_empty() && result.assertions.is_empty(),
+                "{result:?}"
+            );
+            assert_eq!(result.carrier_asks, 1);
+            Ok(())
+        })
         .unwrap();
         if index == 0 {
             std::fs::remove_file(dir.0.join("app.ts")).unwrap();
@@ -1253,184 +1310,6 @@ test "second"
         refused.findings[0].message.contains("missing items.ts"),
         "{refused:?}"
     );
-}
-
-#[test]
-fn hostless_test_reads_and_types_date_and_time_inputs() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"com.example.sample","name":"Sample"},"host":{"ios":{}}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App:
-  state day = "2026-12-06"
-  state liveDay = "2026-12-06"
-  state log = ""
-  state meal = "12:30"
-  action pick(value: string):
-    day = value
-  action edit(value: string):
-    liveDay = value
-    log = "input " + value
-  action commit(value: string):
-    log = log + " change " + value
-  action pickMeal(value: string):
-    meal = value
-  view:
-    column:
-      input type="date" value=day min="2026-01-01" max="2026-12-31" change=pick aria-label="Day" testId="day"
-      input type="date" value=liveDay input=edit change=commit aria-label="Live day" testId="live-day"
-      input type="date" value=day disabled=true change=pick aria-label="Disabled day" testId="disabled-day"
-      input type="date" value=day readonly=true change=pick aria-label="Readonly day" testId="readonly-day"
-      input type="time" value=meal change=pickMeal aria-label="Meal" testId="meal"
-      text log testId="log"
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "Read the date":
-  expect state day == "2026-12-06"
-  expect text "day" == "2026-12-06"
-  expect text "meal" == "12:30"
-
-test "Change the date":
-  type "day" "2026-12-07"
-  expect state day == "2026-12-07"
-  expect text "day" == "2026-12-07"
-  type "day" ""
-  expect state day == ""
-  expect text "day" == ""
-  type "live-day" "2026-12-08"
-  expect state liveDay == "2026-12-08"
-  expect text "live-day" == "2026-12-08"
-  expect text "log" == "input 2026-12-08 change 2026-12-08"
-  type "meal" "08:45"
-  expect state meal == "08:45"
-  expect text "meal" == "08:45"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert!(
-        outcome.findings.is_empty(),
-        "date and time hostless tests must pass: {:?}",
-        outcome.findings
-    );
-    assert_eq!(outcome.text, "2 tests, 0 failed");
-
-    // Invalid dates, out-of-range dates, disabled, and readonly date controls are refused.
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "invalid leap day":
-  type "day" "2026-02-29"
-
-test "past max":
-  type "day" "2027-01-01"
-
-test "disabled date":
-  type "disabled-day" "2026-12-07"
-
-test "readonly date":
-  type "readonly-day" "2026-12-07"
-"#,
-    )
-    .unwrap();
-    let refused = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(refused.text, "4 tests, 4 failed", "{:?}", refused.findings);
-    assert_eq!(refused.findings.len(), 4, "{:?}", refused.findings);
-    for finding in &refused.findings {
-        assert!(
-            finding
-                .message
-                .contains("the Contract test's Type was refused"),
-            "unexpected finding: {finding:?}"
-        );
-    }
-}
-
-#[test]
-fn date_input_commit_survives_checkpoint_reopen_when_change_refuses() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App:
-  state day = "2026-12-06"
-  state n = 1
-  state log = ""
-  action edit(v: string):
-    day = v
-    n = 0.5
-  action commit(parts: string, v: string):
-    log = parts + v
-  view:
-    input type="date" value=day input=edit change=commit(range(n).join(",")) aria-label="Day" testId="day"
-"#,
-    )
-    .unwrap();
-    let test = parse(
-        &dir.0,
-        "test \"boot\":\n  expect state day == \"2026-12-06\"\n",
-        CompileMode::Authored,
-    )
-    .unwrap()
-    .remove(0);
-    run(
-        &dir.0,
-        crate::built_carrier(),
-        &test,
-        CompileMode::Authored,
-        |client, result| {
-            assert!(
-                result.assertions.is_empty() && result.failures.is_empty(),
-                "{result:?}"
-            );
-            let before = client.checkpoint();
-            let node = find(client, "day")?.expect("date node");
-            assert!(matches!(
-                call(
-                    client,
-                    Op::Input(Event::Text {
-                        node,
-                        text: "2026-12-07".into()
-                    })
-                )?,
-                Answer::Verdict(Verdict::Accepted)
-            ));
-            let after = client.checkpoint();
-            assert_ne!(after, before, "committed input must advance the checkpoint");
-            assert!(matches!(
-                call(client, Op::Reopen(after.clone()))?,
-                Answer::Url(_)
-            ));
-            assert_eq!(client.checkpoint(), after);
-            assert!(matches!(
-                call(client, Op::TestValue("day".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "2026-12-07"
-            ));
-            assert!(matches!(
-                call(client, Op::TestValue("n".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Number(v))) if (v - 0.5).abs() < 1e-9
-            ));
-            assert!(matches!(
-                call(client, Op::TestValue("log".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s.is_empty()
-            ));
-            assert!(matches!(
-                call(client, Op::Reopen(before.clone()))?,
-                Answer::Url(_)
-            ));
-            assert!(matches!(
-                call(client, Op::TestValue("day".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "2026-12-06"
-            ));
-            Ok(())
-        },
-    )
-    .unwrap();
 }
 
 #[test]
@@ -1498,3 +1377,28 @@ fn authored_drag_reads_the_live_offer_without_lifting_the_link() {
         bad.findings
     );
 }
+
+#[test]
+fn unsent_and_lost_writes_have_distinct_codes_in_exact_test() {
+    let app = include_str!("../../engine/core-engine/tests/timeouts/write-failures.contract")
+        .replace("`${f.code}|${f.reason}|${f.message}`", "f.code");
+    let outcome = run_fixture(
+        &app,
+        r#"test "a lost write and an unsent write":
+  before data
+  fail fetch "https://fixture.example/read" as unsent times 1
+  clock data
+  expect text "read" == "offline"
+  fail fetch "https://fixture.example/save" times 1
+  tap "save"
+  expect text "write" == "unknown"
+  fail fetch "https://fixture.example/save" as unsent times 1
+  tap "save"
+  expect text "write" == "offline"
+"#,
+    );
+    assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+    assert_eq!(outcome.text, "1 tests, 0 failed");
+}
+#[path = "test_driver_tests/kept_mutations_tests.rs"]
+mod kept_mutations_tests;

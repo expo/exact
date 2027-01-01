@@ -6,11 +6,22 @@ use crate::{
     verify_blob, verify_head, Blob, BundleManifest, DeliveryBootstrap, Error, EvolutionManifest,
     ReleaseId, Result, Schema,
 };
-use exact_trust::{sha256_bytes, verify_update, RingEd25519Verifier, TrustError, TrustState};
+use exact_trust::{
+    sha256_bytes, verify_update, RingEd25519Verifier, RootMetadata, TrustError, TrustState,
+    VerifierPolicy,
+};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod roots;
+pub use roots::RootList;
+
+mod macos;
+pub use macos::{
+    mac_build, mac_embedded_plan, mac_manifest, mac_saved_states, publish_mac, MAC_TARGET,
+};
 
 #[cfg(unix)]
 mod sets;
@@ -26,13 +37,120 @@ pub struct Comparison {
     pub manifest_bytes: u64,
     pub comparison: String,
     pub files: Vec<(PathBuf, Blob)>,
+    pub saved_states: bool,
+    /// The newest root in the releases compared.
+    pub root: String,
 }
 
 /// The record digest binds the operator's approval to the build whose
 /// evaluator accepts the verified candidate bytes.
 pub trait PlanCheck {
     fn record_sha256(&self) -> [u8; 32];
-    fn verify(&self, bootstrap_sha256: &str, plan: &[u8]) -> std::result::Result<(), String>;
+    /// The verified `app.ibc` carries the grants that the installed app must support.
+    fn verify(
+        &self,
+        route: Option<&str>,
+        bootstrap_sha256: &str,
+        prior: &[u8],
+        plan: (&str, &[u8]),
+        script: Option<&[u8]>,
+    ) -> std::result::Result<(), String>;
+}
+
+/// Checks supplied by the toolchain that reads the plans. Installed host admission uses
+/// the embedded plan; persisted-state admission also compares every rollback candidate.
+#[derive(Clone, Copy)]
+pub struct PlanNeeds {
+    /// The candidate, the installed plan and whether its release brought `app.ibc`, one of the
+    /// candidate's plans by name, its bytecode, and the newest release's plan.
+    pub installed: fn(
+        &BundleManifest,
+        (&[u8], bool),
+        (&str, &[u8]),
+        Option<&[u8]>,
+        Option<&[u8]>,
+    ) -> std::result::Result<(), String>,
+    pub persisted: fn(&[u8], &[u8], Option<&[u8]>) -> std::result::Result<bool, String>,
+}
+
+fn check_saved_states(
+    prior: (&Directory, &BundleManifest),
+    next: (&Directory, &BundleManifest),
+    newest: Option<(&Directory, &BundleManifest)>,
+    needs: PlanNeeds,
+) -> Result<bool> {
+    let mut checked = true;
+    let mut found = false;
+    for name in crate::plan_asset_names(next.1).filter(|name| prior.1.assets.contains_key(*name)) {
+        found = true;
+        let latest = newest
+            .filter(|(_, m)| m.assets.contains_key(name))
+            .map(|(dir, m)| asset(dir, m, name))
+            .transpose()?;
+        checked = (needs.persisted)(
+            &asset(prior.0, prior.1, name)?,
+            &asset(next.0, next.1, name)?,
+            latest.as_deref(),
+        )
+        .map_err(invalid)?
+            && checked;
+    }
+    Ok(found && checked)
+}
+
+fn check_plan_needs(
+    prior: (&Directory, &BundleManifest),
+    next: (&Directory, &BundleManifest),
+    needs: PlanNeeds,
+    build: Option<(&dyn PlanCheck, &str, Option<&str>)>,
+    newest: Option<(&Directory, &BundleManifest)>,
+) -> Result<bool> {
+    let ibc = next
+        .1
+        .assets
+        .contains_key("app.ibc")
+        .then(|| asset(next.0, next.1, "app.ibc"))
+        .transpose()?;
+    let plans: Vec<_> = crate::plan_asset_names(next.1).collect();
+    // An iOS app opens one of these plans. The manifest does not tell which.
+    let unread = |name: &&String| name.ends_with(".plan") && !plans.contains(&name.as_str());
+    let mut files = next.1.assets.keys();
+    if let Some(name) = files.find(unread).filter(|_| next.1.target == "ios-arm64") {
+        return Err(invalid(format!(
+            "No iOS app opens {name} and no check covers it. Remove it from the manifest."
+        )));
+    }
+    if build.is_some() && plans.is_empty() {
+        return Err(Error::MissingAsset("hello.plan".into()));
+    }
+    for &name in &plans {
+        let read = |(dir, m): (&Directory, &BundleManifest)| {
+            (m.assets.contains_key(name))
+                .then(|| asset(dir, m, name))
+                .transpose()
+        };
+        let old = read(prior)?.unwrap_or_default();
+        let latest = newest.map(read).transpose()?.flatten();
+        let plan = asset(next.0, next.1, name)?;
+        if let Some((build, base, route)) = build {
+            build
+                .verify(route, base, &old, (name, &plan), ibc.as_deref())
+                .map_err(invalid)?;
+        }
+        (needs.installed)(
+            next.1,
+            (&old, prior.1.assets.contains_key("app.ibc")),
+            (name, &plan),
+            ibc.as_deref(),
+            latest.as_deref(),
+        )
+        .map_err(invalid)?;
+    }
+    if plans.is_empty() && ibc.is_some() {
+        (needs.installed)(next.1, (&[], false), ("", &[]), ibc.as_deref(), None)
+            .map_err(invalid)?;
+    }
+    check_saved_states(prior, next, newest, needs)
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -82,22 +200,108 @@ fn configuration(app: &DeliveryBootstrap) -> crate::host::HostConfig {
     app.into_host_config(PathBuf::new(), PathBuf::new(), schema, Default::default())
 }
 
-fn authenticate(
+/// The roots after the one that `state` holds. A published chain serves every install, so it
+/// can name earlier roots, and the host skips those (LLP 1172.014 E3). Like the host, this counts
+/// the whole chain first, so a chain that is too long stays whole and its verification refuses it.
+fn after_held<'a>(state: &TrustState, chain: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
+    if chain.len() > exact_trust::MAX_ROOT_STEPS {
+        return chain;
+    }
+    let earlier = |(back, root): (usize, &&[u8])| {
+        exact_trust::parse_root(root).is_ok_and(|(_, root)| {
+            Some(root.version) == state.root_version.checked_sub(back as u64 + 1)
+                && (&root.domain, &root.channel) == (&state.domain, &state.channel)
+        })
+    };
+    let held = chain.iter().position(|root| *root == state.root_bytes);
+    let held = held.filter(|&end| chain[..end].iter().rev().enumerate().all(earlier));
+    &chain[held.map_or(0, |at| at + 1)..]
+}
+
+/// Refuses a chain that an app with root `held` cannot follow because it starts too late.
+fn check_reach(held: u64, chain: &[String]) -> Result<()> {
+    match chain.first().and_then(version) {
+        Some(first) if first > held.saturating_add(1) => Err(Error::Envelope(format!(
+            "the candidate's roots start at root {first}, too late for installed apps that hold root {held}. These installs need a new binary, with an origin of its own"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn version(root: &String) -> Option<u64> {
+    Some(exact_trust::parse_root(root.as_bytes()).ok()?.1.version)
+}
+
+/// An app can hold the newest root of the release before. A release that neither names that root
+/// nor starts at the one after it would leave the app behind. The signatures between the two are
+/// checked when the candidate is verified from the trust that the earlier release left.
+fn check_history(prior: &[String], next: &[String]) -> Result<()> {
+    let Some(last) = prior.last() else {
+        // That release is from before the first renewal, also when a later root verifies it.
+        return check_reach(1, next);
+    };
+    if next.contains(last) {
+        return Ok(());
+    }
+    let held = version(last).unwrap_or(0);
+    check_reach(held, next)?;
+    if next.first().and_then(version) == held.checked_add(1) {
+        return Ok(());
+    }
+    Err(Error::Envelope(
+        "the candidate lacks the newest root of the release before it; sign with the newest roots.json".into(),
+    ))
+}
+
+/// Verifies a candidate for the installs of one binary, which can still hold its root.
+fn admit(
     state: &TrustState,
     metadata: &SignedUpdateMetadata,
     at: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
-    let roots: Vec<_> = metadata.root_chain.iter().map(String::as_bytes).collect();
+    check_reach(state.root_version, &metadata.root_chain)?;
+    let policy = VerifierPolicy::app(state.targets_seq_floor);
+    authenticate(state, metadata, at, policy).map_err(|error| match error {
+        Error::Trust(TrustError::SequenceRange { seq, end }) => Error::Envelope(format!(
+            "the candidate has sequence {seq}, and an installed app takes none from {end} until the root is renewed. Sign it again with exact sign, which chooses the sequence"
+        )),
+        Error::Trust(TrustError::ChainTooLong { steps, max }) => Error::Envelope(format!(
+            "the candidate names {steps} roots, and an installed app accepts no more than {max}. Sign it again with exact sign"
+        )),
+        error => error,
+    })
+}
+
+fn authenticate(
+    state: &TrustState,
+    metadata: &SignedUpdateMetadata,
+    at: u64,
+    policy: VerifierPolicy,
+) -> Result<exact_trust::VerifiedOutcome> {
+    let chain: Vec<_> = metadata.root_chain.iter().map(String::as_bytes).collect();
     verify_update(
         state,
         Some(at),
-        &roots,
+        after_held(state, &chain),
         metadata.timestamp.as_deref().map(str::as_bytes),
         metadata.targets.as_bytes(),
         &RingEd25519Verifier,
-        Default::default(),
+        policy,
     )
     .map_err(|e| Error::Trust(e.error))
+}
+
+/// The root that an app holds after it takes this release.
+fn held_root(verified: &exact_trust::VerifiedOutcome) -> Result<String> {
+    String::from_utf8(verified.next_state.root_bytes.clone()).map_err(|e| invalid(e.to_string()))
+}
+
+fn issued_at(meta: &SignedUpdateMetadata) -> Result<u64> {
+    match &meta.timestamp {
+        Some(ts) => exact_trust::parse_timestamp(ts.as_bytes()).map(|(_, t)| t.issued_at),
+        None => exact_trust::parse_targets(meta.targets.as_bytes()).map(|(_, t)| t.issued_at),
+    }
+    .map_err(Error::Trust)
 }
 
 // A recovery snapshot can outlive its short-lived timestamp. Authenticate it only
@@ -107,15 +311,18 @@ fn historical(
     meta: &SignedUpdateMetadata,
     now: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
-    let issued = match &meta.timestamp {
-        Some(ts) => exact_trust::parse_timestamp(ts.as_bytes()).map(|(_, t)| t.issued_at),
-        None => exact_trust::parse_targets(meta.targets.as_bytes()).map(|(_, t)| t.issued_at),
-    }
-    .map_err(Error::Trust)?;
+    let issued = issued_at(meta)?;
     if issued > now {
         return Err(Error::Schema("recovery snapshot is dated in the future"));
     }
-    authenticate(state, meta, issued)
+    // It can have any sequence, also the one that the binary names as its floor. Its successor has
+    // to pass the floor and the limit of the root.
+    let state = TrustState {
+        targets_seq_floor: 0,
+        targets_sha256: [0; 32],
+        ..state.clone()
+    };
+    authenticate(&state, meta, issued, Default::default())
 }
 
 fn content(
@@ -151,14 +358,8 @@ fn check_advance(
     if release.sequence <= id.sequence {
         return Err(Error::Schema("candidate must follow the recovery sequence"));
     }
-    if !metadata.root_chain.starts_with(&prior.root_chain) {
-        return Err(Error::Envelope(
-            "candidate root history differs from recovery".into(),
-        ));
-    }
-    let mut next = metadata.clone();
-    next.root_chain.drain(..prior.root_chain.len());
-    authenticate(&verified.next_state, &next, now)?;
+    check_history(&prior.root_chain, &metadata.root_chain)?;
+    authenticate(&verified.next_state, metadata, now, Default::default())?;
     Ok(())
 }
 
@@ -219,9 +420,20 @@ pub fn compare(
     candidate: &Path,
     stage: Option<(&str, PathBuf)>,
 ) -> Result<Comparison> {
-    compare_with(bootstrap, recovery, candidate, stage, None, |_, _, _| {
-        Err("Use a publisher with Linux support.".into())
-    })
+    let linux = "Use a publisher with Linux support.";
+    let needs = PlanNeeds {
+        installed: |_, _, _, _, _| Ok(()),
+        persisted: |_, _, _| Ok(false),
+    };
+    compare_with(
+        bootstrap,
+        recovery,
+        candidate,
+        stage,
+        None,
+        needs,
+        |_, _, _| Err(linux.into()),
+    )
 }
 
 /// Keep plan checks in the toolchain that supplies each host.
@@ -231,6 +443,7 @@ pub fn compare_with(
     candidate: &Path,
     stage: Option<(&str, PathBuf)>,
     ios: Option<&dyn PlanCheck>,
+    needs: PlanNeeds,
     validate: impl FnOnce(
         &DeliveryBootstrap,
         (&BundleManifest, &[u8]),
@@ -241,7 +454,12 @@ pub fn compare_with(
     let raw = input(bootstrap)?;
     let (app, _) = DeliveryBootstrap::parse_for_launch(&raw)?;
     let linux = app.target.starts_with("linux-x86_64/");
-    if !linux && !matches!(app.target.as_str(), "ios-arm64" | "android-arm64") {
+    if !linux
+        && !matches!(
+            app.target.as_str(),
+            "ios-arm64" | "android-arm64" | MAC_TARGET
+        )
+    {
         return Err(Error::Envelope(format!(
             "unsupported update target {}",
             app.target
@@ -263,10 +481,12 @@ pub fn compare_with(
     let manifest_bytes = signed
         .as_ref()
         .map_or(&bytes[..], |m| m.manifest.as_bytes());
+    let mut root = held_root(&verified)?;
     let (release, new) = if let Some(metadata) = &signed {
-        let current = authenticate(&state, metadata, now)?;
+        let current = admit(&state, metadata, now)?;
         let (release, manifest) = verify_head(&current, manifest_bytes, &config.envelope)?;
         check_advance(id, &prior, &verified, release, metadata, now)?;
+        root = held_root(&current)?;
         (Some(release), manifest)
     } else {
         let m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
@@ -274,10 +494,15 @@ pub fn compare_with(
         (None, m)
     };
     let src = blobs(candidate)?;
+    let base = sha256_bytes(&raw);
+    let bootstrap_sha256 = encode_hex(base);
+    if ios.is_some() && app.target != "ios-arm64" {
+        return Err(invalid("select an iOS bootstrap for --ios-build"));
+    }
     if linux {
         if std::iter::once(id)
             .chain(release)
-            .any(|r| !(1..(1u64 << 53)).contains(&r.sequence))
+            .any(|r| !(1..=exact_trust::MAX_SEQUENCE).contains(&r.sequence))
         {
             return Err(Error::Schema(
                 "Linux sequences must be positive and below 2^53",
@@ -289,6 +514,15 @@ pub fn compare_with(
             (&new, &asset(&src, &new, "app.exact")?),
         )
         .map_err(Error::Envelope)?;
+    } else if app.target == MAC_TARGET {
+        for manifest in [&old, &new] {
+            macos::check_files(&app, manifest)?;
+            if manifest.schema.writes != app.schema_version
+                || !manifest.schema.reads(app.schema_version)
+            {
+                return Err(Error::Schema("keep the shipped Mac data schema"));
+            }
+        }
     } else {
         check_data(
             app.schema_version,
@@ -298,20 +532,20 @@ pub fn compare_with(
             &evolution(&src, &new)?,
         )?;
     }
+    let saved_states = check_plan_needs(
+        (&source, &old),
+        (&src, &new),
+        needs,
+        ios.map(|build| (build, bootstrap_sha256.as_str(), None)),
+        None,
+    )?;
 
-    let base = sha256_bytes(&raw);
     let digest = sha256_bytes(manifest_bytes);
     let mut comp = base.to_vec();
     comp.extend(id.sequence.to_be_bytes());
     comp.extend(id.manifest_sha256);
     comp.extend(digest);
     if let Some(build) = ios {
-        if app.target != "ios-arm64" {
-            return Err(invalid("select an iOS bootstrap for --ios-build"));
-        }
-        build
-            .verify(&encode_hex(base), &asset(&src, &new, "hello.plan")?)
-            .map_err(invalid)?;
         comp.extend(build.record_sha256());
     }
     let comparison = encode_hex(sha256_bytes(&comp));
@@ -328,7 +562,7 @@ pub fn compare_with(
         files = content(&src, &new, Some(temp.path()))?;
         record::sync_dir(&temp.path().join("blobs"))?;
         record::write_bytes(&temp.path().join("candidate.json"), &bytes)?;
-        authenticate(&state, signed.as_ref().unwrap(), clock()?)?;
+        admit(&state, signed.as_ref().unwrap(), clock()?)?;
         // create_dir reserves this exact destination even against a second writer.
         fs::create_dir(&out)?;
         if let Err(e) = fs::rename(temp.path().join("blobs"), out.join("blobs")) {
@@ -357,13 +591,65 @@ pub fn compare_with(
         content(&src, &new, None)?;
     }
     Ok(Comparison {
+        root,
+        saved_states,
         target: app.target,
         recovery: id,
         release,
-        bootstrap_sha256: encode_hex(base),
+        bootstrap_sha256,
         manifest_sha256: encode_hex(digest),
         manifest_bytes: manifest_bytes.len() as u64,
         comparison,
         files,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_trust::*;
+
+    #[test]
+    fn a_release_keeps_or_passes_the_newest_root_before_it() {
+        let key = PublicKeyEntry {
+            key_id: key_id(&[1; 32]),
+            public_key: [1; 32],
+        };
+        let role = RoleKeys {
+            threshold: 1,
+            keys: vec![key.clone()],
+        };
+        let root = |version| {
+            let root = RootMetadata {
+                domain: "example.app".into(),
+                channel: "stable".into(),
+                version,
+                issued_at: 1,
+                expires_at: 2,
+                freshness: FreshnessPolicy::Automated { max_age_secs: 1 },
+                max_targets_validity: 1,
+                root: role.clone(),
+                targets: role.clone(),
+                timestamp: role.clone(),
+            };
+            let signature = SignatureEntry {
+                key_id: key.key_id.clone(),
+                signature: [0; 64],
+            };
+            encode_envelope(&serialize_root(&root), &[signature])
+        };
+        let chain = |versions: &[u64]| versions.iter().copied().map(root).collect::<Vec<_>>();
+        let follows = |prior: &[u64], next: &[u64]| check_history(&chain(prior), &chain(next));
+        for (prior, next) in [(&[][..], &[][..]), (&[2], &[2, 3]), (&[2], &[3, 4])] {
+            follows(prior, next).unwrap();
+        }
+        for next in [&[][..], &[2], &[5], &[4, 5]] {
+            assert_eq!(follows(&[2, 3], next).is_ok(), next == [4, 5], "{next:?}");
+        }
+        // A release without a chain can have reached apps that hold root 1.
+        for (prior, next) in [(&[][..], &[3, 4][..]), (&[2, 3], &[5])] {
+            let error = follows(prior, next).unwrap_err().to_string();
+            assert!(error.contains("need a new binary"), "{error}");
+        }
+    }
 }

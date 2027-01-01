@@ -1,11 +1,22 @@
 import UIKit
 
+/// What a label shows, with the attributes that it lays out.
+@MainActor func shownText(_ label: UILabel) -> NSAttributedString? {
+  if let rich = label.attributedText, rich.length > 0 { return rich }
+  guard let plain = label.text, !plain.isEmpty else { return nil }
+  let style = NSMutableParagraphStyle()
+  style.alignment = label.textAlignment
+  style.lineBreakMode = label.lineBreakMode
+  return NSAttributedString(
+    string: plain, attributes: [.font: label.font as Any, .paragraphStyle: style])
+}
+
 // Use the attributed string the label shows, including the authored fixed
 // line height, tab stops and run fonts. Coordinates are local to the label.
 @MainActor
 final class SelectionLayout {
   let storage: NSTextStorage
-  let layout = NSLayoutManager()
+  let layout = labelLayout(SelectionLayout.self)
   let container: NSTextContainer
   let offset: CGPoint
 
@@ -18,6 +29,7 @@ final class SelectionLayout {
     var text = source
     var breaks = [Int]()
     var display = label
+    var top: CGFloat?
     #if TYPOGRAPHY
       if let styled = label as? PlainTypographyLabel {
         // The projected text can wrap to a different number of lines.
@@ -28,13 +40,26 @@ final class SelectionLayout {
           display.attributedText = text
         }
         bounds = styled.selectionBounds(for: display)
+        if normalLines(styled, display, bounds.width) != nil { top = bounds.minY }
       }
     #endif
     insertions = breaks
     storage = NSTextStorage(attributedString: text)
+    // A label wraps a paragraph and shortens its last line. TextKit would shorten the first.
+    if label.numberOfLines != 1, label.lineBreakMode == .byTruncatingTail {
+      let styles = storage
+      storage.enumerateAttribute(
+        .paragraphStyle, in: NSRange(location: 0, length: storage.length)
+      ) { value, range, _ in
+        guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+        else { return }
+        style.lineBreakMode = .byWordWrapping
+        styles.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+    }
     let area = display.textRect(
       forBounds: bounds, limitedToNumberOfLines: label.numberOfLines)
-    offset = CGPoint(x: bounds.minX, y: area.minY)
+    offset = CGPoint(x: bounds.minX, y: top ?? area.minY)
     container = NSTextContainer(
       size: CGSize(width: max(0, bounds.width), height: .greatestFiniteMagnitude))
     layout.delegate = label as? NSLayoutManagerDelegate
@@ -52,7 +77,7 @@ final class SelectionLayout {
     position + insertions.prefix { $0 <= position }.count
   }
 
-  private func source(_ position: Int) -> Int {
+  func source(_ position: Int) -> Int {
     var cursor = position
     for at in insertions {
       if at >= cursor { break }
@@ -81,7 +106,17 @@ final class SelectionLayout {
     return level & 1 == 0 ? .leftToRight : .rightToLeft
   }
 
-  func rectangles(_ range: NSRange, firstIn clip: CGRect? = nil) -> [CGRect] {
+  /// Whether the character stands in a visible line and before its ellipsis.
+  func shows(_ position: Int) -> Bool {
+    let glyph = layout.glyphIndexForCharacter(at: displayed(position))
+    guard NSLocationInRange(glyph, layout.glyphRange(for: container)) else { return false }
+    let hidden = layout.truncatedGlyphRange(inLineFragmentForGlyphAt: glyph)
+    return hidden.location == NSNotFound || glyph < hidden.location
+  }
+
+  /// `trimmed` leaves out the white space at the end of a wrapped line.
+  func rectangles(_ range: NSRange, firstIn clip: CGRect? = nil, trimmed: Bool = false) -> [CGRect]
+  {
     let mapped = NSRange(displayed(range.location)..<displayed(NSMaxRange(range)))
     let glyphs = layout.glyphRange(forCharacterRange: mapped, actualCharacterRange: nil)
     var pieces: [CGRect] = []
@@ -95,6 +130,14 @@ final class SelectionLayout {
         if hidden.location != NSNotFound {
           cut = NSIntersectionRange(cut, NSRange(location: 0, length: hidden.location))
         }
+      }
+      if trimmed, NSMaxRange(cut) == NSMaxRange(row), NSMaxRange(row) < self.layout.numberOfGlyphs {
+        while cut.length > 0,
+          let last = Unicode.Scalar(
+            self.storage.mutableString.character(
+              at: self.layout.characterIndexForGlyph(at: NSMaxRange(cut) - 1))),
+          CharacterSet.whitespacesAndNewlines.contains(last)
+        { cut.length -= 1 }
       }
       guard cut.length > 0, used.width > 0 else { return }
       let index = self.layout.characterIndexForGlyph(at: cut.location)
@@ -132,3 +175,5 @@ final class SelectionLayout {
     return CGRect(x: right ? rect.maxX : rect.minX, y: rect.minY, width: 1, height: rect.height)
   }
 }
+
+@inline(__always) private func labelLayout<T>(_: T.Type) -> NSLayoutManager { NSLayoutManager() }

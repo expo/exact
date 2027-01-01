@@ -623,6 +623,74 @@ fn tempfile_app(name: &str, contract: &str) -> Fixture {
 }
 
 #[test]
+#[ignore = "drives a native scroll pan, button and field on an iPhone simulator"]
+fn ios_tests_read_the_presented_title_and_edit_a_native_field() {
+    for renderer in ["platform", "uniform"] {
+        reads_and_edits(renderer);
+    }
+}
+
+fn reads_and_edits(renderer: &str) {
+    let app = tempfile_app("authored", include_str!("support/authored/app.contract"));
+    let manifest = serde_json::json!({"name": "Fixture", "renderer": renderer,
+        "app": {"id": "org.exact.authored", "name": "Fixture"}});
+    std::fs::write(app.0.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        app.0.join("app.test.contract"),
+        include_str!("support/authored/app.test.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.0.join("wrong.test.contract"),
+        r#"test "wrong title" on web, ios
+  expect text "title" == "Changed"
+  expect text "missing" == ""
+  expect text "hidden" == "Hidden"
+  tap "clear"
+  expect text "title" == ""
+  back
+test "disabled" on ios
+  tap "disabled"
+test "wrong axis" on ios
+  tap "list" drag -80 0 over 300
+"#,
+    )
+    .unwrap();
+    let out = exact(
+        &app.0,
+        &["test", "ios", "app.test.contract", "wrong.test.contract"],
+    )
+    .unwrap();
+    assert_eq!(out["exit_code"], 1, "{out}");
+    let rows = out["result"]["tests"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row.get("unknown").is_none()), "{out}");
+    assert_eq!(
+        rows[0]["inputs"],
+        serde_json::json!([
+            "open /",
+            "drag list 0 -80 over 300",
+            "press clear",
+            "type draft"
+        ])
+    );
+    assert!(rows[0]["checkpoint"].is_null());
+    assert!(rows[1]["checkpoint"].is_string());
+    let lines = [2, 3, 4, 7, 9, 11];
+    assert_eq!(
+        out["findings"].as_array().unwrap().len(),
+        lines.len(),
+        "{out}"
+    );
+    for (i, line) in lines.into_iter().enumerate() {
+        let finding = &out["findings"][i];
+        assert_eq!(finding["id"], "verify.false");
+        assert_eq!(finding["range"]["file"], "wrong.test.contract");
+        assert_eq!(finding["range"]["line"], line);
+    }
+}
+
+#[test]
 #[ignore = "drives UIKit controls on an iOS simulator"]
 fn targeted_inputs_require_a_native_target() {
     let app = tempfile_app("inputs", include_str!("support/native-input.contract"));
@@ -731,4 +799,104 @@ fn record_array_wait_reads_ios() {
     run(&["wait", "ios", "--state", "total == 3", "--within", "0"]);
     run(&["press", "ios", "change"]);
     run(&["wait", "ios", "--state", "total == 7", "--within", "0"]);
+}
+
+#[test]
+#[ignore = "runs VoiceOver actions on an iOS simulator"]
+fn seeded_ios_element_actions_use_the_names_uikit_offers() {
+    let app = tempfile_app(
+        "element-actions",
+        include_str!("support/element-actions.contract"),
+    );
+    let run = |words: &[&str]| exact(&app.0, words).unwrap();
+    let opened = run(&["open", "ios", "/"]);
+    assert_eq!(opened["verdict"], "pass", "{opened}");
+    let status = || run(&["show", "ios", "status"])["result"]["texts"].clone();
+    let action = |id, name| run(&["press", "ios", id, "--action", name]);
+    let refused = |id, name, why: &str| {
+        let reply = action(id, name);
+        let finding = &reply["findings"][0];
+        assert_eq!(finding["id"], "session.refused", "{reply}");
+        assert!(
+            finding["message"].as_str().unwrap().contains(why),
+            "{reply}"
+        );
+    };
+    let press = |id, name, expected| {
+        let reply = action(id, name);
+        assert_eq!(reply["result"]["through"], "platform", "{reply}");
+        assert_eq!(status(), serde_json::json!([expected]));
+    };
+    let typed = run(&["type", "ios", "field", "--text", "draft"]);
+    assert_eq!(typed["verdict"], "pass", "{typed}");
+    // Seed the visible caption in place of the name VoiceOver speaks.
+    refused(
+        "qty",
+        "Zero",
+        r#""qty" offers no action "Zero". It offers "Reset quantity", "Break""#,
+    );
+    let missing = action("missing", "Reset quantity");
+    assert_eq!(
+        missing["findings"][0]["id"], "session.no-target",
+        "{missing}"
+    );
+    refused("hidden", "Reset quantity", "no screen reader reaches");
+    refused("order", "Zero", r#"It offers "Reset quantity""#);
+    refused(
+        "qty",
+        "Break",
+        r#""qty" action "Break" was refused: NonFiniteValue { name: "far" }"#,
+    );
+    assert_eq!(status(), serde_json::json!(["3::editing"]));
+    press("qty", "Reset quantity", "1:R:editing");
+    refused(
+        "qty",
+        "Reset quantity",
+        "the button of that action is disabled",
+    );
+    refused("title", "Remove", r#"It offers "Delete""#);
+    press("title", "Delete", "1:RD:editing");
+    press("a", "Move down", "1:RDa:editing");
+    press("b", "Move up", "1:RDab:editing");
+}
+
+#[test]
+#[ignore = "reads custom actions in a dialog and a route sheet on an iOS simulator"]
+fn seeded_ios_element_actions_in_presented_content() {
+    let app = tempfile_app(
+        "sheet-actions",
+        include_str!("support/sheet-actions.contract"),
+    );
+    let run = |words: &[&str]| exact(&app.0, words).unwrap();
+    let pass = |words: &[&str]| {
+        let reply = run(words);
+        assert_eq!(reply["verdict"], "pass", "{reply}");
+    };
+    pass(&["open", "ios", "/"]);
+    pass(&["press", "ios", "page", "--action", "Add"]);
+    pass(&["press", "ios", "total", "--action", "Add"]);
+    pass(&["press", "ios", "dialog-open"]);
+    let covered = run(&["press", "ios", "total", "--action", "Add"]);
+    assert_eq!(
+        covered["findings"][0]["message"],
+        "press `total`: no screen reader reaches the element now",
+        "{covered}"
+    );
+    let miss = run(&["press", "ios", "title", "--action", "Remove"]);
+    assert_eq!(
+        miss["findings"][0]["message"], r#""title" offers no action "Remove". It offers "Delete""#,
+        "{miss}"
+    );
+    pass(&["press", "ios", "title", "--action", "Delete"]);
+    pass(&["press", "ios", "close"]);
+    pass(&["press", "ios", "open"]);
+    let covered = run(&["press", "ios", "page", "--action", "Add"]);
+    assert_eq!(
+        covered["findings"][0]["message"], "press `page`: no screen reader reaches the element now",
+        "{covered}"
+    );
+    // The link has no view of its own. UIKit lists it on the presented page.
+    pass(&["press", "ios", "more", "--action", "Plus"]);
+    let count = run(&["show", "ios", "count"]);
+    assert_eq!(count["result"]["texts"], serde_json::json!(["Form 4"]));
 }

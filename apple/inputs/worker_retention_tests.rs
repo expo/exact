@@ -11,6 +11,8 @@ fn sample_work(ticket: Ticket) -> Work<WorkerCapability> {
                 ticket,
                 kind: Kind::OneShot,
             },
+            limit: 0,
+            picture: None,
             #[cfg(exact_mac_calls)]
             app_call: None,
             #[cfg(exact_mac_modules)]
@@ -79,7 +81,7 @@ fn worker_session_reclaims_burst_queues_scroll_cache_and_url_buffer() {
         s.receive_requests(burst_work, burst_cancelled);
         assert!(s.work_queue.capacity() > 32);
         assert!(s.cancelled_queue.capacity() > 32);
-        extern "C" fn drop_req(_: *mut c_void, req: *mut c_void) {
+        extern "C" fn drop_req(_: *mut c_void, req: *mut c_void, _: u32) {
             unsafe { exact_worker_carrier_release(req) };
         }
         extern "C" fn ignore_abort(_: *mut c_void, _: u64) {}
@@ -98,7 +100,7 @@ fn worker_session_reclaims_burst_queues_scroll_cache_and_url_buffer() {
             s.cancelled_queue.capacity()
         );
 
-        let req = Box::into_raw(Box::new(sample_work(500))).cast();
+        let req = carrier_ffi::into_request(sample_work(500));
         let reply = Box::into_raw(Box::new(Reply::Response {
             status: 200,
             headers: vec![],
@@ -112,7 +114,7 @@ fn worker_session_reclaims_burst_queues_scroll_cache_and_url_buffer() {
         exact_worker_carrier_release(req);
 
         let mut ended = WorkerSession::default();
-        let req2 = Box::into_raw(Box::new(sample_work(501))).cast();
+        let req2 = carrier_ffi::into_request(sample_work(501));
         let reply2 = Box::into_raw(Box::new(Reply::Response {
             status: 200,
             headers: vec![],

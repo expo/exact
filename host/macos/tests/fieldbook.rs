@@ -163,6 +163,75 @@ fn fieldbook_app_declares_the_workspace_and_receives_storage_calls() {
     config.validate_workspace(plan).unwrap();
     assert_eq!(config.store_sources.len(), 6);
     assert!(!config.store_sources.iter().any(|s| s == "writingStats"));
+}
+
+#[test]
+fn fieldbook_workspace_save_requires_one_button_and_an_observable_write() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
+    let mut config = exact_macos::MacosAppConfig::load(&app).unwrap();
+    let plan = &FIELDBOOK.0;
+    let header = |config: &_| emit_links(&select_for_plan(plan, config, true)).0;
+    assert!(header(&config).contains("exact_mac_calls_begin_save"));
+    let binding = config.workspace.as_mut().unwrap();
+    assert_eq!(binding.save_button.as_deref(), Some("save-note"));
+    for button in ["missing", "timer-display", "preview-btn"] {
+        config.workspace.as_mut().unwrap().save_button = Some(button.into());
+        let why = config.validate_workspace(plan).unwrap_err();
+        assert!(why.contains("saveButton") && why.contains("press"), "{why}");
+    }
+    let binding = config.workspace.as_mut().unwrap();
+    binding.save_button = None;
+    assert!(!header(&config).contains("exact_mac_calls_begin_save"));
+    let binding = config.workspace.as_mut().unwrap();
+    binding.save_button = Some("save-note".into());
+    binding.unsaved_indicator = None;
+    assert!(config
+        .validate_workspace(plan)
+        .unwrap_err()
+        .contains("unsavedIndicator"));
+}
+
+#[path = "../../../apple/src/mac_calls/save.rs"]
+mod review;
+
+#[test]
+fn fieldbook_workspace_save_waits_for_its_own_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut window = Window::open(&fieldbook(), dir.path(), 1);
+    window.event("new-note-btn", None);
+    window.event("sheet-create", None);
+    window.event("editor-body", Some("Last edit"));
+    let save = window.press_holding("save-note", "saveNote");
+    let write =
+        exact_core_plan::workspace_save(&FIELDBOOK.0, "save-note", "unsaved-indicator").unwrap();
+    let mut review = review::Save::Armed(write.join("\0"));
+    review.issue(&save, save.capability.info().ticket);
+    let checkpoint = window.press_holding("pin-btn", "checkpointDraft");
+    review.issue(&checkpoint, checkpoint.capability.info().ticket);
+    for (call, saved) in [(checkpoint, false), (save, true)] {
+        let reply = window.store.call(&call.source, &call.args);
+        assert!(matches!(reply, Reply::Called(Ok(_))));
+        review.answer(call.capability.info().ticket, &reply);
+        assert_eq!(
+            window.engine.deliver(&call.capability, reply),
+            Verdict::Accepted
+        );
+        assert_eq!(matches!(review, review::Save::Finished(true)), saved);
+        if !saved {
+            window.drain();
+            assert!(matches!(review, review::Save::Pending(_)));
+            assert_eq!(window.label("unsaved-indicator"), "Saving…");
+        }
+    }
+    window.drain();
+    assert_eq!(window.label("unsaved-indicator"), "Unsaved changes");
+}
+
+#[test]
+fn the_typescript_source_is_admitted_with_the_pinned_tools() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
+    let plan = FIELDBOOK.0.as_ref();
     let admitted = exact_macos::admit_plan(plan, &app, false);
     if exact_js_ts_build::Tools::resolve().is_ok() {
         admitted.unwrap();
@@ -388,6 +457,11 @@ fn edit_save_recover_a_stale_draft_and_reopen_through_the_real_contract() {
     reopened.event("delete-btn", None);
     reopened.event("delete-confirm-btn", None);
     assert_eq!(page(&mut reopened.store, "", 0, 0.)[2], Number(1.));
+}
+
+#[test]
+fn library_pages_search_and_edit_without_truncation() {
+    check_library(2);
 }
 
 #[test]
@@ -801,6 +875,7 @@ fn native_typing_traits_select_field_hints_in_isolation() {
             "-exact-smart-quotes=false",
             "-exact-smart-dashes=false",
             "-exact-text-replacement=false",
+            "-exact-smart-insert-delete=false",
             "spellcheck=false",
             r#"autocorrect="off""#,
         ] {
@@ -823,6 +898,7 @@ fn native_typing_traits_require_text_and_booleans() {
         "row -exact-smart-quotes=false",
         r#"input type="checkbox" aria-label="Done" -exact-smart-dashes=true"#,
         r#"textarea aria-label="Draft" -exact-text-replacement="off""#,
+        "text \"Draft\" -exact-smart-insert-delete=false",
     ] {
         assert!(
             contract::compile(&format!("component App:\n  view:\n    {node}\n")).is_err(),
@@ -832,9 +908,13 @@ fn native_typing_traits_require_text_and_booleans() {
 }
 
 #[test]
-fn markdown_editor_selects_only_editable_markdown_plans() {
+fn markdown_editor_links_only_for_markdown_fields() {
     let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
     for (view, expected) in [
+        (
+            r#"textarea value=draft readonly=true markup="markdown" aria-label="Body""#,
+            true,
+        ),
         (
             r#"textarea bind=draft markup="markdown" aria-label="Body""#,
             true,
@@ -863,9 +943,11 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
             "{view}"
         );
         assert_eq!(links.contains("class MacMarkdownArea:"), expected, "{view}");
+        assert_eq!(links.contains("class MacTaskBox:"), expected, "{view}");
         assert_eq!(links.contains("class MacInlineImage:"), expected, "{view}");
         assert_eq!(links.contains("import libxml2"), expected, "{view}");
         if expected {
+            assert!(links.contains("func deliverMarked("), "{view}");
             assert!(selected.native_hints && !selected.no_std);
             assert!(links.contains(r#"["http", "https", "mailto", "tel"].contains(scheme)"#));
             assert_ne!(
@@ -874,6 +956,22 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
             );
         }
     }
+}
+
+#[test]
+fn plain_atoms_keep_the_reader_without_markdown_controls() {
+    let source = r#"atom at prefix="@"
+component App:
+  view:
+    textarea aria-label="To" value="@ann" atoms="at" atomFaces=[]
+"#;
+    let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
+    let plan = contract::compile(source).unwrap();
+    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    let (header, links) = exact_macos::links::emit_links(&selected);
+    assert!(header.contains("exact_mac_markdown("));
+    assert!(links.contains("func applyAtoms("));
+    assert!(!links.contains("class MacTaskBox:"));
 }
 
 #[test]
@@ -896,10 +994,58 @@ component App:
         .replace("FIELD", field)
         .replace("TYPE", ty);
         let plan = contract::compile(&source).unwrap();
-        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
         let (header, links) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_mac_window_page("), expected);
         assert_eq!(links.contains("exact_mac_window_page("), expected);
+        assert_eq!(links.contains("class MacWindowPage"), expected);
+        selected.origin = true;
+        let (header, links) = exact_macos::links::emit_links(&selected);
+        assert!(!header.contains("window_page(") && links.contains("struct MacWindowPage"));
+    }
+}
+
+#[test]
+fn reminder_show_alone_links_window_visibility() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Reminder");
+    let entry =
+        std::path::Path::new("../../modules/packages/notifications/tests/shows/app.contract");
+    let mut plan = contract::compile_path(entry).unwrap();
+    for expected in [true, false] {
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            expected
+        );
+        plan.module_events.clear();
+    }
+}
+
+#[test]
+fn a_live_read_links_the_page_that_says_when_the_window_is_away() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Room");
+    let live = r#"
+source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#;
+    for (source, expected) in [
+        (live.to_owned(), true),
+        (live.replace("  live\n", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
     }
 }
 
@@ -919,6 +1065,104 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     assert!(!plain.contains("SceneTable.dialog"));
     assert!(!plain.contains("view is MacMaterialView"));
     assert!(!plain.contains("NSGlassEffectContainerView"));
+    let ordinal = |name: &str| {
+        exact_schema::BUTTON_STYLES
+            .iter()
+            .position(|s| *s == name)
+            .unwrap()
+            + 1
+    };
+    let check_accent = |links: &str, expected: bool, case: &str| {
+        assert_eq!(links.contains("face.applyAccent("), expected, "{case}");
+        assert_eq!(links.contains("return .accent"), expected, "{case}");
+    };
+    for attr in [
+        "",
+        r#"buttonStyle="bordered""#,
+        r#"-exact-control-size="small""#,
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button \"Go\" {attr}\n"
+        ));
+        check_accent(&links, false, attr);
+        assert!(!links.contains("button.borderShape"));
+        assert!(!links.contains("button.hasDestructiveAction"));
+        assert!(!links.contains("NSGlassEffectView"));
+    }
+    let shaped = emit(
+        r#"component App:
+  view:
+    button "Known" buttonStyle="bordered" -exact-corner-style="capsule"
+"#,
+    );
+    assert!(shaped.contains("button.borderShape"));
+    assert!(!shaped.contains("button.hasDestructiveAction"));
+    let source = "component App:\n  view:\n    button \"Delete\" destructive=true\n";
+    let plan = contract::compile(source).unwrap();
+    let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    assert!(selected.button_face);
+    selected.button_face = false;
+    assert!(!exact_macos::links::emit_links(&selected)
+        .1
+        .contains("button.hasDestructiveAction"));
+    let destructive = emit(source);
+    assert!(destructive.contains("button.hasDestructiveAction"));
+    assert!(!destructive.contains("button.borderShape"));
+    for (name, bezel) in [
+        ("filled", "accent"),
+        ("bordered-prominent", "accent"),
+        ("plain", "borderless"),
+        ("borderless", "borderless"),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button \"Go\" buttonStyle=\"{name}\"\n"
+        ));
+        check_accent(&links, bezel == "accent", name);
+        let mapping = links.split_once("func macButtonBezel(").expect(name).1;
+        let mapping = mapping.split_once("default: return .push").expect(name).0;
+        assert!(
+            mapping.contains(&format!("case {}: return .{bezel}", ordinal(name))),
+            "{name}"
+        );
+        assert!(!links.contains("NSGlassEffectView"));
+    }
+    for (style, accent) in [("plain", false), ("filled", true)] {
+        let links = emit(&format!(
+            r#"component App:
+  state active = false
+  action toggle:
+    active = !active
+  view:
+    button "Go" buttonStyle=(active ? "{style}" : "bordered") press=toggle
+"#
+        ));
+        check_accent(&links, accent, style);
+    }
+    for (around, style, tints) in [
+        ("accent-color=\"#0b6b3a\"", "filled", true),
+        ("accent-color=\"#0b6b3a\"", "prominent-glass", true),
+        ("accent-color=\"#0b6b3a\"", "bordered", false),
+        ("gap=8", "filled", false),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    column {around}:\n      button \"Go\" buttonStyle=\"{style}\"\n"
+        ));
+        assert_eq!(
+            links.contains("ExactAccentColor"),
+            tints,
+            "{around} {style}"
+        );
+    }
+    for (direction, stacks) in [("column", true), ("row", false)] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"2 days\"\n"
+        ));
+        assert_eq!(
+            links.contains("cell.attributedTitle = lines"),
+            stacks,
+            "{direction}"
+        );
+    }
     let dialog = r#"component App:
   action show:
     showModal("sheet")
@@ -958,16 +1202,13 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
 "#
         );
         let links = emit(&source);
+        check_accent(&links, false, name);
         assert!(!links.contains(panel));
         assert!(!links.contains(field_effect));
         let clip = links.split_once("struct MacMaterialCapture").expect(name).1;
         assert!(clip.contains("view is MacMaterialView"), "{name}");
         let buttons = links.split_once("switch row.style").expect(name).1;
-        let ordinal = exact_schema::BUTTON_STYLES
-            .iter()
-            .position(|s| *s == name)
-            .unwrap()
-            + 1;
+        let ordinal = ordinal(name);
         assert!(
             buttons.contains(&format!(
                 "case {ordinal}: return .glass(clear: {clear}, prominent: {prominent})"

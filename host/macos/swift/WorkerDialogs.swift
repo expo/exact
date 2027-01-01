@@ -4,9 +4,11 @@ func acknowledgeAppRevision(
   exact_session_acknowledge(session, &ack)
 }
 
-func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) -> Bool {
+func publishAppDialogStack(
+  _ host: SessionView, _ session: UnsafeMutableRawPointer, _ open: [UInt32]
+) -> Bool {
   open.withUnsafeBufferPointer {
-    exact_worker_set_presented_dialogs(session, $0.baseAddress, $0.count) >= 0
+    exact_worker_set_presented_dialogs(session, $0.baseAddress, $0.count, host.snapshot?.raw) >= 0
   }
 }
 
@@ -20,7 +22,8 @@ func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {
     dialogs.applyDialogCommands([
       MacDialogCommand(
         target: update.arg, action: update.value, generation: update.generation,
-        source: update.source, sourceGeneration: update.sourceGeneration)
+        source: update.source, sourceGeneration: update.sourceGeneration,
+        sourceRect: update.sourceRect)
     ])
   } else {
     dialogs.resolveClose(

@@ -1,6 +1,8 @@
 //! Text the roster reads as JavaScript does: the whitespace `trim` strips, and the
-//! bounded case mappings of `toLowerCase` and `toUpperCase`.
+//! bounded case mappings of `toLowerCase` and `toUpperCase`. Beside them the prefix
+//! that `firstGraphemes` takes.
 use alloc::string::String;
+use exact_text_tables::grapheme::GraphemeState;
 
 /// ECMA-262's WhiteSpace and LineTerminator: what `String.prototype.trim`
 /// strips. Not Rust's `White_Space`, which adds U+0085 and drops U+FEFF.
@@ -29,8 +31,19 @@ pub fn length(text: &str) -> usize {
     if text.is_ascii() {
         return text.len();
     }
-    let mut units = 0usize;
-    for &b in text.as_bytes() {
+    let (words, tail) = text.as_bytes().as_chunks::<8>();
+    let mut units = 0;
+    for word in words {
+        // Each high bit counts a byte outside 10xxxxxx, plus one more
+        // for 1111xxxx. Multiplication sums the eight counts in the top byte.
+        let x = u64::from_ne_bytes(*word);
+        let first = !x | (x << 1);
+        let pair = x & (x << 1) & (x << 2) & (x << 3);
+        let mask = 0x0101_0101_0101_0101;
+        let counts = ((first >> 7) & mask) + ((pair >> 7) & mask);
+        units += (counts.wrapping_mul(mask) >> 56) as usize;
+    }
+    for &b in tail {
         units += usize::from((b & 0xc0) != 0x80) + usize::from(b >= 0xf0);
     }
     units
@@ -40,6 +53,37 @@ pub fn length(text: &str) -> usize {
 #[inline]
 pub fn trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
+}
+
+/// The first `count` extended grapheme clusters of `text`, spelled as they are in it
+/// (LLP 1088). A fraction truncates, and NaN or a negative count takes none.
+pub fn first_graphemes(text: &str, count: f64) -> &str {
+    let mut left = count as usize;
+    let mut state = GraphemeState::default();
+    for (at, c) in text.char_indices() {
+        if state.advance(c) {
+            if left == 0 {
+                return &text[..at];
+            }
+            left -= 1;
+        }
+    }
+    text
+}
+
+/// The extended grapheme clusters of `text` in order (LLP 1088).
+pub fn graphemes(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    core::iter::from_fn(move || {
+        let mut state = GraphemeState::default();
+        // The first scalar always starts a cluster.
+        let mut starts = rest.char_indices().filter(|&(_, c)| state.advance(c));
+        starts.next()?;
+        let end = starts.next().map_or(rest.len(), |(at, _)| at);
+        let (segment, after) = rest.split_at(end);
+        rest = after;
+        Some(segment)
+    })
 }
 
 /// JavaScript's `toLowerCase` (Unicode's default mapping with final

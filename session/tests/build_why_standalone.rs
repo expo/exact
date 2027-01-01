@@ -1,7 +1,11 @@
 //! Read the receipts of two standalone bakes without starting a session.
-mod support;
+use crate::support;
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const BEFORE: &str = "component App\n  view\n    text \"Before\"\n";
 const AFTER: &str = "component App\n  view\n    text \"After\"\n";
@@ -98,8 +102,13 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
         assert_eq!(build["steps"][0]["status"], "rebuilt");
         let first_key = build["key"].as_str().unwrap();
         assert_eq!(first_key.len(), 64);
-        let relative = support::exact(&scratch.0, &["why", "./first"]).unwrap();
+        let relative = support::exact(&app, &["why", "../first"]).unwrap();
         assert_eq!(relative["result"]["why"]["build"], *build);
+        let outside = support::exact(&scratch.0, &["why", "./first"]).unwrap();
+        assert_eq!(
+            outside["findings"][0]["message"],
+            "No build record is beside the output. Run this command in the folder of the app that built it"
+        );
 
         fs::write(app.join("app.contract"), AFTER).unwrap();
         let second = scratch.0.join("second");
@@ -132,20 +141,30 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
             "the edit reached no artifact"
         );
 
-        let sidecar = fs::read_dir(&scratch.0)
+        let sidecar = fs::read_dir(app.join(".exact/web-builds"))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .find(|path| {
                 path.file_name()
                     .unwrap()
                     .to_string_lossy()
-                    .contains("exact-build")
+                    .starts_with(".exact-build-")
                     && serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["build"]
                         ["target"]
-                        == second.canonicalize().unwrap().to_str().unwrap()
+                        .as_str()
+                        .unwrap()
+                        .ends_with("second")
             })
-            .expect("the sibling receipt addresses the accepted output");
+            .expect("a receipt in the app addresses the accepted output");
         let bytes = fs::read(&sidecar).unwrap();
+        for (name, bytes) in
+            std::iter::once(("the record".into(), bytes.clone())).chain(snapshot(&second))
+        {
+            let text = String::from_utf8(bytes).unwrap();
+            let folder = scratch.0.file_name().unwrap().to_str().unwrap();
+            assert!(!text.contains(folder), "{name} names a private folder");
+            assert!(!text.contains("component App"), "{name} holds source text");
+        }
         let mut record: Value = serde_json::from_slice(&bytes).unwrap();
         record["build"]["steps"][0]["status"] = "reused".into();
         fs::write(&sidecar, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -176,14 +195,11 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
         fs::write(&sidecar, &bytes[..bytes.len() / 2]).unwrap();
         refuse(&app, "The build record is truncated or invalid");
         fs::remove_file(&sidecar).unwrap();
-        refuse(&app, "The output has no build record");
+        let missing =
+            "The output has no build record, or files were added or removed since the build";
+        refuse(&app, missing);
         fs::write(&sidecar, &bytes).unwrap();
-        refuse(&foreign, "The build record belongs to a different app");
-
-        let before = snapshot(&scratch.0);
-        let refused = bake(&app, &second, &flags);
-        assert!(!refused.status.success(), "{refused:?}");
-        assert_eq!(snapshot(&scratch.0), before, "refused bake wrote files");
+        refuse(&foreign, missing);
 
         let blocked = scratch.0.join("blocked");
         std::os::unix::fs::symlink("absent", &blocked).unwrap();
@@ -216,54 +232,156 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
 }
 
 #[test]
-#[ignore = "runs the optional Rust evaluator and builds the app's Wasm module"]
+fn a_rebuild_replaces_only_what_the_last_build_wrote() {
+    let scratch = support::Scratch::new("rebuild");
+    let app = scratch.0.join("app");
+    let other = scratch.0.join("other");
+    fixture(&app);
+    fixture(&other);
+    let out = scratch.0.join("dist");
+    assert!(bake(&app, &out, &[]).status.success());
+    let old = snapshot(&out);
+
+    fs::write(app.join("app.contract"), AFTER).unwrap();
+    let rebuilt = bake(&app, &out, &["--previous", out.to_str().unwrap()]);
+    assert!(rebuilt.status.success(), "{rebuilt:?}");
+    accepts(&why(&app, &out)).unwrap();
+    assert_ne!(snapshot(&out), old, "the edit reached no artifact");
+    let records = || {
+        let hidden = |dir: &Path| {
+            let entries = fs::read_dir(dir).unwrap();
+            let paths = entries.map(|entry| entry.unwrap().path());
+            let hidden = |path: &PathBuf| path.file_name().unwrap().as_encoded_bytes()[0] == b'.';
+            paths.filter(hidden).collect::<Vec<_>>()
+        };
+        assert!(hidden(&scratch.0).is_empty(), "a build left files");
+        let mut records = hidden(&app.join(".exact/web-builds"));
+        records.retain(|path| !path.ends_with(".gitignore"));
+        let [record] = &records[..] else {
+            panic!("a replaced build left its record: {records:?}");
+        };
+        record.clone()
+    };
+    // An upgraded toolchain still replaces its predecessor's output. Earlier ones recorded
+    // absolute paths and the source text.
+    let mut record: Value = serde_json::from_slice(&fs::read(records()).unwrap()).unwrap();
+    record["toolchain"] = "another-revision".into();
+    record["app"] = app.canonicalize().unwrap().to_str().into();
+    record["build"]["target"] = out.canonicalize().unwrap().to_str().into();
+    record["inputs"]["app.contract"] = serde_json::json!({"text": AFTER});
+    fs::write(records(), serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    // Earlier ones also wrote the record beside the output. A rebuild removes it.
+    let beside = scratch.0.join(".exact/web-builds");
+    for folder in [&scratch.0, &beside] {
+        let record = records();
+        fs::create_dir_all(folder).unwrap();
+        let old = folder.join(record.file_name().unwrap());
+        fs::rename(&record, &old).unwrap();
+        assert!(bake(&app, &out, &[]).status.success());
+        assert!(!old.exists(), "the old record stayed");
+    }
+    fs::remove_dir_all(scratch.0.join(".exact")).unwrap();
+    records();
+
+    let refuse = |app: &Path, out: &Path, reason: &str| {
+        let before = snapshot(&scratch.0);
+        let refused = bake(app, out, &["--json"]);
+        assert!(!refused.status.success(), "replaced despite: {reason}");
+        let e: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        let message = e["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("cannot erase unrelated files"),
+            "{message}"
+        );
+        assert!(message.contains(reason), "{message}");
+        assert_eq!(snapshot(&scratch.0), before, "refused bake wrote files");
+    };
+    refuse(&other, &out, "this app has no record of building it");
+    let link = scratch.0.join("link");
+    std::os::unix::fs::symlink(&out, &link).unwrap();
+    refuse(&app, &link, "symbolic link");
+    refuse(&app, &link.join(""), "symbolic link");
+    let index = out.join("index.html");
+    let page = fs::read(&index).unwrap();
+    fs::write(&index, "edited by hand").unwrap();
+    refuse(&app, &out, "index.html");
+    fs::write(&index, page).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    fs::write(out.join("CNAME"), "example.com").unwrap();
+    refuse(&app, &out, "did not write CNAME");
+    let text = String::from_utf8(bake(&app, &out, &[]).stdout).unwrap();
+    assert!(
+        text.contains("error[web.environment] environment\n"),
+        "{text}"
+    );
+    fs::remove_file(out.join("CNAME")).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    records();
+    let unrelated = scratch.0.join("unrelated");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("notes.txt"), "mine").unwrap();
+    refuse(
+        &app,
+        &unrelated,
+        "holds notes.txt but this app has no record",
+    );
+}
+
+#[test]
+fn a_build_leaves_only_the_site_in_the_folder_it_is_delivered_to() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = support::Scratch::new("deliver");
+    let app = scratch.0.join("app");
+    fixture(&app);
+    let deliver = scratch.0.join("deliver");
+    let names = || {
+        let entries = fs::read_dir(&deliver).unwrap();
+        let mut names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    fs::create_dir(&deliver).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App\n  view\n    txt \"\"\n",
+    )
+    .unwrap();
+    assert!(!bake(&app, &deliver.join("web"), &[]).status.success());
+    assert_eq!(names(), [""; 0], "after a build that fails");
+    fs::write(app.join("app.contract"), BEFORE).unwrap();
+    for _ in 0..2 {
+        let built = bake(&app, &deliver.join("web"), &[]);
+        assert!(built.status.success(), "{built:?}");
+        assert_eq!(names(), ["web"]);
+    }
+    // An app that cannot be written to still builds, with its record beside the site.
+    fs::remove_dir_all(app.join(".exact")).unwrap();
+    let mode = |mode| fs::set_permissions(&app, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    let built = [0, 1].map(|_| bake(&app, &deliver.join("locked"), &[]));
+    mode(0o755);
+    assert!(built.iter().all(|b| b.status.success()), "{built:?}");
+    assert_eq!(names(), [".exact", "locked", "web"]);
+}
+
+#[test]
 fn standalone_build_why_names_the_changed_rust_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let evaluator = std::env::var_os("EXACT_WEB_BAKE").map_or_else(
-        || {
-            let profile = support::exact_binary()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .to_owned();
-            let binary = profile.join("exact-web-bake");
-            if !binary.is_file() {
-                let status = Command::new(env!("CARGO"))
-                    .current_dir(root)
-                    .args(["build", "-p", "exact-web-bake", "--target-dir"])
-                    .arg(profile.parent().unwrap())
-                    .env("CARGO_INCREMENTAL", "0")
-                    .status()
-                    .unwrap();
-                assert!(status.success(), "could not build the Rust evaluator");
-            }
-            binary
-        },
-        Into::into,
-    );
     let scratch = support::Scratch::new("why-rust");
     let app = scratch.0.join("app");
-    let fixture = root.join("apps/web-fixture/data");
-    let source = app.join("rust/src/lib.rs");
-    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let fixture = root.join("apps/web-fixture/data-rust");
+    let source = app.join("app.rs");
+    fs::create_dir_all(&app).unwrap();
     fs::copy(fixture.join("app.contract"), app.join("app.contract")).unwrap();
-    fs::copy(fixture.join("app.rust.json"), app.join("app.json")).unwrap();
-    let mut manifest = fs::read_to_string(fixture.join("rust/Cargo.toml")).unwrap();
-    for dependency in ["logic/abi", "runner"] {
-        let relative = format!("../../../../{dependency}");
-        assert_eq!(manifest.matches(&relative).count(), 1);
-        manifest = manifest.replacen(&relative, root.join(dependency).to_str().unwrap(), 1);
-    }
-    fs::write(app.join("rust/Cargo.toml"), manifest).unwrap();
-    let original = fs::read_to_string(fixture.join("rust/src/lib.rs")).unwrap();
-    let anchor = "count(args, 97)";
+    fs::copy(fixture.join("app.json"), app.join("app.json")).unwrap();
+    let original = fs::read_to_string(fixture.join("app.rs")).unwrap();
+    let anchor = "count(&text, 97)";
     assert_eq!(original.matches(anchor).count(), 1);
-    let edited = original.replacen(anchor, "count(args, 98)", 1);
+    let edited = original.replacen(anchor, "count(&text, 98)", 1);
 
     let publish = |out: &Path, flags: &[&str]| {
         let output = bake_command(&app, out)
-            .env("EXACT_WEB_BAKE", &evaluator)
             .arg("--json")
             .args(flags)
             .output()
@@ -283,10 +401,6 @@ fn standalone_build_why_names_the_changed_rust_module() {
         fs::write(&source, &edited).unwrap();
         let after = publish(&second, &flags);
         let current = &after["receipt"]["input"];
-        let module = "app_data_wasm_sha256";
-        assert_eq!(previous[module].as_str().map(str::len), Some(64));
-        assert_eq!(current[module].as_str().map(str::len), Some(64));
-        assert_ne!(previous[module], current[module]);
         assert_ne!(previous["inputs_sha256"], current["inputs_sha256"]);
         for (out, answer) in [(&first, 6), (&second, 1)] {
             let html = fs::read_to_string(out.join("answer/index.html")).unwrap();
@@ -301,11 +415,11 @@ fn standalone_build_why_names_the_changed_rust_module() {
         assert_eq!(steps.len(), 1, "{mode} why: {result}");
         assert_eq!(steps[0]["name"], "publication", "{mode} why: {result}");
         assert_eq!(steps[0]["status"], "rebuilt", "{mode} why: {result}");
-        assert_eq!(
-            steps[0]["inputs"],
-            serde_json::json!([{"file": module, "range": null}]),
-            "{mode} why: {result}"
-        );
+        let inputs = steps[0]["inputs"].as_array().expect("inputs array");
+        assert_eq!(inputs.len(), 1, "{mode} why: {result}");
+        assert_eq!(inputs[0]["file"], "app.rs", "{mode} why: {result}");
+        let range = inputs[0]["range"].as_array().expect("changed range");
+        assert_eq!(range.len(), 4, "{mode} why: {result}");
         assert!(
             steps[0]["elapsed_ms"].as_u64().is_some(),
             "{mode} why step must record elapsed_ms: {result}"
@@ -313,6 +427,9 @@ fn standalone_build_why_names_the_changed_rust_module() {
         assert!(result["result"]["text"]
             .as_str()
             .unwrap()
-            .contains("step publication rebuilt\n    input app_data_wasm_sha256 changed"));
+            .contains(&format!(
+                "step publication rebuilt\n    input app.rs:{}:{}-{}:{} changed",
+                range[0], range[1], range[2], range[3]
+            )));
     }
 }

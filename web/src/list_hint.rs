@@ -2,9 +2,12 @@
 //! literal pixel height or min-height without `content-visibility`.
 use crate::plan::{first_style, style_literal};
 use crate::{bindings::constant_value, plan::Plan, projection::styles};
+use exact_core_plan::Mounts;
 use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::bytecode::MAX_LIST_STEPS;
-use exact_plan::{Code, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, TypeKind, TypesId, Value};
+use exact_plan::{
+    Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, TypeKind, TypesId, Value,
+};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,8 +45,10 @@ pub(crate) fn collect_cached(
     let entries = cache.by_arms.entry(route_arms.clone()).or_insert_with(|| {
         // A sparse selection leaves out the other routes' name guards; the plan reads their arm.
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(route_arms.clone());
+        selected.facts.route_arms = Some(route_arms.clone()).into();
         let mut found = Vec::new();
+        let mut index = Default::default();
+        let mounts = Mounts::new(plan, &mut index);
         for (idx, region) in plan.regions.iter().enumerate() {
             if region.kind != RegionKind::Each {
                 continue;
@@ -55,12 +60,12 @@ pub(crate) fn collect_cached(
             if !may_be_long(plan, region_id) {
                 continue;
             }
-            if has_scroll_ancestor(plan, region_id) {
-                continue;
-            }
             let Some((_, row_id, row)) = crate::list_window::single_row(plan, &region) else {
                 continue;
             };
+            if !scrolls_with_page(plan, &mounts, NodesId(row_id as u32)) {
+                continue;
+            }
             if first_style(plan, &row, StyleId::ContentVisibility)
             .is_some()
             {
@@ -128,7 +133,7 @@ fn may_be_long(plan: &Plan, id: RegionsId) -> bool {
     if let Some(count) = literal_list_count(plan, region.subject) {
         return count >= LONG_LIST_THRESHOLD;
     }
-    resource_may_be_long(plan, region.subject, &mut BTreeSet::new())
+    reads_resource(plan, region.subject, true, &mut BTreeSet::new())
 }
 
 fn type_may_be_long_list(plan: &Plan, ty: TypesId) -> bool {
@@ -140,82 +145,60 @@ fn type_may_be_long_list(plan: &Plan, ty: TypesId) -> bool {
             .is_none_or(|max| max.get() as usize >= LONG_LIST_THRESHOLD)
 }
 
-fn resource_may_be_long(plan: &Plan, code: Code, visited: &mut BTreeSet<u32>) -> bool {
+fn reads_resource(
+    plan: &Plan,
+    code: Code,
+    require_long_list: bool,
+    visited: &mut BTreeSet<u32>,
+) -> bool {
     let Ok(ops) = crate::plan::decode(plan, code) else {
         return false;
     };
-    let mut i = 0;
-    while i < ops.len() {
-        match ops[i].op {
+    let mut ops = ops.into_iter().peekable();
+    while let Some(op) = ops.next() {
+        let id = op.args[0] as usize;
+        let (mut ty, body) = match op.op {
+            Opcode::LoadResource if !require_long_list => return true,
             Opcode::LoadResource => {
-                let Some(res) = plan.resources.get(ops[i].args[0] as usize) else {
-                    i += 1;
+                let Some(resource) = plan.resources.get(id) else {
                     continue;
                 };
-                let mut ty = res.ty;
-                while i + 1 < ops.len() && ops[i + 1].op == Opcode::Field {
-                    i += 1;
-                    let Some(next) = plan.field_type(ty, ops[i].args[0] as usize) else {
-                        break;
-                    };
-                    ty = next;
-                }
-                if type_may_be_long_list(plan, ty) {
-                    return true;
-                }
+                (resource.ty, None)
             }
             Opcode::LoadDerive => {
-                let id = ops[i].args[0] as u32;
-                let Some(derive) = plan.derives.get(id as usize) else {
-                    i += 1;
+                let Some(derive) = plan.derives.get(id) else {
                     continue;
                 };
-                let mut ty = derive.ty;
-                let mut projected = false;
-                while i + 1 < ops.len() && ops[i + 1].op == Opcode::Field {
-                    i += 1;
-                    projected = true;
-                    let Some(next) = plan.field_type(ty, ops[i].args[0] as usize) else {
-                        break;
-                    };
-                    ty = next;
-                }
-                if type_may_be_long_list(plan, ty) && visited.insert(id) {
-                    if projected {
-                        if reads_any_resource(plan, derive.body, &mut BTreeSet::new()) {
-                            return true;
-                        }
-                    } else if resource_may_be_long(plan, derive.body, visited) {
-                        return true;
-                    }
-                }
+                (derive.ty, Some(derive.body))
             }
-            _ => {}
+            _ => continue,
+        };
+        let mut projected = false;
+        if require_long_list {
+            while let Some(field) = ops.next_if(|op| op.op == Opcode::Field) {
+                projected = true;
+                let Some(next) = plan.field_type(ty, field.args[0] as usize) else {
+                    break;
+                };
+                ty = next;
+            }
+            if !type_may_be_long_list(plan, ty) {
+                continue;
+            }
         }
-        i += 1;
-    }
-    false
-}
-
-fn reads_any_resource(plan: &Plan, code: Code, visited: &mut BTreeSet<u32>) -> bool {
-    let Ok(ops) = crate::plan::decode(plan, code) else {
-        return false;
-    };
-    for op in ops {
-        match op.op {
-            Opcode::LoadResource => return true,
-            Opcode::LoadDerive => {
-                let id = op.args[0] as u32;
-                if visited.insert(id)
-                    && plan
-                        .derives
-                        .get(id as usize)
-                        .is_some_and(|d| reads_any_resource(plan, d.body, visited))
-                {
-                    return true;
-                }
-            }
-            _ => {}
+        let Some(body) = body else { return true };
+        if !visited.insert(id as u32) {
+            continue;
+        }
+        // A projected field supplies the list bound. The record's body need
+        // only read a resource, even through a previously visited derive.
+        let found = if projected {
+            reads_resource(plan, body, false, &mut BTreeSet::new())
+        } else {
+            reads_resource(plan, body, require_long_list, visited)
+        };
+        if found {
+            return true;
         }
     }
     false
@@ -237,25 +220,31 @@ pub(crate) fn literal_range(plan: &Plan, code: Code) -> Option<f64> {
     (n.is_finite() && n.fract() == 0.0 && n <= f64::from(MAX_LIST_STEPS)).then_some(n)
 }
 
-fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
+pub(crate) fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
     let ops: Vec<_> = crate::plan::decode(plan, code).ok()?;
-    if ops.len() < 2 || ops.last()?.op != Opcode::Return {
+    let [body @ .., list, ret] = ops.as_slice() else {
+        return None;
+    };
+    if list.op != Opcode::List || ret.op != Opcode::Return {
         return None;
     }
-    if ops
-        .iter()
-        .any(|op| matches!(op.op, Opcode::Jump | Opcode::JumpIfFalse))
-    {
-        return None;
-    }
-    let list_op = &ops[ops.len() - 2];
-    (list_op.op == Opcode::List).then_some(list_op.args[0] as usize)
+    // A branch inside an element is fine if every path builds the list.
+    let bypass = body.iter().any(|op| match op.op {
+        Opcode::Return => true,
+        Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter => {
+            op.args[0] as usize > list.pc
+        }
+        _ => false,
+    });
+    (!bypass).then_some(list.args[0] as usize)
 }
 
-fn has_scroll_ancestor(plan: &Plan, region_id: RegionsId) -> bool {
-    let region = plan.region(region_id);
-    let parent = crate::mode::dom_parent(plan, region.parent, region.arm);
-    crate::mode::ancestry(plan, parent).any(|id| is_scroll_container(plan, &plan.node(id)))
+/// Whether no scroller is around the row in one of its mounts. The scroller can be in the body of a
+/// component that draws the row as its `children`, or around a call of the component with the row.
+fn scrolls_with_page(plan: &Plan, mounts: &Mounts<'_>, row: NodesId) -> bool {
+    mounts.can_mount_through(row, |id| {
+        id == row || !is_scroll_container(plan, &plan.node(id))
+    })
 }
 
 fn is_scroll_container(plan: &Plan, node: &NodesRow) -> bool {
@@ -294,7 +283,7 @@ fn declared_row_length(plan: &Plan, row: &NodesRow) -> Option<String> {
     None
 }
 
-fn literal_length(plan: &Plan, code: Code, id: StyleId) -> Option<String> {
+pub(crate) fn literal_length(plan: &Plan, code: Code, id: StyleId) -> Option<String> {
     let value = style_literal(plan, code)?;
     let sv = match &value {
         Value::Number(n) if n.is_finite() && *n >= 0.0 => StyleValue::Number(*n),

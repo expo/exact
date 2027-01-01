@@ -39,14 +39,14 @@ impl Parser<'_> {
             ..span
         };
         let part = format!("{state}::{name}");
-        let refusal = match name.as_str() {
+        let refusal = match name.as_ref() {
             _ if !state.is_empty() && !(matches!(state, ":hover" | ":active") && name == "slider-thumb") => Some(format!("`{part}` is unsupported. A range thumb accepts :hover::slider-thumb and :active::slider-thumb.")),
             name if crate::grammar_table::PART_PSEUDOS.contains(&name) => None,
             "before" | "after" => Some(format!(
                 "`{part}` has no generated box in Contract: write what it would show as a child (a `text`, an `image`), which every host lays out, draws and reads aloud"
             )),
             _ => Some(format!(
-                "`{part}` is unsupported. Use `::selection` for selected text, `::placeholder` on a text field, `::backdrop` on a dialog, `::color-swatch` on a color input, or a slider part on a range input."
+                "`{part}` is unsupported. Use `::selection` for selected text, `::placeholder` on a text field, `::backdrop` on a dialog, `::color-swatch` on a color input, a slider part on a range input, or `::view-transition-new` and `::view-transition-old` on a route."
             )),
         };
         if let Some(message) = refusal {
@@ -57,17 +57,16 @@ impl Parser<'_> {
             });
         }
         let within = format!("{owner} {part}");
-        let mut declared = Vec::new();
-        self.block_or_brace(|p| {
+        let declared = self.block_or_brace(|p| {
             if literal {
-                declared.extend(p.literal_line(&within)?);
-            } else {
-                let mut positional = Vec::new();
-                p.attr_line(&mut positional, &mut declared, true, None)?;
-                p.item_end()?;
+                return p.literal_line(&within);
             }
-            Ok(())
+            let mut rows = Vec::new();
+            p.attr_line(&mut Vec::new(), &mut rows, true, None)?;
+            p.item_end()?;
+            Ok(rows)
         })?;
+        let declared = declared.concat();
         self.finish(pm, crate::cst::SyntaxKind::PartBlock);
         if declared.is_empty() {
             return Err(SyntaxError {
@@ -79,6 +78,7 @@ impl Parser<'_> {
             });
         }
         for a in declared {
+            Self::check_property_owner(&a.name, a.span, &within)?;
             let name = part_attr(&part, &a.name);
             if attrs.iter().any(|b| b.name == name) {
                 return Err(SyntaxError {

@@ -89,6 +89,9 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
     }
 }
 
+/// Below this length rows that share inputs render by site (LLP 1190 C9.2).
+const KEPT: usize = 64;
+
 /// The operations of the table, each with the law of every counter it names. A counter a
 /// law leaves out is reported and not bounded.
 pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
@@ -145,13 +148,29 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
         // One row's title changes. The reply's decoder names the one position at which
         // its element is not the held one, and matching reads the occurrence kept there
         // and no other: C9's count, zero visits to an unchanged row after the body is
-        // decoded. In Notes the list is kept inside the navigation stack's occurrence.
-        "reply-one-head" | "reply-one-middle" | "reply-one-tail" | "notes-reply-one" => {
+        // decoded.
+        "reply-one-head" | "reply-one-middle" | "reply-one-tail" => {
             let mut v = selective(1, 1, 2);
             v.push(("keys_compared", Exactly(4)));
             v.push(("rows_visited", AtMost(1)));
             v
         }
+        // A Notes page keeps even a short list. Only the title is published.
+        "notes-reply-one" => vec![
+            ("rows_rendered", Exactly(1)),
+            ("rows_reconciled", Exactly(1)),
+            ("bindings_run", Exactly(8)),
+            ("keys_compared", Exactly(4)),
+            ("rows_visited", Exactly(1)),
+            ("sites_projected", Exactly(1)),
+            ("pending_projected", AtMost(0)),
+            ("entries_compared", AtMost(7)),
+            ("acknowledgement_visits", Exactly(1)),
+            ("bytes_copied", AtMost(0)),
+            ("positions_shifted", AtMost(0)),
+            ("positions_visited", AtMost(0)),
+            ("whole_projections", AtMost(0)),
+        ],
         // Every row's title changes: the decoder names every position, and each kept
         // occurrence is read once.
         "reply-all" => vec![(
@@ -218,13 +237,27 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
             ));
             v
         }
+        // Rows between two conditions of the root obey the laws of rows that fill it. The
+        // root keeps a list of [`KEPT`] rows or more. The rows of a shorter one are sites: a
+        // press and a reply read the changed row's key twice more, and an order edit renders
+        // the rows after it, which `short-` readings report.
+        _ if op.starts_with("root-") => {
+            let mut v = laws(&op["root-".len()..]);
+            if op.contains("-press-") || op.contains("-reply-one-") {
+                v.retain(|(name, _)| *name != "keys_compared");
+                v.push(("keys_compared", AtMost(6)));
+            }
+            v
+        }
         // A keyed list mounted whole keeps its rows as the root's region does, and a routed
         // plan's rows obey the laws of the plain plan's. A list whose first two rows share
         // a key obeys the laws of the list whose keys are apart: the repeat's number stands
-        // with the keys before it, and no later key runs for it.
+        // with the keys before it, and no later key runs for it. Rows in a condition between
+        // two others obey them too.
         _ => {
             let plain = op.strip_prefix("repeated-");
             let plain = plain.or(op.strip_prefix("keyed-"));
+            let plain = plain.or(op.strip_prefix("beside-"));
             match plain.or(op.strip_prefix("list-")) {
                 Some(op) => laws(op),
                 None if op.starts_with("off-repeated-") => laws(&op.replacen("repeated-", "", 1)),
@@ -335,10 +368,12 @@ fn sizes() -> Vec<usize> {
 }
 
 /// Each Rows operation, on the Rows plan and, for the structural ones, on its routed
-/// variant whose rows carry navigation keys, a one-row reply into the rows as a keyed list,
-/// mounted whole and windowed, and Notes' press to the detail, typed character,
-/// Back and one-row reply, at 10, 100, 1,000 and 10,000 rows, every counter printed and
-/// every law checked.
+/// variant whose rows carry navigation keys and, with the one-row reply, on its rows among
+/// conditions inside one occurrence, each on its rows between two conditions of the root, a
+/// one-row reply into the rows as a keyed list, mounted
+/// whole and windowed, and Notes' press to the detail, typed character, Back and one-row
+/// reply, at 10, 100, 1,000 and 10,000 rows, every counter printed and
+/// every law checked. The reply in Notes is also read at lengths from 5 to 64 rows.
 #[test]
 #[ignore = "development counters over the table's operations at 10, 100, 1,000 and 10,000 rows"]
 fn table_work_obeys_its_laws() {
@@ -348,13 +383,19 @@ fn table_work_obeys_its_laws() {
     let src = include_str!("../../cost/src/rows.contract");
     let rows = exact_engine_cost::rows_plan();
     let keyed = contract::compile(&keyed_source(src)).unwrap().encode();
+    let beside = contract::compile(&beside_source(src)).unwrap().encode();
+    let root = contract::compile(&root_source(src)).unwrap().encode();
     let parent = contract::compile(&parent_source(src)).unwrap().encode();
     let mut ops: Vec<(String, &[u8], usize)> = vec![];
     for (i, op) in Op::matrix(10).iter().enumerate() {
         let name = op.name(10);
         if matches!(op, Op::Insert(_) | Op::Remove(_) | Op::Move) {
             ops.push((format!("keyed-{name}"), &keyed, i));
+            ops.push((format!("beside-{name}"), &beside, i));
+        } else if matches!(op, Op::One(_)) {
+            ops.push((format!("beside-{name}"), &beside, i));
         }
+        ops.push((format!("root-{name}"), &root, i));
         ops.push((name, &rows, i));
     }
     // A one-row reply into the rows as a keyed list, mounted whole and windowed.
@@ -391,6 +432,13 @@ fn table_work_obeys_its_laws() {
             name.contains("window") && matches!(Op::matrix(n)[*i], Op::One(at) if at >= 10)
         };
         let (off, shown): (Vec<_>, Vec<_>) = readings.into_iter().partition(off);
+        let short = |&(n, ..): &Reading| {
+            let op = Op::matrix(n)[*i];
+            let order = matches!(op, Op::Insert(_) | Op::Remove(_) | Op::Move);
+            name.starts_with("root-") && order && n < KEPT
+        };
+        let (short, shown): (Vec<_>, Vec<_>) = shown.into_iter().partition(short);
+        failures.extend(report(&format!("short-{name}"), &short));
         failures.extend(report(name, &shown));
         failures.extend(report(&format!("off-{name}"), &off));
     }
@@ -402,16 +450,55 @@ fn table_work_obeys_its_laws() {
         ("notes-press", Some(NotesStep::Press)),
         ("notes-type", Some(NotesStep::Type)),
         ("notes-back", Some(NotesStep::Back)),
-        ("notes-reply-one", None),
     ];
     for (op, step) in notes {
         let readings: Vec<Reading> = sizes.iter().map(|&n| counted_notes(n, step)).collect();
         failures.extend(report(op, &readings));
     }
+    // The same reply on either side of the threshold for rows with shared inputs.
+    let mut lengths = [&sizes[..], &[5, 20, 24, 30, 50, KEPT - 1, KEPT]].concat();
+    lengths.sort_unstable();
+    lengths.dedup();
+    let replies: Vec<_> = lengths.iter().map(|&n| counted_notes(n, None)).collect();
+    failures.extend(report("notes-reply-one", &replies));
     for f in &failures {
         println!("LAW {f}");
     }
     assert!(failures.is_empty(), "{} laws fail", failures.len());
+}
+
+/// The Rows plan between two conditions of the root, each row a card of texts of which the
+/// last shows a title that a press changes.
+#[cfg(debug_assertions)]
+fn cards_plan() -> Vec<u8> {
+    let src = include_str!("../../cost/src/rows.contract");
+    let mut cards = root_source(&parent_source(src));
+    for (from, to) in [
+        ("Counter(item=item)", "Counter(item=item, title=title)"),
+        ("    item: Row\n", "    item: Row\n    title: string\n"),
+        (
+            "    button press=increment testId=`row-${item.id}`:\n      text `${item.title} ${count}`\n",
+            "    column:\n      text item.title\n      text `Note ${item.id}`\n      button press=increment testId=`row-${item.id}`:\n        text `Read ${count} times`\n      text title\n",
+        ),
+    ] {
+        assert_eq!(cards.matches(from).count(), 1, "{from:?} is an anchor");
+        cards = cards.replace(from, to);
+    }
+    contract::compile(&cards).unwrap().encode()
+}
+
+/// A shared value changes one text of each card in a short list,
+/// where a kept list renders its rows whole.
+#[cfg(debug_assertions)]
+#[test]
+fn a_short_list_renders_only_the_part_of_each_row_that_changes() {
+    let plan = cards_plan();
+    let bindings = |n| counted_rows(&plan, n, Op::Parent).1.bindings_run;
+    // The label of the rows' parent shows the title too, and runs one binding.
+    for n in [5, 10, 20, 24, 30, 50, KEPT - 1] {
+        assert_eq!(bindings(n), 6 * n as u64 + 1, "{n} rows by site");
+    }
+    assert_eq!(bindings(KEPT), 18 * KEPT as u64 + 1, "kept rows");
 }
 
 /// Print each reading of `op` and return its laws' failures.
@@ -739,6 +826,45 @@ fn the_laws_refuse_each_seeded_excess() {
         !refused.is_empty() && refused.iter().all(|r| r.contains("orders_recomposed")),
         "{refused:?}"
     );
+    // A reply that also renders the page, skips the kept row or resizes its button.
+    let note = TableCounters {
+        rows_rendered: 1,
+        rows_reconciled: 1,
+        bindings_run: 8,
+        keys_compared: 4,
+        rows_visited: 1,
+        sites_projected: 1,
+        entries_compared: 6,
+        acknowledgement_visits: 1,
+        ..TableCounters::default()
+    };
+    let reply = |seed| refusals("notes-reply-one", &[(5, note, 1), (10, seed, 1)]);
+    assert!(reply(note).is_empty());
+    for seed in [
+        TableCounters {
+            keys_compared: 3,
+            ..note
+        },
+        TableCounters {
+            keys_compared: 5,
+            ..note
+        },
+        TableCounters {
+            bindings_run: 9,
+            ..note
+        },
+        TableCounters {
+            rows_visited: 0,
+            ..note
+        },
+        TableCounters {
+            sites_projected: 2,
+            ..note
+        },
+    ] {
+        let refused = reply(seed);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+    }
     // The press to the detail rebuilt from the whole projection.
     let press = TableCounters {
         sites_projected: 20_006,
@@ -756,16 +882,26 @@ fn the_laws_refuse_each_seeded_excess() {
     );
 }
 
-/// The Rows plan with a second region beside its rows, so that the region is no longer the
-/// root's only content and every turn renders it whole: the press laws refuse it.
+/// The Rows plan with one count that every row shows, so that a press renders every row: the
+/// press laws refuse it.
 fn whole_region_plan() -> Vec<u8> {
     let src = include_str!("../../cost/src/rows.contract");
-    let rows = "      for item in list key=item.id\n        Counter(item=item)\n";
-    assert_eq!(src.matches(rows).count(), 1, "the row loop is the anchor");
-    let seeded = format!("{rows}      if true\n        text \"seeded\"\n");
-    contract::compile(&src.replace(rows, &seeded))
-        .unwrap()
-        .encode()
+    let (app, _) = src.split_once("component Counter:").unwrap();
+    let mut seeded = app.to_string();
+    for (from, to) in [
+        (
+            "  action refresh:\n",
+            "  state count = 0\n  action increment:\n    count = count + 1\n  action refresh:\n",
+        ),
+        (
+            "        Counter(item=item)\n",
+            "        button press=increment testId=`row-${item.id}`:\n          text `${item.title} ${count}`\n",
+        ),
+    ] {
+        assert_eq!(seeded.matches(from).count(), 1, "{from:?} is an anchor");
+        seeded = seeded.replace(from, to);
+    }
+    contract::compile(&seeded).unwrap().encode()
 }
 
 #[test]

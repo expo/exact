@@ -21,7 +21,7 @@ fn a_new_turn_raises_ancestors_even_when_a_sibling_had_the_largest_epoch() {
     let mut cache = NodeCache::new(&arena, root);
     let id = arena.insert(Fragment {
         node: root,
-        key: (SpaceId(0), tree.epoch(root)),
+        key: (SpaceId::default(), tree.epoch(root)),
         ..Default::default()
     });
     cache.store(Solver::Block, CacheKind::Layout, id);
@@ -32,7 +32,7 @@ fn a_new_turn_raises_ancestors_even_when_a_sibling_had_the_largest_epoch() {
         .lookup(
             Solver::Block,
             CacheKind::Layout,
-            (SpaceId(0), tree.epoch(root))
+            (SpaceId::default(), tree.epoch(root))
         )
         .is_none());
     let sibling_epoch = tree.epoch(left);
@@ -90,7 +90,7 @@ fn intrinsic_content_and_preferred_sizes_have_distinct_keys() {
             IntrinsicInput {
                 ignore_preferred_inline_size,
                 ignore_inline_bounds: true,
-                ..Default::default()
+                ..IntrinsicInput::new(HeightKnown::First)
             }
             .normalize_for(
                 solver,
@@ -143,13 +143,15 @@ fn orthogonal_layout_and_intrinsic_keys_keep_the_parent_inline_size() {
         },
     ] {
         let key = |inline| {
-            item(inline).intrinsic_input(Epoch(1)).normalize_for(
-                Solver::Block,
-                &deps,
-                SubtreeHints::UNPROVEN,
-                &BoxStyle::default(),
-                false,
-            )
+            item(inline)
+                .intrinsic_input(Epoch(1), HeightKnown::First)
+                .normalize_for(
+                    Solver::Block,
+                    &deps,
+                    SubtreeHints::UNPROVEN,
+                    &BoxStyle::default(),
+                    false,
+                )
         };
         assert_eq!(item(120).normalize(&deps).padding_basis(), Some(u(120)));
         assert_ne!(item(100).normalize(&deps), item(120).normalize(&deps));
@@ -162,7 +164,7 @@ fn orthogonal_layout_and_intrinsic_keys_keep_the_parent_inline_size() {
 
 #[test]
 fn ordinary_sibling_insertion_normalizes_origin_but_active_exclusions_keep_it() {
-    let mut spaces = SpaceInterner::default();
+    let arena = FragmentArena::default();
     let mut space = ConstraintSpace {
         bfc_offset: Some(LayoutPoint::default()),
         available: [Available::MinContent, Available::Definite(u(30))],
@@ -170,15 +172,12 @@ fn ordinary_sibling_insertion_normalizes_origin_but_active_exclusions_keep_it() 
         ..Default::default()
     };
     let none = SubtreeDeps::default();
-    let a = spaces.intern(&space, &none);
+    let a = arena.intern_space(&space, &none);
     space.bfc_offset.as_mut().unwrap().y = u(300);
-    let b = spaces.intern(&space, &none);
+    let b = arena.intern_space(&space, &none);
     assert_eq!(a, b);
-    assert_eq!(spaces.get(a).unwrap().percent_basis, [None; 2]);
-    assert!(!spaces.release(a));
-    assert!(spaces.release(b));
-    assert!(spaces.get(a).is_none());
-    space.exclusions = Some(ExclusionSpaceId(1));
+    assert_eq!(arena.space(a).percent_basis, [None; 2]);
+    space.exclusions = Some(ExclusionSpaceId::new(1));
     let active = space.normalize(&none);
     assert_eq!(active.bfc_offset, space.bfc_offset);
     space.exclusions = None;
@@ -196,16 +195,16 @@ fn ordinary_sibling_insertion_normalizes_origin_but_active_exclusions_keep_it() 
         break_rules: BreakRules(0),
     };
     space.fragmentainer = Some(f);
-    space.incoming_break = Some(BreakTokenId(1));
-    let first = spaces.intern(&space, &none);
-    space.incoming_break = Some(BreakTokenId(2));
-    assert_ne!(spaces.intern(&space, &none), first);
+    space.incoming_break = Some(arena.intern_break(vec![1]));
+    let first = arena.intern_space(&space, &none);
+    space.incoming_break = Some(arena.intern_break(vec![2]));
+    assert_ne!(arena.intern_space(&space, &none), first);
 }
 #[test]
 fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
     let a = FragmentArena::default();
     let mut cache = NodeCache::new(&a, NodeKey::default());
-    let key = |i| (SpaceId(0), Epoch(i));
+    let key = |i| (SpaceId::default(), Epoch(i));
     let make = |i, p| {
         a.insert(Fragment {
             key: key(i),
@@ -222,7 +221,7 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
     cache.store(
         Solver::Block,
         CacheKind::Layout,
-        make(4, Some(EstimateRevision(1))),
+        make(4, Some(EstimateRevision::new(1))),
     );
     assert_eq!(cache.lookup(Solver::Block, CacheKind::Layout, key(4)), None);
     let hit = cache
@@ -250,7 +249,7 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
         .is_some());
     let intrinsic = |i| IntrinsicInput {
         epoch: Epoch(i),
-        ..Default::default()
+        ..IntrinsicInput::new(HeightKnown::First)
     };
     for i in 0..5 {
         cache.store_intrinsic(
@@ -344,7 +343,7 @@ fn persistent_chunks_and_bounded_release_protect_shared_children() {
     a.release(second);
     assert_eq!(q.drain(1), 1);
     assert!(a.contains(child));
-    while q.drain(RELEASE_PER_CHARGE) > 0 {}
+    while q.drain(usize::MAX) > 0 {}
     assert!(!a.contains(child));
 }
 
@@ -393,4 +392,40 @@ fn intrinsic_grid_keys_keep_stretch_room_separate_from_percentage_padding() {
     let measured = narrow.content_space();
     assert_eq!(measured.stretch_fit[0], Some(u(140)));
     assert_eq!(measured.padding_basis(), Some(u(200)));
+}
+
+/// A part of a box in a column keeps the key of the whole layout.
+#[test]
+fn a_part_of_a_box_is_neither_its_layout_nor_one_to_patch() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let node = tree.insert(Some(root), BoxStyle::default());
+    let arena = FragmentArena::default();
+    let asked = ConstraintSpace::default();
+    let info = tree.node_info(node);
+    let space = arena.intern_space_for(&asked, info.deps, info.hints);
+    for (cut, epoch) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+        let key = (space, Epoch(info.epoch.0 + epoch));
+        let child = arena.insert(Fragment {
+            node,
+            key,
+            provisional: cut.then_some(EstimateRevision::PART),
+            ..Default::default()
+        });
+        let placed = PlacedChild {
+            fragment: child,
+            offset: LayoutPoint::default(),
+        };
+        let parent = arena.insert(Fragment {
+            node: root,
+            children: vec![placed].into(),
+            ..Default::default()
+        });
+        let earlier = (!cut).then_some((child, key.1));
+        assert_eq!(arena.prev_child_at(parent, 0, node), earlier);
+        let stands = !cut && epoch == 0;
+        let expected = stands.then_some(child).ok_or(earlier.map(|e| e.0));
+        let found = arena.reuse_child_at(parent, 0, (node, &info), &asked);
+        assert_eq!(found, expected);
+    }
 }

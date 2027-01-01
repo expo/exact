@@ -1,9 +1,13 @@
 //! A photo keeps the runtime between taps. Each touch sequence has its own contact.
 use super::*;
 use exact_motion::{
-    gesture::{GestureProgramEvent as Event, GestureRuntime, PointerPhase as Phase, PointerSample},
+    gesture::{
+        GestureCommitKind::{PanRelease, Pinch},
+        GestureProgramEvent as Event, GestureRuntime, PointerPhase as Phase, PointerSample,
+    },
     Change, Engine, Property as Slot, Value,
 };
+use glib::Propagation::{self, Proceed, Stop};
 use gtk4::{graphene::Point, gsk::Transform, EventControllerLegacy};
 
 #[derive(Clone, Copy)]
@@ -29,6 +33,35 @@ impl Pose {
         })
     }
 
+    /// Whether an element with this pose rests where one with the other does.
+    /// Its box can have moved or grown.
+    pub fn rests_at(&self, other: &Self) -> bool {
+        let read = |p: &Self| (p.offset, p.scale);
+        read(self) == read(other)
+    }
+
+    pub fn held(&self) -> gesture::Held {
+        gesture::Held {
+            offset: self.offset,
+            scale: self.scale,
+            height: self.rect.h,
+            swipe: None,
+        }
+    }
+
+    pub fn at(self, held: gesture::Held) -> Self {
+        Self {
+            offset: held.offset,
+            scale: held.scale,
+            ..self
+        }
+    }
+
+    /// The layout width, which a scale does not change.
+    pub fn width(self) -> f64 {
+        f64::from(self.rect.w)
+    }
+
     fn center(self) -> Point {
         Point::new(
             self.rect.x as f32 + self.rect.w as f32 / 2.,
@@ -50,34 +83,56 @@ impl Pose {
     }
 }
 
+/// A place on the surface of a widget, in the widget.
+pub(super) fn widget_point(widget: &Widget, x: f64, y: f64) -> Option<[f64; 2]> {
+    let window = widget.native()?;
+    let (dx, dy) = window.surface_transform();
+    let point = Point::new((x - dx) as f32, (y - dy) as f32);
+    let local = window.compute_point(widget, &point)?;
+    Some([local.x().into(), local.y().into()])
+}
+
 struct Photo {
-    frame: u64,
+    origin: gesture::Origin,
+    /// The element has changed since. The contact only follows the press of a button to its end.
+    stale: bool,
     start: u32,
     center: [f64; 2],
     runtime: GestureRuntime,
     engine: Engine,
     contacts: HashMap<Option<gdk::EventSequence>, u32>,
+    click: Option<gtk4::GestureClick>,
     committed: bool,
     next: u32,
     pose: Pose,
 }
 
+impl Drop for Photo {
+    fn drop(&mut self) {
+        self.cancel_click();
+    }
+}
+
 impl Photo {
+    // Unlike a GTK gesture, this controller must cancel the press itself.
+    fn cancel_click(&mut self) {
+        if let Some(click) = self.click.take() {
+            click.reset();
+        }
+    }
+
     fn new(
-        frame: u64,
+        origin: gesture::Origin,
         start: u32,
         parent: &Fixed,
-        pose: Pose,
         key: u64,
         spec: &str,
     ) -> Option<Self> {
+        let pose = origin.pose;
         let window = parent.native()?.downcast::<Window>().ok()?;
-        let origin = window.surface_transform();
+        let (dx, dy) = window.surface_transform();
         let center = parent.compute_point(&window, &pose.center())?;
-        let center = [
-            f64::from(center.x()) + origin.0,
-            f64::from(center.y()) + origin.1,
-        ];
+        let center = [f64::from(center.x()) + dx, f64::from(center.y()) + dy];
         let mut runtime = GestureRuntime::new();
         runtime.register_dsl(key, spec).ok()?;
         let mut engine = Engine::new();
@@ -96,12 +151,14 @@ impl Photo {
                 .ok()?;
         }
         Some(Self {
-            frame,
+            origin,
+            stale: false,
             start,
             center,
             runtime,
             engine,
             contacts: HashMap::new(),
+            click: None,
             committed: false,
             next: 0,
             pose,
@@ -111,17 +168,24 @@ impl Photo {
     fn step(
         &mut self,
         mut point: PointerSample,
+        widget: &Widget,
         target: Target,
         tx: &Sender<Action>,
     ) -> Option<()> {
         let key = u64::from(target.node);
+        let (x, y) = (point.x, point.y);
         point.x -= self.center[0];
         point.y -= self.center[1];
         point.time_s = point.time_s.max(self.runtime.arena().now());
         let events = if point.phase == Phase::Down {
+            if self.runtime.arena().active_contact_count() > 0 {
+                self.cancel_click();
+            }
             self.runtime.step_down(point, &[key], &mut self.engine)
         } else {
-            self.runtime.step(point, &mut self.engine)
+            // The contact origin stays fixed for slop. The widget may scroll between taps.
+            self.runtime
+                .step_at(point, &|_| widget_point(widget, x, y), &mut self.engine)
         }
         .ok()?;
         for event in events {
@@ -136,9 +200,16 @@ impl Photo {
                     value,
                     ..
                 } => self.pose.scale = value.x as f32,
-                Event::Commit(c) => {
-                    self.committed = true;
-                    let _ = tx.send(Action::Gesture(target, self.frame, c.kind));
+                Event::Lifecycle {
+                    kind: exact_motion::gesture::GestureEventKind::Began,
+                    ..
+                } => self.cancel_click(),
+                // No Linux app hears a pinch, and `photo-transform` reports the scale.
+                Event::Commit(c) if matches!(c.kind, Pinch(_)) => {}
+                Event::Commit(c) if !self.stale => {
+                    // A pan alone leaves the element where the app puts it.
+                    self.committed |= !matches!(c.kind, PanRelease { .. });
+                    let _ = tx.send(Action::Gesture(target, self.origin.deliveries, c.kind));
                 }
                 _ => {}
             }
@@ -149,11 +220,15 @@ impl Photo {
     fn feed(
         &mut self,
         event: &gdk::Event,
+        widget: &Widget,
         sequence: Option<gdk::EventSequence>,
         phase: Phase,
         target: Target,
         tx: &Sender<Action>,
-    ) -> Option<()> {
+    ) -> Option<Propagation> {
+        if phase == Phase::Cancel {
+            return None;
+        }
         if phase == Phase::Down {
             if self.contacts.len() >= 2 || self.contacts.contains_key(&sequence) {
                 return None;
@@ -162,19 +237,17 @@ impl Photo {
             self.contacts.insert(sequence.clone(), self.next);
         }
         let id = *self.contacts.get(&sequence)?;
-        if phase == Phase::Move {
-            for mut point in gesture::history(event, self.start) {
-                point.pointer_id = id;
-                self.step(point, target, tx)?;
-            }
+        let current = gesture::sample(event, phase, self.start)?;
+        for mut point in gesture::history(event, self.start).chain([current]) {
+            point.pointer_id = id;
+            self.step(point, widget, target, tx)?;
         }
-        let mut point = gesture::sample(event, phase, self.start)?;
-        point.pointer_id = id;
-        self.step(point, target, tx)?;
+        let pressed = self.click.is_some();
         if phase == Phase::Up {
             self.contacts.remove(&sequence);
+            self.click = None;
         }
-        Some(())
+        Some(if pressed { Proceed } else { Stop })
     }
 }
 
@@ -183,37 +256,30 @@ pub(super) fn attach(
     spec: String,
     target: Target,
     tx: Sender<Action>,
-    receipt: Rc<Cell<Receipt>>,
-    rest: Rc<Cell<Pose>>,
+    rest: Rc<gesture::Rest>,
+    follow: Option<motion::Dragged>,
 ) {
     let controller = EventControllerLegacy::new();
     controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let state = Rc::new(RefCell::new(None::<Photo>));
     let tracker = state.clone();
+    let unmapped = rest.clone();
     controller.connect_event(move |controller, event| {
         use gdk::EventType::*;
-        use glib::Propagation::{Proceed, Stop};
-        let kind = event.event_type();
-        let (phase, sequence) = match kind {
-            ButtonPress | ButtonRelease
-                if event
-                    .downcast_ref::<gdk::ButtonEvent>()
-                    .is_some_and(|e| e.button() == 1) =>
-            {
-                (
-                    if kind == ButtonPress {
-                        Phase::Down
-                    } else {
-                        Phase::Up
-                    },
-                    None,
-                )
-            }
+        let primary = || {
+            event
+                .downcast_ref::<gdk::ButtonEvent>()
+                .is_some_and(|e| e.button() == 1)
+        };
+        let (phase, sequence) = match event.event_type() {
+            ButtonPress if primary() => (Phase::Down, None),
+            ButtonRelease if primary() => (Phase::Up, None),
             MotionNotify => (Phase::Move, None),
             TouchBegin => (Phase::Down, Some(event.event_sequence())),
             TouchUpdate => (Phase::Move, Some(event.event_sequence())),
             TouchEnd => (Phase::Up, Some(event.event_sequence())),
-            TouchCancel | GrabBroken => (Phase::Cancel, None),
+            TouchCancel => (Phase::Cancel, Some(event.event_sequence())),
+            GrabBroken => (Phase::Cancel, None),
             _ => return Proceed,
         };
         if phase == Phase::Move && event.time() == gdk::CURRENT_TIME {
@@ -225,62 +291,66 @@ pub(super) fn attach(
         let Some(parent) = widget.parent().and_downcast::<Fixed>() else {
             return Proceed;
         };
-        if phase == Phase::Down {
-            let Some(window) = widget.native().and_downcast::<Window>() else {
-                return Proceed;
-            };
-            let Some((x, y)) = event.position() else {
-                return Proceed;
-            };
-            let (dx, dy) = window.surface_transform();
-            let point = Point::new((x - dx) as f32, (y - dy) as f32);
-            if window
-                .compute_point(&widget, &point)
-                .is_none_or(|p| gesture::native_control(&widget, p.x().into(), p.y().into()))
-            {
-                return Proceed;
+        let show = |held: Option<Pose>| {
+            rest.hold(held.map(|pose| pose.held()));
+            rest.show(&parent, &widget);
+            if let Some(follow) = &follow {
+                let offset = held.unwrap_or(rest.origin().pose).offset;
+                follow(target, offset.map(f64::from), 0.);
             }
-        }
+        };
         let mut state = tracker.borrow_mut();
-        let frame = receipt.get().id;
-        if state.as_ref().is_some_and(|s| s.frame != frame) {
-            state.take();
+        if let Some(photo) = state.as_mut() {
+            photo.stale = !rest.keeps(&photo.origin);
         }
-        if phase == Phase::Down && state.is_none() {
-            *state = Photo::new(
-                frame,
-                event.time(),
-                &parent,
-                rest.get(),
-                u64::from(target.node),
-                &spec,
-            );
+        // Keep tracking a pending GTK click until the finger lifts or the gesture takes it.
+        state.take_if(|s| s.stale && s.click.is_none());
+        if phase == Phase::Down {
+            let Some(hit) = gesture::gesture_target(&widget, event) else {
+                return Proceed;
+            };
+            if state.is_none() {
+                let key = u64::from(target.node);
+                *state = Photo::new(rest.origin(), event.time(), &parent, key, &spec);
+            }
+            // Only the first contact can press a button. A pinch can start on another one.
+            if let Some(photo) = state.as_mut().filter(|p| p.contacts.is_empty()) {
+                photo.click = gesture::button_around(&hit).and_then(|b| native::aim::click(&b));
+            }
         }
         let Some(photo) = state.as_mut() else {
             return Proceed;
         };
-        if phase != Phase::Down && phase != Phase::Cancel && !photo.contacts.contains_key(&sequence)
-        {
+        let all = phase == Phase::Cancel && sequence.is_none();
+        if phase != Phase::Down && !all && !photo.contacts.contains_key(&sequence) {
             return Proceed;
         }
-        if phase == Phase::Cancel || photo.feed(event, sequence, phase, target, &tx).is_none() {
+        let Some(propagation) = photo.feed(event, &widget, sequence, phase, target, &tx) else {
             state.take();
-            rest.get().apply(&parent, &widget);
+            show(None);
             return Stop;
+        };
+        if photo.stale {
+            return propagation;
         }
-        if photo.contacts.is_empty() && !photo.committed {
-            rest.get().apply(&parent, &widget);
-        } else {
-            photo.pose.apply(&parent, &widget);
+        show(Some(photo.pose).filter(|_| !photo.contacts.is_empty() || photo.committed));
+        if photo.contacts.is_empty() {
+            // What a gesture leaves on display waits for the next frame.
+            rest.hold(None);
         }
         if photo.contacts.is_empty() && (photo.committed || photo.runtime.next_deadline().is_none())
         {
             state.take();
         }
-        Stop
+        propagation
     });
     widget.connect_unmap(move |_| {
         state.borrow_mut().take();
+        unmapped.hold(None);
     });
     widget.add_controller(controller);
 }
+
+#[cfg(test)]
+#[path = "../../tests/desktop/photo.rs"]
+mod tests;

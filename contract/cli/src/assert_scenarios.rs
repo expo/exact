@@ -12,20 +12,29 @@ use crate::CompileError;
 use contract_syntax::ast::vnext::{
     AssertScenarioDecl, AssertStep, RefinementKind, RefinementTarget,
 };
-use contract_syntax::{
-    Action, Binding, Component, Expr, File, Node, Param, Span, Stmt, TemplatePart, TypeExpr,
-};
+use contract_syntax::{Component, Expr, File, Node, Span, Stmt};
 use contract_types::{Checked, Ty};
 use exact_core_eval::{lower, run, Scope, Step, Trap};
 use exact_plan::{Plan, SlotsId, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
+
+mod wrapper;
+use wrapper::build_wrapper_file;
 
 /// Hard turn cap per build-time state-transition assertion scenario (`LLP 1223.002` D2).
 const MAX_ASSERT_TURNS: usize = 64;
 
 const NAV_VERBS: &[&str] = &[
-    "go", "back", "select", "replace", "push", "pop", "reset", "open",
+    "go",
+    "back",
+    "select",
+    "replace",
+    "replaceCovered",
+    "push",
+    "pop",
+    "reset",
+    "open",
 ];
 
 /// Pure hostless state-transition executor over `exact_core_eval` for compile-time
@@ -102,8 +111,20 @@ impl PureScenario {
             .collect();
         let mut slots = vec![Value::Unit; plan.slots.len()];
         let mut cached_derives = vec![None; plan.derives.len()];
+        // An initializer can read a locale slot that lowering allocated after it.
+        let locale_slots = [plan.locale, plan.format];
+        if let Some(base) = plan.locales.first() {
+            for id in locale_slots.into_iter().flatten() {
+                slots[id.0 as usize] = Value::str(plan.str(base.name));
+            }
+        }
         for (i, slot) in plan.slots.iter().enumerate() {
-            if slot.init.len > 0 {
+            // A state of a region or a shared body starts when that is mounted, which a scenario
+            // does not do.
+            if slot.init.len > 0
+                && slot.owner.is_none()
+                && !locale_slots.contains(&Some(SlotsId(i as u32)))
+            {
                 let steps = lower(plan.code(slot.init))?;
                 let mut scope = PureScope {
                     read_slots: &slots,
@@ -137,7 +158,8 @@ impl PureScenario {
         self.cached_derives.fill(None);
         for i in 0..self.plan.derives.len() {
             let d = &self.plan.derives[i];
-            if d.owner.is_some() {
+            // An unsettled derive runs where something reads it.
+            if d.unsettled {
                 continue;
             }
             let Some(steps) = self.derives[i].clone() else {
@@ -284,56 +306,34 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
 
     // 2. Synthesize canonical 1-use throwaway wrapper root and compile via canonical pipeline.
     let (wrapper, req_counts) = build_wrapper_file(checked, target_idx, sc);
-    let wchecked = contract_types::check_all(&wrapper, false, contract_lower::tags::style, None)
-        .map_err(|errs| {
-            let msg = errs
-                .into_iter()
-                .map(|e| e.message)
-                .collect::<Vec<_>>()
-                .join("; ");
-            assert_err(
-                "assert-eval",
-                format!(
-                    "failed to typecheck `assert {}` scenario wrapper: {msg}",
-                    sc.component
-                ),
-                sc.span,
-            )
-        })?;
-    let wanalysis = contract_analyze::check_all(&wchecked).map_err(|errs| {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.message)
-            .collect::<Vec<_>>()
-            .join("; ");
+    let strings = checked.types.shapes.strings.clone();
+    fn all<E: Into<CompileError>>(errors: Vec<E>) -> Vec<CompileError> {
+        errors.into_iter().map(Into::into).collect()
+    }
+    let plan = crate::lowered::or_keyed(&wrapper, |file| {
+        let style = contract_lower::tags::style;
+        let checked =
+            contract_types::check_all(file, false, style, strings.clone()).map_err(all)?;
+        let analysis = contract_analyze::check_all(&checked).map_err(all)?;
+        let sites = contract_lower::CaptureSites::None;
+        let web = contract_lower::Profile::Web;
+        contract_lower::lower_all(&checked, &analysis, None, sites, web, None)
+            .map(|(plan, _)| plan)
+            .map_err(all)
+    })
+    .map_err(|errors| {
+        let step = match errors.first().map(|e| e.pass) {
+            Some("types") => "typecheck",
+            Some("analyze") => "analyze",
+            _ => "lower",
+        };
+        let errors: Vec<_> = errors.into_iter().map(|e| e.message).collect();
         assert_err(
             "assert-eval",
             format!(
-                "failed to analyze `assert {}` scenario wrapper: {msg}",
-                sc.component
-            ),
-            sc.span,
-        )
-    })?;
-    let (plan, _) = contract_lower::lower_all(
-        &wchecked,
-        &wanalysis,
-        None,
-        contract_lower::CaptureSites::None,
-        contract_lower::Profile::Web,
-        None,
-    )
-    .map_err(|errs| {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.message)
-            .collect::<Vec<_>>()
-            .join("; ");
-        assert_err(
-            "assert-eval",
-            format!(
-                "failed to lower `assert {}` scenario wrapper: {msg}",
-                sc.component
+                "failed to {step} `assert {}` scenario wrapper: {}",
+                sc.component,
+                errors.join("; ")
             ),
             sc.span,
         )
@@ -400,7 +400,7 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
                 let mut arg_vals = Vec::with_capacity(args.len());
                 for arg_idx in 0..args.len() {
                     let dname = format!("__assert_arg_{step_idx}_{arg_idx}");
-                    let val = runner.derive(&dname).cloned().ok_or_else(|| {
+                    let val = runner.slot(&dname).cloned().ok_or_else(|| {
                         assert_err(
                             "assert-eval",
                             format!("failed to evaluate argument {arg_idx} of `do {action}`"),
@@ -530,8 +530,11 @@ fn check_component_purity<'a>(
         Some(format!("resource `{}`", comp.resources[0].name))
     } else if !comp.mutations.is_empty() {
         Some(format!("mutation `{}`", comp.mutations[0].name))
-    } else if !comp.injects.is_empty() {
-        Some(format!("inject `{}`", comp.injects[0].name))
+    } else if let Some(p) = comp.injects.first() {
+        Some(match contract_syntax::inline::status_input(&p.name) {
+            Some(input) => format!("a status read of `{input}`"),
+            None => format!("inject `{}`", p.name),
+        })
     } else if !comp.tasks.is_empty() {
         Some(format!("task `{}`", comp.tasks[0].name))
     } else if !comp.sequences.is_empty() {
@@ -543,7 +546,7 @@ fn check_component_purity<'a>(
         return Err(assert_err(
             "assert-component-impure",
             format!(
-                "component `{}` declares {reason} and is not pure for compile-time `assert`: test stateful/networked flows in `app.test.contract` instead (`P16`)",
+                "component `{}` declares {reason} and is not pure for compile-time `assert`: test stateful/networked flows in `app.test.contract` instead",
                 comp.name
             ),
             span,
@@ -586,7 +589,7 @@ fn check_component_purity<'a>(
             return Err(assert_err(
                 "assert-component-impure",
                 format!(
-                    "component `{}` reads `routes` (`{rslot}`) and is not pure for compile-time `assert`: test routed flows in `app.test.contract` instead (`P16`)",
+                    "component `{}` reads `routes` (`{rslot}`) and is not pure for compile-time `assert`: test routed flows in `app.test.contract` instead",
                     comp.name
                 ),
                 span,
@@ -777,7 +780,7 @@ fn check_expr_purity(
             Expr::Call(n, _, _)
                 if matches!(
                     n.as_str(),
-                    "now" | "performanceNow" | "exactTime" | "frame" | "measure"
+                    "now" | "performanceNow" | "exactTime" | "frame" | "measure" | "langOf"
                 ) || NAV_VERBS.contains(&n.as_str()) =>
             {
                 return Err(assert_err(
@@ -807,9 +810,10 @@ fn stmts_use_route(stmts: &[Stmt], rslot: &str) -> bool {
     stmts.iter().any(|s| match s {
         Stmt::Assign { target, expr, .. } => target == rslot || expr_uses_route(expr, rslot),
         Stmt::Let { expr, .. } => expr_uses_route(expr, rslot),
-        Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-            args.iter().any(|a| expr_uses_route(a, rslot))
-        }
+        Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => args
+            .iter()
+            .chain(s.send_key())
+            .any(|a| expr_uses_route(a, rslot)),
         Stmt::If {
             cond,
             then,
@@ -835,369 +839,6 @@ fn stmts_use_route(stmts: &[Stmt], rslot: &str) -> bool {
         }
         Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
     })
-}
-
-fn build_wrapper_file(
-    checked: &Checked<'_>,
-    target_idx: usize,
-    sc: &AssertScenarioDecl,
-) -> (File, BTreeMap<usize, usize>) {
-    let mut wrapper = checked.file.clone();
-    wrapper.routes = None;
-    wrapper.sources.clear();
-    if wrapper.names.vnext().is_some() {
-        let vn = wrapper.names.vnext_mut();
-        vn.asserts.clear();
-        vn.assert_scenarios.clear();
-        vn.previews.clear();
-        vn.app = None;
-        vn.chrome.clear();
-        vn.api_aliases.clear();
-        vn.source_shapes.clear();
-        vn.holes.clear();
-        vn.refinements.clear();
-    }
-
-    let mut req_counts = BTreeMap::new();
-    let target_ref = &checked.file.components[target_idx];
-    let target_ct = &checked.types.components[target_idx];
-
-    // Clone the target component into the root harness component:
-    // - Non-action props become read-only root `state` bindings initialized to the scenario args
-    //   (so target `state` initializers, `derive`s, `action`s, `requires`, and `expect`s all read them).
-    // - Omitted `action(...)` props become empty `noop` actions on the root harness.
-    // - Target's own states, derives, actions, and synthetic `__assert_*` derives stay at root level
-    //   so `contract_lower` emits every one into `Plan` and `Runner` evaluates them on every turn.
-    let mut host = wrapper.components[target_idx].clone();
-    host.name = format!("__AssertHost_{}", target_ref.name);
-    let orig_props = std::mem::take(&mut host.props);
-    host.slot = false;
-    host.persist.clear();
-    host.requires.clear();
-    host.properties.clear();
-
-    let passed_map: BTreeMap<&str, &Expr> = sc
-        .args
-        .iter()
-        .map(|a| (a.name.as_str(), &a.value))
-        .collect();
-
-    let mut prop_states = Vec::new();
-    for (pi, p) in orig_props.iter().enumerate() {
-        if matches!(target_ct.props.get(pi), Some(Ty::Action(_))) {
-            let params = match &p.ty {
-                Some(TypeExpr::Action(Some(param_tys), _)) => param_tys
-                    .iter()
-                    .enumerate()
-                    .map(|(i, ty)| Param {
-                        name: format!("__p{i}"),
-                        ty: Some(ty.clone()),
-                        span: sc.span,
-                    })
-                    .collect(),
-                _ => match target_ct.props.get(pi) {
-                    Some(Ty::Action(Some(tys))) => tys
-                        .iter()
-                        .enumerate()
-                        .map(|(i, ty)| Param {
-                            name: format!("__p{i}"),
-                            ty: Some(ty_to_type_expr(ty, sc.span)),
-                            span: sc.span,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                },
-            };
-            host.actions.push(Action {
-                name: p.name.clone(),
-                params,
-                requires: Vec::new(),
-                body: Vec::new(),
-                span: sc.span,
-            });
-        } else {
-            let expr = passed_map
-                .get(p.name.as_str())
-                .copied()
-                .or_else(|| checked.file.prop_default(&target_ref.name, &p.name))
-                .expect("checked scenario supplies all required props")
-                .clone();
-            let expr = match &p.ty {
-                Some(ty) => Expr::Typed(Box::new(expr), ty.clone(), p.span),
-                None => expr,
-            };
-            prop_states.push(Binding {
-                name: p.name.clone(),
-                expr,
-                span: p.span,
-            });
-        }
-    }
-    // Prepend prop states before target's own states so state initializers can read props.
-    prop_states.extend(host.states);
-    host.states = prop_states;
-
-    // Attach synthetic `do` arg derives, pre-step `Action.requires` derives, and `expect` derives.
-    for (step_idx, step) in sc.steps.iter().enumerate() {
-        match step {
-            AssertStep::Do { action, args, .. } => {
-                for (arg_idx, arg_expr) in args.iter().enumerate() {
-                    host.derives.push(Binding {
-                        name: format!("__assert_arg_{step_idx}_{arg_idx}"),
-                        expr: arg_expr.clone(),
-                        span: arg_expr.span(),
-                    });
-                }
-                if let Some(act) = target_ref.actions.iter().find(|a| a.name == *action) {
-                    if !act.requires.is_empty() {
-                        req_counts.insert(step_idx, act.requires.len());
-                        let subst: BTreeMap<&str, &Expr> = act
-                            .params
-                            .iter()
-                            .zip(args.iter())
-                            .map(|(p, a)| (p.name.as_str(), a))
-                            .collect();
-                        for (req_idx, req) in act.requires.iter().enumerate() {
-                            host.derives.push(Binding {
-                                name: format!("__assert_req_{step_idx}_{req_idx}"),
-                                expr: subst_expr(&req.expr, &subst),
-                                span: req.span,
-                            });
-                        }
-                    }
-                }
-            }
-            AssertStep::Expect { lhs, rhs, span } => {
-                host.derives.push(Binding {
-                    name: format!("__assert_expect_{step_idx}_lhs"),
-                    expr: lhs.clone(),
-                    span: *span,
-                });
-                if let Some(r) = rhs {
-                    host.derives.push(Binding {
-                        name: format!("__assert_expect_{step_idx}_rhs"),
-                        expr: r.clone(),
-                        span: *span,
-                    });
-                }
-            }
-        }
-    }
-
-    // Strip `Action.requires` on the executable copy (we check them explicitly pre-step)
-    // and replace any `Node::Children` in `host.view` with `Node::Empty` wrapped in a `column`.
-    for act in &mut host.actions {
-        act.requires.clear();
-    }
-    strip_children_nodes(&mut host.view);
-    host.view = vec![Node::Element {
-        tag: "column".to_string(),
-        positional: Vec::new(),
-        attrs: Vec::new(),
-        children: host.view,
-        instance: 0,
-        span: sc.span,
-    }];
-
-    wrapper.components.insert(0, host);
-    (wrapper, req_counts)
-}
-
-fn strip_children_nodes(nodes: &mut [Node]) {
-    for n in nodes.iter_mut() {
-        match n {
-            Node::Children { span } => *n = Node::Empty(*span),
-            Node::Element { children, .. } | Node::Use { children, .. } => {
-                strip_children_nodes(children);
-            }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                strip_children_nodes(then);
-                strip_children_nodes(otherwise);
-            }
-            Node::Each { body, .. }
-            | Node::Let { body, .. }
-            | Node::WithStyle { body, .. }
-            | Node::Section { body, .. } => strip_children_nodes(body),
-            Node::Match { some, none, .. } => {
-                strip_children_nodes(&mut some.1);
-                strip_children_nodes(none);
-            }
-            Node::MatchArms { arms, .. } => {
-                for arm in arms {
-                    strip_children_nodes(&mut arm.body);
-                }
-            }
-            Node::Empty(_) | Node::Slot { .. } | Node::Hole(_) => {}
-        }
-    }
-}
-
-fn ty_to_type_expr(ty: &Ty, span: Span) -> TypeExpr {
-    match ty {
-        Ty::Number => TypeExpr::Named("number".to_string(), span),
-        Ty::String => TypeExpr::Named("string".to_string(), span),
-        Ty::Bool => TypeExpr::Named("bool".to_string(), span),
-        Ty::Record(n) | Ty::TaggedEnum(n) => TypeExpr::Named(n.clone(), span),
-        Ty::Option(inner) => TypeExpr::Option(Box::new(ty_to_type_expr(inner, span)), span),
-        Ty::List(inner) | Ty::BoundedList(inner, _) => {
-            TypeExpr::List(Box::new(ty_to_type_expr(inner, span)), span)
-        }
-        Ty::Enum(vals) => TypeExpr::Enum(vals.clone(), span),
-        Ty::Id(name, carrier) => TypeExpr::Id(name.clone(), *carrier, span),
-        _ => TypeExpr::Named("string".to_string(), span),
-    }
-}
-
-fn subst_expr(expr: &Expr, map: &BTreeMap<&str, &Expr>) -> Expr {
-    if map.is_empty() {
-        return expr.clone();
-    }
-    match expr {
-        Expr::Ident(n, _) => map
-            .get(n.as_str())
-            .map_or_else(|| expr.clone(), |e| (*e).clone()),
-        Expr::Typed(e, t, s) => Expr::Typed(Box::new(subst_expr(e, map)), t.clone(), *s),
-        Expr::ParseId {
-            expr: e,
-            entity,
-            carrier,
-            span,
-        } => Expr::ParseId {
-            expr: Box::new(subst_expr(e, map)),
-            entity: entity.clone(),
-            carrier: *carrier,
-            span: *span,
-        },
-        Expr::Some(e, s) => Expr::Some(Box::new(subst_expr(e, map)), *s),
-        Expr::Unary(op, e, s) => Expr::Unary(*op, Box::new(subst_expr(e, map)), *s),
-        Expr::Binary(op, a, b, s) => Expr::Binary(
-            *op,
-            Box::new(subst_expr(a, map)),
-            Box::new(subst_expr(b, map)),
-            *s,
-        ),
-        Expr::Ternary(c, t, e, s) => Expr::Ternary(
-            Box::new(subst_expr(c, map)),
-            Box::new(subst_expr(t, map)),
-            Box::new(subst_expr(e, map)),
-            *s,
-        ),
-        Expr::Member(obj, f, s) => Expr::Member(Box::new(subst_expr(obj, map)), f.clone(), *s),
-        Expr::Call(n, args, s) => Expr::Call(
-            n.clone(),
-            args.iter().map(|a| subst_expr(a, map)).collect(),
-            *s,
-        ),
-        Expr::RecordUpdate { base, fields, span } => Expr::RecordUpdate {
-            base: Box::new(subst_expr(base, map)),
-            fields: fields.iter().map(|a| subst_expr(a, map)).collect(),
-            span: *span,
-        },
-        Expr::NamedArg(k, v, s) => Expr::NamedArg(k.clone(), Box::new(subst_expr(v, map)), *s),
-        Expr::List(xs, s) => Expr::List(xs.iter().map(|x| subst_expr(x, map)).collect(), *s),
-        Expr::Template(parts, s) => Expr::Template(
-            parts
-                .iter()
-                .map(|p| match p {
-                    TemplatePart::Text(t) => TemplatePart::Text(t.clone()),
-                    TemplatePart::Expr(e) => TemplatePart::Expr(subst_expr(e, map)),
-                })
-                .collect(),
-            *s,
-        ),
-        Expr::Let {
-            name,
-            value,
-            body,
-            span,
-        } => {
-            let mut inner = map.clone();
-            inner.remove(name.as_str());
-            Expr::Let {
-                name: name.clone(),
-                value: Box::new(subst_expr(value, map)),
-                body: Box::new(subst_expr(body, &inner)),
-                span: *span,
-            }
-        }
-        Expr::Match {
-            subject,
-            var,
-            some,
-            none,
-            span,
-        } => {
-            let mut inner = map.clone();
-            inner.remove(var.as_str());
-            Expr::Match {
-                subject: Box::new(subst_expr(subject, map)),
-                var: var.clone(),
-                some: Box::new(subst_expr(some, &inner)),
-                none: Box::new(subst_expr(none, map)),
-                span: *span,
-            }
-        }
-        Expr::Arrow { params, body, span } => {
-            let mut inner = map.clone();
-            for p in params {
-                inner.remove(p.as_str());
-            }
-            Expr::Arrow {
-                params: params.clone(),
-                body: Box::new(subst_expr(body, &inner)),
-                span: *span,
-            }
-        }
-        Expr::EnumVariant {
-            enum_name,
-            variant,
-            args,
-            span,
-        } => Expr::EnumVariant {
-            enum_name: enum_name.clone(),
-            variant: variant.clone(),
-            args: args.iter().map(|a| subst_expr(a, map)).collect(),
-            span: *span,
-        },
-        Expr::EnumMatch {
-            subject,
-            outcome,
-            arms,
-            span,
-        } => Expr::EnumMatch {
-            subject: Box::new(subst_expr(subject, map)),
-            outcome: outcome.clone(),
-            arms: arms
-                .iter()
-                .map(|a| {
-                    let mut inner = map.clone();
-                    for b in a.pattern.bindings() {
-                        inner.remove(b.as_str());
-                    }
-                    contract_syntax::ast::vnext::EnumMatchArm {
-                        pattern: a.pattern.clone(),
-                        body: subst_expr(&a.body, &inner),
-                        span: a.span,
-                    }
-                })
-                .collect(),
-            span: *span,
-        },
-        Expr::OutcomeIs {
-            subject,
-            variant,
-            span,
-        } => Expr::OutcomeIs {
-            subject: Box::new(subst_expr(subject, map)),
-            variant: *variant,
-            span: *span,
-        },
-        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..) | Expr::Hole(..) => {
-            expr.clone()
-        }
-    }
 }
 
 fn find_lifted_derive(plan: &Plan, orig: &str) -> Option<String> {
@@ -1328,6 +969,74 @@ fn check_state_invariants(
 mod tests {
     use super::*;
     use exact_plan::{Opcode, StrId};
+
+    fn assert_label(default: &str, expected: &str, catalogs: &[(&str, &str)]) {
+        use contract_lower::Profile;
+        let src = format!(
+            r#"component App
+  view
+    Row()
+component Row(label: string = {default})
+  view
+    text label
+assert Row(label="Custom"):
+  expect label == "Custom"
+assert Row():
+  expect label == "{expected}"
+"#
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        let strings = crate::Strings {
+            base: catalogs[0].0.into(),
+            tables: catalogs
+                .iter()
+                .map(|&(tag, text)| (tag.into(), [("greeting".into(), text.into())].into()))
+                .collect(),
+        };
+        crate::compile_file_output(&file, None, Some(strings.into()), false, Profile::Web).unwrap();
+    }
+
+    #[test]
+    fn a_scenario_uses_the_apps_strings_for_prop_defaults() {
+        assert_label(r#"t("greeting")"#, "Hello", &[("en", "Hello")]);
+    }
+
+    #[test]
+    fn a_scenario_translates_prop_defaults_in_the_base_locale() {
+        assert_label(
+            r#"t("greeting")"#,
+            "Bonjour",
+            &[("fr", "Bonjour"), ("en", "Hello")],
+        );
+    }
+
+    #[test]
+    fn a_scenario_fills_placeholders_in_prop_defaults() {
+        assert_label(
+            r#"t("greeting", who="World")"#,
+            "Hello World",
+            &[("en", "Hello {who}")],
+        );
+    }
+
+    #[test]
+    fn a_scenario_initializer_can_read_the_format_locale() {
+        use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
+        let mut b = PlanBuilder::new(0, 0);
+        let string = b.primitive(TypeKind::String);
+        let mut read = Asm::new();
+        read.load_slot(SlotsId(2));
+        let init = b.code(read);
+        b.slot("tag", string, init);
+        let base = b.constant(&Value::str("fr"));
+        let locale = b.slot("#locale", string, base);
+        let format = b.slot("#format", string, base);
+        b.locale("fr", false, "data", &[]);
+        b.set_locale(locale);
+        b.set_format(format);
+        let scenario = PureScenario::boot(b.finish().unwrap()).unwrap();
+        assert_eq!(scenario.slot("tag"), Some(&Value::str("fr")));
+    }
 
     #[test]
     fn pure_scenario_act_reads_pre_action_snapshot_not_pending_writes() {

@@ -16,7 +16,10 @@ import kotlin.math.max
 
 /** Platform view type exposed to app-owned Kotlin native views (`LLP 1024`). */
 typealias ExactNativeView = View
-typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Unit
+typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Any?
+
+/** No single visible view has the ID that a command names, or that view left before its delivery. */
+internal class ExactTargetGone : IllegalStateException("View command target is gone")
 
 /** Entry point generated in the app's isolated Kotlin module (`-module-name exact-app-modules`). */
 interface ExactModuleEntry {
@@ -35,7 +38,7 @@ internal class ExactPresentationGate {
     private var consumed = 0L
     private var owner = 0L
     private var pending = 0
-    private var permission: String? = null
+    private var permissions: Set<String>? = null
     var nextCode = 0x4000
         private set
 
@@ -72,29 +75,31 @@ internal class ExactPresentationGate {
         return true
     }
 
-    fun begin(ticket: Long, name: String?): Int {
+    fun begin(ticket: Long, names: Set<String>?): Int {
         check(foreground && ticket > 0 && owner == ticket && pending == 0) { "No presentation slot" }
         check(nextCode <= 0xffff) { "Android activity result codes exhausted" }
-        permission = name
+        permissions = names
         pending = nextCode++
         return pending
     }
 
-    fun take(code: Int, name: String?): Boolean {
-        if (pending == 0 || pending != code || permission != name || owner == 0L) return false
+    fun take(code: Int, names: Set<String>?): Boolean {
+        if (pending == 0 || pending != code || permissions != names || owner == 0L) return false
         pending = 0
-        permission = null
+        permissions = null
         return true
     }
 
-    fun cancelPermission(code: Int): Boolean = permission != null && take(code, permission)
+    fun cancelPermission(code: Int): Boolean = permissions != null && take(code, permissions)
 
-    fun release(ticket: Long): Boolean {
+    fun release(ticket: Long, finish: (Int) -> Unit): Boolean {
         if (owner != ticket || owner == 0L) return false
+        val activity = if (permissions == null) pending else 0
         owner = 0
         buffered = null
         pending = 0
-        permission = null
+        permissions = null
+        if (activity != 0) finish(activity)
         return true
     }
 }
@@ -147,6 +152,36 @@ class ExactTicket internal constructor(onStop: () -> Unit) {
 /** Frame tick delivered to [ExactModuleContext.frames]. */
 data class ExactFrameTick(val now: Double, val dt: Double)
 
+/** The person refused a permission. The app reads the code `PermissionDenied`. [message] stays private. */
+class ExactPermissionDenied(message: String) : SecurityException(message)
+
+/**
+ * A failure that the app can tell from others. The app reads [code], which is 1 to 64 printable ASCII
+ * characters without a space, and [reason]. Put no token, address or text of a library in either.
+ */
+class ExactCallFailure(val code: String, val reason: String, cause: Throwable? = null) : Exception(reason, cause) {
+    init {
+        require(code.length in 1..64 && code.all { it in '!'..'~' }) { "A failure code has 1 to 64 printable ASCII characters" }
+    }
+}
+
+/** Session service shared by live capture and speech recognition. */
+class ExactMicrophone : AutoCloseable {
+    private var owner: Any? = null
+
+    @Synchronized fun acquire(request: Any): Boolean {
+        if (owner != null && owner !== request) return false
+        owner = request
+        return true
+    }
+
+    @Synchronized fun release(request: Any) {
+        if (owner === request) owner = null
+    }
+
+    @Synchronized override fun close() { owner = null }
+}
+
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
  * process-wide mutable state). Safe to invoke `frames()`, `after()`, and `ExactTicket.stop()`
@@ -159,6 +194,7 @@ class ExactModuleContext internal constructor(
     private val scheduleFrameHook: ((Choreographer.FrameCallback) -> Unit)? = null,
     private val cancelFrameHook: ((Choreographer.FrameCallback) -> Unit)? = null,
     private val postMainHook: ((() -> Unit) -> Unit)? = null,
+    private val session: ExactModuleContext? = null,
     internal val publish: (suspend (ByteArray) -> Unit)? = null,
 ) {
     constructor() : this(androidContext = null)
@@ -183,12 +219,26 @@ class ExactModuleContext internal constructor(
         latest?.finish()
     }
 
-    internal var permission: (suspend (String) -> Boolean)? = null
+    internal var permissions: (suspend (Set<String>) -> Map<String, Boolean>)? = null
     internal var launch: (suspend (Intent) -> ExactActivityResult)? = null
 
-    /** Only a foreground present operation can request an app-approved module permission. */
+    /** The screen that asked is gone. Only a call that presents ends with it. */
+    @Volatile internal var orphaned = false
+    @Volatile internal var orphan: (() -> Unit)? = null
+
+    /**
+     * Asks for a permission the app declares. Throws SecurityException if no press in the foreground
+     * started the call, or if Android closed the dialog without an answer.
+     */
     suspend fun requestPermission(name: String): Boolean =
-        checkNotNull(permission) { "No permission request slot" }(name)
+        requestPermissions(listOf(name)).getValue(name)
+
+    /** Ask for related permissions together. Android can grant only some of them. */
+    suspend fun requestPermissions(names: List<String>): Map<String, Boolean> {
+        val requested = names.toSet()
+        require(requested.isNotEmpty() && requested.size == names.size) { "Expected distinct permission names" }
+        return checkNotNull(permissions) { "No permission request slot" }(requested)
+    }
 
     /** Launch a picker whose result belongs to this invocation. */
     suspend fun present(intent: Intent): ExactActivityResult =
@@ -208,6 +258,20 @@ class ExactModuleContext internal constructor(
     private var dispatchingFrame = false
     private var paused = false
     @Volatile private var closed = false
+    @Volatile private var hidden = false
+
+    /**
+     * Whether the activity of this call is stopped, as it is until `onStart`. What a call reads now, it
+     * reads in the background.
+     */
+    var stopped: Boolean
+        get() = (session ?: this).hidden
+        internal set(value) { hidden = value }
+
+    /** Read on the main thread. A dialog can take focus while the activity stays resumed. */
+    val resumed: Boolean
+        get() = !stopped && !(session ?: this).paused
+
     private class CaptureScope {
         val lock = Any()
         val tickets = ArrayList<ExactTicket>(2)
@@ -489,9 +553,9 @@ class ExactModuleContext internal constructor(
         return ticket
     }
 
-    internal fun ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> Unit) {
+    internal fun <T> ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> T): T {
         check(leases[id] === this) { "Call retired" }
-        deliver()
+        return deliver()
     }
 
     internal fun postMain(block: () -> Unit) {
@@ -523,6 +587,21 @@ class ExactModuleContext internal constructor(
     }
 
     private val cleanup = ArrayList<() -> Unit>()
+    private var services: MutableMap<Class<*>, AutoCloseable>? = null
+
+    /** Share a provider between calls, streams and views until the session closes. */
+    fun <T : AutoCloseable> service(type: Class<T>, create: () -> T): T {
+        val owner = session ?: this
+        synchronized(owner.cleanup) {
+            check(!closed && !owner.closed)
+            val map = owner.services ?: HashMap<Class<*>, AutoCloseable>().also { owner.services = it }
+            val service = map.getOrPut(type) {
+                create().also { owner.cleanup.add(it::close) }
+            }
+            check(!closed) { "Call retired" }
+            return checkNotNull(type.cast(service))
+        }
+    }
 
     /** Detach an SDK observer on retirement. A late registration is disposed immediately. */
     fun onStop(stop: () -> Unit) {
@@ -535,13 +614,20 @@ class ExactModuleContext internal constructor(
         stop()
     }
 
+    internal fun retire() {
+        // A queued SDK callback can run before main reaches the cleanup work.
+        contextRef = null
+        postMain { close() }
+    }
+
     internal fun close() {
         val stops = synchronized(cleanup) {
             closed = true
+            services = null
             cleanup.toList().also { cleanup.clear() }
         }
         finishSamples()
-        permission = null
+        permissions = null
         launch = null
         for (stop in stops) runCatching { stop() }
         frameCallbacks.clear()
@@ -600,7 +686,7 @@ class ExactModuleContext internal constructor(
  */
 class ExactNativeEvents internal constructor(
     private val emit: (wireKind: Int, value: String) -> Unit,
-    private val onIntrinsicSize: (widthDp: Float, heightDp: Float) -> Unit,
+    private val onIntrinsicSize: (widthDp: Float, heightDp: Float, firstBaselineDp: Float?) -> Unit,
 ) {
     fun press() = emit(WIRE_ACTIVATE, "")
     fun change(value: String) = emit(WIRE_CONTROL_CHANGE, value)
@@ -618,7 +704,16 @@ class ExactNativeEvents internal constructor(
         for (arg in args) values.put(arg ?: org.json.JSONObject.NULL)
         message(org.json.JSONObject().put("exact:event", name).put("args", values).toString())
     }
-    fun intrinsicSize(widthDp: Float, heightDp: Float) = onIntrinsicSize(widthDp, heightDp)
+
+    /** The natural size of the view. It clears a first baseline that an earlier call gave. */
+    fun intrinsicSize(widthDp: Float, heightDp: Float) = onIntrinsicSize(widthDp, heightDp, null)
+
+    /**
+     * The natural size of the view and the distance from its top to the baseline of its first line
+     * of text. A row with `align-items="baseline"` puts that baseline on the one of its other text.
+     */
+    fun intrinsicSize(widthDp: Float, heightDp: Float, firstBaseline: Float) =
+        onIntrinsicSize(widthDp, heightDp, firstBaseline)
 
     internal companion object {
         const val WIRE_ACTIVATE = 0
@@ -631,16 +726,57 @@ class ExactNativeEvents internal constructor(
         const val WIRE_LOAD = 21
         const val WIRE_MESSAGE = 22
         const val WIRE_SUBMIT = 23
+
+        /** What a view sends on its own, also while another page covers it. */
+        val REPORTS = WIRE_LOAD..WIRE_MESSAGE
     }
+}
+
+/** A live child that the page gives to a view with a `slot` in `module.contract`. */
+class ExactSlotted internal constructor(
+    /** The same for as long as the child lives, also when it moves. */
+    val id: Long,
+    private val take: () -> ExactNativeView,
+) {
+    /**
+     * The view that shows the child. Read it where you add it to the card, because a view that waits
+     * in the container of the card leaves it. Give it the width that the child can have. Its height
+     * follows from the content.
+     */
+    val view: ExactNativeView get() = take()
 }
 
 /** Base class for an app-owned Android native view instance (`modules/<slug>/android/`). */
 abstract class ExactNativeInstance(val events: ExactNativeEvents) {
+    /**
+     * Marks an instance that draws above everything Exact draws in its window. Text, images and
+     * controls show through its transparent parts. Use it only for a view with nothing after it
+     * on the page, because it also covers what comes later.
+     */
+    interface WindowOverlay
+
     abstract val view: ExactNativeView
     abstract fun setProps(props: Map<String, String>)
 
-    /** Called on the main thread for this accepted mount only. */
-    open fun command(name: String, arguments: Map<String, Any?>) {
+    /**
+     * The colours that the page gives this view: whether its `color-scheme` is dark, and its
+     * `accent-color`, or null where the app sets none and the accent is that of the system.
+     * Called on the main thread before the view is first shown and after every change of either.
+     */
+    open fun setColors(dark: Boolean, accent: Int?) {}
+
+    /**
+     * The children of the view in authored order. Called on the main thread after the first props and
+     * whenever a child enters, moves or leaves. Exact shows a child whose view you do not take in a
+     * column over the card.
+     */
+    open fun slotChange(assigned: List<ExactSlotted>) {}
+
+    /**
+     * Called on the main thread for this accepted mount only. Return the value of the type that
+     * module.contract gives after `->`. The result of any other command is ignored.
+     */
+    open fun command(name: String, arguments: Map<String, Any?>): Any? {
         throw UnsupportedOperationException("Unimplemented view command")
     }
     open fun destroy() {}

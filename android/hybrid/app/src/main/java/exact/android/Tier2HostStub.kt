@@ -11,7 +11,7 @@ import java.util.concurrent.Executor
 internal class Tier2Host {
     fun attachFonts(registry: ExactFontRegistry?) {}
 
-    fun createShaper(): Any? = null
+    fun createShaper(density: Float): Any? = null
 
     fun clear() {}
 
@@ -19,7 +19,11 @@ internal class Tier2Host {
 
     fun applyTail(buf: ByteBuffer, scene: SceneState, markDirty: (Int) -> Unit) {}
 
-    fun draw(canvas: Canvas, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean = false
+    fun overflows(node: SceneNode, density: Float): Boolean? = null
+
+    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean, view: ExactCanvasView): Boolean = false
+
+    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? = null
 
     fun seedConfig(fontScale: Float, localeTags: String) {}
 

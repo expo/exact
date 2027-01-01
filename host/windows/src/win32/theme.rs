@@ -1,7 +1,9 @@
 use super::{Input, Message, Sender, Targets, HWND};
-use std::sync::{atomic::Ordering, Weak};
+use std::sync::Weak;
 use windows::{
+    core::{factory, Interface, Result},
     Foundation::TypedEventHandler,
+    Win32::System::WinRT::IActivationFactory,
     UI::ViewManagement::{UIColorType, UISettings},
 };
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
@@ -14,6 +16,16 @@ impl Drop for Watch {
     }
 }
 
+/// `UISettings::new` caches its factory for the process, and the factory is
+/// freed when a window closes OLE. A second window would then call freed memory.
+pub(super) fn settings() -> Result<UISettings> {
+    unsafe {
+        factory::<UISettings, IActivationFactory>()?
+            .ActivateInstance()?
+            .cast()
+    }
+}
+
 pub fn app_dark_mode(settings: &UISettings) -> Option<bool> {
     let c = settings.GetColorValue(UIColorType::Foreground).ok()?;
     // Windows uses a light foreground for dark apps.
@@ -21,11 +33,22 @@ pub fn app_dark_mode(settings: &UISettings) -> Option<bool> {
 }
 
 fn update(settings: &UISettings, targets: &Targets) -> bool {
-    app_dark_mode(settings).is_some_and(|dark| targets.dark.swap(dark, Ordering::AcqRel) != dark)
+    let changed = targets.dark.update(|| app_dark_mode(settings));
+    #[cfg(feature = "appearance")]
+    let changed = changed | targets.look.read_colours(Some(settings));
+    changed
 }
 
-pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Option<Watch> {
-    let settings = UISettings::new().ok()?;
+pub(super) unsafe fn watch(
+    settings: Option<&UISettings>,
+    targets: Targets,
+    tx: Weak<Sender<Message>>,
+) -> Option<Watch> {
+    let Some(settings) = settings else {
+        #[cfg(feature = "appearance")]
+        targets.look.read_colours(None);
+        return None;
+    };
     let window = targets.clone();
     let changed = TypedEventHandler::<UISettings, _>::new(move |source, _| {
         if let (Some(settings), Some(tx)) = (source.as_ref(), tx.upgrade()) {
@@ -37,15 +60,17 @@ pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Optio
         Ok(())
     });
     let cookie = settings.ColorValuesChanged(&changed).ok();
-    update(&settings, &targets);
-    Some(Watch(settings, cookie?))
+    // Subscribe first so a change during the initial read reaches the window.
+    update(settings, &targets);
+    Some(Watch(settings.clone(), cookie?))
 }
 
-pub(super) unsafe fn title_bar(hwnd: HWND) {
+/// Windows draws a dark title bar only while this is set.
+pub(super) unsafe fn title_bar(hwnd: HWND, dark: bool) {
     DwmSetWindowAttribute(
         hwnd,
         DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-        (&1i32 as *const i32).cast(),
+        (&i32::from(dark) as *const i32).cast(),
         4,
     );
 }

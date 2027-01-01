@@ -1,19 +1,36 @@
-function hostFind(rows,id){
-  for(const row of rows){
-    if(row.attrs['data-testid']===id)return row;
-    const found=hostFind(row.children||[],id);if(found)return found;
+/*lazy{*/// A virtualized list builds a row when it comes into view.
+const hostRow=row=>row._w?windowResolve(null,row):row;
+/*}else{*/const hostRow=row=>row;
+/*}lazy*/// The rows of elements. A list that reads the viewport keeps its rows in a group, which has no element.
+const hostElementRows=rows=>(rows||[]).map(hostRow).flatMap(row=>row.group?hostElementRows(row.children):[row]);
+/*panes{*/// Visits and tabs can repeat an ID. A covered page answers only if the page in front has no match.
+const hostFind=(rows,id)=>hostSearch(rows,id)??hostSearch(rows,id,true);
+function hostSearch(rows,id,covered){
+/*}else{*/function hostFind(rows,id){
+/*}panes*/  for(const row of hostElementRows(rows)){
+/*panes{*/    if(row.inert&&!covered)continue;
+/*}else{*//*}panes*/    if(row.attrs['data-testid']===id)return row;
+    const found=/*panes{*/hostSearch(row.children,id,covered)/*}else{*/hostFind(row.children,id)/*}panes*/;if(found)return found;
   }
 }
 function hostTexts(row,out=[]){
   if(!row)return out;
   if(row.text!==undefined)out.push(String(row.text));
   if(row.attrs.value!==undefined)out.push(String(row.attrs.value));
-  for(const child of row.children||[])hostTexts(child,out);
+  for(const child of hostElementRows(row.children))hostTexts(child,out);
   return out;
 }
 // A named text read uses current page inputs, including deferred covered bindings.
 // Reading prepares no DOM and advances no revision; normal turns keep covered rows.
-if(typeof kept==='function'){const hostKept=kept;kept=(id,key,inputs,compute)=>hostReading?compute():hostKept(id,key,inputs,compute);}
+if(typeof kept==='function'){
+  const hostKept=kept;
+  kept=(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/)=>{
+    if(!hostReading)return hostKept(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/);
+    // As on a cache miss, a route can pass its enclosing rows as the last input.
+    /*frame{*/site??=inputs.at(-1);/*}else{*//*}frame*/
+    return compute(/*shaped{*/site,key,inputs/*}else{*//*}shaped*/);
+  };
+}
 function hostReadRows(){hostReading=true;try{return view();}finally{hostReading=false;}}
 function hostProperty(property){
   const schema=hostStyleSchema[property];if(!schema)throw Error('No schema style property '+property+'; use a schema style property');
@@ -21,8 +38,12 @@ function hostProperty(property){
   return css===true?[fallback,property.replaceAll('_','-'),inherited]:schema;
 }
 r.sessionHost={
-  node:id=>[...r.querySelectorAll('[data-testid]')].find(n=>n.dataset.testid===id),
-  texts:id=>hostTexts(hostFind(hostReadRows(),id)),
+/*panes{*/  node(id){
+    const named=[...r.querySelectorAll('[data-testid]')].filter(n=>n.dataset.testid===id);
+    return named.find(n=>!n.closest('[inert]:is([data-route-pane=""],[data-route-top="false"])'))??named[0];
+  },
+/*}else{*/  node:id=>[...r.querySelectorAll('[data-testid]')].find(n=>n.dataset.testid===id),
+/*}panes*/  texts:id=>hostTexts(hostFind(hostReadRows(),id)),
   setTokens:hostSetTokens,
   style(id,property){
     const [fallback,defaultCss]=hostProperty(property);

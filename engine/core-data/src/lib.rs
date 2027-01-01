@@ -8,6 +8,9 @@ pub(crate) use alloc::collections::BTreeMap as FastMap;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::door::CapabilityRecord;
+#[cfg(exact_live_reads)]
+use exact_core::CoreVerdict;
+use exact_core::SmallSort;
 use exact_core::{CoreFault, Turn};
 use exact_core_eval::{QuestionSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Items, Plan, TypeKind, TypesId, Value};
@@ -79,34 +82,53 @@ impl Retired {
 }
 
 mod book;
+#[cfg(exact_live_reads)]
+pub mod feeds;
 pub mod host_facts;
+mod http;
 pub mod kept;
+mod link;
 mod members;
 mod mutations;
 mod pages;
 pub mod polls;
 pub mod terminal_reload;
 pub mod terminal_surface;
+#[cfg(exact_timeouts)]
+mod timeouts;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
-pub use exact_core_eval::Demand;
+pub use exact_core_eval::{same, Demand};
+pub use http::*;
+pub use link::{
+    data_link, selected_link, DataLink, Lower, Members, Run, DYNAMIC, HTTP_SENDS, READS, SOURCES,
+};
+#[cfg(exact_shared_answers)]
+pub use members::shared::Taken;
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
 
-/// The failure value visible to Contract, with fields in declaration order.
+/// The failure value visible to Contract, with fields in declaration order. A `true` says that the
+/// server refuses the answer to this person, so the resource shows its placeholder again.
 #[derive(Clone, Debug)]
-pub struct Failure(Cause);
+pub struct Failure(Cause, pub bool);
 
 #[derive(Clone, Debug)]
 enum Cause {
     Report(Value),
     PageLimit,
+    Retired,
 }
 
 impl Failure {
+    /// A withdrawn mutation releases its pending slot without running either handler.
+    pub fn retired() -> Self {
+        Self(Cause::Retired, false)
+    }
+
     pub fn page_limit() -> Self {
-        Self(Cause::PageLimit)
+        Self(Cause::PageLimit, false)
     }
 
     pub fn new(code: &str, message: &str, reason: &str) -> Self {
@@ -116,17 +138,14 @@ impl Failure {
         } else {
             detail.clone()
         };
-        Self(Cause::Report(Value::Record(Items::from([
-            exposed,
-            Value::str(message),
-            detail,
-        ]))))
+        let fields = [exposed, Value::str(message), detail];
+        Self(Cause::Report(Value::Record(Items::from(fields))), false)
     }
 
-    fn report(&self) -> &Value {
+    fn report(&self) -> Option<&Value> {
         match &self.0 {
-            Cause::Report(value) => value,
-            Cause::PageLimit => unreachable!("a page limit traps before staging its failure"),
+            Cause::Report(value) => Some(value),
+            Cause::Retired | Cause::PageLimit => None,
         }
     }
 
@@ -135,7 +154,21 @@ impl Failure {
     }
 
     pub fn option(cause: Option<&Self>) -> Value {
-        cause.map_or(Value::NONE, |why| Value::some(why.report().clone()))
+        cause
+            .and_then(Self::report)
+            .cloned()
+            .map_or(Value::NONE, Value::some)
+    }
+
+    /// The same failure with an empty message.
+    #[cfg(not(exact_core_product))]
+    pub fn without_message(self) -> Self {
+        let Cause::Report(Value::Record(fields)) = &self.0 else {
+            return self;
+        };
+        let mut fields = fields.to_vec();
+        fields[1] = Value::str("");
+        Self(Cause::Report(Value::record(fields)), self.1)
     }
 
     pub fn message(&self) -> Option<&str> {
@@ -153,96 +186,6 @@ pub struct RootReads<'a> {
     pub cells: &'a BTreeSet<usize>,
     pub derive: Option<(usize, usize)>,
     pub after_alias: bool,
-}
-
-pub type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
-pub type Run = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
-pub type DataLink = fn(
-    &Plan,
-    Lower,
-    Option<FetchLink>,
-    Vec<usize>,
-    &[usize],
-    Option<(viewport::Project, viewport::Sample)>,
-    Option<terminal_surface::Project>,
-    Option<host_facts::Project>,
-) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower::<true, true, false, false, 0>;
-pub const READS: DataLink = lower::<false, false, false, false, 0>;
-pub const MEMBER_READS: DataLink = lower::<false, false, true, false, 0>;
-pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0>;
-
-/// Dynamic hosts choose once at mount. Generated products link a single book.
-pub const DYNAMIC: DataLink = |plan, code, fetch, readers, joins, viewport, terminal, host| {
-    let link: DataLink = if plan.mutation_failures.is_empty() {
-        lower::<true, true, true, true, 0>
-    } else {
-        lower::<true, true, true, true, 1>
-    };
-    link(plan, code, fetch, readers, joins, viewport, terminal, host)
-};
-
-pub const fn paginated(sends: bool, calls: bool, members: bool) -> DataLink {
-    match (sends, members) {
-        (false, false) => lower::<false, false, false, true, 0>,
-        (false, true) => lower::<false, false, true, true, 0>,
-        (true, _) => sends_link::<true, 0>(calls, members),
-    }
-}
-
-pub const fn sends_link<const P: bool, const F: usize>(calls: bool, members: bool) -> DataLink {
-    match (calls, members) {
-        (false, false) => lower::<true, false, false, P, F>,
-        (false, true) => lower::<true, false, true, P, F>,
-        (true, false) => lower::<true, true, false, P, F>,
-        (true, true) => lower::<true, true, true, P, F>,
-    }
-}
-
-pub type FetchRequest =
-    fn(&Plan, &FetchesRow, &[Value], Option<&str>) -> Result<HttpRequest, Failure>;
-/// A page reply uses the nodes and string bytes left after the committed prefix.
-/// The decoder owns its diagnostics so a refused page is never projected twice.
-pub type PageReply = fn(&Plan, &FetchesRow, TypesId, &[u8], (u64, usize)) -> Answer;
-/// A reply decoded against the value its target holds: what the reply leaves equal is the
-/// held value's own allocation.
-pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> Option<Value>;
-
-/// Linked only when the plan reads failure records.
-pub struct FetchFailures {
-    pub decode: fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure,
-    pub http_reason: fn(&Plan, &FetchesRow, &[u8]) -> String,
-}
-
-#[derive(Clone, Copy)]
-pub struct FetchLink {
-    pub request: FetchRequest,
-    pub page: Option<PageReply>,
-    pub reply: FetchReply,
-    pub failure: Option<&'static FetchFailures>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-#[cfg_attr(debug_assertions, derive(Debug))]
-pub struct HttpRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-#[derive(Clone)]
-#[cfg_attr(debug_assertions, derive(Debug))]
-pub struct HttpWork {
-    pub target: String,
-    pub request: HttpRequest,
-    pub forced: bool,
-    pub cacheable: bool,
-}
-
-pub struct IssuedHttp {
-    pub capability: Capability,
-    pub work: HttpWork,
 }
 
 /// Issued work's authority. Only the book issues one; its target is read from the
@@ -280,6 +223,8 @@ pub enum Target {
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Call {
     pub forced: bool,
+    /// A `refresh` asked for it. `forced` also holds for a resource that opens again.
+    pub refresh: bool,
     pub target: String,
     pub source: String,
     pub args: Vec<u8>,
@@ -299,6 +244,14 @@ enum SampleKind {
     HostFact,
     Poll(usize),
     Account,
+    Stream(u64),
+    /// A call that returned an iterator or latest-value stream. Its next invocation can answer once.
+    Actor(u64),
+    /// A compiled every-value (lossless) stream whose samples drain immediate `change` tasks.
+    LosslessActor(u64),
+    /// The number of the WebSocket connection that opened last.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    Socket(u64),
 }
 
 struct Resource {
@@ -317,7 +270,7 @@ struct Resource {
     // A keyed family or a sequential page chain, never both.
     family: Option<Box<dyn core::any::Any>>,
     pub binding: usize,
-    sample: SampleKind,
+    sample: core::cell::Cell<SampleKind>,
     fetch: Option<(FetchesRow, FetchLink)>,
 }
 struct Baked {
@@ -335,27 +288,34 @@ struct Asked {
     active: Option<Capability>,
     closed: bool,
     unmounted: bool,
-    in_flight_http: Option<HttpRequest>,
-}
-
-impl Asked {
-    fn is_current(&self, now: &[Value], context: usize) -> bool {
-        !self.closed
-            && self.answered.as_deref().is_some_and(|ans| {
-                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
-            })
-    }
-    fn is_current_asked(&self, context: usize) -> bool {
-        !self.closed
-            && self
-                .asked
-                .as_ref()
-                .zip(self.answered.as_ref())
-                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
-    }
+    http: Http,
+    #[cfg(exact_rereads)]
+    reread: bool,
+    // The ticket whose reply is `answered`.
+    #[cfg(exact_shared_answers)]
+    by: u64,
 }
 
 impl Resource {
+    fn stream<const CALLS: bool>(&self) -> Option<u64> {
+        match self.sample.get() {
+            SampleKind::Stream(n) | SampleKind::Actor(n) | SampleKind::LosslessActor(n)
+                if CALLS =>
+            {
+                Some(n)
+            }
+            _ => None,
+        }
+    }
+
+    fn reset_stream(&self) {
+        self.sample.set(match self.sample.get() {
+            SampleKind::Actor(_) | SampleKind::LosslessActor(_) => SampleKind::None,
+            SampleKind::Stream(_) => SampleKind::Stream(0),
+            _ => return,
+        });
+    }
+
     fn family(&self) -> Option<&members::Family> {
         self.family.as_deref()?.downcast_ref()
     }
@@ -378,13 +338,13 @@ impl Resource {
                 return pages.ask(self, plan, run, scope, demand, prior, seal);
             }
         }
-        let force = matches!(demand, Demand::Refresh);
+        let force = matches!(demand, Demand::Refresh | Demand::Restart);
         if let Some(family) = MEMBERS.then(|| self.family()).flatten() {
             let reply = match prior {
                 Some(Question::Family(update)) => update.get::<members::Land>(),
                 _ => None,
             };
-            return family.ask(self, plan, run, scope, force, reply, seal);
+            return family.ask(self, plan, run, scope, demand, reply, seal);
         }
         self.ask_one(&self.held, plan, run, scope, force, sample, seal)
     }
@@ -408,7 +368,7 @@ impl Resource {
                     .map(|m| run(m, plan, scope).map_err(|t| t.asking(QuestionSite::Gate)))
                     .transpose()?
                     .is_some_and(|v| v != Value::Bool(true));
-                return Ok(if unmounted {
+                return Ok(if unmounted || matches!(held.http, Http::Picture { .. }) {
                     (!held.unmounted).then(|| Question::Unmount(self.placeholder.clone()))
                 } else {
                     (!held.closed).then_some(Question::Close)
@@ -420,7 +380,12 @@ impl Resource {
         if let Some(value) = sample {
             return Ok((force || held.asked.is_none()).then_some(Question::Sample(value)));
         }
-        if !force && held.asked.as_deref() == Some(slice) {
+        if !force
+            && held
+                .asked
+                .as_deref()
+                .is_some_and(|asked| Self::unchanged(asked, slice))
+        {
             return Ok(None);
         }
         let baked_hit = !force
@@ -441,8 +406,9 @@ impl Resource {
         Ok(Some(self.request(
             plan,
             args,
-            held.in_flight_http.as_ref(),
+            held.http.pending(),
             force || held.closed,
+            force,
             seal,
         )))
     }
@@ -463,8 +429,15 @@ impl Resource {
         for (i, (arg, slot)) in self.args.iter().zip(dst.iter_mut()).enumerate() {
             *slot = run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i)))?;
         }
-        arguments(dst, None)?;
         Ok(dst)
+    }
+    fn unchanged(asked: &[Value], now: &[Value]) -> bool {
+        // A failed read of NaN must settle, even inside a record or a list.
+        asked.len() == now.len()
+            && asked
+                .iter()
+                .zip(now)
+                .all(|(a, b)| a == b || exact_core_eval::equivalent(a, b))
     }
     fn arguments(&self, plan: &Plan, run: Run, scope: &mut dyn Scope) -> Result<Items, Trap> {
         let (mut stack, mut heap) = ([const { Value::Unit }; 4], Vec::new());
@@ -477,8 +450,17 @@ impl Resource {
         args: Items,
         in_flight: Option<&HttpRequest>,
         forced: bool,
+        refresh: bool,
         seal: Option<&str>,
     ) -> Question {
+        if !args.iter().all(finite) {
+            let source = exact_plan::authored_source(&self.source);
+            let message = format!("{source}: source argument is not finite");
+            return Question::Rejected {
+                args,
+                cause: Failure::new("error", &message, ""),
+            };
+        }
         let work = if let Some((row, fetch)) = &self.fetch {
             let request = match (fetch.request)(plan, row, &args, seal) {
                 Ok(request) => request,
@@ -501,21 +483,35 @@ impl Resource {
                             .is_some_and(exact_plan::launch_set::is_readonly_graphql_document),
                         _ => false,
                     });
+            let picture = plan.answers_picture(row);
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
                 forced,
-                cacheable,
+                cacheable: cacheable && !picture,
+                #[cfg(not(exact_picture_cache))]
+                picture: picture.then(Default::default),
+                #[cfg(exact_picture_cache)]
+                picture: picture
+                    .then(|| alloc::sync::Arc::new(http::PictureLease::new(&self.source, refresh))),
+                #[cfg(exact_timeouts)]
+                timeout: plan.request_timeout(row.source),
             })
         } else {
             Work::Call(Call {
                 forced,
+                refresh,
                 target: self.name.clone(),
                 source: self.source.clone(),
                 args: encode_list(&args),
             })
         };
-        Question::Ask { args, work }
+        Question::Ask {
+            args,
+            work,
+            #[cfg(exact_shared_answers)]
+            taken: None,
+        }
     }
 
     fn decode<const PAGINATED: bool>(
@@ -601,14 +597,30 @@ impl ListChange {
 /// is the stand-in carried here.
 pub enum Question {
     Sample(Value),
-    Baked { args: Items, value: Value },
+    Baked {
+        args: Items,
+        value: Value,
+    },
     Family(ListChange),
     Pages(ListChange),
     Close,
     Unmount(Value),
-    Reuse { args: Items },
-    Rejected { args: Items, cause: Failure },
-    Ask { args: Items, work: Work },
+    Reuse {
+        args: Items,
+    },
+    #[cfg(exact_rereads)]
+    Reread(Items),
+    Rejected {
+        args: Items,
+        cause: Failure,
+    },
+    Ask {
+        args: Items,
+        work: Work,
+        /// What the view shows until the reply: the answer of another resource.
+        #[cfg(exact_shared_answers)]
+        taken: Option<Taken>,
+    },
 }
 
 #[derive(Clone)]
@@ -623,6 +635,8 @@ impl Question {
     pub fn pending(&self) -> bool {
         match self {
             Self::Family(update) | Self::Pages(update) => update.pending,
+            #[cfg(exact_rereads)]
+            Self::Reread(_) => true,
             _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
         }
     }
@@ -674,12 +688,20 @@ struct Data<
     const MEMBERS: bool = true,
     const PAGINATED: bool = false,
     const F: usize = 0,
+    const W: usize = 0,
+    const OWNERS: usize = 0,
 > {
+    writes: members::Writes<W>,
+    observers: book::Observers<OWNERS>,
     pub resources: Vec<Resource>,
     viewport: Option<Box<Samples<viewport::Sample, viewport::Project>>>,
     terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
     host_facts: Option<Box<Samples<host_facts::HostFacts, host_facts::Project>>>,
     polls: Option<Box<polls::Samples>>,
+    #[cfg(exact_live_reads)]
+    feeds: feeds::Feeds,
+    #[cfg(exact_timeouts)]
+    limits: timeouts::Limits,
     local_slots: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: FastMap<exact_plan::SlotsId, usize>,
@@ -699,6 +721,8 @@ struct Data<
     due: mutations::Deadlines,
     // Sends are numbered when sent, so a concluded failure orders against replies.
     sent: u64,
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    reply_roots: Option<Box<BTreeMap<u64, u64>>>,
     refresh_writers: Vec<usize>,
     #[cfg(all(test, debug_assertions))]
     refresh_reads: core::cell::Cell<usize>,
@@ -706,17 +730,24 @@ struct Data<
     fetch_link: Option<FetchLink>,
     #[cfg(not(exact_core_no_std))]
     account: Option<Box<AccountState>>,
+    // Answers to earlier tickets belong to an earlier login.
+    #[cfg(exact_shared_answers)]
+    since: u64,
+    // Whether any request has ended with a reply or a failure.
+    #[cfg(exact_shared_answers)]
+    heard: bool,
 }
 
 #[cfg(not(exact_core_no_std))]
 struct AccountState {
     seal: String,
     cached: Option<Value>,
+    activity: bool,
 }
 
 #[cfg(not(exact_core_no_std))]
 impl AccountState {
-    fn fresh() -> Self {
+    fn fresh(activity: bool) -> Self {
         use std::hash::{BuildHasher, Hasher};
         let draw = || {
             let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
@@ -726,8 +757,17 @@ impl AccountState {
         Self {
             seal: format!("{:016x}{:016x}", draw(), draw()),
             cached: None,
+            activity,
         }
     }
+}
+
+/// The current request or last outcome of a mounted visit's lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisitLookup {
+    Pending(Capability),
+    Ready,
+    Failed,
 }
 
 pub enum TicketState {
@@ -741,7 +781,7 @@ struct PreparedQuestion {
     index: usize,
     question: Question,
     cap: Option<Capability>,
-    http: Option<HttpRequest>,
+    http: Http,
     // Tickets released and cancelled in this turn before `cap`, for a target refreshed again.
     early: Vec<(Capability, Work)>,
 }
@@ -758,6 +798,8 @@ struct Prepared<const F: usize> {
     sends: Vec<(Capability, Target, Work)>,
     mutations: BTreeMap<usize, mutations::Mutation<F>>,
     refresh_writers: BTreeMap<usize, usize>,
+    #[cfg(exact_live_reads)]
+    write_settled: Option<bool>,
 }
 
 impl<const F: usize> Prepared<F> {
@@ -788,8 +830,22 @@ impl<
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
+        const W: usize,
+        const OWNERS: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
+    #[cfg(any(exact_rereads, exact_live_reads))]
+    fn reread(&self, plan: &Plan, index: usize, args: Items) -> Option<(Items, Work)> {
+        #[cfg(not(exact_core_no_std))]
+        let seal = self.account_seal();
+        #[cfg(exact_core_no_std)]
+        let seal = None;
+        match self.resources[index].request(plan, args, None, true, false, seal) {
+            Question::Ask { args, work, .. } => Some((args, work)),
+            _ => None,
+        }
+    }
+
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
         self.live
@@ -830,22 +886,37 @@ impl<
                 families.push((index, update.payload));
                 continue;
             }
-            let (question, answered) = if let Question::Pages(update) = question {
-                if !PAGINATED {
-                    return Err(CoreFault::InvalidPlan);
+            let (question, answered) = match question {
+                Question::Pages(update) => {
+                    if !PAGINATED {
+                        return Err(CoreFault::InvalidPlan);
+                    }
+                    let Some(ask) = pages::prepare(
+                        index,
+                        &mut self.resources[index],
+                        update.payload,
+                        &mut prepared,
+                        turn,
+                    )?
+                    else {
+                        continue;
+                    };
+                    ask
                 }
-                let Some(ask) = pages::prepare(
-                    index,
-                    &mut self.resources[index],
-                    update.payload,
-                    &mut prepared,
-                )?
-                else {
-                    continue;
-                };
-                ask
-            } else {
-                (question, false)
+                #[cfg(exact_rereads)]
+                Question::Reread(args) => {
+                    let (args, work) = self
+                        .reread(plan, index, args)
+                        .ok_or(CoreFault::InvalidPlan)?;
+                    let ask = Question::Ask {
+                        args,
+                        work,
+                        #[cfg(exact_shared_answers)]
+                        taken: None,
+                    };
+                    (ask, true)
+                }
+                _ => (question, false),
             };
             if let Some(cap) = self.resources[index]
                 .held
@@ -883,8 +954,8 @@ impl<
                 Question::Ask {
                     work: Work::Http(w),
                     ..
-                } => Some(w.request.clone()),
-                _ => None,
+                } => self.resources[index].held.http.ask(w),
+                _ => Http::Idle,
             };
             prepared.changes.push(PreparedQuestion {
                 index,
@@ -900,7 +971,7 @@ impl<
         if SENDS {
             self.prepare_mutations(plan, turn, mutations, &mut prepared)?;
         } else {
-            prepared.cancelled.sort_unstable();
+            prepared.cancelled.small_sort();
         }
         let (mut calls, mut http) = (0, 0);
         let mut count = |w: &Work, n| match w {
@@ -930,8 +1001,11 @@ impl<
         Ok(prepared)
     }
 
-    fn push_work(&mut self, capability: Capability, work: Work) {
+    fn push_work(&mut self, capability: Capability, work: Work, _now: f64) {
         self.events.released.push(capability.ticket);
+        #[cfg(exact_timeouts)]
+        self.limits
+            .start(capability.ticket, &work, _now, &self.live);
         match work {
             Work::Call(call) => self.issued.push(Issued { capability, call }),
             Work::Http(work) => self.http.push(IssuedHttp { capability, work }),
@@ -942,14 +1016,30 @@ impl<
         self.next = prepared.next;
         self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
+        #[cfg(exact_live_reads)]
+        if let Some(settled) = prepared.write_settled {
+            let rows = &self.resources;
+            self.feeds
+                .wrote(settled, |i| rows[i].held.active.is_some(), now);
+        }
         for q in prepared.changes {
+            #[cfg(exact_live_reads)]
+            self.feeds.settled(q.index, &q.question, now);
+            let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
-                self.resources[q.index].held.asked = Some(args);
+                row.held.reuse(args, row.context);
                 continue;
             }
-            let row = &mut self.resources[q.index];
+            #[cfg(exact_rereads)]
+            {
+                row.held.reread = false;
+            }
+            if row.stream::<CALLS>().is_some() {
+                row.reset_stream();
+                row.held.answered = None;
+            }
             row.held.active = q.cap;
-            row.held.in_flight_http = q.http;
+            row.held.http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
             row.held.unmounted = matches!(&q.question, Question::Unmount(_));
             if let Some(baked) = &row.baked {
@@ -965,8 +1055,10 @@ impl<
                 };
             }
             row.held.asked = match q.question {
+                #[cfg(exact_rereads)]
+                Question::Reread(_) => unreachable!("prepared follow-up"),
                 Question::Family(_) | Question::Pages(_) | Question::Reuse { .. } => {
-                    unreachable!("prepared list change")
+                    unreachable!("question handled during preparation")
                 }
                 Question::Sample(_) => {
                     row.held.answered = prepared.sample_args.clone();
@@ -981,15 +1073,25 @@ impl<
                     None
                 }
                 Question::Rejected { args, .. } => Some(args),
-                Question::Ask { args, work } => {
+                Question::Ask {
+                    args,
+                    work,
+                    #[cfg(exact_shared_answers)]
+                    taken,
+                } => {
                     for (capability, work) in q.early {
-                        self.push_work(capability, work);
+                        self.push_work(capability, work, now);
                     }
                     let capability = q.cap.expect("prepared work recorded a ticket");
                     self.live
                         .insert(capability.ticket, (capability, Target::Resource(q.index)));
-                    self.push_work(capability, work);
-                    self.resources[q.index].held.asked = Some(args);
+                    self.push_work(capability, work, now);
+                    let held = &mut self.resources[q.index].held;
+                    held.asked = Some(args);
+                    #[cfg(exact_shared_answers)]
+                    if let Some(taken) = taken {
+                        held.take(taken.by);
+                    }
                     continue;
                 }
             };
@@ -1000,7 +1102,7 @@ impl<
                 pages::install(resource, change);
             } else if MEMBERS {
                 let family = resource.family_mut().expect("prepared family");
-                members::install(&mut family.live, change);
+                self.writes.install(index, &mut family.live, change);
             }
         }
         for ticket in prepared.cancelled {
@@ -1010,8 +1112,17 @@ impl<
             self.events.cancelled.push(ticket);
         }
         if SENDS {
+            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+            let changed = !prepared.mutations.is_empty();
             for (index, mutation) in prepared.mutations {
+                if OWNERS != 0 && !mutation.needs_observer() {
+                    self.observers.remove(index);
+                }
                 self.install_row(index, mutation, now);
+            }
+            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+            if changed {
+                self.update_wakes(None);
             }
         }
         for (index, count) in prepared.refresh_writers {
@@ -1021,7 +1132,7 @@ impl<
             if !self.retired.contains(capability.ticket as usize) {
                 self.live.insert(capability.ticket, (capability, target));
             }
-            self.push_work(capability, work);
+            self.push_work(capability, work, now);
         }
         #[cfg(not(exact_core_no_std))]
         if self.live.capacity() > 32 && self.live.len().saturating_mul(4) < self.live.capacity() {
@@ -1031,239 +1142,6 @@ impl<
             self.pending_failures = Vec::new();
         }
     }
-}
-
-#[inline(never)]
-fn lower<
-    const SENDS: bool,
-    const CALLS: bool,
-    const MEMBERS: bool,
-    const PAGINATED: bool,
-    const F: usize,
->(
-    plan: &Plan,
-    lower: Lower,
-    fetch: Option<FetchLink>,
-    failure_readers: Vec<usize>,
-    dependent_joins: &[usize],
-    viewport: Option<(viewport::Project, viewport::Sample)>,
-    terminal_surface: Option<terminal_surface::Project>,
-    host_facts: Option<host_facts::Project>,
-) -> Result<Box<dyn Book>, String> {
-    if !PAGINATED && !plan.resource_pages.is_empty() {
-        return Err("link paginated resources".into());
-    }
-    let mut page_count = 0;
-    let fetch_by_source: FastMap<u32, usize> = plan
-        .fetches
-        .iter()
-        .enumerate()
-        .map(|(index, row)| (plan.sources[row.source.0 as usize].name.0, index))
-        .collect();
-    let source_by_name: FastMap<u32, usize> = plan
-        .sources
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(i, s)| (s.name.0, i))
-        .collect();
-    let poll_by_source: FastMap<u32, usize> = plan
-        .modules
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, m)| m.live && !m.send && plan.str(m.substitute).contains("\"poll\""))
-        .map(|(i, m)| (plan.sources[m.source.0 as usize].name.0, i))
-        .collect();
-    let mut page_views = (PAGINATED && !plan.resource_pages.is_empty())
-        .then(|| pages::projection::group_views(plan))
-        .unwrap_or_default();
-    let (mut fit_cache, mut fit_stack) = (vec![None; plan.types.len()], Vec::new());
-    let mut zero_cache: Vec<Option<Value>> = vec![None; plan.types.len()];
-    let (mut samples, mut term_samples, mut host_samples, mut poll_samples) =
-        (None, None, None, None);
-    let mut resources = Vec::with_capacity(plan.resources.len());
-    for (index, row) in plan.resources.iter().enumerate() {
-        let (name, source) = (plan.str(row.name), plan.str(row.source));
-        let signature = source_by_name
-            .get(&row.source.0)
-            .map(|&i| &plan.sources[i])
-            .ok_or_else(|| format!("declare the source signature for {source}"))?;
-        // A reply settles the resource's own type, which the plan must declare alike.
-        let each = MEMBERS.then(|| plan.resource_each(row)).flatten();
-        if !MEMBERS && row.each.len != 0 {
-            return Err("link resource members".into());
-        }
-        let pages = PAGINATED
-            .then(|| plan.pagination(exact_plan::ResourcesId(index as u32)))
-            .flatten();
-        let ty = if each.is_some() || pages.is_some() {
-            plan.type_(row.ty).elem.ok_or("declare a member list")?
-        } else {
-            row.ty
-        };
-        let sampled_viewport = source == "exactViewport";
-        let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
-        let sampled_host =
-            !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
-        let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
-            .then(|| poll_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
-            .flatten();
-        let sampled = matches!(source, "exactGeometry" | "exactNativeChain")
-            || sampled_viewport
-            || sampled_surface
-            || sampled_host
-            || sampled_poll.is_some();
-        if sampled && pages.is_some() {
-            return Err(format!("declare {name} over a request source"));
-        }
-        let sample = if sampled_viewport {
-            let (project, sample) = viewport.ok_or("link viewport sampling")?;
-            if row.args.len != 0 || each.is_some() || project(plan, ty, &sample).is_none() {
-                return Err(format!("declare the viewport fields observed by {name}"));
-            }
-            Samples::register(&mut samples, index, sample, project);
-            SampleKind::Viewport
-        } else if sampled_surface {
-            let project = terminal_surface.ok_or("link terminal surface sampling")?;
-            let sample = terminal_surface::Sample::default();
-            if row.args.len != 1 || each.is_some() || project(plan, ty, &sample).is_none() {
-                return Err(format!(
-                    "declare the terminal surface fields observed by {name}"
-                ));
-            }
-            Samples::register(&mut term_samples, index, sample, project);
-            SampleKind::TerminalSurface
-        } else if sampled_host {
-            let project = host_facts.ok_or("link host facts sampling")?;
-            let facts = host_facts::HostFacts::default();
-            if each.is_some() || project(plan, row, &facts).is_none() {
-                return Err(format!("declare the host fact fields observed by {name}"));
-            }
-            Samples::register(&mut host_samples, index, facts, project);
-            SampleKind::HostFact
-        } else if let Some(module) = sampled_poll {
-            if each.is_some() {
-                return Err(format!("declare a scalar polled resource for {name}"));
-            }
-            let entry = polls::from_module(plan, index, ty, plan.str(module.substitute))
-                .ok_or_else(|| format!("declare a polled live substitute for {name}"))?;
-            let entries = &mut poll_samples
-                .get_or_insert_with(|| Box::new(polls::Samples::default()))
-                .entries;
-            entries.push(entry);
-            SampleKind::Poll(entries.len() - 1)
-        } else if source == "exactAccount" {
-            SampleKind::Account
-        } else {
-            SampleKind::None
-        };
-        if (!sampled && !same_type(plan, signature.ty, ty)) || signature.params.len != row.args.len
-        {
-            return Err(format!("declare {name} with its source's signature"));
-        }
-        if !stand_in_fits_cached(plan, ty, &mut fit_cache, &mut fit_stack) {
-            return Err(format!("bound the depth and size of {name}'s type"));
-        }
-        let placeholder = if row.placeholder_value.len != 0 {
-            Value::from_bytes(plan.bytes(row.placeholder_value))
-                .ok()
-                .filter(|v| v.conforms(plan, row.ty))
-        } else {
-            let slot = &mut zero_cache[row.ty.0 as usize];
-            if slot.is_none() {
-                *slot = zero(plan, row.ty).filter(|v| v.conforms(plan, row.ty));
-            }
-            slot.clone()
-        }
-        .ok_or_else(|| format!("declare a stand-in of the resource's type for {name}"))?;
-        let baked = (!sampled && row.initial.len != 0 && row.initial_args.len != 0)
-            .then(|| match Value::from_bytes(plan.bytes(row.initial_args)) {
-                Ok(Value::List(items)) if items.len() == row.args.len as usize => Some(Baked {
-                    args: items,
-                    bytes: row.initial,
-                    ready: Default::default(),
-                }),
-                _ => None,
-            })
-            .flatten();
-        let body = |i| lower(&plan.code_at(plan.arg(i).expr)).map(Vec::into_boxed_slice);
-        resources.push(Resource {
-            name: name.into(),
-            source: source.into(),
-            ty,
-            context: row.context as usize,
-            placeholder,
-            baked,
-            args: row
-                .args
-                .iter()
-                .map(body)
-                .collect::<Result<Vec<_>, _>>()?
-                .into_boxed_slice(),
-            gate: row.gate.iter().next().map(body).transpose()?,
-            mount: row.gate.iter().nth(1).map(body).transpose()?,
-            held: Asked::default(),
-            family: if let Some(pages) = pages {
-                let views = page_views.remove(&index).unwrap_or_default();
-                let state = pages::Pages::new(plan, pages, lower, page_count, views)?;
-                page_count += 1;
-                Some(Box::new(state))
-            } else {
-                each.map(|(list, key)| {
-                    let initial = zero_cache[ty.0 as usize]
-                        .clone()
-                        .or_else(|| zero(plan, ty))
-                        .ok_or("bound the member stand-in")?;
-                    Ok::<Box<dyn core::any::Any>, String>(Box::new(members::Family {
-                        dependent_join: dependent_joins.binary_search(&index).is_ok(),
-                        list: lower(&plan.code_at(list))?,
-                        key: lower(&plan.code_at(key))?,
-                        initial,
-                        live: Default::default(),
-                    }))
-                })
-                .transpose()?
-            },
-            binding: 0,
-            sample,
-            fetch: fetch_by_source
-                .get(&row.source.0)
-                .map(|&i| {
-                    fetch
-                        .map(|l| (plan.fetches[i].clone(), l))
-                        .ok_or("link the declared HTTP sources")
-                })
-                .transpose()?,
-        });
-    }
-    let sends = if SENDS { &plan.mutations[..] } else { &[] };
-    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS, PAGINATED, F> {
-        viewport: samples,
-        terminal_surface: term_samples,
-        host_facts: host_samples,
-        polls: poll_samples,
-        resources,
-        local_slots: plan.slots.len(),
-        failure_readers,
-        mutation_by_slot: sends.iter().enumerate().map(|(i, m)| (m.slot, i)).collect(),
-        next: 1,
-        mutations: vec![mutations::Mutation::default(); sends.len()],
-        due: if SENDS
-            && (F != 0 && !plan.mutation_failures.is_empty()
-                || sends
-                    .iter()
-                    .any(|r| r.mode == exact_plan::MutationMode::Queue || r.then.is_some()))
-        {
-            mutations::Deadlines::new(sends.len())
-        } else {
-            Default::default()
-        },
-        refresh_writers: vec![0; plan.resources.len()],
-        fetch_by_source,
-        fetch_link: fetch,
-        ..Data::default()
-    }))
 }
 
 /// Deepest nesting a settled type may have: its stand-in, projection and
@@ -1329,6 +1207,18 @@ fn stand_in_fits_cached(
         .copied()
         .flatten()
         .is_some_and(|(depth, size)| depth <= TYPE_DEPTH && size <= STAND_IN_VALUES)
+}
+
+/// Whether a source of `source` answers a resource of `ty`. The compiler lets only a declared
+/// stream read `T` as `T?` (LLP 1016.000 D7).
+pub fn answers(plan: &Plan, source: TypesId, ty: TypesId) -> bool {
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
+    if let (TypeKind::Option, Some(event)) = (plan.type_(ty).kind, plan.type_(ty).elem) {
+        if same_type(plan, source, event) {
+            return true;
+        }
+    }
+    same_type(plan, source, ty)
 }
 
 pub fn same_type(plan: &Plan, a: TypesId, b: TypesId) -> bool {

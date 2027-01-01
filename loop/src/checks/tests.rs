@@ -37,6 +37,86 @@ fn cap_privacy_external_list_and_vendor_exemption() {
 }
 
 #[test]
+fn admission_leaves_line_counts_to_main() {
+    let rows = |leaf, app| {
+        format!("[[piece]]\npath='leaf'\nceiling={leaf}\n[[piece]]\npath='app'\nceiling={app}\n")
+    };
+    let found = |admission| {
+        let repo = Repo::new();
+        repo.write("pieces.toml", &rows(10, 10));
+        repo.commit();
+        let change = |repo: &Repo| {
+            repo.write("leaf/src/long.rs", &"const _: u8 = 0;\n".repeat(1501));
+            repo.write("pieces.toml", &rows(9, 11));
+        };
+        let failures = format::refusals_at(&repo, change, admission, Default::default());
+        let caps = |f: &&crate::Finding| {
+            ["revision:source-cap", "revision:piece-growth"].contains(&f.unit.as_str())
+        };
+        failures.iter().filter(caps).map(|f| f.reason.clone()).collect::<Vec<_>>()
+    };
+    let main = found(false);
+    assert!(main.iter().any(|r| r.contains("leaf/src/long.rs:1501")), "{main:?}");
+    assert!(main.iter().any(|r| r.contains("source lines exceed ceiling 9")), "{main:?}");
+    let admitted = found(true);
+    // A raise still states its reason.
+    assert_eq!(admitted.len(), 1, "{admitted:?}");
+    assert!(admitted[0].contains("Ceiling-Reason"), "{admitted:?}");
+    assert!(!admitted[0].contains("source lines exceed"), "{admitted:?}");
+}
+
+#[test]
+fn a_landing_answers_only_for_the_findings_it_adds() {
+    let reference = ["See issue ", "#37.\n"].concat();
+    let found = |admission, change: &dyn Fn(&Repo)| {
+        let repo = Repo::new();
+        repo.write("leaf/notes.md", &reference);
+        repo.commit();
+        let failures = format::refusals_at(&repo, change, admission, Default::default());
+        let ours = |f: &&crate::Finding| f.unit == "revision:issue-reference";
+        failures.iter().filter(ours).map(|f| f.reason.clone()).collect::<Vec<_>>()
+    };
+    let elsewhere = |repo: &Repo| repo.write("app/notes.md", "Nothing to report.\n");
+    assert_eq!(found(false, &elsewhere).len(), 1);
+    assert!(found(true, &elsewhere).is_empty());
+    // The old line moves, and keeps its place among the faults of main.
+    let moved = |repo: &Repo| repo.write("leaf/notes.md", &format!("First.\n{reference}"));
+    assert!(found(true, &moved).is_empty());
+    let again = |repo: &Repo| repo.write("leaf/notes.md", &reference.repeat(2));
+    assert_eq!(found(true, &again).len(), 1);
+    let replaced = |repo: &Repo| repo.write("leaf/notes.md", &reference.replace("37", "38"));
+    assert_eq!(found(true, &replaced).len(), 1);
+    let new = |repo: &Repo| repo.write("app/notes.md", &reference);
+    let added = found(true, &new);
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert!(added[0].contains("app/notes.md"), "{added:?}");
+}
+
+#[test]
+fn a_landing_answers_for_the_declarations_it_changes() {
+    let unit = |paths: &str| {
+        format!("check = 'cargo test -p leaf'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\npaths = [{paths}]\n")
+    };
+    let undeclared = |declared: &str, change: &dyn Fn(&Repo)| {
+        let repo = Repo::new();
+        repo.write_units("");
+        repo.write("spare/data.txt", "data\n");
+        repo.write(
+            "leaf/src/lib.rs",
+            "pub const DATA: &str = include_str!(\"../../spare/data.txt\");\n",
+        );
+        repo.write("loop/tables/units/leaf.toml", &unit(declared));
+        repo.commit();
+        let failures = format::refusals_at(&repo, change, true, Default::default());
+        failures.iter().filter(|f| f.unit == "revision:undeclared-input").count()
+    };
+    let withdraw = |repo: &Repo| repo.write("loop/tables/units/leaf.toml", &unit(""));
+    assert_eq!(undeclared("'spare/data.txt'", &withdraw), 1);
+    let elsewhere = |repo: &Repo| repo.write("app/notes.md", "Nothing to report.\n");
+    assert_eq!(undeclared("", &elsewhere), 0, "main already lacks the declaration");
+}
+
+#[test]
 fn missing_list_is_explicit_and_invalid_pattern_is_not_echoed() {
     let repo = Repo::new();
     let mut opts = options(&repo);
@@ -496,6 +576,15 @@ fn tracked_target_files_and_home_directory_roots_are_checked() {
     let report = check(&options(&repo)).unwrap();
     assert_eq!(report.by_category.get("home-path"), Some(&3), "{report:?}");
     assert!(report.findings.iter().all(|f| f.file == "target/tracked.txt"));
+}
+
+#[test]
+fn an_address_with_a_wide_character_at_its_seventh_byte_is_checked() {
+    let repo = Repo::new();
+    let home = ["/", "Users/fixture"].concat();
+    repo.write("wide.txt", &format!("//abcd\u{2026}/x {home}\n"));
+    let report = check(&options(&repo)).unwrap();
+    assert_eq!(report.by_category.get("home-path"), Some(&1), "{report:?}");
 }
 
 #[test]

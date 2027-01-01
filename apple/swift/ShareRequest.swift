@@ -8,9 +8,12 @@ struct AppleShareDecoder {
     var text = ""
     var url = ""
     var pictures: [UInt32] = []
+    var files = ShareFiles()
+    var excerpt = ShareExcerpt()
+    var preview = SharePreview()
     func initialItems() -> [Any]? {
       var items: [Any] = []
-      if !text.isEmpty { items.append(text) }
+      if !text.isEmpty { items.append(excerpt.item(text)) }
       if !url.isEmpty {
         guard let address = URL(string: url), address.scheme != nil, !address.isFileURL else {
           return nil
@@ -21,9 +24,18 @@ struct AppleShareDecoder {
     }
   }
   private var request: Request?
+  private var ticket: UInt64?
+
+  // A refusal can arrive without a start word. Keep its ticket outside the request.
+  mutating func takeTicket() -> UInt64? {
+    defer { ticket = nil }
+    return ticket
+  }
 
   mutating func read(_ kind: UInt32, _ arg: UInt32) -> Request? {
     switch kind {
+    case 110: ticket = UInt64(arg)
+    case 111: ticket = ticket.map { $0 | UInt64(arg) << 32 }
     case 10, 53:
       request = Request(origin: kind == 10 ? arg : nil)
     case 11...13:
@@ -40,11 +52,15 @@ struct AppleShareDecoder {
       }
     case 14:
       request?.pictures.append(arg)
+    case 132, 133:
+      if request?.files.read(kind, arg) != true { request = nil }
     case 15:
       let next = request
       request = nil
       return arg == 1 ? next : nil
-    default: break
+    default:
+      request?.excerpt.read(kind, arg)
+      request?.preview.read(kind, arg)
     }
     return nil
   }
@@ -53,5 +69,28 @@ struct AppleShareDecoder {
     NSLog(
       "Share unavailable. Check the URL, picture, and presentation window. File paths require a grant."
     )
+  }
+}
+
+extension Snapshot {
+  /// What draws a box that has no view, in the order of `order`. A child with a view draws its
+  /// own subtree. `paint` gives what a node draws beside its view, such as a border or a shadow.
+  /// `order` is read last, because asking for a view can mount it.
+  @MainActor func pictureParts<Part: AnyObject>(
+    _ id: UInt32, in order: @autoclosure () -> [Part], view: (UInt32) -> Part?,
+    paint: (UInt32) -> [Part]
+  ) -> [Part] {
+    guard node(id)?.kind == SceneKind.box.rawValue else { return [] }
+    var parts = Set<ObjectIdentifier>()
+    var pending = [id]
+    while let next = pending.popLast() {
+      parts.formUnion(paint(next).map { ObjectIdentifier($0) })
+      if let view = view(next) {
+        parts.insert(ObjectIdentifier(view))
+      } else {
+        pending += children(next)
+      }
+    }
+    return order().filter { parts.contains(ObjectIdentifier($0)) }
   }
 }

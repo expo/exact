@@ -2,6 +2,17 @@
 
 use super::*;
 
+impl Patch {
+    pub(crate) fn changes_order(&self) -> bool {
+        self.order.is_some()
+            || self.runs.is_some()
+            || self
+                .nested
+                .iter()
+                .any(|(_, _, patch)| patch.changes_order())
+    }
+}
+
 /// The tab panels' link reads and extends kept rows through these (LLP 1190 C4). They read
 /// and write fields and call public entries alone, so a product without the link compiles
 /// the rows as without them.
@@ -24,14 +35,7 @@ impl Rows {
         for (k, n) in kept.nested.iter().enumerate() {
             // Each nested region turns with the writes under it alone, and one that neither a
             // write nor a change reaches stays as it is.
-            let writes: LocalWrites<Value> = writes
-                .iter()
-                .filter(|(addr, _)| {
-                    addr.strip_prefix(n.rows.path.as_str())
-                        .is_some_and(|t| t.starts_with(':'))
-                })
-                .map(|(addr, write)| (addr.clone(), write.clone()))
-                .collect();
+            let writes = n.writes(writes);
             if writes.is_empty() && !n.rows.reads_any(changed.iter()) {
                 continue;
             }
@@ -43,7 +47,9 @@ impl Rows {
             // its turn may close still hold their charges: a crossing there is decided by a
             // whole render, which visits every window as the turn leaves it.
             if let Some(hook) = program.hook {
-                if hook.borrow().before_kept(p, parent, scope, turn).is_err() {
+                let at = Some(n.rows.before);
+                let before = hook.borrow().before_kept(p, parent, at, scope, turn);
+                if before.is_err() {
                     whole = true;
                     break;
                 }
@@ -155,15 +161,7 @@ impl Rows {
             }
             let keyed = kept.keyed();
             let (r, nested) = program.render(
-                p,
-                (self.region, &self.path, &self.context),
-                scope,
-                previous,
-                writes,
-                &mut fresh,
-                &keyed,
-                index,
-                self.nest,
+                p, self, scope, previous, writes, &mut fresh, &keyed, index, 0,
             )?;
             turn.table_work().count(|c| {
                 c.rows_rendered += r.nodes.len() as u64;

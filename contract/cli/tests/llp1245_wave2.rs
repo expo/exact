@@ -3,36 +3,11 @@
 //! 2. `native::app_text` scans `.mjs` and `.js` helper files alongside `.ts`/`.contract`/`.rs`
 //! 3. Forma single-param dial-only `when` range checks are not bypassed by `forma-dial-inert`
 
-use std::path::PathBuf;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("exact3-llp1245-w2-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
-    }
-
-    fn write(&self, rel: &str, text: &str) -> PathBuf {
-        let path = self.0.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, text).unwrap();
-        path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::folder::Folder;
 
 #[test]
 fn source_graph_includes_packages_imported_only_by_app_ts() {
-    let dir = TempDir::new("implicit-sources");
+    let dir = Folder::new();
     dir.write(
         "package.json",
         r#"{"name":"app","private":true,"dependencies":{"@fixture/clip":"1.0.0"}}"#,
@@ -87,7 +62,7 @@ fn source_graph_includes_packages_imported_only_by_app_ts() {
 
 #[test]
 fn app_text_scans_mjs_and_js_helpers_while_skipping_build_dirs() {
-    let dir = TempDir::new("native-app-text");
+    let dir = Folder::new();
     dir.write("app.contract", "component App\n  view\n    text \"hi\"\n");
     dir.write(
         "helpers/device.mjs",
@@ -102,7 +77,7 @@ fn app_text_scans_mjs_and_js_helpers_while_skipping_build_dirs() {
     dir.write("dist/bundle.mjs", "ignoredDistCall();\n");
     dir.write(".git/hook.js", "ignoredGitCall();\n");
 
-    let text = contract::native::app_text(&dir.0);
+    let text = contract::native::app_text(&dir);
     assert!(
         text.contains("writeCalendarEvent"),
         "expected .mjs helper to be scanned by app_text, got:\n{text}"
@@ -362,7 +337,7 @@ fn snapshot_viewport_shape_preserves_runtime_types_for_insets_dpr_and_segments()
         preview: serde_json::json!({"title":"Next train"}),
         configuration: None,
     };
-    let compile_vp = |fields: &str, extra_shapes: &str| {
+    let compile_as = |shape: &str, fields: &str, extra_shapes: &str| {
         let src = format!(
             "\
 type Props = {{
@@ -377,13 +352,14 @@ component App:
     text \"app\"
 component Card(title: string):
   inject:
-    snapshot_viewport: Viewport
+    snapshot_viewport: {shape}
   view:
     text title
 "
         );
         contract::snapshot::compile(&src, &widget)
     };
+    let compile_vp = |fields: &str, extra: &str| compile_as("Viewport", fields, extra);
 
     // Safe-area insets are numeric.
     for field in [
@@ -417,6 +393,44 @@ component Card(title: string):
         );
     }
 
+    compile_vp("  anyPointer: string[]\n  anyHover: string", "").unwrap();
+    for (field, repair) in [
+        ("anyPointer: string", "declare it `anyPointer: string[]`"),
+        ("anyPointer: number[]", "declare it `anyPointer: string[]`"),
+        ("anyHover: bool", "declare it `anyHover: string`"),
+        (
+            "orientationAngle: string",
+            "declare it `orientationAngle: number`",
+        ),
+    ] {
+        let errs = compile_vp(&format!("  {field}"), "").unwrap_err();
+        assert!(errs[0].message.contains(repair), "{field}: {errs:?}");
+    }
+
+    // visualViewport is one declared record of numbers.
+    let seen = |ty: &str, field: &str| {
+        let record = format!("type Seen = {{ {field} }}");
+        compile_vp(&format!("  visualViewport: {ty}"), &record)
+    };
+    seen("Seen", "scale: number, offsetLeft: number").unwrap();
+    for (ty, field, repair) in [
+        (
+            "Seen[]",
+            "scale: number",
+            "declare `visualViewport: VisualViewport`",
+        ),
+        (
+            "number",
+            "scale: number",
+            "offsetTop: number, scale: number }`",
+        ),
+        ("Seen", "scale: string", "declare it `scale: number`"),
+        ("Seen", "pageTop: number", "`offsetTop` and `scale`"),
+    ] {
+        let errs = seen(ty, field).unwrap_err();
+        assert!(errs[0].message.contains(repair), "{ty} {field}: {errs:?}");
+    }
+
     // segments is a list of declared rectangle records with numeric x/y/width/height fields.
     for fields in [
         "  x: number,\n  y: number,\n  width: number,\n  height: number,",
@@ -429,16 +443,20 @@ component Card(title: string):
         .unwrap_or_else(|e| panic!("segments: Segment[] with {fields} refused: {e:?}"));
     }
     for (ty, fields, repair) in [
-        ("string", "  width: number", "segments: Segment[]"),
-        ("Segment", "  width: number", "segments: Segment[]"),
-        ("number[]", "  width: number", "segments: Segment[]"),
+        ("string", "  width: number", "segments: Segment2[]"),
+        ("Segment", "  width: number", "segments: Segment2[]"),
+        ("number[]", "  width: number", "segments: Segment2[]"),
         (
             "option<Segment[]>",
             "  width: number",
-            "segments: Segment[]",
+            "segments: Segment2[]",
         ),
-        ("Segment[][]", "  width: number", "segments: Segment[]"),
-        ("Missing[]", "  width: number", "segments: Segment[]"),
+        ("Segment[][]", "  width: number", "segments: Segment2[]"),
+        (
+            "Missing[]",
+            "  width: number",
+            "`type Segment2 = { x: number, y: number, width: number, height: number }`",
+        ),
         ("Segment[]", "  x: string", "declare it `x: number`"),
         (
             "Segment[]",
@@ -462,11 +480,48 @@ component Card(title: string):
             "{ty} with {fields}: {errs:?}"
         );
     }
+
+    // The record a refusal writes out has a name the file leaves free.
+    let declared = |errs: Vec<contract::CompileError>| {
+        let message = &errs[0].message;
+        let mut quoted = message.split('`').filter(|q| q.starts_with("type "));
+        quoted
+            .next()
+            .unwrap_or_else(|| panic!("{message}"))
+            .to_owned()
+    };
+    let rectangle = "{ x: number, y: number, width: number, height: number }";
+    for taken in [
+        "type Segment = { a: number }",
+        "enum Segment = \"a\" | \"b\"",
+    ] {
+        let errs = compile_vp("  segments: string", taken).unwrap_err();
+        assert!(
+            errs[0].message.contains("declare `segments: Segment2[]`"),
+            "{errs:?}"
+        );
+        let record = declared(errs);
+        assert_eq!(record, format!("type Segment2 = {rectangle}"));
+        compile_vp("  segments: Segment2[]", &format!("{taken}\n{record}")).unwrap();
+    }
+    for (shape, name) in [
+        ("Geometry", "Viewport2"),
+        ("string", "Viewport2"),
+        ("Size", "Size"),
+    ] {
+        let source = |shape: &str, record: &str| compile_as(shape, "  width: number", record);
+        let record = declared(source(shape, "").unwrap_err());
+        assert_eq!(
+            record,
+            format!("type {name} = {{ width: number, height: number }}")
+        );
+        source(name, &record).unwrap();
+    }
 }
 
 #[test]
 fn undeclared_data_words_do_not_hide_later_type_or_lower_or_manifest_refusals() {
-    let dir = TempDir::new("data-words-alongside-errors");
+    let dir = Folder::new();
     dir.write("app.json", r#"{"app":{"id":"com.example.d","name":"D"}}"#);
     let path = dir.write(
         "app.contract",

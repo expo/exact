@@ -129,6 +129,7 @@ fn android_fingerprint_tracks_the_remapping_wrapper() {
             &root.join("target"),
             Path::new("clang"),
             &root.join("hello.plan"),
+            &[],
         )
         .unwrap()
     };
@@ -192,42 +193,18 @@ fn android_fingerprint_tracks_the_remapping_wrapper() {
             .to_owned()
     };
     let changed = flags(&command());
+    assert!(changed
+        .to_str()
+        .unwrap()
+        .split('\x1f')
+        .filter_map(|arg| arg.strip_prefix("-Clink-arg=-Wl,"))
+        .any(|opts| opts.split(',').any(|opt| opt == "--icf=all")));
     fs::write(&wrapper, first).unwrap();
     assert_ne!(flags(&command()), changed);
     assert_eq!(
         fs::metadata(first_snapshot).unwrap().permissions().mode() & 0o777,
         0o555
     );
-}
-
-#[test]
-fn rust_src_requires_both_inputs_to_open_for_reading() {
-    use std::{fs, io};
-
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path();
-    fs::create_dir(library.join("std")).unwrap();
-    let files = [library.join("Cargo.lock"), library.join("std/Cargo.toml")];
-    for file in &files {
-        fs::write(file, "").unwrap();
-    }
-    sdk::check_rust_src(library, "pinned").unwrap();
-    for denied in files {
-        let mut denied_opens = 0;
-        let error = sdk::check_rust_src_with(library, "pinned", |file| {
-            if file == denied {
-                denied_opens += 1;
-                Err(io::ErrorKind::PermissionDenied.into())
-            } else {
-                fs::File::open(file)
-            }
-        });
-        assert_eq!(denied_opens, 1, "{}", denied.display());
-        assert_eq!(
-            error.unwrap_err(),
-            "rust-src is missing for pinned; run rustup component add rust-src --toolchain pinned"
-        );
-    }
 }
 
 fn write_device_recipe(workspace: &Path) {
@@ -281,22 +258,80 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
         "manifest_path": manifest,
         "filenames": [external.join("libhello_android.so")],
     });
-    let plan_bytes = b"compiled plan";
-    fs::write(&plan, plan_bytes).unwrap();
-    let command = build::staged_hello_command(
-        || {
-            let mut cargo = Command::new(env!("CARGO"));
-            cargo
-                .current_dir(&workspace)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("CARGO_BUILD_TARGET_DIR");
-            cargo
-        },
-        &workspace,
-        Path::new("clang"),
-        &plan,
+    let plan_bytes = contract::compile("component App:\n  view:\n    text \"Hello\"\n")
+        .unwrap()
+        .encode();
+    fs::write(&plan, &plan_bytes).unwrap();
+    let stage = || {
+        build::staged_hello_command(
+            || {
+                let mut cargo = Command::new(env!("CARGO"));
+                cargo
+                    .current_dir(&workspace)
+                    .env_remove("CARGO_TARGET_DIR")
+                    .env_remove("CARGO_BUILD_TARGET_DIR");
+                cargo
+            },
+            &workspace,
+            Path::new("clang"),
+            &plan,
+        )
+        .unwrap()
+    };
+    let fixed_text = |command: &Command| {
+        let flags = |(name, value): (&std::ffi::OsStr, Option<&std::ffi::OsStr>)| {
+            (name == "CARGO_ENCODED_RUSTFLAGS").then(|| value.unwrap().to_owned())
+        };
+        let flags = command.get_envs().find_map(flags).unwrap();
+        let flags: Vec<_> = flags.to_str().unwrap().split('\x1f').collect();
+        build::FIXED_TEXT.map(|setting| flags.contains(&setting))
+    };
+    let command = stage();
+    assert_eq!(fixed_text(&command), [true; 2]);
+    let code = |command: &Command| {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == "EXACT_ORIGIN_CODE")
+            .unwrap()
+            .1
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(code(&command), "paged");
+    let row = contract::compile("type Row = { pin: bool = false }\ncomponent App:\n  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n").unwrap();
+    fs::write(&plan, row.encode()).unwrap();
+    let command_with_state = stage();
+    assert_eq!(fixed_text(&command_with_state), [false; 2]);
+    assert_eq!(code(&command_with_state), "paged+defaults");
+    let shared = contract::compile(
+        r#"fn score(x: number) -> number = x * 31 + x * 17 - x % 7
+component App:
+  state n = 1
+  view:
+    text `${score(n)} ${score(n+1)} ${score(n+2)}`
+"#,
     )
     .unwrap();
+    fs::write(&plan, shared.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+functions");
+    let repeated = contract::compile("component App:\n  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n").unwrap();
+    fs::write(&plan, repeated.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+shared");
+    let scalars = contract::compile(
+        r#"component App:
+  state draft = ""
+  view:
+    text Array.from(draft).length.toString()
+"#,
+    )
+    .unwrap();
+    fs::write(&plan, scalars.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+scalars");
+    let dates =
+        contract::compile("component App:\n  view:\n    text formatDate(0, 0, \"month\")\n")
+            .unwrap();
+    fs::write(&plan, dates.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+dates");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command
@@ -430,3 +465,24 @@ fn plan_setting_is_read_as_data_beside_cargo_warnings() {
 }
 
 const PROBE_TABLE: &str = "[env]\nEXACT_ANDROID_PLAN_PROBE = { value = 'local' }\n";
+
+#[test]
+fn every_homebrew_jdk_is_a_candidate_with_the_oldest_first() {
+    let opt = tempfile::tempdir().unwrap();
+    for keg in [
+        "openjdk",
+        "openjdk@21",
+        "openjdk@8",
+        "openjdk@17",
+        "openjph",
+        "opencv",
+    ] {
+        std::fs::create_dir(opt.path().join(keg)).unwrap();
+    }
+    let home = "libexec/openjdk.jdk/Contents/Home";
+    assert_eq!(
+        crate::sdk::homebrew(opt.path()),
+        ["openjdk@8", "openjdk@17", "openjdk@21", "openjdk"]
+            .map(|keg| opt.path().join(keg).join(home))
+    );
+}

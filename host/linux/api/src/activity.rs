@@ -1,6 +1,8 @@
 //! Local activity programs and their Linux package section (LLP 1231.000 D30).
 #[cfg(feature = "activity-queries")]
 use super::live;
+#[cfg(feature = "activity-compiler")]
+use super::Refusals;
 use super::{delivery, App, Payload, Provider};
 use exact_core_plan::{host_facts, vocab::NodeType};
 use exact_plan::{bytecode::Instruction, Opcode, Plan, SlotsId, StrId, TypeKind, TypesId, Value};
@@ -55,13 +57,18 @@ pub fn report(app: &App) -> serde_json::Value {
 }
 
 pub struct Local {
+    pub id: String,
+    pub dev: bool,
     pub images: super::Images,
     pub name: String,
+    pub hint_delays: super::hints::Delays,
     pub plan: Plan,
     pub placements: Vec<Placement>,
     pub installed: Option<delivery::Identity>,
     #[cfg(feature = "page-activities")]
     pub page: Option<(Vec<usize>, super::page::Page)>,
+    #[cfg(feature = "app-code")]
+    pub app_code: Option<super::app_code::AppCode>,
 }
 
 #[derive(Clone, Debug)]
@@ -91,7 +98,7 @@ struct Description {
 pub use super::services::is_send;
 
 #[cfg(feature = "activity-compiler")]
-pub fn compile(root: &std::path::Path, owner: &Plan, dev: bool) -> Result<App, String> {
+pub fn compile(root: &std::path::Path, owner: &Plan, dev: bool) -> Result<App, Refusals> {
     compile_for(root, owner, dev, None)
 }
 
@@ -101,7 +108,7 @@ pub fn compile_for(
     owner: &Plan,
     dev: bool,
     package: Option<&str>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     product(root, owner, dev, package, None)
 }
 
@@ -112,7 +119,7 @@ pub fn product(
     dev: bool,
     package: Option<&str>,
     release: Option<delivery::Release<'_>>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     let installed = if package.is_some() {
         delivery::read(root, owner, release)?
     } else {
@@ -131,6 +138,21 @@ pub fn product(
         package.map(|name| live::Receipt::new(name, installed)),
     );
     super::describe_inner(root, owner, dev, Some(payload))
+}
+
+#[cfg(all(feature = "activity-compiler", feature = "app-code"))]
+pub fn product_with_app_code(
+    root: &std::path::Path,
+    owner: &Plan,
+    dev: bool,
+    code: super::app_code::AppCode,
+    release: Option<delivery::Release<'_>>,
+) -> Result<App, Refusals> {
+    let _ = release;
+    let (mut placements, push) = placements(root, owner, false)?;
+    admit_sources(&mut placements, owner, false, true, None, push.as_deref())?;
+    let payload = Payload::Activities(placements);
+    super::describe_with_app_code(root, owner, dev, Some(payload), Some(code))
 }
 
 /// The GTK drawing trial supplies its own drawers and optional bundled page.
@@ -169,7 +191,7 @@ fn admit_drawing(
 ) -> Result<(), String> {
     let services = live::check_services(
         owner,
-        providers,
+        live::Drawers::Linked(providers),
         bundled_page,
         true,
         installed,
@@ -192,18 +214,19 @@ fn admit_drawing(
             .iter()
             .any(|r| owner.str(r.source) == "exactDelivery")
             || exact_core_plan::any_command(owner, |name, args| {
-                !matches!(
-                    (name, args),
-                    ("reload" | "deliveryActivate" | "deliveryCheck", 0) | ("setScheme", 1)
-                )
+                !super::recolours(name, args)
+                    && !matches!(
+                        (name, args),
+                        ("reload" | "deliveryActivate" | "deliveryCheck", 0)
+                    )
             })
         {
-            return Err("Read exactDelivery() and use only reload(), setScheme(mode), deliveryCheck() and deliveryActivate() for a live drawing.".into());
+            return Err("Read exactDelivery() and use only reload(), setScheme(scheme), setMode(axis, value), deliveryCheck() and deliveryActivate() for a live drawing.".into());
         }
     } else if exact_core_plan::any_command(owner, |name, args| {
-        !matches!((name, args), ("reload", 0) | ("setScheme", 1))
+        !super::recolours(name, args) && (name, args) != ("reload", 0)
     }) {
-        return Err("the GTK drawing session supports only reload() and setScheme(mode)".into());
+        return Err("In a Linux app with a drawing, use only reload(), setScheme(scheme) and setMode(axis, value).".into());
     }
     Ok(())
 }
@@ -295,7 +318,7 @@ impl Drawing {
         owner: &Plan,
         package: &str,
         release: Option<delivery::Release<'_>>,
-    ) -> Result<App, String> {
+    ) -> Result<App, Refusals> {
         self.build(root, owner, package, release, None)
     }
 
@@ -307,7 +330,7 @@ impl Drawing {
         package: &str,
         release: Option<delivery::Release<'_>>,
         names: &[&str],
-    ) -> Result<App, String> {
+    ) -> Result<App, Refusals> {
         self.build(root, owner, package, release, Some(names))
     }
 
@@ -319,7 +342,7 @@ impl Drawing {
         package: &str,
         release: Option<delivery::Release<'_>>,
         names: Option<&[&str]>,
-    ) -> Result<App, String> {
+    ) -> Result<App, Refusals> {
         let installed = delivery::read(root, owner, release)?;
         let manifest = contract::Manifest::read(root)?;
         let mode = manifest
@@ -354,6 +377,43 @@ impl Drawing {
         super::describe_inner(root, owner, false, Some(bundle(entries, Some(receipt))))
     }
 
+    #[cfg(all(feature = "activity-compiler", feature = "app-code"))]
+    pub fn product_with_app_code(
+        &self,
+        root: &std::path::Path,
+        owner: &Plan,
+        source_name: &str,
+        code: super::app_code::AppCode,
+        names: Option<&[&str]>,
+        release: Option<delivery::Release<'_>>,
+    ) -> Result<App, Refusals> {
+        let installed = delivery::read(root, owner, release)?;
+        let (mut entries, push) = placements(root, owner, false)?;
+        self.admit(
+            owner,
+            &mut entries,
+            push.as_deref(),
+            installed.as_ref(),
+            names.is_some(),
+            false,
+        )?;
+        let mut receipt = live::Receipt::new(source_name, installed);
+        receipt.drawing = Some(Box::new(self.clone()));
+        #[cfg(feature = "page-activities")]
+        if let Some(names) = names {
+            receipt.page = Some(Box::new(super::page::Files::read(
+                owner, root, names, false,
+            )?));
+        }
+        super::describe_with_app_code(
+            root,
+            owner,
+            false,
+            Some(bundle(entries, Some(receipt))),
+            Some(code),
+        )
+    }
+
     /// The build links the package checksum into its presenter. Unpack recomputes it.
     pub fn decode(
         &self,
@@ -362,6 +422,22 @@ impl Drawing {
         file: &std::path::Path,
     ) -> Result<Local, String> {
         self.load(bytes, checksum, file, false)
+    }
+
+    #[cfg(feature = "app-code")]
+    pub fn decode_app_code(&self, bytes: &[u8], checksum: &[u8; 32]) -> Result<Local, String> {
+        if !bytes.starts_with(checksum) {
+            return Err("this Linux drawing presenter belongs to another release".into());
+        }
+        decode_package(bytes, Package::DrawingAppCode(self, false)).map_err(remedy)
+    }
+
+    #[cfg(all(feature = "page-activities", feature = "app-code"))]
+    pub fn decode_page_app_code(&self, bytes: &[u8], checksum: &[u8; 32]) -> Result<Local, String> {
+        if !bytes.starts_with(checksum) {
+            return Err("this Linux drawing presenter belongs to another release".into());
+        }
+        decode_package(bytes, Package::DrawingAppCode(self, true)).map_err(remedy)
     }
 
     #[cfg(feature = "page-activities")]
@@ -516,6 +592,11 @@ pub fn decode(bytes: &[u8]) -> Result<Local, String> {
     decode_package(bytes, Package::Ordinary(None)).map_err(remedy)
 }
 
+#[cfg(feature = "app-code")]
+pub fn decode_app_code(bytes: &[u8]) -> Result<Local, String> {
+    decode_package(bytes, Package::OrdinaryAppCode).map_err(remedy)
+}
+
 #[cfg(feature = "activity-queries")]
 pub fn decode_queries(bytes: &[u8], file: &std::path::Path) -> Result<Local, String> {
     decode_package(bytes, Package::Ordinary(Some(file))).map_err(remedy)
@@ -528,8 +609,12 @@ fn remedy(reason: String) -> String {
 #[derive(Clone, Copy)]
 enum Package<'a> {
     Ordinary(Option<&'a std::path::Path>),
+    #[cfg(feature = "app-code")]
+    OrdinaryAppCode,
     #[cfg(feature = "drawing-activities")]
     Drawing(&'a std::path::Path, &'a Drawing, bool),
+    #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+    DrawingAppCode(&'a Drawing, bool),
     #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
     Update,
 }
@@ -549,10 +634,14 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
     let (presenter, file) = match package {
         #[cfg(feature = "drawing-activities")]
         Package::Drawing(path, ..) => (Provider::DrawingActivities, Some(path)),
+        #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+        Package::DrawingAppCode(..) => (Provider::DrawingActivities, None),
         #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
         Package::Update => (Provider::DrawingActivities, None),
         #[cfg(feature = "activity-queries")]
         Package::Ordinary(Some(path)) => (Provider::ActivityQueries, Some(path)),
+        #[cfg(feature = "app-code")]
+        Package::OrdinaryAppCode => (Provider::Activities, None),
         Package::Ordinary(path) => (Provider::Activities, path),
     };
     if header.protocol != presenter.protocol() || header.schema.is_some() {
@@ -562,6 +651,11 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
     let (receipt, body) = match file {
         Some(path) => {
             let (r, body) = live::Receipt::read(body, path, presenter)?;
+            (Some(r), body)
+        }
+        #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+        None if matches!(package, Package::DrawingAppCode(..)) => {
+            let (r, body) = live::Receipt::parse(body, presenter)?;
             (Some(r), body)
         }
         #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
@@ -667,6 +761,42 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
                 r.live_drawing(),
             )?;
         }
+        #[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+        Package::DrawingAppCode(actual, bundled) => {
+            if header.app.app_code.is_none() {
+                return Err("missing compiled app code for Linux drawing".into());
+            }
+            #[cfg(feature = "page-activities")]
+            if bundled != receipt.as_ref().is_some_and(|r| r.page.is_some()) {
+                return Err("expected the matching Linux page presenter".into());
+            }
+            if header.app.dev || receipt.as_ref().and_then(|r| r.drawing.as_deref()) != Some(actual)
+            {
+                return Err("drawing providers do not match the installed application".into());
+            }
+            actual.admit(
+                &plan,
+                &mut placements,
+                None,
+                installed.as_ref(),
+                bundled,
+                false,
+            )?;
+        }
+        #[cfg(feature = "app-code")]
+        Package::OrdinaryAppCode => {
+            if header.app.app_code.is_none() {
+                return Err("missing compiled app code for Linux activity".into());
+            }
+            admit_sources(
+                &mut placements,
+                &plan,
+                false,
+                true,
+                installed.as_ref(),
+                None,
+            )?;
+        }
         Package::Ordinary(_) => admit(
             &mut placements,
             &plan,
@@ -699,11 +829,16 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         _ => return Err("missing activity placement".into()),
     };
     Ok(Local {
+        id: app.id,
+        dev: app.dev,
         images: app.images,
         #[cfg(feature = "page-activities")]
         page,
+        #[cfg(feature = "app-code")]
+        app_code: app.app_code,
         installed,
         name: app.name,
+        hint_delays: app.hint_delays,
         plan,
         placements,
     })
@@ -720,7 +855,13 @@ pub fn fact(kind: &str, id: &str, state: &str) -> serde_json::Value {
 }
 
 pub fn facts(items: Vec<serde_json::Value>) -> String {
-    json!({"activities": items, "frequentPushesEnabled": false}).to_string()
+    json!({
+        "activities": items,
+        "frequentPushesEnabled": false,
+        "pushToStartActivities": [],
+        "pushToStartToken": null
+    })
+    .to_string()
 }
 
 fn fields(plan: &Plan, ty: TypesId) -> Result<Vec<(&str, TypeKind)>, String> {
@@ -763,7 +904,7 @@ impl Placement {
             || plan.snapshot_entry != kind
             || plan.app_id != owner.app_id
             || !owner.snapshot_entry.is_empty()
-            || !super::viewport_only(&plan)
+            || !super::viewport_only(&plan, false)
             || plan.resources.iter().any(|r| !viewport(&plan, r))
             || !plan.mutations.is_empty()
             || !plan.modules.is_empty()
@@ -771,6 +912,12 @@ impl Placement {
             || exact_core_plan::any_command(&plan, |_, _| true)
         {
             return Err("expected a local activity belonging to this app".into());
+        }
+        if exact_core_plan::plan_reads_orientation(&plan) {
+            return Err("A live activity on Linux does not hear how the display is turned. Remove `orientationType` and `orientationAngle` from it.".into());
+        }
+        if exact_core_link::plan_uses_refresh(&plan) {
+            return Err("A live activity on Linux has no pull to refresh. Remove `refresh` and `refreshing` from it.".into());
         }
         let (id, row) = plan
             .slots
@@ -824,17 +971,49 @@ fn admit(
     _installed: Option<&delivery::Identity>,
     push: Option<&str>,
 ) -> Result<(), String> {
+    admit_sources(entries, p, queries, false, _installed, push)
+}
+
+fn admit_sources(
+    entries: &mut [Placement],
+    p: &Plan,
+    queries: bool,
+    app_code: bool,
+    _installed: Option<&delivery::Identity>,
+    push: Option<&str>,
+) -> Result<(), String> {
+    super::presenter::refuse_close(p)?;
     #[cfg(feature = "activity-queries")]
-    let services = queries.then(|| live::services(p, &[], false, true, _installed));
+    let services = if queries {
+        Some(live::services(
+            p,
+            live::Drawers::Linked(&[]),
+            false,
+            true,
+            _installed,
+        ))
+    } else if app_code {
+        Some(Ok(()))
+    } else {
+        None
+    };
     #[cfg(not(feature = "activity-queries"))]
-    let services = queries.then(|| Err("missing Linux query presenter".into()));
+    let services = if queries {
+        Some(Err("missing Linux query presenter".into()))
+    } else if app_code {
+        Some(Ok(()))
+    } else {
+        None
+    };
     validate(entries, p, push, services)?;
     if !p.modules.is_empty()
         || !p.fetches.is_empty()
         || !p.surfaces.is_empty()
-        || exact_core_plan::any_command(p, |_, _| true)
+        || exact_core_plan::any_command(p, |name, args| {
+            !super::recolours(name, args) && !super::videos::moves(name, args)
+        })
     {
-        return Err("Linux local activities cannot be combined with other services".into());
+        return Err("A Linux app with live activities has no modules, requests, canvases or commands besides setScheme(scheme), setMode(axis, value) and, for a video, fastSeek(id, second). Remove the others from its Linux entry.".into());
     }
     Ok(())
 }
@@ -848,7 +1027,7 @@ fn validate(
     let mut result = Ok(());
     p.each_code(&mut |code| {
         if result.is_ok() {
-            result = check_sends(entries, p, p.code(code));
+            result = check_sends(entries, p, p.code(code), queries.is_some());
         }
     });
     result?;
@@ -881,7 +1060,7 @@ fn validate(
             continue;
         }
         if !viewport(p, r)
-            && (!matches!(name, "exactActivities" | "exactTime")
+            && (!matches!(name, "exactActivities" | "exactTime" | exact_plan::FRAMES)
                 || host_facts::project(p, r, &sample).is_none())
         {
             return Err(format!("unsupported activity resource {}", p.str(r.source)));
@@ -890,7 +1069,13 @@ fn validate(
     Ok(())
 }
 
-fn check_sends(entries: &mut [Placement], p: &Plan, code: &[u8]) -> Result<(), String> {
+/// With `queries`, the data crate answers each send that is no activity.
+fn check_sends(
+    entries: &mut [Placement],
+    p: &Plan,
+    code: &[u8],
+    queries: bool,
+) -> Result<(), String> {
     use Opcode::{Filter, Jump, JumpIfFalse, JumpIfNone, Map, Send};
     if !exact_plan::bytecode::instructions(code).any(|op| op.ok().is_none_or(|op| op.op == Send)) {
         return Ok(());
@@ -909,7 +1094,9 @@ fn check_sends(entries: &mut [Placement], p: &Plan, code: &[u8]) -> Result<(), S
             start = i;
         }
         if op.op == Send {
-            check_send(entries, p, *op, &ops[start..i])?;
+            if !queries || is_send(p.str(StrId(op.args[1] as u32))) {
+                check_send(entries, p, *op, &ops[start..i])?;
+            }
             start = i + 1;
         }
     }

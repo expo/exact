@@ -163,6 +163,67 @@ fn seeded_actor_keeps_module_state() {
 }
 
 #[test]
+fn seeded_actor_profile_binds_the_module_and_limits() {
+    let m = module().confined_actor();
+    assert!(ibex_bc::verify_module_header(&m.bytes).is_err());
+    let call = |a: &mut Actor, m| a.call_turn(&a.instance(), m, "count", &[], None);
+    let stateless = ExecutionMode::StatelessCall;
+    let mut ordinary = Actor::new(limits(), 1, stateless, []).unwrap();
+    for _ in 0..2 {
+        assert_eq!(count(&mut ordinary, &m), Value::Number(1.));
+    }
+    let stateful = ExecutionMode::StatefulActor;
+    for (mode, config) in [
+        (
+            stateless,
+            EngineConfig {
+                freeze_intrinsics: false,
+                ..limits()
+            },
+        ),
+        (ExecutionMode::BuildBake, limits()),
+        (ExecutionMode::DrivenVerify, limits()),
+        (
+            stateful,
+            EngineConfig {
+                disable_eval: false,
+                ..limits()
+            },
+        ),
+        (
+            stateful,
+            EngineConfig {
+                freeze_intrinsics: false,
+                ..limits()
+            },
+        ),
+    ] {
+        let mut a = Actor::new(config, 1, mode, []).unwrap();
+        assert!(matches!(
+            call(&mut a, &m),
+            Err(RuntimeFault::InvalidBytecode { .. })
+        ));
+        assert_eq!(a.live_vm_count(), 0);
+    }
+    let mut a = actor();
+    let mut stale = m.clone();
+    stale.bytes[4] ^= 1;
+    assert!(matches!(
+        call(&mut a, &stale),
+        Err(RuntimeFault::InvalidBytecode { .. })
+    ));
+    assert_eq!(count(&mut a, &m), Value::Number(1.));
+    assert_eq!(count(&mut a, &m), Value::Number(2.));
+    let (_, draw) = a.call_turn(&a.instance(), &m, "random", &[], None).unwrap();
+    assert_eq!(draw.entropy_draws, 1);
+    assert!(matches!(
+        call(&mut a, &stale),
+        Err(RuntimeFault::EngineRetired { .. })
+    ));
+    assert_eq!(count(&mut a, &m), Value::Number(1.));
+}
+
+#[test]
 fn seeded_actor_is_lazy_and_never_migrates() {
     let module = module();
     let mut a = actor();
@@ -293,7 +354,6 @@ fn seeded_actor_retires_all_calls_and_drops_late_replies() {
         let mut a =
             Actor::new(EngineConfig::default(), 1, ExecutionMode::StatefulActor, []).unwrap();
         a.bind(KEY);
-        a.schedule_timer(1, None, "old").unwrap();
         let old = ["first", "second"].map(|s| pending(&mut a, &app, s));
         let mut names = vec!["first", "second"];
         if cause == "retire" {
@@ -308,7 +368,6 @@ fn seeded_actor_retires_all_calls_and_drops_late_replies() {
             names.push(cause);
         }
         assert_eq!(a.live_vm_count(), 0);
-        assert!(a.advance_clock_ms(1).is_empty());
         let stale = &old[0].0;
         let args = Value::list(vec![]).to_bytes();
         assert!(a

@@ -6,33 +6,80 @@ use std::sync::Arc;
 
 pub(crate) const MAX_WORKGROUPS_PER_DIM: u32 = 65_535;
 
-pub(crate) fn storage_texture_format(kind: BindingKind) -> Option<Format> {
-    match kind {
-        BindingKind::StorageTextureWriteRgba16Float => Some(Format::Rgba16Float),
-        BindingKind::StorageTextureWriteR32Float => Some(Format::R32Float),
-        BindingKind::StorageTextureWriteRgba8Unorm => Some(Format::Rgba8Unorm),
-        _ => None,
+impl BindingKind {
+    pub fn is_image_atomic(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return matches!(
+            self,
+            Self::StorageTextureAtomicR32Uint | Self::StorageTextureAtomicR64Uint
+        );
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    pub fn storage_format(self) -> Option<Format> {
+        match self {
+            BindingKind::StorageTexture3dWriteRgba16Float
+            | BindingKind::StorageTextureArrayWriteRgba16Float
+            | BindingKind::StorageTextureWriteRgba16Float => Some(Format::Rgba16Float),
+            BindingKind::StorageTexture3dWriteR32Float
+            | BindingKind::StorageTextureArrayWriteR32Float
+            | BindingKind::StorageTextureWriteR32Float => Some(Format::R32Float),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR32Uint => Some(Format::R32Uint),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR64Uint => Some(Format::R64Uint),
+            BindingKind::StorageTextureWriteR32Uint => Some(Format::R32Uint),
+            BindingKind::StorageTextureWriteRg16Float => Some(Format::Rg16Float),
+            BindingKind::StorageTextureWriteR8Unorm => Some(Format::R8Unorm),
+            BindingKind::StorageTexture3dWriteRgba8Unorm
+            | BindingKind::StorageTextureArrayWriteRgba8Unorm
+            | BindingKind::StorageTextureWriteRgba8Unorm => Some(Format::Rgba8Unorm),
+            _ => None,
+        }
     }
 }
-
 pub(crate) fn validate_storage_texture_desc(d: &TextureDesc) -> Result<(), String> {
+    if d.format.is_atomic_image() {
+        return require(
+            d.samples == SampleCount::One
+                && d.layers == 0
+                && d.usage.contains(TextureUsage::STORAGE_BINDING)
+                && d.usage.0
+                    & !(TextureUsage::STORAGE_BINDING
+                        | TextureUsage::COPY_SRC
+                        | TextureUsage::COPY_DST)
+                        .0
+                    == 0,
+            "R64Uint requires single-sample 2D storage with optional copy usage",
+        );
+    }
     if d.usage.contains(TextureUsage::STORAGE_BINDING) {
         require(
             d.samples == SampleCount::One
-                && d.layers == 0
+                && (d.layers == 0
+                    || matches!(
+                        d.format,
+                        Format::Rgba16Float | Format::Rgba8Unorm | Format::R32Float
+                    ))
                 && !d.usage.contains(TextureUsage::TRANSIENT)
                 && matches!(
                     d.format,
-                    Format::Rgba16Float | Format::R32Float | Format::R32Uint | Format::Rgba8Unorm
+                    Format::Rgba16Float
+                        | Format::R32Float
+                        | Format::R32Uint
+                        | Format::Rgba8Unorm
+                        | Format::Rg16Float
+                        | Format::R8Unorm
                 ),
-            "storage texture descriptor; fix: use single-sample non-array non-transient Rgba16Float, R32Float, R32Uint or Rgba8Unorm",
+            "storage texture descriptor; fix: use single-sample non-transient Rgba16Float, R32Float, R32Uint, Rg16Float, R8Unorm or Rgba8Unorm",
         )?;
     }
     Ok(())
 }
 
 pub(crate) fn validate_binding_layout_entry(e: &BindingLayout) -> Result<(), String> {
-    if e.kind == BindingKind::StorageReadWrite || storage_texture_format(e.kind).is_some() {
+    if e.kind == BindingKind::StorageReadWrite || e.kind.storage_format().is_some() {
         require(
             e.visibility == Stages::Compute,
             "compute binding stage; fix: declare StorageReadWrite and StorageTextureWrite* in Stages::Compute",
@@ -54,25 +101,29 @@ pub(crate) fn validate_compute_binding(
             )?;
             table.buffer(b, BufferUsage::STORAGE, *o, *s)?;
         }
-        (BindingResource::Texture(v), k) if let Some(want) = storage_texture_format(k) => {
+        (BindingResource::Texture(v), k) if let Some(want) = k.storage_format() => {
             let (_, _, mip_count, _, d) = table.view_info(v)?;
             require(
                 d.usage.contains(TextureUsage::STORAGE_BINDING)
                     && d.format == want
                     && d.samples == SampleCount::One
-                    && d.layers == 0
+                    && d.shape() == k.texture_shape()
                     && mip_count == 1,
                 "storage texture binding; fix: bind a 1-mip view of a single-sample STORAGE_BINDING texture matching the declared format",
             )?;
         }
         (
             BindingResource::Texture(v),
-            BindingKind::TextureUnfilterable | BindingKind::TextureUint,
+            BindingKind::TextureUnfilterable
+            | BindingKind::TextureArrayUnfilterable
+            | BindingKind::Texture3dUnfilterable
+            | BindingKind::TextureUint,
         ) => {
             let (.., d) = table.view_info(v)?;
             require(
-                d.usage.contains(TextureUsage::TEXTURE_BINDING) && d.layers == 0,
-                "texture binding usage; fix: declare TEXTURE_BINDING on a plain texture",
+                d.usage.contains(TextureUsage::TEXTURE_BINDING)
+                    && d.shape() == kind.texture_shape(),
+                "texture binding usage; fix: declare TEXTURE_BINDING on a matching view",
             )?;
             if kind == BindingKind::TextureUint {
                 require(
@@ -81,8 +132,8 @@ pub(crate) fn validate_compute_binding(
                 )?;
             } else {
                 require(
-                    d.format != Format::R32Uint && d.format != Format::Depth32Float,
-                    "unfilterable float texture format; fix: bind a float or normalized texture for TextureUnfilterable",
+                    d.format != Format::R32Uint && !d.format.is_depth(),
+                    "unfilterable float texture format; fix: bind a float or normalized colour texture",
                 )?;
             }
         }
@@ -101,6 +152,8 @@ impl<'a> Validator<'a> {
                 | Command::DispatchWorkgroupsIndirect(..)
                 | Command::EndComputePass
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let in_compute = in_compute || matches!(c, Command::SetComputeBindGroupOffsets(..));
         require(
             in_compute == self.compute_pass.is_some(),
             "compute pass ordering; fix: place compute pass commands between BeginComputePass and EndComputePass",
@@ -180,32 +233,7 @@ impl<'a> Validator<'a> {
                 };
                 self.compute_pipeline = Some(Arc::clone(d));
             }
-            SetComputeBindGroup(slot, h) => {
-                let Live::Group(layout, entries) = self.table.get(Kind::BindGroup, h)? else {
-                    unreachable!()
-                };
-                let kinds = &self.table.binding_layout(layout)?.kinds;
-                for e in entries {
-                    if let BindingResource::Texture(v) = &e.resource {
-                        let (tex, base, count) = self.table.view_mip(v)?;
-                        let kind = kinds[&e.binding];
-                        if storage_texture_format(kind).is_some() {
-                            require(
-                                self.compute_writes.contains(&(tex, base)),
-                                "undeclared compute write texture; fix: list storage texture view in ComputePassDesc.writes",
-                            )?;
-                        } else {
-                            for mip in base..base + count {
-                                require(
-                                    self.compute_reads.contains(&(tex, mip)),
-                                    "undeclared compute read texture; fix: list sampled texture view in ComputePassDesc.reads",
-                                )?;
-                            }
-                        }
-                    }
-                }
-                self.compute_groups.insert(*slot, *h);
-            }
+            SetComputeBindGroup(slot, h) => self.set_compute_group(*slot, h, None)?,
             DispatchWorkgroups(x, y, z) => {
                 self.validate_compute_dispatch(None)?;
                 require(
@@ -251,6 +279,37 @@ impl<'a> Validator<'a> {
         Ok(())
     }
 
+    pub(crate) fn set_compute_group(
+        &mut self,
+        slot: u32,
+        h: &Handle<BindGroup>,
+        offsets: Option<&[u32]>,
+    ) -> Result<(), String> {
+        let (layout, entries) = self.table.checked_group(h, offsets)?;
+        let kinds = &self.table.binding_layout(layout)?.kinds;
+        for e in entries {
+            for v in e.resource.sampled_views() {
+                let (tex, base, count) = self.table.view_mip(v)?;
+                let kind = kinds[&e.binding];
+                if kind.storage_format().is_some() {
+                    require(
+                        self.compute_writes.contains(&(tex, base)),
+                        "undeclared compute write texture; fix: list storage texture view in ComputePassDesc.writes",
+                    )?;
+                } else {
+                    for mip in base..base + count {
+                        require(
+                            self.compute_reads.contains(&(tex, mip)),
+                            "undeclared compute read texture; fix: list sampled texture view in ComputePassDesc.reads",
+                        )?;
+                    }
+                }
+            }
+        }
+        self.compute_groups.insert(slot, *h);
+        Ok(())
+    }
+
     fn validate_compute_dispatch(
         &self,
         indirect_buffer: Option<Handle<Buffer>>,
@@ -270,7 +329,8 @@ impl<'a> Validator<'a> {
                     "unbound compute bind group {slot}; fix: SetComputeBindGroup before dispatching"
                 )
             })?;
-            let Live::Group(got_layout, entries) = self.table.get(Kind::BindGroup, group)? else {
+            let Live::Group(got_layout, entries, ..) = self.table.get(Kind::BindGroup, group)?
+            else {
                 unreachable!()
             };
             require(
@@ -283,8 +343,10 @@ impl<'a> Validator<'a> {
                 bound_extra.push((got_layout, entries.as_ref()));
             }
         }
-        // Check that no live RW storage buffer is duplicated or aliased with any
-        // read-only storage, uniform, or indirect dispatch buffer in one dispatch.
+        // A group can outlive its buffers and samplers, so each dispatch checks that they are
+        // live. `set_compute_group` has checked its views, and a pass destroys nothing.
+        // No RW storage buffer may be duplicated or aliased with any read-only storage,
+        // uniform, or indirect dispatch buffer in one dispatch.
         let mut rw_buffers = SmallHandleSet::<Handle<Buffer>>::default();
         let mut ro_buffers = SmallHandleSet::<Handle<Buffer>>::default();
         if let Some(buf) = indirect_buffer {
@@ -297,19 +359,26 @@ impl<'a> Validator<'a> {
         {
             let kinds = &self.table.binding_layout(layout)?.kinds;
             for e in entries {
-                if let BindingResource::Buffer(b, _, _) = &e.resource {
-                    match kinds[&e.binding] {
-                        BindingKind::StorageReadWrite => {
-                            require(
-                                rw_buffers.insert(*b),
-                                "aliased read-write storage buffer; fix: bind each StorageReadWrite buffer at most once",
-                            )?;
+                match &e.resource {
+                    BindingResource::Buffer(b, offset, size) => {
+                        self.table.buffer(b, BufferUsage(0), *offset, *size)?;
+                        match kinds[&e.binding] {
+                            BindingKind::StorageReadWrite => {
+                                require(
+                                    rw_buffers.insert(*b),
+                                    "aliased read-write storage buffer; fix: bind each StorageReadWrite buffer at most once",
+                                )?;
+                            }
+                            BindingKind::StorageRead | BindingKind::Uniform => {
+                                ro_buffers.insert(*b);
+                            }
+                            _ => {}
                         }
-                        BindingKind::StorageRead | BindingKind::Uniform => {
-                            ro_buffers.insert(*b);
-                        }
-                        _ => {}
                     }
+                    BindingResource::Sampler(s) => {
+                        self.table.get(Kind::Sampler, s)?;
+                    }
+                    _ => {}
                 }
             }
         }

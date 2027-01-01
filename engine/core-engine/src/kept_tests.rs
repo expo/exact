@@ -173,6 +173,26 @@ pub(crate) fn settle(host: &mut Host) -> Result<(), String> {
     Err("publication never settles".into())
 }
 
+/// The complete revision a host applies and acknowledges. Only the document
+/// generation differs by construction, even for two sessions with the same id.
+#[cfg(exact_native)]
+pub(crate) fn present_one(host: &mut Host) -> Vec<u8> {
+    present_next(host).unwrap()
+}
+
+/// The next revision, applied and acknowledged, or `None` where the edits change no row.
+#[cfg(exact_native)]
+pub(crate) fn present_next(host: &mut Host) -> Option<Vec<u8>> {
+    let mut revision = host.engine.take_revision().unwrap()?;
+    let h = revision.header;
+    host.scene.apply(&revision).unwrap();
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.engine.acknowledge(ack), Verdict::Accepted);
+    assert!(host.engine.take_revision().unwrap().is_none());
+    revision.header.generation = 0;
+    Some(serde_json::to_vec(&revision).unwrap())
+}
+
 pub(crate) fn booted(plan: &Plan) -> Host {
     let mut host = Host::new(plan);
     assert_eq!(host.apply(&Op::Open("/")), "Ok(\"/\")");
@@ -660,10 +680,10 @@ fn notes_checked(seed: Seed) -> (usize, Vec<String>) {
 
 /// A grid holding a repeated row is admitted; a delivery of 4,097 rows needs 4,097
 /// implicit rows, past the grid solver's 4,096 tracks. The delivery is refused, and its
-/// turn keeps the solver's name for the author.
+/// turn keeps the solver's name for the author. The failure of the resource names the grid.
 #[test]
 fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
-    let source = "type Row = {\n  id: number,\n}\n\nsource rows() -> Row[]:\n  url \"https://grid.example/rows\"\n\ncomponent Grid:\n  resource list = rows() as shape Row[] else empty()\n  view:\n    view display=\"grid\" width=101:\n      for r in list key=r.id:\n        view height=1\n";
+    let source = "type Row = {\n  id: number,\n}\n\nsource rows() -> Row[]:\n  url \"https://grid.example/rows\"\n\ncomponent Grid:\n  resource list = rows() as shape Row[] else empty()\n  derive why = match failure(list) { case some(f) => f.message, case none => \"\" }\n  view:\n    column:\n      text why\n      view display=\"grid\" width=101 testId=\"grid\":\n        for r in list key=r.id:\n          view height=1\n";
     let plan = contract::compile(source).unwrap();
     let mut host = booted(&plan);
     let work = host.engine.take_work();
@@ -680,6 +700,54 @@ fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
     );
     let turn = host.engine.next_turn_index() - 1;
     assert_eq!(host.engine.refusal(turn), Some("layout.grid-track-limit"));
+    assert_eq!(
+        host.engine.layout_error().unwrap(),
+        "turn CommitRefused. layout.grid-track-limit on testId \"grid\": limit the grid to \
+         4,096 tracks per axis"
+    );
+    settle(&mut host).unwrap();
+    let shown = seen(&mut host).concat();
+    assert!(
+        shown.contains("layout.grid-track-limit on testId"),
+        "{shown}"
+    );
+}
+
+/// The layout is accepted, and the warning names the box whose own inset moves it, once. A column
+/// that its insets widen until they are the whole band has settled.
+#[test]
+fn a_box_that_its_inset_moves_is_named_in_a_warning() {
+    let plan = contract::compile(
+        r#"component App:
+  state narrow = false
+  action squeeze:
+    narrow = !narrow
+  view:
+    main width="100%" height="100%" viewport-fit="cover" position="relative":
+      row position="absolute" top=0 left=0 right=0 height=232 flex-wrap="wrap" align-items="flex-start":
+        column width=(narrow ? "50%" : "0%") height=220
+        column testId="wrapping-chip" width="calc(40% + var(--exact-safe-area-inset-top) * 200)" max-width="100%" height=12
+      column width=300 padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-safe-area-inset-right)":
+        button "Squeeze" press=squeeze
+"#,
+    )
+    .unwrap();
+    let mut engine = failure_tests::grid_engine(&plan, 7, 640.);
+    let mut sample = engine.viewport_sample();
+    (sample.safe_area.top, sample.safe_area.right) = (62., 21.);
+    engine.resize_with_sample(sample);
+    engine.open("/").unwrap();
+    assert_eq!(engine.next_limit(), None);
+    // Beside a column of half the width the chip fits on the first line only without its inset, and
+    // the second line has none.
+    engine.act_by_name("squeeze", &[]).unwrap();
+    assert_eq!(
+        engine.next_limit().as_deref(),
+        Some("layout.unstable-insets: Layout did not settle. If a local inset moves the box that reads it, use the inset as padding on a stationary parent. Reader `wrapping-chip` top 62 → 0 pt.")
+    );
+    assert_eq!(engine.next_limit(), None);
+    engine.act_by_name("squeeze", &[]).unwrap();
+    assert_eq!(engine.next_limit(), None);
 }
 
 /// A pressed action that grows the same grid past 4,096 rows is refused, and its turn keeps
@@ -1011,3 +1079,341 @@ component App
         }
     }
 }
+
+/// A page's own header has no box while the native bar shows it. A button that mounts there
+/// has the size of a button that mounted in a shown header.
+#[cfg(exact_native)]
+#[test]
+fn a_button_mounted_in_a_covered_header_fits_its_content_when_the_header_shows() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state bar = "auto"
+  state editing = false
+  action edit
+    editing = true
+  action hide
+    bar = "none"
+  view
+    main navigationKey=`${top(nav).id}`
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` navigationBar=bar
+          header testId="header"
+            text "Home" role="heading" aria-level=1
+            if editing
+              button press=hide display="block" testId="done"
+                text "A"
+                text "B"
+          button "Edit" press=edit testId="edit"
+          button "Hide" press=hide testId="hide"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let width = |steps: [&'static str; 2]| {
+        let mut h = booted(&plan);
+        for step in steps {
+            assert_eq!(h.apply(&Op::Press(step)), "(Queued, Accepted)");
+            settle(&mut h).unwrap();
+            let header = h.node("header");
+            let shown = h.scene.item(header).unwrap().node.height > 0.;
+            assert_eq!(shown, step == "hide" || steps[0] == "hide", "{step}");
+        }
+        let button = h.node("done");
+        h.scene.item(button).unwrap().node.width
+    };
+    assert_eq!(width(["edit", "hide"]), width(["hide", "edit"]));
+}
+
+/// A scroller cannot be reversed. An action that would reverse one and also removes it is
+/// accepted, since a box that leaves is not styled.
+#[test]
+fn a_scroller_removed_by_the_action_that_reverses_it_is_not_refused() {
+    let source = r#"component App
+  state way = "column"
+  state rows = [1]
+  action turn(word: string)
+    way = "column-" + word
+  action turnAndClear(word: string)
+    way = "column-" + word
+    rows = rows.filter(r => r > 1)
+  view
+    column
+      button "Turn" press=turn("reverse") testId="turn"
+      button "Clear" press=turnAndClear("reverse") testId="clear"
+      for r in rows key=r
+        scroll flex-direction=way width=100 height=100
+          text "A"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (press, verdict) in [
+        ("turn", "(Queued, CommitRefused)"),
+        ("clear", "(Queued, Accepted)"),
+    ] {
+        assert_eq!(booted(&plan).apply(&Op::Press(press)), verdict);
+    }
+}
+
+#[test]
+fn keyed_siblings_gain_and_lose_isolation_after_a_positioned_descendant_moves() {
+    let plan = contract::compile(
+        r#"component App
+  state items = ["plain", "wrap"]
+  action swap
+    items = items.slice(1).concat(items.slice(0, 1))
+  view
+    column
+      button "Swap" press=swap testId="swap"
+      column
+        for item in items key=item
+          column width=10 height=10 testId=item
+            if item == "wrap"
+              box position="relative" width=10 height=10
+"#,
+    )
+    .unwrap();
+    let mut live = booted(&plan);
+    let mut whole = booted(&plan);
+    whole.engine.tests.seed = Seed::FullProjection;
+    let plain = live.node("plain");
+    for isolated in [true, false] {
+        for host in [&mut live, &mut whole] {
+            assert_eq!(host.apply(&Op::Press("swap")), "(Queued, Accepted)");
+            settle(host).unwrap();
+        }
+        assert_eq!(live.scene.tables(), whole.scene.tables());
+        assert_eq!(
+            live.scene
+                .row::<exact_scene::PaintOrder>(plain)
+                .is_some_and(|(row, _)| row.isolated != 0),
+            isolated
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn unrelated_opacity_does_not_reread_the_rows_of_a_keyed_move() {
+    let src = r#"component App
+  state items = ["a", "b", "c", "d"]
+  action rotate
+    items = items.slice(1).concat(items.slice(0, 1))
+  view
+    column
+      button "Move" press=rotate testId="move"
+      box width=10 height=10 STYLE
+      column
+        for item in items key=item
+          column width=10 height=10
+            box width=8 height=8
+"#;
+    let reads = |style| {
+        let plan = contract::compile(&src.replace("STYLE", style)).unwrap();
+        let mut host = booted(&plan);
+        let rows = |h: &Host| {
+            h.engine
+                .session
+                .as_ref()
+                .unwrap()
+                .core()
+                .counters()
+                .reader_row_reads
+        };
+        let before = rows(&host);
+        assert_eq!(host.apply(&Op::Press("move")), "(Queued, Accepted)");
+        settle(&mut host).unwrap();
+        rows(&host) - before
+    };
+    let plain = reads("");
+    assert!(plain > 0);
+    assert_eq!(reads("opacity=0.6"), plain);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn growing_a_reply_skips_the_previous_messages_inside_a_route() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  notfound
+
+component App:
+  state reply = "a"
+  action grow:
+    reply = `${reply} word`
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+          button press=grow:
+            text "Grow"
+          list height=600:
+            for n in range(500) key=n:
+              column padding="4px 12px":
+                text `Note ${n}` font-weight=600
+                text "One line of earlier talk"
+            text reply
+      if reply == "":
+        text "Empty"
+"#,
+    )
+    .unwrap();
+    let mut host = booted(&plan);
+    let tables = host.scene.tables();
+    assert_eq!(tables.items.len(), 1506);
+    let button = tables
+        .items
+        .iter()
+        .find(|i| i.node.flags & exact_scene::flag::PRESSABLE != 0)
+        .unwrap()
+        .node
+        .node;
+    for reply in ["a word", "a word word", "a word word word"] {
+        let before = host.engine.table_work().unwrap();
+        assert_eq!(host.apply(&Op::PressNode(button)), "(Queued, Accepted)");
+        let after = host.engine.table_work().unwrap();
+        settle(&mut host).unwrap();
+        let scene = host.scene.tables();
+        assert_eq!(scene.items.len(), tables.items.len());
+        assert!(scene.sides.texts.values().any(|(_, text)| text == reply));
+        let bindings = after.bindings_run - before.bindings_run;
+        let keys = after.keys_compared - before.keys_compared;
+        assert!(
+            bindings < 32 && keys < 32,
+            "{bindings} bindings, {keys} key comparisons"
+        );
+    }
+}
+
+/// A page of a route with a list of `ROWS` rows under `PAGE`, and a `next` action that adds
+/// one to `ticks`.
+#[cfg(debug_assertions)]
+const PAGE: &str = r#"routes nav:
+  home "/"
+  notfound
+
+type Row = { id: number, label: string }
+component App:
+  state ticks = 0
+  state marked = 0
+  state items: Row[] = range(ROWS).map(i => Row(id=i, label=`Item ${i}`))
+  action next:
+    ticks = ticks + 1
+  action edit:
+    items = items.map(i => i.id == 3 ? Row(id=3, label="Edit 1") : i)
+  action mark(id: number):
+    marked = marked + id
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          button press=next testId="next":
+            text "Next"
+          button press=edit testId="edit":
+            text "Edit"
+"#;
+
+/// The panels of two tabs, where a page goes. The second stays unopened.
+#[cfg(debug_assertions)]
+const TABS: &str = r#"    main position="relative" width=320 height=480:
+      row role="tablist":
+        button height=24 role="tab" aria-controls="panel-home" aria-selected=true aria-label="Home"
+        button height=24 role="tab" aria-controls="panel-away" aria-label="Away"
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+"#;
+
+/// The clock and the grouped list, whose rows no turn of the clock changes.
+#[cfg(debug_assertions)]
+const GROUPED: &str = r#"          text `Tick ${ticks}`
+          list flex=1 min-height=0 listStyle="inset-grouped":
+            for g in range(ROWS / 6) key=g:
+              section:
+                header:
+                  text `${8 + g * 3}:00 AM`
+                for r in [0, 1, 2, 3, 4, 5] key=r:
+                  row min-height=60:
+                    button press=mark(r) aria-label="Mark" width=44 min-height=44:
+                      column width=24 height=24
+                    column flex=1:
+                      text `Item ${r}`
+                      text "202 kcal"
+"#;
+
+#[cfg(debug_assertions)]
+#[test]
+fn one_change_on_a_page_costs_the_same_beside_a_list_of_any_length() {
+    let flat = |list: &str, row: &str| {
+        format!("          list height=600{list}:\n            for i in items key=i.id:\n              column:\n                text i.label\n{row}")
+    };
+    let placeholder = r#"                if i.label == `Item ${i.id}`:
+                  box height=20
+                else:
+                  text "Loaded"
+"#;
+    let windowed = " virtualized=true estimated-item-height=40";
+    let leaf = GROUPED.replace("Item ${r}", "Item ${g == 1 && r == 2 ? ticks : 0}");
+    let tick: &[&str] = &["Tick 1"];
+    let views = [
+        (
+            "a clock above a grouped list",
+            "next",
+            GROUPED.to_owned(),
+            tick,
+        ),
+        ("one leaf of a section", "next", leaf, &["Tick 1", "Item 1"]),
+        ("one row's item", "edit", flat("", ""), &["Edit 1"]),
+        (
+            "one row's placeholder",
+            "edit",
+            flat("", placeholder),
+            &["Edit 1", "Loaded"],
+        ),
+        (
+            "a clock beside a window",
+            "next",
+            format!("{GROUPED}{}", flat(windowed, "")),
+            tick,
+        ),
+    ];
+    for (name, press, view, expected) in views {
+        for tabs in [false, true] {
+            let mut source = format!("{PAGE}{view}");
+            if tabs {
+                let (head, page) = source.split_once("    main:\n").unwrap();
+                let head = head.replace("home \"/\"", "tab home \"/\"\n  tab away \"/away\"");
+                let page = page
+                    .replace("stack(nav)", "t.stack")
+                    .replace('\n', "\n    ");
+                source = format!("{head}{TABS}    {}\n", page.trim_end());
+            }
+            let [short, long] = [24, 240].map(|rows| {
+                let plan = contract::compile(&source.replace("ROWS", &rows.to_string()));
+                let mut host = booted(&plan.unwrap_or_else(|e| panic!("{name}: {e:?}\n{source}")));
+                let before = host.engine.table_work().unwrap().bindings_run;
+                assert_eq!(
+                    host.apply(&Op::Press(press)),
+                    "(Queued, Accepted)",
+                    "{name}"
+                );
+                let after = host.engine.table_work().unwrap().bindings_run;
+                settle(&mut host).unwrap();
+                let scene = host.scene.tables();
+                for &shown in expected {
+                    assert!(
+                        scene.sides.texts.values().any(|(_, text)| text == shown),
+                        "{name}, tabs {tabs}, {rows} rows: missing {shown}"
+                    );
+                }
+                after - before
+            });
+            // A long list keeps its rows, which can spare a turn their list.
+            assert!(
+                long <= short && short < 200,
+                "{name}, tabs {tabs}: {short} bindings at 24 rows and {long} at 240"
+            );
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[path = "../tests/support/archive_tests.rs"]
+mod archive;

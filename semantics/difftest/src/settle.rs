@@ -3,6 +3,7 @@
 use crate::{
     observe::Driver,
     script::{Event, Item, Scripted},
+    state_path::Literal,
 };
 
 pub(crate) const HOST_WORLD: &str = "settle omits host waits on motion, scrolling and hatches, seeks to re-ask due times (the oracle schedules none), and advances to animation ends";
@@ -43,6 +44,24 @@ impl MutationClock {
 
 pub(crate) fn delivered(lines: &[String]) -> bool {
     lines.iter().any(|l| l.starts_with("ran handler "))
+}
+
+fn clock_value(value: &serde_json::Value) -> Result<String, String> {
+    use serde_json::Value;
+    Ok(match value {
+        Value::String(s) => crate::observe::quote(s),
+        Value::Number(n) => crate::observe::number(n.as_f64().ok_or("invalid clock number")?),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => "none".into(),
+        Value::Array(items) => {
+            let values = items
+                .iter()
+                .map(clock_value)
+                .collect::<Result<Vec<_>, _>>()?;
+            format!("[{}]", values.join(","))
+        }
+        Value::Object(_) => return Err("clock until needs a literal or a list".into()),
+    })
 }
 
 pub(crate) fn expand(script: &mut Scripted, plan: Option<&exact_plan::Plan>) -> Result<(), String> {
@@ -105,24 +124,15 @@ pub(crate) fn expand(script: &mut Scripted, plan: Option<&exact_plan::Plan>) -> 
                 let lines = driver.step(&Event::Land);
                 expanded.push(Item::Event(Event::Land));
                 script.delivery.events.push(span);
-                let want = match &literal {
-                    serde_json::Value::String(s) => crate::observe::quote(s),
-                    serde_json::Value::Number(n) => crate::observe::number(n.as_f64().unwrap()),
-                    serde_json::Value::Bool(b) => b.to_string(),
-                    serde_json::Value::Null => "none".into(),
-                    _ => unreachable!("the test parser accepts only scalar clock-until literals"),
-                };
+                let want = clock_value(&literal)?;
                 let got = crate::state_path::value(&plan, &lines, &path);
-                if got != Some(want.as_str()) {
-                    let got = got.unwrap_or("<not printed>");
-                    let shown = got
-                        .strip_prefix('n')
-                        .filter(|hex| hex.len() == 16)
-                        .and_then(|hex| u64::from_str_radix(hex, 16).ok())
-                        .map_or_else(
-                            || got.to_string(),
-                            |bits| exact_core_eval::format_number(f64::from_bits(bits)),
-                        );
+                if !got
+                    .as_deref()
+                    .is_some_and(|got| Literal::Json.matches(got, &want))
+                {
+                    let got = got.as_deref().unwrap_or("<not printed>");
+                    let shown = crate::property::number(got)
+                        .map_or_else(|| got.to_string(), exact_core_eval::format_number);
                     script.delivery.stopped = Some((
                         span,
                         "clock until (not met)".into(),

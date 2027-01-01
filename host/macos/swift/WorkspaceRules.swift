@@ -10,6 +10,11 @@ enum MacDrop {
     return result
   }
 
+  /// A single-line AppKit field inserts each line break scalar as a space.
+  static func singleLine(_ text: String) -> String {
+    String(text.unicodeScalars.map { CharacterSet.newlines.contains($0) ? " " : Character($0) })
+  }
+
   static func commit<T>(_ target: T?, text: String?, deliver: (T, String) -> Bool) -> Bool {
     guard let target, let text, !text.isEmpty else { return false }
     return deliver(target, text)
@@ -19,10 +24,13 @@ enum MacDrop {
 enum MacPaneResize {
   static let editorMinimum: CGFloat = 420
   // Reserve space for the editor, including after a window shrink.
-  static func width(proposal: CGFloat, total: CGFloat, other: CGFloat, min: CGFloat, max: CGFloat)
+  static func width(
+    proposal: CGFloat, total: CGFloat, other: CGFloat, min: CGFloat, max: CGFloat,
+    reserve: CGFloat = editorMinimum
+  )
     -> CGFloat
   {
-    Swift.max(min, Swift.min(proposal.rounded(), max, total - other - editorMinimum))
+    Swift.max(min, Swift.min(proposal.rounded(), max, total - other - reserve))
   }
 }
 
@@ -35,22 +43,46 @@ enum MacTextFile {
   }
 }
 
+struct MacWorkspacePreferences {
+  private let defaults: UserDefaults?
+  private let suffix: String?
+
+  init(defaults: UserDefaults?, primary: Bool, name: String) {
+    self.defaults = defaults
+    suffix = primary ? "" : name.isEmpty ? nil : "." + name
+  }
+
+  func load() -> MacWorkspaceLayout {
+    .load(from: defaults, suffix: suffix ?? "")
+  }
+
+  func save(_ layout: MacWorkspaceLayout) {
+    if let suffix { layout.persist(to: defaults, suffix: suffix) }
+  }
+
+  func tableName(_ rows: String) -> String? {
+    defaults == nil ? nil : suffix.map { rows + $0 }
+  }
+}
+
 /// User choices are independent of a temporarily smaller window or a different screen.
 struct MacWorkspaceLayout: Codable {
   static let key = "ExactWorkspace.Layout.1"
   var widths: [String: CGFloat] = [:]
   var table = false
+  /// Table column widths by the UTF-8 bytes of their IDs. A layout saved without them loads.
+  var columns: [Data: CGFloat]?
 
-  static func load(from defaults: UserDefaults?) -> Self {
-    guard let data = defaults?.data(forKey: key),
+  static func load(from defaults: UserDefaults?, suffix: String = "") -> Self {
+    guard let data = defaults?.data(forKey: key + suffix),
       let layout = try? JSONDecoder().decode(Self.self, from: data)
     else { return Self() }
     return layout
   }
 
-  func persist(to defaults: UserDefaults?) {
+  func persist(to defaults: UserDefaults?, suffix: String = "") {
     guard let defaults, let data = try? JSONEncoder().encode(self) else { return }
-    defaults.set(data, forKey: Self.key)
+    defaults.set(data, forKey: Self.key + suffix)
   }
 
   func fitted(names: [String], defaults: [CGFloat], limits: [ClosedRange<CGFloat>], total: CGFloat)
@@ -70,9 +102,19 @@ struct MacWorkspaceLayout: Codable {
   }
 }
 
-enum MacReview {
-  static func confirm<T>(_ editors: [T], allows: (T) -> Bool, discard: (T) -> Bool) -> Bool {
-    editors.allSatisfy(allows) && editors.allSatisfy(discard)
+struct MacReview<Editor> {
+  enum Choice { case save, cancel, discard }
+  private(set) var saves: [Editor] = []
+  private(set) var discards: [Editor] = []
+
+  init?(_ editors: [Editor], choose: (Editor) -> Choice) {
+    for editor in editors {
+      switch choose(editor) {
+      case .cancel: return nil
+      case .save: saves.append(editor)
+      case .discard: discards.append(editor)
+      }
+    }
   }
 }
 
@@ -91,6 +133,7 @@ struct MacProjectionIndex<Value: Equatable> {
     self.inheritedChangesIncluded = inheritedChangesIncluded
   }
 
+  subscript(id: UInt32) -> Value? { records[id] }
   var values: [Value] { order.compactMap { records[$0] } }
 
   mutating func update<Roots: RandomAccessCollection>(

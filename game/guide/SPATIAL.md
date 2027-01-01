@@ -2,6 +2,30 @@
 
 # Spatial physics and pictures
 
+Use these with a game from [Write a game](../GUIDE.md).
+
+- [Build a compound and drive its load](#build-a-compound-and-drive-its-load): several colliders in one body, and a joint.
+- [Seal a mesh or hull](#seal-a-mesh-or-hull): check collision geometry and store it in the world.
+- [Light a native view](#light-a-native-view): calibrated light rigs and the effects that follow them.
+- [Cull static scenery per view](#cull-static-scenery-per-view): draw only what each camera can see.
+- [Lower the world resolution and keep the HUD sharp](#lower-the-world-resolution-and-keep-the-hud-sharp): scale the 3D picture alone.
+- [Draw a ripple at a world position](#draw-a-ripple-at-a-world-position): a post effect that reads depth.
+- [Share one mesh between near and distant views](#share-one-mesh-between-near-and-distant-views): two index ranges in one buffer.
+- [Pack static meshes for delivery](#pack-static-meshes-for-delivery): smaller model bakes.
+- [Catch a character walking in place](#catch-a-character-walking-in-place): test progress along a route.
+- [Layer a gesture over a run](#layer-a-gesture-over-a-run): two clips on one skeleton.
+- [Turn a head from game state](#turn-a-head-from-game-state): set joint rotations over a clip.
+- [Make a 3D scene look great](#make-a-3d-scene-look-great): lighting presets, shapes and effects.
+- [See which surfaces a post effect reaches](#see-which-surfaces-a-post-effect-reaches): paint the affected pixels.
+- [Compare several shots from one replay](#compare-several-shots-from-one-replay): grouped captures.
+- [Find the closest pass in an animation](#find-the-closest-pass-in-an-animation): clearance between moving parts.
+- [Check a boot between ticks](#check-a-boot-between-ticks): sample a joint during a tick.
+- [Draw a cable between two animated characters](#draw-a-cable-between-two-animated-characters): follow two joints each frame.
+- [Trace both hands through a swing](#trace-both-hands-through-a-swing): sample a few joints at many times.
+- [Check the delivered pixels](#check-the-delivered-pixels): assert on a native screenshot.
+- [Time GPU passes in a held run](#time-gpu-passes-in-a-held-run): read per-pass durations from a report.
+- [Ship a Mac game](#ship-a-mac-game): build a standalone Metal app and zip file.
+
 ## Build a compound and drive its load
 
 A body owns one entity per collider. For a deck and a rail, make two `BodyShape` values, offset the rail in the root's frame, and pass both to one `spawn_body`. With `exact_game_physics_3d` imported as `physics`, the placements look like this.
@@ -479,6 +503,69 @@ the two hits. Keep the clock on `Blend` so each ring expands between ticks.
 For overlapping rings, use up to seven stepped fields alongside the clock
 in the eight available slots. Reuse an expired slot first.
 
+This effect draws three rings. For each further one, up to seven, add a struct
+field, its `SnippetField`, an `out.vec4` call and a `ring` call that reads the
+next slot:
+
+```rust
+use exact_game_core::{components, Data};
+use exact_game_post::{Effect, ParameterKind, Parameters, Post, SnippetField};
+
+#[derive(Clone, Copy, Debug, PartialEq, Data)]
+struct Ripples {
+    seconds: f32,
+    first: [f32; 4],
+    second: [f32; 4],
+    third: [f32; 4],
+}
+components! { looks: [Ripples], }
+
+impl Effect for Ripples {
+    const NAME: &'static str = "ripples";
+    const DEPTH: bool = true;
+    const GLOBALS: bool = true;
+    const FIELDS: &'static [SnippetField] = &[
+        SnippetField { name: "seconds", blend: ParameterKind::Blend },
+        SnippetField { name: "first", blend: ParameterKind::Step },
+        SnippetField { name: "second", blend: ParameterKind::Step },
+        SnippetField { name: "third", blend: ParameterKind::Step },
+    ];
+    fn parameters(&self, out: &mut Parameters) {
+        out.f32(self.seconds);
+        out.vec4(self.first);
+        out.vec4(self.second);
+        out.vec4(self.third);
+    }
+    const WGSL: &'static str = r#"
+fn ring(hit: vec3f, seconds: f32, impact: vec4f) -> f32 {
+    let age = seconds - impact.w;
+    if (age < 0.0 || age >= 1.0) { return 0.0; }
+    let offset = abs(distance(hit, impact.xyz) - age * 2.0);
+    return (1.0 - smoothstep(0.02, 0.08, offset)) * (1.0 - age);
+}
+fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f, 8>) -> vec4f {
+    if (depth.x == 0.0) { return colour; }
+    let ray = post_world_ray(point, depth.x);
+    let hit = ray.origin + ray.direction * ray.distance;
+    let seconds = p[0].x;
+    let rings = ring(hit, seconds, p[1])
+        + ring(hit, seconds, p[2])
+        + ring(hit, seconds, p[3]);
+    return vec4f(colour.rgb + vec3f(rings), colour.a);
+}
+"#;
+}
+
+let _ = Post::new().effect::<Ripples>();
+```
+
+Read each slot once in `effect`, with a constant index, and pass the `vec4f` to
+your helpers. Copying `p`, or reading it at an index computed at run time, can
+make the GPU keep the whole array in slow memory. This applies in `effect` and
+in its helpers. A test effect drew 12 rings around each of seven impacts at
+1920×1080 on an Apple M5 Pro. Its pass took 8.5 ms with a helper that copied
+`p` for each number, and 1.7 ms with each slot read once.
+
 ## Share one mesh between near and distant views
 
 Two triangles form a wall. A third adds trim that's too small to see from far away. The trim comes between the wall triangles in draw order, so append the two wall triangles to the index list in their original order and winding. All seven vertices stay in one buffer. If the faces you want are already consecutive, use their range directly.
@@ -511,12 +598,541 @@ fn draw_wall(pass: &mut Pass<'_>, [near, far]: &[Batch; 2], distant: bool) {
 
 The renderer packs the whole list into 16-bit indices when its largest index is at most 65,535. In this example the distant list adds 12 bytes. The same ranges work with 32-bit indices.
 
+## Bake a model export
+
+The bake takes glTF triangle lists, strips and fans, with or without `indices`. The smallest primitive names only `POSITION`. Without `NORMAL`, each face gets a flat normal and each corner a vertex of its own, as [glTF 2.0 requires](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes-overview). Export `NORMAL` for smooth shading or to keep shared vertices.
+
+A refusal names the path to the field at fault:
+
+```text
+meshes[0].primitives[0].attributes.POSITION: missing; expected an index
+```
+
+To test an export before a game names it, pass its bytes to `gltf::bake`, or to `gltf::bake_at` with the game's tick rate if it has animations. The [example on `gltf::bake`](../glb/src/gltf.rs) bakes a triangle that has only positions, then reads this refusal. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
+```
+
+## Keep a model's 2K textures
+
+A model's picture is kept at 1,024 pixels a side at most, and the bake refuses a larger one. For a hero character or a digital-art piece whose map has finer detail, ask for 2,048 pixels in an `.import` file:
+
+- `models/fox.glb.import` with the line `picture-side 2048` covers every picture that the model names, also those inside the file.
+- `models/skin.png.import` with the same line covers that one PNG, whichever model names it.
+
+A picture that fits 256, 512 or 1,024 pixels keeps that size, so a small mask in the same model costs what it did before. The bake refuses a 4,096 pixel map: export it at 2,048, or [convert the file](#convert-a-creators-glb-while-the-game-runs), which can halve it.
+
+**Count the memory first.** With its mips, a 2,048 pixel picture takes four times the memory of a 1,024 pixel one. A map used both for colour and for data counts twice.
+
+| Encoding (`pictures` in the manifest) | 1,024 px | 2,048 px |
+|---|---|---|
+| `rgba8`, the default | 5.3 MiB | 21.3 MiB |
+| `astc4x4` or `bc7` | 1.3 MiB | 5.3 MiB |
+| `astc8x8` | 0.3 MiB | 1.3 MiB |
+
+The device holds that much, and the renderer keeps the same bytes in main memory to restore a lost device. Three `rgba8` maps at 2,048 pixels therefore take 64 MiB twice.
+
+**Give a small device a limit.** `ModelAssets::with_limit` takes the most bytes that the geometry and pictures of the models may use on the device. `ModelAssets::new` and `with_capabilities` use 512 MiB, which is the most. If the catalogue needs more than the limit, every 2,048 pixel picture is drawn at 1,024 pixels instead, from the same records. `shrunk_pictures` says how many, so the game can tell the player. The engine can't ask a device how much memory it has, so choose the limit for the devices you support.
+
+```rust
+use exact_game_3d::ModelAssets;
+use exact_game_asset::{Refused, Shelf};
+use exact_gpu_device::Capabilities;
+
+/// The game's models in at most `bytes` of device memory, and what to tell the player.
+fn models_within(
+    catalogue: &[u8],
+    device: Capabilities,
+    bytes: u64,
+) -> Result<(ModelAssets, Option<String>), Refused> {
+    let assets = ModelAssets::with_limit(Shelf::default(), catalogue, device, bytes)?;
+    let note = match assets.shrunk_pictures() {
+        0 => None,
+        n => Some(format!("{n} textures are shown at 1,024 pixels on this device.")),
+    };
+    Ok((assets, note))
+}
+
+let empty = exact_game_glb::catalogue(None, &[]).unwrap();
+let (_, note) = models_within(&empty, Capabilities::default(), 128 << 20).unwrap();
+assert_eq!(note, None);
+```
+
+If the pictures don't fit at 1,024 pixels either, the catalogue is refused with `Refused::Bound`. A game without a 2,048 pixel picture keeps its records, shader and pipelines.
+
+## Convert a creator's GLB while the game runs
+
+A creator uploads `fox.glb` and wants to see it lit in the game at once. `exact-game-glb` converts the file's bytes to the records that the bake would write, without a GPU or a file system, so an upload server and the app can run the same code. The file can have a skin and animations. A game that does not depend on the crate links none of it.
+
+```rust
+use exact_game_3d::{ModelAssets, Solids};
+use exact_game_asset::{Shelf, animation::AnimatedModel};
+use exact_game_glb::{Budget, Fault, LargePictures, catalogue, convert};
+use exact_game_post::Post;
+use exact_game_render_core::Renderer;
+use exact_gpu_device::Frame;
+
+/// A renderer whose looks can name the upload by `Model::named(name)`. `submit`
+/// sends a frame's commands to the GPU, as the host does with the frames it draws.
+fn preview(upload: &[u8], name: &str, mut submit: impl FnMut(Frame)) -> Result<Renderer, Fault> {
+    let budget = Budget {
+        triangles: 100_000,
+        picture_bytes: 24 << 20,
+        large_pictures: LargePictures::Shrink,
+        ..Budget::default()
+    };
+    let model = convert(upload, name, 60, &budget)?;
+
+    // The catalogue reserves the model's place, so it comes before the renderer.
+    let catalogue = catalogue(None, std::slice::from_ref(&model)).unwrap();
+    let assets = ModelAssets::new(Shelf::default(), &catalogue).unwrap();
+    let record = AnimatedModel::read(&model.model).unwrap();
+    // A model with no skin or animation has no rows, and the least capacity is one.
+    let rows = (record.node_count() + record.joint_count()).max(1);
+    let (solids, animation) = Solids::new().animated_models(assets, 1, rows).unwrap();
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    renderer.add(solids);
+    renderer.add(Post::builtins().lit());
+
+    // The model asks for its record first, then for its pictures.
+    let records = model.records();
+    let mut arrival = animation.assets().group("start", 1 << 20).unwrap();
+    loop {
+        let wanted: Vec<u64> = arrival.wanted().collect();
+        if wanted.is_empty() {
+            break;
+        }
+        for id in wanted {
+            let (_, record) = records.iter().find(|r| r.0 == id).unwrap();
+            arrival.record(id, record.clone()).unwrap();
+        }
+    }
+    // Each step writes at most the bytes given to `group`. Submit what it wrote
+    // before the next step, and after the last one too.
+    loop {
+        let arrived = arrival.step(&mut renderer).unwrap();
+        submit(renderer.upload());
+        if arrived {
+            break;
+        }
+    }
+    Ok(renderer)
+}
+
+let refused = preview(b"not a model", "uploads/fox.glb", |_| ()).err().unwrap();
+assert_eq!(refused.id, "A-model");
+```
+
+The file is untrusted. `convert` counts what it would take before it allocates it, and compares the counts with the `Budget`. A refusal names the place in the file and the field of the budget:
+
+```text
+nodes[0].mesh[0]: brings `triangles` to 1, and the budget allows 0
+```
+
+| Field | Default | What it counts |
+|---|---|---|
+| `document_bytes` | 16 MiB | The parsed JSON |
+| `geometry_bytes` | 32 MiB | Vertices and triangles after expansion, each mesh once, with materials and nodes |
+| `instance_bytes` | 32 MiB | What further nodes with the same mesh add |
+| `animation_bytes` | 16 MiB | Keys, tracks, names and markers |
+| `picture_bytes` | 64 MiB | Decoded pictures with their mips |
+| `decode_bytes` | 256 MiB | Memory held for a moment to decode one picture |
+| `nodes` | 4,096 | Nodes in the file |
+| `triangles` | 500,000 | Triangles drawn, counting each instance |
+| `picture_side` | 1,024 px | The side a picture may be kept at, 2,048 px at most |
+
+The renderer keeps each model picture as a square of 256, 512, 1,024 or 2,048 pixels, the smallest that holds the picture. When that square is larger than `picture_side`, the picture is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. A `picture_side` between two of the sizes counts as the smaller one: with 600, a 550 pixel picture is kept at 512. `Converted::pictures` gives each original size, so you can tell the creator.
+
+To keep the detail of a 2K or 4K map, set `picture_side: 2048`. A 2,048 pixel picture then keeps its size and a 4,096 pixel one is halved with `Shrink`. Each takes 21.3 MiB of `picture_bytes`, so the default 64 MiB holds three. [The same limits on a device](#keep-a-models-2k-textures) apply to converted models.
+
+The file must hold everything it uses: `convert` refuses a buffer in another file, and a material whose picture is in one. The other rules are the bake's. For example, each animation needs a name.
+
+### Read KTX2 pictures
+
+Some exporters write a GLB's pictures as KTX2, with the glTF extension [`KHR_texture_basisu`](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md). `convert` refuses such a file:
+
+```text
+images[0]: the picture is KTX2, which `convert` does not read
+```
+
+Call `convert_with_ktx2` instead, with the same arguments. It reads both forms the extension allows, ETC1S and UASTC, and everything `convert` reads. The reader adds about 28 KB of WebAssembly to a game, 10 KB after Brotli. A game that calls only `convert` does not link it. The bake always reads KTX2, so a game's own models can have these pictures too.
+
+`convert_with_ktx2` keeps RGBA8 mips. If a texture names a PNG or JPEG beside its KTX2, that picture is used, because it has lost less.
+
+To keep compressed mips on the GPU, use the capabilities granted to the renderer. Pass the same capabilities to `ModelAssets::with_capabilities` and to the reservation in the running renderer example below.
+
+```rust
+use exact_game_3d::{LateModels, ModelAssets};
+use exact_game_glb::{Budget, Converted, Fault};
+use exact_gpu_device::Capabilities;
+
+fn prepare(assets: ModelAssets, room: LateModels, caps: Capabilities,
+           upload: &[u8], budget: &Budget) -> Result<(ModelAssets, Converted), Fault> {
+    let assets = assets.reserve_for(room, caps).unwrap();
+    let encoding = ModelAssets::upload_encoding(caps);
+    let model = exact_game_glb::convert_encoded(upload, "uploads/art.glb", 60, budget, encoding)?;
+    Ok((assets, model))
+}
+```
+
+This selects ASTC 4×4 first, then BC7, then RGBA8. Every picture in the upload uses that format, including PNG and JPEG. A texture array has one format, so any baked layers of the same side and colour space must match. With no compression grant the same code draws RGBA8.
+
+A 1,024 px picture with mips takes 1,398,128 bytes in either block format and 5,592,404 in RGBA8. `picture_bytes` and the renderer's layer limit count the chosen format. `decode_bytes` still covers the temporary RGBA pixels. Encoding is lossy and takes CPU time. An upload worker can cache the records for each format and send the one the device needs.
+
+The [example on `convert_with_ktx2`](../glb/src/convert.rs) converts a GLB with an ETC1S picture. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
+```
+
+### Convert on a server
+
+To convert on a server, store what `Converted::records` gives, each record under its digest, and send the records with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
+
+Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws. On the web, [the page can do that for you](WEB.md#take-a-glb-that-a-person-chooses).
+
+### Load an upload into a running renderer
+
+A renderer reserves the device memory of its models when it is made. To show uploads without making a new one, reserve places for them with `LateModels`. Each place has a name, which looks use like any model's, and holds one model at a time.
+
+```rust
+use exact_game_3d::{Animated, AnimationState, LateModels, LoadRefused, ModelAssets, ModelLoad};
+use exact_game_3d::Solids;
+use exact_game_asset::{Model, Shelf};
+use exact_game_glb::{catalogue, Converted};
+use exact_game_post::Post;
+use exact_game_render_core::Renderer;
+
+/// Looks draw what is in the place with `ModelLook::of(STAGE)`.
+const STAGE: Model = Model::named("stage");
+
+fn renderer() -> (Renderer, AnimationState) {
+    let room = LateModels {
+        places: vec![STAGE],
+        vertices: 60_000,
+        triangles: 100_000,
+        parts: 16,
+        colour_layers: [2, 2, 2, 0],
+        data_layers: [3, 3, 3, 0],
+        ..LateModels::default()
+    };
+    // The game's own catalogue goes here if it has models too.
+    let own = catalogue(None, &[]).unwrap();
+    let assets = ModelAssets::new(Shelf::default(), &own).unwrap();
+    let assets = assets.reserve(room).unwrap();
+    // One animated instance, of a model with at most 256 nodes and joints.
+    let (solids, animation) = Solids::new().animated_models(assets, 1, 256).unwrap();
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    renderer.add(solids);
+    renderer.add(Post::builtins().lit());
+    (renderer, animation)
+}
+
+/// Starts to replace what is in the place. A refusal leaves it there.
+fn show(
+    renderer: &mut Renderer,
+    animation: &AnimationState,
+    upload: Converted,
+) -> Result<ModelLoad<Animated>, LoadRefused> {
+    let names = catalogue(None, std::slice::from_ref(&upload)).unwrap();
+    // At most 1 MiB is written in each step.
+    animation.load(renderer, STAGE, &names, upload.records(), 1 << 20)
+}
+
+/// Call this before each frame. The load is over once it is `None`.
+fn before_frame(renderer: &mut Renderer, load: &mut Option<ModelLoad<Animated>>) {
+    if let Some(running) = load {
+        if running.step(renderer) != Ok(false) {
+            *load = None;
+        }
+    }
+}
+# let json = r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":36}],
+#   "bufferViews":[{"buffer":0,"byteLength":36}],
+#   "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+#   "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+#   "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}"#;
+# let json = format!("{json:<width$}", width = json.len().next_multiple_of(4));
+# let corners = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+# let words = [0x46546C67, 2, 28 + json.len() as u32 + 36, json.len() as u32, 0x4E4F534A];
+# let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+# bytes.extend(json.bytes());
+# bytes.extend([36, 0x004E4942u32].into_iter().flat_map(u32::to_le_bytes));
+# bytes.extend(corners.into_iter().flat_map(f32::to_le_bytes));
+# let budget = exact_game_glb::Budget::default();
+# let upload = exact_game_glb::convert(&bytes, "uploads/fox.glb", 60, &budget).unwrap();
+
+let (mut renderer, animation) = renderer();
+let mut load = Some(show(&mut renderer, &animation, upload).unwrap());
+before_frame(&mut renderer, &mut load);
+assert!(load.is_none() && animation.assets().ready(STAGE));
+
+animation.unload(&mut renderer, STAGE).unwrap();
+assert!(!animation.assets().ready(STAGE));
+```
+
+**Choose an animation after loading.** Keep the `AnimationState` returned by `animated_models`. When the load finishes, call `animation.clips(STAGE)` once to populate the preview menu. Each length is in ticks at the rate passed to `convert`. For a file converted at 60 Hz, divide by 60 to display seconds. A ready model with no clips gives an empty list. An empty place or a load still in progress gives `None`.
+
+```rust
+use exact_game_3d::{Animate, AnimationState};
+use exact_game_asset::Model;
+use exact_game_clips::{Clip, FrameClips, Library, Mode, Playback, Playing};
+
+fn preview_clip(animation: &AnimationState, place: Model, choice: &str)
+    -> Option<(Library, Playing)>
+{
+    let clips = animation.clips(place)?;
+    for (name, ticks) in &clips {
+        println!("{name} ({:.2} s)", *ticks as f64 / 60.0);
+    }
+    let (_, ticks) = clips.iter().find(|(name, _)| name == choice)?;
+    let clip = Clip::build(choice, *ticks).finish().ok()?;
+    let library = Library::new(vec![clip], vec![]).ok()?;
+    let playing = Playing::new(library.id(choice)?, Mode::Loop);
+    Some((library, playing))
+}
+
+fn look(library: &Library, playing: &Playing) -> Animate {
+    Animate(FrameClips::read(library, Playback::Playing(playing)))
+}
+```
+
+For Fox, call `preview_clip(&animation, STAGE, "Walk")`. Keep the returned pair, advance `playing.step(&library, &mut crossed)` once per game tick with a reusable `Vec<u32>` for `crossed`, and emit `look(&library, &playing)` beside the same owner's `ModelLook`. Choose again after replacing the model. The preview uses the curves in the model record. For markers or root motion, keep the simulation clips from `Converted::clips` before calling `bundle()`.
+
+- **What is checked first.** `load` compares the model with its place and checks every record before it writes anything. A refusal says what is short, for example ``the model needs 70000 vertices, and its place has 60000``, and the old model stays.
+- **What is on the screen meanwhile.** The old model goes when `load` returns `Ok`. Until the new one is on the device, looks draw their stand-in, or nothing. A model attached to one of its joints waits with it. A model with no picture that fits one step is there in the next frame. To keep the old model until the new one is ready, reserve two places, load into the free one, and change the look once `step` returns `true`.
+- **What it costs.** A place takes 36 bytes a vertex, 20 more in an animated producer, and 24 bytes a triangle. An RGBA8 layer takes 0.35, 1.4, 5.6 or 22 MB at 256, 512, 1,024 or 2,048 pixels. ASTC 4×4 and BC7 take about a quarter as much. All places share the layers. The renderer keeps the same amount again in ordinary memory. Loading and unloading never change it. Each look also has a draw record for every reserved part.
+- **What a model needs.** `colour_layers` holds base colour and emission, and `data_layers` holds normals, roughness and occlusion. Each lists the layers for 256, 512, 1,024 and 2,048 pixels. If the models and layers pass the limit given to `ModelAssets::with_limit`, 2,048 pixel pictures are drawn at 1,024 pixels, also those of later uploads. `reserve` reserves RGBA8 layers. Use `reserve_for` for compressed layers. For models with morph targets, use `morphed_models` and set `morph_weights` and `morph_words`.
+- **Without animations.** `ModelAssets::load` and `ModelAssets::unload` do the same for a producer that takes its models with `Solids::models`.
+
+The loop that calls `step` needs the `Renderer`, so this is for a host that owns one. A host that keeps a `Session` calls `Session::reserve`, `load_model`, `step_model` and `unload_model` instead. `step_model` answers `None` while the load goes on, and the names and lengths of the model's animations once it is done. The web host does this for a game, and an app [loads a model with one call](WEB.md#load-a-model-into-a-running-world) and can [list its animations](WEB.md#offer-the-animations-of-a-model).
+
+If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `session.reserve` before mounting it. Use the mount’s `notices.wake()` so a request can wake a resting world. Hand the returned handle to your upload worker. For example, call `let models = world.models(uploads, notices.wake())?;` once, then `let shown = models.load_model("stage", fox.bundle()?)?;` on the worker. To clear the preview, call `models.unload_model("stage")`.
+
+The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. To list the animations, use `models.change_model("stage", Some(fox.bundle()?))?` and wait on the returned receiver. A load gives `Some(clips)` with one `(name, seconds)` pair per animation. A still model gives `Some(vec![])`. Pass `None` to clear the place and receive `None`.
+
+**A Rust app that mounts an Android world.** If you call `Registered::make`, reserve the places in its preparation callback. The [preview game](../fixtures/model-preview/src/lib.rs) uses the same `places` function on the web and on Android.
+
+```text
+let mut worker = None;
+let make = game.make(bundle, None, |world| {
+    worker = Some(world.reserve_models(places, notices.wake()));
+});
+let made = make("{}", kept, now)?;
+let models = worker.expect("a made world ran its preparation")?;
+```
+
+Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
+
+The [Android adapter check](../android/tests/models.rs) uses the [animated preview’s](../fixtures/model-preview/animated/src/lib.rs) constructors. It loads a triangle with three animations into `stage`, replaces it with a still triangle and clears the place. Run it from the repository root. The second command also exercises the Android worker channel.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
+cargo test --manifest-path game/Cargo.toml -p exact-game-android --features models --test models
+```
+
+To use the [preview](../fixtures/model-preview/src/hosted.rs) in your own Android host, register `exact_game_model_preview::hosted_world` and set `hosted_with_assets` to `Some(exact_game_model_preview::hosted_world_with_assets)`. Call `make_with_assets` with the device’s capabilities. Pass `exact_game_model_preview::places` to `reserve_models` once, during preparation. The shader bake uses the same producers and reservation.
+
+**Two Android canvases with one game package.** To run two independent instances, give each a name in `app.json`. Keep `world` for the first. Use each name on only one visible canvas at a time. Saves and HUD records use that name. Both games use the same baked shaders.
+
+```json
+{"app":{"id":"org.exact.twogames","name":"Two games"},"worlds":{"world":"exact-game-drift","other":"exact-game-drift"}}
+```
+
+In `app.contract`, each canvas takes touches inside its own bounds. The last game touched gets the keys. Toggle removes or remounts the second game. Home suspends both and keeps their mounts. Both games receive the system bar and cutout insets of the whole window. For a canvas inside the safe area, place the HUD in the page to avoid applying those insets twice.
+
+```contract
+component App:
+  state both = true
+  action toggle:
+    both = !both
+  view:
+    column:
+      button "Toggle" press=toggle
+      canvas surface=world() width="100%" height=220
+      if both:
+        canvas surface=other() width="100%" height=220
+```
+
+**Load a model from a Contract button on iOS, macOS or Android.** In the two-canvas example, change both packages in `app.json` to `exact-game-animated-preview`. The [preview](../fixtures/model-preview/animated/src/lib.rs) reserves a place called `stage` for an animated or still model. Serve the bytes from `Converted::bundle()` at a direct HTTPS URL and replace the example address below.
+
+```contract
+component App:
+  mutation shown as shape bool
+  action preview(url: string):
+    send shown = loadModel("other", "stage", url)
+  action clear:
+    send shown = unloadModel("other", "stage")
+  view:
+    column:
+      canvas surface=world() width="100%" height=160
+      canvas surface=other() width="100%" height=160
+      button "Preview" press=preview("https://example.org/chair.model")
+      button "Clear" press=clear
+      if pending(shown):
+        text "Loading…"
+      text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
+```
+
+On iOS and macOS, build the preview without an origin collection. The collection host cannot answer model calls. To add these calls to an existing iOS or Mac app, ship a new binary before sending a plan update.
+
+Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS and macOS the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+
+The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
+
+**List and play animations.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. On iOS, macOS and Android, the animated preview accepts `play` followed by the duration in seconds and the full name, separated by spaces. Tap the second button in the list to play the second clip.
+
+```contract
+component App:
+  mutation model as shape LoadedModel
+  action play(clip: ModelClip):
+    postMessage(`play ${clip.duration} ${clip.name}`, "other")
+  action preview(url: string):
+    send model = loadModel("other", "stage", url)
+  action clear:
+    send model = unloadModel("other", "stage")
+  view:
+    column:
+      canvas surface=world() width="100%" height=160
+      canvas surface=other() width="100%" height=160
+      button "Preview" press=preview("https://example.org/fox.model")
+      button "Clear" press=clear
+      if pending(model):
+        text "Loading…"
+      text match failure(model) { case some(why) => why.message, case none => (model?.shown ?? false) ? "Loaded" : "Empty" }
+      for clip in (model?.clips ?? []) key=clip.name:
+        button `${clip.name}, ${clip.duration.toFixed(2)} s` press=play(clip)
+```
+
+**Load a model in a Linux window.** A Linux window shows one of the [games that the toolchain provides](../trials/linux/README.md), and `exact-game-animated-preview` is the one with a place for a model. Its canvas is named `world` and fills the window, and the controls go inside it. [This page](../trials/linux/preview/app.contract) has a field for the address, both calls and the list of animations.
+
+```contract
+component App:
+  mutation model as shape LoadedModel
+  action preview(url: string):
+    send model = loadModel("world", "stage", url)
+  action clear:
+    send model = unloadModel("world", "stage")
+  view:
+    canvas surface=world() width="100%" height="100%":
+      row position="absolute" bottom=12 left=12 gap=8:
+        button "Preview" press=preview("https://example.org/fox.model")
+        button "Clear" press=clear
+        text (model?.shown ?? false) ? "Loaded" : "Empty"
+```
+
+The calls take a converted bundle and follow the rules above: one request for each place, two places at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. Your own game runs on the web, iOS, macOS and Android, and `exact check linux` refuses both calls for a game without places. Windows shows no games.
+
+For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
+
+- On iOS and macOS, enable the `models` feature of `exact-apple-world`. In `apple_world`, pass the reservation to `sides.install_models(&mut world, uploads)?` before calling `RenderedWorld::from_hosted`, as in the [preview constructor](../fixtures/model-preview/src/hosted.rs). The app supplies the download controller. A 60 Hz game can enable `glb` to accept a self-contained GLB at a direct HTTPS URL too.
+- On Android, export `places`. Send the converted bundle.
+
+**A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
+
+After `onReady`, run this on a worker with the mounted `ExactWorldSurface` and the bytes from `Converted::bundle()`. Use one worker per place to keep requests in order.
+
+```java
+import dev.exact.shell.ExactWorldSurface;
+import dev.exact.shell.WorldModels;
+
+class Preview {
+    static boolean show(ExactWorldSurface surface, byte[] bundle) {
+        return WorldModels.send(surface, "stage", bundle);
+    }
+}
+```
+
+Use `WorldModels.sendWithClips(surface, "stage", bundle)` for the animations. It returns a JSON string of pairs such as `[["Walk",1.25],["Run",0.5]]`, or `"[]"` for a still model. Clearing the place returns Java `null`. The download controller's `sendWithClips` passes the same string and an error to its callback. Check the error first.
+
+For either call, pass `null` to clear the place. The boolean call waits for the display receipt for the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again.
+
+For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
+
+```java
+import dev.exact.shell.ModelDownloads;
+import java.net.URL;
+
+class PreviewButtons {
+    final ModelDownloads requests;
+
+    PreviewButtons(dev.exact.shell.ExactWorldSurface surface) {
+        requests = new ModelDownloads(surface);
+    }
+
+    void show(URL url, ModelDownloads.Reply reply) {
+        requests.send("stage", url, reply);
+    }
+
+    void clear(ModelDownloads.Reply reply) {
+        requests.send("stage", null, reply);
+    }
+}
+```
+
+Each callback receives `(shown, error)` once. Check the error first and post UI changes to the main thread. A second press cancels the previous download for that place. A change already submitted to the world can draw before its replacement. Two places can have pending requests. The worker handles them in order, allowing 30 seconds and 96 MiB per download. Serve the bundle with HTTP 200 and no redirect. Keep the controller across Home and return. When removing the preview, call `requests.close()` and then `surface.onDestroy()`. Closing the controller answers pending requests immediately. A worker already waiting for a frame stays blocked until the surface presents it or is destroyed.
+
+With a JDK installed, check the Java calls and the preview's frame replies from the repository root.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-android-shell -p exact-game-android --features models --test models
+```
+
+**A Rust app that mounts an Apple world.** Enable the `models` feature of `exact-apple-world`. In the world constructor, call `sides.install_models(&mut world, uploads)?;` before `RenderedWorld::from_hosted(world, sides, kept, at)`. This uses the Apple mount’s own wake. Once the mounted `WorldSession` is ready, give its `models()` handle to a worker. A world without places returns `None`, as does a session before it is ready or after it ends. A hidden preview waits for visibility. If the display goes silent during an upload, the mount requests another frame while a reply is pending.
+
+For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.
+
+**An Apple host with a C canvas handle.** Include `exact_world_models.h` with the same `models` feature. On the canvas thread, call `exact_world_model_begin(canvas, (const uint8_t *)"stage", 5, 96 << 20)`. A null result means the world or its places are unavailable. Give the request to one worker. For each chunk of `fox.model`, call `exact_world_model_append(request, bytes, count)`. Stop reading if it returns false.
+
+Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To get the animations too, call `exact_world_model_finish_with_clips(request, true, context, clip, answer)`. Before `answer`, the worker calls `clip(context, name, length, seconds)` for each animation in file order. Copy the UTF-8 name before the callback returns. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
+
+**A Swift host with a canvas handle.** Compile [WorldModels.swift](../../apple/world/swift/WorldModels.swift) with the models header in your bridging header. On the main actor, keep one instance for the lifetime of each canvas. With `models`, serve the file returned by `Converted::bundle()`.
+
+For a 60 Hz game, enable the `glb` feature of `exact-apple-world` to accept both bundles and self-contained GLBs. The C worker recognizes the `glTF` header and converts the file with `Budget::default()`, including embedded PNG, JPEG and KTX2 pictures. The default picture limit is 1,024 pixels per side. For another tick rate or budget, convert the file yourself and send the bundle. Animated uploads such as Fox need a place set up with `Solids::animated_models`.
+
+Once the canvas is ready, use `sendWithClips` to read the animations of the model in the frame. A still model and a clear both give an empty array. The `shown` flag distinguishes them. Use `send` if you only need the flag.
+
+```swift
+let models = WorldModels()
+let url = URL(string: "https://example.org/fox.glb")!
+models.sendWithClips(canvas, place: "stage", url: url) { shown, clips, error in
+  if let error { print(error) }
+  if shown {
+    for clip in clips { print(clip.name, clip.duration) }
+  }
+}
+```
+
+Call `models.close()` before releasing the canvas. Closing or replacing a request cancels its download and answers with an error. A load already drawing can finish before its replacement. You can have requests for two places at once. Each download has 30 seconds and 96 MiB. Serve the file directly with HTTP status 200. The host declines redirects.
+
+The [preview game](../fixtures/model-preview/src/hosted.rs) exports `exact_game_model_preview::apple_world` for an Apple world table. It reserves the same `stage` as the web preview. The example draws static models. For a skinned model such as Fox, use an animated producer and reserve space for its joints.
+
+On macOS, bake the preview’s shaders and check that the worker can fill the place. The [Metal check](../../apple/world/tests/metal_hosted.rs) waits for the first picture, loads a triangle with an embedded red PNG and checks the pixels in the picture that answers the load.
+
+```sh
+cargo run --manifest-path game/Cargo.toml -p exact-game-model-preview --example bake_shaders -- --contract macos preview.metal
+cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_hosted preview_draws
+```
+
+Run the [Apple mount example](../../apple/world/tests/models.rs) to try the C worker and see two places share one texture layer.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test models
+```
+
+Run the [native preview check](../3d/tests/late_models/places.rs) on a machine with a GPU.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-game-3d --test suite native_world_steps_uploads_and_restores_before_drawing
+```
+
 ## Pack static meshes for delivery
 
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.
 
 ```sh
-cargo test --locked --manifest-path game/Cargo.toml -p exact-game-asset-bake --test gltf packing -- --nocapture
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-asset-bake --test all gltf::packing -- --nocapture
 ```
 
 1. **In your game's `build.rs`**, pass the rigid record from `gltf::bake` to `pack`. Keep `exact-game-asset-bake` in build dependencies. Read each four-byte vertex field as a separate column of little-endian words. Using bits as keys keeps `-0.0` distinct from `0.0`. Vertices that share a position keep their own colours, normals and UVs.
@@ -531,7 +1147,7 @@ To measure your own rigid `.glb` files, use the same asset root as the game. Pic
 
 ```sh
 EXACT_MODEL_CORPUS=/path/to/assets cargo test --locked --manifest-path game/Cargo.toml \
-  -p exact-game-asset-bake --test gltf external_models_bake -- --ignored --exact --nocapture
+  -p exact-game-asset-bake --test all gltf::external_models_bake -- --ignored --exact --nocapture
 ```
 
 `CORPUS_PACKING` counts each distinct baked model once and reports raw and packed bytes before compression. The test checks every restored record against its bake after timing the import. Pictures and the archive index are outside both totals.
@@ -671,6 +1287,102 @@ At frame phase one the renderer reads the current `Animate` at offset zero. The 
 
 For example, if the wrist lists `rotation run at tick 8.25` and the shoulder lists `rotation reach at tick 3`, check whether the run should still turn the wrist. If the wrist should follow the shoulder alone, remove its rotation keys from the run.
 
+## Turn a head from game state
+
+To point a character’s head and eyes at something while an idle clip plays, emit `JointTurns` beside `ModelLook` and `Animate`. Each `JointTurn` names a node of the model file. Keep the angles in the game’s own state: they can come from input, from dialogue or from a tracked face.
+
+```rust
+use exact_game_3d::{JointTurn, JointTurns};
+use exact_game_core::math::{Quat, Vec3};
+
+fn face(yaw: f32, pitch: f32, gaze: Quat, tracked: f32) -> JointTurns {
+    let turn = Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
+    JointTurns::from([
+        JointTurn::add("Neck", turn).weight(0.3 * tracked),
+        JointTurn::add("Head", turn).weight(0.7 * tracked),
+        JointTurn::replace("LeftEye", gaze).weight(tracked),
+        JointTurn::replace("RightEye", gaze).weight(tracked),
+    ])
+}
+
+let looks = face(0.4, -0.1, Quat::IDENTITY, 1.0);
+assert_eq!(looks.0.len(), 4);
+```
+
+`add` turns the joint further from where the clip leaves it, about the joint’s own axes. `replace` sets its rotation relative to its parent, whatever the clip does. `weight` runs from 0, the clip alone, to 1, the whole turn. Lower it to 0 over a few ticks when tracking is lost. Turns apply in order, so one joint can take several. A joint’s children follow it, and so does a model attached with `AtJoint`.
+
+Build the producer with `turned_models`, or with `turned_socket_models` when it also draws `AtJoint`, and add `joint_list()` to the game’s registration:
+
+```rust
+use exact_game_3d::{AnimationState, ModelAssets, Solids, Turned};
+use exact_game_render_core::Renderer;
+
+fn add_characters(renderer: &mut Renderer, assets: ModelAssets) -> AnimationState<Turned> {
+    // Up to 8 characters of at most 160 nodes and joints together.
+    let (solids, animation) = Solids::new().turned_models(assets, 8, 160).unwrap();
+    renderer.add(solids);
+    animation
+}
+```
+
+Frames between two ticks mix the two poses, so a tracker slower than the display still moves the head smoothly. A joint named at only one of the two ticks eases to or from the clip. Adding or removing the whole look is a cut. To ease in from the clip, start with `JointTurns::default()`.
+
+Without `Animate` the turns apply to the rest pose. The model must have a skin or a clip. The look report names what it cannot apply, and the other joints still turn:
+
+- `A-joint-name`: the model has no node of that name.
+- `A-joint-value`: a weight is outside 0 to 1, or a rotation is not finite or has no length. A look can report this and `A-joint-name` together.
+- `A-joint-motion`: the model file has neither a skin nor a clip.
+
+## Drive a face with morph targets
+
+To move a face from a tracker, from dialogue or from a slider, emit `MorphWeights` beside `ModelLook`. Each entry names a morph target of the model file and gives its weight. Pair the tracker’s values, such as the 52 ARKit shapes, with the names in your model file:
+
+```rust
+use exact_game_3d::MorphWeights;
+
+fn expression(tracked: &[(&'static str, f32)]) -> MorphWeights {
+    tracked.iter().copied().collect()
+}
+
+let look = expression(&[("jawOpen", 0.6), ("eyeBlinkLeft", 1.0), ("eyeBlinkRight", 1.0)]);
+assert_eq!(look.0.len(), 3);
+```
+
+A weight of 0 leaves the target out and 1 applies it whole. A value outside that range goes further than the target. A name sets the target on every mesh of the model that has it, so teeth and lashes follow the face.
+
+A named weight replaces what the clip gives that target. A target you do not name follows the `Animate` clip if the clip has a weights channel for it. Otherwise it keeps the file’s default weight.
+
+Build the producer with `morphed_models`, or with `morphed_socket_models` when it also draws `AtJoint`, and add `morph_list()` to the game’s registration. Name `Turned` as the type to draw [`JointTurns`](#turn-a-head-from-game-state) as well, or `()` to leave them out:
+
+```rust
+use exact_game_3d::{AnimationState, ModelAssets, Morphed, Solids, Turned};
+use exact_game_render_core::Renderer;
+
+fn add_faces(renderer: &mut Renderer, assets: ModelAssets) -> AnimationState<Morphed<Turned>> {
+    // Up to 8 characters of at most 160 nodes and joints together.
+    let (solids, animation) = Solids::new().morphed_models::<Turned>(assets, 8, 160).unwrap();
+    renderer.add(solids);
+    animation
+}
+```
+
+The row count is for nodes and joints alone, as it is for `animated_models`. The builder adds the rows for the weights. To count them for a model with targets, read `MorphModel::read(&record)?.motion`. This producer also draws models without targets. The other producers refuse a model that has them, with `E0823`.
+
+Frames between two ticks mix their weights. Adding or removing the whole look is a cut. To ease in from the clip, start with `MorphWeights::default()`. The deltas are added before skinning, so colour, depth, sun shadows and look reports all show the moved face.
+
+Export the targets with `POSITION` and, for correct shading, `NORMAL`. If the mesh has no normals, each target gets flat ones and its `NORMAL` is ignored. `TANGENT` is always ignored. The bake takes names from the mesh’s `extras.targetNames`. Without that list a target’s name is its number, starting at `"0"`. Dense and sparse accessors both work. The record keeps only the vertices each target moves, at 20 bytes for each vertex and target, so 52 targets that each move about 12% of a 15,000-vertex head take 1.9 MB.
+
+The bake refuses what it cannot keep:
+
+- `A-model-morph-limit`: the model has more than 1,024 targets, counted once for each node that draws them, or its record passes 128 MiB.
+- `A-model-morph`: a target changes something else, such as `COLOR_0`, or its names, weights or accessors do not match its mesh.
+
+`morphed_models` returns `A-morph-capacity` when the vertices and targets of one catalogue need more than 64 MiB on the device. The look report names what it cannot apply, and the other targets still move:
+
+- `A-morph-name`: the model has no target of that name.
+- `A-morph-value`: a weight is not finite. A look can report this and `A-morph-name` together.
+- `A-morph-targets`: the model file has no morph targets.
+
 ## Make a 3D scene look great
 
 Every lit-3D feature is opt-in so a game pays only for what it enables:
@@ -681,6 +1393,31 @@ Every lit-3D feature is opt-in so a game pays only for what it enables:
 - **Surface effects without patterns.** The `light_deck` example uses `solids.effects_without_patterns()` for clearcoat. This call selects the same shader and bake key as `solids.effects()` with no patterned materials. Registration panics if any of that producer's materials has a pattern other than `SurfacePattern::None`.
 
   To let the linker omit the pattern library, use `effects_without_patterns()` in place of `effects()` on every `Solids` producer that needs surface effects. Call it before `solids.translucency()` or `solids.dither_discard(...)`. Either enables pattern support if called first.
+- **Optional half precision.** In a producer's WGSL, declare this alias at module scope. Use it for arithmetic whose values fit in half precision.
+
+  ```wgsl
+  alias shading = f32;
+
+  fn tint(c: vec3<shading>) -> vec3<shading> { return c * shading(0.5); }
+  ```
+
+  Convert at the edges with `vec3<shading>(color)` and `vec3f(result)`. Keep bindings, overrides, and stage inputs and outputs at 32 bits. Keep bright light intensities in `f32` too. The largest finite half is 65,504.
+
+  The renderer selects half precision on Metal devices that grant it, Vulkan devices with `shaderFloat16`, and WebGPU devices with `shader-f16`. The desktop wgpu fallback, the iOS simulator and devices without the feature use `f32`. Leave `enable f16;` to the renderer. The simulation never selects a precision.
+- **Early depth tests for fragments that discard.** A GPU usually runs a fragment before its depth test when the fragment can `discard`, so a cutout behind a wall costs as much as one in view. A producer can force the test first:
+
+  ```wgsl
+  @fragment @early_depth_test(force)
+  fn leaf(in: Leaf) -> @location(0) vec4f {
+      if (textureSample(leaves, leaves_sampler, in.uv).a < 0.5) { discard; }
+      return shade(in);
+  }
+  ```
+
+  This changes the picture. A discarded pixel still writes depth, so whatever is drawn later behind the hole is hidden. Use it only where the pipeline does not write depth, or where nothing visible is drawn behind the holes afterwards. A forced fragment cannot write depth of its own.
+
+  Metal, Vulkan, OpenGL ES 3.1 and Direct3D shaders keep the attribute. WebGPU has none, so a web page removes it, as does a desktop wgpu device without the feature. There, a pixel discarded in front of a later draw shows that draw. A fragment that does not discard, such as the foliage field's, is already tested first and gains nothing. Measure your own shader before you keep it.
+- **Custom surface shaders (`solids.surface::<S>(&[material], textures)`):** implement `SurfaceShader` for `S` and define `fn surface(p: SurfaceInput, s: Surface) -> Surface` in its `WGSL` constant to change the linear albedo, world normal and roughness of the listed opaque `Shape` materials before lighting. Register the materials with `solids.material(...)` first, then call `surface` at most once per `Solids` producer, before `renderer.add(solids)`. Pass up to two linear RGBA8 `SurfaceTexture` values, which the shader reads as `surface_tex0` and `surface_tex1` in order. Sample them with `textureSampleGrad` and `surface_sampler`. Take the `vec2f` gradients from the same components of `p.dx` and `p.dy` as the texture coordinates, with the same scale (for example, `p.world.xz`, `p.dx.xz` and `p.dy.xz`). Return a unit normal, or `s` to leave a pixel unchanged.
 - **Beveled, architectural & organic `Shape` builders:** `Shape::beveled_cuboid` (edges catch sun specular highlights), `Shape::arch`, `Shape::gable_roof`, `Shape::wedge`, `Shape::extrude_polygon`, `Shape::lathe`, `Shape::heightfield`, `Shape::grass_tuft` (baked root-to-tip AO ready for `.sway(...)` + `.translucency(...)`), `Shape::boulder` (deterministic displaced icosphere rock), `Shape::canopy` (multi-lobe organic foliage crown with upward-biased normals and interior-to-crown AO), and `Shape::ribbon` (miter-bevel-capped swept path ribbon for streams, roads, and banners).
 - **Sky clouds, atmosphere & foliage translucency:** `Atmosphere::clouds = [coverage, softness, drift_speed, scale]` draws sunlit drifting clouds on the sky dome and reflects them in water and glossy surfaces (enabled automatically on `Lighting` presets). Combine with `Material::grid`, `Material::clearcoat`, `Material::sway`, `Material::rim`, `Material::surface_fx(SurfaceEffect::{Gold, Rainbow, Shocked})`, `solids.translucency()` + `Material::translucency(0.0..=1.0)` for backlit foliage/grass, and `solids.dither_discard(false)` to retain hardware early-Z / HSR on opaque surfaces.
 - **Image-based lighting (`solids.ibl(map)`):** load an HDRI sky & GGX specular reflection map with `EnvironmentMap::from_bytes(bytes)?`.
@@ -1028,9 +1765,137 @@ Otherwise, interpolate between the two world positions along the strip.
 For a sag of `s` metres at the middle, subtract `4 * s * t * (1 - t)` from
 world Y as `t` goes from 0 to 1. Both ends stay on the grips.
 
+## Trace both hands through a swing
+
+A trail behind a two-handed tool needs both wrists at several moments,
+including moments in earlier ticks. `AnimationState::node` reads the tick
+on screen. For other times, sample the clips yourself. This leaves the
+drawn pose alone.
+
+Both arms share the hips and chest, so list each node on the way to the wrists
+once. A record numbers each parent before its children, so sorting the list puts
+parents first. Build it once for each model. Then sample only those nodes at each
+time.
+
+```rust
+use exact_game_asset::{Refused, animation::AnimatedModel, model::NONE, skeleton::Matrix};
+use exact_game_clips::FrameClips;
+use exact_game_clips_indexed::{InPlay, sample_nodes};
+use exact_game_core::math::Pose;
+
+/// A node and the place of its parent in the same list.
+type Step = (u32, Option<usize>);
+
+fn path_to(parent: impl Fn(u32) -> u32, wanted: &[u32]) -> Vec<Step> {
+    let mut nodes = Vec::new();
+    for &node in wanted {
+        let mut at = node;
+        while at != NONE {
+            nodes.push(at);
+            at = parent(at);
+        }
+    }
+    nodes.sort_unstable();
+    nodes.dedup();
+    let place = |node| nodes.binary_search(&node).ok();
+    nodes.iter().map(|&n| (n, place(parent(n)))).collect()
+}
+
+/// Writes one matrix per step for the first phase, then for the next phase.
+fn trace(
+    rig: AnimatedModel<'_>,
+    path: &[Step],
+    clips: &FrameClips,
+    phases: &[f32],
+    out: &mut [Matrix],
+) -> Result<(), Refused> {
+    if path.len().checked_mul(phases.len()) != Some(out.len()) {
+        return Err(Refused::Length);
+    }
+    if !phases.iter().all(|phase| (0.0..=1.0).contains(phase)) {
+        return Err(Refused::Field);
+    }
+    let unused = InPlay {
+        clip: rig.clip(0).ok_or(Refused::Absent)?,
+        position: 0,
+        weight: 0.0,
+    };
+    let mut playing = [unused; 3];
+    for (slot, clip) in playing.iter_mut().zip(clips.at(0.0_f32)) {
+        let art = (0..rig.clip_count())
+            .filter_map(|i| rig.clip(i))
+            .find(|art| art.id == clip.id)
+            .ok_or(Refused::Absent)?;
+        *slot = InPlay::paired(art, clip.id, clip.length, 0, 0.0)?;
+    }
+    for (k, &phase) in phases.iter().enumerate() {
+        let out = &mut out[k * path.len()..][..path.len()];
+        for (slot, clip) in playing.iter_mut().zip(clips.at(phase)) {
+            (slot.position, slot.weight) = (clip.position, clip.weight);
+        }
+        for (i, &(node, parent)) in path.iter().enumerate() {
+            let mut local = [Pose::IDENTITY];
+            sample_nodes(rig, &playing, node, &mut local)?;
+            let local = Matrix::of(local[0]);
+            let matrix = parent.map_or(local, |p| out[p].times(local));
+            if !matrix.0.iter().flatten().all(|v| v.is_finite()) {
+                return Err(Refused::Field);
+            }
+            out[i] = matrix;
+        }
+    }
+    Ok(())
+}
+
+// Hips 0 and chest 1 carry one arm at 2 and 3 and the other at 5 and 6.
+let parents = [NONE, 0, 1, 2, 3, 1, 5, 6];
+let path = path_to(|node| parents[node as usize], &[3, 6]);
+assert_eq!(path, [(0, None), (1, Some(0)), (2, Some(1)), (3, Some(2)), (5, Some(1)), (6, Some(4))]);
+```
+
+Keep a copy of the model’s record before you pass its bytes to
+`ModelArrival::record`, which takes them. Open the copy once with
+`OwnedAnimatedModel::read`. Its `view()` returns the rig without checking the
+record again. The copy costs the size of the record in memory.
+
+[Find the wrists by name](#check-a-boot-between-ticks) and pass
+`|node| rig.parent(node).unwrap()` to `path_to`. For each wrist, save its place
+in the list with `let wrist_place = path.iter().position(|step| step.0 == wrist).unwrap();`.
+
+For each tick of the trail, keep the `FrameClips` that `present` gave to
+`Animate` and the character’s placement. For an instance, that is
+`place.0.admitted()` from its `Place`. For an entity, `FrameData::pair` gives the
+placements before and after the tick on screen. When a tick leaves a value
+unchanged, keep the last one again. If the renderer skips ticks, start a new
+trail at the gap. To capture every tick in a replay, advance one tick at a time.
+
+To sample every quarter tick, give `out` room for exactly `4 * path.len()`
+matrices and call `trace(rig, &path, &previous, &[0.0, 0.25, 0.5, 0.75], &mut out)?`.
+Here `previous` holds the previous tick’s clips, which the renderer plays
+between ticks. At phase 1 the renderer shows the current clips at phase 0.
+After a cut to another clip, advancing the previous clips to phase 1 would
+give the wrong pose. A new character holds its first pose until the next tick.
+
+For sample `k`, read `out[k * path.len() + wrist_place]`. Reuse `out` between
+frames and `trace` allocates nothing. Discard the batch on error. Even finite
+scales can overflow when you combine parent and child transforms.
+
+Each matrix is in the model’s space. Transform a grip offset with
+`Matrix::point`, then with the character’s placement. For a trail that stays
+behind in the world, blend the placements you kept for that tick and the next
+with `character_pose` from
+[Draw a cable](#draw-a-cable-between-two-animated-characters). For a trail that
+moves with the character, use the current placement for every time.
+
+These curves are art, so changing them leaves the simulation hash unchanged. If a
+swing decides a hit, key the tip as a `Vec3` channel of a clip in the game’s
+`Library`. The tick can then read it at any phase with the `sample` method of
+`Playing`, `Fading` or `Blending`. In a test, compare that channel with `trace` so
+the two stay in step.
+
 ## Check the delivered pixels
 
-A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in [chapter 13 of Write a game](../GUIDE.md#13-testing-a-game). To check actual pixels as well, pass a normal held command to the native runner.
+A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in [Testing a game](../GUIDE.md#13-testing-a-game). To check actual pixels as well, pass a normal held command to the native runner.
 
 ```rust
 use exact_game_core::Game;
@@ -1039,19 +1904,89 @@ use exact_game_native::{held, Command, Options};
 fn check_parcel<G: Game>(options: &Options<G>, input: &str, parcel: [u32; 2]) -> Result<(), String> {
     let flags = ["--held", "--ticks", "231", "--input", input, "--screenshot", "delivery.png"];
     let command = Command::parse(flags.map(String::from))?;
-    let (_world, drawn) = held::run(options, &command)?;
+    let (mut world, drawn) = held::run(options, &command)?;
     let [width, height] = drawn.report.pixels;
-    let rgba = drawn.picture.expect("screenshot requested");
+    let rgba = drawn.picture.as_deref().expect("screenshot requested");
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let [x, y] = parcel;
     assert!(x < width && y < height);
     let i = (4 * (y * width + x)) as usize;
     let [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
     assert!(r > 170 && r > g.saturating_add(30) && g > b.saturating_add(25), "gold parcel");
+    held::write(&command, &mut world, &drawn)?;
     Ok(())
 }
 ```
 
-Choose a pixel inside the expected parcel at the held viewport size. The first return value gives access to the same simulation through `sim()`. Check the colour of the parcel and its carrier in a region around their destination, and the carrier's absence at its starting location. The runner returns the readback in memory. The CLI's separate write step writes the PNG.
+Choose a pixel inside the expected parcel at the held viewport size. Check the colour of the parcel and its carrier in a region around their destination, and the carrier's absence at its starting location. Use `world.sim()` to inspect the same simulation.
+
+`held::run` returns the pixels in memory. Borrow them with `as_deref()` so `held::write` can still use `drawn` to write `delivery.png` in the current folder. Omit `held::write` if you only want to check the pixels. It also writes the files for `--report`, `--frames` and `--save`. The command line calls it after every held run.
 
 On Linux, “no adapter” can mean the Vulkan loader or driver is missing from the process's search path. An existing software Vulkan installation also works headlessly. Put its loader directory on `LD_LIBRARY_PATH` and point `VK_ICD_FILENAMES` at its ICD JSON for the run.
+
+## Time GPU passes in a held run
+
+To time the GPU passes in a native held run, add `--gpu-timings` to `--report` without `--window`. From the repository root, this draws Baths twice at tick 1 and captures tick 2.
+
+```sh
+printf '1 draw 0.25\n1 draw 0.75\n' > draws.txt
+cargo run --manifest-path game/Cargo.toml -p exact-game-greybox --example baths -- \
+  --held --ticks 2 --input draws.txt --report shot.json --gpu-timings --screenshot shot.png
+```
+
+Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Identify the work by `generation` and `submission`. Each pass has a number (`pass`), a `name` and a duration in `nanos`. Names can repeat. Full-screen effects use the fragment entry point and include the scratch target for multi-resolution steps.
+
+On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
+
+On wgpu, each frame records the timing pool just before submission. `busy_slots` counts slots still held for sampling or readback. `slot_capacity` starts at eight and falls if a failed resolve or map retires a slot. `completed_submission` is the highest timed submission in this generation that a poll has confirmed complete, or `null` before the first confirmation. This lower bound can lag the GPU. On Metal, a completed draw can still hold a slot while its counters resolve. Executors without pool diagnostics omit these fields.
+
+A null duration has a `status`.
+
+- `unsupported` means the device ran without timestamp queries.
+- `missing` means the reply had not arrived by capture.
+- `unavailable` carries a `reason`. With `slots_exhausted`, the draw continued without a free slot. With `unusable_result`, the reply supplied no usable duration, for example after a counter error or a failed readback.
+
+A full pool explains a skipped sample. It cannot tell you what caused a slow host frame.
+
+By default the host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
+
+For consecutive pass profiles on wgpu, add `--wait-for-gpu-slot`. This example draws 1,215 scripted frames and takes one final screenshot.
+
+```sh
+awk 'BEGIN { for (t = 120; t <= 2548; t += 2) print t, "draw 1" }' > flight.script
+cargo run --release --manifest-path game/Cargo.toml -p exact-game-greybox --example baths -- \
+  --held --ticks 2550 --size 1920x1080 --input flight.script --report report.json \
+  --gpu-timings --wait-for-gpu-slot --screenshot end.png --hash
+```
+
+Before a draw with a full pool, the host polls for a free slot for up to one second. If the deadline expires or all slots have retired, the draw proceeds and any gaps keep their usual status and reason. The pool snapshot reflects the slots available at submission, after the wait.
+
+**Do not measure frame cadence with this option.** Every `gpu_timings` record carries `cadence_valid: false`. Sum `slot_wait_nanos` for the host time spent waiting for slots, including polling. This excludes other profiling costs. To measure total overhead, time the built executable with the same script and output options, once with both timing flags and once with neither.
+
+### Time a producer in a shared pass
+
+Add `--gpu-producer NAME` once per registered name. To time terrain in Approaching Storm’s four-sample scene, reuse `draws.txt` from the two-draw example.
+
+```sh
+cargo run --release --manifest-path game/Cargo.toml -p exact-game-storm --example msaa -- \
+  --held --ticks 2 --input draws.txt --report storm.json --screenshot storm.png \
+  --gpu-timings --wait-for-gpu-slot --gpu-producer procedural-terrain
+```
+
+`--wait-for-gpu-slot` can stall the host, so this run cannot measure frame cadence. If a range reports `"reason":"slots_exhausted"`, the draw ran without a free timestamp slot. This can happen even with waiting enabled.
+
+Find `post.scene` in each frame’s `gpu_timings.passes`. Its `producer_ranges` lists the selected runs in draw order. Identify a run by generation, submission, original pass number and `range`. This zero-based index counts where producers first bind their draw state, so a selection can skip numbers. Each run carries the registration index (`producer_id`) and name (`producer`). A producer can recur after another producer’s draws. A name selects every registration with that name. Unknown names are refused and a producer that drew nothing has no range.
+
+Check `samples` on the range. It gives the actual sample count for that pass. For example, `post.scene` uses four in this fixture while the depth prepass uses one. Read `method` before comparing `nanos`.
+
+- `split_pass` times a separate diagnostic pass for this run. The original pass keeps its number and name, with a null duration and `reason` of `split_pass`. Its original interval no longer exists. Each cut stores and reloads every colour and depth sample. Only the last run resolves multisampled colour into the single-sample target.
+- `whole_pass` reuses the pass duration when only that producer drew.
+- `unsupported` leaves the pass intact and the range duration null. The `reason` identifies absent timestamp support (`timestamp_queries`), a tiled pass (`tiled_pass`), an integer grid (`integer_grid`) or multisampled attachments that cannot survive a split (`transient_msaa`). Timed ranges use the same missing and unavailable statuses as passes.
+
+These are pass-boundary measurements. Splitting adds timestamp queries, attachment stores and loads, and can change overlap and scheduling. The first run includes the initial clear, if any. The final run includes the resolve, if any. At four samples each extra store and load moves four values per pixel per attachment. Keep the same selection across comparisons. Adding the durations cannot recover the original pass time. Storing and reloading intermediate colour can also change rounding. The frame digest and workload describe the instrumented commands. Omit `--gpu-producer` for pixel comparisons, original batching and whole-scene timing.
+
+## Ship a Mac game
+
+From a standalone game on macOS, run `./game ship --mac`. It tests and proves the game, verifies the Metal shaders and renders the signed app at tick 2. The last lines give the preview and zip paths. Each success creates a new directory so a failed edit leaves the previous game playable. The app is signed for local testing without notarization.
+
+Keep the starter’s `TheGame`, `SEED`, default arguments and `exact_game_native::run` entry. Use the same producers on the page and in the player. The command packages compiled game data and the registered shaders. Keep local Cargo packages in the game’s directory and name them by relative paths. Draw part of the game by tick 2, because a preview of one colour is refused. Games that load external files or change producers after startup need their own packaging. Check later scenes by playing the extracted app or using its held inputs.

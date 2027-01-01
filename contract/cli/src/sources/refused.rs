@@ -2,6 +2,7 @@
 //! checked (`contract_syntax::Partial`): one run reports a refused line and
 //! what the later passes find in the declarations around it.
 
+use super::{Loader, Unit};
 use crate::CompileError;
 use contract_syntax::Hidden;
 
@@ -26,36 +27,27 @@ impl Refused {
     /// word check runs there. Syntax refusals follow, then later passes in
     /// their usual order; during syntax recovery, omit consequences of missing
     /// declarations and `type-cannot-infer`, since a refused statement may
-    /// determine the type.
+    /// determine the type. The limit of [`crate::cap_diagnostics`] is for what follows the data words.
     pub(crate) fn join<T>(
         &self,
         result: Result<T, Vec<CompileError>>,
     ) -> Result<T, Vec<CompileError>> {
         let recovering = !self.errors.is_empty();
         if !recovering && self.data_words.is_empty() {
-            return result;
+            return result.map_err(crate::cap_diagnostics);
         }
-        let mut all = Vec::with_capacity(self.data_words.len() + self.errors.len());
-        all.extend(self.data_words.iter().chain(&self.errors).cloned());
+        let mut rest = self.errors.clone();
         if !self.whole {
             let later = result.err().unwrap_or_default();
-            all.extend(
+            rest.extend(
                 later
                     .into_iter()
                     .filter(|e| !recovering || (!self.hides(e) && e.id != "type-cannot-infer")),
             );
         }
-        let mut seen = std::collections::HashSet::new();
-        all.retain(|e| {
-            seen.insert((
-                e.id.clone(),
-                e.file.clone(),
-                e.span.source_id,
-                e.span.line,
-                e.span.col,
-                e.message.clone(),
-            ))
-        });
+        let mut all = self.data_words.clone();
+        rest.retain(|e| !all.contains(e));
+        all.extend(crate::cap_diagnostics(rest));
         Err(all)
     }
 
@@ -101,12 +93,20 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         }
         "type-unknown" => {
             declared(&["shape", "type"]) && message.starts_with(&format!("unknown type `{name}`"))
+                || declared(&["routes"])
+                    && ["Router", "Entry"]
+                        .iter()
+                        .any(|ty| message.starts_with(&format!("unknown type `{ty}`")))
+        }
+        "lower-unknown-tag" => {
+            declared(&["routes"]) && message.starts_with("unknown tag `outlet`")
         }
         "syntax-unknown-component" | "type-unknown-component" | "analyze-unknown-component" => {
             declared(&["component"]) && message.starts_with(&format!("unknown component `{name}`"))
         }
         "type-unknown-function" => {
-            (callable || declared(&["shape", "type"]))
+            declared(&["routes"]) && message.starts_with("declare `routes` to use ")
+                || (callable || declared(&["shape", "type"]))
                 && message.starts_with(&format!("`{name}` is not in the stdlib roster"))
                 || callable
                     && (message == &format!("declare `routes` to use `{name}`")
@@ -119,13 +119,14 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         }
         "lower-animation-name" => {
             declared(&["keyframes"])
-                && message == &format!("`animation` names `{name}`, and no `keyframes {name}` is declared")
+                && message.ends_with(&format!(" names `{name}`, and no `keyframes {name}` is declared"))
         }
         "syntax-call-target" | "analyze-unknown-action" | "type-unknown-command" => {
             (callable || member) && message.starts_with(&format!("`{name}` is "))
         }
         "type-assign-not-state" => {
-            member && kind(&["state", "mutation"]) && message.starts_with(&format!("`{name}` is "))
+            (member && kind(&["state", "mutation"]) || declared(&["routes"]))
+                && message.starts_with(&format!("`{name}` is "))
         }
         "type-send-not-mutation" => {
             member && kind(&["mutation"]) && message.starts_with(&format!("`{name}` is "))
@@ -143,7 +144,7 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         // `path()` is the intrinsic unless a `fn path` is declared; an
         // action never replaces it. Every `route-unknown` is the intrinsic's,
         // some about the route table without naming `path`.
-        "route-unknown" => name == "path" && declared(&["fn"]),
+        "route-unknown" => name == "path" && declared(&["fn"]) || declared(&["routes"]),
         "type-now-renamed" => {
             callable && name == "now" && message == contract_syntax::idioms::NOW_REFUSED
         }
@@ -164,5 +165,29 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         }
         "type-arity" => callable && message.starts_with(&format!("`{name}` takes ")),
         _ => false,
+    }
+}
+
+impl Loader<'_, '_> {
+    /// Refuse more collections than one program may declare, at the first one too many.
+    pub(super) fn check_collection_count<'b>(
+        &self,
+        units: impl Iterator<Item = &'b Unit>,
+    ) -> Result<(), Vec<CompileError>> {
+        let declarations = units.flat_map(|unit| unit.file.collections());
+        if let Some((error, first)) = contract_types::collection_count_error(declarations) {
+            let mut error = CompileError::from(error);
+            let file = self.shown(first.source_id as usize);
+            error
+                .message
+                .push_str(&format!(" (first declared in `{file}`)"));
+            error.related = Box::new([crate::RelatedLocation {
+                span: first,
+                file: None,
+                note: "first collection declared here".into(),
+            }]);
+            return Err(vec![self.sources.resolve(error)]);
+        }
+        Ok(())
     }
 }

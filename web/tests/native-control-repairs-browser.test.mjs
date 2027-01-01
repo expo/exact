@@ -2,8 +2,7 @@ import {beforeAll,afterAll,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,selectByTyping} from './support/browser.mjs';
+import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,ranges,site;
 const fallback='if(r.contains(n)&&edit===n._edit)controlRepair(n)';
 const settlement = s => s.includes('if(r.contains(n)&&!(n._offer&&!run))controlRepair(n)')
@@ -14,7 +13,7 @@ const seedFailures=[];
 function once(s,a,b){const count=s.split(a).length-1;if(count!==1){seedFailures.push({anchor:a,count});throw Error('seed needs one anchor: '+a)}return s.replace(a,b)}
 beforeAll(async()=>{
  temp=process.env.EXACT_CONTROL_REPAIRS_MAIN||mkdtempSync(resolve(tmpdir(),'exact-control-repairs-'));
- if(!process.env.EXACT_CONTROL_REPAIRS_MAIN){const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','native_control_repairs'],{env:{...process.env,EXACT_CONTROL_REPAIRS:temp},stdout:'inherit',stderr:'inherit'});expect(await child.exited).toBe(0)}
+ if(!process.env.EXACT_CONTROL_REPAIRS_MAIN){const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','native_control_repairs::'],{env:{...process.env,EXACT_CONTROL_REPAIRS:temp},stdout:'inherit',stderr:'inherit'});expect(await child.exited).toBe(0)}
  ranges=JSON.parse(readFileSync(resolve(temp,'range-oracle.json'),'utf8'));
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{
   const path=new URL(request.url).pathname;
@@ -23,7 +22,7 @@ beforeAll(async()=>{
   }
   return new Response(html,{headers:{'content-type':'text/html'}});
  }});
- browser=await cdpBrowser();
+ browser=await turnBrowser();
 },120000);
 afterAll(async()=>{await browser?.close();server?.stop(true);if(temp&&!process.env.EXACT_CONTROL_REPAIRS_MAIN)rmSync(temp,{recursive:true,force:true});expect(seedFailures).toEqual([])});
 async function page(name,mode,check,mutate=s=>s){
@@ -226,7 +225,7 @@ function flatProbe(s,excess=false){
  s=once(s,'<script>(()=>{',"<script>(()=>{globalThis.flatWork={rows:0,scans:0,repairs:0,unrelated:0};const query=Element.prototype.querySelectorAll;Element.prototype.querySelectorAll=function(...args){const result=query.apply(this,args);flatWork.scans+=result.length;return result};");
  s=once(s,'let cursor=parent.firstElementChild;for(const row of rows){','let cursor=parent.firstElementChild;for(const row of rows){flatWork.rows++;');
  s=once(s,'function controlRepair(n,write=false){',"function controlRepair(n,write=false){flatWork.repairs++;if(n.dataset.testid==='retained')flatWork.unrelated++;");
- if(s.includes('const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));'))s=once(s,'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));','const old=new Map(Array.from(parent.children,n=>(flatWork.scans++,[n.dataset.k,n])));');else s=once(s,'for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);','for(const n of parent.children){flatWork.scans++;old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);}');
+ s=once(s,'for(const node of [...parent.children])','for(const node of [...parent.children].map(n=>(flatWork.scans++,n)))');
  if(excess)s=once(s,settlement(s),"for(const c of r.querySelectorAll('input'))controlRepair(c)");return s;
 }
 function flatFails(r){return r.rows>1||r.scans>1||r.repairs!==1||r.unrelated!==0}
@@ -235,7 +234,7 @@ for(const mode of ['release','development'])test(`${mode} flat controls repair o
 
 for(const mode of ['release','development'])test(`${mode} scanning flat siblings fails the same control law`,async()=>{for(const n of [8,64])expect(flatFails(await flatRun(n,mode,true))).toBe(true)});
 
-function checkboxPageBytes(s){const script=s.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];expect(script).toBeDefined();const row=Bun.TOML.parse(readFileSync(resolve(import.meta.dir,'../ratchets/native_checkbox_page.toml'),'utf8')).native_checkbox_page;const size=Buffer.byteLength(script);expect(size).toBeLessThanOrEqual(row.raw);return row.raw-size}
+function checkboxPageBytes(s){const script=[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([,js])=>js).join('');expect(script).not.toBe('');const row=Bun.TOML.parse(readFileSync(resolve(import.meta.dir,'../ratchets/native_checkbox_page.toml'),'utf8')).native_checkbox_page;const size=Buffer.byteLength(script);expect(size).toBeLessThanOrEqual(row.raw);return row.raw-size}
 test('release whole checkbox script stays under its publication ratchet',()=>{const html=readFileSync(resolve(temp,'one-checkbox-release.html'),'utf8'),spare=checkboxPageBytes(html);expect(()=>checkboxPageBytes(once(html,'<script>(()=>{','<script>(()=>{'+' '.repeat(spare+1)))).toThrow('toBeLessThanOrEqual')});
 for(const mode of ['release','development'])test(`${mode} the whole one-checkbox page handles real input without transport effects`,()=>page('one-checkbox',mode,async(e,send)=>{await click(e,send);expect(await e(`document.querySelector('input').checked`)).toBe(true);await e(`document.querySelector('input').focus()`);await key(send,' ','Space',32);expect(await e(`document.querySelector('input').checked`)).toBe(false);expect(await e('controlRequests')).toBe(0)},s=>once(s,'<script>(()=>{','<script>(()=>{globalThis.controlRequests=0;const controlFetch=fetch;globalThis.fetch=(...args)=>{controlRequests++;return controlFetch(...args)};')));
 
@@ -405,24 +404,16 @@ async function countInList(e,send,windowed=false){
  if(windowed)await e('new Promise(resolve=>requestAnimationFrame(resolve))');
  expect(await listCount(e)).toBe('1');
 }
-function copiedLeaf(s){
- const row=s.match(/kept\('n7',k,\[(?:hostStyles,)?s0\],.+?(?=,kept\('n8')/)?.[0];
- expect(row).toContain('"count"');
- const kept=row.includes('[hostStyles,s0]')?'hostStyles':'';
- const inputs=kept?`${kept},s0`:'s0';
- const leaf=once(row,`kept('n7',k,[${inputs}],`,`leaf('n7',k,()=>[${inputs}],`).slice(0,-1)+',[0])';
- s=once(once(s,'const leafInputs=[1];','const leafInputs=[0,1];'),row,leaf);
- for(const n of ['n0','n6'])s=once(s,`kept('${n}',k,[${inputs}],`,`kept('${n}',k,[${kept}],`);
- return s;
-}
+// A virtual list copies its rows, so each row names what it reads.
+const unreadCounter=s=>once(s,"kept('n7',k,[s0,","kept('n7',k,[");
 for(const mode of ['release','development']){
  test(`${mode} counter directly in a copied list row updates and agrees with a cold rebuild`,async()=>{
   await page('list-counter',mode,countInList);
   await page('list-counter-styled',mode,(e,send)=>countInList(e,send,true));
   for(const mutate of [undefined,coldMarkup])expect(await page('list-counter-rebuilt',mode,listCount,mutate)).toBe('1');
  });
- test(`${mode} subscribing a copied list row freezes the counter`,async()=>{
-  await expect(page('list-counter',mode,countInList,copiedLeaf)).rejects.toThrow('Received: "0"');
+ test(`${mode} a copied list row that does not name the counter freezes it`,async()=>{
+  await expect(page('list-counter-styled',mode,(e,send)=>countInList(e,send,true),unreadCounter)).rejects.toThrow('Received: "0"');
  });
 }
 

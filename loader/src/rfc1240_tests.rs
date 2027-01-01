@@ -818,11 +818,12 @@ fn unsafe_methods_with_cacheable_true_refused_and_caller_conditional_safe_1240_0
 
     // W1 seed: even if a buggy caller marks PUT/DELETE/PATCH/GET-with-body as cacheable = true,
     // loader must refuse to coalesce or cache them.
-    for (method, body) in [
-        ("PUT", b"{\"x\":1}".as_slice()),
-        ("DELETE", b"".as_slice()),
-        ("PATCH", b"{\"x\":2}".as_slice()),
-        ("GET", b"non-empty-get-body".as_slice()),
+    for (method, body, cacheable) in [
+        ("PUT", b"{\"x\":1}".as_slice(), true),
+        ("DELETE", b"".as_slice(), true),
+        ("PATCH", b"{\"x\":2}".as_slice(), true),
+        ("GET", b"non-empty-get-body".as_slice(), true),
+        ("GET", b"".as_slice(), false),
     ] {
         let before = w.started.len();
         e.ask_full(
@@ -831,7 +832,7 @@ fn unsafe_methods_with_cacheable_true_refused_and_caller_conditional_safe_1240_0
             vec![],
             body.to_vec(),
             false,
-            true,
+            cacheable,
         );
         e.ask_full(
             method,
@@ -839,13 +840,13 @@ fn unsafe_methods_with_cacheable_true_refused_and_caller_conditional_safe_1240_0
             vec![],
             body.to_vec(),
             false,
-            true,
+            cacheable,
         );
         l.pump(&mut e, &mut w, 0);
         assert_eq!(
             w.started.len(),
             before + 2,
-            "{method} must never coalesce even when cacheable=true"
+            "{method} must never coalesce with cacheable={cacheable}"
         );
         let x1 = w.started[before].0.clone();
         l.complete(&x1, resp(200, &[("Cache-Control", "max-age=60")], "ok"), 1);
@@ -856,13 +857,13 @@ fn unsafe_methods_with_cacheable_true_refused_and_caller_conditional_safe_1240_0
             vec![],
             body.to_vec(),
             false,
-            true,
+            cacheable,
         );
         l.pump(&mut e, &mut w, 2);
         assert_eq!(
             w.started.len(),
             before + 3,
-            "{method} must never be cached even when cacheable=true"
+            "{method} must never be cached with cacheable={cacheable}"
         );
     }
 
@@ -1438,6 +1439,7 @@ fn exls_sizes_the_manifest_and_checks_headers_and_localhost_case_insensitively()
             url: "http://LocalHost:8080/api/data".into(),
             headers: vec![("Accept".into(), "application/json".into())],
             body: Vec::new(),
+            limit: 0,
         }],
     };
     let wire = encode(&manifest).unwrap();
@@ -1455,6 +1457,7 @@ fn exls_sizes_the_manifest_and_checks_headers_and_localhost_case_insensitively()
                 url: "https://api.example/x".into(),
                 headers: vec![(bad_hdr.into(), "v".into())],
                 body: Vec::new(),
+                limit: 0,
             }],
             ..manifest.clone()
         };

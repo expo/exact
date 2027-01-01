@@ -1,3 +1,4 @@
+use super::origin::{repeats, Origin, Term};
 use super::values::{prefer, Form, Literal, Op, Quantity, Remedy, Value, ONE, ZERO};
 use super::{Input, Pass};
 use crate::sharing::FnvBuildHasher;
@@ -9,6 +10,8 @@ use exact_plan::{
 use std::collections::HashMap;
 
 pub(super) const MAX_SNAPSHOT: usize = 256;
+/// More characters than a printed number or boolean has.
+const PRINTED_SCALAR: u64 = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
@@ -21,6 +24,8 @@ pub(super) struct Frame {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Scope<'a> {
     pub(super) action: Option<ActionsId>,
+    /// The arguments of a direct call.
+    pub(super) params: &'a [Value],
     pub(super) frames: &'a [Frame],
     pub(super) member: Option<(ResourcesId, Value)>,
     pub(super) previous_cursor: Option<usize>,
@@ -91,14 +96,14 @@ impl State {
     }
 }
 
-struct Instruction {
-    op: Opcode,
-    args: [u32; 3],
+pub(super) struct Instruction {
+    pub(super) op: Opcode,
+    pub(super) args: [u32; 3],
     number: f64,
 }
 
 impl Instruction {
-    fn read(r: &mut Reader<'_>) -> Option<Self> {
+    pub(super) fn read(r: &mut Reader<'_>) -> Option<Self> {
         let op = Opcode::from_wire(r.u8().ok()?)?;
         let mut args = [0; 3];
         let mut number = 0.0;
@@ -193,6 +198,7 @@ impl Pass<'_> {
                     ..scope
                 };
                 self.analysis_limit = None;
+                self.origins.write();
                 let answer = self
                     .block(
                         &mut reader,
@@ -251,9 +257,22 @@ impl Pass<'_> {
             .chain(&mut a.locals)
             .zip(b.stack.into_iter().chain(b.locals))
         {
-            *a = self.join(*a, b);
+            *a = self.either(*a, b);
         }
         Some(a)
+    }
+
+    /// The join of two branches' values. It keeps an origin that both have.
+    fn either(&mut self, a: Value, b: Value) -> Value {
+        let origin = if a.origin == b.origin {
+            a.origin
+        } else {
+            Origin::UNKNOWN
+        };
+        Value {
+            origin,
+            ..self.join(a, b)
+        }
     }
 
     fn arrival(
@@ -318,6 +337,9 @@ impl Pass<'_> {
             let ins = Instruction::read(reader)?;
             let Some(work) = state.as_mut() else { continue };
             let [a, b, c] = ins.args;
+            // The origins of the two values on top, the last one first.
+            let mut operands = work.stack.iter().rev().map(|v| v.origin);
+            let operands = [(); 2].map(|()| operands.next().unwrap_or_default());
             let value = match ins.op {
                 Opcode::Jump => {
                     self.arrival(&mut targets, a as usize, state.take()?)?;
@@ -343,7 +365,7 @@ impl Pass<'_> {
                     }
                     let v = work.stack.pop().unwrap_or_else(|| self.other());
                     returned = Some(match returned {
-                        Some(old) => self.join(old, v),
+                        Some(old) => self.either(old, v),
                         None => v,
                     });
                     state = None;
@@ -358,6 +380,10 @@ impl Pass<'_> {
                     if callback_end > end {
                         return None;
                     }
+                    let indexed = ins.op == Opcode::Filter
+                        && callback_end < end
+                        && exact_plan::bytecode::membership_count(reader.clone(), callback_end)
+                            .is_some_and(|(_, local)| usize::from(local) == work.locals.len());
                     if depth >= 64 {
                         self.analysis_limit = Some(Input::AnalysisCallbackLimit);
                         return None;
@@ -368,7 +394,7 @@ impl Pass<'_> {
                     }
                     self.graph.count(work.locals.len());
                     let mut locals = work.locals.clone();
-                    locals.extend([item, index]);
+                    locals.extend([item, index].map(|v| self.origins.once(v)));
                     let inner = self.block(
                         reader,
                         callback_end,
@@ -381,9 +407,17 @@ impl Pass<'_> {
                         depth + 1,
                         reads_scope,
                     )?;
-                    let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
                     let length = self.graph.charge(subject.size, Remedy::List);
-                    let charge = self.callback_steps(length, per_item);
+                    let charge = if indexed {
+                        // Only a nonempty filter can read the selection. Text
+                        // includes has no list charge, so its bound is unchanged.
+                        let reads = self.graph.pair(Op::Minimum, ONE, length);
+                        let scan = self.graph.pair(Op::Product, reads, inner.steps);
+                        self.graph.pair(Op::Sum, length, scan)
+                    } else {
+                        let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
+                        self.callback_steps(length, per_item)
+                    };
                     work.steps = self.graph.pair(Op::Sum, work.steps, charge);
                     let output = if ins.op == Opcode::Map {
                         inner.value
@@ -409,14 +443,20 @@ impl Pass<'_> {
                 Opcode::LoadDerive => {
                     let id = DerivesId(a);
                     if self.plan.derive(id).unsettled {
-                        work.steps =
-                            self.graph
-                                .pair(Op::Sum, work.steps, self.derives[a as usize].steps);
+                        let mut steps = self.derives[a as usize].steps;
+                        if depth > 0 {
+                            steps = self.graph.repeat(steps, id);
+                        }
+                        work.steps = self.graph.pair(Op::Sum, work.steps, steps);
                     }
                     self.derives[a as usize].value
                 }
                 Opcode::LoadParam => {
                     *reads_scope = true;
+                    if let Some(value) = scope.params.get(a as usize) {
+                        work.stack.push(*value);
+                        continue;
+                    }
                     match (a, scope.member, scope.previous_cursor) {
                         (0, Some((_, value)), _) => value,
                         (1, _, Some(i)) => self.values[i],
@@ -472,6 +512,10 @@ impl Pass<'_> {
                     let left = work.stack.pop()?;
                     self.binary(ins.op, left, right)
                 }
+                Opcode::CountScalars => {
+                    let text = work.stack.pop()?;
+                    Value::measured(text.size, Form::Nonnegative, text.input)
+                }
                 Opcode::Neg => {
                     let v = work.stack.pop()?;
                     match v.number() {
@@ -490,33 +534,66 @@ impl Pass<'_> {
                 Opcode::Call => {
                     let f = Stdlib::from_wire(a as u8)?;
                     let args = work.take(f.arity())?;
-                    let (result, iterates) = self.call(f, &args);
+                    let (result, steps, iterates) = self.call(f, &args);
                     if iterates {
                         self.note_iteration(scope, pc);
                     }
-                    work.steps = self.graph.pair(Op::Sum, work.steps, result.steps);
-                    result.value
+                    work.steps = self.graph.pair(Op::Sum, work.steps, steps);
+                    result
                 }
                 Opcode::StoreSlot => {
                     let v = work.stack.pop()?;
                     self.record_write(SlotsId(a), v);
+                    self.origins.write();
                     continue;
                 }
-                // The pass visits a bound action at its declaration.
-                Opcode::Command | Opcode::Send | Opcode::CallActionProp => {
+                Opcode::Command | Opcode::Send => {
                     work.discard(if ins.op == Opcode::Send {
                         c as usize
                     } else {
                         b as usize
                     })?;
+                    self.origins.write();
                     continue;
                 }
-                Opcode::Pop => {
+                Opcode::CallActionProp => {
+                    let params = work.take(b as usize)?;
+                    let target = ActionsId(a);
+                    // The pass visits an action bound to a prop at its declaration.
+                    if self.plan.component_action_prop(target).is_none() {
+                        let body = self.plan.action(target).body;
+                        let called = Scope {
+                            action: Some(target),
+                            params: &params,
+                            code_offset: body.offset,
+                            ..Scope::default()
+                        };
+                        let steps = self
+                            .block(
+                                &mut Reader::new(self.plan.code(body)),
+                                body.len as usize,
+                                called,
+                                State::default(),
+                                0,
+                                &mut false,
+                            )?
+                            .steps;
+                        work.steps = self.graph.pair(Op::Sum, work.steps, steps);
+                    }
+                    self.origins.write();
+                    continue;
+                }
+                Opcode::PendingKey => {
+                    work.stack.pop()?;
+                    self.other()
+                }
+                Opcode::SendKey | Opcode::Pop => {
                     work.stack.pop()?;
                     continue;
                 }
                 Opcode::BindLocal => {
-                    work.locals.push(work.stack.pop()?);
+                    let v = work.stack.pop()?;
+                    work.locals.push(self.origins.bound(v));
                     continue;
                 }
                 Opcode::LoadLocal => *work.locals.get(a as usize)?,
@@ -524,7 +601,10 @@ impl Pass<'_> {
                     work.locals.pop()?;
                     continue;
                 }
-                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => continue,
+                Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => {
+                    self.origins.write();
+                    continue;
+                }
                 Opcode::PendingResource
                 | Opcode::PendingMutation
                 | Opcode::FailedResource
@@ -538,8 +618,28 @@ impl Pass<'_> {
                     self.opaque(Input::Reply(ResourcesId(a)))
                 }
                 Opcode::FailureMutation => self.opaque(Input::Mutation(exact_plan::MutationsId(a))),
+                // A compiled-once body is read at its call, its arguments as its locals,
+                // as if it were written there.
+                Opcode::CallFn => {
+                    let row = self.plan.functions.get(a as usize)?;
+                    self.visit_expression(super::Kind::Function, u64::from(a));
+                    let mut locals = work.take(usize::from(row.arity))?;
+                    for v in &mut locals {
+                        *v = self.origins.bound(*v);
+                    }
+                    let mut body = Reader::new(self.plan.code(row.body));
+                    let called = State {
+                        locals,
+                        ..State::default()
+                    };
+                    let len = row.body.len as usize;
+                    let at = self.block(&mut body, len, scope, called, 0, reads_scope)?;
+                    work.steps = self.graph.pair(Op::Sum, work.steps, at.steps);
+                    at.value
+                }
             };
-            work.stack.push(value);
+            let origin = self.origin(&ins, value, operands);
+            work.stack.push(Value { origin, ..value });
         }
         if reader.position() != end {
             return None;
@@ -553,6 +653,37 @@ impl Pass<'_> {
             (None, None) => self.other(),
         };
         Some(Evaluation { value, steps })
+    }
+
+    /// The origin of the value that `ins` pushed. `last` and `before` are the origins of the
+    /// two values that were on top of the stack.
+    fn origin(&mut self, ins: &Instruction, value: Value, [last, before]: [Origin; 2]) -> Origin {
+        if let Some(n) = value.number() {
+            return self.origins.of(Term::Number(n.to_bits()));
+        }
+        let a = ins.args[0];
+        match ins.op {
+            Opcode::LoadLocal | Opcode::CallFn => value.origin,
+            Opcode::LoadDerive if !self.steady[a as usize] => Origin::UNKNOWN,
+            Opcode::LoadSlot
+            | Opcode::LoadDerive
+            | Opcode::LoadParam
+            | Opcode::LoadItem
+            | Opcode::LoadIndex
+            | Opcode::LoadBound => self.origins.read(ins.op, a),
+            Opcode::Field | Opcode::Unwrap | Opcode::Neg => {
+                self.origins.worked_out((ins.op, a), [last, last])
+            }
+            Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div | Opcode::Rem => {
+                self.origins.worked_out((ins.op, 0), [before, last])
+            }
+            Opcode::Call => match Stdlib::from_wire(a as u8).filter(|f| repeats(*f)) {
+                Some(f) if f.arity() == 1 => self.origins.worked_out((ins.op, a), [last, last]),
+                Some(f) if f.arity() == 2 => self.origins.worked_out((ins.op, a), [before, last]),
+                _ => Origin::UNKNOWN,
+            },
+            _ => Origin::UNKNOWN,
+        }
     }
 
     fn binary(&mut self, op: Opcode, a: Value, b: Value) -> Value {
@@ -602,7 +733,7 @@ impl Pass<'_> {
         Value::measured(size, form, fallback)
     }
 
-    fn call(&mut self, f: Stdlib, args: &[Value]) -> (Evaluation, bool) {
+    fn call(&mut self, f: Stdlib, args: &[Value]) -> (Value, Quantity, bool) {
         use Stdlib::*;
         let first = args.first().copied().unwrap_or_else(|| self.other());
         let second = args.get(1).copied().unwrap_or_else(|| self.other());
@@ -624,6 +755,10 @@ impl Pass<'_> {
                 self.list(size, item, input)
             }
             Split => {
+                let first = Value {
+                    size: self.graph.split_text(first.size),
+                    ..first
+                };
                 let count = match (first.literal, second.literal) {
                     (_, Literal::Text(sep)) if self.plan.str(sep).is_empty() => first.size,
                     (Literal::Text(s), Literal::Text(sep)) => {
@@ -641,13 +776,22 @@ impl Pass<'_> {
                 let item = Value::measured(first.size, Form::Text, input);
                 self.list(count, item, input)
             }
+            // At most one cluster for each UTF-16 unit, and all of the text in one.
+            Graphemes => {
+                let count = self.graph.split_text(first.size);
+                steps = Some(count);
+                let segment = Value::measured(count, Form::Text, input);
+                let index = Value::measured(count, Form::Nonnegative, input);
+                let item = self.record(vec![segment, index]);
+                self.list(count, item, input)
+            }
             Join => {
                 steps = Some(first.size);
                 let item = self.element(first);
                 let text = if self.kind(item) == Some(exact_plan::TypeKind::String) {
                     item.size
                 } else {
-                    let printed_scalar = self.graph.number(32);
+                    let printed_scalar = self.graph.number(PRINTED_SCALAR);
                     self.graph.pair(Op::Maximum, item.size, printed_scalar)
                 };
                 let per_item = self.graph.pair(Op::Sum, text, second.size);
@@ -662,6 +806,17 @@ impl Pass<'_> {
                     .filter(|n| n.is_finite())
                     .map(f64::trunc);
                 let mut size = first.size;
+                let width = args
+                    .get(2)
+                    .and_then(|end| self.origins.width(second.origin, end.origin));
+                if let Some(width) = width {
+                    // One more than the width: adding it to a fractional offset
+                    // can round up to the next integer. An offset below zero
+                    // counts from the tail, so an end at or above zero only
+                    // shortens the slice.
+                    let cap = self.graph.number(width + 1);
+                    size = self.graph.pair(Op::Minimum, size, cap);
+                }
                 // The end is absolute if nonnegative. A negative start
                 // leaves at most its distance from the tail.
                 if let Some(end) = exact_end.filter(|n| *n >= 0.0) {
@@ -740,13 +895,7 @@ impl Pass<'_> {
                     } else {
                         b
                     };
-                    return (
-                        Evaluation {
-                            value: self.number(result),
-                            steps: ZERO,
-                        },
-                        false,
-                    );
+                    return (self.number(result), ZERO, false);
                 }
                 let op = if f == Min { Op::Minimum } else { Op::Maximum };
                 let size = self.graph.pair(op, first.size, second.size);
@@ -770,14 +919,63 @@ impl Pass<'_> {
                 }),
                 None => Value::measured(first.size, Form::Number, input),
             },
+            Sqrt | Cbrt => match first.number() {
+                Some(n) if f == Cbrt => self.number(exact_motion::math::cbrt(n)),
+                Some(n) => self.number(exact_motion::math::sqrt(n)),
+                None => {
+                    let size = self.graph.pair(Op::Maximum, ONE, first.size);
+                    Value::measured(size, Form::Number, input)
+                }
+            },
+            Exp | Log | Pow | Atan2 => match (f, first.number(), second.number()) {
+                (Exp, Some(x), _) => self.number(exact_motion::math::exp(x)),
+                (Log, Some(x), _) => self.number(exact_motion::math::log(x)),
+                (Pow, Some(x), Some(y)) => self.number(exact_motion::math::pow(x, y)),
+                (Atan2, Some(y), Some(x)) => self.number(exact_motion::math::atan2(y, x)),
+                (Atan2, _, _) => Value::measured(self.graph.number(4), Form::Number, input),
+                (Log, _, _) => Value::measured(self.graph.number(710), Form::Number, input),
+                _ => self.unknown_call(Form::Number, args, input),
+            },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
-            Trim => Value::measured(first.size, Form::Text, input),
-            Stack => {
-                let size = self.graph.input(Input::RouteStack);
-                let entry = self.opaque(Input::Route);
-                self.list(size, entry, Input::RouteStack)
+            Trim | FirstGraphemes | CanonicalLocale => {
+                Value::measured(first.size, Form::Text, input)
             }
-            Top | Open | Push | Replace | Back | Select | Go | Reset | Depth => {
+            // One UTF-16 unit becomes at most three, as `ΐ` does in uppercase.
+            // The accent fold keeps at most three for each of U+1D160's two.
+            ToLowerCase | ToUpperCase | FoldAccents | FoldLatinAccents => {
+                let three = self.graph.number(3);
+                let size = self.graph.pair(Op::Product, first.size, three);
+                Value::measured(size, Form::Text, input)
+            }
+            // UAX #15's largest expansions in UTF-16: `U+1F82` in NFD, `U+FDFA` in NFKC.
+            Normalize => {
+                let growth = match second.literal {
+                    Literal::Text(form) if !self.plan.str(form).contains('K') => 4,
+                    _ => 18,
+                };
+                let growth = self.graph.number(growth);
+                let size = self.graph.pair(Op::Product, first.size, growth);
+                Value::measured(size, Form::Text, input)
+            }
+            ReplaceAll => {
+                let with = args.get(2).copied().unwrap_or_else(|| self.other());
+                let units = |id| self.plan.str(id).encode_utf16().count() as u64;
+                let size = match (second.literal, with.literal) {
+                    (Literal::Text(old), Literal::Text(new)) if units(old) > 0 => {
+                        let growth = self.graph.number(units(new).div_ceil(units(old)).max(1));
+                        self.graph.pair(Op::Product, first.size, growth)
+                    }
+                    // An empty pattern matches at both ends and between any two units.
+                    _ => {
+                        let gaps = self.graph.pair(Op::Sum, first.size, ONE);
+                        let each = self.graph.pair(Op::Sum, with.size, ONE);
+                        self.graph.pair(Op::Product, gaps, each)
+                    }
+                };
+                Value::measured(size, Form::Text, input)
+            }
+            Stack => self.visits(),
+            Top | Open | Push | Replace | ReplaceCovered | Back | Select | Go | Reset | Depth => {
                 self.opaque(Input::Route)
             }
             Params | SearchParam => {
@@ -796,30 +994,36 @@ impl Pass<'_> {
             }
             Fragment => self.unknown(Form::Text, Input::Route),
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
-            IsEmpty | StartsWith | EndsWith => self.other(),
+            IsEmpty | StartsWith | EndsWith | IsIdeographic => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
-            ToString | FormatTime | FormatDate | FormatNumber | FormatDecimal | FormatDay
-            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | ReplaceAll | EscapeHtml
-            | ToLowerCase | ToUpperCase => self.unknown_call(Form::Text, args, input),
+            ToString if self.kind(first) == Some(exact_plan::TypeKind::Number) => {
+                Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
+            }
+            ToString | FormatTime | FormatDate | FormatDateRange | FormatDuration
+            | RelativeTime | FormatNumber | FormatDecimal | FormatDay | FormatShortcut
+            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => {
+                self.unknown_call(Form::Text, args, input)
+            }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
-            | ElementFromPoint => self.opaque(Input::Geometry),
+            | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
+            LangOf => self.unknown(Form::Text, Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | ParseNumber => {
+            CalendarAdd => {
+                // A day key has 10 characters, as `2026-10-09` does.
+                let day = Value::measured(self.graph.number(10), Form::Text, input);
+                self.option(day)
+            }
+            Map | Filter | CalendarDiff | UtcOffsetAt | TimestampAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };
         let remedy = match f {
             Range => Remedy::Range,
-            Split => Remedy::Split,
+            Split | Graphemes => Remedy::Split,
             Flat => Remedy::Flat,
             _ => Remedy::List,
         };
-        (
-            Evaluation {
-                value,
-                steps: self.graph.charge(steps.unwrap_or(ZERO), remedy),
-            },
-            steps.is_some(),
-        )
+        let charge = self.graph.charge(steps.unwrap_or(ZERO), remedy);
+        (value, charge, steps.is_some())
     }
 }

@@ -3,7 +3,7 @@ use crate::sites::enclosing_row;
 use crate::vocab::NodeType;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, vec, vec::Vec};
-use core::cell::{Cell, OnceCell, RefCell};
+use core::cell::{Cell, LazyCell, OnceCell, RefCell};
 use exact_plan::{
     ArmsId, ComponentDefsId, ComponentSlotsRow, ComponentUsesRow, NodesId, NodesRow, Plan,
 };
@@ -14,6 +14,20 @@ pub fn ancestor_nodes(p: &Plan, start: Option<NodesId>, start_arm: Option<ArmsId
     let mut index = Default::default();
     let mounts = Mounts::<{ u32::MAX }>::new(p, &mut index);
     mounts.ancestors_until(start, start_arm, None, |_, _, _| false)
+}
+
+/// Whether an element holds nothing, neither directly nor through a region, a component or a slot.
+/// The first question reads the plan once, and each later one is a lookup.
+pub fn leaf_test(p: &Plan) -> impl Fn(NodesId) -> bool + '_ {
+    let holds = LazyCell::new(|| {
+        let mut holds = vec![false; p.nodes.len()];
+        let direct = p.nodes.iter().filter_map(|n| n.parent);
+        for id in direct.chain(crate::mount_parents(p)) {
+            holds[id.0 as usize] = true;
+        }
+        holds
+    });
+    move |id| !holds[id.0 as usize]
 }
 
 /// A component body can be entered by several definitions. A fill can also
@@ -125,6 +139,11 @@ impl<'p> Mounts<'p, { u32::MAX }> {
         self.ancestors_until(node.parent, node.arm, None, |_, _, _| false)
     }
 
+    /// Whether one mount reaches the page through allowed nodes, including the site itself.
+    pub fn can_mount_through(&self, site: NodesId, allowed: impl Fn(NodesId) -> bool) -> bool {
+        self.walk(Some(site), None, None, |id, _, _| !allowed(id), None)
+    }
+
     /// A declaration can reach the same ancestor through a different parent.
     /// Keep the caller that supplies this particular attachment.
     pub fn mounts_under(&self, node: &NodesRow, parent: NodesId, ancestor: NodesId) -> bool {
@@ -137,7 +156,13 @@ impl<'p> Mounts<'p, { u32::MAX }> {
     /// Visit each possible (child, parent, order) in child declaration order.
     /// The order belongs to the site that attaches the child to that parent.
     /// Several calls can attach one declaration to the same parent.
-    pub fn visit_child_sites(&self, mut visit: impl FnMut(NodesId, NodesId, u32)) {
+    pub fn visit_child_sites(&self, visit: impl FnMut(NodesId, NodesId, u32)) {
+        self.visit_children(visit);
+    }
+}
+
+impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
+    pub(super) fn visit_children(&self, mut visit: impl FnMut(NodesId, NodesId, u32)) {
         let p = self.plan;
         for (i, n) in p.nodes.iter().enumerate() {
             let child = NodesId(i as u32);
@@ -151,9 +176,7 @@ impl<'p> Mounts<'p, { u32::MAX }> {
             }
         }
     }
-}
 
-impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
     /// The exclusive borrow keeps two plans from sharing a populated index.
     pub fn new(plan: &'p Plan, index: &'p mut ComponentCache<'p>) -> Self {
         Self {
@@ -205,27 +228,45 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
                 return valid;
             }
             // Leave a missing container in an ordinary region to the region check.
-            let region = p.arm(root).region;
-            let Some(calls) = cache.calls.get() else {
-                return !p.is_component_region(region);
-            };
-            let carriers = calls.carriers.get_or_init(|| p.component_regions());
-            !carriers[region.0 as usize]
+            self.page_region(root)
         })
+    }
+
+    fn page_region(&self, arm: ArmsId) -> bool {
+        let p = self.plan;
+        let region = p.arm(arm).region;
+        let Some(calls) = self.selected_cache().and_then(|cache| cache.calls.get()) else {
+            return !p.is_component_region(region);
+        };
+        let carriers = calls.carriers.get_or_init(|| p.component_regions());
+        !carriers[region.0 as usize]
     }
 
     /// Only follow paths whose first mounted node passes the filter.
     /// The boundary sees the node, its attachment order and whether it
     /// starts this path. Include the first boundary on each accepted path.
-    pub(super) fn ancestors_until(
+    pub fn ancestors_until(
+        &self,
+        start: Option<NodesId>,
+        start_arm: Option<ArmsId>,
+        first: Option<&dyn Fn(NodesId) -> bool>,
+        boundary: impl FnMut(NodesId, u32, bool) -> bool,
+    ) -> Vec<NodesId> {
+        let mut out = Vec::new();
+        self.walk(start, start_arm, first, boundary, Some(&mut out));
+        out
+    }
+
+    // Without a collection, stop as soon as one path reaches the page.
+    fn walk(
         &self,
         start: Option<NodesId>,
         start_arm: Option<ArmsId>,
         first: Option<&dyn Fn(NodesId) -> bool>,
         mut boundary: impl FnMut(NodesId, u32, bool) -> bool,
-    ) -> Vec<NodesId> {
+        mut out: Option<&mut Vec<NodesId>>,
+    ) -> bool {
         let p = self.plan;
-        let mut out = Vec::new();
         // One lookup without fills can scan the calls without allocating an index.
         // A second lookup shares the index with every later one.
         let mut scan = None;
@@ -247,8 +288,10 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
                 if pending && first.is_some_and(|accept| !accept(id)) {
                     continue;
                 }
-                if paths.as_mut().is_none_or(|b| b.seen.insert(id)) {
-                    out.push(id);
+                if let Some(out) = &mut out {
+                    if paths.as_mut().is_none_or(|b| b.seen.insert(id)) {
+                        out.push(id);
+                    }
                 }
                 if !boundary(id, order, pending)
                     && paths.as_mut().is_none_or(|b| b.nodes.insert((id, path)))
@@ -257,7 +300,12 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
                 }
                 continue;
             }
-            let Some(arm) = arm else { continue };
+            let Some(arm) = arm else {
+                if out.is_none() {
+                    return true;
+                }
+                continue;
+            };
             let key = (arm, path, pending);
             if paths.as_mut().is_some_and(|b| !b.arms.insert(key)) {
                 continue;
@@ -266,6 +314,9 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
             if r.parent.is_some() || r.arm.is_some() {
                 next = Some((r.parent, r.arm, path, pending, r.order));
                 continue;
+            }
+            if out.is_none() && self.page_region(arm) {
+                return true;
             }
             let Some((branches, cache)) = paths.as_mut().zip(cache) else {
                 break;
@@ -339,7 +390,7 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
                 }
             }
         }
-        out
+        false
     }
 }
 

@@ -10,6 +10,7 @@
 void *exact_delivery_open(const uint8_t *, size_t);
 void *exact_delivery_open_with_prior(const uint8_t *, size_t, uint64_t);
 void *exact_delivery_open_bootstrap(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint64_t);
+bool exact_delivery_read_active_asset(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t));
 bool exact_delivery_status(void *, const uint8_t **, size_t *);
 bool exact_delivery_open_asset(void *, const uint8_t *, size_t, const uint8_t **, size_t *);
 // On macOS this ends the borrow of the last launch reply.
@@ -30,9 +31,16 @@ bool exact_delivery_has_boot_attempt(const void *);
 bool exact_delivery_report_unhealthy(void *, const uint8_t *, size_t, uint64_t, const uint8_t **, size_t *);
 bool exact_delivery_stage_metadata(void *, const uint8_t *, size_t, uint64_t, const uint8_t **, size_t *);
 bool exact_delivery_stage_blob_file(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
+bool exact_delivery_check_stage(void *, uint64_t, const uint8_t *, size_t,
+                                bool script, bool vectors,
+                                bool (*)(const uint8_t *, size_t, const uint8_t *, size_t));
 bool exact_delivery_activate(void *, uint64_t, const uint8_t *, size_t);
+bool exact_delivery_stage_bundle(void *, const uint8_t *, size_t, uint64_t, const uint8_t **, size_t *);
 bool exact_delivery_apply_update(void *, const uint8_t *, size_t, uint64_t);
 const uint8_t *exact_delivery_error(void *, size_t *);
+// Available in the refusals link unit only.
+const uint8_t *exact_delivery_refused(void *, uint64_t *, size_t *);
+void exact_delivery_transfer_failed(void *, uint64_t, bool, bool);
 void exact_delivery_close(void *);
 
 #endif

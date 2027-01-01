@@ -11,11 +11,27 @@ mod schema;
 mod web_routes;
 mod widgets;
 pub use web_routes::{
-    admit_external_paths, external_paths, reserved_literals_refusal, WEB_OUTPUT_DIRECTORIES,
+    admit_external_paths, external_paths, separate_routes, WEB_OUTPUT_DIRECTORIES,
 };
-pub use widgets::{Configuration, Parameter, Widget};
+pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
-pub use activities::Activity;
+mod android_streams;
+pub use android_streams::StreamRefusal;
+mod assets;
+mod car;
+mod channels;
+mod icons;
+mod push_answers;
+mod streams;
+mod television;
+mod variants;
+pub use activities::{Activity, LiveUpdate};
+pub use car::CarAppService;
+pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
+pub use streams::{EventStream, ResolvedStream};
+pub use variants::{apply_variant, delivery_file, for_variant, macos_name, variant, VARIANT};
+#[cfg(feature = "exact-delivery")]
+pub use variants::{delivery_bootstrap, shipped_bootstrap};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -34,18 +50,51 @@ pub struct Manifest {
     pub declared: bool,
 }
 
-/// Callbacks and the idle deadline for a declared web event stream (LLP 1016.000 D1).
-#[derive(Clone, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EventStream {
-    /// Root action to run for each decoded event.
-    pub on_event: String,
-    /// Root action to run when the connection opens.
-    pub on_open: Option<String>,
-    /// Root action to run when the current connection ends.
-    pub on_end: Option<String>,
-    /// Maximum interval between incoming bytes.
-    pub idle_ms: Option<u64>,
+/// The preferred side of the control when the tooltip fits there.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TooltipPlacement {
+    /// Try above the control first.
+    #[default]
+    Above,
+    /// Try below the control first.
+    Below,
+}
+
+/// The web host uses all settings. AppKit shares the two optional delays.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TooltipSettings {
+    /// Let each key continue to its handler after dismissing the hint.
+    pub dismiss_on_keydown: bool,
+    /// Preferred vertical position.
+    pub placement: TooltipPlacement,
+    /// Minimum distance from viewport edges in CSS pixels.
+    pub viewport_inset: u16,
+    /// Display the platform chord on visual hints.
+    pub show_shortcuts: bool,
+    /// Keyboard focus delay in milliseconds, or the host default.
+    pub focus_delay_ms: Option<u16>,
+    /// Pointer hover delay in milliseconds, or the host default.
+    pub hover_delay_ms: Option<u16>,
+    /// Center pointer hints on controls up to this width in CSS pixels.
+    pub pointer_center_max_width: u16,
+    /// Reposition a visible hint when its anchor or viewport changes size.
+    pub follow_on_resize: bool,
+    /// Suppress pointer hints while dragging.
+    pub ignore_drags: bool,
+    /// Dismiss a keyboard hint when the pointer moves onto the page background.
+    pub dismiss_on_background_move: bool,
+}
+
+impl TooltipSettings {
+    /// Check the shared `web_tooltips` object even when a host uses only its delays.
+    pub fn from_manifest(manifest: &serde_json::Value) -> Result<Self, String> {
+        let Some(value) = manifest.get("web_tooltips") else {
+            return Ok(Self::default());
+        };
+        serde::Deserialize::deserialize(value).map_err(|why| why.to_string())
+    }
 }
 
 /// The selected manifest bytes previously captured by a publication driver.
@@ -77,27 +126,139 @@ fn read_manifest(
 }
 
 impl Manifest {
-    /// Include malformed declarations so packaging reports the same errors as checking.
-    pub fn declares_data_actor(dir: &Path) -> bool {
-        match Self::read_diagnostics(dir) {
-            Ok(m) => m.data_actor().is_some(),
+    /// Public HTTPS origin for browsing activities.
+    pub fn handoff_origin(&self) -> Result<&str, String> {
+        self.json["app"]["origin"].as_str().filter(|url| {
+            url.strip_prefix("https://").is_some_and(|authority| {
+                !authority.trim_end_matches('/').contains(['/', '\\', '?', '#', '@'])
+                    && !authority.ends_with("//")
+                    && !authority.contains(char::is_whitespace)
+                    && exact_grants::origin_of(url).is_ok()
+            })
+        }).ok_or_else(|| "Set app.origin to an HTTPS origin such as https://example.org or remove handoff=true from the route.".into())
+    }
+
+    /// The standalone iOS host links the passive update observer only on request.
+    pub fn frame_health_core(&self) -> bool {
+        self.json["frame_health"]["mode"] == "core"
+    }
+
+    /// Whether the app lets a module run at each start of the process.
+    pub fn runs_at_launch(&self) -> bool {
+        exact_module_schema::local::approves(&self.json, exact_module_schema::local::LAUNCH)
+    }
+
+    /// Whether the app lets a Swift provider open a route from a Spotlight selection.
+    pub fn maps_spotlight(&self) -> bool {
+        exact_module_schema::local::approves(&self.json, exact_module_schema::local::SPOTLIGHT)
+    }
+
+    /// The module SDK can run launch callbacks but lacks the background task coordinator.
+    pub fn launch_needs_standalone(&self) -> bool {
+        self.runs_at_launch() && self.json["background_tasks"].get(0).is_some()
+    }
+
+    /// Check standalone features before dispatch to a linker or desktop packager.
+    pub fn needs_standalone_build(
+        manifest: &Result<Self, Vec<crate::PreflightDiagnostic>>,
+        host: &str,
+        release: bool,
+    ) -> bool {
+        let ios_development = host == "ios" && !release;
+        match manifest {
+            Ok(m) => {
+                m.json.get("controls").is_some()
+                    || !m.data_actor().is_empty()
+                    // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or module background task.
+                    || (host == "ios" && m.json.pointer("/host/ios/extensions").is_some())
+                    || (ios_development
+                        && (m.frame_health_core()
+                            || m.json.get("auth").is_some()
+                            || m.json.get("event_streams").is_some()
+                            || m.json.get("share_target").is_some()
+                            || m.json.get("watch").is_some()
+                            || m.json["widgets"].get(0).is_some()
+                            || m.json["live_activities"].get(0).is_some()
+                            || m.json.pointer("/host/ios/widgetBundle").is_some()
+                            || m.launch_needs_standalone()
+                            || m.maps_spotlight()))
+            }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
         }
     }
 
-    /// The manifest schema fixes the lifetime and admits exactly one name.
-    pub fn data_actor(&self) -> Option<&str> {
-        self.json["dataActor"]["sources"][0].as_str()
+    /// True for either the list or the configured object form of packages.
+    pub fn lists_package(&self, name: &str) -> bool {
+        crate::preflight::lists_package(self, name)
     }
 
-    /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
+    /// Shared UIKit hosts have no per-window frame observer.
+    pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
+        if self.frame_health_core() && !standalone {
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Otherwise set frame_health.mode to \"off\".".into());
+        }
+        Ok(())
+    }
+
+    /// Sources that share one retained realm. The manifest schema fixes its lifetime.
+    pub fn data_actor(&self) -> Vec<String> {
+        let sources = self.json["dataActor"]["sources"].as_array();
+        sources
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Whether a `canvas` can hold the app's own Rust, a game world or a surface.
+    pub fn draws_in_rust(&self) -> bool {
+        self.rust_drawing_keys().next().is_some()
+    }
+
+    /// Nonempty app.json tables that select a Rust renderer.
+    pub fn rust_drawing_keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+        ["worlds", "surfaces"].into_iter().filter(|key| {
+            let rows = self.json[*key].as_object();
+            rows.is_some_and(|rows| !rows.is_empty())
+        })
+    }
+
+    /// Restrict retained realms to products with a session worker
+    /// (LLP 1192 D1).
     pub fn admit_data_actor(
         &self,
-        standalone_apple: bool,
-        development: bool,
+        standalone: bool,
+        supported_profile: bool,
     ) -> Result<(), String> {
-        if self.data_actor().is_some() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
+        if !self.data_actor().is_empty() && !(standalone && supported_profile) {
+            return Err("app.json/dataActor requires the web, Linux, a standalone Android APK, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
+        }
+        Ok(())
+    }
+
+    /// The TypeScript driver drops socket grants when the bundle never opens a socket.
+    /// Check the declaration in that case and before a standalone Contract build.
+    #[cfg(feature = "ts-imports")]
+    pub fn admit_release_sockets(module: &Path, mut lines: Vec<String>) -> Result<(), String> {
+        use exact_grants::{Grant, GrantSet};
+
+        if lines.is_empty() {
+            let source = std::fs::read_to_string(module)
+                .map_err(|e| format!("{}: {e}", module.display()))?;
+            let Some(export) = exact_js_admit::check_app_grants(&source).map_err(|e| e.message)?
+            else {
+                return Ok(());
+            };
+            lines = export.sockets;
+        }
+        let grants = GrantSet::parse(&lines.join("\n"))?;
+        if grants.iter().any(|grant| match grant {
+            Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",
+            Grant::WebSocketScheme(scheme) => scheme != "wss",
+            Grant::WebSocketLocalNetwork { .. } => true,
+            _ => false,
+        }) {
+            return Err("A release dataActor needs secure WebSockets. Replace grants that allow ws:// with `net.websocket wss://your-server` in app.ts.".into());
         }
         Ok(())
     }
@@ -110,47 +271,6 @@ impl Manifest {
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .filter(|id| id.starts_with("local/"))
-    }
-
-    pub(crate) fn event_streams(
-        &self,
-        root: Option<&contract_syntax::Component>,
-    ) -> Result<Vec<(String, EventStream)>, String> {
-        let Some(streams) = self.json.get("event_streams") else {
-            return Ok(Vec::new());
-        };
-        let streams = streams
-            .as_object()
-            .filter(|rows| !rows.is_empty())
-            .ok_or("event_streams must name at least one root resource")?;
-        let root = root.ok_or("event_streams requires a root component")?;
-        streams
-            .iter()
-            .map(|(name, options)| {
-                let stream: EventStream = serde::Deserialize::deserialize(options)
-                    .map_err(|error| format!("event_streams.{name}: {error}"))?;
-                if !root.resources.iter().any(|resource| resource.name == *name) {
-                    return Err(format!(
-                        "event_streams.{name} must select one declared root resource"
-                    ));
-                }
-                for action in [
-                    Some(&stream.on_event),
-                    stream.on_open.as_ref(),
-                    stream.on_end.as_ref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if !root.actions.iter().any(|declared| declared.name == *action) {
-                        return Err(format!(
-                            "Missing stream action {action} on the root component"
-                        ));
-                    }
-                }
-                Ok((name.clone(), stream))
-            })
-            .collect()
     }
 
     /// Resolve the replacement executor baked into a platform/environment.
@@ -204,6 +324,21 @@ impl Manifest {
         }
     }
 
+    /// Whether `host.<platform>.updates` asks for every expression in the release, so that a
+    /// signed update can use one that the build's own plan lacks (LLP 1172.014 E2).
+    pub fn updates_use_any_expression(&self, platform: &str) -> Result<bool, String> {
+        let path = format!("/host/{platform}/updates");
+        let Some(updates) = self.json.pointer(&path) else {
+            return Ok(false);
+        };
+        if *updates == serde_json::json!({"expressions": "any"}) {
+            return Ok(true);
+        }
+        Err(format!(
+            "host.{platform}.updates takes {{\"expressions\": \"any\"}}. Omit it to link only the expressions of the app."
+        ))
+    }
+
     /// Where a language's module runs on `platform` (LLP 1027.002 D1, §6):
     /// `typescript.placement` or `rust.placement`, overridden by
     /// `platforms.<platform>.placement`; `main` unless declared. The
@@ -246,6 +381,104 @@ impl Manifest {
             Err(_) => return Err(format!("{variable} is not UTF-8")),
         }
         Ok(placement)
+    }
+
+    /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
+    pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let icon = Self::largest_png(&self.json, app_dir, purpose, false)?;
+        Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// The largest square PNG in `icons` and its `src`, taking one drawn for `any` first.
+    pub fn square_png_icon(&self, app_dir: &Path) -> Result<Option<(String, Vec<u8>)>, String> {
+        Self::largest_png(&self.json, app_dir, "any", true)
+    }
+
+    /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
+    /// reader draws what it can of a damaged one and reports nothing.
+    pub fn check_files(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        self.omitted_assets(app_dir, host)?;
+        let packaged = match host {
+            "android" => {
+                self.notification_channels(app_dir)?;
+                self.television_banner(app_dir)?;
+                self.notification_icon(app_dir)?;
+                let alternates = self.launcher_icons(app_dir)?.current;
+                let own = Self::largest_png(&self.json, app_dir, "maskable", false)?;
+                let alternates = alternates.into_iter().map(|icon| (icon.src, icon.png));
+                own.into_iter().chain(alternates).collect()
+            }
+            "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any", false)?),
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .filter(|_| host == "ios")
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
+                let listed = icons.filter_map(|icon| icon["src"].as_str());
+                let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
+                let read = |src: &str| {
+                    let bytes = std::fs::read(app_dir.join(src.trim_start_matches('/'))).ok()?;
+                    Some((src.to_owned(), bytes))
+                };
+                pngs.filter_map(read).collect()
+            }
+            _ => Vec::new(),
+        };
+        packaged.iter().try_for_each(|(src, bytes)| {
+            decode_png(bytes)
+                .map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+        })
+    }
+
+    /// Read a file that `app.json` names inside the app's folder.
+    fn read_app_file(app_dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+        let unread = |e: std::io::Error| format!("cannot be read: {e}");
+        let file = app_dir.join(path).canonicalize().map_err(unread)?;
+        let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+        if !file.starts_with(root) {
+            return Err("is outside the app's folder".into());
+        }
+        std::fs::read(file).map_err(unread)
+    }
+
+    /// The PNG in the `icons` of `set` that serves `purpose` best, and its `src`.
+    fn largest_png(
+        set: &serde_json::Value,
+        app_dir: &Path,
+        purpose: &str,
+        square: bool,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
+        let mut best = None;
+        for icon in set["icons"].as_array().into_iter().flatten() {
+            let src = icon["src"].as_str().unwrap_or_default();
+            let path = src.strip_prefix('/').unwrap_or(src);
+            let purposes = icon["purpose"].as_str().unwrap_or("any");
+            let serves = |name| purposes.split_whitespace().any(|p| p == name);
+            if !path.to_ascii_lowercase().ends_with(".png")
+                || !(serves("any") || serves("maskable"))
+            {
+                continue;
+            }
+            let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
+            let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
+            // A PNG starts with its signature and an IHDR chunk, whose first two fields are the
+            // width and the height.
+            let width = bytes
+                .get(16..20)
+                .filter(|_| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+                .ok_or_else(|| refuse("is not a PNG"))?;
+            if square && bytes.get(20..24) != Some(width) {
+                continue;
+            }
+            let rank = (serves(purpose), width.to_vec());
+            if best.as_ref().is_none_or(|(other, _)| rank > *other) {
+                best = Some((rank, (src.to_owned(), bytes)));
+            }
+        }
+        Ok(best.map(|(_, icon)| icon))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`
@@ -354,7 +587,7 @@ impl Manifest {
         let mut diagnostics = Vec::new();
         let mut issues = crate::preflight::Issues::new(&path, &mut diagnostics);
         let mut declared = false;
-        let json = match &input {
+        let mut json = match &input {
             Ok(Some(bytes)) => {
                 declared = true;
                 serde_json::from_slice::<serde_json::Value>(bytes).unwrap_or_else(|error| {
@@ -374,6 +607,39 @@ impl Manifest {
         };
         if declared && issues.diagnostics.is_empty() {
             schema::check(&json, &mut issues);
+            variants::check(&json, &mut issues);
+            let known = |d: &crate::PreflightDiagnostic| d.pointer == "/compiler/maxSites";
+            let refused = issues.diagnostics.iter().any(known);
+            if let Some(sites) = json["compiler"]["maxSites"]
+                .as_number()
+                .filter(|_| !refused)
+            {
+                if sites
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .is_none()
+                {
+                    issues.add(
+                        "manifest-value",
+                        "/compiler/maxSites",
+                        "Use a positive whole number of sites without a decimal point.",
+                    );
+                }
+            }
+            if let Some(size) = json["compiler"]["maxMemory"].as_str() {
+                if let Err(expected) = crate::budget::size(size) {
+                    issues.add(
+                        "manifest-value",
+                        "/compiler/maxMemory",
+                        format!("Use {expected}."),
+                    );
+                }
+            }
+        }
+        if issues.diagnostics.is_empty() {
+            if let Err(message) = apply_variant(&mut json) {
+                issues.add("manifest-value", "/variants", message);
+            }
         }
         let directory = app_dir
             .canonicalize()
@@ -403,6 +669,7 @@ impl Manifest {
             ("/widgets", manifest.widgets().map(|_| ())),
             ("/live_activities", manifest.live_activities().map(|_| ())),
             ("/watch", manifest.watch().map(|_| ())),
+            ("/host/ios/mailClient", manifest.check_mail_client()),
         ] {
             if let Err(message) = result {
                 if !issues
@@ -423,6 +690,35 @@ impl Manifest {
             diagnostics,
             input.ok().flatten().unwrap_or_default(),
         )
+    }
+
+    /// The system opens the default mail app with `mailto` URLs, so it has to register the scheme.
+    fn check_mail_client(&self) -> Result<(), String> {
+        let ios = &self.json["host"]["ios"];
+        if ios["mailClient"] != true {
+            return Ok(());
+        }
+        let handlers = self.json["protocol_handlers"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let schemes = handlers
+            .filter(|handler| handler["distribution_only"] != true)
+            .map(|handler| &handler["protocol"]);
+        let registered = ios["urlSchemes"].as_array().into_iter().flatten();
+        let mailto = schemes
+            .chain(registered)
+            .filter_map(serde_json::Value::as_str)
+            .any(|scheme| scheme.eq_ignore_ascii_case("mailto"));
+        if !mailto {
+            return Err(
+                "host.ios.mailClient needs the mailto scheme in every build. \
+                 Remove distribution_only or add { \"protocol\": \"mailto\", \
+                 \"url\": \"/compose?to=%s\" } to protocol_handlers, with a route of your app."
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     /// Whether a generated manifest was resolved from another authored manifest.
@@ -497,49 +793,6 @@ impl Manifest {
                 "host.{platform}.painter must be \"ink\" on Windows, Linux or Android, or \"cpu\" on Windows"
             )),
         }
-    }
-
-    /// `host.windows.window` as the Rust expression of the
-    /// `exact_windows::Window` the app opens in: the fields it names, the
-    /// host's defaults for the rest (no `..` when it names all five, which
-    /// Clippy's `needless_update` would flag in the generated entry).
-    pub fn windows_window(&self) -> Result<String, String> {
-        let window = self.host("windows");
-        let Some(window) = window.get("window") else {
-            return Ok("exact_windows::Window::default()".into());
-        };
-        let mut fields = String::new();
-        let mut named = 0;
-        for (key, field) in [
-            ("width", "width"),
-            ("height", "height"),
-            ("minWidth", "min_width"),
-            ("minHeight", "min_height"),
-        ] {
-            if let Some(value) = window.get(key) {
-                let n = value
-                    .as_f64()
-                    .filter(|n| (1.0..=16384.0).contains(n))
-                    .ok_or_else(|| {
-                        format!("host.windows.window.{key} is a number from 1 to 16384")
-                    })?;
-                fields.push_str(&format!("{field}: {n:?}_f32, "));
-                named += 1;
-            }
-        }
-        if let Some(value) = window.get("keepRunning") {
-            let keep = value
-                .as_bool()
-                .ok_or("host.windows.window.keepRunning is true or false")?;
-            fields.push_str(&format!("keep_running: {keep}, "));
-            named += 1;
-        }
-        let rest = if named < 5 {
-            "..exact_windows::Window::default() "
-        } else {
-            ""
-        };
-        Ok(format!("exact_windows::Window {{ {fields}{rest}}}"))
     }
 
     /// `deploy.signing.keys`: canonical base64 of 32 raw Ed25519 bytes.
@@ -674,6 +927,19 @@ impl Manifest {
     }
 }
 
+/// Whether a placeholder or a served collection reads one answer from the source `name`.
+pub(crate) fn previews(file: &contract_syntax::File, name: &str) -> bool {
+    let mut resources = file.components.iter().flat_map(|c| &c.resources);
+    resources.any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+        || (file.collections().iter()).any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
+}
+
+fn decode_png(bytes: &[u8]) -> Result<(), png::DecodingError> {
+    let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+    while image.next_row()?.is_some() {}
+    Ok(())
+}
+
 /// Standard base64 with padding, as `keys` validated it.
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -781,7 +1047,7 @@ fn validate_placement_policy(value: &serde_json::Value) -> Result<(), String> {
                 for (platform, policy) in platforms {
                     if !matches!(
                         platform.as_str(),
-                        "web" | "ios" | "macos" | "linux" | "android" | "windows"
+                        "web" | "ios" | "watchos" | "macos" | "linux" | "android" | "windows"
                     ) {
                         return Err(format!("unknown placement platform: {platform}"));
                     }
@@ -915,41 +1181,5 @@ mod windows_tests {
                 .unwrap_err()
                 .contains("host.windows.painter"));
         }
-    }
-
-    #[test]
-    fn the_window_names_what_app_json_gives_and_defaults_the_rest() {
-        let named = manifest(serde_json::json!({"host": {"windows": {"window": {
-            "width": 1100, "height": 760, "minWidth": 360,
-        }}}}));
-        assert_eq!(
-            named.windows_window().unwrap(),
-            "exact_windows::Window { width: 1100.0_f32, height: 760.0_f32, min_width: 360.0_f32, \
-             ..exact_windows::Window::default() }"
-        );
-        let all = manifest(serde_json::json!({"host": {"windows": {"window": {
-            "width": 1100, "height": 760, "minWidth": 360, "minHeight": 500, "keepRunning": true,
-        }}}}));
-        assert_eq!(
-            all.windows_window().unwrap(),
-            "exact_windows::Window { width: 1100.0_f32, height: 760.0_f32, min_width: 360.0_f32, \
-             min_height: 500.0_f32, keep_running: true, }"
-        );
-        let kept =
-            manifest(serde_json::json!({"host": {"windows": {"window": {"keepRunning": true}}}}));
-        assert_eq!(
-            kept.windows_window().unwrap(),
-            "exact_windows::Window { keep_running: true, ..exact_windows::Window::default() }"
-        );
-        let unsaid = manifest(serde_json::json!({"host": {"windows": {}}}));
-        assert_eq!(
-            unsaid.windows_window().unwrap(),
-            "exact_windows::Window::default()"
-        );
-        let wrong = manifest(serde_json::json!({"host": {"windows": {"window": {"width": 0}}}}));
-        assert!(wrong.windows_window().unwrap_err().contains("window.width"));
-        let wrong =
-            manifest(serde_json::json!({"host": {"windows": {"window": {"keepRunning": 1}}}}));
-        assert!(wrong.windows_window().unwrap_err().contains("keepRunning"));
     }
 }

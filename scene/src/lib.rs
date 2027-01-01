@@ -37,16 +37,38 @@ pub const ACCESSIBILITY_SWIFT: &str =
 pub mod exgl {
     include!(concat!(env!("OUT_DIR"), "/exgl.rs"));
 }
+#[cfg(any(exact_tier2_text, test))]
+pub mod run_boxes;
 
-#[cfg(any(exact_native, feature = "native_headers", test))]
+#[cfg(any(not(exact_core_no_std), exact_native, feature = "native_headers", test))]
 pub mod shadow {
     include!(concat!(env!("OUT_DIR"), "/shadow.rs"));
 }
 
-#[cfg(any(not(exact_core_no_std), exact_native, feature = "native_headers", test))]
+// Hover and keyboard focus share the paint flags.
+#[cfg(any(
+    not(exact_core_no_std),
+    exact_native,
+    feature = "native_headers",
+    test,
+    exact_hover_look,
+    exact_focus_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
+))]
 pub mod motion {
     include!(concat!(env!("OUT_DIR"), "/motion.rs"));
+
+    /// Host tests can exercise the list wire without rebuilding the workspace with product flags.
+    #[cfg(all(not(exact_core_product), not(exact_box_transforms)))]
+    pub mod with_lists {
+        include!(concat!(env!("OUT_DIR"), "/list_motion.rs"));
+    }
 }
+
+#[cfg(feature = "native_headers")]
+pub const HOVER_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/HoverFeedback.h"));
+#[cfg(feature = "native_headers")]
+pub const FOCUS_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/FocusFeedback.h"));
 
 #[cfg(feature = "native_headers")]
 pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.swift"));
@@ -54,6 +76,13 @@ pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.sw
 #[cfg(feature = "native_headers")]
 pub const SHADOW_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWire.swift"));
 
+#[cfg(feature = "native_headers")]
+pub const VIEW_LIST_MOTION_SWIFT: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/ViewListMotionWire.swift"));
+#[cfg(feature = "native_headers")]
+pub const LIST_MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ListMotionWire.swift"));
+#[cfg(feature = "native_headers")]
+pub const VIEW_MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ViewMotionWire.swift"));
 #[cfg(feature = "native_headers")]
 pub const MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/MotionWire.swift"));
 
@@ -68,11 +97,31 @@ pub const SHADOW_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWi
 mod apply_work;
 #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
 mod entry_index;
+#[cfg(not(exact_core_no_std))]
+pub mod fixed;
+#[cfg(all(not(exact_core_no_std), any(test, not(target_os = "ios"))))]
+mod placed;
+#[cfg(not(exact_core_no_std))]
+mod placement;
+#[cfg(not(exact_core_no_std))]
+pub mod points;
+#[cfg(not(exact_core_no_std))]
+pub mod stacking;
+#[cfg(all(not(exact_core_no_std), any(test, not(target_os = "ios"))))]
+pub use placed::Placed;
+#[cfg(not(exact_core_no_std))]
+pub use placement::{Mounted, Placement, Stand};
+#[cfg(any(exact_choice_keys, feature = "choice_keys"))]
+pub mod choices;
+#[cfg(exact_native)]
+mod positions;
 mod producer;
 mod read;
 pub mod reorder_payload;
 #[cfg(any(test, exact_chunked_rows))]
 mod rows;
+#[cfg(not(exact_core_no_std))]
+pub mod scroll_rows;
 pub use reorder_payload::{
     parse_reorder_drop_payload, ReorderDropPayload, REORDER_DROP_MAX_PAYLOAD_BYTES,
 };
@@ -105,10 +154,30 @@ pub struct PopoverTarget {
     pub generation: u32,
     /// Explicit source node and mount generation. An absent source uses the window.
     pub source: Option<(u32, u32)>,
+    /// Binary64 bits of x, y, width and height. A negative infinite width
+    /// tags UTF-16 endpoints in the first two slots of the Apple callback.
+    #[cfg(any(not(exact_core_product), exact_popover_rect))]
+    pub source_rect: Option<[u64; 4]>,
+}
+
+#[cfg(any(not(exact_core_product), exact_popover_rect))]
+impl PopoverTarget {
+    pub fn selection(start: f64, end: f64) -> [u64; 4] {
+        [start, end, f64::NEG_INFINITY, 0.].map(f64::to_bits)
+    }
 }
 
 #[cfg(exact_native)]
 impl DialogCommand {
+    /// Borrow the four coordinates for the duration of the native callback.
+    pub fn source_rect(&self) -> *const f64 {
+        #[cfg(any(not(exact_core_product), exact_popover_rect))]
+        if let Some(rect) = self.popover.as_ref().and_then(|p| p.source_rect.as_ref()) {
+            return rect.as_ptr().cast();
+        }
+        core::ptr::null()
+    }
+
     /// Scene invocation code, target generation, source node and source generation.
     pub fn native_arguments(self) -> (u32, u32, u32, u32) {
         let (source, mount) = self.popover.and_then(|p| p.source).unwrap_or_default();
@@ -119,6 +188,8 @@ impl DialogCommand {
 pub use producer::Producer;
 pub use snapshot::{pixel_grid::PixelGrid, Snapshot};
 
+#[cfg(any(test, exact_later_rows))]
+mod later;
 #[path = "walk_stub.rs"]
 pub(crate) mod walk;
 pub use walk::Facts;
@@ -148,7 +219,8 @@ scene_headers!(NATIVE_IMAGES_C_HEADER, NATIVE_IMAGES_SWIFT, "-images-native");
 
 #[cfg(feature = "native_headers")]
 pub enum OptionalHeaders {
-    Native(bool, bool, bool, bool, bool, bool),
+    Collections(bool, bool, bool, bool, bool, bool),
+    Native(bool, bool, bool, bool, bool, bool, bool),
     Standalone(bool, bool, bool, bool, bool, bool),
 }
 
@@ -165,7 +237,7 @@ impl OptionalHeaders {
 pub fn optional_headers(
     (audio, hatches, admission, vectors, images, tier2): (bool, bool, bool, bool, bool, bool),
 ) -> (&'static str, &'static str) {
-    OptionalHeaders::Native(audio, hatches, admission, vectors, images, tier2).headers()
+    OptionalHeaders::Native(audio, hatches, false, admission, vectors, images, tier2).headers()
 }
 
 #[cfg(feature = "native_headers")]

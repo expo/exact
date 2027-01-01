@@ -84,6 +84,10 @@ mod counted;
 mod depth_fit;
 mod faults;
 mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+mod profiling;
+#[cfg(not(target_arch = "wasm32"))]
+pub use profiling::ProducerRange;
 mod gpu;
 mod keyed;
 mod keys;
@@ -94,6 +98,7 @@ mod mirror;
 mod order;
 mod phases;
 mod pixel;
+mod places;
 mod poses;
 mod post;
 mod producer;
@@ -115,7 +120,7 @@ pub use adding::Adding;
 pub use arrival::RetainedDraw;
 pub use clip::{ClipId, MAX_CLIPS};
 pub use depth_fit::{Fitted, FrameAt};
-pub use exact_gpu_device::{Filter, SampleCount, VertexFormat};
+pub use exact_gpu_device::{Filter, IndexFormat, SampleCount, VertexFormat};
 pub use frame::{EffectReport, LookReport, ParameterReport, Totals};
 pub use gpu::buffers::{FrameData, FramePosePair};
 pub use gpu::{HANDLE_BASE, LINEAR_FORMAT, MAX_READS, TARGET_FORMAT};
@@ -125,15 +130,18 @@ pub use keyed::PreparedKeys;
 pub use keys::text_key;
 pub use keys::{text_digest, Row, Selection, ShaderKeys, TableBuilder, PIXEL_CLEAR};
 pub use looks::{list, Place};
+pub use places::{Clips, Loading, PlaceRefused, Places};
 pub use producer::{
     Batch, Blend, Changes, Draw, GeometryId, OrderedChange, Pass, PayloadId, Pipeline, PipelineId,
-    PixelView, Placed, PoseRange, Posed, Producer, Records, Registrar, Rejected, Reported, Role,
-    Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP, PRODUCER_GROUP,
+    PixelView, Placed, PoseRange, Posed, PreparedMesh, Producer, Records, Registrar, Rejected,
+    Reported, Role, Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP, PRODUCER_GROUP,
 };
-pub use records::Record;
+pub use records::{Record, SortKeyPrefixes};
 pub use renderer::{RenderCounters, RenderFault, Renderer};
 pub use report::Capacity;
 pub use schedule::{PassCamera, PassTarget, ScheduledPass, SCHEDULE};
+#[cfg(not(any(target_arch = "wasm32", exact_baked_shaders)))]
+pub use shader::half_precision;
 pub use shader::Shader;
 pub use snippet::{FieldBlend, ShaderSnippet, SnippetField, SnippetValue};
 pub use view::{ViewMath, ORTHOGRAPHIC_DEPTH};

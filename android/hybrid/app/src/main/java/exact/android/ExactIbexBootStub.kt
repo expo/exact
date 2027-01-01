@@ -18,12 +18,14 @@ internal object ExactIbexBoot {
         plan: ByteArray,
         keptBytes: ByteArray?,
         window: WindowSample,
+        dark: Boolean,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
+        val owner = if (RUST_SOURCES) queryOwner(context, waker) else waker
         if (EXACT_WALL_CLOCK) return createWithWallClock(
             plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,
-            null, window, measurer, waker, context,
+            null, window, dark, measurer, owner, context,
         )
         val (width, height, font, top, right, bottom, left) = window
         val created = if (sharedApp != 0L) {
@@ -31,8 +33,8 @@ internal object ExactIbexBoot {
                 Native.createInApp(
                     sharedApp, sidArg, primaryArg, rootedArg, initialUrl,
                     savedNav, keptBytes,
-                    width, height, font, top, right, bottom, left,
-                    measurer, waker,
+                    width, height, font, top, right, bottom, left, window.preferences(dark),
+                    measurer, owner,
                 )
             } catch (_: UnsatisfiedLinkError) {
                 0L
@@ -43,8 +45,8 @@ internal object ExactIbexBoot {
         if (created != 0L) return created
         if (ROOT_SETTINGS) error("Persisted state requires a shared Android app session")
         if (EXACT_OPEN_URL) error("URL delivery requires an Android app session")
-        return Native.createWithKept(
-            plan, keptBytes, width, height, font, top, right, bottom, left, measurer,
+        return createStandalone(
+            plan, keptBytes, width, height, font, top, right, bottom, left, window.preferences(dark), measurer, owner,
         )
     }
 }

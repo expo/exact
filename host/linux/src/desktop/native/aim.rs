@@ -1,29 +1,61 @@
 //! Bind a command to the mounted control before GTK allocates its frame.
 use super::*;
+use crate::host::reveal::{Align, RowAim};
 use crate::host::Aimed;
+use exact_engine_api::MouseRelease;
 
 pub(in crate::desktop) fn bind(
     requests: Vec<(u32, Aimed)>,
     controls: &[Control],
     _modal: bool,
+    _input: &Sender<Action>,
 ) -> Vec<(Target, Aimed)> {
     requests
         .into_iter()
         .filter_map(|(node, action)| {
-            let c = controls.iter().find(|c| c.target.node == node)?;
+            let c = controls.iter().find(|c| c.target.node == node);
             #[cfg(feature = "commands")]
-            if matches!(action, Aimed::Edit(_))
-                && (c.kind != Kind::Field || c.modal != _modal || !c.enabled || c.hidden)
-            {
-                return None;
+            if let Aimed::Edit(command) = &action {
+                let open = |c: &&Control| {
+                    c.kind == Kind::Field && c.modal == _modal && c.enabled && !c.hidden
+                };
+                if c.filter(open).is_none() {
+                    Answer::to(command, _input);
+                    unformatted(command, NO_MARKDOWN);
+                    return None;
+                }
             }
-            Some((c.target, action))
+            #[cfg(feature = "commands")]
+            if matches!(action, Aimed::Picker) {
+                // GTK opens the list of a `select` behind a dialog too.
+                c.filter(|c| c.modal == _modal && c.enabled && !c.hidden)?;
+            }
+            Some((c?.target, action))
         })
         .collect()
 }
 
+/// Whether a `focus` names an element that can take the focus. A text without a tab stop and a
+/// disabled control cannot.
+pub(in crate::desktop) fn focuses(
+    aims: &[(Target, Aimed)],
+    widgets: &HashMap<Target, Native>,
+) -> bool {
+    let mut aims = aims.iter().filter(|(_, how)| matches!(how, Aimed::Focus));
+    aims.any(|(target, _)| {
+        widgets
+            .get(target)
+            .is_some_and(|n| stop(&n.widget).is_some())
+    })
+}
+
 pub(in crate::desktop) enum Request {
-    Scroll(Widget, bool),
+    Focus(Widget),
+    ScrollBy(ScrolledWindow, Rc<scroll::Snap>, [f32; 2]),
+    Align(Widget, Align),
+    ScrollWithin(ScrolledWindow, RowAim),
+    #[cfg(feature = "commands")]
+    Open(Widget, Option<forms::picker::Field>),
     #[cfg(feature = "commands")]
     Edit(Box<Write>),
 }
@@ -33,14 +65,35 @@ pub(in crate::desktop) fn mount(
     _editors: &Rc<Editors>,
     aims: Vec<(Target, Aimed)>,
     _ack: u64,
+    _input: &Sender<Action>,
 ) -> Vec<Request> {
     aims.into_iter()
         .filter_map(|(target, action)| {
-            let native = widgets.get(&target)?;
+            #[cfg(feature = "commands")]
+            let answer = match &action {
+                Aimed::Edit(command) => Answer::to(command, _input),
+                _ => None,
+            };
+            let native = widgets.get(&target);
+            #[cfg(feature = "commands")]
+            if let (None, Aimed::Edit(command)) = (native, &action) {
+                unformatted(command, NO_MARKDOWN);
+            }
+            let native = native?;
             Some(match action {
-                Aimed::Focus | Aimed::Reveal => {
-                    Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
+                Aimed::ScrollBy(delta) => {
+                    let scroll = native.scroll.as_ref()?;
+                    let (port, snap) = (scroll.window.clone(), scroll.snap.clone());
+                    Request::ScrollBy(port, snap, delta.map(f32::from_bits))
                 }
+                Aimed::ScrollWithin(aim) => {
+                    let port = native.scroll.as_ref()?.window.clone();
+                    Request::ScrollWithin(port, aim)
+                }
+                Aimed::Focus => Request::Focus(native.widget.clone()),
+                Aimed::Reveal(align) => Request::Align(native.widget.clone(), align),
+                #[cfg(feature = "commands")]
+                Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),
                 #[cfg(feature = "commands")]
                 Aimed::Edit(command) => Request::Edit(Box::new(Write {
                     command,
@@ -49,6 +102,8 @@ pub(in crate::desktop) fn mount(
                     applying: native.applying.clone(),
                     editors: _editors.clone(),
                     ack: _ack,
+                    answer,
+                    selected: None,
                 })),
             })
         })
@@ -59,31 +114,61 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
     #[cfg(feature = "commands")]
     let mut batch = batch;
     // Test the whole batch against its input watermark before the first
-    // replacement advances the serial for the next one.
+    // replacement advances the serial for the next one. A `format` works
+    // on the text and the selection that the field has when it runs.
     #[cfg(feature = "commands")]
     batch.retain(|request| match request {
-        Request::Edit(write) => write
-            .edit
-            .upgrade()
-            .is_some_and(|e| e.sent.get() <= write.ack),
+        Request::Edit(write) => {
+            let edit = write.edit.upgrade();
+            write.formats() || edit.is_some_and(|e| e.sent.get() <= write.ack)
+        }
         _ => true,
     });
+    #[cfg(feature = "commands")]
+    let mut writes = Vec::new();
     for request in batch {
         match request {
-            Request::Scroll(widget, focus) => scroll::reveal(&widget, focus),
+            Request::Focus(widget) => scroll::reveal(&widget, true),
+            Request::Align(widget, how) => scroll::align(&widget, how),
+            Request::ScrollBy(port, snap, delta) => scroll::scroll_by(&port, &snap, delta),
+            Request::ScrollWithin(port, aim) => scroll::scroll_within(&port, aim),
             #[cfg(feature = "commands")]
-            Request::Edit(write) => write.apply(),
+            Request::Open(_, Some(field)) => field.open(),
+            // A `GtkDropDown` opens its list.
+            #[cfg(feature = "commands")]
+            Request::Open(select, None) => {
+                select.activate();
+            }
+            #[cfg(feature = "commands")]
+            Request::Edit(mut write) => {
+                if let Some(edit) = write.waits() {
+                    edit.waiting.borrow_mut().push(Request::Edit(write));
+                    continue;
+                }
+                write.apply();
+                writes.push(write);
+            }
         }
+    }
+    #[cfg(feature = "commands")]
+    for mut write in writes {
+        write.confirm();
     }
 }
 
 #[cfg(feature = "commands")]
-use field::Write;
+use {
+    crate::host::{unformatted, NO_MARKDOWN},
+    exact_core_engine::EditorCommand,
+    field::{Answer, Write},
+};
 
 #[cfg(feature = "commands")]
 mod field {
     use super::*;
-    use exact_core_engine::{EditorCommand, ReplacementSelection, TextReplacement};
+    use exact_core_engine::{ReplacementSelection, TextReplacement};
+    use exact_markdown as md;
+    use std::borrow::Cow;
 
     pub(in crate::desktop) struct Write {
         pub(super) command: EditorCommand,
@@ -92,6 +177,37 @@ mod field {
         pub(super) applying: Rc<Cell<bool>>,
         pub(super) editors: Rc<Editors>,
         pub(super) ack: u64,
+        pub(super) answer: Option<Answer>,
+        /// The text and the range that the command left in the field.
+        pub(super) selected: Option<(glib::GString, [i32; 2])>,
+    }
+
+    /// Says once what became of a `setSelectionRange` with `then=` (LLP 1258.001 D3.3). A
+    /// command that is dropped on its way answers `unavailable`.
+    pub(super) struct Answer {
+        ticket: u32,
+        outcome: String,
+        input: Sender<Action>,
+    }
+
+    impl Answer {
+        pub(super) fn to(command: &EditorCommand, input: &Sender<Action>) -> Option<Self> {
+            let &EditorCommand::Range { ticket, .. } = command else {
+                return None;
+            };
+            (ticket != 0).then(|| Self {
+                ticket,
+                outcome: "unavailable".into(),
+                input: input.clone(),
+            })
+        }
+    }
+
+    impl Drop for Answer {
+        fn drop(&mut self) {
+            let outcome = std::mem::take(&mut self.outcome);
+            let _ = self.input.send(Action::Selected(self.ticket, outcome));
+        }
     }
 
     enum Field {
@@ -120,6 +236,38 @@ mod field {
                 Self::Line(text) => text.is_focus() || text.grab_focus_without_selecting(),
                 Self::Body(view) => view.is_focus() || view.grab_focus(),
             }
+        }
+
+        /// On Wayland only the active window can own the primary selection. A text view drops
+        /// its range when the compositor refuses it, so it does not ask before then.
+        fn defer_primary(&self, window: &Window, edit: &Rc<FieldEdit>) {
+            let Self::Body(view) = self else { return };
+            if window.is_active() || view.display().backend().is_x11() || edit.apart.replace(true) {
+                return;
+            }
+            let (buffer, primary) = (view.buffer(), view.primary_clipboard());
+            buffer.remove_selection_clipboard(&primary);
+            let watched: Rc<RefCell<Option<_>>> = Rc::default();
+            let (weak, handlers) = (Rc::downgrade(edit), watched.clone());
+            let restore = Rc::new(move || {
+                let Some((window, active, view, unrealize)) = handlers.take() else {
+                    return;
+                };
+                Window::disconnect(&window, active);
+                TextView::disconnect(&view, unrealize);
+                buffer.add_selection_clipboard(&primary);
+                if let Some(edit) = weak.upgrade() {
+                    edit.apart.set(false);
+                }
+            });
+            let again = restore.clone();
+            // An unrealized view releases the clipboard, so it must have it again.
+            watched.replace(Some((
+                window.clone(),
+                window.connect_is_active_notify(move |_| restore()),
+                view.clone(),
+                view.connect_unrealize(move |_| again()),
+            )));
         }
 
         fn source(&self) -> glib::GString {
@@ -199,32 +347,78 @@ mod field {
     }
 
     impl Write {
-        pub(super) fn apply(self) {
-            let Some(edit) = self.edit.upgrade() else {
+        pub(super) fn formats(&self) -> bool {
+            matches!(self.command, EditorCommand::Format(_))
+        }
+
+        /// The field whose composition has to end before this `format` runs.
+        pub(super) fn waits(&self) -> Option<Rc<FieldEdit>> {
+            let edit = self.edit.upgrade().filter(|_| self.formats())?;
+            if history::composing(&edit) {
+                return Some(edit);
+            }
+            let window = self.widget.root().and_downcast::<Window>()?;
+            self.editors
+                .focused(&window)
+                .filter(|edit| history::composing(edit))
+        }
+
+        fn composing(&self, edit: &FieldEdit) -> bool {
+            let window = self.widget.root().and_downcast::<Window>();
+            edit.marked.get()
+                || edit.settling.get()
+                || window.is_some_and(|w| self.editors.composing(&w))
+        }
+
+        /// Read the field again after the batch, in which a later command can have changed it.
+        pub(super) fn confirm(&mut self) {
+            let Some(mut answer) = self.answer.take() else {
                 return;
             };
-            let Some(window) = self.widget.root().and_downcast::<Window>() else {
+            let (Some(edit), Some(field)) = (self.edit.upgrade(), Field::from(&self.widget)) else {
                 return;
             };
-            let Some(field) = Field::from(&self.widget) else {
+            if !field.usable() {
                 return;
-            };
+            }
+            // Marked text in another field keeps the focus there, and its end is not heard here.
+            if edit.marked.get() || edit.settling.get() {
+                answer.outcome = "composing".into();
+            } else if let Some((text, ends)) = self.selected.take() {
+                if field.source() == text && field.selection() == ends {
+                    let [a, z] = ends.map(|at| units(&text, at));
+                    answer.outcome = format!("selected {} {}", a.min(z), a.max(z));
+                }
+            }
+        }
+
+        pub(super) fn apply(&mut self) {
+            if let Err(why) = self.write() {
+                unformatted(&self.command, why);
+            }
+        }
+
+        fn write(&mut self) -> Result<(), &'static str> {
+            let edit = self.edit.upgrade().ok_or(NO_MARKDOWN)?;
+            let window = self.widget.root().and_downcast::<Window>();
+            let window = window.ok_or(NO_MARKDOWN)?;
+            let field = Field::from(&self.widget).ok_or(NO_MARKDOWN)?;
             let before = edit.sent.get();
+            // A field can stop being Markdown while the command waits for a composition.
             let valid = || {
                 field.usable()
-                    && !edit.marked.get()
-                    && !edit.settling.get()
-                    && !self.editors.composing(&window)
+                    && (edit.markdown.get() || !self.formats())
+                    && !self.composing(&edit)
                     && edit.sent.get() == before
             };
             if !valid() {
-                return;
+                return Err(NO_MARKDOWN);
             }
             let source = field.source();
-            let Some(change) = Change::read(&self.command, &source, field.selection(), &field)
-            else {
-                return;
-            };
+            let selection = field.selection();
+            let limit = edit.limit.get();
+            let change = Change::read(&self.command, &source, selection, &field, limit)
+                .ok_or("It does not apply to this text or selection.")?;
             if !field.focus()
                 || !valid()
                 || field.source() != source
@@ -233,28 +427,39 @@ mod field {
                     .focused(&window)
                     .is_some_and(|f| Rc::ptr_eq(&edit, &f))
             {
-                return;
+                return Err("The field did not take the focus.");
             }
+            field.defer_primary(&window, &edit);
             if let Some(replace) = change.replace {
                 self.applying.set(true);
-                field.replace(replace.range, replace.value);
+                field.replace(replace.range, &replace.value);
                 self.applying.set(false);
                 let current = field.source();
                 let matched = replace.matches(&source, &current);
                 if current != source {
+                    let ends = [selection, change.selection];
+                    let ends = (matched && self.formats()).then_some(ends);
+                    edit.steps.borrow_mut().add(&source, &current, ends);
                     edit.publish(current.into());
                 }
                 // Native filters can change the result. Never retry an edit
                 // or select offsets computed for a different string.
                 if !matched {
-                    return;
+                    return Ok(());
                 }
             }
             field.select(change.selection);
+            if let (Some(said), Field::Body(view)) = (change.said, &field) {
+                announce(view, &said, gtk4::AccessibleAnnouncementPriority::Medium);
+            }
+            if self.answer.is_some() {
+                self.selected = Some((field.source(), change.selection));
+            }
             if let Field::Line(text) = &field {
                 history::selection(text, &edit);
             }
             scroll::reveal(&self.widget, false);
+            Ok(())
         }
     }
 
@@ -272,10 +477,20 @@ mod field {
         Some(count)
     }
 
+    fn byte(source: &str, chars: i32) -> usize {
+        let mut chars = source.char_indices().skip(chars as usize);
+        chars.next().map_or(source.len(), |(at, _)| at)
+    }
+
+    fn units(source: &str, chars: i32) -> usize {
+        let chars = source.chars().take(chars as usize);
+        chars.map(char::len_utf16).sum()
+    }
+
     struct Replacement<'a> {
         range: [i32; 2],
         bytes: std::ops::Range<usize>,
-        value: &'a str,
+        value: Cow<'a, str>,
     }
 
     impl Replacement<'_> {
@@ -283,13 +498,15 @@ mod field {
             actual
                 .strip_prefix(&source[..self.bytes.start])
                 .and_then(|s| s.strip_suffix(&source[self.bytes.end..]))
-                == Some(self.value)
+                == Some(&*self.value)
         }
     }
 
     struct Change<'a> {
         replace: Option<Replacement<'a>>,
         selection: [i32; 2],
+        /// What a screen reader says after the edit.
+        said: Option<String>,
     }
 
     impl<'a> Change<'a> {
@@ -298,12 +515,18 @@ mod field {
             source: &str,
             selection: [i32; 2],
             field: &Field,
+            limit: Option<u32>,
         ) -> Option<Self> {
             let range = |[a, z]: [u32; 2]| Some([offset(source, a)?, offset(source, z)?]);
             let mut replace = None;
             let selection = match command {
+                EditorCommand::Format(words) => {
+                    return Self::format(words, source, selection, field, limit);
+                }
                 EditorCommand::Select => [0, source.chars().count() as i32],
-                EditorCommand::Range { offsets, backward } => {
+                EditorCommand::Range {
+                    offsets, backward, ..
+                } => {
                     let [a, z] = range(*offsets)?;
                     if *backward {
                         [z, a]
@@ -326,14 +549,7 @@ mod field {
                     if text.contains('\0') {
                         return None;
                     }
-                    let start = source
-                        .char_indices()
-                        .nth(a as usize)
-                        .map_or(source.len(), |(i, _)| i);
-                    let end = source
-                        .char_indices()
-                        .nth(z as usize)
-                        .map_or(source.len(), |(i, _)| i);
+                    let [start, end] = [a, z].map(|at| byte(source, at));
                     let after = a.checked_add(i32::try_from(text.chars().count()).ok()?)?;
                     let bytes = source.len() - (end - start) + text.len();
                     if bytes > i32::MAX as usize {
@@ -353,7 +569,7 @@ mod field {
                         replace = Some(Replacement {
                             range: [a, z],
                             bytes: start..end,
-                            value: text,
+                            value: Cow::Borrowed(text),
                         });
                     }
                     match mode {
@@ -380,7 +596,275 @@ mod field {
                     }
                 }
             };
-            Some(Self { replace, selection })
+            Some(Self {
+                replace,
+                selection,
+                said: None,
+            })
+        }
+
+        /// The edit of a Markdown command as one replacement, or none if it changes nothing.
+        fn format(
+            [name, argument]: &[String; 2],
+            source: &str,
+            [anchor, cursor]: [i32; 2],
+            field: &Field,
+            limit: Option<u32>,
+        ) -> Option<Self> {
+            let Field::Body(view) = field else {
+                return None;
+            };
+            let [start, end] = [anchor.min(cursor), anchor.max(cursor)];
+            let range = md::Range::new(units(source, start) as u32, units(source, end) as u32);
+            let mut said = None;
+            let edit = match md::BlockMove::command(name).filter(|_| argument.is_empty()) {
+                // A block moves only in the editor that already has the focus.
+                Some(_) if !view.is_focus() => return None,
+                Some(step) => {
+                    let edit = step.edit(source, range);
+                    let words = step.announcement(source, range);
+                    if edit.is_none() {
+                        announce(view, &words, gtk4::AccessibleAnnouncementPriority::Medium);
+                    }
+                    said = Some(words);
+                    edit?
+                }
+                None => {
+                    let (replacements, after) =
+                        md::wire::replacements(source, &[range], name, argument).ok()?;
+                    md::Edit {
+                        replacements,
+                        selection: after[0],
+                    }
+                }
+            };
+            let ends = [
+                edit.replacements.first()?.0.start,
+                edit.replacements.last()?.0.end,
+            ];
+            let range = [offset(source, ends[0])?, offset(source, ends[1])?];
+            let bytes = byte(source, range[0])..byte(source, range[1]);
+            let text = edit.apply(source);
+            let tail = &source[bytes.end..];
+            let value = &text[bytes.start..text.len() - tail.len()];
+            // Text cut to `maxlength` could leave half a marker.
+            let kept = [&source[..bytes.start], tail];
+            if value == &source[bytes.clone()]
+                || value.contains('\0')
+                || exact_core_engine::fit_field(limit, kept, value).len() < value.len()
+            {
+                return None;
+            }
+            let mut selection = [
+                offset(&text, edit.selection.start)?,
+                offset(&text, edit.selection.end)?,
+            ];
+            if anchor > cursor {
+                selection.reverse();
+            }
+            Some(Self {
+                replace: Some(Replacement {
+                    range,
+                    bytes,
+                    value: Cow::Owned(value.to_owned()),
+                }),
+                selection,
+                said,
+            })
         }
     }
+}
+
+/// GTK counts taps and clicks on one button as one sequence. Holds its count at the last tap.
+#[derive(Default)]
+pub(super) struct Tapped(i32);
+
+impl Tapped {
+    pub fn count(&mut self, n: i32, touch: bool) -> u32 {
+        if touch {
+            self.0 = n;
+            return 1;
+        }
+        if n <= self.0 {
+            self.0 = 0;
+        }
+        (n - self.0).max(1) as u32
+    }
+}
+
+pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::GestureClick> {
+    button
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .find_map(|controller| controller.ok()?.downcast().ok())
+}
+
+pub(in super::super) fn button_release(
+    button: &impl IsA<Widget>,
+    c: &Control,
+) -> Result<Option<impl Fn() -> Option<MouseRelease>>, String> {
+    c.meta
+        .mouse_press
+        .then(|| release_reader(button.upcast_ref()))
+        .transpose()
+}
+
+#[derive(Default)]
+pub(in super::super) struct Clicks {
+    taps: RefCell<Tapped>,
+    detail: Cell<u32>,
+}
+
+impl Clicks {
+    pub fn pressed(&self, gesture: &gtk4::GestureClick, n: i32) {
+        let touch = gesture
+            .current_event()
+            .is_some_and(|e| e.event_type() == gdk::EventType::TouchBegin);
+        self.detail.set(self.taps.borrow_mut().count(n, touch));
+    }
+
+    pub fn release(&self, gesture: &gtk4::GestureClick, widget: &Widget) -> Option<MouseRelease> {
+        use gdk::EventType;
+        let event = gesture.current_event()?;
+        if !matches!(
+            event.event_type(),
+            EventType::ButtonRelease | EventType::TouchEnd
+        ) {
+            return None;
+        }
+        place(widget, &event, self.detail.get().max(1))
+    }
+}
+
+// A keyboard or accessibility activation has no current release, even after a cancelled drag.
+fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, String> {
+    let gesture = click(button).ok_or("button has no click gesture")?;
+    let clicks = Rc::<Clicks>::default();
+    let presses = clicks.clone();
+    gesture.connect_pressed(move |gesture, n, _, _| presses.pressed(gesture, n));
+    let gesture = gesture.downgrade();
+    Ok(move || {
+        let gesture = gesture.upgrade()?;
+        clicks.release(&gesture, &gesture.widget()?)
+    })
+}
+
+/// The root overlay, which sits below the title and menu bars, outside page scrolling.
+pub(in super::super) fn viewport(window: &Window) -> Option<Widget> {
+    let root = window.child()?;
+    if root.is::<gtk4::Box>() {
+        root.last_child()
+    } else {
+        Some(root)
+    }
+}
+
+/// The box of a widget, from the corner of the viewport.
+pub(in super::super) fn bounds(widget: &Widget) -> Option<gtk4::graphene::Rect> {
+    let window = widget.native().and_downcast::<Window>()?;
+    widget.compute_bounds(&viewport(&window)?)
+}
+
+/// Where an event of the pointer is in the page and in the widget.
+pub(in super::super) fn place(
+    widget: &Widget,
+    event: &gdk::Event,
+    detail: u32,
+) -> Option<MouseRelease> {
+    let window = widget.native().and_downcast::<Window>()?;
+    let [client, local] = points(widget, &window, event.position()?)?;
+    let bounds = widget.compute_bounds(widget)?;
+    let border = [local[0] - bounds.x(), local[1] - bounds.y()];
+    let mut release = held(event.modifier_state()).release(client, Some(border), detail);
+    release.modifiers |= (pointer(event) as u8) << 4 | locks(event.seat());
+    Some(release)
+}
+
+/// A place on the surface of a window, from the corners of the viewport and of a widget.
+fn points(widget: &Widget, window: &Window, (x, y): (f64, f64)) -> Option<[[f32; 2]; 2]> {
+    let (dx, dy) = window.surface_transform();
+    let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+    let client = window.compute_point(&viewport(window)?, &point)?;
+    let local = window.compute_point(widget, &point)?;
+    Some([client, local].map(|p| [p.x(), p.y()]))
+}
+
+/// The mouse as it comes over a box or leaves it. Use the motion being delivered when available,
+/// since the device may already be elsewhere. `at` is where the mouse came over the widget, or was
+/// last in it: a mouse that has left the window has no other place. `corner` is that of the box,
+/// from the corner of the viewport.
+pub(in super::super) fn crossing(
+    widget: &Widget,
+    entered: bool,
+    at: (f64, f64),
+    corner: [f32; 2],
+    event: Option<&gdk::Event>,
+) -> Option<Box<exact_engine_api::Crossing>> {
+    let window = widget.native().and_downcast::<Window>()?;
+    let seat = WidgetExt::display(widget).default_seat()?;
+    let mouse = seat.pointer()?;
+    let seen = match event {
+        Some(event) => event
+            .position()
+            .map(|(x, y)| (x, y, event.modifier_state())),
+        None => window.surface()?.device_position(&mouse),
+    };
+    let client = match seen.filter(|_| !entered) {
+        Some((x, y, _)) => points(widget, &window, (x, y))?[0],
+        None => {
+            let at = gtk4::graphene::Point::new(at.0 as f32, at.1 as f32);
+            let client = widget.compute_point(&viewport(&window)?, &at)?;
+            [client.x(), client.y()]
+        }
+    };
+    let mask = seen.map_or_else(|| mouse.modifier_state(), |(_, _, mask)| mask);
+    let border = [client[0] - corner[0], client[1] - corner[1]];
+    let mut at = held(mask).release(client, Some(border), 1);
+    at.modifiers |= locks(Some(seat));
+    let buttons = buttons(mask);
+    Some(Box::new(exact_engine_api::Crossing { at, buttons }))
+}
+
+/// The buttons that are down, as DOM's `buttons` has them.
+pub(in super::super) fn buttons(mask: gdk::ModifierType) -> u8 {
+    use gdk::ModifierType as M;
+    let buttons = [
+        (M::BUTTON1_MASK, 1),
+        (M::BUTTON3_MASK, 2),
+        (M::BUTTON2_MASK, 4),
+    ];
+    let down = buttons.iter().filter(|(button, _)| mask.contains(*button));
+    down.map(|(_, bit)| bit).sum()
+}
+
+pub(in super::super) fn held(mask: gdk::ModifierType) -> crate::Held {
+    use gdk::ModifierType as M;
+    crate::Held {
+        locks: 0,
+        shift: mask.contains(M::SHIFT_MASK),
+        control: mask.contains(M::CONTROL_MASK),
+        alt: mask.contains(M::ALT_MASK),
+        meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
+    }
+}
+
+pub(in super::super) fn pointer(event: &gdk::Event) -> exact_engine_api::PointerType {
+    use exact_engine_api::PointerType::{Mouse, Pen, Touch};
+    use gdk::EventType::{TouchBegin, TouchEnd};
+    let tool = event.device_tool().map(|tool| tool.tool_type());
+    match (event.event_type(), tool) {
+        (TouchBegin | TouchEnd, _) => Touch,
+        (_, None | Some(gdk::DeviceToolType::Mouse)) => Mouse,
+        _ => Pen,
+    }
+}
+
+/// The lock keys that are on, as an event record has them.
+pub(in super::super) fn locks(seat: Option<gdk::Seat>) -> u8 {
+    use exact_core_plan::{CAPS_LOCK, NUM_LOCK};
+    let keyboard = seat.and_then(|seat| seat.keyboard());
+    keyboard.map_or(0, |keys| {
+        let caps = if keys.is_caps_locked() { CAPS_LOCK } else { 0 };
+        caps | if keys.is_num_locked() { NUM_LOCK } else { 0 }
+    })
 }

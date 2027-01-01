@@ -1,9 +1,11 @@
 import UIKit
 
 class SceneContentBase: UIView {
+  var extraLeft: CGFloat = 0
   var extraRight: CGFloat = 0
   override var safeAreaInsets: UIEdgeInsets {
     var safe = super.safeAreaInsets
+    safe.left += extraLeft
     safe.right += extraRight
     return safe
   }
@@ -29,13 +31,128 @@ private final class SheetNavigation: UINavigationController {
   override var presentingViewController: UIViewController? { presenter }
 }
 
+extension SessionView {
+  func awaitingSheetBounds(_ route: UInt32?) -> Bool { route == 75 }
+}
+
+func zoomLimit(_ scene: ProbeSnapshot, _ id: UInt32) -> CGFloat {
+  id == 11 ? scene.zoom : 0
+}
+
 extension FoldHostProbeMain {
+  private static func fittedPhoto() {
+    let list = ViewportScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+    list.tag = 11
+    let host = insetHost(list, size: list.bounds.size)
+    host.entryByNode[73] = ProbeEntry(
+      presentation: ScenePresentation.sheet.rawValue, modal_group: 88, route: 3)
+    addPane(host, 73).addSubview(list)
+    list.addSubview(UIImageView(frame: list.bounds))
+    var extent = ExactSceneScrollExtent()
+    extent.node = 11
+    extent.report_axis = 2
+    host.snapshot?.extent = extent
+    // Insets read the new scene before UIKit receives the zoom limit.
+    host.snapshot?.zoom = 2
+    host.applyReportedInsets()
+    list.maximumZoomScale = 2
+    check(!list.alwaysBounceVertical, "a zoom surface gained vertical travel")
+    host.snapshot?.zoom = 0
+    host.applyReportedInsets()
+    list.maximumZoomScale = 1
+    check(list.alwaysBounceVertical, "removing zoom left the reader rigid")
+  }
+
+  private static func fittedReader() {
+    let list = ViewportScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+    list.tag = 11
+    let host = insetHost(list, size: list.bounds.size)
+    let page = addPane(host, 73)
+    host.entryByNode[73] = ProbeEntry(
+      presentation: ScenePresentation.sheet.rawValue, modal_group: 88, route: 3)
+    let paint = UIView(frame: page.bounds)
+    paint.tag = page.tag
+    page.addSubview(paint)
+    host.views[73] = paint
+    paint.addSubview(list)
+    host.applyReportedInsets()
+    check(list.alwaysBounceVertical, "a painted fitted sheet swallowed upward drags")
+    check(!list.alwaysBounceHorizontal, "a fitted sheet gained sideways travel")
+    check(list.contentSize == list.bounds.size, "a fitted page grew artificial scroll space")
+    list.alwaysBounceVertical = false
+    check(list.alwaysBounceVertical, "turning off keyboard dismissal disabled fitted bounce")
+    host.terms.keyboard.bottom = 120
+    host.applyReportedInsets()
+    check(list.contentInset.bottom == 120, "fitted bounce displaced keyboard clearance")
+    host.terms.keyboard.bottom = 0
+    var extent = ExactSceneScrollExtent()
+    extent.node = 11
+    host.snapshot?.extent = extent
+    host.applyReportedInsets()
+    check(list.alwaysBounceVertical, "a reader without listeners lost bounce")
+    list.contentSize.width = 640
+    check(!list.alwaysBounceVertical, "a wide strip gained vertical travel")
+    list.contentSize.width = 320
+    extent.report_axis = 1
+    host.snapshot?.extent = extent
+    host.applyReportedInsets()
+    check(!list.alwaysBounceVertical && list.contentInset == .zero, "a strip kept vertical travel")
+    extent.report_axis = 2
+    host.snapshot?.extent = extent
+    host.entryByNode[73]?.column = 3
+    host.entryByNode[73]?.presentation = ScenePresentation.inspector.rawValue
+    host.applyReportedInsets()
+    check(!list.alwaysBounceVertical, "an inspector gained sheet bounce")
+    host.entryByNode[73]?.column = 0
+    host.entryByNode[73]?.presentation = ScenePresentation.sheet.rawValue
+    page.addSubview(list)
+    host.applyReportedInsets()
+    check(list.alwaysBounceVertical, "a fitted page lost bounce without its paint")
+    let group = UIScrollView(frame: page.bounds)
+    page.addSubview(group)
+    group.addSubview(list)
+    host.applyReportedInsets()
+    check(!list.alwaysBounceVertical, "a nested reader intercepted sheet dismissal")
+    page.addSubview(list)
+    let other = ViewportScroll(frame: page.bounds)
+    other.tag = 12
+    page.addSubview(other)
+    host.views[12] = other
+    host.locateScrollInset(12, under: page)
+    host.applyReportedInsets()
+    check(!other.alwaysBounceVertical, "a secondary reader acquired the primary gesture")
+    list.refreshControl = UIRefreshControl()
+    host.entryByNode[73]?.route = 2
+    host.applyReportedInsets()
+    check(list.alwaysBounceVertical, "leaving a fitted sheet disabled refresh")
+    list.refreshControl = nil
+    list.alwaysBounceVertical = false
+    host.entryByNode[73]?.modal_group = 0
+    host.applyReportedInsets()
+    check(!list.alwaysBounceVertical, "an ordinary route kept fitted bounce")
+  }
+
   // The medium sheet observed in LLP 1263 R9 has a smaller frame than its
   // allocation. The keyboard stays in the window as the sheet changes size.
   static func sheetInsets() {
+    fittedReader()
+    fittedPhoto()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+    let list = UIScrollView(frame: window.bounds)
+    let session = insetHost(list, size: window.bounds.size)
+    addPane(session, 75).addSubview(list)
+    session.terms.overlap.top = 20
+    session.applyReportedInsets()
+    check(list.contentInset.top == 0, "detached sheet borrowed the window overlap")
+    window.addSubview(session)
+    session.applyReportedInsets()
+    check(list.contentInset.top == 20, "attached sheet dropped the overlap")
+    session.removeFromSuperview()
+
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
+    host.scheduleViewportUpdate()
+    host.publishPendingViewport()
     let controller = SheetPage()
     let page = SceneContent(frame: .zero)
     page.tag = 7
@@ -105,16 +222,12 @@ extension FoldHostProbeMain {
     host.top = 12
     page.safeAreaInsetsDidChange()
     check(probe_owner_calls() == before, "sheet reported insets against the old bounds")
-    var immediate = false
-    host.nextTake = { immediate = flushOwnerLayout(host, Revision()) }
     page.bounds.size.height += 60
     page.setNeedsLayout()
     page.layoutIfNeeded()
     check(probe_owner_calls() == before + 1, "sheet resize waited for the next turn")
     check(probe_owner().height == Float(page.bounds.height), "sheet resize kept its old height")
     check(probe_owner().safe_area.top == 12, "sheet resize lost the new inset")
-    check(immediate, "sheet acknowledgement waited for the run loop")
-    check(!flushOwnerLayout(host, Revision()), "sheet resize escaped layout")
 
     // Folding the display can resize a sheet with only the default large stop.
     nav.sheet?.detents = [.large()]
@@ -151,15 +264,14 @@ extension FoldHostProbeMain {
     page.setNeedsLayout()
     page.layoutIfNeeded()
     check(probe_owner_calls() == settled, "unchanged sheet layout reentered the session")
+    // The sheet's previous revision can still wait for its frame.
     host.acknowledgement = pendingObserver()
+    host.acknowledgeViewport = { _, _ in host.acknowledgement = nil }
     page.bounds.size.width -= 10
     page.setNeedsLayout()
     page.layoutIfNeeded()
-    check(probe_owner_calls() == settled, "sheet resize crossed a pending acknowledgement")
-    host.acknowledgement = nil
-    page.setNeedsLayout()
-    page.layoutIfNeeded()
-    check(probe_owner_calls() == settled + 1, "sheet resize lost after acknowledgement")
+    check(probe_owner_calls() == settled + 1, "a waiting revision held the sheet back")
+    setViewportAck(host, nil)
     probe_contain()
 
     // A viewport sample can intervene between two layouts of the same sheet.
@@ -169,12 +281,11 @@ extension FoldHostProbeMain {
     let parent = FakeFoldHostView(frame: host.bounds)
     presenter.view = parent
     host.addSubview(parent)
-    func publish(_ edge: CGFloat? = nil, resize: Bool = true) -> Bool {
+    func publish(_ edge: CGFloat? = nil, resize: Bool = true) {
       let prior = probe_owner_calls()
       if resize { host.frame.size.width += 1 } else { host.font = 0 }
       if let edge { parent.overrideSafeAreaInsets.right = edge }
       let takes = host.takes
-      var immediate = false
       host.nextTake = {
         if let edge {
           check(probe_owner_calls() == prior + 1, "viewport missed the front sheet sample")
@@ -185,22 +296,19 @@ extension FoldHostProbeMain {
         } else {
           check(probe_owner_calls() == prior, "viewport sampled an inactive or unchanged sheet")
         }
-        immediate = flushOwnerLayout(host, Revision())
       }
       host.scheduleViewportUpdate()
       host.publishPendingViewport()
       check(host.takes == takes + 1, "viewport and sheet did not publish together")
-      return immediate
     }
-    check(!publish(76), "unrelated viewport forced a sheet acknowledgement")
-    check(!publish(resize: false), "fixed viewport forced a sheet acknowledgement")
-    host.modals.boundsUpdatePending = true
-    check(publish(84), "viewport blocked the next sheet layout")
+    publish(76)
+    publish(resize: false)
+    publish(84)
     host.entryByNode[7]?.modal_group = 2
-    check(!publish(), "retired page forced a viewport acknowledgement")
+    publish()
     host.entryByNode[7]?.modal_group = 1
     presenter.presented = nil
-    check(!publish(), "detached sheet forced a viewport acknowledgement")
+    publish()
     presenter.presented = nav
     let beforeLayout = probe_owner_calls()
     page.extraRight = 4
@@ -212,7 +320,6 @@ extension FoldHostProbeMain {
     check(probe_owner_calls() == beforeLayout + 1, "viewport swallowed the next sheet layout")
 
     // The presenter can change while the child and window stay still.
-    host.modals.boundsUpdatePending = false
     parent.frame.size.width = 220
     let prior = probe_owner_calls()
     let takes = host.takes
@@ -236,33 +343,6 @@ extension FoldHostProbeMain {
       sibling, rect: sibling.bounds, node: 8, generation: 2, session: host.session!)
     check(host.takes == takes + 2, "missing unrelated owner update")
     check(probe_owner_calls() == prior + 1, "unrelated owner resampled the sheet")
-
-    // The next page layout can arrive while a previous revision is still held.
-    drainOwnerReports()
-    host.acknowledgement = pendingObserver()
-    sample()
-    host.acknowledgement = nil
-    check(!consumeSheetLayout(host), "unchanged sheet requested another update")
-    func heldResize() {
-      host.acknowledgement = pendingObserver()
-      let before = probe_owner_calls()
-      page.bounds.size.width += 10
-      page.setNeedsLayout()
-      page.layoutIfNeeded()
-      drainOwnerReports()
-      check(
-        probe_owner_calls() > before && probe_owner().width == Float(page.bounds.width),
-        "sheet lost the size measured during acknowledgement")
-      host.acknowledgement = nil
-    }
-    heldResize()
-    check(consumeSheetLayout(host), "acknowledgement postponed the measured sheet")
-    check(!consumeSheetLayout(host), "sheet reused the same measurement twice")
-    heldResize()
-    presenter.presented = nil
-    check(!consumeSheetLayout(host), "acknowledgement accepted a detached sheet")
-    presenter.presented = nav
-    check(!consumeSheetLayout(host), "sheet reused the retired measurement")
     host.modals.navigation.removeAll()
     page.host = nil
   }

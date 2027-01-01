@@ -38,9 +38,8 @@ fn structural_rows_do_not_reserve_side_tables_per_node() {
     );
 }
 
-#[cfg(exact_native)]
 #[test]
-fn structural_rows_keep_their_storage_through_native_publication() {
+fn structural_rows_keep_their_storage_through_publication() {
     let mut built = Built::default();
     let fresh = built.fresh_rows.get_or_insert_with(Box::default);
     fresh.texts.insert(2, (Default::default(), "Inbox".into()));
@@ -49,12 +48,12 @@ fn structural_rows_keep_their_storage_through_native_publication() {
         .rows
         .labels
         .insert(1, (Default::default(), "Unread".into()));
-    let (_, rows, _) = built.native_change();
+    let (_, rows, _) = built.build_delta_parts();
     assert_eq!(rows.labels[&1].1, "Unread");
     assert_eq!(rows.texts[&2].1.as_ptr(), address, "copied the new text");
     let copy = rows.clone();
     assert_ne!(copy.texts[&2].1.as_ptr(), address);
-    built.retain_native_rows(rows);
+    built.retain_rows(rows);
     assert_eq!(built.rows.texts[&2].1.as_ptr(), address);
 }
 
@@ -385,6 +384,130 @@ mod refill_equivalence {
         );
     }
 
+    #[cfg(exact_window_rotors)]
+    #[test]
+    fn virtualized_child_keeps_the_mounted_row_name() {
+        let src = r#"component App:
+  view:
+    list height=200 -exact-rotor=Rotor(name="Groups", keys=["A"]):
+      for group in ["A", "B"] key=group:
+        list height=80 virtualized=true estimated-item-height=40:
+          for item in ["X", "Y"] key=item:
+            text item height=40
+"#;
+        let (_, scene, _, _) = boot_pair(src);
+        let rows = &scene.tables().sides.sparse.list_rotors;
+        assert!(rows.values().any(|(_, name)| name == "Groups"), "{rows:?}");
+    }
+
+    #[cfg(exact_window_rotors)]
+    #[test]
+    fn rotor_tracks_an_edit_beyond_the_window() {
+        let src = r#"component App:
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  state rows: string[200] = range(200).map(i => i == 150 ? "C %" : i == 199 ? "" : `Row ${i}`)
+  state keys: string[3] = ["C %", "gone", "C %"]
+  action last:
+    keys = [""]
+  action move:
+    rows = rows.map(r => r == "C %" ? "Row 151" : r == "Row 151" ? "C %" : r)
+  view:
+    column:
+      button "Move" press=move testId="move"
+      button `Tick ${ticks}` press=tick testId="tick"
+      button "Last" press=last testId="last"
+      list height=120 virtualized=true estimated-item-height=40 -exact-rotor=Rotor(name="Missed", keys=keys):
+        for row in rows key=row:
+          text row height=40
+"#;
+        let (mut fast, mut actual, mut oracle, mut expected) = boot_pair(src);
+        let position = |scene: &Snapshot, key: &str| {
+            let rotors = &scene.tables().sides.sparse.list_rotors;
+            assert_eq!(rotors.len(), 1);
+            let wire = &rotors[&u64::from(list_node(scene))].1;
+            let hits = wire.lines().skip(3).collect::<Vec<_>>();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].split(' ').nth(2), Some(key));
+            hits[0].split_once(' ').unwrap().0.parse::<usize>().unwrap()
+        };
+        assert_eq!(position(&actual, "C%20%25"), 150);
+        step_press(
+            &mut fast,
+            &mut actual,
+            &mut oracle,
+            &mut expected,
+            "move",
+            "move C",
+        );
+        assert_eq!(position(&actual, "C%20%25"), 151);
+        let before = fast.table_work().unwrap().sites_projected;
+        step_press(
+            &mut fast,
+            &mut actual,
+            &mut oracle,
+            &mut expected,
+            "tick",
+            "unrelated counter",
+        );
+        assert_eq!(
+            fast.table_work().unwrap().sites_projected - before,
+            1,
+            "only the counter changed"
+        );
+        step_press(
+            &mut fast,
+            &mut actual,
+            &mut oracle,
+            &mut expected,
+            "last",
+            "change the keys",
+        );
+        assert_eq!(position(&actual, ""), 199);
+    }
+
+    #[test]
+    fn replacing_a_page_keeps_the_old_rows_out_of_the_next_copy() {
+        let src = r#"
+routes nav
+  home "/"
+  notfound
+component App
+  state open = true
+  action toggle
+    open = !open
+  view
+    main flex-grow=1
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationBar="auto" flex-grow=1
+          header
+            text (open ? "List" : "Detail") role="heading" aria-level=1
+          button press=toggle testId="toggle"
+            text "Toggle"
+          if open
+            for i in range(128) key=i
+              text `Option ${i}`
+"#;
+        let (mut fast, mut shown, mut oracle, mut expected) = boot_pair(src);
+        for label in ["close", "open", "close again"] {
+            let before = fast.table_work().unwrap();
+            step_press(
+                &mut fast,
+                &mut shown,
+                &mut oracle,
+                &mut expected,
+                "toggle",
+                label,
+            );
+            let after = fast.table_work().unwrap();
+            assert_eq!(
+                after.bytes_copied - before.bytes_copied,
+                shown.tables().extent().1
+            );
+        }
+    }
+
     #[test]
     fn nav_list_sweeps_jumps_heights_header_and_routes_match_full_projection() {
         let src = r##"
@@ -582,6 +705,9 @@ routes nav
   notfound
 component App
   state unread = 2
+  state label = ""
+  action nameTab
+    label = "Settings"
   action pick(name: string)
     nav = select(nav, name)
   action bumpUnread
@@ -606,14 +732,29 @@ component App
         button role="tab" aria-selected=(nav.tab == "feed") press=pick("feed") testId="tab-feed"
           image "symbol:sf/tray" width=18 height=18
           text "Feed"
-          text `${unread}` role="status"
+          row
+            text `${unread}` role="status"
         button role="tab" aria-selected=(nav.tab == "settings") press=pick("settings") testId="tab-settings"
           image "symbol:sf/gear" width=18 height=18
-          text "Settings"
+          text label
       button press=bumpUnread testId="bump-unread"
         text "+1"
+      button press=nameTab testId="name-tab"
+        text "Name"
 "##;
         let (mut fast, mut s_fast, mut oracle, mut s_oracle) = boot_pair(src);
+        // Every tab needs a title. No bar stands yet, and the row that completes one is outside
+        // every page.
+        assert!(s_fast.tables().sides.tab_bars.is_empty());
+        step_press(
+            &mut fast,
+            &mut s_fast,
+            &mut oracle,
+            &mut s_oracle,
+            "name-tab",
+            "tab title",
+        );
+        assert!(!s_fast.tables().sides.tab_bars.is_empty());
         for offset in [140., 280., 420., 560., 140., 0.] {
             step_scroll(
                 &mut fast,
@@ -625,6 +766,7 @@ component App
             );
         }
         // Mutating tab badge outside route content must fall back and stay bit-for-bit identical.
+        let tabs = s_fast.tables().sides.tab_bar_items.clone();
         step_press(
             &mut fast,
             &mut s_fast,
@@ -633,6 +775,7 @@ component App
             "bump-unread",
             "tab badge",
         );
+        assert_ne!(s_fast.tables().sides.tab_bar_items, tabs);
         step_scroll(
             &mut fast,
             &mut s_fast,

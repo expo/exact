@@ -45,7 +45,10 @@ function build(source, mode, data, liveMarkdown = false) {
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
   writeFileSync(join(app, 'app.json'), manifest);
-  if (data) {
+  let env = process.env;
+  if (data?.appRs !== undefined) {
+    writeFileSync(join(app, 'app.rs'), data.appRs);
+  } else if (data) {
     const appJson = JSON.parse(manifest);
     if (liveMarkdown) appJson.web_live_markdown = true;
     appJson.rust = {module: {package: 'row-reader-data'}};
@@ -63,12 +66,13 @@ exact-data-seam = {path = ${JSON.stringify(join(root, 'data/seam'))}}
 [workspace]
 `);
     writeFileSync(join(app, 'rust/src/lib.rs'), data);
+    baker ??= process.env.EXACT_WEB_BAKE ?? tool(root, 'exact-web-bake');
+    env = {...env, EXACT_WEB_BAKE: baker};
   }
   const out = join(app, 'site');
-  if (data) baker ??= process.env.EXACT_WEB_BAKE ?? tool(root, 'exact-web-bake');
   const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json',
     ...(mode === 'development' ? ['--dev'] : [])], {
-    cwd: root, env: data ? {...process.env, EXACT_WEB_BAKE: baker} : process.env,
+    cwd: root, env,
   });
   return {out, result};
 }
@@ -205,6 +209,43 @@ test('the live opt-in cannot discard a baked Markdown row sibling', () => {
   const {result} = build(source, 'release', answer(rows), true);
   assert.equal(result.exitCode, 1);
   assert.match(result.stdout.toString(), /extended row needs a live resource/);
+}, 120000);
+
+test('a release page keeps baked Markdown children beside a live resource', async () => {
+  const rows = ['*one* here', '**two** there'];
+  const source = 'source names() -> string[]:\n  url "https://feed.example/names"\n'
+    + once(fixture(rows), '  view:\n    main:\n',
+      '  resource reply = names() as shape string[] else empty()\n  view:\n    main:\n'
+      + '      text (pending(reply) ? "waiting" : "done") testId="status"\n');
+  const site = publish(source, 'release', answer(rows));
+  const held = withIndex(site, html => once(html, '<script>', `<script>
+    window.published = [...document.querySelectorAll('[data-testid=block] *')];
+    window.fetch = () => new Promise(resolve => window.reply = () => resolve(new Response('[]')));
+  </script><script>`));
+  await open(held, true, async page => {
+    const kept = () => page.evaluate(() => window.published.map(node => node.isConnected && node.textContent));
+    const expected = ['one', ' here', 'two', ' there'];
+    assert.deepEqual(await kept(), expected);
+    await page.evaluate(() => window.reply());
+    await page.getByText('done', {exact: true}).waitFor();
+    assert.deepEqual(await kept(), expected);
+  });
+}, 120000);
+
+test('a baked row draws its atoms with faces that a state holds', async () => {
+  const face = 'AtomFace(source="[Ann](ref:1)", label="Ann Lee", icon="", title="", color="ocean", backgroundColor="", direction="", ariaLabel="")';
+  const rows = ['Ask [Ann](ref:1)', 'Or [Bo](ref:2)'];
+  const source = 'theme:\n  ocean="#123456"\n\natom person link="ref:"\n'
+    + once(once(fixture(rows, {live: true}), declaration, `${declaration}  state faces: AtomFace[] = [${face}]\n`),
+      'markup="markdown"', 'markup="markdown" atoms="person" atomFaces=faces');
+  for (const mode of modes) {
+    await open(publish(source, mode, answer(rows)), true, async page => {
+      await page.getByTestId('advance').click();
+      await page.getByTestId('advance').getByText('1', {exact: true}).waitFor();
+      assert.deepEqual(await page.locator('[data-testid=block] [data-exact-atom]').evaluateAll(all =>
+        all.map(n => [n.textContent, n.style.color])), [['Ann Lee', 'rgb(18, 52, 86)'], ['Bo', '']]);
+    });
+  }
 }, 120000);
 
 async function readRows(page) {
@@ -481,19 +522,24 @@ test('ordinary release emits the constant reader document with zero requests or 
 
 test('Duo Lab’s own document and its constant equivalent publish the same reader', async () => {
   const app = join(root, 'apps/duo-lab');
-  const data = readFileSync(join(app, 'rust/src/lib.rs'), 'utf8');
+  const data = {appRs: readFileSync(join(app, 'app.rs'), 'utf8')};
   const authored = readFileSync(join(app, 'app.contract'), 'utf8');
   const row = exactlyOne(authored.split('\n').filter(line =>
     line.trimStart().startsWith('text block.text markup="markdown"')), 'Duo Lab document row').trimStart();
   const read = '      for block in doc.blocks key=block.id:\n        ' + row + ' testId="block"\n';
-  const declarations = 'type Window = { width: number }\ntype Block = { id: number, text: string }\ntype Document = { blocks: Block[] }\n';
+  // app.rs exports all five answers together. Give it the shapes and calls from the app.
+  const shapes = authored.match(/^type (?:Item|ImageRow|Block|Document|FeedRow|KeyboardRow) = \{[^}]+\}/gm);
+  const calls = authored.match(/^  resource \w+ = (?:items|imageRows|document|feed|keyboardRows)\(\) as shape .+$/gm);
+  assert.equal(shapes?.length, 6);
+  assert.equal(calls?.length, 5);
+  const declarations = 'type Window = { width: number }\n' + shapes.join('\n') + '\n';
   const beforeView = 'routes nav:\n  home "/" render=build\n  detail "/detail" render=request\n'
     + declarations + 'component Reader:\n'
     + '  resource viewport = exactViewport() as shape Window\n';
   const view = '  action goTo(url: string):\n    nav = go(nav, url)\n'
     + '  view:\n    main navigationKey=`${top(nav).id}` navigate=goTo:\n'
     + '      text `${viewport.width}`\n';
-  const reader = beforeView + declaration + view;
+  const reader = beforeView + calls.join('\n') + '\n' + view;
   const plain = publish(reader + once(read, ' markup="markdown"', ''), 'release', data);
   const rows = await open(plain, false, page => page.getByTestId('block').allTextContents());
   assert.equal(rows.length, 155);
@@ -692,24 +738,26 @@ test('quoted Markdown items expose only the bullet and number as markers', async
   });
 });
 
-for (const [name, source, style, indent, marker, text] of [
-  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '', 160, '4. ', 'd'],
-  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 40, '• ', 'row'],
+// The reference dims its marker as the page does: a color and an opacity round differently.
+for (const [name, source, style, dim, indent, marker, text] of [
+  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '',
+    'color:color-mix(in srgb,currentColor 62%,transparent)', 160, '4. ', 'd'],
+  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 'opacity:.62', 40, '• ', 'row'],
 ]) {
   test(name, async () => {
     await markdownPage(source, async block => {
       const actual = await block.screenshot();
       // Replace just the final line with the flat reader's hanging marker.
-      await block.evaluate((el, [indent, marker, text]) => {
+      await block.evaluate((el, [dim, indent, marker, text]) => {
         const line = document.createElement('span');
         line.style.cssText = 'display:block;text-indent:-40px;padding-left:' + indent + 'px';
         const prefix = document.createElement('span');
-        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;opacity:.62';
+        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;' + dim;
         prefix.textContent = marker;
         line.append(prefix, text);
         [...el.querySelectorAll('ol,ul')].at(-1).remove();
         el.append(line);
-      }, [indent, marker, text]);
+      }, [dim, indent, marker, text]);
       assert.ok(actual.equals(await block.screenshot()), name);
     }, style);
   });

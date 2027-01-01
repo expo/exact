@@ -5,12 +5,14 @@
 //! threaded through source loading, resolution, and lowering.
 
 use crate::cache::{FileLoad, SessionCache};
+use crate::lowered::CheckedSelection;
 use crate::retained::RetentionState;
 use crate::workspace_policy::ActivePolicy;
+use crate::CompileError;
 use contract_syntax::File;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::{fs, io};
 
 /// Explicit per-compile context carrying overlays, workspace containment policy,
@@ -19,12 +21,46 @@ use std::{fs, io};
 pub(crate) struct CompileCx<'a> {
     pub(crate) contract_overlays: BTreeMap<PathBuf, Arc<str>>,
     pub(crate) design_overlay: Option<(PathBuf, Arc<str>)>,
+    pub(crate) preview: Option<String>,
+    /// The reader names the declarations as they are written
+    /// ([`contract_syntax::normalize_authored`]).
+    pub(crate) as_written: bool,
+    /// The app whose design an entry that is not `app.contract` takes.
+    pub(crate) design_app: Option<PathBuf>,
     pub(crate) policy: Option<ActivePolicy>,
     pub(crate) cache: Option<&'a mut SessionCache>,
     pub(crate) retention: Option<RetentionState>,
     pub(crate) authored_test: bool,
+    /// The program runs without a host. Unless `page_target` names a platform, it answers as the
+    /// web on every machine.
+    pub(crate) hostless: bool,
+    /// See the same field of [`crate::CompileSession`].
+    pub(crate) spaced_views: bool,
+    pub(crate) page_target: Option<String>,
+    /// The plan is stored as its host reads it, not as a later step of the build changes it.
+    pub(crate) publishing: bool,
+    /// While the whole program is compiled: the program for `page_target` alone, which takes the
+    /// types that the other arms settle.
+    pub(crate) selected: Option<Box<File>>,
+    /// Takes `selected` as soon as it has those types, for the thread that compiles it while the
+    /// rest of the whole program is compiled.
+    pub(crate) selected_ready: Option<mpsc::SyncSender<Box<File>>>,
+    /// How many programs for a target came from that thread.
+    #[cfg(test)]
+    pub(crate) overlapped: usize,
+    /// Compile the two programs one after the other.
+    #[cfg(test)]
+    pub(crate) serial: bool,
+    /// The selection of the language check that this admission follows.
+    pub(crate) checked: Option<CheckedSelection>,
+    /// See the same fields of [`crate::CompileSession`].
+    pub(crate) refuse_whole: bool,
+    pub(crate) took_whole: bool,
+    /// The warnings of that admission's program for its target.
+    pub(crate) target_warnings: Vec<CompileError>,
     pub(crate) verification_entry: Option<PathBuf>,
     pub(crate) observed_paths: Option<&'a mut Vec<PathBuf>>,
+    pub(crate) signatures: Option<Box<crate::edits::SignatureEdits>>,
     pub(crate) diagnostic_sources: Option<BTreeMap<PathBuf, Arc<str>>>,
 }
 
@@ -32,6 +68,25 @@ impl<'a> CompileCx<'a> {
     /// Empty context with no overlays, policy, cache, or retention state.
     pub(crate) fn empty() -> Self {
         Self::default()
+    }
+
+    /// The inputs of this compile without its caches and results, for a compile on another
+    /// thread.
+    pub(crate) fn inputs(&self) -> CompileCx<'static> {
+        CompileCx {
+            contract_overlays: self.contract_overlays.clone(),
+            design_overlay: self.design_overlay.clone(),
+            preview: self.preview.clone(),
+            design_app: self.design_app.clone(),
+            policy: self.policy.clone(),
+            authored_test: self.authored_test,
+            hostless: self.hostless,
+            spaced_views: self.spaced_views,
+            page_target: self.page_target.clone(),
+            publishing: self.publishing,
+            verification_entry: self.verification_entry.clone(),
+            ..CompileCx::default()
+        }
     }
 
     /// Look up an overlaid Contract source text by canonical or raw key.
@@ -98,6 +153,21 @@ impl<'a> CompileCx<'a> {
             cache.intern_data_bytes(&canonical_path.to_path_buf(), bytes)
         } else {
             String::from_utf8(bytes).map(Arc::from)
+        }
+    }
+
+    /// The TypeScript files that the session knows. Give them back with
+    /// [`keep_scripts`](Self::keep_scripts) after the walk.
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn take_scripts(&mut self) -> crate::sources::scripts::Scripts {
+        let cache = self.cache.as_deref_mut();
+        cache.map_or_else(Default::default, |cache| std::mem::take(&mut cache.scripts))
+    }
+
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn keep_scripts(&mut self, scripts: crate::sources::scripts::Scripts) {
+        if let Some(cache) = self.cache.as_deref_mut() {
+            cache.scripts = scripts;
         }
     }
 

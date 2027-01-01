@@ -119,6 +119,106 @@ fn an_alert_is_grouped_into_its_message_and_its_actions() {
 }
 
 #[test]
+fn a_prompt_can_name_its_cancel_action() {
+    let field = r#"  input value=name input=edit aria-label="Name" testId="f""#;
+    let role = r#"-exact-button-role="cancel""#;
+    let cancel = OK.replace("button", &format!("button press=go {role}"));
+    let prompt = dialog(LABELLED, &[field, SAVE, &cancel]);
+    assert_eq!(parts(&prompt), "f actions(save,ok)");
+    let ungrouped = prompt.replace(LABELLED, &format!("{LABELLED} gap=10"));
+    assert_eq!(parts(&ungrouped), "f save cancel(?)");
+    for (source, reason) in [
+        (prompt.replace(role, ""), "one cancel"),
+        (
+            prompt.replace(role, &format!("{role} destructive=true")),
+            "destructive",
+        ),
+        (
+            prompt.replace(&cancel, &cancel.replace("press=go", "")),
+            "already Cancel",
+        ),
+        (
+            prompt.replace(
+                &cancel,
+                &cancel.replace("commandfor=\"c\"", "commandfor=\"x\""),
+            ),
+            "commandfor",
+        ),
+        (
+            prompt.replace(role, &format!("{role} disabled=busy")),
+            "disabled",
+        ),
+        (
+            prompt.replace(LABELLED, &format!("{LABELLED} cancel=go")),
+            "cancel=",
+        ),
+        (dialog(LABELLED, &[field, &cancel, OK]), "second cancel"),
+        (
+            dialog(LABELLED, &[field, &cancel, &cancel]),
+            "second cancel",
+        ),
+        (format!("column\n{cancel}"), "header"),
+    ] {
+        let error = contract::compile(&app(&source)).unwrap_err();
+        assert!(error.message.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn suppression_stays_directly_before_the_actions() {
+    let check = r#"  input type="checkbox" bind=busy aria-label="Do not ask again" testId="box""#;
+    let nested = format!("  {check}");
+    assert_eq!(
+        parts(&dialog(LABELLED, &[check, SAVE, OK])),
+        "box actions(save,ok)"
+    );
+    for rows in [
+        vec![check, check, SAVE, OK],
+        vec![SAVE, check, OK],
+        vec!["  for i in range(2) key=i", &nested, SAVE, OK],
+        vec!["  if busy", &nested, SAVE, OK],
+        vec!["  column", &nested, SAVE, OK],
+        vec![r#"  input type="checkbox" bind=busy"#, SAVE, OK],
+        vec![r#"  input type="checkbox" aria-label="Save""#, SAVE, OK],
+        vec![
+            r#"  input type="checkbox" switch bind=busy aria-label="Save""#,
+            SAVE,
+            OK,
+        ],
+        vec![check, SAVE],
+    ] {
+        let error = contract::compile(&app(&dialog(LABELLED, &rows))).unwrap_err();
+        assert_eq!(error.id, "lower-alertdialog", "{error}");
+    }
+}
+
+#[test]
+fn every_alert_checkbox_requires_a_capable_host() {
+    let path = std::path::Path::new("app.contract");
+    let check = r#"  input type="checkbox" bind=busy aria-label="Suppress""#;
+    let first = dialog(LABELLED, &[check, SAVE, OK]);
+    let second = first.replace(r#""c""#, r#""d""#);
+    let src = app(&format!("{first}\n{second}"));
+    let (plan, map) = contract::compile_path_source_mapped(path, &src).unwrap();
+    let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let plain = contract::compile(&src.replace(" role=\"alertdialog\"", "")).unwrap();
+    for target in ["macos", "web", "ios", "android", "linux", "windows"] {
+        let mapped = contract::check_plan_target(&plan, target, Some(&map), path);
+        let unmapped = contract::check_plan_target(&saved, target, None, path);
+        contract::check_plan_target(&plain, target, None, path).unwrap();
+        if matches!(target, "macos" | "web") {
+            mapped.unwrap();
+            unmapped.unwrap();
+        } else {
+            let errors = mapped.unwrap_err();
+            let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
+            assert_eq!(lines, [13, 19], "{target}");
+            assert_eq!(unmapped.unwrap_err()[0].message, errors[0].message);
+        }
+    }
+}
+
+#[test]
 fn control_flow_of_one_part_moves_into_it_whole() {
     let sometimes =
         "  if busy\n    text \"Busy\" testId=\"b\"\n  else\n    text \"Idle\" testId=\"i\"";
@@ -288,4 +388,33 @@ fn the_message_box_is_a_group_named_by_the_title() {
         named(&dialog(UNLABELLED, &[title, &text("m"), OK])),
         group("Remove Book?")
     );
+}
+
+fn with_cancel(extra: &str) -> String {
+    let button = format!(
+        r#"  button {extra} press=go -exact-button-role="cancel" commandfor="c" command="close""#
+    );
+    app(&dialog(LABELLED, &[&text("question"), SAVE, &button]))
+}
+
+#[test]
+fn alert_cancel_needs_a_name() {
+    let error = contract::compile(&with_cancel("padding=12")).unwrap_err();
+    assert_eq!(error.id, "lower-control-unnamed");
+}
+
+#[test]
+fn alert_cancel_explains_why_it_cannot_supply_a_press_record() {
+    let source = with_cancel("\"Keep\"").replace("action go", "action go(e: MouseEvent)");
+    let error = contract::compile(&source).unwrap_err();
+    assert!(
+        error.message.contains("Cancel button") && error.message.contains("no parameter"),
+        "{error}"
+    );
+}
+
+#[test]
+fn alert_cancel_must_be_available() {
+    let error = contract::compile(&with_cancel("\"Keep\" inert=busy")).unwrap_err();
+    assert!(error.message.contains("inert"), "{error}");
 }

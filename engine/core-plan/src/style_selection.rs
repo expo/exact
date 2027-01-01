@@ -1,9 +1,15 @@
 use crate::sites::{node_bindings, BindingKey};
 use crate::vocab::{NodeType, PropId, StyleId};
-use crate::{support, AdmissionHost, Mounts};
+use crate::{
+    support, Admission, AdmissionHost, Counts, Declaration, Links, Mounts, StyleColumn, StyleLink,
+    StyleUnit,
+};
 use alloc::{format, string::String, vec, vec::Vec};
 use exact_core::layout_seam::eligibility::BoxSummary;
-use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesRow, Plan};
+use exact_core::layout_seam::MAX_LAYOUT_DEPTH;
+use exact_plan::{
+    ArmsId, BindingKind, BindingsId, BindingsRow, NodesId, NodesRow, Plan, SlotsId, Value,
+};
 
 /// The core operand for a schema style row, from the same table admission and mount read.
 pub fn style_operand(id: StyleId) -> Option<exact_core::style_ir::StylePropId> {
@@ -16,6 +22,7 @@ pub fn style_operand(id: StyleId) -> Option<exact_core::style_ir::StylePropId> {
 /// declaration another host honours, which a product links no style for.
 pub fn unread_style(id: StyleId) -> bool {
     support::unread_row(id as u16).is_some()
+        || matches!(id, StyleId::Transform | StyleId::TouchCallout)
         || matches!(
             support::binding(BindingKind::Style, id as u16),
             Some(support::Lower::Metadata)
@@ -27,7 +34,8 @@ pub fn unread_style(id: StyleId) -> bool {
 /// plan that declares a row its product did not select is another plan than the
 /// product's, and admission refuses it by the row's key.
 pub fn unread_rows(p: &Plan) -> u32 {
-    let styles = p.bindings.iter().filter(|b| b.kind == BindingKind::Style);
+    let rows = p.bindings.unique_iter();
+    let styles = rows.filter(|b| b.kind == BindingKind::Style);
     styles.fold(0, |rows, b| rows | support::unread_row(b.id).unwrap_or(0))
 }
 
@@ -67,14 +75,14 @@ fn flow_box(p: &Plan, node: &NodesRow) -> bool {
 fn local_display<const OPTIONAL: bool>(
     p: &Plan,
     b: &BindingsRow,
-    column: Option<crate::StyleColumn>,
+    column: Option<StyleColumn>,
 ) -> bool {
     use exact_plan::{Opcode, SlotsId, Value};
     let Some(slot) = crate::direct(&p.code_at(b.expr), Opcode::LoadSlot).map(SlotsId) else {
         return crate::code::local_display_guard::<OPTIONAL>(p, b);
     };
     // Terminal reload can carry a keyword outside the new plan's choices.
-    column != Some(crate::StyleColumn::Terminal)
+    column != Some(StyleColumn::Terminal)
         && !crate::code::external_slot(p, slot)
         && p.route_hold_slot() != Some(slot)
         // A decoded enum can admit the initial keyword and reject the next assignment.
@@ -83,15 +91,23 @@ fn local_display<const OPTIONAL: bool>(
             .all(|word| Value::str(word).conforms(p, p.slot(slot).ty))
 }
 
+/// Whether a node is a text outside any other. Layout measures it whole, so block and flex are
+/// the same to it. A run is part of the line around it, which block would break.
+fn paragraph(mounts: &Mounts<'_>, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Text as u8 && !crate::runs::in_text(mounts, node)
+}
+
 /// For each binding that can select block, `choice` says whether it can also select none.
 pub fn unsupported_blocks<const OPTIONAL: bool>(
     p: &Plan,
     choice: &dyn Fn(BindingsId) -> Option<bool>,
-    column: Option<crate::StyleColumn>,
+    column: Option<StyleColumn>,
     refuse: &mut dyn FnMut(BindingsId),
 ) {
     let block_token = crate::theme::any_token(p, "block").is_some();
     let none_token = crate::theme::any_token(p, "none").is_some();
+    let mut cache = Default::default();
+    let mounts: Mounts<'_> = Mounts::new(p, &mut cache);
     let mut panels = Vec::new();
     for (index, node) in p.nodes.iter().enumerate() {
         let Some((id, none)) = node
@@ -101,16 +117,24 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
         else {
             continue;
         };
-        let safe = !block_token
+        let alone = !block_token
             && !(none && none_token)
-            && node.node_type == NodeType::View as u8
             && !node
                 .bindings
                 .iter()
-                .any(|o| o != id && p.binding(o).is_style(StyleId::Display))
-            && local_display::<OPTIONAL>(p, &p.binding(id), column)
-            && flow_box(p, &node);
-        panels.push((exact_plan::NodesId(index as u32), id, safe));
+                .any(|o| o != id && p.binding(o).is_style(StyleId::Display));
+        let local = local_display::<OPTIONAL>(p, &p.binding(id), column);
+        // A terminal carries a keyword from another plan, and a saved or late string can hold one
+        // that the app never writes.
+        let foreign = column == Some(StyleColumn::Terminal) && !local
+            || crate::code::value_expr(p, &p.binding(id))
+                .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
+                .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
+        if alone && !foreign && paragraph(&mounts, &node) {
+            continue;
+        }
+        let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);
+        panels.push((NodesId(index as u32), id, safe));
     }
     if panels.is_empty() {
         return;
@@ -151,13 +175,6 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
         }
     }
 
-    /// A paragraph can draw its descendants' glyphs. Only an independent label
-    /// can suppress its drawing and accessibility rows at its own site.
-    pub fn hidden_label(&self, node: &NodesRow) -> bool {
-        crate::visibility::passive_hidden_text(self.mounts.plan, node)
-            && self.mounts.independent(node)
-    }
-
     /// `Some(true)` means the host already honours the opt-out. For `Some(false)`,
     /// admission must find a presenter or refuse the value. Unselected and
     /// unrelated rows return `None`.
@@ -188,9 +205,12 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
                         || matches!(kind, Some(Text | View)) && *passive,
                 );
             }
-            let excluded = match (self.preview || self.host == AppKit, kind) {
-                (true, Some(View | Text | Image | ScrollView | List | Pressable)) => true,
-                (_, Some(Text)) => *passive && !grouped_inline_run(&self.mounts, &node),
+            let excluded = match (self.preview || matches!(self.host, AppKit | UIKit), kind) {
+                (true, Some(Text)) if self.host != UIKit && self.host != AppKit => true,
+                (wide, Some(Text)) => {
+                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node, self.host)
+                }
+                (true, Some(View | Image | ScrollView | List | Pressable)) => true,
                 (_, Some(View)) => *passive,
                 _ => uikit_control,
             };
@@ -199,14 +219,17 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
     }
 }
 
-// UIKit collects a whole paragraph as one label. An exclusion on a run
-// cannot remove its substring from that label's selection document.
-fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &NodesRow) -> bool {
+// A native reader selects a whole paragraph. It cannot omit one run.
+fn grouped_inline_run<const SELECT: u32>(
+    mounts: &Mounts<'_, SELECT>,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> bool {
     let p = mounts.plan;
     use NodeType::{Control, List, Pressable, ScrollView, TextInput, View};
     let boundary = |id, _, _| {
         let n = &p.node(id);
-        selection_boundary(p, n).is_some()
+        selection_boundary(p, id, true).is_some()
             || match NodeType::from_wire(n.node_type) {
                 Some(View) => crate::sites::press_handler(p, n),
                 Some(ScrollView | List | Pressable | Control | TextInput) => true,
@@ -217,14 +240,25 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     mounts
         .ancestors_until(node.parent, node.arm, Some(&text), boundary)
         .into_iter()
-        .any(|at| selection_boundary(p, &p.node(at)) == Some(true))
+        .any(|at| {
+            selection_boundary(p, at, true) == Some(true)
+                && (host != AdmissionHost::AppKit
+                    || crate::literal_text(p, &p.node(at), PropId::SemanticTag) != Some("article"))
+        })
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {
-    node.handlers
-        .iter()
-        .all(|h| p.handler(h).event == exact_plan::EventKind::Selectionchange)
-        && !binds_focus_or_link(p, node)
+    paragraph_handlers(p, node, false)
+}
+
+fn paragraph_handlers(p: &Plan, node: &NodesRow, menus: bool) -> bool {
+    use exact_plan::EventKind;
+    node.handlers.iter().all(|h| match p.handler(h).event {
+        EventKind::Selectionchange => true,
+        EventKind::Contextmenu => menus,
+        EventKind::Atompress => support::ATOM_PRESS,
+        _ => false,
+    }) && !binds_focus_or_link(p, node)
 }
 
 pub fn binds_focus_or_link(p: &Plan, node: &NodesRow) -> bool {
@@ -246,68 +280,231 @@ fn requests_text_selection(p: &Plan, node: &NodesRow) -> bool {
 }
 
 pub fn uses_text_selection(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| selection_binding(p, &b))
+    p.bindings.unique_iter().any(|b| selection_binding(p, &b))
 }
 
-/// A single paragraph uses the native text view. Only an enclosing box
-/// needs an interaction shared by several labels.
-pub fn uses_selection_group(p: &Plan) -> bool {
+/// A single paragraph uses the native text view. An enclosing box needs an interaction shared by
+/// several labels, and so does UIKit's label with the runs of a paragraph.
+pub fn uses_selection_group(p: &Plan, uikit: bool) -> bool {
     uses_text_selection(p)
-        && p.nodes
-            .iter()
-            .any(|n| selection_boundary(p, &n) == Some(true))
+        && (0..p.nodes.len()).any(|i| selection_boundary(p, NodesId(i as u32), uikit) == Some(true))
 }
 
-pub fn uses_selectable_paragraph(p: &Plan) -> bool {
-    (0..p.nodes.len()).any(|i| selectable_text::<{ u32::MAX }>(p, exact_plan::NodesId(i as u32)))
+/// Whether this paragraph is a label with the runs of its elements in UIKit.
+fn labels_runs(p: &Plan, id: NodesId) -> bool {
+    p.node(id).node_type == NodeType::Text as u8 && reads_runs(p, id) && !crate::leaf_test(p)(id)
 }
 
-impl crate::Links {
+pub fn uses_selectable_paragraph(p: &Plan, host: AdmissionHost) -> bool {
+    paragraph_readers::<{ u32::MAX }>(p, host).next().is_some()
+}
+
+impl Links {
     /// A presenter can also load a plan that uses only passive exclusions.
-    pub fn publishes_selectable_text<const SELECT: u32>(
-        &self,
-        p: &Plan,
-        used: &crate::Counts,
-    ) -> bool {
+    pub fn publishes_selectable_text<const SELECT: u32>(&self, p: &Plan, used: &Counts) -> bool {
         support::unread_style::<SELECT>(StyleId::UserSelect as u16)
             && self.native.is_some_and(|n| n.selectable_paragraphs)
             && used.contains_key("style.user_select")
-            && uses_selectable_paragraph(p)
+            && uses_selectable_paragraph(p, AdmissionHost::CURRENT)
     }
 }
 
-pub fn selectable_group(p: &Plan, id: exact_plan::NodesId, b: &BindingsRow) -> bool {
+pub fn selectable_group(
+    p: &Plan,
+    id: NodesId,
+    b: &BindingsRow,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
     let node = p.node(id);
     selection_binding(p, b)
-        && node.node_type == NodeType::View as u8
         && passive(p, &node)
-        && (p.nodes.iter().any(|n| n.parent == Some(id))
-            || crate::sites::mount_parents(p).any(|parent| parent == id))
+        && !leaf(id)
+        && (node.node_type == NodeType::View as u8
+            || labels_runs(p, id) && !crate::tier2::needs_tier2_text(p))
+}
+
+/// Whether a list makes one selection of the text in its rows (LLP 1252.000 D4).
+pub fn selects_rows(p: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::List as u8 && requests_text_selection(p, node)
+}
+
+pub fn uses_row_text(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| selects_rows(p, &node))
+}
+
+/// The lists whose selection has the text of this node. A scroller inside a row does not end it.
+fn selecting_lists<'m, const SELECT: u32>(
+    mounts: &'m Mounts<'_, SELECT>,
+    node: &NodesRow,
+) -> impl Iterator<Item = NodesId> + 'm {
+    let p = mounts.plan;
+    let boundary = |at, _, _| {
+        use NodeType::{ScrollView, View};
+        let node = p.node(at);
+        !matches!(NodeType::from_wire(node.node_type), Some(View | ScrollView))
+            || crate::sites::press_handler(p, &node)
+            || selection_boundary(p, at, false).is_some()
+    };
+    mounts
+        .ancestors_until(node.parent, node.arm, None, boundary)
+        .into_iter()
+        .filter(|&at| selects_rows(p, &p.node(at)))
+}
+
+/// The paragraphs in the selection of a list.
+#[cfg(exact_list_text)]
+pub(crate) fn list_paragraphs<const SELECT: u32>(
+    p: &Plan,
+    list: NodesId,
+) -> alloc::collections::BTreeSet<u32> {
+    let mut cache = Default::default();
+    let mounts = Mounts::<SELECT>::new(p, &mut cache);
+    let mut reader = reader_test::<SELECT>(p, AdmissionHost::AppKit, true);
+    (0..p.nodes.len() as u32)
+        .filter(|&i| {
+            reader(NodesId(i)) && selecting_lists(&mounts, &p.node(NodesId(i))).any(|at| at == list)
+        })
+        .collect()
 }
 
 /// Explicit exclusions and inner groups stop traversal. A selectable
 /// paragraph already has its own native presenter.
-pub(super) fn selection_boundary(p: &Plan, node: &NodesRow) -> Option<bool> {
-    node_bindings(p, node).find_map(|b| {
+pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<bool> {
+    let node = p.node(id);
+    node_bindings(p, &node).find_map(|b| {
         if !b.is_style(StyleId::UserSelect) {
             return None;
         }
         match b.direct_text(p) {
             Some("none") => Some(false),
-            Some("text") if node.node_type == NodeType::View as u8 => Some(true),
+            Some("text")
+                if node.node_type == NodeType::View as u8
+                    || uikit && labels_runs(p, id)
+                    || !uikit && selects_rows(p, &node) =>
+            {
+                Some(true)
+            }
             _ => None,
         }
     })
 }
 
 /// Whether a native text row should present a read-only selectable paragraph.
-pub fn selectable_text<const SELECT: u32>(p: &Plan, id: exact_plan::NodesId) -> bool {
-    support::unread_style::<SELECT>(StyleId::UserSelect as u16) && {
+pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: AdmissionHost) -> bool {
+    reader_test::<SELECT>(p, host, false)(id)
+}
+
+pub fn paragraph_readers<const SELECT: u32>(
+    p: &Plan,
+    host: AdmissionHost,
+) -> impl Iterator<Item = NodesId> + '_ {
+    let mut reader = reader_test::<SELECT>(p, host, false);
+    (0..p.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .filter(move |&id| reader(id))
+}
+
+/// The AppKit group presenter needs at least one reader that inherits from a box.
+pub fn uses_appkit_selection_group(p: &Plan) -> bool {
+    let mut grouped = reader_test::<{ u32::MAX }>(p, AdmissionHost::AppKit, true);
+    (0..p.nodes.len()).any(|i| grouped(NodesId(i as u32)))
+}
+
+// Share the paragraph and glyph analysis across all readers of a plan.
+fn reader_test<const SELECT: u32>(
+    p: &Plan,
+    host: AdmissionHost,
+    groups_only: bool,
+) -> impl FnMut(NodesId) -> bool + '_ {
+    use AdmissionHost::{AppKit, UIKit};
+    let leaf = crate::leaf_test(p);
+    let mut split = None;
+    let mut glyphs = None;
+    move |id| {
+        if !support::unread_style::<SELECT>(StyleId::UserSelect as u16) {
+            return false;
+        }
         let node = p.node(id);
-        node.node_type == NodeType::Text as u8
-            && requests_text_selection(p, &node)
-            && passive(p, &node)
+        if node.node_type != NodeType::Text as u8
+            || !paragraph_handlers(
+                p,
+                &node,
+                host == AdmissionHost::AndroidCanvas || host == AppKit && PARAGRAPH_MENUS,
+            )
+        {
+            return false;
+        }
+        if requests_text_selection(p, &node) {
+            return !groups_only && (host != UIKit || !labels_runs(p, id));
+        }
+        if !matches!(host, UIKit | AppKit)
+            || selection_boundary(p, id, false).is_some()
+            || host == UIKit
+                && (!leaf(id) || node_bindings(p, &node).any(|b| b.is_style(StyleId::TextBoxTrim)))
+        {
+            return false;
+        }
+        let mut cache = Default::default();
+        let mounts = Mounts::<SELECT>::new(p, &mut cache);
+        // Article navigation crosses independent scrollers. A drag selection stops there.
+        let inherits = |article: bool| {
+            let boundary = |at, _, _| {
+                let parent = p.node(at);
+                !(parent.node_type == NodeType::View as u8
+                    || article && parent.node_type == NodeType::ScrollView as u8)
+                    || crate::sites::press_handler(p, &parent)
+                    || selection_boundary(p, at, false).is_some()
+            };
+            mounts
+                .ancestors_until(node.parent, node.arm, None, boundary)
+                .into_iter()
+                .any(|at| {
+                    let parent = p.node(at);
+                    parent.node_type == NodeType::View as u8
+                        && requests_text_selection(p, &parent)
+                        && (crate::literal_text(p, &parent, PropId::SemanticTag) == Some("article"))
+                            == article
+                        && (article || passive(p, &parent))
+                })
+        };
+        let grouped = || inherits(false) || selecting_lists(&mounts, &node).next().is_some();
+        (host == AppKit && grouped() || !groups_only && inherits(true))
+            && (leaf(id)
+                || !split
+                    .get_or_insert_with(|| crate::runs::split_paragraphs(&mounts))
+                    .contains(&id))
+            && crate::runs::native_paragraph(&mounts, id, host, &mut glyphs)
     }
+}
+
+pub fn paragraph_context_menu(p: &Plan, node: &NodesRow) -> bool {
+    text_context_menu(p, node) && requests_text_selection(p, node)
+}
+
+pub fn text_context_menu(p: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Text as u8
+        && (crate::handles(p, node, exact_plan::EventKind::Contextmenu)
+            || node_bindings(p, node).any(|b| b.is_prop(PropId::ContextPopover)))
+}
+
+pub const PARAGRAPH_MENUS: bool = cfg!(any(not(exact_core_product), exact_mac_paragraph_menus));
+
+/// A named popover can be unmounted. The text menu still needs a static decision.
+pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
+    let Some(handler) = node
+        .handlers
+        .iter()
+        .map(|id| p.handler(id))
+        .find(|h| h.event == exact_plan::EventKind::Contextmenu)
+    else {
+        return Some(false);
+    };
+    crate::wheel_consumption(p, handler.action)
+}
+
+/// Whether the text of this paragraph comes from its runs alone.
+pub fn reads_runs(p: &Plan, id: NodesId) -> bool {
+    !node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::Text) || b.is_prop(PropId::Datetime))
 }
 
 fn literal_none(p: &Plan, b: &BindingsRow) -> bool {
@@ -339,15 +536,16 @@ pub fn suppress_focus_ring<const SELECT: u32>(p: &Plan, node: &NodesRow) -> bool
         && !(node.node_type == NodeType::Text as u8 && passive(p, node))
 }
 
-fn grid_binding(b: &BindingsRow) -> bool {
+pub fn grid_binding(b: &BindingsRow) -> bool {
     b.is_style(StyleId::GridTemplateColumns)
+        || (cfg!(exact_grid_rows) && b.is_style(StyleId::GridTemplateRows))
 }
 
 /// Whether a grid or list binding can read the frame that owns its guard.
 pub fn grid_guard_in_scope<const COMPONENTS: bool>(
     p: &Plan,
-    arm: Option<exact_plan::ArmsId>,
-    owner: exact_plan::ArmsId,
+    arm: Option<ArmsId>,
+    owner: ArmsId,
 ) -> bool {
     if COMPONENTS {
         crate::display_scope::guard_in_scope(p, arm, owner)
@@ -362,7 +560,7 @@ pub fn grid_guard_in_scope<const COMPONENTS: bool>(
 /// table. Literal templates and the keyed forest use the mounted table.
 pub fn grid_style_links(p: &Plan) -> (bool, bool) {
     let (mut choices, mut mounted) = (false, false);
-    for b in p.bindings.iter().filter(grid_binding) {
+    for b in p.bindings.unique_iter().filter(grid_binding) {
         let literal = crate::direct(&p.code_at(b.expr), exact_plan::Opcode::Str).is_some();
         choices |= !literal;
         mounted |= literal;
@@ -402,48 +600,21 @@ pub fn grid_template_id<const CHOICES: bool>(p: &Plan, b: &BindingsRow, word: &s
     grid_templates::<CHOICES>(p, b).find_map(|(id, s)| (s == word).then_some(id))
 }
 
-/// The fewest columns need the most rows. Every alternative must be linked.
-pub fn grid_column_count<const CHOICES: bool>(
+/// The fewest tracks a binding can choose. Every alternative must be linked.
+pub fn grid_track_count<const CHOICES: bool>(
     p: &Plan,
     b: &BindingsRow,
-    columns: fn(&str) -> Option<usize>,
+    tracks: fn(&str) -> Option<usize>,
 ) -> Option<usize> {
     let mut templates = grid_templates::<CHOICES>(p, b);
-    let first = columns(templates.next()?.1)?;
-    templates.try_fold(first, |count, (_, word)| Some(count.min(columns(word)?)))
-}
-
-pub(super) fn centered_caption<'a>(
-    p: &Plan,
-    button: usize,
-    text: usize,
-    literal: impl Fn(exact_plan::BindingsId) -> Option<&'a crate::translate::Binding>,
-) -> bool {
-    use crate::translate::Binding;
-    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
-    use exact_plan::NodesId;
-
-    let caption = p.node(NodesId(text as u32));
-    caption.parent == Some(NodesId(button as u32))
-        && caption.node_type == NodeType::Text as u8
-        && caption
-            .bindings
-            .iter()
-            .filter(|&id| p.binding(id).is_style(StyleId::TextAlign))
-            .last()
-            .is_some_and(|id| {
-                p.binding(id).written
-                    && matches!(
-                        literal(id),
-                        Some(Binding::Style(P::TEXT_ALIGN, V::Keyword(2)))
-                    )
-            })
+    let first = tracks(templates.next()?.1)?;
+    templates.try_fold(first, |count, (_, word)| Some(count.min(tracks(word)?)))
 }
 
 pub fn position_choices(p: &Plan) -> u32 {
     let bound = p
         .bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::PositionType) && crate::literal_value(p, &b).is_none());
     u32::from(bound) * (crate::POSITION_CHOICES | crate::STATEFUL)
 }
@@ -453,25 +624,25 @@ pub fn position_choices(p: &Plan) -> u32 {
 #[derive(Clone, Copy)]
 pub(super) struct Positions {
     pub(super) mask: u8,
-    guard: Option<(exact_plan::SlotsId, [u8; 2])>,
+    guard: Option<(SlotsId, [u8; 2])>,
 }
 
 impl Positions {
     pub(super) fn of<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
-        styles: Option<&crate::StyleUnit>,
+        styles: Option<&StyleUnit>,
     ) -> Option<Self> {
         use crate::{Declaration, StyleValue};
         let parse = styles?.parse;
-        let keyword = |value: &exact_plan::Value| match parse(p, b, value)? {
-            Declaration::Set(StyleValue::Keyword(k @ 0..=3)) => Some(1u8 << k),
+        let keyword = |value: &Value| match parse(p, b, value)? {
+            Declaration::Set(StyleValue::Keyword(k @ 0..=4)) => Some(1u8 << k),
             Declaration::Clear => Some(1),
             _ => None,
         };
         if let Some((Some(slot), [(_, yes), (_, no)])) = crate::code::string_choice(p, b) {
-            let a = keyword(&exact_plan::Value::str(yes))?;
-            let b = keyword(&exact_plan::Value::str(no))?;
+            let a = keyword(&Value::str(yes))?;
+            let b = keyword(&Value::str(no))?;
             return Some(Self {
                 mask: a | b,
                 guard: Some((slot, [a, b])),
@@ -485,7 +656,7 @@ impl Positions {
         Some(Self { mask, guard: None })
     }
 
-    fn possible(self, guard: Option<(exact_plan::SlotsId, usize)>) -> u8 {
+    fn possible(self, guard: Option<(SlotsId, usize)>) -> u8 {
         match (self.guard, guard) {
             (Some((a, arms)), Some((b, i))) if a == b => arms[i],
             _ => self.mask,
@@ -496,7 +667,7 @@ impl Positions {
 pub(super) fn solver_gaps(
     positions: impl Fn(usize) -> Option<u8>,
     plan: &Plan,
-    styles: Option<&crate::StyleUnit>,
+    styles: Option<&StyleUnit>,
     boxes: &[BoxSummary],
     parent: impl Fn(usize) -> Option<usize>,
     gap: impl FnMut(&'static str),
@@ -506,9 +677,10 @@ pub(super) fn solver_gaps(
         parent,
         |node| {
             let grid = styles?.grid?;
-            let n = plan.node(exact_plan::NodesId(node as u32));
-            let binding = node_bindings(plan, &n).filter(grid_binding).last()?;
-            (grid.columns)(plan, &binding)
+            let n = plan.node(NodesId(node as u32));
+            let columns = |b: &BindingsRow| b.is_style(StyleId::GridTemplateColumns);
+            let binding = node_bindings(plan, &n).filter(columns).last()?;
+            (grid.tracks)(plan, &binding)
         },
         positions,
         gap,
@@ -518,26 +690,30 @@ pub(super) fn solver_gaps(
 /// Whether the plan declares a property consumed by extended text measurement.
 pub fn measures_typography(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|binding| typography_style(&binding))
 }
 
-pub(super) fn typography_style(b: &BindingsRow) -> bool {
+pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
-    matches!(
-        b.style_id(),
-        Some(
-            LetterSpacing
-                | LineClamp
-                | WhiteSpace
-                | TextOverflow
-                | OverflowWrap
-                | Hyphens
-                | TextWrapStyle
-                | TextBoxTrim
-                | TextBoxEdge
+    b.is_prop(PropId::Lang)
+        || matches!(
+            b.style_id(),
+            Some(
+                LetterSpacing
+                    | LineClamp
+                    | WhiteSpace
+                    | TextOverflow
+                    | OverflowWrap
+                    | Hyphens
+                    | TextWrapStyle
+                    | WritingMode
+                    | ContentTransition
+                    | TextBoxTrim
+                    | TextBoxEdge
+                    | Fit
+            )
         )
-    )
 }
 
 pub(super) fn stacking_style(b: &BindingsRow) -> bool {
@@ -546,14 +722,14 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
         || b.is_prop(PropId::ButtonStyle)
         || matches!(
             b.style_id(),
-            Some(ZIndex | Opacity | Translate | Scale | Rotate)
+            Some(ZIndex | Order | Opacity | Translate | Scale | Rotate)
         )
 }
 
 pub(super) fn percent_block_offset<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
-    style: Option<&crate::StyleUnit>,
+    style: Option<&StyleUnit>,
 ) -> bool {
     use exact_core::style_ir::StyleValue;
     if !(b.is_style(StyleId::Top) || b.is_style(StyleId::Bottom)) {
@@ -561,7 +737,7 @@ pub(super) fn percent_block_offset<const SELECT: u32>(
     }
     let mut percent = false;
     let proven = crate::code::guarded_values::<SELECT>(p, b, |v| {
-        if let crate::Declaration::Set(value) = (style?.parse)(p, b, &v)? {
+        if let Declaration::Set(value) = (style?.parse)(p, b, &v)? {
             percent |= matches!(value, StyleValue::Percent(_))
                 || matches!(value, StyleValue::Calc(v) if v.basis_points != 0);
         }
@@ -572,14 +748,14 @@ pub(super) fn percent_block_offset<const SELECT: u32>(
 
 const OFFSET_BASIS_KEY: &str = "layout.computed-offset-basis";
 
-pub fn needs_offset_bases(used: &crate::Counts) -> bool {
+pub fn needs_offset_bases(used: &Counts) -> bool {
     used.contains_key(OFFSET_BASIS_KEY)
 }
 
 /// A product without percentage offsets omits the checks and their root count.
 pub struct OffsetLink {
-    pub(crate) covers: fn(&mut OffsetBases, &Plan, &NodesRow, crate::StyleLink, bool) -> bool,
-    pub(crate) record: fn(OffsetBases, &mut crate::Admission),
+    pub(crate) covers: fn(&mut OffsetBases, &Plan, &NodesRow, StyleLink, bool) -> bool,
+    pub(crate) record: fn(OffsetBases, &mut Admission),
 }
 
 pub const OFFSET_BASES: OffsetLink = OffsetLink {
@@ -587,7 +763,7 @@ pub const OFFSET_BASES: OffsetLink = OffsetLink {
     record: OffsetBases::record,
 };
 
-fn offset_input(p: &Plan, b: &BindingsRow, parse: crate::StyleLink, terminal: bool) -> bool {
+fn offset_input(p: &Plan, b: &BindingsRow, parse: StyleLink, terminal: bool) -> bool {
     use exact_core::style_ir::{StylePropId as P, StyleValue};
     let property = match StyleId::from_bit(b.id.into()) {
         Some(StyleId::Top) => P::TOP,
@@ -600,23 +776,17 @@ fn offset_input(p: &Plan, b: &BindingsRow, parse: crate::StyleLink, terminal: bo
         // accept other spellings or round a length through f32.
         let exact = crate::baked::scalar(property, v, None)?;
         let ok = (property != P::HEIGHT || matches!(exact, StyleValue::Length(_)))
-            && parse(p, b, v)? == crate::Declaration::Set(exact);
+            && parse(p, b, v)? == Declaration::Set(exact);
         ok.then_some(())
     })
 }
 
 /// Siblings share one proof, including the scan of all writes to a bound height.
 #[derive(Default)]
-pub(super) struct OffsetBases(alloc::collections::BTreeMap<exact_plan::NodesId, bool>);
+pub(super) struct OffsetBases(alloc::collections::BTreeMap<NodesId, bool>);
 
 impl OffsetBases {
-    fn covers(
-        &mut self,
-        p: &Plan,
-        node: &NodesRow,
-        parse: crate::StyleLink,
-        terminal: bool,
-    ) -> bool {
+    fn covers(&mut self, p: &Plan, node: &NodesRow, parse: StyleLink, terminal: bool) -> bool {
         let Some(parent) = node
             .parent
             .filter(|_| node.surface.is_none() && node.arm.is_none())
@@ -658,7 +828,7 @@ impl OffsetBases {
                 .or_insert_with(|| definite_root_height(p, parent, parse, terminal))
     }
 
-    fn record(self, admission: &mut crate::Admission) {
+    fn record(self, admission: &mut Admission) {
         let roots = self.0.values().filter(|&&fixed| fixed).count();
         if roots != 0 {
             admission.count(OFFSET_BASIS_KEY.into(), roots, true);
@@ -680,13 +850,48 @@ fn root_view(root: &NodesRow) -> bool {
         && root.node_type == NodeType::View as u8
 }
 
+/// A component body can have callers with different heights. Only a document
+/// root can resolve a percentage against the viewport at build time.
+pub(super) fn definite_image_height(p: &Plan, mut node: NodesRow) -> bool {
+    use exact_core::style_ir::StylePropId;
+    loop {
+        let mut height = None;
+        let mut in_flow = true;
+        for b in node_bindings(p, &node) {
+            if b.is_prop(PropId::Popover)
+                || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
+            {
+                return false;
+            }
+            match b.style_id() {
+                Some(StyleId::Height) if height.is_none() => height = Some(b),
+                Some(StyleId::Height) => return false,
+                Some(StyleId::PositionType) => {
+                    in_flow &= unthemed_literal(p, &b).is_some_and(|v| {
+                        matches!(v.as_str(), Some("static" | "relative" | "sticky"))
+                    });
+                }
+                _ => {}
+            }
+        }
+        let Some(height) = height
+            .and_then(|b| unthemed_literal(p, &b))
+            .and_then(|v| crate::baked::scalar(StylePropId::HEIGHT, &v, None))
+        else {
+            return false;
+        };
+        if let Some(definite) = height.definite_image_height(in_flow) {
+            return definite;
+        }
+        let Some(parent) = crate::sites::enclosing_row(p, &node) else {
+            return node.arm.is_none() && node.surface.is_none();
+        };
+        node = p.node(parent);
+    }
+}
+
 /// Only block flow is proven here. A grid item resolves against its grid area.
-fn definite_root_height(
-    p: &Plan,
-    parent: exact_plan::NodesId,
-    parse: crate::StyleLink,
-    terminal: bool,
-) -> bool {
+fn definite_root_height(p: &Plan, parent: NodesId, parse: StyleLink, terminal: bool) -> bool {
     let root = p.node(parent);
     if !root_view(&root) {
         return false;
@@ -707,7 +912,7 @@ fn definite_root_height(
     height.is_some_and(|b| offset_input(p, &b, parse, terminal))
 }
 
-pub(super) fn paint_order_key<const SELECT: u32>(links: crate::Links) -> &'static str {
+pub(super) fn paint_order_key<const SELECT: u32>(links: Links) -> &'static str {
     if SELECT & links.property_mask & crate::PAINT_ORDER != 0 {
         "layout.positioned-paint-order"
     } else {
@@ -715,12 +920,13 @@ pub(super) fn paint_order_key<const SELECT: u32>(links: crate::Links) -> &'stati
     }
 }
 
-pub fn needs_paint_order(counts: &crate::Counts) -> bool {
+pub fn needs_paint_order(counts: &Counts) -> bool {
     [
         "layout.positioned-paint-order",
         "layout.image-paint-order",
         "node.Canvas",
         "style.z_index",
+        "style.order",
         "style.opacity",
         "style.translate",
         "style.scale",
@@ -733,11 +939,13 @@ pub fn needs_paint_order(counts: &crate::Counts) -> bool {
 }
 
 pub(super) fn binding_name(b: &BindingsRow) -> String {
-    let (kind, rows) = match b.kind {
-        BindingKind::Prop => ("prop", crate::catalog::PROPS),
-        BindingKind::Style => ("style", crate::catalog::STYLES),
-    };
-    ordinal(kind, rows, b.id)
+    match b.kind {
+        BindingKind::Prop => ordinal("prop", crate::catalog::PROPS, b.id),
+        BindingKind::Style => match support::style_name(b.id) {
+            Some(name) => crate::catalog::qualified("style.", name),
+            None => format!("style.unknown-{}", b.id),
+        },
+    }
 }
 
 pub(super) fn ordinal(kind: &str, rows: &[(u16, &'static str)], id: u16) -> String {
@@ -747,8 +955,8 @@ pub(super) fn ordinal(kind: &str, rows: &[(u16, &'static str)], id: u16) -> Stri
     }
 }
 
-fn is_terminal_dialog(p: &Plan, links: crate::Links, declaration: exact_plan::NodesId) -> bool {
-    links.style_column == Some(crate::StyleColumn::Terminal)
+fn is_terminal_dialog(p: &Plan, links: Links, declaration: NodesId) -> bool {
+    links.style_column == Some(StyleColumn::Terminal)
         && node_bindings(p, &p.node(declaration)).any(|b| {
             b.is_prop(PropId::SemanticTag)
                 && matches!(
@@ -760,14 +968,14 @@ fn is_terminal_dialog(p: &Plan, links: crate::Links, declaration: exact_plan::No
 
 pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geometry";
 
-fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
+pub(super) fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<Value> {
     crate::literal_value(p, b).filter(|v| {
         v.as_str()
             .is_none_or(|s| crate::theme::any_token(p, s).is_none())
     })
 }
 
-fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
+fn plain_viewport_root(p: &Plan, id: NodesId) -> bool {
     use exact_core::layout_seam::eligibility::viewport_edge;
     use exact_core::style_ir::{literal, StylePropId as P};
     let root = p.node(id);
@@ -844,9 +1052,8 @@ fn viewport_roots(p: &Plan, boxes: &[BoxSummary]) -> Vec<bool> {
         }
     }
     for (i, c) in fixed.iter_mut().enumerate() {
-        *c = *c
-            && boxes[i].viewport_with_zero_minima()
-            && plain_viewport_root(p, exact_plan::NodesId(i as u32));
+        *c =
+            *c && boxes[i].viewport_with_zero_minima() && plain_viewport_root(p, NodesId(i as u32));
     }
     fixed
 }
@@ -854,7 +1061,7 @@ fn viewport_roots(p: &Plan, boxes: &[BoxSummary]) -> Vec<bool> {
 pub(super) fn positioned_gaps<const SELECT: u32>(
     choices: &[Option<Positions>],
     p: &Plan,
-    links: crate::Links,
+    links: Links,
     boxes: &[BoxSummary],
     children: &[usize],
     layout_parent: impl Fn(usize) -> Option<usize>,
@@ -864,12 +1071,15 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
     let mut zero_minima = 0;
     let mut roots = None;
     let mut report = |node: usize, reason| {
-        let declaration = exact_plan::NodesId(node as u32);
-        // Terminal and native modal dialogs are anchored against the viewport
-        // out of flow, independent of the document root's containing block.
+        let declaration = NodesId(node as u32);
+        // Dialogs and share templates have a containing block of their own.
         if matches!(reason, PositionedGap::ViewportGeometry { .. })
             && (is_terminal_dialog(p, links, declaration)
-                || crate::sites::dialog_block(p, &p.node(declaration)))
+                || crate::sites::dialog_block(p, &p.node(declaration))
+                || cfg!(exact_out_of_flow)
+                    && crate::literal_text(p, &p.node(declaration), PropId::SemanticTag)
+                        .and_then(crate::sites::report_scale)
+                        .is_some())
         {
             return;
         }
@@ -898,7 +1108,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
         // A region inside the window cannot create a sibling of its ancestors.
         if p.regions.is_empty() || window_children {
             let mut at = p.node(declaration).parent;
-            for _ in 0..exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+            for _ in 0..MAX_LAYOUT_DEPTH {
                 let Some(parent) = at else { break };
                 at = p.node(parent).parent;
                 if at.is_none() {
@@ -936,7 +1146,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
                     projected[node].set_position(if mask & 4 != 0 { 2 } else { 1 });
                 }
                 let mut at = layout_parent(node);
-                for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+                for _ in 0..boxes.len() {
                     let Some(id) = at else { break };
                     if let Some(c) = choice(id) {
                         projected[id].set_position(u8::from(c.possible(key) & 1 == 0));

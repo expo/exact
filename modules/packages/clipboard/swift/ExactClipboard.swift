@@ -1,9 +1,9 @@
 // Native Apple (iOS/macOS) session adapter for `@exact/clipboard`
 // (LLP 1172.008 E2/E3/E7/E12, LLP 1172.008.000 §3.7, LLP 1209.003 D1).
 // Conforms to the generated `ExactClipboardCoreSlice`. HTML and PNG/APNG go through the one
-// shared Rust sanitizer over its C ABI (`include/exact_clipboard.h`); this file sanitizes
-// nothing itself. Operations run off the main actor (affinity `pool`) and hop to it only to
-// touch the pasteboard. Session-scoped, with zero process-wide mutable state (P12).
+// shared Rust sanitizer (`Sanitizer.swift`); this file sanitizes nothing itself.
+// Operations run off the main actor (affinity `pool`) and hop to it only to touch the
+// pasteboard. Session-scoped, with zero process-wide mutable state (P12).
 
 import ExactClipboardFFI
 import ExactModules
@@ -17,84 +17,6 @@ import os
 #if canImport(AppKit)
   import AppKit
 #endif
-
-/// Runs one shared Rust sanitizer over `input`, answering its bytes or its wire code.
-func exactClipboardSanitize(
-  _ input: [UInt8],
-  with sanitize: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<ExactClipboardBuffer>?) ->
-    Int32
-) -> Result<[UInt8], ExactClipboardRefusal> {
-  var buffer = ExactClipboardBuffer(ptr: nil, len: 0)
-  let status = input.withUnsafeBufferPointer { raw in
-    sanitize(raw.baseAddress, raw.count, &buffer)
-  }
-  defer { exact_clipboard_buffer_free(&buffer) }
-  guard status == 0 else {
-    return .failure(
-      ExactClipboardRefusal(code: String(cString: exact_clipboard_status_code(status))))
-  }
-  guard let ptr = buffer.ptr else {
-    return .success([])
-  }
-  return .success(Array(UnsafeBufferPointer(start: ptr, count: buffer.len)))
-}
-
-/// The plain-text alternative of HTML the shared sanitizer wrote: its text runs, a line break
-/// for each `br` and `hr`, one where a block opens or closes between two texts, and its five
-/// escapes decoded. A literal line break in the text and each `br` stay, trailing or not; a
-/// block's break is written only between texts, and never after a line break. The sanitizer's
-/// output escapes every `<` in text and attribute values, so each `<` here opens a tag. The
-/// scan reads Unicode scalars: a combining mark after `>` or `;` joins it in one `Character` but
-/// never hides it from the scan.
-func exactClipboardPlainText(sanitizedHtml html: String) -> String {
-  let breaks: Set<String> = ["br", "hr"]
-  let blocks: Set<String> = [
-    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "pre", "ul", "ol",
-    "table",
-  ]
-  let escapes: [String: Unicode.Scalar] = [
-    "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&",
-  ]
-  let scalars = Array(html.unicodeScalars)
-  var text = String.UnicodeScalarView()
-  var blockEnded = false
-  func put(_ scalar: Unicode.Scalar) {
-    if blockEnded {
-      text.append("\n")
-      blockEnded = false
-    }
-    text.append(scalar)
-  }
-  var at = 0
-  while at < scalars.count {
-    if scalars[at] == "<", let close = scalars[at...].firstIndex(of: ">") {
-      let inside = scalars[(at + 1)..<close].prefix { $0 != " " }
-      let tag = String(String.UnicodeScalarView(inside))
-      if breaks.contains(tag) {
-        put("\n")
-      } else if blocks.contains(tag.hasPrefix("/") ? String(tag.dropFirst()) : tag),
-        let last = text.last, last != "\n"
-      {
-        blockEnded = true
-      }
-      at = close + 1
-    } else if scalars[at] == "&", let end = scalars[at...].prefix(6).firstIndex(of: ";"),
-      let decoded = escapes[String(String.UnicodeScalarView(scalars[at...end]))]
-    {
-      put(decoded)
-      at = end + 1
-    } else {
-      put(scalars[at])
-      at += 1
-    }
-  }
-  return String(text)
-}
-
-/// A sanitizer refusal, named by the wire code the Rust sanitizer gives it.
-struct ExactClipboardRefusal: Error, Sendable, Equatable {
-  let code: String
-}
 
 /// Session-scoped Apple pasteboard adapter for `@exact/clipboard`.
 /// Refuses calls after `destroy(sessionId:)` and unlinks every session temp spill file.
@@ -199,76 +121,79 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     if raw.count > Self.maxClipboardBytes {
       throw Self.tooLarge("clipboard HTML")
     }
-    let clean: String
-    switch exactClipboardSanitize(Array(raw), with: exact_clipboard_sanitize_html) {
-    case .success(let bytes):
-      clean = String(decoding: bytes, as: UTF8.self)
-    case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":
-      throw Self.tooLarge("clipboard HTML")
-    case .failure(let refusal):
-      throw ModuleCallError.custom(code: "SANITIZE_FAILED", message: refusal.code)
+    if let text = args.text, text.utf8.count > Self.maxClipboardBytes {
+      throw Self.tooLarge("clipboard text")
     }
     #if os(tvOS)
       throw Self.noPasteboard
-    #elseif canImport(UIKit)
-      let name = pasteboardName
-      let data = Data(clean.utf8)
-      let plain = exactClipboardPlainText(sanitizedHtml: clean)
-      try await MainActor.run {
-        try Self.board(name).setItems([
-          [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]
-        ])
+    #else
+      let clean: String
+      let plain: String
+      switch exactClipboardSanitize(Array(raw), with: exact_clipboard_sanitize_html) {
+      case .success(let bytes):
+        clean = String(decoding: bytes, as: UTF8.self)
+        plain = try args.text ?? exactClipboardPlainText(sanitizedHtml: bytes)
+      case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":
+        throw Self.tooLarge("clipboard HTML")
+      case .failure(let refusal):
+        throw ModuleCallError.custom(code: "SANITIZE_FAILED", message: refusal.code)
       }
-    #elseif canImport(AppKit)
       let name = pasteboardName
-      let plain = exactClipboardPlainText(sanitizedHtml: clean)
-      try await MainActor.run {
-        // The board is cleared only once the item holds both forms.
-        let item = NSPasteboardItem()
-        guard item.setString(clean, forType: .html), item.setString(plain, forType: .string)
-        else {
-          throw Self.writeFailed("the HTML pasteboard item could not take its HTML and text")
+      #if canImport(UIKit)
+        let data = Data(clean.utf8)
+        try await MainActor.run {
+          try Self.board(name).setItems([
+            [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]
+          ])
         }
-        let pasteboard = Self.board(name)
-        pasteboard.clearContents()
-        guard pasteboard.writeObjects([item]) else {
-          throw Self.writeFailed("the pasteboard refused the HTML item")
+      #elseif canImport(AppKit)
+        try await MainActor.run {
+          // The board is cleared only once the item holds both forms.
+          let item = NSPasteboardItem()
+          guard item.setString(clean, forType: .html), item.setString(plain, forType: .string)
+          else {
+            throw Self.writeFailed("the HTML pasteboard item could not take its HTML and text")
+          }
+          let pasteboard = Self.board(name)
+          pasteboard.clearContents()
+          guard pasteboard.writeObjects([item]) else {
+            throw Self.writeFailed("the pasteboard refused the HTML item")
+          }
         }
-      }
-    #endif
-    #if !os(tvOS)
+      #endif
       return clean
     #endif
   }
 
   /// Sanitizes a PNG/APNG through the shared Rust sanitizer and writes the kept chunks.
   public func writePng(context: CallContext, args: ExactClipboard_WritePngArgs) async throws {
+    try await writePng(context: context, args: args, whileMounted: { true })
+  }
+
+  public func writePng(
+    context: CallContext, args: ExactClipboard_WritePngArgs,
+    whileMounted: @escaping @MainActor @Sendable () -> Bool
+  ) async throws {
     try admit("writePng", context, needsActivation: false)
-    if args.png.count > Self.maxClipboardBytes {
-      throw Self.tooLarge("clipboard PNG")
-    }
-    let clean: Data
-    switch exactClipboardSanitize(args.png, with: exact_clipboard_sanitize_png) {
-    case .success(let bytes):
-      clean = Data(bytes)
-    case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":
-      throw Self.tooLarge("clipboard PNG")
-    case .failure(let refusal):
-      throw ModuleCallError.custom(code: "INVALID_PNG", message: refusal.code)
-    }
+    let clean = try exactClipboardPNG(args.png)
     #if os(tvOS)
       throw Self.noPasteboard
-    #elseif canImport(UIKit)
+    #else
       let name = pasteboardName
       try await MainActor.run {
-        try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
-      }
-    #elseif canImport(AppKit)
-      let name = pasteboardName
-      await MainActor.run {
-        let pasteboard = Self.board(name)
-        pasteboard.clearContents()
-        pasteboard.setData(clean, forType: .png)
+        guard !Task.isCancelled, canWriteText(), whileMounted() else {
+          throw ModuleCallError.custom(
+            code: "FOREGROUND_REQUIRED", message: "writePng requires a mounted foreground session")
+        }
+        #if canImport(UIKit)
+          try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
+        #elseif canImport(AppKit)
+          let pasteboard = Self.board(name)
+          pasteboard.clearContents()
+          guard pasteboard.setData(clean, forType: .png) else {
+            throw Self.writeFailed("the pasteboard refused the PNG")
+          }
+        #endif
       }
     #endif
   }

@@ -3,9 +3,7 @@
 //! their declared form, numbers at their widths' edges, and words checked where
 //! they are used (LLP 1183.004 K2, K3).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::data::{encode, Seq, Str};
 use exact_game_core::math::{Quat, Vec3};
 #[cfg(debug_assertions)]
@@ -196,6 +194,13 @@ fn a_colour_is_as_wide_as_its_field(by: By) {
     refused(by, &[("rgb", "#10203040")], "K-unit");
     let v = timed(by, "2t");
     assert_eq!(v.report(), "");
+    // Hex digits only (K2), though the lexer lets a sign follow an `e`.
+    for written in ["#1e+5ab", "#1E+5ab", "#1e-5ab", "#10203g"] {
+        refused(by, &[("rgb", written)], "K-value-kind");
+    }
+    let text = "scene s\n  entity a\n    Timed { wait: 2t, tint: #1e+5ab00 }\n";
+    let v = by.one(&probe(), "t.scene", text);
+    assert_eq!(ids(&v), ["K-value-kind"], "{}", v.report());
 }
 
 /// Item 5: `turn` is `Quat::from_axis_angle` with the angle read and converted

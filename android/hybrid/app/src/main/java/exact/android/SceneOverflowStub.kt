@@ -26,7 +26,17 @@ internal inline fun sceneOverflowFinishDelta(
     oldEntries: ArrayList<SceneEntry>?,
 ) {}
 
+internal inline fun sceneOverflowRefreshNode(
+    scene: SceneState,
+    node: SceneNode,
+) {}
+
 internal inline fun sceneOverflowIsAncestor(
     scene: SceneState,
     id: Int,
 ): Boolean = false
+
+internal inline fun SceneState.trackScrollMotion(moving: (SceneNode) -> Boolean) {}
+internal inline fun SceneState.beginReadingRows(whole: Boolean, removed: IntArray, renewed: IntArray) {}
+internal inline fun SceneState.rememberReadingRow(node: SceneNode) {}
+internal inline fun SceneState.restoreReadingRows() = false

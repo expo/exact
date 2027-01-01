@@ -675,7 +675,7 @@
     const from = new URLSearchParams(location.search).get('from') ?? '';
     if (from) {
       loadSiteData().then(data => {
-        if (data.redirects[from] === location.pathname) {
+        if (Object.hasOwn(data.redirects, from) && data.redirects[from].split('#')[0] === location.pathname) {
           const textEl = redirectedBanner.querySelector('[data-testid="redirected-text"]');
           if (textEl) textEl.textContent = `You were redirected from ${from}.`;
           redirectedBanner.style.display = 'flex';
@@ -700,8 +700,9 @@
         location.replace(archived.fallback + location.search + location.hash);
         return;
       }
-      if (data.redirects[clean]) {
-        location.replace(`${data.redirects[clean]}?from=${encodeURIComponent(clean)}`);
+      if (Object.hasOwn(data.redirects, clean)) {
+        const [path, fragment] = data.redirects[clean].split('#');
+        location.replace(`${path}?from=${encodeURIComponent(clean)}${fragment ? `#${fragment}` : location.hash}`);
         return;
       }
       if (clean !== raw && data.pages.some(p => p.path === clean)) {
@@ -711,19 +712,22 @@
       const msg = notFound.querySelector('[data-testid="not-found-message"]');
       if (msg) msg.textContent = `Nothing lives at ${raw}. The link may be out of date, or the address may have a typo.`;
       const words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
-      const asked = new Set(words(clean));
+      const versionOf = path => data.archived?.find(v => path.startsWith(`${v.prefix}/`));
+      const version = versionOf(clean);
+      // Every page's path has the version's prefix, so its words say nothing about the page.
+      const asked = new Set(words(clean.replace(version?.prefix ?? /^\/docs\//, '')));
       const suggestions = data.pages
-        .map(p => ({ p, score: words(`${p.path} ${p.title}`).filter(w => asked.has(w)).length }))
+        .map(p => ({ p, version: versionOf(p.path), score: words(`${p.path} ${p.title}`).filter(w => asked.has(w)).length }))
         .filter(x => x.score > 0)
-        .sort((a, b) => b.score - a.score)
+        .sort((a, b) => (b.version === version) - (a.version === version) || b.score - a.score)
         .slice(0, 3);
       const container = notFound.querySelector('[data-testid="suggestions"]');
       if (container && suggestions.length) {
         container.style.display = 'flex';
-        for (const { p } of suggestions) {
+        for (const { p, version } of suggestions) {
           const a = document.createElement('a');
           a.href = p.path;
-          a.textContent = p.title;
+          a.textContent = version ? `${p.title} (${version.label})` : p.title;
           a.style.cssText = 'font-size:var(--text-base);color:var(--color-text-default);text-decoration:underline;';
           container.appendChild(a);
         }

@@ -2,6 +2,78 @@ use super::{list, s, stored};
 use serde_json::Value;
 use std::fmt::Write;
 
+pub(super) fn select_keyboard_text(table: &mut Value) {
+    for (cfg, key) in [
+        ("BOX_TRANSFORMS", "list_fields"),
+        ("MAC_TYPE_SELECT", "type_select_fields"),
+        ("BACKGROUND_LAYERS", "layer_fields"),
+    ] {
+        if std::env::var_os(format!("CARGO_CFG_EXACT_{cfg}")).is_none() {
+            continue;
+        }
+        for row in table["tables"].as_array_mut().unwrap() {
+            if let Value::Array(mut fields) = row[key].take() {
+                if key == "list_fields"
+                    && std::env::var_os("CARGO_CFG_EXACT_LIST_TRANSITIONS").is_some()
+                {
+                    fields.extend_from_slice(list(&row["list_transition_fields"]));
+                }
+                row["fields"].as_array_mut().unwrap().extend_from_slice(&fields);
+                row["default_fields"] = Value::Array(fields);
+            }
+        }
+    }
+}
+
+pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &[Value]) -> bool {
+    let (flag, fields) = if let Some(fields) = r["geometry_fields"].as_array() {
+        ("EXACT_GEOMETRY_OBSERVERS", fields)
+    } else if let Some(fields) = r["type_select_fields"].as_array() {
+        ("EXACT_MAC_TYPE_SELECT", fields)
+    } else if let Some(fields) = r["list_fields"].as_array() {
+        ("EXACT_BOX_TRANSFORMS", fields)
+    } else if let Some(fields) = r["layer_fields"].as_array() {
+        ("EXACT_BACKGROUND_LAYERS", fields)
+    } else if let Some(fields) = r["popover_side_fields"].as_array() {
+        ("EXACT_POPOVER_SIDE", fields)
+    } else if let Some(fields) = r["backdrop_fields"].as_array() {
+        ("EXACT_APPLE_BACKDROP", fields)
+    } else if let Some(fields) = r["interest_fields"].as_array() {
+        ("EXACT_INTEREST", fields)
+    } else {
+        return false;
+    };
+    // Match the order in select_fields when a dialog has both extensions.
+    if let Some(backdrop) = r["backdrop_fields"].as_array().filter(|_| flag == "EXACT_POPOVER_SIDE")
+    {
+        w!(c, "#if defined(EXACT_APPLE_BACKDROP) && defined({flag})\n");
+        let both = [extra, fields, backdrop].concat();
+        super::record(&mut String::new(), c, s(r), list(&r["fields"]), &both, &[]);
+        w!(c, "#elif defined(EXACT_APPLE_BACKDROP)\n");
+        super::record(&mut String::new(), c, s(r), list(&r["fields"]), backdrop, &[]);
+        w!(c, "#elif defined({flag})\n");
+    } else if let Some(text) =
+        r["list_transition_fields"].as_array().filter(|_| flag == "EXACT_BOX_TRANSFORMS")
+    {
+        w!(c, "#if defined(EXACT_LIST_TRANSITIONS) && defined({flag})\n");
+        let both = [extra, fields, text].concat();
+        super::record(&mut String::new(), c, s(r), list(&r["fields"]), &both, &[]);
+        w!(c, "#elif defined({flag})\n");
+    } else {
+        w!(c, "#ifdef {flag}\n");
+    }
+    let expanded = [extra, fields.as_slice()].concat();
+    super::record(&mut String::new(), c, s(r), list(&r["fields"]), &expanded, &[]);
+    if flag == "EXACT_GEOMETRY_OBSERVERS" {
+        for event in list(&table["geometry_events"]) {
+            let name = s(&event[0]).to_uppercase();
+            w!(c, "#define EXACT_GEOMETRY_{name} {}U\n", event[1]);
+        }
+    }
+    w!(c, "#else\n");
+    true
+}
+
 pub(super) struct Field<'a> {
     pub name: String,
     pub ty: &'a str,
@@ -176,9 +248,14 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
     for row in list(&table["tables"]).iter().filter(|row| s(row) != "Node") {
         let field = s(&row["rows"]);
         let record = convert(layouts, s(row), "row");
+        // The tables that few scenes fill are shared, so their rows are copied.
+        let (field, mode) = match row["sparse_extension"] == true {
+            true => (format!("sparse.{field}"), ", borrow"),
+            false => (field.into(), "$(, $mode)?"),
+        };
         w!(
             sides,
-            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} $(, $mode)?) {{
+            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} {mode}) {{
             sides.{field}.insert(key, ({record}, text));
         }}\n"
         );

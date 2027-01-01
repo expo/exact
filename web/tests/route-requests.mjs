@@ -1,12 +1,13 @@
 // Timing of the two responses and the frames they make visible, under the mobile lab profile.
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {brotliCompressSync, constants as zlib} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {documentFor} from './routes-publication.mjs';
 import {fixtureReady} from './support/browser.mjs';
+import {routeSource} from './support/route-scripts.mjs';
 import {inspect} from './turns/script-scope.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -348,8 +349,10 @@ async function fragmentLaunch(browser, origin, profile, mode) {
 // so the engine adopts the held reply and the server is asked once.
 async function startupQuery(browser, origin, profile, mode) {
   current = `startup/${mode}`;
-  const html = readFileSync(join(scratch, current, 'index.html'), 'utf8');
-  assert.ok(html.includes('function startupBoundary(activate)') && html.includes('<script data-exact-route-requests>'),
+  const site = join(scratch, current);
+  const html = readFileSync(join(site, 'index.html'), 'utf8');
+  const activation = routeSource(site, html)?.source ?? html;
+  assert.ok(activation.includes('function startupBoundary(activate)') && html.includes('<script data-exact-route-requests>'),
     'the catalogue sends from its document on the startup path');
   scenario = 'startup-query';
   received = [];
@@ -646,7 +649,7 @@ let seeded = 0, askedWork;
 const launchSeeds = {
   'launch-branch': ['?routeTop()[4][0]:"")', '?"":routeTop()[4][0])'],
   'launch-query': ['.get("q")', '.get("query")'],
-  'launch-encode': ['const encode=value=>urlEncode(String(value))', 'const encode=value=>urlEncode(urlEncode(String(value)))'],
+  'launch-encode': ['const urlEncode=text=>encodeURIComponent(text)', 'const urlEncode=text=>encodeURIComponent(encodeURIComponent(text))'],
   'launch-referrer': ["credentials:'omit',referrer}", "credentials:'omit',referrer:''}"],
   'launch-unencoded': ['const urlEncode=', 'const urlEncodeSeeded='],
   'launch-silent': [')send?.();}catch{', ')void send;}catch{'],
@@ -944,9 +947,9 @@ async function heldReplies(browser, origin, profile, mode, reverse) {
         const path = new URL(url).pathname;
         const response = await nativeFetch(url, options);
         if (!${JSON.stringify(order)}.includes(path)) return response;
-        const text = await response.text();
-        response.text = () => Promise.resolve(text);
-        return new Promise(done => held.set(path, () => done(response)));
+        // Hold a fresh stream so the transport can take its own reader.
+        const ready = new Response(await response.arrayBuffer(), response);
+        return new Promise(done => held.set(path, () => done(ready)));
       };
     }`});
     await page.send('Page.navigate', {url:origin});
@@ -1043,8 +1046,8 @@ const server = Bun.serve({
     let tagged = false;
     let html = readFileSync(join(site, route.document), 'utf8');
     if (seed === 'fragment-address' && scenario === 'fragment' && path === '/items/7') {
-      const address = 'address=location.pathname+location.search;';
-      html = seedOnce(html, address, 'address=location.pathname+location.search+location.hash;');
+      const address = 'address=location.pathname+location.search';
+      html = seedOnce(html, address, address + '+location.hash');
     }
     if (seed === 'shared-work' && current === 'shared16/development' && path === '/items/7') {
       html = seedOnce(html, '<head>', "<head><script>fetch('/api/item/7')</script>");
@@ -1060,7 +1063,7 @@ const server = Bun.serve({
     if (scenario === 'subset' && !current.startsWith('main/')) launchServed = html.includes('<script data-exact-route-requests>');
     // Seed: the launcher retires on any new entry object, a replacement among them.
     if (seed === 'launch-replace' && scenario === 'startup-query') {
-      html = seedOnce(html, 'current()?.key!==launchEntry?.key', 'current()!==launchEntry');
+      html = seedOnce(html, 'same()||retire()', 'nav?.currentEntry===launchEntry||retire()');
     }
     // Seeds: Notes' launch script drops its detail row, or sends it from a timer past the entry.
     const detailRow = 'start(1,1,[routeTop()[4][0]]),';
@@ -1070,7 +1073,7 @@ const server = Bun.serve({
     }
     if (seed === 'notes-kept' && current.startsWith('notes/')) html = seedOnce(html, 'held.delete(index);return pending;', 'held.delete(index);');
     if (seed === 'launch-ownership' && scenario === 'stamp-entry' && path === '/items/7') {
-      html = seedOnce(html, '&&current()?.key===launchEntry?.key', '');
+      html = seedOnce(html, '&&same()', '');
     }
     const body = new HTMLRewriter().on('head', {element(element) {
       element.prepend("<script>performance.mark('head-entry')</script>", {html:true});
@@ -1090,6 +1093,11 @@ const server = Bun.serve({
         fetch('/__worker-release');
       }</script>`, {html:true});
     }}).on('body script', {element(element) {
+      // The release shell can put an input recorder before its launch and deferred activation.
+      if (scenario === 'startup-query' && html.includes('<script defer src=')) {
+        if (element.hasAttribute('defer')) element.before("<script>performance.mark('render-entry')</script>", {html:true});
+        return;
+      }
       if (tagged || element.getAttribute('type') || element.getAttribute('src') ||
           element.hasAttribute('data-exact-route-requests')) return;
       tagged = true;
@@ -1146,9 +1154,11 @@ const server = Bun.serve({
 });
 const origin = server.url.origin;
 function publishFixtures(source, out, mainOut, ordinary = false) {
+  // A comparison checkout can predate the shared test program.
+  const target = existsSync(join(source, 'web/tests/all.rs'))
+    ? ['all', 'route_requests::publish_route_requests'] : ['route_requests', 'publish_route_requests'];
   const publish = Bun.spawnSync([
-    'cargo', 'test', '-p', 'exact-static-web', '--test', 'route_requests', 'publish_route_requests', '--', '--nocapture',
-  ], {cwd:source, stderr:'inherit', env:{
+    'cargo', 'test', '-p', 'exact-static-web', '--test', ...target, '--', '--nocapture'], {cwd:source, stderr:'inherit', env:{
     ...process.env, CARGO_INCREMENTAL:'0', EXACT_ROUTE_REQUESTS_OUT:out, EXACT_ROUTE_REQUESTS_ORIGIN:origin,
     EXACT_ROUTE_REQUESTS_TEST_ORDINARY:ordinary ? '1' : '0',
     ...(source !== root ? {CARGO_TARGET_DIR:join(root, 'target/route-requests-control')} : {}),

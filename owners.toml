@@ -12,8 +12,16 @@ array = "copy"
 key = "path"
 
 [[owner]]
+path = "app-library"
+owner = "data"
+
+[[owner]]
 path = "agent/mcp"
 owner = "contract"
+
+[[owner]]
+path = "android/delivery"
+owner = "android"
 
 [[owner]]
 path = "android/hello"
@@ -32,7 +40,19 @@ path = "android/shell"
 owner = "android"
 
 [[owner]]
+path = "android/sound"
+owner = "android"
+
+[[owner]]
+path = "android/symbols"
+owner = "android"
+
+[[owner]]
 path = "android/tool"
+owner = "android"
+
+[[owner]]
+path = "android/widget"
 owner = "android"
 
 [[owner]]
@@ -96,6 +116,11 @@ path = "docs"
 owner = "contract"
 
 [[owner]]
+path = "fonts"
+owner = "contract"
+prose = true
+
+[[owner]]
 path = "forma"
 owner = "contract"
 
@@ -105,6 +130,10 @@ owner = "contract"
 
 [[owner]]
 path = "host/linux"
+owner = "runner"
+
+[[owner]]
+path = "host/ohos"
 owner = "runner"
 
 [[owner]]
@@ -165,6 +194,10 @@ owner = "web"
 
 [[owner]]
 path = "cli"
+owner = "cli"
+
+[[owner]]
+path = "editors"
 owner = "cli"
 
 [[owner]]
@@ -294,6 +327,26 @@ owner = "scene"
 
 [[owner]]
 path = "painted"
+owner = "painted"
+
+[[owner]]
+path = "uniform"
+owner = "painted"
+
+[[owner]]
+path = "uniform/android"
+owner = "painted"
+
+[[owner]]
+path = "uniform/apple"
+owner = "painted"
+
+[[owner]]
+path = "uniform/text"
+owner = "painted"
+
+[[owner]]
+path = "uniform/checks"
 owner = "painted"
 
 [[owner]]
@@ -559,9 +612,37 @@ path = "apple/auth"
 owner = "auths5"
 
 [[owner]]
+path = "apple/keychain"
+owner = "auths5"
+
+[[owner]]
 path = "apple/account-origin"
 owner = "auths6"
 
 [[owner]]
 path = "sdui"
 owner = "engine"
+
+[[owner]]
+path = "services/authority"
+owner = "runner"
+
+[[owner]]
+path = "services/http"
+owner = "runner"
+
+[[owner]]
+path = "services/timers"
+owner = "runner"
+
+[[owner]]
+path = "services/secrets"
+owner = "runner"
+
+[[owner]]
+path = "services/files"
+owner = "runner"
+
+[[owner]]
+path = "services/sockets"
+owner = "runner"

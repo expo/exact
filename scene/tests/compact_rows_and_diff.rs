@@ -126,7 +126,7 @@ fn producer_diff_handles_text_edit_reparent_reorder_generation_bump_and_range_re
     assert_eq!(consumer.tables(), step2);
 
     // 3. Reparent node 5 from 3 -> 4, reorder root children, bump generation of 10,
-    //    and remove contiguous range 20..180 (exercising `remove_range` and map shrinking).
+    //    and remove the nodes 20..180, whose rows fill whole blocks.
     let mut step3 = Tables { roots: vec![1], sides: step2.sides.clone(), items: Vec::new() };
     let gone: BTreeSet<u32> = (20u32..180).collect();
     step3.sides.remove_nodes(&gone);
@@ -444,6 +444,8 @@ fn a_duplicate_of_an_unchanged_node_cannot_disappear_from_the_diff() {
     producer.acknowledge(&Acknowledgement::new(15, 1, 1)).unwrap();
     let mut dup = base.clone();
     dup.items.insert(2, base.items[1].clone());
-    assert_eq!(producer.walked(dup).unwrap_err(), "node 2 has two records in one revision");
+    let error = "node 2 has two records in one revision";
+    assert_eq!(Revision::compared(Header::default(), &base, &dup).unwrap_err(), error);
+    assert_eq!(producer.walked(dup).unwrap_err(), error);
     assert_eq!(producer.snapshot().tables(), base);
 }

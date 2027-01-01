@@ -84,21 +84,110 @@ func queueNativeViewTurn(
   #endif
 }
 
+#if os(iOS)
+  // Links.swift supplies the NativeMount overload for providers that can embed a controller.
+  @inline(__always) private func embedsControllers(_: Any.Type) -> Bool { false }
+#endif
+
+@inline(__always) private func retireBarSpace(_: some ExactNativeView) {}
+
 @MainActor
 final class NativeMount {
-  private struct Attachment {
-    weak var parent: ExactNativeView?
-    let child: ExactNativeView
-    let instance: ExactNativeInstance?
+  private enum Content {
+    case view(ExactNativeView)
+    #if os(iOS)
+      case controller(UIViewController)
+    #endif
+
+    @MainActor init?(_ instance: ExactNativeInstance) {
+      #if os(iOS)
+        if embedsControllers(NativeMount.self), let controller = instance.viewController {
+          self = .controller(controller)
+          return
+        }
+        guard let view = instance.view else { return nil }
+      #else
+        let view = instance.view
+      #endif
+      self = .view(view)
+    }
   }
 
+  @MainActor private struct Attachment {
+    weak var parent: ExactNativeView?
+    let content: Content
+    let instance: ExactNativeInstance?
+
+    var child: ExactNativeView? {
+      switch content {
+      case .view(let view): return view
+      #if os(iOS)
+        case .controller(let controller): return controller.viewIfLoaded
+      #endif
+      }
+    }
+
+    private func removeMountedView() {
+      if let parent, let child, child.superview === parent { child.removeFromSuperview() }
+    }
+
+    func detach() {
+      #if os(iOS)
+        if embedsControllers(NativeMount.self), case .controller(let controller) = content,
+          controller.parent != nil
+        {
+          controller.willMove(toParent: nil)
+          removeMountedView()
+          controller.removeFromParent()
+          return
+        }
+      #endif
+      removeMountedView()
+    }
+  }
+
+  var child: ExactNativeView? { attachment?.child }
+
+  #if os(iOS)
+    func requestPlacement() {
+      if embedsControllers(NativeMount.self), let attachment, case .controller = attachment.content
+      {
+        attachment.parent?.setNeedsLayout()
+      }
+    }
+
+    // A covered page can lose its window without losing ownership of the mount.
+    @discardableResult
+    func contain(in owner: @autoclosure () -> UIViewController?) -> Bool {
+      guard embedsControllers(NativeMount.self), let attachment,
+        case .controller(let controller) = attachment.content,
+        let container = attachment.parent, let owner = owner(), controller.parent !== owner
+      else { return false }
+      if controller.parent != nil { attachment.detach() }
+      owner.addChild(controller)
+      install(controller.view, in: container)
+      // UIKit repeats didMove during viewDidAppear if we send it during layout.
+      let finish: @MainActor @Sendable () -> Void = { [weak controller, weak owner] in
+        guard let controller, let owner, controller.parent === owner else { return }
+        controller.didMove(toParent: owner)
+      }
+      if let transition = owner.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in finish() }
+      } else {
+        DispatchQueue.main.async(execute: finish)
+      }
+      return true
+    }
+  #endif
+
   private var attachment: Attachment?
+  private(set) var events: ExactNativeEvents?
   var instance: ExactNativeInstance? { attachment?.instance }
   private weak var host: AppModuleHost?
   private var identifier: String?
   private var node: UInt32 = 0
   private var generation: UInt32 = 0
-  private var tag = ""
+  private(set) var tag = ""
   private var propsJSON = ""
   private var unbind: (() -> Void)?
   private(set) var nonce: UInt64 = 0
@@ -170,7 +259,8 @@ final class NativeMount {
   func configure(
     owner: AnyObject, parent: ExactNativeView, node: UInt32, generation: UInt32,
     payload: String, accepted: Bool = false, deferMount: (() -> Void)? = nil,
-    measure: @escaping (CGSize) -> Void = { _ in },
+    shown: @escaping () -> Bool = { true },
+    measure: @escaping (CGSize, CGFloat?) -> Void = { _, _ in },
     deliver: @escaping (SceneNativeEvent, String) -> Void
   ) throws {
     let sep = payload.utf8.firstIndex(of: 0)
@@ -190,6 +280,21 @@ final class NativeMount {
     if let instance, unchanged, self.identifier == identifier {
       if !accepted { stage(host) }
       do {
+        // Applying a scene turns animations off, but a mounted view can start its own.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        #if os(macOS)
+          // An animation group around the apply would animate every change of the update.
+          let animates = !NSAnimationContext.current.allowsImplicitAnimation
+        #else
+          let animates = host.animatesUpdates
+          let enabled = UIView.areAnimationsEnabled
+          if animates { UIView.setAnimationsEnabled(true) }
+          defer { UIView.setAnimationsEnabled(enabled) }
+        #endif
+        // UIKit starts no animation while layer actions are off, as they are beside a canvas.
+        if animates { CATransaction.setDisableActions(false) }
+        resetSlotGrowth(instance)
         try instance.setProps(props)
         #if !os(macOS)
           syncContainerMask(parent, instance.containerAutoresizingMask)
@@ -234,10 +339,12 @@ final class NativeMount {
           self.pendingEvents?.append { deliver(kind.scene, value) }
         }
       },
-      onIntrinsicSize: { [weak self] size in
+      onIntrinsicSize: { [weak self] size, firstBaseline in
         guard let self, self.nonce == mine else { return }
-        measure(size)
+        measure(size, firstBaseline)
       })
+    events.startFrames(on: module.context, while: shown)
+    self.events = events
     #if DEVELOPMENT
       let result = Result { try factory.create(module: module, props: props, events: events) }
       if case .failure(let error) = result, !reportedFailure {
@@ -259,41 +366,54 @@ final class NativeMount {
       created.destroy()
       return
     }
-    let child = created.view
-    child.frame = parent.bounds
-    #if os(macOS)
-      child.autoresizingMask = [.width, .height]
-    #else
+    guard let content = Content(created) else {
+      teardown()
+      created.destroy()
+      throw NativeViewRefusal(
+        description: "\(name) must supply viewController or view by the end of the first update")
+    }
+    #if !os(macOS)
       syncContainerMask(parent, created.containerAutoresizingMask)
-      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     #endif
-    parent.addSubview(child)
+    if case .view(let view) = content { install(view, in: parent) }
     self.host = host
     self.identifier = identifier
     self.node = node
     self.generation = generation
     tag = String(name)
     propsJSON = json
-    attachment = Attachment(parent: parent, child: child, instance: created)
+    attachment = Attachment(parent: parent, content: content, instance: created)
+    #if os(iOS)
+      requestPlacement()
+    #endif
     if let identifier { unbind = host.bind(created, tag: tag, id: identifier) }
+  }
+
+  private func install(_ child: ExactNativeView, in parent: ExactNativeView) {
+    child.frame = parent.bounds
+    #if os(macOS)
+      child.autoresizingMask = [.width, .height]
+    #else
+      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    #endif
+    parent.addSubview(child)
   }
 
   private func presentFailure(_ parent: ExactNativeView) {
     #if os(macOS)
       let label = NSTextField(labelWithString: "Native view unavailable")
-      label.autoresizingMask = [.width, .height]
     #else
       let label = UILabel()
       label.text = "Native view unavailable"
-      label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     #endif
-    label.frame = parent.bounds
-    parent.addSubview(label)
-    attachment = Attachment(parent: parent, child: label, instance: nil)
+    install(label, in: parent)
+    attachment = Attachment(parent: parent, content: .view(label), instance: nil)
   }
 
-  func teardown() {
+  func teardown(keepingDisplay: Bool = false) {
     nonce &+= 1
+    events?.endFrames()
+    events = nil
     pendingEvents = nil
     host = nil
     identifier = nil
@@ -305,13 +425,25 @@ final class NativeMount {
     #endif
     guard let attachment else { return }
     self.attachment = nil
-    if let parent = attachment.parent, attachment.child.superview === parent {
-      attachment.child.removeFromSuperview()
-    }
+    if let parent = attachment.parent { retireBarSpace(parent) }
+    #if !os(macOS)
+      // A module can clear its view in destroy(). Leave UIKit the last presented frame.
+      if keepingDisplay, let parent = attachment.parent, let child = attachment.child,
+        child.superview === parent, !child.isHidden, child.alpha > 0, !child.bounds.isEmpty,
+        let picture = child.snapshotView(afterScreenUpdates: false)
+      {
+        picture.frame = child.frame
+        picture.layer.zPosition = child.layer.zPosition
+        picture.isUserInteractionEnabled = false
+        picture.accessibilityElementsHidden = true
+        parent.insertSubview(picture, belowSubview: child)
+      }
+    #endif
+    attachment.detach()
     attachment.instance?.destroy()
   }
 
-  private static func decodeProps(_ json: String) -> [String: String] {
+  fileprivate static func decodeProps(_ json: String) -> [String: String] {
     guard !json.isEmpty,
       let data = json.data(using: .utf8),
       let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -334,5 +466,41 @@ final class NativeMount {
       }
     }
     return out
+  }
+}
+
+@inline(__always) private func resetSlotGrowth<T>(_: T) {}
+
+@MainActor
+@_cdecl("exact_measure_native")
+func exactMeasureNative(
+  _ tag: UnsafePointer<UInt8>, _ tagCount: Int, _ props: UnsafePointer<UInt8>, _ count: Int,
+  _ width: Float, _ baseline: UnsafeMutablePointer<Float>
+) -> Float {
+  let name = String(decoding: UnsafeBufferPointer(start: tag, count: tagCount), as: UTF8.self)
+  guard let (type, declared) = exactAppModule(name),
+    let fit = type.views[declared]?.measureAtWidth
+  else { return 0 }
+  let json = String(decoding: UnsafeBufferPointer(start: props, count: count), as: UTF8.self)
+  var values = NativeMount.decodeProps(json)
+  values.removeValue(forKey: "@exact:id")
+  do {
+    guard let size = try fit(CGFloat(width), values) else { return 0 }
+    let height = Float(size.height)
+    // Layout stores points in signed 32-bit units of 1/64. Check the value on the wire.
+    let units = (Double(height) * 64).rounded()
+    guard (1...Double(Int32.max)).contains(units),
+      size.firstBaseline.map({ (0...size.height).contains($0) }) ?? true
+    else {
+      NSLog(
+        "Exact ignored a measurement for %@. Supply a height from 1/128 to under 33554432 points and a first baseline within it.",
+        name)
+      return 0
+    }
+    if let first = size.firstBaseline { baseline.pointee = Float(first) }
+    return height
+  } catch {
+    NSLog("Exact could not decode the props for measuring %@", name)
+    return 0
   }
 }

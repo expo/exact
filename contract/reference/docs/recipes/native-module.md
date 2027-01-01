@@ -1,14 +1,13 @@
 # Recipe: native modules and device packages in Swift
 
 Check the [standard package operations](../../../../modules/PACKAGES.md#where-packages-run)
-before choosing a Swift implementation. The toolchain declares 13 packages
-under `modules/registry/declarations/`. LLP 1209.003 D1 describes the beta
-plan. Each host needs a working implementation for the operation it runs
-(LLP 1172.008 E7).
+before choosing a Swift implementation. The toolchain declares them
+under `modules/registry/declarations/`. Each host needs a working
+implementation for the operation it runs (LLP 1172.008 E7).
 
-On iOS, macOS, Android and Linux, the only standard package call available
-from Contract is `writeText` from `@exact/clipboard` as a statement. The
-web also supports selected calls such as `getInfo` from `@exact/device`.
+All six hosts let Contract call `writeText` from `@exact/clipboard` as a
+statement. iOS, macOS, Android and the web also support selected calls
+such as `getInfo` from `@exact/device`.
 Check each target with `exact check <host>`. An import can pass a check
 without a host even when no host can run the operation.
 
@@ -27,7 +26,9 @@ the provider links (LLP 1172.008.003).
 Add `"clipboard.write"` to `grants` in `app.json`. For the built-in
 command, call `copyText(value)` in an action. If the app already lists
 `@exact/clipboard` in `packages`, it can use the package operation on
-all five targets.
+all six targets.
+
+**Targets** Web, iOS, Android, macOS, Linux, Windows
 
 ```contract
 use writeText from "@exact/clipboard"

@@ -6,17 +6,29 @@ use contract_syntax::RouteParamKindAst;
 #[path = "routes_reserved.rs"]
 mod reserved;
 use reserved::Pattern;
-pub use reserved::{conflict, overlapping_captures, reservations, Reservation};
+pub use reserved::{
+    capture_admits, check_reserved_paths, conflict, listed_table, origin, reservations,
+    shared_urls, shares_pages, Reservation,
+};
 #[path = "routes_guards.rs"]
 mod guards;
+#[path = "routes_results.rs"]
+pub(crate) mod results;
 #[path = "routes_sheets.rs"]
 mod sheets;
-pub(super) use guards::check_route_guards;
+pub(super) use guards::{check_link_attrs, check_route_guards};
 pub use guards::{external_conflict, external_link, host_serves, under_prefix};
+#[path = "routes_params.rs"]
+mod params;
+pub use params::expand_absolute_path;
+pub(super) use params::{check_params, check_path, mistyped_rows, MISTYPED, UNKNOWN_VARIANT};
 #[path = "routes_pages.rs"]
 mod pages;
 pub(super) use pages::pages_source;
 pub use pages::{is_external_pages_call, validate_typed_param};
+
+/// Optional Android override of a sheet's static route detents (LLP 1212 D2).
+pub const ANDROID_DETENTS: &str = "android.detents";
 
 /// The router's table of the routes the author declared, unchecked: what a
 /// location is matched against at run time (`Table::matches`), so what a
@@ -33,6 +45,7 @@ pub fn table(routes: &contract_syntax::RoutesDecl) -> exact_route::Table {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation.as_deref() == Some("peer"),
                 allowed_values: None,
             })
             .collect(),
@@ -88,6 +101,23 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
     let Some(routes) = &file.routes else {
         return Ok(());
     };
+    for (row, route) in routes.rows.iter().zip(&table.routes) {
+        if let Some(at) = row.mount {
+            let mut seen = std::collections::BTreeSet::new();
+            for name in route
+                .captures()
+                .chain(row.query_params.iter().map(|q| q.name.as_str()))
+            {
+                if !seen.insert(name) {
+                    return err(
+                        "route-pattern",
+                        format!("Rename `{name}` in `{}` mounted at {at} to avoid shadowing another parameter", row.name),
+                        row.span,
+                    );
+                }
+            }
+        }
+    }
     if let Err(e) = table.check() {
         let id = match e.code.as_str() {
             "route-duplicate" => "route-duplicate",
@@ -96,16 +126,15 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
             "route-root" => "route-root",
             _ => "route-pattern",
         };
-        let message = if id == "route-shadowed" {
-            conflict(file, table, Some(&table.routes[e.route].name), false).unwrap_or(e.message)
-        } else {
-            e.message
-        };
-        return err(
-            id,
-            message,
-            routes.rows.get(e.route).map_or(routes.span, |r| r.span),
-        );
+        let row = routes.rows.get(e.route);
+        let pair = (id == "route-shadowed")
+            .then(|| conflict(file, table, &table.routes[e.route].name))
+            .flatten();
+        let message = pair.unwrap_or_else(|| match row.and_then(|r| r.mount) {
+            Some(at) => format!("{}. Check the fragment mounted at {at}", e.message),
+            None => e.message,
+        });
+        return err(id, message, row.map_or(routes.span, |r| r.span));
     }
     // A route with `pages=` claims the pages of its list, which the pass with
     // evaluated domains supplies.
@@ -124,6 +153,12 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         }
     }
     Ok(())
+}
+
+/// `web_entry_query` drops an undeclared parameter, and a declared one cannot take such a name
+/// (LLP 1172.007 E10).
+fn reserved_query(name: &str) -> String {
+    format!("A query parameter cannot be named `{name}`. Names that begin with `_` belong to the router, as `_context` does. Rename it.")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
@@ -172,7 +207,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 field.span,
             );
         };
-        let has_required_prop = !comp.props.is_empty();
+        let has_required_prop = comp
+            .props
+            .iter()
+            .any(|p| p.name != contract_syntax::LOCAL_ID_PATH);
         let has_effects = !comp.resources.is_empty() || !comp.mutations.is_empty();
         if has_required_prop || has_effects {
             return err(
@@ -204,6 +242,15 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         } else if field.name == "pending" {
             check_pure_component("pending", "route-guard-pending-pure", "`routes`", field)?;
+        } else if matches!(field.name.as_str(), "detents" | ANDROID_DETENTS) {
+            return err(
+                "route-detents",
+                format!(
+                    "Move `{}=` from `routes` to a `modal` or `modal-on-compact` route or an adaptive inspector",
+                    field.name
+                ),
+                field.span,
+            );
         }
     }
     let check_enum = |kind: &contract_syntax::RouteParamKindAst,
@@ -232,19 +279,40 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
     // validation (`LLP 1212.000` D2, `LLP 1212.002` D2).
     let mut split_min_widths: Vec<Option<u32>> = vec![None; routes.rows.len()];
     let mut split_min_panes: Vec<Option<u32>> = vec![None; routes.rows.len()];
+    let has_mounts = routes.rows.iter().any(|r| r.mount.is_some());
     for (row_idx, row) in routes.rows.iter().enumerate() {
         if let Some(comp) = &row.component {
             shapes.route_components.insert(comp.clone());
+            if has_mounts {
+                shapes
+                    .route_mounts
+                    .entry(comp.clone())
+                    .or_default()
+                    .push(row_idx);
+            }
         }
         if !row.notfound && row.tab {
             shapes.route_tabs.insert(row.name.clone());
         }
         if row.split {
+            shapes
+                .route_splits
+                .insert(row.name.clone(), shapes.route_splits.len());
+            if row.presentation.as_deref() == Some("peer") {
+                return err(
+                    "route-split-modal",
+                    format!(
+                        "`split` on route `{}` cannot be combined with `peer`. Remove one of them, or put `split` on a route under the peer",
+                        row.name
+                    ),
+                    row.span,
+                );
+            }
             if row.notfound || row.presentation.is_some() {
                 return err(
                     "route-split-modal",
                     format!(
-                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`",
+                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`",
                         row.name
                     ),
                     row.span,
@@ -275,7 +343,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                         parent_min_pane = split_min_panes[p];
                     }
                 }
-                cur = routes.rows[p].parent;
+                // A peer replaces its tab's first screen, so no split above it is open.
+                cur = routes.rows[p]
+                    .parent
+                    .filter(|_| routes.rows[p].presentation.as_deref() != Some("peer"));
             }
             if split_ancestors >= 2 {
                 return err(
@@ -287,95 +358,19 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     row.span,
                 );
             }
-            let mut width: u32 = 320;
-            let mut min_width: u32 = 600;
-            let mut min_pane: Option<(u32, Span)> = None;
-            let mut max_pane: Option<(u32, Span)> = None;
-            let parse_pos_u32 =
-                |field_name: &str, f: &contract_syntax::Attr| -> Result<u32, TypeError> {
-                    let Expr::Number(n, _) = f.value else {
-                        return err(
-                            "route-split-width",
-                            format!(
-                                "`{field_name}=` on split route `{}` must be a positive integer",
-                                row.name
-                            ),
-                            f.span,
-                        );
-                    };
-                    if !n.is_finite() || n <= 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
-                        return err(
-                            "route-split-width",
-                            format!(
-                                "`{field_name}=` on split route `{}` must be a positive integer",
-                                row.name
-                            ),
-                            f.span,
-                        );
-                    }
-                    Ok(n as u32)
-                };
+            let (width, min_width, min_pane) = sheets::pane_widths(row, "split")?;
             for field in &row.fields {
-                match field.name.as_str() {
-                    "width" => width = parse_pos_u32("width", field)?,
-                    "minWidth" => min_width = parse_pos_u32("minWidth", field)?,
-                    "minPane" => min_pane = Some((parse_pos_u32("minPane", field)?, field.span)),
-                    "maxPane" => max_pane = Some((parse_pos_u32("maxPane", field)?, field.span)),
-                    "empty" => {
-                        check_pure_component(
-                            "empty",
-                            "route-split-empty",
-                            &format!("split route `{}`", row.name),
-                            field,
-                        )?;
-                    }
-                    _ => {}
-                }
-            }
-            match (min_pane, max_pane) {
-                (Some((lo, lo_span)), Some((hi, _))) => {
-                    if lo >= hi {
-                        return err(
-                            "route-split-width",
-                            format!(
-                                "`minPane={lo}` on split route `{}` must be strictly less than `maxPane={hi}`",
-                                row.name
-                            ),
-                            lo_span,
-                        );
-                    }
-                    if width < lo || width > hi {
-                        return err(
-                            "route-split-width",
-                            format!(
-                                "`width={width}` on split route `{}` must lie within `minPane={lo}`..=`maxPane={hi}`",
-                                row.name
-                            ),
-                            row.span,
-                        );
+                if field.name == "empty" {
+                    check_pure_component(
+                        if field.written { "empty" } else { "default" },
+                        "route-split-empty",
+                        &format!("split route `{}`", row.name),
+                        field,
+                    )?;
+                    if let contract_syntax::Expr::Ident(name, _) = &field.value {
+                        shapes.route_empties.insert(name.clone());
                     }
                 }
-                (Some((_, sp)), None) => {
-                    return err(
-                        "route-split-field",
-                        format!(
-                            "`minPane=` on split route `{}` requires a paired `maxPane=`",
-                            row.name
-                        ),
-                        sp,
-                    );
-                }
-                (None, Some((_, sp))) => {
-                    return err(
-                        "route-split-field",
-                        format!(
-                            "`maxPane=` on split route `{}` requires a paired `minPane=`",
-                            row.name
-                        ),
-                        sp,
-                    );
-                }
-                (None, None) => {}
             }
             if min_width <= width {
                 return err(
@@ -399,7 +394,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     );
                 }
             }
-            let eff_min_pane = min_pane.map_or(width, |(lo, _)| lo);
+            let eff_min_pane = min_pane.unwrap_or(width);
             if let Some(p_min_pane) = parent_min_pane {
                 if min_pane.is_some() && p_min_pane.saturating_add(eff_min_pane) >= min_width {
                     return err(
@@ -415,11 +410,11 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             split_min_widths[row_idx] = Some(min_width);
             split_min_panes[row_idx] = Some(eff_min_pane);
         } else {
+            let inspector = row.presentation.as_deref() == Some("inspector");
             for field in &row.fields {
-                if matches!(
-                    field.name.as_str(),
-                    "width" | "minWidth" | "minPane" | "maxPane" | "empty"
-                ) {
+                if matches!(field.name.as_str(), "minWidth" | "empty")
+                    || !inspector && matches!(field.name.as_str(), "minPane" | "maxPane")
+                {
                     return err(
                         "route-split-field",
                         format!(
@@ -429,6 +424,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                         field.span,
                     );
                 }
+            }
+            if inspector {
+                sheets::pane_widths(row, "inspector")?;
             }
         }
         sheets::check(row)?;
@@ -473,6 +471,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         }
         for qp in &row.query_params {
             check_enum(&qp.kind, qp.span)?;
+            if qp.name.starts_with('_') {
+                return err("route-pattern", reserved_query(&qp.name), qp.span);
+            }
             shapes
                 .route_query_kinds
                 .insert((row.name.clone(), qp.name.clone()), qp.kind.clone());
@@ -508,11 +509,24 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     guard.span,
                 );
             }
+            // The redirect puts the refused address into the target's `next` query.
+            let next = (target.query_params.iter())
+                .find(|q| q.name == "next" && q.kind != RouteParamKindAst::Text);
+            if let Some(next) = next {
+                return err(
+                    "route-guard-next-type",
+                    format!(
+                        "guard on route `{}` redirects to `{}` and passes the refused address in its query `next`, so `next` must be a `string` and not `{}`. Rename the query if it means something else",
+                        row.name, target.name, next.kind
+                    ),
+                    guard.span,
+                );
+            }
         }
     }
     // Propagate parent guards onto nested descendants, verify acyclicity (DAG),
     // and refuse `render=build` / `render=cached` on guarded routes (`LLP 1212.001` D1).
-    let mut expanded_edges: Vec<Vec<(usize, Span)>> = vec![Vec::new(); routes.rows.len()];
+    let mut expanded_edges: Vec<Vec<guards::Edge<'_>>> = vec![Vec::new(); routes.rows.len()];
     for (row_idx, row) in routes.rows.iter().enumerate() {
         let mut chain = Vec::new();
         let mut cur = Some(row_idx);
@@ -528,12 +542,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     .iter()
                     .position(|r| !r.notfound && r.name == g.redirect_to)
                 {
-                    if !expanded_edges[row_idx]
-                        .iter()
-                        .any(|(t, _)| *t == target_idx)
-                    {
-                        expanded_edges[row_idx].push((target_idx, g.span));
-                    }
+                    expanded_edges[row_idx].push((target_idx, g));
                 }
             }
         }
@@ -545,7 +554,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     return err(
                         "route-guard-static-render",
                         format!(
-                            "guarded route `{}` cannot use `render=build` or `render=cached` (P13)",
+                            "guarded route `{}` cannot use `render=build` or `render=cached`",
                             row.name
                         ),
                         field.span,
@@ -554,36 +563,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         }
     }
-    let mut color = vec![0u8; routes.rows.len()];
-    fn guard_dfs(
-        u: usize,
-        edges: &[Vec<(usize, Span)>],
-        rows: &[contract_syntax::RouteDecl],
-        color: &mut [u8],
-    ) -> Result<(), TypeError> {
-        color[u] = 1;
-        for &(v, span) in &edges[u] {
-            if color[v] == 1 {
-                return err(
-                    "route-guard-cycle",
-                    format!(
-                        "route guard redirect cycle involving `{}` -> `{}`",
-                        rows[u].name, rows[v].name
-                    ),
-                    span,
-                );
-            }
-            if color[v] == 0 {
-                guard_dfs(v, edges, rows, color)?;
-            }
-        }
-        color[u] = 2;
-        Ok(())
-    }
-    for i in 0..routes.rows.len() {
-        if color[i] == 0 && !expanded_edges[i].is_empty() {
-            guard_dfs(i, &expanded_edges, &routes.rows, &mut color)?;
-        }
+    if let Some((from, to, span)) = guards::cycle(file, &routes.slot, &expanded_edges) {
+        let [from, to] = [from, to].map(|i| &routes.rows[i].name);
+        return err(
+            "route-guard-cycle",
+            format!("route guard redirect cycle involving `{from}` -> `{to}`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `{}`", routes.slot),
+            span,
+        );
     }
     // Validate static acyclic single-hop redirect rows (`LLP 1209` D1/D2).
     for (i, rd) in routes.redirects.iter().enumerate() {
@@ -687,6 +673,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             parent: None,
             tab: false,
             notfound: true,
+            peer: false,
             allowed_values: None,
         });
     }
@@ -789,7 +776,7 @@ pub(super) fn not_the_router(
         Stdlib::Push if list() => {
             contract_syntax::idioms::refusal("push").expect("refused")
         }
-        Stdlib::Replace if args.len() == 3 => "`replace(nav, location)` is the router's; for text, write `s.replaceAll(find, with)`, the web's `String.prototype.replaceAll` (LLP 1088 D2)".into(),
+        Stdlib::Replace if args.len() == 3 => "`replace(nav, location)` is the router's; for text, write `s.replaceAll(find, with)`, the web's `String.prototype.replaceAll`".into(),
         _ => return Ok(()),
     };
     err("type-refused-idiom", why, span)
@@ -833,6 +820,13 @@ pub(super) fn check_route_location(
                     false => format!(": write `{c}`"),
                 })
                 .unwrap_or_default();
+            // A computed first segment stands where the route's name would.
+            let unnamed = matches!(&parts[..], [TemplatePart::Text(t), TemplatePart::Expr(_), ..] if t == "/");
+            let call = if call.is_empty() && unnamed {
+                params::CHOOSE
+            } else {
+                &call
+            };
             err("route-template", format!("a computed location is `path(\"route\", …)`, which encodes each parameter (a `/` or `%` in a template's would make another location){call}"), *span)
         }
         Expr::Str(url, span) if table.matches_pattern(url).is_none() => {
@@ -855,13 +849,20 @@ pub(super) fn location(
             args[1].span(),
         );
     }
-    if !matches!(
-        f,
-        Stdlib::Open | Stdlib::Push | Stdlib::Replace | Stdlib::Go | Stdlib::Reset
-    ) {
-        return Ok(());
+    match args.get(1) {
+        Some(Expr::Str(name, span))
+            if f == Stdlib::SearchParam && shapes.routes.is_some() && name.starts_with('_') =>
+        {
+            return err("route-pattern", reserved_query(name), *span);
+        }
+        _ => {}
     }
-    check_route_location(&args[1], scope, shapes)
+    let at = match f {
+        Stdlib::Open | Stdlib::Push | Stdlib::Replace | Stdlib::Go | Stdlib::Reset => 1,
+        Stdlib::ReplaceCovered => 2,
+        _ => return Ok(()),
+    };
+    check_route_location(&args[at], scope, shapes)
 }
 
 /// Type-check `openWindow(location[, reuse=bool])` (`LLP 1212.000` D3).
@@ -952,8 +953,50 @@ fn accepts_route_value(kind: &RouteParamKindAst, ty: &Ty) -> bool {
             Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number)
         ),
         RouteParamKindAst::Bool => *ty == Ty::Bool,
-        RouteParamKindAst::Enum(_) => ty.is_string(),
+        RouteParamKindAst::Enum(ename) => {
+            ty.is_string() || matches!(ty, Ty::TaggedEnum(got) if got == ename)
+        }
     }
+}
+
+/// Text that reads the same written back in a string or a template: no
+/// escape, quote, backtick or `$` (the generic hint covers the rest).
+fn plain(s: &str) -> bool {
+    !s.chars()
+        .any(|c| matches!(c, '\\' | '`' | '"' | '$') || c.is_control())
+}
+
+/// The source of a short expression.
+fn written(e: &Expr) -> Option<String> {
+    Some(match e {
+        Expr::Ident(n, _) => n.clone(),
+        Expr::Member(base, field, _) => format!("{}.{field}", written(base)?),
+        Expr::Str(s, _) if plain(s) => format!("\"{s}\""),
+        Expr::Number(n, _) => n.to_string(),
+        Expr::Call(f, args, _) => {
+            let args = args.iter().map(written).collect::<Option<Vec<_>>>()?;
+            // A method, and `length`, as the author writes them.
+            match (f.as_str(), args.split_first()) {
+                ("length", Some((recv, []))) => format!("{recv}.length"),
+                (m, Some((recv, rest))) if contract_syntax::idioms::is_method(m) => {
+                    format!("{recv}.{m}({})", rest.join(", "))
+                }
+                _ => format!("{f}({})", args.join(", ")),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// How to read `name` as a query parameter, for a `params.name` that no path captures.
+pub(super) fn query_param_hint(params: &Expr, name: &str) -> Option<String> {
+    let Expr::Member(entry, _, _) = params else {
+        return None;
+    };
+    Some(format!(
+        " (for a query parameter, write `searchParam({}, \"{name}\")`)",
+        written(entry)?
+    ))
 }
 
 /// The `path()` a template location spells, when each interpolation is a
@@ -966,32 +1009,6 @@ fn path_call(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Option<String> {
-    // Text that reads the same written back in a string or a template: no
-    // escape, quote, backtick or `$` (the generic hint covers the rest).
-    fn plain(s: &str) -> bool {
-        !s.chars()
-            .any(|c| matches!(c, '\\' | '`' | '"' | '$') || c.is_control())
-    }
-    fn written(e: &Expr) -> Option<String> {
-        Some(match e {
-            Expr::Ident(n, _) => n.clone(),
-            Expr::Member(base, field, _) => format!("{}.{field}", written(base)?),
-            Expr::Str(s, _) if plain(s) => format!("\"{s}\""),
-            Expr::Number(n, _) => n.to_string(),
-            Expr::Call(f, args, _) => {
-                let args = args.iter().map(written).collect::<Option<Vec<_>>>()?;
-                // A method, and `length`, as the author writes them.
-                match (f.as_str(), args.split_first()) {
-                    ("length", Some((recv, []))) => format!("{recv}.length"),
-                    (m, Some((recv, rest))) if contract_syntax::idioms::is_method(m) => {
-                        format!("{recv}.{m}({})", rest.join(", "))
-                    }
-                    _ => format!("{f}({})", args.join(", ")),
-                }
-            }
-            _ => return None,
-        })
-    }
     if parts
         .iter()
         .any(|p| matches!(p, TemplatePart::Text(t) if !plain(t)))
@@ -1070,30 +1087,15 @@ pub enum PathPart<'a> {
     Query(&'a Expr),
 }
 
-/// Check the declared parameters and return the parts in URL order.
-pub fn expand_path<'a>(
+fn path_parts<'a>(
     args: &'a [Expr],
     span: Span,
     scope: &Scope,
     shapes: &Shapes,
+    table: &exact_route::Table,
+    name: &str,
+    mut inherited: usize,
 ) -> Result<Vec<PathPart<'a>>, TypeError> {
-    let unknown = || {
-        TypeError::new(
-            "route-unknown",
-            "`path()` needs a known route name and its exact parameter count".into(),
-            span,
-        )
-    };
-    let Some(table) = &shapes.routes else {
-        return err("route-unknown", "declare `routes` to use `path()`", span);
-    };
-    let Some(Expr::Str(name, _)) = args.first() else {
-        return err(
-            "route-unknown",
-            "`path()` needs a string-literal route name as its first argument",
-            span,
-        );
-    };
     let mut positional: Vec<&Expr> = Vec::new();
     let mut named: Vec<(&str, &Expr, Span)> = Vec::new();
     for arg in args.iter().skip(1) {
@@ -1120,48 +1122,48 @@ pub fn expand_path<'a>(
     table
         .path(
             name,
-            &positional
-                .iter()
-                .map(|arg| match arg {
+            &std::iter::repeat_n("parameter", inherited)
+                .chain(positional.iter().map(|arg| match arg {
                     Expr::Str(value, _) => value.as_str(),
                     _ => "parameter",
-                })
+                }))
                 .collect::<Vec<_>>(),
         )
         .map_err(|e| TypeError::new("route-unknown", e.message, span))?;
     let route = table
         .routes
         .iter()
-        .find(|r| &r.name == name)
-        .ok_or_else(unknown)?;
+        .find(|r| r.name == name)
+        .expect("Table::path checked the name");
+    // A route can hold raw text, such as a space. The link is an address.
+    let pattern = exact_route::canonical(&route.pattern);
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
-        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+        return Ok(vec![PathPart::Text(pattern)]);
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
-    for (i, segment) in route.pattern.split('/').enumerate() {
+    // The runner only needs to join literals where a value interrupts them.
+    let mut text = String::new();
+    for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
-            parts.push(PathPart::Text("/".into()));
+            text.push('/');
         }
         if let Some(param_name) = segment.strip_prefix(':') {
+            if inherited > 0 {
+                inherited -= 1;
+                continue;
+            }
             let arg = values.next().expect("arity checked");
             let arg_ty = infer(arg, scope, shapes)?;
             let kind = path_kind(shapes, &route.name, param_name);
-            if !accepts_route_value(kind, &arg_ty) {
-                let message = match kind {
-                    RouteParamKindAst::Text => format!(
-                        "`path()` expects a string, number, or `Id<T>`, given `{arg_ty}`"
-                    ),
-                    _ => format!(
-                        "`path(\"{name}\", ...)` parameter `:{param_name}` expects `{kind:?}`, given `{arg_ty}`"
-                    ),
-                };
-                return err("type-argument", message, arg.span());
-            }
+            params::check_route_value(kind, arg, &arg_ty, shapes, || {
+                format!("`path(\"{name}\", ...)` parameter `:{param_name}`")
+            })?;
+            parts.push(PathPart::Text(std::mem::take(&mut text)));
             parts.push(PathPart::Segment(arg));
-        } else if !segment.is_empty() {
-            parts.push(PathPart::Text(segment.into()));
+        } else {
+            text.push_str(segment);
         }
     }
     if !named.is_empty() {
@@ -1203,21 +1205,19 @@ pub fn expand_path<'a>(
                         qspan,
                     );
                 };
-                if !accepts_route_value(declared_kind, &arg_ty) {
-                    return err(
-                        "type-argument",
-                        format!(
-                            "`path(\"{}\", ...)` query parameter `{qname}` expects `{declared_kind:?}`, given `{arg_ty}`",
-                            route.name
-                        ),
-                        qval.span(),
-                    );
-                }
+                params::check_route_value(declared_kind, qval, &arg_ty, shapes, || {
+                    format!("`path(\"{}\", ...)` query parameter `{qname}`", route.name)
+                })?;
             }
-            let sep = if idx == 0 { "?" } else { "&" };
-            parts.push(PathPart::Text(format!("{sep}{qname}=")));
+            text.push(if idx == 0 { '?' } else { '&' });
+            text.push_str(qname);
+            text.push('=');
+            parts.push(PathPart::Text(std::mem::take(&mut text)));
             parts.push(PathPart::Query(qval));
         }
+    }
+    if !text.is_empty() {
+        parts.push(PathPart::Text(text));
     }
     Ok(parts)
 }
@@ -1227,77 +1227,34 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
     calls(file, "searchParam")
 }
 
-/// A named path becomes a string during lowering. Reject a call that could
-/// produce a different destination before that name is lost.
-pub fn check_reserved_paths(file: &File) -> Result<(), TypeError> {
-    let Some(routes) = &file.routes else {
-        return Ok(());
-    };
-    if file.fns.iter().any(|f| f.name == "path") {
-        return Ok(());
+fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
+    let mut roots = Vec::new();
+    roots.extend(file.fns.iter().map(|f| &f.body));
+    for row in file.routes.iter().flat_map(|r| &r.rows) {
+        roots.extend(row.fields.iter().map(|f| &f.value));
     }
-    let extended = overlapping_captures(routes).then(|| table(routes));
-    for call in calls(file, "path") {
-        let Expr::Call(_, args, span) = call else {
-            continue;
-        };
-        if let Some(table) = &extended {
-            reservations(table, args, *span)?;
-            continue;
-        }
-        let [Expr::Str(name, _), values @ ..] = args.as_slice() else {
-            continue;
-        };
-        let Some(index) = routes.rows.iter().position(|r| &r.name == name) else {
-            continue;
-        };
-        let pattern = &routes.rows[index].pattern;
-        if !pattern.contains(':') {
-            continue;
-        }
-        for earlier in &routes.rows[..index] {
-            if earlier.notfound || earlier.pattern.contains(':') {
-                continue;
-            }
-            let mut input = values.iter();
-            let mut literal = earlier
-                .pattern
-                .split('/')
-                .map(|s| exact_route::loc::decode_url(s, false));
-            let matches = pattern.split('/').all(|part| {
-                let Some(value) = literal.next() else {
-                    return false;
-                };
-                if !part.starts_with(':') {
-                    return exact_route::loc::decode_url(part, false) == value;
-                }
-                match input.next() {
-                    Some(Expr::Str(s, _)) => *s == value,
-                    Some(Expr::Number(n, _)) => n.to_string() == value,
-                    Some(Expr::Bool(b, _)) => b.to_string() == value,
-                    Some(Expr::NamedArg(..)) | None => false,
-                    Some(_) => true,
-                }
-            });
-            if matches && literal.next().is_none() {
-                return err(
-                    "route-unknown",
-                    format!("path(\"{name}\", ...) could open another destination. {} is reserved for {}. Use distinct path patterns or a non-reserved literal value.", earlier.pattern, earlier.name),
-                    *span,
-                );
-            }
-        }
-    }
-    Ok(())
+    roots
+        .into_iter()
+        .flat_map(Expr::walk)
+        .chain(component_expressions(
+            file.components.iter().chain(&file.members),
+        ))
+        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == function))
+        .collect()
 }
 
-fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
+/// Expressions in the given components, including operands of nested calls.
+pub fn component_expressions<'a>(
+    components: impl Iterator<Item = &'a Component>,
+) -> impl Iterator<Item = &'a Expr> {
     use contract_syntax::{Node, Stmt};
     fn statements<'a>(body: &'a [Stmt], roots: &mut Vec<&'a Expr>) {
         for stmt in body {
             match stmt {
                 Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => roots.push(expr),
-                Stmt::Command { args, .. } | Stmt::Send { args, .. } => roots.extend(args),
+                Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                    roots.extend(args.iter().chain(stmt.send_key()))
+                }
                 Stmt::If {
                     cond,
                     then,
@@ -1343,18 +1300,8 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
         }
     }
     let mut roots = Vec::new();
-    roots.extend(file.fns.iter().map(|f| &f.body));
-    for row in file.routes.iter().flat_map(|r| &r.rows) {
-        roots.extend(row.fields.iter().map(|f| &f.value));
-    }
-    for c in file.components.iter().chain(file.members.iter()) {
-        roots.extend(
-            c.states
-                .iter()
-                .chain(&c.derives)
-                .chain(&c.provides)
-                .map(|b| &b.expr),
-        );
+    for c in components {
+        roots.extend(c.bindings().map(|b| &b.expr));
         for r in &c.resources {
             roots.extend(&r.args);
             roots.extend(r.gate.iter());
@@ -1392,16 +1339,37 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
             roots.extend(node.exprs());
         }
     }
-    roots
-        .into_iter()
-        .flat_map(Expr::walk)
-        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == function))
-        .collect()
+    roots.into_iter().flat_map(Expr::walk)
 }
 
 #[cfg(test)]
 mod query_tests {
     use super::*;
+    #[test]
+    fn path_keeps_only_the_dynamic_values_separate() {
+        use PathPart::*;
+        let file = contract_syntax::parse(
+            r#"routes nav:
+  home "/"
+  item "/shop/books/:author/titles/:id/info" ?q: string
+component App:
+  view:
+    text path("item", "a", "b", q="c")
+"#,
+        )
+        .unwrap();
+        let checked = crate::check(&file, |_| false).unwrap();
+        let Expr::Call(_, args, span) = calls(&file, "path")[0] else {
+            unreachable!()
+        };
+        let parts =
+            expand_absolute_path(args, *span, &Scope::default(), &checked.types.shapes).unwrap();
+        assert!(matches!(parts.as_slice(),
+            [Text(a), Segment(_), Text(b), Segment(_), Text(c), Query(_)]
+                if a == "/shop/books/" && b == "/titles/" && c == "/info?q="
+        ));
+    }
+
     #[test]
     fn app_corpus_and_reference_query_names_are_literals() {
         fn collect(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {

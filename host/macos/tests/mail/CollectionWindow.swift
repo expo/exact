@@ -54,13 +54,15 @@ extension ExactMacAppDelegate {
         }
         first.cacheDisplay(in: first.bounds, to: bitmap)
         func sample(_ x: Int) -> NSColor {
-          bitmap.colorAt(x: x * bitmap.pixelsWide / 4, y: bitmap.pixelsHigh / 4)!
+          // At half scale the button title crosses the first quarter of the card.
+          bitmap.colorAt(x: x * bitmap.pixelsWide / 4, y: bitmap.pixelsHigh / 8)!
             .usingColorSpace(.sRGB)!
         }
         let left = sample(1)
         let right = sample(3)
-        guard left.redComponent > 0.8, left.blueComponent < 0.2,
-          scale == 1 ? right.redComponent > 0.8 : right.blueComponent > 0.8
+        // The display profile shifts both colours. Compare their channels.
+        func warmth(_ color: NSColor) -> CGFloat { color.redComponent - color.blueComponent }
+        guard warmth(left) > 0.5, scale == 1 ? warmth(right) > 0.5 : warmth(right) < -0.5
         else { fatalError("scale \(scale) left \(left) right \(right)") }
       }
     }
@@ -120,12 +122,22 @@ extension ExactMacAppDelegate {
       precondition(
         paragraph.hitTest(NSPoint(x: paragraph.frame.midX, y: paragraph.frame.midY)) == nil)
       paragraph.isHidden = false
-      guard let blocked = view("clamped-reader"),
-        let clamped = blocked.subviews.first as? NSTextView
-      else { fatalError("missing clamped text") }
+      guard let blocked = view("clamped-reader") as? SceneTextView, let label = blocked.label else {
+        fatalError("missing clamped text")
+      }
       precondition(blocked.hitTest(NSPoint(x: blocked.frame.midX, y: blocked.frame.midY)) == nil)
-      precondition(clamped.isSelectable && clamped.textContainer?.maximumNumberOfLines == 1)
-      precondition(clamped.textContainer?.lineBreakMode == .byTruncatingTail)
+      precondition(MacParagraph.reader(blocked) == nil, "clamped text mounted a native reader")
+      precondition(blocked.joinsSelection)
+      let lines = blocked.paintedLines
+      precondition(lines.count == 1)
+      let runs = CTLineGetGlyphRuns(lines[0].line) as! [CTRun]
+      guard let tail = runs.last else { fatalError("empty clamped line") }
+      var token: UniChar = 0x2026
+      var ellipsis = CGGlyph()
+      precondition(CTFontGetGlyphsForCharacters(label.font, &token, &ellipsis, 1))
+      var last = CGGlyph()
+      CTRunGetGlyphs(tail, CFRange(location: CTRunGetGlyphCount(tail) - 1, length: 1), &last)
+      guard last == ellipsis else { fatalError("clamped line lost its tail ellipsis") }
       precondition(reader.textContainer?.maximumNumberOfLines == 0)
       reader.setSelectedRange(NSRange(location: 4, length: 8))
       let scratch = NSPasteboard.withUniqueName()
@@ -155,7 +167,9 @@ extension ExactMacAppDelegate {
       guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: descriptor) else {
         fatalError("missing offscreen render target")
       }
-      let renderer = CARenderer(mtlTexture: texture)
+      let queue = texture.device.makeCommandQueue()!
+      let renderer = CARenderer(
+        mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
       renderer.layer = root
       renderer.bounds = root.bounds
       // Advance the layer tree explicitly so a busy worker cannot run out
@@ -231,9 +245,9 @@ extension ExactMacAppDelegate {
       let sample = CALayer()
       sample.opacity = 0.8
       let basis = MacFades.Basis(
-        reduced: true, opacity: sample.opacity, w: 0.9, h: 0.4, angle: 0, x: 0, y: 0)
+        reduced: true, opacity: sample.opacity, w: 0.9, h: 0.4, angle: 0, x: 0, y: 0, scale: 1)
       host.fades.play([appear], sample, basis, 1, clocks: [(1, nil)])
-      precondition(sample.animation(forKey: opacityKey) == nil, "redundant final fill")
+      precondition(sample.animationKeys() == nil, "redundant final fill")
       host.fades.play([vanish], sample, basis, 1, clocks: [(1, nil)])
       let shift =
         sample.animation(forKey: "exact.keyframe.0.transform.translation.y") as? CAKeyframeAnimation
@@ -241,6 +255,36 @@ extension ExactMacAppDelegate {
       let hold = sample.animation(forKey: opacityKey) as? CAKeyframeAnimation
       let held = hold?.values as? [Double]
       guard held == [0, 0] else { fatalError("final hold \(String(describing: hold?.values))") }
+      // The layer holds the placed scale, sign included. At zero it stays hidden.
+      for (placed, fill) in [(1, 0.25), (-0.5, -0.5), (0, nil)] as [(Float, Double?)] {
+        var at = basis
+        at.scale = placed
+        let layer = CALayer()
+        host.fades.play([vanish], layer, at, 1, clocks: [(1, nil)])
+        let scale = layer.animation(forKey: "exact.keyframe.0.transform.scale.x")
+        precondition(
+          (scale as? CAKeyframeAnimation)?.values as? [Double] == fill.map { [$0, $0] },
+          "reduced scale fill from \(placed)")
+        let shown = at.shown(CGAffineTransform(rotationAngle: 1).scaledBy(x: 0.25, y: 0.25)).scale
+        precondition(abs(shown - (placed < 0 ? -0.25 : 0.25)) < 0.001, "displayed scale sign")
+      }
+      // A box without width still scales its height along the turn it shows.
+      let flat = CALayer()
+      flat.setAffineTransform(
+        CGAffineTransform(a: 0, b: 0, c: -0.5 * sin(1), d: 0.5 * cos(1), tx: 0, ty: 0))
+      host.fades.play(
+        [vanish], flat,
+        .init(reduced: false, opacity: 1, w: 0, h: 0, angle: 0, x: 0, y: 0, scale: 0, scaleY: 0.5),
+        1)
+      let undo = flat.animation(forKey: "exact.exit.0.transform.scale.y.-1.0")
+      let back = ((undo as? CAKeyframeAnimation)?.values?.first as? NSValue)?.caTransform3DValue
+      precondition(abs((back?.m12 ?? 0) + sin(1)) < 0.001, "a flat box lost its turn")
+      let moving = MacFades.Basis(
+        reduced: false, opacity: 1, w: 0.8, h: 0.3, angle: 0, x: 0, y: 0, scale: 0.5)
+      checkInterruptedSlide(host.fades, vanish, moving, texture.device)
+      checkPlacedTurn(host.fades, spec.exit[1], moving, texture.device)
+      checkAxisScale(host.fades, texture.device)
+      checkStepFill(host.fades, texture.device)
       let entry = face.animation(forKey: opacityKey) as? CAKeyframeAnimation
       guard reduced ? entry == nil : abs((entry?.duration ?? 0) - 0.2) < 0.001
       else { fatalError("missing opacity animation on entry") }
@@ -255,7 +299,9 @@ extension ExactMacAppDelegate {
       }
       let rise = toast.animation(forKey: "exact.keyframe.0.transform.translation.y")
       if reduced {
-        guard spin == nil && rise == nil else { fatalError("reduced motion played transforms") }
+        guard spin == nil, rise == nil,
+          toast.animationKeys()?.contains(where: { $0.contains("transform.scale") }) != true
+        else { fatalError("reduced motion played transforms") }
       } else {
         let pins = ["1.0", "-1.0"].map { spinner.animation(forKey: "\(turn).\($0)") }
         guard let spin, spin.isAdditive, spin.repeatCount == .infinity, !spin.isRemovedOnCompletion,
@@ -272,6 +318,7 @@ extension ExactMacAppDelegate {
             "missing planar keyframe transforms: \(String(describing: spinner.animationKeys())) \(String(describing: toast.animationKeys())) \(String(describing: spin?.values)) \(String(describing: (rise as? CAKeyframeAnimation)?.values))"
           )
         }
+        checkScaleFrames(toast, rise.beginTime, texture.device)
         // In-process presentation composes additive transforms differently
         // from the window server, so check the order the window server
         // applies: move the centre to the origin, turn, move it back.
@@ -305,7 +352,8 @@ extension ExactMacAppDelegate {
       }
       let start = park.frame
       let target = lake.frame
-      guard let liveOpacity = face.presentation()?.opacity else { fatalError("no visible badge") }
+      guard let live = face.presentation() else { fatalError("no visible badge") }
+      let liveOpacity = live.opacity
       if !reduced {
         guard let sampled, abs(sampled - liveOpacity) < 0.01,
           liveOpacity > 0.2, liveOpacity < 0.4, badge === view("badge"),
@@ -315,7 +363,68 @@ extension ExactMacAppDelegate {
       guard let stripe = view("stripe"), stripe.convert(stripe.bounds, to: badge).minY == 0 else {
         fatalError("missing top stripe")
       }
-      let livePosition = face.position
+      guard let pill = view("pill"), let pillLayer = pill.layer else { fatalError("missing pill") }
+      _ = pill.scrollToVisible(pill.bounds)
+      /// The pixels that the only magenta view covers at least by half. AppKit draws a view with
+      /// hard edges and an exit image has smooth ones, so a stricter limit shrinks only the image.
+      func pillInk() -> (box: CGRect, area: Int) {
+        present()
+        return ink(texture, queue) { $0 > 127 && $1 < 128 && $2 > 127 }
+      }
+      if !reduced {
+        // Remove a newly attached copy before Core Animation presents its first frame.
+        let id = host.testIds.first { $0.value == "disc" }!.key
+        let original = host.views[id]!
+        let copy = NSView(frame: original.frame)
+        copy.wantsLayer = true
+        original.superview!.addSubview(copy)
+        host.views[id] = copy
+        defer {
+          host.views[id] = original
+          copy.removeFromSuperview()
+        }
+        let snapshot = host.snapshot!
+        let layer = copy.layer!
+        tray.addSublayer(layer)
+        layer.setAffineTransform(original.layer!.affineTransform())
+        let fades = MacFades()
+        fades.apply(host, snapshot, [id])
+        precondition(layer.presentation() == nil)
+        fades.retire(host, snapshot, [id], false) { _ in false }
+        let image = ghost()!
+        precondition(
+          image.position == layer.position, "exit moved from \(layer.position) to \(image.position)"
+        )
+        image.removeFromSuperlayer()
+      }
+      let disc = view("disc")!.layer!
+      let pillBefore = pillInk()
+      var handoffs: [(CGSize, CGPoint, CGAffineTransform)] = []
+      if !reduced {
+        let track = pillLayer.animation(forKey: "exact.keyframe.0.transform.scale.x")
+        let t = CGFloat((root.timeOffset - (track?.beginTime ?? 0)) / 0.4)
+        guard t > 0.1, t < 0.9 else { fatalError("the pill is not halfway: \(t)") }
+        for layer in [pillLayer, disc] {
+          let half = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+          let centre = half.applying(layer.affineTransform())
+          let expected = CGAffineTransform(
+            scaleX: 0.25 + 0.75 * t, y: layer === disc ? 0.25 + 0.75 * t : 0.5 + 0.5 * t
+          ).concatenating(.init(rotationAngle: (-30 + 50 * t) * .pi / 180))
+          handoffs.append(
+            (
+              layer.bounds.size,
+              CGPoint(x: layer.position.x + centre.x, y: layer.position.y + centre.y), expected
+            ))
+        }
+        let shape = CGRect(x: -30, y: -15, width: 60, height: 30).applying(
+          CGAffineTransform(scaleX: 0.25 + 0.75 * t, y: 0.5 + 0.5 * t).concatenating(
+            .init(rotationAngle: (-30 + 50 * t) * .pi / 180)))
+        guard abs(pillBefore.box.width - shape.width) <= 2,
+          abs(pillBefore.box.height - shape.height) <= 2
+        else { fatalError("the pill drew \(pillBefore), not \(shape.size)") }
+      }
+      let livePosition = live.position
+      let liveScale = live.affineTransform().a
       precondition(host.performAccessiblePress(remove.key))
       wait("departing badge") { view("badge") == nil && view("removeBadge") == nil }
       checkOverride()
@@ -334,6 +443,24 @@ extension ExactMacAppDelegate {
           green.alphaComponent > 0.95, green.greenComponent > 0.3, green.redComponent < 0.2,
           let from = exit.presentation()?.opacity, abs(from - liveOpacity) < 0.02
         else { fatalError("missing snapshot or opacity jumped on exit") }
+        for (size, centre, expected) in handoffs {
+          let image = tray.sublayers!.first { $0.name == "exact.exit" && $0.bounds.size == size }!
+          let pose = image.affineTransform()
+          let half = CGPoint(x: size.width / 2, y: size.height / 2).applying(pose)
+          let delta = hypot(
+            image.position.x + half.x - centre.x, image.position.y + half.y - centre.y)
+          guard delta < 0.01, abs(pose.a - expected.a) < 0.001, abs(pose.b - expected.b) < 0.001,
+            abs(pose.c - expected.c) < 0.001, abs(pose.d - expected.d) < 0.001
+          else {
+            fatalError("exit of \(size) moved \(delta) points, got \(pose) expected \(expected)")
+          }
+        }
+        let pillAfter = pillInk()
+        let (was, now) = (pillBefore.box, pillAfter.box)
+        guard view("pill") == nil, abs(now.minX - was.minX) <= 1, abs(now.maxX - was.maxX) <= 1,
+          abs(now.minY - was.minY) <= 1, abs(now.maxY - was.maxY) <= 1,
+          abs(pillAfter.area - pillBefore.area) * 25 <= pillBefore.area
+        else { fatalError("the pill jumped on exit from \(pillBefore) to \(pillAfter)") }
         let drop =
           exit.animation(forKey: "exact.exit.0.transform.translation.y") as? CAKeyframeAnimation
         precondition(drop?.values as? [Double] == [0, 20], "missing exit translation")
@@ -342,8 +469,11 @@ extension ExactMacAppDelegate {
         else { fatalError("exit rotations added together") }
         root.timeOffset += 0.15
         present()
-        guard let halfway = exit.presentation()?.opacity, halfway > 0, halfway < from
+        guard let middle = exit.presentation(), middle.opacity > 0, middle.opacity < from
         else { fatalError("no intermediate exit") }
+        let pose = middle.affineTransform()
+        let expected = 0.25 + (liveScale - 0.25) * CGFloat(middle.opacity / from)
+        precondition(abs(hypot(pose.a, pose.b) - expected) < 0.01, "exit scale jumped")
         let paused = root.timeOffset
         let base = root.beginTime
         root.beginTime = CACurrentMediaTime() - paused
@@ -357,8 +487,22 @@ extension ExactMacAppDelegate {
         root.beginTime = base
         root.timeOffset = paused + 0.25
       }
+      // Only a card in view slides to its new place. The tray above it fits in the window too.
+      _ = park.scrollToVisible(park.bounds)
+      precondition(!park.visibleRect.isEmpty && !view("tray")!.visibleRect.isEmpty)
       let layoutKey = "exact.layout.position.x"
       precondition(start.minX < target.minX && card.animation(forKey: layoutKey) == nil)
+      let dim = view("dim")!.layer!
+      let signed = view("signed")!.layer!
+      if let invert = signed.animation(forKey: "exact.keyframe.0.transform.scale.x") {
+        root.timeOffset = invert.beginTime + invert.duration / 2
+      }
+      present()
+      let beforeSign = signed.presentation()!
+      let signedEdge = beforeSign.position.x
+      let signedScale = beforeSign.affineTransform().a
+      let fadeClock = dim.animation(forKey: opacityKey)
+      let turning = spinner.animation(forKey: overrideTurn)?.beginTime
       precondition(host.performAccessiblePress(reorder.key))
       wait("first reorder \(park.frame) \(lake.frame)") {
         view("park") === park && view("lake") === lake && park.frame == target
@@ -373,6 +517,21 @@ extension ExactMacAppDelegate {
           abs(spring.stiffness - 438.6) < 0.01, abs(spring.damping - 41.9) < 0.01,
           spring.mass == 1
         else { fatalError("missing favorite spring \(String(describing: card.animationKeys()))") }
+        guard let fadeClock, dim.animation(forKey: opacityKey) === fadeClock,
+          abs(dim.affineTransform().a - 0.5) < 0.01
+        else { fatalError("a static scale reinstalled an opacity animation") }
+        present()
+        guard abs(signedScale - 0.125) < 0.01, let live = signed.presentation(),
+          abs(live.affineTransform().a - signedScale) < 0.01,
+          abs(live.position.x - signedEdge) < 0.5
+        else { fatalError("changing the implicit scale flipped a running keyframe") }
+        // The reorder halved the spinner. Its pivot follows and its turn stays in phase.
+        let pin = spinner.animation(forKey: "\(overrideTurn).1.0") as? CAKeyframeAnimation
+        guard let pin, let turning,
+          abs((pin.beginTime - turning).remainder(dividingBy: 0.4)) < 0.001,
+          let pivot = (pin.values?.first as? NSValue)?.caTransform3DValue,
+          pivot.m41 == 5, pivot.m42 == 5
+        else { fatalError("the turn lost its centre or phase when the scale changed") }
         root.timeOffset += 0.07
         present()
         guard let live = card.presentation()?.position.x, live > start.minX + 1,
@@ -384,6 +543,29 @@ extension ExactMacAppDelegate {
         guard scale > 0.5 && scale < 1,
           abs(edge + 30 * scale - (start.midX + target.minX - live)) < 0.5
         else { fatalError("scale moved the spring centre") }
+        guard let released = view("removed")?.layer?.presentation(),
+          abs(released.affineTransform().a - 0.9) < 0.01
+        else { fatalError("removing a held keyframe interrupted the scale transition") }
+        let names = [
+          "held", "scaling", "combined", "removed", "finishedPivot", "heldPivot", "activePivot",
+        ]
+        let moving = names.map { view($0)!.layer! }
+        let poses = moving.map {
+          ($0.presentation()!.position, $0.presentation()!.affineTransform().a)
+        }
+        guard abs(poses[0].1 + 0.75) < 0.01, abs(poses[1].1 + 0.75) < 0.01,
+          moving[0].animation(forKey: layoutKey) != nil,
+          moving[2].animation(forKey: "exact.transform.scale.x") != nil,
+          abs(poses[0].0.x - 15 - poses[2].0.x - 20 * poses[2].1) < 0.5
+        else { fatalError("scale keyframes lost the centre during a transition") }
+        // At 70 of 350 ms each centre is still 8 points left and 4 above
+        // its destination, independently of the keyframe.
+        for (layer, pose) in zip(moving.suffix(3), poses.suffix(3)) {
+          let end = layer.frame
+          guard abs(pose.0.x + 20 * pose.1 - end.midX + 8) < 0.5,
+            abs(pose.0.y + 10 * pose.1 - end.midY + 4) < 0.5
+          else { fatalError("the centre moved off the pivot transition") }
+        }
         precondition(host.performAccessiblePress(reorder.key))
         wait("reversed favorites") { park.frame == start && lake.frame == target }
         // An older worker frame can be snapped to a new display scale
@@ -394,6 +576,15 @@ extension ExactMacAppDelegate {
         guard host.layoutViewport.changed(host) else { fatalError("animated backing scale") }
         host.placementScale = previousScale
         present()
+        for (i, (layer, pose)) in zip(moving, poses).enumerated() {
+          guard let live = layer.presentation(), abs(live.position.x - pose.0.x) < 0.5,
+            abs(live.position.y - pose.0.y) < 0.5, abs(live.affineTransform().a - pose.1) < 0.01
+          else {
+            fatalError(
+              "\(names[i]) jumped from \(pose) to \(layer.presentation()!.position), \(layer.presentation()!.affineTransform().a)"
+            )
+          }
+        }
         guard let reversed = card.presentation(), abs(reversed.position.x - live) < 0.5,
           let peer = other.presentation(), abs(peer.position.x - edge) < 0.5,
           abs(peer.affineTransform().a - scale) < 0.01
@@ -409,13 +600,26 @@ extension ExactMacAppDelegate {
         shadows.count == 2 && shadows.allSatisfy { $0.alphaValue == 0.25 },
         "outer shadows must start at the box opacity")
       func idle() -> Bool {
-        shadows.allSatisfy { $0.layer?.animation(forKey: "exact.opacity") == nil }
+        color.layer?.animation(forKey: "exact.rotate") == nil
+          && shadows.allSatisfy { $0.layer?.animation(forKey: "exact.opacity") == nil }
           && keys.allSatisfy {
             cover.animation(forKey: $0) == nil && pivot.animation(forKey: $0) == nil
           }
       }
       let id = host.testIds.first { $0.value == "cover" }!.key
       let background = "exact.backgroundColor"
+      func checkTurn(_ degrees: CGFloat) {
+        guard let box = color.layer, let live = box.presentation() else {
+          fatalError("missing turn")
+        }
+        let matrix = live.affineTransform()
+        let centre = CGPoint(x: box.bounds.midX, y: box.bounds.midY)
+        let point = centre.applying(matrix)
+        let target = centre.applying(box.affineTransform())
+        precondition(
+          hypot(point.x - target.x, point.y - target.y) < 0.5, "rotation moved the centre")
+        precondition(abs(atan2(matrix.b, matrix.a) * 180 / .pi - degrees) < 0.5, "wrong angle")
+      }
       color.displayIfNeeded()
       precondition(idle() && color.layer?.animation(forKey: background) == nil)
       precondition(host.performAccessiblePress(toggle.key))
@@ -461,6 +665,19 @@ extension ExactMacAppDelegate {
           }
           let s = face.affineTransform().a
           guard s > 0.55 && s < 0.96 else { return false }
+          checkTurn(95.625)
+          // A new size keeps the angle and the clock, and turns about its own centre.
+          let turning = host.testIds.first { $0.value == "color" }!.key
+          let pose: ExactSceneTransform = host.snapshot!.row(turning, .transform)!
+          let small = color.bounds.size
+          let offset = pose.offset(small)
+          let origin = CGPoint(x: color.frame.minX - offset.x, y: color.frame.minY - offset.y)
+          for size in [CGSize(width: 180, height: 20), small] {
+            _ = placeMacView(color, CGRect(origin: origin, size: size), turning, host.snapshot!)
+            present()
+            precondition(color.bounds.size == size)
+            checkTurn(95.625)
+          }
           guard abs(corner.position.x - cover.position.x) < 0.5,
             abs(corner.position.y - cover.position.y) < 0.5,
             abs(corner.affineTransform().a - s) < 0.02
@@ -528,6 +745,8 @@ extension ExactMacAppDelegate {
       checkGradient(true)
       if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         color.displayIfNeeded()
+        present()
+        checkTurn(94.78)
         let opacity = "exact.opacity"
         guard let fade = pivot.animation(forKey: opacity) as? CABasicAnimation,
           let start = fade.fromValue as? NSNumber, start.doubleValue > 0.25, start.doubleValue < 1
@@ -545,6 +764,22 @@ extension ExactMacAppDelegate {
           let value = animation.fromValue as? NSNumber, value.doubleValue > 0.5,
           value.doubleValue < 1
         else { fatalError("reversal did not start at the displayed scale") }
+      }
+      let restore = host.testIds.first { $0.value == "restore" }!.key
+      precondition(host.performAccessiblePress(restore))
+      wait("restored model") { abs(pivot.affineTransform().a - 1) < 0.01 }
+      color.displayIfNeeded()
+      present()
+      precondition(idle() && color.layer?.animation(forKey: background) == nil)
+      precondition(slide.animation(forKey: "exact.transform.translation.x") == nil)
+      precondition(abs((cover.presentation()?.affineTransform().a ?? 0) - 1) < 0.01)
+      if !reduced {
+        precondition(nested.layer?.animation(forKey: "exact.layout.position.x") != nil)
+      }
+      precondition(host.performAccessiblePress(reverse.key))
+      wait("reset after restore") { abs(pivot.affineTransform().a - 0.5) < 0.01 }
+      if !reduced {
+        precondition(abs((cover.animation(forKey: key)?.duration ?? 0) - 0.35) < 0.001)
       }
       precondition(host.performAccessiblePress(stop.key))
       wait("cancelled playback") {
@@ -660,6 +895,111 @@ extension ExactMacAppDelegate {
         return abs(frame(detail).minX - x) <= 0.5
           && abs(frame(detail).width - detailWidth / 2) <= 0.5
       }
+    }
+  }
+}
+
+// The toast can sit below the clip, and the presentation layer can compose
+// additive matrices in a different order from the compositor. Render a copy.
+@MainActor private func checkScaleFrames(_ toast: CALayer, _ start: Double, _ device: MTLDevice) {
+  // Growth is linear and ends at 100 ms. The rise eases out over 200 ms.
+  let grown = [0.5, 1, 1]
+  let risen = [0.378, 0.685, 1]
+  drawKeyframes(toast, start, [0.05, 0.1, 0.2], device) { i, ink in
+    let scale = 0.25 + 0.25 * grown[i]
+    return abs(ink.width - 80 * scale) <= 1.5 && abs(ink.height - 30 * scale) <= 1.5
+      && abs(ink.midX - 32) <= 0.5 && abs(ink.midY - (32 + 8 * (1 - risen[i]))) <= 0.5
+  }
+}
+
+/// An exit shrinks about the centre on screen, which a slide has moved.
+@MainActor private func checkInterruptedSlide(
+  _ fades: MacFades, _ vanish: MotionAnimSpec, _ basis: MacFades.Basis, _ device: MTLDevice
+) {
+  let slid = CALayer()
+  slid.anchorPoint = .zero
+  slid.bounds = CGRect(x: 0, y: 0, width: 80, height: 30)
+  slid.setAffineTransform(CGAffineTransform(a: 0.5, b: 0, c: 0, d: 0.5, tx: 8, ty: 0))
+  fades.play([vanish], slid, basis.shown(slid.affineTransform()), 1)
+  var last = CGFloat.infinity
+  drawKeyframes(slid, 1, [0, 0.07, 0.14], device) { _, ink in
+    defer { last = ink.width }
+    return abs(ink.midX - 40) <= 0.5 && ink.width < last - 2
+  }
+}
+
+/// A turn keeps the centre of a view that is already scaled and turned.
+@MainActor private func checkPlacedTurn(
+  _ fades: MacFades, _ spin: MotionAnimSpec, _ basis: MacFades.Basis, _ device: MTLDevice
+) {
+  let turned = CALayer()
+  turned.anchorPoint = .zero
+  turned.bounds = CGRect(x: 0, y: 0, width: 80, height: 30)
+  let placed = CGAffineTransform(rotationAngle: .pi / 6).scaledBy(x: 0.5, y: 0.5)
+  turned.setAffineTransform(placed)
+  let centre = CGPoint(x: 40, y: 15).applying(placed)
+  fades.play([spin], turned, basis, 1)
+  drawKeyframes(turned, 1, [0, 0.07, 0.14], device) { _, ink in
+    abs(ink.midX - 12 - centre.x) <= 1 && abs(ink.midY - 24.5 - centre.y) <= 1
+  }
+}
+
+/// Two factors scale a box along its own axes, before it turns (CSS Transforms 2).
+@MainActor private func checkAxisScale(_ fades: MacFades, _ device: MTLDevice) {
+  func stop(_ offset: Float, _ scale: SIMD2<Float>, _ turn: Float?) -> MotionStopSpec {
+    MotionStopSpec(
+      offset: offset, easing: nil, opacity: nil, translate: nil, scale: scale, rotate: turn,
+      background: nil)
+  }
+  for (rest, turn) in [(0, nil), (0, 60), (30, nil), (30, 60)] as [(Float, Float?)] {
+    let box = CALayer()
+    box.anchorPoint = .zero
+    box.bounds = CGRect(x: 0, y: 0, width: 300, height: 80)
+    func placed(_ x: CGFloat, _ y: CGFloat, _ degrees: Float) -> CGAffineTransform {
+      CGAffineTransform(translationX: -150, y: -40).concatenating(.init(scaleX: x, y: y))
+        .concatenating(.init(rotationAngle: CGFloat(degrees) * .pi / 180))
+        .concatenating(.init(translationX: 150, y: 40))
+    }
+    box.setAffineTransform(placed(1, 1, rest))
+    let shrink = MotionAnimSpec(
+      name: "shrink", durationMs: 200, delayMs: 0, iterations: 1, infinite: false, paused: false,
+      direction: 0, fillMode: 3, easing: .linear,
+      stops: [
+        stop(0, [1, 1], turn.map { _ in rest }), stop(1, [0.4, 0.55], turn.map { rest + $0 }),
+      ]
+    )
+    let basis = MacFades.Basis(
+      reduced: false, opacity: 1, w: 3, h: 0.8, angle: rest, x: 0, y: 0, scale: 1)
+    fades.play([shrink], box, basis, 1)
+    // Halfway the box measures 210 x 62 before its turn.
+    drawKeyframes(box, 1, [0, 0.1, 0.2], device, side: 360, at: CGPoint(x: 30, y: 140)) { i, ink in
+      let (x, y) = [(1, 1), (0.7, 0.775), (0.4, 0.55)][i] as (CGFloat, CGFloat)
+      let shape = box.bounds.applying(placed(x, y, rest + (turn ?? 0) * Float(i) / 2))
+      return abs(ink.width - shape.width) <= 2 && abs(ink.height - shape.height) <= 2
+        && abs(ink.midX - 30 - shape.midX) <= 1 && abs(ink.midY - 140 - shape.midY) <= 1
+    }
+  }
+}
+
+@MainActor private func checkStepFill(_ fades: MacFades, _ device: MTLDevice) {
+  let basis = MacFades.Basis(
+    reduced: false, opacity: 1, w: 0.1, h: 0.1, angle: 0, x: 0, y: 0, scale: 1)
+  let stops = [Float(0), 1].map {
+    MotionStopSpec(
+      offset: $0, easing: nil, opacity: nil, translate: ($0 * 30, 0, 0, 0),
+      scale: nil, rotate: nil, background: nil)
+  }
+  for reverse in [false, true] {
+    let box = CALayer()
+    box.anchorPoint = .zero
+    box.bounds = CGRect(x: 0, y: 0, width: 10, height: 10)
+    let slide = MotionAnimSpec(
+      name: "slide", durationMs: 1000, delayMs: 0, iterations: 1, infinite: false, paused: false,
+      direction: reverse ? 1 : 0, fillMode: 3, easing: .steps(2, reverse ? 0 : 1), stops: stops)
+    fades.play([slide], box, basis, 1, clocks: [(1, nil)])
+    let x: [CGFloat] = reverse ? [42, 42, 27, 12, 12] : [12, 27, 27, 42, 42]
+    drawKeyframes(box, 1, [0.25, 0.5, 0.75, 1, 1.01], device) { i, ink in
+      abs(ink.minX - x[i]) <= 0.5
     }
   }
 }

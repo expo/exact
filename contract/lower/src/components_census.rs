@@ -55,6 +55,7 @@ pub struct ComponentCensus {
 /// Whole-plan opt-in framing admission census.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FramingCensus {
+    pub(crate) detail: Option<Box<crate::components_costs::Detail>>,
     /// Per-component records (excluding the entry root component at index 0).
     pub components: Vec<ComponentCensus>,
     /// All final `component_defs` names emitted in the plan.
@@ -70,6 +71,93 @@ pub struct FramingCensus {
 }
 
 impl FramingCensus {
+    /// Show the largest product of nested slot site counts in each view before
+    /// type checking expands it. Sharing and branch pruning can reduce that product.
+    pub fn report_slot_expansion(file: &File) {
+        if !contract_syntax::progress::asked() {
+            return;
+        }
+        let mut sites = BTreeMap::<_, Vec<Span>>::new();
+        for c in &file.components {
+            for node in Node::walk(&c.view) {
+                let slot = match node {
+                    Node::Children { .. } => None,
+                    Node::Slot { name, .. } => name.as_deref(),
+                    _ => continue,
+                };
+                sites
+                    .entry((c.name.as_str(), slot))
+                    .or_default()
+                    .push(node.span());
+            }
+        }
+
+        // Siblings add work independently. Only calls enclosing the same fill
+        // multiply it, and a named section uses only its own outlets.
+        type Call<'a> = (&'a str, Span, Option<&'a str>);
+        fn visit<'a>(
+            node: &'a Node,
+            sites: &BTreeMap<(&str, Option<&str>), Vec<Span>>,
+            product: u64,
+            path: &mut Vec<Call<'a>>,
+            best: &mut (u64, Vec<Call<'a>>),
+        ) {
+            for child in node.child_lists().flatten() {
+                let mut count = product;
+                let depth = path.len();
+                if let Node::Use { name, span, .. } = node {
+                    let slot = match child {
+                        Node::Section { name, .. } => Some(name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(draws) = sites.get(&(name.as_str(), slot)).filter(|s| s.len() > 1) {
+                        count = count.saturating_mul(draws.len() as u64);
+                        path.push((name, *span, slot));
+                        if path.len() >= 2 && count > best.0 {
+                            best.0 = count;
+                            best.1.clone_from(path);
+                        }
+                    }
+                }
+                visit(child, sites, count, path, best);
+                path.truncate(depth);
+            }
+        }
+        for c in &file.components {
+            let mut best = (1, Vec::new());
+            for node in &c.view {
+                visit(node, &sites, 1, &mut Vec::new(), &mut best);
+            }
+            let (product, calls) = best;
+            if calls.is_empty() {
+                continue;
+            }
+            let calls: Vec<_> = calls
+                .into_iter()
+                .map(|(name, span, slot)| {
+                    let draws: Vec<_> = sites[&(name, slot)]
+                        .iter()
+                        .map(|s| {
+                            serde_json::json!({
+                                "source_id": s.source_id, "line": s.line, "col": s.col
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "name": name, "slot": slot, "source_id": span.source_id,
+                        "line": span.line, "col": span.col, "sites": draws
+                    })
+                })
+                .collect();
+            let report = serde_json::json!({
+                "component": c.name, "site_product": product, "calls": calls,
+                "hint": "Draw children once and put styling conditions on the surrounding element when branch lifetimes allow it."
+            })
+            .to_string();
+            contract_syntax::progress::write(&report[1..report.len() - 1]);
+        }
+    }
+
     /// Seed a census with every non-root component declaration from `file`.
     pub(crate) fn new(file: &File) -> Self {
         let components = file
@@ -128,22 +216,19 @@ impl FramingCensus {
     pub(crate) fn set_contexts(
         &mut self,
         name: &str,
-        entries: &[(Span, Option<ContextKey>, Option<&'static str>)],
+        entries: &[(Span, u32, Option<ContextKey>, Option<&'static str>)],
     ) {
         let Some(c) = self.entry_mut(name) else {
             return;
         };
         c.context_counts.clear();
-        for &(_, ctx, bad_kind) in entries {
+        for &(_, _, ctx, bad_kind) in entries {
             let label = match (ctx, bad_kind) {
-                (Some(ctx), _) => match ctx.suffix() {
-                    "" => "default",
-                    suffix => suffix,
-                },
-                (None, Some(kind)) => kind,
-                (None, None) => "tainted",
+                (Some(ctx), _) if ctx == ContextKey::default() => "default".to_owned(),
+                (Some(ctx), _) => ctx.def_name(""),
+                (None, kind) => kind.unwrap_or("tainted").to_owned(),
             };
-            *c.context_counts.entry(label.to_owned()).or_default() += 1;
+            *c.context_counts.entry(label).or_default() += 1;
         }
     }
 
@@ -305,7 +390,7 @@ pub(crate) fn emit_env_report(census: &FramingCensus) {
 
 /// Classify why a candidate failed per-site context grouping (called only when census is active).
 pub(crate) fn site_drop_reason(
-    all: &[(Span, Option<ContextKey>, Option<&'static str>)],
+    all: &[(Span, u32, Option<ContextKey>, Option<&'static str>)],
     had_valid_ctx: bool,
     had_groups: bool,
 ) -> &'static str {
@@ -315,7 +400,7 @@ pub(crate) fn site_drop_reason(
     if !had_valid_ctx {
         return if all
             .iter()
-            .all(|&(_, _, kind)| kind == Some("unproved_tint"))
+            .all(|&(_, _, _, kind)| kind == Some("unproved_tint"))
         {
             "unproved-svg-tint"
         } else {
@@ -334,12 +419,23 @@ pub(crate) fn record_pruned(
     census: Option<&mut FramingCensus>,
     before: &std::collections::BTreeSet<String>,
     after: &std::collections::BTreeSet<String>,
-    reason: &'static str,
+    scrolled: &crate::components_slots::Scrolled<'_>,
 ) {
     let Some(c) = census else {
         return;
     };
     for name in before.difference(after) {
+        let rejected = |child: &str| {
+            !after.contains(child)
+                && c.components.iter().any(|row| {
+                    row.name == child && row.context_counts.contains_key("scroller_reads_children")
+                })
+        };
+        let reason = if scrolled.forwards_window(name, rejected) {
+            "virtual-list-forwarded-children"
+        } else {
+            "nested-dag-pruned"
+        };
         c.drop_candidate(name, reason);
     }
 }

@@ -79,7 +79,11 @@ impl Opening {
             // The status may still be absent from the accessibility tree on first show.
             if let Some(window) = status.root().and_downcast::<Window>() {
                 status.set_visible(true);
-                window.announce(message, gtk4::AccessibleAnnouncementPriority::Medium);
+                announce(
+                    &window,
+                    message,
+                    gtk4::AccessibleAnnouncementPriority::Medium,
+                );
             }
         })));
     }
@@ -92,7 +96,7 @@ impl Opening {
     }
 }
 
-impl GroundData {
+impl ground::GroundData {
     pub(super) fn start_collection(
         &self,
         collection: Option<Collection>,
@@ -156,8 +160,13 @@ impl WindowState {
             ground.aim.take();
             ground.pending.take();
             ground.node.take();
+            ground.fills.take();
             ground.shapes.borrow_mut().clear();
             self.return_to = None;
+            #[cfg(feature = "account")]
+            if let Some(motion) = &self.motion {
+                motion.retire();
+            }
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         true

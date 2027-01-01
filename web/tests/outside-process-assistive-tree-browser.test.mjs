@@ -209,6 +209,14 @@ describe('Chrome accessibility tree', () => {
         const {nodes} = await send('Accessibility.getFullAXTree');
         return summarizeAxTree(nodes);
       };
+      // CDP omits set positions and table coordinates from getFullAXTree.
+      // Read them on the DOM node Chromium attached to each exposed role.
+      const attrs = async node => {
+        const {node: {attributes}} = await send('DOM.describeNode', {backendNodeId: node.backendDOMNodeId});
+        const result = {};
+        for (let i = 0; i < attributes.length; i += 2) result[attributes[i]] = attributes[i + 1];
+        return result;
+      };
       const backendNodeIdFor = async testId => {
         const remote = await send('Runtime.evaluate', {
           expression: `get(${JSON.stringify(testId)})`,
@@ -275,7 +283,7 @@ describe('Chrome accessibility tree', () => {
         'outside-process-assistive-tree',
         `location.origin === ${targetOrigin} && typeof get === 'function' && document.readyState === 'complete' && (${readyCondition})`,
       );
-      await run({evaluate, clickAxNode, backendNodeIdFor, axTree});
+      await run({evaluate, clickAxNode, backendNodeIdFor, axTree, attrs, send});
       await assertCleanPage();
     } finally {
       try {
@@ -494,6 +502,163 @@ describe('Chrome accessibility tree', () => {
       await refuse(staleCheckedSeed, 'checkbox state stale in outside-process AXTree: Accept terms checked=false');
     }
     console.info(`seed refused: dialog-show-exposes-covered-ax-controls :: ${releaseWitness}`);
+  }, 60000);
+
+  test('a static table omits computed counts outside the ARIA range', async () => {
+    const {html} = await publish('counts', `component App:
+  state known = true
+  state rows = 2147483648
+  state cols = 0
+  view:
+    box role=(known ? "table" : "group") aria-rowcount=rows aria-colcount=cols
+`, 'release');
+    expect(html).toContain('role="table"');
+    expect(html).toContain('aria-colcount="0"');
+    expect(html).not.toContain('aria-rowcount');
+  });
+
+  test('copied list items drop an out-of-range position', async () => {
+    const source = `routes nav:
+  tab home "/" render=build
+  tab away "/away" render=build
+  notfound render=build
+type Viewport = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state current = 1
+  state rows = [1]
+  action more:
+    rows = [1, 2, 0, 3]
+    current = 2
+  view:
+    column:
+      button "Grow" press=more
+      text viewport.width.toString()
+      column role="list":
+        for i in rows key=i:
+          text i.toString() role="listitem" font-weight=(current == i ? 700 : 400) aria-posinset=i
+`;
+    const product = await publish('positions', source, 'release');
+    expect(product.html).toContain('viewportFill');
+    const fixed = source.replace('aria-posinset=i', 'aria-posinset=3 aria-setsize=-1 aria-roledescription="slide"');
+    const {html} = await publish('fixed', fixed, 'release');
+    expect(html).not.toContain('Number.isInteger(v)');
+    expect(html).not.toContain('v?.trim()');
+    expect(html).not.toContain('if(value===null)node.removeAttribute(name)');
+    await withPage(product, "!!document.querySelector('[role=listitem]')", async ({evaluate, axTree, clickAxNode}) => {
+      await clickAxNode((await axTree()).find('button', 'Grow'), 'Grow');
+      const items = "document.querySelectorAll('[role=listitem]')";
+      await fixtureReady({evaluate}, 'list growth', items + '.length === 4');
+      expect(await evaluate(`Array.from(${items}, e => e.getAttribute('aria-posinset'))`)).toEqual(['1', '2', null, '3']);
+    });
+  }, 60000);
+
+  test('virtualized options and grid rows expose their position through reuse and prepend', async () => {
+    const source = `component App:
+  state added = 0
+  action prepend:
+    added = added + 1
+  view:
+    column:
+      button "Prepend" press=prepend testId="prepend"
+      list role="listbox" aria-label="Options" virtualized=true height=120 estimated-item-height=24 testId="options":
+        for i in range(200 + added) key=i - added:
+          row role="option" aria-selected=(i == 1) height=24:
+            text \`Option \${i - added}\`
+      list role="grid" aria-label="Orders" virtualized=true height=120 estimated-item-height=24 testId="orders":
+        for i in range(200 + added) key=i - added:
+          row role="row" height=24:
+            text \`Order \${i - added}\` role="gridcell"
+`;
+    const product = await publish('window-roles', source, 'release');
+    const verify = async ({axTree, evaluate, attrs}, index, added = 0, offset = 0) => {
+      const tree = await axTree();
+      const option = tree.find('option', 'Option ' + index);
+      const row = tree.find('row', 'Order ' + index);
+      if (!option || !row) throw Error('missing virtualized option or row');
+      const position = String(index + added + offset + 1), total = String(200 + added + offset);
+      expect(await attrs(option)).toMatchObject({'aria-posinset': position, 'aria-setsize': total});
+      expect((await attrs(row))['aria-rowindex']).toBe(position);
+      expect((await attrs(tree.find('grid', 'Orders')))['aria-rowcount']).toBe(total);
+      expect(await evaluate(`[...document.querySelectorAll('[data-k=window-rail]>div')].every(slot =>
+        slot.role === 'none' && !slot.hasAttribute('aria-posinset') && !slot.hasAttribute('aria-setsize'))`)).toBe(true);
+    };
+    const cold = html => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+    const ready = "!!get('options') && !!get('orders')";
+    await withPage(product, ready, page => verify(page, 2), {mutate: cold});
+    const authored = source.replace('role="option"', 'role="option" aria-posinset=(i + 11) aria-setsize=(210 + added)')
+      .replace('role="grid"', 'role="grid" aria-rowcount=(210 + added)')
+      .replace('role="row"', 'role="row" aria-rowindex=(i + 11)');
+    const paged = await publish('window-positions', authored, 'release');
+    for (const [site, offset] of [[product, 0], [paged, 10]]) await withPage(site, ready, async page => {
+      await verify(page, 2, 0, offset);
+      await page.evaluate(`globalThis.initial = ['options','orders'].map(id => {
+        const list = get(id);
+        list.scrollTop = 100 * 24;
+        return [...list.firstElementChild.children].map(slot => slot.firstElementChild);
+      })`);
+      await verify(page, 102, 0, offset);
+      expect(await page.evaluate('initial.every(rows => rows.some(row => row.isConnected))')).toBe(true);
+      await page.evaluate("get('prepend').click()");
+      await verify(page, 102, 1, offset);
+    });
+    const seed = html => cold(html).replaceAll('role="none"', 'role="listitem"');
+    expect(await rejectionMessage(withPage(product, ready, page => verify(page, 2), {mutate: seed})))
+      .toBe('missing virtualized option or row');
+  }, 60000);
+
+  test('composite widgets report positions in the whole set as the window changes', async () => {
+    const source = `component App:
+  state pos = 3
+  state total = 200
+  state many: bool? = some(true)
+  state description = "carousel"
+  action advance:
+    description = pos == 3 ? "carousel" : ""
+    many = pos == 3 ? some(false) : none
+    pos = pos == 3 ? 4 : 0
+    total = total + 1
+  action keys(k: string):
+    if k == "ArrowDown":
+      advance()
+  view:
+    column:
+      column role="listbox" aria-label="Fruits" aria-multiselectable=many keydown=keys:
+        row role="option" aria-selected=true aria-posinset=pos aria-setsize=total press=advance:
+          text "Apple"
+      column role="grid" aria-label="Orders" aria-readonly=(pos == 3) aria-rowcount=total aria-colcount=-1 keydown=keys:
+        row role="row" aria-rowindex=pos:
+          text "Pear" role="gridcell" aria-colindex=2
+      box role="region" aria-label="Photos" aria-roledescription=description testId="photos"
+`;
+    for (const mode of modes) {
+      const verify = product => withPage(product, "!!get('photos')", async ({axTree, clickAxNode, attrs}) => {
+        for (const [pos, total, many] of [[3, 200, true], [4, 201, false], [null, 202, null]]) {
+          const tree = await axTree();
+          const fruits = tree.find('listbox', 'Fruits');
+          const apple = tree.find('option', 'Apple');
+          const orders = tree.find('grid', 'Orders');
+          expect(axProp(fruits, 'multiselectable')).toBe(many ?? false);
+          expect(axProp(orders, 'readonly')).toBe(pos === 3);
+          expect((await attrs(fruits))['aria-multiselectable']).toBe(many === null ? undefined : String(many));
+          const option = await attrs(apple);
+          if (option['aria-setsize'] !== String(total)) throw Error('wrong size for Apple');
+          const index = pos ? String(pos) : undefined;
+          expect(option['aria-posinset']).toBe(index);
+          expect(await attrs(orders)).toMatchObject({
+            'aria-readonly': String(pos === 3), 'aria-rowcount': String(total), 'aria-colcount': '-1',
+          });
+          expect((await attrs(tree.find('row', 'Pear')))['aria-rowindex']).toBe(index);
+          expect((await attrs(tree.find('gridcell', 'Pear')))['aria-colindex']).toBe('2');
+          expect((await attrs(tree.find('region', 'Photos')))['aria-roledescription']).toBe(pos ? 'carousel' : undefined);
+          if (pos) await clickAxNode(apple, 'Apple');
+        }
+      });
+      await verify(await publish('widgets', source, mode));
+      const mountedCount = once(source, 'aria-setsize=total', 'aria-setsize=1');
+      const seed = await publish('mounted-count', mountedCount, mode);
+      expect(await rejectionMessage(verify(seed))).toBe('wrong size for Apple');
+    }
   }, 60000);
 
   test('a covered route stays mounted and leaves the tree until Back', async () => {

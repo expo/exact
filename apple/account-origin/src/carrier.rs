@@ -19,6 +19,11 @@ pub const TOKEN_WAIT: Duration = Duration::from_secs(60);
 pub struct Request {
     /// What [`Carrier::cancel`] names it by: never 0, and never another request's.
     pub id: u64,
+    pub picture: Option<exact_core_engine::Picture>,
+    #[cfg(feature = "account-actor")]
+    pub peers: Option<Arc<[std::net::SocketAddr]>>,
+    #[cfg(feature = "account-actor")]
+    pub stream: Option<(exact_auth_door::ActorBody, Box<dyn Send>)>,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -54,6 +59,44 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// A server that echoes the request must not hand the login to the script.
+    #[cfg(feature = "account-actor")]
+    pub(crate) fn without_bearer(self, token: Option<&str>) -> Self {
+        if let (
+            Self::Response {
+                status,
+                headers,
+                body,
+            },
+            Some(token),
+        ) = (&self, token)
+        {
+            if token.is_empty()
+                || headers
+                    .iter()
+                    .any(|(k, v)| k.contains(token) || v.contains(token))
+                || body
+                    .windows(token.len())
+                    .any(|bytes| bytes == token.as_bytes())
+            {
+                // Preserve the challenge for refresh without parking the echoed
+                // credential or returning it if no refresh is possible.
+                if *status == 401 {
+                    return Self::Response {
+                        status: 401,
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                    };
+                }
+                return Self::Failed {
+                    kind: FailureKind::Decode,
+                    message: "The response contains a credential".into(),
+                };
+            }
+        }
+        self
+    }
+
     pub(crate) fn reply(self) -> Reply {
         match self {
             Answer::Response {
@@ -78,6 +121,8 @@ pub type SendDone = Box<dyn FnOnce(Answer) + Send>;
 /// The host's side of the account door: it shows the system sign-in sheet and sends HTTP. Each
 /// call returns at once and calls its completion exactly once, on any thread.
 pub trait Carrier: Send + Sync {
+    #[cfg(exact_picture_cache)]
+    fn observe_pictures(&self, account: &exact_auth_oauth::AccountSnapshot);
     /// Show the sheet for `url`, which returns to `callback`.
     fn authorize(&self, url: &str, callback: &str, done: SheetDone);
     /// Send `request` and answer what came back.
@@ -89,12 +134,26 @@ pub trait Carrier: Send + Sync {
 
 /// A completion for the door, in the order it landed.
 pub(crate) enum Completion {
-    Authorized(SignInTicket, Result<String, AuthError>),
+    Authorized(SignInTicket, Result<exact_auth_door::Proof, AuthError>),
     Exchanged(u64, SignInTicket, Exchanged),
     Refreshed(u64, RefreshTicket, Refreshing),
     Answered(u64, DoorCapability, Reply),
     #[cfg(feature = "app-sources")]
     Called(DoorCapability, Reply),
+    #[cfg(feature = "account-actor")]
+    Read(
+        DoorCapability,
+        exact_js_ibex::actor::ActorTicket,
+        exact_auth_door::ActorRead,
+    ),
+    #[cfg(feature = "account-actor")]
+    Fetch(
+        DoorCapability,
+        Box<exact_service_http::HttpRequest>,
+        exact_auth_door::ActorFetch,
+    ),
+    #[cfg(feature = "account-sockets")]
+    Open(Box<crate::app::sockets::Opening>),
     /// A token exchange that sent nothing, the store's lease being held.
     Unsent(u64),
 }
@@ -123,18 +182,30 @@ impl Inbox {
 
     /// Completions owed, and landed but not yet delivered.
     pub(crate) fn outstanding(&self) -> usize {
-        let landed = self.landed.lock().map_or(0, |landed| landed.len());
-        self.outstanding.load(SeqCst) + landed
+        let landed = self.landed.lock().unwrap_or_else(|e| e.into_inner());
+        self.outstanding.load(SeqCst) + landed.len()
     }
 
     /// A completion landed, for the next pump.
     pub(crate) fn push(&self, completion: Completion) {
-        self.outstanding.fetch_sub(1, SeqCst);
-        self.landed
+        let mut landed = self
+            .landed
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(completion);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        landed.push(completion);
+        self.outstanding.fetch_sub(1, SeqCst);
+        drop(landed);
         (self.wake)();
+    }
+
+    #[cfg(feature = "account-sockets")]
+    pub(crate) fn defer(&self, completion: Completion) {
+        self.landed.lock().unwrap().push(completion);
+    }
+
+    #[cfg(feature = "account-sockets")]
+    pub(crate) fn has_landed(&self) -> bool {
+        !self.landed.lock().unwrap().is_empty()
     }
 
     pub(crate) fn take(&self) -> Vec<Completion> {
@@ -182,6 +253,7 @@ pub(crate) struct HostTransport {
     id: u64,
     gate: Arc<ExchangeGate>,
     profile: Option<(String, Url)>,
+    service: Option<(String, Box<exact_auth_oauth::TokenRequest>)>,
 }
 
 impl HostTransport {
@@ -196,7 +268,16 @@ impl HostTransport {
             id,
             gate,
             profile,
+            service: None,
         }
+    }
+
+    pub(crate) fn configured(mut self, auth: &exact_auth_oauth::AuthConfig) -> Self {
+        self.service = auth
+            .token_request
+            .clone()
+            .map(|request| (auth.issuer.clone(), request));
+        self
     }
 
     fn send(&self, request: Request) -> Result<Vec<u8>, AuthError> {
@@ -228,20 +309,35 @@ impl HostTransport {
 
 impl TokenTransport for HostTransport {
     fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
-        let request = Request {
-            id: self.id,
-            method: "POST".into(),
-            url: endpoint.as_str().into(),
-            headers: vec![
-                (
-                    "Content-Type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                ),
-                ("Accept".into(), "application/json".into()),
-            ],
-            body: form.as_bytes().to_vec(),
+        let mut url = endpoint.clone();
+        let (body, content) = match &self.service {
+            Some((_, settings)) => settings.encode(&mut url, form)?,
+            None => (form.to_owned(), "application/x-www-form-urlencoded"),
         };
-        let body = self.send(request)?;
+        let mut headers = vec![
+            ("Content-Type".into(), content.into()),
+            ("Accept".into(), "application/json".into()),
+        ];
+        if let Some((_, settings)) = &self.service {
+            headers.extend(settings.headers.clone());
+        }
+        let body = self.send(Request {
+            id: self.id,
+            picture: None,
+            #[cfg(feature = "account-actor")]
+            peers: None,
+            #[cfg(feature = "account-actor")]
+            stream: None,
+            method: "POST".into(),
+            url: url.into(),
+            headers,
+            body: body.into_bytes(),
+        })?;
+        if let Some((issuer, settings)) = &self.service {
+            if let Some(path) = &settings.subject_field {
+                return TokenResponse::with_subject_at(&body, path, issuer);
+            }
+        }
         let Some((issuer, profile)) = &self.profile else {
             return TokenResponse::from_json(&body);
         };
@@ -251,6 +347,11 @@ impl TokenTransport for HostTransport {
         let tokens = TokenResponse::with_user_info(&body, issuer, |access| {
             self.send(Request {
                 id: self.id + 1,
+                picture: None,
+                #[cfg(feature = "account-actor")]
+                peers: None,
+                #[cfg(feature = "account-actor")]
+                stream: None,
                 method: "GET".into(),
                 url: profile.to_string(),
                 headers: vec![

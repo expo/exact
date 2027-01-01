@@ -1,6 +1,6 @@
 //! AppKit wheel and swipe samples in Contract field order.
 use super::back_guard::BackGuard;
-use crate::{CoreEngine, DataPath};
+use crate::CoreEngine;
 use exact_core::scene_delta::columns;
 use exact_engine_api::{Verdict, Write};
 use exact_plan::{EventKind, Value};
@@ -80,8 +80,6 @@ impl History {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn history_directions(&self) -> u32 {
         let (Some(&id), Some(session)) = (self.view.sites.roots.first(), &self.session) else {
@@ -133,10 +131,12 @@ where
         let session = self.session.as_ref().unwrap();
         let follows_router = session.handler(id, EventKind::Navigate).is_some()
             || tables.sides.entries.values().any(|(e, _)| e.outlet != 0);
+        // A new guard can offer Back before the host acknowledges its mounts.
+        // Gesture begin and release still require the acknowledged pair.
         if follows_router
             && allowed & BACK != 0
             && history.stack.len() > 1
-            && matches!(self.find_active_back_guard(), Some(BackGuard::Disabled))
+            && matches!(self.resolve_back_guard(false), Some(BackGuard::Disabled))
         {
             allowed &= !BACK;
         }
@@ -163,6 +163,11 @@ where
         let Some(swipe) = HistorySwipePayload::parse(value) else {
             return Verdict::AppRefused;
         };
+        // Only a router projects history. Keep the route steps out of other
+        // native products even when they dispatch wheel events.
+        if !ROUTES {
+            return Verdict::Dropped;
+        }
         let Some(id) = self.live_native_slot(target, true) else {
             return Verdict::Dropped;
         };
@@ -198,6 +203,8 @@ where
             _ => None,
         };
         let record = swipe_record(&swipe);
+        #[cfg(exact_invokers)]
+        let mut open = false;
         let result = if phase == "ended" {
             let url = match back {
                 true => &history.stack[history.stack.len() - 2].1,
@@ -205,6 +212,8 @@ where
             };
             let step = match guard {
                 Some(BackGuard::Press(slot)) => exact_core_plan::HistoryStep::Guard(slot),
+                #[cfg(exact_invokers)]
+                Some(BackGuard::Modal { .. }) => exact_core_plan::HistoryStep::Modal(&mut open),
                 _ if session.handler(id, EventKind::Navigate).is_some() => {
                     exact_core_plan::HistoryStep::Navigate(Value::str(url))
                 }
@@ -220,13 +229,13 @@ where
                     exact_core_plan::HistoryStep::Route(routes.value(&next))
                 }
             };
-            let sample = self.prepare_input();
+            let sample = self.prepare_input(Some(id));
             let result = self
                 .session
                 .as_mut()
                 .unwrap()
                 .dispatch_history(id, record, step, sample);
-            self.finish_input(id, event, result, writes)
+            self.finish_input(id, event, None, result, writes)
         } else {
             // A refused release can still be cancelled until the next begin,
             // even when that replacement also fails.
@@ -238,6 +247,10 @@ where
         if let Some(current) = &mut self.view.entries.history {
             if result == Verdict::Accepted && current.visit() == Some(visit) {
                 current.active = active;
+                #[cfg(exact_invokers)]
+                if let (true, Some(BackGuard::Modal { source, target })) = (open, guard) {
+                    self.view.dialogs.queue_back(source, target);
+                }
             }
         }
         result

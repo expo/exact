@@ -6,11 +6,16 @@ mod attempt;
 mod clock;
 mod directory;
 mod presentation;
+
+#[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+mod windows;
+#[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+use windows::Boot;
+#[cfg(any(not(feature = "windows"), feature = "startup-probe"))]
+type Boot = OriginEngine;
 #[cfg(feature = "startup-probe")]
 #[path = "../tests/support/thread_probe.rs"]
 mod probe;
-
-use directory::Directory;
 
 use exact_apple_session::links::FixedRegistry;
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
@@ -22,7 +27,7 @@ use exact_origin_start::{Collection, Launched, ProductLinks, StartRefused, Start
 use exact_origin_state::Draws;
 use exact_partition_writer::ProjectedOrigin;
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_store_file_host::{collection_partition, NativeDirectory};
+use exact_store_file_host::collection_partition;
 use std::{ffi::c_void, path::PathBuf, time::Duration};
 
 type OriginRegistry = FixedRegistry;
@@ -57,11 +62,7 @@ pub extern "C" fn create_links(clock: u8) -> *mut c_void {
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_projected(links: *mut c_void) {
     let product = &mut *links.cast::<Product>();
-    product.read = CollectionPlan::decode;
-    product.product_links = ProductLinks {
-        collection: CollectionLinks::FLAT.with_projected_order(),
-        writer: ProjectedOrigin::LINKS,
-    };
+    product.select_projected(CollectionLinks::FLAT.with_projected_order());
 }
 
 /// Select the account envelope around an ascending-key origin.
@@ -147,47 +148,36 @@ pub(crate) struct Product {
 const _: () = assert!(std::mem::offset_of!(Product, links) == 0);
 
 impl Product {
-    fn selected(links: OriginRegistry, clock: ClockEntries, wakes: bool) -> Self {
-        #[cfg(not(feature = "projected-order"))]
-        let (read, product_links): (
-            fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
-            ProductLinks<CollectionLinks>,
-        ) = (
-            CollectionPlan::decode_flat,
-            ProductLinks {
-                collection: CollectionLinks::FLAT,
-                writer: None,
-            },
-        );
-        #[cfg(all(feature = "projected-order", not(feature = "notebook-write-stamps")))]
-        let (read, product_links): (
-            fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
-            ProductLinks<CollectionLinks>,
-        ) = (
-            CollectionPlan::decode,
-            ProductLinks {
-                collection: CollectionLinks::FLAT.with_projected_order(),
-                writer: ProjectedOrigin::LINKS,
-            },
-        );
-        #[cfg(feature = "notebook-write-stamps")]
-        let (read, product_links): (
-            fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
-            ProductLinks<CollectionLinks>,
-        ) = (
-            CollectionPlan::decode,
-            ProductLinks {
-                collection: CollectionLinks::NOTEBOOK,
-                writer: ProjectedOrigin::LINKS,
-            },
-        );
+    fn flat(links: OriginRegistry, clock: ClockEntries, wakes: bool) -> Self {
         Self {
             links,
             clock,
             wakes,
-            read,
-            product_links,
+            read: CollectionPlan::decode_flat,
+            product_links: ProductLinks {
+                // Later windows reopen the envelope with the archive's table selection.
+                collection: const { CollectionLinks::FLAT.with_resource_pages() },
+                writer: None,
+            },
         }
+    }
+
+    fn selected(links: OriginRegistry, clock: ClockEntries, wakes: bool) -> Self {
+        let mut product = Self::flat(links, clock, wakes);
+        if cfg!(feature = "notebook-write-stamps") {
+            product.select_projected(CollectionLinks::NOTEBOOK);
+        } else if cfg!(feature = "projected-order") {
+            product.select_projected(CollectionLinks::FLAT.with_projected_order());
+        }
+        product
+    }
+
+    fn select_projected(&mut self, collection: CollectionLinks) {
+        self.read = CollectionPlan::decode;
+        self.product_links = ProductLinks {
+            collection: collection.with_resource_pages(),
+            writer: ProjectedOrigin::LINKS,
+        };
     }
 
     /// A product with these typed links that binds `clock`, from an archive that wakes
@@ -201,31 +191,18 @@ impl Product {
     pub(crate) fn for_plan(plan: &CollectionPlan, links: OriginRegistry) -> Self {
         let clock = ClockEntries::for_plan(plan);
         let collection = CollectionLinks::for_admitted_plan(plan);
-        let projected = plan.projected_order().is_some();
-        Self {
-            links,
-            clock,
-            wakes: clock.wake,
-            read: if projected {
-                CollectionPlan::decode
-            } else {
-                CollectionPlan::decode_flat
-            },
-            product_links: ProductLinks {
-                collection,
-                writer: projected.then_some(ProjectedOrigin::LINKS).flatten(),
-            },
+        let mut product = Self::flat(links, clock, clock.wake);
+        if plan.projected_order().is_some() {
+            product.select_projected(collection);
+        } else {
+            product.product_links.collection = collection;
         }
+        product
     }
 
     #[cfg(test)]
-    pub(crate) fn as_flat(mut self) -> Self {
-        self.read = CollectionPlan::decode_flat;
-        self.product_links = ProductLinks {
-            collection: CollectionLinks::FLAT,
-            writer: None,
-        };
-        self
+    pub(crate) fn as_flat(self) -> Self {
+        Self::flat(self.links, self.clock, self.wakes)
     }
 
     pub(crate) fn into_raw(self) -> *mut c_void {
@@ -239,34 +216,6 @@ impl Product {
     }
 }
 
-/// Refuse, before the lease, a product whose collection entries, clock entries or typed links
-/// differ from what the admitted plan needs, or whose wake entry differs from the archive's.
-#[cfg(test)]
-fn select_product(
-    selection: Result<exact_engine_origin::SelectedCollection, String>,
-    name: &str,
-    path: &std::path::Path,
-    product: Product,
-) -> Result<exact_engine_origin::SelectedCollection, StartRefused> {
-    let refused = |why| StartRefused {
-        name: name.into(),
-        path: path.into(),
-        why,
-    };
-    let selected = selection
-        .ok()
-        .filter(|selected| product.clock == ClockEntries::for_plan(selected.plan()))
-        .filter(|_| product.clock.wake == product.wakes)
-        .ok_or_else(|| refused(Why::product_links(name)))?;
-    product
-        .links
-        .check_origin_plan(selected.plan().plan(), || {
-            selected.plan().needs_account_classification()
-        })
-        .map_err(|reason| refused(Why::Engine(reason)))?;
-    Ok(selected)
-}
-
 /// Select requests with account classification, for a plan that needs it.
 ///
 /// # Safety
@@ -276,7 +225,10 @@ pub unsafe extern "C" fn exact_origin_links_requests_account(links: *mut c_void)
     (*links.cast::<Product>()).links.select_account_requests();
 }
 
-pub struct OriginEngine(pub Collecting);
+pub struct OriginEngine(
+    pub Collecting,
+    #[cfg(all(feature = "windows", not(feature = "startup-probe")))] windows::Peers,
+);
 
 impl Collection for OriginEngine {
     type Capability = CollectionCapability;
@@ -333,7 +285,7 @@ pub fn exact_apple_origin_start(
     silent: Duration,
     wake: Box<dyn Fn() + Send + Sync>,
     #[cfg(feature = "startup-probe")] probe: std::sync::Arc<probe::Probe>,
-) -> Result<Starting<OriginEngine>, StartRefused> {
+) -> Result<Starting<Boot>, StartRefused> {
     collection::start(
         envelope,
         path,
@@ -349,7 +301,9 @@ pub fn exact_apple_origin_start(
     )
 }
 
-#[allow(clippy::too_many_arguments, dead_code)]
+/// Refuse, before the lease, a product whose collection entries, clock entries or typed links
+/// differ from what the admitted plan needs, or whose wake entry differs from the archive's.
+#[allow(clippy::too_many_arguments)]
 fn start_with_registry(
     envelope: Vec<u8>,
     path: PathBuf,
@@ -360,7 +314,7 @@ fn start_with_registry(
     wake: Box<dyn Fn() + Send + Sync>,
     product: impl FnOnce() -> Product,
     #[cfg(feature = "startup-probe")] probe: std::sync::Arc<probe::Probe>,
-) -> Result<Starting<OriginEngine>, StartRefused> {
+) -> Result<Starting<Boot>, StartRefused> {
     #[cfg(feature = "startup-probe")]
     probe.begin();
     let Product {
@@ -389,22 +343,35 @@ fn start_with_registry(
         })?;
     let partition = collection_partition(&plan.plan().app_id, name);
     let row_pairs = registry.row_pairs;
+    #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+    let (wake, open) = windows::opener(
+        session,
+        platform,
+        viewport,
+        wake,
+        envelope,
+        product_links.collection,
+        row_pairs,
+    );
+    #[cfg(any(not(feature = "windows"), feature = "startup-probe"))]
+    let open = move |launched, selection| {
+        open_styled(selection, session, platform, viewport, launched, row_pairs)
+    };
     exact_origin_start::start_admitted(
         plan,
         product_links,
         path,
         move || {
-            let native = NativeDirectory::new(partition, Default::default());
-            #[cfg(feature = "startup-probe")]
-            let native = probe::MeasuredDirectory(native, probe);
-            Directory(native)
+            directory::native(
+                partition,
+                #[cfg(feature = "startup-probe")]
+                probe,
+            )
         },
         descriptor,
         silent,
         wake,
-        move |launched, selection| {
-            open_styled(selection, session, platform, viewport, launched, row_pairs)
-        },
+        open,
     )
 }
 
@@ -416,6 +383,7 @@ fn open_styled(
     viewport: Viewport,
     launched: Launched,
     row_pairs: Option<exact_engine_origin::RowPairConfig>,
+    #[cfg(all(feature = "windows", not(feature = "startup-probe")))] peers: windows::Peers,
 ) -> Result<OriginEngine, String> {
     let origin = Origin {
         app_id: launched.app_id,
@@ -435,8 +403,31 @@ fn open_styled(
     };
     let mut collecting =
         Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)?;
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    exact_apple_session::prepare_buttons(collecting.engine_mut());
+    #[cfg(exact_native_measure)]
+    collecting
+        .engine_mut()
+        .set_native_view_measure(exact_apple_session::measure_native);
     collecting.set_row_pairs(row_pairs);
-    Ok(OriginEngine(collecting))
+    #[cfg(exact_tier2_text)]
+    {
+        let plan = collecting.engine().plan().clone();
+        exact_apple_session::tier2_text::install(collecting.engine_mut(), &plan);
+    }
+    #[cfg(exact_root_settings)]
+    if let Some(store) = exact_apple_session::root_settings() {
+        collecting.set_root_settings(store);
+    }
+    #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+    collecting.set_display_scale(exact_apple_session::display::scale());
+    #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+    collecting.set_delivery(exact_apple_session::bundle_delivery());
+    Ok(OriginEngine(
+        collecting,
+        #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+        peers,
+    ))
 }
 
 #[cfg(not(all(test, target_os = "linux")))]

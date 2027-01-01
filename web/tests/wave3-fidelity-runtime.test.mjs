@@ -1,13 +1,16 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { modules } from '../src/modules.js';
 import { engine } from '../src/motion-runtime.js';
+import { implementation as pageBrowser } from '../../modules/packages/in-app-browser/web/in-app-browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
-const modulesRs = readFileSync(resolve(root, 'web/src/modules.rs'), 'utf8');
-const commands = [...modulesRs.replaceAll(/\\\n\s*/g, '').matchAll(/"(function moduleCommand\([^"]+)"/g)].map(m => m[1]);
+const modulesRs = readFileSync(resolve(root, 'web/src/modules/runtime.rs'), 'utf8');
+const commands = [...modulesRs.replaceAll(/\\\n\s*/g, '').matchAll(/"(function moduleCommand\([^"]+)"/g)]
+  // A page that orders its copies waits for the answer.
+  .flatMap(m => ['', 'return '].map(answer => m[1].replace('ANSWER', answer)));
 const motionRs = readFileSync(resolve(root, 'web/src/motion.rs'), 'utf8');
 const motionRuntimeJs = readFileSync(resolve(root, 'web/src/motion-runtime.js'), 'utf8');
 const routesRs = readFileSync(resolve(root, 'web/src/routes.rs'), 'utf8');
@@ -29,7 +32,7 @@ function instantiateHover() {
     'requestAnimationFrame',
     'cancelAnimationFrame',
     `${hoverJs}
-     return { queueHover, retireHover, releaseHover, restoreHover };`
+     return { attachHover, queueHover, retireHover, releaseHover, restoreHover };`
   );
   const env = fn(
     r,
@@ -45,7 +48,8 @@ function instantiateHover() {
     log,
     frames,
     send(node, type, pointerType = 'mouse') {
-      env.queueHover(node, event => log.push([node.id, event.type]), { type, pointerType });
+      node._hoverRun = event => log.push([node.id, event.type]);
+      env.queueHover({ currentTarget: node, type, pointerType });
     },
     flush() {
       while (frames.length) {
@@ -56,25 +60,57 @@ function instantiateHover() {
   };
 }
 
+test('a reveal reuses one style for CSS math and clears an earlier result', () => {
+  const source = readFileSync(resolve(root, 'web/src/reveal-px.js'), 'utf8');
+  let created = 0;
+  const px = new Function('document', `${source}\nreturn revealPercent;`)({
+    createElement() {
+      created++;
+      let width = '';
+      return {style: {
+        get width() { return width; },
+        set width(value) {
+          // A CSS declaration keeps the old value after an invalid assignment.
+          if (value === '' || value === 'calc(30px + 4px)') width = value && '34px';
+        },
+      }};
+    },
+  });
+  expect(px('10%', 300)).toBe(30);
+  expect(created).toBe(0);
+  expect(px('calc(10% + 4px)', 300)).toBe(34);
+  expect(px('bad(10%)', 300)).toBe(0);
+  expect(created).toBe(1);
+  expect(px('NaN%', 300)).toBe(0);
+  expect(px('Infinity%', 300)).toBe(0);
+});
+
 // CSSOM View cancels a pending smooth scroll when another scroll starts.
-function instantiateReveal(scrollBehavior = 'auto') {
+function instantiateReveal(scrollBehavior = 'auto', margin = 0, clearance = 0) {
   let pending;
-  const node = { scrollTop: 0 };
+  const node = {
+    scrollTop: 0, clientTop: 0, clientHeight: 200, scrollHeight: 5000, dataset: { exactList: 'true' },
+    scrollIntoView() {},
+    getBoundingClientRect: () => ({top: 0}),
+  };
   function scroll(top, behavior = 'auto') {
     const smooth = (behavior === 'auto' ? scrollBehavior : behavior) === 'smooth';
     pending = smooth ? top : null;
     if (!smooth) node.scrollTop = top;
   }
-  node.scrollBy = (x, y) => {
-    if (typeof x === 'object') scroll(node.scrollTop + x.top, x.behavior);
-    else scroll(node.scrollTop + y);
-  };
+  node.scrollTo = ({ top, behavior }) => scroll(top, behavior);
   node.children = Array.from({ length: 100 }, (_, i) => ({
     dataset: { k: `n1[[2,"${i}:0"]]` },
-    scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
+    marginTop: margin + 'px',
+    getBoundingClientRect: () => ({top: i * 50 + margin - node.scrollTop}),
+    scrollIntoView: ({ behavior }) => scroll(i * 50 + margin - clearance, behavior),
   }));
-  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n');
-  const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
+  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
+    // The page uses offsets and windows no list.
+    .replaceAll('/*}else{*//*}offset*/', '')
+    .replace(/\/\*(windows|across)\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}\1\*\//gs, '$2');
+  const seek = new Function('focusById', 'beginReveal', 'getComputedStyle', `${source}\nreturn seek;`)(
+    (id, key, run) => run(node), () => {}, element => element);
   return (behavior, offset) => {
     node.scrollTop = 0;
     pending = null;
@@ -93,6 +129,9 @@ test('a row reveal jumps to the signed offset and preserves smooth scrolling for
   const cssSmooth = instantiateReveal('smooth');
   expect(cssSmooth(null, 7)).toEqual({ top: 2007, pending: null });
   expect(cssSmooth(null, null)).toEqual({ top: 0, pending: 2000 });
+  const spaced = instantiateReveal('auto', 6, 25);
+  expect(spaced('smooth', 0)).toEqual({ top: 0, pending: 2000 });
+  expect(spaced('smooth', null)).toEqual({ top: 0, pending: 1981 });
 });
 
 for (const exit of ['pointer', 'removal', 'cache return']) {
@@ -142,30 +181,51 @@ test('a touch leave can clear the parent after the child retires', () => {
   expect(log[3]).toEqual(['outer', 'pointerleave']);
 });
 
+test('hover shares listeners and reads the handler at delivery', () => {
+  const { attachHover, flush } = instantiateHover();
+  const log = [];
+  const targets = [new EventTarget(), new EventTarget()];
+  const listeners = [];
+  for (const node of targets) {
+    const spy = spyOn(node, 'addEventListener');
+    attachHover(node, { event: ['pointerenter'], press: () => log.push('old') });
+    node.dispatchEvent(new Event('pointerenter'));
+    attachHover(node, { event: ['pointerenter'], press() { log.push(this); } });
+    expect(spy.mock.calls.map(([type]) => type)).toEqual(['pointerenter', 'pointerleave']);
+    listeners.push(...spy.mock.calls.map(([, listener]) => listener));
+    spy.mockRestore();
+  }
+  expect(new Set(listeners).size).toBe(1);
+  flush();
+  expect(log).toHaveLength(2);
+  expect(log[0]).toBe(targets[0]);
+  expect(log[1]).toBe(targets[1]);
+});
+
 test('hover.js queueHover ignores touch pointerenter and unhovered touch pointerleave (REQ-L3-15.1)', () => {
   const { queueHover, flush } = instantiateHover();
   const node = { _retired: false };
   const delivered = [];
-  const deliver = (ev) => {
+  node._hoverRun = (ev) => {
     delivered.push([ev.type, ev.pointerType]);
     return 'Accepted';
   };
 
   // Touch tap sequence directly into queueHover must NOT emit hover true/false transitions.
-  queueHover(node, deliver, { type: 'pointerenter', pointerType: 'touch' });
+  queueHover({ currentTarget: node, type: 'pointerenter', pointerType: 'touch' });
   flush();
   expect(delivered).toEqual([]);
 
-  queueHover(node, deliver, { type: 'pointerleave', pointerType: 'touch' });
+  queueHover({ currentTarget: node, type: 'pointerleave', pointerType: 'touch' });
   flush();
   expect(delivered).toEqual([]);
 
   // Mouse enter works, and touch leave on an already-hovered mouse target still clears hover.
-  queueHover(node, deliver, { type: 'pointerenter', pointerType: 'mouse' });
+  queueHover({ currentTarget: node, type: 'pointerenter', pointerType: 'mouse' });
   flush();
   expect(delivered).toEqual([['pointerenter', 'mouse']]);
 
-  queueHover(node, deliver, { type: 'pointerleave', pointerType: 'touch' });
+  queueHover({ currentTarget: node, type: 'pointerleave', pointerType: 'touch' });
   flush();
   expect(delivered).toEqual([
     ['pointerenter', 'mouse'],
@@ -226,7 +286,109 @@ test('modules.js serializes concurrent calls in order and retries transient load
   host.destroy();
 });
 
-test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
+function readerPage() {
+  const tab = {
+    location: { replace(url) { tab.url = url; } },
+    close() { tab.closed = true; },
+  };
+  const defaultView = {
+    document: {},
+    navigator: {},
+    open: () => tab,
+    setInterval(callback) { tab.poll = callback; },
+    clearInterval() {},
+  };
+  const reader = pageBrowser({ root: { ownerDocument: { defaultView } } });
+  const open = () => reader.openBrowser({ url: 'https://example.org/' });
+  return { reader, open, tab };
+}
+
+test('the inline reader opens the tab inside the first press', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  expect(tab.url).toBe('https://example.org/');
+  tab.close();
+  tab.poll();
+  expect(await pending).toEqual({ dismissed: true });
+  reader.destroy();
+});
+
+test('destroying the page reader cancels pending and later calls', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  reader.destroy();
+  expect(tab.closed).toBe(true);
+  await expect(pending).rejects.toThrow('Cancelled');
+  await expect(open()).rejects.toThrow('Cancelled');
+});
+
+test('sign-out retires the clipboard before another login makes a call', async () => {
+  let login = new AbortController();
+  const retired = [];
+  const host = modules({}, {
+    clipboard: async () => ({implementation() {
+      const owner = login;
+      return { writeText() {}, destroy() { retired.push(owner); } };
+    }}),
+  }, {}, {}, { login: () => login });
+  await host.call('clipboard', 'writeText', [{text: 'first'}]);
+  login.abort();
+  expect(retired).toEqual([login]);
+  login = new AbortController();
+  await host.call('clipboard', 'writeText', [{text: 'second'}]);
+  host.destroy();
+  expect(retired).toHaveLength(2);
+  expect(retired[1]).toBe(login);
+});
+
+test('modules.js drops a queued call that its caller gave up on, and passes the signal to one that runs', async () => {
+  const ran = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const host = modules({}, {
+    ext: async () => ({implementation: () => ({
+      wait: () => gate,
+      post: (args, signal) => { ran.push([args.id, signal?.aborted]); },
+    })}),
+  });
+  const first = host.call('ext', 'wait', [{}]);
+  const lease = new AbortController();
+  const dropped = host.call('ext', 'post', [{id: 'dropped'}], lease.signal);
+  const kept = host.call('ext', 'post', [{id: 'kept'}], new AbortController().signal);
+  lease.abort();
+  release();
+  await first;
+  await expect(dropped).rejects.toThrow();
+  await kept;
+  expect(ran).toEqual([['kept', false]]);
+  host.destroy();
+});
+
+for (const loading of [false, true]) test(`a call cancelled ${loading ? 'while its package loads' : 'in the queue'} gives up its turn`, async () => {
+  let answer, loads = 0;
+  const host = modules({}, {
+    slow: async () => ({implementation: () => ({ask: () => new Promise(done => { answer = done; })})}),
+    never: () => (loads++, new Promise(() => {})),
+    ready: async () => ({implementation: () => ({ask: () => 'ready'})}),
+  });
+  const first = host.call('slow', 'ask');
+  const lease = new AbortController();
+  const cancelled = host.call('never', 'ask', [], lease.signal).catch(e => e.name);
+  const last = host.call('ready', 'ask');
+  while (!answer) await Bun.sleep(0);
+  if (!loading) lease.abort();
+  answer('slow');
+  expect(await first).toBe('slow');
+  if (loading) {
+    while (!loads) await Bun.sleep(0);
+    lease.abort();
+  }
+  expect(await Promise.race([last, Bun.sleep(1000)])).toBe('ready');
+  if (!loading) expect(await Promise.race([cancelled, Bun.sleep(1000)])).toBe('AbortError');
+  expect(loads).toBe(loading ? 1 : 0);
+});
+
+test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(
     {},
@@ -235,21 +397,15 @@ test('modules.js command does not leak unhandled rejection when loader rejects p
         throw new Error('module load failed');
       },
     },
-    {},
-    {},
-    {
-      onError: (e) => errors.push(e.message),
-    }
   );
-  host.command('broken', 'share', [{ text: 'hi' }]);
-  await new Promise((r) => setTimeout(r, 120));
+  await host.command('broken', 'share', [{ text: 'hi' }]).catch((e) => errors.push(e.message));
   expect(errors.length).toBe(1);
   expect(errors[0]).toContain('module load failed');
   host.destroy();
 });
 
 test('modules.rs inline moduleCommand catches rejected $modReady without unhandled rejection (REQ-L3-14.1)', async () => {
-  expect(commands).toHaveLength(2);
+  expect(commands).toHaveLength(6);
   let unhandled = null;
   const onUnhandled = (reason) => {
     unhandled = reason;
@@ -258,8 +414,9 @@ test('modules.rs inline moduleCommand catches rejected $modReady without unhandl
   try {
     const $modReady = Promise.reject(new Error('network reset loading exact-modules.mjs'));
     for (const source of commands) {
-      const command = new Function('$modReady', 'accountGen', 'accountHold', `return ${source}`)($modReady, 0, false);
+      const command = new Function('$modReady', '$pageSources', 'accountGen', 'accountHold', `return ${source}`)($modReady, () => $modReady, 0, false);
       command(['share', 'share', []]);
+      command(['app', 'saveFile', []]);
     }
     await new Promise((r) => setTimeout(r, 20));
     expect(unhandled).toBeNull();
@@ -269,22 +426,25 @@ test('modules.rs inline moduleCommand catches rejected $modReady without unhandl
 });
 
 test('a file command cannot cross a fence while its TypeScript host loads', async () => {
-  const source = commands.find(js => js.includes('accountGen'));
-  const calls = [];
-  const ready = Promise.resolve({command: (...args) => calls.push(args)});
-  const run = new Function('$modReady', `
-    let accountGen = 1, accountHold = true;
-    ${source}
-    const save = name => moduleCommand(['app', 'saveFile', [name]]);
-    save('held');
-    accountHold = false;
-    save('A');
-    accountGen++;
-    save('B');
-  `);
-  run(ready);
-  await ready;
-  expect(calls).toEqual([['app', 'saveFile', ['B']]]);
+  const sources = commands.filter(js => js.includes('accountGen'));
+  expect(sources).toHaveLength(2);
+  for (const source of sources) {
+    const calls = [];
+    const ready = Promise.resolve({command: (...args) => calls.push(args)});
+    const run = new Function('$modReady', `
+      let accountGen = 1, accountHold = true;
+      ${source}
+      const save = name => moduleCommand(['app', 'saveFile', [name]]);
+      save('held');
+      accountHold = false;
+      save('A');
+      accountGen++;
+      save('B');
+    `);
+    run(ready);
+    await ready;
+    expect(calls).toEqual([['app', 'saveFile', ['B']]]);
+  }
 });
 
 test('motion-runtime.js engine() retries transient 5xx / network fetch failures on motion.wasm (REQ-L3-14.5)', async () => {
@@ -377,6 +537,7 @@ test('embedded routeArrive detects host top-layer dialog:modal blocking backgrou
       .replaceAll('/*native-pop{*/entry/*}else{*/const entry/*}native-pop*/', 'const entry')
       .replaceAll('/*native-pop{*/entry/*}else{*/entry/*}native-pop*/', 'entry')
       .replaceAll('/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/', 'r.getRootNode()')
+      .replace(/\/\*(page-parts|split-editor|editor-only)\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}\1\*\//gs, '$2')
       .replace('/*arrival.cover*/', '')
       .replace('/*arrival.overlay*/', embedModalGuard)
       .replace('/*arrival.pane*/', 'targetPane');
@@ -511,13 +672,48 @@ test('route-session.js routeAncestor skips ancestor URL shadowed by an earlier l
 
 function localFixture(loader) {
   const host = modules({}, { 'local/meter': loader }, { 'meter-view': ['local/meter', 'meter'] });
-  const node = { isConnected: true, closest: () => null, getClientRects: () => [1], children: [] };
+  const node = { isConnected: true, closest: () => null, getClientRects: () => [1], checkVisibility: () => true, children: [] };
   return { host, node };
 }
 const meterApi = {
   props: { meter: {} }, commands: { meter: { focus: {} } }, events: { meter: { frame: { kind: 'bytes' } } },
   ops: {}, values: {}, streams: { samples: [{kind: 'string'}, {kind: 'lossless', capacity: 1}] },
 };
+
+test('local string props keep leading zeros and calls reject numeric arguments and results', async () => {
+  const id = {kind: 'string'};
+  const { host, node } = localFixture(() => ({
+    __exact: {...meterApi, props: {meter: {key: id}}, ops: {read: [{key: id}, id]}},
+    roster: {meter: {view: class { constructor({props}) { this.key = props.key; } }}},
+    read: ({key}) => key === 'invalid' ? 1 : key,
+  }));
+  const view = await host.mountView(node, 'meter-view', {key: '01'});
+  expect(view?.key).toBe('01');
+  const read = key => host.call('local/meter', 'read', [{key}]);
+  await expect(read('01')).resolves.toBe('01');
+  await expect(read(1)).rejects.toThrow('expected string');
+  await expect(read('invalid')).rejects.toThrow('expected string');
+  host.destroy();
+});
+
+test('a stream receives its arguments in their declared types, and one without any its context alone', async () => {
+  const int = {kind: 'int'}, seen = [], once = {kind: 'lossless', capacity: 1};
+  const { host } = localFixture(() => ({
+    __exact: {...meterApi, types: {Range: {from: int, to: {kind: 'option', inner: int}}}, streams: {
+      all: [int, once],
+      find: [int, once, {key: {kind: 'bytes'}, ranges: {kind: 'list', max_len: 2, item: {kind: 'named', name: 'Range'}}}],
+    }},
+    async *all(...given) { seen.push(given); yield 1; },
+    async *find(...given) { seen.push(given); yield 2; },
+  }));
+  const signal = expect.any(AbortSignal), read = (name, args) => host.call('local/meter', name, args, undefined, undefined, () => {});
+  await expect(read('all', [])).resolves.toBe(1);
+  await expect(read('find', [{key: 'AQI=', ranges: [{from: 3}]}])).resolves.toBe(2);
+  expect(seen).toEqual([[{signal}], [{key: new Uint8Array([1, 2]), ranges: [{from: 3, to: null}]}, {signal}]]);
+  await expect(read('find', [{key: 'AQI=', ranges: [{from: 'x'}]}])).rejects.toThrow('expected integer');
+  expect(seen.length).toBe(2);
+  host.destroy();
+});
 
 test('a queued command cannot follow a reused view across a prop revision', async () => {
   let calls = 0;
@@ -530,6 +726,56 @@ test('a queued command cannot follow a reused view across a prop revision', asyn
   await expect(pending).rejects.toThrow();
   expect(calls).toBe(0);
   host.destroy();
+});
+
+test('an event reaches its view across a prop update, and never the view that replaced it', async () => {
+  const views = [], received = [];
+  const provider = () => ({
+    __exact: {...meterApi, events: {meter: {turned: {kind: 'int'}}}},
+    roster: { meter: { view: class { constructor({events}) { views.push(events); } } } },
+  });
+  const host = modules({}, {'local/meter': provider},
+    {'meter-view': ['local/meter', 'meter'], 'dial-view': ['local/meter', 'meter']});
+  const { node } = localFixture(provider);
+  const mount = (tag, props) => host.mountView(node, tag, props, (_, args) => received.push([tag, ...args]));
+  await mount('meter-view', {step: 1});
+  views[0].emit('turned', 1);
+  await mount('meter-view', {step: 2});
+  expect(received).toEqual([['meter-view', 1]]);
+  views[0].emit('turned', 2);
+  await mount('dial-view', {step: 2});
+  views[0].emit('turned', 3);
+  views[1].emit('turned', 4);
+  host.unmountView(node);
+  await mount('dial-view', {step: 2});
+  views[2].emit('turned', 5);
+  await Promise.resolve();
+  expect(received).toEqual([['meter-view', 1], ['dial-view', 5]]);
+  host.destroy();
+});
+
+test('an event that its declaration does not allow says so in the console', async () => {
+  const { host, node } = localFixture(() => ({
+    __exact: {...meterApi, events: {meter: {turned: {kind: 'int'}}}},
+    roster: { meter: { view: class {
+      constructor({events}) {
+        events.emit('turned', 'secret');
+        events.emit('turned');
+        events.emit('spun', 1);
+      }
+    } } },
+  }));
+  const said = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await host.mountView(node, 'meter-view', {}, () => {});
+    expect(host.decode(['west'], [['enum', ['north']]], 'exact:event:turned')).toBeNull();
+    expect(said.mock.calls.flat()).toEqual([
+      'exact: dropped the view event turned: expected integer',
+      'exact: dropped the view event turned: it takes 1 arguments, not 0',
+      'exact: dropped the view event spun: module.contract does not declare it',
+      'exact: dropped the view event turned: invalid module value',
+    ]);
+  } finally { said.mockRestore(); host.destroy(); }
 });
 
 test('retiring a lease during delivery prevents a second pull and closes the iterator', async () => {
@@ -566,6 +812,32 @@ test('a failed view can be remounted and bytes are snapshotted before emission',
   await mount();
   expect(attempts).toBe(2);
   expect(received).toEqual([['exact:event:frame', ['AP8=']]]);
+  host.destroy();
+});
+
+test('a view under another page reports, and an inert the app wrote silences it', async () => {
+  let events;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class { constructor(options) { events = options.events; } } } },
+  }));
+  const received = [];
+  await host.mountView(node, 'meter-view', {}, name => received.push(name));
+  const send = async (inert, _row, routePane) => {
+    node.parentElement = {inert, _row, dataset: {routePane}};
+    node.closest = () => inert ? node.parentElement : null;
+    received.length = 0;
+    events.emit('frame', new Uint8Array([0]));
+    events.load();
+    events.press();
+    await Promise.resolve();
+    return received.join();
+  };
+  const reports = 'exact:event:frame,load';
+  expect(await send(false, {attrs: {}})).toBe(`${reports},press`);
+  expect(await send(true, {inert: true, attrs: {}})).toBe(reports);
+  expect(await send(true, undefined, '')).toBe(reports);
+  expect(await send(true, {inert: true, attrs: {inert: ''}})).toBe('');
+  expect(await send(true)).toBe('');
   host.destroy();
 });
 
@@ -612,7 +884,7 @@ for (const kind of ['latest-value','lossless']) {
         };
       },
     }));
-    host({ownerDocument:{defaultView:{}}});
+    host({ownerDocument:{defaultView:{clearTimeout}}});
     const abort = new AbortController();
     const call = host.call('local/meter','samples',[],abort.signal,undefined,()=>{throw Error('late')});
     await opened;
@@ -630,6 +902,7 @@ test('latest-value coalesces a burst and leaves no idle frame when the lease end
   const clock = {
     requestAnimationFrame(fn) { frames++; nextFrame = fn; return frames; },
     cancelAnimationFrame() { nextFrame = null; },
+    setTimeout, clearTimeout,
   };
   const {host} = localFixture(() => ({
     __exact: {...meterApi, streams:{samples:[{kind:'string'}, {kind:'latest-value',window_ms:16}]}},
@@ -655,6 +928,146 @@ test('latest-value coalesces a burst and leaves no idle frame when the lease end
   expect(samples).toEqual(['second','terminal']);
   expect(nextFrame).toBeNull();
   host.destroy();
+});
+
+// A page whose resources ask one stream the same question. `check` refuses a turn by throwing.
+function sharedStreams(count, check = () => {}) {
+  const resources = [], calls = [], log = [];
+  const turn = body => {
+    const saved = resources.map(row => ({...row}));
+    try { body(); check(resources.map(row => row.value)); return 'Accepted'; }
+    catch { resources.forEach((row, i) => Object.assign(row, saved[i])); return 'CommitRefused'; }
+  };
+  const moduleSample = (entry, v) => {
+    const row = resources[entry.resource];
+    if (turn(() => { row.value = v; }) !== 'Accepted') throw Error('refused');
+  };
+  const complete = (entry, reply) => {
+    resources[entry.resource].active = null;
+    log.push([entry.resource, reply.message ?? reply.body]);
+  };
+  const moduleRefuse = (entry, error) => complete(entry.capability, {message: error.message});
+  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete', 'moduleRefuse',
+    readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') +
+    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(resources, turn, moduleSample, complete, moduleRefuse);
+  // As the page does, make the request active, then retire the one it replaces, then send it.
+  const ask = (resource, refresh = false) => {
+    const entry = {resource, request: {module: ['local/deck', 'pages'], args: [{search: ''}]}, controller: new AbortController()};
+    entry.capability = entry;
+    refreshes(refresh ? [resource] : []);
+    leave(resource, entry);
+    share(entry, (signal, take) => new Promise((end, fail) => calls.push({signal, take, end, fail})));
+    return entry;
+  };
+  const leave = (resource, next = null) => {
+    const old = resources[resource].active;
+    resources[resource].active = next;
+    old?.controller.abort();
+  };
+  for (let i = 0; i < count; i++) resources.push({value: null, active: null, decode: v => v});
+  return {resources, calls, log, ask, leave, values: () => resources.map(row => row.value)};
+}
+
+test('resources that join a shared stream together take its latest value in one turn', async () => {
+  const turns = [], {calls, ask, leave, values} = sharedStreams(3, now => turns.push(now));
+  ask(0);
+  calls[0].take('two');
+  ask(1);
+  ask(2);
+  await Promise.resolve();
+  expect(values()).toEqual(['two', 'two', 'two']);
+  expect(turns).toEqual([['two', null, null], ['two', 'two', 'two']]);
+  leave(0);
+  expect([calls.length, calls[0].signal.aborted]).toEqual([1, false]);
+});
+
+test('a reader that cannot take a shared value fails alone, and one that no reader takes ends the call', async () => {
+  const {calls, log, ask, values} = sharedStreams(2, ([, second]) => { if (second === 'bad') throw Error('bad'); });
+  ask(0);
+  ask(1);
+  calls[0].take('good');
+  calls[0].take('bad');
+  expect(values()).toEqual(['bad', 'good']);
+  expect(log).toEqual([[1, 'refused']]);
+  calls[0].take('fine');
+  expect(values()).toEqual(['fine', 'good']);
+  // It asks again and joins the call that goes on.
+  ask(1);
+  await Promise.resolve();
+  expect([values(), calls.length]).toEqual([['fine', 'fine'], 1]);
+  const refusing = sharedStreams(2, now => { if (now.includes('bad')) throw Error('bad'); });
+  refusing.ask(0);
+  refusing.ask(1);
+  expect(() => refusing.calls[0].take('bad')).toThrow('refused');
+});
+
+test('a refresh replaces the shared call, whose late answers reach nobody', async () => {
+  const {calls, log, ask, values} = sharedStreams(2);
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  ask(0, true);
+  expect(calls.map(call => call.signal.aborted)).toEqual([true, false]);
+  calls[0].fail(Error('late'));
+  await Bun.sleep(0);
+  expect(log).toEqual([]);
+  calls[1].take('new');
+  expect(values()).toEqual(['new', 'new']);
+  calls[1].fail(Error('gone'));
+  await Bun.sleep(0);
+  expect(log).toEqual([[1, 'gone'], [0, 'gone']]);
+  ask(0);
+  expect(calls.length).toBe(3);
+});
+
+test('a reader that closes and opens again before the next microtask keeps the shared call', async () => {
+  const {calls, ask, leave, values} = sharedStreams(2);
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  leave(0);
+  ask(0);
+  // Its request can also be replaced in one turn, as when its gate closes and opens within it.
+  ask(0);
+  await Promise.resolve();
+  expect([calls.length, calls[0].signal.aborted, values()]).toEqual([1, false, ['old', 'old']]);
+  calls[0].take('new');
+  expect(values()).toEqual(['new', 'new']);
+});
+
+test('a shared value reaches no reader that has left, and one without readers does nothing', async () => {
+  const {calls, log, resources, ask, leave, values} = sharedStreams(2, ([first]) => { if (first === 'bad') throw Error('bad'); });
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  // The page has a new request for the second, which has yet to be sent.
+  resources[1].active = {controller: new AbortController()};
+  calls[0].take('new');
+  expect(values()).toEqual(['new', 'old']);
+  leave(0);
+  leave(1);
+  calls[0].take('late');
+  expect([calls[0].signal.aborted, values(), log]).toEqual([true, ['new', 'old'], []]);
+  // The call ends too when its last reader joined it and could not take the value.
+  ask(1);
+  calls[1].take('bad');
+  ask(0);
+  leave(1);
+  await Promise.resolve();
+  expect([calls[1].signal.aborted, log]).toEqual([true, [[0, 'refused']]]);
+  calls[1].take('late');
+  ask(1);
+  expect([calls.length, values()]).toEqual([3, ['new', 'bad']]);
+});
+
+test('a resource that joins a shared call as it ends takes the error and no value after it', async () => {
+  const {calls, log, ask, values} = sharedStreams(2);
+  ask(0);
+  calls[0].take('old');
+  calls[0].fail(Error('gone'));
+  ask(1);
+  await Bun.sleep(0);
+  expect([values(), log]).toEqual([['old', null], [[0, 'gone'], [1, 'gone']]]);
 });
 
 test('a recovered widget replaces the fallback and retirement invalidates its retry', async () => {

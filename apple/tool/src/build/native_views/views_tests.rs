@@ -10,6 +10,25 @@ fn seeded_widget_failures_keep_input_out_of_uikit_logs() {
     check_widget_failures(true);
 }
 
+#[test]
+fn a_prop_with_a_default_always_has_a_value_in_swift() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("modules/editor");
+    fs::create_dir_all(&dir).unwrap();
+    let packages = r#"{"packages":["local/editor"]}"#;
+    fs::write(temp.path().join("app.json"), packages).unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "module:\n  view text-editor:\n    prop paused: boolean = false\n    prop note: option<string> = null\n",
+    )
+    .unwrap();
+    let schema = exact_module_schema::local::interface(temp.path(), "local/editor").unwrap();
+    let mut source = String::new();
+    super::emit(&schema, "LocalEditor", "EditorModule", false, &mut source);
+    let props = "    let paused: Bool\n    let note: String?\n";
+    assert!(source.contains(props), "{source}");
+}
+
 fn details_after<'a>(output: &'a str, prefix: &str) -> Vec<&'a str> {
     output
         .lines()
@@ -25,13 +44,17 @@ fn check_widget_failures(uikit: bool) {
     fs::write(app.join("app.json"), r#"{"packages":["local/editor"]}"#).unwrap();
     fs::write(
         dir.join("module.contract"),
-        "module:\n  view text-editor:\n    prop lines: string[]\n",
+        "module:\n  view text-editor:\n    prop lines: string[]\n    prop card: option<Id<Card>>\n",
     )
     .unwrap();
     let schema = exact_module_schema::local::interface(app, "local/editor").unwrap();
     let framework = if uikit { "UIKit" } else { "AppKit" };
     let mut source = format!("import {framework}\n");
-    super::emit(&schema, "LocalEditor", "EditorModule", &mut source);
+    let bindings =
+        exact_module_schema::codegen::generate_swift6_package(&schema, &["core"], "Foundation")
+            .unwrap();
+    source.push_str(&bindings[0].content);
+    super::emit(&schema, "LocalEditor", "EditorModule", false, &mut source);
     source.push_str(
         r##"
 typealias SceneNativeEvent = ExactNativeAction
@@ -40,7 +63,27 @@ typealias SceneNativeEvent = ExactNativeAction
 }
 final class EditorModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
-    [Editor.tag: Editor.factory { _, events in Editor(events: events) }]
+    [Editor.tag: Editor.factory(measureAtWidth: { width, props, context in
+      #if os(macOS)
+        precondition(context === NSAppearance.currentDrawing())
+      #else
+        precondition(context == UITraitCollection.current)
+      #endif
+      precondition(props.lines.isEmpty && props.card == ExactId_Card(rawValue: "01"))
+      switch width {
+      case 1: return (.nan, nil)
+      case 2: return (10, 11)
+      case 3: return nil
+      case 4: return (CGFloat(Float.greatestFiniteMagnitude), nil)
+      case 5: return (33_554_432, nil)
+      case 6: return (33_554_430, 33_554_430)
+      case 7: return (10, -0.0)
+      case 8: return (10, CGFloat(10).nextUp)
+      case 9: return (CGFloat(10).nextUp, CGFloat(10).nextUp)
+      case 10: return (0.001, nil)
+      default: return (width / 2, 8)
+      }
+    }) { _, events in Editor(events: events) }]
   }
 }
 struct EditorError: Error, CustomStringConvertible { let description: String }
@@ -78,7 +121,10 @@ final class Editor: LocalEditor_TextEditor {
     return field
   }
   override func update(_ props: Props) throws {
-    guard let text = props.lines.first else { return }
+    guard let text = props.lines.first else {
+      precondition(props.card == ExactId_Card(rawValue: "01"))
+      return
+    }
     if text.hasPrefix("{") {
       _ = try JSONDecoder().decode(Document.self, from: Data(text.utf8))
     }
@@ -110,7 +156,22 @@ final class Editor: LocalEditor_TextEditor {
       #endif
       precondition(text == "Native view unavailable")
     }
-    let good = #"{"lines":[]}"#
+    let good = #"{"lines":[],"card":"01"}"#
+    func measure(_ width: Float, _ json: String) -> [Float] {
+      let tag = Array("probe".utf8)
+      let props = Array(json.utf8)
+      var baseline: Float = -1
+      let height = exactMeasureNative(tag, tag.count, props, props.count, width, &baseline)
+      return [height, baseline]
+    }
+    precondition(measure(100, good) == [50, 8])
+    precondition(measure(6, good) == [33_554_430, 33_554_430])
+    precondition(measure(7, good) == [10, 0])
+    precondition(measure(9, good) == [10, 10])
+    for width: Float in [1, 2, 3, 4, 5, 8, 10] {
+      precondition(measure(width, good) == [0, -1])
+    }
+    precondition(measure(100, #"{"lines":[123456789]}"#) == [0, -1])
     for parkEarly in [false, true] {
       try show(good)
       let editor = mount.instance as! Editor
@@ -207,6 +268,10 @@ final class Editor: LocalEditor_TextEditor {
         let log = String::from_utf8_lossy(&run.stderr);
         let out = String::from_utf8_lossy(&run.stdout);
         assert!(run.status.success(), "{out}\n{log}");
+        assert_eq!(
+            log.matches("Exact ignored a measurement for probe").count(),
+            6
+        );
         for value in [
             "PRIVATE_INPUT",
             "PRIVATE_KEY",
@@ -258,4 +323,43 @@ final class Editor: LocalEditor_TextEditor {
             );
         }
     }
+}
+
+#[test]
+fn answer_field_follows_appkit_geometry() -> crate::Result<()> {
+    let app = crate::root().join("apple/tool/tests/native_views");
+    let fixture = app.join("widgets");
+    let schema = exact_module_schema::local::interface(&fixture, "local/answer-field").unwrap();
+    let mut source =
+        exact_module_schema::codegen::generate_swift6_package(&schema, &["core"], "Foundation")
+            .unwrap()[0]
+            .content
+            .clone();
+    let module = "LocalAnswerField";
+    super::super::calls::adapter(&schema, module, "AnswerFieldModule", &mut source);
+    super::emit(&schema, module, "AnswerFieldModule", false, &mut source);
+    let provider = fixture.join("modules/answer-field");
+    for file in ["apple/Edits.swift", "macos/AnswerField.swift"] {
+        source.push_str(
+            &fs::read_to_string(provider.join(file))?.replace("import ExactAppModules", ""),
+        );
+    }
+    source.push_str(&fs::read_to_string(app.join("MacAnswer.swift"))?);
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("Answer.swift");
+    let bin = temp.path().join("check");
+    fs::write(&file, source)?;
+    crate::run(
+        "xcrun",
+        &crate::strings(&[
+            "swiftc",
+            "-parse-as-library",
+            "modules/apple-runtime/ExactAppModules.swift",
+            file.to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ]),
+    )?;
+    crate::run(bin.to_str().unwrap(), &[])?;
+    Ok(())
 }

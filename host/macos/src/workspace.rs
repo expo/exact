@@ -1,6 +1,7 @@
 //! Manifest opt-ins for the native document workspace (LLP 1115.002).
 use crate::{admit::keyed, MacosAdmissionRefusal, MacosAppConfig};
 use exact_apple_tool::reject_if;
+use exact_diag::Range;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -12,6 +13,8 @@ pub struct WorkspaceConfig {
     pub dividers: Vec<String>,
     pub rows: String,
     pub unsaved_indicator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_button: Option<String>,
     pub document_field: String,
     pub document_title: String,
 }
@@ -33,11 +36,35 @@ impl WorkspaceConfig {
             reject_if!(id.trim().is_empty() || id.contains(char::is_control) || !names.insert(id.as_str()) =>
                 "host.macos.workspace must reference distinct, nonempty testId values");
         }
+        if let Some(button) = &self.save_button {
+            reject_if!(self.unsaved_indicator.is_none() =>
+                "Set host.macos.workspace.unsavedIndicator beside saveButton to name the element shown while the draft is dirty.");
+            reject_if!(button.trim().is_empty() || button.contains(char::is_control) || names.contains(button.as_str()) =>
+                "Give host.macos.workspace.saveButton its own nonempty button testId.");
+        }
         Ok(names)
     }
 }
 
 impl MacosAppConfig {
+    pub(crate) fn workspace_save(
+        &self,
+        plan: &Plan,
+    ) -> Result<Option<String>, MacosAdmissionRefusal> {
+        let Some(w) = &self.workspace else {
+            return Ok(None);
+        };
+        let Some(button) = &w.save_button else {
+            return Ok(None);
+        };
+        let indicator = w.unsaved_indicator.as_deref().unwrap_or_default();
+        let [target, source] = exact_core_plan::workspace_save(plan, button, indicator).ok_or_else(|| {
+            let key = "host.macos.workspace.saveButton";
+            keyed(key, format!("{key} {button:?} requires a unique literal button testId. Put exactly one send to an app source in the press action. Call no other action. Mount one unsavedIndicator {indicator:?} while dirty."))
+        })?;
+        Ok(Some([button, indicator, target, source].join("\0")))
+    }
+
     pub fn validate_workspace(&self, plan: &Plan) -> Result<(), String> {
         self.workspace_columns(plan)
             .map(drop)
@@ -48,18 +75,34 @@ impl MacosAppConfig {
         &self,
         plan: &Plan,
     ) -> Result<Vec<String>, MacosAdmissionRefusal> {
-        use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
+        let table = self.workspace_table(plan)?;
+        if let Some(r) = exact_core_link::appkit_workspace_refusal(plan, &table) {
+            return Err(MacosAdmissionRefusal {
+                sites: r.sites,
+                guidance: Some(r.repair),
+                ..keyed(r.key, r.message)
+            });
+        }
+        Ok(table.columns)
+    }
+
+    fn workspace_table(
+        &self,
+        plan: &Plan,
+    ) -> Result<exact_core_plan::native_tables::WorkspaceTable, MacosAdmissionRefusal> {
+        use exact_core_plan::{native_tables::workspace_table, node_bindings, BindingKey};
         use exact_schema::{NodeType, PropId};
         use NodeType::{Control, TextInput, View};
         let Some(w) = &self.workspace else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         let mut missing = w.validate().map_err(|e| keyed("host.macos.workspace", e))?;
+        self.workspace_save(plan)?;
         let at = |node, message| MacosAdmissionRefusal {
             sites: [exact_core_plan::AdmissionSite::Node(node)].into(),
             ..keyed("host.macos.workspace", message)
         };
-        let mut columns = Vec::new();
+        let mut table = Default::default();
         for (index, node) in plan.nodes.iter().enumerate() {
             let property = |prop| {
                 node_bindings(plan, &node)
@@ -78,7 +121,7 @@ impl MacosAppConfig {
             let kind = NodeType::from_wire(node.node_type);
             let ty = property(PropId::Type);
             let (valid, description) = if w.rows == id {
-                columns = workspace_columns(plan, site).map_err(|(node, e)| {
+                table = workspace_table(plan, site).map_err(|(node, e)| {
                     at(node, format!("host.macos.workspace.rows {id:?}: {e}"))
                 })?;
                 continue;
@@ -108,39 +151,33 @@ impl MacosAppConfig {
                 format!("host.macos.workspace references missing literal testId {id:?}"),
             ));
         }
-        Ok(columns)
+        Ok(table)
     }
 }
 
-/// Resolve a missing reference or a malformed workspace against the manifest itself.
-pub(crate) fn workspace_range(text: &str, key: &str) -> Option<exact_diag::Range> {
+/// Locate a viewer or workspace refusal in the authored manifest.
+pub(crate) fn manifest_range(file: &str, text: &str, key: &str) -> Option<Range> {
     use serde_json::value::RawValue;
     use std::collections::BTreeMap;
     let mut value = text;
-    for part in ["host", "macos", "workspace"] {
+    let path = if key == "host.macos.manifest" {
+        "host.macos.workspace"
+    } else {
+        key
+    };
+    for part in path.split('.') {
         let obj: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
         value = obj.get(part)?.get();
     }
-    if key == "host.macos.workspace.rows" {
-        let fields: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
-        value = fields.get("rows")?.get();
-    } else if key == "host.macos.manifest" {
+    if key == "host.macos.manifest" {
         match serde_json::from_str::<WorkspaceConfig>(value) {
-            Ok(config) => {
-                config.validate().err()?;
-            }
-            Err(error) => {
-                value = invalid_field(value, error).unwrap_or(value);
-            }
-        };
+            Ok(config) if config.validate().is_ok() => return None,
+            Ok(_) => {}
+            Err(error) => value = invalid_field(value, error).unwrap_or(value),
+        }
     }
     let range = text.substr_range(value)?;
-    Some(exact_diag::Range::in_text(
-        "app.json",
-        text,
-        range.start,
-        range.end,
-    ))
+    Some(Range::in_text(file, text, range.start, range.end))
 }
 
 fn invalid_field(value: &str, error: serde_json::Error) -> Option<&str> {

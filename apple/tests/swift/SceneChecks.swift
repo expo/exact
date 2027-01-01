@@ -159,7 +159,11 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
         failures.append("ink: node \(id) differs from TextColour")
       }
     }
-    let enabled = !expected.inert(id) && node.flags & SceneFlag.disabled == 0
+    let enabled =
+      node.flags & SceneFlag.disabled == 0 && (!(view is UITextField) || !expected.inert(id))
+    if view is UIControl && expected.inert(id) && view.isUserInteractionEnabled {
+      failures.append("interaction: covered control \(id) accepts input")
+    }
     if let control = view as? UIControl, control.isEnabled != enabled {
       failures.append("enabled: node \(id) differs from scene")
     }
@@ -195,7 +199,7 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
       var actual: UInt32?
       while let view = hit {
         if let control = view as? UIControl, host.views[UInt32(clamping: control.tag)] === control,
-          control.isEnabled
+          control.isEnabled, control.isUserInteractionEnabled
         {
           actual = UInt32(control.tag)
           break
@@ -570,7 +574,9 @@ func rulingChecks(_ fixture: [String: Any], _ host: SessionView) -> [String] {
   }
   for sample in fixture["webPixels"] as? [[Any]] ?? [] {
     let id = (sample[0] as! NSNumber).uint32Value
-    guard let layer = host.layers[id], layer.bounds.width > 0, layer.bounds.height > 0 else {
+    guard let layer = host.layers[id] ?? host.views[id]?.layer,
+      layer.bounds.width > 0, layer.bounds.height > 0
+    else {
       failures.append("web paint has no platform drawing")
       continue
     }

@@ -47,7 +47,6 @@ impl ProductLimit {
 struct Ratchets {
     device: DeviceDebt,
     applier_lines: usize,
-    swift_lines: usize,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +180,11 @@ fn byte_debt(
 
 /// Check the named products and retain the verdict alongside qualification evidence.
 pub fn check(evidence: &mut Value, products: &[&str]) -> Result<()> {
+    let files = swift_files_of_host(&root().join("apple"))?;
+    check_with_sources(evidence, products, &files)
+}
+
+fn check_with_sources(evidence: &mut Value, products: &[&str], files: &SwiftFiles) -> Result<()> {
     let limits: Ratchets = toml::from_str(include_str!("../../ratchets.toml"))
         .map_err(|error| format!("read apple/ratchets.toml: {error}"))?;
     let recorded = device_limits()?;
@@ -226,40 +230,7 @@ pub fn check(evidence: &mut Value, products: &[&str]) -> Result<()> {
             Err(error) => failures.push(error.to_string()),
         }
     }
-    let swift_files: Vec<_> = std::fs::read_dir(root().join("apple/swift"))
-        .map_err(|e| e.to_string())?
-        .collect::<std::io::Result<Vec<_>>>()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "swift"))
-        .collect();
-    let applier_files: Vec<_> = swift_files
-        .iter()
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_none_or(|name| !NON_APPLIER.contains(&name))
-        })
-        .cloned()
-        .collect();
-    for (name, files, limit) in [
-        ("applier", applier_files, limits.applier_lines),
-        ("Swift", swift_files, limits.swift_lines),
-    ] {
-        let lines: usize = files
-            .iter()
-            .map(|path| std::fs::read_to_string(path).map(|s| s.lines().count()))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .sum();
-        if lines > limit {
-            failures.push(format!(
-                "{name} has {lines} lines, ceiling {limit}; reduce its source"
-            ));
-        }
-    }
+    failures.extend(applier_over(files, limits.applier_lines));
     for message in &advice {
         eprintln!("{message}");
     }

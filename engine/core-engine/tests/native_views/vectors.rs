@@ -19,9 +19,12 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
         line x1=2 y1=r x2=(r+2) y2=9 stroke="blue" testId="segment"
         circle cx=(r - 7) cy=8 r=r fill="green" testId="moving"
         ellipse cx=4 cy=r rx=2 ry=(6 - r) fill="red" testId="oval"
+        rect width=(r + 96.5) height=20 stroke="red" testId="outline"
+        rect width=(r + 96.1) height=20 stroke="red" testId="fraction"
         rect width=9 height=r testId="height"
         rect x=(r - 8) y=3 rx=r width=(r + 4) height=6 fill="red" testId="box"
         circle cx=20 cy=20 r=r stroke="gray" stroke-width=(r + 2) stroke-opacity=(r == 4 ? 0.4 : 1) testId="point"
+        circle r=40 stroke="gray" stroke-dasharray=252 stroke-dashoffset=(r - 9) testId="ring"
       button "Change" press=update testId="bump"
 "#,
     )
@@ -92,6 +95,8 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
         for (name, tag, values) in [
             ("moving", 2, vec![size - 7., 8., size, size]),
             ("oval", 2, vec![4., size, 2., 6. - size]),
+            ("outline", 3, vec![0., 0., size + 96.5, 20., 0., 0.]),
+            ("fraction", 3, vec![0., 0., size + 96.1, 20., 0., 0.]),
             ("height", 3, vec![0., 0., 9., size, 0., 0.]),
             (
                 "box",
@@ -119,6 +124,13 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
                 .collect::<Vec<_>>();
             assert_eq!(coordinates, values, "{name} at step {i}");
         }
+        let Ok(Answered::Node(Some(ring))) = engine.sync(Question::Find {
+            test_id: "ring".into(),
+        }) else {
+            panic!("no ring")
+        };
+        let (ring, _) = snapshot.row::<exact_scene::VectorPaint>(ring).unwrap();
+        assert_eq!((ring.dash_offset, circle.dash_offset), (i as f32 - 5., 0.));
         assert_eq!(circle.radius, 4. + i as f32);
         assert_eq!(circle.stroke_width, 6. + i as f32);
         assert_eq!(circle.stroke_opacity, if i == 0 { 0.4 } else { 1. });
@@ -131,4 +143,195 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
             "{i}"
         );
     }
+}
+
+/// The text after the `;` is the dash list. Without one the stroke is solid.
+#[test]
+fn a_bound_dash_list_follows_the_outline_in_the_text_of_its_row() {
+    use base64::Engine as _;
+    let source = r#"component App:
+  state step = 0
+  state rings: string[5] = ["25 100", "0 100", "100 100", "-1 100", "NaN 100"]
+  state boxes: string[5] = ["9 5", "9PX, 5px,2", "none", "0 0", "4 2,"]
+  action update():
+    step = step + 1
+  view:
+    column:
+      svg width=40 height=40 viewBox="0 0 100 100" fill="none" stroke="red":
+        circle r=40 pathLength=100 stroke-dasharray=(rings.at(step) ?? "") testId="ring"
+        rect width=(step + 9) height=9 stroke-dasharray=(boxes.at(step) ?? "") testId="box"
+        line x2=9 stroke-dasharray=(step - 2) testId="number"
+        line x2=9 stroke-dasharray=(step == 0 ? "4" : "none") testId="choice"
+        line x2=9 stroke-dasharray="4 2" testId="literal"
+        line x2=9 stroke-dasharray=4 testId="literal-number"
+      button "Change" press=update testId="bump"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+    for (step, expected) in [
+        ["25 100", "9 5", "", "4 4"],
+        ["0 100", "9 5 2 9 5 2", "", ""],
+        ["100 100", "", "", ""],
+        ["", "", "1 1", ""],
+        ["", "", "2 2", ""],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut node = |name: &str| match engine.sync(Question::Find {
+            test_id: name.into(),
+        }) {
+            Ok(Answered::Node(Some(node))) => node,
+            _ => panic!("{name}"),
+        };
+        for (name, dashes) in [
+            "ring",
+            "box",
+            "number",
+            "choice",
+            "literal",
+            "literal-number",
+        ]
+        .into_iter()
+        .zip(expected.into_iter().chain(["", ""]))
+        {
+            let (_, text) = snapshot
+                .row::<exact_scene::VectorPaint>(node(name))
+                .unwrap();
+            let (outline, list) = text.split_once(';').unwrap_or((text, ""));
+            assert_eq!(list, dashes, "{name} at step {step}");
+            let outline = base64::engine::general_purpose::STANDARD
+                .decode(outline)
+                .unwrap();
+            // Only the rect has an outline of its own beside the catalogue's.
+            assert_eq!(outline.is_empty(), name != "box", "{name}");
+        }
+        let button = node("bump");
+        assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut snapshot);
+    }
+}
+
+#[cfg(any(exact_names_issuers, exact_android_diagnostics))]
+#[test]
+fn a_drawing_over_the_limit_is_named_once_in_the_development_log() {
+    let at_limit = format!("M0 0{}", "h1".repeat(2_047));
+    let source = format!(
+        r#"component App:
+  state d = "M0 0"
+  action long():
+    d = "{at_limit}h1"
+  action short():
+    d = "{at_limit}"
+  view:
+    column:
+      svg width=40 height=40 viewBox="0 0 100 100":
+        path d=d stroke="gray" testId="code"
+      button "Long" press=long testId="long"
+      button "Short" press=short testId="short"
+"#
+    );
+    let mut engine = uikit_engine(contract::compile(&source).unwrap());
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    for (button, logged) in [
+        ("short", false),
+        ("long", true),
+        ("short", false),
+        ("long", false),
+    ] {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+            test_id: button.into(),
+        }) else {
+            panic!("no {button}")
+        };
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut snapshot);
+        if logged {
+            let line = engine.next_limit().unwrap();
+            assert!(
+                line.contains("path `code`") && line.contains("2048 segments"),
+                "{line}"
+            );
+        }
+        assert_eq!(engine.next_limit(), None);
+    }
+}
+
+#[cfg(any(exact_names_issuers, exact_android_diagnostics))]
+#[test]
+fn only_bound_outlines_refused_for_size_report_a_limit() {
+    // After each close, the next line starts a new subpath with an implicit move.
+    let compact = format!("M0 0{}", "h1v1h-1z".repeat(410));
+    let source = format!(
+        r#"component App:
+  state closed = "{compact}"
+  state broken = "M0 0{valid}Q"
+  state points = "{points}"
+  state full = "{full}"
+  state over = "{full} "
+  view:
+    svg width=40 height=40 viewBox="0 0 100 100" stroke="gray":
+      path d="M0 0{literal}" testId="baked"
+      path d=broken testId="syntax"
+      path d=closed testId="compact"
+      polygon points=points testId="closed"
+      polyline points=points testId="open"
+      path d=full testId="full"
+      path d=over testId="bytes"
+"#,
+        valid = " L1 1".repeat(1_000),
+        literal = "h1".repeat(2_048),
+        points = "0 0 ".repeat(2_049),
+        full = format!("M0 0L1 1{}", " ".repeat(65_536 - 8)),
+    );
+    let plan = contract::compile(&source).unwrap();
+    exact_vector::bake_uikit(&plan).unwrap();
+    let mut engine = uikit_engine(plan);
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    let lines: Vec<_> = std::iter::from_fn(|| engine.next_limit()).take(5).collect();
+    for (id, drawn) in [
+        ("syntax", false),
+        ("compact", false),
+        ("closed", false),
+        ("open", false),
+        ("full", true),
+        ("bytes", false),
+    ] {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("no {id}")
+        };
+        let (_, outline) = snapshot.row::<exact_scene::VectorPaint>(node).unwrap();
+        assert_eq!(!outline.is_empty(), drawn, "{id}");
+    }
+    for (shape, limit) in [
+        ("path `compact`", "2048 segments"),
+        ("polygon `closed`", "2048 segments"),
+        ("polyline `open`", "2048 segments"),
+        ("path `bytes`", "64 KiB"),
+    ] {
+        let line = lines
+            .iter()
+            .find(|l| l.contains(shape))
+            .unwrap_or_else(|| panic!("missing {shape} in {lines:?}"));
+        assert!(line.contains(limit), "{line}");
+        assert_ne!(line.contains("segments"), line.contains("KiB"), "{line}");
+    }
+    assert_eq!(lines.len(), 4, "{lines:?}");
 }

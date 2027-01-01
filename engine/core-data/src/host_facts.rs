@@ -1,16 +1,28 @@
 //! Synchronous host-owned fact resources (`exactTime`, `exactDelivery`, `exactActivities`,
-//! and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
+//! `exactFrames` and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
 //! declare none pay zero bytes.
 use super::{viewport::project_record, *};
 use alloc::borrow::Cow;
+use exact_core_eval::native_props::json_string;
 use exact_plan::{page::Page, Opcode, ResourcesRow, StrId};
+
+pub const NAVIGATION_SURFACE: &str = "exact.navigation";
+
+#[cfg(exact_visible_visits)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RouteAllocation {
+    pub visit: u64,
+    pub interactive: bool,
+    pub width: f32,
+}
 
 const MAX_JSON_DEPTH: usize = 32;
 
 /// Maximum surface record payload accepted on the host boundary (16 MiB, matching `MAX_HOST_WORK_BYTES`).
 pub const MAX_SURFACE_BYTES: usize = 16 * 1024 * 1024;
 
-fn is_surface(plan: &Plan, row: &ResourcesRow, name: &str) -> bool {
+/// Whether this row reads the surface whose record changed.
+pub fn is_surface(plan: &Plan, row: &ResourcesRow, name: &str) -> bool {
     row.each.len == 0
         && plan.str(row.source) == "exactSurface"
         && surface_name(plan, row) == Some(name)
@@ -19,6 +31,21 @@ fn is_surface(plan: &Plan, row: &ResourcesRow, name: &str) -> bool {
 /// Whether `plan` declares at least one `exactSurface(name)` resource reading `name`.
 pub fn plan_reads_surface(plan: &Plan, name: &str) -> bool {
     plan.resources.iter().any(|row| is_surface(plan, row, name))
+}
+
+pub const NAVIGATION_REMEDY: &str = "cannot measure panes for `exact.navigation`. Remove this resource or use a standalone iOS or macOS entry.";
+
+/// The first reader, for product selection and target diagnostics.
+pub fn navigation_reader(plan: &Plan) -> Option<exact_plan::ResourcesId> {
+    let row = plan
+        .resources
+        .iter()
+        .position(|row| is_surface(plan, row, NAVIGATION_SURFACE))?;
+    Some(exact_plan::ResourcesId(row as u32))
+}
+
+pub fn reads_visible_visits(plan: &Plan) -> bool {
+    plan.router.is_some() && navigation_reader(plan).is_some()
 }
 
 /// Validate a surface JSON payload against every `exactSurface(name)` resource in `plan`.
@@ -31,14 +58,14 @@ pub fn validate_surface_record(plan: &Plan, name: &str, text: &str) -> bool {
     for row in &plan.resources {
         if is_surface(plan, row, name) && last_ty != Some(row.ty) {
             if plan.type_(row.ty).kind != TypeKind::Record
-                || JsonReader::run(plan, Some(row.ty), text, None, false).is_none()
+                || JsonReader::run(plan, Some(row.ty), text, Record::Surface, false).is_none()
             {
                 return false;
             }
             last_ty = Some(row.ty);
         }
     }
-    last_ty.is_some() || JsonReader::run(plan, None, text, None, false).is_some()
+    last_ty.is_some() || JsonReader::run(plan, None, text, Record::Surface, false).is_some()
 }
 
 /// Wire order for the generated Swift check status and the Contract projection.
@@ -54,6 +81,18 @@ pub fn reads_bundle_version(plan: &Plan) -> bool {
     })
 }
 
+/// Whether `row` reads the last refused update.
+pub fn reads_refusal(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactDelivery"
+        && ["refusedReason", "refusedSeq"]
+            .iter()
+            .any(|name| plan.field_index(row.ty, name).is_some())
+}
+
+pub fn reads_delivery_refusal(plan: &Plan) -> bool {
+    plan.resources.iter().any(|row| reads_refusal(plan, row))
+}
+
 /// Host-supplied delivery metadata observed by `exactDelivery()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryFacts {
@@ -64,11 +103,45 @@ pub struct DeliveryFacts {
     /// Only a host with a known binary flavor can supply this fact (LLP 1172.014 E8).
     pub production: Option<bool>,
     pub check_status: u8,
+    /// Why the device last refused an update, and that update's sequence.
+    #[cfg(any(
+        exact_update_refusals,
+        not(any(exact_core_product, exact_android_delivery))
+    ))]
+    pub refused: (String, u64),
     pub sunset: String,
     pub interpreted: Vec<String>,
     pub compatibility_id: String,
     pub version: String,
     pub build_number: String,
+}
+
+/// The Apple check and its refusal arrive together, including across the worker queue.
+#[cfg(all(target_vendor = "apple", exact_update_refusals))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DeliveryStatus {
+    sequence: u64,
+    code: u8,
+    reason: [u8; 12],
+}
+
+#[cfg(not(all(target_vendor = "apple", exact_update_refusals)))]
+pub type DeliveryStatus = u8;
+
+impl DeliveryFacts {
+    pub fn checked(&mut self, status: DeliveryStatus) {
+        #[cfg(all(target_vendor = "apple", exact_update_refusals))]
+        {
+            let name = core::str::from_utf8(&status.reason).unwrap_or_default();
+            self.refused = (name.trim_end_matches('\0').into(), status.sequence);
+            self.check_status = status.code;
+        }
+        #[cfg(not(all(target_vendor = "apple", exact_update_refusals)))]
+        {
+            self.check_status = status;
+        }
+    }
 }
 
 impl Default for DeliveryFacts {
@@ -80,6 +153,11 @@ impl Default for DeliveryFacts {
             staged: false,
             production: cfg!(target_os = "ios").then_some(!cfg!(exact_ios_development)),
             check_status: 0,
+            #[cfg(any(
+                exact_update_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            refused: Default::default(),
             sunset: String::new(),
             interpreted: Vec::new(),
             compatibility_id: String::new(),
@@ -89,13 +167,87 @@ impl Default for DeliveryFacts {
     }
 }
 
+/// Whether this build can answer `exactFrames()`.
+pub(crate) const LINKS_FRAMES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_frame_counts,
+    exact_zero_frames
+));
+
+/// Whether the app reads `exactFrames()`.
+pub fn reads_frames(plan: &Plan) -> bool {
+    let mut sources = plan.resources.iter().map(|row| plan.str(row.source));
+    sources.any(|source| source == exact_plan::FRAMES)
+}
+
+/// The updates of one window, and how many of them were late. Both are 0 until a host opens the
+/// counter. The host counts on a thread of its own, so one word holds both numbers and a read finds
+/// a matching pair.
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+#[derive(Clone, Debug, Default)]
+pub struct FrameCounts(Option<alloc::sync::Arc<core::sync::atomic::AtomicU64>>);
+
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+impl FrameCounts {
+    pub fn open(&mut self) {
+        self.0.get_or_insert_default();
+    }
+
+    /// UIKit can revise its verdict at a second commit of the same update.
+    pub fn set(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.store(both, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn add(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.fetch_add(both, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn project(&self, plan: &Plan, ty: TypesId) -> Option<Value> {
+        let counts = self.0.as_ref();
+        let both = counts.map_or(0, |c| c.load(core::sync::atomic::Ordering::Relaxed));
+        project_record::<16>(plan, ty, |name, _| {
+            Some(Value::Number(f64::from(match name {
+                "updates" => (both >> 32) as u32,
+                "late" => both as u32,
+                _ => return None,
+            })))
+        })
+    }
+}
+
+/// Facts are equal while they share a counter. New counts alone do not update the app.
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+impl PartialEq for FrameCounts {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().map(alloc::sync::Arc::as_ptr)
+            == other.0.as_ref().map(alloc::sync::Arc::as_ptr)
+    }
+}
+
 /// Host-supplied wall time, locale/place, delivery, activities, and surface records.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostFacts {
+    /// Where a silent session's sequence is. `None` until one plays.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub transport: Option<Box<Transport>>,
+    /// The virtual MIDI ports of an authored test whose app declares the device.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub midi: Option<Box<MidiPorts>>,
+    #[cfg(exact_preview_clock)]
+    pub preview_now: Option<f64>,
     pub epoch_at_zero: f64,
     pub utc_offset: f64,
     pub locale: String,
     pub format_locale: String,
+    /// Device preferences in order. Hosts with one language supply only `locale`.
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    pub preferred_languages: Vec<String>,
     pub resolved_locale: String,
     pub time_zone: String,
     pub seed: f64,
@@ -103,42 +255,209 @@ pub struct HostFacts {
     pub activities_linked: bool,
     /// Only a subscribed host supplies this field. A baked page has focus.
     pub window_page: Option<Page>,
+    #[cfg(any(not(exact_core_product), exact_scene_capture))]
+    pub screen_captured: bool,
     /// Fixed before opening the route, including the root's initial tasks.
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     pub window_name: Option<String>,
     pub activities_json: Option<String>,
+    /// Whether this device can show a video above other apps.
+    #[cfg(exact_video_picture)]
+    pub floats_video: bool,
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub frames: FrameCounts,
+    #[cfg(exact_visible_visits)]
+    pub navigation: Option<alloc::sync::Arc<[RouteAllocation]>>,
     pub surfaces: BTreeMap<String, String>,
+}
+
+impl HostFacts {
+    /// Return the previous record so a refused turn can put it back.
+    pub fn replace_surface(&mut self, name: &str, value: Option<String>) -> Option<String> {
+        match value {
+            Some(text) => self.surfaces.insert(name.into(), text),
+            None => self.surfaces.remove(name),
+        }
+    }
 }
 
 impl Default for HostFacts {
     fn default() -> Self {
         Self {
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            transport: None,
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            midi: None,
+            #[cfg(exact_preview_clock)]
+            preview_now: None,
             epoch_at_zero: 0.0,
             utc_offset: 0.0,
             locale: "en-US".into(),
             format_locale: String::new(),
+            #[cfg(any(not(exact_core_product), exact_localized))]
+            preferred_languages: Vec::new(),
             resolved_locale: "en-US".into(),
             time_zone: "UTC".into(),
             seed: 0.0,
             delivery: DeliveryFacts::default(),
             activities_linked: false,
             window_page: None,
+            #[cfg(any(not(exact_core_product), exact_scene_capture))]
+            screen_captured: false,
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             window_name: None,
             activities_json: None,
+            #[cfg(exact_video_picture)]
+            floats_video: true,
+            #[cfg(any(not(exact_core_product), exact_frame_counts))]
+            frames: FrameCounts::default(),
+            #[cfg(exact_visible_visits)]
+            navigation: None,
             surfaces: BTreeMap::new(),
         }
     }
 }
 
+impl HostFacts {
+    /// The Apple scene samples both counts in the turn that changes page visibility.
+    pub fn samples_frames_on_visibility(&self) -> bool {
+        // Release windows on Linux and Windows are built without `exact_core_product`.
+        #[cfg(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        ))]
+        return self.frames.0.is_some();
+        #[cfg(not(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        )))]
+        false
+    }
+}
+
 pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
+
+/// What `exactTransport()` answers: beat `anchor_beat` fell at `anchor_at`, at `bpm`.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transport {
+    pub playing: bool,
+    pub counting: bool,
+    /// The app left the foreground while the sequence played.
+    pub background: bool,
+    /// The sequence follows a MIDI input's clock.
+    pub external: bool,
+    /// The clock that it follows has not started, or has stopped.
+    pub waiting: bool,
+    /// It waits because that clock said Stop.
+    pub clock_stopped: bool,
+    pub bpm: f64,
+    pub anchor_at: f64,
+    pub anchor_beat: f64,
+}
+
+/// What `exactMIDI()` answers: the ports by id, each with whether it is connected.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MidiPorts {
+    pub access: &'static str,
+    pub inputs: Vec<(String, bool)>,
+    pub outputs: Vec<(String, bool)>,
+}
+
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+fn midi_ports(plan: &Plan, list: TypesId, ports: &[(String, bool)]) -> Option<Value> {
+    let item = plan.type_(list).elem?;
+    let port = |(id, connected): &(String, bool)| {
+        project_record::<4>(plan, item, |name, _| {
+            Some(Value::str(match name {
+                "id" | "name" => id,
+                "manufacturer" => "",
+                "state" if *connected => "connected",
+                "state" => "disconnected",
+                _ => return None,
+            }))
+        })
+    };
+    Some(Value::list(ports.iter().map(port).collect::<Option<_>>()?))
+}
+
+/// As [`project_with_page`], for a session with no device: its own sequence is the transport,
+/// and only an authored test has MIDI ports.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn silent(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
+    if row.args.len != 0 || row.each.len != 0 {
+        return project_with_page(plan, row, facts);
+    }
+    let none = Transport::default();
+    let t = facts.transport.as_deref().unwrap_or(&none);
+    let midi = facts.midi.as_deref();
+    match plan.str(row.source) {
+        "exactTransport" => project_record::<6>(plan, row.ty, |name, _| {
+            Some(match name {
+                "state" => Value::str(if t.waiting {
+                    "waiting"
+                } else if !t.playing {
+                    "stopped"
+                } else if t.counting {
+                    "countin"
+                } else {
+                    "playing"
+                }),
+                "reason" => Value::str(if t.clock_stopped {
+                    "clock"
+                } else if t.waiting || t.playing || t.bpm == 0. {
+                    ""
+                } else if t.background {
+                    "background"
+                } else {
+                    "gate"
+                }),
+                "clock" => Value::str(["internal", "midi"][usize::from(t.external)]),
+                "bpm" => Value::Number(t.bpm),
+                "anchorAt" => Value::Number(t.anchor_at),
+                "anchorBeat" => Value::Number(t.anchor_beat),
+                _ => return None,
+            })
+        }),
+        "exactMIDI" => project_record::<3>(plan, row.ty, |name, ty| match name {
+            "state" => Some(Value::str(midi.map_or("unavailable", |m| m.access))),
+            "inputs" | "outputs" if plan.type_(ty).kind == TypeKind::List => {
+                let ports = match midi.filter(|m| m.access == "granted") {
+                    Some(m) if name == "inputs" => &m.inputs[..],
+                    Some(m) => &m.outputs,
+                    None => &[],
+                };
+                midi_ports(plan, ty, ports)
+            }
+            _ => None,
+        }),
+        _ => project_with_page(plan, row, facts),
+    }
+}
+
+/// Whether `project` answers `row` from the host facts.
+pub fn samples(plan: &Plan, row: &ResourcesRow, project: Project) -> bool {
+    let source = plan.str(row.source);
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    if matches!(source, "exactTransport" | "exactMIDI") {
+        return project(plan, row, &HostFacts::default()).is_some();
+    }
+    let _ = project;
+    is_host_resource(source)
+}
 
 /// Whether `source` is a host-owned resource projected by [`project`].
 pub fn is_host_resource(source: &str) -> bool {
     matches!(
         source,
-        "exactTime" | "exactDelivery" | "exactActivities" | "exactSurface" | "exactPage"
-    )
+        "exactTime"
+            | "exactDelivery"
+            | "exactActivities"
+            | "exactSurface"
+            | "exactPage"
+            | exact_plan::PLACED_WIDGETS
+    ) || LINKS_FRAMES && source == exact_plan::FRAMES
 }
 
 /// The sole string-literal argument of `exactSurface("name")`.
@@ -146,14 +465,24 @@ pub use literal_target as surface_name;
 
 /// The sole string-literal argument of a host reader.
 pub fn literal_target<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
-    if row.args.len != 1 {
-        return None;
-    }
+    (row.args.len == 1)
+        .then(|| first_string(plan, row))
+        .flatten()
+}
+
+/// The first argument of a host reader, if it is a string literal.
+pub fn first_string<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
     let code = plan.code_at(plan.arg(row.args.iter().next()?).expr);
     if code.len() != 6 || code[0] != Opcode::Str as u8 || code[5] != Opcode::Return as u8 {
         return None;
     }
     Some(plan.str(StrId(u32::from_le_bytes(code[1..5].try_into().ok()?))))
+}
+
+/// The key in [`HostFacts::surfaces`] of the placed widgets of a `kind`. No surface has a space in
+/// its name.
+pub fn placed_widgets(kind: &str) -> String {
+    ["widget ", kind].concat()
 }
 
 /// Project one host-owned resource row against `facts`.
@@ -165,9 +494,27 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactTime" if row.args.len == 0 => project_time(plan, row.ty, facts),
         "exactDelivery" if row.args.len == 0 => project_delivery(plan, row.ty, &facts.delivery),
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
+        #[cfg(any(not(exact_core_product), exact_frame_counts))]
+        exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
+        #[cfg(all(exact_core_product, exact_zero_frames, not(exact_frame_counts)))]
+        exact_plan::FRAMES if row.args.len == 0 => zero(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
+            #[cfg(exact_visible_visits)]
+            if name == NAVIGATION_SURFACE && plan.router.is_some() {
+                let record = facts.navigation.as_deref().map(navigation_record);
+                return project_surface(plan, row.ty, record.as_deref());
+            }
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
+        }
+        exact_plan::PLACED_WIDGETS => {
+            let widgets = facts
+                .surfaces
+                .get(&placed_widgets(literal_target(plan, row)?));
+            match widgets {
+                Some(json) => JsonReader::run(plan, Some(row.ty), json, Record::Placements, true),
+                None => zero(plan, row.ty),
+            }
         }
         _ => None,
     }
@@ -185,7 +532,11 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
             "utcOffset" => Value::Number(facts.utc_offset),
             "locale" => Value::str(&facts.locale),
             "formatLocale" => Value::str(format_locale),
+            "firstDayOfWeek" if cfg!(exact_first_day) => {
+                Value::Number(exact_plan::strings::first_day_of_week(format_locale).into())
+            }
             "resolvedLocale" => Value::str(&facts.resolved_locale),
+            "direction" => Value::str(plan.direction_in(&facts.resolved_locale)),
             "timeZone" => Value::str(&facts.time_zone),
             "seed" => Value::Number(facts.seed),
             _ => return None,
@@ -193,8 +544,18 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only subscriptions that change when a live window goes into the background.
+/// A foreground event needs visibility even when the app never reads exactPage().
+pub fn foreground_events(plan: &Plan) -> bool {
+    plan.module_events
+        .iter()
+        .any(|event| plan.str(event.raised) == "emit")
+}
+
+/// Select the observer when a window changes what the app reads or receives.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
+    if plan.has_live_sources() || foreground_events(plan) {
+        return true;
+    }
     let visible = Page::default();
     let hidden = Page {
         hidden: true,
@@ -233,7 +594,7 @@ pub fn project_with_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> 
 /// Use the same host selection for the page fact and the share command.
 pub const NATIVE_SHARE: bool = cfg!(all(
     not(exact_core_no_std),
-    any(exact_host_appkit, target_os = "ios")
+    any(exact_host_appkit, exact_android_share, target_os = "ios")
 ));
 
 pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
@@ -248,12 +609,23 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
         Some(match name {
             "name" => Value::str(window_name),
             "canShare" if NATIVE_SHARE => Value::Bool(true),
-            "platform" if cfg!(target_os = "ios") => Value::str("ios"),
-            "platform" if cfg!(target_os = "macos") => Value::str("macos"),
-            "platform" if cfg!(target_os = "android") => Value::str("android"),
-            #[cfg(not(exact_core_no_std))]
-            "platform" if !cfg!(target_arch = "wasm32") => Value::str(std::env::consts::OS),
-            "platform" if !cfg!(target_arch = "wasm32") => return None,
+            "canSharePictures" if NATIVE_SHARE => Value::Bool(cfg!(any(
+                exact_host_appkit,
+                exact_android_share_pictures,
+                target_os = "ios"
+            ))),
+            // Apple hosts set this field themselves. The build selects both on Android.
+            "canShareFiles" if cfg!(all(exact_android_share, exact_share_files)) => {
+                Value::Bool(true)
+            }
+            #[cfg(exact_video_picture)]
+            "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
+            #[cfg(any(not(exact_core_product), exact_scene_capture))]
+            "screenCaptured" => Value::Bool(facts.screen_captured),
+            "platform" => Value::str(
+                plan.page_platform()
+                    .unwrap_or(exact_plan::page::HOST_PLATFORM),
+            ),
             _ => page.field(name)?,
         })
     })
@@ -271,6 +643,16 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
             PRODUCTION => Value::Bool(d.production?),
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
             "checkStatus" => Value::str(DELIVERY_CHECK_STATES.get(d.check_status as usize)?),
+            #[cfg(any(
+                exact_update_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            "refusedReason" => Value::str(&d.refused.0),
+            #[cfg(any(
+                exact_update_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            "refusedSeq" => Value::Number(d.refused.1 as f64),
             "sunset" => Value::str(&d.sunset),
             "interpreted" => Value::list(d.interpreted.iter().map(|s| Value::str(s)).collect()),
             "compatibilityId" => Value::str(&d.compatibility_id),
@@ -281,12 +663,50 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
     })
 }
 
+/// The answer of a host that keeps no activity. The host tells `linked` apart from it.
+const NO_ACTIVITIES: &str = r#"{"activities":[],"frequentPushesEnabled":false,"pushToStartActivities":[],"pushToStartToken":null}"#;
+
+/// Whether the JSON gives every field of `exactActivities()` or `placedWidgets(…)` that the plan
+/// declares.
+pub fn admits_answer(plan: &Plan, source: &str, json: &str) -> bool {
+    let record = match source {
+        "exactActivities" => Record::Activities(false),
+        exact_plan::PLACED_WIDGETS => Record::Placements,
+        _ => return false,
+    };
+    plan.resources
+        .iter()
+        .filter(|row| plan.str(row.source) == source)
+        .all(|row| JsonReader::run(plan, Some(row.ty), json, record, false).is_some())
+}
+
 fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
-    let text = facts
-        .activities_json
-        .as_deref()
-        .unwrap_or(r#"{"activities":[],"frequentPushesEnabled":false}"#);
-    JsonReader::run(plan, Some(ty), text, Some(facts.activities_linked), true)
+    let text = facts.activities_json.as_deref().unwrap_or(NO_ACTIVITIES);
+    JsonReader::run(
+        plan,
+        Some(ty),
+        text,
+        Record::Activities(facts.activities_linked),
+        true,
+    )
+}
+
+/// The record that a browser gives, so one shape reads the same on every host.
+#[cfg(exact_visible_visits)]
+fn navigation_record(entries: &[RouteAllocation]) -> String {
+    let mut out = String::from("{\"entries\":[");
+    for (index, e) in entries.iter().enumerate() {
+        let comma = if index == 0 { "" } else { "," };
+        let RouteAllocation {
+            visit,
+            interactive,
+            width,
+        } = e;
+        out += &alloc::format!(
+            r#"{comma}{{"id":"{visit}","interactive":{interactive},"width":{width}}}"#
+        );
+    }
+    out + "]}"
 }
 
 fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value> {
@@ -295,8 +715,15 @@ fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value
     }
     match text {
         None => zero(plan, ty),
-        Some(text) => JsonReader::run(plan, Some(ty), text, None, true),
+        Some(text) => JsonReader::run(plan, Some(ty), text, Record::Surface, true),
     }
+}
+
+#[derive(Clone, Copy)]
+enum Record {
+    Surface,
+    Activities(bool),
+    Placements,
 }
 
 struct JsonReader<'a> {
@@ -304,8 +731,7 @@ struct JsonReader<'a> {
     text: &'a str,
     bytes: &'a [u8],
     at: usize,
-    /// Activity records require every field. Only the host supplies root linkage.
-    linked: Option<bool>,
+    record: Record,
     build: bool,
     scratch: String,
     items: Vec<Value>,
@@ -316,7 +742,7 @@ impl<'a> JsonReader<'a> {
         plan: &'a Plan,
         ty: Option<TypesId>,
         text: &'a str,
-        linked: Option<bool>,
+        record: Record,
         build: bool,
     ) -> Option<Value> {
         let mut r = Self {
@@ -324,7 +750,7 @@ impl<'a> JsonReader<'a> {
             text,
             bytes: text.as_bytes(),
             at: 0,
-            linked,
+            record,
             build,
             scratch: String::new(),
             items: Vec::new(),
@@ -385,11 +811,9 @@ impl<'a> JsonReader<'a> {
                 .map(|v| self.keep(|| Value::some(v))),
             (None | Some(TypeKind::Record), b'{') => self.object(ty, json_depth, type_depth),
             (None | Some(TypeKind::List), b'[') => self.array(ty, json_depth, type_depth),
-            (None | Some(TypeKind::String), b'"') => {
-                let s = self.str_span()?.unwrap_or(&self.scratch);
-                let Some(row) = row else {
-                    return Some(Value::Unit);
-                };
+            (Some(TypeKind::String), b'"') if self.build || !row?.fields.is_empty() => {
+                let row = row?;
+                let s = self.str_span::<true>()?.unwrap_or(&self.scratch);
                 let ok = row.fields.is_empty()
                     || row
                         .fields
@@ -397,6 +821,7 @@ impl<'a> JsonReader<'a> {
                         .any(|f| self.plan.str(self.plan.field(f).name) == s);
                 ok.then(|| self.keep(|| Value::str(s)))
             }
+            (None | Some(TypeKind::String), b'"') => self.str_span::<false>().map(|_| Value::Unit),
             (None | Some(TypeKind::Number), b'-' | b'0'..=b'9') => self.number().map(Value::Number),
             (None | Some(TypeKind::Bool), b't') => self.lit(b"true").map(|()| Value::Bool(true)),
             (None | Some(TypeKind::Bool), b'f') => self.lit(b"false").map(|()| Value::Bool(false)),
@@ -467,10 +892,12 @@ impl<'a> JsonReader<'a> {
             *hint = pos + 1;
             Some(pos)
         };
-        let linked = self
-            .linked
-            .filter(|_| json_depth == 0)
-            .and_then(|val| find_field("linked", &mut 0).map(|i| (i, val)));
+        let linked = match self.record {
+            Record::Activities(val) if json_depth == 0 => {
+                find_field("linked", &mut 0).map(|i| (i, val))
+            }
+            _ => None,
+        };
         if let Some((i, val)) = linked {
             if self.plan.type_(fields[i].ty).kind != TypeKind::Bool {
                 return None;
@@ -491,10 +918,7 @@ impl<'a> JsonReader<'a> {
         } else {
             loop {
                 self.ws();
-                if self.peek()? != b'"' {
-                    return None;
-                }
-                let span = self.str_span()?;
+                let span = self.str_span::<true>()?;
                 self.ws();
                 self.lit(b":")?;
                 let matched = find_field(span.unwrap_or(&self.scratch), &mut hint);
@@ -533,7 +957,9 @@ impl<'a> JsonReader<'a> {
                 }
             }
         }
-        if seen < fields.len() && (self.linked.is_some() || type_depth == MAX_JSON_DEPTH) {
+        if seen < fields.len()
+            && (!matches!(self.record, Record::Surface) || type_depth == MAX_JSON_DEPTH)
+        {
             return None;
         }
         if !self.build || ty.is_none() {
@@ -556,54 +982,8 @@ impl<'a> JsonReader<'a> {
             self.items.drain(base..),
         )))
     }
-    /// Borrow plain text directly. Escaped text stays in scratch until the next string.
-    fn str_span(&mut self) -> Option<Option<&'a str>> {
-        self.at += 1;
-        let (bytes, start) = (self.bytes, self.at);
-        let at = exact_plan::value::scan_plain_json_bytes(bytes, start);
-        if at < bytes.len() && bytes[at] == b'"' {
-            self.at = at + 1;
-            return Some(Some(&self.text[start..at]));
-        }
-        self.scratch.clear();
-        self.scratch.push_str(&self.text[start..at]);
-        self.at = at;
-        while self.at < bytes.len() {
-            match bytes[self.at] {
-                b'"' => {
-                    self.at += 1;
-                    return Some(None);
-                }
-                b'\\' => {
-                    self.at += 1;
-                    let esc = *bytes.get(self.at)?;
-                    self.at += 1;
-                    let ch = match esc {
-                        b'"' | b'\\' | b'/' => esc as char,
-                        b'b' => '\u{0008}',
-                        b'f' => '\u{000c}',
-                        b'n' => '\n',
-                        b'r' => '\r',
-                        b't' => '\t',
-                        b'u' => {
-                            let mut chars = bytes[self.at..].iter().copied().map(char::from);
-                            let ch = exact_plan::value::json_unicode_escape(&mut chars)?;
-                            self.at = bytes.len() - chars.len();
-                            ch
-                        }
-                        _ => return None,
-                    };
-                    self.scratch.push(ch);
-                }
-                0..=0x1f => return None,
-                _ => {
-                    let start = self.at;
-                    self.at = exact_plan::value::scan_plain_json_bytes(bytes, start);
-                    self.scratch.push_str(&self.text[start..self.at]);
-                }
-            }
-        }
-        None
+    fn str_span<const COLLECT: bool>(&mut self) -> Option<Option<&'a str>> {
+        json_string::<COLLECT>(self.text, &mut self.at, &mut self.scratch)
     }
     fn digits(&mut self) -> Option<()> {
         let s = self.at;

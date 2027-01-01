@@ -7,8 +7,8 @@
 //! LLP 1115.002 D4/stage 6d: chevrons are paint. The host reads the shared
 //! list/press rule; the compiler must not invent an author opt-out.
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel_style::{Display, PropId};
 use exact_plan::Value;
 
@@ -76,6 +76,8 @@ fn on_a_route_the_placeholder_is_refused() {
         error.message.contains("on a route it would hide the route"),
         "{error}"
     );
+    // The route's pane can say that its column is hidden.
+    contract::compile(&stack("navigationSplit=\"collapsed\"", "")).unwrap();
     // Any other word is refused as before, naming the new one.
     let error = contract::compile(&stack("", "navigationSplit=\"empty\"")).unwrap_err();
     assert!(

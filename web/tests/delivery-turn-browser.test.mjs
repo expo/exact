@@ -168,7 +168,8 @@ function check(readings) {
   for (const row of readings) {
     const {mode, size, bindings, turns, writes, observedWrites} = row;
     const base = readings.find(row => row.mode === mode && row.size === 0);
-    expect({bindings, turns, writes}).toEqual({bindings: 2, turns: 1, writes: 2});
+    // A release reads the answer's label in its row directly. Development counts every binding.
+    expect({bindings, turns, writes}).toEqual({bindings: mode === 'release' ? 1 : 2, turns: 1, writes: 2});
     expect(observedWrites).toEqual([['characterData', true], ['characterData', true]]);
     for (const metric of ['iterations', 'captures', 'kept', 'comparisons']) {
       expect(row[metric], `${mode}/${size}: ${metric}`).toBeLessThanOrEqual(base[metric]);
@@ -184,13 +185,17 @@ function omitInput(seed) {
     const old = (typeof $c === 'undefined' ? bindingCache : $c.bindingCache).get(id + '|' + key);
     const target = seed.catalogue
       ? old?.value?.children?.some(row => row.attrs?.['data-testid'] === 'catalogue')
-      : String(id).startsWith('binding:') && old?.value === seed.before;
+      : typeof id === 'number' && old?.value === seed.before;
     if (target) {
       const index = inputs.findIndex(input => seed.failure
         ? Array.isArray(input) && input[0] === seed.input
         : Object.is(input, seed.input));
       if (index >= 0) {
-        // Drop the dependency at both comparisons while leaving the read intact.
+        // Development can also cache the label's comparison with the empty string.
+        if (old.inputs[index] === '' && old.inputs[index + 1] === true && inputs[index + 1] === false) {
+          old.inputs = old.inputs.with(index + 1, undefined);
+          inputs = inputs.with(index + 1, undefined);
+        }
         old.inputs = old.inputs.with(index, undefined);
         inputs = inputs.with(index, undefined);
         omissions++;
@@ -317,8 +322,8 @@ describe('resource delivery', () => {
   beforeAll(async () => {
     output = process.env.EXACT_DELIVERY_OUTPUT ?? (temp = mkdtempSync(join(tmpdir(), 'exact-delivery-')));
     if (temp) {
-      const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'turn-journey',
-        'delivery_'], {
+      const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+        'turn_journey::delivery_'], {
         env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_DELIVERY_OUTPUT: temp,
           EXACT_DELIVERY_OUTLET_OUTPUT: join(temp, 'outlet'),
           EXACT_DELIVERY_MOUNT_OUTPUT: join(temp, 'mount'),
@@ -461,7 +466,7 @@ describe('resource delivery', () => {
           await page.evaluate("requests[1].reply('Invalid', true)");
           await fixtureReady(page, 'refused detail', `${get('detail-state')}?.textContent==='Failed'`);
           const cancelled = await page.evaluate('requests[0].signal.aborted');
-          // Complete even after abort. The covered pane repaints when Back reveals it.
+          // Complete even after abort. The closed request keeps its empty value either way.
           await page.evaluate("requests[0].reply('Stale', false)");
           await fixtureReady(page, 'late home delivery', 'deliveryReceipts.length === 2');
           expect(await page.evaluate('deliveryReceipts[0]')).toBe('CommitRefused');
@@ -473,7 +478,7 @@ describe('resource delivery', () => {
           await page.evaluate(`${get('previous')}.click()`);
           await fixtureReady(page, 'revealed home', "location.pathname==='/' && !navigation.transition");
           const home = await page.evaluate(`[${get('home-value')}.textContent, ${get('home-pending')}.textContent, requests.length, errors]`);
-          expect([cancelled, ...home]).toEqual([!seed, seed ? 'Stale' : 'Empty', 'Settled', 2, []]);
+          expect([cancelled, ...home]).toEqual([!seed, 'Empty', 'Settled', 2, []]);
         }, seed ? html => {
           const release = 'function release(){';
           expect(html.split(release)).toHaveLength(2);

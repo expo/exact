@@ -1,0 +1,150 @@
+//! Fields for a window whose one native editor covers only the focused text
+//! (LLP 1271.002 D1 and D2). The frame shows everything else about each field.
+use super::*;
+use exact_scene::text::WhiteSpace::PreWrap;
+
+/// What shows behind a field on a page that another renderer draws: the nearest opaque background.
+#[cfg(feature = "drawn-elsewhere")]
+fn paper_of(view: &View<'_>, id: u32, palette: Palette) -> u32 {
+    let around = std::iter::successors(Some(id), |node| view.snapshot.parent(*node));
+    let mut fills = around
+        .filter_map(|node| palette.box_paint(view.snapshot, node))
+        .map(|paint| paint.background_light)
+        .filter(|rgba| rgba & 255 == 255);
+    crate::frame::opaque(fills.next().unwrap_or_else(|| palette.canvas()))
+}
+
+/// The text's box inside a field's border and padding. The editor covers it.
+pub fn field_content(view: &View<'_>, id: u32, rect: Rect) -> Rect {
+    face::content(view, id, rect, [1, 8, 1, 8])
+}
+
+/// What a password shows for its text.
+pub fn bullets(text: &str) -> String {
+    let mut state = exact_text::grapheme::GraphemeState::default();
+    text.chars()
+        .filter(|&ch| state.advance(ch))
+        .map(|_| '•')
+        .collect()
+}
+
+/// Boxes painted after the focused field, where they overlap it.
+#[derive(Clone, Debug)]
+pub struct Covers {
+    field: Rect,
+    /// The colour behind the field's text, in 0xAARRGGBB order. A clear one is none.
+    pub paper: Option<u32>,
+    pub above: Vec<Rect>,
+}
+
+impl Covers {
+    fn of(field: Rect, paper: Option<u32>) -> Self {
+        Self {
+            field,
+            paper,
+            above: Vec::new(),
+        }
+    }
+
+    pub(super) fn add(&mut self, rect: Rect) {
+        let rect = rect.intersect(self.field);
+        if !rect.is_empty() {
+            self.above.push(rect);
+        }
+    }
+}
+
+/// Draw a field's face and its text or hint. The border and ground follow the
+/// author's when the field has them.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn field<const HARDWARE: bool>(
+    view: &View<'_>,
+    out: &mut Painted,
+    id: u32,
+    bounds: Rect,
+    clip: Clip,
+    alpha: u32,
+    flags: u32,
+    (palette, text): (Palette, u32),
+    batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
+) -> Radii {
+    finish::<HARDWARE>(&mut out.frame, batch, native);
+    let frame = &mut out.frame;
+    let disabled = flags & flag::DISABLED != 0;
+    let bare = flags & flag::FIELDBARE != 0;
+    let radii = if bare { SQUARE } else { [(4, 4); 4] };
+    if !bare {
+        use exact_scene::ColourRole;
+        let grid = native.grid();
+        let (rect, corners) = (grid.rect(bounds), grid.radii(radii));
+        let ground = match disabled {
+            true => palette.tone(Tone::Ground, [0xf3f3f3ff, 0x2d2d2dff]),
+            false => palette
+                .role(ColourRole::Field)
+                .unwrap_or_else(|| palette.canvas()),
+        };
+        let line = palette.tone(Tone::Edge, [0x868686ff, 0x9a9a9aff]);
+        let widths = grid.widths(bounds, [1; 4]);
+        frame.fill(rect, corners, grid.clip(clip), faded(ground, alpha));
+        let ink = [faded(line, alpha); 4];
+        frame.border(rect, corners, widths, ink, grid.clip(clip));
+    }
+    let meta = view.companion.node(id);
+    let value = field_value(view.snapshot, view.companion, view.typed, id);
+    let muted = palette.hint(None);
+    let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
+    let mask;
+    let (shown, ink) = if value.is_empty() {
+        let hint = palette.hint(hint);
+        let text = meta.and_then(|m| m.placeholder.as_deref());
+        (text.unwrap_or_default(), hint)
+    } else if meta.is_some_and(|m| m.secure) {
+        mask = bullets(value);
+        (mask.as_str(), text)
+    } else {
+        (value, text)
+    };
+    let rect = field_content(view, id, bounds);
+    if view.focus == Some(id) {
+        let grid = native.grid();
+        let inside = grid.rect(rect).intersect(grid.clip(clip).rect);
+        let paper = frame.pixel(inside.x + inside.w / 2, inside.y + inside.h / 2);
+        let paper = paper.filter(|argb| argb >> 24 == 0xff);
+        #[cfg(feature = "drawn-elsewhere")]
+        let paper = paper.or_else(|| native.composes().then(|| paper_of(view, id, palette)));
+        out.covers = Some(Covers::of(bounds, paper));
+    }
+    let several = flags & flag::FIELDMULTILINE != 0;
+    let label = Label {
+        id,
+        face: id,
+        text: shown,
+        rect,
+        width: rect.w.max(0) as u32,
+        clip: clip.within(rect),
+        ink: faded(if disabled { muted } else { ink }, alpha),
+        button: false,
+        white_space: if several { PreWrap } else { Pre },
+        break_words: several,
+        runs: &[],
+    };
+    if !native.field_label(view, frame, label, alpha, batch) {
+        let grid = native.grid();
+        let inside = grid.rect(rect);
+        let clip = grid.clip(label.clip);
+        if several {
+            let width = Some(inside.w.max(0) as u32);
+            let mut top = inside.y;
+            font::each_line(shown, width, PreWrap, true, &mut |line: &str, _| {
+                frame.text(&font::hyphenated(line), inside.x, top, 1, clip, label.ink);
+                top += font::LINE as i32;
+                top < inside.y + inside.h
+            });
+        } else {
+            let top = inside.y + (inside.h - font::LINE as i32) / 2;
+            frame.text(shown, inside.x, top, 1, clip, label.ink);
+        }
+    }
+    radii
+}

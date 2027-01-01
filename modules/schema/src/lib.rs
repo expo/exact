@@ -125,7 +125,7 @@ pub enum CoordinatorPolicy {
     RefuseSecond,
 }
 
-/// Three explicit stream delivery contracts over the session clock (LLP 1172.008 E4).
+/// The stream delivery contracts over the session clock (LLP 1172.008 E4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum StreamContract {
@@ -139,6 +139,24 @@ pub enum StreamContract {
     LossTolerant {
         capacity: u32,
     },
+    /// An event that the root component hears with `name=action` (LLP 1133.004 D6). `hold` is how
+    /// many deliveries can wait until the page can run the action.
+    Event {
+        hold: u32,
+    },
+}
+
+impl StreamContract {
+    /// How many values can wait for the page, and whether a sender waits when they do. Otherwise
+    /// the oldest one gives way.
+    pub fn limit(&self) -> (u32, bool) {
+        match *self {
+            Self::LatestValue { .. } => (1, false),
+            Self::Lossless { capacity } => (capacity, true),
+            Self::LossTolerant { capacity } => (capacity, false),
+            Self::Event { hold } => (hold, false),
+        }
+    }
 }
 
 const fn default_latest_window_ms() -> u32 {
@@ -191,6 +209,10 @@ impl ResourceKey {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum TypeRef {
+    /// A Contract identifier with a string carrier on the wire.
+    Id {
+        entity: String,
+    },
     Unit,
     Bool,
     Int {
@@ -231,6 +253,27 @@ pub enum TypeRef {
     Named {
         name: String,
     },
+}
+
+impl TypeRef {
+    /// The type for a reader that does not know IDs, with the string that carries each one.
+    pub fn wire(&self) -> TypeRef {
+        let mut wire = self.clone();
+        let leaf = wire.leaf();
+        if matches!(leaf, TypeRef::Id { .. }) {
+            *leaf = TypeRef::String { max_bytes: None };
+        }
+        wire
+    }
+
+    /// The type inside every option and list.
+    fn leaf(&mut self) -> &mut TypeRef {
+        let mut leaf = self;
+        while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
+            leaf = inner;
+        }
+        leaf
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -277,6 +320,9 @@ pub struct OperationDecl {
     pub name: String,
     pub slice: String,
     pub affinity: ExecutionAffinity,
+    /// A resource may repeat this one-shot operation when its arguments change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     /// Owner threads may never synchronously call a `Main`-affinity operation (LLP 1172.008 E2).
     #[serde(default)]
     pub sync_from_owner: bool,
@@ -310,6 +356,32 @@ pub struct OperationDecl {
     pub doc: String,
 }
 
+impl OperationDecl {
+    /// An operation that a resource can repeat, and that asks for nothing.
+    pub fn reading(name: &str, slice: &str, args: Vec<FieldDecl>, result: TypeRef) -> Self {
+        Self {
+            name: name.into(),
+            slice: slice.into(),
+            args,
+            result,
+            affinity: ExecutionAffinity::Pool,
+            read_only: true,
+            contention: ContentionPolicy::Busy,
+            sync_from_owner: false,
+            requires_foreground: false,
+            requires_user_activation: false,
+            retain_lease_across_callbacks: false,
+            durable: None,
+            errors: vec![],
+            resources: vec![],
+            coordinators: vec![],
+            callbacks: vec![],
+            grants: vec![],
+            doc: String::new(),
+        }
+    }
+}
+
 const fn default_contention() -> ContentionPolicy {
     ContentionPolicy::Queue
 }
@@ -328,6 +400,8 @@ pub struct PublishedValueDecl {
 pub struct StreamDecl {
     pub name: String,
     pub slice: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<FieldDecl>,
     pub item: TypeRef,
     pub contract: StreamContract,
     #[serde(default)]
@@ -336,14 +410,43 @@ pub struct StreamDecl {
     pub doc: String,
 }
 
+impl StreamDecl {
+    /// The stream as a call. It answers with the last value when the stream ends.
+    pub fn call(&self) -> OperationDecl {
+        let (args, item) = (self.args.clone(), self.item.clone());
+        OperationDecl {
+            grants: self.grants.clone(),
+            ..OperationDecl::reading(&self.name, &self.slice, args, item)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ViewCommandDecl {
     pub name: String,
     #[serde(default)]
     pub args: Vec<FieldDecl>,
+    /// What the view answers its caller. Only a `once` command can answer, because a replay has
+    /// no caller.
+    #[serde(default = "unit", skip_serializing_if = "is_unit")]
+    pub result: TypeRef,
     pub replay: ViewReplayPolicy,
     #[serde(default)]
     pub doc: String,
+}
+
+impl ViewCommandDecl {
+    pub fn answers(&self) -> bool {
+        !is_unit(&self.result)
+    }
+}
+
+const fn unit() -> TypeRef {
+    TypeRef::Unit
+}
+
+fn is_unit(ty: &TypeRef) -> bool {
+    *ty == TypeRef::Unit
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -356,6 +459,9 @@ pub struct ViewEventDecl {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ViewDecl {
+    /// The provider places the direct Contract children in one unnamed slot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slot: bool,
     pub name: String,
     pub slice: String,
     #[serde(default)]
@@ -427,6 +533,34 @@ pub enum BundleContribution {
     AndroidPermission {
         name: String,
     },
+    /// Qualifies an approved scan permission without granting it.
+    AndroidBluetoothScanNeverForLocation,
+    /// Limits an approved legacy storage read to API 32.
+    AndroidReadExternalStorageThrough32,
+    AndroidFeature {
+        name: String,
+        required: bool,
+    },
+    AndroidQueryAction {
+        name: String,
+    },
+    AndroidQueryIntent(android::QueryIntent),
+    AndroidQueryPackage {
+        name: String,
+    },
+    AndroidQueryProvider {
+        name: String,
+        authorities: String,
+    },
+    AndroidMetadata {
+        name: String,
+        value: android::Metadata,
+    },
+    AndroidApplication {
+        attribute: String,
+        value: String,
+    },
+    AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,
     },
@@ -607,6 +741,54 @@ impl std::fmt::Display for SchemaError {
 impl ModuleSchema {
     pub fn from_toml(text: &str) -> Result<Self, String> {
         toml::from_str(text).map_err(|e| format!("module schema parse error: {e}"))
+    }
+
+    /// Whether a value of type `ty` can have bytes, also in a record.
+    pub fn holds_bytes(&self, ty: &TypeRef) -> bool {
+        let mut types = vec![ty];
+        let mut next = 0;
+        while let Some(&ty) = types.get(next) {
+            next += 1;
+            match ty {
+                TypeRef::Bytes { .. } => return true,
+                TypeRef::Option { inner } | TypeRef::List { item: inner, .. } => types.push(inner),
+                TypeRef::Named { name } if !types[..next - 1].contains(&ty) => {
+                    let shapes = self.shapes.iter().filter(|s| s.name == *name);
+                    types.extend(shapes.flat_map(|s| &s.fields).map(|f| &f.ty));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether an operation or a stream can carry bytes.
+    pub fn has_bytes(&self) -> bool {
+        let operations = self.operations.iter().map(|op| (&op.args, &op.result));
+        let streams = self.streams.iter().map(|s| (&s.args, &s.item));
+        operations.chain(streams).any(|(args, result)| {
+            let mut types = args.iter().map(|arg| &arg.ty).chain([result]);
+            types.any(|ty| self.holds_bytes(ty))
+        })
+    }
+
+    /// Declare each `bytes` as the string that a plan value has for it.
+    pub fn bytes_as_text(&mut self) {
+        let operations = self.operations.iter_mut();
+        let types = operations
+            .flat_map(|op| (op.args.iter_mut().map(|f| &mut f.ty)).chain([&mut op.result]))
+            .chain(
+                self.shapes
+                    .iter_mut()
+                    .flat_map(|s| &mut s.fields)
+                    .map(|f| &mut f.ty),
+            );
+        for ty in types {
+            let leaf = ty.leaf();
+            if let TypeRef::Bytes { .. } = leaf {
+                *leaf = TypeRef::String { max_bytes: None };
+            }
+        }
     }
 
     pub fn validate(&self) -> Result<(), Vec<SchemaError>> {
@@ -865,6 +1047,19 @@ impl ModuleSchema {
                     fix: "reference a declared slice in [[slices]]".into(),
                 });
             }
+            if op.read_only
+                && (op.result == TypeRef::Unit
+                    || op.requires_user_activation
+                    || op.requires_foreground
+                    || op.durable.is_some())
+            {
+                errors.push(SchemaError {
+                    code: "module.schema.read",
+                    path: format!("operations.{}", op.name),
+                    message: "a read must be a repeatable call with a non-unit result".into(),
+                    fix: "return a value or declare an async or present operation".into(),
+                });
+            }
             if op.affinity == ExecutionAffinity::Main && op.sync_from_owner {
                 errors.push(SchemaError {
                     code: "module.schema.sync-main-call",
@@ -1044,7 +1239,8 @@ impl ModuleSchema {
                     });
                 }
                 StreamContract::Lossless { capacity: 0 }
-                | StreamContract::LossTolerant { capacity: 0 } => {
+                | StreamContract::LossTolerant { capacity: 0 }
+                | StreamContract::Event { hold: 0 } => {
                     errors.push(SchemaError {
                         code: "module.schema.stream-capacity",
                         path: format!("streams.{}.contract", st.name),
@@ -1054,6 +1250,13 @@ impl ModuleSchema {
                 }
                 _ => {}
             }
+            names::fields(
+                &st.args,
+                Position::Argument,
+                type_names,
+                |field| format!("streams.{}.args.{field}", st.name),
+                errors,
+            );
             validate_type_ref(
                 &st.item,
                 type_names,
@@ -1070,8 +1273,10 @@ impl ModuleSchema {
         errors: &mut Vec<SchemaError>,
     ) {
         let mut vseen = BTreeSet::new();
+        let mut targets = self.providers.iter().flat_map(|p| &p.targets);
+        let linux = targets.any(|t| t.target == Target::Linux && t.supported);
         for v in &self.views {
-            let tag = self.kind == ModuleKind::AppLocal && v.name.contains('-') && is_slug(&v.name);
+            let tag = v.name.contains('-') && is_slug(&v.name);
             if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.view",
@@ -1088,8 +1293,18 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
+            // Web-only CSS names never reach the native bindings. Check for
+            // collisions with the equivalent field name all the same.
+            let mut props = std::borrow::Cow::Borrowed(&v.props);
+            if self.package_id == local::media::PACKAGE_ID && v.name == local::media::VIEW {
+                for prop in props.to_mut() {
+                    if local::media::WEB_VIEW_PROPS.contains(&prop.name.as_str()) {
+                        prop.name = names::swift_case(&prop.name);
+                    }
+                }
+            }
             names::fields(
-                &v.props,
+                &props,
                 Position::Property,
                 type_names,
                 |field| format!("views.{}.props.{field}", v.name),
@@ -1112,6 +1327,26 @@ impl ModuleSchema {
                     |field| format!("views.{}.commands.{}.args.{field}", v.name, cmd.name),
                     errors,
                 );
+                let result = || format!("views.{}.commands.{}.result", v.name, cmd.name);
+                validate_type_ref(&cmd.result, type_names, &result, errors);
+                if cmd.answers() && cmd.replay != ViewReplayPolicy::Once {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command-answer",
+                        path: result(),
+                        message: "a view command that answers its caller cannot run again".into(),
+                        fix: "declare it `once`".into(),
+                    });
+                }
+                let method = names::snake_case(&cmd.name);
+                let method = matches!(&*method, "new" | "widget" | "update" | "command");
+                if linux && cmd.answers() && method {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command",
+                        path: format!("views.{}.commands.{}", v.name, cmd.name),
+                        message: format!("a Linux view has a method named `{}`", cmd.name),
+                        fix: "rename the command".into(),
+                    });
+                }
             }
             let mut eseen = BTreeSet::new();
             for ev in &v.events {
@@ -1230,6 +1465,14 @@ fn validate_type_ref(
         }
         TypeRef::Option { inner } => validate_type_ref(inner, known, path, errors),
         TypeRef::List { item, .. } => validate_type_ref(item, known, path, errors),
+        TypeRef::Id { entity } if !is_ident(entity) => {
+            errors.push(SchemaError {
+                code: "module.schema.invalid-id",
+                path: path(),
+                message: format!("invalid Id entity {entity:?}"),
+                fix: "use an identifier as the Id entity".into(),
+            });
+        }
         TypeRef::Named { name } if !known.contains(name.as_str()) => {
             errors.push(SchemaError {
                 code: "module.schema.unknown-type",
@@ -1249,7 +1492,8 @@ fn is_slug(s: &str) -> bool {
         && s.as_bytes()[0].is_ascii_lowercase()
 }
 
-fn is_ident(s: &str) -> bool {
+/// A module identifier starts with an ASCII letter and continues with letters, digits or underscores.
+pub fn is_ident(s: &str) -> bool {
     !s.is_empty()
         && s.as_bytes()[0].is_ascii_alphabetic()
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')

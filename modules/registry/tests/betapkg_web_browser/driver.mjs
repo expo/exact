@@ -152,7 +152,7 @@ const checks = {
   // First: an earlier check's click would leave transient activation for the unactivated read.
   async clipboard() {
     const m = await load("clipboard", "clipboard.mjs");
-    const host = m.implementation({ grants: "clipboard.read\nclipboard.write", foreground: () => true });
+    const host = m.implementation({ grants: "clipboard.read\nclipboard.write", foreground: () => true, config: { images: { "assets/photo.jpg": "/photo.jpg", "assets/turned.png": "/turned.png" } } });
     const bare = m.implementation({ grants: "", foreground: () => true });
     check("clipboard", "a read without user activation is refused", (await host.readText())?.error === "USER_ACTIVATION_REQUIRED");
     check("clipboard", "a write without its grant is refused", (await bare.writeText({ text: "x" }))?.error === "GRANT_DENIED");
@@ -172,6 +172,45 @@ const checks = {
       check("clipboard", "HTML pastes as plain text", pasted?.text === "hi", JSON.stringify(pasted));
     } else {
       skip("clipboard", "HTML pastes as plain text", "the engine asks the user before a read");
+    }
+    const linked = await gesture(() => host.writeUrl({ url: "https://example.org/?a=1&b=2", title: "Käse & Tee" }));
+    check("clipboard", "an address written inside a click reaches the clipboard", linked === null, JSON.stringify(linked));
+    if (engine === "chromium") {
+      const items = await gesture(() => navigator.clipboard.read());
+      const [text, link] = await Promise.all(["text/plain", "text/html"].map(async (kind) => (await items[0].getType(kind)).text()));
+      check("clipboard", "an address pastes as text and as a named link", text === "https://example.org/?a=1&b=2" && link.includes('<a href="https://example.org/?a=1&amp;b=2">Käse &amp; Tee</a>'), JSON.stringify({ text, link }));
+    } else {
+      skip("clipboard", "an address pastes as text and as a named link", "the engine asks the user before a read");
+    }
+    // A photo that its EXIF turns: red above blue, with a description and a place.
+    const photo = await gesture(() => host.writeImage({ source: "assets/photo.jpg" }));
+    check("clipboard", "a photo of the app reaches the clipboard", photo === null, JSON.stringify(photo));
+    const elsewhere = await gesture(() => host.writeImage({ source: `${origin.replace("127.0.0.1", "localhost")}/photo.jpg` }));
+    check("clipboard", "a picture of another origin needs its permission", elsewhere?.error === "UNREADABLE_SOURCE", JSON.stringify(elsewhere));
+    const damaged = await gesture(() => host.writeImage({ source: "/damaged.png" }));
+    check("clipboard", "a damaged PNG names its reason", damaged?.error === "INVALID_IMAGE", JSON.stringify(damaged));
+    const uprightCopy = async () => {
+      const [item] = await gesture(() => navigator.clipboard.read());
+      const png = await item.getType("image/png");
+      const bitmap = await createImageBitmap(png);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      canvas.drawImage(bitmap, 0, 0);
+      const [top, bottom] = [2, 29].map((y) => [...canvas.getImageData(8, y, 1, 1).data]);
+      const near = (color, wanted) => color.every((c, i) => Math.abs(c - wanted[i]) < 8);
+      const upright = bitmap.width === 16 && bitmap.height === 32 && near(top, [255, 0, 0, 255]) && near(bottom, [0, 0, 255, 255]);
+      return { png, upright: upright && item.types.join() === "image/png", detail: JSON.stringify({ types: item.types, size: [bitmap.width, bitmap.height], top, bottom }) };
+    };
+    if (engine === "chromium") {
+      const copy = await uprightCopy();
+      check("clipboard", "a copied photo is an upright PNG", copy.upright, copy.detail);
+      check("clipboard", "a copied photo names no place", !(await copy.png.text()).includes("taken at home"));
+      await gesture(() => host.writeImage({ source: "assets/turned.png" }));
+      const turned = await uprightCopy();
+      check("clipboard", "a copied PNG is upright", turned.upright, turned.detail);
+    } else {
+      skip("clipboard", "a copied photo is an upright PNG", "the engine asks the user before a read");
+      skip("clipboard", "a copied photo names no place", "the engine asks the user before a read");
+      skip("clipboard", "a copied PNG is upright", "the engine asks the user before a read");
     }
     host.destroy();
     bare.destroy();
@@ -204,6 +243,222 @@ const checks = {
     const after = await (await fetch("/idp/last")).json();
     check("oauth", "a callback with another state is refused before the token exchange", code === "StateMismatch" && after.tokenCalls === idp.tokenCalls, `${code} ${JSON.stringify(after)}`);
     wrong.destroy();
+  },
+
+  async "in-app-browser"() {
+    const pkg = "in-app-browser";
+    const { implementation } = await load(pkg, "in-app-browser.mjs");
+    const reader = implementation({ root: document.getElementById("root-a") });
+    const url = origin + "/idp/hold";
+    const detached = implementation({ root: document.implementation.createHTMLDocument().body });
+    check(pkg, "a detached document has no browser", await messageOf(() => detached.openBrowser({ url })) === "Unavailable");
+    detached.destroy();
+    for (const bad of ["file:///private", "https://example.org:99999", "http://:80/", "https://@/"]) {
+      const error = await messageOf(() => reader.openBrowser({ url: bad }));
+      check(pkg, `rejects ${bad}`, error === "InvalidURL", error);
+    }
+    // Capture the real tab without giving the destination a handle to this page.
+    const open = window.open;
+    let tab;
+    window.open = (...args) => (tab = open.apply(window, args));
+    try {
+      const first = await gesture(() => ({ result: reader.openBrowser({ url }) }));
+      check(pkg, "the tab has no opener", tab?.opener === null);
+      check(pkg, "a second call is busy", await messageOf(() => reader.openBrowser({ url })) === "Busy");
+      tab.close();
+      check(pkg, "closing the tab answers dismissed", (await first.result).dismissed);
+      for (const end of ["abort", "destroy"]) {
+        const controller = new AbortController();
+        const held = await gesture(() => {
+          // Older browsers enforce popup policy without exposing userActivation.
+          Object.defineProperty(navigator, "userActivation", { configurable: true, value: undefined });
+          try {
+            tab = null;
+            return { result: messageOf(() => reader.openBrowser({ url }, controller.signal)) };
+          } finally {
+            delete navigator.userActivation;
+          }
+        });
+        if (end === "abort") controller.abort();
+        else reader.destroy();
+        const error = await held.result;
+        check(pkg, `${end} closes the tab and cancels the call`, tab?.closed && error === "Cancelled", error);
+      }
+      check(pkg, "a destroyed reader refuses calls", await messageOf(() => reader.openBrowser({ url })) === "Cancelled");
+    } finally {
+      window.open = open;
+      reader.destroy();
+    }
+  },
+
+  // Desktop engines have no contact picker, so a stand-in answers.
+  async contacts() {
+    const pkg = "contacts";
+    const { implementation } = await load(pkg, "contacts.mjs");
+    const api = (navigator) => implementation({ root: { ownerDocument: { defaultView: { navigator } } } });
+    let asked, answer;
+    const people = api({ contacts: { select: (...args) => ((asked = args), new Promise((done) => (answer = done))) } });
+    const picked = people.selectContacts({ properties: ["name", "tel"], multiple: null });
+    check(pkg, "the browser gets the properties and one contact by default", JSON.stringify(asked) === '[["name","tel"],{"multiple":false}]', JSON.stringify(asked));
+    answer([{ name: ["Ada"], tel: ["555-0100"] }]);
+    const found = JSON.stringify(await picked);
+    check(pkg, "a property that was not requested is an empty list", found === '[{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]', found);
+    const homes = people.selectContacts({ properties: ["address"] });
+    answer([{ name: ["Ada"], address: [
+      { country: "FR", addressLine: ["1 rue A", "Bat. B"], city: "Paris", postalCode: "75001", region: "", dependentLocality: "", sortingCode: "CEDEX", recipient: "Ada", phone: "555-0100", organization: "Works" },
+      { country: "US", addressLine: ["2 Main St"], city: "Springfield", region: "IL", postalCode: "62701" },
+    ] }]);
+    const sent = JSON.stringify(await homes);
+    check(pkg, "addresses keep their order and carry only the declared parts", sent === '[{"name":[],"email":[],"tel":[],"address":['
+      + '{"addressLine":["1 rue A","Bat. B"],"dependentLocality":"","city":"Paris","region":"","postalCode":"75001","country":"FR"},'
+      + '{"addressLine":["2 Main St"],"dependentLocality":"","city":"Springfield","region":"IL","postalCode":"62701","country":"US"}]}]', sent);
+    const without = api({ contacts: { select: async () => { throw new TypeError("not supported"); }, getProperties: async () => ["email", "name", "tel"] } });
+    const lacks = await messageOf(() => without.selectContacts({ properties: ["address", "name", "address"] }));
+    check(pkg, "a picker without addresses is named", lacks === "This browser's contact picker does not offer address. Let the person type it instead.", lacks);
+    const refused = await messageOf(() => without.selectContacts({ properties: ["name"] }));
+    check(pkg, "another refusal keeps its own words", refused === "not supported", refused);
+    const several = people.selectContacts({ properties: ["email"], multiple: true });
+    answer([]);
+    check(pkg, "closing the picker chooses nobody", asked[1].multiple === true && (await several).length === 0);
+    const controller = new AbortController();
+    const held = messageOf(() => people.selectContacts({ properties: ["tel"] }, controller.signal));
+    controller.abort();
+    check(pkg, "an abort ends a waiting call", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    const cause = await messageOf(() => api({}).selectContacts({ properties: ["tel"] }));
+    check(pkg, "a browser without a picker says so", cause?.startsWith("This browser has no contact picker.") === true, cause);
+  },
+
+  // Each engine asks for permission in its own way, so a stand-in answers these requests.
+  async location() {
+    const pkg = "location";
+    const { implementation } = await load(pkg, "location.mjs");
+    let ask, state = "prompt";
+    const navigator = {
+      geolocation: { getCurrentPosition: (found, failed, options) => (ask = { found, failed, options }) },
+      permissions: { query: async ({ name }) => ({ state: name === "geolocation" ? state : "unknown" }) },
+    };
+    const api = (nav) => implementation({ root: { ownerDocument: { defaultView: { navigator: nav } } } });
+    const nearby = api(navigator);
+    const found = nearby.getCurrentPosition();
+    check(pkg, "a request gives up after a limit", ask.options.timeout > 0 && ask.options.timeout <= 30_000);
+    ask.found({ coords: { latitude: 37.5, longitude: -122.25, accuracy: 80, altitude: 3 } });
+    const place = JSON.stringify(await found);
+    check(pkg, "a position carries only its declared fields", place === '{"status":"located","coords":{"latitude":37.5,"longitude":-122.25,"accuracy":80}}', place);
+    for (const [code, status] of [[1, "denied"], [2, "unavailable"], [3, "timeout"]]) {
+      const failed = nearby.getCurrentPosition();
+      ask.failed({ code });
+      const answer = await failed;
+      check(pkg, `error ${code} answers ${status} without a position`, answer.status === status && answer.coords === null, answer.status);
+    }
+    const controller = new AbortController();
+    const held = messageOf(() => nearby.getCurrentPosition(undefined, controller.signal));
+    controller.abort();
+    check(pkg, "an abort cancels a waiting request", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    ask = null;
+    for (state of ["prompt", "granted", "denied"]) {
+      check(pkg, `the permission reads ${state}`, (await nearby.geolocationPermission()).state === state);
+    }
+    check(pkg, "reading the permission asks for nothing", ask === null);
+    const bare = api({});
+    check(pkg, "a browser without geolocation answers unavailable", (await bare.getCurrentPosition()).status === "unavailable");
+    check(pkg, "a browser that cannot say answers prompt", (await bare.geolocationPermission()).state === "prompt");
+  },
+
+  async passkeys() {
+    const pkg = "passkeys";
+    const { implementation } = await load(pkg, "passkeys.mjs");
+    const secret = new Uint8Array(32).fill(0xfb).buffer;
+    const text = "-_v7".repeat(10) + "-_s";
+    const made = (prf) => ({
+      getClientExtensionResults: () => ({ prf }),
+      toJSON: () => ({ id: "AQ", clientExtensionResults: { credProps: { rk: true }, ...(prf ? { prf: { ...prf } } : {}) } }),
+    });
+    let asked, reply;
+    const credentials = Object.fromEntries(["create", "get"].map((name) => [name, (options) => {
+      asked = options;
+      return new Promise((resolve, reject) => {
+        options.signal.onabort = () => reject(options.signal.reason);
+        reply?.(resolve, reject);
+      });
+    }]));
+    const press = { isActive: true };
+    const view = { PublicKeyCredential, navigator: { credentials, userActivation: press } };
+    const api = (win) => implementation({ root: { ownerDocument: { hidden: false, defaultView: win } } });
+    const account = api(view);
+    const options = (extensions) => JSON.stringify({
+      challenge: "-_8", rp: { name: "Notes" }, user: { id: "AQ", name: "a", displayName: "A" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], extensions,
+    });
+    const eval_ = { first: "AQ", second: "Ag" };
+    const answers = (credential) => (reply = (resolve) => resolve(credential));
+
+    answers(made({ enabled: true, results: { first: secret, second: secret } }));
+    const kept = await account.create({ options: options({ prf: { eval: eval_ } }) });
+    check(pkg, "the browser gets the server's bytes", String(new Uint8Array(asked.publicKey.challenge)) === "251,255");
+    check(pkg, "derived values stand beside the credential", JSON.stringify(kept.prf) === JSON.stringify({ enabled: true, first: text, second: text }), JSON.stringify(kept.prf));
+    const sent = JSON.parse(kept.credential).clientExtensionResults;
+    check(pkg, "the JSON for the server has no derived value", JSON.stringify(sent) === '{"credProps":{"rk":true},"prf":{"enabled":true}}', JSON.stringify(sent));
+    answers(made({ results: { first: secret } }));
+    const signed = await account.get({ options: options({ prf: { evalByCredential: { AQ: eval_ } } }) });
+    check(pkg, "a sign-in that derives a value answers enabled", signed.prf.enabled === true && signed.prf.first === text && signed.prf.second === null, JSON.stringify(signed.prf));
+    answers(made());
+    const old = await account.create({ options: options({ prf: {} }) });
+    check(pkg, "a browser without prf answers enabled false", JSON.stringify(old.prf) === '{"enabled":false,"first":null,"second":null}', JSON.stringify(old.prf));
+    check(pkg, "options without prf answer none", (await account.create({ options: options() })).prf === null);
+
+    for (const [name, status] of [["NotAllowedError", "cancelled"], ["InvalidStateError", "exists"], ["NotSupportedError", "unsupported"], ["ConstraintError", "unsupported"], ["SecurityError", "refused"]]) {
+      reply = (_, reject) => reject(new DOMException("The browser's words", name));
+      const ended = await account.create({ options: options() });
+      check(pkg, `${name} answers ${status}`, ended.status === status && ended.credential === null && ended.message === null && ended.failure?.code === name, JSON.stringify(ended));
+    }
+    reply = (_, reject) => reject(new DOMException("", "UnknownError"));
+    const unknown = await account.get({ options: options() });
+    check(pkg, "UnknownError keeps its name", unknown.status === "unknown" && unknown.failure?.code === "UnknownError");
+
+    // Some password managers answer with an object of their own.
+    answers({ getClientExtensionResults: () => ({}) });
+    const foreign = await codeOf(() => account.get({ options: options() }));
+    check(pkg, "a credential without JSON does not blame the options", foreign !== "resolved" && foreign !== "invalidArgument", foreign);
+
+    asked = null;
+    for (const wrong of ["", "null", "{}", options({ prf: { evalByCredential: { AQ: eval_ } } })]) {
+      check(pkg, `create refuses ${wrong.slice(0, 20) || "no text"}`, (await codeOf(() => account.create({ options: wrong }))) === "invalidArgument");
+    }
+    press.isActive = false;
+    check(pkg, "a request without a press opens nothing", (await codeOf(() => account.get({ options: options() }))) !== "resolved" && asked === null);
+    press.isActive = true;
+
+    reply = null;
+    const controller = new AbortController();
+    const held = messageOf(() => account.get({ options: options() }, controller.signal));
+    const second = codeOf(() => account.get({ options: options() }));
+    check(pkg, "a second request answers busy", await Promise.race([second, sleep(1_000)]) === "busy");
+    controller.abort();
+    check(pkg, "an abort ends a waiting request", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    const last = messageOf(() => account.create({ options: options() }));
+    account.destroy();
+    check(pkg, "destroy ends a waiting request", await Promise.race([last, sleep(1_000)]) === "Cancelled");
+
+    let ready;
+    const client = {
+      parseCreationOptionsFromJSON: () => ({}), parseRequestOptionsFromJSON: () => ({}),
+      getClientCapabilities: () => new Promise((resolve) => { ready = resolve; }),
+    };
+    const nearby = api({ ...view, PublicKeyCredential: client });
+    const now = { options: "{}", preferImmediatelyAvailableCredentials: true };
+    asked = null;
+    const early = await Promise.race([nearby.get(now), sleep(1_000)]);
+    check(pkg, "a press before the browser reports immediateGet does not wait", early?.status === "unsupported" && asked === null, JSON.stringify(early));
+    ready({ immediateGet: true });
+    await sleep(0);
+    answers(made());
+    const same = nearby.get(now);
+    check(pkg, "an immediate request leaves in the task of the press", asked?.uiMode === "immediate");
+    await same;
+
+    const bare = api({ navigator: view.navigator });
+    check(pkg, "isSupported follows the browser", (await account.isSupported()) === true && (await bare.isSupported()) === false);
+    check(pkg, "a browser without passkeys answers unsupported", (await bare.create({ options: options() })).status === "unsupported");
   },
 
   async "auth-session"() {
@@ -439,10 +694,11 @@ const checks = {
     if (scheduled !== "resolved") {
       skip("notifications", "a repeating reminder that fires after a revoke stops and a later grant shows nothing", `permission stays ${Notification.permission}`);
     } else {
-      const shownBefore = created;
       await action("revoke");
       await sleep(150);
       const stopped = repeating.scheduledIds().length === 0 && intervals.size === 0;
+      // Until the browser has taken the permission away, the reminder may still show.
+      const shownBefore = created;
       await action("grant", "notifications");
       await sleep(150);
       check("notifications", "a repeating reminder that fires after a revoke stops and a later grant shows nothing", stopped && created === shownBefore && Notification.permission === "granted", `stopped=${stopped} shown ${shownBefore}->${created} ${Notification.permission}`);
@@ -494,7 +750,12 @@ const checks = {
     check("photos", "SVG and empty files are refused", (await messageOf(() => m.validatePickedFile(new File(["<svg/>"], "a.svg", { type: "image/svg+xml" })))).includes("unsupported") && (await messageOf(() => m.validatePickedFile(new File([], "a.png", { type: "image/png" })))).includes("outside"));
     const s = m.createPhotosSession({
       sessionId: 1,
-      createInput: () => document.createElement("input"),
+      createInput: () => {
+        const input = document.createElement("input");
+        // Playwright's Firefox cancels every picker it intercepts, before it sets the files.
+        if (engine === "firefox") input.oncancel = (e) => e.stopImmediatePropagation();
+        return input;
+      },
       createObjectURL: (f) => URL.createObjectURL(f),
       revokeObjectURL: (u) => URL.revokeObjectURL(u),
     });

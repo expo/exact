@@ -6,42 +6,74 @@ use super::{
 use crate::app_modules::ModuleResult;
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
-    actor::{ActorInstance, ActorOperation, ActorTicket},
+    actor::{
+        sockets::{SocketEvent, SocketRequest},
+        ActorInstance, ActorOperation, ActorRead, ActorTicket,
+    },
     IbexActorRuntime, IbexAppCarrier,
 };
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    mpsc::Sender,
+    mpsc::{Receiver, RecvTimeoutError, Sender},
     Arc,
 };
+use std::time::Duration;
 
 /// Retain only the epoch of outgoing actor calls. A reply can already be in
 /// the receiver when the host resets navigation or another reply triggers a reset.
 pub(super) struct Issued {
-    source: &'static str,
-    epochs: BTreeMap<u64, u64>,
+    sources: Sources,
+    epochs: BTreeMap<u64, (u64, &'static str)>,
+    readers: BTreeMap<u64, (ActorTicket, Ticket, u64)>,
+    pub reads: Receiver<Update>,
+}
+
+/// The worker and the reply queue share the index of names embedded by the build.
+#[derive(Clone)]
+pub(super) struct Sources(Arc<BTreeSet<&'static str>>);
+
+impl Sources {
+    pub fn new(names: &'static str) -> Self {
+        Self(Arc::new(names.lines().collect()))
+    }
+
+    pub fn find(&self, source: &str) -> Option<&'static str> {
+        self.0.get(source).copied()
+    }
 }
 
 impl Issued {
-    pub fn new(source: &'static str) -> Self {
+    pub fn new(sources: Sources, reads: Receiver<Update>) -> Self {
         Self {
-            source,
+            sources,
             epochs: BTreeMap::new(),
+            readers: BTreeMap::new(),
+            reads,
         }
     }
 
     pub fn record(&mut self, calls: &Batch, epoch: u64) {
-        for call in calls.iter().filter(|c| c.source == self.source) {
-            self.epochs.insert(call.capability.info().ticket, epoch);
+        for call in calls {
+            if let Some(name) = self.sources.find(&call.source) {
+                self.epochs
+                    .insert(call.capability.info().ticket, (epoch, name));
+            }
         }
     }
 
+    pub fn stale(&self, ticket: u64, epoch: u64) -> bool {
+        self.epochs
+            .get(&ticket)
+            .is_some_and(|(issued, _)| *issued != epoch)
+    }
+
     pub fn settle(&mut self, ticket: u64, epoch: u64, reply: Reply) -> Reply {
+        self.readers.remove(&ticket);
         match self.epochs.remove(&ticket) {
-            Some(issued) if issued != epoch => {
-                Runtime::unavailable(&format!("{}: [js:retired]", self.source))
+            Some((issued, name)) if issued != epoch => {
+                Runtime::unavailable(&format!("{name}: [js:retired]"))
             }
             _ => reply,
         }
@@ -52,6 +84,8 @@ impl Issued {
 pub(super) struct Scope {
     pub epoch: u64,
     generation: Arc<AtomicU64>,
+    #[cfg(any(exact_app_http, test))]
+    http: Arc<std::sync::Mutex<Vec<std::sync::Weak<HttpCalls<()>>>>>,
 }
 
 impl Scope {
@@ -65,6 +99,12 @@ impl Scope {
 
     pub fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        #[cfg(any(exact_app_http, test))]
+        for owner in self.http.lock().unwrap().drain(..) {
+            if let Some(owner) = owner.upgrade() {
+                owner.retain(|_| false);
+            }
+        }
     }
 
     pub fn capture(&self) -> Lease {
@@ -76,8 +116,29 @@ impl Scope {
 pub(crate) struct Lease(Scope, u64);
 
 impl Lease {
+    // A refresh can serve several callers. Give it its own cancellation table so
+    // retiring one caller cannot interrupt another or cancel the next exchange.
+    #[cfg(any(exact_app_http, test))]
+    pub(super) fn http_owner(&self) -> Option<Arc<HttpCalls<()>>> {
+        let mut owners = self.0.http.lock().unwrap();
+        if !self.current() {
+            return None;
+        }
+        let owner = Arc::new(HttpCalls::default());
+        owner.issue(0, ());
+        owners.retain(|owner| owner.strong_count() > 0);
+        owners.push(Arc::downgrade(&owner));
+        Some(owner)
+    }
+
     pub fn live(&self, epoch: u64) -> bool {
         self.0.epoch == epoch && self.current()
+    }
+
+    /// Two requests with one lease have one realm, which numbers its streams.
+    #[cfg(feature = "script-streams")]
+    pub fn same(&self, other: &Self) -> bool {
+        self.1 == other.1 && Arc::ptr_eq(&self.0.generation, &other.0.generation)
     }
 
     pub fn current(&self) -> bool {
@@ -85,17 +146,63 @@ impl Lease {
     }
 }
 
-/// One declared source in a session. No VM is allocated until the first call.
+/// What a request of the actor lasts for.
+#[derive(Clone)]
+pub(crate) struct Owner {
+    pub lease: Lease,
+    /// The calls that can have opened the stream. Shared promises can outlive their callers, so
+    /// another request names none.
+    #[cfg(feature = "script-streams")]
+    readers: Vec<Ticket>,
+}
+
+impl Owner {
+    pub fn live(&self, engine: &crate::CoreEngine, _stream: bool) -> bool {
+        #[cfg(feature = "script-streams")]
+        if _stream && !self.readers.iter().any(|cap| engine.accepts_reply(cap)) {
+            return false;
+        }
+        self.lease.live(engine.navigation_epoch())
+    }
+}
+
+#[cfg(any(exact_app_socket, test))]
+pub(super) struct Sockets {
+    pub transport: Option<super::sockets::Transport>,
+    pub route: Option<super::sockets::Route>,
+    open: BTreeMap<u64, Connection>,
+}
+
+#[cfg(any(exact_app_socket, test))]
+enum Connection {
+    Resolving(Vec<String>),
+    Open(super::sockets::Socket),
+}
+
+/// The declared sources of a session in one realm. No VM is allocated until the first call.
 pub(super) struct Actor {
-    pub name: &'static str,
+    pub sources: Sources,
     scope: Scope,
     pub vm: IbexActorRuntime,
     digest: [u8; 32],
-    calls: BTreeMap<u64, (ActorTicket, Ticket)>,
+    #[cfg(any(exact_app_http, test))]
+    http: Option<super::url_session::Sender<()>>,
+    #[cfg(any(exact_app_socket, test))]
+    pub(super) sockets: Sockets,
+    /// What happens outside the worker comes back to it here.
+    requests: Sender<super::Request>,
+    pub(super) calls: BTreeMap<u64, (ActorTicket, Ticket, String)>,
+    /// The last call that started. A timer and a socket work for it.
+    caller: Option<(Ticket, Lease)>,
 }
 
 impl Actor {
-    pub fn new(name: &'static str, scope: Scope, bytes: &[u8]) -> Result<Self, String> {
+    pub fn new(
+        sources: Sources,
+        scope: Scope,
+        bytes: &[u8],
+        requests: Sender<super::Request>,
+    ) -> Result<Self, String> {
         let vm = IbexActorRuntime::new(
             EngineConfig::default(),
             scope.epoch,
@@ -104,11 +211,23 @@ impl Actor {
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {
-            name,
+            sources,
             scope,
             vm,
             digest: Sha256::digest(bytes).into(),
             calls: BTreeMap::new(),
+            caller: None,
+            #[cfg(any(exact_app_http, test))]
+            http: None,
+            #[cfg(any(exact_app_socket, test))]
+            sockets: Sockets {
+                transport: None,
+                route: (!bytes.is_empty())
+                    .then(|| super::sockets::Route::new(bytes))
+                    .transpose()?,
+                open: BTreeMap::new(),
+            },
+            requests,
         })
     }
 
@@ -129,29 +248,92 @@ impl Actor {
         if !lease.current() || !Arc::ptr_eq(&lease.0.generation, &self.scope.generation) {
             return vec![(
                 cap,
-                Runtime::unavailable(&format!("{}: [js:retired]", self.name)),
+                Runtime::unavailable(&format!("{}: [js:retired]", call.source)),
             )];
         }
         let info = cap.info();
+        #[cfg(any(exact_app_http, test))]
+        if self.http.is_some() && info.kind() != exact_engine_api::Kind::OneShot {
+            return vec![(
+                cap,
+                Runtime::unavailable("Use a one-shot call for actor HTTP"),
+            )];
+        }
         self.vm.bind(ActorIdentity {
             session: info.session,
             account_partition_epoch: self.scope.epoch,
             bytecode_digest: self.digest,
             runtime_generation: info.generation,
         });
+        self.caller = Some((cap.clone(), lease.clone()));
         let token = self.vm.instance();
-        let result = self.vm.start_local_call(&token, app, self.name, &call.args);
+        let result = self
+            .vm
+            .start_local_call(&token, app, &call.source, &call.args);
         match result {
             Ok(ticket) => {
-                self.calls.insert(ticket.id, (ticket, cap.clone()));
+                self.calls
+                    .insert(ticket.id, (ticket, cap.clone(), call.source));
             }
             Err(error) => {
-                let mut answers = self.drain(token, cap.clone(), lease, dispatch);
-                answers.push((cap, Reply::Called(Err(error.to_call_failure(self.name)))));
+                let mut answers = self.drain(token, cap.clone(), lease, dispatch).0;
+                answers.push((cap, Reply::Called(Err(error.to_call_failure(&call.source)))));
                 return answers;
             }
         }
-        self.drain(token, cap, lease, dispatch)
+        self.drain(token, cap, lease, dispatch).0
+    }
+
+    /// The next request, or a timer that is due while none waits.
+    pub fn next(&self, requests: &Receiver<super::Request>) -> Option<super::Request> {
+        let Some(wait) = self.vm.next_timer_ms() else {
+            return requests.recv().ok();
+        };
+        match requests.recv_timeout(Duration::from_secs_f64(wait / 1000.)) {
+            Err(RecvTimeoutError::Timeout) => Some(super::Request::Timer),
+            request => request.ok(),
+        }
+    }
+
+    pub fn timer(&mut self, dispatch: &Sender<Dispatch>) -> (Answers, bool) {
+        self.turn(None, dispatch, IbexActorRuntime::run_timer)
+    }
+
+    pub fn socket(
+        &mut self,
+        id: u64,
+        event: SocketEvent,
+        dispatch: &Sender<Dispatch>,
+    ) -> (Answers, bool) {
+        #[cfg(any(exact_app_socket, test))]
+        let read = matches!(event, SocketEvent::Message(_));
+        #[cfg(any(exact_app_socket, test))]
+        if matches!(event, SocketEvent::Closed { .. } | SocketEvent::Failed(_)) {
+            self.sockets.open.remove(&id);
+        }
+        let answers = self.turn(None, dispatch, |vm| vm.hear_socket(id, event));
+        #[cfg(any(exact_app_socket, test))]
+        if let Some(Connection::Open(socket)) = self.sockets.open.get(&id).filter(|_| read) {
+            socket.read();
+        }
+        answers
+    }
+
+    /// Timers and sockets use the last caller. Each iterator has its own caller.
+    fn turn(
+        &mut self,
+        reader: Option<Ticket>,
+        dispatch: &Sender<Dispatch>,
+        run: impl FnOnce(&mut IbexActorRuntime) -> Option<ActorInstance>,
+    ) -> (Answers, bool) {
+        let Some((cap, lease)) = self.caller.clone().filter(|(_, lease)| lease.current()) else {
+            self.vm.retire();
+            return (self.answers(), false);
+        };
+        match run(&mut self.vm) {
+            Some(token) => self.drain(token, reader.unwrap_or(cap), &lease, dispatch),
+            None => (vec![], false),
+        }
     }
 
     pub fn complete(
@@ -171,38 +353,58 @@ impl Actor {
             ))
         });
         self.vm.complete_reply(&op, reply);
-        self.drain(token, cap, &lease, dispatch)
+        self.drain(token, cap, &lease, dispatch).0
     }
 
-    fn drain(
+    pub(super) fn drain(
         &mut self,
         token: ActorInstance,
         cap: Ticket,
         lease: &Lease,
         dispatch: &Sender<Dispatch>,
-    ) -> Answers {
+    ) -> (Answers, bool) {
+        let mut dispatched = false;
         for (op, request) in self.vm.take_requests() {
+            #[cfg(feature = "script-streams")]
+            let readers: Vec<_> = (self.vm.stream_callers(&op).iter())
+                .filter_map(|call| Some(self.calls.get(&call.id)?.1.clone()))
+                .collect();
+            #[cfg(feature = "script-streams")]
+            let cap = readers.first().unwrap_or(&cap);
+            let capability = cap.clone();
+            let owner = Owner {
+                lease: lease.clone(),
+                #[cfg(feature = "script-streams")]
+                readers,
+            };
             if dispatch
                 .send(Dispatch {
-                    capability: cap.clone(),
+                    capability,
                     request,
-                    actor: Some((op, lease.clone())),
+                    actor: Some((op, owner)),
                 })
                 .is_err()
             {
                 self.vm.retire();
                 break;
             }
+            dispatched = true;
+        }
+        #[cfg(any(exact_app_http, test))]
+        while let Some(fetch) = self.vm.take_fetch() {
+            if self.send(fetch, lease.clone(), cap.clone()).is_err() {
+                self.vm.retire();
+            }
         }
         if self.vm.instance() != token {
             self.scope.invalidate();
         }
-        self.answers()
+        (self.answers(), dispatched)
     }
 
     pub fn answers(&mut self) -> Answers {
         for (instance, error) in self.vm.take_diagnostics() {
-            eprintln!("{} {:?}: {error}", self.name, instance.identity());
+            eprintln!("dataActor {:?}: {error}", instance.identity());
         }
         let mut answers = Vec::new();
         for (ticket, reply) in self.vm.take_replies() {
@@ -216,14 +418,268 @@ impl Actor {
             self.scope.invalidate();
             self.vm.retire();
             self.vm.take_replies();
-            let failure = Runtime::unavailable(&format!("{}: invalid actor ticket", self.name));
-            answers.extend(
-                std::mem::take(&mut self.calls)
-                    .into_values()
-                    .map(|(_, cap)| (cap, failure.clone())),
-            );
+            answers.extend(std::mem::take(&mut self.calls).into_values().map(
+                |(_, cap, source)| {
+                    let message = format!("{source}: invalid actor ticket");
+                    (cap, Runtime::unavailable(&message))
+                },
+            ));
             break;
         }
+        // After everything that can retire the actor, which closes its sockets.
+        for (id, request) in self.vm.take_sockets() {
+            #[cfg(any(exact_app_socket, test))]
+            if self.sockets.transport.is_some() && self.sockets.route.is_some() {
+                self.ask_socket(id, request);
+                continue;
+            }
+            if let SocketRequest::Open { .. } = request {
+                let why = "This build has no WebSocket. Build and install the app again";
+                let failed = super::Request::Socket(id, SocketEvent::Failed(why.into()));
+                let _ = self.requests.send(failed);
+            }
+        }
         answers
+    }
+}
+
+#[cfg(any(exact_app_socket, test))]
+impl Actor {
+    fn fail_socket(&self, id: u64, why: String) {
+        let _ = self
+            .requests
+            .send(super::Request::Socket(id, SocketEvent::Failed(why)));
+    }
+
+    fn ask_socket(&mut self, id: u64, request: SocketRequest) {
+        if let SocketRequest::Open { url, protocols } = request {
+            let requests = self.requests.clone();
+            self.sockets
+                .open
+                .insert(id, Connection::Resolving(protocols));
+            let route = self.sockets.route.as_ref().unwrap();
+            if let Err(error) = route.resolve(url, move |result| {
+                let _ = requests.send(super::Request::Resolved(id, result));
+            }) {
+                self.fail_socket(id, error.to_string());
+            }
+        } else if let Some(slot) = self.sockets.open.get_mut(&id) {
+            match slot {
+                Connection::Open(socket) => socket.ask(&request),
+                Connection::Resolving(_) => {
+                    self.sockets.open.remove(&id);
+                    self.fail_socket(id, "The WebSocket closed before it opened".into());
+                }
+            }
+        }
+    }
+
+    pub(super) fn resolved(
+        &mut self,
+        id: u64,
+        result: Result<super::sockets::Destination, String>,
+    ) {
+        // A close or reset may have retired this opening while the name was resolving.
+        let Some(Connection::Resolving(protocols)) = self.sockets.open.remove(&id) else {
+            return;
+        };
+        if !self
+            .caller
+            .as_ref()
+            .is_some_and(|(_, lease)| lease.current())
+        {
+            return;
+        }
+        let destination = match result {
+            Ok(destination) => destination,
+            Err(why) => return self.fail_socket(id, why),
+        };
+        let requests = self.requests.clone();
+        let hear = move |event| {
+            let _ = requests.send(super::Request::Socket(id, event));
+        };
+        if let Some(socket) =
+            self.sockets
+                .transport
+                .unwrap()
+                .connect(&destination, &protocols, None, hear)
+        {
+            self.sockets.open.insert(id, Connection::Open(socket));
+        }
+    }
+}
+
+#[cfg(any(exact_app_http, test))]
+use exact_js_ibex::actor::http::{Fetch, FetchReply};
+#[cfg(any(exact_app_http, test))]
+use exact_service_http::HttpCalls;
+
+#[cfg(any(exact_app_http, test))]
+impl Actor {
+    pub fn configure_http(&mut self, sender: &super::url_session::Sender<Ticket>) {
+        self.vm.enable_http();
+        self.http = Some(sender.owned_by(Default::default()));
+    }
+
+    fn send(&self, fetch: Fetch, lease: Lease, cap: Ticket) -> std::io::Result<()> {
+        let mut sender = self.http.clone().unwrap();
+        let resume = self.requests.clone();
+        // A reset can end the lease while the turn runs. The error retires the VM.
+        let owner = lease.http_owner().ok_or(std::io::ErrorKind::Interrupted)?;
+        sender.owner = Arc::downgrade(&owner);
+        std::thread::Builder::new()
+            .name("exact.actor.http".into())
+            .spawn(move || {
+                fetch.dispatch(Arc::new(sender), owner, |reply| {
+                    let _ = resume.send(super::Request::Fetched(reply, lease.clone(), cap.clone()));
+                });
+            })?;
+        Ok(())
+    }
+
+    pub fn fetched(
+        &mut self,
+        reply: FetchReply,
+        lease: Lease,
+        cap: Ticket,
+        dispatch: &Sender<Dispatch>,
+    ) -> Answers {
+        if !lease.current() {
+            return vec![];
+        }
+        let token = self.vm.instance();
+        self.vm.complete_fetch(reply);
+        self.drain(token, cap, &lease, dispatch).0
+    }
+}
+
+pub(super) type Update = (Ticket, ActorTicket, ActorRead);
+
+impl Actor {
+    pub fn publish(&mut self, send: &Sender<Update>) -> bool {
+        let mut sent = false;
+        for (ticket, read) in self.vm.take_reads() {
+            let Some((issued, cap, _)) = self.calls.get(&ticket.id) else {
+                continue;
+            };
+            if issued != &ticket {
+                continue;
+            }
+            let cap = cap.clone();
+            if matches!(read, ActorRead::End) {
+                self.calls.remove(&ticket.id);
+            }
+            sent |= send.send((cap, ticket, read)).is_ok();
+        }
+        sent
+    }
+
+    pub fn pull(
+        &mut self,
+        ticket: ActorTicket,
+        cancel: bool,
+        dispatch: &Sender<Dispatch>,
+    ) -> (Answers, bool) {
+        let Some((_, cap, _)) = self
+            .calls
+            .get(&ticket.id)
+            .filter(|(issued, _, _)| issued == &ticket)
+        else {
+            return (vec![], false);
+        };
+        let (mut answers, dispatched) = self.turn(Some(cap.clone()), dispatch, |vm| {
+            vm.resume_read(&ticket, cancel);
+            Some(ticket.instance.clone())
+        });
+        if cancel {
+            if let Some((_, cap, _)) = self.calls.remove(&ticket.id) {
+                answers.push((cap, Runtime::unavailable("Actor read cancelled")));
+            }
+        }
+        (answers, dispatched)
+    }
+}
+
+impl Issued {
+    pub fn live_reads(&self) -> usize {
+        self.readers
+            .values()
+            .filter(|(_, _, seq)| *seq != 0)
+            .count()
+    }
+
+    pub fn publish(
+        &mut self,
+        engine: &mut super::Interim,
+        (cap, reader, read): Update,
+        requests: &Sender<super::Request>,
+    ) -> Result<bool, String> {
+        use exact_engine_api::{Engine, Verdict};
+        let id = cap.ticket();
+        if matches!(read, ActorRead::End) {
+            self.readers.remove(&id);
+            self.epochs.remove(&id);
+            engine.finish_actor_read(&cap);
+            return Ok(true);
+        }
+        let Some(&(epoch, _)) = self.epochs.get(&id) else {
+            return Ok(false);
+        };
+        let accepted = epoch == engine.navigation_epoch()
+            && match read {
+                ActorRead::Open => {
+                    self.readers.insert(id, (reader.clone(), cap.clone(), 0));
+                    engine.open_actor_read(&cap) == Verdict::Accepted
+                }
+                ActorRead::Value(bytes) => {
+                    self.readers.get_mut(&id).is_some_and(|(_, _, sequence)| {
+                        *sequence += 1;
+                        exact_plan::Value::from_bytes(&bytes).is_ok_and(|value| {
+                            engine.publish_module_value(&cap, *sequence, value) == Verdict::Accepted
+                        })
+                    })
+                }
+                ActorRead::End => unreachable!(),
+            };
+        let live = engine.accepts_reply(&cap);
+        if live && !accepted && epoch == engine.navigation_epoch() {
+            engine.deliver(&cap, Runtime::unavailable("Invalid actor iterator result"));
+        }
+        let cancel = !accepted || !live;
+        if cancel {
+            self.readers.remove(&id);
+        }
+        // The value or its failure can make a guard reset navigation. Reset closes every reader.
+        if epoch != engine.navigation_epoch() {
+            return Ok(false);
+        }
+        requests
+            .send(super::Request::Pull(reader, cancel))
+            .map_err(|_| "actor worker closed")?;
+        Ok(false)
+    }
+
+    pub fn cancel_left(
+        &mut self,
+        engine: &super::Interim,
+        requests: &Sender<super::Request>,
+    ) -> Result<(), String> {
+        let mut closed = false;
+        self.readers.retain(|id, (reader, cap, _)| {
+            if engine.accepts_reply(cap) {
+                return true;
+            }
+            if self.epochs[id].0 != engine.navigation_epoch() {
+                return false;
+            }
+            closed |= requests
+                .send(super::Request::Pull(reader.clone(), true))
+                .is_err();
+            false
+        });
+        if closed {
+            return Err("actor worker closed".into());
+        }
+        Ok(())
     }
 }

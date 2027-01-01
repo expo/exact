@@ -1,10 +1,20 @@
 import ObjectiveC
 import UIKit
 
+private func boxEdgeContent(_ view: some UIView) -> UIView { view }
+private func boxEdgeFace(_ view: some UIView) -> UIView { view }
+private func ordersMaterialChildren<T>(_: T.Type) -> Bool { false }
+
 // The two glass materials occupy slots 21 and 22 of the material table.
 private func isGlassMaterial(_ material: UInt32) -> Bool {
   material == 21 || material == 22
 }
+
+// `progressive-blur` is the last material in kernel MATERIALS: a backdrop blur at the top of the view
+// that fades to clear at its bottom, sized by the view's own bounds.
+// `ProgressiveBlur.swift` draws it, and only a plan that names it links that file.
+private let progressiveMaterial: UInt32 = 37
+private func progressiveBlurHook(_: some UIView, _: Float?) {}
 
 @MainActor
 func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
@@ -16,7 +26,7 @@ func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
 private final class GlassRoom: CALayer {}
 
 @MainActor func hasGlassRoom(_ scroll: SceneScroll?) -> Bool {
-  guard let scroll, let mask = scroll.layer.mask, mask.sublayers?.first is GlassRoom else {
+  guard let scroll, let mask = scroll.layer.mask, mask.sublayers?.last is GlassRoom else {
     return false
   }
   // A pan or resize invalidates the opening in viewport coordinates.
@@ -25,10 +35,24 @@ private final class GlassRoom: CALayer {}
   return false
 }
 
+@MainActor func isGlassContact(_ button: UIControl) -> Bool {
+  button is GlassContact
+}
+
+private final class GlassContact: SceneControl {
+  var forwarding = false
+
+  override func cancelTracking(with event: UIEvent?) {
+    super.cancelTracking(with: event)
+    // UIKit may already have delivered touchCancel during super.cancelTracking.
+    if forwarding { sendActions(for: .touchCancel) }
+  }
+}
+
 private final class GlassPress: UIGestureRecognizer {
   private weak var scroll: SceneScroll?
   private weak var room: GlassRoom?
-  private weak var target: SceneControl?
+  private(set) weak var target: GlassContact?
 
   // UIKit animates glass only for touches in its subtree. Keep authored children
   // in front and let the original control own the action and accessibility.
@@ -36,17 +60,37 @@ private final class GlassPress: UIGestureRecognizer {
     cancelsTouchesInView = false
     delaysTouchesEnded = false
     view.addGestureRecognizer(self)
-    guard let control = view as? SceneControl else { return }
-    let button = SceneControl(frame: content.bounds)
+    guard view is SceneControl else { return }
+    let button = GlassContact(frame: content.bounds)
     button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     button.isAccessibilityElement = false
-    button.addAction(
-      UIAction { [weak control] _ in
-        guard let control, control.isEnabled else { return }
-        control.sendActions(for: .touchUpInside)
-      }, for: .touchUpInside)
+    for action: UIControl.Event in [
+      .touchDown, .touchDragEnter, .touchDragExit, .touchUpOutside, .touchCancel,
+    ] {
+      button.addAction(UIAction { [weak self] _ in self?.forward(action) }, for: action)
+    }
+    button.addTarget(self, action: #selector(tap), for: .touchUpInside)
     content.insertSubview(button, at: 0)
     target = button
+  }
+
+  @objc private func tap(_: UIControl, event: UIEvent?) {
+    forward(.touchUpInside, event)
+  }
+
+  private func forward(_ action: UIControl.Event, _ event: UIEvent? = nil) {
+    guard let target, let control = view as? SceneControl else { return }
+    let action = control.isEnabled && control.isUserInteractionEnabled ? action : .touchCancel
+    guard action == .touchDown || target.forwarding else { return }
+    target.forwarding =
+      action == .touchDown || action == .touchDragEnter || action == .touchDragExit
+    guard action == .touchUpInside else { return control.sendActions(for: action) }
+    // The original control reads tap count and coordinates from the ending touch.
+    control.enumerateEventHandlers { handler, receiver, events, _ in
+      guard events.contains(.touchUpInside) else { return }
+      if let handler { control.sendAction(handler) }
+      if let receiver { control.sendAction(receiver.1, to: receiver.0, for: event) }
+    }
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -54,18 +98,21 @@ private final class GlassPress: UIGestureRecognizer {
     guard room?.superlayer == nil, let view,
       let scroll = sequence(first: view, next: \.superview).dropFirst().first(where: {
         $0 is SceneScroll
-      }) as? SceneScroll, let host = scroll.host,
-      scroll.clipsToBounds || hasGlassRoom(scroll)
+      }) as? SceneScroll, let host = scroll.host
     else { return }
-    let rect = scroll.convert(view.bounds, from: view).offsetBy(
-      dx: -scroll.bounds.minX, dy: -scroll.bounds.minY)
-    let current = scroll.layer.mask as? CAShapeLayer
-    let port = current?.path?.boundingBoxOfPath ?? CGRect(origin: .zero, size: scroll.bounds.size)
+    let current = scroll.layer.mask
+    let shape = current as? CAShapeLayer
+    // The mask of `-exact-scroll-clip-margin` has no path. Its frame is the visible area.
+    let hasMargin = current != nil && shape == nil
+    guard hasMargin || scroll.clipsToBounds || hasGlassRoom(scroll) else { return }
+    let frame = hasMargin ? current!.frame : scroll.bounds
+    let rect = scroll.convert(view.bounds, from: view).offsetBy(dx: -frame.minX, dy: -frame.minY)
+    let port = shape?.path?.boundingBoxOfPath ?? CGRect(origin: .zero, size: frame.size)
     let expanded = rect.insetBy(dx: -8, dy: -8)
     guard port.contains(rect), !port.contains(expanded) else { return }
     let mask = current ?? CAShapeLayer()
     suppressLayerActions(mask)
-    mask.frame = scroll.bounds
+    mask.frame = frame
     let room = GlassRoom()
     suppressLayerActions(room)
     room.frame = expanded
@@ -87,6 +134,7 @@ private final class GlassPress: UIGestureRecognizer {
 
   func detach() {
     releaseRoom()
+    if let target, target.isTracking || target.forwarding { target.cancelTracking(with: nil) }
     target?.removeFromSuperview()
     view?.removeGestureRecognizer(self)
   }
@@ -105,11 +153,25 @@ private final class GlassEffectView: UIVisualEffectView {
   var isGroup = false
   var applied: ExactSceneMaterial?
   var press: GlassPress?
+  var cornerRadii: [CGFloat]?
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     return (hit === self || hit === contentView) ? nil : hit
   }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layoutProgressiveBlurHook(self)
+  }
+}
+private func layoutProgressiveBlurHook(_: some UIView) {}
+
+@MainActor
+func removeEmptyMaterial(from view: UIView) {
+  guard let effect = view.subviews.first as? GlassEffectView, effect.contentView.subviews.isEmpty
+  else { return }
+  effect.removeFromSuperview()
 }
 
 // A text view scrolls and can move its subviews by the text inset during rotation.
@@ -130,8 +192,9 @@ private final class GlassHost {
 
   func sync(_ id: UInt32, on session: SessionView) {
     guard let snapshot = session.snapshot, let node = snapshot.node(id),
-      let hostView = session.views[id]
+      let box = session.views[id]
     else { return retire(id, on: session) }
+    let hostView = boxEdgeContent(box)
     guard var row: ExactSceneMaterial = snapshot.row(id, .material) else {
       return retire(id, restoringTo: hostView, on: session)
     }
@@ -166,7 +229,7 @@ private final class GlassHost {
       hostView.insertSubview(ev, at: 0)
       effect = ev
       entries[id] = ev
-      refreshGradient(hostView)
+      refreshGradient(box)
       session.remountMaterialChildren(of: id)
     }
 
@@ -174,14 +237,15 @@ private final class GlassHost {
     if old?.material != row.material || old?.group != row.group
       || old?.group_spacing != row.group_spacing || old?.interactive != row.interactive
       || old?.tinted != row.tinted || old?.tint_light != row.tint_light
-      || old?.tint_dark != row.tint_dark
+      || old?.tint_dark != row.tint_dark || old?.blur_radius != row.blur_radius
     {
       effect.applied = row
       applyEffect(to: effect, row)
+      progressiveBlurHook(effect, row.material == progressiveMaterial ? row.blur_radius : nil)
       if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
         if effect.press == nil {
           let press = GlassPress(target: nil, action: nil)
-          press.install(on: hostView, behindChildrenIn: effect.contentView)
+          press.install(on: box, behindChildrenIn: effect.contentView)
           effect.press = press
         }
       } else {
@@ -190,12 +254,31 @@ private final class GlassHost {
       }
     }
 
-    let corners = session.layers[id] ?? (hostView.layer.cornerRadius > 0 ? hostView.layer : nil)
-    clipCorners(id, from: corners)
+    let face = boxEdgeFace(box).layer
+    let corners = session.layers[id] ?? (face.cornerRadius > 0 ? face : nil)
+    clipCorners(id, from: corners, on: session)
   }
 
-  func clipCorners(_ id: UInt32, from paintLayer: CALayer?) {
+  func clipCorners(_ id: UInt32, from paintLayer: CALayer?, on session: SessionView) {
     guard let ev = entries[id] else { return }
+    if #available(iOS 26.0, *) {
+      // Glass draws a square under a layer mask. It takes its corners from the configuration only.
+      let isGlass = !ev.isGroup && isGlassMaterial(ev.applied?.material ?? 0)
+      let radii = isGlass ? session.fittedCorners(id) : nil
+      if ev.cornerRadii != radii {
+        ev.cornerRadii = radii
+        let fixed = radii?.map { UICornerRadius.fixed($0) }
+        ev.cornerConfiguration = .corners(
+          topLeftRadius: fixed?[0], topRightRadius: fixed?[1], bottomLeftRadius: fixed?[3],
+          bottomRightRadius: fixed?[2])
+      }
+      if isGlass {
+        if ev.layer.mask != nil { ev.layer.mask = nil }
+        if ev.layer.cornerRadius != 0 { ev.layer.cornerRadius = 0 }
+        ev.clipsToBounds = true
+        return
+      }
+    }
     if let m = paintLayer?.mask as? CAShapeLayer, let p = m.path {
       let c = (ev.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
       (c.frame, c.contentsScale, c.path) = (m.frame, m.contentsScale, p)
@@ -221,6 +304,7 @@ private final class GlassHost {
     removed?.press?.detach()
     removed?.press = nil
     guard !keepingDisplay, let effect = removed else { return }
+    // Keep retained children in the window when their backdrop leaves.
     if !removingNode, let parent = parent ?? effect.superview {
       for child in effect.contentView.subviews { parent.addSubview(child) }
     }
@@ -228,7 +312,7 @@ private final class GlassHost {
     if !removingNode { session?.remountMaterialChildren(of: id) }
   }
 
-  private func applyEffect(to ev: UIVisualEffectView, _ row: ExactSceneMaterial) {
+  private func applyEffect(to ev: GlassEffectView, _ row: ExactSceneMaterial) {
     ev.contentView.backgroundColor = nil
     if row.group != 0 {
       if #available(iOS 26.0, *) {
@@ -259,6 +343,8 @@ private final class GlassHost {
             return UIColor(white: 1.0, alpha: material == 22 ? 0.18 : 0.42)
           }
       }
+    } else if row.material == progressiveMaterial {
+      ev.effect = nil
     } else {
       ev.effect = UIBlurEffect(style: blurStyle(for: row.material))
     }
@@ -305,10 +391,14 @@ private final class GlassHost {
   }
 }
 
+@MainActor func materialBackdropLayer(_ host: SessionView, _ id: UInt32) -> CALayer? {
+  host.glassHost?.entries[id]?.layer
+}
+
 extension SessionView {
   private static let glassToken = NSObject()
   private static let glassKey = UnsafeRawPointer(Unmanaged.passUnretained(glassToken).toOpaque())
-  private var glassHost: GlassHost? {
+  fileprivate var glassHost: GlassHost? {
     get { objc_getAssociatedObject(self, Self.glassKey) as? GlassHost }
     set {
       objc_setAssociatedObject(self, Self.glassKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -324,13 +414,20 @@ extension SessionView {
 
   func materialMountTarget(for view: UIView) -> UIView {
     guard view.tag > 0, let effect = glassHost?.entries[UInt32(view.tag)],
-      effect.superview === view
+      effect.superview === boxEdgeContent(view)
     else { return view }
     return effect.contentView
   }
 
+  func glassPressTarget(in content: UIView) -> UIView? {
+    guard let id = UInt32(exactly: content.tag),
+      let effect = glassHost?.entries[id], effect.contentView === content
+    else { return nil }
+    return effect.press?.target
+  }
+
   func clipMaterialCorners(_ id: UInt32, _ layer: CALayer?) {
-    glassHost?.clipCorners(id, from: layer)
+    glassHost?.clipCorners(id, from: layer, on: self)
   }
 
   func retireMaterialView(_ id: UInt32, _ view: UIView, keepingDisplay: Bool = false) {
@@ -343,13 +440,13 @@ extension SessionView {
       scroll.layer.mask?.sublayers = nil
       clip(id, scroll)
     }
-    glassHost?.retire(id, restoringTo: view, on: self, removingNode: false)
+    glassHost?.retire(id, restoringTo: boxEdgeContent(view), on: self, removingNode: false)
   }
 
   // Switching the material moves views and standalone paint layers between
   // containers. Viewless descendants share their parent's sibling order.
   fileprivate func remountMaterialChildren(of id: UInt32) {
-    guard let snapshot else { return }
+    guard !ordersMaterialChildren(SessionView.self), let snapshot else { return }
     var stack = Array(paintChildren(id, in: snapshot).reversed())
     var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     while let child = stack.popLast() {

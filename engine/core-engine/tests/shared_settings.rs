@@ -4,7 +4,7 @@
 use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
 use exact_core_plan::{RootSettings, StyleColumn as Column};
 use exact_engine_api::{
-    Answered, Cause, Engine, Event, Metrics, Question, StyledPlatform, Verdict, Viewport,
+    Answered, Cause, Engine, Event, Metrics, Question, Reply, StyledPlatform, Verdict, Viewport,
 };
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
@@ -57,7 +57,8 @@ impl Store {
 
 impl RootSettings for Store {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
-        match self.get(plan.str(plan.slot(id).name))? {
+        let name = plan.str(plan.slot(id).name);
+        match self.get(name)? {
             Kept::Text(text) => Some(Value::str(&text)),
             Kept::Number(n) => Some(Value::Number(n)),
             Kept::Undecodable => None,
@@ -70,7 +71,13 @@ impl RootSettings for Store {
             Value::Number(n) => Kept::Number(*n),
             text => Kept::Text(text.as_str().expect("a string or number slot").into()),
         };
-        self.put(plan.str(plan.slot(id).name), Some(kept));
+        let name = plan.str(plan.slot(id).name);
+        self.put(name, Some(kept));
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        self.put(name, None);
     }
 }
 
@@ -145,8 +152,18 @@ impl Window {
         self.engine.take_window_intents();
     }
 
+    /// Whether a host that draws only what changed draws on this wake.
+    fn draws(&mut self) -> bool {
+        let fenced = self.engine.sync_auth_fence();
+        self.engine.take_adopted_settings() || fenced
+    }
+
     fn saved(&mut self) -> String {
-        let node = self.node("saved");
+        self.text("saved")
+    }
+
+    fn text(&mut self, test_id: &str) -> String {
+        let node = self.node(test_id);
         match self.engine.sync(Question::Text { node }) {
             Ok(Answered::Texts(texts)) => texts.concat(),
             other => panic!("no text: {other:?}"),
@@ -196,6 +213,30 @@ fn a_save_in_one_window_reaches_the_other_before_its_next_write() {
     assert_eq!(store.text("draft"), "ABAB");
     main.wake();
     assert_eq!(main.saved(), "Saved [ABAB] ABAB! 0 ");
+}
+
+#[test]
+fn a_wake_reports_each_adopted_save_once_also_after_an_input_took_it() {
+    let (app, store) = (app(), Arc::new(Store::default()));
+    let mut writer = Window::open(&app, &store, 1);
+    let mut reader = Window::open(&app, &store, 2);
+    assert!(!reader.draws());
+
+    writer.press("a");
+    assert!(reader.draws());
+    assert!(!reader.draws());
+    assert!(!writer.draws());
+
+    // The reader's own turn takes the save before the wake arrives.
+    writer.press("b");
+    reader.press("note");
+    assert_eq!(reader.saved(), "Saved [AB] AB! 0 x");
+    assert!(reader.draws());
+
+    // The store did not keep this save, so the reader has nothing new.
+    writer.press("a");
+    store.put("draft", None);
+    assert!(!reader.draws());
 }
 
 #[test]
@@ -253,6 +294,33 @@ fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
 }
 
 #[test]
+fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_store() {
+    let source = APP.replace("    draft = \"\"\n", "    forget draft\n");
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut one = Window::open(&app, &store, 1);
+    let mut two = Window::open(&app, &store, 2);
+    one.press("a");
+    two.wake();
+    assert_eq!(two.saved(), "Saved [A] A! 0 ");
+
+    one.press("clear");
+    assert_eq!(one.saved(), "Saved [] ! 0 ");
+    let saves = store.saves.load(Ordering::SeqCst);
+    two.wake();
+    assert_eq!(two.saved(), "Saved [] ! 0 ");
+    // Later turns of either window keep it out, until one leaves another value.
+    one.press("note");
+    two.press("note");
+    assert_eq!(store.saves.load(Ordering::SeqCst), saves);
+    assert_eq!(store.get("draft"), None);
+    two.press("b");
+    one.wake();
+    assert_eq!(one.saved(), "Saved [B] B! 0 x");
+    assert_eq!(store.text("draft"), "B");
+}
+
+#[test]
 fn a_refused_turn_keeps_the_local_draft_until_the_next_save() {
     let plan = contract::compile(
         r#"component App
@@ -262,7 +330,7 @@ fn a_refused_turn_keeps_the_local_draft_until_the_next_save() {
   action append
     draft = draft + "A"
   action toggle
-    delayMs = 1 - delayMs
+    delayMs = 4294967297 - delayMs
   action count
     runs = runs + 1
   task preview when draft != "" key=draft
@@ -323,4 +391,317 @@ fn separate_apps_and_closed_windows_receive_no_wakes() {
     one.press("a");
     assert_eq!(wakes.load(Ordering::SeqCst), 0);
     assert_eq!(first.window_count(), 1);
+}
+
+const LANGUAGES: &str = r#"component App
+  state first = t("title")
+  state divisor = 1
+  derive title = t("title")
+  derive quotient = 1 / divisor
+  action german
+    setLocale("de-AT")
+  action table
+    setLocale("de")
+  action french
+    setLocale("fr-CH")
+  action system
+    setLocale("")
+  action refused
+    setLocale("en")
+    divisor = 0
+  view
+    column
+      text `${first} / ${title}` testId="saved"
+      text quotient.toString()
+      button "German" testId="german" press=german
+      button "Table" testId="table" press=table
+      button "French" testId="french" press=french
+      button "System" testId="system" press=system
+      button "Refused" testId="refused" press=refused
+"#;
+
+fn languages(tables: &[(&str, &str)]) -> Arc<ExactApp> {
+    translated(LANGUAGES, tables)
+}
+
+fn translated(source: &str, tables: &[(&str, &str)]) -> Arc<ExactApp> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("strings")).unwrap();
+    for (tag, title) in tables {
+        let table = format!(r#"{{"title":"{title}"}}"#);
+        std::fs::write(dir.path().join(format!("strings/{tag}.json")), table).unwrap();
+    }
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).expect("compiles");
+    ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"))
+}
+
+#[test]
+fn a_chosen_language_is_kept_and_reaches_the_other_windows() {
+    let app = languages(&[("en", "Hello"), ("de", "Hallo")]);
+    let store = Arc::new(Store::default());
+    let mut one = Window::open(&app, &store, 1);
+    let mut two = Window::open(&app, &store, 2);
+    assert_eq!(one.saved(), "Hello / Hello");
+
+    one.press("german");
+    assert_eq!(one.saved(), "Hello / Hallo");
+    // The tag stays as written, and the other window follows without a save of its own.
+    assert_eq!(store.text("#locale"), "de-AT");
+    two.wake();
+    assert_eq!(two.saved(), "Hello / Hallo");
+    // Choosing it again changes nothing, so nothing is saved.
+    two.press("german");
+    assert_eq!(store.saves.load(Ordering::SeqCst), 1);
+
+    // A refused turn keeps the earlier choice.
+    let node = one.node("refused");
+    one.engine.post(Event::Press { node });
+    assert_ne!(one.engine.run(), Verdict::Accepted);
+    assert_eq!(one.saved(), "Hello / Hallo");
+    assert_eq!(store.text("#locale"), "de-AT");
+
+    // The next launch reads the choice before its first initializer.
+    let mut next = Window::open(&app, &store, 3);
+    assert_eq!(next.saved(), "Hallo / Hallo");
+    // It outranks a change of the system language until the app forgets it.
+    next.engine
+        .update_host_facts(|facts| facts.locale = "en-GB".into());
+    assert_eq!(next.saved(), "Hallo / Hallo");
+    next.press("system");
+    assert_eq!(next.saved(), "Hallo / Hello");
+    two.wake();
+    assert_eq!(two.saved(), "Hello / Hello");
+    let mut last = Window::open(&app, &store, 4);
+    assert_eq!(last.saved(), "Hello / Hello");
+}
+
+#[test]
+fn a_choice_of_the_system_language_holds_in_every_window_when_the_system_changes() {
+    let app = languages(&[("en", "Hello"), ("de", "Hallo")]);
+    let store = Arc::new(Store::default());
+    let mut windows = [1, 2].map(|id| Window::open(&app, &store, id));
+    for (language, press, shown) in [
+        ("de", "table", "Hello / Hallo"),
+        ("en", "system", "Hello / Hallo"),
+        ("en", "system", "Hello / Hello"),
+    ] {
+        for window in &mut windows {
+            window
+                .engine
+                .update_host_facts(|facts| facts.locale = language.into());
+            assert_eq!(window.saved(), shown);
+        }
+        windows[0].press(press);
+        windows[1].wake();
+    }
+    assert_eq!(store.saves.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_release_without_the_picker_follows_the_system_language() {
+    let tables = [("en", "Hello"), ("de", "Hallo")];
+    let store = Arc::new(Store::default());
+    Window::open(&languages(&tables), &store, 1).press("german");
+    let source = "component App\n  view\n    text t(\"title\") testId=\"saved\"\n";
+    let app = translated(source, &tables);
+    assert_eq!(Window::open(&app, &store, 1).saved(), "Hello");
+    assert_eq!(store.text("#locale"), "de-AT");
+}
+
+#[test]
+fn a_kept_language_applies_once_a_release_brings_its_table() {
+    let store = Arc::new(Store::default());
+    let app = languages(&[("en", "Hello"), ("de", "Hallo")]);
+    Window::open(&app, &store, 1).press("french");
+    assert_eq!(store.text("#locale"), "fr-CH");
+    assert_eq!(Window::open(&app, &store, 2).saved(), "Hello / Hello");
+    let app = languages(&[("en", "Hello"), ("de", "Hallo"), ("fr", "Bonjour")]);
+    assert_eq!(Window::open(&app, &store, 1).saved(), "Bonjour / Bonjour");
+    // A value that is no language tag leaves the system language.
+    for kept in [
+        None,
+        Some(Kept::Undecodable),
+        Some(Kept::Text("fr_".into())),
+    ] {
+        store.put("#locale", kept);
+        assert_eq!(Window::open(&app, &store, 1).saved(), "Hello / Hello");
+    }
+}
+
+/// A signed-in app. The screen of `home` is for signed-in people if it has a `guard`, and with
+/// `enters` a sign-in calls `reset` too.
+fn signed_in(guard: &str, enters: &str) -> Arc<ExactApp> {
+    let source = r#"routes nav:
+  tab home "/"GUARD
+  tab login "/login"
+source list(token: string) -> string:
+  url "https://rows.example/list"
+  header "Authorization" "Bearer {token}"
+component App:
+  state token = "" persist
+  resource rows = list(token) when token != ""
+  action enter(who: string):
+    token = who
+    nav = ENTERS(nav, "/")
+  action leave:
+    token = ""
+    nav = reset(nav, "/login")
+  view:
+    column:
+      button "Ann" press=enter("ann") testId="ann"
+      button "Bo" press=enter("bo") testId="bo"
+      button "Leave" press=leave testId="leave"
+      text `${top(nav).name} ${token}: ${rows}` testId="saved"
+"#;
+    let source = source.replace("GUARD", guard).replace("ENTERS", enters);
+    ExactApp::new(contract::compile(&source).unwrap())
+}
+
+fn answer(window: &mut Window, body: &str) {
+    for ask in window.engine.take_work() {
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: body.into(),
+        };
+        window.engine.deliver(&ask.capability, reply);
+    }
+}
+
+/// The second window is asleep while the first one signs a person out and the next one in, so it
+/// finds only the second token in the store.
+#[test]
+fn a_window_that_slept_through_a_sign_out_drops_the_first_persons_rows() {
+    let guard = "\n    when token != \"\" else redirect login";
+    for (guard, enters) in [("", "go"), ("", "reset"), (guard, "go"), (guard, "reset")] {
+        let (app, store) = (signed_in(guard, enters), Arc::new(Store::default()));
+        let mut first = Window::open(&app, &store, 1);
+        first.press("ann");
+        let mut second = Window::open(&app, &store, 2);
+        answer(&mut second, r#""Oak""#);
+        assert_eq!(second.saved(), "home ann: Oak");
+
+        first.press("leave");
+        first.press("bo");
+        answer(&mut first, r#""Fir""#);
+        second.wake();
+        let shown = second.saved();
+        assert!(shown.ends_with(" bo: "), "{guard} {enters}: {shown}");
+        let asked = second.engine.take_work();
+        assert_eq!(asked[0].headers[0].1, "Bearer bo");
+        assert_eq!(store.text("token"), "bo");
+        // Nothing that the second window does on the way moves the next person.
+        first.wake();
+        assert_eq!(first.saved(), "home bo: Fir", "{guard} {enters}");
+    }
+}
+
+/// The server knows the person by a cookie, so no saved state changes with the person.
+#[test]
+fn a_reset_in_one_window_drops_the_rows_of_every_kind_of_resource_in_the_other() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab login "/login"
+source list(part: string) -> string:
+  url "https://rows.example/{part}"
+component App:
+  state seen = "" persist
+  resource plain = list("plain")
+  resource each = list(part) for part in ["a", "b"] key=part
+  resource paged = list(cursor ?? "paged")
+    pages cursor: string
+    next p => none
+    limit 2
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      text `${plain}|${each.join(",")}|${paged.join(",")} ${current(plain)}` testId="saved"
+"#;
+    let app = ExactApp::new(contract::compile(source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut first = Window::open(&app, &store, 1);
+    let mut second = Window::open(&app, &store, 2);
+    answer(&mut second, r#""Oak""#);
+    assert_eq!(second.saved(), "Oak|Oak,Oak|Oak true");
+
+    first.press("leave");
+    assert!(second.draws());
+    assert_eq!(second.saved(), "|,| false");
+    answer(&mut second, r#""Fir""#);
+    assert_eq!(second.saved(), "Fir|Fir,Fir|Fir true");
+    // It hears of each `reset` once.
+    assert!(!second.draws());
+    assert!(second.engine.take_work().is_empty());
+}
+
+/// Ann's answers are on the screen, and Bo's are on their way.
+#[test]
+fn a_reset_clears_every_kind_of_answer_in_its_own_window() {
+    let source = r#"routes nav:
+  tab home "/"GUARD
+  tab login "/login"
+source list(token: string, part: string) -> string:
+  url "https://rows.example/{part}"
+  header "Authorization" "Bearer {token}"
+source person() -> string:
+  url "https://rows.example/person"
+component App:
+  state token = "ann"
+  resource who = person()
+  resource own = list(token, "own")
+  resource cookie = list("", "cookie")
+  resource each = list("", part) for part in ["a", "b"] key=part
+  resource paged = list("", cursor ?? "paged")
+    pages cursor: string
+    next p => none
+    limit 2
+  action enter:
+    token = "bo"
+    nav = reset(nav, "/login")
+  action go:
+    nav = go(nav, "/login")
+  action search:
+    token = "ann, page 2"
+  view:
+    column:
+      button "Bo" press=enter testId="bo"
+      button "Go" press=go testId="go"
+      button "Search" press=search testId="search"
+      text `${who}|${own}|${cookie}|${each.join(",")}|${paged.join(",")}` testId="saved"
+      text `${current(own)} ${pending(own)} ${current(cookie)} ${pending(cookie)} ${pending(each)} ${pending(paged)}` testId="flags"
+"#;
+    for guard in ["", "\n    when who != \"\" else redirect login"] {
+        let app = ExactApp::new(contract::compile(&source.replace("GUARD", guard)).unwrap());
+        let mut window = Window::open(&app, &Arc::new(Store::default()), 1);
+        answer(&mut window, r#""Oak""#);
+        let oak = "Oak|Oak|Oak|Oak,Oak|Oak";
+        assert_eq!(window.saved(), oak);
+        // Inside one account the last answer stays until the next one.
+        window.press("go");
+        assert!(window.engine.take_work().is_empty());
+        window.press("search");
+        assert_eq!(window.saved(), oak);
+        assert_eq!(window.engine.take_work().len(), 1);
+
+        window.press("bo");
+        assert_eq!(window.saved(), "|||,|", "{guard}");
+        assert_eq!(window.text("flags"), "false true false true true true");
+        let asked = window.engine.take_work();
+        assert_eq!(asked.len(), 6, "{guard}");
+        for ask in asked {
+            let reply = Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: r#""Fir""#.into(),
+            };
+            window.engine.deliver(&ask.capability, reply);
+        }
+        assert_eq!(window.saved(), "Fir|Fir|Fir|Fir,Fir|Fir", "{guard}");
+        assert_eq!(window.text("flags"), "true false true false false false");
+        assert!(window.engine.take_work().is_empty());
+    }
 }

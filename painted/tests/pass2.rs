@@ -20,7 +20,9 @@ fn a_scroll_descendant_carries_its_clip() {
 fn check_clips(s: &Snapshot, output: &exact_painted::Read) -> Result<(), String> {
     use exact_painted::Clip;
     for item in &output.display {
-        let expected = s.scroll_clip(item.node).map_or(Clip::Unclipped, Clip::Rectangle);
+        let expected = s
+            .scroll_clip(item.node)
+            .map_or(Clip::Unclipped, Clip::Rectangle);
         if item.clip != expected {
             return Err(format!("clip differs for {}", item.node));
         }
@@ -60,7 +62,10 @@ fn scroll_fixture_keeps_items_outside_their_clip() {
     );
     press(&mut runner, "above");
     let after = exact_painted::read(runner.snapshot()).unwrap();
-    assert_eq!(after.display, output.display, "scrollTop intent is not an observed offset");
+    assert_eq!(
+        after.display, output.display,
+        "scrollTop intent is not an observed offset"
+    );
 }
 
 const NESTED: &str = "component Nested\n  view\n    column padding=12\n      scroll width=100 height=50\n        column padding=20\n          scroll width=100 height=80\n            text \"Nested\"\n      text \"Sibling\"\n";
@@ -222,7 +227,7 @@ fn smallest_forma_dial_input_keeps_the_diagnostic() {
     assert_eq!(error.id, "forma-dial-inert");
     assert_eq!(
         error.message,
-        "`a` moves no token; every dial moves at least one (D4)"
+        "`a` moves no token; every dial moves at least one"
     );
     contract::compile(&std::fs::read_to_string(&path).unwrap()).unwrap();
     contract::compile_path(&path.parent().unwrap().join("literal/app.contract")).unwrap();
@@ -232,16 +237,7 @@ fn smallest_forma_dial_input_keeps_the_diagnostic() {
 fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     use exact_engine_api::{Engine, Reply, Verdict};
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
-    let input = std::fs::read_to_string(&path).unwrap();
-    let mutated = input.replace(
-        "column position=\"absolute\" inset=0 testId=\"list\"",
-        "scroll position=\"absolute\" inset=0 testId=\"list\"",
-    );
-    assert_ne!(
-        mutated, input,
-        "apps/notes list container line changed; update pass2 scroll fixture"
-    );
-    let mut runner = start(contract::compile_path_source(&path, &mutated).unwrap());
+    let mut runner = start(contract::compile_path(&path).unwrap());
     let body = format!(
         "[{}]",
         (1..=80)
@@ -273,6 +269,12 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     let exact_painted::Clip::Rectangle((_, y, _, height)) = last.clip else {
         panic!("scroll clip")
     };
+    let button = s.parent(last.node).unwrap();
+    let port = s.parent(button).unwrap();
+    assert_eq!(
+        s.item(button).unwrap().node.width,
+        s.item(port).unwrap().node.width
+    );
     assert!(last.rectangle.1 >= y + height);
     assert_eq!(s.tables().sides.clips.len(), 1);
 }
@@ -304,7 +306,11 @@ fn bordered_scroll_clips_to_the_padding_box() {
         let s = runner.snapshot();
         let output = exact_painted::read(s).unwrap();
         check_clips(s, &output).unwrap();
-        let child = output.display.iter().find(|d| d.clip != exact_painted::Clip::Unclipped).unwrap();
+        let child = output
+            .display
+            .iter()
+            .find(|d| d.clip != exact_painted::Clip::Unclipped)
+            .unwrap();
         assert_eq!(
             child.clip,
             exact_painted::Clip::Rectangle((expected_x, 3.0, 120.0, 80.0)),

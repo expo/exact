@@ -343,24 +343,47 @@ component App:
     ] {
         let (_temp, mut request) =
             fixture(&format!("{app}        text \"Visible\" width={value}\n"));
-        request.development = false;
-        let site = prepare_untracked_size(&request);
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let js = component_dom::extract_scripts(html);
-        component_dom::run(
-            &js,
-            r#"
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare_untracked_size(&request);
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            let js = component_dom::extract_scripts(html);
+            component_dom::run(
+                &js,
+                r#"
 const errors = [];
+console.error = message => errors.push(message);
 globalThis.reportError = e => errors.push(e.message);
 buttons(root)[0].onclick(ev());
 if (walk(root).includes('Visible')) throw Error('committed an invalid width');
 queueMicrotask(() => {
   if (errors.length !== 1 || !errors[0].includes('Invalid width. Bind a number'))
-    throw Error('missing width diagnostic: ' + errors);
+    throw Error('expected one width diagnostic, got ' + errors);
 });
 "#,
-        );
+            );
+        }
     }
+}
+
+#[test]
+fn length_alternatives_test_the_slot_against_javascript_numbers() {
+    let (_temp, request) = fixture(
+        r#"fn flip(size: number) -> number = size == 1e22 ? 8 : 1e22
+
+component App:
+  state size = 1e21
+  action next:
+    size = flip(size)
+  view:
+    column:
+      button "Next" press=next
+      view width=size
+"#,
+    );
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("(s0===1e+21?"), "{html}");
 }
 
 #[test]
@@ -405,18 +428,56 @@ fn width(value: &str) -> (tempfile::TempDir, crate::Build) {
 
 #[test]
 fn a_numeric_slot_takes_the_units_its_row_accepts() {
-    for unit in ["em", "rem", "vw", "dvh"] {
+    for unit in ["em", "rem", "vw", "dvh", "cqw", "lh"] {
         let (_temp, request) = width(&format!("${{size}}{unit}"));
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains(&format!("+'{unit};'")), "missing {unit}");
     }
-    for value in ["${size}qu", "${size}vb", "${size}cqw", "${size}${size}em"] {
+    for value in ["${size}cqw", "clamp(28px, ${size}cqw, 96px)"] {
+        let (_temp, request) = fixture(&format!(
+            r#"component App:
+  state size = 15
+  action grow:
+    size = size + 1
+  view:
+    column:
+      button "Grow" press=grow
+      text "東京駅" font-size=`{value}`
+"#
+        ));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("cqw"), "{value}");
+    }
+    for value in ["${size}qu", "${size}vb", "${size}${size}em"] {
         let (_temp, request) = width(value);
         refused(&request, "width needs a number or a numeric slot");
     }
+    // The page scales a terminal's column to pixels.
+    for (slot, css) in [("rem", "+\"rem + 25px)\"+"), ("ch", "*8)+\"px + 25px)\"+")] {
+        let (_temp, request) = width(&format!("calc(${{size}}{slot} + 25px)"));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(css), "{slot}: {html}");
+    }
     let (_temp, request) = width("calc(${size}em + 25px)");
-    refused(&request, "width needs numeric slots in a fixed template");
+    refused(&request, "em is not supported inside calc()");
+}
+
+#[test]
+fn a_scale_template_takes_numbers_and_percentages() {
+    let scale = |value: &str| {
+        fixture(&format!(
+            "component App:\n  state x = 50\n  action grow:\n    x = 100\n  view:\n    column:\n      button \"Grow\" press=grow\n      box scale=`{value}`\n"
+        ))
+    };
+    for value in ["${x} 1", "1 ${x}%", "${x}%"] {
+        let (_temp, request) = scale(value);
+        crate::prepare(&request).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+    }
+    let (_temp, request) = scale("1 1 ${x}");
+    refused(&request, "scale needs numeric slots in a fixed template");
 }
 
 #[test]
@@ -460,6 +521,92 @@ fn calculated_lengths_require_whole_number_slots() {
 }
 
 #[test]
+fn a_length_starts_from_a_constant_child_prop() {
+    let boxed = |start: &str, action: &str| {
+        let route = crate::expr_tests::days::BUILD_ROUTE;
+        format!(
+            r#"{route}component App:
+  view:
+    Box(start={start})
+
+component Box(start: number):
+  state size = start
+  state presses = 0
+  action press:
+    {action}
+  view:
+    column:
+      button "Press" press=press
+      view width=size
+      text `${{presses}}`
+"#
+        )
+    };
+    let count = "presses = presses + 1";
+
+    let (_temp, mut request) = fixture(&boxed("20 * 2", count));
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(r#"style:"width:40px;""#), "{html}");
+
+    run_route_document(
+        &boxed("20 * 2", "size = 80"),
+        "index.html",
+        "/",
+        r#"
+const width = () => root.firstElementChild.children[1].getAttribute('style');
+const assert = require('node:assert/strict');
+assert.match(width(), /width:40px;/);
+buttons(root)[0].onclick(ev());
+assert.match(width(), /width:80px;/);
+"#,
+    );
+
+    let (_temp, mut request) = fixture(&boxed("-5", count));
+    for development in [false, true] {
+        request.development = development;
+        refused(&request, "nonnegative length");
+    }
+}
+
+#[test]
+fn a_changing_number_sets_the_line_clamp() {
+    run_route_document(
+        r#"component App:
+  state lines = 2
+  action set(next: number):
+    lines = next
+  view:
+    column:
+      button "Three" press=set(3)
+      button "Any" press=set(0)
+      button "Half" press=set(1.5)
+      button "Negative" press=set(-1)
+      button "Large" press=set(4294967296)
+      text "Words" line-clamp=lines
+"#,
+        "index.html",
+        "/",
+        r#"
+const assert = require('node:assert/strict');
+const style = () => root.firstElementChild.children[5].getAttribute('style');
+const limit = n => `display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:${n};`;
+const [three, any, ...invalid] = buttons(root);
+assert.equal(style(), limit(2));
+any.onclick(ev());
+assert.equal(style(), '-webkit-line-clamp:none;');
+three.onclick(ev());
+assert.equal(style(), limit(3));
+for (const button of invalid) {
+  button.onclick(ev());
+  assert.equal(style(), limit(3));
+}
+"#,
+    );
+}
+
+#[test]
 fn numeric_rows_bind_a_changing_number() {
     let (_temp, request) = fixture(include_str!("../tests/numeric-rows.contract.in"));
     crate::prepare(&request).unwrap();
@@ -474,7 +621,8 @@ fn numeric_style_templates_reject_invalid_literals_units_and_partial_slots() {
         "aspect-ratio=`2${n} / 1`",
         "transform-origin=`${n}em 1px`",
         "transform-origin=`${n}px 1.px`",
-        "line-height=`${n}em`",
+        "line-height=`${n}cqw`",
+        "line-height=`-${n}px`",
         "line-height=`${n}px${n}px`",
     ] {
         let (name, template) = style.split_once('=').unwrap();
@@ -726,7 +874,8 @@ if (actual !== "{name} 1 Pick 0 Pick Second fill") throw Error(actual);
                 .count()
         };
         assert_eq!(count("script"), live);
-        assert_eq!(count("build"), 3 - live);
+        // The app data chooses the arm after lowering, so the first fill is still in the plan.
+        assert_eq!(count("build"), usize::from(baked));
     }
 }
 
@@ -741,7 +890,7 @@ fn each_route_counts_only_the_component_calls_left_after_baking() {
     for (url, handlers) in [("/", 0), ("/other", 2)] {
         let mut selected = plan.selection();
         selected.facts.route_arms =
-            Some(crate::regions::selection(&plan, &plan.boot(url).unwrap()));
+            Some(crate::regions::selection(&plan, &plan.boot(url).unwrap())).into();
         assert_eq!(crate::regions::handler_count(&selected), handlers, "{url}");
     }
 }
@@ -989,5 +1138,78 @@ component App:
             assert!(html.contains("width:50%;"));
             assert!(development || !html.contains("<script"));
         }
+    }
+}
+
+#[test]
+fn a_length_writer_is_read_from_the_file_that_the_web_selects() {
+    let source = r#"use stop from "./stop.contract" by platform
+component App:
+  state inset = 5
+  state wide = false
+  action flip:
+    let next = !wide
+    wide = next
+    inset = stop(next)
+  view:
+    column padding-top=inset:
+      button "Flip" press=flip
+"#;
+    let named = "fn stop(wide: bool) -> number = wide ? 20 : 30\n";
+    let own =
+        "fn twice(n: number) -> number = n * 2\n\nfn stop(wide: bool) -> number = wide ? 21 : 31\n";
+    let open = "fn stop(wide: bool) -> number = wide ? 21 : 31 * 2\n";
+    let publish = |named: &str, own: &str| {
+        let (temp, request) = fixture(source);
+        std::fs::write(request.app.join("stop.contract"), named).unwrap();
+        std::fs::write(request.app.join("stop.web.contract"), own).unwrap();
+        (temp, request)
+    };
+    for named in [named, open] {
+        let (_temp, request) = publish(named, own);
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        for (stop, shown) in [(5, true), (21, true), (31, true), (20, false), (30, false)] {
+            assert_eq!(html.contains(&format!("{stop}px")), shown, "{stop}: {html}");
+        }
+    }
+    let (_temp, request) = publish(named, open);
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("Invalid padding-top") && !html.contains("20px"));
+    let (_temp, request) = publish(named, "fn other(n: number) -> number = n\n");
+    let result = crate::build(&request);
+    let absent = "`stop.web.contract` declares no fn `stop`";
+    assert!(
+        result.exit_code != 0 && result.findings.iter().any(|d| d.message.contains(absent)),
+        "{:?}",
+        result.findings
+    );
+}
+
+/// A release shortens the first statement, so the one that writes the length moves.
+#[test]
+fn a_length_writer_that_moves_in_a_release_keeps_its_stops() {
+    let source = r#"fn stop(wide: bool) -> number = wide ? 21 : 31
+component App:
+  state inset = 5
+  state wide = false
+  state n = 0
+  derive size = "tiny"
+  action flip:
+    let next = !wide
+    n = size == "tiny" ? n + 1 : n + 2
+    wide = next
+    inset = stop(next)
+  view:
+    column padding-top=inset:
+      button `${n}` press=flip
+"#;
+    let (_temp, mut request) = fixture(source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    for stop in ["5px", "21px", "31px"] {
+        assert!(html.contains(stop), "{stop}: {html}");
     }
 }

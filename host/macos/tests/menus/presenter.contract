@@ -1,0 +1,30 @@
+component App:
+  state choice = "first"
+  state count = 0
+  state pull = ""
+  action commit(value: string):
+    choice = value
+    count = count + 1
+  action pulled(e: ToggleEvent):
+    pull = `${pull}${e.newState} `
+  action save:
+    count = count + 1
+  view:
+    column:
+      button "Before" press=save tabindex=0 testId="before"
+      sample-menu width=100 height=40 testId="module"
+      button "After" press=save tabindex=0 testId="after"
+      select value=choice change=commit testId="select" aria-label="Folder" width=180 height=28:
+        option "Folder" value="first"
+        option "Folder" value="second"
+        option "Closed" value="closed" disabled=true
+      button "Message" contextPopover="actions" testId="message"
+      button "Pull" popovertarget="actions" testId="pull"
+      column id="actions" popover="auto" role="menu" toggle=pulled:
+        button "Archive" press=save popovertarget="actions" popovertargetaction="hide"
+      column background-color="#ffd59a":
+        text "Marked headline" user-select="text" aria-label="News" testId="headline"
+        text "Two even lines" text-wrap="balance"
+      text count testId="count"
+      text choice testId="choice"
+      text pull testId="pulled"

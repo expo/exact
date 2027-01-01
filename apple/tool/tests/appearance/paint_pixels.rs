@@ -51,6 +51,170 @@ impl Pixels {
     }
 }
 
+fn meter_app(dir: &Path, name: &str, contract: &str) -> Result<Product> {
+    let fixture = root().join("apps/surface-meter");
+    fs::copy(fixture.join("app.json"), dir.join("app.json"))?;
+    let surface = root().join("gpu/surface");
+    fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"meter-view\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             [dependencies]\nexact-gpu-surface = {{ path = {surface:?} }}\n"
+        ),
+    )?;
+    fs::create_dir(dir.join("src"))?;
+    fs::copy(fixture.join("src/bar.wgsl"), dir.join("src/bar.wgsl"))?;
+    let meter = fs::read_to_string(fixture.join("src/lib.rs"))?;
+    fs::write(
+        dir.join("src/lib.rs"),
+        meter.replace("gpu.pass([0.8, 0.8, 0.8, 1.0]", "gpu.pass([0.0; 4]"),
+    )?;
+    let source = dir.join("app.contract");
+    fs::write(&source, contract)?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    build::build_app_from(options, name, &source)
+}
+
+#[test]
+#[ignore = "checks the generated text styles and orientation reader in a GPU session"]
+fn a_surface_keeps_the_apps_text_styles_and_orientation_reader() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let product = meter_app(
+        app.path(),
+        "surface-text",
+        include_str!("SurfaceText.contract"),
+    )?;
+    let _lease = super::super::appearance_lease()?;
+    let mut device = Simulator::named(&format!("surface-text-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let capture = app.path().join("text.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let painted = |colour: [u8; 3]| {
+            screen
+                .bytes
+                .chunks_exact(screen.channels)
+                .take(screen.width * screen.height / 2)
+                .filter(|p| p[..3] == colour)
+                .take(100)
+                .count()
+                == 100
+        };
+        // A missing orientation reader refuses the plan before either view appears.
+        let atom = painted([0, 255, 0]);
+        let field = painted([255, 221, 136]);
+        if atom && field {
+            device.stop(pid)?;
+            return device.delete();
+        }
+        if Instant::now() >= until {
+            return Err(format!(
+                "Missing GPU app styles (atom painted {atom}, field painted {field})"
+            )
+            .into());
+        }
+    }
+}
+
+#[test]
+#[ignore = "restarts a session beside a GPU canvas in the Simulator"]
+fn a_surface_app_restarts_its_session_and_draws_vertical_text() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let product = meter_app(
+        app.path(),
+        "surface-restart",
+        include_str!("SurfaceRestart.contract"),
+    )?;
+    let _lease = super::super::appearance_lease()?;
+    let mut device = Simulator::named(&format!("surface-restart-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let capture = app.path().join("restart.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let until = Instant::now() + Duration::from_secs(60);
+    // The first page turns red and restarts at the second page with fresh state.
+    let mut stages = [("changed", [255, 0, 0]), ("restarted", [255, 255, 0])].into_iter();
+    let mut stage = stages.next();
+    while let Some((name, colour)) = stage {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let bounds = |colour: &dyn Fn(&[u8]) -> bool| {
+            let points = (0..screen.height)
+                .flat_map(|y| (0..screen.width).map(move |x| (x, y)))
+                .filter(|&(x, y)| colour(screen.rgb(x, y)));
+            points.fold(None, |found: Option<[usize; 4]>, (x, y)| {
+                let [left, top, right, bottom] = found.unwrap_or([x, y, x, y]);
+                Some([left.min(x), top.min(y), right.max(x), bottom.max(y)])
+            })
+        };
+        let columns = bounds(&|p| p == [255, 0, 255]);
+        let meter = bounds(&|p| p[1] > 150 && p[0] < 80 && p[2] < 130);
+        // Two or three columns of 130 points are taller than wide.
+        let vertical =
+            columns.is_some_and(|[left, top, right, bottom]| bottom - top > right - left);
+        if bounds(&|p| p == colour).is_some() && vertical && meter.is_some() {
+            stage = stages.next();
+        } else if Instant::now() >= until {
+            return Err(format!(
+                "Never {name}: columns {columns:?}, meter {meter:?}, screen {file}"
+            )
+            .into());
+        }
+    }
+    device.stop(pid)?;
+    device.delete()
+}
+
+// Without any styled views the product omits APPEARANCE. That must leave
+// the clear half of a Metal surface showing the page behind it.
+#[test]
+#[ignore = "compares both halves of a GPU canvas against the Simulator window"]
+fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let dir = app.path();
+    let product = meter_app(
+        dir,
+        "surface-alpha",
+        r#"component App:
+  view:
+    column padding=24:
+      canvas surface=meter(level=0.5) width="100%" height=80
+"#,
+    )?;
+    let _lease = super::super::appearance_lease()?;
+    let mut device = Simulator::named(&format!("surface-alpha-{}", std::process::id()))?;
+    simctl(&["ui", &device.id, "appearance", "light"])?;
+    device.install(&product)?;
+    let capture = dir.join("surface-alpha.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let pid = device.start(&product, &[])?;
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let w = screen.width;
+        // Wait for a row through the green bar, clear half and white padding.
+        for y in screen.height / 10..screen.height / 3 {
+            let bar = screen.rgb(w / 4, y);
+            let padding = screen.rgb(w / 32, y);
+            if bar[1] > 150 && bar[0] < 80 && bar[2] < 130 && padding == [255; 3] {
+                let clear = screen.rgb(w * 3 / 4, y);
+                assert_eq!(clear, padding, "solid {bar:?}, clear {clear:?}");
+                device.stop(pid)?;
+                return device.delete();
+            }
+        }
+    }
+    Err("The Simulator never presented the green half of the meter".into())
+}
+
 fn capture(
     simulator: &mut Simulator,
     product: &Product,
@@ -401,7 +565,7 @@ fn simple_box_pixels_match_the_masked_path() -> Result<()> {
     let hover = build::build_app_from(
         development,
         "apple-appearance",
-        &super::super::styled_hover_source()?,
+        &super::super::hover::styled_hover_source()?,
     )?;
     assert_eq!(dev.bundle, hover.bundle);
     device.install(&dev)?;
@@ -429,42 +593,843 @@ fn simple_box_pixels_match_the_masked_path() -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "compares blurred and sharp Core Text glyphs on an owned simulator"]
-fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
-    let source = root().join("apple/tool/tests/appearance/blur.contract");
-    let options = Options {
-        simulator: true,
-        development: false,
-        reference: false,
+#[derive(Clone, Copy, Debug, Default)]
+struct GlyphInk {
+    dark: usize,
+    edge: usize,
+    total: usize,
+}
+
+fn check_blurred_glyphs(image: &Pixels) -> std::result::Result<(), String> {
+    let mut samples = [GlyphInk::default(); 8];
+    let mut fills = [[0usize; 2]; 2];
+    let edges = [image.height / 3, image.height / 2, image.height * 2 / 3];
+    for y in image.height / 10..image.height * 19 / 20 {
+        let row = edges.partition_point(|&edge| y >= edge);
+        for x in 0..image.width {
+            let half = usize::from(x >= image.width / 2);
+            let ink = &mut samples[2 * row + half];
+            let rgb = image.rgb(x, y);
+            let shade = rgb[0];
+            // The red indicators leave the red channel white for the glyph comparison.
+            if shade >= 224 && rgb[1] < 224 {
+                fills[half][usize::from(rgb[1] >= 32)] += 1;
+            }
+            ink.total += usize::from(255 - shade);
+            ink.dark += usize::from(shade < 32);
+            ink.edge += usize::from((32..224).contains(&shade));
+        }
+    }
+    if fills[1][0] <= 100 || fills[0][1] <= 100 || fills[0][1] <= 2 * fills[1][1] {
+        return Err(format!("expected blurred and sharp fills: {fills:?}"));
+    }
+    let [tight, regular, blur, sharp, filled, cleared, reset, plain] = samples;
+    let blurred = |ink: GlyphInk, reference: GlyphInk| {
+        reference.dark > 100 && ink.edge > 100 && ink.edge > 2 * reference.edge
     };
-    let product = build::build_app_from(options, "glyph-blur", &source)?;
+    // Blur redistributes the ink. Cropping to a tight line loses accents and descenders.
+    if !blurred(tight, regular) || tight.total.abs_diff(regular.total) >= regular.total / 20 {
+        return Err(format!(
+            "expected the full line blurred: {tight:?}, {regular:?}"
+        ));
+    }
+    // A label that stayed blurred can have the same total ink as the sharp reference.
+    if plain.dark < 100
+        || reset.dark.abs_diff(plain.dark) > plain.dark / 5
+        || reset.edge.abs_diff(plain.edge) > plain.edge / 5
+        || reset.total.abs_diff(plain.total) >= plain.total / 50
+    {
+        return Err(format!(
+            "clearing blur changed the line: {reset:?}, {plain:?}"
+        ));
+    }
+    if !blurred(blur, sharp) || !blurred(filled, sharp) || cleared.dark + cleared.edge != 0 {
+        return Err(format!(
+            "expected blurred, sharp, filled and cleared labels: {samples:?}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares blurred and sharp glyphs and fills on an owned simulator"]
+fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let glyph = include_str!("blur.contract");
+    // Justifying one paragraph selects Core Text for the whole product.
+    let plain = glyph.replace(" text-align=\"justify\"", "");
     let mut device =
         Simulator::named_for_automation(&format!("glyph-blur-{}", std::process::id()))?;
-    device.install(&product)?;
-    let pid = device.start(&product, &[])?;
     let capture = tempfile::tempdir().map_err(|err| err.to_string())?;
     let path = capture.path().join("screen.png");
-    let mut tones = [[0usize; 2]; 2];
+    for (tier2, fixture) in [(false, plain.as_str()), (true, glyph)] {
+        let plan = contract::compile(fixture).unwrap();
+        assert_eq!(exact_apple_tool::selection::needs_tier2_text(&plan), tier2);
+        let source = super::paint_source(fixture)?;
+        let options = Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        let product = build::build_app_from(options, "glyph-blur", &source)?;
+        device.install(&product)?;
+        let pid = device.start(&product, &[])?;
+        let mut result = Err("no screenshot".to_owned());
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            result = check_blurred_glyphs(&Pixels::read(&path)?);
+            if result.is_ok() {
+                break;
+            }
+        }
+        device.stop(pid)?;
+        result.map_err(|why| format!("Tier 2 = {tier2}: {why}"))?;
+    }
+    device.delete()
+}
+
+#[test]
+#[ignore = "checks the presented alpha of a label and a filtered subtree on an iOS simulator"]
+fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"component App:
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#ffffff":
+      column width=120 height=60 filter="drop-shadow(0 36px blue)":
+        column width=60 height=20 filter="drop-shadow(36px 0 red)":
+          view width=20 height=20 background-color="#000000"
+      text "88" href="/next" font-size=40 color="#ffffff" background-color="#ffffff" text-shadow="0 4px #00ff00"
+      text "7" width=60 height=32 color="#ffffff" background-color="#ffffff" border-radius=4 filter="drop-shadow(72px 0 #ff00ff)"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "alpha-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alpha-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut counts = [0usize; 4];
     for _ in 0..SCREENSHOT_ATTEMPTS {
         simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
         let image = Pixels::read(&path)?;
-        tones = [[0; 2]; 2];
-        for y in image.height / 3..image.height * 2 / 3 {
-            for x in 0..image.width {
-                let shade = image.rgb(x, y)[0];
-                if shade < 224 {
-                    tones[usize::from(x >= image.width / 2)][usize::from(shade >= 32)] += 1;
+        counts.fill(0);
+        let mut green = (image.height, 0);
+        for y in (image.height / 4..image.height * 3 / 4).step_by(3) {
+            for x in (image.width / 8..image.width * 7 / 8).step_by(3) {
+                let rgb = image.rgb(x, y);
+                if rgb[0] > 200 && rgb[1] < 100 && rgb[2] > 200 {
+                    counts[3] += 1;
+                }
+                for i in 0..3 {
+                    if rgb[i] > 200 && rgb[(i + 1) % 3] < 100 && rgb[(i + 2) % 3] < 100 {
+                        counts[i] += 1;
+                        if i == 1 {
+                            green = (green.0.min(y), y);
+                        }
+                    }
                 }
             }
         }
-        if tones[1][0] > 100 && tones[0][1] > 100 {
-            break;
+        // The second filter casts both the child and its red shadow.
+        // The green shadow must extend through the digits, beyond a four-point stripe.
+        // The last filter must see the whole rounded background of the label.
+        if counts[3] > 1500
+            && (100..600).contains(&counts[0])
+            && counts[1] > 40
+            && green.1 > green.0 + 20
+            && counts[2] > counts[0] * 3 / 2
+        {
+            eprintln!("Red, green, blue and magenta pixel samples {counts:?}");
+            device.stop(pid)?;
+            return device.delete();
         }
     }
-    device.stop(pid)?;
-    let [blur, reference] = tones;
-    assert!(reference[0] > 100, "sharp glyphs never appeared: {tones:?}");
-    assert!(blur[1] > reference[1] * 2, "blurred edges: {tones:?}");
-    Ok(())
+    Err(
+        format!("expected one red child, green glyphs, two blue children and a magenta label, got {counts:?}")
+            .into(),
+    )
+}
+
+/// The share of its bounding box that a colour covers. A faded colour is at most half as bright.
+fn coverage(image: &Pixels, lit: [bool; 3], faded: bool) -> f64 {
+    let (mut count, mut low, mut high) = (0, (usize::MAX, usize::MAX), (0, 0));
+    for y in image.height / 8..image.height * 7 / 8 {
+        for x in 0..image.width {
+            let rgb = image.rgb(x, y);
+            if (0..3).all(|i| (rgb[i] > 40) == lit[i] && (!faded || rgb[i] < 160)) {
+                count += 1;
+                low = (low.0.min(x), low.1.min(y));
+                high = (high.0.max(x), high.1.max(y));
+            }
+        }
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    count as f64 / ((high.0 - low.0 + 1) * (high.1 - low.1 + 1)) as f64
+}
+
+#[test]
+#[ignore = "measures the rendered rings of see-through boxes on an iOS simulator"]
+fn outer_shadows_stop_at_the_border_of_their_box() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"keyframes dim:
+  from opacity=0.5
+  to opacity=0.5
+
+component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#000000":
+      view width=100 height=60 box-shadow="0 0 0 10px #ff0000"
+      view width=100 height=60 opacity=0.5 background-color="#000000" box-shadow="0 0 0 10px #00ff00"
+      view width=100 height=60 background-color="#000000" box-shadow="0 0 0 10px #0000ff" animation="dim 100ms linear forwards"
+      button width=100 height=60 aria-label="Off" press=tap disabled=true background-color="#000000" box-shadow="0 0 0 10px #ffff00"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "outer-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("outer-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut rings = [0.0; 4];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        // A disabled button that draws its own box fades like the two boxes before it.
+        rings = [
+            ([true, false, false], false),
+            ([false, true, false], true),
+            ([false, false, true], true),
+            ([true, true, false], true),
+        ]
+        .map(|(lit, faded)| coverage(&image, lit, faded));
+        // A 10-point ring covers 3,600 of the 120 by 80 points that it spans.
+        if rings.iter().all(|ring| (ring - 0.375).abs() < 0.01) {
+            eprintln!("Red, green, blue and yellow rings cover {rings:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("expected four hollow rings, their colours cover {rings:?}").into())
+}
+
+/// The left, top, right and bottom edge of the blue box in one fifth of the screen, and the red
+/// pixels beyond each edge on the two lines through its centre.
+fn box_and_ring(image: &Pixels, lane: usize) -> Option<([usize; 4], [usize; 4])> {
+    let width = image.width / 5;
+    let (xs, ys) = (
+        lane * width..(lane + 1) * width,
+        image.height / 8..image.height * 7 / 8,
+    );
+    let lit = |x, y, channel| (0..3).all(|i| (image.rgb(x, y)[i] > 128) == (i == channel));
+    let mut found: Option<[usize; 4]> = None;
+    for y in ys.clone() {
+        for x in xs.clone().filter(|&x| lit(x, y, 2)) {
+            let e = found.get_or_insert([x, y, x, y]);
+            *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+        }
+    }
+    let edges = found?;
+    let (x, y) = ((edges[0] + edges[2]) / 2, (edges[1] + edges[3]) / 2);
+    let row = |side: std::ops::Range<usize>| side.filter(|&x| lit(x, y, 0)).count();
+    let column = |side: std::ops::Range<usize>| side.filter(|&y| lit(x, y, 0)).count();
+    let ring = [
+        row(xs.start..edges[0]),
+        column(ys.start..edges[1]),
+        row(edges[2] + 1..xs.end),
+        column(edges[3] + 1..ys.end),
+    ];
+    Some((edges, ring))
+}
+
+/// A negative delay starts each transition halfway, and its length holds it there for a capture.
+/// The fourth shadow gets wider while its box grows, and the last box is see-through. The boxes
+/// scroll while they are held. With Reduce Motion each box and its shadow are at the end at once.
+#[test]
+#[ignore = "measures the rendered shadows of moving boxes on an iOS simulator"]
+fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"component App:
+  state moved = false
+  state wide = false
+  task start mount:
+    after(300, move)
+  task later mount:
+    after(600, widen)
+  action move:
+    moved = true
+  action widen:
+    wide = true
+  view:
+    scroll height="100%" background-color="#000000" scrollTop=(wide ? 60 : 0):
+      row height=1400 padding-top=200:
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" translate=(moved ? "0px 200px" : "0px 0px") transition="translate 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" scale=(moved ? 2 : 1) transition="scale 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" rotate=(moved ? "90deg" : "0deg") transition="rotate 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=(moved ? 300 : 20) background-color="#0000ff" box-shadow=(wide ? "0 0 0 12px #ff0000" : "0 0 0 6px #ff0000") transition="height 2000s linear -1000s"
+        column width="20%" height=400 align-items="center" padding-top=(moved ? 200 : 0):
+          view width=(moved ? 40 : 20) height=(moved ? 100 : 20) background-color="#0000fffe" box-shadow="0 0 0 6px #ff0000" -exact-layout-transition="2000s linear -1000s"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "moving-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("moving-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    // The width of each ring and the height of its box. Halfway, the third box stands on a corner.
+    let corner = 2f64.sqrt();
+    let held = [
+        (6.0, 20.0),
+        (9.0, 30.0),
+        (6.0 * corner, 20.0 * corner),
+        (12.0, 160.0),
+        (6.0, 60.0),
+    ];
+    let ended = [
+        (6.0, 20.0),
+        (12.0, 40.0),
+        (6.0, 20.0),
+        (12.0, 300.0),
+        (6.0, 100.0),
+    ];
+    for (reduced, due) in [("NO", held), ("YES", ended)] {
+        let domain = "com.apple.Accessibility";
+        let setting = [domain, "ReduceMotionEnabled", "-bool", reduced];
+        simctl(&[&["spawn", &device.id, "defaults", "write"], &setting[..]].concat())?;
+        let pid = device.start(&product, &[])?;
+        let (mut seen, mut follows) = ([None; 5], false);
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            seen = [0, 1, 2, 3, 4].map(|lane| box_and_ring(&image, lane));
+            let point = seen[0].map_or(1.0, |(first, _)| (first[2] - first[0] + 1) as f64 / 20.0);
+            follows = (0..5).all(|lane| {
+                let (width, height) = due[lane];
+                // A slow machine captures late. Allow a twentieth of the remaining growth.
+                let late = (ended[lane].1 - height) / 20.0;
+                seen[lane].is_some_and(|(edges, ring)| {
+                    let tall = (edges[3] - edges[1] + 1) as f64 / point;
+                    (tall - height).abs() < 1.0 + late.abs()
+                        && ring
+                            .iter()
+                            .all(|&side| (side as f64 / point - width).abs() < 1.0)
+                })
+            });
+            if follows {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        eprintln!("Reduce Motion {reduced}, edges of each box and width of its ring: {seen:?}");
+        if !follows {
+            return Err("a shadow left its box".into());
+        }
+        device.stop(pid)?;
+    }
+    device.delete()
+}
+
+/// Each box is held halfway through a transition, above a still box of the size it has then. The
+/// fourth one closes, and its transition is the only one that also changes the width. The fifth and sixth
+/// change their opacity on the way, so the paint of one leaves the view and that of the other joins.
+#[test]
+#[ignore = "measures gradients and inset shadows in moving boxes on an iOS simulator"]
+fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let lines = "linear-gradient(45deg, rgba(255,0,0,0.6), rgba(0,0,255,0.6)), radial-gradient(circle, #ffff00, #0000ff)";
+    let turned = "repeating-linear-gradient(45deg, rgba(255,0,0,0.6) 5px, rgba(0,0,255,0.6) 25px, rgba(255,0,0,0.6) 45px), conic-gradient(from 30deg at 50% 40%, #ffff00, #0000ff, #ffff00)";
+    let ring = "box-shadow=\"inset 0 0 0 8px #00ff00\"";
+    let height = "transition=\"height 2000s linear -1000s\"";
+    // The first and the last size of each box, its paint and its transition.
+    let boxes = [
+        (
+            [40, 60],
+            [40, 240],
+            format!("background-image=\"{lines}\""),
+            height,
+        ),
+        (
+            [40, 240],
+            [40, 60],
+            format!("background-color=\"#404040\" border-radius=12 {ring}"),
+            height,
+        ),
+        // The nested layers must cover the larger box until the shrink finishes.
+        (
+            [40, 240],
+            [40, 60],
+            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{turned}\""),
+            height,
+        ),
+        (
+            [60, 240],
+            [20, 0],
+            "background-image=\"linear-gradient(#ff0000, #0000ff)\"".to_owned(),
+            "-exact-layout-transition=\"2000s linear -1000s\"",
+        ),
+        (
+            [40, 60],
+            [40, 240],
+            "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 1 : 0.5) background-color=\"#0000ff\"".to_owned(),
+            height,
+        ),
+        (
+            [40, 60],
+            [40, 240],
+            "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 0.5 : 1) background-color=\"#0000ff\"".to_owned(),
+            height,
+        ),
+        // A 48px stop moves from 80% to 20%. Halfway through the transition it is at 50%.
+        (
+            [40, 60],
+            [40, 240],
+            r#"background-image="linear-gradient(red 48px, blue 48px)""#.to_owned(),
+            height,
+        ),
+        // A new declaration takes effect at once, even if both declarations use px.
+        (
+            [40, 60],
+            [40, 240],
+            r#"background-image=(moved ? "linear-gradient(red 180px, blue 180px)" : "linear-gradient(red 15px, blue 15px)")"#.to_owned(),
+            height,
+        ),
+    ];
+    let row = |moves: bool| {
+        let mut lanes = String::from("      row height=250:\n");
+        for (from, to, paint, motion) in &boxes {
+            let size = [0, 1].map(|axis| match (from[axis], to[axis]) {
+                (from, to) if moves && from != to => format!("(moved ? {to} : {from})"),
+                (from, to) => ((from + to) / 2).to_string(),
+            });
+            let motion = if moves { motion } else { "" };
+            let paint = if moves {
+                paint.clone()
+            } else {
+                paint.replace("48px", "50%").replace("180px", "75%")
+            };
+            lanes += &format!("        column width=\"12.5%\" height=250 align-items=\"center\" justify-content=\"{}\":\n          view width={} height={} box-sizing=\"border-box\" {paint} {motion}:\n            box width=1 height=1\n", if paint.contains("later") { "center" } else { "flex-start" }, size[0], size[1]);
+        }
+        lanes
+    };
+    let source = super::paint_source(&format!(
+        "component App:\n  state moved = false\n  state later = false\n  task start mount:\n    after(300, move)\n  task next mount:\n    after(900, change)\n  action move:\n    moved = true\n  action change:\n    later = true\n  view:\n    column height=\"100%\" background-color=\"#000000\" padding-top=100:\n{}{}",
+        row(true),
+        row(false),
+    ))?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "moving-gradients",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("moving-gradients-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut differs = [0; 8];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        let lit = |x, y| image.rgb(x, y).iter().any(|&channel| channel > 40);
+        // The app fades in at launch, and the opacity changes after the resize starts. The fourth
+        // box then has pure red, and the fifth one is opaque blue.
+        let full = |lane: usize, channel: usize| {
+            let x = image.width * (2 * lane + 1) / 16;
+            (0..image.height).any(|y| image.rgb(x, y)[channel] > 240)
+        };
+        if !full(3, 0) || !full(4, 2) {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        // The still boxes stand in the lower half, below the first black row above them.
+        let x = image.width / 16;
+        let Some(low) = (0..image.height * 3 / 4).rev().find(|&y| lit(x, y)) else {
+            continue;
+        };
+        let Some(gap) = (0..low).rev().find(|&y| !lit(x, y)) else {
+            continue;
+        };
+        let (still, tall) = (gap + 1, low - gap);
+        // A row is 250 points high, and the first box 150.
+        let Some(live) = still.checked_sub((tall * 250 + 75) / 150) else {
+            continue;
+        };
+        differs = std::array::from_fn(|lane| {
+            let xs = lane * image.width / 8..(lane + 1) * image.width / 8;
+            (0..tall * 240 / 150)
+                .flat_map(|y| xs.clone().map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let (a, b) = (image.rgb(x, live + y), image.rgb(x, still + y));
+                    a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 40)
+                })
+                .count()
+        });
+        // Halfway is a moment, so an edge can be a pixel off. The smallest box has 43,200 pixels.
+        if differs.iter().all(|&count| count < 1500) {
+            eprintln!("Pixels of each moving box that differ from the still one: {differs:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("a gradient or an inset shadow left its box, wrong pixels: {differs:?}").into())
+}
+
+#[test]
+#[ignore = "samples the label in a simulator window"]
+fn shared_label_moves_between_rows() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"style Move:
+  -exact-layout-transition="2000s linear -1000s"
+  color="#ff0000"
+  font-size=32
+component Search:
+  state editing = false
+  state restored = false
+  task start mount:
+    after(300, restore)
+  task move mount:
+    after(1200, toggle)
+  action restore:
+    motion(transition="none")
+    restored = true
+  action toggle:
+    editing = true
+  view:
+    scroll height="100%" background-color="#000000":
+      column padding-top=160:
+        if restored:
+          row:
+            text "Find" color="#0000ff" sharedElement="still" -exact-layout-transition="2000s linear -1000s"
+        else:
+          row justify-content="center":
+            text "Find" color="#0000ff" sharedElement="still" -exact-layout-transition="2000s linear -1000s"
+        if editing:
+          row:
+            text "Step" color="#00ff00" sharedElement="step" -exact-layout-transition="0s 2000s"
+          row gap=8:
+            text "Find" sharedElement="label" class=Move
+            input aria-label="Query"
+          row justify-content="center":
+            text "Find" sharedElement="back" class=Move
+        else:
+          row justify-content="center":
+            text "Step" color="#00ff00" sharedElement="step" -exact-layout-transition="0s 2000s"
+          row justify-content="center":
+            text "Find" sharedElement="label" class=Move
+          row:
+            text "Find" sharedElement="back" class=Move
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "shared-label",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("mo-shared-label-rest-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    for reduced in ["NO", "YES"] {
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        let mut edges = [(usize::MAX, 0); 2];
+        let mut ok = false;
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            let mut rows = Vec::new();
+            let mut still = image.width;
+            let mut step = image.width;
+            for y in 0..image.height {
+                let mut red = (0..image.width).filter(|&x| {
+                    match image.rgb(x, y) {
+                        [0..=50, 0..=50, 200..=255] => still = still.min(x),
+                        [0..=50, 200..=255, 0..=50] => step = step.min(x),
+                        [200..=255, 0..=50, 0..=50] => return true,
+                        _ => {}
+                    }
+                    false
+                });
+                if let Some(x) = red.next() {
+                    rows.push((y, x, red.next_back().unwrap_or(x)));
+                }
+            }
+            let (Some(&(top, _, _)), Some(&(bottom, _, _))) = (rows.first(), rows.last()) else {
+                continue;
+            };
+            edges = [(usize::MAX, 0); 2];
+            for (y, left, right) in rows {
+                let (start, end) = &mut edges[usize::from(y > (top + bottom) / 2)];
+                *start = (*start).min(left);
+                *end = (*end).max(right);
+            }
+            let [(a, b), (c, d)] = edges;
+            if b <= a || d <= c {
+                continue;
+            }
+            let near = |x: usize, ratio: f64| (x as f64 / image.width as f64 - ratio).abs() < 0.05;
+            ok = near(still, 0.0)
+                && (b - a).abs_diff(d - c) <= 3
+                && if reduced == "YES" {
+                    near(a, 0.0) && near(c, 0.4) && near(step, 0.0)
+                } else {
+                    near(a, 0.2) && near(c, 0.2) && near(step, 0.45)
+                };
+            if ok {
+                break;
+            }
+        }
+        device.stop(pid)?;
+        eprintln!("Reduce Motion {reduced} {edges:?}");
+        if !ok {
+            return Err("labels outside expected positions".into());
+        }
+    }
+    device.delete()
+}
+
+#[test]
+#[ignore = "samples a cropped picture in a simulator window"]
+fn shared_picture_grows_from_its_thumbnail() -> Result<()> {
+    use std::io::{BufRead, Write};
+
+    let _lease = super::super::appearance_lease()?;
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.set_nonblocking(true)?;
+    let source = super::paint_source(
+        &r##"style Move:
+  -exact-layout-transition="2000s linear -1000s"
+component Photos:
+  state open = false
+  state ready = false
+  action loaded:
+    ready = true
+  action show:
+    open = true
+  view:
+    column height="100%" padding-top=160 background-color="#000000":
+      if open && ready:
+        column margin-left=120:
+          image "assets/large.png" alt="Large" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move
+        image "http://HELD/full" loading="lazy" alt="Pending" position="absolute" left=20 top=470 width=20 height=20 object-fit="scale-down" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/full" loading="lazy" alt="Cropped" position="absolute" left=70 top=470 width=20 height=20 object-fit="scale-down" sharedElement="crop" -exact-layout-transition="100ms linear"
+      else:
+        image "assets/thumb.png" load=loaded alt="Small" width=80 height=80 object-fit="cover" border-radius=20 sharedElement="photo" class=Move
+        image "assets/thumb.png" alt="Pending" position="absolute" left=120 top=470 width=40 height=20 object-fit="contain" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/thumb" load=show alt="Cropped" position="absolute" left=180 top=470 width=10 height=4 object-fit="none" sharedElement="crop" -exact-layout-transition="100ms linear"
+"##.replace("HELD", &server.local_addr()?.to_string()),
+    )?;
+    let assets = source.with_file_name("assets");
+    fs::create_dir_all(&assets)?;
+    // The middle stripe occupies half the uncropped width.
+    for (file, stripe) in [("thumb", [0, 255, 0]), ("large", [255, 0, 0])] {
+        let mut encoder = png::Encoder::new(
+            fs::File::create(assets.join(format!("{file}.png")))?,
+            40,
+            20,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        let pixels: Vec<u8> = (0..800)
+            .flat_map(|i| {
+                if (10..30).contains(&(i % 40)) {
+                    stripe
+                } else {
+                    [0, 0, 255]
+                }
+            })
+            .collect();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "shared-picture",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("shared-picture-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    for reduced in ["NO", "YES"] {
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        // In a 160 by 100 box, cover is 200 wide and contain is 160.
+        let expected = if reduced == "YES" {
+            [120, 240, 120, 120]
+        } else {
+            [60, 160, 90, 90]
+        };
+        let matches = |values: [usize; 4]| {
+            values
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 2)
+        };
+        let mut measured = [0; 4];
+        let mut pending = 0;
+        let mut cropped = 0;
+        let mut full = None;
+        let mut failed = false;
+        let mut landed = false;
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            if let Ok((mut socket, _)) = server.accept() {
+                socket.set_nonblocking(false)?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut request = String::new();
+                BufReader::new(&socket).read_line(&mut request)?;
+                if request.starts_with("GET /thumb ") {
+                    let photo = fs::read(assets.join("thumb.png"))?;
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        photo.len()
+                    )?;
+                    socket.write_all(&photo)?;
+                } else {
+                    assert!(request.starts_with("GET /full "));
+                    full = Some(socket);
+                }
+            }
+            let mut rows = Vec::new();
+            // Below the long flight a second photo lands while its response is
+            // held. Its 40 by 20 thumbnail scales down to a 10 pt green stripe.
+            let green = |left: usize| {
+                (400 * 3..image.height)
+                    .map(|y| {
+                        (left * 3..(left + 50) * 3)
+                            .filter(|&x| matches!(image.rgb(x, y), [0..=50, 200..=255, 0..=50]))
+                            .count()
+                    })
+                    .max()
+                    .unwrap()
+            };
+            pending = green(0);
+            cropped = green(50);
+            for y in 0..400 * 3 {
+                let mut left = image.width;
+                let mut right = 0;
+                let mut red = 0;
+                for x in 0..image.width {
+                    match image.rgb(x, y) {
+                        [r, 0..=50, b] if r > b && *r >= 120 => red += 1,
+                        [0..=50, 0..=50, 200..=255] | [0..=50, 200..=255, 0..=50] => (),
+                        _ => continue,
+                    }
+                    left = left.min(x);
+                    right = x;
+                }
+                if right > left {
+                    rows.push((left, right + 1 - left, red));
+                }
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            let (x, w, stripe) = rows[rows.len() / 2];
+            measured = [x, w, stripe, rows.len()].map(|v| (v + 1) / 3);
+            if !matches(measured) {
+                continue;
+            }
+            if reduced == "YES" || (failed && pending == 0 && cropped == 0) {
+                break;
+            }
+            if !failed && pending.abs_diff(30) <= 3 {
+                if !landed {
+                    landed = true;
+                    continue;
+                }
+                let Some(mut socket) = full.take() else {
+                    continue;
+                };
+                // At 3x, none clipped the source to 30 by 12 pixels. Its original
+                // 40 pt width selects aspect fit in the new 20 pt box.
+                eprintln!("borrowed stripe width {pending}px, cropped {cropped}px");
+                assert!(cropped.abs_diff(40) <= 3, "cropped stripe {cropped}px");
+                socket.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )?;
+                failed = true;
+            }
+        }
+        device.stop(pid)?;
+        eprintln!("Reduce Motion {reduced} [x, width, red stripe, height] {measured:?}");
+        assert!(matches(measured), "expected {expected:?}, saw {measured:?}");
+        assert_eq!(failed, reduced == "NO", "borrowed stripe {pending}px");
+        assert_eq!(cropped, 0, "cropped thumbnail survived the failed request");
+        assert_eq!(pending, 0, "thumbnail survived the failed request");
+    }
+    device.delete()
 }

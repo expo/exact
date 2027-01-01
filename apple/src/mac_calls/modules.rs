@@ -6,13 +6,13 @@ use exact_js_ibex::LocalCall;
 use std::{collections::BTreeMap, sync::mpsc};
 
 #[cfg(feature = "data-actor")]
-use super::actor::{Actor, Lease};
+use super::actor::{Actor, Lease, Owner};
 #[cfg(feature = "data-actor")]
 use exact_js_ibex::actor::ActorOperation;
 
 pub(super) struct Dispatch {
     #[cfg(feature = "data-actor")]
-    pub(super) actor: Option<(ActorOperation, Lease)>,
+    pub(super) actor: Option<(ActorOperation, Owner)>,
     pub(super) capability: Ticket,
     pub(super) request: exact_js_ibex::LocalRequest,
 }
@@ -20,7 +20,7 @@ pub(super) struct Dispatch {
 pub(super) struct Completion {
     #[cfg(feature = "data-actor")]
     actor: Option<(ActorOperation, Lease, Ticket)>,
-    ticket: u64,
+    pub(super) ticket: u64,
     id: u64,
     result: Option<ModuleResult>,
 }
@@ -29,19 +29,28 @@ impl Dispatch {
     pub(super) fn bind(self, worker: mpsc::Sender<Request>) -> Nested<Ticket> {
         let ticket = Interim::info(&self.capability).ticket;
         let id = self.request.id;
+        #[cfg(feature = "script-streams")]
+        let pull = self.request.operation == crate::app_modules::YIELD;
         #[cfg(feature = "data-actor")]
-        let actor = self
-            .actor
-            .map(|(op, lease)| (op, lease, self.capability.clone()));
+        let (op, owner) = self.actor.unzip();
+        #[cfg(feature = "data-actor")]
+        let actor = op
+            .zip(owner.as_ref())
+            .map(|(op, owner)| (op, owner.lease.clone(), self.capability.clone()));
         Nested {
             capability: self.capability,
             request: self.request,
             complete: crate::app_modules::Completion {
+                #[cfg(feature = "script-streams")]
+                id,
                 #[cfg(feature = "data-actor")]
-                actor: actor.as_ref().map(|(_, lease, _)| lease.clone()),
+                actor: owner,
                 send: Box::new(move |result| {
                     let _ = worker.send(Request::Complete(Completion {
                         ticket,
+                        #[cfg(feature = "script-streams")]
+                        id: if pull { 0 } else { id },
+                        #[cfg(not(feature = "script-streams"))]
                         id,
                         result,
                         #[cfg(feature = "data-actor")]
@@ -57,7 +66,7 @@ pub(super) struct Jobs {
     #[cfg(feature = "data-actor")]
     pub(super) actor: Actor,
     live: BTreeMap<u64, (Ticket, LocalCall)>,
-    dispatch: mpsc::Sender<Dispatch>,
+    pub(super) dispatch: mpsc::Sender<Dispatch>,
 }
 
 impl Jobs {
@@ -90,7 +99,7 @@ impl Jobs {
                 answers.push((call.capability, reply));
                 continue;
             }
-            let Some(ibex) = runtime.ibex.as_ref().ok().and_then(|vm| vm.carrier()) else {
+            let Ok(ibex) = &runtime.ibex else {
                 answers.push((
                     call.capability,
                     Runtime::unavailable("app worker did not start"),
@@ -98,10 +107,12 @@ impl Jobs {
                 continue;
             };
             #[cfg(feature = "data-actor")]
-            if self.actor.name == call.source {
+            if self.actor.sources.find(&call.source).is_some() {
                 answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }
+            #[cfg(any(exact_app_http, test))]
+            super::Calls::enter(&runtime.http, Interim::info(&call.capability).ticket);
             let job = ibex.start_local_answer(&call, call.capability.info().kind());
             self.resume(call.capability, job, &mut answers);
         }
@@ -117,6 +128,13 @@ impl Jobs {
         let Some((capability, mut job)) = self.live.remove(&done.ticket) else {
             return answers;
         };
+        // Request numbers start at one. A pull acknowledges a yield, not a promise.
+        #[cfg(feature = "script-streams")]
+        if done.id == 0 && done.result.is_some() {
+            job.pull();
+            self.resume(capability, job, &mut answers);
+            return answers;
+        }
         if done
             .result
             .is_some_and(|result| job.complete_reply(done.id, result).is_ok())
@@ -130,6 +148,11 @@ impl Jobs {
 
     fn resume(&mut self, capability: Ticket, mut job: LocalCall, answers: &mut Answers) {
         if let Some(reply) = job.take_reply() {
+            #[cfg(feature = "script-streams")]
+            if job.has_yielded() && matches!(reply, super::Reply::Called(Ok(_))) {
+                self.publish(capability, 0, Vec::new());
+                return;
+            }
             answers.push((capability, reply));
             return;
         }
@@ -148,6 +171,26 @@ impl Jobs {
                 return;
             }
         }
+        #[cfg(feature = "script-streams")]
+        if let Some((sequence, value)) = job.take_value() {
+            self.publish(capability.clone(), sequence, value);
+        }
         self.live.insert(ticket, (capability, job));
+    }
+
+    /// Sequence zero ends a nonempty iterator without publishing the last value again.
+    #[cfg(feature = "script-streams")]
+    fn publish(&self, capability: Ticket, sequence: u64, value: Vec<u8>) {
+        let _ = self.dispatch.send(Dispatch {
+            #[cfg(feature = "data-actor")]
+            actor: None,
+            capability,
+            request: exact_js_ibex::LocalRequest {
+                id: sequence,
+                package: String::new(),
+                operation: crate::app_modules::YIELD.into(),
+                args: value,
+            },
+        });
     }
 }

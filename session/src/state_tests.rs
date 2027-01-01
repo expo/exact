@@ -791,19 +791,35 @@ fn cli_command(
     if verb == "scroll" {
         args.insert("to", Some(exact_op::Arg::String("end".into())));
         args.insert("by", None);
+        args.insert("drag-ms", None);
+    }
+    if verb == "press" {
+        args.insert("action", None);
     }
     let request = exact_op::Request {
         verb,
         host: None,
         target: Some(target.into()),
+        more: vec![],
         flags: Default::default(),
         args,
         argv: vec![],
         cwd: app.0.clone(),
     };
+    /// Connects once the command is over. One that ends or panics without connecting
+    /// would leave the `accept` below waiting forever.
+    struct Ended<'a>(&'a Path);
+    impl Drop for Ended<'_> {
+        fn drop(&mut self) {
+            let _ = std::os::unix::net::UnixStream::connect(self.0);
+        }
+    }
     let mut largest = 0;
     let outcome = std::thread::scope(|scope| {
-        let owner = scope.spawn(|| handler(&request));
+        let owner = scope.spawn(|| {
+            let _ended = Ended(&socket);
+            handler(&request)
+        });
         let (mut stream, _) = listener.accept().unwrap();
         let mut input = std::io::BufReader::new(stream.try_clone().unwrap());
         while let Some(api::Request { seq, op }) = api::receive(&mut input).unwrap() {
@@ -1450,6 +1466,9 @@ fn first_turns_request_reads_and_absorbs_the_factory_open() {
     assert_eq!(turns[0].cause, Cause::Open("/".into()));
     assert_eq!(crate::api::parse_checkpoint(&checkpoint).unwrap().0, 1);
 }
+
+#[path = "state_tests/motion_end_tests.rs"]
+mod motion_end;
 
 #[path = "state_tests/reader_tests.rs"]
 mod reader;

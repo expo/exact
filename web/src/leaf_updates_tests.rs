@@ -23,22 +23,20 @@ fn leaf_updates_require_direct_leaf_reads_and_refuse_every_missing_hook() {
         )
         .is_err());
     }
-    for flat in [false, true] {
-        plan.facts.flat_view.set(flat);
-        let region = crate::bindings::region_store(flat);
-        let anchors = HOOKS.iter().map(|(from, _)| *from).chain([region.as_str()]);
-        let source = anchors.clone().collect::<Vec<_>>().join("\n");
-        assert!(wire(&plan, source.clone()).is_ok());
-        for from in anchors {
-            for to in [String::new(), from.repeat(2)] {
-                assert!(wire(&plan, source.replace(from, &to)).is_err(), "{from}");
-            }
-        }
+    let attach = "node._row=row;";
+    assert!(wire(&plan, attach.into()).is_ok());
+    for to in [String::new(), attach.repeat(2)] {
+        assert!(wire(&plan, to).is_err());
     }
-    let caches = crate::bindings::cache_declarations(&plan);
-    assert!(runtime(&plan, caches.into()).is_ok());
-    assert!(runtime(&plan, String::new()).is_err());
-    assert!(runtime(&plan, caches.repeat(2)).is_err());
+    let shared = include_str!("../../apps/web-fixture/turn-shop/app.contract")
+        .replace(
+            "  derive rows =",
+            "  derive count = quantity.trim()\n  derive rows =",
+        )
+        .replace("if item.id == 0:", "if item.id == 0 && count != \"\":");
+    let compiled = fixture(&shared);
+    assert!(slots(&Plan::new(&compiled)).is_empty());
+
     for expression in ["quantity.trim()", "quantity + \"x\""] {
         let source = include_str!("../../apps/web-fixture/turn-shop/app.contract").replace(
             "text quantity testId=",
@@ -53,14 +51,20 @@ fn leaf_updates_require_direct_leaf_reads_and_refuse_every_missing_hook() {
 }
 
 #[test]
-fn leaf_work_counts_every_iteration_and_refuses_missing_hooks() {
+fn leaf_work_counts_every_call_and_iteration() {
     let source = include_str!("leaf-updates.js");
-    assert!(instrument(source).is_ok());
-    for from in WORK {
-        for to in [String::new(), from.repeat(2)] {
-            assert!(instrument(&source.replace(from, &to)).is_err(), "{from}");
+    let work = crate::tests::form(source, &["work"]);
+    let count = "$work.leafWork++;";
+    for from in ["function leaf", "for(const ", "for(let "] {
+        for (at, _) in work.match_indices(from) {
+            let line = work[at..].lines().next().unwrap();
+            let (header, body) = line.split_once("{").unwrap();
+            // Clearing the caches and wrapping both stores do no work for a leaf.
+            let whole = header.contains("leafClear") || header.contains("[kind,cache]");
+            assert_eq!(body.starts_with(count), !whole, "{header}");
         }
     }
+    assert!(!crate::tests::form(source, &[]).contains(count));
 }
 
 #[test]
@@ -84,6 +88,11 @@ fn only_passive_resource_items_elide_scopes_in_release() {
             true,
         ),
         ("key=note.id", "key=currentId", true),
+        (
+            "component App:",
+            "type Device = { width: number }\ncomponent App:\n  resource device = exactViewport() as shape Device",
+            true,
+        ),
     ] {
         let compiled = fixture(&source.replacen(from, to, 1));
         let mut plan = Plan::new(&compiled);
@@ -92,4 +101,58 @@ fn only_passive_resource_items_elide_scopes_in_release() {
         plan.facts.release_single_session = true;
         assert_eq!(crate::bindings::scoped(&plan), scoped, "{to}");
     }
+}
+
+#[test]
+fn a_list_that_reuses_its_elements_redraws_a_shared_text() {
+    let source = "component App:\n  state word = \"a\"\n  action next:\n    word = `${word}b`\n  view:\n    column:\n      list virtualized=true height=360 estimated-item-height=36:\n        for i in range(200) key=i:\n          row height=36:\n            text word\n      button \"Next\" press=next\n";
+    for source in [
+        source,
+        &source.replace(
+            "virtualized=true height=360 estimated-item-height=36",
+            "height=360",
+        ),
+    ] {
+        let compiled = fixture(source);
+        let plan = Plan::new(&compiled);
+        plan.facts.binding_graph.set(true);
+        assert_eq!(enabled(&plan), !source.contains("virtualized"));
+        crate::expr_tests::build(source).unwrap();
+    }
+}
+
+#[test]
+fn only_the_row_of_a_component_depends_on_its_arguments() {
+    // Two uses keep the component. The compiler inlines one.
+    let rows = |label: &str| {
+        let compiled = fixture(&format!(
+            "component App:\n  state word = \"a\"\n  derive loud = `${{word}}!`\n  action next:\n    word = `${{word}}b`\n  view:\n    column:\n      button \"Next\" press=next\n      column:\n        Badge(label={label})\n        Badge(label=\"fixed\")\n      column:\n        for i in range(3) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n"
+        ));
+        let plan = Plan::new(&compiled);
+        plan.facts.binding_graph.set(true);
+        assert!(enabled(&plan), "{label}");
+        let rows = plan.nodes_at(Some(NodesId(0)), None).map(|(id, _)| {
+            let scope = Default::default();
+            let row = crate::bindings::row_plan(&plan, id, &scope).unwrap();
+            let reads = row.deps.contains(&"s0".into());
+            // A pane that can be covered has a cache of its own.
+            let mut census = crate::census::Census::default();
+            let pane = crate::bindings::hidden(
+                &plan,
+                id,
+                &scope,
+                ",inert:covered",
+                false,
+                "rows".into(),
+                &mut census,
+            );
+            assert_eq!(pane.unwrap().contains("s0"), reads, "{label}");
+            reads
+        });
+        rows.collect::<Vec<_>>()
+    };
+    // The button, the badges and the list.
+    assert_eq!(rows("\"fixed\""), [false, false, false]);
+    assert_eq!(rows("word"), [false, true, false]);
+    assert_eq!(rows("loud"), [false, true, false]);
 }

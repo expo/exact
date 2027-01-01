@@ -29,7 +29,7 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
         let walk = walk::walk(&make, &mut World::new(None), &["/".into()], &context, &opts)?;
         let w = &walk.requests;
         let actual = (w.requests, w.forks, w.replayed_inputs, w.outcomes);
-        let bound = 5 * requests;
+        let bound = 6 * requests;
         let expected = (requests, bound, bound, bound);
         println!(
             "HTTP releases, forks, replayed inputs and deliveries {actual:?}, {:?} elapsed",
@@ -47,6 +47,20 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
 }
 
 #[test]
+fn the_http_failure_set_keeps_unsent_distinct_from_network() {
+    use std::collections::BTreeSet;
+    let expected = BTreeSet::from(
+        ["Network", "Timeout", "Refused", "Status", "Decode", "Unsent"].map(str::to_owned),
+    );
+    let kinds =
+        |failures: [FailureKind; 6]| BTreeSet::from(failures.map(|kind| format!("{kind:?}")));
+    assert_eq!(kinds(FAILURES), expected);
+    let seed =
+        FAILURES.map(|kind| if kind == FailureKind::Unsent { FailureKind::Network } else { kind });
+    assert_ne!(kinds(seed), expected);
+}
+
+#[test]
 fn failure_work_is_bounded_by_releases_and_the_length_of_their_paths() {
     failure_law(None).unwrap();
 }
@@ -55,7 +69,7 @@ fn failure_work_is_bounded_by_releases_and_the_length_of_their_paths() {
 fn seeded_extra_failure_is_refused_at_both_sizes() {
     assert_eq!(
         failure_law(Some(Seed::RequestExtraFailure)).unwrap_err(),
-        "expected (1, 5, 5, 5), counted (1, 6, 6, 6); expected (8, 40, 40, 40), counted (8, 48, 48, 48)"
+        "expected (1, 6, 6, 6), counted (1, 7, 7, 7); expected (8, 48, 48, 48), counted (8, 56, 56, 56)"
     );
 }
 
@@ -197,14 +211,20 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
             false,
         );
         let actual = (checks.outcomes, checks.candidates.len() as u64, attempts.get());
-        let expected = (5 * releases, 5 * releases, 5 * releases);
+        let expected = (6 * releases, 6 * releases, 6 * releases);
         println!(
             "{releases} releases: {actual:?} (deliveries, candidates, prefix replays), {:?}",
             timer.elapsed()
         );
+        let report = claim.to_string();
+        if report.contains("fixture.example")
+            || (0..releases).any(|n| report.matches(&format!("item{n}")).count() != 1)
+        {
+            errors.push(format!("expected each target once without request URLs: {report}"));
+        }
         if actual != expected
             || claim.verdict() != "unknown"
-            || !claim.to_string().contains("fixture refuses the prefix replay")
+            || !report.contains("fixture refuses the prefix replay")
         {
             errors.push(format!("expected {expected:?}; counted {actual:?}; {claim}"));
         }
@@ -224,8 +244,8 @@ fn failure_witness_work_is_bounded_by_candidates() {
 #[test]
 fn seeded_a_second_replay_of_the_same_failure_witness_is_refused() {
     let why = witness_work(Some(Seed::RequestExtraWitness)).unwrap_err();
-    assert!(why.contains("expected (5, 5, 5); counted (5, 5, 10)"), "{why}");
-    assert!(why.contains("expected (40, 40, 40); counted (40, 40, 80)"), "{why}");
+    assert!(why.contains("expected (6, 6, 6); counted (6, 6, 12)"), "{why}");
+    assert!(why.contains("expected (48, 48, 48); counted (48, 48, 96)"), "{why}");
     println!("{why}");
 }
 
@@ -250,7 +270,7 @@ fn a_spent_commit_refusal_completes_the_http_probes() {
     );
     assert_eq!(
         (walked.requests.outcomes, walked.requests.gap.is_none(), results.verdict()),
-        (5, true, "held"),
+        (6, true, "held"),
         "failure gap {:?}; result probe {results}",
         walked.requests.gap
     );
@@ -463,7 +483,8 @@ component App:
         source += "component Badge:\n  props:\n    id: string\n  view:\n    text id testId=id\n";
         std::fs::write(&entry, source).unwrap();
         let start = Instant::now();
-        let (_, expanded) = crate::verification_program(&dir.0).unwrap();
+        let (_, expanded) =
+            crate::verification_program(&mut contract::CompileSession::new(), &dir.0).unwrap();
         let (_, development) = contract::load_program(&entry).unwrap();
         assert_eq!(expanded.instances.len(), count + 1);
         assert_eq!(expanded.root, development.root);
@@ -485,7 +506,7 @@ component App:
         let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let walked =
             walk::walk(&make, &mut World::new(None), &["/".into()], &context, &options).unwrap();
-        assert_eq!(walked.requests.candidates.len(), 5);
+        assert_eq!(walked.requests.candidates.len(), 6);
         let candidate = &walked.requests.candidates[0];
         let counts = std::cell::RefCell::new(Vec::new());
         let read = |client: &Client| {
@@ -624,4 +645,82 @@ fn verify_walks_isolated_origin_and_account_collections() {
         assert!(receipt.world().iter().any(|line| line.contains("isolated")));
         assert!(!dir.0.join(".exact/data").exists());
     }
+}
+
+#[test]
+fn verify_answers_the_account_fields_that_a_collection_app_declares() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let notes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/release");
+    std::fs::copy(notes.join("app.json"), dir.0.join("app.json")).unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string }
+type Account = { state: string }
+collection notes: Note key id origin:
+  order (id)
+  partition account keep-sealed
+component App:
+  resource account = exactAccount() as shape Account
+  view:
+    column:
+      text account.state testId="state"
+      list virtualized=true height=200 estimated-item-height=40:
+        for note in notes:
+          text note.id
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        "test \"signed out\":\n  expect text \"state\" == \"signed-out\"\n",
+    )
+    .unwrap();
+    let options = Options { depth: 1, ..Options::default() };
+    let receipt = crate::verify(&dir.0, &options, exact_session::built_carrier(), None).unwrap();
+    assert_eq!(receipt.properties()[0].verdict(), "held", "{receipt:?}");
+}
+
+#[test]
+fn verify_delivers_authored_events_and_limits_its_walk_claim() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.chat","name":"Chat"},"event_streams":{"message":{"on_event":"received"}}}"#,
+    ).unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"source chat() -> string:
+  url "https://chat.example/messages"
+component Chat:
+  state history = ""
+  resource message = chat() as shape string else empty()
+  action received:
+    history = history + message
+  view:
+    text history
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"answer events "message" with [at 99 "Hi", at 100 "!"]
+test "both":
+  clock +100
+  expect state history == "Hi!"
+test "too soon":
+  clock +99
+  expect state history == "Hi!"
+"#,
+    )
+    .unwrap();
+    let receipt = crate::verify(
+        &dir.0,
+        &Options { depth: 0, ..Options::default() },
+        exact_session::built_carrier(),
+        None,
+    )
+    .unwrap();
+    assert!(receipt.world().iter().any(|s| s.contains("omits stream events")));
+    assert_eq!(receipt.properties()[0].verdict(), "held", "{receipt:?}");
+    assert_eq!(receipt.properties()[1].verdict(), "false", "{receipt:?}");
 }

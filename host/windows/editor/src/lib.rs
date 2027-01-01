@@ -4,28 +4,79 @@ use ropey::Rope;
 use ropey::RopeSlice;
 use std::{borrow::Cow, ops::Range};
 
+pub mod draft;
 #[cfg(feature = "markdown")]
 mod markdown;
+pub mod share;
 #[cfg(windows)]
 pub mod tsf;
 #[cfg(feature = "markdown")]
-pub use markdown::{Format, Heading, Markdown, Outline};
+pub use markdown::{Format, Formatting, Heading, Markdown, Outline};
 
-/// The range is relative to a hard paragraph, in UTF-16 units.
-#[derive(Debug, PartialEq, Default)]
+/// UTF-16 offsets in the document, relative to one hard paragraph during layout.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Decoration {
     pub range: Range<usize>,
     pub rgba: u32,
     pub italic: bool,
     pub bold: bool,
     pub strike: bool,
+    #[cfg(feature = "decorations")]
+    pub source: Option<SourceStyle>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(feature = "decorations")]
+impl Decoration {
+    pub fn field_ink(&self, contrast: bool) -> u32 {
+        if contrast {
+            0
+        } else {
+            self.rgba
+        }
+    }
+
+    pub fn needs_text_bounds(&self) -> bool {
+        self.strike || self.source.as_ref().is_some_and(|style| style.underline)
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceStyle {
+    pub underline: bool,
+    pub monospace: bool,
+    #[cfg(feature = "markdown")]
+    pub heading: u8,
+    pub background: u32,
+    pub weight: Option<u16>,
+    /// Override an italic field with upright text.
+    pub normal: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Field {
     pub session: u64,
     pub generation: u64,
     pub node: u32,
+}
+
+/// The first row a field shows. Text above it is scrolled out of view. For a field of a single
+/// line, `hidden` is how much of the line is before the field's left edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Top {
+    /// A UTF-16 position in that row.
+    pub at: usize,
+    /// How much of the row is above the field's edge, in layout units.
+    pub hidden: f32,
+}
+
+/// What `setRangeText` selects after its edit.
+#[derive(Clone, Copy, Debug)]
+pub enum AfterReplacement {
+    Preserve,
+    Select,
+    Start,
+    End,
 }
 
 // Input can be a password. Keep the inserted text out of diagnostics.
@@ -52,6 +103,12 @@ struct Baseline {
     selection: Range<usize>,
     prefix: usize,
     suffix: usize,
+    limit: usize,
+}
+
+enum Correction {
+    Trim(Range<usize>),
+    Restore,
 }
 
 /// All positions are UTF-16 code units. Text services may split a surrogate
@@ -61,8 +118,10 @@ pub struct Document {
     displayed: u64,
     revision: u64,
     text: Rope,
+    #[cfg(feature = "decorations")]
+    runs: Option<std::sync::Arc<Vec<Decoration>>>,
     #[cfg(feature = "markdown")]
-    markdown: Option<markdown::Index>,
+    markdown: Option<Box<markdown::Index>>,
     selection: Range<usize>,
     marked: Option<Range<usize>>,
     baseline: Option<Baseline>,
@@ -89,6 +148,8 @@ impl Document {
             field,
             displayed,
             revision: 0,
+            #[cfg(feature = "decorations")]
+            runs: None,
             text,
             #[cfg(feature = "markdown")]
             markdown: None,
@@ -97,6 +158,30 @@ impl Document {
             baseline: None,
             limit: i32::MAX as usize,
         })
+    }
+
+    #[cfg(feature = "decorations")]
+    pub fn decorations(&self) -> &[Decoration] {
+        self.runs.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// Install disjoint runs for the published text. A late frame must never
+    /// move the ranges of a newer draft or interrupt a composition.
+    #[cfg(feature = "decorations")]
+    pub fn decorate(&mut self, text: &str, runs: Vec<Decoration>) -> Result<bool, Refused> {
+        if self.marked.is_some() || self.decorations() == runs || self.text != text {
+            return Ok(false);
+        }
+        let mut end = 0;
+        for run in &runs {
+            self.chars(&run.range)?;
+            if run.range.start < end || run.range.is_empty() {
+                return Err(Refused::Position);
+            }
+            end = run.range.end;
+        }
+        self.runs = (!runs.is_empty()).then(|| std::sync::Arc::new(runs));
+        Ok(true)
     }
 
     pub fn projection(&self, text: &str) -> Result<Self, Refused> {
@@ -124,6 +209,57 @@ impl Document {
 
     pub fn selection(&self) -> Range<usize> {
         self.selection.clone()
+    }
+
+    /// Clamp an action's UTF-16 offsets to the live text. A split pair belongs
+    /// to the character starting at the preceding boundary.
+    pub fn command_range(&self, offsets: [u32; 2]) -> Range<usize> {
+        let [start, end] = offsets.map(|offset| {
+            let unit = self.units().min(offset as usize);
+            self.text.char_to_utf16_cu(self.text.utf16_cu_to_char(unit))
+        });
+        start.min(end)..end
+    }
+
+    /// What `setRangeText` replaces and then selects. Offsets clamp to the text.
+    /// Without offsets the command replaces the current selection.
+    pub fn replacement(
+        &self,
+        offsets: Option<[u32; 2]>,
+        text: &str,
+        after: AfterReplacement,
+    ) -> Result<(Range<usize>, Range<usize>), Refused> {
+        let old = self.selection();
+        let range = match offsets {
+            Some([a, b]) if a <= b => {
+                (a as usize).min(self.units())..(b as usize).min(self.units())
+            }
+            Some(_) => return Err(Refused::Position),
+            None => old.clone(),
+        };
+        self.chars(&range)?;
+        let inserted = text.encode_utf16().count();
+        if inserted > self.available(range.len()) {
+            return Err(Refused::TooLong);
+        }
+        let start = range.start;
+        let end = start + inserted;
+        let shift = |offset, inside| {
+            if offset > range.end {
+                offset - range.end + end
+            } else if offset > start {
+                inside
+            } else {
+                offset
+            }
+        };
+        let selection = match after {
+            AfterReplacement::Preserve => shift(old.start, start)..shift(old.end, end),
+            AfterReplacement::Select => start..end,
+            AfterReplacement::Start => start..start,
+            AfterReplacement::End => end..end,
+        };
+        Ok((range, selection))
     }
 
     pub fn composition(&self) -> Option<Range<usize>> {
@@ -262,14 +398,22 @@ impl Document {
         Ok(())
     }
 
-    fn rejects_commit(&self) -> bool {
-        self.baseline
-            .as_ref()
-            .is_some_and(|old| self.units() > self.limit.max(old.text.len_utf16_cu()))
+    // A reading can be longer than its conversion. At commit, count only
+    // the part that replaced the original text, even if the mark moved.
+    fn correction(&self) -> Option<Correction> {
+        let old = self.baseline.as_ref()?;
+        let limit = self.limit.max(old.text.len_utf16_cu());
+        if self.units() <= limit {
+            return None;
+        }
+        let cut = self.text.utf16_cu_to_char(limit - old.suffix);
+        let end = self.text.char_to_utf16_cu(cut);
+        if end == old.prefix || self.limit < old.limit {
+            return Some(Correction::Restore);
+        }
+        Some(Correction::Trim(end..self.units() - old.suffix))
     }
 
-    /// Marked updates are unconditional. On an overlong commit, return the
-    /// corrective splice and restore the selection before the composition.
     pub fn mark(&mut self, at: Option<Range<usize>>) -> Result<Option<Edit>, Refused> {
         if let Some(range) = &at {
             self.chars(range)?;
@@ -279,16 +423,22 @@ impl Document {
                     selection: self.selection(),
                     prefix: self.units(),
                     suffix: self.units(),
+                    limit: self.limit,
                 });
             }
             self.marked = at;
             return Ok(None);
         }
         self.marked = None;
-        let reject = self.rejects_commit();
-        let Some(old) = self.baseline.take().filter(|_| reject) else {
+        let correction = self.correction();
+        let old = self.baseline.take();
+        let Some(correction) = correction else {
             return Ok(None);
         };
+        if let Correction::Trim(range) = correction {
+            return self.replace(range, "");
+        }
+        let old = old.unwrap();
         let len = old.text.len_utf16_cu();
         let start = old.text.utf16_cu_to_char(old.prefix);
         let end = old.text.utf16_cu_to_char(len - old.suffix);
@@ -344,6 +494,27 @@ impl Document {
         limit - (units - removed)
     }
 
+    fn fitting<'a>(&self, removed: usize, text: &'a str) -> Result<(&'a str, usize), Refused> {
+        Self::prefix(text, self.available(removed))
+    }
+
+    /// A failed insertion must not delete the selection.
+    fn prefix(text: &str, room: usize) -> Result<(&str, usize), Refused> {
+        let mut units = 0;
+        for (index, ch) in text.char_indices() {
+            if units + ch.len_utf16() > room {
+                return if index == 0 {
+                    Err(Refused::TooLong)
+                } else {
+                    Ok((&text[..index], units))
+                };
+            }
+            units += ch.len_utf16();
+        }
+        Ok((text, units))
+    }
+
+    #[cfg(any(windows, feature = "markdown"))]
     fn fits(&self, removed: usize, inserted: usize) -> bool {
         inserted <= self.available(removed)
     }
@@ -365,10 +536,7 @@ impl Document {
 
     pub fn replace(&mut self, at: Range<usize>, inserted: &str) -> Result<Option<Edit>, Refused> {
         let chars = self.chars(&at)?;
-        let units = inserted.encode_utf16().count();
-        if !self.fits(at.len(), units) {
-            return Err(Refused::TooLong);
-        }
+        let (inserted, units) = self.fitting(at.len(), inserted)?;
         let end = at.start + units;
         if self.text.slice(chars.clone()) == inserted {
             self.selection = end..end;
@@ -386,6 +554,23 @@ impl Document {
             );
             (index, lines)
         });
+        #[cfg(feature = "decorations")]
+        if let Some(runs) = &mut self.runs {
+            let edit = exact_schema::decorations::Edit {
+                start: at.start as u32,
+                old_end: at.end as u32,
+                new_end: end as u32,
+            };
+            let shift = |offset| edit.boundary(offset as u32) as usize;
+            let first = runs.partition_point(|run| run.range.end <= at.start);
+            if first < runs.len() {
+                let runs = std::sync::Arc::make_mut(runs);
+                for run in &mut runs[first..] {
+                    run.range = shift(run.range.start)..shift(run.range.end);
+                }
+                runs.retain(|run| !run.range.is_empty());
+            }
+        }
         self.text.remove(chars.clone());
         self.text.insert(chars.start, inserted);
         #[cfg(feature = "markdown")]
@@ -443,9 +628,13 @@ impl Document {
                 return false;
             }
             self.text = replacement;
+            #[cfg(feature = "decorations")]
+            {
+                self.runs = None;
+            }
             #[cfg(feature = "markdown")]
             if self.markdown.is_some() {
-                self.markdown = Some(markdown::Index::new(&self.text));
+                self.markdown = Some(Box::new(markdown::Index::new(&self.text)));
             }
             self.selection = end..end;
             self.revision += 1;

@@ -2,6 +2,7 @@
 use super::Keyboard;
 use exact_core_plan::{
     direct,
+    presentation::only_hint_size,
     vocab::{NodeType, PropId},
 };
 use exact_plan::{asm::Asm, BindingKind, EventKind, NodesRow, Opcode, Plan, SlotsId, TypeKind};
@@ -81,10 +82,14 @@ fn inspect(
         Some(NodeType::TextInput) => true,
         _ => return Err("use only views, text labels, text fields and plain buttons".into()),
     };
+    let display = field && matches!(surface, Surface::Display);
+    let mut max = None;
+    let mut label = "";
     let mut value = None;
     let mut read_only = None;
     let mut multiline = false;
     let mut markdown = false;
+    let hint = only_hint_size(plan, &node);
     for id in node.bindings.iter() {
         let b = plan.binding(id);
         let code = plan.code(b.expr);
@@ -114,6 +119,7 @@ fn inspect(
             Some(Placeholder) if field => {
                 direct(code, Opcode::Str).ok_or("use a constant placeholder")?;
             }
+            Some(Dataset) if hint.is_some() => {}
             Some(Markup) if allow_markdown && field && !markdown => {
                 let id = direct(code, Opcode::Str).ok_or("use a constant markup mode")?;
                 if plan.str(exact_plan::StrId(id)) != "markdown" {
@@ -121,11 +127,11 @@ fn inspect(
                 }
                 markdown = true;
             }
-            Some(Autofocus) if field && matches!(surface, Surface::Display) => {
+            Some(Autofocus) if display => {
                 if code.first() != Some(&(Opcode::Bool as u8))
                     || !exact_plan::is_literal(plan, code)
                 {
-                    return Err("use autofocus=true or autofocus=false on a permanent input".into());
+                    return Err("use autofocus=true or autofocus=false on an input".into());
                 }
             }
             Some(Spellcheck) if field => {
@@ -148,6 +154,19 @@ fn inspect(
                 let id = direct(code, Opcode::Str).ok_or("use a constant field tag")?;
                 multiline = plan.str(exact_plan::StrId(id)) == "textarea";
             }
+            Some(AccessibilityLabel) if display => {
+                let id = direct(plan.read_code(code).0, Opcode::Str)
+                    .ok_or("use a constant aria-label")?;
+                label = plan.str(exact_plan::StrId(id));
+            }
+            Some(Maxlength) if display && exact_plan::is_literal(plan, code) => {
+                max = match exact_plan::bytecode::instructions(plan.read_code(code).0).next() {
+                    Some(Ok(op)) if op.op == Opcode::Number && op.number.fract() == 0. => {
+                        Some(op.number as u32)
+                    }
+                    _ => return Err("use a whole number for maxlength".into()),
+                };
+            }
             Some(AccessibilityLabel | TestId | Id | SemanticTag | Maxlength)
                 if exact_plan::is_literal(plan, code) => {}
             Some(prop) => {
@@ -161,6 +180,11 @@ fn inspect(
 
     if !field {
         return Ok(None);
+    }
+    // A control without the page's font draws in the box of its own 16px line, which cuts taller
+    // letters. A textarea moves its hint down instead.
+    if !multiline && hint.is_some_and(|size| size > 16) {
+        return Err("set the `::placeholder font-size` of an input to at most 16".into());
     }
     let value = value.ok_or("give each field a value")?;
     let read_only = read_only.unwrap_or(false);
@@ -186,7 +210,15 @@ fn inspect(
         return Err("bind the field to a string".into());
     }
     match direct(plan.code(state.init), Opcode::Str) {
-        Some(id) if !multiline => check_input(plan.str(exact_plan::StrId(id)))?,
+        Some(id) => {
+            let initial = plan.str(exact_plan::StrId(id));
+            if !multiline {
+                check_input(initial)?;
+            }
+            if display {
+                display_limit(label, max, initial)?;
+            }
+        }
         None if !multiline || matches!(surface, Surface::Display) => {
             computed_inputs.push(plan.str(state.name).to_owned());
         }
@@ -303,9 +335,13 @@ pub fn check_writers(
 
 fn scroll_only(plan: &Plan, action: exact_plan::ActionsId) -> bool {
     use Opcode::{LoadDerive, LoadSlot, Number, Str};
-    let mut ops = exact_plan::bytecode::instructions(plan.code(plan.action(action).body));
+    let mut ops =
+        exact_plan::bytecode::instructions(plan.code(plan.action(action).body)).peekable();
     while let Some(Ok(op)) = ops.next() {
         match op.op {
+            Number if matches!(ops.peek(), Some(Ok(next)) if next.op == Opcode::Neg) => {
+                ops.next();
+            }
             Str | Number | Opcode::None | LoadSlot | LoadDerive => continue,
             Opcode::Command => {
                 return plan.str(exact_plan::StrId(op.args[0] as u32)) == "scrollIntoView"
@@ -318,7 +354,21 @@ fn scroll_only(plan: &Plan, action: exact_plan::ActionsId) -> bool {
     false
 }
 
-pub(crate) fn permanent(plan: &Plan, count: usize) -> Result<(), String> {
+pub(super) fn display_limit(label: &str, max: Option<u32>, initial: &str) -> Result<u32, String> {
+    let max = max.unwrap_or(4096);
+    if !(1..=4096).contains(&max) {
+        return Err("set maxlength between 1 and 4096 on the input".into());
+    }
+    if initial.contains(['\0', '\r']) || initial.encode_utf16().count() > max as usize {
+        return Err("use an editable field within maxlength and LF line endings".into());
+    }
+    if label.trim().is_empty() {
+        return Err("label the input with aria-label".into());
+    }
+    Ok(max)
+}
+
+pub(crate) fn inputs(plan: &Plan, count: usize, find_keys: bool) -> Result<(), String> {
     let fields = || {
         plan.nodes
             .iter()
@@ -329,26 +379,44 @@ pub(crate) fn permanent(plan: &Plan, count: usize) -> Result<(), String> {
     }
     if fields().count() != count {
         let expected = if count == 1 {
-            "one permanent input"
+            "one input"
         } else {
             "two permanent inputs"
         };
         return Err(format!("use {expected} in this display"));
     }
-    fields().try_for_each(|node| check_field(plan, node))
+    for node in fields() {
+        if node.arm.is_some() && (count != 1 || find_keys) {
+            return Err(
+                "keep paired inputs and an input with FIND_KEYS outside branches and tabs".into(),
+            );
+        }
+        check_field(plan, node)?;
+    }
+    Ok(())
 }
 
 fn check_field(plan: &Plan, node: NodesRow) -> Result<(), String> {
-    if node.arm.is_some() {
-        return Err("use a permanent input".into());
-    }
-    let mut parent = node.parent;
-    while let Some(id) = parent {
-        let row = plan.node(id);
-        if row.arm.is_some() || row.node_type != NodeType::View as u8 {
-            return Err("place the input outside lists and scrolling containers".into());
-        }
-        parent = row.parent;
+    let mut site = (node.parent, node.arm);
+    loop {
+        site = match site {
+            (Some(id), _) => {
+                let row = plan.node(id);
+                if row.node_type != NodeType::View as u8 {
+                    return Err("place the input outside lists and scrolling containers".into());
+                }
+                (row.parent, row.arm)
+            }
+            (None, Some(arm)) => {
+                let id = plan.arm(arm).region;
+                if plan.is_component_region(id) {
+                    return Err("place the input in the app's root component".into());
+                }
+                let region = &plan.regions[id.0 as usize];
+                (region.parent, region.arm)
+            }
+            (None, None) => break,
+        };
     }
     let mut computed = Vec::new();
     let slot = inspect(plan, node, false, false, Surface::Display, &mut computed)?
@@ -362,12 +430,8 @@ fn check_field(plan: &Plan, node: NodesRow) -> Result<(), String> {
         .map(|id| plan.handler(id))
         .find(|h| h.event == EventKind::Input)
         .ok_or("supply an input action")?;
-    if plan
-        .handlers
-        .iter()
-        .filter(|h| h.action == handler.action)
-        .count()
-        != 1
+    let callers = plan.handlers.iter().filter(|h| h.action == handler.action);
+    if callers.count() != 1
         || plan.timers.iter().any(|t| t.action == handler.action)
         || !plan.sequences.is_empty()
     {
@@ -375,7 +439,7 @@ fn check_field(plan: &Plan, node: NodesRow) -> Result<(), String> {
     }
     for task in &plan.timers {
         if !task.change || !scroll_only(plan, task.action) {
-            return Err("a display with an input supports only change tasks with one scrollIntoView command".into());
+            return Err("a display with an input supports only change tasks with one scrollIntoView command using literals or direct reads".into());
         }
     }
     let others = (0..plan.actions.len() as u32)

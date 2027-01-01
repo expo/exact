@@ -144,7 +144,7 @@ final class ImageDiskCache: @unchecked Sendable {
           completion(nil)
           return
         }
-        let entry = self.readEntry(url, deferTouch: true)
+        let entry = self.readEntry(url)
         completion(entry)
         self.lock.withLock { self.activeLookups -= 1 }
         self.drainLookups()
@@ -153,35 +153,33 @@ final class ImageDiskCache: @unchecked Sendable {
   }
 
   func lookup(_ url: URL) -> CachedEntry? {
-    io.sync { readEntry(url, deferTouch: false) }
+    io.sync { readEntry(url) }
   }
 
-  private func readEntry(_ url: URL, deferTouch: Bool) -> CachedEntry? {
+  private func readEntry(_ url: URL) -> CachedEntry? {
     let file = entryURL(for: url.absoluteString)
-    guard let raw = try? Data(contentsOf: file),
+    // A picture can keep its encoded bytes for as long as it is shown. Mapped, they are pages of the
+    // file, which the system can read again, and not the app's own memory. That is safe because an
+    // entry never changes (a newer one takes its name), and a mapping outlives the name.
+    // `mappedIfSafe` reads a file that iOS closes while the device is locked, and one on a volume
+    // that can go away.
+    guard let raw = try? Data(contentsOf: file, options: .mappedIfSafe),
       let entry = Self.decodeExic(raw),
       entry.meta.url == url.absoluteString
     else { return nil }
     // Touch mtime lazily (at most once per 60 s) to minimize flash writes.
-    if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-      let mtime = attrs[.modificationDate] as? Date,
-      Date().timeIntervalSince(mtime) > 60
+    var metadata = stat()
+    if lstat(file.path, &metadata) == 0,
+      Date().timeIntervalSince1970
+        - (Double(metadata.st_mtimespec.tv_sec)
+          + Double(metadata.st_mtimespec.tv_nsec) * 1e-9) > 60
     {
-      if deferTouch {
-        io.async {
-          try? FileManager.default.setAttributes(
-            [.modificationDate: Date()], ofItemAtPath: file.path)
-        }
-      } else {
+      io.async {
         try? FileManager.default.setAttributes(
           [.modificationDate: Date()], ofItemAtPath: file.path)
       }
     }
     return entry
-  }
-
-  func cachedByteCount(for url: URL) -> Int? {
-    lookup(url)?.data.count
   }
 
   func freshness(_ meta: EntryMeta, nowWallMs: Int64, inSessionDelivered: Bool) -> Freshness {
@@ -205,13 +203,30 @@ final class ImageDiskCache: @unchecked Sendable {
     data: Data,
     nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
   ) {
-    guard !data.isEmpty, data.count <= Self.encodedLimit else { return }
-    let headers = Self.extractHeaders(response)
-    guard
-      let meta = Self.parseMeta(
-        url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
-    else { return }
+    guard let meta = metadata(url, response, data.count, nowWallMs) else { return }
     enqueueWrite(meta, data)
+  }
+
+  private func metadata(_ url: URL, _ response: HTTPURLResponse?, _ count: Int, _ now: Int64)
+    -> EntryMeta?
+  {
+    guard count > 0, count <= Self.encodedLimit else { return nil }
+    let headers = Self.extractHeaders(response)
+    return Self.parseMeta(
+      url: url.absoluteString, headers: headers, byteLen: count, nowWallMs: now)
+  }
+
+  /// Stores a picture and gives its bytes as the entry's pages, or `data` when it was not stored.
+  /// It waits for the write, so it is not for the main thread.
+  func keep(_ url: URL, response: HTTPURLResponse?, data: Data) -> Data {
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    guard let meta = metadata(url, response, data.count, now) else { return data }
+    lock.withLock { pendingWrites[meta.url, default: 0] += 1 }
+    return io.sync {
+      defer { wrote(meta.url) }
+      return writeAtomic(target: entryURL(for: meta.url), meta: meta, body: data, keep: true)
+        ?? data
+    }
   }
 
   private func enqueueWrite(_ meta: EntryMeta, _ data: Data) {
@@ -219,22 +234,16 @@ final class ImageDiskCache: @unchecked Sendable {
     pendingWrites[meta.url, default: 0] += 1
     io.async { [self] in
       writeAtomic(target: entryURL(for: meta.url), meta: meta, body: data)
-      lock.lock()
-      pendingWrites[meta.url]? -= 1
-      if pendingWrites[meta.url] == 0 { pendingWrites.removeValue(forKey: meta.url) }
-      lock.unlock()
+      wrote(meta.url)
     }
     lock.unlock()
   }
 
-  func storeSync(
-    _ url: URL,
-    response: HTTPURLResponse?,
-    data: Data,
-    nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-  ) {
-    store(url, response: response, data: data, nowWallMs: nowWallMs)
-    io.sync {}
+  private func wrote(_ url: String) {
+    lock.withLock {
+      pendingWrites[url]? -= 1
+      if pendingWrites[url] == 0 { pendingWrites.removeValue(forKey: url) }
+    }
   }
 
   func refreshMetadata(
@@ -263,53 +272,15 @@ final class ImageDiskCache: @unchecked Sendable {
     io.async { try? FileManager.default.removeItem(at: target) }
   }
 
-  func wipe() {
-    let directory = dir
-    io.async {
-      if let files = try? FileManager.default.contentsOfDirectory(
-        at: directory, includingPropertiesForKeys: nil)
-      {
-        for f in files { try? FileManager.default.removeItem(at: f) }
-      }
-    }
-  }
-
   func currentDiskUsage() -> Int64 {
-    guard
-      let files = try? FileManager.default.contentsOfDirectory(
-        at: dir, includingPropertiesForKeys: [.fileSizeKey])
-    else { return 0 }
-    var total: Int64 = 0
-    for f in files where f.pathExtension == "exic" {
-      let sz = max(0, Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
-      total = Self.saturatingAdd(total, sz)
-    }
-    return total
+    io.sync { scan()?.total ?? 0 }
   }
 
-  private func writeAtomic(target: URL, meta: EntryMeta, body: Data) {
-    let payload = Self.encodeExic(meta: meta, body: body)
-    let tmp = dir.appendingPathComponent(
-      "\(target.lastPathComponent).\(getpid()).\(UUID().uuidString).tmp")
-    do {
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      try payload.write(to: tmp)
-      guard rename(tmp.path, target.path) == 0 else {
-        try? FileManager.default.removeItem(at: tmp)
-        return
-      }
-    } catch {
-      try? FileManager.default.removeItem(at: tmp)
-      return
-    }
-
-    // Charge replacements in full until the next scan reconciles the directory.
-    bytesUntilSweep = max(0, bytesUntilSweep - Int64(payload.count))
-    guard bytesUntilSweep == 0 else { return }
+  private func scan() -> (items: [(URL, Int64, Date)], total: Int64)? {
     guard
       let urls = try? FileManager.default.contentsOfDirectory(
         at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
-    else { return }
+    else { return nil }
     var items: [(URL, Int64, Date)] = []
     var total: Int64 = 0
     for u in urls where u.pathExtension == "exic" {
@@ -319,6 +290,41 @@ final class ImageDiskCache: @unchecked Sendable {
       items.append((u, sz, dt))
       total = Self.saturatingAdd(total, sz)
     }
+    return (items, total)
+  }
+
+  @discardableResult
+  private func writeAtomic(target: URL, meta: EntryMeta, body: Data, keep: Bool = false) -> Data? {
+    var mapped: Data?
+    let payload = Self.encodeExic(meta: meta, body: body)
+    let tmp = dir.appendingPathComponent(UUID().uuidString + ".tmp", isDirectory: false)
+    do {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try payload.write(to: tmp)
+      // Map our own file before publishing it. Another session may replace it immediately.
+      if keep, let bytes = try? Data(contentsOf: tmp, options: .mappedIfSafe),
+        bytes.count == payload.count
+      {
+        mapped = bytes.suffix(body.count)
+      }
+      guard rename(tmp.path, target.path) == 0 else {
+        try? FileManager.default.removeItem(at: tmp)
+        return nil
+      }
+    } catch {
+      try? FileManager.default.removeItem(at: tmp)
+      return nil
+    }
+
+    charge(payload.count)
+    return mapped
+  }
+
+  private func charge(_ count: Int) {
+    // Charge replacements in full until the next scan reconciles the directory.
+    bytesUntilSweep = max(0, bytesUntilSweep - Int64(count))
+    guard bytesUntilSweep == 0 else { return }
+    guard var (items, total) = scan() else { return }
     // Limit the gap between checks for writes by other sessions.
     defer { bytesUntilSweep = min(max(0, maxBytes - total), maxBytes / 8) }
     guard total > maxBytes else { return }
@@ -543,24 +549,26 @@ final class ImageDiskCache: @unchecked Sendable {
     return out
   }
 
-  static func decodeImage(_ source: CGImageSource?, limit: (CGSize) -> CGFloat) throws
-    -> (CGImage, CGSize)
-  {
-    try ImagePixels.decode(source, limit: limit)
-  }
-
   // Only a bundle lookup can fall back to a named UIKit asset.
-  static func decodeAsset(_ name: String, appFile: Bool, bucket: Int) throws -> LoadedImage? {
+  static func decodeAsset(
+    _ name: String, appFile: Bool, thumbnail: ImageLoader.AssetThumbnail, picture: Data? = nil
+  ) throws -> LoadedImage? {
     func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
-      let (cg, size) = try decodeImage(source) {
-        min(CGFloat(bucket), max($0.width, $0.height))
-      }
+      let whole = thumbnail.bucket == ImagePixels.whole.width
+      let file = whole ? ImagePixels.undecoded(source) : nil
+      let (cg, size) =
+        try file.map { ($0.image, $0.size) }
+        ?? ImagePixels.decode(source, limit: thumbnail.limit)
       let natural = CGSize(width: size.width / scale, height: size.height / scale)
-      return LoadedImage(cg, natural: natural, mode: .automatic)
+      return LoadedImage(cg, natural: natural, mode: .automatic, bytes: file?.bytes)
     }
+    if let picture { return try decode(ImagePixels.source(picture)) }
     if appFile {
-      let files = ImagePixels.AppFiles(home: NSHomeDirectory(), mac: nil)
-      return try decode(files.source(name))
+      let (data, file) = try ExactAppFiles(home: NSHomeDirectory(), mac: nil).imageBytes(
+        name, limit: ImagePixels.encodedLimit)
+      let image = try decode(ImagePixels.source(data))
+      image.file = file
+      return image
     }
     if let source = try imageDataURL(name, limit: encodedLimit) { return try decode(source) }
     // A computed source can supply a scheme absent from the plan.
@@ -584,8 +592,13 @@ final class ImageDiskCache: @unchecked Sendable {
   static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
     -> LoadedImage
   {
-    let (cg, natural) = try ImagePixels.decode(ImagePixels.source(data), pixels: pixels, fit: fit)
-    if fit == 4 {
+    let source = ImagePixels.source(data)
+    if pixels == ImagePixels.whole, let file = ImagePixels.undecoded(source) {
+      return LoadedImage(
+        file.image, natural: file.size, mode: .alwaysOriginal, bytes: file.bytes)
+    }
+    let (cg, natural) = try ImagePixels.decode(source, pixels: pixels, fit: fit)
+    if fit == 4, pixels != ImagePixels.whole {
       let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
       let boxW = max(1, pixels.width.isFinite ? pixels.width : 1)
       let boxH = max(1, pixels.height.isFinite ? pixels.height : 1)

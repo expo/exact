@@ -41,8 +41,8 @@ extension UIView {
       } else if view.isHidden || view.accessibilityElementsHidden {
         path = .outside
       } else if parent.includes(view) || listed.contains(key) {
-        if isSceneContentPublisher(view) {
-          // UIKit asks the scene publisher for its subtree. Reading its list here would build it.
+        if isSceneContentPublisher(view) || givesTestList(view) {
+          // UIKit asks a page or a list for its subtree. Reading its list here would build it.
           path = .scene
         } else if view is UIScrollView, !isSemanticContainer(view) {
           path = .subviews
@@ -88,15 +88,12 @@ extension UIView {
     var current: UIView? = scope
     while let view = current {
       if view === self || view === boundary || isSceneContentPublisher(view) { return entered }
+      if givesTestList(view) { return entered }
       if view.isHidden || view.accessibilityElementsHidden { return false }
       if view.isAccessibilityElement || isSemanticContainer(view) {
         return entered
       }
-      if let id = view.accessibilityIdentifier, !id.isEmpty {
-        entered = true
-      } else if publishes(view) {
-        entered = true
-      }
+      if view.accessibilityIdentifier?.isEmpty == false || publishes(view) { entered = true }
       current = view.superview
     }
     return entered
@@ -107,14 +104,10 @@ extension UIView {
 @inline(__always)
 private func isSemanticContainer(_ view: UIView) -> Bool {
   switch view.accessibilityContainerType {
-  case .semanticGroup, .landmark, .list, .dataTable:
-    return true
-  case .none:
-    return view.accessibilityTraits.contains(.tabBar)
-  @unknown default:
-    // UIKit's accessibility bundle reports private container types (e.g. rawValue 12 on
-    // plain UIScrollView) for views that still traverse subviews instead of an explicit list.
-    return view.accessibilityTraits.contains(.tabBar)
+  case .semanticGroup, .landmark, .list, .dataTable: return true
+  // UIKit's accessibility bundle reports private container types (e.g. rawValue 12 on
+  // plain UIScrollView) for views that still traverse subviews instead of an explicit list.
+  default: return view.accessibilityTraits.contains(.tabBar)
   }
 }
 
@@ -147,8 +140,6 @@ func viewlessAutomationList(
   let boundary =
     (modal as? UIView) ?? (modal as? UIAccessibilityElement).flatMap(accessibilityContainerView)
   let entered =
-    isModal
-    ? false
-    : root.isTraversedBySubviews(scope, stoppingAt: boundary, publishes: publishes)
+    !isModal && root.isTraversedBySubviews(scope, stoppingAt: boundary, publishes: publishes)
   return scope.rootAutomationList(elements, entered: entered)
 }

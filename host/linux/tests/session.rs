@@ -1,6 +1,7 @@
 //! The session's own behaviour on a keypad's display: timers, scrolling, Back and what is
 //! shown.
 mod support;
+use exact_engine_api::ScrollPosition;
 use exact_linux::{After, Direction, Held, Host, Key};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,6 +41,21 @@ fn a_timer_wakes_the_session_when_its_deadline_is_due() {
     assert!(host.stale(), "the tick is to be shown");
     host.frame().unwrap();
     assert_eq!(host.deadline(), Some(2000.0));
+}
+
+#[test]
+fn frame_counts_stay_zero_after_refresh() {
+    let plan = contract::compile(include_str!("../api/tests/window-frames.contract")).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("api/tests");
+    let app = exact_linux_api::describe(&root, &plan, false).unwrap();
+    assert_eq!(app.provider(&plan), exact_linux_api::Provider::Commands);
+    let links = exact_linux_api::window_links(&plan);
+    let mut host: Host = Host::boot_product(plan, "/", (), (), support::SMALL, links).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "counts"), "0: 0 of 0");
+    host.press(host.find("read").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "counts"), "1: 0 of 0");
 }
 
 #[test]
@@ -270,6 +286,10 @@ fn a_frame_visits_each_node_once() {
         assert_eq!(nodes, rows + 1);
         assert_eq!(host.stage().visited, nodes, "{rows} rows");
         assert!(!host.stale());
+
+        let runs = "      text \"Run \"\n".repeat(rows);
+        let host = boot(&format!("component App\n  view\n    text\n{runs}"));
+        assert_eq!(host.stage().visited, nodes, "{rows} runs");
     }
 }
 
@@ -444,6 +464,50 @@ fn seeded_plain_box_gains_and_loses_opacity_without_a_geometry_change() {
     }
 }
 
+/// The border follows the choice, also where one side of it draws none.
+#[test]
+fn a_chosen_border_draws_in_each_state() {
+    let source = r##"style Thin:
+  border="2px solid #112233"
+style Thick:
+  border="6px solid #445566"
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      BOX
+      button "Flip" press=flip testId="flip"
+"##;
+    let (white, thin, thick) = (0xffffffff, 0xff112233, 0xff445566);
+    for (border, off, on) in [
+        (
+            r##"border=(on ? "6px solid #445566" : "2px solid #112233")"##,
+            [thin, white],
+            [thick, thick],
+        ),
+        (
+            r##"border=(on ? "6px solid #445566" : "none")"##,
+            [white, white],
+            [thick, thick],
+        ),
+        ("class=(on ? Thick : Thin)", [thin, white], [thick, thick]),
+        ("class=(on ? none : Thin)", [thin, white], [white, white]),
+    ] {
+        let source = source.replace("BOX", &format!("view width=40 height=40 {border}"));
+        let plan = contract::compile(&source).unwrap();
+        exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+        let mut host = boot(&source);
+        for expected in [off, on, off] {
+            let frame = host.frame().unwrap();
+            let drawn = [1, 4].map(|x| frame.pixel(x, 20).unwrap());
+            assert_eq!(drawn, expected, "{border}");
+            host.press(host.find("flip").unwrap()).unwrap();
+        }
+    }
+}
+
 #[test]
 fn seeded_windowed_rows_fill_the_first_and_resized_viewport() {
     let source = r##"component App
@@ -463,4 +527,421 @@ fn seeded_windowed_rows_fill_the_first_and_resized_viewport() {
     host.resize((180, 648)).unwrap();
     host.frame().unwrap();
     check(&host, 648);
+}
+
+#[test]
+fn a_modal_dialog_keeps_input_when_its_page_locks() {
+    let source = r#"component App:
+  state locked = false
+  action open:
+    showModal("draft")
+  action lock:
+    locked = true
+  action done:
+    close("draft")
+  view:
+    column inert=locked:
+      button "Open" press=open testId="open"
+      dialog id="draft" width=160:
+        button "Attach" press=lock testId="attach"
+        button "Mute" command="show-modal" commandfor="muted" testId="mute"
+        button "Done" press=done testId="done"
+      dialog id="muted" inert=true:
+        text "Muted"
+"#;
+    let plan = contract::compile(source).unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let mut host = boot(source);
+    for (button, name) in [
+        ("open", "Open"),
+        ("attach", "Attach"),
+        ("mute", "Mute"),
+        ("done", "Done"),
+    ] {
+        let id = host.find(button).unwrap();
+        assert_eq!(host.snapshot().name(id).as_deref(), Some(name));
+        assert!(
+            host.presented()
+                .unwrap()
+                .controls
+                .iter()
+                .any(|c| c.node == id),
+            "{button}"
+        );
+        host.press(id).unwrap();
+        host.frame().unwrap();
+    }
+    assert!(host.companion().open_modals.is_empty());
+    assert!(host.presented().unwrap().controls.is_empty());
+}
+
+#[test]
+fn a_show_modal_button_reads_its_own_dialog() {
+    let source = r#"component App:
+  state log = ""
+  action tried:
+    log = "tried"
+  view:
+    column:
+      text "First" inert=true testId="draft"
+      text "Second" testId="muted"
+      text log testId="log"
+      button "Mute" press=tried command="show-modal" commandfor="muted" testId="mute"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="muted" inert=true:
+        text "Muted"
+      dialog id="draft":
+        text "Draft"
+"#;
+    let mut host = boot(source);
+    host.press(host.find("mute").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "log"), "tried");
+    assert!(host.companion().open_modals.is_empty(), "it is inert");
+    host.press(host.find("open").unwrap()).unwrap();
+    assert_eq!(host.companion().open_modals, ["draft"]);
+}
+
+#[test]
+fn a_dialog_hears_its_own_cancel_and_close() {
+    let source = r#"component App:
+  state log = ""
+  state held = true
+  action asked:
+    log = `${log}cancel;`
+    if held:
+      preventDefault()
+      held = false
+  action shut:
+    log = `${log}close;`
+  view:
+    column:
+      button "Label" testId="draft"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="draft" cancel=asked close=shut width=160:
+        text log testId="log"
+        button "Ask" command="request-close" commandfor="draft" testId="ask"
+        button "Shut" command="close" commandfor="draft" testId="shut"
+"#;
+    let mut host = boot(source);
+    let press = |host: &mut Host, name: &str| {
+        host.press(host.find(name).unwrap()).unwrap();
+        host.frame().unwrap();
+    };
+    for (way, open, log) in [
+        ("ask", true, "cancel;"),
+        ("ask", false, "cancel;cancel;close;"),
+        ("shut", false, "cancel;cancel;close;close;"),
+        ("back", false, "cancel;cancel;close;close;cancel;close;"),
+    ] {
+        if host.companion().open_modals.is_empty() {
+            press(&mut host, "open");
+        }
+        if way == "back" {
+            key(&mut host, Key::Back);
+        } else {
+            press(&mut host, way);
+        }
+        assert_eq!(text(&host, "log"), log, "{way}");
+        assert_eq!(!host.companion().open_modals.is_empty(), open, "{way}");
+    }
+}
+
+/// The focus, `closedby` and the keys are read from the dialog, not from an element before it
+/// whose `testId` has the same text.
+#[cfg(feature = "dialogs")]
+#[test]
+fn a_dialog_has_its_own_focus_closedby_and_keys() {
+    let source = r#"component App:
+  state log = ""
+  action typed(name: string):
+    log = `${log}${name};`
+  action focused:
+    showModal("draft")
+    focus("last")
+  view:
+    column:
+      button "Label" testId="draft"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      button "Jump" press=focused testId="jump"
+      text log testId="log"
+      dialog id="draft" closedby="none" keydown=typed:
+        text "Draft"
+BUTTONS"#;
+    let buttons = r#"        button "First" testId="first"
+        button "Last" id="last" testId="last"
+"#;
+    let open = |buttons: &str, name: &str| {
+        let mut host = boot(&source.replace("BUTTONS", buttons));
+        host.press(host.find(name).unwrap()).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.companion().open_modals, ["draft"]);
+        host
+    };
+    let mut host = open(buttons, "open");
+    assert_eq!(host.focus(), host.find("first"), "the first control in it");
+    key(&mut host, Key::Named("Escape"));
+    assert_eq!(host.companion().open_modals, ["draft"], "closedby is none");
+
+    let host = open(buttons, "jump");
+    assert_eq!(host.focus(), host.find("last"), "an action moves the focus");
+
+    // With nothing to focus, a key goes to the dialog.
+    let mut host = open("", "open");
+    assert_eq!(host.focus(), None);
+    key(&mut host, Key::Named("F2"));
+    assert_eq!(text(&host, "log"), "F2;");
+
+    // The host puts the buttons of an alert below its text.
+    let role = "role=\"alertdialog\" aria-label=\"Sure?\"";
+    let alert = source.replace("closedby=\"none\"", role);
+    let close = r#"        button "Close" command="close" commandfor="draft"
+"#;
+    let alert = alert.replace("BUTTONS", close);
+    let places = |source: &str| {
+        let mut host = boot(source);
+        host.press(host.find("open").unwrap()).unwrap();
+        host.frame().unwrap();
+        let shown = host.presented().unwrap().controls.iter();
+        shown.map(|c| (c.node, c.rect)).collect::<Vec<_>>()
+    };
+    let apart = alert.replace("testId=\"draft\"", "testId=\"label\"");
+    assert_eq!(places(&alert), places(&apart));
+}
+
+#[test]
+fn a_scroll_box_in_a_dialog_reports_while_its_page_is_inert() {
+    let source = r#"component App:
+  state offset = 0
+  action open:
+    showModal("draft")
+  action moved(x: number, y: number):
+    offset = y
+  view:
+    column:
+      button "Open" press=open testId="open"
+      column inert=true:
+        scroll height=20 scroll=moved testId="page":
+          view height=60
+        dialog id="draft" width=160:
+          text `${offset}` testId="offset"
+          scroll height=60 scroll=moved testId="box":
+            view height=300
+"#;
+    // An app with routes judges coverage from its entries.
+    let routed = source
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\"\ncomponent App:",
+        )
+        .replace(
+            "    column:\n",
+            "    column navigationKey=`${top(nav).id}`:\n",
+        );
+    for source in [source, &routed] {
+        let mut host = boot(source);
+        let page = host.find("page").unwrap();
+        let position = ScrollPosition {
+            offset: 10.,
+            maximum: 40.,
+        };
+        host.report_scroll(page, position).unwrap();
+        assert_eq!(text(&host, "offset"), "0", "the page is inert");
+        host.press(host.find("open").unwrap()).unwrap();
+        host.frame().unwrap();
+        let id = host.find("box").unwrap();
+        let ports = &host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|s| s.node == id).unwrap().port;
+        let at = ((port.x + 5) as f32, (port.y + 5) as f32);
+        host.wheel(at.0, at.1, 25.).unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "offset"), "25");
+    }
+}
+
+#[test]
+fn system_back_cancels_a_routed_picker() {
+    let source = include_str!("../../../apple/tool/tests/navigation/visit_picker.contract");
+    let mut host = boot(source);
+    let press = |host: &mut Host, id: &str| {
+        let node = host.find(id);
+        assert!(node.is_some(), "{id}");
+        host.set_focus(node);
+        key(host, Key::Ok);
+    };
+    press(&mut host, "show-0");
+    assert_eq!(host.url(), "/pick");
+    key(&mut host, Key::Back);
+    assert_eq!(host.url(), "/");
+    assert_eq!(text(&host, "draft-0"), "Draft / Inbox");
+    press(&mut host, "show-0");
+    press(&mut host, "select-2");
+    assert_eq!(host.url(), "/");
+    assert_eq!(text(&host, "draft-0"), "Draft / Travel");
+}
+
+const ORDERS: &str = r##"component App
+  state orders: string[8] = ["A12", "B34"]
+  state pending: string? = none
+  state follows = false
+  state closes = ""
+  derive target = match pending { case some(id) => id, case none => "" }
+  action ask
+    pending = some("A12")
+  action other
+    pending = some("B34")
+  action follow
+    follows = true
+  action leave
+    close("remove")
+  action finish
+    closes = `${closes}${target};`
+    orders = orders.filter(id => id != target)
+    if follows
+      follows = false
+      pending = some("B34")
+  view
+    column width="100%" height="100%" gap=4
+      text closes testId="closes"
+      text `${orders.length}` testId="left"
+      button press=ask appearance="none" testId="ask"
+        text "Ask"
+      dialog id="remove" bind=pending close=finish aria-label="Remove"
+        text target testId="target"
+        button press=other appearance="none" testId="other"
+          text "Other"
+        button press=follow appearance="none" testId="follow"
+          text "Follow"
+        button press=leave appearance="none" testId="leave"
+          text "Leave"
+"##;
+
+#[test]
+fn seeded_an_item_opens_its_dialog_and_the_next_one_stays_open() {
+    let mut host = boot(ORDERS);
+    let press = |host: &mut Host, id: &str| {
+        host.set_focus(host.find(id));
+        key(host, Key::Ok);
+    };
+    let told = |host: &Host, open: bool, target: &str, closes: &str, left: &str| {
+        let shown = &host.presented().unwrap().controls;
+        let seen = shown.iter().any(|c| Some(c.node) == host.find("other"));
+        assert_eq!(seen, open, "{closes}");
+        assert_eq!(
+            [
+                text(host, "target"),
+                text(host, "closes"),
+                text(host, "left")
+            ],
+            [target, closes, left]
+        );
+    };
+    press(&mut host, "ask");
+    told(&host, true, "A12", "", "2");
+    press(&mut host, "other");
+    told(&host, true, "B34", "", "2");
+    key(&mut host, Key::Back);
+    told(&host, false, "", "B34;", "1");
+    press(&mut host, "ask");
+    press(&mut host, "follow");
+    key(&mut host, Key::Named("Escape"));
+    told(&host, true, "B34", "B34;A12;", "0");
+    key(&mut host, Key::Back);
+    told(&host, false, "", "B34;A12;B34;", "0");
+    // The app's own `close("remove")` ends the opening too.
+    press(&mut host, "ask");
+    press(&mut host, "leave");
+    told(&host, false, "", "B34;A12;B34;A12;", "0");
+}
+
+#[test]
+fn apple_control_sizes_keep_the_panel_button() {
+    let sized = r#"component App:
+  view:
+    button "Continue" -exact-control-size="extra-large"
+"#;
+    let plain = sized.replace(r#" -exact-control-size="extra-large""#, "");
+    assert!(boot(sized).frame().unwrap().pixels == boot(&plain).frame().unwrap().pixels);
+}
+
+#[test]
+fn reversing_into_an_uneven_section_keeps_the_first_surviving_row() {
+    for estimate in [2400, 3600] {
+        let source = format!(
+            r#"component App
+  view
+    list listStyle="inset-grouped" virtualized=true estimated-item-height={estimate} width="100%" height="100%"
+      for s in range(5) key=s
+        section
+          for i in range(40) key=i
+            row height=(i % 3 == 0 ? 96 : 48) testId=`r-${{s}}-${{i}}`
+              text `Row ${{i}}`
+"#
+        );
+        let mut host = support::boot(&source, (320, 300));
+        host.scroll_root(estimate * 2 + 600).unwrap();
+        host.frame().unwrap();
+        let offset = |h: &Host| h.presented().unwrap().scrollers[0].offset;
+        let top = |h: &Host, key: &str| {
+            h.snapshot()
+                .window_frame(h.find(key)?)
+                .map(|r| (r.1 - offset(h), r.3))
+        };
+        let mut sections = std::collections::BTreeSet::new();
+        for _ in 0..46 {
+            let (section, key, y) = (0..5)
+                .flat_map(|s| (0..40).map(move |i| (s, format!("r-{s}-{i}"))))
+                .find_map(|(s, key)| {
+                    let (y, height) = top(&host, &key)?;
+                    (y + height > 0. && y < 300.).then_some((s, key, y))
+                })
+                .unwrap();
+            sections.insert(section);
+            let from = offset(&host);
+            let wanted = from as u32 - 50;
+            host.scroll_root(wanted).unwrap();
+            host.frame().unwrap();
+            let actual = top(&host, &key).unwrap().0;
+            assert_eq!(actual, y + (from - wanted as f32), "{key} from {from}");
+        }
+        assert!(sections.len() >= 2);
+    }
+}
+
+#[test]
+fn visible_keys_change_inside_a_mounted_window() {
+    let mut host = boot(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("rows", threshold=0.5) as shape Seen
+  view:
+    column:
+      text (seen.scroll?.visibleKeys ?? []).join(",") testId="keys"
+      list id="rows" testId="list" virtualized=true listStyle="none" height=80 estimated-item-height=40:
+        for n in range(200) key=n:
+          text `Row ${n}` height=40
+"#,
+    );
+    let list = host.find("list").unwrap();
+    assert_eq!(text(&host, "keys"), "0,1");
+    for (offset, keys) in [
+        (19., "0,1"),
+        (20., "0,1,2"),
+        (21., "1,2"),
+        (20., "0,1,2"),
+        (19., "0,1"),
+        (1000., "25,26"),
+    ] {
+        host.report_scroll(
+            list,
+            ScrollPosition {
+                offset,
+                maximum: 7920.,
+            },
+        )
+        .unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "keys"), keys, "offset {offset}");
+    }
 }

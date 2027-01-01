@@ -1,5 +1,5 @@
 {
- "$runtime": "function patch(parent,rows){const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;} for(const node of old.values())node.remove();/*head.patch-end*/}\n",
+ "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;}for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);}else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
  "$refused": [
   {
    "kind": "NativeView",
@@ -8,10 +8,6 @@
   {
    "kind": "Canvas",
    "reason": "a drawing surface needs its renderer and lifecycle"
-  },
-  {
-   "kind": "SvgFe",
-   "reason": "filter primitives need their fe tag and lighting child cases"
   },
   {
    "property": "safeAreaExtend",
@@ -30,8 +26,16 @@
    "reason": "the browser controls text substitutions in its editor"
   },
   {
+   "property": "smartInsertDelete",
+   "reason": "the browser controls text substitutions in its editor"
+  },
+  {
    "property": "searchResultsPlacement",
    "reason": "the browser lays out the results in the authored tree and exposes aria-controls"
+  },
+  {
+   "property": "hidesNavigationBar",
+   "reason": "the page shows the authored control"
   },
   {
    "property": "springload",
@@ -39,31 +43,27 @@
   },
   {
    "property": "draggable",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferText",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferHtml",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferType",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferData",
-   "reason": "link transfers require browser drag delivery"
-  },
-  {
-   "property": "dropAccept",
-   "reason": "local drops require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "dropReject",
-   "reason": "local drops require browser drag delivery"
+   "reason": "the web starts no drags inside the app, so no item can be refused"
   },
   {
    "property": "liftInset",
@@ -79,15 +79,15 @@
   },
   {
    "property": "transferPictures",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferFiles",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferNames",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "scrollInsetAdjustment",
@@ -191,7 +191,7 @@
   },
   {
    "property": "scrollFollowEnd",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a list's window or a scroll's own script reads it, and admission refuses it elsewhere"
   },
   {
    "property": "keyboardDismissMode",
@@ -203,7 +203,7 @@
   },
   {
    "property": "navigationBack",
-   "reason": "browser history owns Back; the native bar hint emits no element"
+   "reason": "browser history owns Back; the native bar hint emits no element, and Escape on a modal page reads its name"
   },
   {
    "property": "contextTarget",
@@ -231,19 +231,15 @@
   },
   {
    "property": "swipeContent",
-   "reason": "swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"
+   "reason": "the content of a swipe is the first child of its scroll"
   },
   {
    "property": "swipeLeading",
-   "reason": "swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"
-  },
-  {
-   "property": "swipeTrailing",
-   "reason": "swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"
+   "reason": "swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"
   },
   {
    "property": "navigationSource",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser opens the page without growing it out of its source"
   },
   {
    "property": "toolbarPlacement",
@@ -263,7 +259,7 @@
   },
   {
    "property": "estimatedItemWidth",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "each row that the browser skips in a row list takes it as its width"
   },
   {
    "property": "initialItemCount",
@@ -287,11 +283,11 @@
   },
   {
    "property": "scrollRestoration",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the session of a site with routes reads it"
   },
   {
    "property": "scrollStart",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a list's window or a scroll's own script reads it, and admission refuses it elsewhere"
   },
   {
    "property": "volume",
@@ -319,7 +315,7 @@
   },
   {
    "property": "canStartPictureInPictureAutomaticallyFromInline",
-   "reason": "platform video player hints have no HTML attribute equivalent on the web"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "entersFullScreenWhenPlaybackBegins",
@@ -390,10 +386,6 @@
    "reason": "document metadata needs its supported head field projection"
   },
   {
-   "property": "scrollDocument",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "headStatus",
    "reason": "document metadata needs its supported head field projection"
   },
@@ -407,195 +399,7 @@
   },
   {
    "property": "fe",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "in",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "in2",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "result",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "stdDeviation",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feDx",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feDy",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "operator",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k1",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k2",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k3",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k4",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "mode",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "values",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "edgeMode",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feRadius",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "tableValues",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "slope",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "intercept",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "amplitude",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "exponent",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "baseFrequency",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "numOctaves",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "seed",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "stitchTiles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feScale",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "xChannelSelector",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "yChannelSelector",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feOrder",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "kernelMatrix",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "divisor",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "bias",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "targetX",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "targetY",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "preserveAlpha",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "surfaceScale",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "diffuseConstant",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "specularConstant",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "specularExponent",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "azimuth",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "elevation",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "lightX",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "lightY",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "lightZ",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "pointsAtX",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "pointsAtY",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "pointsAtZ",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "limitingConeAngle",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the element table projects the semantic tag"
   },
   {
    "property": "glassGroup",
@@ -607,10 +411,6 @@
   },
   {
    "property": "symbolEffectValue",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "sharedElement",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
@@ -627,19 +427,19 @@
   },
   {
    "property": "mediaTitle",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtist",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaAlbum",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtwork",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "seekbackwardOffset",
@@ -679,19 +479,15 @@
   },
   {
    "property": "listRows",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser has no list cell; the rows are drawn as authored"
   },
   {
    "property": "disabledStyled",
-   "reason": "authored CSS owns disabled paint; the web adds no native dimming overlay"
+   "reason": "a plain button without this mark takes a dimming rule while it is disabled"
   },
   {
    "property": "navigationGrabber",
    "reason": "the browser has no native sheet detents or grabber"
-  },
-  {
-   "property": "wakelock",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
    "property": "midiInputs",
@@ -714,16 +510,12 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "textReservation",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "decorations",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"
   },
   {
    "property": "decorationStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"
   },
   {
    "property": "alertPart",
@@ -755,23 +547,19 @@
   },
   {
    "property": "atoms",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "atomStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "atomFaces",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "reachMargin",
    "reason": "the list lowering owns containment, estimates and edge margins; its runner and browser comparisons cover these rows"
-  },
-  {
-   "property": "orientationlock",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
    "property": "keepMounted",
@@ -786,20 +574,12 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "colSpan",
-   "reason": "this element or compound value needs its browser cases"
-  },
-  {
-   "property": "rowSpan",
-   "reason": "this element or compound value needs its browser cases"
-  },
-  {
    "property": "navigationHistory",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
    "property": "returnPresses",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "Return already activates the focused control"
   },
   {
    "property": "systemBarsHidden",
@@ -844,6 +624,198 @@
   {
    "property": "navigationDetentRequest",
    "reason": "the browser has no native sheet detents or grabber"
+  },
+  {
+   "property": "progressiveBlurRadius",
+   "reason": "a rule sets the radius of the material's layer"
+  },
+  {
+   "property": "typeSelect",
+   "reason": "remove `-exact-type-select` and use visible search text outside macOS workspace tables"
+  },
+  {
+   "property": "audiovisualBackgroundPlaybackPolicy",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "accessibilityDefaultFocus",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "buttonRole",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "neutralValue",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "searchScopeActivation",
+   "reason": "the page shows the authored control"
+  },
+  {
+   "property": "searchBarPlacement",
+   "reason": "the page shows the authored control"
+  },
+  {
+   "property": "messageOrigins",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "glassUnion",
+   "reason": "Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."
+  },
+  {
+   "property": "preventsAppTermination",
+   "reason": "Remove `-exact-prevents-app-termination` outside macOS."
+  },
+  {
+   "property": "severity",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "scrollClipMargin",
+   "reason": "the page's own rule widens the clip of the scroll it names"
+  },
+  {
+   "property": "textAxis",
+   "reason": "only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"
+  },
+  {
+   "property": "accessibilityInputLabels",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "accessibilityActivationPoint",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "alpha",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "startTime",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "endTime",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "transferEffect",
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
+  },
+  {
+   "property": "accessibilityValue",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "enabledMin",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "enabledMax",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "sliderThumbless",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "keyboardAccessory",
+   "reason": "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."
+  },
+  {
+   "property": "listOnly",
+   "reason": "Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."
+  },
+  {
+   "property": "selectWheel",
+   "reason": "Remove `appearance=\"-exact-wheel\"` to show the menu."
+  },
+  {
+   "property": "deferredGestureEdges",
+   "reason": "Remove `-exact-defer-system-gestures` outside iOS."
+  },
+  {
+   "property": "barAxis",
+   "reason": "Remove `-exact-bar-axis` outside iOS."
+  },
+  {
+   "property": "acceptsFirstClick",
+   "reason": "Remove `-exact-accepts-first-click` outside macOS."
+  },
+  {
+   "property": "screencapture",
+   "reason": "only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"
+  },
+  {
+   "property": "screenbrightness",
+   "reason": "only Android and standalone iOS apps set the brightness with `screenbrightness`; put the element under `if page.platform == \"android\":` or `if page.platform == \"ios\":`, and here show the code large, dark on white"
+  },
+  {
+   "property": "navigationFullSizeContent",
+   "reason": "the browser has no status bar over a sheet"
+  },
+  {
+   "property": "accessibilityAction",
+   "reason": "Remove `-exact-accessibility-action` and keep the visible button."
+  },
+  {
+   "property": "keyboardContext",
+   "reason": "the browser controls keyboard choice for each editor"
+  },
+  {
+   "property": "navigationBackDisplay",
+   "reason": "Remove `navigationBackDisplay` outside iOS."
+  },
+  {
+   "property": "tabPlacement",
+   "reason": "Remove `tabPlacement` outside iOS."
+  },
+  {
+   "property": "listRotor",
+   "reason": "Remove `-exact-rotor` outside iOS."
+  },
+  {
+   "property": "scrollerStyle",
+   "reason": "Remove `-exact-scroller-style` to use the browser’s default scrollbars"
+  },
+  {
+   "property": "confirmLeave",
+   "reason": "Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."
+  },
+  {
+   "property": "visibilityPriority",
+   "reason": "Remove `-exact-visibility-priority` outside iOS and macOS."
+  },
+  {
+   "property": "videoStart",
+   "reason": "Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."
+  },
+  {
+   "property": "writingTools",
+   "reason": "Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."
+  },
+  {
+   "property": "accessibilityDragPoints",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "accessibilityDropPoints",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "videoCuts",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "frameNavigation",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "navigationBarStyle",
+   "reason": "Remove `-exact-navigation-bar-style` outside Android."
   }
  ],
  "View": {
@@ -859,9 +831,9 @@
   "same": true
  },
  "Image": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
   "same": true
  },
  "ScrollView": {
@@ -1050,58 +1022,76 @@
   "reference": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
   "same": true
  },
+ "SvgFe": {
+  "generated": "<svg id=\"target\"><feFlood title=\"sample\"></feFlood></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFlood',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFlood title=\"sample\"></feFlood></svg>",
+  "same": true
+ },
  "decoding=\"sync\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"sync\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"sync\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "decoding=\"async\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"async\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"async\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "decoding=\"auto\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"auto\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"auto\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "same": true
+ },
+ "dropAccept=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "same": true
+ },
+ "dropAccept=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "loading=\"lazy\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" alt=\"\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",alt:'',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img loading=\"lazy\" alt=\"\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "loading=\"eager\"": {
-  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img loading=\"eager\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img loading=\"eager\" alt=\"\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",alt:'',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img loading=\"eager\" alt=\"\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"high\"": {
-  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"high\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",alt:'',loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"high\" alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"low\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"low\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"low\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"auto\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"auto\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"auto\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "imageSource=\"/image.svg\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img src=\"/image.svg\" alt=\"\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "placeholder=\"sample\"": {
@@ -1501,9 +1491,9 @@
   "same": true
  },
  "closedby=\"any\"": {
-  "generated": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\",style:\"position:absolute;\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
+  "generated": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
   "same": true
  },
  "spellcheck=\"sample\"": {
@@ -1516,6 +1506,18 @@
   "generated": "<div id=\"target\"><input spellcheck=\"a &amp; &lt; b\"></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{spellcheck:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input spellcheck=\"a &amp; &lt; b\"></div>",
+  "same": true
+ },
+ "swipeTrailing=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-swipe=\"sample\"></div></div><script>(root=>{const open=new Map(),boxes=new MutationObserver(moved),end=new AbortController();const on=(type,run,at=root)=>at.addEventListener(type,run,{capture:true,passive:true,signal:end.signal});const swipe=node=>node?.closest?.('[data-exact-swipe]');const key=node=>node._k??node.dataset.k;const shown=node=>Math.abs(node.scrollLeft)>=1;function rest(node,now,hears=node._swiped?.()){if(now===open.has(node))return;if(now){open.set(node,{key:key(node),hears});boxes.observe(root,{childList:true,subtree:true,attributeFilter:['data-k']});}else{open.delete(node);if(!open.size)boxes.disconnect();}const [oldState,newState]=now?['closed','open']:['open','closed'];hears?.({target:node,oldState,newState,stopPropagation(){}});}function close(node){const row=open.get(node);if(row.closing!=null)return;if(!shown(node))return rest(node,false);row.closing=Math.abs(node.scrollLeft);const still=matchMedia('(prefers-reduced-motion:reduce)').matches;node.scrollTo({left:0,behavior:still?'instant':'smooth'});}function dismiss(except){for(const node of open.keys())if(node!==except)close(node);}function moved(){for(const [node,was] of [...open]){const other=key(node)!==was.key;if(other)node.scrollTo({left:0,behavior:'instant'});if(other||!root.contains(node))rest(node,false,was.hears);else if(!shown(node))rest(node,false);}}on('scroll',({target})=>{if(target!==swipe(target))return;const row=open.get(target);if(row?.closing!=null){const left=Math.abs(target.scrollLeft);if(!left)return rest(target,false);if(left<=row.closing){row.closing=left;return}row.closing=undefined;}dismiss(target);});on('scrollend',({target})=>{if(target!==swipe(target))return;const row=open.get(target);if(row)row.closing=undefined;rest(target,shown(target));});let down,tap;on('pointerdown',e=>{down=open.size&&e.isPrimary&&e.button===0?e:null},root.ownerDocument);on('pointercancel',()=>{down=null},root.ownerDocument);on('pointerup',e=>{tap=down?.pointerId===e.pointerId&&Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)<10;down=null;if(tap)dismiss(swipe(e.composedPath()[0]));},root.ownerDocument);on('click',e=>{if(!e.detail||tap)dismiss();tap=false},root.ownerDocument);on('focusout',e=>{const node=swipe(e.target);if(open.has(node)&&!node.contains(e.relatedTarget))close(node);});})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-swipe':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-swipe=\"sample\"></div></div>",
+  "same": true
+ },
+ "swipeTrailing=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-swipe=\"a &amp; &lt; b\"></div></div><script>(root=>{const open=new Map(),boxes=new MutationObserver(moved),end=new AbortController();const on=(type,run,at=root)=>at.addEventListener(type,run,{capture:true,passive:true,signal:end.signal});const swipe=node=>node?.closest?.('[data-exact-swipe]');const key=node=>node._k??node.dataset.k;const shown=node=>Math.abs(node.scrollLeft)>=1;function rest(node,now,hears=node._swiped?.()){if(now===open.has(node))return;if(now){open.set(node,{key:key(node),hears});boxes.observe(root,{childList:true,subtree:true,attributeFilter:['data-k']});}else{open.delete(node);if(!open.size)boxes.disconnect();}const [oldState,newState]=now?['closed','open']:['open','closed'];hears?.({target:node,oldState,newState,stopPropagation(){}});}function close(node){const row=open.get(node);if(row.closing!=null)return;if(!shown(node))return rest(node,false);row.closing=Math.abs(node.scrollLeft);const still=matchMedia('(prefers-reduced-motion:reduce)').matches;node.scrollTo({left:0,behavior:still?'instant':'smooth'});}function dismiss(except){for(const node of open.keys())if(node!==except)close(node);}function moved(){for(const [node,was] of [...open]){const other=key(node)!==was.key;if(other)node.scrollTo({left:0,behavior:'instant'});if(other||!root.contains(node))rest(node,false,was.hears);else if(!shown(node))rest(node,false);}}on('scroll',({target})=>{if(target!==swipe(target))return;const row=open.get(target);if(row?.closing!=null){const left=Math.abs(target.scrollLeft);if(!left)return rest(target,false);if(left<=row.closing){row.closing=left;return}row.closing=undefined;}dismiss(target);});on('scrollend',({target})=>{if(target!==swipe(target))return;const row=open.get(target);if(row)row.closing=undefined;rest(target,shown(target));});let down,tap;on('pointerdown',e=>{down=open.size&&e.isPrimary&&e.button===0?e:null},root.ownerDocument);on('pointercancel',()=>{down=null},root.ownerDocument);on('pointerup',e=>{tap=down?.pointerId===e.pointerId&&Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)<10;down=null;if(tap)dismiss(swipe(e.composedPath()[0]));},root.ownerDocument);on('click',e=>{if(!e.detail||tap)dismiss();tap=false},root.ownerDocument);on('focusout',e=>{const node=swipe(e.target);if(open.has(node)&&!node.contains(e.relatedTarget))close(node);});})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-swipe':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-swipe=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "destructive=true": {
@@ -1638,10 +1640,10 @@
   "reference": "<div id=\"target\"><div aria-posinset=\"2\"></div></div>",
   "same": true
  },
- "accessibilityPosInSet=0": {
-  "generated": "<div id=\"target\"><div aria-posinset=\"0\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':0},children:[]}]}]",
-  "reference": "<div id=\"target\"><div aria-posinset=\"0\"></div></div>",
+ "accessibilityPosInSet=1": {
+  "generated": "<div id=\"target\"><div aria-posinset=\"1\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':1},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-posinset=\"1\"></div></div>",
   "same": true
  },
  "accessibilitySetSize=2": {
@@ -1789,6 +1791,18 @@
   "same": true
  },
  "autofocus=false": {
+  "generated": "<div id=\"target\"><div></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><div></div></div>",
+  "same": true
+ },
+ "scrollDocument=true": {
+  "generated": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-scroll-document':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "same": true
+ },
+ "scrollDocument=false": {
   "generated": "<div id=\"target\"><div></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><div></div></div>",
@@ -2172,6 +2186,570 @@
   "reference": "<svg id=\"target\"><pattern patternTransform=\"a &amp; &lt; b\"></pattern></svg>",
   "same": true
  },
+ "in=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend in=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "in=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend in=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "in2=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend in2=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in2:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in2=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "in2=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend in2=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in2:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in2=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "result=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend result=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{result:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend result=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "result=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend result=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{result:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend result=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "stdDeviation=\"sample\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"sample\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stdDeviation:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"sample\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "stdDeviation=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stdDeviation:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "feDx=\"sample\"": {
+  "generated": "<svg id=\"target\"><feOffset dx=\"sample\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dx=\"sample\"></feOffset></svg>",
+  "same": true
+ },
+ "feDx=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feOffset dx=\"a &amp; &lt; b\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dx=\"a &amp; &lt; b\"></feOffset></svg>",
+  "same": true
+ },
+ "feDy=\"sample\"": {
+  "generated": "<svg id=\"target\"><feOffset dy=\"sample\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dy=\"sample\"></feOffset></svg>",
+  "same": true
+ },
+ "feDy=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feOffset dy=\"a &amp; &lt; b\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dy=\"a &amp; &lt; b\"></feOffset></svg>",
+  "same": true
+ },
+ "operator=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite operator=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{operator:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite operator=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "operator=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite operator=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{operator:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite operator=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k1=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k1=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k1:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k1=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k1=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k1=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k1:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k1=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k2=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k2=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k2:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k2=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k2=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k2=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k2:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k2=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k3=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k3=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k3:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k3=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k3=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k3=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k3:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k3=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k4=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k4=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k4:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k4=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k4=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k4=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k4:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k4=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "mode=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend mode=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{mode:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend mode=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "mode=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend mode=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{mode:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend mode=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "values=\"sample\"": {
+  "generated": "<svg id=\"target\"><feColorMatrix values=\"sample\"></feColorMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feColorMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{values:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feColorMatrix values=\"sample\"></feColorMatrix></svg>",
+  "same": true
+ },
+ "values=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feColorMatrix values=\"a &amp; &lt; b\"></feColorMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feColorMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{values:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feColorMatrix values=\"a &amp; &lt; b\"></feColorMatrix></svg>",
+  "same": true
+ },
+ "edgeMode=\"sample\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur edgeMode=\"sample\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{edgeMode:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur edgeMode=\"sample\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "edgeMode=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur edgeMode=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{edgeMode:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur edgeMode=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "feRadius=\"sample\"": {
+  "generated": "<svg id=\"target\"><feMorphology radius=\"sample\"></feMorphology></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feMorphology',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{radius:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feMorphology radius=\"sample\"></feMorphology></svg>",
+  "same": true
+ },
+ "feRadius=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feMorphology radius=\"a &amp; &lt; b\"></feMorphology></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feMorphology',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{radius:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feMorphology radius=\"a &amp; &lt; b\"></feMorphology></svg>",
+  "same": true
+ },
+ "tableValues=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR tableValues=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{tableValues:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR tableValues=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "tableValues=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR tableValues=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{tableValues:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR tableValues=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "slope=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR slope=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{slope:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR slope=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "slope=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR slope=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{slope:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR slope=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "intercept=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR intercept=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{intercept:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR intercept=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "intercept=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR intercept=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{intercept:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR intercept=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "amplitude=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR amplitude=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{amplitude:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR amplitude=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "amplitude=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR amplitude=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{amplitude:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR amplitude=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "exponent=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR exponent=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{exponent:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR exponent=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "exponent=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR exponent=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{exponent:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR exponent=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "baseFrequency=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence baseFrequency=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{baseFrequency:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence baseFrequency=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "baseFrequency=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence baseFrequency=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{baseFrequency:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence baseFrequency=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "numOctaves=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence numOctaves=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{numOctaves:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence numOctaves=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "numOctaves=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence numOctaves=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{numOctaves:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence numOctaves=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "seed=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence seed=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{seed:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence seed=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "seed=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence seed=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{seed:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence seed=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "stitchTiles=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence stitchTiles=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stitchTiles:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence stitchTiles=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "stitchTiles=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence stitchTiles=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stitchTiles:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence stitchTiles=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "feScale=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap scale=\"sample\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{scale:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap scale=\"sample\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "feScale=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap scale=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{scale:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap scale=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "xChannelSelector=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{xChannelSelector:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "xChannelSelector=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{xChannelSelector:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "yChannelSelector=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{yChannelSelector:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "yChannelSelector=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{yChannelSelector:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "feOrder=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix order=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{order:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix order=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "feOrder=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix order=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{order:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix order=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "kernelMatrix=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelMatrix:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "kernelMatrix=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelMatrix:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "divisor=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix divisor=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{divisor:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix divisor=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "divisor=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix divisor=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{divisor:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix divisor=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "bias=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix bias=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{bias:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix bias=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "bias=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix bias=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{bias:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix bias=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetX=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetX=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetX:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetX=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetX=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetX=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetX:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetX=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetY=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetY=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetY:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetY=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetY=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetY=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetY:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetY=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "preserveAlpha=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAlpha:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "preserveAlpha=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAlpha:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "surfaceScale=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"sample\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{surfaceScale:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"sample\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "surfaceScale=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{surfaceScale:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "diffuseConstant=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"sample\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{diffuseConstant:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"sample\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "diffuseConstant=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{diffuseConstant:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "specularConstant=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularConstant=\"sample\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularConstant:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularConstant=\"sample\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "specularConstant=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularConstant=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularConstant:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularConstant=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "specularExponent=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularExponent=\"sample\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularExponent:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularExponent=\"sample\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "specularExponent=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularExponent=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularExponent:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularExponent=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "azimuth=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDistantLight azimuth=\"sample\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{azimuth:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight azimuth=\"sample\"></feDistantLight></svg>",
+  "same": true
+ },
+ "azimuth=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDistantLight azimuth=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{azimuth:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight azimuth=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "same": true
+ },
+ "elevation=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDistantLight elevation=\"sample\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{elevation:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight elevation=\"sample\"></feDistantLight></svg>",
+  "same": true
+ },
+ "elevation=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDistantLight elevation=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{elevation:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight elevation=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "same": true
+ },
+ "lightX=\"sample\"": {
+  "generated": "<svg id=\"target\"><fePointLight x=\"sample\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight x=\"sample\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightX=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><fePointLight x=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight x=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightY=\"sample\"": {
+  "generated": "<svg id=\"target\"><fePointLight y=\"sample\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight y=\"sample\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightY=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><fePointLight y=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight y=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightZ=\"sample\"": {
+  "generated": "<svg id=\"target\"><fePointLight z=\"sample\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{z:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight z=\"sample\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightZ=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><fePointLight z=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{z:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight z=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "same": true
+ },
+ "pointsAtX=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtX=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtX:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtX=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtX=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtX=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtX:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtX=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtY=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtY=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtY:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtY=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtY=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtY=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtY:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtY=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtZ=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtZ=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtZ:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtZ=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtZ=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtZ=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtZ:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtZ=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
+ "limitingConeAngle=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{limitingConeAngle:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "limitingConeAngle=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{limitingConeAngle:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
  "filterUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><filter filterUnits=\"sample\"></filter></svg>",
   "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{filterUnits:\"sample\"},children:[]}]}]",
@@ -2266,6 +2844,18 @@
   "generated": "<div id=\"target\"><div data-exact-list-style=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-list-style':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-list-style=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "sharedElement=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-shared=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-shared':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-shared=\"sample\"></div></div>",
+  "same": true
+ },
+ "sharedElement=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-shared=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-shared':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-shared=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "rows=2": {
@@ -2484,6 +3074,12 @@
   "reference": "<div id=\"target\"><div aria-atomic=\"false\"></div></div>",
   "same": true
  },
+ "wakelock=\"screen\"": {
+  "generated": "<div id=\"target\"><div data-exact-wakelock=\"screen\"></div></div><script>(root=>{if(!navigator.wakeLock)return;const holder='[data-exact-wakelock=\"screen\"]';let request;async function take(){const attempt=request={};function lost(){if(request!==attempt)return;request=null;root.addEventListener('click',settle,{once:true,capture:true});}try{const lock=await navigator.wakeLock.request('screen');if(request!==attempt)await lock.release();else if(lock.released)lost();else{attempt.lock=lock;lock.addEventListener('release',lost,{once:true});}}catch{lost();}}function release(){root.removeEventListener('click',settle,true);const lock=request?.lock;request=null;lock?.release().catch(()=>{});}function inside(stage,node){for(let part=node;part;part=part.getRootNode().host)if(stage.contains(part))return true;return false;}function settle(){if(document.visibilityState==='visible'){const full=root.getRootNode().fullscreenElement??document.fullscreenElement;for(const node of root.querySelectorAll(holder)){if(full&&!inside(full,node)&&!node.closest('dialog:modal'))continue;if(node.closest('[data-route-pane=\"\"][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))'))continue;if(node.checkVisibility?.({visibilityProperty:true})??(node.getClientRects().length&&getComputedStyle(node).visibility==='visible')){if(!request)take();return;}}}release();}const relevant=holder+',[data-route-pane],[data-route-modal]';const contains=node=>node.nodeType===1&&(node.matches(relevant)||node.querySelector(relevant));const changes=new MutationObserver(records=>{for(const m of records){if(m.attributeName){if(m.attributeName.startsWith('data-')||!root.contains(m.target)||contains(m.target))return settle();}else if([...m.addedNodes,...m.removedNodes].some(contains))return settle();}});changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-wakelock','class','style','hidden','inert','open','data-route-pane','data-route-top','data-route-modal','data-route-sheet','navigationpresentation']});for(let n=root;n=n.parentElement??n.getRootNode().host;){changes.observe(n,{attributeFilter:['hidden','style','class','open']});}document.addEventListener('visibilitychange',settle);document.addEventListener('fullscreenchange',settle);root.addEventListener('toggle',settle,true);window.addEventListener('resize',settle);settle();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-wakelock':\"screen\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-wakelock=\"screen\"></div></div>",
+  "same": true
+ },
  "datetime=2": {
   "generated": "<div id=\"target\"><time data-exact-epoch=\"2\"></time></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'time',key:'n1'+k,attrs:{'data-exact-epoch':2},children:[]}]}]",
@@ -2502,6 +3098,30 @@
   "reference": "<div id=\"target\"><time data-exact-time=\"date-short\" data-exact-epoch=\"0\"></time></div>",
   "same": true
  },
+ "textReservation=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-titles=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-titles':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-titles=\"sample\"></div></div>",
+  "same": true
+ },
+ "textReservation=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-titles=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-titles':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-titles=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "orientationlock=\"portrait\"": {
+  "generated": "<div id=\"target\"><div data-exact-orientationlock=\"portrait\"></div></div><script>(root=>{const KINDS=['portrait-primary','portrait-secondary','landscape-primary','landscape-secondary'];const FAMILIES={portrait:3,landscape:12,any:15};const began=new Map();let stage;let asked='',conflict=false;function shownPart(){const full=root.getRootNode().fullscreenElement??document.fullscreenElement;if(root.contains(full))return full;for(let node=root;full&&node;node=node.parentNode??node.host)if(node===full)return root;}function natural({type,angle}){return type.startsWith('portrait')===(angle%180===0)?'portrait-primary':'landscape-primary';}function allowed(){let mask=15;for(const node of began.keys())if(!root.contains(node))began.delete(node);for(const node of root.querySelectorAll('[data-exact-orientationlock]')){let word=node.dataset.exactOrientationlock;const shown=(stage.contains(node)||node.closest('dialog:modal'))&&node.checkVisibility({visibilityProperty:true})&&!node.closest('dialog:not([data-route-modal]),[popover],[data-route-pane=\"\"][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))');if(word!=='current'||!shown)began.delete(node);if(word==='none'||!shown)continue;if(word==='current'&&!began.has(node))began.set(node,screen.orientation?.type);if(word==='current')word=began.get(node);if(word==='natural')word=screen.orientation&&natural(screen.orientation);mask&=FAMILIES[word]??(KINDS.includes(word)?1<<KINDS.indexOf(word):15);}return mask;}function ask(word){if(word===asked)return;asked=word;const {orientation}=screen;if(!word)orientation?.unlock?.();else if(!orientation?.lock)console.warn('orientationlock: this browser cannot turn the screen. Lay the page out for both orientations.');else orientation.lock(word).catch(error=>{if(error?.name!=='AbortError')console.warn(`orientationlock: the browser did not turn the screen to ${word}.`,error);});}function settle(){const mask=allowed();if(!mask&&!conflict)console.warn('orientationlock: no orientation satisfies every request on this page, so none applies.');conflict=!mask;ask(mask===3?'portrait':mask===12?'landscape':mask===15?'':KINDS[Math.log2(mask)]??'');}const changes=new MutationObserver(settle);function turn(){changes.disconnect();removeEventListener('resize',settle);stage=shownPart();if(!stage){began.clear();conflict=false;return ask('');}changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-orientationlock','class','style','hidden','inert','open','data-route-pane','data-route-top']});addEventListener('resize',settle);settle();}document.addEventListener('fullscreenchange',turn);turn();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-orientationlock':\"portrait\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-orientationlock=\"portrait\"></div></div>",
+  "same": true
+ },
+ "orientationlock=\"none\"": {
+  "generated": "<div id=\"target\"><div data-exact-orientationlock=\"none\"></div></div><script>(root=>{const KINDS=['portrait-primary','portrait-secondary','landscape-primary','landscape-secondary'];const FAMILIES={portrait:3,landscape:12,any:15};const began=new Map();let stage;let asked='',conflict=false;function shownPart(){const full=root.getRootNode().fullscreenElement??document.fullscreenElement;if(root.contains(full))return full;for(let node=root;full&&node;node=node.parentNode??node.host)if(node===full)return root;}function natural({type,angle}){return type.startsWith('portrait')===(angle%180===0)?'portrait-primary':'landscape-primary';}function allowed(){let mask=15;for(const node of began.keys())if(!root.contains(node))began.delete(node);for(const node of root.querySelectorAll('[data-exact-orientationlock]')){let word=node.dataset.exactOrientationlock;const shown=(stage.contains(node)||node.closest('dialog:modal'))&&node.checkVisibility({visibilityProperty:true})&&!node.closest('dialog:not([data-route-modal]),[popover],[data-route-pane=\"\"][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))');if(word!=='current'||!shown)began.delete(node);if(word==='none'||!shown)continue;if(word==='current'&&!began.has(node))began.set(node,screen.orientation?.type);if(word==='current')word=began.get(node);if(word==='natural')word=screen.orientation&&natural(screen.orientation);mask&=FAMILIES[word]??(KINDS.includes(word)?1<<KINDS.indexOf(word):15);}return mask;}function ask(word){if(word===asked)return;asked=word;const {orientation}=screen;if(!word)orientation?.unlock?.();else if(!orientation?.lock)console.warn('orientationlock: this browser cannot turn the screen. Lay the page out for both orientations.');else orientation.lock(word).catch(error=>{if(error?.name!=='AbortError')console.warn(`orientationlock: the browser did not turn the screen to ${word}.`,error);});}function settle(){const mask=allowed();if(!mask&&!conflict)console.warn('orientationlock: no orientation satisfies every request on this page, so none applies.');conflict=!mask;ask(mask===3?'portrait':mask===12?'landscape':mask===15?'':KINDS[Math.log2(mask)]??'');}const changes=new MutationObserver(settle);function turn(){changes.disconnect();removeEventListener('resize',settle);stage=shownPart();if(!stage){began.clear();conflict=false;return ask('');}changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-orientationlock','class','style','hidden','inert','open','data-route-pane','data-route-top']});addEventListener('resize',settle);settle();}document.addEventListener('fullscreenchange',turn);turn();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-orientationlock':\"none\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-orientationlock=\"none\"></div></div>",
+  "same": true
+ },
  "accessibilitySort=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-sort=\"sample\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"sample\"},children:[]}]}]",
@@ -2512,6 +3132,30 @@
   "generated": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "colSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "colSpan=1000": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:1000,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=0": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:0,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
   "same": true
  },
  "scope=\"row\"": {
@@ -2536,6 +3180,252 @@
   "generated": "<svg id=\"target\"><use rel=\"a &amp; &lt; b\"></use></svg>",
   "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{rel:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><use rel=\"a &amp; &lt; b\"></use></svg>",
+  "same": true
+ },
+ "kernelUnitLength=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelUnitLength:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "kernelUnitLength=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelUnitLength:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "interestfor=\"target\"": {
+  "generated": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div><script>(()=>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (!current) return;\n    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();\n    if (event.key !== 'Escape') return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n})();\n</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-interestfor':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div>",
+  "same": true
+ },
+ "interestfor=\"\"": {
+  "generated": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div><script>(()=>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (!current) return;\n    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();\n    if (event.key !== 'Escape') return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n})();\n</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-interestfor':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div>",
+  "same": true
+ },
+ "accessibilityMultiSelectable=true": {
+  "generated": "<div id=\"target\"><div aria-multiselectable=\"true\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-multiselectable':true},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-multiselectable=\"true\"></div></div>",
+  "same": true
+ },
+ "accessibilityMultiSelectable=false": {
+  "generated": "<div id=\"target\"><div aria-multiselectable=\"false\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-multiselectable':false},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-multiselectable=\"false\"></div></div>",
+  "same": true
+ },
+ "accessibilityReadOnly=true": {
+  "generated": "<div id=\"target\"><div aria-readonly=\"true\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-readonly':true},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-readonly=\"true\"></div></div>",
+  "same": true
+ },
+ "accessibilityReadOnly=false": {
+  "generated": "<div id=\"target\"><div aria-readonly=\"false\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-readonly':false},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-readonly=\"false\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowCount=2": {
+  "generated": "<div id=\"target\"><div aria-rowcount=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowcount':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowcount=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowCount=0": {
+  "generated": "<div id=\"target\"><div aria-rowcount=\"0\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowcount':0},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowcount=\"0\"></div></div>",
+  "same": true
+ },
+ "accessibilityColCount=2": {
+  "generated": "<div id=\"target\"><div aria-colcount=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colcount':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colcount=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityColCount=0": {
+  "generated": "<div id=\"target\"><div aria-colcount=\"0\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colcount':0},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colcount=\"0\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowIndex=2": {
+  "generated": "<div id=\"target\"><div aria-rowindex=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowindex':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowindex=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowIndex=1": {
+  "generated": "<div id=\"target\"><div aria-rowindex=\"1\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowindex':1},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowindex=\"1\"></div></div>",
+  "same": true
+ },
+ "accessibilityColIndex=2": {
+  "generated": "<div id=\"target\"><div aria-colindex=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colindex':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colindex=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityColIndex=1": {
+  "generated": "<div id=\"target\"><div aria-colindex=\"1\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colindex':1},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colindex=\"1\"></div></div>",
+  "same": true
+ },
+ "accessibilityRoleDescription=\"sample\"": {
+  "generated": "<div id=\"target\"><div aria-roledescription=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-roledescription=\"sample\"></div></div>",
+  "same": true
+ },
+ "accessibilityRoleDescription=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityActions=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-actions=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-actions':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-actions=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityActions=\"\"": {
+  "generated": "<div id=\"target\"><div aria-actions=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-actions':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-actions=\"\"></div></div>",
+  "same": true
+ },
+ "writingSuggestions=\"sample\"": {
+  "generated": "<div id=\"target\"><input writingsuggestions=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input writingsuggestions=\"sample\"></div>",
+  "same": true
+ },
+ "writingSuggestions=\"a & < b\"": {
+  "generated": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "same": true
+ },
+ "appRegion=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-app-region=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-app-region':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-app-region=\"sample\"></div></div>",
+  "same": true
+ },
+ "appRegion=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-app-region=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-app-region':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-app-region=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "list=\"target\"": {
+  "generated": "<div id=\"target\"><input list=\"target\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{list:\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input list=\"target\"></div>",
+  "same": true
+ },
+ "list=\"\"": {
+  "generated": "<div id=\"target\"><input list=\"\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{list:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input list=\"\"></div>",
+  "same": true
+ },
+ "maxZoom=2": {
+  "generated": "<div id=\"target\"><div data-exact-max-zoom=\"2\"></div></div><script>(root=>{const zooms=new Map(),sizes=new ResizeObserver(rows=>{for(const row of rows){const box=zooms.has(row.target)?row.target:row.target.parentElement;if(zooms.has(box))draw(box,zooms.get(box));}});let watch=()=>{};const CONTROL='a[href],button,input,select,textarea,summary,video,audio,[contenteditable],[role=button],[role=link],[role=checkbox],[role=switch],[role=slider],[role=tab]';const most=box=>Math.max(1,+box.dataset.exactMaxZoom||1);const inside=(value,most)=>Math.min(Math.max(value,1),most);function measure(box,state){const outer=box.getBoundingClientRect(),inner=state.child.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;const at=(edge,from,scroll,moved)=>(edge-from)/around+scroll-moved;const port=[box.clientWidth,box.clientHeight],size=[inner.width/around/state.z,inner.height/around/state.z];const start=[at(inner.left,outer.left,box.scrollLeft-box.clientLeft,state.moved[0]),at(inner.top,outer.top,box.scrollTop-box.clientTop,state.moved[1])];return {port,size,start};}function place(m,z,rtl){return [0,1].map(i=>{const size=m.size[i]*z,room=m.port[i]-size;if(room>=0)return room/2;const back=i===0&&rtl,lead=back?m.port[i]-m.start[i]-m.size[i]:m.start[i],kept=m.size[i]>m.port[i]?lead:0;return back?room-kept:kept;});}function dress(box,{child,look,block,touch}){child.style.transformOrigin='0 0';child.style.transform=look;if(block)child.style.display='block';if(touch)box.style.touchAction=touch;}function position(box,prior){return [box.scrollLeft,box.scrollTop].map((actual,i)=>actual===prior?.[i].actual?prior[i]:{actual,precise:actual});}function fitted(child,size){const w=child.naturalWidth,h=child.naturalHeight;if(!w||!h)return size;const fit=getComputedStyle(child).objectFit;if(fit!=='contain'&&fit!=='cover')return size;const scale=(fit==='contain'?Math.min:Math.max)(size[0]/w,size[1]/h);return [w*scale,h*scale];}function draw(box,state,z=state.z){z=inside(z,most(box));const m=measure(box,state);if(!m.port[0]||!m.port[1]||!m.size[0]||!m.size[1])return null;const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);const still=z===1&&moved.every(value=>Math.abs(value)<.5);const old=state.layout;state.layout={...m,to};const resized=old&&z>1&&state.z===z&&[0,1].some(i=>old.port[i]!==m.port[i]||Math.abs(old.size[i]-m.size[i])>.01);state.z=z;state.moved=still?[0,0]:moved;state.look=still?'':`translate(${moved[0]}px,${moved[1]}px) scale(${z})`;dress(box,state);if(resized){stop(state);const before=fitted(state.child,old.size),after=fitted(state.child,m.size);const [left,top]=state.offset.map(({actual},i)=>{const distance=actual+old.port[i]/2-old.to[i]-old.size[i]*z/2;return to[i]+m.size[i]*z/2+distance*after[i]/before[i]-m.port[i]/2;});box.scrollTo({left,top,behavior:'instant'});}state.offset=position(box);return {to,size:m.size};}function under(box,state,at){const m=measure(box,state),from=place(m,state.z,state.rtl);return position(box,state.offset).map(({precise},i)=>(precise+at[i]-from[i])/(m.size[i]*state.z));}function zoom(box,state,z,point,at){const shown=draw(box,state,z);if(!shown)return;const extent=[box.scrollWidth-box.clientWidth,box.scrollHeight-box.clientHeight];const rounded=extent.map((limit,i)=>{const offset=shown.to[i]+point[i]*shown.size[i]*state.z-at[i];const low=i===0&&state.rtl?-limit:0;const precise=Math.max(low,Math.min(low+limit,offset));return {actual:Math.round(precise),precise};});box.scrollTo({left:rounded[0].actual,top:rounded[1].actual,behavior:'instant'});state.offset=position(box,rounded);}function glide(box,state,z,at){const point=under(box,state,at),from=state.z,start=performance.now();stop(state);if(matchMedia('(prefers-reduced-motion:reduce)').matches)return zoom(box,state,z,point,at);const step=now=>{const t=Math.min(1,Math.max(0,now-start)/300);zoom(box,state,from*(z/from)**(1-(1-t)**3),point,at);state.frame=t<1?requestAnimationFrame(step):0;};state.frame=requestAnimationFrame(step);}function stop(state){cancelAnimationFrame(state.frame);state.frame=0;}function listen(box,state,signal){const active={passive:false,signal};box.addEventListener('scroll',()=>{const m=state.layout;if(state.z<=1||!m)return;const {port,size}=measure(box,state);if([0,1].every(i=>port[i]===m.port[i]&&Math.abs(size[i]-m.size[i])<=1))state.offset=position(box,state.offset);},{signal});const spot=e=>{const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;return [(e.clientX-outer.left)/around-box.clientLeft,(e.clientY-outer.top)/around-box.clientTop];};box.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();stop(state);const turn=e.deltaY*(e.deltaMode===1?16:1),at=spot(e);zoom(box,state,state.z*Math.exp(-Math.min(25,Math.max(-25,turn))/100),under(box,state,at),at);},active);let pinch=null,fingers=0;const pair=({touches:[a,b]})=>({apart:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)),at:spot({clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2})});const count=e=>{fingers=e.touches.length;if(fingers!==2)pinch=null;if(fingers>1)last=null;};for(const name of ['touchstart','touchend','touchcancel'])box.addEventListener(name,count,{passive:true,signal});box.addEventListener('touchmove',e=>{if(e.touches.length!==2||!pinch&&!e.cancelable)return;e.preventDefault();const now=pair(e);if(!pinch){stop(state);pinch={apart:now.apart,z:state.z,point:under(box,state,now.at)};}zoom(box,state,pinch.z*now.apart/pinch.apart,pinch.point,now.at);},active);let from=1;box.addEventListener('gesturestart',e=>{e.preventDefault();stop(state);from=state.z;},active);box.addEventListener('gesturechange',e=>{e.preventDefault();if(fingers)return;const at=spot(e);zoom(box,state,from*e.scale,under(box,state,at),at);},active);let last=null,down=null;box.addEventListener('pointerdown',e=>{stop(state);down=e.isPrimary?e:null;},{signal});box.addEventListener('pointerup',e=>{const near=other=>other&&Math.hypot(e.clientX-other.clientX,e.clientY-other.clientY)<30;const tap=state.taps&&e.pointerType==='touch'&&near(down)&&!e.target.closest(CONTROL);const second=tap&&near(last)&&e.timeStamp-last.timeStamp<300;last=tap&&!second?e:null;if(second)glide(box,state,state.z>1?1:Math.min(2,most(box)),spot(e));},{signal});}function find(records){for(const {type,target,attributeName} of records??[]){if(type!=='attributes')continue;const box=zooms.has(target)?target:target.parentElement,state=zooms.get(box);if(!state?.child)continue;const kept=state.child.style.transformOrigin&&(!state.touch||box.style.touchAction===state.touch);if(!kept)dress(box,state);else if(attributeName==='style')continue;if(attributeName!=='style')stop(state);draw(box,state,attributeName==='src'?1:state.z);}for(const [box,state] of zooms)if(!root.contains(box)){state.end.abort();sizes.unobserve(box);zooms.delete(box);}for(const box of root.querySelectorAll('[data-exact-max-zoom]')){const child=[...box.children].find(node=>node.tagName!=='SCRIPT');let state=zooms.get(box);if(!state){const {touchAction,direction}=getComputedStyle(box);state={z:1,moved:[0,0],frame:0,rtl:direction==='rtl',taps:touchAction==='auto',end:new AbortController()};zooms.set(box,state);sizes.observe(box);if(/auto|manipulation|pinch-zoom/.test(touchAction)){state.touch=/pan/.test(touchAction)?touchAction.replace('pinch-zoom','').trim():touchAction==='pinch-zoom'?'none':'pan-x pan-y';listen(box,state,state.end.signal);}}if(state.child===child)continue;if(state.child)sizes.unobserve(state.child);stop(state);Object.assign(state,{child,z:1,layout:null,offset:null,moved:[0,0],look:''});if(!child)continue;state.block=getComputedStyle(child).display==='inline';dress(box,state);watch(box);watch(child);sizes.observe(child);draw(box,state);}}find();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-max-zoom':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-max-zoom=\"2\"></div></div>",
+  "same": true
+ },
+ "maxZoom=0": {
+  "generated": "<div id=\"target\"><div data-exact-max-zoom=\"0\"></div></div><script>(root=>{const zooms=new Map(),sizes=new ResizeObserver(rows=>{for(const row of rows){const box=zooms.has(row.target)?row.target:row.target.parentElement;if(zooms.has(box))draw(box,zooms.get(box));}});let watch=()=>{};const CONTROL='a[href],button,input,select,textarea,summary,video,audio,[contenteditable],[role=button],[role=link],[role=checkbox],[role=switch],[role=slider],[role=tab]';const most=box=>Math.max(1,+box.dataset.exactMaxZoom||1);const inside=(value,most)=>Math.min(Math.max(value,1),most);function measure(box,state){const outer=box.getBoundingClientRect(),inner=state.child.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;const at=(edge,from,scroll,moved)=>(edge-from)/around+scroll-moved;const port=[box.clientWidth,box.clientHeight],size=[inner.width/around/state.z,inner.height/around/state.z];const start=[at(inner.left,outer.left,box.scrollLeft-box.clientLeft,state.moved[0]),at(inner.top,outer.top,box.scrollTop-box.clientTop,state.moved[1])];return {port,size,start};}function place(m,z,rtl){return [0,1].map(i=>{const size=m.size[i]*z,room=m.port[i]-size;if(room>=0)return room/2;const back=i===0&&rtl,lead=back?m.port[i]-m.start[i]-m.size[i]:m.start[i],kept=m.size[i]>m.port[i]?lead:0;return back?room-kept:kept;});}function dress(box,{child,look,block,touch}){child.style.transformOrigin='0 0';child.style.transform=look;if(block)child.style.display='block';if(touch)box.style.touchAction=touch;}function position(box,prior){return [box.scrollLeft,box.scrollTop].map((actual,i)=>actual===prior?.[i].actual?prior[i]:{actual,precise:actual});}function fitted(child,size){const w=child.naturalWidth,h=child.naturalHeight;if(!w||!h)return size;const fit=getComputedStyle(child).objectFit;if(fit!=='contain'&&fit!=='cover')return size;const scale=(fit==='contain'?Math.min:Math.max)(size[0]/w,size[1]/h);return [w*scale,h*scale];}function draw(box,state,z=state.z){z=inside(z,most(box));const m=measure(box,state);if(!m.port[0]||!m.port[1]||!m.size[0]||!m.size[1])return null;const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);const still=z===1&&moved.every(value=>Math.abs(value)<.5);const old=state.layout;state.layout={...m,to};const resized=old&&z>1&&state.z===z&&[0,1].some(i=>old.port[i]!==m.port[i]||Math.abs(old.size[i]-m.size[i])>.01);state.z=z;state.moved=still?[0,0]:moved;state.look=still?'':`translate(${moved[0]}px,${moved[1]}px) scale(${z})`;dress(box,state);if(resized){stop(state);const before=fitted(state.child,old.size),after=fitted(state.child,m.size);const [left,top]=state.offset.map(({actual},i)=>{const distance=actual+old.port[i]/2-old.to[i]-old.size[i]*z/2;return to[i]+m.size[i]*z/2+distance*after[i]/before[i]-m.port[i]/2;});box.scrollTo({left,top,behavior:'instant'});}state.offset=position(box);return {to,size:m.size};}function under(box,state,at){const m=measure(box,state),from=place(m,state.z,state.rtl);return position(box,state.offset).map(({precise},i)=>(precise+at[i]-from[i])/(m.size[i]*state.z));}function zoom(box,state,z,point,at){const shown=draw(box,state,z);if(!shown)return;const extent=[box.scrollWidth-box.clientWidth,box.scrollHeight-box.clientHeight];const rounded=extent.map((limit,i)=>{const offset=shown.to[i]+point[i]*shown.size[i]*state.z-at[i];const low=i===0&&state.rtl?-limit:0;const precise=Math.max(low,Math.min(low+limit,offset));return {actual:Math.round(precise),precise};});box.scrollTo({left:rounded[0].actual,top:rounded[1].actual,behavior:'instant'});state.offset=position(box,rounded);}function glide(box,state,z,at){const point=under(box,state,at),from=state.z,start=performance.now();stop(state);if(matchMedia('(prefers-reduced-motion:reduce)').matches)return zoom(box,state,z,point,at);const step=now=>{const t=Math.min(1,Math.max(0,now-start)/300);zoom(box,state,from*(z/from)**(1-(1-t)**3),point,at);state.frame=t<1?requestAnimationFrame(step):0;};state.frame=requestAnimationFrame(step);}function stop(state){cancelAnimationFrame(state.frame);state.frame=0;}function listen(box,state,signal){const active={passive:false,signal};box.addEventListener('scroll',()=>{const m=state.layout;if(state.z<=1||!m)return;const {port,size}=measure(box,state);if([0,1].every(i=>port[i]===m.port[i]&&Math.abs(size[i]-m.size[i])<=1))state.offset=position(box,state.offset);},{signal});const spot=e=>{const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;return [(e.clientX-outer.left)/around-box.clientLeft,(e.clientY-outer.top)/around-box.clientTop];};box.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();stop(state);const turn=e.deltaY*(e.deltaMode===1?16:1),at=spot(e);zoom(box,state,state.z*Math.exp(-Math.min(25,Math.max(-25,turn))/100),under(box,state,at),at);},active);let pinch=null,fingers=0;const pair=({touches:[a,b]})=>({apart:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)),at:spot({clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2})});const count=e=>{fingers=e.touches.length;if(fingers!==2)pinch=null;if(fingers>1)last=null;};for(const name of ['touchstart','touchend','touchcancel'])box.addEventListener(name,count,{passive:true,signal});box.addEventListener('touchmove',e=>{if(e.touches.length!==2||!pinch&&!e.cancelable)return;e.preventDefault();const now=pair(e);if(!pinch){stop(state);pinch={apart:now.apart,z:state.z,point:under(box,state,now.at)};}zoom(box,state,pinch.z*now.apart/pinch.apart,pinch.point,now.at);},active);let from=1;box.addEventListener('gesturestart',e=>{e.preventDefault();stop(state);from=state.z;},active);box.addEventListener('gesturechange',e=>{e.preventDefault();if(fingers)return;const at=spot(e);zoom(box,state,from*e.scale,under(box,state,at),at);},active);let last=null,down=null;box.addEventListener('pointerdown',e=>{stop(state);down=e.isPrimary?e:null;},{signal});box.addEventListener('pointerup',e=>{const near=other=>other&&Math.hypot(e.clientX-other.clientX,e.clientY-other.clientY)<30;const tap=state.taps&&e.pointerType==='touch'&&near(down)&&!e.target.closest(CONTROL);const second=tap&&near(last)&&e.timeStamp-last.timeStamp<300;last=tap&&!second?e:null;if(second)glide(box,state,state.z>1?1:Math.min(2,most(box)),spot(e));},{signal});}function find(records){for(const {type,target,attributeName} of records??[]){if(type!=='attributes')continue;const box=zooms.has(target)?target:target.parentElement,state=zooms.get(box);if(!state?.child)continue;const kept=state.child.style.transformOrigin&&(!state.touch||box.style.touchAction===state.touch);if(!kept)dress(box,state);else if(attributeName==='style')continue;if(attributeName!=='style')stop(state);draw(box,state,attributeName==='src'?1:state.z);}for(const [box,state] of zooms)if(!root.contains(box)){state.end.abort();sizes.unobserve(box);zooms.delete(box);}for(const box of root.querySelectorAll('[data-exact-max-zoom]')){const child=[...box.children].find(node=>node.tagName!=='SCRIPT');let state=zooms.get(box);if(!state){const {touchAction,direction}=getComputedStyle(box);state={z:1,moved:[0,0],frame:0,rtl:direction==='rtl',taps:touchAction==='auto',end:new AbortController()};zooms.set(box,state);sizes.observe(box);if(/auto|manipulation|pinch-zoom/.test(touchAction)){state.touch=/pan/.test(touchAction)?touchAction.replace('pinch-zoom','').trim():touchAction==='pinch-zoom'?'none':'pan-x pan-y';listen(box,state,state.end.signal);}}if(state.child===child)continue;if(state.child)sizes.unobserve(state.child);stop(state);Object.assign(state,{child,z:1,layout:null,offset:null,moved:[0,0],look:''});if(!child)continue;state.block=getComputedStyle(child).display==='inline';dress(box,state);watch(box);watch(child);sizes.observe(child);draw(box,state);}}find();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-max-zoom':0},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-max-zoom=\"0\"></div></div>",
+  "same": true
+ },
+ "webkitdirectory=true": {
+  "generated": "<div id=\"target\"><input webkitdirectory></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{webkitdirectory:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input webkitdirectory></div>",
+  "same": true
+ },
+ "webkitdirectory=false": {
+  "generated": "<div id=\"target\"><input></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><input></div>",
+  "same": true
+ },
+ "imagePlaceholder=\"/image.svg\"": {
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" data-exact-image-placeholder=\"/image.svg\"></div><script>(root=>{const shown=new WeakMap();const BLANK='url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)';const blends=CSS.supports('background-image',`-webkit-cross-fade(${BLANK},${BLANK},50%)`);const url=text=>text?`url(${JSON.stringify(text)})`:BLANK;function backdrop(image){const {objectFit,objectPosition,paddingLeft,paddingRight,paddingTop,paddingBottom}=getComputedStyle(image);const {naturalWidth:w,naturalHeight:h}=image;const wide=image.clientWidth-parseFloat(paddingLeft)-parseFloat(paddingRight);const high=image.clientHeight-parseFloat(paddingTop)-parseFloat(paddingBottom);const own=objectFit==='none'||objectFit==='scale-down'&&w<=wide&&h<=high;return picture=>({backgroundImage:`${picture},${url(image.src)},${BLANK}`,backgroundSize:`${objectFit==='fill'?'100% 100%':own&&w?`${w}px ${h}px`:objectFit==='cover'?'cover':'contain'},0 0,auto`,backgroundPosition:objectPosition,backgroundRepeat:'no-repeat',backgroundOrigin:'content-box',backgroundClip:'content-box,content-box,border-box'});}const away={objectPosition:'-99999px 0'};function hold(image,look){const held=image.animate([look,look],{duration:1,fill:'both'});held.pause();return held;}const near=new IntersectionObserver(entries=>{for(const {target,isIntersecting} of entries)if(isIntersecting){near.unobserve(target);start(target)}},{rootMargin:'50%'});function start(image){shown.get(image)?.abort();const end=new AbortController(),{signal}=end,asked=performance.now(),held=[];shown.set(image,end);signal.addEventListener('abort',()=>held.forEach(animation=>animation.cancel()));if(!image.getAttribute('src')||image.complete&&image.naturalWidth)return;const {exactImagePlaceholder:standIn,exactImageFade}=image.dataset,time=Math.max(0,+exactImageFade||0);if(standIn)held.push(hold(image,{backgroundImage:url(standIn)}));const fades=time&&!matchMedia('(prefers-reduced-motion:reduce)').matches&&(blends||!standIn);if(standIn||fades)held.push(hold(image,{...backdrop(image)(url(standIn)),...standIn&&{color:'transparent'}}));getComputedStyle(image).backgroundImage;let sign;const failed=()=>{if(!standIn)end.abort();else if(!sign)held.push(sign=hold(image,{content:url(standIn)}));};const veil=(standIn||fades)&&hold(image,away);if(veil)held.push(veil);image.addEventListener('error',failed,{signal,once:true});image.addEventListener('load',async()=>{const waited=performance.now()-asked;await image.decode().catch(()=>{});if(signal.aborted)return;if(fades&&waited>=50){veil.cancel();sign?.cancel();const look=backdrop(image),from=url(standIn),to=url(image.currentSrc);const fade=image.animate(blends?Array.from({length:101},(_,i)=>({...look(`-webkit-cross-fade(${from},${to},${i}%)`),...away,easing:'step-end'})):[{opacity:0},{opacity:getComputedStyle(image).opacity}],time);held.push(fade);await fade.finished.catch(()=>{});}end.abort();},{signal,once:true});if(image.complete)failed();}function find(records){for(const {type,target,attributeName} of records??[]){const now=shown.get(target);if(type==='attributes'&&now&&(attributeName==='src'||!now.signal.aborted||!target.naturalWidth))start(target);}for(const image of root.querySelectorAll('img[data-exact-image-placeholder],img[data-exact-image-fade]')){if(shown.has(image))continue;if(image.loading==='lazy'&&!image.complete){shown.set(image,null);near.observe(image);}else start(image);}}find();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{'data-exact-image-placeholder':\"/image.svg\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img data-exact-image-placeholder=\"/image.svg\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "same": true
+ },
+ "fadeDuration=2": {
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" data-exact-image-fade=\"2\"></div><script>(root=>{const shown=new WeakMap();const BLANK='url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)';const blends=CSS.supports('background-image',`-webkit-cross-fade(${BLANK},${BLANK},50%)`);const url=text=>text?`url(${JSON.stringify(text)})`:BLANK;function backdrop(image){const {objectFit,objectPosition,paddingLeft,paddingRight,paddingTop,paddingBottom}=getComputedStyle(image);const {naturalWidth:w,naturalHeight:h}=image;const wide=image.clientWidth-parseFloat(paddingLeft)-parseFloat(paddingRight);const high=image.clientHeight-parseFloat(paddingTop)-parseFloat(paddingBottom);const own=objectFit==='none'||objectFit==='scale-down'&&w<=wide&&h<=high;return picture=>({backgroundImage:`${picture},${url(image.src)},${BLANK}`,backgroundSize:`${objectFit==='fill'?'100% 100%':own&&w?`${w}px ${h}px`:objectFit==='cover'?'cover':'contain'},0 0,auto`,backgroundPosition:objectPosition,backgroundRepeat:'no-repeat',backgroundOrigin:'content-box',backgroundClip:'content-box,content-box,border-box'});}const away={objectPosition:'-99999px 0'};function hold(image,look){const held=image.animate([look,look],{duration:1,fill:'both'});held.pause();return held;}const near=new IntersectionObserver(entries=>{for(const {target,isIntersecting} of entries)if(isIntersecting){near.unobserve(target);start(target)}},{rootMargin:'50%'});function start(image){shown.get(image)?.abort();const end=new AbortController(),{signal}=end,asked=performance.now(),held=[];shown.set(image,end);signal.addEventListener('abort',()=>held.forEach(animation=>animation.cancel()));if(!image.getAttribute('src')||image.complete&&image.naturalWidth)return;const {exactImagePlaceholder:standIn,exactImageFade}=image.dataset,time=Math.max(0,+exactImageFade||0);if(standIn)held.push(hold(image,{backgroundImage:url(standIn)}));const fades=time&&!matchMedia('(prefers-reduced-motion:reduce)').matches&&(blends||!standIn);if(standIn||fades)held.push(hold(image,{...backdrop(image)(url(standIn)),...standIn&&{color:'transparent'}}));getComputedStyle(image).backgroundImage;let sign;const failed=()=>{if(!standIn)end.abort();else if(!sign)held.push(sign=hold(image,{content:url(standIn)}));};const veil=(standIn||fades)&&hold(image,away);if(veil)held.push(veil);image.addEventListener('error',failed,{signal,once:true});image.addEventListener('load',async()=>{const waited=performance.now()-asked;await image.decode().catch(()=>{});if(signal.aborted)return;if(fades&&waited>=50){veil.cancel();sign?.cancel();const look=backdrop(image),from=url(standIn),to=url(image.currentSrc);const fade=image.animate(blends?Array.from({length:101},(_,i)=>({...look(`-webkit-cross-fade(${from},${to},${i}%)`),...away,easing:'step-end'})):[{opacity:0},{opacity:getComputedStyle(image).opacity}],time);held.push(fade);await fade.finished.catch(()=>{});}end.abort();},{signal,once:true});if(image.complete)failed();}function find(records){for(const {type,target,attributeName} of records??[]){const now=shown.get(target);if(type==='attributes'&&now&&(attributeName==='src'||!now.signal.aborted||!target.naturalWidth))start(target);}for(const image of root.querySelectorAll('img[data-exact-image-placeholder],img[data-exact-image-fade]')){if(shown.has(image))continue;if(image.loading==='lazy'&&!image.complete){shown.set(image,null);near.observe(image);}else start(image);}}find();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{'data-exact-image-fade':2,alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img data-exact-image-fade=\"2\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "same": true
+ },
+ "fadeDuration=0": {
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" data-exact-image-fade=\"0\"></div><script>(root=>{const shown=new WeakMap();const BLANK='url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)';const blends=CSS.supports('background-image',`-webkit-cross-fade(${BLANK},${BLANK},50%)`);const url=text=>text?`url(${JSON.stringify(text)})`:BLANK;function backdrop(image){const {objectFit,objectPosition,paddingLeft,paddingRight,paddingTop,paddingBottom}=getComputedStyle(image);const {naturalWidth:w,naturalHeight:h}=image;const wide=image.clientWidth-parseFloat(paddingLeft)-parseFloat(paddingRight);const high=image.clientHeight-parseFloat(paddingTop)-parseFloat(paddingBottom);const own=objectFit==='none'||objectFit==='scale-down'&&w<=wide&&h<=high;return picture=>({backgroundImage:`${picture},${url(image.src)},${BLANK}`,backgroundSize:`${objectFit==='fill'?'100% 100%':own&&w?`${w}px ${h}px`:objectFit==='cover'?'cover':'contain'},0 0,auto`,backgroundPosition:objectPosition,backgroundRepeat:'no-repeat',backgroundOrigin:'content-box',backgroundClip:'content-box,content-box,border-box'});}const away={objectPosition:'-99999px 0'};function hold(image,look){const held=image.animate([look,look],{duration:1,fill:'both'});held.pause();return held;}const near=new IntersectionObserver(entries=>{for(const {target,isIntersecting} of entries)if(isIntersecting){near.unobserve(target);start(target)}},{rootMargin:'50%'});function start(image){shown.get(image)?.abort();const end=new AbortController(),{signal}=end,asked=performance.now(),held=[];shown.set(image,end);signal.addEventListener('abort',()=>held.forEach(animation=>animation.cancel()));if(!image.getAttribute('src')||image.complete&&image.naturalWidth)return;const {exactImagePlaceholder:standIn,exactImageFade}=image.dataset,time=Math.max(0,+exactImageFade||0);if(standIn)held.push(hold(image,{backgroundImage:url(standIn)}));const fades=time&&!matchMedia('(prefers-reduced-motion:reduce)').matches&&(blends||!standIn);if(standIn||fades)held.push(hold(image,{...backdrop(image)(url(standIn)),...standIn&&{color:'transparent'}}));getComputedStyle(image).backgroundImage;let sign;const failed=()=>{if(!standIn)end.abort();else if(!sign)held.push(sign=hold(image,{content:url(standIn)}));};const veil=(standIn||fades)&&hold(image,away);if(veil)held.push(veil);image.addEventListener('error',failed,{signal,once:true});image.addEventListener('load',async()=>{const waited=performance.now()-asked;await image.decode().catch(()=>{});if(signal.aborted)return;if(fades&&waited>=50){veil.cancel();sign?.cancel();const look=backdrop(image),from=url(standIn),to=url(image.currentSrc);const fade=image.animate(blends?Array.from({length:101},(_,i)=>({...look(`-webkit-cross-fade(${from},${to},${i}%)`),...away,easing:'step-end'})):[{opacity:0},{opacity:getComputedStyle(image).opacity}],time);held.push(fade);await fade.finished.catch(()=>{});}end.abort();},{signal,once:true});if(image.complete)failed();}function find(records){for(const {type,target,attributeName} of records??[]){const now=shown.get(target);if(type==='attributes'&&now&&(attributeName==='src'||!now.signal.aborted||!target.naturalWidth))start(target);}for(const image of root.querySelectorAll('img[data-exact-image-placeholder],img[data-exact-image-fade]')){if(shown.has(image))continue;if(image.loading==='lazy'&&!image.complete){shown.set(image,null);near.observe(image);}else start(image);}}find();})(document.currentScript.parentElement);</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{'data-exact-image-fade':0,alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img data-exact-image-fade=\"0\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  }
 }

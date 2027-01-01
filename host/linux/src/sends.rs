@@ -1,16 +1,12 @@
 //! UI-owned HTTP submissions and crash notices (LLP 1231.000 D16).
-use crate::{reads, Http, HttpAnswer};
+use crate::{reads, record::Record, Http, HttpAnswer};
 use exact_core_engine::{Capability, HttpOwner};
 use exact_engine_api::{Reply, Ticket, Work};
-use exact_linux_api::{http_origin, read_url, Raster};
+use exact_linux_api::{http_origin, loopback_client, read_url, LOOPBACK_CLIENT_HEADER};
 use exact_plan::Plan;
-use exact_store_api::{Batch, Durability, Operation, Store, StoreDirectory};
-use exact_store_sqlite::{Sqlite, SqliteDirectory};
-use futures_channel::mpsc::UnboundedSender;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
-    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
@@ -18,14 +14,14 @@ use std::{
     thread,
 };
 
-const KEY: &[u8] = b"form-notice";
-
-pub(crate) struct Notice {
+/// The last write may have taken effect. The person answers before the next one.
+pub struct Notice {
     pub detail: String,
     pub acknowledge: mpsc::Sender<()>,
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
+type Notify = Box<dyn Fn(Notice) + Send>;
 
 struct Request {
     work: Work<Capability>,
@@ -34,26 +30,26 @@ struct Request {
     waiting: bool,
 }
 
-pub(crate) struct Sends {
+pub struct Sends {
     service: Service,
     id: u64,
     closing: Arc<AtomicBool>,
-    #[cfg(feature = "commands")]
+    #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
     epoch: u64,
     queue: VecDeque<Request>,
     active: Option<(Ticket, thread::JoinHandle<()>)>,
-    notices: UnboundedSender<Notice>,
+    notices: Notify,
 }
 
 #[derive(Clone)]
-pub(crate) struct Service {
+pub struct Service {
     reads: reads::Reads,
     sources: Arc<HashMap<String, (String, String)>>,
     writer: Arc<Mutex<Writer>>,
 }
 
 struct Writer {
-    db: Sqlite,
+    record: Box<dyn Record>,
     sequence: u64,
     generation: u64,
     state: State,
@@ -97,11 +93,23 @@ impl Drop for Attempt {
 }
 
 fn valid(work: &Work<Capability>) -> bool {
+    if work.capability.picture.is_some() {
+        return work.url.len() <= 8192 && reads::pictures::sendable(work);
+    }
     let mut accept = false;
     let mut content = false;
+    let mut client = false;
     for (key, value) in &work.headers {
         let flag = if key.eq_ignore_ascii_case("accept") {
             &mut accept
+        } else if key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+            if client || !loopback_client(&work.url, value) {
+                return false;
+            }
+            client = true;
+            continue;
+        } else if work.method == "GET" {
+            continue;
         } else if key.eq_ignore_ascii_case("content-type") {
             &mut content
         } else {
@@ -119,10 +127,55 @@ fn valid(work: &Work<Capability>) -> bool {
         && read_url(&work.url)
 }
 
+#[cfg(any(test, all(target_os = "linux", feature = "sends")))]
+struct NoForms;
+#[cfg(any(test, all(target_os = "linux", feature = "sends")))]
+impl Record for NoForms {
+    fn read(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn write(&mut self, _: Vec<u8>) -> Result<(), String> {
+        Err("ordinary form storage is unavailable".into())
+    }
+}
+
 impl Service {
-    pub(crate) fn open(path: &Path, plan: &Plan) -> Result<Self, String> {
+    #[cfg(all(target_os = "linux", feature = "sends"))]
+    pub(crate) fn open(
+        path: &std::path::Path,
+        plan: &Plan,
+        reads: reads::Reads,
+    ) -> Result<Self, String> {
+        if plan.has_kept_mutations() && plan.kept_mutations.len() == plan.mutations.len() {
+            return Self::with(Box::new(NoForms), plan, reads);
+        }
+        let entry = match crate::record::database::Entry::open(path, b"form-notice") {
+            Ok(entry) => entry,
+            Err(_) if plan.has_kept_mutations() => {
+                return Self::with(Box::new(NoForms), plan, reads)
+            }
+            Err(error) => return Err(error),
+        };
+        Self::with(Box::new(entry), plan, reads)
+    }
+
+    /// Keep the notice of an unfinished write in `record`.
+    pub fn over(record: Box<dyn Record>, plan: &Plan) -> Result<Self, String> {
+        Self::with(record, plan, reads::Reads::open()?)
+    }
+
+    pub(crate) fn with(
+        record: Box<dyn Record>,
+        plan: &Plan,
+        reads: reads::Reads,
+    ) -> Result<Self, String> {
         let mut sources = HashMap::new();
+        // A stream carries the messages of its WebSocket.
+        let streamed = |origin: &str, method| method == "socket" || origin.starts_with("ws");
         for fetch in &plan.fetches {
+            if streamed(plan.str(fetch.origin), plan.str(fetch.method)) {
+                continue;
+            }
             let name = plan.str(plan.sources[fetch.source.0 as usize].name);
             let origin = http_origin(plan.str(fetch.url)).ok_or("missing submission origin")?;
             sources.insert(
@@ -130,15 +183,14 @@ impl Service {
                 (plan.str(fetch.method).to_owned(), origin.to_owned()),
             );
         }
-        let db = SqliteDirectory.open(path, 1).map_err(|e| e.to_string())?;
         let mut writer = Writer {
-            db,
+            record,
             sequence: 0,
             generation: 0,
             state: State::Idle,
             windows: HashMap::new(),
         };
-        if let Some(last) = writer.record()? {
+        if let Some(last) = writer.last()? {
             writer.sequence = last["sequence"]
                 .as_u64()
                 .ok_or("invalid submission number")?;
@@ -153,16 +205,26 @@ impl Service {
             }
         }
         Ok(Self {
-            reads: reads::Reads::open()?,
+            reads,
             sources: Arc::new(sources),
             writer: Arc::new(Mutex::new(writer)),
         })
     }
 
-    pub(crate) fn window(
+    /// Save the pictures of declared sources below `root`.
+    #[cfg(feature = "picture-cache")]
+    pub fn keep_pictures(
+        &mut self,
+        root: std::path::PathBuf,
+        policy: exact_linux_api::PictureCache,
+    ) -> Result<(), String> {
+        self.reads.keep(root, policy)
+    }
+
+    pub fn window(
         &self,
         id: u64,
-        notices: UnboundedSender<Notice>,
+        notices: impl Fn(Notice) + Send + 'static,
         closing: Arc<AtomicBool>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Sends, String> {
@@ -175,11 +237,14 @@ impl Service {
         }
         writer.windows.insert(id, Arc::new(wake));
         Ok(Sends {
-            service: self.clone(),
+            service: Self {
+                reads: self.reads.window(),
+                ..self.clone()
+            },
             id,
             closing,
-            notices,
-            #[cfg(feature = "commands")]
+            notices: Box::new(notices),
+            #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
             epoch: 0,
             queue: VecDeque::new(),
             active: None,
@@ -188,25 +253,21 @@ impl Service {
 }
 
 impl Writer {
-    fn record(&self) -> Result<Option<Value>, String> {
-        self.db
-            .get(KEY)
-            .map_err(|e| e.to_string())?
+    fn last(&self) -> Result<Option<Value>, String> {
+        self.record
+            .read()?
             .map(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
             .transpose()
     }
 
     fn store(&mut self, record: &Value) -> Result<(), String> {
         let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?;
-        let batch = Batch::new([Operation::Put(KEY.into(), bytes)]).map_err(|e| e.to_string())?;
-        self.db
-            .commit(&batch, Durability::Strict)
-            .map_err(|e| e.to_string())
+        self.record.write(bytes)
     }
 
     fn clear(&mut self) {
         self.state = State::Blocked;
-        if let Ok(Some(mut record)) = self.record() {
+        if let Ok(Some(mut record)) = self.last() {
             record["pending"] = false.into();
             if self.store(&record).is_ok() {
                 self.state = State::Idle;
@@ -271,14 +332,6 @@ impl Writer {
 }
 
 impl Sends {
-    pub(crate) fn open(
-        path: &Path,
-        plan: &Plan,
-        notices: UnboundedSender<Notice>,
-    ) -> Result<Self, String> {
-        Service::open(path, plan)?.window(1, notices, Arc::default(), || {})
-    }
-
     fn notice(&self, leaving: bool) {
         let Ok(mut writer) = self.service.writer.lock() else {
             return;
@@ -320,41 +373,44 @@ impl Sends {
             acknowledge,
         };
         drop(writer);
-        let _ = self.notices.unbounded_send(notice);
+        (self.notices)(notice);
     }
 
-    fn start(&mut self, work: Work<Capability>, answer: HttpAnswer, marker: Value) {
-        // A failed spawn drops the permit without sending. A panic after
-        // starting the request must leave the warning in place.
-        let mut attempt = Attempt {
+    fn start(&mut self, work: Work<Capability>, answer: HttpAnswer, marker: Option<Value>) {
+        // A form holds a warning permit. A kept request has its own record (LLP 1283.000 D4).
+        let kept = marker.is_none();
+        let mut attempt = marker.map(|marker| Attempt {
             writer: self.service.writer.clone(),
             marker,
             uncertain: false,
-        };
+        });
         let ticket = work.capability.ticket();
-        // No pool reuse on the write path. A new connection makes one attempt.
         let result = thread::Builder::new()
             .name("exact-submit".into())
             .spawn(move || {
-                attempt.uncertain = true;
-                let result = reads::send(&reads::agent(), &work.method, &work.url, &work.body);
-                attempt.uncertain = match &result {
-                    Ok(Reply::Response { status, .. }) => {
-                        !matches!(status, 200..=299 | 400..=407 | 409..=499)
-                    }
-                    Err(
-                        ureq::Error::BadUri(_)
-                        | ureq::Error::Http(_)
-                        | ureq::Error::HostNotFound
-                        | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect),
-                    ) => false,
-                    Err(ureq::Error::Io(e))
-                        if e.kind() == std::io::ErrorKind::ConnectionRefused =>
-                    {
-                        false
-                    }
-                    _ => true,
+                if let Some(attempt) = &mut attempt {
+                    attempt.uncertain = true;
+                }
+                let result = if kept {
+                    reads::send_saved(&work, answer.limit)
+                } else {
+                    reads::send(&work, answer.limit)
                 };
+                if let Some(attempt) = &mut attempt {
+                    attempt.uncertain = match &result {
+                        Ok(Reply::Response { status, .. }) => {
+                            !matches!(status, 200..=299 | 400..=407 | 409..=499)
+                        }
+                        Err(
+                            ureq::Error::BadUri(_)
+                            | ureq::Error::Http(_)
+                            | ureq::Error::HostNotFound
+                            | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect),
+                        ) => false,
+                        Err(error) if crate::http_agent::unsent(error) => false,
+                        _ => true,
+                    };
+                }
                 drop(attempt);
                 answer.give(result.unwrap_or_else(reads::failure));
             });
@@ -373,19 +429,42 @@ impl Sends {
 impl Drop for Sends {
     fn drop(&mut self) {
         self.notice(true);
+        for request in self.queue.drain(..) {
+            let reply = reads::not_started(&request.work, "submission canceled before sending");
+            request.answer.give(reply);
+        }
         self.join();
     }
 }
 
 impl Http for Sends {
-    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Raster>) + Send>) -> bool {
+    #[cfg(all(target_os = "linux", feature = "sends"))]
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         self.service.reads.image(url, answer)
     }
 
+    fn pictures(&self) -> Option<&Arc<reads::SourcePictures>> {
+        self.service.reads.pictures()
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
-        if self.queue.len() >= 32 || !valid(work) {
-            return answer.give(reads::refused(
-                "request outside the Linux submission budget",
+        // Pictures go on to a queue of their own at the next dispatch.
+        let picture = |work: &Work<Capability>| work.capability.picture.is_some();
+        let waiting = self.queue.iter().filter(|r| !picture(&r.work)).count();
+        let kept = work.capability.is_kept_mutation();
+        let valid = if kept {
+            !picture(work)
+                && !work.cacheable
+                && work.body.len() <= 1024 * 1024
+                && work.url.len() <= 8192
+                && read_url(&work.url)
+        } else {
+            valid(work)
+        };
+        if (waiting >= 32 && !picture(work)) || !valid {
+            return answer.give(reads::not_started(
+                work,
+                "request outside the submission budget",
             ));
         }
         let generation = self.service.writer.lock().ok().and_then(|w| w.generation());
@@ -397,16 +476,15 @@ impl Http for Sends {
         });
     }
 
-    #[cfg(feature = "commands")]
+    #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
     fn window_epoch(&mut self, epoch: u64) {
         if self.epoch != epoch {
             self.epoch = epoch;
             // The active attempt owns its durable outcome. Nothing waiting
             // behind it has crossed the handoff to the network.
             for request in self.queue.drain(..) {
-                request
-                    .answer
-                    .give(reads::refused("submission canceled by sign-out"));
+                let reply = reads::not_started(&request.work, "submission canceled by sign-out");
+                request.answer.give(reply);
             }
         }
     }
@@ -427,12 +505,22 @@ impl Http for Sends {
             let mut request = self.queue.pop_front().unwrap();
             let work = &request.work;
             let Some(owner) = live(&work.capability) else {
+                let reply = reads::not_started(work, "the request no longer has its owner");
+                request.answer.give(reply);
                 continue;
             };
             let (name, write) = match owner {
                 HttpOwner::Resource(name) => (name, false),
                 HttpOwner::Mutation(name) => (name, true),
             };
+            if write && work.capability.is_kept_mutation() {
+                if self.active.is_some() {
+                    self.queue.push_back(request);
+                } else {
+                    self.start(request.work, request.answer, None);
+                }
+                continue;
+            }
             if !self
                 .service
                 .sources
@@ -442,12 +530,22 @@ impl Http for Sends {
                 })
             {
                 request.answer.give(reads::refused("unbound HTTP source"));
-            } else if !write && work.method == "GET" {
+            } else if (!write || cfg!(feature = "web-writes")) && work.method == "GET" {
+                #[cfg(feature = "picture-cache")]
+                if work.capability.picture.is_some() {
+                    let reads = &mut self.service.reads;
+                    reads.submit_picture(work, request.answer, name);
+                    continue;
+                }
                 self.service.reads.submit(work, request.answer);
-            } else if !write && work.method == "POST" && work.cacheable {
-                self.service
-                    .reads
-                    .post_json(request.work.url, request.work.body, request.answer);
+            } else if !write && work.method == "POST" {
+                let client = reads::client(work).map(str::to_owned);
+                self.service.reads.post_json(
+                    request.work.url,
+                    request.work.body,
+                    client,
+                    request.answer,
+                );
             } else if !write || !matches!(work.method.as_str(), "POST" | "PATCH") || work.cacheable
             {
                 request
@@ -469,13 +567,17 @@ impl Http for Sends {
                         request.waiting = true;
                         self.queue.push_back(request);
                     }
-                    Ok(Some(marker)) => self.start(request.work, request.answer, marker),
+                    Ok(Some(marker)) => self.start(request.work, request.answer, Some(marker)),
                 }
             }
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "sends"))]
 #[path = "sends_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sends_kept_tests.rs"]
+mod kept_tests;

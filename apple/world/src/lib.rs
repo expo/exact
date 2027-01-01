@@ -11,8 +11,11 @@ pub mod clocks;
 pub mod ffi;
 pub mod host;
 pub mod hosted;
+#[cfg(feature = "rendered")]
 pub mod rendered;
 pub mod store;
+#[cfg(feature = "surface")]
+pub mod surface;
 
 pub use clocks::AppleClocks;
 #[cfg(target_vendor = "apple")]
@@ -21,12 +24,15 @@ pub use host::AppleWindow;
 #[cfg(any(feature = "fixture", not(target_vendor = "apple")))]
 pub use host::{HeadlessHost, NullDevice};
 pub use hosted::{AppleDeviceEvent, HostedWorld};
+#[cfg(feature = "rendered")]
 pub use rendered::RenderedWorld;
 pub use store::SaveStore;
 
 use exact_game_core::{Game, Identity, PointerPhase, Sim};
 use exact_game_host::{Level, Made, Refusal, Registered, ViewFacts, WallTime};
-use exact_game_mount::{channel, FrameHost, Handle, Launch, Mount, Notices, Posted, WindowId};
+use exact_game_mount::{
+    channel_on, FrameHost, Handle, Launch, Mount, NoticeWake, Notices, Posted, WindowId,
+};
 use host::Status;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -99,6 +105,7 @@ pub type FaultSink = Arc<dyn Fn(&str) + Send + Sync>;
 /// A session's side channels, handed to a registered world's constructor.
 #[derive(Clone)]
 pub struct Sides {
+    turns: Option<Box<Turns>>,
     status: Arc<Status>,
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
@@ -113,23 +120,82 @@ pub struct Sides {
     pub assets: Option<&'static [u8]>,
     /// Negotiated GPU capabilities granted by the live device before `make` (LLP 1226.001 D1, Z3).
     pub capabilities: exact_gpu_device::Capabilities,
+    /// Asks for a frame of this mount, from any thread.
+    pub draw: NoticeWake,
+    /// Arguments to an app's `Surface`, and messages from it.
+    #[cfg(feature = "surface")]
+    pub link: exact_gpu_surface::Link,
+    /// The faces of the app's `font` declarations, for its `Surface`.
+    #[cfg(feature = "surface")]
+    pub fonts: &'static [exact_game_os_text::Face],
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
 }
 
+#[derive(Clone)]
+struct Turns {
+    revision: fn(&Sim) -> u64,
+    last: u64,
+    clocks: AppleClocks,
+    status: Arc<Status>,
+}
+
+impl Turns {
+    fn changed(&mut self, sim: &Sim) -> bool {
+        let next = (self.revision)(sim);
+        std::mem::replace(&mut self.last, next) != next
+    }
+}
+
 impl Sides {
+    #[inline(always)]
+    fn draw_cancellation(&self) -> impl Fn() + Send + 'static {
+        #[cfg(feature = "capture")]
+        let pending = self.link.clone();
+        #[cfg(feature = "models")]
+        let status = self.status.clone();
+        move || {
+            #[cfg(feature = "capture")]
+            drop(pending.take_captures());
+            #[cfg(feature = "models")]
+            if let Some(models) = status.models().as_ref() {
+                models.worker.retry_draw();
+            }
+        }
+    }
+
+    /// Capture the whole world after a frame changes this value in either
+    /// direction. Choose a cheap read of committed state, such as a turn
+    /// counter. A directory-backed mount writes the capture asynchronously.
+    /// A displayed result can precede the durable write.
+    pub fn with_save_revision(mut self, revision: fn(&Sim) -> u64) -> Self {
+        self.turns = Some(Box::new(Turns {
+            revision,
+            last: 0,
+            clocks: AppleClocks::new(),
+            status: self.status.clone(),
+        }));
+        self
+    }
+
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
+            turns: None,
             status: Arc::default(),
             anchors: Arc::default(),
             haptics: Arc::default(),
             audio: Arc::default(),
+            #[cfg(feature = "surface")]
+            link: exact_gpu_surface::Link::new(wake.clone()),
+            #[cfg(feature = "surface")]
+            fonts: &[],
             wake,
             fault_sink: None,
             shaders: None,
             assets: None,
             capabilities: exact_gpu_device::Capabilities::default(),
+            draw: NoticeWake::default(),
             #[cfg(test)]
             seed: hosted::Seed::None,
         }
@@ -152,11 +218,16 @@ pub type WorldMake =
 pub struct WorldRow {
     pub surface: &'static str,
     pub make: WorldMake,
+    /// Whether the world reads and writes saves in the app's directory.
+    pub saves: bool,
 }
 
 /// Defines `exact_world_mount` (`exact_world.h`) over an app's world table,
 /// one row a `worlds` entry of its manifest: `"surface" => make`, where `make`
-/// is a [`WorldMake`]. The Apple build writes the one invocation an app's
+/// is a [`WorldMake`]. After a `;` comes one row a `surfaces` entry:
+/// `"surface" => Type => shaders => fonts`, where `Type` is a
+/// [`Surface`](crate::surface::Surface) and `fonts` a slice of
+/// [`Face`](crate::surface::Face). The Apple build writes the one invocation an app's
 /// archive holds, in a crate of its own that links only the worlds its
 /// manifest names (A8); this crate defines no `exact_world_mount` itself, so an
 /// app with no world links none of this.
@@ -167,6 +238,7 @@ macro_rules! __world_row {
         $crate::WorldRow {
             surface: $surface,
             make: $make,
+            saves: true,
         }
     };
     ($surface:literal => $make:path => $shaders:expr) => {
@@ -176,6 +248,7 @@ macro_rules! __world_row {
                 sides.shaders = ::core::option::Option::Some($shaders);
                 $make(args, kept, at, sides)
             },
+            saves: true,
         }
     };
     ($surface:literal => $make:path => $shaders:expr => $assets:expr) => {
@@ -186,13 +259,15 @@ macro_rules! __world_row {
                 sides.assets = ::core::option::Option::Some($assets);
                 $make(args, kept, at, sides)
             },
+            saves: true,
         }
     };
 }
 
 #[macro_export]
 macro_rules! world_table {
-    ($($surface:literal => $make:path $(=> $shaders:expr $(=> $assets:expr)?)?),* $(,)?) => {
+    ($($surface:literal => $make:path $(=> $shaders:expr $(=> $assets:expr)?)?),* $(,)?
+     $(; $($drawn:literal => $drawer:path => $baked:expr => $fonts:expr),* $(,)?)?) => {
         /// Mounts the world a surface of the app's world table names; see
         /// `exact_world.h`.
         ///
@@ -214,7 +289,16 @@ macro_rules! world_table {
             wake_release: ::std::option::Option<extern "C" fn(usize)>,
         ) -> *mut $crate::ffi::ExactWorldHandle {
             const SURFACES: &[$crate::WorldRow] = &[
-                $($crate::__world_row!($surface => $make $(=> $shaders $(=> $assets)?)?)),*
+                $($crate::__world_row!($surface => $make $(=> $shaders $(=> $assets)?)?),)*
+                $($($crate::WorldRow {
+                    surface: $drawn,
+                    make: |_args, _kept, _at, mut sides| {
+                        sides.shaders = ::core::option::Option::Some($baked);
+                        sides.fonts = $fonts;
+                        $crate::surface::make::<$drawer>($drawn, sides)
+                    },
+                    saves: false,
+                },)*)?
             ];
             // SAFETY: The caller's guarantees are passed on unchanged.
             unsafe {
@@ -248,6 +332,10 @@ pub struct WorldSession {
     anchors: AnchorSlot,
     haptics: HapticQueue,
     audio: AudioSlot,
+    #[cfg(feature = "surface")]
+    link: exact_gpu_surface::Link,
+    #[cfg(feature = "surface")]
+    draw: NoticeWake,
     status: Arc<Status>,
     thread: Option<JoinHandle<()>>,
 }
@@ -298,6 +386,23 @@ impl Kept {
     }
 }
 
+impl Status {
+    fn mark_ready(&self, wake: &dyn Fn()) {
+        self.ready.store(true, Ordering::SeqCst);
+        #[cfg(feature = "models")]
+        if self.models().is_some() {
+            wake();
+            return;
+        }
+        // The view may already have drained construction wakes, before input was ready.
+        if self.wants_gamepad.load(Ordering::SeqCst)
+            || self.shake_generation.load(Ordering::SeqCst) % 2 == 1
+        {
+            wake();
+        }
+    }
+}
+
 /// Opens the mount on the frame thread and runs it until it retires. A
 /// construction refusal is stored and announced through the wake.
 fn run<D, H, M>(
@@ -307,6 +412,7 @@ fn run<D, H, M>(
     launch: Launch<'_, M, AppleWindow>,
     status: &Status,
     wake: &(dyn Fn() + Send + Sync),
+    cancel_draw: impl Fn(),
 ) where
     D: exact_gpu_device::Device,
     H: FrameHost<D, Window = AppleWindow>,
@@ -314,13 +420,9 @@ fn run<D, H, M>(
 {
     match Mount::open(host, device, notices, launch) {
         Ok(Some(mut mount)) => {
-            status.ready.store(true, Ordering::SeqCst);
-            // The view may already have drained construction wakes, before input was ready.
-            if status.wants_gamepad.load(Ordering::SeqCst) {
-                wake();
-            }
+            status.mark_ready(wake);
             // A failed turn reaches the host as a refusal before the mount closes.
-            if let Err(failed) = mount.run(REST_BOUND) {
+            if let Err(failed) = mount.run_with_draw_cancellation(REST_BOUND, cancel_draw) {
                 status.report_terminal_fault(&failed.why.0);
             }
         }
@@ -441,9 +543,8 @@ impl WorldSession {
     }
 
     /// Mounts a row of a world table, handing it the session's side channels.
-    /// With a directory of the app's, the frame thread reads the world's save
-    /// from it and writes each new save there whole (A14); without one, saves
-    /// stay with the session.
+    /// With an app directory the mount restores and replaces whole saves
+    /// there (A14). Without one the session keeps them in memory.
     pub fn start_row(
         row: &WorldRow,
         window: AppleWindow,
@@ -493,7 +594,7 @@ impl WorldSession {
             window,
             facts,
             sides,
-            Kept::Store(store),
+            Kept::Store(store.filter(|_| row.saves)),
             move |args, kept, at, caps| {
                 let mut given = given;
                 given.capabilities = caps;
@@ -528,9 +629,12 @@ impl WorldSession {
         let initial_pixels = facts.pixels().map_err(|why| why.0)?;
         let initial_view_state = (initial_pixels, facts.scale, sanitize_safe_area(facts.safe));
         let clocks = AppleClocks::new();
+        #[cfg(feature = "surface")]
+        let draw = sides.draw.clone();
+        let cancel_draw = sides.draw_cancellation();
         let status = sides.status;
         status.set_fault_sink(sides.fault_sink.clone());
-        let (handle, notices) = channel::<AppleDeviceEvent, AppleWindow>();
+        let (handle, notices) = channel_on::<AppleDeviceEvent, AppleWindow>(sides.draw);
         let shared = status.clone();
         let wake = sides.wake.clone();
         let surface = surface_name.clone();
@@ -570,7 +674,15 @@ impl WorldSession {
                         window: AppleWindow::Headless,
                         facts,
                     };
-                    run(host, NullDevice::new(1), notices, launch, &shared, &*wake);
+                    run(
+                        host,
+                        NullDevice::new(1),
+                        notices,
+                        launch,
+                        &shared,
+                        &*wake,
+                        cancel_draw,
+                    );
                 })
             }
             #[cfg(not(any(feature = "fixture", not(target_vendor = "apple"))))]
@@ -631,12 +743,14 @@ impl WorldSession {
                         window,
                         facts,
                     };
-                    run(host, device, notices, launch, &shared, &*wake);
+                    run(host, device, notices, launch, &shared, &*wake, cancel_draw);
                 })
             }
         };
         // Whatever ended the frame thread, the view is told once it has.
         let ending = (shared, wake);
+        #[cfg(feature = "capture")]
+        let link = sides.link.clone();
         #[cfg(test)]
         let marks = seed != hosted::Seed::SilentEnd;
         #[cfg(not(test))]
@@ -658,6 +772,9 @@ impl WorldSession {
                 ending.0.refuse(Refusal(msg.clone()));
                 ending.0.report_terminal_fault(&msg);
             }
+            #[cfg(feature = "capture")]
+            link.pause_captures(true);
+            ending.0.finish_saves();
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();
         };
@@ -675,6 +792,10 @@ impl WorldSession {
             anchors: sides.anchors,
             haptics: sides.haptics,
             audio: sides.audio,
+            #[cfg(feature = "surface")]
+            link: sides.link,
+            #[cfg(feature = "surface")]
+            draw,
             status,
             thread: Some(thread),
         })
@@ -703,12 +824,16 @@ impl WorldSession {
     }
 
     /// Whether the frame thread has ended: the mount was refused or retired,
-    /// so the session only closes. The wake announces it.
+    /// so the session only closes. The wake announces it. A surface has ended once its last
+    /// message is taken, so that the view can close it at once.
     pub fn ended(&self) -> bool {
-        self.status.ended.load(Ordering::SeqCst)
+        let ended = self.status.ended.load(Ordering::SeqCst);
+        #[cfg(feature = "surface")]
+        let ended = ended && !self.link.has_message();
+        ended
     }
 
-    /// The newest whole save the world handed its host (A14), kept by the session.
+    /// The newest capture, even if its write is pending or failed (A14).
     pub fn saved(&self) -> Option<Vec<u8>> {
         self.status.saved()
     }
@@ -757,6 +882,27 @@ impl WorldSession {
                 edge,
             )
             .is_ok()
+    }
+
+    fn shake_generation(&self) -> u32 {
+        let generation = self.status.shake_generation.load(Ordering::SeqCst);
+        if generation % 2 == 1 && self.ready() && !self.ended() {
+            generation
+        } else {
+            0
+        }
+    }
+
+    fn shake(&self, generation: u32, timestamp_s: f64) -> bool {
+        generation != 0
+            && generation == self.shake_generation()
+            && self
+                .handle()
+                .input(Posted::Device {
+                    at: self.clocks.event_time(timestamp_s),
+                    event: AppleDeviceEvent::Shake(generation),
+                })
+                .is_ok()
     }
 
     /// Enqueues a logical action press/release with its monotonic UIKit timestamp.
@@ -827,6 +973,10 @@ impl WorldSession {
 
     /// Updates visibility from `didMoveToWindow`.
     pub fn set_visible(&self, visible: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !visible {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_HIDDEN, !visible);
         }
@@ -837,6 +987,10 @@ impl WorldSession {
     /// Suspends or resumes simulation stepping on app lifecycle edges. A
     /// suspension saves (A14).
     pub fn set_suspended(&self, suspended: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if suspended {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_INTERRUPTED, suspended);
         }
@@ -851,6 +1005,10 @@ impl WorldSession {
 
     /// Posts a scene or window focus change in device input order.
     pub fn set_focus(&self, focused: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !focused {
+            self.link.release_keys();
+        }
         let at = self.clocks.monotonic();
         let wall = self.clocks.wall();
         self.handle().focus(at, wall, focused).is_ok()

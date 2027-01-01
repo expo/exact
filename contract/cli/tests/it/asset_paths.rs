@@ -1,26 +1,18 @@
 //! A literal file outside `assets/` is refused when an app compiles
 //!: the build bundles `assets/` (and `deck/`) only, so
 //! `image "public/logo.png"` built green and the phone drew nothing.
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::folder::Folder;
 
 const ID: &str = "lower-asset-path";
 
-struct AppDir(PathBuf);
+struct AppDir(Folder);
 
 impl AppDir {
     fn new(source: &str) -> AppDir {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "exact-contract-asset-paths-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = Folder::new();
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("app.contract"), source).unwrap();
-        // The source graph names canonical paths; macOS's temporary
-        // directory is under a symlink (`/var` is `/private/var`).
-        AppDir(dir.canonicalize().unwrap())
+        AppDir(dir)
     }
 
     /// Each `lower-asset-path` refusal, its line and message.
@@ -33,12 +25,6 @@ impl AppDir {
                 .map(|e| (e.span.line, e.message))
                 .collect(),
         }
-    }
-}
-
-impl Drop for AppDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -524,4 +510,41 @@ fn svg_image_build_inputs_are_reported_to_cargo() {
     ] {
         assert!(output.lines().any(|found| found == line), "{output}");
     }
+}
+
+#[test]
+fn svg_inputs_follow_action_arguments_and_record_fields() {
+    let dir = AppDir::new(
+        r#"type Mark = {
+  icon: string,
+  label: string,
+}
+component App:
+  state picked = "assets/start.svg"
+  state mark = Mark(icon="assets/record.svg", label="assets/label.svg")
+  state marks = [Mark(icon="assets/list.svg", label="assets/unused.svg")]
+  action pick(value: string):
+    picked = value
+  view:
+    column:
+      button "Work" press=pick("assets/work.svg")
+      image picked alt=""
+      image mark.icon alt=""
+      for item in marks key=item.label:
+        image item.icon alt=""
+"#,
+    );
+    let (_, map) = contract::compile_path_mapped(&dir.0.join("app.contract")).unwrap();
+    let paths = map.bundled_svg_images().collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [
+            "assets/start.svg",
+            "assets/work.svg",
+            "assets/record.svg",
+            "assets/list.svg"
+        ]
+        .map(std::path::Path::new)
+    );
+    assert!(paths.iter().all(|path| !map.is_direct_svg_image(path)));
 }

@@ -114,6 +114,9 @@ pub(super) fn expected() -> Vec<(&'static RecordLayout, Vec<Getter>)> {
         .chain(exact_scene::focus_record_layouts::FOCUS_RECORD_LAYOUTS)
         .filter(|r| !cfg!(exact_audio) || r.name != "AudioPlayback")
         .filter(|r| !cfg!(exact_hatches) || r.name != "Hatch")
+        .filter(|r| {
+            !cfg!(exact_field_decorations) || !matches!(r.name, "FieldDecorations" | "FieldSpan")
+        })
         .map(|r| (r.name, r))
         .collect();
     assert!(
@@ -121,6 +124,8 @@ pub(super) fn expected() -> Vec<(&'static RecordLayout, Vec<Getter>)> {
         "the selected table and Rust must publish the same records"
     );
     rust.values()
+        // This catalogue omits the optional layers of a gradient.
+        .filter(|record| record.name != "GradientLayer")
         .map(|&record| {
             let mut getters = Vec::new();
             leaves(&rust, &declared, native, record, 0, &mut Vec::new(), &mut getters);
@@ -182,6 +187,11 @@ fn check_selection(
             match array {
                 Array::Hatches => continue,
                 _ => shift += u32::from(raw_id > Array::Hatches as u32),
+            }
+            #[cfg(exact_field_decorations)]
+            match array {
+                Array::FieldDecorations => continue,
+                _ => shift += u32::from(raw_id > Array::FieldDecorations as u32),
             }
             let id = raw_id - shift;
             declarations += 1;
@@ -290,6 +300,7 @@ fn kotlin_layout_matches_rust_and_refuses_omitted_getter_offset_and_stride() {
     let (source, _) = kotlin();
     assert!(!source.contains("SceneAudioPlayback"));
     assert!(!source.contains("AUDIO_PLAYBACK"));
+    assert!(!source.contains("GradientLayer"));
     check(&source).unwrap();
     let missing = "    fun generation(range: SceneReader.Range<SceneNode>, index: Int): UInt =\n        range.bytes.getInt(rowOffset(index, STRIDE, SceneNode.OFFSET_GENERATION)).toUInt()\n";
     let mutant = seed(&source, missing, "");

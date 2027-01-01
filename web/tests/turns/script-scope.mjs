@@ -2,13 +2,14 @@ import { parseAst } from 'rolldown/parseAst';
 
 const globals = new Set(`
   Array Boolean Date Error Infinity JSON Map Math NaN Number Object Promise Proxy RangeError
-  RegExp Set String Symbol TypeError URL URLSearchParams WeakMap WeakSet undefined
-  AbortController Blob CSS CustomEvent DOMException Element Event FormData Headers
-  HTMLElement HTMLInputElement IntersectionObserver MutationObserver Node ResizeObserver
-  TextDecoder TextEncoder Uint32Array
+  Reflect RegExp Set String Symbol TypeError URL URLSearchParams WeakMap WeakSet undefined
+  AbortController AbortSignal BigInt Blob BroadcastChannel CSS Comment CustomEvent DOMException Element Event
+  FormData Headers HTMLElement HTMLInputElement IntersectionObserver Intl MessageChannel
+  MutationObserver Node Request ResizeObserver ShadowRoot TextDecoder TextEncoder Uint32Array
   addEventListener cancelAnimationFrame clearTimeout console crypto document fetch
   getComputedStyle globalThis history innerHeight innerWidth location matchMedia navigation navigator origin
-  performance queueMicrotask removeEventListener requestAnimationFrame scrollTo setTimeout
+  localStorage performance queueMicrotask removeEventListener requestAnimationFrame scheduler
+  scrollTo sessionStorage setTimeout
   structuredClone window self scrollX scrollY eval
   decodeURIComponent encodeURIComponent isFinite parseFloat parseInt
 `.trim().split(/\s+/));
@@ -26,17 +27,21 @@ function scope(parent, variable = false) {
 }
 
 function typedGuard(test, when) {
+  // Both sides hold after a true `&&`, and neither after a false `||`.
+  if (test.type === 'LogicalExpression' && test.operator === (when ? '&&' : '||'))
+    return typedGuard(test.left, when) ?? typedGuard(test.right, when);
   if (test.type !== 'BinaryExpression' || test.left.operator !== 'typeof' ||
-      test.left.argument.type !== 'Identifier') return;
-  if ((test.operator === '===' && (when ? test.right.value === 'function' : test.right.value === 'undefined')) ||
-      (test.operator === '!==' && when && test.right.value === 'undefined')) return test.left.argument.name;
+      test.left.argument.type !== 'Identifier' || typeof test.right.value !== 'string') return;
+  const absent = test.right.value === 'undefined';
+  if ((test.operator === '===' && absent !== when) ||
+      (test.operator === '!==' && when && absent)) return test.left.argument.name;
 }
 
 function cacheTag(test, tag) {
   const {left, right, operator} = test;
   return test.type === 'BinaryExpression' && operator === '===' && right.value === tag &&
     left.type === 'MemberExpression' && left.computed &&
-    left.object.name === 'key' && left.property.value === 0;
+    left.object.name === 'k' && left.property.value === 0;
 }
 
 function emptyArray(node) {
@@ -158,18 +163,21 @@ export function inspect(html, readRegion) {
       case 'ConditionalExpression': {
         visit(node.test, current);
         guarded(node.consequent, current, node.test.name === 'members' && current.variable.regionMembers
-          ? 'scopeCovered:members' : undefined);
+          ? 'scopeCovered:members' : typedGuard(node.test, true));
         // scopeUse records only binding and region entries when the derive cache is absent.
         const other = node.alternate;
         if (cacheTag(node.test, 'b') && other.type === 'ConditionalExpression' && cacheTag(other.test, 'r')) {
           visit(other.test, current);
           visit(other.consequent, current);
           guarded(other.alternate, current, 'deriveCache:scopeUse');
-        } else visit(other, current);
+        } else guarded(other, current, typedGuard(node.test, false));
         return;
       }
       case 'CallExpression':
-        if (node.callee.name === 'scopeUse' && !['b', 'r'].includes(node.arguments[0]?.value)) otherCacheTag = true;
+        if (node.callee.name === 'scopeUse') {
+          const key = node.arguments[0];
+          if (key?.operator !== '+' || !['b|', 'r|'].includes(key.left?.value)) otherCacheTag = true;
+        }
         if (node.callee.name === 'region') {
           const members = node.arguments[5];
           const hasMembers = node.arguments.some(arg => arg.type === 'SpreadElement') ||
@@ -301,6 +309,9 @@ export function inspect(html, readRegion) {
       if (globals.has(name)) continue;
       let owner = current;
       while (owner && !owner.names.has(name) && owner.guard !== name) {
+        // A reset reads saved rows only when the storage listener is present.
+        if (name === 'PERSIST_SLOTS' && owner.guard === 'persistChange' &&
+            !lookupBinding(owner, 'persistChange')) break;
         if (!otherCacheTag && name === 'deriveCache' && owner.guard === 'deriveCache:scopeUse') break;
         // A region cannot read members when all its uses are calls without a reader.
         if (name === 'scopeCovered' && owner.guard === 'scopeCovered:members' &&
@@ -349,9 +360,15 @@ export function inspect(html, readRegion) {
     check(() => parseAst(text), module ? scope(root, true) : root);
     asset = undefined;
   }
-  for (const url of [...modules.keys()].sort()) {
-    if (!readRegion) break;
+  const urls = readRegion ? [...modules.keys()].sort() : [];
+  for (const url of urls) {
     const source = readRegion(url);
+    // A module that starts a page names the other modules that the page may load.
+    for (const [name] of source?.matchAll(/\/regions\/[\w-]{43}\.js(?=")/g) ?? []) {
+      if (modules.has(name)) continue;
+      modules.set(name, undefined);
+      urls.push(name);
+    }
     asset = url;
     if (source === undefined) diagnostic('missing region file');
     else check(() => {

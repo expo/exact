@@ -38,7 +38,7 @@ component App
 }
 
 fn containment(source: &str, row_style: &str) -> String {
-    events::replace_once(source, row_style, &format!("min-height=0 {row_style}")).unwrap()
+    events::replace_once(source, row_style, &format!("min-height=\"0%\" {row_style}")).unwrap()
 }
 
 fn reach_document(source: &str) -> String {
@@ -261,7 +261,16 @@ fn reach_served_journey_cases() {
 #[test]
 fn reach_mechanism_byte_reading() {
     use std::io::Write;
-    let arithmetic = events::reach::runtime(false, true, false, (false, false), false, false, None);
+    let arithmetic = events::reach::runtime(
+        false,
+        true,
+        false,
+        (false, false),
+        false,
+        false,
+        None,
+        false,
+    );
     for (name, source) in [
         ("arithmetic", arithmetic.as_str()),
         ("observer", include_str!("../reach-observer.js")),
@@ -327,7 +336,16 @@ fn reach_fixture_and_helper_cost() {
     let limits: toml::Value = recorded::ratchets();
     assert!(script.len() <= limits["reach"]["script"].as_integer().unwrap() as usize);
     assert!(script_brotli <= limits["reach"]["script_brotli"].as_integer().unwrap() as usize);
-    let helper = events::reach::runtime(false, true, false, (false, false), false, false, None);
+    let helper = events::reach::runtime(
+        false,
+        true,
+        false,
+        (false, false),
+        false,
+        false,
+        None,
+        false,
+    );
     assert!(!growth(
         "reach_helper",
         helper.len(),

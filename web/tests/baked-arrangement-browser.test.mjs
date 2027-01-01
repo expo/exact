@@ -10,9 +10,8 @@ beforeAll(async () => {
   root = process.env.EXACT_ARRANGEMENT_OUT;
   if (!root) {
     root = await mkdtemp(join(tmpdir(), 'baked-arrangement-'));
-    const cargo = Bun.spawn(['cargo', 'test', '--locked', '-p', 'exact-static-web', '--test',
-      'baked_arrangement', 'baked_arrangement_omits_dead_menus',
-      '--', '--ignored', '--exact'], {
+    const cargo = Bun.spawn(['cargo', 'test', '--locked', '-p', 'exact-static-web', '--test', 'all',
+      'baked_arrangement::baked_arrangement_omits_dead_menus', '--', '--exact'], {
       env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_ARRANGEMENT_OUT: root },
       stdout: 'inherit', stderr: 'inherit',
     });

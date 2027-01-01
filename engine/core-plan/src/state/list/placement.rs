@@ -2,8 +2,9 @@
 //! from each turn and host report, and the request the scene publishes.
 use super::*;
 use crate::lists::WindowTarget;
+use core::cell::Cell;
 use exact_scroll_placement::{
-    Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
+    visible_shift, Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
 };
 
 /// UIKit and AppKit consume scene requests. Android links the consumer for windowed products.
@@ -18,16 +19,41 @@ pub(super) struct Placement {
     pub(super) planner: Planner,
     /// Edits not yet in the scene. Keep the issued total unchanged until publication.
     displacement: f64,
+    /// All passes for one edit use the same keys and their original tops. The
+    /// rows within a viewport of the visible ones are marked false.
+    pub(super) shown: Option<Rc<[(Rc<str>, f64, bool)]>>,
+    /// The section at the reader's line, if the list knows its rows. They stay in place.
+    pub(super) section: Option<Rc<str>>,
+    /// Those rows moved inside the section, so its wrapper does not show the host how far.
+    inside: bool,
+    /// The first of those rows, for a reader at the start of a longer list whose `reachstart` had
+    /// asked for rows there.
+    paging: Option<usize>,
+    /// How far another of those rows moved beyond the reader's own shift.
+    /// The host can settle there if the reader moved before delivery.
+    other: Cell<f64>,
+    /// The next publication moves or removes a row.
+    pub(super) moves: Cell<bool>,
     /// The request the last projection carried.
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
     pub(super) revealed: bool,
+    /// The last reveal ends at the end of the list.
+    pub(super) to_end: bool,
     /// A reveal ran since the last host report.
     directed: bool,
+    /// Passes that measured rows before the end of a replacement, since the last report or
+    /// change of the rows.
+    pub(super) steps_back: u8,
     /// An element reveal may leave a prepared window ahead of the clip.
     resume_at_clip: bool,
     /// AppKit can reuse mounted rows when it measures the next nearest reveal.
     pub(super) nearest: bool,
+    /// The row that a smooth reveal is on its way to. It stays mounted, so the host can follow it
+    /// when heights measured on the way move it.
+    pub(super) goal: Option<Rc<str>>,
+    /// The host has reported a step towards that row.
+    gliding: bool,
     #[cfg(exact_host_appkit)]
     top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
@@ -37,7 +63,49 @@ pub(super) struct Placement {
     requested_top: Option<Option<u32>>,
 }
 
+/// Where an edit leaves the window.
+pub(super) struct Restored {
+    pub(super) offset: f64,
+    /// How far the reading row moved. Zero for a reader who follows the end.
+    pub(super) shift: f64,
+    /// How far the rows on screen moved, also at a followed end.
+    pub(super) displacement: f64,
+}
+
+impl Restored {
+    pub(super) fn moved(offset: f64, by: f64) -> Self {
+        Self {
+            offset,
+            shift: by,
+            displacement: by,
+        }
+    }
+}
+
 impl Placement {
+    /// Whether the wrappers do not show the host how far the reader's rows moved.
+    pub(super) fn counts(&self) -> bool {
+        self.inside
+    }
+
+    pub(super) fn ask_section(&mut self) {
+        self.moves.set(true);
+        self.inside = true;
+    }
+
+    /// The rows at the reader's line moved inside their section.
+    pub(super) fn move_section(&mut self, by: f64) {
+        if by.abs() > 1. / 64. {
+            self.ask_section();
+        }
+        let section = self.section.as_ref();
+        for (key, top, _) in self.shown.iter_mut().flat_map(|rows| Rc::make_mut(rows)) {
+            if Some(&*key) == section {
+                *top -= by;
+            }
+        }
+    }
+
     pub(super) fn new(options: &Options) -> Self {
         let policy = Policy {
             start: if options.start_end {
@@ -72,17 +140,171 @@ impl Placement {
     }
 
     pub(super) fn unapplied(&self) -> f64 {
-        self.planner.unapplied() + self.staged()
+        if self.planner.follows() {
+            0.
+        } else {
+            self.planner.unapplied() + self.staged()
+        }
     }
 
     pub(super) fn reveal(&mut self, nearest: bool) {
+        self.shown = None;
+        self.moves.set(false);
+        self.other.set(0.);
+        self.inside = false;
         self.revealed = true;
+        self.to_end = false;
         self.directed = true;
+        (self.goal, self.gliding) = (None, false);
         self.nearest = cfg!(exact_host_appkit) && nearest;
     }
 }
 
 impl List {
+    /// Whether a display has yet to take this list to the end that it opens at.
+    fn opens_on_display(&self) -> bool {
+        self.options.start_end && !self.placement.revealed && !self.placement.planner.retired()
+    }
+
+    pub(super) fn follow_anchor(&self) -> bool {
+        self.options.follow_end && !self.placement.planner.moving()
+    }
+
+    /// Only edits need the old tops. Ordinary movement keeps the single
+    /// index lookup in capture_anchor.
+    pub(super) fn remember_rows(&mut self, index: &SizeIndex, at: f64) {
+        if !PLACES
+            || self.placement.shown.is_some()
+            || self.placement.revealed
+            || self.placement.planner.host_offset().is_none()
+        {
+            return;
+        }
+        let Some((port, ..)) = self.port else { return };
+        let reading = self.read_section(index, at);
+        self.placement.section = reading.and_then(|(row, _)| index.held_key(row));
+        let visible = index.band(at, at + port);
+        let near = index.band((at - port).max(0.), at + 2. * port);
+        let rows = near.filter_map(|i| {
+            if index.height(i)? == 0. {
+                return None;
+            }
+            let top = index.prefix(i)? - self.placement.staged();
+            Some((index.held_key(i)?, top, visible.contains(&i)))
+        });
+        let rows: Rc<[_]> = rows.collect();
+        let paging = !self.start_armed && index.max_offset(port) > 0.;
+        let first = rows.first().filter(|_| paging);
+        self.placement.paging = first.and_then(|(key, ..)| index.position(key));
+        self.placement.shown = Some(rows);
+    }
+
+    pub(super) fn restore_edit(
+        &self,
+        index: &SizeIndex,
+        at: f64,
+        port: f64,
+        anchor: &crate::lists::index::Anchor,
+        resolve: impl FnOnce(usize) -> Option<usize>,
+    ) -> Result<Restored, IndexError> {
+        let restored = |(offset, shift)| Restored {
+            offset,
+            shift,
+            displacement: shift,
+        };
+        let Some(rows) = &self.placement.shown else {
+            return index.restore_anchor(anchor, port, resolve).map(restored);
+        };
+        let shift = |(key, top, visible): &(Rc<str>, f64, bool)| {
+            let now = index.prefix(index.position(key)?)?;
+            Some((now, now - top, *visible))
+        };
+        let shifts = rows.iter().filter_map(shift);
+        let section = self.placement.section.as_ref();
+        let section = rows.iter().find(|(key, ..)| Some(key) == section);
+        let staged = self.placement.staged();
+        // `reachstart` brings rows in front of the reader's, or behind one that leads the list.
+        let paged = self.placement.paging.is_some_and(|first| {
+            let mut leading = rows.iter().zip(first..first + 2);
+            leading.any(|((key, ..), was)| index.position(key) > Some(was))
+        });
+        // A reader at the start stays there otherwise. The host decides for one who left.
+        let common = if at <= 0. && !paged {
+            staged
+        } else if let Some((_, by, _)) = section.and_then(shift) {
+            by
+        } else {
+            // The rows behind a leading "Loading…" row are the reader's when their page arrives.
+            let led = paged && shifts.clone().next().is_some_and(|(_, by, _)| by == 0.);
+            visible_shift(shifts.clone().skip(usize::from(led)))
+        };
+        if shifts.clone().any(|(_, by, _)| by.abs() > 1. / 64.)
+            || shifts.clone().count() < rows.len()
+        {
+            self.placement.moves.set(true);
+        }
+        // A plain edit keeps the other shift of an unanswered mixed edit.
+        let mut others = shifts.map(|(_, by, _)| by - common);
+        if let Some(other) = others.find(|by| by.abs() > 1. / 64.) {
+            self.placement.other.set(other);
+        }
+        let shift = common - staged;
+        if anchor.follows_end {
+            return Ok(Restored {
+                displacement: shift,
+                ..restored(index.restore_anchor(anchor, port, resolve)?)
+            });
+        }
+        let offset = (at + shift).clamp(-index.leading(), index.max_offset(port));
+        Ok(restored((offset, shift)))
+    }
+
+    /// Without a placement consumer, the window report retires the reveal
+    /// and records the end pin before an edit can clamp the offset.
+    pub(super) fn report_unplaced_window(&mut self, index: &SizeIndex, height: f64) {
+        let placement = &mut self.placement;
+        if placement.planner.host_offset().is_some() {
+            return;
+        }
+        placement.directed = false;
+        placement.revealed = false;
+        if self.options.follow_end {
+            let distance = index.max_offset(height) - self.offset;
+            placement.planner.set_follow_end(true, Some(distance));
+        }
+    }
+
+    /// A replacement can fill the host clip beyond the estimated end.
+    /// Stop once the end is measured, even if a child overflows its row.
+    pub(super) fn replacement_preparation(
+        &self,
+        index: &SizeIndex,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> Option<(f64, WindowTarget)> {
+        self.port?;
+        let placement = &self.placement;
+        if placement.revealed || placement.directed {
+            return None;
+        }
+        let top = placement
+            .planner
+            .host_offset()
+            .unwrap_or(self.observed_offset);
+        let shown = top.min(port.maximum);
+        if shown <= self.offset + index.leading() {
+            return None;
+        }
+        let end = feedback::physical_max(index, port);
+        if shown <= end || end_measured(self, index, f64::from(port.height)) {
+            return None;
+        }
+        Some(if placement.planner.pinned() {
+            (end, WindowTarget::PrepareEnd)
+        } else {
+            (shown, WindowTarget::Prepare(Some(top)))
+        })
+    }
+
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
         let offset = (self.offset + index.leading()).max(0.);
         (offset, WindowTarget::Prepare(None))
@@ -100,46 +322,94 @@ impl List {
             && (planner.gesture_epoch().is_some()
                 || planner.pending().is_some()
                 || at != (self.offset + self.index.borrow().leading()).max(0.));
-        (end || self.placement.unapplied() != 0.).then_some(at)
+        let moves = self.placement.unapplied() != 0. || self.placement.other.get() != 0.;
+        (end || moves).then_some(at)
     }
 
+    // When both ends grow, the translated clip can be far from both
+    // the gesture offset and the measured end reserved for a pinned reader.
+    // Mount the rows around either shift until the host answers a mixed edit.
+    pub(super) fn deferred_bands(
+        &self,
+        index: &SizeIndex,
+        height: f64,
+    ) -> Result<[Range<usize>; 3], IndexError> {
+        let Some(at) = self.deferred_offset() else {
+            return Ok([0..0, 0..0, 0..0]);
+        };
+        let planner = &self.placement.planner;
+        let shift = planner.carried() + self.placement.staged();
+        let travel = height.max(planner.published_viewport());
+        let shown = if travel > height || (shift != 0. && planner.from_end()) {
+            index.window_band(at + shift - index.leading(), height, [travel; 2])?
+        } else {
+            0..0
+        };
+        let other = match self.placement.other.get() {
+            0. => 0..0,
+            by => index.host_band(at + shift + by, height)?,
+        };
+        Ok([index.host_band(at, height)?, shown, other])
+    }
+}
+
+impl Options {
     /// Subscribe separately from the keys. A policy-only change must not walk
     /// the membership, and an append must capture its anchor under the new policy.
-    pub(super) fn read_follow(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
-        let Some(reader) = &self.options.follow_reader else {
+    pub(super) fn read_policy(
+        &mut self,
+        site: &SoleSite,
+        p: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<(), Trap> {
+        let Some(reader) = &self.policy else {
             return Ok(());
         };
         let earlier = scope.reads().map(core::mem::take);
-        let value = window_inputs(&self.site.context, scope, &|_| {}, |scope| {
-            exact_core_eval::run(&reader.body, p, scope)
+        let mut next = reader.clone();
+        window_inputs(&site.context, scope, &|_| {}, |scope| {
+            #[cfg(any(not(exact_core_product), exact_list_strip))]
+            if let Some(body) = &reader.width {
+                let width = exact_core_eval::run(body, p, scope)?
+                    .as_number()
+                    .ok_or(Trap::Malformed { pc: 0 })?;
+                let units = width * 64.;
+                if !(1.0..=f64::from(i32::MAX)).contains(&units) {
+                    return Err(Trap::Malformed { pc: 0 });
+                }
+                self.estimate = f64::from((units + 0.5) as i32) / 64.;
+            }
+            if let Some(body) = &reader.follow {
+                self.follow_end = exact_core_eval::run(body, p, scope)?
+                    .as_bool()
+                    .ok_or(Trap::Malformed { pc: 0 })?;
+            }
+            #[cfg(exact_list_pins)]
+            if let Some(pins) = &reader.pins {
+                let value = exact_core_eval::run(&pins.body, p, scope)?;
+                let keys = crate::lists::ListPins::requested(&value)?;
+                if keys != *pins.keys {
+                    Rc::make_mut(&mut next).pins.as_mut().unwrap().keys = Rc::new(keys);
+                }
+            }
+            Ok::<(), Trap>(())
         })?;
-        let follow = value.as_bool().ok_or(Trap::Malformed { pc: 0 })?;
         if let (Some(earlier), Some(cells)) = (earlier, scope.reads()) {
             let reads = core::mem::replace(cells, earlier);
             if reads != reader.reads {
-                self.options.follow_reader = Some(Rc::new(crate::lists::FollowReader {
-                    body: reader.body.clone(),
-                    reads,
-                }));
+                Rc::make_mut(&mut next).reads = reads;
             }
         }
-        if follow != self.options.follow_end {
-            self.options.follow_end = follow;
-            if const { PLACES } {
-                let gap = self
-                    .port
-                    .map(|(h, ..)| self.index.borrow().max_offset(h) - self.offset);
-                self.placement.planner.set_follow_end(follow, gap);
-            }
-        }
+        self.policy = Some(next);
         Ok(())
     }
 }
 
 /// Whether every row a port of `viewport` shows at the end has a measured extent.
-fn end_measured(index: &SizeIndex, viewport: f64) -> bool {
+pub(super) fn end_measured(list: &List, index: &SizeIndex, viewport: f64) -> bool {
     let first = index.row_at(index.max_offset(viewport).max(0.));
-    first.is_ok_and(|first| first.is_none_or(|first| index.range_measured(first..index.len())))
+    let measured = |first| list.rows_measured(index, first..index.len());
+    first.is_ok_and(|first| first.is_none_or(measured))
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
@@ -147,9 +417,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(exact_host_appkit)]
     pub fn note_list_top(&mut self, id: SlotId) {
         let top = self.list_top(id);
-        if let Some((list, _)) = self.window_mut(id) {
+        // AppKit clamps this write to the end, where a pinned list already rests.
+        let to_end = top.is_some_and(|y| {
+            self.observed_window_position(id)
+                .is_some_and(|(_, end)| f64::from(y) >= end)
+        });
+        if let Some(list) = self.placing_mut(id) {
             let p = &mut list.placement;
-            if core::mem::replace(&mut p.top, top) != top && top.is_some() && !p.revealed {
+            let changed = core::mem::replace(&mut p.top, top) != top;
+            if changed && top.is_some() && !p.revealed && !(to_end && p.planner.pinned()) {
                 p.reveal(false);
             }
         }
@@ -157,44 +433,100 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub(super) fn list_top(&self, id: SlotId) -> Option<f32> {
         let row = self.reader().get(id)?;
-        crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
+        let top = if self.lists_across(id) {
+            exact_schema::PropId::ScrollLeft
+        } else {
+            exact_schema::PropId::ScrollTop
+        };
+        crate::lists::scroll_offset(&row.properties, top)
     }
 
     fn placement_height(&self, id: SlotId) -> Option<f64> {
-        let port = self.core.scroll_port(id)?;
+        let port = self.list_port(id)?;
         (port.width > 0. && port.height > 0.).then_some(f64::from(port.height))
+    }
+
+    /// A jump beyond the visible rows leaves no reading row to preserve.
+    pub fn jumps_past_rows(&self, id: SlotId, step: f64) -> bool {
+        self.placement_height(id).is_some_and(|h| step.abs() >= h)
+            && self.list(id).is_some_and(|list| {
+                !list.options.follow_end
+                    && !list.sections.styled()
+                    && !list.placement.planner.staged()
+                    && list.placement.planner.pending().is_none()
+            })
+            && self.handler(id, EventKind::Reachstart).is_none()
+            && self.handler(id, EventKind::Reachend).is_none()
     }
 
     /// Which offset to measure before publication and how to follow its movement.
     /// Settling the destination measures the deferred host band in the same pass.
     pub fn list_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
-        if !PLACES && !self.hostless_lists() {
-            return None;
-        }
         let list = self.list(id)?;
-        if list.placement.revealed || list.len() == 0 {
+        let placement = &list.placement;
+        if placement.revealed || list.len() == 0 || (!PLACES && !self.hostless_lists()) {
             return None;
         }
         #[cfg(all(exact_android_canvas, exact_android_placement))]
-        if list
-            .placement
-            .writes_top(self.list_top(id).map(f32::to_bits))
-        {
+        if placement.writes_top(self.list_top(id).map(f32::to_bits)) {
             return None;
         }
         let height = self.placement_height(id)?;
         let index = list.index.borrow();
-        if list.placement.planner.from_end() {
+        if placement.planner.from_end() {
             let end = index.max_offset(height);
-            let settled = list.port.is_some() && list.offset == end && end_measured(&index, height);
+            let settled =
+                list.port.is_some() && list.offset == end && end_measured(list, &index, height);
             if !settled {
                 return Some(((end + index.leading()).max(0.), WindowTarget::PrepareEnd));
             }
         }
-        // New rows can be shorter than estimated in either visible window.
-        let host = index.host_band(list.deferred_offset()?, height).ok()?;
+        // New rows can be shorter than estimated in any visible window.
+        list.deferred_offset()?;
+        let [host, shown, other] = list.deferred_bands(&index, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
-        (!index.bands_measured([host, landing])).then(|| list.prepare_current(&index))
+        let measured = index.bands_measured([host, landing, shown, other]);
+        // The deferred band needs measurement alongside the replacement's
+        // target, even when the estimated window still sits at the start.
+        (!measured || !list.sections_measured()).then(|| {
+            self.window_preparation(id)
+                .unwrap_or_else(|| list.prepare_current(&index))
+        })
+    }
+
+    /// The end of a list that has to be measured there, for a display that keeps the scroll offset
+    /// and takes no requests. The list has yet to open there, or a row arrived or grew at an end
+    /// that it follows. A reveal before the first rows takes the place of the opening. An empty
+    /// list that follows its end is measured once, so that its first rows find a reader at the end.
+    pub fn display_end(&self, id: SlotId) -> Option<f64> {
+        let list = self.list(id)?;
+        let height = self.placement_height(id)?;
+        if list.len() == 0 {
+            return (list.options.follow_end && list.port.is_none()).then_some(0.);
+        }
+        let index = list.index.borrow();
+        let end = index.max_offset(height);
+        let follows = || {
+            list.port.is_some()
+                && list.options.follow_end
+                && end - list.offset < crate::lists::index::END_SLACK
+                && self.shows_unmeasured_row(list, &index)
+        };
+        (list.opens_on_display() || follows()).then(|| (end + index.leading()).max(0.))
+    }
+
+    pub fn finish_display_opening(&mut self, id: SlotId) {
+        if let Some((list, _)) = self.window_mut(id) {
+            if list.len() > 0 && list.opens_on_display() {
+                list.placement.planner.retire();
+            }
+        }
+    }
+
+    /// Whether the display shows, or has shown, this list from its end.
+    pub fn opened_at_end(&self, id: SlotId) -> bool {
+        self.list(id)
+            .is_some_and(|list| list.options.start_end && list.placement.planner.retired())
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
@@ -248,20 +580,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 insets: [index.leading(), index.trailing()],
                 // The first fill can precede a report of the empty viewport.
                 end_measured: list.len() == 0
-                    || (list.port.is_some() && end_measured(&index, height)),
+                    || (list.port.is_some() && end_measured(list, &index, height)),
             };
+            // The reader can see other rows at delivery than Core knows now.
+            // Every edit that moves a row near them needs the host's comparison.
+            list.placement.shown = None;
+            let vote = list.placement.moves.take();
             list.placement.planner.set_pixel(pixel);
-            list.placement.planner.turn(Turn {
-                geometry,
-                displacement: list.placement.staged(),
-                reveal: core::mem::take(&mut list.placement.revealed),
-            });
+            list.placement.planner.turn_with_vote(
+                Turn {
+                    geometry,
+                    displacement: list.placement.staged(),
+                    reveal: core::mem::take(&mut list.placement.revealed),
+                    to_end: list.placement.to_end,
+                },
+                vote,
+            );
             if offer_end {
                 list.placement.planner.publish_end(true);
             }
         }
         // An acknowledgement can clear the request even without a measured port.
         let pending = list.placement.planner.pending();
+        if pending.is_none() {
+            list.placement.other.set(0.);
+            list.placement.inside = false;
+        }
         core::mem::replace(&mut list.placement.published, pending) != pending
     }
 
@@ -274,7 +618,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let p = &list.placement;
             p.planner.pending() != p.published
                 || ((p.revealed
-                    || (p.planner.staged() && !p.planner.from_end())
+                    || (p.planner.staged() && (!p.planner.from_end() || p.planner.moving()))
                     || (offer_end && p.planner.measured_end_wanted()))
                     && self.placement_height(id).is_some())
         })
@@ -282,6 +626,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub fn list_request(&self, id: SlotId) -> Option<Request> {
         self.window_reader()?.request(id)
+    }
+
+    /// Whether the host takes a request's total as it is, without a look at the wrappers.
+    pub fn list_counts(&self, id: SlotId) -> bool {
+        self.window_reader().is_some_and(|lists| lists.counts(id))
     }
 
     /// Record a host's report of a list's position and return that offset in
@@ -299,9 +648,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let placement = &mut list.placement;
         placement.planner.set_pixel(pixel);
-        // A gesture's epoch notice marks its reports as the reader's, though the
-        // host suppressed the live ones.
-        let origin = if live || placement.planner.gesture_epoch().is_some() {
+        let origin = if live {
             Origin::User
         } else if placement.echo == Some(offset) {
             placement.echo = None;
@@ -312,6 +659,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Origin::Layout
         };
         placement.nearest &= origin == Origin::Directed;
+        if cfg!(exact_host_appkit) && live {
+            placement.goal = None;
+        }
+        // A reveal moves the list outside any gesture. Once the list rests, reached or not, the row
+        // can leave. A fling that the reveal stopped comes to rest before the first step.
+        if live {
+            placement.gliding |= placement.planner.gesture_epoch().is_none();
+        } else if placement.gliding {
+            placement.goal = None;
+        }
         placement.directed = false;
         placement.resume_at_clip = false;
         let before = placement.unapplied();
@@ -351,6 +708,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             placement.echo = Some(ack.offset);
         }
         placement.planner.acknowledge(ack);
+        if ack.sequence == 0
+            && !cfg!(exact_host_appkit)
+            && placement.planner.gesture_epoch().is_some()
+        {
+            // A person takes the list elsewhere. The end of a gesture from before the reveal
+            // does not.
+            placement.goal = None;
+        }
+        // A host that chose another shift may not move or report again.
+        // Prepare the rows it shows once they leave the quiet travel.
+        let shown = ack.offset + placement.unapplied();
+        let resume = resume.or_else(|| {
+            let (port, ..) = list.port.filter(|_| ack.sequence != 0 && !ack.cancelled)?;
+            let at = (list.offset + list.index.borrow().leading()).max(0.);
+            ((shown - at).abs() > port * (1. - crate::lists::QUIET_MARGIN)).then_some(shown)
+        });
         (placement.planner.pending() != before, resume)
     }
 }

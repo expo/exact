@@ -13,6 +13,7 @@ use crate::ast::{Attr, BinOp, Expr, Node, StyleDecl, TemplatePart};
 use crate::parser::SyntaxError;
 use crate::spans::VisitSpans;
 use crate::state::state_of;
+use crate::Nodes;
 use crate::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +32,109 @@ pub const WITH_STYLE_ALLOWED: &[&str] = &[
     "accent-color",
 ];
 
+/// Attributes that write several rows, and CSS shorthands that write one.
+pub const STYLE_SHORTHANDS: &[&str] = &[
+    "-exact-hit-slop",
+    "-exact-safe-area-padding",
+    "-exact-scroll-edge-effect",
+    "-webkit-text-stroke",
+    "animation",
+    "border",
+    "border-bottom",
+    "border-color",
+    "border-left",
+    "border-radius",
+    "border-right",
+    "border-style",
+    "border-top",
+    "border-width",
+    "column-rule",
+    "columns",
+    "flex",
+    "font",
+    "gap",
+    "inset",
+    "margin",
+    "margin-block",
+    "margin-inline",
+    "marker",
+    "outline",
+    "overflow",
+    "overscroll-behavior",
+    "padding",
+    "padding-block",
+    "padding-inline",
+    "rotate",
+    "scroll-margin",
+    "scroll-padding",
+    "scroll-timeline",
+    "text-box",
+    "text-decoration",
+    "text-wrap",
+    "translate",
+    "vertical-align",
+    "view-timeline",
+];
+
+/// Props of an element that a style can hold. They have no absent value.
+pub const STYLE_PROPS: &[&str] = &[
+    "backgroundMaterial",
+    "buttonStyle",
+    "glassGroup",
+    "listStyle",
+];
+
+/// Whether `value` could be `none`, as far as its form tells.
+fn can_be_absent(value: &Expr) -> bool {
+    match value {
+        Expr::Str(..)
+        | Expr::Number(..)
+        | Expr::Bool(..)
+        | Expr::Template(..)
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Some(..) => false,
+        Expr::Ternary(_, yes, no, _) => can_be_absent(yes) || can_be_absent(no),
+        Expr::Match { some, none, .. } => can_be_absent(some) || can_be_absent(none),
+        Expr::Let { body, .. } => can_be_absent(body),
+        _ => true,
+    }
+}
+
+/// Whether a class's `row` holds in the arm of a conditional style that omits it: a literal of a
+/// property that no other attribute writes, in a form that every element takes in a condition.
+pub(super) fn outlives_condition(row: &Attr) -> bool {
+    match row.name.as_str() {
+        "background-color" | "box-sizing" | "color" => matches!(row.value, Expr::Str(..)),
+        "height" | "max-height" | "max-width" | "min-height" | "min-width" | "opacity"
+        | "width" => matches!(row.value, Expr::Number(..)),
+        _ => false,
+    }
+}
+
+/// The class rows that can hold where a conditional style omits a property. There are none unless
+/// the class is one style without states or shorthands, and none on a module tag, whose
+/// attributes can be props of its view.
+pub(super) fn rows_to_keep<'s>(
+    tag: &str,
+    attrs: &[Attr],
+    styles: &'s BTreeMap<String, StyleDecl>,
+) -> &'s [Attr] {
+    let class = attrs.iter().find(|a| a.name == "class");
+    let Some(Expr::Ident(name, _)) = class.map(|a| &a.value) else {
+        return &[];
+    };
+    let plain = |a: &Attr| !a.name.starts_with(':') && !STYLE_SHORTHANDS.contains(&a.name.as_str());
+    match styles.get(name) {
+        Some(style)
+            if style.params.is_empty() && !tag.contains('-') && style.attrs.iter().all(plain) =>
+        {
+            &style.attrs
+        }
+        _ => &[],
+    }
+}
+
 fn is_host_look(attr_name: &str) -> bool {
     matches!(state_of(attr_name), Some(("hover" | "focus-visible", _)))
 }
@@ -44,6 +148,99 @@ pub(super) fn normalize_view_nodes(
     let mut out = nodes.to_vec();
     normalize(&mut out, styles)?;
     Ok(out)
+}
+
+// A mounted list can test membership on each row. A virtualized list needs
+// the keys on the list itself so its index can find unmounted matches.
+fn bind_rotor(
+    tag: &str,
+    list: &mut Vec<Attr>,
+    children: &mut [Node],
+    attr: Attr,
+) -> Result<(), SyntaxError> {
+    let span = attr.span;
+    let invalid = || SyntaxError {
+        id: "lower-attr-value",
+        message: concat!(
+            "Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` on a list ",
+            "with one keyed loop and one element per row."
+        )
+        .into(),
+        span,
+    };
+    if tag != "list"
+        || list.iter().any(|a| {
+            a.name == "-exact-rotor"
+                || a.name == "virtualized" && !matches!(a.value, Expr::Bool(..))
+        })
+    {
+        return Err(invalid());
+    }
+    let [Node::Each {
+        key,
+        body,
+        var,
+        index,
+        ..
+    }] = children
+    else {
+        return Err(invalid());
+    };
+    let [Node::Element { attrs, .. }] = body.as_mut_slice() else {
+        return Err(invalid());
+    };
+    let Expr::Call(record, fields, _) = attr.value else {
+        return Err(invalid());
+    };
+    if record != "Rotor" || fields.len() != 2 {
+        return Err(invalid());
+    }
+    let field = |name| {
+        fields
+            .iter()
+            .find_map(|arg| match arg {
+                Expr::NamedArg(k, v, _) if k == name => Some(v.as_ref()),
+                _ => None,
+            })
+            .ok_or_else(invalid)
+    };
+    let name = field("name")?;
+    let keys = field("keys")?;
+    if !matches!(name, Expr::Str(s,_) if !s.trim().is_empty())
+        || expr_mentions_free(keys, var)
+        || index.as_ref().is_some_and(|i| expr_mentions_free(keys, i))
+    {
+        return Err(invalid());
+    }
+    if list
+        .iter()
+        .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
+    {
+        list.push(Attr {
+            name: attr.name,
+            value: Expr::Call(record, vec![name.clone(), keys.clone()].into(), span),
+            written: false,
+            span,
+        });
+        return Ok(());
+    }
+    let member = Expr::Call(
+        "includes".into(),
+        vec![keys.clone(), key.clone()].into(),
+        span,
+    );
+    attrs.push(Attr {
+        name: attr.name,
+        value: Expr::Ternary(
+            Box::new(member),
+            Box::new(name.clone()),
+            Box::new(Expr::Str(String::new(), span)),
+            span,
+        ),
+        written: false,
+        span,
+    });
+    Ok(())
 }
 
 // Keep one copy of the view until normalization succeeds. Walk its children
@@ -79,10 +276,18 @@ fn normalize(
                 instance,
                 ..
             } => {
-                let expanded = expand_style_list_attrs(std::mem::take(attrs), styles)?;
+                let mut expanded = expand_style_list_attrs(tag, std::mem::take(attrs), styles)?;
+                if let Some(at) = expanded
+                    .iter()
+                    .position(|a| a.name == "-exact-rotor" && a.written)
+                {
+                    let attr = expanded.remove(at);
+                    bind_rotor(tag, &mut expanded, children, attr)?;
+                }
                 if tag == "list" && children.iter().any(|ch| matches!(ch, Node::Section { .. })) {
                     let children = std::mem::take(children);
-                    *node = lower_list_sections(expanded, children, *span, *instance, styles)?;
+                    *node =
+                        lower_list_sections(expanded, children.into(), *span, *instance, styles)?;
                 } else {
                     *attrs = expanded;
                     normalize(children, styles)?;
@@ -118,6 +323,7 @@ fn normalize(
 /// preserving leading static `class=Base` (`Origin::Class`), folding runner-evaluated states,
 /// and refusing differing conditional host-look rows (`lower-style-conditional-look`).
 fn expand_style_list_attrs(
+    tag: &str,
     mut attrs: Vec<Attr>,
     styles: &BTreeMap<String, StyleDecl>,
 ) -> Result<Vec<Attr>, SyntaxError> {
@@ -132,6 +338,7 @@ fn expand_style_list_attrs(
 
     let explicit = attrs;
     let has_explicit_class = explicit.iter().any(|a| a.name == "class");
+    let kept = rows_to_keep(tag, &explicit, styles);
 
     // Preserve a leading static style as `class=Base` (`Origin::Class`, `P19`).
     let mut static_class: Option<Attr> = None;
@@ -164,7 +371,7 @@ fn expand_style_list_attrs(
 
     let mut overrides: Vec<Attr> = Vec::new();
     for item in &items[start_idx..] {
-        let rows = resolve_style_item(item, &prior, styles)?;
+        let rows = resolve_style_item(item, &prior, kept, styles)?;
         // Track only rows that actually differ from `prior` when a `static_class` prefix carries `prior`.
         if static_class.is_some() {
             for r in &rows {
@@ -187,8 +394,14 @@ fn expand_style_list_attrs(
     if let Some(cls) = static_class {
         out.push(cls);
     }
-    let merged = merge_attrs(&overrides, &explicit);
-    out.extend(merged);
+    // Types are not known yet. Where the element's own value can be absent, keep the list's
+    // row before it; lowering takes the last one present.
+    let kept = |row: &Attr| {
+        let own = explicit.iter().find(|a| a.name == row.name);
+        !STYLE_PROPS.contains(&row.name.as_str()) && own.is_some_and(|a| can_be_absent(&a.value))
+    };
+    out.extend(overrides.iter().filter(|row| kept(row)).cloned());
+    out.extend(merge_attrs(&overrides, &explicit));
     Ok(out)
 }
 
@@ -206,9 +419,10 @@ fn effective_host_looks(base: &[Attr], extra: &[Attr]) -> BTreeMap<String, Expr>
     out
 }
 
-fn resolve_style_item(
+pub(super) fn resolve_style_item(
     expr: &Expr,
     prior: &[Attr],
+    kept: &[Attr],
     styles: &BTreeMap<String, StyleDecl>,
 ) -> Result<Vec<Attr>, SyntaxError> {
     match expr {
@@ -260,14 +474,12 @@ fn resolve_style_item(
                     span: *span,
                 });
             }
-            // Parameter bindings nest. Rename only in the style body so a later
+            // Parameter bindings nest. Rename only in the style body so that another
             // argument still reads the caller's value under the original name.
             let mut names = BTreeMap::new();
             for (i, p) in decl.params.iter().enumerate() {
-                if args[i + 1..]
-                    .iter()
-                    .any(|arg| expr_mentions_free(arg, &p.name))
-                {
+                let mut others = args.iter().enumerate().filter(|(j, _)| *j != i);
+                if others.any(|(_, arg)| expr_mentions_free(arg, &p.name)) {
                     names.insert(p.name.clone(), format!("@arg:{}", p.name));
                 }
             }
@@ -285,8 +497,8 @@ fn resolve_style_item(
             Ok(rows)
         }
         Expr::Ternary(cond, yes, no, span) => {
-            let yes_rows = resolve_style_item(yes, prior, styles)?;
-            let no_rows = resolve_style_item(no, prior, styles)?;
+            let yes_rows = resolve_style_item(yes, prior, kept, styles)?;
+            let no_rows = resolve_style_item(no, prior, kept, styles)?;
 
             // Compare effective merged host-look rows (`:hover`, `:focus-visible`) including
             // any leading static prefix styles (`LLP 1223.001` D2).
@@ -317,6 +529,11 @@ fn resolve_style_item(
                 let a = yes_rows.iter().rfind(|r| r.name == name);
                 let b = no_rows.iter().rfind(|r| r.name == name);
                 let prev = prior.iter().rfind(|r| r.name == name);
+                let fallback = || {
+                    let class = || kept.iter().rfind(|r| r.name == name && outlives_condition(r));
+                    let value = prev.or_else(class).map(|r| r.value.clone());
+                    Box::new(value.unwrap_or_else(|| Expr::None(*span)))
+                };
                 if is_host_look(&name) {
                     // Already proved identical in effective merged looks above; keep static value.
                     if let Some(r) = a.or(b) {
@@ -344,14 +561,11 @@ fn resolve_style_item(
                         if prev.is_some_and(|p| p.value == ra.value) {
                             (ra.value.clone(), ra.span)
                         } else {
-                            let fallback = prev
-                                .map(|p| p.value.clone())
-                                .unwrap_or_else(|| Expr::None(*span));
                             (
                                 Expr::Ternary(
                                     cond.clone(),
                                     Box::new(ra.value.clone()),
-                                    Box::new(fallback),
+                                    fallback(),
                                     *span,
                                 ),
                                 ra.span,
@@ -362,13 +576,10 @@ fn resolve_style_item(
                         if prev.is_some_and(|p| p.value == rb.value) {
                             (rb.value.clone(), rb.span)
                         } else {
-                            let fallback = prev
-                                .map(|p| p.value.clone())
-                                .unwrap_or_else(|| Expr::None(*span));
                             (
                                 Expr::Ternary(
                                     cond.clone(),
-                                    Box::new(fallback),
+                                    fallback(),
                                     Box::new(rb.value.clone()),
                                     *span,
                                 ),
@@ -395,7 +606,7 @@ fn resolve_style_item(
     }
 }
 
-fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
+pub(super) fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
     if !expr_mentions_free(expr, name) {
         return;
     }
@@ -408,7 +619,7 @@ fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
     };
 }
 
-fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
+pub(super) fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
     match expr {
         Expr::Ident(n, _) => n == target,
         Expr::Member(obj, _, _) => expr_mentions_free(obj, target),
@@ -578,7 +789,7 @@ fn split_list_sections(
         };
         let group = match name.as_str() {
             "grid" => {
-                grid_section = Some((attrs, when, body, sec_span));
+                grid_section = Some((attrs, when, body.into(), sec_span));
                 continue;
             }
             "header" => HEADER,
@@ -594,9 +805,10 @@ fn split_list_sections(
                 tag: 0,
                 cond,
                 then: body,
-                otherwise: Vec::new(),
+                otherwise: Nodes::new(),
                 span: sec_span,
-            }];
+            }]
+            .into();
         }
         if group == EMPTY || bodies[group].is_empty() {
             spans[group] = sec_span;
@@ -729,12 +941,12 @@ fn join_list_sections(
         tag: 0,
         cond: Expr::Binary(
             BinOp::Eq,
-            Box::new(Expr::Call("length".into(), vec![iter_list], span)),
+            Box::new(Expr::Call("length".into(), vec![iter_list].into(), span)),
             Box::new(Expr::Number(0.0, span)),
             span,
         ),
-        then: empty,
-        otherwise,
+        then: empty.into(),
+        otherwise: otherwise.into(),
         span,
     };
 
@@ -743,7 +955,7 @@ fn join_list_sections(
             tag: "list".into(),
             positional: Vec::new(),
             attrs: sections.attrs,
-            children: main,
+            children: main.into(),
             span,
             instance,
         };
@@ -759,7 +971,7 @@ fn join_list_sections(
             tag: "view".into(),
             positional: Vec::new(),
             attrs: view_attrs,
-            children: main,
+            children: main.into(),
             span: grid_span,
             instance,
         };
@@ -771,8 +983,8 @@ fn join_list_sections(
             vec![Node::When {
                 tag: 0,
                 cond,
-                then: vec![grid_or_empty],
-                otherwise: Vec::new(),
+                then: vec![grid_or_empty].into(),
+                otherwise: Nodes::new(),
                 span: grid_span,
             }]
         } else {
@@ -810,7 +1022,7 @@ fn join_list_sections(
                     written: false,
                 },
             ],
-            children: sticky,
+            children: sticky.into(),
             span: sspan,
             instance,
         });
@@ -838,10 +1050,11 @@ fn join_list_sections(
             tag: "column".into(),
             positional: Vec::new(),
             attrs: Vec::new(),
-            children: scroll_children,
+            children: scroll_children.into(),
             span,
             instance,
-        }],
+        }]
+        .into(),
         span,
         instance,
     }

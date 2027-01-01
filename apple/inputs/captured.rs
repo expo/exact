@@ -2,7 +2,7 @@
 use exact_apple_session::captured_session::{read, Session};
 #[cfg(not(exact_core_product))]
 use exact_apple_session::links::Registry;
-use exact_apple_session::SessionLoader;
+use exact_apple_session::{CoreEngine, SessionLoader};
 #[cfg(not(exact_apple_canvas))]
 use exact_apple_session::{Measure, PlatformMeasure, PlatformStyledMeasure, StyledMeasure};
 use exact_engine_api::*;
@@ -10,7 +10,7 @@ use exact_loader::Exchange;
 use exact_scene::Target;
 use std::{ffi::c_void, ptr, slice};
 
-pub type Selected<const CLOCK: bool, const SHOWN: bool> = exact_apple_session::CoreEngine;
+pub type Selected<const CLOCK: bool, const SHOWN: bool> = CoreEngine;
 pub type Now = unsafe extern "C" fn() -> f64;
 
 #[cfg(not(exact_core_product))]
@@ -179,6 +179,16 @@ pub fn lend<E: Deadlines>(
     session.record(result)
 }
 
+pub fn present_frames<E: Deadlines>(session: &mut Session<E>, interval_ms: f64) -> bool {
+    let result = session
+        .engine()
+        .and_then(|e| match e.engine.present_frames(interval_ms) {
+            Verdict::Accepted => Ok(()),
+            v => Err(format!("frame interval {interval_ms} ms {v:?}")),
+        });
+    session.record(result)
+}
+
 pub fn deadline<E: Deadlines>(
     session: &mut Session<E>,
     now: f64,
@@ -194,6 +204,29 @@ pub fn deadline<E: Deadlines>(
     };
     (*when, *leeway) = crate::entries::project_deadline(arm.time, now, session.uptime_at_zero());
     Box::into_raw(Box::new(arm))
+}
+
+/// Due timers run first. The aggregate verdict reports their failures even when the
+/// input commits. Read the input's own turn before settlement can forget it.
+pub fn run_posted(
+    engine: &mut CoreEngine,
+    run: impl FnOnce(&mut CoreEngine) -> Verdict,
+) -> (Verdict, Verdict) {
+    // The clockless archive can only run the input itself.
+    if cfg!(feature = "shown-archive") {
+        let input = run(engine);
+        return (input, input);
+    }
+    let before = engine.next_turn_index();
+    let result = run(engine);
+    let input = engine
+        .latest_turn()
+        .filter(|turn| {
+            turn.index >= before
+                && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }))
+        })
+        .map_or(Verdict::Idle, |turn| turn.verdict);
+    (result, input)
 }
 
 pub fn run_captured<E: Engine>(
@@ -303,15 +336,39 @@ macro_rules! shown_entries {
             (&mut *raw.cast::<Session<$e>>()).engine().is_ok_and(|e| live_alert_target(&e.engine, *target))
         }
 
+        #[export_name = concat!($prefix, "pending_inputs")]
+        pub(crate) unsafe extern "C" fn pending_inputs(raw: *mut c_void) -> usize {
+            let s = &mut *raw.cast::<Session<$e>>();
+            s.engine().map_or(0, |loaded| loaded.engine.posted_len())
+        }
+
+        #[export_name = concat!($prefix, "has_posted_run")]
+        pub(crate) unsafe extern "C" fn has_posted_run(raw: *mut c_void, remaining: usize) -> bool {
+            let session = &mut *raw.cast::<Session<$e>>();
+            session.engine().map_or(true, |e| e.engine.posted_len() >= remaining)
+        }
+
         #[export_name = concat!($prefix, "run_shown")]
         pub(crate) unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
+            run_shown_with_delivery(raw, ran, &mut false)
+        }
+
+        #[export_name = concat!($prefix, "run_shown_with_delivery")]
+        pub(crate) unsafe extern "C" fn run_shown_with_delivery(
+            raw: *mut c_void, ran: *mut bool, delivered: *mut bool,
+        ) -> bool {
             let session = &mut *raw.cast::<Session<$e>>();
             *ran = false;
-            match run_captured(session, Engine::run) {
-                Ok((Verdict::Dropped | Verdict::WrongSession | Verdict::StaleGeneration, _)) => true,
+            *delivered = false;
+            match run_captured(session, |loaded| {
+                let (result, input) = run_posted(&mut loaded.engine, Engine::run);
+                *delivered = input == Verdict::Accepted;
+                result
+            }) {
                 Ok((verdict, recorded)) => {
                     *ran = recorded;
                     let result = match verdict {
+                        Verdict::Dropped | Verdict::WrongSession | Verdict::StaleGeneration => return true,
                         Verdict::Accepted | Verdict::Idle => Ok(()),
                         v => session.engine().and_then(|e| Err(e.engine.turn_error(v))),
                     };
@@ -329,6 +386,26 @@ macro_rules! shown_entries {
         #[export_name = concat!($prefix, "press")]
         unsafe extern "C" fn press(raw: *mut c_void, target: *const Target, identity: *const ShownIdentity, queued: *mut bool) -> bool {
             post_shown(&mut *raw.cast::<Session<$e>>(), *target, *identity, Event::Press { node: (*target).node }, &mut *queued)
+        }
+
+        #[cfg(exact_image_events)]
+        #[export_name = concat!($prefix, "image_result")]
+        unsafe extern "C" fn image_result(
+            raw: *mut c_void, target: *const Target, identity: *const ShownIdentity,
+            kind: u32, request: u64, bytes: *const u8, len: usize, queued: *mut bool,
+        ) -> bool {
+            use exact_scene::NativeEvent;
+            let session = &mut *raw.cast::<Session<$e>>();
+            *queued = false;
+            let Some(kind @ (NativeEvent::Load | NativeEvent::ImageError)) = NativeEvent::of(kind) else {
+                return session.record(Err("expected an image load or error".into()));
+            };
+            let value = match read(bytes, len) {
+                Ok(value) => value.into(),
+                Err(error) => return session.record(Err(error)),
+            };
+            let input = Event::Native { target: *target, kind, request, value };
+            post_shown(session, *target, *identity, input, &mut *queued)
         }
 
         #[export_name = concat!($prefix, "text")]
@@ -352,6 +429,16 @@ macro_rules! clock_entries {
                 &mut *raw.cast::<Session<Selected<true, $shown>>>(),
                 now,
                 |e| e.now_ms(),
+            )
+        }
+
+        /// # Safety
+        /// Call on the owning thread with a live, exclusive session of this constructor family.
+        #[export_name = concat!($prefix, "present_frames")]
+        pub unsafe extern "C" fn frames(raw: *mut c_void, interval_ms: f64) -> bool {
+            present_frames(
+                &mut *raw.cast::<Session<Selected<true, $shown>>>(),
+                interval_ms,
             )
         }
 
@@ -420,58 +507,47 @@ macro_rules! host_entries {
                 Err(error) => s.record(Err(error)),
             }
         }
-        /// # Safety
-        /// Call on the owning thread with a live, exclusive session of this constructor family
-        /// and a readable, aligned target record outside the session's storage. Answers a
-        /// list's placement request, or with sequence 0 reports a gesture's input epoch.
         #[cfg(exact_native)]
-        #[export_name = concat!($prefix, "placed")]
-        pub unsafe extern "C" fn placed(
-            raw: *mut c_void,
-            session: u64,
-            publication_generation: u32,
-            target: *const Target,
-            sequence: u32,
-            epoch: u32,
-            run: u32,
-            applied: f64,
-            offset: f64,
-            cancelled: bool,
-        ) -> bool {
-            let s = &mut *raw.cast::<Session<$e>>();
-            let (record, value) = exact_engine_api::placement_observation(
-                session, publication_generation, *target, [sequence, epoch, run], applied, offset, cancelled,
-            );
+        exact_apple_session::list_entries!($prefix, Session<$e>, |s, record, value| {
             match drain(s, &mut false) {
                 Ok(()) => s.post(Event::Observed { record, value }) && s.run(),
                 Err(error) => s.record(Err(error)),
             }
-        }
-        /// # Safety
-        /// Session is live and exclusive. The host applies list placement requests;
-        /// `pixel` is its points per physical pixel, or zero when unknown.
-        #[cfg(exact_native)]
-        #[export_name = concat!($prefix, "place_lists")]
-        pub unsafe extern "C" fn place_lists(raw: *mut c_void, pixel: f64) {
-            if let Ok(e) = (&mut *raw.cast::<Session<$e>>()).engine() {
-                e.engine.set_list_placement(true, pixel);
-            }
-        }
+        });
         crate::entries::scroll_entries!(
             $prefix, Session<$e>, all(), scroll_quiet, scroll_interactive, take_renewed
         );
+        /// A one-based document id authorizes the shown frame's initial local load. Zero cancels.
         /// # Safety
-        /// Supply the live, exclusive session for this constructor family
-        /// and a null or writable end tolerance.
-        #[cfg(exact_host_appkit)]
-        #[export_name = concat!($prefix, "list_rows")]
-        pub unsafe extern "C" fn list_rows(raw: *mut c_void, node: u32, end_slack: *mut f64) -> usize {
+        /// Session is exclusive and target points to a readable scene target.
+        #[cfg(exact_reader)]
+        #[export_name = concat!($prefix, "webview_policy")]
+        pub unsafe extern "C" fn webview_policy(
+            raw: *mut c_void,
+            session: u64,
+            target: *const Target,
+        ) -> u32 {
             let s = &mut *raw.cast::<Session<$e>>();
-            let rows = s.engine().ok().and_then(|e| e.engine.list_rows(node)).unwrap_or_default();
-            if !end_slack.is_null() {
-                *end_slack = rows.end_slack;
-            }
-            rows.count
+            let document = s.engine().ok().and_then(|e| e.engine.webview_policy(session, *target));
+            document.unwrap_or(0)
+        }
+
+        /// The height of a document at the width of its frame (LLP 1253.002 D3).
+        /// # Safety
+        /// Session is exclusive and target points to a readable scene target.
+        #[cfg(exact_reader)]
+        #[export_name = concat!($prefix, "webview_sizes")]
+        pub unsafe extern "C" fn webview_sizes(
+            raw: *mut c_void,
+            session: u64,
+            target: *const Target,
+            document: u32,
+            width: f32,
+            height: f32,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            s.engine()
+                .is_ok_and(|e| e.engine.webview_size(session, *target, document, width, height))
         }
 
         /// Report host-decoded natural image sizes to a captured CoreEngine session (`LLP 1252`).
@@ -512,7 +588,10 @@ macro_rules! host_entries {
     }
 }
 
-#[cfg(all(not(exact_apple_canvas), any(exact_core_product, test)))]
+#[cfg(all(
+    not(exact_apple_canvas),
+    any(exact_core_product, all(exact_native, test))
+))]
 pub(crate) fn prepare_window(
     engine: exact_apple_session::CoreEngine,
     initial: Option<&str>,
@@ -537,6 +616,12 @@ macro_rules! host {
             exact_apple_session::window_entries!($prefix, E);
             #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
+            #[cfg(all(exact_host_appkit, not(exact_native)))]
+            exact_apple_session::scroll_geometry_entries!(
+                Session<E>,
+                export_name = concat!($prefix, "next_scroll_sample"),
+                export_name = concat!($prefix, "update_scroll_geometry")
+            );
             $(enable!($extra, $prefix $(, $flag)?);)*
             #[cfg(not(exact_apple_canvas))]
             exact_apple_session::input_constructors!(@archive $prefix, create, registry = not(exact_core_product);
@@ -661,6 +746,7 @@ pub(crate) mod dialogs {
         session: &mut ShownSession,
         nodes: *const u32,
         count: usize,
+        snapshot: *const c_void,
     ) {
         let loaded = session
             .engine()
@@ -670,13 +756,16 @@ pub(crate) mod dialogs {
         } else {
             slice::from_raw_parts(nodes, count)
         };
+        loaded
+            .engine
+            .report_modal_panels(exact_apple_session::modal_panels(snapshot));
         loaded.engine.set_presented_dialogs(open);
     }
 
     #[cfg(any(not(exact_core_product), exact_sheet_return))]
     mod sheet_return {
         use super::{ShownSession, Target};
-        use exact_apple_session::ListAnchor;
+        use exact_apple_session::{ListAnchor, ListDestination};
 
         #[no_mangle]
         extern "C" fn exact_clock_shown_list_anchor(
@@ -696,16 +785,20 @@ pub(crate) mod dialogs {
             anchor: &ListAnchor,
             target: &mut Target,
             top: &mut f64,
+            heading: &mut bool,
+            pending: &mut bool,
         ) -> bool {
             let resolved = session
                 .engine()
                 .ok()
                 .and_then(|s| s.engine.resolve_list_anchor(anchor));
-            let Some((mount, reveal)) = resolved else {
-                return false;
+            *pending = matches!(resolved, Some(ListDestination::Pending));
+            *heading = matches!(resolved, Some(ListDestination::Heading(_)));
+            (*target, *top) = match resolved {
+                Some(ListDestination::Control(t) | ListDestination::Heading(t)) => (t, f64::NAN),
+                Some(ListDestination::Reveal(list, y)) => (list, y),
+                Some(ListDestination::Pending) | None => return false,
             };
-            *target = mount;
-            *top = reveal.unwrap_or(f64::NAN);
             true
         }
     }
@@ -896,4 +989,32 @@ pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     *accepted = verdict == Verdict::Accepted;
     session.finish_reading_turns();
     true
+}
+
+/// # Safety
+/// The caller owns the direct clock and shown-input session exclusively.
+/// Both buffers are readable for the given lengths outside the session. An empty one can be null.
+#[cfg(exact_phone_saves)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_phone_save(
+    raw: *mut c_void,
+    plan: *const u8,
+    len: usize,
+    sites: *const u8,
+    count: usize,
+) -> bool {
+    let read = |bytes: *const u8, len| match bytes.is_null() {
+        true => &[][..],
+        false => slice::from_raw_parts(bytes, len),
+    };
+    let host = &mut *raw.cast::<ShownSession>();
+    let result = drain(host, &mut false).and_then(|()| {
+        let engine = &mut host.engine()?.engine;
+        engine.replace_presentation(read(plan, len))?;
+        if let Err(why) = engine.development_sites(read(sites, count)) {
+            eprintln!("the save has no source table: {why}");
+        }
+        Ok(())
+    });
+    host.record(result)
 }

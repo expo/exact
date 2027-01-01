@@ -11,6 +11,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+/// The password of every fixture account.
+pub const PASSWORD: &str = "fixture & password";
+
 #[derive(Clone, Copy, Default)]
 pub struct FaultConfig {
     pub wrong_state: bool,
@@ -38,12 +41,46 @@ pub struct Served {
     pub status: u16,
 }
 
+/// A request below `/api/app/`, which the test answers itself on `stream`. The provider refuses
+/// one whose access token is not live before the test sees it.
+pub struct Call {
+    pub stream: TcpStream,
+    pub method: String,
+    pub path: String,
+    /// The account of the request's access token. A request without one has none.
+    pub account: Option<String>,
+    pub body: Vec<u8>,
+}
+
+impl Call {
+    /// Answer with `status`, such as `200 OK`, the lines of `headers` and `body`.
+    pub fn answer(mut self, status: &str, headers: &str, body: &str) {
+        use std::io::Write;
+        let length = body.len();
+        // The app can have left.
+        let _ = write!(
+            self.stream,
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {length}\r\n{headers}\r\n{body}"
+        );
+    }
+}
+
 #[derive(Default)]
 pub struct IdpConfig {
+    /// Takes the requests below `/api/app/`.
+    pub service: Option<std::sync::mpsc::Sender<Call>>,
     /// Additional accounts selectable through the authorization query.
     pub accounts: Vec<String>,
     pub default_account: Option<String>,
     pub faults: FaultConfig,
+    /// A path before each endpoint, such as `/auth/v1`. The issuer does not include it.
+    pub mount: &'static str,
+    /// The token endpoint takes JSON in place of a form. It needs this value in an `apikey`
+    /// header, reads the grant type from the query and the user name from `email`, and answers
+    /// the account as `user.id`, with no issuer.
+    pub api_key: Option<&'static str>,
+    /// What each path below `/api/pictures/` answers to a live access token.
+    pub picture: Option<&'static [u8]>,
     /// Native callback schemes. An empty list selects the Notes scheme.
     pub allowed_callback_schemes: Vec<String>,
     /// Authorization code lifetime. The default is 60 seconds.
@@ -110,10 +147,21 @@ impl TestIdp {
     }
 
     pub fn listen(port: u16, config: IdpConfig) -> io::Result<Self> {
+        Self::listen_with_upgrade(port, config, None)
+    }
+
+    /// Hand a WebSocket upgrade on the profile endpoint to the test only after
+    /// the provider accepted its bearer. The peer gets the stream, key and token.
+    pub fn listen_with_upgrade(
+        port: u16,
+        mut config: IdpConfig,
+        upgrade: Option<std::sync::mpsc::Sender<(TcpStream, String, String)>>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let addr = listener.local_addr()?;
         let issuer = format!("http://{addr}");
         let faults = Arc::new(Mutex::new(Some(config.faults)));
+        let service = config.service.take();
         let provider = protocol::Provider::new(config, issuer.clone())?;
         let provider = Arc::new(Mutex::new(provider));
         let hold = Arc::new(Hold::default());
@@ -125,14 +173,39 @@ impl TestIdp {
                 let Some(current_faults) = *worker_faults.lock().expect("fixture faults") else {
                     break;
                 };
-                let Some(request) = wire::read(&stream) else {
+                let mut key = None;
+                let Some(request) = wire::read(&stream, &mut key) else {
                     continue;
                 };
                 let refresh = request.as_ref().is_some_and(protocol::is_refresh);
+                let socket = key.and_then(|key| {
+                    let req = request.as_ref()?;
+                    (req.target == "/api/me").then_some((
+                        upgrade.as_ref()?,
+                        key,
+                        req.bearer.clone()?,
+                    ))
+                });
+                if let (Some(service), Some(asked)) = (&service, &request) {
+                    if let Some(account) = lock(&serving).lets_in(asked, current_faults) {
+                        let _ = service.send(Call {
+                            stream,
+                            method: asked.method.clone(),
+                            path: asked.target.clone(),
+                            account,
+                            body: asked.json.clone().unwrap_or_default(),
+                        });
+                        continue;
+                    }
+                }
                 let response = match request {
                     Some(request) => lock(&serving).respond(request, current_faults),
                     None => wire::bad_request(),
                 };
+                if let Some((peer, key, token)) = socket.filter(|_| response.code() == 200) {
+                    let _ = peer.send((stream, key, token));
+                    continue;
+                }
                 let Some(after) = refresh.then(|| holding.take()).flatten() else {
                     wire::write(stream, response);
                     continue;

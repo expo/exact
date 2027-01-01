@@ -175,10 +175,14 @@ fn verify_non_stub_pixels(name: &str, bytes: &[u8]) -> Result<usize, String> {
 
 /// Renders `spec` offscreen through `MetalDevice::new(CAPABILITIES)` using its
 /// baked Metal shader bundle, returning `(bgra_pixels, state_hash_hex)`.
-fn render_offscreen_metal(spec: &GameSpec, bundle: &[u8]) -> (Vec<u8>, String) {
+fn render_offscreen_metal(
+    spec: &GameSpec,
+    hosted: exact_game_hosted::HostedWorld,
+    frames: u64,
+    mut picture: impl FnMut(&[u8], &mut dyn FnMut(&str)) -> bool,
+) -> (Vec<u8>, String) {
     let mut device = MetalDevice::new(CAPABILITIES).expect("open MetalDevice with BASE_INSTANCE");
     let wake = Arc::new(|| {});
-    let hosted = (spec.hosted)("{}", Some(bundle)).expect("hosted with bundle");
     let mut world = match RenderedWorld::from_hosted(hosted, Sides::new(wake), None, WallTime(0))
         .expect("from_hosted")
     {
@@ -203,7 +207,9 @@ fn render_offscreen_metal(spec: &GameSpec, bundle: &[u8]) -> (Vec<u8>, String) {
     world.view(facts()).expect("attach view");
 
     let mut last_pixels = None;
-    for idx in 0..4u64 {
+    let mut elapsed = 0;
+    for idx in 0..frames {
+        elapsed += PERIOD;
         let mut frame = Frame {
             commands: Vec::new(),
             bytes: Vec::new(),
@@ -255,9 +261,20 @@ fn render_offscreen_metal(spec: &GameSpec, bundle: &[u8]) -> (Vec<u8>, String) {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        if want_readback
+            && picture(last_pixels.as_deref().unwrap(), &mut |text| {
+                world
+                    .admit(exact_game_host::Input::Post {
+                        at: clock.target,
+                        text,
+                    })
+                    .unwrap();
+            })
+        {
+            break;
+        }
     }
-
-    let save_bytes = world.save(WallTime(4 * PERIOD)).expect("save world");
+    let save_bytes = world.save(WallTime(elapsed)).expect("save world");
     let digest = exact_gpu_manifest::sha256(&save_bytes);
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     (last_pixels.expect("readback pixels"), hex)
@@ -306,7 +323,8 @@ fn metal_drift_and_greybox_bake_mount_and_present_real_frames() {
         let bundle = bake_metal_bundle(&spec);
 
         // 1. Offscreen Metal GPU pixel readback & deterministic save digest check.
-        let (pixels, metal_digest) = render_offscreen_metal(&spec, &bundle);
+        let hosted = (spec.hosted)("{}", Some(&bundle)).unwrap();
+        let (pixels, metal_digest) = render_offscreen_metal(&spec, hosted, 4, |_, _| false);
         let distinct = verify_non_stub_pixels(spec.name, &pixels)
             .unwrap_or_else(|e| panic!("Metal pixel verification failed: {e}"));
         let expected_digest = raw_hosted_save_digest(&spec, &bundle);
@@ -339,6 +357,7 @@ fn metal_drift_and_greybox_bake_mount_and_present_real_frames() {
                     RenderedWorld::from_hosted(hosted, sides, kept, at)
                 }
             },
+            saves: true,
         };
         let session =
             WorldSession::start_row_with(&row, AppleWindow::Standalone, facts(), sides, None)
@@ -501,4 +520,103 @@ fn seeded_missing_base_instance_capability_is_refused() {
         saw_fault,
         "MetalDevice without Capabilities::BASE_INSTANCE must refuse nonzero first_instance draws"
     );
+}
+
+#[path = "support/triangle.rs"]
+mod triangle;
+
+#[test]
+fn preview_draws_the_uploaded_texture_with_baked_shaders() {
+    use exact_game_model_preview::{hosted, producers};
+    let spec = GameSpec {
+        name: "model-preview",
+        hosted: |_, bundle| hosted(CAPABILITIES, bundle.is_none(), bundle).map(|(world, _)| world),
+        table: || shader_table(&mut Renderer::for_post(CAPABILITIES, 1, 0), producers),
+    };
+    let bundle = bake_metal_bundle(&spec);
+    let (mut world, uploads) = hosted(CAPABILITIES, false, Some(&bundle)).unwrap();
+    let models = world.models(uploads, Default::default()).unwrap();
+    let mut empty = Vec::new();
+    let mut reply: Option<std::sync::mpsc::Receiver<Result<bool, String>>> = None;
+    let mut loaded = false;
+    let (shown, _) = render_offscreen_metal(&spec, world, 32, |pixels, _| {
+        if let Some(answer) = &reply {
+            if let Ok(result) = answer.try_recv() {
+                assert_eq!(result, Ok(true));
+                loaded = true;
+            }
+        } else {
+            empty.extend_from_slice(pixels);
+            reply = Some(models.load_model("stage", triangle::bundle(false)).unwrap());
+        }
+        loaded
+    });
+    assert!(loaded, "no upload reply within 32 frames");
+    let red = shown
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(empty.as_chunks::<4>().0)
+        .filter(|(pixel, before)| {
+            pixel != before
+                && pixel[2] > pixel[1].saturating_add(40)
+                && pixel[2] > pixel[0].saturating_add(40)
+        })
+        .count();
+    assert!(red > 1000, "{red} changed red pixels");
+}
+
+#[path = "../../../game/asset-bake/tests/models/mod.rs"]
+mod files;
+
+#[test]
+fn preview_plays_the_second_clip_at_its_reported_speed() {
+    use exact_game_animated_preview::{hosted, producers};
+    let spec = GameSpec {
+        name: "animated-preview",
+        hosted: |_, bundle| hosted(CAPABILITIES, bundle.is_none(), bundle).map(|(world, _)| world),
+        table: || shader_table(&mut Renderer::for_post(CAPABILITIES, 1, 0), producers),
+    };
+    let bundle = bake_metal_bundle(&spec);
+    let (mut world, uploads) = hosted(CAPABILITIES, false, Some(&bundle)).unwrap();
+    let models = world.models(uploads, Default::default()).unwrap();
+    let file = exact_game_glb::convert(
+        &files::moving_triangle(files::THREE),
+        "moving.glb",
+        60,
+        &Default::default(),
+    )
+    .unwrap()
+    .bundle()
+    .unwrap();
+    let reply = models.change_model("stage", Some(file)).unwrap();
+    let mut start = Vec::new();
+    let mut frames = 0;
+    let (end, _) = render_offscreen_metal(&spec, world, 64, |pixels, post| {
+        if start.is_empty() {
+            if let Ok(answer) = reply.try_recv() {
+                let clips = answer.unwrap().unwrap();
+                let (name, seconds) = &clips[1];
+                assert_eq!((name.as_str(), *seconds), ("Look up ↑", 1.25));
+                start.extend_from_slice(pixels);
+                post(&format!("play {seconds} {name}"));
+            }
+        } else {
+            frames += 1;
+        }
+        frames == 30
+    });
+    assert_eq!(frames, 30);
+    // At 60 Hz the triangle travels 0.4 units in 30 frames across a three-unit view.
+    let left = |pixels: &[u8]| {
+        pixels
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, p)| *p != &pixels[..4])
+            .map(|(i, _)| i % WIDTH as usize)
+            .min()
+            .unwrap()
+    };
+    let shift = left(&end) as isize - left(&start) as isize;
+    assert!((32..=38).contains(&shift), "moved {shift} pixels");
 }

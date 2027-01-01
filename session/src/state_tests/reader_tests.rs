@@ -79,6 +79,60 @@ fn authored_duo_hinge_matches_the_active_uikit_division() {
     }
 }
 
+/// One commit brings the size and the position. Half a turn at one size is a commit only for its reader.
+#[test]
+fn a_turn_of_the_screen_is_one_commit() {
+    use api::TestOrientation::{LandscapeLeft, LandscapeRight};
+    let mut size = exact_engine_api::DEFAULT_VIEWPORT;
+    (size.width, size.height) = (844., 390.);
+    for (name, field, expected) in [
+        (
+            "read",
+            "orientationType",
+            ["landscape-primary 844", "landscape-secondary 844"],
+        ),
+        ("unread", "height", ["390 844"; 2]),
+    ] {
+        let kind = if name == "read" { "string" } else { "number" };
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("app.contract");
+        std::fs::write(
+            &entry,
+            format!("type Screen = {{ {field}: {kind}, width: number }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.{field}}} ${{v.width}}`\n"),
+        )
+        .unwrap();
+        let app = exact_core_engine::Compiled::new(&entry).unwrap();
+        let make = move || exact_core_engine::CoreEngine::compiled_for_test(&app, 7, false);
+        let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
+        state.handle(Op::Open("/".into())).unwrap();
+        state.test_work = Some(Vec::new());
+        let mut commits = Vec::new();
+        let mut take = |state: &mut State<exact_core_engine::CoreEngine>| {
+            let Answer::Revision(Ok(taken)) = state.handle(Op::TakeRevision).unwrap() else {
+                panic!("no revision")
+            };
+            commits.extend(taken.map(|revision| {
+                let h = revision.header;
+                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                assert_eq!(
+                    wired_verdict(state, Op::Acknowledge(ack)),
+                    Verdict::Accepted
+                );
+                h.revision
+            }));
+        };
+        take(&mut state);
+        for (orientation, text) in [LandscapeLeft, LandscapeRight].into_iter().zip(expected) {
+            let op = Op::TestViewport(size, None, false, None, orientation);
+            assert_eq!(wired_verdict(&mut state, op), Verdict::Accepted);
+            assert_eq!(state.engine.screen().unwrap(), [text]);
+            take(&mut state);
+        }
+        let turns = if name == "read" { 3 } else { 2 };
+        assert_eq!(commits, (1..=turns).collect::<Vec<_>>(), "{name}");
+    }
+}
+
 #[test]
 fn authored_duo_replays_older_square_viewports_as_columns() {
     let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
@@ -198,7 +252,7 @@ component App:
 }
 
 #[test]
-fn a_test_preference_needs_an_authored_session_and_replays_at_its_checkpoint() {
+fn seeded_test_operations_require_an_authored_session_and_preferences_replay() {
     let (_app, mut state) = clock_fixture(
         "preferences",
         r#"type Media = { prefersReducedMotion: bool }
@@ -220,6 +274,24 @@ component App:
     };
     for op in [
         prefer.clone(),
+        Op::TestPointerMount {
+            node: 1,
+            by: [0., 1.],
+        },
+        Op::TestBurst,
+        Op::TestDismissBrowser,
+        Op::TestSend {
+            slot: "saved".into(),
+            defer: true,
+        },
+        Op::TestDefer(api::ReplySelector::Fetch(
+            "https://example.org/".into(),
+            None,
+        )),
+        Op::TestRelease {
+            selector: api::ReplySelector::Call("save".into()),
+            times: None,
+        },
         Op::TestViewport(size, None, false, None, Default::default()),
     ] {
         assert_eq!(wired_verdict(&mut state, op), Verdict::AppRefused);
@@ -237,6 +309,101 @@ component App:
             Answer::Url(_)
         ));
         assert_eq!(state.engine.screen().unwrap(), [text]);
+    }
+}
+
+#[test]
+fn midi_operations_require_an_authored_session_and_replay() {
+    use api::TestMidi;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("strings")).unwrap();
+    let entry = dir.path().join("app.contract");
+    for (path, text) in [
+        (
+            entry.clone(),
+            r#"type Step = {
+  beat: number, src: string, gain: number, group: string, note: number,
+  velocity: number, channel: number, duration: number, haptic: string,
+}
+type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
+type Position = { state: string }
+component App:
+  state playing = false
+  state tracks: Track[] = []
+  resource position = exactTransport() as shape Position
+  action start:
+    playing = true
+  sequence click when playing:
+    play(tracks, bpm=120, clock="keys")
+  view:
+    column:
+      text position.state
+      button "Start" press=start testId="start"
+"#,
+        ),
+        (
+            dir.path().join("app.ts"),
+            r#"export const grants = "device.midi purpose.midi";"#,
+        ),
+        (
+            dir.path().join("strings/en.json"),
+            r#"{"purpose.midi":"Follow a clock"}"#,
+        ),
+    ] {
+        std::fs::write(path, text).unwrap();
+    }
+    let app = exact_core_engine::Compiled::new(&entry).unwrap();
+    let make = move || exact_core_engine::CoreEngine::compiled_for_test(&app, 7, false);
+    let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
+    state.handle(Op::Open("/".into())).unwrap();
+    let prefer = TestMidi::Prefer {
+        state: Some("granted".into()),
+        inputs: Some(vec!["keys".into()]),
+        outputs: None,
+    };
+    let midi = |state: &mut State<exact_core_engine::CoreEngine>, action| {
+        let Answer::TestMidi(answer) = state.handle(Op::TestMidi(action)).unwrap() else {
+            panic!("no MIDI answer")
+        };
+        answer
+    };
+    let initial = state.checkpoint();
+    assert!(midi(&mut state, prefer.clone()).is_err());
+    assert_eq!(state.checkpoint(), initial);
+    state.test_work = Some(Vec::new());
+    assert_eq!(midi(&mut state, prefer), Ok(true));
+    let node = state.test_node("start").unwrap();
+    let press = Op::Input(exact_engine_api::Event::Press { node });
+    assert_eq!(wired_verdict(&mut state, press), Verdict::Accepted);
+    let screen = |state: &State<exact_core_engine::CoreEngine>| state.engine.screen().unwrap();
+    assert_eq!(screen(&state)[0], "waiting");
+    let waiting = state.checkpoint();
+    let receive = TestMidi::Receive {
+        input: "keys".into(),
+        packets: vec![(0., vec![0xfa]), (0., vec![0xf8])],
+    };
+    assert_eq!(midi(&mut state, receive), Ok(true));
+    assert_eq!(screen(&state)[0], "playing");
+    let playing = state.checkpoint();
+    // The step is refused after it has stopped the sequence.
+    let unplug = TestMidi::Prefer {
+        state: None,
+        inputs: Some(Vec::new()),
+        outputs: None,
+    };
+    assert!(midi(&mut state, unplug).is_err());
+    assert_eq!(screen(&state)[0], "stopped");
+    let stopped = state.checkpoint();
+    for (id, text) in [
+        (stopped, "stopped"),
+        (playing, "playing"),
+        (waiting, "waiting"),
+    ] {
+        assert!(matches!(
+            state.handle(Op::Reopen(id)).unwrap(),
+            Answer::Url(_)
+        ));
+        assert_eq!(screen(&state)[0], text);
     }
 }
 
@@ -285,4 +452,119 @@ fn input_replies_leave_state_writes_in_the_session() {
     assert!(refused.findings[0].message.contains(&cause));
     let result = cli_command(&app, &mut state, "clock", "+3", clock);
     assert_eq!(result.result["now_ms"], 10.);
+}
+
+#[test]
+fn seeded_reopening_before_a_browser_call_releases_its_ticket() {
+    let (_app, mut state) = clock_fixture(
+        "browser-rewind",
+        r#"type BrowserResult = { action: string }
+component App:
+  mutation result as shape BrowserResult
+  action launch:
+    send result = openBrowser("https://example.org")
+  action save:
+    send result = saveItem("Tea")
+  view:
+    column:
+      button "Open" press=launch testId="open"
+      button "Save" press=save testId="save"
+"#,
+    );
+    state.enable_test_work(&Default::default());
+    let before = state.checkpoint();
+    let press = |state: &mut State<CapturedEngine>, target| {
+        let node = state.test_node(target).unwrap();
+        assert_eq!(
+            wired_verdict(state, Op::Input(Event::Press { node })),
+            Verdict::Accepted
+        );
+        state.take_asked().pop().unwrap()
+    };
+    let browser = press(&mut state, "open");
+    assert_eq!(browser.source, "openBrowser");
+    assert!(state.hold_browser(browser.ticket));
+    assert!(!state.waiting_for_calls());
+    state.handle(Op::Reopen(before)).unwrap();
+    let save = press(&mut state, "save");
+    assert_eq!(save.source, "saveItem");
+    assert_eq!(save.ticket, browser.ticket);
+    let waiting = state.waiting_for_calls();
+    let dismissal = wired_verdict(&mut state, Op::TestDismissBrowser);
+    assert_eq!((waiting, dismissal), (true, Verdict::Dropped));
+}
+
+#[test]
+fn seeded_reopening_a_superseded_send_reuses_its_deferred_result() {
+    for deferral in [
+        Op::TestSend {
+            slot: "saved".into(),
+            defer: true,
+        },
+        Op::TestDefer(api::ReplySelector::Call("writeItem".into())),
+    ] {
+        reopen_a_superseded_send(deferral);
+    }
+}
+
+fn reopen_a_superseded_send(deferral: Op) {
+    let (_app, mut state) = clock_fixture(
+        "send-rewind",
+        r#"component App:
+  mutation saved as shape string
+  action save:
+    send saved = writeItem("A")
+  view:
+    button("Save", press=save, testId="save")
+"#,
+    );
+    state.enable_test_work(&Default::default());
+    state.handle(deferral).unwrap();
+    let press = |state: &mut State<CapturedEngine>| {
+        let node = state.test_node("save").unwrap();
+        assert_eq!(
+            wired_verdict(state, Op::Input(Event::Press { node })),
+            Verdict::Accepted
+        );
+        state.take_asked().pop().unwrap()
+    };
+    let first = press(&mut state);
+    let reply = Reply::Called(Ok(exact_plan::Value::str("A").to_bytes()));
+    assert!(!state.called(first.epoch, first.ticket, reply.clone()));
+    let before = state.checkpoint();
+    press(&mut state);
+    state.handle(Op::Reopen(before)).unwrap();
+    let restored = state.take_asked().pop().expect("restore the first call");
+    assert_eq!(restored.ticket, first.ticket);
+    assert_eq!(restored.saved, Some(reply));
+}
+
+#[test]
+fn a_stream_asks_for_its_own_format_once() {
+    let (app, mut state) = clock_fixture(
+        "stream-format",
+        r#"source lines() -> string:
+  url "https://fixture.example/lines"
+  header "accept" "application/x-ndjson"
+component App:
+  state count = 0
+  resource line = lines() as shape string else empty()
+  action heard:
+    count = count + 1
+  view:
+    text line
+"#,
+    );
+    let manifest = r#"{"app":{"id":"dev.exact.lines","name":"Lines"},
+        "event_streams":{"line":{"on_event":"heard"}}}"#;
+    std::fs::write(app.0.join("app.json"), manifest).unwrap();
+    let entry = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
+    let faults = crate::test_faults::Faults::default();
+    faults.lock().prepare_streams(&plan, &map).unwrap();
+    state.enable_test_work(&faults.lock());
+    state.serve_fetches(&faults);
+    assert_eq!(state.streams.len(), 1);
+    let accept = ("Accept".into(), "application/x-ndjson".into());
+    assert_eq!(state.work[0].headers, [accept]);
 }

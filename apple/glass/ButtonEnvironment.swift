@@ -7,7 +7,7 @@ private func measureButton(
   _ width: Int32, _ result: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
   guard let context, let result else { return }
-  let snapshot = Unmanaged<ButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
+  let snapshot = Unmanaged<SessionButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
   let titleBytes = UnsafeBufferPointer(start: bytes, count: count)
   let symbol = CGSize(width: CGFloat(symbolWidth) / 64, height: CGFloat(symbolHeight) / 64)
   guard
@@ -24,7 +24,7 @@ private func measureSymbol(
   _ count: Int, _ result: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
   guard let context, let result else { return }
-  let snapshot = Unmanaged<ButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
+  let snapshot = Unmanaged<SessionButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
   guard let size = snapshot.symbolSize(UnsafeBufferPointer(start: bytes, count: count)) else {
     return
   }
@@ -33,7 +33,7 @@ private func measureSymbol(
 }
 
 private func releaseButtons(_ context: UnsafeMutableRawPointer?) {
-  if let context { Unmanaged<ButtonSnapshot>.fromOpaque(context).release() }
+  if let context { Unmanaged<SessionButtonSnapshot>.fromOpaque(context).release() }
 }
 
 @MainActor
@@ -53,19 +53,28 @@ final class ButtonEnvironment {
   private var generation: UInt64 = 0
   private var observer: NSObjectProtocol?
 
+  typealias Capture = @MainActor (UITraitCollection, [String: UIImage]) -> SessionButtonSnapshot?
+  private let capture: Capture
+
+  private init(_ capture: @escaping Capture) {
+    self.capture = capture
+  }
+
   static func install(_ view: SessionView, _ raw: UnsafeMutableRawPointer, _ open: Bool) throws {
-    let environment = ButtonEnvironment()
-    guard environment.update(view, raw) == true else {
-      let refusal = stringBytes { exact_session_error(raw, $0) }
-      let fallback = "Could not capture native button measurements for this session"
-      throw NSError(domain: refusal.isEmpty ? fallback : refusal, code: 1)
-    }
-    objc_setAssociatedObject(view, key(), environment, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    environment.observer = NotificationCenter.default.addObserver(
-      forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main
-    ) { [weak view] _ in
-      MainActor.assumeIsolated {
-        if let view { refresh(view) }
+    if let capture = try buttonCapture(raw) {
+      let environment = ButtonEnvironment(capture)
+      guard environment.update(view, raw) == true else {
+        let refusal = stringBytes { exact_session_error(raw, $0) }
+        let fallback = "Could not capture native button measurements for this session"
+        throw NSError(domain: refusal.isEmpty ? fallback : refusal, code: 1)
+      }
+      objc_setAssociatedObject(view, key(), environment, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      environment.observer = NotificationCenter.default.addObserver(
+        forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main
+      ) { [weak view] _ in
+        MainActor.assumeIsolated {
+          if let view { refresh(view) }
+        }
       }
     }
     if open {
@@ -85,7 +94,7 @@ final class ButtonEnvironment {
       let session = view.session, let changed = environment.update(view, session)
     else { return }
     if changed {
-      view.refreshButtonAppearance()
+      refreshMeasuredFaces(view)
       view.take()
     } else {
       view.refuse("Could not update native button measurements")
@@ -108,7 +117,8 @@ final class ButtonEnvironment {
       guard let image = view.symbolImage(key) else { return false }
       symbols[role] = image
     }
-    guard let snapshot = ButtonSnapshot(faces: admittedButtons, traits: traits, symbols: symbols),
+    guard
+      let snapshot = capture(traits, symbols),
       publishButtonMetrics(
         raw, generation + 1, Unmanaged.passRetained(snapshot).toOpaque(), measureButton,
         measureSymbol, releaseButtons)

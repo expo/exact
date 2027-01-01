@@ -18,7 +18,7 @@ fn literal(kind: N) -> &'static str {
     match kind {
         N::View | N::Text => "<div></div>",
         N::List | N::ScrollView => "<div style=\"overflow-y:auto;\"></div>",
-        N::Image => "<img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
+        N::Image => "<img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
         N::TextInput => "<input>",
         N::Control => "<button type=\"button\"></button>",
         N::Pressable => "<button type=\"button\" style=\"background:none;border:0;padding:0;font:inherit;color:inherit;\"></button>",
@@ -33,6 +33,7 @@ fn literal(kind: N) -> &'static str {
         N::SvgClipPath => "<clipPath></clipPath>", N::SvgText => "<text></text>",
         N::SvgTSpan => "<tspan></tspan>", N::SvgMarker => "<marker></marker>",
         N::SvgMask => "<mask></mask>", N::SvgPattern => "<pattern></pattern>",
+        N::SvgFe => "<feFlood></feFlood>",
         N::SvgForeignObject => "<foreignObject></foreignObject>", N::SvgFilter => "<filter></filter>",
         N::WebView => r#"<iframe src="https://preview.invalid/" sandbox="" referrerpolicy="no-referrer"></iframe>"#,
         N::Video => "<video></video>",
@@ -40,13 +41,25 @@ fn literal(kind: N) -> &'static str {
     }
 }
 
-fn projection(kind: N, property: Option<(P, &str)>, svg: bool) -> (String, String) {
-    if let Some((id @ (P::Scope | P::Datetime | P::TimeFormat), value)) = property {
+// These belong to a cell, so their literal reference is a whole table.
+fn cell(id: P) -> bool {
+    matches!(id, P::Scope | P::ColSpan | P::RowSpan)
+}
+
+/// An attribute whose image is compared with its picture.
+fn beside_source(id: P) -> bool {
+    id.image_hint().is_some() || matches!(id, P::ImagePlaceholder | P::FadeDuration)
+}
+
+fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, String) {
+    if let Some((id, value)) =
+        property.filter(|(id, _)| cell(*id) || matches!(id, P::Datetime | P::TimeFormat))
+    {
         let app = root().join("apps/web-fixture/nodes");
         let source = match id {
             P::Datetime => format!("component Case\n  view\n    view id=\"target\"\n      time datetime={value}\n"),
             P::TimeFormat => format!("component Case\n  view\n    view id=\"target\"\n      time datetime=0 format={value}\n"),
-            _ => format!("component Scope\n  view\n    table id=\"target\"\n      tbody\n        tr\n          th scope={value}\n"),
+            _ => format!("component Scope\n  view\n    table id=\"target\"\n      tbody\n        tr\n          th {}={value}\n", id.name().to_lowercase()),
         };
         let (plan, map) =
             contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
@@ -80,13 +93,15 @@ fn projection(kind: N, property: Option<(P, &str)>, svg: bool) -> (String, Strin
     } else {
         "view"
     };
-    let image = if kind == N::Image && property.is_none_or(|(p, _)| p.image_hint().is_some()) {
-        " lang=\"/image.svg\""
+    let extra = if kind == N::SvgFe {
+        format!(" lang=\"{tag_name}\"")
+    } else if kind == N::Image && property.is_none_or(|(p, _)| beside_source(p)) {
+        " lang=\"/image.svg\"".into()
     } else {
-        ""
+        String::new()
     };
     let source = format!(
-        "component Case\n  view\n    view id=\"target\"\n      {tag} {authored}{image}{}\n",
+        "component Case\n  view\n    view id=\"target\"\n      {tag} {authored}{extra}{}\n",
         if kind == N::WebView {
             r#" src="https://preview.invalid/" sandbox="""#
         } else if kind == N::Control {
@@ -99,7 +114,7 @@ fn projection(kind: N, property: Option<(P, &str)>, svg: bool) -> (String, Strin
     let (mut plan, map) =
         contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
     plan.nodes.to_mut()[1].node_type = kind as u8;
-    if svg {
+    if kind.is_svg_element() {
         plan.nodes.to_mut()[0].node_type = N::Svg as u8;
     }
     let source_prop = if value == "true" || value == "false" {
@@ -110,8 +125,14 @@ fn projection(kind: N, property: Option<(P, &str)>, svg: bool) -> (String, Strin
         P::TabIndex
     };
     for binding in plan.bindings.to_mut().iter_mut() {
+        if kind == N::SvgFe
+            && binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == P::Lang as u16
+        {
+            binding.id = P::Fe as u16;
+        }
         if kind == N::Image
-            && property.is_none_or(|(p, _)| p.image_hint().is_some())
+            && property.is_none_or(|(p, _)| beside_source(p))
             && binding.id == P::Lang as u16
         {
             binding.id = P::ImageSource as u16;
@@ -160,6 +181,10 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
     use props::Printer::*;
     match printer {
         Presence | InversePresence | Boolean => vec![("true", "true"), ("false", "false")],
+        Number if id.widget_aria().and_then(|attr| attr.min) == Some(1) => {
+            vec![("2", "2"), ("1", "1")]
+        }
+        Number if id == P::ColSpan => vec![("2", "2"), ("1000", "1000")],
         Number => vec![("2", "2"), ("0", "0")],
         Reference | References => vec![("\"target\"", "target"), ("\"\"", "")],
         Image => vec![("\"/image.svg\"", "/image.svg")],
@@ -177,6 +202,8 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::Wakelock => vec![("\"screen\"", "screen")],
+            P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
             P::X1
             | P::Y1
@@ -208,9 +235,9 @@ fn cases() -> Value {
     for kind in N::ALL {
         match nodes::disposition(kind) {
             nodes::Disposition::Element(..) if kind == N::Head => {} // Document metadata is compared with the runner by the root head journey.
-            nodes::Disposition::Element(_, ns) => {
-                let svg = ns == nodes::SVG && kind != N::Svg;
-                let (generated, live) = projection(kind, None, svg);
+            nodes::Disposition::Element(..) | nodes::Disposition::FilterPrimitive => {
+                let svg = kind.is_svg_element();
+                let (generated, live) = projection(kind, None, "feFlood");
                 // The ordinary title is shared context, outside the row under test.
                 let reference = literal(kind).replacen('>', " title=\"sample\">", 1);
                 let outer = if svg { "svg" } else { "div" };
@@ -219,7 +246,7 @@ fn cases() -> Value {
                     "reference":format!("<{outer} id=\"target\">{reference}</{outer}>")}),
                 );
             }
-            nodes::Disposition::Behaviour(why) | nodes::Disposition::NotYet(why) => {
+            nodes::Disposition::Behaviour(why) => {
                 assert!(!why.is_empty());
                 refused.push(json!({"kind":format!("{kind:?}"),"reason":why}));
             }
@@ -229,12 +256,12 @@ fn cases() -> Value {
         if let props::Disposition::Attribute(name, printer, target) = props::disposition(id) {
             let (kind, tag) = match target {
                 props::Target::Input
+                | props::Target::Type
                 | props::Target::FormControl
                 | props::Target::Disableable
                 | props::Target::Field
                 | props::Target::Value => (N::TextInput, "input"),
                 props::Target::Image => (N::Image, "img"),
-                props::Target::Media | props::Target::Video => (N::Video, "video"),
                 props::Target::Svg(tags) => match tags.split_ascii_whitespace().next().unwrap() {
                     "svg" => (N::SvgViewport, "svg"),
                     "polyline" => (N::SvgPolyline, "polyline"),
@@ -249,19 +276,39 @@ fn cases() -> Value {
                     "pattern" => (N::SvgPattern, "pattern"),
                     "filter" => (N::SvgFilter, "filter"),
                     "path" => (N::SvgPath, "path"),
+                    tag if tag.starts_with("fe") => (N::SvgFe, tag),
                     _ => panic!("SVG scope needs a literal reference"),
                 },
-                props::Target::Button | props::Target::HtmlButton => (N::Control, "button"),
+                props::Target::Button => (N::Control, "button"),
                 props::Target::Dialog => (N::View, "dialog"),
-                props::Target::Html(tag) => (N::View, tag),
+                props::Target::Html(tags) => match tags[0] {
+                    "video" => (N::Video, "video"),
+                    "button" => (N::Control, "button"),
+                    "input" => (N::TextInput, "input"),
+                    tag => (N::View, tag),
+                },
                 props::Target::Link => (N::SvgUse, "use"),
                 props::Target::Any => (N::View, "div"),
             };
             for (authored, text) in prop_values(printer, id) {
-                let svg = matches!(target, props::Target::Svg(_) | props::Target::Link);
+                if id == P::Loading && text == "only-if-cached" {
+                    // The projector fixture bypasses target admission. Check the refusal here.
+                    let source = format!(
+                        r#"component App:
+  view:
+    image "/image.svg" loading={authored} alt="Card"
+"#
+                    );
+                    let plan = contract::compile(&source).unwrap();
+                    let errors =
+                        contract::check_plan_target(&plan, "web", None, &root()).unwrap_err();
+                    assert!(errors.iter().any(|e| e.message.contains(&text)));
+                    continue;
+                }
+                let svg = kind.is_svg_element();
                 // A dialog's semantic tag is fixed by the element table. Supply it
                 // through the same plan path rather than a browser-created twin.
-                let (generated, live) = projection(kind, Some((id, &authored)), svg);
+                let (generated, live) = projection(kind, Some((id, &authored)), tag);
 
                 let attribute = if matches!(
                     printer,
@@ -276,23 +323,23 @@ fn cases() -> Value {
                     format!(" {name}=\"{}\"", super::escape(&text))
                 };
                 let fixed = if id == P::ImageSource {
-                    " loading=\"lazy\" decoding=\"async\""
+                    " alt=\"\" loading=\"lazy\" decoding=\"async\""
                 } else if id == P::Loading {
-                    " src=\"/image.svg\" decoding=\"async\""
+                    " alt=\"\" src=\"/image.svg\" decoding=\"async\""
+                } else if matches!(id, P::ImagePlaceholder | P::FadeDuration) {
+                    " alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
                 } else if id == P::Decoding {
-                    " src=\"/image.svg\" loading=\"lazy\""
+                    " alt=\"\" src=\"/image.svg\" loading=\"lazy\""
                 } else if id == P::Fetchpriority {
                     if text == "high" {
-                        " src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
                     } else {
-                        " src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
                     }
                 } else if id == P::TimeFormat {
                     " data-exact-epoch=\"0\""
                 } else if kind == N::Control {
                     " type=\"button\""
-                } else if tag == "dialog" {
-                    " style=\"position:absolute;\""
                 } else {
                     ""
                 };
@@ -302,7 +349,7 @@ fn cases() -> Value {
                     format!("</{tag}>")
                 };
                 let outer = if svg { "svg" } else { "div" };
-                let reference = if id == P::Scope {
+                let reference = if cell(id) {
                     format!("<table id=\"target\"><tbody><tr><th{attribute} style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>")
                 } else {
                     format!("<{outer} id=\"target\"><{tag}{attribute}{fixed}>{end}</{outer}>")
@@ -321,7 +368,7 @@ fn cases() -> Value {
                 props::Disposition::Element => "the element table projects the semantic tag",
                 props::Disposition::Route => "the URL projection owns this row",
                 props::Disposition::List(..) => "the list lowering owns containment, estimates and edge margins; its runner and browser comparisons cover these rows",
-                props::Disposition::GroupedRow(_) => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
+                props::Disposition::GroupedRow => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
                 props::Disposition::Attribute(..) => unreachable!(),
             };
             assert!(!reason.is_empty());
@@ -347,44 +394,43 @@ fn cases() -> Value {
 #[ignore = "run by web/tests/nodes-browser.test.mjs"]
 fn nodes_cases_for_browser() {
     let mut data = cases();
-    let temp = std::env::temp_dir().join(format!(
-        "exact-node-export-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&temp).unwrap();
+    data["filters"] = release_page(FILTERS).into();
+    let live = |region: &str, offset: &str| {
+        release_page(&format!(
+            r##"component App:
+  state shift = 3
+  action move:
+    shift = 4
+  view:
+    column:
+      button "Move" press=move
+      svg width=160 height=80:
+        defs:
+          filter id="shadow" filterUnits="userSpaceOnUse" {region}:
+            feOffset dy=shift {offset}
+        rect width=50 height=50 filter="url(#shadow)"
+"##
+        ))
+    };
+    data["live_filter"] = live(
+        "height=(shift * 20)",
+        r#"width=(shift == 3 ? "60%" : "80%")"#,
+    )
+    .into();
+    data["live_offset"] = live("height=80", "").into();
+    data["descriptions"] = release_page(DESCRIPTIONS).into();
+    data["description_frames"] = description_frames();
+    data["spans"] = release_page(SPANS).into();
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
     std::fs::copy(
         root().join("apps/web-fixture/nodes/live.contract"),
-        temp.join("app.contract"),
+        app.join("app.contract"),
     )
     .unwrap();
-    std::fs::copy(root().join("apps/hello/app.json"), temp.join("app.json")).unwrap();
-    let out = temp.join("site");
-    let built = crate::build(&crate::Build {
-        app: temp.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    data["list_page"] = std::fs::read_to_string(out.join("index.html"))
-        .unwrap()
-        .into();
-    let out = temp.join("static");
-    let built = crate::build(&crate::Build {
-        app: root().join("apps/web-fixture/nodes"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    data["static_page"] = std::fs::read_to_string(out.join("index.html"))
-        .unwrap()
-        .into();
-    std::fs::remove_dir_all(&temp).unwrap();
+    std::fs::copy(root().join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    data["list_page"] = crate::tests::publish(app, &app.join("site")).into();
+    data["static_page"] = crate::tests::app_index("web-fixture/nodes").into();
     std::fs::write(
         std::env::var("EXACT_NODES_CASES").unwrap(),
         serde_json::to_vec_pretty(&data).unwrap(),
@@ -521,6 +567,74 @@ fn nodes_item_boolean_selects_presence_removal_without_state_reads() {
 }
 
 #[test]
+fn a_progress_value_that_turns_none_leaves_the_attribute_out() {
+    for (value, removes) in [("some(1)", true), ("1", false)] {
+        let source = format!(
+            "component App\n  state value = {value}\n  action go\n    value = {value}\n  view\n    column\n      button \"Go\" press=go\n      progress value=value max=4\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let mut runtime = include_str!("resource.js").to_string();
+        nodes::runtime(&plan, &mut runtime).unwrap();
+        let remove = "if(value===null)node.removeAttribute(name)";
+        assert_eq!(runtime.contains(remove), removes, "{value}");
+    }
+}
+
+#[test]
+fn row_ids_share_an_encoding_until_the_row_returns_or_throws() {
+    let source = r#"component Rows:
+  view:
+    column:
+      for i in range(2) key=i:
+        column:
+          text "One" id="a"
+          text "Two" id="b"
+          text "Three" id="c"
+          text "Four" id="d"
+          text "Five" id="e"
+"#;
+    let mixed = source.replace(r#"id="e""#, "id=`e-${i}`");
+    let mixed = contract::compile(&mixed).unwrap();
+    let mixed = crate::plan::Plan::new(&mixed);
+    assert!(!props::idref::shared_suffix(&mixed));
+
+    let plan = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    let each = crate::resource::RUNTIME
+        .lines()
+        .find(|s| s.starts_with("function each("))
+        .unwrap();
+    assert!(nodes::scoped_ids(&plan));
+    let site = plan
+        .view_nodes()
+        .find(|(site, _)| props::idref::repeated_id(&plan, *site).is_some())
+        .unwrap()
+        .0;
+    let id = props::idref::instance_id(&plan, site, site, "details");
+    for flat in [false, true] {
+        let runtime = crate::resource::each_runtime(&plan, each, flat).unwrap();
+        assert_eq!(runtime.matches("id+':'+ordinal").count(), 1, "{runtime}");
+        crate::tests::run_js(&format!(
+            r#"{runtime}
+const encode=globalThis.encodeURIComponent;
+let calls=0;
+const encodeURIComponent=s=>{{calls++;return encode(s)}};
+const key=v=>v;
+const ids=each([1,1],key,(_,row)=>{{
+  if(row!==$ids.at(-1))throw 'wrong row';
+  const first={id};
+  try{{each([2],key,()=>{{if({id}===first)throw 'parent';throw 'stop'}})}}
+  catch(e){{if(e!=='stop')throw e}}
+  if(first!=={id})throw 'lost parent';
+  return [first];
+}});
+if(ids[0]===ids[1]||$ids.length||calls!==4)throw Error([ids,calls]);"#
+        ));
+    }
+}
+
+#[test]
 fn seeded_property_hooks_refuse_missing_and_duplicate_anchors() {
     let plan =
         contract::compile(include_str!("../../apps/web-fixture/wprops/app.contract")).unwrap();
@@ -566,13 +680,13 @@ fn seeded_viewport_metadata_refuses_conflicting_values() {
     let plan = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&plan);
     assert_eq!(
-        props::viewport_meta(&plan, false).unwrap(),
+        props::viewport_meta(&plan, false, None).unwrap(),
         ",viewport-fit=cover"
     );
     let plan =
         contract::compile(&format!("{source}      view viewport-fit=\"contain\"\n")).unwrap();
     let plan = crate::plan::Plan::new(&plan);
-    assert!(props::viewport_meta(&plan, false)
+    assert!(props::viewport_meta(&plan, false, None)
         .unwrap_err()
         .1
         .contains("conflicts"));
@@ -652,11 +766,14 @@ fn symbol_hook_finds_the_guarded_child_descent() {
     assert!(!guarded.contains("else patch(node,row.children);"));
     nodes::runtime(&plan, &mut guarded).unwrap();
     assert_eq!(
-        guarded.matches("else if(row.attrs['data-symbol'])").count(),
+        guarded
+            .matches("else if(row.attrs['data-symbol']!=null)")
+            .count(),
         1
     );
-    assert!(guarded
-        .contains("node.innerHTML=row.attrs['data-symbol'];}else patchRows(node,row.children);"));
+    assert!(guarded.contains(
+        "$paintSymbol(node,row.attrs['data-symbol']);else patchRows(node,row.children);"
+    ));
 }
 
 #[test]
@@ -750,9 +867,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         P::ContextTarget,
         P::ContextMagnify,
         P::BackgroundMaterial,
-        P::SwipeContent,
         P::SwipeLeading,
-        P::SwipeTrailing,
         P::MenuRemove,
         P::MenuKeys,
     ] {
@@ -796,3 +911,360 @@ fn grouped_separator_uses_its_site_presentation() {
 
 #[path = "../tests/support/author.rs"]
 mod author;
+
+#[allow(dead_code)]
+#[path = "../tests/support/core_engine.rs"]
+mod core_engine;
+
+const DESCRIPTIONS: &str = include_str!("../tests/descriptions.contract");
+
+const SPANS: &str = r#"component App:
+  state wide = true
+  action flip:
+    wide = !wide
+  view:
+    main:
+      table:
+        tr:
+          th colspan=(wide ? 2 : 1):
+            text "Hours"
+        tr:
+          td rowspan=(wide ? 0 : 1):
+            text "Weekdays"
+          td:
+            text "Morning"
+        tr:
+          td:
+            text "Afternoon"
+      button "Change" press=flip
+"#;
+
+#[test]
+fn changing_cell_spans_alone_select_turns() {
+    let compiled = contract::compile(SPANS).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(crate::active::needs_turns(&plan));
+}
+
+/// The runner refuses a `dd` directly inside a `for`. The browser test checks
+/// those rows separately, after the boxes shared with the runner.
+fn description_frames() -> Value {
+    let viewport = exact_plan_analysis::viewport::Viewport {
+        width: 800.into(),
+        height: 800.into(),
+        ..Default::default()
+    };
+    let (source, _) = DESCRIPTIONS.split_once("      dl testId=\"rows\"").unwrap();
+    let plan = contract::compile(source).unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), viewport, "/").unwrap();
+    let mut read = |change: bool| {
+        if change {
+            runner.act("change", vec![]).unwrap();
+        }
+        let scene = runner.scene();
+        let snapshot = runner.snapshot();
+        let page = snapshot.find_by_test_id("page").unwrap();
+        let mut frames = serde_json::Map::new();
+        // Scene positions are relative to the parent. Compare in page coordinates.
+        let mut nodes: Vec<_> = scene
+            .item(page)
+            .unwrap()
+            .children
+            .iter()
+            .map(|&n| (n, 0., 0.))
+            .collect();
+        while let Some((id, x, y)) = nodes.pop() {
+            let item = scene.item(id).unwrap();
+            let (x, y) = (x + item.node.x, y + item.node.y);
+            if let Some(name) = snapshot.node(id).and_then(|n| n.props.str(P::TestId)) {
+                frames.insert(
+                    name.into(),
+                    json!([x, y, item.node.width, item.node.height]),
+                );
+            }
+            nodes.extend(item.children.iter().map(|&n| (n, x, y)));
+        }
+        Value::Object(frames)
+    };
+    json!([read(false), read(true), read(true)])
+}
+
+const FILTERS: &str = include_str!("../tests/svg-filters.contract");
+
+fn release_page(source: &str) -> String {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let mut site = crate::prepare(&request).unwrap();
+    String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
+}
+
+#[test]
+fn description_lists_and_spanning_cells_publish_without_script() {
+    let html = release_page(
+        r#"component App:
+  view:
+    main:
+      dl margin=0 margin-top="unset":
+        dt:
+          text "Name"
+        dd margin-block=0 margin-left="unset" margin-right=4:
+          text "Ada"
+      table:
+        tbody:
+          tr:
+            th colspan=2 rowspan=0:
+              text "All"
+"#,
+    );
+    assert!(!html.contains("<script"));
+    for expected in [
+        "[data-exact-layout=d]{margin-block:1em}",
+        r#"<dl data-exact-layout="d" style="margin-top:revert-layer;margin-right:0px;margin-bottom:0px;margin-left:0px;"><dt>"#,
+        r#"<dd style="margin-top:0px;margin-right:4px;margin-bottom:0px;margin-left:revert-layer;">"#,
+        r#"<th colspan="2" rowspan="0""#,
+    ] {
+        assert!(html.contains(expected), "{expected}: {html}");
+    }
+}
+
+#[test]
+fn only_fixed_description_list_margins_can_drop_the_layout_rule() {
+    for (margins, needs_rule) in [
+        ("margin=8", false),
+        ("margin-top=8 margin-bottom=9", false),
+        (
+            r#"margin-bottom=8 margin-top=(viewport.pointer == "coarse" ? "unset" : "4px")"#,
+            true,
+        ),
+        (
+            r#"margin-bottom=8 margin-top=(viewport.width < 600 ? "unset" : "4px")"#,
+            true,
+        ),
+    ] {
+        let html = release_page(&format!(
+            r#"type Window = {{ pointer: string, width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    dl {margins}:
+      dt:
+        text "Name"
+      dd:
+        text "Ada"
+"#
+        ));
+        assert_eq!(
+            html.contains(r#"data-exact-layout="d""#),
+            needs_rule,
+            "{html}"
+        );
+        assert_eq!(html.contains("margin-block:1em"), needs_rule, "{html}");
+    }
+}
+
+#[test]
+fn mounted_description_lists_can_inherit_either_block_axis() {
+    for (margins, needs_rule) in [("margin-top=8 margin-bottom=9", true), ("margin=8", false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  view:
+    dl {margins}:
+      dt:
+        text "Name"
+      dd:
+        text "Ada"
+"#
+        ));
+        request.development = false;
+        for (file, embed) in [("index.html", false), ("index.js", true)] {
+            request.fragment = (!embed).then(|| "terms".into());
+            let mut census = crate::census::Census::default();
+            census.embed = embed.then(Default::default);
+            let site = crate::prepare_recorded(&request, &mut census).unwrap();
+            let output = std::str::from_utf8(&site.files[file]).unwrap();
+            for part in [
+                "<dl data-exact-layout=",
+                "[data-exact-layout=d]{margin-block:1em}",
+            ] {
+                assert_eq!(output.contains(part), needs_rule, "{file} {margins} {part}");
+            }
+        }
+    }
+}
+
+#[test]
+fn svg_filters_use_local_definitions_without_script() {
+    let html = release_page(FILTERS);
+    assert!(!html.contains("<script"));
+    for expected in [
+        r#"id="raised""#,
+        r#"height="80""#,
+        r#"filterUnits="userSpaceOnUse""#,
+        r#"stdDeviation="1.2""#,
+        r#"dy="-3.6""#,
+        r#"<feMergeNode in="light""#,
+        "url(#raised)",
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    let fixed = FILTERS
+        .replace("  view:", "  state shift = 3\n  view:")
+        .replace("dy=3", "dy=shift");
+    assert_eq!(release_page(&fixed), html);
+}
+
+const LIGHTING: &str = r##"component App:
+  view:
+    svg width=40 height=40:
+      filter id="lit" primitiveUnits="userSpaceOnUse":
+        feTurbulence type="fractalNoise" baseFrequency="0.05 0.1" numOctaves=2 seed=1 stitchTiles="stitch" result="noise"
+        feDisplacementMap in="SourceGraphic" in2="noise" scale=2 xChannelSelector="R" yChannelSelector="G"
+        feMorphology operator="dilate" radius="1 2"
+        feDiffuseLighting surfaceScale=2 diffuseConstant=1 lighting-color="white" kernelUnitLength="1 2":
+          fePointLight x=3 y=4 z=5
+        feSpecularLighting specularConstant=1 specularExponent=4:
+          feSpotLight x=5 y=6 z=7 pointsAtX=1 pointsAtY=2 pointsAtZ=3 limitingConeAngle=50
+        feDiffuseLighting:
+          feDistantLight azimuth=45 elevation=50
+        feFlood flood-color="red" flood-opacity=0.5 x="10%" width="25%"
+        feBlend in2="noise" mode="multiply"
+        feDropShadow dx=2 dy=3 stdDeviation=4
+        feComponentTransfer:
+          feFuncR type="linear" slope=1 intercept=0
+          feFuncG type="gamma" amplitude=1 exponent=2 offset=0
+          feFuncB type="table" tableValues="0 1"
+          feFuncA type="identity"
+        feTile
+        feConvolveMatrix order=1 kernelMatrix="1" preserveAlpha="true"
+        feColorMatrix type="saturate" values="0.8"
+      rect width=30 height=30 filter="url(#lit)"
+"##;
+
+#[test]
+fn svg_filters_name_the_unsupported_elements_on_native_targets() {
+    let fixtures = [FILTERS, LIGHTING].map(crate::regressions_tests::fixture);
+    let mut tags = contract_lower::vocab::tags();
+    tags.retain(|(_, tag)| matches!(tag.node_type, N::SvgFilter | N::SvgFe));
+    assert_eq!(tags.len(), 25);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let mut errors = Vec::new();
+        for (_, request) in &fixtures {
+            let entry = request.app.join("app.contract");
+            errors.extend(
+                contract::compile_path_ported_for_target(&entry, host)
+                    .err()
+                    .unwrap(),
+            );
+        }
+        for (tag, _) in &tags {
+            let name = format!("`{tag}`");
+            assert!(
+                errors.iter().any(|e| e.message.contains(&name)
+                    && e.message.contains(host)
+                    && e.message.contains("web")),
+                "{host} did not name {tag}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn svg_filters_keep_primitive_attributes_and_nested_children() {
+    let (_temp, request) = crate::regressions_tests::fixture(LIGHTING);
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    for attr in [
+        "type=\"fractalNoise\"",
+        "xChannelSelector=\"R\"",
+        "scale=\"2\"",
+        "radius=\"1 2\"",
+        "kernelUnitLength=\"1 2\"",
+        "z=\"5\"",
+        "pointsAtY=\"2\"",
+        "width=\"25%\"",
+        "dx=\"2\"",
+        "order=\"1\"",
+        "type=\"saturate\"",
+    ] {
+        assert!(html.contains(attr), "{attr} in {html}");
+    }
+}
+
+#[test]
+fn svg_filters_reject_foreign_tags_and_attributes() {
+    for tag in ["script", "feImage", "path", "feFlood onclick=alert"] {
+        let mut props = exact_kernel_style::PropList::new();
+        props.set(P::Fe, tag.into());
+        assert!(nodes::element(N::SvgFe, &props).is_err(), "{tag}");
+    }
+    let external = FILTERS.replace("url(#raised)", "url(https://example.com/art.svg#raised)");
+    let (_temp, request) = crate::regressions_tests::fixture(&external);
+    assert!(crate::prepare(&request).is_err());
+    for seed in [
+        "feFlood href=\"https://example.com/image\"",
+        "feImage href=\"https://example.com/image\"",
+        "feOffset onclick=\"run()\"",
+        "feOffset stdDeviation=4",
+        "fePointLight z=1",
+    ] {
+        let (_temp, request) = crate::regressions_tests::fixture(
+            &FILTERS.replace("feGaussianBlur stdDeviation=1.2", seed),
+        );
+        assert!(crate::prepare(&request).is_err(), "{seed}");
+    }
+}
+
+/// The stylesheet of the browser fixes a modal dialog to the viewport. An inline position
+/// would replace that and put the dialog at the top of a scrolled page. An inline display would
+/// show a closed dialog.
+#[test]
+fn a_dialog_leaves_its_position_and_display_to_the_browser() {
+    let manifest = r#"{"name":"Ask","app":{"id":"com.example.ask","name":"Ask"}}"#;
+    let tag = |attributes: &str, child: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action ask:\n    n = n + 1\n    showModal(\"ask\")\n  view:\n    column:\n      button \"Ask\" press=ask\n      text n\n      dialog id=\"ask\" aria-label=\"Ask\"{attributes}:\n        {child}\n"
+        );
+        let (dir, result) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        let dialog = html.split_once("<dialog").unwrap().1;
+        dialog.split_once('>').unwrap().0.to_string()
+    };
+    let text = "text \"Sure?\"";
+    assert!(!tag("", text).contains("position:"));
+    assert!(tag(" position=\"absolute\"", text).contains("position:absolute"));
+    let scroll = "scroll height=\"100%\":\n          text \"Sure?\"";
+    assert!(!tag("", scroll).contains("class="));
+}
+
+/// A live `time` keeps the texts it can show in the same property. They are no button's titles.
+#[test]
+fn a_live_time_prints_no_button_titles() {
+    let props::Disposition::Attribute(_, _, target) = props::disposition(P::TextReservation) else {
+        panic!("the titles need an attribute");
+    };
+    assert!(target.accepts("div", nodes::HTML));
+    assert!(!target.accepts("time", nodes::HTML));
+}
+
+#[test]
+fn keyboard_context_leaves_bound_web_editors_unchanged() {
+    let source = r#"component App:
+  state draft = "Start"
+  state query = "Find"
+  view:
+    column:
+      textarea bind=draft aria-label="Draft" keyboardDismissMode="interactive" -exact-keyboard-context="writing-role"
+      input bind=query aria-label="Search" -exact-keyboard-context="search-role"
+      text `${draft} ${query}`
+"#;
+    let plain = source
+        .replace(r#" -exact-keyboard-context="writing-role""#, "")
+        .replace(r#" -exact-keyboard-context="search-role""#, "");
+    let publish = |source: &str| {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        crate::prepare(&request).unwrap().files
+    };
+    assert!(publish(source) == publish(&plain));
+}

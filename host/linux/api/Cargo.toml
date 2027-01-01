@@ -6,26 +6,61 @@ license.workspace = true
 publish = false
 
 [features]
+picture-cache = []
+# Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
-commands = []
-transfers = ["commands"]
+commands = ["field-decorations"]
+field-decorations = []
+pull-refresh = []
+# With `commands`, admit `openURL` in an app without an `iframe`.
+web-links = ["exact-core-plan/web-links"]
+# With `commands` or `providers`, admit menus in a window that shows a collection.
+collections = []
+tray = ["exact-core-plan/kept-window"]
+# Admit context menus in a window with Rust queries.
+context-menus = []
+# Admit popovers that an action opens or closes, and `toggle` on a popover.
+popover-commands = ["context-menus", "exact-core-plan/popover-commands", "dep:exact-plan-analysis"]
+reader = ["exact-core-plan/frame-moves", "web-links"]
+event-streams = []
+socket-streams = ["event-streams"]
+surfaces = []
+videos = ["exact-core-plan/gtk-video"]
+sounds = ["exact-core-plan/window-sounds"]
+# Keep the original pictures below `assets/`, for the calls that hand them to other apps.
+photos = []
+# Admit an app that pastes pictures, and show them.
+pasted = []
+transfers = ["commands", "photos", "dep:exact-grants"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]
 drawing-activities = ["activity-queries"]
 bundled-page = []
 page-activities = ["drawing-activities", "bundled-page"]
 activity-compiler = ["activity-queries", "dep:contract"]
-providers = []
+saved-pictures = []
+providers = ["saved-pictures", "dep:exact-module-schema"]
 facts = []
 signed-updates = ["facts", "dep:exact-delivery"]
-signed-live = ["facts", "exact-core-plan/gtk-live"]
+signed-live = ["facts", "exact-core-plan/gtk-live", "dep:exact-plan-observe"]
 queries = ["facts"]
 wall-clock = ["facts", "dep:exact-origin-state"]
 query-clock = ["queries", "wall-clock"]
-script = ["dep:exact-js-ibex"]
+# Admit transitions, animations, transforms and gestures in a window with Rust queries.
+query-motion = ["query-clock"]
+# Admit the same in every window, because its program is linked for one app.
+uniform = []
+documents = []
+script = ["dep:exact-js-ibex", "documents"]
+# Admit an app.ts whose `dataActor` keeps a client.
+data-actor = ["script"]
+app-code = []
+script-app-code = ["script", "app-code", "exact-js-ibex/direct"]
 account = ["dep:exact-auth-oauth", "dep:url"]
 
 [dependencies]
+exact-plan-observe = { path = "../../../plan/observe", optional = true }
+exact-grants = { path = "../../../grants", optional = true }
 exact-delivery = { path = "../../../delivery", optional = true }
 contract = { path = "../../../contract/cli", optional = true }
 exact-plan-analysis = { path = "../../../plan/analysis", optional = true }
@@ -33,9 +68,10 @@ exact-origin-state = { path = "../../../engine/origin-state", optional = true }
 exact-js-ibex = { path = "../../../js/ibex", optional = true }
 url = { version = "2", optional = true }
 exact-auth-oauth = { path = "../../../auth/oauth", optional = true }
+exact-module-schema = { path = "../../../modules/schema", optional = true }
 exact-motion = { path = "../../../motion" }
 exact-core-link = { path = "../../../engine/core-link" }
-exact-core-plan = { path = "../../../engine/core-plan" }
+exact-core-plan = { path = "../../../engine/core-plan", features = ["before-unload", "full-screen", "intersections"] }
 exact-plan = { path = "../../../plan" }
 exact-svg-file = { path = "../../svg-file" }
 exact-kernel-style = { path = "../../../kernel/style" }
@@ -48,4 +84,11 @@ http = "1"
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
 jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
+zune-core = { version = "0.5", default-features = false }
+zune-jpeg = "0.5.15"
 sha2 = "0.10"
+
+[dev-dependencies]
+exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "popover-commands", "queries", "signed-live", "signed-updates", "videos"] }
+contract = { path = "../../../contract/cli" }
+tempfile = "3"

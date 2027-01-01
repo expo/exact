@@ -8,12 +8,56 @@
 //! synthesized ancestors are formatted from their own patterns.
 
 use alloc::collections::BTreeSet;
+use exact_sort::SmallSort;
 
 use crate::location::decode;
+pub use exact_location::url::PATH_PARAMETER_ERROR;
+
 use crate::{canonical, CheckError, Destination, Match, Params, PathError, Route, Table};
 use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec, vec::Vec};
 
+fn valid_capture(segment: &str) -> bool {
+    if segment.contains('%') {
+        exact_location::valid_path_text(&decode(segment, false))
+    } else {
+        exact_location::valid_path_text(segment)
+    }
+}
+
+// A malformed capture can only reach us through an escape in a canonical
+// path. Retry by shape on that miss so notfound only takes unmatched URLs.
+fn refused_capture(url: &str, matches_shape: impl FnOnce(&[&str]) -> bool) -> bool {
+    let path = url.split('?').next().unwrap_or(url);
+    path.contains('%')
+        && !path.ends_with('/')
+        && with_segments(path, |parts| {
+            parts
+                .iter()
+                .any(|part| part.contains('%') && !valid_capture(part))
+                && matches_shape(parts)
+        })
+}
+
+impl Route {
+    /// Path captures in argument order, before checking for duplicate names.
+    pub fn captures(&self) -> impl Iterator<Item = &str> {
+        pattern_params(&self.pattern)
+    }
+}
+
 impl Table {
+    /// Whether this route can be the first visit of the named tab.
+    pub fn is_tab_root(&self, tab: &str, name: &str) -> bool {
+        name == tab
+            || self.routes.iter().any(|r| {
+                r.peer
+                    && r.name == name
+                    && r.parent
+                        .and_then(|i| self.routes.get(i))
+                        .is_some_and(|parent| parent.name == tab)
+            })
+    }
+
     /// Parameter names in first-declaration order, each exactly once.
     /// This is the field order for the plan's positional Params record.
     pub fn param_names(&self) -> Vec<&str> {
@@ -21,7 +65,7 @@ impl Table {
         let mut seen = BTreeSet::new();
         for route in &self.routes {
             if !route.notfound {
-                for name in pattern_params(&route.pattern) {
+                for name in route.captures() {
                     if seen.insert(name) {
                         names.push(name);
                     }
@@ -103,6 +147,24 @@ impl Table {
                     ));
                 }
             }
+            if route.peer
+                && (route.tab
+                    || route.notfound
+                    || route.captures().next().is_some()
+                    || !route
+                        .parent
+                        .and_then(|p| self.routes.get(p))
+                        .is_some_and(|p| p.tab))
+            {
+                return Err(reject(
+                    "route-pattern",
+                    i,
+                    format!(
+                        "declare peer {} with a literal path directly under a tab",
+                        route.name
+                    ),
+                ));
+            }
             if let Some(first_parent) = route.parent {
                 let mut seen = Seen::default();
                 seen.insert(i);
@@ -116,7 +178,8 @@ impl Table {
                         ));
                     };
                     if ancestor.notfound
-                        || pattern_params(&ancestor.pattern)
+                        || ancestor
+                            .captures()
                             .any(|name| !pattern_has_param(&route.pattern, name))
                     {
                         return Err(reject(
@@ -131,7 +194,7 @@ impl Table {
         }
         for root in self.roots() {
             let route = &self.routes[root];
-            if route.notfound || pattern_params(&route.pattern).next().is_some() {
+            if route.notfound || route.captures().next().is_some() {
                 return Err(reject(
                     "route-pattern",
                     root,
@@ -176,7 +239,7 @@ impl Table {
 
     pub(crate) fn matches_any_canonical(&self, url: &str) -> bool {
         self.match_pattern_index_only(url, &mut || {}).is_some()
-            || self.routes.iter().any(|r| r.notfound)
+            || self.fallback_index(url, &mut || {}).is_some()
     }
 
     pub(crate) fn match_index_with(
@@ -185,14 +248,20 @@ impl Table {
         visit: &mut impl FnMut(),
     ) -> Option<(usize, Params)> {
         self.match_pattern_index(url, visit).or_else(|| {
-            self.routes
-                .iter()
-                .position(|r| {
-                    visit();
-                    r.notfound
-                })
+            self.fallback_index(url, visit)
                 .map(|i| (i, self.empty_params()))
         })
+    }
+
+    fn fallback_index(&self, url: &str, visit: &mut impl FnMut()) -> Option<usize> {
+        let index = self.routes.iter().position(|r| {
+            visit();
+            r.notfound
+        })?;
+        (!refused_capture(url, |parts| {
+            self.match_parts_index(parts, visit, true).is_some()
+        }))
+        .then_some(index)
     }
 
     pub(crate) fn match_pattern_index(
@@ -205,7 +274,7 @@ impl Table {
             return None;
         }
         with_segments(path, |parts| {
-            let idx = self.match_parts_index(parts, visit)?;
+            let idx = self.match_parts_index(parts, visit, false)?;
             let pattern = crate::location::canonical_cow(&self.routes[idx].pattern);
             let params = with_segments(&pattern, |pat_parts| {
                 bind(self.empty_params(), pat_parts, parts)
@@ -223,10 +292,15 @@ impl Table {
         if path != "/" && path.ends_with('/') {
             return None;
         }
-        with_segments(path, |parts| self.match_parts_index(parts, visit))
+        with_segments(path, |parts| self.match_parts_index(parts, visit, false))
     }
 
-    fn match_parts_index(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
+    fn match_parts_index(
+        &self,
+        parts: &[&str],
+        visit: &mut impl FnMut(),
+        shape_only: bool,
+    ) -> Option<usize> {
         for (i, route) in self.routes.iter().enumerate() {
             visit();
             if route.notfound {
@@ -252,7 +326,10 @@ impl Table {
                 pat_parts.len() == parts.len()
                     && pat_parts.iter().zip(parts).all(|(segment, value)| {
                         if segment.starts_with(':') {
-                            if value.is_empty() {
+                            if shape_only {
+                                return !value.is_empty();
+                            }
+                            if !valid_capture(value) {
                                 return false;
                             }
                             match &route.allowed_values {
@@ -331,7 +408,7 @@ impl Table {
     }
 
     /// Format a named route with encodeURIComponent on each supplied segment.
-    /// Unknown names, notfound, wrong arity, and empty/dot-only parameters
+    /// Unknown names, notfound, wrong arity, and invalid parameters
     /// report `route-unknown`; every parameter must survive canonicalization.
     pub fn path(&self, name: &str, params: &[&str]) -> Result<String, PathError> {
         let route = self
@@ -486,6 +563,10 @@ impl Table {
         if !indices.contains(&root) {
             indices.push(root);
         }
+        // A peer supplies the first visit. Its parent still owns the tab.
+        if indices.len() > 1 && self.routes[indices[indices.len() - 2]].peer {
+            indices.pop();
+        }
         let mut out = Vec::with_capacity(indices.len());
         for &i in indices[1..].iter().rev() {
             let route = &self.routes[i];
@@ -523,7 +604,7 @@ impl Table {
                     }
                 }
             } else {
-                for name in pattern_params(&route.pattern) {
+                for name in route.captures() {
                     if let Some(value) = params.get(name) {
                         own.set_existing(name, value.clone());
                     }
@@ -637,7 +718,7 @@ impl LaunchIndex {
             visit();
             names.push((row.name.as_str().into(), i as u32));
         }
-        names.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        names.small_sort_by(|a, b| a.0.cmp(&b.0));
         Self {
             patterns,
             names: names.into_boxed_slice(),
@@ -679,6 +760,14 @@ impl LaunchIndex {
         fallback
             .then(|| self.patterns.fallback())
             .flatten()
+            .filter(|_| {
+                !refused_capture(url, |parts| {
+                    self.patterns
+                        .patterns
+                        .first_unconstrained(parts, &mut visit, true)
+                        .is_some()
+                })
+            })
             .map(|i| (i, self.params.clone()))
     }
 
@@ -901,14 +990,19 @@ fn is_shadowed(patterns: &Patterns, parts: &[&str], allowed: Option<&[String]>) 
         return patterns.first(parts, &mut || {}).is_some();
     }
     let Some(allowed) = allowed else {
-        return patterns.first_unconstrained(parts, &mut || {}).is_some();
+        return patterns
+            .first_unconstrained(parts, &mut || {}, false)
+            .is_some();
     };
     let canon_values = canonical_allowed_set(allowed);
     if canon_values.is_empty() {
         // Empty closed domain matches zero URLs; it is unreachable, not shadowed by an earlier route.
         return false;
     }
-    if patterns.first_unconstrained(parts, &mut || {}).is_some() {
+    if patterns
+        .first_unconstrained(parts, &mut || {}, false)
+        .is_some()
+    {
         return true;
     }
     // Check whether every concrete path in the finite Cartesian product is already matched.
@@ -1057,11 +1151,16 @@ impl Patterns {
         if self.has_constrained {
             return self.first_constrained(parts, visit);
         }
-        self.first_unconstrained(parts, visit)
+        self.first_unconstrained(parts, visit, false)
     }
 
     // A pattern's :name cannot be a literal edge, so this also checks shadowing.
-    fn first_unconstrained(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
+    fn first_unconstrained(
+        &self,
+        parts: &[&str],
+        visit: &mut impl FnMut(),
+        shape_only: bool,
+    ) -> Option<usize> {
         let mut stack = [(0u32, 0u32); 8];
         let mut sp = 0usize;
         let mut overflow = Vec::new();
@@ -1071,7 +1170,13 @@ impl Patterns {
             visit();
             let node = &self.nodes[current];
             if let Some(&head) = parts.get(depth) {
-                let param = node.parameter.filter(|_| !head.is_empty());
+                let param = node.parameter.filter(|_| {
+                    if shape_only {
+                        !head.is_empty()
+                    } else {
+                        valid_capture(head)
+                    }
+                });
                 let lit = node.get_literal(head);
                 match (lit, param) {
                     (Some(lit_child), Some(param_child)) => {
@@ -1098,6 +1203,12 @@ impl Patterns {
                     }
                     (None, None) => {}
                 }
+            } else if shape_only && node.constrained.is_some() {
+                return node
+                    .constrained
+                    .as_ref()?
+                    .first()
+                    .map(|(row, _)| *row as usize);
             } else if let Some(row) = node.row {
                 let row = row as usize;
                 first = Some(first.map_or(row, |best| best.min(row)));
@@ -1131,7 +1242,7 @@ impl Patterns {
             if let Some(&head) = parts.get(depth) {
                 let param = node
                     .parameter
-                    .filter(|_| !head.is_empty())
+                    .filter(|_| valid_capture(head))
                     .map(|c| c as usize);
                 let lit = node.get_literal(head);
                 match (lit, param) {
@@ -1197,9 +1308,9 @@ impl Patterns {
 /// Empty and dot-only segments have no representable parameter location:
 /// even percent-encoded dots are removed by WHATWG URL parsing.
 pub fn encode_route_segment(value: &str) -> Result<String, PathError> {
-    exact_location::encode_route_segment(value).map_err(|_| PathError {
+    exact_location::encode_route_segment(value).map_err(|error| PathError {
         code: "route-unknown".into(),
-        message: "a path parameter cannot be empty, `.` or `..`".into(),
+        message: error.fix.into(),
     })
 }
 
@@ -1219,6 +1330,7 @@ fn deep_literal_prefix_is_checked_matched_and_dropped_on_a_small_stack() {
                         parent: None,
                         tab: false,
                         notfound: false,
+                        peer: false,
                         allowed_values: None,
                     })
                     .into(),
@@ -1239,20 +1351,14 @@ fn deep_literal_prefix_is_checked_matched_and_dropped_on_a_small_stack() {
 fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound() {
     let table = Table {
         routes: vec![
-            crate::Route {
-                name: "home".into(),
-                pattern: "/".into(),
-                parent: None,
-                tab: true,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("home", "/", None),
             crate::Route {
                 name: "article".into(),
                 pattern: "/articles/:slug".into(),
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["intro".into(), "guide-v2".into(), "café".into()]),
             },
             crate::Route {
@@ -1261,6 +1367,7 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec![]),
             },
             crate::Route {
@@ -1269,6 +1376,7 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
                 parent: None,
                 tab: false,
                 notfound: true,
+                peer: false,
                 allowed_values: None,
             },
         ],
@@ -1315,38 +1423,18 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
 fn multi_param_allowed_values_matches_checked_table_and_shadow_analysis() {
     let table = Table {
         routes: vec![
-            crate::Route {
-                name: "home".into(),
-                pattern: "/".into(),
-                parent: None,
-                tab: true,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("home", "/", None),
             crate::Route {
                 name: "pair".into(),
                 pattern: "/:a/:b".into(),
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["x".into(), "y".into()]),
             },
-            crate::Route {
-                name: "literal_after".into(),
-                pattern: "/x/z".into(),
-                parent: Some(0),
-                tab: false,
-                notfound: false,
-                allowed_values: None,
-            },
-            crate::Route {
-                name: "catch_all".into(),
-                pattern: "/:p/:q".into(),
-                parent: Some(0),
-                tab: false,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("literal_after", "/x/z", Some(0)),
+            Route::screen("catch_all", "/:p/:q", Some(0)),
         ],
     };
     table
@@ -1367,30 +1455,17 @@ fn multi_param_allowed_values_matches_checked_table_and_shadow_analysis() {
     // True shadowing: a literal inside the allowed_values domain IS shadowed.
     let shadowed = Table {
         routes: vec![
-            crate::Route {
-                name: "home".into(),
-                pattern: "/".into(),
-                parent: None,
-                tab: true,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("home", "/", None),
             crate::Route {
                 name: "pair".into(),
                 pattern: "/:a/:b".into(),
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["x".into(), "y".into()]),
             },
-            crate::Route {
-                name: "dup".into(),
-                pattern: "/x/y".into(),
-                parent: Some(0),
-                tab: false,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("dup", "/x/y", Some(0)),
         ],
     };
     let err = shadowed

@@ -26,11 +26,11 @@ struct Framework<'a> {
     version: Option<String>,
     arch: &'a str,
     fat: bool,
-    id: String,
+    install_names: Vec<String>,
     dependencies: Vec<String>,
 }
 
-fn check_tree(root: &Path, dir: &Path, version: Option<&str>) -> Result<(), String> {
+fn check_tree(root: &Path, dir: &Path, version: Option<&str>, mac: bool) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         let member = path
@@ -46,13 +46,12 @@ fn check_tree(root: &Path, dir: &Path, version: Option<&str>) -> Result<(), Stri
             mac_framework_alias(&path)?;
             continue;
         }
-        reject_if!(matches!(
-            path.extension().and_then(|ext| ext.to_str()),
-            Some("framework" | "dylib" | "appex" | "xpc" | "app")
-        ) =>
+        let ext = path.extension().and_then(|ext| ext.to_str());
+        reject_if!(matches!(ext, Some("framework" | "dylib" | "appex"))
+            || (matches!(ext, Some("xpc" | "app")) && !(mac && path.is_dir())) =>
             format!("nested component {} must be a separate SDK input", path.display()));
         if path.is_dir() {
-            check_tree(root, &path, version)?;
+            check_tree(root, &path, version, mac)?;
         } else if !path.is_file() {
             return Err(format!("expected a file in {}", path.display()));
         }
@@ -93,7 +92,7 @@ impl<'a> Framework<'a> {
         } else {
             None
         };
-        check_tree(path, path, current.as_deref())?;
+        check_tree(path, path, current.as_deref(), platform == "MACOS")?;
         let binary = path.join(name);
         let mut prefix = [0; 8];
         fs::File::open(&binary)
@@ -112,13 +111,15 @@ impl<'a> Framework<'a> {
         {
             return Ok(None);
         }
-        let id = match &current {
-            Some(v) => format!("@rpath/{name}.framework/Versions/{v}/{name}"),
-            None => format!("@rpath/{name}.framework/{name}"),
-        };
+        // The checked aliases above and stage() supply both paths to the same image.
+        let mut install_names = vec![format!("@rpath/{name}.framework/{name}")];
+        if let Some(v) = &current {
+            install_names.push(format!("@rpath/{name}.framework/Versions/{v}/{name}"));
+        }
         let install_name = tool(&["otool", "-arch", arch, "-D", input])?;
-        reject_if!(install_name.lines().nth(1) != Some(id.as_str()) =>
-            "expected a dynamic library with install name {id}");
+        let id = install_name.lines().nth(1).unwrap_or_default();
+        reject_if!(!install_names.iter().any(|name| name == id) =>
+            "expected a dynamic library with install name {}", install_names.join(" or "));
         let commands = tool(&["vtool", "-arch", arch, "-show-build", input])?;
         let field = |key| {
             commands.lines().find_map(|row| {
@@ -174,12 +175,13 @@ impl<'a> Framework<'a> {
             version: current,
             arch,
             fat,
-            id,
+            install_names,
             dependencies,
         }))
     }
 
-    fn stage(&self, root: &Path) -> Result<(), String> {
+    fn stage(&self, root: &Path) -> crate::Result<()> {
+        let omitted = ["Headers", "PrivateHeaders", "Modules", "_CodeSignature"];
         let copy = root.join(self.path.file_name().unwrap());
         reject_if!(copy.is_symlink() || copy.exists() =>
             "framework destination already exists: {}",
@@ -189,20 +191,27 @@ impl<'a> Framework<'a> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::symlink;
-                symlink(v, copy.join("Versions/Current")).map_err(|e| e.to_string())?;
-                for item in [self.name, "Resources"] {
-                    symlink(Path::new("Versions/Current").join(item), copy.join(item))
-                        .map_err(|e| e.to_string())?;
+                symlink(v, copy.join("Versions/Current"))?;
+                for entry in fs::read_dir(self.path)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_symlink()
+                        && !omitted.iter().any(|name| entry.file_name() == *name)
+                    {
+                        symlink(
+                            mac_framework_alias(&entry.path())?,
+                            copy.join(entry.file_name()),
+                        )?;
+                    }
                 }
             }
             copy.join("Versions").join(v)
         } else {
             copy
         };
-        for item in ["Headers", "PrivateHeaders", "Modules", "_CodeSignature"] {
+        for item in omitted {
             let dir = base.join(item);
             if dir.is_dir() {
-                fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+                fs::remove_dir_all(&dir)?;
             }
         }
         if self.fat {
@@ -219,7 +228,7 @@ impl<'a> Framework<'a> {
     }
 }
 
-pub(super) fn embed(
+pub(in crate::build) fn embed(
     paths: &BTreeMap<String, PathBuf>,
     resources: &Path,
     triple: &str,
@@ -239,19 +248,18 @@ pub(super) fn embed(
         }
     }
     if !dynamic.is_empty() {
-        let (base, rpath) = if triple.contains("-apple-macos") {
-            (
-                resources.parent().ok_or("expected Contents/Resources")?,
-                "@executable_path/../Frameworks",
-            )
+        let mac = triple.contains("-apple-macos");
+        let rpath = runtime_path(mac);
+        let base = if mac {
+            resources.parent().ok_or("expected Contents/Resources")?
         } else {
-            (resources, "@executable_path/Frameworks")
+            resources
         };
         let root = base.join("Frameworks");
         reject_if!(root.is_symlink() => "framework destination may not be a symlink");
         for framework in &dynamic {
             for required in &framework.dependencies {
-                reject_if!(!dynamic.iter().any(|dep| dep.id == *required) =>
+                reject_if!(!dynamic.iter().any(|dep| dep.install_names.contains(required)) =>
                     "{} requires {required}. Supply the selected platform framework next to it.",
                     framework.path.display());
             }
@@ -262,12 +270,181 @@ pub(super) fn embed(
     Ok(archives)
 }
 
+/// Only the linked image tells us which back-deployed Swift libraries survived
+/// stripping. Reserve one LC_RPATH (48 bytes aligned) because incremental
+/// Swift can skip a second link when only the linker flags change.
+pub(in crate::build) fn link_with_runtime(
+    args: &mut Vec<String>,
+    executable: &Path,
+    link: impl FnOnce(&[String]) -> crate::Result<String>,
+) -> crate::Result<()> {
+    // The compiler can run in the app directory and the scanner in the checkout.
+    let executable = std::path::absolute(executable)?;
+    let path = executable.to_str().ok_or("non-UTF-8 Swift executable")?;
+    let output = args
+        .windows(2)
+        .rposition(|pair| pair[0] == "-o")
+        .ok_or("missing Swift output")?;
+    args[output + 1] = path.into();
+    if !cfg!(target_os = "macos") {
+        return link(args).map(drop);
+    }
+    let [flag, sdk, ..] = args.as_slice() else {
+        return Err("missing Swift SDK".into());
+    };
+    reject_if!(flag != "--sdk" => "expected --sdk before swiftc");
+    let sdk = sdk.clone();
+    let mac = sdk == "macosx";
+    let rpath = runtime_path(mac);
+    let needs_path = !args
+        .windows(4)
+        .any(|a| a == ["-Xlinker", "-rpath", "-Xlinker", rpath]);
+    if needs_path {
+        args.extend(strings(&["-Xlinker", "-headerpad", "-Xlinker", "30"]));
+    }
+    link(args)?;
+    let device = sdk == "iphoneos";
+    let libraries = crate::run(
+        "xcrun",
+        &strings(&[
+            "swift-stdlib-tool",
+            "--print",
+            "--platform",
+            &sdk,
+            "--scan-executable",
+            path,
+        ]),
+    )?;
+    if libraries.is_empty() {
+        return Ok(());
+    }
+    let bin = executable.parent().ok_or("missing executable directory")?;
+    let base = if mac {
+        bin.parent().ok_or("missing Contents directory")?
+    } else {
+        bin
+    };
+    let root = base.join("Frameworks");
+    reject_if!(root.is_symlink() => "framework destination may not be a symlink");
+    fs::create_dir_all(&root)?;
+    for source in libraries.lines() {
+        let name = Path::new(source)
+            .file_name()
+            .ok_or("missing Swift library name")?;
+        let dest = root.join(name);
+        reject_if!(dest.is_symlink() || dest.exists() => "Swift library destination already exists: {}", dest.display());
+        let dest = dest.to_str().ok_or("non-UTF-8 Swift library path")?;
+        crate::run(
+            "/usr/bin/ditto",
+            &strings(&["--arch", "arm64", source, dest]),
+        )?;
+        if device {
+            // The device signer verifies every image is unsigned before it starts.
+            crate::run("/usr/bin/codesign", &strings(&["--remove-signature", dest]))?;
+        }
+    }
+    if needs_path {
+        crate::run(
+            "xcrun",
+            &strings(&["install_name_tool", "-add_rpath", rpath, path]),
+        )?;
+    }
+    Ok(())
+}
+
+fn runtime_path(mac: bool) -> &'static str {
+    if mac {
+        "@executable_path/../Frameworks"
+    } else {
+        "@executable_path/Frameworks"
+    }
+}
+
+fn is_program(path: &Path) -> crate::Result<bool> {
+    // Avoid launching a process for every resource. Universal images and
+    // thin Mach-O images can both contain libraries as well as programs.
+    let mut magic = [0; 4];
+    if fs::File::open(path)?.read(&mut magic)? != 4
+        || !matches!(
+            u32::from_be_bytes(magic),
+            0xcafebabe | 0xcafebabf | 0xcffaedfe | 0xcefaedfe
+        )
+    {
+        return Ok(false);
+    }
+    let description = run(
+        "/usr/bin/file",
+        &strings(&["-b", path.to_str().ok_or("invalid program path")?]),
+    )?;
+    Ok(description
+        .lines()
+        .any(|line| line.contains("Mach-O") && line.contains(" executable ")))
+}
+
+/// Validate the whole tree before codesign can change any file. Sign each
+/// bundle through its directory so codesign seals its executable and resources together.
+fn collect_programs(dir: &Path, main: Option<&Path>, code: &mut Vec<PathBuf>) -> crate::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            mac_framework_alias(&path)?;
+        } else if kind.is_dir() {
+            if matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("app" | "xpc")
+            ) {
+                let plist = path.join("Contents/Info.plist");
+                reject_if!(path.join("Contents").is_symlink() || plist.is_symlink() =>
+                    "expected a regular property list inside {}", path.display());
+                let name = run(
+                    "/usr/bin/plutil",
+                    &strings(&[
+                        "-extract",
+                        "CFBundleExecutable",
+                        "raw",
+                        "-o",
+                        "-",
+                        plist.to_str().ok_or("invalid bundle path")?,
+                    ]),
+                )?;
+                reject_if!(Path::new(&name).file_name() != Some(name.as_ref()) =>
+                    "invalid CFBundleExecutable in {}", plist.display());
+                let executable = path.join("Contents/MacOS").join(name);
+                collect_programs(&path, Some(&executable), code)?;
+                code.push(path);
+            } else {
+                collect_programs(&path, main, code)?;
+            }
+        } else if kind.is_file() && Some(path.as_path()) != main && is_program(&path)? {
+            code.push(path);
+        }
+    }
+    Ok(())
+}
+
+pub fn framework_signing_order(base: &Path, mac: bool) -> Result<Vec<PathBuf>, String> {
+    let mut code = Vec::new();
+    for relative in exact_apple_stamp::stamp::nested_code(base).map_err(|e| e.message)? {
+        let path = base.join(relative);
+        if mac && path.is_dir() {
+            collect_programs(&path, None, &mut code).map_err(String::from)?;
+        }
+        code.push(path);
+    }
+    Ok(code)
+}
+
 /// The app's entitlements apply only to its executable. Each nested image
 /// gets the same signing identity before the outer signature seals it.
 pub fn sign_frameworks(base: &Path, identity: &str, hardened: bool) -> Result<(), String> {
-    for relative in exact_apple_stamp::stamp::nested_code(base).map_err(|e| e.message)? {
-        let path = base.join(relative);
+    let mac = base.ends_with("Contents");
+    for path in framework_signing_order(base, mac)? {
         let mut args = strings(&["--force", "--sign", identity]);
+        if mac {
+            args.push("--preserve-metadata=entitlements".into());
+        }
         if hardened {
             args.extend(strings(&["--options", "runtime", "--timestamp"]));
         }

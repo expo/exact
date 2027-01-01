@@ -1,5 +1,12 @@
 import UIKit
 
+// Stand in for the shared picture layer in this loader-only build.
+@MainActor func updateBorrowedPicture(_ view: SceneImageView) {
+  if !view.waitsForPicture {
+    view.layer.sublayers?.first { $0.name == "thumbnail" }?.removeFromSuperlayer()
+  }
+}
+
 private final class Arrivals: @unchecked Sendable {
   var count: Int?
 }
@@ -43,7 +50,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     Task { @MainActor in
       var report: [String: Any] = [:]
       do {
-        if args[3] == "redisplay" {
+        if args[3] == "arrival" {
+          report = try await fixture.checkArrival(args[1])
+        } else if args[3] == "redisplay" {
           report = try await fixture.redisplay(args[1])
         } else if args[3] == "same-turn" {
           report = try await fixture.sameTurn(args[1])
@@ -76,6 +85,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
             try await fixture.checkRefusal(args[1])
             try await fixture.checkAbort(args[1], priority: .nearby)
             try await fixture.checkAbort(args[1] + "/visible", priority: .visible)
+            try await fixture.cacheOnly(args[1] + "/offline")
             report["disk"] = try await fixture.disk(args[1] + "/cache-probe")
           }
         }
@@ -83,8 +93,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         report["error"] = String(describing: error)
       }
       let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let name = args[3] == "arrival" ? "image-arrival.json" : "image-reuse.json"
       try! JSONSerialization.data(withJSONObject: report).write(
-        to: directory.appendingPathComponent("image-reuse.json"), options: .atomic)
+        to: directory.appendingPathComponent(name), options: .atomic)
     }
   }
 }
@@ -108,6 +119,154 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     #if DEVELOPMENT
       loader.seed = seed
     #endif
+  }
+
+  @available(iOS 26, *)
+  private func moveRow(_ photo: SceneImageView, _ picture: UIImage) throws {
+    let window = scroll.window!
+    let owner = window.rootViewController!
+    let row = UIView(frame: window.bounds)
+    let page = UIViewController()
+    page.view.frame = window.bounds
+    page.additionalSafeAreaInsets.left = 30
+    owner.addChild(page)
+    owner.view.addSubview(page.view)
+    page.didMove(toParent: owner)
+    defer {
+      scroll.addSubview(photo)
+      page.willMove(toParent: nil)
+      page.view.removeFromSuperview()
+      page.removeFromParent()
+    }
+    func check(_ parent: UIView, _ inset: CGFloat) throws {
+      parent.addSubview(row)
+      window.layoutIfNeeded()
+      let band = photo.subviews.first as! UIBackgroundExtensionView
+      let sharp = band.contentView as! UIImageView
+      guard parent.safeAreaInsets.left == inset, band.frame.minX == -inset,
+        band.frame.maxX == photo.bounds.maxX, sharp.image === picture,
+        photo.convert(sharp.bounds, from: sharp) == photo.bounds
+      else {
+        throw NSError(
+          domain:
+            "expected \(inset), owner inset \(parent.safeAreaInsets.left), band \(band.frame)",
+          code: 1)
+      }
+    }
+    row.addSubview(photo)
+    photo.imageEdges = 8
+    try check(owner.view, 0)
+    try check(page.view, 30)
+    // The old owner stays an ancestor when the row moves into its scroller.
+    let scroller = UIScrollView(frame: page.view.bounds.offsetBy(dx: 10, dy: 0))
+    page.view.addSubview(scroller)
+    try check(scroller, 20)
+    try check(page.view, 30)
+  }
+
+  func checkArrival(_ base: String) async throws -> [String: Any] {
+    loader.setDecodedLimit(8 << 20)
+    let box = CGRect(x: 0, y: 100, width: 120, height: 120)
+    let photo = SceneImageView(frame: box)
+    scroll.addSubview(photo)
+    var loads = 0
+    var failures = 0
+    var fade: CFTimeInterval?
+    func show(_ path: String, _ name: String) {
+      let source = base + path
+      photo.prepareArrival(source, 0, name, 250)
+      photo.configure(source: source, kind: 0, fit: 3, tint: nil, label: "", loader: loader) {
+        fade = photo.symbolFace.layer.animation(forKey: "transition")?.duration
+        if $0 == nil { failures += 1 } else { loads += 1 }
+      }
+    }
+    func wait(_ condition: () -> Bool) async throws {
+      let deadline = CACurrentMediaTime() + 10
+      while !condition() {
+        if CACurrentMediaTime() > deadline { throw URLError(.timedOut) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
+    // A scroll can defer the next size while the visible request is still running.
+    for path in ["/lazy/fast", "/lazy/fail"] {
+      let pending = SceneImageView(frame: box)
+      let thumbnail = CALayer()
+      thumbnail.name = "thumbnail"
+      var finished = false
+      pending.configure(
+        source: base + path, kind: 0, fit: 5, tint: nil, label: "", loader: loader, lazy: true
+      ) { size in
+        precondition((size == nil) == path.hasSuffix("fail"))
+        finished = true
+      }
+      pending.layer.addSublayer(thumbnail)
+      pending.setImagePriority(.behind)
+      pending.layoutSubviews()
+      precondition(pending.hasDeferredLazyLoad && thumbnail.superlayer != nil)
+      try await wait { finished }
+      guard !pending.waitsForPicture, thumbnail.superlayer == nil else {
+        throw NSError(domain: "thumbnail survived " + path, code: 1)
+      }
+    }
+    show("/photo", base + "/fast")
+    try await wait { photo.image != nil }
+    precondition(photo.image?.size.width == 40 && photo.frame == box && loads == 0)
+    try await wait { loads > 0 }
+    precondition(photo.image?.size.width == 4000 && photo.frame == box && loads == 1)
+    precondition(UIAccessibility.isReduceMotionEnabled ? fade == nil : fade == 0.25)
+    let full = photo.image
+    photo.resetRecycledImage()
+    photo.frame = box
+    show("/photo", base + "/unused")
+    precondition(photo.image === full && loads == 2 && fade == nil)
+    if #available(iOS 26, *) {
+      try moveRow(photo, full!)
+    }
+    show("/replacement", "")
+    let retained = photo.symbolFace.image === full
+    try await wait { loads == 3 }
+    precondition(photo.symbolFace.image != nil && photo.symbolFace.image !== full)
+    photo.imageEdges = 0
+    precondition(UIAccessibility.isReduceMotionEnabled ? fade == nil : fade == 0.25)
+    let thumb = URL(string: base + "/detached/slow")!
+    autoreleasepool {
+      let pending = SceneImageView(frame: box)
+      let source = base + "/detached"
+      pending.prepareArrival(source, 0, thumb.absoluteString, 0)
+      pending.configure(
+        source: source, kind: 0, fit: 3, tint: nil, label: "", loader: loader)
+      withExtendedLifetime(pending) {
+        precondition(loader.flights[thumb]?.demands.count == 1)
+      }
+    }
+    let cancelled = loader.flights[thumb]?.demands.isEmpty != false
+    show("/fail", "rotated.png")
+    try await wait { failures > 0 && photo.image != nil }
+    precondition(photo.image?.size.width == 20 && failures == 1 && loads == 3)
+
+    // Keep the old row's request in flight even after the view leaves it.
+    var late = false
+    loader.load(URL(string: base + "/slow")!, pixels: box.size, fit: 3) { _ in late = true }
+    scroll.contentSize.height = 201 * scroll.bounds.height
+    for i in 0..<200 {
+      photo.resetRecycledImage()
+      scroll.contentOffset.y = CGFloat(i) * scroll.bounds.height
+      photo.frame = box.offsetBy(dx: 0, dy: scroll.contentOffset.y)
+      if i.isMultiple(of: 2) {
+        show("/pending", base + "/slow")
+        precondition(photo.image == nil)
+      } else {
+        show("/fast", base + "/unused")
+        precondition(photo.image?.size.width == 40)
+      }
+    }
+    try await wait { late && loader.flights.isEmpty }
+    precondition(photo.image?.size.width == 40 && loads == 103 && failures == 1)
+    return [
+      "rows": 200, "loads": loads, "failures": failures,
+      "reduced": UIAccessibility.isReduceMotionEnabled, "retained": retained,
+      "cancelled": cancelled,
+    ]
   }
 
   func show(_ prefix: String, row index: Int) async throws -> UIImage {
@@ -181,10 +340,107 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         "orange": pixel[0] > 220 && pixel[2] < 30,
         "blue": pixel[0] < 20 && pixel[2] > 210,
         "ram": loader.cachedRemoteLoaded(url: url, pixels: size, fit: 2, scale: 1) != nil,
-        "disk": loader.diskCache.cachedByteCount(for: url) != nil,
+        "disk": loader.diskCache.lookup(url) != nil,
       ]
     }
     return report
+  }
+
+  func cacheOnly(_ base: String) async throws {
+    let photo = SceneImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+    let reader = ImageLoader()
+    func show(_ path: String, kind: UInt32 = 3, hit: Bool) async throws {
+      let size: CGSize? = await withCheckedContinuation { reply in
+        photo.configure(
+          source: base + path, kind: kind, fit: 2, tint: nil, label: "Card", loader: reader
+        ) { reply.resume(returning: $0) }
+      }
+      guard (size != nil) == hit, (photo.image != nil) == hit else {
+        throw NSError(domain: "unexpected image result for \(path)", code: Int(kind))
+      }
+    }
+    let png = try Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("sample.png"))
+    for (path, policy, hit) in [
+      ("/fresh", "max-age=300", true), ("/stale", "max-age=0, stale-while-revalidate=300", true),
+      ("/validate", "max-age=0, must-revalidate", false),
+    ] {
+      let url = URL(string: base + path)!
+      let response = HTTPURLResponse(
+        url: url, statusCode: 200, httpVersion: nil,
+        headerFields: ["Cache-Control": policy, "ETag": "card"])
+      reader.diskCache.store(url, response: response, data: png)
+      try await show(path, hit: hit)
+      if path == "/stale" {
+        precondition(reader.delivered?.contains(url as NSURL) != true)
+      }
+      if path == "/fresh" {
+        guard reader.delivered?.contains(url as NSURL) == true else {
+          throw URLError(.resourceUnavailable)
+        }
+        let decoded = photo.image
+        photo.cancelImage()
+        try await show(path, hit: true)
+        guard photo.image === decoded else { throw URLError(.cannotDecodeContentData) }
+      }
+    }
+    #if DEVELOPMENT
+      let refused = URL(string: base + "/corrupt")!
+      let response = HTTPURLResponse(
+        url: refused, statusCode: 200, httpVersion: nil,
+        headerFields: ["Cache-Control": "max-age=300"])
+      reader.diskCache.store(refused, response: response, data: Data([0]))
+      try await show("/corrupt", kind: 0, hit: false)
+      precondition(photo.readback()["loadFailure"] as? String != "")
+      try await show("/corrupt", hit: false)
+      precondition(photo.readback()["loadFailure"] as? String == "")
+      let queue = ImageLoader(maxConcurrentDecodes: 1)
+      let release = DispatchSemaphore(value: 0)
+      queue.scheduler.enqueue(priority: .visible) { release.wait() }
+      defer { release.signal() }
+      let url = URL(string: base + "/fresh")!
+      func join(_ rank: ImagePriority) -> (NSString, UUID) {
+        queue.loadCachedRemote(url, pixels: .zero, fit: 2, scale: 1, priority: rank) { _ in
+          fatalError("A cancelled read delivered an image")
+        }!
+      }
+      let (key, first) = join(.lookahead)
+      let (_, second) = join(.visible)
+      let deadline = CACurrentMediaTime() + 5
+      while queue.scheduler.pendingPriority(first) == nil {
+        guard CACurrentMediaTime() < deadline else { throw URLError(.timedOut) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+      precondition(queue.scheduler.pendingPriority(first) == .visible)
+      queue.cancelAsset(key, second)
+      precondition(queue.scheduler.pendingPriority(first) == .lookahead)
+      queue.updateAssetPriority(key, first, to: .visible)
+      precondition(queue.scheduler.pendingPriority(first) == .visible)
+      queue.cancelAsset(key, first)
+      precondition(queue.scheduler.pendingPriority(first) == nil)
+    #endif
+    try await show("/missing", hit: false)
+    let tasks: [URLSessionTask] = await withCheckedContinuation { reply in
+      reader.session.getAllTasks { reply.resume(returning: $0) }
+    }
+    guard tasks.isEmpty, reader.flights.isEmpty else { throw URLError(.badServerResponse) }
+    try awaitRequests(base + "/stale", count: 0)
+    try await show("/stale", kind: 0, hit: true)
+    try awaitRequests(base + "/stale", count: 1)
+    try await show("/missing", kind: 0, hit: true)
+    let fetched = photo.image
+    try await show("/missing", hit: true)
+    guard photo.image === fetched else { throw URLError(.cannotDecodeContentData) }
+    // A row records its cancellation tickets before a warm image can trigger a repaint.
+    let later: Bool = await withCheckedContinuation { reply in
+      var returned = false
+      let pixels = CGSize(width: 40 * scale, height: 20 * scale)
+      let ticket = reader.loadRemoteForRaster(
+        URL(string: base + "/missing")!, pixels: pixels, fit: 2, scale: scale
+      ) { result in reply.resume(returning: returned && (try? result.get())?.image === fetched) }
+      precondition(ticket == nil)
+      returned = true
+    }
+    precondition(later)
   }
 
   func sameTurn(_ prefix: String) async throws -> [String: Any] {
@@ -213,7 +469,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       let response = HTTPURLResponse(
         url: saved, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"]
       )
-      loader.diskCache.storeSync(saved, response: response, data: sample)
+      loader.diskCache.store(saved, response: response, data: sample)
       guard let entry = loader.diskCache.lookup(saved) else { throw URLError(.cannotOpenFile) }
       let waiting = ImageLoader.Flight()
       loader.flights[saved] = waiting
@@ -309,7 +565,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     _ = try await showPage(prefix, page: 1, tiles: 2, pixels: pixels)
     try await Task.sleep(nanoseconds: 1_400_000_000)
     let disk = (0..<2).map { tile in
-      loader.diskCache.cachedByteCount(for: URL(string: "\(prefix)/\(tile)")!) ?? 0
+      loader.diskCache.lookup(URL(string: "\(prefix)/\(tile)")!)?.data.count ?? 0
     }
     #if DEVELOPMENT
       let before = loader.decodes
@@ -367,7 +623,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     for index in 1...count { _ = try await show(prefix, row: index) }
     if expired { try await Task.sleep(nanoseconds: 1_400_000_000) }
     let returnedAt = CACurrentMediaTime()
-    let cachedBytes = loader.diskCache.cachedByteCount(for: URL(string: "\(prefix)/0")!)
+    let cachedBytes = loader.diskCache.lookup(URL(string: "\(prefix)/0")!)?.data.count
     #if DEVELOPMENT
       let before = loader.decodes
     #endif
@@ -411,6 +667,48 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     throw NSError(domain: "unexpected image at \(name)", code: 1)
   }
 
+  /// The picture of `name` that a new view and a drawn row each show in their first frame.
+  private func firstFrame(_ name: String) throws -> UIImage? {
+    // The first that asks drops the pixels of a changed file.
+    let drawn = loader.cachedAssetLoaded(named: name, pixels: CGSize(width: 20, height: 40))
+    let row = SceneImageView(frame: CGRect(x: 0, y: 0, width: 20 / scale, height: 40 / scale))
+    defer { row.cancelImage() }
+    row.configure(source: name, kind: 1, fit: 2, tint: nil, label: "photo", loader: loader)
+    guard row.image === drawn?.image else {
+      throw NSError(domain: "a view and a drawn row differ", code: 1)
+    }
+    return row.image
+  }
+
+  private func checkCover(_ source: String, sizes: [(CGSize, Int, Int)]) async throws {
+    // Start all views before delivery so different crops also compete for the same flight.
+    let views = sizes.map { box, _, _ in
+      SceneImageView(
+        frame: CGRect(x: 0, y: 0, width: box.width / scale, height: box.height / scale))
+    }
+    await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+      var remaining = views.count
+      for view in views {
+        view.configure(source: source, kind: 1, fit: 3, tint: nil, label: "", loader: loader) { _ in
+          remaining -= 1
+          if remaining == 0 { ready.resume() }
+        }
+      }
+    }
+    for (view, (box, w, h)) in zip(views, sizes) {
+      let cg = view.image?.cgImage
+      let cached = loader.cachedAssetLoaded(named: source, pixels: box, fit: 3)
+      guard cached?.image.cgImage === cg, cached?.decodedOnMain == false else {
+        throw NSError(domain: "raster lookup missed a cover thumbnail", code: 1)
+      }
+      guard cg?.width == w, cg?.height == h else {
+        throw NSError(
+          domain: "cover \(box) got \(cg?.width ?? 0)x\(cg?.height ?? 0), expected \(w)x\(h)",
+          code: 1)
+      }
+    }
+  }
+
   func checkAppImages() async throws {
     for source in ["data:image/svg+xml,%3Csvg/%3E", " DATA:IMAGE/SVG+XML;base64,PHN2Zy8+"] {
       try await refused(source, domain: NSURLErrorDomain, code: NSURLErrorUnsupportedURL)
@@ -444,6 +742,10 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let jpeg = renderer.jpegData(withCompressionQuality: 0.9, actions: draw)
     try jpeg.write(to: tmp.appendingPathComponent("preview.jpg"))
     loader.setDecodedLimit(1024 * 1024)
+    // Omitting the extension lets UIKit choose the resource for this display scale.
+    try await checkCover(
+      "cover",
+      sizes: [(CGSize(width: 120, height: 96), 192, 96), (CGSize(width: 120, height: 60), 120, 60)])
     for source in [
       "data:image/png;base64," + png.base64EncodedString(),
       " DATA:IMAGE/JPEG;BASE64," + jpeg.base64EncodedString() + " ",
@@ -452,6 +754,13 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       guard image.natural == size, image.image.cgImage?.width == 128, !image.decodedOnMain,
         try await asset(source) === image
       else { throw NSError(domain: "data image missed its thumbnail or cache", code: 1) }
+      try await checkCover(
+        source,
+        sizes: [
+          (CGSize(width: 120, height: 96), 192, 96),
+          (CGSize(width: 120, height: 120), 240, 120),
+          (CGSize(width: 120, height: 60), 120, 60),
+        ])
     }
     for invalid in [
       "data:image/png;base64,%%%", "data:image/png;base64,",
@@ -464,6 +773,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       guard image.natural == size, image.image.cgImage?.width == 128, !image.decodedOnMain else {
         throw NSError(domain: "app image ignored its decode bucket or queue", code: 1)
       }
+      guard try firstFrame("app:/\(source)") === image.image else {
+        throw NSError(domain: "a new view of an unchanged file was blank", code: 1)
+      }
     }
 
     let base = "app:/data/\(key)"
@@ -472,9 +784,53 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let rotated = try Data(
       contentsOf: Bundle.main.url(forResource: "rotated.png", withExtension: nil)!)
     try rotated.write(to: path, options: .atomic)
+    guard try firstFrame(name) == nil else {
+      throw NSError(domain: "a new view showed the file before this one", code: 1)
+    }
     let replaced = try await asset(name)
     guard replaced.natural == CGSize(width: 20, height: 40) else {
       throw NSError(domain: "a replaced app image stayed cached", code: 1)
+    }
+    try await checkCover(name, sizes: [(CGSize(width: 12, height: 6), 12, 24)])
+    let wide = UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 200), format: format)
+    try wide.pngData(actions: draw).write(to: path, options: .atomic)
+    try await checkCover(name, sizes: [(CGSize(width: 120, height: 120), 768, 96)])
+    // Write another picture of the same size into the same file, within the same second.
+    let pair = [png, rotated].map { $0 + Data(count: max(png.count, rotated.count) - $0.count) }
+    var info = [stat(), stat()]
+    repeat {
+      try pair[0].write(to: path)
+      _ = stat(path.path, &info[0])
+      guard try await asset(name).natural == size, try firstFrame(name) != nil else {
+        throw NSError(domain: "a written picture was not kept", code: 1)
+      }
+      let edit = try FileHandle(forWritingTo: path)
+      try edit.write(contentsOf: pair[1])
+      try edit.close()
+      _ = stat(path.path, &info[1])
+      guard info[0].st_ino == info[1].st_ino, info[0].st_size == info[1].st_size,
+        try firstFrame(name) == nil, try await asset(name).natural == CGSize(width: 20, height: 40)
+      else { throw NSError(domain: "a rewritten picture stayed cached", code: 1) }
+    } while info[0].st_mtimespec.tv_sec != info[1].st_mtimespec.tv_sec
+    // An older read can end after a newer one. Replace the file between a read and its delivery,
+    // which waits for this turn. A read that was not done by then has the new picture.
+    var (late, held) = (CGSize.zero, 0)
+    repeat {
+      try png.write(to: path, options: .atomic)
+      guard try firstFrame(name) == nil else {
+        throw NSError(domain: "a new view showed the file before this one", code: 1)
+      }
+      held = loader.decodedBytes
+      late = try await withCheckedThrowingContinuation { reply in
+        loader.loadAsset(name, pixels: CGSize(width: 20, height: 40)) {
+          reply.resume(with: $0.map(\.natural))
+        }
+        usleep(200_000)
+        do { try rotated.write(to: path, options: .atomic) } catch { fatalError("\(error)") }
+      }
+    } while late != size
+    guard loader.decodedBytes == held else {
+      throw NSError(domain: "an older read took the place of a newer one", code: 1)
     }
     let large = try FileHandle(forWritingTo: path)
     try large.truncate(atOffset: 16 * 1024 * 1024 + 1)
@@ -511,7 +867,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     var refused = false
     do { try await load(corrupt) } catch { refused = true }
     guard refused else { throw NSError(domain: "a corrupt image was delivered", code: 1) }
-    guard loader.diskCache.cachedByteCount(for: corrupt) == nil else {
+    guard loader.diskCache.lookup(corrupt) == nil else {
       throw NSError(domain: "corrupt bytes were persisted to disk cache", code: 1)
     }
     try await Task.sleep(nanoseconds: 1_400_000_000)
@@ -523,9 +879,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
   func checkAbort(_ prefix: String, priority: ImagePriority) async throws {
     let abort = URL(string: prefix + "/abort")!
     let (primed, resp) = try await loader.session.data(for: URLRequest(url: abort))
-    loader.diskCache.storeSync(
+    loader.diskCache.store(
       abort, response: resp as? HTTPURLResponse, data: primed, nowWallMs: 0)
-    guard loader.diskCache.cachedByteCount(for: abort) == primed.count else {
+    guard loader.diskCache.lookup(abort)?.data.count == primed.count else {
       throw NSError(domain: "the abort fixture did not prime the disk cache", code: 1)
     }
     var called = false
@@ -550,8 +906,8 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       guard data.count == size * 1024 else {
         throw NSError(domain: "cache probe size \(size) KiB was truncated", code: 1)
       }
-      loader.diskCache.storeSync(url, response: resp as? HTTPURLResponse, data: data)
-      stored[String(size)] = loader.diskCache.cachedByteCount(for: url) == data.count
+      loader.diskCache.store(url, response: resp as? HTTPURLResponse, data: data)
+      stored[String(size)] = loader.diskCache.lookup(url)?.data.count == data.count
     }
     return [
       "storedKiB": stored, "memoryCapacity": 0,

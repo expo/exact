@@ -280,6 +280,21 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testPrivateMove() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.spring-links-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let source = app.links["Private"]
+    XCTAssertTrue(source.waitForExistence(timeout: 8))
+    let deck = app.staticTexts["Deck"]
+    for expected in ["Moved 47move/move", "Moved 47move/move/none"] {
+      source.press(forDuration: 0.8, thenDragTo: deck)
+      XCTAssertTrue(app.staticTexts[expected].waitForExistence(timeout: 5))
+    }
+  }
+
+  @MainActor
   func testSheetDrop() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.spring-links-core.release")
@@ -405,20 +420,59 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testPressDetail() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let button = app.buttons["Talk"]
+    let status = app.staticTexts["counts"]
+    button.press(forDuration: 0.67)
+    XCTAssertEqual(status.label, "Counts 1 opens 0")
+    app.typeKey("s", modifierFlags: [.command, .shift])
+    XCTAssertEqual(status.label, "Counts 10 opens 1")
+  }
+
+  @MainActor
+  func testDoubleTapDetail() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    app.buttons["Talk"].doubleTap()
+    XCTAssertEqual(app.staticTexts["counts"].label, "Counts 12 opens 0")
+  }
+
+  @MainActor
+  func testDoubleTapInScaledBox() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let center = app.staticTexts["center"]
+    XCTAssertTrue(center.waitForExistence(timeout: 5))
+    let origin = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let result = app.staticTexts["totals"]
+    for side: CGFloat in [-1, 1] {
+      origin.withOffset(CGVector(dx: side * 75, dy: side * 30)).doubleTap()
+      let expected = side < 0 ? "50,20" : "150,60"
+      XCTAssertTrue(result.wait(for: \.label, toEqual: expected, timeout: 5), result.label)
+    }
+  }
+
+  @MainActor
   func testCommittedGesturesConsumeButtonPress() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
     app.launch()
     defer { app.terminate() }
 
-    func checkTotals(taps: Int, holds: Int, swipes: Int) {
+    func checkTotals(taps: Int, holds: Int, swipes: Int, line: UInt = #line) {
       // Read on a later press to include any touchUpInside sent after the gesture.
       app.buttons["Read totals"].tap()
       let totals = app.staticTexts["totals"]
       let expected = "Taps \(taps), holds \(holds), swipes \(swipes)"
-      XCTAssertTrue(totals.wait(for: \.label, toEqual: expected, timeout: 5), totals.label)
+      XCTAssertTrue(
+        totals.wait(for: \.label, toEqual: expected, timeout: 5), totals.label, line: line)
     }
-    for (count, label) in ["Direct", "Nested"].enumerated() {
+    for (count, label) in ["Direct", "Nested", "Both"].enumerated() {
       let button = app.buttons[label]
       XCTAssertTrue(button.waitForExistence(timeout: 5))
       button.press(forDuration: 0.8)
@@ -433,11 +487,19 @@ final class Observe: XCTestCase {
     }
     drag("Swipe left", by: -128)
     drag("Swipe right", by: 128)
-    checkTotals(taps: 2, holds: 2, swipes: 2)
+    drag("Both", by: -128)
+    checkTotals(taps: 3, holds: 3, swipes: 3)
     drag("Swipe left", by: -20)
-    checkTotals(taps: 3, holds: 2, swipes: 2)
+    checkTotals(taps: 4, holds: 3, swipes: 3)
     app.buttons["Swipe right"].tap()
-    checkTotals(taps: 4, holds: 2, swipes: 2)
+    checkTotals(taps: 5, holds: 3, swipes: 3)
+    // Each launch can offer the touch to the two gestures of "Both" in the other order.
+    for _ in 0..<4 {
+      app.terminate()
+      app.launch()
+      drag("Both", by: -128)
+      checkTotals(taps: 0, holds: 0, swipes: 1)
+    }
   }
 
   @MainActor
@@ -446,6 +508,36 @@ final class Observe: XCTestCase {
     expectation(for: condition, evaluatedWith: self)
     waitForExpectations(timeout: 5) { error in
       if error != nil { XCTFail(description) }
+    }
+  }
+
+  @MainActor
+  func testFullSwipeWaitsForArchive() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.archive-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+
+    let row = app.staticTexts["second-card"]
+    let sibling = app.staticTexts["card-B"]
+    settle("Both lists should show B") { row.exists && sibling.exists }
+    let x = row.frame.minX
+    let other = sibling.frame.minX
+    func swipe(_ label: XCUIElement, _ distance: CGFloat) {
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: app.frame.width - 40, dy: label.frame.midY))
+      start.press(
+        forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -distance, dy: 0)),
+        withVelocity: 780, thenHoldForDuration: 0.05)
+    }
+    swipe(row, app.frame.width - 75)
+    let saving = app.staticTexts["Saving 1"]
+    settle("A full swipe should leave Delete revealed while the request is pending") {
+      saving.exists && row.frame.minX < x - 40 && !app.buttons["second-delete"].isEnabled
+    }
+    swipe(sibling, 110)
+    settle("The next drag should dismiss Delete without opening the other list's B") {
+      saving.exists && abs(row.frame.minX - x) < 1 && abs(sibling.frame.minX - other) < 1
     }
   }
 
@@ -519,6 +611,118 @@ final class Observe: XCTestCase {
     settle("A short swipe should only reveal Delete") { delete.isHittable && once.exists }
     delete.tap()
     settle("Tapping Delete should press once") { app.staticTexts["Oat bowl 2 on page 0"].exists }
+  }
+
+  @MainActor
+  func testFullSwipeByLogicalEdge() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.delete-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+    for (i, word) in ["A", "B"].enumerated() {
+      let label = app.staticTexts[word]
+      let pin = app.buttons["pin-\(word)"]
+      let reset = app.buttons["reset-\(word)"]
+      let delete = app.buttons["delete-\(word)"]
+      settle("The row starts closed") {
+        label.isHittable && !pin.isHittable && !delete.isHittable && !reset.isHittable
+      }
+      func swipe(_ leading: Bool) {
+        let right = leading == (i == 0)
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(
+          CGVector(dx: right ? 44 : 316, dy: label.frame.midY))
+        from.press(
+          forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: right ? 272 : -272, dy: 0)),
+          withVelocity: 860, thenHoldForDuration: 0)
+      }
+      swipe(true)
+      let once = app.staticTexts["Pin \(word) \(2 * i + 1) on page 0"]
+      settle("The leading swipe should pin once and close") { once.exists && !pin.isHittable }
+      for attempt in 0...1 {
+        swipe(false)
+        settle("The trailing swipe should reveal both buttons without pressing either") {
+          once.exists && reset.isHittable && delete.isHittable
+        }
+        if attempt == 0 {
+          app.staticTexts["Day 0"].tap()
+          settle("A tap away should close without a press") { once.exists && !delete.isHittable }
+        }
+      }
+      delete.tap()
+      settle("Only the tap should delete") {
+        app.staticTexts["Delete \(word) \(2 * i + 2) on page 0"].exists && !delete.isHittable
+      }
+    }
+  }
+
+  @MainActor
+  func testSwipeInSheet() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.delete-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let open = app.buttons["Show actions"]
+    settle("The sheet button is visible") { open.isHittable }
+    open.tap()
+    let label = app.staticTexts["Sheet"]
+    let delete = app.buttons["delete-Sheet"]
+    settle("The row is in the sheet") { label.isHittable && !delete.isHittable }
+    let away = app.staticTexts["Tap away"]
+    func reveal() {
+      let start = away.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0))
+        .withOffset(CGVector(dx: 0, dy: label.frame.midY - away.frame.minY))
+      start.press(forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -240, dy: 0)))
+      settle("The swipe reveals Delete") { delete.isHittable }
+    }
+    reveal()
+    away.tap()
+    settle("Tapping inside the sheet closes the row") {
+      !delete.isHittable && app.staticTexts["Idle 0"].exists
+    }
+    reveal()
+    delete.press(forDuration: 0.65)
+    settle("A held tap presses Delete once and closes the row") {
+      !delete.isHittable && app.staticTexts["Delete 1"].exists
+    }
+    reveal()
+    delete.tap()
+    settle("A quick tap presses Delete once and closes the row") {
+      !delete.isHittable && app.staticTexts["Delete 2"].exists
+    }
+  }
+
+  @MainActor
+  func testGripLiftsTheSelectedRows() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.lift-selection-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let drop = app.staticTexts["drop"]
+    let order = app.staticTexts["order"]
+    settle("The rows should start in order") { drop.label == "0: Ready" }
+    func drag(_ row: String, to other: String, by dy: CGFloat) {
+      let grip = app.descendants(matching: .any)["grip-\(row)"].firstMatch
+      let end = app.descendants(matching: .any)["grip-\(other)"].firstMatch
+      let center = CGVector(dx: 0.5, dy: 0.5)
+      grip.coordinate(withNormalizedOffset: center).press(
+        forDuration: 0.1,
+        thenDragTo: end.coordinate(withNormalizedOffset: center).withOffset(
+          CGVector(dx: 0, dy: dy)),
+        withVelocity: 300, thenHoldForDuration: 1)
+    }
+    // `T` is below the window.
+    drag("B", to: "A", by: 0)
+    settle("One drop should move the three selected rows") {
+      drop.label == "1: B D T to A in rows" && order.label.hasPrefix("B D T A C E F")
+    }
+    drag("C", to: "D", by: 0)
+    settle("A row that is not selected should move alone") {
+      drop.label.hasPrefix("2: C to ") && order.label.contains("A E F")
+    }
+    drag("D", to: "E", by: 20)
+    settle("The held row should keep its place among the selected ones") {
+      drop.label.hasPrefix("3: B D T to ") && order.label.contains("B D T")
+    }
   }
 
   func testDevelopment() { driveGestures("development") }

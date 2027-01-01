@@ -6,6 +6,8 @@ use crate::css::Item;
 use crate::fold::{color_item, fail, per_side, FoldError, Folded, Half, Named, Names};
 use exact_color::{hue_arc, Interpolation, MixSpace, Parsed, Space, Wide};
 
+mod dial;
+
 /// A typed calc value (CSS Values 4 §10.9): a number, an angle in degrees,
 /// or a percentage not yet resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +74,14 @@ fn is_math(f: &str) -> bool {
     matches!(f, "calc" | "min" | "max" | "clamp" | "")
 }
 
+fn finite_components(values: &[f64]) -> Result<(), FoldError> {
+    if values.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(syntax("a component that is not finite"))
+    }
+}
+
 /// One component, typed for its slot, as a number (degrees for a hue, a
 /// percentage's number for a percentage slot).
 fn component(
@@ -88,11 +98,8 @@ fn component(
         (Num::N(v), Slot::Channel(_) | Slot::Hue)
         | (Num::Angle(v), Slot::Hue)
         | (Num::Pct(v), Slot::Percentage) => {
-            if v.is_finite() {
-                Ok(v)
-            } else {
-                Err(syntax("a component that is not finite"))
-            }
+            finite_components(&[v])?;
+            Ok(v)
         }
         (Num::Angle(_), _) => Err(syntax("an angle where a colour takes a number")),
         (Num::Pct(_), _) => Err(syntax(
@@ -306,22 +313,22 @@ fn in_own_space(w: Wide, space: MixSpace) -> bool {
 /// Components in `space` as a colour, hsl and hwb as sRGB. A relative
 /// colour's components stay unclamped, so a fold over it starts from them
 /// (CSS Color 5 §4); the kernel clamps what it shows when it parses them.
-fn wide_from(space: MixSpace, c: [f64; 3], alpha: f64) -> Wide {
+fn wide_from(space: MixSpace, c: [f64; 3], alpha: f64) -> Result<Half, FoldError> {
     let c = match space {
-        MixSpace::Hsl | MixSpace::Hwb => MixSpace::Srgb.from_linear_srgb(space.to_linear_srgb(c)),
+        MixSpace::Hsl | MixSpace::Hwb => {
+            // Even finite channels can overflow on the way back to sRGB.
+            let rgb = MixSpace::Srgb.from_linear_srgb(space.to_linear_srgb(c));
+            finite_components(&rgb)?;
+            rgb
+        }
+        MixSpace::Lch | MixSpace::Oklch => [c[0], c[1], c[2].rem_euclid(360.0)],
         _ => c,
     };
-    let c = if matches!(space, MixSpace::Lch | MixSpace::Oklch) {
-        [c[0], c[1], c[2].rem_euclid(360.0)]
-    } else {
-        c
-    };
-    Wide {
-        space: space_of(space),
+    Ok(Half::Wide(Wide::new(
+        space_of(space),
         c,
-        alpha: alpha.clamp(0.0, 1.0),
-        missing: [false; 4],
-    }
+        alpha.clamp(0.0, 1.0),
+    )))
 }
 
 /// The three channels and the alpha of a space-separated component list.
@@ -385,6 +392,12 @@ pub(crate) fn absolute(
     names: &mut dyn Names,
 ) -> Result<Folded, FoldError> {
     let not = || fail("forma-kind", format!("`{text}` is not a colour"));
+    if name == "oklch" {
+        let mut items = args.iter().flatten();
+        if let Some(dial) = items.find_map(|i| dial::named(i, names)) {
+            return dial::oklch(dial, args, text, names);
+        }
+    }
     let (space, slots, main_items, alpha, color_id): (
         MixSpace,
         [Slot; 3],
@@ -475,7 +488,14 @@ pub(crate) fn absolute(
         None => 1.0,
     };
     let mut canonical = String::with_capacity(64);
-    let pct_ch = matches!(space, MixSpace::Hsl | MixSpace::Hwb);
+    // `hsl()` caps a percentage in the comma syntax and in Chrome's fast path (see
+    // `exact_color`). Any other form is written with numbers, which it does not cap.
+    let math = |i: &Item| matches!(i, Item::Func(..));
+    let capped = args.len() > 1
+        || matches!(main_items[1..], [Item::Percent(_), Item::Percent(_)])
+            && !math(main_items[0])
+            && !alpha.is_some_and(|a| math(a) || matches!(a, Item::Percent(_)));
+    let pct_ch = space == MixSpace::Hwb || space == MixSpace::Hsl && capped;
     push_canonical(&mut canonical, name, color_id, c, pct_ch, a);
     match exact_color::parse(&canonical) {
         // The unquantised colour as written, which a further fold starts
@@ -528,6 +548,7 @@ pub(crate) fn relative(
     let bytes = matches!(name, "rgb" | "rgba");
     let (main, alpha) = channels(rest, text)?;
     let source = color_item(source, names)?;
+    source.fixed(names)?;
     per_side(&[&source], text, |s| {
         let src = s[0].wide();
         let mut values = components(src, space);
@@ -569,7 +590,7 @@ pub(crate) fn relative(
         if bytes {
             c = c.map(|v| v / 255.0);
         }
-        Ok(Half::Wide(wide_from(space, c, a)))
+        wide_from(space, c, a)
     })
 }
 
@@ -596,6 +617,7 @@ fn relative_hdr(
 ) -> Result<Folded, FoldError> {
     let (main, alpha) = channels(rest, text)?;
     let source = color_item(source, names)?;
+    source.fixed(names)?;
     per_side(&[&source], text, |s| {
         let src = s[0].wide();
         let values = if src.space == space {
@@ -693,8 +715,12 @@ pub(crate) fn mix(
         folded.push(color_item(color, names)?);
         given.push(pct);
     }
+    let given = shares(&given);
     let (weights, multiplier) = normalise(&given);
     let fold_sides = |s: &[Half]| {
+        if s.iter().any(|h| matches!(h, Half::Dial(_))) {
+            return dial::mix(how, s, &given, names);
+        }
         // One colour after another: the running mix toward the next, by its
         // share of the weight so far (CSS Color 5's n-ary mix). Exact in a
         // rectangular space; in a polar one each step takes its own shorter
@@ -707,11 +733,8 @@ pub(crate) fn mix(
             let t = if total > 0.0 { w / total } else { 0.5 };
             acc = step(acc, end(h.wide(), how.space), t, how);
         }
-        Ok(Half::Wide(wide_from(
-            how.space,
-            acc.c,
-            acc.alpha * multiplier,
-        )))
+        finite_components(&acc.c)?;
+        wide_from(how.space, acc.c, acc.alpha * multiplier)
     };
     match folded.as_slice() {
         [a] => per_side(&[a], text, fold_sides),
@@ -724,36 +747,23 @@ pub(crate) fn mix(
     }
 }
 
+/// The percentages with each omitted one's equal share of what is left.
+fn shares(given: &[Option<f64>]) -> Vec<f64> {
+    let omitted = given.iter().filter(|p| p.is_none()).count();
+    let specified: f64 = given.iter().flatten().sum();
+    let share = (100.0 - specified).max(0.0) / omitted.max(1) as f64;
+    given.iter().map(|p| p.unwrap_or(share)).collect()
+}
+
 /// CSS Color 5's percentage normalisation: the weights, summing to 1 (all
 /// 0 when every percentage is), and the alpha multiplier.
-fn normalise(given: &[Option<f64>]) -> (Vec<f64>, f64) {
-    let mut specified = 0.0;
-    let mut omitted = 0usize;
-    for &p in given {
-        match p {
-            Some(v) => specified += v,
-            None => omitted += 1,
-        }
-    }
-    let share = if omitted > 0 {
-        (100.0 - specified).max(0.0) / omitted as f64
-    } else {
-        0.0
-    };
-    let mut all = Vec::with_capacity(given.len());
-    let mut sum = 0.0;
-    for &p in given {
-        let w = p.unwrap_or(share);
-        sum += w;
-        all.push(w);
-    }
+fn normalise(shares: &[f64]) -> (Vec<f64>, f64) {
+    let sum: f64 = shares.iter().sum();
     if sum <= 0.0 {
-        return (all, 0.0);
+        return (shares.to_vec(), 0.0);
     }
-    for w in &mut all {
-        *w /= sum;
-    }
-    (all, (sum / 100.0).min(1.0))
+    let weights = shares.iter().map(|share| share / sum).collect();
+    (weights, (sum / 100.0).min(1.0))
 }
 
 /// A colour at one end of an interpolation in a space: its components, its

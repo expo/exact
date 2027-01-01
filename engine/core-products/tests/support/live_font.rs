@@ -23,6 +23,19 @@ fn interpolated_font_math_mounts_with_the_press() {
                 scene.row::<exact_scene::Font>(title).unwrap().0.size,
                 expected
             );
+            for (id, size) in [
+                ("percent", 0.17 * expected + 10.),
+                ("root", 17. * expected / 16.),
+                ("viewport", 3.9 * expected / 4.),
+                ("pane", 3.9 * expected / 4.),
+                ("points", 4. * expected / 3. - 1.),
+                ("factor", expected / 2.),
+                ("bare", 3.9 * expected),
+            ] {
+                let node = find(&mut engine, id);
+                let used = scene.row::<exact_scene::Font>(node).unwrap().0.size;
+                assert!((used - size).abs() < 1e-4, "{id}: {used} is not {size}");
+            }
         }
         let title = find(&mut engine, "title");
         for (width, font, size) in [(350., 17., 21.), (320., 17., 20.), (320., 9., 18.)] {
@@ -60,7 +73,9 @@ fn grid_min_tracks_the_root_font_under_a_fixed_font_parent() {
         let mut scene = Snapshot::default();
         drain_scene(&mut engine, &mut scene);
         let card = find(&mut engine, "card");
+        let row = find(&mut engine, "row");
         assert_eq!(scene.item(card).unwrap().node.width, 85.);
+        assert_eq!(scene.item(row).unwrap().node.height, 85.);
         for (font, width) in [(22., 100.), (16., 80.)] {
             assert_eq!(
                 engine.resize(Viewport { font, ..VIEWPORT }),
@@ -68,6 +83,7 @@ fn grid_min_tracks_the_root_font_under_a_fixed_font_parent() {
             );
             drain_scene(&mut engine, &mut scene);
             assert_eq!(scene.item(card).unwrap().node.width, width);
+            assert_eq!(scene.item(row).unwrap().node.height, width);
         }
     }
     check(CoreEngine::new(&plan, 7, measured()).unwrap());

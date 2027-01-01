@@ -1,34 +1,61 @@
-check = "cargo test --locked -p exact-static-web --test static_data_pages"
-measured_ms = 641
-budget_ms = 1300
-readings_ms = [636, 641, 636, 617, 608]
+check = "cargo test --locked -p exact-static-web --lib -- static_pages::tests::"
+measured_ms = 716
+budget_ms = 1500
+readings_ms = [663, 716, 660, 696, 688]
 
 gate = true
 
 package = "exact-static-web"
 
 paths = [
+  "semantics/corpus/routes/binding-trap.contract",
   "web/src/static_pages.rs",
   "web/src/routes.rs",
   "web/src/route_codec.rs",
+  "web/src/route-codec.js",
+  "web/src/route-guards.js",
   "web/src/markup.rs",
+  "web/src/markup_tree.rs",
   "web/src/markup-row.rs",
   "web/src/build_record.rs",
   "web/src/url_inputs.rs",
-  "web/tests/static_data_pages.rs",
+  "web/sdui/src/node.rs",
+  "web/tests/static_data_pages.rs", "web/tests/static_data_pages/static_navigation.rs",
+  "web/tests/static_data_pages",
   "web/serve/static-publication.mjs",
   "web/tests/routes",
+  "app-library/web/abi.mjs",
+  "app-library/web/carrier.mjs",
+  "app-library/web/services.mjs",
+  "app-library/web/net.mjs",
+  "app-library/web/direct.mjs",
+  "app-library/web/direct_pool.mjs",
+  "app-library/kotlin/web/adapter.mjs",
+  "app-library/swift/web/adapter.mjs",
   "apps",
   "contract/reference/docs/patterns/site/app.contract",
   "contract/reference/docs/recipes/corner-overlay.md",
   "contract/tests/fixtures/account/app.json",
   "engine/core-engine/tests/support/pages.rs",
+  "engine/stdlib/src/language_tags.tsv",
+  "gpu/bake",
+  "toolchain/shader",
+  "gpu/ring",
+  "gpu/surface/web",
+  "gpu/web/shared/replies.mjs",
   "kernel/tables/schema.json",
+  "layout/corpus/data/flow-square.ttf",
   "modules/packages",
   "modules/web",
   "plan/tables/format.json",
+  "plan/tests/skipped_lists.json",
+  "plan/tests/support/digests.rs",
   "semantics/corpus/timers/reconnect.contract",
+  "semantics/corpus/text/calendar-add.contract",
   "semantics/corpus/views/labelled-controls.contract",
+  "plan/observe/tests/persist.json",
+  "plan/observe/tests/support/cases.rs",
+  "engine/core-engine/tests/timeouts/write-failures.contract",
 ]
 
 reason = "Verifies LLP 1234/1235 static-web prerendering, exact-path 0-JS Markdown output, mixed static/interactive sites, closed-domain JS route codec parity, and --previous URL continuity."

@@ -4,11 +4,46 @@
       "rfc6716-voice",
       "aac",
       "pcm16"
+    ],
+    "VideoFacingMode": [
+      "user",
+      "environment"
+    ],
+    "ViewfinderFit": [
+      "cover",
+      "contain"
     ]
   },
   "kind": "module-schema",
   "name": "@exact/media",
   "operations": [
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "setVideoRecordingMuted",
+      "options": {
+        "muted": {
+          "optional": false,
+          "type": "bool",
+          "wire": {
+            "kind": "bool"
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "video"
+    },
     {
       "answers": null,
       "grants": [
@@ -23,6 +58,71 @@
         "kind": "unit"
       },
       "slice": "audio"
+    },
+    {
+      "activation": true,
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "startVideoRecording",
+      "options": {
+        "facingMode": {
+          "optional": true,
+          "type": "option<enum<user|environment>>",
+          "wire": {
+            "kind": "named",
+            "name": "VideoFacingMode"
+          }
+        },
+        "frameRate": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": 1.0
+          }
+        },
+        "height": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        },
+        "maxDuration": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        },
+        "width": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "video"
     },
     {
       "answers": "RecordingOutput",
@@ -41,6 +141,26 @@
       "slice": "audio"
     },
     {
+      "answers": "RecordingOutput",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "stopVideoRecording",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "RecordingOutput"
+      },
+      "slice": "video"
+    },
+    {
       "answers": "string",
       "grants": [
         {
@@ -55,11 +175,152 @@
         "max_bytes": 1024
       },
       "slice": "camera"
+    },
+    {
+      "answers": "string",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "takeStillPhoto",
+      "options": {},
+      "result": {
+        "kind": "string",
+        "max_bytes": 1024
+      },
+      "slice": "still"
     }
   ],
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "CameraCapabilities": {
+      "formats": {
+        "optional": false,
+        "type": "CameraFormat[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "CameraFormat"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "frameRate": {
+        "optional": true,
+        "type": "option<FrameRateRange>",
+        "wire": {
+          "kind": "named",
+          "name": "FrameRateRange"
+        }
+      }
+    },
+    "CameraFormat": {
+      "frameRate": {
+        "optional": false,
+        "type": "FrameRateRange",
+        "wire": {
+          "kind": "named",
+          "name": "FrameRateRange"
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      }
+    },
+    "CameraReport": {
+      "capabilities": {
+        "optional": false,
+        "type": "CameraCapabilities",
+        "wire": {
+          "kind": "named",
+          "name": "CameraCapabilities"
+        }
+      },
+      "settings": {
+        "optional": false,
+        "type": "CameraSettings",
+        "wire": {
+          "kind": "named",
+          "name": "CameraSettings"
+        }
+      }
+    },
+    "CameraSettings": {
+      "facingMode": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "frameRate": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      }
+    },
+    "FrameRateRange": {
+      "max": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "min": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      }
+    },
     "RecordingOutput": {
       "durationMs": {
         "optional": false,
@@ -77,12 +338,48 @@
           "kind": "bool"
         }
       },
+      "frameRate": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "height": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
       "path": {
         "optional": true,
         "type": "option<string>",
         "wire": {
           "kind": "string",
           "max_bytes": 128
+        }
+      },
+      "size": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
         }
       }
     }
@@ -114,18 +411,63 @@
         }
       ],
       "linkUnit": "exact_pkg_media_camera",
+      "targetRefusals": {
+        "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview on those hosts."
+      },
       "usageDescriptions": [
         "NSCameraUsageDescription"
+      ]
+    },
+    "playback": {
+      "grants": [],
+      "linkUnit": "exact_pkg_media_playback"
+    },
+    "still": {
+      "androidPermissions": [
+        "android.permission.CAMERA"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "linkUnit": "exact_pkg_media_still",
+      "targetRefusals": {
+        "ios": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+        "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview on those hosts.",
+        "web": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
+      }
+    },
+    "video": {
+      "androidPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        },
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "linkUnit": "exact_pkg_media_video",
+      "usageDescriptions": [
+        "NSCameraUsageDescription",
+        "NSMicrophoneUsageDescription"
       ]
     }
   },
   "streams": {
-    "pcmTap": {
+    "audioLevel": {
       "contract": {
-        "capacity": 32,
-        "kind": "loss-tolerant"
+        "kind": "latest-value",
+        "window_ms": 60
       },
-      "doc": "Zero-blocking raw PCM ring tap with explicit Gap records on overrun.",
+      "doc": "Linear peak amplitude of the active recording, zero while idle.",
       "grants": [
         {
           "kind": "capability",
@@ -133,42 +475,78 @@
         }
       ],
       "item": {
-        "kind": "bytes",
-        "max_bytes": 65536
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
       },
-      "name": "pcmTap",
+      "name": "audioLevel",
       "slice": "audio"
+    },
+    "playbackLevel": {
+      "args": [
+        {
+          "doc": "The `id` of an `audio`.",
+          "name": "id",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      ],
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 60
+      },
+      "doc": "Linear peak amplitude of a playing `audio`, zero while it is silent.",
+      "grants": [],
+      "item": {
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "name": "playbackLevel",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      },
+      "slice": "playback"
     }
   },
   "targetRefusals": {
-    "linux": "Embedded live viewfinder views are gated on LLP 1185.003 E1.",
-    "tvos": "No local camera or microphone capture on tvOS.",
-    "windows": "Embedded live viewfinder views are gated on LLP 1185.003 E1."
+    "linux": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS, macOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+    "tvos": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS, macOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+    "windows": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS, macOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
   },
   "version": "0.1.0",
   "views": {
     "Viewfinder": {
-      "commands": [
+      "commands": [],
+      "doc": "Live camera preview surface.",
+      "events": [
         {
-          "args": [
-            {
-              "doc": "Camera zoom factor.",
-              "name": "factor",
-              "optional": false,
-              "type": {
-                "kind": "float",
-                "max": 20.0,
-                "min": 1.0
-              }
-            }
-          ],
-          "doc": "Adjust live viewfinder zoom.",
-          "name": "setZoom",
-          "replay": "coalesce-latest"
+          "doc": "Why the view could not show a picture. The codes are denied, missing, busy, failed and expired.",
+          "name": "unavailable",
+          "payload": {
+            "kind": "string",
+            "max_bytes": 32
+          }
+        },
+        {
+          "doc": "The camera opened or the preview size or rate changed.",
+          "name": "settingschange",
+          "payload": {
+            "kind": "named",
+            "name": "CameraReport"
+          }
         }
       ],
-      "doc": "Live camera preview surface.",
-      "events": [],
       "grants": [
         {
           "kind": "capability",
@@ -176,7 +554,63 @@
         }
       ],
       "name": "Viewfinder",
-      "props": [],
+      "props": [
+        {
+          "doc": "Run the camera while visible.",
+          "name": "active",
+          "optional": true,
+          "type": {
+            "kind": "bool"
+          }
+        },
+        {
+          "doc": "Use the back camera by default.",
+          "name": "facingMode",
+          "optional": true,
+          "type": {
+            "kind": "named",
+            "name": "VideoFacingMode"
+          }
+        },
+        {
+          "doc": "Preferred preview frames per second.",
+          "name": "frameRate",
+          "optional": true,
+          "type": {
+            "kind": "float",
+            "max": null,
+            "min": 1.0
+          }
+        },
+        {
+          "doc": "Show the last photo. Clear it to discard the still.",
+          "name": "src",
+          "optional": true,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        },
+        {
+          "doc": "On the web, fill the view (cover) or show the whole picture (contain).",
+          "name": "object-fit",
+          "optional": true,
+          "type": {
+            "kind": "named",
+            "name": "ViewfinderFit"
+          }
+        },
+        {
+          "doc": "On the web, magnify the preview and the photo. The default is 1.",
+          "name": "zoom",
+          "optional": true,
+          "type": {
+            "kind": "float",
+            "max": 20.0,
+            "min": 1.0
+          }
+        }
+      ],
       "slice": "camera"
     }
   }

@@ -14,20 +14,38 @@ use core::cell::{Cell, RefCell};
 use core::ops::Deref;
 use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
-    active_split_layout, compute_column_rects, encode_uri_component, open,
-    project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, Router, SplitSpec, StackPresentation,
-    Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
+    active_split_layout, back, compute_column_rects, covered_visits, encode_uri_component, go,
+    open, project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity,
+    reset, top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, PaneRequest, ProjectedVisit,
+    Router, SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass, PANES,
+    PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
+use exact_sort::SmallSort;
 
 /// Admit a document load or restore from outside the app on the web.
 /// A fragment belongs to the browser and is not passed here; supply the path and query.
 pub fn web_entry_url(plan: &Plan, raw: &str) -> Result<String, exact_location::Refusal> {
-    let filtered = exact_location::web_entry_query(raw, |name| {
-        plan.query_params.iter().any(|q| plan.str(q.name) == name)
-    })?;
+    let filtered = exact_location::web_entry_query(raw, |name| declares(plan, name))?;
     canonical_url(plan, Some(&filtered))
+}
+
+/// Admit a URL that a host opens. A web address reaches a native app with what other sites
+/// added to it, so it follows the rule of [`web_entry_url`] and keeps its fragment. A location
+/// without a scheme is the app's own and stays strict.
+pub fn entry_url(plan: &Plan, raw: &str) -> Result<String, exact_location::Refusal> {
+    if !exact_location::is_web_url(raw) {
+        return canonical_url(plan, Some(raw));
+    }
+    // Normalize dot segments and escape raw spaces before filtering the query.
+    let location = exact_location::location_of(raw);
+    let (page, fragment) = location.split_at(location.find('#').unwrap_or(location.len()));
+    let filtered = exact_location::web_entry_query(page, |name| declares(plan, name))?;
+    canonical_url(plan, Some(&(filtered + fragment)))
+}
+
+fn declares(plan: &Plan, name: &str) -> bool {
+    plan.query_params.iter().any(|q| plan.str(q.name) == name)
 }
 
 /// Canonicalize a route URL against the plan's declared router table.
@@ -139,9 +157,22 @@ fn typed_params<'a>(
     })
 }
 
+/// Whether the type of this capture of a route, such as `:id`, admits `value`.
+pub fn capture_admits(plan: &Plan, route: &str, capture: &str, value: &str) -> bool {
+    let enums = enum_lists(plan);
+    let mut params = typed_params(plan, &enums);
+    let param = params.find(|p| {
+        let owner = plan.routes.get(p.route_index);
+        capture.strip_prefix(':') == Some(p.name)
+            && owner.is_some_and(|r| plan.str(r.name) == route)
+    });
+    param.is_none_or(|p| p.kind.admits(value))
+}
+
 /// Validate the open route patterns in a plan whose enumerated pages have already
-/// been checked against their concrete output paths (LLP 1235 D1).
-pub fn check_open_patterns(plan: &Plan) -> Result<(), exact_location::Refusal> {
+/// been checked against their concrete output paths (LLP 1235 D1). Returns whether any two
+/// share a URL.
+pub fn check_open_patterns(plan: &Plan) -> Result<bool, exact_location::Refusal> {
     let enums = enum_lists(plan);
     let mut params = vec![Vec::new(); plan.routes.len()];
     for p in typed_params(plan, &enums) {
@@ -152,18 +183,25 @@ pub fn check_open_patterns(plan: &Plan) -> Result<(), exact_location::Refusal> {
             required: p.required,
         });
     }
+    let mut listed = BTreeSet::new();
     let patterns: Vec<_> = plan
         .routes
         .iter()
         .zip(&params)
-        .filter(|(r, _)| !r.notfound && plan.str(r.pages) != exact_plan::STATIC_PAGES)
-        .map(|(r, params)| loc::PathPattern {
-            name: plan.str(r.name),
-            pattern: plan.str(r.pattern),
-            params,
+        .filter(|(r, _)| !r.notfound)
+        .map(|(r, params)| {
+            let name = plan.str(r.name);
+            if plan.str(r.pages) == exact_plan::STATIC_PAGES {
+                listed.insert(name);
+            }
+            loc::PathPattern {
+                name,
+                pattern: plan.str(r.pattern),
+                params,
+            }
         })
         .collect();
-    loc::check_path_patterns(&patterns)
+    loc::check_path_patterns_with_pages(&patterns, &listed)
 }
 
 fn with_buf<T: Copy, const N: usize, R>(
@@ -227,6 +265,7 @@ pub struct RouteTables {
 
 pub struct Routes {
     tables: Arc<RouteTables>,
+    chosen: Option<Box<[SplitSpec]>>,
     refused: Option<String>,
     rooted: bool,
     location_valid: Cell<bool>,
@@ -269,6 +308,7 @@ pub fn route_table(p: &Plan) -> Table {
                 parent: r.parent.map(|id| id.0 as usize),
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation == exact_plan::RoutePresentation::Peer,
                 allowed_values: p.route_static_pages(r),
             })
             .collect(),
@@ -291,6 +331,7 @@ impl Routes {
     pub fn sharing(tables: Arc<RouteTables>) -> Self {
         Self {
             tables,
+            chosen: None,
             refused: None,
             rooted: false,
             location_valid: Cell::new(false),
@@ -307,7 +348,7 @@ impl Routes {
             exact_route::CheckedTable::new(route_table(p), indexed).map_err(|e| e.message)?;
         let names: Vec<String> = table.param_names().into_iter().map(str::to_owned).collect();
         let mut param_order: Vec<usize> = (0..names.len()).collect();
-        param_order.sort_by(|&a, &b| names[a].cmp(&names[b]));
+        param_order.small_sort_by(|&a, &b| names[a].cmp(&names[b]));
         let queries = p
             .query_params
             .iter()
@@ -353,12 +394,12 @@ impl Routes {
                 default_value: (!raw_default.is_empty()).then(|| Box::from(raw_default)),
             });
         }
-        typed_params.sort_by_key(|tp| tp.route_index);
+        typed_params.small_sort_by_key(|tp| tp.route_index);
         let mut presentations = Vec::with_capacity(p.routes.len());
         let mut detents = Vec::with_capacity(p.routes.len());
         for r in &p.routes {
             presentations.push(match r.presentation {
-                RoutePresentation::Push => StackPresentation::Push,
+                RoutePresentation::Push | RoutePresentation::Peer => StackPresentation::Push,
                 RoutePresentation::Sheet => StackPresentation::Sheet,
                 RoutePresentation::FullScreen => StackPresentation::FullScreen,
                 RoutePresentation::ModalOnCompact => StackPresentation::ModalOnCompact,
@@ -372,6 +413,8 @@ impl Routes {
                 route: s.route.0 as usize,
                 width: s.width,
                 min_width: s.min_width,
+                min_pane: s.min_pane,
+                max_pane: s.max_pane,
             })
             .collect();
         let mut window_policies = alloc::vec![loc::WindowPolicy::Current; p.routes.len()];
@@ -424,9 +467,16 @@ impl Routes {
         &self.presentations
     }
 
-    /// Static adaptive split definitions declared on parent routes (`LLP 1212.000` D2).
+    /// Declared routes keep their preferred width across visits in this session.
     pub fn splits(&self) -> &[SplitSpec] {
-        &self.splits
+        self.chosen.as_deref().unwrap_or(&self.tables.splits)
+    }
+
+    pub fn choose_width(&mut self, index: usize, width: u32) {
+        let panes = self
+            .chosen
+            .get_or_insert_with(|| self.tables.splits.as_slice().into());
+        panes[index].width = width;
     }
 
     /// Per-route inbound window targeting policies aligned with `table.routes` (`LLP 1212.000` D3).
@@ -538,6 +588,33 @@ impl Routes {
         })
     }
 
+    /// Keep the HTTP status when resolving a declared redirect for a document load.
+    pub fn web_request(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
+        self.with_declared(None, true, |(r, p, q, t, rd, _)| {
+            let url = loc::web_entry_query(raw, |name| q.contains(&name))?;
+            let canonical = loc::canonical_resolved(r, p, q, t, rd, false, Some(&url))?;
+            if !rd.is_empty() {
+                let redirect = self.rewrite_redirect(raw)?;
+                // A target outside its pages= set falls back to the original URL with notfound.
+                if redirect.1.is_some() && self.table.matches_pattern_index(&redirect.0).is_some() {
+                    // Location also forwards the external parameters filtered out above.
+                    loc::split_query(raw)?;
+                    return Ok(redirect);
+                }
+            }
+            Ok((canonical, None))
+        })
+    }
+
+    fn rewrite_redirect(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
+        self.with_redirects(|rules| {
+            loc::RedirectTable::rewrite(rules, raw, |name| {
+                let i = self.table.index_named(name).ok_or_else(loc::undeclared)?;
+                Ok(self.table.routes[i].pattern.as_str())
+            })
+        })
+    }
+
     fn fast_chain<'a>(&self, raw: &'a str) -> Option<(Cow<'a, str>, [usize; 16], usize)> {
         if raw.contains("_context") || raw.contains("_outlet.") {
             return None;
@@ -556,14 +633,7 @@ impl Routes {
             Some(idx) => (Cow::Borrowed(raw), idx),
             None if no_rd => return None,
             None => {
-                let (out, _) = self
-                    .with_redirects(|rules| {
-                        loc::RedirectTable::rewrite(rules, raw, |name| {
-                            let i = self.table.index_named(name).ok_or_else(loc::undeclared)?;
-                            Ok(self.table.routes[i].pattern.as_str())
-                        })
-                    })
-                    .ok()?;
+                let (out, _) = self.rewrite_redirect(raw).ok()?;
                 let idx = match_url(&out)?;
                 (Cow::Owned(out), idx)
             }
@@ -607,6 +677,12 @@ impl Routes {
         }
         self.eval_url(raw, |(r, p, q, t, rd, _), url| {
             loc::canonical_resolved(r, p, q, t, rd, true, Some(url))
+        })
+    }
+
+    pub fn window_target(&self, raw: &str) -> Result<(loc::WindowPolicy, Option<String>), String> {
+        self.eval_url(raw, |(r, p, q, t, rd, policies), url| {
+            loc::canonical_window_target(r, p, q, t, rd, policies, None, None, url)
         })
     }
 
@@ -799,7 +875,8 @@ impl Routes {
             fragment: fragment.as_str()?.into(),
         })
     }
-    fn router_rc(&self, value: &Value) -> Option<Rc<Router>> {
+    /// Validate every visit and share the result with readers of the same value.
+    pub fn router_rc(&self, value: &Value) -> Option<Rc<Router>> {
         let last = self.last.borrow();
         if let Some(read) = last.as_ref().filter(|r| same(&r.value, value)) {
             return read.router.clone();
@@ -847,7 +924,9 @@ impl Routes {
         let [id, name, _, tab, ..] = fields(only)? else {
             return None;
         };
-        (name.as_str()? == tab.as_str()? && tab.as_str()? != first).then_some((integer(id)?, first))
+        let tab = tab.as_str()?;
+        (tab != first && self.table.is_tab_root(tab, name.as_str()?))
+            .then_some((integer(id)?, first))
     }
 
     fn current_stack(value: &Value) -> Option<&[Value]> {
@@ -856,9 +935,58 @@ impl Routes {
             .filter_map(tab_fields)
             .find_map(|(name, stack)| (tab == name).then_some(stack))
     }
+    /// The entry that can issue a result-bearing navigation.
+    pub fn top_entry<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        Self::current_stack(value)?.last()
+    }
+
+    /// Name of the selected visit after routing and guards.
+    pub fn top_name<'a>(&self, value: &'a Value) -> Option<&'a str> {
+        fields(self.top_entry(value)?)?.get(1)?.as_str()
+    }
+
+    /// Adjacent visits still on the same stack, including retained tabs.
+    pub fn visit_pairs(&self, value: &Value) -> BTreeSet<(u64, u64)> {
+        router_fields(value)
+            .into_iter()
+            .flat_map(|(_, tabs, _)| tabs)
+            .filter_map(tab_fields)
+            .flat_map(|(_, stack)| stack.windows(2))
+            .filter_map(|pair| Some((visit_id(&pair[0])?, visit_id(&pair[1])?)))
+            .collect()
+    }
+
     /// Read the selected visit without cloning the router on every drag update.
     pub fn top_visit(&self, value: &Value) -> Option<u64> {
         visit_id(Self::current_stack(value)?.last()?)
+    }
+
+    /// The visits a person has not left, the one in front first: the top of the selected stack,
+    /// and beneath each modal, with whatever it pushed, the visit that it opened over. What a
+    /// mounted page `requested` for its visit replaces the presentation that its route declares.
+    pub fn shown_visits(
+        &self,
+        value: &Value,
+        requested: impl Fn(u64) -> Option<StackPresentation>,
+    ) -> Vec<u64> {
+        let (mut shown, mut open) = (Vec::new(), true);
+        for entry in Self::current_stack(value).unwrap_or_default().iter().rev() {
+            let visit = visit_id(entry);
+            if open {
+                shown.extend(visit);
+            }
+            let name = fields(entry).and_then(|f| f.get(1)?.as_str());
+            let route = self
+                .table
+                .routes
+                .iter()
+                .position(|r| Some(&*r.name) == name);
+            open = visit
+                .and_then(&requested)
+                .or_else(|| Some(self.presentations[route?]))
+                .is_some_and(|p| p != StackPresentation::Push);
+        }
+        shown
     }
 
     /// Borrowed visit id at the top of the selected stack when its depth exceeds 1,
@@ -972,7 +1100,10 @@ impl Routes {
                     fragment: fragment.as_str()?.into(),
                 });
             }
-            if !stack.first().is_some_and(|e| e.name == name || self.rooted) {
+            if !stack
+                .first()
+                .is_some_and(|e| self.rooted || self.table.is_tab_root(name, &e.name))
+            {
                 return None;
             }
             tabs.push(Tab {
@@ -1023,7 +1154,8 @@ fn tab_fields(value: &Value) -> Option<(&str, &[Value])> {
     };
     Some((name.as_str()?, stack))
 }
-fn visit_id(value: &Value) -> Option<u64> {
+/// The stable visit key of a routed entry.
+pub fn visit_id(value: &Value) -> Option<u64> {
     fields(value)?.first().and_then(integer)
 }
 fn fields(value: &Value) -> Option<&[Value]> {

@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 const MAX_DERIVE_DEPTH: usize = 100;
 const MAX_DERIVE_NODES: usize = 4_096;
 
-/// The derives reachable from `c`'s view, states, or actions, each with
-/// its resolved expression. Dependencies also remain available to lowering
+/// Resolve derives reachable from reads outside the derive declarations.
+/// Dependencies also remain available to lowering
 /// as shared bodies when nothing outside another derive reads them.
 pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxError> {
     let mut indices = HashMap::with_capacity(c.derives.len());
@@ -74,10 +74,11 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
         component: &c.name,
         indices: &indices,
         names: c.derives.iter().map(|d| d.name.as_str()).collect(),
-        bodies: &bodies,
         summaries: &summaries,
-        rank: &rank,
-        resolve: true,
+        source: Source::Derives {
+            bodies: &bodies,
+            rank: &rank,
+        },
     };
     let read = read_outside_derives(c, &indices);
     let mut reachable: Vec<bool> = c
@@ -104,6 +105,52 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
     Ok(out)
 }
 
+pub(super) fn expr_mentions_free(expr: &Expr, names: &BTreeSet<&str>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    match expr {
+        Expr::Ident(n, _) => names.contains(n.as_str()),
+        _ => expr.scoped_operands().any(|(child, binds)| {
+            if !binds.is_empty() && binds.iter().any(|b| names.contains(b)) {
+                let remaining: BTreeSet<&str> = names
+                    .iter()
+                    .copied()
+                    .filter(|n| !binds.contains(n))
+                    .collect();
+                expr_mentions_free(child, &remaining)
+            } else {
+                expr_mentions_free(child, names)
+            }
+        }),
+    }
+}
+
+/// A callback can reload even a scalar prop for every item. Ignore reads
+/// that placement already bound outside the callback in this derive.
+pub(super) fn callback_loads(e: &Expr, prop: &str) -> bool {
+    fn loads(e: &Expr, prop: &str, repeated: bool) -> bool {
+        if let Expr::Ident(n, _) = e {
+            return repeated && n == prop;
+        }
+        let repeated = repeated || matches!(e, Expr::Arrow { .. });
+        e.scoped_operands()
+            .any(|(child, binds)| !binds.contains(prop) && loads(child, prop, repeated))
+    }
+    loads(e, prop, false)
+}
+
+/// Only scalar arithmetic is known here to spend no list steps.
+pub(super) fn may_spend_list_steps(e: &Expr) -> bool {
+    e.walk().any(|e| match e {
+        Expr::Call(f, ..) => !matches!(
+            f.as_str(),
+            "floor" | "ceil" | "round" | "min" | "max" | "sin" | "cos"
+        ),
+        _ => false,
+    })
+}
+
 /// Bind repeated prop reads within one evaluation of `component`'s view,
 /// preserving its lazy parts. Substitution supplies each let's value
 /// afterwards, in the caller's scope. Placement past the derive budgets is
@@ -122,22 +169,14 @@ pub(super) fn share_props(
         .enumerate()
         .map(|(i, name)| (name.as_str(), i))
         .collect();
-    let n = names.len();
-    let summaries = vec![Summary::new(n); n];
     let e = freshen(e, &mut 0);
-    let bodies: Vec<_> = names
-        .iter()
-        .map(|name| Expr::Ident(name.clone(), e.span()))
-        .collect();
-    let rank: Vec<_> = (0..n).collect();
     let cx = Cx {
         component,
         indices: &indices,
         names: names.iter().map(String::as_str).collect(),
-        bodies: &bodies,
-        summaries: &summaries,
-        rank: &rank,
-        resolve: false,
+        // Props have no dependencies. Only the reads themselves contribute.
+        summaries: &[],
+        source: Source::Props(e.span()),
     };
     cx.place(&e, &mut Vec::new(), true, 0, &mut 0)
 }
@@ -187,7 +226,7 @@ fn visit(
 
 /// Skip placement only when no binder needs freshening, no prop needs a
 /// shared value and the original expression fits both placement budgets.
-fn share_props_trivial(e: &Expr, names: &BTreeSet<String>) -> bool {
+pub(super) fn share_props_trivial(e: &Expr, names: &BTreeSet<String>) -> bool {
     fn walk<'a>(
         e: &'a Expr,
         names: &BTreeSet<String>,
@@ -306,7 +345,7 @@ impl Summary {
 
 /// Summarize `e`, whose derive reads are summarized in `summaries`.
 fn summarize(e: &Expr, indices: &HashMap<&str, usize>, summaries: &[Summary]) -> Summary {
-    let mut out = Summary::new(summaries.len());
+    let mut out = Summary::new(indices.len());
     summarize_into(e, indices, summaries, &mut out);
     out
 }
@@ -321,7 +360,9 @@ fn summarize_into(
     match e {
         Expr::Ident(name, _) => {
             if let Some(&d) = indices.get(name.as_str()) {
-                out.add(&summaries[d]);
+                if let Some(dependencies) = summaries.get(d) {
+                    out.add(dependencies);
+                }
                 let slot = &mut out.as_mut_slice()[d];
                 let reads = ((*slot & READ_MASK) + 1).min(2);
                 *slot = reads | ALWAYS_BIT;
@@ -386,10 +427,16 @@ struct Cx<'a> {
     component: &'a str,
     indices: &'a HashMap<&'a str, usize>,
     names: Vec<&'a str>,
-    bodies: &'a [Expr],
     summaries: &'a [Summary],
-    rank: &'a [usize],
-    resolve: bool,
+    source: Source<'a>,
+}
+
+enum Source<'a> {
+    Props(crate::Span),
+    Derives {
+        bodies: &'a [Expr],
+        rank: &'a [usize],
+    },
 }
 
 impl<'a> Cx<'a> {
@@ -435,7 +482,7 @@ impl<'a> Cx<'a> {
         // native stack frames. The `let`s go where they would if each alias
         // were placed in turn: at the first part placed whole.
         let mut site = whole.then(|| e.span());
-        if self.resolve {
+        if let Source::Derives { bodies, .. } = self.source {
             while let Expr::Ident(name, _) = e {
                 let Some(&d) = self.indices.get(name.as_str()) else {
                     break;
@@ -443,7 +490,7 @@ impl<'a> Cx<'a> {
                 if bound.contains(&d) {
                     return self.counted(e, nodes);
                 }
-                e = &self.bodies[d];
+                e = &bodies[d];
                 whole = true;
                 site.get_or_insert(e.span());
             }
@@ -462,6 +509,9 @@ impl<'a> Cx<'a> {
         let next_depth = depth + lets.len() + 1;
         let body = self.place_parts(e, bound, next_depth, nodes);
         bound.truncate(bound.len() - lets.len());
+        if lets.is_empty() {
+            return body;
+        }
         self.wrap_lets(lets, body?, site.unwrap_or_else(|| e.span()))
     }
 
@@ -494,7 +544,9 @@ impl<'a> Cx<'a> {
                 ((v & READ_MASK) >= 2 && (v & ALWAYS_BIT) != 0 && !bound.contains(&d)).then_some(d)
             })
             .collect();
-        shared.sort_by_key(|&d| self.rank[d]);
+        if let Source::Derives { rank, .. } = self.source {
+            shared.sort_by_key(|&d| rank[d]);
+        }
         if depth + shared.len() > MAX_DERIVE_DEPTH {
             return Err(self.too_deep(e.span()));
         }
@@ -504,10 +556,11 @@ impl<'a> Cx<'a> {
         }
         let mut lets = Vec::with_capacity(shared.len());
         for (k, d) in shared.into_iter().enumerate() {
-            let value = if self.resolve {
-                self.place(&self.bodies[d], bound, true, depth + k + 1, nodes)?
-            } else {
-                self.bodies[d].clone()
+            let value = match self.source {
+                Source::Props(span) => Expr::Ident(self.names[d].to_owned(), span),
+                Source::Derives { bodies, .. } => {
+                    self.place(&bodies[d], bound, true, depth + k + 1, nodes)?
+                }
             };
             lets.push((d, value));
             bound.push(d);
@@ -823,14 +876,18 @@ pub(super) fn stmt_reads<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
     for st in body {
         match st {
             Stmt::Assign { expr: e, .. } | Stmt::Let { expr: e, .. } => expr_reads(e, out),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                args.iter().for_each(|a| expr_reads(a, out))
-            }
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args
+                .iter()
+                .chain(st.send_key())
+                .for_each(|a| expr_reads(a, out)),
             Stmt::Call { args, body, .. } => {
                 args.iter().for_each(|a| expr_reads(a, out));
                 stmt_reads(body, out);
             }
-            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
+            Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } => {
+                visit.iter().for_each(|e| expr_reads(e, out));
+            }
+            Stmt::More { .. } => {}
             Stmt::If {
                 cond,
                 then,
@@ -885,11 +942,16 @@ fn read_outside_derives<'c>(
     }
     let mut out = BTreeSet::new();
     nodes(&c.view, &mut out);
-    for b in c.states.iter().chain(&c.provides) {
+    for b in c.states.iter().chain(c.provider_bindings()) {
         expr_reads(&b.expr, &mut out);
     }
     for a in &c.actions {
         stmt_reads(&a.body, &mut out);
+    }
+    for task in &c.tasks {
+        for expr in task.gate.iter().chain(&task.key).chain([&task.timer.0]) {
+            expr_reads(expr, &mut out);
+        }
     }
     for r in &c.resources {
         for name in r.request_reads() {
@@ -918,7 +980,7 @@ fn try_map_children(
             let fields: Result<Vec<_>, SyntaxError> = fields.iter().map(&mut *f).collect();
             Expr::RecordUpdate {
                 base,
-                fields: fields?,
+                fields: fields?.into(),
                 span: *span,
             }
         }
@@ -945,7 +1007,7 @@ fn try_map_children(
             Expr::EnumVariant {
                 enum_name: enum_name.clone(),
                 variant: variant.clone(),
-                args: args?,
+                args: args?.into(),
                 span: *span,
             }
         }
@@ -1036,11 +1098,11 @@ fn try_map_children(
         },
         Expr::Call(n, args, s) => {
             let args: Result<Vec<_>, SyntaxError> = args.iter().map(&mut *f).collect();
-            Expr::Call(n.clone(), args?, *s)
+            Expr::Call(n.clone(), args?.into(), *s)
         }
         Expr::List(items, s) => {
             let items: Result<Vec<_>, SyntaxError> = items.iter().map(&mut *f).collect();
-            Expr::List(items?, *s)
+            Expr::List(items?.into(), *s)
         }
         Expr::Template(parts, s) => {
             let parts: Result<Vec<_>, SyntaxError> = parts

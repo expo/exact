@@ -16,7 +16,17 @@ use exact_module_schema::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub const PACKAGE_ID: &str = "@exact/device";
+pub use exact_module_schema::local::device::*;
+/// The Android sources of `core`, by staged file name.
+pub const ANDROID_SOURCES: [(&str, &str); 2] = [
+    ("ExactDevice.kt", include_str!("../android/ExactDevice.kt")),
+    (
+        "DeviceProvider.kt",
+        include_str!("../android/DeviceProvider.kt"),
+    ),
+];
+pub const ANDROID_EXIT_SOURCE: &str = include_str!("../android/ExitReasons.kt");
+pub const ANDROID_PIN_SOURCE: &str = include_str!("../android/PinWidget.kt");
 /// Longest a network read waits for the monitor's first callback (fixes the Apple hang).
 pub const NETWORK_SETTLE_BOUND_MS: u64 = 500;
 
@@ -36,6 +46,9 @@ pub struct NetworkSnapshot {
     pub is_internet_reachable: Option<bool>,
     pub save_data: bool,
     pub expensive: bool,
+    /// Set by the monitor: it grows with each change, so a value that reads the same
+    /// after a drop is still a new one.
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,16 +113,18 @@ impl DeviceMonitorSession {
                 is_internet_reachable: None,
                 save_data: false,
                 expensive: false,
+                revision: 0,
             },
             network_stream: LatestValueStream::new(mode, 16),
             battery_stream: LatestValueStream::new(mode, 16),
         }
     }
 
-    pub fn push_network(&mut self, now_ms: u64, snapshot: NetworkSnapshot) {
+    pub fn push_network(&mut self, now_ms: u64, mut snapshot: NetworkSnapshot) {
         if self.destroyed {
             return;
         }
+        snapshot.revision = self.current_network.revision + 1;
         self.settled = true;
         self.current_network = snapshot.clone();
         self.network_stream.push(now_ms, snapshot);
@@ -130,18 +145,8 @@ impl DeviceMonitorSession {
     /// waits; at `NETWORK_SETTLE_BOUND_MS` without one it answers `unknown` with
     /// reachability `None`: the monitor has not said, and the read does not claim offline.
     pub fn settled_network(&self, now_ms: u64) -> Option<NetworkSnapshot> {
-        if self.settled {
-            return Some(self.current_network.clone());
-        }
-        if now_ms.saturating_sub(self.started_at_ms) >= NETWORK_SETTLE_BOUND_MS {
-            return Some(NetworkSnapshot {
-                connection: ConnectionKind::Unknown,
-                is_internet_reachable: None,
-                save_data: false,
-                expensive: false,
-            });
-        }
-        None
+        let due = now_ms.saturating_sub(self.started_at_ms) >= NETWORK_SETTLE_BOUND_MS;
+        (self.settled || due).then(|| self.current_network.clone())
     }
 
     pub fn is_settled(&self) -> bool {
@@ -171,7 +176,175 @@ impl DeviceMonitorSession {
     }
 }
 
+/// Why a target excludes a slice or the whole package.
+fn refusal(target: Target) -> Option<String> {
+    match target {
+        Target::Android => None,
+        Target::Ios | Target::Macos => Some(pin_refusal(target.as_str())),
+        Target::Web => {
+            Some("exitReasons works on Android, iOS and macOS. A browser keeps no such record for an app.".into())
+        }
+        Target::Linux | Target::Windows | Target::Tvos => {
+            Some("Read the device and its network on iOS, Android, macOS or the web.".into())
+        }
+    }
+}
+
+/// How one earlier process ended, as the system recorded it.
+fn exit_reason() -> ShapeDecl {
+    let text = |name: &str, max_bytes, doc: &str| FieldDecl {
+        name: name.into(),
+        ty: TypeRef::String { max_bytes },
+        optional: false,
+        doc: doc.into(),
+    };
+    ShapeDecl {
+        name: "ExitReason".into(),
+        fields: vec![
+            FieldDecl {
+                name: "at".into(),
+                ty: TypeRef::Int {
+                    min: Some(0),
+                    max: None,
+                },
+                optional: false,
+                doc: "When it ended, in milliseconds since 1970.".into(),
+            },
+            text(
+                "reason",
+                Some(32),
+                "crash, native-crash, not-responding, memory, system, user or other.",
+            ),
+            FieldDecl {
+                name: "foreground".into(),
+                ty: TypeRef::Option {
+                    inner: Box::new(TypeRef::Bool),
+                },
+                optional: true,
+                doc: "Whether the app was in the foreground, or none if the system does not say."
+                    .into(),
+            },
+            text(
+                "version",
+                None,
+                "The version of the app that ended, or empty if it is not known.",
+            ),
+            text(
+                "detail",
+                Some(64),
+                "The platform's own code, such as SIGABRT or REASON_ANR.",
+            ),
+        ],
+        doc: "How an earlier process of the app ended.".into(),
+    }
+}
+
+/// One choice of a widget, under the name of its parameter in app.json.
+fn widget_choice() -> ShapeDecl {
+    let text = |name: &str, doc: &str| FieldDecl {
+        name: name.into(),
+        ty: TypeRef::String { max_bytes: None },
+        optional: false,
+        doc: doc.into(),
+    };
+    ShapeDecl {
+        name: "WidgetChoice".into(),
+        fields: vec![
+            text(
+                "name",
+                "The `name` of a parameter of the widget's `configuration`.",
+            ),
+            text(
+                "value",
+                "One of its values, or the `id` of a row of the app.",
+            ),
+        ],
+        doc: "What a widget shows from the start.".into(),
+    }
+}
+
+/// Offer a widget, and wait for the person. Android shows the offer above the app.
+fn request_pin_widget() -> OperationDecl {
+    OperationDecl {
+        affinity: ExecutionAffinity::Main,
+        read_only: false,
+        requires_foreground: true,
+        requires_user_activation: true,
+        doc: "Offer to add a widget to the home screen. False when the launcher cannot add one."
+            .into(),
+        ..OperationDecl::reading(
+            REQUEST_PIN_WIDGET,
+            PIN,
+            vec![
+                FieldDecl {
+                    name: "kind".into(),
+                    ty: TypeRef::String { max_bytes: None },
+                    optional: false,
+                    doc: "The `kind` of an entry of `widgets` in app.json.".into(),
+                },
+                FieldDecl {
+                    name: "configuration".into(),
+                    ty: TypeRef::List {
+                        item: Box::new(TypeRef::Named {
+                            name: "WidgetChoice".into(),
+                        }),
+                        max_len: None,
+                    },
+                    optional: true,
+                    doc: "What the widget shows, for an entry with a `configuration`.".into(),
+                },
+            ],
+            TypeRef::Bool,
+        )
+    }
+}
+
 pub fn schema() -> ModuleSchema {
+    let mut supported = Vec::new();
+    // `ConnectivityManager` network callbacks need it on Android.
+    let mut contributions = vec![BundleContribution::AndroidPermission {
+        name: "android.permission.ACCESS_NETWORK_STATE".into(),
+    }];
+    let targets = Target::ALL
+        .into_iter()
+        .map(|target| {
+            let adapter: &[&str] = match target {
+                Target::Ios | Target::Macos => {
+                    &["swift/ExactDevice.swift", "swift/DeviceProvider.swift"]
+                }
+                Target::Android => &["android/ExactDevice.kt", "android/DeviceProvider.kt"],
+                Target::Web => &["web/device.mjs"],
+                Target::Linux | Target::Windows | Target::Tvos => &[],
+            };
+            let served = !adapter.is_empty();
+            if served {
+                supported.push(target);
+                contributions.push(BundleContribution::AdapterSources {
+                    target,
+                    paths: adapter.iter().map(|&path| path.into()).collect(),
+                });
+            }
+            TargetSupport {
+                target,
+                supported: served,
+                min_os: None,
+                refusal_reason: refusal(target),
+                binding: served.then(|| format!("device_{}", target.as_str())),
+                predicates: match target {
+                    Target::Ios | Target::Macos => vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec![CORE.into(), EXITS.into()],
+                    }],
+                    Target::Web => vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec![CORE.into()],
+                    }],
+                    _ => vec![],
+                },
+                receipt_class: ReceiptClass::Unattended,
+            }
+        })
+        .collect();
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -236,9 +409,21 @@ pub fn schema() -> ModuleSchema {
                         optional: false,
                         doc: "Low-data / metered constraint.".into(),
                     },
+                    FieldDecl {
+                        name: "revision".into(),
+                        ty: TypeRef::Int {
+                            min: Some(0),
+                            max: None,
+                        },
+                        optional: false,
+                        doc: "Grows with each change, even if the other fields read the same."
+                            .into(),
+                    },
                 ],
                 doc: "Current network state.".into(),
             },
+            exit_reason(),
+            widget_choice(),
         ],
         enums: vec![EnumDecl {
             name: "ConnectionKind".into(),
@@ -251,34 +436,64 @@ pub fn schema() -> ModuleSchema {
             ],
             doc: "Network transport category.".into(),
         }],
-        slices: vec![SliceDecl {
-            name: "core".into(),
-            link_unit: "exact_device_core".into(),
-            shared_rust_core: Some("exact_pkg_device".into()),
-            host_services: vec![],
-            grants: vec![],
-            // `ConnectivityManager` network callbacks need it on Android.
-            contributions: vec![BundleContribution::AndroidPermission {
-                name: "android.permission.ACCESS_NETWORK_STATE".into(),
-            }],
-            required_config_keys: vec![],
-            doc: "Device info, battery, and network monitor.".into(),
-        }],
+        slices: vec![
+            SliceDecl {
+                name: CORE.into(),
+                link_unit: "exact_device_core".into(),
+                shared_rust_core: Some("exact_pkg_device".into()),
+                host_services: vec![],
+                grants: vec![],
+                contributions,
+                required_config_keys: vec![],
+                doc: "Device info, battery, and network monitor.".into(),
+            },
+            SliceDecl {
+                name: EXITS.into(),
+                link_unit: "exact_device_exits".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![],
+                contributions: vec![
+                    BundleContribution::AdapterSources {
+                        target: Target::Android,
+                        paths: vec!["android/ExitReasons.kt".into()],
+                    },
+                    BundleContribution::AdapterSources {
+                        target: Target::Ios,
+                        paths: vec![
+                            "swift/DeviceModule.swift".into(),
+                            "swift/ExitReasons.swift".into(),
+                        ],
+                    },
+                    BundleContribution::AdapterSources {
+                        target: Target::Macos,
+                        paths: vec![
+                            "swift/DeviceModule.swift".into(),
+                            "swift/ExitReasons.swift".into(),
+                        ],
+                    },
+                ],
+                required_config_keys: vec![],
+                doc: "How earlier processes of the app ended.".into(),
+            },
+            SliceDecl {
+                name: PIN.into(),
+                link_unit: "exact_device_pin".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![],
+                contributions: vec![BundleContribution::AdapterSources {
+                    target: Target::Android,
+                    paths: vec!["android/PinWidget.kt".into()],
+                }],
+                required_config_keys: vec![],
+                doc: "The launcher's offer to add a widget.".into(),
+            },
+        ],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: Target::ALL.to_vec(),
-            targets: Target::ALL
-                .into_iter()
-                .map(|t| TargetSupport {
-                    target: t,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some(format!("device_{}", t.as_str())),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                })
-                .collect(),
+            default_for_targets: supported,
+            targets,
             contributions: vec![],
             required_config_keys: vec![],
         }],
@@ -300,6 +515,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Read static OS, architecture, and CPU count.".into(),
@@ -321,22 +537,41 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Read settled network state.".into(),
             },
+            request_pin_widget(),
         ],
         published_values: vec![],
-        streams: vec![StreamDecl {
-            name: "networkChanges".into(),
-            slice: "core".into(),
-            item: TypeRef::Named {
-                name: "NetworkState".into(),
+        streams: vec![
+            StreamDecl {
+                name: EXIT_REASONS.into(),
+                slice: EXITS.into(),
+                args: vec![],
+                item: TypeRef::List {
+                    item: Box::new(TypeRef::Named {
+                        name: "ExitReason".into(),
+                    }),
+                    max_len: Some(16),
+                },
+                contract: StreamContract::LatestValue { window_ms: 16 },
+                grants: vec![],
+                doc: "System diagnostics, newest first.".into(),
             },
-            contract: StreamContract::LatestValue { window_ms: 16 },
-            grants: vec![],
-            doc: "Coalesced network state change stream.".into(),
-        }],
+            StreamDecl {
+                name: CHANGES.into(),
+                slice: "core".into(),
+                args: vec![],
+                item: TypeRef::Named {
+                    name: "NetworkState".into(),
+                },
+                contract: StreamContract::LatestValue { window_ms: 16 },
+                grants: vec![],
+                doc: "Coalesced network state change stream.".into(),
+            },
+        ],
         views: vec![],
         activation_roots: vec![],
     }
@@ -351,7 +586,8 @@ impl L1Reducer for DeviceReducer {
             session: json!({
                 "connection": "wifi",
                 "isInternetReachable": true,
-                "saveData": false
+                "saveData": false,
+                "revision": 1
             }),
             durable: json!({}),
         }
@@ -388,6 +624,22 @@ impl L1Reducer for DeviceReducer {
                 effects.push(ReducerEffect::Reply {
                     request_id: *request_id,
                     result: Ok(next.session.clone()),
+                });
+            }
+            ReducerInput::Stimulus { kind, payload } if kind == EXIT_REASONS => {
+                effects.push(ReducerEffect::EmitStream {
+                    stream_name: EXIT_REASONS.into(),
+                    item: payload.clone(),
+                });
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                ..
+            } if operation == REQUEST_PIN_WIDGET => {
+                effects.push(ReducerEffect::Reply {
+                    request_id: *request_id,
+                    result: Ok(json!(env.target == Target::Android)),
                 });
             }
             ReducerInput::Stimulus { kind, payload } if kind == "network-change" => {

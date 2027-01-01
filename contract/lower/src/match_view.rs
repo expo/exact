@@ -7,7 +7,7 @@ use contract_syntax::ast::vnext::{MatchPattern, OutcomeSubject};
 use contract_syntax::{Attr, Expr, Node, Span, ViewMatchArm};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
-use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Stdlib, TypeKind, Value};
 
 /// Inherited/contextual properties applied to immediate child containers by `with style(...)`.
 const CONTAINER_INHERITED: &[&str] = &["color-scheme", "direction"];
@@ -42,6 +42,8 @@ pub(crate) enum MatchSubject {
         index: usize,
         ok_ty: Ty,
         gate: Option<Expr>,
+        /// The visit whose request this is, on a route's screen.
+        visit: Option<Expr>,
     },
     /// Unshadowed root/lifted mutation (`is_mutation = true`).
     Mutation { index: usize, ok_ty: Ty },
@@ -93,7 +95,8 @@ pub(crate) fn classify_subject(
             return Ok(MatchSubject::Resource {
                 index: i as usize,
                 ok_ty,
-                gate: o.gate.as_deref().cloned(),
+                gate: o.condition().cloned(),
+                visit: o.visit().cloned(),
             });
         }
     }
@@ -111,6 +114,22 @@ pub(crate) fn classify_subject(
             format!("exhaustive `match` needs a declared `enum`, string `enum<...>`, `string`, or outcome, given `{other}`"),
             subject.span(),
         ),
+    }
+}
+
+/// Push the subject of an expression or action `match` onto the stack: `local` if
+/// the `match` evaluated it once, or the resource itself, which has no local.
+pub(crate) fn subject_loader(
+    subject: &Expr,
+    local: Option<u16>,
+) -> impl FnMut(&mut Lowerer<'_>, &mut Asm, &Scope, &mut u16) -> Result<(), LowerError> + '_ {
+    move |l, asm, scope, locals| {
+        if let Some(slot) = local {
+            asm.load_local(slot);
+        } else {
+            expr::compile(l, asm, subject, scope, locals)?;
+        }
+        Ok(())
     }
 }
 
@@ -140,20 +159,21 @@ pub(crate) fn emit_pattern_cond(
                 asm.bool(false);
                 return Ok(());
             }
-            let matched = asm.label();
+            // Joined cases nest like `a || b`. The web cannot print branches that cross.
             let done = asm.label();
-            for lit in lits {
+            for (i, lit) in lits.iter().enumerate() {
                 load_subject(l, asm, scope, locals)?;
                 let sid = l.b.str(lit);
                 asm.str(sid);
                 asm.simple(Opcode::Eq);
-                asm.simple(Opcode::Not);
-                asm.jump_if_false(matched);
+                if i + 1 < lits.len() {
+                    let next = asm.label();
+                    asm.jump_if_false(next);
+                    asm.bool(true);
+                    asm.jump(done);
+                    asm.place(next);
+                }
             }
-            asm.bool(false);
-            asm.jump(done);
-            asm.place(matched);
-            asm.bool(true);
             asm.place(done);
             Ok(())
         }
@@ -166,14 +186,16 @@ pub(crate) fn emit_pattern_cond(
                 asm.simple(Opcode::Eq);
                 Ok(())
             }
-            MatchSubject::Resource { index, gate, .. } => {
-                let res_id = l.resources[*index];
+            MatchSubject::Resource {
+                index, gate, visit, ..
+            } => {
+                let (index, visit) = (*index, visit.as_ref());
                 match variant.as_str() {
                     "Pending" => {
-                        asm.pending_resource(res_id);
+                        l.resource_read(asm, "pending", index, visit, scope, locals)?;
                     }
                     "Failed" => {
-                        asm.failed_resource(res_id);
+                        l.resource_read(asm, "failed", index, visit, scope, locals)?;
                     }
                     "Idle" => match gate {
                         Some(g) => {
@@ -185,10 +207,10 @@ pub(crate) fn emit_pattern_cond(
                         }
                     },
                     "Ok" => {
-                        asm.pending_resource(res_id);
+                        l.resource_read(asm, "pending", index, visit, scope, locals)?;
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_resource(res_id);
+                            l.resource_read(asm, "failed", index, visit, scope, locals)?;
                             asm.simple(Opcode::Not);
                             if let Some(g) = gate {
                                 emit_and_then(asm, |asm| {
@@ -209,16 +231,16 @@ pub(crate) fn emit_pattern_cond(
                 let slot_id = l.mutation_slots[*index];
                 match variant.as_str() {
                     "Pending" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                     }
                     "Failed" => {
-                        asm.failed_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                     }
                     "Ok" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -227,10 +249,10 @@ pub(crate) fn emit_pattern_cond(
                         })?;
                     }
                     "Idle" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -309,7 +331,7 @@ pub(crate) enum ArmBindingSource {
     /// Guarded unwrap of a mutation slot (`Ok(v)` on mutation).
     MutationOk(usize),
     /// Guarded unwrap of `failure(resource)` (`Failed(err)` on resource).
-    ResourceFailure(usize),
+    ResourceFailure(usize, Option<Expr>),
     /// Guarded unwrap of `failure(mutation)` (`Failed(err)` on mutation).
     MutationFailure(usize),
     /// Field index on the flattened tagged-enum record.
@@ -331,7 +353,12 @@ pub(crate) fn resolve_arm_bindings(
     };
     let mut out = Vec::new();
     match kind {
-        MatchSubject::Resource { index, ok_ty, .. } => match variant.as_str() {
+        MatchSubject::Resource {
+            index,
+            ok_ty,
+            visit,
+            ..
+        } => match variant.as_str() {
             "Ok" => {
                 if let Some(b) = bindings.first().filter(|b| b.as_str() != "_") {
                     out.push((b.clone(), ok_ty.clone(), ArmBindingSource::Subject));
@@ -342,7 +369,7 @@ pub(crate) fn resolve_arm_bindings(
                     out.push((
                         b.clone(),
                         Ty::Record("Failure".into()),
-                        ArmBindingSource::ResourceFailure(*index),
+                        ArmBindingSource::ResourceFailure(*index, visit.clone()),
                     ));
                 }
             }
@@ -423,12 +450,12 @@ pub(crate) fn emit_arm_binding_value(
             asm.load_slot(l.mutation_slots[*idx]);
             emit_guarded_unwrap(l, asm, ty)?;
         }
-        ArmBindingSource::ResourceFailure(idx) => {
-            asm.failure_resource(l.resources[*idx]);
+        ArmBindingSource::ResourceFailure(idx, visit) => {
+            l.resource_read(asm, "failure", *idx, visit.as_ref(), scope, locals)?;
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::MutationFailure(idx) => {
-            asm.failure_mutation(l.mutations[*idx]);
+            l.mutation_read(asm, l.mutations[*idx], Opcode::FailureMutation);
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::EnumField(field_idx) => {
@@ -449,19 +476,23 @@ impl Lowerer<'_> {
         owner: Option<ArmsId>,
         span: Span,
     ) -> Result<(u32, DerivesId), LowerError> {
+        let (index, row) = self.push_view_derive(name, ty, body, span)?;
+        self.b.set_derive_unsettled(row, owner);
+        Ok((index, row))
+    }
+
+    pub(crate) fn push_view_derive(
+        &mut self,
+        name: String,
+        ty: &Ty,
+        body: Code,
+        span: Span,
+    ) -> Result<(u32, DerivesId), LowerError> {
         let type_id = self.ty_id(ty)?;
         let row = self.b.derive(&name, type_id, body);
-        self.b.set_derive_unsettled(row, owner);
         let idx = self.derives.len() as u32;
         self.derives.push(row);
-        if let Some(sites) = &mut self.sites {
-            sites.derives.push(crate::sites::Declared {
-                name,
-                span,
-                instance: self.sharing.instance,
-                component: None,
-            });
-        }
+        self.derive_site(name, span, self.sharing.instance);
         Ok((idx, row))
     }
 
@@ -491,7 +522,7 @@ impl Lowerer<'_> {
         let shared_subj: Option<DerivesId> = if outcome.is_none()
             && !matches!(subject, Expr::Ident(..))
         {
-            let (code, ty) = self.typed_code(subject, scope, locals)?;
+            let (code, ty) = self.sharing_general(|l| l.typed_code(subject, scope, locals))?;
             let (_, row) =
                 self.push_unsettled_derive("__match_subj".into(), &ty, code, arm, subject.span())?;
             Some(row)
@@ -695,6 +726,7 @@ impl Lowerer<'_> {
         }
         self.arm_scopes
             .insert((tag, arm_index as u8), (arm_id, inner.clone()));
+        let start = self.view_start();
         self.nodes(
             &view_arm.body,
             None,
@@ -702,7 +734,11 @@ impl Lowerer<'_> {
             &inner,
             locals,
             parent_tag,
-        )
+        );
+        if self.selects_view(subject) {
+            self.space_view(start, view_arm.span);
+        }
+        Ok(())
     }
 
     /// Lower view-local `Node::Let`, threading sibling `next_order` without introducing any wrapper node
@@ -723,19 +759,19 @@ impl Lowerer<'_> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let uses = count_ident_reads_in_nodes(body, name);
         let mut inner = scope.clone();
-        if uses == 0 {
+        if !nodes_read_name(body, name) {
             // Still compile once to preserve any lowering-time expression validation,
             // without adding a dead derive row to the plan (`P9`).
             let _ = self.typed_code(value, scope, locals)?;
         } else {
-            let (code, ty) = self.typed_code(value, scope, locals)?;
+            let (code, ty) = self.sharing_general(|l| l.typed_code(value, scope, locals))?;
             let (d_idx, _) =
                 self.push_unsettled_derive(format!("__let_{name}"), &ty, code, arm, span)?;
             inner.push(vec![(name.to_owned(), Ref::Derive(d_idx), ty)]);
         }
-        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag)
+        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+        Ok(())
     }
 
     /// Lower `Node::WithStyle`, pushing inherited defaults onto `self.inherited_styles` and threading
@@ -754,9 +790,9 @@ impl Lowerer<'_> {
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         self.inherited_styles.push(attrs.to_vec());
-        let res = self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
+        self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
         self.inherited_styles.pop();
-        res
+        Ok(())
     }
 
     /// Collect applicable defaults from active `with style(...)` frames for `tag` under `parent_tag`,
@@ -790,6 +826,8 @@ impl Lowerer<'_> {
                     true
                 } else if TEXT_CONTROL_INHERITED.contains(&attr.name.as_str()) {
                     is_text_or_control
+                } else if crate::drawn::CAPTION.contains(&attr.name.as_str()) {
+                    tag == "text" && parent_tag == Some("button")
                 } else {
                     false
                 };
@@ -804,28 +842,50 @@ impl Lowerer<'_> {
     }
 }
 
-/// Count unshadowed reads of `name` inside `nodes` (for dead-`let` elision).
-fn count_ident_reads_in_nodes(nodes: &[Node], name: &str) -> usize {
-    let mut total = 0usize;
-    for node in nodes {
-        for e in node.exprs() {
-            total += count_ident_reads_in_expr(e, name);
-        }
-        for (children, binds) in node.scoped_child_lists() {
-            if !binds.contains(name) {
-                total += count_ident_reads_in_nodes(children, name);
-            }
-        }
-    }
-    total
+/// Does the body read the binding outside a scope that shadows it?
+fn nodes_read_name(nodes: &[Node], name: &str) -> bool {
+    nodes.iter().any(|node| {
+        node.exprs().any(|e| expr_reads_name(e, name))
+            || node
+                .scoped_child_lists()
+                .any(|(children, binds)| !binds.contains(name) && nodes_read_name(children, name))
+    })
 }
 
-fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
-    let mut count = usize::from(matches!(e, Expr::Ident(n, _) if n == name));
-    for (child, binds) in e.scoped_operands() {
-        if !binds.contains(name) {
-            count += count_ident_reads_in_expr(child, name);
+fn expr_reads_name(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Ident(n, _) if n == name)
+        || e.scoped_operands()
+            .any(|(child, binds)| !binds.contains(name) && expr_reads_name(child, name))
+}
+
+impl Lowerer<'_> {
+    pub(crate) fn mutation_read<'a>(
+        &mut self,
+        asm: &'a mut Asm,
+        id: exact_plan::MutationsId,
+        op: Opcode,
+    ) -> &'a mut Asm {
+        match (op, self.b.plan().mutation_status(id.0 as usize)) {
+            (Opcode::PendingMutation, Some([slot, _])) => {
+                asm.load_slot(slot);
+                let slot = self.b.plan().slot(slot);
+                if self.b.plan().type_(slot.ty).kind == TypeKind::List {
+                    asm.call(Stdlib::Length).number(0.).simple(Opcode::Ne);
+                }
+                asm
+            }
+            (Opcode::FailureMutation, Some([_, slot])) => {
+                self.b.read_failure_payload(id, slot);
+                asm.load_slot(slot)
+            }
+            (Opcode::FailedMutation, Some([_, slot])) => {
+                emit_slot_is_some(asm, slot);
+                asm
+            }
+            (Opcode::PendingMutation, None) => asm.pending_mutation(id),
+            (Opcode::FailureMutation, None) => asm.failure_mutation(id),
+            (Opcode::FailedMutation, None) => asm.failed_mutation(id),
+            _ => unreachable!(),
         }
     }
-    count
 }

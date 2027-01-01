@@ -456,30 +456,37 @@ impl Looks {
     /// Applies an overlay row by row; an interrupted view starts its store over.
     pub(crate) fn apply(
         &mut self,
-        old: &[RowKey],
-        new: Vec<Declaration>,
+        old: &mut Vec<RowKey>,
+        new: &mut [Declaration],
         delta: &mut Delta,
-        log_kept: bool,
-    ) -> Vec<RowKey> {
-        let mut keys = Vec::with_capacity(new.len());
-        for (key, mut value, _) in new {
-            self.prepare(self.serial);
-            let slot = self.locate(&key);
-            let changed = slot.is_none_or(|slot| self.judge(slot, Some(&*value)).1);
-            let mut resolved = self.prepare_row(&key, &*value, (slot, changed, None), None, false);
-            self.record_declaration(&key, &resolved, delta, log_kept);
-            self.reserve_publish();
-            self.publish(&mut value, &mut resolved, None);
-            self.finish_overlay_batch();
-            keys.push(key);
-        }
+    ) {
+        let shared = old
+            .iter()
+            .zip(new.iter())
+            .take_while(|(a, b)| **a == b.0)
+            .count();
+        // Keep every declaration's touched stamp valid through the removal pass.
         self.prepare(self.serial);
-        for key in old.iter().filter(|key| !keys.contains(key)) {
+        for (i, (key, value, resolved)) in new.iter_mut().enumerate() {
+            let slot = self.resolve(key, resolved, false, i >= shared);
+            let changed = slot.is_none_or(|slot| self.judge(slot, Some(&**value)).1);
+            *resolved = self.prepare_row(key, &**value, (slot, changed, None), None, false);
+            self.record_declaration(key, resolved, delta, false);
+            if changed {
+                self.reserve_publish();
+                self.publish(value, resolved, None);
+                self.finish_overlay_batch();
+                self.prepare_batch();
+            }
+            value.clear();
+        }
+        for key in &old[shared..] {
             self.remove(key, None, delta);
         }
         self.reserve_publish();
         self.finish_overlay_batch();
-        keys
+        old.truncate(shared);
+        old.extend(new[shared..].iter().map(|row| row.0.clone()));
     }
 
     fn finish_overlay_batch(&mut self) {
@@ -623,11 +630,14 @@ impl Looks {
     }
     pub(crate) fn prepare(&mut self, serial: u64) {
         self.epoch += 1;
+        self.preparing = serial;
+        self.prepare_batch();
+    }
+    fn prepare_batch(&mut self) {
         #[cfg(debug_assertions)]
         {
             self.publication_writes = 0;
         }
-        self.preparing = serial;
         self.pending.clear();
         if let Some(p) = &mut self.projection {
             p.state.prepare();

@@ -1,7 +1,12 @@
-use crate::control_emission::optional;
+use crate::control_emission::{optional, select_template};
 use crate::events::Template;
-use crate::{expr::Scope, plan::Plan, route_scroll::entry_tabs, visit_writes};
-use exact_plan::{ArmsId, Opcode, RegionKind, RegionsId, SlotsId, StrId, TypesId};
+use crate::{
+    expr::Scope,
+    plan::{type_key, Plan},
+    route_scroll::entry_tabs,
+    visit_writes,
+};
+use exact_plan::{ArmsId, RegionKind, RegionsId, SlotsId, StrId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,33 +21,30 @@ struct OwnSlot<'p> {
     key: SlotKey<'p>,
 }
 
-type Callers = BTreeMap<RegionsId, Vec<Option<ArmsId>>>;
+pub(super) type Callers = BTreeMap<RegionsId, Vec<Option<ArmsId>>>;
 
-fn callers(plan: &Plan) -> Callers {
+pub(super) fn callers(plan: &Plan) -> Callers {
     let mut callers = Callers::new();
     for def in &plan.component_defs {
         callers.insert(plan.arm(def.arm).region, Vec::new());
     }
     for site in &plan.component_uses {
         let arm = plan.component_def(site.def).arm;
-        callers
-            .entry(plan.arm(arm).region)
-            .or_default()
-            .push(plan.caller_arm(site));
+        let uses = callers.entry(plan.arm(arm).region).or_default();
+        uses.push(plan.caller_arm(site));
     }
     for frame in &plan.component_use_frames {
         if let Some(arm) = frame.slot_arm {
             let site = plan.component_use(frame.use_id);
-            callers
-                .entry(plan.arm(arm).region)
-                .or_insert_with(|| vec![plan.caller_arm(site)]);
+            let slot = callers.entry(plan.arm(arm).region);
+            slot.or_insert_with(|| vec![plan.single_fill_arm(site)]);
         }
     }
     callers
 }
 
 // Every path must belong to a visit, and two uses cannot own the same route.
-fn arm_frame<'p>(
+pub(super) fn arm_frame<'p>(
     plan: &'p Plan,
     start_arm: ArmsId,
     callers: &Callers,
@@ -75,12 +77,16 @@ fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str
         .enumerate()
         .filter(|&(_, id)| plan.region(id).kind == RegionKind::Each);
     let (idx, stack) = loops.next()?;
-    let tabs = entry_tabs(plan, stack)?;
+    let outer = plan.presenting_stack(stack);
+    if let Some(parent) = outer {
+        (loops.next()?.1 == parent).then_some(())?;
+    }
+    let tabs = entry_tabs(plan, outer.unwrap_or(stack))?;
     let mut allowed = tabs;
     loops
         .all(|(_, id)| allowed.take() == Some(id))
         .then_some(())?;
-    let depth = 1 + usize::from(tabs.is_some());
+    let depth = 1 + usize::from(tabs.is_some()) + usize::from(outer.is_some());
     let mut routes: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
     for &a in &path[..idx] {
         if let Some((name, equal)) = route_guard(plan, a, stack) {
@@ -93,71 +99,13 @@ fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str
 fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p str, bool)> {
     let region = plan.region(plan.arm(arm).region);
     (region.kind == RegionKind::When).then_some(())?;
-    let code = crate::plan::decode(plan, region.subject).ok()?;
-    let [first, second, third, compare, end] = code.as_array()?;
-    let (item, field, name) = if first.op == Opcode::Str {
-        (second, third, first)
-    } else {
-        (first, second, third)
-    };
-    let scope = Scope::at_arm(plan, region.arm?);
-    (item.op == Opcode::LoadItem
-        && scope.frame_region(item.args[0]) == Some(stack)
-        && field.op == Opcode::Field
-        && field.args[0] == 1
-        && name.op == Opcode::Str
-        && matches!(compare.op, Opcode::Eq | Opcode::Ne)
-        && end.op == Opcode::Return)
-        .then(|| {
-            let yes = region.arms.iter().next() == Some(arm);
-            (
-                plan.str(StrId(name.args[0] as u32)),
-                yes == (compare.op == Opcode::Eq),
-            )
-        })
-}
-
-fn type_key(
-    plan: &Plan,
-    id: TypesId,
-    depth: usize,
-    seen: &mut BTreeMap<u32, [u8; 32]>,
-) -> Result<[u8; 32], String> {
-    if let Some(key) = seen.get(&id.0) {
-        return Ok(*key);
+    if let Some((name, _)) = plan.visit_group(arm) {
+        return Some((plan.str(name), true));
     }
-    if depth > 64 {
-        return Err("kept state type exceeds 64 levels; simplify the state type".into());
-    }
-    let ty = plan.type_(id);
-    let element = ty
-        .elem
-        .map(|id| type_key(plan, id, depth + 1, seen))
-        .transpose()?;
-    let fields = ty
-        .fields
-        .iter()
-        .map(|id| {
-            let field = plan.field(id);
-            Ok((
-                plan.str(field.name),
-                type_key(plan, field.ty, depth + 1, seen)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let key = Sha256::digest(
-        json!([
-            ty.kind as u8,
-            plan.str(ty.name),
-            plan.list_maximum(id),
-            element,
-            fields
-        ])
-        .to_string(),
-    )
-    .into();
-    seen.insert(id.0, key);
-    Ok(key)
+    let (depth, name, equal) = crate::plan::visit_comparison(plan, region.subject)?;
+    (Scope::at_arm(plan, region.arm?).frame_region(depth) == Some(stack)).then_some(())?;
+    let yes = region.arms.iter().next() == Some(arm);
+    Some((plan.str(StrId(name as u32)), yes == equal))
 }
 
 fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>>, String> {
@@ -167,10 +115,21 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
     let reached = crate::resource::slots(plan);
     let mut owners = BTreeMap::new();
     let callers = std::cell::LazyCell::new(|| callers(plan));
+    // A visit may restore a draft from history. Its mutation observer lives
+    // only in the current document and retires when the visit leaves.
+    let transient: BTreeSet<_> = plan
+        .conditional_mutations()
+        .iter()
+        .filter_map(|(&slot, &i)| plan.mutation_status(i).map(|[a, b]| [slot, a.0, b.0]))
+        .flatten()
+        .collect();
     let slots: Vec<_> = reached
         .iter()
         .enumerate()
         .filter_map(|(i, &id)| {
+            if transient.contains(&id) || crate::active::reached(plan).reports.contains_key(&id) {
+                return None;
+            }
             let owner = plan.slot(SlotsId(id)).owner?;
             let (depth, routes) = owners
                 .entry(owner)
@@ -189,7 +148,11 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
         let name = plan.str(slot.name);
         // Lifted states append the expansion number to the authored identifier.
         let name = name.split_once('#').map_or(name, |(name, _)| name);
-        let key = (routes, name, type_key(plan, slot.ty, 0, &mut types)?);
+        let key = (
+            routes,
+            name,
+            type_key(plan, slot.ty, 0, &mut types, |kind| kind as u8)?,
+        );
         // Equal declarations on disjoint routes remain distinct. Ambiguous
         // declarations within a route retain their instance keys.
         keys.entry(key)
@@ -212,20 +175,17 @@ pub(crate) fn build_note(
 ) -> Option<exact_diag::Diagnostic> {
     (plan.router.is_some() && plan.slots.iter().any(|slot| slot.owner.is_some())).then_some(())?;
     let site = visit_writes::first_sensitive_field(plan)?;
-    (!eligible(plan, false).ok()?.is_empty()).then_some(())?;
-    let id = exact_diag::Id {
-        name: "web.kept-values-disabled",
-        class: exact_diag::Class::Finding,
-        severity: exact_diag::Severity::Warning,
-        title: "Kept values are off",
-    };
-    let mut message = String::from(
-        "Kept values are off for this publication because it contains a sensitive field (LLP 1172.007.000 D1).",
+    let slots = eligible(plan, false).ok()?;
+    let name = slots.first()?.key.0.first()?;
+    let route = plan.routes.iter().find(|r| plan.str(r.name) == *name)?;
+    let mut message = format!(
+        "A reload loses the state of {}, such as what a person typed, because this app has a sensitive field (LLP 1172.007.000 D1). To keep it, `persist` a record in the root component that names its owner.",
+        plan.str(route.pattern)
     );
     message.push_if(crate::route_scroll::path_rules(plan).is_some(), " A focus or scroll path is kept only for the document's life when an enclosing repetition belongs to neither the router's stack nor its tabs.");
-    let mut note = exact_diag::Diagnostic::new(id, message);
+    let mut note = exact_diag::Diagnostic::new(crate::diagnostic::KEPT_OFF, message);
     note.range = crate::provenance::range(map, site, app).ok();
-    note.doc = "llp/1172.007.000-the-web-route-session.spec.md#9-decisions".into();
+    note.doc = "docs/site/pages/forms.md#keep-a-form-after-the-app-closes".into();
     Some(note)
 }
 
@@ -236,8 +196,18 @@ fn restore_bounds(plan: &Plan, slots: &[OwnSlot<'_>]) -> String {
         .enumerate()
         .filter_map(|(position, slot)| {
             let ty = plan.slot(SlotsId(reached[slot.index])).ty;
-            crate::list_maximum::contains(plan, ty).then_some(())?;
             let value = format!("row[{position}]");
+            let guard = match plan.type_(ty).kind {
+                exact_plan::TypeKind::Number => Some(format!(
+                    "typeof {value}!=='number'||!Number.isFinite({value})"
+                )),
+                exact_plan::TypeKind::Bool => Some(format!("typeof {value}!=='boolean'")),
+                _ => None,
+            };
+            if let Some(bad) = guard {
+                return Some(format!("if({position} in row&&({bad}))delete {value};"));
+            }
+            crate::list_maximum::contains(plan, ty).then_some(())?;
             let check = crate::list_maximum::admit(plan, ty, value.clone(), "kept value");
             Some(format!(
                 "if({position} in row)try{{{check};}}catch{{delete {value};}}"
@@ -270,14 +240,14 @@ pub(crate) fn scope_key(plan: &Plan) -> Result<(String, bool), String> {
 
 pub(super) fn session(plan: &Plan, source: &str, dev: bool) -> Result<String, String> {
     let (fingerprint, own) = scope_key(plan)?;
-    let source = super::select_template(source, "kept-prune", dev && own);
-    let source = super::select_template(&source, "owner-kept", own);
+    let source = select_template(source, "kept-prune", dev && own);
+    let source = select_template(&source, "owner-kept", own);
     let app_key = crate::route_window::app_id_hash(plan, plan.facts.app_id.as_deref());
     let source = source.replace("/*app.key*/", &app_key);
     Ok(format!(
         "const scopeKey=\"{}\";{}",
         fingerprint,
-        super::select_template(&source, "kept-work", dev && own)
+        select_template(&source, "kept-work", dev && own)
     ))
 }
 
@@ -292,7 +262,7 @@ impl<'p> InstanceSlots<'p> {
         if !instances || plan.facts.cold_region.is_some() {
             return Ok(Self::default());
         }
-        let kept = if dev || super::enabled(plan) {
+        let kept = if super::activated(plan, dev) {
             eligible(plan, true)?
         } else {
             Vec::new()
@@ -339,21 +309,19 @@ pub(super) fn instances(
         .enumerate()
         .map(|(position, slot)| (slot.index, position))
         .collect::<BTreeMap<_, _>>();
-    let source = super::select_template(
-        include_str!("route-instances.js"),
-        "mixed-kept",
-        slots.ordinary,
-    );
-    let source = super::select_template(&source, "owner-kept", slots.keeps());
+    let graph = plan.facts.binding_graph.get();
+    let source = select_template(include_str!("route-instances.js"), "graph", graph);
+    let source = select_template(&source, "mixed-kept", slots.ordinary);
+    let source = select_template(&source, "owner-kept", slots.keeps());
     if !slots.keeps() {
         return source;
     }
-    let runtime = super::select_template(include_str!("route-kept.js"), "kept-work", dev);
-    let runtime = super::select_template(&runtime, "startup", startup);
-    let runtime = super::select_template(&runtime, "kept-initializer", delayed);
-    let runtime = super::select_template(&runtime, "kept-bindings", plan.facts.binding_graph.get());
+    let runtime = select_template(include_str!("route-kept.js"), "kept-work", dev);
+    let runtime = select_template(&runtime, "startup", startup);
+    let runtime = select_template(&runtime, "kept-initializer", delayed);
+    let runtime = select_template(&runtime, "kept-bindings", graph);
     let bounds = restore_bounds(plan, &slots.kept);
-    let runtime = super::select_template(&runtime, "kept-bounds", !bounds.is_empty());
+    let runtime = select_template(&runtime, "kept-bounds", !bounds.is_empty());
     let bounds = optional(!bounds.is_empty(), || {
         format!("function keptBounds(row){{{bounds}return row;}}")
     });
@@ -382,7 +350,7 @@ pub(crate) fn standalone(plan: &Plan) -> bool {
         && plan.route_guards.is_empty()
         && plan.route_splits.is_empty()
         && !crate::commands::enabled(plan)
-        && !crate::window_mode::enabled(plan)
+        && !crate::window_mode::repaints(plan)
         && plan.timers.is_empty()
         && plan.resources.is_empty()
         && plan.fetches.is_empty()

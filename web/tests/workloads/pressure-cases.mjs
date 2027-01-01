@@ -166,6 +166,7 @@ test('inbox load keeps a displayed viewport size and the pane in one resize turn
     await suite.run('pressure', async ({evaluate, size, frame, wait}) => {
       const css = await evaluate("node('folders').hasAttribute('data-exact-size')");
       expect(css).toBe(false);
+      if (dev) expect(await evaluate("fetch('/regions/missing.js').then(r => r.status)")).toBe(404);
       const readings = [];
       for (const width of [839, 840, 841, 839]) {
         await size(width, 720);
@@ -180,7 +181,7 @@ test('inbox load keeps a displayed viewport size and the pane in one resize turn
 }, 30000);
 
 test('inbox load reuses every row outside the old and new selection', async () => {
-  for (const size of [8, 64]) {
+  for (const [size, local] of [[8, false], [64, false], [8, true]]) {
     await suite.run('pressure', async ({evaluate}) => {
       const result = await evaluate(`(() => {
         const rows = () => Array.from(node('rows').querySelectorAll('[data-testid^="row-"]'));
@@ -193,20 +194,29 @@ test('inbox load reuses every row outside the old and new selection', async () =
           extra[7] = {...extra[7]};
           return [changed(before, after), changed(before, extra)];
         }
-        const moves = [press('pick-3'), press('pick-5'), press('expand-4'), press('expand-3')];
+        const first = press('pick-3');
+        const refused = press('pick-6');
+        const selected = text('current');
+        const moves = [first, press('pick-5'), press('expand-4'), press('expand-3')];
         const active = rows().filter(el => el.style.backgroundColor === 'rgb(199, 227, 252)');
         return {
-          count: rows().length, moves, active: active.map(el => el.dataset.testid),
+          count: rows().length, refused, selected, moves, active: active.map(el => el.dataset.testid),
           heights: [node('row-3').offsetHeight, node('row-4').offsetHeight],
           labels: [text('expand-3'), text('expand-4')],
         };
       })()`);
       expect(result).toEqual({
-        count: size, moves: [[2, 3], [2, 3], [1, 2], [2, 3]], active: ['row-5'],
+        count: size, refused: [0, 1], selected: '3', moves: [[2, 3], [2, 3], [1, 2], [2, 3]], active: ['row-5'],
         heights: [64, 32], labels: ['Less', 'More'],
       });
       return result;
-    }, {transform: source => source.replace('range(200)', 'range(' + size + ')')});
+    }, {transform(source) {
+      // Refuse selection 6 while preparing the reader, after preparing the list.
+      const rows = source.replace('range(200)', 'range(' + size + ')')
+        .replace('text draft testId="preview"', 'text range(5 - current).length.toString()');
+      return local ? rows.replace(/^  resource answer.*|^  derive result.*|^ +text .*testId="remote"$/gm, '')
+        .replace(/derive visible = .*/, 'derive visible = rows') : rows;
+    }});
   }
 }, 30000);
 
@@ -314,7 +324,7 @@ test('inbox load puts plain row labels directly on buttons and keeps authored ch
     [false, '', ''],
     [true, '', 'flex'],
     [false, ' display="flex"', 'flex'],
-    [false, ' width=74', 'flex'],
+    [false, ' width=74', ''],
   ]) {
     await suite.run('pressure', async ({evaluate}) => {
       const result = await evaluate(`(async () => {
@@ -334,17 +344,26 @@ test('inbox load puts plain row labels directly on buttons and keeps authored ch
           const label = button.firstElementChild;
           return [button.textContent, button.childElementCount, label?.dataset.testid, declared(label, "fontWeight"), declared(button, "display")];
         });
-        const initial = read(document);
-        node('expand-3').click();
-        const expanded = read(document);
         const more = node('expand-3'), before = more.style.display;
+        const centered = () => {
+          const box = more.getBoundingClientRect(), range = new Range();
+          range.selectNodeContents(more);
+          const text = range.getBoundingClientRect();
+          return box.width === 74 && text.width > 0 &&
+            Math.abs((text.left + text.right - box.left - box.right) / 2) < 1;
+        };
+        const initial = read(document), positions = [centered()];
+        more.click();
+        const expanded = read(document);
+        positions.push(centered());
         more.style.display = declared(more, 'display') ? 'block' : 'flex';
         const changedDisplay = read(document);
+        positions.push(centered());
         more.style.display = before;
         const button = node('pick-3'), extra = document.createElement('div');
         extra.append(button.firstChild);
         button.append(extra);
-        return {cold: read(cold), initial, expanded, changedDisplay, seeded: read(document)};
+        return {cold: read(cold), initial, expanded, changedDisplay, positions, seeded: read(document)};
       })()`);
       const labels = value => authored
         ? [['<Thread & 3>', 1, 'nested-3', '', ''], [value, 1, null, '700', display]]
@@ -352,6 +371,7 @@ test('inbox load puts plain row labels directly on buttons and keeps authored ch
       expect(result.cold).toEqual(labels('More'));
       expect(result.initial).toEqual(labels('More'));
       expect(result.expanded).toEqual(labels('Less'));
+      if (style === ' width=74') expect(result.positions).toEqual([true, true, false]);
       expect(result.changedDisplay).not.toEqual(labels('Less'));
       expect(result.seeded).not.toEqual(labels('Less'));
       return result;
@@ -393,13 +413,14 @@ test('inbox load reuses descriptions across a filter only while their source and
       const restored = await evaluate(`(() => {
         const rows = descriptions();
         const changed = list => list.flatMap((row,i) => row === initial[i] ? [] : [i]);
+        const removed = rows => Array.from(rows.values()).filter(row => !row.isConnected).length;
         const extra = rows.slice();
         extra[5] = {...extra[5]};
         previous.click();
         survivor.click();
         return {
           changed:changed(rows), seeded:changed(extra),
-          unused:outgoing.size, seededUnused:copied.size, live:slots().size, current:text('current'),
+          held:removed(outgoing), seededHeld:removed(copied), live:slots().size, current:text('current'),
           colors:[0,2].map(i=>node('row-'+i).style.backgroundColor),
           heights:[2,3].map(i=>node('row-'+i).offsetHeight),
           fresh:!previous.isConnected && previous !== node('pick-5') && !survivor.isConnected,
@@ -414,9 +435,10 @@ test('inbox load reuses descriptions across a filter only while their source and
         node('pick-5').click();
         return {stale, first:descriptions()[0].attrs['data-testid'], current:text('current')};
       })()`);
+      const kept = Array.from({length:size}, (_,i)=>i).filter(i=>String(i).includes('22')).length;
       expect(restored).toEqual({
         changed:[0,2,3], seeded:[0,2,3,5], current:'2', heights:[64,32],
-        unused:0, seededUnused:size, live:size,
+        held:0, seededHeld:size-kept, live:size,
         colors:['rgb(255, 255, 255)','rgb(199, 227, 252)'], fresh:true, focused:true
       });
       const count = Array.from({length:size}, (_,i)=>i).filter(i=>String(i).includes('2')).length;
@@ -591,9 +613,15 @@ test('inbox load reuses the list index across changes of selection', async () =>
   }
 }, 30000);
 
-test('inbox load retires viewport reads without a write timer', async () => {
+test('inbox load releases the row listeners on retirement and keeps them across a persisted pagehide', async () => {
   for (const retire of ['pagehide', 'exact-retire']) {
-    await suite.run('pressure', async ({evaluate}) => {
+    await suite.run('pressure', async ({call, evaluate}) => {
+      const listeners = async () => (await call('Runtime.evaluate', {
+        includeCommandLineAPI: true, returnByValue: true,
+        expression: `[getEventListeners(window).pagehide?.length ?? 0,
+          getEventListeners(document.body)['exact-retire']?.length ?? 0]`,
+      })).result.value;
+      const [hide, unmount] = await listeners();
       const result = await evaluate(`(() => {
         const receive = node('deliver');
         dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
@@ -609,6 +637,7 @@ test('inbox load retires viewport reads without a write timer', async () => {
         return {restored, retired: text('unread'), failures: errors.slice()};
       })()`);
       expect(result).toEqual({restored: '101', retired: '101', failures: []});
+      expect(await listeners()).toEqual([hide - 1, unmount - 1]);
       return result;
     }, {api: respond});
   }
@@ -696,7 +725,8 @@ test('inbox load reaches the measured end of a narrow conversation in one jump',
         return {
           count: list.querySelectorAll('[data-testid^=message-]').length,
           leading: leading(), stopped: window.stopped,
-          bottom: last && Math.round(last.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom),
+          bottom: last && Math.round(last.getBoundingClientRect().bottom -
+            (list.getBoundingClientRect().top + list.clientTop + list.clientHeight)),
           gap: list.scrollHeight - list.scrollTop - list.clientHeight,
         };
       })()`);

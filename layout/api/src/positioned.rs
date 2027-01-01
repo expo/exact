@@ -4,6 +4,9 @@
 use crate::no_std_prelude::*;
 use crate::*;
 
+/// Whether this product places boxes outside normal flow.
+pub const OUT_OF_FLOW: bool = cfg!(exact_out_of_flow);
+
 type U = LayoutUnit;
 const Z: U = U::ZERO;
 
@@ -40,7 +43,7 @@ pub fn abspos_self_alignment(style: &BoxStyle, axis: usize) -> GridAlignment {
     } else if style.grid_item.align_self != GridAlignment::default() {
         style.grid_item.align_self
     } else {
-        GridAlignment::Standard(style.align_self)
+        style.align_self.into()
     }
 }
 
@@ -49,6 +52,50 @@ pub fn abspos_self_alignment(style: &BoxStyle, axis: usize) -> GridAlignment {
 pub fn inset_modified_axis(bound: U, lo: U, hi: U, reverse: bool) -> (U, U) {
     let lo = if reverse { lo.min(bound - hi) } else { lo };
     (lo, (bound - lo - hi).max(Z))
+}
+
+impl GridAlignment {
+    /// Whether an absolute box that overflows the space between its insets moves back
+    /// towards its containing block: any alignment but `normal`, unless it is `safe` or `unsafe`.
+    fn limits_overflow(self) -> bool {
+        !matches!(
+            self,
+            Self::Standard(AlignSelf::Auto | AlignSelf::Normal)
+                | Self::Safe(_)
+                | Self::Unsafe(_)
+                | Self::SelfStart { safe: true }
+                | Self::SelfEnd { safe: true }
+                | Self::Left { safe: true }
+                | Self::Right { safe: true }
+        )
+    }
+}
+
+/// The aligned `shift` of a margin box from the low edge of its space between two
+/// insets, which leave `lo` and `hi` of the containing block outside it. A box larger
+/// than that space (negative `spare`) stays inside the space and the containing block
+/// taken together, and at their start edge if it is larger than both. It may pass the edge
+/// that a scroll container scrolls to: its low one if `scrolls` is true (CSS Align 3 §4.4).
+pub fn abspos_overflow_shift(
+    align: GridAlignment,
+    shift: U,
+    spare: U,
+    [lo, hi]: [U; 2],
+    reverse: bool,
+    scrolls: Option<bool>,
+) -> U {
+    if spare >= Z || !align.limits_overflow() {
+        return shift;
+    }
+    let first = (scrolls != Some(true)).then(|| lo.min(Z) - lo);
+    let last = (scrolls != Some(false)).then(|| spare - (hi.min(Z) - hi));
+    let after = |shift: U| first.map_or(shift, |first| shift.max(first));
+    let before = |shift: U| last.map_or(shift, |last| shift.min(last));
+    if reverse {
+        before(after(shift))
+    } else {
+        after(before(shift))
+    }
 }
 
 /// Return one of a pair of automatic margins. Pass `true` when measuring
@@ -69,24 +116,48 @@ pub struct PositionedMargins {
 }
 
 impl BoxStyle {
+    /// The bits of `positioned_flags` in a table's row or cell that say whether the row group or
+    /// row around it contains absolute boxes, and whether it contains fixed ones. The tree
+    /// holds these parts next to each other.
+    pub const ROW_CONTAINS: [u8; 2] = [1 << 4, 1 << 5];
+
+    /// Whether a row or row group around this part of a table contains a `child` in it.
+    pub fn is_in_row_containing(&self, child: Position) -> bool {
+        self.positioned_flags & Self::ROW_CONTAINS[usize::from(child == Position::Fixed)] != 0
+    }
+
+    /// The viewport handles any out-of-flow descendant exported past this box.
+    pub fn contains_positioned(&self, child: Position) -> bool {
+        self.contains_fixed || (child != Position::Fixed && self.position != Position::Static)
+    }
+
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
+    /// Between other insets an alignment changes no size.
     pub fn has_simple_absolute_sizing(&self) -> bool {
-        self.position == Position::Absolute
-            && self.writing == Writing::default()
-            && self.aspect_ratio.is_none()
-            && self.block.is_none()
-            && !self.margin.contains(&LengthValue::Auto)
+        self.is_simple_absolute_but_for_alignment()
             && [0, 1].into_iter().all(|axis| {
-                !self.uses_stretch(axis)
-                    && !self.uses_intrinsic_keyword(axis)
-                    && matches!(
-                        abspos_self_alignment(self, axis),
-                        GridAlignment::Standard(
-                            AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch
-                        )
-                    )
+                let [low, high] = [[3, 1], [0, 2]][axis];
+                // Between two insets, even a stretched box can overflow and move.
+                matches!(
+                    abspos_self_alignment(self, axis),
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal)
+                ) || self.inset[low].is_auto()
+                    || self.inset[high].is_auto()
             })
+    }
+
+    /// A ratio beside two given sizes still widens the box to its content (as in Chromium), but an
+    /// image has none. Without a ratio, a keyword for the height is the height of the content
+    /// (CSS Sizing 3 §5.1), whatever the room between the insets.
+    pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
+        OUT_OF_FLOW
+            && self.position == Position::Absolute
+            && self.writing == Writing::default()
+            && (self.aspect_ratio.is_none() || self.leaf_sizing.is_replaced() && !self.uses_ratio())
+            && self.block.is_none()
+            && (0..2).all(|axis| !self.uses_stretch(axis) && !self.has_intrinsic_bounds(axis))
+            && !self.size[0].is_intrinsic_keyword()
     }
 
     /// Resolve insets against the cleared padding box. Subtract clearance
@@ -99,9 +170,9 @@ impl BoxStyle {
     ) -> Result<[Option<U>; 4], UnitDiagnostic> {
         let basis = [rect.height, rect.width, rect.height, rect.width].map(Some);
         let mut insets = resolve_lengths(self.inset, basis, calc)?;
-        if self.inset_credit != 0 {
+        if self.positioned_flags != 0 {
             for (side, amount) in clearance.into_iter().enumerate() {
-                if self.inset_credit & (1 << side) != 0 && amount > Z {
+                if self.positioned_flags & (1 << side) != 0 && amount > Z {
                     insets[side] = insets[side].map(|v| (v - amount).max(Z));
                 }
             }
@@ -249,7 +320,7 @@ impl PositionedFit {
                 definite_block: inline.block,
                 ignore_preferred_inline_size: inline.bounds.is_some(),
                 ignore_inline_bounds: inline.bounds.is_some() || space.stretch_fit[0].is_some(),
-                ..space.intrinsic_input(epoch)
+                ..space.intrinsic_input(epoch, HeightKnown::First)
             });
         }
         if measure {
@@ -274,8 +345,7 @@ impl PositionedFit {
                     .expect("measured positioned content");
                 space.fix_positioned_inline(style, size, fit.block);
             } else {
-                space.available[0] =
-                    Available::Definite(offer.min(sizes.max_content).max(sizes.min_content));
+                space.available[0] = Available::Definite(sizes.fit(space.available[0]));
             }
             return None;
         }
@@ -323,7 +393,7 @@ impl ConstraintSpace {
                 // Its inline limits can depend on the resolved block size.
                 continue;
             }
-            let aligned = style.size[axis] == LengthValue::Auto
+            let aligned = style.size[axis].is_auto()
                 && (a.auto == AutoSize::Stretch
                     || (a.auto == AutoSize::Normal && !replaced && ratio.is_none()));
             if replaced {
@@ -367,9 +437,8 @@ impl ConstraintSpace {
         let inline = if let Some(ratio) = ratio {
             self.positioned_ratio_fit(style, axes, ratio, block_fit, calc)?
         } else {
-            let shrink = style.size[0] == LengthValue::Auto
-                && !replaced
-                && axes[0].auto == AutoSize::FitContent;
+            let shrink =
+                style.size[0].is_auto() && !replaced && axes[0].auto == AutoSize::FitContent;
             if shrink && style.display.is_grid_like() {
                 self.auto_inline = AutoInline::FitContent;
             }
@@ -392,8 +461,8 @@ impl ConstraintSpace {
         block_fit: Option<BlockFit>,
         calc: &CalcTable,
     ) -> Result<Option<InlineFit>, UnitDiagnostic> {
-        let auto_inline = style.size[0] == LengthValue::Auto;
-        let auto_block = style.size[1] == LengthValue::Auto;
+        let auto_inline = style.size[0].is_auto();
+        let auto_block = style.size[1].is_auto();
         let fill = match inline.auto {
             AutoSize::Stretch => true,
             AutoSize::Normal if auto_block => block.auto != AutoSize::Stretch,
@@ -462,7 +531,11 @@ impl ConstraintSpace {
                 edges: actual,
                 fit,
             }),
-            content_min: block_size.is_some() && !fill && style.automatic_content_minimum(0),
+            // Both browsers keep the written width of a box that clips.
+            content_min: block_size.is_some()
+                && !fill
+                && style.automatic_content_minimum(0)
+                && (auto_inline || style.overflow[0] != Overflow::Clip),
         };
         if let Some(size) = fit.resolve(style, inline.room, None) {
             self.fix_positioned_inline(style, size, fit.block);
